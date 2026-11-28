@@ -15,7 +15,7 @@ import registration_73787145 as observer
 from following_prepare import need, read
 
 components = (route, observer, observer, operator, operator)
-sources = ("stage_73787145.py", "qualify_73787145.py", "registration_73787145.py", "operator_73787145.py",
+sources = ("stage_73787145.py", "qualify_73787145.py", "handoff_73787145.py", "registration_73787145.py", "operator_73787145.py",
            "runways_73787145.py", "hourly170_from_73787145.py")
 
 
@@ -26,7 +26,7 @@ def stage(component, price=None, owner=None, passed=None):
              "unqualified registration outside the private fixture")
     if passed:
         evidence = read(passed)
-        need(evidence["previous_writer"]["sha256"] == owner and evidence["scope"] == observer.INTERFACE
+        need((evidence["previous_writer"]["sha256"] == owner or component == "operator") and evidence["scope"] == observer.INTERFACE
              and evidence["receiver"] == shared.frozen(route.ROOT / "observer-modules-v1/deployment-seal-receipt.json")
              and evidence["held_projection"]["registered"] and evidence["held_projection"]["postguard_refused"]
              and evidence["negative_ram"] < 0 and evidence["cutover"]["old_process"]

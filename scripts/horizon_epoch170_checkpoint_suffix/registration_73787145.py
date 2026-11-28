@@ -6,7 +6,7 @@ from pathlib import Path
 
 import hourly170_from_73787145 as route
 from derive_ram170_writer import once
-from following_prepare import need, read, reference
+from following_prepare import need, read
 
 PREFIX = "hourly170_from_73787145"
 OLD_PREFIX = "adjacent_hourly170"
@@ -87,7 +87,8 @@ def derive(files, prior, revision, scope, receiver):
     need(scope == INTERFACE and history["adjacent_hourly170_interface"] == route.SCOPE
          and history["adjacent_hourly170_receiver"] == OLD_SEAL and history["fifth162_retry_interface"]
          and history["checkpoint169_73265924_retry_interface"] and history["private_scan_167"]
-         and history["closed169_retry"] and PREFIX + "_interface" not in history and ROSTER not in files
+         and history["closed169_retry"] and history["live143_retry_source"]
+         and PREFIX + "_interface" not in history and ROSTER not in files
          and read(receiver)["destination"] == str(route.ROOT / "observer-modules-v1"),
          "different fleet, ancestor, or sealed observer")
     result = {k: (b.replace(bytes(old), bytes(new)) if k.endswith(".py") else b, mode)
