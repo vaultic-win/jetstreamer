@@ -13,7 +13,7 @@ sys.path.insert(0,str(HERE))
 from projection_seed import repair_layout
 
 
-def run(operator, scratch):
+def run(operator, scratch, *, sealed_repair=False):
     if os.geteuid() != 0 or os.path.samefile("/proc/self/ns/mnt","/proc/1/ns/mnt"):
         raise ValueError("qualification requires a private root mount namespace")
     source=(operator/"layout.py").read_text()
@@ -23,9 +23,9 @@ def run(operator, scratch):
         raise ValueError("different source layout")
     syscall=lambda *args:subprocess.run(args,check=True,stdout=subprocess.DEVNULL)
     cases=[]
-    for repaired in (False,True):
+    for repaired in ((True,) if sealed_repair else (False,True)):
         api={"__name__":"seed_qualification"}
-        exec(compile(repair_layout(source) if repaired else source,"layout.py","exec"),api)
+        exec(compile(repair_layout(source) if repaired and not sealed_repair else source,"layout.py","exec"),api)
         scope=api["scope"]()
         runroot=api["RUN"]
         bindings=[r for r in scope["profile"]["readonly_projections"] if Path(r["readonly_view"]).is_relative_to(runroot)]
@@ -59,7 +59,7 @@ def run(operator, scratch):
                 for p in reversed(mounted):
                     syscall("/usr/bin/umount",str(p))
                 syscall("/usr/bin/umount",str(target))
-    return dict(original_layout=checksum,scope=scope["first_slot"],cases=cases)
+    return dict(original_layout=checksum,scope=scope["first_slot"],cases=cases,sealed_repair=sealed_repair)
 
 
 if __name__=="__main__":

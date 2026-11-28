@@ -11,19 +11,21 @@ from fourth162_price import INTERFACE_SHA
 from fourth_interval import BASE, OLD, OLD_INTERFACE_SHA, exact, need
 from derive_fifth162 import INTERFACE as FIFTH_INTERFACE
 from fifth_interval import BASE as FIFTH_BASE, SLOTS as FIFTH_SLOTS
+from fifth162_retry_operator import NEW as RETRY_BASE
 
 SOURCE = HERE/"third162_first_progress.py"
 SOURCE_SHA = "99003e3cf8b83948832bbf960697293ae4c65800c332fbbb236226df292151c7"
 
 
 COMPACT_INTERFACE_SHA = "d0aeddbde2ebef0a6a015dfd06e8917c0842cd7701f1b559fdb3887acd88d396"
+RETRY_INTERFACE = dict(path=str(RETRY_BASE/"INTERFACE_54.json"),sha256="5dc9ca624fc5d19397d73cdc6e400f0b3c131e3914c905d07885e87e8dfda2d7")
 
 
 def event_reader(compact=False, *, interval="fourth"):
-    if interval == "fifth":
+    if interval in ("fifth","fifth-retry"):
         need(compact, "the fifth interval uses the compact operator")
-        root = FIFTH_BASE
-        pin = FIFTH_INTERFACE["sha256"]
+        root = RETRY_BASE if interval == "fifth-retry" else FIFTH_BASE
+        pin = (RETRY_INTERFACE if interval == "fifth-retry" else FIFTH_INTERFACE)["sha256"]
         first, last = FIFTH_SLOTS[0] + 1, FIFTH_SLOTS[1]
     else:
         need(interval == "fourth", "unknown epoch 162 interval")
@@ -33,7 +35,7 @@ def event_reader(compact=False, *, interval="fourth"):
     raw = SOURCE.read_bytes()
     need(sha256(raw).hexdigest()==SOURCE_SHA,"previous event reader changed")
     text = raw.decode()
-    prefix = interval.upper() + "162_"
+    prefix = interval.upper().replace("-","_") + "162_"
     for old,new in ((str(OLD),str(root)),(OLD_INTERFACE_SHA,pin),
                     ("69_998_120 <= slot <= 70_004_937",f"{first:_} <= slot <= {last:_}"),
                     ("THIRD162_",prefix),("private-162-third","private-162-"+interval),
@@ -55,10 +57,13 @@ def event_reader(compact=False, *, interval="fourth"):
 if __name__ == "__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("invocation")
-    p.add_argument("--interval",choices=("fourth","fifth"),default="fourth")
+    p.add_argument("--interval",choices=("fourth","fifth","fifth-retry"),default="fourth")
     p.add_argument("--transactions",action="store_true")
     args=p.parse_args()
-    if args.interval == "fifth":
+    if args.interval == "fifth-retry":
+        root = RETRY_BASE
+        receivers = [(RETRY_INTERFACE,True)]
+    elif args.interval == "fifth":
         root = FIFTH_BASE
         receivers = [(FIFTH_INTERFACE, True)]
     else:
