@@ -3,6 +3,7 @@ use super::*;
 mod allocation;
 pub mod assembly226;
 mod capture266;
+mod delivery226;
 mod delivery252;
 mod focused;
 mod holding296;
@@ -177,6 +178,7 @@ enum Quote {
     Verify226(Bound),
     Holding288(Bound),
     Accounts288(Bound),
+    Delivery226(Bound),
     Delivery252,
     Delivery261(Bound),
     AdjacentIntake230(Bound),
@@ -1766,7 +1768,7 @@ fn measure(
         .transpose()?;
     ensure!(
         active_verifier_226.is_none()
-            || !matches!(&quote, Some(Quote::Suffix226(_) | Quote::Suffix226Preview | Quote::Assembly226(_) | Quote::Verify226(_))),
+            || !matches!(&quote, Some(Quote::Suffix226(_) | Quote::Suffix226Preview | Quote::Assembly226(_) | Quote::Verify226(_) | Quote::Delivery226(_))),
         "epoch 226 verification is already running"
     );
     let active_restore_266 = before
@@ -1811,7 +1813,7 @@ fn measure(
     let epoch = match &quote {
         Some(Quote::Interval141(_)) => 141,
         Some(Quote::FullReplay(full)) => full.epoch,
-        Some(Quote::Suffix226(_) | Quote::Suffix226Preview | Quote::Assembly226(_) | Quote::Verify226(_)) => 226,
+        Some(Quote::Suffix226(_) | Quote::Suffix226Preview | Quote::Assembly226(_) | Quote::Verify226(_) | Quote::Delivery226(_)) => 226,
         Some(Quote::Holding288(_) | Quote::Accounts288(_)) => 288,
         Some(Quote::Delivery252) => 252,
         Some(Quote::Delivery261(_)) => 261,
@@ -2118,6 +2120,7 @@ fn measure(
     let cpus = units::affinity_width(&json!({"cpu_affinity":selected}), cpu_width)?;
     let private_exclusive = private_141.as_ref().map(interval141::Candidate::exclusive).transpose()?;
     let assembly_exclusive = units::parse_cpu_list(assembly226::EXCLUSIVE)?;
+    let delivery_226_exclusive = units::parse_cpu_list(delivery226::EXCLUSIVE)?;
     let holding_exclusive = units::parse_cpu_list(holding288::EXCLUSIVE)?;
     let overlap_exclusive = units::parse_cpu_list(OVERLAP_266_EXCLUSIVE)?;
     let bridge_group = units::parse_cpu_list("48-55,112-119")?;
@@ -2127,6 +2130,10 @@ fn measure(
         Some(Quote::Assembly226(_) | Quote::Verify226(_)) => {
             replay296::verify_cpu_group("14,16-23", &assembly_exclusive)?;
             &assembly_exclusive
+        }
+        Some(Quote::Delivery226(_)) => {
+            replay296::verify_cpu_group(assembly226::CPUS, &delivery_226_exclusive)?;
+            &delivery_226_exclusive
         }
         Some(Quote::Holding288(_) | Quote::Accounts288(_)) => {
             replay296::verify_cpu_group(holding288::CPUS, &holding_exclusive)?;
@@ -2537,6 +2544,7 @@ fn measure(
             capacity::add(assembly226::MEMORY, capacity::add(CONTROLLER_MEMORY, 1 << 30)?)?,
         ),
         Some(Quote::Verify226(_)) => (assembly226::RECEIPTS, assembly226::VERIFY_MEMORY),
+        Some(Quote::Delivery226(_)) => (delivery226::RECEIPTS, delivery226::MEMORY),
         Some(Quote::Holding288(_) | Quote::Accounts288(_)) => (holding288::RECEIPT_BYTES, holding288::MEMORY_BYTES),
         Some(Quote::Delivery252) => (
             UPLOAD_261_DISK,
@@ -2665,6 +2673,7 @@ fn measure(
         141 => private_schema.as_deref().context("private 141 schema")?,
         226 if matches!(&quote, Some(Quote::Assembly226(_))) => assembly226::ROSTER_SCHEMA,
         226 if matches!(&quote, Some(Quote::Verify226(_))) => assembly226::VERIFY_SCHEMA,
+        226 if matches!(&quote, Some(Quote::Delivery226(_))) => delivery226::SCHEMA,
         226 => "foundation-epoch226-suffix-roster-binding-v1",
         288 if matches!(&quote, Some(Quote::Accounts288(_))) => holding288::ACCOUNTS_ROSTER_SCHEMA,
         288 => holding288::ROSTER_SCHEMA,
@@ -2766,6 +2775,14 @@ fn measure(
             "terminal":terminal,"producer_unit":assembly226::VERIFY_UNIT,
             "candidate_cpus":selected,"exclusive_online_cpus":assembly_exclusive,
             "archive_copy_bytes":0,"candidate_memory_max_bytes":assembly226::VERIFY_MEMORY,
+        });
+    }
+    if let Some(Quote::Delivery226(handoff)) = &quote {
+        evidence["assembly_226_delivery_quote"] = json!({
+            "handoff":handoff,"producer_unit":delivery226::UNIT,
+            "candidate_cpus":selected,"exclusive_online_cpus":delivery_226_exclusive,
+            "archive_copy_bytes":0,"receipt_scratch_maximum_bytes":delivery226::RECEIPTS,
+            "candidate_memory_max_bytes":delivery226::MEMORY,
         });
     }
     if let Some(Quote::Holding288(source)) = &quote {
@@ -3055,6 +3072,7 @@ pub fn run() -> Result<()> {
                         | "--suffix226-preview"
                         | "--assembly226-quote"
                         | "--verify226-quote"
+                        | "--delivery226-quote"
                         | "--partial288-custody-quote"
                         | "--accounts288-custody-quote"
                         | "--interval141-third-quote"
@@ -3074,7 +3092,7 @@ pub fn run() -> Result<()> {
                 .map_err(|_| anyhow::anyhow!("invalid controller name"))?,
         ),
         Some(_) => bail!(
-            "use --as-controller UNIT, --full-replay-quote, --full256-quote, --full258-quote, --full260-quote, --delivery252-quote, --delivery261-quote, --replay296-quote, --focused230-quote, --hourly230-quote, --hourly230-second-quote, --first7871-230-quote, --v1627-230-quote, --next-v1627-230-quote, --retry-next-v1627-230-quote, --focused258-quote, --focused260-quote, --overlap266-quote, --focused296-quote, --trace296-quote, --feature296-quote, --suffix226-preview, --interval141-third-quote, --interval141-fourth-quote, --interval141-fifth-quote, --interval141-sixth-quote or --interval141-seventh-quote"
+            "use --as-controller UNIT, --full-replay-quote, --full256-quote, --full258-quote, --full260-quote, --delivery226-quote, --delivery252-quote, --delivery261-quote, --replay296-quote, --focused230-quote, --hourly230-quote, --hourly230-second-quote, --first7871-230-quote, --v1627-230-quote, --next-v1627-230-quote, --retry-next-v1627-230-quote, --focused258-quote, --focused260-quote, --overlap266-quote, --focused296-quote, --trace296-quote, --feature296-quote, --suffix226-preview, --interval141-third-quote, --interval141-fourth-quote, --interval141-fifth-quote, --interval141-sixth-quote or --interval141-seventh-quote"
         ),
     };
     let synchronize = match args.next() {
@@ -3196,6 +3214,8 @@ pub fn run() -> Result<()> {
         }
         Some(flag) if flag == "--assembly226-quote" => assembly226::preparation(&mut native)
             .and_then(|proof| measure(&mut native, None, Some(Quote::Assembly226(proof)))),
+        Some(flag) if flag == "--delivery226-quote" => delivery226::preparation(&mut native)
+            .and_then(|proof| measure(&mut native, None, Some(Quote::Delivery226(proof)))),
         Some(flag) if flag == "--verify226-quote" => assembly226::closed(&mut native)
             .and_then(|proof| measure(&mut native, None, Some(Quote::Verify226(proof)))),
         Some(flag) if flag == "--partial288-custody-quote" => holding288::preparation()
