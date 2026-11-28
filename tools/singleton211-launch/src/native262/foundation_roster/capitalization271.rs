@@ -48,7 +48,20 @@ pub(super) const RUNTIME_COMPARISON: Scope = Scope {
     terminal_schema: "foundation-epoch271-v1814-comparison-terminal-v1",
 };
 
-pub(super) const SCOPES: [&Scope; 3] = [&CAPITALIZATION, &REWARD_BUDGET, &RUNTIME_COMPARISON];
+pub(super) const RUNTIME_STREAMING: Scope = Scope {
+    unit: "horizon-perf-epoch271-v1814@v2.service",
+    guard: "horizon-271-v1814-protective-v2",
+    guard_service: "horizon-271-v1814-protective-v2.service",
+    guard_binary: "/var/lib/jetstreamer/horizon271-v1814-guard-v2/guard",
+    state: "/var/lib/jetstreamer/horizon271-v1814-runtime-v2",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-271-v1814-v2",
+    node: "/var/lib/jetstreamer/horizon271-v1814-streaming-node-v1/jetstreamer-node",
+    terminal_schema: "foundation-epoch271-v1814-streaming-terminal-v1",
+};
+
+pub(super) const SCOPES: [&Scope; 4] = [
+    &CAPITALIZATION, &REWARD_BUDGET, &RUNTIME_COMPARISON, &RUNTIME_STREAMING,
+];
 
 const MEMORY: u64 = 192 << 30;
 const DISK: u64 = 245_000_000_000;
@@ -155,12 +168,24 @@ pub(super) fn release_observation(
     Ok(Some(reference))
 }
 
-pub(super) fn runtime_comparison_predecessor(n: &mut Native) -> Result<Bound> {
-    let (reference, producer) = drained(n, &REWARD_BUDGET)?;
+pub(super) fn runtime_comparison_predecessor(n: &mut Native, scope: &Scope) -> Result<Bound> {
+    let (predecessor, invocation, digest) = if scope.unit == RUNTIME_STREAMING.unit {
+        (
+            &RUNTIME_COMPARISON,
+            "bbc14d34b1b34431b851204a9532b607",
+            "d147f8525fd8bd3370ddd8f6f3cad223987292da93ed69a13ec05a36c5eeb3fb",
+        )
+    } else {
+        (
+            &REWARD_BUDGET,
+            "be263d19e89f4afeb215a6167c3ec317",
+            "53aa73eb4dd1c5c0df8095bcaea6df302f8d905009317dbff7b5db0ba41eef9a",
+        )
+    };
+    let (reference, producer) = drained(n, predecessor)?;
     ensure!(
-        producer["InvocationID"] == "be263d19e89f4afeb215a6167c3ec317"
-            && reference.sha256 == "53aa73eb4dd1c5c0df8095bcaea6df302f8d905009317dbff7b5db0ba41eef9a",
-        "epoch 271 v1.8.14 comparison lacks the exact preceding vote mismatch and drain"
+        producer["InvocationID"] == invocation && reference.sha256 == digest,
+        "epoch 271 v1.8.14 comparison lacks the exact preceding failure and drain"
     );
     Ok(reference)
 }

@@ -45,18 +45,24 @@ runtime_comparison.PACKAGE = Path("/var/lib/jetstreamer/horizon271-v1814-runtime
 runtime_comparison.RUN_ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-271-v1814-v1")
 runtime_comparison.REGISTRATION = runtime_comparison.PACKAGE / "cadence-registration-v2.json"
 
+runtime_streaming = independent_observer()
+runtime_streaming.UNIT = "horizon-perf-epoch271-v1814@v2.service"
+runtime_streaming.PACKAGE = Path("/var/lib/jetstreamer/horizon271-v1814-runtime-v2")
+runtime_streaming.RUN_ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-271-v1814-v2")
+runtime_streaming.REGISTRATION = runtime_streaming.PACKAGE / "cadence-registration-v2.json"
+
 
 def configuration():
     return (
         observer.configuration() + priority.configuration() + budget.configuration()
-        + runtime_comparison.configuration()
+        + runtime_comparison.configuration() + runtime_streaming.configuration()
     )
 
 
 def owns(row):
     return (
         observer.owns(row) or priority.owns(row) or budget.owns(row)
-        or runtime_comparison.owns(row)
+        or runtime_comparison.owns(row) or runtime_streaming.owns(row)
     )
 
 
@@ -80,9 +86,10 @@ def gate(plan):
             "Check the recovered payout budget against the signed child Bank hash and the next hourly checkpoint."
         )
 
-    runtime_comparison.gate(plan)
-    if runtime_comparison.REGISTRATION.is_file() and not (runtime_comparison.PACKAGE / "terminal.json").is_file():
-        plan["gates"]["271"]["next_action"] = (
-            "Check the three native v1.8.14 feature activations against the signed child Bank "
-            "and the authenticated hourly accounts checkpoint."
-        )
+    for comparison in (runtime_comparison, runtime_streaming):
+        comparison.gate(plan)
+        if comparison.REGISTRATION.is_file() and not (comparison.PACKAGE / "terminal.json").is_file():
+            plan["gates"]["271"]["next_action"] = (
+                "Check the three native v1.8.14 feature activations against the signed child Bank "
+                "and the authenticated hourly accounts checkpoint."
+            )

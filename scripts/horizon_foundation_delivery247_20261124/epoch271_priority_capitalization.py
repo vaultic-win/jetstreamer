@@ -39,6 +39,8 @@ CAPITALIZATION_STATE = STATE
 BUDGET_STATE = V / "horizon271-priority-reward-budget-replay-v1"
 BUDGET_COMPARISON = False
 RUNTIME_COMPARISON = False
+RUNTIME_STREAMING = False
+RUNTIME_STATE = V / "horizon271-v1814-runtime-v1"
 RUNTIME_STATUS = V / "horizon271-v1814-repair-status-v1/completion.json"
 RUNTIME_PREDECESSOR = {
     "path": str(BUDGET_STATE / "terminal.json"),
@@ -59,18 +61,27 @@ def select_reward_budget():
     GUARD_BINARY = V / "horizon271-priority-reward-budget-guard-v1-qualified/guard"
 
 
-def select_runtime_comparison():
-    global RUNTIME_COMPARISON, STATE, ROOT, UNIT, GUARD, TIMER, TOKENS, WORKER, NODE, GUARD_BINARY
+def select_runtime_comparison(streaming=False):
+    global RUNTIME_COMPARISON, RUNTIME_STREAMING, RUNTIME_PREDECESSOR
+    global STATE, ROOT, UNIT, GUARD, TIMER, TOKENS, WORKER, NODE, GUARD_BINARY
     RUNTIME_COMPARISON = True
-    STATE = V / "horizon271-v1814-runtime-v1"
-    ROOT = ROOT.parent / "qualification-271-v1814-v1"
-    UNIT = "horizon-perf-epoch271-v1814@v1.service"
-    GUARD = "horizon-271-v1814-protective-v1.service"
+    RUNTIME_STREAMING = streaming
+    version = 2 if streaming else 1
+    STATE = V / f"horizon271-v1814-runtime-v{version}"
+    ROOT = ROOT.parent / f"qualification-271-v1814-v{version}"
+    UNIT = f"horizon-perf-epoch271-v1814@v{version}.service"
+    GUARD = f"horizon-271-v1814-protective-v{version}.service"
     TIMER = GUARD.replace(".service", ".timer")
-    TOKENS = V / "horizon271-v1814-tokens-v1"
+    TOKENS = V / f"horizon271-v1814-tokens-v{version}"
     WORKER = V / "horizon271-v1814-worker-v1/jetstreamer-historical-worker-v1-8-14"
     NODE = V / "horizon271-v1814-node-f857c1b6-v1/jetstreamer-node"
-    GUARD_BINARY = V / "horizon271-v1814-guard-v1/guard"
+    GUARD_BINARY = V / f"horizon271-v1814-guard-v{version}/guard"
+    if streaming:
+        NODE = V / "horizon271-v1814-streaming-node-v1/jetstreamer-node"
+        RUNTIME_PREDECESSOR = {
+            "path": str(RUNTIME_STATE / "terminal.json"),
+            "sha256": "d147f8525fd8bd3370ddd8f6f3cad223987292da93ed69a13ec05a36c5eeb3fb",
+        }
 
 
 def git(*args):
@@ -91,8 +102,9 @@ def source_pin(ops):
         assert not git("diff", "--name-only", node["revision"], revision, "--", *node["source_paths"])
         guard = ops.bound(ops.ref(GUARD_BINARY.parent / "build.json"))
         git("merge-base", "--is-ancestor", guard["source_commit"], revision)
+        patch_name = "epoch271-v1814-streaming-guard.patch" if RUNTIME_STREAMING else "epoch271-v1814-guard.patch"
         assert not git("diff", "--name-only", guard["source_commit"], revision, "--",
-                       f"{SCRIPTS}/epoch271-v1814-guard.patch")
+                       f"{SCRIPTS}/{patch_name}")
         sources = ("historical-runtime/v1_8_14", "historical-runtime/v1_8_11")
     else:
         assert build["features"] == ["epoch271-boundary-trace"] and build["stdout_protocol_equal_to_reference"]
@@ -116,9 +128,15 @@ def inputs(ops):
     if RUNTIME_COMPARISON:
         terminal = RUNTIME_PREDECESSOR
         previous = ops.bound(terminal)
-        assert previous["staking_and_voting_reward_tuples_match"]
+        if RUNTIME_STREAMING:
+            assert previous["parent_verified"] and not previous["child_bank_freeze_observed"]
+            assert previous["first_divergent_slot"] == 117072004
+            assert "67108864-byte compatibility limit" in previous["failure"]
+        else:
+            assert previous["staking_and_voting_reward_tuples_match"]
         assert previous["producer"] == ops.props(previous["producer"]["Id"], list(previous["producer"]))
-        assert previous["timer_drained"]["ActiveState"] == previous["guard_drained"]["ActiveState"] == "inactive"
+        assert previous["timer_drained"]["ActiveState"] == "inactive"
+        assert previous["guard_drained"]["ActiveState"] in ("inactive", "failed")
         node_build = ops.bound(ops.ref(NODE.parent / "source-equivalence.json"))
         assert node["sha256"] == node_build["artifact"]["sha256"]
     elif BUDGET_COMPARISON:
@@ -288,7 +306,10 @@ def install_adapter(ops, branch, adapter):
         existing = STATE / "cadence-deployment-v2.json"
         backup = STATE / "cadence-adapter.before-v2.py"
     else:
-        if RUNTIME_COMPARISON:
+        if RUNTIME_STREAMING:
+            prior = ops.bound(ops.ref(RUNTIME_STATE / "cadence-deployment.json"))
+            assert original == prior["installed"]
+        elif RUNTIME_COMPARISON:
             prior = ops.bound(ops.ref(BUDGET_STATE / "cadence-deployment.json"))
             assert original == prior["installed"]
         elif BUDGET_COMPARISON:
@@ -433,13 +454,14 @@ def main():
     variant = parser.add_mutually_exclusive_group()
     variant.add_argument("--reward-budget", action="store_true")
     variant.add_argument("--v1814", action="store_true")
+    variant.add_argument("--v1814-streaming", action="store_true")
     args = parser.parse_args()
     if args.reward_budget:
         assert args.action in ("prepare", "launch")
         select_reward_budget()
-    if args.v1814:
+    if args.v1814 or args.v1814_streaming:
         assert args.action in ("prepare", "launch")
-        select_runtime_comparison()
+        select_runtime_comparison(streaming=args.v1814_streaming)
     assert __debug__ and os.geteuid() == 0
     os.umask(0o077)
     kit = load("priority_271_launch_kit", V / "horizon271-europe-bounded-v287/admit.py")
@@ -447,9 +469,10 @@ def main():
     roster = archive = None
     if args.action == "launch":
         if RUNTIME_COMPARISON:
-            tool = V / "horizon271-v1814-roster-v1/horizon-native262-foundation-roster"
+            version = 2 if RUNTIME_STREAMING else 1
+            tool = V / f"horizon271-v1814-roster-v{version}/horizon-native262-foundation-roster"
             roster_image = sealed_image(kit.ops, tool)
-            quote = "--runtime-comparison271-quote"
+            quote = "--runtime-streaming271-quote" if RUNTIME_STREAMING else "--runtime-comparison271-quote"
         elif BUDGET_COMPARISON:
             tool = V / "horizon271-current-roster-budget-v1/horizon-native262-foundation-roster"
             roster_image = sealed_image(kit.ops, tool)
