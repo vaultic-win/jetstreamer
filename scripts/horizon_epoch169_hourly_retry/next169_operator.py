@@ -9,6 +9,7 @@ import runpy
 import stat
 import subprocess
 import sys
+from types import SimpleNamespace
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
@@ -83,68 +84,85 @@ def history():
     return info,model,end,typed
 
 
-def inputs():
-    meta=list(map(bind,META));banks=list(map(bind,BANKS))
-    check=bind(TERMINAL_READ);custody=bind(CUSTODY)
+def inputs(route=None):
+    if route is None:
+        route = interval()
+    meta=list(map(bind,route.metadata));banks=list(map(bind,route.banks))
+    check=bind(route.terminal_read);custody=bind(route.custody)
     names=[]
-    for i,(slot,generation,size) in enumerate(zip((FIRST-1,LAST),GENERATIONS,SIZES)):
+    for i,(slot,generation,size) in enumerate(zip((route.first-1,route.last),route.generations,route.sizes)):
         m,b=meta[i],banks[i]
         bank,raw=b["bank"],b["raw_archive_readback"]
         name=f"snapshot-{slot}-{b['accounts_hash']}.tar.zst"
-        need(b["source"]==m and b["snapshot_version"]=="1.2.0" and not b["new_snapshot_files"] and Path(m["name"]).name==name
-             and b["slot"]==bank["slot"]==slot and bank["epoch"]==169 and bank["slot_complete"] and bank["max_tick_height"]==bank["tick_height"]
+        need(b["source"]==m and route.streamed(b,i,slot) and Path(m["name"]).name==name
+             and bank["slot"]==slot and bank["epoch"]==169 and bank["slot_complete"] and bank["max_tick_height"]==bank["tick_height"]
              and m["bucket"]=="mainnet-beta-ledger-us-ny5" and m["size"]==raw["bytes"]==size and int(m["generation"])==generation
              and m["storage_url"]==f"gs://{m['bucket']}/{m['name']}#{generation}"
              and all(m[k]==raw[k] for k in ("md5_hash","crc32c_hash")), "different generation, complete Bank or archive")
         names.append(name)
     path=Path(custody["destination"]);f=custody["file"];s=path.lstat()
-    need(path==ROOTS/"epoch-169-input"/names[0] and path.resolve()==path and s.st_nlink==1 and stat.S_ISREG(s.st_mode)
+    need(path==route.bootstrap_dir/names[0] and path.resolve()==path and s.st_nlink==1 and stat.S_ISREG(s.st_mode)
          and [f[k] for k in ("device","inode","size","mtime_ns","uid","mode")]==[s.st_dev,s.st_ino,s.st_size,s.st_mtime_ns,s.st_uid,stat.S_IMODE(s.st_mode)]
-         and f["uid"]==1001 and f["mode"]==0o600 and f["size"]==SIZES[0] and custody["snapshot_slot"]==FIRST-1
-         and custody["versioned_uri"]==meta[0]["storage_url"]==custody["remote_object"]["versioned_uri"] and custody["generation"]==GENERATIONS[0]
+         and f["uid"]==1001 and f["mode"]==0o600 and f["size"]==route.sizes[0] and custody["snapshot_slot"]==route.first-1
+         and custody["versioned_uri"]==meta[0]["storage_url"]==custody["remote_object"]["versioned_uri"] and custody["generation"]==route.generations[0]
          and f["sha256"]==banks[0]["raw_archive_readback"]["sha256"] and f["md5_base64"]==meta[0]["md5_hash"]
-         and f["crc32c_base64"]==meta[0]["crc32c_hash"] and check["witness"]==BANKS[1] and check["exit"]==0
+         and f["crc32c_base64"]==meta[0]["crc32c_hash"] and check["witness"]==route.banks[1] and check["exit"]==0
          and check["source"]==meta[1] and check["raw_archive_readback"]==banks[1]["raw_archive_readback"]
          and check["pid1"]["INVOCATION_ID"]==banks[1]["invocation_id"],"different bootstrap inode or remote terminal read")
     return path,names,meta,banks
 
 
-def build_scope(revision, save):
-    info,old,end,typed=history()
-    snap,names,meta,banks=inputs()
+def original_stream(witness, index, slot):
+    return witness["slot"] == slot and witness["snapshot_version"] == "1.2.0" and not witness["new_snapshot_files"]
+
+
+def interval():
+    return SimpleNamespace(base=BASE, run=RUN, pkg=PKG, unit=UNIT, alias=ALIAS, field=FIELD, first=FIRST, last=LAST,
+        native=NATIVE, previous_root=OLD, previous_pkg=OLD_PKG, previous_alias=prior.ALIAS, previous_run=prior.RUN,
+        interface=INTERFACE, terminal=HISTORY, held=HELD, grant=GRANT, lease=LEASE, custody=CUSTODY,
+        metadata=META, banks=BANKS, terminal_read=TERMINAL_READ, validation=VALIDATION, seal=SEAL,
+        gate=GATE, guard=GUARD, generations=GENERATIONS, sizes=SIZES, bootstrap_dir=ROOTS/"epoch-169-input",
+        streamed=original_stream, history=history, inputs=inputs, members=members, sources=[])
+
+
+def build_scope(revision, save, route=None):
+    if route is None:
+        route = interval()
+    info,old,end,typed=route.history()
+    snap,names,meta,banks=route.inputs()
     bank=typed["terminal"]; raw=banks[0]["bank"]
     need(bank["accounts_hash"]==banks[0]["accounts_hash"] and all(bank[k]==raw[k] for k in prior.BANK_FIELDS)
-         and end["terminal_bank"]["source"]==BANKS[0]["path"],"predecessor terminal differs from restored Bank")
-    seal=bind(SEAL);proof=bind(VALIDATION)
-    need(proof["seal"]==SEAL and proof["guard"]==GUARD and proof["hold"]==GATE and not proof["production_started"]
-         and seal["destination"]==str(BASE/"static-v1") and bind(reference(BASE/"static-v1/SOURCE.json"))["source_commit"]==NATIVE
+         and end["terminal_bank"]["source"]==route.banks[0]["path"],"predecessor terminal differs from restored Bank")
+    seal=bind(route.seal);proof=bind(route.validation)
+    need(proof["seal"]==route.seal and proof["guard"]==route.guard and proof["hold"]==route.gate and not proof["production_started"]
+         and seal["destination"]==str(route.base/"static-v1") and bind(reference(route.base/"static-v1/SOURCE.json"))["source_commit"]==route.native
          and [(c["name"],c["exit"]) for c in proof["cases"]]==[("exact",0),("foreign-unit",1),("previous-unit",1),("other-root",1),("oversize",1),("low-floor",1)]
-         and all(digest(Path(r["path"]))==r["sha256"] for r in (GATE,GUARD,old["node"],old["capped_worker"])), "unqualified route binaries")
-    cert=save(BASE/"checkpoints.txt",("\n".join(names)+"\n").encode())
-    source=save(BASE/"SOURCE_PACKET.json",dict(schema="horizon-169-from-73252243-source-v1",first_slot=FIRST,last_slot=LAST,
-        position_count=LAST-FIRST+1,source_commit=revision,previous_interface=INTERFACE,previous_terminal=HISTORY,previous_held=HELD,
-        previous_grant=GRANT,previous_lease=LEASE,previous_manifest_sha256=end["archive"]["manifest_sha256"],
-        checkpoint_names=cert,pinned_gcs_metadata=META,bootstrap_custody=CUSTODY,full_bank_witnesses=BANKS,
-        terminal_stream_completion=TERMINAL_READ,native_guard_validation=VALIDATION,native_source=NATIVE,
+         and all(digest(Path(r["path"]))==r["sha256"] for r in (route.gate,route.guard,old["node"],old["capped_worker"])), "unqualified route binaries")
+    cert=save(route.base/"checkpoints.txt",("\n".join(names)+"\n").encode())
+    source=save(route.base/"SOURCE_PACKET.json",dict(schema=f"horizon-169-from-{route.first-1}-source-v1",first_slot=route.first,last_slot=route.last,
+        position_count=route.last-route.first+1,source_commit=revision,previous_interface=route.interface,previous_terminal=route.terminal,previous_held=route.held,
+        previous_grant=route.grant,previous_lease=route.lease,previous_manifest_sha256=end["archive"]["manifest_sha256"],
+        checkpoint_names=cert,pinned_gcs_metadata=route.metadata,bootstrap_custody=route.custody,full_bank_witnesses=route.banks,
+        terminal_stream_completion=route.terminal_read,native_guard_validation=route.validation,native_source=route.native,
         r2_mutations=False,archive_publication_authorized=False),0o400)
     profile=deepcopy(old["profile"])
     fresh=[]
     sources=old["profile"]["readonly_projections"]
     old_name=Path(bind(old["bootstrap"]["witness"])["source"]["name"]).name
     for row in sources:
-        target=row["readonly_view"].replace(prior.ALIAS,ALIAS).replace(str(prior.RUN),str(RUN))
+        target=row["readonly_view"].replace(route.previous_alias,route.alias).replace(str(route.previous_run),str(route.run))
         projected=Path(target)
         if row.get("role"):
-            need(projected==Path(ALIAS)/"barrier" and row["source"]==str(OLD/"barrier"),"different invocation gate")
-            fresh.append(dict(source=str(BASE/"barrier"),readonly_view=target,role=row["role"]))
+            need(projected==Path(route.alias)/"barrier" and row["source"]==str(route.previous_root/"barrier"),"different invocation gate")
+            fresh.append(dict(source=str(route.base/"barrier"),readonly_view=target,role=row["role"]))
             continue
         path=Path(row["source"])
         if projected.name==old_name:
-            path=snap;target=str(Path(ALIAS)/names[0])
+            path=snap;target=str(Path(route.alias)/names[0])
         elif projected.name=="canonical-hashes.txt":
             path=Path(cert["path"])
         elif projected.name=="hold":
-            path=Path(GATE["path"])
+            path=Path(route.gate["path"])
         else:
             need(prior.identity(path)==row["identity"],"changed retained ledger input "+str(path))
         fresh.append(dict(source=str(path),readonly_view=target,identity=prior.identity(path)))
@@ -152,21 +170,21 @@ def build_scope(revision, save):
          and digest(next(Path(r["source"]) for r in fresh if r["readonly_view"].endswith("/genesis.tar.bz2")))==old["genesis_sha256"],
          "incomplete ledger projections")
     def relocate(v):
-        return v.replace(prior.ALIAS,ALIAS).replace(str(prior.RUN),str(RUN)).replace(old_name,names[0])
+        return v.replace(route.previous_alias,route.alias).replace(str(route.previous_run),str(route.run)).replace(old_name,names[0])
     profile["main_argv"]=list(map(relocate,profile["main_argv"]))
     profile["actual_node_argv"]=list(map(relocate,profile["actual_node_argv"]))
-    need(profile["actual_node_argv"][-1]=="--qualification-end-slot=73252243","unknown command boundary")
-    profile["actual_node_argv"][-1]=f"--qualification-end-slot={LAST}"
+    need(profile["actual_node_argv"][-1]==f"--qualification-end-slot={route.first-1}","unknown command boundary")
+    profile["actual_node_argv"][-1]=f"--qualification-end-slot={route.last}"
     profile["environment"]={k:relocate(v) for k,v in profile["environment"].items()}
     profile["readonly_projections"]=fresh
-    return dict(schema="horizon-169-following-compact-private-v1",unit=UNIT,source_commit=revision,native_source=NATIVE,first_slot=FIRST,last_slot=LAST,
-             position_count=LAST-FIRST+1,genesis_sha256=old["genesis_sha256"],node=old["node"],capped_worker=old["capped_worker"],
-             node_package=old["node_package"],first_hourly_gate=GATE,first_hourly_guard=GUARD,guard_deployment=SEAL,
-             native_guard_validation=VALIDATION,previous=HISTORY,previous_held=HELD,previous_grant=GRANT,previous_lease=LEASE,previous_scope=info["scope"],
-             previous_interface=INTERFACE,previous_archive_sha256=end["archive"]["sha256"],previous_manifest_sha256=end["archive"]["manifest_sha256"],
+    return dict(schema="horizon-169-following-compact-private-v1",unit=route.unit,source_commit=revision,native_source=route.native,first_slot=route.first,last_slot=route.last,
+             position_count=route.last-route.first+1,genesis_sha256=old["genesis_sha256"],node=old["node"],capped_worker=old["capped_worker"],
+             node_package=old["node_package"],first_hourly_gate=route.gate,first_hourly_guard=route.guard,guard_deployment=route.seal,
+             native_guard_validation=route.validation,previous=route.terminal,previous_held=route.held,previous_grant=route.grant,previous_lease=route.lease,previous_scope=info["scope"],
+             previous_interface=route.interface,previous_archive_sha256=end["archive"]["sha256"],previous_manifest_sha256=end["archive"]["manifest_sha256"],
              previous_bank=bank,source_packet=source,checkpoint_names=cert,
-             bootstrap=dict(verified_local_custody=CUSTODY,witness=BANKS[0],generation=GENERATIONS[0],sha256=banks[0]["raw_archive_readback"]["sha256"]),
-             terminal=dict(witness=BANKS[1],bank=banks[1]["bank"],accounts_hash=banks[1]["accounts_hash"],generation=GENERATIONS[1]),
+             bootstrap=dict(verified_local_custody=route.custody,witness=route.banks[0],generation=route.generations[0],sha256=banks[0]["raw_archive_readback"]["sha256"]),
+             terminal=dict(witness=route.banks[1],bank=banks[1]["bank"],accounts_hash=banks[1]["accounts_hash"],generation=route.generations[1]),
              quota=old["quota"],reduced_memory_qualification=info["reduced_memory_qualification"],profile=profile,
              canonical_publication_authorized=False,resource_credit_bytes=0)
 
@@ -220,28 +238,30 @@ def members(scope_hash):
     return result
 
 
-def prepare(revision):
-    published(revision,[Path(__file__).resolve(),HERE/"adjacent_inputs.py",HERE/"compact_adjacent_operator.py",HERE.parent/"horizon_epoch162_split_scratch/second_interval.py"])
+def prepare(revision, route=None):
+    if route is None:
+        route = interval()
+    published(revision,[Path(__file__).resolve(),HERE/"adjacent_inputs.py",HERE/"compact_adjacent_operator.py",HERE.parent/"horizon_epoch162_split_scratch/second_interval.py",*route.sources])
     repo=HERE.parents[1]
-    subprocess.run(["git","-c","safe.directory="+str(repo),"-C",str(repo),"merge-base","--is-ancestor",NATIVE,"origin/account-updates"],check=True)
-    need(os.geteuid()==0 and BASE.stat().st_uid==0 and not BASE.stat().st_mode & 0o077 and BASE.resolve()==BASE
-         and BASE.stat().st_dev==prior.PRIVATE.stat().st_dev,"unsafe successor receipts")
-    old=runpy.run_path(str(OLD_PKG/"layout.py"))
+    subprocess.run(["git","-c","safe.directory="+str(repo),"-C",str(repo),"merge-base","--is-ancestor",route.native,"origin/account-updates"],check=True)
+    need(os.geteuid()==0 and route.base.stat().st_uid==0 and not route.base.stat().st_mode & 0o077 and route.base.resolve()==route.base
+         and route.base.stat().st_dev==prior.PRIVATE.stat().st_dev,"unsafe successor receipts")
+    old=runpy.run_path(str(route.previous_pkg/"layout.py"))
     save=old["save"]
-    model=build_scope(revision,save)
-    sr=save(BASE/"SCOPE_48.json",model,0o400)
-    files=members(sr["sha256"])
+    model=build_scope(revision,save,route)
+    sr=save(route.base/"SCOPE_48.json",model,0o400)
+    files=route.members(sr["sha256"])
     ns={"__name__":"fixture"}
     exec(compile(files["layout.py"],"layout.py","exec"),ns)
-    need(ns["PKG"]==PKG and ns["RUN"]==RUN and ns["UNIT"]==UNIT and ns["DONOR"]==Path(LEASE["path"]) and ns["DONOR_SHA"]==LEASE["sha256"]
-         and ns["sources"]()==model["profile"]["readonly_projections"] and ns["profile"](44)==old["profile"](44)==bind(GRANT)["profile"],
+    need(ns["PKG"]==route.pkg and ns["RUN"]==route.run and ns["UNIT"]==route.unit and ns["DONOR"]==Path(route.lease["path"]) and ns["DONOR_SHA"]==route.lease["sha256"]
+         and ns["sources"]()==model["profile"]["readonly_projections"] and ns["profile"](44)==old["profile"](44)==bind(route.grant)["profile"],
          "wrong compact profile or sources")
     bank={"__name__":"fixture"}
     exec(compile(files["terminal_bank.py"],"terminal_bank.py","exec"),bank)
     passed=bank["fixture"]()
-    fixture=save(BASE/"NATIVE_CONTRACT_CHECK.json",dict(source=revision,scope=sr,previous=HISTORY,profile=ns["profile"](44),
+    fixture=save(route.base/"NATIVE_CONTRACT_CHECK.json",dict(source=revision,scope=sr,previous=route.terminal,profile=ns["profile"](44),
         main_argv=ns["producer_argv"](44,model,model["profile"]["readonly_projections"]),terminal_validation=passed),0o400)
-    stage=BASE/"operator-48-source"
+    stage=route.base/"operator-48-source"
     stage.mkdir(mode=0o700,exist_ok=True)
     need(stage.resolve()==stage and stage.stat().st_uid==0 and not stage.stat().st_mode & 0o077,"unsafe staging")
     targets={}
@@ -249,13 +269,13 @@ def prepare(revision):
         save(stage/name,body)
         targets[name]=stage/name,0o444
     origin=stage/"ORIGIN.json"
-    save(origin,dict(source_commit=revision,native_source=NATIVE,scope=sr,fixture=fixture,prior_operator=bind(INTERFACE)["provider"],
-        custody=CUSTODY,history=HISTORY,terminal_bank=BANKS[1],guard_deployment=SEAL))
+    save(origin,dict(source_commit=revision,native_source=route.native,scope=sr,fixture=fixture,prior_operator=bind(route.interface)["provider"],
+        custody=route.custody,history=route.terminal,terminal_bank=route.banks[1],guard_deployment=route.seal))
     targets[origin.name]=origin,0o444
-    seal=prior.shared.seal(targets,PKG,save,BASE)
-    return save(BASE/"INTERFACE_48.json",dict(field=FIELD,unit=UNIT,first_slot=FIRST,last_slot=LAST,scope=sr,provider=seal,
-        reader=reference(PKG/"status169.py"),guard=GUARD,gate=GATE,guard_validation=VALIDATION,source_packet=model["source_packet"],
-        previous=HISTORY,previous_held=HELD,previous_grant=GRANT,previous_lease=LEASE,previous_interface=INTERFACE,
+    seal=prior.shared.seal(targets,route.pkg,save,route.base)
+    return save(route.base/"INTERFACE_48.json",dict(field=route.field,unit=route.unit,first_slot=route.first,last_slot=route.last,scope=sr,provider=seal,
+        reader=reference(route.pkg/"status169.py"),guard=route.guard,gate=route.gate,guard_validation=route.validation,source_packet=model["source_packet"],
+        previous=route.terminal,previous_held=route.held,previous_grant=route.grant,previous_lease=route.lease,previous_interface=route.interface,
         bootstrap=model["bootstrap"],terminal=model["terminal"],profile=model["quota"],reduced_memory_qualification=model["reduced_memory_qualification"]),0o400)
 
 
