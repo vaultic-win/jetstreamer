@@ -25,6 +25,7 @@ CHECKPOINT_STATUS = {
     230: V / "horizon230-middle-hourly-second-runtime-v1/repair-status-after-checkpoint-v1/completion.json",
     266: V / "horizon266-hourly-checkpoint-runtime-v1/repair-status-after-checkpoint-v1/completion.json",
 }
+EPOCH271_RUNTIME_COMPARISON_STATUS = V / "horizon271-v1814-repair-status-v1/completion.json"
 FIELDS = ["Id", "InvocationID", "MainPID", "ExecMainStartTimestamp", "ActiveState",
           "SubState", "Job", "NRestarts"]
 DELIVERY_SECONDS = 10 * 3600
@@ -329,7 +330,7 @@ def adopt(statuses):
             assert completed["authenticated_exact_byte_readback"]
             assert completed["key"] == f"epoch-{epoch}.epoch-status.json"
             statuses[epoch] = ref(path)
-    for epoch, path in CHECKPOINT_STATUS.items():
+    for epoch, path in (*CHECKPOINT_STATUS.items(), (271, EPOCH271_RUNTIME_COMPARISON_STATUS)):
         if epoch not in statuses or not path.is_file():
             continue
         correction = ref(path)

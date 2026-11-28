@@ -32,6 +32,23 @@ BANK_FIELDS = ("slot", "bank_hash", "accounts_hash", "last_blockhash", "capitali
                "transaction_count", "tick_height", "slot_complete")
 
 
+HOURLY_BOOTSTRAPS = (73_773_645, 73_780_397, 73_787_145, 73_794_079)
+
+
+def route_for(slot):
+    if slot == 73_773_645:
+        return sys.modules[__name__]
+    if slot == 73_780_397:
+        import hourly170_from_73780397 as route
+    elif slot == 73_787_145:
+        import hourly170_from_73787145 as route
+    elif slot == 73_794_079:
+        import hourly170_from_73794079 as route
+    else:
+        raise ValueError("unregistered bootstrap slot " + str(slot))
+    return route
+
+
 def sealed_member(seal_ref, name):
     seal = f.read(seal_ref)
     package = Path(seal_ref["path"]).parent

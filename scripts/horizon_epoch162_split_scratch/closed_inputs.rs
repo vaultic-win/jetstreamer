@@ -36,20 +36,31 @@ mod native {
 include!("../horizon_epoch157_lanej_rotation_20261128_v1/consumer_plans.rs");
 const PRIVATE: &str = "/home/sol/.jetstreamer-private";
 const ROOT: &str = "/var/lib/jetstreamer/horizon_runtime_data";
-#[cfg(not(closed_172_probe_indexes))]
-const RECEIPTS: &str = "closed167136-input-copies-20261128-v1";
-#[cfg(closed_172_probe_indexes)]
-const RECEIPTS: &str = "closed172-probe-index-copies-20261128-v1";
 const SUCCESS: &str = "7ad2d189f7e94e70a38c781354912448";
 const FAILURE: &str = "d9b373ed55a64feb8242e02dbe79a49c";
-#[cfg(not(closed_172_probe_indexes))]
-const SCOPED: &str = include_str!("closed_inputs.json");
+#[cfg(not(any(closed_172_probe_indexes, closed_168_trace_144_inputs)))]
+const PROFILE: (&str, &str, &str) = (
+    "closed167136-input-copies-20261128-v1",
+    include_str!("closed_inputs.json"),
+    include_str!("closed_input_history.json"),
+);
 #[cfg(closed_172_probe_indexes)]
-const SCOPED: &str = include_str!("closed_172_probe_inputs.json");
-#[cfg(not(closed_172_probe_indexes))]
-const HISTORY: &str = include_str!("closed_input_history.json");
-#[cfg(closed_172_probe_indexes)]
-const HISTORY: &str = include_str!("closed_172_probe_history.json");
+const PROFILE: (&str, &str, &str) = (
+    "closed172-probe-index-copies-20261128-v1",
+    include_str!("closed_172_probe_inputs.json"),
+    include_str!("closed_172_probe_history.json"),
+);
+#[cfg(closed_168_trace_144_inputs)]
+const PROFILE: (&str, &str, &str) = (
+    "closed168-trace-144-index-inputs-20261128-v1",
+    include_str!("closed_168_trace_144_inputs.json"),
+    include_str!("closed_168_trace_144_history.json"),
+);
+#[cfg(closed_168_trace_144_inputs)]
+mod closed168_trace144;
+const RECEIPTS: &str = PROFILE.0;
+const SCOPED: &str = PROFILE.1;
+const HISTORY: &str = PROFILE.2;
 #[derive(Deserialize)]
 struct Copy {
     key: &'static str,
@@ -159,7 +170,7 @@ fn wire(text: &str, r: &Copy) -> bool {
         let p = Path::new(token);
         if p == path
             || p == dir
-            || p == parent
+            || (p == parent && (r.group != "168snap" || parent.starts_with(&owner)))
             || p == owner
             || (grand.starts_with(&owner) && p == grand)
         {
@@ -180,6 +191,8 @@ fn terms(text: &str) -> Vec<&'static str> {
 #[derive(Deserialize)]
 struct HistoricalReference {
     key: String,
+    #[serde(default)]
+    other_keys: Vec<String>,
     kind: String,
     bytes: u64,
     sha256: String,
@@ -192,9 +205,12 @@ fn historical_reference(path: &Path, target: &str) -> Result<bool> {
     let records = RECORDS
         .get_or_init(|| serde_json::from_str(HISTORY).expect("compiled historical references"));
     let Some(record) = records.get(path) else {
+        #[cfg(closed_168_trace_144_inputs)]
+        return closed168_trace144::historical_census(path, target);
+        #[cfg(not(closed_168_trace_144_inputs))]
         return Ok(false);
     };
-    if record.key != target {
+    if record.key != target && !record.other_keys.iter().any(|key| key == target) {
         return Ok(false);
     }
     let f = OpenOptions::new()
@@ -284,6 +300,14 @@ fn historical_reference(path: &Path, target: &str) -> Result<bool> {
             );
         }
         "closed status correction" | "archived resource observation" => (),
+        #[cfg(closed_168_trace_144_inputs)]
+        "closed 168 trace evidence" | "closed 144 continuation evidence" => {
+            let row = rows()
+                .iter()
+                .find(|r| r.key == target)
+                .context("unknown closed input")?;
+            closed168_trace144::owner(row)?;
+        }
         #[cfg(closed_172_probe_indexes)]
         "closed 172 diagnostic provenance" => {
             let row = rows()
@@ -399,9 +423,20 @@ fn staged(head: &Path) -> Result<(Value, BTreeMap<&'static str, Vec<String>>)> {
         }
     }
     let fleet = evidence::trusted(head)?;
+    #[cfg(not(closed_168_trace_144_inputs))]
     let s = std::str::from_utf8(&fleet)?;
-    save("current fleet", terms(s));
     let active: Value = serde_json::from_slice(&fleet)?;
+    #[cfg(closed_168_trace_144_inputs)]
+    let fleet_projection = serde_json::to_string(&closed168_trace144::actionable_fleet(&active)?)?;
+    #[cfg(closed_168_trace_144_inputs)]
+    let s = fleet_projection.as_str();
+    #[cfg(not(closed_168_trace_144_inputs))]
+    save("current fleet", terms(s));
+    #[cfg(closed_168_trace_144_inputs)]
+    save(
+        "current fleet",
+        closed168_trace144::fleet_terms(&serde_json::from_str(s)?),
+    );
     let deliveries = bound(&active["current_staged_delivery_inventory"])?;
     let staged = deliveries
         .get("staged")
@@ -438,6 +473,8 @@ fn staged(head: &Path) -> Result<(Value, BTreeMap<&'static str, Vec<String>>)> {
     ))
 }
 fn terminal(r: &Copy) -> Result<Value> {
+    #[cfg(closed_168_trace_144_inputs)]
+    closed168_trace144::owner(r)?;
     #[cfg(closed_172_probe_indexes)]
     diagnostic_owner(r)?;
     let state = evidence::props(
@@ -489,6 +526,10 @@ fn terminal(r: &Copy) -> Result<Value> {
         }
     }
 
+    #[cfg(closed_168_trace_144_inputs)]
+    if events.is_empty() && r.group == "144idx" {
+        events.push(closed168_trace144::archived_timeout(r, &state)?);
+    }
     if events.is_empty() && r.group.starts_with("136") {
         let name = match r.key {
             "99234158" => "epoch136-hourly-charge-trace-20261029-v1",
@@ -594,6 +635,8 @@ fn custody(r: &Copy, base: &Path) -> Result<Value> {
     checked_file(&full(r.kept), &r.kept_id)?;
     let pin = reference(&base.join(format!("HASH_{}.json", r.group)))?;
     let proof = bound(&pin)?;
+    #[cfg(closed_168_trace_144_inputs)]
+    closed168_trace144::checksum_booking(r, base, &proof)?;
     let retained = &proof["retained"];
     let rows = proof["targets"].as_array().context("targets")?;
     let target = rows
@@ -853,6 +896,8 @@ fn run(mode: &str, batch: &str) -> Result<Value> {
         3453440,
     )?;
     let _local = node_lock(&full("r2-receipts/local-mutation.lock"), 64512, 101135013)?;
+    #[cfg(closed_168_trace_144_inputs)]
+    let _owner_locks = closed168_trace144::locks()?;
     #[cfg(closed_172_probe_indexes)]
     let _diagnostics = [
         node_lock(

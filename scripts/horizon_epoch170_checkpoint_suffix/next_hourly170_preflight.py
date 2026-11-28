@@ -124,10 +124,9 @@ def preflight(route=n):
     parser = "horizon-170-next-parser-"+token
     with open(LOCK,"rb") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
-        import hourly170_from_73787145 as following
         funded = None
-        if route is following:
-            owner = runpy.run_path(str(route.PREVIOUS/"operator-v1/adjacent_hourly170_issuer.py"))
+        if hasattr(route, "PREVIOUS_ISSUER"):
+            owner = runpy.run_path(str(route.PREVIOUS/"operator-v1"/route.PREVIOUS_ISSUER))
             latest, provider = owner["current_provider"]()
             writer, _ = owner["writer"]()
             roster = runpy.run_path(str(latest/"capacity.py"))["whole_roster"]()
@@ -225,11 +224,7 @@ assert not any((r/'scratch').iterdir())
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bootstrap-slot", type=int, choices=(73_773_645, 73_780_397, 73_787_145), default=73_773_645)
+    parser.add_argument("--bootstrap-slot", type=int, choices=n.HOURLY_BOOTSTRAPS, default=73_773_645)
     args = parser.parse_args()
-    route = n
-    if args.bootstrap_slot == 73_780_397:
-        import hourly170_from_73780397 as route
-    elif args.bootstrap_slot == 73_787_145:
-        import hourly170_from_73787145 as route
+    route = n.route_for(args.bootstrap_slot)
     print(json.dumps(preflight(route), sort_keys=True))

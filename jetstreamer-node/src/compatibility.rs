@@ -1430,6 +1430,40 @@ pub static SOLANA_V1_8_11_RUNTIME: RuntimeDescriptor = RuntimeDescriptor {
     }),
 };
 
+#[cfg(feature = "epoch271-v1-8-14-diagnostic")]
+pub(crate) const EPOCH271_V1814_BOOTSTRAP: Slot = 117_070_995;
+#[cfg(feature = "epoch271-v1-8-14-diagnostic")]
+pub(crate) const EPOCH271_V1814_OUTPUT_START: Slot = 117_072_000;
+#[cfg(feature = "epoch271-v1-8-14-diagnostic")]
+pub(crate) const EPOCH271_V1814_TERMINAL: Slot = 117_081_376;
+
+#[cfg(feature = "epoch271-v1-8-14-diagnostic")]
+pub static SOLANA_V1_8_14_RUNTIME: RuntimeDescriptor = RuntimeDescriptor {
+    backend: RuntimeBackend::SolanaV1_8_11,
+    identity: RuntimeIdentity {
+        name: "solana-v1.8.14",
+        revision: "9c01d90c709cc2208dbbfedb12705bbaee320c91",
+        rust_toolchain: "rustc 1.52.1 (9bc8c42bb 2021-05-09)",
+        target: Some("x86_64-unknown-linux-gnu"),
+        genesis_hash: MAINNET_GENESIS_HASH,
+    },
+    bootstrap: SOLANA_V1_8_11_RUNTIME.bootstrap,
+    worker: Some(WorkerExecutable {
+        identity: "jetstreamer-historical-worker-v1-8-14",
+        environment_override: "JETSTREAMER_HISTORICAL_WORKER_V1_8_14",
+        default_manifest_relative_path: "../historical-runtime/v1_8_14/target/release/jetstreamer-historical-worker-v1-8-14",
+    }),
+};
+
+#[cfg(feature = "epoch271-v1-8-14-diagnostic")]
+static EPOCH271_V1814_ERA: RuntimeEra = RuntimeEra {
+    name: "solana-v1.8.14-epoch271-boundary-diagnostic",
+    start_slot: EPOCH271_V1814_OUTPUT_START,
+    end_slot_exclusive: Some(EPOCH271_V1814_TERMINAL + 1),
+    backend: EraBackend::Available(&SOLANA_V1_8_14_RUNTIME),
+    admission: AdmissionLevel::Candidate,
+};
+
 pub static AGAVE_V3_RUNTIME: RuntimeDescriptor = RuntimeDescriptor {
     backend: RuntimeBackend::AgaveV3,
     identity: RuntimeIdentity {
@@ -2469,6 +2503,12 @@ fn runtime_at_for_plan(
     {
         return Ok(era);
     }
+    #[cfg(feature = "epoch271-v1-8-14-diagnostic")]
+    if matches!(scope, RuntimePlanningScope::FocusedQualification)
+        && *_range == (EPOCH271_V1814_OUTPUT_START..EPOCH271_V1814_TERMINAL + 1)
+    {
+        return Ok(&EPOCH271_V1814_ERA);
+    }
     runtime_at_for_scope(slot, scope)
 }
 
@@ -2727,6 +2767,14 @@ fn select_runtime_with_snapshot_warmup_for_scope(
         ));
     }
     let output = select_runtime_for_scope(output_range.clone(), allow_candidate_runtime, scope)?;
+    #[cfg(feature = "epoch271-v1-8-14-diagnostic")]
+    if std::ptr::eq(output.descriptor, &SOLANA_V1_8_14_RUNTIME) {
+        return if replay_start == EPOCH271_V1814_BOOTSTRAP + 1 {
+            Ok(output)
+        } else {
+            Err("the epoch 271 v1.8.14 diagnostic requires the exact replay start".into())
+        };
+    }
     if replay_start == output_range.start {
         return Ok(output);
     }

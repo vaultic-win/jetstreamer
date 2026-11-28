@@ -59,9 +59,9 @@ def prepare(build_ref, route=interval):
     if route is interval:
         checkpoints = pair['checkpoints']
     else:
-        import hourly170_from_73787145 as following
-        need(route is following and build['source_pair'] == following.PAIR, "different successor source receipt")
-        checkpoints = [pair['bootstrap'], pair['following_terminal']]
+        need(build['source_pair'] == route.PAIR, "different successor source receipt")
+        end = 'terminal' if 'terminal' in pair else 'following_terminal'
+        checkpoints = [pair['bootstrap'], pair[end]]
     need(build['schema'] == f"horizon-170-{source['first']-1}-native-build-v1" and not build['production_launch'] and
          len(build['tests']) == 2 and all('test result: ok.' in t and '0 failed' in t for t in build['tests']) and
          set(build['outputs']) == {'gate', 'guard'} and
@@ -92,12 +92,11 @@ def prepare(build_ref, route=interval):
 
 
 if __name__ == '__main__':
+    from next_hourly170 import HOURLY_BOOTSTRAPS, route_for
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('build')
     parser.add_argument('sha256')
-    parser.add_argument("--bootstrap-slot", type=int, choices=(73_780_397, 73_787_145), default=73_780_397)
+    parser.add_argument("--bootstrap-slot", type=int, choices=HOURLY_BOOTSTRAPS[1:], default=73_780_397)
     args = parser.parse_args()
-    route = interval
-    if args.bootstrap_slot == 73_787_145:
-        import hourly170_from_73787145 as route
+    route = route_for(args.bootstrap_slot)
     print(json.dumps(prepare(dict(path=args.build, sha256=args.sha256), route), sort_keys=True))

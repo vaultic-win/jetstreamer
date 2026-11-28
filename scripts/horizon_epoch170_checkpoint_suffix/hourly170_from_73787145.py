@@ -29,21 +29,12 @@ OLD_ALIAS = preceding.ALIAS
 UNIT = "horizon-qualify-170-from-73787145-ram-20261128-v1.service"
 
 
-def source():
-    scope, pair, intake = read(SCOPE), read(PAIR), read(INPUT)
-    start, end = pair["bootstrap"], pair["following_terminal"]
-    previous = read(scope["source_packet"])
-    profile = scope["profile"]
-    need(pair["predecessor_interface"] == SCOPE and pair["predecessor_invocation"] == IID
-         and read(pair["predecessor_actor"])["producer_invocation_id"] == IID
-         and read(pair["predecessor_sources"])["endpoints"] == previous["endpoints"]
-         and profile["sealed_package"] == PACKAGE and profile["checkpoints"] == [start["name"]]
-         and previous["endpoints"][-1] == start and (start["slot"], end["slot"]) == SLOTS
-         and scope["last"] + 1 == pair["first"] == SLOTS[0] + 1 and pair["last"] == end["slot"]
-         and pair["positions"] == end["slot"] - start["slot"] and intake["source_pair"] == PAIR
-         and intake["generation"] == GENERATIONS[0] and intake["bytes"] == LENGTHS[0],
-         "different source pair, snapshot custody or preceding interval")
-    for point, generation, length in zip((start, end), GENERATIONS, LENGTHS, strict=True):
+PREVIOUS_ISSUER = "adjacent_hourly170_issuer.py"
+CHECKPOINT_PROOFS = True
+
+
+def checked_vote_endpoints(points, generations, lengths):
+    for point, generation, length in zip(points, generations, lengths, strict=True):
         md, vote = read(point["metadata"]), read(point["vote"])
         need(md["bucket"] == "mainnet-beta-ledger-us-ny5" and md["name"] == "73439777/hourly/" + point["name"]
              and int(md["generation"]) == generation and int(md["size"]) == point["length"] == length
@@ -60,6 +51,23 @@ def source():
              and finalized["meta"]["err"] is None and signatures[0] == vote["vote_signature"]
              and native["sigverifyStatus"] == ["pass"] * len(signatures),
              "different finalized vote, native signature verification or blockhash")
+
+
+def source():
+    scope, pair, intake = read(SCOPE), read(PAIR), read(INPUT)
+    start, end = pair["bootstrap"], pair["following_terminal"]
+    previous = read(scope["source_packet"])
+    profile = scope["profile"]
+    need(pair["predecessor_interface"] == SCOPE and pair["predecessor_invocation"] == IID
+         and read(pair["predecessor_actor"])["producer_invocation_id"] == IID
+         and read(pair["predecessor_sources"])["endpoints"] == previous["endpoints"]
+         and profile["sealed_package"] == PACKAGE and profile["checkpoints"] == [start["name"]]
+         and previous["endpoints"][-1] == start and (start["slot"], end["slot"]) == SLOTS
+         and scope["last"] + 1 == pair["first"] == SLOTS[0] + 1 and pair["last"] == end["slot"]
+         and pair["positions"] == end["slot"] - start["slot"] and intake["source_pair"] == PAIR
+         and intake["generation"] == GENERATIONS[0] and intake["bytes"] == LENGTHS[0],
+         "different source pair, snapshot custody or preceding interval")
+    checked_vote_endpoints((start, end), GENERATIONS, LENGTHS)
     run = Path(scope["run"]).with_name("from-73787145-to-73794079-ram-v1")
     return dict(schema="horizon-170-next-private-hourly-source-v1", previous=SCOPE, pins=PAIR,
                 preceding_invocation=IID, route=UNIT, run=str(run), alias=ALIAS, first=pair["first"], last=pair["last"],
@@ -86,16 +94,17 @@ def local_bootstrap(custody, endpoint):
     return result
 
 
-def confirm_preflight_booking(whole, previous, staged):
+def confirm_preflight_booking(whole, previous, staged, *, scope=SCOPE, invocation=IID,
+                              accounting="adjacent_hourly170", source_reader=source):
     ready = read(previous)
     closed, drained, layout = read(ready["custody"]), read(ready["drain"]), read(staged)
-    row = whole["adjacent_hourly170_accounting"]
+    row = whole[accounting+"_accounting"]
     actor = row["actor"]
     require = read(row["intent"])
     need(not whole["preparation_only"] and whole["resource_credit_bytes"] == 0
-         and row["producer_booking_reused"] and row["scope"] == actor["interface"] == require["interface"] == SCOPE
+         and row["producer_booking_reused"] and row["scope"] == actor["interface"] == require["interface"] == scope
          and not any(row[k] for k in ("resident_credit", "additional_ram", "additional_home"))
-         and actor["phase"] == "terminal" and actor["invocation"] == closed["bindings"]["invocation"] == IID
+         and actor["phase"] == "terminal" and actor["invocation"] == closed["bindings"]["invocation"] == invocation
          and actor["actor"] == closed["bindings"]["actor"] and actor["release"] == closed["bindings"]["release"]
          and actor["native_terminal"] == closed["native_producer"]["producer"]
          and drained["custody"] == ready["custody"] and drained["guard_plan"] == actor["guard_plan"]
@@ -105,7 +114,7 @@ def confirm_preflight_booking(whole, previous, staged):
          and row["guard_memory"] == 1 << 30 and row["home_growth"] == 8 << 30
          and layout["predecessor"] == previous and layout["no_replay_started"] and not layout["release_created"]
          and layout["scratch_unmounted_and_empty"] and 0 < layout["allocated"] <= 256 << 10
-         and layout["directories"][2]["path"] == source()["run"],
+         and layout["directories"][2]["path"] == source_reader()["run"],
          "workerless preflight lacks the predecessor's retained booking, custody or drain")
     runway = whole["fifth162_simultaneous_runways"]
     need(runway["epoch170"] == row["home_growth"] and runway["total"] ==
@@ -114,12 +123,14 @@ def confirm_preflight_booking(whole, previous, staged):
          "workerless preflight does not preserve the live sibling runways")
 
 
-def preflight_funding(whole, previous, staged):
-    confirm_preflight_booking(whole, previous, staged)
+def preflight_funding(whole, previous, staged, *, scope=SCOPE, invocation=IID,
+                      accounting="adjacent_hourly170", source_reader=source):
+    confirm_preflight_booking(whole,previous,staged,scope=scope,invocation=invocation,
+                              accounting=accounting,source_reader=source_reader)
     closed = read(read(previous)["custody"])
     closed_fit = read(read(closed["reader_start"])["fit"])
     funding = closed_fit["funded_read"]
-    row = whole["adjacent_hourly170_accounting"]
+    row = whole[accounting+"_accounting"]
     old = read(read(row["intent"])["price"])
     peer = whole["base_169"]
     native = peer["native"]
@@ -128,11 +139,11 @@ def preflight_funding(whole, previous, staged):
     need(funding["fits"] and funding["resource_credit_bytes"] == 0
          and funding["original_intent"] == row["intent"]
          and funding["original_price"] == read(row["intent"])["price"]
-         and old["phase"] == "start" and old["fits"] and old["scope"] == SCOPE
+         and old["phase"] == "start" and old["fits"] and old["scope"] == scope
          and raw["producer_allowance"] == 48 << 30
          and row["producer_memory"] == old["producer_memory_max"] == cost["unrealized_producer_ram"]
          == cost["producer_memory_max"] == funding["retired_producer_bytes"] == 56 << 30
-         and native["adjacent_hourly170_residency"]["realized_bytes"] == cost["resident_ram_credit"] == 0
+         and native[accounting+"_residency"]["realized_bytes"] == cost["resident_ram_credit"] == 0
          and cost["original_guard_still_budgeted"] and row["guard_memory"] == raw["guard_sibling_allowance"]
          == old["guard_memory_max"] == funding["guard_still_charged"] == 1 << 30
          and old["producer_cpu_quota_micros"] == raw["producer_quota_micros"] == 6000000,
