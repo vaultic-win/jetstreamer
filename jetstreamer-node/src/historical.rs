@@ -214,6 +214,10 @@ const SOLANA_V1_8_11_RUST_TOOLCHAIN: &str = "rustc 1.52.1 (9bc8c42bb 2021-05-09)
 const SOLANA_V1_8_11_TARGET: &str = "x86_64-unknown-linux-gnu";
 
 fn backend_supports_entry_batches(backend_id: &str) -> bool {
+    #[cfg(feature = "epoch271-v1-8-14-diagnostic")]
+    if backend_id == SOLANA_V1_8_14_CANDIDATE.backend_id {
+        return true;
+    }
     #[cfg(feature = "epoch230-v1-6-27-diagnostic")]
     if backend_id == SOLANA_V1_6_27_BACKEND_ID {
         return true;
@@ -4259,6 +4263,8 @@ mod tests {
         assert!(backend_supports_entry_batches(SOLANA_V1_7_13_BACKEND_ID));
         assert!(backend_supports_entry_batches(SOLANA_V1_7_15_BACKEND_ID));
         assert!(backend_supports_entry_batches(SOLANA_V1_8_11_BACKEND_ID));
+        #[cfg(feature = "epoch271-v1-8-14-diagnostic")]
+        assert!(backend_supports_entry_batches(SOLANA_V1_8_14_CANDIDATE.backend_id));
         assert!(!backend_supports_entry_batches(SOLANA_V1_0_24_BACKEND_ID));
         assert!(!backend_supports_entry_batches("unknown"));
     }
