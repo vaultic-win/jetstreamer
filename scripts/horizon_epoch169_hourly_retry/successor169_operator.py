@@ -4,6 +4,7 @@ import ast
 import json
 from pathlib import Path
 import re
+import runpy
 import stat
 import sys
 
@@ -75,14 +76,18 @@ class Successor:
         info = bind(self.interface)
         model, end, held, grant, lease = map(bind, (info["scope"], self.terminal, self.held, self.grant, self.lease))
         package = bind(info["provider"])
-        event = end["pid1"]
+        reader = Path(info["reader"]["path"])
+        need(reader == self.previous_pkg/"status169.py" and previous.reference(reader) == info["reader"],
+             "different sealed terminal reader")
+        status = runpy.run_path(str(reader))
+        event = status["native_end"](status["api"](), held)
         need(package["destination"] == str(self.previous_pkg) and model["unit"] == info["unit"] == previous.UNIT
              and model["first_slot"] == previous.FIRST and model["last_slot"] == self.first-1
              and model["terminal"]["witness"] == self.banks[0] and end["private_checkpoint_matched"]
              and not end["canonical_writes"] and not end["complete_epoch"] and end["resource_credit_bytes"] == 0
              and end["held"] == grant["held"] == self.held and end["grant"] == self.grant
-             and event["INVOCATION_ID"] == held["producer_invocation_id"] == grant["iid"] == self.previous_iid
-             and event["UNIT"] == held["producer_unit"] == info["unit"] and event["MESSAGE_ID"] == "7ad2d189f7e94e70a38c781354912448"
+             and event == end["pid1"] and held["producer_invocation_id"] == grant["iid"] == self.previous_iid
+             and held["producer_unit"] == info["unit"] and event["MESSAGE_ID"] == "7ad2d189f7e94e70a38c781354912448"
              and lease["profile"] == grant["profile"] == self.profile,
              "different compact predecessor, terminal verifier or booking")
         image = Path(end["image_path"])
