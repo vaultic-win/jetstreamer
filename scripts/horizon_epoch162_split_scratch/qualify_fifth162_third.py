@@ -191,7 +191,9 @@ def run(c,rev):
     for dest in (old.shared.price.PRICE_ROOT,old.shared.price.WRITER_ROOT):overlay(scratch,dest)
     p=deploy.stage('price',c,rev,scratch);w=deploy.stage('writer',c,rev,scratch)
     price_dir=Path(p['path']).parent;writer=Path(w['path']).parent
+    sampled=dt.datetime.now(dt.timezone.utc).isoformat()
     model=runpy.run_path(str(price_dir/'capacity.py'))['complete_roster'](False,fifth162_third=True,active143_for_retry=True)
+    window=dict(started=sampled,finished=dt.datetime.now(dt.timezone.utc).isoformat())
     head=model['fleet']
     lane=model[CURRENT]
     need(model['package']==p and model['writer']==owner and model['base_169']['native']['observed_actors']==model['base_169']['observed_actors']
@@ -225,7 +227,7 @@ def run(c,rev):
     need(event.__globals__['ROOT']==op.NEW and event.__globals__['PIN']==INTERFACE['sha256'],'incorrect progress route')
     report=dict(revision=rev,interface=INTERFACE,incident=op.INCIDENT,held_indexes=pkg.INDEX,price_parent=price,writer_parent=owner,
                 writer_parent_package=ready['package'],price_members=deploy.signature(p),writer_members=deploy.signature(w),handoff=handoff,
-                fleet=head,private_mounts=True,physical_price=observed,funded_fixture=positive,checks=checks,held_failure_fixture=recovery,peer169=peer,
+                fleet=head,private_mounts=True,physical_price=observed,census_window_utc=window,funded_fixture=positive,checks=checks,held_failure_fixture=recovery,peer169=peer,
                 runways=model['fifth162_simultaneous_runways'],peer_assignments=siblings,complete_cutover=cycle,
                 next_wire_routes=wire,full_postguard=complete_price,next_observer_config=handoff['config'],retained_home=[model[k]['additional_home'] for k in ('closed_fifth_162_accounting','fifth_162_retry_accounting',CURRENT)],
                 observed_actors=model['base_169']['native']['observed_actors'],production_started=False)
