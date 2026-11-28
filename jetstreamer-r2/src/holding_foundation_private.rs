@@ -1080,6 +1080,9 @@ pub(super) async fn run(action: &str, v: Value, spec: &Bound) -> Result<()> {
     if appendvec292::command(action) {
         return appendvec292::run(action, v, spec).await;
     }
+    if accounts288::retire::command(action) {
+        return accounts288::retire::run(action, v, spec).await;
+    }
     if action == accounts288::PARK {
         return accounts288::park(v, spec).await;
     }

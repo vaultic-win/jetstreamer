@@ -11,6 +11,8 @@ use std::process::{Command, Stdio};
 
 #[path = "holding_foundation_accounts288_launch.rs"]
 pub(super) mod launch;
+#[path = "holding_foundation_accounts288_retire.rs"]
+pub(super) mod retire;
 
 pub(super) const CHECK: &str = "holding-foundation-288-accounts-check";
 pub(super) const PARK: &str = ACCOUNTS_PARK;
@@ -50,7 +52,7 @@ struct Census {
 }
 
 pub(super) fn command(action: &str) -> bool {
-    matches!(action, CHECK | PARK)
+    matches!(action, CHECK | PARK) || retire::command(action)
 }
 
 impl Shard {
