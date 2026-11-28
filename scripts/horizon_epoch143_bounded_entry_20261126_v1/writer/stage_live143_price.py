@@ -58,6 +58,13 @@ def derive(rev, parent, target, prior):
     edit(name,"    allocated = third['reserve'](final,fresh,prospective=third143)",
               """    last143 = reservation['sample_live_reservation']() if initial143 else None
     allocated = third['reserve'](final,fresh,prospective=third143, last143=last143)""")
+    edit('idle143_compute_return.py',"    allowed = third['UNITS'] if active else set()",
+         '''    allowed = set(third['UNITS']) if active else set()
+    recorder = third['recorder_status'](current)
+    if recorder['active']:
+        allowed.add(recorder['unit'])''')
+    anchor = "    return runpy.run_path(str(STOPPED.parent/'fifth162_runways.py'))['complete'](allocated)"
+    edit('capacity.py',anchor,"    third['charge_recorder'](allocated, third['recorder_status'](fresh))\n"+anchor)
     name = 'price143_floor_retry.py'
     edit(name,'def protect(core, quote, dormant=None):','def protect(core, quote, dormant=None, reservation=None, initial143=None):')
     line = '    required = max(quote["required_home"], floor + remaining)'
@@ -110,6 +117,9 @@ def make(directory, rev, parent, target, prior):
 
 
 def check_projection(whole, path, route):
+    recorder=whole['third143_exit_recorder']
+    need(recorder['memory']==48<<20 and recorder['home']==1<<20 and recorder['cpu']==50_000
+         and recorder['remaining_donor_cpu_micros']==2_050_000, 'recorder allocation missing from full roster')
     live=whole['live143_retry_reservation']
     row=whole['third_hourly_143_accounting']
     floor=whole['fifth162_simultaneous_runways']
@@ -216,7 +226,30 @@ def main():
         limit=(group/'memory.max').read_text().strip()
         need(limit.isdecimal() and 0<int(limit)<=512<<20 and (group/'memory.swap.max').read_text().strip()=='0',
              'bound the qualification under the unused retry reservation')
-        baseline=runpy.run_path(str(parent/'capacity.py'))['whole_roster']()
+        # The parent rejects the newly armed recorder. Its sealed start booked both
+        # the recorder and the idle 162 loan. Use that loan only for private fixture
+        # staging, then run a fresh full candidate census before the two lane tests.
+        evidence = read(dict(path=str(ROOT/'epoch143-third-hourly-20261128-v1/guard-retry-v2/terminal-capture-v1/CAPTURE_PRICE_1795894323696444605.json'),
+                             sha256='29d8110689af1dbe2254c3f9a744644e87f38b794801404dcd0f6da5c1396682'))
+        before=evidence['whole_roster']
+        unit='horizon-qualify-162-fifth-replay-20261128-v2.service'
+        status=subprocess.check_output(['systemctl','show',unit,'-p','ActiveState,MainPID,ControlGroup,Job'],text=True)
+        props=dict(line.split('=',1) for line in status.splitlines())
+        memory=next(int(s.split()[1])*1024 for s in Path('/proc/meminfo').read_text().splitlines() if s.startswith('MemAvailable:'))
+        need(evidence['fits'] and evidence['provider']==prior and before['writer']==writer
+             and before['base_169']['native']['fourth162_effective_cap']['selected']
+             and before['fifth_162_retry_accounting']['owner'] is None
+             and props==dict(ActiveState='inactive',MainPID='0',ControlGroup='',Job='')
+             and not os.path.lexists(EVIDENCE/'SPLIT162_ENROLLMENT.json')
+             and memory >= before['required_ram']-(54<<30)+int(limit)+evidence['additional_memory_bytes'],
+             '162 staging loan is occupied or underfunded')
+        subprocess.run(['/usr/bin/mount','-t','tmpfs','-o','size=64M,noswap,mode=0700','tmpfs','/tmp'],check=True)
+        # All fixture mounts die with this private namespace.
+        scratch=Path('/tmp')
+        overlay(scratch,parent.parent)
+        pin, members=make(scratch,rev,parent,target,prior)
+        standby=runpy.run_path(str(target/'capacity.py'))
+        baseline=standby['whole_roster']()
         idle={}
         for route, field in (('fifth162_retry','fifth_162_retry_accounting'),
                              ('checkpoint169_73265924_retry','checkpoint_169_73265924_retry_accounting')):
@@ -229,12 +262,6 @@ def main():
               if idle[route] and donor[key]['selected']]
         need(caps and baseline['available_ram'] >= baseline['required_ram']-min(caps)+int(limit)+(64<<20)
              and baseline['home_margin'] >= 2<<20 and baseline['writer']==writer, 'fixture loan is occupied or underfunded')
-        subprocess.run(['/usr/bin/mount','-t','tmpfs','-o','size=64M,noswap,mode=0700','tmpfs','/tmp'],check=True)
-        # All fixture mounts die with this private namespace.
-        scratch=Path('/tmp')
-        overlay(scratch,parent.parent)
-        pin, members=make(scratch,rev,parent,target,prior)
-        standby=runpy.run_path(str(target/'capacity.py'))
         candidates={}
         for name,route in ROUTES:
             whole=standby['complete_roster'](False,active143_for_retry=True,**{route:idle[route]})

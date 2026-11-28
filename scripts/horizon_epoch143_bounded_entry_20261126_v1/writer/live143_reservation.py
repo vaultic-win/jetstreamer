@@ -101,3 +101,65 @@ def bracket_live_reservation(whole, owner, evidence, last):
     resident = min(first['resident'], last['resident'], REBOOK_RAM)
     need(0 < occupied < TREE and resident >= 0, 'invalid 143 tree or RAM bounds')
     return occupied, resident
+
+
+RECORDER_UNIT = 'horizon-capture-143-third-hourly-exit-20261128-v1.service'
+RECORDER_ARM = dict(path=str(BASE/'guard-retry-v2/terminal-capture-v1/ARMED.json'),
+                    sha256='6f27b37b1b39ccbc1ca1381053a8679586d40da9324bfea52c201af53e882bec')
+RECORDER_BOOKING = dict(path=str(Path(RECORDER_ARM['path']).with_name('CAPTURE_PRICE_1795894323696444605.json')),
+                        sha256='29d8110689af1dbe2254c3f9a744644e87f38b794801404dcd0f6da5c1396682')
+
+
+def recorder_status(owner):
+    armed = read(RECORDER_ARM)
+    binding = armed['bindings']
+    booking = read(RECORDER_BOOKING)
+    who = armed['actor']
+    need(binding['booking'] == RECORDER_BOOKING and armed['pidfd_bound'] and armed['unit_reference_held']
+         and not armed['publication_authorized'] and armed['native']['InvocationID'] == who['producer_invocation_id']
+         and read(binding['actor']) == who and binding['interval_ordinal'] == 3 and binding['last_slot'] == 61_801_662
+         and booking['fits'] and booking['only_passive_exit_observation'] and booking['unit'] == RECORDER_UNIT
+         and (booking['additional_memory_bytes'],booking['additional_home_bytes'],booking['cpu_micros']) ==
+             (48 << 20, 1 << 20, 50_000), 'different 143 exit recorder booking')
+    state = manager(RECORDER_UNIT)
+    result = dict(unit=RECORDER_UNIT, armed=RECORDER_ARM, booking=RECORDER_BOOKING,
+                  invocation=armed['watcher_invocation'], memory=48 << 20, home=1 << 20, cpu=50_000)
+    if state['ActiveState'] in ('failed','inactive'):
+        need(not state['Job'] and not state['ControlGroup'] and state['MainPID'] == state['ControlPID'] == '0',
+             '143 exit recorder is still draining')
+        return dict(result, active=False)
+    pid = int(state['MainPID'])
+    need(owner and owner['actor'] == binding['actor'] and owner['iid'] == who['producer_invocation_id']
+         and pid > 1 and state['ActiveState'] == 'active' and state['SubState'] == 'running'
+         and state['InvocationID'] == result['invocation'] and state['ControlPID'] == '0' and not state['Job']
+         and state['ControlGroup'] == '/system.slice/'+RECORDER_UNIT and state['MemoryMax'] == str(result['memory'])
+         and state['MemorySwapMax'] == '0' and state['CPUQuotaPerSecUSec'] == '50ms',
+         'foreign 143 exit recorder or resource ceiling')
+    root = Path('/proc')/str(pid)
+    target_pid = who['producer_pid']
+    impl = Path(binding['watcher_implementation']['path'])
+    identity = process_identity(pid)
+    group = Path('/sys/fs/cgroup'+state['ControlGroup'])
+    fds = [fd for fd in (root/'fd').iterdir() if str(fd.readlink()) == 'anon_inode:[pidfd]']
+    need(identity[3] == '0::'+state['ControlGroup'] and (group/'cgroup.procs').read_text().split() == [str(pid)]
+         and (root/'exe').samefile('/usr/bin/python3') and ref(impl) == binding['watcher_implementation']
+         and os.fsencode(impl) in (root/'cmdline').read_bytes().split(b'\0') and len(fds) == 1
+         and re.search(r'^Pid:\s*'+str(target_pid)+r'$', (root/'fdinfo'/fds[0].name).read_text(), re.M)
+         and process_identity(target_pid)[0] == who['start_ticks'] and process_identity(pid) == identity,
+         'unbound 143 exit recorder process or pidfd')
+    return dict(result, active=True, pid=pid, start_ticks=identity[0], target_pid=target_pid)
+
+
+def charge_recorder(whole, recorder):
+    need('third143_exit_recorder' not in whole, 'duplicate 143 exit recorder reservation')
+    whole['required_home'] += recorder['home']
+    whole['home_margin'] = min(whole['home_margin']-recorder['home'], whole['available_home']-whole['required_home'])
+    whole['required_ram'] += recorder['memory']
+    whole['ram_margin'] = whole['available_ram']-whole['required_ram']
+    donor = whole['donor_compute']['usable_166_cpu_micros']
+    # The issued donor is gross. Its existing replay, compiler and capture reservations stay charged.
+    cpu_remaining = donor - 3_000_000 - 500_000 - 150_000 - recorder['cpu']
+    need(cpu_remaining >= 0, 'unfunded 143 exit recorder CPU')
+    whole['third143_exit_recorder'] = dict(recorder, remaining_donor_cpu_micros=cpu_remaining)
+    whole['fits'] = whole['fits'] and min(whole['ram_margin'],whole['home_margin']) >= 0
+    return whole
