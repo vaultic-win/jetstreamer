@@ -103,6 +103,23 @@ def run():
     checks['underfunded_disk']=not low['fits'] and low['home_margin']<0
     low=geom(model,model['available_home'],model['required_ram']-1)
     checks['underfunded_ram']=not low['fits'] and low['ram_margin']<0
+    settled=execute(price.price(inherited['successor169_price.py'][0].decode(),True),KEY+'_settled_price.py')
+    booking=native['raw']['joint']['original_172_accounting']
+    need(booking['phase']=='finalizing','16:48 finalizer lineage differs')
+    measured=2*G
+    actor=dict(invocation=booking['invocation_id'],lower_bytes=measured)
+    state=dict(producer_memory_max=68*G,guard_memory_max=G,nonresident_commitment=66*G,realized_bytes=measured,
+               resource_credit_bytes=0,before=actor,after=actor)
+    settlement=deepcopy(model)
+    counted=settlement['base_169']['native']
+    counted['original172_parent_residency']=state
+    counted['required_ram']-=measured
+    settlement['post_assembly_167_ram_return']=dict(retained_guard=G,newly_freed_physical_ram=0)
+    def settled_geometry(q):
+        return settled['geometry'](q,'prestart',None,q['available_home'],q['available_ram'],proposal=True)
+    need(settled_geometry(settlement)['minimum_fair_floor']==q['minimum_fair_floor'],'finalizer altered disk runway')
+    counted['required_ram']-=measured
+    checks['repeated_finalizer_residency']=refused(lambda:settled_geometry(settlement),'169 producer cap was not replaced exclusively')
     checks['unregistered_production']=refused(lambda:rules['geometry'](model,'prestart',None,model['available_home'],model['available_ram']),
                                               'wrong image or borrowed compute')
     wrong=deepcopy(model)

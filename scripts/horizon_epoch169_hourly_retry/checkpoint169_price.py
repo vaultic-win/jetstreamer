@@ -59,7 +59,7 @@ def peer(source, contract):
     return '\n\n'.join(preamble)+'\n'
 
 
-def price(source):
+def price(source, settled):
     text = renamed(source,{'successor169_':KEY+'_','successor169=':KEY+'=','successor_169_':ACCOUNT+'_',
         'from-73259077':'from-73265924','horizon-169-successor-fleet-price-v1':PRICE_SCHEMA,
         'SUCCESSOR_PRICE_DECLINED_':KEY.upper()+'_PRICE_DECLINED_'})
@@ -68,6 +68,23 @@ def price(source):
     text = one(text,'lane["charged"] and lane["writer_enrolled"]',
                'lane["charged"] and (lane["writer_enrolled"] or proposal and phase=="prestart" and not lane["owner"] and not lane["enrollment"])')
     text = one(text,'native["next_169_resident_bytes"]==0','native["next_169_resident_bytes"]==native["successor_169_resident_bytes"]==0')
+    if settled:
+        anchor = '    effective=native["adjacent_169_effective_cap"]'
+        text = one(text,anchor,anchor+'''
+    finalizer=native["original172_parent_residency"]
+    original=native["raw"]["joint"]["original_172_accounting"]
+    paid=finalizer["realized_bytes"]
+    need(0<=paid<=68*G and finalizer["producer_memory_max"]==original["producer_ram"]==68*G
+         and finalizer["guard_memory_max"]==original["guard_ram"]==G and finalizer["nonresident_commitment"]+paid==68*G
+         and not finalizer["resource_credit_bytes"] and
+         ((original["phase"]=="finalizing" and finalizer["before"]["invocation"]==finalizer["after"]["invocation"]==original["invocation_id"]
+           and paid==min(finalizer["before"]["lower_bytes"],finalizer["after"]["lower_bytes"])) or
+          (original["phase"]=="committed" and paid==0 and finalizer["before"] is finalizer["after"] is None))
+         and whole["post_assembly_167_ram_return"]["retained_guard"]==G
+         and whole["post_assembly_167_ram_return"]["newly_freed_physical_ram"]==0,
+         "different 172 residency or 167 settlement")''')
+        text = one(text,'-8*G-native["'+ACCOUNT+'_resident_bytes"]==native["required_ram"]',
+                   '-8*G-native["'+ACCOUNT+'_resident_bytes"]-paid==native["required_ram"]')
     a = text.index('    raw=native["raw"]')
     b = text.index('    # Arm the historical',a)
     return text[:a]+f'''    raw=native["raw"]
@@ -121,7 +138,7 @@ def derive(files, prior, revision, contract):
         edit(n,anchor,anchor+'\n'+more)
 
     result[KEY+'_peer.py'] = peer(result['successor169_peer.py'][0].decode(),contract).encode(),0o444
-    result[KEY+'_price.py'] = price(result['successor169_price.py'][0].decode()).encode(),0o444
+    result[KEY+'_price.py'] = price(result['successor169_price.py'][0].decode(),'post_assembly_167_ram_return' in ledger).encode(),0o444
     result['fifth162_runways.py'] = shared_runways(result['fifth162_runways.py'][0].decode()).encode(),0o444
     name = 'following_peers.py'
     point = "    succ = runpy.run_path(str(Path(__file__).with_name('successor169_peer.py')))"
