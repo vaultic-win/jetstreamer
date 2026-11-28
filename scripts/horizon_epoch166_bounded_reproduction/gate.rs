@@ -133,23 +133,31 @@ mod route {
         "snapshot-73259077-6retkises4FYptyD13aqdizhcoNktxgUU5qkzXy7wZej.tar.zst";
     pub(super) const TERMINAL_SLOT: u64 = 73_265_924;
 }
-#[cfg(all(epoch169_from_73265924_retry, not(epoch169_from_73265924)))]
+#[cfg(all(epoch169_from_73265924_retry, epoch169_from_73265924_third))]
+compile_error!("select one epoch 169 checkpoint attempt");
+#[cfg(all(any(epoch169_from_73265924_retry, epoch169_from_73265924_third), not(epoch169_from_73265924)))]
 compile_error!("the epoch 169 retry from 73265924 requires its checkpoint route");
 #[cfg(all(epoch169_following_hourly, epoch169_from_73265924))]
 mod route {
     pub(super) const EPOCH: u64 = 169;
-    #[cfg(not(epoch169_from_73265924_retry))]
+    #[cfg(not(any(epoch169_from_73265924_retry, epoch169_from_73265924_third)))]
     pub(super) const UNIT: &str = "horizon-qualify-169-from-73265924-20261128-v1.service";
     #[cfg(epoch169_from_73265924_retry)]
     pub(super) const UNIT: &str = "horizon-qualify-169-from-73265924-20261128-v2.service";
-    #[cfg(not(epoch169_from_73265924_retry))]
+    #[cfg(epoch169_from_73265924_third)]
+    pub(super) const UNIT: &str = "horizon-qualify-169-from-73265924-20261128-v3.service";
+    #[cfg(not(any(epoch169_from_73265924_retry, epoch169_from_73265924_third)))]
     pub(super) const ALIAS: &str = "/run/horizon-169-from-73265924-v1";
     #[cfg(epoch169_from_73265924_retry)]
     pub(super) const ALIAS: &str = "/run/horizon-169-from-73265924-v2";
-    #[cfg(not(epoch169_from_73265924_retry))]
+    #[cfg(epoch169_from_73265924_third)]
+    pub(super) const ALIAS: &str = "/run/horizon-169-from-73265924-v3";
+    #[cfg(not(any(epoch169_from_73265924_retry, epoch169_from_73265924_third)))]
     pub(super) const RUN: &str = "/home/sol/.jetstreamer-private/epoch169-from-73265924-20261128-v1";
     #[cfg(epoch169_from_73265924_retry)]
     pub(super) const RUN: &str = "/home/sol/.jetstreamer-private/epoch169-from-73265924-20261128-v2";
+    #[cfg(epoch169_from_73265924_third)]
+    pub(super) const RUN: &str = "/home/sol/.jetstreamer-private/epoch169-from-73265924-20261128-v3";
     pub(super) const SNAPSHOT: &str =
         "snapshot-73265924-34DwxUh9yrUXQtwoygrh2aBqQR7ZeuuWfuKkjUZgRLeN.tar.zst";
     pub(super) const TERMINAL_SLOT: u64 = 73_272_879;
@@ -747,10 +755,12 @@ mod tests {
         {
             assert_eq!(args[0], "169");
             assert_eq!(args[7], "--qualification-end-slot=73272879");
-            #[cfg(not(epoch169_from_73265924_retry))]
+            #[cfg(not(any(epoch169_from_73265924_retry, epoch169_from_73265924_third)))]
             assert_eq!(args[3], "--snapshot-archive=/run/horizon-169-from-73265924-v1/snapshot-73265924-34DwxUh9yrUXQtwoygrh2aBqQR7ZeuuWfuKkjUZgRLeN.tar.zst");
             #[cfg(epoch169_from_73265924_retry)]
             assert_eq!(args[3], "--snapshot-archive=/run/horizon-169-from-73265924-v2/snapshot-73265924-34DwxUh9yrUXQtwoygrh2aBqQR7ZeuuWfuKkjUZgRLeN.tar.zst");
+            #[cfg(epoch169_from_73265924_third)]
+            assert_eq!(args[3], "--snapshot-archive=/run/horizon-169-from-73265924-v3/snapshot-73265924-34DwxUh9yrUXQtwoygrh2aBqQR7ZeuuWfuKkjUZgRLeN.tar.zst");
             assert_eq!(args[4], format!("--epoch-hashes={ALIAS}/canonical-hashes.txt"));
         }
         #[cfg(epoch162_second_hourly)]
