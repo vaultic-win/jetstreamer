@@ -1,4 +1,5 @@
 """Verify the exact successor mounts and bounded node arguments without starting a worker."""
+import argparse
 from contextlib import contextmanager
 import fcntl
 import json
@@ -52,9 +53,10 @@ def outer_slice(token):
         need(not group.exists(),"fixture cgroup not drained")
 
 
-def mounts(source, spec, deploy):
-    previous = read(reference(n.PREVIOUS/"NAMESPACE.json"))["report"]["readonly_bindings"]
-    old_run = read(n.OLD_SCOPE)["run"]
+def mounts(source, spec, deploy, route=n):
+    root = route.ROOT
+    previous = read(reference(route.PREVIOUS/"NAMESPACE.json"))["report"]["readonly_bindings"]
+    old_run = read(source["previous"])["run"]
     members = {row["name"]:row["sha256"] for row in read(deploy)["members"]}
     props, targets = [], {}
     skip = {"Type","Restart","KillMode","RuntimeMaxSec","TimeoutStopSec","CPUQuota","MemoryMax","MemoryHigh",
@@ -72,16 +74,16 @@ def mounts(source, spec, deploy):
         identity = [m.st_dev,m.st_ino] if actual.is_dir() else [m.st_dev,m.st_ino,m.st_size,m.st_mtime_ns,m.st_ctime_ns]
         sha = None
         target = str(dest)
-        if actual.parent == ROOT/"package":
+        if actual.parent == root/"package":
             sha = members[actual.name]
-        elif actual == ROOT/"barrier":
+        elif actual == root/"barrier":
             need(not any(actual.iterdir()),"held barrier is no longer empty")
         elif str(actual) == source["bootstrap"]["path"]:
             record = read(source["bootstrap_custody"])["file"]
             need([m.st_dev,m.st_ino,m.st_size,m.st_mtime_ns] ==
                  [record[key] for key in ("device","inode","size","mtime_ns")],"different snapshot projection")
         else:
-            old_target = target.replace(source["run"],old_run).replace(n.ALIAS,n.OLD_ALIAS)
+            old_target = target.replace(source["run"],old_run).replace(route.ALIAS,route.OLD_ALIAS)
             need(previous[old_target] == identity,"changed inherited projection " + target)
         need(target not in targets,"duplicate projection " + target)
         targets[target] = identity,sha
@@ -89,20 +91,21 @@ def mounts(source, spec, deploy):
     return props, targets
 
 
-def preflight():
+def preflight(route=n):
+    root = route.ROOT
     repo = HERE.parents[1]
     version = git(repo,"rev-parse","HEAD").decode().strip()
     git(repo,"merge-base","--is-ancestor",version,"origin/account-updates")
-    for name in (Path(__file__).name,"ram170_workspace.py","next_hourly170_price.py"):
+    for name in {Path(__file__).name, Path(route.__file__).name, "ram170_workspace.py", "next_hourly170_price.py"}:
         member = HERE/name
         need(git(repo,"show",f"{version}:{member.relative_to(repo)}")==member.read_bytes(),"unpublished fixture source "+name)
-    source_ref = reference(ROOT/"package/source.json")
+    source_ref = reference(root/"package/source.json")
     source = read(source_ref)
-    deploy = reference(ROOT/"package/deployment-seal-receipt.json")
-    path = ROOT/"package"/n.UNIT
+    deploy = reference(root/"package/deployment-seal-receipt.json")
+    path = root/"package"/route.UNIT
     spec = reference(path)
-    need(n.service(source,source["bootstrap"]["path"])==path.read_text(),"different sealed service")
-    prior = ROOT/"NATIVE_PREFLIGHT.json"
+    need(route.service(source,source["bootstrap"]["path"])==path.read_text(),"different sealed service")
+    prior = root/"NATIVE_PREFLIGHT.json"
     if prior.exists():
         ref = reference(prior)
         proof = read(ref)
@@ -124,20 +127,26 @@ def preflight():
         owner = runpy.run_path(str(n.PREVIOUS/"operator-v1/after_ram170_issuer.py"))
         latest, provider = owner["latest_hourly_provider"]()
         roster = runpy.run_path(str(latest/"capacity.py"))["whole_roster"]()
-        inherited(roster,source["predecessor"],source["staged_layout"])
+        inherited(roster, source["predecessor"], source["staged_layout"], route)
+        if route is not n:
+            floors = [roster["required_home"], roster["epoch143_protected_runway_required_home"],
+                      *(v for key, v in roster.items() if key.endswith("_joint_guard_requirement"))]
+            need(roster["ram_margin"] >= 256 << 20 and
+                 roster["available_home"] - max(floors) >= 32 << 20,
+                 "insufficient RAM or protected peer runway for adjacent 170 preflight")
         filesystem = os.statvfs("/home/sol")
         available = filesystem.f_bavail*filesystem.f_frsize
-        control = int(subprocess.check_output(["/usr/bin/du","-sx","-B1",str(ROOT)]).split()[0])
+        control = int(subprocess.check_output(["/usr/bin/du","-sx","-B1",str(root)]).split()[0])
         need(roster["package"]==provider and roster["fits"] and roster["home_margin"]>=32<<20
              and available>=max(roster["guard_floor"],*roster["observed_sibling_guard_floors"])+(32<<20)
              and control+(32<<20)<64<<20
-             and not (Path("/sys/fs/cgroup/system.slice")/n.UNIT).exists(),"insufficient shared runway for the bounded preflight")
-        fit = save(ROOT/("PREFLIGHT_FIT_"+token+".json"),dict(provider=provider,whole_roster=roster,source=source_ref,
+             and not (Path("/sys/fs/cgroup/system.slice")/route.UNIT).exists(),"insufficient shared runway for the bounded preflight")
+        fit = save(root/("PREFLIGHT_FIT_"+token+".json"),dict(provider=provider,whole_roster=roster,source=source_ref,
             staged=source["staged_layout"],predecessor=source["predecessor"],runtime_max=120,memory_max=256<<20,
             cpu_max=500000,control_limit=32<<20,host_available=available,worker_execution_authorized=False))
-        props, targets = mounts(source,path,deploy)
+        props, targets = mounts(source, path, deploy, route)
         common = ["PrivateNetwork=yes","TasksMax=64","RuntimeMaxSec=120s"]
-        info = dict(run=str(run),alias=n.ALIAS,targets=targets,unit=unit)
+        info = dict(run=str(run),alias=route.ALIAS,targets=targets,unit=unit)
         probe = """group=Path('/sys/fs/cgroup')/Path('/proc/self/cgroup').read_text().strip()[4:]
 limits={k:(group/k).read_text().strip() for k in ('memory.max','memory.high','memory.swap.max','cpu.max')}
 assert limits == {'memory.max':str(56<<30),'memory.high':str(52<<30),'memory.swap.max':'0','cpu.max':'600000 100000'}
@@ -149,7 +158,7 @@ assert not any((r/'scratch').iterdir())
 """
         text = fixture_bodies["namespace-body"].replace(
             "print(json.dumps(dict(invocation=",probe+"print(json.dumps(dict(scratch=scratch,limits=limits,invocation=")
-        existing = ROOT/"NAMESPACE.json"
+        existing = root/"NAMESPACE.json"
         if existing.exists():
             namespace = reference(existing)
             identified = read(namespace)
@@ -164,9 +173,9 @@ assert not any((r/'scratch').iterdir())
             report = json.loads(v.stdout)
             need(report["private_mounts"] and report["scratch"]["bytes"]==40<<30
                  and not report["worker_started"] and not any((run/"scratch").iterdir()),"unsafe workerless namespace")
-            namespace = save(ROOT/"NAMESPACE.json",dict(report=report,service=spec,seal=deploy,source=source_ref,
+            namespace = save(root/"NAMESPACE.json",dict(report=report,service=spec,seal=deploy,source=source_ref,
                 fit=fit,no_host_scratch_payload=True))
-        with tempfile.TemporaryDirectory(prefix="parser-fixture-",dir=ROOT) as work:
+        with tempfile.TemporaryDirectory(prefix="parser-fixture-",dir=root) as work:
             stage = Path(work)
             stage.chmod(0o555)
             for leaf in ("private","tmp","scratch","ledger","ledger/compact-indexes","ledger/compact-indexes/170","ledger/compact-indexes/171"):
@@ -178,25 +187,31 @@ assert not any((r/'scratch').iterdir())
             body = fixture_bodies["native-body"].replace(
                 "print('NATIVE_170_RETRY_PREFLIGHT=",
                 "assert mount(os.getpid(),r/'scratch')['bytes']==40<<30\nprint('NATIVE_170_RETRY_PREFLIGHT=")
-            node = [n.ALIAS+"/jetstreamer-node","170",str(run/"ledger"),"--verify",
-                "--snapshot-archive="+n.ALIAS+"/"+source["endpoints"][0]["name"],
-                "--epoch-hashes="+n.ALIAS+"/canonical-hashes.txt",
+            node = [route.ALIAS+"/jetstreamer-node","170",str(run/"ledger"),"--verify",
+                "--snapshot-archive="+route.ALIAS+"/"+source["endpoints"][0]["name"],
+                "--epoch-hashes="+route.ALIAS+"/canonical-hashes.txt",
                 "--horizon-output="+str(run/"ledger/epoch-170.diagnostic.jet"),
                 "--replay-scratch="+str(run/"scratch"),f"--qualification-end-slot={source['last']}"]
             v = launch(parser,props+common+["CPUQuota=50%","MemoryMax=256M","LimitFSIZE=2M",
                        "InaccessiblePaths=-/run/jetstreamer-ready-bounds-20261121-v1",f"BindPaths={stage}:{run}"],
                        ["/usr/bin/python3","-IB","-c",workspace+"\n"+body,json.dumps(args),*node])
             output = v.stdout+v.stderr
-            log = ROOT/("PREFLIGHT_"+token+".log")
+            log = root/("PREFLIGHT_"+token+".log")
             persist(log,output)
             marks = ("File too large (os error 27)",f"{source['first']}..={source['last']}","status-validation=SourceExact")
             need(v.returncode==1 and all(mark.encode() in output for mark in marks)
                  and not (run/"private/state").exists(),"node did not stop before the worker: "+repr(output[-1800:]))
         iid = re.search(rb"NATIVE_170_RETRY_PREFLIGHT=([0-9a-f]{32})",output)[1].decode()
-        return save(ROOT/"NATIVE_PREFLIGHT.json",dict(invocation=iid,unit=parser,scope=[source["first"],source["last"]],
+        return save(root/"NATIVE_PREFLIGHT.json",dict(invocation=iid,unit=parser,scope=[source["first"],source["last"]],
             source=source_ref,service=spec,seal=deploy,namespace=namespace,fit=fit,argv=node,
             worker_executed=False,route_accepted=True,log=reference(log),revision=version))
 
 
 if __name__ == "__main__":
-    print(json.dumps(preflight(),sort_keys=True))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bootstrap-slot", type=int, choices=(73_773_645, 73_780_397), default=73_773_645)
+    args = parser.parse_args()
+    route = n
+    if args.bootstrap_slot == 73_780_397:
+        import hourly170_from_73780397 as route
+    print(json.dumps(preflight(route), sort_keys=True))

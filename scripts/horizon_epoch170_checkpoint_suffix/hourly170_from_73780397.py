@@ -6,11 +6,12 @@ from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import next_hourly170 as prior
-from following_prepare import ROOT, need, read, reference
+from following_prepare import ROOT as RUNTIME, need, read, reference
 
 
 PREVIOUS = prior.ROOT
-DEST = ROOT / "epoch170-from-73780397-ram-20261128-v1"
+ROOT = RUNTIME / "epoch170-from-73780397-ram-20261128-v1"
+DEST = ROOT
 SCOPE = dict(path=str(PREVIOUS / "NEXT_HOURLY_WRITER_INTERFACE.json"),
              sha256="e0e29124718eeb7d630559b27704ff989b768c49944ff3912564ab0087e33359")
 PACKAGE = dict(path=str(PREVIOUS / "package/deployment-seal-receipt.json"),
@@ -20,6 +21,7 @@ SLOTS = (73_780_397, 73_787_145)
 GENERATIONS = (1_634_787_462_637_589, 1_634_787_462_972_552)
 LENGTHS = (2_145_581_770, 2_147_838_670)
 ALIAS = "/run/horizon-170-from-73780397-v1"
+OLD_ALIAS = prior.ALIAS
 UNIT = "horizon-qualify-170-from-73780397-ram-20261128-v1.service"
 
 
@@ -61,6 +63,15 @@ def service(packet, snapshot_path):
          and f"ExecStart={ALIAS}/gate\n" in body and f"MemoryMax={packet['producer_memory']}\n" in body,
          "service retained predecessor storage or changed its native limits")
     return body
+
+
+def predecessor(comparison, endpoint):
+    exit_ref = reference(PREVIOUS / "hourly-exit/PID1_EXIT.json")
+    return prior.predecessor(comparison, endpoint, scope_ref=SCOPE, exit_ref=exit_ref, invocation=IID)
+
+
+def local_bootstrap(custody, endpoint):
+    return prior.local_bootstrap(custody, endpoint, generation=GENERATIONS[0])
 
 
 def prepare(closed_sha, exit_sha, custody):

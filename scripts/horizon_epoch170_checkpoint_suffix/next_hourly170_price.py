@@ -10,17 +10,27 @@ HOME = 8 * GIB
 RAM = 56 * GIB
 
 
-def inherited(whole, predecessor, staged):
+def inherited(whole, predecessor, staged, route=next170):
     ready = read(predecessor)
     closure = read(ready["custody"])
     drained = read(ready["drain"])
-    row = whole["after_floor170_accounting"]
+    if route is next170:
+        row = whole["after_floor170_accounting"]
+        reused = row["replacement_selected"] and not row["prospective"]
+        scope, invocation = next170.OLD_SCOPE, next170.OLD_IID
+    else:
+        import hourly170_from_73780397 as adjacent
+        need(route is adjacent, "unknown adjacent 170 interval")
+        row = whole["next_hourly170_accounting"]
+        scope, invocation = adjacent.SCOPE, adjacent.IID
+        reused = (row["producer_booking_reused"] and row["additional_home"] == row["additional_ram"] == 0
+                  and read(row["intent"])["interface"] == scope)
+
     owner = row["actor"]
     layout = read(staged)
     need(not whole["preparation_only"] and whole["resource_credit_bytes"] == 0
-         and row["scope"] == owner["interface"] == next170.OLD_SCOPE
-         and row["replacement_selected"] and not row["prospective"] and row["resident_credit"] == 0
-         and owner["phase"] == "terminal" and owner["invocation"] == next170.OLD_IID
+         and row["scope"] == owner["interface"] == scope and reused and row["resident_credit"] == 0
+         and owner["phase"] == "terminal" and owner["invocation"] == invocation
          and owner["actor"] == closure["bindings"]["actor"] and owner["release"] == closure["bindings"]["release"]
          and closure["comparison"] == ready["closed_comparison"]
          and closure["native_producer"]["producer"] == owner["native_terminal"]
@@ -31,7 +41,7 @@ def inherited(whole, predecessor, staged):
          "different or undrained 170 booking")
     need(layout["predecessor"] == predecessor and layout["no_replay_started"] and not layout["release_created"]
          and layout["scratch_unmounted_and_empty"] and 0 < layout["allocated"] <= 256 << 10
-         and layout["directories"][2]["path"] == next170.source()["run"],
+         and layout["directories"][2]["path"] == route.source()["run"],
          "unknown next hourly working directory")
     return row, read(owner["guard_plan"]), layout
 
