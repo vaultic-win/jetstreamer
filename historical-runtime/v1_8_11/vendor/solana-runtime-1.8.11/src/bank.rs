@@ -5393,6 +5393,22 @@ impl Bank {
         )
     }
 
+    #[cfg(feature = "epoch271-boundary-trace")]
+    pub fn scan_epoch271_capitalization(&self) -> ScanResult<(u128, u64)> {
+        // The normal capitalization helper also updates the snapshot hash.
+        // This diagnostic only sums the values reachable from the frozen bank.
+        self.rc.accounts.accounts_db.scan_accounts(
+            &self.ancestors,
+            self.bank_id,
+            |total: &mut (u128, u64), entry| {
+                if let Some((_, account, _)) = entry {
+                    total.0 += u128::from(account.lamports());
+                    total.1 += 1;
+                }
+            },
+        )
+    }
+
     pub fn calculate_and_verify_capitalization(&self, debug_verify: bool) -> bool {
         let calculated = self.calculate_capitalization(debug_verify);
         let expected = self.capitalization();

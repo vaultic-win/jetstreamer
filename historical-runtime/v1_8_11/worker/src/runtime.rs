@@ -679,6 +679,12 @@ impl RuntimeState {
         if slot != 117_072_004 {
             return Ok(Bank::new_from_parent(&self.bank, leader, slot));
         }
+        if matches!(
+            env::var("JETSTREAMER_EPOCH271_COMPARE_CAPITALIZATION").as_deref(),
+            Ok("1")
+        ) {
+            self.trace_epoch271_parent_capitalization()?;
+        }
         let directory = match env::var_os("JETSTREAMER_EPOCH271_STAKE_INPUT_DIR") {
             Some(directory) => directory,
             None => return Ok(Bank::new_from_parent(&self.bank, leader, slot)),
@@ -747,6 +753,35 @@ impl RuntimeState {
             inputs.len()
         );
         Ok(child)
+    }
+
+    #[cfg(feature = "epoch271-boundary-trace")]
+    fn trace_epoch271_parent_capitalization(&self) -> Result<(), String> {
+        const PARENT_SLOT: u64 = 117_071_999;
+        const VOTED_HASH: &str = "CpiM3jB7wSwJXEUsPmiRp13x6apw8cu1J5FBgiRXSNku";
+        let bank = &self.bank;
+        let hash = bank.hash();
+        if bank.slot() != PARENT_SLOT || !bank.is_frozen() || hash.to_string() != VOTED_HASH {
+            return Err("epoch 271 capitalization trace requires the exact voted parent bank".into());
+        }
+        let tracked = bank.capitalization();
+        let accounts = bank.accounts();
+        let write_version = accounts.accounts_db.next_write_version();
+        let (scanned, count) = bank
+            .scan_epoch271_capitalization()
+            .map_err(|error| format!("cannot scan the frozen epoch 271 parent: {}", error))?;
+        if count == 0
+            || bank.hash() != hash
+            || bank.capitalization() != tracked
+            || accounts.accounts_db.next_write_version() != write_version
+        {
+            return Err("epoch 271 capitalization scan requires unchanged, populated state".into());
+        }
+        eprintln!(
+            "epoch271_parent_capitalization slot={} bank_hash={} tracked={} scanned={} accounts={} write_version={}",
+            PARENT_SLOT, hash, tracked, scanned, count, write_version
+        );
+        Ok(())
     }
 
     /// A completed bank is a canonical boundary in this linear replay. Drain
