@@ -26,7 +26,7 @@ UNIT = observer.UNIT
 PACKAGE = observer.PACKAGE
 RUN_ROOT = observer.RUN_ROOT
 priority = independent_observer()
-priority.UNIT = "horizon-perf-epoch271-priority-capitalization-v1.service"
+priority.UNIT = "horizon-qualify-271-priority-capitalization-v1.service"
 priority.PACKAGE = Path("/var/lib/jetstreamer/horizon271-priority-capitalization-replay-v1")
 priority.RUN_ROOT = Path(
     "/home/ubuntu/.jetstreamer-private/qualification-271-priority-capitalization-v1"

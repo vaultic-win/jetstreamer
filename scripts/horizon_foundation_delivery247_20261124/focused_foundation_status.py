@@ -21,6 +21,7 @@ REGISTRATIONS = {
     230: V / "horizon230-middle-hourly-second-runtime-v1/cadence-registration.json",
 }
 CHECKPOINT_STATUS = {
+    271: V / "horizon271-priority-repair-v1/completion.json",
     230: V / "horizon230-middle-hourly-second-runtime-v1/repair-status-after-checkpoint-v1/completion.json",
     266: V / "horizon266-hourly-checkpoint-runtime-v1/repair-status-after-checkpoint-v1/completion.json",
 }

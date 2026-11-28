@@ -18,7 +18,7 @@ PRIOR = V / "horizon271-stake-input-replay-v307"
 STATE = V / "horizon271-priority-capitalization-replay-v1"
 SOURCE = V / "horizon271-priority-repair-v1"
 ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-271-priority-capitalization-v1")
-UNIT = "horizon-perf-epoch271-priority-capitalization-v1.service"
+UNIT = "horizon-qualify-271-priority-capitalization-v1.service"
 GUARD = "horizon-271-priority-capitalization-protective-v1.service"
 TIMER = GUARD.replace(".service", ".timer")
 TOKENS = V / "horizon271-priority-capitalization-tokens-v1"
@@ -233,7 +233,7 @@ def launch(kit, roster_ref, archive):
     assert template["maximum_root_physical_bytes"] == profile["disk_cap_bytes"]
     template.update(unit=UNIT, worker_root=str(ROOT), receipt_directory=str(STATE / "guard-receipts"),
                     minimum_free_bytes=measured["guard_minimum_free_bytes"])
-    fixed = ops.funds.put(STATE / "static-guard-plan.json", template)
+    fixed = ops.funds.put(STATE / "static-guard-plan-v2.json", template)
     cmd = [guard["path"], fixed["path"], "--plan-sha256", fixed["sha256"],
            "--self-sha256", guard["sha256"], "--validate-plan-only"]
     checked = json.loads(subprocess.check_output(cmd, timeout=15))
