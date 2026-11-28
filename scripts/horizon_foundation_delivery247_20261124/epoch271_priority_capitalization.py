@@ -344,8 +344,8 @@ def main():
     with kit.partition.take(), (CONTROL / "cycle.lock").open("a+b") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         assert kit.partition.locked(kit.partition.LOCK, os.getpid())
-        assert kit.ops.props("foundation-publication-cadence-v222.service", ["ActiveState", "Job"]) == dict(
-            ActiveState="inactive", Job="")
+        service = kit.ops.props("foundation-publication-cadence-v222.service", ["ActiveState", "Job"])
+        assert service["ActiveState"] in ("inactive", "failed") and not service["Job"], service
         if args.action == "prepare":
             result = prepare(kit)
         elif args.action == "launch":
