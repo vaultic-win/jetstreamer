@@ -124,6 +124,8 @@ mod epoch225_diagnostic;
 mod epoch225_qualification;
 #[cfg(feature = "epoch230-v1-6-27-diagnostic")]
 mod epoch230_v1627;
+#[cfg(feature = "epoch271-v1-8-14-diagnostic")]
+mod epoch271_v1814;
 mod failed_prefix220;
 mod qualification_checkpoint_exit;
 mod qualification_checkpoint_pause;
@@ -8072,6 +8074,12 @@ fn historical_worker_profile(
         compatibility::RuntimeBackend::SolanaV1_6_20 => historical::SOLANA_V1_6_20_CANDIDATE,
         compatibility::RuntimeBackend::SolanaV1_7_13 => historical::SOLANA_V1_7_13_CANDIDATE,
         compatibility::RuntimeBackend::SolanaV1_7_15 => historical::SOLANA_V1_7_15_CANDIDATE,
+        #[cfg(feature = "epoch271-v1-8-14-diagnostic")]
+        compatibility::RuntimeBackend::SolanaV1_8_11
+            if std::ptr::eq(descriptor, &compatibility::SOLANA_V1_8_14_RUNTIME) =>
+        {
+            historical::SOLANA_V1_8_14_CANDIDATE
+        }
         compatibility::RuntimeBackend::SolanaV1_8_11 => historical::SOLANA_V1_8_11_CANDIDATE,
         compatibility::RuntimeBackend::AgaveV3 => {
             return Err(
@@ -15390,6 +15398,10 @@ fn qualification_expectations(
     if plan.epoch == 230 {
         epoch230_v1627::validate_expectations(plan, &expected)?;
     }
+    #[cfg(feature = "epoch271-v1-8-14-diagnostic")]
+    if plan.epoch == 271 {
+        epoch271_v1814::validate_expectations(plan, &expected)?;
+    }
     let (snapshot_slot, snapshot_expectation) =
         snapshot_path_expectation(snapshot_archive, bootstrap)?;
     if snapshot_slot != plan.bootstrap_slot {
@@ -20163,6 +20175,11 @@ async fn main() {
         eprintln!("error: {error}");
         exit(2);
     }
+    #[cfg(feature = "epoch271-v1-8-14-diagnostic")]
+    if let Err(error) = epoch271_v1814::validate_entrypoint(&probe_args) {
+        eprintln!("error: {error}");
+        exit(2);
+    }
     if epoch223_qualification::private_build_enabled()
         && let Err(error) = epoch223_qualification::validate_entrypoint(&probe_args)
     {
@@ -21443,6 +21460,32 @@ async fn main() {
                     )
                 })
         {
+            eprintln!("error: {error}");
+            exit(2);
+        }
+    }
+    #[cfg(feature = "epoch271-v1-8-14-diagnostic")]
+    {
+        if inherited_epoch_lease
+            || env::var_os("JETSTREAMER_EXPORT_HANDOFF_SNAPSHOT_DIR").is_some()
+            || env_truthy("JETSTREAMER_LOAD_FROM_DIR")
+        {
+            eprintln!("error: epoch 271 v1.8.14 requires its standalone private snapshot path");
+            exit(2);
+        }
+        if let Err(error) = epoch271_v1814::validate_launch(
+            qualification,
+            &dest_dir,
+            horizon_output.as_deref(),
+            replay_scratch.as_deref(),
+        )
+        .and_then(|plan| {
+            read_epoch_hashes_file(
+                epoch_hashes.as_deref().expect("v1.8.14 requires explicit checkpoints"),
+                compatibility::SOLANA_V1_8_14_RUNTIME.bootstrap,
+            )
+            .and_then(|expected| epoch271_v1814::validate_expectations(plan, &expected))
+        }) {
             eprintln!("error: {error}");
             exit(2);
         }

@@ -633,6 +633,15 @@ pub const SOLANA_V1_8_11_CANDIDATE: WorkerProfile = WorkerProfile {
     snapshot_archive_extensions: &[".tar.bz2", ".tar.zst"],
 };
 
+#[cfg(feature = "epoch271-v1-8-14-diagnostic")]
+pub const SOLANA_V1_8_14_CANDIDATE: WorkerProfile = WorkerProfile {
+    backend_id: crate::compatibility::SOLANA_V1_8_14_RUNTIME.identity.name,
+    solana_tag: "v1.8.14",
+    solana_commit: crate::compatibility::SOLANA_V1_8_14_RUNTIME.identity.revision,
+    rust_toolchain: crate::compatibility::SOLANA_V1_8_14_RUNTIME.identity.rust_toolchain,
+    ..SOLANA_V1_8_11_CANDIDATE
+};
+
 pub const SOLANA_V1_0_24_CANDIDATE: WorkerProfile = WorkerProfile {
     backend_id: SOLANA_V1_0_24_BACKEND_ID,
     solana_tag: SOLANA_V1_0_24_TAG,
