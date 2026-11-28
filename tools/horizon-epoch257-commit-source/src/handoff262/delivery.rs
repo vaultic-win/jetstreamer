@@ -5,7 +5,7 @@ use std::{env, os::unix::fs::FileTypeExt, path::PathBuf};
 
 const UNIT: &str = "horizon-upload-262-current-reader-v1.service";
 const STATE: &str = "/var/lib/jetstreamer/horizon262-current-reader-delivery-v1";
-const RELEASE: &str = "/home/sol/.jetstreamer-private/horizon262-delivery-fleet-v1/acceptance.json";
+const RELEASE: &str = "/home/sol/.jetstreamer-private/horizon262-delivery-fleet-v2/acceptance.json";
 const DEPLOYMENT_SCHEMA: &str = "foundation-epoch262-delivery-fleet-release-v1";
 const CONTROLLER: &str = "/var/lib/jetstreamer/horizon-seven-publication-controller-v222";
 const THREAD: &str = "01a1f8f4-293b-7a91-a36e-2e7658bba721";
@@ -42,7 +42,8 @@ fn deployment(digest: &str) -> Result<Value> {
     ensure!(
         release["schema"] == DEPLOYMENT_SCHEMA
             && release["epoch"] == 262
-            && release["publication_authorized"] == false,
+            && release["publication_authorized"] == false
+            && release["reader_plan"] == json!({"path":PLAN,"sha256":PLAN_SHA}),
         "foreign epoch 262 delivery release"
     );
     check_file(&release["runner"], &env::current_exe()?, 16 << 20)?;

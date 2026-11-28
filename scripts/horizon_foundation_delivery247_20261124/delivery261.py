@@ -12,10 +12,10 @@ PREPARATION = V / "horizon261-current-reader-preparation-v1"
 RELEASE = V / "horizon261-delivery-fleet-v1"
 UNIT = "horizon-upload-261-current-reader-v1.service"
 STATE226 = Path("/home/sol/.jetstreamer-private/horizon226-publication-v1")
-RELEASE226 = Path("/home/sol/.jetstreamer-private/horizon226-delivery-fleet-v2")
+RELEASE226 = Path("/home/sol/.jetstreamer-private/horizon226-delivery-fleet-v3")
 UNIT226 = "horizon-upload-226-current-reader-v1.service"
 STATE262 = V / "horizon262-current-reader-delivery-v1"
-RELEASE262 = Path("/home/sol/.jetstreamer-private/horizon262-delivery-fleet-v1")
+RELEASE262 = Path("/home/sol/.jetstreamer-private/horizon262-delivery-fleet-v2")
 UNIT262 = "horizon-upload-262-current-reader-v1.service"
 PLAN262 = {
     "path": str(V / "horizon262-current-reader-preparation-v1/epoch-262-plan.json"),

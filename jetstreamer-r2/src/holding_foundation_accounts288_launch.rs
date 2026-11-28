@@ -10,7 +10,7 @@ const CADENCE: &str = "foundation-publication-cadence-v222.service";
 const TIMER: &str = "foundation-publication-cadence-v222.timer";
 const CONTROL: &str = "/var/lib/jetstreamer/horizon-seven-publication-controller-v222";
 const DELIVERY_RELEASE: &str = "/home/sol/.jetstreamer-private/horizon226-delivery-fleet-v1";
-const DELIVERY_SUCCESSOR: &str = "/home/sol/.jetstreamer-private/horizon226-delivery-fleet-v2";
+const DELIVERY_SUCCESSOR: &str = "/home/sol/.jetstreamer-private/horizon226-delivery-fleet-v3";
 const OWNER_THREAD: &str = "01a1f8f4-293b-7a91-a36e-2e7658bba721";
 const PROPERTIES: &str = "Id,LoadState,ActiveState,SubState,InvocationID,MainPID,ControlPID,NRestarts,Result,Job,Restart,KillMode,Delegate,ControlGroup,MemoryMax,MemorySwapMax,ExecStart,AllowedCPUs";
 
