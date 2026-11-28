@@ -1,0 +1,73 @@
+--- a/fleet_plan.py
++++ b/fleet_plan.py
+@@ -1,5 +1,5 @@
+ """Print a fleet plan with the seven authenticated delivery claims. Input and original receipts are read-only."""
+-import hashlib, json, sys
++import hashlib, json, subprocess, sys
+ from pathlib import Path
+ root=Path(__file__).resolve().parent
+ saved=json.loads((root/'fixtures/roster-and-scope.json').read_bytes())
+@@ -14,6 +14,63 @@
+     data=Path(ref['path']).read_bytes()
+     assert hashlib.sha256(data).hexdigest()==ref['sha256']
+     return json.loads(data)
++
++def reconcile_accounts_claim(plan):
++    # Reuse the same registration and live scope checks as cycle.py, which
++    # appends the new claim after the inherited one has been closed here.
++    sys.path.insert(0, '/var/lib/jetstreamer/horizon249-delivery-v214-tools')
++    from accounts288_resource import ROOT, UNIT, configuration, ref, registration
++
++    inherited = [claim for claim in plan['pipeline_claims'] if claim['unit'] == UNIT]
++    if not inherited:
++        return
++    previous, = inherited
++    registered = registration()
++    if registered is None:
++        return
++    _, current, _ = registered
++    iid = previous['invocation_id']
++    if iid == current['actual']['InvocationID']:
++        return
++    launch_ref, admission_ref = previous['evidence']
++    launch = bound(launch_ref)
++    assert (previous['epoch'], previous['phase']) == (288, 'private-holding')
++    assert (launch['schema'], launch['epoch']) == ('foundation-epoch288-shard-custody-launch-v1', 288)
++    shard = launch['shard']
++    assert type(shard) is int and 0 <= shard < 4 and shard != current['shard']
++    runtime = ROOT / f'shard-{shard}-run'
++    assert launch_ref['path'] == str(runtime / 'park-launch.json')
++    assert launch['admission'] == admission_ref and admission_ref['path'] == str(runtime / 'admission.json')
++    assert (launch['actual']['Id'], launch['actual']['InvocationID'], launch['actual']['ExecStart']) == (
++        UNIT, iid, previous['expected_exec_start'])
++    assert launch['spec']['path'] == str(runtime / 'park.json')
++    park_sha = launch['spec']['sha256']
++    assert len(park_sha) == 64 and all(c in '0123456789abcdef' for c in park_sha)
++    receipts = ROOT.parent / 'horizon-foundation-closed-private-holding-v1' / 'receipts'
++    custody_ref = ref(receipts / f'accounts288-custody-{park_sha}.json')
++    custody = bound(custody_ref)
++    assert (custody['schema'], custody['epoch'], custody['shard'], custody['invocation_id']) == (
++        'foundation-epoch288-encrypted-shard-custody-v1', 288, shard, iid)
++    assert custody['plan'] == launch['spec'] and custody['admission'] == admission_ref
++    assert custody['remote_ciphertext_sha256_verified'] is True
++    assert custody['remote_authenticated_decryption_verified'] is True
++    assert custody['restored_archive_reread_verified'] is True and custody['source_revalidated'] is True
++    exit_event = json.loads(subprocess.check_output([
++        '/usr/bin/journalctl', '-b', '--quiet', '--no-pager', '-o', 'json',
++        '_PID=1', '_UID=0', f'UNIT={UNIT}', f'INVOCATION_ID={iid}',
++        'MESSAGE_ID=7ad2d189f7e94e70a38c781354912448',
++    ]))
++    assert (exit_event['UNIT'], exit_event['INVOCATION_ID']) == (UNIT, iid)
++    configuration()
++    evidence = plan['gates']['288']['evidence']
++    for item in [launch_ref, admission_ref, custody_ref]:
++        matches = [saved for saved in evidence if saved['path'] == item['path']]
++        assert not matches or matches == [item]
++        if not matches:
++            evidence.append(item)
++    plan['pipeline_claims'].remove(previous)
++
++reconcile_accounts_claim(plan)
+ for row in saved['roster']:
+     ref=row['claim']; path=Path(ref['path']); data=path.read_bytes()
+     assert hashlib.sha256(data).hexdigest()==ref['sha256'] and path.parent.name+'.service'==row['unit']
