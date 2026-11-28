@@ -28,6 +28,60 @@ const PLAN: &str = "39eafe811028a46ac73e65afdb2d3ad5c8d910266d4a8ad4fa864a1ba241
 const EDGES: &str = "2d535c174f71bd580bf3b9385e5f4362a139cf7d2ae2a5635d3f48699c60c0b1";
 pub const RAM: u64 = 2 << 30;
 
+fn transactions(expected: &Value) -> Result<()> {
+    let binding = reference(expected, "signature_census")?;
+    ensure!(
+        binding.sha256 == "bad0a4f0df099ce230adc449d16b5bb342f4f202a1d3e0ba723e7e76629fdd2c",
+        "different transaction census"
+    );
+    let manifest = binding.json()?;
+    let tables = manifest["indexes"].as_array().context("signature tables")?;
+    ensure!(
+        tables.len() == 2
+            && manifest["epoch"] == 167
+            && manifest["root_cid"]
+                == "bafyreienhstqouv46ysqm2r5dqeixnhmil3qem77x76q5hicq4egi3uzhi",
+        "wrong epoch transaction indexes"
+    );
+    for (row, header) in tables.iter().zip([118usize, 32usize]) {
+        let tab = reference(row, "buckets_file")?;
+        tab.binary()?;
+        let b = fs::read(&tab.path)?;
+        ensure!(
+            b.len() == header + 20645 * 16
+                && num(row, "first_bucket_offset")? == b.len() as u64
+                && b.get(..8)
+                    == Some(if header == 118 {
+                        b"compiszd"
+                    } else {
+                        b"rdcecidx"
+                    }),
+            "signature table width or type changed"
+        );
+        let mut end = b.len() as u64;
+        let mut count = 0u64;
+        for r in b[header..].chunks_exact(16) {
+            let n = u32::from_le_bytes(r[4..8].try_into()?) as u64;
+            let mut ofs = [0; 8];
+            ofs[..6].copy_from_slice(&r[10..16]);
+            ensure!(
+                r[8] == 3 && r[9] == 0 && u64::from_le_bytes(ofs) == end,
+                "signature-index bucket is discontinuous"
+            );
+            end = end
+                .checked_add(n * 39)
+                .context("signature index overflow")?;
+            count += n;
+        }
+        ensure!(
+            end == num(row, "remote_bytes")?
+                && count == 206441591
+                && expected["transactions"] == count,
+            "different native transaction count"
+        );
+    }
+    Ok(())
+}
 pub fn check_identity(s: &Scope) -> Result<()> {
     if s.fixture {
         ensure!(
@@ -134,6 +188,7 @@ pub fn inputs(s: &Scope) -> Result<(Value, Value)> {
         "wrong chain boundaries"
     );
     if !s.fixture {
+        transactions(&e)?;
         ensure!(
             src["schema"] == "horizon-167-qualified-mixed-worker-sources-v1"
                 && src["invocation"] == "ab8147b379d144a696b1d210127ea866"
@@ -180,6 +235,7 @@ pub fn assembly(input: &Inputs, doc: &Value) -> Result<()> {
             && doc["normalized_writes"] == input.expectation["normalized_writes"]
             && doc["v3_sha256"] == input.expectation["provenance_sha256"]
             && doc["transactions"].is_u64()
+            && doc["transactions"] == input.expectation["transactions"]
             && (1..=128 << 30).contains(&num(doc, "archive_bytes")?),
         "wrong mixed-worker archive or count"
     );

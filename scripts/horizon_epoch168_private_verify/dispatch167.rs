@@ -18,7 +18,7 @@ use std::{
 const PROVIDERS: &str =
     "/var/lib/jetstreamer/horizon_runtime_data/epoch162-first-hourly-completion-20261127-v2";
 const AUDIT: &str = "/sys/fs/cgroup/horizonaudit.slice";
-const SCOPE: &str = "92fd7bc6491485162d5e9656eb023ac4c19f2f0ac480bc8f3296bcae016c8a57";
+const SCOPE: &str = "4f6a2577e5f437466a89b28671d0234c2b39a85a6f793f1812d41d2d1f25cd7d";
 const COMPILE: &str = "/run/lock/horizon-epoch140-suffix-compiler.lock";
 const OPERATION: &str = "/run/horizon-epoch171-to136-g1.operation.lock";
 const REGSHA: &str = "00476c63988d0e01b524f47b3e83cabb4680da944d817d0741a76caa545c304e";
@@ -322,7 +322,7 @@ pub fn dispatch(provider: Bound, issue: bool) -> Result<Value> {
     let serial = lock(COMPILE)?;
     empty_attempts()?;
     let scope = Bound {
-        path: root("scope.json"),
+        path: root("scope-v2.json"),
         sha256: SCOPE.into(),
     };
     let inputs = Inputs::load(&scope)?;
@@ -475,7 +475,7 @@ pub fn finish167(dir: &Path) -> Result<Value> {
         save(&target, &t)?
     };
     let scope = Bound {
-        path: root("scope.json"),
+        path: root("scope-v2.json"),
         sha256: SCOPE.into(),
     };
     if dir.join("ACCEPTANCE.json").try_exists()? {

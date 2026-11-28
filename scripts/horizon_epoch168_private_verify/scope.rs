@@ -90,23 +90,69 @@ pub fn branch(eq: &Bound) -> Result<Value> {
     );
     let to = git_status(&["rev-parse", "refs/remotes/origin/account-updates"])?;
     git_status(&["merge-base", "--is-ancestor", from, &to])?;
+    let mut uncompiled_examples = std::collections::BTreeSet::new();
     let paths = doc["compared_paths"]
         .as_array()
         .context("compiled inputs")?;
     for chunk in paths.chunks(100) {
-        let mut args = vec!["diff", "--quiet", from, &to, "--"];
+        let mut args = vec!["diff", "--name-only", from, &to, "--"];
         for p in chunk {
             args.push(p.as_str().context("input path")?);
         }
-        git_status(&args)?;
+        for changed in git_status(&args)?.lines().filter(|v| !v.is_empty()) {
+            ensure!(
+                changed.starts_with("jetstreamer-horizon/examples/")
+                    && changed.ends_with(".rs")
+                    && !paths.iter().any(|p| p.as_str() == Some(changed)),
+                "compiled reader input changed: {changed}"
+            );
+            uncompiled_examples.insert(changed.to_owned());
+        }
+    }
+    if !uncompiled_examples.is_empty() {
+        // Cargo discovers examples as independent targets. Verify membership in
+        // every selected target's actual compiler dep-info before excluding one.
+        let proofs = eq.path.parent().context("reader package")?.join("proof");
+        for (name, sha) in [
+            (
+                "horizon_pipeline.d",
+                "8ec83e63f1bbf91617d4dbaafeba901c544cc568943d8c50607a58746329f789",
+            ),
+            (
+                "verify_archive.d",
+                "6f885683b469115b241488f676202d0b45602cb20d855e192c0cfb431cd0b91c",
+            ),
+            (
+                "reader_playback_qualification.d",
+                "8bf472fa7bbb728be6a782cf18594ba0806d62c77194e87cd5a959f199707d2a",
+            ),
+        ] {
+            let p = proofs.join(name);
+            let r = Bound {
+                path: p.clone(),
+                sha256: sha.into(),
+            };
+            r.binary()?;
+            let contents = std::fs::read_to_string(p)?;
+            for example in &uncompiled_examples {
+                ensure!(
+                    !contents
+                        .split_whitespace()
+                        .any(|word| word.trim_end_matches(':').ends_with(example)),
+                    "linked example changed: {example}"
+                );
+            }
+        }
     }
     ensure!(
         git_status(&["rev-parse", "refs/remotes/origin/account-updates"])? == to,
         "published branch moved during comparison"
     );
-    Ok(
-        json!({"reader_comparison":eq,"compiled_from":from,"fetched_commit":to,"compiled_inputs":175}),
-    )
+    let mut receipt = json!({"reader_comparison":eq,"compiled_from":from,"fetched_commit":to,"compiled_inputs":175});
+    if !uncompiled_examples.is_empty() {
+        receipt["unlinked_examples"] = json!(uncompiled_examples);
+    }
+    Ok(receipt)
 }
 
 impl Inputs {
