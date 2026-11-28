@@ -131,8 +131,14 @@ def check_projection(whole, path, route):
          and 0<=live['resident']<=min(live['first']['resident'],live['last']['resident'],36<<30)
          and row['owner']['iid']==live['last']['owner']['iid'] and row['resource_credit_bytes']==0
          and whole['required_ram']+whole['ram_margin']==whole['available_ram']
-         and min(whole['available_home']-whole['required_home'],whole['available_home']-floor['minimum_floor']-floor['total'])>=whole['home_margin'],
+         and whole['available_home']-whole['required_home']>=whole['home_margin'],
          'incomplete independent 143, sibling or whole-roster reservation')
+    # The terminal 169 booking retains its output. The joint guard floor also
+    # applies when a 162 or 169 producer is prospective, held or running.
+    sharing = ('fifth_162_retry_accounting','checkpoint_169_73265924_retry_accounting')
+    if any(whole[key]['charged'] and whole[key]['phase']!='terminal' for key in sharing):
+        need(whole['available_home']-floor['minimum_floor']-floor['total']>=whole['home_margin'],
+             'simultaneous growth is missing from the admission margin')
     model=runpy.run_path(str(path))
     kwargs=(model['MEASURED'],) if route=='fifth162_retry' else ()
     def price(ram,disk):
