@@ -3,6 +3,7 @@ import ast
 from hashlib import sha256
 import json
 from pathlib import Path
+import sys
 
 import hourly170_from_73787145 as route
 from derive_ram170_writer import once
@@ -18,6 +19,12 @@ OLD = route.PREVIOUS / "observer-modules-v1"
 OLD_SEAL = dict(path=str(OLD / "deployment-seal-receipt.json"),
                 sha256="3d55117b07ba3a599e8e88ed0480ade6069c70f31f0f23e852b39dc7bb29e149")
 ROSTER = PREFIX + "_roster.py"
+RECORDER_ROOT = route.ROOT.parent / "epoch143-third-hourly-20261128-v1/guard-retry-v2/recorder-replacement-v2"
+RECORDER_SCOPE = dict(path=str(RECORDER_ROOT / "SCOPE.json"),
+                      sha256="6a04fc6fb95a67dbb355bd1221eebd69e592298293ae9e54183018339e56c810")
+RECORDER = dict(path=str(RECORDER_ROOT / "deployment-seal-receipt.json"),
+                sha256="29a39596aa62d902ae34b5e08828938a3abf27245ef4ff28a217a2b7a3ed2f66")
+RECORDER_CODE = "2e0d11dd4e3ba093b1ce975b339cc1ca14896876cdd9baaf84b61eef9d9069d5"
 
 
 def receiver_files(scope):
@@ -134,7 +141,24 @@ def derive(files, prior, revision, scope, receiver):
     append("capacity.py", "    registered = runpy.run_path(str(STOPPED.parent/'adjacent_hourly170_roster.py'))['register'](core,registered)",
            "    registered = runpy.run_path(str(STOPPED.parent/" + repr(ROSTER) + "))['register'](core,registered)")
     result[ROSTER] = roster_module(files[OLD_PREFIX + "_roster.py"][0].decode(), scope, receiver).encode(), 0o444
+    paths = list(sys.path)
+    try:
+        from stage_recorder143_replacement import compose, MODULE
+    finally:
+        sys.path[:] = paths
+    if MODULE not in result:
+        result = compose(result)
+        change("capacity.py", "'third143_guard.py',", "'third143_guard.py'," + repr(MODULE) + ",")
+    recorder = read(RECORDER_SCOPE)
+    need(read(RECORDER)["destination"] == str(RECORDER_ROOT)
+         and sha256(result[MODULE][0]).hexdigest() == RECORDER_CODE
+         and recorder["allocation"] == dict(memory=48 << 20, home=1 << 20, cpu=50_000)
+         and recorder["invocation"] == "41c5ecff798649b58ca2c8a2fdd9971e"
+         and result["capacity.py"][0].count(b"third['charge_recorder'](allocated, third['recorder_status'](fresh))") == 1
+         and result["capacity.py"][0].count(repr(MODULE).encode()) == 1,
+         "replacement recorder lost its previous producer or single charge")
     history.update(revision=revision, prior_shared_price=prior)
+    history.update(third143_replacement_recorder=RECORDER, third143_replacement_recorder_scope=RECORDER_SCOPE)
     history[PREFIX + "_interface"], history[PREFIX + "_receiver"] = scope, receiver
     result["SOURCE.json"] = (json.dumps(history, indent=2, sort_keys=True) + "\n").encode(), 0o444
     for name, (body, _) in result.items():

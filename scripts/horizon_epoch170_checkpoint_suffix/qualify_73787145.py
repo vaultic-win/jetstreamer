@@ -152,6 +152,20 @@ def qualify(price_sha, owner_sha, output):
     learner = runpy.run_path(str(root / deploy.observer.ROSTER))["receiver"](core)
     proof = learner.interface()
     fleet = whole["fleet"]
+    recorder = whole["third143_exit_recorder"]
+    payments = runpy.run_path(str(root / "third143_account.py"))
+    observed = payments["recorder_status"](whole["base_169"]["native"]["raw"]["third_hourly_143_owner"])
+    need(observed["scope"] == recorder["scope"] == deploy.observer.RECORDER_SCOPE
+         and observed["operator"] == recorder["operator"] == deploy.observer.RECORDER
+         and observed["phase"] == recorder["phase"] == "standby" and not observed["active"] and not recorder["active"]
+         and (recorder["memory"], recorder["home"], recorder["cpu"]) == (48 << 20, 1 << 20, 50_000),
+         "replacement 143 recorder did not preserve the one standby booking")
+    trial = dict(required_ram=0, available_ram=2 << 30, required_home=0, available_home=2 << 30, home_margin=2 << 30,
+                 donor_compute=whole["donor_compute"], fits=True)
+    payments["charge_recorder"](trial, observed)
+    need(trial["required_ram"] == observed["memory"] and trial["required_home"] == observed["home"]
+         and trial["third143_exit_recorder"] == recorder, "different measured recorder charge")
+    refuse(lambda: payments["charge_recorder"](trial, observed))
     need(learner.UNIT == deploy.route.UNIT and learner.INTERFACE == scope and learner.gap.ALIAS == deploy.route.ALIAS
          and learner.gap.GUARD_ROOT == proof["run"] and learner.contract.checkpoint(proof) == proof["retained_comparison"]
          and learner.contract.stopped_owner(read(fleet))["native_terminal"]["INVOCATION_ID"] == deploy.route.IID,
@@ -177,7 +191,7 @@ def qualify(price_sha, owner_sha, output):
         previous_price=prior, previous_writer=owner, previous_writer_package=previous_package, receiver=recv,
         revision=deploy.shared.source_revision(deploy.sources), members=dict(price=signature(price), writer=signature(writer),
         operator=signature(op)), fleet=fleet, native_runways=whole["fifth162_simultaneous_runways"], incumbent_accounts=peers,
-        cutover=cut, handoff=dict(registered=scope, assignments=handoff["protected_private_assignments"],
+        cutover=cut, recorder=recorder, handoff=dict(registered=scope, assignments=handoff["protected_private_assignments"],
         terminals=handoff["terminal_private_invocations"]), **op_case, worker_started=False, writer_activated=False,
         producer_mutations=False))
 

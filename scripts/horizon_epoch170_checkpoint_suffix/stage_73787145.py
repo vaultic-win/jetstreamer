@@ -16,7 +16,9 @@ from following_prepare import need, read
 
 components = (route, observer, observer, operator, operator)
 sources = ("stage_73787145.py", "qualify_73787145.py", "handoff_73787145.py", "registration_73787145.py", "operator_73787145.py",
-           "runways_73787145.py", "hourly170_from_73787145.py")
+           "runways_73787145.py", "hourly170_from_73787145.py",
+           "../horizon_epoch143_bounded_entry_20261126_v1/writer/stage_recorder143_replacement.py",
+           "../horizon_epoch143_bounded_entry_20261126_v1/writer/recorder143_replacement.py")
 
 
 def stage(component, price=None, owner=None, passed=None):
@@ -30,6 +32,7 @@ def stage(component, price=None, owner=None, passed=None):
              and evidence["receiver"] == shared.frozen(route.ROOT / "observer-modules-v1/deployment-seal-receipt.json")
              and evidence["held_projection"]["registered"] and evidence["held_projection"]["postguard_refused"]
              and evidence["negative_ram"] < 0 and evidence["cutover"]["old_process"]
+             and evidence["recorder"]["phase"] == "standby" and evidence["recorder"]["operator"] == observer.RECORDER
              and not evidence["producer_mutations"], "wrong receiver or incomplete native registration fixture")
     return shared.stage(component, observer.INTERFACE["sha256"], price, owner, passed, registration=sys.modules[__name__])
 

@@ -35,6 +35,7 @@ def members(files):
     new = once(new, '["whole_roster"]()', '["complete_roster"](False, active143_for_retry=True)')
     new = once(new, 'and source["' + registration.PREFIX + '_receiver"] == BINDING["receiver"]',
                'and source["live143_retry_source"] and source["closed169_retry"] and source["fifth162_retry_interface"]\n'
+               '             and source["third143_replacement_recorder"] == ' + repr(registration.RECORDER) + '\n'
                '             and source["' + registration.PREFIX + '_receiver"] == BINDING["receiver"]')
     result = {new_issuer + ".py": new.encode()}
     for name in ("bounded_successor.py", "continuation_progress.py"):

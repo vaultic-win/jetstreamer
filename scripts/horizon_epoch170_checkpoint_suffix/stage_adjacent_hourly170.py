@@ -40,7 +40,7 @@ def source_revision(extra=()):
                "next_hourly170_price.py", "stage_next_hourly170_cadence.py", "transition_v76.py",
                "derive_ram170_writer.py", "closed_successor.py", "qualify_adjacent_hourly170.py")
     for name in (*sources, *extra):
-        path=HERE/name
+        path=(HERE/name).resolve()
         need(git(REPO,"show",revision+":"+str(path.relative_to(REPO)))==path.read_bytes(),"unpublished staging source "+name)
     return revision
 
