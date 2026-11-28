@@ -1,4 +1,4 @@
-//! Retire byte-identical cold epoch 136 and 167 input copies under their native operation locks.
+//! Retire registered, byte-identical cold inputs under their native operation locks.
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -36,10 +36,20 @@ mod native {
 include!("../horizon_epoch157_lanej_rotation_20261128_v1/consumer_plans.rs");
 const PRIVATE: &str = "/home/sol/.jetstreamer-private";
 const ROOT: &str = "/var/lib/jetstreamer/horizon_runtime_data";
+#[cfg(not(closed_172_probe_indexes))]
 const RECEIPTS: &str = "closed167136-input-copies-20261128-v1";
+#[cfg(closed_172_probe_indexes)]
+const RECEIPTS: &str = "closed172-probe-index-copies-20261128-v1";
 const SUCCESS: &str = "7ad2d189f7e94e70a38c781354912448";
 const FAILURE: &str = "d9b373ed55a64feb8242e02dbe79a49c";
+#[cfg(not(closed_172_probe_indexes))]
 const SCOPED: &str = include_str!("closed_inputs.json");
+#[cfg(closed_172_probe_indexes)]
+const SCOPED: &str = include_str!("closed_172_probe_inputs.json");
+#[cfg(not(closed_172_probe_indexes))]
+const HISTORY: &str = include_str!("closed_input_history.json");
+#[cfg(closed_172_probe_indexes)]
+const HISTORY: &str = include_str!("closed_172_probe_history.json");
 #[derive(Deserialize)]
 struct Copy {
     key: &'static str,
@@ -179,10 +189,8 @@ struct HistoricalReference {
 /// service, trigger, queue and staged-delivery manifest still gets its own inspection.
 fn historical_reference(path: &Path, target: &str) -> Result<bool> {
     static RECORDS: OnceLock<BTreeMap<PathBuf, HistoricalReference>> = OnceLock::new();
-    let records = RECORDS.get_or_init(|| {
-        serde_json::from_str(include_str!("closed_input_history.json"))
-            .expect("compiled historical references")
-    });
+    let records = RECORDS
+        .get_or_init(|| serde_json::from_str(HISTORY).expect("compiled historical references"));
     let Some(record) = records.get(path) else {
         return Ok(false);
     };
@@ -276,6 +284,14 @@ fn historical_reference(path: &Path, target: &str) -> Result<bool> {
             );
         }
         "closed status correction" | "archived resource observation" => (),
+        #[cfg(closed_172_probe_indexes)]
+        "closed 172 diagnostic provenance" => {
+            let row = rows()
+                .iter()
+                .find(|row| row.key == target)
+                .context("unknown diagnostic index")?;
+            diagnostic_owner(row)?;
+        }
         _ => anyhow::bail!("unknown historical material class"),
     }
     Ok(true)
@@ -422,6 +438,8 @@ fn staged(head: &Path) -> Result<(Value, BTreeMap<&'static str, Vec<String>>)> {
     ))
 }
 fn terminal(r: &Copy) -> Result<Value> {
+    #[cfg(closed_172_probe_indexes)]
+    diagnostic_owner(r)?;
     let state = evidence::props(
         r.unit,
         "Id,LoadState,ActiveState,SubState,MainPID,ControlPID,ControlGroup,Job,TriggeredBy,Restart,InvocationID,ExecMainCode,ExecMainStatus,ExecMainExitTimestampMonotonic,ExecMainStartTimestampMonotonic,Result,NRestarts",
@@ -522,6 +540,49 @@ fn terminal(r: &Copy) -> Result<Value> {
     ensure!(events.len() == 1, "no unique PID1 closure for {}", r.unit);
     Ok(json!({"unit":r.unit,"invocation":r.invocation,"terminal":events[0],"current":state}))
 }
+#[cfg(closed_172_probe_indexes)]
+fn diagnostic_owner(row: &Copy) -> Result<()> {
+    let (tag, digest, iid_field, unit_field) = match row.key {
+        "114556953" => (
+            "epoch172-metered-admission-20261120-g3",
+            "7dd16214bf7e05b6f5fce3ff7a3629e9cd6b7743ff87a2aca28749e20cfc4a8a",
+            "producer_invocation_id",
+            "producer_unit",
+        ),
+        "114294789" => (
+            "epoch172-terminal-cadence-20261120-v1",
+            "854539f0d9450b388e136092567438134efaab19f0570dee7bdeb4fcf53120c7",
+            "original_invocation",
+            "original_unit",
+        ),
+        _ => anyhow::bail!("unknown 172 diagnostic"),
+    };
+    let closure =
+        bound(&json!({"path":Path::new(ROOT).join(tag).join("CLOSURE.json"),"sha256":digest}))?;
+    ensure!(
+        closure[iid_field] == row.invocation
+            && closure[unit_field] == row.unit
+            && closure["publication_authorized"] == false
+            && closure["resource_credit_bytes"] == 0
+            && closure["native_terminal"]["producer"]["Id"] == row.unit,
+        "different closed diagnostic owner"
+    );
+    let guard = row
+        .unit
+        .replace("qualify-", "guard-")
+        .trim_end_matches(".service")
+        .to_owned();
+    for unit in [format!("{guard}.timer"), format!("{guard}.service")] {
+        evidence::idle(&unit)?;
+        ensure!(
+            !Path::new("/sys/fs/cgroup/system.slice")
+                .join(&unit)
+                .try_exists()?,
+            "diagnostic guard still draining"
+        );
+    }
+    Ok(())
+}
 fn custody(r: &Copy, base: &Path) -> Result<Value> {
     ensure!(
         r.id[1].to_string() == r.key
@@ -540,6 +601,25 @@ fn custody(r: &Copy, base: &Path) -> Result<Value> {
         .find(|q| q["path"] == json!(full(r.path)))
         .context("unhashed target")?;
     let sum = retained["sha256"].as_str().context("checksum")?;
+    #[cfg(closed_172_probe_indexes)]
+    {
+        let original = Path::new(r.kept);
+        let main = full("epoch172-standard-lane-20261110-v1/replacement-local2-20261110-v1")
+            .join(original.strip_prefix("epoch172-standard-lane-20261110-v1")?);
+        let second = rows
+            .iter()
+            .find(|q| q["path"] == json!(main))
+            .context("missing second main copy")?;
+        let id: [u64; 10] = serde_json::from_value(second["identity"].clone())?;
+        ensure!(
+            r.kept_id[1] == 107357874
+                && id[1] == 108068909
+                && second["sha256"] == sum
+                && id[2] == r.id[2],
+            "different original or replacement-main 172 copy"
+        );
+        checked_file(&main, &id)?;
+    }
     ensure!(
         retained["path"] == json!(full(r.kept))
             && retained["identity"] == json!(r.kept_id)
@@ -773,6 +853,19 @@ fn run(mode: &str, batch: &str) -> Result<Value> {
         3453440,
     )?;
     let _local = node_lock(&full("r2-receipts/local-mutation.lock"), 64512, 101135013)?;
+    #[cfg(closed_172_probe_indexes)]
+    let _diagnostics = [
+        node_lock(
+            &Path::new(ROOT).join("epoch172-trace-admission-20261120-v1/admission.lock"),
+            64512,
+            100746752,
+        )?,
+        node_lock(
+            &Path::new(ROOT).join("epoch172-metered-admission-20261120-g3/admission.lock"),
+            64512,
+            101133649,
+        )?,
+    ];
     let head = latest()?;
     let (inventory, blocked) = staged(&head)?;
     let checked = base.join(format!("CHECK_{batch}.json"));
@@ -917,7 +1010,7 @@ mod tests {
     }
     #[test]
     fn archives_under_a_closed_owner_are_distinct_from_its_index() {
-        let r = &rows()[2];
+        let r = rows().last().unwrap();
         assert!(!wire(
             &format!(
                 "{PRIVATE}/{}/output/epoch-167-checkpoint-tail-private.jet.segment.json",

@@ -1,0 +1,68 @@
+[
+  {
+    "key": "114556953",
+    "group": "172idx",
+    "path": "epoch172-standard-lane-20261110-v1/metadata-probes/metered-hourly-20261120-g3/ledger/compact-indexes/172/epoch-172-bafyreibnx6dfdcscvcuf5ikqcgtn65unr3dvjcpypkc6sylafqonzzh3jm-mainnet-cid-to-offset-and-size.index",
+    "id": [
+      64512,
+      114556953,
+      4405213238,
+      8603944,
+      1795184031011918532,
+      1795184031082918893,
+      1001,
+      1003,
+      33152,
+      114556941
+    ],
+    "kept": "epoch172-standard-lane-20261110-v1/output/compact-indexes/172/epoch-172-bafyreibnx6dfdcscvcuf5ikqcgtn65unr3dvjcpypkc6sylafqonzzh3jm-mainnet-cid-to-offset-and-size.index",
+    "kept_id": [
+      64512,
+      107357874,
+      4405213238,
+      8603952,
+      1794287007163354527,
+      1794287007549356196,
+      1001,
+      1003,
+      33152,
+      107357680
+    ],
+    "owner": "epoch172-standard-lane-20261110-v1/metadata-probes/metered-hourly-20261120-g3",
+    "unit": "horizon-qualify-172-metered-hourly-20261120-g3.service",
+    "invocation": "e601435f204e427795f67e57c70b07b5"
+  },
+  {
+    "key": "114294789",
+    "group": "172idx",
+    "path": "epoch172-standard-lane-20261110-v1/metadata-probes/trace-hourly-20261120-v1/ledger/compact-indexes/172/epoch-172-bafyreibnx6dfdcscvcuf5ikqcgtn65unr3dvjcpypkc6sylafqonzzh3jm-mainnet-cid-to-offset-and-size.index",
+    "id": [
+      64512,
+      114294789,
+      4405213238,
+      8603952,
+      1795170434013743633,
+      1795170434025743695,
+      1001,
+      1003,
+      33152,
+      114294786
+    ],
+    "kept": "epoch172-standard-lane-20261110-v1/output/compact-indexes/172/epoch-172-bafyreibnx6dfdcscvcuf5ikqcgtn65unr3dvjcpypkc6sylafqonzzh3jm-mainnet-cid-to-offset-and-size.index",
+    "kept_id": [
+      64512,
+      107357874,
+      4405213238,
+      8603952,
+      1794287007163354527,
+      1794287007549356196,
+      1001,
+      1003,
+      33152,
+      107357680
+    ],
+    "owner": "epoch172-standard-lane-20261110-v1/metadata-probes/trace-hourly-20261120-v1",
+    "unit": "horizon-qualify-172-trace-hourly-20261120-v1.service",
+    "invocation": "5a691c24655a4ff489531d8d7cc50254"
+  }
+]
