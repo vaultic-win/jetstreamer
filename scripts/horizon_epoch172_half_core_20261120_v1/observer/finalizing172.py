@@ -150,7 +150,16 @@ def publish(c,old,prior):
                  archive_sample=dict(path=local["original_work_archive"]["path"],size=local["size"]),
                  measured_canonical_progress=False)
     if c.original172["phase"] == "committed":
-        proof.update(full172_local_commit=c.original172["terminal"],full172_guard_retirement=c.original172["guard_retirement"])
+        terminal = checked(c.original172["terminal"])
+        archive = terminal["local_archive"]
+        origin = local["original_work_archive"]
+        need(c.original172["archive_result"] == ARCHIVE
+             and c.original172["producer_invocation_id"] == terminal["producer_invocation_id"] == local["producer_invocation_id"]
+             and terminal["live"] == local["live"] and terminal["source_admission"] == local["admission"]
+             and (archive["device"], archive["inode"], archive["size"]) == (origin["device"], origin["inode"], local["size"]),
+             "committed 172 archive differs from original finalized inode")
+        proof.update(full172_local_commit=c.original172["terminal"], full172_guard_retirement=c.original172["guard_retirement"],
+                     archive_sample=archive)
     return state,proof
 
 
