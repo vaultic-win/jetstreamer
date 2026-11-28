@@ -44,16 +44,19 @@
      assert release["configuration"] == sealed_226_file(Path(accounts288_resource.__file__))
      assert release["runner"]["path"] == str(root / "jetstreamer-r2")
      assert release["observer"]["path"] == str(root / "jetstreamer-horizon-observe")
-@@ -311,6 +329,8 @@
+@@ -311,6 +329,11 @@
      return release
 
  def observe_image():
-+    if cfg.get('delivery226_claim'):
++    verifying_226 = any(row["unit"] == verification226_resource.UNIT
++                        for row in cfg.get("native_input_diagnostics", []))
++    if cfg.get('delivery226_claim') or (verifying_226 and (delivery261.RELEASE226 / "acceptance.json").is_file()):
++        accounts288_rss_release()
 +        return Path(delivery261.image('observer', 'jetstreamer-horizon-observe', 226))
      if any(row["unit"] == accounts288_resource.UNIT for row in cfg.get("native_input_diagnostics", [])):
          return Path(publication_handoff.checked_image(accounts288_rss_release()["observer"]))
      if any(row["unit"] == verification226_resource.UNIT for row in cfg.get("native_input_diagnostics", [])):
-@@ -1414,6 +1434,14 @@
+@@ -1414,6 +1437,14 @@
          allowed = (verifier_release["runner"], verifier_release["predecessor_fleet"], holding_rss_release()["fleet"])
          assert str(fleet_image) in {publication_handoff.checked_image(image) for image in allowed}
          fleet_image = Path(publication_handoff.checked_image(accounts_release["runner"]))

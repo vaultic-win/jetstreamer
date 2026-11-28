@@ -46,6 +46,14 @@ pub(super) struct NativeConfig {
     executable_sha256: String,
 }
 impl NativeConfig {
+    fn scratch_uid(&self) -> u32 {
+        match self.epoch {
+            288 => 0,
+            226 if self.unit == VERIFY_226_UNIT => 0,
+            _ => 1000,
+        }
+    }
+
     fn validate(&self) -> Result<()> {
         if self.epoch == 288 {
             return holding288::validate(self);
@@ -468,9 +476,8 @@ fn observe(n: &NativeConfig) -> Result<Value> {
         "native input scratch noncanonical"
     );
     let root = fs::symlink_metadata(&n.scratch_path)?;
-    let scratch_uid = if n.epoch == 288 { 0 } else { 1000 };
     ensure!(
-        root.is_dir() && root.uid() == scratch_uid && root.mode() & 0o077 == 0,
+        root.is_dir() && root.uid() == n.scratch_uid() && root.mode() & 0o077 == 0,
         "native input scratch owner/mode differs"
     );
     let (first, first_bytes) = scratch_sample(n)?;
@@ -545,6 +552,16 @@ mod tests {
     fn config() -> NativeConfig {
         serde_json::from_value(serde_json::json!({"epoch":227,"unit":"horizon-native-input-227-capped-710f6523-v1.service","expected_invocation_id":"a".repeat(32),"main_pid":42,"scratch_path":"/home/ubuntu/.jetstreamer-private/native-input227-v1620-capped-v1/scratch","executable":"/var/lib/jetstreamer/horizon-227-native-test-optimized-v1/native-input-test","executable_sha256":"1446cd728b4408208f125d073ecc52b1ae4205df095747dad7e91f3581ce4bf3"})).unwrap()
     }
+    #[test]
+    fn epoch226_verification_and_assembly_have_different_scratch_owners() {
+        let mut n = config();
+        n.epoch = 226;
+        n.unit = VERIFY_226_UNIT.into();
+        assert_eq!(n.scratch_uid(), 0);
+        n.unit = "horizon-qualify-226-checkpoint-continuation-assemble-v1.service".into();
+        assert_eq!(n.scratch_uid(), 1000);
+    }
+
     #[test]
     fn epoch226_assembly_accepts_only_the_workerless_assembler_tuple() {
         let mut n = config();
