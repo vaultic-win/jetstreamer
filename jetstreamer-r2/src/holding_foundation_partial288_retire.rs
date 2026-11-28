@@ -3,6 +3,9 @@ use super::super::{retirement, runner};
 use super::*;
 use std::process::Command;
 
+#[path = "holding_foundation_partial288_recovery.rs"]
+mod recovery;
+
 const CHECK: &str = "holding-foundation-288-partial-check-retire";
 const APPLY: &str = "holding-foundation-288-partial-retire";
 const PARK_INVOCATION: &str = "5a9f1cb128a34cb0a3367558cd3d6dc8";
@@ -19,7 +22,7 @@ struct RetirePlan {
 }
 
 pub(super) fn command(action: &str) -> bool {
-    matches!(action, CHECK | APPLY)
+    matches!(action, CHECK | APPLY) || recovery::command(action)
 }
 
 fn park_launch() -> Bound {
@@ -243,6 +246,7 @@ struct Native<'a> {
     expected: Stamp,
     stamp: Option<Stamp>,
     operation: Value,
+    recovered: bool,
 }
 
 impl Native<'_> {
@@ -284,7 +288,11 @@ impl Native<'_> {
 
     fn inspect(&self) -> Result<()> {
         verify_stopped(&self.closed, &self.source)?;
-        verify_park_exit()?;
+        if self.recovered {
+            recovery::failed_state()?;
+        } else {
+            verify_park_exit()?;
+        }
         ensure!(
             retirement::absent(&self.source.with_extension("jet.sha256"))?,
             "epoch 288 local archive now has a canonical sidecar"
@@ -456,15 +464,7 @@ impl runner::RetireOperations for Native<'_> {
     }
 }
 
-pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> {
-    let plan: RetirePlan = serde_json::from_value(value)?;
-    let check = action == CHECK;
-    ensure!(
-        plan.schema == "foundation-epoch288-encrypted-partial-retirement-plan-v1"
-            && (check || plan.local_private_retirement_authorized),
-        "epoch 288 partial retirement lacks an exact local plan"
-    );
-    mapping(&plan.mapping)?;
+fn load_park_launch() -> Result<Value> {
     let launch = saved(&park_launch())?;
     ensure!(
         launch["schema"] == "foundation-epoch288-partial-custody-launch-v1"
@@ -473,21 +473,43 @@ pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> 
             && launch["retirement_authorized"] == false,
         "foreign epoch 288 park launch"
     );
+    Ok(launch)
+}
+
+pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> {
+    if recovery::command(action) {
+        return recovery::run(action, value, spec).await;
+    }
+    let plan: RetirePlan = serde_json::from_value(value)?;
+    let check = action == CHECK;
+    ensure!(
+        plan.schema == "foundation-epoch288-encrypted-partial-retirement-plan-v1"
+            && (check || plan.local_private_retirement_authorized),
+        "epoch 288 partial retirement lacks an exact local plan"
+    );
+    mapping(&plan.mapping)?;
+    let launch = load_park_launch()?;
     let park_spec: Bound = serde_json::from_value(launch["spec"].clone())?;
     let parked: Plan = serde_json::from_value(saved(&park_spec)?)?;
+    let recovered = plan.custody.path == recovery::receipt_path(&park_spec);
     ensure!(
         parked.schema == "foundation-epoch288-partial-custody-plan-v1"
             && json!(parked.mapping) == json!(plan.mapping)
             && json!(parked.admission) == launch["admission"]
-            && plan.custody.path
-                == Path::new(STATE)
-                    .join("receipts")
-                    .join(format!("partial288-custody-{}.json", park_spec.sha256)),
+            && (recovered
+                || plan.custody.path
+                    == Path::new(STATE)
+                        .join("receipts")
+                        .join(format!("partial288-custody-{}.json", park_spec.sha256))),
         "foreign epoch 288 park plan or custody receipt address"
     );
-    let terminal = verify_park_exit()?;
     let custody = saved(&plan.custody)?;
     manifest_scope(&custody, &launch)?;
+    let terminal = if recovered {
+        recovery::verify_recovered(&custody, &launch)?
+    } else {
+        verify_park_exit()?
+    };
     let config = r2_config_from_env()?;
     ensure!(config.bucket == BUCKET, "foreign epoch 288 custody bucket");
     let client = s3_client(&config);
@@ -517,6 +539,7 @@ pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> 
             expected,
             stamp: None,
             operation,
+            recovered,
         },
         check,
     )
