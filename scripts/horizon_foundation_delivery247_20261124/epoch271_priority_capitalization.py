@@ -1,0 +1,317 @@
+"""Launch the private epoch 271 capitalization comparison on the current fleet."""
+
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+from epoch271_boundary_replay import NAMESPACE_CHECK, load, mkdir, sealed_image, staged_file
+
+V = Path("/var/lib/jetstreamer")
+CONTROL = V / "horizon-seven-publication-controller-v222"
+PRIOR = V / "horizon271-stake-input-replay-v307"
+STATE = V / "horizon271-priority-capitalization-replay-v1"
+SOURCE = V / "horizon271-priority-repair-v1"
+ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-271-priority-capitalization-v1")
+UNIT = "horizon-perf-epoch271-priority-capitalization-v1.service"
+GUARD = "horizon-271-priority-capitalization-protective-v1.service"
+TIMER = GUARD.replace(".service", ".timer")
+TOKENS = V / "horizon271-priority-capitalization-tokens-v1"
+WORKER = V / "horizon271-priority-capitalization-worker-v1-qualified/jetstreamer-historical-worker-v1-8-11"
+NODE = V / "horizon271-priority-capitalization-node-v1/jetstreamer-node"
+GUARD_BINARY = V / "horizon271-stake-input-guard-v307-qualified/guard"
+HOOK = V / "horizon271-europe-bounded-tokens-v287/pre-start.sh"
+ADAPTER = "diagnostic271_stake_inputs.py"
+REPO = "/home/ubuntu/workspace/jetstreamer"
+SCRIPTS = "scripts/horizon_foundation_delivery247_20261124"
+ROSTER_TOOL = Path("/home/sol/.jetstreamer-private/horizon262-delivery-fleet-v2/horizon-native262-foundation-roster")
+CPUS = set(range(40, 48))
+EXCLUSIVE = CPUS | set(range(104, 112))
+GUARD_CPU = "104"
+GIB = 1 << 30
+FIELDS = "Id ActiveState SubState InvocationID MainPID ControlGroup AllowedCPUs MemoryMax".split()
+
+
+def git(*args):
+    return subprocess.check_output(
+        ["runuser", "-u", "ubuntu", "--", "git", "-C", REPO, *args], timeout=15)
+
+
+def source_pin(ops):
+    revision = git("rev-parse", "origin/account-updates").decode().strip()
+    assert git("show", f"{revision}:{SCRIPTS}/{Path(__file__).name}") == Path(__file__).read_bytes()
+    build = ops.bound(ops.ref(WORKER.parent / "completion.json"))
+    assert build["features"] == ["epoch271-boundary-trace"] and build["stdout_protocol_equal_to_reference"]
+    git("merge-base", "--is-ancestor", build["worker_source_commit"], revision)
+    assert not git("diff", "--name-only", build["worker_source_commit"], revision, "--",
+                   "historical-runtime/v1_8_11", "historical-runtime/protocol-schema")
+    return revision, git("show", f"{revision}:{SCRIPTS}/{ADAPTER}")
+
+
+def inputs(ops):
+    terminal = ops.ref(PRIOR / "terminal.json")
+    row = ops.bound(terminal)
+    producer = row["producer"]
+    assert ops.props(producer["Id"], list(producer)) == producer
+    assert row["timer_drained"]["ActiveState"] == row["guard_drained"]["ActiveState"] == "inactive"
+    profile = ops.bound(ops.ref(PRIOR / "profile.json"))
+    snapshot = ops.bound(ops.ref(SOURCE / "snapshot-sealed.json"))["snapshot"]
+    old = ops.bound(profile["snapshot"])["snapshot"]
+    assert (snapshot["size"], snapshot["sha256"]) == (old["size"], old["sha256"])
+    worker, node, guard = (sealed_image(ops, image) for image in (WORKER, NODE, GUARD_BINARY))
+    assert node["sha256"] == profile["node"]["sha256"] and guard == profile["guard"]
+    assert ops.ref(HOOK) == profile["token"]
+    return profile, snapshot, old, worker, node, guard, terminal
+
+
+def prepare(kit):
+    ops = kit.ops
+    branch, _ = source_pin(ops)
+    prior, snapshot, old, worker, node, guard, terminal = inputs(ops)
+    mkdir(STATE, 0o700)
+    mkdir(STATE / "guard-receipts", 0o700)
+    mkdir(TOKENS, 0o755)
+    mkdir(ROOT, 0o700, 1000)
+    for leaf in ("output", "output/compact-indexes", "output/compact-indexes/270",
+                 "output/compact-indexes/271", "state", "tmp", "tmp/isolated-empty-gcloud"):
+        mkdir(ROOT / leaf, 0o700, 1000)
+    staged_file(ROOT / "output/genesis.tar.bz2", b"", 0o444)
+    assert ops.ref(PRIOR / "producer.service") == prior["producer"]
+    service = "\n".join(line for line in (PRIOR / "producer.service").read_text().splitlines()
+                        if not line.startswith(("ExecStartPre=", 'Environment="JETSTREAMER_EPOCH271_STAKE_INPUT_DIR=')))
+    for previous, updated in {
+        prior["run_root"]: str(ROOT), old["path"]: snapshot["path"],
+        str(V / "horizon271-stake-inputs-tokens-v307"): str(TOKENS),
+        str(Path(prior["worker"]["path"]).parent): str(WORKER.parent),
+        "AllowedCPUs=72-79": "AllowedCPUs=40-47", "CPUAffinity=72-79": "CPUAffinity=40-47",
+        "ExecStart=/usr/bin/env -- " + prior["argv"][2]: "ExecStart=" + str(NODE),
+        "ReadOnlyPaths=": f"ReadOnlyPaths={NODE} ",
+    }.items():
+        assert previous in service, previous
+        service = service.replace(previous, updated, 1 if previous == "ReadOnlyPaths=" else -1)
+    service += '\nEnvironment="JETSTREAMER_EPOCH271_COMPARE_CAPITALIZATION=1"\n'
+    config = STATE / "producer.service"
+    staged_file(config, service.encode())
+    props, argv = kit.startup.start_props(UNIT, config)
+    assert argv[0] == str(NODE) and "--qualification-end-slot=117081376" in argv
+    mounts = {name.replace(prior["run_root"], str(ROOT)): row for name, row in prior["mounts"].items()}
+    proof = dict(snapshot=snapshot, worker=worker, mounts=mounts, argv=argv, node=node)
+    check = NAMESPACE_CHECK + """
+assert os.environ["JETSTREAMER_EPOCH271_COMPARE_CAPITALIZATION"] == "1"
+node = Path(args["node"]["path"])
+assert os.statvfs(node).f_flag & os.ST_RDONLY
+assert hashlib.sha256(node.read_bytes()).hexdigest() == args["node"]["sha256"]
+"""
+    command = ["systemd-run", "--quiet", "--wait", "--pipe", "--collect",
+               "--unit=foundation-271-capitalization-namespace-v1", *props,
+               "--", "/usr/bin/python3", "-IB", "-c", check, json.dumps(proof)]
+    result = json.loads(subprocess.check_output(command, timeout=45))
+    assert result == dict(mounts=len(mounts), worker_readonly=True, snapshot_readonly=True)
+    namespace = ops.funds.put(STATE / "namespace.json", dict(proof, result=result))
+    return ops.funds.put(STATE / "profile.json", dict(
+        schema="foundation-epoch271-capitalization-profile-v1", node=node, guard=guard, worker=worker,
+        snapshot=ops.ref(SOURCE / "snapshot-sealed.json"), prior_trace=terminal, producer=ops.ref(config),
+        namespace=namespace, source=branch, memory_max_bytes=prior["memory_max_bytes"],
+        disk_cap_bytes=prior["disk_cap_bytes"]))
+
+
+def parse_cpus(value):
+    cpus = set()
+    for part in value.split(","):
+        start, _, stop = part.partition("-")
+        cpus.update(range(int(start), int(stop or start) + 1))
+    return cpus
+
+
+def siblings(cpus):
+    result = set()
+    for cpu in cpus:
+        path = Path(f"/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list")
+        result.update(parse_cpus(path.read_text().strip()))
+    return result
+
+
+def check_fit(ops, roster, profile, held=False):
+    now = int(time.time())
+    assert now - roster["recorded_unix_seconds"] <= 110, "native roster expired"
+    assert roster["schema"] == "foundation-epoch262-delivery-roster-binding-v1"
+    assert not roster["candidate_held"] and not roster["admission_issued"]
+    owners = roster["owners"]
+    capacity = roster["capacity"]
+    assert os.stat(ROOT).st_dev == roster["filesystem_device"]
+    assert siblings(CPUS | {int(GUARD_CPU)}) == EXCLUSIVE
+    assert EXCLUSIVE.isdisjoint(siblings({14, *range(16, 24)}))
+    allowed = set(owners) | {row["unit"] for row in roster["periodic_guards"].values()}
+    if held:
+        allowed |= {UNIT, GUARD}
+    units = subprocess.check_output(["systemctl", "list-units", "--type=service", "--state=running,activating",
+                                     "--plain", "--no-legend", "--no-pager"], text=True, timeout=10)
+    live = {line.split()[0] for line in units.splitlines()
+            if line.startswith(("horizon-", "foundation-", "archive-", "jetstreamer-"))}
+    assert set(owners) <= live <= allowed, (set(owners) - live, live - allowed)
+    before = remaining = 0
+    for name, entry in owners.items():
+        accepted = entry["systemd"]
+        current = ops.props(name, [*FIELDS, "MemoryCurrent"])
+        assert all(current[field] == accepted[field] for field in FIELDS), name
+        assert EXCLUSIVE.isdisjoint(siblings(parse_cpus(current["AllowedCPUs"]))), name
+        process = Path("/proc") / current["MainPID"] / "stat"
+        assert int(process.read_text().rpartition(")")[2].split()[19]) == entry["process_start_ticks"], name
+        ceiling = int(current["MemoryMax"])
+        before += max(0, ceiling - entry["memory_current_bytes"])
+        remaining += max(0, ceiling - int(current["MemoryCurrent"]))
+    ram = profile["memory_max_bytes"] + GIB
+    baseline = capacity["candidate_total_memory_bytes"]
+    hard = capacity["required_hard_memory_bytes"] - baseline + ram
+    remaining += max(0, capacity["required_remaining_memory_bytes"] - baseline - before) + ram
+    available = int(next(line.split()[1] for line in Path("/proc/meminfo").read_text().splitlines()
+                         if line.startswith("MemAvailable:"))) * 1024
+    fs = os.statvfs(ROOT)
+    free = fs.f_bavail * fs.f_frsize
+    required = capacity["protected_existing_disk_bytes"] + profile["disk_cap_bytes"] + (256 << 20)
+    result = dict(free_bytes=free, required_disk_bytes=required, disk_margin_bytes=free - required,
+                  memory_available_bytes=available, required_remaining_memory_bytes=remaining,
+                  required_hard_memory_bytes=hard, guard_minimum_free_bytes=capacity["guard_floor_bytes"],
+                  reserved_cpus=sorted(EXCLUSIVE), requested_memory_bytes=ram, sampled_unix_seconds=now)
+    assert free >= required and available >= remaining and capacity["host_total_memory_bytes"] >= hard, result
+    return result
+
+
+def install_adapter(ops, branch, adapter):
+    active = CONTROL / ADAPTER
+    original = ops.ref(active)
+    assert original["sha256"] == "3ed59fce00a33c41545378cd3e07843c47fb16efcafcd566a3396c276cd24764"
+    compile(adapter, ADAPTER, "exec")
+    backup = STATE / "cadence-adapter.previous.py"
+    staged_file(backup, active.read_bytes())
+    with tempfile.NamedTemporaryFile(dir=CONTROL, delete=False) as temporary:
+        os.fchmod(temporary.fileno(), 0o400)
+        temporary.write(adapter)
+        temporary.flush()
+        os.fsync(temporary.fileno())
+    os.replace(temporary.name, active)
+    fd = os.open(CONTROL, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    return ops.funds.put(STATE / "cadence-deployment.json", {
+        "source_commit": branch, "before": ops.ref(backup), "installed": ops.ref(active),
+        "cycle": ops.ref(CONTROL / "cycle.py"), "native_binding": ops.ref(CONTROL / "native_binding_replays.py"),
+    })
+
+
+def launch(kit, roster_ref, archive):
+    sys.path.append(str(V / "horizon296-meter-launcher-v3"))
+    from epoch230_checkpoint_continuation_launch import activate_guarded
+
+    ops = kit.ops
+    branch, adapter = source_pin(ops)
+    profile_ref = ops.ref(STATE / "profile.json")
+    profile = ops.bound(profile_ref)
+    prior, snapshot, _, worker, node, guard, terminal = inputs(ops)
+    assert (worker, node, guard, terminal) == tuple(profile[key] for key in ("worker", "node", "guard", "prior_trace"))
+    ns = ops.bound(profile["namespace"])
+    assert ns["snapshot"] == snapshot and ns["result"]["snapshot_readonly"] and ns["result"]["worker_readonly"]
+    config = STATE / "producer.service"
+    assert ops.ref(config) == profile["producer"]
+    props, argv = kit.startup.start_props(UNIT, config)
+    assert argv == ns["argv"]
+    status = ops.bound(ops.ref(SOURCE / "completion.json"))
+    assert status["authenticated_exact_byte_readback"] and ops.bound(status["readback"])["epoch"] == 271
+    for unit in (UNIT, GUARD, TIMER):
+        assert ops.props(unit, ["LoadState", "ActiveState", "Job"]) == dict(
+            LoadState="not-found", ActiveState="inactive", Job=""), unit
+    roster = ops.bound(roster_ref)
+    measured = check_fit(ops, roster, profile)
+    template = ops.bound(ops.ref(PRIOR / "static-guard-plan.json"))
+    assert template["maximum_root_physical_bytes"] == profile["disk_cap_bytes"]
+    template.update(unit=UNIT, worker_root=str(ROOT), receipt_directory=str(STATE / "guard-receipts"),
+                    minimum_free_bytes=measured["guard_minimum_free_bytes"])
+    fixed = ops.funds.put(STATE / "static-guard-plan.json", template)
+    cmd = [guard["path"], fixed["path"], "--plan-sha256", fixed["sha256"],
+           "--self-sha256", guard["sha256"], "--validate-plan-only"]
+    checked = json.loads(subprocess.check_output(cmd, timeout=15))
+    assert checked["validated"] and checked["unit"] == UNIT and checked["self_sha256"] == guard["sha256"]
+    deployment = install_adapter(ops, branch, adapter)
+    admission = ops.funds.put(STATE / "admission.json", dict(
+        epoch=271, roster=roster_ref, fit=measured, profile=profile_ref, inventory=archive,
+        guard_validation=checked, cadence=deployment, publication_authorized=False))
+    held = None
+
+    def capture(owner):
+        nonlocal held
+        held = owner
+        ops.funds.put(STATE / "held-owner.json", owner)
+
+    def release(owner, plan, sample, clock, deadline):
+        pid = int(owner["ControlPID"])
+        assert os.sched_getaffinity(pid) == CPUS
+        process = Path("/proc") / str(pid)
+        assert (process / "cgroup").read_text().strip() == "0::/system.slice/" + UNIT
+        for name, binding in (*ns["mounts"].items(), (snapshot["path"], snapshot)):
+            target = process / "root" / name.lstrip("/")
+            observed = target.stat()
+            assert (observed.st_dev, observed.st_ino, observed.st_size) == tuple(
+                binding[key] for key in ("device", "inode", "size")), name
+            assert os.statvfs(target).f_flag & os.ST_RDONLY, name
+        result = check_fit(ops, roster, profile, held=True)
+        assert sample["available_bytes"] >= result["required_disk_bytes"]
+        ops.funds.put(STATE / "release-fit.json", dict(result, owner=owner, guard_plan=plan))
+
+    try:
+        unit, plan, token, first_active_guard = activate_guarded(
+            kit, 271, STATE, TOKENS, UNIT, GUARD, guard, template, admission, props,
+            f"ExecStartPre=/usr/bin/bash {HOOK} 60 {TOKENS}", argv, on_held=capture,
+            before_release=release, guard_cpuset=GUARD_CPU)
+        return ops.funds.put(STATE / "cadence-registration.json", dict(
+            schema="jetstreamer-historical-performance-launch-receipt-v1",
+            kind="europe-rooted-vote-comparison", epoch=271, unit=UNIT, launched=True,
+            entry_replay_requested=True, run_root=str(ROOT), invocation_id=unit["invocation_id"],
+            main_pid=unit["main_pid"], node_path=str(NODE), bootstrap_slot=117070995,
+            target_slot=117072007, terminal_slot=117081376, admission=admission, guard_plan=plan,
+            active_guard=first_active_guard, launch_token=token, evidence=dict(units=[unit]),
+            canonical_epoch_publication_authorized=False))
+    except Exception as error:
+        current = ops.props(UNIT, ["ActiveState", "InvocationID", "MainPID", "ControlPID", "ControlGroup"])
+        ops.funds.put(STATE / "startup-error.json", dict(error=repr(error), owner=current, admission=admission))
+        if held and current["InvocationID"] == held["InvocationID"]:
+            subprocess.run(["systemctl", "stop", UNIT], check=True, timeout=210)
+            drained = ops.props(UNIT, ["ActiveState", "MainPID", "ControlPID", "ControlGroup"])
+            assert drained["ActiveState"] in ("inactive", "failed")
+            assert drained["MainPID"] == drained["ControlPID"] == "0" and not drained["ControlGroup"]
+            subprocess.run(["systemctl", "stop", TIMER, GUARD], check=True, timeout=100)
+        raise
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("prepare", "launch"))
+    args = parser.parse_args()
+    assert __debug__ and os.geteuid() == 0
+    os.umask(0o077)
+    kit = load("priority_271_launch_kit", V / "horizon271-europe-bounded-v287/admit.py")
+    assert os.environ["CODEX_THREAD_ID"] == kit.replay.THREAD
+    roster = archive = None
+    if args.action == "launch":
+        roster_image = kit.ops.bound(kit.ops.ref(ROSTER_TOOL.parent / "acceptance.json"))["roster"]
+        assert kit.ops.checked_image(roster_image) == str(ROSTER_TOOL)
+        archive = kit.inventory()
+        root = V / f"horizon262-foundation-roster-priority271-launch-{time.time_ns()}"
+        roster = json.loads(subprocess.check_output([str(ROSTER_TOOL), str(root), "--delivery262-quote"], timeout=65))
+    with kit.partition.take(), (CONTROL / "cycle.lock").open("a+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert kit.partition.locked(kit.partition.LOCK, os.getpid())
+        assert kit.ops.props("foundation-publication-cadence-v222.service", ["ActiveState", "Job"]) == dict(
+            ActiveState="inactive", Job="")
+        result = prepare(kit) if args.action == "prepare" else launch(kit, roster, archive)
+    print(json.dumps(result), flush=True)
+
+
+if __name__ == "__main__":
+    main()

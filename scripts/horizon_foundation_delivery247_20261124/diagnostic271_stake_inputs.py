@@ -8,8 +8,13 @@ import diagnostic271_europe
 spec = importlib.util.spec_from_file_location(
     "epoch271_stake_inputs_observer", diagnostic271_europe.__file__
 )
-observer = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(observer)
+def independent_observer():
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+observer = independent_observer()
 observer.UNIT = "horizon-perf-epoch271-stake-inputs@v307.service"
 observer.PACKAGE = Path("/var/lib/jetstreamer/horizon271-stake-input-replay-v307")
 observer.RUN_ROOT = Path(
@@ -20,8 +25,21 @@ observer.REGISTRATION = observer.PACKAGE / "cadence-registration.json"
 UNIT = observer.UNIT
 PACKAGE = observer.PACKAGE
 RUN_ROOT = observer.RUN_ROOT
-configuration = observer.configuration
-owns = observer.owns
+priority = independent_observer()
+priority.UNIT = "horizon-perf-epoch271-priority-capitalization-v1.service"
+priority.PACKAGE = Path("/var/lib/jetstreamer/horizon271-priority-capitalization-replay-v1")
+priority.RUN_ROOT = Path(
+    "/home/ubuntu/.jetstreamer-private/qualification-271-priority-capitalization-v1"
+)
+priority.REGISTRATION = priority.PACKAGE / "cadence-registration.json"
+
+
+def configuration():
+    return observer.configuration() + priority.configuration()
+
+
+def owns(row):
+    return observer.owns(row) or priority.owns(row)
 
 
 def gate(plan):
@@ -30,4 +48,10 @@ def gate(plan):
         plan["gates"]["271"]["next_action"] = (
             "Capture the stake reward inputs at slot 117072004 and reproduce the "
             "native reward maps before testing the canonical payout scale."
+        )
+
+    priority.gate(plan)
+    if priority.REGISTRATION.is_file() and not (priority.PACKAGE / "terminal.json").is_file():
+        plan["gates"]["271"]["next_action"] = (
+            "Compare tracked and scanned capitalization at the independently voted parent Bank."
         )
