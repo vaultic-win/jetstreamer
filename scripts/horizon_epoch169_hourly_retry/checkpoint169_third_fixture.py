@@ -113,6 +113,7 @@ def check_third(proof,contract):
     need(proof['projection']==mounted(contract) and proof['positive_fixture']['postguard']['fits']
          and proof['positive_fixture']['prior_incident']['home_margin']<0 and proof['predecessor']['owner']['invocation_id']==op.gate.IID
          and proof['first_attempt']['owner']['invocation_id']==op.first.IID and proof['checkpoint']['phase']=='precharged'
+         and proof['unreleased_recovery']['repeated_closure'] and proof['unreleased_recovery']['quote_saved_before_rejection']
          and proof['siblings'] and proof['simultaneous_runways']['epoch169']==OUTPUT
          and all(v['additional_home']==OUTPUT+CONTROL and v['resident_bytes']==v['additional_ram']==v['additional_cpu']==0
                  for v in [proof['first_attempt'],proof['predecessor'],proof['checkpoint']]),'different third attempt qualification')
@@ -148,6 +149,8 @@ def run(contract,current,rev):
          and lane['owner'] is None and not lane['writer_enrolled'] and complete_inputs(whole,ready),'different native roster')
     observed,negative,positive=cases(whole,runpy.run_path(str(d/(KEY+'_price.py'))),runpy.run_path(str(d/(KEY+'_peer.py'))),
                                      runpy.run_path(str(d/'fifth162_runways.py')),head,contract)
+    from rehearse_held169_outcome import run as run_refusal
+    recovery=run_refusal(scratch,contract,runpy.run_path(str(d/'fifth162_runways.py')),whole)
     handoff=deploy.proposal(w,wv+1,owner,head,writer,contract)
     siblings=compare_assignments(whole,handoff)
     for key in ('fifth_162_retry_accounting',OLD_ACCOUNT+'_accounting'):
@@ -165,7 +168,7 @@ def run(contract,current,rev):
                 price_parent=prior,writer_parent=owner,writer_package=ready['package'],price_members=deploy.sealed_values(price),
                 writer_members=deploy.sealed_values(writer),handoff=handoff,fleet=head,complete_cutover=cycle,fixture_fit=price_room,
                 price=observed,positive_fixture=positive,checks=negative,predecessor=second,first_attempt=first,checkpoint=lane,
-                projection=projection,siblings=siblings,observed_actors=whole['base_169']['native']['observed_actors'],
+                projection=projection,siblings=siblings,unreleased_recovery=recovery,observed_actors=whole['base_169']['native']['observed_actors'],
                 simultaneous_runways=whole['fifth162_simultaneous_runways'],production_started=False)
     receipt=save(op.NEW/f'CHECKPOINT169_REGISTRATION_QA_{time.time_ns()}.json',result)
     deploy.check_proof(receipt,contract,rev)

@@ -34,7 +34,7 @@ def revision(retry=False,third=False):
                   HERE.parent/'horizon_epoch162_split_scratch/qualify_projection_seed.py']
     if third:
         files += [HERE/('checkpoint169_third_'+name+'.py') for name in ('operator','registration','price','writer','fixture','geometry')]
-        files += [HERE/name for name in ('held169_outcome.py','qualify_held169_indexes.py','closed169_gate.py')]
+        files += [HERE/name for name in ('held169_outcome.py','qualify_held169_indexes.py','rehearse_held169_outcome.py','closed169_gate.py')]
     for path in files:
         need(git(repo,'show',rev+':'+str(path.relative_to(repo)))==path.read_bytes(),'unpublished '+path.name)
     return rev
