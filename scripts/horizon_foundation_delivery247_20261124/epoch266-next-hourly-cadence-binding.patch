@@ -1,0 +1,23 @@
+--- a/cycle.py
++++ b/cycle.py
+@@ -277,3 +277,19 @@
+     assert release["previous_native_binding"] == accounts_release["native_binding"]
+-    assert release["controller"] == sealed_226_file(Path(__file__))
++    controller = sealed_226_file(Path(__file__))
++    if release["controller"] != controller:
++        original_path = Path("/home/sol/.jetstreamer-private/horizon266-next-hourly-fleet-v1/acceptance.json")
++        original_ref = sealed_226_file(original_path)
++        original = bound(original_ref)
++        successor_root = Path("/home/sol/.jetstreamer-private/horizon266-next-hourly-cadence-binding-v2")
++        successor = bound(sealed_226_file(successor_root / "acceptance.json"))
++        assert original["schema"] == "foundation-epoch266-next-hourly-fleet-release-v1"
++        assert original["controller_before"] == release["controller"]
++        assert successor["schema"] == "foundation-epoch266-next-hourly-cadence-binding-v2"
++        assert successor["previous_release"] == original_ref
++        assert successor["previous_cycle"] == original["cycle"]
++        assert sealed_226_file(Path(original["cycle"]["path"])) == original["cycle"]
++        assert successor["cycle"] == sealed_226_file(successor_root / "cycle.py")
++        assert controller["path"] == release["controller"]["path"]
++        assert controller["sha256"] == successor["cycle"]["sha256"]
++        assert successor["publication_authorized"] is False
+     assert release["native_binding"] == sealed_226_file(Path(__file__).with_name("native_binding_replays.py"))
