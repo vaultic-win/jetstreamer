@@ -1,0 +1,101 @@
+[
+  {
+    "key": "114115552",
+    "group": "168idx",
+    "path": "epoch168-standard-lane-20261109-v1/replacement-local1-20261110-v1/trace-local3-20261120-v1/ledger/compact-indexes/168/epoch-168-bafyreigrdukjoi2647fzy7dbzbxcqygm54vogb6pbhhjhi6lowooruvnxa-mainnet-cid-to-offset-and-size.index",
+    "id": [
+      64512,
+      114115552,
+      4362826998,
+      8521160,
+      1795161975444173735,
+      1795161975622174603,
+      1001,
+      1003,
+      33152,
+      114115550
+    ],
+    "kept": "epoch168-standard-lane-20261109-v1/output/compact-indexes/168/epoch-168-bafyreigrdukjoi2647fzy7dbzbxcqygm54vogb6pbhhjhi6lowooruvnxa-mainnet-cid-to-offset-and-size.index",
+    "kept_id": [
+      64512,
+      104146058,
+      4362826998,
+      8521184,
+      1794247389003628431,
+      1794247389315629786,
+      1001,
+      1003,
+      33152,
+      104141090
+    ],
+    "owner": "epoch168-standard-lane-20261109-v1/replacement-local1-20261110-v1/trace-local3-20261120-v1",
+    "unit": "horizon-qualify-168-trace-local3-20261120-v1.service",
+    "invocation": "c081016844dd40c5a78b594bf7ede73a"
+  },
+  {
+    "key": "104802521",
+    "group": "168snap",
+    "path": "epoch168-standard-lane-20261109-v1/replacement-local1-20261110-v1/trace-local3-20261120-v1/snapshot-72575704-Grdro3ninCQfmShQL6ypGv2y1gUzhPPB7xbj9M4UHJnx.tar.zst",
+    "id": [
+      64512,
+      104802521,
+      2029219745,
+      3963328,
+      1795160835492725716,
+      1795160835492725716,
+      1001,
+      1003,
+      33024,
+      104799969
+    ],
+    "kept": "epoch168-standard-lane-20261109-v1/private/destination-38f108e9d00d485f8ed68d9e7caaeb0a1570f35891271acc1ddc6e75b942e5ad/work/root-cohort-168-168/run-14201-1794247152158421923/inputs/snapshot-72575704-Grdro3ninCQfmShQL6ypGv2y1gUzhPPB7xbj9M4UHJnx.tar.zst",
+    "kept_id": [
+      64512,
+      104141334,
+      2029219745,
+      3963328,
+      1794247159477632042,
+      1794247160396636029,
+      1001,
+      1003,
+      33152,
+      104141120
+    ],
+    "owner": "epoch168-standard-lane-20261109-v1/replacement-local1-20261110-v1/trace-local3-20261120-v1",
+    "unit": "horizon-qualify-168-trace-local3-20261120-v1.service",
+    "invocation": "c081016844dd40c5a78b594bf7ede73a"
+  },
+  {
+    "key": "106168416",
+    "group": "144idx",
+    "path": "checkpoint-continuation-144-20261022-v1/ledger/compact-indexes/144/epoch-144-bafyreianyhobexxhai2hkddft54xswxxdcs5dhah42csnqw3nzwtakcxsq-mainnet-cid-to-offset-and-size.index",
+    "id": [
+      64512,
+      106168416,
+      5858897274,
+      11443184,
+      1792632090206366346,
+      1792632091372373307,
+      1001,
+      1003,
+      33152,
+      106168412
+    ],
+    "kept": "epochs122-147-20260922-v1/lane-k/output/compact-indexes/144/epoch-144-bafyreianyhobexxhai2hkddft54xswxxdcs5dhah42csnqw3nzwtakcxsq-mainnet-cid-to-offset-and-size.index",
+    "kept_id": [
+      64512,
+      102629394,
+      5858897274,
+      11443192,
+      1791987656536113709,
+      1791987657244116673,
+      1001,
+      1003,
+      33152,
+      102629392
+    ],
+    "owner": "checkpoint-continuation-144-20261022-v1",
+    "unit": "horizon-qualify-144-checkpoint-continuation-20261022-v1.service",
+    "invocation": "8fddd3ef045c4fe5b12c7d25f43a4b73"
+  }
+]
