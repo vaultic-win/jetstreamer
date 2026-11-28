@@ -91,8 +91,20 @@ def unreleased(row):
     transition=(HERE/'transition_closed169_gate.py').read_text()
     for name,value in [('OWNER',owner),('PACKAGE',ready['package']),('READY',active['ready']),('CLOSURE',CLOSURE)]:
         transition=change(transition,name+' = None',name+' = '+repr(value))
+    # A native 170 may already have finished while the preceding 30-minute fleet still lists the exact worker.
+    old170=source('transition_v83.py')
+    marker="        native=gate.terminal(actor)"
+    fix=marker+'''
+        recorded=active.get(unit)
+        if recorded:
+            need(recorded==dict(unit=unit,iid=iid,pid=str(actor["producer_pid"]),intent=ref)
+                 and native["INVOCATION_ID"]==iid and native["UNIT"]==unit and not gate.CGROUP.exists()
+                 and props["MainPID"]=="0" and not props["Job"] and release and grant,
+                 "different recorded or native 170 worker")
+            del active[unit]'''
+    old170=change(old170,marker,fix)
     number=version+1
-    changes={route:module,NAME:(HERE/NAME).read_text(),f'transition_v{number}.py':transition,'status_cycle.py':cycle}
+    changes={'transition_v83.py':old170,route:module,NAME:(HERE/NAME).read_text(),f'transition_v{number}.py':transition,'status_cycle.py':cycle}
     cut=re.sub(r'(cutover|[vV])(86|87)',lambda m:m[1]+str(int(m[2])+1),source('cutover87.py'))
     for name,path in [('OLD',old),('NEW',target)]:
         cut,n=re.subn('^'+name+r' = BASE / [^\n]+',name+' = BASE / '+repr(path.name),cut,flags=re.M)

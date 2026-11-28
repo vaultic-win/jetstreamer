@@ -21,6 +21,10 @@ from qualify_adjacent_hourly170 import overlay
 from qualify_checkpoint169 import refused
 
 
+PRICE_REVISION='29f506a25a4e3d42184076935893687334068aa8'
+PRICE_QA=gate.ref(gate.ROOT/'CLOSED_GATE_PRICE_QA_1795893217320273853.json','567c3f28fecbba08dd13c071eca91f271dc5a670a7d2446a354fc0fea42dc13d')
+
+
 def revision():
     root=HERE.parents[1]
     rev=git(root,'rev-parse','HEAD').decode().strip()
@@ -36,7 +40,7 @@ def stage(what,current,rev,staging,expected=None):
     if what=='price':
         old=old_price
         target=old.with_name('issued-price-v'+str(pv+1))
-        files=patch.patch_price(read_package(old,pin['sha256']),old,target,pin,rev)
+        files=patch.patch_price(read_package(old,pin['sha256']),old,target,pin,PRICE_REVISION)
     else:
         old=Path(ready['package']['path']).parent
         target=old.with_name(f'tools-cold168-retry5-failed166-v{wv+1}-entry146')
@@ -70,14 +74,14 @@ def fixture(state,rev):
     tmp=Path('/tmp')
     for family in (shared.price.PRICE_ROOT,shared.price.WRITER_ROOT):
         overlay(tmp,family)
-    price=stage('price',state,rev,tmp)
+    price=stage('price',state,rev,tmp) if pv==53 else pin
+    need(deploy.sealed_values(price)==read(PRICE_QA)['members'],'different native no-grant provider')
     writer=stage('writer',state,rev,tmp)
     root=Path(price['path']).parent;wd=Path(writer['path']).parent
     # Exercise the real handoff before the clock guard closes its production window.
     head=deploy.latest_fleet(); hand=proposal(state,writer,head)
     from fixture_writer_cutover import exercise
     cycle=exercise(tmp,save(tmp/'READY.json',hand),active['new'],Path(active['new']['program']).parent,wd,shared.LOCK,head)
-    # The isolated manager has transferred its in-namespace lock. Test the live input census before invoking it, separately.
     return dict(price=price,writer=writer,cost=deploy.sealed_values(price),members=deploy.sealed_values(writer),
                 proposal=hand,cycle=cycle,head=head)
 
@@ -97,13 +101,26 @@ def main():
         if args.mode in ('fixture','price-fixture'):
             if args.mode=='fixture':
                 r=fixture(state,rev)
-                result=save(gate.ROOT/f'CLOSED_GATE_WRITER_QA_{time.time_ns()}.json',
-                            dict(rev=rev,source=patch.CLOSURE,price_parent=pin,writer_parent=owner,**r))
+                price_qa=read(PRICE_QA)
+                need(price_qa['source']==patch.CLOSURE and r['cost']==price_qa['members'] and all(price_qa['checks'].values())
+                     and price_qa['owner']==owner and r['cycle']['exact_cli_exit']==0 and r['cycle']['fixture_lock_transferred']
+                     and not r['cycle']['production_lock_transferred'],'different priced or qualified handoff')
+                result=save(gate.ROOT/f'CLOSED_GATE_QUALIFIED_{time.time_ns()}.json',dict(rev=rev,closure=patch.CLOSURE,
+                    price_parent=price_qa['parent'],writer_parent=owner,source_writer=ready['package'],writer_qa=r,
+                    price_qa=price_qa,price_proof=PRICE_QA,production_started=False))
             else:
                 result=price_fixture(state,rev)
         else:
             need(args.proof,'both exact qualification path and SHA are required')
             ref=dict(zip(('path','sha256'),args.proof,strict=True));path=Path(ref['path'])
+            if args.mode=='issue-price' and ref==PRICE_QA:
+                q=read(ref)
+                need(ref==frozen(path) and q['rev']==PRICE_REVISION and q['source']==patch.CLOSURE and owner==q['owner']
+                     and all(q['checks'].values()) and q['summary']['invocation_id']==gate.IID and q['summary']['grant'] is None,
+                     'different qualified price')
+                result=stage('price',state,rev,gate.ROOT,q['members']) if pin==q['parent'] else pin
+                need(deploy.sealed_values(result)==q['members'],'different issued price')
+                print(json.dumps(result),flush=True);return
             need(path.parent==gate.ROOT and path.name.startswith('CLOSED_GATE_QUALIFIED_') and ref==frozen(path),'untrusted qualification')
             q=read(ref)
             need(q['rev']==rev and q['closure']==patch.CLOSURE and q['writer_parent']==owner and q['source_writer']==ready['package']
