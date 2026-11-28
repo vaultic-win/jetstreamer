@@ -34,6 +34,7 @@ const READER_PATHS: &[&str] = &[
     "jetstreamer-horizon",
     "jetstreamer-plugin",
     "jetstreamer-utils",
+    "historical-runtime/v1_0_8/worker/src/poh_backend.rs",
     "vendor",
     "build.rs",
     "rust-toolchain",
@@ -434,21 +435,58 @@ fn current_branch(plan: &Plan) -> Result<(String, Value)> {
     ];
     args.extend_from_slice(reader_paths(plan));
     let changed = git(plan, &args)?;
-    if !changed.is_empty() {
-        // Only the individually reviewed exact operator-only blob transition is
-        // equivalent. Any additional/revised source, dependency, feature, mode or
-        // compiler/build input still requires qualification and full playback.
-        operator_equivalence205::validate(plan, &head, &changed).context(
-            "current account-updates reader changed; qualify new artifacts and repeat full playback",
-        )?;
-    }
     let equivalence = if changed.is_empty() {
         json!({"schema":"horizon-reader-byte-identical-source-v1",
             "compared_paths":reader_paths(plan)})
     } else {
-        operator_equivalence205::record(&changed)
+        // Every exception binds the reviewed tree entries to the original artifact qualification.
+        let result = if plan.reader_commit == EXAMPLE_READER_COMMIT {
+            example_reader_equivalence(plan, &head, &changed)
+        } else {
+            operator_equivalence205::validate(plan, &head, &changed)
+                .map(|()| operator_equivalence205::record(&changed))
+        };
+        result.context(
+            "current account-updates reader changed; qualify new artifacts and repeat full playback",
+        )?
     };
     Ok((head, equivalence))
+}
+
+const EXAMPLE_READER_COMMIT: &str = "f14f41d9a06c741e1abf6eaa38d975c0f8c54af8";
+const EXAMPLE_QUALIFICATION_SHA: &str =
+    "aed45f52b7f64664824739171cba617a4347975bdd05b7f3daba94c7d7224c0f";
+const COMPARE_EXAMPLE_PATH: &str = "jetstreamer-horizon/examples/compare_first_bucket.rs";
+const COMPARE_EXAMPLE_ENTRY: &str = "100644 blob c609fd27b80d3a2b5a7e70a9f30d211642dd2b9f\tjetstreamer-horizon/examples/compare_first_bucket.rs";
+
+fn check_example_transition(changed: &str, before: &str, after: &str) -> Result<()> {
+    ensure!(
+        changed == COMPARE_EXAMPLE_PATH && before.is_empty() && after == COMPARE_EXAMPLE_ENTRY,
+        "reader transition differs from the reviewed standalone example addition"
+    );
+    Ok(())
+}
+
+fn example_reader_equivalence(plan: &Plan, head: &str, changed: &str) -> Result<Value> {
+    ensure!(
+        plan.qualification.sha256 == EXAMPLE_QUALIFICATION_SHA,
+        "standalone example transition requires the exact sealed reader qualification"
+    );
+    // The sealed acceptance binds both executable paths and hashes, features and compiler flags.
+    let qualification: Qualification = serde_json::from_value(bound_json(&plan.qualification)?)?;
+    validate_qualification(plan, &qualification)?;
+    let entry = |revision: &str| git(plan, &["ls-tree", revision, "--", COMPARE_EXAMPLE_PATH]);
+    let before = entry(&plan.reader_commit)?;
+    let after = entry(head)?;
+    check_example_transition(changed, &before, &after)?;
+    Ok(json!({
+        "schema": "horizon-reader-exact-standalone-example-equivalence-v1",
+        "original_reader_commit": EXAMPLE_READER_COMMIT,
+        "qualification_sha256": EXAMPLE_QUALIFICATION_SHA,
+        "changed_paths": [COMPARE_EXAMPLE_PATH],
+        "reviewed_tree_entries": [{"path": COMPARE_EXAMPLE_PATH, "before": before, "after": after}],
+        "reader_dependency_or_feature_change_authorized": false,
+    }))
 }
 
 fn validate_qualification(plan: &Plan, q: &Qualification) -> Result<()> {
@@ -1126,6 +1164,35 @@ mod tests {
             assert_eq!(metadata.gid(), 1000);
         }
         assert_eq!(unsafe { libc::geteuid() }, 0);
+    }
+
+    #[test]
+    fn standalone_example_requires_the_exact_added_tree_entry() {
+        check_example_transition(COMPARE_EXAMPLE_PATH, "", COMPARE_EXAMPLE_ENTRY).unwrap();
+        for (changed, before, after) in [
+            (
+                format!("{COMPARE_EXAMPLE_PATH}\njetstreamer-horizon/src/lib.rs"),
+                "",
+                COMPARE_EXAMPLE_ENTRY.to_owned(),
+            ),
+            (
+                COMPARE_EXAMPLE_PATH.into(),
+                COMPARE_EXAMPLE_ENTRY,
+                COMPARE_EXAMPLE_ENTRY.to_owned(),
+            ),
+            (
+                COMPARE_EXAMPLE_PATH.into(),
+                "",
+                COMPARE_EXAMPLE_ENTRY.replacen("100644", "100755", 1),
+            ),
+            (
+                COMPARE_EXAMPLE_PATH.into(),
+                "",
+                COMPARE_EXAMPLE_ENTRY.replacen("c609fd27", "c609fd28", 1),
+            ),
+        ] {
+            assert!(check_example_transition(&changed, before, &after).is_err());
+        }
     }
 
     #[test]
