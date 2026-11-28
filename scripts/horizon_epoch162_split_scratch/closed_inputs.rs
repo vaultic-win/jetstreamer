@@ -167,6 +167,120 @@ fn terms(text: &str) -> Vec<&'static str> {
         .map(|r| r.key)
         .collect()
 }
+#[derive(Deserialize)]
+struct HistoricalReference {
+    key: String,
+    kind: String,
+    bytes: u64,
+    sha256: String,
+}
+
+/// Only references reached through archived fleet lineage qualify. Every native
+/// service, trigger, queue and staged-delivery manifest still gets its own inspection.
+fn historical_reference(path: &Path, target: &str) -> Result<bool> {
+    static RECORDS: OnceLock<BTreeMap<PathBuf, HistoricalReference>> = OnceLock::new();
+    let records = RECORDS.get_or_init(|| {
+        serde_json::from_str(include_str!("closed_input_history.json"))
+            .expect("compiled historical references")
+    });
+    let Some(record) = records.get(path) else {
+        return Ok(false);
+    };
+    if record.key != target {
+        return Ok(false);
+    }
+    let f = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)?;
+    let m = f.metadata()?;
+    ensure!(
+        path.canonicalize()? == path
+            && m.is_file()
+            && m.size() == record.bytes
+            && record.bytes < 2 << 20,
+        "changed historical material {}",
+        path.display()
+    );
+    let initial = evidence::stamp(path)?;
+    let mut bytes = Vec::new();
+    f.take(record.bytes + 1).read_to_end(&mut bytes)?;
+    ensure!(
+        evidence::stamp(path)? == initial
+            && bytes.len() as u64 == record.bytes
+            && evidence::digest(&bytes) == record.sha256,
+        "changed historical material digest {}",
+        path.display()
+    );
+    match record.kind.as_str() {
+        "closed 167 recipe" => {
+            let v: Value = serde_json::from_slice(&bytes)?;
+            ensure!(
+                v["producer_unit"] == rows()[0].unit
+                    && v["fresh_subtree"] == json!(full(rows()[0].owner))
+                    && v["replay_launch_authorized"] == false,
+                "different archival 167 recipe"
+            );
+        }
+        "prior 167 fleet" => {
+            let v: Value = serde_json::from_slice(&bytes)?;
+            ensure!(
+                v["schema"] == "horizon-Root-complete-fleet-operational-review-v1"
+                    && v["replay_launch_authorized"] == false
+                    && evidence::num(&v, "recorded_unix_seconds")? < 1794898727,
+                "167 fleet reference postdates the historical invocation"
+            );
+        }
+        "earlier 167 invocation" => {
+            let v: Value = serde_json::from_slice(&bytes)?;
+            let u = "horizon-qualify-167-source-index-v1-20261121.service";
+            let iid = "0876e9944c784b41afeff1b666539ead";
+            ensure!(
+                v["producer_unit"] == u && v["producer_invocation_id"] == iid,
+                "different source-index predecessor"
+            );
+            evidence::idle(u)?;
+            let line = command(
+                "/usr/bin/journalctl",
+                &[
+                    "-q",
+                    "--no-pager",
+                    "-o",
+                    "json",
+                    "_PID=1",
+                    "_UID=0",
+                    &format!("UNIT={u}"),
+                    &format!("INVOCATION_ID={iid}"),
+                    &format!("MESSAGE_ID={SUCCESS}"),
+                ],
+            )?;
+            ensure!(
+                line.lines().count() == 1,
+                "missing predecessor PID1 closure"
+            );
+        }
+        "closed 136 profile" | "retained 136 test fixture" => {
+            let v: Value = serde_json::from_slice(&bytes)?;
+            let entry = if record.kind == "closed 136 profile" {
+                &v
+            } else {
+                &v["terminal"]
+            };
+            let r = rows()
+                .iter()
+                .find(|r| r.key == target)
+                .context("invalid historical copy")?;
+            ensure!(
+                entry["unit"] == r.unit && entry["invocation_id"] == r.invocation,
+                "different archived 136 invocation"
+            );
+        }
+        "closed status correction" | "archived resource observation" => (),
+        _ => anyhow::bail!("unknown historical material class"),
+    }
+    Ok(true)
+}
+
 fn staged(head: &Path) -> Result<(Value, BTreeMap<&'static str, Vec<String>>)> {
     let mut hits: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
     let mut save = |name: &str, labels: Vec<&'static str>| {
@@ -271,15 +385,39 @@ fn staged(head: &Path) -> Result<(Value, BTreeMap<&'static str, Vec<String>>)> {
     let fleet = evidence::trusted(head)?;
     let s = std::str::from_utf8(&fleet)?;
     save("current fleet", terms(s));
+    let active: Value = serde_json::from_slice(&fleet)?;
+    let deliveries = bound(&active["current_staged_delivery_inventory"])?;
+    let staged = deliveries
+        .get("staged")
+        .context("missing staged delivery queue")?;
+    let mut runnable = vec![serde_json::to_string(staged)?];
+    for (key, value) in active.as_object().context("fleet object")? {
+        if key.starts_with("actual_active_") || key == "actual_executing_replays" {
+            runnable.push(serde_json::to_string(value)?);
+        }
+    }
+    for entry in &runnable {
+        save("current active or staged assignments", terms(entry));
+        for (p, l) in artifacts(entry, &mut cache)? {
+            save(&format!("active/staged {}", p.display()), l);
+        }
+    }
+    let mut historical = Vec::new();
     for (p, l) in artifacts(s, &mut cache)? {
-        save(&format!("fleet {}", p.display()), l);
+        for key in l {
+            if historical_reference(&p, key)? {
+                historical.push(json!({"copy":key,"path":p}));
+            } else {
+                save(&format!("fleet {}", p.display()), vec![key]);
+            }
+        }
     }
     ensure!(
         inspected > 0 && count == inspected + closed,
         "incomplete native roster"
     );
     Ok((
-        json!({"units":count,"inspected":inspected,"closed":closed,"scheduled_files":scheduled,"plans":cache.examined,"fleet":reference(head)?}),
+        json!({"units":count,"inspected":inspected,"closed":closed,"scheduled_files":scheduled,"plans":cache.examined,"fleet":reference(head)?,"staged_inventory":active["current_staged_delivery_inventory"],"reviewed_archive_references":historical}),
         hits,
     ))
 }
@@ -623,7 +761,7 @@ fn run(mode: &str, batch: &str) -> Result<Value> {
         "exact unique 32-digit batch ID required"
     );
     let base = Path::new(ROOT).join(RECEIPTS);
-    let pkg = base.join("tools");
+    let pkg = base.join("tools-v2");
     let seal = reference(&pkg.join("deployment-seal-receipt.json"))?;
     ensure!(
         fs::read_link("/proc/self/exe")? == evidence::member(&seal, "retire")?,
@@ -642,6 +780,10 @@ fn run(mode: &str, batch: &str) -> Result<Value> {
     let mut eligible = Vec::new();
     let mut excluded = BTreeMap::new();
     for r in rows() {
+        if r.key == "99234158" {
+            excluded.insert(r.key, json!({"retained_original_tree":"/usr/local/lib/jetstreamer/horizon-charge136-append-only-retainer-tools-20261030-v1/retention-spec.json"}));
+            continue;
+        }
         if base.join(format!("REMOVED_{}.json", r.key)).try_exists()? {
             continue;
         }

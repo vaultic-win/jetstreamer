@@ -1,0 +1,122 @@
+{
+  "/home/sol/.jetstreamer-private/epoch141-native-owner-adapter-20261030-v1/followup-v3-integration/jetstreamer-r2/src/fleet/epoch186/accounting/retained136-v1-fixture.json": {
+    "bytes": 8182,
+    "key": "97849239",
+    "kind": "retained 136 test fixture",
+    "sha256": "9aef1ce274ef60e776038cf97af27778e355fe44c1998a1d444355f5985c6e7d"
+  },
+  "/home/sol/.jetstreamer-private/epoch141-timer-allowlist-C4-qualification-20261031-v1/source/jetstreamer-r2/src/fleet/epoch186/accounting/retained136-v1-fixture.json": {
+    "bytes": 8182,
+    "key": "97849239",
+    "kind": "retained 136 test fixture",
+    "sha256": "9aef1ce274ef60e776038cf97af27778e355fe44c1998a1d444355f5985c6e7d"
+  },
+  "/home/sol/.jetstreamer-private/epoch145-shared-frame-integration-20261101-v1/shared64-qualification-v1/frozen-source/jetstreamer-r2/src/fleet/epoch186/accounting/retained136-v1-fixture.json": {
+    "bytes": 8182,
+    "key": "97849239",
+    "kind": "retained 136 test fixture",
+    "sha256": "9aef1ce274ef60e776038cf97af27778e355fe44c1998a1d444355f5985c6e7d"
+  },
+  "/home/sol/.jetstreamer-private/epoch154-fallback-completion-qualification-candidate-20261031-v1/source/jetstreamer-r2/src/fleet/epoch186/accounting/retained136-v1-fixture.json": {
+    "bytes": 8182,
+    "key": "97849239",
+    "kind": "retained 136 test fixture",
+    "sha256": "9aef1ce274ef60e776038cf97af27778e355fe44c1998a1d444355f5985c6e7d"
+  },
+  "/usr/local/lib/jetstreamer/horizon-epoch136-suffix-lifecycle-profile-20261027-v1/profile.json": {
+    "bytes": 1604,
+    "key": "97849239",
+    "kind": "closed 136 profile",
+    "sha256": "62af511a7f71203ea51628f6e26177f2825c442c4c43ac4d9775f37a0b6ef134"
+  },
+  "/var/lib/jetstreamer/epoch167-retry4-cap512-20261116-v1/native-check-v1/prepare-sealed/PREPARE_PLAN.json": {
+    "bytes": 10229,
+    "key": "104923163",
+    "kind": "closed 167 recipe",
+    "sha256": "eccadbff4ab00e2808ba80bcf0e4799eef66cdff65dd1d261b3515335ef3f8c6"
+  },
+  "/var/lib/jetstreamer/epoch167-retry4-cap512-20261116-v1/native-check-v2/prepare-sealed/PREPARE_PLAN.json": {
+    "bytes": 10229,
+    "key": "104923163",
+    "kind": "closed 167 recipe",
+    "sha256": "1928c27c13e660c1add3ae9e52cc8fde6afb96b48a20972cdf8dcc2f33c794c8"
+  },
+  "/var/lib/jetstreamer/epoch167-retry4-cap512-20261116-v1/native-zeropeer-v1/prepare-sealed/PREPARE_PLAN.json": {
+    "bytes": 9978,
+    "key": "104923163",
+    "kind": "closed 167 recipe",
+    "sha256": "b87cc45aa5c22b32748d48d66e0bec62c8a6249a6771d9358815d43344de8aed"
+  },
+  "/var/lib/jetstreamer/epoch167-single-window-20261116-v1/native-v1/prepare-sealed/PREPARE_PLAN.json": {
+    "bytes": 10163,
+    "key": "104923163",
+    "kind": "closed 167 recipe",
+    "sha256": "ba94d012dbed25cc423ca0a4a83f780076a4d70328900c5899111630e750d9db"
+  },
+  "/var/lib/jetstreamer/epoch167-single-window-20261116-v1/native-v2/prepare-sealed/PREPARE_PLAN.json": {
+    "bytes": 10163,
+    "key": "104923163",
+    "kind": "closed 167 recipe",
+    "sha256": "ac2b9e4c9ef561e191d873c3a96510a3e5581b925781e99549feb4eaa3fbacb9"
+  },
+  "/var/lib/jetstreamer/horizon-recovered-resource-frames-20261029-v1/frame022317-postfull183-v1.json": {
+    "bytes": 2009003,
+    "key": "98304004",
+    "kind": "archived resource observation",
+    "sha256": "c6114a348055ecda9f9d0c7b35b5d891747a2de959042cf0da97bc8a5aac2444"
+  },
+  "/var/lib/jetstreamer/horizon-recovered-resource-frames-20261029-v1/frame20261102T142809-cached145-retained-private154-delivery-terminal-retained-g6-g7-debt-observer-chain-v3.json": {
+    "bytes": 1312977,
+    "key": "98304004",
+    "kind": "archived resource observation",
+    "sha256": "3cfd1953f87ee55e23a080abb2349e483046f2825a9974c8636433fd3539e753"
+  },
+  "/var/lib/jetstreamer/horizon_runtime_data/epoch167-source-index-recovery-20261121-v1/ACTUAL_ADMISSION_AND_PROTECTION.json": {
+    "bytes": 2897,
+    "key": "116260895",
+    "kind": "earlier 167 invocation",
+    "sha256": "f9d29de596d9099715e0eff09815b64da2e0777c880ff9ba5471f694b0fdb163"
+  },
+  "/var/lib/jetstreamer/peer170-completed167-native-operation-zero166-20261116-v2/terminal170-0825-v1/cycle2057-disk-audit-v1/status-sealed/correct-status.py": {
+    "bytes": 32926,
+    "key": "104923163",
+    "kind": "closed status correction",
+    "sha256": "85997b84eaadd6e6cdf4953ba59e2a4c72f74859d75adcdc8ef3227dbff421b5"
+  },
+  "/var/lib/jetstreamer/peer170-completed167-native-operation-zero166-20261116-v2/terminal170-0825-v1/cycle2127-disk-audit-v1/status-sealed/correct-status.py": {
+    "bytes": 33238,
+    "key": "104923163",
+    "kind": "closed status correction",
+    "sha256": "a277bfcb148d631ffba0f905c2d93dcf94c42f9e0be478a9a7d4ca51e38c9caf"
+  },
+  "/var/lib/jetstreamer/peer170-completed167-native-operation-zero166-20261116-v2/terminal170-0825-v1/restart170-native-v1/check-v1/FLEET.json": {
+    "bytes": 25505,
+    "key": "104923163",
+    "kind": "prior 167 fleet",
+    "sha256": "f9d7164bd2fb481dc8e5217c1a045ef0c587cd958b0e2eea1343e4c7bd10f2bb"
+  },
+  "/var/lib/jetstreamer/peer170-completed167-native-operation-zero166-20261116-v2/terminal170-0825-v1/restart170-native-v1/check-v3/FLEET.json": {
+    "bytes": 26359,
+    "key": "104923163",
+    "kind": "prior 167 fleet",
+    "sha256": "67e81d24b9976bd6b8cbaa6b83419a6507218760df6e78e79866283f63cbba2d"
+  },
+  "/var/lib/jetstreamer/peer170-completed167-native-operation-zero166-20261116-v2/terminal170-0825-v1/restart170-native-v1/check-v4/FLEET.json": {
+    "bytes": 26359,
+    "key": "104923163",
+    "kind": "prior 167 fleet",
+    "sha256": "cb13bc435eafa8b1eb4ce5312e44abafecff8427c6ced5237e2961e5c579122b"
+  },
+  "/var/lib/jetstreamer/peer170-completed167-native-operation-zero166-20261116-v2/terminal170-0825-v1/restart170-native-v1/check-v5/FLEET.json": {
+    "bytes": 26338,
+    "key": "104923163",
+    "kind": "prior 167 fleet",
+    "sha256": "cdc54df73b0c443bbedc0100a8f07a45f29a766574969ad8acb6e04cda025eec"
+  },
+  "/var/lib/jetstreamer/peer170-completed167-native-operation-zero166-20261116-v2/terminal170-0825-v1/restart170-native-v1/check-v6/FLEET.json": {
+    "bytes": 26376,
+    "key": "104923163",
+    "kind": "prior 167 fleet",
+    "sha256": "8fffbe32d4ecaa96de5f2557b975a4068f9d405c46f108756ba1b2607915be71"
+  }
+}
