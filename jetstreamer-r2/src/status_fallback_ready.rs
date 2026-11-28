@@ -316,7 +316,7 @@ fn binding(plan: &Plan, plan_bound: &Bound) -> Result<(DeleteIntent, Receipt, Ve
     let anza = plan.schema == ANZA_PLAN_SCHEMA;
     let private_root = if anza {
         ensure!(
-            matches!(plan.epoch, 145 | 199)
+            matches!(plan.epoch, 145 | 168 | 199)
                 && plan.operator_intent.is_none()
                 && plan.operator_before.is_none(),
             "invalid Anza cadence status deletion plan"
@@ -638,6 +638,46 @@ mod tests {
         changed.phase = "upload".into();
         assert!(validate_completion(&changed, 239, &"c".repeat(64), &status()).is_err());
         assert!(validate_completion(&completion(), 239, &"d".repeat(64), &status()).is_err());
+    }
+
+    #[test]
+    fn anza_ready_scope_accepts_168_and_preserves_plan_gates() {
+        let evidence = Bound {
+            path: "unused.json".into(),
+            sha256: "a".repeat(64),
+        };
+        let mut plan = Plan {
+            schema: ANZA_PLAN_SCHEMA.into(),
+            bucket: "fixture".into(),
+            epoch: 168,
+            status_delete_authorized: true,
+            archive_or_sidecar_mutations: false,
+            fallback_completion: evidence.clone(),
+            raw_status: evidence.clone(),
+            operator_intent: None,
+            operator_before: None,
+            archive_receipt: evidence.clone(),
+            deletion_intent: "invalid-relative-path".into(),
+            deletion_receipt: "invalid-relative-path".into(),
+        };
+        for epoch in [145, 168, 199] {
+            plan.epoch = epoch;
+            assert_eq!(
+                binding(&plan, &evidence).unwrap_err().to_string(),
+                "invalid fallback deletion evidence filename"
+            );
+        }
+        plan.epoch = 167;
+        assert_eq!(
+            binding(&plan, &evidence).unwrap_err().to_string(),
+            "invalid Anza cadence status deletion plan"
+        );
+        plan.epoch = 168;
+        plan.archive_or_sidecar_mutations = true;
+        assert_eq!(
+            binding(&plan, &evidence).unwrap_err().to_string(),
+            "invalid fallback ready deletion plan"
+        );
     }
 
     #[test]
