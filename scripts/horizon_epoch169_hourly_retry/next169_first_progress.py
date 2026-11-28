@@ -8,20 +8,32 @@ import sys
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
 import adjacent_progress as prior
-import derive_next169_price as price
+ROUTES = {
+    73_252_243: ("31e0ea5a8ade106a209c2ecd2bf2ba9b684903f691aed956f369f201cf766bb2", "NEXT169", "next"),
+    73_259_077: ("6e0f373ff218e09660f615f00ae3711c1de6620d64d6af5762a90862ed473486", "SUCCESSOR169", "successor"),
+}
 
 
-def first(iid, transactions=False):
+def first(iid, transactions=False, *, bootstrap_slot=73_252_243):
+    pin, prefix, label = ROUTES[bootstrap_slot]
+    root = prior.BASE.with_name(f"epoch169-from-{bootstrap_slot}-20261128-v1")
+    raw = (root / "INTERFACE_48.json").read_bytes()
+    if hashlib.sha256(raw).hexdigest() != pin:
+        raise ValueError("changed registered epoch 169 interval")
+    info = json.loads(raw)
+    first_slot, last_slot = info["first_slot"], info["last_slot"]
+    if first_slot != bootstrap_slot + 1 or last_slot < first_slot:
+        raise ValueError("invalid registered epoch 169 slots")
     source = prior.ORIGINAL.read_bytes()
     if hashlib.sha256(source).hexdigest()!=prior.PIN:
         raise ValueError("different original progress reader")
     text = source.decode()
-    bindings = (("epoch162-third-replay-20261128-v1",price.operator.BASE.name),
-                ("0489c223b03c5bbc889a1cd28b4907fa237c11dd05e10c52bee3ba78615afdb3",price.INTERFACE["sha256"]),
-                ("69_998_120 <= slot <= 70_004_937","73_252_244 <= slot <= 73_259_077"),
-                ("THIRD162_","NEXT169_"),("private-162-third","private-169-next"),
+    bindings = (("epoch162-third-replay-20261128-v1",root.name),
+                ("0489c223b03c5bbc889a1cd28b4907fa237c11dd05e10c52bee3ba78615afdb3",pin),
+                ("69_998_120 <= slot <= 70_004_937",f"{first_slot:_} <= slot <= {last_slot:_}"),
+                ("THIRD162_",prefix + "_"),("private-162-third","private-169-" + label),
                 ("INTERFACE.json","INTERFACE_48.json"),("SCOPE.json","SCOPE_48.json"),
-                ("operator-v1/status162.py","operator-48-v1/status169.py"),("third-162","next-169"),
+                ("operator-v1/status162.py","operator-48-v1/status169.py"),("third-162",label + "-169"),
                 ("worker_start_ticks=ticks,worker_executable=str(name)","worker_start_ticks=ticks,worker_executable=str(exe.readlink())"))
     for old,new in bindings:
         if old not in text:
@@ -36,5 +48,6 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("iid")
     parser.add_argument("--transactions",action="store_true")
+    parser.add_argument("--bootstrap-slot", type=int, choices=tuple(ROUTES), default=73_252_243)
     args=parser.parse_args()
-    print(json.dumps(first(args.iid,args.transactions),sort_keys=True),flush=True)
+    print(json.dumps(first(args.iid, args.transactions, bootstrap_slot=args.bootstrap_slot),sort_keys=True),flush=True)
