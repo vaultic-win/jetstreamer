@@ -430,7 +430,13 @@ fn staged(head: &Path) -> Result<(Value, BTreeMap<&'static str, Vec<String>>)> {
     let fleet_projection = serde_json::to_string(&closed168_trace144::actionable_fleet(&active)?)?;
     #[cfg(closed_168_trace_144_inputs)]
     let s = fleet_projection.as_str();
+    #[cfg(not(closed_168_trace_144_inputs))]
     save("current fleet", terms(s));
+    #[cfg(closed_168_trace_144_inputs)]
+    save(
+        "current fleet",
+        closed168_trace144::fleet_terms(&serde_json::from_str(s)?),
+    );
     let deliveries = bound(&active["current_staged_delivery_inventory"])?;
     let staged = deliveries
         .get("staged")

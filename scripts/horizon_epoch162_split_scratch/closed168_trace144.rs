@@ -192,6 +192,28 @@ fn project_dead_manager(fleet: &Value, original: &str) -> Result<Value> {
     Ok(projection)
 }
 
+/// A fleet contains thousands of independent instructions and observations. Match
+/// constructed paths within the same expression instead of combining unrelated
+/// command strings with a snapshot basename from a different epoch attempt.
+pub(super) fn fleet_terms(v: &Value) -> Vec<&'static str> {
+    fn walk(v: &Value, hits: &mut BTreeSet<&'static str>) {
+        match v {
+            Value::String(s) => hits.extend(terms(s)),
+            Value::Array(a) => a.iter().for_each(|v| walk(v, hits)),
+            Value::Object(o) => o.iter().for_each(|(k, v)| {
+                if k.starts_with('/') {
+                    hits.extend(terms(k));
+                }
+                walk(v, hits);
+            }),
+            _ => (),
+        }
+    }
+    let mut hits = BTreeSet::new();
+    walk(v, &mut hits);
+    hits.into_iter().collect()
+}
+
 pub(super) fn historical_census(path: &Path, key: &str) -> Result<bool> {
     if key != "106168416"
         || path.file_name().and_then(|n| n.to_str()) != Some("ROOT_COMPLETE_OPERATIONAL_FLEET.json")
@@ -200,12 +222,28 @@ pub(super) fn historical_census(path: &Path, key: &str) -> Result<bool> {
     }
     let v: Value = serde_json::from_slice(&evidence::trusted(path)?)?;
     let projected = actionable_fleet(&v)?;
-    Ok(projected != v && !terms(&serde_json::to_string(&projected)?).contains(&key))
+    Ok(projected != v && !fleet_terms(&projected).contains(&key))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn different_fleet_entries_cannot_construct_a_bootstrap_path_together() {
+        let row = rows().iter().find(|r| r.group == "168snap").unwrap();
+        let owner = full(row.owner);
+        let snapshot = full(row.path);
+        let name = snapshot.file_name().unwrap().to_str().unwrap();
+        let f = json!({"archived_worker":owner.join("scratch/old-worker"),"other_snapshot":name,"helper":"Path('/elsewhere')"});
+        assert!(!fleet_terms(&f).contains(&row.key));
+        for cmd in [
+            snapshot.display().to_string(),
+            owner.display().to_string(),
+            format!("Path('{}/scratch/..') / '{name}'", owner.display()),
+        ] {
+            assert!(fleet_terms(&json!({"running":cmd})).contains(&row.key));
+        }
+    }
     #[test]
     fn dead_census_preserves_every_other_assignment() -> Result<()> {
         let r = rows().iter().find(|r| r.group == "144idx").unwrap();

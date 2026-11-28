@@ -1,0 +1,26 @@
+--- a/cycle.py
++++ b/cycle.py
+@@ -1456,6 +1456,23 @@
+         delivery261.register_fleet(plan, delivery_262, bool(cfg.get(claim_key(262))) and 262 not in closed, add, 262)
+         fleet_image = Path(delivery261.image("fleet", "jetstreamer-r2", 262))
+         cohort += "-delivery262"
++    next_hourly_266_release = Path("/home/sol/.jetstreamer-private/horizon266-next-hourly-fleet-v1/acceptance.json")
++    if next_hourly_266_release.is_file():
++        release_ref = sealed_226_file(next_hourly_266_release)
++        release = bound(release_ref)
++        assert release["schema"] == "foundation-epoch266-next-hourly-fleet-release-v1"
++        assert release["fleet_reconcile_only"] and release["admission_authorized"] is False
++        assert release["publication_authorized"] is False
++        assert release["predecessor_acceptance"] == sealed_226_file(delivery261.RELEASE262 / "acceptance.json")
++        assert bound(release["predecessor_acceptance"])["fleet"] == release["predecessor"]
++        _, state_266, _ = diagnostic296_meter.attempt_paths(diagnostic296_meter.NEXT_HOURLY_266)
++        assert release["preflight"] == sealed_226_file(state_266 / "preflight.json")
++        assert release["preflight"]["sha256"] == diagnostic296_meter.NEXT_HOURLY_266_PREFLIGHT_SHA
++        assert release["prestart_token_probe"] == sealed_226_file(state_266 / "evidence/prestart-token-probe.json")
++        assert publication_handoff.checked_image(release["predecessor"]) == str(fleet_image)
++        fleet_image = Path(publication_handoff.checked_image(release["fleet"]))
++        diagnostic296_meter.register_next_hourly_266(plan)
++        add(plan["gates"]["266"], release_ref, release["preflight"], release["prestart_token_probe"])
+     active_private_intervals = set()
+     for ordinal, cohort_label in ((2, "-private141"), (3, "-private141-third"), (4, "-private141-fourth"), (5, "-private141-fifth"), (6, "-private141-sixth"), (7, "-private141-seventh"), (8, "-private141-eighth")):
+         interval141_launch = V / f"horizon141-foundation-interval{ordinal}-runtime-v1/replay-launch.json"
