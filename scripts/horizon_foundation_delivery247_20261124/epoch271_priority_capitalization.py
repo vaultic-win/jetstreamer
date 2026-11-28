@@ -157,6 +157,7 @@ def prepare(kit):
     for previous, updated in {
         prior["run_root"]: str(ROOT), old["path"]: snapshot["path"],
         str(V / "horizon271-stake-inputs-tokens-v307"): str(TOKENS),
+        prior["worker"]["path"]: str(WORKER),
         str(Path(prior["worker"]["path"]).parent): str(WORKER.parent),
         "AllowedCPUs=72-79": "AllowedCPUs=40-47", "CPUAffinity=72-79": "CPUAffinity=40-47",
         "ExecStart=/usr/bin/env -- " + prior["argv"][2]: "ExecStart=" + str(NODE),
