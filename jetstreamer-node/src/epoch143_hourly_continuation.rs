@@ -15,26 +15,85 @@ use jetstreamer_node::{
 use serde::Deserialize;
 use std::os::unix::fs::MetadataExt;
 
-const BOOT: u64 = 61_787_631;
-const END: u64 = 61_794_627;
-const BOOT_HASH: &str = "2y3Q8vdnvB77rU4KHomsesrMWeTPrh9hsp9shn1uEwus";
-const END_HASH: &str = "F5gLqfR7HTZm7ntqYzvLuy7NXPnXHLpJSWpeuDfTRqiZ";
-const SNAPSHOT: &str = "snapshot-61787631-2y3Q8vdnvB77rU4KHomsesrMWeTPrh9hsp9shn1uEwus.tar.zst";
-const SNAPSHOT_BYTES: u64 = 2_350_018_921;
-const SNAPSHOT_GENERATION: u64 = 1_634_786_651_485_428;
 const WORKER: &str = "/usr/local/lib/jetstreamer/deploy-epochs144-147-upgradeable-loader-20261016-v1/jetstreamer-historical-worker-v1-4-25";
 const WORKER_SHA: &str = "2cca500106d274ebfbbc8c5bfa0e6e8343cd5e41003f9e82c93282800732d8c8";
-const FIRST_IID: &str = "4514e85834c34152ae0ecfde8a42001d";
-const PREFIX: &str =
-    "/home/sol/.jetstreamer-private/epoch143-first-hourly-20261127-v1/epoch-143-first-hourly.jet";
-const RUN: &str = "/home/sol/.jetstreamer-private/epoch143-second-hourly-20261128-v1";
-const UNIT: &str = "horizon-qualify-143-second-hourly-20261128-v2.service";
-const QUALIFICATION: QualificationPlan = QualificationPlan {
-    epoch: 143,
-    bootstrap_slot: BOOT,
-    replay_start: BOOT + 1,
-    output_slot_start: BOOT + 1,
-    end_inclusive: END,
+
+pub(super) struct HourlyScope {
+    bootstrap_slot: u64,
+    terminal_slot: u64,
+    bootstrap_hash: &'static str,
+    terminal_hash: &'static str,
+    snapshot: &'static str,
+    snapshot_bytes: u64,
+    snapshot_generation: u64,
+    snapshot_crc32c: &'static str,
+    snapshot_md5: &'static str,
+    prefix_schema: &'static str,
+    prefix_invocation: &'static str,
+    prefix_archive: &'static str,
+    prefix_start: u64,
+    run: &'static str,
+    unit: &'static str,
+    plan_schema: &'static str,
+    plan_argument: &'static str,
+    digest_argument: &'static str,
+    output_archive: &'static str,
+}
+
+impl HourlyScope {
+    fn qualification(&self) -> QualificationPlan {
+        QualificationPlan {
+            epoch: 143,
+            bootstrap_slot: self.bootstrap_slot,
+            replay_start: self.bootstrap_slot + 1,
+            output_slot_start: self.bootstrap_slot + 1,
+            end_inclusive: self.terminal_slot,
+        }
+    }
+}
+
+const SECOND: HourlyScope = HourlyScope {
+    bootstrap_slot: 61_787_631,
+    terminal_slot: 61_794_627,
+    bootstrap_hash: "2y3Q8vdnvB77rU4KHomsesrMWeTPrh9hsp9shn1uEwus",
+    terminal_hash: "F5gLqfR7HTZm7ntqYzvLuy7NXPnXHLpJSWpeuDfTRqiZ",
+    snapshot: "snapshot-61787631-2y3Q8vdnvB77rU4KHomsesrMWeTPrh9hsp9shn1uEwus.tar.zst",
+    snapshot_bytes: 2_350_018_921,
+    snapshot_generation: 1_634_786_651_485_428,
+    snapshot_crc32c: "w7Xg4w==",
+    snapshot_md5: "NMBdYE4IMm4fIxcYNVPdkg==",
+    prefix_schema: "horizon-143-private-first-hourly-acceptance-v1",
+    prefix_invocation: "4514e85834c34152ae0ecfde8a42001d",
+    prefix_archive: "/home/sol/.jetstreamer-private/epoch143-first-hourly-20261127-v1/epoch-143-first-hourly.jet",
+    prefix_start: 61_776_000,
+    run: "/home/sol/.jetstreamer-private/epoch143-second-hourly-20261128-v1",
+    unit: "horizon-qualify-143-second-hourly-20261128-v2.service",
+    plan_schema: "horizon-143-private-second-hourly-native-plan-v1",
+    plan_argument: "--epoch143-hourly-plan=",
+    digest_argument: "--epoch143-hourly-plan-sha256=",
+    output_archive: "epoch-143-through-61794627.jet",
+};
+
+const THIRD: HourlyScope = HourlyScope {
+    bootstrap_slot: 61_794_627,
+    terminal_slot: 61_801_662,
+    bootstrap_hash: "F5gLqfR7HTZm7ntqYzvLuy7NXPnXHLpJSWpeuDfTRqiZ",
+    terminal_hash: "3BhFc2Ga2gPdev2PoPzuErBNUSKPLG1bqgKReUVceMjo",
+    snapshot: "snapshot-61794627-F5gLqfR7HTZm7ntqYzvLuy7NXPnXHLpJSWpeuDfTRqiZ.tar.zst",
+    snapshot_bytes: 2_281_234_678,
+    snapshot_generation: 1_634_786_652_729_645,
+    snapshot_crc32c: "gyiB5A==",
+    snapshot_md5: "+O+1pE1eCpUKoMMFeRd9Pw==",
+    prefix_schema: "horizon-143-private-second-hourly-independent-acceptance-v1",
+    prefix_invocation: "004593b7e31f4568b153befabbd4e0c9",
+    prefix_archive: "/home/sol/.jetstreamer-private/epoch143-second-hourly-20261128-v1/epoch-143-through-61794627.jet",
+    prefix_start: 61_787_632,
+    run: "/home/sol/.jetstreamer-private/epoch143-third-hourly-20261128-v1",
+    unit: "horizon-qualify-143-third-hourly-20261128-v1.service",
+    plan_schema: "horizon-143-private-third-hourly-native-plan-v1",
+    plan_argument: "--epoch143-third-hourly-plan=",
+    digest_argument: "--epoch143-third-hourly-plan-sha256=",
+    output_archive: "epoch-143-through-61801662.jet",
 };
 
 #[derive(Deserialize)]
@@ -72,32 +131,41 @@ struct Custody {
     md5: String,
 }
 
-pub(super) fn parse(args: &[String]) -> Result<Evidence, String> {
+pub(super) fn parse(args: &[String]) -> Result<(&'static HourlyScope, Evidence), String> {
     let [epoch, root, verify, plan, digest] = args else {
-        return Err("expected 143 PRIVATE_ROOT --verify --epoch143-hourly-plan=PATH --epoch143-hourly-plan-sha256=SHA256".into());
+        return Err(
+            "expected 143 PRIVATE_ROOT --verify and the exact hourly plan and digest flags".into(),
+        );
+    };
+    let scope = if root == SECOND.run {
+        &SECOND
+    } else if root == THIRD.run {
+        &THIRD
+    } else {
+        return Err("unexpected epoch 143 hourly command".into());
     };
     let path = PathBuf::from(
-        plan.strip_prefix("--epoch143-hourly-plan=")
+        plan.strip_prefix(scope.plan_argument)
             .ok_or("missing plan")?,
     );
     let digest = digest
-        .strip_prefix("--epoch143-hourly-plan-sha256=")
+        .strip_prefix(scope.digest_argument)
         .ok_or("missing plan digest")?;
     require(
-        epoch == "143"
-            && root == RUN
-            && verify == "--verify"
-            && path.is_absolute()
-            && sha(digest)? != [0; 32],
+        epoch == "143" && verify == "--verify" && path.is_absolute() && sha(digest)? != [0; 32],
         "unexpected epoch 143 hourly command",
     )?;
-    Ok(Evidence {
-        path,
-        sha256: digest.into(),
-    })
+    Ok((
+        scope,
+        Evidence {
+            path,
+            sha256: digest.into(),
+        },
+    ))
 }
 
 struct Restart {
+    scope: &'static HourlyScope,
     terminal: SegmentCheckpointSummary,
     snapshot: PathBuf,
     snapshot_sha: [u8; 32],
@@ -109,11 +177,15 @@ impl RestartProof for Restart {
     }
 
     fn snapshot_size(&self) -> u64 {
-        SNAPSHOT_BYTES
+        self.scope.snapshot_bytes
     }
 
     fn restored_verification(&self) -> Result<historical_replay::RestoredCheckpointTrust, String> {
-        Ok(historical_replay::RestoredCheckpointTrust::LocalBootstrapWithCanonicalTerminal(END))
+        Ok(
+            historical_replay::RestoredCheckpointTrust::LocalBootstrapWithCanonicalTerminal(
+                self.scope.terminal_slot,
+            ),
+        )
     }
 
     fn covers_trusted_root(&self, _: u64, _: u64, _: u64, _: u64) -> bool {
@@ -131,7 +203,7 @@ impl RestartProof for Restart {
     ) -> Result<(), String> {
         require(
             epoch == 143
-                && plan == Some(QUALIFICATION)
+                && plan == Some(self.scope.qualification())
                 && !carried
                 && !audited
                 && !retain
@@ -158,23 +230,27 @@ impl RestartProof for Restart {
         )?;
         checkpoint_matches(&self.terminal, &current)?;
         info!(
-            "epoch 143 verified the same worker's full restored checkpoint at slot {BOOT} before replay entries"
+            "epoch 143 verified the same worker's full restored checkpoint at slot {} before replay entries",
+            self.scope.bootstrap_slot
         );
         Ok(())
     }
 }
 
-fn validated_prefix(accepted: Acceptance) -> Result<SegmentCheckpointSummary, String> {
+fn validated_prefix(
+    scope: &HourlyScope,
+    accepted: Acceptance,
+) -> Result<SegmentCheckpointSummary, String> {
     let archive = &accepted.archive.path;
     let manifest = &accepted.segment_manifest.path;
     require(
-        accepted.schema == "horizon-143-private-first-hourly-acceptance-v1"
-            && accepted.producer_invocation_id == FIRST_IID
-            && archive == Path::new(PREFIX)
+        accepted.schema == scope.prefix_schema
+            && accepted.producer_invocation_id == scope.prefix_invocation
+            && archive == Path::new(scope.prefix_archive)
             && manifest == &archive.with_extension("jet.segment.json")
-            && accepted.terminal_slot == BOOT
-            && accepted.output_slot_start == 61_776_000
-            && accepted.output_slot_count == BOOT - 61_776_000 + 1
+            && accepted.terminal_slot == scope.bootstrap_slot
+            && accepted.output_slot_start == scope.prefix_start
+            && accepted.output_slot_count == scope.bootstrap_slot - scope.prefix_start + 1
             && !accepted.publication_authorized
             && accepted.resource_credit_bytes == 0,
         "foreign epoch 143 prefix acceptance",
@@ -199,8 +275,8 @@ fn validated_prefix(accepted: Acceptance) -> Result<SegmentCheckpointSummary, St
     require(
         path_matches_archive_identity(archive, archive_id).map_err(|err| err.to_string())?
             && verified.epoch == 143
-            && verified.terminal.slot == BOOT
-            && verified.terminal.accounts_hash == BOOT_HASH
+            && verified.terminal.slot == scope.bootstrap_slot
+            && verified.terminal.accounts_hash == scope.bootstrap_hash
             && verified.archive_sha256 == sha(&accepted.archive.sha256)?
             && verified.worker_executable_sha256 == sha(WORKER_SHA)?
             && verified.runtime.runtime_profile == "solana-v1.4.25"
@@ -211,18 +287,19 @@ fn validated_prefix(accepted: Acceptance) -> Result<SegmentCheckpointSummary, St
 }
 
 pub(super) async fn run(
-    evidence: Evidence,
+    requested: (&'static HourlyScope, Evidence),
     shutdown: Arc<AtomicBool>,
     cursor: Arc<ReplayCursor>,
     tracker: Arc<RestartTracker>,
 ) -> Result<(), String> {
-    let invocation = authenticate_service(UNIT)?;
-    let root = Path::new(RUN);
+    let (scope, evidence) = requested;
+    let invocation = authenticate_service(scope.unit)?;
+    let root = Path::new(scope.run);
     let plan: Plan = serde_json::from_slice(&sealed_bytes(&evidence, 1 << 20)?)
         .map_err(|err| err.to_string())?;
     let metadata = fs::symlink_metadata(root).map_err(|err| err.to_string())?;
     require(
-        plan.schema == "horizon-143-private-second-hourly-native-plan-v1"
+        plan.schema == scope.plan_schema
             && plan.minimum_free_bytes > 0
             && available_bytes(root)? >= plan.minimum_free_bytes
             && metadata.is_dir()
@@ -240,27 +317,29 @@ pub(super) async fn run(
         .map_err(|err| err.to_string())?;
     require(
         custody.schema == "horizon-143-hourly-custody-v1"
-            && custody.generation == SNAPSHOT_GENERATION
-            && custody.slot == BOOT
-            && custody.bytes == SNAPSHOT_BYTES
-            && custody.crc32c == "w7Xg4w=="
-            && custody.md5 == "NMBdYE4IMm4fIxcYNVPdkg=="
+            && custody.generation == scope.snapshot_generation
+            && custody.slot == scope.bootstrap_slot
+            && custody.bytes == scope.snapshot_bytes
+            && custody.crc32c == scope.snapshot_crc32c
+            && custody.md5 == scope.snapshot_md5
             && custody
                 .snapshot
                 .path
                 .file_name()
                 .and_then(|name| name.to_str())
-                == Some(SNAPSHOT),
+                == Some(scope.snapshot),
         "foreign epoch 143 GCS generation or payload",
     )?;
-    require_retained_input(&custody.snapshot.path, SNAPSHOT_BYTES)?;
+    require_retained_input(&custody.snapshot.path, scope.snapshot_bytes)?;
     let worker = configured_historical_worker_executable(&compatibility::SOLANA_V1_4_25_RUNTIME)?;
     require(
         worker == Path::new(WORKER),
         "unexpected epoch 143 worker path",
     )?;
     let proof = Restart {
+        scope,
         terminal: validated_prefix(
+            scope,
             serde_json::from_slice(&sealed_bytes(&plan.prefix_acceptance, 1 << 20)?)
                 .map_err(|err| err.to_string())?,
         )?,
@@ -271,19 +350,22 @@ pub(super) async fn run(
         !shutdown.load(Ordering::SeqCst) && available_bytes(root)? >= plan.minimum_free_bytes,
         "epoch 143 interrupted or capacity changed while validating prefix",
     )?;
-    let anchors = [(BOOT, BOOT_HASH), (END, END_HASH)]
-        .into_iter()
-        .map(|(slot, hash)| {
-            Ok((
-                slot,
-                BankHashExpectation::LegacyAccountsHash(
-                    hash.parse::<Hash>().map_err(|err| err.to_string())?,
-                ),
-            ))
-        })
-        .collect::<Result<BTreeMap<_, _>, String>>()?;
+    let anchors = [
+        (scope.bootstrap_slot, scope.bootstrap_hash),
+        (scope.terminal_slot, scope.terminal_hash),
+    ]
+    .into_iter()
+    .map(|(slot, hash)| {
+        Ok((
+            slot,
+            BankHashExpectation::LegacyAccountsHash(
+                hash.parse::<Hash>().map_err(|err| err.to_string())?,
+            ),
+        ))
+    })
+    .collect::<Result<BTreeMap<_, _>, String>>()?;
     let verifier = Arc::new(SnapshotVerifier::new(anchors, Some(shutdown.clone())));
-    let output = root.join("epoch-143-through-61794627.jet");
+    let output = root.join(scope.output_archive);
     require_no_checksum(&output)?;
     let manifest_path = output.with_extension("jet.segment.json");
     require(
@@ -292,6 +374,7 @@ pub(super) async fn run(
         }),
         "epoch 143 hourly continuation needs empty output paths",
     )?;
+    let qualification = scope.qualification();
     let result = run_geyser_replay(
         143,
         true,
@@ -303,12 +386,12 @@ pub(super) async fn run(
         tracker,
         Some(verifier.clone()),
         output.clone(),
-        Some(QUALIFICATION),
+        Some(qualification),
         None,
         None,
         None,
         None,
-        Some(END),
+        Some(scope.terminal_slot),
         None,
         false,
         Some(&proof),
@@ -322,10 +405,11 @@ pub(super) async fn run(
             && result.historical_worker_executable_sha256 == Some(sha(WORKER_SHA)?),
         "interrupted epoch 143 continuation or different native worker",
     )?;
-    publish_historical_segment_manifest(143, QUALIFICATION, &output, &result)?;
+    publish_historical_segment_manifest(143, qualification, &output, &result)?;
     require_no_checksum(&output)?;
     info!(
-        "epoch 143 private hourly continuation invocation {invocation} closed at slot {END}: {}",
+        "epoch 143 private hourly continuation invocation {invocation} closed at slot {}: {}",
+        scope.terminal_slot,
         manifest_path.display()
     );
     Ok(())
@@ -339,7 +423,7 @@ mod tests {
     fn private_entrypoint_rejects_another_epoch_or_extra_arguments() {
         let args = [
             "143",
-            RUN,
+            SECOND.run,
             "--verify",
             "--epoch143-hourly-plan=/run/next/plan.json",
             "--epoch143-hourly-plan-sha256=105f7fbf58843f7475eae951ec5d482cc7372204401036db01d4ef4fdbbfe95d",
@@ -350,6 +434,25 @@ mod tests {
         assert!(parse(&args).is_err());
         args[0] = "143".into();
         args.push("--root-checkpoint-cohort".into());
+        assert!(parse(&args).is_err());
+    }
+
+    #[test]
+    fn third_interval_cannot_reuse_the_second_interval_plan_or_root() {
+        let mut args = [
+            "143".to_string(),
+            THIRD.run.into(),
+            "--verify".into(),
+            "--epoch143-third-hourly-plan=/run/epoch143/plan.json".into(),
+            format!("--epoch143-third-hourly-plan-sha256={}", "a".repeat(64)),
+        ];
+        let (scope, _) = parse(&args).unwrap();
+        assert_eq!(scope.qualification().replay_start, 61_794_628);
+        assert_eq!(scope.qualification().end_inclusive, 61_801_662);
+        args[1] = SECOND.run.into();
+        assert!(parse(&args).is_err());
+        args[1] = THIRD.run.into();
+        args[3] = "--epoch143-hourly-plan=/run/epoch143/plan.json".into();
         assert!(parse(&args).is_err());
     }
 }
