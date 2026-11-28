@@ -23,6 +23,18 @@ CONTROL = 384 << 20
 EVIDENCE = 16 << 20
 RETURN = 22682796032
 FIELD = "private_verification167"
+RETURN_FIELD = "post_assembly_167_ram_return"
+UNASSIGNED_RETURN = 6 << 30
+NAMED = {
+    "source_qualification": (4 << 30, "ab8147b379d144a696b1d210127ea866"),
+    "epoch168_classifier_build": (768 << 20, "9ea5ace532d34416afe0a678ef51a437"),
+    "checksum_read": (128 << 20, "e88bd2815ad54ea4aef39c4f59adfcbb"),
+}
+SECOND_RETURN = UNASSIGNED_RETURN + sum(size for size, _ in NAMED.values())
+BASELINE = RT / "epoch143-third-hourly-20261128-v1/THIRD_143_REFUSED_1795884864864864119.json"
+BASELINE_SHA = "6840d18d560aded2bc76853a1f119e525be18d956cb6a1fe75e5657243053548"
+STATIC = RT / "epoch167-exact-publication-v1/PUBLICATION_STATIC_INPUTS.json"
+STATIC_SHA = "8e51ccd961efc8b3f3edbaf7db1b0526d45512f2eabdc7d75e7f8d7bf7568f0a"
 
 def need(c, msg):
     if not c:
@@ -106,6 +118,87 @@ def early(base):
     base["ram_margin"]-=ctl["ram"]
     base["fits"]=min(base["ram_margin"],base["home_margin"])>=0
     base[FIELD]=dict(previous_ram_margin=before,controller_ram=ctl["ram"],receiver=ctl["receiver"],accepted=ctl["accepted"])
+
+
+def price_post_assembly(base, core):
+    """Carry the settled RAM through all inherited fit gates. Reconcile the live balance before returning."""
+    recorded, baseline = core.read(BASELINE, BASELINE_SHA)
+    preparation, static = core.read(STATIC, STATIC_SHA)
+    source = recorded["closed_167_suballocations"]
+    need(RETURN_FIELD not in base and "returned_unassigned_167_ram" not in base
+         and not base["resource_credit_bytes"] and core.bound(base["fleet"])["owner"] == "/root"
+         and source["native_drain"]["sha256"] == DRAIN and source["ram_return_to_fleet"] == RETURN
+         and source["unassigned"]["ram_bytes"] == UNASSIGNED_RETURN
+         and recorded[FIELD]["phase"] == "active" and recorded[FIELD]["reserved_scan_ram"] == SCAN_RAM
+         and recorded["publication168_allocation"]["memory_max"] == 8 << 30
+         and preparation["epoch"] == 167 and preparation["private_preparation_only"]
+         and not preparation["publication_authorized"], "different baseline 167 allocation")
+    before = base["ram_margin"]
+    need(type(before) is int and base["fits"] == (min(before, base["home_margin"]) >= 0),
+         "unknown base fit predicate")
+    base[RETURN_FIELD] = dict(baseline=baseline, publication_preparation=static, returned_bytes=SECOND_RETURN,
+                              previous_ram_margin=before, previous_home_margin=base["home_margin"])
+    base["ram_margin"] += SECOND_RETURN
+    base["fits"] = min(base["ram_margin"], base["home_margin"]) >= 0
+
+
+def settle_post_assembly(q, core):
+    """Return the three ended subleases and the post-scan free balance, preserving the serial publisher."""
+    shares, lease = q["closed_167_suballocations"], q[FIELD]
+    base = q["base_169"]
+    grant = base[RETURN_FIELD]
+    prior = q["returned_unassigned_167_ram"]
+    pub, asm = q["publication168_allocation"], q["epoch167_private_assembly"]
+    need(RETURN_FIELD not in q and grant["returned_bytes"] == SECOND_RETURN
+         and grant["baseline"] == dict(path=str(BASELINE), sha256=BASELINE_SHA)
+         and grant["publication_preparation"] == dict(path=str(STATIC), sha256=STATIC_SHA)
+         and prior["previous_ram_margin"] == grant["previous_ram_margin"] + SECOND_RETURN
+         and prior["returned_bytes"] == shares["ram_return_to_fleet"] == RETURN
+         and shares["remaining_producer_ram"] == (42 << 30) - RETURN
+         and prior["assembly_ram"] == 0 and asm["phase"] == "closed"
+         and asm["terminal"] == lease["private_terminal"] and lease["source_booking"] == BOOK
+         and lease["phase"] in ("reserved", "active", "closed") and lease["scope"] == SCOPE
+         and shares["private_scan167"] == lease and shares["native_drain"] == lease["source_drain"]
+         and shares["native_drain"]["sha256"] == DRAIN and shares["guard_ram_separate"] == 1 << 30
+         and pub["memory_max"] == 8 << 30 and prior["publication_ram"] == ((8 << 30) if pub["charged"] else 0)
+         and lease["reserved_scan_ram"] == (0 if lease["accepted"] else SCAN_RAM)
+         and lease["receiver_ram"] == base[FIELD]["controller_ram"]
+         and not (q["resource_credit_bytes"] or q["epoch157_lanej_rotation"]["sublease"]["ram_bytes"]),
+         "foreign donor, occupied lease or repeated 167 return")
+    for name, (amount, iid) in NAMED.items():
+        phase = shares["phases"][name]
+        need(shares[name]["ram_bytes"] == amount and phase["phase"] == "terminal" and phase["invocation"] == iid
+             and phase == pub["closed_subleases"][name]["terminal"] and phase["cursor"]
+             and phase["manager_message"] == "7ad2d189f7e94e70a38c781354912448", "unsettled named 167 lease " + name)
+        row = core.state(phase["unit"], "Id,ActiveState,SubState,MainPID,ControlPID,ControlGroup,Job")
+        need(row["Id"] == phase["unit"] and (row["ActiveState"] in ("inactive", "failed")
+             or (row["ActiveState"], row["SubState"]) == ("active", "exited"))
+             and row["MainPID"] == row["ControlPID"] == "0" and not row["ControlGroup"] and not row["Job"],
+             "named 167 lease is occupied " + name)
+    reserved_scan = lease["reserved_scan_ram"]
+    unassigned = lease["unassigned_to_other_owners"]["ram_bytes"]
+    exact_admitter = reserved_scan if lease["for_exact_admitter"] else 0
+    need(unassigned >= UNASSIGNED_RETURN and shares["unassigned"]["ram_bytes"] == unassigned + exact_admitter
+         and lease["before_debit"]["ram_bytes"] == unassigned + reserved_scan
+         and shares["remaining_producer_ram"] == prior["named_subleases_ram"] + prior["publication_ram"] + reserved_scan + unassigned
+         and prior["named_subleases_ram"] == SECOND_RETURN - UNASSIGNED_RETURN, "unassigned 167 RAM already spent")
+    # The checksum, classifier and source rows remain as history. The scanner's
+    # sealed issuer reads a pre-debit view only for its own claim.
+    lease["before_debit"] = dict(lease["before_debit"], ram_bytes=unassigned - UNASSIGNED_RETURN + reserved_scan)
+    lease["unassigned_to_other_owners"] = dict(lease["unassigned_to_other_owners"], ram_bytes=unassigned - UNASSIGNED_RETURN)
+    shares["private_scan167"] = lease
+    shares["unassigned"] = dict(shares["unassigned"], ram_bytes=unassigned - UNASSIGNED_RETURN + exact_admitter)
+    shares["ram_return_to_fleet"] += SECOND_RETURN
+    shares["remaining_producer_ram"] -= SECOND_RETURN
+    need(shares["remaining_producer_ram"] == (8 << 30) + SCAN_RAM
+         == prior["publication_ram"] + reserved_scan + lease["unassigned_to_other_owners"]["ram_bytes"],
+         "remaining 167 roster does not balance")
+    q[RETURN_FIELD] = dict(grant, prior_return=RETURN, cumulative_return=shares["ram_return_to_fleet"],
+        terminal_sublease_bytes={k: v[0] for k, v in NAMED.items()}, terminal_phases=shares["phases"],
+        unassigned_bytes_returned=UNASSIGNED_RETURN, publisher_slot=8 << 30, scanner_slot=SCAN_RAM,
+        retained_guard=shares["guard_ram_separate"], returned_cpu_micros=0, returned_home_bytes=0,
+        newly_freed_physical_ram=0)
+    return q
 
 def claimant(package):
     # Only the sealed V1 admission binary requires its pre-debit account. Every

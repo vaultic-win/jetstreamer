@@ -131,7 +131,7 @@ def check_guard(sample, original, plan, now):
          and 0 <= now - sample["recorded_unix_seconds"] <= 120, "different or stale parent-only guard")
 
 
-def pending(core, final, live, plan, row, anchor):
+def parent_group(live, row):
     native = live["native"]
     parent = native["parent"]
     pid = parent["pid"]
@@ -146,6 +146,77 @@ def pending(core, final, live, plan, row, anchor):
          and (proc / "cgroup").read_text().strip() == "0::" + row["ControlGroup"]
          and [pid, int(stat_fields[19]), exe.st_dev, exe.st_ino] == actor_key(parent)
          and int(stat_fields[1]) == parent["parent"], "different live process roster")
+    return proc, group
+
+
+def anonymous_sample(core):
+    """Read the authenticated sole parent's anonymous residency inside its hard cap."""
+    final, reference = core.read(core.RT / "epoch172-current-delivery-20261121-v1/ORIGINAL_ARCHIVE_FINALIZATION.json", FINAL_SHA)
+    live = core.bound(final["live"])
+    fields = core.FIELDS + ",SubState,NRestarts"
+    row = core.state(UNIT, fields)
+    if row["ActiveState"] == "inactive":
+        need(row["MainPID"] == row["ControlPID"] == "0" and not row["Job"] and not row["ControlGroup"],
+             "172 finalizer is still draining")
+        return None
+    proc, group = parent_group(live, row)
+    need(live["boot_id"] == Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+         and row["InvocationID"] == final["producer_invocation_id"] == IID
+         and row["Id"] == UNIT and row["ControlGroup"] == "/system.slice/" + UNIT
+         and row["MemoryMax"] == str(68 << 30) and row["MemorySwapMax"] == "0",
+         "different finalizer RAM reservation")
+    def counters():
+        values = dict(line.split() for line in (group / "memory.stat").read_text().splitlines())
+        need((group / "memory.max").read_text().strip() == str(68 << 30)
+             and (group / "memory.swap.max").read_text().strip() == "0"
+             and (group / "memory.swap.current").read_text().strip() == "0", "changed 172 cgroup limits")
+        return [int(values["anon"]), int((group / "memory.current").read_text())]
+    before = counters()
+    pss, = (line.split() for line in (proc / "smaps_rollup").read_text().splitlines() if line.startswith("Pss_Anon:"))
+    need(len(pss) == 3 and pss[2] == "kB" and pss[1].isdecimal(), "invalid anonymous PSS")
+    pss_bytes = int(pss[1]) * 1024
+    after = counters()
+    info = group.stat()
+    final_row = core.state(UNIT, fields)
+    need(row == final_row and parent_group(live, final_row) == (proc, group), "172 parent changed during RAM read")
+    lower = min(*before, *after, pss_bytes, 68 << 30)
+    need(lower >= 0, "negative 172 residency")
+    return dict(finalization=reference, invocation=IID, actor=actor_key(live["native"]["parent"]),
+                cgroup=[info.st_dev, info.st_ino], anon_and_current_before=before, anon_and_current_after=after,
+                pss_anon=pss_bytes, lower_bytes=lower)
+
+
+def account_anonymous(native, before, after):
+    ledger = native["raw"]["joint"]["original_172_accounting"]
+    cap = 68 << 30
+    need("original172_parent_residency" not in native and ledger["producer_unit"] == UNIT
+         and ledger["producer_ram"] == cap and ledger["guard_ram"] == 1 << 30 and ledger["invocation_id"] == IID
+         and ledger["resident_lower_bytes"] == ledger["reservation_ending_bytes"] == ledger["resource_credit_bytes"] == 0
+         and native["ram_margin"] == native["available_ram"] - native["required_ram"]
+         and native["required_ram"] >= cap and not native["resource_credit_bytes"], "missing or already realized 172 reservation")
+    owners = [r for r in native["observed_actors"] if r["epoch"] == 172]
+    paid = 0
+    if ledger["phase"] == "finalizing":
+        need(before and after and owners == [dict(epoch=172, unit=UNIT, invocation_id=IID)]
+             and before["invocation"] == after["invocation"] == IID and before["actor"] == after["actor"]
+             and before["actor"][0] == ledger["parent_pid"] and before["cgroup"] == after["cgroup"]
+             and before["finalization"] == after["finalization"] == ledger["finalization"]
+             and ledger["guard_sample"] and ledger["original_guard_plan"] and ledger["committed"] is None,
+             "finalizer crossed the bracketed native RAM samples")
+        paid = min(before["lower_bytes"], after["lower_bytes"])
+        need(0 <= paid <= cap, "172 anonymous residency exceeds its reservation")
+    else:
+        need(ledger["phase"] == "committed" and ledger["committed"] and before is after is None and not owners,
+             "172 native phase changed during RAM accounting")
+    native["required_ram"] -= paid
+    native["ram_margin"] = native["available_ram"] - native["required_ram"]
+    native["original172_parent_residency"] = dict(before=before, after=after, realized_bytes=paid,
+        producer_memory_max=cap, nonresident_commitment=cap - paid, guard_memory_max=1 << 30, resource_credit_bytes=0)
+
+
+def pending(core, final, live, plan, row, anchor):
+    native = live["native"]
+    proc, _ = parent_group(live, row)
     archive = native["open_work_archive"]
     expected = identity(archive["path"], archive)
     # The node may open additional readers during its own verification.
