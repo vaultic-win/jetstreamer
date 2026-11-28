@@ -24,7 +24,7 @@ const CONTROL: &str = "/var/lib/jetstreamer/horizon-seven-publication-controller
 const REPO: &str =
     "/home/ubuntu/.jetstreamer-private/foundation-226-assembly-release.ELBaxQD7/tree";
 const RELEASE: &str =
-    "/home/sol/.jetstreamer-private/horizon258-native-replay-launcher-v1/acceptance.json";
+    "/home/sol/.jetstreamer-private/horizon258-native-replay-launcher-v2/acceptance.json";
 const REGISTRATION: &str = "foundation-epoch258-replay-cadence-registration-v1";
 const TOKEN_SCHEMA: &str = "foundation-epoch258-replay-first-guard-v1";
 const PROFILE_SHA: &str = "39fcdbbed90753345dc4ba412044a3e4810c4b9f03eb94e6ecf05bb818f23e0e";
@@ -197,6 +197,21 @@ fn bind_paths(profile: &Value) -> Result<Vec<String>> {
             Ok(format!("{}:{}", source.display(), target.display()))
         })
         .collect()
+}
+
+fn prestart_owner(executable: &fs::Metadata) -> Result<Option<Value>> {
+    let Some(held) = suffix::dormant_owner(UNIT)? else {
+        return Ok(None);
+    };
+    let pid: u32 = field(&held, "ControlPID")?.parse()?;
+    // PID 1 reports the control PID while systemd-executor is still setting up
+    // the service namespace. The prestart executable runs inside that namespace.
+    let actual = match fs::metadata(format!("/proc/{pid}/exe")) {
+        Ok(actual) => actual,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    Ok((actual.dev() == executable.dev() && actual.ino() == executable.ino()).then_some(held))
 }
 
 fn scope(held: &Value, profile: &Value) -> Result<()> {
@@ -564,6 +579,7 @@ fn start_replay(
     roster: &Value,
     admission: &Value,
 ) -> Result<Value> {
+    let executable = fs::metadata(field(&release["runner"], "path")?)?;
     for (name, mode) in [("tokens", 0o755), ("guard-receipts", 0o700)] {
         let directory = state(name);
         fs::DirBuilder::new().mode(mode).create(&directory)?;
@@ -571,7 +587,7 @@ fn start_replay(
     }
     suffix::start(&service(release, profile, binds)?)?;
     let held = suffix::wait(12, "epoch 258 held in start-pre", || {
-        suffix::dormant_owner(UNIT)
+        prestart_owner(&executable)
     })?;
     let inv = field(&held, "InvocationID")?;
     let mut timer_inv = None;
@@ -588,7 +604,7 @@ fn start_replay(
             guard_reading(inv, &guard_plan, "start-pre", 0)
         })?;
         ensure!(
-            suffix::dormant_owner(UNIT)?.as_ref() == Some(&held)
+            prestart_owner(&executable)?.as_ref() == Some(&held)
                 && guard_clock()?["InvocationID"] == timer["InvocationID"],
             "epoch 258 held owner or timer changed before release"
         );
