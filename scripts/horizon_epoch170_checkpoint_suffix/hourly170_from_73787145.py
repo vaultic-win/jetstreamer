@@ -86,5 +86,33 @@ def local_bootstrap(custody, endpoint):
     return result
 
 
+def confirm_preflight_booking(whole, previous, staged):
+    ready = read(previous)
+    closed, drained, layout = read(ready["custody"]), read(ready["drain"]), read(staged)
+    row = whole["adjacent_hourly170_accounting"]
+    actor = row["actor"]
+    require = read(row["intent"])
+    need(not whole["preparation_only"] and whole["resource_credit_bytes"] == 0
+         and row["producer_booking_reused"] and row["scope"] == actor["interface"] == require["interface"] == SCOPE
+         and not any(row[k] for k in ("resident_credit", "additional_ram", "additional_home"))
+         and actor["phase"] == "terminal" and actor["invocation"] == closed["bindings"]["invocation"] == IID
+         and actor["actor"] == closed["bindings"]["actor"] and actor["release"] == closed["bindings"]["release"]
+         and actor["native_terminal"] == closed["native_producer"]["producer"]
+         and drained["custody"] == ready["custody"] and drained["guard_plan"] == actor["guard_plan"]
+         and drained["guard_drained"] and drained["producer_drained"] and drained["scratch_released"]
+         and not drained["resource_credit_bytes"] and not closed["archive_publication_authorized"]
+         and ready["closed_comparison"] == closed["comparison"] and row["producer_memory"] == 56 << 30
+         and row["guard_memory"] == 1 << 30 and row["home_growth"] == 8 << 30
+         and layout["predecessor"] == previous and layout["no_replay_started"] and not layout["release_created"]
+         and layout["scratch_unmounted_and_empty"] and 0 < layout["allocated"] <= 256 << 10
+         and layout["directories"][2]["path"] == source()["run"],
+         "workerless preflight lacks the predecessor's retained booking, custody or drain")
+    runway = whole["fifth162_simultaneous_runways"]
+    need(runway["epoch170"] == row["home_growth"] and runway["total"] ==
+         sum(runway[key] for key in ("epoch143", "epoch162", "epoch169", "epoch170"))
+         and whole["available_home"] - runway["minimum_floor"] - runway["total"] >= 32 << 20,
+         "workerless preflight does not preserve the live sibling runways")
+
+
 if __name__ == "__main__":
     print(json.dumps(source(), sort_keys=True))

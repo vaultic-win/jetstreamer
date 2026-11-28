@@ -124,10 +124,20 @@ def preflight(route=n):
     parser = "horizon-170-next-parser-"+token
     with open(LOCK,"rb") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
-        owner = runpy.run_path(str(n.PREVIOUS/"operator-v1/after_ram170_issuer.py"))
-        latest, provider = owner["latest_hourly_provider"]()
-        roster = runpy.run_path(str(latest/"capacity.py"))["whole_roster"]()
-        inherited(roster, source["predecessor"], source["staged_layout"], route)
+        import hourly170_from_73787145 as following
+        if route is following:
+            owner = runpy.run_path(str(route.PREVIOUS/"operator-v1/adjacent_hourly170_issuer.py"))
+            latest, provider = owner["current_provider"]()
+            writer, _ = owner["writer"]()
+            roster = runpy.run_path(str(latest/"capacity.py"))["whole_roster"]()
+            need(roster["writer"] == writer and owner["current_provider"]() == (latest, provider),
+                 "writer or price changed during workerless successor preflight")
+            route.confirm_preflight_booking(roster, source["predecessor"], source["staged_layout"])
+        else:
+            owner = runpy.run_path(str(n.PREVIOUS/"operator-v1/after_ram170_issuer.py"))
+            latest, provider = owner["latest_hourly_provider"]()
+            roster = runpy.run_path(str(latest/"capacity.py"))["whole_roster"]()
+            inherited(roster, source["predecessor"], source["staged_layout"], route)
         if route is not n:
             floors = [roster["required_home"], roster["epoch143_protected_runway_required_home"],
                       *(v for key, v in roster.items() if key.endswith("_joint_guard_requirement"))]
@@ -209,9 +219,11 @@ assert not any((r/'scratch').iterdir())
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bootstrap-slot", type=int, choices=(73_773_645, 73_780_397), default=73_773_645)
+    parser.add_argument("--bootstrap-slot", type=int, choices=(73_773_645, 73_780_397, 73_787_145), default=73_773_645)
     args = parser.parse_args()
     route = n
     if args.bootstrap_slot == 73_780_397:
         import hourly170_from_73780397 as route
+    elif args.bootstrap_slot == 73_787_145:
+        import hourly170_from_73787145 as route
     print(json.dumps(preflight(route), sort_keys=True))

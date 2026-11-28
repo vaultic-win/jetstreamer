@@ -1,4 +1,5 @@
 """Stage the adjacent private 170 interval after the previous output and guard close."""
+import argparse
 import fcntl
 import json
 import os
@@ -8,7 +9,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import hourly170_from_73780397 as route
+import hourly170_from_73780397 as adjacent
 from following_prepare import need, read, reference, save
 
 LOCK = Path("/run/horizon-epoch171-to136-g1.operation.lock")
@@ -16,7 +17,7 @@ PARTS = ("private", "tmp", "scratch", "ledger", "ledger/compact-indexes",
          "ledger/compact-indexes/170", "ledger/compact-indexes/171")
 
 
-def retained(source):
+def retained(source, route=adjacent):
     prev = route.PREVIOUS
     comparison = reference(prev / "HOURLY_CLOSED_COMPARISON.json")
     custody = reference(prev / "HOURLY_TERMINAL_AND_CUSTODY.json")
@@ -62,7 +63,7 @@ def directory(path, mode, uid, gid, device):
     return dict(path=str(path), device=device, inode=st.st_ino, owner=[uid, gid], mode=oct(mode))
 
 
-def stage():
+def stage(route=adjacent):
     os.umask(0o077)
     root = route.ROOT
     source = route.source()
@@ -83,7 +84,7 @@ def stage():
              and [row["status"] for row in static["checks"]] == [0, 1, 1, 1]
              and static["checks"][0]["plan"] == reference(root / "STATIC_GUARD_exact.json"),
              "unqualified or occupied staging scope")
-        ready = save(root / "PREDECESSOR_READY.json", retained(source))
+        ready = save(root / "PREDECESSOR_READY.json", retained(source, route))
         rows = [directory(root / "barrier", 0o755, 0, 0, dev),
                 directory(root / "guard-receipts", 0o700, 0, 0, dev),
                 directory(run, 0o555, 0, 0, dev)]
@@ -102,4 +103,10 @@ def stage():
 
 
 if __name__ == "__main__":
-    print(json.dumps(stage()))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bootstrap-slot", type=int, choices=(73_780_397, 73_787_145), default=73_780_397)
+    args = parser.parse_args()
+    route = adjacent
+    if args.bootstrap_slot == 73_787_145:
+        import hourly170_from_73787145 as route
+    print(json.dumps(stage(route)))
