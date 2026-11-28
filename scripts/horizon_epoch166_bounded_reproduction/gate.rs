@@ -185,9 +185,18 @@ mod route {
 #[cfg(all(epoch169_following_hourly, epoch169_from_73272879))]
 mod route {
     pub(super) const EPOCH: u64 = 169;
+    #[cfg(not(epoch169_from_73272879_retry))]
     pub(super) const UNIT: &str = "horizon-qualify-169-from-73272879-20261128-v1.service";
+    #[cfg(epoch169_from_73272879_retry)]
+    pub(super) const UNIT: &str = "horizon-qualify-169-from-73272879-20261128-v2.service";
+    #[cfg(not(epoch169_from_73272879_retry))]
     pub(super) const ALIAS: &str = "/run/horizon-169-from-73272879-v1";
+    #[cfg(epoch169_from_73272879_retry)]
+    pub(super) const ALIAS: &str = "/run/horizon-169-from-73272879-v2";
+    #[cfg(not(epoch169_from_73272879_retry))]
     pub(super) const RUN: &str = "/home/sol/.jetstreamer-private/epoch169-from-73272879-20261128-v1";
+    #[cfg(epoch169_from_73272879_retry)]
+    pub(super) const RUN: &str = "/home/sol/.jetstreamer-private/epoch169-from-73272879-20261128-v2";
     pub(super) const SNAPSHOT: &str =
         "snapshot-73272879-8Ns759bxbdG6yKeh2MQxeEdQGPzZSzVE9yrK8nh6mEmD.tar.zst";
     pub(super) const TERMINAL_SLOT: u64 = 73_279_774;
@@ -197,6 +206,8 @@ mod route {
     any(not(epoch169_following_hourly), epoch169_from_73252243, epoch169_from_73259077, epoch169_from_73265924)
 ))]
 compile_error!("select the epoch 169 route from 73272879 only with its base hourly route");
+#[cfg(all(epoch169_from_73272879_retry, not(epoch169_from_73272879)))]
+compile_error!("the epoch 169 retry from 73272879 requires its checkpoint route");
 #[cfg(all(epoch169_from_73252243, not(epoch169_following_hourly)))]
 compile_error!("the epoch 169 route from 73252243 requires epoch169_following_hourly");
 #[cfg(any(all(epoch169_from_73259077, not(epoch169_following_hourly)), all(epoch169_from_73259077, epoch169_from_73252243)))]
@@ -844,7 +855,10 @@ mod tests {
         {
             assert_eq!(args[0], "169");
             assert_eq!(args[7], "--qualification-end-slot=73279774");
+            #[cfg(not(epoch169_from_73272879_retry))]
             assert_eq!(args[3], "--snapshot-archive=/run/horizon-169-from-73272879-v1/snapshot-73272879-8Ns759bxbdG6yKeh2MQxeEdQGPzZSzVE9yrK8nh6mEmD.tar.zst");
+            #[cfg(epoch169_from_73272879_retry)]
+            assert_eq!(args[3], "--snapshot-archive=/run/horizon-169-from-73272879-v2/snapshot-73272879-8Ns759bxbdG6yKeh2MQxeEdQGPzZSzVE9yrK8nh6mEmD.tar.zst");
             assert_eq!(args[4], format!("--epoch-hashes={ALIAS}/canonical-hashes.txt"));
         }
         #[cfg(all(epoch169_following_hourly, epoch169_from_73265924))]
