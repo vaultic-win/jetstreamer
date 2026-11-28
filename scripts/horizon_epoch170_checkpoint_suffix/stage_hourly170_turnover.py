@@ -103,10 +103,9 @@ def stage(route=adjacent):
 
 
 if __name__ == "__main__":
+    from next_hourly170 import HOURLY_BOOTSTRAPS, route_for
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bootstrap-slot", type=int, choices=(73_780_397, 73_787_145), default=73_780_397)
+    parser.add_argument("--bootstrap-slot", type=int, choices=HOURLY_BOOTSTRAPS[1:], default=73_780_397)
     args = parser.parse_args()
-    route = adjacent
-    if args.bootstrap_slot == 73_787_145:
-        import hourly170_from_73787145 as route
+    route = route_for(args.bootstrap_slot)
     print(json.dumps(stage(route)))

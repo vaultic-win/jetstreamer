@@ -8,7 +8,6 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import next_hourly170 as first_route
-import hourly170_from_73787145 as following
 from following_prepare import SEALER_SHA, git, need, read, reference, save, seal
 
 ROOT = first_route.ROOT
@@ -23,7 +22,7 @@ def local(name, root=ROOT):
 
 
 def checkpoint_proofs(source, route, *, install=False):
-    if route is not following:
+    if not getattr(route, "CHECKPOINT_PROOFS", False):
         return source
     need(source["pins"] == route.PAIR and source["route"] == route.UNIT
          and tuple(p["slot"] for p in source["endpoints"]) == route.SLOTS,
@@ -94,8 +93,8 @@ def package(custody_ref, predecessor_ref, staged_ref, route=first_route):
     revision = git(repo,"rev-parse","HEAD").decode().strip()
     git(repo,"merge-base","--is-ancestor",revision,"origin/account-updates")
     files = {Path(route.__file__).name, "next_hourly170.py", "next_hourly170_package.py", "following_prepare.py", "closed_successor.py"}
-    if route.UNIT == "horizon-qualify-170-from-73787145-ram-20261128-v1.service":
-        files.add("hourly170_from_73780397.py")
+    if getattr(route, "CHECKPOINT_PROOFS", False):
+        files.update(("hourly170_from_73780397.py", "hourly170_from_73787145.py"))
     for name in sorted(files):
         path = Path(__file__).with_name(name).resolve()
         need(git(repo,"show",f"{revision}:{path.relative_to(repo)}") == path.read_bytes(),
@@ -163,13 +162,9 @@ if __name__ == "__main__":
     parser.add_argument("phase",choices=("seal","interface"))
     parser.add_argument("path")
     parser.add_argument("sha256")
-    parser.add_argument("--bootstrap-slot", type=int, choices=(73_773_645, 73_780_397, 73_787_145), default=73_773_645)
+    parser.add_argument("--bootstrap-slot", type=int, choices=first_route.HOURLY_BOOTSTRAPS, default=73_773_645)
     args = parser.parse_args()
-    route = first_route
-    if args.bootstrap_slot == 73_780_397:
-        import hourly170_from_73780397 as route
-    elif args.bootstrap_slot == 73_787_145:
-        import hourly170_from_73787145 as route
+    route = first_route.route_for(args.bootstrap_slot)
     root = route.ROOT
     pin = dict(path=args.path,sha256=args.sha256)
     if args.phase == "seal":

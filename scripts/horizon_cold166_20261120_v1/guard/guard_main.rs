@@ -1173,6 +1173,13 @@ fn validate_checkpoint_scope(plan: &Plan) -> Result<()> {
             8_u64 << 30,
         ),
         #[cfg(feature = "epoch170-checkpoint-continuation")]
+        "horizon-qualify-170-from-73794079-ram-20261128-v1.service" => (
+            "/home/sol/.jetstreamer-private/epoch170-standard-lane-20261109-v1/replacement-local3retry7-20261110-v1/replacement-local3retry10-20261121-v1/metered-hourly-20261124-v1/from-73794079-to-73800728-ram-v1",
+            "/var/lib/jetstreamer/horizon_runtime_data/epoch170-from-73794079-ram-20261128-v1/guard-receipts",
+            8_958_105_897_878,
+            8_u64 << 30,
+        ),
+        #[cfg(feature = "epoch170-checkpoint-continuation")]
         "horizon-qualify-170-from-73766969-gap-20261128-v1.service" => (
             "/home/sol/.jetstreamer-private/epoch170-standard-lane-20261109-v1",
             "/var/lib/jetstreamer/horizon_runtime_data/epoch170-from-73766969-gap-20261128-v1/guard-receipts",
