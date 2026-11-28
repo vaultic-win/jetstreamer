@@ -15,7 +15,7 @@ const DISK: u64 = 245_000_000_000;
 
 pub(super) fn exclusive() -> Result<BTreeSet<u64>> {
     let cpus = units::parse_cpu_list("40-47,104-111")?;
-    replay296::verify_cpu_group("40-47,104", &cpus)?;
+    replay296::verify_cpu_group("40-47", &cpus)?;
     Ok(cpus)
 }
 
