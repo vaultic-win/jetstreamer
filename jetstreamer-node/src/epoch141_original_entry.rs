@@ -842,7 +842,17 @@ mod tests {
         assert!(cli.parse("--epoch141-original-index=/tmp/index").is_err());
         assert!(cli.parse("--epoch141-original-data=").is_err());
         #[cfg(not(original_entry_replay))]
-        assert!(configure(cli, 141, 141, Some(registered), false, None).is_err());
+        assert!(
+            configure(
+                cli,
+                141,
+                141,
+                Some((60911751, 60911752, 61328765)),
+                false,
+                None
+            )
+            .is_err()
+        );
     }
     #[test]
     fn fixed_scope_rejects_ordinary_cohort_other_checkpoint_and_public_output() {
