@@ -80,6 +80,12 @@ def cases(whole,head,contract,rules,joint,peer):
     bad['duplicate_allocation']=refused(lambda:peer['checked_reserve'](whole,True),'duplicate 169 image')
     reader=dict(bound=read,idle=lambda _:None)
     fleet=read(head)
+    failed_ref=peer['failed_custody'](reader,fleet)
+    need(failed_ref==whole[ACCOUNT+'_accounting']['failed']==contract.info['failed_attempt'],'different retained 169 custody')
+    wrong_image=dict(reader,bound=lambda ref: dict(read(ref),image=[0,0,0]) if ref==op.CLOSED else read(ref))
+    bad['failed_inode']=refused(lambda:peer['failed_custody'](wrong_image,fleet),'failed 169 custody')
+    wrong_grant=dict(reader,bound=lambda ref: dict(read(ref),held=None) if ref==op.GRANT else read(ref))
+    bad['failed_grant']=refused(lambda:peer['failed_custody'](wrong_grant,fleet),'failed 169 custody')
     custody=peer['custody'](reader,fleet)
     need(custody==whole[ACCOUNT+'_accounting']['previous'] and custody['terminal']==contract.previous,
          'different successful bootstrap custody')
@@ -126,7 +132,7 @@ def check_retry(proof,contract):
          and old['additional_home']==new['additional_home']==OUTPUT+CONTROL and not old['resident_bytes']
          and not new['additional_ram'] and not new['additional_cpu'] and not new['resident_bytes']
          and proof['positive_fixture']['prestart']['fits'] and proof['positive_fixture']['guarded']['fits']
-         and proof['checks']['old_actor'] and proof['checks']['duplicate_allocation'],'unqualified 169 retry')
+         and proof['checks']['old_actor'] and proof['checks']['duplicate_allocation'] and proof['checks']['failed_inode'] and proof['checks']['failed_grant'],'unqualified 169 retry')
 
 
 def run(contract,current,rev):

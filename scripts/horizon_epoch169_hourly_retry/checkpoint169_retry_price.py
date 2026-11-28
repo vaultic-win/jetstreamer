@@ -4,7 +4,7 @@ import ast
 import json
 from pathlib import Path
 
-from checkpoint169_retry_operator import (ACCOUNT, CLOSED, FIELD, HELD, IID, KEY, LEASE,
+from checkpoint169_retry_operator import (ACCOUNT, CLOSED, FIELD, GRANT, HELD, IID, KEY, LEASE,
                                           OLD_INTERFACE, OP, UNIT, move, original)
 from checkpoint169_registration import json_bytes, need, read
 
@@ -45,6 +45,37 @@ def retry_peer(source, contract):
          and failed["additional_home"]==OUTPUT+CONTROL and failed["resident_bytes"]==failed["additional_ram"]==0,
          "failed 169 image and controls must stay charged")
 '''+a)
+    # The previous live reader reports PID1 on a closed attempt. Independently recheck its retained inode and grant.
+    text=change(text,"    previous = custody(peer,fleet)","    failed = failed_custody(peer,fleet)\n    previous = custody(peer,fleet)")
+    text=change(text,"return dict(row,previous=previous,enrollment=funded)","return dict(row,previous=previous,enrollment=funded,failed=failed)")
+    text=change(text,'("phase","owner","previous","enrollment","enrolled","floor")','("phase","owner","previous","enrollment","enrolled","floor","failed")')
+    text=change(text,'previous=after["previous"],predecessor=TERMINAL','previous=after["previous"],failed=after["failed"],predecessor=TERMINAL')
+    text+=f'''
+
+def failed_custody(peer,fleet):
+    ref = {info["failed_attempt"]!r}
+    failure = peer["bound"](ref)
+    end, held, grant, lease = (peer["bound"](r) for r in ({CLOSED!r},{HELD!r},{GRANT!r},{LEASE!r}))
+    row = fleet[{original.ROUTE.field!r}]
+    image = Path(end["image_path"])
+    node = image.lstat()
+    need(failure["terminal"]=={CLOSED!r} and failure["grant"]=={GRANT!r} and failure["held"]=={HELD!r}
+         and failure["lease"]=={LEASE!r} and failure["interface"]=={OLD_INTERFACE!r}
+         and row["phase"]=="terminal" and row["terminal"]==end["pid1"] and end["pid1"]["EXIT_STATUS"]=="1"
+         and row["unit"]["Id"]==held["producer_unit"]=={original.ROUTE.unit!r}
+         and row["producer_invocation_id"]==failure["invocation"]==held["producer_invocation_id"]==grant["iid"]=={IID!r}
+         and row["held_owner"]==end["held"]==grant["held"]==failure["held"]
+         and peer["bound"](held["intent"])["lease"]==failure["lease"] and lease["donor"]==DONOR
+         and not any(end[k] for k in ("private_checkpoint_matched","resource_credit_bytes","canonical_writes"))
+         and failure["image_path"]==str(image) and image.resolve(strict=True)==image and stat.S_ISREG(node.st_mode)
+         and node.st_uid==0 and node.st_nlink==1 and not node.st_mode&0o222 and node.st_size==OUTPUT
+         and end["image"]==failure["image"]==held["mounts"]["image"]==[node.st_dev,node.st_ino,node.st_size],
+         "failed 169 custody, grant or retained inode changed")
+    for unit in ({original.ROUTE.unit!r},{original.ROUTE.unit.replace('qualify','guard')!r},
+                 {original.ROUTE.unit.replace('qualify','guard').replace('.service','.timer')!r}):
+        peer["idle"](unit)
+    return ref
+'''
     return text
 
 def runways(text):
