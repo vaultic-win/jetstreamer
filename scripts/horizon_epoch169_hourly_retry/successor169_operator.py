@@ -20,6 +20,8 @@ class Successor:
     previous_iid = "02db717f7c2c4d3b804a5e40aa1160f4"
     previous_root = previous.BASE
     previous_pkg = previous.PKG
+    previous_unit = previous.UNIT
+    previous_first = previous.FIRST
     previous_alias = previous.ALIAS
     previous_run = previous.RUN
     base = previous.prior.RT / "epoch169-from-73259077-20261128-v1"
@@ -81,8 +83,8 @@ class Successor:
              "different sealed terminal reader")
         status = runpy.run_path(str(reader))
         event = status["native_end"](status["api"](), held)
-        need(package["destination"] == str(self.previous_pkg) and model["unit"] == info["unit"] == previous.UNIT
-             and model["first_slot"] == previous.FIRST and model["last_slot"] == self.first-1
+        need(package["destination"] == str(self.previous_pkg) and model["unit"] == info["unit"] == self.previous_unit
+             and model["first_slot"] == self.previous_first and model["last_slot"] == self.first-1
              and model["terminal"]["witness"] == self.banks[0] and end["private_checkpoint_matched"]
              and not end["canonical_writes"] and not end["complete_epoch"] and end["resource_credit_bytes"] == 0
              and end["held"] == grant["held"] == self.held and end["grant"] == self.grant
@@ -100,7 +102,7 @@ class Successor:
              and inode.st_size == model["quota"]["home_output"] == 4 << 30
              and 0 < archive["bytes"] < inode.st_size and archive["sha256"] == manifest["archive_sha256"]
              and all(re.fullmatch("[a-f0-9]{64}", archive[k]) for k in ("sha256", "manifest_sha256"))
-             and (manifest["epoch"], manifest["output_slot_start"], manifest["output_slot_count"]) == (169, previous.FIRST, model["position_count"])
+             and (manifest["epoch"], manifest["output_slot_start"], manifest["output_slot_count"]) == (169, self.previous_first, model["position_count"])
              and manifest["terminal"]["slot"] == self.first-1 and manifest["worker_executable_sha256"] == model["capped_worker"]["sha256"]
              and manifest["runtime"]["runtime_profile"] == "solana-v1.5.6"
              and manifest["runtime"]["runtime_revision"] == "01e4d0a1e9917701d1a148e1043b0ccf545c27f1"
