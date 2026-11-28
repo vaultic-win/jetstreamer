@@ -43,14 +43,11 @@ def sealed_member(seal_ref, name):
     return ref
 
 
-def source():
-    previous = f.read(OLD_SCOPE)
-    f.need(previous["profile"]["sealed_package"] == OLD_SEAL and previous["last"] == SLOTS[0],
-           "different preceding interval")
+def checkpoint_endpoints(slots, generations, lengths):
     packet = f.read(sealed_member(PIN_SEAL, "source-packet.json"))
     proofs = {item["slot"]: item for item in packet["independently_verified_votes"]}
     endpoints = []
-    for slot, generation, length in zip(SLOTS, GENERATIONS, LENGTHS, strict=True):
+    for slot, generation, length in zip(slots, generations, lengths, strict=True):
         metadata = sealed_member(PIN_SEAL, f"metadata-{slot}.json")
         vote = sealed_member(PIN_SEAL, f"reference-{slot}.json")
         md, signed = f.read(metadata), f.read(vote)
@@ -72,6 +69,14 @@ def source():
                               storage_url=md["storage_url"], length=length,
                               crc32c=md["crc32c_hash"], md5=md["md5_hash"],
                               bank_hash=signed["bank_hash"], last_blockhash=signed["last_blockhash"]))
+    return endpoints
+
+
+def source():
+    previous = f.read(OLD_SCOPE)
+    f.need(previous["profile"]["sealed_package"] == OLD_SEAL and previous["last"] == SLOTS[0],
+           "different preceding interval")
+    endpoints = checkpoint_endpoints(SLOTS, GENERATIONS, LENGTHS)
     f.need(previous["profile"]["checkpoints"] == [endpoints[0]["name"]],
            "bootstrap differs from the earlier terminal")
     run = Path(previous["run"]).with_name("from-73773645-to-73780397-ram-v1")
@@ -83,9 +88,9 @@ def source():
                 archive_publication_authorized=False, replay_launch_authorized=False)
 
 
-def predecessor(comparison_ref, bootstrap):
+def predecessor(comparison_ref, bootstrap, *, scope_ref=OLD_SCOPE, exit_ref=EXIT, invocation=OLD_IID):
     proof = f.read(comparison_ref)
-    exit_record = f.read(EXIT)
+    exit_record = f.read(exit_ref)
     release, actor = f.read(proof["release"]), f.read(proof["actor"])
     terminal = exit_record["properties"]
     point = proof["checkpoints"][-1]
@@ -95,11 +100,11 @@ def predecessor(comparison_ref, bootstrap):
     info = path.lstat()
     identity = [info.st_dev, info.st_ino, info.st_size, *divmod(info.st_mtime_ns, 1_000_000_000),
                 *divmod(info.st_ctime_ns, 1_000_000_000)]
-    scope = f.read(OLD_SCOPE)
+    scope = f.read(scope_ref)
     f.need(proof["schema"] == "horizon-170-successor-closed-checkpoint-comparison-v1"
-           and proof["interface"] == actor["interface"] == release["interface"] == OLD_SCOPE
+           and proof["interface"] == actor["interface"] == release["interface"] == scope_ref
            and exit_record["actor"] == actor and exit_record["release"] == proof["release"]
-           and actor["producer_invocation_id"] == terminal["InvocationID"] == OLD_IID
+           and actor["producer_invocation_id"] == terminal["InvocationID"] == invocation
            and terminal["ActiveState"] == "inactive" and terminal["Result"] == "success"
            and terminal["ExecMainStatus"] == "0" and terminal["MainPID"] == terminal["ControlPID"] == "0"
            and proof["evidence"]["comparison"] == "closed"
@@ -110,14 +115,16 @@ def predecessor(comparison_ref, bootstrap):
            and path.resolve(strict=True) == path and identity == archive["identity"]
            and stat.S_ISREG(info.st_mode) and info.st_uid == 1001 and info.st_nlink == 1
            and manifest["archive_sha256"] == archive["sha256"]
-           and manifest["output_slot_start"] == 73_766_970 and manifest["output_slot_count"] == 6_676
+           and manifest["output_slot_start"] == scope["profile"]["first"]
+           and manifest["output_slot_count"] == scope["profile"]["positions"]
+           and manifest["output_slot_start"] + manifest["output_slot_count"] - 1 == bootstrap["slot"]
            and manifest["terminal"] == point and point["slot_complete"]
            and all(point[key] == bootstrap[key] for key in ("slot", "bank_hash", "last_blockhash")),
            "preceding interval has no accepted terminal and matching private archive")
     return {key: point[key] for key in BANK_FIELDS}
 
 
-def local_bootstrap(custody_ref, endpoint):
+def local_bootstrap(custody_ref, endpoint, *, generation=GENERATIONS[0]):
     record = f.read(custody_ref)
     remote, local = record["remote_object"], record["file"]
     md = f.read(endpoint["metadata"])
@@ -125,7 +132,8 @@ def local_bootstrap(custody_ref, endpoint):
     info = path.stat()
     f.need(record["schema"] == "jetstreamer-bound-gcs-snapshot-restore-v1"
            and record["versioned_uri"] == remote["versioned_uri"] == endpoint["storage_url"]
-           and record["generation"] == remote["generation"] == GENERATIONS[0]
+           and record["generation"] == remote["generation"] == generation == int(md["generation"])
+           and endpoint["storage_url"].endswith("#" + str(md["generation"]))
            and record["snapshot_slot"] == endpoint["slot"] and remote["name"] == md["name"]
            and remote["bucket"] == md["bucket"]
            and remote["size"] == local["size"] == info.st_size == endpoint["length"]
