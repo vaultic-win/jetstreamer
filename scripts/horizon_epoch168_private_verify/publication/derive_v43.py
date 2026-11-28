@@ -198,7 +198,10 @@ def main():
         fcntl.flock(lock,fcntl.LOCK_EX)
         if args.mode in ("frozen","preview") and not OLD.exists():seal(OLDPLAN)
         prior=f.reference(OLD/"deployment-seal-receipt.json")
-        f.need((args.mode in ("frozen","preview") or args.prior==prior["sha256"]) and not NEW.exists(),"different live V42 or occupied V43")
+        existing=args.mode=="issue" and NEW.is_dir()
+        newest=max(int(p.name.removeprefix("issued-price-v")) for p in PRICES.glob("issued-price-v*") if p.name.removeprefix("issued-price-v").isdigit() and (p/"deployment-seal-receipt.json").is_file())
+        f.need((args.mode in ("frozen","preview") or args.prior==prior["sha256"]) and
+               ((not NEW.exists() and newest==42) or (existing and newest==43)),"different live V42 or V43")
         plan=stage/"PLAN.json"
         if args.mode in ("frozen","preview","prepare"):
             f.save(plan,sources(stage/"members",prior,rev))
@@ -213,7 +216,13 @@ def main():
         if args.mode=="issue":
             fixture=f.read(f.reference(stage/"FIXTURE.json"))
             f.need(fixture["plan"]==pre and fixture["prior"]==prior and len(fixture["checks"]["refusals"])==4,"different actual-42 fixture")
-        live=seal(plan)
+        if existing:
+            live=f.reference(NEW/"deployment-seal-receipt.json")
+            installed=f.read(live)
+            f.need(installed["destination"]==str(NEW) and installed["plan_sha256"]==pre["sha256"],
+                   "different installed V43 plan")
+        else:
+            live=seal(plan)
         if args.mode=="frozen":
             result=f.save(stage/"FROZEN.json",dict(plan=pre,prior=prior,seal=live,revision=rev,evidence=frozen(live)))
             print(json.dumps(dict(receipt=result,scope="fixture only")));return

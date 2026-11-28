@@ -15,6 +15,8 @@ DRAIN = "84f37a4cb4886968c932b624b47a7863fde5b115eff2bbd11a4255f4c5f4bee9"
 SERIAL = Path("/run/lock/horizon-epoch140-suffix-compiler.lock")
 SCAN = re.compile(r"horizon-167-private-archive-verify-([0-9]+)\.service")
 RECEIVER = "horizon-167-private-verification-events-20261128-v1.service"
+EVENTS_SHA = "4993bb91614be432c86cfdf0298357d81434af37c9a6dda3da5662ce6b83f252"
+RECEIVER_SHA = "4dd7a50394493907208609f62f1812b8faf01f238e5fb823c548319276b43d52"
 SCAN_RAM = 2 << 30
 SCAN_CPU = 1000000
 CONTROL = 384 << 20
@@ -33,6 +35,16 @@ def reader(core, name, limits, check_file):
     s,started=core.read(path/"STARTED.json")
     run,dispatch=core.read(path/"DISPATCH.json")
     qa=core.bound(QUAL)
+    quote=core.bound(a["whole_roster"])
+    lease=quote[FIELD]
+    need(lease["phase"]=="reserved" and lease["for_exact_admitter"] and lease["qualification"]==QUAL and
+         lease["source_booking"]==BOOK and lease["scope"]==SCOPE and lease["private_terminal"]==a["assembly_receipt"]
+         and lease["reserved_scan_ram"]==SCAN_RAM and lease["reserved_scan_cpu_micros"]==SCAN_CPU and
+         quote["package"]==a["provider"] and quote["closed_167_suballocations"]["private_scan167"]==lease and
+         quote["closed_167_suballocations"]["unassigned"]["ram_bytes"]==lease["unassigned_to_other_owners"]["ram_bytes"]+SCAN_RAM
+         and quote["closed_167_suballocations"]["unassigned"]["cpu_micros_per_second"]==
+             lease["unassigned_to_other_owners"]["cpu_micros_per_second"]+SCAN_CPU,
+         "scanner admission lacks its exact pre-debit V43 reservation")
     native=core.state(name)
     pid=native["MainPID"]
     group=Path("/sys/fs/cgroup/horizonaudit.slice")/name
@@ -40,7 +52,7 @@ def reader(core, name, limits, check_file):
     check_file(core,IMAGE,ROOT/"tools-v1/verify")
     proc=Path("/proc")/pid
     need(qa["scope"]==SCOPE and qa["binary"]==IMAGE and qa["native_fixture_passed"]
-         and s["scope"]==a["scope"]==run["scope"]==SCOPE and s["admission"]==run["admission"]==ad
+         and s["scope"]==a["scope"]==run["scope"]==SCOPE and s["admission"]==run["admission"]==ad and s["assembly"]==run["archive"]==a["assembly"]
          and run["unit"]==a["scan_unit"]==s["scan_unit"]==name and s["pid"]==int(pid)
          and s["invocation"]==native["InvocationID"] and not a["canonical_writes"] and a["fits"]
          and a["ram_bytes"]==s["ram_bytes"]==SCAN_RAM and s["exclusive_serial_lock"]
@@ -62,9 +74,9 @@ def controls(core,limits,check_file):
     row=core.state(RECEIVER)
     active=row["ActiveState"]=="active"
     if active:
-        r=core.read(ROOT/"EVENTS.json")[0]
+        r=core.read(ROOT/"EVENTS.json",EVENTS_SHA)[0]
         path=ROOT/"events-v1/receiver"
-        need(r["qualification"]==QUAL and r["receiver"]["path"]==str(path),"different event registration")
+        need(r["qualification"]==QUAL and r["receiver"]==dict(path=str(path),sha256=RECEIVER_SHA),"different event registration")
         check_file(core,r["receiver"],path)
         limits(core,row,Path("/sys/fs/cgroup/system.slice")/RECEIVER,50000,CONTROL,64)
         proc=Path("/proc")/row["MainPID"]
@@ -80,6 +92,7 @@ def controls(core,limits,check_file):
     need(match and v["epoch"]==167 and v["scope"]==SCOPE and v["qualification"]==QUAL and not v["canonical_writes"]
          and v["acceptance"]["path"]==str(ROOT/("scan-"+match[1])/"ACCEPTANCE.json") and proof["epoch"]==167
          and proof["scope"]==SCOPE and not proof["fixture"] and not proof["canonical_writes"]
+         and proof["counters"]["slots"]==432000 and proof["counters"]["blocks"]==378884 and proof["counters"]["transactions"]==206441591
          and core.bound(proof["native_terminal"])["unit"]==v["scan_unit"],"unqualified private close")
     core.inactive(v["scan_unit"])
     return dict(receiver=row,accepted=record,ram=CONTROL if active else 0)
