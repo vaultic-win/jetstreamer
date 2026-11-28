@@ -21,7 +21,7 @@ from stage_adjacent_hourly170 import persist_members
 from derive143_bootstrap_retry import read_package
 
 
-def revision(retry=False,third=False):
+def revision(retry=False,third=False,following=False):
     repo=HERE.parents[1]
     rev=git(repo,'rev-parse','HEAD').decode().strip()
     git(repo,'merge-base','--is-ancestor',rev,'origin/account-updates')
@@ -35,6 +35,10 @@ def revision(retry=False,third=False):
     if third:
         files += [HERE/('checkpoint169_third_'+name+'.py') for name in ('operator','registration','price','writer','fixture','geometry')]
         files += [HERE/name for name in ('held169_outcome.py','qualify_held169_indexes.py','rehearse_held169_outcome.py','closed169_gate.py')]
+    if following:
+        files += [HERE/name for name in ("checkpoint169_after_73272879.py","following169_price.py","following169_writer.py",
+                 "following169_registration.py","qualify_following169_indexes.py","following169_fixture.py","held169_outcome.py",
+                 "qualify_held169_indexes.py","checkpoint169_third_geometry.py")]
     for path in files:
         need(git(repo,'show',rev+':'+str(path.relative_to(repo)))==path.read_bytes(),'unpublished '+path.name)
     return rev
@@ -60,7 +64,10 @@ def check_proof(ref, contract, rev):
          and set(proof['checks']) >= {'foreign_held','underfunded_disk','underfunded_ram','missing_grant','overlap',
                                       'unregistered_start','underpaid_predecessor','wrong_output','wrong_invocation'}
          and all(proof['checks'].values()),'qualification does not bind the actual turnover')
-    if getattr(contract,'third',False):
+    if getattr(contract,'following',False):
+        from following169_fixture import check_following
+        check_following(proof,contract)
+    elif getattr(contract,'third',False):
         from checkpoint169_third_fixture import check_third
         check_third(proof,contract)
     elif contract.retry:
@@ -86,7 +93,9 @@ def stage(component, contract, current, rev, directory, *, expected=None):
         need(key+'_interface' not in ledger,'checkpoint price already exists in the parent')
         inherited=read_package(pdir,prior['sha256'])
         backend = price
-        if getattr(contract,'third',False):
+        if getattr(contract,'following',False):
+            import following169_price as backend
+        elif getattr(contract,'third',False):
             import checkpoint169_third_price as backend
         elif contract.retry:
             import checkpoint169_retry_price as backend
@@ -96,7 +105,9 @@ def stage(component, contract, current, rev, directory, *, expected=None):
         old=Path(ready['package']['path']).parent
         inherited=read_package(old,ready['package']['sha256'])
         backend = writer
-        if getattr(contract,'third',False):
+        if getattr(contract,'following',False):
+            import following169_writer as backend
+        elif getattr(contract,'third',False):
             import checkpoint169_third_writer as backend
         elif contract.retry:
             import checkpoint169_retry_writer as backend
@@ -190,7 +201,7 @@ def dispatch(mode,contract,current,rev):
     if os.path.lexists(layout.DATA):
         held,hr=layout.pinned(layout.DATA/'HELD_OWNER.json')
         spec,ref=layout.pinned(op['ENROLL'])
-        if getattr(contract,'third',False) and not os.path.lexists(layout.DATA/'GRANT.json'):
+        if (getattr(contract,'third',False) or getattr(contract,'held_outcome',False)) and not os.path.lexists(layout.DATA/'GRANT.json'):
             need(spec['interface']==contract.interface and spec['previous']==contract.previous
                  and not os.path.lexists(layout.ALLOW),'foreign or ambiguous unreleased 169 attempt')
             intent=layout.bound(held['intent'])
@@ -229,6 +240,7 @@ def main():
     cli=argparse.ArgumentParser(description=__doc__)
     cli.add_argument('mode',choices=('fixture','issue-price','issue-writer','ready','quote','enroll','launch'))
     attempts=cli.add_mutually_exclusive_group()
+    attempts.add_argument('--after-73272879',action='store_true',help='register the next interval after the third attempt completes')
     attempts.add_argument('--third',action='store_true',help='register the third 169 checkpoint attempt')
     attempts.add_argument('--retry',action='store_true',help='register the repaired index projection using the failed terminal digest')
     cli.add_argument('interface_sha256')
@@ -238,9 +250,11 @@ def main():
     args=cli.parse_args()
     need(os.geteuid()==0 and __debug__,'validated root context required')
     os.umask(0o077)
-    rev=revision(args.retry or args.third,args.third)
+    rev=revision(args.retry or args.third,args.third,args.after_73272879)
     registration=reg
-    if args.third:
+    if args.after_73272879:
+        import following169_registration as registration
+    elif args.third:
         import checkpoint169_third_registration as registration
     elif args.retry:
         import checkpoint169_retry_registration as registration
@@ -251,7 +265,9 @@ def main():
         if args.parents:
             need(args.parents==[current[2]['sha256'],current[4]['sha256']],'supplied registration parent changed')
         if args.mode=='fixture':
-            if getattr(contract,'third',False):
+            if getattr(contract,'following',False):
+                import following169_fixture as fixture
+            elif getattr(contract,'third',False):
                 import checkpoint169_third_fixture as fixture
             elif contract.retry:
                 import checkpoint169_retry_fixture as fixture

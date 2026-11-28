@@ -22,7 +22,8 @@ def refused(operation, expected):
     raise ValueError('accepted '+expected)
 
 
-def cases(whole, lane, rules, joint, peer, contract, head):
+def cases(whole, lane, rules, joint, peer, contract, head, *, account=ACCOUNT, previous_account="successor_169",
+          measured_startup=False):
     G=1<<30
     available=(whole['available_home'],whole['available_ram'])
     start=rules['geometry'](whole,'prestart',None,*available,proposal=True)
@@ -35,7 +36,7 @@ def cases(whole, lane, rules, joint, peer, contract, head):
     scarce=geometry(whole,available[0],whole['required_ram']-1)
     bad['underfunded_ram']=not scarce['fits'] and scarce['ram_margin']<0
     low=deepcopy(whole)
-    low['successor_169_accounting']['additional_home']-=1
+    low[previous_account+'_accounting']['additional_home']-=1
     bad['underpaid_predecessor']=refused(lambda:peer['checked_reserve'](low,True),'previous 169 image and controls')
     combined=whole['fifth162_simultaneous_runways']
     need(whole['fifth_162_accounting']['charged'] and combined['epoch169']==4*G
@@ -59,11 +60,20 @@ def cases(whole, lane, rules, joint, peer, contract, head):
     duplicate=dict(fleet,actual_active_private_diagnostics=fleet['actual_active_private_diagnostics']+[fleet[contract.old['field']]])
     bad['overlap']=refused(lambda:peer['prior_fleet'](reader,duplicate),'foreign live 169')
     held=deepcopy(whole)
-    alleged=held[ACCOUNT+'_accounting']
-    alleged.update(phase='held',enrollment={'in_memory_fixture':True},writer_enrolled=True,observed_floor=start['guard_floor'],
+    if measured_startup:
+        held.update(available_home=available[0]+128*G, home_margin=128*G, available_ram=whole["required_ram"]+G,
+                    ram_margin=G, fits=True)
+        available=(held["available_home"],held["available_ram"])
+        funded=rules["geometry"](held,"prestart",None,*available,proposal=True)
+    else:
+        funded=start
+    alleged=held[account+'_accounting']
+    alleged.update(phase='held',enrollment={'in_memory_fixture':True},writer_enrolled=True,observed_floor=funded['guard_floor'],
                    owner=dict(phase='held',invocation_id='1'*32,release=None))
     matching=rules['geometry'](held,'postguard','1'*32,*available)
-    need(matching['guard_floor']==start['guard_floor'] and matching['fits']==start['fits'],'paid held geometry diverged from prestart')
+    need(matching['guard_floor']==funded['guard_floor'] and matching['fits']==funded['fits'],'paid held geometry diverged from prestart')
+    if measured_startup:
+        bad["startup_charge_once"] = funded["fits"] and funded["startup_allowance"]>0 and matching["startup_allowance"]==0
     bad['foreign_held']=refused(lambda:rules['geometry'](held,'postguard','2'*32,*available),'different 169 held gate')
     need(all(bad.values()) and joint['report169'](whole,read)['phase']=='terminal','incomplete refusal set or unexpected current owner')
     return start,bad
