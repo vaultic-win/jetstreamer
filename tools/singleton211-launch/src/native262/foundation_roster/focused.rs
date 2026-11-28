@@ -364,6 +364,25 @@ pub(super) const FOLLOWING_WINDOW_266_RETRY: Focused = Focused {
     profile_sha: "b930774d546a33409b81273b413a6833e2220eabc3e9eb8f1b5cfae1dec35cfa",
     ..WINDOW_266
 };
+pub(super) const NEXT_HOURLY_266: Focused = Focused {
+    unit: "horizon-qualify-checkpoint-continuation-266-window-114955253-v1.service",
+    guard: "horizon-266-window-114955253-protective-v1",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-114955253-v1",
+    first: 114_949_778,
+    last: 114_955_253,
+    state: "/var/lib/jetstreamer/horizon266-window-114949778-114955253-runtime-v1",
+    preflight_schema: "foundation-epoch266-next-hourly-preflight-v1",
+    preflight_sha: "0bf170a0e7e9edca24929eeacb983d5d3c8297a1b18e2c9b626c8e947989d44e",
+    profile_sha: "111c4ced36618dd2258cc73fe4f863ca0f66732b65f1ea49d2b64de444bcdae6",
+    ..WINDOW_266
+};
+pub(super) const NEXT_HOURLY_266_EXCLUSIVE: &str = "32-39,96-103";
+const NEXT_HOURLY_266_CUSTODY: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon266-window-114949778-114955253-static-inputs-v1/custody.json",
+    "cfc9225d68a20e6c83e8c2f2b09fcbf3b88c4c6f1a0fd7536efa2ac9bc1b983b",
+);
+pub(super) const FOLLOWING_WINDOW_266_DRAIN_SHA: &str =
+    "9f94ec7c857052a5ad5d1772d469851434be066eb98b0631f875c82caa435600";
 const FOLLOWING_WINDOW_266_CUSTODY: (&str, &str) = (
     "/var/lib/jetstreamer/horizon266-next-114943135-intake-v1/custody.json",
     "2e3e0c35c5775bd5efea97e282e5cfccb7b3374c6529646db76e029d8248ff0a",
@@ -422,7 +441,7 @@ pub(super) const FEATURE_296: Focused = Focused {
     profile_sha: "975056b8b99b13a3d43c5b118e9f2a2ba45b2f46f1bcb9f074f0509f28d8620d",
 };
 
-pub(super) const SCOPES: [&Focused; 20] = [
+pub(super) const SCOPES: [&Focused; 21] = [
     &GAP_230,
     &HOURLY_230,
     &SECOND_HOURLY_230,
@@ -440,6 +459,7 @@ pub(super) const SCOPES: [&Focused; 20] = [
     &SUCCESSOR_WINDOW_266,
     &FOLLOWING_WINDOW_266,
     &FOLLOWING_WINDOW_266_RETRY,
+    &NEXT_HOURLY_266,
     &LOADER_296,
     &TRACE_296,
     &FEATURE_296,
@@ -924,6 +944,12 @@ pub(super) fn window_266_drained(
             "/var/lib/jetstreamer/horizon266-successor-window-terminal-collector-v1/evidence/terminal-evidence.json",
             "6yDbxQ1pi5QgyLa7byJ7SnRRbh3ekSHeYkSVUDCnbyDt",
         ),
+        unit if unit == FOLLOWING_WINDOW_266_RETRY.unit => (
+            "668494c0315b4be4b0ca87038ac3b90d",
+            "8761e063a74800dd3f9471281e707be178609ce1882f10b8655813a716eeb1ab",
+            "/var/lib/jetstreamer/horizon266-following-window-terminal-collector-v2/evidence/terminal-evidence.json",
+            "2P1wpm3BgAxTEZ13B5dFR6iWvqiN63LLNV6Yf61Qw9Zd",
+        ),
         _ => bail!("unsupported epoch 266 checkpoint window"),
     };
     let state = Path::new(spec.state);
@@ -932,6 +958,9 @@ pub(super) fn window_266_drained(
         return Ok(None);
     }
     let reference = Bound::new(&path, hash(&path)?);
+    if spec.unit == FOLLOWING_WINDOW_266_RETRY.unit {
+        ensure!(reference.sha256 == FOLLOWING_WINDOW_266_DRAIN_SHA, "epoch 266 predecessor drain changed");
+    }
     let receipt = reference.sealed()?;
     let launch = Bound::new(state.join("cadence-registration.json"), launch_sha);
     let registration = launch.sealed()?;
@@ -1227,7 +1256,8 @@ pub(super) fn predecessor_266_drained(n: &mut Native, row: &Value) -> Result<Opt
 
 impl Focused {
     pub(super) fn is_window_266(&self) -> bool {
-        [WINDOW_266.unit, SUCCESSOR_WINDOW_266.unit].contains(&self.unit) || self.is_following_window_266()
+        [WINDOW_266.unit, SUCCESSOR_WINDOW_266.unit, NEXT_HOURLY_266.unit].contains(&self.unit)
+            || self.is_following_window_266()
     }
 
     pub(super) fn is_following_window_266(&self) -> bool {
@@ -1293,7 +1323,13 @@ impl Focused {
 
     pub(super) fn window_266_custody(&self) -> Result<Bound> {
         ensure!(self.is_window_266(), "foreign epoch 266 checkpoint window");
-        let ((path, digest), schema, remote) = if self.is_following_window_266() {
+        let ((path, digest), schema, remote) = if self.unit == NEXT_HOURLY_266.unit {
+            (
+                NEXT_HOURLY_266_CUSTODY,
+                "foundation-epoch266-next-window-bootstrap-private-custody-v1",
+                Some(("1641767200804610", 15_649_407_168_u64)),
+            )
+        } else if self.is_following_window_266() {
             (
                 FOLLOWING_WINDOW_266_CUSTODY,
                 "foundation-epoch266-following-bootstrap-private-custody-v1",
@@ -1398,6 +1434,13 @@ impl Focused {
                         && staged.sha256 == host.sha256
                         && staged.sealed()? == host.sealed()?,
                     "epoch 266 following window lost its read-only custody projection"
+                );
+            }
+            if self.unit == NEXT_HOURLY_266.unit {
+                ensure!(
+                    mount["input_views"] == profile["readonly_bindings"]
+                        && profile["guard_cpu"] == 96,
+                    "epoch 266 next hourly window lost its preflight input views or guard CPU"
                 );
             }
             Bound::new(text(&profile["node"], "path")?, text(&profile["node"], "sha256")?)

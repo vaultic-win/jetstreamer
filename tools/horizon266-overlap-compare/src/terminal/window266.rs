@@ -81,6 +81,23 @@ pub(super) const FOLLOWING_RETRY: Window = Window {
     ..FOLLOWING
 };
 
+pub(super) const NEXT_HOURLY: Window = Window {
+    state: "/var/lib/jetstreamer/horizon266-window-114949778-114955253-runtime-v1",
+    unit: "horizon-qualify-checkpoint-continuation-266-window-114955253-v1.service",
+    node: "/var/lib/jetstreamer/horizon266-next-hourly-node-2644152a-v1/jetstreamer-node",
+    profile_sha: "111c4ced36618dd2258cc73fe4f863ca0f66732b65f1ea49d2b64de444bcdae6",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-114955253-v1",
+    pid1_exit: "/var/lib/jetstreamer/horizon266-next-hourly-pid1-exit-v1/evidence/pid1-exit.json",
+    terminal: "/var/lib/jetstreamer/horizon266-next-hourly-terminal-collector-v1/evidence/terminal-evidence.json",
+    guard: "horizon-266-window-114955253-protective-v1.service",
+    timer: "horizon-266-window-114955253-protective-v1.timer",
+    bootstrap: 114_949_777,
+    last: 114_955_253,
+    bootstrap_accounts: FOLLOWING_RETRY.terminal_accounts,
+    terminal_accounts: "CbR9xSYoPYqfHU4C4MpbmxqkWUv8sSU9Dw1h12qGPhUa",
+    snapshot_sha: "b55ba753ce5df507099fcb8c5871e198d6e6103e66c9b933b15aba27fbf78e8e",
+};
+
 impl Window {
     fn archive(&self) -> PathBuf {
         Path::new(self.root).join(format!(

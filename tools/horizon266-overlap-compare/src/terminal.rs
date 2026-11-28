@@ -919,6 +919,8 @@ fn window266_scope(command: &str) -> Result<&'static window266::Window> {
         "capture-following266-retry-exit"
         | "collect-following266-retry-terminal"
         | "finish-following266-retry-terminal" => Ok(&window266::FOLLOWING_RETRY),
+        "capture-next-hourly266-exit" | "collect-next-hourly266-terminal"
+        | "finish-next-hourly266-terminal" => Ok(&window266::NEXT_HOURLY),
         _ => bail!("unsupported epoch 266 terminal command"),
     }
 }

@@ -50,7 +50,14 @@ FOLLOWING_266_RETRY_UNIT = "horizon-qualify-checkpoint-continuation-266-window-1
 FOLLOWING_266_RETRY_ROOT = Path("/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-114949777-v2")
 FOLLOWING_266_RETRY_PROFILE_SHA = "b930774d546a33409b81273b413a6833e2220eabc3e9eb8f1b5cfae1dec35cfa"
 FOLLOWING_266_RETRY_PREFLIGHT_SHA = "5d44090c466c4ed15251b784b35cbd0aebf34f679cbd77da3c5f693b2e3d5bf7"
+NEXT_HOURLY_266 = "window-114955253-v1"
+NEXT_HOURLY_266_UNIT = "horizon-qualify-checkpoint-continuation-266-window-114955253-v1.service"
+NEXT_HOURLY_266_ROOT = Path("/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-114955253-v1")
+NEXT_HOURLY_266_PROFILE_SHA = "111c4ced36618dd2258cc73fe4f863ca0f66732b65f1ea49d2b64de444bcdae6"
+NEXT_HOURLY_266_PREFLIGHT_SHA = "0bf170a0e7e9edca24929eeacb983d5d3c8297a1b18e2c9b626c8e947989d44e"
 WINDOWS_266 = {
+    NEXT_HOURLY_266: (NEXT_HOURLY_266_UNIT, NEXT_HOURLY_266_ROOT,
+                     NEXT_HOURLY_266_PROFILE_SHA, NEXT_HOURLY_266_PREFLIGHT_SHA),
     WINDOW_266: (WINDOW_266_UNIT, WINDOW_266_ROOT, WINDOW_266_PROFILE_SHA, WINDOW_266_PREFLIGHT_SHA),
     SUCCESSOR_266: (SUCCESSOR_266_UNIT, SUCCESSOR_266_ROOT, SUCCESSOR_266_PROFILE_SHA, SUCCESSOR_266_PREFLIGHT_SHA),
     FOLLOWING_266: (FOLLOWING_266_UNIT, FOLLOWING_266_ROOT, FOLLOWING_266_PROFILE_SHA, FOLLOWING_266_PREFLIGHT_SHA),
@@ -80,6 +87,7 @@ FOCUSED = {
     SUCCESSOR_266: (266, "horizon266-window-114936475-114943135-runtime-v1", "epoch266-private-hourly-window"),
     FOLLOWING_266: (266, "horizon266-window-114943136-114949777-runtime-v1", "epoch266-private-hourly-window"),
     FOLLOWING_266_RETRY: (266, "horizon266-window-114943136-114949777-runtime-v2", "epoch266-private-hourly-window"),
+    NEXT_HOURLY_266: (266, "horizon266-window-114949778-114955253-runtime-v1", "epoch266-private-hourly-window"),
     TRACE: (296, "horizon296-loader-log-v3", "epoch296-private-loader-log-diagnostic"),
     FEATURE_ACCOUNTS: (296, "horizon296-feature-account-v4", "epoch296-private-feature-account-qualification"),
 }
@@ -334,6 +342,10 @@ def register_retry_next_v1627_230(plan):
 
 def register_successor_230(plan):
     register_attempt(plan, SUCCESSOR_REPLAY_230, ordinary_replay=False, include_focused=True)
+
+
+def register_next_hourly_266(plan):
+    register_attempt(plan, NEXT_HOURLY_266, ordinary_replay=False, include_focused=True)
 
 
 def owns(row):

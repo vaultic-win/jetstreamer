@@ -247,6 +247,20 @@ FOLLOWING_266_RETRY_FLEET = V / "horizon266-following-window-fleet-v2/acceptance
 FOLLOWING_266_RETRY_PLAN = V / "horizon266-following-window-admitted-v2"
 WINDOW_266_NODE_CREATED_PATHS = ("output", "receipts", "ledger/genesis.tar.bz2")
 
+NEXT_HOURLY_266 = replace(
+    WINDOW_266,
+    state=V / "horizon266-window-114949778-114955253-runtime-v1",
+    unit="horizon-qualify-checkpoint-continuation-266-window-114955253-v1.service",
+    guard="horizon-266-window-114955253-protective-v1.service",
+    profile_sha="111c4ced36618dd2258cc73fe4f863ca0f66732b65f1ea49d2b64de444bcdae6",
+    preflight_sha="0bf170a0e7e9edca24929eeacb983d5d3c8297a1b18e2c9b626c8e947989d44e",
+)
+NEXT_HOURLY_266_FLEET = Path("/home/sol/.jetstreamer-private/horizon266-next-hourly-fleet-v1/acceptance.json")
+NEXT_HOURLY_266_PLAN = V / "horizon266-next-hourly-admitted-v1"
+NEXT_HOURLY_266_DRAIN = {
+    "path": str(FOLLOWING_266_RETRY.state / "terminal.json"),
+    "sha256": "9f94ec7c857052a5ad5d1772d469851434be066eb98b0631f875c82caa435600",
+}
 TRACE_296 = Scope(
     296, V / "horizon296-loader-log-v3",
     "horizon-qualify-296-loader-log-v3.service", "horizon-296-loader-log-protective-v3.service",
@@ -268,6 +282,7 @@ SCOPED_ARGS = {
     "--successor266": SUCCESSOR_266,
     "--following266": FOLLOWING_266,
     "--following266-retry": FOLLOWING_266_RETRY,
+    "--next-hourly266": NEXT_HOURLY_266,
     "--epoch230": GAP_230, "--epoch258": RESTORE_258, "--epoch260": RESTORE_260,
     "--hourly230": HOURLY_230, "--hourly230-second": SECOND_HOURLY_230,
     "--overlap266": OVERLAP_266,
@@ -361,11 +376,14 @@ def current_fit(kit, roster, root, scope, *, held=False):
                 "sha256": "16d546332a37fccd20a7b2609908288b426276a01908c6e255db886aba6ea8d2",
             }, "02b7dd1683d24efbabf6b5c2f8ff6a43", 99_445_304)
     if scope.epoch == 266:
-        protected_cpus = epoch266_overlap.EXCLUSIVE
+        protected_cpus = (set(range(32, 40)) | set(range(96, 104))
+                          if scope is NEXT_HOURLY_266 else epoch266_overlap.EXCLUSIVE)
+        guard_cpu = 96 if scope is NEXT_HOURLY_266 else 30
         assert roster["focused_266_quote"]["exclusive_online_cpus"] == sorted(protected_cpus)
-        for cpu in (*selected, 30):
+        for cpu in (*selected, guard_cpu):
             sibling_path = Path(f"/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list")
-            assert cpus(sibling_path.read_text().replace(",", " ")) == {cpu, cpu + 64}
+            sibling = cpu + 64 if cpu < 64 else cpu - 64
+            assert cpus(sibling_path.read_text().replace(",", " ")) == {cpu, sibling}
         assert protected_cpus.isdisjoint(cpus("16-23 80-87"))
     if scope is PREDECESSOR_266:
         assert roster["focused_266_quote"]["bootstrap_custody"] == PREDECESSOR_CUSTODY
@@ -498,7 +516,11 @@ def launch_window_266(kit, roster_ref, scope):
     """Use the existing invocation-bound startup for the sealed continuation."""
     ops = kit.ops
     preflight = ops.bound(scope.preflight)
-    if scope is FOLLOWING_266_RETRY:
+    if scope is NEXT_HOURLY_266:
+        fleet, plan_path = NEXT_HOURLY_266_FLEET, NEXT_HOURLY_266_PLAN
+        token_probe = None
+        release_schema = "foundation-epoch266-next-hourly-fleet-release-v1"
+    elif scope is FOLLOWING_266_RETRY:
         fleet = FOLLOWING_266_RETRY_FLEET
         plan_path = FOLLOWING_266_RETRY_PLAN
         token_probe = preflight["prestart_token_probe"]
@@ -545,14 +567,21 @@ def launch_window_266(kit, roster_ref, scope):
     ops.bound(custody)
     assert roster["focused_266_quote"]["bootstrap_custody"] == custody
     tokens = state / "tokens"
+    if scope is NEXT_HOURLY_266:
+        token_probe = acceptance["prestart_token_probe"]
+        assert token_probe["path"] == str(state / "evidence/prestart-token-probe.json")
+        assert roster["focused_266_quote"]["predecessor_drain"] == NEXT_HOURLY_266_DRAIN
+        drained = ops.bound(NEXT_HOURLY_266_DRAIN)
+        assert drained["unit"] == FOLLOWING_266_RETRY.unit and drained["guard_drained"]
+        assert drained["state"] == "local-segment-committed"
     probe = ops.bound(token_probe)
     assert probe["token_root"] == str(tokens) and probe["prestart_hook"] == HOOK
     assert probe["qualification_only"] and probe["same_hook_reached_projected_token"]
-    if scope in (SUCCESSOR_266, FOLLOWING_266, FOLLOWING_266_RETRY):
+    if scope in (SUCCESSOR_266, FOLLOWING_266, FOLLOWING_266_RETRY, NEXT_HOURLY_266):
         assert probe["missing_token_rejected"] and probe["stale_token_rejected"]
     assert set(tokens.iterdir()) == {tokens / "qualification"}
     assert not any((state / "guard-receipts").iterdir())
-    views = mount["snapshot_and_index_views"]
+    views = mount["input_views"] if scope is NEXT_HOURLY_266 else mount["snapshot_and_index_views"]
     bindings = []
     for view, expected in zip(profile["readonly_bindings"], views, strict=True):
         source, target = Path(view["path"]), Path(view["target"])
@@ -599,6 +628,7 @@ def launch_window_266(kit, roster_ref, scope):
             assert observed["MainPID"] == "0" and not observed["ControlGroup"] and not observed["Job"]
     assert all(not os.path.lexists(root / path) for path in WINDOW_266_NODE_CREATED_PATHS)
     inventory_unit = {
+        NEXT_HOURLY_266.unit: "foundation-266-next-hourly-inventory-v1",
         FOLLOWING_266_RETRY.unit: "foundation-266-following-window-retry-inventory-v2",
         FOLLOWING_266.unit: "foundation-266-following-window-inventory-v1",
         SUCCESSOR_266.unit: "foundation-266-successor-window-inventory-v1",
@@ -644,8 +674,9 @@ def launch_window_266(kit, roster_ref, scope):
     env = dict(prior["environment"], JETSTREAMER_PRIVATE_RUN_ROOT=str(private_state),
                TMPDIR=str(root / "scratch"), CLOUDSDK_CONFIG=str(root / "scratch/isolated-empty-gcloud"))
     assert env["JETSTREAMER_HISTORICAL_WORKER_V1_8_11"] == profile["worker"]["path"]
+    readonly = profile["properties"]["ReadOnlyPaths"] if scope is NEXT_HOURLY_266 else str(tokens)
     properties = dict(profile["properties"], BindReadOnlyPaths=" ".join(bindings),
-                      ReadOnlyPaths=f"{tokens} {plan_path}", OOMPolicy="kill",
+                      ReadOnlyPaths=f"{readonly} {plan_path}", OOMPolicy="kill",
                       TimeoutStartSec="180",
                       UnsetEnvironment="HORIZON_S3_ENDPOINT HORIZON_ACCESS_KEY_ID HORIZON_SECRET_ACCESS_KEY HORIZON_PUBLIC_BASE_URL")
     props = [f"--property={key}={value}" for key, value in properties.items()]
@@ -656,12 +687,15 @@ def launch_window_266(kit, roster_ref, scope):
     template = ops.bound(profile["static_guard_plan"])
     assert template["minimum_free_bytes"] == floor and template["receipt_directory"] == str(state / "guard-receipts")
 
+    guard_cpu = str(profile["guard_cpu"]) if scope is NEXT_HOURLY_266 else "30"
+    assert guard_cpu == ("96" if scope is NEXT_HOURLY_266 else "30")
+
     def confirm_held(held, plan, sample, clock, next_tick):
         assert sample["producer_invocation_id"] == held["InvocationID"]
         assert sample["plan_sha256"] == plan["sha256"] and sample["trip_reason"] is None
         assert clock["ActiveState"] == "active" and next_tick > time.monotonic_ns() // 1000
         assert ops.props(scope.guard, ["AllowedCPUs", "MemoryMax"]) == {
-            "AllowedCPUs": "30", "MemoryMax": str(profile["guard_memory_bytes"])}
+            "AllowedCPUs": guard_cpu, "MemoryMax": str(profile["guard_memory_bytes"])}
         process = Path("/proc") / held["ControlPID"]
         namespace = process / "root"
         for view in views:
@@ -669,6 +703,10 @@ def launch_window_266(kit, roster_ref, scope):
             info = opened.stat()
             assert os.statvfs(opened).f_flag & os.ST_RDONLY
             assert (info.st_dev, info.st_ino, info.st_size) == tuple(view[key] for key in ("device", "inode", "bytes"))
+        if scope is NEXT_HOURLY_266:
+            custody_path = namespace / Path(custody["path"]).relative_to("/")
+            assert os.statvfs(custody_path).f_flag & os.ST_RDONLY
+            assert ops.ref(custody_path)["sha256"] == custody["sha256"]
         if projection is not None:
             mounted_custody = namespace / Path(projection["host_custody"]["path"]).relative_to("/")
             assert os.statvfs(mounted_custody).f_flag & os.ST_RDONLY
@@ -693,7 +731,7 @@ def launch_window_266(kit, roster_ref, scope):
     owner, plan, token, guard = activate_guarded(
         kit, 266, state, tokens, scope.unit, scope.guard, profile["guard"], template, admission,
         props, f"ExecStartPre=/usr/bin/bash {hook} 60 {tokens}", argv,
-        guard_cpuset="30", before_release=confirm_held)
+        guard_cpuset=guard_cpu, before_release=confirm_held)
     return ops.funds.put(state / "cadence-registration.json", {
         "schema": "jetstreamer-historical-performance-launch-receipt-v1",
         "kind": scope.kind, "epoch": 266, "unit": scope.unit, "run_root": str(root),
@@ -709,7 +747,7 @@ def launch_window_266(kit, roster_ref, scope):
 
 
 def launch(kit, roster_ref, scope):
-    if scope in (WINDOW_266, SUCCESSOR_266, FOLLOWING_266, FOLLOWING_266_RETRY):
+    if scope in (WINDOW_266, SUCCESSOR_266, FOLLOWING_266, FOLLOWING_266_RETRY, NEXT_HOURLY_266):
         return launch_window_266(kit, roster_ref, scope)
     ops = kit.ops
     state = scope.state
