@@ -50,13 +50,17 @@ def operator_check(directory):
          "native launcher does not bind the drained producer")
     checked = issuer.price("start", preliminary=True)
     roster = checked["whole_roster"]
-    ready = roster["adjacent_hourly170_accounting"]["actor"]
+    preceding = issuer.route.PREVIOUS_ISSUER.removesuffix("_issuer.py")
+    ready = roster[preceding + "_accounting"]["actor"]
     need(ready["phase"] == "terminal" and ready["invocation"] == issuer.route.IID
          and checked["scope"] == pin and checked["provider"] == issuer.ACTUAL_PROVIDER
          and checked["guard_cap"] == (8 << 30) - (64 << 20) and checked["producer_memory_max"] == 56 << 30
          and checked["guard_memory_max"] == 1 << 30 and checked["additional_input_bytes"] == 0
          and not checked["resource_credit_bytes"] and not checked["writer_ready"], "different ordinary guarded admission")
-    for name in ("next_hourly170_price", "runways_73787145", "hourly170_from_73780397", "hourly170_from_73787145"):
+    dependencies = ["next_hourly170_price", "runways_73787145", "hourly170_from_73780397", "hourly170_from_73787145"]
+    if issuer.route.SLOTS[0] == 73_794_079:
+        dependencies.extend(["hourly170_from_73794079","runways_73794079"])
+    for name in dependencies:
         need(Path(sys.modules[name].__file__).parent == directory, "qualification imported an undeployed " + name)
     reason = refuse(issuer.writer)
     draw = checked["drawdown_allowance"]
@@ -82,7 +86,7 @@ def operator_check(directory):
         closed_comparison=scope["retained_comparison"], producer_unit=issuer.UNIT, archive_publication_authorized=False))
     actor = save(Path(scope["actor_path"]), dict(fixture_only=True, interface=pin, unit=issuer.UNIT))
     held = copy.deepcopy(funds)
-    field = "hourly170_from_73787145"
+    field = issuer.route.__name__
     held["base_169"]["native"][field] = dict(phase="held", interface=pin, actor=actor, release=None)
     adapter = runpy.run_path(str(issuer.PROVIDER / (field + "_roster.py")))
     result = adapter["register"](issuer.prior, held)
@@ -109,14 +113,19 @@ def operator_check(directory):
          "private test created a guard or authority")
     keys = ("required_home", "home_margin", "ram_margin", "fits", "guard_floor", "guard_cap", "protected_peer_output",
             "protected_143_remaining", "provider", "writer", "fleet")
+    if "verification172" in checked:
+        keys += ("verification172",)
     return dict(candidate={k: checked[k] for k in keys}, negative_disk=short_disk["home_margin"],
                 negative_ram=short_ram["ram_margin"], premature_enrollment=reason,
                 held_projection=dict(registered=True, postguard_refused=True, funded_postguard=True))
 
 
-def qualify(price_sha, owner_sha, output):
+def qualify(price_sha, owner_sha, output, bootstrap=73_787_145):
     sys.path.insert(0, str(HERE))
-    import stage_73787145 as deploy
+    if bootstrap == 73_794_079:
+        import stage_73794079 as deploy
+    else:
+        import stage_73787145 as deploy
     from qualify_adjacent_hourly170 import overlay, signature
     from following_prepare import read, save
     need(not os.path.samefile("/proc/self/ns/mnt", "/proc/1/ns/mnt"), "private mounts required")
@@ -140,7 +149,7 @@ def qualify(price_sha, owner_sha, output):
     whole = runpy.run_path(str(root / "capacity.py"))["complete_roster"](False, active143_for_retry=True)
     field = deploy.observer.PREFIX
     account = whole[field + "_accounting"]
-    previous = whole["adjacent_hourly170_accounting"]
+    previous = whole[deploy.observer.OLD_PREFIX + "_accounting"]
     need(whole["package"] == price and whole["writer"] == owner and not whole["resource_credit_bytes"]
          and account["scope"] == scope and account["actor"] is account["intent"] is None
          and account["additional_home"] == account["additional_ram"] == account["resident_credit"] == 0
@@ -155,9 +164,10 @@ def qualify(price_sha, owner_sha, output):
     recorder = whole["third143_exit_recorder"]
     payments = runpy.run_path(str(root / "third143_account.py"))
     observed = payments["recorder_status"](whole["base_169"]["native"]["raw"]["third_hourly_143_owner"])
+    expected_recorder = "terminal" if bootstrap == 73_794_079 else "standby"
     need(observed["scope"] == recorder["scope"] == deploy.observer.RECORDER_SCOPE
          and observed["operator"] == recorder["operator"] == deploy.observer.RECORDER
-         and observed["phase"] == recorder["phase"] == "standby" and not observed["active"] and not recorder["active"]
+         and observed["phase"] == recorder["phase"] == expected_recorder and not observed["active"] and not recorder["active"]
          and (recorder["memory"], recorder["home"], recorder["cpu"]) == (48 << 20, 1 << 20, 50_000),
          "replacement 143 recorder did not preserve the one standby booking")
     trial = dict(required_ram=0, available_ram=2 << 30, required_home=0, available_home=2 << 30, home_margin=2 << 30,
@@ -172,11 +182,11 @@ def qualify(price_sha, owner_sha, output):
          "wrong native namespace or predecessor terminal")
     handoff = child(current_dir / "status_cycle.py", f"--check-v{version+1}-handoff", fleet["path"], fleet["sha256"])
     need(handoff["old_owner"] == owner and handoff["package"] == writer and handoff["fleet"] == fleet
-         and handoff[field + "_interface"] == scope and handoff["adjacent_hourly170_interface"] == deploy.route.SCOPE
+         and handoff[field + "_interface"] == scope and handoff[deploy.observer.OLD_PREFIX + "_interface"] == deploy.route.SCOPE
          and handoff["terminal_private_invocations"][deploy.route.preceding.UNIT] == deploy.route.IID
          and deploy.route.UNIT not in handoff["protected_private_assignments"], "unbound native writer handoff")
     for key in ("fifth162_retry_interface", "checkpoint169_73265924_retry_interface", "third143_guard_retry",
-                "closed169_retry", "publication168"):
+                "closed169_retry", "publication168", *getattr(deploy.observer,"PEERS",())):
         need(handoff[key] == before[key], "incumbent binding changed: " + key)
     for key, ref in before.items():
         if key != "package" and isinstance(ref, dict) and "path" in ref and Path(ref["path"]).parent == wdir:
@@ -184,10 +194,14 @@ def qualify(price_sha, owner_sha, output):
                  "writer lost its sealed local member " + key)
     cut = child(__file__, "cutover", current_dir, fleet["path"])
     op_case = child(__file__, "operator", Path(op["path"]).parent)
+    if bootstrap == 73_794_079:
+        from fixture_writer_cutover import exercise
+        packet = save(stage/"HANDOFF_94.json",handoff)
+        cut["native"] = exercise(stage,packet,active["new"],wdir,current_dir,deploy.shared.LOCK,fleet)
     peers = {k: dict(phase=row["phase"], charged=row.get("charged"), remaining_output=row.get("remaining_output"))
              for k, row in whole.items() if k.endswith("_accounting") and isinstance(row, dict) and "phase" in row
              and ("162" in k.split("_") or "169" in k.split("_") or k == "third_hourly_143_accounting")}
-    return save(output, dict(schema="horizon-170-73787145-native-registration-qualification-v1", scope=scope,
+    return save(output, dict(schema=f"horizon-170-{bootstrap}-native-registration-qualification-v1", scope=scope,
         previous_price=prior, previous_writer=owner, previous_writer_package=previous_package, receiver=recv,
         revision=deploy.shared.source_revision(deploy.sources), members=dict(price=signature(price), writer=signature(writer),
         operator=signature(op)), fleet=fleet, native_runways=whole["fifth162_simultaneous_runways"], incumbent_accounts=peers,
@@ -203,6 +217,7 @@ if __name__ == "__main__":
     full.add_argument("price_sha")
     full.add_argument("owner_sha")
     full.add_argument("output", type=Path)
+    full.add_argument("--bootstrap-slot", type=int, choices=(73_787_145,73_794_079), default=73_787_145)
     native = subs.add_parser("cutover")
     native.add_argument("directory", type=Path)
     native.add_argument("fleet", type=Path)
@@ -211,7 +226,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     os.umask(0o077)
     if args.action == "qualify":
-        result = qualify(args.price_sha, args.owner_sha, args.output)
+        result = qualify(args.price_sha, args.owner_sha, args.output, args.bootstrap_slot)
     elif args.action == "cutover":
         result = cutover_check(args.directory, args.fleet)
     else:
