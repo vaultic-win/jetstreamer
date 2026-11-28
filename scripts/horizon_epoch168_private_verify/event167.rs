@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use std::{
     fs,
     io::{BufRead, BufReader},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{SystemTime, UNIX_EPOCH},
@@ -142,6 +143,56 @@ fn outstanding(root: &Path) -> Result<Option<(String, PathBuf)>> {
     }
     Ok(found)
 }
+fn inspect() -> Result<Value> {
+    let root = base(ROOT);
+    let qa = checked(root.join("QUALIFICATION.json"), QUAL).json()?;
+    let binary = reference(&qa, "binary")?;
+    let scope = reference(&qa, "scope")?;
+    binary.binary()?;
+    let state: Value = serde_json::from_str(&call(
+        Command::new(&binary.path)
+            .arg("scope")
+            .arg(&scope.path)
+            .arg(&scope.sha256),
+    )?)?;
+    ensure!(
+        state["epoch"] == 167 && state["fixture"] == false && state["scope"] == qa["scope"],
+        "wrong scope"
+    );
+    let capacity = provider()?;
+    ensure!(
+        capacity.json()?["destination"] == json!(capacity.path.parent()),
+        "wrong price provider"
+    );
+    Ok(
+        json!({"scope":scope,"fetched_reader":state["reader_branch"],"price_provider":capacity,
+        "assembler_terminal_present":base(DONE).try_exists()?,"existing_attempt":outstanding(&root)?,"canonical_writes":false}),
+    )
+}
+fn check_event_service() -> Result<()> {
+    let unit = "horizon-167-private-verification-events-20261128-v1.service";
+    let cg = Path::new("/sys/fs/cgroup/system.slice").join(unit);
+    let exe = base(ROOT).join("events-v1/receiver");
+    let auth = bound(&base(ROOT).join("EVENTS.json"))?.json()?;
+    let registered = reference(&auth, "receiver")?;
+    registered.binary()?;
+    let active = fs::metadata("/proc/self/exe")?;
+    let sealed = fs::metadata(&exe)?;
+    ensure!(
+        registered.path == exe
+            && auth["qualification"] == json!(checked(base(ROOT).join("QUALIFICATION.json"), QUAL))
+            && active.dev() == sealed.dev()
+            && active.ino() == sealed.ino()
+            && fs::read_to_string("/proc/self/cgroup")?.trim()
+                == format!("0::/system.slice/{unit}")
+            && fs::read_to_string(cg.join("cpu.max"))?.trim() == "50000 100000"
+            && fs::read_to_string(cg.join("memory.max"))?.trim() == (384u64 << 20).to_string()
+            && fs::read_to_string(cg.join("memory.swap.max"))?.trim() == "0"
+            && std::env::var("INVOCATION_ID")?.len() == 32,
+        "use the registered native event service"
+    );
+    Ok(())
+}
 fn tick() -> Result<bool> {
     let root = base(ROOT);
     let qualification = checked(root.join("QUALIFICATION.json"), QUAL);
@@ -235,6 +286,7 @@ fn tick() -> Result<bool> {
     Ok(false)
 }
 fn watch() -> Result<()> {
+    check_event_service()?;
     // Subscribe from the start timestamp before inspecting disk. A terminal
     // recorded during a slow branch fetch or quote will be delivered afterwards.
     let start = format!(
@@ -288,8 +340,11 @@ fn main() -> Result<()> {
     );
     match std::env::args().nth(1).as_deref() {
         Some("watch") => watch(),
-        Some("tick") => tick().map(|_| ()),
-        _ => anyhow::bail!("expected watch or tick"),
+        Some("inspect") => {
+            println!("{}", inspect()?);
+            Ok(())
+        }
+        _ => anyhow::bail!("expected watch or inspect"),
     }
 }
 #[cfg(test)]
