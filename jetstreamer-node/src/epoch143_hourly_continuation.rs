@@ -96,6 +96,28 @@ const THIRD: HourlyScope = HourlyScope {
     output_archive: "epoch-143-through-61801662.jet",
 };
 
+const FOURTH: HourlyScope = HourlyScope {
+    bootstrap_slot: THIRD.terminal_slot,
+    terminal_slot: 61_808_486,
+    bootstrap_hash: THIRD.terminal_hash,
+    terminal_hash: "5qhGfL5MJfRH29J3S5qaKJQCtZ9gdTA3PouBy97gAWoM",
+    snapshot: "snapshot-61801662-3BhFc2Ga2gPdev2PoPzuErBNUSKPLG1bqgKReUVceMjo.tar.zst",
+    snapshot_bytes: 2_500_844_205,
+    snapshot_generation: 1_634_786_655_674_283,
+    snapshot_crc32c: "peF9Cw==",
+    snapshot_md5: "ILcvrZ7ihbc3jusrPcLjBQ==",
+    prefix_schema: "horizon-143-private-third-hourly-independent-acceptance-v1",
+    prefix_invocation: "41c5ecff798649b58ca2c8a2fdd9971e",
+    prefix_archive: "/home/sol/.jetstreamer-private/epoch143-third-hourly-20261128-v1/epoch-143-through-61801662.jet",
+    prefix_start: THIRD.bootstrap_slot + 1,
+    run: "/home/sol/.jetstreamer-private/epoch143-fourth-hourly-20261128-v1",
+    unit: "horizon-qualify-143-fourth-hourly-20261128-v1.service",
+    plan_schema: "horizon-143-private-fourth-hourly-native-plan-v1",
+    plan_argument: "--epoch143-fourth-hourly-plan=",
+    digest_argument: "--epoch143-fourth-hourly-plan-sha256=",
+    output_archive: "epoch-143-through-61808486.jet",
+};
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Plan {
@@ -137,13 +159,10 @@ pub(super) fn parse(args: &[String]) -> Result<(&'static HourlyScope, Evidence),
             "expected 143 PRIVATE_ROOT --verify and the exact hourly plan and digest flags".into(),
         );
     };
-    let scope = if root == SECOND.run {
-        &SECOND
-    } else if root == THIRD.run {
-        &THIRD
-    } else {
-        return Err("unexpected epoch 143 hourly command".into());
-    };
+    let scope = [&SECOND, &THIRD, &FOURTH]
+        .into_iter()
+        .find(|scope| root == scope.run)
+        .ok_or("unexpected epoch 143 hourly command")?;
     let path = PathBuf::from(
         plan.strip_prefix(scope.plan_argument)
             .ok_or("missing plan")?,
@@ -453,6 +472,29 @@ mod tests {
         assert!(parse(&args).is_err());
         args[1] = THIRD.run.into();
         args[3] = "--epoch143-hourly-plan=/run/epoch143/plan.json".into();
+        assert!(parse(&args).is_err());
+    }
+
+    #[test]
+    fn fourth_interval_binds_its_own_plan_and_the_third_terminal() {
+        let mut args = [
+            "143".to_string(),
+            FOURTH.run.into(),
+            "--verify".into(),
+            "--epoch143-fourth-hourly-plan=/run/epoch143/plan.json".into(),
+            format!("--epoch143-fourth-hourly-plan-sha256={}", "c".repeat(64)),
+        ];
+        let (scope, _) = parse(&args).unwrap();
+        assert_eq!(scope.qualification().replay_start, 61_801_663);
+        assert_eq!(scope.qualification().end_inclusive, 61_808_486);
+        assert_eq!(scope.bootstrap_hash, THIRD.terminal_hash);
+        assert_eq!(
+            Path::new(scope.prefix_archive),
+            Path::new(THIRD.run).join(THIRD.output_archive)
+        );
+        args[4] = format!("{}{}", THIRD.digest_argument, "c".repeat(64));
+        assert!(parse(&args).is_err());
+        args[1] = THIRD.run.into();
         assert!(parse(&args).is_err());
     }
 }
