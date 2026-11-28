@@ -18,6 +18,18 @@ EVENT = dict(path=str(Path('/home/sol/.jetstreamer-private/r2-status-receipts') 
              sha256='50b789119bac1c8a32e815fb77254200f2601702d028364729b8981b4bbee05a')
 OPERATOR = ROOT / 'admission-tools-v3/publication'
 PUBLICATION = 'epoch168_publication'
+STATUS_TOOL = ROOT / 'fallback-ready-tools-v1/jetstreamer-r2'
+STATUS_SEAL = dict(path=str(STATUS_TOOL.with_name('deployment-seal-receipt.json')),
+                   sha256='65c15606b63c2a3c12e40630eb260b41b6f5289e3e991f696d5cd6bd88929080')
+STATUS_QUALIFICATION = dict(path=str(STATUS_TOOL.with_name('QUALIFICATION.json')),
+                            sha256='df90509ec2ff4d703c5e94f4ec71d0482051c7313bbcb33f4f7c308448426128')
+
+
+def status_tool():
+    import ready_delivery
+    seal = checked(STATUS_SEAL)
+    need(seal['destination'] == str(STATUS_TOOL.parent), 'different status-only tool package')
+    return STATUS_TOOL, ready_delivery.selected_tool(seal, STATUS_TOOL)
 
 
 def registration():
@@ -34,7 +46,13 @@ def registration():
     need(operator_seal['path'] == str(OPERATOR.with_name('deployment-seal-receipt.json'))
          and operator_seal['sha256'] == '93558ae93485439d45eabe3c032f525efd318fd7fcada69db6a23ff7be2a5246',
          'different epoch 168 close operator')
-    return dict(actor=ACTOR, forecast=EVENT, private_pair=event['private_pair'], operator=operator_seal)
+    qualification = checked(STATUS_QUALIFICATION)
+    need(qualification['epoch'] == 168 and qualification['native_binary']['sha256'] ==
+         'a26296e464adb0b89f6a55f1d96d29d6d5e0fc8f3292948ae137bea4c102763a'
+         and not qualification['status_mutations'] and not qualification['archive_mutations']
+         and not qualification['publication_authorized'], 'different native status-only qualification')
+    return dict(actor=ACTOR, forecast=EVENT, private_pair=event['private_pair'], operator=operator_seal,
+                status_tool=STATUS_SEAL, status_qualification=STATUS_QUALIFICATION)
 
 
 def transfer_events(actor, now):
@@ -169,6 +187,7 @@ def terminal(unit, invocation):
 def install(fleet, refs):
     entry, = (row for row in fleet['epochs'] if row['epoch'] == 168)
     if entry['inventory_state'] == 'ready-pair':
+        entry[PUBLICATION] = dict(actor=ACTOR, stage='ready', completion=entry['publication_completion'])
         entry.update(current_status_scope='Authenticated R2 archive, public playback and readiness sidecar.')
         return
     report = checked(refs['168'])

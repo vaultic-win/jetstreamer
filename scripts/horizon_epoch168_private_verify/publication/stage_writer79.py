@@ -1,5 +1,4 @@
 """Seal the current shared writer with an additional native epoch 168 publication."""
-import argparse
 import ast
 import json
 import os
@@ -36,7 +35,7 @@ PUBLICATION_INVOCATIONS[168] = (publication168.UNIT, publication168.IID)
     body = once(body, 'ready_delivery.selected_tool(checked(entry())), external_event)',
         '''ready_delivery.selected_tool(checked(entry())), external_event,
             receipt_specs={**ready_delivery.RECEIPTS, 168: publication168.RECEIPTS},
-            terminal_owner=publication168.terminal)''')
+            terminal_owner=publication168.terminal, tool_for_epoch={168: publication168.status_tool})''')
     body = once(body, "and message['total_bytes'] == size and message['expected_etag'].strip",
         "and (epoch != 168 or publication168.check_staged(message))\n                    and message['total_bytes'] == size and message['expected_etag'].strip")
     body = once(body, "        assembly_cadence.install(fleet,a['receipts'].get('167'))\n    return fleet",
@@ -46,7 +45,7 @@ PUBLICATION_INVOCATIONS[168] = (publication168.UNIT, publication168.IID)
     return body
 
 
-def stage(tool, tool_sha):
+def stage():
     previous = read_package(OLD, PREVIOUS)
     active = read(dict(path=str(WRITERS / 'FAILED166_CADENCE_V78_ACTIVE.json'), sha256=OWNER))
     inherited = read(active['ready'])
@@ -58,9 +57,6 @@ def stage(tool, tool_sha):
     for path in tracked:
         need(git(REPO, 'show', revision + ':' + str(path.relative_to(REPO))) == path.read_bytes(),
              'unpublished writer source ' + path.name)
-    need(tool.is_absolute() and tool.resolve(strict=True) == tool and tool.stat().st_uid == 0
-         and not tool.stat().st_mode & 0o222 and reference(tool)['sha256'] == tool_sha,
-         'different qualified native status tool')
     previous_active = read(inherited['old_owner'])
     grandparent = read(previous_active['ready'])['package']
     cut = re.sub(r'(cutover|[vV])(77|78)', lambda m: m[1] + str(int(m[2]) + 1),
@@ -94,18 +90,13 @@ def stage(tool, tool_sha):
         ast.parse(text, filename=name)
         persist(directory / name, text.encode())
         members[name] = directory / name, previous.get(name, (None, 0o444))[1]
-    members['jetstreamer-r2-ready-status'] = tool, 0o555
     proof = save(directory / 'SOURCE.json', dict(source_commit=revision, previous=reference(OLD / 'deployment-seal-receipt.json'),
         owner=OWNER, sources={str(p.relative_to(REPO)): reference(p)['sha256'] for p in tracked},
-        native_status_tool=reference(tool), updated=sorted(updates)))
+        updated=sorted(updates)))
     members['SOURCE.json'] = Path(proof['path']), 0o444
     return seal(NEW, members, directory / 'SEAL_PLAN.json')
 
 
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('tool', type=Path)
-    parser.add_argument('tool_sha')
-    args = parser.parse_args()
     need(os.geteuid() == 0 and __debug__, 'run the root sealer with normal validation')
-    print(json.dumps(stage(args.tool, args.tool_sha)))
+    print(json.dumps(stage()))

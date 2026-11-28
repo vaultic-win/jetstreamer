@@ -22,9 +22,9 @@ RECEIPTS = {
 }
 
 
-def selected_tool(seal):
-    member, = (row for row in seal['members'] if row['name'] == TOOL.name)
-    with TOOL.open('rb') as source:
+def selected_tool(seal, tool=TOOL):
+    member, = (row for row in seal['members'] if row['name'] == tool.name)
+    with tool.open('rb') as source:
         metadata = os.fstat(source.fileno())
         need(metadata.st_uid == 0 and stat.S_IMODE(metadata.st_mode) == 0o555
              and metadata.st_size == member['bytes'] and member['mode'] == '0555'
@@ -74,7 +74,7 @@ def raw_receipt(path, payload):
 
 
 def reconcile(c, store, snapshot, refs, publishers, tool_sha, external_event, *,
-              receipt_specs=RECEIPTS, terminal_owner=terminal):
+              receipt_specs=RECEIPTS, terminal_owner=terminal, tool_for_epoch=None):
     statuses, ready, archives = snapshot
     completed = dict(c.fleet.get('retained_publication_completions', {}))
     for epoch in sorted(ready & publishers.keys()):
@@ -123,8 +123,11 @@ def reconcile(c, store, snapshot, refs, publishers, tool_sha, external_event, *,
                 deletion_intent=str(work / f'epoch-{epoch}.fallback-ready-status-delete-intent.json')))
         plan = bound(plan_path)
         need(checked(plan)['archive_receipt'] == archive_ref, 'publication changed after cleanup plan')
-        argv = [str(TOOL), 'status-delete-fallback-ready', plan['path'], '--plan-sha256',
-                plan['sha256'], '--self-sha256', tool_sha]
+        tool, expected_sha = TOOL, tool_sha
+        if tool_for_epoch and epoch in tool_for_epoch:
+            tool, expected_sha = tool_for_epoch[epoch]()
+        argv = [str(tool), 'status-delete-fallback-ready', plan['path'], '--plan-sha256',
+                plan['sha256'], '--self-sha256', expected_sha]
         probe = json.loads(subprocess.check_output([*argv, '--check-only'], timeout=60))
         need(probe['epoch'] == epoch and probe['authenticated_ready_pair'] and not probe['remote_mutations'],
              'native cleanup preflight did not authenticate the ready pair')
@@ -134,7 +137,7 @@ def reconcile(c, store, snapshot, refs, publishers, tool_sha, external_event, *,
              and result['authenticated_ready_pair_after'] and result['authenticated_status_absent_after'],
              'native cleanup did not authenticate ready pair and status absence')
         inventory = json.loads(subprocess.check_output([
-            str(TOOL), 'inventory', str(work), '--epochs', f'{epoch}-{epoch}',
+            str(tool), 'inventory', str(work), '--epochs', f'{epoch}-{epoch}',
         ], timeout=30))
         row, = inventory['entries']
         need(inventory['schema'] == 'jetstreamer-horizon-r2-inventory-v1' and not inventory['anomalies']
