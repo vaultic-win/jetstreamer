@@ -2,6 +2,8 @@
 use super::*;
 use serde_json::Value;
 
+pub(crate) mod launch;
+
 const STATE: &str = "/home/sol/.jetstreamer-private/horizon226-publication-v1";
 const REPOSITORY: &str =
     "/home/ubuntu/.jetstreamer-private/foundation-226-assembly-release.ELBaxQD7/tree";
