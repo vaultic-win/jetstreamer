@@ -889,7 +889,10 @@ fn run(mode: &str, batch: &str) -> Result<Value> {
         "exact unique 32-digit batch ID required"
     );
     let base = Path::new(ROOT).join(RECEIPTS);
+    #[cfg(not(closed_168_trace_144_inputs))]
     let pkg = base.join("tools-v2");
+    #[cfg(closed_168_trace_144_inputs)]
+    let pkg = base.join("tools-v4");
     let seal = reference(&pkg.join("deployment-seal-receipt.json"))?;
     ensure!(
         fs::read_link("/proc/self/exe")? == evidence::member(&seal, "retire")?,
