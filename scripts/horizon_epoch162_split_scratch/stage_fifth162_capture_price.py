@@ -100,7 +100,7 @@ def fixture(rev):
     overlay(scratch,ROOT)
     receipt,values=make(scratch/'source',rev)
     # Exercise the exact ordinary preview that failed for the root launcher with private writes to its preview directory.
-    overlay(scratch,PRIOR169)
+    need(PRIOR169.stat().st_dev==Path('/home/sol').stat().st_dev, '169 fixture must price the production HOME filesystem')
     source=HERE.parent/'horizon_epoch169_hourly_retry'
     sys.path.insert(0,str(source))
     import checkpoint169_turnover as launch
@@ -111,11 +111,11 @@ def fixture(rev):
     rev169=launch.revision(retry=False,third=False,following=True)
     spec=launch.enrollment(contract,current,rev169)
     op=runpy.run_path(str(contract.route.pkg/'launch.py'))
-    ref=save(PRIOR169/('CHECKPOINT169_PREVIEW_'+str(time.time_ns())+'.json'),dict(spec,preview=True))
+    ref=save(OUT/('CHECKPOINT169_PREVIEW_'+str(time.time_ns())+'.json'),dict(spec,preview=True))
     q=runpy.run_path(spec['capacity']['path'])['quote']('prestart',None,op['l'].profile(44),ref)
     whole=q['whole_roster']
     rec=whole['fifth162_exit_recorder']
-    need(whole['package']==receipt and whole['fleet']==head and whole['writer']==current[4] and
+    need(q['current_free_home']>(1<<40) and whole['package']==receipt and whole['fleet']==head and whole['writer']==current[4] and
          rec['armed']==account.ARM and rec['booking']==account.BOOK and rec['ram']==account.RAM and rec['cpu']==account.CPU
          and rec['home']==account.HOME and rec['remaining_donor_cpu_micros']+account.CPU==rec['previous_donor_cpu_micros']
          and whole['third143_exit_recorder']['remaining_donor_cpu_micros']==rec['remaining_donor_cpu_micros']
