@@ -16,6 +16,35 @@ from following_prepare import need, read
 one = scope.one
 
 
+def preceding_170_transition(source):
+    """Give the V58 reader the same verified historical configuration as the normal cadence."""
+    helper = '''def before_adjacent_170(fleet, config):
+    import adjacent_hourly170_status as receiver
+    projected = receiver.history_config(fleet, config)
+    row = fleet.get(receiver.FIELD)
+    active = [item for item in fleet["actual_active_private_diagnostics"] if item["epoch"] == 170]
+    need(active == ([row] if receiver.active(row) else []), "unregistered private 170 owner")
+    if row and row["observer_config"]:
+        actor = checked(row["actor_ref"])
+        iid = actor["producer_invocation_id"]
+        scope = receiver.interface()
+        log = Path(scope["log"]).lstat()
+        need(row["phase"] == "worker" and row["actor"] == actor and row["unit"]["InvocationID"] == iid
+             and int(row["unit"]["MainPID"]) == actor["producer_pid"] and row["release"] == bound(Path(scope["release_path"]))
+             and row["observer_config"] == dict(range="170", producer_unit=receiver.UNIT, controller_unit=receiver.UNIT,
+                 expected_producer_invocation_id=iid, expected_controller_invocation_id=iid,
+                 scratch_path=str(Path(scope["run"])/"scratch"), worker_executable_basename="historical-worker",
+                 append_log=dict(path=scope["log"], device=log.st_dev, inode=log.st_ino)),
+             "different adjacent 170 invocation or observer configuration")
+    return projected
+
+
+'''
+    source = one(source, "def native_assignments(fleet):", helper + "def native_assignments(fleet):")
+    call = "    config = next_hourly170_status.history_config(fleet, config)"
+    return one(source, call, "    config = before_adjacent_170(fleet, config)\n" + call)
+
+
 def cycle(source, before):
     after=before+1
     code=lift(source,before,after)
@@ -61,6 +90,7 @@ def build(files, owner, package, active, before):
     updates={'fifth162_route.py':router,'fifth162_progress.py':progress,'fifth162_status.py':Path(info['reader']['path']).read_text(),
              'fifth162_bindings.py':''.join(f'{k} = {v!r}\n' for k,v in bindings.items()),
              'fifth162_provider.json':json.dumps(info['provider'],sort_keys=True)+'\n',
+             'transition_v58.py':preceding_170_transition(files['transition_v58.py'][0].decode()),
              'status_cycle.py':cycle(files['status_cycle.py'][0].decode(),before),
              f'transition_v{before+1}.py':transition(owner,package,active['ready']['sha256'],before)}
     # Limit the verified projection to the point where each old 162 observer runs.

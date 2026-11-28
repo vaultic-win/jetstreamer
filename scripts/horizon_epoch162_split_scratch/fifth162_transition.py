@@ -49,9 +49,37 @@ def adjacent_170(fleet, active, closed):
     active[unit]=actual
 
 
+def third_143(fleet, active, closed):
+    """Bind a registered 143 attempt made after the last completed fleet."""
+    from types import SimpleNamespace
+    import ram_retry143 as previous
+    import third_hourly143 as third
+    profile = third.PROFILE
+    held = profile.base / "HELD_OWNER.json"
+    if fleet.get(profile.field) is not None or not held.exists():
+        return
+    actor = checked(bound(held))
+    head = checked(actor["booking"])["fleet"]
+    need(checked(head) == fleet, "unrecorded third 143 belongs to another fleet")
+    context = SimpleNamespace(fleet=fleet, fleet_ref=head, sample_ref=fleet["observer"])
+    row = third.census(context, fleet.get(previous.PROFILE.field))
+    unit, iid = profile.unit, actor["producer_invocation_id"]
+    need(row and row["held_owner"] == bound(held) and row["actor"] == actor
+         and unit not in active and unit not in closed, "different unrecorded third 143")
+    third.recheck(row, profile)
+    if row["phase"] == "terminal":
+        need(row["native_terminal"]["invocation_id"] == iid, "third 143 native terminal changed")
+        closed[unit] = iid
+    else:
+        need(row["phase"] in ("held","bootstrap","worker") and row["guard"]
+             and row["unit"]["InvocationID"] == iid, "third 143 has lost its native guard")
+        active[unit] = dict(unit=unit, iid=iid, pid=row["unit"]["MainPID"], intent=row["held_owner"])
+
+
 def native_assignments(fleet):
     active, closed = prior.native_assignments(fleet)
     adjacent_170(fleet,active,closed)
+    third_143(fleet,active,closed)
     old = route.fourth_terminal(fleet)
     need(closed.get(old['unit']['Id']) == route.IID, 'missing accepted fourth 162')
     row = route.fifth.current(fleet)

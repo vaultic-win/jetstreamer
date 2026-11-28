@@ -46,24 +46,26 @@ def origin():
     return rev
 
 
-def incumbent():
-    need(reference(ROOT/'FAILED166_CADENCE_V81_ACTIVE.json')==INCUMBENT and
-         not any((ROOT/f'FAILED166_CADENCE_V82_{kind}.json').exists() for kind in ('ACTIVE','READY')) and
-         not any(int(p.name.split('_V')[-1].split('_')[0])>81 for p in ROOT.glob('FAILED166_CADENCE_V*_ACTIVE.json'))
-         and reference(Path(P47['path']))==P47,'the parked writer or price has changed')
-    holder=read(INCUMBENT)['new']
+def incumbent(old=V81, new=V82, owner_ref=INCUMBENT, price=P47):
+    version=int(old.name.split('-failed166-v')[1].split('-')[0])
+    need(new.name==old.name.replace(f'-v{version}-',f'-v{version+1}-')
+         and reference(ROOT/f'FAILED166_CADENCE_V{version}_ACTIVE.json')==owner_ref
+         and not any((ROOT/f'FAILED166_CADENCE_V{version+1}_{kind}.json').exists() for kind in ('ACTIVE','READY'))
+         and not any(int(p.name.split('_V')[-1].split('_')[0])>version for p in ROOT.glob('FAILED166_CADENCE_V*_ACTIVE.json'))
+         and reference(Path(price['path']))==price,'the parked writer or price has changed')
+    holder=read(owner_ref)['new']
     details=subprocess.check_output(['/usr/bin/systemctl','show',holder['unit'],'-p','ActiveState,InvocationID,MainPID,ExecStart,Job'],
                                     text=True,timeout=15)
     props=dict(x.split('=',1) for x in details.splitlines())
     pid=Path('/proc')/str(holder['pid'])
     lock=(pid/'fd'/str(holder['lock']['fd'])).stat()
     need(props['ActiveState']=='active' and not props['Job'] and props['InvocationID']==holder['invocation_id']
-         and props['MainPID']==str(holder['pid']) and holder['program']==str(V81/'status_cycle.py')
-         and holder['program'] in props['ExecStart'] and str(V82) not in props['ExecStart']
+         and props['MainPID']==str(holder['pid']) and holder['program']==str(old/'status_cycle.py')
+         and holder['program'] in props['ExecStart'] and str(new) not in props['ExecStart']
          and os.fsencode(holder['program']) in (pid/'cmdline').read_bytes().split(b'\0')
          and int((pid/'stat').read_text().rsplit(') ',1)[1].split()[19])==holder['start_ticks']
          and (lock.st_dev,lock.st_ino)==(holder['lock']['device'],holder['lock']['inode']),
-         'V81 is no longer the sole native writer')
+         'the registered incumbent is no longer the sole native writer')
     return holder
 
 
@@ -105,7 +107,7 @@ def profile(rev):
     return root
 
 
-def mounts(root):
+def mounts(root, parked=V82):
     # The sealer creates the canonical basename on the staging filesystem. Live
     # writer references reappear unchanged in this private namespace.
     need(not os.path.samefile('/proc/self/ns/mnt','/proc/1/ns/mnt'),'private mount namespace required')
@@ -119,7 +121,7 @@ def mounts(root):
     mount(ROOT,scratch)
     mount(family,ROOT)
     for src in scratch.iterdir():
-        if src.name==V82.name:
+        if src.name==parked.name:
             continue
         dst=ROOT/src.name
         st=src.lstat()
@@ -129,7 +131,7 @@ def mounts(root):
             need(stat.S_ISREG(st.st_mode),'unexpected writer family member')
             dst.touch(mode=0o400,exist_ok=True)
         mount(src,dst)
-    return family/V82.name,scratch
+    return family/parked.name,scratch
 
 
 def check_native(fleet, head):
@@ -209,38 +211,39 @@ def qualify(rev):
     return save(root/'QUALIFIED.json',proof)
 
 
-def install(rev,expected):
+def install(rev,expected,*,root=None,old=V81,new=V82,owner_ref=INCUMBENT,price=P47,source=SOURCE):
     need(os.path.samefile('/proc/self/ns/mnt','/proc/1/ns/mnt'),'use the host mount namespace for placement')
-    root=profile(rev)
+    if root is None:
+        root=profile(rev)
     q=read(dict(path=str(root/'QUALIFIED.json'),sha256=expected))
-    who=incumbent()
-    candidate=root/'candidate-family'/V82.name
-    need(q['revision']==rev and q['incumbent_writer']==who and q['price']==P47 and q['incumbent']==INCUMBENT
+    who=incumbent(old,new,owner_ref,price)
+    candidate=root/'candidate-family'/new.name
+    need(q['revision']==rev and q['incumbent_writer']==who and q['price']==price and q['incumbent']==owner_ref
          and q['staged_path']==str(candidate) and read(q['handoff'])['package']==q['candidate']
-         and q['candidate']['path']==str(V82/'deployment-seal-receipt.json')
-         and q['parked']==SOURCE and q['end_to_end']['exact_cli_exit']==0 and q['end_to_end']['fixture_lock_transferred'] and not q['activated'] and not q['launched'],'unknown repair')
+         and q['candidate']['path']==str(new/'deployment-seal-receipt.json')
+         and q['parked']==source and q['end_to_end']['exact_cli_exit']==0 and q['end_to_end']['fixture_lock_transferred'] and not q['activated'] and not q['launched'],'unknown repair')
     valid=lambda path:reference(path/'deployment-seal-receipt.json')['sha256']
     before=q['parked_inode'],q['candidate_inode']
-    actual=dir_identity(V82),dir_identity(candidate)
+    actual=dir_identity(new),dir_identity(candidate)
     need(actual==before or actual==before[::-1],'changed staging or original inode')
     if actual==before:
-        need(valid(V82)==SOURCE and valid(candidate)==q['candidate']['sha256'],'changed parked or staged writer')
+        need(valid(new)==source and valid(candidate)==q['candidate']['sha256'],'changed parked or staged writer')
         # Verify every candidate byte and mode immediately before the single rename.
         for m in read(reference(candidate/'deployment-seal-receipt.json'))['members']:
             p=candidate/m['name']
             need(stage.frozen(p)['sha256']==m['sha256'] and p.stat().st_size==m['bytes']
                  and stat.S_IMODE(p.stat().st_mode)==int(m['mode'],8),'changed candidate member '+m['name'])
         libc=ctypes.CDLL(None,use_errno=True)
-        if libc.renameat2(-100,os.fsencode(V82),-100,os.fsencode(candidate),2)!=0:
+        if libc.renameat2(-100,os.fsencode(new),-100,os.fsencode(candidate),2)!=0:
             e=ctypes.get_errno()
             raise OSError(e,os.strerror(e))
-        for p in (V82.parent,candidate.parent):
+        for p in (new.parent,candidate.parent):
             fd=os.open(p,os.O_RDONLY|os.O_DIRECTORY)
             try: os.fsync(fd)
             finally: os.close(fd)
-    need(valid(V82)==q['candidate']['sha256'] and valid(candidate)==SOURCE and incumbent()==who,'inconsistent atomic placement')
+    need(valid(new)==q['candidate']['sha256'] and valid(candidate)==source and incumbent(old,new,owner_ref,price)==who,'inconsistent atomic placement')
     return save(root/'INSTALLED.json',dict(qualification=reference(root/'QUALIFIED.json'),preserved_parked_path=str(candidate),
-                parked_sha256=SOURCE,candidate=reference(V82/'deployment-seal-receipt.json'),incumbent=INCUMBENT,price=P47,
+                parked_sha256=source,candidate=reference(new/'deployment-seal-receipt.json'),incumbent=owner_ref,price=price,
                 activated=False))
 
 
