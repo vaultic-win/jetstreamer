@@ -2,18 +2,23 @@
 use super::*;
 
 pub(crate) mod launch;
-const EXPECTATION: &str =
+pub(super) const EXPECTATION: &str =
     "/var/lib/jetstreamer/horizon226-assembly-verification-evidence-v1/epoch-226.json";
-const EXPECTATION_SHA: &str = "b71374bb2129aa8deb82d49477cbcebd29a9713d7785d706d001c9cd0a6e0b7f";
-const FULL: &str = "/var/lib/jetstreamer/horizon-public-images-f14f41d9-v1/verify_archive";
-const FULL_SHA: &str = "6848c44a949221f87312ed250b66f908e6e06e5f35e487b9ed7dad7333e1d773";
-const PLUGIN: &str = "/var/lib/jetstreamer/horizon-public-images-f14f41d9-v1/horizon_pipeline";
-const PLUGIN_SHA: &str = "e6af181f8271836ce30655ff4bc8646761a882528ccd38d63d1113a6d31b095b";
+pub(super) const EXPECTATION_SHA: &str =
+    "b71374bb2129aa8deb82d49477cbcebd29a9713d7785d706d001c9cd0a6e0b7f";
+pub(super) const FULL: &str =
+    "/var/lib/jetstreamer/horizon-public-images-f14f41d9-v1/verify_archive";
+pub(super) const FULL_SHA: &str =
+    "6848c44a949221f87312ed250b66f908e6e06e5f35e487b9ed7dad7333e1d773";
+pub(super) const PLUGIN: &str =
+    "/var/lib/jetstreamer/horizon-public-images-f14f41d9-v1/horizon_pipeline";
+pub(super) const PLUGIN_SHA: &str =
+    "e6af181f8271836ce30655ff4bc8646761a882528ccd38d63d1113a6d31b095b";
 const FIRST: u64 = 97_632_000;
 const LAST: u64 = 98_063_999;
 const SLOTS: u64 = LAST - FIRST + 1;
 
-fn validate_plugin(report: &Value, view: &Path, argv: &[String]) -> Result<()> {
+pub(super) fn validate_plugin(report: &Value, view: &Path, argv: &[String]) -> Result<()> {
     let row = &report["report"];
     ensure!(
         report["schema"] == "jetstreamer-horizon-plugin-playback-v1"
@@ -36,6 +41,44 @@ fn validate_plugin(report: &Value, view: &Path, argv: &[String]) -> Result<()> {
         "epoch 226 plugin did not verify the exact complete archive"
     );
     Ok(())
+}
+
+pub(super) fn full_arguments(canonical: &Path, expected: &Value) -> Result<Vec<String>> {
+    Ok(vec![
+        canonical.to_string_lossy().into_owned(),
+        "--full".into(),
+        "--anchor".into(),
+        (FIRST - 1).to_string(),
+        expected["parent_blockhash"]
+            .as_str()
+            .context("parent hash")?
+            .into(),
+        "--expected-terminal".into(),
+        LAST.to_string(),
+        expected["terminal_blockhash"]
+            .as_str()
+            .context("terminal hash")?
+            .into(),
+        "--expected-provenance-sha256".into(),
+        expected["provenance_sha256"]
+            .as_str()
+            .context("provenance digest")?
+            .into(),
+        "--threads".into(),
+        "8".into(),
+    ])
+}
+
+pub(super) fn plugin_arguments(view: &Path, report: &Path) -> Vec<String> {
+    vec![
+        "226".into(),
+        view.to_string_lossy().into_owned(),
+        "--verify-only".into(),
+        "--threads".into(),
+        "1".into(),
+        "--verification-report".into(),
+        report.to_string_lossy().into_owned(),
+    ]
 }
 
 fn stable_hash(archive: &Path) -> Result<(String, FileIdentity)> {
@@ -215,29 +258,7 @@ pub(crate) fn run() -> Result<()> {
     );
     let before = stable_hash(&archive)?;
     ensure!(before.0 == expected_sha, "closed assembly SHA-256 differs");
-    let full_argv = vec![
-        canonical.to_string_lossy().into_owned(),
-        "--full".into(),
-        "--anchor".into(),
-        (FIRST - 1).to_string(),
-        expected["parent_blockhash"]
-            .as_str()
-            .context("parent hash")?
-            .into(),
-        "--expected-terminal".into(),
-        LAST.to_string(),
-        expected["terminal_blockhash"]
-            .as_str()
-            .context("terminal hash")?
-            .into(),
-        "--expected-provenance-sha256".into(),
-        expected["provenance_sha256"]
-            .as_str()
-            .context("provenance digest")?
-            .into(),
-        "--threads".into(),
-        "8".into(),
-    ];
+    let full_argv = full_arguments(&canonical, &expected)?;
     let full_log = state.join("full.log");
     let full = resource_verify::run_bound_child(Path::new(FULL), FULL_SHA, &full_argv, &full_log)?;
     let full_text = fs::read_to_string(full_log)?;
@@ -255,15 +276,7 @@ pub(crate) fn run() -> Result<()> {
     let full_ref = suffix::record(&state.join("full.json"), &full)?;
 
     let plugin_report = state.join("plugin-report.json");
-    let plugin_argv = vec![
-        "226".into(),
-        view.to_string_lossy().into_owned(),
-        "--verify-only".into(),
-        "--threads".into(),
-        "1".into(),
-        "--verification-report".into(),
-        plugin_report.to_string_lossy().into_owned(),
-    ];
+    let plugin_argv = plugin_arguments(&view, &plugin_report);
     let plugin = resource_verify::run_bound_child_with_stack(
         Path::new(PLUGIN),
         PLUGIN_SHA,

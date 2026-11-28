@@ -3,6 +3,7 @@ use super::{drain, suffix, *};
 use horizon_singleton211_launch::native262::foundation_roster::{self, assembly226 as spec};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 
+pub(crate) mod publication;
 pub(crate) mod terminal;
 pub(crate) mod verify;
 
