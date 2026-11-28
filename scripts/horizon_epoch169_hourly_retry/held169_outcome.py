@@ -88,10 +88,16 @@ def close(layout, status, actor_ref, lease_ref, enrollment, native_end, *, creat
            'different retained image')
     for name in (unit,l.TIMER,l.TIMER.replace('.timer','.service')):
         state = l.manager(name)
-        l.need(state['ActiveState'] in ('failed','inactive') and not state['Job'] and not state['ControlGroup']
+        l.need(state['ActiveState'] in ('failed','inactive') and not state['Job'] and not state.get('ControlGroup')
                and state.get('MainPID','0')==state.get('ControlPID','0')=='0', 'retained producer or guard still running')
     l.need(not l.CGROUP.exists() and not subprocess.check_output(['/usr/sbin/losetup','-j',str(l.IMAGE)]).strip(),
            'retained image has a consumer')
+    index=actor["held_indexes"]
+    l.need(index["invocation"]==iid and index["unit"]==unit and index["pid"]==actor["producer_pid"]
+           and index["start_ticks"]==actor["start_ticks"] and index["uid"]==1001 and index["gid"]==1003
+           and len({entry["mount_id"] for entry in index["indexes"]})==3
+           and all(entry["header"]==b"compiszd".hex() and entry["position"]==8 for entry in index["indexes"]),
+           "different held compact-index owner")
     samples = []
     for path in sorted(l.GUARDS.glob('sample-*.json'),key=lambda x:x.stat().st_mtime_ns):
         s, ref = l.pinned(path)

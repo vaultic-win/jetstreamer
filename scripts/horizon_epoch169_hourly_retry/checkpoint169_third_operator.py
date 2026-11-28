@@ -18,7 +18,8 @@ from second_interval import seal
 
 OLD = first.NEW
 NEW = OLD.with_name('epoch169-from-73265924-20261128-v3')
-OP = NEW/'operator-48-v2'
+OP = NEW/'operator-48-v3'
+INTERFACE_FILE = NEW/'INTERFACE_48_HELD.json'
 SCOPE_REVISION = '0351a4ec322d12ec36528abaa3c83ad24974d759'
 UNIT = gate.UNIT.replace('v2.service','v3.service')
 KEY = first.original.KEY+'_third'
@@ -133,7 +134,7 @@ def prepare(revision):
                mounted_seed=SOURCE2,first_hourly_gate=native['hold'],first_hourly_guard=native['guard'],native_source=NATIVE,
                guard_deployment=native['seal'],native_guard_validation=GUARD_PROOF)
     sr=save(NEW/'SCOPE_48.json',scope,0o400)
-    stage=NEW/'operator-source-v2';stage.mkdir(mode=0o700,exist_ok=True)
+    stage=NEW/'operator-source-v3';stage.mkdir(mode=0o700,exist_ok=True)
     need(stage.resolve(strict=True)==stage and stage.stat().st_uid==0 and not stage.stat().st_mode&0o077,'untrusted stage')
     members={}
     for m in read(info['provider'])['members']:
@@ -170,7 +171,7 @@ def prepare(revision):
          and l['guard_plan']('1'*32,l['MIN_FLOOR'])==read(frozen(NEW/'static-proof-v1/exact.json'))
          and l['sources']()==profile['readonly_projections'] and l['profile'](44)==api['profile'](44)
          and '--unit='+UNIT in l['producer_argv'](44,scope,l['sources']()),'different mounted operator')
-    return save(NEW/'INTERFACE_48.json',dict(info,field=FIELD,unit=UNIT,scope=sr,provider=deployed,
+    return save(INTERFACE_FILE,dict(info,field=FIELD,unit=UNIT,scope=sr,provider=deployed,
                 closed_retry=CLOSURE,retry_terminal=gate.TERMINAL,retry_interface=second.INTERFACE,
                 held_outcome=frozen(OP/'held169_outcome.py'),mounted_seed=SOURCE2,reader=frozen(OP/'status169.py'),
                 gate=native['hold'],guard=native['guard'],guard_validation=GUARD_PROOF),0o400)

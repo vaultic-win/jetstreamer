@@ -81,7 +81,7 @@ def qualify():
              and r['additional_home']==(4<<30)+(64<<20) and not r['additional_ram'],'missing predecessor custody')
     l=SimpleNamespace(**runpy.run_path(str(op.OP/'layout.py')))
     pids=[l.manager(n) for n in (UNIT,l.UNIT,l.TIMER,l.TIMER.replace('.timer','.service'))]
-    need(all(p['ActiveState'] in ('failed','inactive') and not p['Job'] and not p['ControlGroup'] for p in pids)
+    need(all(p['ActiveState'] in ('failed','inactive') and not p['Job'] and not p.get('ControlGroup') for p in pids)
          and not os.path.lexists(l.DATA) and not os.path.lexists(l.RUN) and not os.path.lexists(l.ALLOW.parent),
          'live 169 production or fixture path')
     stage=op.NEW/f'held-index-fixture-{time.time_ns()}'
@@ -128,7 +128,7 @@ def qualify():
     need(actual['exit']==0 and actual['producer_uid']==1001 and actual['producer_gid']==1003 and actual['projections']==3
          and len(evidence['indexes'])==3 and not os.path.lexists(l.RUN) and not os.path.lexists(l.DATA) and not os.path.lexists(l.ALLOW.parent),
          'different producer identity, missing bound index, or fixture exposed production paths')
-    return save(op.NEW/'HELD_INDEX_ACCESS.json',dict(interface=frozen(op.NEW/'INTERFACE_48.json'),native=op.GUARD_PROOF,
+    return save(op.NEW/'HELD_INDEX_ACCESS.json',dict(interface=frozen(op.INTERFACE_FILE),native=op.GUARD_PROOF,
                 booking=claim,helper=frozen(op.OP/'held169_outcome.py'),seed=seed,baseline=op.SOURCE2,actual=evidence,guard=guard,
                 guard_plan=plan,pid1=pid1,fixture_unit=UNIT,production_unit=l.UNIT,production_started=False))
 
