@@ -32,11 +32,14 @@ use std::{cmp, collections::HashMap, env, ops::Range, path::Path, sync::Arc};
 use tempfile::TempDir;
 
 const MAX_AGE_CORRECTION_EPOCH: u64 = 14;
-// Bounds of the private epoch 271 feature-activation replay.
+// Bounds of the private epoch 271 replay.
 const BOOTSTRAP_SLOT: u64 = 117_070_995;
 const BOOTSTRAP_ACCOUNTS_HASH: &str = "EifesC7yYAkAU5AmJHXCh2oz7jjVo3SEzntLSsCYep8k";
 const FIRST_ENTRY_SLOT: u64 = BOOTSTRAP_SLOT + 1;
+#[cfg(not(feature = "epoch271-verification-tail"))]
 const CHECKPOINT_SLOT: u64 = 117_081_376;
+#[cfg(feature = "epoch271-verification-tail")]
+const CHECKPOINT_SLOT: u64 = 117_515_824;
 const POH_THREADS_ENV: &str = "JETSTREAMER_HISTORICAL_POH_THREADS";
 const WAVE_METRICS_ENV: &str = "JETSTREAMER_HISTORICAL_WAVE_METRICS";
 const WAVE_METRICS_REPORT_INTERVAL_TRANSACTIONS: u64 = 1_000_000;
@@ -1370,7 +1373,11 @@ mod tests {
         assert!(validate_candidate_entry_slot(FIRST_ENTRY_SLOT).is_ok());
         assert!(validate_candidate_entry_slot(CHECKPOINT_SLOT).is_ok());
         assert!(validate_candidate_entry_slot(FIRST_ENTRY_SLOT - 1).is_err());
-        assert!(validate_candidate_entry_slot((CHECKPOINT_SLOT + 1)).is_err());
+        assert!(validate_candidate_entry_slot(CHECKPOINT_SLOT + 1).is_err());
+        assert_eq!(
+            validate_candidate_entry_slot(117_081_377).is_ok(),
+            cfg!(feature = "epoch271-verification-tail")
+        );
     }
 
     fn request_for(

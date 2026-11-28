@@ -67,6 +67,8 @@ epoch231-checkpoint-continuation-diagnostic = []
 epoch266-checkpoint-continuation-diagnostic = []
 # Private epoch 271 comparison against the snapshot producer's runtime version.
 epoch271-v1-8-14-diagnostic = []
+# Separately qualified private epoch 271 replay with a checkpoint in epoch 272.
+epoch271-v1-8-14-verification-tail = ["epoch271-v1-8-14-diagnostic"]
 # Private epoch 223 cold/tail comparison, never the ordinary runtime route.
 epoch223-v1-6-25-qualification = []
 # Independently checkpointed v1.6.20 cold prefix, ending before the known tail

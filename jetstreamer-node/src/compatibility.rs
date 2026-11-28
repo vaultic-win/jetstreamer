@@ -1436,6 +1436,8 @@ pub(crate) const EPOCH271_V1814_BOOTSTRAP: Slot = 117_070_995;
 pub(crate) const EPOCH271_V1814_OUTPUT_START: Slot = 117_072_000;
 #[cfg(feature = "epoch271-v1-8-14-diagnostic")]
 pub(crate) const EPOCH271_V1814_TERMINAL: Slot = 117_081_376;
+#[cfg(feature = "epoch271-v1-8-14-verification-tail")]
+pub(crate) const EPOCH271_V1814_TAIL_TERMINAL: Slot = 117_515_824;
 
 #[cfg(feature = "epoch271-v1-8-14-diagnostic")]
 pub static SOLANA_V1_8_14_RUNTIME: RuntimeDescriptor = RuntimeDescriptor {
@@ -1462,6 +1464,13 @@ static EPOCH271_V1814_ERA: RuntimeEra = RuntimeEra {
     end_slot_exclusive: Some(EPOCH271_V1814_TERMINAL + 1),
     backend: EraBackend::Available(&SOLANA_V1_8_14_RUNTIME),
     admission: AdmissionLevel::Candidate,
+};
+
+#[cfg(feature = "epoch271-v1-8-14-verification-tail")]
+static EPOCH271_V1814_TAIL_ERA: RuntimeEra = RuntimeEra {
+    name: "solana-v1.8.14-epoch271-verification-tail",
+    end_slot_exclusive: Some(EPOCH271_V1814_TAIL_TERMINAL + 1),
+    ..EPOCH271_V1814_ERA
 };
 
 pub static AGAVE_V3_RUNTIME: RuntimeDescriptor = RuntimeDescriptor {
@@ -2508,6 +2517,12 @@ fn runtime_at_for_plan(
         && *_range == (EPOCH271_V1814_OUTPUT_START..EPOCH271_V1814_TERMINAL + 1)
     {
         return Ok(&EPOCH271_V1814_ERA);
+    }
+    #[cfg(feature = "epoch271-v1-8-14-verification-tail")]
+    if matches!(scope, RuntimePlanningScope::FocusedQualification)
+        && *_range == (EPOCH271_V1814_OUTPUT_START..EPOCH271_V1814_TAIL_TERMINAL + 1)
+    {
+        return Ok(&EPOCH271_V1814_TAIL_ERA);
     }
     runtime_at_for_scope(slot, scope)
 }

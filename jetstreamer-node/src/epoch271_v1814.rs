@@ -1,4 +1,6 @@
-//! Private comparison of the epoch 271 boundary with the snapshot producer runtime.
+//! Private epoch 271 replay with the snapshot producer's runtime.
+#[cfg(feature = "epoch271-v1-8-14-verification-tail")]
+use crate::compatibility::EPOCH271_V1814_TAIL_TERMINAL as TAIL_TERMINAL;
 use crate::compatibility::{
     EPOCH271_V1814_BOOTSTRAP as BOOTSTRAP, EPOCH271_V1814_OUTPUT_START as OUTPUT_START,
     EPOCH271_V1814_TERMINAL as TERMINAL,
@@ -8,7 +10,17 @@ use std::{collections::BTreeMap, path::Path};
 
 const BOOTSTRAP_HASH: &str = "EifesC7yYAkAU5AmJHXCh2oz7jjVo3SEzntLSsCYep8k";
 const TERMINAL_HASH: &str = "3nLkvBtttXLPHijHcqJsxCXjB8Vs59GjAwvpMv4cE1jA";
-const OUTPUT: &str = "epoch-271-v1-8-14-diagnostic.jet";
+#[cfg(feature = "epoch271-v1-8-14-verification-tail")]
+const TAIL_TERMINAL_HASH: &str = "7tSMYJiQq4tsgVWiSL8UmCjCfXJ2uuwoBwdHQfm3qGCb";
+
+fn output_name(end_slot: u64) -> Option<&'static str> {
+    match end_slot {
+        TERMINAL => Some("epoch-271-v1-8-14-diagnostic.jet"),
+        #[cfg(feature = "epoch271-v1-8-14-verification-tail")]
+        TAIL_TERMINAL => Some("epoch-271-with-verification-tail.jet"),
+        _ => None,
+    }
+}
 
 pub(crate) fn validate_entrypoint(args: &[String]) -> Result<(), String> {
     if matches!(args, [help] if matches!(help.as_str(), "-h" | "--help")) {
@@ -26,6 +38,8 @@ pub(crate) fn validate_entrypoint(args: &[String]) -> Result<(), String> {
         let index = match option.split_once('=') {
             None if option == "--verify" => 0,
             Some(("--qualification-end-slot", "117081376")) => 1,
+            #[cfg(feature = "epoch271-v1-8-14-verification-tail")]
+            Some(("--qualification-end-slot", "117515824")) => 1,
             Some(("--snapshot-archive", path)) if Path::new(path).is_absolute() => 2,
             Some(("--epoch-hashes", path)) if Path::new(path).is_absolute() => 3,
             Some(("--horizon-output", path)) if Path::new(path).is_absolute() => 4,
@@ -50,7 +64,9 @@ pub(crate) fn validate_launch(
 ) -> Result<QualificationPlan, String> {
     let plan = qualification.ok_or("the epoch 271 diagnostic requires a qualification span")?;
     let scratch = scratch.ok_or("the epoch 271 diagnostic requires private scratch")?;
-    if output != Some(ledger.join(OUTPUT).as_path()) || scratch == ledger {
+    let name = output_name(plan.end_inclusive)
+        .ok_or("the epoch 271 diagnostic requires a pinned terminal checkpoint")?;
+    if output != Some(ledger.join(name).as_path()) || scratch == ledger {
         return Err(
             "the epoch 271 diagnostic requires its named private output and separate scratch"
                 .into(),
@@ -79,20 +95,29 @@ pub(crate) fn validate_expectations(
     if plan.epoch != 271
         || plan.bootstrap_slot != BOOTSTRAP
         || plan.replay_start != BOOTSTRAP + 1
-        || plan.output_runtime_range() != (OUTPUT_START..TERMINAL + 1)
+        || plan.output_slot_start != OUTPUT_START
+        || output_name(plan.end_inclusive).is_none()
     {
         return Err(
             "the epoch 271 diagnostic requires the exact cold bootstrap and replay window".into(),
         );
     }
-    for (slot, hash) in [(BOOTSTRAP, BOOTSTRAP_HASH), (TERMINAL, TERMINAL_HASH)] {
+    let check = |slot, hash: &str| {
         let expectation =
             BankHashExpectation::LegacyAccountsHash(hash.parse().expect("fixed accounts hash"));
-        if expected.get(&slot) != Some(&expectation) {
-            return Err(format!(
-                "the epoch 271 accounts checkpoint at slot {slot} differs from the pinned hash"
-            ));
-        }
+        (expected.get(&slot) == Some(&expectation))
+            .then_some(())
+            .ok_or_else(|| {
+                format!(
+                    "the epoch 271 accounts checkpoint at slot {slot} differs from the pinned hash"
+                )
+            })
+    };
+    check(BOOTSTRAP, BOOTSTRAP_HASH)?;
+    check(TERMINAL, TERMINAL_HASH)?;
+    #[cfg(feature = "epoch271-v1-8-14-verification-tail")]
+    if plan.end_inclusive == TAIL_TERMINAL {
+        check(TAIL_TERMINAL, TAIL_TERMINAL_HASH)?;
     }
     Ok(())
 }
@@ -152,5 +177,62 @@ mod tests {
         args.pop();
         args[3] = "--qualification-end-slot=117081377".into();
         assert!(validate_entrypoint(&args).is_err());
+        args[3] = "--qualification-end-slot=117515824".into();
+        assert_eq!(
+            validate_entrypoint(&args).is_ok(),
+            cfg!(feature = "epoch271-v1-8-14-verification-tail")
+        );
+    }
+
+    #[cfg(feature = "epoch271-v1-8-14-verification-tail")]
+    #[test]
+    fn tail_requires_both_independent_post_bootstrap_checkpoints() {
+        let plan = QualificationPlan {
+            epoch: 271,
+            bootstrap_slot: BOOTSTRAP,
+            replay_start: BOOTSTRAP + 1,
+            output_slot_start: OUTPUT_START,
+            end_inclusive: TAIL_TERMINAL,
+        };
+        let range = plan.output_runtime_range();
+        let selected = compatibility::select_focused_qualification_runtime_with_snapshot_warmup(
+            BOOTSTRAP + 1,
+            range.clone(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(selected.descriptor.identity.name, "solana-v1.8.14");
+        assert_eq!(
+            compatibility::select_runtime(range.clone(), true)
+                .unwrap()
+                .descriptor
+                .identity
+                .name,
+            "solana-v1.8.11"
+        );
+        assert!(compatibility::select_focused_qualification_runtime(range, false).is_err());
+        let mut expected = BTreeMap::from(
+            [
+                (BOOTSTRAP, BOOTSTRAP_HASH),
+                (TERMINAL, TERMINAL_HASH),
+                (TAIL_TERMINAL, TAIL_TERMINAL_HASH),
+            ]
+            .map(|(slot, hash)| {
+                (
+                    slot,
+                    BankHashExpectation::LegacyAccountsHash(hash.parse().unwrap()),
+                )
+            }),
+        );
+        assert!(validate_expectations(plan, &expected).is_ok());
+        let hourly = expected.remove(&TERMINAL).unwrap();
+        assert!(validate_expectations(plan, &expected).is_err());
+        expected.insert(TERMINAL, hourly);
+        expected.insert(TAIL_TERMINAL, hourly);
+        assert!(validate_expectations(plan, &expected).is_err());
+        assert_eq!(
+            output_name(TAIL_TERMINAL),
+            Some("epoch-271-with-verification-tail.jet")
+        );
     }
 }
