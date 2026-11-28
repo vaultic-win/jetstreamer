@@ -21,6 +21,7 @@ LANES = {258: replay258, 260: replay260, 262: replay262}
 CONTROL = V / "horizon-seven-publication-controller-v222"
 STATUS = Path("/home/ubuntu/.jetstreamer-private/r2-status-receipts")
 INITIAL = V / "horizon-native260262-status-activation-v1"
+DELIVERY262 = V / "horizon262-current-reader-delivery-v1"
 BASELINE = {
     "path": str(V / "horizon252-status-delivery-baseline-v1/timing.json"),
     "sha256": "6d5803578f0863c7fc26d25db06b919a1c0f6889c28cbf7dd7650372dced91cd",
@@ -41,6 +42,57 @@ def adopt(statuses):
             native = bound(completed["native"])
             assert native["epoch"] == epoch and native["producer_invocation_id"] == intent["owner"]["InvocationID"]
             statuses[epoch] = start
+
+    adopt_delivery_phase(statuses)
+    adopt_delivery_repair(statuses)
+
+
+def adopt_delivery_phase(statuses):
+    event = DELIVERY262 / "phase-status-v1/262/completion.json"
+    if 262 not in statuses or not event.is_file():
+        return
+    current = ref(event)
+    completed = bound(current)
+    intent = bound(completed["intent"])
+    if intent["previous"] != statuses[262]:
+        return
+    previous = bound(statuses[262])
+    old, new = bound(previous["readback"]), bound(completed["readback"])
+    claim_ref = ref(DELIVERY262 / "pipeline-claim.json")
+    claim = bound(claim_ref)
+    assert completed["authenticated_exact_byte_readback"]
+    assert completed["key"] == previous["key"] == "epoch-262.epoch-status.json"
+    assert old["epoch"] == new["epoch"] == claim["epoch"] == 262
+    assert old["phase"] == "replay" and new["phase"] in ("verification", "upload", "readback")
+    assert new == intent["payload"] and new["sampled_at_utc"] > old["sampled_at_utc"]
+    assert intent["owner"] == {
+        "claim": claim_ref, "unit": "horizon-upload-262-current-reader-v1.service",
+        "invocation_id": claim["invocation_id"],
+    }
+    statuses[262] = current
+
+
+def adopt_delivery_repair(statuses):
+    path = DELIVERY262 / "repair-status-v1/completion.json"
+    if 262 not in statuses or not path.is_file():
+        return
+    reference = ref(path)
+    completed = bound(reference)
+    intent = bound(completed["intent"])
+    if intent["previous"] != statuses[262]:
+        return
+    prior = bound(statuses[262])
+    estimate = bound(completed["readback"])
+    proof = bound(intent["owner"]["correction"])
+    failure = bound(proof["intent"])
+    assert completed["authenticated_exact_byte_readback"] is True
+    assert completed["key"] == prior["key"] == "epoch-262.epoch-status.json"
+    assert proof["schema"] == "foundation-epoch262-reader-evidence-repair-v1"
+    assert proof["epoch"] == estimate["epoch"] == 262 and estimate["phase"] == "verification"
+    assert failure["failed_claim"] == ref(DELIVERY262 / "pipeline-claim.json")
+    assert intent["payload"] == estimate
+    assert bound(prior["readback"])["sampled_at_utc"] < estimate["sampled_at_utc"]
+    statuses[262] = reference
 
 
 def refresh(epoch, previous, observer, observer_ref, wd, image):

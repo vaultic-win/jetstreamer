@@ -3,9 +3,13 @@ use super::*;
 use crate::handoff252::delivery::{recheck_fit, register, write_json};
 use std::{env, os::unix::fs::FileTypeExt, path::PathBuf};
 
-const UNIT: &str = "horizon-upload-262-current-reader-v1.service";
-const STATE: &str = "/var/lib/jetstreamer/horizon262-current-reader-delivery-v1";
-const RELEASE: &str = "/home/sol/.jetstreamer-private/horizon262-delivery-fleet-v2/acceptance.json";
+const UNIT: &str = "horizon-upload-262-current-reader-v2.service";
+const STATE: &str = "/var/lib/jetstreamer/horizon262-current-reader-delivery-v2";
+const RELEASE: &str = "/home/sol/.jetstreamer-private/horizon262-delivery-fleet-v3/acceptance.json";
+const PRIOR_UNIT: &str = "horizon-upload-262-current-reader-v1.service";
+const PRIOR_STATE: &str = "/var/lib/jetstreamer/horizon262-current-reader-delivery-v1";
+const REPAIR: &str = "/var/lib/jetstreamer/horizon262-current-reader-delivery-v1/failed-plan-evidence-v1/completion.json";
+const REPAIR_SHA: &str = "47db5e0f076aab6721c299b7b798121c29f80a9ae8d4b6a85c2f594d0d39eff6";
 const DEPLOYMENT_SCHEMA: &str = "foundation-epoch262-delivery-fleet-release-v1";
 const CONTROLLER: &str = "/var/lib/jetstreamer/horizon-seven-publication-controller-v222";
 const THREAD: &str = "01a1f8f4-293b-7a91-a36e-2e7658bba721";
@@ -30,11 +34,60 @@ fn text<'a>(value: &'a Value, field: &str) -> Result<&'a str> {
 fn check_file(binding: &Value, path: &Path, limit: u64) -> Result<()> {
     ensure!(
         binding["path"] == json!(path)
+            && fs::symlink_metadata(path)?.mode() & 0o222 == 0
             && binding["sha256"] == sha256(&read_bound(path, limit, 0)?.0),
         "epoch 262 delivery deployment changed at {}",
         path.display()
     );
     Ok(())
+}
+
+fn check_reader_evidence(plan: &Value) -> Result<()> {
+    for key in ["pipeline", "full_verifier", "qualification"] {
+        let item = &plan[key];
+        check_file(item, Path::new(text(item, "path")?), 128 << 20)?;
+    }
+    let signed = &plan["qualification"];
+    let qualification = pinned_json(text(signed, "path")?, text(signed, "sha256")?)?;
+    let boundary = &plan["epoch_expectations"]["262"];
+    check_file(boundary, Path::new(text(boundary, "path")?), 1 << 20)?;
+    let expected = pinned_json(text(boundary, "path")?, text(boundary, "sha256")?)?;
+    for field in [&qualification["source_build_evidence"], &expected["independent_evidence"]] {
+        for binding in field.as_array().context("current-reader evidence list")? {
+            check_file(binding, Path::new(text(binding, "path")?), 128 << 20)?;
+        }
+    }
+    Ok(())
+}
+
+fn verify_prior_failure(plan: &Value) -> Result<Value> {
+    let repaired = pinned_json(REPAIR, REPAIR_SHA)?;
+    let reference = &repaired["intent"];
+    let failed = pinned_json(text(reference, "path")?, text(reference, "sha256")?)?;
+    let terminal = properties(
+        PRIOR_UNIT,
+        "Id,ActiveState,SubState,InvocationID,MainPID,ExecMainStatus,Result,Job,ControlGroup",
+    )?;
+    let claim = &failed["failed_claim"];
+    let claim_path = format!("{PRIOR_STATE}/pipeline-claim.json");
+    let original = pinned_json(&claim_path, text(claim, "sha256")?)?;
+    ensure!(
+        repaired["schema"] == "foundation-epoch262-reader-evidence-repair-v1"
+            && repaired["epoch"] == 262
+            && repaired["retry_admitted"] == false
+            && failed["plan"] == *plan
+            && claim["path"] == claim_path
+            && original["unit"] == PRIOR_UNIT
+            && original["invocation_id"] == terminal["InvocationID"]
+            && terminal == failed["failed_terminal"]
+            && terminal["ActiveState"] == "failed"
+            && terminal["MainPID"] == "0"
+            && terminal["Result"] == "exit-code"
+            && terminal["ControlGroup"] == ""
+            && terminal["Job"] == "",
+        "epoch 262 retry requires the exact drained reader-evidence failure"
+    );
+    Ok(json!({"path":REPAIR,"sha256":REPAIR_SHA}))
 }
 
 fn deployment(digest: &str) -> Result<Value> {
@@ -131,6 +184,8 @@ pub(crate) fn launch(quote_path: &Path, quote_sha: &str, release_sha: &str) -> R
     let terminal = collect(&EPOCH_262)?;
     let read_plan = json!({"path":PLAN,"sha256":PLAN_SHA});
     let plan = pinned_json(PLAN, PLAN_SHA)?;
+    let prior_failure = verify_prior_failure(&read_plan)?;
+    check_reader_evidence(&plan)?;
     let qualification = pinned_json(QUALIFICATION, QUALIFICATION_SHA)?;
     let timer = properties(TIMER, "ActiveState,Job")?;
     ensure!(
@@ -183,6 +238,7 @@ pub(crate) fn launch(quote_path: &Path, quote_sha: &str, release_sha: &str) -> R
                 && prior["handoff"] == *reference
                 && prior["reader_plan"] == read_plan
                 && prior["argv"] == json!(args)
+                && prior["prior_failure"] == prior_failure
                 && prior["deployment"] == release,
             "different epoch 262 booking already exists"
         );
@@ -249,16 +305,17 @@ pub(crate) fn launch(quote_path: &Path, quote_sha: &str, release_sha: &str) -> R
                     && rows[0]["state"] == "missing"),
         "epoch 262 canonical pair is no longer absent"
     );
-    for directory in [&receipts, &state.join("playback")] {
-        let _ = receipt_lock(directory)?;
-    }
+    let _ = receipt_lock(&receipts)?;
+    let playback = Path::new(text(&plan, "scratch_directory")?);
+    ensure!(playback == Path::new(PRIOR_STATE).join("playback"), "epoch 262 playback scratch changed");
+    let _ = receipt_lock(playback)?;
     let log = state.join("operation.log");
     let props = [
         "Type=exec".into(),
         "User=root".into(),
         "Restart=no".into(),
         "KillMode=control-group".into(),
-        "RuntimeMaxSec=1d".into(),
+        "RuntimeMaxSec=2d".into(),
         "AllowedCPUs=24-31".into(),
         "MemoryMax=64G".into(),
         "MemorySwapMax=0".into(),
@@ -270,7 +327,8 @@ pub(crate) fn launch(quote_path: &Path, quote_sha: &str, release_sha: &str) -> R
         AUTH.into(),
         format!("ReadOnlyPaths={source}"),
         format!(
-            "ReadWritePaths={STATE} {} {}",
+            "ReadWritePaths={STATE} {} {} {}",
+            playback.display(),
             git.display(),
             common.display()
         ),
@@ -286,7 +344,8 @@ pub(crate) fn launch(quote_path: &Path, quote_sha: &str, release_sha: &str) -> R
             "schema":"foundation-epoch262-delivery-booking-v1","epoch":262,"unit":UNIT,
             "closed_producer":closed,"handoff":reference,"storage_quote":{"path":quote_path,"sha256":quote_sha},
             "reader_plan":read_plan,"uploader":uploader,"authenticated_missing_pair":inventory,
-            "staging_copy_required":false,"launch_properties":props,"deployment":release,"argv":args
+            "staging_copy_required":false,"launch_properties":props,"deployment":release,"argv":args,
+            "prior_failure":prior_failure
         }),
     )?;
     let mut argv = vec![

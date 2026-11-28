@@ -12,11 +12,13 @@ PREPARATION = V / "horizon261-current-reader-preparation-v1"
 RELEASE = V / "horizon261-delivery-fleet-v1"
 UNIT = "horizon-upload-261-current-reader-v1.service"
 STATE226 = Path("/home/sol/.jetstreamer-private/horizon226-publication-v1")
-RELEASE226 = Path("/home/sol/.jetstreamer-private/horizon226-delivery-fleet-v3")
+RELEASE226 = Path("/home/sol/.jetstreamer-private/horizon226-delivery-fleet-v4")
 UNIT226 = "horizon-upload-226-current-reader-v1.service"
 STATE262 = V / "horizon262-current-reader-delivery-v1"
-RELEASE262 = Path("/home/sol/.jetstreamer-private/horizon262-delivery-fleet-v2")
+RELEASE262 = Path("/home/sol/.jetstreamer-private/horizon262-delivery-fleet-v3")
+RETRY262 = V / "horizon262-current-reader-delivery-v2"
 UNIT262 = "horizon-upload-262-current-reader-v1.service"
+RETRY_UNIT262 = "horizon-upload-262-current-reader-v2.service"
 PLAN262 = {
     "path": str(V / "horizon262-current-reader-preparation-v1/epoch-262-plan.json"),
     "sha256": "a8718fb62b04f6d2f13b3bbccfb99be7b48fe607c0d273cb8014fbbdc0ce4efe",
@@ -34,6 +36,8 @@ def scope(epoch):
     if epoch == 261:
         return STATE, PREPARATION, UNIT, PLAN
     if epoch == 262:
+        if (RETRY262 / "pipeline-claim.json").is_file():
+            return RETRY262, RETRY262, RETRY_UNIT262, PLAN262
         return STATE262, STATE262, UNIT262, PLAN262
     assert epoch == 252
     return (V / "horizon252-current-reader-delivery-v1",
@@ -69,6 +73,13 @@ def registered(epoch=261):
         assert handoff["epoch"] == epoch and handoff["read_plan"] == reader
         assert handoff["terminal"] == bound(booking["closed_producer"])
         assert launch["argv"] == booking["argv"] and booking["staging_copy_required"] is False
+        if unit == RETRY_UNIT262:
+            repair = bound(booking["prior_failure"])
+            failure = bound(repair["intent"])
+            assert repair["schema"] == "foundation-epoch262-reader-evidence-repair-v1"
+            assert failure["failed_claim"] == ref(STATE262 / "pipeline-claim.json")
+            fields = list(failure["failed_terminal"])
+            assert props(UNIT262, fields) == failure["failed_terminal"]
     assert booking["reader_plan"] == reader and launch["booking"] == booking_ref
     assert launch["owner"]["InvocationID"] == claim["invocation_id"]
     assert launch["owner"]["Id"] == unit and launch["owner"]["ExecStart"] == claim["expected_exec_start"]
@@ -87,8 +98,11 @@ def configuration(registration, epoch=261):
     assert (current["ActiveState"], current["SubState"]) == ("active", "running")
     assert current["InvocationID"] == claim["invocation_id"]
     assert current["MainPID"] == launch["owner"]["MainPID"] and int(current["MainPID"]) > 1
-    return dict(invocation_id=current["InvocationID"], pid=int(current["MainPID"]),
-                claim_sha256=reference["sha256"])
+    result = dict(invocation_id=current["InvocationID"], pid=int(current["MainPID"]),
+                  claim_sha256=reference["sha256"])
+    if unit == RETRY_UNIT262:
+        result["retry_unit"] = unit
+    return result
 
 
 def owns(row, epoch=261):

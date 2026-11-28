@@ -2,14 +2,14 @@
 use super::*;
 
 pub(super) const REPLAY: &str = "horizon-qualify-262-singleton-v1.service";
-pub(super) const UNIT: &str = "horizon-upload-262-current-reader-v1.service";
+pub(super) const UNIT: &str = "horizon-upload-262-current-reader-v2.service";
 pub(super) const CPUS: &str = "24-31";
 pub(super) const EXCLUSIVE: &str = "24-31,88-95";
 pub(super) const MEMORY: u64 = 64 << 30;
 pub(super) const RECEIPTS: u64 = 1 << 30;
 pub(super) const SCHEMA: &str = "foundation-epoch262-delivery-roster-binding-v1";
 const HANDOFF: &str = "/var/lib/jetstreamer/horizon262-local-delivery-handoff-v1/completion.json";
-const CLAIM: &str = "/var/lib/jetstreamer/horizon262-current-reader-delivery-v1/pipeline-claim.json";
+const CLAIM: &str = "/var/lib/jetstreamer/horizon262-current-reader-delivery-v2/pipeline-claim.json";
 const TIMER: &str = "horizon-262-singleton-protective-v1.timer";
 const GUARD: &str = "horizon-262-singleton-protective-v1.service";
 const REGISTRATION: (&str, &str) = (
@@ -41,8 +41,13 @@ pub(super) fn booked(booking: &Value, fit: &Value, launch: &Value) -> Result<boo
     let reference = binding(&booking["handoff"])?;
     let terminal = binding(&booking["closed_producer"])?.sealed()?;
     let handoff = reference.sealed()?;
+    let repair_ref = binding(&booking["prior_failure"])?;
+    let repair = repair_ref.sealed()?;
     let quote = &fit["delivery_quote"];
-    Ok(reference.path == Path::new(HANDOFF)
+    Ok(repair["schema"] == "foundation-epoch262-reader-evidence-repair-v1"
+        && repair["epoch"] == 262
+        && repair["retry_admitted"] == false
+        && reference.path == Path::new(HANDOFF)
         && handoff["terminal"] == terminal
         && handoff["read_plan"] == booking["reader_plan"]
         && booking["staging_copy_required"] == false

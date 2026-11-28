@@ -9,7 +9,7 @@ const RECEIPTS: u64 = 1 << 30;
 const AUTH: &str = "/etc/jetstreamer/horizon-r2-upload.env";
 const CONTROLLER: &str = "/var/lib/jetstreamer/horizon-seven-publication-controller-v222";
 const RELEASE: &str = "/home/sol/.jetstreamer-private/horizon226-delivery-fleet-v1/acceptance.json";
-const SUCCESSOR: &str = "/home/sol/.jetstreamer-private/horizon226-delivery-fleet-v3/acceptance.json";
+const SUCCESSOR: &str = "/home/sol/.jetstreamer-private/horizon226-delivery-fleet-v4/acceptance.json";
 const SCHEMA: &str = "foundation-epoch226-delivery-fleet-release-v1";
 
 fn path(leaf: &str) -> PathBuf {

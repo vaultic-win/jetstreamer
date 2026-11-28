@@ -14,6 +14,8 @@ const IMAGE226: &str =
     "/home/sol/.jetstreamer-private/horizon-r2-reader-example-equivalence-v1/jetstreamer-r2";
 const SHA226: &str = "0e707d8da4d33f006d6be030eb4733331b10b631b217e68473700ec8d7ae732b";
 const UNIT262: &str = "horizon-upload-262-current-reader-v1.service";
+const RETRY_UNIT262: &str = "horizon-upload-262-current-reader-v2.service";
+const RETRY_STATE262: &str = "/var/lib/jetstreamer/horizon262-current-reader-delivery-v2";
 const STATE262: &str = "/var/lib/jetstreamer/horizon262-current-reader-delivery-v1";
 
 const IID: &str = "69218e2e0924497ea595a1227a6c31db";
@@ -42,7 +44,7 @@ impl Owner<'_> {
             staged::CURRENT252_UNIT => "252-252",
             staged::CURRENT257_UNIT | staged::RETRY257_UNIT => "257-257",
             staged::CURRENT261_UNIT => "261-261",
-            UNIT262 => "262-262",
+            UNIT262 | RETRY_UNIT262 => "262-262",
             UNIT265 | RETRY265 | STAGED265 => "265-265",
             _ => "247-247",
         }
@@ -521,6 +523,7 @@ pub(super) enum OrdinaryEpoch {
     Retry257,
     Current261,
     Current262,
+    Retry262,
     Epoch265,
     Retry265,
     Staged265,
@@ -538,7 +541,7 @@ impl OrdinaryEpoch {
             Self::Current252 => 252,
             Self::Current257 | Self::Retry257 => 257,
             Self::Current261 => 261,
-            Self::Current262 => 262,
+            Self::Current262 | Self::Retry262 => 262,
             Self::Epoch265 | Self::Retry265 | Self::Staged265 => 265,
         }
     }
@@ -560,6 +563,7 @@ impl OrdinaryEpoch {
             Self::Retry257 => staged::RETRY257_UNIT,
             Self::Current261 => staged::CURRENT261_UNIT,
             Self::Current262 => UNIT262,
+            Self::Retry262 => RETRY_UNIT262,
             Self::Epoch265 => UNIT265,
             Self::Retry265 => RETRY265,
             Self::Staged265 => STAGED265,
@@ -567,7 +571,7 @@ impl OrdinaryEpoch {
     }
     fn image(self) -> (&'static str, &'static str) {
         match self {
-            Self::Current226 | Self::Current262 => (IMAGE226, SHA226),
+            Self::Current226 | Self::Current262 | Self::Retry262 => (IMAGE226, SHA226),
             Self::Current252 => (staged::CURRENT252_IMAGE, staged::CURRENT252_IMAGE_SHA),
             Self::Current257 | Self::Retry257 | Self::Current261 => {
                 (staged::CURRENT257_IMAGE, staged::CURRENT257_IMAGE_SHA)
@@ -597,7 +601,7 @@ impl OrdinaryEpoch {
             Self::Current257 => "a4a86f9d1a571c15f89e76be632c5dd69509d412cd0d46414699e82ba64abf07",
             Self::Retry257 => "8f880f488d6732da513716d1dda8073451afe773906fc761f525223567b4dc49",
             Self::Current261 => "e0b08c8ffdd57dba7d3e24cb4bb24990aae95d88d9ec2e577a4962899c5736f1",
-            Self::Current262 => "a8718fb62b04f6d2f13b3bbccfb99be7b48fe607c0d273cb8014fbbdc0ce4efe",
+            Self::Current262 | Self::Retry262 => "a8718fb62b04f6d2f13b3bbccfb99be7b48fe607c0d273cb8014fbbdc0ce4efe",
             Self::Epoch265 | Self::Retry265 => {
                 "801acbb79784fb29fda64a572b6b0a1ed1396cdad4216b6d39b36b1dad86a544"
             }
@@ -613,6 +617,7 @@ impl OrdinaryEpoch {
             (Self::Epoch248, Some(STAGED248)) => Ok(Self::Staged248),
             (Self::Epoch250, Some(STAGED250)) => Ok(Self::Staged250),
             (Self::Current257, Some(staged::RETRY257_UNIT)) => Ok(Self::Retry257),
+            (Self::Current262, Some(RETRY_UNIT262)) => Ok(Self::Retry262),
             (Self::Epoch265, Some(RETRY265)) => Ok(Self::Retry265),
             (Self::Epoch265, Some(STAGED265)) => Ok(Self::Staged265),
             _ => anyhow::bail!("unknown retry unit for ordinary epoch {}", self.number()),
@@ -626,6 +631,7 @@ impl OrdinaryEpoch {
             Self::Retry257 => Path::new(staged::RETRY257_DIRECTORY).join("pipeline-claim.json"),
             Self::Current261 => Path::new(staged::CURRENT261_DIRECTORY).join("pipeline-claim.json"),
             Self::Current262 => Path::new(STATE262).join("pipeline-claim.json"),
+            Self::Retry262 => Path::new(RETRY_STATE262).join("pipeline-claim.json"),
             _ => Path::new("/home/ubuntu/.codex/diagnostics")
                 .join(self.unit().trim_end_matches(".service"))
                 .join("pipeline-claim.json"),
@@ -654,7 +660,8 @@ impl OrdinaryEpoch {
                 .map(str::to_owned)
                 .collect();
             }
-            Self::Current252 | Self::Current257 | Self::Retry257 | Self::Current261 | Self::Current262 => {
+            Self::Current252 | Self::Current257 | Self::Retry257 | Self::Current261
+            | Self::Current262 | Self::Retry262 => {
                 let (source, receipts, plan) = match self {
                     Self::Current252 => (
                         "/home/ubuntu/.jetstreamer-private/qualification-252-regional-singleton-v1/output",
@@ -669,6 +676,11 @@ impl OrdinaryEpoch {
                     Self::Current262 => (
                         "/home/ubuntu/.jetstreamer-private/qualification-262-singleton-v1/output",
                         concat!("/var/lib/jetstreamer/horizon262-current-reader-delivery-v1", "/receipts"),
+                        "/var/lib/jetstreamer/horizon262-current-reader-preparation-v1/epoch-262-plan.json",
+                    ),
+                    Self::Retry262 => (
+                        "/home/ubuntu/.jetstreamer-private/qualification-262-singleton-v1/output",
+                        concat!("/var/lib/jetstreamer/horizon262-current-reader-delivery-v2", "/receipts"),
                         "/var/lib/jetstreamer/horizon262-current-reader-preparation-v1/epoch-262-plan.json",
                     ),
                     Self::Retry257 => (
@@ -847,6 +859,7 @@ impl DeliveryClaim {
                         | OrdinaryEpoch::Retry257
                         | OrdinaryEpoch::Current261
                         | OrdinaryEpoch::Current262
+                        | OrdinaryEpoch::Retry262
                         | OrdinaryEpoch::Staged265
                 ) || (command.ends_with(" }") && command.matches("{ path=").count() == 1)),
             "ordinary delivery unexpected uploader command"
@@ -942,7 +955,7 @@ pub(super) fn sample_ordinary(epoch: OrdinaryEpoch, claim: &DeliveryClaim, clock
             OrdinaryEpoch::Current257 => staged::CURRENT257_MEMORY_CAP,
             OrdinaryEpoch::Retry257 => staged::RETRY257_MEMORY_CAP,
             OrdinaryEpoch::Current261 => staged::CURRENT261_MEMORY_CAP,
-            OrdinaryEpoch::Current262 => 64 << 30,
+            OrdinaryEpoch::Current262 | OrdinaryEpoch::Retry262 => 64 << 30,
             _ => 10 << 30,
         },
     };
@@ -1078,6 +1091,7 @@ mod tests {
             (OrdinaryEpoch::Current252, "252-252", staged::CURRENT252_DIRECTORY),
             (OrdinaryEpoch::Current261, "261-261", staged::CURRENT261_DIRECTORY),
             (OrdinaryEpoch::Current262, "262-262", STATE262),
+            (OrdinaryEpoch::Retry262, "262-262", RETRY_STATE262),
         ] {
             let args = epoch.argv();
             assert_eq!(Owner { unit: epoch.unit(), ..ORIGINAL }.range(), range);
