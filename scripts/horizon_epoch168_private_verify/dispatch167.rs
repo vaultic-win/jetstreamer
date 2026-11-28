@@ -12,7 +12,7 @@ use std::{
     },
     path::{Path, PathBuf},
     process::Command,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 const PROVIDERS: &str =
@@ -29,6 +29,9 @@ fn root(name: &str) -> PathBuf {
 }
 fn fresh() -> Result<u64> {
     Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())
+}
+fn current_roster_time(recorded: f64, now: Duration) -> bool {
+    (0.0..=150.0).contains(&(now.as_secs_f64() - recorded))
 }
 fn read(p: &Path, field: &str) -> Result<String> {
     Ok(fs::read_to_string(p.join(field))?.trim().to_owned())
@@ -110,16 +113,20 @@ fn roster(seal: &Bound) -> Result<Value> {
         "import json,runpy,sys;print(json.dumps(runpy.run_path(sys.argv[1])['whole_roster']()))",
         p.to_str().context("provider path")?,
     ])?)?;
-    let age = fresh()? as f64
-        - q["recorded_unix_seconds"]
-            .as_f64()
-            .context("unbound price time")?;
+    let recorded = q["recorded_unix_seconds"]
+        .as_f64()
+        .context("unbound price time")?;
     ensure!(
         q["package"] == json!(seal)
             && q["resource_credit_bytes"] == 0
-            && q["preparation_only"] == false
-            && (0.0..=150.).contains(&age),
-        "incomplete or old shared price"
+            && q["preparation_only"] == false,
+        "incomplete shared price"
+    );
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?;
+    ensure!(
+        current_roster_time(recorded, now),
+        "shared price timestamp {recorded} is outside the 150-second window at {}",
+        now.as_secs_f64()
     );
     Ok(q)
 }
@@ -491,4 +498,30 @@ pub fn finish167(dir: &Path) -> Result<Value> {
         return Ok(json!(r));
     }
     Ok(json!(crate::scan::finish(&scope, &ad, dir, &tr)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checks_fractional_roster_timestamps_at_both_limits() {
+        let recorded = 1_795_882_845.75;
+        assert!(current_roster_time(
+            recorded,
+            Duration::new(1_795_882_845, 929_103_054)
+        ));
+        assert!(!current_roster_time(
+            recorded,
+            Duration::new(1_795_882_845, 749_000_000)
+        ));
+        assert!(current_roster_time(
+            recorded,
+            Duration::new(1_795_882_995, 750_000_000)
+        ));
+        assert!(!current_roster_time(
+            recorded,
+            Duration::new(1_795_882_995, 751_000_000)
+        ));
+    }
 }
