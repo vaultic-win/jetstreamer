@@ -1,0 +1,20 @@
+--- a/cycle.py
++++ b/cycle.py
+@@ -282,3 +282,3 @@
+         original = bound(original_ref)
+-        successor_root = Path("/home/sol/.jetstreamer-private/horizon266-next-hourly-cadence-binding-v2")
++        successor_root = Path("/home/sol/.jetstreamer-private/horizon266-next-hourly-cadence-binding-v3")
+         successor = bound(sealed_226_file(successor_root / "acceptance.json"))
+@@ -1488,3 +1488,11 @@
+         assert publication_handoff.checked_image(release["predecessor"]) == str(fleet_image)
+-        fleet_image = Path(publication_handoff.checked_image(release["fleet"]))
++        binding_root = Path("/home/sol/.jetstreamer-private/horizon266-next-hourly-cadence-binding-v3")
++        binding_ref = sealed_226_file(binding_root / "acceptance.json")
++        binding = bound(binding_ref)
++        assert binding["schema"] == "foundation-epoch266-next-hourly-cadence-binding-v3"
++        assert binding["previous_release"] == release_ref
++        assert binding["previous_fleet"] == release["fleet"]
++        assert binding["fleet"]["path"] == str(binding_root / "jetstreamer-r2")
++        assert binding["publication_authorized"] is False
++        fleet_image = Path(publication_handoff.checked_image(binding["fleet"]))
+         diagnostic296_meter.register_next_hourly_266(plan)

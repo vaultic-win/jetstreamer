@@ -35,6 +35,7 @@ struct WindowScope {
     profile_sha: &'static str,
     preflight_sha: &'static str,
     custody_sha: &'static str,
+    readonly_custody: Option<&'static str>,
     first: u64,
     last: u64,
 }
@@ -47,6 +48,7 @@ const WINDOW_266: WindowScope = WindowScope {
     profile_sha: "f7562054a31277bc38747652f9a79e6967b393d8713499e6998841390cb4c5d6",
     preflight_sha: "9043e168fd2322c6c5e098bee42a40f69507fa9db7afd791ad59577354f3bed1",
     custody_sha: "98c28740a2bdb0f707624a07046fa8a316dd37ea225f31770cf410d5fd0b7001",
+    readonly_custody: None,
     first: 114_929_698,
     last: 114_936_474,
 };
@@ -59,12 +61,10 @@ const SUCCESSOR_266: WindowScope = WindowScope {
     profile_sha: "eacf3e685a72ad196734b20d7a8a00924176cb6e324aea6ce52f55a983e1fc30",
     preflight_sha: "90a972850c9dd75ec6939a081f5b117513e563db3813a7b3e7e115c15ad8d476",
     custody_sha: "9d5a46a8e72e3de25c2031c3debe3e0e28ad7fe6d67e2b1d860e0b6479189a3a",
+    readonly_custody: Some("/var/lib/jetstreamer/horizon266-window-114936475-114943135-static-inputs-v1/bootstrap-custody.json"),
     first: 114_936_475,
     last: 114_943_135,
 };
-const SUCCESSOR_266_CUSTODY: &str =
-    "/var/lib/jetstreamer/horizon266-window-114936475-114943135-static-inputs-v1/bootstrap-custody.json";
-
 const FOLLOWING_266: WindowScope = WindowScope {
     unit: "horizon-qualify-checkpoint-continuation-266-window-114949777-v1.service",
     root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-114949777-v1",
@@ -73,6 +73,7 @@ const FOLLOWING_266: WindowScope = WindowScope {
     profile_sha: "4709cbc3baf7d27acc46e2ea6d2aec7a658bf4ecc23a70f0f571c27ba61068f6",
     preflight_sha: "4b830983a43c0a90eeb1ade4c90664940d2b56152b93c73fd09df2582d28c700",
     custody_sha: "2e3e0c35c5775bd5efea97e282e5cfccb7b3374c6529646db76e029d8248ff0a",
+    readonly_custody: None,
     first: 114_943_136,
     last: 114_949_777,
 };
@@ -85,6 +86,7 @@ const FOLLOWING_266_RETRY: WindowScope = WindowScope {
     profile_sha: "b930774d546a33409b81273b413a6833e2220eabc3e9eb8f1b5cfae1dec35cfa",
     preflight_sha: "5d44090c466c4ed15251b784b35cbd0aebf34f679cbd77da3c5f693b2e3d5bf7",
     custody_sha: "2e3e0c35c5775bd5efea97e282e5cfccb7b3374c6529646db76e029d8248ff0a",
+    readonly_custody: None,
     first: 114_943_136,
     last: 114_949_777,
 };
@@ -97,6 +99,7 @@ const NEXT_HOURLY_266: WindowScope = WindowScope {
     profile_sha: "111c4ced36618dd2258cc73fe4f863ca0f66732b65f1ea49d2b64de444bcdae6",
     preflight_sha: "0bf170a0e7e9edca24929eeacb983d5d3c8297a1b18e2c9b626c8e947989d44e",
     custody_sha: "cfc9225d68a20e6c83e8c2f2b09fcbf3b88c4c6f1a0fd7536efa2ac9bc1b983b",
+    readonly_custody: Some("/var/lib/jetstreamer/horizon266-window-114949778-114955253-static-inputs-v1/custody.json"),
     first: 114_949_778,
     last: 114_955_253,
 };
@@ -335,8 +338,8 @@ fn evidence(registration: &Value, key: &str) -> Result<Value> {
         meta.mode() & 0o777 == 0o444
             && ((matches!(key, "node_plan" | "admission")
                 && bound.path == Path::new(&format!("/var/lib/jetstreamer/{}/{key}.json", scope.admitted)))
-                || (scope.unit == SUCCESSOR_266.unit && key == "bootstrap_custody"
-                    && bound.path == Path::new(SUCCESSOR_266_CUSTODY)
+                || (key == "bootstrap_custody"
+                    && scope.readonly_custody.is_some_and(|path| bound.path == Path::new(path))
                     && bound.sha256 == scope.custody_sha))
     });
     ensure!(
