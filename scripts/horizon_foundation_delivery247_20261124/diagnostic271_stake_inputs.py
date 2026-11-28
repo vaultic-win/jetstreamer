@@ -33,13 +33,19 @@ priority.RUN_ROOT = Path(
 )
 priority.REGISTRATION = priority.PACKAGE / "cadence-registration-v2.json"
 
+budget = independent_observer()
+budget.UNIT = "horizon-perf-epoch271-priority-reward-budget@v1.service"
+budget.PACKAGE = Path("/var/lib/jetstreamer/horizon271-priority-reward-budget-replay-v1")
+budget.RUN_ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-271-priority-reward-budget-v1")
+budget.REGISTRATION = budget.PACKAGE / "cadence-registration-v2.json"
+
 
 def configuration():
-    return observer.configuration() + priority.configuration()
+    return observer.configuration() + priority.configuration() + budget.configuration()
 
 
 def owns(row):
-    return observer.owns(row) or priority.owns(row)
+    return observer.owns(row) or priority.owns(row) or budget.owns(row)
 
 
 def gate(plan):
@@ -54,4 +60,10 @@ def gate(plan):
     if priority.REGISTRATION.is_file() and not (priority.PACKAGE / "terminal.json").is_file():
         plan["gates"]["271"]["next_action"] = (
             "Compare tracked and scanned capitalization at the independently voted parent Bank."
+        )
+
+    budget.gate(plan)
+    if budget.REGISTRATION.is_file() and not (budget.PACKAGE / "terminal.json").is_file():
+        plan["gates"]["271"]["next_action"] = (
+            "Check the recovered payout budget against the signed child Bank hash and the next hourly checkpoint."
         )

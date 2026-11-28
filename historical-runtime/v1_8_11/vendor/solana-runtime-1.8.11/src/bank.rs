@@ -1971,6 +1971,29 @@ impl Bank {
         num_slots as f64 / self.slots_per_year
     }
 
+    #[cfg(feature = "epoch271-boundary-trace")]
+    fn epoch271_comparison_reward_budget(&self, calculated: u64) -> u64 {
+        if self.slot() != 117_072_004 {
+            return calculated;
+        }
+        let budget = match std::env::var("JETSTREAMER_EPOCH271_COMPARE_REWARD_BUDGET") {
+            Ok(budget) => budget,
+            Err(std::env::VarError::NotPresent) => return calculated,
+            Err(error) => panic!("invalid epoch 271 reward budget comparison setting: {}", error),
+        };
+        // This private comparison holds stake points constant. The two
+        // amounts are pinned by the native reward trace and the offline
+        // inversion of the independently observed staking and vote payouts.
+        assert_eq!(budget, "201851626818056");
+        assert_eq!(calculated, 201_851_627_246_417);
+        let comparison = 201_851_626_818_056;
+        eprintln!(
+            "epoch271_reward_budget_comparison slot={} calculated={} comparison={}",
+            self.slot(), calculated, comparison
+        );
+        comparison
+    }
+
     // update rewards based on the previous epoch
     fn update_rewards(
         &mut self,
@@ -1996,6 +2019,8 @@ impl Bank {
         let capitalization = self.capitalization();
         let validator_rewards =
             (validator_rate * capitalization as f64 * epoch_duration_in_years) as u64;
+        #[cfg(feature = "epoch271-boundary-trace")]
+        let validator_rewards = self.epoch271_comparison_reward_budget(validator_rewards);
 
         let old_vote_balance_and_staked = self.stakes.read().unwrap().vote_balance_and_staked();
 
@@ -2102,6 +2127,8 @@ impl Bank {
         let capitalization = self.capitalization();
         let validator_rewards =
             (validator_rate * capitalization as f64 * epoch_duration_in_years) as u64;
+        #[cfg(feature = "epoch271-boundary-trace")]
+        let validator_rewards = self.epoch271_comparison_reward_budget(validator_rewards);
 
         let old_vote_balance_and_staked = self.stakes.read().unwrap().vote_balance_and_staked();
 

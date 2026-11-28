@@ -1,13 +1,35 @@
 //! Bind the active epoch 271 capitalization diagnostic to the Foundation roster.
 use super::*;
 
-pub(super) const UNIT: &str = "horizon-qualify-271-priority-capitalization-v1.service";
-pub(super) const GUARD: &str = "horizon-271-priority-capitalization-protective-v1";
-pub(super) const GUARD_SERVICE: &str = "horizon-271-priority-capitalization-protective-v1.service";
-pub(super) const GUARD_BINARY: &str =
-    "/var/lib/jetstreamer/horizon271-stake-input-guard-v307-qualified/guard";
-const STATE: &str = "/var/lib/jetstreamer/horizon271-priority-capitalization-replay-v1";
-const ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-271-priority-capitalization-v1";
+pub(super) struct Scope {
+    pub unit: &'static str,
+    pub guard: &'static str,
+    pub guard_service: &'static str,
+    pub guard_binary: &'static str,
+    state: &'static str,
+    root: &'static str,
+}
+
+pub(super) const CAPITALIZATION: Scope = Scope {
+    unit: "horizon-qualify-271-priority-capitalization-v1.service",
+    guard: "horizon-271-priority-capitalization-protective-v1",
+    guard_service: "horizon-271-priority-capitalization-protective-v1.service",
+    guard_binary: "/var/lib/jetstreamer/horizon271-stake-input-guard-v307-qualified/guard",
+    state: "/var/lib/jetstreamer/horizon271-priority-capitalization-replay-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-271-priority-capitalization-v1",
+};
+
+pub(super) const REWARD_BUDGET: Scope = Scope {
+    unit: "horizon-perf-epoch271-priority-reward-budget@v1.service",
+    guard: "horizon-271-priority-reward-budget-protective-v1",
+    guard_service: "horizon-271-priority-reward-budget-protective-v1.service",
+    guard_binary: "/var/lib/jetstreamer/horizon271-priority-reward-budget-guard-v1-qualified/guard",
+    state: "/var/lib/jetstreamer/horizon271-priority-reward-budget-replay-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-271-priority-reward-budget-v1",
+};
+
+pub(super) const SCOPES: [&Scope; 2] = [&CAPITALIZATION, &REWARD_BUDGET];
+
 const NODE: &str =
     "/var/lib/jetstreamer/horizon271-priority-capitalization-node-v1/jetstreamer-node";
 const MEMORY: u64 = 192 << 30;
@@ -19,8 +41,8 @@ pub(super) fn exclusive() -> Result<BTreeSet<u64>> {
     Ok(cpus)
 }
 
-pub(super) fn live(n: &mut Native) -> Result<LiveReplay> {
-    let path = Path::new(STATE).join("cadence-registration-v2.json");
+pub(super) fn live(n: &mut Native, scope: &Scope) -> Result<LiveReplay> {
+    let path = Path::new(scope.state).join("cadence-registration-v2.json");
     trusted_parents(&path)?;
     let reference = Bound::new(&path, hash(&path)?);
     let registration = reference.sealed()?;
@@ -33,8 +55,8 @@ pub(super) fn live(n: &mut Native) -> Result<LiveReplay> {
     let token = binding(&registration["launch_token"])?.sealed()?;
     let node = binding(&profile["node"])?;
     node.artifact()?;
-    let owner = n.show_fields(UNIT, OWNER_FIELDS)?;
-    let guard_owner = n.show_fields(GUARD_SERVICE, "AllowedCPUs,MemoryMax")?;
+    let owner = n.show_fields(scope.unit, OWNER_FIELDS)?;
+    let guard_owner = n.show_fields(scope.guard_service, "AllowedCPUs,MemoryMax")?;
     let invocation = text(&registration, "invocation_id")?;
     let pid = text(&owner, "MainPID")?.parse::<u64>()?;
     let ticks = process_ticks(pid)?;
@@ -44,28 +66,28 @@ pub(super) fn live(n: &mut Native) -> Result<LiveReplay> {
         registration["schema"] == "jetstreamer-historical-performance-launch-receipt-v1"
             && registration["kind"] == "europe-rooted-vote-comparison"
             && registration["epoch"] == 271
-            && registration["unit"] == UNIT
+            && registration["unit"] == scope.unit
             && registration["launched"] == true
             && registration["entry_replay_requested"] == true
             && registration["canonical_epoch_publication_authorized"] == false
             && registration["main_pid"] == pid
-            && registration["run_root"] == ROOT
+            && registration["run_root"] == scope.root
             && registration["node_path"] == NODE
             && node.path == Path::new(NODE)
             && (running.dev(), running.ino()) == (sealed.dev(), sealed.ino())
             && owner["AllowedCPUs"] == "40-47"
             && guard_owner["AllowedCPUs"] == "104"
             && guard_owner["MemoryMax"] == (1u64 << 30).to_string()
-            && profile["guard"]["path"] == GUARD_BINARY
+            && profile["guard"]["path"] == scope.guard_binary
             && profile["guard"]["sha256"] == sample["guard_sha256"]
             && profile["memory_max_bytes"] == MEMORY
             && profile["disk_cap_bytes"] == DISK
-            && body["unit"] == UNIT
+            && body["unit"] == scope.unit
             && body["invocation_id"] == invocation
-            && body["worker_root"] == ROOT
+            && body["worker_root"] == scope.root
             && body["filesystem"] == "/"
             && body["maximum_root_physical_bytes"] == DISK
-            && body["receipt_directory"] == json!(Path::new(STATE).join("guard-receipts"))
+            && body["receipt_directory"] == json!(Path::new(scope.state).join("guard-receipts"))
             && sample["plan"] == json!(plan.path)
             && sample["plan_sha256"] == plan.sha256
             && token["admission"] == json!(admission)
@@ -73,10 +95,10 @@ pub(super) fn live(n: &mut Native) -> Result<LiveReplay> {
             && token["guard_plan"] == json!(plan),
         "epoch 271 diagnostic booking, guard or live invocation changed"
     );
-    let memory = super::live::finite_owner(&owner, UNIT, invocation, MEMORY)?;
+    let memory = super::live::finite_owner(&owner, scope.unit, invocation, MEMORY)?;
     Ok(LiveReplay {
         reference,
-        unit: UNIT,
+        unit: scope.unit,
         owner,
         memory,
         ticks,
@@ -90,29 +112,46 @@ pub(super) fn live(n: &mut Native) -> Result<LiveReplay> {
     })
 }
 
-pub(super) fn release_observation(n: &mut Native, rows: &mut Vec<Value>) -> Result<Option<Bound>> {
-    let Some(index) = rows.iter().position(|row| row["producer"]["Id"] == UNIT) else {
+pub(super) fn release_observation(
+    n: &mut Native,
+    rows: &mut Vec<Value>,
+    scope: &Scope,
+) -> Result<Option<Bound>> {
+    let Some(index) = rows
+        .iter()
+        .position(|row| row["producer"]["Id"] == scope.unit)
+    else {
         return Ok(None);
     };
-    let path = Path::new(STATE).join("terminal.json");
+    let path = Path::new(scope.state).join("terminal.json");
     trusted_parents(&path)?;
     let reference = Bound::new(&path, hash(&path)?);
     let terminal = reference.sealed()?;
-    let registration = binding(&terminal["registration"])?.sealed()?;
+    let registration_ref = binding(&terminal["registration"])?;
+    ensure!(
+        registration_ref.path == Path::new(scope.state).join("cadence-registration-v2.json"),
+        "epoch 271 terminal points outside its sealed registration"
+    );
+    let registration = registration_ref.sealed()?;
     let producer = n.show_fields(
-        UNIT, "Id,ActiveState,SubState,InvocationID,MainPID,ControlPID,ControlGroup,Job,Result,ExecMainStatus",
+        scope.unit, "Id,ActiveState,SubState,InvocationID,MainPID,ControlPID,ControlGroup,Job,Result,ExecMainStatus",
     )?;
     let guard = n.show_fields(
-        GUARD_SERVICE,
+        scope.guard_service,
         "ActiveState,MainPID,ControlPID,ControlGroup,Job",
     )?;
-    let timer = n.show_fields(&format!("{GUARD}.timer"), "ActiveState,Job")?;
+    let timer = n.show_fields(&format!("{}.timer", scope.guard), "ActiveState,Job")?;
     ensure!(
-        terminal["schema"] == "foundation-epoch271-priority-capitalization-terminal-v1"
+        terminal["schema"]
+            == if scope.unit == CAPITALIZATION.unit {
+                "foundation-epoch271-priority-capitalization-terminal-v1"
+            } else {
+                "foundation-epoch271-priority-reward-budget-terminal-v1"
+            }
             && terminal["epoch"] == 271
             && terminal["producer"] == producer
-            && producer["Id"] == UNIT
-            && registration["unit"] == UNIT
+            && producer["Id"] == scope.unit
+            && registration["unit"] == scope.unit
             && producer["InvocationID"] == registration["invocation_id"]
             && producer["InvocationID"] == rows[index]["producer"]["InvocationID"]
             && matches!(
@@ -131,9 +170,11 @@ pub(super) fn release_observation(n: &mut Native, rows: &mut Vec<Value>) -> Resu
             && guard["Job"] == ""
             && terminal["timer_drained"] == timer
             && timer == json!({"ActiveState":"inactive","Job":""})
-            && !Path::new("/sys/fs/cgroup/system.slice").join(UNIT).exists()
             && !Path::new("/sys/fs/cgroup/system.slice")
-                .join(GUARD_SERVICE)
+                .join(scope.unit)
+                .exists()
+            && !Path::new("/sys/fs/cgroup/system.slice")
+                .join(scope.guard_service)
                 .exists(),
         "epoch 271 diagnostic terminal or guard drain differs from the accepted invocation"
     );

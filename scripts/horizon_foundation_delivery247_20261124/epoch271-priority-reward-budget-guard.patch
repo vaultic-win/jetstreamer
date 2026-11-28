@@ -1,0 +1,24 @@
+--- a/src/horizon_standalone_guard_bin.rs
++++ b/src/horizon_standalone_guard_bin.rs
+@@ -674,6 +674,21 @@
+             && plan.bounded_measurement.is_none()
+             && plan.bounded_canary.is_none();
+     }
++    if plan.unit == "horizon-perf-epoch271-priority-reward-budget@v1.service" {
++        return plan.filesystem == Path::new("/")
++            && plan.worker_root
++                == Path::new(
++                    "/home/ubuntu/.jetstreamer-private/qualification-271-priority-reward-budget-v1",
++                )
++            && plan.receipt_directory
++                == Path::new("/var/lib/jetstreamer/horizon271-priority-reward-budget-replay-v1/guard-receipts")
++            && plan.minimum_free_bytes == 3_770_104_987_645
++            && plan.maximum_root_physical_bytes == Some(245_000_000_000)
++            && plan.maximum_worker_vmas == 3_500_000
++            && plan.native_main.is_none()
++            && plan.bounded_measurement.is_none()
++            && plan.bounded_canary.is_none();
++    }
+ 
+     if plan.unit.starts_with("horizon-qualify-228-demotion-") {
+         return cfg!(feature = "epoch228-native-main-guard")

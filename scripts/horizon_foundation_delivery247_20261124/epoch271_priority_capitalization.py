@@ -35,6 +35,22 @@ EXCLUSIVE = CPUS | set(range(104, 112))
 GUARD_CPU = "104"
 GIB = 1 << 30
 FIELDS = "Id ActiveState SubState InvocationID MainPID ControlGroup AllowedCPUs MemoryMax".split()
+CAPITALIZATION_STATE = STATE
+BUDGET_COMPARISON = False
+
+
+def select_reward_budget():
+    global BUDGET_COMPARISON, STATE, ROOT, UNIT, GUARD, TIMER, TOKENS, WORKER, GUARD_BINARY
+    BUDGET_COMPARISON = True
+    STATE = V / "horizon271-priority-reward-budget-replay-v1"
+    ROOT = ROOT.parent / "qualification-271-priority-reward-budget-v1"
+    UNIT = "horizon-perf-epoch271-priority-reward-budget@v1.service"
+    GUARD = "horizon-271-priority-reward-budget-protective-v1.service"
+    TIMER = GUARD.replace(".service", ".timer")
+    TOKENS = V / "horizon271-priority-reward-budget-tokens-v1"
+    WORKER = V / "horizon271-priority-reward-budget-worker-v1-qualified" / WORKER.name
+    GUARD_BINARY = V / "horizon271-priority-reward-budget-guard-v1-qualified/guard"
+
 
 
 def git(*args):
@@ -64,7 +80,19 @@ def inputs(ops):
     old = ops.bound(profile["snapshot"])["snapshot"]
     assert (snapshot["size"], snapshot["sha256"]) == (old["size"], old["sha256"])
     worker, node, guard = (sealed_image(ops, image) for image in (WORKER, NODE, GUARD_BINARY))
-    assert node["sha256"] == profile["node"]["sha256"] and guard == profile["guard"]
+    assert node["sha256"] == profile["node"]["sha256"]
+    if BUDGET_COMPARISON:
+        terminal = ops.ref(CAPITALIZATION_STATE / "terminal.json")
+        previous = ops.bound(terminal)
+        assert previous["sum_equals_tracked"] and not previous["scanned_in_payout_implied_interval"]
+        assert ops.props(previous["producer"]["Id"], list(previous["producer"])) == previous["producer"]
+        assert previous["timer_drained"]["ActiveState"] == previous["guard_drained"]["ActiveState"] == "inactive"
+        basis = ops.bound(ops.ref(CAPITALIZATION_STATE / "reward-budget-comparison-basis.json"))
+        assert basis["parent_trace"] == terminal
+        assert basis["derived_comparison_budget"] == 201851626818056
+        assert basis["expected_child_bank_hash"] == "EVrQCh4RPfLHagLcsSwHnnFqfm9CPDrEEsWDPYAeuH1N"
+    else:
+        assert guard == profile["guard"]
     assert ops.ref(HOOK) == profile["token"]
     return profile, snapshot, old, worker, node, guard, terminal
 
@@ -94,15 +122,18 @@ def prepare(kit):
     }.items():
         assert previous in service, previous
         service = service.replace(previous, updated, 1 if previous == "ReadOnlyPaths=" else -1)
-    service += '\nEnvironment="JETSTREAMER_EPOCH271_COMPARE_CAPITALIZATION=1"\n'
+    setting = ("JETSTREAMER_EPOCH271_COMPARE_REWARD_BUDGET=201851626818056" if BUDGET_COMPARISON
+               else "JETSTREAMER_EPOCH271_COMPARE_CAPITALIZATION=1")
+    service += '\nEnvironment="' + setting + '"\n'
     config = STATE / "producer.service"
     staged_file(config, service.encode())
     props, argv = kit.startup.start_props(UNIT, config)
     assert argv[0] == str(NODE) and "--qualification-end-slot=117081376" in argv
     mounts = {name.replace(prior["run_root"], str(ROOT)): row for name, row in prior["mounts"].items()}
     proof = dict(snapshot=snapshot, worker=worker, mounts=mounts, argv=argv, node=node)
-    check = NAMESPACE_CHECK + """
-assert os.environ["JETSTREAMER_EPOCH271_COMPARE_CAPITALIZATION"] == "1"
+    name, value = setting.split("=")
+    check = NAMESPACE_CHECK + f"""
+assert os.environ[{name!r}] == {value!r}
 node = Path(args["node"]["path"])
 assert os.statvfs(node).f_flag & os.ST_RDONLY
 assert hashlib.sha256(node.read_bytes()).hexdigest() == args["node"]["sha256"]
@@ -139,7 +170,9 @@ def siblings(cpus):
 def check_fit(ops, roster, profile, held=False):
     now = int(time.time())
     assert now - roster["recorded_unix_seconds"] <= 110, "native roster expired"
-    assert roster["schema"] == "foundation-epoch262-delivery-roster-binding-v1"
+    expected_schema = ("foundation-epoch266-following-bootstrap-intake-roster-binding-v1" if BUDGET_COMPARISON
+                       else "foundation-epoch262-delivery-roster-binding-v1")
+    assert roster["schema"] == expected_schema, roster["schema"]
     assert not roster["candidate_held"] and not roster["admission_issued"]
     owners = roster["owners"]
     capacity = roster["capacity"]
@@ -194,7 +227,11 @@ def install_adapter(ops, branch, adapter):
         existing = STATE / "cadence-deployment-v2.json"
         backup = STATE / "cadence-adapter.before-v2.py"
     else:
-        assert original["sha256"] == "3ed59fce00a33c41545378cd3e07843c47fb16efcafcd566a3396c276cd24764"
+        if BUDGET_COMPARISON:
+            prior = ops.bound(ops.ref(CAPITALIZATION_STATE / "cadence-deployment-v2.json"))
+            assert original == prior["installed"]
+        else:
+            assert original["sha256"] == "3ed59fce00a33c41545378cd3e07843c47fb16efcafcd566a3396c276cd24764"
         backup = STATE / "cadence-adapter.previous.py"
     compile(adapter, ADAPTER, "exec")
     staged_file(backup, active.read_bytes())
@@ -329,18 +366,29 @@ def launch(kit, roster_ref, archive):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("prepare", "launch", "reconcile-registration"))
+    parser.add_argument("--reward-budget", action="store_true")
     args = parser.parse_args()
+    if args.reward_budget:
+        assert args.action in ("prepare", "launch")
+        select_reward_budget()
     assert __debug__ and os.geteuid() == 0
     os.umask(0o077)
     kit = load("priority_271_launch_kit", V / "horizon271-europe-bounded-v287/admit.py")
     assert os.environ["CODEX_THREAD_ID"] == kit.replay.THREAD
     roster = archive = None
     if args.action == "launch":
-        roster_image = kit.ops.bound(kit.ops.ref(ROSTER_TOOL.parent / "acceptance.json"))["roster"]
-        assert kit.ops.checked_image(roster_image) == str(ROSTER_TOOL)
+        if BUDGET_COMPARISON:
+            tool = V / "horizon271-current-roster-budget-v1/horizon-native262-foundation-roster"
+            roster_image = sealed_image(kit.ops, tool)
+            quote = "--following266-intake-quote"
+        else:
+            tool = ROSTER_TOOL
+            roster_image = kit.ops.bound(kit.ops.ref(tool.parent / "acceptance.json"))["roster"]
+            quote = "--delivery262-quote"
+        assert kit.ops.checked_image(roster_image) == str(tool)
         archive = kit.inventory()
         root = V / f"horizon262-foundation-roster-priority271-launch-{time.time_ns()}"
-        roster = json.loads(subprocess.check_output([str(ROSTER_TOOL), str(root), "--delivery262-quote"], timeout=65))
+        roster = json.loads(subprocess.check_output([str(tool), str(root), quote], timeout=65))
     with kit.partition.take(), (CONTROL / "cycle.lock").open("a+b") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         assert kit.partition.locked(kit.partition.LOCK, os.getpid())

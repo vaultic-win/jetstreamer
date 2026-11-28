@@ -1112,7 +1112,7 @@ fn fleet_roster<'a>(
             continue;
         }
         if let Some(replay) = live_replays.get(&epoch) {
-            let phase = if matches!(epoch, 226 | 230) || replay.unit == capitalization271::UNIT
+            let phase = if matches!(epoch, 226 | 230) || capitalization271::SCOPES.iter().any(|scope| scope.unit == replay.unit)
                 || SCOPES.iter().any(|spec| spec.unit == replay.unit)
             {
                 "diagnostic-qualification"
@@ -1428,7 +1428,7 @@ fn listed_owners(n: &mut Native) -> Result<BTreeSet<String>> {
                 .any(|prefix| unit.starts_with(prefix));
             (scoped
                 && unit != vote_boundary::GUARD_SERVICE
-                && unit != capitalization271::GUARD_SERVICE
+                && !capitalization271::SCOPES.iter().any(|scope| scope.guard_service == unit)
                 && unit != suffix226::GUARD_SERVICE
                 && unit != assembly226::GUARD_SERVICE
                 && unit != replay296::GUARD_SERVICE
@@ -1489,8 +1489,8 @@ fn guard_binding(
     let guard_pin = Bound::new(
         if guard == vote_boundary::GUARD {
             vote_boundary::GUARD_BINARY
-        } else if guard == capitalization271::GUARD {
-            capitalization271::GUARD_BINARY
+        } else if let Some(scope) = capitalization271::SCOPES.iter().find(|scope| scope.guard == guard) {
+            scope.guard_binary
         } else if epoch == 288 {
             GUARD_288
         } else {
@@ -1909,9 +1909,11 @@ fn measure(
             live_replays.insert(spec.epoch, live_replay(n, spec)?);
         }
     }
-    if before.contains(capitalization271::UNIT) {
-        ensure!(epoch != 271, "epoch 271 already has a live diagnostic");
-        live_replays.insert(271, capitalization271::live(n)?);
+    for scope in capitalization271::SCOPES {
+        if before.contains(scope.unit) {
+            ensure!(epoch != 271 && !live_replays.contains_key(&271), "epoch 271 already has a live diagnostic");
+            live_replays.insert(271, capitalization271::live(n, scope)?);
+        }
     }
     if before.contains(vote_boundary::UNIT) {
         ensure!(
@@ -1944,11 +1946,14 @@ fn measure(
     let mut closed_predecessor_266 = None;
     let mut closed_window_266 = None;
     let rows = admission_fleet["active"].as_array_mut().context("Foundation active roster")?;
-    let closed_capitalization_271 = if live_replays.contains_key(&271) {
-        None
-    } else {
-        capitalization271::release_observation(n, rows)?
-    };
+    let mut closed_271 = Vec::new();
+    for scope in capitalization271::SCOPES {
+        if !before.contains(scope.unit)
+            && let Some(terminal) = capitalization271::release_observation(n, rows, scope)?
+        {
+            closed_271.push(terminal);
+        }
+    }
     if let Some(handoff) = &closed_replay262 {
         delivery262::release_sample(rows, handoff)?;
     }
@@ -2340,7 +2345,7 @@ fn measure(
                 "epoch {epoch} CPUs overlap the running epoch 296 physical cores"
             );
         }
-        if replay.unit == capitalization271::UNIT {
+        if capitalization271::SCOPES.iter().any(|scope| scope.unit == replay.unit) {
             ensure!(
                 exclusive.is_disjoint(&capitalization271::exclusive()?),
                 "epoch {epoch} overlaps the epoch 271 diagnostic physical cores"
@@ -2423,8 +2428,10 @@ fn measure(
         );
     }
     if let Some(replay) = live_replays.get(&271) {
+        let scope = capitalization271::SCOPES.iter().find(|scope| scope.unit == replay.unit)
+            .context("unknown epoch 271 diagnostic guard")?;
         guards.insert(271, guard_binding(
-            n, 271, capitalization271::GUARD, &replay.guard_booking, &replay.owner, device,
+            n, 271, scope.guard, &replay.guard_booking, &replay.owner, device,
         )?);
     }
     let disk_floor = guards
@@ -2849,7 +2856,7 @@ fn measure(
         "accepted_suffix_226_transition":suffix_226_transition,
         "accepted_assembly_226_transition":assembly_226_transition,
         "active_diagnostic_271_registration":live_replays.get(&271).map(|replay| &replay.reference),
-        "closed_diagnostic_271":closed_capitalization_271,
+        "closed_diagnostics_271":closed_271,
         "active_diagnostic_230_registration":live_replays.get(&230).map(|replay| &replay.reference),
         "active_restore_258_registration":live_replays.get(&258).filter(|r| r.unit == RESTORE_258.unit).map(|r| &r.reference),
         "active_replay_258_registration":live_replays.get(&258).filter(|r| r.unit == replay258::UNIT).map(|r| &r.reference),

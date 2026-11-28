@@ -679,10 +679,16 @@ impl RuntimeState {
         if slot != 117_072_004 {
             return Ok(Bank::new_from_parent(&self.bank, leader, slot));
         }
-        if matches!(
+        let compare_capitalization = matches!(
             env::var("JETSTREAMER_EPOCH271_COMPARE_CAPITALIZATION").as_deref(),
             Ok("1")
-        ) {
+        );
+        if compare_capitalization
+            || env::var_os("JETSTREAMER_EPOCH271_COMPARE_REWARD_BUDGET").is_some()
+        {
+            self.require_epoch271_voted_parent()?;
+        }
+        if compare_capitalization {
             self.trace_epoch271_parent_capitalization()?;
         }
         let directory = match env::var_os("JETSTREAMER_EPOCH271_STAKE_INPUT_DIR") {
@@ -756,14 +762,19 @@ impl RuntimeState {
     }
 
     #[cfg(feature = "epoch271-boundary-trace")]
-    fn trace_epoch271_parent_capitalization(&self) -> Result<(), String> {
-        const PARENT_SLOT: u64 = 117_071_999;
+    fn require_epoch271_voted_parent(&self) -> Result<(), String> {
         const VOTED_HASH: &str = "CpiM3jB7wSwJXEUsPmiRp13x6apw8cu1J5FBgiRXSNku";
         let bank = &self.bank;
-        let hash = bank.hash();
-        if bank.slot() != PARENT_SLOT || !bank.is_frozen() || hash.to_string() != VOTED_HASH {
-            return Err("epoch 271 capitalization trace requires the exact voted parent bank".into());
+        if bank.slot() != 117_071_999 || !bank.is_frozen() || bank.hash().to_string() != VOTED_HASH {
+            return Err("epoch 271 comparison requires the exact voted parent bank".into());
         }
+        Ok(())
+    }
+
+    #[cfg(feature = "epoch271-boundary-trace")]
+    fn trace_epoch271_parent_capitalization(&self) -> Result<(), String> {
+        let bank = &self.bank;
+        let hash = bank.hash();
         let tracked = bank.capitalization();
         let accounts = bank.accounts();
         let write_version = accounts.accounts_db.next_write_version();
@@ -779,7 +790,7 @@ impl RuntimeState {
         }
         eprintln!(
             "epoch271_parent_capitalization slot={} bank_hash={} tracked={} scanned={} accounts={} write_version={}",
-            PARENT_SLOT, hash, tracked, scanned, count, write_version
+            bank.slot(), hash, tracked, scanned, count, write_version
         );
         Ok(())
     }
