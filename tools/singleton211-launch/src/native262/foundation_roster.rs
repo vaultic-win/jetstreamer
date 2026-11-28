@@ -2247,7 +2247,7 @@ fn measure(
             &bridge_group
         }
         Some(Quote::Focused(spec, _)) if spec.unit == NEXT_HOURLY_266.unit => {
-            replay296::verify_cpu_group("32-39,96", &next_hourly_266_exclusive)?;
+            replay296::verify_cpu_group(NEXT_HOURLY_266.cpus, &next_hourly_266_exclusive)?;
             &next_hourly_266_exclusive
         }
         Some(Quote::Focused(spec, _)) if spec.epoch == 266 => {
@@ -2342,7 +2342,7 @@ fn measure(
     for replay in live_replays.values() {
         require_disjoint_cpus(epoch, exclusive, replay.unit, &replay.owner)?;
         if replay.unit == NEXT_HOURLY_266.unit {
-            replay296::verify_cpu_group("32-39,96", &next_hourly_266_exclusive)?;
+            replay296::verify_cpu_group(NEXT_HOURLY_266.cpus, &next_hourly_266_exclusive)?;
             ensure!(
                 exclusive.is_disjoint(&next_hourly_266_exclusive),
                 "epoch {epoch} overlaps the epoch 266 next hourly window's physical cores"
