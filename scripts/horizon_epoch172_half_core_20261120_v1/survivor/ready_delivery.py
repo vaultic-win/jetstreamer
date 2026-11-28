@@ -73,12 +73,13 @@ def raw_receipt(path, payload):
     return ref
 
 
-def reconcile(c, store, snapshot, refs, publishers, tool_sha, external_event):
+def reconcile(c, store, snapshot, refs, publishers, tool_sha, external_event, *,
+              receipt_specs=RECEIPTS, terminal_owner=terminal):
     statuses, ready, archives = snapshot
     completed = dict(c.fleet.get('retained_publication_completions', {}))
     for epoch in sorted(ready & publishers.keys()):
         key = str(epoch)
-        directory, length, archive_sha = RECEIPTS[epoch]
+        directory, length, archive_sha = receipt_specs[epoch]
         if key in completed:
             result = checked(completed[key])
             need(epoch not in statuses and archives.get(epoch) == (result['etag'], length)
@@ -87,7 +88,7 @@ def reconcile(c, store, snapshot, refs, publishers, tool_sha, external_event):
         archive = directory / f'epoch-{epoch}.r2.json'
         if not archive.exists():
             continue
-        owner = terminal(*publishers[epoch])
+        owner = terminal_owner(*publishers[epoch])
         if owner is None:
             continue
         archive_ref = bound(archive)
