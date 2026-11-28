@@ -8,6 +8,18 @@ pub const ACCOUNTS_ROOT: &str =
 pub const ACCOUNTS_CENSUS_SHA: &str =
     "4f479c60f59e89625cd271428d62c621906eb6aebc8e273253f238ec589f921c";
 pub const ACCOUNTS_ROSTER_SCHEMA: &str = "foundation-epoch288-shard-custody-roster-v1";
+pub const ACCOUNTS_PARK: &str = "holding-foundation-288-accounts-park";
+pub const ACCOUNTS_FLEET: &str = "/var/lib/jetstreamer/horizon288-accounts-custody-fleet-v1";
+pub const ACCOUNTS_ADMISSION: &str = "foundation-epoch288-shard-custody-admission-v1";
+pub const ACCOUNTS_LAUNCH: &str = "foundation-epoch288-shard-custody-launch-v1";
+mod accounts;
+
+pub(super) use accounts::active as active_accounts;
+pub use accounts::registration as accounts_registration;
+
+pub fn accounts_run_root(shard: u8) -> PathBuf {
+    Path::new(ACCOUNTS_ROOT).join(format!("shard-{shard}-run"))
+}
 pub const ROOT: &str = "/var/lib/jetstreamer/horizon288-full-partial-custody-hash-v1";
 pub const SOURCE_PROOF: &str = "7b57d40aeeb8103218477a00525e6bf32b771eaa16cbbe8e77da5a6b7de45d75";
 pub const TMPFS: &str = "/tmp/foundation-288-closed-custody";
@@ -42,6 +54,10 @@ pub(super) fn preparation() -> Result<Bound> {
 }
 
 pub(super) fn shard_preparation() -> Result<Bound> {
+    selected_shard().map(|(_, inspection)| inspection)
+}
+
+fn selected_shard() -> Result<(u8, Bound)> {
     let root = Path::new(ACCOUNTS_ROOT);
     let selection = root.join("selected-inspection.json");
     let selected = Bound::new(&selection, hash(&selection)?).sealed()?;
@@ -52,12 +68,13 @@ pub(super) fn shard_preparation() -> Result<Bound> {
     let census = Bound::new(root.join("shard-census.json"), ACCOUNTS_CENSUS_SHA);
     let original = census.sealed()?;
     let inspected = source.sealed()?;
-    let expected = &original["shards"][usize::try_from(shard)?];
+    let shard = u8::try_from(shard)?;
+    ensure!(shard < 4, "foreign epoch 288 shard selection");
+    let expected = &original["shards"][usize::from(shard)];
     let path = Path::new(text(&original, "source")?).join(shard.to_string());
     let meta = path.symlink_metadata()?;
     ensure!(
         selected["schema"] == "foundation-epoch288-selected-shard-inspection-v1"
-            && shard < 4
             && source.path == root.join(format!("shard-{shard}-inspection.json"))
             && inspected["schema"] == "foundation-epoch288-closed-shard-inspection-v1"
             && inspected["epoch"] == 288
@@ -77,30 +94,42 @@ pub(super) fn shard_preparation() -> Result<Bound> {
             && inspected["directory_identity"]["inode"] == meta.ino(),
         "epoch 288 shard inspection scope differs"
     );
-    Ok(source)
+    Ok((shard, source))
 }
 
 // This owner is priced by the native auxiliary census. Remove just its
 // observation from the replay join after binding it to the same process.
-pub(super) fn account_observation(rows: &mut Vec<Value>, owner: Option<&Value>) -> Result<()> {
-    let mut matches = rows
-        .iter()
-        .enumerate()
-        .filter(|(_, row)| row["phase"] == "private-holding" || row["unit"]["Id"] == UNIT);
+pub(super) fn account_observation(
+    rows: &mut Vec<Value>,
+    old: Option<&AuxiliaryOwner>,
+    shard: Option<&AuxiliaryOwner>,
+    n: &mut Native,
+) -> Result<()> {
+    let mut matches = rows.iter().enumerate().filter(|(_, row)| {
+        row["phase"] == "private-holding"
+            || matches!(row["unit"]["Id"].as_str(), Some(UNIT | ACCOUNTS_UNIT))
+    });
     let Some((index, row)) = matches.next() else {
         return Ok(());
+    };
+    let unit = text(&row["unit"], "Id")?;
+    let active = match unit {
+        UNIT => old,
+        ACCOUNTS_UNIT => shard,
+        _ => None,
     };
     ensure!(
         matches.next().is_none()
             && row["epoch"] == 288
             && row["phase"] == "private-holding"
-            && row["unit"]["Id"] == UNIT,
+            && matches!(unit, UNIT | ACCOUNTS_UNIT),
         "unexpected or duplicate Foundation private holding row"
     );
-    live::same_owner(
-        &row["unit"],
-        owner.context("epoch 288 sampled custody has no current owner")?,
-    )?;
+    if let Some(owner) = active {
+        live::same_owner(&row["unit"], &owner.owner)?;
+    } else {
+        accounts::closed_observation(n, unit, row)?;
+    }
     rows.remove(index);
     Ok(())
 }
@@ -194,9 +223,29 @@ mod tests {
         let parked = json!({"epoch":288,"phase":"private-holding","unit":owner});
         let replay = json!({"epoch":288,"phase":"replay"});
         let mut rows = vec![parked.clone(), replay.clone()];
-        assert!(account_observation(&mut rows, None).is_err());
-        assert!(account_observation(&mut vec![parked.clone(), parked], Some(&owner)).is_err());
-        account_observation(&mut rows, Some(&owner))?;
+        let dir = tempfile::tempdir()?;
+        let mut native = Native {
+            root: dir.path().into(),
+            counter: 0,
+            deadline: None,
+        };
+        let live = AuxiliaryOwner {
+            launch: Bound::new(Path::new("/test/launch.json"), "b".repeat(64)),
+            owner,
+            memory: MEMORY_BYTES,
+            ticks: 1,
+        };
+        assert!(account_observation(&mut rows, None, None, &mut native).is_err());
+        assert!(
+            account_observation(
+                &mut vec![parked.clone(), parked],
+                Some(&live),
+                None,
+                &mut native
+            )
+            .is_err()
+        );
+        account_observation(&mut rows, Some(&live), None, &mut native)?;
         assert_eq!(rows, vec![replay]);
         Ok(())
     }

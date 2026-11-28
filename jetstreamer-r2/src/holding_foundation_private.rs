@@ -1021,6 +1021,10 @@ async fn restore(client: &Client, p: RestoreSpec, spec: &Bound) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn launch_288_accounts() -> Result<()> {
+    accounts288::launch::run()
+}
+
 pub(super) fn command(s: &str) -> bool {
     if partial288::command(s) || accounts288::command(s) {
         return true;

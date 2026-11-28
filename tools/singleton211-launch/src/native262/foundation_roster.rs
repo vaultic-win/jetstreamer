@@ -1747,9 +1747,17 @@ fn measure(
         .contains(holding288::UNIT)
         .then(|| holding288::active(n))
         .transpose()?;
+    let active_accounts_288 = before
+        .contains(holding288::ACCOUNTS_UNIT)
+        .then(|| holding288::active_accounts(n))
+        .transpose()?;
+    ensure!(
+        active_holding_288.is_none() || active_accounts_288.is_none(),
+        "epoch 288 custody stages overlap"
+    );
     ensure!(
         !matches!(&quote, Some(Quote::Holding288(_) | Quote::Accounts288(_)))
-            || (active_holding_288.is_none() && !before.contains(holding288::ACCOUNTS_UNIT)),
+            || (active_holding_288.is_none() && active_accounts_288.is_none()),
         "epoch 288 custody is already running"
     );
     let active_verifier_226 = before
@@ -1772,6 +1780,7 @@ fn measure(
     let auxiliary = [
         (holding296::UNIT, active_holding_296.as_ref()),
         (holding288::UNIT, active_holding_288.as_ref()),
+        (holding288::ACCOUNTS_UNIT, active_accounts_288.as_ref()),
         (assembly226::VERIFY_UNIT, active_verifier_226.as_ref()),
         (restore266::UNIT, active_restore_266.as_ref()),
         (capture266::UNIT, active_capture_266.as_ref()),
@@ -1873,7 +1882,7 @@ fn measure(
     let mut closed_predecessor_266 = None;
     let mut closed_window_266 = None;
     let rows = admission_fleet["active"].as_array_mut().context("Foundation active roster")?;
-    holding288::account_observation(rows, active_holding_288.as_ref().map(|park| &park.owner))?;
+    holding288::account_observation(rows, active_holding_288.as_ref(), active_accounts_288.as_ref(), n)?;
     assembly226::verification::account_observation(n, rows, active_verifier_226.as_ref())?;
     if quote.is_some()
         && !live_replays.contains_key(&226)
@@ -2181,7 +2190,7 @@ fn measure(
             recorded.insert(unit.to_owned(), (aux.owner.clone(), aux.memory, aux.ticks));
         }
     }
-    if active_holding_288.is_some() {
+    if active_holding_288.is_some() || active_accounts_288.is_some() {
         ensure!(
             exclusive.is_disjoint(&holding_exclusive),
             "epoch {epoch} overlaps the epoch 288 custody physical cores"
@@ -2483,7 +2492,7 @@ fn measure(
         .values()
         .try_fold(0, |total, replay| capacity::add(total, replay.receipt_disk))?;
     let holding_296_disk = active_holding_296.as_ref().map_or(0, |_| holding296::RECEIPT_DISK);
-    let holding_288_disk = active_holding_288.as_ref().map_or(0, |_| holding288::RECEIPT_BYTES);
+    let holding_288_disk = active_holding_288.as_ref().or(active_accounts_288.as_ref()).map_or(0, |_| holding288::RECEIPT_BYTES);
     let verification_226_disk = active_verifier_226.as_ref().map_or(0, |_| assembly226::RECEIPTS);
     let restore_266_disk = active_restore_266.as_ref().map_or(0, |_| restore266::RECEIPT_DISK);
     let interval_141_disk = active_interval_141.len() as u64 * interval141::DISK;
@@ -2722,6 +2731,7 @@ fn measure(
         "active_replay_260_registration":live_replays.get(&260).filter(|r| r.unit == replay260::UNIT).map(|r| &r.reference),
         "closed_delivery_257":closed_257,
         "active_holding_296_launch":active_holding_296.as_ref().map(|holding| &holding.launch),
+        "active_accounts_288_launch":active_accounts_288.as_ref().map(|row| &row.launch),
         "active_holding_288_launch":active_holding_288.as_ref().map(|holding| &holding.launch),
         "active_restore_266_launch":active_restore_266.as_ref().map(|restore| &restore.launch),
         "active_capture_266_producer":active_capture_266.as_ref().map(|capture| &capture.launch),
@@ -2940,6 +2950,13 @@ pub fn quote_226_verification() -> Result<Value> {
     let mut native = witness_226(Path::new(assembly226::STATE))?;
     let terminal = assembly226::closed(&mut native)?;
     measure(&mut native, None, Some(Quote::Verify226(terminal)))
+}
+
+/// Price the selected epoch 288 shard while the caller holds the cadence lock.
+pub fn quote_288_accounts() -> Result<Value> {
+    let mut native = witness_226(Path::new(holding288::ACCOUNTS_ROOT))?;
+    let proof = holding288::shard_preparation()?;
+    measure(&mut native, None, Some(Quote::Accounts288(proof)))
 }
 
 pub fn quote_226_suffix(drain_path: &Path, drain_sha256: &str) -> Result<Value> {

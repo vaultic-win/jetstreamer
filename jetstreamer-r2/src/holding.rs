@@ -6,6 +6,9 @@ mod foundation_private;
 pub(super) fn foundation_private_command(action: &str) -> bool {
     foundation_private::command(action)
 }
+pub(super) fn launch_288_accounts() -> Result<()> {
+    foundation_private::launch_288_accounts()
+}
 use serde_json::json;
 use std::os::unix::fs::PermissionsExt;
 #[path = "holding_epoch136.rs"]

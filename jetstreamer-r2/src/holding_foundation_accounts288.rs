@@ -2,14 +2,18 @@
 use super::*;
 use appendvec292::tree;
 use horizon_singleton211_launch::native262::foundation_roster::holding288::{
-    ACCOUNTS_CENSUS_SHA, ACCOUNTS_ROOT as STATE288, ACCOUNTS_ROSTER_SCHEMA, ACCOUNTS_UNIT as UNIT,
-    CPUS, MEMORY_BYTES, RECEIPT_BYTES, TMPFS, TMPFS_BYTES,
+    ACCOUNTS_ADMISSION, ACCOUNTS_CENSUS_SHA, ACCOUNTS_PARK, ACCOUNTS_ROOT as STATE288,
+    ACCOUNTS_ROSTER_SCHEMA, ACCOUNTS_UNIT as UNIT, CPUS, MEMORY_BYTES, RECEIPT_BYTES, TMPFS,
+    TMPFS_BYTES, accounts_registration, accounts_run_root,
 };
 use std::os::unix::fs::DirBuilderExt;
 use std::process::{Command, Stdio};
 
+#[path = "holding_foundation_accounts288_launch.rs"]
+pub(super) mod launch;
+
 pub(super) const CHECK: &str = "holding-foundation-288-accounts-check";
-pub(super) const PARK: &str = "holding-foundation-288-accounts-park";
+pub(super) const PARK: &str = ACCOUNTS_PARK;
 const FORMAT: &str = "openpgp-aes256-gnu-sparse-pax-zstd-epoch288-shard";
 const MAX_BUNDLE: u64 = 72 << 30;
 const CIPHER_OVERHEAD: u64 = 1 << 30;
@@ -27,6 +31,7 @@ struct InspectPlan {
 struct ParkPlan {
     schema: String,
     mapping: Bound,
+    shard: u8,
     admission: Bound,
 }
 
@@ -321,9 +326,12 @@ fn wire_intent(
 pub(super) async fn park(value: Value, spec: &Bound) -> Result<()> {
     let plan: ParkPlan = serde_json::from_value(value)?;
     mapping(&plan.mapping)?;
+    let run_root = accounts_run_root(plan.shard);
     ensure!(
         plan.schema == "foundation-epoch288-shard-park-plan-v1"
-            && plan.admission.path == Path::new(STATE288).join("admission.json"),
+            && plan.shard < 4
+            && spec.path == run_root.join("park.json")
+            && plan.admission.path == run_root.join("admission.json"),
         "foreign 288 shard park"
     );
     let admission = saved(&plan.admission)?;
@@ -341,7 +349,9 @@ pub(super) async fn park(value: Value, spec: &Bound) -> Result<()> {
             .context("missing admitted 288 shard")?,
     )?;
     ensure!(
-        admission["schema"] == "foundation-epoch288-shard-custody-admission-v1"
+        admission["schema"] == ACCOUNTS_ADMISSION
+            && admission["shard"] == plan.shard
+            && number == plan.shard
             && admission["unit"] == UNIT
             && admission["publication_authorized"] == false
             && admission["retirement_authorized"] == false
@@ -354,6 +364,26 @@ pub(super) async fn park(value: Value, spec: &Bound) -> Result<()> {
             && cap["candidate_disk_bytes"] == RECEIPT_BYTES,
         "epoch 288 shard lacks an admitted complete fleet fit"
     );
+    accounts229::admitted_scope(UNIT, MEMORY_BYTES)?;
+    let invocation = env::var("INVOCATION_ID")?;
+    let registered = run_root.join("park-launch.json");
+    let deadline = std::time::Instant::now() + Duration::from_secs(45);
+    while !registered.try_exists()? {
+        ensure!(
+            std::time::Instant::now() < deadline,
+            "epoch 288 shard has no live custody registration"
+        );
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    let (registration, owner) = accounts_registration(number)?;
+    ensure!(
+        registration["path"] == json!(registered)
+            && owner["spec"] == json!(spec)
+            && owner["admission"] == json!(plan.admission)
+            && owner["actual"]["InvocationID"] == invocation
+            && owner["actual"]["MainPID"] == std::process::id().to_string(),
+        "epoch 288 shard is outside the registered custody invocation"
+    );
     let shard = Shard::open(number)?;
     let before = shard.snapshot()?;
     ensure!(
@@ -361,7 +391,6 @@ pub(super) async fn park(value: Value, spec: &Bound) -> Result<()> {
             && fit["filesystem_device"] == expected["directory_identity"]["device"],
         "epoch 288 shard identity changed before packing"
     );
-    accounts229::admitted_scope(UNIT, MEMORY_BYTES)?;
     let process_status = fs::read_to_string("/proc/self/status")?;
     ensure!(
         process_status.lines().any(|line| line

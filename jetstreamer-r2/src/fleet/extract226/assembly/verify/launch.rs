@@ -83,13 +83,36 @@ fn release() -> Result<Value> {
         "epoch 226 verification fleet release differs"
     );
     let control = Path::new(drain::CYCLE_LOCK).with_file_name("cycle.py");
-    suffix::bytes(&release["controller"], &control, 1 << 20)?;
     let image = Path::new(spec::VERIFY_IMAGE);
-    ensure!(
-        env::current_exe()? == image,
-        "epoch 226 verification launcher is outside its release"
-    );
     suffix::bytes(&release["runner"], image, 128 << 20)?;
+    let current = env::current_exe()?;
+    if current == image {
+        suffix::bytes(&release["controller"], &control, 1 << 20)?;
+    } else {
+        use horizon_singleton211_launch::native262::foundation_roster::holding288::ACCOUNTS_FLEET;
+        let root = Path::new(ACCOUNTS_FLEET);
+        ensure!(
+            current == root.join("jetstreamer-r2"),
+            "epoch 226 launcher outside accepted fleet tools"
+        );
+        let successor = suffix::document(&root.join("acceptance.json"))?;
+        ensure!(
+            successor["schema"] == "foundation-epoch288-accounts-custody-fleet-release-v1"
+                && successor["predecessor_226"]
+                    == private157::file_binding(Path::new(spec::VERIFY_RELEASE))?
+                && successor["previous_controller"] == release["controller"]
+                && successor["previous_native_binding"] == release["native_binding"]
+                && successor["publication_authorized"] == false,
+            "epoch 226 verification cadence successor is outside the accepted release"
+        );
+        suffix::bytes(&successor["runner"], &current, 128 << 20)?;
+        suffix::bytes(&successor["controller"], &control, 1 << 20)?;
+        suffix::bytes(
+            &successor["native_binding"],
+            &control.with_file_name("native_binding_replays.py"),
+            1 << 20,
+        )?;
+    }
     let evidence = PathBuf::from(
         release["sandbox"]["path"]
             .as_str()

@@ -1,0 +1,100 @@
+--- cycle.py
++++ cycle.py
+@@ -190,6 +190,7 @@
+ import diagnostic226_assembly
+ import holding288_resource
+ import verification226_resource
++import accounts288_resource
+ import diagnostic296_meter
+ import publication_handoff
+ import delivery261
+@@ -260,14 +261,28 @@
+     assert release['claim'] == ref(V / 'horizon257-current-reader-delivery-v1/pipeline-claim.json')
+     return Path(publication_handoff.checked_image(release[kind]))
+ 
++def accounts288_rss_release():
++    root = accounts288_resource.RELEASE
++    release = bound(sealed_226_file(root / "acceptance.json"))
++    assert release["schema"] == "foundation-epoch288-accounts-custody-fleet-release-v1"
++    assert release["publication_authorized"] is False
++    assert release["controller"] == sealed_226_file(Path(__file__))
++    assert release["native_binding"] == sealed_226_file(Path(__file__).with_name("native_binding_replays.py"))
++    assert release["configuration"] == sealed_226_file(Path(accounts288_resource.__file__))
++    assert release["runner"]["path"] == str(root / "jetstreamer-r2")
++    assert release["observer"]["path"] == str(root / "jetstreamer-horizon-observe")
++    return release
++
+ def verification226_rss_release():
+     document = verification226_resource.ROOT / "acceptance.json"
+     release = bound(sealed_226_file(document))
+     assert release["schema"] == "foundation-epoch226-verification-fleet-release-v1"
+     assert release["publication_authorized"] is False
+-    assert release["controller"] == sealed_226_file(Path(__file__))
++    successor = accounts288_rss_release()
++    assert successor["predecessor_226"] == sealed_226_file(document)
++    assert successor["previous_controller"] == release["controller"]
++    assert successor["previous_native_binding"] == release["native_binding"]
+     assert release["configuration"] == sealed_226_file(Path(verification226_resource.__file__))
+-    assert release["native_binding"] == sealed_226_file(Path(__file__).with_name("native_binding_replays.py"))
+     assert release["runner"]["path"] == str(verification226_resource.ROOT / "jetstreamer-r2")
+     assert release["observer"]["path"] == str(verification226_resource.ROOT / "jetstreamer-horizon-observe")
+     return release
+@@ -296,6 +311,8 @@
+     return release
+ 
+ def observe_image():
++    if any(row["unit"] == accounts288_resource.UNIT for row in cfg.get("native_input_diagnostics", [])):
++        return Path(publication_handoff.checked_image(accounts288_rss_release()["observer"]))
+     if any(row["unit"] == verification226_resource.UNIT for row in cfg.get("native_input_diagnostics", [])):
+         return Path(publication_handoff.checked_image(verification226_rss_release()["observer"]))
+     if any(row["unit"] == holding288_resource.UNIT for row in cfg.get("native_input_diagnostics", [])):
+@@ -496,7 +513,7 @@
+     if native262_origin is not None:
+         native262_cadence.configure(cfg, native262_origin)
+     native_resources = (diagnostic226_assembly.configuration() + holding288_resource.configuration()
+-                        + verification226_resource.configuration())
++                        + verification226_resource.configuration() + accounts288_resource.configuration())
+     if native_resources:
+         cfg.setdefault("native_input_diagnostics", []).extend(native_resources)
+     for epoch, registration in current_reader_deliveries.items():
+@@ -1391,6 +1408,12 @@
+         candidates = (verifier_release["predecessor_fleet"], holding_rss_release()["fleet"])
+         assert str(fleet_image) in {publication_handoff.checked_image(image) for image in candidates}
+         fleet_image = Path(publication_handoff.checked_image(verifier_release["runner"]))
++    if accounts288_resource.register(plan):
++        accounts_release = accounts288_rss_release()
++        verifier_release = verification226_rss_release()
++        allowed = (verifier_release["runner"], verifier_release["predecessor_fleet"], holding_rss_release()["fleet"])
++        assert str(fleet_image) in {publication_handoff.checked_image(image) for image in allowed}
++        fleet_image = Path(publication_handoff.checked_image(accounts_release["runner"]))
+     active_private_intervals = set()
+     for ordinal, cohort_label in ((2, "-private141"), (3, "-private141-third"), (4, "-private141-fourth"), (5, "-private141-fifth"), (6, "-private141-sixth"), (7, "-private141-seventh"), (8, "-private141-eighth")):
+         interval141_launch = V / f"horizon141-foundation-interval{ordinal}-runtime-v1/replay-launch.json"
+@@ -1431,7 +1454,8 @@
+                 and not diagnostic226_suffix.owns(r) and not diagnostic226_assembly.owns(r)
+                 and not diagnostic230_checkpoint_continuation.owns(r)
+                 and not diagnostic296_meter.owns(r) and not native262_cadence.owns(r)
+-                and not holding288_resource.owns(r) and not verification226_resource.owns(r)]
++                and not holding288_resource.owns(r) and not verification226_resource.owns(r)
++                and not accounts288_resource.owns(r)]
+     ordinary = [row for row in ordinary
+                 if not (row['epoch'] == 257 and row['phase'] == 'upload-readback'
+                         and row["unit"]["Id"] in (delivery257_retry.PREVIOUS_UNIT, delivery257_retry.UNIT))]
+--- native_binding_replays.py
++++ native_binding_replays.py
+@@ -49,6 +49,7 @@
+ import native262_cadence
+ import holding288_resource
+ import verification226_resource
++import accounts288_resource
+ diagnostic_handlers = (diagnostic229, diagnostic229_bounded, diagnostic229_bounded_retry, diagnostic271_trace, diagnostic271_europe, diagnostic271_boundary, diagnostic271_reward_tuples, diagnostic271_stake_inputs, diagnostic230_slot_hashes, diagnostic230_bank_trace, diagnostic288_shrink_debt, diagnostic229_slot_hash_ram, diagnostic230_program_demotion_ram, diagnostic230_checkpoint_continuation, diagnostic229_bank_delta, diagnostic226_suffix, diagnostic226_assembly, diagnostic296_meter)
+ ordinary = [r for r in f['active'] if r not in sample_publishers and r not in extract226
+             and not (r['epoch'] == 257 and r['phase'] == 'upload-readback'
+@@ -57,6 +58,7 @@
+             and not native262_cadence.owns(r)
+             and not holding288_resource.owns(r)
+             and not verification226_resource.owns(r)
++            and not accounts288_resource.owns(r)
+             and not any(handler.owns(r) for handler in diagnostic_handlers)]
+ guarded_replays.validate_fleet(ordinary, bound(obs)['replays'])
+ live = {int(k): v for k, v in states['active_claims'].items()}

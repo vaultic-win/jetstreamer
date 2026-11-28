@@ -188,7 +188,7 @@ pub(super) fn drained_tree(path: &Path, budget: &mut usize) -> Result<()> {
 // Preserve path/argv/ignore_errors byte identity; only PID1's display history
 // may clear on daemon-reload. This follows pipeline_status::same_exec_start,
 // without its equal-string shortcut for malformed command framing.
-fn command_identity(value: &str) -> Result<&str> {
+pub(super) fn command_identity(value: &str) -> Result<&str> {
     let identity = periodic::stable_command(value)?;
     ensure!(
         value.matches(" ; start_time=").count() == 1 && identity.matches(" ; argv[]=").count() == 1,
