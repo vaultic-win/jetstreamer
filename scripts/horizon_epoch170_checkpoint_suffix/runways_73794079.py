@@ -38,10 +38,11 @@ def scan172(whole):
              and not group.exists(),"unreconciled 172 verifier")
         result=subprocess.check_output(["journalctl","-q","--no-pager","-o","json","_PID=1","_UID=0",
             "UNIT="+unit,"INVOCATION_ID="+started["invocation"]],text=True)
+        success = "7ad2d189f7e94e70a38c781354912448"
         exits=[row for line in result.splitlines() if (row:=json.loads(line)).get("MESSAGE_ID") in
-               ("7ad2d189f7e94e70a38c781354912448","be02cf6855d2428ba40df7e9d022f03d")]
+               (success,"d9b373ed55a64feb8242e02dbe79a49c")]
         need(len(exits)==1,"missing 172 verifier terminal after drain")
-        charged = False
+        charged = exits[0]["MESSAGE_ID"] != success
     return dict(started=ref,admission=started["admission"],charged=charged,ram=cost["ram_bytes"] if charged else 0,
                 home=cost["home_bytes"] if charged else 0,cpu_on_retained_booking=cost["cpu_quota_micros"] if charged else 0)
 

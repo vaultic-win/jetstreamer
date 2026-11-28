@@ -239,7 +239,14 @@ if __name__ == "__main__":
     op.add_argument("directory", type=Path)
     args = parser.parse_args()
     os.umask(0o077)
-    if args.action == "qualify":
+    if args.action == "qualify" and args.bootstrap_slot == 73_794_079:
+        import fcntl
+        sys.path.insert(0,str(HERE))
+        from stage_adjacent_hourly170 import LOCK
+        with LOCK.open("rb") as operation:
+            fcntl.flock(operation,fcntl.LOCK_EX)
+            result = qualify(args.price_sha, args.owner_sha, args.output, args.bootstrap_slot)
+    elif args.action == "qualify":
         result = qualify(args.price_sha, args.owner_sha, args.output, args.bootstrap_slot)
     elif args.action == "cutover":
         result = cutover_check(args.directory, args.fleet)
