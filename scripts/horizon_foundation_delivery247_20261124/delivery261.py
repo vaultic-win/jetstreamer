@@ -12,8 +12,15 @@ PREPARATION = V / "horizon261-current-reader-preparation-v1"
 RELEASE = V / "horizon261-delivery-fleet-v1"
 UNIT = "horizon-upload-261-current-reader-v1.service"
 STATE226 = Path("/home/sol/.jetstreamer-private/horizon226-publication-v1")
-RELEASE226 = Path("/home/sol/.jetstreamer-private/horizon226-delivery-fleet-v1")
+RELEASE226 = Path("/home/sol/.jetstreamer-private/horizon226-delivery-fleet-v2")
 UNIT226 = "horizon-upload-226-current-reader-v1.service"
+STATE262 = V / "horizon262-current-reader-delivery-v1"
+RELEASE262 = Path("/home/sol/.jetstreamer-private/horizon262-delivery-fleet-v1")
+UNIT262 = "horizon-upload-262-current-reader-v1.service"
+PLAN262 = {
+    "path": str(V / "horizon262-current-reader-preparation-v1/epoch-262-plan.json"),
+    "sha256": "a8718fb62b04f6d2f13b3bbccfb99be7b48fe607c0d273cb8014fbbdc0ce4efe",
+}
 PLAN = {
     "path": str(PREPARATION / "epoch-261-plan.json"),
     "sha256": "e0b08c8ffdd57dba7d3e24cb4bb24990aae95d88d9ec2e577a4962899c5736f1",
@@ -26,6 +33,8 @@ def scope(epoch):
         return STATE226, STATE226, UNIT226, ref(plan) if plan.is_file() else None
     if epoch == 261:
         return STATE, PREPARATION, UNIT, PLAN
+    if epoch == 262:
+        return STATE262, STATE262, UNIT262, PLAN262
     assert epoch == 252
     return (V / "horizon252-current-reader-delivery-v1",
             V / "horizon252-current-reader-preparation-v2",
@@ -54,6 +63,12 @@ def registered(epoch=261):
         assert handoff["epoch"] == epoch and handoff["reader_plan"] == reader
         assert handoff["archive_copy_bytes"] == booking["archive_copy_bytes"] == 0
         assert launch["argv"] == handoff["ordinary_upload_argv"]
+    if epoch == 262:
+        handoff = bound(booking["handoff"])
+        assert handoff["schema"] == "foundation-epoch262-local-delivery-handoff-v1"
+        assert handoff["epoch"] == epoch and handoff["read_plan"] == reader
+        assert handoff["terminal"] == bound(booking["closed_producer"])
+        assert launch["argv"] == booking["argv"] and booking["staging_copy_required"] is False
     assert booking["reader_plan"] == reader and launch["booking"] == booking_ref
     assert launch["owner"]["InvocationID"] == claim["invocation_id"]
     assert launch["owner"]["Id"] == unit and launch["owner"]["ExecStart"] == claim["expected_exec_start"]
@@ -102,7 +117,8 @@ def refresh(previous, sample, cycle, registration, epoch=261):
 
 def image(kind, name, epoch=261):
     _, _, _, reader = scope(epoch)
-    directory = {226: RELEASE226, 252: V / "horizon252-delivery-fleet-v3", 261: RELEASE}[epoch]
+    directory = {226: RELEASE226, 252: V / "horizon252-delivery-fleet-v3",
+                 261: RELEASE, 262: RELEASE262}[epoch]
     release = bound(ref(directory / "acceptance.json"))
     assert release["schema"] == f"foundation-epoch{epoch}-delivery-fleet-release-v1"
     if epoch != 226:
@@ -157,6 +173,14 @@ def collect(registration, statuses, record, epoch=261):
         producer = bound(booking["closed_producer"])
         assert producer["epoch"] == epoch and producer["state"] == "local-cohort-committed"
         prior_owner = dict(unit=producer["unit"], invocation_id=producer["invocation_id"])
+    if epoch == 262:
+        producer = bound(booking["closed_producer"])
+        status_owner = bound(bound(statuses[epoch])["intent"])["owner"]
+        if status_owner.get("claim") is None:
+            assert producer["epoch"] == epoch and producer["state"] == "local-cohort-committed"
+            assert (status_owner["Id"], status_owner["InvocationID"]) == (
+                producer["unit"], producer["invocation_id"])
+            prior_owner = status_owner
     spec = dict(bucket=receipt["bucket"], archive_directory=str(Path(source["path"]).parent),
                 receipt_directory=str(archive.parent))
     terminal = publication_handoff.terminal_evidence(claim)

@@ -1,0 +1,81 @@
+--- a/cycle.py
++++ b/cycle.py
+@@ -197,7 +197,8 @@
+ delivery_261 = delivery261.registered()
+ delivery_252 = delivery261.registered(252)
+ delivery_226 = delivery261.registered(226)
+-current_reader_deliveries = {226: delivery_226, 252: delivery_252, 261: delivery_261}
++delivery_262 = delivery261.registered(262)
++current_reader_deliveries = {226: delivery_226, 252: delivery_252, 261: delivery_261, 262: delivery_262}
+ import delivery257_retry
+ retry_257 = delivery257_retry.registered()
+ if retry_257 is not None and 257 in statuses:
+@@ -268,6 +269,9 @@
+         return None
+     release = bound(sealed_226_file(document))
+     assert release["schema"] == "foundation-epoch226-delivery-fleet-release-v1"
++    prior = sealed_226_file(Path("/home/sol/.jetstreamer-private/horizon226-delivery-fleet-v1/acceptance.json"))
++    assert release["predecessor_226"] == prior
++    assert release["preflight"] == bound(prior)["preflight"]
+     assert release["predecessor_288"] == sealed_226_file(accounts_document)
+     assert release["previous_controller"] == accounts_release["controller"]
+     assert release["previous_native_binding"] == accounts_release["native_binding"]
+@@ -329,6 +333,9 @@
+     return release
+
+ def observe_image():
++    if cfg.get("delivery262_claim"):
++        accounts288_rss_release()
++        return Path(delivery261.image("observer", "jetstreamer-horizon-observe", 262))
+     verifying_226 = any(row["unit"] == verification226_resource.UNIT
+                         for row in cfg.get("native_input_diagnostics", []))
+     if cfg.get('delivery226_claim') or (verifying_226 and (delivery261.RELEASE226 / "acceptance.json").is_file()):
+@@ -1445,6 +1452,10 @@
+         delivery261.register_fleet(plan, delivery_226, bool(cfg.get(claim_key(226))) and 226 not in closed, add, 226)
+         fleet_image = Path(delivery261.image('fleet', 'jetstreamer-r2', 226))
+         cohort += "-delivery226"
++    if delivery_262 is not None:
++        delivery261.register_fleet(plan, delivery_262, bool(cfg.get(claim_key(262))) and 262 not in closed, add, 262)
++        fleet_image = Path(delivery261.image("fleet", "jetstreamer-r2", 262))
++        cohort += "-delivery262"
+     active_private_intervals = set()
+     for ordinal, cohort_label in ((2, "-private141"), (3, "-private141-third"), (4, "-private141-fourth"), (5, "-private141-fifth"), (6, "-private141-sixth"), (7, "-private141-seventh"), (8, "-private141-eighth")):
+         interval141_launch = V / f"horizon141-foundation-interval{ordinal}-runtime-v1/replay-launch.json"
+@@ -1578,7 +1589,7 @@
+                     wd.mkdir(mode=0o700, exist_ok=True)
+                     record(wd / 'completion.json', bound(previous))
+             continue
+-        if e in native260262_status.LANES:
++        if e in native260262_status.LANES and not cfg.get(claim_key(e)):
+             if e in replays:
+                 native260262_status.refresh(e, previous, sample, ref(obs), out / str(e), image('jetstreamer-r2'))
+             else:
+--- a/native_binding_replays.py
++++ b/native_binding_replays.py
+@@ -54,7 +54,7 @@
+ ordinary = [r for r in f['active'] if r not in sample_publishers and r not in extract226
+             and not (r['epoch'] == 257 and r['phase'] == 'upload-readback'
+                      and r["unit"]["Id"] in (delivery257_retry.PREVIOUS_UNIT, delivery257_retry.UNIT))
+-            and not any(delivery261.owns(r, e) for e in (226, 252, 261))
++            and not any(delivery261.owns(r, e) for e in (226, 252, 261, 262))
+             and not native262_cadence.owns(r)
+             and not holding288_resource.owns(r)
+             and not verification226_resource.owns(r)
+@@ -65,7 +65,7 @@
+ previously_closed = {int(k): bound(v)['claim'] for k, v in states['completed_publications'].items()}
+ if 257 in previously_closed:
+     assert previously_closed.pop(257) == states["retry_257_claim"]
+-for epoch in (226, 252, 261):
++for epoch in (226, 252, 261, 262):
+     if epoch in previously_closed:
+         assert previously_closed.pop(epoch) == states[f'delivery_{epoch}_claim']
+ failed = {int(k): v["claim"] for k,v in states.get('failed_publications',{}).items()}
+@@ -82,7 +82,7 @@
+ closed=publication_handoff.collect(original,statuses,root,record,definitions)
+ if "257" in states["completed_publications"]:
+     closed[257] = states["completed_publications"]["257"]
+-for epoch in (226, 252, 261):
++for epoch in (226, 252, 261, 262):
+     if str(epoch) in states['completed_publications']:
+         closed[epoch] = states['completed_publications'][str(epoch)]
+ publishers=[r for r in sample_publishers if r['epoch'] not in closed]

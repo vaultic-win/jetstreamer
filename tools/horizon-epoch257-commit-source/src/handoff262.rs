@@ -5,6 +5,8 @@ use super::{
 };
 use std::os::fd::AsRawFd;
 
+pub(super) mod delivery;
+
 const PREPARATION: &str =
     "/var/lib/jetstreamer/horizon262-current-reader-preparation-v1/preparation.json";
 const PREPARATION_SHA: &str = "09f53a3bb746fce8dd87d20dcf4e66460cb213ed028ac7fb17470a18de90acf9";
@@ -19,6 +21,23 @@ const TIMER_FIELDS: &str = "LoadState,ActiveState,InvocationID,Unit,Job";
 const CADENCE_LOCK: &str =
     "/var/lib/jetstreamer/horizon-seven-publication-controller-v222/cycle.lock";
 const DIRECTORY: &str = "/var/lib/jetstreamer/horizon262-local-delivery-handoff-v1";
+
+fn cadence_lock() -> Result<fs::File> {
+    let cadence = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(CADENCE_LOCK)?;
+    let meta = cadence.metadata()?;
+    ensure!(
+        meta.is_file()
+            && meta.uid() == 0
+            && meta.nlink() == 1
+            && meta.mode() & 0o077 == 0
+            && unsafe { libc::flock(cadence.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0,
+        "Foundation cadence is busy or its lock changed"
+    );
+    Ok(cadence)
+}
 
 pub(super) fn run() -> Result<Value> {
     ensure!(
@@ -63,19 +82,7 @@ pub(super) fn run() -> Result<Value> {
         "uncommitted epoch 262 source"
     );
 
-    let cadence = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(CADENCE_LOCK)?;
-    let meta = cadence.metadata()?;
-    ensure!(
-        meta.is_file()
-            && meta.uid() == 0
-            && meta.nlink() == 1
-            && meta.mode() & 0o077 == 0
-            && unsafe { libc::flock(cadence.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0,
-        "Foundation cadence is busy or its lock changed"
-    );
+    let _cadence = cadence_lock()?;
     let directory = Path::new(DIRECTORY);
     let _handoff = receipt_lock(directory)?;
     ensure!(

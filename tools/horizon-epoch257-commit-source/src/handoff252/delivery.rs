@@ -43,7 +43,7 @@ fn strings(value: &Value) -> Result<Vec<&str>> {
         .collect()
 }
 
-fn write_json(path: &Path, value: &Value) -> Result<Value> {
+pub(crate) fn write_json(path: &Path, value: &Value) -> Result<Value> {
     let bytes = serde_json::to_vec_pretty(value)?;
     if path.try_exists()? {
         ensure!(
@@ -125,7 +125,7 @@ pub(crate) fn check_installed_deployment() -> Result<Value> {
     check_deployment(&profile["reader_plan"])
 }
 
-fn recheck_fit(quote: &Value) -> Result<()> {
+pub(crate) fn recheck_fit(quote: &Value, cohort: &Cohort) -> Result<()> {
     let age = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)?
         .as_secs()
@@ -134,7 +134,8 @@ fn recheck_fit(quote: &Value) -> Result<()> {
     let fit = &quote["capacity"];
     ensure!(
         age <= 90 && fit["fits"] == true,
-        "stale or unfunded epoch 252 delivery quote"
+        "stale or unfunded epoch {} delivery quote",
+        cohort.epoch
     );
     let mut required = number(fit, "required_remaining_memory_bytes")?;
     let owners = quote["owners"].as_object().context("quoted peers")?;
@@ -169,7 +170,8 @@ fn recheck_fit(quote: &Value) -> Result<()> {
     let expected = owners.keys().map(String::as_str).collect::<BTreeSet<_>>();
     ensure!(
         live == expected,
-        "epoch 252 fleet changed: {:?}",
+        "epoch {} fleet changed: {:?}",
+        cohort.epoch,
         live.symmetric_difference(&expected).collect::<Vec<_>>()
     );
     for (unit, row) in owners {
@@ -187,14 +189,16 @@ fn recheck_fit(quote: &Value) -> Result<()> {
         ] {
             ensure!(
                 current[key] == row["systemd"][key],
-                "booked epoch 252 peer {unit} changed {key}"
+                "booked epoch {} peer {unit} changed {key}",
+                cohort.epoch
             );
         }
         ensure!(
             current["Job"] == ""
                 && process_ticks(text(&current, "MainPID")?.parse()?)?
                     == number(row, "process_start_ticks")?,
-            "epoch 252 peer {unit} has a queued job or a different process"
+            "epoch {} peer {unit} has a queued job or a different process",
+            cohort.epoch
         );
         required = required
             .checked_add(
@@ -209,7 +213,8 @@ fn recheck_fit(quote: &Value) -> Result<()> {
                 == json!({
                     "ActiveState":"active","InvocationID":row["timer_invocation_id"],"Unit":row["unit"]
                 }),
-            "booked epoch 252 peer guard changed"
+            "booked epoch {} peer guard changed",
+            cohort.epoch
         );
     }
     let meminfo = fs::read_to_string("/proc/meminfo")?;
@@ -222,9 +227,10 @@ fn recheck_fit(quote: &Value) -> Result<()> {
     let mut disk = MaybeUninit::<libc::statvfs>::uninit();
     ensure!(
         fs::metadata(FILESYSTEM)?.dev() == number(quote, "filesystem_device")?
-            && fs::metadata(EPOCH_252.run)?.dev() == number(quote, "filesystem_device")?
+            && fs::metadata(cohort.run)?.dev() == number(quote, "filesystem_device")?
             && unsafe { libc::statvfs(c"/var/lib/jetstreamer".as_ptr(), disk.as_mut_ptr()) } == 0,
-        "cannot bind the epoch 252 filesystem"
+        "cannot bind the epoch {} filesystem",
+        cohort.epoch
     );
     let disk = unsafe { disk.assume_init() };
     ensure!(
@@ -232,7 +238,8 @@ fn recheck_fit(quote: &Value) -> Result<()> {
             && kib.saturating_mul(1024) >= required
             && number(fit, "required_hard_memory_bytes")?
                 <= number(fit, "host_total_memory_bytes")?,
-        "epoch 252 live storage or memory changed"
+        "epoch {} live storage or memory changed",
+        cohort.epoch
     );
     Ok(())
 }
@@ -346,14 +353,20 @@ pub(crate) fn launch(quote_path: &Path, quote_sha: &str) -> Result<Value> {
                 && prior["storage_quote"] == json!({"path":quote_path,"sha256":quote_sha}),
             "different epoch 252 booking already exists"
         );
-        return register(state, json!({"path":path,"sha256":sha256(&bytes)}), &args);
+        return register(
+            state,
+            json!({"path":path,"sha256":sha256(&bytes)}),
+            &args,
+            252,
+            UNIT,
+        );
     }
     let manager = properties(UNIT, "LoadState,ActiveState,MainPID,Job")?;
     ensure!(
         manager == json!({"LoadState":"not-found","ActiveState":"inactive","MainPID":"0","Job":""}),
         "epoch 252 uploader already exists"
     );
-    recheck_fit(&quote)?;
+    recheck_fit(&quote, &EPOCH_252)?;
     let auth = format!("--property={AUTH}");
     let inventory: Value = serde_json::from_slice(&command(
         RUN,
@@ -384,7 +397,7 @@ pub(crate) fn launch(quote_path: &Path, quote_sha: &str) -> Result<Value> {
             && inventory["anomalies"] == 0,
         "epoch 252 canonical pair is no longer missing"
     );
-    recheck_fit(&quote)?;
+    recheck_fit(&quote, &EPOCH_252)?;
     let log = state.join("operation.log");
     OpenOptions::new()
         .write(true)
@@ -422,17 +435,23 @@ pub(crate) fn launch(quote_path: &Path, quote_sha: &str) -> Result<Value> {
     start.extend(properties.iter().map(|entry| format!("--property={entry}")));
     start.push("--".into());
     start.extend(args.iter().map(|arg| arg.to_string()));
-    recheck_fit(&quote)?;
+    recheck_fit(&quote, &EPOCH_252)?;
     command(RUN, &start.iter().map(String::as_str).collect::<Vec<_>>())?;
-    register(state, booking, &args)
+    register(state, booking, &args, 252, UNIT)
 }
 
-fn register(state: &Path, booking: Value, args: &[&str]) -> Result<Value> {
-    let owner = super::properties(UNIT, OWNER_FIELDS)?;
+pub(crate) fn register(
+    state: &Path,
+    booking: Value,
+    args: &[&str],
+    epoch: u64,
+    unit: &str,
+) -> Result<Value> {
+    let owner = super::properties(unit, OWNER_FIELDS)?;
     let pid: u32 = text(&owner, "MainPID")?.parse()?;
     let proc = Path::new("/proc").join(pid.to_string());
     let ticks = process_ticks(pid)
-        .context("booked epoch 252 uploader is no longer running; inspect its terminal evidence")?;
+        .with_context(|| format!("booked epoch {epoch} uploader is no longer running"))?;
     ensure!(
         ticks > 0
             && owner["ActiveState"] == "active"
@@ -444,20 +463,20 @@ fn register(state: &Path, booking: Value, args: &[&str]) -> Result<Value> {
             && owner["Job"] == ""
             && fs::read_link(proc.join("exe"))? == Path::new(args[0])
             && fs::read(proc.join("cmdline"))? == (args.join("\0") + "\0").as_bytes()
-            && properties(UNIT, OWNER_FIELDS)? == owner
+            && properties(unit, OWNER_FIELDS)? == owner
             && process_ticks(pid)? == ticks,
-        "epoch 252 running uploader identity differs"
+        "epoch {epoch} running uploader identity differs"
     );
     let launched = write_json(
         &state.join("launch.json"),
         &json!({
-            "schema":"foundation-epoch252-current-reader-delivery-launch-v1","booking":booking,"owner":owner,"process_start_ticks":ticks,"argv":args,
+            "schema":format!("foundation-epoch{epoch}-current-reader-delivery-launch-v1"),"booking":booking,"owner":owner,"process_start_ticks":ticks,"argv":args,
         }),
     )?;
     write_json(
         &state.join("pipeline-claim.json"),
         &json!({
-            "epoch":252,"phase":"upload-readback","unit":UNIT,"invocation_id":owner["InvocationID"],
+            "epoch":epoch,"phase":"upload-readback","unit":unit,"invocation_id":owner["InvocationID"],
             "expected_exec_start":owner["ExecStart"],"evidence":[booking,launched],
         }),
     )

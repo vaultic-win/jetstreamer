@@ -9,6 +9,7 @@ const RECEIPTS: u64 = 1 << 30;
 const AUTH: &str = "/etc/jetstreamer/horizon-r2-upload.env";
 const CONTROLLER: &str = "/var/lib/jetstreamer/horizon-seven-publication-controller-v222";
 const RELEASE: &str = "/home/sol/.jetstreamer-private/horizon226-delivery-fleet-v1/acceptance.json";
+const SUCCESSOR: &str = "/home/sol/.jetstreamer-private/horizon226-delivery-fleet-v2/acceptance.json";
 const SCHEMA: &str = "foundation-epoch226-delivery-fleet-release-v1";
 
 fn path(leaf: &str) -> PathBuf {
@@ -141,15 +142,32 @@ fn service_args(
     Ok(service)
 }
 
-fn deployment(sha: &str) -> Result<Value> {
-    let release = sealed(RELEASE, sha)?;
+fn deployment(sha: &str) -> Result<(&'static str, Value)> {
+    let executable = env::current_exe()?;
+    let release_path = if Path::new(SUCCESSOR).with_file_name("jetstreamer-r2") == executable {
+        SUCCESSOR
+    } else {
+        RELEASE
+    };
+    let release = sealed(release_path, sha)?;
     ensure!(
         release["schema"] == SCHEMA
             && release["epoch"] == 226
             && release["publication_authorized"] == false,
         "foreign epoch 226 delivery release"
     );
-    suffix::bytes(&release["runner"], &env::current_exe()?, 128 << 20)?;
+    suffix::bytes(&release["runner"], &executable, 128 << 20)?;
+    if release_path == SUCCESSOR {
+        let prior = &release["predecessor_226"];
+        let prior = sealed(RELEASE, text(prior, "sha256")?)?;
+        ensure!(
+            prior["schema"] == SCHEMA
+                && prior["epoch"] == 226
+                && prior["preflight"] == release["preflight"]
+                && prior["predecessor_288"] == release["predecessor_288"],
+            "epoch 226 delivery successor did not retain the prior capability"
+        );
+    }
     for (key, name) in [
         ("controller", "cycle.py"),
         ("native_binding", "native_binding_replays.py"),
@@ -161,7 +179,7 @@ fn deployment(sha: &str) -> Result<Value> {
         let item = &release[key];
         suffix::bytes(item, Path::new(text(item, "path")?), 128 << 20)?;
     }
-    Ok(release)
+    Ok((release_path, release))
 }
 
 fn quote(path: &Path, sha: &str, handoff_ref: &Value) -> Result<Value> {
@@ -377,7 +395,7 @@ pub(crate) fn run() -> Result<()> {
                 > 100_000_000,
         "epoch 226 delivery requires an idle interval in the existing cadence"
     );
-    let release = deployment(&args[6])?;
+    let (release_path, release) = deployment(&args[6])?;
     let handoff_path = path("handoff.json");
     let handoff_ref = private157::file_binding(&handoff_path)?;
     let handoff = sealed_json(&handoff_ref, &handoff_path)?;
@@ -446,7 +464,7 @@ pub(crate) fn run() -> Result<()> {
             "schema":"foundation-epoch226-delivery-booking-v1","epoch":226,"unit":UNIT,
             "handoff":handoff_ref,"storage_quote":quote_ref,"reader_plan":handoff["reader_plan"],
             "uploader":handoff["uploader"],"authenticated_missing_pair":missing,
-            "deployment":reference(RELEASE,&args[6]),"archive_copy_bytes":0
+            "deployment":reference(release_path,&args[6]),"archive_copy_bytes":0
         }),
     )?;
     suffix::start(&service)?;

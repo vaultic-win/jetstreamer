@@ -10,6 +10,7 @@ const CADENCE: &str = "foundation-publication-cadence-v222.service";
 const TIMER: &str = "foundation-publication-cadence-v222.timer";
 const CONTROL: &str = "/var/lib/jetstreamer/horizon-seven-publication-controller-v222";
 const DELIVERY_RELEASE: &str = "/home/sol/.jetstreamer-private/horizon226-delivery-fleet-v1";
+const DELIVERY_SUCCESSOR: &str = "/home/sol/.jetstreamer-private/horizon226-delivery-fleet-v2";
 const OWNER_THREAD: &str = "01a1f8f4-293b-7a91-a36e-2e7658bba721";
 const PROPERTIES: &str = "Id,LoadState,ActiveState,SubState,InvocationID,MainPID,ControlPID,NRestarts,Result,Job,Restart,KillMode,Delegate,ControlGroup,MemoryMax,MemorySwapMax,ExecStart,AllowedCPUs";
 
@@ -64,11 +65,11 @@ fn installed() -> Result<Value> {
             "epoch 288 AccountsDb launcher is outside the installed cadence release"
         );
     } else {
-        let delivery_root = Path::new(DELIVERY_RELEASE);
-        ensure!(
-            current == delivery_root.join("jetstreamer-r2"),
-            "epoch 288 AccountsDb launcher has an unregistered image"
-        );
+        let delivery_root = [DELIVERY_RELEASE, DELIVERY_SUCCESSOR]
+            .into_iter()
+            .map(Path::new)
+            .find(|root| current == root.join("jetstreamer-r2"))
+            .context("epoch 288 AccountsDb launcher has an unregistered image")?;
         let successor = saved(&binding(&delivery_root.join("acceptance.json"), 65_536)?)?;
         ensure!(
             successor["schema"] == "foundation-epoch226-delivery-fleet-release-v1"
