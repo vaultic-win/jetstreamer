@@ -16,7 +16,10 @@ from third_interval import successor_profile
 OLD = RT/'epoch162-fifth-replay-20261128-v3'
 OLD_OP = OLD/'operator-54-v3'
 BASE = RT/'epoch162-sixth-replay-20261128-v1'
-PKG = BASE/'operator-54-v1'
+PKG = BASE/'operator-54-v2'
+INTERFACE_FILE = BASE/'INTERFACE_54_v2.json'
+SCOPE = dict(path=str(BASE/'SCOPE_54.json'),sha256='2a3e6a833a7548403cdf7ccc9775699ffda324734b885c21de3b1c9867fd9d63')
+SCOPE_REVISION = 'a99f3d55c664443fae7b40434151dff299c94088'
 DATA = BASE/'split-v1'
 FIELD = 'current_private162_sixth_hourly'
 KEY = 'sixth162'
@@ -40,6 +43,7 @@ SUCCESS = '7ad2d189f7e94e70a38c781354912448'
 
 def move(value):
     return (value.replace(OLD.name,BASE.name)
+            .replace('162-fifth-replay-20261128-v3','162-sixth-replay-20261128-v1')
             .replace('horizon-162-fifth-replay-v3','horizon-162-sixth-replay-v1')
             .replace('hold-162-fifth','hold-162-sixth'))
 
@@ -136,7 +140,7 @@ def members(info,scope_ref,proof,witness):
             continue
         src=OLD_OP/name
         need(reference(src)['sha256']==m['sha256'],'changed predecessor operator '+name)
-        text=move(src.read_text()).replace('operator-54-v3','operator-54-v1')
+        text=move(src.read_text()).replace('operator-54-v3',PKG.name)
         if name=='layout.py':
             text=exact(exact(text,info['scope']['sha256'],scope_ref['sha256']),info['guard']['sha256'],proof['guard']['sha256'])
         elif name=='terminal_bank.py':
@@ -175,7 +179,7 @@ def prepare():
     rows=successor_profile(old,names,snap,proof,SLOTS,OLD,BASE,ALIAS,NAMES,'hold-162-sixth',move)
     retain=('node','capped_worker','producer_ram','guard_ram','producer_cpu_micros','guard_cpu_micros','tmpfs_bytes',
             'control_bytes','mutable_image_bytes','unreleased_predecessor','postguard_predecessor','failed_fifth_terminal','closed_retry','kernel_qualification')
-    sc=dict({k:old[k] for k in retain},schema='horizon-private-162-sixth-native-contract-v1',source_commit=rev,native_source=BUILD,
+    sc=dict({k:old[k] for k in retain},schema='horizon-private-162-sixth-native-contract-v1',source_commit=SCOPE_REVISION,native_source=BUILD,
             first_slot=p['first'],last_slot=p['last'],position_count=p['positions'],profile=rows,previous=custody5,
             previous_interface=PRIOR,previous_held=p['fifth_held'],previous_grant=p['fifth_grant'],previous_lease=reference(OLD/'split-v1/LEASE.json'),
             previous_collection=collector,checkpoint_names=nr,input_pair=PAIR,original_slot_coverage=COVER,original_inodes=RESIDENT,
@@ -186,8 +190,9 @@ def prepare():
             terminal=dict(terminal_witness=terminal,bank_hash=end['bank']['bank_hash'],accounts_hash=end['accounts_hash'],generation=1634787218491363),
             canonical_publication_authorized=False)
     need(grant['profile']==bind(sc['previous_lease'])['profile']==api['profile'](36),'unpaid sixth profile')
-    sr=save(BASE/'SCOPE_54.json',sc,0o400)
-    stage=BASE/'sixth-operator-source-v1';stage.mkdir(mode=0o700,exist_ok=True)
+    need(sc==bind(SCOPE),'sixth scope bytes or projections changed')
+    sr=SCOPE
+    stage=BASE/'sixth-operator-source-v2';stage.mkdir(mode=0o700,exist_ok=True)
     entries={}
     for name,body in members(info,sr,proof,terminal).items():
         save(stage/name,body)
@@ -199,7 +204,16 @@ def prepare():
     layout=runpy.run_path(str(PKG/'layout.py'))
     need(layout['scope']()==sc and layout['sources']()==rows['readonly_projections'] and layout['profile'](36)==grant['profile'],
          'different sealed sixth projection')
-    return save(BASE/'INTERFACE_54.json',dict(provider=deployed,scope=sr,reader=reference(PKG/'status162.py'),unit=UNIT,field=FIELD,
+    terminal_reader=runpy.run_path(str(PKG/'terminal_bank.py'))
+    observer=runpy.run_path(str(PKG/'status162.py'))
+    guard=bind(proof['cases'][0]['plan'])
+    need(layout['UNIT']==terminal_reader['UNIT']==observer['api']().UNIT==UNIT
+         and guard==layout['guard_plan'](guard['invocation_id'],guard['minimum_free_bytes'])
+         and layout['TIMER']==UNIT.replace('qualify-','guard-').replace('.service','.timer')
+         and layout['GROUP']=='/system.slice/'+UNIT and layout['CGROUP']==Path('/sys/fs/cgroup/system.slice')/UNIT
+         and layout['PKG']==observer['PKG']==PKG and observer['FIELD']==FIELD and terminal_reader['TARGET']==SLOTS[1]
+         and terminal_reader['WITNESS']==Path(terminal['path']), 'unmatched sixth producer, guard, census or terminal source')
+    return save(INTERFACE_FILE,dict(operator_revision=rev,provider=deployed,scope=sr,reader=reference(PKG/'status162.py'),unit=UNIT,field=FIELD,
             first_slot=p['first'],last_slot=p['last'],previous=custody5,previous_interface=PRIOR,previous_held=p['fifth_held'],
             previous_grant=p['fifth_grant'],previous_lease=sc['previous_lease'],previous_collection=collector,
             kernel_qualification=sc['kernel_qualification'],gate=proof['hold'],guard=proof['guard'],guard_validation=STATIC,
