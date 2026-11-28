@@ -82,12 +82,23 @@ mod route {
         "snapshot-70004937-BVgorPzTqjU93J25eC7AxY4H16eC16mVeUdKPS191vBj.tar.zst";
     pub(super) const TERMINAL_SLOT: u64 = 70_011_988;
 }
+#[cfg(all(epoch162_fifth_retry, not(epoch162_fifth_hourly)))]
+compile_error!("the fifth epoch 162 retry requires its hourly route");
 #[cfg(epoch162_fifth_hourly)]
 mod route {
     pub(super) const EPOCH: u64 = 162;
+    #[cfg(not(epoch162_fifth_retry))]
     pub(super) const UNIT: &str = "horizon-qualify-162-fifth-replay-20261128-v1.service";
+    #[cfg(epoch162_fifth_retry)]
+    pub(super) const UNIT: &str = "horizon-qualify-162-fifth-replay-20261128-v2.service";
+    #[cfg(not(epoch162_fifth_retry))]
     pub(super) const ALIAS: &str = "/run/horizon-162-fifth-replay-v1";
+    #[cfg(epoch162_fifth_retry)]
+    pub(super) const ALIAS: &str = "/run/horizon-162-fifth-replay-v2";
+    #[cfg(not(epoch162_fifth_retry))]
     pub(super) const RUN: &str = "/home/sol/.jetstreamer-private/epoch162-fifth-replay-20261128-v1";
+    #[cfg(epoch162_fifth_retry)]
+    pub(super) const RUN: &str = "/home/sol/.jetstreamer-private/epoch162-fifth-replay-20261128-v2";
     pub(super) const SNAPSHOT: &str =
         "snapshot-70011988-BC6c3vsSRrxWNRDrrgxHMxaKBKE2RHUqye7b1FcohFXs.tar.zst";
     pub(super) const TERMINAL_SLOT: u64 = 70_019_040;
@@ -681,7 +692,10 @@ mod tests {
         {
             assert_eq!(args[0], "162");
             assert_eq!(args[7], "--qualification-end-slot=70019040");
+            #[cfg(not(epoch162_fifth_retry))]
             assert_eq!(args[3], "--snapshot-archive=/run/horizon-162-fifth-replay-v1/snapshot-70011988-BC6c3vsSRrxWNRDrrgxHMxaKBKE2RHUqye7b1FcohFXs.tar.zst");
+            #[cfg(epoch162_fifth_retry)]
+            assert_eq!(args[3], "--snapshot-archive=/run/horizon-162-fifth-replay-v2/snapshot-70011988-BC6c3vsSRrxWNRDrrgxHMxaKBKE2RHUqye7b1FcohFXs.tar.zst");
             assert_eq!(args[4], format!("--epoch-hashes={ALIAS}/canonical-hashes.txt"));
         }
         #[cfg(all(epoch169_following_hourly, not(any(epoch169_from_73252243, epoch169_from_73259077, epoch169_from_73265924))))]
