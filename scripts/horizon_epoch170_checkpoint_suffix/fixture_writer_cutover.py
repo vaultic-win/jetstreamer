@@ -119,6 +119,7 @@ def manager(root,argv):
 def exercise(staging,proposal,pre,old_dir,new_dir,operation_lock,head):
     need(not os.path.samefile('/proc/self/ns/mnt','/proc/1/ns/mnt'),'fixture needs private mounts')
     root=Path(tempfile.mkdtemp(dir='/run',prefix='v82-isolated-manager-'))
+    subprocess.run(['/usr/bin/mount','-t','tmpfs','-o','size=8M,noswap,exec,nodev,nosuid,mode=0700','tmpfs',str(root)],check=True)
     def bind(src,dst):
         subprocess.run(['/usr/bin/mount','--bind',str(src),str(dst)],check=True)
         need(src.samefile(dst),'private projection changed '+str(dst))
@@ -188,7 +189,8 @@ def exercise(staging,proposal,pre,old_dir,new_dir,operation_lock,head):
             if p.is_file(): p.unlink()
         for dst in (real_systemctl,operation_lock,unitfiles,raw):
             subprocess.run(['/usr/bin/umount',str(dst)],check=True)
-        shutil.rmtree(root)
+        subprocess.run(['/usr/bin/umount',str(root)],check=True)
+        root.rmdir()
     return result
 
 
