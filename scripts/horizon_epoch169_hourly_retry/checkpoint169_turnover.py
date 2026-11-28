@@ -38,7 +38,7 @@ def revision(retry=False,third=False,following=False):
     if following:
         files += [HERE/name for name in ("checkpoint169_after_73272879.py","following169_price.py","following169_writer.py",
                  "following169_registration.py","qualify_following169_indexes.py","following169_fixture.py","held169_outcome.py",
-                 "qualify_held169_indexes.py","checkpoint169_third_geometry.py")]
+                 "qualify_held169_indexes.py","checkpoint169_third_geometry.py","next169_first_progress.py")]
     for path in files:
         need(git(repo,'show',rev+':'+str(path.relative_to(repo)))==path.read_bytes(),'unpublished '+path.name)
     return rev

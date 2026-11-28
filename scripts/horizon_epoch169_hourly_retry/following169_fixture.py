@@ -12,6 +12,7 @@ from checkpoint169_registration import need, read, shared
 from following169_registration import ACCOUNT, KEY, OLD_ACCOUNT, OLD_KEY, ROUTE
 from following_prepare import save
 from fixture_writer_cutover import exercise
+from next169_first_progress import first
 from qualify_adjacent_hourly170 import overlay
 from qualify_checkpoint169 import cases
 from qualify_fifth162_retry import compare_assignments
@@ -52,6 +53,7 @@ print(json.dumps([once, route.legacy_fleet(once)]))"""
 def check_following(proof, contract):
     old=proof["predecessor"]
     need(proof["projection"] == contract.additional["held_index_access"] and proof["checks"]["startup_charge_once"]
+         and proof["checks"]["first_progress_held_owner"]
          and proof["checks"]["duplicate_image"] and proof["checks"]["repeatable_projection"] and proof["siblings"] and old["owner"]["invocation_id"] == ROUTE.previous_iid
          and old["owner"]["actor"] == contract.info["previous_held"] and old["owner"]["lease"] == contract.info["previous_lease"]
          and old["phase"] == "terminal" and old["charged"] and old["additional_home"] == (4<<30)+(64<<20)
@@ -96,6 +98,15 @@ def run(contract, current, revision):
     joint=runpy.run_path(str(p/"fifth162_runways.py"))
     peer=runpy.run_path(str(p/(KEY+"_peer.py")))
     proposed,bad=cases(whole,lane,rules,joint,peer,contract,head,account=ACCOUNT,previous_account=OLD_ACCOUNT,measured_startup=True)
+    # Both recorders must resolve the registered reader and this interval's own held producer.
+    for transactions in (False, True):
+        try:
+            first("3" * 32, transactions, bootstrap_slot=ROUTE.first - 1)
+        except FileNotFoundError as error:
+            need(Path(error.filename) == ROUTE.base / "split-v1/HELD_OWNER.json", "first progress opened a different path")
+        else:
+            raise ValueError("first progress accepted an unstarted producer")
+    bad["first_progress_held_owner"] = True
     bad["repeatable_projection"] = repeated_projection(peer, w, scratch)
     from qualify_checkpoint169 import refused
     bad["duplicate_image"]=refused(lambda:peer["checked_reserve"](whole,True),"duplicate 169 image")
