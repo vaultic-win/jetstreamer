@@ -154,9 +154,8 @@ def next_tick(writer,head):
              held_owner=held,producer_invocation_id=native['invocation'],phase='held',worker=None,native_diagnostic=None,
              canonical_replay_claimed=False,archive_publication_authorized=False)
     stamp=dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
-    context=SimpleNamespace(fleet=fleet,now=stamp,stamp=stamp.strftime('%Y-%m-%dT%H:%M:%SZ'))
-    delivery=lambda *args:dict(total_millis=old_status['delivery_forecast']['total_millis'])
-    from types import SimpleNamespace as NS
+    context=SimpleNamespace(fleet=fleet,now=stamp,stamp=stamp.strftime('%Y-%m-%dT%H:%M:%SZ'),prior=read(fleet['authenticated_status_audit']))
+    delivery=api['delivery_eta'].estimate
     out,extra=route.forecast(context,row,prev,old_status,ref,delivery)
     need(extra[route.STATUS_KEY]==held and extra['producer_invocation_id']==native['invocation']
          and extra['private162_fifth_third_turnover']['previous_receipt']==ref and out['phase']=='verification','next tick associated the old held owner')
