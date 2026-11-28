@@ -647,6 +647,9 @@ fn supported_unit(plan: &Plan) -> bool {
     ) {
         return cfg!(feature = "epoch143-second-hourly");
     }
+    if plan.unit == "horizon-qualify-143-third-hourly-20261128-v1.service" {
+        return cfg!(feature = "epoch143-third-hourly");
+    }
     if plan.unit == "horizon-qualify-162-third-replay-20261128-v1.service" {
         return cfg!(feature = "epoch162-third-hourly");
     }
@@ -734,6 +737,7 @@ fn validate_plan(plan: &Plan) -> Result<()> {
     feature = "epoch141-third-hourly",
     feature = "epoch143-first-hourly",
     feature = "epoch143-second-hourly",
+    feature = "epoch143-third-hourly",
     feature = "epoch162-second-hourly",
     feature = "epoch162-second-retry",
     feature = "epoch162-second-reserved",
@@ -871,6 +875,20 @@ fn validate_checkpoint_scope(plan: &Plan) -> Result<()> {
             9_470_567_509_909,
             64_u64 << 30,
         ),
+        #[cfg(feature = "epoch143-third-hourly")]
+        "horizon-qualify-143-third-hourly-20261128-v1.service" => {
+            const TREE_CAP: u64 = 60 << 30;
+            ensure!(
+                plan.maximum_root_physical_bytes == Some(TREE_CAP),
+                "epoch 143 third hourly replay requires its 60 GiB guard cap"
+            );
+            (
+                "/home/sol/.jetstreamer-private/epoch143-third-hourly-20261128-v1",
+                "/var/lib/jetstreamer/horizon_runtime_data/epoch143-third-hourly-20261128-v1/guard-receipts",
+                9_470_567_509_909,
+                TREE_CAP,
+            )
+        }
         #[cfg(feature = "epoch143-second-hourly")]
         "horizon-qualify-143-second-hourly-20261128-v1.service"
         | "horizon-qualify-143-second-hourly-20261128-v2.service" => {
@@ -1063,6 +1081,35 @@ fn validate_checkpoint_scope(plan: &Plan) -> Result<()> {
         "invalid bounded checkpoint guard scope"
     );
     Ok(())
+}
+
+#[cfg(all(test, feature = "epoch143-third-hourly"))]
+#[test]
+fn third_hourly_143_guard_requires_its_own_tree_and_cap() {
+    let plan = json!({
+        "schema":"jetstreamer-horizon-standalone-guard-plan-v1",
+        "unit":"horizon-qualify-143-third-hourly-20261128-v1.service",
+        "filesystem":"/home/sol",
+        "worker_root":"/home/sol/.jetstreamer-private/epoch143-third-hourly-20261128-v1",
+        "receipt_directory":"/var/lib/jetstreamer/horizon_runtime_data/epoch143-third-hourly-20261128-v1/guard-receipts",
+        "invocation_id":"1234567890abcdef1234567890abcdef",
+        "minimum_free_bytes":9_470_567_509_909_u64,
+        "maximum_root_physical_bytes":60_u64 << 30,
+        "maximum_worker_vmas":3_500_000
+    });
+    let exact = serde_json::from_value(plan.clone()).unwrap();
+    assert!(supported_unit(&exact));
+    validate_checkpoint_scope(&exact).unwrap();
+    for (key, value) in [
+        ("worker_root", json!("/home/sol/.jetstreamer-private/epoch143-second-hourly-20261128-v1")),
+        ("receipt_directory", json!("/var/lib/jetstreamer")),
+        ("minimum_free_bytes", json!(9_470_567_509_908_u64)),
+        ("maximum_root_physical_bytes", json!(64_u64 << 30)),
+    ] {
+        let mut changed = plan.clone();
+        changed[key] = value;
+        assert!(validate_checkpoint_scope(&serde_json::from_value(changed).unwrap()).is_err());
+    }
 }
 
 #[cfg(all(test, feature = "epoch167-checkpoint-bounded"))]
@@ -1437,6 +1484,7 @@ fn run() -> Result<()> {
         feature = "epoch141-third-hourly",
         feature = "epoch143-first-hourly",
         feature = "epoch143-second-hourly",
+        feature = "epoch143-third-hourly",
         feature = "epoch162-second-hourly",
         feature = "epoch162-second-retry",
         feature = "epoch162-second-reserved",
@@ -1477,6 +1525,7 @@ fn run() -> Result<()> {
         feature = "epoch141-third-hourly",
         feature = "epoch143-first-hourly",
         feature = "epoch143-second-hourly",
+        feature = "epoch143-third-hourly",
         feature = "epoch162-second-hourly",
         feature = "epoch162-second-retry",
         feature = "epoch162-second-reserved",

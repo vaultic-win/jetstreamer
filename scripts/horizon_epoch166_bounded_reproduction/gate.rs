@@ -16,6 +16,7 @@ use std::{
     epoch141_third_hourly,
     epoch143_first_hourly,
     epoch143_second_hourly,
+    epoch143_third_hourly,
     epoch162_second_hourly,
     epoch162_third_hourly,
     epoch162_fourth_hourly,
@@ -172,6 +173,21 @@ mod route {
     pub(super) const SNAPSHOT: &str =
         "input/snapshot-61787631-2y3Q8vdnvB77rU4KHomsesrMWeTPrh9hsp9shn1uEwus.tar.zst";
     pub(super) const TERMINAL_SLOT: u64 = 61_794_627;
+    pub(super) const SNAPSHOT_BYTES: u64 = 2_350_018_921;
+    pub(super) const PLAN_FLAG: &str = "--epoch143-hourly-plan";
+}
+
+#[cfg(epoch143_third_hourly)]
+mod route {
+    pub(super) const EPOCH: u64 = 143;
+    pub(super) const UNIT: &str = "horizon-qualify-143-third-hourly-20261128-v1.service";
+    pub(super) const ALIAS: &str = "/run/horizon143-third-hourly-v1";
+    pub(super) const RUN: &str = "/home/sol/.jetstreamer-private/epoch143-third-hourly-20261128-v1";
+    pub(super) const SNAPSHOT: &str =
+        "input/snapshot-61794627-F5gLqfR7HTZm7ntqYzvLuy7NXPnXHLpJSWpeuDfTRqiZ.tar.zst";
+    pub(super) const TERMINAL_SLOT: u64 = 61_801_662;
+    pub(super) const SNAPSHOT_BYTES: u64 = 2_281_234_678;
+    pub(super) const PLAN_FLAG: &str = "--epoch143-third-hourly-plan";
 }
 
 #[cfg(epoch141_first_hourly)]
@@ -333,7 +349,7 @@ compile_error!("the short epoch 170 bridge must use the epoch 170 suffix gate");
 #[cfg(all(epoch170_continuation_short, not(epoch170_continuation)))]
 compile_error!("the short epoch 170 continuation requires its own gate");
 
-#[cfg(not(any(epoch140_suffix, epoch143_second_hourly)))]
+#[cfg(not(any(epoch140_suffix, epoch143_second_hourly, epoch143_third_hourly)))]
 fn replay_args() -> Vec<String> {
     #[cfg(not(any(
         epoch170_bridge,
@@ -455,7 +471,7 @@ fn check_bootstrap_binding(args: &[String]) -> io::Result<()> {
     checked_143_snapshot(path, 3_714_834_246)
 }
 
-#[cfg(any(epoch143_first_hourly, epoch143_second_hourly))]
+#[cfg(any(epoch143_first_hourly, epoch143_second_hourly, epoch143_third_hourly))]
 fn checked_143_snapshot(path: &str, bytes: u64) -> io::Result<()> {
     let mut snapshot = fs::File::open(path)
         .map_err(|error| io::Error::new(error.kind(), format!("{path}: {error}")))?;
@@ -476,29 +492,29 @@ fn checked_143_snapshot(path: &str, bytes: u64) -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(epoch143_second_hourly)]
-fn second_hourly_args(digest: &str) -> io::Result<Vec<String>> {
+#[cfg(any(epoch143_second_hourly, epoch143_third_hourly))]
+fn hourly143_args(digest: &str) -> io::Result<Vec<String>> {
     if digest.len() != 64
         || !digest
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         || !digest.bytes().any(|b| b != b'0')
     {
-        return Err(io::Error::other("invalid second epoch 143 plan digest"));
+        return Err(io::Error::other("invalid epoch 143 hourly plan digest"));
     }
     Ok(vec![
         EPOCH.to_string(),
         RUN.into(),
         "--verify".into(),
-        format!("--epoch143-hourly-plan={ALIAS}/plan.json"),
-        format!("--epoch143-hourly-plan-sha256={digest}"),
+        format!("{PLAN_FLAG}={ALIAS}/plan.json"),
+        format!("{PLAN_FLAG}-sha256={digest}"),
     ])
 }
 
 fn main() -> io::Result<()> {
     #[cfg(epoch140_suffix)]
     let (executable, args) = recording_command()?;
-    #[cfg(not(any(epoch140_suffix, epoch143_first_hourly, epoch143_second_hourly)))]
+    #[cfg(not(any(epoch140_suffix, epoch143_first_hourly, epoch143_second_hourly, epoch143_third_hourly)))]
     let (executable, args) = (format!("{ALIAS}/jetstreamer-node"), replay_args());
     #[cfg(epoch143_first_hourly)]
     let (executable, args) = (NODE, replay_args());
@@ -508,7 +524,7 @@ fn main() -> io::Result<()> {
     {
         return check_bootstrap_binding(&args);
     }
-    #[cfg(epoch143_second_hourly)]
+    #[cfg(any(epoch143_second_hourly, epoch143_third_hourly))]
     let (executable, args) = {
         let arguments = env::args().skip(1).collect::<Vec<_>>();
         let [argument] = arguments.as_slice() else {
@@ -518,13 +534,13 @@ fn main() -> io::Result<()> {
         };
         let snapshot = format!("{RUN}/{SNAPSHOT}");
         if argument == "--check-bootstrap-binding" {
-            return checked_143_snapshot(&snapshot, 2_350_018_921);
+            return checked_143_snapshot(&snapshot, SNAPSHOT_BYTES);
         }
-        let args = second_hourly_args(argument)?;
-        checked_143_snapshot(&snapshot, 2_350_018_921)?;
+        let args = hourly143_args(argument)?;
+        checked_143_snapshot(&snapshot, SNAPSHOT_BYTES)?;
         (format!("{ALIAS}/jetstreamer-node"), args)
     };
-    #[cfg(not(any(epoch140_suffix, epoch143_second_hourly)))]
+    #[cfg(not(any(epoch140_suffix, epoch143_second_hourly, epoch143_third_hourly)))]
     if env::args_os().len() != 1 {
         return Err(io::Error::other(format!(
             "unexpected epoch {EPOCH} gate arguments"
@@ -588,20 +604,21 @@ mod tests {
     }
 
     #[test]
-    #[cfg(epoch143_second_hourly)]
-    fn second_hourly_uses_exact_plan_and_private_run() {
+    #[cfg(any(epoch143_second_hourly, epoch143_third_hourly))]
+    fn hourly_143_uses_exact_plan_and_private_run() {
         let digest = "b".repeat(64);
-        let args = second_hourly_args(&digest).unwrap();
+        let args = hourly143_args(&digest).unwrap();
         assert_eq!(&args[..3], ["143", RUN, "--verify"]);
         assert_eq!(
             args[3],
-            format!("--epoch143-hourly-plan={ALIAS}/plan.json")
+            format!("{PLAN_FLAG}={ALIAS}/plan.json")
         );
-        assert!(second_hourly_args(&"0".repeat(64)).is_err());
+        assert_eq!(args[4], format!("{PLAN_FLAG}-sha256={digest}"));
+        assert!(hourly143_args(&"0".repeat(64)).is_err());
     }
 
     #[test]
-    #[cfg(not(any(epoch140_suffix, epoch143_second_hourly)))]
+    #[cfg(not(any(epoch140_suffix, epoch143_second_hourly, epoch143_third_hourly)))]
     fn replay_uses_the_pinned_snapshot_and_private_bounded_output() {
         let args = replay_args();
         assert_eq!(args[0], EPOCH.to_string());
