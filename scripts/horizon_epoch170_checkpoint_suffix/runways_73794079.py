@@ -22,10 +22,11 @@ def scan172(whole):
          and origin["phase"]=="committed" and admission["cpu_placement"]["original_producer"]==origin["invocation_id"]
          and origin["producer_quota_micros"]==cost["cpu_quota_micros"],"different admitted 172 verification")
     keys = ("Id","InvocationID","MainPID","ControlPID","ControlGroup","ActiveState","MemoryMax","MemorySwapMax","CPUQuotaPerSecUSec","Job")
-    rows = subprocess.check_output(["systemctl","show",unit,"--all","-p",",".join(keys)],text=True)
-    state = dict(line.split("=",1) for line in rows.splitlines())
+    result = subprocess.run(["systemctl","show",unit,"--all","-p",",".join(keys)],text=True,capture_output=True)
+    state = dict(line.split("=",1) for line in result.stdout.splitlines())
     group = Path("/sys/fs/cgroup/system.slice")/unit
-    need(state["Id"]==unit and not state["Job"],"172 verifier is crossing a process boundary")
+    need(result.returncode in (0,4) and set(state)==set(keys) and state["Id"]==unit and not state["Job"],
+         "172 verifier is crossing a process boundary")
     if state["ActiveState"]=="active":
         need(state["InvocationID"]==started["invocation"] and int(state["MainPID"])==started["pid"]
              and state["ControlGroup"]=="/system.slice/"+unit and state["MemoryMax"]==str(cost["ram_bytes"])
@@ -48,15 +49,18 @@ def scan172(whole):
 def price(whole, decrease):
     amounts = shared_runways(whole,decrease)
     scan = scan172(whole)
-    additional_ram, additional_home = scan["ram"], scan["home"]
-    registered = whole.get("registered_172_verification")
-    if registered:
-        need(registered["started"]==scan["started"] and registered["charged"]==scan["charged"]
-             and registered["ram"]==additional_ram and registered["home"]==additional_home,
-             "different shared 172 verifier charge")
-        additional_ram = additional_home = 0
-    margin = amounts["home_margin"]-additional_home
-    ram = amounts["ram_margin"]-additional_ram
-    return dict(amounts,required_home=amounts["required_home"]+additional_home,required_ram=amounts["required_ram"]+additional_ram,
-                guard_floor=amounts["guard_floor"]+additional_home,home_margin=margin,ram_margin=ram,
-                verification172=scan,fits=amounts["fits"] and min(ram,margin)>=0)
+    witness = whole["fifth162_exit_recorder"]
+    need(witness["invocation"]=="6d470ad4f6ed423792da4b4008f10c8c" and not witness["resource_credit_bytes"]
+         and (witness["home"],witness["ram"],witness["cpu"])==(2<<20,64<<20,50000)
+         and witness["remaining_donor_cpu_micros"]==whole["third143_exit_recorder"]["remaining_donor_cpu_micros"],
+         "missing shared fifth 162 witness or unprotected CPU")
+    # P61 already charges this witness in required_home/required_ram. Also cover its receipt
+    # under the installed 170 guard when the sum of simultaneous output runways is the larger bound.
+    floor = amounts["guard_floor"]+witness["home"]
+    growth = amounts["future_home_existing_booking"]+amounts["protected_143_remaining"]+sum(amounts["protected_peer_output"].values())
+    required = max(amounts["required_home"],floor+growth)
+    margin = min(amounts["home_margin"],whole["available_home"]-required-decrease)-scan["home"]
+    ram = amounts["ram_margin"]-scan["ram"]
+    return dict(amounts,required_home=required+scan["home"],required_ram=amounts["required_ram"]+scan["ram"],
+                guard_floor=floor+scan["home"],home_margin=margin,ram_margin=ram,
+                verification172=scan,exit162_witness=witness["booking"],fits=amounts["fits"] and min(ram,margin)>=0)
