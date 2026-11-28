@@ -5,7 +5,7 @@ use std::{env, os::unix::fs::FileTypeExt, path::PathBuf};
 
 const UNIT: &str = "horizon-upload-262-current-reader-v2.service";
 const STATE: &str = "/var/lib/jetstreamer/horizon262-current-reader-delivery-v2";
-const RELEASE: &str = "/home/sol/.jetstreamer-private/horizon262-delivery-fleet-v3/acceptance.json";
+const RELEASE: &str = "/home/sol/.jetstreamer-private/horizon262-delivery-fleet-v4/acceptance.json";
 const PRIOR_UNIT: &str = "horizon-upload-262-current-reader-v1.service";
 const PRIOR_STATE: &str = "/var/lib/jetstreamer/horizon262-current-reader-delivery-v1";
 const REPAIR: &str = "/var/lib/jetstreamer/horizon262-current-reader-delivery-v1/failed-plan-evidence-v1/completion.json";
@@ -43,9 +43,15 @@ fn check_file(binding: &Value, path: &Path, limit: u64) -> Result<()> {
 }
 
 fn check_reader_evidence(plan: &Value) -> Result<()> {
-    for key in ["pipeline", "full_verifier", "qualification"] {
+    // The sealed Horizon pipeline includes all plugin code and is larger than
+    // the other reader artifacts and metadata.
+    for (key, maximum_bytes) in [
+        ("pipeline", 512 << 20),
+        ("full_verifier", 128 << 20),
+        ("qualification", 1 << 20),
+    ] {
         let item = &plan[key];
-        check_file(item, Path::new(text(item, "path")?), 128 << 20)?;
+        check_file(item, Path::new(text(item, "path")?), maximum_bytes)?;
     }
     let signed = &plan["qualification"];
     let qualification = pinned_json(text(signed, "path")?, text(signed, "sha256")?)?;
