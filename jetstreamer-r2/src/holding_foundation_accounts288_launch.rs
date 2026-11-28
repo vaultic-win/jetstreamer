@@ -9,6 +9,7 @@ use std::os::fd::AsRawFd;
 const CADENCE: &str = "foundation-publication-cadence-v222.service";
 const TIMER: &str = "foundation-publication-cadence-v222.timer";
 const CONTROL: &str = "/var/lib/jetstreamer/horizon-seven-publication-controller-v222";
+const DELIVERY_RELEASE: &str = "/home/sol/.jetstreamer-private/horizon226-delivery-fleet-v1";
 const OWNER_THREAD: &str = "01a1f8f4-293b-7a91-a36e-2e7658bba721";
 const PROPERTIES: &str = "Id,LoadState,ActiveState,SubState,InvocationID,MainPID,ControlPID,NRestarts,Result,Job,Restart,KillMode,Delegate,ControlGroup,MemoryMax,MemorySwapMax,ExecStart,AllowedCPUs";
 
@@ -42,24 +43,48 @@ fn record(path: &Path, body: &Value) -> Result<Bound> {
 fn installed() -> Result<Value> {
     host::validate_host_mapping()?;
     let root = Path::new(ACCOUNTS_FLEET);
-    let release = saved(&binding(&root.join("acceptance.json"), 65_536)?)?;
+    let receipt = binding(&root.join("acceptance.json"), 65_536)?;
+    let release = saved(&receipt)?;
     let current = env::current_exe()?;
     let control = Path::new(CONTROL);
+    let original = root.join("jetstreamer-r2");
     ensure!(
         release["schema"] == "foundation-epoch288-accounts-custody-fleet-release-v1"
             && release["publication_authorized"] == false
-            && current == root.join("jetstreamer-r2")
-            && release["runner"] == json!(binding(&current, 128 << 20)?)
-            && release["controller"] == json!(binding(&control.join("cycle.py"), 1 << 20)?)
-            && release["native_binding"]
-                == json!(binding(
-                    &control.join("native_binding_replays.py"),
-                    1 << 20
-                )?)
+            && release["runner"] == json!(binding(&original, 128 << 20)?)
             && release["configuration"]
                 == json!(binding(&control.join("accounts288_resource.py"), 1 << 20)?),
-        "epoch 288 AccountsDb launcher is outside the installed cadence release"
+        "epoch 288 AccountsDb release or worker changed"
     );
+    let controller = json!(binding(&control.join("cycle.py"), 1 << 20)?);
+    let native = json!(binding(&control.join("native_binding_replays.py"), 1 << 20)?);
+    if current == original {
+        ensure!(
+            release["controller"] == controller && release["native_binding"] == native,
+            "epoch 288 AccountsDb launcher is outside the installed cadence release"
+        );
+    } else {
+        let delivery_root = Path::new(DELIVERY_RELEASE);
+        ensure!(
+            current == delivery_root.join("jetstreamer-r2"),
+            "epoch 288 AccountsDb launcher has an unregistered image"
+        );
+        let successor = saved(&binding(&delivery_root.join("acceptance.json"), 65_536)?)?;
+        ensure!(
+            successor["schema"] == "foundation-epoch226-delivery-fleet-release-v1"
+                && successor["epoch"] == 226
+                && successor["publication_authorized"] == false
+                && successor["predecessor_288"] == json!(receipt)
+                && successor["previous_controller"] == release["controller"]
+                && successor["previous_native_binding"] == release["native_binding"]
+                && successor["runner"] == json!(binding(&current, 128 << 20)?)
+                && successor["controller"] == controller
+                && successor["native_binding"] == native
+                && successor["delivery_adapter"]
+                    == json!(binding(&control.join("delivery261.py"), 1 << 20)?),
+            "epoch 226 cadence does not preserve the epoch 288 AccountsDb release"
+        );
+    }
     Ok(release)
 }
 
