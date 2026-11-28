@@ -114,5 +114,51 @@ def confirm_preflight_booking(whole, previous, staged):
          "workerless preflight does not preserve the live sibling runways")
 
 
+def preflight_funding(whole, previous, staged):
+    confirm_preflight_booking(whole, previous, staged)
+    closed = read(read(previous)["custody"])
+    closed_fit = read(read(closed["reader_start"])["fit"])
+    funding = closed_fit["funded_read"]
+    row = whole["adjacent_hourly170_accounting"]
+    old = read(read(row["intent"])["price"])
+    peer = whole["base_169"]
+    native = peer["native"]
+    raw = native["raw"]["joint"]
+    cost = native["ram_retry_cost"]
+    need(funding["fits"] and funding["resource_credit_bytes"] == 0
+         and funding["original_intent"] == row["intent"]
+         and funding["original_price"] == read(row["intent"])["price"]
+         and old["phase"] == "start" and old["fits"] and old["scope"] == SCOPE
+         and raw["producer_allowance"] == 48 << 30
+         and row["producer_memory"] == old["producer_memory_max"] == cost["unrealized_producer_ram"]
+         == cost["producer_memory_max"] == funding["retired_producer_bytes"] == 56 << 30
+         and native["adjacent_hourly170_residency"]["realized_bytes"] == cost["resident_ram_credit"] == 0
+         and cost["original_guard_still_budgeted"] and row["guard_memory"] == raw["guard_sibling_allowance"]
+         == old["guard_memory_max"] == funding["guard_still_charged"] == 1 << 30
+         and old["producer_cpu_quota_micros"] == raw["producer_quota_micros"] == 6000000,
+         "workerless fixture lacks the charged booking of the drained producer")
+    ram = 256 << 20
+    live = next(int(line.split()[1])*1024 for line in Path("/proc/meminfo").read_text().splitlines()
+                if line.startswith("MemAvailable:"))
+    nominal = whole["fits"] and min(whole["ram_margin"], live - whole["required_ram"]) >= ram
+    margins = {}
+    if not nominal:
+        need(whole["fits"] == (min(whole["ram_margin"], whole["home_margin"]) >= 0),
+             "shared fit has an unaccounted restriction")
+        for name, quote, original in (("raw", raw, raw["producer_allowance"]),
+                                     ("native", native, row["producer_memory"]),
+                                     ("whole", whole, row["producer_memory"])):
+            need(quote["available_ram"] - quote["required_ram"] == quote["ram_margin"]
+                 and quote["required_ram"] >= original and quote["home_margin"] >= 32 << 20,
+                 "inconsistent retired producer or HOME booking in " + name)
+            margins[name] = min(live, quote["available_ram"]) - quote["required_ram"] + original - ram
+        margins["peer"] = peer["ram_margin"] + row["producer_memory"] - ram
+        need(min(margins.values()) >= 0 and peer["home_margin"] >= 32 << 20,
+             "workerless sublease would encroach on another actor")
+    return dict(fits=True, nominal=nominal, original_intent=row["intent"], original_price=funding["original_price"],
+                closed_reader=closed["reader_start"], producer_bytes=row["producer_memory"], guard_bytes=row["guard_memory"],
+                maximum_ram=ram, cpu_quota_micros=500000, protected_margins=margins, resource_credit_bytes=0)
+
+
 if __name__ == "__main__":
     print(json.dumps(source(), sort_keys=True))

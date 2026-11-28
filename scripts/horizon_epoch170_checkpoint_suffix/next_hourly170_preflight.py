@@ -125,6 +125,7 @@ def preflight(route=n):
     with open(LOCK,"rb") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
         import hourly170_from_73787145 as following
+        funded = None
         if route is following:
             owner = runpy.run_path(str(route.PREVIOUS/"operator-v1/adjacent_hourly170_issuer.py"))
             latest, provider = owner["current_provider"]()
@@ -132,7 +133,11 @@ def preflight(route=n):
             roster = runpy.run_path(str(latest/"capacity.py"))["whole_roster"]()
             need(roster["writer"] == writer and owner["current_provider"]() == (latest, provider),
                  "writer or price changed during workerless successor preflight")
-            route.confirm_preflight_booking(roster, source["predecessor"], source["staged_layout"])
+            funded = route.preflight_funding(roster, source["predecessor"], source["staged_layout"])
+            active = subprocess.check_output(["systemctl","list-units","--no-legend","--plain","--type=service",
+                "--state=running,activating,deactivating","horizon-qualify-170-*","horizon-170-hourly-closed-read-*",
+                "horizon-170-hourly-reader-*","horizon-170-next-native-*","horizon-170-next-package-*"],text=True)
+            need(not active.strip(),"another 170 consumer holds the workerless sublease")
         else:
             owner = runpy.run_path(str(n.PREVIOUS/"operator-v1/after_ram170_issuer.py"))
             latest, provider = owner["latest_hourly_provider"]()
@@ -141,19 +146,20 @@ def preflight(route=n):
         if route is not n:
             floors = [roster["required_home"], roster["epoch143_protected_runway_required_home"],
                       *(v for key, v in roster.items() if key.endswith("_joint_guard_requirement"))]
-            need(roster["ram_margin"] >= 256 << 20 and
+            need((funded["fits"] if funded else roster["ram_margin"] >= 256 << 20) and
                  roster["available_home"] - max(floors) >= 32 << 20,
                  "insufficient RAM or protected peer runway for adjacent 170 preflight")
         filesystem = os.statvfs("/home/sol")
         available = filesystem.f_bavail*filesystem.f_frsize
         control = int(subprocess.check_output(["/usr/bin/du","-sx","-B1",str(root)]).split()[0])
-        need(roster["package"]==provider and roster["fits"] and roster["home_margin"]>=32<<20
+        need(roster["package"]==provider and (funded["fits"] if funded else roster["fits"]) and roster["home_margin"]>=32<<20
              and available>=max(roster["guard_floor"],*roster["observed_sibling_guard_floors"])+(32<<20)
              and control+(32<<20)<64<<20
              and not (Path("/sys/fs/cgroup/system.slice")/route.UNIT).exists(),"insufficient shared runway for the bounded preflight")
         fit = save(root/("PREFLIGHT_FIT_"+token+".json"),dict(provider=provider,whole_roster=roster,source=source_ref,
             staged=source["staged_layout"],predecessor=source["predecessor"],runtime_max=120,memory_max=256<<20,
-            cpu_max=500000,control_limit=32<<20,host_available=available,worker_execution_authorized=False))
+            cpu_max=500000,control_limit=32<<20,host_available=available,worker_execution_authorized=False,
+            **({"funded_workerless_sublease":funded} if funded else {})))
         props, targets = mounts(source, path, deploy, route)
         common = ["PrivateNetwork=yes","TasksMax=64","RuntimeMaxSec=120s"]
         info = dict(run=str(run),alias=route.ALIAS,targets=targets,unit=unit)
