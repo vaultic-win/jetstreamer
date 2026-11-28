@@ -1944,6 +1944,11 @@ fn measure(
     let mut closed_predecessor_266 = None;
     let mut closed_window_266 = None;
     let rows = admission_fleet["active"].as_array_mut().context("Foundation active roster")?;
+    let closed_capitalization_271 = if live_replays.contains_key(&271) {
+        None
+    } else {
+        capitalization271::release_observation(n, rows)?
+    };
     if let Some(handoff) = &closed_replay262 {
         delivery262::release_sample(rows, handoff)?;
     }
@@ -2844,6 +2849,7 @@ fn measure(
         "accepted_suffix_226_transition":suffix_226_transition,
         "accepted_assembly_226_transition":assembly_226_transition,
         "active_diagnostic_271_registration":live_replays.get(&271).map(|replay| &replay.reference),
+        "closed_diagnostic_271":closed_capitalization_271,
         "active_diagnostic_230_registration":live_replays.get(&230).map(|replay| &replay.reference),
         "active_restore_258_registration":live_replays.get(&258).filter(|r| r.unit == RESTORE_258.unit).map(|r| &r.reference),
         "active_replay_258_registration":live_replays.get(&258).filter(|r| r.unit == replay258::UNIT).map(|r| &r.reference),

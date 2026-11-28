@@ -89,3 +89,54 @@ pub(super) fn live(n: &mut Native) -> Result<LiveReplay> {
         receipt_disk: 256 << 20,
     })
 }
+
+pub(super) fn release_observation(n: &mut Native, rows: &mut Vec<Value>) -> Result<Option<Bound>> {
+    let Some(index) = rows.iter().position(|row| row["producer"]["Id"] == UNIT) else {
+        return Ok(None);
+    };
+    let path = Path::new(STATE).join("terminal.json");
+    trusted_parents(&path)?;
+    let reference = Bound::new(&path, hash(&path)?);
+    let terminal = reference.sealed()?;
+    let registration = binding(&terminal["registration"])?.sealed()?;
+    let producer = n.show_fields(
+        UNIT, "Id,ActiveState,SubState,InvocationID,MainPID,ControlPID,ControlGroup,Job,Result,ExecMainStatus",
+    )?;
+    let guard = n.show_fields(
+        GUARD_SERVICE,
+        "ActiveState,MainPID,ControlPID,ControlGroup,Job",
+    )?;
+    let timer = n.show_fields(&format!("{GUARD}.timer"), "ActiveState,Job")?;
+    ensure!(
+        terminal["schema"] == "foundation-epoch271-priority-capitalization-terminal-v1"
+            && terminal["epoch"] == 271
+            && terminal["producer"] == producer
+            && producer["Id"] == UNIT
+            && registration["unit"] == UNIT
+            && producer["InvocationID"] == registration["invocation_id"]
+            && producer["InvocationID"] == rows[index]["producer"]["InvocationID"]
+            && matches!(
+                producer["ActiveState"].as_str(),
+                Some("inactive" | "failed")
+            )
+            && producer["MainPID"] == "0"
+            && producer["ControlPID"] == "0"
+            && producer["ControlGroup"] == ""
+            && producer["Job"] == ""
+            && terminal["guard_drained"] == guard
+            && matches!(guard["ActiveState"].as_str(), Some("inactive" | "failed"))
+            && guard["MainPID"] == "0"
+            && guard["ControlPID"] == "0"
+            && guard["ControlGroup"] == ""
+            && guard["Job"] == ""
+            && terminal["timer_drained"] == timer
+            && timer == json!({"ActiveState":"inactive","Job":""})
+            && !Path::new("/sys/fs/cgroup/system.slice").join(UNIT).exists()
+            && !Path::new("/sys/fs/cgroup/system.slice")
+                .join(GUARD_SERVICE)
+                .exists(),
+        "epoch 271 diagnostic terminal or guard drain differs from the accepted invocation"
+    );
+    rows.remove(index);
+    Ok(Some(reference))
+}
