@@ -39,6 +39,39 @@ def after_line(text, anchor, lines):
     return change(text,match[0],match[0]+"".join("\n"+match[1]+line for line in lines))
 
 
+def matches_older_assignments(head, fleet):
+    """Match the signed head or the exact view passed down to the V64/V65/V67 readers."""
+    from evidence import checked
+    from fifth162_third_route import earlier_fleet
+    import adjacent169_route
+    import next169_route
+    import successor169_route
+    import checkpoint169_73265924_route
+
+    signed = checked(head)
+    if signed == fleet:
+        return True
+    current = checkpoint169_73265924_route.legacy_fleet(earlier_fleet(signed))
+    previous = successor169_route.legacy_fleet(current)
+    previous = next169_route.legacy_fleet(previous)
+    return adjacent169_route.legacy_fleet(previous) == fleet
+
+
+def assignment_readers(files, newest_route):
+    previous = """    from adjacent169_route import legacy_fleet
+    import next169_route
+    import successor169_route
+    from checkpoint169_73265924_route import legacy_fleet as before_checkpoint
+    confirmed = checked(head)
+    need(confirmed == fleet or legacy_fleet(next169_route.legacy_fleet(successor169_route.legacy_fleet(before_checkpoint(confirmed)))) == fleet,"""
+    replacement = f"    from {KEY}_route import matches_older_assignments\n    need(matches_older_assignments(head, fleet),"
+    changes = {KEY+"_route.py": newest_route+"\n\n"+function(Path(__file__).read_text(),"matches_older_assignments")+"\n"}
+    for version in (64, 65, 67):
+        name = f"transition_v{version}.py"
+        changes[name] = change(files[name][0].decode(), previous, replacement)
+    return changes
+
+
 def build(files,owner,package,active,version,contract):
     source=lambda n: files[n][0].decode()
     ready=read(active["ready"])
@@ -77,6 +110,7 @@ def build(files,owner,package,active,version,contract):
     for k,v in (("OWNER",owner),("PACKAGE",package),("READY",active["ready"]["sha256"])):
         transition=change(transition,f"V{version}_{k} = None",f"V{version}_{k} = {v!r}")
     changes[f"transition_v{version+1}.py"]=transition
+    changes.update(assignment_readers(files, changes[KEY+"_route.py"]))
     cutover=re.sub(r"(cutover|[vV])("+str(version-1)+"|"+str(version)+")",lambda m:m[1]+str(int(m[2])+1),source(f"cutover{version}.py"))
     for symbol,directory in (("OLD",old),("NEW",target)):
         cutover,n=re.subn("^"+symbol+r" = BASE / [^\n]+",symbol+" = BASE / "+repr(directory.name),cutover,flags=re.M)
