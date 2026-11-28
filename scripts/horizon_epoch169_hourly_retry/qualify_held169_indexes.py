@@ -21,13 +21,13 @@ CAP=192<<20
 HOME_BUDGET=8<<20
 
 
-def inside(stage):
+def inside(stage, *, package=op.OP, unit=UNIT):
     os.umask(0o077)
     need(os.geteuid()==0 and not os.path.samefile('/proc/self/ns/mnt','/proc/1/ns/mnt')
-         and Path('/proc/self/cgroup').read_text().strip()=='0::/system.slice/'+UNIT,'not in the private disposable unit')
-    api=runpy.run_path(str(op.OP/'layout.py'))
+         and Path('/proc/self/cgroup').read_text().strip()=='0::/system.slice/'+unit,'not in the private disposable unit')
+    api=runpy.run_path(str(package/'layout.py'))
     rows=api['sources']()
-    result=qualify_seed(op.OP,Path('/tmp'),sealed_repair=True)
+    result=qualify_seed(package,Path('/tmp'),sealed_repair=True)
     save(stage/'SEED.json',result)
     indexes=[r for r in rows if 'compact-indexes' in Path(r['readonly_view']).parts]
     need(len(indexes)==3,'missing compact-index projections')
@@ -93,36 +93,7 @@ def qualify():
     claim=save(stage/'BOOKING.json',dict(fleet=model['fleet'],whole=model,price=pin,writer=owner,
                one_idle_169_allocation=loan,retained_170_recorder=dict(cpu_micros=150000,ram=64<<20),
                unit=UNIT,cpu_micros=500000,ram=CAP,home_budget=HOME_BUDGET,home_margin=home_margin,ram_margin=ram_margin))
-    props=['Type=exec','MemoryMax=192M','MemorySwapMax=0','CPUQuota=50%','TasksMax=32','Restart=no','RuntimeMaxSec=120',
-           'ProtectHome=read-only','ProtectSystem=strict','PrivateMounts=yes','PrivateNetwork=yes','LimitCORE=0','NoNewPrivileges=yes',
-           'TemporaryFileSystem=/tmp:rw,exec,noswap,nosuid,nodev,size=124M,mode=1777','ReadWritePaths='+str(stage)]
-    args=['/usr/bin/systemd-run','--quiet','--unit='+UNIT]+['--property='+v for v in props]
-    subprocess.run([*args,'--','/usr/bin/python3','-IB',str(Path(__file__).resolve()),'inside',str(stage)],check=True)
-    initial=l.manager(UNIT); proc=int(initial['MainPID']); iid=initial['InvocationID'];deadline=time.monotonic()+70
-    sampled=False
-    try:
-        while time.monotonic()<deadline:
-            actor=l.manager(UNIT)
-            need(actor['InvocationID']==iid and actor['MainPID']==str(proc) and actor['ActiveState']=='active','fixture exited before it held the indexes')
-            if Path(f'/proc/{proc}/exe').samefile(l.GATE):
-                evidence=runpy.run_path(str(op.OP/'held169_outcome.py'))['held_indexes'](l,proc,l.sources(),UNIT,iid)
-                sampled=True
-                break
-            time.sleep(.18)
-        need(sampled,'no bound gate descriptors')
-        plan=save(stage/'PLAN.json',l.guard_plan(iid,l.MIN_FLOOR))
-        args=[str(l.GUARD),plan['path'],'--plan-sha256',plan['sha256'],'--self-sha256',l.GUARD_SHA,'--validate-plan-only']
-        guard=json.loads(subprocess.check_output(args))
-        need(guard['validated'] and not guard['replay_launch_authorized'] and guard['resource_samples_taken']==0,'different guard CLI')
-        while time.monotonic()<deadline and (Path('/sys/fs/cgroup/system.slice')/UNIT).exists():
-            time.sleep(.2)
-        pid1=json.loads(subprocess.check_output(['/usr/bin/journalctl','-qo','json','--no-pager','_PID=1','_UID=0',
-                        'UNIT='+UNIT,'INVOCATION_ID='+iid,'MESSAGE_ID=7ad2d189f7e94e70a38c781354912448']))
-        need(pid1['UNIT']==UNIT and not (Path('/sys/fs/cgroup/system.slice')/UNIT).exists(),'fixture failed to drain')
-    finally:
-        current=l.manager(UNIT)
-        if current['ActiveState']=='active' and current['InvocationID']==iid and current['MainPID']==str(proc):
-            subprocess.run(['systemctl','stop',UNIT],check=True)
+    evidence,guard,plan,pid1=observe_fixture(l,stage,UNIT,Path(__file__).resolve(),op.OP/'held169_outcome.py')
     seed=frozen(stage/'SEED.json')
     actual,=read(seed)['cases']
     need(actual['exit']==0 and actual['producer_uid']==1001 and actual['producer_gid']==1003 and actual['projections']==3
@@ -131,6 +102,40 @@ def qualify():
     return save(op.NEW/'HELD_INDEX_ACCESS.json',dict(interface=frozen(op.INTERFACE_FILE),native=op.GUARD_PROOF,
                 booking=claim,helper=frozen(op.OP/'held169_outcome.py'),seed=seed,baseline=op.SOURCE2,actual=evidence,guard=guard,
                 guard_plan=plan,pid1=pid1,fixture_unit=UNIT,production_unit=l.UNIT,production_started=False))
+
+
+def observe_fixture(l,stage,unit,driver,control):
+    props=['Type=exec','MemoryMax=192M','MemorySwapMax=0','CPUQuota=50%','TasksMax=32','Restart=no','RuntimeMaxSec=120',
+           'ProtectHome=read-only','ProtectSystem=strict','PrivateMounts=yes','PrivateNetwork=yes','LimitCORE=0','NoNewPrivileges=yes',
+           'TemporaryFileSystem=/tmp:rw,exec,noswap,nosuid,nodev,size=124M,mode=1777','ReadWritePaths='+str(stage)]
+    args=['/usr/bin/systemd-run','--quiet','--unit='+unit]+['--property='+v for v in props]
+    subprocess.run([*args,'--','/usr/bin/python3','-IB',str(driver),'inside',str(stage)],check=True)
+    initial=l.manager(unit); proc=int(initial['MainPID']); iid=initial['InvocationID'];deadline=time.monotonic()+70
+    sampled=False
+    try:
+        while time.monotonic()<deadline:
+            actor=l.manager(unit)
+            need(actor['InvocationID']==iid and actor['MainPID']==str(proc) and actor['ActiveState']=='active','fixture exited before it held the indexes')
+            if Path(f'/proc/{proc}/exe').samefile(l.GATE):
+                evidence=runpy.run_path(str(control))['held_indexes'](l,proc,l.sources(),unit,iid)
+                sampled=True
+                break
+            time.sleep(.18)
+        need(sampled,'no bound gate descriptors')
+        plan=save(stage/'PLAN.json',l.guard_plan(iid,l.MIN_FLOOR))
+        args=[str(l.GUARD),plan['path'],'--plan-sha256',plan['sha256'],'--self-sha256',l.GUARD_SHA,'--validate-plan-only']
+        guard=json.loads(subprocess.check_output(args))
+        need(guard['validated'] and not guard['replay_launch_authorized'] and guard['resource_samples_taken']==0,'different guard CLI')
+        while time.monotonic()<deadline and (Path('/sys/fs/cgroup/system.slice')/unit).exists():
+            time.sleep(.2)
+        pid1=json.loads(subprocess.check_output(['/usr/bin/journalctl','-qo','json','--no-pager','_PID=1','_UID=0',
+                        'UNIT='+unit,'INVOCATION_ID='+iid,'MESSAGE_ID=7ad2d189f7e94e70a38c781354912448']))
+        need(pid1['UNIT']==unit and not (Path('/sys/fs/cgroup/system.slice')/unit).exists(),'fixture failed to drain')
+    finally:
+        current=l.manager(unit)
+        if current['ActiveState']=='active' and current['InvocationID']==iid and current['MainPID']==str(proc):
+            subprocess.run(['systemctl','stop',unit],check=True)
+    return evidence,guard,plan,pid1
 
 
 if __name__=='__main__':
