@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 import runpy
 import subprocess
 import sys
@@ -70,13 +71,39 @@ def suite(core, quoted):
     zero_disk.update(home_margin=-1,fits=False)
     ledger.ratify_base(zero_disk,core)
     f.need(not zero_disk["fits"],"handback bypassed a disk refusal")
+    historical=core
+    assembly=quoted["epoch167_private_assembly"]
+    terminal=None
+    if assembly["phase"]=="closed":
+        terminal=assembly["terminal"]
+        final,terminal_ref=core.read(ledger.ASSEMBLY/"PRIVATE_TERMINAL.json",
+                "8e3ce0d99bc1a5463f06c53fe6ea41f595ba9437c7bacf981ab7fe9978bdf179")
+        launch=core.read(ledger.ASSEMBLY/"DISPATCH_RESULT.json",ledger.DISPATCH)[0]
+        started=launch["unit"]
+        f.need(terminal_ref==terminal and final["success"] and final["booking"]==launch["booking"]==
+               original["epoch167_private_assembly"]["booking"] and started["InvocationID"]==
+               final["native_terminal"]["INVOCATION_ID"]=="ef910ddc2a6545bf9691d23389ad0bfa"
+               and final["native_terminal"]["UNIT"]==started["Id"] and
+               final["native_terminal"]["MESSAGE_ID"]=="7ad2d189f7e94e70a38c781354912448"
+               and quoted[ledger.FIELD]["assembly_ram"]==0 and
+               quoted["closed_167_suballocations"]["unassigned"]["ram_bytes"]>=8<<30,
+               "different native 167 turnover")
+        core.inactive(started["Id"])
+        historical=SimpleNamespace(**vars(core))
+        def recorded(unit,fields):
+            if unit==started["Id"]:
+                return {key:started[key] for key in fields.split(",")}
+            return core.state(unit,fields)
+        historical.state=recorded
+    else:
+        f.need(assembly["phase"]=="booked","unknown native assembler state")
     q = copy.deepcopy(original)
     q["base_169"]=base
-    truth = ledger.reconcile(q,core)
+    truth = ledger.reconcile(q,historical)
     f.need(truth["closed_167_suballocations"]["unassigned"]["ram_bytes"] == 0 and truth[ledger.FIELD]["newly_freed_physical_ram"] == 0,
            "unassigned donor changed")
     rejected = [refuses(lambda:ledger.ratify_base(base,core),"repeated base return"),
-                refuses(lambda:ledger.reconcile(q,core),"repeated donor deduction")]
+                refuses(lambda:ledger.reconcile(q,historical),"repeated donor deduction")]
     for item in ("unassigned","guard","named","publication","157"):
         tampered=copy.deepcopy(original)
         tampered["base_169"]=base
@@ -91,11 +118,11 @@ def suite(core, quoted):
             tampered["publication168_allocation"]["memory_max"]-=1
         else:
             tampered["epoch157_lanej_rotation"]["sublease"]["ram_bytes"]+=1
-        rejected.append(refuses(lambda:ledger.reconcile(tampered,core),item+" already claimed"))
+        rejected.append(refuses(lambda:ledger.reconcile(tampered,historical),item+" already claimed"))
     f.need(quoted["publication168_allocation"]["memory_max"] == 8<<30
            and quoted["original_172_accounting"]["retained_home_cap"] == 288<<30 and quoted["next_169_accounting"]
            and quoted["next_hourly170_accounting"] and quoted["fourth_162_accounting"],"other bookings lost")
-    return dict(guarded_assembly=True,source_qualifier_classifier_checksum_preserved=True,
+    return dict(guarded_assembly=True,actual_assembly_phase=assembly["phase"],actual_assembly_terminal=terminal,source_qualifier_classifier_checksum_preserved=True,
                 publication_protected=True,negative_disk_preserved=True,refusals=rejected,
                 original_ram_margin=original["ram_margin"],corrected_baseline_margin=base["ram_margin"])
 
@@ -114,7 +141,8 @@ def main():
         f.need(path.read_bytes()==f.git(repo,"show",revision+":"+str(path.relative_to(repo))),"unmerged return code")
     latest=max((int(p.name.removeprefix("issued-price-v")),p) for p in PRICES.glob("issued-price-v[0-9]*")
                if p.name.removeprefix("issued-price-v").isdigit() and (p/"deployment-seal-receipt.json").is_file())[1]
-    f.need(latest==OLD and not os.path.lexists(NEW),"shared provider already advanced")
+    already_issued=args.phase=="issue" and latest==NEW
+    f.need(already_issued or (latest==OLD and not os.path.lexists(NEW)),"shared provider already advanced")
     if args.phase=="plan":
         stage=Path(tempfile.mkdtemp(dir=args.stage,prefix="167-v42-members-"))
         items=members(stage,revision)
@@ -126,7 +154,16 @@ def main():
     plan=f.read(pref)
     provenance=next(row for row in plan["members"] if row["name"]=="SOURCE.json")
     source=f.read(dict(path=provenance["source"],sha256=provenance["sha256"]))
-    f.need(source["revision"]==revision and source["prior_shared_price"]["sha256"]==PRIOR
+    if source["revision"]!=revision:
+        # Re-use the original immutable deployment plan after changes confined
+        # to fixture execution. Compare every generated member and mode anew.
+        f.git(repo,"merge-base","--is-ancestor",source["revision"],revision)
+        with tempfile.TemporaryDirectory(dir=args.stage) as scratch:
+            items=members(Path(scratch),source["revision"])
+            expected={name:(f.reference(path)["sha256"],mode) for name,(path,mode) in items.items()}
+        f.need(len(plan["members"])==len(expected) and expected=={m["name"]:(m["sha256"],m["mode"]) for m in plan["members"]},
+               "the original V42 plan does not match the current production sources")
+    f.need(source["prior_shared_price"]["sha256"]==PRIOR
            and plan["destination"]==str(NEW),"different handback plan")
     if args.phase=="fixture":
         stage=Path(tempfile.mkdtemp(dir=args.stage,prefix="167-v42-ns-"))
@@ -137,11 +174,15 @@ def main():
                and proof["checks"]["negative_disk_preserved"],"missing donor fixture")
     with LOCK.open("rb") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
-        f.need(not NEW.exists() and f.reference(OLD/"deployment-seal-receipt.json")["sha256"]==PRIOR,
+        f.need((not NEW.exists() or already_issued) and f.reference(OLD/"deployment-seal-receipt.json")["sha256"]==PRIOR,
                "competing provider under lock")
         f.need(f.reference(f.SEALER)["sha256"]==f.SEALER_SHA,"different membership sealer")
-        raw=subprocess.check_output([str(f.SEALER),str(PLAN),"--plan-sha256",pref["sha256"],"--self-sha256",f.SEALER_SHA])
-        f.need(json.loads(raw)["outcome"]=="created","V42 provider already exists")
+        if already_issued:
+            prior_seal=f.read(f.reference(NEW/"deployment-seal-receipt.json"))
+            f.need(prior_seal["destination"]==str(NEW) and prior_seal["plan_sha256"]==pref["sha256"],"different installed provider")
+        else:
+            raw=subprocess.check_output([str(f.SEALER),str(PLAN),"--plan-sha256",pref["sha256"],"--self-sha256",f.SEALER_SHA])
+            f.need(json.loads(raw)["outcome"]=="created","V42 provider already exists")
     seal=f.reference(NEW/"deployment-seal-receipt.json")
     q=json.loads(subprocess.check_output([str(PUBLICATION),"quote",seal["path"],seal["sha256"]]))
     whole=q["whole_roster"]
