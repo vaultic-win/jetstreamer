@@ -8,11 +8,22 @@ use std::{
     time::Duration,
 };
 
+#[cfg(epoch169_from_73265924_third)]
 const FIXTURE_GROUP: &str = "0::/system.slice/horizon-169-third-held-index-fixture.service";
+#[cfg(epoch169_from_73265924_third)]
 const INDEXES: [(&str, u64); 3] = [
     ("168/epoch-168-bafyreigrdukjoi2647fzy7dbzbxcqygm54vogb6pbhhjhi6lowooruvnxa-mainnet-slot-to-cid.index", 15_210_704),
     ("169/epoch-169-bafyreibnyugrtsptq5qsj6tdweurgpzl55f75t7ku5r7wpxtia6e7gojbm-mainnet-slot-to-cid.index", 15_250_890),
     ("169/epoch-169-bafyreibnyugrtsptq5qsj6tdweurgpzl55f75t7ku5r7wpxtia6e7gojbm-mainnet-cid-to-offset-and-size.index", 4_322_853_290),
+];
+
+#[cfg(epoch162_fifth_third)]
+const FIXTURE_GROUP: &str = "0::/system.slice/horizon-162-fifth-third-held-index-fixture.service";
+#[cfg(epoch162_fifth_third)]
+const INDEXES: [(&str, u64); 3] = [
+    ("161/epoch-161-bafyreiahbucwspkphdlfzj2o5ve62b6drypmpyhnqbz4cy3yoayfa5ibie-mainnet-slot-to-cid.index", 15_679_750),
+    ("162/epoch-162-bafyreih2fczglc4fk7nrdwvtb2wce5hjvtvpd4yhzb6ispjid45p7lrhiy-mainnet-cid-to-offset-and-size.index", 4_279_953_722),
+    ("162/epoch-162-bafyreih2fczglc4fk7nrdwvtb2wce5hjvtvpd4yhzb6ispjid45p7lrhiy-mainnet-slot-to-cid.index", 15_375_300),
 ];
 
 fn open_one(path: &Path, length: u64) -> io::Result<fs::File> {
@@ -41,10 +52,10 @@ pub(super) fn fixture(directory: &Path) -> io::Result<()> {
     if fs::read_to_string("/proc/self/cgroup")?.trim() != FIXTURE_GROUP
         || (me.uid(), me.gid()) != (1001, 1003) || !super::invocation_id_is_valid(&invocation)
     {
-        return Err(io::Error::other("unexpected epoch 169 index fixture identity"));
+        return Err(io::Error::other(format!("unexpected epoch {} index fixture identity", super::EPOCH)));
     }
     let descriptors = open(directory)?;
-    eprintln!("epoch 169 index fixture {invocation} holding {} read-only projections", descriptors.len());
+    eprintln!("epoch {} index fixture {invocation} holding {} read-only projections", super::EPOCH, descriptors.len());
     thread::sleep(Duration::from_secs(12));
     drop(descriptors);
     Ok(())

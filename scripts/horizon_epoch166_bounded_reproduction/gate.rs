@@ -82,23 +82,31 @@ mod route {
         "snapshot-70004937-BVgorPzTqjU93J25eC7AxY4H16eC16mVeUdKPS191vBj.tar.zst";
     pub(super) const TERMINAL_SLOT: u64 = 70_011_988;
 }
-#[cfg(all(epoch162_fifth_retry, not(epoch162_fifth_hourly)))]
+#[cfg(all(epoch162_fifth_retry, epoch162_fifth_third))]
+compile_error!("select one fifth epoch 162 attempt");
+#[cfg(all(any(epoch162_fifth_retry, epoch162_fifth_third), not(epoch162_fifth_hourly)))]
 compile_error!("the fifth epoch 162 retry requires its hourly route");
 #[cfg(epoch162_fifth_hourly)]
 mod route {
     pub(super) const EPOCH: u64 = 162;
-    #[cfg(not(epoch162_fifth_retry))]
+    #[cfg(not(any(epoch162_fifth_retry, epoch162_fifth_third)))]
     pub(super) const UNIT: &str = "horizon-qualify-162-fifth-replay-20261128-v1.service";
     #[cfg(epoch162_fifth_retry)]
     pub(super) const UNIT: &str = "horizon-qualify-162-fifth-replay-20261128-v2.service";
-    #[cfg(not(epoch162_fifth_retry))]
+    #[cfg(epoch162_fifth_third)]
+    pub(super) const UNIT: &str = "horizon-qualify-162-fifth-replay-20261128-v3.service";
+    #[cfg(not(any(epoch162_fifth_retry, epoch162_fifth_third)))]
     pub(super) const ALIAS: &str = "/run/horizon-162-fifth-replay-v1";
     #[cfg(epoch162_fifth_retry)]
     pub(super) const ALIAS: &str = "/run/horizon-162-fifth-replay-v2";
-    #[cfg(not(epoch162_fifth_retry))]
+    #[cfg(epoch162_fifth_third)]
+    pub(super) const ALIAS: &str = "/run/horizon-162-fifth-replay-v3";
+    #[cfg(not(any(epoch162_fifth_retry, epoch162_fifth_third)))]
     pub(super) const RUN: &str = "/home/sol/.jetstreamer-private/epoch162-fifth-replay-20261128-v1";
     #[cfg(epoch162_fifth_retry)]
     pub(super) const RUN: &str = "/home/sol/.jetstreamer-private/epoch162-fifth-replay-20261128-v2";
+    #[cfg(epoch162_fifth_third)]
+    pub(super) const RUN: &str = "/home/sol/.jetstreamer-private/epoch162-fifth-replay-20261128-v3";
     pub(super) const SNAPSHOT: &str =
         "snapshot-70011988-BC6c3vsSRrxWNRDrrgxHMxaKBKE2RHUqye7b1FcohFXs.tar.zst";
     pub(super) const TERMINAL_SLOT: u64 = 70_019_040;
@@ -593,11 +601,11 @@ fn hourly143_args(digest: &str) -> io::Result<Vec<String>> {
     ])
 }
 
-#[cfg(epoch169_from_73265924_third)]
+#[cfg(any(epoch169_from_73265924_third, epoch162_fifth_third))]
 mod held_indexes;
 
 fn main() -> io::Result<()> {
-    #[cfg(epoch169_from_73265924_third)]
+    #[cfg(any(epoch169_from_73265924_third, epoch162_fifth_third))]
     if env::args_os().len() == 2 && env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--qualify-held-indexes")) {
         return held_indexes::fixture(Path::new(RUN));
     }
@@ -648,7 +656,7 @@ fn main() -> io::Result<()> {
     #[cfg(epoch143_first_hourly)]
     check_bootstrap_binding(&args)?;
     // Keep the real producer's descriptors available to the independent guard-side check until exec.
-    #[cfg(epoch169_from_73265924_third)]
+    #[cfg(any(epoch169_from_73265924_third, epoch162_fifth_third))]
     let _indexes = held_indexes::open(Path::new(RUN))?;
     let release = Path::new(ALIAS).join("barrier/allow");
     let started = Instant::now();
@@ -734,10 +742,12 @@ mod tests {
         {
             assert_eq!(args[0], "162");
             assert_eq!(args[7], "--qualification-end-slot=70019040");
-            #[cfg(not(epoch162_fifth_retry))]
+            #[cfg(not(any(epoch162_fifth_retry, epoch162_fifth_third)))]
             assert_eq!(args[3], "--snapshot-archive=/run/horizon-162-fifth-replay-v1/snapshot-70011988-BC6c3vsSRrxWNRDrrgxHMxaKBKE2RHUqye7b1FcohFXs.tar.zst");
             #[cfg(epoch162_fifth_retry)]
             assert_eq!(args[3], "--snapshot-archive=/run/horizon-162-fifth-replay-v2/snapshot-70011988-BC6c3vsSRrxWNRDrrgxHMxaKBKE2RHUqye7b1FcohFXs.tar.zst");
+            #[cfg(epoch162_fifth_third)]
+            assert_eq!(args[3], "--snapshot-archive=/run/horizon-162-fifth-replay-v3/snapshot-70011988-BC6c3vsSRrxWNRDrrgxHMxaKBKE2RHUqye7b1FcohFXs.tar.zst");
             assert_eq!(args[4], format!("--epoch-hashes={ALIAS}/canonical-hashes.txt"));
         }
         #[cfg(all(epoch169_following_hourly, not(any(epoch169_from_73252243, epoch169_from_73259077, epoch169_from_73265924))))]
