@@ -68,6 +68,13 @@ def stage():
                'publication168.py': (HERE / 'cadence.py').read_text(),
                'transition_v79.py': (HERE / 'transition_v79.py').read_text(),
                'ready_delivery.py': PRIOR_READY.read_text()}
+    # V58 checks historical 170 assignments. Use the current interval's
+    # validated observer projection before passing the config to its predecessor.
+    updates['transition_v58.py'] = once(previous['transition_v58.py'][0].decode(),
+        '    config = latest170.history_config(fleet, config)',
+        '    import next_hourly170_status\n'
+        '    config = next_hourly170_status.history_config(fleet, config)\n'
+        '    config = latest170.history_config(fleet, config)')
     # These predecessors reopen the signed head. Apply both verified 169
     # projections in the same order as V70 before comparing its older view.
     for name in ('transition_v64.py', 'transition_v65.py', 'transition_v67.py'):
