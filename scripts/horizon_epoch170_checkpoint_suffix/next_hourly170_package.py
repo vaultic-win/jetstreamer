@@ -3,11 +3,13 @@ import argparse
 import json
 import os
 from pathlib import Path
+import stat
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import next_hourly170 as first_route
-from following_prepare import git, need, read, reference, save, seal
+import hourly170_from_73787145 as following
+from following_prepare import SEALER_SHA, git, need, read, reference, save, seal
 
 ROOT = first_route.ROOT
 INTERFACE = ROOT/"NEXT_HOURLY_WRITER_INTERFACE.json"
@@ -18,6 +20,43 @@ def local(name, root=ROOT):
     ref = reference(path)
     need(path.resolve(strict=True) == path and path.stat().st_uid == 0, "unsafe local receipt " + name)
     return read(ref), ref
+
+
+def checkpoint_proofs(source, route, *, install=False):
+    if route is not following:
+        return source
+    need(source["pins"] == route.PAIR and source["route"] == route.UNIT
+         and tuple(p["slot"] for p in source["endpoints"]) == route.SLOTS,
+         "different checkpoint proof scope")
+    directory = route.ROOT/"checkpoint-proofs-v1"
+    plan = route.ROOT/"CHECKPOINT_PROOFS_PLAN.json"
+    inputs, endpoints = {}, []
+    for point in source["endpoints"]:
+        slot = point["slot"]
+        vote = read(point["vote"])
+        name = f"reference-{slot}.json"
+        inputs[name] = point["vote"]
+        inputs[f"metadata-{slot}.json"] = point["metadata"]
+        for field in ("block", "finalized_transaction", "native_decode"):
+            inputs[f"{field}-{slot}.json"] = vote[field]
+        endpoints.append(dict(point, vote=dict(path=str(directory/name), sha256=point["vote"]["sha256"])))
+    if install:
+        seal(directory, {name: (Path(ref["path"]), 0o444) for name, ref in inputs.items()}, plan)
+    receipt = reference(directory/"deployment-seal-receipt.json")
+    proof = read(receipt)
+    need(proof["destination"] == str(directory) and proof["sealer_sha256"] == SEALER_SHA
+         and proof["plan_sha256"] == reference(plan)["sha256"]
+         and len(proof["members"]) == len(inputs)
+         and {m["name"]: (m["source"], m["sha256"], m["mode"]) for m in proof["members"]}
+             == {name: (ref["path"], ref["sha256"], "0444") for name, ref in inputs.items()},
+         "sealed checkpoint proofs differ from the original pins")
+    for name, original in inputs.items():
+        path = directory/name
+        info = path.lstat()
+        need(path.resolve(strict=True) == path and stat.S_ISREG(info.st_mode)
+             and (info.st_uid, info.st_gid, info.st_nlink, stat.S_IMODE(info.st_mode)) == (0, 0, 1, 0o444)
+             and reference(path)["sha256"] == original["sha256"], "changed sealed checkpoint proof " + name)
+    return dict(source, endpoints=endpoints, checkpoint_proofs=receipt)
 
 
 def package(custody_ref, predecessor_ref, staged_ref, route=first_route):
@@ -34,6 +73,7 @@ def package(custody_ref, predecessor_ref, staged_ref, route=first_route):
          and [row["status"] for row in static["checks"]] == [0,1,1,1]
          and not static["worker_executed"], "different static gate or guard")
     bootstrap = route.local_bootstrap(custody_ref,source["endpoints"][0])
+    source = checkpoint_proofs(source, route, install=True)
     source.update(predecessor=predecessor_ref, staged_layout=staged_ref,
                   closed_comparison=predecessor["closed_comparison"], preceding_terminal=terminal,
                   bootstrap=bootstrap, bootstrap_custody=custody_ref,
@@ -96,7 +136,7 @@ def document(preflight_ref, route=first_route):
          and namespaces["report"]["limits"]["memory.max"] == str(source["producer_memory"])
          and namespaces["no_host_scratch_payload"] and stage["no_replay_started"],
          "different workerless namespace or exact source preflight")
-    expected = route.source()
+    expected = checkpoint_proofs(route.source(), route)
     need(all(source.get(key) == value for key, value in expected.items()), "sealed source belongs to another route")
     old = read(expected["previous"])
     profile = dict(old["profile"], bootstrap=source["endpoints"][0]["slot"], first=source["first"],
