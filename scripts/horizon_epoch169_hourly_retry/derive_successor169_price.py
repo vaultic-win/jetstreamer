@@ -104,13 +104,13 @@ def assemble(files, directory, revision, predecessor):
     edit(name,"next_169=next_before, writer=writer","next_169=next_before, successor_169=successor_before, writer=writer")
     name = "after_stop.py"
     a = '    prior_view = nxt["prior_fleet"](operations[2],fleet)'
-    edit(name,a,'    succ = runpy.run_path(str(directory/"successor169_peer.py"))\n    next_view = succ["prior_fleet"](operations[2],fleet)\n'+a.replace('operations[2],fleet','operations[2],next_view'))
+    edit(name,a,'    succ = runpy.run_path(str(directory/"successor169_peer.py"))\n    next_169_fleet = succ["prior_fleet"](operations[2],fleet)\n'+a.replace('operations[2],fleet','operations[2],next_169_fleet'))
     a = "    census169 = next_owner or new169 or retry169"
     edit(name,a,'''    succ_owner = succ["live"](first["successor_169"])
     core.need(not next_owner and first["next_169"]["phase"] == "terminal", "the preceding compact 169 booking is occupied")
     census169 = succ_owner''')
     a = '    last_next = nxt["sample"](operations[2],fleet,first["writer"])'
-    edit(name,a,a.replace('operations[2],fleet','operations[2],next_view'))
+    edit(name,a,a.replace('operations[2],fleet','operations[2],next_169_fleet'))
     a = '    nxt["apply"](native,first["next_169"],last_next)'
     edit(name,a,a+'\n    last_succ = succ["sample"](operations[2],fleet,first["writer"])\n    succ["apply"](native,first["successor_169"],last_succ)')
     name = "successor_price.py"
