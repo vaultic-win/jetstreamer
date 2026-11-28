@@ -101,6 +101,9 @@ def operator_check(directory):
     wrong = copy.deepcopy(result)
     wrong[field + "_accounting"]["actor"]["interface"] = scope["previous_interface"]
     refuse(lambda: candidate(wrong, "held"))
+    if result["fifth_162_retry_accounting"]["charged"]:
+        changed = dict(result, fifth_162_accounting=dict(result["fifth_162_accounting"], remaining_output=-1))
+        refuse(lambda: candidate(changed, "held"))
     refuse(lambda: candidate(result, "start"))
     need(not any(os.path.lexists(scope[key]) for key in ("barrier", "release_path", "plan_path", "enrollment_path")),
          "private test created a guard or authority")

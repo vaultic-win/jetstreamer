@@ -15,9 +15,15 @@ def price(whole, decrease):
              "third 143 runway omitted or charged twice")
     peer_output = {}
     floors = list(whole["observed_sibling_guard_floors"])
+    retry162 = whole["fifth_162_retry_accounting"]
+    if retry162["charged"]:
+        need(whole["fifth_162_accounting"] == retry162 and whole["closed_fifth_162_accounting"]["phase"] == "terminal",
+             "changed retry 162 alias or predecessor custody")
     for epoch, maximum in ((162, 3 * GIB), (169, 4 * GIB)):
         holders = []
         for key, row in whole.items():
+            if key == "fifth_162_accounting" and retry162["charged"]:
+                continue
             if not (key.endswith("_accounting") and str(epoch) in key.split("_")
                     and isinstance(row, dict) and row.get("charged") and row.get("phase") != "terminal"):
                 continue
