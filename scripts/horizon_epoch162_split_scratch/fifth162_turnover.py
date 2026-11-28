@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import runpy
+import subprocess
 import sys
 import time
 
@@ -99,6 +100,26 @@ def stage(component, prior, owner, rev, *, proof=None):
     return seal(target,members,staging/'PLAN.json')
 
 
+def ready_proposal(rev):
+    proof=read(frozen(qualified_path(rev)))
+    pv,price_dir,price_ref,wv,owner,active,ready=current()
+    if ready.get('fifth162_interface')==price.INTERFACE:
+        return active['ready']
+    qualified(frozen(qualified_path(rev)),proof['price_parent'],owner,rev)
+    directory=price.WRITER_ROOT/f'tools-cold168-retry5-failed166-v{wv+1}-entry146'
+    package=frozen(directory/'deployment-seal-receipt.json')
+    need(signature(package)==proof['writer_members'] and signature(price_ref)==proof['price_members'],
+         'issued registration differs from the qualified members')
+    head=max(price.run.RT.glob('root*/ROOT_COMPLETE_OPERATIONAL_FLEET.json'),key=lambda p:p.stat().st_mtime_ns)
+    headref=reference(head)
+    pending=json.loads(subprocess.check_output([sys.executable,'-IB',str(directory/'status_cycle.py'),
+        f'--check-v{wv+1}-handoff',str(head),headref['sha256']],text=True,timeout=180))
+    need(pending['package']==package and pending['old_owner']==owner and pending['fleet']==headref
+         and pending['fifth162_interface']==price.INTERFACE and pending['fifth162_predecessor']==price.PREVIOUS,
+         'wrong live handoff proposal')
+    return save(BASE/f'FIFTH162_WRITER_V{wv+1}_PROPOSAL_{time.time_ns()}.json',pending)
+
+
 def enrollment(layout, rev):
     pv,directory,pin,wv,owner,active,ready=current()
     model,old=price.contract()
@@ -162,12 +183,14 @@ def run(args):
             prior,owner=proof['price_parent'],proof['writer_parent']
             qualified(qua,prior,owner,rev)
             return stage(args.mode[6:],prior,owner,rev,proof=proof)
+        if args.mode=='ready':
+            return ready_proposal(rev)
         return price_or_launch(args.mode,rev)
 
 
 if __name__=='__main__':
     cli=argparse.ArgumentParser(description=__doc__)
-    cli.add_argument('mode',choices=('fixture','issue-price','issue-writer','quote','enroll','launch'))
+    cli.add_argument('mode',choices=('fixture','issue-price','issue-writer','ready','quote','enroll','launch'))
     cli.add_argument('--price-parent',help='expected active shared price receipt SHA-256 for isolated qualification')
     cli.add_argument('--writer-parent',help='expected active writer receipt SHA-256 for isolated qualification')
     args=cli.parse_args()
