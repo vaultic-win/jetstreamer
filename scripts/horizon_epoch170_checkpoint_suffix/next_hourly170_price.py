@@ -86,13 +86,46 @@ def geometry(whole, previous_guard, drawdown):
                 fits=whole["fits"] and margin >= 0 and whole["ram_margin"] >= 0)
 
 
-def candidate(whole, predecessor, staged, scope, drawdown_ref, *, phase="start"):
-    _, guard, layout = inherited(whole, predecessor, staged)
+def adjacent_runways(whole, amounts, previous_guard, drawdown):
+    """Keep each funded sibling's remaining growth above every installed guard floor."""
+    gib = 1 << 30
+    active = {}
+    for key, row in whole.items():
+        if not (key.endswith("_162_accounting") or key.endswith("_169_accounting")):
+            continue
+        if not row.get("charged") or row["phase"] == "terminal":
+            continue
+        remaining, cap = row["remaining_output"], row["maximum_output"]
+        need(0 <= remaining <= cap and cap > 0, "unknown peer output " + key)
+        active[key] = remaining
+    third = whole.get("third_hourly_143_accounting", {})
+    remaining143 = whole["epoch143_remaining_replay_home"]
+    third_floor = 0
+    if third.get("charged"):
+        remaining143 = third["remaining_runway"]
+        third_floor = third["minimum_sibling_floor"]
+        need(remaining143 >= 0 and not third["resource_credit_bytes"], "unknown third 143 reservation")
+    future = amounts["future_home_existing_booking"] + remaining143 + sum(active.values())
+    native = whole["base_169"]["native"]
+    floor = max(native["raw"]["guard_floor"], previous_guard["minimum_free_bytes"], whole["required_home"]-future,
+                whole["guard_floor"]-whole["epoch143_remaining_replay_home"], third_floor,
+                whole.get("epoch143_installed_guard_floor") or 0, *whole["observed_sibling_guard_floors"])
+    existing = [v for k,v in whole.items() if k.endswith("_joint_guard_requirement")]
+    required = max(whole["required_home"], whole["epoch143_protected_runway_required_home"], floor+future, *existing)
+    margin = min(whole["home_margin"],whole["available_home"]-required)-drawdown
+    need(amounts["future_home_existing_booking"] == 8*gib and whole["resource_credit_bytes"] == 0,
+         "changed current 170 reservation")
+    return dict(amounts, protected_143_remaining=remaining143, protected_peer_output=active, guard_floor=floor,
+                required_home=required, home_margin=margin, fits=whole["fits"] and min(margin,whole["ram_margin"]) >= 0)
+
+
+def candidate(whole, predecessor, staged, scope, drawdown_ref, *, phase="start", route=next170):
+    _, guard, layout = inherited(whole, predecessor, staged, route)
     proof = read(scope)
     drawdown = read(drawdown_ref)
     need(proof["predecessor"] == predecessor and proof["staged_layout"] == staged
          and proof["run"] == layout["directories"][2]["path"]
-         and proof["expected_producer_unit"] == next170.UNIT
+         and proof["expected_producer_unit"] == route.UNIT
          and proof["profile"]["producer_memory_bytes"] == RAM
          and proof["profile"]["scratch_noswap_tmpfs_bytes"] == 40 * GIB
          and proof["profile"]["new_home_total_bytes"] == HOME
@@ -101,7 +134,7 @@ def candidate(whole, predecessor, staged, scope, drawdown_ref, *, phase="start")
          and not Path(proof["release_path"]).exists() and not Path(proof["barrier"]).exists(),
          "different staged 170 source or released replacement")
     actor = None
-    current = whole.get("next_hourly170_accounting")
+    current = whole.get("next_hourly170_accounting" if route is next170 else "adjacent_hourly170_accounting")
     if phase == "start":
         need(not Path(proof["actor_path"]).exists() and not (current and current["intent"]),
              "next hourly booking already issued")
@@ -118,6 +151,8 @@ def candidate(whole, predecessor, staged, scope, drawdown_ref, *, phase="start")
          and drawdown["worst_observed_90s_free_byte_decrease"] >= 0,
          "invalid shared allocation drawdown receipt")
     amounts = geometry(whole, guard, drawdown["worst_observed_90s_free_byte_decrease"])
+    if route is not next170:
+        amounts = adjacent_runways(whole, amounts, guard, drawdown["worst_observed_90s_free_byte_decrease"])
     return dict(amounts, schema="horizon-170-next-hourly-price-v1", phase=phase, actor=actor,
                 provider=whole["package"], writer=whole["writer"], fleet=whole["fleet"],
                 predecessor=predecessor, staged_layout=staged, scope=scope, drawdown_evidence=drawdown_ref,

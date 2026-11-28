@@ -1,0 +1,146 @@
+"""Seal the adjacent 170 observer, shared-price extension, cadence candidate or guarded operator."""
+import argparse
+import ast
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import sys
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent/"horizon_epoch143_bounded_entry_20261126_v1/writer")]
+from closed_successor import persist
+from derive143_bootstrap_retry import read_package
+import adjacent_hourly170_operator as operator
+import adjacent_hourly170_price as price
+import adjacent_hourly170_receiver as receiver
+import adjacent_hourly170_writer as writer
+import hourly170_from_73780397 as route
+from following_prepare import ROOT, git, need, read, reference, save, seal
+
+PRICES = ROOT/"epoch162-first-hourly-completion-20261127-v2"
+WRITERS = ROOT/"survivor172-cadence-20261122-v1"
+LOCK = Path("/run/horizon-epoch171-to136-g1.operation.lock")
+REPO = HERE.parents[1]
+
+
+def frozen(p):
+    st=p.lstat()
+    need(p.resolve(strict=True)==p and p.is_file() and st.st_nlink==1 and st.st_uid==0 and not st.st_mode & 0o222,
+         "changed deployed member " + str(p))
+    return reference(p)
+
+
+def source_revision():
+    revision = git(REPO,"rev-parse","HEAD").decode().strip()
+    git(REPO,"merge-base","--is-ancestor",revision,"origin/account-updates")
+    sources = (Path(__file__).name, "adjacent_hourly170_price.py", "adjacent_hourly170_receiver.py", "adjacent_hourly170_writer.py",
+               "adjacent_hourly170_operator.py", "hourly170_from_73780397.py", "following_prepare.py", "next_hourly170.py",
+               "next_hourly170_price.py", "stage_next_hourly170_cadence.py", "transition_v76.py",
+               "derive_ram170_writer.py", "closed_successor.py", "qualify_adjacent_hourly170.py")
+    for name in sources:
+        path=HERE/name
+        need(git(REPO,"show",revision+":"+str(path.relative_to(REPO)))==path.read_bytes(),"unpublished staging source "+name)
+    return revision
+
+
+def recent(directory, pattern, sealed):
+    choices = [(int(match[1]), p) for p in directory.iterdir() if (match:=re.fullmatch(pattern,p.name))
+               and (p/"deployment-seal-receipt.json").is_file()] if sealed else [
+               (int(match[1]), p) for p in directory.iterdir() if (match:=re.fullmatch(pattern,p.name)) and p.is_file()]
+    return max(choices)
+
+
+def current(scope_sha):
+    scope = dict(path=str(route.ROOT/"NEXT_HOURLY_WRITER_INTERFACE.json"),sha256=scope_sha)
+    document=read(scope)
+    need(document["previous_interface"]==route.SCOPE and document["profile"]["host_unit"]==route.UNIT
+         and document["bootstrap"]==route.SLOTS[0] and document["last"]==route.SLOTS[1],
+         "different interval or predecessor")
+    version,pdir=recent(PRICES,r"issued-price-v([1-9][0-9]*)",True)
+    writer_version,wpath=recent(WRITERS,r"FAILED166_CADENCE_V([1-9][0-9]*)_ACTIVE.json",False)
+    pseal=frozen(pdir/"deployment-seal-receipt.json"); active_ref=reference(wpath); active=read(active_ref)
+    wdir=Path(active["new"]["program"]).parent
+    package=read(active["ready"])["package"]
+    need(version>=44 and writer_version>=80 and wdir.parent==WRITERS
+         and wdir.name==f"tools-cold168-retry5-failed166-v{writer_version}-entry146"
+         and package==frozen(wdir/"deployment-seal-receipt.json") and not active["producer_mutations"],"different active registration lineage")
+    return scope,pdir,pseal,writer_version,wdir,active_ref,active,package
+
+
+def persist_members(stage, files, inherited=None):
+    stage.mkdir(mode=0o700, exist_ok=True)
+    need(stage.resolve(strict=True)==stage and stage.stat().st_uid==0 and not stage.stat().st_mode&0o077, "unsafe source stage")
+    results={}
+    for name,(body,mode) in files.items():
+        need(name==Path(name).name and name not in ("SHA256SUMS","deployment-seal-receipt.json"), "unexpected output "+name)
+        if name.endswith(".py"):
+            ast.parse(body,filename=name)
+        path=stage/name
+        if inherited and (inherited/name).is_file() and (inherited/name).read_bytes()==body:
+            path=inherited/name
+            frozen(path)
+        else:
+            persist(path,body)
+        results[name]=path,mode
+    return results
+
+
+def stage(component, scope_sha, source_sha, owner_sha):
+    scope,pdir,pseal,number,wdir,owner,active,package=current(scope_sha)
+    revision=source_revision()
+    rdir=route.ROOT/"observer-modules-v1"
+    if component=="receiver":
+        files={k:(v,0o444) for k,v in receiver.receiver_files(scope).items()}
+        members=persist_members(route.ROOT/"observer-source-v1",files)
+        return seal(rdir,members,route.ROOT/"OBSERVER_PLAN.json")
+    recv=frozen(rdir/"deployment-seal-receipt.json")
+    need(pseal["sha256"]==source_sha and owner["sha256"]==owner_sha,"price or writer advanced since coordination")
+    if component=="price":
+        old=read_package(pdir,source_sha)
+        version=int(pdir.name[14:])+1
+        destination=pdir.with_name(f"issued-price-v{version}")
+        files=price.derive(old,pseal,revision,scope,recv)
+        output=route.ROOT/f"registration-price-v{version}"
+        members=persist_members(output,files,pdir)
+        return seal(destination,members,output/"PLAN.json")
+    if component=="writer":
+        inherited=read_package(wdir,package["sha256"])
+        destination, updates=writer.build(inherited,owner,package,active,recv,number)
+        files={name:(body,mode) for name,(body,mode) in inherited.items() if name!="SHA256SUMS"}
+        for name,body in updates.items():
+            files[name]=body,inherited.get(name,(None,0o444))[1]
+        source=dict(source_revision=revision,previous=package,owner=owner,receiver=recv,interface=scope,updated=sorted(updates))
+        files["SOURCE.json"]=(json.dumps(source,indent=2)+"\n").encode(),0o444
+        output=route.ROOT/f"registration-writer-v{number+1}"
+        members=persist_members(output,files,wdir)
+        return seal(destination,members,output/"PLAN.json")
+    lineage=read(frozen(pdir/"SOURCE.json"))
+    need(lineage["adjacent_hourly170_interface"]==scope and lineage["adjacent_hourly170_receiver"]==recv,
+         "shared price has not enrolled the adjacent registration")
+    ledger=read(active["ready"])
+    parent=ledger["old_owner"] if ledger.get("adjacent_hourly170_interface")==scope else owner
+    # A writer can descend from the first rollout before the guarded operator gets sealed.
+    while read(read(parent)["ready"]).get("adjacent_hourly170_interface")==scope:
+        parent=read(read(parent)["ready"])["old_owner"]
+    binding=dict(provider=pseal,interface=scope,receiver=recv,source_revision=revision,preceding_writer=parent)
+    files={k:(v,0o444) for k,v in operator.members(read_package(operator.OLD, operator.OLD_SEAL)).items()}
+    files["binding.json"]=(json.dumps(binding,indent=2)+"\n").encode(),0o444
+    members=persist_members(route.ROOT/"operator-source-v1",files,operator.OLD)
+    return seal(route.ROOT/"operator-v1",members,route.ROOT/"OPERATOR_PLAN.json")
+
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("component",choices=("receiver","price","writer","operator"))
+    parser.add_argument("interface_sha256")
+    parser.add_argument("--price-sha256")
+    parser.add_argument("--writer-owner-sha256")
+    args=parser.parse_args()
+    need(os.geteuid()==0 and __debug__,"use the native sealer with validation")
+    os.umask(0o077)
+    with LOCK.open("rb") as file:
+        fcntl.flock(file,fcntl.LOCK_EX)
+        receipt=stage(args.component,args.interface_sha256,args.price_sha256,args.writer_owner_sha256)
+    print(json.dumps(receipt),flush=True)
