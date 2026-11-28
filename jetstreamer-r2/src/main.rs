@@ -3951,6 +3951,12 @@ async fn main() -> Result<()> {
     if env::args().nth(1).as_deref() == Some("launch-epoch288-accounts-custody") {
         return holding::launch_288_accounts();
     }
+    if env::args().nth(1).as_deref() == Some("launch-epoch258-full-replay") {
+        return fleet::replay258::run().await;
+    }
+    if env::args().nth(1).as_deref() == Some("epoch258-full-replay-prestart") {
+        return fleet::replay258::prestart();
+    }
     if env::args().nth(1).as_deref() == Some("launch-epoch226-verification") {
         return fleet::extract226::assembly::verify::launch::run();
     }

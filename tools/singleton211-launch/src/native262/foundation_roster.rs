@@ -2952,6 +2952,12 @@ pub fn quote_226_verification() -> Result<Value> {
     measure(&mut native, None, Some(Quote::Verify226(terminal)))
 }
 
+/// Price the prepared epoch 258 singleton while the caller holds the cadence lock.
+pub fn quote_258_full() -> Result<Value> {
+    let mut native = witness_226(Path::new("/var/lib/jetstreamer/horizon258-full-replay-runtime-v1"))?;
+    measure(&mut native, None, Some(Quote::FullReplay(replay258::quote()?)))
+}
+
 /// Price the selected epoch 288 shard while the caller holds the cadence lock.
 pub fn quote_288_accounts() -> Result<Value> {
     let mut native = witness_226(Path::new(holding288::ACCOUNTS_ROOT))?;

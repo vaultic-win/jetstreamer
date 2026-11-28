@@ -61,7 +61,7 @@ pub(super) fn source(handoff: &Value) -> Result<&'static Source> {
         .context("epoch 226 handoff does not identify a qualified extraction")
 }
 
-pub(super) fn show(name: &str) -> Result<Value> {
+pub(in crate::fleet) fn show(name: &str) -> Result<Value> {
     let result = ProcessCommand::new("/usr/bin/systemctl").args([
         "show", "--no-pager", "--property=Id,LoadState,ActiveState,SubState,InvocationID,Job,MainPID,ControlPID,ControlGroup,NRestarts,Result,ExecMainStatus,ExecStart,Type,Restart,Unit,FragmentPath",
         name,
@@ -83,7 +83,7 @@ pub(super) fn show(name: &str) -> Result<Value> {
     Ok(properties)
 }
 
-pub(super) fn quiet_service(unit_name: &str, row: &Value) -> bool {
+pub(in crate::fleet) fn quiet_service(unit_name: &str, row: &Value) -> bool {
     matches!(row["ActiveState"].as_str(), Some("inactive" | "failed"))
         && row["MainPID"] == "0"
         && row["ControlPID"] == "0"
@@ -202,7 +202,7 @@ fn authenticate_owners(source: &Source, launch: &Value) -> Result<Value> {
     Ok(json!({"timer":timer, "guard":guard, "broker":broker}))
 }
 
-pub(super) fn stop(name: &str) -> Result<()> {
+pub(in crate::fleet) fn stop(name: &str) -> Result<()> {
     ensure!(
         ProcessCommand::new("/usr/bin/systemctl")
             .args(["stop", "--", name])

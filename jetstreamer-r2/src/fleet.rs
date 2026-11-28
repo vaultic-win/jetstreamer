@@ -21,6 +21,7 @@ mod continuation144_prepare;
 mod continuation144_protection;
 mod continuation203;
 pub(super) mod extract226;
+pub(super) mod replay258;
 pub(super) mod focused_foundation;
 mod continuation203_admission;
 mod continuation203_ops;

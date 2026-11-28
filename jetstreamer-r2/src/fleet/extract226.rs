@@ -4,8 +4,8 @@ use super::*;
 use std::{io::Read, os::unix::fs::MetadataExt};
 
 pub(crate) mod assembly;
-mod drain;
-mod suffix;
+pub(super) mod drain;
+pub(super) mod suffix;
 pub(crate) use drain::run as drain_completed;
 pub(crate) use suffix::run as launch_suffix;
 pub(crate) use assembly::run as launch_assembly;
@@ -85,7 +85,7 @@ fn iid(v: &Value) -> bool {
     })
 }
 
-fn sealed_json(v: &Value, expected: &Path) -> Result<Value> {
+pub(in crate::fleet) fn sealed_json(v: &Value, expected: &Path) -> Result<Value> {
     root_bound_json(v, expected, 0o222)
 }
 
