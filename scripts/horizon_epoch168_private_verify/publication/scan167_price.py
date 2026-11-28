@@ -1,0 +1,153 @@
+"""Enroll the exact V3 reader, its reserved successor slot and its event receiver."""
+import os
+from pathlib import Path
+import re
+import stat
+
+RT = Path("/var/lib/jetstreamer/horizon_runtime_data")
+ROOT = RT / "epoch167-exact-private-verification-20261128-v1"
+STATE = RT / "epoch167-assembly-20261127-v1/assembly-turnover-v1"
+SCOPE = dict(path=str(ROOT/"scope-v2.json"),sha256="4f6a2577e5f437466a89b28671d0234c2b39a85a6f793f1812d41d2d1f25cd7d")
+QUAL = dict(path=str(ROOT/"QUALIFICATION.json"),sha256="690b224f6fd75dec8edce796f2c41ae5143df00930c958d99f04525277f2bd7c")
+IMAGE = dict(path=str(ROOT/"tools-v1/verify"),sha256="287af0c8aa4027fd7a55132480c2ae255a1631ac744ab0a4812165a4e703316d")
+BOOK = dict(path=str(STATE/"BOOKED.json"),sha256="76196db58c045a44b3b910823a60ae16db769302c4bff681ccd1598eb3b856e9")
+DRAIN = "84f37a4cb4886968c932b624b47a7863fde5b115eff2bbd11a4255f4c5f4bee9"
+SERIAL = Path("/run/lock/horizon-epoch140-suffix-compiler.lock")
+SCAN = re.compile(r"horizon-167-private-archive-verify-([0-9]+)\.service")
+RECEIVER = "horizon-167-private-verification-events-20261128-v1.service"
+SCAN_RAM = 2 << 30
+SCAN_CPU = 1000000
+CONTROL = 384 << 20
+EVIDENCE = 16 << 20
+RETURN = 22682796032
+FIELD = "private_verification167"
+
+def need(c, msg):
+    if not c:
+        raise ValueError("private 167 roster: "+msg)
+
+def reader(core, name, limits, check_file):
+    token=SCAN.fullmatch(name)[1]
+    path=ROOT/("scan-"+token)
+    a,ad=core.read(path/"ADMISSION.json")
+    s,started=core.read(path/"STARTED.json")
+    run,dispatch=core.read(path/"DISPATCH.json")
+    qa=core.bound(QUAL)
+    native=core.state(name)
+    pid=native["MainPID"]
+    group=Path("/sys/fs/cgroup/horizonaudit.slice")/name
+    limits(core,native,group,100000,SCAN_RAM,96)
+    check_file(core,IMAGE,ROOT/"tools-v1/verify")
+    proc=Path("/proc")/pid
+    need(qa["scope"]==SCOPE and qa["binary"]==IMAGE and qa["native_fixture_passed"]
+         and s["scope"]==a["scope"]==run["scope"]==SCOPE and s["admission"]==run["admission"]==ad
+         and run["unit"]==a["scan_unit"]==s["scan_unit"]==name and s["pid"]==int(pid)
+         and s["invocation"]==native["InvocationID"] and not a["canonical_writes"] and a["fits"]
+         and a["ram_bytes"]==s["ram_bytes"]==SCAN_RAM and s["exclusive_serial_lock"]
+         and a["assembly_booking"]==BOOK and a["qualified"]==QUAL
+         and a["assembly_receipt"]==core.read(STATE/"PRIVATE_TERMINAL.json")[1]
+         and a["output"]==str(path) and proc.joinpath("exe").samefile(IMAGE["path"])
+         and proc.joinpath("cmdline").read_bytes().split(b"\0")==[os.fsencode(v) for v in
+             (IMAGE["path"],"run",SCOPE["path"],SCOPE["sha256"],ad["path"],ad["sha256"],str(path),"")],
+         "different native scan")
+    serial=SERIAL.lstat()
+    identity=f"{os.major(serial.st_dev):02x}:{os.minor(serial.st_dev):02x}:{serial.st_ino}"
+    need(stat.S_ISREG(serial.st_mode) and serial.st_uid==0 and not serial.st_mode&0o022 and
+         any(line.split()[1:8]==['FLOCK','ADVISORY','WRITE',pid,identity,'0','EOF']
+             for line in Path("/proc/locks").read_text().splitlines()),"native scanner lost the exclusive serial slot")
+    need(core.state(name)==native,"scanner changed during census")
+    return dict(native=native,admission=ad,started=started,dispatch=dispatch,serial_inode=serial.st_ino)
+
+def controls(core,limits,check_file):
+    row=core.state(RECEIVER)
+    active=row["ActiveState"]=="active"
+    if active:
+        r=core.read(ROOT/"EVENTS.json")[0]
+        path=ROOT/"events-v1/receiver"
+        need(r["qualification"]==QUAL and r["receiver"]["path"]==str(path),"different event registration")
+        check_file(core,r["receiver"],path)
+        limits(core,row,Path("/sys/fs/cgroup/system.slice")/RECEIVER,50000,CONTROL,64)
+        proc=Path("/proc")/row["MainPID"]
+        need((proc/"exe").samefile(path) and (proc/"cmdline").read_bytes().split(b"\0")==[os.fsencode(path),b"watch",b""],"different event receiver")
+    else:
+        need(row["ActiveState"] in ("inactive","failed") and not row["ControlGroup"] and not row["Job"]
+             and row["MainPID"]==row["ControlPID"]=="0","receiver transition")
+    if not (ROOT/"ACCEPTED.json").exists():
+        return dict(receiver=row,accepted=None,ram=CONTROL)
+    v,record=core.read(ROOT/"ACCEPTED.json")
+    proof=core.bound(v["acceptance"])
+    match=SCAN.fullmatch(v["scan_unit"])
+    need(match and v["epoch"]==167 and v["scope"]==SCOPE and v["qualification"]==QUAL and not v["canonical_writes"]
+         and v["acceptance"]["path"]==str(ROOT/("scan-"+match[1])/"ACCEPTANCE.json") and proof["epoch"]==167
+         and proof["scope"]==SCOPE and not proof["fixture"] and not proof["canonical_writes"]
+         and core.bound(proof["native_terminal"])["unit"]==v["scan_unit"],"unqualified private close")
+    core.inactive(v["scan_unit"])
+    return dict(receiver=row,accepted=record,ram=CONTROL if active else 0)
+
+def early(base):
+    audits=base["accounting"]["verification168_listener"]["audits"]
+    ctl=audits["controls167"]
+    need(FIELD not in base and ctl["ram"] in (0,CONTROL) and not base["resource_credit_bytes"],"duplicate controller charge")
+    before=base["ram_margin"]
+    need(type(before) is int and base["fits"]==(min(before,base["home_margin"])>=0),"unknown base RAM gate")
+    base["ram_margin"]-=ctl["ram"]
+    base["fits"]=min(base["ram_margin"],base["home_margin"])>=0
+    base[FIELD]=dict(previous_ram_margin=before,controller_ram=ctl["ram"],receiver=ctl["receiver"],accepted=ctl["accepted"])
+
+def claimant(package):
+    # Only the sealed V1 admission binary requires its pre-debit account. Every
+    # other caller sees the post-reservation pool, including while the slot is idle.
+    p=Path("/proc")/str(os.getppid())
+    args=(p/"cmdline").read_bytes().split(b"\0")
+    return (len(args)==5 and args[0]==os.fsencode(IMAGE["path"]) and args[1] in (b"admit167",b"quote167")
+            and args[2:]==[os.fsencode(package["path"]),package["sha256"].encode(),b""]
+            and (p/"exe").samefile(IMAGE["path"]))
+
+def allocate(q,own):
+    shares=q["closed_167_suballocations"]
+    raw=shares["unassigned"]
+    asm=q["epoch167_private_assembly"]
+    returned=q["returned_unassigned_167_ram"]
+    audits=q["base_169"]["accounting"]["verification168_listener"]["audits"]
+    actor=audits["private167"]
+    ctl=audits["controls167"]
+    base=q["base_169"][FIELD]
+    accepted=ctl["accepted"]
+    need(FIELD not in q and "private_scan167" not in shares and shares["native_drain"]["sha256"]==DRAIN and
+         q["resource_credit_bytes"]==returned["newly_freed_physical_ram"]==returned["returned_cpu_micros"]==0
+         and shares["ram_return_to_fleet"]==returned["returned_bytes"]==RETURN
+         and base["controller_ram"]==ctl["ram"] and q["base_169"]["ram_margin"]==base["previous_ram_margin"]-ctl["ram"]
+         and q["epoch157_lanej_rotation"]["sublease"]["ram_bytes"]==q["epoch157_lanej_rotation"]["sublease"]["cpu_micros_per_second"]==0
+         and q["base_169"]["accounting"]["rooms"]["build_ram"]==SCAN_RAM
+         and set(raw)=={"ram_bytes","home_bytes","cpu_micros_per_second"} and raw["home_bytes"]>=EVIDENCE,
+         "incorrect donor balance, repeated release or competing lease")
+    if asm["phase"]=="booked":
+        need(asm["booking"]==BOOK and returned["assembly_ram"]==8<<30 and not actor and not accepted and not own,"unrelated pre-turnover assembler")
+        phase="queued"
+        net=dict(raw)
+    else:
+        need(asm["phase"]=="closed" and asm["terminal"]["path"]==str(STATE/"PRIVATE_TERMINAL.json")
+             and returned["assembly_ram"]==0 and not(actor and accepted),"scanner lacks a drained predecessor")
+        phase="closed" if accepted else ("active" if actor else "reserved")
+        need(not own or phase=="reserved","claimant is not acquiring the unissued scan")
+        net=dict(raw)
+        if not accepted:
+            need(net["ram_bytes"]>=SCAN_RAM and net["cpu_micros_per_second"]>=SCAN_CPU,"scanner exceeds the released assembler reservation")
+            net["ram_bytes"]-=SCAN_RAM
+            net["cpu_micros_per_second"]-=SCAN_CPU
+    net["home_bytes"]-=EVIDENCE
+    allocation=dict(phase=phase,source_booking=BOOK,private_terminal=asm.get("terminal"),source_drain=shares["native_drain"],
+                    scope=SCOPE,qualification=QUAL,scanner=actor,receiver=ctl["receiver"],accepted=accepted,
+                    reserved_scan_ram=0 if accepted else SCAN_RAM,reserved_scan_cpu_micros=0 if accepted else SCAN_CPU,
+                    receiver_ram=ctl["ram"],evidence_bytes=EVIDENCE,unassigned_to_other_owners=net,
+                    protected_within_assembler=(phase=="queued"),before_debit=dict(raw),for_exact_admitter=bool(own),
+                    additional_scan_ram=0,physical_resource_credit=0)
+    shares["unassigned"]=dict(net)
+    if own:
+        # The native issuer validates and stores its V43 quote immediately before
+        # forking. Its 2 GiB/one-core claim is the same named reservation above.
+        shares["unassigned"]["ram_bytes"]+=SCAN_RAM
+        shares["unassigned"]["cpu_micros_per_second"]+=SCAN_CPU
+    shares["private_scan167"]=allocation
+    q[FIELD]=allocation
+    return q
