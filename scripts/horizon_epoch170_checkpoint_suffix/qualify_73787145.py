@@ -173,8 +173,17 @@ def qualify(price_sha, owner_sha, output, bootstrap=73_787_145):
     trial = dict(required_ram=0, available_ram=2 << 30, required_home=0, available_home=2 << 30, home_margin=2 << 30,
                  donor_compute=whole["donor_compute"], fits=True)
     payments["charge_recorder"](trial, observed)
+    funding = trial["third143_exit_recorder"]
+    if bootstrap == 73_794_079:
+        witness = whole["fifth162_exit_recorder"]
+        need(witness["invocation"] == "6d470ad4f6ed423792da4b4008f10c8c" and witness["booking"] == deploy.observer.BOOKING
+             and (witness["home"],witness["ram"],witness["cpu"]) == (2<<20,64<<20,50_000)
+             and funding["remaining_donor_cpu_micros"] == witness["previous_donor_cpu_micros"]
+             and witness["remaining_donor_cpu_micros"] == funding["remaining_donor_cpu_micros"]-witness["cpu"],
+             "different single 162 witness reservation or 143 donor remainder")
+        funding = dict(funding,remaining_donor_cpu_micros=witness["remaining_donor_cpu_micros"])
     need(trial["required_ram"] == observed["memory"] and trial["required_home"] == observed["home"]
-         and trial["third143_exit_recorder"] == recorder, "different measured recorder charge")
+         and funding == recorder, "different measured recorder charge")
     refuse(lambda: payments["charge_recorder"](trial, observed))
     need(learner.UNIT == deploy.route.UNIT and learner.INTERFACE == scope and learner.gap.ALIAS == deploy.route.ALIAS
          and learner.gap.GUARD_ROOT == proof["run"] and learner.contract.checkpoint(proof) == proof["retained_comparison"]
@@ -193,11 +202,16 @@ def qualify(price_sha, owner_sha, output, bootstrap=73_787_145):
             need(handoff[key] == deploy.shared.frozen(current_dir / Path(ref["path"]).name),
                  "writer lost its sealed local member " + key)
     cut = child(__file__, "cutover", current_dir, fleet["path"])
-    op_case = child(__file__, "operator", Path(op["path"]).parent)
     if bootstrap == 73_794_079:
         from fixture_writer_cutover import exercise
         packet = save(stage/"HANDOFF_94.json",handoff)
         cut["native"] = exercise(stage,packet,active["new"],wdir,current_dir,deploy.shared.LOCK,fleet)
+        audit = cut["native"]["endpoints"]["verification168"]["audits"]["fifth162_capture"]
+        need((audit and audit["invocation"] == witness["invocation"] and audit["booking"] == witness["booking"])
+             if witness["native_active"] else audit is None, "cutover crossed the fifth 162 watcher")
+        cut["fifth162_exit_recorder"] = witness
+        cut["projection"] = child(HERE/"fixture_73794079.py", current_dir, fleet["path"], fleet["sha256"])
+    op_case = child(__file__, "operator", Path(op["path"]).parent)
     peers = {k: dict(phase=row["phase"], charged=row.get("charged"), remaining_output=row.get("remaining_output"))
              for k, row in whole.items() if k.endswith("_accounting") and isinstance(row, dict) and "phase" in row
              and ("162" in k.split("_") or "169" in k.split("_") or k == "third_hourly_143_accounting")}

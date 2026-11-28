@@ -1,0 +1,22 @@
+[package]
+authors = ["Solana Maintainers <maintainers@solana.foundation>"]
+edition = "2018"
+name = "solana-store-tool"
+description = "Tool to inspect append vecs"
+version = "1.8.14"
+repository = "https://github.com/solana-labs/solana"
+license = "Apache-2.0"
+homepage = "https://solana.com/"
+publish = false
+
+[dependencies]
+log = { version = "0.4.11" }
+solana-logger = { git = "https://github.com/solana-labs/solana.git", rev = "9c01d90c709cc2208dbbfedb12705bbaee320c91", version = "=1.8.14" }
+solana-version = { git = "https://github.com/solana-labs/solana.git", rev = "9c01d90c709cc2208dbbfedb12705bbaee320c91", version = "=1.8.14" }
+solana-measure = { git = "https://github.com/solana-labs/solana.git", rev = "9c01d90c709cc2208dbbfedb12705bbaee320c91", version = "=1.8.14" }
+solana-runtime = { path = "..", version = "=1.8.14" }
+solana-sdk = { git = "https://github.com/solana-labs/solana.git", rev = "9c01d90c709cc2208dbbfedb12705bbaee320c91", version = "=1.8.14" }
+clap = "2.33.1"
+
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu"]

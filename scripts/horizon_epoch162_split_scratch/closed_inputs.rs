@@ -215,7 +215,7 @@ fn historical_reference(path: &Path, target: &str) -> Result<bool> {
     }
     let f = OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)?;
     let m = f.metadata()?;
     ensure!(
@@ -227,6 +227,11 @@ fn historical_reference(path: &Path, target: &str) -> Result<bool> {
         path.display()
     );
     let initial = evidence::stamp(path)?;
+    ensure!(
+        initial[0] == m.dev() && initial[1] == m.ino(),
+        "opened different historical material {}",
+        path.display()
+    );
     let mut bytes = Vec::new();
     f.take(record.bytes + 1).read_to_end(&mut bytes)?;
     ensure!(

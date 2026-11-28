@@ -26,21 +26,38 @@ def build(files, owner, package, active, receiver, before):
     body = files[name][0].decode()
     anchor = "    import hourly170_from_73787145_status as latest"
     changes[name] = once(body,anchor,'''    import hourly170_from_73794079_status as successor
-    current = fleet.get(successor.FIELD)
-    if current:
-        config = successor.history_config(fleet,config)
-        actor = checked(current["actor_ref"])
-        need(current["actor"] == actor and current["interface"] == successor.INTERFACE,
-             "wrong registered 170 checkpoint or actor")
-        if successor.active(current):
-            active = [row for row in fleet["actual_active_private_diagnostics"] if row["epoch"] == 170]
-            iid = actor["producer_invocation_id"]
-            need(active == [current] and current["unit"]["Id"] == successor.UNIT
-                 and current["unit"]["InvocationID"] == iid and int(current["unit"]["MainPID"]) == actor["producer_pid"]
-                 and current["phase"] in ("worker","bootstrap") and current["release"] == bound(Path(successor.interface()["release_path"])),
-                 "different live 170 checkpoint or guarded release")
-            fleet = dict(fleet, actual_active_private_diagnostics=[row for row in fleet["actual_active_private_diagnostics"] if row != current])
+    fleet, config = successor.preceding_handoff(fleet, config)
 ''' + anchor).encode()
+    name = "cutover94.py"
+    audit = dict(path=str(registration.P61_PATH),sha256=registration.PARENT_PRICE)
+    code = changes[name].decode()
+    prior, = [line for line in code.splitlines() if line.startswith("AUDIT_PROVIDER = ")]
+    code = once(code,prior,"AUDIT_PROVIDER = "+repr(audit))
+    audit_members = '("verification157.py", "serial157_operator.py", "scan167_price.py")'
+    code = once(code,audit_members,audit_members[:-1]+', "fifth162_capture_account.py")')
+    changes[name] = code.encode()
+    name = "transition_v94.py"
+    code = changes[name].decode()
+    anchor = "    row = fleet.get(route.FIELD)\n"
+    code = once(code,anchor,anchor+'''    if row is None and route.gap.ACTOR.exists():
+        # The registered gate can reach a protected worker or a native terminal between clock ticks.
+        who, actor = route.gap.read_actor()
+        unit, iid = route.UNIT, actor["producer_invocation_id"]
+        state = route.gap.native.props(unit,route.gap.PROPS)
+        need(unit not in active and unit not in closed and iid != route.contract.PREVIOUS,
+             "overlapping or reused 170 invocation")
+        if state["ActiveState"] in ("inactive","failed"):
+            need(route.gap.terminal(actor)["INVOCATION_ID"] == iid,"wrong inter-tick 170 native terminal")
+            closed[unit] = iid
+        else:
+            scope = route.interface()
+            _, grant = route.gap.release(scope,who,actor,route.contract.checkpoint(scope))
+            need(grant,"170 is crossing its guarded release")
+            _, worker, _ = route.gap.live(scope,state,actor,True)
+            route.gap.guard(scope,actor,worker,grant)
+            active[unit] = dict(unit=unit,iid=iid,pid=state["MainPID"],intent=who)
+''')
+    changes[name] = code.encode()
     return dest,changes
 
 
@@ -53,7 +70,9 @@ def members(files):
     body = once(body,registration.OLD_ENROLL,registration.ENROLL)
     body = once(body,repr(route.preceding.preceding.UNIT),repr(route.preceding.UNIT))
     anchor = '             and source["'+registration.PREFIX+'_receiver"] == BINDING["receiver"]'
-    body = once(body,anchor,'             and all(source[key] == predecessor[key] for key in PEERS)\n'+anchor)
+    body = once(body,anchor,'             and all(source[key] == predecessor[key] for key in PEERS)\n'
+                +'             and source["fifth162_exit_recorder"] == '+repr(registration.WITNESS)+'\n'
+                +'             and source["fifth162_exit_booking"] == '+repr(registration.BOOKING)+'\n'+anchor)
     anchor = '    anchor = None\n    for n,p in ancestors:'
     body = once(body,anchor,'    predecessor = checked(BINDING["preceding_writer"])\n'
                 '    predecessor = checked(predecessor["ready"])\n    PEERS = '+repr(registration.PEERS)+'\n'+anchor)
