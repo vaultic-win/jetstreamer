@@ -188,11 +188,15 @@ def install_adapter(ops, branch, adapter):
     existing = STATE / "cadence-deployment.json"
     if existing.is_file():
         evidence = ops.ref(existing)
-        assert ops.bound(evidence)["installed"] == original and active.read_bytes() == adapter
-        return evidence
-    assert original["sha256"] == "3ed59fce00a33c41545378cd3e07843c47fb16efcafcd566a3396c276cd24764"
+        if ops.bound(evidence)["installed"] == original and active.read_bytes() == adapter:
+            return evidence
+        assert ops.bound(evidence)["installed"] == original
+        existing = STATE / "cadence-deployment-v2.json"
+        backup = STATE / "cadence-adapter.before-v2.py"
+    else:
+        assert original["sha256"] == "3ed59fce00a33c41545378cd3e07843c47fb16efcafcd566a3396c276cd24764"
+        backup = STATE / "cadence-adapter.previous.py"
     compile(adapter, ADAPTER, "exec")
-    backup = STATE / "cadence-adapter.previous.py"
     staged_file(backup, active.read_bytes())
     with tempfile.NamedTemporaryFile(dir=CONTROL, delete=False) as temporary:
         os.fchmod(temporary.fileno(), 0o400)
@@ -205,10 +209,44 @@ def install_adapter(ops, branch, adapter):
         os.fsync(fd)
     finally:
         os.close(fd)
-    return ops.funds.put(STATE / "cadence-deployment.json", {
+    return ops.funds.put(existing, {
         "source_commit": branch, "before": ops.ref(backup), "installed": ops.ref(active),
         "cycle": ops.ref(CONTROL / "cycle.py"), "native_binding": ops.ref(CONTROL / "native_binding_replays.py"),
     })
+
+
+def registration(ops, path, unit, admission, plan, guard, token, prior=None):
+    receipt = dict(
+        schema="jetstreamer-historical-performance-launch-receipt-v1",
+        kind="europe-rooted-vote-comparison", epoch=271, unit=UNIT, launched=True,
+        entry_replay_requested=True, run_root=str(ROOT), invocation_id=unit["invocation_id"],
+        main_pid=unit["main_pid"], node_path=str(NODE), bootstrap_slot=117070995,
+        target_slot=117072007, terminal_slot=117081376, admission=admission, guard_plan=plan,
+        active_guard=guard, launch_token=token, evidence=dict(units=[unit]),
+        canonical_epoch_publication_authorized=False, remote_mutations=False, r2_mutations=False)
+    if prior is not None:
+        receipt["corrects_launch_receipt"] = prior
+    return ops.funds.put(path, receipt)
+
+
+def reconcile_registration(kit):
+    ops = kit.ops
+    branch, adapter = source_pin(ops)
+    prior = ops.ref(STATE / "cadence-registration.json")
+    receipt = ops.bound(prior)
+    unit, = receipt["evidence"]["units"]
+    state = ops.props(UNIT, ["ActiveState", "SubState", "InvocationID", "MainPID", "NRestarts"])
+    assert state == dict(ActiveState="active", SubState="running", InvocationID=unit["invocation_id"],
+                         MainPID=str(unit["main_pid"]), NRestarts="0")
+    assert (Path("/proc") / state["MainPID"] / "exe").samefile(NODE)
+    guard = ops.bound(receipt["active_guard"])
+    assert guard["producer_invocation_id"] == unit["invocation_id"] and guard["trip_reason"] is None
+    assert guard["plan_sha256"] == receipt["guard_plan"]["sha256"] and guard["producer_stop_enabled"]
+    assert guard["producer"]["pid"] == unit["main_pid"]
+    result = registration(ops, STATE / "cadence-registration-v2.json", unit, receipt["admission"],
+                          receipt["guard_plan"], receipt["active_guard"], receipt["launch_token"], prior)
+    install_adapter(ops, branch, adapter)
+    return result
 
 
 def launch(kit, roster_ref, archive):
@@ -274,14 +312,8 @@ def launch(kit, roster_ref, archive):
             kit, 271, STATE, TOKENS, UNIT, GUARD, guard, template, admission, props,
             f"ExecStartPre=/usr/bin/bash {HOOK} 60 {TOKENS}", argv, on_held=capture,
             before_release=release, guard_cpuset=GUARD_CPU)
-        return ops.funds.put(STATE / "cadence-registration.json", dict(
-            schema="jetstreamer-historical-performance-launch-receipt-v1",
-            kind="europe-rooted-vote-comparison", epoch=271, unit=UNIT, launched=True,
-            entry_replay_requested=True, run_root=str(ROOT), invocation_id=unit["invocation_id"],
-            main_pid=unit["main_pid"], node_path=str(NODE), bootstrap_slot=117070995,
-            target_slot=117072007, terminal_slot=117081376, admission=admission, guard_plan=plan,
-            active_guard=first_active_guard, launch_token=token, evidence=dict(units=[unit]),
-            canonical_epoch_publication_authorized=False))
+        return registration(ops, STATE / "cadence-registration-v2.json", unit, admission, plan,
+                            first_active_guard, token)
     except Exception as error:
         current = ops.props(UNIT, ["ActiveState", "InvocationID", "MainPID", "ControlPID", "ControlGroup"])
         ops.funds.put(STATE / "startup-error-v2.json", dict(error=repr(error), owner=current, admission=admission))
@@ -296,7 +328,7 @@ def launch(kit, roster_ref, archive):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("prepare", "launch"))
+    parser.add_argument("action", choices=("prepare", "launch", "reconcile-registration"))
     args = parser.parse_args()
     assert __debug__ and os.geteuid() == 0
     os.umask(0o077)
@@ -314,7 +346,12 @@ def main():
         assert kit.partition.locked(kit.partition.LOCK, os.getpid())
         assert kit.ops.props("foundation-publication-cadence-v222.service", ["ActiveState", "Job"]) == dict(
             ActiveState="inactive", Job="")
-        result = prepare(kit) if args.action == "prepare" else launch(kit, roster, archive)
+        if args.action == "prepare":
+            result = prepare(kit)
+        elif args.action == "launch":
+            result = launch(kit, roster, archive)
+        else:
+            result = reconcile_registration(kit)
     print(json.dumps(result), flush=True)
 
 

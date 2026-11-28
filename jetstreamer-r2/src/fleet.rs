@@ -2214,6 +2214,25 @@ fn validate_diagnostic_launch(receipt: &Value, claim: &DiagnosticClaim) -> Resul
             && receipt["entry_replay_requested"] == true
             && receipt["full_continuation_peak_qualified"] == false
             && receipt["canonical_epoch_publication_authorized"] == false
+    } else if claim.unit == "horizon-qualify-271-priority-capitalization-v1.service" {
+        claim.epoch == 271
+            && claim.scratch_path == Path::new(
+                "/home/ubuntu/.jetstreamer-private/qualification-271-priority-capitalization-v1",
+            )
+            && claim.launch_receipt.path == Path::new(
+                "/var/lib/jetstreamer/horizon271-priority-capitalization-replay-v1/cadence-registration-v2.json",
+            )
+            && receipt["schema"] == "jetstreamer-historical-performance-launch-receipt-v1"
+            && receipt["kind"] == "europe-rooted-vote-comparison"
+            && receipt["epoch"] == 271
+            && receipt["unit"] == claim.unit
+            && receipt["invocation_id"] == claim.invocation_id
+            && receipt["run_root"].as_str() == claim.scratch_path.to_str()
+            && receipt["bootstrap_slot"] == 117_070_995
+            && receipt["target_slot"] == 117_072_007
+            && receipt["terminal_slot"] == 117_081_376
+            && receipt["entry_replay_requested"] == true
+            && receipt["canonical_epoch_publication_authorized"] == false
     } else if claim.unit == "horizon-qualify-230-bank-trace-v316.service" {
         claim.epoch == 230
             && claim.scratch_path

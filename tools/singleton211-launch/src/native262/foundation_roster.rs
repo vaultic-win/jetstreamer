@@ -23,6 +23,7 @@ use focused::{
 };
 mod suffix226;
 mod vote_boundary;
+mod capitalization271;
 
 struct AuxiliaryOwner {
     launch: Bound,
@@ -1111,7 +1112,7 @@ fn fleet_roster<'a>(
             continue;
         }
         if let Some(replay) = live_replays.get(&epoch) {
-            let phase = if matches!(epoch, 226 | 230)
+            let phase = if matches!(epoch, 226 | 230) || replay.unit == capitalization271::UNIT
                 || SCOPES.iter().any(|spec| spec.unit == replay.unit)
             {
                 "diagnostic-qualification"
@@ -1427,6 +1428,7 @@ fn listed_owners(n: &mut Native) -> Result<BTreeSet<String>> {
                 .any(|prefix| unit.starts_with(prefix));
             (scoped
                 && unit != vote_boundary::GUARD_SERVICE
+                && unit != capitalization271::GUARD_SERVICE
                 && unit != suffix226::GUARD_SERVICE
                 && unit != assembly226::GUARD_SERVICE
                 && unit != replay296::GUARD_SERVICE
@@ -1487,6 +1489,8 @@ fn guard_binding(
     let guard_pin = Bound::new(
         if guard == vote_boundary::GUARD {
             vote_boundary::GUARD_BINARY
+        } else if guard == capitalization271::GUARD {
+            capitalization271::GUARD_BINARY
         } else if epoch == 288 {
             GUARD_288
         } else {
@@ -1904,6 +1908,10 @@ fn measure(
             );
             live_replays.insert(spec.epoch, live_replay(n, spec)?);
         }
+    }
+    if before.contains(capitalization271::UNIT) {
+        ensure!(epoch != 271, "epoch 271 already has a live diagnostic");
+        live_replays.insert(271, capitalization271::live(n)?);
     }
     if before.contains(vote_boundary::UNIT) {
         ensure!(
@@ -2327,6 +2335,12 @@ fn measure(
                 "epoch {epoch} CPUs overlap the running epoch 296 physical cores"
             );
         }
+        if replay.unit == capitalization271::UNIT {
+            ensure!(
+                exclusive.is_disjoint(&capitalization271::exclusive()?),
+                "epoch {epoch} overlaps the epoch 271 diagnostic physical cores"
+            );
+        }
         if replay.unit == assembly226::UNIT {
             replay296::verify_cpu_group("14,16-23", &assembly_exclusive)?;
             ensure!(
@@ -2402,6 +2416,11 @@ fn measure(
             guard_epoch,
             guard_binding(n, guard_epoch, guard, guard_booking, owner, device)?,
         );
+    }
+    if let Some(replay) = live_replays.get(&271) {
+        guards.insert(271, guard_binding(
+            n, 271, capitalization271::GUARD, &replay.guard_booking, &replay.owner, device,
+        )?);
     }
     let disk_floor = guards
         .values()
@@ -2824,6 +2843,7 @@ fn measure(
         "active_assembly_226_registration":live_replays.get(&226).filter(|r| r.unit == assembly226::UNIT).map(|r| &r.reference),
         "accepted_suffix_226_transition":suffix_226_transition,
         "accepted_assembly_226_transition":assembly_226_transition,
+        "active_diagnostic_271_registration":live_replays.get(&271).map(|replay| &replay.reference),
         "active_diagnostic_230_registration":live_replays.get(&230).map(|replay| &replay.reference),
         "active_restore_258_registration":live_replays.get(&258).filter(|r| r.unit == RESTORE_258.unit).map(|r| &r.reference),
         "active_replay_258_registration":live_replays.get(&258).filter(|r| r.unit == replay258::UNIT).map(|r| &r.reference),

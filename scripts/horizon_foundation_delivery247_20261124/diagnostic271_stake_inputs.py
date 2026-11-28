@@ -31,7 +31,7 @@ priority.PACKAGE = Path("/var/lib/jetstreamer/horizon271-priority-capitalization
 priority.RUN_ROOT = Path(
     "/home/ubuntu/.jetstreamer-private/qualification-271-priority-capitalization-v1"
 )
-priority.REGISTRATION = priority.PACKAGE / "cadence-registration.json"
+priority.REGISTRATION = priority.PACKAGE / "cadence-registration-v2.json"
 
 
 def configuration():
