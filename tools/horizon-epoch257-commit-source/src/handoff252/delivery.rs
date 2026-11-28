@@ -307,10 +307,10 @@ pub(crate) fn launch(quote_path: &Path, quote_sha: &str) -> Result<Value> {
     );
     ensure!(
         properties(TIMER, "ActiveState,Job")? == json!({"ActiveState":"inactive","Job":""})
-            && guard_drained(&properties(
+            && guard_drained(
+                &properties(GUARD, "ActiveState,MainPID,ControlPID,ControlGroup,Job")?,
                 GUARD,
-                "ActiveState,MainPID,ControlPID,ControlGroup,Job"
-            )?),
+            ),
         "epoch 252 guard is still active"
     );
     let deployment = check_deployment(&profile["reader_plan"])?;

@@ -20,7 +20,7 @@ const GUARD: &str = "horizon-252-regional-singleton-protective-v1.service";
 const TIMER: &str = "horizon-252-regional-singleton-protective-v1.timer";
 const TIMER_INVOCATION: &str = "17828784c625471783bd33f044d5560f";
 
-fn properties(unit: &str, fields: &str) -> Result<Value> {
+pub(super) fn properties(unit: &str, fields: &str) -> Result<Value> {
     let output = command("/usr/bin/systemctl", &["show", unit, "-p", fields])?;
     let mut properties = serde_json::Map::new();
     for line in std::str::from_utf8(&output)?.lines() {
@@ -37,26 +37,26 @@ fn properties(unit: &str, fields: &str) -> Result<Value> {
     Ok(Value::Object(properties))
 }
 
-fn timer_needs_stop(timer: &Value) -> Result<bool> {
-    ensure!(timer["Job"] == "", "epoch 252 timer has a queued job");
+pub(super) fn timer_needs_stop(timer: &Value, guard: &str, invocation: &str) -> Result<bool> {
+    ensure!(timer["Job"] == "", "replay guard timer has a queued job");
     match timer["ActiveState"].as_str() {
         Some("active") => {
             ensure!(
-                timer["Unit"] == GUARD && timer["InvocationID"] == TIMER_INVOCATION,
-                "epoch 252 timer was replaced"
+                timer["Unit"] == guard && timer["InvocationID"] == invocation,
+                "replay guard timer was replaced"
             );
             Ok(true)
         }
         Some("inactive") => {
             ensure!(
-                (timer["Unit"] == GUARD
+                (timer["Unit"] == guard
                     || timer["LoadState"] == "not-found" && timer["Unit"] == "")
-                    && (timer["InvocationID"] == "" || timer["InvocationID"] == TIMER_INVOCATION),
-                "foreign inactive epoch 252 timer"
+                    && (timer["InvocationID"] == "" || timer["InvocationID"] == invocation),
+                "foreign inactive replay guard timer"
             );
             Ok(false)
         }
-        _ => anyhow::bail!("epoch 252 timer state is unstable"),
+        _ => anyhow::bail!("replay guard timer state is unstable"),
     }
 }
 
@@ -64,23 +64,18 @@ fn timer() -> Result<Value> {
     properties(TIMER, "LoadState,ActiveState,InvocationID,Unit,Job")
 }
 
-fn guard_drained(guard: &Value) -> bool {
+pub(super) fn guard_drained(guard: &Value, unit: &str) -> bool {
     matches!(guard["ActiveState"].as_str(), Some("inactive" | "failed"))
         && guard["MainPID"] == "0"
         && guard["ControlPID"] == "0"
         && guard["ControlGroup"] == ""
         && guard["Job"] == ""
-        && !Path::new("/sys/fs/cgroup/system.slice")
-            .join(GUARD)
-            .exists()
+        && !Path::new("/sys/fs/cgroup/system.slice").join(unit).exists()
 }
 
-fn pinned_json(path: &str, digest: &str) -> Result<Value> {
+pub(super) fn pinned_json(path: &str, digest: &str) -> Result<Value> {
     let (bytes, _) = read_bound(Path::new(path), 1 << 20, 0)?;
-    ensure!(
-        sha256(&bytes) == digest,
-        "epoch 252 input changed at {path}"
-    );
+    ensure!(sha256(&bytes) == digest, "handoff input changed at {path}");
     Ok(serde_json::from_slice(&bytes)?)
 }
 
@@ -110,7 +105,7 @@ fn prepare() -> Result<Value> {
     Ok(preparation)
 }
 
-fn receipt_lock(dir: &Path) -> Result<File> {
+pub(super) fn receipt_lock(dir: &Path) -> Result<File> {
     match fs::DirBuilder::new().mode(0o700).create(dir) {
         Ok(()) => File::open(dir.parent().context("handoff parent")?)?.sync_all()?,
         Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
@@ -119,7 +114,7 @@ fn receipt_lock(dir: &Path) -> Result<File> {
     let meta = fs::symlink_metadata(dir)?;
     ensure!(
         dir.canonicalize()? == dir && meta.is_dir() && meta.uid() == 0 && meta.mode() & 0o077 == 0,
-        "epoch 252 handoff directory custody"
+        "handoff directory custody"
     );
     let lock = OpenOptions::new()
         .write(true)
@@ -130,16 +125,16 @@ fn receipt_lock(dir: &Path) -> Result<File> {
     let meta = lock.metadata()?;
     ensure!(
         meta.is_file() && meta.uid() == 0 && meta.nlink() == 1 && meta.mode() & 0o077 == 0,
-        "epoch 252 handoff lock custody"
+        "handoff lock custody"
     );
     ensure!(
         unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0,
-        "epoch 252 handoff is already being reconciled"
+        "handoff is already being reconciled"
     );
     Ok(lock)
 }
 
-fn persist(path: &Path, body: &[u8]) -> Result<()> {
+pub(super) fn persist(path: &Path, body: &[u8]) -> Result<()> {
     let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
     let mut file = OpenOptions::new()
         .write(true)
@@ -149,7 +144,7 @@ fn persist(path: &Path, body: &[u8]) -> Result<()> {
     file.write_all(body)?;
     file.sync_all()?;
     // The root-private directory and its lock serialize every writer.
-    ensure!(!path.exists(), "epoch 252 terminal handoff already exists");
+    ensure!(!path.exists(), "terminal handoff already exists");
     fs::rename(temporary, path)?;
     File::open(path.parent().context("handoff parent")?)?.sync_all()?;
     Ok(())
@@ -173,16 +168,16 @@ pub(super) fn run() -> Result<Value> {
     let _lock = receipt_lock(dir)?;
     // Check the source again under the handoff lock before touching its guard timer.
     ensure!(collect(&EPOCH_252)? == terminal, "epoch 252 source changed");
-    if timer_needs_stop(&timer()?)? {
+    if timer_needs_stop(&timer()?, GUARD, TIMER_INVOCATION)? {
         command("/usr/bin/systemctl", &["stop", TIMER])?;
     }
     let stopped = timer()?;
     ensure!(
-        !timer_needs_stop(&stopped)?,
+        !timer_needs_stop(&stopped, GUARD, TIMER_INVOCATION)?,
         "epoch 252 guard timer is still active"
     );
     let guard = properties(GUARD, "ActiveState,MainPID,ControlPID,ControlGroup,Job")?;
-    if !guard_drained(&guard) {
+    if !guard_drained(&guard, GUARD) {
         return Ok(json!({
             "epoch":252,"state":"terminal-guard-draining","unit":EPOCH_252.unit,
             "invocation_id":EPOCH_252.invocation,"publication_authorized":false
@@ -230,15 +225,15 @@ mod tests {
             "LoadState":"loaded","ActiveState":"active","InvocationID":TIMER_INVOCATION,
             "Unit":GUARD,"Job":""
         });
-        assert!(timer_needs_stop(&active).unwrap());
+        assert!(timer_needs_stop(&active, GUARD, TIMER_INVOCATION).unwrap());
         active["InvocationID"] = json!("replacement");
-        assert!(timer_needs_stop(&active).is_err());
+        assert!(timer_needs_stop(&active, GUARD, TIMER_INVOCATION).is_err());
         active["InvocationID"] = json!(TIMER_INVOCATION);
         active["Job"] = json!("opening");
-        assert!(timer_needs_stop(&active).is_err());
+        assert!(timer_needs_stop(&active, GUARD, TIMER_INVOCATION).is_err());
         let absent = json!({
             "LoadState":"not-found","ActiveState":"inactive","InvocationID":"","Unit":"","Job":""
         });
-        assert!(!timer_needs_stop(&absent).unwrap());
+        assert!(!timer_needs_stop(&absent, GUARD, TIMER_INVOCATION).unwrap());
     }
 }

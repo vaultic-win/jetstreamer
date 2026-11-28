@@ -1,6 +1,7 @@
 //! Collect the local archive committed by an admitted Foundation singleton cohort.
 //! The uploader still performs its own exact archive, reader, and R2 checks.
 mod handoff252;
+mod handoff262;
 mod hourly230;
 
 use anyhow::{Context, Result, ensure};
@@ -474,7 +475,7 @@ fn collect(cohort: &Cohort) -> Result<Value> {
     Ok(output)
 }
 
-const USAGE: &str = "usage: horizon-epoch257-commit-source [--epoch230-hourly | --epoch230-hourly-second | --epoch230-first-7871 | --epoch252 | --epoch260 | --epoch261 | --epoch262 | --epoch288 | --reconcile-epoch252 | --check-epoch252-delivery-deployment | --launch-epoch252-delivery QUOTE SHA256]";
+const USAGE: &str = "usage: horizon-epoch257-commit-source [--epoch230-hourly | --epoch230-hourly-second | --epoch230-first-7871 | --epoch252 | --epoch260 | --epoch261 | --epoch262 | --epoch288 | --reconcile-epoch252 | --reconcile-epoch262 | --check-epoch252-delivery-deployment | --launch-epoch252-delivery QUOTE SHA256]";
 
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
@@ -512,8 +513,14 @@ fn main() -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&report)?);
         return Ok(());
     }
-    if mode.as_deref() == Some(std::ffi::OsStr::new("--reconcile-epoch252")) {
-        println!("{}", serde_json::to_string_pretty(&handoff252::run()?)?);
+    let reconcile: Option<fn() -> Result<Value>> =
+        match mode.as_deref().and_then(std::ffi::OsStr::to_str) {
+            Some("--reconcile-epoch252") => Some(handoff252::run),
+            Some("--reconcile-epoch262") => Some(handoff262::run),
+            _ => None,
+        };
+    if let Some(reconcile) = reconcile {
+        println!("{}", serde_json::to_string_pretty(&reconcile()?)?);
         return Ok(());
     }
     let cohort = match mode.as_deref() {
