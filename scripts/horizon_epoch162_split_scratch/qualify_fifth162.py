@@ -107,7 +107,10 @@ def run(parent_pin,owner_pin,revision):
         if current169['phase']!='terminal':
             need(handoff['protected_private_assignments'][current169['unit']]['iid']==current169['invocation_id'],
                  'writer displaced the real active 169 worker')
-        proof=dict(source_commit=revision,interface=deploy.price.INTERFACE,predecessor=deploy.price.PREVIOUS,
+        from fixture_writer_cutover import exercise
+        proposed=save(deploy.BASE/f'FIFTH162_FIXTURE_HANDOFF_{time.time_ns()}.json',handoff)
+        cycle=exercise(deploy.BASE,proposed,active['new'],Path(active['new']['program']).parent,directory,deploy.LOCK,head)
+        proof=dict(complete_cutover=cycle,source_commit=revision,interface=deploy.price.INTERFACE,predecessor=deploy.price.PREVIOUS,
             price_parent=prior,writer_parent=owner,price_members=deploy.signature(sealed),writer_members=deploy.signature(writer_seal),
             native_peer_169=current169,writer_handoff=handoff,fleet=head,checks=negative,prospective_price=candidate,
             fourth_accounting=whole['fourth_162_accounting'],fifth_accounting=lane,epoch143=whole['third_hourly_143_accounting'],

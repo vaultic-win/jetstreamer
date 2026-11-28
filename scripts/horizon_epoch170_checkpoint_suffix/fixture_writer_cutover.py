@@ -83,7 +83,7 @@ def manager(root,argv):
     old=cfg['old']
     program=cfg['program']
     if argv==['daemon-reload']:
-        matches=list(Path(cfg['dropins']).glob('*-v82-*.conf'))
+        matches=list(Path(cfg['dropins']).glob('*-v'+str(cfg['version'])+'-*.conf'))
         need(len(matches)==1 and str(program).encode() in matches[0].read_bytes(),'reload lacks the exact candidate override')
         write(root/'reload',{'stored_definition':str(matches[0]),'program':program})
         return
@@ -124,8 +124,9 @@ def exercise(staging,proposal,pre,old_dir,new_dir,operation_lock,head):
         subprocess.run(['/usr/bin/mount','--bind',str(src),str(dst)],check=True)
         need(src.samefile(dst),'private projection changed '+str(dst))
     family=new_dir.parent
-    ready=family/'FAILED166_CADENCE_V82_READY.json'
-    active=family/'FAILED166_CADENCE_V82_ACTIVE.json'
+    version=int(new_dir.name.split('-failed166-v')[1].split('-')[0])
+    ready=family/f'FAILED166_CADENCE_V{version}_READY.json'
+    active=family/f'FAILED166_CADENCE_V{version}_ACTIVE.json'
     real_systemctl=Path('/usr/bin/systemctl')
     raw=root/'real-systemctl';raw.touch();bind(real_systemctl,raw)
     unitfiles=Path('/run/systemd/system')/(UNIT+'.d')
@@ -134,9 +135,9 @@ def exercise(staging,proposal,pre,old_dir,new_dir,operation_lock,head):
     bind(clone,unitfiles)
     scratchlock=root/'booking-lock';scratchlock.touch();bind(scratchlock,operation_lock)
     private_lock=root/'fixture-consumer.lock';private_lock.touch(mode=0o600)
-    old=read(family/'FAILED166_CADENCE_V81_ACTIVE.json')
+    old=read(family/f'FAILED166_CADENCE_V{version-1}_ACTIVE.json')
     need(old['new']==pre and not ready.exists() and not active.exists(),'wrong private institution')
-    write(root/'config',dict(old=pre,program=str(new_dir/'status_cycle.py'),dropins=str(unitfiles),schema=old['schema'],
+    write(root/'config',dict(old=pre,version=version,program=str(new_dir/'status_cycle.py'),dropins=str(unitfiles),schema=old['schema'],
                              ready=str(ready),active=str(active)))
     raw_name=shlex.quote(str(raw))
     control=' '.join(map(shlex.quote,[sys.executable,'-IB',str(THIS),'manager',str(root)]))
@@ -151,7 +152,7 @@ def exercise(staging,proposal,pre,old_dir,new_dir,operation_lock,head):
     result=None
     to_clean=[active,ready]
     try:
-        accessor=runpy.run_path(str(new_dir/'cutover82.py'))
+        accessor=runpy.run_path(str(new_dir/f'cutover{version}.py'))
         fleet=read(Path(head['path']))
         initial=accessor['endpoints'](fleet)
         scanner=initial['verification168']['audits']['private167']
@@ -161,7 +162,7 @@ def exercise(staging,proposal,pre,old_dir,new_dir,operation_lock,head):
         start_clock=accessor['clock'](fleet['sole_next_timer'])
         rows.append(holder(root,'old',old_dir/'status_cycle.py'))
         need(held_elsewhere(private_lock),'unlocked private writer prior to cutover')
-        cli=[sys.executable,'-IB',str(new_dir/'cutover82.py'),'--cutover',proposal['path']]
+        cli=[sys.executable,'-IB',str(new_dir/f'cutover{version}.py'),'--cutover',proposal['path']]
         receipt=json.loads(subprocess.check_output(cli,text=True,timeout=75))
         end=accessor['endpoints'](fleet)
         after_clock=accessor['clock'](fleet['sole_next_timer'])

@@ -12,8 +12,46 @@ READY = None
 assembly = prior.assembly
 
 
+def adjacent_170(fleet, active, closed):
+    """Count the guarded 170 if it was released between two cadence samples."""
+    receiver=prior.route
+    contract=receiver.contract
+    scope=receiver.interface()
+    gate=receiver.gap
+    unit=receiver.UNIT
+    if not Path(scope['actor_path']).exists():
+        gate.native.idle(unit)
+        need(unit not in active and unit not in closed
+             and not any(Path(scope[k]).exists() for k in ('release_path','barrier','plan_path','enrollment_path')),
+             'unregistered adjacent 170 at the cutover')
+        return
+    contract.stopped_owner(fleet)
+    checkpoint=contract.checkpoint(contract.interface())
+    ref,actor=gate.read_actor()
+    props=gate.native.props(unit,gate.PROPS)
+    release,grant=gate.release(scope,ref,actor,checkpoint)
+    iid=actor['producer_invocation_id']
+    if props['ActiveState'] in ('inactive','failed'):
+        native=gate.terminal(actor)
+        need(not gate.CGROUP.exists() and unit not in active and closed.get(unit,iid)==iid
+             and native['INVOCATION_ID']==iid,'different adjacent 170 terminal')
+        closed[unit]=iid
+        return
+    processes,worker,phase=gate.live(scope,props,actor,grant is not None)
+    need(grant and release and phase in ('bootstrap','worker') and props['InvocationID']==iid
+         and str(actor['producer_pid'])==props['MainPID'] and unit not in closed,'adjacent 170 is crossing its guarded release')
+    guard,guarded=gate.guard(scope,actor,worker,grant)
+    need(guard['plan']==grant['guard_plan'] and not (Path(scope['guard_receipts'])/'stop-intent.json').exists()
+         and gate.native.props(unit,gate.PROPS)==props and [gate.process(p[0]) for p in processes]==processes,
+         'adjacent 170 changed during the native handoff')
+    actual=dict(unit=unit,iid=iid,pid=props['MainPID'],intent=ref)
+    need(active.get(unit,actual)==actual,'recorded and native 170 disagree')
+    active[unit]=actual
+
+
 def native_assignments(fleet):
     active, closed = prior.native_assignments(fleet)
+    adjacent_170(fleet,active,closed)
     old = route.fourth_terminal(fleet)
     need(closed.get(old['unit']['Id']) == route.IID, 'missing accepted fourth 162')
     row = route.fifth.current(fleet)

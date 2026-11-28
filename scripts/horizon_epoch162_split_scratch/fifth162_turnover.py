@@ -58,6 +58,7 @@ def qualified(qualification, prior, owner, rev):
          and proof['interface']==price.INTERFACE and proof['predecessor']==price.PREVIOUS
          and proof['checks']['underpaid_predecessor'] and proof['checks']['wrong_169_grant']
          and proof['checks']['underfunded_ram'] and proof['checks']['underfunded_disk'] and proof['checks']['unregistered_production']
+         and proof['complete_cutover']['exact_cli_exit']==0 and proof['complete_cutover']['fixture_lock_transferred']
          and proof['writer_handoff'] and proof['native_peer_169']['invocation_id']=='06c73ab4de3142cc861bc9a8415c791c'
          and not proof['production_started'], 'qualification names another deployment')
     return proof
