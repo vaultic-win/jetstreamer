@@ -40,7 +40,7 @@ def check_geometry(whole,directory):
     iid=capture['invocation']
     ref=dict(path=str(op.NEW/'split-v1/HELD_OWNER.json'),sha256='a'*64)
     h.update(phase='held',writer_enrolled=True,enrollment=dict(path='fixture',sha256='b'*64),observed_floor=positive['guard_floor'],
-             owner=dict(unit=dict(Id=op.UNIT),phase='held',invocation_id=iid,actor=ref,release=None))
+             owner=dict(unit=dict(Id=op.UNIT),phase='held',invocation_id=iid,actor=ref,lease=dict(path='fixture',sha256='c'*64),release=None))
     def post(who,view=protected):
         return service['geometry'](view,'postguard',who,*headroom,draw)
     held=post(iid)
@@ -52,6 +52,12 @@ def check_geometry(whole,directory):
     checks.update(wrong_actor=refusal(lambda:post(op.incident.IID),'different held fifth producer'),
                   wrong_ram=not service['geometry'](protected,'postguard',iid,headroom[0],protected['required_ram']-1,draw)['fits'],
                   wrong_home=not service['geometry'](protected,'postguard',iid,actual['minimum_fair_floor']-1,headroom[1],draw)['fits'])
+    for label,account in [('first','closed_fifth_162_accounting'),('second','fifth_162_retry_accounting')]:
+        for member in ('invocation_id','lease','actor'):
+            collision=deepcopy(protected)
+            value=collision[account]['owner'][member]
+            collision[CURRENT]['owner'][member]=value
+            checks[label+'_'+member]=refusal(lambda:post(value if member=='invocation_id' else iid,collision),'different held fifth producer')
     runways=runpy.run_path(str(directory/'fifth162_runways.py'))
     peer=runways['report169'](whole,read)
     need(peer['phase'] in ('worker','bootstrap','terminal') and peer['invocation_id']=='46762b8bc63547f480b93ce7a436ad17'
@@ -136,8 +142,8 @@ def incident_cases(scratch):
 
 def next_tick(writer,head):
     # Run the next 162 wire transition on a genuine previous authenticated status. No conditional R2 writer runs in this fixture.
-    sys.path.insert(0,str(writer))
-    import fifth162_third_route as route
+    api=runpy.run_path(str(writer/'status_cycle.py'))
+    route=api['second162_route']
     fleet=read(head)
     ref=fleet['complete_active_status_receipts']['162']
     old_status=read(ref)
@@ -145,7 +151,8 @@ def next_tick(writer,head):
     native=read(pkg.INDEX)['actual']
     held=save(Path('/tmp')/'NEXT_HELD.json',dict(producer_invocation_id=native['invocation'],start_ticks=native['start_ticks']))
     row=dict(epoch=162,unit={'Id':op.UNIT,'InvocationID':native['invocation']},actor=dict(producer_unit=op.UNIT),
-             held_owner=held,producer_invocation_id=native['invocation'],phase='held',worker=None,native_diagnostic=None)
+             held_owner=held,producer_invocation_id=native['invocation'],phase='held',worker=None,native_diagnostic=None,
+             canonical_replay_claimed=False,archive_publication_authorized=False)
     stamp=dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
     context=SimpleNamespace(fleet=fleet,now=stamp,stamp=stamp.strftime('%Y-%m-%dT%H:%M:%SZ'))
     delivery=lambda *args:dict(total_millis=old_status['delivery_forecast']['total_millis'])
@@ -153,7 +160,16 @@ def next_tick(writer,head):
     out,extra=route.forecast(context,row,prev,old_status,ref,delivery)
     need(extra[route.STATUS_KEY]==held and extra['producer_invocation_id']==native['invocation']
          and extra['private162_fifth_third_turnover']['previous_receipt']==ref and out['phase']=='verification','next tick associated the old held owner')
-    return dict(previous_status=ref,new_status=out,producer=native['invocation'],turnover=extra['private162_fifth_third_turnover'],remote_writes=0)
+    results={ref['sha256']:extra['private162_fifth_third_turnover']}
+    # A swap just before the next cadence can encounter the authenticated V1 terminal on the wire.
+    previous=read(op.INCIDENT)['predecessor_fleet']
+    before=read(previous)['complete_active_status_receipts']['162']
+    prior=read(before)
+    need(not prior.get('private162_fifth_retry_held') and prior.get('private162_fifth_held')==op.prior.HELD,'no prior first-gate wire')
+    _,extra=route.forecast(context,row,prior['after_status'],prior,before,delivery)
+    results[before['sha256']]=extra['private162_fifth_third_turnover']
+    need(results[before['sha256']]['previous_receipt']==before and route.STATUS_KEY=='private162_fifth_third_held','unbound first-gate fallback')
+    return dict(previous_status=ref,new_status=out,producer=native['invocation'],verified_predecessors=results,remote_writes=0)
 
 
 def run(c,rev):
@@ -201,6 +217,8 @@ def run(c,rev):
         siblings[key]=dict(unit=unit,invocation=iid,phase=actor['phase'])
     from fixture_writer_cutover import exercise
     h=save(scratch/'HANDOFF.json',handoff)
+    from qualify_fifth162_postguard import exercise as full_postguard
+    complete_price=full_postguard(price_dir,model,handoff,h,positive,scratch,rev)
     cycle=exercise(scratch,h,active['new'],Path(active['new']['program']).parent,writer,old.shared.LOCK,head)
     wire=next_tick(writer,head)
     event=event_reader(True,interval='fifth-third')
@@ -209,7 +227,7 @@ def run(c,rev):
                 writer_parent_package=ready['package'],price_members=deploy.signature(p),writer_members=deploy.signature(w),handoff=handoff,
                 fleet=head,private_mounts=True,physical_price=observed,funded_fixture=positive,checks=checks,held_failure_fixture=recovery,peer169=peer,
                 runways=model['fifth162_simultaneous_runways'],peer_assignments=siblings,complete_cutover=cycle,
-                next_wire_routes=wire,next_observer_config=handoff['config'],retained_home=[model[k]['additional_home'] for k in ('closed_fifth_162_accounting','fifth_162_retry_accounting',CURRENT)],
+                next_wire_routes=wire,full_postguard=complete_price,next_observer_config=handoff['config'],retained_home=[model[k]['additional_home'] for k in ('closed_fifth_162_accounting','fifth_162_retry_accounting',CURRENT)],
                 observed_actors=model['base_169']['native']['observed_actors'],production_started=False)
     pin=save(deploy.stamp('QUALIFIED'),report)
     deploy.checked_proof(pin,rev)

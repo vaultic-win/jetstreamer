@@ -44,8 +44,8 @@ def event_reader(compact=False, *, interval="fourth"):
     prefix = interval.upper().replace("-","_") + "162_"
     for old,new in ((str(OLD),str(root)),(OLD_INTERFACE_SHA,pin),
                     ("69_998_120 <= slot <= 70_004_937",f"{first:_} <= slot <= {last:_}"),
-                    ("THIRD162_",prefix),("private-162-third","private-162-"+interval),
-                    ("third",interval),("worker_executable=str(name)","worker_executable=str(exe.readlink())")):
+                    ("THIRD162_",prefix),("third",interval),
+                    ("worker_executable=str(name)","worker_executable=str(exe.readlink())")):
         need(old in text,"missing source binding "+old)
         text=text.replace(old,new)
     if compact:

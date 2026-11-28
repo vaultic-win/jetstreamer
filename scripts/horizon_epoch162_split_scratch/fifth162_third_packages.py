@@ -74,6 +74,9 @@ def patch_price(files,parent,dest,digest,revision):
     lane=op.names(source('fifth162_retry_price.py')).replace('fifth_162_retry_accounting',ACCOUNT)
     lane=one(lane,op.incident.INTERFACE['sha256'],INTERFACE['sha256'])
     lane=one(lane,'fifth162_retry=phase==','fifth162_third=phase==')
+    lane=one(lane,'and owner["phase"] == "held" and installed > 0', '''and owner["actor"] and owner["lease"] and owner["lease"] != FAILED_LEASE
+             and owner["actor"] != second["owner"]["actor"] and owner["lease"] != second["owner"]["lease"]
+             and held != second["owner"]["invocation_id"] and owner["phase"] == "held" and installed > 0''')
     lane=one(lane,'    remaining = accounting["remaining_output"]',f'''    second=whole["fifth_162_retry_accounting"]
     need(whole["fifth_162_accounting"]==second and second["phase"]=="terminal" and second["charged"]
          and second["owner"]["invocation_id"]=={op.incident.IID!r} and second["owner"]["actor"]=={read(op.incident.CLOSURE)['held']!r}
@@ -116,6 +119,7 @@ def writer(files,old,target,number,owner,active,ready,revision):
     prefix='    from fifth162_third_route import earlier_fleet as before_third\n    fleet=before_third(fleet)\n'
     new_parent=one(prior_route,'    row = fleet.get(fifth.FIELD)',prefix+'    row = fleet.get(fifth.FIELD)')
     route=op.names(prior_route).replace('import fifth162_route as prior','import fifth162_retry_route as prior')
+    route=route.replace('private162_fifth_retry_', 'private162_fifth_third_')
     route=one(route,repr(op.prior.OLD_IID),repr(op.incident.IID))
     route=one(route,'    recorded = fleet[prior.fifth.FIELD]','    recorded = fleet.get(prior.fifth.FIELD) or row')
     route=one(route,'and model["failed_fifth_terminal"] == info["failed_fifth_terminal"] == FAILED',
@@ -128,12 +132,25 @@ def writer(files,old,target,number,owner,active,ready,revision):
                     and checked({op.incident.CLOSURE!r})["no_grant"])
         need((wire_second or wire_first) and old["authenticated_readback"]''')
     route=one(route,'old.get("producer_invocation_id") in (IID,None)','old.get("producer_invocation_id") in ((IID,None) if wire_second else ('+repr(op.prior.OLD_IID)+',None))')
+    route += '''
+
+def earlier_assignments(head):
+    """Derive exactly the view passed to the older assignment readers from an authenticated head."""
+    from checkpoint169_73265924_third_route import legacy_fleet
+    return legacy_fleet(earlier_fleet(checked(head)))
+'''
     bindings=dict(INTERFACE=INTERFACE,OPERATOR=info['provider'],READER=info['reader'],SCOPE=info['scope'],
                   FAILED=closed['terminal'],FAILED_HELD=closed['held'],PREVIOUS=info['previous'])
     changes={'status_cycle.py':cycle,'fifth162_retry_route.py':new_parent,KEY+'_route.py':route,
              KEY+'_bindings.py':''.join(f'{k} = {v!r}\n' for k,v in bindings.items()),KEY+'_provider.json':json.dumps(info['provider'],sort_keys=True)+'\n',
              KEY+'_status.py':Path(info['reader']['path']).read_text(),
              KEY+'_progress.py':one(op.names(get('fifth162_retry_progress.py')),second['guard']['sha256'],info['guard']['sha256'])}
+    for number_with_check in (70,71,83):
+        name=f'transition_v{number_with_check}.py'
+        source=get(name)
+        changes[name]=one(source,'    need(checked(head) == fleet,',
+                          '    from fifth162_third_route import earlier_assignments as authenticated_view\n'
+                          '    need(authenticated_view(head) == fleet,')
     tx=(HERE/'fifth162_transition.py').read_text()
     i=tx.index('def adjacent_170(');j=tx.index('def native_assignments(',i)
     tx=tx[:i]+tx[j:]

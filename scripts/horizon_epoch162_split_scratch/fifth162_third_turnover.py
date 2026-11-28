@@ -28,7 +28,7 @@ def revision():
     rev=git(repo,'rev-parse','HEAD').decode().strip()
     git(repo,'merge-base','--is-ancestor',rev,'origin/account-updates')
     names=('fifth162_third_turnover.py','fifth162_third_operator.py','fifth162_third_packages.py','fifth162_third_account.py','fifth162_v2_incident.py',
-           'fifth162_gate_census.py','qualify_fifth162_indexes.py','qualify_fifth162_third.py','fourth162_first_progress.py')
+           'fifth162_gate_census.py','qualify_fifth162_indexes.py','qualify_fifth162_third.py','qualify_fifth162_postguard.py','fourth162_first_progress.py')
     for p in [*(HERE/n for n in names),op.OTHER/'qualify_held169_indexes.py',op.OTHER/'held169_outcome.py']:
         need(git(repo,'show',rev+':'+str(p.relative_to(repo)))==p.read_bytes(),'unpublished '+p.name)
     return rev
@@ -86,7 +86,10 @@ def checked_proof(ref,rev):
          and p['writer_parent']==p['handoff']['old_owner'] and p['fleet']==p['handoff']['fleet'] and p['private_mounts']
          and p['price_members'] and p['writer_members'] and all(p['checks'].values()) and p['complete_cutover']['exact_cli_exit']==0
          and p['complete_cutover']['fixture_lock_transferred'] and not p['complete_cutover']['production_lock_transferred']
-         and p['next_observer_config'] and p['next_wire_routes'] and not p['production_started'],'unqualified third gate')
+         and p['next_observer_config'] and p['next_wire_routes'] and p['full_postguard']['real_sibling_guard_checked']
+         and p['full_postguard']['negative_postguard']['ram_margin']==-1
+         and p['full_postguard']['real_170_issuer']['protected_peer_output'][pkg.ACCOUNT]==3<<30
+         and p['full_postguard']['funded_postguard']['fits'] and not p['production_started'],'unqualified third gate')
     return p
 
 
