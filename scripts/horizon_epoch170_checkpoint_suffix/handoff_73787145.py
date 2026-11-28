@@ -27,7 +27,8 @@ def authorized_package(directory, expected, *, operator=False):
     return pin
 
 
-def handoff(phase, path, digest):
+def handoff(phase, path, digest, registration=deploy):
+    deploy = registration
     qa_ref = deploy.shared.frozen(path)
     need(qa_ref["sha256"] == digest, "qualification receipt changed")
     qa = read(qa_ref)
@@ -54,7 +55,7 @@ def handoff(phase, path, digest):
         need(live_price == (price_parent if phase == "price" else winner)
              and (owner == qa["previous_writer"] or phase == "operator" and number >= after),
              "price or sole writer advanced; requalify against the new registration parent")
-        subprocess.run([sys.executable, "-IB", str(HERE / "stage_73787145.py"), phase,
+        subprocess.run([sys.executable, "-IB", str(Path(deploy.__file__)), phase,
                         "--price-sha256", price["sha256"], "--writer-owner-sha256", owner["sha256"],
                         "--qualification", str(path), digest], check=True)
     if phase in targets:
@@ -90,7 +91,7 @@ def handoff(phase, path, digest):
          and ready["package"] == package, "foreign writer cutover")
     if phase == "activate":
         return active_ref
-    handoff("operator", path, digest)
+    handoff("operator", path, digest, registration)
     command = (op / "continuation_progress.py", "observe") if phase == "progress" else (op / "continuation_dispatch.py", phase)
     subprocess.run([sys.executable, "-IB", str(command[0]), command[1]], check=True)
     return dict(phase=phase, interface=qa["scope"])
@@ -101,7 +102,10 @@ if __name__ == "__main__":
     parser.add_argument("phase", choices=("price", "writer", "operator", "activate", "check", "advance", "progress"))
     parser.add_argument("receipt", type=Path)
     parser.add_argument("sha256")
+    parser.add_argument("--bootstrap-slot",type=int,choices=(73_787_145,73_794_079),default=73_787_145)
     args = parser.parse_args()
     need(os.geteuid() == 0 and __debug__, "run the checked handoff as root")
     os.umask(0o077)
-    print(json.dumps(handoff(args.phase, args.receipt, args.sha256)), flush=True)
+    if args.bootstrap_slot == 73_794_079:
+        import stage_73794079 as deploy
+    print(json.dumps(handoff(args.phase, args.receipt, args.sha256, deploy)), flush=True)

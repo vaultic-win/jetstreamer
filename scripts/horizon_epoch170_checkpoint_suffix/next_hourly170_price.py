@@ -24,8 +24,12 @@ def inherited(whole, predecessor, staged, route=next170):
             row = whole["next_hourly170_accounting"]
         else:
             import hourly170_from_73787145
-            need(route is hourly170_from_73787145, "unknown private hourly 170 interval")
-            row = whole["adjacent_hourly170_accounting"]
+            if route is hourly170_from_73787145:
+                row = whole["adjacent_hourly170_accounting"]
+            else:
+                import hourly170_from_73794079
+                need(route is hourly170_from_73794079, "unknown private hourly 170 interval")
+                row = whole[route.PREVIOUS_ACCOUNT + "_accounting"]
         scope, invocation = route.SCOPE, route.IID
         reused = (row["producer_booking_reused"] and row["additional_home"] == row["additional_ram"] == 0
                   and read(row["intent"])["interface"] == scope)
@@ -142,7 +146,7 @@ def candidate(whole, predecessor, staged, scope, drawdown_ref, *, phase="start",
     if route is not next170:
         import hourly170_from_73780397
         key = ("adjacent_hourly170_accounting" if route is hourly170_from_73780397
-               else "hourly170_from_73787145_accounting")
+               else route.__name__ + "_accounting")
     current = whole.get(key)
     if phase == "start":
         need(not Path(proof["actor_path"]).exists() and not (current and current["intent"]),
@@ -160,7 +164,10 @@ def candidate(whole, predecessor, staged, scope, drawdown_ref, *, phase="start",
          and drawdown["worst_observed_90s_free_byte_decrease"] >= 0,
          "invalid shared allocation drawdown receipt")
     decrease = drawdown["worst_observed_90s_free_byte_decrease"]
-    if key == "hourly170_from_73787145_accounting":
+    if key == "hourly170_from_73794079_accounting":
+        from runways_73794079 import price
+        amounts = price(whole, decrease)
+    elif key == "hourly170_from_73787145_accounting":
         from runways_73787145 import price
         amounts = price(whole, decrease)
     else:
