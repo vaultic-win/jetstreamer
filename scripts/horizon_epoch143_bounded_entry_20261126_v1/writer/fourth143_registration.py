@@ -65,6 +65,12 @@ def parents():
          and program.parent == WRITERS / f'tools-cold168-retry5-failed166-v{wv}-entry146'
          and ready['package'] == frozen(program.with_name('deployment-seal-receipt.json')),
          'different shared price or active writer')
+    # The existing reader checks the manager PID/invocation, running argv, start ticks and open cadence lock inode.
+    prior = Path(P59['path']).parent
+    members(P59)
+    native = runpy.run_path(str(prior/'continuation_price.py'))['prior']
+    actual = runpy.run_path(str(prior/'following_peers.py'))['current_writer'](native,ready['split169_provider'])
+    need(actual==owner, 'recorded writer is not the current lock owner')
     return frozen(path/'deployment-seal-receipt.json'), owner, active, ready
 
 
@@ -119,7 +125,7 @@ def booking(current):
     funding = BASE/'parent-operator-v3/book.py'
     need(frozen(funding)['sha256']=='1311ed103a51578a11a7f922942a2dc77720debfa653c670713044c1ef4cc1cf','foreign complete-roster provider')
     raw, margin = runpy.run_path(str(funding))['funding']()
-    need(raw['package']==current[0]==P59 and raw['writer']==current[1] and raw['fleet']==head(), 'shared owners changed before fixture')
+    need(raw['package']==current[0] and current[0]['path'] in (P59['path'],str(P60/'deployment-seal-receipt.json')) and raw['writer']==current[1] and raw['fleet']==head(), 'shared owners changed before fixture')
     q172 = RT/'epoch172-current-delivery-20261121-v1/committed-verifier-v1/FINAL_NATIVE_QUOTE.json'
     need(frozen(q172)['sha256']=='2d901fa27874fa1dccfb807c59f5da4204437397d0ef869d5c1314a43e751f5e','changed 172 verification plan')
     verify = read(frozen(q172))['prospective']['plan']
@@ -188,12 +194,14 @@ def qualify(kind, current, rev):
     for directory in (PRICES, WRITERS):
         overlay(scratch,directory)
     if kind=='writer':
-        stage('price',current,scratch,rev)
+        price_package=stage('price',current,scratch,rev) if current[0]==P59 else current[0]
     package = stage(kind,current,scratch,rev)
     if kind == 'price':
         result = fixture.price_cases(package,current)
     else:
         result = fixture.writer_cases(package,current,scratch)
+        result['price_members']=signature(members(price_package))
+        result['price_qualification']=fixture.price_cases(price_package,current)
     proof = save(BASE/f'FOURTH_{kind.upper()}_QA_{time.time_ns()}.json',dict(kind=kind,source=rev,static=STATIC,static_qa=STATIC_QA,
         prior_price=P59,prior_writer=current[1],prior_package=current[3]['package'],booking=allowance,results=result,isolated=True,
         members=signature(members(package)),fixture_package=package,production_started=False))
@@ -219,14 +227,18 @@ def main():
             result = qualify(kind,current,rev)
         else:
             need(args.proof,'supply exact isolated QA proof')
-            proof = validate_qa(dict(zip(('path','sha256'),args.proof,strict=True)),kind,rev)
+            proof_kind = 'writer' if Path(args.proof[0]).name.startswith('FOURTH_WRITER_QA_') else kind
+            proof = validate_qa(dict(zip(('path','sha256'),args.proof,strict=True)),proof_kind,rev)
+            need(current[1]==proof['prior_writer'] and current[3]['package']==proof['prior_package'],
+                 'active writer changed after the fixture')
+            expected=proof['results']['price_members'] if kind=='price' and proof_kind=='writer' else proof['members']
             if kind == 'writer':
                 need(current[1]==proof['prior_writer'] and current[3]['package']==proof['prior_package']
                      and current[0]['path']==str(P60/'deployment-seal-receipt.json')
                      and read(frozen(P60/'SOURCE.json'))['fourth_hourly143_contract']==read(STATIC)['contract'],
                      'require corrected actual writer and issued fourth price')
             if args.mode.startswith('issue'):
-                result = stage(kind,current,BASE,rev,proof['members'])
+                result = stage(kind,current,BASE,rev,expected)
             else:
                 package = frozen(V93/'deployment-seal-receipt.json')
                 need(signature(members(package))==proof['members'],'different V93 release')

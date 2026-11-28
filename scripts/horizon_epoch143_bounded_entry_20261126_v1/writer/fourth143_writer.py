@@ -9,6 +9,8 @@ from stage_next_hourly170_cadence import lift
 from following_prepare import need, read
 
 WRITER_SEAL = "9f3c016f605fe6c768669196b5336ea04a9d43b51c10084d81ad931bcd407416"
+V92_QUALIFICATION = dict(path="/var/lib/jetstreamer/horizon_runtime_data/epoch169-from-73272879-20261128-v1/v92-fifth162-projection-ab5832e1fbbbcd72ad55ea236c941374fac8ecef/QUALIFIED.json",
+                         sha256="fcd8d57b01e61d369c14a42f560496963f4760918407999dc09d41b65de557f3")
 INTERFACE169 = "97968706fcc5b48f9baf48ea879c4bb7da5d11e76acb0976abe5f7c8c9e29a22"
 IID = "41c5ecff798649b58ca2c8a2fdd9971e"
 
@@ -61,6 +63,7 @@ V92_PACKAGE = {package!r}
 V92_SHA = V92_OWNER["sha256"]
 V92_SEAL = V92_PACKAGE["sha256"]
 V92_READY = {active["ready"]["sha256"]!r}
+V92_QUALIFICATION = {V92_QUALIFICATION!r}
 CONTRACT = {static["contract"]!r}
 OPERATOR = {static["operator"]!r}
 CHECKPOINT = {IID!r}
@@ -94,7 +97,7 @@ def ready(api, head, seal):
     contract=checked(CONTRACT)
     accepted=checked(contract["prefix_acceptance_original"])
     need(head==bound(max(BASE.glob("root*/ROOT_COMPLETE_OPERATIONAL_FLEET.json"),key=lambda p:p.stat().st_mtime_ns))
-         and owner["ready"]["sha256"]==V92_READY and inherited["package"]==V92_PACKAGE
+         and owner["ready"]["sha256"]==V92_READY and inherited["package"]==checked(V92_QUALIFICATION)["candidate"]==V92_PACKAGE
          and owner["new"]["program"]==str(old/"status_cycle.py") and contract["operator"]==OPERATOR
          and accepted["producer_invocation_id"]==contract["predecessor_iid"]==CHECKPOINT
          and contract["start_slot"]==61_801_663 and contract["last_slot"]==61_808_486
@@ -113,6 +116,7 @@ def ready(api, head, seal):
     return inherited | copies | dict(package=seal,old_owner=V92_OWNER,fleet=head,config=cfg,timer=timer,
         completed_sample=sample,protected_private_assignments=protected,terminal_private_invocations=closed,
         epoch167_assembly_owner=assembly.owner_binding(),fourth_hourly143_contract=CONTRACT,
+        fourth_hourly143_previous_writer_qualification=V92_QUALIFICATION,
         fourth_hourly143_prefix=contract["prefix_acceptance"],fourth_hourly143_operator=OPERATOR,
         fourth_hourly143_reader=bound(current/"fourth_hourly143.py"),fourth_hourly143_guard=bound(current/"fourth143_guard.py"))
 
@@ -127,6 +131,10 @@ def validate(api, proposed, seal):
 def derive(files, owner, active, ready, static, revision, guard_body):
     old=Path(ready["package"]["path"]).parent
     new=old.with_name("tools-cold168-retry5-failed166-v93-entry146")
+    qualified=read(V92_QUALIFICATION)
+    need(qualified["candidate"]==ready["package"] and qualified["end_to_end"]["exact_cli_exit"]==0
+         and qualified["end_to_end"]["fixture_lock_transferred"] and not qualified["end_to_end"]["production_lock_transferred"]
+         and not qualified["activated"] and not qualified["launched"],"missing independently qualified V92 correction")
     need(old.name=="tools-cold168-retry5-failed166-v92-entry146"
          and Path(owner["path"])==old.parent/"FAILED166_CADENCE_V92_ACTIVE.json"
          and active["new"]["program"]==str(old/"status_cycle.py") and read(active["ready"])==ready
@@ -166,5 +174,6 @@ def derive(files, owner, active, ready, static, revision, guard_body):
     result={n:v for n,v in files.items() if n!="SHA256SUMS"}
     result.update({n:(v.encode(),files.get(n,(None,0o444))[1]) for n,v in changed.items()})
     result["SOURCE.json"]=(json.dumps(dict(source_commit=revision,preceding_writer=owner,preceding_package=ready["package"],
-        fourth_hourly143_contract=static["contract"],fourth_hourly143_operator=static["operator"],updated=sorted(changed)),sort_keys=True,indent=2).encode()+b"\n",0o444)
+        fourth_hourly143_contract=static["contract"],corrected_v92_qualification=V92_QUALIFICATION,
+        fourth_hourly143_operator=static["operator"],updated=sorted(changed)),sort_keys=True,indent=2).encode()+b"\n",0o444)
     return new,result
