@@ -185,6 +185,11 @@ def check_fit(ops, roster, profile, held=False):
 def install_adapter(ops, branch, adapter):
     active = CONTROL / ADAPTER
     original = ops.ref(active)
+    existing = STATE / "cadence-deployment.json"
+    if existing.is_file():
+        evidence = ops.ref(existing)
+        assert ops.bound(evidence)["installed"] == original and active.read_bytes() == adapter
+        return evidence
     assert original["sha256"] == "3ed59fce00a33c41545378cd3e07843c47fb16efcafcd566a3396c276cd24764"
     compile(adapter, ADAPTER, "exec")
     backup = STATE / "cadence-adapter.previous.py"
@@ -207,11 +212,11 @@ def install_adapter(ops, branch, adapter):
 
 
 def launch(kit, roster_ref, archive):
-    sys.path.append(str(V / "horizon296-meter-launcher-v3"))
-    from epoch230_checkpoint_continuation_launch import activate_guarded
-
     ops = kit.ops
     branch, adapter = source_pin(ops)
+    helper = SOURCE / "epoch230_checkpoint_continuation_launch.py"
+    assert helper.read_bytes() == git("show", f"{branch}:{SCRIPTS}/{helper.name}")
+    activate_guarded = load("priority_271_guarded_startup", helper).activate_guarded
     profile_ref = ops.ref(STATE / "profile.json")
     profile = ops.bound(profile_ref)
     prior, snapshot, _, worker, node, guard, terminal = inputs(ops)
@@ -233,13 +238,13 @@ def launch(kit, roster_ref, archive):
     assert template["maximum_root_physical_bytes"] == profile["disk_cap_bytes"]
     template.update(unit=UNIT, worker_root=str(ROOT), receipt_directory=str(STATE / "guard-receipts"),
                     minimum_free_bytes=measured["guard_minimum_free_bytes"])
-    fixed = ops.funds.put(STATE / "static-guard-plan-v2.json", template)
+    fixed = ops.funds.put(STATE / "static-guard-plan-v3.json", template)
     cmd = [guard["path"], fixed["path"], "--plan-sha256", fixed["sha256"],
            "--self-sha256", guard["sha256"], "--validate-plan-only"]
     checked = json.loads(subprocess.check_output(cmd, timeout=15))
     assert checked["validated"] and checked["unit"] == UNIT and checked["self_sha256"] == guard["sha256"]
     deployment = install_adapter(ops, branch, adapter)
-    admission = ops.funds.put(STATE / "admission.json", dict(
+    admission = ops.funds.put(STATE / "admission-v2.json", dict(
         epoch=271, roster=roster_ref, fit=measured, profile=profile_ref, inventory=archive,
         guard_validation=checked, cadence=deployment, publication_authorized=False))
     held = None
@@ -279,7 +284,7 @@ def launch(kit, roster_ref, archive):
             canonical_epoch_publication_authorized=False))
     except Exception as error:
         current = ops.props(UNIT, ["ActiveState", "InvocationID", "MainPID", "ControlPID", "ControlGroup"])
-        ops.funds.put(STATE / "startup-error.json", dict(error=repr(error), owner=current, admission=admission))
+        ops.funds.put(STATE / "startup-error-v2.json", dict(error=repr(error), owner=current, admission=admission))
         if held and current["InvocationID"] == held["InvocationID"]:
             subprocess.run(["systemctl", "stop", UNIT], check=True, timeout=210)
             drained = ops.props(UNIT, ["ActiveState", "MainPID", "ControlPID", "ControlGroup"])
