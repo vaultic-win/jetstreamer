@@ -2,6 +2,7 @@
 use super::*;
 
 pub(super) const UNIT: &str = "horizon-upload-226-current-reader-v1.service";
+pub(super) const CPU: &str = "16-23";
 pub(super) const SCHEMA: &str = "foundation-epoch226-delivery-roster-binding-v1";
 pub(super) const EXCLUSIVE: &str = "16-23,80-87";
 pub(super) const MEMORY: u64 = assembly226::VERIFY_MEMORY;
@@ -47,6 +48,44 @@ fn route(handoff: &Value) -> Result<()> {
         "epoch 226 delivery does not bind the original archive and ordinary no-copy uploader"
     );
     Ok(())
+}
+
+pub(super) fn claim() -> Result<Bound> {
+    let path = Path::new(STATE).join("pipeline-claim.json");
+    trusted_parents(&path)?;
+    Ok(Bound::new(&path, hash(&path)?))
+}
+
+pub(super) fn booked(booking: &Value, fit: &Value, launch: &Value) -> Result<bool> {
+    let reference = binding(&booking["handoff"])?;
+    ensure!(
+        reference.path == Path::new(STATE).join("handoff.json"),
+        "foreign epoch 226 delivery handoff"
+    );
+    let handoff = reference.sealed()?;
+    route(&handoff)?;
+    let quote = &fit["assembly_226_delivery_quote"];
+    let inventory = &booking["authenticated_missing_pair"];
+    Ok(booking["archive_copy_bytes"] == 0
+        && booking["reader_plan"] == handoff["reader_plan"]
+        && booking["uploader"] == handoff["uploader"]
+        && inventory["schema"] == "jetstreamer-horizon-r2-inventory-v1"
+        && inventory["anomalies"] == 0
+        && inventory["entries"].as_array().is_some_and(|rows| {
+            rows.len() == 1 && rows[0]["epoch"] == 226 && rows[0]["state"] == "missing"
+        })
+        && fit["schema"] == SCHEMA
+        && fit["epoch"] == 226
+        && quote["handoff"] == json!(reference)
+        && quote["producer_unit"] == UNIT
+        && quote["archive_copy_bytes"] == 0
+        && quote["receipt_scratch_maximum_bytes"] == RECEIPTS
+        && quote["candidate_memory_max_bytes"] == MEMORY
+        && fit["capacity"]["candidate_disk_bytes"] == RECEIPTS
+        && fit["capacity"]["candidate_total_memory_bytes"] == MEMORY
+        && fit["capacity"]["cpus"] == "16 17 18 19 20 21 22 23"
+        && launch["epoch"] == 226
+        && launch["argv"] == handoff["ordinary_upload_argv"])
 }
 
 fn verification_closed(n: &mut Native, artifact: &Value) -> Result<()> {

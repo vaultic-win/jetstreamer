@@ -1,0 +1,99 @@
+--- a/cycle.py
++++ b/cycle.py
+@@ -196,7 +196,8 @@
+ import delivery261
+ delivery_261 = delivery261.registered()
+ delivery_252 = delivery261.registered(252)
+-current_reader_deliveries = {252: delivery_252, 261: delivery_261}
++delivery_226 = delivery261.registered(226)
++current_reader_deliveries = {226: delivery_226, 252: delivery_252, 261: delivery_261}
+ import delivery257_retry
+ retry_257 = delivery257_retry.registered()
+ if retry_257 is not None and 257 in statuses:
+@@ -261,13 +262,30 @@
+     assert release['claim'] == ref(V / 'horizon257-current-reader-delivery-v1/pipeline-claim.json')
+     return Path(publication_handoff.checked_image(release[kind]))
+
++def delivery226_cadence_release(accounts_document, accounts_release):
++    document = delivery261.RELEASE226 / "acceptance.json"
++    if not document.is_file():
++        return None
++    release = bound(sealed_226_file(document))
++    assert release["schema"] == "foundation-epoch226-delivery-fleet-release-v1"
++    assert release["predecessor_288"] == sealed_226_file(accounts_document)
++    assert release["previous_controller"] == accounts_release["controller"]
++    assert release["previous_native_binding"] == accounts_release["native_binding"]
++    assert release["controller"] == sealed_226_file(Path(__file__))
++    assert release["native_binding"] == sealed_226_file(Path(__file__).with_name("native_binding_replays.py"))
++    assert release["delivery_adapter"] == sealed_226_file(Path(delivery261.__file__))
++    return release
++
++
+ def accounts288_rss_release():
+     root = accounts288_resource.RELEASE
+-    release = bound(sealed_226_file(root / "acceptance.json"))
++    document = root / "acceptance.json"
++    release = bound(sealed_226_file(document))
+     assert release["schema"] == "foundation-epoch288-accounts-custody-fleet-release-v1"
+     assert release["publication_authorized"] is False
+-    assert release["controller"] == sealed_226_file(Path(__file__))
+-    assert release["native_binding"] == sealed_226_file(Path(__file__).with_name("native_binding_replays.py"))
++    if delivery226_cadence_release(document, release) is None:
++        assert release["controller"] == sealed_226_file(Path(__file__))
++        assert release["native_binding"] == sealed_226_file(Path(__file__).with_name("native_binding_replays.py"))
+     assert release["configuration"] == sealed_226_file(Path(accounts288_resource.__file__))
+     assert release["runner"]["path"] == str(root / "jetstreamer-r2")
+     assert release["observer"]["path"] == str(root / "jetstreamer-horizon-observe")
+@@ -311,6 +329,8 @@
+     return release
+
+ def observe_image():
++    if cfg.get('delivery226_claim'):
++        return Path(delivery261.image('observer', 'jetstreamer-horizon-observe', 226))
+     if any(row["unit"] == accounts288_resource.UNIT for row in cfg.get("native_input_diagnostics", [])):
+         return Path(publication_handoff.checked_image(accounts288_rss_release()["observer"]))
+     if any(row["unit"] == verification226_resource.UNIT for row in cfg.get("native_input_diagnostics", [])):
+@@ -1414,6 +1434,14 @@
+         allowed = (verifier_release["runner"], verifier_release["predecessor_fleet"], holding_rss_release()["fleet"])
+         assert str(fleet_image) in {publication_handoff.checked_image(image) for image in allowed}
+         fleet_image = Path(publication_handoff.checked_image(accounts_release["runner"]))
++    if delivery_226 is not None:
++        accounts = accounts288_rss_release()
++        verifier = verification226_rss_release()
++        allowed = (accounts["runner"], verifier["runner"])
++        assert str(fleet_image) in {publication_handoff.checked_image(image) for image in allowed}
++        delivery261.register_fleet(plan, delivery_226, bool(cfg.get(claim_key(226))) and 226 not in closed, add, 226)
++        fleet_image = Path(delivery261.image('fleet', 'jetstreamer-r2', 226))
++        cohort += "-delivery226"
+     active_private_intervals = set()
+     for ordinal, cohort_label in ((2, "-private141"), (3, "-private141-third"), (4, "-private141-fourth"), (5, "-private141-fifth"), (6, "-private141-sixth"), (7, "-private141-seventh"), (8, "-private141-eighth")):
+         interval141_launch = V / f"horizon141-foundation-interval{ordinal}-runtime-v1/replay-launch.json"
+--- a/native_binding_replays.py
++++ b/native_binding_replays.py
+@@ -54,7 +54,7 @@
+ ordinary = [r for r in f['active'] if r not in sample_publishers and r not in extract226
+             and not (r['epoch'] == 257 and r['phase'] == 'upload-readback'
+                      and r["unit"]["Id"] in (delivery257_retry.PREVIOUS_UNIT, delivery257_retry.UNIT))
+-            and not any(delivery261.owns(r, e) for e in (252, 261))
++            and not any(delivery261.owns(r, e) for e in (226, 252, 261))
+             and not native262_cadence.owns(r)
+             and not holding288_resource.owns(r)
+             and not verification226_resource.owns(r)
+@@ -65,7 +65,7 @@
+ previously_closed = {int(k): bound(v)['claim'] for k, v in states['completed_publications'].items()}
+ if 257 in previously_closed:
+     assert previously_closed.pop(257) == states["retry_257_claim"]
+-for epoch in (252, 261):
++for epoch in (226, 252, 261):
+     if epoch in previously_closed:
+         assert previously_closed.pop(epoch) == states[f'delivery_{epoch}_claim']
+ failed = {int(k): v["claim"] for k,v in states.get('failed_publications',{}).items()}
+@@ -82,7 +82,7 @@
+ closed=publication_handoff.collect(original,statuses,root,record,definitions)
+ if "257" in states["completed_publications"]:
+     closed[257] = states["completed_publications"]["257"]
+-for epoch in (252, 261):
++for epoch in (226, 252, 261):
+     if str(epoch) in states['completed_publications']:
+         closed[epoch] = states['completed_publications'][str(epoch)]
+ publishers=[r for r in sample_publishers if r['epoch'] not in closed]

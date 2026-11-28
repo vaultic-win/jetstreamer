@@ -11,6 +11,9 @@ STATE = V / "horizon261-current-reader-delivery-v1"
 PREPARATION = V / "horizon261-current-reader-preparation-v1"
 RELEASE = V / "horizon261-delivery-fleet-v1"
 UNIT = "horizon-upload-261-current-reader-v1.service"
+STATE226 = Path("/home/sol/.jetstreamer-private/horizon226-publication-v1")
+RELEASE226 = Path("/home/sol/.jetstreamer-private/horizon226-delivery-fleet-v1")
+UNIT226 = "horizon-upload-226-current-reader-v1.service"
 PLAN = {
     "path": str(PREPARATION / "epoch-261-plan.json"),
     "sha256": "e0b08c8ffdd57dba7d3e24cb4bb24990aae95d88d9ec2e577a4962899c5736f1",
@@ -18,14 +21,17 @@ PLAN = {
 
 
 def scope(epoch):
+    if epoch == 226:
+        plan = STATE226 / "reader-plan.json"
+        return STATE226, STATE226, UNIT226, ref(plan) if plan.is_file() else None
     if epoch == 261:
         return STATE, PREPARATION, UNIT, PLAN
     assert epoch == 252
     return (V / "horizon252-current-reader-delivery-v1",
-            V / "horizon252-current-reader-preparation-v1",
+            V / "horizon252-current-reader-preparation-v2",
             "horizon-upload-252-current-reader-v1.service",
-            {"path": str(V / "horizon252-current-reader-plan-v1/epoch-252-plan.json"),
-             "sha256": "6ba28009779196b5e3cfa7d899c9a671df20c79f1230770b98e90a000a3de7e7"})
+            {"path": str(V / "horizon252-current-reader-plan-v2/epoch-252-plan.json"),
+             "sha256": "b272a3372d3e6b0fd5239b50ec3eb9c4ed4b8617db8952238488b62ed456aa77"})
 
 
 def registered(epoch=261):
@@ -39,6 +45,15 @@ def registered(epoch=261):
     booking_ref, launch_ref = claim["evidence"]
     assert booking_ref == ref(state / "booking.json") and launch_ref == ref(state / "launch.json")
     booking, launch = bound(booking_ref), bound(launch_ref)
+    if epoch == 226:
+        assert reader is not None
+        handoff_ref = booking["handoff"]
+        assert handoff_ref == ref(state / "handoff.json")
+        handoff = bound(handoff_ref)
+        assert handoff["schema"] == "foundation-epoch226-verified-publication-input-v1"
+        assert handoff["epoch"] == epoch and handoff["reader_plan"] == reader
+        assert handoff["archive_copy_bytes"] == booking["archive_copy_bytes"] == 0
+        assert launch["argv"] == handoff["ordinary_upload_argv"]
     assert booking["reader_plan"] == reader and launch["booking"] == booking_ref
     assert launch["owner"]["InvocationID"] == claim["invocation_id"]
     assert launch["owner"]["Id"] == unit and launch["owner"]["ExecStart"] == claim["expected_exec_start"]
@@ -66,21 +81,33 @@ def owns(row, epoch=261):
             and row["unit"]["Id"] == scope(epoch)[2])
 
 
+def source_archive(booking, epoch):
+    if epoch == 226:
+        source = bound(booking["handoff"])["artifact"]["archive"]
+        assert source["path"].endswith("/output/epoch-226-worker-transition-v3.jet")
+        return source
+    source = bound(booking["closed_producer"])["archive"]
+    assert source["path"].endswith(f"/output/epoch-{epoch}.jet")
+    return source
+
+
 def refresh(previous, sample, cycle, registration, epoch=261):
     reference, claim, _ = registration
     booking = bound(claim["evidence"][0])
-    source = bound(booking["closed_producer"])["archive"]
+    source = source_archive(booking, epoch)
     length = source["identity"]["length"]
-    assert length > 0 and source["path"].endswith(f"/output/epoch-{epoch}.jet")
+    assert length > 0
     seven_status.refresh(epoch, previous, sample, dict(cycle, roster={epoch: reference}), archive_length=length)
 
 
 def image(kind, name, epoch=261):
     _, _, _, reader = scope(epoch)
-    directory = RELEASE if epoch == 261 else V / "horizon252-delivery-fleet-v1"
+    directory = {226: RELEASE226, 252: V / "horizon252-delivery-fleet-v3", 261: RELEASE}[epoch]
     release = bound(ref(directory / "acceptance.json"))
     assert release["schema"] == f"foundation-epoch{epoch}-delivery-fleet-release-v1"
-    assert release["reader_plan"] == reader and release[kind]["path"] == str(directory / name)
+    if epoch != 226:
+        assert release["reader_plan"] == reader
+    assert release[kind]["path"] == str(directory / name)
     return publication_handoff.checked_image(release[kind])
 
 
@@ -117,7 +144,7 @@ def collect(registration, statuses, record, epoch=261):
     archive_ref = ref(archive)
     receipt = bound(archive_ref)
     booking = bound(claim["evidence"][0])
-    source = bound(booking["closed_producer"])["archive"]
+    source = source_archive(booking, epoch)
     assert (receipt["epoch"], receipt["archive_key"], receipt["checksum_key"]) == (
         epoch, f"epoch-{epoch}.jet", f"epoch-{epoch}.jet.sha256")
     assert receipt["archive_length"] == source["identity"]["length"]
