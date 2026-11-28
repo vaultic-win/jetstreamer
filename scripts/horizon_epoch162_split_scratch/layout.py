@@ -163,6 +163,20 @@ def ticks(pid):
     return int(Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[1].split()[19])
 
 
+def seed_ledger_target(ledger, relative):
+    """Create each projected parent with traverse permission independent of the launcher umask."""
+    if relative.is_absolute() or len(relative.parts) < 2 or relative.parts[0] != "ledger" or ".." in relative.parts:
+        raise ValueError("wrong image projection")
+    parent = ledger
+    for part in relative.parts[1:-1]:
+        parent = parent / part
+        parent.mkdir(mode=0o755, exist_ok=True)
+        # Ledger is built by root before the producer runs. Match the accepted original image modes.
+        parent.chmod(0o755)
+    with (parent / relative.name).open("xb") as target:
+        os.fchmod(target.fileno(), 0o644)
+
+
 def prepare_image(directory, image, ledger_members, size=HOME_IMAGE):
     """Keep the regular image beneath the guard's host walk, even while its producer mounts over it."""
     need(
@@ -176,10 +190,7 @@ def prepare_image(directory, image, ledger_members, size=HOME_IMAGE):
         p.mkdir(mode=0o700)
         os.chown(p, 1001, 1003)
     for rel in ledger_members:
-        need(rel.parts and rel.parts[0] == "ledger" and ".." not in rel.parts, "wrong image projection")
-        p = seed / rel
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.touch(mode=0o644, exist_ok=False)
+        seed_ledger_target(seed / "ledger", rel)
     with image.open("xb") as f:
         f.truncate(size)
         os.fchmod(f.fileno(), 0o400)
