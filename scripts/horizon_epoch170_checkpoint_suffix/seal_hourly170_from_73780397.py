@@ -13,17 +13,17 @@ import hourly170_from_73780397 as interval
 from following_prepare import git, need, read, reference, save, seal
 
 
-def verify_guard(guard, source):
+def verify_guard(guard, source, route=interval):
     plan = dict(schema="jetstreamer-horizon-standalone-guard-plan-v1", unit=source["route"],
                 invocation_id="0123456789abcdef0123456789abcdef", filesystem="/home/sol", worker_root=source["run"],
-                receipt_directory=str(interval.DEST / "guard-receipts"), minimum_free_bytes=8_958_105_897_878,
+                receipt_directory=str(route.DEST / "guard-receipts"), minimum_free_bytes=8_958_105_897_878,
                 maximum_root_physical_bytes=source["home_tree_cap"], maximum_worker_vmas=3_500_000)
     cases = {"exact": {}, "oversize": {"maximum_root_physical_bytes": source["home_tree_cap"] + 1},
              "foreign-root": {"worker_root": source["run"] + "/foreign"},
-             "foreign-receipts": {"receipt_directory": str(interval.DEST / "foreign-receipts")}}
+             "foreign-receipts": {"receipt_directory": str(route.DEST / "foreign-receipts")}}
     checks = []
     for name, changed in cases.items():
-        binding = save(interval.DEST / f"STATIC_GUARD_{name}.json", dict(plan, **changed))
+        binding = save(route.DEST / f"STATIC_GUARD_{name}.json", dict(plan, **changed))
         result = subprocess.run([guard["path"], binding["path"], "--plan-sha256", binding["sha256"],
                                  "--self-sha256", guard["sha256"], "--validate-plan-only"],
                                 capture_output=True, text=True, timeout=15)
@@ -39,9 +39,9 @@ def verify_guard(guard, source):
     return checks
 
 
-def prepare(build_ref):
+def prepare(build_ref, route=interval):
     os.umask(0o077)
-    root = interval.DEST
+    root = route.DEST
     root.mkdir(mode=0o700, exist_ok=True)
     st = root.lstat()
     need(os.geteuid() == 0 and __debug__ and root.resolve() == root and st.st_uid == 0 and
@@ -50,18 +50,24 @@ def prepare(build_ref):
     repo = HERE.parents[1]
     revision = git(repo, 'rev-parse', 'HEAD').decode().strip()
     git(repo, 'merge-base', '--is-ancestor', revision, 'origin/account-updates')
-    for path in (Path(__file__).resolve(), HERE / 'hourly170_from_73780397.py', HERE / 'next_hourly170.py'):
+    for path in {Path(__file__).resolve(), Path(route.__file__).resolve(), HERE / 'hourly170_from_73780397.py', HERE / 'next_hourly170.py'}:
         need(path.read_bytes() == git(repo, 'show', revision + ':' + str(path.relative_to(repo))), 'unpublished ' + path.name)
     build = read(build_ref)
     git(repo, 'merge-base', '--is-ancestor', build['source_commit'], 'origin/account-updates')
-    source = interval.source()
+    source = route.source()
     pair = read(build['source_pair'])
-    need(build['schema'] == 'horizon-170-73780397-native-build-v1' and not build['production_launch'] and
+    if route is interval:
+        checkpoints = pair['checkpoints']
+    else:
+        import hourly170_from_73787145 as following
+        need(route is following and build['source_pair'] == following.PAIR, "different successor source receipt")
+        checkpoints = [pair['bootstrap'], pair['following_terminal']]
+    need(build['schema'] == f"horizon-170-{source['first']-1}-native-build-v1" and not build['production_launch'] and
          len(build['tests']) == 2 and all('test result: ok.' in t and '0 failed' in t for t in build['tests']) and
          set(build['outputs']) == {'gate', 'guard'} and
          (pair['first'],pair['last'],pair['predecessor_invocation']) ==
          (source['first'],source['last'],source['preceding_invocation']) and
-         [p['vote'] for p in pair['checkpoints']] == [p['vote'] for p in source['endpoints']],
+         [p['vote'] for p in checkpoints] == [p['vote'] for p in source['endpoints']],
          'different tested build or source pair')
     for name, sha in build['compiled_inputs'].items():
         path = repo / name
@@ -78,7 +84,7 @@ def prepare(build_ref):
     stage = root / 'static-v1'
     package = seal(stage, members, root/'STATIC_SEAL_PLAN.json')
     guard = reference(stage/'guard')
-    checks = verify_guard(guard, source)
+    checks = verify_guard(guard, source, route)
     return save(root/'STATIC_GUARD_READY.json',
                 dict(package=package, build=reference(stage/'BUILD.json'), source=reference(stage/'source-pins.json'),
                      gate=reference(stage/'gate'), guard=guard, checks=checks, worker_executed=False,
@@ -89,5 +95,9 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('build')
     parser.add_argument('sha256')
+    parser.add_argument("--bootstrap-slot", type=int, choices=(73_780_397, 73_787_145), default=73_780_397)
     args = parser.parse_args()
-    print(json.dumps(prepare(dict(path=args.build, sha256=args.sha256)), sort_keys=True))
+    route = interval
+    if args.bootstrap_slot == 73_787_145:
+        import hourly170_from_73787145 as route
+    print(json.dumps(prepare(dict(path=args.build, sha256=args.sha256), route), sort_keys=True))

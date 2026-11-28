@@ -45,22 +45,26 @@ def source():
 
 
 def service(packet, snapshot_path):
-    scope = read(SCOPE)
-    previous_unit = scope["expected_producer_unit"]
-    old = prior.sealed_member(PACKAGE, previous_unit)
-    body = Path(old["path"]).read_text()
-    alias = prior.ALIAS
+    return hourly_service(packet, snapshot_path, SCOPE, PACKAGE, prior.ALIAS, PREVIOUS, DEST)
+
+
+def hourly_service(packet, snapshot_path, prior_scope, prior_package, old_alias, old_root, new_root):
+    scope = read(prior_scope)
+    member = prior.sealed_member(prior_package, scope["expected_producer_unit"])
+    body = Path(member["path"]).read_text()
+    alias = packet["alias"]
     old_snapshot = read(scope["following_input"]["custody"])["destination"]
-    old_bind = f"BindReadOnlyPaths={old_snapshot}:{alias}/{Path(old_snapshot).name}"
+    old_bind = f"BindReadOnlyPaths={old_snapshot}:{old_alias}/{Path(old_snapshot).name}"
     start, end = packet["endpoints"]
-    description = "from slot 73773645 through 73780397"
+    description = f"from slot {scope['bootstrap']} through {scope['last']}"
     need(body.count(old_bind) == body.count(description) == 1 and Path(snapshot_path).name == start["name"],
          "unexpected preceding bootstrap or service")
-    body = body.replace(old_bind, f"BindReadOnlyPaths={snapshot_path}:{ALIAS}/{start['name']}")
+    body = body.replace(old_bind, f"BindReadOnlyPaths={snapshot_path}:{alias}/{start['name']}")
     body = body.replace(description, f"from slot {start['slot']} through {end['slot']}")
-    body = body.replace(scope["run"], packet["run"]).replace(str(PREVIOUS)+"/", str(DEST)+"/").replace(alias+"/",ALIAS+"/")
-    need(scope["run"] not in body and str(PREVIOUS)+"/" not in body and alias+"/" not in body
-         and f"ExecStart={ALIAS}/gate\n" in body and f"MemoryMax={packet['producer_memory']}\n" in body,
+    body = body.replace(scope["run"], packet["run"]).replace(str(old_root)+"/", str(new_root)+"/")
+    body = body.replace(old_alias+"/", alias+"/")
+    need(scope["run"] not in body and str(old_root)+"/" not in body and old_alias+"/" not in body
+         and f"ExecStart={alias}/gate\n" in body and f"MemoryMax={packet['producer_memory']}\n" in body,
          "service retained predecessor storage or changed its native limits")
     return body
 
