@@ -104,6 +104,17 @@ def run(contract,current,rev):
     handoff=deploy.proposal(directory,wv+1,owner,head,accepted,contract)
     reg_active=handoff['protected_private_assignments']
     # Verify every native live private actor in the signed head survives the handoff.
+    closed=handoff['terminal_private_invocations']
+    for binding in ('fifth_162_accounting','third_hourly_143_accounting','adjacent_hourly170_accounting'):
+        booking=whole[binding]
+        native=booking.get('owner') if binding!='adjacent_hourly170_accounting' else booking['actor']
+        if native is None:
+            continue
+        raw=native['unit']
+        unit=raw['Id'] if isinstance(raw,dict) else raw
+        iid=native.get('invocation_id') or native.get('invocation') or native.get('iid')
+        need(iid and (closed.get(unit)==iid if native['phase']=='terminal' else
+                      reg_active.get(unit,{}).get('iid')==iid),'price and writer disagree about '+binding)
     for row in read(head)['actual_active_private_diagnostics']:
         unit=row['unit']
         name=unit['Id'] if isinstance(unit,dict) else unit

@@ -47,6 +47,14 @@ def history(source):
         text = one(source(name),anchor,anchor+f'\n    from {KEY}_route import legacy_fleet as before_checkpoint')
         changed[name] = one(text,'successor169_route.legacy_fleet(confirmed)',
                             'successor169_route.legacy_fleet(before_checkpoint(confirmed))')
+    # A 143 launch may have cleared its own native guard since the signed fleet cutoff.
+    name = 'transition_v81.py'
+    anchor = '    row = fleet.get(third.PROFILE.field)'
+    changed[name] = one(source(name),anchor,'''    from types import SimpleNamespace
+    recorded = fleet.get(third.PROFILE.field)
+    row = third.census(SimpleNamespace(fleet=fleet,sample_ref=recorded.get("observer") if recorded else None),
+                       fleet.get(ram_retry143.PROFILE.field))
+'''.rstrip())
     return changed
 
 
