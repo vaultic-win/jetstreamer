@@ -26,10 +26,11 @@ def first(iid, transactions=False, *, bootstrap_slot=73_252_243, retry=False, th
         pin = "eb5a064188cd74f45872f9dc50bda1fa5a56dad4d89cea477d59b0de2edcb302"
         prefix, label = "CHECKPOINT169_RETRY", "checkpoint-73265924-retry"
     if third:
-        pin = "27b2e52c968a16bc2f7f79a2313a01b1a94d236de5197bdacdda61183b6441c8"
+        pin = "6966e8bf713da1b96b11b38479794adf4910f3ef2bd67bcc5ec08433b493f645"
         prefix,label,attempt = "CHECKPOINT169_THIRD","checkpoint-73265924-third","v3"
     root = prior.BASE.with_name(f"epoch169-from-{bootstrap_slot}-20261128-{attempt}")
-    raw = (root / "INTERFACE_48.json").read_bytes()
+    interface_name="INTERFACE_48_HELD.json" if third else "INTERFACE_48.json"
+    raw = (root / interface_name).read_bytes()
     if hashlib.sha256(raw).hexdigest() != pin:
         raise ValueError("changed registered epoch 169 interval")
     info = json.loads(raw)
@@ -44,8 +45,8 @@ def first(iid, transactions=False, *, bootstrap_slot=73_252_243, retry=False, th
                 ("0489c223b03c5bbc889a1cd28b4907fa237c11dd05e10c52bee3ba78615afdb3",pin),
                 ("69_998_120 <= slot <= 70_004_937",f"{first_slot:_} <= slot <= {last_slot:_}"),
                 ("THIRD162_",prefix + "_"),("private-162-third","private-169-" + label),
-                ("INTERFACE.json","INTERFACE_48.json"),("SCOPE.json","SCOPE_48.json"),
-                ("operator-v1/status162.py","operator-48-v2/status169.py" if third else "operator-48-v1/status169.py"),("third-162",label + "-169"),
+                ("INTERFACE.json",interface_name),("SCOPE.json","SCOPE_48.json"),
+                ("operator-v1/status162.py","operator-48-v3/status169.py" if third else "operator-48-v1/status169.py"),("third-162",label + "-169"),
                 ("worker_start_ticks=ticks,worker_executable=str(name)","worker_start_ticks=ticks,worker_executable=str(exe.readlink())"))
     for old,new in bindings:
         if old not in text:

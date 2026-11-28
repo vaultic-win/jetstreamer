@@ -2,7 +2,7 @@
 import checkpoint169_third_operator as op
 from checkpoint169_registration import frozen,need,read
 
-INTERFACE = dict(path=str(op.NEW/'INTERFACE_48.json'),sha256='27b2e52c968a16bc2f7f79a2313a01b1a94d236de5197bdacdda61183b6441c8')
+INTERFACE = dict(path=str(op.INTERFACE_FILE),sha256='6966e8bf713da1b96b11b38479794adf4910f3ef2bd67bcc5ec08433b493f645')
 
 
 class Route:
@@ -24,7 +24,7 @@ class Contract:
         self.interface=INTERFACE
         self.info=info=read(INTERFACE)
         scope=read(info['scope'])
-        need(frozen(op.NEW/'INTERFACE_48.json')==INTERFACE and info['provider']==frozen(op.OP/'deployment-seal-receipt.json')
+        need(frozen(op.INTERFACE_FILE)==INTERFACE and info['provider']==frozen(op.OP/'deployment-seal-receipt.json')
              and info['reader']==frozen(op.OP/'status169.py') and info['guard_validation']==op.GUARD_PROOF
              and info['gate']==scope['first_hourly_gate'] and info['guard']==scope['first_hourly_guard']
              and info['unit']==scope['unit']==op.UNIT and info['field']==op.FIELD and info['previous']==scope['previous']==self.previous
