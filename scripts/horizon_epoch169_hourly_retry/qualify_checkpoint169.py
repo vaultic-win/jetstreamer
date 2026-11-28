@@ -39,9 +39,13 @@ def cases(whole, lane, rules, joint, peer, contract, head, *, account=ACCOUNT, p
     low[previous_account+'_accounting']['additional_home']-=1
     bad['underpaid_predecessor']=refused(lambda:peer['checked_reserve'](low,True),'previous 169 image and controls')
     combined=whole['fifth162_simultaneous_runways']
-    need(whole['fifth_162_accounting']['charged'] and combined['epoch169']==4*G
-         and combined['epoch162']==(0 if whole['fifth_162_accounting']['phase']=='terminal'
-                                    else whole['fifth_162_accounting']['remaining_output'])
+    fifth = whole['fifth_162_accounting']
+    third = whole.get('fifth_162_third_accounting')
+    if third and third['charged']:
+        need(fifth['charged'] and fifth['phase'] == 'terminal', 'overlapping fifth 162 bookings')
+        fifth = third
+    need(fifth['charged'] and combined['epoch169']==4*G
+         and combined['epoch162']==(0 if fifth['phase']=='terminal' else fifth['remaining_output'])
          and combined['total']==sum(combined[k] for k in ('epoch143','epoch162','epoch169','epoch170')),
          'missing simultaneous fifth 162 runway')
     # Use the verified previous closure for the actual positive read. Alter only the copied inputs.

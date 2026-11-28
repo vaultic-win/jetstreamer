@@ -104,6 +104,23 @@ def run(contract, current, revision):
          incumbent["grant"]==contract.info["previous_grant"] and incumbent["lease"]==contract.info["previous_lease"],"different 169 predecessor")
     handoff=deploy.proposal(w,wv+1,owner,head,writer,contract)
     siblings=compare_assignments(whole,handoff)
+    for field in ("fifth_162_retry_accounting", "fifth_162_third_accounting", OLD_ACCOUNT + "_accounting",
+                  "hourly170_from_73787145_accounting"):
+        booked = whole.get(field, {})
+        actor = booked.get("owner") or booked.get("actor")
+        if actor is None:
+            continue
+        unit = actor["unit"]
+        if isinstance(unit, dict):
+            unit = unit["Id"]
+        iid = actor.get("invocation_id") or actor.get("invocation") or actor.get("iid")
+        if actor["phase"] in ("terminal", "drained"):
+            registered = handoff["terminal_private_invocations"].get(unit)
+        else:
+            registered = handoff["protected_private_assignments"].get(unit, {}).get("iid")
+        need(iid and registered == iid, "different writer and price assignment for " + unit)
+        siblings[field] = {"unit": unit, "phase": actor["phase"], "invocation": iid}
+
     need(handoff[OLD_KEY+"_interface"]==ready[OLD_KEY+"_interface"] and handoff["closed169_retry"]==ready["closed169_retry"]
          and handoff["third143_guard_retry"]==ready["third143_guard_retry"] and
          handoff["hourly170_from_73787145_interface"]==ready["hourly170_from_73787145_interface"],"handoff lost a local owner")
