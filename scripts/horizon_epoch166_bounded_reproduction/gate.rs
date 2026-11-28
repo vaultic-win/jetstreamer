@@ -593,7 +593,14 @@ fn hourly143_args(digest: &str) -> io::Result<Vec<String>> {
     ])
 }
 
+#[cfg(epoch169_from_73265924_third)]
+mod held_indexes;
+
 fn main() -> io::Result<()> {
+    #[cfg(epoch169_from_73265924_third)]
+    if env::args_os().len() == 2 && env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--qualify-held-indexes")) {
+        return held_indexes::fixture(Path::new(RUN));
+    }
     #[cfg(epoch140_suffix)]
     let (executable, args) = recording_command()?;
     #[cfg(not(any(epoch140_suffix, epoch143_first_hourly, epoch143_second_hourly, epoch143_third_hourly)))]
@@ -640,6 +647,9 @@ fn main() -> io::Result<()> {
     }
     #[cfg(epoch143_first_hourly)]
     check_bootstrap_binding(&args)?;
+    // Keep the real producer's descriptors available to the independent guard-side check until exec.
+    #[cfg(epoch169_from_73265924_third)]
+    let _indexes = held_indexes::open(Path::new(RUN))?;
     let release = Path::new(ALIAS).join("barrier/allow");
     let started = Instant::now();
     let mut next_heartbeat = started + HEARTBEAT_INTERVAL;
