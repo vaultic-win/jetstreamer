@@ -139,7 +139,7 @@ def allocate(q,own):
     allocation=dict(phase=phase,source_booking=BOOK,private_terminal=asm.get("terminal"),source_drain=shares["native_drain"],
                     scope=SCOPE,qualification=QUAL,scanner=actor,receiver=ctl["receiver"],accepted=accepted,
                     reserved_scan_ram=0 if accepted else SCAN_RAM,reserved_scan_cpu_micros=0 if accepted else SCAN_CPU,
-                    receiver_ram=ctl["ram"],evidence_bytes=EVIDENCE,unassigned_to_other_owners=net,
+                    receiver_ram=ctl["ram"],receiver_cpu_micros=500000 if ctl["ram"] else 0,evidence_bytes=EVIDENCE,unassigned_to_other_owners=net,
                     protected_within_assembler=(phase=="queued"),before_debit=dict(raw),for_exact_admitter=bool(own),
                     additional_scan_ram=0,physical_resource_credit=0)
     shares["unassigned"]=dict(net)

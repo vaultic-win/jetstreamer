@@ -6,6 +6,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 import runpy
 import subprocess
 import sys
@@ -130,6 +131,51 @@ def suite(live):
                 source=scan.BOOK,canonical_writes=False,live_phase=overlay["phase"],refusals=refusal,
                 phase_checks=["queued-or-observed","reserved","claim","active","closed"])
 
+def frozen(seal_ref):
+    """Exercise the real pre-exit evidence and the later real close; this quote never admits work."""
+    anchor=Path("/home/sol/.jetstreamer-private/epoch167-independent-verification-20261128.al49PweG/native-qa-1795877609641680225/FIT.json")
+    fact=f.reference(anchor)
+    f.need(fact["sha256"]=="c5c7a19edca4687330acccda922a14bca57dccf76e805ecffb376309a3a7ba00","different pre-exit portfolio")
+    original=f.read(fact)["whole_roster"]
+    private=f.read(f.reference(scan.STATE/"PRIVATE_TERMINAL.json"))
+    f.need(private["booking"]==scan.BOOK and private["success"] and private["native_terminal"]["INVOCATION_ID"]=="ef910ddc2a6545bf9691d23389ad0bfa","different actual assembler close")
+    handback=runpy.run_path(str(NEW/"released167_ram.py"))
+    peer=runpy.run_path(str(NEW/"scan167_price.py"))
+    core=runpy.run_path(str(NEW/"continuation_price.py"))["prior"]
+    audit=runpy.run_path(str(NEW/"verification157.py"))
+    controls=peer["controls"](core,audit["limits"],audit["check_file"])
+    dispatch=core.read(scan.STATE/"DISPATCH_RESULT.json")[0]
+    substitute=SimpleNamespace(**vars(core))
+    ordinary=core.state
+    def historical(unit,fields):
+        if unit==dispatch["unit"]["Id"]:
+            return {key:dispatch["unit"][key] for key in fields.split(",")}
+        return ordinary(unit,fields)
+    substitute.state=historical
+    answer={}
+    for state in ("booked","closed"):
+        q=copy.deepcopy(original)
+        q["package"]=seal_ref
+        base=q["base_169"]
+        debits=base["accounting"]["verification168_listener"]["audits"]
+        debits.update(private167=None,controls167=controls)
+        handback["ratify_base"](base,core)
+        peer["early"](base)
+        q["required_ram"]+=controls["ram"]-scan.RETURN
+        q["ram_margin"]=q["available_ram"]-q["required_ram"]
+        q["fits"]=min(q["ram_margin"],q["home_margin"])>=0
+        if state=="closed":
+            asm=q["epoch167_private_assembly"]
+            f.need(asm["phase"]=="booked" and asm["booking"]==scan.BOOK,"wrong original assembler")
+            asm.update(phase="closed",terminal=f.reference(scan.STATE/"PRIVATE_TERMINAL.json"))
+            raw=q["closed_167_suballocations"]["unassigned"]
+            raw["ram_bytes"]+=8<<30
+            raw["cpu_micros_per_second"]+=scan.SCAN_CPU
+        final=peer["allocate"](handback["reconcile"](q,substitute if state=="booked" else core),False)
+        answer[state]=dict(phase=final[scan.FIELD]["phase"],checks=suite(final),control_ram=final[scan.FIELD]["receiver_ram"])
+    return dict(predecessor_native_quote=fact,predecessor_dispatch=f.reference(scan.STATE/"DISPATCH_RESULT.json"),later_native_close=f.reference(scan.STATE/"PRIVATE_TERMINAL.json"),
+                cases=answer,fixture_only=True,live_admission=False)
+
 def revision():
     repo=HERE.parents[2];rev=f.git(repo,"rev-parse","HEAD").decode().strip()
     f.git(repo,"merge-base","--is-ancestor",rev,"refs/remotes/origin/account-updates")
@@ -140,21 +186,21 @@ def revision():
 
 def main():
     parser=argparse.ArgumentParser()
-    parser.add_argument("mode",choices=("preview","prepare","fixture","issue"))
+    parser.add_argument("mode",choices=("frozen","preview","prepare","fixture","issue"))
     parser.add_argument("stage",type=Path)
     parser.add_argument("--prior")
     args=parser.parse_args();os.umask(0o077)
     stage=args.stage;stage.mkdir(mode=0o700,parents=True,exist_ok=True)
     rev=revision()
-    if args.mode in ("preview","fixture"):
+    if args.mode in ("frozen","preview","fixture"):
         overlay=Path(tempfile.mkdtemp(dir=stage,prefix="v43-ns-"));isolate(overlay)
     with LOCK.open("rb") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
-        if args.mode=="preview" and not OLD.exists():seal(OLDPLAN)
+        if args.mode in ("frozen","preview") and not OLD.exists():seal(OLDPLAN)
         prior=f.reference(OLD/"deployment-seal-receipt.json")
-        f.need((args.mode=="preview" or args.prior==prior["sha256"]) and not NEW.exists(),"different live V42 or occupied V43")
+        f.need((args.mode in ("frozen","preview") or args.prior==prior["sha256"]) and not NEW.exists(),"different live V42 or occupied V43")
         plan=stage/"PLAN.json"
-        if args.mode in ("preview","prepare"):
+        if args.mode in ("frozen","preview","prepare"):
             f.save(plan,sources(stage/"members",prior,rev))
         content=f.read(f.reference(plan))
         f.need(content["destination"]==str(NEW),"different destination")
@@ -168,6 +214,9 @@ def main():
             fixture=f.read(f.reference(stage/"FIXTURE.json"))
             f.need(fixture["plan"]==pre and fixture["prior"]==prior and len(fixture["checks"]["refusals"])==4,"different actual-42 fixture")
         live=seal(plan)
+        if args.mode=="frozen":
+            result=f.save(stage/"FROZEN.json",dict(plan=pre,prior=prior,seal=live,revision=rev,evidence=frozen(live)))
+            print(json.dumps(dict(receipt=result,scope="fixture only")));return
         capacity=runpy.run_path(str(NEW/"capacity.py"))
         quoted=capacity["whole_roster"]();checks=suite(quoted)
         result=f.save(stage/(args.mode.upper()+".json"),dict(quote=quoted,checks=checks,plan=pre,prior=prior,seal=live,revision=rev))
