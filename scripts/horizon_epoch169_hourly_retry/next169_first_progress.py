@@ -11,6 +11,7 @@ import adjacent_progress as prior
 ROUTES = {
     73_252_243: ("31e0ea5a8ade106a209c2ecd2bf2ba9b684903f691aed956f369f201cf766bb2", "NEXT169", "next"),
     73_259_077: ("6e0f373ff218e09660f615f00ae3711c1de6620d64d6af5762a90862ed473486", "SUCCESSOR169", "successor"),
+    73_265_924: ("6e9dba41a66b83ac3fb9e6f52e1a58a4e7afe6391e4caec1651d167fe6b0e45a", "CHECKPOINT169", "checkpoint-73265924"),
 }
 
 
