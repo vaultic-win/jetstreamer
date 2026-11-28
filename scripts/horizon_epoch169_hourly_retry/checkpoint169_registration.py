@@ -20,6 +20,13 @@ PRICE_SCHEMA = 'horizon-169-checkpoint-73265924-fleet-price-v1'
 
 
 class Contract:
+    retry = False
+    route, key, schema = ROUTE, KEY, SCHEMA
+    additional = {}
+
+    def parents(self, ledger, ready):
+        parent_registrations(ledger,ready)
+
     def __init__(self, interface_sha, terminal_sha):
         for digest in (interface_sha, terminal_sha):
             need(re.fullmatch('[0-9a-f]{64}', digest), 'supply the sealed interface and predecessor terminal SHA-256')

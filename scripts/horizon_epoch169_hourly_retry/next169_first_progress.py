@@ -15,9 +15,15 @@ ROUTES = {
 }
 
 
-def first(iid, transactions=False, *, bootstrap_slot=73_252_243):
+def first(iid, transactions=False, *, bootstrap_slot=73_252_243, retry=False):
+    if retry and bootstrap_slot != 73_265_924:
+        raise ValueError("no retry is registered for this checkpoint")
     pin, prefix, label = ROUTES[bootstrap_slot]
-    root = prior.BASE.with_name(f"epoch169-from-{bootstrap_slot}-20261128-v1")
+    attempt = "v2" if retry else "v1"
+    if retry:
+        pin = "eb5a064188cd74f45872f9dc50bda1fa5a56dad4d89cea477d59b0de2edcb302"
+        prefix, label = "CHECKPOINT169_RETRY", "checkpoint-73265924-retry"
+    root = prior.BASE.with_name(f"epoch169-from-{bootstrap_slot}-20261128-{attempt}")
     raw = (root / "INTERFACE_48.json").read_bytes()
     if hashlib.sha256(raw).hexdigest() != pin:
         raise ValueError("changed registered epoch 169 interval")
@@ -50,5 +56,6 @@ if __name__=="__main__":
     parser.add_argument("iid")
     parser.add_argument("--transactions",action="store_true")
     parser.add_argument("--bootstrap-slot", type=int, choices=tuple(ROUTES), default=73_252_243)
+    parser.add_argument("--retry",action="store_true")
     args=parser.parse_args()
-    print(json.dumps(first(args.iid, args.transactions, bootstrap_slot=args.bootstrap_slot),sort_keys=True),flush=True)
+    print(json.dumps(first(args.iid, args.transactions, bootstrap_slot=args.bootstrap_slot,retry=args.retry),sort_keys=True),flush=True)

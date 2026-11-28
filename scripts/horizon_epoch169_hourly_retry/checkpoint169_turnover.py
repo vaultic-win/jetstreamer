@@ -15,19 +15,23 @@ sys.path.insert(0,str(HERE))
 import checkpoint169_registration as reg
 import checkpoint169_price as price
 import checkpoint169_writer as writer
-from checkpoint169_registration import ACCOUNT, KEY, ROUTE, SCHEMA, frozen, json_bytes, need, read, reference, shared
+from checkpoint169_registration import frozen, json_bytes, need, read, reference, shared
 from following_prepare import git, save, seal
 from stage_adjacent_hourly170 import persist_members
 from derive143_bootstrap_retry import read_package
 
 
-def revision():
+def revision(retry=False):
     repo=HERE.parents[1]
     rev=git(repo,'rev-parse','HEAD').decode().strip()
     git(repo,'merge-base','--is-ancestor',rev,'origin/account-updates')
     files=[Path(__file__).resolve(),Path(reg.__file__),Path(price.__file__),Path(writer.__file__),
            HERE/'checkpoint169_runways.py',HERE/'qualify_checkpoint169.py',HERE/'checkpoint169_operator.py',
            HERE/'transition_v80.py',HERE.parent/'horizon_epoch170_checkpoint_suffix/fixture_writer_cutover.py',Path(shared.__file__)]
+    if retry:
+        files += [HERE/('checkpoint169_retry_'+name+'.py') for name in ('registration','operator','price','writer','fixture')]
+        files += [HERE/'next169_first_progress.py', HERE.parent/'horizon_epoch162_split_scratch/fifth162_retry_cutover143.py',
+                  HERE.parent/'horizon_epoch162_split_scratch/qualify_projection_seed.py']
     for path in files:
         need(git(repo,'show',rev+':'+str(path.relative_to(repo)))==path.read_bytes(),'unpublished '+path.name)
     return rev
@@ -38,20 +42,24 @@ def latest_fleet():
 
 
 def check_proof(ref, contract, rev):
+    route, key = contract.route, contract.key
     p=Path(ref['path'])
-    need(p.parent==ROUTE.base and p.name.startswith('CHECKPOINT169_REGISTRATION_QA_') and frozen(p)==ref,
+    need(p.parent==route.base and p.name.startswith('CHECKPOINT169_REGISTRATION_QA_') and frozen(p)==ref,
          'untrusted registration qualification')
     proof=read(ref)
     need(proof['revision']==rev and proof['interface']==contract.interface and proof['previous']==contract.previous
-         and proof['previous_iid']==ROUTE.previous_iid and proof['private_mounts']
+         and proof['previous_iid']==route.previous_iid and proof['private_mounts']
          and proof['handoff']['fleet']==proof['fleet'] and proof['handoff']['old_owner']==proof['writer_parent']
-         and proof['handoff'][KEY+'_interface']==contract.interface and proof['handoff'][KEY+'_predecessor']==contract.previous
-         and proof['handoff']['terminal_private_invocations'][ROUTE.previous_unit]==ROUTE.previous_iid
+         and proof['handoff'][key+'_interface']==contract.interface and proof['handoff'][key+'_predecessor']==contract.previous
+         and proof['handoff']['terminal_private_invocations'][route.previous_unit]==route.previous_iid
          and proof['complete_cutover']['exact_cli_exit']==0 and proof['complete_cutover']['fixture_lock_transferred']
          and not proof['complete_cutover']['production_lock_transferred'] and not proof['production_started'] and proof['price_members'] and proof['writer_members']
          and set(proof['checks']) >= {'foreign_held','underfunded_disk','underfunded_ram','missing_grant','overlap',
                                       'unregistered_start','underpaid_predecessor','wrong_output','wrong_invocation'}
          and all(proof['checks'].values()),'qualification does not bind the actual turnover')
+    if contract.retry:
+        from checkpoint169_retry_fixture import check_retry
+        check_retry(proof,contract)
     return proof
 
 
@@ -64,18 +72,25 @@ def sealed_values(pin):
 
 
 def stage(component, contract, current, rev, directory, *, expected=None):
+    key = contract.key
     pv,pdir,prior,wv,owner,active,ready=current
     ledger=read(frozen(pdir/'SOURCE.json'))
-    reg.parent_registrations(ledger,ready)
+    contract.parents(ledger,ready)
     if component=='price':
-        need(KEY+'_interface' not in ledger,'checkpoint price already exists in the parent')
+        need(key+'_interface' not in ledger,'checkpoint price already exists in the parent')
         inherited=read_package(pdir,prior['sha256'])
-        target,files=price.derive(inherited,prior,rev,contract)
+        backend = price
+        if contract.retry:
+            import checkpoint169_retry_price as backend
+        target,files=backend.derive(inherited,prior,rev,contract)
         old=pdir
     else:
         old=Path(ready['package']['path']).parent
         inherited=read_package(old,ready['package']['sha256'])
-        target,added=writer.build(inherited,owner,ready['package'],active,wv,contract)
+        backend = writer
+        if contract.retry:
+            import checkpoint169_retry_writer as backend
+        target,added=backend.build(inherited,owner,ready['package'],active,wv,contract)
         files={k:v for k,v in inherited.items() if k not in ('SOURCE.json','SHA256SUMS')}
         files.update({n:(b,inherited.get(n,(None,0o444))[1]) for n,b in added.items()})
         files['SOURCE.json']=json_bytes(dict(source_commit=rev,preceding_writer=owner,preceding_package=ready['package'],
@@ -90,70 +105,77 @@ def stage(component, contract, current, rev, directory, *, expected=None):
 
 
 def proposal(directory, wv, owner, head, pkg, contract):
+    route, key = contract.route, contract.key
     entry=directory/'status_cycle.py'
     data=json.loads(subprocess.check_output([sys.executable,'-IB',str(entry),f'--check-v{wv}-handoff',
                               head['path'],head['sha256']],text=True,timeout=180))
     need(data['package']==pkg and data['old_owner']==owner and data['fleet']==head and head==latest_fleet()
-         and data[KEY+'_interface']==contract.interface and data[KEY+'_predecessor']==contract.previous
-         and data[KEY+'_scope']==contract.info['scope'] and data[KEY+'_provider']==contract.info['provider']
-         and data[KEY+'_reader']==frozen(directory/(KEY+'_status.py'))
-         and data[KEY+'_reader']['sha256']==contract.info['reader']['sha256']
-         and data[KEY+'_donor']==contract.info['previous_lease']
-         and data['terminal_private_invocations'][ROUTE.previous_unit]==ROUTE.previous_iid
-         and ROUTE.unit not in data['protected_private_assignments'],'another cadence handoff or occupied checkpoint')
+         and data[key+'_interface']==contract.interface and data[key+'_predecessor']==contract.previous
+         and data[key+'_scope']==contract.info['scope'] and data[key+'_provider']==contract.info['provider']
+         and data[key+'_reader']==frozen(directory/(key+'_status.py'))
+         and data[key+'_reader']['sha256']==contract.info['reader']['sha256']
+         and data[key+'_donor']==contract.info['previous_lease']
+         and data['terminal_private_invocations'][route.previous_unit]==route.previous_iid
+         and route.unit not in data['protected_private_assignments'],'another cadence handoff or occupied checkpoint')
+    need(all(data[key+'_'+k]==v for k,v in contract.additional.items()),'different retry custody at handoff')
     return data
 
 
 def confirm_price(pin,proof,contract):
+    key = contract.key
     history=read(frozen(Path(pin['path']).with_name('SOURCE.json')))
     need(history['revision']==proof['revision'] and history['prior_shared_price']==proof['price_parent']
-         and history[KEY+'_interface']==contract.interface and history[KEY+'_predecessor']==contract.previous
+         and history[key+'_interface']==contract.interface and history[key+'_predecessor']==contract.previous
+         and all(history[key+'_'+k]==v for k,v in contract.additional.items())
          and sealed_values(pin)==proof['price_members'],'issued price differs from its qualification')
 
 
 def issue(mode, contract, current, rev, proof):
+    route, key = contract.route, contract.key
     pv,pdir,pin,wv,owner,active,ready=current
-    if ready.get(KEY+'_interface')==contract.interface:
-        need(ready[KEY+'_predecessor']==contract.previous and sealed_values(ready['package'])==proof['writer_members']
+    if ready.get(key+'_interface')==contract.interface:
+        need(ready[key+'_predecessor']==contract.previous and sealed_values(ready['package'])==proof['writer_members']
              and ready['old_owner']==proof['writer_parent'],'different active checkpoint registration')
         confirm_price(pin,proof,contract)
         return {'issue-price':pin,'issue-writer':ready['package'],'ready':active['ready']}[mode]
     need(owner==proof['writer_parent'] and ready['package']==proof['writer_package'],'writer changed after qualification')
     if mode=='issue-price' and pin==proof['price_parent']:
-        return stage('price',contract,current,rev,ROUTE.base,expected=proof['price_members'])
+        return stage('price',contract,current,rev,route.base,expected=proof['price_members'])
     confirm_price(pin,proof,contract)
     if mode=='issue-price':
         return pin
     if mode=='issue-writer':
-        return stage('writer',contract,current,rev,ROUTE.base,expected=proof['writer_members'])
+        return stage('writer',contract,current,rev,route.base,expected=proof['writer_members'])
     path=Path(active['new']['program']).parent.with_name(f'tools-cold168-retry5-failed166-v{wv+1}-entry146')
     pkg=frozen(path/'deployment-seal-receipt.json')
     need(sealed_values(pkg)==proof['writer_members'],'unqualified writer')
     data=proposal(path,wv+1,owner,latest_fleet(),pkg,contract)
-    return save(ROUTE.base/f'CHECKPOINT169_V{wv+1}_HANDOFF_{time.time_ns()}.json',data)
+    return save(route.base/f'CHECKPOINT169_V{wv+1}_HANDOFF_{time.time_ns()}.json',data)
 
 
 def enrollment(contract, current, rev):
+    key = contract.key
     pv,pdir,price_pin,wv,owner,active,ready=current
     info=contract.info
     ledger=read(frozen(pdir/'SOURCE.json'))
-    reg.parent_registrations(ledger,ready)
+    contract.parents(ledger,ready)
     for name,target in [('interface',contract.interface),('predecessor',contract.previous),
-                        ('donor',info['previous_lease']),('provider',info['provider'])]:
-        need(ledger[KEY+'_'+name]==ready[KEY+'_'+name]==target,'different enrolled 169 '+name)
-    need(ready[KEY+'_scope']==info['scope'] and ready[KEY+'_reader']==frozen(Path(active['new']['program']).with_name(KEY+'_status.py'))
-         and ready[KEY+'_reader']['sha256']==info['reader']['sha256'],'wrong current 169 reader')
-    capacity=frozen(pdir/(KEY+'_price.py'))
-    for pin in [capacity,frozen(pdir/(KEY+'_peer.py')),frozen(pdir/'fifth162_runways.py'),frozen(pdir/'capacity.py')]:
+                        ('donor',info['previous_lease']),('provider',info['provider']),*contract.additional.items()]:
+        need(ledger[key+'_'+name]==ready[key+'_'+name]==target,'different enrolled 169 '+name)
+    need(ready[key+'_scope']==info['scope'] and ready[key+'_reader']==frozen(Path(active['new']['program']).with_name(key+'_status.py'))
+         and ready[key+'_reader']['sha256']==info['reader']['sha256'],'wrong current 169 reader')
+    capacity=frozen(pdir/(key+'_price.py'))
+    for pin in [capacity,frozen(pdir/(key+'_peer.py')),frozen(pdir/'fifth162_runways.py'),frozen(pdir/'capacity.py')]:
         need(sealed_values(price_pin)[Path(pin['path']).name][0]==pin['sha256'],'changed 169 capability')
-    return dict(schema=SCHEMA,writer_active=owner,operator=info['provider'],donor=info['previous_lease'],capacity=capacity,
+    return dict(schema=contract.schema,writer_active=owner,operator=info['provider'],donor=info['previous_lease'],capacity=capacity,
                 whole_roster=price_pin,source_commit=rev,interface=contract.interface,previous=contract.previous,
                 guard_validation=info['guard_validation'],bootstrap=info['bootstrap']['verified_local_custody'],
-                reduced_memory_qualification=info['reduced_memory_qualification'])
+                reduced_memory_qualification=info['reduced_memory_qualification'],**contract.additional)
 
 
 def dispatch(mode,contract,current,rev):
-    op=runpy.run_path(str(ROUTE.pkg/'launch.py'))
+    route = contract.route
+    op=runpy.run_path(str(route.pkg/'launch.py'))
     layout=op['l']
     if os.path.lexists(layout.DATA):
         held,hr=layout.pinned(layout.DATA/'HELD_OWNER.json')
@@ -164,9 +186,9 @@ def dispatch(mode,contract,current,rev):
              'partial or foreign 169 booking needs reconciliation')
         return dict(grant=gr,invocation=grant['iid'])
     spec=enrollment(contract,current,rev)
-    ref=layout.save(ROUTE.base/f'CHECKPOINT169_PREVIEW_{time.time_ns()}.json',dict(spec,preview=True),0o400)
+    ref=layout.save(route.base/f'CHECKPOINT169_PREVIEW_{time.time_ns()}.json',dict(spec,preview=True),0o400)
     q=runpy.run_path(spec['capacity']['path'])['quote']('prestart',None,layout.profile(44),ref)
-    result=dict(price=layout.save(ROUTE.base/f'CHECKPOINT169_QUOTE_{time.time_ns()}.json',q,0o400),
+    result=dict(price=layout.save(route.base/f'CHECKPOINT169_QUOTE_{time.time_ns()}.json',q,0o400),
                 **{k:q[k] for k in ('fits','home_margin','ram_margin','guard_floor')})
     if q['fits']:
         op['validate_quote'](q,'prestart',None,ref)
@@ -180,6 +202,7 @@ def dispatch(mode,contract,current,rev):
 def main():
     cli=argparse.ArgumentParser(description=__doc__)
     cli.add_argument('mode',choices=('fixture','issue-price','issue-writer','ready','quote','enroll','launch'))
+    cli.add_argument('--retry',action='store_true',help='register the repaired index projection using the failed terminal digest')
     cli.add_argument('interface_sha256')
     cli.add_argument('predecessor_terminal_sha256')
     cli.add_argument('--parents',nargs=2,metavar=('PRICE_SHA','WRITER_OWNER_SHA'))
@@ -187,16 +210,22 @@ def main():
     args=cli.parse_args()
     need(os.geteuid()==0 and __debug__,'validated root context required')
     os.umask(0o077)
-    rev=revision()
-    contract=reg.Contract(args.interface_sha256,args.predecessor_terminal_sha256)
+    rev=revision(args.retry)
+    registration=reg
+    if args.retry:
+        import checkpoint169_retry_registration as registration
+    contract=registration.Contract(args.interface_sha256,args.predecessor_terminal_sha256)
     with shared.LOCK.open('rb') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
         current=shared.current()
         if args.parents:
             need(args.parents==[current[2]['sha256'],current[4]['sha256']],'supplied registration parent changed')
         if args.mode=='fixture':
-            import qualify_checkpoint169
-            result=qualify_checkpoint169.run(contract,current,rev)
+            if contract.retry:
+                import checkpoint169_retry_fixture as fixture
+            else:
+                import qualify_checkpoint169 as fixture
+            result=fixture.run(contract,current,rev)
         elif args.mode in ('issue-price','issue-writer','ready'):
             need(args.qualification is not None,'supply the verified isolated qualification')
             proof=check_proof(dict(zip(('path','sha256'),args.qualification,strict=True)),contract,rev)
