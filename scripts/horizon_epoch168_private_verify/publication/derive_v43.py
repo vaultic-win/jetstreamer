@@ -58,6 +58,13 @@ def sources(stage,prior,revision):
               "competing private or reserved audit reader")
     core.need(controls == peer["controls"](core,limits,check_file),"167 receiver changed during native census")
     return dict(private167=private167,controls167=controls,active=sorted(active), pending=sorted(pending), scanner=scan,''')
+    # V42 compares the donor refund against the old base. Bind that exact
+    # pre-control number and its single V43 charge before keeping the check.
+    returned=files["released167_ram.py"][0].decode()
+    old='and whole["base_169"]["ram_margin"] == grant["previous_ram_margin"] + RETURN'
+    updated='''and whole["base_169"]["private_verification167"]["previous_ram_margin"] == grant["previous_ram_margin"] + RETURN
+         and whole["base_169"]["ram_margin"] == grant["previous_ram_margin"] + RETURN - whole["base_169"]["private_verification167"]["controller_ram"]'''
+    files["released167_ram.py"]=change(returned,old,updated).encode(),0o444
     files["capacity.py"]=cap.encode(),0o444
     files["verification157.py"]=audits.encode(),0o444
     files["scan167_price.py"]=(HERE/"scan167_price.py").read_bytes(),0o444
