@@ -154,7 +154,7 @@ fn retain_stderr(
     )
 }
 
-fn job(name: &str, exe: &Bound, args: &[String], root: &Path) -> Result<Value> {
+pub(crate) fn job(name: &str, exe: &Bound, args: &[String], root: &Path) -> Result<Value> {
     exe.binary()?;
     let out = root.join(format!("{name}.stdout"));
     let err = root.join(format!("{name}.stderr"));
@@ -214,7 +214,7 @@ mod tests {
     }
 }
 
-fn count(text: &str, label: &str) -> Result<u64> {
+pub(crate) fn count(text: &str, label: &str) -> Result<u64> {
     let mut numbers = text.lines().filter_map(|line| {
         let (k, v) = line.trim().split_once(':')?;
         (k == label).then_some(v.trim())

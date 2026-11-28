@@ -49,7 +49,7 @@ fn run(args: &[&str]) -> Result<String> {
     );
     Ok(String::from_utf8(out.stdout)?)
 }
-fn lock(name: &str) -> Result<File> {
+pub(crate) fn lock(name: &str) -> Result<File> {
     let file = File::open(name)?;
     let st = file.metadata()?;
     ensure!(
@@ -67,7 +67,7 @@ fn version(path: &Path) -> Option<u32> {
         .parse()
         .ok()
 }
-fn roster(seal: &Bound) -> Result<Value> {
+pub(crate) fn roster(seal: &Bound) -> Result<Value> {
     let family = Path::new(PROVIDERS);
     let dir = seal.path.parent().context("missing provider directory")?;
     let n = version(dir).context("unregistered provider")?;
@@ -76,7 +76,7 @@ fn roster(seal: &Bound) -> Result<Value> {
             && (n != 41 || seal.sha256 == REGSHA)
             && dir.parent() == Some(family)
             && seal.path == dir.join("deployment-seal-receipt.json"),
-        "wrong 167 price provider"
+        "wrong registered price provider"
     );
     let issued = fs::read_dir(family)?
         .collect::<std::io::Result<Vec<_>>>()?
