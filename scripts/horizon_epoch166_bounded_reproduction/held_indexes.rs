@@ -8,8 +8,10 @@ use std::{
     time::Duration,
 };
 
-#[cfg(epoch169_from_73272879)]
+#[cfg(all(epoch169_from_73272879, not(epoch169_from_73272879_retry)))]
 const FIXTURE_GROUP: &str = "0::/system.slice/horizon-169-from-73272879-held-index-fixture.service";
+#[cfg(epoch169_from_73272879_retry)]
+const FIXTURE_GROUP: &str = "0::/system.slice/horizon-169-from-73272879-retry-held-index-fixture.service";
 #[cfg(epoch169_from_73265924_third)]
 const FIXTURE_GROUP: &str = "0::/system.slice/horizon-169-third-held-index-fixture.service";
 #[cfg(any(epoch169_from_73265924_third, epoch169_from_73272879))]
