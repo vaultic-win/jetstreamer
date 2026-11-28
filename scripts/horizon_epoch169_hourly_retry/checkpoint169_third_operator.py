@@ -18,7 +18,8 @@ from second_interval import seal
 
 OLD = first.NEW
 NEW = OLD.with_name('epoch169-from-73265924-20261128-v3')
-OP = NEW/'operator-48-v1'
+OP = NEW/'operator-48-v2'
+SCOPE_REVISION = '0351a4ec322d12ec36528abaa3c83ad24974d759'
 UNIT = gate.UNIT.replace('v2.service','v3.service')
 KEY = first.original.KEY+'_third'
 ACCOUNT = first.original.ACCOUNT+'_third'
@@ -31,7 +32,7 @@ SOURCE2 = dict(path=str(OLD/'MOUNTED_PRODUCER_ACCESS.json'),sha256='2c5a0bc05005
 
 
 def move(text):
-    return text.replace(OLD.name, NEW.name).replace(ALIAS.replace('-v3','-v2'),ALIAS)
+    return text.replace(OLD.name.removeprefix('epoch'), NEW.name.removeprefix('epoch')).replace(ALIAS.replace('-v3','-v2'),ALIAS)
 
 
 def rename(text):
@@ -127,12 +128,12 @@ def prepare(revision):
             row.update(source=native['hold']['path'],identity=api['identity'](native['hold']['path']))
         elif prev['source']!=str(OLD/'barrier'):
             row['source']=prev['source']
-    scope=dict(old, schema='horizon-private-169-checkpoint-73265924-third-v1', source_commit=revision,
+    scope=dict(old, schema='horizon-private-169-checkpoint-73265924-third-v1', source_commit=SCOPE_REVISION,
                unit=UNIT,profile=profile,closed_retry=CLOSURE,retry_terminal=gate.TERMINAL,retry_interface=second.INTERFACE,
                mounted_seed=SOURCE2,first_hourly_gate=native['hold'],first_hourly_guard=native['guard'],native_source=NATIVE,
                guard_deployment=native['seal'],native_guard_validation=GUARD_PROOF)
     sr=save(NEW/'SCOPE_48.json',scope,0o400)
-    stage=NEW/'operator-source';stage.mkdir(mode=0o700,exist_ok=True)
+    stage=NEW/'operator-source-v2';stage.mkdir(mode=0o700,exist_ok=True)
     need(stage.resolve(strict=True)==stage and stage.stat().st_uid==0 and not stage.stat().st_mode&0o077,'untrusted stage')
     members={}
     for m in read(info['provider'])['members']:
@@ -150,6 +151,11 @@ def prepare(revision):
             code=extend_launch(rename(raw))
         if n=='status169.py':
             code=extend_reader(rename(raw))
+        code=code.replace('operator-48-v1',OP.name)
+        if n=='layout.py':
+            preview={}
+            exec(compile(code,n,'exec'),preview)
+            need(preview['UNIT']==UNIT and preview['PKG']==OP and preview['TIMER']==UNIT.replace('qualify','guard').replace('.service','.timer'),'foreign generated unit')
         compile(code,n,'exec')
         save(stage/n,code.encode())
         members[n]=(stage/n,0o444)
