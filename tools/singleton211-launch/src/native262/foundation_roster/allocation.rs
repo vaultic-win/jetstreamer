@@ -92,7 +92,13 @@ fn growing_archive(root: &Path, directory: &Path, name: &OsStr) -> bool {
     let layered_prefix = root == Path::new(EXTRACT_226_ROOT)
         && directory == Path::new("./output")
         && name == OsStr::new("epoch-226-prefix.jet");
+    // The assembler uses create_new and keeps the same output inode through
+    // the merge, sync and independent reread, as the prefix extractor does.
+    let assembled = root == Path::new(assembly226::ROOT)
+        && directory == Path::new("./output")
+        && name == OsStr::new("epoch-226-worker-transition-v3.jet");
     layered_prefix
+        || assembled
         || (directory.file_name() == Some(OsStr::new("archives"))
             && name
                 .to_str()
@@ -382,7 +388,7 @@ pub(super) fn measure(n: &Native, guards: &BTreeMap<u64, Value>, device: u64) ->
 
 #[cfg(test)]
 mod tests {
-    use super::{EXTRACT_226_ROOT, common_ranges, growing_archive};
+    use super::{EXTRACT_226_ROOT, assembly226, common_ranges, growing_archive};
     use std::{ffi::OsStr, path::Path};
 
     #[test]
@@ -417,6 +423,30 @@ mod tests {
             Path::new("/tmp"),
             Path::new("./run/archives"),
             OsStr::new("epoch-260.jet")
+        ));
+    }
+
+    #[test]
+    fn recognizes_only_the_exact_epoch_226_assembly_output() {
+        let root = Path::new(assembly226::ROOT);
+        let directory = Path::new("./output");
+        let archive = OsStr::new("epoch-226-worker-transition-v3.jet");
+        assert!(growing_archive(root, directory, archive));
+        assert!(!growing_archive(
+            Path::new(EXTRACT_226_ROOT),
+            directory,
+            archive
+        ));
+        assert!(!growing_archive(root, Path::new("./other/output"), archive));
+        assert!(!growing_archive(
+            root,
+            directory,
+            OsStr::new("epoch-226.jet")
+        ));
+        assert!(!growing_archive(
+            root,
+            directory,
+            OsStr::new("epoch-226-worker-transition-v3.jet.sha256")
         ));
     }
 }
