@@ -18,21 +18,31 @@ SCOPE = dict(path=str(ROOT/"NEXT_HOURLY_WRITER_INTERFACE.json"),
 IID = "2f29696f86564cc092152ddad1567ae3"
 
 
-def bindings():
-    release = dict(path=str(ROOT/"SUCCESSOR_RELEASE.json"),sha256="17dcc51c232493809bef042abc7d6a8cf86fba55b34bc889fb91060cc6e275ac")
-    progress = dict(path=str(ROOT/"FIRST_PROTECTED_PROGRESS.json"),sha256="f6f23680f5db4c7a6f40dda7d336864f9187ba719a289361dcb3f0b4a3f15cab")
+def checked_bindings(root, scope, unit, invocation, release_sha, progress_sha):
+    release = dict(path=str(root/"SUCCESSOR_RELEASE.json"), sha256=release_sha)
+    progress = dict(path=str(root/"FIRST_PROTECTED_PROGRESS.json"), sha256=progress_sha)
     grant, first = read(release), read(progress)
     actor = read(grant["actor"])
-    need(first["scope"] == grant["interface"] == actor["interface"] == SCOPE
+    need(first["scope"] == grant["interface"] == actor["interface"] == scope
          and first["release"] == release and first["actor"] == grant["actor"]
-         and first["producer_invocation_id"] == grant["producer_invocation_id"] == actor["producer_invocation_id"] == IID
-         and first["guard_timer_invocation_id"] == grant["guard_timer_invocation_id"] and actor["unit"] == UNIT
+         and first["producer_invocation_id"] == grant["producer_invocation_id"] == actor["producer_invocation_id"] == invocation
+         and first["guard_timer_invocation_id"] == grant["guard_timer_invocation_id"] and actor["unit"] == unit
          and actor["producer_pid"] == first["producer_pid"] and first["worker"]["pid"] > 0
          and not first["canonical_publication_authorized"], "different guarded producer")
-    return dict(invocation=IID,release=release,progress=progress,actor=first["actor"],scope=SCOPE)
+    return dict(invocation=invocation,release=release,progress=progress,actor=first["actor"],scope=scope)
+
+
+def bindings():
+    return checked_bindings(ROOT, SCOPE, UNIT, IID,
+        "17dcc51c232493809bef042abc7d6a8cf86fba55b34bc889fb91060cc6e275ac",
+        "f6f23680f5db4c7a6f40dda7d336864f9187ba719a289361dcb3f0b4a3f15cab")
 
 
 def build():
+    build_reader(ROOT, SCOPE, 73_773_645, "hourly_73773645_checkpoints.rs", bindings, Path(__file__))
+
+
+def build_reader(root, scope, bootstrap_slot, reader_name, binding_check, driver):
     group = Path("/sys/fs/cgroup")/Path("/proc/self/cgroup").read_text().strip().removeprefix("0::/")
     need(group.name.startswith("horizon-170-hourly-reader-build-") and
          [(group/file).read_text().strip() for file in ("memory.max","memory.swap.max","cpu.max","pids.max")]
@@ -42,7 +52,7 @@ def build():
     mount = subprocess.check_output(["findmnt","-n","-o","FSTYPE,OPTIONS","-T",scratch],text=True).split()
     need(mount[0]=="tmpfs" and "noswap" in mount[1].split(",") and fs.f_frsize*fs.f_blocks <= 96<<20,
          "different build scratch")
-    proof = bindings()
+    proof = binding_check()
     recipe = read(RECIPE)
     repo = HERE.parents[1]
     revision = git(repo,"rev-parse","HEAD").decode().strip()
@@ -54,7 +64,7 @@ def build():
         cmd, = [list(row) for row in recipe["commands"] if row[-1] == "/tmp/"+original]
         need(reference(cmd[0])["sha256"] == recipe["compiler"], "changed rustc")
         index, = [i for i,v in enumerate(cmd) if v.endswith("/gap_checkpoints.rs")]
-        cmd[index] = str(HERE/"hourly_73773645_checkpoints.rs")
+        cmd[index] = str(HERE/reader_name)
         dep = scratch/(name+".d")
         exe = scratch/name
         cmd[1] = "--emit=dep-info="+str(dep)+",link"
@@ -70,16 +80,18 @@ def build():
             out = subprocess.check_output([exe,"--test-threads=1"],text=True)
             need("test result: ok." in out and "0 failed" in out, "native suite failed")
             tests.append(out)
-    proof_source=Path(__file__).resolve()
-    need(proof_source.read_bytes()==git(repo,"show",revision+":"+str(proof_source.relative_to(repo))), "unmerged builder")
+    for proof_source in {Path(__file__).resolve(), driver.resolve()}:
+        key = str(proof_source.relative_to(repo))
+        need(proof_source.read_bytes() == git(repo, "show", revision + ":" + key), "unmerged builder " + key)
+        members[key] = reference(proof_source)["sha256"]
     bootstrap = json.loads(subprocess.check_output([exe,"bootstrap"],text=True))
-    need(bootstrap["checkpoints"][0]["slot"]==73_773_645 and bootstrap["release"]==proof["release"]
-         and bootstrap["interface"]==SCOPE and bootstrap["evidence"]["comparison"]=="bootstrap"
+    need(bootstrap["checkpoints"][0]["slot"]==bootstrap_slot and bootstrap["release"]==proof["release"]
+         and bootstrap["interface"]==scope and bootstrap["evidence"]["comparison"]=="bootstrap"
          and not bootstrap["canonical_publication_authorized"],"different actual bootstrap")
     closed = subprocess.run([exe,"closed"],capture_output=True,text=True)
-    need(closed.returncode==1 and not (ROOT/"hourly-exit/PID1_EXIT.json").exists(),
+    need(closed.returncode==1 and not (root/"hourly-exit/PID1_EXIT.json").exists(),
          "unexpected success before recorded producer exit")
-    directory=ROOT/"hourly-reader-build"/os.environ["INVOCATION_ID"]
+    directory=root/"hourly-reader-build"/os.environ["INVOCATION_ID"]
     directory.mkdir(mode=0o700)
     dest=directory/exe.name
     persist(dest,exe.read_bytes())

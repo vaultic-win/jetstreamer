@@ -4,11 +4,10 @@ mod bounded_report;
 mod bridge_exit;
 #[allow(dead_code)]
 mod evidence;
+mod hourly_predecessor;
 mod segment_evidence;
 
-use anyhow::{Result, ensure};
-use serde_json::{Value, json};
-use std::path::Path;
+use anyhow::Result;
 
 const ROOT: &str =
     "/var/lib/jetstreamer/horizon_runtime_data/epoch170-from-73773645-ram-20261128-v1";
@@ -37,37 +36,8 @@ const HASHES: [&str; 2] = [
     "FoYysVkrEjbJZfUPAV5XRFwauzKYb85NKZ4BsfdsK3YE",
 ];
 
-fn predecessor(release: &Value) -> Result<(Value, Value)> {
-    let scope_ref =
-        json!({"path": Path::new(ROOT).join("NEXT_HOURLY_WRITER_INTERFACE.json"),"sha256":SCOPE});
-    ensure!(release["interface"] == scope_ref, "different hourly scope");
-    let scope = evidence::bound(&scope_ref)?;
-    let (comparison, terminal) = bounded_report::previous_segment(release)?;
-    let ready = evidence::bound(&scope["predecessor"])?;
-    let custody = evidence::bound(&ready["custody"])?;
-    let drain = evidence::bound(&ready["drain"])?;
-    ensure!(
-        scope["first_new_slot"] == SLOTS[0] + 1
-            && scope["last"] == SLOTS[1]
-            && scope["retained_comparison"] == comparison
-            && ready["closed_comparison"] == comparison
-            && custody["comparison"] == comparison
-            && custody["archive"] == ready["archive"]
-            && custody["actual_terminal"] == terminal
-            && terminal["slot"] == SLOTS[0]
-            && terminal["slot_complete"] == true
-            && drain["custody"] == ready["custody"]
-            && drain["producer_drained"] == true
-            && drain["guard_drained"] == true
-            && drain["scratch_released"] == true
-            && drain["bindings"] == custody["bindings"]
-            && custody["bindings"]["scope"] == scope["previous_interface"]
-            && custody["bindings"]["invocation"] == "732e022b564c49e5890c4cd3a86b8169",
-        "different previous terminal, custody or drain"
-    );
-    Ok((comparison, terminal))
-}
+const PREVIOUS_INVOCATION: &str = "732e022b564c49e5890c4cd3a86b8169";
 
 fn main() -> Result<()> {
-    bounded_report::run(predecessor)
+    bounded_report::run(hourly_predecessor::predecessor)
 }
