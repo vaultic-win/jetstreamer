@@ -16,6 +16,7 @@ from following_prepare import save
 import qualify_held169_indexes as fixture
 
 UNIT = "horizon-169-from-73272879-held-index-fixture.service"
+RETRY_UNIT = "horizon-169-from-73272879-retry-held-index-fixture.service"
 
 
 def qualify(*, postguard=False):
@@ -35,7 +36,7 @@ def qualify(*, postguard=False):
              and lane["additional_home"] == (4<<30)+(64<<20) and not lane["resident_bytes"],
              "missing retained first-attempt image")
         base, package = retry.BASE, retry.PKG
-        unit = "horizon-169-from-73272879-postguard-held-index-fixture.service"
+        unit = RETRY_UNIT
         previous_access = first.additional["held_index_access"]
     interface = frozen(base/"INTERFACE_48.json")
     model = read(interface)
@@ -83,7 +84,7 @@ if __name__ == "__main__":
         fixture.inside(Path(sys.argv[2]),package=op.Route.pkg,unit=UNIT)
     elif len(sys.argv) == 3 and sys.argv[1] == "inside-postguard":
         from following169_postguard import PKG
-        fixture.inside(Path(sys.argv[2]), package=PKG, unit="horizon-169-from-73272879-postguard-held-index-fixture.service")
+        fixture.inside(Path(sys.argv[2]), package=PKG, unit=RETRY_UNIT)
     else:
         need(sys.argv[1:] in ([], ["--postguard"]) and os.geteuid() == 0 and __debug__, "use the private index qualification controller")
         with shared.LOCK.open("rb") as lock:
