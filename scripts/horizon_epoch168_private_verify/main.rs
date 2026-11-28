@@ -1,4 +1,5 @@
 mod custody;
+mod dispatch167;
 mod scan;
 mod scope;
 
@@ -22,6 +23,9 @@ fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     let strings: Vec<_> = args.iter().map(|s| s.as_str()).collect();
     let row = match strings.as_slice() {
+        ["quote167", p, d] => dispatch167::dispatch(binding(p, d), false)?,
+        ["admit167", p, d] => dispatch167::dispatch(binding(p, d), true)?,
+        ["finish167", dir] => dispatch167::finish167(Path::new(dir))?,
         ["scope", p, d] => {
             let b = binding(p, d);
             let input = Inputs::load(&b)?;

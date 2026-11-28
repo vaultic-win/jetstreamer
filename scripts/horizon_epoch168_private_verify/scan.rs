@@ -1,5 +1,5 @@
 use crate::custody::{Bound, Opened, bound, num, save, string};
-use crate::scope::{Inputs, branch};
+use crate::scope::{Inputs, branch, epoch167};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -239,11 +239,16 @@ pub(crate) fn validate_semantics(
     let e = &s.expectation;
     let parent = num(e, "parent_slot")?;
     let tip = num(e, "terminal_slot")?;
+    let version = if s.scope.schema == epoch167::SCHEMA {
+        3
+    } else {
+        4
+    };
     let p = string(e, "parent_blockhash")?;
     let t = string(e, "terminal_blockhash")?;
     ensure!(
         full.lines().any(|l| l.starts_with(&format!(
-            "archive provenance V4: structurally valid; sha256={} ",
+            "archive provenance V{version}: structurally valid; sha256={} ",
             string(e, "provenance_sha256").unwrap_or("")
         )))
             && full
@@ -254,7 +259,7 @@ pub(crate) fn validate_semantics(
             && full.lines().any(|l| l.starts_with(&format!(
                 "CANONICAL TERMINAL OK: expected slot={tip} blockhash={t},"
             ))),
-        "full verifier did not accept V4 and both independent boundaries"
+        "full verifier did not accept V{version} and both independent boundaries"
     );
     let r = &report["report"];
     let first = s.scope.epoch * 432000;
@@ -320,7 +325,12 @@ fn admit(inputs: &Inputs, control: &Bound, root: &Path) -> Result<Value> {
     let cg =
         Path::new("/sys/fs/cgroup").join(c.trim().strip_prefix("0::/").context("unified cgroup")?);
     ensure!(
-        a["schema"] == "horizon-168-private-native-scan-admission-v1"
+        a["schema"]
+            == if s.schema == epoch167::SCHEMA {
+                epoch167::ADMISSION
+            } else {
+                "horizon-168-private-native-scan-admission-v1"
+            }
             && a["fits"] == true
             && a["canonical_writes"] == false
             && a["output"] == json!(root)
@@ -337,6 +347,9 @@ fn admit(inputs: &Inputs, control: &Bound, root: &Path) -> Result<Value> {
             && fs::read_link("/proc/self/ns/mnt")? != fs::read_link("/proc/1/ns/mnt")?,
         "invalid verification controls"
     );
+    if s.schema == epoch167::SCHEMA {
+        epoch167::check_admission(s, &a)?;
+    }
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     let until = num(&a, "valid_until")?;
     let accepted = num(&a, "issued_at")?;
@@ -449,7 +462,7 @@ pub fn run(scope: &Bound, control: &Bound, root: &Path) -> Result<()> {
     let closing = branch(&s.reader_equivalence)?;
     let rec = save(
         &root.join("SCAN.json"),
-        &json!({"schema":"horizon-private-v4-archive-scan-v1","epoch":s.epoch,"fixture":s.fixture,"scan_invocation":std::env::var("INVOCATION_ID")?,
+        &json!({"schema":if s.schema == epoch167::SCHEMA { "horizon-private-v3-archive-scan-v1" } else { "horizon-private-v4-archive-scan-v1" },"epoch":s.epoch,"fixture":s.fixture,"scan_invocation":std::env::var("INVOCATION_ID")?,
         "scope":scope,"admission":control,"assembly":assembly,"archive_path":archive,"archive_stamp":file.start,"verified_archive_sha256":assembled["archive_sha256"],
         "assembly_terminal":ad["assembly_terminal"],"package":s.package,"main":inputs.main,"expectation":s.expectation,"selected":s.selected,"selected_native":s.selected_native,
         "lineage":s.lineage,"terminal_edge":s.terminal_edge,"provenance_sha256":exp["provenance_sha256"],"reader_branch_at_entry":initial,"reader_branch_at_end":closing,
@@ -479,7 +492,8 @@ pub fn finish(scope: &Bound, control: &Bound, root: &Path, terminal_ref: &Bound)
     ensure!(d["assembly"] == json!(assembly), "source report changed");
     let a = assembly.json()?;
     inputs.assembly(&a)?;
-    let file = Opened::open(Path::new(string(&a, "archive_path")?))?;
+    let archive = s.assembly_dir.join(format!("epoch-{}.jet", s.epoch));
+    let file = Opened::open(&archive)?;
     ensure!(
         json!(file.start) == d["archive_stamp"]
             && a["archive_sha256"] == d["verified_archive_sha256"],
@@ -494,9 +508,9 @@ pub fn finish(scope: &Bound, control: &Bound, root: &Path, terminal_ref: &Bound)
     let fresh = branch(&s.reader_equivalence)?;
     save(
         &root.join("ACCEPTANCE.json"),
-        &json!({"schema":"horizon-private-v4-archive-acceptance-v1","epoch":s.epoch,"fixture":s.fixture,
-        "native_terminal":terminal_ref,"scan":scan,"admission":control,"scope":scope,"assembly":assembly,"archive":a["archive_path"],"archive_bytes":a["archive_bytes"],
-        "archive_sha256":a["archive_sha256"],"provenance_sha256":a["provenance_sha256"],"reader_branch":fresh,"full":d["full"],"local_plugin":plugin,"counters":d["counters"],
+        &json!({"schema":if s.schema == epoch167::SCHEMA { "horizon-private-v3-archive-acceptance-v1" } else { "horizon-private-v4-archive-acceptance-v1" },"epoch":s.epoch,"fixture":s.fixture,
+        "native_terminal":terminal_ref,"scan":scan,"admission":control,"scope":scope,"assembly":assembly,"archive":archive,"archive_bytes":a["archive_bytes"],
+        "archive_sha256":a["archive_sha256"],"provenance_sha256":inputs.expectation["provenance_sha256"],"reader_branch":fresh,"full":d["full"],"local_plugin":plugin,"counters":d["counters"],
         "canonical_writes":false,"publication_authorized":false}),
     )
 }

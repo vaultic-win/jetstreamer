@@ -1,4 +1,6 @@
 use crate::custody::{Bound, digest, is_digest, num, reference, string};
+#[path = "scope167.rs"]
+pub(crate) mod epoch167;
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -111,7 +113,8 @@ impl Inputs {
     pub fn load(binding: &Bound) -> Result<Self> {
         let s: Scope = serde_json::from_value(binding.json()?)?;
         ensure!(
-            s.schema == "horizon-private-assembly-verification-scope-v1"
+            (s.schema == "horizon-private-assembly-verification-scope-v1"
+                || s.schema == epoch167::SCHEMA)
                 && s.threads == 2
                 && s.package.sha256 == PACKAGE_SHA
                 && s.reader_equivalence.sha256 == READER_SCOPE
@@ -119,7 +122,9 @@ impl Inputs {
                 && s.invocation.bytes().all(|c| c.is_ascii_hexdigit()),
             "invalid scope"
         );
-        if s.fixture {
+        if s.schema == epoch167::SCHEMA {
+            epoch167::check_identity(&s)?;
+        } else if s.fixture {
             ensure!(
                 s.epoch == 251
                     && s.unit.starts_with("horizon-168-verifier-fixture-")
@@ -168,6 +173,17 @@ impl Inputs {
                 && proof["reader_commit"] == "0bf0b2ad901b9e05b559f3feb7d02a6faf0f6ebe",
             "wrong reader qualification"
         );
+        if s.schema == epoch167::SCHEMA {
+            let (expectation, plan) = epoch167::inputs(&s)?;
+            return Ok(Self {
+                scope: s,
+                expectation,
+                plan,
+                pipeline,
+                verifier,
+                main,
+            });
+        }
         let plan = s.plan.json()?;
         let launch = s.native_launch.json()?;
         ensure!(
@@ -277,6 +293,9 @@ impl Inputs {
 
     pub fn assembly(&self, doc: &Value) -> Result<()> {
         let s = &self.scope;
+        if s.schema == epoch167::SCHEMA {
+            return epoch167::assembly(self, doc);
+        }
         let archive = s.assembly_dir.join(format!("epoch-{}.jet", s.epoch));
         ensure!(
             doc["schema"] == "horizon-epoch168-private-v4-assembly-v1"
