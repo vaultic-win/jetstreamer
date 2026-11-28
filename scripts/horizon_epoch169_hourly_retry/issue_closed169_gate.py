@@ -74,7 +74,7 @@ def fixture(state,rev):
     tmp=Path('/tmp')
     for family in (shared.price.PRICE_ROOT,shared.price.WRITER_ROOT):
         overlay(tmp,family)
-    price=stage('price',state,rev,tmp) if pv==53 else pin
+    price=stage('price',state,rev,tmp) if pv==53 else prior
     need(deploy.sealed_values(price)==read(PRICE_QA)['members'],'different native no-grant provider')
     writer=stage('writer',state,rev,tmp)
     root=Path(price['path']).parent;wd=Path(writer['path']).parent
