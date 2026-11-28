@@ -104,12 +104,12 @@ def qualify():
                 guard_plan=plan,pid1=pid1,fixture_unit=UNIT,production_unit=l.UNIT,production_started=False))
 
 
-def observe_fixture(l,stage,unit,driver,control):
+def observe_fixture(l,stage,unit,driver,control,*,inside_action="inside"):
     props=['Type=exec','MemoryMax=192M','MemorySwapMax=0','CPUQuota=50%','TasksMax=32','Restart=no','RuntimeMaxSec=120',
            'ProtectHome=read-only','ProtectSystem=strict','PrivateMounts=yes','PrivateNetwork=yes','LimitCORE=0','NoNewPrivileges=yes',
            'TemporaryFileSystem=/tmp:rw,exec,noswap,nosuid,nodev,size=124M,mode=1777','ReadWritePaths='+str(stage)]
     args=['/usr/bin/systemd-run','--quiet','--unit='+unit]+['--property='+v for v in props]
-    subprocess.run([*args,'--','/usr/bin/python3','-IB',str(driver),'inside',str(stage)],check=True)
+    subprocess.run([*args,'--','/usr/bin/python3','-IB',str(driver),inside_action,str(stage)],check=True)
     initial=l.manager(unit); proc=int(initial['MainPID']); iid=initial['InvocationID'];deadline=time.monotonic()+70
     sampled=False
     try:
