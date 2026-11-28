@@ -87,7 +87,25 @@ def persist_members(stage, files, inherited=None):
     return results
 
 
-def stage(component, scope_sha, source_sha, owner_sha):
+def qualified_members(component, entries, passed, binding=None):
+    if passed is None:
+        return
+    actual = {name:dict(sha256=reference(path)["sha256"], mode=f"{mode:o}") for name,(path,mode) in entries.items()}
+    expected = dict(passed["members"][component])
+    if component=="operator":
+        # The native sealer timestamps its receipt. Check the real provider's typed
+        # binding independently while comparing every executable byte with the fixture.
+        expected.pop("binding.json")
+        actual.pop("binding.json")
+        need(read(reference(entries["binding.json"][0]))==binding
+             and binding["preceding_writer"]==passed["previous_writer"] and binding["interface"]==passed["scope"],
+             "operator receipt does not bind its qualified parent writer and interface")
+    need(set(actual)==set(expected) and all(v["sha256"]==expected[k]["sha256"]
+         and int(v["mode"],8)==int(expected[k]["mode"],8) for k,v in actual.items()),
+         "prepared " + component + " differs from the native qualification")
+
+
+def stage(component, scope_sha, source_sha, owner_sha, qualification=None):
     scope,pdir,pseal,number,wdir,owner,active,package=current(scope_sha)
     revision=source_revision()
     rdir=route.ROOT/"observer-modules-v1"
@@ -97,6 +115,18 @@ def stage(component, scope_sha, source_sha, owner_sha):
         return seal(rdir,members,route.ROOT/"OBSERVER_PLAN.json")
     recv=frozen(rdir/"deployment-seal-receipt.json")
     need(pseal["sha256"]==source_sha and owner["sha256"]==owner_sha,"price or writer advanced since coordination")
+    passed=None if qualification is None else read(qualification)
+    if passed is not None:
+        need(passed["scope"]==scope and passed["revision"]==revision and passed["negative_disk"]<0
+             and passed["premature_enrollment"] and not passed["worker_started"] and not passed["writer_activated"]
+             and passed["handoff"]["registered"]==scope, "foreign or incomplete native qualification")
+        if component=="price":
+            need(passed["previous_price"]==pseal and passed["previous_writer"]==owner,
+                 "qualified roster or native writer advanced")
+        else:
+            lineage=read(frozen(pdir/"SOURCE.json"))
+            need(lineage["prior_shared_price"]==passed["previous_price"] and lineage["adjacent_hourly170_interface"]==scope
+                 and lineage["adjacent_hourly170_receiver"]==recv,"live roster differs from the qualified adjacent price")
     if component=="price":
         old=read_package(pdir,source_sha)
         version=int(pdir.name[14:])+1
@@ -104,6 +134,7 @@ def stage(component, scope_sha, source_sha, owner_sha):
         files=price.derive(old,pseal,revision,scope,recv)
         output=route.ROOT/f"registration-price-v{version}"
         members=persist_members(output,files,pdir)
+        qualified_members(component,members,passed)
         return seal(destination,members,output/"PLAN.json")
     if component=="writer":
         inherited=read_package(wdir,package["sha256"])
@@ -115,6 +146,7 @@ def stage(component, scope_sha, source_sha, owner_sha):
         files["SOURCE.json"]=(json.dumps(source,indent=2)+"\n").encode(),0o444
         output=route.ROOT/f"registration-writer-v{number+1}"
         members=persist_members(output,files,wdir)
+        qualified_members(component,members,passed)
         return seal(destination,members,output/"PLAN.json")
     lineage=read(frozen(pdir/"SOURCE.json"))
     need(lineage["adjacent_hourly170_interface"]==scope and lineage["adjacent_hourly170_receiver"]==recv,
@@ -128,6 +160,7 @@ def stage(component, scope_sha, source_sha, owner_sha):
     files={k:(v,0o444) for k,v in operator.members(read_package(operator.OLD, operator.OLD_SEAL)).items()}
     files["binding.json"]=(json.dumps(binding,indent=2)+"\n").encode(),0o444
     members=persist_members(route.ROOT/"operator-source-v1",files,operator.OLD)
+    qualified_members(component,members,passed,binding)
     return seal(route.ROOT/"operator-v1",members,route.ROOT/"OPERATOR_PLAN.json")
 
 
@@ -137,10 +170,13 @@ if __name__=="__main__":
     parser.add_argument("interface_sha256")
     parser.add_argument("--price-sha256")
     parser.add_argument("--writer-owner-sha256")
+    parser.add_argument("--qualification",nargs=2,metavar=("PATH","SHA256"))
     args=parser.parse_args()
+    need(args.component=="receiver" or args.qualification,"use the matched native fixture for the live issue")
+    receipt_ref=dict(zip(("path","sha256"),args.qualification,strict=True)) if args.qualification else None
     need(os.geteuid()==0 and __debug__,"use the native sealer with validation")
     os.umask(0o077)
     with LOCK.open("rb") as file:
         fcntl.flock(file,fcntl.LOCK_EX)
-        receipt=stage(args.component,args.interface_sha256,args.price_sha256,args.writer_owner_sha256)
+        receipt=stage(args.component,args.interface_sha256,args.price_sha256,args.writer_owner_sha256,receipt_ref)
     print(json.dumps(receipt),flush=True)

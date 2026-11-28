@@ -46,6 +46,15 @@ def qualify(scope_sha, price_sha, owner_sha, result_path):
     receipt=deploy.stage("price",scope_sha,price_sha,owner_sha)
     new=Path(receipt["path"]).parent
     roster=runpy.run_path(str(new/"capacity.py"))["whole_roster"]()
+    core=runpy.run_path(str(new/"continuation_price.py"))["prior"]
+    adapter=runpy.run_path(str(new/"adjacent_hourly170_roster.py"))
+    callback=adapter["receiver"](core)
+    interface=callback.interface()
+    need(callback.INTERFACE==scope and callback.UNIT==deploy.route.UNIT
+         and callback.gap.GUARD_ROOT==interface["run"] and callback.gap.ALIAS==deploy.route.ALIAS
+         and callback.contract.checked(interface["predecessor"])["closed_comparison"]==callback.contract.checkpoint(interface)
+         and callback.contract.stopped_owner(core.bound(roster["fleet"]))["native_terminal"]["INVOCATION_ID"]==deploy.route.IID,
+         "deployed private receiver does not bind the actual namespace and preceding signed terminal")
     prior_row=roster["next_hourly170_accounting"]
     current=roster["adjacent_hourly170_accounting"]
     need(roster["package"]==receipt and roster["writer"]==owner and not roster["resource_credit_bytes"]
