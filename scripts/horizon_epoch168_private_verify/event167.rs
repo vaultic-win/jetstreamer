@@ -262,6 +262,13 @@ fn tick() -> Result<bool> {
     );
     fetch()?;
     let p = provider()?;
+    let registration = p.json()?;
+    ensure!(
+        registration["members"]
+            .as_array()
+            .is_some_and(|m| m.iter().any(|row| row["name"] == "scan167_price.py")),
+        "waiting for the common roster to enroll the private scanner and event receiver"
+    );
     let launch = native(
         &binary,
         &[
