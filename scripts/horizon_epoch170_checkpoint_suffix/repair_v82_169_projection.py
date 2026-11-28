@@ -23,7 +23,7 @@ from derive_ram170_writer import once
 ROOT=stage.WRITERS
 V81=ROOT/'tools-cold168-retry5-failed166-v81-entry146'
 V82=ROOT/'tools-cold168-retry5-failed166-v82-entry146'
-SOURCE='539dc7dd31f762db49493d38f0269a73e92e9c22f0b766107c3c7458d5a29b77'
+SOURCE='926aa1b3f84f149add1308cd61e2620ad188f457d44c0c944e3ae477343cad5e'
 INCUMBENT=dict(path=str(ROOT/'FAILED166_CADENCE_V81_ACTIVE.json'),sha256='939b77fd542c7e89b2d72d4fda069e05e26bcff0056039ea69231e7c09a64eca')
 P47=dict(path=str(stage.PRICES/'issued-price-v47/deployment-seal-receipt.json'),sha256='360395a94bdeffbc9e83f4464ae1c4101f2f4b0219a3585bbd6992d697eaef3f')
 EXPECTED=dict(path=str(stage.ROOT/'root164808-live166167170-20261128-v1/ROOT_COMPLETE_OPERATIONAL_FLEET.json'),
@@ -41,6 +41,8 @@ def origin():
     git(repo,'merge-base','--is-ancestor',rev,'origin/account-updates')
     need(git(repo,'show',rev+':'+str(Path(__file__).resolve().relative_to(repo)))==Path(__file__).read_bytes(),
          'unpublished repair source')
+    fixture=HERE/'fixture_writer_cutover.py'
+    need(git(repo,'show',rev+':'+str(fixture.relative_to(repo)))==fixture.read_bytes(),'unpublished cutover fixture')
     return rev
 
 
@@ -67,22 +69,25 @@ def incumbent():
 
 def package(rev):
     original=read_package(V82,SOURCE)
-    a=original['transition_v78.py'][0].decode()
-    a=once(a,'def native_assignments(fleet):','def native_assignments(fleet, *, preceding_169_view=None):')
-    a=once(a,'    row = route.live.current(fleet)',
-           '    row = route.live.current(fleet if preceding_169_view is None else preceding_169_view)')
-    b=original['transition_v80.py'][0].decode()
-    b=once(b,'    active, closed = prior.native_assignments(fleet)',
-           '''    # Earlier transitions authenticate the full fleet. Only the preceding 169 reader
-    # receives the projection of this registered successor.
-    active, closed = prior.native_assignments(fleet, preceding_169_view=route.legacy_fleet(fleet))''')
+    cut=original['cutover82.py'][0].decode()
+    body="""    # Keep the historical 169 binding and use the shared scanner-aware audit roster.
+    split_status169.reader()
+    import runpy
+    audit_package = Path(AUDIT_PROVIDER["path"]).parent
+    need(ref(audit_package/"deployment-seal-receipt.json") == AUDIT_PROVIDER, "shared audit provider changed")
+    for filename in ("verification157.py", "serial157_operator.py", "scan167_price.py"):
+        need(member(audit_package,filename) == AUDIT_PROVIDER, "unsealed audit member " + filename)
+    verifier = runpy.run_path(str(audit_package/"verification157.py"))
+    native = verifier["verification168"](fleet["retry9_auxiliary_commitments"])"""
+    cut=once(cut,'    native = split_status169.verification(fleet)',body)
+    cut=once(cut,'def endpoints(fleet, listener=None):','AUDIT_PROVIDER = '+repr(P47)+'\n\ndef endpoints(fleet, listener=None):')
+    compile(cut,'cutover82.py','exec')
     result={name:body for name,body in original.items() if name!='SHA256SUMS'}
-    for name,body in [('transition_v78.py',a),('transition_v80.py',b)]:
-        compile(body,name,'exec')
-        result[name]=body.encode(),original[name][1]
+    result['cutover82.py']=cut.encode(),original['cutover82.py'][1]
     record=json.loads(result['SOURCE.json'][0])
-    record['transition_repair']=dict(source_commit=rev, parked_package_sha256=SOURCE,writer=INCUMBENT,price=P47,
-                                    changed=['transition_v78.py','transition_v80.py'])
+    need(record['transition_repair']['changed']==['transition_v78.py','transition_v80.py'], '169 repair absent from incumbent candidate')
+    record['audit_endpoint_repair']=dict(source_commit=rev,parked_package_sha256=SOURCE,writer=INCUMBENT,price=P47,
+                                        changed=['cutover82.py'])
     result['SOURCE.json']=(json.dumps(record,indent=2)+'\n').encode(),original['SOURCE.json'][1]
     return result
 
@@ -194,8 +199,10 @@ def qualify(rev):
     signatures=lambda seal:{m['name']:(m['sha256'],m['mode']) for m in seal['members']}
     before,after=map(signatures,(old,actual))
     changed=sorted(k for k in before if before[k]!=after[k])
-    need(set(before)==set(after) and changed==['SOURCE.json','transition_v78.py','transition_v80.py'],'unexpected writer change')
-    proof=dict(revision=rev,incumbent=INCUMBENT,incumbent_writer=who,price=P47,parked=SOURCE,
+    need(set(before)==set(after) and changed==['SOURCE.json','cutover82.py'],'unexpected writer change')
+    from fixture_writer_cutover import exercise
+    end_to_end=exercise(root,proposal,who,V81,V82,stage.LOCK,EXPECTED)
+    proof=dict(end_to_end=end_to_end,revision=rev,incumbent=INCUMBENT,incumbent_writer=who,price=P47,parked=SOURCE,
                parked_inode=original_identity,candidate_inode=dir_identity(candidate),staged_path=str(candidate),
                candidate=receipt,plan=reference(root/'REPAIR_PLAN.json'),handoff=proposal,checked=checked,changed=changed,
                activated=False,launched=False)
@@ -211,7 +218,7 @@ def install(rev,expected):
     need(q['revision']==rev and q['incumbent_writer']==who and q['price']==P47 and q['incumbent']==INCUMBENT
          and q['staged_path']==str(candidate) and read(q['handoff'])['package']==q['candidate']
          and q['candidate']['path']==str(V82/'deployment-seal-receipt.json')
-         and q['parked']==SOURCE and not q['activated'] and not q['launched'],'unknown repair')
+         and q['parked']==SOURCE and q['end_to_end']['exact_cli_exit']==0 and q['end_to_end']['fixture_lock_transferred'] and not q['activated'] and not q['launched'],'unknown repair')
     valid=lambda path:reference(path/'deployment-seal-receipt.json')['sha256']
     before=q['parked_inode'],q['candidate_inode']
     actual=dir_identity(V82),dir_identity(candidate)
