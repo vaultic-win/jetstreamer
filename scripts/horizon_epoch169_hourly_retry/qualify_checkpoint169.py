@@ -113,7 +113,7 @@ def run(contract,current,rev):
         raw=native['unit']
         unit=raw['Id'] if isinstance(raw,dict) else raw
         iid=native.get('invocation_id') or native.get('invocation') or native.get('iid')
-        need(iid and (closed.get(unit)==iid if native['phase']=='terminal' else
+        need(iid and (closed.get(unit)==iid if native['phase'] in ('terminal','drained') else
                       reg_active.get(unit,{}).get('iid')==iid),'price and writer disagree about '+binding)
     for row in read(head)['actual_active_private_diagnostics']:
         unit=row['unit']
