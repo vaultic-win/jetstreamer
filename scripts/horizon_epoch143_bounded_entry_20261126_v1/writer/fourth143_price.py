@@ -84,6 +84,10 @@ def reserve(whole, early, later, *, prospective=False, measured=None):
     whole['home_margin']=checked['home_margin']
     whole['fits']=checked['fits']
     whole['fourth143_joint_guard_requirement']=checked['required_home']
+    # The sealed 162 and 169 issuers each validate their own joint bound in addition to the common total.
+    for field in ('fifth162_joint_guard_requirement','checkpoint169_73272879_joint_guard_requirement'):
+        if whole.get(field):
+            whole[field]=max(whole[field],checked['required_home'])
     # Existing 170's pinned interface consumes the effective remaining 143 runway in both fields.
     # Keep the actual third row, its custody and its original tree measurement under its own key.
     whole['closed_third_hourly_143_accounting']=third
@@ -92,7 +96,7 @@ def reserve(whole, early, later, *, prospective=False, measured=None):
         retained_predecessor_tree_bytes=third['current_tree'],retained_predecessor_runway=third['remaining_runway'])
     whole['fifth162_simultaneous_runways']=dict(joint,epoch143=checked['remaining_runway'],
         total=checked['future_sibling_output']+checked['remaining_runway'],
-        minimum_floor=max(joint['minimum_floor'],checked['minimum_free']))
+        minimum_floor=max(joint['minimum_floor'],checked['minimum_free'],checked['sibling_floor']))
     whole['fourth_hourly_143_accounting']=dict(phase=later['phase'] if later else 'prospective',
         charged=True,owner=later,current_tree=occupied,remaining_runway=checked['remaining_runway'],additional_ram=0,
         combined_ram=41*GIB,additional_cpu=0,additional_home=checked['added_home'],minimum_sibling_floor=checked['sibling_floor'],

@@ -158,7 +158,28 @@ def price_cases(package, current):
     need(reg.frozen(provider)['sha256']=='a54e0fb9c08657706c6251cc54294ec35a6defb045f6e92819605dbf2894ffac','different 170 peer reader')
     peer=runpy.run_path(str(provider))['price'](candidate,20_011_974_656)
     need(peer['protected_143_remaining']==candidate['fourth_hourly_143_accounting']['remaining_runway'],'170 double-counted or missed the fourth runway')
-    checks.update(ordinary_complete_roster=True,prospective_complete_roster=True,measured_peer_interface=True,
+    # Project an actual held 162 booking and the accepted prospective 169 into the current common base.
+    # Each exact sealed peer geometry must accept the substituted fourth runway and its own joint bound.
+    held162_ref=reg.frozen(reg.RT/'epoch162-fifth-replay-20261128-v3/split-v1/POST_GUARD.json')
+    next169_ref=dict(path=str(reg.RT/'epoch169-from-73272879-20261128-v1/CHECKPOINT169_REGISTRATION_QA_1795902362442674096.json'),
+                     sha256='c0b6cf370c7bd7fb4945cac7c4c77cea9253cf06a1240ed7832d41eb555d7d9d')
+    model=deepcopy(whole)
+    model['fifth_162_third_accounting']=read(held162_ref)['whole_roster']['fifth_162_third_accounting']
+    model['checkpoint_169_73272879_accounting']=read(next169_ref)['checkpoint']
+    joint=runpy.run_path(str(root/'fifth162_runways.py'))['complete'](model)
+    model=control['reserve'](joint,released,released)
+    geo162=runpy.run_path(str(root/'fifth162_third_price.py'))
+    args=(model['available_home'],model['available_ram'])
+    q162=geo162['geometry'](model,'postguard',model['fifth_162_third_accounting']['owner']['invocation_id'],
+                           *args,geo162['MEASURED'])
+    geo169=runpy.run_path(str(root/'checkpoint169_73272879_price.py'))
+    q169=geo169['geometry'](model,'prestart',None,*args,proposal=True)
+    need(q162['protected_143_runway']==q169['protected_143_remaining']==model['fourth_hourly_143_accounting']['remaining_runway']
+         and q162['protected_169_runway']==q169['charged_169_remaining']
+         and q162['remaining']==q169['protected_162_remaining'] and q162['protected_170_runway']==q169['protected_170_remaining'],
+         'mixed prospective 169 and held 162 lost a peer')
+    sample_focus['native_162_169_readers']=dict(held162=held162_ref,prospective169=next169_ref,quote162=q162,quote169=q169)
+    checks.update(operative_162_and_169_fields=True,ordinary_complete_roster=True,prospective_complete_roster=True,measured_peer_interface=True,
                   closed_third_custody=True,existing_41gib_booking=True,mixed_held_released=True)
     need(all(checks.values()),'price accepted a broken fixture '+str(checks))
     keys=('fleet','writer','available_home','required_home','home_margin','available_ram','required_ram','ram_margin','fits',
