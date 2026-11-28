@@ -154,11 +154,48 @@ const FOLLOWING_WINDOW: WindowSpec = WindowSpec {
     }),
 };
 
+const FOLLOWING_TERMINAL: u64 = 114_949_777;
+const RETAINED_FOLLOWING: RetainedSegment = RetainedSegment {
+    first: NEXT_BOOTSTRAP + 1,
+    last: FOLLOWING_TERMINAL,
+    accounts_hash: FOLLOWING_WINDOW.terminal_accounts,
+    bytes: 3_199_856_195,
+    archive_digest: "05916335ba2a4fe2e75ae905feb20e7a5123f67fa538657faf2923e02c241ff1",
+    manifest_digest: "769ce0dfc10501fa602e94fe41314d77a39a2cfafe219fc9c548b885a8fc4d27",
+    terminal_digest: "626c55244829ce4bb3cd47d024269f7418be8765e9b35fb5dbec72d0d73f632e",
+};
+
+const NEXT_HOURLY_WINDOW: WindowSpec = WindowSpec {
+    bounds: QualificationPlan {
+        epoch: EPOCH,
+        bootstrap_slot: FOLLOWING_TERMINAL,
+        replay_start: FOLLOWING_TERMINAL + 1,
+        output_slot_start: FOLLOWING_TERMINAL + 1,
+        end_inclusive: 114_955_253,
+    },
+    source_digest: "a35275605a0ddd49050274e801e60d021b6f28c6356b54e560925732576beb1a",
+    bootstrap_accounts: RETAINED_FOLLOWING.accounts_hash,
+    terminal_accounts: "CbR9xSYoPYqfHU4C4MpbmxqkWUv8sSU9Dw1h12qGPhUa",
+    snapshot_name: "snapshot-114949777-2P1wpm3BgAxTEZ13B5dFR6iWvqiN63LLNV6Yf61Qw9Zd.tar.zst",
+    snapshot_bytes: 15_649_407_168,
+    predecessor: &RETAINED_FOLLOWING,
+    custody: Some(SnapshotCustody {
+        path: "/var/lib/jetstreamer/horizon266-window-114949778-114955253-static-inputs-v1/custody.json",
+        schema: "foundation-epoch266-next-window-bootstrap-private-custody-v1",
+        generation: "1641767200804610",
+    }),
+};
+
 fn window_for(source_digest: &str) -> Result<&'static WindowSpec, String> {
-    [&FIRST_WINDOW, &SUCCESSOR_WINDOW, &FOLLOWING_WINDOW]
-        .into_iter()
-        .find(|spec| spec.source_digest == source_digest)
-        .ok_or_else(|| "epoch 266 source is outside the pinned windows".to_owned())
+    [
+        &FIRST_WINDOW,
+        &SUCCESSOR_WINDOW,
+        &FOLLOWING_WINDOW,
+        &NEXT_HOURLY_WINDOW,
+    ]
+    .into_iter()
+    .find(|spec| spec.source_digest == source_digest)
+    .ok_or_else(|| "epoch 266 source is outside the pinned windows".to_owned())
 }
 
 const INDEXES: [(&str, &str, u64); 3] = [
@@ -457,7 +494,7 @@ fn read_prefix(
             },
             &OVERLAP,
         )?;
-        if spec.bounds.bootstrap_slot == NEXT_BOOTSTRAP {
+        if spec.bounds.bootstrap_slot >= NEXT_BOOTSTRAP {
             let replayed = read_segment(
                 &Evidence {
                     path: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-114936474-v1/output/epoch-266-slots-114929698-114936474.jet".into(),
@@ -474,7 +511,27 @@ fn read_prefix(
                 &REPLAYED_WINDOW,
             )?;
             checkpoint_matches(&middle.terminal, &replayed.bootstrap)?;
-            checkpoint_matches(&replayed.terminal, &prior.bootstrap)?;
+            if spec.bounds.bootstrap_slot == FOLLOWING_TERMINAL {
+                let successor = read_segment(
+                    &Evidence {
+                        path: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-114943135-v1/output/epoch-266-slots-114936475-114943135.jet".into(),
+                        sha256: RETAINED_SUCCESSOR.archive_digest.into(),
+                    },
+                    &Evidence {
+                        path: "/var/lib/jetstreamer/horizon266-window-114943136-114949777-sources-v1/prior-segment.json".into(),
+                        sha256: RETAINED_SUCCESSOR.manifest_digest.into(),
+                    },
+                    &Evidence {
+                        path: "/var/lib/jetstreamer/horizon266-window-114943136-114949777-sources-v1/prior-terminal.json".into(),
+                        sha256: RETAINED_SUCCESSOR.terminal_digest.into(),
+                    },
+                    &RETAINED_SUCCESSOR,
+                )?;
+                checkpoint_matches(&replayed.terminal, &successor.bootstrap)?;
+                checkpoint_matches(&successor.terminal, &prior.bootstrap)?;
+            } else {
+                checkpoint_matches(&replayed.terminal, &prior.bootstrap)?;
+            }
         } else {
             checkpoint_matches(&middle.terminal, &prior.bootstrap)?;
         }
@@ -851,16 +908,47 @@ mod tests {
             verified: AtomicBool::new(false),
         };
         let archive = ReplayBootstrap::SnapshotArchive(following.snapshot.clone());
-        assert!(following
-            .validate_invocation(EPOCH, &archive, Some(FOLLOWING_WINDOW.bounds), false, false, false)
-            .is_ok());
-        assert!(following
-            .validate_invocation(EPOCH, &archive, Some(SUCCESSOR_WINDOW.bounds), false, false, false)
-            .is_err());
+        assert!(
+            following
+                .validate_invocation(
+                    EPOCH,
+                    &archive,
+                    Some(FOLLOWING_WINDOW.bounds),
+                    false,
+                    false,
+                    false
+                )
+                .is_ok()
+        );
+        assert!(
+            following
+                .validate_invocation(
+                    EPOCH,
+                    &archive,
+                    Some(SUCCESSOR_WINDOW.bounds),
+                    false,
+                    false,
+                    false
+                )
+                .is_err()
+        );
         assert!(matches!(
             following.restored_verification().unwrap(),
-            historical_replay::RestoredCheckpointTrust::LocalBootstrapWithCanonicalTerminal(114_949_777)
+            historical_replay::RestoredCheckpointTrust::LocalBootstrapWithCanonicalTerminal(
+                114_949_777
+            )
         ));
+        let next = window_for(NEXT_HOURLY_WINDOW.source_digest).unwrap();
+        assert_eq!(
+            next.bounds.replay_start,
+            FOLLOWING_WINDOW.bounds.end_inclusive + 1
+        );
+        assert_eq!(next.bounds.replay_start, next.predecessor.last + 1);
+        assert_eq!(
+            next.bounds.end_inclusive - next.bounds.replay_start + 1,
+            5476
+        );
+        assert_eq!(next.bootstrap_accounts, FOLLOWING_WINDOW.terminal_accounts);
         assert!(window_for(&"0".repeat(64)).is_err());
         assert!(!proof.covers_trusted_root(EPOCH, BOOT, BOOT + 1, END));
         assert!(matches!(
