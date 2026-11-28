@@ -151,6 +151,45 @@ def earlier_assignments(head):
         changes[name]=one(source,'    need(checked(head) == fleet,',
                           '    from fifth162_third_route import earlier_assignments as authenticated_view\n'
                           '    need(authenticated_view(head) == fleet,')
+    trans=get('transition_v86.py')
+    trans=one(trans,'    need(fleet == checked(head) and actor["retry_scope"]',
+              '    from fifth162_third_route import earlier_assignments as authenticated_view\n'
+              '    need(fleet == authenticated_view(head) and actor["retry_scope"]')
+    trans=one(trans,'    context = SimpleNamespace(fleet=fleet,fleet_ref=head,sample_ref=fleet["observer"])',
+              '    context = SimpleNamespace(fleet=checked(head),fleet_ref=head,sample_ref=fleet["observer"])')
+    header='    if row["phase"] == "terminal":\n        need(unit not in active and closed.get(unit,iid) == iid'
+    recorder=dict(path='/var/lib/jetstreamer/horizon_runtime_data/epoch143-third-hourly-20261128-v1/guard-retry-v2/terminal-capture-v2/PID1_EXIT.json',
+                  sha256='84d8b9be43de27dc35fae282fb5556b71e74ac437121e9cb2c276e759d2ca44c')
+    trans=one(trans,header,'''    if row["phase"] == "terminal":
+        if unit in active:
+            recorded=fleet[third.PROFILE.field]
+            previous=dict(unit=unit,iid=iid,pid=str(actor["producer_pid"]),intent=ref)
+            capture=checked('''+repr(recorder)+''')
+            final=capture["properties"]
+            need(active[unit]==previous and recorded["phase"] in ("held","bootstrap","worker")
+                 and recorded["held_owner"]==ref and recorded["actor"]==capture["actor"]==actor and recorded["unit"]["InvocationID"]==iid
+                 and final["Id"]==unit and final["InvocationID"]==row["native_terminal"]["invocation_id"]==iid
+                 and final["ExecMainPID"]==previous["pid"] and final["MainPID"]==final["ControlPID"]=="0"
+                 and final["ActiveState"]=="inactive" and final["Result"]=="success" and final["ExecMainStatus"]=="0",
+                 "recorded 143 owner lacks its exact native terminal")
+            del active[unit]
+        need(unit not in active and closed.get(unit,iid) == iid''')
+    changes['transition_v86.py']=trans
+    target58='def before_adjacent_170(fleet, config):'
+    changes['transition_v58.py']=one(get('transition_v58.py'),target58,target58+'''
+    import hourly170_from_73787145_status as latest
+    config=latest.history_config(fleet,config)
+    current=fleet.get(latest.FIELD)
+    if latest.active(current):
+        active=[row for row in fleet["actual_active_private_diagnostics"] if row["epoch"]==170]
+        actor=checked(current["actor_ref"])
+        need(active==[current] and current["actor"]==actor and current["unit"]["Id"]==latest.UNIT
+             and current["unit"]["InvocationID"]==actor["producer_invocation_id"]
+             and int(current["unit"]["MainPID"])==actor["producer_pid"]
+             and current["phase"] in ("worker","bootstrap") and current["release"]==bound(Path(latest.interface()["release_path"])),
+             "different current 170 in legacy handoff")
+        fleet=dict(fleet,actual_active_private_diagnostics=[row for row in fleet["actual_active_private_diagnostics"] if row!=current])
+''')
     tx=(HERE/'fifth162_transition.py').read_text()
     i=tx.index('def adjacent_170(');j=tx.index('def native_assignments(',i)
     tx=tx[:i]+tx[j:]
