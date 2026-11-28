@@ -32,14 +32,14 @@ def frozen(p):
     return reference(p)
 
 
-def source_revision():
+def source_revision(extra=()):
     revision = git(REPO,"rev-parse","HEAD").decode().strip()
     git(REPO,"merge-base","--is-ancestor",revision,"origin/account-updates")
     sources = (Path(__file__).name, "adjacent_hourly170_price.py", "adjacent_hourly170_receiver.py", "adjacent_hourly170_writer.py",
                "adjacent_hourly170_operator.py", "hourly170_from_73780397.py", "following_prepare.py", "next_hourly170.py",
                "next_hourly170_price.py", "stage_next_hourly170_cadence.py", "transition_v76.py",
                "derive_ram170_writer.py", "closed_successor.py", "qualify_adjacent_hourly170.py")
-    for name in sources:
+    for name in (*sources, *extra):
         path=HERE/name
         need(git(REPO,"show",revision+":"+str(path.relative_to(REPO)))==path.read_bytes(),"unpublished staging source "+name)
     return revision
@@ -52,7 +52,7 @@ def recent(directory, pattern, sealed):
     return max(choices)
 
 
-def current(scope_sha):
+def current(scope_sha, route=route):
     scope = dict(path=str(route.ROOT/"NEXT_HOURLY_WRITER_INTERFACE.json"),sha256=scope_sha)
     document=read(scope)
     need(document["previous_interface"]==route.SCOPE and document["profile"]["host_unit"]==route.UNIT
@@ -105,14 +105,21 @@ def qualified_members(component, entries, passed, binding=None):
          "prepared " + component + " differs from the native qualification")
 
 
-def stage(component, scope_sha, source_sha, owner_sha, qualification=None):
-    scope,pdir,pseal,number,wdir,owner,active,package=current(scope_sha)
-    revision=source_revision()
-    rdir=route.ROOT/"observer-modules-v1"
+def stage(component, scope_sha, source_sha, owner_sha, qualification=None, *, registration=None):
+    if registration is None:
+        target, observer, roster, cadence, launcher = route, receiver, price, writer, operator
+        prefix, extra = "adjacent_hourly170", ()
+    else:
+        target, observer, roster, cadence, launcher = registration.components
+        prefix, extra = observer.PREFIX, registration.sources
+    scope,pdir,pseal,number,wdir,owner,active,package=current(scope_sha, target)
+    revision=source_revision(extra)
+    target_interface, target_receiver = prefix + "_interface", prefix + "_receiver"
+    rdir=target.ROOT/"observer-modules-v1"
     if component=="receiver":
-        files={k:(v,0o444) for k,v in receiver.receiver_files(scope).items()}
-        members=persist_members(route.ROOT/"observer-source-v1",files)
-        return seal(rdir,members,route.ROOT/"OBSERVER_PLAN.json")
+        files={k:(v,0o444) for k,v in observer.receiver_files(scope).items()}
+        members=persist_members(target.ROOT/"observer-source-v1",files)
+        return seal(rdir,members,target.ROOT/"OBSERVER_PLAN.json")
     recv=frozen(rdir/"deployment-seal-receipt.json")
     need(pseal["sha256"]==source_sha and owner["sha256"]==owner_sha,"price or writer advanced since coordination")
     passed=None if qualification is None else read(qualification)
@@ -125,43 +132,43 @@ def stage(component, scope_sha, source_sha, owner_sha, qualification=None):
                  "qualified roster or native writer advanced")
         else:
             lineage=read(frozen(pdir/"SOURCE.json"))
-            need(lineage["prior_shared_price"]==passed["previous_price"] and lineage["adjacent_hourly170_interface"]==scope
-                 and lineage["adjacent_hourly170_receiver"]==recv,"live roster differs from the qualified adjacent price")
+            need(lineage["prior_shared_price"]==passed["previous_price"] and lineage[target_interface]==scope
+                 and lineage[target_receiver]==recv,"live roster differs from the qualified adjacent price")
     if component=="price":
         old=read_package(pdir,source_sha)
         version=int(pdir.name[14:])+1
         destination=pdir.with_name(f"issued-price-v{version}")
-        files=price.derive(old,pseal,revision,scope,recv)
-        output=route.ROOT/f"registration-price-v{version}"
+        files=roster.derive(old,pseal,revision,scope,recv)
+        output=target.ROOT/f"registration-price-v{version}"
         members=persist_members(output,files,pdir)
         qualified_members(component,members,passed)
         return seal(destination,members,output/"PLAN.json")
     if component=="writer":
         inherited=read_package(wdir,package["sha256"])
-        destination, updates=writer.build(inherited,owner,package,active,recv,number)
+        destination, updates=cadence.build(inherited,owner,package,active,recv,number)
         files={name:(body,mode) for name,(body,mode) in inherited.items() if name!="SHA256SUMS"}
         for name,body in updates.items():
             files[name]=body,inherited.get(name,(None,0o444))[1]
         source=dict(source_revision=revision,previous=package,owner=owner,receiver=recv,interface=scope,updated=sorted(updates))
         files["SOURCE.json"]=(json.dumps(source,indent=2)+"\n").encode(),0o444
-        output=route.ROOT/f"registration-writer-v{number+1}"
+        output=target.ROOT/f"registration-writer-v{number+1}"
         members=persist_members(output,files,wdir)
         qualified_members(component,members,passed)
         return seal(destination,members,output/"PLAN.json")
     lineage=read(frozen(pdir/"SOURCE.json"))
-    need(lineage["adjacent_hourly170_interface"]==scope and lineage["adjacent_hourly170_receiver"]==recv,
+    need(lineage[target_interface]==scope and lineage[target_receiver]==recv,
          "shared price has not enrolled the adjacent registration")
     ledger=read(active["ready"])
-    parent=ledger["old_owner"] if ledger.get("adjacent_hourly170_interface")==scope else owner
+    parent=ledger["old_owner"] if ledger.get(target_interface)==scope else owner
     # A writer can descend from the first rollout before the guarded operator gets sealed.
-    while read(read(parent)["ready"]).get("adjacent_hourly170_interface")==scope:
+    while read(read(parent)["ready"]).get(target_interface)==scope:
         parent=read(read(parent)["ready"])["old_owner"]
     binding=dict(provider=pseal,interface=scope,receiver=recv,source_revision=revision,preceding_writer=parent)
-    files={k:(v,0o444) for k,v in operator.members(read_package(operator.OLD, operator.OLD_SEAL)).items()}
+    files={k:(v,0o444) for k,v in launcher.members(read_package(launcher.OLD, launcher.OLD_SEAL)).items()}
     files["binding.json"]=(json.dumps(binding,indent=2)+"\n").encode(),0o444
-    members=persist_members(route.ROOT/"operator-source-v1",files,operator.OLD)
+    members=persist_members(target.ROOT/"operator-source-v1",files,launcher.OLD)
     qualified_members(component,members,passed,binding)
-    return seal(route.ROOT/"operator-v1",members,route.ROOT/"OPERATOR_PLAN.json")
+    return seal(target.ROOT/"operator-v1",members,target.ROOT/"OPERATOR_PLAN.json")
 
 
 if __name__=="__main__":

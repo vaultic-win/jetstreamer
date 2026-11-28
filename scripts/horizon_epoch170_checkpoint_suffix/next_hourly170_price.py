@@ -20,9 +20,13 @@ def inherited(whole, predecessor, staged, route=next170):
         scope, invocation = next170.OLD_SCOPE, next170.OLD_IID
     else:
         import hourly170_from_73780397 as adjacent
-        need(route is adjacent, "unknown adjacent 170 interval")
-        row = whole["next_hourly170_accounting"]
-        scope, invocation = adjacent.SCOPE, adjacent.IID
+        if route is adjacent:
+            row = whole["next_hourly170_accounting"]
+        else:
+            import hourly170_from_73787145
+            need(route is hourly170_from_73787145, "unknown private hourly 170 interval")
+            row = whole["adjacent_hourly170_accounting"]
+        scope, invocation = route.SCOPE, route.IID
         reused = (row["producer_booking_reused"] and row["additional_home"] == row["additional_ram"] == 0
                   and read(row["intent"])["interface"] == scope)
 
@@ -134,7 +138,12 @@ def candidate(whole, predecessor, staged, scope, drawdown_ref, *, phase="start",
          and not Path(proof["release_path"]).exists() and not Path(proof["barrier"]).exists(),
          "different staged 170 source or released replacement")
     actor = None
-    current = whole.get("next_hourly170_accounting" if route is next170 else "adjacent_hourly170_accounting")
+    key = "next_hourly170_accounting"
+    if route is not next170:
+        import hourly170_from_73780397
+        key = ("adjacent_hourly170_accounting" if route is hourly170_from_73780397
+               else "hourly170_from_73787145_accounting")
+    current = whole.get(key)
     if phase == "start":
         need(not Path(proof["actor_path"]).exists() and not (current and current["intent"]),
              "next hourly booking already issued")
@@ -150,9 +159,14 @@ def candidate(whole, predecessor, staged, scope, drawdown_ref, *, phase="start",
     need(drawdown["worst_stop_unix"] >= drawdown["worst_start_unix"]
          and drawdown["worst_observed_90s_free_byte_decrease"] >= 0,
          "invalid shared allocation drawdown receipt")
-    amounts = geometry(whole, guard, drawdown["worst_observed_90s_free_byte_decrease"])
-    if route is not next170:
-        amounts = adjacent_runways(whole, amounts, guard, drawdown["worst_observed_90s_free_byte_decrease"])
+    decrease = drawdown["worst_observed_90s_free_byte_decrease"]
+    if key == "hourly170_from_73787145_accounting":
+        from runways_73787145 import price
+        amounts = price(whole, decrease)
+    else:
+        amounts = geometry(whole, guard, decrease)
+        if route is not next170:
+            amounts = adjacent_runways(whole, amounts, guard, decrease)
     return dict(amounts, schema="horizon-170-next-hourly-price-v1", phase=phase, actor=actor,
                 provider=whole["package"], writer=whole["writer"], fleet=whole["fleet"],
                 predecessor=predecessor, staged_layout=staged, scope=scope, drawdown_evidence=drawdown_ref,
