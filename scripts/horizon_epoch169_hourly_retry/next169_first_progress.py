@@ -15,14 +15,19 @@ ROUTES = {
 }
 
 
-def first(iid, transactions=False, *, bootstrap_slot=73_252_243, retry=False):
-    if retry and bootstrap_slot != 73_265_924:
+def first(iid, transactions=False, *, bootstrap_slot=73_252_243, retry=False, third=False):
+    if retry and third:
+        raise ValueError("select one checkpoint attempt")
+    if (retry or third) and bootstrap_slot != 73_265_924:
         raise ValueError("no retry is registered for this checkpoint")
     pin, prefix, label = ROUTES[bootstrap_slot]
     attempt = "v2" if retry else "v1"
     if retry:
         pin = "eb5a064188cd74f45872f9dc50bda1fa5a56dad4d89cea477d59b0de2edcb302"
         prefix, label = "CHECKPOINT169_RETRY", "checkpoint-73265924-retry"
+    if third:
+        pin = "27b2e52c968a16bc2f7f79a2313a01b1a94d236de5197bdacdda61183b6441c8"
+        prefix,label,attempt = "CHECKPOINT169_THIRD","checkpoint-73265924-third","v3"
     root = prior.BASE.with_name(f"epoch169-from-{bootstrap_slot}-20261128-{attempt}")
     raw = (root / "INTERFACE_48.json").read_bytes()
     if hashlib.sha256(raw).hexdigest() != pin:
@@ -40,7 +45,7 @@ def first(iid, transactions=False, *, bootstrap_slot=73_252_243, retry=False):
                 ("69_998_120 <= slot <= 70_004_937",f"{first_slot:_} <= slot <= {last_slot:_}"),
                 ("THIRD162_",prefix + "_"),("private-162-third","private-169-" + label),
                 ("INTERFACE.json","INTERFACE_48.json"),("SCOPE.json","SCOPE_48.json"),
-                ("operator-v1/status162.py","operator-48-v1/status169.py"),("third-162",label + "-169"),
+                ("operator-v1/status162.py","operator-48-v2/status169.py" if third else "operator-48-v1/status169.py"),("third-162",label + "-169"),
                 ("worker_start_ticks=ticks,worker_executable=str(name)","worker_start_ticks=ticks,worker_executable=str(exe.readlink())"))
     for old,new in bindings:
         if old not in text:
@@ -57,5 +62,6 @@ if __name__=="__main__":
     parser.add_argument("--transactions",action="store_true")
     parser.add_argument("--bootstrap-slot", type=int, choices=tuple(ROUTES), default=73_252_243)
     parser.add_argument("--retry",action="store_true")
+    parser.add_argument("--third",action="store_true")
     args=parser.parse_args()
-    print(json.dumps(first(args.iid, args.transactions, bootstrap_slot=args.bootstrap_slot,retry=args.retry),sort_keys=True),flush=True)
+    print(json.dumps(first(args.iid, args.transactions, bootstrap_slot=args.bootstrap_slot,retry=args.retry,third=args.third),sort_keys=True),flush=True)
