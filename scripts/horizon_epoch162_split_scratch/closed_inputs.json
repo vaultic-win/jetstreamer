@@ -1,0 +1,233 @@
+[
+  {
+    "key": "104923163",
+    "group": "167idx",
+    "path": "epoch167-standard-lane-20261109-v1/replacement-local3retry4-20261110-v1/output/compact-indexes/167/epoch-167-bafyreienhstqouv46ysqm2r5dqeixnhmil3qem77x76q5hicq4egi3uzhi-mainnet-cid-to-offset-and-size.index",
+    "id": [
+      64512,
+      104923163,
+      4170405634,
+      8145344,
+      1794826223941712559,
+      1794826225203718086,
+      1001,
+      1003,
+      33152,
+      104923159
+    ],
+    "kept": "epoch167-standard-lane-20261109-v1/output/compact-indexes/167/epoch-167-bafyreienhstqouv46ysqm2r5dqeixnhmil3qem77x76q5hicq4egi3uzhi-mainnet-cid-to-offset-and-size.index",
+    "kept_id": [
+      64512,
+      104136796,
+      4170405634,
+      8145344,
+      1794244658157824009,
+      1794244658614826080,
+      1001,
+      1003,
+      33152,
+      104136780
+    ],
+    "owner": "epoch167-standard-lane-20261109-v1/replacement-local3retry4-20261110-v1",
+    "unit": "horizon-qualify-167-replacement-local3retry4-20261110-v1.service",
+    "invocation": "3eaae9a18cc64bdd89ca1d14fe9e9819"
+  },
+  {
+    "key": "116260895",
+    "group": "167idx",
+    "path": "epoch167-standard-lane-20261109-v1/replacement-source-index-v1-20261121/output/compact-indexes/167/epoch-167-bafyreienhstqouv46ysqm2r5dqeixnhmil3qem77x76q5hicq4egi3uzhi-mainnet-cid-to-offset-and-size.index",
+    "id": [
+      64512,
+      116260895,
+      4170405634,
+      8145336,
+      1795261599942516585,
+      1795261599978516744,
+      1001,
+      1003,
+      33152,
+      116260893
+    ],
+    "kept": "epoch167-standard-lane-20261109-v1/output/compact-indexes/167/epoch-167-bafyreienhstqouv46ysqm2r5dqeixnhmil3qem77x76q5hicq4egi3uzhi-mainnet-cid-to-offset-and-size.index",
+    "kept_id": [
+      64512,
+      104136796,
+      4170405634,
+      8145344,
+      1794244658157824009,
+      1794244658614826080,
+      1001,
+      1003,
+      33152,
+      104136780
+    ],
+    "owner": "epoch167-standard-lane-20261109-v1/replacement-source-index-v1-20261121",
+    "unit": "horizon-qualify-167-source-index-v3-20261122.service",
+    "invocation": "6e4b569b61d7420fb30a24a4ad0609dd"
+  },
+  {
+    "key": "115216239",
+    "group": "167idx",
+    "path": "epoch167-standard-lane-20261109-v1/checkpoint-inputs-20261127-v1/tail-72509256-72582854-v1/output/compact-indexes/167/epoch-167-bafyreienhstqouv46ysqm2r5dqeixnhmil3qem77x76q5hicq4egi3uzhi-mainnet-cid-to-offset-and-size.index",
+    "id": [
+      64512,
+      115216239,
+      4170405634,
+      8145344,
+      1795765331679133146,
+      1795765331725133364,
+      1001,
+      1003,
+      33152,
+      115214506
+    ],
+    "kept": "epoch167-standard-lane-20261109-v1/output/compact-indexes/167/epoch-167-bafyreienhstqouv46ysqm2r5dqeixnhmil3qem77x76q5hicq4egi3uzhi-mainnet-cid-to-offset-and-size.index",
+    "kept_id": [
+      64512,
+      104136796,
+      4170405634,
+      8145344,
+      1794244658157824009,
+      1794244658614826080,
+      1001,
+      1003,
+      33152,
+      104136780
+    ],
+    "owner": "epoch167-standard-lane-20261109-v1/checkpoint-inputs-20261127-v1/tail-72509256-72582854-v1",
+    "unit": "horizon-qualify-167-checkpoint-tail-20261127-v1.service",
+    "invocation": "fd94e15f60df427c962ed1458f8e7efd"
+  },
+  {
+    "key": "117515769",
+    "group": "167idx",
+    "path": "epoch167-standard-lane-20261109-v1/checkpoint-inputs-20261127-v1/bounded-72509256-72515090-v2/output/compact-indexes/167/epoch-167-bafyreienhstqouv46ysqm2r5dqeixnhmil3qem77x76q5hicq4egi3uzhi-mainnet-cid-to-offset-and-size.index",
+    "id": [
+      64512,
+      117515769,
+      4170405634,
+      8145344,
+      1795757308818457185,
+      1795757308937457798,
+      1001,
+      1003,
+      33152,
+      117512273
+    ],
+    "kept": "epoch167-standard-lane-20261109-v1/output/compact-indexes/167/epoch-167-bafyreienhstqouv46ysqm2r5dqeixnhmil3qem77x76q5hicq4egi3uzhi-mainnet-cid-to-offset-and-size.index",
+    "kept_id": [
+      64512,
+      104136796,
+      4170405634,
+      8145344,
+      1794244658157824009,
+      1794244658614826080,
+      1001,
+      1003,
+      33152,
+      104136780
+    ],
+    "owner": "epoch167-standard-lane-20261109-v1/checkpoint-inputs-20261127-v1/bounded-72509256-72515090-v2",
+    "unit": "horizon-qualify-167-checkpoint-bounded-20261127-v2.service",
+    "invocation": "0d5c8181a13a44ff894d5b9b8df423bc"
+  },
+  {
+    "key": "99234158",
+    "group": "136snap",
+    "path": "epoch136-hourly-charge-trace-run-parent-20261029-v1/reproduction/inputs/snapshot-59176548-J6ef2VSpLh1ofwD4zXGLAJkNs4i6yZ5JzTr5qG1jBSNN.tar.zst",
+    "id": [
+      64512,
+      99234158,
+      3170290207,
+      6191984,
+      1793374692865035220,
+      1793374694133040536,
+      0,
+      0,
+      33060,
+      99234152
+    ],
+    "kept": "epoch136-hourly-snapshot-input-20261027-v1/transfer/attempt-v1/snapshot-59176548-J6ef2VSpLh1ofwD4zXGLAJkNs4i6yZ5JzTr5qG1jBSNN.tar.zst",
+    "kept_id": [
+      64512,
+      97455252,
+      3170290207,
+      6191992,
+      1793076924729365113,
+      1793076925077366747,
+      0,
+      0,
+      33060,
+      97455194
+    ],
+    "owner": "epoch136-hourly-charge-trace-run-parent-20261029-v1",
+    "unit": "horizon-qualify-136-hourly-charge-trace-20261029-v1.service",
+    "invocation": "22b1ddc74186483c9750c8550cdbfcaa"
+  },
+  {
+    "key": "97849239",
+    "group": "136snap",
+    "path": "epoch136-hourly-suffix-run-parent-20261027-v1/reproduction/inputs/snapshot-59176548-J6ef2VSpLh1ofwD4zXGLAJkNs4i6yZ5JzTr5qG1jBSNN.tar.zst",
+    "id": [
+      64512,
+      97849239,
+      3170290207,
+      6191984,
+      1793093355948871909,
+      1793093357029876778,
+      0,
+      0,
+      33060,
+      97849233
+    ],
+    "kept": "epoch136-hourly-snapshot-input-20261027-v1/transfer/attempt-v1/snapshot-59176548-J6ef2VSpLh1ofwD4zXGLAJkNs4i6yZ5JzTr5qG1jBSNN.tar.zst",
+    "kept_id": [
+      64512,
+      97455252,
+      3170290207,
+      6191992,
+      1793076924729365113,
+      1793076925077366747,
+      0,
+      0,
+      33060,
+      97455194
+    ],
+    "owner": "epoch136-hourly-suffix-run-parent-20261027-v1",
+    "unit": "horizon-qualify-136-hourly-suffix-reproduction-20261027-v1.service",
+    "invocation": "e9c4496109e84ad1b5fcf0b0ecfc7698"
+  },
+  {
+    "key": "98304004",
+    "group": "136idx",
+    "path": "epoch136-hourly-suffix-run-parent-20261027-v8/reproduction/ledger/compact-indexes/136/epoch-136-bafyreiddclum5acn3fo2znuwnew2jplzfh6zvp55zyvxaal77d7na3dnpi-mainnet-cid-to-offset-and-size.index",
+    "id": [
+      64512,
+      98304004,
+      4502586750,
+      8794136,
+      1793142059771345286,
+      1793142059807345454,
+      1001,
+      1003,
+      33152,
+      98304002
+    ],
+    "kept": "epoch136-hourly-suffix-run-parent-20261028-v1/reproduction/ledger/compact-indexes/136/epoch-136-bafyreiddclum5acn3fo2znuwnew2jplzfh6zvp55zyvxaal77d7na3dnpi-mainnet-cid-to-offset-and-size.index",
+    "kept_id": [
+      64512,
+      98697221,
+      4502586750,
+      8794152,
+      1793162542991843421,
+      1793162543014843533,
+      1001,
+      1003,
+      33152,
+      98697218
+    ],
+    "owner": "epoch136-hourly-suffix-run-parent-20261027-v8",
+    "unit": "horizon-qualify-136-hourly-suffix-reproduction-20261027-v8.service",
+    "invocation": "c0c214c5b7c440449298bdb90d3f3bd3"
+  }
+]
