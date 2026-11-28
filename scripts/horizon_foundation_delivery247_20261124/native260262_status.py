@@ -1,4 +1,4 @@
-"""Publish normal native replay status for Foundation's live 260 and 262 singletons."""
+"""Publish native replay status for Foundation's epochs 258, 260 and 262."""
 
 import datetime as dt
 import fcntl
@@ -12,11 +12,12 @@ import sys
 sys.path.insert(0, "/var/lib/jetstreamer/horizon249-delivery-v214-tools")
 from ordinary249.delivery248 import D, V, aws, bound, funds, props, ref
 
+import replay258
 import replay260
 import replay262
 
 
-LANES = {260: replay260, 262: replay262}
+LANES = {258: replay258, 260: replay260, 262: replay262}
 CONTROL = V / "horizon-seven-publication-controller-v222"
 STATUS = Path("/home/ubuntu/.jetstreamer-private/r2-status-receipts")
 INITIAL = V / "horizon-native260262-status-activation-v1"
@@ -151,7 +152,8 @@ if __name__ == "__main__":
         assert accepted["observer_sha256"] == observer_ref["sha256"]
         assert accepted["sampled_at_utc"] == observer["recorded_at_utc"]
         INITIAL.mkdir(mode=0o700, exist_ok=True)
-        for epoch in LANES:
+        # This CLI records the original 260/262 activation from its accepted sample.
+        for epoch in (260, 262):
             row, = (entry for entry in accepted["active"] if entry["epoch"] == epoch)
             assert row["phase"] == "replay" and row["producer"]["Id"] == LANES[epoch].UNIT
             assert str(epoch) not in audit["statuses"]
