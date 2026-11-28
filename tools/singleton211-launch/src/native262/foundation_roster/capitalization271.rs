@@ -8,7 +8,12 @@ pub(super) struct Scope {
     pub guard_binary: &'static str,
     state: &'static str,
     root: &'static str,
+    node: &'static str,
+    terminal_schema: &'static str,
 }
+
+const LEGACY_NODE: &str =
+    "/var/lib/jetstreamer/horizon271-priority-capitalization-node-v1/jetstreamer-node";
 
 pub(super) const CAPITALIZATION: Scope = Scope {
     unit: "horizon-qualify-271-priority-capitalization-v1.service",
@@ -17,6 +22,8 @@ pub(super) const CAPITALIZATION: Scope = Scope {
     guard_binary: "/var/lib/jetstreamer/horizon271-stake-input-guard-v307-qualified/guard",
     state: "/var/lib/jetstreamer/horizon271-priority-capitalization-replay-v1",
     root: "/home/ubuntu/.jetstreamer-private/qualification-271-priority-capitalization-v1",
+    node: LEGACY_NODE,
+    terminal_schema: "foundation-epoch271-priority-capitalization-terminal-v1",
 };
 
 pub(super) const REWARD_BUDGET: Scope = Scope {
@@ -26,18 +33,34 @@ pub(super) const REWARD_BUDGET: Scope = Scope {
     guard_binary: "/var/lib/jetstreamer/horizon271-priority-reward-budget-guard-v1-qualified/guard",
     state: "/var/lib/jetstreamer/horizon271-priority-reward-budget-replay-v1",
     root: "/home/ubuntu/.jetstreamer-private/qualification-271-priority-reward-budget-v1",
+    node: LEGACY_NODE,
+    terminal_schema: "foundation-epoch271-priority-reward-budget-terminal-v1",
 };
 
-pub(super) const SCOPES: [&Scope; 2] = [&CAPITALIZATION, &REWARD_BUDGET];
+pub(super) const RUNTIME_COMPARISON: Scope = Scope {
+    unit: "horizon-perf-epoch271-v1814@v1.service",
+    guard: "horizon-271-v1814-protective-v1",
+    guard_service: "horizon-271-v1814-protective-v1.service",
+    guard_binary: "/var/lib/jetstreamer/horizon271-v1814-guard-v1/guard",
+    state: "/var/lib/jetstreamer/horizon271-v1814-runtime-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-271-v1814-v1",
+    node: "/var/lib/jetstreamer/horizon271-v1814-node-f857c1b6-v1/jetstreamer-node",
+    terminal_schema: "foundation-epoch271-v1814-comparison-terminal-v1",
+};
 
-const NODE: &str =
-    "/var/lib/jetstreamer/horizon271-priority-capitalization-node-v1/jetstreamer-node";
+pub(super) const SCOPES: [&Scope; 3] = [&CAPITALIZATION, &REWARD_BUDGET, &RUNTIME_COMPARISON];
+
 const MEMORY: u64 = 192 << 30;
 const DISK: u64 = 245_000_000_000;
+const RECEIPTS: u64 = 256 << 20;
+pub(super) const CPUS: &str = "40-47";
+pub(super) const ROSTER_SCHEMA: &str = "foundation-epoch271-v1814-roster-binding-v1";
+pub(super) const CANDIDATE_DISK: u64 = DISK + RECEIPTS;
+pub(super) const CANDIDATE_MEMORY: u64 = MEMORY + (1 << 30);
 
 pub(super) fn exclusive() -> Result<BTreeSet<u64>> {
     let cpus = units::parse_cpu_list("40-47,104-111")?;
-    replay296::verify_cpu_group("40-47", &cpus)?;
+    replay296::verify_cpu_group(CPUS, &cpus)?;
     Ok(cpus)
 }
 
@@ -72,10 +95,10 @@ pub(super) fn live(n: &mut Native, scope: &Scope) -> Result<LiveReplay> {
             && registration["canonical_epoch_publication_authorized"] == false
             && registration["main_pid"] == pid
             && registration["run_root"] == scope.root
-            && registration["node_path"] == NODE
-            && node.path == Path::new(NODE)
+            && registration["node_path"] == scope.node
+            && node.path == Path::new(scope.node)
             && (running.dev(), running.ino()) == (sealed.dev(), sealed.ino())
-            && owner["AllowedCPUs"] == "40-47"
+            && owner["AllowedCPUs"] == CPUS
             && guard_owner["AllowedCPUs"] == "104"
             && guard_owner["MemoryMax"] == (1u64 << 30).to_string()
             && profile["guard"]["path"] == scope.guard_binary
@@ -108,7 +131,7 @@ pub(super) fn live(n: &mut Native, scope: &Scope) -> Result<LiveReplay> {
             "cap_bytes": DISK,
             "filesystem": body["filesystem"],
         }),
-        receipt_disk: 256 << 20,
+        receipt_disk: RECEIPTS,
     })
 }
 
@@ -123,6 +146,26 @@ pub(super) fn release_observation(
     else {
         return Ok(None);
     };
+    let (reference, producer) = drained(n, scope)?;
+    ensure!(
+        producer["InvocationID"] == rows[index]["producer"]["InvocationID"],
+        "epoch 271 drain does not bind the accepted sample's invocation"
+    );
+    rows.remove(index);
+    Ok(Some(reference))
+}
+
+pub(super) fn runtime_comparison_predecessor(n: &mut Native) -> Result<Bound> {
+    let (reference, producer) = drained(n, &REWARD_BUDGET)?;
+    ensure!(
+        producer["InvocationID"] == "be263d19e89f4afeb215a6167c3ec317"
+            && reference.sha256 == "53aa73eb4dd1c5c0df8095bcaea6df302f8d905009317dbff7b5db0ba41eef9a",
+        "epoch 271 v1.8.14 comparison lacks the exact preceding vote mismatch and drain"
+    );
+    Ok(reference)
+}
+
+fn drained(n: &mut Native, scope: &Scope) -> Result<(Bound, Value)> {
     let path = Path::new(scope.state).join("terminal.json");
     trusted_parents(&path)?;
     let reference = Bound::new(&path, hash(&path)?);
@@ -142,18 +185,12 @@ pub(super) fn release_observation(
     )?;
     let timer = n.show_fields(&format!("{}.timer", scope.guard), "ActiveState,Job")?;
     ensure!(
-        terminal["schema"]
-            == if scope.unit == CAPITALIZATION.unit {
-                "foundation-epoch271-priority-capitalization-terminal-v1"
-            } else {
-                "foundation-epoch271-priority-reward-budget-terminal-v1"
-            }
+        terminal["schema"] == scope.terminal_schema
             && terminal["epoch"] == 271
             && terminal["producer"] == producer
             && producer["Id"] == scope.unit
             && registration["unit"] == scope.unit
             && producer["InvocationID"] == registration["invocation_id"]
-            && producer["InvocationID"] == rows[index]["producer"]["InvocationID"]
             && matches!(
                 producer["ActiveState"].as_str(),
                 Some("inactive" | "failed")
@@ -178,6 +215,5 @@ pub(super) fn release_observation(
                 .exists(),
         "epoch 271 diagnostic terminal or guard drain differs from the accepted invocation"
     );
-    rows.remove(index);
-    Ok(Some(reference))
+    Ok((reference, producer))
 }

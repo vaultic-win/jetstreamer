@@ -36,13 +36,20 @@ GUARD_CPU = "104"
 GIB = 1 << 30
 FIELDS = "Id ActiveState SubState InvocationID MainPID ControlGroup AllowedCPUs MemoryMax".split()
 CAPITALIZATION_STATE = STATE
+BUDGET_STATE = V / "horizon271-priority-reward-budget-replay-v1"
 BUDGET_COMPARISON = False
+RUNTIME_COMPARISON = False
+RUNTIME_STATUS = V / "horizon271-v1814-repair-status-v1/completion.json"
+RUNTIME_PREDECESSOR = {
+    "path": str(BUDGET_STATE / "terminal.json"),
+    "sha256": "53aa73eb4dd1c5c0df8095bcaea6df302f8d905009317dbff7b5db0ba41eef9a",
+}
 
 
 def select_reward_budget():
     global BUDGET_COMPARISON, STATE, ROOT, UNIT, GUARD, TIMER, TOKENS, WORKER, GUARD_BINARY
     BUDGET_COMPARISON = True
-    STATE = V / "horizon271-priority-reward-budget-replay-v1"
+    STATE = BUDGET_STATE
     ROOT = ROOT.parent / "qualification-271-priority-reward-budget-v1"
     UNIT = "horizon-perf-epoch271-priority-reward-budget@v1.service"
     GUARD = "horizon-271-priority-reward-budget-protective-v1.service"
@@ -51,6 +58,19 @@ def select_reward_budget():
     WORKER = V / "horizon271-priority-reward-budget-worker-v1-qualified" / WORKER.name
     GUARD_BINARY = V / "horizon271-priority-reward-budget-guard-v1-qualified/guard"
 
+
+def select_runtime_comparison():
+    global RUNTIME_COMPARISON, STATE, ROOT, UNIT, GUARD, TIMER, TOKENS, WORKER, NODE, GUARD_BINARY
+    RUNTIME_COMPARISON = True
+    STATE = V / "horizon271-v1814-runtime-v1"
+    ROOT = ROOT.parent / "qualification-271-v1814-v1"
+    UNIT = "horizon-perf-epoch271-v1814@v1.service"
+    GUARD = "horizon-271-v1814-protective-v1.service"
+    TIMER = GUARD.replace(".service", ".timer")
+    TOKENS = V / "horizon271-v1814-tokens-v1"
+    WORKER = V / "horizon271-v1814-worker-v1/jetstreamer-historical-worker-v1-8-14"
+    NODE = V / "horizon271-v1814-node-f857c1b6-v1/jetstreamer-node"
+    GUARD_BINARY = V / "horizon271-v1814-guard-v1/guard"
 
 
 def git(*args):
@@ -62,10 +82,23 @@ def source_pin(ops):
     revision = git("rev-parse", "origin/account-updates").decode().strip()
     assert git("show", f"{revision}:{SCRIPTS}/{Path(__file__).name}") == Path(__file__).read_bytes()
     build = ops.bound(ops.ref(WORKER.parent / "completion.json"))
-    assert build["features"] == ["epoch271-boundary-trace"] and build["stdout_protocol_equal_to_reference"]
     git("merge-base", "--is-ancestor", build["worker_source_commit"], revision)
+    if RUNTIME_COMPARISON:
+        assert build["solana_commit"] == "9c01d90c709cc2208dbbfedb12705bbaee320c91"
+        assert build["stdout_protocol_equal_to_reference"]
+        node = ops.bound(ops.ref(NODE.parent / "source-equivalence.json"))
+        git("merge-base", "--is-ancestor", node["revision"], revision)
+        assert not git("diff", "--name-only", node["revision"], revision, "--", *node["source_paths"])
+        guard = ops.bound(ops.ref(GUARD_BINARY.parent / "build.json"))
+        git("merge-base", "--is-ancestor", guard["source_commit"], revision)
+        assert not git("diff", "--name-only", guard["source_commit"], revision, "--",
+                       f"{SCRIPTS}/epoch271-v1814-guard.patch")
+        sources = ("historical-runtime/v1_8_14", "historical-runtime/v1_8_11")
+    else:
+        assert build["features"] == ["epoch271-boundary-trace"] and build["stdout_protocol_equal_to_reference"]
+        sources = ("historical-runtime/v1_8_11",)
     assert not git("diff", "--name-only", build["worker_source_commit"], revision, "--",
-                   "historical-runtime/v1_8_11", "historical-runtime/protocol-schema")
+                   *sources, "historical-runtime/protocol-schema")
     return revision, git("show", f"{revision}:{SCRIPTS}/{ADAPTER}")
 
 
@@ -80,8 +113,16 @@ def inputs(ops):
     old = ops.bound(profile["snapshot"])["snapshot"]
     assert (snapshot["size"], snapshot["sha256"]) == (old["size"], old["sha256"])
     worker, node, guard = (sealed_image(ops, image) for image in (WORKER, NODE, GUARD_BINARY))
-    assert node["sha256"] == profile["node"]["sha256"]
-    if BUDGET_COMPARISON:
+    if RUNTIME_COMPARISON:
+        terminal = RUNTIME_PREDECESSOR
+        previous = ops.bound(terminal)
+        assert previous["staking_and_voting_reward_tuples_match"]
+        assert previous["producer"] == ops.props(previous["producer"]["Id"], list(previous["producer"]))
+        assert previous["timer_drained"]["ActiveState"] == previous["guard_drained"]["ActiveState"] == "inactive"
+        node_build = ops.bound(ops.ref(NODE.parent / "source-equivalence.json"))
+        assert node["sha256"] == node_build["artifact"]["sha256"]
+    elif BUDGET_COMPARISON:
+        assert node["sha256"] == profile["node"]["sha256"]
         terminal = ops.ref(CAPITALIZATION_STATE / "terminal.json")
         previous = ops.bound(terminal)
         assert previous["sum_equals_tracked"] and not previous["scanned_in_payout_implied_interval"]
@@ -92,6 +133,7 @@ def inputs(ops):
         assert basis["derived_comparison_budget"] == 201851626818056
         assert basis["expected_child_bank_hash"] == "EVrQCh4RPfLHagLcsSwHnnFqfm9CPDrEEsWDPYAeuH1N"
     else:
+        assert node["sha256"] == profile["node"]["sha256"]
         assert guard == profile["guard"]
     assert ops.ref(HOOK) == profile["token"]
     return profile, snapshot, old, worker, node, guard, terminal
@@ -122,9 +164,19 @@ def prepare(kit):
     }.items():
         assert previous in service, previous
         service = service.replace(previous, updated, 1 if previous == "ReadOnlyPaths=" else -1)
-    setting = ("JETSTREAMER_EPOCH271_COMPARE_REWARD_BUDGET=201851626818056" if BUDGET_COMPARISON
-               else "JETSTREAMER_EPOCH271_COMPARE_CAPITALIZATION=1")
-    service += '\nEnvironment="' + setting + '"\n'
+    if RUNTIME_COMPARISON:
+        service = service.replace("JETSTREAMER_HISTORICAL_WORKER_V1_8_11", "JETSTREAMER_HISTORICAL_WORKER_V1_8_14")
+        service = service.replace("epoch-271-boundary-trace.jet", "epoch-271-v1-8-14-diagnostic.jet")
+        service = "\n".join(
+            f"{line} --replay-scratch={ROOT / 'tmp'}" if line.startswith("ExecStart=") else line
+            for line in service.splitlines()
+        ) + "\n"
+        assert "JETSTREAMER_EPOCH271_COMPARE_" not in service
+        setting = f"JETSTREAMER_HISTORICAL_WORKER_V1_8_14={WORKER}"
+    else:
+        setting = ("JETSTREAMER_EPOCH271_COMPARE_REWARD_BUDGET=201851626818056" if BUDGET_COMPARISON
+                   else "JETSTREAMER_EPOCH271_COMPARE_CAPITALIZATION=1")
+        service += '\nEnvironment="' + setting + '"\n'
     config = STATE / "producer.service"
     staged_file(config, service.encode())
     props, argv = kit.startup.start_props(UNIT, config)
@@ -139,7 +191,7 @@ assert os.statvfs(node).f_flag & os.ST_RDONLY
 assert hashlib.sha256(node.read_bytes()).hexdigest() == args["node"]["sha256"]
 """
     command = ["systemd-run", "--quiet", "--wait", "--pipe", "--collect",
-               "--unit=foundation-271-capitalization-namespace-v1", *props,
+               f"--unit=foundation-271-{'v1814' if RUNTIME_COMPARISON else 'capitalization'}-namespace-v1", *props,
                "--", "/usr/bin/python3", "-IB", "-c", check, json.dumps(proof)]
     result = json.loads(subprocess.check_output(command, timeout=45))
     assert result == dict(mounts=len(mounts), worker_readonly=True, snapshot_readonly=True)
@@ -170,8 +222,16 @@ def siblings(cpus):
 def check_fit(ops, roster, profile, held=False):
     now = int(time.time())
     assert now - roster["recorded_unix_seconds"] <= 110, "native roster expired"
-    expected_schema = ("foundation-epoch266-following-bootstrap-intake-roster-binding-v1" if BUDGET_COMPARISON
-                       else "foundation-epoch262-delivery-roster-binding-v1")
+    if RUNTIME_COMPARISON:
+        expected_schema = "foundation-epoch271-v1814-roster-binding-v1"
+        quote = roster["runtime_comparison_271_quote"]
+        assert quote["producer_unit"] == UNIT and quote["predecessor_drain"] == RUNTIME_PREDECESSOR
+        assert quote["exclusive_online_cpus"] == sorted(EXCLUSIVE)
+        assert quote["candidate_cpus"] == sorted(CPUS)
+        assert roster["capacity"]["fits"]
+    else:
+        expected_schema = ("foundation-epoch266-following-bootstrap-intake-roster-binding-v1" if BUDGET_COMPARISON
+                           else "foundation-epoch262-delivery-roster-binding-v1")
     assert roster["schema"] == expected_schema, roster["schema"]
     assert not roster["candidate_held"] and not roster["admission_issued"]
     owners = roster["owners"]
@@ -227,7 +287,10 @@ def install_adapter(ops, branch, adapter):
         existing = STATE / "cadence-deployment-v2.json"
         backup = STATE / "cadence-adapter.before-v2.py"
     else:
-        if BUDGET_COMPARISON:
+        if RUNTIME_COMPARISON:
+            prior = ops.bound(ops.ref(BUDGET_STATE / "cadence-deployment.json"))
+            assert original == prior["installed"]
+        elif BUDGET_COMPARISON:
             prior = ops.bound(ops.ref(CAPITALIZATION_STATE / "cadence-deployment-v2.json"))
             assert original == prior["installed"]
         else:
@@ -302,7 +365,7 @@ def launch(kit, roster_ref, archive):
     assert ops.ref(config) == profile["producer"]
     props, argv = kit.startup.start_props(UNIT, config)
     assert argv == ns["argv"]
-    status = ops.bound(ops.ref(SOURCE / "completion.json"))
+    status = ops.bound(ops.ref(RUNTIME_STATUS if RUNTIME_COMPARISON else SOURCE / "completion.json"))
     assert status["authenticated_exact_byte_readback"] and ops.bound(status["readback"])["epoch"] == 271
     for unit in (UNIT, GUARD, TIMER):
         assert ops.props(unit, ["LoadState", "ActiveState", "Job"]) == dict(
@@ -366,18 +429,27 @@ def launch(kit, roster_ref, archive):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("prepare", "launch", "reconcile-registration"))
-    parser.add_argument("--reward-budget", action="store_true")
+    variant = parser.add_mutually_exclusive_group()
+    variant.add_argument("--reward-budget", action="store_true")
+    variant.add_argument("--v1814", action="store_true")
     args = parser.parse_args()
     if args.reward_budget:
         assert args.action in ("prepare", "launch")
         select_reward_budget()
+    if args.v1814:
+        assert args.action in ("prepare", "launch")
+        select_runtime_comparison()
     assert __debug__ and os.geteuid() == 0
     os.umask(0o077)
     kit = load("priority_271_launch_kit", V / "horizon271-europe-bounded-v287/admit.py")
     assert os.environ["CODEX_THREAD_ID"] == kit.replay.THREAD
     roster = archive = None
     if args.action == "launch":
-        if BUDGET_COMPARISON:
+        if RUNTIME_COMPARISON:
+            tool = V / "horizon271-v1814-roster-v1/horizon-native262-foundation-roster"
+            roster_image = sealed_image(kit.ops, tool)
+            quote = "--runtime-comparison271-quote"
+        elif BUDGET_COMPARISON:
             tool = V / "horizon271-current-roster-budget-v1/horizon-native262-foundation-roster"
             roster_image = sealed_image(kit.ops, tool)
             quote = "--following266-intake-quote"

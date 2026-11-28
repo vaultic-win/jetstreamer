@@ -189,6 +189,7 @@ enum Quote {
     NextIntake266(Bound),
     SuccessorIntake266(Bound),
     FollowingIntake266(Bound),
+    RuntimeComparison271(Bound),
     Replay296(Replay296Quote),
     Focused(&'static focused::Focused, Bound),
 }
@@ -1876,6 +1877,7 @@ fn measure(
         Some(Quote::AdjacentIntake230(_) | Quote::SuccessorIntake230(_)) => 230,
         Some(Quote::NextIntake266(_) | Quote::SuccessorIntake266(_) | Quote::FollowingIntake266(_)) => 266,
         Some(Quote::Replay296(_)) => 296,
+        Some(Quote::RuntimeComparison271(_)) => 271,
         Some(Quote::Focused(spec, _)) => spec.epoch,
         _ => EPOCH,
     };
@@ -2181,6 +2183,7 @@ fn measure(
         260 => RESTORE_260.cpus,
         266 if next_266 => NEXT_266_CPU,
         266 => OVERLAP_266.cpus,
+        271 => capitalization271::CPUS,
         288 => holding288::CPUS,
         252 | 261 => "24-31",
         262 if matches!(&quote, Some(Quote::Delivery262(_))) => delivery262::CPUS,
@@ -2201,6 +2204,9 @@ fn measure(
     let bridge_group = units::parse_cpu_list("48-55,112-119")?;
     let adjacent_copy_group = units::parse_cpu_list("48,112")?;
     let next_266_group = units::parse_cpu_list(NEXT_266_EXCLUSIVE)?;
+    let runtime_comparison_271_exclusive = matches!(&quote, Some(Quote::RuntimeComparison271(_)))
+        .then(capitalization271::exclusive)
+        .transpose()?;
     let exclusive = match &quote {
         Some(Quote::Assembly226(_) | Quote::Verify226(_)) => {
             replay296::verify_cpu_group("14,16-23", &assembly_exclusive)?;
@@ -2240,6 +2246,8 @@ fn measure(
             &overlap_exclusive
         }
         Some(Quote::Replay296(replay)) => &replay.placement.exclusive_cpus,
+        Some(Quote::RuntimeComparison271(_)) =>
+            runtime_comparison_271_exclusive.as_ref().context("missing epoch 271 physical cores")?,
         _ => private_exclusive.as_ref().unwrap_or(&selected),
     };
     let mut recorded = BTreeMap::new();
@@ -2699,6 +2707,10 @@ fn measure(
         Some(Quote::Replay296(quote)) => {
             (quote.disk, capacity::add(quote.memory, CONTROLLER_MEMORY)?)
         }
+        Some(Quote::RuntimeComparison271(_)) => (
+            capitalization271::CANDIDATE_DISK,
+            capitalization271::CANDIDATE_MEMORY,
+        ),
         Some(Quote::Focused(spec, _)) => (
             capacity::add(spec.scratch_cap, spec.receipt_disk)?,
             capacity::add(
@@ -2831,6 +2843,7 @@ fn measure(
         266 if matches!(&quote, Some(Quote::Focused(spec, _)) if spec.unit == PREDECESSOR_266.unit) =>
             "foundation-epoch266-original-predecessor-roster-binding-v1",
         266 => "foundation-epoch266-hourly-overlap-roster-binding-v1",
+        271 => capitalization271::ROSTER_SCHEMA,
         296 => "foundation-epoch296-replay-roster-binding-v1",
         _ => "foundation-epoch262-roster-binding-v1",
     };
@@ -3012,6 +3025,20 @@ fn measure(
             "last_slot":FOLLOWING_266_LAST,"payload_bytes":FOLLOWING_266_PAYLOAD,
             "stage_peak_bytes":candidate_disk,"memory_bytes":candidate,"candidate_cpu":32,
             "exclusive_online_cpus":next_266_group,"single_payload_copy":true,
+        });
+    }
+    if let Some(Quote::RuntimeComparison271(predecessor)) = &quote {
+        ensure!(
+            &capitalization271::runtime_comparison_predecessor(n)? == predecessor,
+            "epoch 271 predecessor changed during the runtime comparison fit"
+        );
+        evidence["runtime_comparison_271_quote"] = json!({
+            "predecessor_drain":predecessor,
+            "exclusive_online_cpus":runtime_comparison_271_exclusive,
+            "producer_unit":capitalization271::RUNTIME_COMPARISON.unit,
+            "candidate_cpus":selected,
+            "candidate_disk_bytes":candidate_disk,
+            "candidate_memory_bytes":candidate,
         });
     }
     if let Some(Quote::AdjacentIntake230(source)) = &quote {
@@ -3198,6 +3225,7 @@ pub fn run() -> Result<()> {
                         | "--next266-intake-quote"
                         | "--successor266-intake-quote"
                         | "--following266-intake-quote"
+                        | "--runtime-comparison271-quote"
                         | "--adjacent230-replay-quote"
                         | "--successor230-replay-quote"
                         | "--focused296-quote"
@@ -3354,6 +3382,9 @@ pub fn run() -> Result<()> {
             .and_then(|proof| measure(&mut native, None, Some(Quote::Delivery226(proof)))),
         Some(flag) if flag == "--verify226-quote" => assembly226::closed(&mut native)
             .and_then(|proof| measure(&mut native, None, Some(Quote::Verify226(proof)))),
+        Some(flag) if flag == "--runtime-comparison271-quote" =>
+            capitalization271::runtime_comparison_predecessor(&mut native)
+                .and_then(|proof| measure(&mut native, None, Some(Quote::RuntimeComparison271(proof)))),
         Some(flag) if flag == "--partial288-custody-quote" => holding288::preparation()
             .and_then(|proof| measure(&mut native, None, Some(Quote::Holding288(proof)))),
         Some(flag) if flag == "--accounts288-custody-quote" => holding288::shard_preparation()

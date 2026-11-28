@@ -39,13 +39,25 @@ budget.PACKAGE = Path("/var/lib/jetstreamer/horizon271-priority-reward-budget-re
 budget.RUN_ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-271-priority-reward-budget-v1")
 budget.REGISTRATION = budget.PACKAGE / "cadence-registration-v2.json"
 
+runtime_comparison = independent_observer()
+runtime_comparison.UNIT = "horizon-perf-epoch271-v1814@v1.service"
+runtime_comparison.PACKAGE = Path("/var/lib/jetstreamer/horizon271-v1814-runtime-v1")
+runtime_comparison.RUN_ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-271-v1814-v1")
+runtime_comparison.REGISTRATION = runtime_comparison.PACKAGE / "cadence-registration-v2.json"
+
 
 def configuration():
-    return observer.configuration() + priority.configuration() + budget.configuration()
+    return (
+        observer.configuration() + priority.configuration() + budget.configuration()
+        + runtime_comparison.configuration()
+    )
 
 
 def owns(row):
-    return observer.owns(row) or priority.owns(row) or budget.owns(row)
+    return (
+        observer.owns(row) or priority.owns(row) or budget.owns(row)
+        or runtime_comparison.owns(row)
+    )
 
 
 def gate(plan):
@@ -66,4 +78,11 @@ def gate(plan):
     if budget.REGISTRATION.is_file() and not (budget.PACKAGE / "terminal.json").is_file():
         plan["gates"]["271"]["next_action"] = (
             "Check the recovered payout budget against the signed child Bank hash and the next hourly checkpoint."
+        )
+
+    runtime_comparison.gate(plan)
+    if runtime_comparison.REGISTRATION.is_file() and not (runtime_comparison.PACKAGE / "terminal.json").is_file():
+        plan["gates"]["271"]["next_action"] = (
+            "Check the three native v1.8.14 feature activations against the signed child Bank "
+            "and the authenticated hourly accounts checkpoint."
         )
