@@ -105,7 +105,31 @@ pub(in super::super) fn active(n: &mut Native) -> Result<AuxiliaryOwner> {
     })
 }
 
-pub(super) fn closed_observation(n: &mut Native, unit: &str, observed: &Value) -> Result<()> {
+fn validate_successor(previous: &Value, next: &Value, owner: &Value) -> Result<()> {
+    let previous_shard = num(previous, "shard")?;
+    let next_shard = num(next, "shard")?;
+    let previous_iid = text(&previous["actual"], "InvocationID")?;
+    let next_iid = text(&next["actual"], "InvocationID")?;
+    ensure!(
+        previous_shard < 4
+            && next_shard < 4
+            && previous_shard != next_shard
+            && previous["actual"]["Id"] == ACCOUNTS_UNIT
+            && next["actual"]["Id"] == ACCOUNTS_UNIT
+            && hex(previous_iid, 32)
+            && hex(next_iid, 32)
+            && previous_iid != next_iid,
+        "epoch 288 successor must be a distinct admitted AccountsDb shard"
+    );
+    live::same_owner(&next["actual"], owner)
+}
+
+pub(super) fn closed_observation(
+    n: &mut Native,
+    unit: &str,
+    observed: &Value,
+    successor: Option<&AuxiliaryOwner>,
+) -> Result<()> {
     let items = observed["evidence"]
         .as_array()
         .context("missing epoch 288 holding evidence")?;
@@ -149,23 +173,37 @@ pub(super) fn closed_observation(n: &mut Native, unit: &str, observed: &Value) -
         row["admission"] == *admission,
         "epoch 288 observed holding admission changed"
     );
-    let props = n.show_fields(unit, "Id,ActiveState,SubState,InvocationID,MainPID,ControlPID,ControlGroup,Job,Result,ExecMainStatus,NRestarts")?;
     let iid = text(&row["actual"], "InvocationID")?;
-    ensure!(
-        props["Id"] == unit
-            && props["ActiveState"] == "inactive"
-            && props["SubState"] == "dead"
-            && props["MainPID"] == "0"
-            && props["ControlPID"] == "0"
-            && props["ControlGroup"] == ""
-            && props["Job"] == ""
-            && props["Result"] == "success"
-            && props["ExecMainStatus"] == "0"
-            && props["NRestarts"] == "0"
-            && (props["InvocationID"] == "" || props["InvocationID"] == iid)
-            && !Path::new("/sys/fs/cgroup/system.slice").join(unit).exists(),
-        "epoch 288 observed holding invocation has not drained"
-    );
+    if let Some(successor) = successor {
+        ensure!(
+            unit == ACCOUNTS_UNIT,
+            "unexpected epoch 288 holding successor"
+        );
+        // The serial unit now belongs to the separately admitted shard. The
+        // predecessor's custody and exact PID 1 exit still have to pass below.
+        validate_successor(&row, &successor.launch.sealed()?, &successor.owner)?;
+        live::same_owner(&successor.owner, &n.show_fields(unit, OWNER_FIELDS)?)?;
+    } else {
+        let props = n.show_fields(
+            unit,
+            "Id,ActiveState,SubState,InvocationID,MainPID,ControlPID,ControlGroup,Job,Result,ExecMainStatus,NRestarts",
+        )?;
+        ensure!(
+            props["Id"] == unit
+                && props["ActiveState"] == "inactive"
+                && props["SubState"] == "dead"
+                && props["MainPID"] == "0"
+                && props["ControlPID"] == "0"
+                && props["ControlGroup"] == ""
+                && props["Job"] == ""
+                && props["Result"] == "success"
+                && props["ExecMainStatus"] == "0"
+                && props["NRestarts"] == "0"
+                && (props["InvocationID"] == "" || props["InvocationID"] == iid)
+                && !Path::new("/sys/fs/cgroup/system.slice").join(unit).exists(),
+            "epoch 288 observed holding invocation has not drained"
+        );
+    }
     let spec = binding(&row["spec"])?;
     let prefix = if unit == UNIT {
         "partial288"
@@ -206,4 +244,47 @@ pub(super) fn closed_observation(n: &mut Native, unit: &str, observed: &Value) -
         "epoch 288 holding PID 1 exit differs"
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shard_launch(shard: u8, iid: &str, pid: &str) -> Value {
+        json!({
+            "shard": shard,
+            "actual": {
+                "Id": ACCOUNTS_UNIT,
+                "LoadState": "loaded",
+                "InvocationID": iid,
+                "MainPID": pid,
+                "NRestarts": "0",
+                "ActiveState": "active",
+                "SubState": "running",
+                "Result": "success",
+                "ControlGroup": format!("/system.slice/{ACCOUNTS_UNIT}"),
+                "ExecStart": format!(
+                    "{{ path=/bin/park ; argv[]=/bin/park {shard} ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid={pid} ; code=(null) ; status=0/0 }}"
+                ),
+            },
+        })
+    }
+
+    #[test]
+    fn successor_matches_live_admission_and_replaces_only_a_distinct_shard() -> Result<()> {
+        let previous = shard_launch(0, &"a".repeat(32), "100");
+        let next = shard_launch(1, &"b".repeat(32), "101");
+        validate_successor(&previous, &next, &next["actual"])?;
+
+        let same_shard = shard_launch(0, &"b".repeat(32), "101");
+        assert!(validate_successor(&previous, &same_shard, &same_shard["actual"]).is_err());
+        let reused_invocation = shard_launch(1, &"a".repeat(32), "101");
+        assert!(
+            validate_successor(&previous, &reused_invocation, &reused_invocation["actual"])
+                .is_err()
+        );
+        let other_owner = shard_launch(1, &"c".repeat(32), "102");
+        assert!(validate_successor(&previous, &next, &other_owner["actual"]).is_err());
+        Ok(())
+    }
 }

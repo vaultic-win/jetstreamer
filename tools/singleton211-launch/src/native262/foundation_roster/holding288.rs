@@ -125,10 +125,15 @@ pub(super) fn account_observation(
             && matches!(unit, UNIT | ACCOUNTS_UNIT),
         "unexpected or duplicate Foundation private holding row"
     );
-    if let Some(owner) = active {
-        live::same_owner(&row["unit"], &owner.owner)?;
-    } else {
-        accounts::closed_observation(n, unit, row)?;
+    match active {
+        Some(owner)
+            if unit == ACCOUNTS_UNIT
+                && row["unit"]["InvocationID"] != owner.owner["InvocationID"] =>
+        {
+            accounts::closed_observation(n, unit, row, Some(owner))?;
+        }
+        Some(owner) => live::same_owner(&row["unit"], &owner.owner)?,
+        None => accounts::closed_observation(n, unit, row, None)?,
     }
     rows.remove(index);
     Ok(())
