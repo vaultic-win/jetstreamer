@@ -1,0 +1,14 @@
+--- a/cycle.py
++++ b/cycle.py
+@@ -283 +283 @@
+-        successor_root = Path("/home/sol/.jetstreamer-private/horizon266-next-hourly-cadence-binding-v3")
++        successor_root = Path("/home/sol/.jetstreamer-private/horizon266-next-hourly-cadence-binding-v4")
+@@ -287 +287 @@
+-        assert successor["schema"] == "foundation-epoch266-next-hourly-cadence-binding-v2"
++        assert successor["schema"] == "foundation-epoch266-next-hourly-cadence-binding-v4"
+@@ -1489 +1489 @@
+-        binding_root = Path("/home/sol/.jetstreamer-private/horizon266-next-hourly-cadence-binding-v3")
++        binding_root = Path("/home/sol/.jetstreamer-private/horizon266-next-hourly-cadence-binding-v4")
+@@ -1492 +1492 @@
+-        assert binding["schema"] == "foundation-epoch266-next-hourly-cadence-binding-v3"
++        assert binding["schema"] == "foundation-epoch266-next-hourly-cadence-binding-v4"
