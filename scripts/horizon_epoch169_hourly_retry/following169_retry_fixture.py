@@ -91,6 +91,40 @@ def cases(whole, peer, rules, reporter, head, contract):
     return proposed,bad
 
 
+def seventh162_assignment(booking, row, handoff):
+    unit = read(handoff["seventh162_interface"])["unit"]
+    protected = handoff["protected_private_assignments"].get(unit)
+    closed = handoff["terminal_private_invocations"].get(unit)
+    owner = booking["owner"]
+    need(booking["writer_enrolled"] and booking["previous"]["terminal"] == handoff["seventh162_predecessor"]
+         and (owner is None) == (row is None), "seventh 162 custody or owner differs")
+    if row is None:
+        need(booking["phase"] == "precharged" and protected is None and closed is None,
+             "unexpected seventh 162 assignment")
+        return dict(unit=unit, phase="precharged", invocation=None)
+    phase, iid = row["phase"], row["producer_invocation_id"]
+    actor = read(row["held_owner"])
+    plan = read(actor["guard_plan"])
+    need(booking["charged"] and booking["phase"] == owner["phase"] == phase
+         and owner["unit"]["Id"] == row["unit"]["Id"] == actor["producer_unit"] == plan["unit"] == unit
+         and owner["invocation_id"] == actor["producer_invocation_id"] == plan["invocation_id"] == iid
+         and owner["actor"] == row["held_owner"] and actor == row["actor"]
+         and owner["guard_plan"] == actor["guard_plan"] and booking["observed_floor"] == plan["minimum_free_bytes"]
+         and owner["terminal"] == row["terminal"], "seventh 162 price and native owner differ")
+    if phase == "terminal":
+        need(row["terminal"] and closed == iid and protected is None, "seventh 162 terminal assignment differs")
+    else:
+        sample = read(row["guard"])
+        need(phase in ("worker", "bootstrap") and row["unit"]["InvocationID"] == iid and closed is None
+             and protected == dict(unit=unit, iid=iid, pid=row["unit"]["MainPID"], intent=row["held_owner"])
+             and row["release"] and owner["release"] == row["release"] and owner["worker"] == row["worker"]
+             and row["guard_plan"] == actor["guard_plan"] and sample["producer_invocation_id"] == iid
+             and sample["plan_sha256"] == actor["guard_plan"]["sha256"] and sample["trip_reason"] is None,
+             "seventh 162 protected assignment or guard differs")
+    return dict(unit=unit, phase=phase, invocation=iid, held=row["held_owner"], guard_plan=actor["guard_plan"],
+                guard=row.get("guard"), terminal=row["terminal"])
+
+
 def check_postguard(proof,contract):
     account, key, prior_account, route, field, held, lease, grant = registrations(contract)
     lane,old=proof["checkpoint"],proof["predecessor"]
@@ -100,6 +134,10 @@ def check_postguard(proof,contract):
         need(old["owner"]["terminal"]==contract.end["pid1"] and contract.end["grant"]==grant and
              contract.end["private_checkpoint_matched"] and proof["siblings"].get("sixth_162_accounting"),
              "different completed 169 checkpoint or missing sixth 162 booking")
+        seventh = proof["seventh162"]
+        need(proof["siblings"]["seventh_162_accounting"] ==
+             seventh162_assignment(seventh["booking"], seventh["observation"], proof["handoff"]),
+             "different seventh 162 qualification")
     need(old["phase"]=="terminal" and old["owner"]["actor"]==held
          and old["owner"]["lease"]==lease and old["owner"]["invocation_id"]==route.previous_iid
          and proof["projection"]==contract.additional["held_index_access"]
@@ -167,12 +205,19 @@ def run(contract,current,revision):
                       else proposal["protected_private_assignments"].get(unit,{}).get("iid"))
             need(iid and observed==iid,"writer and price disagree for "+unit)
             siblings[name]=dict(unit=unit,invocation=iid,phase=holder["phase"])
+    if successor:
+        observer = runpy.run_path(proposal["seventh162_reader"]["path"])
+        booking = whole["seventh_162_accounting"]
+        observation = observer["current"](read(head))
+        siblings["seventh_162_accounting"] = seventh162_assignment(booking, observation, proposal)
     cycle=exercise(scratch,save(scratch/"HANDOFF.json",proposal),active["new"],Path(active["new"]["program"]).parent,w,shared.LOCK,head)
     proof=dict(revision=revision,interface=contract.interface,previous=contract.previous,previous_iid=route.previous_iid,
                private_mounts=True,price_parent=parent,writer_parent=owner,writer_package=ready["package"],fleet=head,
                price_members=deploy.sealed_values(price),writer_members=deploy.sealed_values(writer),handoff=proposal,
                complete_cutover=cycle,price=proposed,checks=checks,predecessor=old,checkpoint=lane,siblings=siblings,
                projection=contract.additional["held_index_access"],simultaneous_runways=whole["fifth162_simultaneous_runways"],production_started=False)
+    if successor:
+        proof["seventh162"] = dict(booking=booking, observation=observation)
     check_postguard(proof,contract)
     pin=save(route.base/f"CHECKPOINT169_REGISTRATION_QA_{time.time_ns()}.json",proof)
     deploy.check_proof(pin,contract,revision)

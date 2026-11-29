@@ -1,4 +1,4 @@
-"""Bind the completed 73,279,774 checkpoint and the retained P68/V99 replay contracts."""
+"""Bind the completed 73,279,774 checkpoint and the retained P69/V100 replay contracts."""
 from pathlib import Path
 
 import checkpoint169_after_73279774 as op
@@ -12,10 +12,15 @@ NORMAL_KEY, NORMAL_ACCOUNT = preceding.KEY, preceding.ACCOUNT
 INTERFACE_SHA = "f3de21a475caca1de1ee2db0c18006a9f5bae9e65fca440879bb50d203f3cb47"
 INDEX_SHA = "07a10d73e68da79f20b66a92657dc75025c425fcdbca5cc29ef570b1676b2ffc"
 TERMINAL_SHA = "c3f00f612ff04688ad02fbd25629518fd97941e4702db55006c8ffe635c9b88c"
-PRICE_PARENT_SHA = "f0349196ca87cd1d5bf234d9c263cb41907ca5b5c7cb42857c57690513badf6b"
-WRITER_OWNER_SHA = "c7d8871506c4264228a47f03bf780c7826a86acaa1d34cc8a8592f71a9e8d640"
-WRITER_PACKAGE_SHA = "b2187009fd20d9694271d0a873e87f6f272b8fa0c1006b32e279c91a7657f824"
-WRITER_READY_SHA = "f02555447fa343c3e66f6f740cb288ae58c6b641145964fd99c58012a481e644"
+PRICE_PARENT_SHA = "64239ab5f3fa50224920632be4b4b6f1ea242c81ea149772f1a57b6768ad2b01"
+WRITER_OWNER_SHA = "d7fade5fcccb10dad387a14657b673df096d5d4a96d933d81735550931b59b62"
+WRITER_PACKAGE_SHA = "e2100e3dc7e86bc74b5a1c682d346ef69de67484c7e3c204dfeec61873c150f3"
+WRITER_READY_SHA = "0eb79c54ba1a3092ea8c20f08a01a4d39ca0fdcc550da8260ad0bcde62dc637b"
+SEVENTH162 = {
+    "seventh162_interface": "586977e681d951b899c9ef557dc092848e2a36aa79956cb542cb2b5be6002c20",
+    "seventh162_indexes": "1a5db49b3b13d777a63f8c4df40f6ba196e7c22e3a3512bb447243347ee71f44",
+    "seventh162_predecessor": "33beb75931f4042720f6f0e79dcb09008f10b9289dad450e487216dd9f6db27c",
+}
 
 
 class Contract(preceding.Contract):
@@ -45,3 +50,7 @@ class Contract(preceding.Contract):
         for name in ("sixth162_interface", "sixth162_indexes", "hourly170_from_73794079_interface"):
             need(ledger[name] == ready[name] and frozen(Path(ready[name]["path"])) == ready[name],
                  "inconsistent shared " + name)
+        for name, digest in SEVENTH162.items():
+            pin = ledger[name]
+            need(pin == ready[name] == frozen(Path(pin["path"])) and pin["sha256"] == digest,
+                 "changed seventh 162 binding " + name)

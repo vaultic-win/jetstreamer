@@ -93,8 +93,8 @@ def runways(source, contract):
 
 def derive(files, parent_pin, revision, contract):
     parent = Path(parent_pin["path"]).parent
-    need(parent.name == "issued-price-v68" and parent_pin["sha256"] == PRICE_PARENT_SHA, "different P68 price parent")
-    target = parent.with_name("issued-price-v69")
+    need(parent.name == "issued-price-v69" and parent_pin["sha256"] == PRICE_PARENT_SHA, "different P69 price parent")
+    target = parent.with_name("issued-price-v70")
     result = {n: (b.replace(bytes(parent),bytes(target)) if n.endswith(".py") else b,mode)
               for n,(b,mode) in files.items() if n != "SHA256SUMS"}
     def get(name):
