@@ -1797,22 +1797,43 @@ mod tests {
     }
     #[test]
     fn revised_cleanup_witness_retains_only_qualified_survivors() {
-        let raw = fs::read(
-            "/var/lib/jetstreamer/original-slot-witness-repair-20261118-v1/witness-set.json",
+        // The November 18 capture predates subsequent authorized retirements.
+        let receipt = bound(&expected(
+            "/var/lib/jetstreamer/original-slot-witness-repair-20261118-v1/native-qualification-v1/NATIVE_WITNESS.json",
+            "15d81cf35081e81c1bdd0858cc67ec0791b852d564cf56861ae6f299ccd28c24",
+        ))
+        .unwrap();
+        let member = serde_json::from_value(receipt["witness_set"].clone()).unwrap();
+        let seal = serde_json::from_value(receipt["witness_set_deployment_seal"].clone()).unwrap();
+        let seed: WitnessSet =
+            serde_json::from_value(sealed(&member, &seal, "witness-set.json").unwrap()).unwrap();
+        assert_eq!(authority(&seed).unwrap(), receipt["source_provenance"]);
+
+        let allocation: Allocation = serde_json::from_value(receipt["allocation"].clone()).unwrap();
+        assert_eq!(allocation.first, allocation.second);
+        let expected_members: BTreeSet<_> = seed
+            .slots
+            .iter()
+            .flat_map(|slot| slot.members.iter().map(move |path| (slot.epoch, path)))
+            .collect();
+        let captured_members: BTreeSet<_> = allocation
+            .first
+            .iter()
+            .map(|fact| (fact.epoch, &fact.path))
+            .collect();
+        assert_eq!(expected_members.len(), 12);
+        assert_eq!(captured_members, expected_members);
+        source_custody(&allocation.first).unwrap();
+        let (per_slot, total) = sum_fulfilled(
+            &allocation.first,
+            allocation.filesystem_midpoint.device,
+            CAP,
+            MARGIN,
         )
         .unwrap();
-        let seed: WitnessSet = serde_json::from_slice(&raw).unwrap();
-        let provenance = authority(&seed).unwrap();
-        assert_eq!(
-            provenance["cleanup_completion"],
-            serde_json::to_value(seed.cleanup_completion.as_ref().unwrap()).unwrap()
-        );
-        let allocation =
-            allocation_using(&seed, Path::new("/home/sol"), || Ok(()), free_at).unwrap();
-        source_custody(&allocation.first).unwrap();
-        assert_eq!(allocation.first.len(), 12);
-        assert!(allocation.conservative_fulfilled_bytes <= seed.maximum_fulfillment_bytes);
-        assert!(allocation.conservative_fulfilled_bytes >= 100_000_000_000);
+        assert_eq!(per_slot, allocation.per_slot);
+        assert_eq!(total, allocation.conservative_fulfilled_bytes);
+        assert!((100_000_000_000..=seed.maximum_fulfillment_bytes).contains(&total));
 
         let mut missing_cleanup = seed;
         missing_cleanup.cleanup_completion = None;
