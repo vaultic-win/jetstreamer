@@ -2,9 +2,11 @@
 
 import argparse
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 import tempfile
@@ -44,7 +46,7 @@ TAIL_REPLAY = False
 RUNTIME_STATE = V / "horizon271-v1814-runtime-v1"
 TAIL_PACKAGE = V / "horizon271-v1814-tail-profile-v1"
 TAIL_INPUTS = Path("/home/sol/.jetstreamer-private/epoch271-v1814-full-inputs-v1")
-TAIL_ROSTER = V / "horizon271-v1814-tail-launch-v1"
+TAIL_ROSTER = V / "horizon271-v1814-tail-launch-v2"
 RUNTIME_STATUS = V / "horizon271-v1814-repair-status-v1/completion.json"
 RUNTIME_PREDECESSOR = {
     "path": str(BUDGET_STATE / "terminal.json"),
@@ -255,21 +257,34 @@ assert hashlib.sha256(node.read_bytes()).hexdigest() == args["node"]["sha256"]
         disk_cap_bytes=prior["disk_cap_bytes"]))
 
 
+def verify_sealed_members(ops, directory, expected_sha):
+    reference = ops.ref(directory / "deployment-seal-receipt.json")
+    assert reference["sha256"] == expected_sha
+    seal = ops.bound(reference)
+    assert seal["destination"] == str(directory) and seal["replay_launch_authorized"] is False
+    for member in seal["members"]:
+        path = directory / member["name"]
+        assert path.parent == directory and path.resolve() == path
+        with path.open("rb") as stream:
+            before = os.fstat(stream.fileno())
+            assert stat.S_ISREG(before.st_mode) and before.st_uid == 0 and before.st_nlink == 1
+            assert stat.S_IMODE(before.st_mode) == int(member["mode"], 8) and before.st_size == member["bytes"]
+            assert hashlib.file_digest(stream, "sha256").hexdigest() == member["sha256"]
+            after = path.lstat()
+            assert (before.st_dev, before.st_ino, before.st_mtime_ns, before.st_ctime_ns) == (
+                after.st_dev, after.st_ino, after.st_mtime_ns, after.st_ctime_ns)
+    return reference
+
+
 def tail_inputs(ops):
-    package = ops.bound({"path": str(TAIL_PACKAGE / "deployment-seal-receipt.json"),
-                         "sha256": "539478789156281dc3b9d104c6789d5efbcd50d6a937731279924858a0daae2e"})
-    for member in package["members"]:
-        assert ops.ref(TAIL_PACKAGE / member["name"])["sha256"] == member["sha256"]
+    verify_sealed_members(ops, TAIL_PACKAGE, "539478789156281dc3b9d104c6789d5efbcd50d6a937731279924858a0daae2e")
     previous = {"path": str(V / "horizon271-v1814-runtime-v2/terminal.json"),
                 "sha256": "99c4cf439dc9412774e4f3006d00013209f589d80cbcfba0e7532415edc97730"}
     closure = ops.bound(previous)
     assert closure["hourly_checkpoint_verified"] and closure["evidence"]["terminal_checkpoint"]["slot"] == 117081376
     assert closure["timer_drained"] == ops.props("horizon-271-v1814-protective-v2.timer", ["ActiveState", "Job"])
     assert closure["timer_drained"] == {"ActiveState": "inactive", "Job": ""}
-    seal = ops.ref(TAIL_INPUTS / "deployment-seal-receipt.json")
-    assert seal["sha256"] == "a4badd99de19f30da4cc3bdc9b0d401af2d4e1959b2b6f9e6d5af6d9a4d27176"
-    for member in ops.bound(seal)["members"]:
-        assert ops.ref(TAIL_INPUTS / member["name"])["sha256"] == member["sha256"]
+    seal = verify_sealed_members(ops, TAIL_INPUTS, "a4badd99de19f30da4cc3bdc9b0d401af2d4e1959b2b6f9e6d5af6d9a4d27176")
     custody = ops.ref(TAIL_INPUTS / "snapshot-custody.json")
     snapshot = ops.bound(custody)["snapshot"]
     assert ops.ref(HOOK)["sha256"] == "14c316bf3fc8ff28800c9b7bb673f42f95995a2a2b1ac0b9654c36c0a83832e0"
