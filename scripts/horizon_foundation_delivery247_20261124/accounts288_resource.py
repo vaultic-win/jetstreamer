@@ -53,6 +53,29 @@ def configuration():
                  executable_sha256=image["sha256"])]
 
 
+def retired_shards():
+    paths = [ROOT / f"shard-{shard}-run/retirement-completion.json" for shard in range(4)]
+    if not all(path.is_file() for path in paths):
+        return []
+    receipts = []
+    for shard, path in enumerate(paths):
+        completion_ref = ref(path)
+        completion = bound(completion_ref)
+        assert completion["schema"] == "foundation-epoch288-shard-retirement-completion-v1"
+        assert (completion["epoch"], completion["shard"]) == (288, shard)
+        assert completion["empty_root_retained"] and completion["requires_fresh_capacity_observation"]
+        assert completion["verified_allocated_bytes_removed"] > 0
+        assert completion["intent"]["path"] == str(path.with_name("retirement-intent.json"))
+        plan = bound(bound(completion["intent"])["apply_plan"])
+        custody = bound(plan["custody"])
+        assert custody["schema"] == "foundation-epoch288-encrypted-shard-custody-v1"
+        assert (custody["epoch"], custody["shard"]) == (288, shard)
+        assert custody["remote_authenticated_decryption_verified"]
+        assert custody["remote_ciphertext_sha256_verified"] and custody["restored_archive_reread_verified"]
+        receipts.append(completion_ref)
+    return receipts
+
+
 def register(plan):
     registered = registration()
     if registered is None:
@@ -69,7 +92,15 @@ def register(plan):
     gate = plan["gates"]["288"]
     if reference not in gate["evidence"]:
         gate["evidence"].append(reference)
-    gate["next_action"] = "Accept this shard's authenticated readback and restore receipt before measuring retirement."
+    retired = retired_shards()
+    if retired:
+        gate["evidence"].extend(receipt for receipt in retired if receipt not in gate["evidence"])
+        gate["next_action"] = (
+            "Price a guarded epoch 288 restore and replay from the four verified private shards "
+            "using a fresh capacity observation."
+        )
+    else:
+        gate["next_action"] = "Accept this shard's authenticated readback and restore receipt before measuring retirement."
     return True
 
 
