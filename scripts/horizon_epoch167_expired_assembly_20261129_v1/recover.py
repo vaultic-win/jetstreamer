@@ -140,8 +140,8 @@ def check_estimate(old, new):
     ref = sample["complete_active_status_receipts"]["167"]
     cmd = """
 import sys
-from datetime import datetime
 from pathlib import Path
+sys.path.insert(0, str(Path.cwd()))
 import assembly_forecast as model
 from evidence import bound
 path = model.STATE / 'FORECAST_SAMPLE_1795979888.json'
