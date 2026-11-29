@@ -58,7 +58,7 @@ def account(baseline):
          and debited["home_margin"] == baseline["home_margin"] - META
          and debited["required_ram"] == baseline["required_ram"]
          and new == dict(old, ram_bytes=2*GIB, cpu_micros_per_second=1_000_000)
-         and all(debited[name] == baseline[name] for name in PRICE_SIBLINGS.values()),
+         and all(debited[name] == baseline[name] for name in (*PRICE_SIBLINGS.values(), "eighth_162_accounting")),
          "publisher changed an existing reservation")
     old_publisher = copy.deepcopy(baseline)
     old_publisher["publication168_allocation"]["owner"]["phase"] = "running"
@@ -138,6 +138,13 @@ def qualify(current, ledger, revision, head, status_seal, status_qualification):
          and registration["status_qualification"] == status_qualification,
          "standalone 167 handoff lost an accepted writer binding")
     siblings = sibling_assignments(whole, fleet, handoff)
+    eighth = whole["eighth_162_accounting"]
+    eighth_interface = read(handoff["eighth162_interface"])
+    need(eighth == baseline["eighth_162_accounting"] and not eighth["owner"]
+         and handoff["eighth162_interface"] == inherited["eighth162_interface"]
+         and eighth_interface["unit"] not in handoff["protected_private_assignments"]
+         and not fleet.get(eighth_interface["field"]), "changed idle eighth 162 assignment")
+
     # Use the real, sealed idle publisher and its UTC parser on the candidate import.
     sys.path.insert(0, str(wnew))
     runpy.run_path(str(wnew/"status_cycle.py"))

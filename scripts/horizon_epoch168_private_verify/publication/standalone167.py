@@ -1,4 +1,4 @@
-"""Derive the standalone 167 overlays from the registered P70/V101 pair."""
+"""Derive the standalone 167 overlays from the registered P71/V103 pair."""
 
 import argparse
 import ast
@@ -24,25 +24,26 @@ from derive143_bootstrap_retry import read_package
 from following_prepare import git
 from stage_next_hourly170_cadence import lift
 
-PRICE = "00c6497ba6fecddde1fe540e13ffa3dd8832078dd893431c10346ed57eed1d38"
-WRITER = "d4be26b079bb12432431396ee49655ede79f5fa9fc7e444178dea28d697b805e"
-OWNER = "71fc82bf1604a8c60ce61b1347c87996f483b4c66027af8208c2be6ddd2690df"
-READY = "69fb993683d2cce4ae5eb809205f3f2fc8fb37fd2cae957f0eb6e0e818c81447"
-SOURCE = "6e2621e0bd7c35b4d32b75021140bdd9fcc92e24"
+PRICE = "acf2ec0cfd179a5a170740edab22b2ab23e81e6dff6b648cebdf533e9bf32bc8"
+WRITER = "a0b573efa084ece5913a5c163df061a0b9ade73d3cb84614ddfe798702e3e5c7"
+OWNER = "c8685c14f7f6738eef96f7b612093caf5b46219403a34d882a5a82e4e95d8dd7"
+READY = "56972f37ac5bed71f16837fd5b03a932c0ed277120537d330d49d93c2703fee9"
+SOURCE = "a9feeddcb2c119e77a69f9a373bc8001d13b5390"
 SIBLINGS = (
     "seventh162_interface", "seventh162_indexes", "seventh162_predecessor",
+    "eighth162_interface", "eighth162_indexes", "eighth162_predecessor",
     "checkpoint169_73279774_interface", "checkpoint169_73279774_held_index_access",
     "checkpoint169_73279774_predecessor", "checkpoint169_73279774_provider",
     "hourly170_from_73794079_interface", "fourth162_interface",
 )
-VERSION = 102
+VERSION = 104
 FAKE_STATUS = dict(path="/source-only/epoch167-status-seal.json", sha256="0"*64)
 FAKE_QUALIFICATION = dict(path="/source-only/epoch167-status-qualification.json", sha256="1"*64)
 
 
 def source_revision(published):
     tracked = tuple(HERE / name for name in (
-        "standalone167.py", "fixture167.py", "transition167_v102.py", "enroll167.py", "cadence167.py"))
+        "standalone167.py", "fixture167.py", "transition167_v104.py", "enroll167.py", "cadence167.py"))
     paths = [str(path.relative_to(REPO)) for path in tracked]
     revision = git(REPO, "log", "-1", "--format=%H", "HEAD", "--", *paths).decode().strip()
     need(re.fullmatch("[0-9a-f]{40}", revision), "unbound standalone 167 source")
@@ -60,7 +61,7 @@ def parent_state(head):
     pv, pdir, price, wv, owner, active, ready = current
     package = ready["package"]
     need((pv, wv, price["sha256"], package["sha256"], owner["sha256"], active["ready"]["sha256"])
-         == (70, 101, PRICE, WRITER, OWNER, READY),
+         == (71, 103, PRICE, WRITER, OWNER, READY),
          "different current standalone 167 parent; rederive against the actual paired source")
     old = Path(package["path"]).parent
     need(old == Path(active["new"]["program"]).parent and frozen(old/"deployment-seal-receipt.json") == package
@@ -86,8 +87,8 @@ def parent_state(head):
 def derive(current, ledger, revision, status_seal, status_qualification):
     _, pdir, prior_price, _, owner, active, ready = current
     old = Path(ready["package"]["path"]).parent
-    pnew = pdir.with_name("issued-price-v71")
-    wnew = old.with_name("tools-cold168-retry5-failed166-v102-entry146")
+    pnew = pdir.with_name("issued-price-v72")
+    wnew = old.with_name("tools-cold168-retry5-failed166-v104-entry146")
     inherited_price = read_package(pdir, prior_price["sha256"])
     inherited_writer = read_package(old, ready["package"]["sha256"])
     price = {name: (body.replace(bytes(pdir), bytes(pnew)) if name.endswith(".py") else body, mode)
@@ -96,18 +97,18 @@ def derive(current, ledger, revision, status_seal, status_qualification):
     price = overlay.price(price, revision)
 
     writer = {name: result for name, result in inherited_writer.items() if name != "SHA256SUMS"}
-    overlay.member(writer, "status_cycle.py", lift(writer["status_cycle.py"][0].decode(), 101, VERSION))
-    transition = (HERE/"transition167_v102.py").read_text()
-    for key, value in (("V101_OWNER", owner), ("V101_PACKAGE", ready["package"]), ("V101_READY", active["ready"])):
+    overlay.member(writer, "status_cycle.py", lift(writer["status_cycle.py"][0].decode(), 103, VERSION))
+    transition = (HERE/"transition167_v104.py").read_text()
+    for key, value in (("V103_OWNER", owner), ("V103_PACKAGE", ready["package"]), ("V103_READY", active["ready"])):
         transition = overlay.once(transition, key + " = None", key + " = " + repr(value))
-    overlay.member(writer, "transition_v102.py", transition)
+    overlay.member(writer, "transition_v104.py", transition)
 
-    cutover = re.sub(r"(cutover|[vV])(100|101)(?!\d)", lambda m: m[1]+str(int(m[2])+1),
-                     writer["cutover101.py"][0].decode())
+    cutover = re.sub(r"(cutover|[vV])(102|103)(?!\d)", lambda m: m[1]+str(int(m[2])+1),
+                     writer["cutover103.py"][0].decode())
     prior_package = read(read(ready["old_owner"])["ready"])["package"]
     cutover = overlay.once(cutover, prior_package["sha256"], ready["package"]["sha256"])
     cutover = overlay.once(cutover, ready["old_owner"]["sha256"], owner["sha256"])
-    overlay.member(writer, "cutover102.py", cutover)
+    overlay.member(writer, "cutover104.py", cutover)
     for name, count in (("full170_status.py", 1), ("cold170_status.py", 5), ("joint168_status.py", 3)):
         body = inherited_writer[name][0].decode()
         anchor = repr(old.name) + ")"
@@ -140,13 +141,13 @@ def source_check(current, ledger, revision, *status):
     result = derive(current, ledger, revision, *status)
     need(result == derive(current, ledger, revision, *status), "different standalone derivations")
     paths, price, writer = result
-    tree = ast.parse(writer["transition_v102.py"][0])
+    tree = ast.parse(writer["transition_v104.py"][0])
     exports = {node.targets[0].id for node in tree.body if isinstance(node, ast.Assign)}
-    need({"V101_SHA", "V101_SEAL", "native_assignments", "assembly"} <= exports
-         and b"native_assignments = prior.native_assignments" in writer["transition_v102.py"][0]
-         and b"transition_v102.native_assignments(fleet)" in writer["cutover102.py"][0]
-         and b"--check-v102-handoff" in writer["cutover102.py"][0],
-         "generated handoff does not use original protected roster at V102")
+    need({"V103_SHA", "V103_SEAL", "native_assignments", "assembly"} <= exports
+         and b"native_assignments = prior.native_assignments" in writer["transition_v104.py"][0]
+         and b"transition_v104.native_assignments(fleet)" in writer["cutover104.py"][0]
+         and b"--check-v104-handoff" in writer["cutover104.py"][0],
+         "generated handoff does not use original protected roster at V104")
     return dict(price=dict(path=str(paths[0]), **manifest(price)), writer=dict(path=str(paths[2]), **manifest(writer)),
                 deterministic=True, fixture_cleanup_pins=status == (FAKE_STATUS, FAKE_QUALIFICATION))
 
