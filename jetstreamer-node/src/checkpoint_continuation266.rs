@@ -249,7 +249,38 @@ const WINDOW_114966869: WindowSpec = WindowSpec {
     }),
 };
 
-const RETAINED_ANCESTORS: [(&RetainedSegment, &str, &str); 5] = [
+const RETAINED_114966869: RetainedSegment = RetainedSegment {
+    first: RETAINED_114961313.last + 1,
+    last: WINDOW_114966869.bounds.end_inclusive,
+    accounts_hash: WINDOW_114966869.terminal_accounts,
+    bytes: 2_439_211_124,
+    archive_digest: "3870fb93173ca5d11d730cfcf73c5d624047583320529c3e43ef2f450095f050",
+    manifest_digest: "c96c1cd8d0d3998de872641d376faa8652318be5969bd0a4e348f8d58352d8e1",
+    terminal_digest: "7f695c6df7e618a770fcea6e73a9add967f5313f2ccb7b0d8a7ab856a59f5233",
+};
+
+const WINDOW_114971743: WindowSpec = WindowSpec {
+    bounds: QualificationPlan {
+        epoch: EPOCH,
+        bootstrap_slot: RETAINED_114966869.last,
+        replay_start: RETAINED_114966869.last + 1,
+        output_slot_start: RETAINED_114966869.last + 1,
+        end_inclusive: 114_971_743,
+    },
+    source_digest: "45c193785735a8cd89f528890eb050ea38a1d42d73cffb958e3c09bf97d754b6",
+    bootstrap_accounts: RETAINED_114966869.accounts_hash,
+    terminal_accounts: "7GkhX111JribRLqYn7jxpGsdMJ9jQ39PAHq1G19LEtpU",
+    snapshot_name: "snapshot-114966869-HaypPSnY5mSwnVXTysfq3CGjHNdoX9ZFNS8eWn9gB91d.tar.zst",
+    snapshot_bytes: 15_758_365_841,
+    predecessor: &RETAINED_114966869,
+    custody: Some(SnapshotCustody {
+        path: "/var/lib/jetstreamer/horizon266-window-114966870-114971743-static-inputs-v1/custody.json",
+        schema: "foundation-epoch266-next-window-bootstrap-private-custody-v1",
+        generation: "1641767217378506",
+    }),
+};
+
+const RETAINED_ANCESTORS: [(&RetainedSegment, &str, &str); 6] = [
     (
         &OVERLAP,
         "/home/ubuntu/.jetstreamer-private/qualification-266-hourly-overlap-114929697-v1/work/output/epoch-266-slots-114923431-114929697.jet",
@@ -275,6 +306,11 @@ const RETAINED_ANCESTORS: [(&RetainedSegment, &str, &str); 5] = [
         "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-114955253-v1/output/epoch-266-slots-114949778-114955253.jet",
         "/var/lib/jetstreamer/horizon266-window-114955254-114961313-static-inputs-v1",
     ),
+    (
+        &RETAINED_114961313,
+        "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-114961313-v1/output/epoch-266-slots-114955254-114961313.jet",
+        "/var/lib/jetstreamer/horizon266-window-114961314-114966869-static-inputs-v1",
+    ),
 ];
 
 fn window_for(source_digest: &str) -> Result<&'static WindowSpec, String> {
@@ -285,6 +321,7 @@ fn window_for(source_digest: &str) -> Result<&'static WindowSpec, String> {
         &NEXT_HOURLY_WINDOW,
         &WINDOW_114961313,
         &WINDOW_114966869,
+        &WINDOW_114971743,
     ]
     .into_iter()
     .find(|spec| spec.source_digest == source_digest)
@@ -1026,13 +1063,22 @@ mod tests {
             assert_eq!(ancestor.first, first);
             first = ancestor.last + 1;
         }
-        assert_eq!(following.bounds.replay_start, first);
+        assert_eq!(following.bounds.end_inclusive + 1, first);
         let next = window_for(WINDOW_114966869.source_digest).unwrap();
-        assert_eq!(next.predecessor.first, first);
+        assert_eq!(next.bounds.replay_start, first);
         assert_eq!(next.bounds.bootstrap_slot, following.bounds.end_inclusive);
         assert_eq!(next.bounds.replay_start, next.predecessor.last + 1);
         assert_eq!(next.bounds.end_inclusive - next.bounds.replay_start + 1, 5_556);
         assert_eq!(next.bootstrap_accounts, following.terminal_accounts);
+        let successor = window_for(WINDOW_114971743.source_digest).unwrap();
+        assert_eq!(successor.predecessor.first, next.bounds.replay_start);
+        assert_eq!(successor.bounds.bootstrap_slot, next.bounds.end_inclusive);
+        assert_eq!(successor.bounds.replay_start, successor.predecessor.last + 1);
+        assert_eq!(
+            successor.bounds.end_inclusive - successor.bounds.replay_start + 1,
+            4_874
+        );
+        assert_eq!(successor.bootstrap_accounts, next.terminal_accounts);
         assert!(window_for(&"0".repeat(64)).is_err());
         assert!(!proof.covers_trusted_root(EPOCH, BOOT, BOOT + 1, END));
         assert!(matches!(
