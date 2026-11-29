@@ -11,7 +11,7 @@ pub(super) struct Focused {
     pub producer_memory: u64,
     root: &'static str,
     first: u64,
-    last: u64,
+    pub(super) last: u64,
     kind: &'static str,
     preflight_schema: &'static str,
     state: &'static str,

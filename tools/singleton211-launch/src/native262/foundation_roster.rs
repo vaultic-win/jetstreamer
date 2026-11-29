@@ -189,7 +189,7 @@ enum Quote {
     NextIntake266(Bound),
     SuccessorIntake266(Bound),
     FollowingIntake266(Bound),
-    HourlyIntake266(Bound),
+    HourlyIntake266(&'static Hourly266Intake, Bound),
     RuntimeComparison271(&'static capitalization271::Scope, Bound),
     VerificationTailBuild271(Bound),
     VerificationTailReplay271(Bound),
@@ -416,15 +416,41 @@ fn following_266_intake() -> Result<Bound> {
     Ok(source_ref)
 }
 
-const HOURLY_266_BOOTSTRAP: u64 = 114_955_253;
-const HOURLY_266_LAST: u64 = 114_961_313;
-const HOURLY_266_PAYLOAD: u64 = 15_684_662_238;
+struct Hourly266Intake {
+    source: (&'static str, &'static str),
+    predecessor: &'static focused::Focused,
+    last: u64,
+    payload: u64,
+    bootstrap_generation: &'static str,
+    terminal_generation: &'static str,
+}
 
-fn hourly_266_intake() -> Result<Bound> {
-    let source = Bound::new(
+const HOURLY_INTAKE_114961313: Hourly266Intake = Hourly266Intake {
+    source: (
         "/var/lib/jetstreamer/horizon266-window-114955254-114961313-source-prep-v2/source-preparation.json",
         "50e3fb56324d1afa11ec2c82e483ae48fe8de600078c67dc833ffdaad6f5264e",
-    );
+    ),
+    predecessor: &NEXT_HOURLY_266,
+    last: 114_961_313,
+    payload: 15_684_662_238,
+    bootstrap_generation: "1641767205254031",
+    terminal_generation: "1641767203640998",
+};
+
+const HOURLY_INTAKE_114966869: Hourly266Intake = Hourly266Intake {
+    source: (
+        "/var/lib/jetstreamer/horizon266-window-114961314-114966869-source-prep-v1/source-preparation.json",
+        "a275949ee01dbc8e4983feec6c2dac9b34e93d0d30f2946c809f0f9f3b96dc22",
+    ),
+    predecessor: &WINDOW_114961313,
+    last: 114_966_869,
+    payload: 15_708_689_022,
+    bootstrap_generation: "1641767203640998",
+    terminal_generation: "1641767217378506",
+};
+
+fn hourly_266_intake(spec: &Hourly266Intake) -> Result<Bound> {
+    let source = Bound::new(spec.source.0, spec.source.1);
     let packet = source.sealed()?;
     let bootstrap = &packet["bootstrap"];
     let terminal = &packet["terminal"];
@@ -433,16 +459,16 @@ fn hourly_266_intake() -> Result<Bound> {
     ensure!(
         packet["schema"] == "foundation-epoch266-sequential-source-preparation-v1"
             && packet["epoch"] == 266
-            && packet["first_slot"] == HOURLY_266_BOOTSTRAP + 1
-            && packet["last_slot"] == HOURLY_266_LAST
+            && packet["first_slot"] == spec.predecessor.last + 1
+            && packet["last_slot"] == spec.last
             && packet["original_epoch_root_still_required"] == true
             && packet["publication_authorized"] == false
-            && bootstrap["size"] == HOURLY_266_PAYLOAD
-            && bootstrap["slot"] == HOURLY_266_BOOTSTRAP
-            && terminal["slot"] == HOURLY_266_LAST
-            && metadata["generation"] == "1641767205254031"
-            && terminal_metadata["generation"] == "1641767203640998"
-            && metadata["size"] == HOURLY_266_PAYLOAD,
+            && bootstrap["size"] == spec.payload
+            && bootstrap["slot"] == spec.predecessor.last
+            && terminal["slot"] == spec.last
+            && metadata["generation"] == spec.bootstrap_generation
+            && terminal_metadata["generation"] == spec.terminal_generation
+            && metadata["size"] == spec.payload,
         "epoch 266 hourly intake does not bind the pinned bootstrap and terminal"
     );
     Ok(source)
@@ -1731,8 +1757,8 @@ fn measure(
                 .context("epoch 266 preceding hourly replay has not verified and drained")
         })
         .transpose()?;
-    let hourly_intake_266_drain = if let Some(Quote::HourlyIntake266(source)) = &quote {
-        let drain = focused::window_266_drained(n, &NEXT_HOURLY_266, None)?
+    let hourly_intake_266_drain = if let Some(Quote::HourlyIntake266(spec, source)) = &quote {
+        let drain = focused::window_266_drained(n, spec.predecessor, None)?
             .context("epoch 266 hourly predecessor has not verified and drained")?;
         ensure!(
             source.sealed()?["predecessor_drain"] == json!(drain),
@@ -1959,7 +1985,7 @@ fn measure(
         Some(Quote::Delivery261(_)) => 261,
         Some(Quote::Delivery262(_)) => 262,
         Some(Quote::AdjacentIntake230(_) | Quote::SuccessorIntake230(_)) => 230,
-        Some(Quote::NextIntake266(_) | Quote::SuccessorIntake266(_) | Quote::FollowingIntake266(_) | Quote::HourlyIntake266(_)) => 266,
+        Some(Quote::NextIntake266(_) | Quote::SuccessorIntake266(_) | Quote::FollowingIntake266(_) | Quote::HourlyIntake266(..)) => 266,
         Some(Quote::Replay296(_)) => 296,
         Some(Quote::RuntimeComparison271(..) | Quote::VerificationTailBuild271(_) | Quote::VerificationTailReplay271(_)) => 271,
         Some(Quote::Focused(spec, _)) => spec.epoch,
@@ -2250,7 +2276,7 @@ fn measure(
     let resources_before = live::resources_at(Path::new(FILESYSTEM))?;
     let adjacent_230 = matches!(&quote, Some(Quote::AdjacentIntake230(_)));
     let copy_230 = adjacent_230 || matches!(&quote, Some(Quote::SuccessorIntake230(_)));
-    let next_266 = matches!(&quote, Some(Quote::NextIntake266(_) | Quote::SuccessorIntake266(_) | Quote::FollowingIntake266(_) | Quote::HourlyIntake266(_)));
+    let next_266 = matches!(&quote, Some(Quote::NextIntake266(_) | Quote::SuccessorIntake266(_) | Quote::FollowingIntake266(_) | Quote::HourlyIntake266(..)));
     let selected = if let Some(candidate) = &private_141 {
         candidate.cpus()
     } else {
@@ -2311,7 +2337,7 @@ fn measure(
             replay296::verify_cpu_group(holding288::CPUS, &holding_exclusive)?;
             &holding_exclusive
         }
-        Some(Quote::NextIntake266(_) | Quote::SuccessorIntake266(_) | Quote::FollowingIntake266(_) | Quote::HourlyIntake266(_)) => {
+        Some(Quote::NextIntake266(_) | Quote::SuccessorIntake266(_) | Quote::FollowingIntake266(_) | Quote::HourlyIntake266(..)) => {
             replay296::verify_cpu_group(NEXT_266_CPU, &next_266_group)?;
             &next_266_group
         }
@@ -2798,8 +2824,8 @@ fn measure(
             capacity::add(FOLLOWING_266_PAYLOAD, BOOTSTRAP_COPY_OVERHEAD)?,
             BOOTSTRAP_COPY_MEMORY,
         ),
-        Some(Quote::HourlyIntake266(_)) => (
-            capacity::add(HOURLY_266_PAYLOAD, BOOTSTRAP_COPY_OVERHEAD)?,
+        Some(Quote::HourlyIntake266(spec, _)) => (
+            capacity::add(spec.payload, BOOTSTRAP_COPY_OVERHEAD)?,
             BOOTSTRAP_COPY_MEMORY,
         ),
         Some(Quote::AdjacentIntake230(_)) => (
@@ -2948,7 +2974,7 @@ fn measure(
             "foundation-epoch266-successor-bootstrap-intake-roster-binding-v1",
         266 if matches!(&quote, Some(Quote::FollowingIntake266(_))) =>
             "foundation-epoch266-following-bootstrap-intake-roster-binding-v1",
-        266 if matches!(&quote, Some(Quote::HourlyIntake266(_))) =>
+        266 if matches!(&quote, Some(Quote::HourlyIntake266(..))) =>
             "foundation-epoch266-hourly-bootstrap-intake-roster-binding-v1",
         266 if next_266 => "foundation-epoch266-next-bootstrap-intake-roster-binding-v1",
         266 if matches!(&quote, Some(Quote::Focused(spec, _)) if spec.is_window_266()) =>
@@ -3145,15 +3171,15 @@ fn measure(
             "exclusive_online_cpus":next_266_group,"single_payload_copy":true,
         });
     }
-    if let (Some(Quote::HourlyIntake266(source)), Some(drain)) = (&quote, hourly_intake_266_drain) {
+    if let (Some(Quote::HourlyIntake266(spec, source)), Some(drain)) = (&quote, hourly_intake_266_drain) {
         ensure!(
-            focused::window_266_drained(n, &NEXT_HOURLY_266, None)?.as_ref() == Some(&drain),
+            focused::window_266_drained(n, spec.predecessor, None)?.as_ref() == Some(&drain),
             "epoch 266 hourly predecessor changed during intake fit"
         );
         evidence["hourly_266_intake_quote"] = json!({
             "source_window":source,"predecessor_drain":drain,
-            "bootstrap_slot":HOURLY_266_BOOTSTRAP,"last_slot":HOURLY_266_LAST,
-            "payload_bytes":HOURLY_266_PAYLOAD,"stage_peak_bytes":candidate_disk,
+            "bootstrap_slot":spec.predecessor.last,"last_slot":spec.last,
+            "payload_bytes":spec.payload,"stage_peak_bytes":candidate_disk,
             "memory_bytes":candidate,"candidate_cpu":32,
             "exclusive_online_cpus":next_266_group,"single_payload_copy":true,
         });
@@ -3389,6 +3415,7 @@ pub fn run() -> Result<()> {
                         | "--successor266-intake-quote"
                         | "--following266-intake-quote"
                         | "--hourly266-intake-quote"
+                        | "--window-114966869-intake-quote"
                         | "--tail271-build-quote"
                         | "--tail271-replay-quote"
                         | "--runtime-comparison271-quote"
@@ -3484,8 +3511,15 @@ pub fn run() -> Result<()> {
             .and_then(|source| measure(&mut native, None, Some(Quote::SuccessorIntake266(source)))),
         Some(flag) if flag == "--following266-intake-quote" => following_266_intake()
             .and_then(|source| measure(&mut native, None, Some(Quote::FollowingIntake266(source)))),
-        Some(flag) if flag == "--hourly266-intake-quote" => hourly_266_intake()
-            .and_then(|source| measure(&mut native, None, Some(Quote::HourlyIntake266(source)))),
+        Some(flag) if flag == "--hourly266-intake-quote" || flag == "--window-114966869-intake-quote" => {
+            let spec = if flag == "--hourly266-intake-quote" {
+                &HOURLY_INTAKE_114961313
+            } else {
+                &HOURLY_INTAKE_114966869
+            };
+            hourly_266_intake(spec)
+                .and_then(|source| measure(&mut native, None, Some(Quote::HourlyIntake266(spec, source))))
+        }
         Some(flag) if flag == "--tail271-build-quote" => verification_tail_build_271()
             .and_then(|witness| measure(&mut native, None, Some(Quote::VerificationTailBuild271(witness)))),
         Some(flag) if flag == "--tail271-replay-quote" => capitalization271::tail_replay_predecessor(&mut native)
