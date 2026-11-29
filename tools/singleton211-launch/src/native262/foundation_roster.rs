@@ -18,7 +18,7 @@ mod replay258;
 mod replay260;
 mod replay296;
 use focused::{
-    ADJACENT_230, FEATURE_296, FIRST_7871_230, FOLLOWING_WINDOW_266, FOLLOWING_WINDOW_266_RETRY, GAP_230, HOURLY_230, LOADER_296, NEXT_V1627_230, OVERLAP_266,
+    ADJACENT_230, FEATURE_296, FIRST_7871_230, FOLLOWING_REPLAY_230, FOLLOWING_REPLAY_230_EXCLUSIVE, FOLLOWING_WINDOW_266, FOLLOWING_WINDOW_266_RETRY, GAP_230, HOURLY_230, LOADER_296, NEXT_V1627_230, OVERLAP_266,
     NEXT_HOURLY_266, NEXT_HOURLY_266_EXCLUSIVE, OVERLAP_266_EXCLUSIVE, PREDECESSOR_266, RESTORE_258, RESTORE_260, RETRY_NEXT_V1627_230, SCOPES, SECOND_HOURLY_230,
     SUCCESSOR_REPLAY_230, SUCCESSOR_WINDOW_266, WINDOW_266,
     TRACE_296, V1627_230, WINDOW_114961313, WINDOW_114966869, WINDOW_114971743, WINDOW_114977106, WINDOW_114982600, WINDOW_114988960, WINDOW_114995346,
@@ -1905,6 +1905,8 @@ fn measure(
     let first_7871_candidate = matches!(&quote, Some(Quote::Focused(scope, _)) if scope.unit == FIRST_7871_230.unit);
     let successor_230_replay =
         matches!(&quote, Some(Quote::Focused(scope, _)) if scope.unit == SUCCESSOR_REPLAY_230.unit);
+    let following_replay_230 =
+        matches!(&quote, Some(Quote::Focused(scope, _)) if scope.unit == FOLLOWING_REPLAY_230.unit);
     let v1627_candidate = matches!(&quote, Some(Quote::Focused(scope, _)) if scope.unit == V1627_230.unit);
     let adjacent_replay_candidate = matches!(&quote, Some(Quote::Focused(scope, _)) if scope.unit == ADJACENT_230.unit);
     let retry_next_v1627 = matches!(&quote, Some(Quote::Focused(scope, _)) if scope.unit == RETRY_NEXT_V1627_230.unit);
@@ -2517,11 +2519,15 @@ fn measure(
     } else {
         pristine(device)?
     };
-    let following_230_drain = if let Some(Quote::FollowingIntake230(source) | Quote::FollowingPoh230(source)) = &quote {
-        Some(focused::following_230_predecessor(n, &source.sealed()?)?)
-    } else {
-        None
+    let following_230_source = match &quote {
+        Some(Quote::FollowingIntake230(source) | Quote::FollowingPoh230(source)) => Some(source.clone()),
+        _ if following_replay_230 => Some(following_230_intake()?),
+        _ => None,
     };
+    let following_230_drain = following_230_source
+        .as_ref()
+        .map(|source| focused::following_230_predecessor(n, &source.sealed()?))
+        .transpose()?;
     let resources_before = live::resources_at(Path::new(FILESYSTEM))?;
     let bootstrap_263 = matches!(&quote, Some(Quote::Bootstrap263(_)));
     let adjacent_230 = matches!(&quote, Some(Quote::AdjacentIntake230(_)));
@@ -2575,6 +2581,7 @@ fn measure(
     let bridge_group = units::parse_cpu_list("48-55,112-119")?;
     let adjacent_copy_group = units::parse_cpu_list("48,112")?;
     let following_230_group = units::parse_cpu_list(FOLLOWING_230_EXCLUSIVE)?;
+    let following_replay_group = units::parse_cpu_list(FOLLOWING_REPLAY_230_EXCLUSIVE)?;
     let bootstrap_263_group = units::parse_cpu_list(BOOTSTRAP_263_EXCLUSIVE)?;
     let next_266_group = units::parse_cpu_list(NEXT_266_EXCLUSIVE)?;
     let build_271_group = units::parse_cpu_list(BUILD_271_EXCLUSIVE)?;
@@ -2625,6 +2632,10 @@ fn measure(
         Some(Quote::FollowingIntake230(_) | Quote::FollowingPoh230(_)) => {
             replay296::verify_cpu_group(FOLLOWING_230_CPU, &following_230_group)?;
             &following_230_group
+        }
+        Some(Quote::Focused(spec, _)) if following_replay_230 => {
+            replay296::verify_cpu_group(spec.cpus, &following_replay_group)?;
+            &following_replay_group
         }
         Some(Quote::Focused(_, _)) if first_7871_candidate || successor_230_replay => {
             focused::second_hourly_drained(n)?;
@@ -3287,6 +3298,7 @@ fn measure(
         230 if matches!(&quote, Some(Quote::Focused(spec, _)) if spec.unit == SECOND_HOURLY_230.unit) => {
             "foundation-epoch230-hourly-second-roster-binding-v1"
         }
+        230 if following_replay_230 => "foundation-epoch230-following-replay-roster-binding-v1",
         230 if successor_230_replay => "foundation-epoch230-successor-replay-roster-binding-v1",
         230 if first_7871_candidate => "foundation-epoch230-first-7871-roster-binding-v1",
         230 if adjacent_replay_candidate => "foundation-epoch230-adjacent-replay-roster-binding-v1",
@@ -3605,10 +3617,10 @@ fn measure(
             "exclusive_online_cpus":adjacent_copy_group,"single_payload_copy":true,
         });
     }
-    if let (Some(Quote::FollowingIntake230(source) | Quote::FollowingPoh230(source)), Some(drain)) = (&quote, following_230_drain) {
+    if let (Some(Quote::FollowingIntake230(source) | Quote::FollowingPoh230(source)), Some(drain)) = (&quote, &following_230_drain) {
         let document = source.sealed()?;
         ensure!(
-            focused::following_230_predecessor(n, &document)? == drain,
+            &focused::following_230_predecessor(n, &document)? == drain,
             "epoch 230 preceding replay changed during intake fit"
         );
         let candidate_cpu = FOLLOWING_230_CPU.parse::<u64>()?;
@@ -3670,6 +3682,19 @@ fn measure(
         if let Some(failed) = failed_predecessor {
             binding["failed_predecessor_terminal"] = json!(failed);
         }
+    }
+    if following_replay_230 {
+        let source = following_230_source.context("missing epoch 230 following replay source")?;
+        let predecessor = following_230_drain.context("missing epoch 230 following replay predecessor")?;
+        ensure!(
+            focused::following_230_predecessor(n, &source.sealed()?)? == predecessor,
+            "epoch 230 predecessor changed during the following replay fit"
+        );
+        let binding = &mut evidence[FOLLOWING_REPLAY_230.quote_key()];
+        binding["exclusive_online_cpus"] = json!(following_replay_group);
+        binding["source_window"] = json!(source);
+        binding["predecessor_terminal"] = json!(predecessor);
+        binding["guard_cpu"] = json!(120);
     }
     deny_authority(&mut evidence);
     Ok(evidence)
@@ -3831,6 +3856,7 @@ pub fn run() -> Result<()> {
                         | "--runtime-streaming271-quote"
                         | "--adjacent230-replay-quote"
                         | "--successor230-replay-quote"
+                        | "--following230-replay-quote"
                         | "--focused296-quote"
                         | "--trace296-quote"
                         | "--feature296-quote"
@@ -3982,6 +4008,7 @@ pub fn run() -> Result<()> {
                         | "--retry-next-v1627-230-quote"
                         | "--adjacent230-replay-quote"
                         | "--successor230-replay-quote"
+                        | "--following230-replay-quote"
                         | "--focused258-quote"
                         | "--focused260-quote"
                         | "--overlap266-quote"
@@ -4014,6 +4041,7 @@ pub fn run() -> Result<()> {
                 Some("--retry-next-v1627-230-quote") => &RETRY_NEXT_V1627_230,
                 Some("--adjacent230-replay-quote") => &ADJACENT_230,
                 Some("--successor230-replay-quote") => &SUCCESSOR_REPLAY_230,
+                Some("--following230-replay-quote") => &FOLLOWING_REPLAY_230,
                 Some("--focused258-quote") => &RESTORE_258,
                 Some("--focused260-quote") => &RESTORE_260,
                 Some("--overlap266-quote") => &OVERLAP_266,

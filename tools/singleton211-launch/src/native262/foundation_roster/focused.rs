@@ -123,6 +123,22 @@ pub(super) const SUCCESSOR_REPLAY_230: Focused = Focused {
     ..FIRST_7871_230
 };
 
+pub(super) const FOLLOWING_REPLAY_230: Focused = Focused {
+    unit: "horizon-qualify-230-following-99524336-v1.service",
+    guard: "horizon-230-following-99524336-protective-v1",
+    cpus: "56-63",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-230-following-99524336-v1",
+    first: 99_524_337,
+    last: 99_532_078,
+    kind: "epoch230-private-following-99524336-window",
+    preflight_schema: "foundation-epoch230-following-runtime-preflight-v1",
+    state: "/var/lib/jetstreamer/horizon230-following-99524336-runtime-v1",
+    preflight_sha: "71c1218c2a81e272396f86ca9d91423b40e4ccdd0b122a387e8653d9b81a7c2b",
+    profile_sha: "a2c08987ff645aefaff152f9e03a7e2f512c23ef2f2c5d3ea46fc6e11a586fe1",
+    ..FIRST_7871_230
+};
+pub(super) const FOLLOWING_REPLAY_230_EXCLUSIVE: &str = "56-63,120-127";
+
 pub(super) const V1627_230: Focused = Focused {
     epoch: 230,
     unit: "horizon-qualify-230-v1627-window-v1.service",
@@ -1796,6 +1812,71 @@ impl Focused {
                 && metadata.dev() == num(bootstrap, "device")?
                 && metadata.ino() == num(bootstrap, "inode")?
                 && metadata.len() == num(bootstrap, "size")?
+        } else if self.unit == FOLLOWING_REPLAY_230.unit {
+            let source_ref = following_230_intake()?;
+            let source = source_ref.sealed()?;
+            let custody_ref = binding(&profile["bootstrap_custody"])?;
+            let custody = custody_ref.sealed()?;
+            let bootstrap = &custody["input"];
+            let alternate = binding(&receipt["alternate_namespace"])?.sealed()?;
+            let guard = binding(&receipt["guard_validation"])?.sealed()?;
+            let plan = binding(&profile["static_guard_plan"])?.sealed()?;
+            let playback = binding(&profile["prior_playback"])?.sealed()?;
+            let predecessor = binding(&source["predecessor_terminal"])?.sealed()?;
+            let snapshot = Path::new(text(bootstrap, "path")?);
+            let metadata = fs::symlink_metadata(snapshot)?;
+            let nanos = |seconds: i64, fraction: i64| {
+                seconds.checked_mul(1_000_000_000)?.checked_add(fraction)
+            };
+            binding(&profile["node"])?.artifact()?;
+            binding(&profile["worker"])?.artifact()?;
+            binding(&profile["epoch_hashes"])?.artifact()?;
+            receipt["profile"] == json!(profile_ref)
+                && receipt["first_slot"] == self.first
+                && receipt["worker_execution"] == false
+                && profile["source_window"] == json!(source_ref)
+                && receipt["source_window"] == profile["source_window"]
+                && custody["source_window"] == profile["source_window"]
+                && receipt["bootstrap_custody"] == json!(custody_ref)
+                && custody["schema"] == "foundation-epoch230-following-bootstrap-private-custody-v1"
+                && custody["copy_drained"] == true
+                && custody["whole_file_sha256_rechecked"] == true
+                && custody["copy_count"] == 1
+                && custody["bootstrap_slot"] == self.first - 1
+                && bootstrap["generation"] == source["bootstrap"]["generation"]
+                && bootstrap["bytes"] == source["bootstrap"]["size"]
+                && alternate["worker_execution"] == false
+                && alternate["worker_cpus"] == self.cpus
+                && alternate["exclusive_cpus"] == FOLLOWING_REPLAY_230_EXCLUSIVE
+                && alternate["guard_cpu"] == 120
+                && profile["guard_cpu"] == alternate["guard_cpu"]
+                && alternate["replay_ram_bytes"] == self.producer_memory
+                && alternate["guard_ram_bytes"] == 1 << 30
+                && alternate["bootstrap_custody"] == json!(custody_ref)
+                && guard["validated"] == true
+                && guard["unit"] == self.unit
+                && receipt["guard_validation"] == profile["static_guard_validation"]
+                && guard["plan_sha256"] == profile["static_guard_plan"]["sha256"]
+                && plan["maximum_root_physical_bytes"] == self.scratch_cap
+                && plan["minimum_free_bytes"] == alternate["protected_floor_bytes"]
+                && profile["epoch_hashes"] == source["checkpoint_names"]
+                && profile["prior_terminal"] == source["predecessor_drain"]
+                && receipt["prior_playback"] == profile["prior_playback"]
+                && playback["all_positions_read"] == true
+                && playback["full_poh_verified"] == true
+                && playback["last_slot"] == self.first - 1
+                && playback["archive_sha256"] == predecessor["archive"]["sha256"]
+                && playback["terminal_blockhash"] == source["bootstrap"]["finalized_blockhash"]
+                && metadata.is_file()
+                && metadata.nlink() == 1
+                && metadata.uid() == 0
+                && metadata.mode() & 0o222 == 0
+                && metadata.dev() == num(bootstrap, "device")?
+                && metadata.ino() == num(bootstrap, "inode")?
+                && metadata.len() == num(bootstrap, "bytes")?
+                && nanos(metadata.mtime(), metadata.mtime_nsec()) == bootstrap["mtime_ns"].as_i64()
+                && nanos(metadata.ctime(), metadata.ctime_nsec()) == bootstrap["ctime_ns"].as_i64()
+                && snapshot.canonicalize()? == snapshot
         } else if self.unit == SUCCESSOR_REPLAY_230.unit {
             let custody = binding(&receipt["bootstrap_custody"])?;
             let held = custody.sealed()?;
