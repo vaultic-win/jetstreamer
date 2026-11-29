@@ -120,6 +120,63 @@ fn check_key(reference: &Bound, launch: &Bound, iid: &str, exit: &Value) -> Resu
     Ok(())
 }
 
+fn reviewed_quarantine_reference(row: &Value, path: &Path) -> bool {
+    // These exact configurations probe directory metadata or refer to the
+    // separate epoch 225/268 quarantine. The scanner still follows their commands.
+    const REVIEWED: &[(&str, &[&str], &str)] = &[
+        (
+            "/etc/systemd/system/horizon-canonical-reference-metadata775-capability.service",
+            &[],
+            "129b925cfb06642d4890bade519a36223a9e966f4350b3e37984acf1c025c1e7",
+        ),
+        (
+            "/etc/systemd/system/horizon-cold209-phase-v1-access.service",
+            &[],
+            "5f945b7ff197f5dbbda3388ec26ebdc042b38e3e44b35b4e0d31bd75fbbe3e2a",
+        ),
+        (
+            "/etc/systemd/system/horizon-cold207-phase-v1-access.service",
+            &[],
+            "6a76fb51760ab666ef36e360704b81ca53571828c4b979e3da6ccf3258faba76",
+        ),
+        (
+            "/etc/systemd/system/horizon-cold207-access-effective784-v2.service",
+            &[],
+            "4262c54ac8d2f7c884478f2730173a9e8541c966bec8f66b5812cf6c1d315188",
+        ),
+        (
+            "/etc/systemd/system/horizon-canonical-reference-metadata775-capability-v2.service",
+            &[],
+            "d380b6d928e6d995cb5327a586fa0df6e1545d72cdf7a231213235a0f2526d14",
+        ),
+        (
+            "/etc/systemd/system/horizon-qualify-old225-normal-access-v1.service",
+            &[],
+            "037424e248e01ea24a5be4d50f522a88589e1bc2d770f8b37bd39d1e940ad617",
+        ),
+        (
+            "/run/systemd/transient/horizon268-cid-retire-v178-a3.service",
+            &[
+                "/run/horizon268-cid-retire-v178-a3/confine.py",
+                "/run/horizon268-holding-build-v178-a1/src/retire268.py",
+            ],
+            "a39d416ca18b1fb00c94fc228a4c90bece66394c1b6b95532c60023dee04287d",
+        ),
+        (
+            "/run/systemd/transient/horizon268-cid-retire-v178-a2.service",
+            &["/run/horizon268-holding-build-v178-a1/src/retire268.py"],
+            "a39d416ca18b1fb00c94fc228a4c90bece66394c1b6b95532c60023dee04287d",
+        ),
+    ];
+    path == Path::new(STATE)
+        .join("quarantine")
+        .join(format!("226-prefix-{CLEAR_SHA}.blob"))
+        && row["targets"] == json!([path])
+        && REVIEWED.iter().any(|(origin, chain, sha)| {
+            row["origin"] == *origin && row["chain"] == json!(chain) && row["sha256"] == *sha
+        })
+}
+
 fn scheduled(path: &Path) -> Result<Value> {
     const CODE: &str = r#"import hashlib,json,sys
 from pathlib import Path
@@ -151,7 +208,11 @@ print(json.dumps(ns['scan']()))"#;
             && rows["inspected_command_sources"]
                 .as_u64()
                 .is_some_and(|n| n > 0)
-            && rows["remaining"] == json!([])
+            && rows["remaining"]
+                .as_array()
+                .is_some_and(|references| references
+                    .iter()
+                    .all(|row| reviewed_quarantine_reference(row, path)))
             && rows["unresolved"] == json!([]),
         "epoch 226 prefix still has scheduled or unresolved readers: {rows}"
     );
@@ -483,12 +544,25 @@ impl runner::RetireOperations for Retirement<'_> {
                 self.cadence_fence.take();
             }
             HashQuarantine => {
-                self.verified = Some(retirement::body_at(
-                    &self.quarantine,
-                    &self.expected,
-                    CLEAR_SHA,
-                    false,
-                )?)
+                let state = self.state()?;
+                self.verified = Some(if state.verified && state.unlink {
+                    // An interrupted unlink can reuse its sealed full hash only
+                    // while the quarantined inode still has the exact checked stamp.
+                    self.chain()?;
+                    let document = self.prior("quarantine-verified")?;
+                    let stamp: Stamp =
+                        serde_json::from_value(document["quarantine_stamp"].clone())?;
+                    let current = self.quarantine.symlink_metadata()?;
+                    ensure!(
+                        self.quarantine.canonicalize()? == self.quarantine
+                            && current.is_file()
+                            && Stamp::of(&current) == stamp,
+                        "the verified epoch 226 quarantine generation changed"
+                    );
+                    stamp
+                } else {
+                    retirement::body_at(&self.quarantine, &self.expected, CLEAR_SHA, false)?
+                });
             }
             QuarantineProof => {
                 self.write(
@@ -668,4 +742,34 @@ pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> 
         check,
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quarantine_reference_requires_exact_reviewed_content_and_path() {
+        let target = Path::new(STATE)
+            .join("quarantine")
+            .join(format!("226-prefix-{CLEAR_SHA}.blob"));
+        let row = json!({
+            "origin": "/etc/systemd/system/horizon-cold207-phase-v1-access.service",
+            "chain": [],
+            "targets": [target],
+            "sha256": "6a76fb51760ab666ef36e360704b81ca53571828c4b979e3da6ccf3258faba76"
+        });
+        assert!(reviewed_quarantine_reference(&row, &target));
+        assert!(!reviewed_quarantine_reference(&row, Path::new(SOURCE)));
+        for (key, value) in [
+            ("origin", json!("/tmp/other.service")),
+            ("chain", json!(["/tmp/other.py"])),
+            ("targets", json!([SOURCE])),
+            ("sha256", json!("changed config")),
+        ] {
+            let mut changed = row.clone();
+            changed[key] = value;
+            assert!(!reviewed_quarantine_reference(&changed, &target));
+        }
+    }
 }
