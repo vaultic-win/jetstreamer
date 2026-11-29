@@ -177,11 +177,11 @@ def forecast(c, previous, preceding_field):
     need(old["epoch"] == 167 and old["jet_size_bytes"] == LENGTH and age >= 0
          and previous["authenticated_readback"], "different epoch 167 status predecessor")
     origin = startup_time(publisher["actor"])
-    born = datetime.fromtimestamp(origin / 1e9, tz=timezone.utc)
+    born = datetime.fromtimestamp(origin // 1_000_000_000, tz=timezone.utc)
     budgets = checked(publication168.EVENT)["phase_milliseconds"]
     initial = dict(phase_milliseconds=budgets,
                    native_start=dict(actor=publisher["actor"], timestamp_usec=str(origin // 1000)),
-                   after_status=dict(sampled_at_utc=born.isoformat().replace("+00:00", "Z"),
+                   after_status=dict(sampled_at_utc=born.strftime("%Y-%m-%dT%H:%M:%SZ"),
                                      estimated_remaining_millis=sum(budgets.values())))
     phase, stage, remaining, witness = estimate(
         round(c.now.timestamp() * 1000), transfer_events(c.now, publisher), initial)
