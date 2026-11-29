@@ -909,6 +909,50 @@ pub(super) fn window_230_drained(n: &mut Native, row: &Value) -> Result<Option<B
     Ok(Some(reference))
 }
 
+pub(super) fn following_230_predecessor(n: &mut Native, source: &Value) -> Result<Bound> {
+    let spec = &SUCCESSOR_REPLAY_230;
+    let drain = binding(&source["predecessor_drain"])?;
+    ensure!(drain.path == Path::new(spec.state).join("terminal.json"), "foreign epoch 230 preceding drain");
+    let receipt = drain.sealed()?;
+    let native = binding(&receipt["native_terminal"])?;
+    let terminal = native.sealed()?;
+    let invocation = text(&receipt, "invocation_id")?;
+    let edge = &terminal["terminal_checkpoint"];
+    let bootstrap = &source["bootstrap"];
+    ensure!(
+        receipt["schema"] == "foundation-epoch230-successor-drain-v1"
+            && receipt["unit"] == spec.unit
+            && receipt["guard_drained"] == true
+            && receipt["state"] == "local-segment-committed"
+            && receipt["publication_authorized"] == false
+            && source["predecessor_terminal"] == json!(native)
+            && native.path == Path::new("/var/lib/jetstreamer/horizon230-successor-terminal-collector-v1/evidence/terminal-evidence.json")
+            && terminal["schema"] == "foundation-epoch230-successor-terminal-evidence-v1"
+            && terminal["unit"] == spec.unit
+            && terminal["invocation_id"] == invocation
+            && terminal["launch"] == receipt["launch"]
+            && terminal["producer_exit_status"] == 0
+            && terminal["producer_drained"] == true
+            && terminal["native_manifest_complete_verified"] == true
+            && terminal["first_slot"] == spec.first
+            && terminal["last_slot"] == spec.last
+            && terminal["slot_count"] == spec.last - spec.first + 1
+            && terminal["publication_authorized"] == false
+            && edge["slot"] == spec.last
+            && edge["slot"] == bootstrap["slot"]
+            && edge["slot_complete"] == true
+            && edge["accounts_hash"] == bootstrap["accounts_hash"]
+            && edge["last_blockhash"] == bootstrap["finalized_blockhash"],
+        "epoch 230 preceding drain does not prove the next bootstrap"
+    );
+    let archive = Path::new(spec.root)
+        .join(format!("work/output/epoch-230-slots-{}-{}.jet", spec.first, spec.last));
+    check_terminal_output(&archive, &terminal["archive"])?;
+    check_terminal_output(&archive.with_extension("jet.segment.json"), &terminal["segment_manifest"])?;
+    drained(n, spec.unit, spec.guard, invocation)?;
+    Ok(drain)
+}
+
 fn check_terminal_output(path: &Path, output: &Value) -> Result<()> {
     let archive = fs::symlink_metadata(path)?;
     let identity = &output["identity"];
