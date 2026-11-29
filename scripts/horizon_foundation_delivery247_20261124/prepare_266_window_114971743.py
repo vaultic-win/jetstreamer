@@ -112,6 +112,16 @@ WINDOWS = {
         bootstrap_generation="1641767214660434", bootstrap_bytes=15_842_297_251,
         terminal_generation="1641767218592431", terminal_bytes=15_874_347_369,
     ),
+    114_995_346: Window(
+        predecessor_first=114_982_601, predecessor_run_slot=114_988_960, bootstrap=114_988_960, terminal=114_995_346,
+        invocation="338fe2f129364577983017806c0c84ec",
+        launch_sha="835f94a2fdd0acd93416b9c76a93a62989b881fe4dd4f8b9e6de9d54908dc904",
+        metadata_sha="67c622d8c4af49c288e7c98d5e70a0527fe12bc3cacf56224c2c68be855f9730",
+        names_sha="3582bcb660c1e6d41b489f4e78b10141ebde5e9af0db4606f44dd2486f04cc9f",
+        prior_source_sha="fb0152872a35955d27441818a3c9387cb4601e943a6e3135685de0eeeded2254",
+        bootstrap_generation="1641767218592431", bootstrap_bytes=15_874_347_369,
+        terminal_generation="1641767216635998", terminal_bytes=15_897_994_428,
+    ),
 }
 BASE58 = re.compile(r"[1-9A-HJ-NP-Za-km-z]{32,44}")
 HEX256 = re.compile(r"[0-9a-f]{64}")
