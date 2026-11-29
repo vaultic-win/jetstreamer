@@ -23,12 +23,15 @@ OUTPUT = 4 * G
 
 
 def registrations(contract):
-    if getattr(contract, "after_73279774", False):
+    if getattr(contract, "after_73286733", False):
+        import registered169_after_73286733 as current
+    elif getattr(contract, "after_73279774", False):
         import registered169_after_73279774 as current
-        return (current.ACCOUNT, current.KEY, current.OLD_ACCOUNT, current.ROUTE, contract.old["field"],
-                contract.info["previous_held"], contract.info["previous_lease"], contract.info["previous_grant"])
-    return (ACCOUNT, KEY, OLD_ACCOUNT, Route, contract.original.old["field"],
-            contract.closed["held"], contract.closed["lease"], None)
+    else:
+        return (ACCOUNT, KEY, OLD_ACCOUNT, Route, contract.original.old["field"],
+                contract.closed["held"], contract.closed["lease"], None)
+    return (current.ACCOUNT, current.KEY, current.OLD_ACCOUNT, current.ROUTE, contract.old["field"],
+            contract.info["previous_held"], contract.info["previous_lease"], contract.info["previous_grant"])
 
 
 def cases(whole, peer, rules, reporter, head, contract):
@@ -91,12 +94,14 @@ def cases(whole, peer, rules, reporter, head, contract):
     return proposed,bad
 
 
-def seventh162_assignment(booking, row, handoff):
-    unit = read(handoff["seventh162_interface"])["unit"]
+def seventh162_assignment(booking, row, handoff, ordinal="seventh"):
+    need(ordinal in ("seventh","eighth"), "unregistered 162 checkpoint")
+    prefix = ordinal+"162_"
+    unit = read(handoff[prefix+"interface"])["unit"]
     protected = handoff["protected_private_assignments"].get(unit)
     closed = handoff["terminal_private_invocations"].get(unit)
     owner = booking["owner"]
-    need(booking["writer_enrolled"] and booking["previous"]["terminal"] == handoff["seventh162_predecessor"]
+    need(booking["writer_enrolled"] and booking["previous"]["terminal"] == handoff[prefix+"predecessor"]
          and (owner is None) == (row is None), "seventh 162 custody or owner differs")
     if row is None:
         need(booking["phase"] == "precharged" and protected is None and closed is None,
@@ -138,6 +143,17 @@ def check_postguard(proof,contract):
         need(proof["siblings"]["seventh_162_accounting"] ==
              seventh162_assignment(seventh["booking"], seventh["observation"], proof["handoff"]),
              "different seventh 162 qualification")
+        if getattr(contract,"after_73286733",False):
+            import adopt167_169
+            eighth = proof["eighth162"]
+            publisher = proof["publication167"]
+            owner = proof["handoff"]["protected_167_publisher"]
+            need(proof["siblings"]["eighth_162_accounting"] ==
+                 seventh162_assignment(eighth["booking"], eighth["observation"], proof["handoff"], "eighth")
+                 and proof["siblings"]["publication167"] == adopt167_169.accounting(publisher, owner, read, need)
+                 and proof["complete_cutover"]["endpoints"]["publication167"] == owner
+                 and all(proof["checks"][name] for name in ("different_publisher","different_publisher_pid","publisher_charge")),
+                 "different eighth 162 or epoch 167 publisher qualification")
     need(old["phase"]=="terminal" and old["owner"]["actor"]==held
          and old["owner"]["lease"]==lease and old["owner"]["invocation_id"]==route.previous_iid
          and proof["projection"]==contract.additional["held_index_access"]
@@ -181,7 +197,8 @@ def run(contract,current,revision):
          and whole["publication168_allocation"],"lost existing booking or independent work")
     peer=runpy.run_path(str(p/(key+"_peer.py")))
     proposed,checks=cases(whole,peer,runpy.run_path(str(p/(key+"_price.py"))),runpy.run_path(str(p/"fifth162_runways.py")),head,contract)
-    successor = getattr(contract,"after_73279774",False)
+    newest = getattr(contract,"after_73286733",False)
+    successor = newest or getattr(contract,"after_73279774",False)
     slot = route.first-1 if successor else 73_272_879
     for tx in (True,False):
         try: first("3"*32,tx,bootstrap_slot=slot,retry=not successor)
@@ -192,7 +209,7 @@ def run(contract,current,revision):
     proposal=deploy.proposal(w,wv+1,owner,head,writer,contract)
     siblings=compare_assignments(whole,proposal)
     names = [prior_account+"_accounting", "fifth_162_third_accounting", "hourly170_from_73794079_accounting", "fourth_hourly_143_accounting"]
-    if getattr(contract, "after_73279774", False):
+    if successor:
         names.append("sixth_162_accounting")
     for name in names:
         row=whole[name]
@@ -210,12 +227,29 @@ def run(contract,current,revision):
         booking = whole["seventh_162_accounting"]
         observation = observer["current"](read(head))
         siblings["seventh_162_accounting"] = seventh162_assignment(booking, observation, proposal)
+    if newest:
+        import adopt167_169
+        eighth_reader = runpy.run_path(proposal["eighth162_reader"]["path"])
+        eighth = dict(booking=whole["eighth_162_accounting"],observation=eighth_reader["current"](read(head)))
+        siblings["eighth_162_accounting"] = seventh162_assignment(eighth["booking"],eighth["observation"],proposal,"eighth")
+        publisher = whole["publication167_allocation"]
+        pub_owner = proposal["protected_167_publisher"]
+        siblings["publication167"] = adopt167_169.accounting(publisher,pub_owner,read,need)
+        checks["different_publisher"] = refused(lambda:adopt167_169.accounting(publisher,dict(pub_owner,invocation="f"*32),read,need),
+                                               "different epoch 167 publication reservation")
+        checks["different_publisher_pid"] = refused(lambda:adopt167_169.accounting(publisher,dict(pub_owner,pid=pub_owner["pid"]+1),read,need),
+                                                   "different epoch 167 publication reservation")
+        checks["publisher_charge"] = refused(lambda:adopt167_169.accounting(dict(publisher,additional_home=1),pub_owner,read,need),
+                                            "incorrect epoch 167 publication charge")
     cycle=exercise(scratch,save(scratch/"HANDOFF.json",proposal),active["new"],Path(active["new"]["program"]).parent,w,shared.LOCK,head)
     proof=dict(revision=revision,interface=contract.interface,previous=contract.previous,previous_iid=route.previous_iid,
                private_mounts=True,price_parent=parent,writer_parent=owner,writer_package=ready["package"],fleet=head,
                price_members=deploy.sealed_values(price),writer_members=deploy.sealed_values(writer),handoff=proposal,
                complete_cutover=cycle,price=proposed,checks=checks,predecessor=old,checkpoint=lane,siblings=siblings,
                projection=contract.additional["held_index_access"],simultaneous_runways=whole["fifth162_simultaneous_runways"],production_started=False)
+    if newest:
+        proof["eighth162"] = eighth
+        proof["publication167"] = publisher
     if successor:
         proof["seventh162"] = dict(booking=booking, observation=observation)
     check_postguard(proof,contract)
