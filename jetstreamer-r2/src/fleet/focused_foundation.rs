@@ -143,8 +143,21 @@ const WINDOW_114971743: WindowScope = WindowScope {
     last: 114_971_743,
 };
 
+const WINDOW_114977106: WindowScope = WindowScope {
+    unit: "horizon-qualify-checkpoint-continuation-266-window-114977106-v1.service",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-114977106-v1",
+    state: "horizon266-window-114971744-114977106-runtime-v1",
+    admitted: "horizon266-window-114977106-admitted-v1",
+    profile_sha: "653f645f78d7c1e5eb62bf70f120e1fe3878847a59adb6245821506c4edaa266",
+    preflight_sha: "71de9f9bbc0a4cfffeb1b5d3d917e703ed7442e6a4776b119aae0b788bd296b2",
+    custody_sha: "56394d9b043c42e685616d7eddf7d61138c1c7eb546e396a8f0699771b89736f",
+    readonly_custody: Some("/var/lib/jetstreamer/horizon266-window-114971744-114977106-static-inputs-v1/custody.json"),
+    first: 114_971_744,
+    last: 114_977_106,
+};
+
 fn window_scope(unit: &str) -> Option<&'static WindowScope> {
-    [&WINDOW_266, &SUCCESSOR_266, &FOLLOWING_266, &FOLLOWING_266_RETRY, &NEXT_HOURLY_266, &WINDOW_114961313, &WINDOW_114966869, &WINDOW_114971743]
+    [&WINDOW_266, &SUCCESSOR_266, &FOLLOWING_266, &FOLLOWING_266_RETRY, &NEXT_HOURLY_266, &WINDOW_114961313, &WINDOW_114966869, &WINDOW_114971743, &WINDOW_114977106]
         .into_iter()
         .find(|scope| scope.unit == unit)
 }
@@ -316,6 +329,13 @@ const SCOPES: &[Scope] = &[
         unit: WINDOW_114971743.unit,
         attempt: "window-114971743-v1",
         state: WINDOW_114971743.state,
+        kind: "epoch266-private-hourly-window",
+    },
+    Scope {
+        epoch: 266,
+        unit: WINDOW_114977106.unit,
+        attempt: "window-114977106-v1",
+        state: WINDOW_114977106.state,
         kind: "epoch266-private-hourly-window",
     },
     Scope {
