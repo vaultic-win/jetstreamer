@@ -55,11 +55,11 @@ def publisher_cases(fleet, allocation):
     return dict(observed=observed, synthetic_phases=phases, refused=checks)
 
 
-def price_cases(price, directory, contract, base, fleet):
-    peer = module(price,KEY+"_peer.py",directory)
+def price_cases(price, directory, contract, base, fleet, *, account=ACCOUNT, prior_account=OLD_ACCOUNT, key=KEY, route=ROUTE, observed_fleet=None):
+    peer = module(price,key+"_peer.py",directory)
     reader = dict(bound=read,idle=lambda unit:None)
     custody = peer["custody"](reader,fleet)
-    need(custody["terminal"] == contract.previous and custody["previous_invocation"] == ROUTE.previous_iid
+    need(custody["terminal"] == contract.previous and custody["previous_invocation"] == route.previous_iid
          and custody["archive_sha256"] == contract.end["archive"]["sha256"] and peer["prior_fleet"](reader,fleet) == fleet,
          "169 predecessor or price projection changed")
     proposed = deepcopy(base)
@@ -73,10 +73,10 @@ def price_cases(price, directory, contract, base, fleet):
     native["required_ram"] -= finalizer_paid
     native["ram_margin"] += finalizer_paid
     peer["checked_reserve"](proposed,True)
-    lane = proposed[ACCOUNT+"_accounting"]
+    lane = proposed[account+"_accounting"]
     need(lane["additional_home"] == (4<<30)+(64<<20) and proposed["required_home"] == base["required_home"]+lane["additional_home"]
          and lane["additional_ram"] == lane["additional_cpu"] == lane["resident_bytes"] == 0
-         and proposed[OLD_ACCOUNT+"_accounting"] == base[OLD_ACCOUNT+"_accounting"]
+         and proposed[prior_account+"_accounting"] == base[prior_account+"_accounting"]
          and proposed["publication167_allocation"] == base["publication167_allocation"], "changed protected accounting")
     # Reuse the signed sibling runways and apply only the new lane to the policy test.
     # The production fixture derives all physical floors independently under its own native booking.
@@ -84,44 +84,44 @@ def price_cases(price, directory, contract, base, fleet):
     need(runway["epoch169"] == 0, "occupied incumbent 169 runway")
     runway["epoch169"] = lane["remaining_output"]
     runway["total"] += runway["epoch169"]
-    proposed[KEY+"_joint_guard_requirement"] = runway["minimum_floor"]+runway["total"]
-    quote, checks = qualification.cases(proposed,peer,module(price,KEY+"_price.py",directory),
-                                        module(price,"fifth162_runways.py",directory),base["fleet"],contract)
+    proposed[key+"_joint_guard_requirement"] = runway["minimum_floor"]+runway["total"]
+    quote, checks = qualification.cases(proposed,peer,module(price,key+"_price.py",directory),
+                                        module(price,"fifth162_runways.py",directory),base["fleet"],contract,observed_fleet=observed_fleet)
     return dict(predecessor=custody, additional_home=lane["additional_home"],checks=checks,
                 simulated_quote={key:quote[key] for key in ("fits","home_margin","ram_margin")})
 
 
-def writer_cases(writer, contract, fleet):
-    prior = SimpleNamespace(FIELD=contract.old["field"], UNIT=ROUTE.previous_unit)
-    live = SimpleNamespace(active=lambda row:bool(row and row["phase"] != "terminal"), current=lambda f:f.get(ROUTE.field))
+def writer_cases(writer, contract, fleet, *, key=KEY, route_type=ROUTE, transition_name="transition_v105"):
+    prior = SimpleNamespace(FIELD=contract.old["field"], UNIT=route_type.previous_unit)
+    live = SimpleNamespace(active=lambda row:bool(row and row["phase"] != "terminal"), current=lambda f:f.get(route_type.field))
     refs = SimpleNamespace(PREVIOUS=contract.previous,PREVIOUS_HELD=contract.info["previous_held"],PREVIOUS_GRANT=contract.info["previous_grant"])
-    held = dict(producer_unit=ROUTE.unit,producer_invocation_id="1"*32)
-    tag = dict(path=str(ROUTE.base/"split-v1/HELD_OWNER.json"),sha256=sha256(json_bytes(held)).hexdigest())
+    held = dict(producer_unit=route_type.unit,producer_invocation_id="1"*32)
+    tag = dict(path=str(route_type.base/"split-v1/HELD_OWNER.json"),sha256=sha256(json_bytes(held)).hexdigest())
     def checked(pin):
         return held if pin == tag else read(pin)
-    route = functions(writer,KEY+"_route",("legacy_fleet","ours","previous"),live=live,refs=refs,prior=prior,
-                      checked=checked,need=need,FIELD=ROUTE.field,UNIT=ROUTE.unit,OLD_IID=ROUTE.previous_iid)
-    route.UNIT,route.OLD_IID,route.live=ROUTE.unit,ROUTE.previous_iid,live
+    route = functions(writer,key+"_route",("legacy_fleet","ours","previous"),live=live,refs=refs,prior=prior,
+                      checked=checked,need=need,FIELD=route_type.field,UNIT=route_type.unit,OLD_IID=route_type.previous_iid)
+    route.UNIT,route.OLD_IID,route.live=route_type.unit,route_type.previous_iid,live
     actual = route.previous(fleet)
     active = fleet["actual_active_private_diagnostics"]
     protected = {r["unit"]["Id"]:dict(unit=r["unit"]["Id"],iid=r["unit"]["InvocationID"],pid=r["unit"]["MainPID"],
                                       intent=r["held_owner"]) for r in active}
     def previous(view):
         need(view==fleet, "169 projection changed signed siblings or canonical producers")
-        return protected.copy(),{ROUTE.previous_unit:ROUTE.previous_iid}
-    transition = functions(writer,"transition_v105",("native_assignments",),route=route,prior=SimpleNamespace(native_assignments=previous),
+        return protected.copy(),{route_type.previous_unit:route_type.previous_iid}
+    transition = functions(writer,transition_name,("native_assignments",),route=route,prior=SimpleNamespace(native_assignments=previous),
                            checked=checked,need=need)
     parked,closed = transition.native_assignments(fleet)
-    row = dict(epoch=169,phase="worker",unit=dict(Id=ROUTE.unit,InvocationID=held["producer_invocation_id"],MainPID="123"),
+    row = dict(epoch=169,phase="worker",unit=dict(Id=route_type.unit,InvocationID=held["producer_invocation_id"],MainPID="123"),
                producer_invocation_id=held["producer_invocation_id"],held_owner=tag,actor=held,guard=True,release=True,
                canonical_replay_claimed=False,archive_publication_authorized=False,resource_credit_bytes=0)
-    with_worker = dict(fleet,**{ROUTE.field:row},actual_active_private_diagnostics=active+[row])
+    with_worker = dict(fleet,**{route_type.field:row},actual_active_private_diagnostics=active+[row])
     running,still_closed = transition.native_assignments(with_worker)
-    need(parked==protected and closed==still_closed and closed[ROUTE.previous_unit]==actual["producer_invocation_id"]
-         and running==protected|{ROUTE.unit:dict(unit=ROUTE.unit,iid=row["producer_invocation_id"],pid="123",intent=tag)}
+    need(parked==protected and closed==still_closed and closed[route_type.previous_unit]==actual["producer_invocation_id"]
+         and running==protected|{route_type.unit:dict(unit=route_type.unit,iid=row["producer_invocation_id"],pid="123",intent=tag)}
          and route.legacy_fleet(route.legacy_fleet(with_worker)) == fleet,"changed native 169 turnover or protected assignments")
     bad = dict(row,guard=None)
-    without_guard = dict(fleet,**{ROUTE.field:bad},actual_active_private_diagnostics=active+[bad])
+    without_guard = dict(fleet,**{route_type.field:bad},actual_active_private_diagnostics=active+[bad])
     return dict(private_siblings=sorted(protected),canonical=[r["unit"]["Id"] for r in fleet["actual_executing_replays"]],
                 terminal_invocation=actual["producer_invocation_id"],unguarded=refused(lambda:transition.native_assignments(without_guard),
                                                                                      "crossing its release"))
