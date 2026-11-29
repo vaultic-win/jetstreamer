@@ -1,0 +1,46 @@
+{
+  "audit": "/var/lib/jetstreamer/horizon_runtime_data/epoch168-closed-trace-retirement-20261129-v1/retirement.jsonl",
+  "inactive_units": [
+    "horizon-qualify-168-trace-local3-20261120-v1.service",
+    "horizon-guard-168-trace-local3-20261120-v1.service",
+    "horizon-guard-168-trace-local3-20261120-v1.timer"
+  ],
+  "inventory_binary": {
+    "path": "/var/lib/jetstreamer/horizon_runtime_data/epoch145-publication-20261121-v1/uploader-tools/jetstreamer-r2",
+    "sha256": "eb448ede557144f04446dbe00a2d2ec7ad88c934a7a227797d0569a15307a904"
+  },
+  "no_staged_consumers_confirmed": true,
+  "obsolete_local_files_authorized": true,
+  "proofs": [
+    {
+      "epoch": 168,
+      "receipt": {
+        "path": "/var/lib/jetstreamer/horizon_runtime_data/epoch168-exact-publication-v1/publication-receipts/epoch-168.r2.json",
+        "sha256": "ac3cf4babbb8e49559411d4a8db83b7b992da8cbc148e70aef57bfb35ba8634c"
+      }
+    }
+  ],
+  "remote_mutations": false,
+  "schema": "horizon-retire-completed-v1",
+  "targets": [
+    {
+      "epoch": 168,
+      "identity": {
+        "blocks": 82452032,
+        "ctime": 1795249077,
+        "ctime_ns": 620618153,
+        "dev": 64512,
+        "gid": 1003,
+        "ino": 104804528,
+        "len": 42215375916,
+        "mode": 33152,
+        "mtime": 1795249077,
+        "mtime_ns": 620618153,
+        "nlink": 1,
+        "uid": 1001
+      },
+      "path": "/home/sol/.jetstreamer-private/epoch168-standard-lane-20261109-v1/replacement-local1-20261110-v1/trace-local3-20261120-v1/epoch-168.diagnostic.jet",
+      "reason": "Closed trace partial superseded by the complete verified archive. Its native transaction diagnostic and producer log remain in custody."
+    }
+  ]
+}

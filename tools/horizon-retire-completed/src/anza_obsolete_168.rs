@@ -1,6 +1,9 @@
 //! Retire the obsolete original epoch 168 partial after full R2 publication.
 use super::*;
 
+#[path = "anza_obsolete_168_trace.rs"]
+mod trace;
+
 const PARTIAL: &str = concat!(
     "/home/sol/.jetstreamer-private/epoch168-standard-lane-20261109-v1/private/",
     "destination-38f108e9d00d485f8ed68d9e7caaeb0a1570f35891271acc1ddc6e75b942e5ad/",
@@ -28,6 +31,9 @@ const HISTORICAL: [(&str, &str, &str); 2] = [
 ];
 
 pub(super) fn is_target(t: &Target) -> bool {
+    if trace::is_target(t) {
+        return true;
+    }
     let s = &t.identity;
     t.epoch == 168
         && t.path == Path::new(PARTIAL)
@@ -72,7 +78,10 @@ fn proved(path: PathBuf, sha256: &str) -> Result<Value> {
     )?)?)
 }
 
-pub(super) fn check_owners() -> Result<()> {
+pub(super) fn check_owners(t: &Target) -> Result<()> {
+    if trace::is_target(t) {
+        return trace::check_owners();
+    }
     let old = proved(
         PathBuf::from(OLD),
         "e3544bbcdfca22fc36f26df9d57ebfe46c1bc8ccab0b7e6b0e8a354b21e5e7e7",
@@ -124,6 +133,11 @@ pub(super) fn check_owners() -> Result<()> {
         );
     }
 
+    let names = HISTORICAL.map(|(unit, _, _)| unit);
+    check_staged(&[RUN], &names)
+}
+
+fn check_staged(patterns: &[&str], allowed: &[&str]) -> Result<()> {
     let roots = [
         "/etc/systemd/system",
         "/run/systemd/system",
@@ -144,9 +158,11 @@ pub(super) fn check_owners() -> Result<()> {
         "--no-ignore",
         "--files-with-matches",
         "--fixed-strings",
-        "--",
-        RUN,
     ]);
+    for pattern in patterns {
+        command.args(["-e", *pattern]);
+    }
+    command.arg("--");
     for root in roots {
         if Path::new(root).try_exists()? {
             command.arg(root);
@@ -160,7 +176,7 @@ pub(super) fn check_owners() -> Result<()> {
     );
     for reference in String::from_utf8(scan.stdout)?.lines() {
         ensure!(
-            HISTORICAL.iter().any(|(unit, _, _)| {
+            allowed.iter().any(|unit| {
                 Path::new(reference) == Path::new("/run/systemd/transient").join(unit)
             }),
             "unreviewed staged 168 owner {reference}"
@@ -205,7 +221,9 @@ pub(super) fn verify_delivery_and_scope(p: &Plan, lock: &File) -> Result<()> {
             && receipt["archive_sha256"] == ARCHIVE_SHA
             && receipt["archive_length"] == 121787223572_u64
             && receipt["remote_sha256_readback"] == true
-            && local["source_archive"] != PARTIAL,
+            && local["source_archive"]
+                .as_str()
+                .is_some_and(|source| Path::new(source) != p.targets[0].path),
         "obsolete body is not superseded by the independently verified archive"
     );
     for b in [
@@ -216,6 +234,11 @@ pub(super) fn verify_delivery_and_scope(p: &Plan, lock: &File) -> Result<()> {
     ] {
         let pin: Bound = serde_json::from_value(b.clone())?;
         bound(&pin, LIMIT)?;
+    }
+    if trace::is_target(&p.targets[0]) {
+        trace::check_plan(p)?;
+        trace::compare_rosters()?;
+        return trace::check_owners();
     }
     let old = proved(
         PathBuf::from(OLD),
@@ -238,5 +261,5 @@ pub(super) fn verify_delivery_and_scope(p: &Plan, lock: &File) -> Result<()> {
             ]),
         "old archive identity differs from original stop receipt"
     );
-    check_owners()
+    check_owners(&p.targets[0])
 }

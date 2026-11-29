@@ -1048,7 +1048,7 @@ fn run() -> Result<()> {
         }
         #[cfg(feature = "anza-obsolete-168")]
         if t.epoch == 168 {
-            anza_obsolete_168::check_owners()?;
+            anza_obsolete_168::check_owners(t)?;
         }
         inactive(&p.inactive_units)?;
         scan_consumers(std::slice::from_ref(t))?;
