@@ -12,6 +12,15 @@ const UPLOADER: &str =
     "/home/sol/.jetstreamer-private/horizon-r2-reader-example-equivalence-v1/jetstreamer-r2";
 const UPLOADER_SHA: &str = "0e707d8da4d33f006d6be030eb4733331b10b631b217e68473700ec8d7ae732b";
 
+fn publication_json(reference: &Bound, name: &str) -> Result<Value> {
+    ensure!(
+        reference.path == Path::new(STATE).join(name),
+        "foreign epoch 226 publication metadata: {name}"
+    );
+    trusted_parents(&reference.path)?;
+    Ok(serde_json::from_slice(&reference.bytes(true)?)?)
+}
+
 fn route(handoff: &Value) -> Result<()> {
     let state = Path::new(STATE);
     let view = state.join("view");
@@ -58,11 +67,7 @@ pub(super) fn claim() -> Result<Bound> {
 
 pub(super) fn booked(booking: &Value, fit: &Value, launch: &Value) -> Result<bool> {
     let reference = binding(&booking["handoff"])?;
-    ensure!(
-        reference.path == Path::new(STATE).join("handoff.json"),
-        "foreign epoch 226 delivery handoff"
-    );
-    let handoff = reference.sealed()?;
+    let handoff = publication_json(&reference, "handoff.json")?;
     route(&handoff)?;
     let quote = &fit["assembly_226_delivery_quote"];
     let inventory = &booking["authenticated_missing_pair"];
@@ -152,7 +157,7 @@ pub(super) fn preparation(n: &mut Native) -> Result<Bound> {
         &path,
         hash(&path).context("epoch 226 upload handoff is pending independent verification")?,
     );
-    let handoff = reference.sealed()?;
+    let handoff = publication_json(&reference, "handoff.json")?;
     route(&handoff)?;
     let artifact = &handoff["artifact"];
     verification_closed(n, artifact)?;
@@ -176,7 +181,7 @@ pub(super) fn preparation(n: &mut Native) -> Result<Bound> {
                 }),
         "epoch 226 verified source changed before delivery pricing"
     );
-    let plan = binding(&handoff["reader_plan"])?.sealed()?;
+    let plan = publication_json(&binding(&handoff["reader_plan"])?, "reader-plan.json")?;
     ensure!(
         plan["schema"] == "horizon-current-reader-plan-v1"
             && plan["epoch_expectations"]["226"] == artifact["expectation"]
