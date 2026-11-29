@@ -1,0 +1,81 @@
+--- a/cycle.py
++++ b/cycle.py
+@@ -406,6 +406,25 @@
+     return reference, release
+ 
+ 
++def epoch230_following_lifecycle():
++    _, state, _ = diagnostic296_meter.attempt_paths(diagnostic296_meter.FOLLOWING_REPLAY_230)
++    reference = sealed_226_file(state / "installed-lifecycle.json")
++    release = bound(reference)
++    assert release["schema"] == "foundation-epoch230-following-lifecycle-installation-v1"
++    assert release["publication_authorized"] is False and release["admission_authorized"] is False
++    assert release["controller"] == sealed_226_file(Path(__file__))
++    assert release["adapter"] == sealed_226_file(Path(diagnostic296_meter.__file__))
++    assert release["status"] == sealed_226_file(Path(focused_foundation_status.__file__))
++    assert release["closed_status"] == sealed_226_file(T / "seven_status.py")
++    assert release["previous_controller"] == sealed_226_file(T / "cycle.py.before-following230")
++    assert release["previous_adapter"] == sealed_226_file(T / "diagnostic296_meter.py.before-following230")
++    assert release["preflight"] == sealed_226_file(state / "preflight.json")
++    assert release["preflight"]["sha256"] == diagnostic296_meter.FOLLOWING_REPLAY_230_PREFLIGHT_SHA
++    assert release["profile"] == sealed_226_file(state / "profile.json")
++    assert release["profile"]["sha256"] == diagnostic296_meter.FOLLOWING_REPLAY_230_PROFILE_SHA
++    return reference, release
++
++
+ def epoch260_native_status_release():
+     root = V / "horizon260-native-status-cadence-v1"
+     acceptance = root / "acceptance.json"
+@@ -415,7 +434,9 @@
+     assert release["schema"] == "foundation-epoch260-native-status-release-v1"
+     assert release["publication_authorized"] is False
+     assert release["cycle"] == sealed_226_file(root / "cycle.py")
+-    assert release["cycle"]["sha256"] == sealed_226_file(Path(__file__))["sha256"]
++    if release["cycle"]["sha256"] != sealed_226_file(Path(__file__))["sha256"]:
++        _, following = epoch230_following_lifecycle()
++        assert following["previous_controller"]["sha256"] == release["cycle"]["sha256"]
+     assert release["previous_controller"]["sha256"] == sealed_226_file(T / "cycle.py.before-260-native-status")["sha256"]
+     assert release["previous_native_binding"] == sealed_226_file(T / "native_binding_replays.py")
+     assert release["native_binding"] == sealed_226_file(T / "native_binding_replays_260.py")
+@@ -453,7 +474,9 @@
+         assert epoch260_delivery_release()["previous_cycle"] == release["cycle"]
+     assert release["previous_cycle"]["sha256"] == sealed_226_file(T / "cycle.py.before-window-114995346")["sha256"]
+     assert release["adapter"] == sealed_226_file(root / "diagnostic296_meter.py")
+-    assert release["adapter"]["sha256"] == sealed_226_file(Path(diagnostic296_meter.__file__))["sha256"]
++    if release["adapter"]["sha256"] != sealed_226_file(Path(diagnostic296_meter.__file__))["sha256"]:
++        _, following = epoch230_following_lifecycle()
++        assert following["previous_adapter"]["sha256"] == release["adapter"]["sha256"]
+     assert release["adapter_before"]["sha256"] == sealed_226_file(T / "diagnostic296_meter.py.before-window-114995346")["sha256"]
+     _, state, _ = diagnostic296_meter.attempt_paths(diagnostic296_meter.WINDOW_114995346)
+     assert release["preflight"] == sealed_226_file(state / "preflight.json")
+@@ -1822,6 +1845,13 @@
+         fleet_image = Path(delivery261.image("fleet", "jetstreamer-r2", 260))
+         delivery261.register_fleet(plan, delivery_260, bool(cfg.get(claim_key(260))) and 260 not in closed, add, 260)
+         cohort += "-delivery260"
++    following_ref, following = epoch230_following_lifecycle()
++    predecessor = next(item for item in following["previous_fleet_images"] if Path(item["path"]) == fleet_image)
++    assert publication_handoff.checked_image(predecessor) == str(fleet_image)
++    fleet_image = Path(publication_handoff.checked_image(following["fleet"]))
++    diagnostic296_meter.register_following_230(plan)
++    add(plan["gates"]["230"], following_ref, following["preflight"])
++    cohort += "-following230"
+     active_private_intervals = set()
+     for ordinal, cohort_label in ((2, "-private141"), (3, "-private141-third"), (4, "-private141-fourth"), (5, "-private141-fifth"), (6, "-private141-sixth"), (7, "-private141-seventh"), (8, "-private141-eighth")):
+         interval141_launch = V / f"horizon141-foundation-interval{ordinal}-runtime-v1/replay-launch.json"
+--- a/seven_status.py
++++ b/seven_status.py
+@@ -9,12 +9,12 @@
+ 
+ def closed_230_comparison(intent):
+     from focused_foundation_status import (
+-        RETRY_NEXT_V1627_UNIT, SUCCESSOR_230_UNIT, closed_retry_230_comparison,
++        FOLLOWING_230_UNIT, RETRY_NEXT_V1627_UNIT, SUCCESSOR_230_UNIT, closed_retry_230_comparison,
+         closed_successor_230_comparison,
+     )
+     if intent['owner']['Id'] == RETRY_NEXT_V1627_UNIT:
+         return closed_retry_230_comparison(intent)
+-    if intent['owner']['Id'] == SUCCESSOR_230_UNIT:
++    if intent['owner']['Id'] in (SUCCESSOR_230_UNIT, FOLLOWING_230_UNIT):
+         return closed_successor_230_comparison(intent)
+     adjacent = intent['owner']['Id'] == 'horizon-qualify-230-adjacent-99445304-v1.service'
+     if adjacent:

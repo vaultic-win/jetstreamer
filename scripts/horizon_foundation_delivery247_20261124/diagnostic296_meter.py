@@ -21,6 +21,9 @@ RETRY_NEXT_V1627_230_PREFLIGHT_SHA = "c091acc448841a3051c5954347f478d749d1c9766c
 SUCCESSOR_REPLAY_230 = "successor-99516304-v1"
 SUCCESSOR_REPLAY_230_PROFILE_SHA = "5a3fbf5e9cc3289a374a2cf54b6b78f3dfa859bb92d54b75625ea1f3daa204a2"
 SUCCESSOR_REPLAY_230_PREFLIGHT_SHA = "a91b6d9623091e5e4e830f9889fc3d4d4f814947b804d5e01d5070845c594d0e"
+FOLLOWING_REPLAY_230 = "following-99524336-v1"
+FOLLOWING_REPLAY_230_PROFILE_SHA = "a2c08987ff645aefaff152f9e03a7e2f512c23ef2f2c5d3ea46fc6e11a586fe1"
+FOLLOWING_REPLAY_230_PREFLIGHT_SHA = "71c1218c2a81e272396f86ca9d91423b40e4ccdd0b122a387e8653d9b81a7c2b"
 RESTORE = "native-restore-v1"
 RESTORE_260 = "native-restore-260-v1"
 OVERLAP_266 = "hourly-overlap-114929697-v1"
@@ -128,6 +131,8 @@ FOCUSED = {
     RETRY_NEXT_V1627_230: (230, "horizon230-next-v1627-retry-runtime-v2", "epoch230-private-next-v1627-worker-retry"),
     SUCCESSOR_REPLAY_230: (230, "horizon230-successor-99516304-runtime-v1",
                            "epoch230-private-successor-99516304-window"),
+    FOLLOWING_REPLAY_230: (230, "horizon230-following-99524336-runtime-v1",
+                           "epoch230-private-following-99524336-window"),
     RESTORE: (258, "horizon258-native-restore-runtime-v1", "epoch258-private-native-restore"),
     RESTORE_260: (260, "horizon260-native-restore-runtime-v1", "epoch260-private-native-restore"),
     OVERLAP_266: (266, "horizon266-hourly-overlap-114929697-runtime-v1", "epoch266-private-hourly-overlap"),
@@ -238,6 +243,17 @@ def registration(version):
         assert admission["preflight"] == {
             "path": str(state / "preflight.json"), "sha256": SUCCESSOR_REPLAY_230_PREFLIGHT_SHA}
         assert admission["schema"] == "foundation-epoch230-focused-admission-v1"
+    if version == FOLLOWING_REPLAY_230:
+        assert profile_ref["sha256"] == FOLLOWING_REPLAY_230_PROFILE_SHA
+        assert admission["preflight"] == {
+            "path": str(state / "preflight.json"), "sha256": FOLLOWING_REPLAY_230_PREFLIGHT_SHA}
+        assert admission["schema"] == "foundation-epoch230-focused-admission-v1"
+        assert row["bootstrap_custody"] == profile["bootstrap_custody"]
+        release = bound(row["guard_release_fit"])
+        assert release["schema"] == "foundation-epoch230-following-guard-release-fit-v1"
+        assert release["invocation_id"] == row["invocation_id"]
+        assert release["roster"] == admission["roster"] and release["guard_plan"] == row["guard_plan"]
+        assert release["publication_authorized"] is False
     if version in WINDOWS_266:
         release = bound(row["guard_release_fit"])
         plan = bound(row["node_plan"])
@@ -355,7 +371,8 @@ def register(plan, ordinary_replay=False, include_focused=True):
     }
     for version in ATTEMPTS:
         if version in WINDOWS_266 or version in (
-            PREDECESSOR_266, ADJACENT_230, NEXT_V1627_230, RETRY_NEXT_V1627_230, SUCCESSOR_REPLAY_230
+            PREDECESSOR_266, ADJACENT_230, NEXT_V1627_230, RETRY_NEXT_V1627_230,
+            SUCCESSOR_REPLAY_230, FOLLOWING_REPLAY_230,
         ):
             continue
         epoch = FOCUSED.get(version, (296,))[0]
@@ -398,6 +415,10 @@ def register_retry_next_v1627_230(plan):
 
 def register_successor_230(plan):
     register_attempt(plan, SUCCESSOR_REPLAY_230, ordinary_replay=False, include_focused=True)
+
+
+def register_following_230(plan):
+    register_attempt(plan, FOLLOWING_REPLAY_230, ordinary_replay=False, include_focused=True)
 
 
 def register_next_hourly_266(plan):

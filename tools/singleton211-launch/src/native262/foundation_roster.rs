@@ -2323,6 +2323,7 @@ fn measure(
     let mut closed_v1627_230 = None;
     let mut closed_retry_next_v1627_230 = None;
     let mut closed_successor_230 = None;
+    let mut closed_following_230 = None;
     let mut closed_adjacent_230 = None;
     let mut closed_overlap_266 = None;
     let mut closed_predecessor_266 = None;
@@ -2405,6 +2406,14 @@ fn measure(
         && let Some(proof) = focused::window_230_drained(n, &rows[index])?
     {
         closed_successor_230 = Some((rows.remove(index), proof));
+    }
+    if quote.is_some() && !live_replays.contains_key(&230)
+        && let Some(index) = rows.iter().position(|row| {
+            row["epoch"] == 230 && row["producer"]["Id"] == FOLLOWING_REPLAY_230.unit
+        })
+        && let Some(proof) = focused::window_230_drained(n, &rows[index])?
+    {
+        closed_following_230 = Some((rows.remove(index), proof));
     }
     if quote.is_some() && !live_replays.contains_key(&230)
         && let Some(index) = rows.iter().position(|row| {
@@ -2790,6 +2799,13 @@ fn measure(
     ];
     for replay in live_replays.values() {
         require_disjoint_cpus(epoch, exclusive, replay.unit, &replay.owner)?;
+        if replay.unit == FOLLOWING_REPLAY_230.unit {
+            replay296::verify_cpu_group(FOLLOWING_REPLAY_230.cpus, &following_replay_group)?;
+            ensure!(
+                exclusive.is_disjoint(&following_replay_group),
+                "epoch {epoch} overlaps the active epoch 230 following replay physical cores"
+            );
+        }
         if [NEXT_HOURLY_266.unit, WINDOW_114961313.unit, WINDOW_114966869.unit, WINDOW_114971743.unit, WINDOW_114977106.unit, WINDOW_114982600.unit, WINDOW_114988960.unit, WINDOW_114995346.unit].contains(&replay.unit) {
             replay296::verify_cpu_group(NEXT_HOURLY_266.cpus, &next_hourly_266_exclusive)?;
             ensure!(
@@ -2981,7 +2997,7 @@ fn measure(
             "epoch 230 v1.6.27 terminal changed during roster binding"
         );
     }
-    for (row, proof) in [&closed_retry_next_v1627_230, &closed_successor_230]
+    for (row, proof) in [&closed_retry_next_v1627_230, &closed_successor_230, &closed_following_230]
         .into_iter()
         .flatten()
     {
@@ -3102,9 +3118,12 @@ fn measure(
     let verification_226_disk = active_verifier_226.as_ref().map_or(0, |_| assembly226::RECEIPTS);
     let restore_266_disk = active_restore_266.as_ref().map_or(0, |_| restore266::RECEIPT_DISK);
     let interval_141_disk = active_interval_141.len() as u64 * interval141::DISK;
-    let shares_suffix = copy_230 || verify_230 || next_266 || matches!(&quote, Some(Quote::Focused(scope, _))
-        if bridge_windows.contains(&scope.unit) || scope.epoch == 266)
-        || live_replays.get(&230).is_some_and(|replay| bridge_windows.contains(&replay.unit))
+    let shares_suffix = copy_230 || verify_230 || following_replay_230 || next_266
+        || matches!(&quote, Some(Quote::Focused(scope, _))
+            if bridge_windows.contains(&scope.unit) || scope.epoch == 266)
+        || live_replays.get(&230).is_some_and(|replay| {
+            replay.unit == FOLLOWING_REPLAY_230.unit || bridge_windows.contains(&replay.unit)
+        })
         || live_replays.contains_key(&266);
     let suffix_quote = matches!(&quote, Some(Quote::Suffix226(_) | Quote::Suffix226Preview));
     let suffix_active = live_replays.get(&226).is_some_and(|lane| lane.unit == suffix226::UNIT);
@@ -3370,6 +3389,7 @@ fn measure(
         "closed_v1627_230_replay":closed_v1627_230.map(|(_, proof)| proof),
         "closed_retry_next_v1627_230_replay":closed_retry_next_v1627_230.map(|(_, proof)| proof),
         "closed_successor_230_replay":closed_successor_230.map(|(_, proof)| proof),
+        "closed_following_230_replay":closed_following_230.map(|(_, proof)| proof),
         "closed_adjacent_230_replay":closed_adjacent_230.map(|(_, proof)| proof),
         "closed_overlap_266_replay":closed_overlap_266.map(|(_, proof)| proof),
         "closed_predecessor_266_replay":closed_predecessor_266.map(|(_, proof)| proof),

@@ -49,6 +49,9 @@ RETRY_NEXT_V1627_REGISTRATION = V / "horizon230-next-v1627-retry-runtime-v2/cade
 RETRY_NEXT_V1627_UNIT = "horizon-qualify-230-next-v1627-99468089-v2.service"
 SUCCESSOR_230_REGISTRATION = V / "horizon230-successor-99516304-runtime-v1/cadence-registration.json"
 SUCCESSOR_230_UNIT = "horizon-qualify-230-successor-99516304-v1.service"
+SUCCESSOR_230_TERMINAL_SHA = "bfbe32883090db61ddefdd7965b3a5ec0b1f5f719510f3f9abb5da45c6f08b5f"
+FOLLOWING_230_REGISTRATION = V / "horizon230-following-99524336-runtime-v1/cadence-registration.json"
+FOLLOWING_230_UNIT = "horizon-qualify-230-following-99524336-v1.service"
 
 NEXT_V1627_REGISTRATIONS = {
     NEXT_V1627_UNIT: NEXT_V1627_REGISTRATION,
@@ -110,17 +113,30 @@ def closed_retry_230_comparison(intent):
 
 
 def closed_successor_230_comparison(intent):
-    terminal_ref = {
-        "path": str(SUCCESSOR_230_REGISTRATION.parent / "terminal.json"),
-        "sha256": "bfbe32883090db61ddefdd7965b3a5ec0b1f5f719510f3f9abb5da45c6f08b5f",
-    }
+    unit = intent["owner"]["Id"]
+    if unit == SUCCESSOR_230_UNIT:
+        terminal_ref = {
+            "path": str(SUCCESSOR_230_REGISTRATION.parent / "terminal.json"),
+            "sha256": SUCCESSOR_230_TERMINAL_SHA,
+        }
+        schema = "foundation-epoch230-successor-drain-v1"
+        native_window = (99516305, 99524336, 8032)
+        preceding_positions = 78871
+    else:
+        assert unit == FOLLOWING_230_UNIT
+        path = FOLLOWING_230_REGISTRATION.parent / "terminal.json"
+        assert path.resolve() == path and path.stat().st_uid == 0 and not path.stat().st_mode & 0o222
+        terminal_ref = ref(path)
+        schema = "foundation-epoch230-following-drain-v1"
+        native_window = (99524337, 99532078, 7742)
+        preceding_positions = 86903
     closed = bound(terminal_ref)
     launch = bound(closed["launch"])
     native = bound(closed["native_terminal"])
-    assert closed["schema"] == "foundation-epoch230-successor-drain-v1"
+    assert closed["schema"] == schema
     assert closed["state"] == "local-segment-committed" and closed["guard_drained"]
     assert closed["publication_authorized"] is native["publication_authorized"] is False
-    assert intent["owner"]["Id"] == launch["unit"] == closed["unit"] == native["unit"] == SUCCESSOR_230_UNIT
+    assert launch["unit"] == closed["unit"] == native["unit"] == unit
     assert intent["owner"]["InvocationID"] == launch["invocation_id"] == closed["invocation_id"] == native["invocation_id"]
     assert closed["launch"] in intent["evidence"] and native["launch"] == closed["launch"]
     assert native["pid1_exit"] == closed["pid1_exit"]
@@ -128,34 +144,41 @@ def closed_successor_230_comparison(intent):
     assert native["native_manifest_complete_verified"]
     edges = native["adjacent_checkpoints"]
     assert edges["bootstrap_consensus_fields_match"] and edges["terminal_blockhash_matches"]
-    assert (native["first_slot"], native["last_slot"], native["slot_count"]) == (99516305, 99524336, 8032)
-    assert native["terminal_checkpoint"]["slot"] == 99524336 and native["terminal_checkpoint"]["slot_complete"]
+    assert (native["first_slot"], native["last_slot"], native["slot_count"]) == native_window
+    assert native["terminal_checkpoint"]["slot"] == native_window[1] and native["terminal_checkpoint"]["slot_complete"]
     manager = bound(closed["pid1_exit"])["properties"]
     assert (manager["ExecMainCode"], manager["ExecMainStatus"], manager["Result"]) == ("1", "0", "success")
-    assert manager["Id"] == SUCCESSOR_230_UNIT and manager["InvocationID"] == closed["invocation_id"]
+    assert manager["Id"] == unit and manager["InvocationID"] == closed["invocation_id"]
     runtime = int(manager["ExecMainExitTimestampMonotonic"]) - int(manager["ExecMainStartTimestampMonotonic"])
     assert runtime > 0
 
     forecast = intent["forecast"]
     first, last = forecast["remaining_slot_range"]
     retained = forecast["completed_window_positions"]
-    assert (first, last, retained, forecast["window_positions_credited"]) == (99437434, 99791404, 78871, 0)
+    assert (first, last, retained, forecast["window_positions_credited"]) == (99437434, 99791404, preceding_positions, 0)
     assert first + retained == native["first_slot"]
     remaining = last - native["last_slot"]
     seconds = (math.ceil(remaining / forecast["replay_slots_per_sec"])
                + forecast["repair_and_turnover_seconds"] + forecast["delivery_seconds"])
     preparation = dict(phase="verification", jet_size_bytes=native["archive"]["identity"]["bytes"],
                        elapsed_execution_millis=runtime // 1000, estimated_remaining_millis=seconds * 1000)
-    basis = ("The successor verified 8,032 positions through slot 99,524,336 and exited cleanly. "
+    basis = (f"The replay verified {native_window[2]:,} positions through slot {native_window[1]:,} and exited cleanly. "
              "The estimate credits the checkpoint-bound window and retains the measured replay rate "
              "and the existing allowances for input acquisition, turnover, verification and delivery.")
-    return [terminal_ref, closed["native_terminal"], closed["pid1_exit"], edges["finalized_edges"]], preparation, basis
+    edge_ref = edges["finalized_edges"] if unit == SUCCESSOR_230_UNIT else edges["source_window"]
+    bound(edge_ref)
+    return [terminal_ref, closed["native_terminal"], closed["pid1_exit"], edge_ref], preparation, basis
 
 
 def registration_for_sample(epoch, sample):
     if epoch != 230:
         return REGISTRATIONS[epoch]
     units = {row["producer_unit"] for row in sample["diagnostic_replays"]}
+    if FOLLOWING_230_UNIT in units:
+        assert FOLLOWING_230_REGISTRATION.is_file()
+        assert units.isdisjoint((SUCCESSOR_230_UNIT, *NEXT_V1627_REGISTRATIONS, ADJACENT_UNIT, V1627_UNIT,
+                                FIRST_7871_UNIT, "horizon-qualify-230-middle-hourly-second-v1.service"))
+        return FOLLOWING_230_REGISTRATION
     if SUCCESSOR_230_UNIT in units:
         assert SUCCESSOR_230_REGISTRATION.is_file()
         assert units.isdisjoint((*NEXT_V1627_REGISTRATIONS, ADJACENT_UNIT, V1627_UNIT, FIRST_7871_UNIT,
@@ -255,7 +278,7 @@ def placement(epoch, sample):
                  "sha256": "52d1e4fb7ab373cebba7994a7a0b4cdb2f0b27570b00a32d081833131bc3d9ff"}
     first, last = bound(remaining)["remaining_replay"]
     profile = bound(launch["profile"])
-    if registration == SUCCESSOR_230_REGISTRATION:
+    if registration in (SUCCESSOR_230_REGISTRATION, FOLLOWING_230_REGISTRATION):
         window_start, window_end = profile["range"]
     else:
         window = profile if registration == ADJACENT_REGISTRATION else profile["replay_bounds"]
@@ -271,8 +294,10 @@ def placement(epoch, sample):
         retained = closed["last_slot"] - closed["first_slot"] + 1
         assert retained == closed["slot_count"] == 39522
         evidence.append(closed_ref)
-    elif registration in (*NEXT_V1627_REGISTRATIONS.values(), SUCCESSOR_230_REGISTRATION):
-        if registration == SUCCESSOR_230_REGISTRATION:
+    elif registration in (*NEXT_V1627_REGISTRATIONS.values(), SUCCESSOR_230_REGISTRATION, FOLLOWING_230_REGISTRATION):
+        if registration == FOLLOWING_230_REGISTRATION:
+            assert launch["unit"] == FOLLOWING_230_UNIT and (window_start, window_end) == (99524337, 99532078)
+        elif registration == SUCCESSOR_230_REGISTRATION:
             assert launch["unit"] == SUCCESSOR_230_UNIT and (window_start, window_end) == (99516305, 99524336)
         else:
             assert registration == NEXT_V1627_REGISTRATIONS[launch["unit"]]
@@ -298,7 +323,7 @@ def placement(epoch, sample):
             assert closed["slot_count"] == bounds[1] - bounds[0] + 1
             retained += closed["slot_count"]
             evidence.append(closed_ref)
-        if registration == SUCCESSOR_230_REGISTRATION:
+        if registration in (SUCCESSOR_230_REGISTRATION, FOLLOWING_230_REGISTRATION):
             retry_ref = {"path": str(RETRY_NEXT_V1627_REGISTRATION.parent / "terminal.json"),
                          "sha256": "5655121e77fdff95edf304705d035afc14cc12f598272af89e2e694f2f0c1cf0"}
             retry = bound(retry_ref)
@@ -309,6 +334,19 @@ def placement(epoch, sample):
             assert (native["first_slot"], native["last_slot"], native["slot_count"]) == (99468090, 99476782, 8693)
             evidence.extend((retry_ref, retry["native_terminal"]))
             retained += native["slot_count"]
+        if registration == FOLLOWING_230_REGISTRATION:
+            previous = profile["prior_terminal"]
+            assert previous == {
+                "path": str(SUCCESSOR_230_REGISTRATION.parent / "terminal.json"),
+                "sha256": SUCCESSOR_230_TERMINAL_SHA,
+            }
+            closed = bound(previous)
+            native = bound(closed["native_terminal"])
+            assert closed["guard_drained"] and closed["state"] == "local-segment-committed"
+            assert native["native_manifest_complete_verified"] and native["producer_drained"]
+            assert (native["first_slot"], native["last_slot"], native["slot_count"]) == (99516305, 99524336, 8032)
+            retained += native["slot_count"]
+            evidence.extend((previous, closed["native_terminal"]))
     elif registration in (V1627_REGISTRATION, ADJACENT_REGISTRATION):
         if registration == ADJACENT_REGISTRATION:
             assert launch["unit"] == ADJACENT_UNIT and (window_start, window_end) == (99445305, 99461591)
@@ -339,7 +377,7 @@ def placement(epoch, sample):
     rate = 1.6
     allowance = 12 * 3600
     private_uncredited = (V1627_REGISTRATION, ADJACENT_REGISTRATION, *NEXT_V1627_REGISTRATIONS.values(),
-                          SUCCESSOR_230_REGISTRATION)
+                          SUCCESSOR_230_REGISTRATION, FOLLOWING_230_REGISTRATION)
     canonical_credit = 0 if registration in private_uncredited else accepted
     seconds = math.ceil((last - first + 1 - retained - canonical_credit) / rate) + allowance + DELIVERY_SECONDS
     path = Path(next(arg.split("=", 1)[1] for arg in profile["argv"] if arg.startswith("--horizon-output=")))

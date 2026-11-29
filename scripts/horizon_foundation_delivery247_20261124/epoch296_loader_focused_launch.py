@@ -110,6 +110,18 @@ SUCCESSOR_REPLAY_230 = replace(
     profile_sha="5a3fbf5e9cc3289a374a2cf54b6b78f3dfa859bb92d54b75625ea1f3daa204a2",
     preflight_sha="a91b6d9623091e5e4e830f9889fc3d4d4f814947b804d5e01d5070845c594d0e",
 )
+FOLLOWING_REPLAY_230 = replace(
+    SUCCESSOR_REPLAY_230,
+    state=V / "horizon230-following-99524336-runtime-v1",
+    unit="horizon-qualify-230-following-99524336-v1.service",
+    guard="horizon-230-following-99524336-protective-v1.service",
+    kind="epoch230-private-following-99524336-window",
+    roster_schema="foundation-epoch230-following-replay-roster-binding-v1",
+    profile_sha="a2c08987ff645aefaff152f9e03a7e2f512c23ef2f2c5d3ea46fc6e11a586fe1",
+    preflight_sha="71c1218c2a81e272396f86ca9d91423b40e4ccdd0b122a387e8653d9b81a7c2b",
+    cpus="56-63",
+)
+FOLLOWING_230_GUARD_CPU = "120"
 V1627_230 = Scope(
     230, V / "horizon230-v1627-replay-runtime-v1",
     "horizon-qualify-230-v1627-window-v1.service", "horizon-230-v1627-window-protective-v1.service",
@@ -145,6 +157,7 @@ RETRY_NEXT_V1627_230 = replace(
 )
 NEXT_V1627_SCOPES = (NEXT_V1627_230, RETRY_NEXT_V1627_230)
 BRIDGE_230 = (FIRST_7871_230, SUCCESSOR_REPLAY_230, V1627_230, ADJACENT_230, *NEXT_V1627_SCOPES)
+SIBLING_GUARD_230 = (*BRIDGE_230, FOLLOWING_REPLAY_230)
 NEXT_V1627_230_FLEET = V / "horizon230-next-v1627-fleet-v1/acceptance.json"
 RETRY_NEXT_V1627_230_FLEET = V / "horizon230-next-v1627-retry-fleet-v2/acceptance.json"
 NEXT_V1627_FAILED_START = {
@@ -425,6 +438,7 @@ SCOPED_ARGS = {
     "--next-v1627-230": NEXT_V1627_230,
     "--retry-next-v1627-230": RETRY_NEXT_V1627_230,
     "--successor-replay-230": SUCCESSOR_REPLAY_230,
+    "--following-replay-230": FOLLOWING_REPLAY_230,
     "--first7871-230": FIRST_7871_230, "--v1627-230": V1627_230, "--trace296": TRACE_296, "--feature296": FEATURE_296,
 }
 
@@ -449,7 +463,7 @@ def require_230_drained(ops, terminal_ref, scope, expected, invocation, checkpoi
     assert terminal["unit"] == scope.unit and terminal["guard_drained"]
     assert terminal["invocation_id"] == invocation
     checkpoint_record = (ops.bound(terminal["native_terminal"])["terminal_checkpoint"]
-                         if scope is V1627_230 else terminal["checkpoint"])
+                         if scope in (V1627_230, SUCCESSOR_REPLAY_230) else terminal["checkpoint"])
     assert terminal["state"] == "local-segment-committed" and checkpoint_record["slot"] == checkpoint
     assert ops.props(scope.guard.removesuffix(".service") + ".timer", ["ActiveState", "Job"]) == {
         "ActiveState": "inactive", "Job": ""}
@@ -481,7 +495,7 @@ def current_fit(kit, roster, root, scope, *, held=False):
     selected = cpus(scope.cpus)
     assert cpus(fit["cpus"]) == selected
     protected_cpus = selected
-    if scope in (SECOND_HOURLY_230, *BRIDGE_230):
+    if scope in (SECOND_HOURLY_230, *SIBLING_GUARD_230):
         protected_cpus = set().union(*(cpus(Path(
             f"/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list"
         ).read_text().replace(",", " ")) for cpu in selected))
@@ -509,6 +523,15 @@ def current_fit(kit, roster, root, scope, *, held=False):
                 "path": str(FIRST_7871_230.state / "terminal.json"),
                 "sha256": "16d546332a37fccd20a7b2609908288b426276a01908c6e255db886aba6ea8d2",
             }, "02b7dd1683d24efbabf6b5c2f8ff6a43", 99_445_304)
+    if scope is FOLLOWING_REPLAY_230:
+        proof = roster["focused_230_quote"]
+        assert sorted(protected_cpus) == proof["exclusive_online_cpus"] == [*range(56, 64), *range(120, 128)]
+        assert proof["guard_cpu"] == int(FOLLOWING_230_GUARD_CPU)
+        protected_226_fit(fit)
+        require_230_drained(ops, proof["predecessor_terminal"], SUCCESSOR_REPLAY_230, {
+            "path": str(SUCCESSOR_REPLAY_230.state / "terminal.json"),
+            "sha256": "bfbe32883090db61ddefdd7965b3a5ec0b1f5f719510f3f9abb5da45c6f08b5f",
+        }, "83570f51464941abad92787617653423", 99_524_336)
     if scope.epoch == 266:
         protected_cpus = (set(range(32, 40)) | set(range(96, 104))
                           if scope.unit in SIBLING_GUARD_WINDOWS_266 else epoch266_overlap.EXCLUSIVE)
@@ -529,7 +552,7 @@ def current_fit(kit, roster, root, scope, *, held=False):
     guards = {row["unit"] for row in roster["periodic_guards"].values()}
     expected = set(roster["owners"])
     if held:
-        assert scope.epoch == 266 and scope.unit in live
+        assert (scope.epoch == 266 or scope is FOLLOWING_REPLAY_230) and scope.unit in live
         guards.update((scope.unit, scope.guard))
     exposed = live - guards
     assert exposed == expected, {"unbooked": sorted(exposed - expected),
@@ -555,7 +578,7 @@ def current_fit(kit, roster, root, scope, *, held=False):
     return {"available_disk_bytes": disk, "available_memory_bytes": available,
             "required_remaining_memory_bytes": growth, "sampled_unix_seconds": time.time(),
             **({"protected_cpus": sorted(protected_cpus)} if scope in
-               (SECOND_HOURLY_230, *BRIDGE_230, OVERLAP_266, PREDECESSOR_266) else {})}
+               (SECOND_HOURLY_230, *SIBLING_GUARD_230, OVERLAP_266, PREDECESSOR_266) else {})}
 
 
 def prepare_hourly_tokens(ops, attempt, tokens, template, guard, hook, probe_unit):
@@ -913,6 +936,8 @@ def launch(kit, roster_ref, scope):
         tokens = V / "horizon230-first-7871-tokens-v1"
     if scope is SUCCESSOR_REPLAY_230:
         tokens = V / "horizon230-successor-99516304-tokens-v1"
+    if scope is FOLLOWING_REPLAY_230:
+        tokens = V / "horizon230-following-99524336-tokens-v1"
     if scope is V1627_230:
         tokens = V / "horizon230-v1627-tokens-v1"
     if scope is ADJACENT_230:
@@ -927,7 +952,7 @@ def launch(kit, roster_ref, scope):
         tokens = epoch266_overlap.TOKENS
     if scope is PREDECESSOR_266:
         tokens = V / "horizon266-original-predecessor-tokens-v1"
-    qualify_tokens = failed_start is not None or scope in (SECOND_HOURLY_230, *BRIDGE_230,
+    qualify_tokens = failed_start is not None or scope in (SECOND_HOURLY_230, *SIBLING_GUARD_230,
                                                            OVERLAP_266, PREDECESSOR_266)
     assert qualify_tokens or not tokens.exists()
     roster = ops.bound(roster_ref)
@@ -948,7 +973,25 @@ def launch(kit, roster_ref, scope):
     assert profile["unit"] == scope.unit and profile["properties"]["AllowedCPUs"] == scope.cpus
     assert int(profile["properties"]["MemoryMax"]) == scope.ram
     assert profile["guarded_whole_tree_cap_bytes"] == scope.cap
-    if scope in NEXT_V1627_SCOPES:
+    if scope is FOLLOWING_REPLAY_230:
+        lifecycle = ops.bound(ops.ref(state / "installed-lifecycle.json"))
+        assert lifecycle["schema"] == "foundation-epoch230-following-lifecycle-installation-v1"
+        assert lifecycle["profile"] == scope.profile and lifecycle["preflight"] == scope.preflight
+        assert lifecycle["controller"] == ops.ref(CONTROL / "cycle.py")
+        assert lifecycle["adapter"] == ops.ref(CONTROL / ADAPTER)
+        assert lifecycle["status"] == ops.ref(CONTROL / "focused_foundation_status.py")
+        assert lifecycle["launcher"] == ops.ref(Path(__file__))
+        ops.checked_image(lifecycle["fleet"])
+        collector = ops.checked_image(lifecycle["terminal_collector"])
+        chain = ops.checked_image(lifecycle["terminal_chain"])
+        assert Path(chain).read_bytes() == git("show", f"{lifecycle['source_commit']}:{SOURCE / Path(chain).name}")
+        exit_parent = V / "horizon230-following-exit-v1"
+        terminal_parent = V / "horizon230-following-terminal-collector-v1"
+        for parent in (exit_parent, terminal_parent):
+            meta = parent.lstat()
+            assert parent.resolve() == parent and stat.S_ISDIR(meta.st_mode) and meta.st_uid == 0
+            assert meta.st_mode & 0o777 == 0o700 and not any(parent.iterdir())
+    if scope in (*NEXT_V1627_SCOPES, FOLLOWING_REPLAY_230):
         current_fit(kit, roster, root, scope)
     if scope is OVERLAP_266:
         epoch266_overlap.validate_sources()
@@ -957,6 +1000,30 @@ def launch(kit, roster_ref, scope):
     hook = ops.checked_image(HOOK)
     if scope is PREDECESSOR_266:
         namespace, bootstrap = predecessor_namespace(ops, scope, preflight, profile)
+    elif scope is FOLLOWING_REPLAY_230:
+        assert preflight["profile"] == scope.profile and preflight["worker_execution"] is False
+        assert preflight["source_window"] == profile["source_window"] == roster["focused_230_quote"]["source_window"]
+        assert preflight["bootstrap_custody"] == profile["bootstrap_custody"]
+        assert preflight["prior_playback"] == profile["prior_playback"]
+        assert preflight["guard_validation"] == profile["static_guard_validation"]
+        assert ops.bound(preflight["guard_validation"])["plan_sha256"] == profile["static_guard_plan"]["sha256"]
+        assert ops.ref(Path(profile["epoch_hashes"]["path"])) == profile["epoch_hashes"]
+        mount = ops.bound(preflight["alternate_namespace"])["mount_and_cpu_probe"]
+        assert not mount["worker_execution"] and mount["effective_cpus"] == list(range(56, 64))
+        for view, binding in zip(mount["bindings"], profile["readonly_bindings"], strict=True):
+            assert view["path"] == binding["destination"] and view["read_only"]
+        namespace = {"mounted_device_inode_size": [
+            f'{view["device"]}:{view["inode"]}:{view["bytes"]}' for view in mount["bindings"]]}
+        custody = ops.bound(profile["bootstrap_custody"])
+        assert custody["copy_drained"] and custody["whole_file_sha256_rechecked"] and custody["copy_count"] == 1
+        assert custody["source_window"] == profile["source_window"]
+        bootstrap = dict(custody["input"])
+        snapshot = Path(bootstrap["path"]).stat()
+        assert snapshot.st_uid == 0 and not snapshot.st_mode & 0o222
+        assert (snapshot.st_mtime_ns, snapshot.st_ctime_ns) == (bootstrap["mtime_ns"], bootstrap["ctime_ns"])
+        bootstrap["identity"] = (
+            f"{bootstrap['device']}:{bootstrap['inode']}:{bootstrap['bytes']}:"
+            f"{bootstrap['mtime_ns'] // 1_000_000_000}:{bootstrap['ctime_ns'] // 1_000_000_000}")
     elif scope in NEXT_V1627_SCOPES:
         assert preflight["profile"] == scope.profile and preflight["worker_execution"] is False
         assert preflight["bootstrap_custody"] == profile["bootstrap_custody"]
@@ -1027,7 +1094,7 @@ def launch(kit, roster_ref, scope):
         assert source.resolve() == source and destination.resolve() == destination
         assert destination.is_relative_to(root) and destination.stat().st_size == 0
         assert f"{info.st_dev}:{info.st_ino}:{info.st_size}" == measured
-        if scope in BRIDGE_230:
+        if scope in SIBLING_GUARD_230:
             assert (info.st_mtime_ns, info.st_ctime_ns) == (binding["mtime_ns"], binding["ctime_ns"])
             assert info.st_nlink == 1 and not source.is_symlink()
         bindings.append(f"{source}:{destination}")
@@ -1045,7 +1112,7 @@ def launch(kit, roster_ref, scope):
     assert template["unit"] == scope.unit and template["worker_root"] == str(root)
     assert template["maximum_root_physical_bytes"] == scope.cap
     scratch = root / "work/scratch"
-    if scope is SECOND_HOURLY_230:
+    if scope in (SECOND_HOURLY_230, FOLLOWING_REPLAY_230):
         cli_scratch = scratch / ".historical-runtime"
         assert set(scratch.iterdir()) <= {cli_scratch}
         if cli_scratch.exists():
@@ -1065,6 +1132,8 @@ def launch(kit, roster_ref, scope):
             probe_unit = "foundation-230-first-7871-token-probe-v1"
         elif scope is SUCCESSOR_REPLAY_230:
             probe_unit = "foundation-230-successor-99516304-token-probe-v1"
+        elif scope is FOLLOWING_REPLAY_230:
+            probe_unit = "foundation-230-following-99524336-token-probe-v1"
         elif scope is V1627_230:
             probe_unit = "foundation-230-v1627-token-probe-v1"
         elif scope is ADJACENT_230:
@@ -1094,16 +1163,22 @@ def launch(kit, roster_ref, scope):
         "inventory": remote, "admitted": True, "publication_authorized": False,
         **({"failed_prestart": failed_start} if failed_start is not None else {}),
     })
-    def before_266_release(held, guard_plan, sample, clock, next_tick):
+    guard_cpu = FOLLOWING_230_GUARD_CPU if scope is FOLLOWING_REPLAY_230 else "30"
+
+    def confirm_release(held, guard_plan, sample, clock, next_tick):
         assert sample["producer_invocation_id"] == held["InvocationID"]
         assert sample["plan_sha256"] == guard_plan["sha256"] and sample["trip_reason"] is None
         assert clock["ActiveState"] == "active" and next_tick > time.monotonic_ns() // 1000
         assert ops.props(scope.guard, ["AllowedCPUs", "MemoryMax"]) == {
-            "AllowedCPUs": "30", "MemoryMax": str(epoch266_overlap.GUARD_RAM)}
+            "AllowedCPUs": guard_cpu, "MemoryMax": str(epoch266_overlap.GUARD_RAM)}
         confirmation = current_fit(kit, roster, root, scope, held=True)
+        release_schemas = {
+            PREDECESSOR_266: "foundation-epoch266-original-predecessor-guard-release-fit-v1",
+            OVERLAP_266: "foundation-epoch266-hourly-overlap-guard-release-fit-v1",
+            FOLLOWING_REPLAY_230: "foundation-epoch230-following-guard-release-fit-v1",
+        }
         ops.funds.put(attempt / "guard-release-fit.json", {
-            "schema": ("foundation-epoch266-original-predecessor-guard-release-fit-v1"
-                       if scope is PREDECESSOR_266 else "foundation-epoch266-hourly-overlap-guard-release-fit-v1"),
+            "schema": release_schemas[scope],
             "invocation_id": held["InvocationID"], "roster": roster_ref, "guard_plan": guard_plan,
             "fit": confirmation, "publication_authorized": False,
         })
@@ -1111,8 +1186,9 @@ def launch(kit, roster_ref, scope):
     owner, plan, token, active_guard = activate_guarded(
         kit, scope.epoch, attempt, tokens, scope.unit, scope.guard, profile["guard"], template, admission,
         props, f"ExecStartPre=/usr/bin/bash {hook} 60 {tokens}", profile["argv"],
-        **({"guard_cpuset": "30", "before_release": before_266_release} if scope.epoch == 266 else {}))
-    return ops.funds.put(state / "cadence-registration.json", {
+        **({"guard_cpuset": guard_cpu, "before_release": confirm_release}
+           if scope.epoch == 266 or scope is FOLLOWING_REPLAY_230 else {}))
+    registration = ops.funds.put(state / "cadence-registration.json", {
         "schema": "jetstreamer-historical-performance-launch-receipt-v1",
         "kind": scope.kind, "epoch": scope.epoch, "unit": scope.unit,
         "run_root": str(root), "invocation_id": owner["invocation_id"], "main_pid": owner["main_pid"],
@@ -1127,7 +1203,22 @@ def launch(kit, roster_ref, scope):
                else {"lossless_restore": epoch266_overlap.RESTORE}),
             "guard_release_fit": ops.ref(attempt / "guard-release-fit.json")}
            if scope.epoch == 266 else {}),
+        **({"bootstrap_custody": profile["bootstrap_custody"],
+            "guard_release_fit": ops.ref(attempt / "guard-release-fit.json")}
+           if scope is FOLLOWING_REPLAY_230 else {}),
     })
+    if scope is FOLLOWING_REPLAY_230:
+        subprocess.run([
+            "/usr/bin/systemd-run", "--quiet", "--no-block",
+            "--unit=epoch230-following-terminal-chain-v1", "--property=Type=exec",
+            "--property=RuntimeMaxSec=90000s", "--property=AllowedCPUs=121",
+            "--property=MemoryMax=128M", "--property=MemorySwapMax=0",
+            "--property=ProtectSystem=strict", "--property=ProtectHome=read-only",
+            "--property=PrivateNetwork=yes", "--property=NoNewPrivileges=yes",
+            f"--property=ReadWritePaths={state} {exit_parent}",
+            "/usr/bin/bash", str(chain), str(collector), registration["sha256"], owner["invocation_id"],
+        ], check=True, timeout=15)
+    return registration
 
 
 if __name__ == "__main__":
@@ -1141,7 +1232,9 @@ if __name__ == "__main__":
     remote = git("rev-parse", "origin/account-updates").decode().strip()
     scripts = [Path(__file__), CONTROL / ADAPTER]
     if scope.epoch == 266:
-        scripts.extend((Path(epoch266_overlap.__file__), Path(activate_guarded.__code__.co_filename)))
+        scripts.append(Path(epoch266_overlap.__file__))
+    if scope.epoch == 266 or scope is FOLLOWING_REPLAY_230:
+        scripts.append(Path(activate_guarded.__code__.co_filename))
     for path in scripts:
         assert path.read_bytes() == git("show", f"{remote}:{SOURCE / path.name}")
     path = Path(roster_path)

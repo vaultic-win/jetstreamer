@@ -221,7 +221,21 @@ const SUCCESSOR_230_PROFILE_SHA: &str =
 const SUCCESSOR_230_PREFLIGHT_SHA: &str =
     "a91b6d9623091e5e4e830f9889fc3d4d4f814947b804d5e01d5070845c594d0e";
 
+const FOLLOWING_230_UNIT: &str = "horizon-qualify-230-following-99524336-v1.service";
+const FOLLOWING_230_STATE: &str = "horizon230-following-99524336-runtime-v1";
+const FOLLOWING_230_PROFILE_SHA: &str =
+    "a2c08987ff645aefaff152f9e03a7e2f512c23ef2f2c5d3ea46fc6e11a586fe1";
+const FOLLOWING_230_PREFLIGHT_SHA: &str =
+    "71c1218c2a81e272396f86ca9d91423b40e4ccdd0b122a387e8653d9b81a7c2b";
+
 const SCOPES: &[Scope] = &[
+    Scope {
+        epoch: 230,
+        unit: FOLLOWING_230_UNIT,
+        attempt: "following-99524336-v1",
+        state: FOLLOWING_230_STATE,
+        kind: "epoch230-private-following-99524336-window",
+    },
     Scope {
         epoch: 230,
         unit: SUCCESSOR_230_UNIT,
@@ -545,6 +559,29 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
                 && admission["preflight"]["sha256"] == SUCCESSOR_230_PREFLIGHT_SHA
                 && plan["receipt_directory"] == format!("{state}/guard-receipts"),
             "epoch 230 successor continuation bindings differ"
+        );
+    }
+    if claim.unit == FOLLOWING_230_UNIT {
+        let state = format!("/var/lib/jetstreamer/{FOLLOWING_230_STATE}");
+        let release = evidence(launch, "guard_release_fit")?;
+        ensure!(
+            launch["profile"]["path"] == format!("{state}/profile.json")
+                && launch["profile"]["sha256"] == FOLLOWING_230_PROFILE_SHA
+                && profile["schema"] == "foundation-epoch230-following-runtime-profile-v1"
+                && profile["range"] == serde_json::json!([99_524_337, 99_532_078])
+                && profile["guarded_whole_tree_cap_bytes"] == (90_u64 << 30)
+                && profile["guard_cpu"] == 120
+                && launch["bootstrap_custody"] == profile["bootstrap_custody"]
+                && admission["schema"] == "foundation-epoch230-focused-admission-v1"
+                && admission["preflight"]["path"] == format!("{state}/preflight.json")
+                && admission["preflight"]["sha256"] == FOLLOWING_230_PREFLIGHT_SHA
+                && plan["receipt_directory"] == format!("{state}/guard-receipts")
+                && release["schema"] == "foundation-epoch230-following-guard-release-fit-v1"
+                && release["invocation_id"] == launch["invocation_id"]
+                && release["guard_plan"] == launch["guard_plan"]
+                && release["roster"] == admission["roster"]
+                && release["publication_authorized"] == false,
+            "epoch 230 following continuation bindings differ"
         );
     }
     if [NEXT_V1627_230_UNIT, RETRY_NEXT_V1627_230_UNIT].contains(&claim.unit.as_str()) {

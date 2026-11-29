@@ -574,12 +574,13 @@ pub(super) const FEATURE_296: Focused = Focused {
     profile_sha: "975056b8b99b13a3d43c5b118e9f2a2ba45b2f46f1bcb9f074f0509f28d8620d",
 };
 
-pub(super) const SCOPES: [&Focused; 28] = [
+pub(super) const SCOPES: [&Focused; 29] = [
     &GAP_230,
     &HOURLY_230,
     &SECOND_HOURLY_230,
     &FIRST_7871_230,
     &SUCCESSOR_REPLAY_230,
+    &FOLLOWING_REPLAY_230,
     &V1627_230,
     &ADJACENT_230,
     &NEXT_V1627_230,
@@ -891,6 +892,14 @@ pub(super) fn window_230_drained(n: &mut Native, row: &Value) -> Result<Option<B
                 "foundation-epoch230-successor-drain-v1",
                 "foundation-epoch230-successor-terminal-evidence-v1",
             ),
+            unit if unit == FOLLOWING_REPLAY_230.unit => (
+                &FOLLOWING_REPLAY_230,
+                text(&row["producer"], "InvocationID")?,
+                text(row, "launch_receipt_sha256")?,
+                "/var/lib/jetstreamer/horizon230-following-terminal-collector-v1/evidence/terminal-evidence.json",
+                "foundation-epoch230-following-drain-v1",
+                "foundation-epoch230-following-terminal-evidence-v1",
+            ),
             unit if unit == RETRY_NEXT_V1627_230.unit => (
                 &RETRY_NEXT_V1627_230,
                 "a90c6797427a495894f69eb5b496767f",
@@ -944,7 +953,7 @@ pub(super) fn window_230_drained(n: &mut Native, row: &Value) -> Result<Option<B
             && terminal["last_slot"] == spec.last
             && terminal["slot_count"] == spec.last - spec.first + 1
             && terminal["terminal_checkpoint"]["slot"] == spec.last
-            && if spec.unit == SUCCESSOR_REPLAY_230.unit {
+            && if [FOLLOWING_REPLAY_230.unit, SUCCESSOR_REPLAY_230.unit].contains(&spec.unit) {
                 terminal["adjacent_checkpoints"]["bootstrap_consensus_fields_match"] == true
                     && terminal["adjacent_checkpoints"]["terminal_blockhash_matches"] == true
             } else {
@@ -2022,6 +2031,18 @@ impl Focused {
             "epoch {} focused replay booking or invocation changed",
             self.epoch
         );
+        if self.unit == FOLLOWING_REPLAY_230.unit {
+            let released = binding(&launch["guard_release_fit"])?.sealed()?;
+            ensure!(
+                launch["bootstrap_custody"] == profile["bootstrap_custody"]
+                    && released["schema"] == "foundation-epoch230-following-guard-release-fit-v1"
+                    && released["invocation_id"] == invocation
+                    && released["roster"] == admission["roster"]
+                    && released["guard_plan"] == launch["guard_plan"]
+                    && released["publication_authorized"] == false,
+                "epoch 230 following guard release differs"
+            );
+        }
         if self.epoch == 266 {
             let released = binding(&launch["guard_release_fit"])?.sealed()?;
             let mount = if self.is_window_266() {
