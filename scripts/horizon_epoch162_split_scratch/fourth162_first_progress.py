@@ -25,7 +25,13 @@ THIRD_INTERFACE_SHA = "f19919608e702dac163656f5f47be4955118e93cd6a7baa52f3c77d40
 
 
 def event_reader(compact=False, *, interval="fourth"):
-    if interval == "sixth":
+    if interval == "seventh":
+        from seventh162_packages import INTERFACE
+        from seventh162_scope import BASE as seventh_base, SLOTS
+        need(compact, "the seventh interval uses the compact operator")
+        root, pin = seventh_base, INTERFACE["sha256"]
+        first, last = SLOTS[0]+1, SLOTS[1]
+    elif interval == "sixth":
         from sixth162_packages import INTERFACE, op
         need(compact, "the sixth interval uses the compact operator")
         root, pin = op.BASE, INTERFACE["sha256"]
@@ -72,10 +78,13 @@ def event_reader(compact=False, *, interval="fourth"):
 if __name__ == "__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("invocation")
-    p.add_argument("--interval",choices=("fourth","fifth","fifth-retry","fifth-third","sixth"),default="fourth")
+    p.add_argument("--interval",choices=("fourth","fifth","fifth-retry","fifth-third","sixth","seventh"),default="fourth")
     p.add_argument("--transactions",action="store_true")
     args=p.parse_args()
-    if args.interval == "sixth":
+    if args.interval == "seventh":
+        from seventh162_packages import INTERFACE
+        root, receivers = Path(INTERFACE["path"]).parent, [(INTERFACE, True)]
+    elif args.interval == "sixth":
         from sixth162_packages import INTERFACE, op
         root, receivers = op.BASE, [(INTERFACE,True)]
     elif args.interval == "fifth-third":
