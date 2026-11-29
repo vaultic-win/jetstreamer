@@ -10,6 +10,10 @@ const AUTH: &str = "/etc/jetstreamer/horizon-r2-upload.env";
 const CONTROLLER: &str = "/var/lib/jetstreamer/horizon-seven-publication-controller-v222";
 const RELEASE: &str = "/home/sol/.jetstreamer-private/horizon226-delivery-fleet-v1/acceptance.json";
 const SUCCESSOR: &str = "/home/sol/.jetstreamer-private/horizon226-delivery-fleet-v4/acceptance.json";
+const CADENCE_SUCCESSOR: &str =
+    "/home/sol/.jetstreamer-private/horizon226-delivery-fleet-v5/acceptance.json";
+const PREFIX_ENROLLMENT: &str =
+    "/var/lib/jetstreamer/horizon226-prefix-holding-v1/cadence-acceptance.json";
 const SCHEMA: &str = "foundation-epoch226-delivery-fleet-release-v1";
 
 fn path(leaf: &str) -> PathBuf {
@@ -144,11 +148,10 @@ fn service_args(
 
 fn deployment(sha: &str) -> Result<(&'static str, Value)> {
     let executable = env::current_exe()?;
-    let release_path = if Path::new(SUCCESSOR).with_file_name("jetstreamer-r2") == executable {
-        SUCCESSOR
-    } else {
-        RELEASE
-    };
+    let release_path = [CADENCE_SUCCESSOR, SUCCESSOR]
+        .into_iter()
+        .find(|path| Path::new(path).with_file_name("jetstreamer-r2") == executable)
+        .unwrap_or(RELEASE);
     let release = sealed(release_path, sha)?;
     ensure!(
         release["schema"] == SCHEMA
@@ -157,7 +160,7 @@ fn deployment(sha: &str) -> Result<(&'static str, Value)> {
         "foreign epoch 226 delivery release"
     );
     suffix::bytes(&release["runner"], &executable, 128 << 20)?;
-    if release_path == SUCCESSOR {
+    if release_path != RELEASE {
         let prior = &release["predecessor_226"];
         let prior = sealed(RELEASE, text(prior, "sha256")?)?;
         ensure!(
@@ -167,6 +170,43 @@ fn deployment(sha: &str) -> Result<(&'static str, Value)> {
                 && prior["predecessor_288"] == release["predecessor_288"],
             "epoch 226 delivery successor did not retain the prior capability"
         );
+    }
+    if release_path == CADENCE_SUCCESSOR {
+        let prior = sealed_json(&release["previous_delivery_release"], Path::new(SUCCESSOR))?;
+        let prefix = sealed_json(
+            &release["prefix_cadence_acceptance"],
+            Path::new(PREFIX_ENROLLMENT),
+        )?;
+        ensure!(
+            prior["schema"] == SCHEMA
+                && prior["epoch"] == 226
+                && prior["publication_authorized"] == false
+                && prefix["schema"] == "foundation-epoch226-prefix-cadence-release-v1"
+                && prefix["controller"] == release["controller"]
+                && prefix["canonical_publication_authorized"] == false
+                && [
+                    "predecessor_226",
+                    "predecessor_288",
+                    "observer",
+                    "fleet",
+                    "preflight",
+                    "native_binding",
+                    "delivery_adapter",
+                ]
+                .into_iter()
+                .all(|key| prior[key] == release[key]),
+            "epoch 226 prefix cadence successor differs from the sealed delivery capability"
+        );
+        let sealed_cycle = &prefix["sealed_cycle"];
+        ensure!(
+            sealed_cycle["sha256"] == release["controller"]["sha256"],
+            "epoch 226 prefix cadence image differs from the live controller binding"
+        );
+        suffix::bytes(
+            sealed_cycle,
+            Path::new(text(sealed_cycle, "path")?),
+            1 << 20,
+        )?;
     }
     for (key, name) in [
         ("controller", "cycle.py"),
