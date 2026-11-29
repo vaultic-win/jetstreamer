@@ -54,7 +54,7 @@ progress::-webkit-progress-bar {background:var(--track)} progress::-webkit-progr
 .state::before {content:"";display:block;width:.44rem;height:.44rem;background:currentColor;border-radius:50%;flex:none}
 .go {color:var(--mint)} .wait {color:var(--gold)} .stop,.late {color:var(--red)}
 .phase {color:var(--muted);font-size:.87rem}
-.lane dl {border-top:1px solid var(--soft-rule);padding-top:.31rem;margin:.22rem 0 0;display:grid;grid-template-columns:auto 1fr;gap:.13rem .55rem;align-items:baseline;font-size:.875rem}
+.lane dl {border-top:1px solid var(--soft-rule);padding-top:.31rem;margin:.22rem 0 0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:.13rem .55rem;align-items:baseline;font-size:.875rem}
 dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
 :focus-visible {outline:2px solid var(--mint);outline-offset:2px}
 .disk {border-left:1px solid var(--rule);padding-left:clamp(.65rem,1.6vw,1.2rem)}
@@ -187,20 +187,29 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
 
 .lane-phase {display:flex;align-items:baseline;justify-content:space-between;gap:.1rem .4rem;flex-wrap:wrap}
 .lane-phase .running,.lane-track span {font-size:.76rem;color:var(--muted);white-space:nowrap}
-.lane-track {display:flex;align-items:center;gap:.45rem;margin:.18rem 0 .08rem}
-.lane-track progress {flex:1 1 0;min-width:0;height:.34rem}
+.lane-track {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:.1rem .25rem;margin:.18rem 0 .08rem}
+.lane-track progress {grid-column:1/-1;min-width:0;height:.34rem}
 .lane-track span {font-weight:600;color:var(--ink)}
+.lane-track .progress-scope {font-weight:500;color:var(--muted);white-space:normal}
 .lane-track progress:indeterminate {background:repeating-linear-gradient(120deg,var(--track) 0 5px,var(--quiet) 5px 7px)}
 .lane-track progress:indeterminate::-webkit-progress-bar {background:transparent}
 @media (min-width:45rem) and (max-height:38rem) {
   .lane-phase,.lane-phase .running,.lane .phase,.lane-track span {font-size:.75rem;line-height:1.22}
   .lane-track {margin:.13rem 0 .03rem}
 }
+@container (max-width:10rem) {
+  .lane-track span {font-size:.69rem}
+  .lane dl dt:last-of-type,.lane dl dd:last-child {grid-column:1/-1}
+  .lane dl dd:last-child {text-align:left}
+}
 @media (min-width:45rem) and (max-height:33rem) {
   main:has(.lanes[data-count="5"]) .plot {display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:.8rem}
   main:has(.lanes[data-count="5"]) .plot h3 {display:block;grid-row:span 2}
   main:has(.lanes[data-count="5"]) .plot h3 small {display:block}
-  main:has(.lanes[data-count="5"]) .plot-field {height:5.6rem}
+  main:has(.lanes[data-count="5"]) .plot-field {height:4rem}
+  main:has(.lanes[data-count="5"]) .lane-section {margin-top:.18rem}
+  main:has(.lanes[data-count="5"]) .lane {padding-block:.15rem}
+  main:has(.lanes[data-count="5"]) .lane-track {margin:.08rem 0 0}
   main:has(.lanes[data-count="5"]) .landings .section-head {margin-bottom:.12rem}
 }
 </style></head>

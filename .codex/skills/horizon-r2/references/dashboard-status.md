@@ -15,7 +15,7 @@ assigned range. Use a local capacity sample for the filesystem holding the epoch
 Use the [shared template](../assets/dashboard-template.html) for the page and its inline CSS.
 The [renderer](../scripts/render_dashboard.py) fills it and draws the graph, arrival ticks,
 disk chart and lane cards. The [standalone example](../assets/dashboard-example.html) is the
-exact HTML from Anza revision 114 and can be opened directly in a browser.
+historical HTML from Anza revision 114 and can be opened directly in a browser.
 Every host supplies its own measurements to the same renderer. From the skill directory, run
 the following command on the accepted sample before publishing.
 
@@ -45,7 +45,8 @@ Supply all verified pairs, including those before the visible window. Each array
 unique epoch numbers in the inclusive range. Supply forecast times from the reconciled
 status reports, and the measured range landing rate when available. All timestamps include
 a UTC offset. For a lane, `through` is the terminal slot reported by the worker and
-`progress_last` is the admitted terminal slot. Use `null` for an unknown slot, ETA or runtime.
+`progress_last` is the admitted terminal slot. Use `work` values `Interval replay` and
+`Full epoch replay` for those two replay scopes. Use `null` for an unknown slot, ETA or runtime.
 For a byte-based phase, supply `completed_bytes` and `total_bytes`. Disk values are bytes
 from the same filesystem observation. The example HTML contains a past sample. Publish the
 document rendered from the server’s latest accepted sample.
@@ -62,15 +63,16 @@ document rendered from the server’s latest accepted sample.
   once they have a future estimate. Multiple epochs at one timestamp each contribute one step.
 - **Active lanes.** Show the count of executing replay lanes over this host’s expected maximum
   replay lanes. Keep the denominator visible during idle or capacity-constrained periods.
-  For each lane show its epoch, current phase and progress bar, elapsed runtime, and ETA to a
-  verified landing. Measure elapsed runtime from the sampled producer invocation’s start through
+  For each lane show its epoch, current phase and progress bar, elapsed runtime, and **Archive ETA**
+  for the forecast through verified R2 landing. Measure elapsed runtime from the sampled producer invocation’s start through
   the accepted sample time. A restart starts a new runtime. If the start cannot be matched to
   that invocation, display runtime as pending.
   For replay, confirm the measured terminal slot equals the admitted phase’s last slot. Given
   inclusive phase bounds `[first, last]` and a measured slot `s` between `first - 1` and `last`,
-  the completed fraction is `(s - first + 1) / (last - first + 1)`. Label a bounded checkpoint
-  interval as such. For a byte-based phase use observed bytes over its known total. Show the
-  measured counts or bounds in the detail view. If the measurement or phase bounds are missing
+  the completed fraction is `(s - first + 1) / (last - first + 1)`. Use **Interval progress**
+  for a bounded checkpoint and **Epoch progress** for a full epoch replay. Use **Byte progress**
+  for a byte-based phase and divide its observed bytes by the known total. Show measured counts
+  and replay bounds in the bar detail. If the measurement or phase bounds are missing
   or inconsistent, show the last measured position when available and an indeterminate bar.
 - **Disk space.** Render a pie with labeled used, available and filesystem-reserved bytes. Use
   one measurement of the actual working filesystem. With `statvfs`, multiply block counts by

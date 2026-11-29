@@ -41,8 +41,10 @@ def lane_card(lane):
         hours, minutes = divmod(elapsed // 60, 60)
         running = f"{hours}h {minutes:02}m running" if hours else f"{minutes}m running"
     first, last = lane.get("progress_first"), lane.get("progress_last")
+    label = {"Interval replay": "Interval progress", "Full epoch replay": "Epoch progress"}.get(lane["work"], "Phase progress")
     measurement = None
     if "completed_bytes" in lane or "total_bytes" in lane:
+        label = "Byte progress"
         done, span = lane.get("completed_bytes"), lane.get("total_bytes")
         if type(done) is int and type(span) is int and 0 <= done <= span and span > 0:
             measurement = done, span, f"{done:,} of {span:,} bytes"
@@ -51,19 +53,19 @@ def lane_card(lane):
         done, span = lane["slot"] - first + 1, last - first + 1
         measurement = done, span, f"{done:,} of {span:,} slots · {first:,}–{last:,}"
     if measurement is None:
-        bar = f'<progress aria-label="Epoch {epoch} phase progress pending"></progress>'
+        bar = f'<progress aria-label="Epoch {epoch} {label.lower()} pending"></progress>'
         percent = "Pending"
         description = "Waiting for measured phase progress"
     else:
         done, span, description = measurement
         percent = f"{1000 * done // span / 10:g}%"
-        bar = (f'<progress value="{done}" max="{span}" aria-label="Epoch {epoch} replay progress" '
+        bar = (f'<progress value="{done}" max="{span}" aria-label="Epoch {epoch} {label.lower()}" '
                f'aria-valuetext="{percent}, {description}"></progress>')
     return f'''<article class="lane" aria-label="Epoch {epoch}">
 <div><div class="lane-top"><h3>Epoch {epoch}</h3><span class="state {tone}">{escape(state)}</span></div>
 <div class="lane-phase"><span class="phase">{escape(lane["work"])}</span><span class="running">{running}</span></div>
-<div class="lane-track" title="{description}">{bar}<span>{percent}</span></div></div>
-<dl><dt>Slot</dt><dd>{slot}</dd><dt>ETA</dt><dd>{eta}</dd></dl></article>'''
+<div class="lane-track" title="{description}"><span class="progress-scope">{label}</span><span>{percent}</span>{bar}</div></div>
+<dl><dt>Slot</dt><dd>{slot}</dd><dt>Archive ETA</dt><dd>{eta}</dd></dl></article>'''
 
 
 def relative_duration(seconds):
