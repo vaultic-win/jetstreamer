@@ -20,6 +20,7 @@ struct Recovery {
     custody: Bound,
     key_custody: Bound,
     prior_check: Option<Bound>,
+    roster: Option<Bound>,
 }
 
 fn lock(path: &str, uid: u32) -> Result<File> {
@@ -205,6 +206,104 @@ async fn authenticate(client: &Client, custody: &Value) -> Result<()> {
         .await?
         .context("missing epoch 226 encrypted prefix")?;
     remote_matches(&object, &key, length, wire, Some(etag))
+}
+
+async fn restore(
+    client: &Client,
+    plan: &Recovery,
+    spec: &Bound,
+    custody: &Value,
+    original: &Stamp,
+) -> Result<()> {
+    let roster = plan
+        .roster
+        .as_ref()
+        .context("epoch 226 restore roster missing")?;
+    let unit = reservation::RESTORE_UNIT;
+    let root = Path::new(ROOT);
+    let stage = root.join("restore-stage");
+    let store = Path::new(STATE).join("restores");
+    private(&stage)?;
+    private(&store)?;
+    let protected = placement(roster, &stage, original, unit)?;
+    ensure!(
+        stage.metadata()?.dev() == store.metadata()?.dev(),
+        "epoch 226 restore would require a second filesystem copy"
+    );
+    let target = store.join(format!("226-prefix-{CLEAR_SHA}.jet"));
+    ensure!(
+        retirement::absent(&target)?,
+        "epoch 226 restore target already exists"
+    );
+    let key = openpgp::key_file(root, "prefix-custody.key", false)?;
+    let home = tempfile::Builder::new()
+        .prefix("gpg-restore-")
+        .tempdir_in(root)?;
+    let pending = tempfile::NamedTempFile::new_in(&stage)?;
+    let output = pending.reopen()?;
+    let manifest = &custody["manifest"];
+    let read_stage = stage.clone();
+    openpgp::read_decrypted(
+        client,
+        RemoteReadSpec {
+            bucket: BUCKET,
+            key: manifest["object_key"]
+                .as_str()
+                .context("authenticated prefix key missing")?,
+            etag: manifest["object_etag"]
+                .as_str()
+                .context("authenticated prefix ETag missing")?,
+            expected_length: manifest["ciphertext_length"]
+                .as_u64()
+                .context("authenticated prefix length missing")?,
+            expected_sha256: manifest["ciphertext_sha256"]
+                .as_str()
+                .context("authenticated prefix digest missing")?,
+            concurrency: 2,
+        },
+        openpgp::gpg(home.path(), &key)?,
+        move |clear| {
+            openpgp::copy_verified_plaintext(clear, &output, CLEAR_BYTES, CLEAR_SHA, || {
+                ensure!(
+                    available(&read_stage)? >= protected + (1 << 20),
+                    "epoch 226 restore crossed the protected floor"
+                );
+                Ok(())
+            })?;
+            output.sync_all()?;
+            Ok(())
+        },
+    )
+    .await?;
+    let id = regular_identity(pending.path())?;
+    ensure!(
+        id.length == CLEAR_BYTES
+            && hash_and_etag(pending.path(), id, DEFAULT_PART_SIZE)?.sha256_hex == CLEAR_SHA,
+        "epoch 226 restored prefix differs from the original digest"
+    );
+    authenticate(client, custody).await?;
+    ensure!(
+        available(&stage)? >= protected,
+        "epoch 226 restore crossed the protected disk floor"
+    );
+    pending
+        .as_file()
+        .set_permissions(fs::Permissions::from_mode(0o400))?;
+    pending.as_file().sync_all()?;
+    pending.persist_noclobber(&target)?;
+    File::open(&stage)?.sync_all()?;
+    File::open(&store)?.sync_all()?;
+    let result = receipt(
+        &format!("prefix226-restored-{}.json", spec.sha256),
+        &json!({
+        "schema":"foundation-epoch226-prefix-restoration-v1","epoch":226,"plan":spec,
+        "custody":plan.custody,"roster":roster,"path":target,"sha256":CLEAR_SHA,
+        "identity":Stamp::of(&target.symlink_metadata()?),"segment_manifest":binding(MANIFEST),
+        "authenticated_ciphertext_and_plaintext_verified":true,"source_rebind_required":true,
+        "remote_mutations":false,"publication_authorized":false}),
+    )?;
+    println!("{}", result.display());
+    Ok(())
 }
 
 fn record(leaf: &str) -> PathBuf {
@@ -421,21 +520,23 @@ fn directory(path: &Path) -> Result<File> {
 }
 
 pub(super) fn command(action: &str) -> bool {
-    matches!(action, CHECK_RETIRE | RETIRE)
+    matches!(action, CHECK_RETIRE | RETIRE | reservation::RESTORE)
 }
 
 pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> {
     let plan: Recovery = serde_json::from_value(value)?;
     let check = action == CHECK_RETIRE;
+    let is_restore = action == reservation::RESTORE;
     ensure!(
         plan.schema == "foundation-epoch226-prefix-recovery-plan-v1"
             && plan.launch.path == Path::new(ROOT).join("park-launch.json")
-            && check == plan.prior_check.is_none(),
+            && (action == RETIRE) == plan.prior_check.is_some()
+            && is_restore == plan.roster.is_some(),
         "foreign epoch 226 prefix recovery plan"
     );
     mapping(&plan.mapping)?;
-    let _cycle = lock(CYCLE_LOCK, 0)?;
-    let _mutation = lock(LOCAL_LOCK, 1000)?;
+    let _cycle = (!is_restore).then(|| lock(CYCLE_LOCK, 0)).transpose()?;
+    let _mutation = (!is_restore).then(|| lock(LOCAL_LOCK, 1000)).transpose()?;
     let launch = saved(&plan.launch)?;
     let iid = launch["invocation_id"]
         .as_str()
@@ -476,8 +577,20 @@ pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> 
     );
     let config = r2_config_from_env()?;
     ensure!(config.bucket == BUCKET, "foreign prefix custody bucket");
+    if is_restore {
+        let unit = reservation::RESTORE_UNIT;
+        accounts229::admitted_scope(unit, MEMORY_BYTES)?;
+        await_release(
+            spec,
+            plan.roster.as_ref().context("restore roster missing")?,
+            unit,
+        )?;
+    }
     let client = s3_client(&config);
     authenticate(&client, &custody).await?;
+    if is_restore {
+        return restore(&client, &plan, spec, &custody, &held).await;
+    }
     let quarantine = Path::new(STATE)
         .join("quarantine")
         .join(format!("226-prefix-{CLEAR_SHA}.blob"));

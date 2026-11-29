@@ -1,15 +1,35 @@
 --- a/cycle.py
 +++ b/cycle.py
-@@ -1546,6 +1546,25 @@
+@@ -315,7 +315,16 @@
+         if controller["sha256"] != successor["cycle"]["sha256"]:
+             _, continuation = epoch266_window_114961313_release()
+             assert continuation["previous_cycle"] == successor["cycle"]
+-            assert controller["sha256"] == continuation["cycle"]["sha256"]
++            if controller["sha256"] != continuation["cycle"]["sha256"]:
++                prefix_root = V / "horizon226-prefix-holding-v1"
++                enrollment = bound(sealed_226_file(prefix_root / "cadence-acceptance.json"))
++                assert enrollment["schema"] == "foundation-epoch226-prefix-cadence-release-v1"
++                assert enrollment["previous_cycle"] == continuation["cycle"]
++                assert enrollment["controller"] == controller
++                sealed_cycle = sealed_226_file(Path(enrollment["sealed_cycle"]["path"]))
++                assert sealed_cycle == enrollment["sealed_cycle"]
++                assert sealed_cycle["sha256"] == controller["sha256"]
++                assert enrollment["canonical_publication_authorized"] is False
+         assert successor["publication_authorized"] is False
+     assert release["native_binding"] == sealed_226_file(Path(__file__).with_name("native_binding_replays.py"))
+     assert release["delivery_adapter"] == sealed_226_file(Path(delivery261.__file__))
+@@ -1546,6 +1555,27 @@
          cohort += cohort_label
      assert len(active_private_intervals & {2, 3, 6, 8}) <= 1
      assert len(active_private_intervals & {4, 5, 7}) <= 1
-+    prefix226_launch = V / "horizon226-prefix-holding-v1/park-launch.json"
-+    if prefix226_launch.is_file():
++    for prefix_kind, prefix_role in (("park", "holding"), ("restore", "restore")):
++        prefix226_launch = V / f"horizon226-prefix-holding-v1/{prefix_kind}-launch.json"
++        if not prefix226_launch.is_file():
++            continue
 +        prefix226_ref = sealed_226_file(prefix226_launch)
 +        prefix226 = bound(prefix226_ref)
-+        prefix226_unit = "foundation-226-prefix-holding-v1.service"
-+        assert prefix226["schema"] == "foundation-epoch226-prefix-holding-launch-v1"
++        prefix226_unit = f"foundation-226-prefix-{prefix_role}-v1.service"
++        assert prefix226["schema"] == f"foundation-epoch226-prefix-{prefix_role}-launch-v1"
 +        assert prefix226["unit"] == prefix226_unit and prefix226["stage_disk_bytes"] == 135143652129
 +        prefix226_state = props(prefix226_unit, ["Id", "ActiveState", "InvocationID", "MainPID", "ControlGroup"])
 +        assert prefix226_state["Id"] == prefix226_unit

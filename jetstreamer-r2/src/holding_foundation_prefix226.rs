@@ -120,7 +120,7 @@ fn closed_source() -> Result<(Value, Stamp)> {
     Ok((handoff, before))
 }
 
-fn placement(roster: &Bound, stage: &Path, source: &Stamp) -> Result<()> {
+fn placement(roster: &Bound, stage: &Path, source: &Stamp, unit: &str) -> Result<u64> {
     let quote = saved(roster)?;
     let capacity = &quote["capacity"];
     let at = quote["recorded_unix_seconds"]
@@ -152,7 +152,7 @@ fn placement(roster: &Bound, stage: &Path, source: &Stamp) -> Result<()> {
             && clock()?.checked_sub(at).is_some_and(|age| age <= 90)
             && quote["schema"] == reservation::SCHEMA
             && quote["epoch"] == 226
-            && quote["prefix_226_holding_quote"]["unit"] == UNIT
+            && quote["prefix_226_holding_quote"]["unit"] == unit
             && capacity["fits"] == true
             && capacity["candidate_disk_bytes"] == reservation::DISK
             && capacity["candidate_total_memory_bytes"] == MEMORY_BYTES
@@ -168,11 +168,16 @@ fn placement(roster: &Bound, stage: &Path, source: &Stamp) -> Result<()> {
             && fs::read_dir(stage)?.next().is_none(),
         "epoch 226 encrypted custody exceeds its admitted staging or memory scope"
     );
-    Ok(())
+    Ok(protected)
 }
 
-fn await_release(spec: &Bound, roster: &Bound) -> Result<()> {
-    let path = Path::new(ROOT).join("park-launch.json");
+fn await_release(spec: &Bound, roster: &Bound, unit: &str) -> Result<()> {
+    let (leaf, schema) = match unit {
+        UNIT => ("park-launch.json", reservation::LAUNCH_SCHEMA),
+        reservation::RESTORE_UNIT => ("restore-launch.json", reservation::RESTORE_LAUNCH_SCHEMA),
+        _ => bail!("foreign prefix custody release unit"),
+    };
+    let path = Path::new(ROOT).join(leaf);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(25);
     while !path.try_exists()? {
         ensure!(
@@ -187,8 +192,8 @@ fn await_release(spec: &Bound, roster: &Bound) -> Result<()> {
         sha256: hex_lower(&Sha256::digest(bytes)),
     })?;
     ensure!(
-        launch["schema"] == reservation::LAUNCH_SCHEMA
-            && launch["unit"] == UNIT
+        launch["schema"] == schema
+            && launch["unit"] == unit
             && launch["invocation_id"] == env::var("INVOCATION_ID")?
             && launch["pid"] == std::process::id().to_string()
             && launch["plan"] == json!(spec)
@@ -230,8 +235,8 @@ pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> 
     let stage = root.join("stage");
     private(root)?;
     private(&stage)?;
-    await_release(spec, &roster)?;
-    placement(&roster, &stage, &before)?;
+    await_release(spec, &roster, UNIT)?;
+    placement(&roster, &stage, &before, UNIT)?;
     let home = tempfile::Builder::new().prefix("gpg-").tempdir_in(root)?;
     let config = r2_config_from_env()?;
     ensure!(config.bucket == BUCKET, "foreign epoch 226 custody bucket");
