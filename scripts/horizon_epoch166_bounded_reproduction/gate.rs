@@ -123,7 +123,7 @@ mod route {
         "snapshot-70011988-BC6c3vsSRrxWNRDrrgxHMxaKBKE2RHUqye7b1FcohFXs.tar.zst";
     pub(super) const TERMINAL_SLOT: u64 = 70_019_040;
 }
-#[cfg(all(epoch169_following_hourly, not(any(epoch169_from_73252243, epoch169_from_73259077, epoch169_from_73265924, epoch169_from_73272879))))]
+#[cfg(all(epoch169_following_hourly, not(any(epoch169_from_73252243, epoch169_from_73259077, epoch169_from_73265924, epoch169_from_73272879, epoch169_from_73279774))))]
 mod route {
     pub(super) const EPOCH: u64 = 169;
     pub(super) const UNIT: &str = "horizon-qualify-169-from-73245218-20261128-v1.service";
@@ -206,6 +206,21 @@ mod route {
     any(not(epoch169_following_hourly), epoch169_from_73252243, epoch169_from_73259077, epoch169_from_73265924)
 ))]
 compile_error!("select the epoch 169 route from 73272879 only with its base hourly route");
+#[cfg(all(epoch169_following_hourly, epoch169_from_73279774))]
+mod route {
+    pub(super) const EPOCH: u64 = 169;
+    pub(super) const UNIT: &str = "horizon-qualify-169-from-73279774-20261129-v1.service";
+    pub(super) const ALIAS: &str = "/run/horizon-169-from-73279774-v1";
+    pub(super) const RUN: &str = "/home/sol/.jetstreamer-private/epoch169-from-73279774-20261129-v1";
+    pub(super) const SNAPSHOT: &str =
+        "snapshot-73279774-74WD2Zrr5KVacKbUgNW5568EFRUcpq75J8Ho2CUY5Lof.tar.zst";
+    pub(super) const TERMINAL_SLOT: u64 = 73_286_733;
+}
+#[cfg(all(
+    epoch169_from_73279774,
+    any(not(epoch169_following_hourly), epoch169_from_73252243, epoch169_from_73259077, epoch169_from_73265924, epoch169_from_73272879)
+))]
+compile_error!("select the epoch 169 route from 73279774 only with its base hourly route");
 #[cfg(all(epoch169_from_73272879_retry, not(epoch169_from_73272879)))]
 compile_error!("the epoch 169 retry from 73272879 requires its checkpoint route");
 #[cfg(all(epoch169_from_73252243, not(epoch169_following_hourly)))]
@@ -668,11 +683,11 @@ fn hourly143_args(digest: &str) -> io::Result<Vec<String>> {
     ])
 }
 
-#[cfg(any(epoch169_from_73272879, epoch169_from_73265924_third, epoch162_fifth_third, epoch162_sixth_hourly))]
+#[cfg(any(epoch169_from_73279774, epoch169_from_73272879, epoch169_from_73265924_third, epoch162_fifth_third, epoch162_sixth_hourly))]
 mod held_indexes;
 
 fn main() -> io::Result<()> {
-    #[cfg(any(epoch169_from_73272879, epoch169_from_73265924_third, epoch162_fifth_third, epoch162_sixth_hourly))]
+    #[cfg(any(epoch169_from_73279774, epoch169_from_73272879, epoch169_from_73265924_third, epoch162_fifth_third, epoch162_sixth_hourly))]
     if env::args_os().len() == 2 && env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--qualify-held-indexes")) {
         return held_indexes::fixture(Path::new(RUN));
     }
@@ -724,7 +739,7 @@ fn main() -> io::Result<()> {
     #[cfg(epoch143_first_hourly)]
     check_bootstrap_binding(&args)?;
     // Keep the real producer's descriptors available to the independent guard-side check until exec.
-    #[cfg(any(epoch169_from_73272879, epoch169_from_73265924_third, epoch162_fifth_third, epoch162_sixth_hourly))]
+    #[cfg(any(epoch169_from_73279774, epoch169_from_73272879, epoch169_from_73265924_third, epoch162_fifth_third, epoch162_sixth_hourly))]
     let _indexes = held_indexes::open(Path::new(RUN))?;
     let release = Path::new(ALIAS).join("barrier/allow");
     let started = Instant::now();
@@ -833,7 +848,7 @@ mod tests {
             assert_eq!(args[3], "--snapshot-archive=/run/horizon-162-fifth-replay-v3/snapshot-70011988-BC6c3vsSRrxWNRDrrgxHMxaKBKE2RHUqye7b1FcohFXs.tar.zst");
             assert_eq!(args[4], format!("--epoch-hashes={ALIAS}/canonical-hashes.txt"));
         }
-        #[cfg(all(epoch169_following_hourly, not(any(epoch169_from_73252243, epoch169_from_73259077, epoch169_from_73265924, epoch169_from_73272879))))]
+        #[cfg(all(epoch169_following_hourly, not(any(epoch169_from_73252243, epoch169_from_73259077, epoch169_from_73265924, epoch169_from_73272879, epoch169_from_73279774))))]
         {
             assert_eq!(args[0], "169");
             assert_eq!(args[7], "--qualification-end-slot=73252243");
@@ -852,6 +867,13 @@ mod tests {
             assert_eq!(args[0], "169");
             assert_eq!(args[7], "--qualification-end-slot=73265924");
             assert_eq!(args[3], "--snapshot-archive=/run/horizon-169-from-73259077-v1/snapshot-73259077-6retkises4FYptyD13aqdizhcoNktxgUU5qkzXy7wZej.tar.zst");
+            assert_eq!(args[4], format!("--epoch-hashes={ALIAS}/canonical-hashes.txt"));
+        }
+        #[cfg(all(epoch169_following_hourly, epoch169_from_73279774))]
+        {
+            assert_eq!(args[0], "169");
+            assert_eq!(args[7], "--qualification-end-slot=73286733");
+            assert_eq!(args[3], "--snapshot-archive=/run/horizon-169-from-73279774-v1/snapshot-73279774-74WD2Zrr5KVacKbUgNW5568EFRUcpq75J8Ho2CUY5Lof.tar.zst");
             assert_eq!(args[4], format!("--epoch-hashes={ALIAS}/canonical-hashes.txt"));
         }
         #[cfg(all(epoch169_following_hourly, epoch169_from_73272879))]
