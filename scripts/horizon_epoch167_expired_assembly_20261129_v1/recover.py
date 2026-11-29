@@ -143,11 +143,11 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path.cwd()))
 import assembly_forecast as model
-from evidence import bound
+from hashlib import sha256
 path = model.STATE / 'FORECAST_SAMPLE_1795979888.json'
 assert path.is_file()
 try:
-    model.forecast('2026-11-29T19:18:08Z', dict(path=sys.argv[1],sha256=sys.argv[2]), bound(path))
+    model.forecast('2026-11-29T19:18:08Z', dict(path=sys.argv[1],sha256=sys.argv[2]), dict(path=str(path),sha256=sha256(path.read_bytes()).hexdigest()))
 except ValueError as e:
     assert str(e) == 'delivery estimate elapsed; bind current verification or delivery owner'
     assert type(e).__name__ == sys.argv[3], type(e).__name__
