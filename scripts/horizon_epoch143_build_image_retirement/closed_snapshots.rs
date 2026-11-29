@@ -244,27 +244,22 @@ pub(super) fn run(apply: bool, epoch: &str, path: &str, digest: &str) -> Result<
         home_alias.metadata()?.ino() == d.ino() && home_alias.metadata()?.dev() == d.dev(),
         "wrong home alias"
     );
+    let home_file = home_alias.join(s.file);
+    let alias_evidence = staged_pair(&image, &home_file, &allowed)?;
     let mut evidence = Vec::new();
-    for name in BTreeSet::from([&image, &home_alias.join(s.file)]) {
+    for name in BTreeSet::from([&image, &home_file]) {
         let scan = process_references::scan(Path::new("/proc"), name)?;
         ensure!(
             scan.inspected_processes > 0 && scan.references.is_empty(),
             "live snapshot references: {:?}",
             scan.references
         );
-        let staged = dev_cache_check::sol_staged_path_references(name)?;
-        ensure!(
-            staged["references"].as_array().is_some_and(|rows| rows
-                .iter()
-                .all(|r| r.as_str().is_some_and(|r| allowed.contains(&r)))),
-            "staged snapshot reference"
-        );
         evidence.push(
-            json!({"file":name,"scan":scan,"staging":runtime_staging_allowed(name,&allowed)?}),
+            json!({"file":name,"scan":scan,"runtime":runtime_staging_allowed(name,&allowed)?}),
         );
     }
     no_loop_alias(&[&image])?;
-    let check = json!({"path":image,"device":64512,"inode":s.ids.0,"allocated":s.allocated,"closure":{"source":s.source.1,"publication":s.publication.1,"generation":s.generation},"price":proof_path,"price_sha256":digest,"namespaces":no_private_bind(&home_alias.join(s.file))?,"references":evidence});
+    let check = json!({"path":image,"device":64512,"inode":s.ids.0,"allocated":s.allocated,"closure":{"source":s.source.1,"publication":s.publication.1,"generation":s.generation},"price":proof_path,"price_sha256":digest,"namespaces":no_private_bind(&home_alias.join(s.file))?,"references":evidence,"staged_paths":alias_evidence});
     prefix162::detach_named(
         apply,
         &state,
@@ -275,4 +270,158 @@ pub(super) fn run(apply: bool, epoch: &str, path: &str, digest: &str) -> Result<
         check,
         identity,
     )
+}
+
+/// Preserve the native HOME traversal, including dangling-unit manager checks, and
+/// check both literal spellings in every canonical unit, drop-in and symlink.
+fn staged_pair(runtime: &Path, home: &Path, allowed: &[&str]) -> Result<Value> {
+    use std::os::unix::ffi::OsStrExt;
+    let a = runtime.symlink_metadata()?;
+    let b = home.symlink_metadata()?;
+    ensure!(
+        runtime.canonicalize()? == runtime
+            && home.canonicalize()? == home
+            && (a.dev(), a.ino()) == (b.dev(), b.ino()),
+        "runtime and HOME must name the same canonical inode"
+    );
+    let primary = dev_cache_check::sol_staged_path_references(home)?;
+    ensure!(
+        primary["references"].as_array().is_some_and(|rows| rows
+            .iter()
+            .all(|r| r.as_str().is_some_and(|p| allowed.contains(&p)))),
+        "staged HOME snapshot reference"
+    );
+    let mut matched = BTreeSet::new();
+    let mut missing = BTreeSet::new();
+    let mut stack: Vec<_> = [
+        "/etc/systemd/system",
+        "/run/systemd/transient",
+        "/run/systemd/system",
+        "/home/sol/.config/systemd/user",
+    ]
+    .iter()
+    .map(|p| (PathBuf::from(p), 0))
+    .collect();
+    let mut seen = BTreeSet::new();
+    let mut count = 0;
+    let contains = |bytes: &[u8]| {
+        [runtime, home].iter().any(|path| {
+            let needle = path.as_os_str().as_bytes();
+            bytes.windows(needle.len()).any(|w| w == needle)
+        })
+    };
+    while let Some((path, depth)) = stack.pop() {
+        count += 1;
+        ensure!(
+            count <= 65536 && depth <= 32,
+            "staged path census exceeds bound"
+        );
+        let meta = match path.symlink_metadata() {
+            Ok(v) => v,
+            Err(e) if e.kind() == ErrorKind::NotFound && depth == 0 => continue,
+            Err(e) => return Err(e.into()),
+        };
+        if meta.file_type().is_symlink() {
+            let target = std::fs::read_link(&path)?;
+            ensure!(
+                !contains(target.as_os_str().as_bytes()),
+                "staged unit symlink targets a snapshot: {}",
+                path.display()
+            );
+        }
+        let real = match path.canonicalize() {
+            Ok(v) => v,
+            Err(e) if e.kind() == ErrorKind::NotFound && meta.file_type().is_symlink() => {
+                let link = std::fs::read_link(&path)?;
+                ensure!(
+                    primary["missing_inactive_unit_aliases"]
+                        .as_array()
+                        .is_some_and(|rows| rows
+                            .iter()
+                            .any(|r| r["alias"].as_str() == path.to_str()
+                                && r["missing_target"].as_str() == link.to_str()
+                                && r["before_after_stable"] == true)),
+                    "unverified dangling unit {}",
+                    path.display()
+                );
+                missing.insert(path);
+                continue;
+            }
+            Err(e) => return Err(e.into()),
+        };
+        if real == Path::new("/dev/null") || !seen.insert(real.clone()) {
+            continue;
+        }
+        let m = real.metadata()?;
+        if m.is_dir() {
+            for entry in std::fs::read_dir(&real)? {
+                stack.push((entry?.path(), depth + 1));
+            }
+            continue;
+        }
+        ensure!(
+            m.is_file() && m.len() <= 1 << 20,
+            "unreadable or oversized staged file"
+        );
+        let bytes = std::fs::read(&real)?;
+        ensure!(bytes.len() <= 1 << 20, "unit grew during read");
+        if contains(&bytes) {
+            ensure!(
+                real.to_str().is_some_and(|r| allowed.contains(&r)),
+                "unexpected snapshot reference: {}",
+                real.display()
+            );
+            matched.insert(real);
+        }
+    }
+    let post = dev_cache_check::sol_staged_path_references(home)?;
+    ensure!(
+        post == primary,
+        "staged references or inactive aliases changed during inspection"
+    );
+    ensure!(
+        primary["missing_inactive_unit_aliases"]
+            .as_array()
+            .is_some_and(|rows| rows.len() == missing.len()),
+        "dangling reference coverage changed"
+    );
+    Ok(
+        json!({"names":[runtime,home],"canonical_entries":seen.len(),"dangling_checked":missing,"references":matched,"home":primary}),
+    )
+}
+/// Read-only verification of the two real 199 spellings; the snapshot is never opened for writing.
+pub(super) fn test_199_paths() -> Result<()> {
+    let root = Path::new(BASE199);
+    let name = root.join(B.file);
+    B.identity(&name.symlink_metadata()?)?;
+    let other = Path::new(HOME)
+        .join("horizon-root-runtime-data")
+        .join(name.strip_prefix(RT)?);
+    let mut refs = Vec::new();
+    for (unit, sha, iid) in B.fragments {
+        let p = Path::new("/run/systemd/transient").join(unit);
+        if p.try_exists()? {
+            verify(&p, sha)?;
+            drained(unit, "failed")?;
+            ensure!(
+                command(
+                    "/usr/bin/systemctl",
+                    &["show", unit, "-p", "InvocationID", "--value"]
+                )?
+                .trim()
+                    == iid,
+                "historical unit changed"
+            );
+            refs.push(p.to_str().unwrap().to_owned());
+        }
+    }
+    println!(
+        "{}",
+        staged_pair(
+            &name,
+            &other,
+            &refs.iter().map(String::as_str).collect::<Vec<_>>()
+        )?
+    );
+    Ok(())
 }

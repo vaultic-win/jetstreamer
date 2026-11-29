@@ -355,6 +355,9 @@ fn apply(image: &Path, parent: &Path, check: &Value, state: &Path) -> Result<()>
 
 fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
+    if args == ["--test-199-staged-paths"] {
+        return closed_snapshots::test_199_paths();
+    }
     if args.len() == 4 && matches!(args[0].as_str(), "--check-snapshot" | "--apply-snapshot") {
         ensure!(unsafe { libc::geteuid() } == 0, "root controller required");
         return closed_snapshots::run(args[0] == "--apply-snapshot", &args[1], &args[2], &args[3]);
