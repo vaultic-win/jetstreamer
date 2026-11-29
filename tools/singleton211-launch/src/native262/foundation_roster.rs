@@ -13,6 +13,7 @@ pub mod holding226;
 pub mod holding288;
 mod restore263;
 mod restore266;
+mod retired261;
 mod interval141;
 mod replay256;
 mod replay258;
@@ -1087,11 +1088,15 @@ fn terminal_replay_261(n: &mut Native, booking: &Value) -> Result<Option<Value>>
     if current["ActiveState"] == "active" {
         return Ok(None);
     }
-    let collector = Bound::new(TERMINAL_261_COLLECTOR.0, TERMINAL_261_COLLECTOR.1);
-    collector.artifact()?;
-    let terminal: Value =
-        serde_json::from_slice(&n.run(TERMINAL_261_COLLECTOR.0, &["--epoch261"])?)?;
-    collector.artifact()?;
+    let (collector, terminal) = if let Some(custody) = retired261::terminal()? {
+        custody
+    } else {
+        let collector = Bound::new(TERMINAL_261_COLLECTOR.0, TERMINAL_261_COLLECTOR.1);
+        collector.artifact()?;
+        let terminal = serde_json::from_slice(&n.run(TERMINAL_261_COLLECTOR.0, &["--epoch261"])?)?;
+        collector.artifact()?;
+        (collector, terminal)
+    };
     ensure!(
         terminal["schema"] == "foundation-epoch261-committed-cohort-source-v1"
             && terminal["state"] == "local-cohort-committed"
