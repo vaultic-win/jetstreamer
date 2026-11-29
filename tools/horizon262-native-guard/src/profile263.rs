@@ -1,0 +1,19 @@
+pub(crate) const MEMORY: u64 = 192_000_000_000;
+pub(crate) const ROOT_CAP: u64 = 124 << 30;
+pub(crate) const GUARD_UNIT: &str = "horizon-native263-protective-v1.service";
+pub(crate) const UNIT: &str = "horizon-263-native-cold-v1.service";
+pub(crate) const ROOT: &str = "/run/horizon263-native-cold-v1";
+pub(crate) const TOKEN_SCHEMA: &str = "horizon-native263-first-guard-token-v1";
+pub(crate) const TOKEN_ROOT: &str = "/var/lib/jetstreamer/horizon-native263-startup-tokens";
+pub(crate) const HARNESS: &str =
+    "/var/lib/jetstreamer/horizon263-native-input-cold-v1/horizon263-native-input";
+pub(crate) const HARNESS_SHA: &str = env!("HORIZON263_NATIVE_HARNESS_SHA256");
+pub(crate) const PROCESS_PIN: &str = "horizon263-native-guard-process-pin-v1";
+pub(crate) const ROOT_PIN: &str = "horizon263-native-guard-root-pin-v1";
+pub(crate) const STATIC: &str = "horizon263-native-guard-static-validation-v1";
+pub(crate) const TERMINAL: &str = "horizon263-native-guard-terminal-v1";
+pub(crate) const TRANSITION: &str = "horizon263-native-guard-transition-v1";
+pub(crate) const STOP_INTENT: &str = "horizon263-native-guard-stop-intent-v1";
+pub(crate) const STOP_REQUEST: &str = "horizon263-native-guard-stop-request-v1";
+pub(crate) const RECEIPT_PREFIX: &str = "/var/lib/jetstreamer/horizon-native263-guard-receipts-";
+pub(crate) const FILESYSTEM: &str = "/var/lib/jetstreamer";

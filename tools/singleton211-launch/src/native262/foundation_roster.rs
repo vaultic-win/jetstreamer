@@ -11,6 +11,7 @@ mod focused;
 mod holding296;
 pub mod holding226;
 pub mod holding288;
+mod restore263;
 mod restore266;
 mod interval141;
 mod replay256;
@@ -190,6 +191,7 @@ enum Quote {
     Delivery260(Bound),
     Delivery262(Bound),
     Bootstrap263(Bound),
+    Restore263(Bound),
     AdjacentIntake230(Bound),
     SuccessorIntake230(Bound),
     FollowingIntake230(Bound),
@@ -2253,7 +2255,7 @@ fn measure(
         Some(Quote::Delivery261(_)) => 261,
         Some(Quote::Delivery260(_)) => 260,
         Some(Quote::Delivery262(_)) => 262,
-        Some(Quote::Bootstrap263(_)) => 263,
+        Some(Quote::Bootstrap263(_) | Quote::Restore263(_)) => 263,
         Some(Quote::AdjacentIntake230(_) | Quote::SuccessorIntake230(_) | Quote::FollowingIntake230(_) | Quote::FollowingPoh230(_)) => 230,
         Some(Quote::NextIntake266(_) | Quote::SuccessorIntake266(_) | Quote::FollowingIntake266(_) | Quote::HourlyIntake266(..)) => 266,
         Some(Quote::Replay296(_)) => 296,
@@ -2586,6 +2588,7 @@ fn measure(
         258 => RESTORE_258.cpus,
         260 if delivery_260 => delivery260::CPUS,
         260 => RESTORE_260.cpus,
+        263 if matches!(&quote, Some(Quote::Restore263(_))) => restore263::CPUS,
         263 => BOOTSTRAP_263_CPU,
         266 if next_266 => NEXT_266_CPU,
         266 => OVERLAP_266.cpus,
@@ -2618,6 +2621,7 @@ fn measure(
     let following_230_group = units::parse_cpu_list(FOLLOWING_230_EXCLUSIVE)?;
     let following_replay_group = units::parse_cpu_list(FOLLOWING_REPLAY_230_EXCLUSIVE)?;
     let bootstrap_263_group = units::parse_cpu_list(BOOTSTRAP_263_EXCLUSIVE)?;
+    let restore_263_group = units::parse_cpu_list(restore263::EXCLUSIVE)?;
     let next_266_group = units::parse_cpu_list(NEXT_266_EXCLUSIVE)?;
     let build_271_group = units::parse_cpu_list(BUILD_271_EXCLUSIVE)?;
     let runtime_comparison_271_exclusive = matches!(&quote, Some(Quote::RuntimeComparison271(..) | Quote::VerificationTailReplay271(_)))
@@ -2655,6 +2659,10 @@ fn measure(
         Some(Quote::NextIntake266(_) | Quote::SuccessorIntake266(_) | Quote::FollowingIntake266(_) | Quote::HourlyIntake266(..)) => {
             replay296::verify_cpu_group(NEXT_266_CPU, &next_266_group)?;
             &next_266_group
+        }
+        Some(Quote::Restore263(_)) => {
+            replay296::verify_cpu_group(restore263::CPUS, &restore_263_group)?;
+            &restore_263_group
         }
         Some(Quote::Bootstrap263(_)) => {
             replay296::verify_cpu_group(BOOTSTRAP_263_CPU, &bootstrap_263_group)?;
@@ -3119,6 +3127,7 @@ fn measure(
     let restore_266_disk = active_restore_266.as_ref().map_or(0, |_| restore266::RECEIPT_DISK);
     let interval_141_disk = active_interval_141.len() as u64 * interval141::DISK;
     let shares_suffix = copy_230 || verify_230 || following_replay_230 || next_266
+        || matches!(&quote, Some(Quote::Restore263(_)))
         || matches!(&quote, Some(Quote::Focused(scope, _))
             if bridge_windows.contains(&scope.unit) || scope.epoch == 266)
         || live_replays.get(&230).is_some_and(|replay| {
@@ -3197,6 +3206,13 @@ fn measure(
         Some(Quote::HourlyIntake266(spec, _)) => (
             capacity::add(spec.payload, BOOTSTRAP_COPY_OVERHEAD)?,
             BOOTSTRAP_COPY_MEMORY,
+        ),
+        Some(Quote::Restore263(_)) => (
+            restore263::RECEIPT_DISK,
+            capacity::add(
+                capacity::add(restore263::PRODUCER_MEMORY, restore263::GUARD_MEMORY)?,
+                CONTROLLER_MEMORY,
+            )?,
         ),
         Some(Quote::Bootstrap263(_)) => (
             capacity::add(BOOTSTRAP_263_BYTES, BOOTSTRAP_COPY_OVERHEAD)?,
@@ -3357,6 +3373,7 @@ fn measure(
         258 => "foundation-epoch258-native-restore-roster-binding-v1",
         260 if matches!(&quote, Some(Quote::FullReplay(_))) => replay260::ROSTER_SCHEMA,
         260 => "foundation-epoch260-native-restore-roster-binding-v1",
+        263 if matches!(&quote, Some(Quote::Restore263(_))) => restore263::SCHEMA,
         263 => "foundation-epoch263-bootstrap-intake-roster-binding-v1",
         261 => "foundation-epoch261-delivery-roster-binding-v1",
         266 if matches!(&quote, Some(Quote::SuccessorIntake266(_))) =>
@@ -3574,6 +3591,22 @@ fn measure(
             "payload_bytes":SUCCESSOR_266_PAYLOAD,"stage_peak_bytes":candidate_disk,
             "memory_bytes":candidate,"candidate_cpu":32,"exclusive_online_cpus":next_266_group,
             "single_payload_copy":true,
+        });
+    }
+    if let Some(Quote::Restore263(proof)) = &quote {
+        ensure!(
+            restore263::preparation()? == *proof,
+            "epoch 263 static restore qualification changed during the fit"
+        );
+        evidence["restore_263_quote"] = json!({
+            "preflight":proof, "bootstrap_slot":BOOTSTRAP_263_SLOT,
+            "bootstrap_payload_bytes":BOOTSTRAP_263_BYTES, "snapshot_staging_bytes":0,
+            "receipt_disk_bytes":candidate_disk, "memory_bytes":candidate,
+            "producer_memory_bytes":restore263::PRODUCER_MEMORY,
+            "guard_memory_bytes":restore263::GUARD_MEMORY, "guard_cpu":restore263::GUARD_CPU,
+            "exclusive_online_cpus":restore_263_group, "tmpfs_bytes":restore263::TMPFS,
+            "maximum_root_physical_bytes":restore263::ROOT_CAP,
+            "tmpfs_charged_within_producer_cgroup":true, "entry_replay":false,
         });
     }
     if let Some(Quote::Bootstrap263(source)) = &quote {
@@ -3882,6 +3915,7 @@ pub fn run() -> Result<()> {
                         | "--window-114995346-quote"
                         | "--predecessor266-quote"
                         | "--bootstrap263-intake-quote"
+                        | "--restore263-quote"
                         | "--adjacent230-intake-quote"
                         | "--successor230-intake-quote"
                         | "--following230-intake-quote"
@@ -4004,6 +4038,8 @@ pub fn run() -> Result<()> {
             .and_then(|proof| measure(&mut native, None, Some(Quote::Delivery262(proof)))),
         Some(flag) if flag == "--replay296-quote" => replay_296_quote(&mut native)
             .and_then(|quote| measure(&mut native, None, Some(Quote::Replay296(quote)))),
+        Some(flag) if flag == "--restore263-quote" => restore263::preparation()
+            .and_then(|proof| measure(&mut native, None, Some(Quote::Restore263(proof)))),
         Some(flag) if flag == "--bootstrap263-intake-quote" => bootstrap_263_intake()
             .and_then(|source| measure(&mut native, None, Some(Quote::Bootstrap263(source)))),
         Some(flag) if flag == "--next266-intake-quote" => next_266_intake()
