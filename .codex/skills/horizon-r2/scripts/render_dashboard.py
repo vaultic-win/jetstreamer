@@ -1,5 +1,6 @@
 """Build a standalone, scriptless HTML view of an accepted Horizon projection."""
 from datetime import datetime, timedelta, timezone
+from fractions import Fraction
 from html import escape
 import json
 import math
@@ -26,6 +27,71 @@ def when(t, label=None):
     return f'<time datetime="{t.isoformat()}" title="{t:%Y-%m-%d %H:%M UTC}">{escape(label or (day(t) + " · " + t.strftime("%H:%M")))}</time>'
 
 
+def elapsed_label(seconds):
+    hours, minutes = divmod(seconds // 60, 60)
+    return f"{hours}h {minutes:02d}m" if hours else f"{minutes}m"
+
+
+def progress_percent(done, total):
+    return f"{1000 * done // total / 10:g}%"
+
+
+def epoch_progress_track(lane, epoch):
+    model = lane.get("epoch_progress")
+    phases = []
+    if isinstance(model, dict):
+        for name in ("replay", "verification"):
+            part = model.get(name)
+            if not isinstance(part, dict):
+                break
+            done, total, weight = (part.get(key) for key in ("completed", "total", "weight_seconds"))
+            if any(type(value) is not int for value in (done, total, weight)):
+                break
+            if not (weight > 0 and total > 0 and 0 <= done <= total):
+                break
+            phases.append((done, total, weight))
+    label = f"Epoch {epoch} overall progress"
+    if len(phases) != 2:
+        description = "Waiting for measured epoch coverage and applicable phase calibration"
+        percent = "Pending"
+        bar = f'<progress aria-label="{label} pending"></progress>'
+    else:
+        total_weight = sum(weight for _, _, weight in phases)
+        weighted_progress = sum(Fraction(done * weight, total) for done, total, weight in phases)
+        scaled = weighted_progress * 1000 // total_weight
+        percent = "≈" + progress_percent(scaled, 1000)
+        replay, verification = (progress_percent(done, total) for done, total, _ in phases)
+        replay_share, verification_share = (progress_percent(weight, total_weight) for _, _, weight in phases)
+        description = (
+            f"Replay {replay} · Verification {verification} · "
+            f"Calibrated weights {replay_share} replay and {verification_share} verification"
+        )
+        bar = (
+            f'<progress value="{scaled}" max="1000" aria-label="{label}" '
+            f'aria-valuetext="Estimated {percent[1:]}, {description}"></progress>'
+        )
+    return (f'<div class="lane-track" title="{description}"><span class="progress-scope">Epoch progress</span>'
+            f'<span>{percent}</span>{bar}</div>')
+
+
+def phase_progress_row(lane):
+    first, last = lane.get("progress_first"), lane.get("progress_last")
+    label = {"Interval replay": "Interval progress", "Full epoch replay": "Replay progress"}.get(lane["work"], "Phase progress")
+    description, percent = "Waiting for measured phase progress", "Pending"
+    if "completed_bytes" in lane or "total_bytes" in lane:
+        label = "Byte progress"
+        done, span = lane.get("completed_bytes"), lane.get("total_bytes")
+        if type(done) is int and type(span) is int and 0 <= done <= span and span > 0:
+            description, percent = f"{done:,} of {span:,} bytes", progress_percent(done, span)
+    elif (type(first) is int and type(last) is int and type(lane["slot"]) is int
+          and lane.get("through") == last and first <= last and first - 1 <= lane["slot"] <= last):
+        done, span = lane["slot"] - first + 1, last - first + 1
+        description = f"{done:,} of {span:,} slots · {first:,}–{last:,}"
+        percent = progress_percent(done, span)
+    return (f'<p class="lane-phase-progress" title="{description}"><span>{label}</span>'
+            f'<span>{percent}<span class="progress-details"> · {description}</span></span></p>')
+
+
 def lane_card(lane):
     epoch = int(lane["epoch"])
     state = lane["state"]
@@ -35,36 +101,22 @@ def lane_card(lane):
     elapsed = lane.get("elapsed_seconds")
     if elapsed is not None and (type(elapsed) is not int or elapsed < 0):
         raise ValueError("Invalid sampled lane runtime")
-    if elapsed is None:
-        running = "Runtime pending"
-    else:
-        hours, minutes = divmod(elapsed // 60, 60)
-        running = f"{hours}h {minutes:02}m running" if hours else f"{minutes}m running"
-    first, last = lane.get("progress_first"), lane.get("progress_last")
-    label = {"Interval replay": "Interval progress", "Full epoch replay": "Epoch progress"}.get(lane["work"], "Phase progress")
-    measurement = None
-    if "completed_bytes" in lane or "total_bytes" in lane:
-        label = "Byte progress"
-        done, span = lane.get("completed_bytes"), lane.get("total_bytes")
-        if type(done) is int and type(span) is int and 0 <= done <= span and span > 0:
-            measurement = done, span, f"{done:,} of {span:,} bytes"
-    elif (type(first) is int and type(last) is int and type(lane["slot"]) is int
-          and lane.get("through") == last and first <= last and first - 1 <= lane["slot"] <= last):
-        done, span = lane["slot"] - first + 1, last - first + 1
-        measurement = done, span, f"{done:,} of {span:,} slots · {first:,}–{last:,}"
-    if measurement is None:
-        bar = f'<progress aria-label="Epoch {epoch} {label.lower()} pending"></progress>'
-        percent = "Pending"
-        description = "Waiting for measured phase progress"
-    else:
-        done, span, description = measurement
-        percent = f"{1000 * done // span / 10:g}%"
-        bar = (f'<progress value="{done}" max="{span}" aria-label="Epoch {epoch} {label.lower()}" '
-               f'aria-valuetext="{percent}, {description}"></progress>')
+    running = "Runtime pending" if elapsed is None else elapsed_label(elapsed) + " running"
+    epoch_age = lane.get("epoch_age_seconds")
+    age_detail = ""
+    if epoch_age is not None:
+        if type(epoch_age) is not int or epoch_age < 0:
+            raise ValueError("Invalid sampled epoch age")
+        days, rest = divmod(epoch_age, 86400)
+        age = f"{days}d {rest // 3600}h" if days else elapsed_label(rest)
+        age_detail = f'<span class="epoch-age">Epoch age {age}</span>'
+    attention = lane.get("attention")
+    attention = f'<p class="lane-attention">{escape(attention)}</p>' if attention else ""
     return f'''<article class="lane" aria-label="Epoch {epoch}">
 <div><div class="lane-top"><h3>Epoch {epoch}</h3><span class="state {tone}">{escape(state)}</span></div>
-<div class="lane-phase"><span class="phase">{escape(lane["work"])}</span><span class="running">{running}</span></div>
-<div class="lane-track" title="{description}"><span class="progress-scope">{label}</span><span>{percent}</span>{bar}</div></div>
+<div class="lane-phase"><span class="phase">{escape(lane["work"])}</span><span class="running">{running}</span>{age_detail}</div>
+{epoch_progress_track(lane, epoch)}
+{phase_progress_row(lane)}{attention}</div>
 <dl><dt>Slot</dt><dd>{slot}</dd><dt>Archive ETA</dt><dd>{eta}</dd></dl></article>'''
 
 

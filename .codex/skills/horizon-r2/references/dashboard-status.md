@@ -35,7 +35,12 @@ The following example shows one verified landing and one active lane on a two-la
   "lanes": [{
     "epoch": 302, "state": "Progressing", "work": "Full epoch replay",
     "slot": 130568399, "through": 130895999, "progress_first": 130464000,
-    "progress_last": 130895999, "elapsed_seconds": 7200, "eta": "2026-11-30T02:00:00Z"
+    "progress_last": 130895999, "elapsed_seconds": 7200, "epoch_age_seconds": 39600,
+    "eta": "2026-11-30T02:00:00Z",
+    "epoch_progress": {
+      "replay": {"completed": 104400, "total": 432000, "weight_seconds": 12480},
+      "verification": {"completed": 0, "total": 1, "weight_seconds": 4917}
+    }
   }],
   "disk": {"used": 4398046511104, "available": 8796093022208, "reserved": 549755813888}
 }
@@ -63,17 +68,22 @@ document rendered from the server’s latest accepted sample.
   once they have a future estimate. Multiple epochs at one timestamp each contribute one step.
 - **Active lanes.** Show the count of executing replay lanes over this host’s expected maximum
   replay lanes. Keep the denominator visible during idle or capacity-constrained periods.
-  For each lane show its epoch, current phase and progress bar, elapsed runtime, and **Archive ETA**
-  for the forecast through verified R2 landing. Measure elapsed runtime from the sampled producer invocation’s start through
-  the accepted sample time. A restart starts a new runtime. If the start cannot be matched to
-  that invocation, display runtime as pending.
-  For replay, confirm the measured terminal slot equals the admitted phase’s last slot. Given
-  inclusive phase bounds `[first, last]` and a measured slot `s` between `first - 1` and `last`,
-  the completed fraction is `(s - first + 1) / (last - first + 1)`. Use **Interval progress**
-  for a bounded checkpoint and **Epoch progress** for a full epoch replay. Use **Byte progress**
-  for a byte-based phase and divide its observed bytes by the known total. Show measured counts
-  and replay bounds in the bar detail. If the measurement or phase bounds are missing
-  or inconsistent, show the last measured position when available and an indeterminate bar.
+  Show **Epoch progress** as the headline bar. Supply an optional `epoch_progress` object
+  with `replay` and `verification` records. In each record, `completed` and `total` are
+  comparable integer work units and `weight_seconds` is the positive measured phase
+  duration from comparable historical work. Show the weighted mean of the two measured
+  fractions as an estimate. For replay, measure accepted coverage across the full epoch
+  without double-counting overlapping work. Use a zero fraction where evidence establishes
+  that a phase has yet to start. Missing coverage or calibration leaves the headline pending.
+  Keep the calibration and coverage sources bound to the accepted sample in private evidence.
+  Show **Interval progress**, **Replay progress**, **Byte progress** or **Phase progress**
+  in a secondary row. For replay, confirm the measured terminal equals the admitted last slot.
+  With inclusive admitted bounds `[first, last]` and a measured slot `s` between `first - 1`
+  and `last`, use `(s - first + 1) / (last - first + 1)`. Show the measured counts or bounds
+  in the detail. Leave the secondary fraction pending when its measurement is unavailable.
+  Keep the elapsed runtime tied to the sampled producer invocation. Optionally supply
+  `epoch_age_seconds` from the first evidenced work on the epoch and a short `attention`
+  string describing an actionable status. **Archive ETA** still refers to a verified landing.
 - **Disk space.** Render a pie with labeled used, available and filesystem-reserved bytes. Use
   one measurement of the actual working filesystem. With `statvfs`, multiply block counts by
   `f_frsize`. Used is `f_blocks - f_bfree`, available is `f_bavail`, and the reserve is
