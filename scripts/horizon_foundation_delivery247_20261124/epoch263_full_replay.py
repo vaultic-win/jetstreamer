@@ -206,7 +206,10 @@ def main():
         print(json.dumps(dict(profile=profile, namespace=namespace, aliases=len(aliases), replay_launched=False)))
         return
     remote = git("rev-parse", "origin/account-updates").decode().strip()
-    for candidate in (Path(__file__), Path(__file__).with_name("epoch260_full_replay.py")):
+    package = Path(__file__).parent
+    startup = Path(sys.modules[activate_guarded.__module__].__file__)
+    assert startup == package / "epoch230_checkpoint_continuation_launch.py"
+    for candidate in (Path(__file__), package / "epoch260_full_replay.py", startup):
         assert candidate.read_bytes() == git("show", f"{remote}:{SOURCE / candidate.name}")
     if args != ["--install-cadence"]:
         flag, output = args
