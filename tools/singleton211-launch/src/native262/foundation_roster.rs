@@ -451,6 +451,18 @@ const HOURLY_INTAKE_114966869: Hourly266Intake = Hourly266Intake {
     terminal_generation: "1641767217378506",
 };
 
+const HOURLY_INTAKE_114971743: Hourly266Intake = Hourly266Intake {
+    source: (
+        "/var/lib/jetstreamer/horizon266-window-114966870-114971743-source-prep-v1/packet/source-preparation.json",
+        "6c92c7bbbc0c0dd6b6573680b6a033c00a9a8c2ecb94ee884ae66c7f727bc01d",
+    ),
+    predecessor: &WINDOW_114966869,
+    last: 114_971_743,
+    payload: 15_758_365_841,
+    bootstrap_generation: "1641767217378506",
+    terminal_generation: "1641767208210212",
+};
+
 fn hourly_266_intake(spec: &Hourly266Intake) -> Result<Bound> {
     let source = Bound::new(spec.source.0, spec.source.1);
     let packet = source.sealed()?;
@@ -3486,6 +3498,7 @@ pub fn run() -> Result<()> {
                         | "--following266-intake-quote"
                         | "--hourly266-intake-quote"
                         | "--window-114966869-intake-quote"
+                        | "--window-114971743-intake-quote"
                         | "--tail271-build-quote"
                         | "--tail271-replay-quote"
                         | "--runtime-comparison271-quote"
@@ -3583,11 +3596,14 @@ pub fn run() -> Result<()> {
             .and_then(|source| measure(&mut native, None, Some(Quote::SuccessorIntake266(source)))),
         Some(flag) if flag == "--following266-intake-quote" => following_266_intake()
             .and_then(|source| measure(&mut native, None, Some(Quote::FollowingIntake266(source)))),
-        Some(flag) if flag == "--hourly266-intake-quote" || flag == "--window-114966869-intake-quote" => {
-            let spec = if flag == "--hourly266-intake-quote" {
-                &HOURLY_INTAKE_114961313
-            } else {
-                &HOURLY_INTAKE_114966869
+        Some(flag) if matches!(
+            flag.to_str(),
+            Some("--hourly266-intake-quote" | "--window-114966869-intake-quote" | "--window-114971743-intake-quote")
+        ) => {
+            let spec = match flag.to_str() {
+                Some("--hourly266-intake-quote") => &HOURLY_INTAKE_114961313,
+                Some("--window-114966869-intake-quote") => &HOURLY_INTAKE_114966869,
+                _ => &HOURLY_INTAKE_114971743,
             };
             hourly_266_intake(spec)
                 .and_then(|source| measure(&mut native, None, Some(Quote::HourlyIntake266(spec, source))))
