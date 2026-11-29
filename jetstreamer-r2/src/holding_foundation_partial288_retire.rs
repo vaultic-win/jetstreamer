@@ -5,6 +5,8 @@ use std::process::Command;
 
 #[path = "holding_foundation_partial288_recovery.rs"]
 mod recovery;
+#[path = "holding_foundation_partial288_stream.rs"]
+mod stream;
 
 const CHECK: &str = "holding-foundation-288-partial-check-retire";
 const APPLY: &str = "holding-foundation-288-partial-retire";
@@ -22,7 +24,7 @@ struct RetirePlan {
 }
 
 pub(super) fn command(action: &str) -> bool {
-    matches!(action, CHECK | APPLY) || recovery::command(action)
+    matches!(action, CHECK | APPLY | stream::CHECK | stream::VERIFY) || recovery::command(action)
 }
 
 fn park_launch() -> Bound {
@@ -477,6 +479,9 @@ fn load_park_launch() -> Result<Value> {
 }
 
 pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> {
+    if matches!(action, stream::CHECK | stream::VERIFY) {
+        return stream::run(action, value, spec).await;
+    }
     if recovery::command(action) {
         return recovery::run(action, value, spec).await;
     }

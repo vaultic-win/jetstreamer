@@ -13,6 +13,7 @@ pub const ACCOUNTS_FLEET: &str = "/var/lib/jetstreamer/horizon288-accounts-custo
 pub const ACCOUNTS_ADMISSION: &str = "foundation-epoch288-shard-custody-admission-v1";
 pub const ACCOUNTS_LAUNCH: &str = "foundation-epoch288-shard-custody-launch-v1";
 mod accounts;
+pub mod stream;
 
 pub(super) use accounts::active as active_accounts;
 pub use accounts::registration as accounts_registration;

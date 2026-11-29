@@ -182,6 +182,7 @@ enum Quote {
     Holding226(Bound, bool),
     Holding288(Bound),
     Accounts288(Bound),
+    Stream288(Bound),
     Delivery226(Bound),
     Delivery252,
     Delivery261(Bound),
@@ -2113,6 +2114,14 @@ fn measure(
             || (active_holding_288.is_none() && active_accounts_288.is_none()),
         "epoch 288 custody is already running"
     );
+    let active_stream_288 = before
+        .contains(holding288::stream::UNIT)
+        .then(|| holding288::stream::active(n))
+        .transpose()?;
+    ensure!(
+        !matches!(&quote, Some(Quote::Stream288(_))) || active_stream_288.is_none(),
+        "epoch 288 retained-stream verifier is already running"
+    );
     let active_verifier_226 = before
         .contains(assembly226::VERIFY_UNIT)
         .then(|| assembly226::verification::live(n))
@@ -2135,6 +2144,7 @@ fn measure(
         (holding296::UNIT, active_holding_296.as_ref()),
         (holding288::UNIT, active_holding_288.as_ref()),
         (holding288::ACCOUNTS_UNIT, active_accounts_288.as_ref()),
+        (holding288::stream::UNIT, active_stream_288.as_ref()),
         (assembly226::VERIFY_UNIT, active_verifier_226.as_ref()),
         (restore266::UNIT, active_restore_266.as_ref()),
         (capture266::UNIT, active_capture_266.as_ref()),
@@ -2183,7 +2193,7 @@ fn measure(
         Some(Quote::Interval141(_)) => 141,
         Some(Quote::FullReplay(full)) => full.epoch,
         Some(Quote::Suffix226(_) | Quote::Suffix226Preview | Quote::Assembly226(_) | Quote::Verify226(_) | Quote::Delivery226(_) | Quote::Holding226(..)) => 226,
-        Some(Quote::Holding288(_) | Quote::Accounts288(_)) => 288,
+        Some(Quote::Holding288(_) | Quote::Accounts288(_) | Quote::Stream288(_)) => 288,
         Some(Quote::Delivery252) => 252,
         Some(Quote::Delivery261(_)) => 261,
         Some(Quote::Delivery262(_)) => 262,
@@ -2511,6 +2521,7 @@ fn measure(
         266 => OVERLAP_266.cpus,
         271 if tail_build_271 => BUILD_271_CPUS,
         271 => capitalization271::CPUS,
+        288 if matches!(&quote, Some(Quote::Stream288(_))) => holding288::stream::CPUS,
         288 => holding288::CPUS,
         252 | 261 => "24-31",
         262 if matches!(&quote, Some(Quote::Delivery262(_))) => delivery262::CPUS,
@@ -2520,13 +2531,14 @@ fn measure(
         })?
     };
     let cpu_width = if copy_230 || verify_230 || next_266 || bootstrap_263 { 1 } else if private_141.is_some() { 3 }
-        else if tail_build_271 || matches!(&quote, Some(Quote::Holding226(..) | Quote::Holding288(_) | Quote::Accounts288(_))) { 2 } else { 8 };
+        else if tail_build_271 || matches!(&quote, Some(Quote::Holding226(..) | Quote::Holding288(_) | Quote::Accounts288(_) | Quote::Stream288(_))) { 2 } else { 8 };
     let cpus = units::affinity_width(&json!({"cpu_affinity":selected}), cpu_width)?;
     let private_exclusive = private_141.as_ref().map(interval141::Candidate::exclusive).transpose()?;
     let assembly_exclusive = units::parse_cpu_list(assembly226::EXCLUSIVE)?;
     let delivery_226_exclusive = units::parse_cpu_list(delivery226::EXCLUSIVE)?;
     let delivery_262_exclusive = units::parse_cpu_list(delivery262::EXCLUSIVE)?;
     let holding_exclusive = units::parse_cpu_list(holding288::EXCLUSIVE)?;
+    let stream_288_exclusive = units::parse_cpu_list(holding288::stream::EXCLUSIVE)?;
     let holding_226_exclusive = units::parse_cpu_list(holding226::EXCLUSIVE)?;
     let overlap_exclusive = units::parse_cpu_list(OVERLAP_266_EXCLUSIVE)?;
     let next_hourly_266_exclusive = units::parse_cpu_list(NEXT_HOURLY_266_EXCLUSIVE)?;
@@ -2555,6 +2567,10 @@ fn measure(
         Some(Quote::Holding226(..)) => {
             replay296::verify_cpu_group(holding226::CPUS, &holding_226_exclusive)?;
             &holding_226_exclusive
+        }
+        Some(Quote::Stream288(_)) => {
+            replay296::verify_cpu_group(holding288::stream::CPUS, &stream_288_exclusive)?;
+            &stream_288_exclusive
         }
         Some(Quote::Holding288(_) | Quote::Accounts288(_)) => {
             replay296::verify_cpu_group(holding288::CPUS, &holding_exclusive)?;
@@ -2646,6 +2662,11 @@ fn measure(
             exclusive.is_disjoint(&holding_exclusive),
             "epoch {epoch} overlaps the epoch 288 custody physical cores"
         );
+    }
+    if active_stream_288.is_some() {
+        replay296::verify_cpu_group(holding288::stream::CPUS, &stream_288_exclusive)?;
+        ensure!(exclusive.is_disjoint(&stream_288_exclusive),
+            "epoch {epoch} overlaps the epoch 288 retained-stream physical cores");
     }
     if active_verifier_226.is_some() {
         replay296::verify_cpu_group("14,16-23", &assembly_exclusive)?;
@@ -2989,7 +3010,10 @@ fn measure(
     // Keep the complete phase reserve through the ciphertext-to-readback
     // turnover. The staging inode disappears before readback grows its own.
     let holding_226_disk = active_holding_226.as_ref().map_or(0, |_| holding226::DISK);
-    let holding_288_disk = active_holding_288.as_ref().or(active_accounts_288.as_ref()).map_or(0, |_| holding288::RECEIPT_BYTES);
+    let holding_288_disk = capacity::add(
+        active_holding_288.as_ref().or(active_accounts_288.as_ref()).map_or(0, |_| holding288::RECEIPT_BYTES),
+        active_stream_288.as_ref().map_or(0, |_| holding288::stream::DISK),
+    )?;
     let verification_226_disk = active_verifier_226.as_ref().map_or(0, |_| assembly226::RECEIPTS);
     let restore_266_disk = active_restore_266.as_ref().map_or(0, |_| restore266::RECEIPT_DISK);
     let interval_141_disk = active_interval_141.len() as u64 * interval141::DISK;
@@ -3040,6 +3064,7 @@ fn measure(
         Some(Quote::Delivery226(_)) => (delivery226::RECEIPTS, delivery226::MEMORY),
         Some(Quote::Holding226(..)) => (holding226::DISK, holding226::MEMORY),
         Some(Quote::Holding288(_) | Quote::Accounts288(_)) => (holding288::RECEIPT_BYTES, holding288::MEMORY_BYTES),
+        Some(Quote::Stream288(_)) => (holding288::stream::DISK, holding288::stream::MEMORY),
         Some(Quote::Delivery252) => (
             UPLOAD_261_DISK,
             capacity::add(UPLOAD_261_MEMORY, CONTROLLER_MEMORY)?,
@@ -3198,6 +3223,7 @@ fn measure(
         226 => "foundation-epoch226-suffix-roster-binding-v1",
         262 if matches!(&quote, Some(Quote::Delivery262(_))) => delivery262::SCHEMA,
         288 if matches!(&quote, Some(Quote::Accounts288(_))) => holding288::ACCOUNTS_ROSTER_SCHEMA,
+        288 if matches!(&quote, Some(Quote::Stream288(_))) => holding288::stream::SCHEMA,
         288 => holding288::ROSTER_SCHEMA,
         230 if adjacent_230 => "foundation-epoch230-adjacent-intake-roster-binding-v1",
         230 if matches!(&quote, Some(Quote::FollowingIntake230(_))) =>
@@ -3277,6 +3303,7 @@ fn measure(
         "active_holding_296_launch":active_holding_296.as_ref().map(|holding| &holding.launch),
         "active_accounts_288_launch":active_accounts_288.as_ref().map(|row| &row.launch),
         "active_holding_288_launch":active_holding_288.as_ref().map(|holding| &holding.launch),
+        "active_stream_288_launch":active_stream_288.as_ref().map(|holding| &holding.launch),
         "active_restore_266_launch":active_restore_266.as_ref().map(|restore| &restore.launch),
         "active_capture_266_producer":active_capture_266.as_ref().map(|capture| &capture.launch),
         "active_overlap_266_registration":live_replays.get(&266).filter(|replay| replay.unit == OVERLAP_266.unit).map(|replay| &replay.reference),
@@ -3340,6 +3367,13 @@ fn measure(
             "source":source,"terminal":closed_288,
             "producer_unit":holding288::UNIT,"candidate_cpus":selected,
             "exclusive_online_cpus":holding_exclusive,"tmpfs_bytes":holding288::TMPFS_BYTES,
+        });
+    }
+    if let Some(Quote::Stream288(preparation)) = &quote {
+        evidence["retained_288_stream_quote"] = json!({
+            "preparation":preparation,"producer_unit":holding288::stream::UNIT,
+            "candidate_cpus":selected,"exclusive_online_cpus":stream_288_exclusive,
+            "local_archive_copy_bytes":0,"receipt_disk_bytes":holding288::stream::DISK,
         });
     }
     if let Some(Quote::Accounts288(source)) = &quote {
@@ -3743,6 +3777,7 @@ pub fn run() -> Result<()> {
                         | "--verify226-quote"
                         | "--delivery226-quote"
                         | "--partial288-custody-quote"
+                        | "--partial288-stream-quote"
                         | "--accounts288-custody-quote"
                         | "--prefix226-holding-quote"
                         | "--prefix226-restore-quote"
@@ -3953,6 +3988,8 @@ pub fn run() -> Result<()> {
             capitalization271::runtime_comparison_predecessor(&mut native, scope)
                 .and_then(|proof| measure(&mut native, None, Some(Quote::RuntimeComparison271(scope, proof))))
         }
+        Some(flag) if flag == "--partial288-stream-quote" => holding288::stream::preparation()
+            .and_then(|proof| measure(&mut native, None, Some(Quote::Stream288(proof)))),
         Some(flag) if flag == "--partial288-custody-quote" => holding288::preparation()
             .and_then(|proof| measure(&mut native, None, Some(Quote::Holding288(proof)))),
         Some(flag) if flag == "--accounts288-custody-quote" => holding288::shard_preparation()
