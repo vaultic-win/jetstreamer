@@ -171,7 +171,7 @@ const NEXT_HOURLY_WINDOW: WindowSpec = WindowSpec {
         bootstrap_slot: FOLLOWING_TERMINAL,
         replay_start: FOLLOWING_TERMINAL + 1,
         output_slot_start: FOLLOWING_TERMINAL + 1,
-        end_inclusive: 114_955_253,
+        end_inclusive: NEXT_HOURLY_TERMINAL,
     },
     source_digest: "a35275605a0ddd49050274e801e60d021b6f28c6356b54e560925732576beb1a",
     bootstrap_accounts: RETAINED_FOLLOWING.accounts_hash,
@@ -186,12 +186,68 @@ const NEXT_HOURLY_WINDOW: WindowSpec = WindowSpec {
     }),
 };
 
+const NEXT_HOURLY_TERMINAL: u64 = 114_955_253;
+const RETAINED_NEXT_HOURLY: RetainedSegment = RetainedSegment {
+    first: FOLLOWING_TERMINAL + 1,
+    last: NEXT_HOURLY_TERMINAL,
+    accounts_hash: NEXT_HOURLY_WINDOW.terminal_accounts,
+    bytes: 2_479_601_907,
+    archive_digest: "a5b06a4f2a01634deaf319e857c0c7f384943e2e0397bf9c02ae1906c0097d87",
+    manifest_digest: "c8a4b0f44f0a9835efd6cf67d394ffa58c001f8a633c29bd6664d6aa6fd44334",
+    terminal_digest: "66db7e069a41c20c117bef85a58c815685178b2faffbdfdd15fafeb8c21d4885",
+};
+
+const WINDOW_114961313: WindowSpec = WindowSpec {
+    bounds: QualificationPlan {
+        epoch: EPOCH,
+        bootstrap_slot: NEXT_HOURLY_TERMINAL,
+        replay_start: NEXT_HOURLY_TERMINAL + 1,
+        output_slot_start: NEXT_HOURLY_TERMINAL + 1,
+        end_inclusive: 114_961_313,
+    },
+    source_digest: "8841801043f82e5563f22af11bdc98d4239812799fa4c5f045db143d77b18c52",
+    bootstrap_accounts: RETAINED_NEXT_HOURLY.accounts_hash,
+    terminal_accounts: "DSH75T3DpX9nXbwYY78aZZ6kQAZfw7432Y4hCrGjtawB",
+    snapshot_name: "snapshot-114955253-CbR9xSYoPYqfHU4C4MpbmxqkWUv8sSU9Dw1h12qGPhUa.tar.zst",
+    snapshot_bytes: 15_684_662_238,
+    predecessor: &RETAINED_NEXT_HOURLY,
+    custody: Some(SnapshotCustody {
+        path: "/var/lib/jetstreamer/horizon266-window-114955254-114961313-static-inputs-v1/custody.json",
+        schema: "foundation-epoch266-next-window-bootstrap-private-custody-v1",
+        generation: "1641767205254031",
+    }),
+};
+
+const RETAINED_ANCESTORS: [(&RetainedSegment, &str, &str); 4] = [
+    (
+        &OVERLAP,
+        "/home/ubuntu/.jetstreamer-private/qualification-266-hourly-overlap-114929697-v1/work/output/epoch-266-slots-114923431-114929697.jet",
+        "/var/lib/jetstreamer/horizon266-window-114929698-114936474-static-inputs-v1",
+    ),
+    (
+        &REPLAYED_WINDOW,
+        "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-114936474-v1/output/epoch-266-slots-114929698-114936474.jet",
+        "/var/lib/jetstreamer/horizon266-window-114936475-114943135-static-inputs-v1",
+    ),
+    (
+        &RETAINED_SUCCESSOR,
+        "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-114943135-v1/output/epoch-266-slots-114936475-114943135.jet",
+        "/var/lib/jetstreamer/horizon266-window-114943136-114949777-sources-v1",
+    ),
+    (
+        &RETAINED_FOLLOWING,
+        "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-114949777-v2/output/epoch-266-slots-114943136-114949777.jet",
+        "/var/lib/jetstreamer/horizon266-window-114949778-114955253-static-inputs-v1",
+    ),
+];
+
 fn window_for(source_digest: &str) -> Result<&'static WindowSpec, String> {
     [
         &FIRST_WINDOW,
         &SUCCESSOR_WINDOW,
         &FOLLOWING_WINDOW,
         &NEXT_HOURLY_WINDOW,
+        &WINDOW_114961313,
     ]
     .into_iter()
     .find(|spec| spec.source_digest == source_digest)
@@ -478,63 +534,34 @@ fn read_prefix(
         &plan.predecessor_terminal,
         spec.predecessor,
     )?;
-    if spec.custody.is_some() {
-        let middle = read_segment(
-            &Evidence {
-                path: "/home/ubuntu/.jetstreamer-private/qualification-266-hourly-overlap-114929697-v1/work/output/epoch-266-slots-114923431-114929697.jet".into(),
-                sha256: PREDECESSOR.into(),
-            },
-            &Evidence {
-                path: "/var/lib/jetstreamer/horizon266-window-114929698-114936474-static-inputs-v1/prior-segment.json".into(),
-                sha256: MANIFEST.into(),
-            },
-            &Evidence {
-                path: "/var/lib/jetstreamer/horizon266-window-114929698-114936474-static-inputs-v1/prior-terminal.json".into(),
-                sha256: TERMINAL.into(),
-            },
-            &OVERLAP,
-        )?;
-        if spec.bounds.bootstrap_slot >= NEXT_BOOTSTRAP {
-            let replayed = read_segment(
-                &Evidence {
-                    path: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-114936474-v1/output/epoch-266-slots-114929698-114936474.jet".into(),
-                    sha256: REPLAYED_WINDOW.archive_digest.into(),
-                },
-                &Evidence {
-                    path: "/var/lib/jetstreamer/horizon266-window-114936475-114943135-static-inputs-v1/prior-segment.json".into(),
-                    sha256: REPLAYED_WINDOW.manifest_digest.into(),
-                },
-                &Evidence {
-                    path: "/var/lib/jetstreamer/horizon266-window-114936475-114943135-static-inputs-v1/prior-terminal.json".into(),
-                    sha256: REPLAYED_WINDOW.terminal_digest.into(),
-                },
-                &REPLAYED_WINDOW,
-            )?;
-            checkpoint_matches(&middle.terminal, &replayed.bootstrap)?;
-            if spec.bounds.bootstrap_slot == FOLLOWING_TERMINAL {
-                let successor = read_segment(
-                    &Evidence {
-                        path: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-114943135-v1/output/epoch-266-slots-114936475-114943135.jet".into(),
-                        sha256: RETAINED_SUCCESSOR.archive_digest.into(),
-                    },
-                    &Evidence {
-                        path: "/var/lib/jetstreamer/horizon266-window-114943136-114949777-sources-v1/prior-segment.json".into(),
-                        sha256: RETAINED_SUCCESSOR.manifest_digest.into(),
-                    },
-                    &Evidence {
-                        path: "/var/lib/jetstreamer/horizon266-window-114943136-114949777-sources-v1/prior-terminal.json".into(),
-                        sha256: RETAINED_SUCCESSOR.terminal_digest.into(),
-                    },
-                    &RETAINED_SUCCESSOR,
-                )?;
-                checkpoint_matches(&replayed.terminal, &successor.bootstrap)?;
-                checkpoint_matches(&successor.terminal, &prior.bootstrap)?;
-            } else {
-                checkpoint_matches(&replayed.terminal, &prior.bootstrap)?;
-            }
-        } else {
-            checkpoint_matches(&middle.terminal, &prior.bootstrap)?;
+    let mut previous = None;
+    for (ancestor, archive, evidence_dir) in RETAINED_ANCESTORS {
+        if ancestor.last >= spec.predecessor.last {
+            break;
         }
+        let evidence_dir = Path::new(evidence_dir);
+        let segment = read_segment(
+            &Evidence {
+                path: archive.into(),
+                sha256: ancestor.archive_digest.into(),
+            },
+            &Evidence {
+                path: evidence_dir.join("prior-segment.json"),
+                sha256: ancestor.manifest_digest.into(),
+            },
+            &Evidence {
+                path: evidence_dir.join("prior-terminal.json"),
+                sha256: ancestor.terminal_digest.into(),
+            },
+            ancestor,
+        )?;
+        if let Some(checkpoint) = previous.as_ref() {
+            checkpoint_matches(checkpoint, &segment.bootstrap)?;
+        }
+        previous = Some(segment.terminal);
+    }
+    if let Some(checkpoint) = previous.as_ref() {
+        checkpoint_matches(checkpoint, &prior.bootstrap)?;
     }
     Ok(prior.terminal)
 }
@@ -949,6 +976,20 @@ mod tests {
             5476
         );
         assert_eq!(next.bootstrap_accounts, FOLLOWING_WINDOW.terminal_accounts);
+        let following = window_for(WINDOW_114961313.source_digest).unwrap();
+        assert_eq!(following.bounds.bootstrap_slot, next.bounds.end_inclusive);
+        assert_eq!(following.bounds.replay_start, following.predecessor.last + 1);
+        assert_eq!(
+            following.bounds.end_inclusive - following.bounds.replay_start + 1,
+            6060
+        );
+        assert_eq!(following.bootstrap_accounts, next.terminal_accounts);
+        let mut first = SEAM + 1;
+        for (ancestor, _, _) in RETAINED_ANCESTORS {
+            assert_eq!(ancestor.first, first);
+            first = ancestor.last + 1;
+        }
+        assert_eq!(following.predecessor.first, first);
         assert!(window_for(&"0".repeat(64)).is_err());
         assert!(!proof.covers_trusted_root(EPOCH, BOOT, BOOT + 1, END));
         assert!(matches!(
