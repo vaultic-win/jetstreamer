@@ -510,6 +510,10 @@ fn main() -> Result<()> {
             terminal::capture_271_streaming_exit(digest, Path::new(destination))?
         }
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
+        [command, digest] if command == "finish-271-streaming" => {
+            terminal::finish_271_streaming(digest)?
+        }
+        #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command, digest, destination]
             if matches!(command.as_str(), "capture-window266-exit" | "capture-successor266-exit" | "capture-following266-exit" | "capture-following266-retry-exit" | "capture-next-hourly266-exit") =>
         {

@@ -1,5 +1,6 @@
 use super::*;
 mod exit;
+mod hourly271;
 mod predecessor;
 mod window230;
 mod window266;
@@ -931,6 +932,10 @@ pub(super) fn capture_window266_exit(launch_sha: &str, destination: &Path, comma
 
 pub(super) fn capture_271_streaming_exit(launch_sha: &str, destination: &Path) -> Result<Value> {
     exit::capture_271_streaming(launch_sha, destination)
+}
+
+pub(super) fn finish_271_streaming(launch_sha: &str) -> Result<Value> {
+    hourly271::finish(launch_sha)
 }
 
 pub(super) fn finish_window266_terminal(launch_sha: &str, command: &str) -> Result<Value> {

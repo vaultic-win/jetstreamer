@@ -252,13 +252,8 @@ pub(super) fn capture_next_v1627(
 
 const WINDOW266_EXIT_SCHEMA: &str = "foundation-epoch266-private-window-pid1-exit-v1";
 
-pub(super) fn capture_271_streaming(launch_sha: &str, destination: &Path) -> Result<Value> {
-    const STATE: &str = "/var/lib/jetstreamer/horizon271-v1814-runtime-v2";
-    const UNIT: &str = "horizon-perf-epoch271-v1814@v2.service";
-    const NODE: &str = "/var/lib/jetstreamer/horizon271-v1814-streaming-node-v1/jetstreamer-node";
-    require_root()?;
-    let parent = destination_parent(destination)?;
-    let state = Path::new(STATE);
+pub(super) fn streaming_271_launch(launch_sha: &str) -> Result<(Reference, Value, u32)> {
+    let state = Path::new(hourly271::STATE);
     let reference = Reference::new(state.join("cadence-registration-v2.json"), launch_sha);
     let launch = reference.read()?;
     let invocation = string(&launch, "invocation_id")?;
@@ -270,8 +265,8 @@ pub(super) fn capture_271_streaming(launch_sha: &str, destination: &Path) -> Res
         launch["schema"] == "jetstreamer-historical-performance-launch-receipt-v1"
             && launch["kind"] == "europe-rooted-vote-comparison"
             && launch["epoch"] == 271
-            && launch["unit"] == UNIT
-            && launch["node_path"] == NODE
+            && launch["unit"] == hourly271::UNIT
+            && launch["node_path"] == hourly271::NODE
             && launch["bootstrap_slot"] == 117_070_995
             && launch["terminal_slot"] == 117_081_376
             && launch["launched"] == true
@@ -287,15 +282,23 @@ pub(super) fn capture_271_streaming(launch_sha: &str, destination: &Path) -> Res
             && sample["trip_reason"].is_null(),
         "foreign epoch 271 streaming launch or guard"
     );
+    Ok((reference, launch, pid))
+}
+
+pub(super) fn capture_271_streaming(launch_sha: &str, destination: &Path) -> Result<Value> {
+    require_root()?;
+    let parent = destination_parent(destination)?;
+    let (reference, launch, pid) = streaming_271_launch(launch_sha)?;
+    let invocation = string(&launch, "invocation_id")?;
     let boot_id = fs::read_to_string("/proc/sys/kernel/random/boot_id")?
         .trim()
         .replace('-', "");
     ensure!(hex(&boot_id, 32), "invalid running boot ID");
     let producer = Producer {
-        unit: UNIT,
+        unit: hourly271::UNIT,
         invocation,
         pid,
-        node: Path::new(NODE),
+        node: Path::new(hourly271::NODE),
     };
     let (_held, properties) = capture_properties(&producer, 7_300_000)?;
     ensure!(
@@ -314,6 +317,31 @@ pub(super) fn capture_271_streaming(launch_sha: &str, destination: &Path) -> Res
             properties,
         },
     )
+}
+
+pub(super) fn read_271_streaming(
+    reference: &Reference,
+    launch: &Reference,
+    invocation: &str,
+    pid: u32,
+    boot: &str,
+) -> Result<UnitState> {
+    let capture: Capture = serde_json::from_value(reference.read()?)?;
+    ensure!(
+        capture.schema == "foundation-epoch271-v1814-streaming-pid1-exit-v1"
+            && &capture.launch == launch
+            && capture.boot_id == boot
+            && capture.producer_invocation == invocation
+            && capture.producer_pid == pid,
+        "foreign epoch 271 streaming PID1 exit"
+    );
+    ensure_unit(&capture.properties, &Producer {
+        unit: hourly271::UNIT,
+        invocation,
+        pid,
+        node: Path::new(hourly271::NODE),
+    })?;
+    Ok(capture.properties)
 }
 
 pub(super) fn window266_launch(scope: &super::window266::Window, launch_sha: &str) -> Result<(Reference, Value, u32)> {
