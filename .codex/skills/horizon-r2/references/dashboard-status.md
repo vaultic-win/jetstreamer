@@ -12,6 +12,44 @@ Render one scriptless UTF-8 HTML document from the accepted fleet observation, a
 ready-pair inventory and reconciled status reports. Filter every count, event and ETA to the
 assigned range. Use a local capacity sample for the filesystem holding the epoch working data.
 
+Use the [shared template](../assets/dashboard-template.html) for the page and its inline CSS.
+The [renderer](../scripts/render_dashboard.py) fills it and draws the graph, arrival ticks,
+disk chart and lane cards. The [standalone example](../assets/dashboard-example.html) is the
+exact HTML from Anza revision 114 and can be opened directly in a browser.
+Every host supplies its own measurements to the same renderer. From the skill directory, run
+the following command on the accepted sample before publishing.
+
+```sh
+python3 scripts/render_dashboard.py < accepted-dashboard.json > dashboard.html
+```
+
+The renderer takes a UTF-8 JSON object on stdin and writes standalone UTF-8 HTML on stdout.
+The following example shows one verified landing and one active lane on a two-lane host.
+
+```json
+{
+  "host": "Observer West", "first_epoch": 301, "last_epoch": 400, "expected_lanes": 2,
+  "sampled_at": "2026-11-29T20:48:08Z", "epochs_per_day": null,
+  "r2_pairs": [{"epoch": 301, "landed_at": "2026-11-28T06:00:00Z"}],
+  "forecast_epochs": [{"epoch": 302, "eta": "2026-11-30T02:00:00Z"}],
+  "lanes": [{
+    "epoch": 302, "state": "Progressing", "work": "Full epoch replay",
+    "slot": 130568399, "through": 130895999, "progress_first": 130464000,
+    "progress_last": 130895999, "elapsed_seconds": 7200, "eta": "2026-11-30T02:00:00Z"
+  }],
+  "disk": {"used": 4398046511104, "available": 8796093022208, "reserved": 549755813888}
+}
+```
+
+Supply all verified pairs, including those before the visible window. Each array contains
+unique epoch numbers in the inclusive range. Supply forecast times from the reconciled
+status reports, and the measured range landing rate when available. All timestamps include
+a UTC offset. For a lane, `through` is the terminal slot reported by the worker and
+`progress_last` is the admitted terminal slot. Use `null` for an unknown slot, ETA or runtime.
+For a byte-based phase, supply `completed_bytes` and `total_bytes`. Disk values are bytes
+from the same filesystem observation. The example HTML contains a past sample. Publish the
+document rendered from the server’s latest accepted sample.
+
 - **Landings.** Plot cumulative completed epochs from 30 days before the sample through 30 days
   after it. Start the curve at the number already landed by the left edge, including earlier
   history. Step up once at each distinct epoch’s verified R2 ready-pair time. Carry the verified

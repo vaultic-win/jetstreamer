@@ -1,0 +1,313 @@
+"""Build a standalone, scriptless HTML view of an accepted Horizon projection."""
+from datetime import datetime, timedelta, timezone
+from html import escape
+import json
+import math
+from pathlib import Path
+from string import Template
+import sys
+
+TEMPLATE = Path(__file__).resolve().parent.parent / "assets" / "dashboard-template.html"
+
+
+def stamp(value):
+    moment = datetime.fromisoformat(value)
+    if moment.utcoffset() is None:
+        raise ValueError("Dashboard timestamps need a UTC offset")
+    return moment.astimezone(timezone.utc)
+
+
+def day(t):
+    months = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+    return f"{months[t.month - 1]} {t.day}"
+
+
+def when(t, label=None):
+    return f'<time datetime="{t.isoformat()}" title="{t:%Y-%m-%d %H:%M UTC}">{escape(label or (day(t) + " · " + t.strftime("%H:%M")))}</time>'
+
+
+def lane_card(lane):
+    epoch = int(lane["epoch"])
+    state = lane["state"]
+    tone = {"Progressing": "go", "Waiting": "wait", "Stalled": "stop", "Blocked": "stop"}.get(state, "")
+    slot = f'{int(lane["slot"]):,}' if lane["slot"] is not None else "Pending"
+    eta = when(stamp(lane["eta"])) if lane.get("eta") else "Pending"
+    elapsed = lane.get("elapsed_seconds")
+    if elapsed is not None and (type(elapsed) is not int or elapsed < 0):
+        raise ValueError("Invalid sampled lane runtime")
+    if elapsed is None:
+        running = "Runtime pending"
+    else:
+        hours, minutes = divmod(elapsed // 60, 60)
+        running = f"{hours}h {minutes:02}m running" if hours else f"{minutes}m running"
+    first, last = lane.get("progress_first"), lane.get("progress_last")
+    measurement = None
+    if "completed_bytes" in lane or "total_bytes" in lane:
+        done, span = lane.get("completed_bytes"), lane.get("total_bytes")
+        if type(done) is int and type(span) is int and 0 <= done <= span and span > 0:
+            measurement = done, span, f"{done:,} of {span:,} bytes"
+    elif (type(first) is int and type(last) is int and type(lane["slot"]) is int
+          and lane.get("through") == last and first <= last and first - 1 <= lane["slot"] <= last):
+        done, span = lane["slot"] - first + 1, last - first + 1
+        measurement = done, span, f"{done:,} of {span:,} slots · {first:,}–{last:,}"
+    if measurement is None:
+        bar = f'<progress aria-label="Epoch {epoch} phase progress pending"></progress>'
+        percent = "Pending"
+        description = "Waiting for measured phase progress"
+    else:
+        done, span, description = measurement
+        percent = f"{1000 * done // span / 10:g}%"
+        bar = (f'<progress value="{done}" max="{span}" aria-label="Epoch {epoch} replay progress" '
+               f'aria-valuetext="{percent}, {description}"></progress>')
+    return f'''<article class="lane" aria-label="Epoch {epoch}">
+<div><div class="lane-top"><h3>Epoch {epoch}</h3><span class="state {tone}">{escape(state)}</span></div>
+<div class="lane-phase"><span class="phase">{escape(lane["work"])}</span><span class="running">{running}</span></div>
+<div class="lane-track" title="{description}">{bar}<span>{percent}</span></div></div>
+<dl><dt>Slot</dt><dd>{slot}</dd><dt>ETA</dt><dd>{eta}</dd></dl></article>'''
+
+
+def relative_duration(seconds):
+    if seconds < 3600:
+        return f"{max(1, math.ceil(seconds / 60))} min"
+    if seconds < 86400:
+        return f"{seconds / 3600:.0f} hr"
+    days = f"{seconds / 86400:.1f}".removesuffix(".0")
+    return f"{days} day" if days == "1" else f"{days} days"
+
+
+def plot_window(seconds):
+    days = max(1, math.ceil(seconds / 86400))
+    step = 7 if days > 7 else 1
+    return step * math.ceil(days / step)
+
+
+def axis_marks(days):
+    step = 7 * math.ceil(days / 28) if days > 7 else max(1, math.ceil(days / 4))
+    return [*range(0, days, step), days]
+
+
+def estimate_detail(seconds):
+    if seconds < 0:
+        return "Overdue"
+    if seconds == 0:
+        return "Due now"
+    return f"In {relative_duration(seconds)}"
+
+
+def forecast_rail(records, sample):
+    label = "Expected arrivals"
+    if not records:
+        return f'<section class="plot"><h3>{label}</h3><p class="empty">No current estimates.</p></section>'
+
+    entries = [(rec["epoch"], stamp(rec["eta"])) for rec in records]
+    days = plot_window((entries[-1][1] - sample).total_seconds())
+    span = days * 86400
+    ticks = []
+    groups = []
+    for epoch, timestamp in entries:
+        delta = (timestamp - sample).total_seconds()
+        pos = min(100, max(0, 100 * delta / span))
+        detail = estimate_detail(delta)
+        tone = " overdue" if delta < 0 else ""
+        ticks.append(f'<i class="tick{tone}" style="--pos:{pos:.3f}%"></i>')
+        if not groups or pos - groups[-1][0][0] >= 5.5:
+            groups.append([])
+        groups[-1].append((pos, epoch, detail, tone))
+
+    targets = []
+    positions = [(g[0][0] + g[-1][0]) / 2 for g in groups]
+    for index, group in enumerate(groups):
+        pos = positions[index]
+        low = max(0, group[0][0] - 3, (positions[index - 1] + pos) / 2 if index else 0)
+        high = min(100, group[-1][0] + 3, (positions[index + 1] + pos) / 2
+                   if index + 1 < len(groups) else 100)
+        label_text = ", ".join(f"Epoch {epoch}" for _, epoch, _, _ in group)
+        # The description is referenced even while the visual tooltip is hidden.
+        hint = f"forecast-{index}"
+        rows = "".join(f'<span class="point{tone}"><b>Epoch {epoch}</b><span>{detail}</span></span>'
+                       for _, epoch, detail, tone in group)
+        targets.append(f'<button type="button" class="tick-target" aria-label="{label_text}" '
+                       f'aria-describedby="{hint}" style="--left:{low:.3f}%;--hit:{high-low:.3f}%"></button><span class="tick-detail" id="{hint}" '
+                       f'style="--pos:{pos:.3f}%">{rows}</span>')
+
+    axis = []
+    for offset in axis_marks(days):
+        axis_label = "Now" if offset == 0 else f"+{offset}d"
+        axis.append(f'<span style="--pos:{100 * offset / days:.3f}%">{axis_label}</span>')
+    count = len(entries)
+    overdue = sum(timestamp < sample for _, timestamp in entries)
+    legend = f"{count} estimates"
+    if overdue:
+        legend += f' <span class="overdue">· {overdue} overdue</span>'
+    return f"""<section class="plot">
+<h3>{label} <small>{legend}</small></h3>
+<div class="strip"><div class="rail" aria-hidden="true">{"".join(ticks)}</div>{"".join(targets)}</div>
+<div class="axis" aria-hidden="true">{"".join(axis)}</div></section>"""
+
+
+def disk_chart(disk):
+    total = sum(disk.values())
+    if total <= 0 or any(value < 0 for value in disk.values()):
+        raise ValueError("Invalid Horizon filesystem accounting")
+    used = 100 * disk["used"] / total
+    accessible = 100 * (disk["used"] + disk["available"]) / total
+    entries = "".join(f'<div><dt class="{key}">{key.title()}</dt><dd>{disk[key]/2**40:.1f} TiB</dd></div>'
+                      for key in ("used", "available", "reserved") if disk[key] or key != "reserved")
+    return f"""<section class="disk" aria-labelledby="disk-heading">
+<h2 id="disk-heading">Disk space <small>{total/2**40:.1f} TiB total</small></h2>
+<div class="disk-content"><div class="pie" aria-hidden="true"
+style="--used:{used:.5f}%;--accessible:{accessible:.5f}%"></div>
+<dl>{entries}</dl></div></section>"""
+
+
+def lane_usage(active, host, expected):
+    segments = "".join('<i class="filled"></i>' if index < active else '<i></i>'
+                       for index in range(max(active, expected)))
+    tip = f"{active} active, {host} target {expected} replay lanes"
+    return f'<span class="lane-usage" title="{tip}"><b aria-label="{tip}">{active} / {expected}</b><span class="lane-meter" aria-hidden="true">{segments}</span></span>'
+
+
+def arrival_chart(pairs, estimates, sample, capacity):
+    window_start = sample - timedelta(days=30)
+    window_end = sample + timedelta(days=30)
+    duration = (window_end - window_start).total_seconds()
+    starting_count = sum(stamp(item["landed_at"]) < window_start for item in pairs)
+    cumulative = starting_count
+    paths = []
+    dots = []
+    hover_days = {}
+    totals = {}
+
+    for records, time_key, tone, start, end in (
+        (pairs, "landed_at", "verified", window_start, sample),
+        (estimates, "eta", "forecast", sample, window_end),
+    ):
+        left = 0 if tone == "verified" else 300
+        right = left + 300
+        path = [f"M{left} {100 - cumulative * 100 / capacity:g}"]
+        for record in records:
+            timestamp = stamp(record[time_key])
+            if not start <= timestamp <= end or (tone == "forecast" and timestamp == sample):
+                continue
+            cumulative += 1
+            elapsed = (timestamp - window_start).total_seconds()
+            pos = elapsed * 100 / duration
+            rise = cumulative * 100 / capacity
+            path.append(f"H{6 * pos:.5f} V{100 - rise:g}")
+            dots.append(f'<i class="arrival-dot {tone}" aria-hidden="true" '
+                        f'style="--pos:{pos:.5f}%;--rise:{rise:g}%"></i>')
+            last_bin = 29 if tone == "verified" else 59
+            index = min(last_bin, int(elapsed // 86400))
+            hover_days.setdefault(index, []).append((record["epoch"], timestamp, cumulative))
+        path.append(f"H{right}")
+        profile = " ".join(path)
+        paths.append(f'<path class="area {tone}" d="{profile} V100 H{left} Z"/>'
+                     f'<path class="profile {tone}" d="{profile}"/>')
+        totals[tone] = cumulative
+
+    targets = []
+    for index, events in hover_days.items():
+        rows = []
+        label = ", ".join(f"Epoch {epoch}" for epoch, _, _ in events)
+        for epoch, timestamp, count in events:
+            projected = index >= 30
+            timing = estimate_detail((timestamp - sample).total_seconds()) if projected else when(timestamp)
+            status = "projected" if projected else "verified"
+            rows.append(f'<span class="point"><b>Epoch {epoch}</b><span>{timing}</span></span>'
+                        f'<span class="point-total">{count} {status} in total</span>')
+        hint = f"arrivals-{index}"
+        pos = (index + .5) * 100 / 60
+        targets.append(f'<button type="button" class="graph-hit" aria-label="{label}" '
+                       f'aria-describedby="{hint}" style="--pos:{pos:.3f}%"></button>'
+                       f'<span class="tick-detail" id="{hint}" style="--pos:{pos:.3f}%">{"".join(rows)}</span>')
+
+    levels = sorted({round(capacity * n / 4) for n in range(5)}, reverse=True)
+    marks = [(100 * (capacity - value) / capacity, value) for value in levels]
+    y_axis = "".join(f'<span style="top:{mark:g}%">{value}</span>' for mark, value in marks)
+    grid = " ".join(f"M0 {mark:g} H600" for mark, _ in marks)
+    x_axis = "".join(f'<span style="--pos:{i*25}%">{label}</span>' for i, label in
+                     enumerate(("−30d", "−15d", "Now", "+15d", "+30d")))
+    actual = totals["verified"]
+    forecast = totals["forecast"]
+    return f"""<div class="chart-key"><span class="verified"><i></i>{actual} verified</span>
+<span class="forecast"><i></i>{forecast} projected</span></div>
+<div class="graph">
+<div class="scale" aria-hidden="true">{y_axis}</div>
+<div class="plot-field">
+<svg viewBox="0 0 600 100" preserveAspectRatio="none" role="img"
+aria-label="Cumulative epochs: {starting_count} before the 30-day window, {actual} verified now, {forecast} projected by day 30.">
+{"".join(paths)}
+<path class="grid" d="{grid}"/><path class="now" d="M300 0 V100"/></svg>
+{"".join(dots)}{"".join(targets)}
+<div class="axis graph-axis" aria-hidden="true">{x_axis}</div></div></div>"""
+
+
+def render(data):
+    host = data["host"]
+    first, last = data["first_epoch"], data["last_epoch"]
+    expected = data["expected_lanes"]
+    if not isinstance(host, str) or not host.strip():
+        raise ValueError("Supply the host display name")
+    if type(first) is not int or type(last) is not int or not 0 <= first <= last:
+        raise ValueError("Invalid inclusive epoch range")
+    if type(expected) is not int or expected < 1:
+        raise ValueError("The expected replay lane count must be positive")
+    total = last - first + 1
+    sample = stamp(data["sampled_at"])
+
+    def range_rows(key):
+        rows = data[key]
+        seen = set()
+        for row in rows:
+            epoch = row["epoch"]
+            if type(epoch) is not int or not first <= epoch <= last:
+                raise ValueError(f"Epoch outside the assigned range in {key}")
+            if epoch in seen:
+                raise ValueError(f"Duplicate epoch {epoch} in {key}")
+            seen.add(epoch)
+        return rows
+
+    pairs = sorted(range_rows("r2_pairs"), key=lambda row: (stamp(row["landed_at"]), row["epoch"]))
+    if any(stamp(row["landed_at"]) > sample for row in pairs):
+        raise ValueError("Verified landings must precede or coincide with the observation")
+    ready = len(pairs)
+    landed = {row["epoch"] for row in pairs}
+    estimates = sorted((row for row in range_rows("forecast_epochs") if row["epoch"] not in landed),
+                       key=lambda row: (stamp(row["eta"]), row["epoch"]))
+    lanes = sorted(range_rows("lanes"), key=lambda row: row["epoch"])
+    pace = data.get("epochs_per_day")
+    if pace is not None and (type(pace) not in (int, float) or not math.isfinite(pace) or pace < 0):
+        raise ValueError("Invalid range landing rate")
+    if ready == total:
+        eta, rate = "Complete", "All epochs published"
+    elif pace and pairs:
+        finish = stamp(pairs[-1]["landed_at"]) + timedelta(days=(total-ready)/pace)
+        eta = when(finish, day(finish)) + f' <span>{finish:%H:%M} UTC</span>'
+        rate = f"{pace:.2f} epochs/day · {total-ready} remaining"
+        if finish < sample:
+            rate += " · forecast elapsed"
+    else:
+        eta, rate = "Pending", f"{total-ready} remaining"
+    primary, separator, secondary = rate.partition(" · ")
+    rate_html = escape(primary)
+    if separator:
+        rate_html += f' <span class="rate-divider">·</span> <span class="rate-part">{escape(secondary)}</span>'
+
+    disk = data["disk"]
+    if set(disk) != {"used", "available", "reserved"} or any(type(size) is not int for size in disk.values()):
+        raise ValueError("Supply used, available and reserved filesystem bytes")
+    safe_host = escape(host)
+    return Template(TEMPLATE.read_text(encoding="utf-8")).substitute(
+        host=safe_host, epoch_range=f"{first}–{last}",
+        observation=when(sample, day(sample) + " · " + sample.strftime("%H:%M UTC")),
+        percent=f"{ready*100/total:.0f}", ready=ready, total=total,
+        range_eta=eta, pace=rate_html, disk=disk_chart(disk),
+        curve=arrival_chart(pairs, estimates, sample, total), arrivals=forecast_rail(estimates, sample),
+        lane_usage=lane_usage(len(lanes), safe_host, expected), lane_count=len(lanes),
+        cards="".join(lane_card(lane) for lane in lanes) or '<p class="empty">No active replay lanes.</p>',
+    )
+
+
+if __name__ == "__main__":
+    document = render(json.load(sys.stdin.buffer))
+    sys.stdout.buffer.write(document.encode("utf-8"))
