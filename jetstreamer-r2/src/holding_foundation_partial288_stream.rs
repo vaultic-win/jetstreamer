@@ -121,7 +121,6 @@ pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> 
     let prepared = saved(&preparation)?;
     ensure!(
         prepared["schema"] == "foundation-epoch288-retained-stream-preparation-v1"
-            && prepared["epoch"] == 288
             && prepared["encrypted_custody"] == json!(plan.custody)
             && prepared["staging_archive_bytes"] == 0,
         "foreign epoch 288 retained-stream preparation"

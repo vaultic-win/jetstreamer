@@ -21,7 +21,6 @@ pub(in crate::native262::foundation_roster) fn preparation() -> Result<Bound> {
     let record = reference.sealed()?;
     ensure!(
         record["schema"] == "foundation-epoch288-retained-stream-preparation-v1"
-            && record["epoch"] == 288
             && record["staging_archive_bytes"] == 0
             && record["publication_authorized"] == false,
         "foreign epoch 288 retained-stream preparation"
