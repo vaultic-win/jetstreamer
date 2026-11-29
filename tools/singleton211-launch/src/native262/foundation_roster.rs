@@ -186,6 +186,7 @@ enum Quote {
     Delivery252,
     Delivery261(Bound),
     Delivery262(Bound),
+    Bootstrap263(Bound),
     AdjacentIntake230(Bound),
     SuccessorIntake230(Bound),
     NextIntake266(Bound),
@@ -203,6 +204,49 @@ const ADJACENT_230_SLOT: u64 = 99_445_304;
 const ADJACENT_230_BYTES: u64 = 10_310_927_058;
 const BOOTSTRAP_COPY_OVERHEAD: u64 = 16 << 20;
 const BOOTSTRAP_COPY_MEMORY: u64 = 2 << 30;
+
+const BOOTSTRAP_263_SLOT: u64 = 113_615_476;
+const BOOTSTRAP_263_BYTES: u64 = 16_066_569_549;
+const BOOTSTRAP_263_CPU: &str = "8";
+const BOOTSTRAP_263_EXCLUSIVE: &str = "8,72";
+
+fn bootstrap_263_intake() -> Result<Bound> {
+    let receipt = Bound::new(
+        "/var/lib/jetstreamer/horizon263-source-qualified-v1/source-receipt.json",
+        "53e53a29844452d6ff49fe0390c51024d06dc413f314b6956cb09ed930559dd4",
+    );
+    let source = receipt.sealed()?;
+    let preflight = Bound::new(
+        "/var/lib/jetstreamer/horizon263-source-qualified-v1/preflight-263-singleton.json",
+        "74959609a0105b1519eb6bb5144376b63bab6572c898da18f6ad8b298458d685",
+    )
+    .sealed()?;
+    let slot_ranges = Bound::new(
+        "/var/lib/jetstreamer/horizon263-source-qualified-v1/replay-slot-ranges-override.json",
+        "d27b914c801f8b32a39aa4f965fe1babb9af6e4f5b686b0d65d54880d034ea61",
+    )
+    .sealed()?;
+    let bootstrap = &source["bootstrap"];
+    ensure!(
+        source["schema"] == "horizon-foundation-epoch263-source-qualification-v1"
+            && source["epoch"] == 263
+            && source["runtime"] == "solana-v1.7.15"
+            && source["admission_issued"] == false
+            && source["publication_authorized"] == false
+            && source["verified_raw_rows"] == 432_000
+            && preflight["manifest_fingerprint"] == source["manifest_fingerprint"]
+            && preflight["manifest"]["epochs"][0]["bootstrap"] == *bootstrap
+            && slot_ranges["entries"][1]["epoch"] == 263
+            && slot_ranges["entries"][1]["sha256"] == source["candidate_sha256"]
+            && bootstrap["slot"] == BOOTSTRAP_263_SLOT
+            && bootstrap["size"] == BOOTSTRAP_263_BYTES
+            && bootstrap["generation"] == 1_641_012_878_403_786_u64
+            && bootstrap["crc32c"] == "ggT7HA=="
+            && bootstrap["md5_hash"] == "HgYempdQck0/2yCF456I7w==",
+        "epoch 263 immutable bootstrap or source index differs from its qualification"
+    );
+    Ok(receipt)
+}
 
 fn adjacent_230_intake() -> Result<Bound> {
     let readiness = Bound::new(
@@ -2041,6 +2085,7 @@ fn measure(
         Some(Quote::Delivery252) => 252,
         Some(Quote::Delivery261(_)) => 261,
         Some(Quote::Delivery262(_)) => 262,
+        Some(Quote::Bootstrap263(_)) => 263,
         Some(Quote::AdjacentIntake230(_) | Quote::SuccessorIntake230(_)) => 230,
         Some(Quote::NextIntake266(_) | Quote::SuccessorIntake266(_) | Quote::FollowingIntake266(_) | Quote::HourlyIntake266(..)) => 266,
         Some(Quote::Replay296(_)) => 296,
@@ -2333,6 +2378,7 @@ fn measure(
         pristine(device)?
     };
     let resources_before = live::resources_at(Path::new(FILESYSTEM))?;
+    let bootstrap_263 = matches!(&quote, Some(Quote::Bootstrap263(_)));
     let adjacent_230 = matches!(&quote, Some(Quote::AdjacentIntake230(_)));
     let copy_230 = adjacent_230 || matches!(&quote, Some(Quote::SuccessorIntake230(_)));
     let next_266 = matches!(&quote, Some(Quote::NextIntake266(_) | Quote::SuccessorIntake266(_) | Quote::FollowingIntake266(_) | Quote::HourlyIntake266(..)));
@@ -2351,6 +2397,7 @@ fn measure(
         258 if matches!(&quote, Some(Quote::FullReplay(_))) => replay258::CPUS,
         258 => RESTORE_258.cpus,
         260 => RESTORE_260.cpus,
+        263 => BOOTSTRAP_263_CPU,
         266 if next_266 => NEXT_266_CPU,
         266 => OVERLAP_266.cpus,
         271 if tail_build_271 => BUILD_271_CPUS,
@@ -2363,7 +2410,7 @@ fn measure(
         _ => "40-47",
         })?
     };
-    let cpu_width = if copy_230 || next_266 { 1 } else if private_141.is_some() { 3 }
+    let cpu_width = if copy_230 || next_266 || bootstrap_263 { 1 } else if private_141.is_some() { 3 }
         else if tail_build_271 || matches!(&quote, Some(Quote::Holding226(..) | Quote::Holding288(_) | Quote::Accounts288(_))) { 2 } else { 8 };
     let cpus = units::affinity_width(&json!({"cpu_affinity":selected}), cpu_width)?;
     let private_exclusive = private_141.as_ref().map(interval141::Candidate::exclusive).transpose()?;
@@ -2376,6 +2423,7 @@ fn measure(
     let next_hourly_266_exclusive = units::parse_cpu_list(NEXT_HOURLY_266_EXCLUSIVE)?;
     let bridge_group = units::parse_cpu_list("48-55,112-119")?;
     let adjacent_copy_group = units::parse_cpu_list("48,112")?;
+    let bootstrap_263_group = units::parse_cpu_list(BOOTSTRAP_263_EXCLUSIVE)?;
     let next_266_group = units::parse_cpu_list(NEXT_266_EXCLUSIVE)?;
     let build_271_group = units::parse_cpu_list(BUILD_271_EXCLUSIVE)?;
     let runtime_comparison_271_exclusive = matches!(&quote, Some(Quote::RuntimeComparison271(..) | Quote::VerificationTailReplay271(_)))
@@ -2405,6 +2453,10 @@ fn measure(
         Some(Quote::NextIntake266(_) | Quote::SuccessorIntake266(_) | Quote::FollowingIntake266(_) | Quote::HourlyIntake266(..)) => {
             replay296::verify_cpu_group(NEXT_266_CPU, &next_266_group)?;
             &next_266_group
+        }
+        Some(Quote::Bootstrap263(_)) => {
+            replay296::verify_cpu_group(BOOTSTRAP_263_CPU, &bootstrap_263_group)?;
+            &bootstrap_263_group
         }
         Some(Quote::AdjacentIntake230(_) | Quote::SuccessorIntake230(_)) => {
             replay296::verify_cpu_group("48", &adjacent_copy_group)?;
@@ -2902,6 +2954,10 @@ fn measure(
             capacity::add(spec.payload, BOOTSTRAP_COPY_OVERHEAD)?,
             BOOTSTRAP_COPY_MEMORY,
         ),
+        Some(Quote::Bootstrap263(_)) => (
+            capacity::add(BOOTSTRAP_263_BYTES, BOOTSTRAP_COPY_OVERHEAD)?,
+            BOOTSTRAP_COPY_MEMORY,
+        ),
         Some(Quote::AdjacentIntake230(_)) => (
             capacity::add(ADJACENT_230_BYTES, BOOTSTRAP_COPY_OVERHEAD)?,
             BOOTSTRAP_COPY_MEMORY,
@@ -3045,6 +3101,7 @@ fn measure(
         258 => "foundation-epoch258-native-restore-roster-binding-v1",
         260 if matches!(&quote, Some(Quote::FullReplay(_))) => replay260::ROSTER_SCHEMA,
         260 => "foundation-epoch260-native-restore-roster-binding-v1",
+        263 => "foundation-epoch263-bootstrap-intake-roster-binding-v1",
         261 => "foundation-epoch261-delivery-roster-binding-v1",
         266 if matches!(&quote, Some(Quote::SuccessorIntake266(_))) =>
             "foundation-epoch266-successor-bootstrap-intake-roster-binding-v1",
@@ -3240,6 +3297,13 @@ fn measure(
             "payload_bytes":SUCCESSOR_266_PAYLOAD,"stage_peak_bytes":candidate_disk,
             "memory_bytes":candidate,"candidate_cpu":32,"exclusive_online_cpus":next_266_group,
             "single_payload_copy":true,
+        });
+    }
+    if let Some(Quote::Bootstrap263(source)) = &quote {
+        evidence["bootstrap_263_intake_quote"] = json!({
+            "source":source,"bootstrap_slot":BOOTSTRAP_263_SLOT,"payload_bytes":BOOTSTRAP_263_BYTES,
+            "stage_peak_bytes":candidate_disk,"memory_bytes":candidate,"candidate_cpu":8,
+            "exclusive_online_cpus":bootstrap_263_group,"single_payload_copy":true,
         });
     }
     if let Some(Quote::FollowingIntake266(source)) = &quote {
@@ -3496,6 +3560,7 @@ pub fn run() -> Result<()> {
                         | "--window-114966869-quote"
                         | "--window-114971743-quote"
                         | "--predecessor266-quote"
+                        | "--bootstrap263-intake-quote"
                         | "--adjacent230-intake-quote"
                         | "--successor230-intake-quote"
                         | "--next266-intake-quote"
@@ -3595,6 +3660,8 @@ pub fn run() -> Result<()> {
             .and_then(|proof| measure(&mut native, None, Some(Quote::Delivery262(proof)))),
         Some(flag) if flag == "--replay296-quote" => replay_296_quote(&mut native)
             .and_then(|quote| measure(&mut native, None, Some(Quote::Replay296(quote)))),
+        Some(flag) if flag == "--bootstrap263-intake-quote" => bootstrap_263_intake()
+            .and_then(|source| measure(&mut native, None, Some(Quote::Bootstrap263(source)))),
         Some(flag) if flag == "--next266-intake-quote" => next_266_intake()
             .and_then(|seam| measure(&mut native, None, Some(Quote::NextIntake266(seam)))),
         Some(flag) if flag == "--successor266-intake-quote" => successor_266_intake()
