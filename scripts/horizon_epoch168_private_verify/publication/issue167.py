@@ -6,7 +6,10 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from standalone167 import VERSION, REPO, derive, latest_fleet, member_values, need, pin, read, shared, source_revision
 from following_prepare import git, save, seal
