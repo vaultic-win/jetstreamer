@@ -12,6 +12,7 @@ pub(super) struct Scope {
     terminal_schema: &'static str,
     disk_cap: u64,
     kind: &'static str,
+    pid1_capture: Option<(&'static str, &'static str)>,
 }
 
 const LEGACY_NODE: &str =
@@ -28,6 +29,7 @@ pub(super) const CAPITALIZATION: Scope = Scope {
     terminal_schema: "foundation-epoch271-priority-capitalization-terminal-v1",
     disk_cap: DISK,
     kind: COMPARISON_KIND,
+    pid1_capture: None,
 };
 
 pub(super) const REWARD_BUDGET: Scope = Scope {
@@ -41,6 +43,7 @@ pub(super) const REWARD_BUDGET: Scope = Scope {
     terminal_schema: "foundation-epoch271-priority-reward-budget-terminal-v1",
     disk_cap: DISK,
     kind: COMPARISON_KIND,
+    pid1_capture: None,
 };
 
 pub(super) const RUNTIME_COMPARISON: Scope = Scope {
@@ -54,6 +57,7 @@ pub(super) const RUNTIME_COMPARISON: Scope = Scope {
     terminal_schema: "foundation-epoch271-v1814-comparison-terminal-v1",
     disk_cap: DISK,
     kind: COMPARISON_KIND,
+    pid1_capture: None,
 };
 
 pub(super) const RUNTIME_STREAMING: Scope = Scope {
@@ -67,6 +71,10 @@ pub(super) const RUNTIME_STREAMING: Scope = Scope {
     terminal_schema: "foundation-epoch271-v1814-streaming-terminal-v1",
     disk_cap: DISK,
     kind: COMPARISON_KIND,
+    pid1_capture: Some((
+        "/var/lib/jetstreamer/horizon271-streaming-pid1-exit-v1/evidence/pid1-exit.json",
+        "foundation-epoch271-v1814-streaming-pid1-exit-v1",
+    )),
 };
 
 pub(super) const TAIL_REPLAY: Scope = Scope {
@@ -80,6 +88,10 @@ pub(super) const TAIL_REPLAY: Scope = Scope {
     terminal_schema: "foundation-epoch271-v1814-tail-terminal-v1",
     disk_cap: TAIL_REPLAY_DISK,
     kind: "epoch271-private-verification-tail",
+    pid1_capture: Some((
+        "/var/lib/jetstreamer/horizon271-tail-pid1-exit-v1/evidence/pid1-exit.json",
+        "foundation-epoch271-v1814-tail-pid1-exit-v1",
+    )),
 };
 
 pub(super) const SCOPES: [&Scope; 5] = [
@@ -294,14 +306,18 @@ fn drained(n: &mut Native, scope: &Scope) -> Result<(Bound, Value)> {
     let mut producer = n.show_fields(
         scope.unit, "Id,LoadState,ActiveState,SubState,InvocationID,MainPID,ControlPID,ControlGroup,Job,Result,ExecMainStatus",
     )?;
-    if scope.unit == RUNTIME_STREAMING.unit && producer["LoadState"] == "not-found" {
+    if let Some((path, schema)) = scope.pid1_capture
+        && producer["LoadState"] == "not-found"
+    {
         let capture = binding(&terminal["pid1_exit"])?;
         ensure!(
-            capture.path == Path::new("/var/lib/jetstreamer/horizon271-streaming-pid1-exit-v1/evidence/pid1-exit.json"),
+            capture.path == Path::new(path),
             "epoch 271 PID1 capture is outside its registered destination"
         );
         let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
         producer = collected_streaming_producer(
+            scope.unit,
+            schema,
             producer,
             &capture.sealed()?,
             &registration_ref,
@@ -351,6 +367,8 @@ fn drained(n: &mut Native, scope: &Scope) -> Result<(Bound, Value)> {
 }
 
 fn collected_streaming_producer(
+    unit: &str,
+    schema: &str,
     mut current: Value,
     capture: &Value,
     registration_ref: &Bound,
@@ -363,7 +381,7 @@ fn collected_streaming_producer(
     let started = clock("ExecMainStartTimestampMonotonic")?;
     let exited = clock("ExecMainExitTimestampMonotonic")?;
     ensure!(
-        capture["schema"] == "foundation-epoch271-v1814-streaming-pid1-exit-v1"
+        capture["schema"] == schema
             && capture["launch"] == json!(registration_ref)
             && hex(boot, 32)
             && capture["boot_id"] == boot
@@ -384,7 +402,7 @@ fn collected_streaming_producer(
         "epoch 271 PID1 capture does not prove an exact, normal exit"
     );
     for (field, value) in [
-        ("Id", RUNTIME_STREAMING.unit),
+        ("Id", unit),
         ("ActiveState", "inactive"),
         ("SubState", "dead"),
         ("MainPID", "0"),
@@ -453,6 +471,8 @@ mod tests {
             "properties": properties
         });
         let producer = collected_streaming_producer(
+            RUNTIME_STREAMING.unit,
+            RUNTIME_STREAMING.pid1_capture.unwrap().1,
             current.clone(), &capture, &registration_ref, &registration, &boot,
         ).unwrap();
         assert_eq!(producer["InvocationID"], invocation);
@@ -467,6 +487,8 @@ mod tests {
             let mut rejected = capture.clone();
             rejected["properties"][field] = json!(value);
             assert!(collected_streaming_producer(
+                RUNTIME_STREAMING.unit,
+                RUNTIME_STREAMING.pid1_capture.unwrap().1,
                 current.clone(), &rejected, &registration_ref, &registration, &boot,
             ).is_err(), "{field}");
         }

@@ -506,12 +506,16 @@ fn main() -> Result<()> {
             terminal::capture_adjacent230_exit(digest, Path::new(destination))?
         }
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
-        [command, digest, destination] if command == "capture-271-streaming-exit" => {
-            terminal::capture_271_streaming_exit(digest, Path::new(destination))?
+        [command, digest, destination]
+            if matches!(command.as_str(), "capture-271-streaming-exit" | "capture-271-tail-exit") =>
+        {
+            terminal::capture_271_exit(digest, Path::new(destination), command == "capture-271-tail-exit")?
         }
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
-        [command, digest] if command == "finish-271-streaming" => {
-            terminal::finish_271_streaming(digest)?
+        [command, digest]
+            if matches!(command.as_str(), "finish-271-streaming" | "finish-271-tail") =>
+        {
+            terminal::finish_271(digest, command == "finish-271-tail")?
         }
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command, digest, destination]

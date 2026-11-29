@@ -252,8 +252,11 @@ pub(super) fn capture_next_v1627(
 
 const WINDOW266_EXIT_SCHEMA: &str = "foundation-epoch266-private-window-pid1-exit-v1";
 
-pub(super) fn streaming_271_launch(launch_sha: &str) -> Result<(Reference, Value, u32)> {
-    let state = Path::new(hourly271::STATE);
+pub(super) fn replay_271_launch(
+    scope: &hourly271::Replay,
+    launch_sha: &str,
+) -> Result<(Reference, Value, u32)> {
+    let state = Path::new(scope.state);
     let reference = Reference::new(state.join("cadence-registration-v2.json"), launch_sha);
     let launch = reference.read()?;
     let invocation = string(&launch, "invocation_id")?;
@@ -263,12 +266,13 @@ pub(super) fn streaming_271_launch(launch_sha: &str) -> Result<(Reference, Value
     let sample = active_guard.read_guard_sample(&state.join("guard-receipts"))?;
     ensure!(
         launch["schema"] == "jetstreamer-historical-performance-launch-receipt-v1"
-            && launch["kind"] == "europe-rooted-vote-comparison"
+            && launch["kind"] == scope.kind
             && launch["epoch"] == 271
-            && launch["unit"] == hourly271::UNIT
-            && launch["node_path"] == hourly271::NODE
-            && launch["bootstrap_slot"] == 117_070_995
-            && launch["terminal_slot"] == 117_081_376
+            && launch["unit"] == scope.unit
+            && launch["node_path"] == scope.node
+            && launch["run_root"] == scope.root
+            && launch["bootstrap_slot"] == hourly271::BOOTSTRAP
+            && launch["terminal_slot"] == scope.last
             && launch["launched"] == true
             && launch["canonical_epoch_publication_authorized"] == false
             && hex(invocation, 32)
@@ -280,27 +284,35 @@ pub(super) fn streaming_271_launch(launch_sha: &str) -> Result<(Reference, Value
             && sample["plan_sha256"] == plan.sha256
             && sample["producer_stop_enabled"] == true
             && sample["trip_reason"].is_null(),
-        "foreign epoch 271 streaming launch or guard"
+        "foreign epoch 271 launch or guard"
     );
     Ok((reference, launch, pid))
 }
 
-pub(super) fn capture_271_streaming(launch_sha: &str, destination: &Path) -> Result<Value> {
+pub(super) fn capture_271_replay(
+    scope: &hourly271::Replay,
+    launch_sha: &str,
+    destination: &Path,
+) -> Result<Value> {
     require_root()?;
+    ensure!(
+        destination == Path::new(scope.exit_path).parent().context("epoch 271 exit evidence directory")?,
+        "epoch 271 exit receipt destination differs from the admitted scope"
+    );
     let parent = destination_parent(destination)?;
-    let (reference, launch, pid) = streaming_271_launch(launch_sha)?;
+    let (reference, launch, pid) = replay_271_launch(scope, launch_sha)?;
     let invocation = string(&launch, "invocation_id")?;
     let boot_id = fs::read_to_string("/proc/sys/kernel/random/boot_id")?
         .trim()
         .replace('-', "");
     ensure!(hex(&boot_id, 32), "invalid running boot ID");
     let producer = Producer {
-        unit: hourly271::UNIT,
+        unit: scope.unit,
         invocation,
         pid,
-        node: Path::new(hourly271::NODE),
+        node: Path::new(scope.node),
     };
-    let (_held, properties) = capture_properties(&producer, 7_300_000)?;
+    let (_held, properties) = capture_properties(&producer, scope.capture_timeout_ms)?;
     ensure!(
         reference.read()? == launch,
         "epoch 271 launch changed during capture"
@@ -309,7 +321,7 @@ pub(super) fn capture_271_streaming(launch_sha: &str, destination: &Path) -> Res
         parent,
         destination,
         &Capture {
-            schema: "foundation-epoch271-v1814-streaming-pid1-exit-v1".into(),
+            schema: scope.exit_schema.into(),
             launch: reference,
             boot_id,
             producer_invocation: invocation.to_owned(),
@@ -319,7 +331,8 @@ pub(super) fn capture_271_streaming(launch_sha: &str, destination: &Path) -> Res
     )
 }
 
-pub(super) fn read_271_streaming(
+pub(super) fn read_271_replay(
+    scope: &hourly271::Replay,
     reference: &Reference,
     launch: &Reference,
     invocation: &str,
@@ -328,18 +341,18 @@ pub(super) fn read_271_streaming(
 ) -> Result<UnitState> {
     let capture: Capture = serde_json::from_value(reference.read()?)?;
     ensure!(
-        capture.schema == "foundation-epoch271-v1814-streaming-pid1-exit-v1"
+        capture.schema == scope.exit_schema
             && &capture.launch == launch
             && capture.boot_id == boot
             && capture.producer_invocation == invocation
             && capture.producer_pid == pid,
-        "foreign epoch 271 streaming PID1 exit"
+        "foreign epoch 271 PID1 exit"
     );
     ensure_unit(&capture.properties, &Producer {
-        unit: hourly271::UNIT,
+            unit: scope.unit,
         invocation,
         pid,
-        node: Path::new(hourly271::NODE),
+            node: Path::new(scope.node),
     })?;
     Ok(capture.properties)
 }

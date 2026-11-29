@@ -932,12 +932,14 @@ pub(super) fn capture_window266_exit(launch_sha: &str, destination: &Path, comma
     exit::capture_window266(window266_scope(command)?, launch_sha, destination)
 }
 
-pub(super) fn capture_271_streaming_exit(launch_sha: &str, destination: &Path) -> Result<Value> {
-    exit::capture_271_streaming(launch_sha, destination)
+pub(super) fn capture_271_exit(launch_sha: &str, destination: &Path, with_tail: bool) -> Result<Value> {
+    let scope = if with_tail { &hourly271::TAIL } else { &hourly271::HOURLY };
+    exit::capture_271_replay(scope, launch_sha, destination)
 }
 
-pub(super) fn finish_271_streaming(launch_sha: &str) -> Result<Value> {
-    hourly271::finish(launch_sha)
+pub(super) fn finish_271(launch_sha: &str, with_tail: bool) -> Result<Value> {
+    let scope = if with_tail { &hourly271::TAIL } else { &hourly271::HOURLY };
+    hourly271::finish(scope, launch_sha)
 }
 
 pub(super) fn finish_window266_terminal(launch_sha: &str, command: &str) -> Result<Value> {
