@@ -15,7 +15,7 @@ HOME = Path("/home/sol/.jetstreamer-private")
 RUNTIME = Path("/var/lib/jetstreamer/horizon_runtime_data")
 INPUT = HOME / "epoch162-seventh-input-20261129.KfbCgcNa"
 STATE = RUNTIME / "epoch162-seventh-input-20261129-v1"
-PACKAGE = STATE / "input-operator-v1"
+PACKAGE = STATE / "input-operator-v2"
 STREAM = STATE / "stream-v1"
 ALIAS = "/run/horizon-162-seventh-stream-v1"
 COMMON = RUNTIME / "epoch169-from-73279774-20261129-v1/input-operator-v2/stage.py"
@@ -86,6 +86,43 @@ def profile(api, phase, pair, witness, creds, room):
     return selected
 
 
+
+def serial_room(api, roster, room, memory, iid):
+    """A capped phase can occupy part of the existing idle 162 producer loan."""
+    if room["ram_after_other_bookings"] >= memory:
+        return room, None
+
+    loan = roster["prospective_162_interval_two"]
+    effective = roster["base_169"]["native"]["fourth162_effective_cap"]
+    closed = roster["sixth_162_accounting"]
+    actors = roster["base_169"]["observed_actors"]
+    scope = api["read"](api["read"](closed["enrollment"])["interface"])["scope"]
+    compact = api["read"](scope)["kernel_qualification"]
+    api["need"](
+        roster["fits"] and roster["realized_162_ram"] == 0
+        and loan["producer_and_guard_already_charged"] is True
+        and not loan["live_owner_admitted"] and loan["additional_compute"] == 0
+        and loan["donor"] == roster["donor"] and effective["selected"]
+        and effective["qualification"] == compact
+        and effective["producer_max"] == 54 << 30 and effective["guard_max"] == 1 << 30
+        and effective["donor_ram"] == 63 << 30 and effective["replaced_reserved_bytes"] == 8 << 30
+        and effective["resource_credit_bytes"] == 0 and not roster["resource_credit_bytes"]
+        and closed["phase"] == "terminal" and closed["owner"]["invocation_id"] == iid
+        and closed["additional_ram"] == 0 and not closed["owner"]["unit"]["ControlGroup"]
+        and not any(actor["epoch"] in (162, 166) for actor in actors)
+        and 0 < memory <= 768 << 20
+        and room["ram_after_other_bookings"] + effective["producer_max"] >= memory,
+        "the exclusive, still-charged epoch 162 producer loan is unavailable",
+    )
+    # Keep every sibling charge and the guard's reservation. The adjustment is
+    # usable only by this one bounded phase under the existing operation lock.
+    return dict(room, ram_after_other_bookings=memory), dict(
+        idle_producer_ram_bytes=effective["producer_max"], borrowed_bytes=memory,
+        continuing_guard_ram_bytes=effective["guard_max"], donor=loan["donor"],
+        prior_invocation=iid, ordinary_ram_margin=room["ram_after_other_bookings"],
+        exclusive_until_exit=True, resource_credit_bytes=0)
+
+
 def complete(api, phase, intent, pair, previous):
     need, read, ref = api["need"], api["read"], api["ref"]
     record = read(intent)
@@ -147,10 +184,17 @@ def book(api, action):
         closed = roster["sixth_162_accounting"]
         need(closed["phase"] == "terminal" and closed["owner"]["invocation_id"] == pair["sixth_iid"],
              "different drained predecessor in the live roster")
-        versions = {key: profile(api, key, pair, previous, creds, room) for key in PHASE_TIMEOUT}
+        versions = {}
+        borrowed = {}
+        for key in PHASE_TIMEOUT:
+            ordinary = profile(api, key, pair, previous, creds, room)
+            adjusted, loan = (serial_room(api, roster, room, ordinary["memory_max"], pair["sixth_iid"])
+                              if action == key else (room, None))
+            versions[key] = profile(api, key, pair, previous, creds, adjusted)
+            borrowed[key] = loan
         stamp = str(time.time_ns())
         quote = save(STATE / f"SEVENTH_INPUT_FIT_{stamp}.json", dict(
-            package=package, pair=pair_ref, stream=stream, roster_fits=roster["fits"], room=room,
+            package=package, pair=pair_ref, stream=stream, roster_fits=roster["fits"], room=room, borrowed=borrowed,
             roster=save(STATE / f"INPUT_ROSTER_{stamp}.json", roster),
             profiles={key: {name: phase[name] for name in ("peak_home", "cpu_micros", "memory_max", "margin", "within_limits")}
                       for key, phase in versions.items()}))
@@ -172,7 +216,7 @@ def book(api, action):
         unit = f"jetstreamer-162-seventh-{action}-{stamp}.service"
         intent = save(STATE / f"{action.upper()}_INTENT_{stamp}.json", dict(
             unit=unit, quote=quote, source=pair[action], properties=p["properties"],
-            seal=package, exclusive_lock_through_exit=True))
+            seal=package, serial_162_loan=borrowed[action], exclusive_lock_through_exit=True))
         env = {"CLOUDSDK_CONFIG": "/home/sol/.config/gcloud", "CLOUDSDK_CORE_DISABLE_PROMPTS": "1",
                "CLOUDSDK_CORE_DISABLE_FILE_LOGGING": "true", "CLOUDSDK_STORAGE_PROCESS_COUNT": "1",
                "CLOUDSDK_STORAGE_THREAD_COUNT": "1", "CLOUDSDK_STORAGE_SLICED_OBJECT_DOWNLOAD_THRESHOLD": "0"}
