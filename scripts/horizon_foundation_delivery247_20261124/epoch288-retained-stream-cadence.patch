@@ -1,0 +1,36 @@
+--- a/cycle.py
++++ b/cycle.py
+@@ -191,6 +191,7 @@
+ import holding288_resource
+ import verification226_resource
+ import accounts288_resource
++import retained288_resource
+ import diagnostic296_meter
+ import publication_handoff
+ import delivery261
+@@ -449,7 +450,8 @@
+                                     assert current_window["adapter"]["sha256"] == sealed_226_file(Path(diagnostic296_meter.__file__))["sha256"]
+                                 else:
+                                     _, following_window = epoch266_window_114988960_release(current_ref, current_window)
+-                                    assert controller["sha256"] == following_window["cycle"]["sha256"]
++                                    if controller["sha256"] != following_window["cycle"]["sha256"]:
++                                        retained288_resource.verify_release(controller, following_window["cycle"])
+         assert successor["publication_authorized"] is False
+     assert release["native_binding"] == sealed_226_file(Path(__file__).with_name("native_binding_replays.py"))
+     assert release["delivery_adapter"] == sealed_226_file(Path(delivery261.__file__))
+@@ -1739,6 +1741,7 @@
+         if prefix226_unit not in plan["tracked_units"]:
+             plan["tracked_units"].append(prefix226_unit)
+         add(plan["gates"]["226"], prefix226_ref)
++    retained288_resource.register(plan, out, ref(obs), record)
+     binding=record(out/f'seven-owner-plan-{cohort}.json',plan)
+     target=Path(plan['output'])
+     if not target.exists():
+@@ -1746,6 +1749,7 @@
+         sp.run([fleet_image,'fleet-reconcile',binding['path'],'--plan-sha256',binding['sha256']],check=True)
+     f=bound(ref(target))
+     assert f['previous_fleet']==prevfleet and f['observer_sha256']==ref(obs)['sha256'] and len(f['epochs'])==100
++    retained288_resource.check_fleet(f, out)
+     extraction = [r for r in f['active'] if r['phase'] == EXTRACTION226_PHASE]
+     diagnostics = [r for r in f['diagnostics'] if r['epoch'] == 226 and r['unit']['Id'] in EXTRACTION226_OWNERS]
+     assert len(diagnostics) == len({r['unit']['Id'] for r in diagnostics})
