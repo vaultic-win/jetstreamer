@@ -4025,7 +4025,7 @@ pub fn run() -> Result<()> {
         {
             None
         }
-        Some(flag) if flag == "--as-controller" || flag == "--restore263-launch-fit" || flag == "--restore263-first-fire" => Some(
+        Some(flag) if flag == "--as-controller" || flag == "--restore263-launch-fit" || flag == "--restore263-first-fire" || flag == "--restore263-run" => Some(
             args.next()
                 .context("controller unit")?
                 .into_string()
@@ -4095,11 +4095,12 @@ pub fn run() -> Result<()> {
                 invocation,
                 held: false,
             });
-    if command.as_deref().is_some_and(|cmd| cmd == "--restore263-first-fire") {
+    if matches!(command.as_deref().and_then(|cmd| cmd.to_str()), Some("--restore263-first-fire" | "--restore263-run")) {
         let controller = controller.context("epoch 263 first fire requires the booked controller")?;
-        let result = restore263::qualify_first_fire(&mut native, controller);
+        let restore = command.as_deref().is_some_and(|cmd| cmd == "--restore263-run");
+        let result = restore263::execute(&mut native, controller, restore);
         let (name, record) = match &result {
-            Ok(proof) => ("first-fire.json", proof.clone()),
+            Ok(proof) => (if restore { "restore-completion.json" } else { "first-fire.json" }, proof.clone()),
             Err(error) => ("failure.json", json!({"error":format!("{error:#}"),"admission_issued":false})),
         };
         let evidence = save_json(&native.root, name, &record)?;

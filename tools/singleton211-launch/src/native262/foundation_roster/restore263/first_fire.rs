@@ -1,6 +1,7 @@
-//! Exercise the epoch 263 startup gate and its real timer before releasing any worker.
+//! Release the exact epoch 263 restore after fresh fleet admission and its first real guard.
 use super::*;
 use std::os::unix::fs::DirBuilderExt;
+mod terminal;
 
 const TIMER: &str = "horizon-native263-protective-v1.timer";
 const TOKEN_ROOT: &str = "/var/lib/jetstreamer/horizon-native263-startup-tokens";
@@ -12,6 +13,43 @@ const WORKER: &str = "/var/lib/jetstreamer/horizon-supported235-shrink-debt-e3f1
 const WORKER_SHA: &str = "c3b2c33420bcf6b6809d7f0b43309e7d57d2791a88e2d4074d21d4f636c521e4";
 const SCRATCH: u64 = ROOT_CAP;
 const EXPECTED_FILESYSTEM: &str = FILESYSTEM;
+const CADENCE_TIMER: &str = "foundation-publication-cadence-v222.timer";
+const RESTORE_SECONDS: u64 = 1200;
+
+fn accepted_first_fire() -> Result<Bound> {
+    let reference = Bound::new(
+        "/var/lib/jetstreamer/horizon262-foundation-roster-263-first-fire-v492-v4/first-fire.json",
+        "d03fe8d3481aadcbccdb433af433b22322b0cc4962cfeb49d50b517e823b6b47",
+    );
+    let proof = reference.sealed()?;
+    let prior = binding(&proof["held_fit"])?.sealed()?;
+    let startup = binding(&proof["startup_plan"])?.sealed()?;
+    ensure!(
+        proof["schema"] == "foundation-epoch263-first-guard-qualification-v1"
+            && proof["epoch"] == 263
+            && proof["units_drained"] == true
+            && proof["token_issued"] == false
+            && proof["worker_started"] == false
+            && prior["capacity"]["fits"] == true
+            && prior["candidate_held"] == true
+            && startup["harness"] == json!(Bound::new(HARNESS, HARNESS_SHA))
+            && startup["guard"] == json!(Bound::new(GUARD, GUARD_SHA)),
+        "epoch 263 first-guard qualification changed"
+    );
+    Ok(reference)
+}
+
+fn restore_deadline(n: &mut Native) -> Result<u64> {
+    let next = crate::peer_window::deadline(n, CADENCE_TIMER)?;
+    let usable = next
+        .checked_sub(30_000_000)
+        .context("fleet timer deadline")?;
+    ensure!(
+        usable >= capacity::add(mono()?, (RESTORE_SECONDS + 60) * 1_000_000)?,
+        "epoch 263 restore requires its measured window after the next accepted fleet cycle"
+    );
+    Ok(usable)
+}
 
 mod first_guard {
     include!("../../../../../native265-launch/src/first_guard.rs");
@@ -52,6 +90,7 @@ fn capture(
     fit: &Value,
     fit_ref: &Bound,
     preflight: &Bound,
+    restore: Option<(Bound, u64)>,
 ) -> Result<Value> {
     let guard = Bound::new(GUARD, GUARD_SHA);
     let harness = Bound::new(HARNESS, HARNESS_SHA);
@@ -84,20 +123,26 @@ fn capture(
     let issued = mono()?;
     let expires = capacity::add(issued, 60_000_000)?;
     n.deadline = Some(n.deadline.context("controller deadline")?.min(expires));
+    let operation = if restore.is_some() {
+        "native-cold"
+    } else {
+        "first-fire-qualification"
+    };
     let mut admission = json!({"schema":"horizon-native263-current-fleet-admission-v1",
-        "epoch":263,"mode":"native-cold","operation":"first-fire-qualification",
+        "epoch":263,"mode":"native-cold","operation":operation,
         "unit":UNIT,"guard_unit":GUARD_UNIT,"admitted":true,"fit":fit_ref,
         "maximum_memory_bytes":PRODUCER_MEMORY,"candidate_incremental_peak_bytes":RECEIPT_DISK,
         "protected_existing_floor_bytes":floor,"boot_id":boot,"harness":harness,"guard":guard,
         "worker":Bound::new(WORKER,WORKER_SHA),"input_packet":inputs,
         "source_publication":preflight,"observer":fit["observer"],"fleet":fit["fleet"],
-        "issued_unix_seconds":wall,"expires_unix_seconds":wall+60});
+        "issued_unix_seconds":wall,"expires_unix_seconds":wall+60,
+        "first_guard_qualification":restore.as_ref().map(|(proof, _)|proof)});
     deny_authority(&mut admission);
     let admission = save_json(&n.root, "admission.json", &admission)?;
     n.seal(&admission_dir, &[("admission.json", admission.clone())])?;
     let admission = Bound::new(admission_dir.join("admission.json"), admission.sha256);
     let plan = json!({"schema":"horizon-native263-startup-plan-v1","epoch":263,
-        "operation":"first-fire-qualification","unit":UNIT,"guard_unit":GUARD_UNIT,
+        "operation":operation,"unit":UNIT,"guard_unit":GUARD_UNIT,
         "worker_root":ROOT,"bootstrap_slot":BOOTSTRAP_263_SLOT,
         "snapshot_sha256":static_scope["inputs"]["snapshot_sha256"],"worker":Bound::new(WORKER,WORKER_SHA),
         "genesis_sha256":GENESIS_SHA,"input_packet":inputs,"maximum_root_physical_bytes":ROOT_CAP,
@@ -125,7 +170,14 @@ fn capture(
             "--property=MemoryHigh=100000000000",
             &format!("--property=MemoryMax={PRODUCER_MEMORY}"),
             "--property=MemorySwapMax=0",
-            "--property=RuntimeMaxSec=45min",
+            &format!(
+                "--property=RuntimeMaxSec={}",
+                if restore.is_some() {
+                    RESTORE_SECONDS
+                } else {
+                    2700
+                }
+            ),
             "--property=TimeoutStopSec=30s",
             "--property=ProtectSystem=strict",
             "--property=ProtectHome=read-only",
@@ -303,18 +355,75 @@ fn capture(
     );
     absent(&Path::new(TOKEN_ROOT).join(iid))?;
     let held_fit = save_json(&n.root, "held-fit.json", &peer_held)?;
-    let journal = save_json(&n.root, "guard-PID1.json", &journal)?;
-    Ok(
-        json!({"schema":"foundation-epoch263-first-guard-qualification-v1","epoch":263,
+    let journal_ref = save_json(&n.root, "guard-PID1.json", &journal)?;
+    let mut proof = json!({"schema":"foundation-epoch263-first-guard-qualification-v1","epoch":263,
         "fit":fit_ref,"held_fit":held_fit,"admission":admission,"startup_plan":pr,"guard_plan":gp,
-        "producer_invocation":iid,"guard_invocation":gid,"guard_sample":sample_ref,"guard_pid1":journal,
-        "entry_replay":false,"token_issued":false,"worker_started":false,"publication_authorized":false}),
-    )
+        "producer_invocation":iid,"guard_invocation":gid,"guard_sample":sample_ref,"guard_pid1":journal_ref,
+        "entry_replay":false,"token_issued":false,"worker_started":false,"publication_authorized":false});
+    if let Some((qualification, until)) = restore {
+        let guard_proof = PathBuf::from(format!("{FILESYSTEM}/horizon-native263-first-fire-{iid}"));
+        n.seal(
+            &guard_proof,
+            &[
+                ("guard-sample.json", sample_ref.clone()),
+                ("guard-PID1.json", journal_ref.clone()),
+            ],
+        )?;
+        let token_root = Path::new(TOKEN_ROOT).join(iid);
+        let mut token = json!({"schema":"horizon-native263-first-guard-token-v1",
+            "startup_plan_sha256":pr.sha256,"unit":UNIT,"invocation_id":iid,"main_pid":pid,
+            "harness":harness,"guard":guard,"boot_id":boot,"admission":admission,
+            "guard_invocation_id":gid,"guard_plan":gp,"recorded_monotonic_us":mono()?,
+            "guard_sample":Bound::new(guard_proof.join("guard-sample.json"), sample_ref.sha256),
+            "guard_pid1_journal":Bound::new(guard_proof.join("guard-PID1.json"), journal_ref.sha256)});
+        deny_authority(&mut token);
+        first_guard::first_guard(&plan, &token, &guard_plan, &sample, &journal, now()?)?;
+        let token_ref = save_json(&n.root, "guard-admission.json", &token)?;
+        let sha_ref = save(
+            &n.root,
+            "guard-admission.sha256",
+            format!("{}\n", token_ref.sha256).as_bytes(),
+        )?;
+        let next = crate::peer_window::deadline(n, TIMER)?;
+        ensure!(
+            mono()?.checked_add(2_000_000).is_some_and(|now| now < next)
+                && n.show_fields(GUARD_UNIT, guard_fields)? == completed,
+            "epoch 263 guard window expired before token release"
+        );
+        let (owner, ticks) = held_owner(n, true)?;
+        live::same_owner(&held, &owner)?;
+        ensure!(
+            ticks == start_ticks,
+            "epoch 263 replaced before token release"
+        );
+        n.seal(
+            &token_root,
+            &[
+                ("guard-admission.json", token_ref.clone()),
+                ("guard-admission.sha256", sha_ref),
+            ],
+        )?;
+        let delivered = Bound::new(token_root.join("guard-admission.json"), token_ref.sha256);
+        proof["schema"] = json!("foundation-epoch263-guarded-restore-v1");
+        proof["token_issued"] = json!(true);
+        proof["first_guard_qualification"] = json!(qualification);
+        proof["guard_token"] = json!(delivered);
+        let launch = save_json(&n.root, "restore-launch.json", &proof)?;
+        println!(
+            "epoch 263 restore token issued for {iid}; launch receipt {}",
+            launch.path.display()
+        );
+        n.deadline = Some(until);
+        proof["terminal"] = terminal::collect(n, &proof, boot, &receipts, wall, pid)?;
+        proof["worker_started"] = json!(true);
+    }
+    Ok(proof)
 }
 
-pub(in crate::native262::foundation_roster) fn qualify_first_fire(
+pub(in crate::native262::foundation_roster) fn execute(
     n: &mut Native,
     controller: Controller<'_>,
+    restore: bool,
 ) -> Result<Value> {
     untouched(n)?;
     let preflight = preparation()?;
@@ -328,7 +437,12 @@ pub(in crate::native262::foundation_roster) fn qualify_first_fire(
         "epoch 263 live qualification does not fit"
     );
     let fit_ref = save_json(&n.root, "roster.json", &fit)?;
-    let result = capture(n, controller, &fit, &fit_ref, &preflight);
+    let window = if restore {
+        Some((accepted_first_fire()?, restore_deadline(n)?))
+    } else {
+        None
+    };
+    let result = capture(n, controller, &fit, &fit_ref, &preflight, window);
     // A separate cleanup clock does not extend the original token or admission deadline.
     n.deadline = Some(capacity::add(mono()?, 25_000_000)?);
     for unit in [UNIT, TIMER, GUARD_UNIT] {
@@ -338,14 +452,17 @@ pub(in crate::native262::foundation_roster) fn qualify_first_fire(
         }
         let drained = n.show_fields(unit, "ActiveState,Job")?;
         ensure!(
-            drained["ActiveState"] == "inactive" && drained["Job"] == "",
+            matches!(drained["ActiveState"].as_str(), Some("inactive" | "failed"))
+                && drained["Job"] == "",
             "qualification unit failed to drain: {unit}"
         );
     }
-    ensure!(
-        scratch(true, num(&fit, "filesystem_device")?)? == fit["capacity"]["candidate_mount"],
-        "epoch 263 qualification scratch changed before retirement"
-    );
+    if !restore {
+        ensure!(
+            scratch(true, num(&fit, "filesystem_device")?)? == fit["capacity"]["candidate_mount"],
+            "epoch 263 qualification scratch changed before retirement"
+        );
+    }
     let mut proof = result?;
     proof["units_drained"] = json!(true);
     Ok(proof)

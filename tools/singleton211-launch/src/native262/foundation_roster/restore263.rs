@@ -1,7 +1,7 @@
 //! Quote the sealed epoch 263 bootstrap restore against the current fleet.
 use super::*;
 mod first_fire;
-pub(super) use first_fire::qualify_first_fire;
+pub(super) use first_fire::execute;
 
 pub(super) const CPUS: &str = "32-39";
 pub(super) const EXCLUSIVE: &str = "32-39,96-103";
