@@ -1,5 +1,6 @@
 """Carry the sole observing clock and both same-unit epoch 170 attempts."""
 import os
+import subprocess
 from pathlib import Path
 
 from evidence import BASE, bound, checked, need
@@ -44,6 +45,19 @@ def native_assignments(fleet):
     return active, closed
 
 
+def drained_guard_timer():
+    timer = route.gap.GUARD_TIMER
+    expected = dict(Id=timer, LoadState="not-found", ActiveState="inactive", SubState="dead",
+                    InvocationID="", Job="", Triggers="", TriggeredBy="", NextElapseUSecRealtime="",
+                    NextElapseUSecMonotonic="infinity")
+    output = subprocess.run(["/usr/bin/systemctl", "show", "--all", "-p", ",".join(expected), "--", timer],
+                            capture_output=True, text=True, timeout=15)
+    fields = dict(line.split("=", 1) for line in output.stdout.splitlines())
+    need(output.returncode in (0, 4) and fields == expected
+         and not os.path.lexists(Path("/sys/fs/cgroup/system.slice")/timer),
+         "retry guard timer still installed, queued or scheduled")
+
+
 def ready(api, head, seal):
     latest = max(BASE.glob("root*/ROOT_COMPLETE_OPERATIONAL_FLEET.json"), key=lambda p:p.stat().st_mtime_ns)
     old = Path(V105_PACKAGE["path"]).parent
@@ -62,8 +76,9 @@ def ready(api, head, seal):
     scope = route.interface()
     need(not any(os.path.lexists(scope[key]) for key in ("actor_path", "release_path", "plan_path", "enrollment_path", "barrier")),
          "retry already has startup or release authority")
-    for unit in (route.UNIT, route.gap.GUARD_UNIT, route.gap.GUARD_TIMER):
+    for unit in (route.UNIT, route.gap.GUARD_UNIT):
         route.gap.native.idle(unit)
+    drained_guard_timer()
     protected, closed = native_assignments(fleet)
     cfg, timer = fleet["sole_next_observer"], fleet["sole_next_timer"]
     sample = clock(api, fleet, api["sealed"](cfg), timer, cfg)
