@@ -255,6 +255,13 @@ Use the repository's `jetstreamer-r2` binary for upload and remote proof. Do not
 
 For a long-running range, use the repository's `jetstreamer-r2-progressive` Rust binary to discover newly completed local pairs and invoke the Rust uploader serially. Do not run two progressive uploaders over overlapping ranges. The coordinator never implements remote integrity checks or unlinks files itself. Upload requires digest-matching full-verification and current-plugin receipts. Local retirement additionally requires both adjacent-boundary receipts. This separation lets disjoint servers publish complete archives so a retired neighbor can be restored from R2 to close a cross-host boundary without circularly weakening retirement. The orchestrator requires the exact approved binary and verifier-script SHA-256 values, accepts explicit comma-separated binary- and script-hash allowlists during a pinned verifier transition, honors every `--defer-epochs` range for retirement, and then delegates remote verification plus optional local retirement to the Rust uploader. Retain `scripts/sync_horizon_r2_progressive.py` only for an already-sealed workflow when replacing it in place would invalidate evidence or destabilize active work; do not select it for a new deployment.
 
+### Per-server Gent dashboard
+
+Maintain a Gent HTML dashboard for each server running a Horizon range. Use the server’s own
+assigned epochs, expected replay lanes, working filesystem and accepted 30-minute fleet sample.
+Publish the cumulative landing forecast, lane progress and disk chart through that server’s
+publishing chat. Follow the [dashboard layout and scoped publication procedure](references/dashboard-status.md#per-server-gent-dashboard).
+
 ### In-flight epoch status objects
 
 - Own the accuracy and lifecycle of these objects: they drive a live dashboard, not an archival

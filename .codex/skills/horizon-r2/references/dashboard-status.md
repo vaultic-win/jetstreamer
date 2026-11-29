@@ -5,6 +5,60 @@ dashboard. An object must represent actual in-flight work with an evidence-backe
 verified R2 sidecar commit, not a historical attempt, staging plan or promise to retry later.
 Absence means no published live estimate; it never means the epoch is storage-complete.
 
+## Per-server Gent dashboard
+
+Name the host and assigned epoch range on its board, and show the observation time in UTC.
+Render one scriptless UTF-8 HTML document from the accepted fleet observation, authenticated
+ready-pair inventory and reconciled status reports. Filter every count, event and ETA to the
+assigned range. Use a local capacity sample for the filesystem holding the epoch working data.
+
+- **Landings.** Plot cumulative completed epochs from 30 days before the sample through 30 days
+  after it. Start the curve at the number already landed by the left edge, including earlier
+  history. Step up once at each distinct epoch’s verified R2 ready-pair time. Carry the verified
+  total through quiet periods and mark it at the observation. From that height, draw a distinct
+  forecast step for each still-unlanded epoch with a future ETA through the right edge. The
+  height at any timestamp gives the running total. Give actual and projected landings different
+  colors and accessible labels. Show individual epochs as dots on the curve and use a horizontal
+  rail of ETA ticks with hover or keyboard details for the epoch and time remaining at the sample.
+  Keep overdue or due-now pending epochs visible on the rail. Include those in the forecast curve
+  once they have a future estimate. Multiple epochs at one timestamp each contribute one step.
+- **Active lanes.** Show the count of executing replay lanes over this host’s expected maximum
+  replay lanes. Keep the denominator visible during idle or capacity-constrained periods.
+  For each lane show its epoch, current phase and progress bar, elapsed time since this invocation
+  started, and ETA to a verified landing. Calculate progress from measured work in the current
+  phase. For a last processed slot `s` in an inclusive interval `[first, last]`, the fraction
+  is `(s - first + 1) / (last - first + 1)`, with zero work before the first slot. Label a
+  bounded checkpoint interval as such. For a byte-based phase use observed bytes over the known
+  total. Show the measured counts or interval bounds in the detail view. When either input is missing, show the last measured position and an indeterminate bar.
+- **Disk space.** Render a pie with labeled used, available and filesystem-reserved bytes. Use
+  one measurement of the actual working filesystem. With `statvfs`, multiply block counts by
+  `f_frsize`. Used is `f_blocks - f_bfree`, available is `f_bavail`, and the reserve is
+  `f_bfree - f_bavail`. These three slices add up to the filesystem total. Count a bind mount
+  and its backing filesystem once.
+- **Layout review.** Check the operator’s small desktop pane and a narrow layout, in light and
+  dark modes. Exercise empty and full lane capacity, clustered forecasts and overdue estimates.
+  Check that the curve meets the authenticated ready count at the observation, that hover and
+  keyboard focus identify the epochs, and that lane labels and disk values remain readable.
+
+Reuse the range’s existing 30-minute cadence. Compare the latest accepted document with this
+publisher’s current board. If it differs, publish once at the revision obtained from the scoped
+read. On a new server, use its established publishing chat to import the HTML and call
+`gent_dashboard_publish({expected_revision, title, file_id})`. The configuration owner can then
+issue a grant for that board. Keep that credential local to the publisher. For an unattended
+update on an existing board, pass the revision from the first read to the update.
+
+```sh
+gent --json dashboard get "$BOARD" --grant "$GRANT_FILE"
+gent --json dashboard update "$BOARD" --grant "$GRANT_FILE" --expected-revision "$REVISION" --html-file "$ACCEPTED_HTML"
+gent --json dashboard get "$BOARD" --grant "$GRANT_FILE"
+```
+
+Compare the readback’s board identity, revision, SHA-256 and exact HTML bytes with the intended
+publication. Save these identifiers and the sample time in the private receipt. A lost response
+or revision conflict calls for a fresh scoped read and reconciliation with the latest accepted
+document. On a Gent Refresh, publish any newer accepted sample or reply with the current sample
+time. Keep the scheduled observer and production workers running throughout.
+
 ## Correct known stale estimates immediately
 
 As soon as existing evidence shows an active epoch's ETA is wrong, overdue or tied to an old
