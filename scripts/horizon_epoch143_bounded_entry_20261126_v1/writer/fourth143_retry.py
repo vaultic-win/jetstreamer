@@ -73,7 +73,7 @@ def native():
 def observer(source):
     body = once(source, "from evidence import bound, checked, need",
                 "from copy import copy\n\nfrom evidence import bound, checked, need")
-    body = once(source, "PROFILE.guard_directory = telemetry.RECEIPTS", f'''DRAIN = {DRAIN!r}
+    body = once(body, "PROFILE.guard_directory = telemetry.RECEIPTS", f'''DRAIN = {DRAIN!r}
 FIRST_PROFILE = copy(PROFILE)
 FIRST_PROFILE.guard_directory = PROFILE.base / "guard-receipts"
 FIRST_PROFILE.guard_reader = telemetry
