@@ -1,0 +1,47 @@
+--- a/cycle.py
++++ b/cycle.py
+@@ -402,6 +402,22 @@
+     return reference, release
+
+
++def cadence486_native_release():
++    path = V / "horizon-foundation-cadence486-native-v1/acceptance.json"
++    if not path.is_file():
++        return None
++    release = bound(sealed_226_file(path))
++    assert release["schema"] == "foundation-cadence486-native-release-v1"
++    assert release["admission_authorized"] is False
++    assert release["publication_authorized"] is False
++    old = bound(sealed_226_file(cadence486_recovery.RELEASE / "acceptance.json"))
++    assert release["previous_controller"] == old["controller"]
++    previous = sealed_226_file(T / "cycle.py.before-cadence486-native")
++    assert previous["sha256"] == release["previous_controller"]["sha256"]
++    assert sealed_226_file(Path(__file__))["sha256"] == release["cycle"]["sha256"]
++    return release
++
++
+ def delivery226_cadence_release(accounts_document, accounts_release):
+     document = delivery261.RELEASE226 / "acceptance.json"
+     if not document.is_file():
+@@ -470,6 +486,10 @@
+                                         prior_controller = bound(retained)["controller"]
+                                         retained288_resource.verify_release(prior_controller, following_window["cycle"])
+                                         if controller != prior_controller:
++                                            native = cadence486_native_release()
++                                            if native is not None:
++                                                assert controller["sha256"] == native["cycle"]["sha256"]
++                                                controller = native["previous_controller"]
+                                             cadence486_recovery.verify_release(controller, bound(retained)["cycle"])
+         assert successor["publication_authorized"] is False
+     assert release["native_binding"] == sealed_226_file(Path(__file__).with_name("native_binding_replays.py"))
+@@ -1720,6 +1740,10 @@
+         fleet_image = Path(publication_handoff.checked_image(following_window["fleet"]))
+         diagnostic296_meter.register_window_114988960(plan)
+         add(plan["gates"]["266"], following_ref, following_window["preflight"], following_window["prestart_token_probe"])
++    native_recovery = cadence486_native_release()
++    if native_recovery is not None:
++        assert publication_handoff.checked_image(native_recovery["previous_fleet"]) == str(fleet_image)
++        fleet_image = Path(publication_handoff.checked_image(native_recovery["fleet"]))
+     active_private_intervals = set()
+     for ordinal, cohort_label in ((2, "-private141"), (3, "-private141-third"), (4, "-private141-fourth"), (5, "-private141-fifth"), (6, "-private141-sixth"), (7, "-private141-seventh"), (8, "-private141-eighth")):
+         interval141_launch = V / f"horizon141-foundation-interval{ordinal}-runtime-v1/replay-launch.json"

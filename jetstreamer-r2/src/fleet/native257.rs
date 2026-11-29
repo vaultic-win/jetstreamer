@@ -208,6 +208,8 @@ pub(super) fn stopped_292_observer_predecessor(
 
 mod interrupted_296;
 pub(super) use interrupted_296::failed_296_observer_predecessor;
+mod interrupted_status;
+pub(super) use interrupted_status::interrupted_status_predecessor;
 
 #[cfg(test)]
 #[test]
