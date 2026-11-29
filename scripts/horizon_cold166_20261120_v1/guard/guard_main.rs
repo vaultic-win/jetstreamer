@@ -650,7 +650,11 @@ fn supported_unit(plan: &Plan) -> bool {
     if plan.unit == "horizon-qualify-143-third-hourly-20261128-v1.service" {
         return cfg!(feature = "epoch143-third-hourly");
     }
-    if plan.unit == "horizon-qualify-143-fourth-hourly-20261128-v1.service" {
+    if matches!(
+        plan.unit.as_str(),
+        "horizon-qualify-143-fourth-hourly-20261128-v1.service"
+            | "horizon-qualify-143-fourth-hourly-20261128-v3.service"
+    ) {
         return cfg!(feature = "epoch143-fourth-hourly");
     }
     if plan.unit == "horizon-qualify-162-third-replay-20261128-v1.service" {
@@ -1021,15 +1025,21 @@ fn validate_checkpoint_scope(plan: &Plan) -> Result<()> {
             )
         }
         #[cfg(feature = "epoch143-fourth-hourly")]
-        "horizon-qualify-143-fourth-hourly-20261128-v1.service" => {
+        "horizon-qualify-143-fourth-hourly-20261128-v1.service"
+        | "horizon-qualify-143-fourth-hourly-20261128-v3.service" => {
             const TREE_CAP: u64 = 60 << 30;
             ensure!(
                 plan.maximum_root_physical_bytes == Some(TREE_CAP),
                 "epoch 143 fourth hourly replay requires its 60 GiB guard cap"
             );
+            let receipts = if plan.unit == "horizon-qualify-143-fourth-hourly-20261128-v3.service" {
+                "/var/lib/jetstreamer/horizon_runtime_data/epoch143-fourth-hourly-20261128-v1/retry-v3/guard-receipts"
+            } else {
+                "/var/lib/jetstreamer/horizon_runtime_data/epoch143-fourth-hourly-20261128-v1/guard-receipts"
+            };
             (
                 "/home/sol/.jetstreamer-private/epoch143-fourth-hourly-20261128-v1",
-                "/var/lib/jetstreamer/horizon_runtime_data/epoch143-fourth-hourly-20261128-v1/guard-receipts",
+                receipts,
                 9_470_567_509_909,
                 TREE_CAP,
             )
@@ -1295,6 +1305,17 @@ fn fourth_hourly_143_guard_requires_its_own_tree_and_cap() {
     let exact = serde_json::from_value(plan.clone()).unwrap();
     assert!(supported_unit(&exact));
     validate_checkpoint_scope(&exact).unwrap();
+    let mut retry = plan.clone();
+    retry["unit"] = json!("horizon-qualify-143-fourth-hourly-20261128-v3.service");
+    assert!(validate_checkpoint_scope(&serde_json::from_value(retry.clone()).unwrap()).is_err());
+    retry["receipt_directory"] = json!(
+        "/var/lib/jetstreamer/horizon_runtime_data/epoch143-fourth-hourly-20261128-v1/retry-v3/guard-receipts"
+    );
+    let retry_exact = serde_json::from_value(retry.clone()).unwrap();
+    assert!(supported_unit(&retry_exact));
+    validate_checkpoint_scope(&retry_exact).unwrap();
+    retry["unit"] = plan["unit"].clone();
+    assert!(validate_checkpoint_scope(&serde_json::from_value(retry).unwrap()).is_err());
     for (key, value) in [
         ("worker_root", json!("/home/sol/.jetstreamer-private/epoch143-third-hourly-20261128-v1")),
         ("receipt_directory", json!("/var/lib/jetstreamer")),

@@ -295,7 +295,10 @@ mod route {
 #[cfg(epoch143_fourth_hourly)]
 mod route {
     pub(super) const EPOCH: u64 = 143;
+    #[cfg(not(epoch143_fourth_hourly_retry))]
     pub(super) const UNIT: &str = "horizon-qualify-143-fourth-hourly-20261128-v1.service";
+    #[cfg(epoch143_fourth_hourly_retry)]
+    pub(super) const UNIT: &str = "horizon-qualify-143-fourth-hourly-20261128-v3.service";
     pub(super) const ALIAS: &str = "/run/horizon143-fourth-hourly-v1";
     pub(super) const RUN: &str = "/home/sol/.jetstreamer-private/epoch143-fourth-hourly-20261128-v1";
     // The custody receipt names this one retained inode outside the writable replay tree.
