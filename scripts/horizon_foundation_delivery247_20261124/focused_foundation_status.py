@@ -1,4 +1,4 @@
-"""Publish dashboard estimates for the held epoch 226 extraction and epoch 230 window."""
+"""Publish dashboard estimates for Foundation's guarded verification work."""
 
 import datetime as dt
 import fcntl
@@ -16,9 +16,11 @@ from ordinary249.delivery248 import D, V, aws, bound, funds, props, ref
 
 CONTROL = V / "horizon-seven-publication-controller-v222"
 INITIAL = V / "horizon-focused-foundation-status-activation-v1"
+VERIFICATION_TAIL_271 = V / "horizon271-v1814-tail-runtime-v2/cadence-registration-v2.json"
 REGISTRATIONS = {
     226: V / "horizon226-extract-v3/fleet-launch.json",
     230: V / "horizon230-middle-hourly-second-runtime-v1/cadence-registration.json",
+    271: VERIFICATION_TAIL_271,
 }
 CHECKPOINT_STATUS = {
     271: V / "horizon271-priority-repair-v1/completion.json",
@@ -183,6 +185,8 @@ def registration_for_sample(epoch, sample):
 
 def placement(epoch, sample):
     registration = registration_for_sample(epoch, sample)
+    if epoch == 271 and not registration.is_file():
+        return None
     launch_ref = ref(registration)
     launch = bound(launch_ref)
     owner = props(launch["unit"], FIELDS)
@@ -222,6 +226,31 @@ def placement(epoch, sample):
     observation = row["observation"]
     assert observation["invocation_binding_stable"] and observation["scratch_path"] == str(root)
     work = observation["useful_work"]
+    if epoch == 271:
+        assert launch["kind"] == "epoch271-private-verification-tail"
+        assert launch["canonical_epoch_publication_authorized"] is False
+        assert row["ordinary_replay_claim"] is False and row["current_sidecar_eta_valid"] is False
+        if not work["sufficient_for_rates"]:
+            return None
+        assert work["journal_invocation_id"] == launch["invocation_id"]
+        assert observation["producer_after"]["invocation_id"] == launch["invocation_id"]
+        profile_ref = bound(launch["admission"])["profile"]
+        profile = bound(profile_ref)
+        assert profile["unit"] == launch["unit"] and profile["publication_authorized"] is False
+        argv = profile["argv"]
+        endpoint = 117515824
+        assert argv[:2] == [launch["node_path"], "271"]
+        assert f"--qualification-end-slot={endpoint}" in argv
+        assert work["last"]["terminal_slot"] == endpoint
+        slot, rate = work["last"]["slot"], work["slots_per_second"]
+        assert 117072000 <= slot <= endpoint and math.isfinite(rate) and rate > 0
+        archive = root / "output/epoch-271-with-verification-tail.jet"
+        assert f"--horizon-output={archive}" in argv
+        replay_seconds = math.ceil((endpoint - slot) / rate)
+        model = dict(verification_end_slot=endpoint, observed_slot=slot, replay_slots_per_sec=rate,
+                     replay_seconds=replay_seconds, delivery_seconds=DELIVERY_SECONDS,
+                     private_verification=True)
+        return owner, None, "verification", archive, replay_seconds + DELIVERY_SECONDS, [*evidence, profile_ref], model
     remaining = {"path": str(V / "horizon230-retained-segment-bindings.tkl5l1q7/bindings.json"),
                  "sha256": "52d1e4fb7ab373cebba7994a7a0b4cdb2f0b27570b00a32d081833131bc3d9ff"}
     first, last = bound(remaining)["remaining_replay"]
@@ -426,7 +455,7 @@ if __name__ == "__main__":
         assert fleet["observer_sha256"] == observer_ref["sha256"]
         assert fleet["sampled_at_utc"] == sample["recorded_at_utc"]
         INITIAL.mkdir(mode=0o700, exist_ok=True)
-        for epoch in REGISTRATIONS:
+        for epoch in (226, 230):
             row, = (row for row in fleet["active"] if row["epoch"] == epoch)
             registration = registration_for_sample(epoch, sample)
             assert row["launch_receipt"] == str(registration)
