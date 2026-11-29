@@ -190,6 +190,7 @@ enum Quote {
     AdjacentIntake230(Bound),
     SuccessorIntake230(Bound),
     FollowingIntake230(Bound),
+    FollowingPoh230(Bound),
     NextIntake266(Bound),
     SuccessorIntake266(Bound),
     FollowingIntake266(Bound),
@@ -329,6 +330,7 @@ fn successor_230_intake() -> Result<Bound> {
 const FOLLOWING_230_BOOTSTRAP: u64 = 99_524_336;
 const FOLLOWING_230_LAST: u64 = 99_532_078;
 const FOLLOWING_230_BYTES: u64 = 10_448_771_471;
+const FOLLOWING_230_POH_RECEIPT_BYTES: u64 = 64 << 20;
 const FOLLOWING_230_CPU: &str = "10";
 const FOLLOWING_230_EXCLUSIVE: &str = "10,74";
 const FOLLOWING_230_SOURCE: (&str, &str) = (
@@ -2173,7 +2175,7 @@ fn measure(
         Some(Quote::Delivery261(_)) => 261,
         Some(Quote::Delivery262(_)) => 262,
         Some(Quote::Bootstrap263(_)) => 263,
-        Some(Quote::AdjacentIntake230(_) | Quote::SuccessorIntake230(_) | Quote::FollowingIntake230(_)) => 230,
+        Some(Quote::AdjacentIntake230(_) | Quote::SuccessorIntake230(_) | Quote::FollowingIntake230(_) | Quote::FollowingPoh230(_)) => 230,
         Some(Quote::NextIntake266(_) | Quote::SuccessorIntake266(_) | Quote::FollowingIntake266(_) | Quote::HourlyIntake266(..)) => 266,
         Some(Quote::Replay296(_)) => 296,
         Some(Quote::RuntimeComparison271(..) | Quote::VerificationTailBuild271(_) | Quote::VerificationTailReplay271(_)) => 271,
@@ -2464,7 +2466,7 @@ fn measure(
     } else {
         pristine(device)?
     };
-    let following_230_drain = if let Some(Quote::FollowingIntake230(source)) = &quote {
+    let following_230_drain = if let Some(Quote::FollowingIntake230(source) | Quote::FollowingPoh230(source)) = &quote {
         Some(focused::following_230_predecessor(n, &source.sealed()?)?)
     } else {
         None
@@ -2473,6 +2475,7 @@ fn measure(
     let bootstrap_263 = matches!(&quote, Some(Quote::Bootstrap263(_)));
     let adjacent_230 = matches!(&quote, Some(Quote::AdjacentIntake230(_)));
     let copy_230 = adjacent_230 || matches!(&quote, Some(Quote::SuccessorIntake230(_) | Quote::FollowingIntake230(_)));
+    let verify_230 = matches!(&quote, Some(Quote::FollowingPoh230(_)));
     let next_266 = matches!(&quote, Some(Quote::NextIntake266(_) | Quote::SuccessorIntake266(_) | Quote::FollowingIntake266(_) | Quote::HourlyIntake266(..)));
     let selected = if let Some(candidate) = &private_141 {
         candidate.cpus()
@@ -2482,7 +2485,7 @@ fn measure(
         226 => "16-23",
         230 => match &quote {
             Some(Quote::AdjacentIntake230(_) | Quote::SuccessorIntake230(_)) => "48",
-            Some(Quote::FollowingIntake230(_)) => FOLLOWING_230_CPU,
+            Some(Quote::FollowingIntake230(_) | Quote::FollowingPoh230(_)) => FOLLOWING_230_CPU,
             Some(Quote::Focused(spec, _)) => spec.cpus,
             _ => GAP_230.cpus,
         },
@@ -2503,7 +2506,7 @@ fn measure(
         _ => "40-47",
         })?
     };
-    let cpu_width = if copy_230 || next_266 || bootstrap_263 { 1 } else if private_141.is_some() { 3 }
+    let cpu_width = if copy_230 || verify_230 || next_266 || bootstrap_263 { 1 } else if private_141.is_some() { 3 }
         else if tail_build_271 || matches!(&quote, Some(Quote::Holding226(..) | Quote::Holding288(_) | Quote::Accounts288(_))) { 2 } else { 8 };
     let cpus = units::affinity_width(&json!({"cpu_affinity":selected}), cpu_width)?;
     let private_exclusive = private_141.as_ref().map(interval141::Candidate::exclusive).transpose()?;
@@ -2556,7 +2559,7 @@ fn measure(
             replay296::verify_cpu_group("48", &adjacent_copy_group)?;
             &adjacent_copy_group
         }
-        Some(Quote::FollowingIntake230(_)) => {
+        Some(Quote::FollowingIntake230(_) | Quote::FollowingPoh230(_)) => {
             replay296::verify_cpu_group(FOLLOWING_230_CPU, &following_230_group)?;
             &following_230_group
         }
@@ -2977,7 +2980,7 @@ fn measure(
     let verification_226_disk = active_verifier_226.as_ref().map_or(0, |_| assembly226::RECEIPTS);
     let restore_266_disk = active_restore_266.as_ref().map_or(0, |_| restore266::RECEIPT_DISK);
     let interval_141_disk = active_interval_141.len() as u64 * interval141::DISK;
-    let shares_suffix = copy_230 || next_266 || matches!(&quote, Some(Quote::Focused(scope, _))
+    let shares_suffix = copy_230 || verify_230 || next_266 || matches!(&quote, Some(Quote::Focused(scope, _))
         if bridge_windows.contains(&scope.unit) || scope.epoch == 266)
         || live_replays.get(&230).is_some_and(|replay| bridge_windows.contains(&replay.unit))
         || live_replays.contains_key(&266);
@@ -3064,6 +3067,7 @@ fn measure(
             capacity::add(SUCCESSOR_230_BYTES, BOOTSTRAP_COPY_OVERHEAD)?,
             BOOTSTRAP_COPY_MEMORY,
         ),
+        Some(Quote::FollowingPoh230(_)) => (FOLLOWING_230_POH_RECEIPT_BYTES, BOOTSTRAP_COPY_MEMORY),
         Some(Quote::FollowingIntake230(_)) => (
             capacity::add(FOLLOWING_230_BYTES, BOOTSTRAP_COPY_OVERHEAD)?,
             BOOTSTRAP_COPY_MEMORY,
@@ -3185,6 +3189,7 @@ fn measure(
         230 if adjacent_230 => "foundation-epoch230-adjacent-intake-roster-binding-v1",
         230 if matches!(&quote, Some(Quote::FollowingIntake230(_))) =>
             "foundation-epoch230-following-intake-roster-binding-v1",
+        230 if verify_230 => "foundation-epoch230-following-poh-roster-binding-v1",
         230 if copy_230 => "foundation-epoch230-successor-intake-roster-binding-v1",
         230 if matches!(&quote, Some(Quote::Focused(spec, _)) if spec.unit == HOURLY_230.unit) => {
             "foundation-epoch230-hourly-first-roster-binding-v1"
@@ -3492,19 +3497,31 @@ fn measure(
             "exclusive_online_cpus":adjacent_copy_group,"single_payload_copy":true,
         });
     }
-    if let (Some(Quote::FollowingIntake230(source)), Some(drain)) = (&quote, following_230_drain) {
+    if let (Some(Quote::FollowingIntake230(source) | Quote::FollowingPoh230(source)), Some(drain)) = (&quote, following_230_drain) {
         let document = source.sealed()?;
         ensure!(
             focused::following_230_predecessor(n, &document)? == drain,
             "epoch 230 preceding replay changed during intake fit"
         );
-        evidence["following_230_intake_quote"] = json!({
-            "source_window":source, "predecessor_drain":drain,
-            "bootstrap_slot":FOLLOWING_230_BOOTSTRAP, "last_slot":FOLLOWING_230_LAST,
-            "payload_bytes":FOLLOWING_230_BYTES, "stage_peak_bytes":candidate_disk,
-            "memory_bytes":candidate, "candidate_cpu":FOLLOWING_230_CPU.parse::<u64>()?,
-            "exclusive_online_cpus":following_230_group, "single_payload_copy":true,
-        });
+        let candidate_cpu = FOLLOWING_230_CPU.parse::<u64>()?;
+        if verify_230 {
+            let terminal = binding(&document["predecessor_terminal"])?.sealed()?;
+            evidence["following_230_poh_quote"] = json!({
+                "predecessor_drain":drain, "predecessor_terminal":document["predecessor_terminal"],
+                "archive":terminal["archive"], "anchor":terminal["bootstrap_checkpoint"],
+                "terminal":terminal["terminal_checkpoint"], "receipt_bytes":candidate_disk,
+                "memory_bytes":candidate, "candidate_cpu":candidate_cpu,
+                "exclusive_online_cpus":following_230_group, "read_only":true,
+            });
+        } else {
+            evidence["following_230_intake_quote"] = json!({
+                "source_window":source, "predecessor_drain":drain,
+                "bootstrap_slot":FOLLOWING_230_BOOTSTRAP, "last_slot":FOLLOWING_230_LAST,
+                "payload_bytes":FOLLOWING_230_BYTES, "stage_peak_bytes":candidate_disk,
+                "memory_bytes":candidate, "candidate_cpu":candidate_cpu,
+                "exclusive_online_cpus":following_230_group, "single_payload_copy":true,
+            });
+        }
     }
     if let Some(Quote::Focused(spec, _)) = &quote
         && spec.epoch == 266
@@ -3686,6 +3703,7 @@ pub fn run() -> Result<()> {
                         | "--adjacent230-intake-quote"
                         | "--successor230-intake-quote"
                         | "--following230-intake-quote"
+                        | "--following230-poh-quote"
                         | "--next266-intake-quote"
                         | "--successor266-intake-quote"
                         | "--following266-intake-quote"
@@ -3832,6 +3850,8 @@ pub fn run() -> Result<()> {
             .and_then(|source| measure(&mut native, None, Some(Quote::SuccessorIntake230(source)))),
         Some(flag) if flag == "--following230-intake-quote" => following_230_intake()
             .and_then(|source| measure(&mut native, None, Some(Quote::FollowingIntake230(source)))),
+        Some(flag) if flag == "--following230-poh-quote" => following_230_intake()
+            .and_then(|source| measure(&mut native, None, Some(Quote::FollowingPoh230(source)))),
         Some(flag)
             if matches!(
                 flag.to_str(),
