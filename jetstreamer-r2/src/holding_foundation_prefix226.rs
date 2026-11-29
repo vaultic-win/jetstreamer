@@ -2,6 +2,9 @@
 use super::*;
 use horizon_singleton211_launch::native262::foundation_roster::holding226 as reservation;
 
+#[path = "holding_foundation_prefix226/recovery.rs"]
+mod recovery;
+
 const CHECK: &str = "holding-foundation-226-prefix-check";
 use reservation::{MEMORY as MEMORY_BYTES, PARK, ROOT, UNIT};
 const FORMAT: &str = "openpgp-aes256-epoch226-closed-prefix";
@@ -49,23 +52,27 @@ fn source(handoff: &Value) -> Result<Stamp> {
             && stamp.length == CLEAR_BYTES
             && stamp.uid == 1000
             && stamp.mode == 0o600
-            && handoff["prefix_identity"]
-                == json!([
-                    stamp.device,
-                    stamp.inode,
-                    stamp.length,
-                    meta.mode(),
-                    stamp.uid,
-                    stamp.links,
-                    stamp.mtime_ns,
-                    stamp.ctime_ns
-                ]),
+            && stamp_matches_handoff(&stamp, handoff),
         "epoch 226 prefix does not match its closed source identity"
     );
     Ok(stamp)
 }
 
-fn closed_source() -> Result<(Value, Stamp)> {
+fn stamp_matches_handoff(stamp: &Stamp, handoff: &Value) -> bool {
+    handoff["prefix_identity"]
+        == json!([
+            stamp.device,
+            stamp.inode,
+            stamp.length,
+            libc::S_IFREG | stamp.mode,
+            stamp.uid,
+            stamp.links,
+            stamp.mtime_ns,
+            stamp.ctime_ns
+        ])
+}
+
+fn closure_documents() -> Result<(Value, Value)> {
     let handoff = saved(&binding(HANDOFF))?;
     let terminal = saved(&binding(TERMINAL))?;
     let manifest = evidence_with_limit(&binding(MANIFEST), false, MAX_METADATA)?;
@@ -82,7 +89,10 @@ fn closed_source() -> Result<(Value, Stamp)> {
             && terminal["guard_drained"] == true,
         "epoch 226 assembly closure or prefix manifest differs"
     );
-    let before = source(&handoff)?;
+    Ok((handoff, terminal))
+}
+
+fn assembled_retained(terminal: &Value, before: &Stamp) -> Result<()> {
     let expected = &terminal["scope"]["archive"];
     let path = Path::new(
         expected["path"]
@@ -99,6 +109,13 @@ fn closed_source() -> Result<(Value, Stamp)> {
             && expected["identity"]["length"] == assembled.length,
         "epoch 226 assembled archive identity differs"
     );
+    Ok(())
+}
+
+fn closed_source() -> Result<(Value, Stamp)> {
+    let (handoff, terminal) = closure_documents()?;
+    let before = source(&handoff)?;
+    assembled_retained(&terminal, &before)?;
     no_references(Path::new(SOURCE))?;
     Ok((handoff, before))
 }
@@ -183,10 +200,13 @@ fn await_release(spec: &Bound, roster: &Bound) -> Result<()> {
 }
 
 pub(super) fn command(action: &str) -> bool {
-    matches!(action, CHECK | PARK)
+    matches!(action, CHECK | PARK) || recovery::command(action)
 }
 
 pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> {
+    if recovery::command(action) {
+        return recovery::run(action, value, spec).await;
+    }
     let plan: Plan = serde_json::from_value(value)?;
     ensure!(
         plan.schema == "foundation-epoch226-prefix-holding-plan-v1"
