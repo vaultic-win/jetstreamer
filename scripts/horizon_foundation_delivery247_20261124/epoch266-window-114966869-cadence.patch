@@ -1,0 +1,88 @@
+--- a/cycle.py
++++ b/cycle.py
+@@ -275,13 +275,34 @@
+     prior = bound(release["predecessor_acceptance"])
+     assert release["predecessor"] == prior["fleet"] and release["previous_cycle"] == prior["cycle"]
+     assert release["cycle"] == sealed_226_file(root / "cycle.py")
+     assert release["adapter"] == sealed_226_file(root / "diagnostic296_meter.py")
+-    assert release["adapter"]["sha256"] == sealed_226_file(Path(diagnostic296_meter.__file__))["sha256"]
+     assert release["fleet"]["path"] == str(root / "jetstreamer-r2")
+     _, state, _ = diagnostic296_meter.attempt_paths(diagnostic296_meter.WINDOW_114961313)
+     assert release["preflight"] == sealed_226_file(state / "preflight.json")
+     assert release["preflight"]["sha256"] == diagnostic296_meter.WINDOW_114961313_PREFLIGHT_SHA
++    assert release["prestart_token_probe"] == sealed_226_file(state / "evidence/prestart-token-probe.json")
++    return reference, release
++
++
++def epoch266_window_114966869_release(prior_reference, prior, prefix_reference, prefix):
++    root = Path("/home/sol/.jetstreamer-private/horizon266-window-114966869-fleet-v1")
++    reference = sealed_226_file(root / "acceptance.json")
++    release = bound(reference)
++    assert release["schema"] == "foundation-epoch266-window-114966869-fleet-release-v1"
++    assert release["fleet_reconcile_only"] and release["admission_authorized"] is False
++    assert release["publication_authorized"] is False
++    assert release["predecessor_acceptance"] == prior_reference
++    assert release["prefix_cadence_acceptance"] == prefix_reference
++    assert prefix["previous_cycle"] == prior["cycle"]
++    assert release["predecessor"] == prior["fleet"] and release["previous_cycle"] == prefix["sealed_cycle"]
++    assert release["cycle"] == sealed_226_file(root / "cycle.py")
++    assert release["adapter"] == sealed_226_file(root / "diagnostic296_meter.py")
++    assert release["adapter"]["sha256"] == sealed_226_file(Path(diagnostic296_meter.__file__))["sha256"]
++    assert release["fleet"]["path"] == str(root / "jetstreamer-r2")
++    _, state, _ = diagnostic296_meter.attempt_paths(diagnostic296_meter.WINDOW_114966869)
++    assert release["preflight"] == sealed_226_file(state / "preflight.json")
++    assert release["preflight"]["sha256"] == diagnostic296_meter.WINDOW_114966869_PREFLIGHT_SHA
+     assert release["prestart_token_probe"] == sealed_226_file(state / "evidence/prestart-token-probe.json")
+     return reference, release
+
+
+@@ -312,20 +333,28 @@
+         assert sealed_226_file(Path(original["cycle"]["path"])) == original["cycle"]
+         assert successor["cycle"] == sealed_226_file(successor_root / "cycle.py")
+         assert controller["path"] == release["controller"]["path"]
+         if controller["sha256"] != successor["cycle"]["sha256"]:
+-            _, continuation = epoch266_window_114961313_release()
++            prior_reference, continuation = epoch266_window_114961313_release()
+             assert continuation["previous_cycle"] == successor["cycle"]
+-            if controller["sha256"] != continuation["cycle"]["sha256"]:
++            if controller["sha256"] == continuation["cycle"]["sha256"]:
++                assert continuation["adapter"]["sha256"] == sealed_226_file(Path(diagnostic296_meter.__file__))["sha256"]
++            else:
+                 prefix_root = V / "horizon226-prefix-holding-v1"
+-                enrollment = bound(sealed_226_file(prefix_root / "cadence-acceptance.json"))
++                enrollment_ref = sealed_226_file(prefix_root / "cadence-acceptance.json")
++                enrollment = bound(enrollment_ref)
+                 assert enrollment["schema"] == "foundation-epoch226-prefix-cadence-release-v1"
+                 assert enrollment["previous_cycle"] == continuation["cycle"]
+-                assert enrollment["controller"] == controller
+                 sealed_cycle = sealed_226_file(Path(enrollment["sealed_cycle"]["path"]))
+                 assert sealed_cycle == enrollment["sealed_cycle"]
+-                assert sealed_cycle["sha256"] == controller["sha256"]
++                assert enrollment["controller"]["path"] == controller["path"]
++                assert enrollment["controller"]["sha256"] == sealed_cycle["sha256"]
+                 assert enrollment["canonical_publication_authorized"] is False
++                if controller == enrollment["controller"]:
++                    assert continuation["adapter"]["sha256"] == sealed_226_file(Path(diagnostic296_meter.__file__))["sha256"]
++                else:
++                    _, latest = epoch266_window_114966869_release(prior_reference, continuation, enrollment_ref, enrollment)
++                    assert controller["sha256"] == latest["cycle"]["sha256"]
+         assert successor["publication_authorized"] is False
+     assert release["native_binding"] == sealed_226_file(Path(__file__).with_name("native_binding_replays.py"))
+     assert release["delivery_adapter"] == sealed_226_file(Path(delivery261.__file__))
+     return release
+@@ -1535,8 +1564,15 @@
+         assert publication_handoff.checked_image(window["predecessor"]) == str(fleet_image)
+         fleet_image = Path(publication_handoff.checked_image(window["fleet"]))
+         diagnostic296_meter.register_window_114961313(plan)
+         add(plan["gates"]["266"], window_ref, window["preflight"], window["prestart_token_probe"])
++        prefix_ref = sealed_226_file(V / "horizon226-prefix-holding-v1/cadence-acceptance.json")
++        prefix = bound(prefix_ref)
++        latest_ref, latest = epoch266_window_114966869_release(window_ref, window, prefix_ref, prefix)
++        assert publication_handoff.checked_image(latest["predecessor"]) == str(fleet_image)
++        fleet_image = Path(publication_handoff.checked_image(latest["fleet"]))
++        diagnostic296_meter.register_window_114966869(plan)
++        add(plan["gates"]["266"], latest_ref, latest["preflight"], latest["prestart_token_probe"])
+     active_private_intervals = set()
+     for ordinal, cohort_label in ((2, "-private141"), (3, "-private141-third"), (4, "-private141-fourth"), (5, "-private141-fifth"), (6, "-private141-sixth"), (7, "-private141-seventh"), (8, "-private141-eighth")):
+         interval141_launch = V / f"horizon141-foundation-interval{ordinal}-runtime-v1/replay-launch.json"
+         if not interval141_launch.is_file():

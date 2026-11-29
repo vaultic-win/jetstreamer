@@ -388,6 +388,18 @@ pub(super) const WINDOW_114961313: Focused = Focused {
     profile_sha: "ced17a9abe3dd5594fd1bdff0580e014440a161e68aa95e596eca79b2b06d0ff",
     ..NEXT_HOURLY_266
 };
+pub(super) const WINDOW_114966869: Focused = Focused {
+    unit: "horizon-qualify-checkpoint-continuation-266-window-114966869-v1.service",
+    guard: "horizon-266-window-114966869-protective-v1",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-114966869-v1",
+    first: 114_961_314,
+    last: 114_966_869,
+    state: "/var/lib/jetstreamer/horizon266-window-114961314-114966869-runtime-v1",
+    preflight_schema: "foundation-epoch266-window-114966869-preflight-v1",
+    preflight_sha: "ce93a1bf2adb588c227f0355648d6754493e1cecd44f70c19bbf68f32512ed7c",
+    profile_sha: "a7a8a0a9d8670498853f1348541a22c94b110bf7342c21daba091a5e73bd0ed1",
+    ..WINDOW_114961313
+};
 pub(super) const NEXT_HOURLY_266_EXCLUSIVE: &str = "32-39,96-103";
 const NEXT_HOURLY_266_CUSTODY: (&str, &str) = (
     "/var/lib/jetstreamer/horizon266-window-114949778-114955253-static-inputs-v1/custody.json",
@@ -396,6 +408,10 @@ const NEXT_HOURLY_266_CUSTODY: (&str, &str) = (
 const WINDOW_114961313_CUSTODY: (&str, &str) = (
     "/var/lib/jetstreamer/horizon266-window-114955254-114961313-static-inputs-v1/custody.json",
     "0f7a2e761150b42b2d229b8b06911e312599f82e88cedd219e931a7dbbd61c26",
+);
+const WINDOW_114966869_CUSTODY: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon266-window-114961314-114966869-static-inputs-v1/custody.json",
+    "086934ca89edf6cfb0908b98afc849c120afaa77545901c2bac27ece82b39a84",
 );
 const NEXT_HOURLY_266_DRAIN_SHA: &str =
     "230c8e53c0000a60da401c556df9228a0d61628f58fbff2101d769215c471959";
@@ -459,7 +475,7 @@ pub(super) const FEATURE_296: Focused = Focused {
     profile_sha: "975056b8b99b13a3d43c5b118e9f2a2ba45b2f46f1bcb9f074f0509f28d8620d",
 };
 
-pub(super) const SCOPES: [&Focused; 22] = [
+pub(super) const SCOPES: [&Focused; 23] = [
     &GAP_230,
     &HOURLY_230,
     &SECOND_HOURLY_230,
@@ -479,6 +495,7 @@ pub(super) const SCOPES: [&Focused; 22] = [
     &FOLLOWING_WINDOW_266_RETRY,
     &NEXT_HOURLY_266,
     &WINDOW_114961313,
+    &WINDOW_114966869,
     &LOADER_296,
     &TRACE_296,
     &FEATURE_296,
@@ -982,6 +999,11 @@ pub(super) fn window_266_drained(
             "/var/lib/jetstreamer/horizon266-window-114961313-terminal-v1/evidence/terminal-evidence.json",
             "DSH75T3DpX9nXbwYY78aZZ6kQAZfw7432Y4hCrGjtawB",
         ),
+        unit if unit == WINDOW_114966869.unit => (
+            None,
+            "/var/lib/jetstreamer/horizon266-window-114966869-terminal-v1/evidence/terminal-evidence.json",
+            "HaypPSnY5mSwnVXTysfq3CGjHNdoX9ZFNS8eWn9gB91d",
+        ),
         _ => bail!("unsupported epoch 266 checkpoint window"),
     };
     let reference = Bound::new(&path, hash(&path)?);
@@ -1299,7 +1321,7 @@ impl Focused {
     }
 
     pub(super) fn is_sibling_guard_window_266(&self) -> bool {
-        [NEXT_HOURLY_266.unit, WINDOW_114961313.unit].contains(&self.unit)
+        [NEXT_HOURLY_266.unit, WINDOW_114961313.unit, WINDOW_114966869.unit].contains(&self.unit)
     }
 
     pub(super) fn is_following_window_266(&self) -> bool {
@@ -1365,7 +1387,13 @@ impl Focused {
 
     pub(super) fn window_266_custody(&self) -> Result<Bound> {
         ensure!(self.is_window_266(), "foreign epoch 266 checkpoint window");
-        let ((path, digest), schema, remote) = if self.unit == WINDOW_114961313.unit {
+        let ((path, digest), schema, remote) = if self.unit == WINDOW_114966869.unit {
+            (
+                WINDOW_114966869_CUSTODY,
+                "foundation-epoch266-next-window-bootstrap-private-custody-v1",
+                Some(("1641767203640998", 15_708_689_022_u64)),
+            )
+        } else if self.unit == WINDOW_114961313.unit {
             (
                 WINDOW_114961313_CUSTODY,
                 "foundation-epoch266-next-window-bootstrap-private-custody-v1",
