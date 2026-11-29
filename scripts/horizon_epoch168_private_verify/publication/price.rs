@@ -68,6 +68,31 @@ fn funded(q: &Value) -> Result<(u64, u64, Value)> {
             "epoch 167 retained publisher slice or its prior owners changed"
         );
     }
+    #[cfg(publication_epoch172)]
+    {
+        let old = &q["publication167_allocation"];
+        ensure!(
+            old["charged"] == false
+                && old["owner"]["phase"] == "closed"
+                && old["owner"]["closure"]
+                    == json!(fixed(Path::new(RT).join(OLD_CLOSURE), OLD_CLOSURE_SHA))
+                && old["unit"] == "horizon-retained-publish-167-20261129-v1.service"
+                && old["operator"]["sha256"] == OLD_SEAL
+                && old["epoch"] == 167
+                && old["memory_max"] == MEMORY
+                && old["cpu_micros_per_second"] == CPU
+                && old["additional_home"] == 0
+                && old["additional_ram"] == 0
+                && old["resource_credit_bytes"] == 0
+                && s["remaining_producer_ram"] == 10u64 << 30
+                && q["post_assembly_167_ram_return"]["publisher_slot"] == MEMORY
+                && q["original_172_accounting"]["phase"] == "committed"
+                && q["original_172_accounting"]["invocation_id"]
+                    == "0e17b745938546608b0bdc52815151d0"
+                && q["epoch167_private_assembly"]["phase"] == "closed",
+            "previous serial publisher has not returned the exact slot or the original 172 producer is still active"
+        );
+    }
     let assembly = &q["epoch167_private_assembly"];
     let assembly_cpu = match string(assembly, "phase")? {
         "booked" => {
@@ -163,7 +188,7 @@ fn apply(mut q: Value, operator: &Bound, owner: Value) -> Result<Value> {
         reservation["charged"] = json!(false);
         reservation["additional_home"] = json!(0);
     }
-    #[cfg(publication_epoch167)]
+    #[cfg(any(publication_epoch167, publication_epoch172))]
     {
         q["epoch143_protected_runway_required_home"] = json!(
             num(&q, "epoch143_protected_runway_required_home")?.max(num(&q, "required_home")?)
@@ -239,12 +264,12 @@ fn provider(ref_: &Bound) -> Result<Value> {
         "changed provider or fleet"
     );
     let writer = super::lifecycle::root_snapshot(&reference(&w, "writer")?)?;
-    #[cfg(not(publication_epoch167))]
+    #[cfg(not(any(publication_epoch167, publication_epoch172)))]
     let _ = writer;
-    #[cfg(publication_epoch167)]
+    #[cfg(any(publication_epoch167, publication_epoch172))]
     {
         let ready = reference(&writer, "ready")?.json()?;
-        let registration = &ready["publication167"];
+        let registration = &ready[format!("publication{EPOCH}")];
         ensure!(
             registration["operator"] == serde_json::to_value(own_seal()?)?
                 && registration["verified_inputs"]
@@ -254,7 +279,7 @@ fn provider(ref_: &Bound) -> Result<Value> {
                     ))?
                 && registration["verified_scan"]
                     == serde_json::to_value(fixed(Path::new(RT).join(RECON), RECONCILED))?,
-            "active writer did not enroll this epoch 167 publisher"
+            "active writer did not enroll this epoch {EPOCH} publisher"
         );
     }
     Ok(w)
@@ -323,7 +348,45 @@ mod tests {
                 json!({"ram_bytes":10u64<<30,"cpu_micros_per_second":1_250_000});
             q["epoch143_protected_runway_required_home"] = json!(5u64 << 40);
         }
+        #[cfg(publication_epoch172)]
+        {
+            q["epoch167_private_assembly"] =
+                json!({"phase":"closed","terminal":{"sha256":ASSEMBLY},"additional_home":0});
+            q["publication167_allocation"] = json!({"charged":false,"epoch":167,
+                "owner":{"phase":"closed","closure":fixed(Path::new(RT).join(OLD_CLOSURE),OLD_CLOSURE_SHA)},
+                "unit":"horizon-retained-publish-167-20261129-v1.service","operator":{"sha256":OLD_SEAL},
+                "memory_max":MEMORY,"cpu_micros_per_second":CPU,"additional_home":0,"additional_ram":0,"resource_credit_bytes":0});
+            q["post_assembly_167_ram_return"] = json!({"publisher_slot":MEMORY});
+            q["original_172_accounting"] =
+                json!({"phase":"committed","invocation_id":"0e17b745938546608b0bdc52815151d0"});
+            q["closed_167_suballocations"]["remaining_producer_ram"] = json!(10u64 << 30);
+            q["closed_167_suballocations"]["unassigned"] =
+                json!({"ram_bytes":10u64<<30,"cpu_micros_per_second":1_250_000});
+            q["epoch143_protected_runway_required_home"] = json!(5u64 << 40);
+        }
         q
+    }
+    #[cfg(publication_epoch172)]
+    #[test]
+    fn requires_previous_native_publisher_release() {
+        let q = roster();
+        assert_eq!(funded(&q).unwrap().0, 2u64 << 30);
+        for (key, replacement) in [
+            (
+                "/publication167_allocation/owner/phase",
+                json!("awaiting_verified_receipt"),
+            ),
+            ("/publication167_allocation/charged", json!(true)),
+            (
+                "/publication167_allocation/owner/closure/sha256",
+                json!(DRAIN),
+            ),
+            ("/original_172_accounting/phase", json!("running")),
+        ] {
+            let mut changed = q.clone();
+            *changed.pointer_mut(key).unwrap() = replacement;
+            assert!(funded(&changed).is_err(), "wrong ownership {key}");
+        }
     }
     #[test]
     fn keep_the_full_charge_through_start_failure_and_receipt_handoff() {
@@ -354,7 +417,7 @@ mod tests {
             assert_eq!(
                 w["closed_167_suballocations"]["unassigned"]["cpu_micros_per_second"],
                 if charged {
-                    if EPOCH == 167 { 1_000_000 } else { 0 }
+                    if EPOCH == 168 { 0 } else { 1_000_000 }
                 } else {
                     q["closed_167_suballocations"]["unassigned"]["cpu_micros_per_second"]
                         .as_u64()
@@ -369,7 +432,7 @@ mod tests {
         }
     }
 
-    #[cfg(not(publication_epoch167))]
+    #[cfg(not(any(publication_epoch167, publication_epoch172)))]
     #[test]
     fn shares_while_167_runs() {
         let q = roster();

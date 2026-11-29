@@ -350,7 +350,7 @@ fn uploader_argv(inputs: &Value, plan_ref: &Bound) -> Result<Vec<String>> {
     Ok(base)
 }
 
-#[cfg(publication_epoch167)]
+#[cfg(any(publication_epoch167, publication_epoch172))]
 fn validate_inventory_age(inv: &Bound, budget_seconds: u128) -> Result<()> {
     let stamp = inv
         .path
@@ -364,7 +364,7 @@ fn validate_inventory_age(inv: &Bound, budget_seconds: u128) -> Result<()> {
         nanos()?
             .checked_sub(stamp)
             .is_some_and(|age| age <= budget_seconds * 1_000_000_000),
-        "epoch 167 inventory observation expired"
+        "epoch {EPOCH} inventory observation expired"
     );
     Ok(())
 }
@@ -388,8 +388,9 @@ pub(super) fn admit(p: &Bound, inventory: &Bound, socket: &Path) -> Result<Value
                 .is_some_and(|n| n.starts_with("R2_FRESH_")),
         "use root's singleton inventory"
     );
-    #[cfg(publication_epoch167)]
+    #[cfg(any(publication_epoch167, publication_epoch172))]
     {
+        #[cfg(publication_epoch167)]
         ensure!(
             !Path::new(&format!("{ARCHIVE}.sha256")).try_exists()? || latest("ATTEMPT-")?.is_some(),
             "local sidecar appeared before the first admission"
@@ -478,9 +479,9 @@ pub(super) fn enter(a: &Bound) -> Result<Value> {
     ensure!(plan == template, "changed publication plan");
     let inv = reference(&ad, "inventory")?;
     let extra = inventory_arguments(&inv.json()?)?;
-    #[cfg(not(publication_epoch167))]
+    #[cfg(not(any(publication_epoch167, publication_epoch172)))]
     let _ = extra;
-    #[cfg(publication_epoch167)]
+    #[cfg(any(publication_epoch167, publication_epoch172))]
     {
         validate_inventory_age(&inv, 240)?;
         let provider = reference(&ad, "provider")?;
@@ -493,7 +494,7 @@ pub(super) fn enter(a: &Bound) -> Result<Value> {
                 && current_owner["native"]["InvocationID"] == s["InvocationID"]
                 && fresh["whole_roster"]["writer"] == original["whole_roster"]["writer"]
                 && num(&fresh, "minimum_free_bytes")? <= num(&ad, "minimum_free_bytes")?,
-            "current epoch 167 owner, writer or floor changed before entry"
+            "current epoch {EPOCH} owner, writer or floor changed before entry"
         );
     }
     let args = ad["arguments"]
@@ -506,11 +507,14 @@ pub(super) fn enter(a: &Bound) -> Result<Value> {
         args.first() == Some(&u.path.to_str().unwrap()) && args.get(1) == Some(&"sync"),
         "wrong uploader"
     );
-    #[cfg(publication_epoch167)]
+    #[cfg(any(publication_epoch167, publication_epoch172))]
     {
         let mut expected = uploader_argv(&inputs, &reference(&ad, "plan")?)?;
         expected.extend(extra);
-        ensure!(args == expected, "different epoch 167 uploader arguments");
+        ensure!(
+            args == expected,
+            "different epoch {EPOCH} uploader arguments"
+        );
     }
     let start = write_once(
         &data().join(format!("ACTOR-{}.json", nanos()?)),
@@ -622,7 +626,7 @@ pub(super) fn finish() -> Result<Value> {
             && local["report"]["report"] == remote["playback"]["report"]["report"],
         "incomplete or different epoch {EPOCH} ready-pair proof"
     );
-    #[cfg(publication_epoch167)]
+    #[cfg(any(publication_epoch167, publication_epoch172))]
     ensure!(
         report["readiness_sidecar_committed"] == false
             && remote["playback"]["report"]["full_epoch_verified"] == true
@@ -630,7 +634,7 @@ pub(super) fn finish() -> Result<Value> {
             && string(&report, "fetched_branch_commit_before_sidecar")?
                 .bytes()
                 .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
-        "epoch 167 remote playback or final source gate absent"
+        "epoch {EPOCH} remote playback or final source gate absent"
     );
     let result = json!({"schema":format!("horizon-{EPOCH}-native-publication-close-v1"),"unit":UNIT,"actor":actor,"event":v["event"],"attempt":start["attempt"],
         "archive_sha256":ARCHIVE_SHA,"native_receipt":r,"remote_playback":rr,"verified_native_ready_pair":true,"resource_credit_bytes":0});

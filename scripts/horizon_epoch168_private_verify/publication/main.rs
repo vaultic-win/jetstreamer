@@ -19,8 +19,11 @@ mod price;
 #[cfg(publication_epoch167)]
 #[path = "profile167.rs"]
 mod profile;
-#[cfg(not(publication_epoch167))]
+#[cfg(not(any(publication_epoch167, publication_epoch172)))]
 #[path = "profile168.rs"]
+mod profile;
+#[cfg(publication_epoch172)]
+#[path = "profile172.rs"]
 mod profile;
 use profile::*;
 
@@ -161,7 +164,7 @@ fn main() -> Result<()> {
         }
         ["enter", p, h] => lifecycle::enter(&fixed(*p, h))?,
         ["finish"] => lifecycle::finish()?,
-        #[cfg(publication_epoch167)]
+        #[cfg(any(publication_epoch167, publication_epoch172))]
         ["inspect-owner"] => {
             let operator = own_seal()?;
             json!({"operator":operator,"epoch":EPOCH,"unit":UNIT,"owner":lifecycle::owner()?})
