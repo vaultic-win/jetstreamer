@@ -588,6 +588,16 @@ const HOURLY_INTAKE_114988960: Hourly266Intake = Hourly266Intake {
     terminal_generation: "1641767218592431",
 };
 
+const HOURLY_INTAKE_114995346: Hourly266Intake = Hourly266Intake {
+    source_path: "/var/lib/jetstreamer/horizon266-window-114988961-114995346-source-prep-v1/packet/source-preparation.json",
+    source_sha256: None,
+    predecessor: &WINDOW_114988960,
+    last: 114_995_346,
+    payload: 15_874_347_369,
+    bootstrap_generation: "1641767218592431",
+    terminal_generation: "1641767216635998",
+};
+
 fn hourly_266_intake(spec: &Hourly266Intake, observed_sha256: Option<&str>) -> Result<Bound> {
     let source_sha256 = spec.source_sha256.or(observed_sha256)
         .context("provide the sealed epoch 266 source packet SHA-256")?;
@@ -3718,6 +3728,7 @@ pub fn run() -> Result<()> {
                         | "--window-114977106-intake-quote"
                         | "--window-114982600-intake-quote"
                         | "--window-114988960-intake-quote"
+                        | "--window-114995346-intake-quote"
                         | "--tail271-build-quote"
                         | "--tail271-replay-quote"
                         | "--runtime-comparison271-quote"
@@ -3757,7 +3768,7 @@ pub fn run() -> Result<()> {
     };
     let source_packet_sha256 = if matches!(
         command.as_deref().and_then(|flag| flag.to_str()),
-        Some("--window-114977106-intake-quote" | "--window-114982600-intake-quote" | "--window-114988960-intake-quote")
+        Some("--window-114977106-intake-quote" | "--window-114982600-intake-quote" | "--window-114988960-intake-quote" | "--window-114995346-intake-quote")
     ) {
         let digest = args.next().context("provide the sealed epoch 266 source packet SHA-256")?;
         let digest = digest.into_string().map_err(|_| anyhow::anyhow!("invalid epoch 266 source packet SHA-256"))?;
@@ -3832,7 +3843,7 @@ pub fn run() -> Result<()> {
         Some(flag) if matches!(
             flag.to_str(),
             Some("--hourly266-intake-quote" | "--window-114966869-intake-quote" | "--window-114971743-intake-quote"
-                | "--window-114977106-intake-quote" | "--window-114982600-intake-quote" | "--window-114988960-intake-quote")
+                | "--window-114977106-intake-quote" | "--window-114982600-intake-quote" | "--window-114988960-intake-quote" | "--window-114995346-intake-quote")
         ) => {
             let spec = match flag.to_str() {
                 Some("--hourly266-intake-quote") => &HOURLY_INTAKE_114961313,
@@ -3840,7 +3851,8 @@ pub fn run() -> Result<()> {
                 Some("--window-114971743-intake-quote") => &HOURLY_INTAKE_114971743,
                 Some("--window-114977106-intake-quote") => &HOURLY_INTAKE_114977106,
                 Some("--window-114982600-intake-quote") => &HOURLY_INTAKE_114982600,
-                _ => &HOURLY_INTAKE_114988960,
+                Some("--window-114988960-intake-quote") => &HOURLY_INTAKE_114988960,
+                _ => &HOURLY_INTAKE_114995346,
             };
             hourly_266_intake(spec, source_packet_sha256.as_deref())
                 .and_then(|source| measure(&mut native, None, Some(Quote::HourlyIntake266(spec, source))))

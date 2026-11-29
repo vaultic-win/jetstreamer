@@ -658,6 +658,37 @@ const THROUGH_114982600: WindowCache = WindowCache {
     invocation: "2ba0e0eca3bc460aa03142e2403ee432",
 };
 
+const THROUGH_114988960: WindowCache = WindowCache {
+    slot: 114_982_600,
+    end: 114_988_960,
+    size: 15_842_297_251,
+    generation: 1_641_767_214_660_434,
+    sha: "61a52a5ddf37c40aa826f0c2d32df9baf4d4d883be56bc94770188b99c114716",
+    accounts: "98SMhQ52XTxF65FZAwAoKUtxJ8jCo3ZoanQFzLguo36T",
+    end_accounts: "D8ceQyp4gagBVCsaBz4FhvKiKM5Wd8SppnpfDKp4jzUJ",
+    name: "snapshot-114982600-98SMhQ52XTxF65FZAwAoKUtxJ8jCo3ZoanQFzLguo36T.tar.zst",
+    crc32c: "TSrH9w==",
+    md5: "UcLJyvbG5YnIu0uOxXNpBw==",
+    etag: "CNL2iL3bpfUCEAE=",
+    cache: "/home/ubuntu/.jetstreamer-private/epoch266-114982600-intake-v1",
+    state: "/var/lib/jetstreamer/horizon266-bootstrap-114982600-retirement-v1",
+    intake: (
+        "/var/lib/jetstreamer/horizon266-window-114982601-114988960-static-inputs-v1/custody.json",
+        "87b8dfe4f00a887db695222f3769bb136f6032c4e2212c95fe3c96de3326a02c",
+    ),
+    restore: (
+        "/home/ubuntu/.jetstreamer-private/epoch266-114982600-intake-v1/gcs-restore.json",
+        "94aa0228fe325159fd53b84aad1c65ecc89fd03c475b6f259653974223a0e9c3",
+    ),
+    drain: "/var/lib/jetstreamer/horizon266-window-114982601-114988960-runtime-v1/terminal.json",
+    terminal: "/var/lib/jetstreamer/horizon266-window-114988960-terminal-v1/evidence/terminal-evidence.json",
+    terminal_digests: None,
+    producer: "horizon-qualify-checkpoint-continuation-266-window-114988960-v1.service",
+    timer: "horizon-266-window-114988960-protective-v1.timer",
+    guard: "horizon-266-window-114988960-protective-v1.service",
+    invocation: "338fe2f129364577983017806c0c84ec",
+};
+
 pub(super) fn retire_window(
     slot: u64,
     apply: bool,
@@ -675,6 +706,7 @@ pub(super) fn retire_window(
         114_966_869 => &THROUGH_114971743,
         114_971_743 => &THROUGH_114977106,
         114_977_106 => &THROUGH_114982600,
+        114_982_600 => &THROUGH_114988960,
         _ => anyhow::bail!("no retirement profile for epoch 266 bootstrap slot {slot}"),
     };
     let state = Path::new(scope.state);
@@ -722,7 +754,7 @@ pub(super) fn retire_window(
             && transfer["input"]["inode"] == restore["file"]["inode"]
             && transfer["input"]["device"] == restore["file"]["device"]
             && transfer["transfer"] == json!({"path":cache.join("gcs-restore.json"),"sha256":scope.restore.1})
-    } else if matches!(slot, 114_961_313 | 114_966_869 | 114_971_743 | 114_977_106) {
+    } else if matches!(slot, 114_961_313 | 114_966_869 | 114_971_743 | 114_977_106 | 114_982_600) {
         intake["schema"] == "foundation-epoch266-next-window-bootstrap-private-custody-v1"
             && intake["bootstrap_slot"] == slot
             && intake["input"]["generation"] == scope.generation.to_string()
@@ -902,6 +934,28 @@ pub(super) fn retire_window(
                         "epoch266-window-114982600-token-stale-v1.service",
                         "8204c03fe4dd45cfbe40f8929243665b",
                         StoppedReference::Direct("fce032a0fe14261f5af5e2e4c6716070306993fe803923a9c70bd62e33c1c52d"),
+                    ),
+                ],
+                114_982_600 => &[
+                    (
+                        "foundation-266-hourly-114982600-intake-v1.service",
+                        "d968390e16d34cf9a754e2aba48ad8e3",
+                        StoppedReference::CompletedCopy {
+                            recipe_sha256: "97f5590440296a61a2ce274634b5a8101b7e8a408474bc039662f8693f0a1a86",
+                            direct_sha256: "920d1424fe2463884416f92f2cb592ce011758d5b749be40947c266ebd5f008b",
+                            restore_path: THROUGH_114988960.restore.0,
+                            restore_sha256: THROUGH_114988960.restore.1,
+                        },
+                    ),
+                    (
+                        "epoch266-window-114988960-token-missing-v1.service",
+                        "343ab54f69864f41859febddad9d45d2",
+                        StoppedReference::Direct("c97f04c5ffae5524cea4a45238a799ede7284c3c025fefde3250fa2cb86527cb"),
+                    ),
+                    (
+                        "epoch266-window-114988960-token-stale-v1.service",
+                        "d0eb61a6815e47acae6bde98adae28ab",
+                        StoppedReference::Direct("c97f04c5ffae5524cea4a45238a799ede7284c3c025fefde3250fa2cb86527cb"),
                     ),
                 ],
                 _ => &[],
