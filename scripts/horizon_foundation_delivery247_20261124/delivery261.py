@@ -14,6 +14,13 @@ UNIT = "horizon-upload-261-current-reader-v1.service"
 STATE226 = Path("/home/sol/.jetstreamer-private/horizon226-publication-v1")
 RELEASE226 = Path("/home/sol/.jetstreamer-private/horizon226-delivery-fleet-v4")
 UNIT226 = "horizon-upload-226-current-reader-v1.service"
+STATE260 = V / "horizon260-current-reader-delivery-v1"
+RELEASE260 = Path("/home/sol/.jetstreamer-private/horizon260-delivery-fleet-v1")
+UNIT260 = "horizon-upload-260-current-reader-v1.service"
+PLAN260 = {
+    "path": str(V / "horizon260-current-reader-preparation-v1/epoch-260-plan.json"),
+    "sha256": "63332b9f4dede410d96cb2ba9f7b20a06771a34f4d42ef5b807c993a878e73e8",
+}
 STATE262 = V / "horizon262-current-reader-delivery-v1"
 RELEASE262 = Path("/home/sol/.jetstreamer-private/horizon262-delivery-fleet-v3")
 RETRY262 = V / "horizon262-current-reader-delivery-v2"
@@ -35,6 +42,8 @@ def scope(epoch):
         return STATE226, STATE226, UNIT226, ref(plan) if plan.is_file() else None
     if epoch == 261:
         return STATE, PREPARATION, UNIT, PLAN
+    if epoch == 260:
+        return STATE260, STATE260, UNIT260, PLAN260
     if epoch == 262:
         if (RETRY262 / "pipeline-claim.json").is_file():
             return RETRY262, RETRY262, RETRY_UNIT262, PLAN262
@@ -67,9 +76,9 @@ def registered(epoch=261):
         assert handoff["epoch"] == epoch and handoff["reader_plan"] == reader
         assert handoff["archive_copy_bytes"] == booking["archive_copy_bytes"] == 0
         assert launch["argv"] == handoff["ordinary_upload_argv"]
-    if epoch == 262:
+    if epoch in (260, 262):
         handoff = bound(booking["handoff"])
-        assert handoff["schema"] == "foundation-epoch262-local-delivery-handoff-v1"
+        assert handoff["schema"] == f"foundation-epoch{epoch}-local-delivery-handoff-v1"
         assert handoff["epoch"] == epoch and handoff["read_plan"] == reader
         assert handoff["terminal"] == bound(booking["closed_producer"])
         assert launch["argv"] == booking["argv"] and booking["staging_copy_required"] is False
@@ -131,7 +140,7 @@ def refresh(previous, sample, cycle, registration, epoch=261):
 
 def image(kind, name, epoch=261):
     _, _, _, reader = scope(epoch)
-    directory = {226: RELEASE226, 252: V / "horizon252-delivery-fleet-v3",
+    directory = {226: RELEASE226, 252: V / "horizon252-delivery-fleet-v3", 260: RELEASE260,
                  261: RELEASE, 262: RELEASE262}[epoch]
     release = bound(ref(directory / "acceptance.json"))
     assert release["schema"] == f"foundation-epoch{epoch}-delivery-fleet-release-v1"
@@ -187,7 +196,7 @@ def collect(registration, statuses, record, epoch=261):
         producer = bound(booking["closed_producer"])
         assert producer["epoch"] == epoch and producer["state"] == "local-cohort-committed"
         prior_owner = dict(unit=producer["unit"], invocation_id=producer["invocation_id"])
-    if epoch == 262:
+    if epoch in (260, 262):
         producer = bound(booking["closed_producer"])
         status_owner = bound(bound(statuses[epoch])["intent"])["owner"]
         if status_owner.get("claim") is None:

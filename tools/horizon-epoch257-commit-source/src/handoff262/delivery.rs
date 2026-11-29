@@ -31,7 +31,7 @@ fn text<'a>(value: &'a Value, field: &str) -> Result<&'a str> {
         .with_context(|| format!("missing {field}"))
 }
 
-fn check_file(binding: &Value, path: &Path, limit: u64) -> Result<()> {
+pub(crate) fn check_file(binding: &Value, path: &Path, limit: u64) -> Result<()> {
     ensure!(
         binding["path"] == json!(path)
             && fs::symlink_metadata(path)?.mode() & 0o222 == 0
@@ -42,7 +42,7 @@ fn check_file(binding: &Value, path: &Path, limit: u64) -> Result<()> {
     Ok(())
 }
 
-fn check_reader_evidence(plan: &Value) -> Result<()> {
+pub(crate) fn check_reader_evidence(plan: &Value, epoch: u64) -> Result<()> {
     // The sealed Horizon pipeline includes all plugin code and is larger than
     // the other reader artifacts and metadata.
     for (key, maximum_bytes) in [
@@ -55,7 +55,7 @@ fn check_reader_evidence(plan: &Value) -> Result<()> {
     }
     let signed = &plan["qualification"];
     let qualification = pinned_json(text(signed, "path")?, text(signed, "sha256")?)?;
-    let boundary = &plan["epoch_expectations"]["262"];
+    let boundary = &plan["epoch_expectations"][epoch.to_string()];
     check_file(boundary, Path::new(text(boundary, "path")?), 1 << 20)?;
     let expected = pinned_json(text(boundary, "path")?, text(boundary, "sha256")?)?;
     for field in [&qualification["source_build_evidence"], &expected["independent_evidence"]] {
@@ -120,7 +120,7 @@ fn deployment(digest: &str) -> Result<Value> {
     Ok(json!({"path":RELEASE,"sha256":digest}))
 }
 
-fn git_directory(repository: &str, flag: &str) -> Result<PathBuf> {
+pub(crate) fn git_directory(repository: &str, flag: &str) -> Result<PathBuf> {
     let raw = command(
         "/usr/sbin/runuser",
         &[
@@ -191,7 +191,7 @@ pub(crate) fn launch(quote_path: &Path, quote_sha: &str, release_sha: &str) -> R
     let read_plan = json!({"path":PLAN,"sha256":PLAN_SHA});
     let plan = pinned_json(PLAN, PLAN_SHA)?;
     let prior_failure = verify_prior_failure(&read_plan)?;
-    check_reader_evidence(&plan)?;
+    check_reader_evidence(&plan, 262)?;
     let qualification = pinned_json(QUALIFICATION, QUALIFICATION_SHA)?;
     let timer = properties(TIMER, "ActiveState,Job")?;
     ensure!(

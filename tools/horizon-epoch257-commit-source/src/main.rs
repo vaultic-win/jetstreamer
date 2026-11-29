@@ -1,5 +1,6 @@
 //! Collect the local archive committed by an admitted Foundation singleton cohort.
 //! The uploader still performs its own exact archive, reader, and R2 checks.
+mod delivery260;
 mod handoff252;
 mod handoff262;
 mod hourly230;
@@ -475,7 +476,7 @@ fn collect(cohort: &Cohort) -> Result<Value> {
     Ok(output)
 }
 
-const USAGE: &str = "usage: horizon-epoch257-commit-source [--epoch230-hourly | --epoch230-hourly-second | --epoch230-first-7871 | --epoch252 | --epoch260 | --epoch261 | --epoch262 | --epoch288 | --reconcile-epoch252 | --reconcile-epoch262 | --check-epoch252-delivery-deployment | --launch-epoch252-delivery QUOTE SHA256 | --launch-epoch262-delivery QUOTE SHA256 RELEASE_SHA256]";
+const USAGE: &str = "usage: horizon-epoch257-commit-source [--epoch230-hourly | --epoch230-hourly-second | --epoch230-first-7871 | --epoch252 | --epoch260 | --epoch261 | --epoch262 | --epoch288 | --reconcile-epoch252 | --reconcile-epoch262 | --check-epoch252-delivery-deployment | --launch-epoch252-delivery QUOTE SHA256 | --launch-epoch260-delivery QUOTE SHA256 RELEASE_SHA256 | --launch-epoch262-delivery QUOTE SHA256 RELEASE_SHA256]";
 
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
@@ -496,16 +497,25 @@ fn main() -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&report)?);
         return Ok(());
     }
-    if mode.as_deref() == Some(std::ffi::OsStr::new("--launch-epoch262-delivery")) {
+    if matches!(
+        mode.as_deref().and_then(std::ffi::OsStr::to_str),
+        Some("--launch-epoch260-delivery" | "--launch-epoch262-delivery")
+    ) {
         let quote = args
             .next()
-            .context("provide the epoch 262 delivery quote")?;
+            .context("provide the delivery quote")?;
         let digest = args.next().context("provide the delivery quote SHA-256")?;
         let release = args
             .next()
             .context("provide the delivery release SHA-256")?;
         ensure!(args.next().is_none(), "{USAGE}");
-        let report = handoff262::delivery::launch(
+        let launch =
+            if mode.as_deref() == Some(std::ffi::OsStr::new("--launch-epoch260-delivery")) {
+                delivery260::launch
+            } else {
+                handoff262::delivery::launch
+            };
+        let report = launch(
             Path::new(&quote),
             digest.to_str().context("quote digest")?,
             release.to_str().context("release digest")?,

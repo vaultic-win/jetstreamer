@@ -22,7 +22,7 @@ const CADENCE_LOCK: &str =
     "/var/lib/jetstreamer/horizon-seven-publication-controller-v222/cycle.lock";
 const DIRECTORY: &str = "/var/lib/jetstreamer/horizon262-local-delivery-handoff-v1";
 
-fn cadence_lock() -> Result<fs::File> {
+pub(super) fn cadence_lock() -> Result<fs::File> {
     let cadence = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW)

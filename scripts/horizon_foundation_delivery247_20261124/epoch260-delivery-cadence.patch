@@ -1,0 +1,79 @@
+--- a/cycle.py
++++ b/cycle.py
+@@ -213,8 +213,9 @@
+ delivery_261 = delivery261.registered()
+ delivery_252 = delivery261.registered(252)
+ delivery_226 = delivery261.registered(226)
++delivery_260 = delivery261.registered(260)
+ delivery_262 = delivery261.registered(262)
+-current_reader_deliveries = {226: delivery_226, 252: delivery_252, 261: delivery_261, 262: delivery_262}
++current_reader_deliveries = {226: delivery_226, 252: delivery_252, 260: delivery_260, 261: delivery_261, 262: delivery_262}
+ import delivery257_retry
+ retry_257 = delivery257_retry.registered()
+ if retry_257 is not None and 257 in statuses:
+@@ -405,6 +406,21 @@
+     return reference, release
+
+
++def epoch260_delivery_release():
++    directory = delivery261.RELEASE260
++    release = bound(sealed_226_file(directory / "acceptance.json"))
++    assert release["schema"] == "foundation-epoch260-delivery-fleet-release-v1"
++    assert release["epoch"] == 260 and release["publication_authorized"] is False
++    assert release["controller"] == sealed_226_file(Path(__file__))
++    assert release["cycle"] == sealed_226_file(directory / "cycle.py")
++    assert release["cycle"]["sha256"] == release["controller"]["sha256"]
++    assert release["previous_cycle"]["sha256"] == sealed_226_file(T / "cycle.py.before-delivery260")["sha256"]
++    assert release["delivery_adapter"] == sealed_226_file(Path(delivery261.__file__))
++    assert release["previous_delivery_adapter"]["sha256"] == sealed_226_file(T / "delivery261.py.before-delivery260")["sha256"]
++    assert release["reader_plan"] == delivery261.PLAN260
++    return release
++
++
+ def epoch266_window_114995346_release():
+     root = Path("/home/sol/.jetstreamer-private/horizon266-window-114995346-fleet-v1")
+     reference = sealed_226_file(root / "acceptance.json")
+@@ -413,7 +429,8 @@
+     assert release["fleet_reconcile_only"] and release["admission_authorized"] is False
+     assert release["publication_authorized"] is False
+     assert release["cycle"] == sealed_226_file(root / "cycle.py")
+-    assert release["cycle"]["sha256"] == sealed_226_file(Path(__file__))["sha256"]
++    if release["cycle"]["sha256"] != sealed_226_file(Path(__file__))["sha256"]:
++        assert epoch260_delivery_release()["previous_cycle"] == release["cycle"]
+     assert release["previous_cycle"]["sha256"] == sealed_226_file(T / "cycle.py.before-window-114995346")["sha256"]
+     assert release["adapter"] == sealed_226_file(root / "diagnostic296_meter.py")
+     assert release["adapter"]["sha256"] == sealed_226_file(Path(diagnostic296_meter.__file__))["sha256"]
+@@ -518,7 +535,9 @@
+                                             cadence486_recovery.verify_release(controller, bound(retained)["cycle"])
+         assert successor["publication_authorized"] is False
+     assert release["native_binding"] == sealed_226_file(Path(__file__).with_name("native_binding_replays.py"))
+-    assert release["delivery_adapter"] == sealed_226_file(Path(delivery261.__file__))
++    current_adapter = sealed_226_file(Path(delivery261.__file__))
++    if current_adapter != release["delivery_adapter"]:
++        assert epoch260_delivery_release()["previous_delivery_adapter"] == release["delivery_adapter"]
+     return release
+
+
+@@ -585,6 +604,9 @@
+     return release
+
+ def observe_image():
++    if cfg.get("delivery260_claim"):
++        epoch260_delivery_release()
++        return Path(delivery261.image("observer", "jetstreamer-horizon-observe", 260))
+     if cfg.get("delivery262_claim"):
+         accounts288_rss_release()
+         return Path(delivery261.image("observer", "jetstreamer-horizon-observe", 262))
+@@ -1774,6 +1796,12 @@
+         fleet_image = Path(publication_handoff.checked_image(next_release["fleet"]))
+         diagnostic296_meter.register_window_114995346(plan)
+         add(plan["gates"]["266"], next_ref, next_release["preflight"], next_release["prestart_token_probe"])
++    if delivery_260 is not None:
++        release = epoch260_delivery_release()
++        assert publication_handoff.checked_image(release["previous_fleet"]) == str(fleet_image)
++        fleet_image = Path(delivery261.image("fleet", "jetstreamer-r2", 260))
++        delivery261.register_fleet(plan, delivery_260, bool(cfg.get(claim_key(260))) and 260 not in closed, add, 260)
++        cohort += "-delivery260"
+     active_private_intervals = set()
+     for ordinal, cohort_label in ((2, "-private141"), (3, "-private141-third"), (4, "-private141-fourth"), (5, "-private141-fifth"), (6, "-private141-sixth"), (7, "-private141-seventh"), (8, "-private141-eighth")):
+         interval141_launch = V / f"horizon141-foundation-interval{ordinal}-runtime-v1/replay-launch.json"
