@@ -1,5 +1,6 @@
 //! Check or retire the detached compiler upper after the sealed epoch 143 node superseded it.
 mod prefix162;
+mod third143;
 mod wire;
 
 use anyhow::{Context, Result, ensure};
@@ -158,7 +159,7 @@ fn drained(unit: &str, state: &str) -> Result<String> {
     Ok(row)
 }
 
-fn runtime_staging(parent: &Path) -> Result<Value> {
+fn runtime_staging(parent: &Path, allowed_fragment: &str) -> Result<Value> {
     let mut args = vec![
         "--hidden",
         "--no-ignore",
@@ -194,13 +195,22 @@ fn runtime_staging(parent: &Path) -> Result<Value> {
     );
     let found = String::from_utf8(output.stdout)?;
     ensure!(
-        found.lines().all(|path| path == HISTORICAL_UNIT),
+        found.lines().all(|path| path == allowed_fragment),
         "unexpected references to the runtime path: {found}"
     );
     Ok(json!({"roots": &args[6..], "references": found.lines().collect::<Vec<_>>()}))
 }
 
 fn census(parent: &Path, backing: &Path) -> Result<Value> {
+    census_with_fragment(parent, backing, HISTORICAL_UNIT, None)
+}
+
+fn census_with_fragment(
+    parent: &Path,
+    backing: &Path,
+    allowed_fragment: &str,
+    allowed_backing_fragment: Option<&str>,
+) -> Result<Value> {
     let locations = [parent, backing]
         .into_iter()
         .map(|path| {
@@ -219,11 +229,13 @@ fn census(parent: &Path, backing: &Path) -> Result<Value> {
         .as_array()
         .context("bad staged-unit census")?;
     ensure!(
-        references.is_empty(),
+        references
+            .iter()
+            .all(|path| allowed_backing_fragment.is_some_and(|name| path.as_str() == Some(name))),
         "unexpected HOME unit references: {references:?}"
     );
     Ok(
-        json!({"processes": locations, "runtime_staging": runtime_staging(parent)?,
+        json!({"processes": locations, "runtime_staging": runtime_staging(parent, allowed_fragment)?,
               "backing_staging": staged}),
     )
 }
@@ -356,6 +368,16 @@ fn main() -> Result<()> {
             "root and a single mode required"
         );
         return prefix162::run(args[0] == "--apply-prefix162");
+    }
+    if matches!(
+        args.first().map(String::as_str),
+        Some("--check-third143" | "--apply-third143")
+    ) {
+        ensure!(
+            args.len() == 1 && unsafe { libc::geteuid() } == 0,
+            "root and a single mode required"
+        );
+        return third143::run(args[0] == "--apply-third143");
     }
     let execute = args == ["--apply"];
     ensure!(

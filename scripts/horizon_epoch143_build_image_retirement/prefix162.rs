@@ -1,6 +1,6 @@
 //! Retire the detached epoch 162 prefix extractor compiler image.
 use super::*;
-use std::os::fd::FromRawFd;
+use std::{ffi::CStr, os::fd::FromRawFd};
 
 const BUILD: &str = "/home/sol/.jetstreamer-private/epoch162-extraction-20261126.WBdxj9dB";
 const RELEASE: &str =
@@ -126,24 +126,52 @@ pub(super) fn run(apply: bool) -> Result<()> {
     let check = json!({"path": image, "device": 64512, "inode": 113595581, "allocated": ALLOCATED,
         "closure": closure, "mount_namespaces": namespaces, "references": references,
         "home_free_before": command("/usr/bin/df", &["-B1", "--output=avail", HOME])?});
-    const CHECK: &str = "epoch162-prefix-compiler-check.json";
+    detach_checked(
+        apply,
+        state,
+        &parent,
+        &image,
+        c"build.ext4",
+        "epoch162-prefix",
+        check,
+        check_identity,
+    )?;
     if !apply {
-        write_record(state, CHECK, &check)?;
         println!("Epoch 162 prefix compiler retirement check passed");
+    }
+    Ok(())
+}
+
+pub(super) fn detach_checked(
+    apply: bool,
+    state: &Path,
+    parent: &File,
+    image: &Path,
+    basename: &CStr,
+    tag: &str,
+    check: Value,
+    check_identity: fn(&Metadata) -> Result<()>,
+) -> Result<()> {
+    let check_name = format!("{tag}-compiler-check.json");
+    if !apply {
+        write_record(state, &check_name, &check)?;
         return Ok(());
     }
 
-    let prior: Value = serde_json::from_reader(open(&state.join(CHECK), false)?)?;
+    let prior: Value = serde_json::from_reader(open(&state.join(&check_name), false)?)?;
     for key in ["path", "device", "inode", "allocated", "closure"] {
         ensure!(
             prior[key] == check[key],
             "compiler closure changed since check: {key}"
         );
     }
+    let allocated = check["allocated"]
+        .as_u64()
+        .context("missing checked allocated bytes")?;
     let fd = unsafe {
         libc::openat(
             parent.as_raw_fd(),
-            c"build.ext4".as_ptr(),
+            basename.as_ptr(),
             libc::O_RDWR | libc::O_NOFOLLOW | libc::O_CLOEXEC,
         )
     };
@@ -154,14 +182,14 @@ pub(super) fn run(apply: bool) -> Result<()> {
         unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETLEASE, libc::F_WRLCK) } == 0,
         "compiler image is open or mapped"
     );
-    write_record(state, "epoch162-prefix-compiler-unlink-intent.json", &check)?;
+    write_record(state, &format!("{tag}-compiler-unlink-intent.json"), &check)?;
     check_identity(&image.symlink_metadata()?)?;
     ensure!(
         unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETLEASE) } == libc::F_WRLCK,
         "compiler write lease changed"
     );
     ensure!(
-        unsafe { libc::unlinkat(parent.as_raw_fd(), c"build.ext4".as_ptr(), 0) } == 0,
+        unsafe { libc::unlinkat(parent.as_raw_fd(), basename.as_ptr(), 0) } == 0,
         "compiler image unlink failed: {}",
         std::io::Error::last_os_error()
     );
@@ -174,13 +202,13 @@ pub(super) fn run(apply: bool) -> Result<()> {
     drop(file);
     write_record(
         state,
-        "epoch162-prefix-compiler-unlink-complete.json",
+        &format!("{tag}-compiler-unlink-complete.json"),
         &json!({
-            "path": image, "removed_allocated_bytes": ALLOCATED,
+            "path": image, "removed_allocated_bytes": allocated,
             "home_free_after": command("/usr/bin/df", &["-B1", "--output=avail", HOME])?,
             "r2_mutations": false, "resource_credit_bytes": 0,
         }),
     )?;
-    println!("Removed {ALLOCATED} allocated compiler bytes");
+    println!("Removed {allocated} allocated compiler bytes");
     Ok(())
 }
