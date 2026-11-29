@@ -231,7 +231,10 @@ def main():
         if args == ["--install-cadence"]:
             print(json.dumps(install_cadence(kit.ops, remote)))
             return
-        installation = kit.ops.bound(kit.ops.ref(STATE / "cadence-installation.json"))
+        activation = STATE / "cadence-installation-v2.json"
+        if not activation.is_file():
+            activation = STATE / "cadence-installation.json"
+        installation = kit.ops.bound(kit.ops.ref(activation))
         assert installation["epoch"] == EPOCH and installation["registry"] == kit.ops.ref(CONTROL / "guarded_replays.py")
         for name in ADAPTERS:
             assert (CONTROL / name).read_bytes() == git("show", f"{remote}:{SOURCE / name}")

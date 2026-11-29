@@ -46,6 +46,36 @@ def adopt(statuses):
 
     adopt_delivery_phase(statuses)
     adopt_delivery_repair(statuses)
+    adopt_226_delivery(statuses)
+
+
+def adopt_226_delivery(statuses):
+    import focused_foundation_status
+    from delivery261 import STATE226, registered
+
+    registration = registered(226)
+    if registration is None:
+        return
+    claim, publisher, _ = registration
+    # Once the authenticated publication claim exists, its delivery path
+    # owns status refreshes for this epoch.
+    focused_foundation_status.REGISTRATIONS.pop(226, None)
+    path = STATE226 / "phase-status-v1/226/completion.json"
+    if 226 not in statuses or not path.is_file():
+        return
+    update = ref(path)
+    receipt = bound(update)
+    intent = bound(receipt["intent"])
+    assert receipt["authenticated_exact_byte_readback"] and receipt["key"] == "epoch-226.epoch-status.json"
+    assert intent["owner"] == dict(claim=claim, unit=publisher["unit"], invocation_id=publisher["invocation_id"])
+    payload = bound(receipt["readback"])
+    assert payload == intent["payload"] and payload["epoch"] == 226
+    prior = bound(statuses[226])
+    if prior == bound(intent["previous"]):
+        statuses[226] = update
+    else:
+        assert prior["key"] == receipt["key"]
+        assert bound(prior["readback"])["sampled_at_utc"] >= payload["sampled_at_utc"]
 
 
 def adopt_delivery_phase(statuses):
