@@ -450,6 +450,19 @@ pub(super) const WINDOW_114988960: Focused = Focused {
     scratch_cap: 12 << 30,
     ..WINDOW_114982600
 };
+pub(super) const WINDOW_114995346: Focused = Focused {
+    unit: "horizon-qualify-checkpoint-continuation-266-window-114995346-v1.service",
+    guard: "horizon-266-window-114995346-protective-v1",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-114995346-v1",
+    first: 114_988_961,
+    last: 114_995_346,
+    state: "/var/lib/jetstreamer/horizon266-window-114988961-114995346-runtime-v1",
+    preflight_schema: "foundation-epoch266-window-114995346-preflight-v1",
+    preflight_sha: "57ba8dee33fc0e9e72cf39ba1b3976e60c4bf4791849d2972e6e789c65283ca2",
+    profile_sha: "312d503a877e13f248f6cd6e9c731576de3be4f5b013120372080c96ea07a2d0",
+    scratch_cap: 12 << 30,
+    ..WINDOW_114988960
+};
 pub(super) const NEXT_HOURLY_266_EXCLUSIVE: &str = "32-39,96-103";
 const NEXT_HOURLY_266_CUSTODY: (&str, &str) = (
     "/var/lib/jetstreamer/horizon266-window-114949778-114955253-static-inputs-v1/custody.json",
@@ -474,6 +487,10 @@ const WINDOW_114982600_CUSTODY: (&str, &str) = (
 const WINDOW_114988960_CUSTODY: (&str, &str) = (
     "/var/lib/jetstreamer/horizon266-window-114982601-114988960-static-inputs-v1/custody.json",
     "87b8dfe4f00a887db695222f3769bb136f6032c4e2212c95fe3c96de3326a02c",
+);
+const WINDOW_114995346_CUSTODY: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon266-window-114988961-114995346-static-inputs-v1/custody.json",
+    "d7f79f19e9266fc168c962609cced75e93772bcb6c5824b8b5ce621a6c881e0f",
 );
 const WINDOW_114966869_CUSTODY: (&str, &str) = (
     "/var/lib/jetstreamer/horizon266-window-114961314-114966869-static-inputs-v1/custody.json",
@@ -566,6 +583,7 @@ pub(super) const SCOPES: [&Focused; 27] = [
     &WINDOW_114977106,
     &WINDOW_114982600,
     &WINDOW_114988960,
+    &WINDOW_114995346,
     &LOADER_296,
     &TRACE_296,
     &FEATURE_296,
@@ -1133,6 +1151,11 @@ pub(super) fn window_266_drained(
             "/var/lib/jetstreamer/horizon266-window-114988960-terminal-v1/evidence/terminal-evidence.json",
             "D8ceQyp4gagBVCsaBz4FhvKiKM5Wd8SppnpfDKp4jzUJ",
         ),
+        unit if unit == WINDOW_114995346.unit => (
+            None,
+            "/var/lib/jetstreamer/horizon266-window-114995346-terminal-v1/evidence/terminal-evidence.json",
+            "2MfRz5YBXrBQweAQxe6jRG3hxwdgiToAvTJCiMJ8ecYC",
+        ),
         unit if unit == WINDOW_114966869.unit => (
             None,
             "/var/lib/jetstreamer/horizon266-window-114966869-terminal-v1/evidence/terminal-evidence.json",
@@ -1455,7 +1478,7 @@ impl Focused {
     }
 
     pub(super) fn is_sibling_guard_window_266(&self) -> bool {
-        [NEXT_HOURLY_266.unit, WINDOW_114961313.unit, WINDOW_114966869.unit, WINDOW_114971743.unit, WINDOW_114977106.unit, WINDOW_114982600.unit, WINDOW_114988960.unit].contains(&self.unit)
+        [NEXT_HOURLY_266.unit, WINDOW_114961313.unit, WINDOW_114966869.unit, WINDOW_114971743.unit, WINDOW_114977106.unit, WINDOW_114982600.unit, WINDOW_114988960.unit, WINDOW_114995346.unit].contains(&self.unit)
     }
 
     pub(super) fn is_following_window_266(&self) -> bool {
@@ -1526,6 +1549,12 @@ impl Focused {
                 WINDOW_114988960_CUSTODY,
                 "foundation-epoch266-next-window-bootstrap-private-custody-v1",
                 Some(("1641767214660434", 15_842_297_251_u64)),
+            )
+        } else if self.unit == WINDOW_114995346.unit {
+            (
+                WINDOW_114995346_CUSTODY,
+                "foundation-epoch266-next-window-bootstrap-private-custody-v1",
+                Some(("1641767218592431", 15_874_347_369_u64)),
             )
         } else if self.unit == WINDOW_114982600.unit {
             (

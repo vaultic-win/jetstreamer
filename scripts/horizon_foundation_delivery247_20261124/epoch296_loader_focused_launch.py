@@ -347,6 +347,21 @@ WINDOW_114988960_DRAIN = {
     "path": str(WINDOW_114982600.state / "terminal.json"),
     "sha256": "54f792633433ca36bbbcd012d40d44e920f0ff54a230b56ae86a36812f7b62bb",
 }
+WINDOW_114995346 = replace(
+    WINDOW_114988960,
+    state=V / "horizon266-window-114988961-114995346-runtime-v1",
+    unit="horizon-qualify-checkpoint-continuation-266-window-114995346-v1.service",
+    guard="horizon-266-window-114995346-protective-v1.service",
+    profile_sha="312d503a877e13f248f6cd6e9c731576de3be4f5b013120372080c96ea07a2d0",
+    cap=12 << 30,
+    preflight_sha="57ba8dee33fc0e9e72cf39ba1b3976e60c4bf4791849d2972e6e789c65283ca2",
+)
+WINDOW_114995346_FLEET = Path("/home/sol/.jetstreamer-private/horizon266-window-114995346-fleet-v1/acceptance.json")
+WINDOW_114995346_PLAN = V / "horizon266-window-114995346-admitted-v1"
+WINDOW_114995346_DRAIN = {
+    "path": str(WINDOW_114988960.state / "terminal.json"),
+    "sha256": "40dab20accbe722ae51fb0dbb69851c7ed82b0114dedb41e10ecc5fb04d79aff",
+}
 SIBLING_GUARD_WINDOWS_266 = {
     NEXT_HOURLY_266.unit: (NEXT_HOURLY_266_FLEET, NEXT_HOURLY_266_PLAN,
                            "foundation-epoch266-next-hourly-fleet-release-v1",
@@ -369,6 +384,9 @@ SIBLING_GUARD_WINDOWS_266 = {
     WINDOW_114988960.unit: (WINDOW_114988960_FLEET, WINDOW_114988960_PLAN,
                             "foundation-epoch266-window-114988960-fleet-release-v1",
                             WINDOW_114982600, WINDOW_114988960_DRAIN),
+    WINDOW_114995346.unit: (WINDOW_114995346_FLEET, WINDOW_114995346_PLAN,
+                            "foundation-epoch266-window-114995346-fleet-release-v1",
+                            WINDOW_114988960, WINDOW_114995346_DRAIN),
 }
 TRACE_296 = Scope(
     296, V / "horizon296-loader-log-v3",
@@ -398,6 +416,7 @@ SCOPED_ARGS = {
     "--window-114977106": WINDOW_114977106,
     "--window-114982600": WINDOW_114982600,
     "--window-114988960": WINDOW_114988960,
+    "--window-114995346": WINDOW_114995346,
     "--epoch230": GAP_230, "--epoch258": RESTORE_258, "--epoch260": RESTORE_260,
     "--hourly230": HOURLY_230, "--hourly230-second": SECOND_HOURLY_230,
     "--overlap266": OVERLAP_266,
@@ -750,6 +769,7 @@ def launch_window_266(kit, roster_ref, scope):
         WINDOW_114977106.unit: "foundation-266-window-114977106-inventory-v1",
         WINDOW_114982600.unit: "foundation-266-window-114982600-inventory-v1",
         WINDOW_114988960.unit: "foundation-266-window-114988960-inventory-v1",
+        WINDOW_114995346.unit: "foundation-266-window-114995346-inventory-v1",
         FOLLOWING_266_RETRY.unit: "foundation-266-following-window-retry-inventory-v2",
         FOLLOWING_266.unit: "foundation-266-following-window-inventory-v1",
         SUCCESSOR_266.unit: "foundation-266-successor-window-inventory-v1",
@@ -868,7 +888,7 @@ def launch_window_266(kit, roster_ref, scope):
 
 
 def launch(kit, roster_ref, scope):
-    if scope in (WINDOW_266, SUCCESSOR_266, FOLLOWING_266, FOLLOWING_266_RETRY, NEXT_HOURLY_266, WINDOW_114961313, WINDOW_114966869, WINDOW_114971743, WINDOW_114977106, WINDOW_114982600, WINDOW_114988960):
+    if scope in (WINDOW_266, SUCCESSOR_266, FOLLOWING_266, FOLLOWING_266_RETRY, NEXT_HOURLY_266, WINDOW_114961313, WINDOW_114966869, WINDOW_114971743, WINDOW_114977106, WINDOW_114982600, WINDOW_114988960, WINDOW_114995346):
         return launch_window_266(kit, roster_ref, scope)
     ops = kit.ops
     state = scope.state

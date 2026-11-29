@@ -85,6 +85,11 @@ WINDOW_114988960_UNIT = "horizon-qualify-checkpoint-continuation-266-window-1149
 WINDOW_114988960_ROOT = Path("/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-114988960-v1")
 WINDOW_114988960_PROFILE_SHA = "ba906ab47bc4599d1cc74898c8cafaa67fbe253140615c7b6165574b57d56606"
 WINDOW_114988960_PREFLIGHT_SHA = "b8ae41d2b9d90e40068e03a08474134bd67c1d477fabcd8b90b00f5b03d210d6"
+WINDOW_114995346 = "window-114995346-v1"
+WINDOW_114995346_UNIT = "horizon-qualify-checkpoint-continuation-266-window-114995346-v1.service"
+WINDOW_114995346_ROOT = Path("/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-114995346-v1")
+WINDOW_114995346_PROFILE_SHA = "312d503a877e13f248f6cd6e9c731576de3be4f5b013120372080c96ea07a2d0"
+WINDOW_114995346_PREFLIGHT_SHA = "57ba8dee33fc0e9e72cf39ba1b3976e60c4bf4791849d2972e6e789c65283ca2"
 WINDOWS_266 = {
     NEXT_HOURLY_266: (NEXT_HOURLY_266_UNIT, NEXT_HOURLY_266_ROOT,
                      NEXT_HOURLY_266_PROFILE_SHA, NEXT_HOURLY_266_PREFLIGHT_SHA),
@@ -100,6 +105,8 @@ WINDOWS_266 = {
                      WINDOW_114982600_PROFILE_SHA, WINDOW_114982600_PREFLIGHT_SHA),
     WINDOW_114988960: (WINDOW_114988960_UNIT, WINDOW_114988960_ROOT,
                      WINDOW_114988960_PROFILE_SHA, WINDOW_114988960_PREFLIGHT_SHA),
+    WINDOW_114995346: (WINDOW_114995346_UNIT, WINDOW_114995346_ROOT,
+                     WINDOW_114995346_PROFILE_SHA, WINDOW_114995346_PREFLIGHT_SHA),
     WINDOW_266: (WINDOW_266_UNIT, WINDOW_266_ROOT, WINDOW_266_PROFILE_SHA, WINDOW_266_PREFLIGHT_SHA),
     SUCCESSOR_266: (SUCCESSOR_266_UNIT, SUCCESSOR_266_ROOT, SUCCESSOR_266_PROFILE_SHA, SUCCESSOR_266_PREFLIGHT_SHA),
     FOLLOWING_266: (FOLLOWING_266_UNIT, FOLLOWING_266_ROOT, FOLLOWING_266_PROFILE_SHA, FOLLOWING_266_PREFLIGHT_SHA),
@@ -136,6 +143,7 @@ FOCUSED = {
     WINDOW_114977106: (266, "horizon266-window-114971744-114977106-runtime-v1", "epoch266-private-hourly-window"),
     WINDOW_114982600: (266, "horizon266-window-114977107-114982600-runtime-v1", "epoch266-private-hourly-window"),
     WINDOW_114988960: (266, "horizon266-window-114982601-114988960-runtime-v1", "epoch266-private-hourly-window"),
+    WINDOW_114995346: (266, "horizon266-window-114988961-114995346-runtime-v1", "epoch266-private-hourly-window"),
     TRACE: (296, "horizon296-loader-log-v3", "epoch296-private-loader-log-diagnostic"),
     FEATURE_ACCOUNTS: (296, "horizon296-feature-account-v4", "epoch296-private-feature-account-qualification"),
 }
@@ -418,6 +426,9 @@ def register_window_114982600(plan):
 
 def register_window_114988960(plan):
     register_attempt(plan, WINDOW_114988960, ordinary_replay=False, include_focused=True)
+
+def register_window_114995346(plan):
+    register_attempt(plan, WINDOW_114995346, ordinary_replay=False, include_focused=True)
 
 
 def owns(row):
