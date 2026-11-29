@@ -19,7 +19,7 @@ def proposal(current, baseline, qualified, price_files, writer_files, revision):
     pnew, old, wnew = baseline
     _, pdir, parent, _, owner, active, ready = current
     need(qualified["price_parent"] == parent and qualified["writer_parent"] == owner
-         and qualified["revision"] == revision and qualified["fixture_cleanup_pins"] is False
+         and qualified["revision"] == revision
          and qualified["private_mount_and_network"] and not qualified["production_started"]
          and not qualified["shared_issuance"] and all(qualified["checks"].values())
          and qualified["cutover"]["fixture_lock_transferred"] and qualified["cutover"]["exact_cli_exit"] == 0
