@@ -98,6 +98,23 @@ pub(super) const NEXT_HOURLY: Window = Window {
     snapshot_sha: "b55ba753ce5df507099fcb8c5871e198d6e6103e66c9b933b15aba27fbf78e8e",
 };
 
+pub(super) const WINDOW_114961313: Window = Window {
+    state: "/var/lib/jetstreamer/horizon266-window-114955254-114961313-runtime-v1",
+    unit: "horizon-qualify-checkpoint-continuation-266-window-114961313-v1.service",
+    node: "/var/lib/jetstreamer/horizon266-window-114961313-node-87bcef65-v1/jetstreamer-node",
+    profile_sha: "ced17a9abe3dd5594fd1bdff0580e014440a161e68aa95e596eca79b2b06d0ff",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-114961313-v1",
+    pid1_exit: "/var/lib/jetstreamer/horizon266-window-114961313-pid1-exit-v1/evidence/pid1-exit.json",
+    terminal: "/var/lib/jetstreamer/horizon266-window-114961313-terminal-v1/evidence/terminal-evidence.json",
+    guard: "horizon-266-window-114961313-protective-v1.service",
+    timer: "horizon-266-window-114961313-protective-v1.timer",
+    bootstrap: 114_955_253,
+    last: 114_961_313,
+    bootstrap_accounts: NEXT_HOURLY.terminal_accounts,
+    terminal_accounts: "DSH75T3DpX9nXbwYY78aZZ6kQAZfw7432Y4hCrGjtawB",
+    snapshot_sha: "eb1d35f9c47154c0f5edfcf8639d17078b5dcd703c257226f623e42873547360",
+};
+
 impl Window {
     fn archive(&self) -> PathBuf {
         Path::new(self.root).join(format!(

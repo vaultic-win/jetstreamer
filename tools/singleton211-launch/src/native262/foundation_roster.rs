@@ -19,7 +19,7 @@ use focused::{
     ADJACENT_230, FEATURE_296, FIRST_7871_230, FOLLOWING_WINDOW_266, FOLLOWING_WINDOW_266_RETRY, GAP_230, HOURLY_230, LOADER_296, NEXT_V1627_230, OVERLAP_266,
     NEXT_HOURLY_266, NEXT_HOURLY_266_EXCLUSIVE, OVERLAP_266_EXCLUSIVE, PREDECESSOR_266, RESTORE_258, RESTORE_260, RETRY_NEXT_V1627_230, SCOPES, SECOND_HOURLY_230,
     SUCCESSOR_REPLAY_230, SUCCESSOR_WINDOW_266, WINDOW_266,
-    TRACE_296, V1627_230,
+    TRACE_296, V1627_230, WINDOW_114961313,
 };
 mod suffix226;
 mod vote_boundary;
@@ -1716,16 +1716,21 @@ fn measure(
         .transpose()?;
     let following_266_replay =
         matches!(&quote, Some(Quote::Focused(scope, _)) if scope.is_following_window_266());
-    let next_hourly_266 =
-        matches!(&quote, Some(Quote::Focused(scope, _)) if scope.unit == NEXT_HOURLY_266.unit);
-    let next_hourly_266_drain = if next_hourly_266 {
-        Some(
-            focused::window_266_drained(n, &FOLLOWING_WINDOW_266_RETRY, None)?
-                .context("epoch 266 preceding hourly retry has not verified and drained")?,
-        )
-    } else {
-        None
+    let hourly_replay_predecessor = match &quote {
+        Some(Quote::Focused(scope, _)) if scope.unit == NEXT_HOURLY_266.unit => {
+            Some(&FOLLOWING_WINDOW_266_RETRY)
+        }
+        Some(Quote::Focused(scope, _)) if scope.unit == WINDOW_114961313.unit => {
+            Some(&NEXT_HOURLY_266)
+        }
+        _ => None,
     };
+    let hourly_replay_266_drain = hourly_replay_predecessor
+        .map(|predecessor| {
+            focused::window_266_drained(n, predecessor, None)?
+                .context("epoch 266 preceding hourly replay has not verified and drained")
+        })
+        .transpose()?;
     let hourly_intake_266_drain = if let Some(Quote::HourlyIntake266(source)) = &quote {
         let drain = focused::window_266_drained(n, &NEXT_HOURLY_266, None)?
             .context("epoch 266 hourly predecessor has not verified and drained")?;
@@ -2130,7 +2135,7 @@ fn measure(
         closed_predecessor_266 = Some((rows.remove(index), proof));
     }
     if quote.is_some() && !live_replays.contains_key(&266) {
-        for spec in [&WINDOW_266, &SUCCESSOR_WINDOW_266, &FOLLOWING_WINDOW_266_RETRY, &NEXT_HOURLY_266] {
+        for spec in [&WINDOW_266, &SUCCESSOR_WINDOW_266, &FOLLOWING_WINDOW_266_RETRY, &NEXT_HOURLY_266, &WINDOW_114961313] {
             if let Some(index) = rows.iter().position(|row| {
                 row["epoch"] == 266 && row["producer"]["Id"] == spec.unit
             }) && let Some(proof) = focused::window_266_drained(n, spec, Some(&rows[index]))?
@@ -2323,8 +2328,8 @@ fn measure(
             replay296::verify_cpu_group(spec.cpus, &bridge_group)?;
             &bridge_group
         }
-        Some(Quote::Focused(spec, _)) if spec.unit == NEXT_HOURLY_266.unit => {
-            replay296::verify_cpu_group(NEXT_HOURLY_266.cpus, &next_hourly_266_exclusive)?;
+        Some(Quote::Focused(spec, _)) if spec.is_sibling_guard_window_266() => {
+            replay296::verify_cpu_group(spec.cpus, &next_hourly_266_exclusive)?;
             &next_hourly_266_exclusive
         }
         Some(Quote::Focused(spec, _)) if spec.epoch == 266 => {
@@ -2424,7 +2429,7 @@ fn measure(
     ];
     for replay in live_replays.values() {
         require_disjoint_cpus(epoch, exclusive, replay.unit, &replay.owner)?;
-        if replay.unit == NEXT_HOURLY_266.unit {
+        if [NEXT_HOURLY_266.unit, WINDOW_114961313.unit].contains(&replay.unit) {
             replay296::verify_cpu_group(NEXT_HOURLY_266.cpus, &next_hourly_266_exclusive)?;
             ensure!(
                 exclusive.is_disjoint(&next_hourly_266_exclusive),
@@ -2997,6 +3002,7 @@ fn measure(
         "active_window_266_registration":live_replays.get(&266).filter(|replay| replay.unit == WINDOW_266.unit).map(|replay| &replay.reference),
         "active_successor_window_266_registration":live_replays.get(&266).filter(|replay| replay.unit == SUCCESSOR_WINDOW_266.unit).map(|replay| &replay.reference),
         "active_next_hourly_266_registration":live_replays.get(&266).filter(|replay| replay.unit == NEXT_HOURLY_266.unit).map(|replay| &replay.reference),
+        "active_window_114961313_registration":live_replays.get(&266).filter(|replay| replay.unit == WINDOW_114961313.unit).map(|replay| &replay.reference),
         "active_following_window_266_registration":live_replays.get(&266).filter(|replay| [FOLLOWING_WINDOW_266.unit, FOLLOWING_WINDOW_266_RETRY.unit].contains(&replay.unit)).map(|replay| &replay.reference),
         "active_interval_141_launch":active_interval_141.iter().find(|interval| interval.ordinal() <= 3).map(|interval| &interval.launch),
         "active_interval_141_fourth_launch":active_interval_141.iter().find(|interval| interval.ordinal() == 4).map(|interval| &interval.launch),
@@ -3222,10 +3228,10 @@ fn measure(
                 );
                 binding["predecessor_drain"] = json!(drain);
             }
-            if let Some(drain) = &next_hourly_266_drain {
+            if let (Some(predecessor), Some(drain)) = (hourly_replay_predecessor, &hourly_replay_266_drain) {
                 ensure!(
-                    focused::window_266_drained(n, &FOLLOWING_WINDOW_266_RETRY, None)?.as_ref() == Some(drain),
-                    "epoch 266 preceding hourly retry changed during the fit"
+                    focused::window_266_drained(n, predecessor, None)?.as_ref() == Some(drain),
+                    "epoch 266 preceding hourly replay changed during the fit"
                 );
                 binding["predecessor_drain"] = json!(drain);
             }
@@ -3375,6 +3381,7 @@ pub fn run() -> Result<()> {
                         | "--following266-replay-quote"
                         | "--following266-retry-quote"
                         | "--next-hourly266-quote"
+                        | "--window-114961313-quote"
                         | "--predecessor266-quote"
                         | "--adjacent230-intake-quote"
                         | "--successor230-intake-quote"
@@ -3508,6 +3515,7 @@ pub fn run() -> Result<()> {
                         | "--following266-replay-quote"
                         | "--following266-retry-quote"
                         | "--next-hourly266-quote"
+                        | "--window-114961313-quote"
                         | "--predecessor266-quote"
                         | "--focused296-quote"
                         | "--trace296-quote"
@@ -3533,6 +3541,7 @@ pub fn run() -> Result<()> {
                 Some("--following266-replay-quote") => &FOLLOWING_WINDOW_266,
                 Some("--following266-retry-quote") => &FOLLOWING_WINDOW_266_RETRY,
                 Some("--next-hourly266-quote") => &NEXT_HOURLY_266,
+                Some("--window-114961313-quote") => &WINDOW_114961313,
                 Some("--predecessor266-quote") => &PREDECESSOR_266,
                 Some("--trace296-quote") => &TRACE_296,
                 Some("--feature296-quote") => &FEATURE_296,

@@ -376,11 +376,29 @@ pub(super) const NEXT_HOURLY_266: Focused = Focused {
     profile_sha: "111c4ced36618dd2258cc73fe4f863ca0f66732b65f1ea49d2b64de444bcdae6",
     ..WINDOW_266
 };
+pub(super) const WINDOW_114961313: Focused = Focused {
+    unit: "horizon-qualify-checkpoint-continuation-266-window-114961313-v1.service",
+    guard: "horizon-266-window-114961313-protective-v1",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-114961313-v1",
+    first: 114_955_254,
+    last: 114_961_313,
+    state: "/var/lib/jetstreamer/horizon266-window-114955254-114961313-runtime-v1",
+    preflight_schema: "foundation-epoch266-window-114961313-preflight-v1",
+    preflight_sha: "e4643f6ab3db6da717252ad0c6fd518ac4d50e0e39a7ab575b3d082ea452af0a",
+    profile_sha: "ced17a9abe3dd5594fd1bdff0580e014440a161e68aa95e596eca79b2b06d0ff",
+    ..NEXT_HOURLY_266
+};
 pub(super) const NEXT_HOURLY_266_EXCLUSIVE: &str = "32-39,96-103";
 const NEXT_HOURLY_266_CUSTODY: (&str, &str) = (
     "/var/lib/jetstreamer/horizon266-window-114949778-114955253-static-inputs-v1/custody.json",
     "cfc9225d68a20e6c83e8c2f2b09fcbf3b88c4c6f1a0fd7536efa2ac9bc1b983b",
 );
+const WINDOW_114961313_CUSTODY: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon266-window-114955254-114961313-static-inputs-v1/custody.json",
+    "0f7a2e761150b42b2d229b8b06911e312599f82e88cedd219e931a7dbbd61c26",
+);
+const NEXT_HOURLY_266_DRAIN_SHA: &str =
+    "230c8e53c0000a60da401c556df9228a0d61628f58fbff2101d769215c471959";
 pub(super) const FOLLOWING_WINDOW_266_DRAIN_SHA: &str =
     "9f94ec7c857052a5ad5d1772d469851434be066eb98b0631f875c82caa435600";
 const FOLLOWING_WINDOW_266_CUSTODY: (&str, &str) = (
@@ -441,7 +459,7 @@ pub(super) const FEATURE_296: Focused = Focused {
     profile_sha: "975056b8b99b13a3d43c5b118e9f2a2ba45b2f46f1bcb9f074f0509f28d8620d",
 };
 
-pub(super) const SCOPES: [&Focused; 21] = [
+pub(super) const SCOPES: [&Focused; 22] = [
     &GAP_230,
     &HOURLY_230,
     &SECOND_HOURLY_230,
@@ -460,6 +478,7 @@ pub(super) const SCOPES: [&Focused; 21] = [
     &FOLLOWING_WINDOW_266,
     &FOLLOWING_WINDOW_266_RETRY,
     &NEXT_HOURLY_266,
+    &WINDOW_114961313,
     &LOADER_296,
     &TRACE_296,
     &FEATURE_296,
@@ -931,45 +950,57 @@ pub(super) fn window_266_drained(
     spec: &Focused,
     row: Option<&Value>,
 ) -> Result<Option<Bound>> {
-    let (invocation, launch_sha, native, accounts_hash) = match spec.unit {
-        unit if unit == WINDOW_266.unit => (
-            "b092a57c368a46a6bb367359b9fd7aae",
-            "6a60c3ca7b40c7b7ef9e7f6235b1168ad2dc863a60ca49aa4dff993da94b7e73",
-            "/var/lib/jetstreamer/horizon266-window-terminal-collector-v1/evidence/terminal-evidence.json",
-            "GqAWTNQiWMCFTZLC1N3SXe2NmykFDcMQdn4Saj4ALSCA",
-        ),
-        unit if unit == SUCCESSOR_WINDOW_266.unit => (
-            "30d5c22c2aeb486f9936264b89c33008",
-            SUCCESSOR_WINDOW_266_LAUNCH_SHA,
-            "/var/lib/jetstreamer/horizon266-successor-window-terminal-collector-v1/evidence/terminal-evidence.json",
-            "6yDbxQ1pi5QgyLa7byJ7SnRRbh3ekSHeYkSVUDCnbyDt",
-        ),
-        unit if unit == FOLLOWING_WINDOW_266_RETRY.unit => (
-            "668494c0315b4be4b0ca87038ac3b90d",
-            "8761e063a74800dd3f9471281e707be178609ce1882f10b8655813a716eeb1ab",
-            "/var/lib/jetstreamer/horizon266-following-window-terminal-collector-v2/evidence/terminal-evidence.json",
-            "2P1wpm3BgAxTEZ13B5dFR6iWvqiN63LLNV6Yf61Qw9Zd",
-        ),
-        unit if unit == NEXT_HOURLY_266.unit => (
-            "43d0badea84e4a57b828bcd109378729",
-            "c1584b4094253f9088f3f19013564198bfc96715bf36fff91258dd69f85365e6",
-            "/var/lib/jetstreamer/horizon266-next-hourly-terminal-collector-v1/evidence/terminal-evidence.json",
-            "CbR9xSYoPYqfHU4C4MpbmxqkWUv8sSU9Dw1h12qGPhUa",
-        ),
-        _ => bail!("unsupported epoch 266 checkpoint window"),
-    };
     let state = Path::new(spec.state);
     let path = state.join("terminal.json");
     if !path.try_exists()? {
         return Ok(None);
     }
+    let launch_path = state.join("cadence-registration.json");
+    let (launch_identity, native, accounts_hash) = match spec.unit {
+        unit if unit == WINDOW_266.unit => (
+            Some(("b092a57c368a46a6bb367359b9fd7aae", "6a60c3ca7b40c7b7ef9e7f6235b1168ad2dc863a60ca49aa4dff993da94b7e73")),
+            "/var/lib/jetstreamer/horizon266-window-terminal-collector-v1/evidence/terminal-evidence.json",
+            "GqAWTNQiWMCFTZLC1N3SXe2NmykFDcMQdn4Saj4ALSCA",
+        ),
+        unit if unit == SUCCESSOR_WINDOW_266.unit => (
+            Some(("30d5c22c2aeb486f9936264b89c33008", SUCCESSOR_WINDOW_266_LAUNCH_SHA)),
+            "/var/lib/jetstreamer/horizon266-successor-window-terminal-collector-v1/evidence/terminal-evidence.json",
+            "6yDbxQ1pi5QgyLa7byJ7SnRRbh3ekSHeYkSVUDCnbyDt",
+        ),
+        unit if unit == FOLLOWING_WINDOW_266_RETRY.unit => (
+            Some(("668494c0315b4be4b0ca87038ac3b90d", "8761e063a74800dd3f9471281e707be178609ce1882f10b8655813a716eeb1ab")),
+            "/var/lib/jetstreamer/horizon266-following-window-terminal-collector-v2/evidence/terminal-evidence.json",
+            "2P1wpm3BgAxTEZ13B5dFR6iWvqiN63LLNV6Yf61Qw9Zd",
+        ),
+        unit if unit == NEXT_HOURLY_266.unit => (
+            Some(("43d0badea84e4a57b828bcd109378729", "c1584b4094253f9088f3f19013564198bfc96715bf36fff91258dd69f85365e6")),
+            "/var/lib/jetstreamer/horizon266-next-hourly-terminal-collector-v1/evidence/terminal-evidence.json",
+            "CbR9xSYoPYqfHU4C4MpbmxqkWUv8sSU9Dw1h12qGPhUa",
+        ),
+        unit if unit == WINDOW_114961313.unit => (
+            None,
+            "/var/lib/jetstreamer/horizon266-window-114961313-terminal-v1/evidence/terminal-evidence.json",
+            "DSH75T3DpX9nXbwYY78aZZ6kQAZfw7432Y4hCrGjtawB",
+        ),
+        _ => bail!("unsupported epoch 266 checkpoint window"),
+    };
     let reference = Bound::new(&path, hash(&path)?);
     if spec.unit == FOLLOWING_WINDOW_266_RETRY.unit {
         ensure!(reference.sha256 == FOLLOWING_WINDOW_266_DRAIN_SHA, "epoch 266 predecessor drain changed");
     }
+    if spec.unit == NEXT_HOURLY_266.unit {
+        ensure!(reference.sha256 == NEXT_HOURLY_266_DRAIN_SHA, "epoch 266 hourly drain changed");
+    }
     let receipt = reference.sealed()?;
-    let launch = Bound::new(state.join("cadence-registration.json"), launch_sha);
+    let launch = match launch_identity {
+        Some((_, launch_sha)) => Bound::new(&launch_path, launch_sha),
+        None => Bound::new(&launch_path, hash(&launch_path)?),
+    };
     let registration = launch.sealed()?;
+    let invocation = match launch_identity {
+        Some((invocation, _)) => invocation,
+        None => text(&registration, "invocation_id")?,
+    };
     let pid = num(&registration, "main_pid")?;
     ensure!(
         registration["unit"] == spec.unit && registration["invocation_id"] == invocation && pid > 0,
@@ -1262,8 +1293,13 @@ pub(super) fn predecessor_266_drained(n: &mut Native, row: &Value) -> Result<Opt
 
 impl Focused {
     pub(super) fn is_window_266(&self) -> bool {
-        [WINDOW_266.unit, SUCCESSOR_WINDOW_266.unit, NEXT_HOURLY_266.unit].contains(&self.unit)
+        [WINDOW_266.unit, SUCCESSOR_WINDOW_266.unit].contains(&self.unit)
             || self.is_following_window_266()
+            || self.is_sibling_guard_window_266()
+    }
+
+    pub(super) fn is_sibling_guard_window_266(&self) -> bool {
+        [NEXT_HOURLY_266.unit, WINDOW_114961313.unit].contains(&self.unit)
     }
 
     pub(super) fn is_following_window_266(&self) -> bool {
@@ -1329,7 +1365,13 @@ impl Focused {
 
     pub(super) fn window_266_custody(&self) -> Result<Bound> {
         ensure!(self.is_window_266(), "foreign epoch 266 checkpoint window");
-        let ((path, digest), schema, remote) = if self.unit == NEXT_HOURLY_266.unit {
+        let ((path, digest), schema, remote) = if self.unit == WINDOW_114961313.unit {
+            (
+                WINDOW_114961313_CUSTODY,
+                "foundation-epoch266-next-window-bootstrap-private-custody-v1",
+                Some(("1641767205254031", 15_684_662_238_u64)),
+            )
+        } else if self.unit == NEXT_HOURLY_266.unit {
             (
                 NEXT_HOURLY_266_CUSTODY,
                 "foundation-epoch266-next-window-bootstrap-private-custody-v1",
@@ -1442,7 +1484,7 @@ impl Focused {
                     "epoch 266 following window lost its read-only custody projection"
                 );
             }
-            if self.unit == NEXT_HOURLY_266.unit {
+            if self.is_sibling_guard_window_266() {
                 ensure!(
                     mount["input_views"] == profile["readonly_bindings"]
                         && profile["guard_cpu"] == 96,
