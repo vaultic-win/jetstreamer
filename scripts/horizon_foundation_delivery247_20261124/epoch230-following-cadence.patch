@@ -1,6 +1,6 @@
 --- a/cycle.py
 +++ b/cycle.py
-@@ -406,6 +406,25 @@
+@@ -406,6 +406,44 @@
      return reference, release
  
  
@@ -23,10 +23,29 @@
 +    return reference, release
 +
 +
++def verify_following230_cadence_recovery(controller, predecessor):
++    _, following = epoch230_following_lifecycle()
++    root = cadence486_recovery.RELEASE
++    release = bound(sealed_226_file(root / "acceptance.json"))
++    assert release["schema"] == "foundation-cadence486-recovery-release-v1"
++    assert release["previous_cycle"] == predecessor
++    assert release["cycle"] == sealed_226_file(root / "cycle.py")
++    assert release["previous_status_refresh"] == sealed_226_file(T / "seven_status.py.before-cadence486")
++    assert release["status_refresh"] == sealed_226_file(root / "seven_status.py")
++    original_status = following["backups"]["seven_status.py"]
++    assert original_status == sealed_226_file(T / "seven_status.py.before-following230")
++    assert release["status_refresh"]["sha256"] == original_status["sha256"]
++    assert release["adapter"] == sealed_226_file(root / "cadence486_recovery.py")
++    assert release["adapter"]["sha256"] == sealed_226_file(Path(cadence486_recovery.__file__))["sha256"]
++    assert release["controller"] == controller
++    assert release["cycle"]["sha256"] == controller["sha256"]
++    assert release["publication_authorized"] is False
++
++
  def epoch260_native_status_release():
      root = V / "horizon260-native-status-cadence-v1"
      acceptance = root / "acceptance.json"
-@@ -415,7 +434,9 @@
+@@ -415,7 +453,9 @@
      assert release["schema"] == "foundation-epoch260-native-status-release-v1"
      assert release["publication_authorized"] is False
      assert release["cycle"] == sealed_226_file(root / "cycle.py")
@@ -37,7 +56,7 @@
      assert release["previous_controller"]["sha256"] == sealed_226_file(T / "cycle.py.before-260-native-status")["sha256"]
      assert release["previous_native_binding"] == sealed_226_file(T / "native_binding_replays.py")
      assert release["native_binding"] == sealed_226_file(T / "native_binding_replays_260.py")
-@@ -453,7 +474,9 @@
+@@ -453,7 +493,9 @@
          assert epoch260_delivery_release()["previous_cycle"] == release["cycle"]
      assert release["previous_cycle"]["sha256"] == sealed_226_file(T / "cycle.py.before-window-114995346")["sha256"]
      assert release["adapter"] == sealed_226_file(root / "diagnostic296_meter.py")
@@ -48,7 +67,16 @@
      assert release["adapter_before"]["sha256"] == sealed_226_file(T / "diagnostic296_meter.py.before-window-114995346")["sha256"]
      _, state, _ = diagnostic296_meter.attempt_paths(diagnostic296_meter.WINDOW_114995346)
      assert release["preflight"] == sealed_226_file(state / "preflight.json")
-@@ -1822,6 +1845,13 @@
+@@ -552,7 +594,7 @@
+                                             native = cadence486_native_release()
+                                             if native is not None:
+                                                 controller = native["previous_controller"]
+-                                            cadence486_recovery.verify_release(controller, bound(retained)["cycle"])
++                                            verify_following230_cadence_recovery(controller, bound(retained)["cycle"])
+         assert successor["publication_authorized"] is False
+     assert release["native_binding"] == sealed_226_file(Path(__file__).with_name("native_binding_replays.py"))
+     current_adapter = sealed_226_file(Path(delivery261.__file__))
+@@ -1822,6 +1864,13 @@
          fleet_image = Path(delivery261.image("fleet", "jetstreamer-r2", 260))
          delivery261.register_fleet(plan, delivery_260, bool(cfg.get(claim_key(260))) and 260 not in closed, add, 260)
          cohort += "-delivery260"
