@@ -25,7 +25,12 @@ THIRD_INTERFACE_SHA = "f19919608e702dac163656f5f47be4955118e93cd6a7baa52f3c77d40
 
 
 def event_reader(compact=False, *, interval="fourth"):
-    if interval in ("fifth","fifth-retry","fifth-third"):
+    if interval == "sixth":
+        from sixth162_packages import INTERFACE, op
+        need(compact, "the sixth interval uses the compact operator")
+        root, pin = op.BASE, INTERFACE["sha256"]
+        first, last = op.SLOTS[0] + 1, op.SLOTS[1]
+    elif interval in ("fifth","fifth-retry","fifth-third"):
         need(compact, "the fifth interval uses the compact operator")
         root = RETRY_BASE if interval == "fifth-retry" else FIFTH_BASE
         pin = (RETRY_INTERFACE if interval == "fifth-retry" else FIFTH_INTERFACE)["sha256"]
@@ -53,8 +58,10 @@ def event_reader(compact=False, *, interval="fourth"):
                               ('ROOT/"INTERFACE.json"', 'ROOT/"INTERFACE_54.json"'),
                               ('ROOT/"operator-v1/status162.py"', 'ROOT/"operator-54-v1/status162.py"')):
             text = exact(text, before, after)
-    if interval == "fifth-third":
+    if interval in ("fifth-third", "sixth"):
         text = exact(text,'ROOT/"operator-54-v1/status162.py"','ROOT/"operator-54-v3/status162.py"')
+    if interval == "sixth":
+        text = exact(text,'ROOT/"INTERFACE_54.json"','ROOT/"INTERFACE_54_v3.json"')
     module = {"__name__":interval+"162_event_reader","__file__":str(__file__)}
     exec(compile(text,str(SOURCE),"exec"),module)
     need(module["ROOT"]==root and module["PIN"]==pin and module["NAME"]==prefix+"FIRST_PROTECTED_BLOCK.json"
@@ -65,10 +72,13 @@ def event_reader(compact=False, *, interval="fourth"):
 if __name__ == "__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("invocation")
-    p.add_argument("--interval",choices=("fourth","fifth","fifth-retry","fifth-third"),default="fourth")
+    p.add_argument("--interval",choices=("fourth","fifth","fifth-retry","fifth-third","sixth"),default="fourth")
     p.add_argument("--transactions",action="store_true")
     args=p.parse_args()
-    if args.interval == "fifth-third":
+    if args.interval == "sixth":
+        from sixth162_packages import INTERFACE, op
+        root, receivers = op.BASE, [(INTERFACE,True)]
+    elif args.interval == "fifth-third":
         root = RETRY_BASE.with_name("epoch162-fifth-replay-20261128-v3")
         receivers = [(dict(path=str(root/"INTERFACE_54.json"),sha256=THIRD_INTERFACE_SHA),True)]
     elif args.interval == "fifth-retry":
