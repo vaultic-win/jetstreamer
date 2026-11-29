@@ -1828,7 +1828,8 @@ impl Focused {
             let nanos = |seconds: i64, fraction: i64| {
                 seconds.checked_mul(1_000_000_000)?.checked_add(fraction)
             };
-            binding(&profile["node"])?.artifact()?;
+            Bound::new(text(&profile["node"], "path")?, text(&profile["node"], "sha256")?)
+                .artifact()?;
             binding(&profile["worker"])?.artifact()?;
             binding(&profile["epoch_hashes"])?.artifact()?;
             receipt["profile"] == json!(profile_ref)
