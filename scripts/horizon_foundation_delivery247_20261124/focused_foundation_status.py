@@ -412,9 +412,63 @@ def adopt(statuses):
         else:
             assert previous["key"] == completed["key"]
             assert bound(previous["readback"])["sampled_at_utc"] >= intent["payload"]["sampled_at_utc"]
+    adopt_delivery226(statuses)
+
+
+def adopt_delivery226(statuses):
+    from delivery261 import STATE226, registered
+
+    path = STATE226 / "phase-status-v1/226/completion.json"
+    if 226 not in statuses or not path.is_file():
+        return
+    reference = ref(path)
+    complete = bound(reference)
+    intent = bound(complete["intent"])
+    assert complete["authenticated_exact_byte_readback"] and complete["key"] == "epoch-226.epoch-status.json"
+    claim, publisher, _ = registered(226)
+    assert intent["owner"] == dict(claim=claim, unit=publisher["unit"], invocation_id=publisher["invocation_id"])
+    payload = bound(complete["readback"])
+    assert payload == intent["payload"] and payload["epoch"] == 226
+    current = bound(statuses[226])
+    if current == bound(intent["previous"]):
+        statuses[226] = reference
+    else:
+        assert current["key"] == complete["key"]
+        assert bound(current["readback"])["sampled_at_utc"] >= payload["sampled_at_utc"]
+
+
+def refresh_delivery226(previous, sample, observer_ref, state, status_clock=None):
+    from delivery261 import configuration, registered, source_archive
+    import seven_status
+
+    matching = [row for row in sample.get("delivery_resources", [])
+                if row["range"] == "226-226" and row["status"] == "observed"]
+    if not matching:
+        return None
+    row, = matching
+    reference, publisher, launch = registered(226)
+    observed = row["observation"]
+    assert observed["delivery_claim"] == reference and observed["invocation_binding_stable"]
+    assert row["expected_producer_invocation_id"] == publisher["invocation_id"]
+    if configuration((reference, publisher, launch), 226) is None:
+        return None
+    source = source_archive(bound(publisher["evidence"][0]), 226)
+    length = source["identity"]["length"]
+    assert length > 0 and state.name == "226" and observer_ref == ref(Path(observer_ref["path"]))
+    context = dict(
+        roster={226: reference}, out=state.parent, record=funds.put,
+        obs=Path(observer_ref["path"]), ref=ref,
+        dtval=lambda value: dt.datetime.fromisoformat(value).timestamp(),
+    )
+    seven_status.refresh(226, previous, sample, context, archive_length=length, status_clock=status_clock)
+    return ref(state / "completion.json")
 
 
 def refresh(epoch, previous, sample, observer_ref, state):
+    if epoch == 226 and previous is not None:
+        delivery = refresh_delivery226(previous, sample, observer_ref, state)
+        if delivery is not None:
+            return delivery
     work = placement(epoch, sample)
     if work is None:
         return None
@@ -482,10 +536,28 @@ def refresh(epoch, previous, sample, observer_ref, state):
 if __name__ == "__main__":
     assert __debug__ and os.geteuid() == 0
     os.umask(0o077)
-    root = Path(sys.argv[1])
+    correction = sys.argv[1] == "--correct-delivery-226"
+    root = Path(sys.argv[2] if correction else sys.argv[1])
     assert root.parent == D and root.name.startswith("horizon-foundation-seven-lane-v")
     with (CONTROL / "cycle.lock").open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if correction:
+            from delivery261 import STATE226
+
+            completed = bound(ref(root / "completion.json"))
+            fleet = bound(completed["fleet"])
+            observer_ref = completed["observer"]
+            sample = bound(observer_ref)
+            assert fleet["observer_sha256"] == observer_ref["sha256"]
+            assert fleet["sampled_at_utc"] == sample["recorded_at_utc"]
+            row, = (row for row in fleet["active"] if row["epoch"] == 226)
+            assert row["phase"] == "upload-readback" and not row["current_sidecar_eta_valid"]
+            state = STATE226 / "phase-status-v1/226"
+            clock = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            corrected = refresh_delivery226(completed["statuses"]["226"], sample, observer_ref, state, clock)
+            assert corrected is not None
+            print(json.dumps(corrected))
+            sys.exit(0)
         audit = bound(ref(root / "status-audit.json"))
         fleet = bound(audit["fleet"])
         observer_ref = audit["observer"]
