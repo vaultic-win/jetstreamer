@@ -29,6 +29,8 @@ mod failed296;
 mod old237;
 #[path = "holding_foundation_private_partial223.rs"]
 mod partial223;
+#[path = "holding_foundation_prefix226.rs"]
+mod prefix226;
 #[path = "holding_foundation_partial288.rs"]
 mod partial288;
 #[path = "holding_foundation_private_retire.rs"]
@@ -1029,7 +1031,7 @@ pub(super) fn command(s: &str) -> bool {
     if partial288::command(s) || accounts288::command(s) {
         return true;
     }
-    matches!(s, accounts229::ACTION | accounts229::RECHECK | accounts229::RESTORE | failed296::CHECK | failed296::ACTION | failed296::RECHECK) || canary224::command(s) || ext4_228::command(s) || appendvec288::command(s) || appendvec292::command(s) || matches!(
+    matches!(s, accounts229::ACTION | accounts229::RECHECK | accounts229::RESTORE | failed296::CHECK | failed296::ACTION | failed296::RECHECK) || canary224::command(s) || prefix226::command(s) || ext4_228::command(s) || appendvec288::command(s) || appendvec292::command(s) || matches!(
         s,
         "holding-foundation-private-inspect"
             | "holding-foundation-private-inspect-old-v2-237"
@@ -1097,6 +1099,9 @@ pub(super) async fn run(action: &str, v: Value, spec: &Bound) -> Result<()> {
     }
     if canary224::command(action) {
         return canary224::run(action, v, spec).await;
+    }
+    if prefix226::command(action) {
+        return prefix226::run(action, v, spec).await;
     }
     if action == accounts229::ACTION {
         return accounts229::run(v, spec).await;
