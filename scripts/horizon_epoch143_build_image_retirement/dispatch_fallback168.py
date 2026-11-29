@@ -26,14 +26,18 @@ SEALER_SHA = 'e0d565f4450b25b527ffd4455a52e1861568548b826e86a6894a1ae127e811f3'
 CODE = '1bf8f6142ad843d77ae7f2bbea36d8de919677cf'
 SOURCES = ('retire.rs', 'wire.rs', 'prefix162.rs', 'third143.rs', 'fallback168.rs')
 M = 1 << 20
+PRICE_VERSION, WRITER_VERSION = 72, 104
 
 # The same bounded build serves a separate sealed deployment for snapshot custody.
-SNAPSHOT_OP = ROOT / 'snapshot-inputs-operator-v1'
+SNAPSHOT_OP = ROOT / 'snapshot-inputs-operator-v2'
 if Path(__file__).resolve().parent == SNAPSHOT_OP:
     OP = SNAPSHOT_OP
-    WORK = ROOT / 'snapshot-inputs-build-v1'
-    TOOL = ROOT / 'snapshot-inputs-tools-v1'
-    CODE = 'd06180ab9ba5df6c5acb7c1fa83a51962f6d366e'
+    WORK = ROOT / 'snapshot-inputs-build-v2'
+    TOOL = ROOT / 'snapshot-inputs-tools-v2'
+    CODE = 'df1328cd14eb8f43471f8699ff36442e5cd44080'
+    PRICE_VERSION, WRITER_VERSION = 73, 105
+    PRICE_SEAL = '9f8cbf847ba028fe2c50c968e57ed20f07f3f015caa02eecd638050161068161'
+    WRITER_SHA = 'c4bcbd30388d0a5b7251803973b44637ade145df096b9e69a988b8bcf42a0e50'
     SOURCES = (*SOURCES, 'closed_snapshots.rs')
 
 
@@ -59,10 +63,10 @@ def booked_inputs(api):
 
 def funding(api):
     versions = api['current']()
-    need((versions[0][0], versions[1][0]) == (72, 104), 'active provider changed')
+    need((versions[0][0], versions[1][0]) == (PRICE_VERSION, WRITER_VERSION), 'active provider changed')
     custody = api['fixed'](api['P'] / 'PREDECESSOR_CUSTODY.json', 'f27e9ca5587f484221c7d1e34864325dd6ed411e84b42bb850dc5fe7df18ebd5')
     roster, room = api['funding'](custody)
-    need(room['provider']['sha256'] == PRICE_SEAL and room['writer']['sha256'] == WRITER_SHA, 'wrong sealed P72/V104')
+    need(room['provider']['sha256'] == PRICE_SEAL and room['writer']['sha256'] == WRITER_SHA, 'wrong sealed price or writer')
     return roster, room
 
 

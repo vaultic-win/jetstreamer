@@ -12,10 +12,11 @@ import time
 
 RT=Path('/var/lib/jetstreamer/horizon_runtime_data')
 BASE=RT/'root-0156-build-image-retirement-review-20261129-v1'
-OP=BASE/'snapshot-inputs-operator-v1'
+OP=BASE/'snapshot-inputs-operator-v2'
 WORK=BASE/'snapshot-inputs-build-v1'
-TOOL=BASE/'snapshot-inputs-tools-v1'
-CONTROLLER=BASE/'snapshot-inputs-controller-v2'
+TOOL=BASE/'snapshot-inputs-tools-v2'
+CONTROLLER=OP
+COMPILED=BASE/'snapshot-inputs-build-v2'
 PRICE=RT/'epoch169-from-73286733-20261129-v1/input-operator-v1/stage.py'
 CREDENTIALS=Path('/home/sol/.jetstreamer-private/next-170-169-bootstrap-20261128.lIpsC5N8/epoch-169-input/BOOTSTRAP_CUSTODY.json')
 NAMES={168:'snapshot-72994766-B9ETcpnA6DWUEweDVfBTjqJjXML6GmHdbtXWZKBZEZ6J.tar.zst',199:'snapshot-86397997-2Qqd3vyqYQByQGbmzyXE9GgG5X5C3xRUSFSdDnsiBSaw.tar.zst'}
@@ -42,6 +43,24 @@ def origin(api,epoch):
     return {k:current[k] for k in keys}
 
 
+def assigned_funding(q):
+    # Under P73 the frozen 169 producer contributes its sampled floor. 162 adds
+    # its second control reservation and the 16 MiB evidence commitment above it.
+    base=q['base_169']; frozen=base['native']['frozen_original_169'];account=base['accounting']
+    control=frozen['original_control_bytes']; floor=base['protected_home']
+    need(control==64*M and frozen['nonwriting_lease_observed'] and frozen['resource_credit_bytes']==0
+         and base['guard_floor']==frozen['original_protected_floor']==frozen['required_home']==floor+control
+         and frozen['previous_required_home']-frozen['removed_future_output']==base['guard_floor']
+         and q['guard_floor']==max(base['guard_floor'],floor+2*control)+16*M,
+         'sample does not reproduce P73 native protected and second-control floors')
+    return dict(control=control,additional_control=q['guard_floor']-base['guard_floor'],
+                original_output=frozen['removed_future_output'],successor_control=frozen['successor_control'],
+                successor_output=frozen['successor_future_output'],retained_partial=frozen['occupied_home_bytes'],
+                remaining_output=base['remaining_output'],compiler=account['compiler']['image_physically_funded_bytes'],
+                build_home=account['rooms']['build_home'],build_ram=account['rooms']['build_ram'],
+                recovery_ram=account['recovery']['maximum_memory'],additional_package=account['new_package_bytes'])
+
+
 def projection(api):
     # Bind to the installed price and writer, not a cached price or previous board sample.
     (pv,provider),(wv,writer)=api['current']()
@@ -56,7 +75,7 @@ def projection(api):
     inventory=api['read'](fleet['authenticated_inventory']);rows={r['epoch']:r for r in inventory['entries'] if r['epoch'] in NAMES}
     need(len(rows)==2 and all(row['state']=='ready-pair' for row in rows.values()) and env['FAILED166_VERSION']==wv and api['current']()==((pv,provider),(wv,writer)), 'publication or active writer changed')
     return dict(price=pp,writer=wp,fleet=q['fleet'],inventory=fleet['authenticated_inventory'],ready=rows,actor_ids=actors,protected={unit:row['iid'] for unit,row in protected.items()},terminal=terminal,resource_credit=q['resource_credit_bytes'],installed_floors=q['observed_sibling_guard_floors'],
-                floor_headroom=q['available_home']-q['guard_floor'],required_above_floor=q['required_home']-q['guard_floor'],
+                assigned_funding=assigned_funding(q),required_above_floor=q['required_home']-q['guard_floor'],
                 native_measurements={k:q[k] for k in ('available_home','guard_floor','required_home')})
 
 
@@ -86,11 +105,11 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('action',choices=['origin','check','apply','masked']);parser.add_argument('epoch',type=int,choices=[168,199]);args=parser.parse_args();os.umask(0o077)
     need(os.geteuid()==0 and Path(__file__).resolve()==CONTROLLER/'snapshot_inputs.py','call the sealed root operator')
     need(hashlib.sha256(PRICE.read_bytes()).hexdigest()=='33802a8957c544b1903aed2dbef670cd576b5202013d0fad1d6c661966f51d00','price adapter source changed')
-    api=runpy.run_path(str(PRICE)); api['package'](CONTROLLER); need(api['package'](OP)['sha256']=='b2932354ea3a66090865efc437076db6ffc9ecf2ca92e64cac6badf7bac2eb5c','different sealed compiler operator')
+    api=runpy.run_path(str(PRICE)); api['package'](CONTROLLER)
     if args.action=='origin':return origin(api,args.epoch)
     if args.action=='masked':mask(args.epoch);return projection(api)
     builder=runpy.run_path(str(OP/'dispatch_fallback168.py')); api['package'](TOOL)
-    result=api['read'](api['ref'](WORK/'BUILD.json'));builder['confirm'](api,result['ticket'])
+    result=api['read'](api['ref'](COMPILED/'BUILD.json'));builder['confirm'](api,result['ticket'])
     prefix='epoch'+str(args.epoch)+'-snapshot'
     with api['LOCK'].open('rb') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
