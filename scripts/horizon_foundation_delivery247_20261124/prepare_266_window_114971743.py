@@ -246,17 +246,33 @@ def sync_directory(path):
         os.close(fd)
 
 
+def finalized_rpc(metadata):
+    terminal = metadata["terminal"]
+    if "rpc_request" in metadata:
+        request, response = metadata["rpc_request"], metadata["rpc_response"]
+    else:
+        request, response = terminal["finalized_request"], terminal["finalized_response"]
+    _, query = document(Path(request["path"]), request["sha256"])
+    _, result = document(Path(response["path"]), response["sha256"])
+    require(
+        query["method"] == "getBlock" and query["params"][0] == terminal["slot"]
+        and query["params"][1]["commitment"] == "finalized"
+        and result["id"] == query["id"] and result.get("error") is None
+        and result["result"]["blockhash"] == terminal["finalized_blockhash"],
+        f"Finalized RPC evidence does not match checkpoint {terminal['slot']}",
+    )
+    return request, response
+
+
 def render(window, staging, static):
     meta_ref, metadata, launch_ref, prior, names_ref, expected = static
     drain_ref, terminal_ref, checkpoint = predecessor(window, launch_ref, metadata["bootstrap"])
-    bootstrap_request = prior["terminal"]["finalized_request"]
-    bootstrap_response = prior["terminal"]["finalized_response"]
-    for ref in (bootstrap_request, bootstrap_response, metadata["rpc_request"], metadata["rpc_response"]):
-        sealed(Path(ref["path"]), ref["sha256"])
+    bootstrap_request, bootstrap_response = finalized_rpc(prior)
+    terminal_request, terminal_response = finalized_rpc(metadata)
     snapshots = []
     for key, name, request, response in (
         ("bootstrap", expected[0], bootstrap_request, bootstrap_response),
-        ("terminal", expected[1], metadata["rpc_request"], metadata["rpc_response"]),
+        ("terminal", expected[1], terminal_request, terminal_response),
     ):
         item = metadata[key]
         object_ref = write(window, staging, f"{item['slot']}.metadata.json",
