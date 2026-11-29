@@ -3880,6 +3880,41 @@ pub(crate) fn cadence_lock() -> Result<File> {
     Ok(lock)
 }
 
+fn qualify_restore263_guards(n: &mut Native, fit: &Bound) -> Result<Value> {
+    ensure!(
+        fit.path.starts_with(FILESYSTEM)
+            && fit.path.file_name().is_some_and(|name| name == "roster.json"),
+        "epoch 263 mounted-fit evidence path"
+    );
+    trusted_parents(&fit.path)?;
+    let roster = fit.json()?;
+    let completion = latest_completion()?;
+    let owners: BTreeSet<_> = roster["owners"]
+        .as_object()
+        .context("epoch 263 mounted fit has no owners")?
+        .keys()
+        .cloned()
+        .collect();
+    ensure!(
+        roster["schema"] == restore263::SCHEMA
+            && roster["epoch"] == 263
+            && roster["capacity"]["fits"] == true
+            && roster["capacity"]["candidate_mount"].is_object()
+            && roster["controller"].is_object()
+            && roster["candidate_held"] == false
+            && roster["admission_issued"] == false
+            && roster["completion"] == json!(completion)
+            && listed_owners(n)? == owners,
+        "epoch 263 mounted fit and current Foundation census differ"
+    );
+    let proof = peer_window::qualify_restore263_rollover(n, &roster, fit)?;
+    ensure!(
+        latest_completion()? == completion && listed_owners(n)? == owners,
+        "Foundation owner census changed during guard qualification"
+    );
+    Ok(proof)
+}
+
 pub fn run() -> Result<()> {
     use std::os::unix::fs::DirBuilderExt;
     let mut args = std::env::args_os().skip(1);
@@ -3888,6 +3923,14 @@ pub fn run() -> Result<()> {
             .context("provide a new Foundation roster evidence directory")?,
     );
     let command = args.next();
+    let qualify_restore263 = command.as_deref().is_some_and(|flag| flag == "--restore263-qualify-guards");
+    let restore263_fit = if qualify_restore263 {
+        let path = args.next().context("provide the epoch 263 mounted-fit receipt")?;
+        let sha = args.next().context("provide the epoch 263 mounted-fit SHA-256")?;
+        Some(Bound::new(path, sha.into_string().map_err(|_| anyhow::anyhow!("invalid mounted-fit SHA-256"))?))
+    } else {
+        None
+    };
     let controller_unit = match command.as_deref() {
         None => None,
         Some(flag)
@@ -3928,6 +3971,7 @@ pub fn run() -> Result<()> {
                         | "--predecessor266-quote"
                         | "--bootstrap263-intake-quote"
                         | "--restore263-quote"
+                        | "--restore263-qualify-guards"
                         | "--adjacent230-intake-quote"
                         | "--successor230-intake-quote"
                         | "--following230-intake-quote"
@@ -4015,8 +4059,19 @@ pub fn run() -> Result<()> {
     let mut native = Native {
         root,
         counter: 0,
-        deadline: Some(capacity::add(mono()?, 60_000_000)?),
+        deadline: Some(capacity::add(mono()?, if qualify_restore263 { 90_000_000 } else { 60_000_000 })?),
     };
+    if let Some(fit) = restore263_fit {
+        let result = qualify_restore263_guards(&mut native, &fit);
+        let (name, record) = match &result {
+            Ok(proof) => ("peer-guard-rollover.json", proof.clone()),
+            Err(error) => ("failure.json", json!({"error":format!("{error:#}"),"admission_issued":false})),
+        };
+        let evidence = save_json(&native.root, name, &record)?;
+        result?;
+        println!("{}", serde_json::to_string(&evidence)?);
+        return Ok(());
+    }
     let invocation = controller_unit
         .as_ref()
         .map(|_| std::env::var("INVOCATION_ID"))

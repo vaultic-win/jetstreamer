@@ -100,7 +100,7 @@ fn firing(n: &mut Native, peer: &Value) -> Result<Firing> {
     })
 }
 
-fn pid1(n: &mut Native, peer: &Value, fire: &Firing, boot: &str) -> Result<Value> {
+fn pid1(n: &mut Native, peer: &Value, fire: &Firing, boot: &str) -> Result<(Value, u64)> {
     let unit = text(peer, "unit")?;
     let raw = n.run(
         "/usr/bin/journalctl",
@@ -117,14 +117,71 @@ fn pid1(n: &mut Native, peer: &Value, fire: &Firing, boot: &str) -> Result<Value
     let rows = serde_json::Deserializer::from_slice(&raw)
         .into_iter::<Value>()
         .collect::<std::result::Result<Vec<_>, _>>()?;
-    let (_, end) = full211_window::guard_clocks(&rows, boot, unit, &fire.guard)?;
+    let (start, end) = full211_window::guard_clocks(&rows, boot, unit, &fire.guard)?;
     ensure!(
         fire.next
             .checked_sub(end)
             .is_some_and(|duration| duration.abs_diff(60 * SECOND) <= SECOND),
         "Foundation firing interval changed: {unit}"
     );
-    Ok(json!(rows))
+    Ok((json!(rows), start))
+}
+
+fn next_completed_firing(before: &Firing, after: &Firing, start: u64) -> Result<()> {
+    ensure!(
+        after.guard != before.guard
+            && after.timer == before.timer
+            && start.abs_diff(before.next) <= SECOND
+            && after.next > before.next,
+        "Foundation guard did not complete the directly following timer firing"
+    );
+    Ok(())
+}
+
+pub(super) fn qualify_restore263_rollover(
+    n: &mut Native,
+    roster: &Value,
+    roster_ref: &Bound,
+) -> Result<Value> {
+    let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
+    let guards = roster["periodic_guards"]
+        .as_object()
+        .context("Foundation restore guard coverage")?;
+    ensure!(!guards.is_empty(), "Foundation restore has no peer guards");
+    let mut initial = Vec::new();
+    for peer in guards.values() {
+        let before = firing(n, peer)?;
+        let (journal, _) = pid1(n, peer, &before, boot.trim())?;
+        initial.push((peer, before, journal));
+    }
+    initial.sort_by_key(|(_, f, _)| f.next);
+    let mut transitions = Vec::new();
+    for (peer, before, before_journal) in initial {
+        let guard_deadline = before.next.checked_add(20 * SECOND).context("peer deadline")?;
+        let after = loop {
+            n.check()?;
+            let time = mono()?;
+            ensure!(time < guard_deadline, "Foundation peer guard did not complete on schedule");
+            if time >= before.next {
+                let (service, timer) = manager(n, peer)?;
+                if service["InvocationID"] != before.guard
+                    && service["ActiveState"] == "inactive"
+                    && timer["SubState"] == "waiting"
+                {
+                    break firing(n, peer)?;
+                }
+            }
+            let wait = before.next.saturating_sub(time).clamp(250_000, SECOND);
+            std::thread::sleep(Duration::from_micros(wait));
+        };
+        let (after_journal, start) = pid1(n, peer, &after, boot.trim())?;
+        next_completed_firing(&before, &after, start)?;
+        transitions.push(json!({"guard":peer,"before":before,"before_pid1":before_journal,
+            "after":after,"after_pid1":after_journal}));
+    }
+    Ok(json!({"schema":"foundation-epoch263-peer-guard-rollover-v1","epoch":263,
+        "roster":roster_ref,"boot_id":boot.trim(),"transitions":transitions,
+        "guard_or_producer_mutations":false,"admission_issued":false}))
 }
 
 fn timer_property(n: &mut Native, timer: &str, property: &str) -> Result<String> {
@@ -260,7 +317,7 @@ pub(super) fn select_minimum(
                 "requested peer guard did not complete a new or already running firing"
             );
         }
-        let journal = pid1(n, peer, &fire, boot)?;
+        let (journal, _) = pid1(n, peer, &fire, boot)?;
         limit = limit.min(
             fire.next
                 .checked_sub(5 * SECOND)
@@ -302,6 +359,23 @@ pub(super) fn capture(n: &mut Native, review: &Value, context: &Value) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rollover_requires_the_same_timer_and_its_immediate_successor() {
+        let firing = |guard: &str, timer: &str, next| Firing {
+            guard: guard.into(),
+            timer: timer.into(),
+            next,
+            sample: Bound::new("/sample.json", "a".repeat(64)),
+        };
+        let before = firing("first", "timer", 60 * SECOND);
+        let after = firing("second", "timer", 121 * SECOND);
+        assert!(next_completed_firing(&before, &after, 61 * SECOND).is_ok());
+        assert!(next_completed_firing(&before, &after, 120 * SECOND).is_err());
+        assert!(next_completed_firing(&before, &before, 61 * SECOND).is_err());
+        let replaced = firing("second", "other-timer", 121 * SECOND);
+        assert!(next_completed_firing(&before, &replaced, 61 * SECOND).is_err());
+    }
 
     #[test]
     fn synchronization_requires_a_spent_initial_timer_and_unchanged_recurring_trigger() {
