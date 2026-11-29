@@ -38,6 +38,7 @@ The following example shows one verified landing and one active lane on a two-la
     "progress_last": 130895999, "elapsed_seconds": 7200, "epoch_age_seconds": 39600,
     "eta": "2026-11-30T02:00:00Z",
     "epoch_progress": {
+      "typical_total_seconds": 17397,
       "replay": {"completed": 104400, "total": 432000, "weight_seconds": 12480},
       "verification": {"completed": 0, "total": 1, "weight_seconds": 4917}
     }
@@ -75,7 +76,14 @@ document rendered from the server’s latest accepted sample.
   fractions as an estimate. For replay, measure accepted coverage across the full epoch
   without double-counting overlapping work. Use a zero fraction where evidence establishes
   that a phase has yet to start. Missing coverage or calibration leaves the headline pending.
-  Keep the calibration and coverage sources bound to the accepted sample in private evidence.
+  Calibrate on comparable completed epochs. For each one, measure successful generation/replay
+  and verification against the same archive. Take the union of concurrent verifier intervals.
+  Compute the median replay share across epochs and give verification the remaining share.
+  For pace comparisons, supply `typical_total_seconds` as the median combined active duration
+  of those epochs. Record epochs, intervals, exclusions and receipt identities alongside the
+  private calibration. Revisit it as comparable runs finish or the replay or verification
+  method changes. Keep partial intervals, failed attempts and admission waits out of the
+  active-time calibration. Include waits and retries in the age shown to the operator.
   Show **Interval progress**, **Replay progress**, **Byte progress** or **Phase progress**
   in a secondary row. For replay, confirm the measured terminal equals the admitted last slot.
   With inclusive admitted bounds `[first, last]` and a measured slot `s` between `first - 1`
@@ -84,6 +92,13 @@ document rendered from the server’s latest accepted sample.
   Keep the elapsed runtime tied to the sampled producer invocation. Optionally supply
   `epoch_age_seconds` from the first evidenced work on the epoch and a short `attention`
   string describing an actionable status. **Archive ETA** still refers to a verified landing.
+- **Review slow lanes at each update.** Compare whole-epoch progress and wall age across
+  restarts. The renderer flags a week at 2% or less, and less than halfway after twice the
+  typical combined active duration. A week without usable coverage gets a measurement
+  warning. Include the warning in the publisher receipt or log. Check the last advancing
+  slot or verifier counter, accepted checkpoint coverage, retries and time spent waiting.
+  Record the specific finding and next action. Keep an advancing worker's state accurate
+  while investigating the delay. Check the corresponding ETA against the findings.
 - **Disk space.** Render a pie with labeled used, available and filesystem-reserved bytes. Use
   one measurement of the actual working filesystem. With `statvfs`, multiply block counts by
   `f_frsize`. Used is `f_blocks - f_bfree`, available is `f_bavail`, and the reserve is

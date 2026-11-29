@@ -36,7 +36,7 @@ def progress_percent(done, total):
     return f"{1000 * done // total / 10:g}%"
 
 
-def epoch_progress_track(lane, epoch):
+def measured_phases(lane):
     model = lane.get("epoch_progress")
     phases = []
     if isinstance(model, dict):
@@ -50,6 +50,35 @@ def epoch_progress_track(lane, epoch):
             if not (weight > 0 and total > 0 and 0 <= done <= total):
                 break
             phases.append((done, total, weight))
+    return phases if len(phases) == 2 else []
+
+
+def weighted_fraction(phases):
+    return (sum(Fraction(done * weight, total) for done, total, weight in phases)
+            / sum(weight for _, _, weight in phases))
+
+
+def pace_warning(lane):
+    """Compare the age across retries with measured work at the same sample."""
+    age = lane.get("epoch_age_seconds")
+    if type(age) is not int or age < 0:
+        return None
+    phases = measured_phases(lane)
+    if not phases:
+        if age >= 7 * 86400:
+            return "Review coverage · Overall progress unknown after a week"
+        return None
+    progress = weighted_fraction(phases)
+    if age >= 7 * 86400 and progress <= Fraction(2, 100):
+        return "Review pace · At most 2% after a week"
+    baseline = lane["epoch_progress"].get("typical_total_seconds")
+    if type(baseline) is int and baseline > 0 and age >= 2 * baseline and progress < Fraction(1, 2):
+        return f"Review pace · Comparable runs took {relative_duration(baseline)} of active work"
+    return None
+
+
+def epoch_progress_track(lane, epoch):
+    phases = measured_phases(lane)
     label = f"Epoch {epoch} overall progress"
     if len(phases) != 2:
         description = "Waiting for measured epoch coverage and applicable phase calibration"
@@ -57,8 +86,7 @@ def epoch_progress_track(lane, epoch):
         bar = f'<progress aria-label="{label} pending"></progress>'
     else:
         total_weight = sum(weight for _, _, weight in phases)
-        weighted_progress = sum(Fraction(done * weight, total) for done, total, weight in phases)
-        scaled = weighted_progress * 1000 // total_weight
+        scaled = weighted_fraction(phases) * 1000 // 1
         percent = "≈" + progress_percent(scaled, 1000)
         replay, verification = (progress_percent(done, total) for done, total, _ in phases)
         replay_share, verification_share = (progress_percent(weight, total_weight) for _, _, weight in phases)
@@ -110,8 +138,8 @@ def lane_card(lane):
         days, rest = divmod(epoch_age, 86400)
         age = f"{days}d {rest // 3600}h" if days else elapsed_label(rest)
         age_detail = f'<span class="epoch-age">Epoch age {age}</span>'
-    attention = lane.get("attention")
-    attention = f'<p class="lane-attention">{escape(attention)}</p>' if attention else ""
+    notices = dict.fromkeys([pace_warning(lane), lane.get("attention")])
+    attention = "".join(f'<p class="lane-attention">{escape(note)}</p>' for note in notices if note)
     return f'''<article class="lane" aria-label="Epoch {epoch}">
 <div><div class="lane-top"><h3>Epoch {epoch}</h3><span class="state {tone}">{escape(state)}</span></div>
 <div class="lane-phase"><span class="phase">{escape(lane["work"])}</span><span class="running">{running}</span>{age_detail}</div>
