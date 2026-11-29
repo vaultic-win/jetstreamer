@@ -143,6 +143,40 @@ const SECOND: Window = Window {
     timer: "horizon-230-middle-hourly-second-protective-v1.timer",
 };
 
+const SUCCESSOR: Window = Window {
+    slot: 99_516_304,
+    end: 99_524_336,
+    cache: "/home/ubuntu/.jetstreamer-private/epoch230-successor-99516304-intake-v1",
+    name: "snapshot-99516304-CCpNXjpMvVkXW2xNzBHSfNSRc8efttNr3bB3ejex4Q8u.tar.zst",
+    size: 10_454_341_019,
+    owner: 0,
+    sha: "9b5ea5d2a2af304e68f226361387cd51551a836510705a34481e1f1c764ee392",
+    generation: 1_633_495_975_217_451,
+    bucket: "mainnet-beta-ledger-europe-fr2",
+    prefix: "99359376/hourly",
+    crc32c: "O2WeJw==",
+    md5: "UVcwfYXNlTpu7RU9Ok6cOA==",
+    etag: "CKuS4dr+tPMCEAE=",
+    restore_sha: "d4eba1130e4a2cad844337a26268a22d2c208500412868886ff12b6ffebe7dbf",
+    closure: (
+        "/var/lib/jetstreamer/horizon230-successor-99516304-runtime-v1/terminal.json",
+        "bfbe32883090db61ddefdd7965b3a5ec0b1f5f719510f3f9abb5da45c6f08b5f",
+        "foundation-epoch230-successor-drain-v1",
+    ),
+    native: Some((
+        "/var/lib/jetstreamer/horizon230-successor-terminal-collector-v1/evidence/terminal-evidence.json",
+        "6eeb47b14c7551e17a108b57cfd9f6f0eb3f996df097549aef42dcdb5ee94672",
+    )),
+    playback: "/var/lib/jetstreamer/horizon230-successor-99524336-poh-readback-v1/receipt.json",
+    archive_sha: "9809d792b14f61c6d3293af41e474903fe50ede936d34f9cee99cd904a3275a2",
+    unit: "horizon-qualify-230-successor-99516304-v1.service",
+    timer: "horizon-230-successor-99516304-protective-v1.timer",
+};
+const SUCCESSOR_NEXT_SOURCE: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon230-window-99524337-99532078-source-metadata-v1/source-metadata.json",
+    "6edf90ede023650d28c5989645321654aeab17ec3f944dbebdb7ae1303abe878",
+);
+
 const VOTE: Window = Window {
     slot: 99_430_284,
     end: 99_437_433,
@@ -183,6 +217,7 @@ pub(super) fn for_command(command: &str) -> Option<&'static Window> {
         "--check-bootstrap-230-99461591" | "--retire-bootstrap-230-99461591" => Some(&V1627),
         "--check-bootstrap-230-99468089" | "--retire-bootstrap-230-99468089" => Some(&RETRY),
         "--check-bootstrap-230-99476782" | "--retire-bootstrap-230-99476782" => Some(&SECOND),
+        "--check-bootstrap-230-99516304" | "--retire-bootstrap-230-99516304" => Some(&SUCCESSOR),
         _ => None,
     }
 }
@@ -354,35 +389,53 @@ pub(super) fn run(
             && played["publication_authorized"] == false,
         "independent epoch 230 playback is incomplete"
     );
-    let (replacement_path, replacement_sha, binding_count) = if retry {
-        (
-            "/var/lib/jetstreamer/horizon230-middle-hourly-second-runtime-v1/profile.json",
-            "76787b9a49ef39f2ae2e7cb6053abdc4e1d075301527e72b1878f9165c9cfe38",
-            2,
-        )
-    } else if window.slot == ADJACENT.slot {
-        (
-            "/var/lib/jetstreamer/horizon230-next-v1627-window-runtime-v1/profile.json",
-            "f289cdf8e6c6d85f387a2deac22c2c7ef19fcb1b4b98bc75230162a2cbf71447",
-            4,
-        )
+    if window.slot == SUCCESSOR.slot {
+        let next: Value = read_bound(Path::new(SUCCESSOR_NEXT_SOURCE.0), SUCCESSOR_NEXT_SOURCE.1, JSON_LIMIT)?;
+        let bootstrap = &next["bootstrap"];
+        let closure = window.closure;
+        ensure!(
+            next["schema"] == "foundation-epoch230-next-hourly-source-metadata-v1"
+                && next["epoch"] == 230
+                && next["first_slot"] == window.end + 1
+                && next["predecessor_drain"] == json!({"path":closure.0, "sha256":closure.1})
+                && bootstrap["slot"] == window.end
+                && bootstrap["generation"] == "1633495978410053"
+                && bootstrap["accounts_hash"] == edge["accounts_hash"]
+                && bootstrap["finalized_blockhash"] == edge["last_blockhash"]
+                && next["publication_authorized"] == false,
+            "epoch 230 following window does not bind a distinct authenticated bootstrap"
+        );
     } else {
-        (
-            "/var/lib/jetstreamer/horizon230-adjacent-99445304-runtime-v1/profile.json",
-            "d01cf1c1a583c41e885ea74f57aea21a5e5178554e94bca16d01674a5bff1d1b",
-            4,
-        )
-    };
-    let replacement: Value = read_bound(Path::new(replacement_path), replacement_sha, JSON_LIMIT)?;
-    ensure!(
-        replacement["readonly_bindings"]
-            .as_array()
-            .is_some_and(|rows| rows.len() == binding_count
-                && rows
-                    .iter()
-                    .all(|row| row["path"].as_str().is_some_and(|p| Path::new(p) != path))),
-        "the replacement epoch 230 replay needs this bootstrap"
-    );
+        let (replacement_path, replacement_sha, binding_count) = if retry {
+            (
+                "/var/lib/jetstreamer/horizon230-middle-hourly-second-runtime-v1/profile.json",
+                "76787b9a49ef39f2ae2e7cb6053abdc4e1d075301527e72b1878f9165c9cfe38",
+                2,
+            )
+        } else if window.slot == ADJACENT.slot {
+            (
+                "/var/lib/jetstreamer/horizon230-next-v1627-window-runtime-v1/profile.json",
+                "f289cdf8e6c6d85f387a2deac22c2c7ef19fcb1b4b98bc75230162a2cbf71447",
+                4,
+            )
+        } else {
+            (
+                "/var/lib/jetstreamer/horizon230-adjacent-99445304-runtime-v1/profile.json",
+                "d01cf1c1a583c41e885ea74f57aea21a5e5178554e94bca16d01674a5bff1d1b",
+                4,
+            )
+        };
+        let replacement: Value = read_bound(Path::new(replacement_path), replacement_sha, JSON_LIMIT)?;
+        ensure!(
+            replacement["readonly_bindings"]
+                .as_array()
+                .is_some_and(|rows| rows.len() == binding_count
+                    && rows
+                        .iter()
+                        .all(|row| row["path"].as_str().is_some_and(|p| Path::new(p) != path))),
+            "the replacement epoch 230 replay needs this bootstrap"
+        );
+    }
     let archive_path = Path::new(archive["path"].as_str().context("archive path")?);
     let archive_state = || -> Result<()> {
         let meta = open_regular(archive_path)?.metadata()?;
@@ -448,6 +501,18 @@ pub(super) fn run(
                 OLD_UNIT,
                 "f6cc2515791d43f9991ef0247dbc3e9d",
                 StoppedReference::Direct("c2f9dfa6b4a488a7d9058895e0cb98cb1448b72a297952b889d1a123a711c03c"),
+            )]
+        } else if window.slot == SUCCESSOR.slot {
+            terminal_unit("horizon-230-successor-99516304-protective-v1.service")?;
+            &[(
+                "foundation-230-successor-99516304-input-stage-v1.service",
+                "8e6ac1ba83f045bb98a6812907c45e9a",
+                StoppedReference::CompletedCopy {
+                    recipe_sha256: "0a9ea8865e599abde0433b414fcd76d334bf23604cb2d9ffaf0330d8637bbfdc",
+                    direct_sha256: "2294461f2a3a2ea18b5e442933805bbbf8474ef176b64b0d6626ae71b35a23ae",
+                    restore_path: "/home/ubuntu/.jetstreamer-private/epoch230-successor-99516304-intake-v1/gcs-restore.json",
+                    restore_sha256: SUCCESSOR.restore_sha,
+                },
             )]
         } else {
             &[]

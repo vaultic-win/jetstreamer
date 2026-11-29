@@ -524,7 +524,8 @@ fn main() -> Result<()> {
             | "--check-bootstrap-230-99445304" | "--retire-bootstrap-230-99445304"
             | "--check-bootstrap-230-99461591" | "--retire-bootstrap-230-99461591"
             | "--check-bootstrap-230-99468089" | "--retire-bootstrap-230-99468089"
-            | "--check-bootstrap-230-99476782" | "--retire-bootstrap-230-99476782")
+            | "--check-bootstrap-230-99476782" | "--retire-bootstrap-230-99476782"
+            | "--check-bootstrap-230-99516304" | "--retire-bootstrap-230-99516304")
     ) {
         ensure!(
             unsafe { libc::geteuid() } == 0 && args.len() == 5,
