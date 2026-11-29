@@ -23,7 +23,6 @@ HOOK = dict(path=str(V / "horizon230-final-tail-tokens-v1/pre-start.sh"),
             sha256="14c316bf3fc8ff28800c9b7bb673f42f95995a2a2b1ac0b9654c36c0a83832e0")
 FIELDS = ("Id", "ActiveState", "SubState", "InvocationID", "MainPID", "ControlGroup",
           "AllowedCPUs", "MemoryMax", "MemorySwapMax", "NRestarts", "Job")
-ROSTER_SCHEMA = "foundation-epoch260-full-replay-roster-binding-v1"
 
 
 def static_inputs(ops, rehash_bootstrap):
@@ -70,7 +69,9 @@ def static_inputs(ops, rehash_bootstrap):
 
 def check_fit(kit, roster, profile):
     fit = roster["capacity"]
-    assert roster["schema"] == ROSTER_SCHEMA and roster["epoch"] == 260
+    epoch = profile["epoch"]
+    assert roster["schema"] == f"foundation-epoch{epoch}-full-replay-roster-binding-v1"
+    assert roster["epoch"] == epoch
     assert not roster["admission_issued"] and not roster["candidate_held"]
     assert roster["full_replay_quote"]["inputs"] == profile["inputs"]
     assert 0 <= time.time() - roster["recorded_unix_seconds"] <= 90

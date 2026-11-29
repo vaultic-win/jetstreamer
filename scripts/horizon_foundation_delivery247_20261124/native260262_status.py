@@ -1,4 +1,4 @@
-"""Publish native replay status for Foundation's epochs 258, 260 and 262."""
+"""Publish native replay status for Foundation's registered singleton lanes."""
 
 import datetime as dt
 import fcntl
@@ -15,9 +15,10 @@ from ordinary249.delivery248 import D, V, aws, bound, funds, props, ref
 import replay258
 import replay260
 import replay262
+import replay263
 
 
-LANES = {258: replay258, 260: replay260, 262: replay262}
+LANES = {258: replay258, 260: replay260, 262: replay262, 263: replay263}
 CONTROL = V / "horizon-seven-publication-controller-v222"
 STATUS = Path("/home/ubuntu/.jetstreamer-private/r2-status-receipts")
 INITIAL = V / "horizon-native260262-status-activation-v1"
