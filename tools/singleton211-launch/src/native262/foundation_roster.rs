@@ -17,6 +17,7 @@ mod interval141;
 mod replay256;
 mod replay258;
 mod replay260;
+mod replay263;
 mod replay296;
 use focused::{
     ADJACENT_230, FEATURE_296, FIRST_7871_230, FOLLOWING_REPLAY_230, FOLLOWING_REPLAY_230_EXCLUSIVE, FOLLOWING_WINDOW_266, FOLLOWING_WINDOW_266_RETRY, GAP_230, HOURLY_230, LOADER_296, NEXT_V1627_230, OVERLAP_266,
@@ -2608,6 +2609,7 @@ fn measure(
         258 => RESTORE_258.cpus,
         260 if delivery_260 => delivery260::CPUS,
         260 => RESTORE_260.cpus,
+        263 if matches!(&quote, Some(Quote::FullReplay(_))) => restore263::CPUS,
         263 if matches!(&quote, Some(Quote::Restore263(_))) => restore263::CPUS,
         263 => BOOTSTRAP_263_CPU,
         266 if next_266 => NEXT_266_CPU,
@@ -2680,7 +2682,7 @@ fn measure(
             replay296::verify_cpu_group(NEXT_266_CPU, &next_266_group)?;
             &next_266_group
         }
-        Some(Quote::Restore263(_)) => {
+        Some(Quote::Restore263(_) | Quote::FullReplay(FullReplayQuote {epoch: 263, ..})) => {
             replay296::verify_cpu_group(restore263::CPUS, &restore_263_group)?;
             &restore_263_group
         }
@@ -3149,7 +3151,7 @@ fn measure(
     let restore_266_disk = active_restore_266.as_ref().map_or(0, |_| restore266::RECEIPT_DISK);
     let interval_141_disk = active_interval_141.len() as u64 * interval141::DISK;
     let shares_suffix = copy_230 || verify_230 || following_replay_230 || next_266
-        || matches!(&quote, Some(Quote::Restore263(_)))
+        || matches!(&quote, Some(Quote::Restore263(_) | Quote::FullReplay(FullReplayQuote {epoch: 263, ..})))
         || matches!(&quote, Some(Quote::Focused(scope, _))
             if bridge_windows.contains(&scope.unit) || scope.epoch == 266)
         || live_replays.get(&230).is_some_and(|replay| {
@@ -3395,6 +3397,7 @@ fn measure(
         258 => "foundation-epoch258-native-restore-roster-binding-v1",
         260 if matches!(&quote, Some(Quote::FullReplay(_))) => replay260::ROSTER_SCHEMA,
         260 => "foundation-epoch260-native-restore-roster-binding-v1",
+        263 if matches!(&quote, Some(Quote::FullReplay(_))) => replay263::ROSTER_SCHEMA,
         263 if matches!(&quote, Some(Quote::Restore263(_))) => restore263::SCHEMA,
         263 => "foundation-epoch263-bootstrap-intake-roster-binding-v1",
         261 => "foundation-epoch261-delivery-roster-binding-v1",
@@ -3538,6 +3541,9 @@ fn measure(
             "receipt_disk_bytes":DISK_RECEIPTS,"control_memory_bytes":CONTROLLER_MEMORY,
             "guard_memory_bytes":1u64 << 30,"closed_audit":closed_audit,
             "reserved_audit_memory_bytes":0,"closed_replay":closed_replay});
+        if quote.epoch == 263 {
+            evidence["full_replay_quote"]["bootstrap_restore"] = json!(replay263::restore_receipt());
+        }
     }
     if let Some(proof) = suffix {
         evidence["suffix_quote"] = json!({
@@ -3951,6 +3957,7 @@ pub fn run() -> Result<()> {
                         | "--full256-quote"
                         | "--full258-quote"
                         | "--full260-quote"
+                        | "--full263-quote"
                         | "--delivery252-quote"
                         | "--delivery261-quote"
                         | "--delivery260-quote"
@@ -4116,6 +4123,8 @@ pub fn run() -> Result<()> {
         Some(flag) if flag == "--full258-quote" => replay258::quote()
             .and_then(|quote| measure(&mut native, None, Some(Quote::FullReplay(quote)))),
         Some(flag) if flag == "--full260-quote" => replay260::quote()
+            .and_then(|quote| measure(&mut native, None, Some(Quote::FullReplay(quote)))),
+        Some(flag) if flag == "--full263-quote" => replay263::quote()
             .and_then(|quote| measure(&mut native, None, Some(Quote::FullReplay(quote)))),
         Some(flag) if flag == "--delivery252-quote" => {
             measure(&mut native, None, Some(Quote::Delivery252))
