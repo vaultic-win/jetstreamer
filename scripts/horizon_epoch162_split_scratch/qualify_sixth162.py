@@ -1,11 +1,12 @@
 """Exercise the paired native roster and cadence handoff without starting a sixth producer."""
 from copy import deepcopy
+import datetime as dt
 import os
 from pathlib import Path
 import runpy
 import subprocess
-import sys
 import time
+from types import SimpleNamespace
 
 import sixth162_turnover as deploy
 from sixth162_turnover import INDEX, INTERFACE, frozen, latest_fleet, need, op, read, release, save, sealed_values, shared
@@ -15,6 +16,30 @@ from qualify_adjacent_hourly170 import overlay
 from qualify_fifth162_retry import compare_assignments, refusal
 
 G = 1 << 30
+
+
+def wire_turnover(directory, head, scratch):
+    api=runpy.run_path(str(directory/"status_cycle.py"))
+    route=api["second162_route"]
+    fleet=read(head)
+    previous=route.completed_fifth(fleet)
+    need(route.current(fleet)==previous and previous["producer_invocation_id"]==op.IID
+         and not route.fifth.current(fleet),"different fifth or sixth wire owner")
+    event=fleet["complete_active_status_receipts"]["162"]
+    old=read(event)
+    capture=read(INDEX)["actual"]
+    iid=capture["invocation"]
+    held=save(scratch/"NEXT_HELD.json",dict(producer_invocation_id=iid,start_ticks=capture["start_ticks"]))
+    row=dict(epoch=162,unit=dict(Id=op.UNIT,InvocationID=iid),actor=dict(producer_unit=op.UNIT),
+             held_owner=held,producer_invocation_id=iid,phase="held",worker=None,native_diagnostic=None,
+             canonical_replay_claimed=False,archive_publication_authorized=False)
+    now=dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
+    c=SimpleNamespace(fleet=fleet,now=now,stamp=now.strftime("%Y-%m-%dT%H:%M:%SZ"),prior=read(fleet["authenticated_status_audit"]))
+    after,extra=route.forecast(c,row,old["after_status"],old,event,api["delivery_eta"].estimate)
+    need(extra[route.STATUS_KEY]==held and extra["producer_invocation_id"]==iid
+         and extra["private162_sixth_turnover"]["previous_receipt"]==event and after["phase"]=="verification",
+         "next sixth status failed to carry the verified predecessor")
+    return extra["private162_sixth_turnover"]
 
 
 def prices(model, issuer, current_169):
@@ -125,17 +150,13 @@ def qualify(current,rev):
         else:
             raise ValueError("accepted an unstarted sixth event reader")
     checks["first_guarded_event_route"]=True
-    wire=subprocess.check_output([sys.executable,"-IB","-c",
-        "import json,sys; from pathlib import Path; sys.path.insert(0,sys.argv[1]); import sixth162_route as r; "
-        "f=json.loads(Path(sys.argv[2]).read_bytes()); q=r.current(f); b=r.completed_fifth(f); "
-        "assert q==b and q['producer_invocation_id']==r.IID and r.fifth.current(f) is None; print(r.STATUS_KEY)",
-        str(wd),head["path"]],text=True).strip()
-    checks["wire_predecessor"] = wire=="private162_sixth_held"
+    wire=wire_turnover(wd,head,scratch)
+    checks["wire_predecessor"] = wire["completed_fifth"]==lane["previous"]["terminal"]
     cycle=exercise(scratch,save(scratch/"HANDOFF.json",handoff),active["new"],Path(active["new"]["program"]).parent,wd,shared.LOCK,head)
     report=dict(revision=rev,interface=INTERFACE,indexes=INDEX,fleet=head,private_mounts=True,price_parent=price,writer_parent=owner,
                 writer_parent_package=ready["package"],price_members=sealed_values(p),writer_members=sealed_values(w),handoff=handoff,
                 peer_169=actual,checked_siblings=siblings,runways=model["fifth162_simultaneous_runways"],lane=lane,physical_price=physical,
-                funded_prestart=pre,funded_postguard=post,checks=checks,cutover=cycle,production_started=False)
+                funded_prestart=pre,funded_postguard=post,checks=checks,cutover=cycle,wire_turnover=wire,production_started=False)
     receipt=save(op.BASE/f"SIXTH162_REGISTRATION_QA_{time.time_ns()}.json",report)
     deploy.validated(receipt,rev)
     return dict(qualification=receipt,price_parent=price,writer_parent=owner,price_version=pv+1,writer_version=wv+1,
