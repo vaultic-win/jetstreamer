@@ -204,6 +204,13 @@ fn funding(q: &Value, home: u64, mem: u64, aux_free: &[String]) -> Result<Value>
         guard = guard.max(raw.as_u64().context("native guard floor")?);
     }
     let mut protected = num(q, "required_home")?.max(num(q, "guard_floor")?);
+    protected = protected.max(num(q, "epoch143_protected_runway_required_home")?);
+    let native_guards = q["held_guard_floor_comparisons"]["observed"]
+        .as_object()
+        .context("current installed native guard floors")?;
+    for row in native_guards.values() {
+        guard = guard.max(num(row, "installed")?);
+    }
     let committed = num(q, "available_home")? as i128
         - i128::from(q["home_margin"].as_i64().context("home margin")?);
     protected = protected.max(u64::try_from(committed)?);
@@ -232,12 +239,10 @@ fn funding(q: &Value, home: u64, mem: u64, aux_free: &[String]) -> Result<Value>
     }
     let registered = q["focused169_park"]["evidence_bytes"] == META;
     // The installed provider always protects this evidence allowance, including before the transfer starts.
-    let agreed = if registered {
-        protected
-    } else {
-        protected + META
-    };
-    let floor = agreed.max(guard + sum + DRAW + META) + (64 + 16 + 2) * (1 << 20);
+    let floor = protected.max(guard + sum)
+        + DRAW
+        + (64 + 16 + 2) * (1 << 20)
+        + if registered { 0 } else { META };
     let effective = home.min(num(q, "available_home")?);
     let ram = (i128::from(mem.min(num(q, "available_ram")?)) - i128::from(num(q, "required_ram")?))
         .min(i128::from(q["ram_margin"].as_i64().context("ram margin")?))
@@ -254,7 +259,7 @@ fn funding(q: &Value, home: u64, mem: u64, aux_free: &[String]) -> Result<Value>
         "provider_registered":registered,"holding_owners":aux_free,"requested_cpu":CPU,"serial_cpu_cap":2_000_000,"requested_ram":RAM,
         "additional_global_ram":0,"additional_global_cpu":0,"evidence_bytes":META,"restore_peak":LENGTH,"disk_credit":0,
         "protected_home_floor":floor,"disk_margin":i64::try_from(margin)?,"ram_margin_after_siblings":i64::try_from(ram)?,
-        "independent_cpu_after_siblings":i64::try_from(cpu)?,"joint_runways":joint,"native_actor_ids":q["base_169"]["observed_actors"]}),
+        "independent_cpu_after_siblings":i64::try_from(cpu)?,"joint_runways":joint,"native_actor_ids":q["base_169"]["native"]["observed_actors"]}),
     )
 }
 fn charge_disk(q: &Value) -> Result<()> {

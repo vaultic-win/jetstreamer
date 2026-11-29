@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -38,8 +39,18 @@ def unit_binding(kind):
     ram = int((group / "memory.max").read_text())
     need(0 < ram <= 512 << 20 and 0 < quota * 2 <= period and (group / "memory.swap.max").read_text().strip() == "0",
          "different focused operator qualification booking")
+    booking=Path(os.environ["HORIZON_FOCUSED_TOOL_BOOKING"])
+    pin=dict(path=str(booking),sha256=os.environ["HORIZON_FOCUSED_TOOL_SHA"])
+    b=read(pin)
+    nonce=group.name.removesuffix(".service").rsplit("-",1)[1]
+    stage=kind.removeprefix("tool-")
+    need(booking==REVIEW/"one-core-preparation-v1"/(stage+"-"+nonce)/"BOOKING.json"
+         and booking.lstat().st_uid==0 and not booking.lstat().st_mode&0o222
+         and b["schema"]=="horizon-169-focused-tool-booking-v1" and b["unit"]==group.name and b["price"]["fits"]
+         and b["price"]["caps"]==dict(cpu=500000,ram=512<<20,home=16<<20) and b["revision"]==revision(),
+         "short unit has no matching whole-roster booking")
     return dict(unit=group.name, invocation=invocation, memory_max=ram, cpu_max=[quota, period],
-                boot=Path("/proc/sys/kernel/random/boot_id").read_text().strip().replace("-", ""))
+                booking=pin,boot=Path("/proc/sys/kernel/random/boot_id").read_text().strip().replace("-", ""))
 
 
 def pid1(binding):
@@ -83,9 +94,20 @@ def run_build(rev):
             need(reference(Path(name))["sha256"] == digest, "changed compilation input "+name)
     check_tools()
     image = work / "park169"
-    env = {**os.environ, "TMPDIR": str(work)}
-    subprocess.run([str(RUSTC), "@"+str(argv), str(HERE/"main.rs"), "-o", str(image)], cwd=work, env=env, check=True)
-    image.chmod(0o555)
+    scratch=Path("/tmp")
+    fs=os.statvfs(scratch)
+    mount=subprocess.check_output(["/usr/bin/findmnt","-n","-o","FSTYPE,OPTIONS","-T",str(scratch)],text=True).strip().split()
+    need(mount[0]=="tmpfs" and "noswap" in mount[1].split(",") and fs.f_frsize*fs.f_blocks<=48<<20,
+         "missing booked compiler scratch")
+    compiled=scratch/"park169"
+    env = {**os.environ, "TMPDIR": "/tmp"}
+    subprocess.run([str(RUSTC), "@"+str(argv), str(HERE/"main.rs"), "-o", str(compiled)], cwd=scratch, env=env, check=True)
+    need(0<compiled.stat().st_size<=6<<20,"operator and its sealed copy exceed the evidence budget")
+    with compiled.open("rb") as source, image.open("xb") as output:
+        shutil.copyfileobj(source,output)
+        output.flush()
+        os.fchmod(output.fileno(),0o555)
+        os.fsync(output.fileno())
     check_tools()
     need(rev == revision(), "build source advanced")
     result = json.loads(subprocess.check_output([str(image), "check-saved", SAVED["path"], SAVED["sha256"]], timeout=120))
