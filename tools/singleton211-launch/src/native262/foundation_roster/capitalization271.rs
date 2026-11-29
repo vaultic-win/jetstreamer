@@ -201,9 +201,26 @@ fn drained(n: &mut Native, scope: &Scope) -> Result<(Bound, Value)> {
         "epoch 271 terminal points outside its sealed registration"
     );
     let registration = registration_ref.sealed()?;
-    let producer = n.show_fields(
-        scope.unit, "Id,ActiveState,SubState,InvocationID,MainPID,ControlPID,ControlGroup,Job,Result,ExecMainStatus",
+    let mut producer = n.show_fields(
+        scope.unit, "Id,LoadState,ActiveState,SubState,InvocationID,MainPID,ControlPID,ControlGroup,Job,Result,ExecMainStatus",
     )?;
+    if scope.unit == RUNTIME_STREAMING.unit && producer["LoadState"] == "not-found" {
+        let capture = binding(&terminal["pid1_exit"])?;
+        ensure!(
+            capture.path == Path::new("/var/lib/jetstreamer/horizon271-streaming-pid1-exit-v1/evidence/pid1-exit.json"),
+            "epoch 271 PID1 capture is outside its registered destination"
+        );
+        let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
+        producer = collected_streaming_producer(
+            producer,
+            &capture.sealed()?,
+            &registration_ref,
+            &registration,
+            &boot.trim().replace('-', ""),
+        )?;
+    } else {
+        producer.as_object_mut().context("systemd producer state")?.remove("LoadState");
+    }
     let guard = n.show_fields(
         scope.guard_service,
         "ActiveState,MainPID,ControlPID,ControlGroup,Job",
@@ -241,4 +258,127 @@ fn drained(n: &mut Native, scope: &Scope) -> Result<(Bound, Value)> {
         "epoch 271 diagnostic terminal or guard drain differs from the accepted invocation"
     );
     Ok((reference, producer))
+}
+
+fn collected_streaming_producer(
+    mut current: Value,
+    capture: &Value,
+    registration_ref: &Bound,
+    registration: &Value,
+    boot: &str,
+) -> Result<Value> {
+    let properties = &capture["properties"];
+    let pid = num(registration, "main_pid")?;
+    let clock = |key| -> Result<u64> { Ok(text(properties, key)?.parse()?) };
+    let started = clock("ExecMainStartTimestampMonotonic")?;
+    let exited = clock("ExecMainExitTimestampMonotonic")?;
+    ensure!(
+        capture["schema"] == "foundation-epoch271-v1814-streaming-pid1-exit-v1"
+            && capture["launch"] == json!(registration_ref)
+            && hex(boot, 32)
+            && capture["boot_id"] == boot
+            && pid > 1
+            && capture["producer_pid"] == pid
+            && capture["producer_invocation"] == registration["invocation_id"]
+            && hex(text(registration, "invocation_id")?, 32)
+            && properties["InvocationID"] == registration["invocation_id"]
+            && current["InvocationID"] == ""
+            && current["LoadState"] == "not-found"
+            && properties["LoadState"] == "loaded"
+            && properties["ExecMainPID"] == pid.to_string()
+            && properties["ExecMainCode"] == "1"
+            && properties["Restart"] == "no"
+            && properties["NRestarts"] == "0"
+            && started != 0
+            && exited > started,
+        "epoch 271 PID1 capture does not prove an exact, normal exit"
+    );
+    for (field, value) in [
+        ("Id", RUNTIME_STREAMING.unit),
+        ("ActiveState", "inactive"),
+        ("SubState", "dead"),
+        ("MainPID", "0"),
+        ("ControlPID", "0"),
+        ("ControlGroup", ""),
+        ("Job", ""),
+        ("Result", "success"),
+        ("ExecMainStatus", "0"),
+    ] {
+        ensure!(
+            current[field] == value && properties[field] == value,
+            "epoch 271 captured or collected producer has unexpected {field}"
+        );
+    }
+    let state = current.as_object_mut().context("collected systemd producer state")?;
+    state.remove("LoadState");
+    state.insert("InvocationID".into(), properties["InvocationID"].clone());
+    Ok(current)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn collected_streaming_exit_requires_the_admitted_process_to_exit_normally() {
+        let invocation = "a".repeat(32);
+        let boot = "b".repeat(32);
+        let registration_ref = Bound::new(
+            Path::new(RUNTIME_STREAMING.state).join("cadence-registration-v2.json"),
+            "c".repeat(64),
+        );
+        let registration = json!({"main_pid":1234,"invocation_id":invocation});
+        let current = json!({
+            "Id": RUNTIME_STREAMING.unit,
+            "LoadState": "not-found",
+            "ActiveState": "inactive",
+            "SubState": "dead",
+            "InvocationID": "",
+            "MainPID": "0",
+            "ControlPID": "0",
+            "ControlGroup": "",
+            "Job": "",
+            "Result": "success",
+            "ExecMainStatus": "0"
+        });
+        let mut properties = current.clone();
+        for (field, value) in [
+            ("LoadState", "loaded"),
+            ("InvocationID", invocation.as_str()),
+            ("ExecMainPID", "1234"),
+            ("ExecMainCode", "1"),
+            ("Restart", "no"),
+            ("NRestarts", "0"),
+            ("ExecMainStartTimestampMonotonic", "100"),
+            ("ExecMainExitTimestampMonotonic", "101"),
+        ] {
+            properties[field] = json!(value);
+        }
+        let capture = json!({
+            "schema": "foundation-epoch271-v1814-streaming-pid1-exit-v1",
+            "launch": registration_ref,
+            "boot_id": boot,
+            "producer_pid": 1234,
+            "producer_invocation": invocation,
+            "properties": properties
+        });
+        let producer = collected_streaming_producer(
+            current.clone(), &capture, &registration_ref, &registration, &boot,
+        ).unwrap();
+        assert_eq!(producer["InvocationID"], invocation);
+        assert!(producer.get("LoadState").is_none());
+
+        for (field, value) in [
+            ("ExecMainPID", "4321"),
+            ("ExecMainCode", "2"),
+            ("ExecMainStatus", "1"),
+            ("ExecMainExitTimestampMonotonic", "99"),
+        ] {
+            let mut rejected = capture.clone();
+            rejected["properties"][field] = json!(value);
+            assert!(collected_streaming_producer(
+                current.clone(), &rejected, &registration_ref, &registration, &boot,
+            ).is_err(), "{field}");
+        }
+    }
 }
