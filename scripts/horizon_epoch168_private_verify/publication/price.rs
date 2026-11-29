@@ -30,7 +30,7 @@ fn signed(q: &Value, k: &str) -> Result<i64> {
 fn funded(q: &Value) -> Result<(u64, u64, Value)> {
     let s = &q["closed_167_suballocations"];
     ensure!(
-        q.get("publication168_allocation").is_none()
+        q.get(ALLOCATION).is_none()
             && q["resource_credit_bytes"] == 0
             && s["native_drain"]["sha256"] == DRAIN
             && s["retained_producer_ram"] == 42u64 << 30
@@ -42,6 +42,32 @@ fn funded(q: &Value) -> Result<(u64, u64, Value)> {
             && q["epoch157_lanej_rotation"]["sublease"]["ram_bytes"] == 0,
         "changed 167 or occupied 157 allocation"
     );
+    #[cfg(publication_epoch167)]
+    {
+        let previous = &q["publication168_allocation"];
+        let scan = &q["private_verification167"];
+        let return_ = &q["post_assembly_167_ram_return"];
+        ensure!(
+            previous["charged"] == false
+                && previous["owner"]["phase"] == "closed"
+                && previous["owner"]["closure"]["sha256"] == OLD_CLOSURE_SHA
+                && previous["additional_home"] == 0
+                && previous["resource_credit_bytes"] == 0
+                && scan["phase"] == "closed"
+                && scan["accepted"]["sha256"] == SCAN_ACCEPTED
+                && scan["for_exact_admitter"] == false
+                && scan["reserved_scan_ram"] == 0
+                && scan["reserved_scan_cpu_micros"] == 0
+                && scan["receiver_ram"] == 0
+                && q["epoch167_private_assembly"]["phase"] == "closed"
+                && s["remaining_producer_ram"] == (10u64 << 30)
+                && return_["publisher_slot"] == MEMORY
+                && return_["scanner_slot"] == (2u64 << 30)
+                && return_["publication_preparation"]["sha256"] == STATIC
+                && return_["newly_freed_physical_ram"] == 0,
+            "epoch 167 retained publisher slice or its prior owners changed"
+        );
+    }
     let assembly = &q["epoch167_private_assembly"];
     let assembly_cpu = match string(assembly, "phase")? {
         "booked" => {
@@ -105,7 +131,7 @@ pub(super) fn account(q: Value, operator: &Bound) -> Result<Value> {
 
 fn apply(mut q: Value, operator: &Bound, owner: Value) -> Result<Value> {
     let (ram, cpu, closed) = funded(&q)?;
-    let mut reservation = json!({"operator":operator,"epoch":168,"unit":UNIT,"workspace_sha256":WORKSPACE,
+    let mut reservation = json!({"operator":operator,"epoch":EPOCH,"unit":UNIT,"workspace_sha256":WORKSPACE,
         "private_reconciliation_sha256":RECONCILED,"owner":owner,"closed_subleases":closed,
         "memory_max":MEMORY,"cpu_micros_per_second":CPU,"swap_max":0,"metadata_bytes":META,
         "additional_ram":0,"additional_cpu":0,"archive_scratch_bytes":0,"replay_lane":false,
@@ -137,7 +163,13 @@ fn apply(mut q: Value, operator: &Bound, owner: Value) -> Result<Value> {
         reservation["charged"] = json!(false);
         reservation["additional_home"] = json!(0);
     }
-    q["publication168_allocation"] = reservation;
+    #[cfg(publication_epoch167)]
+    {
+        q["epoch143_protected_runway_required_home"] = json!(
+            num(&q, "epoch143_protected_runway_required_home")?.max(num(&q, "required_home")?)
+        );
+    }
+    q[ALLOCATION] = reservation;
     Ok(q)
 }
 
@@ -159,7 +191,7 @@ fn provider(ref_: &Bound) -> Result<Value> {
             .is_some_and(|v| v == "deployment-seal-receipt.json")
             && dir.parent() == Some(&family)
             && ver >= 38,
-        "unregistered 168 provider"
+        "unregistered publication provider"
     );
     let latest = fs::read_dir(&family)?
         .collect::<std::io::Result<Vec<_>>>()?
@@ -202,24 +234,42 @@ fn provider(ref_: &Bound) -> Result<Value> {
             && (0.0..=180.0).contains(&(nanos()? as f64 / 1e9 - time))
             && w["preparation_only"] == false
             && w["resource_credit_bytes"] == 0
-            && w["publication168_allocation"]["operator"] == serde_json::to_value(own_seal()?)?
+            && w[ALLOCATION]["operator"] == serde_json::to_value(own_seal()?)?
             && super::lifecycle::root_snapshot(&reference(&w, "fleet")?)?["owner"] == "/root",
         "changed provider or fleet"
     );
-    super::lifecycle::root_snapshot(&reference(&w, "writer")?)?;
+    let writer = super::lifecycle::root_snapshot(&reference(&w, "writer")?)?;
+    #[cfg(not(publication_epoch167))]
+    let _ = writer;
+    #[cfg(publication_epoch167)]
+    {
+        let ready = reference(&writer, "ready")?.json()?;
+        let registration = &ready["publication167"];
+        ensure!(
+            registration["operator"] == serde_json::to_value(own_seal()?)?
+                && registration["verified_inputs"]
+                    == serde_json::to_value(fixed(
+                        root().join("VERIFIED_INPUTS_FOR_ADMISSION.json"),
+                        WORKSPACE
+                    ))?
+                && registration["verified_scan"]
+                    == serde_json::to_value(fixed(Path::new(RT).join(RECON), RECONCILED))?,
+            "active writer did not enroll this epoch 167 publisher"
+        );
+    }
     Ok(w)
 }
 
 pub(super) fn quote(provider_: &Bound) -> Result<Value> {
     let complete = provider(provider_)?;
-    let booking = &complete["publication168_allocation"];
+    let booking = &complete[ALLOCATION];
     ensure!(
         booking["charged"] == true
             && booking["memory_max"] == MEMORY
             && booking["cpu_micros_per_second"] == CPU
             && booking["additional_ram"] == 0
             && booking["additional_home"] == META,
-        "168 allocation is closed or missing"
+        "publication allocation is closed or missing"
     );
     let (free, ram) = actual()?;
     let floor = num(&complete, "required_home")?
@@ -232,7 +282,7 @@ pub(super) fn quote(provider_: &Bound) -> Result<Value> {
     let available_ram = ram.min(num(&complete, "available_ram")?);
     let need_ram = num(&complete, "required_ram")?;
     Ok(
-        json!({"schema":"horizon-168-native-publication-quote-v1","provider":provider_,"whole_roster":complete,
+        json!({"schema":format!("horizon-{EPOCH}-native-publication-quote-v1"),"provider":provider_,"whole_roster":complete,
         "fits":complete["fits"]==true && avail>=floor && available_ram>=need_ram,
         "home_available":avail,"minimum_free_bytes":floor,"home_margin":i128::from(avail)-i128::from(floor),
         "ram_available":available_ram,"required_ram":need_ram,"ram_margin":i128::from(available_ram)-i128::from(need_ram),
@@ -251,6 +301,27 @@ mod tests {
         for (n, id, m, c) in SHARES {
             q["closed_167_suballocations"][n] = json!({"ram_bytes":m,"cpu_micros_per_second":c});
             q["closed_167_suballocations"]["phases"][n] = json!({"phase":"terminal","invocation":id,"manager_message":"7ad2d189f7e94e70a38c781354912448","cursor":"fixture"});
+        }
+        #[cfg(publication_epoch167)]
+        {
+            q["epoch167_private_assembly"] =
+                json!({"phase":"closed","terminal":{"sha256":ASSEMBLY},"additional_home":0});
+            q["publication168_allocation"] = json!({
+                "charged":false,"owner":{"phase":"closed","closure":{"sha256":OLD_CLOSURE_SHA}},
+                "additional_home":0,"resource_credit_bytes":0
+            });
+            q["private_verification167"] = json!({
+                "phase":"closed","accepted":{"sha256":SCAN_ACCEPTED},"for_exact_admitter":false,
+                "reserved_scan_ram":0,"reserved_scan_cpu_micros":0,"receiver_ram":0
+            });
+            q["post_assembly_167_ram_return"] = json!({
+                "publisher_slot":MEMORY,"scanner_slot":2u64<<30,
+                "publication_preparation":{"sha256":STATIC},"newly_freed_physical_ram":0
+            });
+            q["closed_167_suballocations"]["remaining_producer_ram"] = json!(10u64 << 30);
+            q["closed_167_suballocations"]["unassigned"] =
+                json!({"ram_bytes":10u64<<30,"cpu_micros_per_second":1_250_000});
+            q["epoch143_protected_runway_required_home"] = json!(5u64 << 40);
         }
         q
     }
@@ -275,14 +346,20 @@ mod tests {
             let w = apply(q.clone(), &seal, json!({"phase":phase})).unwrap();
             assert_eq!(w["required_ram"], q["required_ram"]);
             let charged = phase != "closed";
-            assert_eq!(w["publication168_allocation"]["charged"], charged);
+            assert_eq!(w[ALLOCATION]["charged"], charged);
             assert_eq!(
                 w["required_home"],
                 (5u64 << 40) + if charged { META } else { 0 }
             );
             assert_eq!(
                 w["closed_167_suballocations"]["unassigned"]["cpu_micros_per_second"],
-                if charged { 0 } else { 250000 }
+                if charged {
+                    if EPOCH == 167 { 1_000_000 } else { 0 }
+                } else {
+                    q["closed_167_suballocations"]["unassigned"]["cpu_micros_per_second"]
+                        .as_u64()
+                        .unwrap()
+                }
             );
             assert_eq!(
                 w["epoch167_private_assembly"],
@@ -292,11 +369,37 @@ mod tests {
         }
     }
 
+    #[cfg(not(publication_epoch167))]
     #[test]
     fn shares_while_167_runs() {
         let q = roster();
         let (m, c, _) = funded(&q).unwrap();
         assert_eq!((m, c), (22682796032, 0));
+    }
+    #[cfg(publication_epoch167)]
+    #[test]
+    fn publication_uses_only_the_retained_publisher_slice() {
+        let q = roster();
+        let (ram, cpu, _) = funded(&q).unwrap();
+        assert_eq!((ram, cpu), (2u64 << 30, 1_000_000));
+        for (key, replacement) in [
+            ("/publication168_allocation/owner/phase", json!("running")),
+            ("/private_verification167/phase", json!("active")),
+            ("/private_verification167/receiver_ram", json!(64u64 << 20)),
+            ("/post_assembly_167_ram_return/publisher_slot", json!(0)),
+            (
+                "/closed_167_suballocations/unassigned/ram_bytes",
+                json!(MEMORY - 1),
+            ),
+            (
+                "/closed_167_suballocations/unassigned/cpu_micros_per_second",
+                json!(0),
+            ),
+        ] {
+            let mut wrong = q.clone();
+            *wrong.pointer_mut(key).unwrap() = replacement;
+            assert!(funded(&wrong).is_err(), "accepted occupied slice {key}");
+        }
     }
     #[test]
     fn terminal_and_competing_bookings() {

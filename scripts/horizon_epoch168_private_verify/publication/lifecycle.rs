@@ -5,7 +5,6 @@ use std::os::unix::process::CommandExt;
 
 const GOOD: &str = "7ad2d189f7e94e70a38c781354912448";
 const FAILED: &str = "d9b373ed55a64feb8242e02dbe79a49c";
-const GROUP: &str = "/system.slice/horizon-retained-publish-168-20261128-v1.service";
 
 fn state() -> Result<Value> {
     let out=Command::new("/usr/bin/systemctl").args(["show","--all","-p",
@@ -71,7 +70,7 @@ fn terminal(iid: &str, boot: &str) -> Result<Value> {
         .collect::<serde_json::Result<_>>()?;
     ensure!(
         events.len() == 1 && events[0]["INVOCATION_ID"] == iid && events[0]["_BOOT_ID"] == boot,
-        "no unique 168 terminal event"
+        "no unique publisher terminal event"
     );
     let e = &events[0];
     Ok(
@@ -186,13 +185,13 @@ pub(super) fn owner() -> Result<Value> {
         let close = bound(&data().join("CLOSED.json"))?;
         let result = close.json()?;
         ensure!(
-            result["schema"] == "horizon-168-native-publication-close-v1"
+            result["schema"] == format!("horizon-{EPOCH}-native-publication-close-v1")
                 && result["archive_sha256"] == ARCHIVE_SHA
                 && result["event"]["id"] == GOOD
                 && result["unit"] == UNIT
                 && result["actor"] == serde_json::to_value(&latest_actor)?
                 && result["verified_native_ready_pair"] == true,
-            "different 168 release"
+            "different publisher release"
         );
         return Ok(json!({"phase":"closed","closure":close,"credit":0}));
     }
@@ -216,13 +215,13 @@ fn can_admit(phase: &Value) -> bool {
 fn inventory_arguments(inv: &Value) -> Result<Vec<String>> {
     ensure!(
         inv["schema"] == "jetstreamer-horizon-r2-inventory-v1"
-            && inv["first_epoch"] == 168
-            && inv["last_epoch"] == 168
+            && inv["first_epoch"] == EPOCH
+            && inv["last_epoch"] == EPOCH
             && inv["requested_epochs"] == 1
             && inv["ready_pairs"] == 0
             && inv["anomalies"] == 0
             && inv["entries"].as_array().is_some_and(|e| e.len() == 1)
-            && inv["entries"][0]["epoch"] == 168,
+            && inv["entries"][0]["epoch"] == EPOCH,
         "inventory is not a clean singleton"
     );
     let e = &inv["entries"][0];
@@ -261,7 +260,7 @@ fn inventory_arguments(inv: &Value) -> Result<Vec<String>> {
                 LENGTH.to_string(),
             ])
         }
-        _ => bail!("168 inventory cannot enter ordinary conditional publication"),
+        _ => bail!("inventory cannot enter ordinary conditional publication"),
     }
 }
 fn valid_attempt(a: &Bound) -> Result<Value> {
@@ -272,7 +271,7 @@ fn valid_attempt(a: &Bound) -> Result<Value> {
     let d = a.json()?;
     ensure!(
         d["unit"] == UNIT
-            && d["schema"] == "horizon-168-native-publication-attempt-v1"
+            && d["schema"] == format!("horizon-{EPOCH}-native-publication-attempt-v1")
             && d["operator"] == serde_json::to_value(own_seal()?)?
             && d["boot"] == boot()?,
         "changed admission"
@@ -331,9 +330,48 @@ fn systemd_args(attempt: &Bound, sock: &Path, repo: &str) -> Vec<String> {
     ]);
     v
 }
+fn uploader_argv(inputs: &Value, plan_ref: &Bound) -> Result<Vec<String>> {
+    let mut base = inputs["canonical_first_upload_argv"]
+        .as_array()
+        .context("uploader arguments")?
+        .iter()
+        .map(|s| s.as_str().map(String::from).context("uploader arg"))
+        .collect::<Result<Vec<_>>>()?;
+    let idx = base
+        .iter()
+        .position(|v| v == "--current-reader-plan")
+        .context("no plan")?;
+    let hash = base
+        .iter()
+        .position(|v| v == "--current-reader-plan-sha256")
+        .context("no plan digest")?;
+    base[idx + 1] = plan_ref.path.display().to_string();
+    base[hash + 1] = plan_ref.sha256.clone();
+    Ok(base)
+}
+
+#[cfg(publication_epoch167)]
+fn validate_inventory_age(inv: &Bound, budget_seconds: u128) -> Result<()> {
+    let stamp = inv
+        .path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .and_then(|n| n.strip_prefix("R2_FRESH_"))
+        .and_then(|n| n.strip_suffix(".json"))
+        .context("inventory requires a root-native observation timestamp")?
+        .parse::<u128>()?;
+    ensure!(
+        nanos()?
+            .checked_sub(stamp)
+            .is_some_and(|age| age <= budget_seconds * 1_000_000_000),
+        "epoch 167 inventory observation expired"
+    );
+    Ok(())
+}
+
 pub(super) fn admit(p: &Bound, inventory: &Bound, socket: &Path) -> Result<Value> {
     let _guard = lock()?;
-    let inputs = scope()?;
+    let inputs = scope(false)?;
     let seal = own_seal()?;
     let dir = root();
     let im = socket.symlink_metadata()?;
@@ -350,12 +388,20 @@ pub(super) fn admit(p: &Bound, inventory: &Bound, socket: &Path) -> Result<Value
                 .is_some_and(|n| n.starts_with("R2_FRESH_")),
         "use root's singleton inventory"
     );
+    #[cfg(publication_epoch167)]
+    {
+        ensure!(
+            !Path::new(&format!("{ARCHIVE}.sha256")).try_exists()? || latest("ATTEMPT-")?.is_some(),
+            "local sidecar appeared before the first admission"
+        );
+        validate_inventory_age(inventory, 180)?;
+    }
     let extra = inventory_arguments(&inventory.json()?)?;
     let q = price::quote(p)?;
-    let owner = &q["whole_roster"]["publication168_allocation"]["owner"];
+    let owner = &q["whole_roster"][ALLOCATION]["owner"];
     ensure!(
         can_admit(&owner["phase"]) && q["fits"] == true,
-        "owner or complete fresh 168 fit refused: {} ram {} HOME {}",
+        "owner or complete fresh publication fit refused: {} ram {} HOME {}",
         owner["phase"],
         q["ram_margin"],
         q["home_margin"]
@@ -374,27 +420,12 @@ pub(super) fn admit(p: &Bound, inventory: &Bound, socket: &Path) -> Result<Value
     } else {
         write_once(&first, &plan)?
     };
-    let mut base = inputs["canonical_first_upload_argv"]
-        .as_array()
-        .context("uploader arguments")?
-        .iter()
-        .map(|s| s.as_str().map(String::from).context("uploader arg"))
-        .collect::<Result<Vec<_>>>()?;
-    let idx = base
-        .iter()
-        .position(|v| v == "--current-reader-plan")
-        .context("no plan")?;
-    let hash = base
-        .iter()
-        .position(|v| v == "--current-reader-plan-sha256")
-        .context("no plan digest")?;
-    base[idx + 1] = plan_ref.path.display().to_string();
-    base[hash + 1] = plan_ref.sha256.clone();
+    let mut base = uploader_argv(&inputs, &plan_ref)?;
     base.extend(extra);
     let quote = write_once(&data().join(format!("QUOTE-{stamp}.json")), &q)?;
     let ad = write_once(
         &data().join(format!("ATTEMPT-{stamp}.json")),
-        &json!({"schema":"horizon-168-native-publication-attempt-v1","unit":UNIT,
+        &json!({"schema":format!("horizon-{EPOCH}-native-publication-attempt-v1"),"unit":UNIT,
         "operator":seal,"provider":p,"quote":quote,"inventory":inventory,"plan":plan_ref,"arguments":base,
         "boot":boot()?,"recorded_unix_ns":stamp,"minimum_free_bytes":q["minimum_free_bytes"],"required_ram":q["required_ram"],
         "workspace_sha256":WORKSPACE,"private_reconciliation_sha256":RECONCILED,"local_pair_sha256":PAIR}),
@@ -438,7 +469,7 @@ pub(super) fn enter(a: &Bound) -> Result<Value> {
         (0.0..=240.0).contains(&(nanos()? as f64 / 1e9 - last)),
         "refresh admission before starting"
     );
-    let inputs = scope()?;
+    let inputs = scope(true)?;
     let u = reference(&inputs, "uploader")?;
     u.binary()?;
     let plan = reference(&ad, "plan")?.json()?;
@@ -446,7 +477,25 @@ pub(super) fn enter(a: &Bound) -> Result<Value> {
     template["minimum_free_bytes"] = ad["minimum_free_bytes"].clone();
     ensure!(plan == template, "changed publication plan");
     let inv = reference(&ad, "inventory")?;
-    let _ = inventory_arguments(&inv.json()?)?;
+    let extra = inventory_arguments(&inv.json()?)?;
+    #[cfg(not(publication_epoch167))]
+    let _ = extra;
+    #[cfg(publication_epoch167)]
+    {
+        validate_inventory_age(&inv, 240)?;
+        let provider = reference(&ad, "provider")?;
+        let fresh = price::quote(&provider)?;
+        let current_owner = &fresh["whole_roster"][ALLOCATION]["owner"];
+        ensure!(
+            fresh["fits"] == true
+                && current_owner["phase"] == "starting"
+                && current_owner["attempt"] == serde_json::to_value(a)?
+                && current_owner["native"]["InvocationID"] == s["InvocationID"]
+                && fresh["whole_roster"]["writer"] == original["whole_roster"]["writer"]
+                && num(&fresh, "minimum_free_bytes")? <= num(&ad, "minimum_free_bytes")?,
+            "current epoch 167 owner, writer or floor changed before entry"
+        );
+    }
     let args = ad["arguments"]
         .as_array()
         .context("missing arguments")?
@@ -457,11 +506,17 @@ pub(super) fn enter(a: &Bound) -> Result<Value> {
         args.first() == Some(&u.path.to_str().unwrap()) && args.get(1) == Some(&"sync"),
         "wrong uploader"
     );
+    #[cfg(publication_epoch167)]
+    {
+        let mut expected = uploader_argv(&inputs, &reference(&ad, "plan")?)?;
+        expected.extend(extra);
+        ensure!(args == expected, "different epoch 167 uploader arguments");
+    }
     let start = write_once(
         &data().join(format!("ACTOR-{}.json", nanos()?)),
         &json!({"attempt":a,"invocation":s["InvocationID"],"pid":pid,"boot":boot()?,"unit":UNIT,"native":s,"uploader":u,"plan":ad["plan"],"entry_home":disk,"entry_ram":ram}),
     )?;
-    eprintln!("epoch 168 admitted native publication {}", start.sha256);
+    eprintln!("epoch {EPOCH} admitted native publication {}", start.sha256);
     drop(guard);
     Err(Command::new(&args[0]).args(&args[1..]).exec().into())
 }
@@ -529,7 +584,7 @@ pub(super) fn finish() -> Result<Value> {
         "publisher did not exit cleanly"
     );
     let (r, receipt) = read_finished(
-        &root().join("publication-receipts/epoch-168.r2.json"),
+        &root().join(format!("publication-receipts/epoch-{EPOCH}.r2.json")),
         4 << 20,
     )?;
     let pr = reference(&receipt, "current_reader_playback")?;
@@ -543,18 +598,18 @@ pub(super) fn finish() -> Result<Value> {
     let attempt = reference(&start, "attempt")?.json()?;
     let local = &report["local_playback"];
     let remote = &report["remote_playback"];
-    let private = fixed(Path::new(RT).join(RECON), RECONCILED).json()?;
+    let private_counters = private_counters()?;
     ensure!(
         receipt["schema"] == "jetstreamer-horizon-r2-receipt-v1"
-            && receipt["epoch"] == 168
+            && receipt["epoch"] == EPOCH
             && receipt["bucket"] == "solana-archive-with-accounts-data"
-            && receipt["archive_key"] == "epoch-168.jet"
-            && receipt["checksum_key"] == "epoch-168.jet.sha256"
+            && receipt["archive_key"] == format!("epoch-{EPOCH}.jet")
+            && receipt["checksum_key"] == format!("epoch-{EPOCH}.jet.sha256")
             && receipt["archive_length"] == LENGTH
             && receipt["archive_sha256"] == ARCHIVE_SHA
             && receipt["remote_sha256_readback"] == true
             && rr == pr
-            && report["epoch"] == 168
+            && report["epoch"] == EPOCH
             && report["schema"] == "horizon-r2-current-reader-playback-acceptance-v1"
             && report["reader_plan"] == attempt["plan"]
             && remote["object"]["etag"] == receipt["archive_etag"]
@@ -563,11 +618,21 @@ pub(super) fn finish() -> Result<Value> {
             && local["process_exit_code"] == 0
             && remote["playback"]["process_exit_code"] == 0
             && local["report"]["full_epoch_verified"] == true
-            && local["report"]["report"] == private["counters"]
+            && local["report"]["report"] == private_counters
             && local["report"]["report"] == remote["playback"]["report"]["report"],
-        "incomplete or different epoch 168 ready-pair proof"
+        "incomplete or different epoch {EPOCH} ready-pair proof"
     );
-    let result = json!({"schema":"horizon-168-native-publication-close-v1","unit":UNIT,"actor":actor,"event":v["event"],"attempt":start["attempt"],
+    #[cfg(publication_epoch167)]
+    ensure!(
+        report["readiness_sidecar_committed"] == true
+            && remote["playback"]["report"]["full_epoch_verified"] == true
+            && string(&report, "fetched_branch_commit_before_sidecar")?.len() == 40
+            && string(&report, "fetched_branch_commit_before_sidecar")?
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
+        "epoch 167 remote playback or final source gate absent"
+    );
+    let result = json!({"schema":format!("horizon-{EPOCH}-native-publication-close-v1"),"unit":UNIT,"actor":actor,"event":v["event"],"attempt":start["attempt"],
         "archive_sha256":ARCHIVE_SHA,"native_receipt":r,"remote_playback":rr,"verified_native_ready_pair":true,"resource_credit_bytes":0});
     Ok(serde_json::to_value(write_once(
         &data().join("CLOSED.json"),
@@ -624,11 +689,11 @@ mod tests {
 
     #[test]
     fn conditional_inventory() {
-        let mut i = json!({"schema":"jetstreamer-horizon-r2-inventory-v1","first_epoch":168,"last_epoch":168,"requested_epochs":1,"ready_pairs":0,"archive_only":0,"missing":1,"anomalies":0,"entries":[{"epoch":168,"state":"missing"}]});
+        let mut i = json!({"schema":"jetstreamer-horizon-r2-inventory-v1","first_epoch":EPOCH,"last_epoch":EPOCH,"requested_epochs":1,"ready_pairs":0,"archive_only":0,"missing":1,"anomalies":0,"entries":[{"epoch":EPOCH,"state":"missing"}]});
         assert!(inventory_arguments(&i).unwrap().is_empty());
         i["archive_only"] = json!(1);
         i["missing"] = json!(0);
-        i["entries"][0] = json!({"epoch":168,"state":"archive-only","archive_etag":"abcd-1815","archive_length":LENGTH});
+        i["entries"][0] = json!({"epoch":EPOCH,"state":"archive-only","archive_etag":"abcd-1815","archive_length":LENGTH});
         assert_eq!(inventory_arguments(&i).unwrap()[1], "abcd-1815");
         i["entries"][0]["archive_length"] = json!(LENGTH - 1);
         assert!(inventory_arguments(&i).is_err());
