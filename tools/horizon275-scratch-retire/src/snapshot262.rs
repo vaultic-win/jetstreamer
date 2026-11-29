@@ -1,6 +1,6 @@
 //! Retire the reproducible bootstrap after the original epoch 262 replay drains.
 
-use super::{appendvec292::failed::no_readers, snapshot296::evict_cache, *};
+use super::{snapshot296::evict_cache, *};
 
 const CACHE: &str = "/home/ubuntu/.jetstreamer-private/epoch262-stock-bootstrap";
 const NAME: &str = "snapshot-113182967-39EumnbfaaQdkf2ZMjL1uvVR9T9HcmE1RUP1xeCfpXVU.tar.zst";
@@ -18,6 +18,71 @@ const RESTORE_SHA: &str = "686f7a287e73fd5e6cb386f8a9fd4f7e1e346f30f35d05ebf0799
 const TERMINAL_SHA: &str = "210ff7eadffdb1a5b396a5dd6f6ac09f6c91ee8f1f917d4edb2e70966ada974b";
 const LOCAL: &str = "/var/lib/jetstreamer/horizon262-current-reader-delivery-v1/playback/epoch-262-3533233-1795904132918582263/local-acceptance.json";
 const LOCAL_SHA: &str = "41fe2a7fd4333f6d61c3b7366091c7eb01dd6ff27009831a96f486984032e8a7";
+
+fn closed_producer_references(cache: &Path, path: &Path) -> Result<(Value, Value)> {
+    let fragment = PathBuf::from(format!("/run/systemd/system/{PRODUCER}"));
+    let sealed = PathBuf::from(
+        "/var/lib/jetstreamer/horizon262-full-profile-v1/horizon-qualify-262-singleton-v1.service",
+    );
+    let fields = Command::new("/usr/bin/systemctl")
+        .args([
+            "show", PRODUCER, "-p",
+            "FragmentPath,DropInPaths,UnitFileState,Restart,NRestarts,RequiredBy,WantedBy,Triggers,TriggeredBy,InvocationID,Result",
+        ])
+        .output()?;
+    ensure!(
+        fields.status.success(),
+        "epoch 262 producer dependency census failed"
+    );
+    let fields = std::str::from_utf8(&fields.stdout)?;
+    for expected in [
+        "DropInPaths=",
+        "UnitFileState=linked-runtime",
+        "Restart=no",
+        "NRestarts=0",
+        "RequiredBy=",
+        "WantedBy=",
+        "Triggers=",
+        "TriggeredBy=",
+        "InvocationID=",
+        "Result=success",
+    ] {
+        ensure!(
+            fields.lines().any(|line| line == expected),
+            "epoch 262 producer binding changed: {expected}"
+        );
+    }
+    ensure!(
+        fields.lines().any(|line| line
+            .strip_prefix("FragmentPath=")
+            .is_some_and(|name| Path::new(name) == fragment))
+            && fragment.canonicalize()? == sealed
+            && digest(&mut open_regular(&sealed)?)?
+                == "19db93484098968aa72135f8bb6e0be57724b7ba5b51fc82d1c6027c111b1b07",
+        "epoch 262 terminal producer service recipe changed"
+    );
+    let report = scheduled_census(cache, path)?;
+    ensure!(
+        report["remaining"]
+            == json!([
+                {"origin":fragment, "chain":[], "targets":[path],
+                 "sha256":"7314ac124f64cf0540435ecebc3db734ba90b0fa4acfd37cb996ec19b4c15a25"},
+                {"origin":fragment, "chain":["/var/lib/jetstreamer/horizon262-singleton-manifest-v1/preflight-262-singleton.json"],
+                 "targets":[path], "sha256":"7a65e183268fee3c2115b7a482609d5098c75cfc48ca76ee896933560a3bd273"}
+            ]),
+        "an epoch 262 bootstrap reader other than the exact completed producer is scheduled"
+    );
+    let consumers = process_references::scan(Path::new("/proc"), path)?;
+    ensure!(
+        consumers.inspected_processes > 0 && consumers.references.is_empty(),
+        "epoch 262 bootstrap still has a live reference"
+    );
+    Ok((
+        json!({"census":report, "original_producer":PRODUCER,
+               "restore_required_before_producer_restart":true}),
+        json!(consumers),
+    ))
+}
 
 pub(super) fn run(
     apply: bool,
@@ -151,8 +216,7 @@ pub(super) fn run(
             "epoch 262 producer or original guard has a cgroup"
         );
         assert_no_nested_mount(&path)?;
-        let scan = no_readers(cache, &path, &[])?;
-        Ok((scan["scheduled"].clone(), scan["processes"].clone()))
+        closed_producer_references(cache, &path)
     };
     evict_cache(
         snapshot296::BoundCache {
