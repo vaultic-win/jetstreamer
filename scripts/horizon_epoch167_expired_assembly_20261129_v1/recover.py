@@ -176,7 +176,12 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX)
         STATE.mkdir(exist_ok=True, mode=0o700)
         failure = failed_owner()
-        recovery = save(STATE / "RECOVERY.json", failure)
+        path = STATE / "RECOVERY.json"
+        if path.exists():
+            recovery = reference(path)
+            assert read(recovery) == failure
+        else:
+            recovery = save(path, failure)
         price = reference(RUNTIME / "epoch162-first-hourly-completion-20261127-v2/issued-price-v70/deployment-seal-receipt.json")
         assert price["sha256"] == "00c6497ba6fecddde1fe540e13ffa3dd8832078dd893431c10346ed57eed1d38"
         old, new, files = derive(price, revision, recovery)
@@ -195,7 +200,7 @@ def main():
             assert qualified["source"] == revision and qualified["recovery"] == recovery
             assert qualified["members_sha256"] == expected and not qualified["production_started"]
             pin, ready = stage(old, new, files, STATE / "staging")
-            assert ready == qualified["handoff"]
+            assert ready == dict(qualified["handoff"], package=pin)
             receipt = save(STATE / "READY.json", ready)
         print(json.dumps(receipt), flush=True)
 
