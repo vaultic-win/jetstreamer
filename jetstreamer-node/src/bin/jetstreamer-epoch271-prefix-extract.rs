@@ -5,9 +5,14 @@ use anyhow::{Result, ensure};
 use private_epoch_prefix::{Scope, run};
 use std::env;
 
-fn scope(worker_sha: &str) -> Scope<'_> {
+const ORIGINAL_ROOT: &str =
+    "/home/ubuntu/.jetstreamer-private/qualification-271-v1814-full-v1/output";
+const TAIL_V2_ROOT: &str =
+    "/home/ubuntu/.jetstreamer-private/qualification-271-v1814-tail-v2/output";
+
+fn scope<'a>(root: &'static str, worker_sha: &'a str) -> Scope<'a> {
     Scope {
-        root: "/home/ubuntu/.jetstreamer-private/qualification-271-v1814-full-v1/output",
+        root,
         epoch: 271,
         first: 117_072_000,
         terminal: 117_515_824,
@@ -22,9 +27,13 @@ fn scope(worker_sha: &str) -> Scope<'_> {
 
 fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
-    let [manifest_sha, worker_sha, allocation, floor] = args.as_slice() else {
+    let (root, operands) = match args.as_slice() {
+        [mode, rest @ ..] if mode == "--tail-v2" => (TAIL_V2_ROOT, rest),
+        rest => (ORIGINAL_ROOT, rest),
+    };
+    let [manifest_sha, worker_sha, allocation, floor] = operands else {
         anyhow::bail!(
-            "usage: jetstreamer-epoch271-prefix-extract MANIFEST_SHA256 WORKER_SHA256 MAX_OUTPUT_BYTES MIN_HOME_FREE_BYTES"
+            "usage: jetstreamer-epoch271-prefix-extract [--tail-v2] MANIFEST_SHA256 WORKER_SHA256 MAX_OUTPUT_BYTES MIN_HOME_FREE_BYTES"
         );
     };
     ensure!(
@@ -35,7 +44,7 @@ fn main() -> Result<()> {
         "supply the sealed replay worker SHA-256"
     );
     let evidence = run(
-        &scope(worker_sha),
+        &scope(root, worker_sha),
         manifest_sha,
         allocation.parse()?,
         floor.parse()?,
@@ -46,5 +55,8 @@ fn main() -> Result<()> {
 
 #[test]
 fn exact_epoch_prefix_excludes_all_epoch_272_slots() -> Result<()> {
-    private_epoch_prefix::check_exact_cut(&scope("unused in the archive fixture"), 11_825)
+    private_epoch_prefix::check_exact_cut(
+        &scope(TAIL_V2_ROOT, "unused in the archive fixture"),
+        11_825,
+    )
 }
