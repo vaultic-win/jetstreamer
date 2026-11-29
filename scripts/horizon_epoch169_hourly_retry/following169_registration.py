@@ -15,15 +15,17 @@ class Contract:
     held_outcome = True
     following = True
     route, key, schema = ROUTE, KEY, SCHEMA
+    operator = operator
 
     def __init__(self, interface_sha, terminal_sha):
+        operator, route_type = self.operator, self.route
         need(all(re.fullmatch(r"[0-9a-f]{64}", x) for x in (interface_sha, terminal_sha)), "expected complete receipt digests")
-        self.interface = frozen(ROUTE.base / "INTERFACE_48.json")
-        self.previous = frozen(ROUTE.previous_root / "split-v1/TERMINAL.json")
+        self.interface = frozen(route_type.base / "INTERFACE_48.json")
+        self.previous = frozen(route_type.previous_root / "split-v1/TERMINAL.json")
         self.info = info = read(self.interface)
         scope = read(info["scope"])
         prep = frozen(operator.PREP)
-        route = ROUTE(prep["sha256"], terminal_sha)
+        route = route_type(prep["sha256"], terminal_sha)
         self.old, old_scope, self.end, manifest = route.history()
         pair, self.pins, old = operator.predecessor()
         need(self.interface["sha256"] == interface_sha and self.previous == route.terminal == info["previous"] == scope["previous"]
@@ -32,19 +34,19 @@ class Contract:
              and old_scope["terminal"]["witness"] == route.banks[0] == scope["bootstrap"]["witness"]
              and scope["bootstrap"]["verified_local_custody"] == route.custody and scope["terminal"]["witness"] == route.banks[1]
              and scope["previous_bank"] == manifest["terminal"] and self.old == old and scope["previous_scope"] == old["scope"]
-             and info["field"] == operator.FIELD and info["provider"] == frozen(ROUTE.pkg/"deployment-seal-receipt.json")
-             and info["reader"] == frozen(ROUTE.pkg/"status169.py") and info["guard_validation"] == route.validation
-             and info["unit"] == scope["unit"] == ROUTE.unit and (info["first_slot"],info["last_slot"],scope["position_count"]) ==
-             (ROUTE.first, ROUTE.last, pair["positions"]) and scope["previous_archive_sha256"] == self.end["archive"]["sha256"]
+             and info["field"] == operator.FIELD and info["provider"] == frozen(route_type.pkg/"deployment-seal-receipt.json")
+             and info["reader"] == frozen(route_type.pkg/"status169.py") and info["guard_validation"] == route.validation
+             and info["unit"] == scope["unit"] == route_type.unit and (info["first_slot"],info["last_slot"],scope["position_count"]) ==
+             (route_type.first, route_type.last, pair["positions"]) and scope["previous_archive_sha256"] == self.end["archive"]["sha256"]
              and scope["previous_manifest_sha256"] == self.end["archive"]["manifest_sha256"] and not scope["resource_credit_bytes"]
              and not scope["canonical_publication_authorized"], "different 169 operator, predecessor or restored checkpoint")
         baseline = read(self.pins["index_qualification"])
-        access = frozen(ROUTE.base / "HELD_INDEX_ACCESS.json")
+        access = frozen(route_type.base / "HELD_INDEX_ACCESS.json")
         tested = read(access)
         evidence = tested["actual"]
         need(tested["interface"] == self.interface and tested["predecessor_indexes"] == self.pins["index_qualification"]
-             and tested["native"] == route.validation and tested["helper"] == frozen(ROUTE.pkg / "held169_outcome.py")
-             and tested["production_unit"] == ROUTE.unit and tested["fixture_unit"] == evidence["unit"]
+             and tested["native"] == route.validation and tested["helper"] == frozen(route_type.pkg / "held169_outcome.py")
+             and tested["production_unit"] == route_type.unit and tested["fixture_unit"] == evidence["unit"]
              and evidence["invocation"] == tested["pid1"]["INVOCATION_ID"] and (evidence["uid"],evidence["gid"]) == (1001,1003)
              and len({v["mount_id"] for v in evidence["indexes"]}) == 3 and
              {tuple(v["identity"]) for v in evidence["indexes"]} == {tuple(v["identity"]) for v in baseline["actual"]["indexes"]}

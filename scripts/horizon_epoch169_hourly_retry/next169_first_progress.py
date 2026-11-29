@@ -12,6 +12,7 @@ ROUTES = {
     73_252_243: ("31e0ea5a8ade106a209c2ecd2bf2ba9b684903f691aed956f369f201cf766bb2", "NEXT169", "next"),
     73_259_077: ("6e0f373ff218e09660f615f00ae3711c1de6620d64d6af5762a90862ed473486", "SUCCESSOR169", "successor"),
     73_265_924: ("6e9dba41a66b83ac3fb9e6f52e1a58a4e7afe6391e4caec1651d167fe6b0e45a", "CHECKPOINT169", "checkpoint-73265924"),
+    73_279_774: ("f3de21a475caca1de1ee2db0c18006a9f5bae9e65fca440879bb50d203f3cb47", "CHECKPOINT169_73279774", "checkpoint-73279774"),
     73_272_879: ("97968706fcc5b48f9baf48ea879c4bb7da5d11e76acb0976abe5f7c8c9e29a22", "CHECKPOINT169_73272879", "checkpoint-73272879"),
 }
 
@@ -32,7 +33,8 @@ def first(iid, transactions=False, *, bootstrap_slot=73_252_243, retry=False, th
     if third:
         pin = "6966e8bf713da1b96b11b38479794adf4910f3ef2bd67bcc5ec08433b493f645"
         prefix,label,attempt = "CHECKPOINT169_THIRD","checkpoint-73265924-third","v3"
-    root = prior.BASE.with_name(f"epoch169-from-{bootstrap_slot}-20261128-{attempt}")
+    day = "20261129" if bootstrap_slot == 73_279_774 else "20261128"
+    root = prior.BASE.with_name(f"epoch169-from-{bootstrap_slot}-{day}-{attempt}")
     interface_name="INTERFACE_48_HELD.json" if third else "INTERFACE_48.json"
     raw = (root / interface_name).read_bytes()
     if hashlib.sha256(raw).hexdigest() != pin:
