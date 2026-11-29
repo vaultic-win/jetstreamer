@@ -27,6 +27,15 @@ CODE = '1bf8f6142ad843d77ae7f2bbea36d8de919677cf'
 SOURCES = ('retire.rs', 'wire.rs', 'prefix162.rs', 'third143.rs', 'fallback168.rs')
 M = 1 << 20
 
+# The same bounded build serves a separate sealed deployment for snapshot custody.
+SNAPSHOT_OP = ROOT / 'snapshot-inputs-operator-v1'
+if Path(__file__).resolve().parent == SNAPSHOT_OP:
+    OP = SNAPSHOT_OP
+    WORK = ROOT / 'snapshot-inputs-build-v1'
+    TOOL = ROOT / 'snapshot-inputs-tools-v1'
+    CODE = 'd06180ab9ba5df6c5acb7c1fa83a51962f6d366e'
+    SOURCES = (*SOURCES, 'closed_snapshots.rs')
+
 
 def need(ok, reason):
     if not ok:
@@ -133,7 +142,7 @@ def book(api):
         margin = dict(home=room['available_for_input']-caps['home'], ram=room['ram_after_other_bookings']-caps['ram'],
                       cpu=room['cpu_after_other_bookings']-caps['cpu'])
         fit = roster['fits'] and min(margin.values()) >= 0
-        stamp = str(time.time_ns()); unit = 'horizon-168-fallback-retirement-build-'+stamp+'.service'
+        stamp = str(time.time_ns()); unit = ('horizon-closed-snapshot-build-' if OP == SNAPSHOT_OP else 'horizon-168-fallback-retirement-build-')+stamp+'.service'
         output = WORK / stamp
         price = save(WORK / ('PRICE_'+stamp+'.json'), dict(roster=save(WORK / ('ROSTER_'+stamp+'.json'), roster),
                      room=room, caps=caps, margin=margin, fits=fit))
@@ -173,6 +182,7 @@ def main():
     elif args.action == 'build':
         result = book(api)
     else:
+        need(OP != SNAPSHOT_OP, 'use the generation-checked snapshot controller')
         completion = api['read'](api['ref'](WORK / 'BUILD.json'))
         confirm(api, completion['ticket'])
         binary = str(TOOL / 'retire'); os.execv(binary, [binary, '--'+args.action+'-fallback168'])

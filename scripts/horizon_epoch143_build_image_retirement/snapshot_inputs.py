@@ -1,0 +1,107 @@
+"""Check and retire one closed bootstrap after a live origin and masked complete-roster proof."""
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import runpy
+import stat
+import subprocess
+import time
+
+RT=Path('/var/lib/jetstreamer/horizon_runtime_data')
+BASE=RT/'root-0156-build-image-retirement-review-20261129-v1'
+OP=BASE/'snapshot-inputs-operator-v1'
+WORK=BASE/'snapshot-inputs-build-v1'
+TOOL=BASE/'snapshot-inputs-tools-v1'
+PRICE=RT/'epoch169-from-73286733-20261129-v1/input-operator-v1/stage.py'
+CREDENTIALS=Path('/home/sol/.jetstreamer-private/next-170-169-bootstrap-20261128.lIpsC5N8/epoch-169-input/BOOTSTRAP_CUSTODY.json')
+NAMES={168:'snapshot-72994766-B9ETcpnA6DWUEweDVfBTjqJjXML6GmHdbtXWZKBZEZ6J.tar.zst',199:'snapshot-86397997-2Qqd3vyqYQByQGbmzyXE9GgG5X5C3xRUSFSdDnsiBSaw.tar.zst'}
+DIRS={168:Path('/home/sol/.jetstreamer-private/epoch168-tail-source-20261126.IsliDR5k/gcs-tail-pair.Ify3Ueef'),199:RT/'epoch199-hourly-tail-source-20261126-v1/inputs'}
+M=1<<20
+
+
+def need(ok,message):
+    if not ok: raise ValueError(message)
+
+
+def origin(api,epoch):
+    if epoch==168:
+        old=api['fixed'](RT/'epoch168-tail-authenticated-source-20261126-v1/AUTHENTICATED_INPUT_CUSTODY.json','04a7aed3cf2bfa2f392f13fcac8332f882587f23607eae27323efd87e33d3865')['bootstrap']
+    else:
+        old=api['fixed'](DIRS[199].parent/'gcs-metadata.json','8c26c4f809a8784a2ba7bc40187672adb6d088747fe5f466928947221a7afe28')
+    cred=api['fixed'](CREDENTIALS,'2f14031b351b0d98471e65fc47c90a09b7889fcbf69aee60910d25da61da5ad6')
+    need(api['ref'](Path(cred['gcloud_bin']))['sha256']==cred['gcloud_bin_sha256'], 'GCS CLI changed')
+    uri='gs://'+old['bucket']+'/'+old['name']+'#'+old['generation']
+    cmd=['/usr/sbin/runuser','-u','sol','--','/usr/bin/env','CLOUDSDK_CONFIG=/home/sol/.config/gcloud','CLOUDSDK_CORE_DISABLE_FILE_LOGGING=true','CLOUDSDK_CORE_DISABLE_PROMPTS=true',cred['gcloud_bin'],'--account',cred['gcloud_account'],'--billing-project',cred['billing_project'],'storage','objects','describe',uri,'--format=json']
+    current=json.loads(subprocess.check_output(cmd,timeout=30))
+    keys=('bucket','name','size','generation','md5_hash','crc32c_hash')
+    need(all(current[k]==old[k] for k in keys),'restore metadata differs for '+uri)
+    return {k:current[k] for k in keys}
+
+
+def projection(api):
+    # Bind to the installed price and writer, not a cached price or previous board sample.
+    (pv,provider),(wv,writer)=api['current']()
+    pp=api['package'](provider);wp=api['ref'](writer)
+    q=runpy.run_path(str(provider/'capacity.py'))['complete_roster'](False,active143_for_retry=True)
+    latest=max(RT.glob('root*/ROOT_COMPLETE_OPERATIONAL_FLEET.json'),key=lambda p:p.stat().st_mtime_ns)
+    need(q['package']==pp and q['writer']==wp and q['fleet']==api['ref'](latest) and not q['resource_credit_bytes'] and not q['preparation_only'],'stale or incomplete roster')
+    fleet=api['read'](q['fleet']);need(fleet['owner']=='/root','unexpected campaign owner')
+    active=api['read'](wp);program=Path(active['new']['program']); ready=api['read'](active['ready']);need(ready['package']==api['package'](program.parent),'writer package changed')
+    env=runpy.run_path(str(program)); protected,terminal=env['transition_v'+str(wv)].native_assignments(fleet)
+    actors=sorted([r['unit'],r['invocation_id']] for r in q['base_169']['native']['observed_actors'])
+    inventory=api['read'](fleet['authenticated_inventory']);rows={r['epoch']:r for r in inventory['entries'] if r['epoch'] in NAMES}
+    need(len(rows)==2 and all(row['state']=='ready-pair' for row in rows.values()) and env['FAILED166_VERSION']==wv and api['current']()==((pv,provider),(wv,writer)), 'publication or active writer changed')
+    return dict(price=pp,writer=wp,fleet=q['fleet'],inventory=fleet['authenticated_inventory'],ready=rows,actor_ids=actors,protected={unit:row['iid'] for unit,row in protected.items()},terminal=terminal,resource_credit=q['resource_credit_bytes'],guard_floor=q['guard_floor'])
+
+
+def mask(epoch):
+    need(os.readlink('/proc/self/ns/mnt')!=os.readlink('/proc/1/ns/mnt'), 'private mount namespace required')
+    parents=[DIRS[epoch]]
+    if epoch==199:
+        parents.append(Path('/home/sol/.jetstreamer-private/horizon-root-runtime-data')/DIRS[199].relative_to(RT))
+    def mount(*args):subprocess.run(['/usr/bin/mount',*args],check=True)
+    # All scratch mount points and whiteouts are private to this namespace.
+    mount('-t','tmpfs','-o','size=8M,noswap,mode=0700','tmpfs','/tmp')
+    for index,folder in enumerate(parents):
+        if not (folder/NAMES[epoch]).exists():continue
+        stash=Path('/tmp')/str(index);stash.mkdir(mode=0o700);mount('--bind',str(folder),str(stash))
+        st=folder.stat();mount('-t','tmpfs','-o',f'size=2M,noswap,mode={st.st_mode&0o777:o},uid={st.st_uid},gid={st.st_gid}','tmpfs',str(folder))
+        for src in stash.iterdir():
+            if src.name==NAMES[epoch]:continue
+            dst=folder/src.name
+            if src.is_symlink():dst.symlink_to(os.readlink(src));continue
+            if src.is_dir():dst.mkdir()
+            else:need(src.is_file(),'unexpected sibling '+str(src));dst.touch()
+            mount('--bind',str(src),str(dst))
+    need(all(not (p/NAMES[epoch]).exists() for p in parents),'candidate alias remained visible')
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('action',choices=['origin','check','apply','masked']);parser.add_argument('epoch',type=int,choices=[168,199]);args=parser.parse_args();os.umask(0o077)
+    need(os.geteuid()==0 and Path(__file__).resolve()==OP/'snapshot_inputs.py','call the sealed root operator')
+    need(hashlib.sha256(PRICE.read_bytes()).hexdigest()=='33802a8957c544b1903aed2dbef670cd576b5202013d0fad1d6c661966f51d00','price adapter source changed')
+    api=runpy.run_path(str(PRICE)); api['package'](OP)
+    if args.action=='origin':return origin(api,args.epoch)
+    if args.action=='masked':mask(args.epoch);return projection(api)
+    builder=runpy.run_path(str(OP/'dispatch_fallback168.py')); api['package'](TOOL)
+    result=api['read'](api['ref'](WORK/'BUILD.json'));builder['confirm'](api,result['ticket'])
+    prefix='epoch'+str(args.epoch)+'-snapshot'
+    with api['LOCK'].open('rb') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        complete=WORK/(prefix+'-unlink-complete.json'); previous=WORK/(prefix+'-check.json')
+        if complete.exists():
+            done=api['read'](api['ref'](complete));need(done['path']==str(DIRS[args.epoch]/NAMES[args.epoch]) and not os.path.lexists(done['path']) and done['removed_allocated_bytes']=={199:8022323200,168:2106802176}[args.epoch], 'incomplete previous custody');return api['ref'](complete)
+        if args.action=='check' and previous.exists():return api['ref'](previous)
+        remote=origin(api,args.epoch)
+        before=projection(api);start=time.time()
+        checked=json.loads(subprocess.check_output(['/usr/bin/unshare','--mount','--propagation','private','--','/usr/bin/python3','-IB',str(OP/'snapshot_inputs.py'),'masked',str(args.epoch)],timeout=90))
+        need(checked==json.loads(json.dumps(before)),'registered price, actors or cadence changed with the cache absent')
+        proof=api['save'](WORK/('QUALIFIED_'+str(time.time_ns())+'.json'),dict(unix=int(time.time()),epoch=args.epoch,remote=remote,ready=before['ready'][args.epoch],projection=before,masked_price_and_writer=True,mask_seconds=time.time()-start))
+        binary=TOOL/'retire';subprocess.run([str(binary),'--'+args.action+'-snapshot',str(args.epoch),proof['path'],proof['sha256']],check=True,pass_fds=(lock.fileno(),),env=dict(os.environ,HORIZON_SNAPSHOT_OPERATION_FD=str(lock.fileno())))
+        return api['ref'](complete if args.action=='apply' else previous)
+
+
+if __name__=='__main__': print(json.dumps(main(),sort_keys=True),flush=True)
