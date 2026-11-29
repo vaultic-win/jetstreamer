@@ -15,6 +15,7 @@ BASE=RT/'root-0156-build-image-retirement-review-20261129-v1'
 OP=BASE/'snapshot-inputs-operator-v1'
 WORK=BASE/'snapshot-inputs-build-v1'
 TOOL=BASE/'snapshot-inputs-tools-v1'
+CONTROLLER=BASE/'snapshot-inputs-controller-v2'
 PRICE=RT/'epoch169-from-73286733-20261129-v1/input-operator-v1/stage.py'
 CREDENTIALS=Path('/home/sol/.jetstreamer-private/next-170-169-bootstrap-20261128.lIpsC5N8/epoch-169-input/BOOTSTRAP_CUSTODY.json')
 NAMES={168:'snapshot-72994766-B9ETcpnA6DWUEweDVfBTjqJjXML6GmHdbtXWZKBZEZ6J.tar.zst',199:'snapshot-86397997-2Qqd3vyqYQByQGbmzyXE9GgG5X5C3xRUSFSdDnsiBSaw.tar.zst'}
@@ -54,7 +55,9 @@ def projection(api):
     actors=sorted([r['unit'],r['invocation_id']] for r in q['base_169']['native']['observed_actors'])
     inventory=api['read'](fleet['authenticated_inventory']);rows={r['epoch']:r for r in inventory['entries'] if r['epoch'] in NAMES}
     need(len(rows)==2 and all(row['state']=='ready-pair' for row in rows.values()) and env['FAILED166_VERSION']==wv and api['current']()==((pv,provider),(wv,writer)), 'publication or active writer changed')
-    return dict(price=pp,writer=wp,fleet=q['fleet'],inventory=fleet['authenticated_inventory'],ready=rows,actor_ids=actors,protected={unit:row['iid'] for unit,row in protected.items()},terminal=terminal,resource_credit=q['resource_credit_bytes'],guard_floor=q['guard_floor'])
+    return dict(price=pp,writer=wp,fleet=q['fleet'],inventory=fleet['authenticated_inventory'],ready=rows,actor_ids=actors,protected={unit:row['iid'] for unit,row in protected.items()},terminal=terminal,resource_credit=q['resource_credit_bytes'],installed_floors=q['observed_sibling_guard_floors'],
+                floor_headroom=q['available_home']-q['guard_floor'],required_above_floor=q['required_home']-q['guard_floor'],
+                native_measurements={k:q[k] for k in ('available_home','guard_floor','required_home')})
 
 
 def mask(epoch):
@@ -81,9 +84,9 @@ def mask(epoch):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('action',choices=['origin','check','apply','masked']);parser.add_argument('epoch',type=int,choices=[168,199]);args=parser.parse_args();os.umask(0o077)
-    need(os.geteuid()==0 and Path(__file__).resolve()==OP/'snapshot_inputs.py','call the sealed root operator')
+    need(os.geteuid()==0 and Path(__file__).resolve()==CONTROLLER/'snapshot_inputs.py','call the sealed root operator')
     need(hashlib.sha256(PRICE.read_bytes()).hexdigest()=='33802a8957c544b1903aed2dbef670cd576b5202013d0fad1d6c661966f51d00','price adapter source changed')
-    api=runpy.run_path(str(PRICE)); api['package'](OP)
+    api=runpy.run_path(str(PRICE)); api['package'](CONTROLLER); need(api['package'](OP)['sha256']=='b2932354ea3a66090865efc437076db6ffc9ecf2ca92e64cac6badf7bac2eb5c','different sealed compiler operator')
     if args.action=='origin':return origin(api,args.epoch)
     if args.action=='masked':mask(args.epoch);return projection(api)
     builder=runpy.run_path(str(OP/'dispatch_fallback168.py')); api['package'](TOOL)
@@ -97,9 +100,13 @@ def main():
         if args.action=='check' and previous.exists():return api['ref'](previous)
         remote=origin(api,args.epoch)
         before=projection(api);start=time.time()
-        checked=json.loads(subprocess.check_output(['/usr/bin/unshare','--mount','--propagation','private','--','/usr/bin/python3','-IB',str(OP/'snapshot_inputs.py'),'masked',str(args.epoch)],timeout=90))
-        need(checked==json.loads(json.dumps(before)),'registered price, actors or cadence changed with the cache absent')
-        proof=api['save'](WORK/('QUALIFIED_'+str(time.time_ns())+'.json'),dict(unix=int(time.time()),epoch=args.epoch,remote=remote,ready=before['ready'][args.epoch],projection=before,masked_price_and_writer=True,mask_seconds=time.time()-start))
+        checked=json.loads(subprocess.check_output(['/usr/bin/unshare','--mount','--propagation','private','--','/usr/bin/python3','-IB',str(CONTROLLER/'snapshot_inputs.py'),'masked',str(args.epoch)],timeout=90))
+        baseline=json.loads(json.dumps(before))
+        changed=[k for k in sorted(set(baseline)|set(checked)) if k!='native_measurements' and baseline.get(k)!=checked.get(k)]
+        if changed:
+            diff=api['save'](WORK/('MASK_DIFFERENCE_'+str(time.time_ns())+'.json'),dict(changed=changed,before=baseline,masked=checked,epoch=args.epoch))
+            raise ValueError('masked projection differs at '+','.join(changed)+'; evidence '+diff['path'])
+        proof=api['save'](WORK/('QUALIFIED_'+str(time.time_ns())+'.json'),dict(unix=int(time.time()),epoch=args.epoch,remote=remote,ready=before['ready'][args.epoch],projection=before,masked_measurements=checked['native_measurements'],masked_price_and_writer=True,mask_seconds=time.time()-start))
         binary=TOOL/'retire';subprocess.run([str(binary),'--'+args.action+'-snapshot',str(args.epoch),proof['path'],proof['sha256']],check=True,pass_fds=(lock.fileno(),),env=dict(os.environ,HORIZON_SNAPSHOT_OPERATION_FD=str(lock.fileno())))
         return api['ref'](complete if args.action=='apply' else previous)
 
