@@ -59,7 +59,7 @@ const HANDOFF_UPLOAD_257: (&str, &str) = (
 const OWNER_FIELDS: &str = "Id,LoadState,ActiveState,SubState,InvocationID,MainPID,NRestarts,Result,Job,Restart,KillMode,Delegate,ControlGroup,MemoryMax,MemorySwapMax,ExecStart,AllowedCPUs";
 const GUARD_FIELDS: &str =
     "Id,LoadState,ActiveState,SubState,InvocationID,Unit,MemoryMax,ExecStart";
-const KNOWN_GUARDS: [(u64, &str); 10] = [
+const KNOWN_GUARDS: [(u64, &str); 11] = [
     (226, "horizon-guard-226-checkpoint-continuation-extract-v3"),
     (230, "horizon-230-middle-protective-v1"),
     (252, "horizon-252-regional-singleton-protective-v1"),
@@ -67,6 +67,7 @@ const KNOWN_GUARDS: [(u64, &str); 10] = [
     (260, replay260::GUARD),
     (261, "horizon-261-singleton-protective-v1"),
     (262, "horizon-262-singleton-protective-v1"),
+    (263, replay263::GUARD),
     (266, OVERLAP_266.guard),
     (288, "horizon-288-full-shrink-debt-protective-v1"),
     (296, "horizon-296-full-retry-protective-v1"),
@@ -136,9 +137,10 @@ const CLAIM_261: (&str, &str) = (
 );
 const UPLOAD_261_MEMORY: u64 = 64 << 30;
 const UPLOAD_261_DISK: u64 = 1 << 30;
-const REGISTERED_REPLAYS: [ReplayRegistration; 5] = [
+const REGISTERED_REPLAYS: [ReplayRegistration; 6] = [
     replay258::REGISTRATION,
     replay260::REGISTRATION,
+    replay263::REGISTRATION,
     replay296::REGISTRATION,
     ReplayRegistration {
         epoch: 262,
@@ -961,12 +963,23 @@ fn live_replay(n: &mut Native, spec: &ReplayRegistration) -> Result<LiveReplay> 
             }
             _ => {}
         }
-        let inputs = inputs_ref.sealed()?;
-        let node = binding(if epoch == replay258::EPOCH {
-            &inputs["inputs"][node_key]
+        let node = if epoch == replay263::EPOCH {
+            replay263::check_live_binding(
+                &registered,
+                &profile_ref,
+                &profile,
+                &admission,
+                &admitted_fit,
+                &inputs_ref,
+            )?
         } else {
-            &inputs[node_key]
-        })?;
+            let inputs = inputs_ref.sealed()?;
+            binding(if epoch == replay258::EPOCH {
+                &inputs["inputs"][node_key]
+            } else {
+                &inputs[node_key]
+            })?
+        };
         (
             node,
             &profile["worker_root"],
@@ -986,27 +999,27 @@ fn live_replay(n: &mut Native, spec: &ReplayRegistration) -> Result<LiveReplay> 
     let sample = sample_ref.json()?;
     let guard_plan_ref = Bound::new(text(&sample, "plan")?, text(&sample, "plan_sha256")?);
     let guard_plan = guard_plan_ref.sealed()?;
-    if unit == replay296::UNIT {
+    if matches!(unit, replay263::UNIT | replay296::UNIT) {
         let cg = Path::new("/sys/fs/cgroup/system.slice").join(unit);
         ensure!(
             units::parse_cpu_list(&fs::read_to_string(cg.join("cpuset.cpus.effective"))?)?
-                == units::parse_cpu_list(replay296::CPUS)?,
-            "epoch 296 effective producer CPUs changed"
+                == units::parse_cpu_list(cpus)?,
+            "epoch {epoch} effective producer CPUs changed"
         );
         let argv = profile["argv"]
             .as_array()
-            .context("epoch 296 replay arguments")?;
+            .with_context(|| format!("epoch {epoch} replay arguments"))?;
         let mut expected_argv = Vec::new();
         for argument in argv {
             expected_argv
-                .extend_from_slice(argument.as_str().context("epoch 296 argument")?.as_bytes());
+                .extend_from_slice(argument.as_str().context("replay argument")?.as_bytes());
             expected_argv.push(0);
         }
         ensure!(
             fs::read(format!("/proc/{pid}/cmdline"))? == expected_argv
                 && handoff["admission"] == registered["admission"]
                 && handoff["guard_plan"] == json!(guard_plan_ref),
-            "epoch 296 replay command or handoff differs from the bound invocation"
+            "epoch {epoch} replay command or handoff differs from the bound invocation"
         );
     }
     let floor = num(&admission, "guard_minimum_free_bytes")?;
@@ -3455,6 +3468,7 @@ fn measure(
         "active_replay_258_registration":live_replays.get(&258).filter(|r| r.unit == replay258::UNIT).map(|r| &r.reference),
         "active_restore_260_registration":live_replays.get(&260).filter(|r| r.unit == RESTORE_260.unit).map(|r| &r.reference),
         "active_replay_260_registration":live_replays.get(&260).filter(|r| r.unit == replay260::UNIT).map(|r| &r.reference),
+        "active_replay_263_registration":live_replays.get(&263).filter(|r| r.unit == replay263::UNIT).map(|r| &r.reference),
         "closed_delivery_257":closed_257,
         "active_holding_296_launch":active_holding_296.as_ref().map(|holding| &holding.launch),
         "active_accounts_288_launch":active_accounts_288.as_ref().map(|row| &row.launch),

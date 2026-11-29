@@ -2,6 +2,28 @@
 use super::*;
 
 pub(super) const ROSTER_SCHEMA: &str = "foundation-epoch263-full-replay-roster-binding-v1";
+pub(super) const EPOCH: u64 = 263;
+pub(super) const UNIT: &str = "horizon-qualify-263-singleton-v1.service";
+pub(super) const GUARD: &str = "horizon-263-singleton-protective-v1";
+pub(super) const REGISTRATION: ReplayRegistration = ReplayRegistration {
+    epoch: EPOCH,
+    unit: UNIT,
+    receipt: (
+        "/var/lib/jetstreamer/horizon263-full-static-replay-v1/cadence-registration.json",
+        "",
+    ),
+    schema: "foundation-epoch263-replay-cadence-registration-v1",
+    node_key: "replay_node",
+    receipt_disk: DISK_RECEIPTS,
+};
+const PROFILE: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon263-full-static-replay-v1/profile.json",
+    "82ce07ec31ac405d9b0f04ea28f21f1058a5dbe13fc8bc461bd04e6166c677e2",
+);
+const NAMESPACE: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon263-full-static-replay-v1/namespace.json",
+    "c7daaeef6a69853911dbad915a635f573b57f674e4bdeb9d8832accb79fbc871",
+);
 const CHECKPOINT: u64 = 114_047_032;
 const LAST: u64 = 114_047_999;
 const INPUTS: &str = "/var/lib/jetstreamer/horizon263-source-qualified-v1";
@@ -12,6 +34,45 @@ pub(super) fn restore_receipt() -> Bound {
         "/var/lib/jetstreamer/horizon262-foundation-roster-263-restore-v493-v3/restore-completion.json",
         "100747555d006ca78adf594f4f07d4d4c392b8cbdd9fca831f03f225471a4c87",
     )
+}
+
+pub(super) fn check_live_binding(
+    registration: &Value,
+    profile_ref: &Bound,
+    profile: &Value,
+    admission: &Value,
+    fit: &Value,
+    inputs: &Bound,
+) -> Result<Bound> {
+    let source = bootstrap_263_intake()?;
+    let restore = json!(restore_receipt());
+    let namespace_ref = Bound::new(NAMESPACE.0, NAMESPACE.1);
+    let namespace = namespace_ref.sealed()?;
+    let quoted = &fit["full_replay_quote"];
+    ensure!(
+        *profile_ref == Bound::new(PROFILE.0, PROFILE.1)
+            && *inputs == source
+            && namespace["profile"] == json!(profile_ref)
+            && namespace["private_state_writable"] == true
+            && namespace["host_guard_sees_empty_placeholders"] == true
+            && namespace["worker_started"] == false
+            && profile["schema"] == "foundation-epoch263-full-static-producer-profile-v1"
+            && profile["unit"] == UNIT
+            && profile["bootstrap_restore"] == restore
+            && registration["profile"] == admission["profile"]
+            && registration["worker"] == profile["worker"]
+            && admission["namespace"] == json!(namespace_ref)
+            && fit["schema"] == ROSTER_SCHEMA
+            && fit["epoch"] == EPOCH
+            && quoted["inputs"] == json!(source)
+            && quoted["bootstrap_restore"] == restore
+            && quoted["whole_tree_bytes"] == profile["maximum_root_physical_bytes"]
+            && quoted["producer_memory_bytes"] == profile["maximum_memory_bytes"]
+            && units::parse_cpu_list(text(&fit["capacity"], "cpus")?)?
+                == units::parse_cpu_list(text(profile, "allowed_cpus")?)?,
+        "epoch 263 guarded replay differs from its qualified inputs, namespace or admission"
+    );
+    binding(&profile["replay_node"])
 }
 
 pub(super) fn quote() -> Result<FullReplayQuote> {
