@@ -18,18 +18,18 @@ from qualify_checkpoint169 import cases
 from qualify_fifth162_retry import compare_assignments
 
 
-def repeated_projection(peer, writer, scratch):
+def repeated_projection(peer, writer, scratch, route=ROUTE):
     iid = "3" * 32
-    actor = {"producer_unit": ROUTE.unit, "producer_invocation_id": iid}
+    actor = {"producer_unit": route.unit, "producer_invocation_id": iid}
     held = save(scratch / "PROJECTION_FIXTURE_HELD.json", actor)
-    row = dict(epoch=169, phase="worker", unit={"Id": ROUTE.unit, "InvocationID": iid}, actor=actor,
+    row = dict(epoch=169, phase="worker", unit={"Id": route.unit, "InvocationID": iid}, actor=actor,
                held_owner=held, producer_invocation_id=iid, canonical_replay_claimed=False,
                archive_publication_authorized=False, resource_credit_bytes=0)
     sibling = {"epoch": 170}
-    fleet = {ROUTE.field: row, "actual_active_private_diagnostics": [sibling, row]}
+    fleet = {route.field: row, "actual_active_private_diagnostics": [sibling, row]}
     expected = {"actual_active_private_diagnostics": [sibling]}
     def held_actor(path):
-        need(path == ROUTE.base / "split-v1/HELD_OWNER.json", "price opened another held owner")
+        need(path == route.base / "split-v1/HELD_OWNER.json", "price opened another held owner")
         return actor, held
     def price_view(value):
         return peer["prior_fleet"]({"read": held_actor}, value)
@@ -44,7 +44,7 @@ assert route.UNIT == sys.argv[2]
 fleet = json.load(sys.stdin)
 once = route.legacy_fleet(fleet)
 print(json.dumps([once, route.legacy_fleet(once)]))"""
-    output = subprocess.check_output([sys.executable, "-IB", "-c", code, str(writer / "status_cycle.py"), ROUTE.unit],
+    output = subprocess.check_output([sys.executable, "-IB", "-c", code, str(writer / "status_cycle.py"), route.unit],
                                      input=json.dumps(fleet).encode(), timeout=60)
     need(json.loads(output) == [expected, expected], "169 writer projection lost the sibling or retained an active row")
     return True

@@ -19,11 +19,14 @@ ROUTES = {
 def first(iid, transactions=False, *, bootstrap_slot=73_252_243, retry=False, third=False):
     if retry and third:
         raise ValueError("select one checkpoint attempt")
-    if (retry or third) and bootstrap_slot != 73_265_924:
+    if third and bootstrap_slot != 73_265_924 or retry and bootstrap_slot not in (73_265_924,73_272_879):
         raise ValueError("no retry is registered for this checkpoint")
     pin, prefix, label = ROUTES[bootstrap_slot]
     attempt = "v2" if retry else "v1"
-    if retry:
+    if retry and bootstrap_slot == 73_272_879:
+        pin = "6a572e65337eb043cf18b571a03fd16cfadff3532fd59d013f2c420884cf5582"
+        prefix, label = "CHECKPOINT169_73272879_POSTGUARD", "checkpoint-73272879-postguard"
+    elif retry:
         pin = "eb5a064188cd74f45872f9dc50bda1fa5a56dad4d89cea477d59b0de2edcb302"
         prefix, label = "CHECKPOINT169_RETRY", "checkpoint-73265924-retry"
     if third:
