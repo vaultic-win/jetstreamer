@@ -1,4 +1,4 @@
-"""Qualify the unchanged P75/V106 packages against the closed 169 checkpoint and the current 162 owner."""
+"""Qualify the P75/V106 retry packages against the closed 169 checkpoint and the current 162 owner."""
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -12,6 +12,8 @@ import closed169_retry_peers as peers
 PACKET=Path('/home/sol/.jetstreamer-private/epoch170-73794079-retry-20261129.gIuJbMkD')
 FIXTURE=PACKET/'qualify_p75_v106.py'
 CONTROL=PACKET/'control_retry170.py'
+TIMER_BUNDLE=dict(path=str(PACKET/'CANDIDATE_P75_V106_POST169_TIMER.json'),
+                  sha256='86fe19a0d78ca54d85d12d121c8d8ef3465b2852ff60c968f2de27c0657de78c')
 OUTPUT=PACKET/'QUALIFIED_P75_V106_POST169.json'
 
 
@@ -26,7 +28,8 @@ def instrument(fixture):
               '6174d5f8a0dab07f0d084dc96653d7691c2918002a2ef2ae89463eb99837b613')
     raw=path.read_bytes()
     if sha256(raw).hexdigest()!=expected:raise ValueError('different original '+str(path))
-    text=raw.decode()
+    old_bundle = 'BUNDLE = dict(path=str(CONTROL/"ROOT_CANDIDATE_PACKAGES_P74_V105.json"),\n              sha256="153e868a8afe327a10c631b2411a50b96fd2d30044c97316aa59e05798363c0e")'
+    text=replace(raw.decode(),old_bundle,'BUNDLE = '+repr(TIMER_BUNDLE))
     if fixture:
         begin=text.index('def peer_identity(');end=text.index('def book_workerless_fixture',begin)
         text=text[:begin]+"peer_identity = peers.peer_identity\n\n\n"+text[end:]
