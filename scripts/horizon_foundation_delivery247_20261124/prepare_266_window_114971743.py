@@ -21,6 +21,7 @@ CADENCE_LOCK = STATE / "horizon-seven-publication-controller-v222/cycle.lock"
 @dataclass(frozen=True)
 class Window:
     predecessor_first: int
+    predecessor_run_slot: int
     bootstrap: int
     terminal: int
     invocation: str
@@ -63,7 +64,7 @@ class Window:
 
     @property
     def run_root(self):
-        return Path(f"/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-{self.bootstrap}-v1")
+        return Path(f"/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-{self.predecessor_run_slot}-v1")
 
     @property
     def unit(self):
@@ -72,7 +73,7 @@ class Window:
 
 WINDOWS = {
     114_971_743: Window(
-        predecessor_first=114_961_314, bootstrap=114_966_869, terminal=114_971_743,
+        predecessor_first=114_961_314, predecessor_run_slot=114_966_869, bootstrap=114_966_869, terminal=114_971_743,
         invocation="2d4a37604c694c1fa301efee59c8d3e6",
         launch_sha="54b827cc1f19e0a49650ad081022e14e4848aa78c38d550c4118dc3d273a56ed",
         metadata_sha="467c39c39d762138955cf4e7f0eae860353381731fab10dd4e4a068a65a1da12",
@@ -82,7 +83,7 @@ WINDOWS = {
         terminal_generation="1641767208210212", terminal_bytes=15_769_535_089,
     ),
     114_977_106: Window(
-        predecessor_first=114_966_870, bootstrap=114_971_743, terminal=114_977_106,
+        predecessor_first=114_966_870, predecessor_run_slot=114_971_743, bootstrap=114_971_743, terminal=114_977_106,
         invocation="a438e6f29a764d66ae0eb8de2535fe25",
         launch_sha="9165d93373889339c01116e1652816551889bb04bf962ffd7eb712f98a48098d",
         metadata_sha="1cbdb81cad82ebdd91c938ba1bec225b8fb370abbb03e13df23d3b289046b3ad",
@@ -92,7 +93,7 @@ WINDOWS = {
         terminal_generation="1641767208933713", terminal_bytes=15_803_588_060,
     ),
     114_982_600: Window(
-        predecessor_first=114_971_744, bootstrap=114_977_106, terminal=114_982_600,
+        predecessor_first=114_971_744, predecessor_run_slot=114_977_106, bootstrap=114_977_106, terminal=114_982_600,
         invocation="e2bcd8f434dd4b9db4eed0af249d4c3e",
         launch_sha="d2f7e81b19042a9c367af07342be8ebcd649d482b1915df6e59ee88e9b92ca4f",
         metadata_sha="7f0b2e14ee594587f8624fbf9d6a4fae830a64a8a14a53379a48004ec2127724",
@@ -100,6 +101,16 @@ WINDOWS = {
         prior_source_sha="1cbdb81cad82ebdd91c938ba1bec225b8fb370abbb03e13df23d3b289046b3ad",
         bootstrap_generation="1641767208933713", bootstrap_bytes=15_803_588_060,
         terminal_generation="1641767214660434", terminal_bytes=15_842_297_251,
+    ),
+    114_988_960: Window(
+        predecessor_first=114_977_107, predecessor_run_slot=114_982_600, bootstrap=114_982_600, terminal=114_988_960,
+        invocation="2ba0e0eca3bc460aa03142e2403ee432",
+        launch_sha="0acb9de64f1f1aa560d6684da1d9ac2a2e1e0b86f8efdd9ff7ea7252868042b2",
+        metadata_sha="fb0152872a35955d27441818a3c9387cb4601e943a6e3135685de0eeeded2254",
+        names_sha="d628d4b1d5801bdebe59739658a488196928dc52eb508d639cd481ac9fa2ef57",
+        prior_source_sha="7f0b2e14ee594587f8624fbf9d6a4fae830a64a8a14a53379a48004ec2127724",
+        bootstrap_generation="1641767214660434", bootstrap_bytes=15_842_297_251,
+        terminal_generation="1641767218592431", terminal_bytes=15_874_347_369,
     ),
 }
 BASE58 = re.compile(r"[1-9A-HJ-NP-Za-km-z]{32,44}")
