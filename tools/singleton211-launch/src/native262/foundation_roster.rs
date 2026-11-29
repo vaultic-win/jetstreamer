@@ -20,7 +20,7 @@ use focused::{
     ADJACENT_230, FEATURE_296, FIRST_7871_230, FOLLOWING_WINDOW_266, FOLLOWING_WINDOW_266_RETRY, GAP_230, HOURLY_230, LOADER_296, NEXT_V1627_230, OVERLAP_266,
     NEXT_HOURLY_266, NEXT_HOURLY_266_EXCLUSIVE, OVERLAP_266_EXCLUSIVE, PREDECESSOR_266, RESTORE_258, RESTORE_260, RETRY_NEXT_V1627_230, SCOPES, SECOND_HOURLY_230,
     SUCCESSOR_REPLAY_230, SUCCESSOR_WINDOW_266, WINDOW_266,
-    TRACE_296, V1627_230, WINDOW_114961313, WINDOW_114966869, WINDOW_114971743, WINDOW_114977106, WINDOW_114982600,
+    TRACE_296, V1627_230, WINDOW_114961313, WINDOW_114966869, WINDOW_114971743, WINDOW_114977106, WINDOW_114982600, WINDOW_114988960,
 };
 mod suffix226;
 mod vote_boundary;
@@ -1924,6 +1924,9 @@ fn measure(
         Some(Quote::Focused(scope, _)) if scope.unit == WINDOW_114982600.unit => {
             Some(&WINDOW_114977106)
         }
+        Some(Quote::Focused(scope, _)) if scope.unit == WINDOW_114988960.unit => {
+            Some(&WINDOW_114982600)
+        }
         _ => None,
     };
     let hourly_replay_266_drain = hourly_replay_predecessor
@@ -2352,7 +2355,7 @@ fn measure(
         closed_predecessor_266 = Some((rows.remove(index), proof));
     }
     if quote.is_some() && !live_replays.contains_key(&266) {
-        for spec in [&WINDOW_266, &SUCCESSOR_WINDOW_266, &FOLLOWING_WINDOW_266_RETRY, &NEXT_HOURLY_266, &WINDOW_114961313, &WINDOW_114966869, &WINDOW_114971743, &WINDOW_114977106, &WINDOW_114982600] {
+        for spec in [&WINDOW_266, &SUCCESSOR_WINDOW_266, &FOLLOWING_WINDOW_266_RETRY, &NEXT_HOURLY_266, &WINDOW_114961313, &WINDOW_114966869, &WINDOW_114971743, &WINDOW_114977106, &WINDOW_114982600, &WINDOW_114988960] {
             if let Some(index) = rows.iter().position(|row| {
                 row["epoch"] == 266 && row["producer"]["Id"] == spec.unit
             }) && let Some(proof) = focused::window_266_drained(n, spec, Some(&rows[index]))?
@@ -2678,7 +2681,7 @@ fn measure(
     ];
     for replay in live_replays.values() {
         require_disjoint_cpus(epoch, exclusive, replay.unit, &replay.owner)?;
-        if [NEXT_HOURLY_266.unit, WINDOW_114961313.unit, WINDOW_114966869.unit, WINDOW_114971743.unit, WINDOW_114977106.unit, WINDOW_114982600.unit].contains(&replay.unit) {
+        if [NEXT_HOURLY_266.unit, WINDOW_114961313.unit, WINDOW_114966869.unit, WINDOW_114971743.unit, WINDOW_114977106.unit, WINDOW_114982600.unit, WINDOW_114988960.unit].contains(&replay.unit) {
             replay296::verify_cpu_group(NEXT_HOURLY_266.cpus, &next_hourly_266_exclusive)?;
             ensure!(
                 exclusive.is_disjoint(&next_hourly_266_exclusive),
@@ -3276,6 +3279,7 @@ fn measure(
         "active_window_114971743_registration":live_replays.get(&266).filter(|replay| replay.unit == WINDOW_114971743.unit).map(|replay| &replay.reference),
         "active_window_114977106_registration":live_replays.get(&266).filter(|replay| replay.unit == WINDOW_114977106.unit).map(|replay| &replay.reference),
         "active_window_114982600_registration":live_replays.get(&266).filter(|replay| replay.unit == WINDOW_114982600.unit).map(|replay| &replay.reference),
+        "active_window_114988960_registration":live_replays.get(&266).filter(|replay| replay.unit == WINDOW_114988960.unit).map(|replay| &replay.reference),
         "active_following_window_266_registration":live_replays.get(&266).filter(|replay| [FOLLOWING_WINDOW_266.unit, FOLLOWING_WINDOW_266_RETRY.unit].contains(&replay.unit)).map(|replay| &replay.reference),
         "active_interval_141_launch":active_interval_141.iter().find(|interval| interval.ordinal() <= 3).map(|interval| &interval.launch),
         "active_interval_141_fourth_launch":active_interval_141.iter().find(|interval| interval.ordinal() == 4).map(|interval| &interval.launch),
@@ -3698,6 +3702,7 @@ pub fn run() -> Result<()> {
                         | "--window-114971743-quote"
                         | "--window-114977106-quote"
                         | "--window-114982600-quote"
+                        | "--window-114988960-quote"
                         | "--predecessor266-quote"
                         | "--bootstrap263-intake-quote"
                         | "--adjacent230-intake-quote"
@@ -3878,6 +3883,7 @@ pub fn run() -> Result<()> {
                         | "--window-114971743-quote"
                         | "--window-114977106-quote"
                         | "--window-114982600-quote"
+                        | "--window-114988960-quote"
                         | "--predecessor266-quote"
                         | "--focused296-quote"
                         | "--trace296-quote"
@@ -3908,6 +3914,7 @@ pub fn run() -> Result<()> {
                 Some("--window-114971743-quote") => &WINDOW_114971743,
                 Some("--window-114977106-quote") => &WINDOW_114977106,
                 Some("--window-114982600-quote") => &WINDOW_114982600,
+                Some("--window-114988960-quote") => &WINDOW_114988960,
                 Some("--predecessor266-quote") => &PREDECESSOR_266,
                 Some("--trace296-quote") => &TRACE_296,
                 Some("--feature296-quote") => &FEATURE_296,

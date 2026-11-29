@@ -1,0 +1,41 @@
+--- a/cycle.py
++++ b/cycle.py
+@@ -360 +359,0 @@
+-    assert release["adapter"]["sha256"] == sealed_226_file(Path(diagnostic296_meter.__file__))["sha256"]
+@@ -364,0 +364,21 @@
++    assert release["prestart_token_probe"] == sealed_226_file(state / "evidence/prestart-token-probe.json")
++    return reference, release
++
++
++def epoch266_window_114988960_release(prior_reference, prior):
++    root = Path("/home/sol/.jetstreamer-private/horizon266-window-114988960-fleet-v1")
++    reference = sealed_226_file(root / "acceptance.json")
++    release = bound(reference)
++    assert release["schema"] == "foundation-epoch266-window-114988960-fleet-release-v1"
++    assert release["fleet_reconcile_only"] and release["admission_authorized"] is False
++    assert release["publication_authorized"] is False
++    assert release["predecessor_acceptance"] == prior_reference
++    assert release["predecessor"] == prior["fleet"] and release["previous_cycle"] == prior["cycle"]
++    assert release["adapter_before"] == prior["adapter"]
++    assert release["cycle"] == sealed_226_file(root / "cycle.py")
++    assert release["adapter"] == sealed_226_file(root / "diagnostic296_meter.py")
++    assert release["adapter"]["sha256"] == sealed_226_file(Path(diagnostic296_meter.__file__))["sha256"]
++    assert release["fleet"]["path"] == str(root / "jetstreamer-r2")
++    _, state, _ = diagnostic296_meter.attempt_paths(diagnostic296_meter.WINDOW_114988960)
++    assert release["preflight"] == sealed_226_file(state / "preflight.json")
++    assert release["preflight"]["sha256"] == diagnostic296_meter.WINDOW_114988960_PREFLIGHT_SHA
+@@ -427,2 +447,6 @@
+-                                _, current_window = epoch266_window_114982600_release(next_ref, next_window)
+-                                assert controller["sha256"] == current_window["cycle"]["sha256"]
++                                current_ref, current_window = epoch266_window_114982600_release(next_ref, next_window)
++                                if controller["sha256"] == current_window["cycle"]["sha256"]:
++                                    assert current_window["adapter"]["sha256"] == sealed_226_file(Path(diagnostic296_meter.__file__))["sha256"]
++                                else:
++                                    _, following_window = epoch266_window_114988960_release(current_ref, current_window)
++                                    assert controller["sha256"] == following_window["cycle"]["sha256"]
+@@ -1672,0 +1697,5 @@
++        following_ref, following_window = epoch266_window_114988960_release(current_ref, current_window)
++        assert publication_handoff.checked_image(following_window["predecessor"]) == str(fleet_image)
++        fleet_image = Path(publication_handoff.checked_image(following_window["fleet"]))
++        diagnostic296_meter.register_window_114988960(plan)
++        add(plan["gates"]["266"], following_ref, following_window["preflight"], following_window["prestart_token_probe"])
