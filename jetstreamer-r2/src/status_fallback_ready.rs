@@ -316,7 +316,7 @@ fn binding(plan: &Plan, plan_bound: &Bound) -> Result<(DeleteIntent, Receipt, Ve
     let anza = plan.schema == ANZA_PLAN_SCHEMA;
     let private_root = if anza {
         ensure!(
-            matches!(plan.epoch, 145 | 168 | 199)
+            matches!(plan.epoch, 145 | 167 | 168 | 199)
                 && plan.operator_intent.is_none()
                 && plan.operator_before.is_none(),
             "invalid Anza cadence status deletion plan"
@@ -404,6 +404,14 @@ fn binding(plan: &Plan, plan_bound: &Bound) -> Result<(DeleteIntent, Receipt, Ve
             archive.remote_sha256_readback && status.jet_size_bytes == archive.archive_length,
             "Anza archive lacks whole-object readback or differs from the status length"
         );
+        if plan.epoch == 167 {
+            ensure!(
+                archive.archive_length == 118_648_483_090
+                    && archive.archive_sha256
+                        == "36794abc2e5d96ea751fee8fc0272ac2facddd0d93b8468bd0ea34c4f8c55460",
+                "different epoch 167 publication"
+            );
+        }
         validate_anza_playback(&archive)?;
     }
     let intent = DeleteIntent {
@@ -641,7 +649,7 @@ mod tests {
     }
 
     #[test]
-    fn anza_ready_scope_accepts_168_and_preserves_plan_gates() {
+    fn anza_ready_scope_accepts_registered_epochs_and_preserves_plan_gates() {
         let evidence = Bound {
             path: "unused.json".into(),
             sha256: "a".repeat(64),
@@ -660,14 +668,14 @@ mod tests {
             deletion_intent: "invalid-relative-path".into(),
             deletion_receipt: "invalid-relative-path".into(),
         };
-        for epoch in [145, 168, 199] {
+        for epoch in [145, 167, 168, 199] {
             plan.epoch = epoch;
             assert_eq!(
                 binding(&plan, &evidence).unwrap_err().to_string(),
                 "invalid fallback deletion evidence filename"
             );
         }
-        plan.epoch = 167;
+        plan.epoch = 166;
         assert_eq!(
             binding(&plan, &evidence).unwrap_err().to_string(),
             "invalid Anza cadence status deletion plan"
