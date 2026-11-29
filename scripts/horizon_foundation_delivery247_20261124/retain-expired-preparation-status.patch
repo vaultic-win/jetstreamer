@@ -1,0 +1,18 @@
+--- a/seven_status.py
++++ b/seven_status.py
+@@ -251,7 +251,14 @@
+                 v.update(preparation)
+             else:
+                 remaining=v['estimated_remaining_millis']-round(delta*1000)
+-                assert remaining>0,(e,'reprice preparation')
++                if remaining <= 0:
++                    record(wd / 'preparation-estimate-expired.json', dict(
++                        epoch=e, previous=previous, observer=obs, sampled_at_utc=clock,
++                        authenticated_unchanged_status=ref(wd / 'before.json'),
++                        estimate_valid=False, remote_mutations=False,
++                    ))
++                    record(mark, old)
++                    return
+                 v['estimated_remaining_millis']=remaining
+                 basis=prior_intent['basis']
+             if e==257:evidence.append(ref(D/'horizon257-v21-terminal-a1/completion.json'))
