@@ -930,6 +930,8 @@ fn window266_scope(command: &str) -> Result<&'static window266::Window> {
         | "finish-window114971743-terminal" => Ok(&window266::WINDOW_114971743),
         "capture-window114977106-exit" | "collect-window114977106-terminal"
         | "finish-window114977106-terminal" => Ok(&window266::WINDOW_114977106),
+        "capture-window114982600-exit" | "collect-window114982600-terminal"
+        | "finish-window114982600-terminal" => Ok(&window266::WINDOW_114982600),
         _ => bail!("unsupported epoch 266 terminal command"),
     }
 }

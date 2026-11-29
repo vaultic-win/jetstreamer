@@ -424,6 +424,19 @@ pub(super) const WINDOW_114977106: Focused = Focused {
     profile_sha: "653f645f78d7c1e5eb62bf70f120e1fe3878847a59adb6245821506c4edaa266",
     ..WINDOW_114971743
 };
+pub(super) const WINDOW_114982600: Focused = Focused {
+    unit: "horizon-qualify-checkpoint-continuation-266-window-114982600-v1.service",
+    guard: "horizon-266-window-114982600-protective-v1",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-114982600-v1",
+    first: 114_977_107,
+    last: 114_982_600,
+    state: "/var/lib/jetstreamer/horizon266-window-114977107-114982600-runtime-v1",
+    preflight_schema: "foundation-epoch266-window-114982600-preflight-v1",
+    preflight_sha: "d97b057c963168949a8ef28aeb477c1f99a1f6813c88a6eadbe5a2e588998b07",
+    profile_sha: "0e0b64f0a45a274363bda60759d57aefdc34c8976c29a644ac5da7a3e2d12c7b",
+    scratch_cap: 12 << 30,
+    ..WINDOW_114977106
+};
 pub(super) const NEXT_HOURLY_266_EXCLUSIVE: &str = "32-39,96-103";
 const NEXT_HOURLY_266_CUSTODY: (&str, &str) = (
     "/var/lib/jetstreamer/horizon266-window-114949778-114955253-static-inputs-v1/custody.json",
@@ -440,6 +453,10 @@ const WINDOW_114971743_CUSTODY: (&str, &str) = (
 const WINDOW_114977106_CUSTODY: (&str, &str) = (
     "/var/lib/jetstreamer/horizon266-window-114971744-114977106-static-inputs-v1/custody.json",
     "56394d9b043c42e685616d7eddf7d61138c1c7eb546e396a8f0699771b89736f",
+);
+const WINDOW_114982600_CUSTODY: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon266-window-114977107-114982600-static-inputs-v1/custody.json",
+    "55ed1aade63355cfc7bc9bd2945b422e995f642bd8fd0d6de1e17569184ab1dd",
 );
 const WINDOW_114966869_CUSTODY: (&str, &str) = (
     "/var/lib/jetstreamer/horizon266-window-114961314-114966869-static-inputs-v1/custody.json",
@@ -507,7 +524,7 @@ pub(super) const FEATURE_296: Focused = Focused {
     profile_sha: "975056b8b99b13a3d43c5b118e9f2a2ba45b2f46f1bcb9f074f0509f28d8620d",
 };
 
-pub(super) const SCOPES: [&Focused; 25] = [
+pub(super) const SCOPES: [&Focused; 26] = [
     &GAP_230,
     &HOURLY_230,
     &SECOND_HOURLY_230,
@@ -530,6 +547,7 @@ pub(super) const SCOPES: [&Focused; 25] = [
     &WINDOW_114966869,
     &WINDOW_114971743,
     &WINDOW_114977106,
+    &WINDOW_114982600,
     &LOADER_296,
     &TRACE_296,
     &FEATURE_296,
@@ -1043,6 +1061,11 @@ pub(super) fn window_266_drained(
             "/var/lib/jetstreamer/horizon266-window-114977106-terminal-v1/evidence/terminal-evidence.json",
             "AorZZVBhV5QwCTCUPb9h2R12Y8eRT8XuQSKvJ1Mo7tcU",
         ),
+        unit if unit == WINDOW_114982600.unit => (
+            None,
+            "/var/lib/jetstreamer/horizon266-window-114982600-terminal-v1/evidence/terminal-evidence.json",
+            "98SMhQ52XTxF65FZAwAoKUtxJ8jCo3ZoanQFzLguo36T",
+        ),
         unit if unit == WINDOW_114966869.unit => (
             None,
             "/var/lib/jetstreamer/horizon266-window-114966869-terminal-v1/evidence/terminal-evidence.json",
@@ -1365,7 +1388,7 @@ impl Focused {
     }
 
     pub(super) fn is_sibling_guard_window_266(&self) -> bool {
-        [NEXT_HOURLY_266.unit, WINDOW_114961313.unit, WINDOW_114966869.unit, WINDOW_114971743.unit, WINDOW_114977106.unit].contains(&self.unit)
+        [NEXT_HOURLY_266.unit, WINDOW_114961313.unit, WINDOW_114966869.unit, WINDOW_114971743.unit, WINDOW_114977106.unit, WINDOW_114982600.unit].contains(&self.unit)
     }
 
     pub(super) fn is_following_window_266(&self) -> bool {
@@ -1431,7 +1454,13 @@ impl Focused {
 
     pub(super) fn window_266_custody(&self) -> Result<Bound> {
         ensure!(self.is_window_266(), "foreign epoch 266 checkpoint window");
-        let ((path, digest), schema, remote) = if self.unit == WINDOW_114977106.unit {
+        let ((path, digest), schema, remote) = if self.unit == WINDOW_114982600.unit {
+            (
+                WINDOW_114982600_CUSTODY,
+                "foundation-epoch266-next-window-bootstrap-private-custody-v1",
+                Some(("1641767208933713", 15_803_588_060_u64)),
+            )
+        } else if self.unit == WINDOW_114977106.unit {
             (
                 WINDOW_114977106_CUSTODY,
                 "foundation-epoch266-next-window-bootstrap-private-custody-v1",

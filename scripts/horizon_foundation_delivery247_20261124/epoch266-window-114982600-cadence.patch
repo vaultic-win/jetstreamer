@@ -1,0 +1,55 @@
+--- a/cycle.py
++++ b/cycle.py
+@@ -340 +339,0 @@
+-    assert release["adapter"]["sha256"] == sealed_226_file(Path(diagnostic296_meter.__file__))["sha256"]
+@@ -348,0 +348,21 @@
++def epoch266_window_114982600_release(prior_reference, prior):
++    root = Path("/home/sol/.jetstreamer-private/horizon266-window-114982600-fleet-v1")
++    reference = sealed_226_file(root / "acceptance.json")
++    release = bound(reference)
++    assert release["schema"] == "foundation-epoch266-window-114982600-fleet-release-v1"
++    assert release["fleet_reconcile_only"] and release["admission_authorized"] is False
++    assert release["publication_authorized"] is False
++    assert release["predecessor_acceptance"] == prior_reference
++    assert release["predecessor"] == prior["fleet"] and release["previous_cycle"] == prior["cycle"]
++    assert release["adapter_before"] == prior["adapter"]
++    assert release["cycle"] == sealed_226_file(root / "cycle.py")
++    assert release["adapter"] == sealed_226_file(root / "diagnostic296_meter.py")
++    assert release["adapter"]["sha256"] == sealed_226_file(Path(diagnostic296_meter.__file__))["sha256"]
++    assert release["fleet"]["path"] == str(root / "jetstreamer-r2")
++    _, state, _ = diagnostic296_meter.attempt_paths(diagnostic296_meter.WINDOW_114982600)
++    assert release["preflight"] == sealed_226_file(state / "preflight.json")
++    assert release["preflight"]["sha256"] == diagnostic296_meter.WINDOW_114982600_PREFLIGHT_SHA
++    assert release["prestart_token_probe"] == sealed_226_file(state / "evidence/prestart-token-probe.json")
++    return reference, release
++
++
+@@ -403,2 +423,6 @@
+-                            _, next_window = epoch266_window_114977106_release(succeeding_ref, succeeding)
+-                            assert controller["sha256"] == next_window["cycle"]["sha256"]
++                            next_ref, next_window = epoch266_window_114977106_release(succeeding_ref, succeeding)
++                            if controller["sha256"] == next_window["cycle"]["sha256"]:
++                                assert next_window["adapter"]["sha256"] == sealed_226_file(Path(diagnostic296_meter.__file__))["sha256"]
++                            else:
++                                _, current_window = epoch266_window_114982600_release(next_ref, next_window)
++                                assert controller["sha256"] == current_window["cycle"]["sha256"]
+@@ -420 +444,12 @@
+-    assert release["configuration"] == sealed_226_file(Path(accounts288_resource.__file__))
++    configuration = sealed_226_file(Path(accounts288_resource.__file__))
++    if release["configuration"] != configuration:
++        successor_path = V / "horizon288-shard-retirement-cadence-v1/acceptance.json"
++        successor_ref = sealed_226_file(successor_path)
++        assert successor_ref["sha256"] == "692c25cb4da17e13478319e01741a71e295ab91abbdfc1cc7b4dd42f307c0cc0"
++        successor = bound(successor_ref)
++        assert successor["schema"] == "foundation-epoch288-shard-retirement-cadence-release-v1"
++        assert successor["previous_release"] == sealed_226_file(document)
++        assert successor["previous_configuration"] == release["configuration"]
++        assert successor["configuration"]["sha256"] == configuration["sha256"]
++        assert successor["capacity_credit_bytes"] == 0 and successor["publication_authorized"] is False
++        assert successor["shard_completions"] == accounts288_resource.retired_shards()
+@@ -1632,0 +1668,5 @@
++        current_ref, current_window = epoch266_window_114982600_release(next_ref, next_window)
++        assert publication_handoff.checked_image(current_window["predecessor"]) == str(fleet_image)
++        fleet_image = Path(publication_handoff.checked_image(current_window["fleet"]))
++        diagnostic296_meter.register_window_114982600(plan)
++        add(plan["gates"]["266"], current_ref, current_window["preflight"], current_window["prestart_token_probe"])
