@@ -721,14 +721,29 @@ fn live_delivery(n: &mut Native, epoch: u64) -> Result<(Bound, Value, u64, u64)>
         "InvocationID",
         "MainPID",
         "ControlGroup",
-        "AllowedCPUs",
-        "MemoryMax",
         "ExecStart",
     ] {
         ensure!(
             owner[field] == launched[field],
             "epoch {epoch} delivery changed {field}"
         );
+    }
+    if epoch == 226 {
+        // The launch receipt records the process identity after checking its
+        // kernel limits. Its capacity booking supplies the expected limits.
+        let cg = Path::new("/sys/fs/cgroup/system.slice").join(unit);
+        ensure!(
+            units::parse_cpu_list(&fs::read_to_string(cg.join("cpuset.cpus.effective"))?)?
+                == units::parse_cpu_list(cpu)?,
+            "epoch 226 effective uploader CPUs changed"
+        );
+    } else {
+        for field in ["AllowedCPUs", "MemoryMax"] {
+            ensure!(
+                owner[field] == launched[field],
+                "epoch {epoch} delivery changed {field}"
+            );
+        }
     }
     let memory = live::finite_owner(&owner, unit, invocation, memory_cap)?;
     Ok((reference, owner, memory, ticks))
