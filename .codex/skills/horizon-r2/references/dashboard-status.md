@@ -99,6 +99,10 @@ document rendered from the server’s latest accepted sample.
   slot or verifier counter, accepted checkpoint coverage, retries and time spent waiting.
   Record the specific finding and next action. Keep an advancing worker's state accurate
   while investigating the delay. Check the corresponding ETA against the findings.
+  Between replay invocations, carry forward the latest evidenced coverage and epoch age
+  on the corresponding `forecast_epochs` record using the same fields. The arrival tick
+  then shows overall progress on hover or focus, and a pace warning stays visible beside
+  the rail. Count the epoch as an active lane only when a worker is executing.
 - **Disk space.** Render a pie with labeled used, available and filesystem-reserved bytes. Use
   one measurement of the actual working filesystem. With `statvfs`, multiply block counts by
   `f_frsize`. Used is `f_blocks - f_bfree`, available is `f_bavail`, and the reserve is

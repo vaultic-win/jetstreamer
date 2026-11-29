@@ -58,6 +58,11 @@ def weighted_fraction(phases):
             / sum(weight for _, _, weight in phases))
 
 
+def progress_tenths(phases):
+    fraction = weighted_fraction(phases)
+    return 1000 if fraction == 1 else min(999, round(1000 * fraction))
+
+
 def pace_warning(lane):
     """Compare the age across retries with measured work at the same sample."""
     age = lane.get("epoch_age_seconds")
@@ -86,7 +91,7 @@ def epoch_progress_track(lane, epoch):
         bar = f'<progress aria-label="{label} pending"></progress>'
     else:
         total_weight = sum(weight for _, _, weight in phases)
-        scaled = weighted_fraction(phases) * 1000 // 1
+        scaled = progress_tenths(phases)
         percent = "≈" + progress_percent(scaled, 1000)
         replay, verification = (progress_percent(done, total) for done, total, _ in phases)
         replay_share, verification_share = (progress_percent(weight, total_weight) for _, _, weight in phases)
@@ -182,6 +187,17 @@ def forecast_rail(records, sample):
         return f'<section class="plot"><h3>{label}</h3><p class="empty">No current estimates.</p></section>'
 
     entries = [(rec["epoch"], stamp(rec["eta"])) for rec in records]
+    notes = {}
+    attention = []
+    for rec in records:
+        phases = measured_phases(rec)
+        if phases:
+            percent = progress_percent(progress_tenths(phases), 1000)
+            epoch = rec["epoch"]
+            notes[epoch] = f"≈{percent} overall"
+            warning = pace_warning(rec)
+            if warning:
+                attention.append(f'<p class="lane-attention">Epoch {epoch} · {notes[epoch]} · {escape(warning)}</p>')
     days = plot_window((entries[-1][1] - sample).total_seconds())
     span = days * 86400
     ticks = []
@@ -207,6 +223,7 @@ def forecast_rail(records, sample):
         # The description is referenced even while the visual tooltip is hidden.
         hint = f"forecast-{index}"
         rows = "".join(f'<span class="point{tone}"><b>Epoch {epoch}</b><span>{detail}</span></span>'
+                       + (f'<span class="point-total">{notes[epoch]}</span>' if epoch in notes else "")
                        for _, epoch, detail, tone in group)
         targets.append(f'<button type="button" class="tick-target" aria-label="{label_text}" '
                        f'aria-describedby="{hint}" style="--left:{low:.3f}%;--hit:{high-low:.3f}%"></button><span class="tick-detail" id="{hint}" '
@@ -224,7 +241,7 @@ def forecast_rail(records, sample):
     return f"""<section class="plot">
 <h3>{label} <small>{legend}</small></h3>
 <div class="strip"><div class="rail" aria-hidden="true">{"".join(ticks)}</div>{"".join(targets)}</div>
-<div class="axis" aria-hidden="true">{"".join(axis)}</div></section>"""
+<div class="axis" aria-hidden="true">{"".join(axis)}</div>{"".join(attention)}</section>"""
 
 
 def disk_chart(disk):
