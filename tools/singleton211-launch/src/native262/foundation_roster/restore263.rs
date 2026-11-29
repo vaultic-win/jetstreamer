@@ -1,5 +1,7 @@
 //! Quote the sealed epoch 263 bootstrap restore against the current fleet.
 use super::*;
+mod first_fire;
+pub(super) use first_fire::qualify_first_fire;
 
 pub(super) const CPUS: &str = "32-39";
 pub(super) const EXCLUSIVE: &str = "32-39,96-103";
@@ -10,6 +12,10 @@ pub(super) const RECEIPT_DISK: u64 = 256 << 20;
 pub(super) const TMPFS: u64 = 128 << 30;
 pub(super) const ROOT_CAP: u64 = 124 << 30;
 pub(super) const SCHEMA: &str = "foundation-epoch263-native-cold-roster-binding-v1";
+pub(super) const UNIT: &str = "horizon-263-native-cold-v1.service";
+pub(super) const GUARD_UNIT: &str = "horizon-native263-protective-v1.service";
+pub(super) const HARNESS: &str =
+    "/var/lib/jetstreamer/horizon263-native-input-cold-v1/horizon263-native-input";
 
 mod profile {
     pub(super) const ROOT: &str = "/run/horizon263-native-cold-v1";

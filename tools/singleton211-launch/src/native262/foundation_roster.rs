@@ -1718,6 +1718,7 @@ fn listed_owners(n: &mut Native) -> Result<BTreeSet<String>> {
                 .iter()
                 .any(|prefix| unit.starts_with(prefix));
             (scoped
+                && unit != restore263::GUARD_UNIT
                 && unit != vote_boundary::GUARD_SERVICE
                 && !capitalization271::SCOPES.iter().any(|scope| scope.guard_service == unit)
                 && unit != suffix226::GUARD_SERVICE
@@ -1883,6 +1884,7 @@ fn guard_binding(
     )
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct Controller<'a> {
     pub unit: &'a str,
     pub invocation: &'a str,
@@ -1915,12 +1917,20 @@ impl Controller<'_> {
     }
 }
 
-fn held_owner(n: &mut Native) -> Result<(Value, u64)> {
-    let held = n.show_fields(UNIT, OWNER_FIELDS)?;
+fn held_owner(n: &mut Native, restore_263: bool) -> Result<(Value, u64)> {
+    let (unit, memory, harness) = if restore_263 {
+        (restore263::UNIT, restore263::PRODUCER_MEMORY, restore263::HARNESS)
+    } else {
+        (UNIT, MEMORY, HARNESS)
+    };
+    let held = n.show_fields(unit, OWNER_FIELDS)?;
     let iid = text(&held, "InvocationID")?;
     let pid = text(&held, "MainPID")?.parse()?;
-    live::finite_owner(&held, UNIT, iid, MEMORY)?;
-    gate::held_image(pid, iid, UNIT, HARNESS)?;
+    live::finite_owner(&held, unit, iid, memory)?;
+    gate::held_image(pid, iid, unit, harness)?;
+    if restore_263 {
+        ensure!(held["AllowedCPUs"] == restore263::CPUS, "epoch 263 held affinity changed");
+    }
     Ok((held, process_ticks(pid)?))
 }
 
@@ -2507,7 +2517,7 @@ fn measure(
         .map(|c| c.check(n, launch_fit_263))
         .transpose()?;
     let held = if controller.as_ref().is_some_and(|c| c.held) {
-        Some(held_owner(n)?)
+        Some(held_owner(n, launch_fit_263)?)
     } else {
         None
     };
@@ -2517,10 +2527,10 @@ fn measure(
             "epoch 262 controller already booked as a peer"
         );
     }
-    if held.is_some() {
+    if let Some((held, _)) = &held {
         ensure!(
-            expected.insert(UNIT.to_owned()),
-            "epoch 262 held owner already booked as a peer"
+            expected.insert(text(held, "Id")?.to_owned()),
+            "held owner already booked as a peer"
         );
     }
     for (unit, owner) in auxiliary {
@@ -3080,9 +3090,9 @@ fn measure(
         live::same_owner(prior, &controller.check(n, launch_fit_263)?)?;
     }
     if let Some((prior, start)) = &held {
-        let (after, new_start) = held_owner(n)?;
+        let (after, new_start) = held_owner(n, launch_fit_263)?;
         live::same_owner(prior, &after)?;
-        ensure!(*start == new_start, "held epoch 262 process was replaced");
+        ensure!(*start == new_start, "held process was replaced");
     }
     let resources_after = live::resources_at(Path::new(FILESYSTEM))?;
     ensure!(
@@ -4015,7 +4025,7 @@ pub fn run() -> Result<()> {
         {
             None
         }
-        Some(flag) if flag == "--as-controller" || flag == "--restore263-launch-fit" => Some(
+        Some(flag) if flag == "--as-controller" || flag == "--restore263-launch-fit" || flag == "--restore263-first-fire" => Some(
             args.next()
                 .context("controller unit")?
                 .into_string()
@@ -4085,6 +4095,18 @@ pub fn run() -> Result<()> {
                 invocation,
                 held: false,
             });
+    if command.as_deref().is_some_and(|cmd| cmd == "--restore263-first-fire") {
+        let controller = controller.context("epoch 263 first fire requires the booked controller")?;
+        let result = restore263::qualify_first_fire(&mut native, controller);
+        let (name, record) = match &result {
+            Ok(proof) => ("first-fire.json", proof.clone()),
+            Err(error) => ("failure.json", json!({"error":format!("{error:#}"),"admission_issued":false})),
+        };
+        let evidence = save_json(&native.root, name, &record)?;
+        result?;
+        println!("{}", serde_json::to_string(&evidence)?);
+        return Ok(());
+    }
     let result = match command.as_deref() {
         Some(flag) if flag == "--full-replay-quote" => full_replay_quote()
             .and_then(|quote| measure(&mut native, None, Some(Quote::FullReplay(quote)))),
