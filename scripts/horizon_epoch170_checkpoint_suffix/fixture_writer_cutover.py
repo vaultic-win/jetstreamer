@@ -17,6 +17,10 @@ import uuid
 UNIT='horizon-archive-status-cadence-after172-20261120-v1.service'
 SCANNER='horizon-167-private-archive-verify-1795884116084473335.service'
 SCANNER_IID='2e9bfc21af474447959a596fce35d35c'
+SCANNER_ACCEPTED = {
+    'path': '/var/lib/jetstreamer/horizon_runtime_data/epoch167-exact-private-verification-20261128-v1/ACCEPTED.json',
+    'sha256': '457ed07968fb293171922d1a749f031989b8448ef01e3c22c700b2e31292ecdd',
+}
 THIS=Path(__file__).resolve()
 
 
@@ -116,6 +120,20 @@ def manager(root,argv):
     sys.stdout.write(real)
 
 
+def scanner_evidence(audits):
+    scanner = audits['private167']
+    accepted = audits['controls167']['accepted']
+    need(audits['scanner'] is None and audits['reclamation157'] is None, 'competing audit endpoint')
+    if scanner is None:
+        # The sealed native audit provider resolves this exact acceptance through PID1 and checks the unit is drained.
+        need(accepted == SCANNER_ACCEPTED, 'missing accepted epoch 167 scanner closure')
+    else:
+        need(accepted is None and scanner['native']['Id'] == SCANNER
+             and scanner['native']['InvocationID'] == SCANNER_IID and scanner['serial_inode'],
+             'wrong live epoch 167 scanner')
+    return scanner, accepted
+
+
 def exercise(staging,proposal,pre,old_dir,new_dir,operation_lock,head):
     need(not os.path.samefile('/proc/self/ns/mnt','/proc/1/ns/mnt'),'fixture needs private mounts')
     root=Path(tempfile.mkdtemp(dir='/run',prefix='v82-isolated-manager-'))
@@ -155,10 +173,7 @@ def exercise(staging,proposal,pre,old_dir,new_dir,operation_lock,head):
         accessor=runpy.run_path(str(new_dir/f'cutover{version}.py'))
         fleet=read(Path(head['path']))
         initial=accessor['endpoints'](fleet)
-        scanner=initial['verification168']['audits']['private167']
-        need(scanner and scanner['native']['Id']==SCANNER and scanner['native']['InvocationID']==SCANNER_IID
-             and scanner['serial_inode'] and initial['verification168']['audits']['scanner'] is None
-             and initial['verification168']['audits']['reclamation157'] is None,'wrong current audit endpoint')
+        scanner,accepted_scan = scanner_evidence(initial['verification168']['audits'])
         start_clock=accessor['clock'](fleet['sole_next_timer'])
         rows.append(holder(root,'old',old_dir/'status_cycle.py'))
         need(held_elsewhere(private_lock),'unlocked private writer prior to cutover')
@@ -182,6 +197,8 @@ def exercise(staging,proposal,pre,old_dir,new_dir,operation_lock,head):
                     fixture_lock_transferred=True,private_lock_inode=private_lock.stat().st_ino,
                     source_writer=pre,fixture_writer=new,manager_reload=read(root/'reload'),checked_real_167_scanner=scanner,
                     simulated_manager_actions=['daemon-reload','restart'],production_lock_transferred=False)
+        if accepted_scan:
+            result['accepted_167_scan'] = accepted_scan
     finally:
         for label in ('old-pid','new-pid'):
             p=root/label
