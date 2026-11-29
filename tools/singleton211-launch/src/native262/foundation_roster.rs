@@ -329,6 +329,8 @@ fn successor_230_intake() -> Result<Bound> {
 const FOLLOWING_230_BOOTSTRAP: u64 = 99_524_336;
 const FOLLOWING_230_LAST: u64 = 99_532_078;
 const FOLLOWING_230_BYTES: u64 = 10_448_771_471;
+const FOLLOWING_230_CPU: &str = "10";
+const FOLLOWING_230_EXCLUSIVE: &str = "10,74";
 const FOLLOWING_230_SOURCE: (&str, &str) = (
     "/var/lib/jetstreamer/horizon230-window-99524337-99532078-source-metadata-v1/source-metadata.json",
     "6edf90ede023650d28c5989645321654aeab17ec3f944dbebdb7ae1303abe878",
@@ -2479,7 +2481,8 @@ fn measure(
         226 if matches!(&quote, Some(Quote::Holding226(..))) => holding226::CPUS,
         226 => "16-23",
         230 => match &quote {
-            Some(Quote::AdjacentIntake230(_) | Quote::SuccessorIntake230(_) | Quote::FollowingIntake230(_)) => "48",
+            Some(Quote::AdjacentIntake230(_) | Quote::SuccessorIntake230(_)) => "48",
+            Some(Quote::FollowingIntake230(_)) => FOLLOWING_230_CPU,
             Some(Quote::Focused(spec, _)) => spec.cpus,
             _ => GAP_230.cpus,
         },
@@ -2513,6 +2516,7 @@ fn measure(
     let next_hourly_266_exclusive = units::parse_cpu_list(NEXT_HOURLY_266_EXCLUSIVE)?;
     let bridge_group = units::parse_cpu_list("48-55,112-119")?;
     let adjacent_copy_group = units::parse_cpu_list("48,112")?;
+    let following_230_group = units::parse_cpu_list(FOLLOWING_230_EXCLUSIVE)?;
     let bootstrap_263_group = units::parse_cpu_list(BOOTSTRAP_263_EXCLUSIVE)?;
     let next_266_group = units::parse_cpu_list(NEXT_266_EXCLUSIVE)?;
     let build_271_group = units::parse_cpu_list(BUILD_271_EXCLUSIVE)?;
@@ -2548,9 +2552,13 @@ fn measure(
             replay296::verify_cpu_group(BOOTSTRAP_263_CPU, &bootstrap_263_group)?;
             &bootstrap_263_group
         }
-        Some(Quote::AdjacentIntake230(_) | Quote::SuccessorIntake230(_) | Quote::FollowingIntake230(_)) => {
+        Some(Quote::AdjacentIntake230(_) | Quote::SuccessorIntake230(_)) => {
             replay296::verify_cpu_group("48", &adjacent_copy_group)?;
             &adjacent_copy_group
+        }
+        Some(Quote::FollowingIntake230(_)) => {
+            replay296::verify_cpu_group(FOLLOWING_230_CPU, &following_230_group)?;
+            &following_230_group
         }
         Some(Quote::Focused(_, _)) if first_7871_candidate || successor_230_replay => {
             focused::second_hourly_drained(n)?;
@@ -3494,8 +3502,8 @@ fn measure(
             "source_window":source, "predecessor_drain":drain,
             "bootstrap_slot":FOLLOWING_230_BOOTSTRAP, "last_slot":FOLLOWING_230_LAST,
             "payload_bytes":FOLLOWING_230_BYTES, "stage_peak_bytes":candidate_disk,
-            "memory_bytes":candidate, "candidate_cpu":48,
-            "exclusive_online_cpus":adjacent_copy_group, "single_payload_copy":true,
+            "memory_bytes":candidate, "candidate_cpu":FOLLOWING_230_CPU.parse::<u64>()?,
+            "exclusive_online_cpus":following_230_group, "single_payload_copy":true,
         });
     }
     if let Some(Quote::Focused(spec, _)) = &quote
