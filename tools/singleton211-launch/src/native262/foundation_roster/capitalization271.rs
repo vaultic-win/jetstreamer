@@ -10,6 +10,8 @@ pub(super) struct Scope {
     root: &'static str,
     node: &'static str,
     terminal_schema: &'static str,
+    disk_cap: u64,
+    kind: &'static str,
 }
 
 const LEGACY_NODE: &str =
@@ -24,6 +26,8 @@ pub(super) const CAPITALIZATION: Scope = Scope {
     root: "/home/ubuntu/.jetstreamer-private/qualification-271-priority-capitalization-v1",
     node: LEGACY_NODE,
     terminal_schema: "foundation-epoch271-priority-capitalization-terminal-v1",
+    disk_cap: DISK,
+    kind: COMPARISON_KIND,
 };
 
 pub(super) const REWARD_BUDGET: Scope = Scope {
@@ -35,6 +39,8 @@ pub(super) const REWARD_BUDGET: Scope = Scope {
     root: "/home/ubuntu/.jetstreamer-private/qualification-271-priority-reward-budget-v1",
     node: LEGACY_NODE,
     terminal_schema: "foundation-epoch271-priority-reward-budget-terminal-v1",
+    disk_cap: DISK,
+    kind: COMPARISON_KIND,
 };
 
 pub(super) const RUNTIME_COMPARISON: Scope = Scope {
@@ -46,6 +52,8 @@ pub(super) const RUNTIME_COMPARISON: Scope = Scope {
     root: "/home/ubuntu/.jetstreamer-private/qualification-271-v1814-v1",
     node: "/var/lib/jetstreamer/horizon271-v1814-node-f857c1b6-v1/jetstreamer-node",
     terminal_schema: "foundation-epoch271-v1814-comparison-terminal-v1",
+    disk_cap: DISK,
+    kind: COMPARISON_KIND,
 };
 
 pub(super) const RUNTIME_STREAMING: Scope = Scope {
@@ -57,12 +65,28 @@ pub(super) const RUNTIME_STREAMING: Scope = Scope {
     root: "/home/ubuntu/.jetstreamer-private/qualification-271-v1814-v2",
     node: "/var/lib/jetstreamer/horizon271-v1814-streaming-node-v1/jetstreamer-node",
     terminal_schema: "foundation-epoch271-v1814-streaming-terminal-v1",
+    disk_cap: DISK,
+    kind: COMPARISON_KIND,
 };
 
-pub(super) const SCOPES: [&Scope; 4] = [
-    &CAPITALIZATION, &REWARD_BUDGET, &RUNTIME_COMPARISON, &RUNTIME_STREAMING,
+pub(super) const TAIL_REPLAY: Scope = Scope {
+    unit: "horizon-perf-epoch271-v1814@tail-v1.service",
+    guard: "horizon-271-v1814-tail-protective-v1",
+    guard_service: "horizon-271-v1814-tail-protective-v1.service",
+    guard_binary: "/var/lib/jetstreamer/horizon271-v1814-tail-profile-v1/guard",
+    state: "/var/lib/jetstreamer/horizon271-v1814-tail-runtime-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-271-v1814-tail-v1",
+    node: TAIL_REPLAY_NODE,
+    terminal_schema: "foundation-epoch271-v1814-tail-terminal-v1",
+    disk_cap: TAIL_REPLAY_DISK,
+    kind: "epoch271-private-verification-tail",
+};
+
+pub(super) const SCOPES: [&Scope; 5] = [
+    &CAPITALIZATION, &REWARD_BUDGET, &RUNTIME_COMPARISON, &RUNTIME_STREAMING, &TAIL_REPLAY,
 ];
 
+const COMPARISON_KIND: &str = "europe-rooted-vote-comparison";
 const MEMORY: u64 = 192 << 30;
 const DISK: u64 = 245_000_000_000;
 const RECEIPTS: u64 = 256 << 20;
@@ -157,7 +181,7 @@ pub(super) fn live(n: &mut Native, scope: &Scope) -> Result<LiveReplay> {
     let sealed = fs::metadata(&node.path)?;
     ensure!(
         registration["schema"] == "jetstreamer-historical-performance-launch-receipt-v1"
-            && registration["kind"] == "europe-rooted-vote-comparison"
+            && registration["kind"] == scope.kind
             && registration["epoch"] == 271
             && registration["unit"] == scope.unit
             && registration["launched"] == true
@@ -174,12 +198,12 @@ pub(super) fn live(n: &mut Native, scope: &Scope) -> Result<LiveReplay> {
             && profile["guard"]["path"] == scope.guard_binary
             && profile["guard"]["sha256"] == sample["guard_sha256"]
             && profile["memory_max_bytes"] == MEMORY
-            && profile["disk_cap_bytes"] == DISK
+            && profile["disk_cap_bytes"] == scope.disk_cap
             && body["unit"] == scope.unit
             && body["invocation_id"] == invocation
             && body["worker_root"] == scope.root
             && body["filesystem"] == "/"
-            && body["maximum_root_physical_bytes"] == DISK
+            && body["maximum_root_physical_bytes"] == scope.disk_cap
             && body["receipt_directory"] == json!(Path::new(scope.state).join("guard-receipts"))
             && sample["plan"] == json!(plan.path)
             && sample["plan_sha256"] == plan.sha256
@@ -188,6 +212,15 @@ pub(super) fn live(n: &mut Native, scope: &Scope) -> Result<LiveReplay> {
             && token["guard_plan"] == json!(plan),
         "epoch 271 diagnostic booking, guard or live invocation changed"
     );
+    if scope.unit == TAIL_REPLAY.unit {
+        ensure!(
+            registration["bootstrap_slot"] == 117_070_995
+                && registration["terminal_slot"] == 117_515_824
+                && registration["last_epoch_slot"] == 117_503_999
+                && profile["worker"]["path"] == TAIL_REPLAY_WORKER,
+            "epoch 271 full replay is outside the sealed span"
+        );
+    }
     let memory = super::live::finite_owner(&owner, scope.unit, invocation, MEMORY)?;
     Ok(LiveReplay {
         reference,
@@ -198,7 +231,7 @@ pub(super) fn live(n: &mut Native, scope: &Scope) -> Result<LiveReplay> {
         guard_booking: json!({
             "sample": sample_ref,
             "floor_bytes": num(&body, "minimum_free_bytes")?,
-            "cap_bytes": DISK,
+            "cap_bytes": scope.disk_cap,
             "filesystem": body["filesystem"],
         }),
         receipt_disk: RECEIPTS,
