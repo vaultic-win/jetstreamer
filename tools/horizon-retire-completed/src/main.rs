@@ -30,6 +30,8 @@ mod anza_closed_canaries;
 mod anza_closed_owned_indexes;
 #[cfg(feature = "anza-closed-canaries")]
 use anza_closed_canaries::closed_bootstrap_cohort;
+#[cfg(feature = "anza-obsolete-168")]
+mod anza_obsolete_168;
 #[cfg(feature = "anza-parked-183")]
 mod anza_parked_183;
 
@@ -44,7 +46,8 @@ const HOME_ROOT: &str = if cfg!(any(
     feature = "anza-closed-144-lanek",
     feature = "anza-parked-183",
     feature = "anza-closed-154",
-    feature = "anza-closed-canaries"
+    feature = "anza-closed-canaries",
+    feature = "anza-obsolete-168"
 )) {
     "/home/sol"
 } else {
@@ -443,6 +446,8 @@ fn check_target(t: &Target) -> Result<()> {
         154 => anza_closed_154::is_target(t),
         #[cfg(feature = "anza-parked-183")]
         183 => anza_parked_183::is_target(t),
+        #[cfg(feature = "anza-obsolete-168")]
+        168 => anza_obsolete_168::is_target(t),
         _ => HOME_ROOT == "/home/ubuntu" && (201..=300).contains(&t.epoch),
     };
     ensure!(
@@ -881,6 +886,11 @@ fn run() -> Result<()> {
         .contains(&144)
         .then(anza_closed_144_lanek::lock_original_owner)
         .transpose()?;
+    #[cfg(feature = "anza-obsolete-168")]
+    let _operation = epochs
+        .contains(&168)
+        .then(anza_obsolete_168::operation_lock)
+        .transpose()?;
     let receipts = Path::new(HOME_ROOT).join(".jetstreamer-private/r2-receipts");
     #[cfg(feature = "anza-parked-183")]
     let parked_183 = p.targets.iter().any(anza_parked_183::is_target);
@@ -935,6 +945,10 @@ fn run() -> Result<()> {
     #[cfg(feature = "anza-closed-canaries")]
     if epochs.contains(&198) {
         closed_bootstrap_cohort::verify_scope(&p, &lock)?;
+    }
+    #[cfg(feature = "anza-obsolete-168")]
+    if epochs.contains(&168) {
+        anza_obsolete_168::verify_delivery_and_scope(&p, &lock)?;
     }
     inactive(&p.inactive_units)?;
     scan_consumers(&p.targets)?;
@@ -1031,6 +1045,10 @@ fn run() -> Result<()> {
         #[cfg(feature = "anza-closed-canaries")]
         if let Some((profile, review)) = &closed_index_review {
             anza_closed_owned_indexes::check_owners(profile, review)?;
+        }
+        #[cfg(feature = "anza-obsolete-168")]
+        if t.epoch == 168 {
+            anza_obsolete_168::check_owners()?;
         }
         inactive(&p.inactive_units)?;
         scan_consumers(std::slice::from_ref(t))?;

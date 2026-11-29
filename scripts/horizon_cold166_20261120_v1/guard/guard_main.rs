@@ -675,6 +675,9 @@ fn supported_unit(plan: &Plan) -> bool {
     if plan.unit == "horizon-qualify-162-sixth-replay-20261128-v1.service" {
         return cfg!(feature = "epoch162-sixth-hourly");
     }
+    if plan.unit == "horizon-qualify-162-seventh-replay-20261129-v1.service" {
+        return cfg!(feature = "epoch162-seventh-hourly");
+    }
     if plan.unit == "horizon-qualify-169-from-73245218-20261128-v1.service" {
         return cfg!(feature = "epoch169-following-hourly");
     }
@@ -785,6 +788,7 @@ fn validate_plan(plan: &Plan) -> Result<()> {
     feature = "epoch162-fifth-retry",
     feature = "epoch162-fifth-third",
     feature = "epoch162-sixth-hourly",
+    feature = "epoch162-seventh-hourly",
     feature = "epoch169-following-hourly",
     feature = "epoch169-from-73252243",
     feature = "epoch169-from-73259077",
@@ -968,6 +972,20 @@ fn validate_checkpoint_scope(plan: &Plan) -> Result<()> {
             (
                 "/home/sol/.jetstreamer-private/epoch162-sixth-replay-20261128-v1",
                 "/var/lib/jetstreamer/horizon_runtime_data/epoch162-sixth-replay-20261128-v1/guard-receipts",
+                9_470_567_509_909,
+                CAP,
+            )
+        }
+        #[cfg(feature = "epoch162-seventh-hourly")]
+        "horizon-qualify-162-seventh-replay-20261129-v1.service" => {
+            const CAP: u64 = (3 << 30) + (64 << 20);
+            ensure!(
+                plan.maximum_root_physical_bytes == Some(CAP),
+                "unexpected seventh 162 image cap"
+            );
+            (
+                "/home/sol/.jetstreamer-private/epoch162-seventh-replay-20261129-v1",
+                "/var/lib/jetstreamer/horizon_runtime_data/epoch162-seventh-replay-20261129-v1/guard-receipts",
                 9_470_567_509_909,
                 CAP,
             )
@@ -1739,6 +1757,7 @@ fn run() -> Result<()> {
         feature = "epoch162-fifth-retry",
         feature = "epoch162-fifth-third",
         feature = "epoch162-sixth-hourly",
+        feature = "epoch162-seventh-hourly",
         feature = "epoch169-following-hourly",
         feature = "epoch169-from-73252243",
         feature = "epoch169-from-73259077",
@@ -1791,6 +1810,7 @@ fn run() -> Result<()> {
         feature = "epoch162-fifth-retry",
         feature = "epoch162-fifth-third",
         feature = "epoch162-sixth-hourly",
+        feature = "epoch162-seventh-hourly",
         feature = "epoch169-following-hourly",
         feature = "epoch169-from-73252243",
         feature = "epoch169-from-73259077",
