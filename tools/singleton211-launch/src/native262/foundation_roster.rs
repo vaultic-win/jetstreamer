@@ -1890,9 +1890,10 @@ pub(super) struct Controller<'a> {
 }
 
 impl Controller<'_> {
-    fn check(&self, n: &mut Native) -> Result<Value> {
+    fn check(&self, n: &mut Native, restore_263: bool) -> Result<Value> {
+        let epoch = if restore_263 { 263 } else { 262 };
         ensure!(
-            self.unit.starts_with("horizon-native262-controller-")
+            self.unit.starts_with(&format!("horizon-native{epoch}-controller-"))
                 && self.unit.ends_with(".service")
                 && self
                     .unit
@@ -1900,12 +1901,14 @@ impl Controller<'_> {
                     .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
                 && fs::read_to_string("/proc/self/cgroup")?.trim()
                     == format!("0::/system.slice/{}", self.unit),
-            "capacity check is outside epoch 262's booked controller"
+            "capacity check is outside epoch {epoch}'s booked controller"
         );
         let row = n.show_fields(self.unit, &format!("{OWNER_FIELDS},Type"))?;
         ensure!(
-            row["Type"] == "exec" && text(&row, "MainPID")?.parse::<u32>()? == std::process::id(),
-            "epoch 262 capacity checker is not the booked main process"
+            row["Type"] == "exec"
+                && text(&row, "MainPID")?.parse::<u32>()? == std::process::id()
+                && (!restore_263 || row["AllowedCPUs"] == "6"),
+            "epoch {epoch} capacity checker does not match the booked main process and CPUs"
         );
         live::finite_owner(&row, self.unit, self.invocation, CONTROLLER_MEMORY)?;
         Ok(row)
@@ -2497,7 +2500,12 @@ fn measure(
             "released Foundation reservation {unit} is missing"
         );
     }
-    let controller_owner = controller.as_ref().map(|c| c.check(n)).transpose()?;
+    let restore_263 = matches!(&quote, Some(Quote::Restore263(_)));
+    let launch_fit_263 = restore_263 && controller.is_some();
+    let controller_owner = controller
+        .as_ref()
+        .map(|c| c.check(n, launch_fit_263))
+        .transpose()?;
     let held = if controller.as_ref().is_some_and(|c| c.held) {
         Some(held_owner(n)?)
     } else {
@@ -2547,7 +2555,9 @@ fn measure(
         fs::metadata(text(&observer["filesystem"], "path")?)?.dev() == device,
         "Foundation filesystem changed"
     );
-    let mount = if quote.is_some() {
+    let mount = if restore_263 {
+        restore263::scratch(launch_fit_263, device)?
+    } else if quote.is_some() {
         ensure!(
             fs::metadata("/home/ubuntu/.jetstreamer-private")?.dev() == device,
             "Foundation replay output filesystem changed"
@@ -3067,7 +3077,7 @@ fn measure(
         );
     }
     if let (Some(controller), Some(prior)) = (&controller, &controller_owner) {
-        live::same_owner(prior, &controller.check(n)?)?;
+        live::same_owner(prior, &controller.check(n, launch_fit_263)?)?;
     }
     if let Some((prior, start)) = &held {
         let (after, new_start) = held_owner(n)?;
@@ -3077,7 +3087,9 @@ fn measure(
     let resources_after = live::resources_at(Path::new(FILESYSTEM))?;
     ensure!(
         resources_before.0 == resources_after.0
-            && if quote.is_some() {
+            && if restore_263 {
+                mount == restore263::scratch(launch_fit_263, device)?
+            } else if quote.is_some() {
                 fs::metadata("/home/ubuntu/.jetstreamer-private")?.dev() == device
             } else {
                 mount == pristine(device)?
@@ -3959,7 +3971,7 @@ pub fn run() -> Result<()> {
         {
             None
         }
-        Some(flag) if flag == "--as-controller" => Some(
+        Some(flag) if flag == "--as-controller" || flag == "--restore263-launch-fit" => Some(
             args.next()
                 .context("controller unit")?
                 .into_string()
@@ -3983,7 +3995,8 @@ pub fn run() -> Result<()> {
     };
     let synchronize = match args.next() {
         None => false,
-        Some(flag) if flag == "--synchronize-peer-guards" && controller_unit.is_some() => true,
+        Some(flag) if flag == "--synchronize-peer-guards"
+            && command.as_deref().is_some_and(|cmd| cmd == "--as-controller") => true,
         Some(_) => bail!("guard synchronization requires the booked controller"),
     };
     ensure!(
@@ -4040,6 +4053,8 @@ pub fn run() -> Result<()> {
             .and_then(|quote| measure(&mut native, None, Some(Quote::Replay296(quote)))),
         Some(flag) if flag == "--restore263-quote" => restore263::preparation()
             .and_then(|proof| measure(&mut native, None, Some(Quote::Restore263(proof)))),
+        Some(flag) if flag == "--restore263-launch-fit" => restore263::preparation()
+            .and_then(|proof| measure(&mut native, controller, Some(Quote::Restore263(proof)))),
         Some(flag) if flag == "--bootstrap263-intake-quote" => bootstrap_263_intake()
             .and_then(|source| measure(&mut native, None, Some(Quote::Bootstrap263(source)))),
         Some(flag) if flag == "--next266-intake-quote" => next_266_intake()
@@ -4183,7 +4198,7 @@ pub fn run() -> Result<()> {
     match result {
         Ok(evidence) => {
             let fit = save_json(&native.root, "roster.json", &evidence)?;
-            if controller_unit.is_some() {
+            if command.as_deref().is_some_and(|cmd| cmd == "--as-controller") {
                 let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
                 let review = json!({"fleet":evidence["fleet"],"observer":evidence["observer"],"boot_id":boot.trim(),
                     "synchronize_peer_guards":synchronize});

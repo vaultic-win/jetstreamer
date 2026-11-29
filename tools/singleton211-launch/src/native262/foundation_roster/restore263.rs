@@ -11,8 +11,34 @@ pub(super) const TMPFS: u64 = 128 << 30;
 pub(super) const ROOT_CAP: u64 = 124 << 30;
 pub(super) const SCHEMA: &str = "foundation-epoch263-native-cold-roster-binding-v1";
 
-const ROOT: &str = "/run/horizon263-native-cold-v1";
+mod profile {
+    pub(super) const ROOT: &str = "/run/horizon263-native-cold-v1";
+    pub(super) const FILESYSTEM: &str = "/var/lib/jetstreamer";
+}
+#[path = "../../../../horizon262-native-input/src/tmpfs263.rs"]
+mod tmpfs;
+use profile::ROOT;
 const INPUT: &str = "/var/lib/jetstreamer/horizon263-native-input-cold-v1/inputs.json";
+
+pub(super) fn scratch(launch_fit: bool, disk: u64) -> Result<Value> {
+    if !launch_fit {
+        absent(Path::new(ROOT))?;
+        return Ok(Value::Null);
+    }
+    let mount = tmpfs::observe(true)?;
+    ensure!(
+        mount.device != disk
+            && mount.bytes == 0
+            && mount.free_inodes == tmpfs::INODES - 1
+            && fs::read_dir(ROOT)?.next().is_none(),
+        "epoch 263 launch fit requires the exact empty scratch mount"
+    );
+    Ok(json!({"root":ROOT,"device":mount.device,"inode":mount.inode,
+        "bytes":TMPFS,"inodes":tmpfs::INODES,"free_inodes":mount.free_inodes,
+        "used_bytes":mount.bytes,"maximum_root_physical_bytes":ROOT_CAP,
+        "minimum_free_bytes":TMPFS-ROOT_CAP,"minimum_free_inodes":4096,
+        "charged_within_memory_max":true}))
+}
 
 pub(super) fn preparation() -> Result<Bound> {
     let proof = Bound::new(
@@ -88,9 +114,5 @@ pub(super) fn preparation() -> Result<Bound> {
             path.display()
         );
     }
-    ensure!(
-        !Path::new(ROOT).try_exists()?,
-        "epoch 263 scratch already exists"
-    );
     Ok(proof)
 }
