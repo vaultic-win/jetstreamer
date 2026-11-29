@@ -16,15 +16,21 @@ import checkpoint169_after_73286733 as scope
 import qualify_held169_indexes as held_fixture
 from following_prepare import git
 
-UNIT="horizon-169-from-73286733-held-index-fixture.service"
 M=1<<20
-api=runpy.run_path(str(scope.intake.PACKAGE/"stage.py"))
-need,ref,read,save=(api[k] for k in ("need","ref","read","save"))
+
+def context(module, program):
+    reader=runpy.run_path(str(Path(module.INPUT_SEAL["path"]).with_name("stage.py")))
+    return SimpleNamespace(scope=module, program=program, api=reader,
+                           unit=f"horizon-169-from-{module.FIRST-1}-held-index-fixture.service")
+
+default=context(scope,Path(__file__).resolve())
+need,ref,read,save=(default.api[k] for k in ("need","ref","read","save"))
 
 
-def pricing(kind,charge,extra):
+def pricing(kind,charge,extra,ctx=default):
+    scope,api=ctx.scope,ctx.api
     custody=api["inputs"]()[1]
-    need(api["package"](scope.intake.PACKAGE)==scope.INPUT_SEAL,"different input operator")
+    need(api["package"](Path(scope.INPUT_SEAL["path"]).parent)==scope.INPUT_SEAL,"different input operator")
     whole,room=api["funding"](custody)
     stamp=str(time.time_ns())
     margin={k:room[field]-charge[k] for k,field in (("home","available_for_input"),("ram","ram_after_other_bookings"),
@@ -37,7 +43,8 @@ def pricing(kind,charge,extra):
     return price,stamp
 
 
-def package(revision,completed):
+def package(revision,completed,ctx=default):
+    scope,api=ctx.scope,ctx.api
     existing=scope.BASE/"PRIVATE_PACKAGE_COMPLETE.json"
     if existing.exists():
         p=ref(existing);v=read(p)
@@ -53,9 +60,9 @@ def package(revision,completed):
         success=subprocess.check_output(["journalctl","-q","--no-pager","-o","cat","_PID=1","_UID=0","UNIT="+j["unit"],
                                          "MESSAGE_ID="+api["SUCCESS"]]).strip()
         if success:
-            return finish(j,intent)
-    price,tick=pricing("PACKAGE",{"home":8*M,"ram":256*M,"cpu":500000},dict(build=completed,source=revision))
-    unit="horizon-169-73286733-package-"+tick+".service"
+            return finish(j,intent,ctx)
+    price,tick=pricing("PACKAGE",{"home":8*M,"ram":256*M,"cpu":500000},dict(build=completed,source=revision),ctx)
+    unit=f"horizon-169-{scope.FIRST-1}-package-{tick}.service"
     props=["CPUQuota=50%","MemoryMax=256M","MemorySwapMax=0","TasksMax=64","RuntimeMaxSec=5min","PrivateNetwork=yes",
            "PrivateDevices=yes","ProtectSystem=strict","ProtectHome=read-only","ReadWritePaths="+str(scope.BASE),
            "NoNewPrivileges=yes","PrivateTmp=yes","UMask=0077","LimitCORE=0"]
@@ -64,10 +71,11 @@ def package(revision,completed):
     subprocess.run(["systemd-run","--quiet","--wait","--pipe","--service-type=exec","--unit="+unit,
                     *["--property="+v for v in props],"--","/usr/bin/python3","-IB",str(Path(scope.__file__).resolve()),
                     completed["path"],completed["sha256"],revision],check=True)
-    return finish(j,intent)
+    return finish(j,intent,ctx)
 
 
-def finish(job,intent):
+def finish(job,intent,ctx=default):
+    scope,api=ctx.scope,ctx.api
     interface=ref(scope.BASE/"INTERFACE_48.json")
     model=read(interface)
     prev=read(scope.CUSTODY)
@@ -78,7 +86,8 @@ def finish(job,intent):
                 interface=interface,shared_price_or_writer_issued=False,production_started=False))
 
 
-def indexes(revision):
+def indexes(revision,ctx=default):
+    scope,api,UNIT=ctx.scope,ctx.api,ctx.unit
     interface=ref(scope.BASE/"INTERFACE_48.json");m=read(interface)
     layout=SimpleNamespace(**runpy.run_path(str(scope.Route.pkg/"layout.py")))
     pair,pins,_=scope.predecessor()
@@ -97,10 +106,10 @@ def indexes(revision):
         need(state["ActiveState"] in ("inactive","failed") and not state["Job"] and not state.get("ControlGroup"),"occupied "+name)
     need(all(not os.path.lexists(p) for p in (layout.DATA,layout.RUN,layout.ALLOW.parent)),"production namespace already occupied")
     price,tick=pricing("HELD_INDEX",dict(home=held_fixture.HOME_BUDGET,ram=held_fixture.CAP,cpu=500000),
-                       dict(unit=UNIT,interface=interface,source=revision))
+                       dict(unit=UNIT,interface=interface,source=revision),ctx)
     stage=scope.BASE/("held-index-fixture-"+tick);stage.mkdir(mode=0o700)
     control=route.pkg/"held169_outcome.py"
-    actual,guard,guard_plan,pid1=held_fixture.observe_fixture(layout,stage,UNIT,Path(__file__).resolve(),control)
+    actual,guard,guard_plan,pid1=held_fixture.observe_fixture(layout,stage,UNIT,ctx.program,control)
     seed=ref(stage/"SEED.json");case,=read(seed)["cases"];previous=pins["index_qualification"]
     need(case["exit"]==0 and case["projections"]==3 and (case["producer_uid"],case["producer_gid"])==(1001,1003)
          and actual["invocation"]==pid1["INVOCATION_ID"] and len(actual["indexes"])==3
@@ -111,7 +120,8 @@ def indexes(revision):
                 production_started=False))
 
 
-if __name__=="__main__":
+def main(ctx=default):
+    scope,api,UNIT=ctx.scope,ctx.api,ctx.unit
     parser=argparse.ArgumentParser(description=__doc__)
     commands=parser.add_subparsers(dest="command",required=True)
     p=commands.add_parser("package");p.add_argument("completion");p.add_argument("sha256")
@@ -123,8 +133,12 @@ if __name__=="__main__":
     else:
         os.umask(0o077);need(__debug__ and os.geteuid()==0,"run as the native controller")
         revision=git(HERE.parents[1],"rev-parse","HEAD").decode().strip()
-        scope.common.published(revision,[Path(__file__).resolve(),Path(held_fixture.__file__).resolve(),*scope.Route.sources])
+        scope.common.published(revision,[ctx.program,Path(__file__).resolve(),Path(held_fixture.__file__).resolve(),*scope.Route.sources])
         with api["LOCK"].open("rb") as lock:
             fcntl.flock(lock,fcntl.LOCK_EX)
-            result=package(revision,scope.common.pinned(Path(args.completion),args.sha256)) if args.command=="package" else indexes(revision)
+            result=package(revision,scope.common.pinned(Path(args.completion),args.sha256),ctx) if args.command=="package" else indexes(revision,ctx)
             print(json.dumps(result,sort_keys=True),flush=True)
+
+
+if __name__=="__main__":
+    main()
