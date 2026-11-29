@@ -70,6 +70,63 @@ pub(super) const CPUS: &str = "40-47";
 pub(super) const ROSTER_SCHEMA: &str = "foundation-epoch271-v1814-roster-binding-v1";
 pub(super) const CANDIDATE_DISK: u64 = DISK + RECEIPTS;
 pub(super) const CANDIDATE_MEMORY: u64 = MEMORY + (1 << 30);
+pub(super) const TAIL_REPLAY_DISK: u64 = 522_676_178_529;
+pub(super) const TAIL_REPLAY_RECEIPTS: u64 = RECEIPTS;
+pub(super) const TAIL_REPLAY_NODE: &str =
+    "/var/lib/jetstreamer/horizon271-v1814-tail-node-v1/jetstreamer-node";
+pub(super) const TAIL_REPLAY_WORKER: &str =
+    "/var/lib/jetstreamer/horizon271-v1814-tail-worker-v1/jetstreamer-historical-worker-v1-8-14";
+pub(super) const TAIL_REPLAY_INPUTS: &str =
+    "/home/sol/.jetstreamer-private/epoch271-v1814-full-inputs-v1/deployment-seal-receipt.json";
+
+pub(super) fn tail_replay_predecessor(n: &mut Native) -> Result<Bound> {
+    let (reference, _) = drained(n, &RUNTIME_STREAMING)?;
+    let terminal = reference.sealed()?;
+    let checkpoint = &terminal["evidence"]["terminal_checkpoint"];
+    ensure!(
+        terminal["hourly_checkpoint_verified"] == true
+            && terminal["canonical_epoch_publication_authorized"] == false
+            && checkpoint["slot"] == 117_081_376
+            && checkpoint["accounts_hash"] == "3nLkvBtttXLPHijHcqJsxCXjB8Vs59GjAwvpMv4cE1jA",
+        "epoch 271 full replay needs a verified hourly checkpoint and drained guard"
+    );
+    Ok(reference)
+}
+
+pub(super) fn tail_replay_inputs() -> Result<Value> {
+    let node = Bound::new(TAIL_REPLAY_NODE, "9746658c4447f11352b95dc0853ba764ccccbceacb553ab9fb61d4bb5c3d4a2f");
+    let worker = Bound::new(TAIL_REPLAY_WORKER, "afb62e7d116f5d094d1c79ea39a4eb03e70440005fec582753c784a7b7d2f32d");
+    let node_proof = Bound::new(
+        "/var/lib/jetstreamer/horizon271-v1814-tail-node-v1/qualification.json",
+        "8f45da7290ec21248e988a816fe7a155a0506a00df35e03921460738c9d0d8dc",
+    );
+    let worker_proof = Bound::new(
+        "/var/lib/jetstreamer/horizon271-tail-worker-exact-stdio-v1/exact-stdio.json",
+        "729a8954437dca21ac7c2b650e2abd5b4f425d8f40d89f9bf138f7a0d340c803",
+    );
+    let input_seal = Bound::new(
+        TAIL_REPLAY_INPUTS,
+        "a4badd99de19f30da4cc3bdc9b0d401af2d4e1959b2b6f9e6d5af6d9a4d27176",
+    );
+    node.artifact()?;
+    worker.artifact()?;
+    let node_test = node_proof.sealed()?;
+    let worker_test = worker_proof.sealed()?;
+    let inputs = input_seal.json()?;
+    ensure!(
+        node_test["sha256"] == node.sha256
+            && node_test["terminal_checkpoint_slot"] == 117_515_824
+            && node_test["missing_hourly_rejected"] == true
+            && worker_test["worker_sha256"] == worker.sha256
+            && worker_test["checked_exact_sealed_worker"] == true
+            && worker_test["test_passed"] == true
+            && inputs["schema"] == "jetstreamer-sealed-deployment-receipt-v1"
+            && inputs["destination"] == json!(Path::new(TAIL_REPLAY_INPUTS).parent())
+            && inputs["replay_launch_authorized"] == false,
+        "epoch 271 full replay changed its qualified assets"
+    );
+    Ok(json!({"node":node,"worker":worker,"node_proof":node_proof,"worker_proof":worker_proof,"input_seal":input_seal}))
+}
 
 pub(super) fn exclusive() -> Result<BTreeSet<u64>> {
     let cpus = units::parse_cpu_list("40-47,104-111")?;
