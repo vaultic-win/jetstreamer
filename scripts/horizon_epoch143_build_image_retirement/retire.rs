@@ -1,4 +1,5 @@
 //! Check or retire the detached compiler upper after the sealed epoch 143 node superseded it.
+mod prefix162;
 mod wire;
 
 use anyhow::{Context, Result, ensure};
@@ -345,6 +346,16 @@ fn main() -> Result<()> {
             "root and a single mode required"
         );
         return wire::run(args[0] == "--apply-wire");
+    }
+    if matches!(
+        args.first().map(String::as_str),
+        Some("--check-prefix162" | "--apply-prefix162")
+    ) {
+        ensure!(
+            args.len() == 1 && unsafe { libc::geteuid() } == 0,
+            "root and a single mode required"
+        );
+        return prefix162::run(args[0] == "--apply-prefix162");
     }
     let execute = args == ["--apply"];
     ensure!(
