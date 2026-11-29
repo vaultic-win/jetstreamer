@@ -12,7 +12,7 @@ const UPLOADER: &str =
     "/home/sol/.jetstreamer-private/horizon-r2-reader-example-equivalence-v1/jetstreamer-r2";
 const UPLOADER_SHA: &str = "0e707d8da4d33f006d6be030eb4733331b10b631b217e68473700ec8d7ae732b";
 
-fn publication_json(reference: &Bound, name: &str) -> Result<Value> {
+pub(super) fn publication_json(reference: &Bound, name: &str) -> Result<Value> {
     ensure!(
         reference.path == Path::new(STATE).join(name),
         "foreign epoch 226 publication metadata: {name}"

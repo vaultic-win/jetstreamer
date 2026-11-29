@@ -666,15 +666,22 @@ fn live_delivery(n: &mut Native, epoch: u64) -> Result<(Bound, Value, u64, u64)>
         262 => (delivery262::CPUS, delivery262::MEMORY),
         _ => ("24-31", UPLOAD_261_MEMORY),
     };
-    let claim = reference.sealed()?;
+    let read = |reference: &Bound, leaf| {
+        if epoch == 226 {
+            delivery226::publication_json(reference, leaf)
+        } else {
+            reference.sealed()
+        }
+    };
+    let claim = read(&reference, "pipeline-claim.json")?;
     let evidence = claim["evidence"]
         .as_array()
         .context("current-reader delivery evidence")?;
     ensure!(evidence.len() == 2, "epoch {epoch} delivery evidence count");
     let booking_ref = binding(&evidence[0])?;
-    let booking = booking_ref.sealed()?;
+    let booking = read(&booking_ref, "booking.json")?;
     let launch_ref = binding(&evidence[1])?;
-    let launch = launch_ref.sealed()?;
+    let launch = read(&launch_ref, "launch.json")?;
     let booked_fit = binding(&booking["storage_quote"])?.sealed()?;
     let owner = n.show_fields(unit, OWNER_FIELDS)?;
     let launched = &launch["owner"];
