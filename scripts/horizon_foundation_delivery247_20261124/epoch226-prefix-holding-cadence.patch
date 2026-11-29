@@ -1,0 +1,28 @@
+--- a/cycle.py
++++ b/cycle.py
+@@ -1546,6 +1546,25 @@
+         cohort += cohort_label
+     assert len(active_private_intervals & {2, 3, 6, 8}) <= 1
+     assert len(active_private_intervals & {4, 5, 7}) <= 1
++    prefix226_launch = V / "horizon226-prefix-holding-v1/park-launch.json"
++    if prefix226_launch.is_file():
++        prefix226_ref = sealed_226_file(prefix226_launch)
++        prefix226 = bound(prefix226_ref)
++        prefix226_unit = "foundation-226-prefix-holding-v1.service"
++        assert prefix226["schema"] == "foundation-epoch226-prefix-holding-launch-v1"
++        assert prefix226["unit"] == prefix226_unit and prefix226["stage_disk_bytes"] == 135143652129
++        prefix226_state = props(prefix226_unit, ["Id", "ActiveState", "InvocationID", "MainPID", "ControlGroup"])
++        assert prefix226_state["Id"] == prefix226_unit
++        if prefix226_state["ActiveState"] == "active":
++            assert prefix226_state["InvocationID"] == prefix226["invocation_id"]
++            assert prefix226_state["MainPID"] == prefix226["pid"]
++            assert prefix226_state["ControlGroup"] == "/system.slice/" + prefix226_unit
++        else:
++            assert prefix226_state["ActiveState"] in ("inactive", "failed")
++            assert prefix226_state["MainPID"] == "0" and not prefix226_state["ControlGroup"]
++        if prefix226_unit not in plan["tracked_units"]:
++            plan["tracked_units"].append(prefix226_unit)
++        add(plan["gates"]["226"], prefix226_ref)
+     binding=record(out/f'seven-owner-plan-{cohort}.json',plan)
+     target=Path(plan['output'])
+     if not target.exists():

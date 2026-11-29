@@ -1,16 +1,14 @@
 //! Disk-backed encrypted custody of the closed epoch 226 assembly prefix.
 use super::*;
+use horizon_singleton211_launch::native262::foundation_roster::holding226 as reservation;
 
 const CHECK: &str = "holding-foundation-226-prefix-check";
-const PARK: &str = "holding-foundation-226-prefix-park";
-const UNIT: &str = "foundation-226-prefix-holding-v1.service";
-const ROOT: &str = "/var/lib/jetstreamer/horizon226-prefix-holding-v1";
+use reservation::{MEMORY as MEMORY_BYTES, PARK, ROOT, UNIT};
 const FORMAT: &str = "openpgp-aes256-epoch226-closed-prefix";
 const CLEAR_BYTES: u64 = 134_942_325_537;
 const CLEAR_SHA: &str = "d677b99e071abb2034732efaa34f16a969030c9a0b31c0769eac97d9505ec102";
 const SOURCE: &str = "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-226-extract-v3/output/epoch-226-prefix.jet";
 const CIPHER_OVERHEAD: u64 = 128 << 20;
-const MEMORY_BYTES: u64 = 4 << 30;
 const FLOOR: u64 = 3_770_104_987_645;
 const HANDOFF: (&str, &str) = (
     "/var/lib/jetstreamer/horizon226-suffix-v1/assembly-source-handoff.json",
@@ -117,10 +115,6 @@ fn placement(roster: &Bound, stage: &Path, source: &Stamp) -> Result<()> {
     let required = protected
         .checked_add(CLEAR_BYTES + CIPHER_OVERHEAD + METADATA_RESERVE)
         .context("epoch 226 custody disk budget overflow")?;
-    let headroom = capacity["available_memory_bytes"]
-        .as_u64()
-        .zip(capacity["required_hard_memory_bytes"].as_u64())
-        .and_then(|(available, claimed)| available.checked_sub(claimed));
     let mut limit = std::mem::MaybeUninit::<libc::rlimit>::uninit();
     ensure!(
         unsafe { libc::getrlimit(libc::RLIMIT_FSIZE, limit.as_mut_ptr()) } == 0,
@@ -139,6 +133,12 @@ fn placement(roster: &Bound, stage: &Path, source: &Stamp) -> Result<()> {
                 .and_then(|name| name.to_str())
                 .is_some_and(|name| name.starts_with("horizon262-foundation-roster-"))
             && clock()?.checked_sub(at).is_some_and(|age| age <= 90)
+            && quote["schema"] == reservation::SCHEMA
+            && quote["epoch"] == 226
+            && quote["prefix_226_holding_quote"]["unit"] == UNIT
+            && capacity["fits"] == true
+            && capacity["candidate_disk_bytes"] == reservation::DISK
+            && capacity["candidate_total_memory_bytes"] == MEMORY_BYTES
             && capacity["guard_floor_bytes"] == FLOOR
             && protected >= FLOOR
             && capacity["available_disk_bytes"]
@@ -146,11 +146,38 @@ fn placement(roster: &Bound, stage: &Path, source: &Stamp) -> Result<()> {
                 .is_some_and(|free| free >= required)
             && available(stage)? >= required
             && fs::metadata(stage)?.dev() == source.device
-            && headroom.is_some_and(|bytes| bytes >= MEMORY_BYTES)
             && limit.rlim_cur == CLEAR_BYTES + CIPHER_OVERHEAD
             && limit.rlim_max == limit.rlim_cur
             && fs::read_dir(stage)?.next().is_none(),
         "epoch 226 encrypted custody exceeds its admitted staging or memory scope"
+    );
+    Ok(())
+}
+
+fn await_release(spec: &Bound, roster: &Bound) -> Result<()> {
+    let path = Path::new(ROOT).join("park-launch.json");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(25);
+    while !path.try_exists()? {
+        ensure!(
+            std::time::Instant::now() < deadline,
+            "epoch 226 custody release missing"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    let bytes = read_stable_bounded(&path, MAX_METADATA, "epoch 226 custody release")?;
+    let launch = saved(&Bound {
+        path,
+        sha256: hex_lower(&Sha256::digest(bytes)),
+    })?;
+    ensure!(
+        launch["schema"] == reservation::LAUNCH_SCHEMA
+            && launch["unit"] == UNIT
+            && launch["invocation_id"] == env::var("INVOCATION_ID")?
+            && launch["pid"] == std::process::id().to_string()
+            && launch["plan"] == json!(spec)
+            && launch["roster"] == json!(roster)
+            && launch["stage_disk_bytes"] == reservation::DISK,
+        "epoch 226 custody release differs from the live invocation"
     );
     Ok(())
 }
@@ -183,6 +210,7 @@ pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> 
     let stage = root.join("stage");
     private(root)?;
     private(&stage)?;
+    await_release(spec, &roster)?;
     placement(&roster, &stage, &before)?;
     let home = tempfile::Builder::new().prefix("gpg-").tempdir_in(root)?;
     let config = r2_config_from_env()?;

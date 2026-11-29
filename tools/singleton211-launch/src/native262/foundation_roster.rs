@@ -8,6 +8,7 @@ mod delivery252;
 mod delivery262;
 mod focused;
 mod holding296;
+pub mod holding226;
 pub mod holding288;
 mod restore266;
 mod interval141;
@@ -178,6 +179,7 @@ enum Quote {
     Suffix226Preview,
     Assembly226(Bound),
     Verify226(Bound),
+    Holding226(Bound),
     Holding288(Bound),
     Accounts288(Bound),
     Delivery226(Bound),
@@ -1894,6 +1896,14 @@ fn measure(
         .contains(holding296::UNIT)
         .then(|| holding296::active(n))
         .transpose()?;
+    let active_holding_226 = before
+        .contains(holding226::UNIT)
+        .then(|| holding226::active(n))
+        .transpose()?;
+    ensure!(
+        active_holding_226.is_none() || !matches!(&quote, Some(Quote::Holding226(_))),
+        "epoch 226 prefix holding is already running"
+    );
     let active_holding_288 = before
         .contains(holding288::UNIT)
         .then(|| holding288::active(n))
@@ -1929,6 +1939,7 @@ fn measure(
         .then(|| capture266::active(n))
         .transpose()?;
     let auxiliary = [
+        (holding226::UNIT, active_holding_226.as_ref()),
         (holding296::UNIT, active_holding_296.as_ref()),
         (holding288::UNIT, active_holding_288.as_ref()),
         (holding288::ACCOUNTS_UNIT, active_accounts_288.as_ref()),
@@ -1979,7 +1990,7 @@ fn measure(
     let epoch = match &quote {
         Some(Quote::Interval141(_)) => 141,
         Some(Quote::FullReplay(full)) => full.epoch,
-        Some(Quote::Suffix226(_) | Quote::Suffix226Preview | Quote::Assembly226(_) | Quote::Verify226(_) | Quote::Delivery226(_)) => 226,
+        Some(Quote::Suffix226(_) | Quote::Suffix226Preview | Quote::Assembly226(_) | Quote::Verify226(_) | Quote::Delivery226(_) | Quote::Holding226(_)) => 226,
         Some(Quote::Holding288(_) | Quote::Accounts288(_)) => 288,
         Some(Quote::Delivery252) => 252,
         Some(Quote::Delivery261(_)) => 261,
@@ -2281,6 +2292,7 @@ fn measure(
         candidate.cpus()
     } else {
         units::parse_cpu_list(match epoch {
+        226 if matches!(&quote, Some(Quote::Holding226(_))) => holding226::CPUS,
         226 => "16-23",
         230 => match &quote {
             Some(Quote::AdjacentIntake230(_) | Quote::SuccessorIntake230(_)) => "48",
@@ -2304,13 +2316,14 @@ fn measure(
         })?
     };
     let cpu_width = if copy_230 || next_266 { 1 } else if private_141.is_some() { 3 }
-        else if tail_build_271 || matches!(&quote, Some(Quote::Holding288(_) | Quote::Accounts288(_))) { 2 } else { 8 };
+        else if tail_build_271 || matches!(&quote, Some(Quote::Holding226(_) | Quote::Holding288(_) | Quote::Accounts288(_))) { 2 } else { 8 };
     let cpus = units::affinity_width(&json!({"cpu_affinity":selected}), cpu_width)?;
     let private_exclusive = private_141.as_ref().map(interval141::Candidate::exclusive).transpose()?;
     let assembly_exclusive = units::parse_cpu_list(assembly226::EXCLUSIVE)?;
     let delivery_226_exclusive = units::parse_cpu_list(delivery226::EXCLUSIVE)?;
     let delivery_262_exclusive = units::parse_cpu_list(delivery262::EXCLUSIVE)?;
     let holding_exclusive = units::parse_cpu_list(holding288::EXCLUSIVE)?;
+    let holding_226_exclusive = units::parse_cpu_list(holding226::EXCLUSIVE)?;
     let overlap_exclusive = units::parse_cpu_list(OVERLAP_266_EXCLUSIVE)?;
     let next_hourly_266_exclusive = units::parse_cpu_list(NEXT_HOURLY_266_EXCLUSIVE)?;
     let bridge_group = units::parse_cpu_list("48-55,112-119")?;
@@ -2332,6 +2345,10 @@ fn measure(
         Some(Quote::Delivery262(_)) => {
             replay296::verify_cpu_group(delivery262::CPUS, &delivery_262_exclusive)?;
             &delivery_262_exclusive
+        }
+        Some(Quote::Holding226(_)) => {
+            replay296::verify_cpu_group(holding226::CPUS, &holding_226_exclusive)?;
+            &holding_226_exclusive
         }
         Some(Quote::Holding288(_) | Quote::Accounts288(_)) => {
             replay296::verify_cpu_group(holding288::CPUS, &holding_exclusive)?;
@@ -2404,6 +2421,11 @@ fn measure(
             require_disjoint_cpus(epoch, exclusive, unit, &aux.owner)?;
             recorded.insert(unit.to_owned(), (aux.owner.clone(), aux.memory, aux.ticks));
         }
+    }
+    if active_holding_226.is_some() {
+        replay296::verify_cpu_group(holding226::CPUS, &holding_226_exclusive)?;
+        ensure!(exclusive.is_disjoint(&holding_226_exclusive),
+            "epoch {epoch} overlaps the epoch 226 prefix custody physical cores");
     }
     if active_holding_288.is_some() || active_accounts_288.is_some() {
         ensure!(
@@ -2750,6 +2772,9 @@ fn measure(
         .values()
         .try_fold(0, |total, replay| capacity::add(total, replay.receipt_disk))?;
     let holding_296_disk = active_holding_296.as_ref().map_or(0, |_| holding296::RECEIPT_DISK);
+    // Keep the complete phase reserve through the ciphertext-to-readback
+    // turnover. The staging inode disappears before readback grows its own.
+    let holding_226_disk = active_holding_226.as_ref().map_or(0, |_| holding226::DISK);
     let holding_288_disk = active_holding_288.as_ref().or(active_accounts_288.as_ref()).map_or(0, |_| holding288::RECEIPT_BYTES);
     let verification_226_disk = active_verifier_226.as_ref().map_or(0, |_| assembly226::RECEIPTS);
     let restore_266_disk = active_restore_266.as_ref().map_or(0, |_| restore266::RECEIPT_DISK);
@@ -2778,7 +2803,7 @@ fn measure(
                 capacity::add(capacity::add(replay_disk, restore_266_disk)?, capacity::add(holding_296_disk, interval_141_disk)?)?,
             )?,
         )?,
-        capacity::add(capacity::add(growth, pending_suffix_disk)?, capacity::add(holding_288_disk, verification_226_disk)?)?,
+        capacity::add(capacity::add(growth, pending_suffix_disk)?, capacity::add(holding_226_disk, capacity::add(holding_288_disk, verification_226_disk)?)?)?,
     )?;
     let (candidate_disk, candidate) = match &quote {
         Some(Quote::Interval141(_)) => private_141.as_ref().context("private 141 inputs")?.resources()?,
@@ -2799,6 +2824,7 @@ fn measure(
         ),
         Some(Quote::Verify226(_)) => (assembly226::RECEIPTS, assembly226::VERIFY_MEMORY),
         Some(Quote::Delivery226(_)) => (delivery226::RECEIPTS, delivery226::MEMORY),
+        Some(Quote::Holding226(_)) => (holding226::DISK, holding226::MEMORY),
         Some(Quote::Holding288(_) | Quote::Accounts288(_)) => (holding288::RECEIPT_BYTES, holding288::MEMORY_BYTES),
         Some(Quote::Delivery252) => (
             UPLOAD_261_DISK,
@@ -2909,6 +2935,7 @@ fn measure(
         "active_delivery_226_disk_bytes":delivery_226_disk,
         "active_delivery_252_disk_bytes":delivery_252_disk,"active_delivery_261_disk_bytes":delivery_261_disk,
         "active_delivery_262_disk_bytes":delivery_262_disk,
+        "active_holding_226_disk_bytes":holding_226_disk,
         "active_holding_296_disk_bytes":holding_296_disk,
         "active_holding_288_disk_bytes":holding_288_disk,
         "active_restore_266_receipt_bytes":restore_266_disk,
@@ -2941,6 +2968,7 @@ fn measure(
     let private_schema = private_141.as_ref().map(interval141::Candidate::schema);
     let schema = match epoch {
         141 => private_schema.as_deref().context("private 141 schema")?,
+        226 if matches!(&quote, Some(Quote::Holding226(_))) => holding226::SCHEMA,
         226 if matches!(&quote, Some(Quote::Assembly226(_))) => assembly226::ROSTER_SCHEMA,
         226 if matches!(&quote, Some(Quote::Verify226(_))) => assembly226::VERIFY_SCHEMA,
         226 if matches!(&quote, Some(Quote::Delivery226(_))) => delivery226::SCHEMA,
@@ -3007,6 +3035,7 @@ fn measure(
         "closed_extraction_226":extraction_drain,
         "active_suffix_226_registration":live_replays.get(&226).filter(|r| r.unit == suffix226::UNIT).map(|r| &r.reference),
         "active_verification_226_launch":active_verifier_226.as_ref().map(|r| &r.launch),
+        "active_holding_226_launch":active_holding_226.as_ref().map(|r| &r.launch),
         "active_assembly_226_registration":live_replays.get(&226).filter(|r| r.unit == assembly226::UNIT).map(|r| &r.reference),
         "accepted_suffix_226_transition":suffix_226_transition,
         "accepted_assembly_226_transition":assembly_226_transition,
@@ -3043,6 +3072,11 @@ fn measure(
         "active_replay_296_registration":live_replays.get(&296).map(|replay| &replay.reference)});
     if let Some(candidate) = &private_141 {
         evidence["private_interval_141_candidate"] = candidate.inputs.clone();
+    }
+    if let Some(Quote::Holding226(crypto)) = &quote {
+        evidence["prefix_226_holding_quote"] = json!({"crypto":crypto,"unit":holding226::UNIT,
+            "candidate_cpus":selected,"exclusive_online_cpus":holding_226_exclusive,
+            "stage_disk_bytes":holding226::DISK,"memory_bytes":holding226::MEMORY});
     }
     if let Some(Quote::Assembly226(preflight)) = &quote {
         evidence["assembly_226_quote"] = json!({
@@ -3431,6 +3465,7 @@ pub fn run() -> Result<()> {
                         | "--delivery226-quote"
                         | "--partial288-custody-quote"
                         | "--accounts288-custody-quote"
+                        | "--prefix226-holding-quote"
                         | "--interval141-third-quote"
                         | "--interval141-fourth-quote"
                         | "--interval141-fifth-quote"
@@ -3606,6 +3641,8 @@ pub fn run() -> Result<()> {
             .and_then(|proof| measure(&mut native, None, Some(Quote::Holding288(proof)))),
         Some(flag) if flag == "--accounts288-custody-quote" => holding288::shard_preparation()
             .and_then(|proof| measure(&mut native, None, Some(Quote::Accounts288(proof)))),
+        Some(flag) if flag == "--prefix226-holding-quote" => holding226::preparation()
+            .and_then(|proof| measure(&mut native, None, Some(Quote::Holding226(proof)))),
         Some(flag) if flag == "--interval141-third-quote" => measure(&mut native, None, Some(Quote::Interval141(3))),
         Some(flag) if flag == "--interval141-fourth-quote" => measure(&mut native, None, Some(Quote::Interval141(4))),
         Some(flag) if flag == "--interval141-fifth-quote" => measure(&mut native, None, Some(Quote::Interval141(5))),
