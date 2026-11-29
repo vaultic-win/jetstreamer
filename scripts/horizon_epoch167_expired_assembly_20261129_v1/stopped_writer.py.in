@@ -1,0 +1,43 @@
+def recover_stopped(proposed, old, dropin, replacement):
+    """Install the checked V102 package after the original V101 failure drained."""
+    proof = doc(Path(proposed["expired167_recovery"]["path"]), proposed["expired167_recovery"]["sha256"])
+    need(proof["owner"] == ref(OLD_ACTIVE) and proof["sample"] == proposed["completed_sample"]
+         and ref(Path(proof["sample"]["path"])) == proof["sample"],
+         "the failed writer and completed native sample do not match")
+    parent = Path("/proc") / str(old["pid"])
+    need(not parent.exists()
+         or int((parent / "stat").read_text().rsplit(") ", 1)[1].split()[19]) != old["start_ticks"],
+         "the failed writer still exists")
+    journal = command("/usr/bin/journalctl", "-b", "-q", "--no-pager", "-o", "json",
+                      "_PID=1", "_UID=0", "UNIT=" + WRITER,
+                      "INVOCATION_ID=" + old["invocation_id"], "MESSAGE_ID=98e322203f7a4ed290d09fe03c09fe15")
+    event, = map(json.loads, journal.splitlines())
+    need(event["EXIT_CODE"] == "exited" and event["EXIT_STATUS"] == "1"
+         and event == proof["exit"], "different original V101 failure")
+    s = state(WRITER, *ACTOR_PROPS, "ExecStart", "ControlGroup")
+    need(s["ActiveState"] in ("inactive", "failed") and s["MainPID"] == s["ControlPID"] == "0"
+         and not s["Job"] and not s["ControlGroup"]
+         and not listed("timer", "active", "horizon-observer-root*"),
+         "a writer or observer is already active")
+    lock_path = Path(old["lock"]["path"])
+    with lock_path.open("rb") as consumer:
+        lock = os.fstat(consumer.fileno())
+        need((lock.st_dev, lock.st_ino) == (old["lock"]["device"], old["lock"]["inode"]),
+             "the original writer lock changed")
+        fcntl.flock(consumer, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if READY.exists():
+            need(doc(READY) == proposed, "a different writer recovery is staged")
+        else:
+            private_write(READY, raw_recovery_ready(proposed), 0o400)
+        if dropin.exists():
+            need(dropin.read_bytes() == replacement, "a different writer definition is staged")
+        else:
+            private_write(dropin, replacement, 0o644)
+        systemctl("daemon-reload")
+        need(str(NEW / "status_cycle.py") in state(WRITER, "ExecStart")["ExecStart"],
+             "the recovered systemd definition does not select V102")
+    systemctl("start", WRITER)
+
+
+def raw_recovery_ready(value):
+    return (json.dumps(value, sort_keys=True, indent=2) + "\n").encode()
