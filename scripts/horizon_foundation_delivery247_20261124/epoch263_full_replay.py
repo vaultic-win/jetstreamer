@@ -208,6 +208,19 @@ def main():
     remote = git("rev-parse", "origin/account-updates").decode().strip()
     for candidate in (Path(__file__), Path(__file__).with_name("epoch260_full_replay.py")):
         assert candidate.read_bytes() == git("show", f"{remote}:{SOURCE / candidate.name}")
+    if args != ["--install-cadence"]:
+        flag, output = args
+        quote_root = Path(output)
+        assert flag == "--apply" and quote_root.parent == V
+        assert quote_root.name.startswith("horizon262-foundation-roster-263-admission-")
+        roster_build = kit.ops.ref(ROSTER_DEPLOYMENT / "build-receipt.json")
+        build = kit.ops.bound(roster_build)
+        assert build["artifact"]["sha256"] == ROSTER_BUILD_SHA
+        git("merge-base", "--is-ancestor", build["source_commit"], remote)
+        image = kit.ops.checked_image(build["artifact"])
+        # The native quote takes and releases the cadence lock itself.
+        fit = json.loads(subprocess.check_output([image, quote_root, "--full263-quote"], timeout=80))
+        assert fit == kit.ops.ref(quote_root / "roster.json")
     with kit.partition.take(), (CONTROL / "cycle.lock").open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         assert kit.ops.props("foundation-publication-cadence-v222.service", ["ActiveState", "Job"]) == {
@@ -215,22 +228,12 @@ def main():
         if args == ["--install-cadence"]:
             print(json.dumps(install_cadence(kit.ops, remote)))
             return
-        flag, output = args
-        quote_root = Path(output)
-        assert flag == "--apply" and quote_root.parent == V
-        assert quote_root.name.startswith("horizon262-foundation-roster-263-admission-")
         installation = kit.ops.bound(kit.ops.ref(STATE / "cadence-installation.json"))
         assert installation["epoch"] == EPOCH and installation["registry"] == kit.ops.ref(CONTROL / "guarded_replays.py")
         for name in ADAPTERS:
             assert (CONTROL / name).read_bytes() == git("show", f"{remote}:{SOURCE / name}")
             assert installation["adapters"][name] == kit.ops.ref(CONTROL / name)
-        roster_build = kit.ops.ref(ROSTER_DEPLOYMENT / "build-receipt.json")
-        build = kit.ops.bound(roster_build)
-        assert build["artifact"]["sha256"] == ROSTER_BUILD_SHA
-        git("merge-base", "--is-ancestor", build["source_commit"], remote)
-        image = kit.ops.checked_image(build["artifact"])
-        fit = json.loads(subprocess.check_output([image, quote_root, "--full263-quote"], timeout=80))
-        assert fit == kit.ops.ref(quote_root / "roster.json")
+        # Freshness, owners, guard timer identities and capacity are checked again in launch.
         print(json.dumps(launch(kit, replay263, fit, roster_build)))
 
 
