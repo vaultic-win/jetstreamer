@@ -28,6 +28,7 @@ def adapt(name, text, prior, scope, proof):
     text = relocation(text).replace("162-seventh-replay-20261129-v1", "162-eighth-replay-20261129-v1")
     text = text.replace(str(BASE / PRIOR_PKG.name), str(PKG))
     if name == "layout.py":
+        text = exact(text, f'PKG = BASE / "{PRIOR_PKG.name}"', f'PKG = BASE / "{PKG.name}"')
         return exact(exact(text, prior["scope"]["sha256"], SCOPE["sha256"]),
                      prior["guard"]["sha256"], proof["guard"]["sha256"])
     if name == "terminal_bank.py":
