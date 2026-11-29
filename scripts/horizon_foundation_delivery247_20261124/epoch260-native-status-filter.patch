@@ -1,0 +1,29 @@
+--- a/native_binding_replays.py
++++ b/native_binding_replays.py
+@@ -54,7 +54,7 @@
+ ordinary = [r for r in f['active'] if r not in sample_publishers and r not in extract226
+             and not (r['epoch'] == 257 and r['phase'] == 'upload-readback'
+                      and r["unit"]["Id"] in (delivery257_retry.PREVIOUS_UNIT, delivery257_retry.UNIT))
+-            and not any(delivery261.owns(r, e) for e in (226, 252, 261, 262))
++            and not any(delivery261.owns(r, e) for e in (226, 252, 260, 261, 262))
+             and not native262_cadence.owns(r)
+             and not holding288_resource.owns(r)
+             and not verification226_resource.owns(r)
+@@ -65,7 +65,7 @@
+ previously_closed = {int(k): bound(v)['claim'] for k, v in states['completed_publications'].items()}
+ if 257 in previously_closed:
+     assert previously_closed.pop(257) == states["retry_257_claim"]
+-for epoch in (226, 252, 261, 262):
++for epoch in (226, 252, 260, 261, 262):
+     if epoch in previously_closed:
+         assert previously_closed.pop(epoch) == states[f'delivery_{epoch}_claim']
+ failed = {int(k): v["claim"] for k,v in states.get('failed_publications',{}).items()}
+@@ -82,7 +82,7 @@
+ closed=publication_handoff.collect(original,statuses,root,record,definitions)
+ if "257" in states["completed_publications"]:
+     closed[257] = states["completed_publications"]["257"]
+-for epoch in (226, 252, 261, 262):
++for epoch in (226, 252, 260, 261, 262):
+     if str(epoch) in states['completed_publications']:
+         closed[epoch] = states['completed_publications'][str(epoch)]
+ publishers=[r for r in sample_publishers if r['epoch'] not in closed]
