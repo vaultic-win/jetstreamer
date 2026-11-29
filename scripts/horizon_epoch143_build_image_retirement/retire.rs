@@ -1,4 +1,6 @@
 //! Check or retire the detached compiler upper after the sealed epoch 143 node superseded it.
+mod wire;
+
 use anyhow::{Context, Result, ensure};
 use jetstreamer_horizon_observe::{dev_cache_check, process_references};
 use serde_json::{Value, json};
@@ -334,6 +336,16 @@ fn apply(image: &Path, parent: &Path, check: &Value, state: &Path) -> Result<()>
 
 fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
+    if matches!(
+        args.first().map(String::as_str),
+        Some("--check-wire" | "--apply-wire")
+    ) {
+        ensure!(
+            args.len() == 1 && unsafe { libc::geteuid() } == 0,
+            "root and a single mode required"
+        );
+        return wire::run(args[0] == "--apply-wire");
+    }
     let execute = args == ["--apply"];
     ensure!(
         unsafe { libc::geteuid() } == 0 && (execute || args == ["--check"]),
