@@ -14,6 +14,7 @@ from epoch260_full_replay import CONTROL, HOOK, SOURCE, V, activate_guarded, che
 
 EPOCH = 263
 STATE = V / "horizon263-full-static-replay-v1"
+TOKENS = V / "horizon263-full-replay-tokens-v1"
 ROSTER_DEPLOYMENT = V / "horizon263-full-registration-roster-v1"
 ROSTER_BUILD_SHA = "80c25e555f0d2c6ddf0cffc99a4fb4b228f40a06b94e9d14fdf17b21d7b97493"
 ADAPTERS = ("full_replay_observer.py", "replay263.py", "native260262_status.py")
@@ -151,19 +152,18 @@ def launch(kit, lane, roster_ref, roster_build):
     assert roster["capacity"]["disk_shortfall_bytes"] == 0
     assert roster["capacity"]["fits"] is True
     unit, guard = profile["unit"], profile["guard_unit"]
-    tokens = STATE / "tokens"
-    assert not (STATE / "admission.json").exists() and not tokens.exists()
+    assert not (STATE / "admission.json").exists() and not TOKENS.exists()
     assert not any((STATE / "guard-receipts").iterdir())
     for name in (unit, guard, guard.removesuffix(".service") + ".timer"):
         assert ops.props(name, ["LoadState", "ActiveState", "Job"]) == {
             "LoadState": "not-found", "ActiveState": "inactive", "Job": ""}
     remote = inventory(kit, epoch=EPOCH, unit="foundation-263-full-replay-inventory")
     capacity = check_fit(kit, roster, profile)
-    properties = dict(profile["properties"], BindReadOnlyPaths=" ".join(binds), ReadOnlyPaths=str(tokens))
+    properties = dict(profile["properties"], BindReadOnlyPaths=" ".join(binds), ReadOnlyPaths=str(TOKENS))
     props = [f"--property={key}={value}" for key, value in properties.items()]
     props.extend(f"--setenv={key}={value}" for key, value in profile["environment"].items())
-    tokens.mkdir(mode=0o755)
-    tokens.chmod(0o755)
+    TOKENS.mkdir(mode=0o755)
+    TOKENS.chmod(0o755)
     admission = ops.funds.put(STATE / "admission.json", {
         "schema": "foundation-epoch263-full-replay-admission-v1", "epoch": EPOCH,
         "profile": profile_ref, "namespace": namespace_ref, "roster": roster_ref, "roster_build": roster_build,
@@ -176,8 +176,8 @@ def launch(kit, lane, roster_ref, roster_build):
             unit=unit, invocation_id=row["InvocationID"], admission=admission))
 
     owner, plan, token, active_guard = activate_guarded(
-        kit, EPOCH, STATE, tokens, unit, guard, profile["guard"], template, admission, props,
-        f"ExecStartPre=/usr/bin/bash {HOOK['path']} 60 {tokens}", profile["argv"], on_held=record_held)
+        kit, EPOCH, STATE, TOKENS, unit, guard, profile["guard"], template, admission, props,
+        f"ExecStartPre=/usr/bin/bash {HOOK['path']} 60 {TOKENS}", profile["argv"], on_held=record_held)
     iid = owner["invocation_id"]
     handoff = ops.funds.put(STATE / "handoff.json", {
         "producer": unit, "invocation_id": iid, "guard_plan": plan, "launch_token": token,
