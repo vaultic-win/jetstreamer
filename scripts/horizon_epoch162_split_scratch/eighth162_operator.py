@@ -15,7 +15,7 @@ sys.path.insert(0, str(HERE))
 from second_interval import bind, exact, need, reference, seal
 from eighth162_scope import BASE, INTERFACE, INVOCATION, PAIR, PRIOR, SLOTS, UNIT, checked_inputs, relocation
 
-PKG = BASE / "operator-54-v1"
+PKG = BASE / "operator-54-v2"
 PRIOR_PKG = PRIOR / "operator-54-v1"
 FIELDS = ("current_private162_seventh_hourly", "current_private162_eighth_hourly")
 SCOPE = dict(path=str(BASE / "SCOPE_54.json"),
@@ -25,7 +25,8 @@ STATIC = dict(path=str(BASE / "static-proof-v1/NATIVE_GUARD_VALIDATED.json"),
 
 
 def adapt(name, text, prior, scope, proof):
-    text = relocation(text)
+    text = relocation(text).replace("162-seventh-replay-20261129-v1", "162-eighth-replay-20261129-v1")
+    text = text.replace(str(BASE / PRIOR_PKG.name), str(PKG))
     if name == "layout.py":
         return exact(exact(text, prior["scope"]["sha256"], SCOPE["sha256"]),
                      prior["guard"]["sha256"], proof["guard"]["sha256"])
@@ -103,7 +104,7 @@ def merged_source():
 def prepare(prior, scope, proof, members):
     revision = merged_source()
     save = runpy.run_path(str(PRIOR_PKG / "layout.py"))["save"]
-    stage = BASE / "operator-source-v1"
+    stage = BASE / "operator-source-v2"
     stage.mkdir(mode=0o700, exist_ok=True)
     for name, body in members.items():
         save(stage / name, body)
