@@ -1,0 +1,85 @@
+--- a/cycle.py
++++ b/cycle.py
+@@ -28,9 +28,11 @@
+ def root(n):return D/f'horizon-foundation-seven-lane-v{n}'
+ from epoch292_cadence_cutoff import interrupted_cutoff
+ from epoch296_cadence_cutoff import interrupted_cutoff as interrupted296_cutoff
++import cadence486_recovery
+ n=222
+ preserved_cutoff=None
+ preserved296_cutoff=None
++preserved486_cutoff=None
+ while True:
+     if (root(n)/'status-audit.json').exists():
+         n+=1
+@@ -45,6 +47,11 @@
+         if preserved296_cutoff is not None:
+             n+=1
+             continue
++    if n==486:
++        preserved486_cutoff=cadence486_recovery.interrupted_cutoff()
++        if preserved486_cutoff is not None:
++            n+=1
++            continue
+     break
+ if len(sys.argv)==3 and sys.argv[1]=='recover-fleet':
+     n=int(sys.argv[2]);assert (root(n)/'status-audit.json').exists() and not (root(n)/'completion.json').exists()
+@@ -57,10 +64,14 @@
+     prior_index=290 if n==292 and preserved_cutoff is not None else n-1
+     if n==332 and preserved296_cutoff is not None:
+         prior_index=330
++    if n==487 and preserved486_cutoff is not None:
++        prior_index=485
+     last=bound(ref(root(prior_index)/'status-audit.json'))
+     status_sources=preserved_cutoff['statuses'] if n==292 and preserved_cutoff is not None else last['statuses']
+     if n==332 and preserved296_cutoff is not None:
+         status_sources=preserved296_cutoff['statuses']
++    if n==487 and preserved486_cutoff is not None:
++        status_sources=preserved486_cutoff["statuses"]
+     statuses={int(k):v for k,v in status_sources.items()}
+     prevfleet=last['previous_native_fleet']
+     previous_completion = root(prior_index) / 'completion.json'
+@@ -79,6 +90,10 @@
+         assert preserved296_cutoff['observer']==ref(old)
+         assert preserved296_cutoff['accepted_predecessor']==ref(previous_completion)
+         assert preserved296_cutoff['previous_fleet']==prevfleet
++    if n==487 and preserved486_cutoff is not None:
++        assert preserved486_cutoff["observer"]==ref(old)
++        assert preserved486_cutoff["accepted_predecessor"]==ref(previous_completion)
++        assert preserved486_cutoff["previous_fleet"]==prevfleet
+ else:prevfleet=audit['previous_fleet']
+ import native262_cadence
+ import native260262_status
+@@ -451,7 +466,11 @@
+                                 else:
+                                     _, following_window = epoch266_window_114988960_release(current_ref, current_window)
+                                     if controller["sha256"] != following_window["cycle"]["sha256"]:
+-                                        retained288_resource.verify_release(controller, following_window["cycle"])
++                                        retained = sealed_226_file(retained288_resource.RELEASE / "acceptance.json")
++                                        prior_controller = bound(retained)["controller"]
++                                        retained288_resource.verify_release(prior_controller, following_window["cycle"])
++                                        if controller != prior_controller:
++                                            cadence486_recovery.verify_release(controller, bound(retained)["cycle"])
+         assert successor["publication_authorized"] is False
+     assert release["native_binding"] == sealed_226_file(Path(__file__).with_name("native_binding_replays.py"))
+     assert release["delivery_adapter"] == sealed_226_file(Path(delivery261.__file__))
+--- a/seven_status.py
++++ b/seven_status.py
+@@ -215,7 +215,16 @@
+     key=old['key'];mark=wd/'completion.json';record=C['record']
+     if mark.exists():
+         done=bound(ref(mark))
+-        assert done['authenticated_exact_byte_readback'] and bound(done['intent'])['previous']==previous and done['key']==key
++        expired = wd / 'preparation-estimate-expired.json'
++        if expired.is_file():
++            proof = bound(ref(expired))
++            assert proof['epoch'] == e and proof['previous'] == previous and proof['observer'] == C['ref'](C['obs'])
++            assert proof['estimate_valid'] is False and proof['remote_mutations'] is False
++            assert proof['authenticated_unchanged_status'] == ref(wd / 'before.json')
++            assert proof['authenticated_unchanged_status']['sha256'] == old['readback']['sha256']
++            assert done == old
++        else:
++            assert done['authenticated_exact_byte_readback'] and bound(done['intent'])['previous']==previous and done['key']==key
+         return
+     items=aws('list-objects-v2','--no-paginate','--prefix',f'epoch-{e}.')
+     assert not items['IsTruncated']
