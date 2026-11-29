@@ -950,6 +950,12 @@ pub(super) fn window_266_drained(
             "/var/lib/jetstreamer/horizon266-following-window-terminal-collector-v2/evidence/terminal-evidence.json",
             "2P1wpm3BgAxTEZ13B5dFR6iWvqiN63LLNV6Yf61Qw9Zd",
         ),
+        unit if unit == NEXT_HOURLY_266.unit => (
+            "43d0badea84e4a57b828bcd109378729",
+            "c1584b4094253f9088f3f19013564198bfc96715bf36fff91258dd69f85365e6",
+            "/var/lib/jetstreamer/horizon266-next-hourly-terminal-collector-v1/evidence/terminal-evidence.json",
+            "CbR9xSYoPYqfHU4C4MpbmxqkWUv8sSU9Dw1h12qGPhUa",
+        ),
         _ => bail!("unsupported epoch 266 checkpoint window"),
     };
     let state = Path::new(spec.state);
