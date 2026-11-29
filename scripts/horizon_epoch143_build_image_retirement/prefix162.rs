@@ -152,7 +152,30 @@ pub(super) fn detach_checked(
     check: Value,
     check_identity: fn(&Metadata) -> Result<()>,
 ) -> Result<()> {
-    let check_name = format!("{tag}-compiler-check.json");
+    detach_named(
+        apply,
+        state,
+        parent,
+        image,
+        basename,
+        &format!("{tag}-compiler"),
+        check,
+        check_identity,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn detach_named(
+    apply: bool,
+    state: &Path,
+    parent: &File,
+    image: &Path,
+    basename: &CStr,
+    name: &str,
+    check: Value,
+    check_identity: fn(&Metadata) -> Result<()>,
+) -> Result<()> {
+    let check_name = format!("{name}-check.json");
     if !apply {
         write_record(state, &check_name, &check)?;
         return Ok(());
@@ -182,7 +205,7 @@ pub(super) fn detach_checked(
         unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETLEASE, libc::F_WRLCK) } == 0,
         "compiler image is open or mapped"
     );
-    write_record(state, &format!("{tag}-compiler-unlink-intent.json"), &check)?;
+    write_record(state, &format!("{name}-unlink-intent.json"), &check)?;
     check_identity(&image.symlink_metadata()?)?;
     ensure!(
         unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETLEASE) } == libc::F_WRLCK,
@@ -202,7 +225,7 @@ pub(super) fn detach_checked(
     drop(file);
     write_record(
         state,
-        &format!("{tag}-compiler-unlink-complete.json"),
+        &format!("{name}-unlink-complete.json"),
         &json!({
             "path": image, "removed_allocated_bytes": allocated,
             "home_free_after": command("/usr/bin/df", &["-B1", "--output=avail", HOME])?,

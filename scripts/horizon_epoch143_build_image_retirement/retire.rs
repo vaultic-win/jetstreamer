@@ -1,4 +1,5 @@
 //! Check or retire the detached compiler upper after the sealed epoch 143 node superseded it.
+mod closed_snapshots;
 mod fallback168;
 mod prefix162;
 mod third143;
@@ -161,6 +162,10 @@ fn drained(unit: &str, state: &str) -> Result<String> {
 }
 
 fn runtime_staging(parent: &Path, allowed_fragment: &str) -> Result<Value> {
+    runtime_staging_allowed(parent, &[allowed_fragment])
+}
+
+fn runtime_staging_allowed(parent: &Path, allowed: &[&str]) -> Result<Value> {
     let mut args = vec![
         "--hidden",
         "--no-ignore",
@@ -196,7 +201,7 @@ fn runtime_staging(parent: &Path, allowed_fragment: &str) -> Result<Value> {
     );
     let found = String::from_utf8(output.stdout)?;
     ensure!(
-        found.lines().all(|path| path == allowed_fragment),
+        found.lines().all(|path| allowed.contains(&path)),
         "unexpected references to the runtime path: {found}"
     );
     Ok(json!({"roots": &args[6..], "references": found.lines().collect::<Vec<_>>()}))
@@ -350,6 +355,10 @@ fn apply(image: &Path, parent: &Path, check: &Value, state: &Path) -> Result<()>
 
 fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
+    if args.len() == 4 && matches!(args[0].as_str(), "--check-snapshot" | "--apply-snapshot") {
+        ensure!(unsafe { libc::geteuid() } == 0, "root controller required");
+        return closed_snapshots::run(args[0] == "--apply-snapshot", &args[1], &args[2], &args[3]);
+    }
     if matches!(
         args.first().map(String::as_str),
         Some("--check-wire" | "--apply-wire")
