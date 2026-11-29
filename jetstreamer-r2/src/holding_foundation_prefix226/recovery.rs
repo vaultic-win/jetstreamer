@@ -321,6 +321,8 @@ struct Retirement<'a> {
     verified: Option<Stamp>,
     quarantine: PathBuf,
     local_allocated: u64,
+    check_only: bool,
+    cadence_fence: Option<File>,
 }
 
 impl Retirement<'_> {
@@ -364,6 +366,16 @@ impl Retirement<'_> {
             &self.prior("unlink-intent")?,
         )
     }
+
+    fn verified_original_stamp(&self) -> Result<Stamp> {
+        let (handoff, _) = closure_documents()?;
+        let stamp = source(&handoff)?;
+        ensure!(
+            stamp == self.expected,
+            "the checked prefix generation changed"
+        );
+        Ok(stamp)
+    }
 }
 
 impl runner::RetireOperations for Retirement<'_> {
@@ -395,7 +407,13 @@ impl runner::RetireOperations for Retirement<'_> {
             }
             Inspect => self.inspect()?,
             HashOriginal => {
-                self.verified = Some(retirement::body_at(path, &self.expected, CLEAR_SHA, true)?)
+                // Apply already carries a complete recent SHA-256 check. Match
+                // its inode here and hash the complete body again after rename.
+                self.verified = Some(if self.check_only {
+                    retirement::body_at(path, &self.expected, CLEAR_SHA, true)?
+                } else {
+                    self.verified_original_stamp()?
+                })
             }
             CheckOnly => {
                 if self.state()?.intent {
@@ -425,17 +443,23 @@ impl runner::RetireOperations for Retirement<'_> {
                     .as_u64()
                     .context("epoch 226 retirement allocation missing")?;
                 if !retirement::absent(path)? {
-                    self.verified =
-                        Some(retirement::body_at(path, &self.expected, CLEAR_SHA, true)?);
+                    self.verified = Some(self.verified_original_stamp()?);
                 } else if retirement::absent(&self.quarantine)? {
                     self.chain()?;
                 }
             }
             BeforeRename | BeforeUnlink => {
+                if step == BeforeUnlink || !retirement::absent(path)? {
+                    self.cadence_fence = Some(lock(CYCLE_LOCK, 0)?);
+                }
                 self.inspect()?;
                 authenticate(self.client, &self.custody).await?;
             }
             Rename => {
+                ensure!(
+                    self.cadence_fence.is_some(),
+                    "epoch 226 rename requires the cadence fence"
+                );
                 ensure!(
                     Stamp::of(&path.symlink_metadata()?) == self.expected,
                     "prefix changed before rename"
@@ -456,6 +480,7 @@ impl runner::RetireOperations for Retirement<'_> {
                     &to,
                     self.quarantine.file_name().unwrap(),
                 )?;
+                self.cadence_fence.take();
             }
             HashQuarantine => {
                 self.verified = Some(retirement::body_at(
@@ -481,6 +506,10 @@ impl runner::RetireOperations for Retirement<'_> {
             }
             Unlink => {
                 ensure!(
+                    self.cadence_fence.is_some(),
+                    "epoch 226 unlink requires the cadence fence"
+                );
+                ensure!(
                     retirement::absent(path)?
                         && Some(Stamp::of(&self.quarantine.symlink_metadata()?)) == self.verified,
                     "epoch 226 quarantine changed before exact unlink"
@@ -491,6 +520,7 @@ impl runner::RetireOperations for Retirement<'_> {
                         .context("missing epoch 226 quarantine parent")?,
                 )?;
                 retirement::unlink_child(&dir, self.quarantine.file_name().unwrap())?;
+                self.cadence_fence.take();
             }
             VerifyChain => self.chain()?,
             Complete => {
@@ -535,7 +565,6 @@ pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> 
         "foreign epoch 226 prefix recovery plan"
     );
     mapping(&plan.mapping)?;
-    let _cycle = (!is_restore).then(|| lock(CYCLE_LOCK, 0)).transpose()?;
     let _mutation = (!is_restore).then(|| lock(LOCAL_LOCK, 1000)).transpose()?;
     let launch = saved(&plan.launch)?;
     let iid = launch["invocation_id"]
@@ -633,6 +662,8 @@ pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> 
             verified: None,
             quarantine,
             local_allocated: allocated,
+            check_only: check,
+            cadence_fence: None,
         },
         check,
     )
