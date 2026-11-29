@@ -218,7 +218,38 @@ const WINDOW_114961313: WindowSpec = WindowSpec {
     }),
 };
 
-const RETAINED_ANCESTORS: [(&RetainedSegment, &str, &str); 4] = [
+const RETAINED_114961313: RetainedSegment = RetainedSegment {
+    first: NEXT_HOURLY_TERMINAL + 1,
+    last: WINDOW_114961313.bounds.end_inclusive,
+    accounts_hash: WINDOW_114961313.terminal_accounts,
+    bytes: 2772954832,
+    archive_digest: "e9bc8958ca9a498ceb61439060ef651197b95946d4d6956702c14629b430d10a",
+    manifest_digest: "f49a5f517632e459c3dbfa10803976ab1b40dbd99d94f312ccd842cc846f13bf",
+    terminal_digest: "5c165b138e64b5b651896b27d18389a679ce1b68c8e01b31ca1228bb311859c1",
+};
+
+const WINDOW_114966869: WindowSpec = WindowSpec {
+    bounds: QualificationPlan {
+        epoch: EPOCH,
+        bootstrap_slot: RETAINED_114961313.last,
+        replay_start: RETAINED_114961313.last + 1,
+        output_slot_start: RETAINED_114961313.last + 1,
+        end_inclusive: 114_966_869,
+    },
+    source_digest: "67b9be01a6d2824b8b188eedb08507921a1a6a6802ca0b2c26bbdebbe29da4e4",
+    bootstrap_accounts: RETAINED_114961313.accounts_hash,
+    terminal_accounts: "HaypPSnY5mSwnVXTysfq3CGjHNdoX9ZFNS8eWn9gB91d",
+    snapshot_name: "snapshot-114961313-DSH75T3DpX9nXbwYY78aZZ6kQAZfw7432Y4hCrGjtawB.tar.zst",
+    snapshot_bytes: 15_708_689_022,
+    predecessor: &RETAINED_114961313,
+    custody: Some(SnapshotCustody {
+        path: "/var/lib/jetstreamer/horizon266-window-114961314-114966869-static-inputs-v1/custody.json",
+        schema: "foundation-epoch266-next-window-bootstrap-private-custody-v1",
+        generation: "1641767203640998",
+    }),
+};
+
+const RETAINED_ANCESTORS: [(&RetainedSegment, &str, &str); 5] = [
     (
         &OVERLAP,
         "/home/ubuntu/.jetstreamer-private/qualification-266-hourly-overlap-114929697-v1/work/output/epoch-266-slots-114923431-114929697.jet",
@@ -239,6 +270,11 @@ const RETAINED_ANCESTORS: [(&RetainedSegment, &str, &str); 4] = [
         "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-114949777-v2/output/epoch-266-slots-114943136-114949777.jet",
         "/var/lib/jetstreamer/horizon266-window-114949778-114955253-static-inputs-v1",
     ),
+    (
+        &RETAINED_NEXT_HOURLY,
+        "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-114955253-v1/output/epoch-266-slots-114949778-114955253.jet",
+        "/var/lib/jetstreamer/horizon266-window-114955254-114961313-static-inputs-v1",
+    ),
 ];
 
 fn window_for(source_digest: &str) -> Result<&'static WindowSpec, String> {
@@ -248,6 +284,7 @@ fn window_for(source_digest: &str) -> Result<&'static WindowSpec, String> {
         &FOLLOWING_WINDOW,
         &NEXT_HOURLY_WINDOW,
         &WINDOW_114961313,
+        &WINDOW_114966869,
     ]
     .into_iter()
     .find(|spec| spec.source_digest == source_digest)
@@ -989,7 +1026,13 @@ mod tests {
             assert_eq!(ancestor.first, first);
             first = ancestor.last + 1;
         }
-        assert_eq!(following.predecessor.first, first);
+        assert_eq!(following.bounds.replay_start, first);
+        let next = window_for(WINDOW_114966869.source_digest).unwrap();
+        assert_eq!(next.predecessor.first, first);
+        assert_eq!(next.bounds.bootstrap_slot, following.bounds.end_inclusive);
+        assert_eq!(next.bounds.replay_start, next.predecessor.last + 1);
+        assert_eq!(next.bounds.end_inclusive - next.bounds.replay_start + 1, 5_556);
+        assert_eq!(next.bootstrap_accounts, following.terminal_accounts);
         assert!(window_for(&"0".repeat(64)).is_err());
         assert!(!proof.covers_trusted_root(EPOCH, BOOT, BOOT + 1, END));
         assert!(matches!(
