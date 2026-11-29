@@ -24,12 +24,16 @@ assigned range. Use a local capacity sample for the filesystem holding the epoch
   once they have a future estimate. Multiple epochs at one timestamp each contribute one step.
 - **Active lanes.** Show the count of executing replay lanes over this host’s expected maximum
   replay lanes. Keep the denominator visible during idle or capacity-constrained periods.
-  For each lane show its epoch, current phase and progress bar, elapsed time since this invocation
-  started, and ETA to a verified landing. Calculate progress from measured work in the current
-  phase. For a last processed slot `s` in an inclusive interval `[first, last]`, the fraction
-  is `(s - first + 1) / (last - first + 1)`, with zero work before the first slot. Label a
-  bounded checkpoint interval as such. For a byte-based phase use observed bytes over the known
-  total. Show the measured counts or interval bounds in the detail view. When either input is missing, show the last measured position and an indeterminate bar.
+  For each lane show its epoch, current phase and progress bar, elapsed runtime, and ETA to a
+  verified landing. Measure elapsed runtime from the sampled producer invocation’s start through
+  the accepted sample time. A restart starts a new runtime. If the start cannot be matched to
+  that invocation, display runtime as pending.
+  For replay, confirm the measured terminal slot equals the admitted phase’s last slot. Given
+  inclusive phase bounds `[first, last]` and a measured slot `s` between `first - 1` and `last`,
+  the completed fraction is `(s - first + 1) / (last - first + 1)`. Label a bounded checkpoint
+  interval as such. For a byte-based phase use observed bytes over its known total. Show the
+  measured counts or bounds in the detail view. If the measurement or phase bounds are missing
+  or inconsistent, show the last measured position when available and an indeterminate bar.
 - **Disk space.** Render a pie with labeled used, available and filesystem-reserved bytes. Use
   one measurement of the actual working filesystem. With `statvfs`, multiply block counts by
   `f_frsize`. Used is `f_blocks - f_bfree`, available is `f_bavail`, and the reserve is
