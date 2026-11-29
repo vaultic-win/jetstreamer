@@ -163,6 +163,7 @@ fn capture(
         "unit":UNIT,"guard_unit":GUARD_UNIT,"admitted":true,"fit":fit_ref,
         "maximum_memory_bytes":PRODUCER_MEMORY,"candidate_incremental_peak_bytes":RECEIPT_DISK,
         "protected_existing_floor_bytes":floor,"boot_id":boot,"harness":harness,"guard":guard,
+        "disk_filesystem":FILESYSTEM,"disk_device":fit["filesystem_device"],"tmpfs":scratch,
         "worker":Bound::new(WORKER,WORKER_SHA),"input_packet":inputs,
         "source_publication":restore.as_ref().map_or(preflight, |value| &value.source),"observer":fit["observer"],"fleet":fit["fleet"],
         "issued_unix_seconds":wall,"expires_unix_seconds":wall+60,
