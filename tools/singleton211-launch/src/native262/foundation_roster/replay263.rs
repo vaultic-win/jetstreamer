@@ -36,6 +36,15 @@ pub(super) fn restore_receipt() -> Bound {
     )
 }
 
+fn quoted_cpus_match(quoted: &str, profile: &str) -> Result<bool> {
+    let quoted = quoted
+        .split_whitespace()
+        .map(str::parse::<u64>)
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .context("epoch 263 roster CPU list")?;
+    Ok(quoted.into_iter().eq(units::parse_cpu_list(profile)?))
+}
+
 pub(super) fn check_live_binding(
     registration: &Value,
     profile_ref: &Bound,
@@ -68,11 +77,21 @@ pub(super) fn check_live_binding(
             && quoted["bootstrap_restore"] == restore
             && quoted["whole_tree_bytes"] == profile["maximum_root_physical_bytes"]
             && quoted["producer_memory_bytes"] == profile["maximum_memory_bytes"]
-            && units::parse_cpu_list(text(&fit["capacity"], "cpus")?)?
-                == units::parse_cpu_list(text(profile, "allowed_cpus")?)?,
+            && quoted_cpus_match(text(&fit["capacity"], "cpus")?, text(profile, "allowed_cpus")?)?,
         "epoch 263 guarded replay differs from its qualified inputs, namespace or admission"
     );
     binding(&profile["replay_node"])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::quoted_cpus_match;
+
+    #[test]
+    fn accepts_roster_cpus_as_sorted_members_of_the_systemd_extent() {
+        assert!(quoted_cpus_match("32 33 34 35 36 37 38 39", "32-39").unwrap());
+        assert!(!quoted_cpus_match("32 33 34 35 36 37 38 38", "32-39").unwrap());
+    }
 }
 
 pub(super) fn quote() -> Result<FullReplayQuote> {

@@ -189,6 +189,7 @@ enum Quote {
     Holding288(Bound),
     Accounts288(Bound),
     Stream288(Bound),
+    TailBootstrap288(Bound),
     Delivery226(Bound),
     Delivery252,
     Delivery261(Bound),
@@ -220,6 +221,42 @@ const BOOTSTRAP_263_SLOT: u64 = 113_615_476;
 const BOOTSTRAP_263_BYTES: u64 = 16_066_569_549;
 const BOOTSTRAP_263_CPU: &str = "8";
 const BOOTSTRAP_263_EXCLUSIVE: &str = "8,72";
+const TAIL_BOOTSTRAP_288_BYTES: u64 = 20_455_188_332;
+
+fn tail_bootstrap_288_intake() -> Result<Bound> {
+    let qualification = Bound::new(
+        "/var/lib/jetstreamer/horizon288-tail-static-qualification-v1/qualification.json",
+        "d02cb0e702fb56e15ebbf87f43ce527c90551aed30e679dd18026b683d52a231",
+    );
+    let receipt = qualification.sealed()?;
+    let source = binding(&receipt["source"])?.sealed()?;
+    let cut = binding(&receipt["retained_cut"])?.sealed()?;
+    let bootstrap_bytes = TAIL_BOOTSTRAP_288_BYTES.to_string();
+    ensure!(
+        receipt["schema"] == "foundation-epoch288-bounded-tail-static-qualification-v1"
+            && receipt["epoch"] == 288
+            && source["epoch"] == 288
+            && receipt["bootstrap_slot"] == 124_791_514
+            && source["bootstrap"]["slot"] == receipt["bootstrap_slot"]
+            && receipt["bootstrap_generation"] == "1647637021378013"
+            && source["bootstrap"]["generation"] == receipt["bootstrap_generation"]
+            && source["bootstrap"]["size"] == bootstrap_bytes
+            && receipt["bootstrap_bytes"] == TAIL_BOOTSTRAP_288_BYTES
+            && receipt["verification_end_slot"] == 124_854_441
+            && source["terminal"]["slot"] == receipt["verification_end_slot"]
+            && source["terminal"]["generation"] == "1647661345210844"
+            && source["checkpoint_names"] == receipt["checkpoints"]
+            && cut["source_metadata"] == receipt["source"]
+            && cut["retained_stream_drained"] == true
+            && cut["overlap_positions"] == receipt["overlap_positions"]
+            && receipt["bootstrap_payload_verified"] == false
+            && receipt["worker_started"] == false
+            && receipt["resources_reserved"] == false
+            && receipt["publication_authorized"] == false,
+        "epoch 288 intake differs from the static tail qualification"
+    );
+    Ok(qualification)
+}
 
 fn bootstrap_263_intake() -> Result<Bound> {
     let receipt = Bound::new(
@@ -2282,7 +2319,7 @@ fn measure(
         Some(Quote::Interval141(_)) => 141,
         Some(Quote::FullReplay(full)) => full.epoch,
         Some(Quote::Suffix226(_) | Quote::Suffix226Preview | Quote::Assembly226(_) | Quote::Verify226(_) | Quote::Delivery226(_) | Quote::Holding226(..)) => 226,
-        Some(Quote::Holding288(_) | Quote::Accounts288(_) | Quote::Stream288(_)) => 288,
+        Some(Quote::Holding288(_) | Quote::Accounts288(_) | Quote::Stream288(_) | Quote::TailBootstrap288(_)) => 288,
         Some(Quote::Delivery252) => 252,
         Some(Quote::Delivery261(_)) => 261,
         Some(Quote::Delivery260(_)) => 260,
@@ -2606,6 +2643,7 @@ fn measure(
         .transpose()?;
     let resources_before = live::resources_at(Path::new(FILESYSTEM))?;
     let bootstrap_263 = matches!(&quote, Some(Quote::Bootstrap263(_)));
+    let tail_bootstrap_288 = matches!(&quote, Some(Quote::TailBootstrap288(_)));
     let adjacent_230 = matches!(&quote, Some(Quote::AdjacentIntake230(_)));
     let copy_230 = adjacent_230 || matches!(&quote, Some(Quote::SuccessorIntake230(_) | Quote::FollowingIntake230(_)));
     let verify_230 = matches!(&quote, Some(Quote::FollowingPoh230(_)));
@@ -2635,6 +2673,7 @@ fn measure(
         271 if tail_build_271 => BUILD_271_CPUS,
         271 => capitalization271::CPUS,
         288 if matches!(&quote, Some(Quote::Stream288(_))) => holding288::stream::CPUS,
+        288 if tail_bootstrap_288 => BOOTSTRAP_263_CPU,
         288 => holding288::CPUS,
         252 | 261 => "24-31",
         262 if matches!(&quote, Some(Quote::Delivery262(_))) => delivery262::CPUS,
@@ -2643,7 +2682,7 @@ fn measure(
         _ => "40-47",
         })?
     };
-    let cpu_width = if copy_230 || verify_230 || next_266 || bootstrap_263 { 1 } else if private_141.is_some() { 3 }
+    let cpu_width = if copy_230 || verify_230 || next_266 || bootstrap_263 || tail_bootstrap_288 { 1 } else if private_141.is_some() { 3 }
         else if tail_build_271 || matches!(&quote, Some(Quote::Holding226(..) | Quote::Holding288(_) | Quote::Accounts288(_) | Quote::Stream288(_))) { 2 } else { 8 };
     let cpus = units::affinity_width(&json!({"cpu_affinity":selected}), cpu_width)?;
     let private_exclusive = private_141.as_ref().map(interval141::Candidate::exclusive).transpose()?;
@@ -2704,7 +2743,7 @@ fn measure(
             replay296::verify_cpu_group(restore263::CPUS, &restore_263_group)?;
             &restore_263_group
         }
-        Some(Quote::Bootstrap263(_)) => {
+        Some(Quote::Bootstrap263(_) | Quote::TailBootstrap288(_)) => {
             replay296::verify_cpu_group(BOOTSTRAP_263_CPU, &bootstrap_263_group)?;
             &bootstrap_263_group
         }
@@ -3168,7 +3207,7 @@ fn measure(
     let verification_226_disk = active_verifier_226.as_ref().map_or(0, |_| assembly226::RECEIPTS);
     let restore_266_disk = active_restore_266.as_ref().map_or(0, |_| restore266::RECEIPT_DISK);
     let interval_141_disk = active_interval_141.len() as u64 * interval141::DISK;
-    let shares_suffix = copy_230 || verify_230 || following_replay_230 || next_266
+    let shares_suffix = copy_230 || verify_230 || following_replay_230 || next_266 || tail_bootstrap_288
         || matches!(&quote, Some(Quote::Restore263(_) | Quote::FullReplay(FullReplayQuote {epoch: 263, ..})))
         || matches!(&quote, Some(Quote::Focused(scope, _))
             if bridge_windows.contains(&scope.unit) || scope.epoch == 266)
@@ -3258,6 +3297,10 @@ fn measure(
         ),
         Some(Quote::Bootstrap263(_)) => (
             capacity::add(BOOTSTRAP_263_BYTES, BOOTSTRAP_COPY_OVERHEAD)?,
+            BOOTSTRAP_COPY_MEMORY,
+        ),
+        Some(Quote::TailBootstrap288(_)) => (
+            capacity::add(TAIL_BOOTSTRAP_288_BYTES, BOOTSTRAP_COPY_OVERHEAD)?,
             BOOTSTRAP_COPY_MEMORY,
         ),
         Some(Quote::AdjacentIntake230(_)) => (
@@ -3389,6 +3432,7 @@ fn measure(
         262 if matches!(&quote, Some(Quote::Delivery262(_))) => delivery262::SCHEMA,
         288 if matches!(&quote, Some(Quote::Accounts288(_))) => holding288::ACCOUNTS_ROSTER_SCHEMA,
         288 if matches!(&quote, Some(Quote::Stream288(_))) => holding288::stream::SCHEMA,
+        288 if tail_bootstrap_288 => "foundation-epoch288-tail-bootstrap-intake-roster-binding-v1",
         288 => holding288::ROSTER_SCHEMA,
         230 if adjacent_230 => "foundation-epoch230-adjacent-intake-roster-binding-v1",
         230 if matches!(&quote, Some(Quote::FollowingIntake230(_))) =>
@@ -3659,6 +3703,14 @@ fn measure(
     if let Some(Quote::Bootstrap263(source)) = &quote {
         evidence["bootstrap_263_intake_quote"] = json!({
             "source":source,"bootstrap_slot":BOOTSTRAP_263_SLOT,"payload_bytes":BOOTSTRAP_263_BYTES,
+            "stage_peak_bytes":candidate_disk,"memory_bytes":candidate,"candidate_cpu":8,
+            "exclusive_online_cpus":bootstrap_263_group,"single_payload_copy":true,
+        });
+    }
+    if let Some(Quote::TailBootstrap288(qualification)) = &quote {
+        let source = binding(&qualification.sealed()?["source"])?.sealed()?;
+        evidence["tail_bootstrap_288_intake_quote"] = json!({
+            "qualification":qualification,"bootstrap":source["bootstrap"],
             "stage_peak_bytes":candidate_disk,"memory_bytes":candidate,"candidate_cpu":8,
             "exclusive_online_cpus":bootstrap_263_group,"single_payload_copy":true,
         });
@@ -4006,6 +4058,7 @@ pub fn run() -> Result<()> {
                         | "--window-114995346-quote"
                         | "--predecessor266-quote"
                         | "--bootstrap263-intake-quote"
+                        | "--tail288-intake-quote"
                         | "--restore263-quote"
                         | "--restore263-qualify-guards"
                         | "--adjacent230-intake-quote"
@@ -4163,6 +4216,8 @@ pub fn run() -> Result<()> {
             .and_then(|proof| measure(&mut native, controller, Some(Quote::Restore263(proof)))),
         Some(flag) if flag == "--bootstrap263-intake-quote" => bootstrap_263_intake()
             .and_then(|source| measure(&mut native, None, Some(Quote::Bootstrap263(source)))),
+        Some(flag) if flag == "--tail288-intake-quote" => tail_bootstrap_288_intake()
+            .and_then(|source| measure(&mut native, None, Some(Quote::TailBootstrap288(source)))),
         Some(flag) if flag == "--next266-intake-quote" => next_266_intake()
             .and_then(|seam| measure(&mut native, None, Some(Quote::NextIntake266(seam)))),
         Some(flag) if flag == "--successor266-intake-quote" => successor_266_intake()
