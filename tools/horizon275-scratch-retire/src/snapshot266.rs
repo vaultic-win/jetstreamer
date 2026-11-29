@@ -596,6 +596,37 @@ const THROUGH_114971743: WindowCache = WindowCache {
     invocation: "a438e6f29a764d66ae0eb8de2535fe25",
 };
 
+const THROUGH_114977106: WindowCache = WindowCache {
+    slot: 114_971_743,
+    end: 114_977_106,
+    size: 15_769_535_089,
+    generation: 1_641_767_208_210_212,
+    sha: "ae83b82249930aed5c29e3d6af3b0094ba70d42987a13e567d86855859aa3803",
+    accounts: "7GkhX111JribRLqYn7jxpGsdMJ9jQ39PAHq1G19LEtpU",
+    end_accounts: "AorZZVBhV5QwCTCUPb9h2R12Y8eRT8XuQSKvJ1Mo7tcU",
+    name: "snapshot-114971743-7GkhX111JribRLqYn7jxpGsdMJ9jQ39PAHq1G19LEtpU.tar.zst",
+    crc32c: "+WTUMw==",
+    md5: "mWu612zKgK/7uCKUVf7E5g==",
+    etag: "CKSe/7nbpfUCEAE=",
+    cache: "/home/ubuntu/.jetstreamer-private/epoch266-114971743-intake-v1",
+    state: "/var/lib/jetstreamer/horizon266-bootstrap-114971743-retirement-v1",
+    intake: (
+        "/var/lib/jetstreamer/horizon266-window-114971744-114977106-static-inputs-v1/custody.json",
+        "56394d9b043c42e685616d7eddf7d61138c1c7eb546e396a8f0699771b89736f",
+    ),
+    restore: (
+        "/home/ubuntu/.jetstreamer-private/epoch266-114971743-intake-v1/gcs-restore.json",
+        "002c57578cd5098c535e77d599e12d220d52f29123d46f948727ed0a6ca30263",
+    ),
+    drain: "/var/lib/jetstreamer/horizon266-window-114971744-114977106-runtime-v1/terminal.json",
+    terminal: "/var/lib/jetstreamer/horizon266-window-114977106-terminal-v1/evidence/terminal-evidence.json",
+    terminal_digests: None,
+    producer: "horizon-qualify-checkpoint-continuation-266-window-114977106-v1.service",
+    timer: "horizon-266-window-114977106-protective-v1.timer",
+    guard: "horizon-266-window-114977106-protective-v1.service",
+    invocation: "e2bcd8f434dd4b9db4eed0af249d4c3e",
+};
+
 pub(super) fn retire_window(
     slot: u64,
     apply: bool,
@@ -611,6 +642,7 @@ pub(super) fn retire_window(
         114_955_253 => &THROUGH_114961313,
         114_961_313 => &THROUGH_114966869,
         114_966_869 => &THROUGH_114971743,
+        114_971_743 => &THROUGH_114977106,
         _ => anyhow::bail!("no retirement profile for epoch 266 bootstrap slot {slot}"),
     };
     let state = Path::new(scope.state);
@@ -658,7 +690,7 @@ pub(super) fn retire_window(
             && transfer["input"]["inode"] == restore["file"]["inode"]
             && transfer["input"]["device"] == restore["file"]["device"]
             && transfer["transfer"] == json!({"path":cache.join("gcs-restore.json"),"sha256":scope.restore.1})
-    } else if matches!(slot, 114_961_313 | 114_966_869) {
+    } else if matches!(slot, 114_961_313 | 114_966_869 | 114_971_743) {
         intake["schema"] == "foundation-epoch266-next-window-bootstrap-private-custody-v1"
             && intake["bootstrap_slot"] == slot
             && intake["input"]["generation"] == scope.generation.to_string()
@@ -796,6 +828,28 @@ pub(super) fn retire_window(
                         restore_sha256: THROUGH_114971743.restore.1,
                     },
                 )],
+                114_971_743 => &[
+                    (
+                        "foundation-266-hourly-114971743-intake-v1.service",
+                        "d955803465bd4e6f88b77edc8d6371ec",
+                        StoppedReference::CompletedCopy {
+                            recipe_sha256: "c085baa42150d94a850b906c31c13f909ba2b8f86e7b966abf221c5c42651517",
+                            direct_sha256: "428e10f1d394179844c1ab717f0ba7e7156f3f1bd2b60f318b57f9e7326955ab",
+                            restore_path: THROUGH_114977106.restore.0,
+                            restore_sha256: THROUGH_114977106.restore.1,
+                        },
+                    ),
+                    (
+                        "epoch266-window-114977106-token-missing-v1.service",
+                        "e06733352eeb4235b4c12a73d5cf4ac0",
+                        StoppedReference::Direct("936e18f1b7f52514b1bd2f59a546c3c9ed3aff36eb277e933b420d051448097f"),
+                    ),
+                    (
+                        "epoch266-window-114977106-token-stale-v1.service",
+                        "bd248a7f1941405e8e9b9b3e87b09988",
+                        StoppedReference::Direct("936e18f1b7f52514b1bd2f59a546c3c9ed3aff36eb277e933b420d051448097f"),
+                    ),
+                ],
                 _ => &[],
             };
             let report = no_readers(cache, &path, known)?;
