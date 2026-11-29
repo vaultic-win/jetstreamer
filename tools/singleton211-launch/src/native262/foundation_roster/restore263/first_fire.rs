@@ -16,6 +16,36 @@ const EXPECTED_FILESYSTEM: &str = FILESYSTEM;
 const CADENCE_TIMER: &str = "foundation-publication-cadence-v222.timer";
 const RESTORE_SECONDS: u64 = 1200;
 
+struct RestoreRelease {
+    first_guard: Bound,
+    source: Bound,
+    until: u64,
+}
+
+fn published_source() -> Result<Bound> {
+    let reference = Bound::new(
+        std::env::var("HORIZON263_SOURCE_PUBLICATION")?,
+        std::env::var("HORIZON263_SOURCE_PUBLICATION_SHA256")?,
+    );
+    let value = reference.sealed()?;
+    let executable = binding(&value["controller"])?;
+    executable.artifact()?;
+    ensure!(
+        value["schema"] == "foundation-epoch263-merged-restore-source-v1"
+            && value["branch"] == "refs/heads/account-updates"
+            && hex(text(&value, "source_commit")?, 40)
+            && hex(text(&value, "verified_remote_commit")?, 40)
+            && value["remote_contains_source"] == true
+            && num(&value, "compiled_source_count")? > 0
+            && executable.path == fs::canonicalize("/proc/self/exe")?
+            && value["harness"] == json!(Bound::new(HARNESS, HARNESS_SHA))
+            && value["guard"] == json!(Bound::new(GUARD, GUARD_SHA))
+            && value["publication_authorized"] == false,
+        "epoch 263 merged source evidence differs from the executable"
+    );
+    Ok(reference)
+}
+
 fn accepted_first_fire() -> Result<Bound> {
     let reference = Bound::new(
         "/var/lib/jetstreamer/horizon262-foundation-roster-263-first-fire-v492-v4/first-fire.json",
@@ -90,7 +120,7 @@ fn capture(
     fit: &Value,
     fit_ref: &Bound,
     preflight: &Bound,
-    restore: Option<(Bound, u64)>,
+    restore: Option<RestoreRelease>,
 ) -> Result<Value> {
     let guard = Bound::new(GUARD, GUARD_SHA);
     let harness = Bound::new(HARNESS, HARNESS_SHA);
@@ -134,9 +164,9 @@ fn capture(
         "maximum_memory_bytes":PRODUCER_MEMORY,"candidate_incremental_peak_bytes":RECEIPT_DISK,
         "protected_existing_floor_bytes":floor,"boot_id":boot,"harness":harness,"guard":guard,
         "worker":Bound::new(WORKER,WORKER_SHA),"input_packet":inputs,
-        "source_publication":preflight,"observer":fit["observer"],"fleet":fit["fleet"],
+        "source_publication":restore.as_ref().map_or(preflight, |value| &value.source),"observer":fit["observer"],"fleet":fit["fleet"],
         "issued_unix_seconds":wall,"expires_unix_seconds":wall+60,
-        "first_guard_qualification":restore.as_ref().map(|(proof, _)|proof)});
+        "first_guard_qualification":restore.as_ref().map(|value| &value.first_guard)});
     deny_authority(&mut admission);
     let admission = save_json(&n.root, "admission.json", &admission)?;
     n.seal(&admission_dir, &[("admission.json", admission.clone())])?;
@@ -360,7 +390,7 @@ fn capture(
         "fit":fit_ref,"held_fit":held_fit,"admission":admission,"startup_plan":pr,"guard_plan":gp,
         "producer_invocation":iid,"guard_invocation":gid,"guard_sample":sample_ref,"guard_pid1":journal_ref,
         "entry_replay":false,"token_issued":false,"worker_started":false,"publication_authorized":false});
-    if let Some((qualification, until)) = restore {
+    if let Some(release) = restore {
         let guard_proof = PathBuf::from(format!("{FILESYSTEM}/horizon-native263-first-fire-{iid}"));
         n.seal(
             &guard_proof,
@@ -406,14 +436,15 @@ fn capture(
         let delivered = Bound::new(token_root.join("guard-admission.json"), token_ref.sha256);
         proof["schema"] = json!("foundation-epoch263-guarded-restore-v1");
         proof["token_issued"] = json!(true);
-        proof["first_guard_qualification"] = json!(qualification);
+        proof["first_guard_qualification"] = json!(release.first_guard);
+        proof["source_publication"] = json!(release.source);
         proof["guard_token"] = json!(delivered);
         let launch = save_json(&n.root, "restore-launch.json", &proof)?;
         println!(
             "epoch 263 restore token issued for {iid}; launch receipt {}",
             launch.path.display()
         );
-        n.deadline = Some(until);
+        n.deadline = Some(release.until);
         proof["terminal"] = terminal::collect(n, &proof, boot, &receipts, wall, pid)?;
         proof["worker_started"] = json!(true);
     }
@@ -438,7 +469,11 @@ pub(in crate::native262::foundation_roster) fn execute(
     );
     let fit_ref = save_json(&n.root, "roster.json", &fit)?;
     let window = if restore {
-        Some((accepted_first_fire()?, restore_deadline(n)?))
+        Some(RestoreRelease {
+            first_guard: accepted_first_fire()?,
+            source: published_source()?,
+            until: restore_deadline(n)?,
+        })
     } else {
         None
     };
