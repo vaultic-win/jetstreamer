@@ -624,7 +624,7 @@ pub(super) fn finish() -> Result<Value> {
     );
     #[cfg(publication_epoch167)]
     ensure!(
-        report["readiness_sidecar_committed"] == true
+        report["readiness_sidecar_committed"] == false
             && remote["playback"]["report"]["full_epoch_verified"] == true
             && string(&report, "fetched_branch_commit_before_sidecar")?.len() == 40
             && string(&report, "fetched_branch_commit_before_sidecar")?
