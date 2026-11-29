@@ -565,6 +565,37 @@ const THROUGH_114966869: WindowCache = WindowCache {
     invocation: "2d4a37604c694c1fa301efee59c8d3e6",
 };
 
+const THROUGH_114971743: WindowCache = WindowCache {
+    slot: 114_966_869,
+    end: 114_971_743,
+    size: 15_758_365_841,
+    generation: 1_641_767_217_378_506,
+    sha: "02ed73f3cd963a3b1e15fc2aa5df4427e63c03d10013512ce1ab543a21fb0299",
+    accounts: "HaypPSnY5mSwnVXTysfq3CGjHNdoX9ZFNS8eWn9gB91d",
+    end_accounts: "7GkhX111JribRLqYn7jxpGsdMJ9jQ39PAHq1G19LEtpU",
+    name: "snapshot-114966869-HaypPSnY5mSwnVXTysfq3CGjHNdoX9ZFNS8eWn9gB91d.tar.zst",
+    crc32c: "OI1U8g==",
+    md5: "cIqpJSZuNmfIiYKxLSwckQ==",
+    etag: "CMrprr7bpfUCEAE=",
+    cache: "/home/ubuntu/.jetstreamer-private/epoch266-114966869-intake-v1",
+    state: "/var/lib/jetstreamer/horizon266-bootstrap-114966869-retirement-v1",
+    intake: (
+        "/var/lib/jetstreamer/horizon266-window-114966870-114971743-static-inputs-v1/custody.json",
+        "6d730a84664d5a55fdfd048225e14db97010f032fbb38349a574f7a3d142d63d",
+    ),
+    restore: (
+        "/home/ubuntu/.jetstreamer-private/epoch266-114966869-intake-v1/gcs-restore.json",
+        "73b811c059add8afe28ce67bde8aa8c990cee000304d271f7e808c1b3eca2c48",
+    ),
+    drain: "/var/lib/jetstreamer/horizon266-window-114966870-114971743-runtime-v1/terminal.json",
+    terminal: "/var/lib/jetstreamer/horizon266-window-114971743-terminal-v1/evidence/terminal-evidence.json",
+    terminal_digests: None,
+    producer: "horizon-qualify-checkpoint-continuation-266-window-114971743-v1.service",
+    timer: "horizon-266-window-114971743-protective-v1.timer",
+    guard: "horizon-266-window-114971743-protective-v1.service",
+    invocation: "a438e6f29a764d66ae0eb8de2535fe25",
+};
+
 pub(super) fn retire_window(
     slot: u64,
     apply: bool,
@@ -579,6 +610,7 @@ pub(super) fn retire_window(
         114_949_777 => &HOURLY,
         114_955_253 => &THROUGH_114961313,
         114_961_313 => &THROUGH_114966869,
+        114_966_869 => &THROUGH_114971743,
         _ => anyhow::bail!("no retirement profile for epoch 266 bootstrap slot {slot}"),
     };
     let state = Path::new(scope.state);
@@ -626,7 +658,7 @@ pub(super) fn retire_window(
             && transfer["input"]["inode"] == restore["file"]["inode"]
             && transfer["input"]["device"] == restore["file"]["device"]
             && transfer["transfer"] == json!({"path":cache.join("gcs-restore.json"),"sha256":scope.restore.1})
-    } else if slot == THROUGH_114966869.slot {
+    } else if matches!(slot, 114_961_313 | 114_966_869) {
         intake["schema"] == "foundation-epoch266-next-window-bootstrap-private-custody-v1"
             && intake["bootstrap_slot"] == slot
             && intake["input"]["generation"] == scope.generation.to_string()
@@ -752,6 +784,16 @@ pub(super) fn retire_window(
                         direct_sha256: "4d4ea097446b6bcef9d776a575f8835e43802de4f1508d266ee36b800d6a094c",
                         restore_path: THROUGH_114966869.restore.0,
                         restore_sha256: THROUGH_114966869.restore.1,
+                    },
+                )],
+                114_966_869 => &[(
+                    "foundation-266-hourly-114966869-intake-v1.service",
+                    "a7a1508e2e6f434791b75a13bc907fe4",
+                    StoppedReference::CompletedCopy {
+                        recipe_sha256: "93e663354f4df7e4bd5f36800a531a28600ff2ce6c4c88043f52bf74821984a9",
+                        direct_sha256: "6690005c0b0358748f3b18212eba52cb1fe5b19a5170a599684a4b6ac595ef3d",
+                        restore_path: THROUGH_114971743.restore.0,
+                        restore_sha256: THROUGH_114971743.restore.1,
                     },
                 )],
                 _ => &[],
