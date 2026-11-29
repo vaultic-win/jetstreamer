@@ -520,6 +520,7 @@ fn main() -> Result<()> {
             | "--check-bootstrap-266-114971743" | "--retire-bootstrap-266-114971743"
             | "--check-bootstrap-266-114977106" | "--retire-bootstrap-266-114977106"
             | "--check-bootstrap-266-114982600" | "--retire-bootstrap-266-114982600"
+            | "--check-bootstrap-266-114988960" | "--retire-bootstrap-266-114988960"
             | "--check-bootstrap-230-99430284" | "--retire-bootstrap-230-99430284"
             | "--check-bootstrap-230-99437433" | "--retire-bootstrap-230-99437433"
             | "--check-bootstrap-230-99445304" | "--retire-bootstrap-230-99445304"
