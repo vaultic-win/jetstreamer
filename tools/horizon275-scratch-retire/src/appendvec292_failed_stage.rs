@@ -42,6 +42,12 @@ pub(crate) enum StoppedReference {
         path: &'static str,
         plan_sha256: &'static str,
     },
+    CompletedCopy {
+        recipe_sha256: &'static str,
+        direct_sha256: &'static str,
+        restore_path: &'static str,
+        restore_sha256: &'static str,
+    },
 }
 
 impl StoppedReference {
@@ -51,6 +57,13 @@ impl StoppedReference {
             Self::GuardPlan {
                 path, plan_sha256, ..
             } => (json!([path]), plan_sha256),
+            Self::CompletedCopy { direct_sha256, restore_path, restore_sha256, .. } => {
+                if row["chain"] == json!([]) {
+                    (json!([]), direct_sha256)
+                } else {
+                    (json!([restore_path]), restore_sha256)
+                }
+            }
         };
         row["origin"] == format!("/run/systemd/transient/{unit}")
             && row["chain"] == chain
@@ -73,7 +86,7 @@ pub(crate) fn no_readers(
     for &(unit, invocation, reference) in stopped {
         let output = Command::new("/usr/bin/systemctl")
             .args(["show", unit, "-p",
-                "Id,LoadState,ActiveState,MainPID,ControlPID,ControlGroup,Job,InvocationID,Restart,RequiredBy,WantedBy,Triggers,TriggeredBy,NRestarts,DropInPaths,FragmentPath,UnitFileState"])
+                "Id,LoadState,ActiveState,SubState,MainPID,ControlPID,ControlGroup,Job,InvocationID,Restart,RequiredBy,WantedBy,Triggers,TriggeredBy,NRestarts,DropInPaths,FragmentPath,UnitFileState,Result,ExecMainCode,ExecMainStatus,ExecMainExitTimestampMonotonic"])
             .output()?;
         ensure!(
             output.status.success(),
@@ -108,9 +121,24 @@ pub(crate) fn no_readers(
             "ActiveState=inactive",
             "InvocationID=",
         ];
+        let completed = [
+            "LoadState=loaded",
+            "ActiveState=active",
+            "SubState=exited",
+            "Restart=no",
+            "NRestarts=0",
+            "Result=success",
+            "ExecMainCode=1",
+            "ExecMainStatus=0",
+            &format!("InvocationID={invocation}"),
+        ];
         ensure!(
             (failed.iter().all(|field| lines.contains(field))
-                || collected.iter().all(|field| lines.contains(field)))
+                || collected.iter().all(|field| lines.contains(field))
+                || (matches!(reference, StoppedReference::CompletedCopy { .. })
+                    && completed.iter().all(|field| lines.contains(field))
+                    && lines.iter().any(|line| line.strip_prefix("ExecMainExitTimestampMonotonic=")
+                        .is_some_and(|clock| clock.parse::<u64>().is_ok_and(|stamp| stamp > 0)))))
                 && !Path::new("/sys/fs/cgroup/system.slice").join(unit).exists(),
             "foreign or still-running invocation for {unit}"
         );
@@ -143,6 +171,43 @@ pub(crate) fn no_readers(
                     && crate::parked_accounts::sealed(Path::new(path), JSON_LIMIT)?.sha256
                         == plan_sha256,
                 "changed stopped guard recipe or plan for {unit}"
+            );
+        }
+        if let StoppedReference::CompletedCopy {
+            recipe_sha256,
+            restore_path,
+            restore_sha256,
+            ..
+        } = reference
+        {
+            if lines.contains("LoadState=not-found") {
+                continue;
+            }
+            ensure!(
+                completed.iter().all(|field| lines.contains(field)),
+                "recorded copy {unit} has no successful retained exit"
+            );
+            let fragment = Path::new("/run/systemd/transient").join(unit);
+            ensure!(
+                lines.contains("DropInPaths=") && lines.contains("UnitFileState=transient")
+                    && lines.contains(format!("FragmentPath={}", fragment.display()).as_str()),
+                "unexpected completed copy definition for {unit}"
+            );
+            let mut recipe = open_regular(&fragment)?;
+            let meta = recipe.metadata()?;
+            ensure!(
+                meta.uid() == 0 && meta.mode() & 0o022 == 0 && meta.len() <= JSON_LIMIT
+                    && digest(&mut recipe)? == recipe_sha256
+                    && identity(&meta) == identity(&fragment.symlink_metadata()?),
+                "changed completed copy recipe for {unit}"
+            );
+            let restore_path = Path::new(restore_path);
+            let mut restore = open_regular(restore_path)?;
+            let meta = restore.metadata()?;
+            ensure!(
+                meta.len() <= JSON_LIMIT && digest(&mut restore)? == restore_sha256
+                    && identity(&meta) == identity(&restore_path.symlink_metadata()?),
+                "changed completed copy receipt for {unit}"
             );
         }
         verified.push((unit, reference));

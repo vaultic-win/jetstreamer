@@ -432,14 +432,88 @@ const SUCCESSOR: WindowCache = WindowCache {
     invocation: "30d5c22c2aeb486f9936264b89c33008",
 };
 
+const FOLLOWING: WindowCache = WindowCache {
+    slot: 114_943_135,
+    end: 114_949_777,
+    size: 15_608_791_637,
+    generation: 1_641_767_202_392_427,
+    sha: "7ea9fcd83d72dc205719ecc683c2394076746505795227bec1312216590d07c2",
+    accounts: "6yDbxQ1pi5QgyLa7byJ7SnRRbh3ekSHeYkSVUDCnbyDt",
+    end_accounts: "2P1wpm3BgAxTEZ13B5dFR6iWvqiN63LLNV6Yf61Qw9Zd",
+    name: "snapshot-114943135-6yDbxQ1pi5QgyLa7byJ7SnRRbh3ekSHeYkSVUDCnbyDt.tar.zst",
+    crc32c: "rypupg==",
+    md5: "CVazUKA/x1Ts2GJ6bkvrHA==",
+    etag: "COuSnLfbpfUCEAE=",
+    cache: "/home/ubuntu/.jetstreamer-private/epoch266-next-114943135-intake-v1",
+    state: "/var/lib/jetstreamer/horizon266-bootstrap-114943135-retirement-v1",
+    intake: (
+        "/var/lib/jetstreamer/horizon266-next-114943135-intake-v1/custody.json",
+        "2e3e0c35c5775bd5efea97e282e5cfccb7b3374c6529646db76e029d8248ff0a",
+    ),
+    restore: (
+        "/var/lib/jetstreamer/horizon266-next-114943135-intake-v1/gcs-restore.json",
+        "57435709249eaea881cfc6118bc4932ec992ead749d763f5ed538b751437c8ec",
+    ),
+    drain: "/var/lib/jetstreamer/horizon266-window-114943136-114949777-runtime-v2/terminal.json",
+    terminal: "/var/lib/jetstreamer/horizon266-following-window-terminal-collector-v2/evidence/terminal-evidence.json",
+    terminal_digests: Some((
+        "9f94ec7c857052a5ad5d1772d469851434be066eb98b0631f875c82caa435600",
+        "626c55244829ce4bb3cd47d024269f7418be8765e9b35fb5dbec72d0d73f632e",
+    )),
+    producer: "horizon-qualify-checkpoint-continuation-266-window-114949777-v2.service",
+    timer: "horizon-266-window-114949777-protective-v2.timer",
+    guard: "horizon-266-window-114949777-protective-v2.service",
+    invocation: "668494c0315b4be4b0ca87038ac3b90d",
+};
+
+const HOURLY: WindowCache = WindowCache {
+    slot: 114_949_777,
+    end: 114_955_253,
+    size: 15_649_407_168,
+    generation: 1_641_767_200_804_610,
+    sha: "b55ba753ce5df507099fcb8c5871e198d6e6103e66c9b933b15aba27fbf78e8e",
+    accounts: "2P1wpm3BgAxTEZ13B5dFR6iWvqiN63LLNV6Yf61Qw9Zd",
+    end_accounts: "CbR9xSYoPYqfHU4C4MpbmxqkWUv8sSU9Dw1h12qGPhUa",
+    name: "snapshot-114949777-2P1wpm3BgAxTEZ13B5dFR6iWvqiN63LLNV6Yf61Qw9Zd.tar.zst",
+    crc32c: "eyp7MQ==",
+    md5: "fvLt7FWwBlggc3W86H1osw==",
+    etag: "CIKeu7bbpfUCEAE=",
+    cache: "/home/ubuntu/.jetstreamer-private/epoch266-114949777-intake-v1",
+    state: "/var/lib/jetstreamer/horizon266-bootstrap-114949777-retirement-v1",
+    intake: (
+        "/var/lib/jetstreamer/horizon266-window-114949778-114955253-static-inputs-v1/custody.json",
+        "cfc9225d68a20e6c83e8c2f2b09fcbf3b88c4c6f1a0fd7536efa2ac9bc1b983b",
+    ),
+    restore: (
+        "/var/lib/jetstreamer/horizon266-bootstrap-114949777-retirement-v1/gcs-restore.json",
+        "4bb65f31ae31e299aea05b98171b347a22250b531383f42447c744e6493dcac7",
+    ),
+    drain: "/var/lib/jetstreamer/horizon266-window-114949778-114955253-runtime-v1/terminal.json",
+    terminal: "/var/lib/jetstreamer/horizon266-next-hourly-terminal-collector-v1/evidence/terminal-evidence.json",
+    terminal_digests: Some((
+        "230c8e53c0000a60da401c556df9228a0d61628f58fbff2101d769215c471959",
+        "66db7e069a41c20c117bef85a58c815685178b2faffbdfdd15fafeb8c21d4885",
+    )),
+    producer: "horizon-qualify-checkpoint-continuation-266-window-114955253-v1.service",
+    timer: "horizon-266-window-114955253-protective-v1.timer",
+    guard: "horizon-266-window-114955253-protective-v1.service",
+    invocation: "43d0badea84e4a57b828bcd109378729",
+};
+
 pub(super) fn retire_window(
-    successor: bool,
+    slot: u64,
     apply: bool,
     self_sha: &str,
     proof_path: &Path,
     metadata_sha: &str,
 ) -> Result<()> {
-    let scope = if successor { &SUCCESSOR } else { &WINDOW };
+    let scope = match slot {
+        114_929_697 => &WINDOW,
+        114_936_474 => &SUCCESSOR,
+        114_943_135 => &FOLLOWING,
+        114_949_777 => &HOURLY,
+        _ => anyhow::bail!("no retirement profile for epoch 266 bootstrap slot {slot}"),
+    };
     let state = Path::new(scope.state);
     let metadata = state.symlink_metadata()?;
     ensure!(
@@ -457,6 +531,19 @@ pub(super) fn retire_window(
     let uri = format!("gs://mainnet-beta-ledger-us-ny5/{name}#{}", scope.generation);
     let restore: Value = read_bound(Path::new(scope.restore.0), scope.restore.1, JSON_LIMIT)?;
     let intake: Value = read_bound(Path::new(scope.intake.0), scope.intake.1, JSON_LIMIT)?;
+    let bound_restore = if slot == HOURLY.slot {
+        let transfer = value(&intake["transfer"])?;
+        ensure!(
+            intake["schema"] == "foundation-epoch266-next-window-bootstrap-private-custody-v1"
+                && transfer["slot"] == slot
+                && transfer["generation"] == scope.generation.to_string(),
+            "epoch 266 hourly bootstrap custody differs"
+        );
+        let original = cache.join("gcs-restore.json");
+        transfer["restore"] == json!({"path":original, "sha256":scope.restore.1})
+    } else {
+        intake["restore"] == json!({"path":scope.restore.0,"sha256":scope.restore.1})
+    };
     ensure!(
         proof["schema"] == format!("foundation-epoch266-bootstrap-{}-generation-recheck-v1", scope.slot)
             && proof["snapshot_sha256"] == scope.sha
@@ -471,7 +558,7 @@ pub(super) fn retire_window(
             && restore["file"]["crc32c_base64"] == object["crc32c_hash"]
             && restore["file"]["md5_base64"] == object["md5_hash"]
             && intake["copy_drained"] == true && intake["whole_file_sha256_rechecked"] == true
-            && intake["restore"] == json!({"path":scope.restore.0,"sha256":scope.restore.1})
+            && bound_restore
             && intake["input"]["path"] == json!(path) && intake["input"]["sha256"] == scope.sha
             && intake["input"]["device"] == restore["file"]["device"]
             && intake["input"]["inode"] == restore["file"]["inode"],
@@ -522,10 +609,44 @@ pub(super) fn retire_window(
     let observe = || -> Result<(Value, Value)> {
         terminal_unit(scope.producer)?;
         terminal_unit(scope.timer)?;
-        terminal_unit(scope.guard)?;
+        if drain["guard_after"]["ActiveState"] == "failed" {
+            drained_guard(scope.guard, &drain["guard_after"])?;
+        } else {
+            terminal_unit(scope.guard)?;
+        }
         assert_no_nested_mount(&path)?;
         if scope.slot != 114_929_697 {
-            let report = no_readers(cache, &path, &[])?;
+            let known: &[(&str, &str, StoppedReference)] = match scope.slot {
+                114_943_135 => &[
+                    (
+                        "horizon-qualify-checkpoint-continuation-266-window-114949777-v1.service",
+                        "dd879627f7954f799d862df1abf6e41b",
+                        StoppedReference::Direct("f9fc4bdc0e658c488262d4160ad4cde9b300a00e089efe0ecfeaf51607c7080f"),
+                    ),
+                    (
+                        "foundation-266-following-114943135-input-stage-v1.service",
+                        "bd85209124b243b79b92ce06a49a821f",
+                        StoppedReference::CompletedCopy {
+                            recipe_sha256: "8cb2f6573782c0aabc496f0a021dfcb18aefd06c971b4d62cc96351b93e75799",
+                            direct_sha256: "173dc2a83d996ef6d70e87afe88e0cf721f2d12ad2b7633e785bed368ed56a88",
+                            restore_path: "/home/ubuntu/.jetstreamer-private/epoch266-next-114943135-intake-v1/gcs-restore.json",
+                            restore_sha256: FOLLOWING.restore.1,
+                        },
+                    ),
+                ],
+                114_949_777 => &[(
+                    "foundation-266-114949777-bootstrap-intake-v1.service",
+                    "45db856903ff4cdf94d2ca6c2ef57df4",
+                    StoppedReference::CompletedCopy {
+                        recipe_sha256: "5c26500bdc0a92bed404ede738ffee9ffadb76848b59582647eefe5a36a66d49",
+                        direct_sha256: "453c896c16b7753813706f3f720dfbd1a18a6a5d0ff7c264c697ad1020e81901",
+                        restore_path: "/home/ubuntu/.jetstreamer-private/epoch266-114949777-intake-v1/gcs-restore.json",
+                        restore_sha256: HOURLY.restore.1,
+                    },
+                )],
+                _ => &[],
+            };
+            let report = no_readers(cache, &path, known)?;
             return Ok((report["scheduled"].clone(), report["processes"].clone()));
         }
         // The first intake's failed transient definition still names this path.
