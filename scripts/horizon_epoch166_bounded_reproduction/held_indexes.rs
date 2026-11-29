@@ -10,13 +10,15 @@ use std::{
 
 #[cfg(epoch169_from_73279774)]
 const FIXTURE_GROUP: &str = "0::/system.slice/horizon-169-from-73279774-held-index-fixture.service";
+#[cfg(epoch169_from_73286733)]
+const FIXTURE_GROUP: &str = "0::/system.slice/horizon-169-from-73286733-held-index-fixture.service";
 #[cfg(all(epoch169_from_73272879, not(epoch169_from_73272879_retry)))]
 const FIXTURE_GROUP: &str = "0::/system.slice/horizon-169-from-73272879-held-index-fixture.service";
 #[cfg(epoch169_from_73272879_retry)]
 const FIXTURE_GROUP: &str = "0::/system.slice/horizon-169-from-73272879-retry-held-index-fixture.service";
 #[cfg(epoch169_from_73265924_third)]
 const FIXTURE_GROUP: &str = "0::/system.slice/horizon-169-third-held-index-fixture.service";
-#[cfg(any(epoch169_from_73265924_third, epoch169_from_73272879, epoch169_from_73279774))]
+#[cfg(any(epoch169_from_73265924_third, epoch169_from_73272879, epoch169_from_73279774, epoch169_from_73286733))]
 const INDEXES: [(&str, u64); 3] = [
     ("168/epoch-168-bafyreigrdukjoi2647fzy7dbzbxcqygm54vogb6pbhhjhi6lowooruvnxa-mainnet-slot-to-cid.index", 15_210_704),
     ("169/epoch-169-bafyreibnyugrtsptq5qsj6tdweurgpzl55f75t7ku5r7wpxtia6e7gojbm-mainnet-slot-to-cid.index", 15_250_890),
