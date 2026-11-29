@@ -400,6 +400,18 @@ pub(super) const WINDOW_114966869: Focused = Focused {
     profile_sha: "a7a8a0a9d8670498853f1348541a22c94b110bf7342c21daba091a5e73bd0ed1",
     ..WINDOW_114961313
 };
+pub(super) const WINDOW_114971743: Focused = Focused {
+    unit: "horizon-qualify-checkpoint-continuation-266-window-114971743-v1.service",
+    guard: "horizon-266-window-114971743-protective-v1",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-114971743-v1",
+    first: 114_966_870,
+    last: 114_971_743,
+    state: "/var/lib/jetstreamer/horizon266-window-114966870-114971743-runtime-v1",
+    preflight_schema: "foundation-epoch266-window-114971743-preflight-v1",
+    preflight_sha: "16bd3199a6241d33cf675f452a8753fb3b559e5fccac7cd3c42b14fcd5a72eba",
+    profile_sha: "afff850b3b63f75d50818fa1c322e4b2344a8009ea8596f6c051901ab9e9cf8e",
+    ..WINDOW_114966869
+};
 pub(super) const NEXT_HOURLY_266_EXCLUSIVE: &str = "32-39,96-103";
 const NEXT_HOURLY_266_CUSTODY: (&str, &str) = (
     "/var/lib/jetstreamer/horizon266-window-114949778-114955253-static-inputs-v1/custody.json",
@@ -408,6 +420,10 @@ const NEXT_HOURLY_266_CUSTODY: (&str, &str) = (
 const WINDOW_114961313_CUSTODY: (&str, &str) = (
     "/var/lib/jetstreamer/horizon266-window-114955254-114961313-static-inputs-v1/custody.json",
     "0f7a2e761150b42b2d229b8b06911e312599f82e88cedd219e931a7dbbd61c26",
+);
+const WINDOW_114971743_CUSTODY: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon266-window-114966870-114971743-static-inputs-v1/custody.json",
+    "6d730a84664d5a55fdfd048225e14db97010f032fbb38349a574f7a3d142d63d",
 );
 const WINDOW_114966869_CUSTODY: (&str, &str) = (
     "/var/lib/jetstreamer/horizon266-window-114961314-114966869-static-inputs-v1/custody.json",
@@ -475,7 +491,7 @@ pub(super) const FEATURE_296: Focused = Focused {
     profile_sha: "975056b8b99b13a3d43c5b118e9f2a2ba45b2f46f1bcb9f074f0509f28d8620d",
 };
 
-pub(super) const SCOPES: [&Focused; 23] = [
+pub(super) const SCOPES: [&Focused; 24] = [
     &GAP_230,
     &HOURLY_230,
     &SECOND_HOURLY_230,
@@ -496,6 +512,7 @@ pub(super) const SCOPES: [&Focused; 23] = [
     &NEXT_HOURLY_266,
     &WINDOW_114961313,
     &WINDOW_114966869,
+    &WINDOW_114971743,
     &LOADER_296,
     &TRACE_296,
     &FEATURE_296,
@@ -999,6 +1016,11 @@ pub(super) fn window_266_drained(
             "/var/lib/jetstreamer/horizon266-window-114961313-terminal-v1/evidence/terminal-evidence.json",
             "DSH75T3DpX9nXbwYY78aZZ6kQAZfw7432Y4hCrGjtawB",
         ),
+        unit if unit == WINDOW_114971743.unit => (
+            None,
+            "/var/lib/jetstreamer/horizon266-window-114971743-terminal-v1/evidence/terminal-evidence.json",
+            "7GkhX111JribRLqYn7jxpGsdMJ9jQ39PAHq1G19LEtpU",
+        ),
         unit if unit == WINDOW_114966869.unit => (
             None,
             "/var/lib/jetstreamer/horizon266-window-114966869-terminal-v1/evidence/terminal-evidence.json",
@@ -1321,7 +1343,7 @@ impl Focused {
     }
 
     pub(super) fn is_sibling_guard_window_266(&self) -> bool {
-        [NEXT_HOURLY_266.unit, WINDOW_114961313.unit, WINDOW_114966869.unit].contains(&self.unit)
+        [NEXT_HOURLY_266.unit, WINDOW_114961313.unit, WINDOW_114966869.unit, WINDOW_114971743.unit].contains(&self.unit)
     }
 
     pub(super) fn is_following_window_266(&self) -> bool {
@@ -1387,7 +1409,13 @@ impl Focused {
 
     pub(super) fn window_266_custody(&self) -> Result<Bound> {
         ensure!(self.is_window_266(), "foreign epoch 266 checkpoint window");
-        let ((path, digest), schema, remote) = if self.unit == WINDOW_114966869.unit {
+        let ((path, digest), schema, remote) = if self.unit == WINDOW_114971743.unit {
+            (
+                WINDOW_114971743_CUSTODY,
+                "foundation-epoch266-next-window-bootstrap-private-custody-v1",
+                Some(("1641767217378506", 15_758_365_841_u64)),
+            )
+        } else if self.unit == WINDOW_114966869.unit {
             (
                 WINDOW_114966869_CUSTODY,
                 "foundation-epoch266-next-window-bootstrap-private-custody-v1",
