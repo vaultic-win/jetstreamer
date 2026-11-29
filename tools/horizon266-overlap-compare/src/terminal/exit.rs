@@ -252,6 +252,70 @@ pub(super) fn capture_next_v1627(
 
 const WINDOW266_EXIT_SCHEMA: &str = "foundation-epoch266-private-window-pid1-exit-v1";
 
+pub(super) fn capture_271_streaming(launch_sha: &str, destination: &Path) -> Result<Value> {
+    const STATE: &str = "/var/lib/jetstreamer/horizon271-v1814-runtime-v2";
+    const UNIT: &str = "horizon-perf-epoch271-v1814@v2.service";
+    const NODE: &str = "/var/lib/jetstreamer/horizon271-v1814-streaming-node-v1/jetstreamer-node";
+    require_root()?;
+    let parent = destination_parent(destination)?;
+    let state = Path::new(STATE);
+    let reference = Reference::new(state.join("cadence-registration-v2.json"), launch_sha);
+    let launch = reference.read()?;
+    let invocation = string(&launch, "invocation_id")?;
+    let pid: u32 = serde_json::from_value(launch["main_pid"].clone())?;
+    let plan: Reference = serde_json::from_value(launch["guard_plan"].clone())?;
+    let active_guard: Reference = serde_json::from_value(launch["active_guard"].clone())?;
+    let sample = active_guard.read_guard_sample(&state.join("guard-receipts"))?;
+    ensure!(
+        launch["schema"] == "jetstreamer-historical-performance-launch-receipt-v1"
+            && launch["kind"] == "europe-rooted-vote-comparison"
+            && launch["epoch"] == 271
+            && launch["unit"] == UNIT
+            && launch["node_path"] == NODE
+            && launch["bootstrap_slot"] == 117_070_995
+            && launch["terminal_slot"] == 117_081_376
+            && launch["launched"] == true
+            && launch["canonical_epoch_publication_authorized"] == false
+            && hex(invocation, 32)
+            && pid > 1
+            && plan.path == state.join("guard-plan.json")
+            && plan.read()?["invocation_id"] == invocation
+            && sample["producer_invocation_id"] == invocation
+            && sample["producer"]["pid"] == pid
+            && sample["plan_sha256"] == plan.sha256
+            && sample["producer_stop_enabled"] == true
+            && sample["trip_reason"].is_null(),
+        "foreign epoch 271 streaming launch or guard"
+    );
+    let boot_id = fs::read_to_string("/proc/sys/kernel/random/boot_id")?
+        .trim()
+        .replace('-', "");
+    ensure!(hex(&boot_id, 32), "invalid running boot ID");
+    let producer = Producer {
+        unit: UNIT,
+        invocation,
+        pid,
+        node: Path::new(NODE),
+    };
+    let (_held, properties) = capture_properties(&producer, 7_300_000)?;
+    ensure!(
+        reference.read()? == launch,
+        "epoch 271 launch changed during capture"
+    );
+    persist_capture(
+        parent,
+        destination,
+        &Capture {
+            schema: "foundation-epoch271-v1814-streaming-pid1-exit-v1".into(),
+            launch: reference,
+            boot_id,
+            producer_invocation: invocation.to_owned(),
+            producer_pid: pid,
+            properties,
+        },
+    )
+}
+
 pub(super) fn window266_launch(scope: &super::window266::Window, launch_sha: &str) -> Result<(Reference, Value, u32)> {
     let state = Path::new(scope.state);
     let reference = Reference::new(state.join("cadence-registration.json"), launch_sha);

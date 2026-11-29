@@ -929,6 +929,10 @@ pub(super) fn capture_window266_exit(launch_sha: &str, destination: &Path, comma
     exit::capture_window266(window266_scope(command)?, launch_sha, destination)
 }
 
+pub(super) fn capture_271_streaming_exit(launch_sha: &str, destination: &Path) -> Result<Value> {
+    exit::capture_271_streaming(launch_sha, destination)
+}
+
 pub(super) fn finish_window266_terminal(launch_sha: &str, command: &str) -> Result<Value> {
     window266::finish(window266_scope(command)?, launch_sha)
 }
