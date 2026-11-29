@@ -3,6 +3,7 @@
 
 import argparse
 import datetime
+from dataclasses import dataclass
 import fcntl
 import hashlib
 import json
@@ -14,21 +15,83 @@ import tempfile
 
 
 STATE = Path("/var/lib/jetstreamer")
-METADATA = STATE / "horizon266-window-114966870-114971743-source-metadata-v1"
-OUTPUT = STATE / "horizon266-window-114966870-114971743-source-prep-v1/packet"
 CADENCE_LOCK = STATE / "horizon-seven-publication-controller-v222/cycle.lock"
-PREDECESSOR = STATE / "horizon266-window-114961314-114966869-runtime-v1"
-PREDECESSOR_TERMINAL = STATE / "horizon266-window-114966869-terminal-v1/evidence/terminal-evidence.json"
-PREDECESSOR_SOURCE = STATE / "horizon266-window-114961314-114966869-source-metadata-v1/source-metadata.json"
-RUN_ROOT = Path("/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-114966869-v1")
-INVOCATION = "2d4a37604c694c1fa301efee59c8d3e6"
-UNIT = "horizon-qualify-checkpoint-continuation-266-window-114966869-v1.service"
-LAUNCH_SHA = "54b827cc1f19e0a49650ad081022e14e4848aa78c38d550c4118dc3d273a56ed"
-METADATA_SHA = "467c39c39d762138955cf4e7f0eae860353381731fab10dd4e4a068a65a1da12"
-NAMES_SHA = "2044464699c5952546902329348ec2400a5b26521c2afd36758e12eb868190e8"
-PRIOR_SOURCE_SHA = "25c58b4f803561ec22ef32cbabba0c5b981b626c9eeefa18be316d88040761e6"
-BOOTSTRAP = 114_966_869
-TERMINAL = 114_971_743
+
+
+@dataclass(frozen=True)
+class Window:
+    predecessor_first: int
+    bootstrap: int
+    terminal: int
+    invocation: str
+    launch_sha: str
+    metadata_sha: str
+    names_sha: str
+    prior_source_sha: str
+    bootstrap_generation: str
+    bootstrap_bytes: int
+    terminal_generation: str
+    terminal_bytes: int
+
+    @property
+    def source_prefix(self):
+        return STATE / f"horizon266-window-{self.bootstrap + 1}-{self.terminal}"
+
+    @property
+    def predecessor_prefix(self):
+        return STATE / f"horizon266-window-{self.predecessor_first}-{self.bootstrap}"
+
+    @property
+    def metadata(self):
+        return self.source_prefix.with_name(self.source_prefix.name + "-source-metadata-v1")
+
+    @property
+    def output(self):
+        return self.source_prefix.with_name(self.source_prefix.name + "-source-prep-v1") / "packet"
+
+    @property
+    def predecessor(self):
+        return self.predecessor_prefix.with_name(self.predecessor_prefix.name + "-runtime-v1")
+
+    @property
+    def predecessor_source(self):
+        return self.predecessor_prefix.with_name(self.predecessor_prefix.name + "-source-metadata-v1") / "source-metadata.json"
+
+    @property
+    def predecessor_terminal(self):
+        return STATE / f"horizon266-window-{self.bootstrap}-terminal-v1/evidence/terminal-evidence.json"
+
+    @property
+    def run_root(self):
+        return Path(f"/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-{self.bootstrap}-v1")
+
+    @property
+    def unit(self):
+        return f"horizon-qualify-{self.run_root.name}.service"
+
+
+WINDOWS = {
+    114_971_743: Window(
+        predecessor_first=114_961_314, bootstrap=114_966_869, terminal=114_971_743,
+        invocation="2d4a37604c694c1fa301efee59c8d3e6",
+        launch_sha="54b827cc1f19e0a49650ad081022e14e4848aa78c38d550c4118dc3d273a56ed",
+        metadata_sha="467c39c39d762138955cf4e7f0eae860353381731fab10dd4e4a068a65a1da12",
+        names_sha="2044464699c5952546902329348ec2400a5b26521c2afd36758e12eb868190e8",
+        prior_source_sha="25c58b4f803561ec22ef32cbabba0c5b981b626c9eeefa18be316d88040761e6",
+        bootstrap_generation="1641767217378506", bootstrap_bytes=15_758_365_841,
+        terminal_generation="1641767208210212", terminal_bytes=15_769_535_089,
+    ),
+    114_977_106: Window(
+        predecessor_first=114_966_870, bootstrap=114_971_743, terminal=114_977_106,
+        invocation="a438e6f29a764d66ae0eb8de2535fe25",
+        launch_sha="9165d93373889339c01116e1652816551889bb04bf962ffd7eb712f98a48098d",
+        metadata_sha="1cbdb81cad82ebdd91c938ba1bec225b8fb370abbb03e13df23d3b289046b3ad",
+        names_sha="cda744bd978af97e23db1a20b04518aed61b42c464f2b6107892709ff64da3a9",
+        prior_source_sha="467c39c39d762138955cf4e7f0eae860353381731fab10dd4e4a068a65a1da12",
+        bootstrap_generation="1641767208210212", bootstrap_bytes=15_769_535_089,
+        terminal_generation="1641767208933713", terminal_bytes=15_803_588_060,
+    ),
+}
 BASE58 = re.compile(r"[1-9A-HJ-NP-Za-km-z]{32,44}")
 HEX256 = re.compile(r"[0-9a-f]{64}")
 
@@ -87,26 +150,26 @@ def snapshot(item, slot, generation, size):
     return filename
 
 
-def static_inputs():
-    meta_ref, metadata = document(METADATA / "source-metadata.json", METADATA_SHA)
-    launch_ref, launch = document(PREDECESSOR / "cadence-registration.json", LAUNCH_SHA)
-    _, prior = document(PREDECESSOR_SOURCE, PRIOR_SOURCE_SHA)
-    names_ref, names = sealed(METADATA / "epoch-hashes.txt", NAMES_SHA)
+def static_inputs(window):
+    meta_ref, metadata = document(window.metadata / "source-metadata.json", window.metadata_sha)
+    launch_ref, launch = document(window.predecessor / "cadence-registration.json", window.launch_sha)
+    _, prior = document(window.predecessor_source, window.prior_source_sha)
+    names_ref, names = sealed(window.metadata / "epoch-hashes.txt", window.names_sha)
     require(
         metadata["schema"] == "foundation-epoch266-next-window-source-metadata-v1"
-        and metadata["epoch"] == 266 and metadata["first_slot"] == BOOTSTRAP + 1
-        and metadata["last_slot"] == TERMINAL and metadata["finalized_rpc_error"] is None
+        and metadata["epoch"] == 266 and metadata["first_slot"] == window.bootstrap + 1
+        and metadata["last_slot"] == window.terminal and metadata["finalized_rpc_error"] is None
         and metadata["snapshot_downloaded"] is False and metadata["replay_launch_authorized"] is False
-        and metadata["publication_authorized"] is False and prior["last_slot"] == BOOTSTRAP
-        and launch["epoch"] == 266 and launch["unit"] == UNIT and launch["run_root"] == str(RUN_ROOT)
-        and launch["invocation_id"] == INVOCATION and launch["launched"] is True,
+        and metadata["publication_authorized"] is False and prior["last_slot"] == window.bootstrap
+        and launch["epoch"] == 266 and launch["unit"] == window.unit and launch["run_root"] == str(window.run_root)
+        and launch["invocation_id"] == window.invocation and launch["launched"] is True,
         "Foreign epoch 266 source or running predecessor",
     )
     bootstrap = metadata["bootstrap"]
     terminal = metadata["terminal"]
     expected = (
-        snapshot(bootstrap, BOOTSTRAP, "1641767217378506", 15_758_365_841),
-        snapshot(terminal, TERMINAL, "1641767208210212", 15_769_535_089),
+        snapshot(bootstrap, window.bootstrap, window.bootstrap_generation, window.bootstrap_bytes),
+        snapshot(terminal, window.terminal, window.terminal_generation, window.terminal_bytes),
     )
     require(names == ("\n".join(expected) + "\n").encode(), "Checkpoint names changed")
     require(
@@ -117,38 +180,38 @@ def static_inputs():
     return meta_ref, metadata, launch_ref, prior, names_ref, expected
 
 
-def predecessor(launch_ref, bootstrap):
-    drain_ref, drain = document(PREDECESSOR / "terminal.json")
-    terminal_ref, terminal = document(PREDECESSOR_TERMINAL)
+def predecessor(window, launch_ref, bootstrap):
+    drain_ref, drain = document(window.predecessor / "terminal.json")
+    terminal_ref, terminal = document(window.predecessor_terminal)
     require(
         drain["schema"] == "foundation-epoch266-private-window-drain-v1"
         and drain["state"] == "local-segment-committed" and drain["guard_drained"] is True
-        and drain["epoch"] == 266 and drain["unit"] == UNIT
-        and drain["invocation_id"] == INVOCATION and drain["launch"] == launch_ref
+        and drain["epoch"] == 266 and drain["unit"] == window.unit
+        and drain["invocation_id"] == window.invocation and drain["launch"] == launch_ref
         and drain["native_terminal"] == terminal_ref and drain["publication_authorized"] is False,
         "The exact preceding replay and guard have not drained",
     )
     require(
         terminal["schema"] == "foundation-epoch266-private-window-terminal-evidence-v1"
-        and terminal["epoch"] == 266 and terminal["unit"] == UNIT
-        and terminal["invocation_id"] == INVOCATION and terminal["launch"] == launch_ref
+        and terminal["epoch"] == 266 and terminal["unit"] == window.unit
+        and terminal["invocation_id"] == window.invocation and terminal["launch"] == launch_ref
         and terminal["pid1_exit"] == drain["pid1_exit"] and terminal["producer_exit_status"] == 0
         and terminal["producer_drained"] is True and terminal["native_manifest_complete_verified"] is True
         and terminal["predecessor_consensus_fields_match"] is True
-        and terminal["first_slot"] == 114_961_314 and terminal["last_slot"] == BOOTSTRAP
-        and terminal["slot_count"] == 5_556 and terminal["original_epoch_root_still_required"] is True
+        and terminal["first_slot"] == window.predecessor_first and terminal["last_slot"] == window.bootstrap
+        and terminal["slot_count"] == window.bootstrap - window.predecessor_first + 1 and terminal["original_epoch_root_still_required"] is True
         and terminal["publication_authorized"] is False,
         "The preceding replay lacks full native private segment evidence",
     )
     checkpoint = terminal["terminal_checkpoint"]
     require(
-        checkpoint["slot"] == BOOTSTRAP and checkpoint["slot_complete"] is True
+        checkpoint["slot"] == window.bootstrap and checkpoint["slot_complete"] is True
         and checkpoint["accounts_hash"] == bootstrap["accounts_hash"]
         and checkpoint["last_blockhash"] == bootstrap["finalized_blockhash"]
         and BASE58.fullmatch(checkpoint["bank_hash"]),
         "The drained Bank differs from the authenticated next bootstrap",
     )
-    archive = RUN_ROOT / "output/epoch-266-slots-114961314-114966869.jet"
+    archive = window.run_root / f"output/epoch-266-slots-{window.predecessor_first}-{window.bootstrap}.jet"
     for name, path in (("archive", archive), ("segment_manifest", archive.with_suffix(".jet.segment.json"))):
         retained = terminal[name]
         info = path.lstat()
@@ -165,14 +228,14 @@ def predecessor(launch_ref, bootstrap):
     return drain_ref, terminal_ref, checkpoint
 
 
-def write(staging, name, value):
+def write(window, staging, name, value):
     data = (json.dumps(value, indent=2, sort_keys=True) + "\n").encode()
     with (staging / name).open("xb") as stream:
         os.fchmod(stream.fileno(), 0o400)
         stream.write(data)
         stream.flush()
         os.fsync(stream.fileno())
-    return binding(OUTPUT / name, data)
+    return binding(window.output / name, data)
 
 
 def sync_directory(path):
@@ -183,9 +246,9 @@ def sync_directory(path):
         os.close(fd)
 
 
-def render(staging, static):
+def render(window, staging, static):
     meta_ref, metadata, launch_ref, prior, names_ref, expected = static
-    drain_ref, terminal_ref, checkpoint = predecessor(launch_ref, metadata["bootstrap"])
+    drain_ref, terminal_ref, checkpoint = predecessor(window, launch_ref, metadata["bootstrap"])
     bootstrap_request = prior["terminal"]["finalized_request"]
     bootstrap_response = prior["terminal"]["finalized_response"]
     for ref in (bootstrap_request, bootstrap_response, metadata["rpc_request"], metadata["rpc_response"]):
@@ -196,7 +259,7 @@ def render(staging, static):
         ("terminal", expected[1], metadata["rpc_request"], metadata["rpc_response"]),
     ):
         item = metadata[key]
-        object_ref = write(staging, f"{item['slot']}.metadata.json",
+        object_ref = write(window, staging, f"{item['slot']}.metadata.json",
                            {field: item[field] for field in
                             ("bucket", "name", "generation", "size", "crc32c_hash", "md5_hash", "etag")})
         snapshots.append({
@@ -207,49 +270,52 @@ def render(staging, static):
             "finalized_request": request, "finalized_response": response,
         })
     common = {
-        "epoch": 266, "first_slot": BOOTSTRAP + 1, "last_slot": TERMINAL,
+        "epoch": 266, "first_slot": window.bootstrap + 1, "last_slot": window.terminal,
         "original_epoch_root_still_required": True, "publication_authorized": False,
         "replay_launch_authorized": False, "predecessor_drain": drain_ref, "predecessor_terminal": terminal_ref,
     }
-    prep = write(staging, "source-preparation.json", dict(
+    prep = write(window, staging, "source-preparation.json", dict(
         common, schema="foundation-epoch266-sequential-source-preparation-v1",
-        bootstrap=snapshots[0], terminal=snapshots[1], positions=TERMINAL-BOOTSTRAP,
+        bootstrap=snapshots[0], terminal=snapshots[1], positions=window.terminal-window.bootstrap,
         observed_at_utc=datetime.datetime.now(datetime.UTC).isoformat(),
-        predecessor_invocation_id=INVOCATION, epoch_hashes=names_ref, source_metadata=meta_ref,
+        predecessor_invocation_id=window.invocation, epoch_hashes=names_ref, source_metadata=meta_ref,
         bootstrap_transfer_admitted=False, replay_launch_admitted=False,
     ))
-    return write(staging, "source-window.json", dict(
+    return write(window, staging, "source-window.json", dict(
         common, schema="foundation-epoch266-contiguous-private-window-source-v1",
-        bootstrap_slot=BOOTSTRAP, bootstrap_checkpoint=checkpoint,
+        bootstrap_slot=window.bootstrap, bootstrap_checkpoint=checkpoint,
         bootstrap_generation=int(snapshots[0]["generation"]), terminal_generation=int(snapshots[1]["generation"]),
-        expected_snapshots=names_ref, slot_positions=TERMINAL-BOOTSTRAP,
+        expected_snapshots=names_ref, slot_positions=window.terminal-window.bootstrap,
         source_preparation=prep, runtime_qualification_pending=True,
     ))
 
 
-def prepare(static):
-    with tempfile.TemporaryDirectory(prefix=".266-source-", dir=OUTPUT.parent) as temporary:
+def prepare(window, static):
+    with tempfile.TemporaryDirectory(prefix=".266-source-", dir=window.output.parent) as temporary:
         staging = Path(temporary)
-        result = render(staging, static)
+        result = render(window, staging, static)
         sync_directory(staging)
         with CADENCE_LOCK.open("rb") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            require(not os.path.lexists(OUTPUT), "The next 266 source packet already exists")
-            staging.rename(OUTPUT)
-            sync_directory(OUTPUT.parent)
+            require(not os.path.lexists(window.output), "The next 266 source packet already exists")
+            staging.rename(window.output)
+            sync_directory(window.output.parent)
         return result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check-inputs", action="store_true", help="validate only the sealed inputs")
+    parser.add_argument("--terminal-slot", type=int, choices=WINDOWS, default=114_971_743,
+                        help="select the admitted predecessor and exact next interval")
     args = parser.parse_args()
     require(os.geteuid() == 0, "Use the Foundation controller identity")
-    static = static_inputs()
+    window = WINDOWS[args.terminal_slot]
+    static = static_inputs(window)
     if args.check_inputs:
         print(json.dumps({"source": static[0], "launch": static[2], "checkpoint_names": static[4]}))
     else:
-        print(json.dumps(prepare(static)))
+        print(json.dumps(prepare(window, static)))
 
 
 if __name__ == "__main__":
