@@ -207,6 +207,25 @@ fn validate_anza_completion(
     Ok(etag.to_owned())
 }
 
+fn validate_anza_archive_identity(epoch: u64, length: u64, sha256: &str) -> Result<()> {
+    let expected = match epoch {
+        167 => (
+            118_648_483_090,
+            "36794abc2e5d96ea751fee8fc0272ac2facddd0d93b8468bd0ea34c4f8c55460",
+        ),
+        172 => (
+            114_876_760_099,
+            "277695cb2f889e4345faa671827418d3e8e654a5b711c76c23bd2d47c034c240",
+        ),
+        _ => return Ok(()),
+    };
+    ensure!(
+        (length, sha256) == expected,
+        "different epoch {epoch} publication"
+    );
+    Ok(())
+}
+
 fn validate_anza_playback(archive: &Receipt) -> Result<()> {
     let playback = archive
         .current_reader_playback
@@ -316,7 +335,7 @@ fn binding(plan: &Plan, plan_bound: &Bound) -> Result<(DeleteIntent, Receipt, Ve
     let anza = plan.schema == ANZA_PLAN_SCHEMA;
     let private_root = if anza {
         ensure!(
-            matches!(plan.epoch, 145 | 167 | 168 | 199)
+            matches!(plan.epoch, 145 | 167 | 168 | 172 | 199)
                 && plan.operator_intent.is_none()
                 && plan.operator_before.is_none(),
             "invalid Anza cadence status deletion plan"
@@ -404,14 +423,11 @@ fn binding(plan: &Plan, plan_bound: &Bound) -> Result<(DeleteIntent, Receipt, Ve
             archive.remote_sha256_readback && status.jet_size_bytes == archive.archive_length,
             "Anza archive lacks whole-object readback or differs from the status length"
         );
-        if plan.epoch == 167 {
-            ensure!(
-                archive.archive_length == 118_648_483_090
-                    && archive.archive_sha256
-                        == "36794abc2e5d96ea751fee8fc0272ac2facddd0d93b8468bd0ea34c4f8c55460",
-                "different epoch 167 publication"
-            );
-        }
+        validate_anza_archive_identity(
+            plan.epoch,
+            archive.archive_length,
+            &archive.archive_sha256,
+        )?;
         validate_anza_playback(&archive)?;
     }
     let intent = DeleteIntent {
@@ -668,7 +684,7 @@ mod tests {
             deletion_intent: "invalid-relative-path".into(),
             deletion_receipt: "invalid-relative-path".into(),
         };
-        for epoch in [145, 167, 168, 199] {
+        for epoch in [145, 167, 168, 172, 199] {
             plan.epoch = epoch;
             assert_eq!(
                 binding(&plan, &evidence).unwrap_err().to_string(),
@@ -686,6 +702,16 @@ mod tests {
             binding(&plan, &evidence).unwrap_err().to_string(),
             "invalid fallback ready deletion plan"
         );
+    }
+
+    #[test]
+    fn epoch_172_requires_the_verified_archive_identity() {
+        let length = 114_876_760_099;
+        let digest = "277695cb2f889e4345faa671827418d3e8e654a5b711c76c23bd2d47c034c240";
+        assert!(validate_anza_archive_identity(172, length, digest).is_ok());
+        assert!(validate_anza_archive_identity(172, length - 1, digest).is_err());
+        assert!(validate_anza_archive_identity(172, length, &"0".repeat(64)).is_err());
+        assert!(validate_anza_archive_identity(167, length, digest).is_err());
     }
 
     #[test]
