@@ -171,8 +171,7 @@ def validate(api, proposed, seal):
 '''
 
 
-def writer_members(files, owner, active, prior_ready, before, audit, deployed):
-    need(active["ready"]["path"].endswith(f"V{before}_READY.json"), "different fourth 143 writer lineage")
+def cutover_script(files, owner, prior_ready, before, audit):
     after = before + 1
     package = prior_ready["package"]
     old = Path(package["path"]).parent
@@ -188,13 +187,20 @@ def writer_members(files, owner, active, prior_ready, before, audit, deployed):
     cut = once(cut, prior_ready["old_owner"]["sha256"], owner["sha256"])
     line = next(line for line in cut.splitlines() if line.startswith("AUDIT_PROVIDER = "))
     cut = once(cut, line, "AUDIT_PROVIDER = " + repr(audit))
+    return old, dest, cut
+
+
+def writer_members(files, owner, active, prior_ready, before, audit, deployed):
+    need(active["ready"]["path"].endswith(f"V{before}_READY.json"), "different fourth 143 writer lineage")
+    after = before + 1
+    old, dest, cut = cutover_script(files, owner, prior_ready, before, audit)
     hourly = once(files["hourly_population.py"][0].decode(),
                   "    rows.append((fourth.PROFILE,fourth.census(context,rows[-1][1])))",
                   "    fourth_row = fourth.census(context, rows[-1][1])\n    rows.append((fourth.profile_for(fourth_row), fourth_row))")
     guard = Path(deployed["operator"]["path"]).with_name("fourth143_guard.py")
     changes = {
         "status_cycle.py": lift(files["status_cycle.py"][0].decode(), before, after),
-        f"transition_v{after}.py": transition(before, owner, package, active["ready"], deployed),
+        f"transition_v{after}.py": transition(before, owner, prior_ready["package"], active["ready"], deployed),
         f"cutover{after}.py": cut,
         "fourth_hourly143.py": observer(files["fourth_hourly143.py"][0].decode(), deployed),
         "fourth143_guard.py": guard.read_text(),
