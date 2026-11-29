@@ -1,0 +1,50 @@
+"""Recover the V101 writer's completed 19:18 observation."""
+
+from pathlib import Path
+
+from evidence import BASE, bound, checked, need
+from transition import clock
+import transition_v101 as prior
+
+V101_OWNER = None
+V101_READY = None
+V101_PACKAGE = None
+RECOVERY = None
+V101_SHA = V101_OWNER["sha256"]
+V101_SEAL = V101_PACKAGE["sha256"]
+assembly = prior.assembly
+native_assignments = prior.native_assignments
+
+
+def ready(api, head, seal):
+    latest = max(BASE.glob("root*/ROOT_COMPLETE_OPERATIONAL_FLEET.json"),
+                 key=lambda path: path.stat().st_mtime_ns)
+    owner = checked(V101_OWNER)
+    inherited = checked(V101_READY)
+    recovery = checked(RECOVERY)
+    old, new = Path(V101_PACKAGE["path"]).parent, api["CURRENT"].parent
+    need(head == bound(latest) == recovery["fleet"] and owner["ready"] == V101_READY
+         and inherited["package"] == V101_PACKAGE and not owner["producer_mutations"]
+         and owner["new"]["program"] == str(old / "status_cycle.py")
+         and all(inherited[key] == value for key, value in prior.route.ready_fields(old).items())
+         and all(inherited[key] == value for key, value in prior.prior.route.ready_fields(old).items())
+         and inherited["publication168"] == prior.publication168.registration(),
+         "different V101 owner, accepted fleet or inherited assignment")
+    fleet = checked(head)
+    protected, closed = native_assignments(fleet)
+    config, timer = fleet["sole_next_observer"], fleet["sole_next_timer"]
+    sample = clock(api, fleet, api["sealed"](config), timer, config)
+    need(sample == recovery["sample"] and recovery["owner"] == V101_OWNER,
+         "the interrupted observer no longer matches its failure receipt")
+    copies = {key: bound(new / Path(value["path"]).name) for key, value in inherited.items()
+              if key != "package" and isinstance(value, dict) and "path" in value
+              and Path(value["path"]).parent == old}
+    return inherited | copies | dict(package=seal, old_owner=V101_OWNER, fleet=head, config=config,
+        timer=timer, completed_sample=sample, protected_private_assignments=protected,
+        terminal_private_invocations=closed, epoch167_assembly_owner=assembly.owner_binding(),
+        expired167_recovery=RECOVERY)
+
+
+def validate(api, proposed, seal):
+    need(ready(api, proposed["fleet"], seal) == proposed,
+         "the interrupted V101 sample or active fleet changed before recovery")

@@ -1,0 +1,47 @@
+--- a/cycle.py
++++ b/cycle.py
+@@ -406,12 +406,32 @@
+     return reference, release
+
+
++def epoch260_native_status_release():
++    root = V / "horizon260-native-status-cadence-v1"
++    acceptance = root / "acceptance.json"
++    if not acceptance.is_file():
++        return None
++    release = bound(sealed_226_file(acceptance))
++    assert release["schema"] == "foundation-epoch260-native-status-release-v1"
++    assert release["publication_authorized"] is False
++    assert release["cycle"] == sealed_226_file(root / "cycle.py")
++    assert release["cycle"]["sha256"] == sealed_226_file(Path(__file__))["sha256"]
++    assert release["previous_controller"]["sha256"] == sealed_226_file(T / "cycle.py.before-260-native-status")["sha256"]
++    assert release["previous_native_binding"] == sealed_226_file(T / "native_binding_replays.py")
++    assert release["native_binding"] == sealed_226_file(T / "native_binding_replays_260.py")
++    assert release["native_binding"]["sha256"] == sealed_226_file(root / "native_binding_replays_260.py")["sha256"]
++    return release
++
++
+ def epoch260_delivery_release():
+     directory = delivery261.RELEASE260
+     release = bound(sealed_226_file(directory / "acceptance.json"))
+     assert release["schema"] == "foundation-epoch260-delivery-fleet-release-v1"
+     assert release["epoch"] == 260 and release["publication_authorized"] is False
+-    assert release["controller"] == sealed_226_file(Path(__file__))
++    current = sealed_226_file(Path(__file__))
++    if current != release["controller"]:
++        native = epoch260_native_status_release()
++        assert native is not None and native["previous_controller"] == release["controller"]
+     assert release["cycle"] == sealed_226_file(directory / "cycle.py")
+     assert release["cycle"]["sha256"] == release["controller"]["sha256"]
+     assert release["previous_cycle"]["sha256"] == sealed_226_file(T / "cycle.py.before-delivery260")["sha256"]
+@@ -2047,7 +2067,9 @@
+     record(out/'status-audit.json', dict(state, fleet=f))
+     print(record(out/'completion.json', dict(observer=ref(obs), fleet=f, statuses=state['statuses'],
+                                              archive_publications=state['archive_publications'])), flush=True)
+-    cmd = [sys.executable, '-B', T/'native_binding_replays.py', str(n)]
++    native = epoch260_native_status_release()
++    binding_script = Path(native["native_binding"]["path"]) if native else T / "native_binding_replays.py"
++    cmd = [sys.executable, "-B", binding_script, str(n)]
+     while True:
+         finished_before = set(closed)
+         attempt = sp.run(cmd)

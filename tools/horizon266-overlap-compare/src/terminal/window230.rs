@@ -145,6 +145,31 @@ pub(super) fn successor<'a>(launch_sha: &'a str, invocation: &'a str) -> Result<
     })
 }
 
+const FOLLOWING_BOOTSTRAP: u64 = 99_524_336;
+const FOLLOWING_SOURCE: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon230-window-99524337-99532078-source-metadata-v1/source-metadata.json",
+    "6edf90ede023650d28c5989645321654aeab17ec3f944dbebdb7ae1303abe878",
+);
+
+pub(super) fn following<'a>(launch_sha: &'a str, invocation: &'a str) -> Result<Window<'a>> {
+    Ok(Window {
+        state: "/var/lib/jetstreamer/horizon230-following-99524336-runtime-v1",
+        unit: "horizon-qualify-230-following-99524336-v1.service",
+        exit_schema: "foundation-epoch230-following-pid1-exit-v1",
+        kind: "epoch230-private-following-99524336-window",
+        exit_path: "/var/lib/jetstreamer/horizon230-following-exit-v1/evidence/pid1-exit.json",
+        receipt_schema: "foundation-epoch230-following-terminal-evidence-v1",
+        bootstrap: FOLLOWING_BOOTSTRAP,
+        last: 99_532_078,
+        archive: "/home/ubuntu/.jetstreamer-private/qualification-230-following-99524336-v1/work/output/epoch-230-slots-99524337-99532078.jet",
+        bootstrap_accounts: "3kQLrCXHhgpA1LvzMW8rFiGpy1C6eNojUUy15j8yNuys",
+        terminal_accounts: "8nNV7U6BVy4XyiwETZ4AAwqniFM7HsSb3e8uBt2s81Sf",
+        terminal_block: "2jNfP4cUcp7NRNaYqiRz4vskArdcGVtYgJ1UALJ65us4",
+        profile_sha: Some("a2c08987ff645aefaff152f9e03a7e2f512c23ef2f2c5d3ea46fc6e11a586fe1"),
+        ..successor(launch_sha, invocation)?
+    })
+}
+
 const PRECEDING_WINDOW: (&str, &str) = (
     "/var/lib/jetstreamer/horizon230-first-7871-runtime-v1/terminal.json",
     "16d546332a37fccd20a7b2609908288b426276a01908c6e255db886aba6ea8d2",
@@ -438,6 +463,35 @@ pub(super) fn collect(
             Some(json!({"preceding":preceding,"finalized_edges":edges,
                         "bootstrap_consensus_fields_match":true,"terminal_blockhash_matches":true}))
         }
+        FOLLOWING_BOOTSTRAP => {
+            let source = Reference::new(FOLLOWING_SOURCE.0, FOLLOWING_SOURCE.1);
+            let scope = source.read()?;
+            let predecessor: Reference =
+                serde_json::from_value(scope["predecessor_drain"].clone())?;
+            let drained = predecessor.read()?;
+            let terminal: Reference = serde_json::from_value(drained["native_terminal"].clone())?;
+            let previous = terminal.read()?;
+            ensure!(
+                scope["schema"] == "foundation-epoch230-next-hourly-source-metadata-v1"
+                    && scope["epoch"] == 230
+                    && scope["first_slot"] == window.bootstrap + 1
+                    && scope["last_slot"] == window.last
+                    && scope["predecessor_terminal"] == json!(terminal)
+                    && drained["state"] == "local-segment-committed"
+                    && drained["guard_drained"] == true
+                    && drained["invocation_id"] == previous["invocation_id"]
+                    && previous["native_manifest_complete_verified"] == true
+                    && previous["last_slot"] == window.bootstrap
+                    && same_checkpoint(&previous["terminal_checkpoint"], &json!(manifest.bootstrap))
+                    && scope["bootstrap"]["finalized_blockhash"] == manifest.bootstrap.last_blockhash
+                    && scope["terminal"]["finalized_blockhash"] == manifest.terminal.last_blockhash,
+                "epoch 230 following replay differs from its retained checkpoint or finalized endpoint"
+            );
+            Some(json!({
+                "source_window":source, "preceding":predecessor, "preceding_terminal":terminal,
+                "bootstrap_consensus_fields_match":true, "terminal_blockhash_matches":true,
+            }))
+        }
         _ => None,
     };
     ensure!(
@@ -487,6 +541,14 @@ pub(super) fn finish_window(window: &Window<'_>) -> Result<Value> {
                 "foundation-epoch230-successor-drain-intent-v1",
                 "foundation-epoch230-successor-drain-v1",
             )
+        } else if window.bootstrap == FOLLOWING_BOOTSTRAP {
+            (
+                "horizon-230-following-99524336-protective-v1.service",
+                "horizon-230-following-99524336-protective-v1.timer",
+                "/var/lib/jetstreamer/horizon230-following-terminal-collector-v1/evidence/terminal-evidence.json",
+                "foundation-epoch230-following-drain-intent-v1",
+                "foundation-epoch230-following-drain-v1",
+            )
         } else {
             (
                 "horizon-230-next-v1627-99468089-protective-v2.service",
@@ -512,7 +574,7 @@ pub(super) fn finish_window(window: &Window<'_>) -> Result<Value> {
             && terminal["producer_exit_status"] == 0
             && terminal["producer_drained"] == true
             && terminal["native_manifest_complete_verified"] == true
-            && if window.bootstrap == SUCCESSOR_BOOTSTRAP {
+            && if matches!(window.bootstrap, SUCCESSOR_BOOTSTRAP | FOLLOWING_BOOTSTRAP) {
                 terminal["adjacent_checkpoints"]["bootstrap_consensus_fields_match"] == true
                     && terminal["adjacent_checkpoints"]["terminal_blockhash_matches"] == true
             } else {
