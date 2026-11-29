@@ -1,4 +1,5 @@
 //! Check or retire the detached compiler upper after the sealed epoch 143 node superseded it.
+mod fallback168;
 mod prefix162;
 mod third143;
 mod wire;
@@ -358,6 +359,16 @@ fn main() -> Result<()> {
             "root and a single mode required"
         );
         return wire::run(args[0] == "--apply-wire");
+    }
+    if matches!(
+        args.first().map(String::as_str),
+        Some("--check-fallback168" | "--apply-fallback168")
+    ) {
+        ensure!(
+            args.len() == 1 && unsafe { libc::geteuid() } == 0,
+            "root and a single mode required"
+        );
+        return fallback168::run(args[0] == "--apply-fallback168");
     }
     if matches!(
         args.first().map(String::as_str),
