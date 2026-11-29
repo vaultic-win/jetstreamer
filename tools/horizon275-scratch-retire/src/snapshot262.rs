@@ -1,0 +1,175 @@
+//! Retire the reproducible bootstrap after the original epoch 262 replay drains.
+
+use super::{appendvec292::failed::no_readers, snapshot296::evict_cache, *};
+
+const CACHE: &str = "/home/ubuntu/.jetstreamer-private/epoch262-stock-bootstrap";
+const NAME: &str = "snapshot-113182967-39EumnbfaaQdkf2ZMjL1uvVR9T9HcmE1RUP1xeCfpXVU.tar.zst";
+const STATE: &str = "/var/lib/jetstreamer/horizon262-consumed-bootstrap-retirement-v1";
+const PRODUCER: &str = "horizon-qualify-262-singleton-v1.service";
+const TIMER: &str = "horizon-262-singleton-protective-v1.timer";
+const GUARD: &str = "horizon-262-singleton-protective-v1.service";
+const INVOCATION: &str = "de99f16b104046929862a90e77fd1d8f";
+const RETAINED: &str =
+    "/home/ubuntu/.jetstreamer-private/qualification-262-singleton-v1/output/epoch-262.jet";
+const SIZE: u64 = 15_858_223_025;
+const GENERATION: u64 = 1_640_768_983_113_907;
+const SHA: &str = "2f54e3ca459503fd903e037e1d3f073e672f870a6525633c1629147f7bb584b2";
+const RESTORE_SHA: &str = "686f7a287e73fd5e6cb386f8a9fd4f7e1e346f30f35d05ebf0799c115d5e6d36";
+const TERMINAL_SHA: &str = "210ff7eadffdb1a5b396a5dd6f6ac09f6c91ee8f1f917d4edb2e70966ada974b";
+const LOCAL: &str = "/var/lib/jetstreamer/horizon262-current-reader-delivery-v1/playback/epoch-262-3533233-1795904132918582263/local-acceptance.json";
+const LOCAL_SHA: &str = "41fe2a7fd4333f6d61c3b7366091c7eb01dd6ff27009831a96f486984032e8a7";
+
+pub(super) fn run(
+    apply: bool,
+    self_sha: &str,
+    proof_path: &Path,
+    metadata_sha: &str,
+) -> Result<()> {
+    let state = Path::new(STATE);
+    let meta = state.symlink_metadata()?;
+    ensure!(
+        state.canonicalize()? == state
+            && meta.is_dir()
+            && meta.uid() == 0
+            && meta.mode() & 0o077 == 0
+            && proof_path == state.join("generation-recheck.json"),
+        "unsafe epoch 262 cache retirement receipts directory"
+    );
+    let proof: Value = read_bound(proof_path, metadata_sha, JSON_LIMIT)?;
+    let object = &proof["object"];
+    let cache = Path::new(CACHE);
+    let path = cache.join(NAME);
+    let name = format!("113182967/{NAME}");
+    let uri = format!("gs://mainnet-beta-ledger-us-ny5/{name}#{GENERATION}");
+    let restore: Value = read_bound(&cache.join("restore.json"), RESTORE_SHA, JSON_LIMIT)?;
+    ensure!(
+        proof["schema"] == "foundation-epoch262-consumed-bootstrap-generation-recheck-v1"
+            && proof["snapshot_sha256"] == SHA
+            && object["bucket"] == "mainnet-beta-ledger-us-ny5"
+            && object["name"] == name
+            && object["generation"] == GENERATION.to_string()
+            && object["size"] == SIZE
+            && object["crc32c_hash"] == "DWP/pQ=="
+            && object["md5_hash"] == "Ioeesei/m2n5lkHa+tzBbQ=="
+            && object["etag"] == "CLPBluPUiPUCEAE="
+            && restore["versioned_uri"] == uri
+            && restore["generation"] == GENERATION
+            && restore["snapshot_slot"] == 113_182_967
+            && restore["destination"] == json!(path)
+            && restore["file"]["size"] == SIZE
+            && restore["file"]["sha256"] == SHA
+            && restore["file"]["crc32c_base64"] == object["crc32c_hash"]
+            && restore["file"]["md5_base64"] == object["md5_hash"],
+        "epoch 262 bootstrap differs from the authenticated GCS generation"
+    );
+    let terminal: Value = read_bound(
+        Path::new(
+            "/var/lib/jetstreamer/horizon262-current-reader-delivery-v2/producer-terminal.json",
+        ),
+        TERMINAL_SHA,
+        JSON_LIMIT,
+    )?;
+    let local: Value = read_bound(Path::new(LOCAL), LOCAL_SHA, JSON_LIMIT)?;
+    let report = &local["local_playback"]["report"];
+    let root = Path::new(RETAINED)
+        .parent()
+        .context("retained archive parent")?;
+    ensure!(
+        terminal["state"] == "local-cohort-committed"
+            && terminal["epoch"] == 262
+            && terminal["unit"] == PRODUCER
+            && terminal["invocation_id"] == INVOCATION
+            && terminal["archive"]["path"] == RETAINED
+            && local["schema"] == "horizon-current-reader-local-acceptance-v1"
+            && local["full_exit_code"] == 0
+            && local["full_invocation"][0] == RETAINED
+            && local["local_playback"]["process_exit_code"] == 0
+            && report["expected_first_slot"] == 113_184_000
+            && report["expected_last_slot"] == 113_615_999
+            && report["full_epoch_verified"] == true
+            && report["source"] == json!(root),
+        "the exact epoch 262 archive lacks local full and plugin verification"
+    );
+    let exit = Command::new("/usr/bin/journalctl")
+        .args([
+            "-b",
+            "--no-pager",
+            "-o",
+            "json",
+            "_PID=1",
+            "_UID=0",
+            &format!("UNIT={PRODUCER}"),
+            &format!("INVOCATION_ID={INVOCATION}"),
+            "MESSAGE_ID=7ad2d189f7e94e70a38c781354912448",
+        ])
+        .output()?;
+    ensure!(
+        exit.status.success(),
+        "epoch 262 original PID1 exit lookup failed"
+    );
+    let exit: Value = serde_json::from_slice(&exit.stdout)?;
+    ensure!(
+        exit["__CURSOR"] == terminal["terminal_journal_cursor"],
+        "epoch 262 original PID1 exit changed"
+    );
+    let retained = || -> Result<()> {
+        let archive = &terminal["archive"];
+        let expected = &archive["identity"];
+        let meta = open_regular(Path::new(RETAINED))?.metadata()?;
+        ensure!(
+            expected["device"] == meta.dev()
+                && expected["inode"] == meta.ino()
+                && expected["length"] == meta.len()
+                && expected["modified_seconds"] == meta.mtime()
+                && expected["modified_nanoseconds"] == meta.mtime_nsec()
+                && expected["changed_seconds"] == meta.ctime()
+                && expected["changed_nanoseconds"] == meta.ctime_nsec()
+                && meta.nlink() == 1
+                && fs::read(root.join("epoch-262.jet.sha256"))?
+                    == format!(
+                        "{}  epoch-262.jet\n",
+                        archive["sha256"]
+                            .as_str()
+                            .context("missing archive SHA-256")?
+                    )
+                    .into_bytes(),
+            "epoch 262 verified local archive or sidecar changed"
+        );
+        Ok(())
+    };
+    retained()?;
+    let observe = || -> Result<(Value, Value)> {
+        terminal_unit(PRODUCER)?;
+        terminal_unit(TIMER)?;
+        ensure!(
+            !Path::new("/sys/fs/cgroup/system.slice")
+                .join(PRODUCER)
+                .exists()
+                && !Path::new("/sys/fs/cgroup/system.slice")
+                    .join(GUARD)
+                    .exists(),
+            "epoch 262 producer or original guard has a cgroup"
+        );
+        assert_no_nested_mount(&path)?;
+        let scan = no_readers(cache, &path, &[])?;
+        Ok((scan["scheduled"].clone(), scan["processes"].clone()))
+    };
+    evict_cache(
+        snapshot296::BoundCache {
+            apply,
+            state,
+            path: &path,
+            size: SIZE,
+            owner: 0,
+            sha: SHA,
+            restore: &restore,
+            proof: &proof,
+            metadata_sha,
+            context: json!({"source": path, "source_sha256": SHA, "generation": object,
+                "restore_sha256": RESTORE_SHA, "retained_terminal_sha256": TERMINAL_SHA,
+                "retained_full_and_plugin_sha256": LOCAL_SHA, "tool_sha256": self_sha}),
+        },
+        observe,
+        retained,
+    )
+}

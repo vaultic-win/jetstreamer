@@ -15,6 +15,7 @@ mod process_references;
 mod selective_accounts;
 mod snapshot230;
 mod snapshot230_window;
+mod snapshot262;
 mod snapshot266;
 mod snapshot288;
 mod snapshot296;
@@ -506,6 +507,7 @@ fn main() -> Result<()> {
     if matches!(
         args.get(1).map(String::as_str),
         Some("--check-bootstrap-296" | "--retire-bootstrap-296"
+            | "--check-bootstrap-262" | "--retire-bootstrap-262"
             | "--check-bootstrap-266-114910768" | "--retire-bootstrap-266-114910768"
             | "--check-bootstrap-266-114923430" | "--retire-bootstrap-266-114923430"
             | "--check-bootstrap-266-114929697" | "--retire-bootstrap-266-114929697"
@@ -530,6 +532,9 @@ fn main() -> Result<()> {
             metadata.uid() == 0 && metadata.mode() & 0o222 == 0 && digest(&mut binary)? == args[2],
             "unsealed retirement image"
         );
+        if args[1].ends_with("-bootstrap-262") {
+            return snapshot262::run(args[1].starts_with("--retire-"), &args[2], Path::new(&args[3]), &args[4]);
+        }
         if args[1].ends_with("-266-114910768") {
             return snapshot266::run(args[1].starts_with("--retire-"), &args[2], Path::new(&args[3]), &args[4]);
         }
