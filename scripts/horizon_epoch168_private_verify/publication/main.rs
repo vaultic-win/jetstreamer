@@ -12,7 +12,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[allow(dead_code)]
 #[path = "../custody.rs"]
 mod custody;
-use custody::{Bound, Opened, bound, num, reference, string};
+#[cfg(not(publication_epoch172))]
+use custody::Opened;
+use custody::{Bound, bound, num, reference, string};
 mod lifecycle;
 mod price;
 
