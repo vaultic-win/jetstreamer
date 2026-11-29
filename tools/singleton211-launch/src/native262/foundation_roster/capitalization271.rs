@@ -94,8 +94,22 @@ pub(super) const TAIL_REPLAY: Scope = Scope {
     )),
 };
 
-pub(super) const SCOPES: [&Scope; 5] = [
-    &CAPITALIZATION, &REWARD_BUDGET, &RUNTIME_COMPARISON, &RUNTIME_STREAMING, &TAIL_REPLAY,
+const TAIL_RETRY: Scope = Scope {
+    unit: "horizon-perf-epoch271-v1814@tail-v2.service",
+    guard: "horizon-271-v1814-tail-protective-v2",
+    guard_service: "horizon-271-v1814-tail-protective-v2.service",
+    guard_binary: "/var/lib/jetstreamer/horizon271-v1814-tail-profile-v2/guard",
+    state: "/var/lib/jetstreamer/horizon271-v1814-tail-runtime-v2",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-271-v1814-tail-v2",
+    pid1_capture: Some((
+        "/var/lib/jetstreamer/horizon271-tail-pid1-exit-v2/evidence/pid1-exit.json",
+        "foundation-epoch271-v1814-tail-pid1-exit-v1",
+    )),
+    ..TAIL_REPLAY
+};
+
+pub(super) const SCOPES: [&Scope; 6] = [
+    &CAPITALIZATION, &REWARD_BUDGET, &RUNTIME_COMPARISON, &RUNTIME_STREAMING, &TAIL_REPLAY, &TAIL_RETRY,
 ];
 
 const COMPARISON_KIND: &str = "europe-rooted-vote-comparison";
@@ -224,7 +238,7 @@ pub(super) fn live(n: &mut Native, scope: &Scope) -> Result<LiveReplay> {
             && token["guard_plan"] == json!(plan),
         "epoch 271 diagnostic booking, guard or live invocation changed"
     );
-    if scope.unit == TAIL_REPLAY.unit {
+    if scope.kind == TAIL_REPLAY.kind {
         ensure!(
             registration["bootstrap_slot"] == 117_070_995
                 && registration["terminal_slot"] == 117_515_824

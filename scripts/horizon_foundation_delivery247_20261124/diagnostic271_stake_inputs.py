@@ -58,28 +58,44 @@ runtime_tail.PACKAGE = Path("/var/lib/jetstreamer/horizon271-v1814-tail-runtime-
 runtime_tail.RUN_ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-271-v1814-tail-v1")
 runtime_tail.REGISTRATION = runtime_tail.PACKAGE / "cadence-registration-v2.json"
 
+runtime_tail_retry = independent_observer()
+runtime_tail_retry.UNIT = "horizon-perf-epoch271-v1814@tail-v2.service"
+runtime_tail_retry.PACKAGE = Path("/var/lib/jetstreamer/horizon271-v1814-tail-runtime-v2")
+runtime_tail_retry.RUN_ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-271-v1814-tail-v2")
+runtime_tail_retry.REGISTRATION = runtime_tail_retry.PACKAGE / "cadence-registration-v2.json"
 
-def tail_receipt():
-    if not runtime_tail.REGISTRATION.is_file():
+
+def tail_receipt(scope):
+    if not scope.REGISTRATION.is_file():
         return None
-    binding = runtime_tail.ref(runtime_tail.REGISTRATION)
-    row = runtime_tail.bound(binding)
+    binding = scope.ref(scope.REGISTRATION)
+    row = scope.bound(binding)
     assert row["schema"] == "jetstreamer-historical-performance-launch-receipt-v1"
-    assert row["epoch"] == 271 and row["unit"] == runtime_tail.UNIT
+    assert row["epoch"] == 271 and row["unit"] == scope.UNIT
     assert row["kind"] == "epoch271-private-verification-tail" and row["launched"] and row["entry_replay_requested"]
     assert row["canonical_epoch_publication_authorized"] is False
-    assert row["run_root"] == str(runtime_tail.RUN_ROOT)
+    assert row["run_root"] == str(scope.RUN_ROOT)
     assert (row["bootstrap_slot"], row["last_epoch_slot"], row["terminal_slot"]) == (117070995, 117503999, 117515824)
     assert re.fullmatch("[0-9a-f]{32}", row["invocation_id"]) and row["main_pid"] > 0
     return binding, row
 
 
-runtime_tail.receipt = tail_receipt
+def original_tail_receipt():
+    return tail_receipt(runtime_tail)
+
+
+def retry_tail_receipt():
+    return tail_receipt(runtime_tail_retry)
+
+
+runtime_tail.receipt = original_tail_receipt
+runtime_tail_retry.receipt = retry_tail_receipt
 
 def configuration():
     return (
         observer.configuration() + priority.configuration() + budget.configuration()
-        + runtime_comparison.configuration() + runtime_streaming.configuration() + runtime_tail.configuration()
+        + runtime_comparison.configuration() + runtime_streaming.configuration()
+        + runtime_tail.configuration() + runtime_tail_retry.configuration()
     )
 
 
@@ -87,7 +103,7 @@ def owns(row):
     return (
         observer.owns(row) or priority.owns(row) or budget.owns(row)
         or runtime_comparison.owns(row) or runtime_streaming.owns(row)
-        or runtime_tail.owns(row)
+        or runtime_tail.owns(row) or runtime_tail_retry.owns(row)
     )
 
 
@@ -118,8 +134,9 @@ def gate(plan):
                 "Check the three native v1.8.14 feature activations against the signed child Bank "
                 "and the authenticated hourly accounts checkpoint."
             )
-    runtime_tail.gate(plan)
-    if tail_receipt() is not None and not (runtime_tail.PACKAGE / "terminal.json").is_file():
-        plan["gates"]["271"]["next_action"] = (
-            "Verify the full private replay through slot 117515824 before extracting epoch 271."
-        )
+    for tail in (runtime_tail, runtime_tail_retry):
+        tail.gate(plan)
+        if tail.receipt() is not None and not (tail.PACKAGE / "terminal.json").is_file():
+            plan["gates"]["271"]["next_action"] = (
+                "Verify the full private replay through slot 117515824 before extracting epoch 271."
+            )

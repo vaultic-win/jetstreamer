@@ -57,6 +57,16 @@ pub(super) const TAIL: Replay = Replay {
     next_action: "Admit extraction of exactly slots 117072000–117503999, then verify the extracted epoch with the current reader.",
 };
 
+pub(super) const TAIL_RETRY: Replay = Replay {
+    state: "/var/lib/jetstreamer/horizon271-v1814-tail-runtime-v2",
+    unit: "horizon-perf-epoch271-v1814@tail-v2.service",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-271-v1814-tail-v2",
+    exit_path: "/var/lib/jetstreamer/horizon271-tail-pid1-exit-v2/evidence/pid1-exit.json",
+    guard: "horizon-271-v1814-tail-protective-v2.service",
+    timer: "horizon-271-v1814-tail-protective-v2.timer",
+    ..TAIL
+};
+
 pub(super) const BOOTSTRAP: u64 = 117_070_995;
 const FIRST: u64 = 117_072_000;
 const BOOTSTRAP_HASH: &str = "EifesC7yYAkAU5AmJHXCh2oz7jjVo3SEzntLSsCYep8k";

@@ -43,6 +43,12 @@ BUDGET_COMPARISON = False
 RUNTIME_COMPARISON = False
 RUNTIME_STREAMING = False
 TAIL_REPLAY = False
+TAIL_RETRY = False
+ROOTED_MANIFEST = V / "horizon274-rooted-slot-ranges-v1/manifest-270-274.json"
+ROOTED_MANIFEST_SHA = "a1ddfbf5ad7f7a8932895d0c2e8b6a61e5f597fbaae3790e9a719e928df2395f"
+TAIL_FAILURE_STATE = V / "horizon271-v1814-tail-runtime-v1"
+TAIL_FAILURE_SHA = "36e75c53626bf0af5e958da815f8b93b55328f9741d4ce76030abdfa2fc7d67f"
+RETRY_GUARD_PATCH = "epoch271-v1814-tail-retry-guard.patch"
 RUNTIME_STATE = V / "horizon271-v1814-runtime-v1"
 TAIL_PACKAGE = V / "horizon271-v1814-tail-profile-v1"
 TAIL_INPUTS = Path("/home/sol/.jetstreamer-private/epoch271-v1814-full-inputs-v1")
@@ -90,15 +96,21 @@ def select_runtime_comparison(streaming=False):
         }
 
 
-def select_tail_replay():
-    global TAIL_REPLAY, STATE, ROOT, UNIT, GUARD, TIMER, TOKENS, WORKER, NODE, GUARD_BINARY
+def select_tail_replay(retry=False):
+    global TAIL_REPLAY, TAIL_RETRY, TAIL_PACKAGE, TAIL_ROSTER
+    global STATE, ROOT, UNIT, GUARD, TIMER, TOKENS, WORKER, NODE, GUARD_BINARY
     TAIL_REPLAY = True
-    STATE = V / "horizon271-v1814-tail-runtime-v1"
-    ROOT = ROOT.parent / "qualification-271-v1814-tail-v1"
-    UNIT = "horizon-perf-epoch271-v1814@tail-v1.service"
-    GUARD = "horizon-271-v1814-tail-protective-v1.service"
+    TAIL_RETRY = retry
+    attempt = 2 if retry else 1
+    if retry:
+        TAIL_PACKAGE = V / "horizon271-v1814-tail-profile-v2"
+        TAIL_ROSTER = V / "horizon271-v1814-tail-retry-launch-v1"
+    STATE = V / f"horizon271-v1814-tail-runtime-v{attempt}"
+    ROOT = ROOT.parent / f"qualification-271-v1814-tail-v{attempt}"
+    UNIT = f"horizon-perf-epoch271-v1814@tail-v{attempt}.service"
+    GUARD = f"horizon-271-v1814-tail-protective-v{attempt}.service"
     TIMER = GUARD.replace(".service", ".timer")
-    TOKENS = V / "horizon271-v1814-tail-tokens-v1"
+    TOKENS = V / f"horizon271-v1814-tail-tokens-v{attempt}"
     WORKER = V / "horizon271-v1814-tail-worker-v1/jetstreamer-historical-worker-v1-8-14"
     NODE = V / "horizon271-v1814-tail-node-v1/jetstreamer-node"
     GUARD_BINARY = TAIL_PACKAGE / "guard"
@@ -124,6 +136,10 @@ def source_pin(ops):
                        ":(exclude)jetstreamer-node/src/checkpoint_continuation266.rs")
         assert not git("diff", "--name-only", "58382ab5", revision, "--",
                        f"{SCRIPTS}/epoch271-v1814-tail-guard.patch")
+        if TAIL_RETRY:
+            acceptance = ops.bound(ops.ref(TAIL_ROSTER / "acceptance.json"))
+            patch = git("show", f"{revision}:{SCRIPTS}/{RETRY_GUARD_PATCH}")
+            assert hashlib.sha256(patch).hexdigest() == acceptance["guard_patch_sha256"]
         return revision, git("show", f"{revision}:{SCRIPTS}/{ADAPTER}")
     build = ops.bound(ops.ref(WORKER.parent / "completion.json"))
     git("merge-base", "--is-ancestor", build["worker_source_commit"], revision)
@@ -277,7 +293,18 @@ def verify_sealed_members(ops, directory, expected_sha):
 
 
 def tail_inputs(ops):
-    verify_sealed_members(ops, TAIL_PACKAGE, "539478789156281dc3b9d104c6789d5efbcd50d6a937731279924858a0daae2e")
+    if TAIL_RETRY:
+        terminal = ops.bound({"path": str(TAIL_FAILURE_STATE / "terminal.json"), "sha256": TAIL_FAILURE_SHA})
+        producer = terminal["producer"]
+        assert producer == ops.props(producer["Id"], list(producer))
+        assert producer["ActiveState"] == "failed" and producer["Result"] == "exit-code"
+        assert terminal["timer_drained"] == {"ActiveState": "inactive", "Job": ""}
+        assert terminal["guard_drained"] == ops.props(
+            "horizon-271-v1814-tail-protective-v1.service", list(terminal["guard_drained"]))
+        acceptance = ops.bound(ops.ref(TAIL_ROSTER / "acceptance.json"))
+        verify_sealed_members(ops, TAIL_PACKAGE, acceptance["profile_seal_sha256"])
+    else:
+        verify_sealed_members(ops, TAIL_PACKAGE, "539478789156281dc3b9d104c6789d5efbcd50d6a937731279924858a0daae2e")
     previous = {"path": str(V / "horizon271-v1814-runtime-v2/terminal.json"),
                 "sha256": "99c4cf439dc9412774e4f3006d00013209f589d80cbcfba0e7532415edc97730"}
     closure = ops.bound(previous)
@@ -303,6 +330,9 @@ def prepare_tail(kit, branch):
     assert verified["uid"] == 1000 and verified["bootstrap_identity_matched"] and verified["same_digests"]
     assert verified["mounts_read_only"] and verified["producer_started"] is False
     assert verified["profile_sha256"] == ops.ref(config)["sha256"]
+    if TAIL_RETRY:
+        assert verified["rooted_manifest"] == {"path": str(ROOTED_MANIFEST), "sha256": ROOTED_MANIFEST_SHA}
+        assert verified["rooted_ranges_epochs"] == [270, 271, 272, 273, 274]
     props, argv = kit.startup.start_props(UNIT, config)
     expected = [str(NODE), "271", str(ROOT / "output"), "--verify",
                 f"--snapshot-archive={snapshot['path']}", f"--epoch-hashes={TAIL_INPUTS}/epoch-hashes.txt",
@@ -426,7 +456,8 @@ def install_adapter(ops, branch, adapter):
         backup = STATE / "cadence-adapter.before-v2.py"
     else:
         if TAIL_REPLAY:
-            prior = ops.bound(ops.ref(V / "horizon271-v1814-runtime-v2/cadence-deployment.json"))
+            predecessor = TAIL_FAILURE_STATE if TAIL_RETRY else V / "horizon271-v1814-runtime-v2"
+            prior = ops.bound(ops.ref(predecessor / "cadence-deployment.json"))
             assert original == prior["installed"]
         elif RUNTIME_STREAMING:
             prior = ops.bound(ops.ref(RUNTIME_STATE / "cadence-deployment.json"))
@@ -602,6 +633,7 @@ def main():
     variant.add_argument("--v1814", action="store_true")
     variant.add_argument("--v1814-streaming", action="store_true")
     variant.add_argument("--v1814-tail", action="store_true")
+    variant.add_argument("--v1814-tail-retry", action="store_true")
     args = parser.parse_args()
     if args.reward_budget:
         assert args.action in ("prepare", "launch")
@@ -609,9 +641,9 @@ def main():
     if args.v1814 or args.v1814_streaming:
         assert args.action in ("prepare", "launch")
         select_runtime_comparison(streaming=args.v1814_streaming)
-    if args.v1814_tail:
+    if args.v1814_tail or args.v1814_tail_retry:
         assert args.action in ("prepare", "launch")
-        select_tail_replay()
+        select_tail_replay(retry=args.v1814_tail_retry)
     assert __debug__ and os.geteuid() == 0
     os.umask(0o077)
     kit = load("priority_271_launch_kit", V / "horizon271-europe-bounded-v287/admit.py")
