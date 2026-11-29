@@ -25,7 +25,15 @@ horizon-retire-completed PLAN PLAN_SHA256 SELF_SHA256
 Both invocations acquire the existing local mutation lock, inspect consumers,
 and obtain fresh authenticated inventory. Execution repeats identity and consumer
 checks and fsyncs intent/completion records around each unlink. It refuses
-symlinks, multiply linked files and small metadata. Outside the private root,
+symlinks, multiply linked files and small metadata in the ordinary plan.
+Foundation can use the explicit `horizon-retire-completed-hardlink-group-v1`
+schema for one obsolete private inode. List every name as an exact target.
+Every target must have the same filesystem identity, the target count must
+match the inode's link count, and all associated epochs need R2 proofs.
+List the inactive consumer units and confirm there are no staged consumers.
+The tool checks live consumers and the remaining names under the mutation lock
+at each unlink. It counts allocation once, after the last name is removed.
+Outside the private root,
 `external_bootstrap_review` supports only the exact sealed obsolete bootstrap
 file registered for each of epochs 207, 210, 246–249, 251, 257, 261 and 265. The immutable review binds
 the file identity, original copy evidence and every registered consumer unit.

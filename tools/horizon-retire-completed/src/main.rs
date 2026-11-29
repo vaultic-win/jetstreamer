@@ -308,15 +308,20 @@ fn stamp(m: &fs::Metadata) -> Stamp {
         ctime_ns: m.ctime_nsec(),
     }
 }
-fn exact(path: &Path) -> Result<fs::Metadata> {
+fn exact_regular(path: &Path) -> Result<fs::Metadata> {
     ensure!(
         path.is_absolute() && path.canonicalize()? == path,
         "aliased/relative path: {}",
         path.display()
     );
     let m = fs::symlink_metadata(path)?;
+    ensure!(m.is_file(), "not a regular file: {}", path.display());
+    Ok(m)
+}
+fn exact(path: &Path) -> Result<fs::Metadata> {
+    let m = exact_regular(path)?;
     ensure!(
-        m.is_file() && m.nlink() == 1,
+        m.nlink() == 1,
         "not a singly linked regular file: {}",
         path.display()
     );
@@ -605,6 +610,10 @@ fn validate_cloud_source(profile: &CloudBootstrap, seal: &Value, metadata: &Valu
 }
 
 fn inactive(units: &[String]) -> Result<()> {
+    check_units(units, false)
+}
+
+fn check_units(units: &[String], untriggered: bool) -> Result<()> {
     for unit in units {
         ensure!(
             unit.ends_with(".service") || unit.ends_with(".timer"),
@@ -625,6 +634,8 @@ fn inactive(units: &[String]) -> Result<()> {
                 "MainPID",
                 "-p",
                 "Job",
+                "-p",
+                "TriggeredBy",
             ])
             .output()?;
         ensure!(o.status.success(), "cannot inspect unit {unit}");
@@ -635,7 +646,8 @@ fn inactive(units: &[String]) -> Result<()> {
                 && !s
                     .lines()
                     .any(|s| s.starts_with("MainPID=") && s != "MainPID=0")
-                && s.lines().any(|s| s == "Job="),
+                && s.lines().any(|s| s == "Job=")
+                && (!untriggered || s.lines().any(|s| s == "TriggeredBy=")),
             "unit is live: {unit}"
         );
     }
@@ -738,6 +750,86 @@ fn remove_exact(t: &Target) -> Result<()> {
     check_target(t)?;
     unlink_identity(&t.path, &t.identity)
 }
+
+fn check_hardlink_group(targets: &[Target]) -> Result<()> {
+    let first = targets.first().context("empty hardlink group")?;
+    ensure!(
+        targets.len() > 1 && first.identity.nlink == targets.len() as u64,
+        "selection does not cover every link of one inode"
+    );
+    for t in targets {
+        ensure!(
+            HOME_ROOT == "/home/ubuntu"
+                && (201..=300).contains(&t.epoch)
+                && ordinary_private_path(&t.path)
+                && t.external_bootstrap_review.is_none()
+                && !t.reason.trim().is_empty()
+                && t.identity.len > 1 << 20
+                && t.identity == first.identity,
+            "invalid private hardlink group member: {}",
+            t.path.display()
+        );
+        ensure!(
+            stamp(&exact_regular(&t.path)?) == t.identity,
+            "hardlink identity changed: {}",
+            t.path.display()
+        );
+    }
+    Ok(())
+}
+
+fn check_hardlink_unlink(before: &Stamp, after: &Stamp) -> Result<()> {
+    let mut expected = before.clone();
+    expected.nlink = before
+        .nlink
+        .checked_sub(1)
+        .context("zero links before unlink")?;
+    // The unlink changes ctime. Take it from the held descriptor of the same inode.
+    expected.ctime = after.ctime;
+    expected.ctime_ns = after.ctime_ns;
+    ensure!(*after == expected, "hardlink inode changed during unlink");
+    Ok(())
+}
+
+fn retire_hardlink_group(p: &Plan, log: &mut File) -> Result<u64> {
+    check_hardlink_group(&p.targets)?;
+    let first = &p.targets[0];
+    let inode = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&first.path)?;
+    let mut current = first.identity.clone();
+    for (index, t) in p.targets.iter().enumerate() {
+        check_units(&p.inactive_units, true)?;
+        scan_consumers(&p.targets)?;
+        ensure!(
+            stamp(&inode.metadata()?) == current
+                && current.nlink == (p.targets.len() - index) as u64,
+            "hardlink group changed since last check"
+        );
+        for remaining in &p.targets[index..] {
+            ensure!(
+                stamp(&exact_regular(&remaining.path)?) == current,
+                "remaining hardlink changed: {}",
+                remaining.path.display()
+            );
+        }
+        event(
+            log,
+            json!({"event":"intent","epoch":t.epoch,"path":t.path,"identity":current,"reason":t.reason}),
+        )?;
+        unlink_identity(&t.path, &current)?;
+        let after = stamp(&inode.metadata()?);
+        check_hardlink_unlink(&current, &after)?;
+        current = after;
+        event(
+            log,
+            json!({"event":"removed","epoch":t.epoch,"path":t.path,"remaining_links":current.nlink,"allocated_bytes":if current.nlink == 0 {current.blocks * 512} else {0}}),
+        )?;
+    }
+    drop(inode);
+    Ok(current.blocks * 512)
+}
 fn unlink_identity(path: &Path, expected: &Stamp) -> Result<()> {
     let parent = path.parent().context("no parent")?;
     let dir = OpenOptions::new()
@@ -804,8 +896,9 @@ fn run() -> Result<()> {
         return anza_167_index_copies::run(&bytes, &args[2], &args[3], check_only);
     }
     let p: Plan = serde_json::from_slice(&bytes)?;
+    let hardlink_group = p.schema == "horizon-retire-completed-hardlink-group-v1";
     ensure!(
-        p.schema == "horizon-retire-completed-v1"
+        (p.schema == "horizon-retire-completed-v1" || hardlink_group)
             && p.obsolete_local_files_authorized
             && p.no_staged_consumers_confirmed
             && !p.remote_mutations,
@@ -817,9 +910,15 @@ fn run() -> Result<()> {
     );
     let mut paths = BTreeSet::new();
     let mut epochs = BTreeSet::new();
+    if hardlink_group {
+        check_hardlink_group(&p.targets)?;
+    }
     for t in &p.targets {
         ensure!(paths.insert(&t.path), "duplicate target");
         epochs.insert(t.epoch);
+        if hardlink_group {
+            continue;
+        }
         check_target(t)?;
         if let Some(expected) = external_bootstrap_sha(t.epoch, &t.path) {
             ensure!(
@@ -992,8 +1091,13 @@ fn run() -> Result<()> {
     }
     inactive(&p.inactive_units)?;
     scan_consumers(&p.targets)?;
-    for t in &p.targets {
-        check_target(t)?;
+    if hardlink_group {
+        check_units(&p.inactive_units, true)?;
+        check_hardlink_group(&p.targets)?;
+    } else {
+        for t in &p.targets {
+            check_target(t)?;
+        }
     }
     #[cfg(feature = "anza-closed-canaries")]
     if let Some((profile, review)) = &closed_index_review {
@@ -1024,6 +1128,20 @@ fn run() -> Result<()> {
         json!({"event":"authorized","plan_sha256":args[2],"self_sha256":args[3],"unix_seconds":SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),"inventory":inventory}),
     )?;
     File::open(p.audit.parent().unwrap())?.sync_all()?;
+    if hardlink_group {
+        let bytes = retire_hardlink_group(&p, &mut log)?;
+        event(
+            &mut log,
+            json!({"event":"complete","allocated_bytes_removed":bytes,"remote_mutations":false}),
+        )?;
+        println!(
+            "removed {} links, {} allocated bytes; receipt {}",
+            p.targets.len(),
+            bytes,
+            p.audit.display()
+        );
+        return Ok(());
+    }
     let mut bytes = 0;
     for t in &p.targets {
         #[cfg(feature = "anza-closed-144-lanek")]
@@ -1095,6 +1213,30 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hardlink_removal_tracks_the_same_inode_until_the_last_name() {
+        let dir = std::env::temp_dir().join(format!("retire-hardlinks-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let first = dir.join("first");
+        let second = dir.join("second");
+        fs::write(&first, b"fixture").unwrap();
+        fs::hard_link(&first, &second).unwrap();
+        let inode = File::open(&first).unwrap();
+        assert!(exact(&first).is_err());
+        let before = stamp(&inode.metadata().unwrap());
+        assert_eq!(before.nlink, 2);
+        unlink_identity(&first, &before).unwrap();
+        assert!(unlink_identity(&second, &before).is_err());
+        let remaining = stamp(&inode.metadata().unwrap());
+        check_hardlink_unlink(&before, &remaining).unwrap();
+        unlink_identity(&second, &remaining).unwrap();
+        let drained = stamp(&inode.metadata().unwrap());
+        check_hardlink_unlink(&remaining, &drained).unwrap();
+        assert_eq!(drained.nlink, 0);
+        drop(inode);
+        fs::remove_dir(dir).unwrap();
+    }
     #[test]
     fn external_routes_select_exact_epoch_files_and_never_metadata() {
         assert_eq!(
