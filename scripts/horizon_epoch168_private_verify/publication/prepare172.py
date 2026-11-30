@@ -211,9 +211,18 @@ def current_source(static, checked, manifest, commit=None):
     need(re.fullmatch("[0-9a-f]{40}",revision), "invalid retained branch revision")
     git("merge-base","--is-ancestor",checked["fetched"],revision)
     git("merge-base","--is-ancestor",revision,head)
-    paths = manifest["compared_paths"] + static["standalone_uploader_reviewed_paths"]
-    need(not git("diff","--name-only",checked["fetched"],head,"--",*paths),
-         "reader or ordinary uploader inputs changed since the qualified comparison")
+    need(not git("diff", "--name-only", checked["fetched"], head, "--", *manifest["compared_paths"]),
+         "reader inputs changed since the qualified comparison")
+    uploader_delta = git("diff", "--raw", "--no-abbrev", "--no-renames", checked["fetched"], head,
+                         "--", *static["standalone_uploader_reviewed_paths"])
+    # Foundation's 125058a9d exports hash_file to its private custody path.
+    # These exact blob IDs bind the visibility-only edit in the ordinary uploader.
+    qualified_export = (
+        ":100644 100644 37dbaa012f9ac7d4c13caa689daae50ef29b6c0f "
+        "bf06908e58e607f51b82852209658aee640acfb1 M\tjetstreamer-r2/src/current_reader.rs"
+    )
+    need(uploader_delta in ("", qualified_export),
+         "ordinary uploader inputs changed since the qualified comparison")
     need(git("rev-parse","refs/remotes/origin/account-updates")==head,"reader branch moved during comparison")
     return revision
 
