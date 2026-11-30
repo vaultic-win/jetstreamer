@@ -72,13 +72,15 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
 .landings .section-head {margin-bottom:.48rem}
 .chart-key {position:absolute;top:.8rem;right:.9rem;display:flex;gap:.85rem;align-items:center;color:var(--ink);font-size:.79rem}
 .chart-key small {color:var(--muted);font-size:inherit}
-.graph {display:grid;grid-template-columns:1.2rem minmax(0,1fr);gap:.4rem;padding-right:.16rem;margin:.14rem 0 1.3rem}
-.scale {position:relative;font-size:.71rem;line-height:1;color:var(--muted)}
+.graph {--plot-height:clamp(6.25rem,22vh,12rem);display:grid;grid-template-columns:1.2rem minmax(0,1fr);
+  gap:.4rem;padding-right:.16rem;margin:.14rem 0 .3rem}
+.scale {position:relative;height:var(--plot-height);font-size:.71rem;line-height:1;color:var(--muted)}
 .scale span {position:absolute;right:0;transform:translateY(-50%)}
 .point-total {display:block;font-size:.75rem;color:var(--muted)}
 .point-total + .point {margin-top:.3rem}
-.plot-field {position:relative;height:clamp(6.25rem,22vh,12rem)}
-.plot-field svg {position:absolute;inset:0;width:100%;height:100%}
+.plot-field,.plot-drawing {position:relative}
+.plot-drawing {height:var(--plot-height)}
+.plot-drawing svg {position:absolute;inset:0;width:100%;height:100%}
 .plot-field svg path {vector-effect:non-scaling-stroke}
 .plot-field .grid,.plot-field .now {stroke:var(--rule);stroke-width:1;fill:none}
 .plot-field .now {stroke:var(--muted);stroke-dasharray:3 4}
@@ -89,31 +91,29 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
   background:var(--key);border:1px solid var(--surface);transform:translate(-50%,50%);pointer-events:none}
 .graph-hit,.tick-target {appearance:none;position:absolute;margin:0;padding:0;border:0;border-radius:2px;
   cursor:help;background:transparent;color:inherit}
-.graph-hit {left:var(--pos);width:1.6667%;height:100%;transform:translateX(-50%)}
+.graph-hit {top:0;left:var(--pos);width:1.6667%;height:var(--plot-height);transform:translateX(-50%)}
 .graph-hit:hover,.graph-hit:focus {background:color-mix(in srgb,var(--ink) 10%,transparent)}
 .axis {position:relative;height:1rem;color:var(--muted);font-size:.71rem;white-space:nowrap}
 .axis span {position:absolute;left:var(--pos);transform:translateX(-50%)}
 .axis span:first-child {transform:none}
 .axis span:last-child {transform:translateX(-100%)}
-.graph-axis {position:absolute;top:calc(100% + .17rem);width:100%}
+.graph-axis {margin-top:.17rem}
 .graph-axis span:nth-child(3) {color:var(--ink);font-weight:630}
 .plot {border-top:1px solid var(--rule);padding-top:.44rem;margin-top:.22rem}
 .plot h3 {font-size:.84rem;font-weight:620;display:flex;gap:.55rem;align-items:baseline;flex-wrap:wrap}
 .plot h3 small {font-size:.75rem;color:var(--muted);font-weight:450}
 .overdue {color:var(--red)}
-.strip {height:1.72rem;position:relative;margin:0 .08rem}
+.strip {--strip-height:1.72rem;position:relative;margin:0 .08rem}
+.strip-drawing {position:relative;height:var(--strip-height)}
 .rail {height:8px;background:var(--track);position:absolute;inset:.59rem 0 auto;border-radius:3px}
 .tick {position:absolute;top:-4px;left:var(--pos);width:2px;height:16px;background:var(--forecast);border-radius:1px;transform:translateX(-50%)}
 .tick.overdue {background:var(--red);width:3px}
-.tick-target {left:var(--left);width:var(--hit);top:0;height:100%}
+.tick-target {left:var(--left);width:var(--hit);top:0;height:var(--strip-height)}
 .tick-target:hover,.tick-target:focus {background:color-mix(in srgb,var(--ink) 14%,transparent)}
-.tick-detail {display:none;position:absolute;z-index:2;bottom:100%;
-  left:clamp(0px,calc(var(--pos) - 7rem),calc(100% - 14rem));width:min(14rem,100%);
-  padding:.43rem .58rem;background:var(--inset);border:1px solid var(--rule);border-radius:.35rem;
-  box-shadow:0 4px 16px #0004;font-size:.81rem;color:var(--ink);max-height:9rem;overflow-y:auto}
-.graph-hit + .tick-detail {top:100%;bottom:auto}
+.tick-detail {display:none;margin:.3rem 0 .15rem;padding:.43rem .58rem;
+  background:var(--inset);border:1px solid var(--rule);border-radius:.35rem;
+  box-shadow:0 4px 16px #0004;font-size:.81rem;color:var(--ink);overflow-wrap:anywhere}
 .graph-hit:is(:hover,:focus) + .tick-detail,.tick-target:is(:hover,:focus) + .tick-detail,.tick-detail:hover {display:block}
-.graph-hit:hover + .tick-detail,.tick-target:hover + .tick-detail,.tick-detail:hover {z-index:3}
 .point {display:flex;justify-content:space-between;gap:.25rem .55rem;flex-wrap:wrap}
 .point + .point {margin-top:.22rem}
 .point b {font-weight:620}
@@ -158,9 +158,9 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
   .landings {padding:.32rem .68rem .39rem}
   .landings .section-head {margin-bottom:.2rem}
   .chart-key {font-size:.75rem}
-  .plot-field {height:clamp(6.15rem,20vh,8rem)}
+  .graph {--plot-height:clamp(6.15rem,20vh,8rem)}
   .plot {padding-top:.26rem;margin-top:0}
-  .strip {height:1.55rem}
+  .strip {--strip-height:1.55rem}
   .chart-key {top:.47rem;right:.68rem}
   .section-head {margin-bottom:.28rem}
   .section-head h2 {font-size:1rem}
@@ -202,7 +202,7 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
   .lane-phase,.lane-phase .running,.lane-phase .run-start,.lane-phase .epoch-age,.lane .phase,.lane-track span,.lane-phase-progress,.lane-attention {font-size:.75rem;line-height:1.22}
   .lane-track {margin:.13rem 0 .03rem}
   .phase-meters {margin-bottom:.05rem}
-  .plot-field {height:clamp(5.15rem,17vh,8rem)}
+  .graph {--plot-height:clamp(5.15rem,17vh,8rem)}
 }
 @container (max-width:10rem) {
   .lane-track span,.lane-phase-progress {font-size:.69rem}
@@ -213,16 +213,16 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
   .phase-meters {grid-template-columns:1fr;gap:.2rem}
 }
 @media (min-width:45rem) and (max-height:33rem) {
-  main:has(.lane-attention) .plot-field {height:4rem}
+  main:has(.lane-attention) .graph {--plot-height:4rem}
   main:has(.lane-attention) .lane-section {margin-top:.22rem}
   main:has(.lane-attention) .summary {padding-block:.1rem}
   .plot > .lane-attention {grid-column:1/-1}
   .occupancy {margin:0}
   .lane {gap:.08rem}
-  .plot {display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:.8rem}
-  .plot h3 {display:block;grid-row:span 2}
+  .plot {display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;column-gap:.8rem}
+  .plot h3 {display:block}
   .plot h3 small {display:block}
-  main:has(.lanes[data-count="5"]) .plot-field {height:4rem}
+  main:has(.lanes[data-count="5"]) .graph {--plot-height:4rem}
   main:has(.lanes[data-count="5"]) .lane-section {margin-top:.18rem}
   main:has(.lanes[data-count="5"]) .lane {padding:.15rem .32rem}
   main:has(.lanes[data-count="5"]) .lane h3 {font-size:.9rem;line-height:1.18}

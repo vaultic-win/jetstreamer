@@ -72,13 +72,15 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
 .landings .section-head {margin-bottom:.48rem}
 .chart-key {position:absolute;top:.8rem;right:.9rem;display:flex;gap:.85rem;align-items:center;color:var(--ink);font-size:.79rem}
 .chart-key small {color:var(--muted);font-size:inherit}
-.graph {display:grid;grid-template-columns:1.2rem minmax(0,1fr);gap:.4rem;padding-right:.16rem;margin:.14rem 0 1.3rem}
-.scale {position:relative;font-size:.71rem;line-height:1;color:var(--muted)}
+.graph {--plot-height:clamp(6.25rem,22vh,12rem);display:grid;grid-template-columns:1.2rem minmax(0,1fr);
+  gap:.4rem;padding-right:.16rem;margin:.14rem 0 .3rem}
+.scale {position:relative;height:var(--plot-height);font-size:.71rem;line-height:1;color:var(--muted)}
 .scale span {position:absolute;right:0;transform:translateY(-50%)}
 .point-total {display:block;font-size:.75rem;color:var(--muted)}
 .point-total + .point {margin-top:.3rem}
-.plot-field {position:relative;height:clamp(6.25rem,22vh,12rem)}
-.plot-field svg {position:absolute;inset:0;width:100%;height:100%}
+.plot-field,.plot-drawing {position:relative}
+.plot-drawing {height:var(--plot-height)}
+.plot-drawing svg {position:absolute;inset:0;width:100%;height:100%}
 .plot-field svg path {vector-effect:non-scaling-stroke}
 .plot-field .grid,.plot-field .now {stroke:var(--rule);stroke-width:1;fill:none}
 .plot-field .now {stroke:var(--muted);stroke-dasharray:3 4}
@@ -89,31 +91,29 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
   background:var(--key);border:1px solid var(--surface);transform:translate(-50%,50%);pointer-events:none}
 .graph-hit,.tick-target {appearance:none;position:absolute;margin:0;padding:0;border:0;border-radius:2px;
   cursor:help;background:transparent;color:inherit}
-.graph-hit {left:var(--pos);width:1.6667%;height:100%;transform:translateX(-50%)}
+.graph-hit {top:0;left:var(--pos);width:1.6667%;height:var(--plot-height);transform:translateX(-50%)}
 .graph-hit:hover,.graph-hit:focus {background:color-mix(in srgb,var(--ink) 10%,transparent)}
 .axis {position:relative;height:1rem;color:var(--muted);font-size:.71rem;white-space:nowrap}
 .axis span {position:absolute;left:var(--pos);transform:translateX(-50%)}
 .axis span:first-child {transform:none}
 .axis span:last-child {transform:translateX(-100%)}
-.graph-axis {position:absolute;top:calc(100% + .17rem);width:100%}
+.graph-axis {margin-top:.17rem}
 .graph-axis span:nth-child(3) {color:var(--ink);font-weight:630}
 .plot {border-top:1px solid var(--rule);padding-top:.44rem;margin-top:.22rem}
 .plot h3 {font-size:.84rem;font-weight:620;display:flex;gap:.55rem;align-items:baseline;flex-wrap:wrap}
 .plot h3 small {font-size:.75rem;color:var(--muted);font-weight:450}
 .overdue {color:var(--red)}
-.strip {height:1.72rem;position:relative;margin:0 .08rem}
+.strip {--strip-height:1.72rem;position:relative;margin:0 .08rem}
+.strip-drawing {position:relative;height:var(--strip-height)}
 .rail {height:8px;background:var(--track);position:absolute;inset:.59rem 0 auto;border-radius:3px}
 .tick {position:absolute;top:-4px;left:var(--pos);width:2px;height:16px;background:var(--forecast);border-radius:1px;transform:translateX(-50%)}
 .tick.overdue {background:var(--red);width:3px}
-.tick-target {left:var(--left);width:var(--hit);top:0;height:100%}
+.tick-target {left:var(--left);width:var(--hit);top:0;height:var(--strip-height)}
 .tick-target:hover,.tick-target:focus {background:color-mix(in srgb,var(--ink) 14%,transparent)}
-.tick-detail {display:none;position:absolute;z-index:2;bottom:100%;
-  left:clamp(0px,calc(var(--pos) - 7rem),calc(100% - 14rem));width:min(14rem,100%);
-  padding:.43rem .58rem;background:var(--inset);border:1px solid var(--rule);border-radius:.35rem;
-  box-shadow:0 4px 16px #0004;font-size:.81rem;color:var(--ink);max-height:9rem;overflow-y:auto}
-.graph-hit + .tick-detail {top:100%;bottom:auto}
+.tick-detail {display:none;margin:.3rem 0 .15rem;padding:.43rem .58rem;
+  background:var(--inset);border:1px solid var(--rule);border-radius:.35rem;
+  box-shadow:0 4px 16px #0004;font-size:.81rem;color:var(--ink);overflow-wrap:anywhere}
 .graph-hit:is(:hover,:focus) + .tick-detail,.tick-target:is(:hover,:focus) + .tick-detail,.tick-detail:hover {display:block}
-.graph-hit:hover + .tick-detail,.tick-target:hover + .tick-detail,.tick-detail:hover {z-index:3}
 .point {display:flex;justify-content:space-between;gap:.25rem .55rem;flex-wrap:wrap}
 .point + .point {margin-top:.22rem}
 .point b {font-weight:620}
@@ -158,9 +158,9 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
   .landings {padding:.32rem .68rem .39rem}
   .landings .section-head {margin-bottom:.2rem}
   .chart-key {font-size:.75rem}
-  .plot-field {height:clamp(6.15rem,20vh,8rem)}
+  .graph {--plot-height:clamp(6.15rem,20vh,8rem)}
   .plot {padding-top:.26rem;margin-top:0}
-  .strip {height:1.55rem}
+  .strip {--strip-height:1.55rem}
   .chart-key {top:.47rem;right:.68rem}
   .section-head {margin-bottom:.28rem}
   .section-head h2 {font-size:1rem}
@@ -202,7 +202,7 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
   .lane-phase,.lane-phase .running,.lane-phase .run-start,.lane-phase .epoch-age,.lane .phase,.lane-track span,.lane-phase-progress,.lane-attention {font-size:.75rem;line-height:1.22}
   .lane-track {margin:.13rem 0 .03rem}
   .phase-meters {margin-bottom:.05rem}
-  .plot-field {height:clamp(5.15rem,17vh,8rem)}
+  .graph {--plot-height:clamp(5.15rem,17vh,8rem)}
 }
 @container (max-width:10rem) {
   .lane-track span,.lane-phase-progress {font-size:.69rem}
@@ -213,16 +213,16 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
   .phase-meters {grid-template-columns:1fr;gap:.2rem}
 }
 @media (min-width:45rem) and (max-height:33rem) {
-  main:has(.lane-attention) .plot-field {height:4rem}
+  main:has(.lane-attention) .graph {--plot-height:4rem}
   main:has(.lane-attention) .lane-section {margin-top:.22rem}
   main:has(.lane-attention) .summary {padding-block:.1rem}
   .plot > .lane-attention {grid-column:1/-1}
   .occupancy {margin:0}
   .lane {gap:.08rem}
-  .plot {display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:.8rem}
-  .plot h3 {display:block;grid-row:span 2}
+  .plot {display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;column-gap:.8rem}
+  .plot h3 {display:block}
   .plot h3 small {display:block}
-  main:has(.lanes[data-count="5"]) .plot-field {height:4rem}
+  main:has(.lanes[data-count="5"]) .graph {--plot-height:4rem}
   main:has(.lanes[data-count="5"]) .lane-section {margin-top:.18rem}
   main:has(.lanes[data-count="5"]) .lane {padding:.15rem .32rem}
   main:has(.lanes[data-count="5"]) .lane h3 {font-size:.9rem;line-height:1.18}
@@ -246,17 +246,17 @@ style="--used:32.00000%;--accessible:96.00000%"></div>
 <span class="forecast"><i></i>5 projected</span></div>
 <div class="graph">
 <div class="scale" aria-hidden="true"><span style="top:0%">8</span><span style="top:25%">6</span><span style="top:50%">4</span><span style="top:75%">2</span><span style="top:100%">0</span></div>
-<div class="plot-field">
+<div class="plot-field"><div class="plot-drawing">
 <svg viewBox="0 0 600 100" preserveAspectRatio="none" role="img"
 aria-label="Cumulative epochs: 1 before the 30-day window, 3 verified now, 5 projected by day 30.">
 <path class="area verified" d="M0 87.5 H250.00000 V75 H280.00000 V62.5 H300 V100 H0 Z"/><path class="profile verified" d="M0 87.5 H250.00000 V75 H280.00000 V62.5 H300"/><path class="area forecast" d="M300 62.5 H310.00000 V50 H330.00000 V37.5 H600 V100 H300 Z"/><path class="profile forecast" d="M300 62.5 H310.00000 V50 H330.00000 V37.5 H600"/>
 <path class="grid" d="M0 0 H600 M0 25 H600 M0 50 H600 M0 75 H600 M0 100 H600"/><path class="now" d="M300 0 V100"/></svg>
-<i class="arrival-dot verified" aria-hidden="true" style="--pos:41.66667%;--rise:25%"></i><i class="arrival-dot verified" aria-hidden="true" style="--pos:46.66667%;--rise:37.5%"></i><i class="arrival-dot forecast" aria-hidden="true" style="--pos:51.66667%;--rise:50%"></i><i class="arrival-dot forecast" aria-hidden="true" style="--pos:55.00000%;--rise:62.5%"></i><button type="button" class="graph-hit" aria-label="Epoch B" aria-describedby="arrivals-25" style="--pos:42.500%"></button><span class="tick-detail" id="arrivals-25" style="--pos:42.500%"><span class="point"><b>Epoch B</b><span><time datetime="2026-01-10T16:30:00+00:00" title="Jan 10, 2026 · 11:30 AM EST">Jan 10 · 11:30 AM EST</time></span></span><span class="point-total">2 verified in total</span></span><button type="button" class="graph-hit" aria-label="Epoch C" aria-describedby="arrivals-28" style="--pos:47.500%"></button><span class="tick-detail" id="arrivals-28" style="--pos:47.500%"><span class="point"><b>Epoch C</b><span><time datetime="2026-01-13T16:30:00+00:00" title="Jan 13, 2026 · 11:30 AM EST">Jan 13 · 11:30 AM EST</time></span></span><span class="point-total">3 verified in total</span></span><button type="button" class="graph-hit" aria-label="Epoch D" aria-describedby="arrivals-31" style="--pos:52.500%"></button><span class="tick-detail" id="arrivals-31" style="--pos:52.500%"><span class="point"><b>Epoch D</b><span><time datetime="2026-01-16T16:30:00+00:00" title="Jan 16, 2026 · 11:30 AM EST">In 1 day</time></span></span><span class="point-total">4 projected in total</span></span><button type="button" class="graph-hit" aria-label="Epoch E" aria-describedby="arrivals-33" style="--pos:55.833%"></button><span class="tick-detail" id="arrivals-33" style="--pos:55.833%"><span class="point"><b>Epoch E</b><span><time datetime="2026-01-18T16:30:00+00:00" title="Jan 18, 2026 · 11:30 AM EST">In 3 days</time></span></span><span class="point-total">5 projected in total</span></span>
-<div class="axis graph-axis" aria-hidden="true"><span style="--pos:0%">−30d</span><span style="--pos:25%">−15d</span><span style="--pos:50%">Now</span><span style="--pos:75%">+15d</span><span style="--pos:100%">+30d</span></div></div></div>
+<i class="arrival-dot verified" aria-hidden="true" style="--pos:41.66667%;--rise:25%"></i><i class="arrival-dot verified" aria-hidden="true" style="--pos:46.66667%;--rise:37.5%"></i><i class="arrival-dot forecast" aria-hidden="true" style="--pos:51.66667%;--rise:50%"></i><i class="arrival-dot forecast" aria-hidden="true" style="--pos:55.00000%;--rise:62.5%"></i></div>
+<div class="axis graph-axis" aria-hidden="true"><span style="--pos:0%">−30d</span><span style="--pos:25%">−15d</span><span style="--pos:50%">Now</span><span style="--pos:75%">+15d</span><span style="--pos:100%">+30d</span></div><button type="button" class="graph-hit" aria-label="Epoch B" aria-describedby="arrivals-25" style="--pos:42.500%"></button><div class="tick-detail" id="arrivals-25"><span class="point"><b>Epoch B</b><span><time datetime="2026-01-10T16:30:00+00:00" title="Jan 10, 2026 · 11:30 AM EST">Jan 10 · 11:30 AM EST</time></span></span><span class="point-total">2 verified in total</span></div><button type="button" class="graph-hit" aria-label="Epoch C" aria-describedby="arrivals-28" style="--pos:47.500%"></button><div class="tick-detail" id="arrivals-28"><span class="point"><b>Epoch C</b><span><time datetime="2026-01-13T16:30:00+00:00" title="Jan 13, 2026 · 11:30 AM EST">Jan 13 · 11:30 AM EST</time></span></span><span class="point-total">3 verified in total</span></div><button type="button" class="graph-hit" aria-label="Epoch D" aria-describedby="arrivals-31" style="--pos:52.500%"></button><div class="tick-detail" id="arrivals-31"><span class="point"><b>Epoch D</b><span><time datetime="2026-01-16T16:30:00+00:00" title="Jan 16, 2026 · 11:30 AM EST">In 1 day</time></span></span><span class="point-total">4 projected in total</span></div><button type="button" class="graph-hit" aria-label="Epoch E" aria-describedby="arrivals-33" style="--pos:55.833%"></button><div class="tick-detail" id="arrivals-33"><span class="point"><b>Epoch E</b><span><time datetime="2026-01-18T16:30:00+00:00" title="Jan 18, 2026 · 11:30 AM EST">In 3 days</time></span></span><span class="point-total">5 projected in total</span></div></div></div>
 <section class="plot">
 <h3>Expected arrivals <small>2 estimates</small></h3>
-<div class="strip"><div class="rail" aria-hidden="true"><i class="tick" style="--pos:33.333%"></i><i class="tick" style="--pos:100.000%"></i></div><button type="button" class="tick-target" aria-label="Epoch D" aria-describedby="forecast-0" style="--left:30.333%;--hit:6.000%"></button><span class="tick-detail" id="forecast-0" style="--pos:33.333%"><span class="point"><b>Epoch D</b><span><time datetime="2026-01-16T16:30:00+00:00" title="Jan 16, 2026 · 11:30 AM EST">In 1 day</time></span></span></span><button type="button" class="tick-target" aria-label="Epoch E" aria-describedby="forecast-1" style="--left:97.000%;--hit:3.000%"></button><span class="tick-detail" id="forecast-1" style="--pos:100.000%"><span class="point"><b>Epoch E</b><span><time datetime="2026-01-18T16:30:00+00:00" title="Jan 18, 2026 · 11:30 AM EST">In 3 days</time></span></span></span></div>
-<div class="axis" aria-hidden="true"><span style="--pos:0.000%">Now</span><span style="--pos:33.333%">+1d</span><span style="--pos:66.667%">+2d</span><span style="--pos:100.000%">+3d</span></div></section>
+<div class="strip"><div class="strip-drawing"><div class="rail" aria-hidden="true"><i class="tick" style="--pos:33.333%"></i><i class="tick" style="--pos:100.000%"></i></div></div>
+<div class="axis" aria-hidden="true"><span style="--pos:0.000%">Now</span><span style="--pos:33.333%">+1d</span><span style="--pos:66.667%">+2d</span><span style="--pos:100.000%">+3d</span></div><button type="button" class="tick-target" aria-label="Epoch D" aria-describedby="forecast-0" style="--left:30.333%;--hit:6.000%"></button><div class="tick-detail" id="forecast-0"><span class="point"><b>Epoch D</b><span><time datetime="2026-01-16T16:30:00+00:00" title="Jan 16, 2026 · 11:30 AM EST">In 1 day</time></span></span></div><button type="button" class="tick-target" aria-label="Epoch E" aria-describedby="forecast-1" style="--left:97.000%;--hit:3.000%"></button><div class="tick-detail" id="forecast-1"><span class="point"><b>Epoch E</b><span><time datetime="2026-01-18T16:30:00+00:00" title="Jan 18, 2026 · 11:30 AM EST">In 3 days</time></span></span></div></div></section>
 </section>
 <section class="lane-section" aria-labelledby="lane-heading"><div class="section-head"><h2 id="lane-heading">Active lanes <span class="lane-usage" title="1 active, Local host target 4 replay lanes"><b aria-label="1 active, Local host target 4 replay lanes">1 / 4</b><span class="lane-meter" aria-hidden="true"><i class="filled"></i><i></i><i></i><i></i></span></span></h2><span class="section-note">Observed <time datetime="2026-01-15T16:30:00+00:00" title="Jan 15, 2026 · 11:30 AM EST">Jan 15 · 11:30 AM EST</time></span></div><div class="lanes" data-count="1"><article class="lane" aria-label="Epoch D">
 <div><div class="lane-top"><h3>Epoch D</h3><span class="state progressing">Progressing</span></div>

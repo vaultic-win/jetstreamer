@@ -51,6 +51,8 @@ from the same filesystem observation. Publish the document rendered from the ser
   height at any timestamp gives the running total. Give actual and projected landings different
   colors and accessible labels. Show individual epochs as dots on the curve and use a horizontal
   rail of ETA ticks with hover or keyboard details for the epoch and time remaining at the sample.
+  Let expanded arrival and landing details increase the document height in normal flow.
+  Keep chart and lane content free of nested vertical scroll areas.
   Keep overdue or due-now pending epochs visible on the rail. Include those in the forecast curve
   once they have a future estimate. Multiple epochs at one timestamp each contribute one step.
 - **Active lanes.** Show the count of executing replay lanes over this host’s expected maximum

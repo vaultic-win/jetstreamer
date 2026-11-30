@@ -316,8 +316,8 @@ def forecast_rail(records, sample):
                        + (f'<span class="point-total">{notes[epoch]}</span>' if epoch in notes else "")
                        for _, epoch, detail, tone in group)
         targets.append(f'<button type="button" class="tick-target" aria-label="{label_text}" '
-                       f'aria-describedby="{hint}" style="--left:{low:.3f}%;--hit:{high-low:.3f}%"></button><span class="tick-detail" id="{hint}" '
-                       f'style="--pos:{pos:.3f}%">{rows}</span>')
+                       f'aria-describedby="{hint}" style="--left:{low:.3f}%;--hit:{high-low:.3f}%"></button>'
+                       f'<div class="tick-detail" id="{hint}">{rows}</div>')
 
     axis = []
     for offset in axis_marks(days):
@@ -330,8 +330,8 @@ def forecast_rail(records, sample):
         legend += f' <span class="overdue">· {overdue} overdue</span>'
     return f"""<section class="plot">
 <h3>{label} <small>{legend}</small></h3>
-<div class="strip"><div class="rail" aria-hidden="true">{"".join(ticks)}</div>{"".join(targets)}</div>
-<div class="axis" aria-hidden="true">{"".join(axis)}</div>{"".join(attention)}</section>"""
+<div class="strip"><div class="strip-drawing"><div class="rail" aria-hidden="true">{"".join(ticks)}</div></div>
+<div class="axis" aria-hidden="true">{"".join(axis)}</div>{"".join(targets)}</div>{"".join(attention)}</section>"""
 
 
 def disk_chart(disk):
@@ -408,7 +408,7 @@ def arrival_chart(pairs, estimates, sample, capacity):
         pos = (index + .5) * 100 / 60
         targets.append(f'<button type="button" class="graph-hit" aria-label="{label}" '
                        f'aria-describedby="{hint}" style="--pos:{pos:.3f}%"></button>'
-                       f'<span class="tick-detail" id="{hint}" style="--pos:{pos:.3f}%">{"".join(rows)}</span>')
+                       f'<div class="tick-detail" id="{hint}">{"".join(rows)}</div>')
 
     levels = sorted({round(capacity * n / 4) for n in range(5)}, reverse=True)
     marks = [(100 * (capacity - value) / capacity, value) for value in levels]
@@ -422,13 +422,13 @@ def arrival_chart(pairs, estimates, sample, capacity):
 <span class="forecast"><i></i>{forecast} projected</span></div>
 <div class="graph">
 <div class="scale" aria-hidden="true">{y_axis}</div>
-<div class="plot-field">
+<div class="plot-field"><div class="plot-drawing">
 <svg viewBox="0 0 600 100" preserveAspectRatio="none" role="img"
 aria-label="Cumulative epochs: {starting_count} before the 30-day window, {actual} verified now, {forecast} projected by day 30.">
 {"".join(paths)}
 <path class="grid" d="{grid}"/><path class="now" d="M300 0 V100"/></svg>
-{"".join(dots)}{"".join(targets)}
-<div class="axis graph-axis" aria-hidden="true">{x_axis}</div></div></div>"""
+{"".join(dots)}</div>
+<div class="axis graph-axis" aria-hidden="true">{x_axis}</div>{"".join(targets)}</div></div>"""
 
 
 def render(data):
