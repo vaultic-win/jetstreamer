@@ -51,6 +51,18 @@ def build(files, owner, package, active, version, contract):
                KEY+"_bindings.py":"".join(f"{name} = {value!r}\n" for name,value in refs.items()),
                KEY+"_provider.json":json.dumps(info["provider"],sort_keys=True)+"\n",
                f"transition_v{next_version}.py":transition(owner,package,active,version,has_172,key=KEY,old_key=OLD_KEY)}
+    if getattr(contract, "after_73355110", False) and "seventh_hourly143_contract" in ready:
+        # The seventh worker can receive its permit between the fleet sample and this cutover.
+        need("eighth170_sibling143.py" in files and "seventh_hourly143.py" in files,
+             "missing enrolled 143 census or reconciliation helper")
+        name = f"transition_v{next_version}.py"
+        anchor = "    active, closed = prior.native_assignments(route.legacy_fleet(fleet))"
+        changes[name] = change(changes[name], anchor, anchor + f"""
+    import seventh_hourly143
+    import eighth170_sibling143
+    head = bound(max(BASE.glob("root*/ROOT_COMPLETE_OPERATIONAL_FLEET.json"), key=lambda p:p.stat().st_mtime_ns))
+    eighth170_sibling143.reconcile(fleet, head, seventh_hourly143, {ready["seventh_hourly143_contract"]!r},
+                                   active, closed, checked, need)""")
     need("checkpoint169_73327837_route import preceding170_handoff" in source("transition_v58.py"),
          "missing inherited epoch 170 handoff guard")
     cut = re.sub(r"(cutover|[vV])("+str(version-1)+"|"+str(version)+r")(?!\d)",
