@@ -60,6 +60,91 @@ struct Plan {
     // Malformed proof fields must trip the bound stop path, never escape during Plan decoding.
     #[serde(default)]
     data_fulfillment: Option<Value>,
+    #[cfg(feature = "epoch169-from-73314141")]
+    #[serde(default)]
+    archive_inventory: Option<ArchiveInventoryPin>,
+}
+
+#[cfg(feature = "epoch169-from-73314141")]
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ArchiveInventoryPin {
+    path: PathBuf,
+    sha256: String,
+}
+
+#[cfg(feature = "epoch169-from-73314141")]
+fn ready_archive_floor(inventory: &Value) -> Result<u64> {
+    ensure!(
+        inventory["schema"] == "jetstreamer-horizon-r2-inventory-v1"
+            && inventory["first_epoch"] == 101 && inventory["last_epoch"] == 200
+            && inventory["requested_epochs"] == 100 && inventory["anomalies"] == 0,
+        "unexpected Anza inventory range or integrity"
+    );
+    let entries = inventory["entries"].as_array().context("missing inventory entries")?;
+    ensure!(entries.len() == 100, "incomplete inventory");
+    let mut count = 0_u64;
+    let mut bytes = 0_u128;
+    for (epoch, row) in (101..=200).zip(entries) {
+        ensure!(row["epoch"] == epoch, "duplicate, missing, or unordered epoch");
+        match row["state"].as_str() {
+            Some("ready-pair") => {
+                let length = row["archive_length"].as_u64().context("invalid archive length")?;
+                let sidecar = row["sidecar_sha256"].as_str().context("missing sidecar digest")?;
+                ensure!(length > 0 && digest(sidecar) && row["archive_metadata_sha256"] == sidecar,
+                        "invalid ready pair");
+                count += 1;
+                bytes += u128::from(length);
+            }
+            Some("archive-only" | "missing") => {}
+            _ => anyhow::bail!("unknown inventory state"),
+        }
+    }
+    ensure!(count > 0 && inventory["ready_pairs"].as_u64() == Some(count), "incorrect ready count");
+    u64::try_from((2 * bytes).div_ceil(u128::from(count))).context("archive reserve overflow")
+}
+
+#[cfg(all(test, feature = "epoch169-from-73314141"))]
+#[test]
+fn checkpoint_169_reserve_counts_each_ready_pair_once() {
+    let fingerprint = "a".repeat(64);
+    let entries: Vec<_> = (101..=200).map(|epoch| {
+        if epoch <= 103 {
+            json!({"epoch":epoch, "state":"ready-pair", "archive_length":if epoch == 101 {2} else {1},
+                   "archive_metadata_sha256":fingerprint, "sidecar_sha256":fingerprint})
+        } else {
+            json!({"epoch":epoch, "state":"missing"})
+        }
+    }).collect();
+    let valid = json!({"schema":"jetstreamer-horizon-r2-inventory-v1", "first_epoch":101,
+                       "last_epoch":200,"requested_epochs":100,"ready_pairs":3,"anomalies":0,"entries":entries});
+    assert_eq!(ready_archive_floor(&valid).unwrap(), 3);
+    for (key, value) in [("epoch",json!(102)),("archive_length",json!(0)),("sidecar_sha256",json!("bad"))] {
+        let mut changed = valid.clone();
+        changed["entries"][0][key] = value;
+        assert!(ready_archive_floor(&changed).is_err());
+    }
+    let mut wrong_count = valid;
+    wrong_count["ready_pairs"] = json!(4);
+    assert!(ready_archive_floor(&wrong_count).is_err());
+}
+
+#[cfg(feature = "epoch169-from-73314141")]
+fn epoch169_inventory_floor(plan: &Plan) -> Result<u64> {
+    let pin = plan.archive_inventory.as_ref().context("missing accepted archive inventory")?;
+    let root = Path::new("/var/lib/jetstreamer/horizon_runtime_data");
+    let folder = pin.path.parent().context("missing inventory directory")?;
+    ensure!(
+        folder.parent() == Some(root)
+            && folder.file_name().and_then(|s| s.to_str()).is_some_and(|s| s.starts_with("root"))
+            && pin.path.file_name().is_some_and(|s| s == "AUTHENTICATED_DELIVERY_INVENTORY.json")
+            && digest(&pin.sha256), "invalid archive inventory pin"
+    );
+    let bytes = read_private(&pin.path)?;
+    ensure!(sha(&bytes) == pin.sha256, "archive inventory digest mismatch");
+    let floor = ready_archive_floor(&serde_json::from_slice(&bytes)?)?;
+    ensure!(plan.minimum_free_bytes == floor, "lifetime guard must use the accepted century reserve");
+    Ok(floor)
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -723,6 +808,9 @@ fn supported_unit(plan: &Plan) -> bool {
     if plan.unit == "horizon-qualify-169-from-73307237-20261130-v1.service" {
         return cfg!(feature = "epoch169-from-73307237");
     }
+    if plan.unit == "horizon-qualify-169-from-73314141-20261130-v1.service" {
+        return cfg!(feature = "epoch169-from-73314141");
+    }
     if plan.unit == "horizon-qualify-169-from-73272879-20261128-v1.service" {
         return cfg!(feature = "epoch169-from-73272879");
     }
@@ -829,7 +917,8 @@ fn validate_plan(plan: &Plan) -> Result<()> {
     feature = "epoch169-from-73286733",
     feature = "epoch169-from-73293577",
     feature = "epoch169-from-73300335",
-    feature = "epoch169-from-73307237"
+    feature = "epoch169-from-73307237",
+    feature = "epoch169-from-73314141"
 ))]
 fn validate_checkpoint_scope(plan: &Plan) -> Result<()> {
     let (worker_root, receipts, minimum_floor, maximum_tree_bytes) = match plan.unit.as_str() {
@@ -936,6 +1025,13 @@ fn validate_checkpoint_scope(plan: &Plan) -> Result<()> {
             "/home/sol/.jetstreamer-private/epoch169-from-73307237-20261130-v1",
             "/var/lib/jetstreamer/horizon_runtime_data/epoch169-from-73307237-20261130-v1/guard-receipts",
             9_605_558_988_436,
+            (4u64 << 30) + (64u64 << 20),
+        ),
+        #[cfg(feature = "epoch169-from-73314141")]
+        "horizon-qualify-169-from-73314141-20261130-v1.service" => (
+            "/home/sol/.jetstreamer-private/epoch169-from-73314141-20261130-v1",
+            "/var/lib/jetstreamer/horizon_runtime_data/epoch169-from-73314141-20261130-v1/guard-receipts",
+            epoch169_inventory_floor(plan)?,
             (4u64 << 30) + (64u64 << 20),
         ),
         #[cfg(feature = "epoch169-from-73272879")]
@@ -1919,7 +2015,8 @@ fn run() -> Result<()> {
         feature = "epoch169-from-73286733",
         feature = "epoch169-from-73293577",
         feature = "epoch169-from-73300335",
-        feature = "epoch169-from-73307237"
+        feature = "epoch169-from-73307237",
+        feature = "epoch169-from-73314141"
     ))]
     validate_checkpoint_scope(&plan)?;
     if args.get(6).is_some_and(|a| a == "--measure-root-only") {
@@ -1980,7 +2077,8 @@ fn run() -> Result<()> {
         feature = "epoch169-from-73286733",
         feature = "epoch169-from-73293577",
         feature = "epoch169-from-73300335",
-        feature = "epoch169-from-73307237"
+        feature = "epoch169-from-73307237",
+        feature = "epoch169-from-73314141"
     )))]
     ensure!(
         plan.unit == data_fulfillment::COLD_UNIT
@@ -2617,6 +2715,8 @@ mod tests {
             maximum_worker_vmas: 3_500_000,
             maximum_root_physical_bytes: None,
             native_main: None,
+            #[cfg(feature = "epoch169-from-73314141")]
+            archive_inventory: None,
             data_fulfillment: None,
             receipt_directory: "/sealed/receipts".into(),
             bounded_measurement: None,
