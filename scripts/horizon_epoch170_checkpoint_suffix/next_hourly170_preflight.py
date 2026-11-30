@@ -125,7 +125,16 @@ def preflight(route=n):
     with open(LOCK,"rb") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
         funded = None
-        if hasattr(route, "PREVIOUS_ISSUER"):
+        physical = hasattr(route, "workerless_capacity")
+        if physical:
+            roster, parents, funded = route.workerless_capacity(256 << 20, 32 << 20)
+            provider = parents["provider"]
+            previous = read(source["predecessor"])
+            prepared = read(source["staged_layout"])
+            need(funded["fits"] and previous["custody"] == funded["predecessor"]["custody"]
+                 and previous["drain"] == funded["predecessor"]["drain"] and prepared["predecessor"] == source["predecessor"]
+                 and prepared["scratch_unmounted_and_empty"] and prepared["no_replay_started"], "unfunded or different 170 fixture")
+        elif hasattr(route, "PREVIOUS_ISSUER"):
             owner = runpy.run_path(str(route.PREVIOUS/"operator-v1"/route.PREVIOUS_ISSUER))
             latest, provider = owner["current_provider"]()
             writer, _ = owner["writer"]()
@@ -142,7 +151,7 @@ def preflight(route=n):
             latest, provider = owner["latest_hourly_provider"]()
             roster = runpy.run_path(str(latest/"capacity.py"))["whole_roster"]()
             inherited(roster, source["predecessor"], source["staged_layout"], route)
-        if route is not n:
+        if route is not n and not physical:
             floors = [roster["required_home"], roster["epoch143_protected_runway_required_home"],
                       *(v for key, v in roster.items() if key.endswith("_joint_guard_requirement"))]
             need((funded["fits"] if funded else roster["ram_margin"] >= 256 << 20) and
@@ -151,8 +160,10 @@ def preflight(route=n):
         filesystem = os.statvfs("/home/sol")
         available = filesystem.f_bavail*filesystem.f_frsize
         control = int(subprocess.check_output(["/usr/bin/du","-sx","-B1",str(root)]).split()[0])
-        need(roster["package"]==provider and (funded["fits"] if funded else roster["fits"]) and roster["home_margin"]>=32<<20
-             and available>=max(roster["guard_floor"],*roster["observed_sibling_guard_floors"])+(32<<20)
+        home_margin = funded["disk"]["margin"] if physical else roster["home_margin"]
+        required_floor = funded["disk"]["required_floor"] if physical else max(roster["guard_floor"],*roster["observed_sibling_guard_floors"])
+        need(roster["package"]==provider and (funded["fits"] if funded else roster["fits"]) and home_margin>=32<<20
+             and available>=required_floor+(32<<20)
              and control+(32<<20)<64<<20
              and not (Path("/sys/fs/cgroup/system.slice")/route.UNIT).exists(),"insufficient shared runway for the bounded preflight")
         fit = save(root/("PREFLIGHT_FIT_"+token+".json"),dict(provider=provider,whole_roster=roster,source=source_ref,

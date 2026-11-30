@@ -61,19 +61,19 @@ def service(packet, snapshot_path):
     return preceding.preceding.hourly_service(packet,snapshot_path,SCOPE,PACKAGE,OLD_ALIAS,PREVIOUS,ROOT)
 
 
-def predecessor(comparison, endpoint):
+def predecessor(comparison, endpoint, *, scope_ref=SCOPE, previous=PREVIOUS, iid=IID, slot=SLOTS[0]):
     # The preceding archive reader consumed the sealed copy of the same signed vote.
-    packet = read(read(SCOPE)["source_packet"])
+    packet = read(read(scope_ref)["source_packet"])
     sealed = packet["endpoints"][-1]
     vote = endpoint["vote"]
-    name = f"reference-{SLOTS[0]}.json"
+    name = f"reference-{slot}.json"
     evidence = packet["checkpoint_proofs"]
     member, = [r for r in read(evidence)["members"] if r["name"] == name]
     need(sealed["vote"] == preceding.shared.sealed_member(evidence,name)
          and member["source"] == vote["path"] and member["sha256"] == vote["sha256"]
          and dict(sealed,vote=vote) == endpoint, "preceding reader used a different signed vote")
-    return preceding.shared.predecessor(comparison,sealed,scope_ref=SCOPE,
-                                        exit_ref=reference(PREVIOUS/"hourly-exit/PID1_EXIT.json"),invocation=IID)
+    return preceding.shared.predecessor(comparison,sealed,scope_ref=scope_ref,
+                                        exit_ref=reference(previous/"hourly-exit/PID1_EXIT.json"),invocation=iid)
 
 
 def local_bootstrap(custody, endpoint):

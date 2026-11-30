@@ -18,7 +18,9 @@ def verify_guard(guard, source, route=interval):
                 invocation_id="0123456789abcdef0123456789abcdef", filesystem="/home/sol", worker_root=source["run"],
                 receipt_directory=str(route.DEST / "guard-receipts"), minimum_free_bytes=8_958_105_897_878,
                 maximum_root_physical_bytes=source["home_tree_cap"], maximum_worker_vmas=3_500_000)
-    cases = {"exact": {}, "oversize": {"maximum_root_physical_bytes": source["home_tree_cap"] + 1},
+    if hasattr(route, "guard_fixture"):
+        plan.update(route.guard_fixture(source))
+    cases = {"exact": {}, "oversize": {"maximum_root_physical_bytes": plan["maximum_root_physical_bytes"] + 1},
              "foreign-root": {"worker_root": source["run"] + "/foreign"},
              "foreign-receipts": {"receipt_directory": str(route.DEST / "foreign-receipts")}}
     checks = []
@@ -34,7 +36,9 @@ def verify_guard(guard, source, route=interval):
                  not output["producer_signaled"] and not output["protective_guard_proven"], "different guard validation")
         else:
             output = result.stderr
-            need(result.returncode == 1 and "invalid bounded checkpoint guard scope" in output, "invalid guard scope accepted")
+            expected = ("exact replay and control allocation" if name == "oversize" and hasattr(route, "guard_fixture")
+                        else "invalid bounded checkpoint guard scope")
+            need(result.returncode == 1 and expected in output, "invalid guard scope accepted: " + output)
         checks.append(dict(scope=name, plan=binding, status=result.returncode, output=output))
     return checks
 
@@ -62,10 +66,11 @@ def prepare(build_ref, route=interval):
         need(build['source_pair'] == route.PAIR, "different successor source receipt")
         end = 'terminal' if 'terminal' in pair else 'following_terminal'
         checkpoints = [pair['bootstrap'], pair[end]]
+    predecessor = pair["predecessor_iid"] if hasattr(route, "guard_fixture") else pair["predecessor_invocation"]
     need(build['schema'] == f"horizon-170-{source['first']-1}-native-build-v1" and not build['production_launch'] and
          len(build['tests']) == 2 and all('test result: ok.' in t and '0 failed' in t for t in build['tests']) and
          set(build['outputs']) == {'gate', 'guard'} and
-         (pair['first'],pair['last'],pair['predecessor_invocation']) ==
+         (pair['first'],pair['last'],predecessor) ==
          (source['first'],source['last'],source['preceding_invocation']) and
          [p['vote'] for p in checkpoints] == [p['vote'] for p in source['endpoints']],
          'different tested build or source pair')

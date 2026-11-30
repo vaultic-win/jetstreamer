@@ -95,6 +95,7 @@ def package(custody_ref, predecessor_ref, staged_ref, route=first_route):
     files = {Path(route.__file__).name, "next_hourly170.py", "next_hourly170_package.py", "following_prepare.py", "closed_successor.py"}
     if getattr(route, "CHECKPOINT_PROOFS", False):
         files.update(("hourly170_from_73780397.py", "hourly170_from_73787145.py"))
+    files.update(getattr(route, "PACKAGE_SOURCES", ()))
     for name in sorted(files):
         path = Path(__file__).with_name(name).resolve()
         need(git(repo,"show",f"{revision}:{path.relative_to(repo)}") == path.read_bytes(),

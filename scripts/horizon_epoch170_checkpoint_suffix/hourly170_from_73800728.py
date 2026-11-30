@@ -1,0 +1,118 @@
+"""Bind the guarded epoch 170 successor to the fifth attempt's closed Bank at 73,800,728."""
+from pathlib import Path
+import runpy
+import subprocess
+
+import hourly170_from_73794079 as prior
+import prepare_73800728_bootstrap as restore
+from following_prepare import need, read, reference
+
+PREVIOUS = restore.reader.ROOT
+ROOT = DEST = PREVIOUS.parent.with_name("epoch170-from-73800728-ram-20261130-v1")
+PREPARATION = restore.PRIVATE
+SCOPE, IID, PAIR = restore.reader.SCOPE, restore.reader.IID, restore.PAIR
+PACKAGE = dict(path=str(PREVIOUS.parent / "package/deployment-seal-receipt.json"),
+               sha256="eeba9997accb0bcf0bee6d513a2717e76790e5b405a8dd5e9ee03b8d486e4fd4")
+INPUT = dict(path=str(PREPARATION / "VERIFIED_BOOTSTRAP.json"),
+             sha256="a006646b62ca1e12cd6007531bb046725251988c5b97c90cae266c6ddc78be7b")
+SLOTS = (73_800_728, 73_807_326)
+GENERATIONS = (1_634_787_465_426_889, 1_634_787_466_089_390)
+LENGTHS = (2_158_306_842, 2_160_441_113)
+ALIAS = "/run/horizon-170-from-73800728-v1"
+OLD_ALIAS = prior.ALIAS
+UNIT = "horizon-qualify-170-from-73800728-ram-20261130-v1.service"
+PREVIOUS_ACCOUNT = "hourly170_from_73794079"
+CHECKPOINT_PROOFS = True
+PACKAGE_SOURCES = ("hourly170_from_73794079.py", "prepare_73800728_bootstrap.py",
+                   "hourly_73794079_reader_build.py", "hourly_73773645_reader_build.py")
+
+
+def source():
+    pair, bindings, _ = restore.sources()
+    closure = restore.predecessor(pair, bindings)
+    intake = read(INPUT)
+    scope = read(SCOPE)
+    profile = scope["profile"]
+    start, end = pair["bootstrap"], pair["terminal"]
+    actual = read(closure["custody"])["actual_terminal"]
+    need(pair["predecessor_static"] == scope["source_packet"] and
+         intake["source"] == PAIR and intake["predecessor"] == closure and
+         (intake["generation"], intake["bytes"]) == (GENERATIONS[0], LENGTHS[0]) and
+         profile["sealed_package"] == PACKAGE and profile["checkpoints"] == [start["name"]] and
+         start["name"] == f"snapshot-{actual['slot']}-{actual['accounts_hash']}.tar.zst" and
+         (start["slot"], end["slot"]) == SLOTS and scope["last"] == SLOTS[0],
+         "different sealed predecessor, matched Bank or single-copy bootstrap")
+    prior.preceding.checked_vote_endpoints((start,end), GENERATIONS, LENGTHS)
+    run = Path(scope["run"]).with_name(f"from-{SLOTS[0]}-to-{SLOTS[1]}-ram-v1")
+    return dict(schema="horizon-170-next-private-hourly-source-v1", previous=SCOPE, pins=PAIR,
+                preceding_invocation=IID, route=UNIT, run=str(run), alias=ALIAS, first=pair["first"],
+                last=pair["last"], positions=pair["positions"], endpoints=[start,end],
+                producer_memory=profile["producer_memory_bytes"], guard_memory=profile["guard_memory_bytes"],
+                scratch_noswap_tmpfs=profile["scratch_noswap_tmpfs_bytes"], home_tree_cap=profile["new_home_total_bytes"],
+                control_home=profile["new_control_bytes"], archive_publication_authorized=False, replay_launch_authorized=False)
+
+
+def service(packet, snapshot_path):
+    return prior.preceding.preceding.hourly_service(packet,snapshot_path,SCOPE,PACKAGE,OLD_ALIAS,PREVIOUS.parent,ROOT)
+
+
+def predecessor(comparison, endpoint):
+    return prior.predecessor(comparison, endpoint, scope_ref=SCOPE, previous=PREVIOUS, iid=IID, slot=SLOTS[0])
+
+
+def local_bootstrap(custody, endpoint):
+    verified = read(INPUT)
+    need(custody == verified["custody"], "different bootstrap custody")
+    result = prior.preceding.shared.local_bootstrap(custody, endpoint, generation=GENERATIONS[0])
+    need(result["sha256"] == verified["sha256"], "bootstrap digest changed after restore")
+    return result
+
+
+def guard_fixture(source):
+    # Use the closed invocation's inventory for the static fixture. The actual plan uses its fresh admission.
+    closed = read(INPUT)["predecessor"]
+    actual = read(read(closed["drain"])["guard_plan"])
+    cap = source["home_tree_cap"] - source["control_home"]
+    need(actual["invocation_id"] == IID and actual["maximum_worker_vmas"] == 3_500_000 and
+         actual["maximum_root_physical_bytes"] == cap == (8 << 30) - (64 << 20),
+         "wrong predecessor guard profile")
+    read(actual["archive_inventory"])
+    return dict(archive_inventory=actual["archive_inventory"], minimum_free_bytes=actual["minimum_free_bytes"],
+                maximum_root_physical_bytes=cap)
+
+
+def workerless_capacity(memory, home):
+    need(reference(restore.CONTROL)["sha256"] == restore.CONTROL_SHA, "different installed roster reader")
+    api = runpy.run_path(str(restore.CONTROL))
+    whole, parents = api["shared"]()
+    lane = whole[PREVIOUS_ACCOUNT + "_accounting"]
+    closure = read(INPUT)["predecessor"]
+    end, drain = read(closure["custody"]), read(closure["drain"])
+    original = read(read(end["reader_start"])["fit"])["funded_read"]
+    actor = lane["actor"]
+    intent = read(lane["retry_intent"])
+    limits = read(read(actor["release"])["post_guard_capacity"])["runway"]
+    need(lane["scope"] == actor["interface"] == intent["interface"] == SCOPE and
+         actor["phase"] == "terminal" and actor["invocation"] == IID and
+         actor["actor"] == end["bindings"]["actor"] and actor["release"] == end["bindings"]["release"] and
+         actor["native_terminal"] == end["native_producer"]["producer"] and actor["guard_plan"] == drain["guard_plan"] and
+         drain["guard_drained"] and drain["scratch_released"] and drain["producer_drained"] and
+         drain["classifier_sublease_returned"] and not drain["resource_credit_bytes"] and
+         original["fits"] and original["original_intent"] == lane["retry_intent"] and original["original_price"] == intent["price"] and
+         lane["producer_booking_reused"] and not lane["resident_credit"] and
+         limits["producer_memory_max"] == lane["producer_memory"] == original["retired_producer_bytes"] == 56 << 30 and
+         limits["guard_memory_max"] == lane["guard_memory"] == original["guard_still_charged"] == 1 << 30 and
+         limits["producer_cpu_quota_micros"] == 6_000_000 and lane["home_growth"] == 8 << 30,
+         "different retired epoch 170 booking, guard, or output custody")
+    active = subprocess.check_output(["systemctl","list-units","--no-legend","--plain","--type=service",
+        "--state=running,activating,deactivating","horizon-qualify-170-*","horizon-170-hourly-closed-read-*",
+        "horizon-170-hourly-reader-*","horizon-170-next-*","horizon-input-170-*"],text=True)
+    need(not active.strip(), "another epoch 170 phase owns the retired producer allowance: " + active)
+    disk = api["disk_headroom"](whole)
+    live = next(int(line.split()[1])*1024 for line in Path("/proc/meminfo").read_text().splitlines()
+                if line.startswith("MemAvailable:"))
+    ram = min(live,whole["available_ram"]) - whole["required_ram"] + lane["producer_memory"] - memory
+    available = disk["margin"] - home
+    return whole, parents, dict(fits=min(available,ram)>=0, retired_producer=lane["retry_intent"], predecessor=closure,
+            retired_ram=lane["producer_memory"], guard_still_charged=lane["guard_memory"], memory=memory,
+            cpu_quota_micros=500_000, future_home=home, disk=disk, home_margin=available, ram_margin=ram, resource_credit_bytes=0)
