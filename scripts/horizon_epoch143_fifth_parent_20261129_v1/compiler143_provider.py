@@ -45,6 +45,7 @@ def descriptor(operator,*,allow_previous_fixture=False):
          and p.name=="deployment-seal-receipt.json" and p.is_file() and frozen(p)==operator
          and (int(p.parent.name.split("-v")[-1])>=7 or allow_previous_fixture and p.parent.name=="parent-operator-v6"),
          "unqualified compiler package path")
+    need({m["name"] for m in read(operator)["members"]}=={"book.py","compiler_funding.py","build.sh"},"unexpected compiler operator members")
     script=sealed_member(operator,"build.sh")
     return dict(schema="horizon-143-private-fifth-compiler-census-v1",operator=operator,script=script)
 
@@ -61,6 +62,11 @@ def derive(files, prior, scope, rev):
     out["compiler143_census.py"]=(Path(__file__).with_name("compiler143_census.py").read_bytes(),0o444)
     out["compiler143_registration.json"]=(json.dumps(scope,sort_keys=True,indent=2).encode()+b"\n",0o444)
     edit("capacity.py","'fifth143_preparation.py'", "'fifth143_preparation.py','compiler143_census.py','compiler143_registration.json'")
+    marker="def fourth143_roster():"
+    edit("capacity.py",marker,"def compiler143_roster(seconds=7200):\n    whole = whole_roster()\n"
+         "    evaluator = runpy.run_path(str(Path(__file__).with_name('compiler143_census.py')))\n"
+         "    room = evaluator['reservation'](whole,seconds)\n"
+         "    return dict(fleet=whole['fleet'],writer=whole['writer'],package=whole['package'],compiler=whole['fifth143_compiler_accounting'],room=room,operator=evaluator['read'](evaluator['sealed'](evaluator['SCOPE'])[1])['operator'])\n\n\n"+marker)
     marker='    closed172["expose"](whole)'
     edit("capacity.py",marker,marker+"\n    compiler143 = runpy.run_path(str(Path(__file__).with_name('compiler143_census.py')))"
          "\n    compiler143['account'](whole,third143 or fourth143 or locals().get('fifth143'))")
@@ -119,10 +125,11 @@ def main():
              and quote["package"]==candidate and quote["writer"]==owner and quote["fleet"]==head()
              and quote["fourth_hourly_143_accounting"]["owner"]["iid"]=="379ae43bb99f4d03bdd925547a831ab5",
              "wrong ordinary no-compiler census")
+        priced=runpy.run_path(str(Path(candidate["path"]).with_name("compiler143_census.py")))["reservation"](quote,7200)
         test=runpy.run_path(str(HERE/"test_compiler143_census.py"))["qualification"](candidate,scope,quote)
         result=dict(source=rev,isolated=True,smoke=a.mode=="smoke",production_started=False,
                     parent=parent,owner=owner,scope=scope,fixture_package=candidate,members=values,checks=test,
-                    fleet=quote["fleet"],running=quote["base_169"]["native"]["observed_actors"])
+                    fleet=quote["fleet"],room=priced,running=quote["base_169"]["native"]["observed_actors"])
         if a.mode=="smoke":
             result.pop("members")
             return result
