@@ -89,13 +89,18 @@ def qualify(current, revision):
     limit = int((group / "memory.max").read_text())
     quota, period = map(int, (group / "cpu.max").read_text().split())
     loan = baseline["base_169"]["native"]["fourth162_effective_cap"]
+    # The overlay lives on the fixture's tmpfs. Only its final receipt reaches HOME.
+    from qualify_twelfth162_indexes import COMMON, physical_floor
+    booking = physical_floor(runpy.run_path(str(COMMON)), directory, baseline)
+    fs = os.statvfs(BASE)
+    free = min(baseline["available_home"], fs.f_bavail*fs.f_frsize)
     need(baseline["package"] == price and baseline["writer"] == owner and loan["selected"]
          and loan["producer_max"] == 54*G and not loan["resource_credit_bytes"]
          and baseline["eleventh_162_accounting"]["phase"] == "terminal"
          and baseline["eleventh_162_accounting"]["owner"]["invocation_id"] == INVOCATION
          and not any(actor["epoch"] in (162,166) for actor in baseline["base_169"]["native"]["observed_actors"])
          and limit <= 512 << 20 and int((group / "memory.swap.max").read_text()) == 0 and quota <= 2*period
-         and baseline["available_home"] > 2 << 20
+         and free - booking["required"] >= 2 << 20
          and baseline["available_ram"] >= baseline["required_ram"]-loan["producer_max"]+limit+(64 << 20),
          "occupied or underfunded twelfth fixture")
     subprocess.run(["/usr/bin/mount", "-t", "tmpfs", "-o", "size=96M,noswap,mode=0700", "tmpfs", "/tmp"], check=True)
