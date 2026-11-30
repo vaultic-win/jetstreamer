@@ -235,8 +235,7 @@ impl RuntimeState {
                     &additional_builtins,
                 )?;
                 validate_candidate_snapshot_slot(loaded.bank.slot())?;
-                if crate::ACTIVATION_GATED_PROGRAM_DEMOTION
-                    && !loaded.bank.demote_sysvar_write_locks()
+                if crate::REQUIRES_ACTIVE_DEMOTION && !loaded.bank.demote_sysvar_write_locks()
                 {
                     return Err("candidate snapshot lacks the active write-lock demotion feature".into());
                 }
@@ -338,7 +337,7 @@ impl RuntimeState {
         if (cfg!(feature = "epoch223-prefix-qualification")
             || cfg!(feature = "epoch227-capped-qualification")
             || cfg!(feature = "epoch228-capped-qualification")
-            || crate::ACTIVATION_GATED_PROGRAM_DEMOTION)
+            || crate::REQUIRES_ACTIVE_DEMOTION)
             && self.enforce_candidate_range
         {
             for request in &requests {
@@ -375,11 +374,28 @@ impl RuntimeState {
         prepared: PreparedEntry,
         validation: EntryValidation,
     ) -> Result<EntryProcessed, String> {
-        let PreparedEntry {
-            request,
-            transactions,
-            ..
-        } = prepared;
+        let commit = || self.commit_entry(&prepared, validation);
+        #[cfg(feature = "epoch229-hourly-transaction-demotion")]
+        if let Some(index) = prepared.demotion_transaction {
+            use solana_sdk::message::epoch229_hourly_demotion;
+            return epoch229_hourly_demotion::with_signed_message(
+                prepared.request.slot,
+                &prepared.request.transactions[index],
+                &prepared.transactions[index].message,
+                commit,
+            )
+            .map_err(str::to_owned)?;
+        }
+        commit()
+    }
+
+    fn commit_entry(
+        &mut self,
+        prepared: &PreparedEntry,
+        validation: EntryValidation,
+    ) -> Result<EntryProcessed, String> {
+        let request = &prepared.request;
+        let transactions = &prepared.transactions;
         let mut writes = if request.slot > self.bank.slot() {
             self.advance_to(request.slot)?
         } else {
@@ -402,7 +418,7 @@ impl RuntimeState {
             // through a separate AccountsDb store call.
             let execution_waves = selected_transaction_waves(
                 &self.bank,
-                &transactions,
+                transactions,
                 self.diagnostic_singleton_execution,
             );
             for wave in &execution_waves {
@@ -882,7 +898,7 @@ impl RuntimeState {
 }
 
 fn validate_candidate_snapshot_slot(slot: u64) -> Result<(), String> {
-    if cfg!(feature = "epoch229-called-program-demotion") {
+    if crate::epoch229_profile::ENABLED {
         crate::epoch229_profile::validate_snapshot(slot)?;
     }
     if cfg!(feature = "epoch230-called-program-demotion") {
@@ -922,7 +938,7 @@ fn validate_candidate_entry_slot(slot: u64) -> Result<(), String> {
 }
 
 fn effective_max_supported_entry_slot_exclusive() -> u64 {
-    if cfg!(feature = "epoch229-called-program-demotion") {
+    if crate::epoch229_profile::ENABLED {
         crate::epoch229_profile::END_EXCLUSIVE
     } else if cfg!(feature = "epoch230-called-program-demotion") {
         crate::epoch230_profile::END_EXCLUSIVE
@@ -946,7 +962,7 @@ fn effective_max_supported_entry_slot_exclusive() -> u64 {
 }
 
 fn effective_min_supported_entry_slot() -> u64 {
-    if cfg!(feature = "epoch229-called-program-demotion") {
+    if crate::epoch229_profile::ENABLED {
         crate::epoch229_profile::BOOTSTRAP_SLOT + 1
     } else if cfg!(feature = "epoch230-called-program-demotion") {
         crate::epoch230_profile::BOOTSTRAP_SLOT + 1
@@ -1010,6 +1026,8 @@ fn parse_poh_thread_count(value: &str, maximum: usize) -> Result<usize, String> 
 }
 
 struct PreparedEntry {
+    #[cfg(feature = "epoch229-hourly-transaction-demotion")]
+    demotion_transaction: Option<usize>,
     request: EntryRequest,
     hash: Hash,
     transactions: Vec<Transaction>,
@@ -1037,6 +1055,12 @@ fn prepare_entry(request: EntryRequest) -> Result<PreparedEntry, String> {
             .map_err(|message| format!("failed to decode transaction {}: {}", index, message))?;
     }
     Ok(PreparedEntry {
+        #[cfg(feature = "epoch229-hourly-transaction-demotion")]
+        demotion_transaction: crate::epoch229_profile::find_hourly_transaction(
+            request.slot,
+            &request.transactions,
+            &transactions,
+        )?,
         request,
         hash,
         transactions,
@@ -1719,7 +1743,12 @@ mod tests {
 
     #[test]
     fn candidate_range_is_closed_at_both_ends() {
-        if cfg!(feature = "epoch229-called-program-demotion") {
+        if cfg!(feature = "epoch229-hourly-transaction-demotion") {
+            assert!(validate_candidate_snapshot_slot(98_939_266).is_ok());
+            assert!(validate_candidate_snapshot_slot(98_939_265).is_err());
+            assert!(validate_candidate_snapshot_slot(98_939_267).is_err());
+            assert_eq!(effective_min_supported_entry_slot(), 98_939_267);
+        } else if cfg!(feature = "epoch229-called-program-demotion") {
             assert!(validate_candidate_snapshot_slot(98_927_417).is_ok());
             assert!(validate_candidate_snapshot_slot(98_927_416).is_err());
             assert!(validate_candidate_snapshot_slot(98_927_418).is_err());
@@ -1769,7 +1798,9 @@ mod tests {
         assert!(validate_candidate_entry_slot(entry_end).is_err());
         assert_eq!(
             entry_end,
-            if cfg!(feature = "epoch229-called-program-demotion") {
+            if cfg!(feature = "epoch229-hourly-transaction-demotion") {
+                98_940_236
+            } else if cfg!(feature = "epoch229-called-program-demotion") {
                 98_939_267
             } else if cfg!(feature = "epoch230-vote-boundary-demotion") {
                 99_437_434

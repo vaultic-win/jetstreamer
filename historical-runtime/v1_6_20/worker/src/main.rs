@@ -26,6 +26,25 @@ compile_error!("epoch 227 capped requires an exclusive qualification build");
 compile_error!("epoch 228 capped requires an exclusive qualification build");
 
 #[cfg(all(
+    feature = "epoch229-hourly-transaction-demotion",
+    any(
+        feature = "capped-shrink-candidate",
+        feature = "diagnostic-singleton",
+        feature = "epoch223-prefix-qualification",
+        feature = "epoch227-capped-qualification",
+        feature = "epoch228-capped-qualification",
+        feature = "epoch229-called-program-demotion",
+        feature = "epoch230-called-program-demotion",
+        feature = "epoch231-called-program-demotion",
+        feature = "epoch229-bank-trace",
+        feature = "epoch230-bank-trace",
+        feature = "poh-force-soft",
+        feature = "snapshot-hard-fork-metadata",
+    )
+))]
+compile_error!("epoch 229 hourly transaction demotion requires an exclusive worker");
+
+#[cfg(all(
     feature = "epoch229-called-program-demotion",
     any(
         feature = "capped-shrink-candidate",
@@ -86,14 +105,19 @@ use std::{io, mem};
 // Reject transitive SDK feature unification into an ordinary worker.
 const _: [(); 1] = [(); (cfg!(feature = "epoch228-called-program-demotion")
     == solana_sdk::message::EPOCH228_CALLED_PROGRAM_DEMOTION) as usize];
+const _: [(); 1] = [(); (cfg!(feature = "epoch229-hourly-transaction-demotion")
+    == solana_sdk::message::EPOCH229_HOURLY_TRANSACTION_DEMOTION) as usize];
 const ACTIVATION_GATED_PROGRAM_DEMOTION: bool = cfg!(any(
     feature = "epoch229-called-program-demotion",
     feature = "epoch230-called-program-demotion",
     feature = "epoch231-called-program-demotion",
 ));
+const REQUIRES_ACTIVE_DEMOTION: bool =
+    ACTIVATION_GATED_PROGRAM_DEMOTION || cfg!(feature = "epoch229-hourly-transaction-demotion");
 const _: [(); 1] = [(); (ACTIVATION_GATED_PROGRAM_DEMOTION
     == solana_sdk::message::EPOCH230_CALLED_PROGRAM_DEMOTION) as usize];
 #[cfg(not(any(
+    feature = "epoch229-hourly-transaction-demotion",
     feature = "epoch228-called-program-demotion",
     feature = "epoch229-called-program-demotion",
     feature = "epoch230-called-program-demotion",
@@ -102,6 +126,8 @@ const _: [(); 1] = [(); (ACTIVATION_GATED_PROGRAM_DEMOTION
 const BACKEND_ID: &str = "solana-v1.6.20";
 #[cfg(feature = "epoch228-called-program-demotion")]
 const BACKEND_ID: &str = "solana-v1.6.20-epoch228-called-program-demotion-candidate";
+#[cfg(feature = "epoch229-hourly-transaction-demotion")]
+const BACKEND_ID: &str = "solana-v1.6.20-epoch229-hourly-transaction-demotion-candidate";
 #[cfg(feature = "epoch229-called-program-demotion")]
 const BACKEND_ID: &str = "solana-v1.6.20-epoch229-called-program-demotion-candidate";
 #[cfg(feature = "epoch230-called-program-demotion")]

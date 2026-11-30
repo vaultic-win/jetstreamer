@@ -1,0 +1,38 @@
+//! Second private epoch 229 window. The two checkpoint names and the frozen bootstrap
+//! fields were measured independently of the signed transactions at the Bank boundary.
+pub(crate) const EPOCH: u64 = 229;
+pub(crate) const BOOTSTRAP: u64 = 98_939_266;
+pub(super) const FIRST: u64 = BOOTSTRAP + 1;
+pub(super) const END: u64 = 98_940_235;
+pub(crate) const DIVERGENT_SLOT: u64 = 98_939_329;
+pub(super) const PRIOR_BANK: &str = "EW8d53xmLD8o6bu3yQzwLbKRk6V58czmynXdSUm55JJd";
+pub(super) const DIVERGENT_BANK: &str = "35j3wjfKLtynBsnXzMAWFchW4bzpitDydoFzKWZKVJtS";
+pub(crate) const BACKEND: &str = "solana-v1.6.20-epoch229-hourly-transaction-demotion-candidate";
+pub(super) const WORKER_ENV: &str = "JETSTREAMER_HISTORICAL_WORKER_EPOCH229_HOURLY_DEMOTION";
+pub(super) const WORKER_SHA: Option<&str> =
+    option_env!("JETSTREAMER_EPOCH229_HOURLY_DEMOTION_WORKER_SHA256");
+pub(super) const RUN_ROOT: &str =
+    "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-transaction-demotion-v1";
+pub(super) const OUTPUT: &str = "epoch-229-98939267-98940235.jet";
+pub(super) const BOOT_ACCOUNTS: &str = "61jJuhUUEDjQKbwocjURSWvzujFopxnh2hQetKKRcrp7";
+pub(super) const BOOT_BANK: &str = "B8UndiApP3kKfEi5estMGN4Skfak9umc2VwxoRVtbBww";
+pub(super) const BOOT_POH: &str = "B8hA6DwYsVhpTMryrbrQPQuM3ETUqSuBbZe6whyG3d1L";
+pub(super) const BOOT_CAPITALIZATION: u64 = 505_326_725_593_465_448;
+pub(super) const BOOT_TRANSACTIONS: u64 = 30_410_549_632;
+pub(super) const BOOT_TICK_HEIGHT: u64 = 6_332_113_088;
+pub(super) const BOOT_WRITE_VERSION: u64 = 114_679_923_454;
+pub(super) const TERMINAL_ACCOUNTS: &str = "8DCd6h35NwJKhbAMuXSWAHMNHRPEcgLo2LSoUtECS6oT";
+pub(super) const SNAPSHOT_SHA: &str =
+    "922cf4b44ca74f311890e040ddac76d63024fec5b11a14c71f00887a14c6bcf9";
+pub(super) const SNAPSHOT_BYTES: u64 = 10_116_745_902;
+pub(super) const WIRE: &[u8] =
+    include_bytes!("../../../historical-runtime/fixtures/epoch229-98939329-tx392.bin");
+pub(super) const TRANSACTION_INDEX: usize = 392;
+pub(super) const VOTE_WIRE: &[u8] =
+    include_bytes!("../../../historical-runtime/fixtures/epoch229-98939330-tx468.bin");
+pub(super) const VOTE_ENTRY: usize = 259;
+pub(super) const VOTE_INDEX: usize = 468;
+pub(super) const EPOCH_ARGS: [&str; 2] = ["229", "229-229"];
+pub(crate) const CAPABILITY_ARG: &str = "--epoch229-hourly-transaction-demotion-capability";
+pub(super) const CAPABILITY_SCHEMA: &str =
+    "jetstreamer-private-epoch229-hourly-transaction-demotion-parent-capability-v1";

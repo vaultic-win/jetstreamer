@@ -31,6 +31,10 @@ compile_error!("choose one called-program demotion qualification epoch");
 compile_error!("epoch 231 requires its own called-program demotion qualification build");
 
 #[cfg_attr(
+    feature = "epoch229-hourly-transaction-demotion-qualification",
+    path = "called_program_demotion/epoch229_hourly.rs"
+)]
+#[cfg_attr(
     feature = "epoch229-called-program-demotion-qualification",
     path = "called_program_demotion/epoch229.rs"
 )]
@@ -44,6 +48,7 @@ compile_error!("epoch 231 requires its own called-program demotion qualification
 )]
 #[cfg_attr(
     not(any(
+        feature = "epoch229-hourly-transaction-demotion-qualification",
         feature = "epoch229-called-program-demotion-qualification",
         feature = "epoch231-called-program-demotion-qualification",
         feature = "epoch230-vote-boundary-demotion-qualification",
@@ -55,6 +60,15 @@ use profile::*;
 pub(crate) use profile::{BACKEND, BOOTSTRAP, CAPABILITY_ARG, DIVERGENT_SLOT, EPOCH};
 
 const VOTE_BOUNDARY: bool = cfg!(feature = "epoch230-vote-boundary-demotion-qualification");
+const HOURLY_229: bool = cfg!(feature = "epoch229-hourly-transaction-demotion-qualification");
+const SEPARATE_SCRATCH: bool = VOTE_BOUNDARY || HOURLY_229;
+const BEFORE_SIGNED_TRANSACTION: u8 = if HOURLY_229 { 2 } else { 1 };
+const AFTER_DIVERGENT_BANK: u8 = BEFORE_SIGNED_TRANSACTION + 2;
+const BEFORE_TERMINAL: u8 = AFTER_DIVERGENT_BANK + HOURLY_229 as u8;
+
+fn ledger_dir(root: &Path) -> std::path::PathBuf {
+    root.join(if HOURLY_229 { "ledger" } else { "output" })
+}
 
 #[cfg(any(
     original_entry_replay,
@@ -195,13 +209,16 @@ pub(crate) fn launch(
     let (ledger, output, scratch) =
         paths.ok_or_else(|| format!("explicit private epoch {EPOCH} paths required"))?;
     let root = Path::new(RUN_ROOT);
-    let ledger_path = root.join("output");
-    let scratch_path = if VOTE_BOUNDARY {
+    let ledger_path = ledger_dir(root);
+    let scratch_path = if SEPARATE_SCRATCH {
         root.join("scratch")
     } else {
         ledger_path.clone()
     };
-    if ledger != ledger_path || scratch != scratch_path || output != ledger_path.join(OUTPUT) {
+    if ledger != ledger_path
+        || scratch != scratch_path
+        || output != root.join("output").join(OUTPUT)
+    {
         return Err(format!(
             "epoch {EPOCH} requires the guarded ledger, scratch and output"
         ));
@@ -226,21 +243,30 @@ pub(crate) fn fresh_filesystem(ledger: &Path) -> Result<(), String> {
         EPOCH - 1..=EPOCH
     };
     let scratch = root.join("scratch");
+    let output = root.join("output");
     let index_dirs = index_epochs.map(|epoch| indexes.join(epoch.to_string()));
     let dirs = [root, ledger, state.as_path(), indexes.as_path()]
         .into_iter()
         .map(Path::to_path_buf)
         .chain(index_dirs)
-        .chain(VOTE_BOUNDARY.then(|| scratch.clone()));
+        .chain(SEPARATE_SCRATCH.then(|| scratch.clone()))
+        .chain(HOURLY_229.then(|| output.clone()));
     for path in dirs {
         let metadata = std::fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
+        let owner = unsafe { libc::geteuid() };
+        let private = metadata.uid() == owner && metadata.mode() & 0o077 == 0;
+        // The hourly split guard binds the root-owned index tree read-only under a
+        // private run root. Its ledger and index directories may be searchable.
+        let hourly_input = HOURLY_229
+            && metadata.mode() & 0o022 == 0
+            && ((path == ledger && metadata.uid() == owner)
+                || (path.starts_with(&indexes) && metadata.uid() == 0));
         if !metadata.is_dir()
-            || metadata.uid() != unsafe { libc::geteuid() }
-            || metadata.mode() & 0o077 != 0
+            || !(private || hourly_input)
             || path.canonicalize().map_err(|error| error.to_string())? != path
         {
             return Err(format!(
-                "epoch {EPOCH} requires an owner-only directory at {}",
+                "epoch {EPOCH} requires a protected directory at {}",
                 path.display()
             ));
         }
@@ -252,8 +278,27 @@ pub(crate) fn fresh_filesystem(ledger: &Path) -> Result<(), String> {
             "epoch {EPOCH} requires the prebound read-only genesis"
         ));
     }
+    #[cfg(feature = "epoch229-hourly-transaction-demotion-qualification")]
+    let hourly_inputs = [
+        ledger.join(format!("snapshot-{BOOTSTRAP}-{BOOT_ACCOUNTS}.tar.zst")),
+        ledger.join("historical-worker"),
+    ];
+    #[cfg(feature = "epoch229-hourly-transaction-demotion-qualification")]
+    for input in &hourly_inputs {
+        let metadata = std::fs::symlink_metadata(input).map_err(|error| error.to_string())?;
+        if !metadata.is_file() || metadata.mode() & 0o222 != 0 {
+            return Err(format!(
+                "epoch {EPOCH} requires a prebound read-only {}",
+                input.display()
+            ));
+        }
+    }
     for entry in std::fs::read_dir(ledger).map_err(|error| error.to_string())? {
         let entry = entry.map_err(|error| error.to_string())?;
+        #[cfg(feature = "epoch229-hourly-transaction-demotion-qualification")]
+        if hourly_inputs.contains(&entry.path()) {
+            continue;
+        }
         if entry.path() != genesis && entry.path() != indexes {
             return Err(format!(
                 "epoch {EPOCH} refuses existing output {}",
@@ -268,7 +313,15 @@ pub(crate) fn fresh_filesystem(ledger: &Path) -> Result<(), String> {
     {
         return Err(format!("epoch {EPOCH} refuses occupied private run state"));
     }
-    if VOTE_BOUNDARY
+    if HOURLY_229
+        && std::fs::read_dir(output)
+            .map_err(|error| error.to_string())?
+            .next()
+            .is_some()
+    {
+        return Err(format!("epoch {EPOCH} refuses occupied output"));
+    }
+    if SEPARATE_SCRATCH
         && std::fs::read_dir(scratch)
             .map_err(|error| error.to_string())?
             .next()
@@ -381,10 +434,21 @@ impl Verification {
         entry: &ReadyEntry,
         outcomes: &[h::HistoricalTransactionOutcome],
     ) -> Result<(), String> {
-        if entry.slot != DIVERGENT_SLOT {
+        #[cfg(feature = "epoch229-hourly-transaction-demotion-qualification")]
+        let vote = (entry.slot == DIVERGENT_SLOT + 1 && entry.entry_index == VOTE_ENTRY)
+            .then_some((VOTE_INDEX, VOTE_WIRE, AFTER_DIVERGENT_BANK));
+        #[cfg(not(feature = "epoch229-hourly-transaction-demotion-qualification"))]
+        let vote = None;
+        let Some((index, wire, stage)) = vote.or_else(|| {
+            (entry.slot == DIVERGENT_SLOT).then_some((
+                TRANSACTION_INDEX,
+                WIRE,
+                BEFORE_SIGNED_TRANSACTION,
+            ))
+        }) else {
             return Ok(());
-        }
-        let Some(offset) = TRANSACTION_INDEX.checked_sub(entry.start_index) else {
+        };
+        let Some(offset) = index.checked_sub(entry.start_index) else {
             return Ok(());
         };
         let Some(transaction) = entry.txs.get(offset) else {
@@ -394,17 +458,24 @@ impl Verification {
             .get(offset)
             .ok_or("called-program demotion outcome missing")?;
         if transaction.expected_status != Some(Ok(()))
+            || actual.signature
+                != transaction
+                    .tx
+                    .signatures
+                    .first()
+                    .map(|signature| *signature.as_array())
             || actual.error.is_some()
             || actual.fee != 5_000
-            || bincode::serialize(&transaction.tx).map_err(|error| error.to_string())? != WIRE
+            || bincode::serialize(&transaction.tx).map_err(|error| error.to_string())? != wire
         {
             return Err(format!(
-                "epoch {EPOCH} transaction {TRANSACTION_INDEX} differs from its signed successful record"
+                "epoch {EPOCH} transaction {index} differs from its signed successful record"
             ));
         }
-        self.advance(1, 2)?;
+        self.advance(stage, stage + 1)?;
         log::info!(
-            "epoch {EPOCH} verified exact signed transaction {TRANSACTION_INDEX} at slot {DIVERGENT_SLOT}"
+            "epoch {EPOCH} verified exact signed transaction {index} at slot {}",
+            entry.slot
         );
         Ok(())
     }
@@ -430,13 +501,22 @@ impl Verification {
                 }
                 self.advance(0, 1)?;
             }
+            #[cfg(feature = "epoch229-hourly-transaction-demotion-qualification")]
+            slot if slot == DIVERGENT_SLOT - 1 => {
+                if !checkpoint.slot_complete || bank.to_string() != PRIOR_BANK {
+                    return Err(format!(
+                        "epoch {EPOCH} prior Bank {slot} is {bank}, expected {PRIOR_BANK}"
+                    ));
+                }
+                self.advance(1, BEFORE_SIGNED_TRANSACTION)?;
+            }
             DIVERGENT_SLOT => {
                 if !checkpoint.slot_complete || bank.to_string() != DIVERGENT_BANK {
                     return Err(format!(
                         "epoch {EPOCH} bank hash at {DIVERGENT_SLOT} is {bank}, expected {DIVERGENT_BANK}"
                     ));
                 }
-                self.advance(2, 3)?;
+                self.advance(BEFORE_SIGNED_TRANSACTION + 1, AFTER_DIVERGENT_BANK)?;
             }
             END => {
                 if !checkpoint.slot_complete || accounts.to_string() != TERMINAL_ACCOUNTS {
@@ -444,7 +524,7 @@ impl Verification {
                         "epoch {EPOCH} candidate differs from the pinned terminal root"
                     ));
                 }
-                self.advance(3, 4)?;
+                self.advance(BEFORE_TERMINAL, BEFORE_TERMINAL + 1)?;
             }
             _ => {}
         }
@@ -455,7 +535,7 @@ impl Verification {
         &self,
         outcome: h::HistoricalShutdownOutcome,
     ) -> Result<(), String> {
-        if self.stage.load(Ordering::SeqCst) != 4 {
+        if self.stage.load(Ordering::SeqCst) != BEFORE_TERMINAL + 1 {
             return Err(format!(
                 "epoch {EPOCH} qualification ended before the terminal root passed"
             ));
@@ -511,9 +591,9 @@ mod tests {
             output_slot_start: FIRST,
             end_inclusive: END,
         };
-        let ledger = Path::new(RUN_ROOT).join("output");
-        let output = ledger.join(OUTPUT);
-        let scratch = if VOTE_BOUNDARY {
+        let ledger = ledger_dir(Path::new(RUN_ROOT));
+        let output = Path::new(RUN_ROOT).join("output").join(OUTPUT);
+        let scratch = if SEPARATE_SCRATCH {
             Path::new(RUN_ROOT).join("scratch")
         } else {
             ledger.clone()
@@ -606,6 +686,13 @@ mod tests {
         };
         assert!(gate.require_natural_close(clean.clone()).is_err());
         gate.checkpoint(&checkpoint).unwrap();
+        #[cfg(feature = "epoch229-hourly-transaction-demotion-qualification")]
+        {
+            checkpoint.slot = DIVERGENT_SLOT - 1;
+            assert!(gate.checkpoint(&checkpoint).is_err());
+            checkpoint.bank_hash = raw(PRIOR_BANK);
+            gate.checkpoint(&checkpoint).unwrap();
+        }
         checkpoint.slot = DIVERGENT_SLOT;
         checkpoint.bank_hash = raw(DIVERGENT_BANK);
         assert!(gate.checkpoint(&checkpoint).is_err());
@@ -634,6 +721,16 @@ mod tests {
         }];
         assert!(gate.outcomes(&entry, &actual).is_err());
         entry.txs[0].expected_status = Some(Ok(()));
+        assert!(
+            gate.outcomes(
+                &entry,
+                &[h::HistoricalTransactionOutcome {
+                    signature: None,
+                    ..actual[0].clone()
+                }]
+            )
+            .is_err()
+        );
         gate.outcomes(&entry, &actual).unwrap();
         assert!(gate.outcomes(&entry, &actual).is_err());
 
@@ -643,6 +740,23 @@ mod tests {
         gate.checkpoint(&checkpoint).unwrap();
         assert!(gate.require_natural_close(clean.clone()).is_err());
 
+        #[cfg(feature = "epoch229-hourly-transaction-demotion-qualification")]
+        {
+            checkpoint.slot = END;
+            checkpoint.accounts_hash = raw(TERMINAL_ACCOUNTS);
+            assert!(gate.checkpoint(&checkpoint).is_err());
+            entry.slot = DIVERGENT_SLOT + 1;
+            entry.entry_index = VOTE_ENTRY;
+            entry.start_index = VOTE_INDEX;
+            assert!(gate.outcomes(&entry, &actual).is_err());
+            entry.txs[0].tx = bincode::deserialize(VOTE_WIRE).unwrap();
+            let vote_actual = [h::HistoricalTransactionOutcome {
+                signature: Some(*entry.txs[0].tx.signatures[0].as_array()),
+                ..actual[0].clone()
+            }];
+            gate.outcomes(&entry, &vote_actual).unwrap();
+            checkpoint.accounts_hash = raw(BOOT_ACCOUNTS);
+        }
         checkpoint.slot = END;
         assert!(gate.checkpoint(&checkpoint).is_err());
         checkpoint.accounts_hash = raw(TERMINAL_ACCOUNTS);
