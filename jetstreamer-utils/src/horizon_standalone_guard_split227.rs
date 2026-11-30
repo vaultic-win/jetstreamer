@@ -419,12 +419,94 @@ pub(super) struct Binding {
     home_run_root: HomeBacking,
     maximum_scratch_used_bytes: u64,
     minimum_free_scratch_inodes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    startup: Option<Startup>,
+}
+
+#[cfg(feature = "epoch227-split-periodic-guard")]
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Startup {
+    main_pid_start_ticks: u64,
+    exec_main_start_monotonic_usec: u64,
+    maximum_seconds: u64,
+}
+
+#[cfg(feature = "epoch227-split-periodic-guard")]
+impl Startup {
+    fn deadline(&self) -> Result<u64> {
+        ensure!(
+            self.main_pid_start_ticks > 0
+                && self.exec_main_start_monotonic_usec > 0
+                && (1..=120).contains(&self.maximum_seconds),
+            "invalid epoch 227 startup scope"
+        );
+        self.exec_main_start_monotonic_usec
+            .checked_add(self.maximum_seconds * 1_000_000)
+            .context("startup deadline overflow")
+    }
+
+    fn bind(&self, main_pid: u32, systemd_start: Option<u64>) -> Result<()> {
+        ensure!(
+            systemd_start == Some(self.exec_main_start_monotonic_usec),
+            "epoch 227 systemd main start changed"
+        );
+        let stat = fs::read_to_string(format!("/proc/{main_pid}/stat"))?;
+        let (comm, fields) = stat.rsplit_once(") ").context("malformed producer stat")?;
+        let ticks: u64 = fields
+            .split_whitespace()
+            .nth(19)
+            .context("missing producer start ticks")?
+            .parse()?;
+        ensure!(
+            comm.starts_with(&format!("{main_pid} (")) && ticks == self.main_pid_start_ticks,
+            "epoch 227 producer start ticks changed"
+        );
+        Ok(())
+    }
+}
+
+#[cfg(feature = "epoch227-split-periodic-guard")]
+fn monotonic_usec() -> Result<u64> {
+    let mut clock = std::mem::MaybeUninit::uninit();
+    if unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, clock.as_mut_ptr()) } != 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    let clock = unsafe { clock.assume_init() };
+    u64::try_from(clock.tv_sec)?
+        .checked_mul(1_000_000)
+        .and_then(|seconds| seconds.checked_add((clock.tv_nsec / 1000) as u64))
+        .context("monotonic timestamp overflow")
+}
+
+#[cfg(feature = "epoch227-split-periodic-guard")]
+pub(super) fn lock_startup_receipts(path: &Path) -> Result<File> {
+    // Serialize the launcher's first sample with a concurrent periodic firing.
+    // A worker observation cannot be overtaken by a later startup grant.
+    let dir = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(path)?;
+    let st = dir.metadata()?;
+    ensure!(
+        st.uid() == 0 && st.mode() & 0o077 == 0,
+        "startup guard requires root-private receipts"
+    );
+    dir.lock()?;
+    Ok(dir)
 }
 
 #[cfg(feature = "epoch227-split-periodic-guard")]
 impl Binding {
+    pub(super) fn has_startup(&self) -> bool {
+        self.startup.is_some()
+    }
+
     pub(super) fn validate(&self, plan: &super::Plan) -> Result<()> {
         let root = self.scope.root()?;
+        if let Some(startup) = &self.startup {
+            startup.deadline()?;
+        }
         ensure!(
             self.scope.unit == plan.unit
                 && self.scope.invocation_id == plan.invocation_id
@@ -448,7 +530,7 @@ impl Binding {
         Ok(())
     }
 
-    pub(super) fn bind_lifecycle(&self, unit: &Unit) -> Result<()> {
+    pub(super) fn bind_lifecycle(&self, unit: &Unit, systemd_start: Option<u64>) -> Result<()> {
         if unit.pid == 0 && matches!(unit.active.as_str(), "inactive" | "failed") {
             let group = Path::new("/sys/fs/cgroup/system.slice").join(&self.scope.unit);
             match fs::read_to_string(group.join("cgroup.events")) {
@@ -461,8 +543,78 @@ impl Binding {
             }
             Ok(())
         } else {
-            self.scope.bound_unit(unit)
+            self.scope.bound_unit(unit)?;
+            if let Some(startup) = &self.startup {
+                startup.bind(self.scope.main_pid, systemd_start)?;
+            }
+            Ok(())
         }
+    }
+
+    pub(super) fn startup_sample(
+        &self,
+        plan: &super::Plan,
+        plan_sha: &str,
+        unit: &Unit,
+        reason: Option<&str>,
+        worker_or_target_seen: bool,
+    ) -> Result<Option<serde_json::Value>> {
+        let Some(startup) = &self.startup else {
+            return Ok(None);
+        };
+        if !active(unit) || !matches!(reason, None | Some("zero-workers-before-target")) {
+            return Ok(None);
+        }
+        let deadline = startup.deadline()?;
+        let now = monotonic_usec()?;
+        if !(startup.exec_main_start_monotonic_usec..deadline).contains(&now) {
+            return Ok(None);
+        }
+        // The first observed worker or valid target permanently closes this
+        // invocation's workerless startup, even before the fixed deadline.
+        let closed = plan.receipt_directory.join("epoch227-startup-closed.json");
+        let expected = json!({"schema":"jetstreamer-epoch227-startup-closed-v1","plan_sha256":plan_sha,"producer_invocation_id":plan.invocation_id});
+        match fs::symlink_metadata(&closed) {
+            Ok(_) => {
+                ensure!(
+                    serde_json::from_slice::<serde_json::Value>(&super::read_private(&closed)?)?
+                        == expected,
+                    "foreign epoch 227 startup close receipt"
+                );
+                return Ok(None);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+        if worker_or_target_seen {
+            super::persist(&closed, &expected)?;
+            return Ok(None);
+        }
+        if reason != Some("zero-workers-before-target")
+            || unit.active != "active"
+            || unit.sub != "running"
+        {
+            return Ok(None);
+        }
+        let proc_dir = File::open(format!("/proc/{}", self.scope.main_pid))?;
+        let proc_dir_path = PathBuf::from(format!("/proc/self/fd/{}", proc_dir.as_raw_fd()));
+        ensure!(
+            fs::metadata(proc_dir_path.join("ns/mnt"))?.ino() == self.scope.mount_namespace_inode
+                && fs::read_to_string(proc_dir_path.join("cgroup"))?.trim()
+                    == format!("0::{}", unit.cgroup),
+            "producer namespace or cgroup changed before startup release"
+        );
+        let now = monotonic_usec()?;
+        if !(startup.exec_main_start_monotonic_usec..deadline).contains(&now) {
+            return Ok(None);
+        }
+        Ok(Some(
+            json!({"schema":"jetstreamer-epoch227-guarded-startup-v1",
+            "unit":self.scope.unit,"producer_invocation_id":self.scope.invocation_id,
+            "main_pid":self.scope.main_pid,"main_pid_start_ticks":startup.main_pid_start_ticks,"mount_namespace_inode":self.scope.mount_namespace_inode,
+            "exec_main_start_monotonic_usec":startup.exec_main_start_monotonic_usec,
+            "observed_monotonic_usec":now,"deadline_monotonic_usec":deadline}),
+        ))
     }
 
     pub(super) fn home_usage(
@@ -672,6 +824,31 @@ mod tests {
             *mutated.pointer_mut(field).unwrap() = invalid;
             assert!(validate(mutated).is_err(), "accepted {field}");
         }
+    }
+
+    #[cfg(feature = "epoch227-split-periodic-guard")]
+    #[test]
+    fn startup_deadline_is_fixed_to_the_systemd_main_start() {
+        let mut start = Startup {
+            main_pid_start_ticks: 123,
+            exec_main_start_monotonic_usec: 17_000_000,
+            maximum_seconds: 1,
+        };
+        assert_eq!(start.deadline().unwrap(), 18_000_000);
+        start.maximum_seconds = 120;
+        assert_eq!(start.deadline().unwrap(), 137_000_000);
+        for duration in [0, 121, u64::MAX] {
+            start.maximum_seconds = duration;
+            assert!(start.deadline().is_err());
+        }
+        start.maximum_seconds = 120;
+        start.exec_main_start_monotonic_usec = u64::MAX;
+        assert!(start.deadline().is_err());
+        start.exec_main_start_monotonic_usec = 0;
+        assert!(start.deadline().is_err());
+        start.exec_main_start_monotonic_usec = 1;
+        start.main_pid_start_ticks = 0;
+        assert!(start.deadline().is_err());
     }
 
     #[test]

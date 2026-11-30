@@ -393,8 +393,21 @@ fn persist(path: &Path, value: &Value) -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "epoch227-split-layout-check")]
 fn sample(unit: &str) -> Result<Unit> {
-    let output = Command::new("systemctl").args(["show", unit, "--property=Id,LoadState,InvocationID,ActiveState,SubState,Result,NRestarts,Restart,KillMode,Delegate,ControlGroup,MainPID"]).output()?;
+    read_unit(unit, false).map(|(sample, _)| sample)
+}
+
+fn read_unit(unit: &str, with_start: bool) -> Result<(Unit, Option<u64>)> {
+    let mut properties = String::from(
+        "--property=Id,LoadState,InvocationID,ActiveState,SubState,Result,NRestarts,Restart,KillMode,Delegate,ControlGroup,MainPID",
+    );
+    if with_start {
+        properties.push_str(",ExecMainStartTimestampMonotonic");
+    }
+    let output = Command::new("systemctl")
+        .args(["show", unit, &properties])
+        .output()?;
     ensure!(output.status.success(), "cannot observe guarded unit");
     let fields: BTreeMap<_, _> = std::str::from_utf8(&output.stdout)?
         .lines()
@@ -410,7 +423,12 @@ fn sample(unit: &str) -> Result<Unit> {
         get("Id")? == unit && matches!(get("LoadState")?, "loaded" | "not-found"),
         "unit state unavailable or mismatched"
     );
-    Ok(Unit {
+    let start = if with_start && get("LoadState")? == "loaded" && get("MainPID")? != "0" {
+        Some(get("ExecMainStartTimestampMonotonic")?.parse()?)
+    } else {
+        None
+    };
+    let state = Unit {
         load_state: get("LoadState")?.into(),
         invocation_id: get("InvocationID")?.into(),
         active: get("ActiveState")?.into(),
@@ -422,7 +440,8 @@ fn sample(unit: &str) -> Result<Unit> {
         delegated: get("Delegate")? != "no",
         cgroup: get("ControlGroup")?.into(),
         pid: get("MainPID")?.parse()?,
-    })
+    };
+    Ok((state, start))
 }
 
 fn bound(unit: &Unit, expected: &str) -> Result<()> {
@@ -1000,6 +1019,19 @@ fn run() -> Result<()> {
     }
     let invocation = env::var("INVOCATION_ID").context("guard must run in systemd")?;
     ensure!(identity(&invocation), "invalid guard invocation");
+    #[cfg(feature = "epoch227-split-periodic-guard")]
+    let startup_clock = plan
+        .epoch227_split_storage
+        .as_ref()
+        .is_some_and(split227::Binding::has_startup);
+    #[cfg(not(feature = "epoch227-split-periodic-guard"))]
+    let startup_clock = false;
+    #[cfg(feature = "epoch227-split-periodic-guard")]
+    let _startup_lock = if startup_clock {
+        Some(split227::lock_startup_receipts(&plan.receipt_directory)?)
+    } else {
+        None
+    };
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
     let intent_path = plan.receipt_directory.join("stop-intent.json");
     let completion_path = plan.receipt_directory.join("stop-completion.json");
@@ -1015,7 +1047,7 @@ fn run() -> Result<()> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => return Err(error.into()),
     };
-    let before = sample(&plan.unit)?;
+    let (before, before_start) = read_unit(&plan.unit, startup_clock)?;
     ensure!(
         !capability_only || (intent.is_none() && active(&before)),
         "root capability cannot recover stop intents or inspect a terminal owner"
@@ -1075,7 +1107,7 @@ fn run() -> Result<()> {
     bound(&before, &plan.invocation_id)?;
     #[cfg(feature = "epoch227-split-periodic-guard")]
     if let Some(split) = &plan.epoch227_split_storage {
-        split.bind_lifecycle(&before)?;
+        split.bind_lifecycle(&before, before_start)?;
     }
     let storage = storage_sample(&plan, &before)?;
     let observed_workers = if active(&before) {
@@ -1151,7 +1183,7 @@ fn run() -> Result<()> {
         .and_then(|result| result.as_ref().err())
         .map(ToString::to_string);
     let handoff_evidence = handoff.and_then(Result::ok);
-    let reason = if intent.is_some() {
+    let ordinary_reason = if intent.is_some() {
         Some("resume-stop-intent")
     } else if storage.reason.is_some() {
         storage.reason
@@ -1180,12 +1212,36 @@ fn run() -> Result<()> {
     } else {
         None
     };
-    let after = sample(&plan.unit)?;
+    let (after, after_start) = read_unit(&plan.unit, startup_clock)?;
     bound(&after, &plan.invocation_id)?;
     ensure!(
-        before == after,
+        before == after && before_start == after_start,
         "producer identity or state changed during guard sample"
     );
+    #[cfg(feature = "epoch227-split-periodic-guard")]
+    let startup_result = if let Some(split) = &plan.epoch227_split_storage {
+        if split.has_startup() {
+            split.bind_lifecycle(&after, after_start)?;
+        }
+        split.startup_sample(
+            &plan,
+            &args[3],
+            &after,
+            ordinary_reason,
+            !worker_list.is_empty() || valid_target,
+        )
+    } else {
+        Ok(None)
+    };
+    #[cfg(not(feature = "epoch227-split-periodic-guard"))]
+    let startup_result: Result<Option<Value>> = Ok(None);
+    let startup_error = startup_result.as_ref().err().map(|e| format!("{e:#}"));
+    let startup = startup_result.ok().flatten();
+    let reason = if startup.is_some() {
+        None
+    } else {
+        ordinary_reason.or(startup_error.as_ref().map(|_| "startup-observation-failed"))
+    };
     let mut evidence = json!({"schema":"jetstreamer-horizon-standalone-guard-sample-v1", "recorded_unix_seconds":now,
         "plan":args[1],"plan_sha256":args[3],"guard_sha256":args[5],"guard_invocation_id":invocation,
         "producer":after,"producer_invocation_id":plan.invocation_id,"available_bytes":storage.available,
@@ -1199,6 +1255,12 @@ fn run() -> Result<()> {
         "native_main":plan.native_main,"remote_mutations":false,"r2_mutations":false,"scratch_deleted":false});
     if let Some(details) = storage.split_evidence {
         evidence["epoch227_split_storage"] = details;
+    }
+    if let Some(startup) = startup {
+        evidence["epoch227_startup"] = startup;
+    }
+    if let Some(error) = startup_error {
+        evidence["epoch227_startup_error"] = json!(error);
     }
     if publish_root_capability(capability_only, &evidence, reason, |capability| {
         persist(
@@ -1226,10 +1288,10 @@ fn run() -> Result<()> {
                 "plan_sha256":args[3],"producer_invocation_id":plan.invocation_id,"reason":reason,"sample":evidence}),
             )?;
         }
-        let current = sample(&plan.unit)?;
+        let (current, _current_start) = read_unit(&plan.unit, startup_clock)?;
         #[cfg(feature = "epoch227-split-periodic-guard")]
         if let Some(split) = &plan.epoch227_split_storage {
-            split.bind_lifecycle(&current)?;
+            split.bind_lifecycle(&current, _current_start)?;
         }
         stop_if_bound(&current, &plan.invocation_id, || {
             let stopped = Command::new("systemctl")
@@ -1242,7 +1304,7 @@ fn run() -> Result<()> {
             );
             Ok(())
         })?;
-        let terminal = sample(&plan.unit)?;
+        let (terminal, _terminal_start) = read_unit(&plan.unit, startup_clock)?;
         if collected(&terminal) {
             ensure!(
                 current.cgroup.starts_with('/')
@@ -1258,7 +1320,7 @@ fn run() -> Result<()> {
             bound(&terminal, &plan.invocation_id)?;
             #[cfg(feature = "epoch227-split-periodic-guard")]
             if let Some(split) = &plan.epoch227_split_storage {
-                split.bind_lifecycle(&terminal)?;
+                split.bind_lifecycle(&terminal, _terminal_start)?;
             }
         }
         ensure!(
