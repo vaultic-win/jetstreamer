@@ -726,7 +726,8 @@ mod route {
         epoch170_from_73807326,
         epoch170_from_73814094,
         epoch170_from_73820715,
-        epoch170_from_73827564
+        epoch170_from_73827564,
+        epoch170_from_73834369
     ))
 ))]
 mod route {
@@ -890,6 +891,16 @@ mod route {
     pub(super) const RUN: &str = "/home/sol/.jetstreamer-private/epoch170-standard-lane-20261109-v1/replacement-local3retry7-20261110-v1/replacement-local3retry10-20261121-v1/metered-hourly-20261124-v1/from-73827564-to-73834369-ram-v1";
     pub(super) const TERMINAL_SLOT: u64 = 73_834_369;
 }
+#[cfg(all(epoch170_continuation, epoch170_from_73834369))]
+mod route {
+    pub(super) const EPOCH: u64 = 170;
+    pub(super) const UNIT: &str = "horizon-qualify-170-from-73834369-ram-20261130-v1.service";
+    pub(super) const ALIAS: &str = "/run/horizon-170-from-73834369-v1";
+    pub(super) const SNAPSHOT: &str =
+        "snapshot-73834369-2BNuTFLX6WZgZym97yzS1yQQ2JaASexAhEbKRXBiYgCM.tar.zst";
+    pub(super) const RUN: &str = "/home/sol/.jetstreamer-private/epoch170-standard-lane-20261109-v1/replacement-local3retry7-20261110-v1/replacement-local3retry10-20261121-v1/metered-hourly-20261124-v1/from-73834369-to-73841166-ram-v1";
+    pub(super) const TERMINAL_SLOT: u64 = 73_841_166;
+}
 #[cfg(all(
     epoch170_after_floor_hourly,
     any(not(all(epoch170_continuation, epoch170_from_73766969)), epoch170_after_checkpoint_gap)
@@ -908,7 +919,8 @@ compile_error!("the post-floor epoch 170 hourly run requires its own continuatio
         epoch170_from_73807326,
         epoch170_from_73814094,
         epoch170_from_73820715,
-        epoch170_from_73827564
+        epoch170_from_73827564,
+        epoch170_from_73834369
     ),
     any(
         not(epoch170_continuation),
@@ -926,8 +938,9 @@ compile_error!("the post-floor epoch 170 hourly run requires its own continuatio
         all(epoch170_from_73814094, any(epoch170_from_73773645, epoch170_from_73780397, epoch170_from_73787145, epoch170_from_73794079, epoch170_from_73800728, epoch170_from_73807326)),
         all(epoch170_from_73820715, any(epoch170_from_73773645, epoch170_from_73780397, epoch170_from_73787145, epoch170_from_73794079, epoch170_from_73800728, epoch170_from_73807326, epoch170_from_73814094)),
         all(epoch170_from_73827564, any(epoch170_from_73773645, epoch170_from_73780397, epoch170_from_73787145, epoch170_from_73794079, epoch170_from_73800728, epoch170_from_73807326, epoch170_from_73814094, epoch170_from_73820715)),
+        all(epoch170_from_73834369, any(epoch170_from_73773645, epoch170_from_73780397, epoch170_from_73787145, epoch170_from_73794079, epoch170_from_73800728, epoch170_from_73807326, epoch170_from_73814094, epoch170_from_73820715, epoch170_from_73827564)),
         all(
-            any(epoch170_from_73773645, epoch170_from_73780397, epoch170_from_73787145, epoch170_from_73794079, epoch170_from_73800728, epoch170_from_73807326, epoch170_from_73814094, epoch170_from_73820715, epoch170_from_73827564),
+            any(epoch170_from_73773645, epoch170_from_73780397, epoch170_from_73787145, epoch170_from_73794079, epoch170_from_73800728, epoch170_from_73807326, epoch170_from_73814094, epoch170_from_73820715, epoch170_from_73827564, epoch170_from_73834369),
             any(
                 epoch170_from_73746882,
                 epoch170_from_73760367,
@@ -1824,6 +1837,15 @@ mod tests {
             assert_eq!(args[6], format!("--replay-scratch={RUN}/scratch"));
             assert_eq!(args[7], "--qualification-end-slot=73834369");
         }
+        #[cfg(epoch170_from_73834369)]
+        {
+            assert_eq!(UNIT, "horizon-qualify-170-from-73834369-ram-20261130-v1.service");
+            assert_eq!(args[0], "170");
+            assert_eq!(args[3], "--snapshot-archive=/run/horizon-170-from-73834369-v1/snapshot-73834369-2BNuTFLX6WZgZym97yzS1yQQ2JaASexAhEbKRXBiYgCM.tar.zst");
+            assert_eq!(args[4], "--epoch-hashes=/run/horizon-170-from-73834369-v1/canonical-hashes.txt");
+            assert_eq!(args[6], format!("--replay-scratch={RUN}/scratch"));
+            assert_eq!(args[7], "--qualification-end-slot=73841166");
+        }
         #[cfg(all(
             epoch170_continuation,
             not(any(
@@ -1838,7 +1860,8 @@ mod tests {
                 epoch170_from_73807326,
                 epoch170_from_73814094,
                 epoch170_from_73820715,
-                epoch170_from_73827564
+                epoch170_from_73827564,
+                epoch170_from_73834369
             ))
         ))]
         {
