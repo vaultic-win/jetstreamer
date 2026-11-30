@@ -2870,7 +2870,8 @@ fn measure(
         263 => BOOTSTRAP_263_CPU,
         266 if bridge_overlap => window266_next::OVERLAP_CPU,
         266 if next_266 => NEXT_266_CPU,
-        266 if next_window_266_drain.is_some() || bridge_266_drain.is_some() => window266_next::CPUS,
+        266 if matches!(&quote, Some(Quote::Focused(spec, _)) if spec.uses_retained_bootstrap_266())
+            || next_window_266_drain.is_some() => window266_next::CPUS,
         266 => OVERLAP_266.cpus,
         271 if tail_build_271 || tail_custody_271 => BUILD_271_CPUS,
         271 => capitalization271::CPUS,
@@ -2987,6 +2988,10 @@ fn measure(
             &bridge_overlap_group
         }
         Some(Quote::Focused(spec, _)) if spec.uses_retained_bootstrap_266() => {
+            ensure!(
+                selected == units::parse_cpu_list(spec.cpus)?,
+                "epoch 266 retained-bootstrap quote selected a foreign producer CPU set"
+            );
             replay296::verify_cpu_group(spec.cpus, &next_window_266_group)?;
             &next_window_266_group
         }
