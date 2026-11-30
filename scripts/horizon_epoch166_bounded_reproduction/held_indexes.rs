@@ -32,8 +32,10 @@ const FIXTURE_GROUP: &str = "0::/system.slice/horizon-169-from-73341365-held-ind
 const FIXTURE_GROUP: &str = "0::/system.slice/horizon-169-from-73348190-held-index-fixture.service";
 #[cfg(epoch169_from_73355110)]
 const FIXTURE_GROUP: &str = "0::/system.slice/horizon-169-from-73355110-held-index-fixture.service";
-#[cfg(epoch169_from_73361960)]
+#[cfg(all(epoch169_from_73361960, not(epoch169_from_73361960_retry)))]
 const FIXTURE_GROUP: &str = "0::/system.slice/horizon-169-from-73361960-held-index-fixture.service";
+#[cfg(epoch169_from_73361960_retry)]
+const FIXTURE_GROUP: &str = "0::/system.slice/horizon-169-from-73361960-retry-held-index-fixture.service";
 #[cfg(epoch169_from_73368852)]
 const FIXTURE_GROUP: &str = "0::/system.slice/horizon-169-from-73368852-held-index-fixture.service";
 #[cfg(epoch169_from_73375639)]

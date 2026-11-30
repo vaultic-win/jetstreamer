@@ -489,9 +489,18 @@ mod route {
 #[cfg(all(epoch169_following_hourly, epoch169_from_73361960))]
 mod route {
     pub(super) const EPOCH: u64 = 169;
+    #[cfg(not(epoch169_from_73361960_retry))]
     pub(super) const UNIT: &str = "horizon-qualify-169-from-73361960-20261130-v1.service";
+    #[cfg(epoch169_from_73361960_retry)]
+    pub(super) const UNIT: &str = "horizon-qualify-169-from-73361960-20261130-v2.service";
+    #[cfg(not(epoch169_from_73361960_retry))]
     pub(super) const ALIAS: &str = "/run/horizon-169-from-73361960-v1";
+    #[cfg(epoch169_from_73361960_retry)]
+    pub(super) const ALIAS: &str = "/run/horizon-169-from-73361960-v2";
+    #[cfg(not(epoch169_from_73361960_retry))]
     pub(super) const RUN: &str = "/home/sol/.jetstreamer-private/epoch169-from-73361960-20261130-v1";
+    #[cfg(epoch169_from_73361960_retry)]
+    pub(super) const RUN: &str = "/home/sol/.jetstreamer-private/epoch169-from-73361960-20261130-v2";
     pub(super) const SNAPSHOT: &str =
         "snapshot-73361960-66Q2NymjP9CuWNNHibUgHTu7zy8pAd3xxkwEMekQTGqy.tar.zst";
     pub(super) const TERMINAL_SLOT: u64 = 73_368_852;
@@ -546,6 +555,8 @@ compile_error!("select the epoch 169 route from 73355110 only with its base hour
     any(not(epoch169_following_hourly), epoch169_from_73252243, epoch169_from_73259077, epoch169_from_73265924, epoch169_from_73272879, epoch169_from_73279774, epoch169_from_73286733, epoch169_from_73293577, epoch169_from_73300335, epoch169_from_73307237, epoch169_from_73314141, epoch169_from_73320933, epoch169_from_73327837, epoch169_from_73334571, epoch169_from_73341365, epoch169_from_73348190, epoch169_from_73355110)
 ))]
 compile_error!("select the epoch 169 route from 73361960 only with its base hourly route");
+#[cfg(all(epoch169_from_73361960_retry, not(epoch169_from_73361960)))]
+compile_error!("the epoch 169 retry from 73361960 requires its checkpoint route");
 #[cfg(all(
     epoch169_from_73368852,
     any(not(epoch169_following_hourly), epoch169_from_73252243, epoch169_from_73259077, epoch169_from_73265924, epoch169_from_73272879, epoch169_from_73279774, epoch169_from_73286733, epoch169_from_73293577, epoch169_from_73300335, epoch169_from_73307237, epoch169_from_73314141, epoch169_from_73320933, epoch169_from_73327837, epoch169_from_73334571, epoch169_from_73341365, epoch169_from_73348190, epoch169_from_73355110, epoch169_from_73361960)
@@ -1526,7 +1537,14 @@ mod tests {
         {
             assert_eq!(args[0], "169");
             assert_eq!(args[7], "--qualification-end-slot=73368852");
+            #[cfg(not(epoch169_from_73361960_retry))]
             assert_eq!(args[3], "--snapshot-archive=/run/horizon-169-from-73361960-v1/snapshot-73361960-66Q2NymjP9CuWNNHibUgHTu7zy8pAd3xxkwEMekQTGqy.tar.zst");
+            #[cfg(epoch169_from_73361960_retry)]
+            {
+                assert_eq!(UNIT, "horizon-qualify-169-from-73361960-20261130-v2.service");
+                assert_eq!(RUN, "/home/sol/.jetstreamer-private/epoch169-from-73361960-20261130-v2");
+                assert_eq!(args[3], "--snapshot-archive=/run/horizon-169-from-73361960-v2/snapshot-73361960-66Q2NymjP9CuWNNHibUgHTu7zy8pAd3xxkwEMekQTGqy.tar.zst");
+            }
             assert_eq!(args[4], format!("--epoch-hashes={ALIAS}/canonical-hashes.txt"));
         }
         #[cfg(all(epoch169_following_hourly, epoch169_from_73368852))]

@@ -862,6 +862,9 @@ fn supported_unit(plan: &Plan) -> bool {
     if plan.unit == "horizon-qualify-169-from-73361960-20261130-v1.service" {
         return cfg!(feature = "epoch169-from-73361960");
     }
+    if plan.unit == "horizon-qualify-169-from-73361960-20261130-v2.service" {
+        return cfg!(feature = "epoch169-from-73361960-retry");
+    }
     if plan.unit == "horizon-qualify-169-from-73368852-20261130-v1.service" {
         return cfg!(feature = "epoch169-from-73368852");
     }
@@ -1156,6 +1159,13 @@ fn validate_checkpoint_scope(plan: &Plan) -> Result<()> {
         "horizon-qualify-169-from-73361960-20261130-v1.service" => (
             "/home/sol/.jetstreamer-private/epoch169-from-73361960-20261130-v1",
             "/var/lib/jetstreamer/horizon_runtime_data/epoch169-from-73361960-20261130-v1/guard-receipts",
+            accepted_inventory_floor(plan, read_private)?,
+            (4u64 << 30) + (64u64 << 20),
+        ),
+        #[cfg(feature = "epoch169-from-73361960-retry")]
+        "horizon-qualify-169-from-73361960-20261130-v2.service" => (
+            "/home/sol/.jetstreamer-private/epoch169-from-73361960-20261130-v2",
+            "/var/lib/jetstreamer/horizon_runtime_data/epoch169-from-73361960-20261130-v2/guard-receipts",
             accepted_inventory_floor(plan, read_private)?,
             (4u64 << 30) + (64u64 << 20),
         ),
