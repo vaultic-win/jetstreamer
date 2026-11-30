@@ -322,6 +322,10 @@ the larger of (a) the century floor plus all protected remaining-growth claims a
 `minimum_free_bytes` in the existing invocation-bound guard plans/receipts. Do not sum a shared
 threshold once per lane, count the candidate twice, or lower another owner's guard to make it fit.
 Keep this inherited guard constraint separate from the twice-average-century `.jet` safety floor.
+Use the live siblings' thresholds to price their overlap at admission. Set the new worker's
+own lifetime free-space threshold from the range floor and the writes it must protect.
+Copying the full admission requirement into each successor's guard carries expired reservations
+forward and can increase the threshold at every handoff.
 A lane that fits the growth calculation can still trip an existing guard; record the exact
 shortfall and qualify reclamation/offload or a separate reviewed guard handoff before launch.
 Enforce this calculation in actual admission as well as planning, using the same coordinated
