@@ -128,8 +128,8 @@ def main():
     parser.add_argument('mode',choices=('quote','stream'))
     args = parser.parse_args()
     os.umask(0o077)
-    with PRICER.open('rb') as stream:
-        if file_digest(stream,'sha256').hexdigest()!=PRICER_SHA:
+    with PRICER.open('rb') as pricer_file:
+        if file_digest(pricer_file,'sha256').hexdigest()!=PRICER_SHA:
             raise ValueError('different current roster adapter')
     api = runpy.run_path(str(PRICER))
     need = api['need']
