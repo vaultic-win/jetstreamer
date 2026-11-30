@@ -34,6 +34,13 @@ COMMON = RUNTIME / "epoch169-from-73293577-20261129-v1/input-operator-v1/stage.p
 LOCK = Path("/run/horizon-epoch171-to136-g1.operation.lock")
 
 
+def physical_floor(api, directory, roster):
+    source = RUNTIME / "epoch143-fifth-hourly-20261129-v1/parent-operator-v6/compiler_funding.py"
+    need(reference(source)["sha256"] == "c8f3d27737acfeee31efbe35c1a71ce87808575a574cab677ad7461ff184134f",
+         "different qualified physical ledger")
+    return runpy.run_path(str(source))["compiler_disk"](api, directory, roster)
+
+
 def funding(api, info, ram, cpu):
     versions = api["current"]()
     (price_version, directory), (writer_version, _) = versions
@@ -60,10 +67,7 @@ def funding(api, info, ram, cpu):
     fs = os.statvfs("/home/sol")
     mem = next(int(row.split()[1]) * 1024 for row in Path("/proc/meminfo").read_text().splitlines()
                if row.startswith("MemAvailable:"))
-    source = RUNTIME / "epoch143-fifth-hourly-20261129-v1/parent-operator-v6/compiler_funding.py"
-    need(reference(source)["sha256"] == "c8f3d27737acfeee31efbe35c1a71ce87808575a574cab677ad7461ff184134f",
-         "different qualified physical ledger")
-    physical = runpy.run_path(str(source))["compiler_disk"](api, directory, roster)
+    physical = physical_floor(api, directory, roster)
     floor = physical["required"]
     margin = {
         "home": min(roster["available_home"], fs.f_bavail * fs.f_frsize) - floor - (82 << 20) - fixture.HOME_BUDGET,

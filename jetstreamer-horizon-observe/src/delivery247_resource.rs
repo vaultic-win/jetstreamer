@@ -997,8 +997,6 @@ pub(super) fn sample_ordinary(epoch: OrdinaryEpoch, claim: &DeliveryClaim, clock
 #[cfg(test)]
 mod tests {
     use super::*;
-#[path = "../../tools/horizon226_staged_command.rs"]
-mod staged226;
 
     impl OrdinaryEpoch {
         fn digest(self) -> &'static str {
@@ -1038,6 +1036,40 @@ mod staged226;
         assert!(claim.claim_command(epoch, &args, &payload).is_ok());
         let wrong_plan = epoch.argv_for_plan(&"d".repeat(64));
         assert!(claim.claim_command(epoch, &wrong_plan, &payload).is_err());
+    }
+
+    #[test]
+    fn epoch_226_staged_telemetry_requires_the_pinned_resume_command() -> Result<()> {
+        let claim = DeliveryClaim {
+            retry_unit: Some(staged226::UNIT.to_owned()),
+            invocation_id: "b".repeat(32),
+            pid: 17,
+            claim_sha256: "c".repeat(64),
+        };
+        let epoch = OrdinaryEpoch::Current226.select(&claim)?;
+        let plan_sha = "a".repeat(64);
+        let args = epoch.argv_for_plan(&plan_sha);
+        let payload = json!({
+            "epoch": 226,
+            "phase": "upload-readback",
+            "unit": staged226::UNIT,
+            "invocation_id": claim.invocation_id,
+            "evidence": [{}, {}],
+            "expected_exec_start": format!(
+                "{{ path={IMAGE226} ; argv[]={0} ; ignore_errors=no ; start_time=test }}",
+                args.join(" ")
+            ),
+        });
+        assert_eq!(epoch.unit(), staged226::UNIT);
+        assert_eq!(epoch.claim_path(), Path::new(staged226::STATE).join("pipeline-claim.json"));
+        assert_eq!(&args[args.len()-4..], [
+            "--staged-archive-etag", staged226::ETAG, "--staged-archive-bytes",
+            &staged226::LENGTH.to_string(),
+        ]);
+        claim.claim_command(epoch, &args, &payload)?;
+        let legacy = OrdinaryEpoch::Current226.argv_for_plan(&plan_sha);
+        assert!(claim.claim_command(epoch, &legacy, &payload).is_err());
+        Ok(())
     }
 
     #[test]

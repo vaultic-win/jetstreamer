@@ -25,7 +25,11 @@ THIRD_INTERFACE_SHA = "f19919608e702dac163656f5f47be4955118e93cd6a7baa52f3c77d40
 
 
 def event_reader(compact=False, *, interval="fourth"):
-    if interval == "ninth":
+    if interval == "twelfth":
+        from qualify_twelfth162_indexes import BASE as root, INTERFACE, TWELFTH
+        need(compact, "the twelfth interval uses the compact operator")
+        pin, first, last = INTERFACE["sha256"], TWELFTH.boot+1, TWELFTH.last
+    elif interval == "ninth":
         from ninth162_packages import INTERFACE
         from ninth162_scope import BASE as ninth_base, SLOTS
         need(compact, "the ninth interval uses the compact operator")
@@ -84,10 +88,13 @@ def event_reader(compact=False, *, interval="fourth"):
 if __name__ == "__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("invocation")
-    p.add_argument("--interval",choices=("fourth","fifth","fifth-retry","fifth-third","sixth","seventh","ninth"),default="fourth")
+    p.add_argument("--interval",choices=("fourth","fifth","fifth-retry","fifth-third","sixth","seventh","ninth","twelfth"),default="fourth")
     p.add_argument("--transactions",action="store_true")
     args=p.parse_args()
-    if args.interval == "ninth":
+    if args.interval == "twelfth":
+        from qualify_twelfth162_indexes import BASE as root, INTERFACE
+        receivers = [(INTERFACE, True)]
+    elif args.interval == "ninth":
         from ninth162_packages import INTERFACE
         root, receivers = Path(INTERFACE["path"]).parent, [(INTERFACE, True)]
     elif args.interval == "seventh":

@@ -265,7 +265,6 @@ pub(super) fn preparation(n: &mut Native, retry: bool) -> Result<Bound> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::delivery226_stage as staged;
 
     #[test]
     fn delivery_route_pins_upload_name_arguments_and_original_inode_projection() {
