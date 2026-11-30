@@ -14,7 +14,7 @@ from stage_next_hourly170_cadence import lift
 reg, once = shared.reg, shared.once
 third = fourth.previous
 HERE = Path(__file__).resolve().parent
-QA = dict(path=str(fourth.CONTROL/'OBSERVER_QA.json'), sha256='99a0e0634bc42b9044dd2f843f26e3876728e006d69cd02f5abd32feff161479')
+QA = dict(path=str(fourth.CONTROL/'OBSERVER_PHYSICAL_QA.json'), sha256='e970c95d8782cd5649ebb2ba47cbf5f3b223ded253d28a969798e95cc89ee83e')
 SCOPE = dict(path=str(fourth.CONTROL/'RETRY_WRITER_INTERFACE.json'),sha256='98ecf37d5a8a966cf400b1ad9c1f365b271e5a9918680b8cdd3d4bb7cbbf4196')
 ENROLL = '--enroll-fourth-170-from-73794079'
 encoded = shared.encoded
@@ -61,6 +61,8 @@ def price(files,p,receiver,revision):
         k=key.replace('THIRD','FOURTH')
         m=re.search(r'^'+k+r' = (.*)$',adapter,re.M)
         adapter=once(adapter,m[0],k+' = '+repr(pin))
+    adapter=once(adapter,'directory = ROOT/"retry-v4"/"observer-modules"',
+                 'directory = ROOT/"retry-v4"/'+repr(fourth.DEST.name))
     adapter=once(adapter,third.IID,fourth.IID)
     adapter=adapter.replace(third.READY,fourth.READY).replace(third.FAILURE_KEY,fourth.FAILURE_KEY)
     adapter=adapter.replace('third_receiver','fourth_receiver').replace('    retry_receiver(core)','    third_receiver(core)')
@@ -157,7 +159,7 @@ def writer(files,p,modules,revision):
 def derive(p):
     qa=read(QA);receiver=qa['package'];modules=read_package(fourth.DEST,receiver['sha256'])
     need(qa['interface']==SCOPE and qa['drain']==fourth.DRAIN and qa['producer_started'] is False
-         and modules==fourth.members(SCOPE),'different qualified fourth receiver')
+         and qa['verifies_physical_guard_and_overlap'] and modules==fourth.members(SCOPE),'different qualified fourth receiver')
     revision=git(HERE.parents[1],'rev-parse','HEAD').decode().strip()
     proposals=dict(price=price(read_package(p.price(),p.price_seal['sha256']),p,receiver,revision),
         writer=writer(read_package(p.writer(),p.writer_seal['sha256']),p,modules,revision))
