@@ -117,6 +117,33 @@ def physical_members(files):
     return dict(files, **{'stage.py':stage.encode()})
 
 
+def prefetch_members(files):
+    files = physical_members(files)
+    stage = files['stage.py'].decode()
+    begin = stage.index('    actors=[r for r in q["base_169"]')
+    end = stage.index('    joint=q["fifth162_simultaneous_runways"]', begin)
+    live = stage[begin:end]
+    closed = '''    if lane["phase"] == "terminal":
+        proof = read(ref(P/"PREDECESSOR_CUSTODY.json"))
+        terminal = read(proof["terminal"])
+        need(lane["writer_enrolled"] and lane["charged"] and owner["phase"]=="terminal"
+             and owner["invocation_id"]==proof["producer_invocation"]==IID
+             and owner["lease"]==proof["lease"]==custody["lease"]
+             and owner["actor"]==proof["held"]==terminal["held"]==custody["held"]
+             and proof["grant"]==terminal["grant"]==custody["grant"]
+             and owner["terminal"]==terminal["pid1"] and terminal["private_checkpoint_matched"]
+             and not owner["unit"]["ControlGroup"] and lane["resident_bytes"]==lane["additional_ram"]==0
+             and not any(a["epoch"]==169 for a in q["base_169"]["native"]["observed_actors"]),
+             "different closed predecessor, custody, or remaining 169 owner")
+    else:
+'''
+    stage = stage[:begin] + closed + ''.join('    '+line for line in live.splitlines(True)) + stage[end:]
+    old = "OP = ROOT/'input-prefetch-v2'"
+    need(stage.count(old) == 1, 'different prefetch destination')
+    stage = stage.replace(old, "OP = ROOT/'input-prefetch-v3'")
+    return dict(files, **{'stage.py':stage.encode()})
+
+
 def main():
     need(os.geteuid()==0 and __debug__, 'validated input owner required')
     os.umask(0o077)
@@ -142,7 +169,7 @@ def main():
 
 if __name__=='__main__':
     if sys.argv[1:] == ['prefetch']:
-        print(json.dumps(prefetch.main(sys.modules[__name__], physical_members)))
+        print(json.dumps(prefetch.main(sys.modules[__name__], prefetch_members, version=3)))
     elif sys.argv[1:] == ['close']:
         print(json.dumps(main()))
     else:
