@@ -131,16 +131,32 @@ def phase_progress_row(lane):
             f'<span>{percent}<span class="progress-details"> · {description}</span></span></p>')
 
 
-def lane_card(lane):
+def run_timing(lane, sample):
+    if lane.get("started_at") is not None:
+        started = stamp(lane["started_at"])
+        if started > sample:
+            raise ValueError("Lane starts after the observation")
+        elapsed = int((sample - started).total_seconds())
+    else:
+        elapsed = lane.get("elapsed_seconds")
+        if elapsed is None:
+            return '<span class="running">Runtime pending</span>'
+        if type(elapsed) is not int or elapsed < 0:
+            raise ValueError("Invalid sampled lane runtime")
+        started = sample - timedelta(seconds=elapsed)
+    clock = started.strftime("%H:%M UTC")
+    if started.date() != sample.date():
+        clock = day(started) + " · " + clock
+    return (f'<span class="running">This run {elapsed_label(elapsed)}</span>'
+            f'<span class="run-start">Started {when(started, clock)}</span>')
+
+
+def lane_card(lane, sample):
     epoch = int(lane["epoch"])
     state = lane["state"]
     tone = {"Progressing": "go", "Waiting": "wait", "Stalled": "stop", "Blocked": "stop"}.get(state, "")
     slot = f'{int(lane["slot"]):,}' if lane["slot"] is not None else "Pending"
     eta = when(stamp(lane["eta"])) if lane.get("eta") else "Pending"
-    elapsed = lane.get("elapsed_seconds")
-    if elapsed is not None and (type(elapsed) is not int or elapsed < 0):
-        raise ValueError("Invalid sampled lane runtime")
-    running = "Runtime pending" if elapsed is None else elapsed_label(elapsed) + " running"
     epoch_age = lane.get("epoch_age_seconds")
     age_detail = ""
     if epoch_age is not None:
@@ -153,7 +169,7 @@ def lane_card(lane):
     attention = "".join(f'<p class="lane-attention">{escape(note)}</p>' for note in notices if note)
     return f'''<article class="lane" aria-label="Epoch {epoch}">
 <div><div class="lane-top"><h3>Epoch {epoch}</h3><span class="state {tone}">{escape(state)}</span></div>
-<div class="lane-phase"><span class="phase">{escape(lane["work"])}</span><span class="running">{running}</span>{age_detail}</div>
+<div class="lane-phase"><span class="phase">{escape(lane["work"])}</span>{run_timing(lane, sample)}{age_detail}</div>
 {epoch_progress_track(lane)}
 {phase_progress_row(lane)}{attention}</div>
 <dl><dt>Slot</dt><dd>{slot}</dd><dt>Archive ETA</dt><dd>{eta}</dd></dl></article>'''
@@ -411,7 +427,7 @@ def render(data):
         range_eta=eta, pace=rate_html, disk=disk_chart(disk),
         curve=arrival_chart(pairs, estimates, sample, total), arrivals=forecast_rail(estimates, sample),
         lane_usage=lane_usage(len(lanes), safe_host, expected), lane_count=len(lanes),
-        cards="".join(lane_card(lane) for lane in lanes) or '<p class="empty">No active replay lanes.</p>',
+        cards="".join(lane_card(lane, sample) for lane in lanes) or '<p class="empty">No active replay lanes.</p>',
     )
 
 

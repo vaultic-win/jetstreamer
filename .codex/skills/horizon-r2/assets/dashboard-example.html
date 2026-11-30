@@ -186,7 +186,8 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
 }
 
 .lane-phase {display:flex;align-items:baseline;justify-content:space-between;gap:.1rem .4rem;flex-wrap:wrap}
-.lane-phase .running,.lane-phase .epoch-age,.lane-track span,.lane-phase-progress {font-size:.76rem;color:var(--muted);white-space:nowrap}
+.lane-phase .running,.lane-phase .run-start,.lane-phase .epoch-age,.lane-track span,.lane-phase-progress {font-size:.76rem;color:var(--muted);white-space:nowrap}
+.lane-phase .run-start {white-space:normal}
 .lane-track,.lane-phase-progress {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:.1rem .25rem}
 .lane-track {margin:.18rem 0 .08rem}
 .lane-track span {font-weight:620;color:var(--ink)}
@@ -202,7 +203,7 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
 .phase-meter progress:indeterminate {background:repeating-linear-gradient(120deg,var(--track) 0 5px,var(--quiet) 5px 7px)}
 .phase-meter progress:indeterminate::-webkit-progress-bar {background:transparent}
 @media (min-width:45rem) and (max-height:38rem) {
-  .lane-phase,.lane-phase .running,.lane-phase .epoch-age,.lane .phase,.lane-track span,.lane-phase-progress,.lane-attention {font-size:.75rem;line-height:1.22}
+  .lane-phase,.lane-phase .running,.lane-phase .run-start,.lane-phase .epoch-age,.lane .phase,.lane-track span,.lane-phase-progress,.lane-attention {font-size:.75rem;line-height:1.22}
   .lane-track {margin:.13rem 0 .03rem}
   .phase-meters {margin-bottom:.05rem}
   .plot-field {height:clamp(5.15rem,17vh,8rem)}
@@ -234,7 +235,7 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
 }
 </style></head>
 <body><main><header class="mast"><h1><i class="brand" aria-hidden="true"></i>Horizon <span class="host">Anza</span></h1>
-<p class="stamp">Updated <time datetime="2026-11-29T23:48:08+00:00" title="2026-11-29 23:48 UTC">Nov 29 · 23:48 UTC</time><span class="sep" aria-hidden="true"></span>30 min cadence</p></header>
+<p class="stamp">Observed <time datetime="2026-11-29T23:48:08+00:00" title="2026-11-29 23:48 UTC">Nov 29 · 23:48 UTC</time><span class="sep" aria-hidden="true"></span>30 min cadence</p></header>
 <div class="summary"><div><h2>Epochs 101–200</h2><p class="count"><strong>73%</strong><span>73 of 100 on R2</span></p><progress value="73" max="100" aria-label="Epochs published to R2"></progress></div>
 <div><p class="metric-label">Range ETA</p><p class="eta-big"><time datetime="2026-12-21T01:39:19.814975+00:00" title="2026-12-21 01:39 UTC">Dec 21</time> <span>01:39 UTC</span></p><p class="pace" title="Pace fitted to all 73 R2 archive and checksum landing times">1.23 epochs/day <span class="rate-divider">·</span> <span class="rate-part">27 remaining</span></p></div>
 <section class="disk" aria-labelledby="disk-heading">
@@ -262,12 +263,12 @@ aria-label="Cumulative epochs: 69 before the 30-day window, 73 verified now, 93 
 </section>
 <section class="lane-section" aria-labelledby="lane-heading"><div class="section-head"><h2 id="lane-heading">Active lanes <span class="lane-usage" title="2 active, Anza target 5 replay lanes"><b aria-label="2 active, Anza target 5 replay lanes">2 / 5</b><span class="lane-meter" aria-hidden="true"><i class="filled"></i><i class="filled"></i><i></i><i></i><i></i></span></span></h2><span class="section-note">Lane status · UTC</span></div><div class="lanes" data-count="2"><article class="lane" aria-label="Epoch 146">
 <div><div class="lane-top"><h3>Epoch 146</h3><span class="state go">Progressing</span></div>
-<div class="lane-phase"><span class="phase">Full epoch replay</span><span class="running">75h 54m running</span></div>
+<div class="lane-phase"><span class="phase">Full epoch replay</span><span class="running">This run 75h 54m</span><span class="run-start">Started <time datetime="2026-11-26T19:53:47+00:00" title="2026-11-26 19:53 UTC">Nov 26 · 19:53 UTC</time></span></div>
 <div class="lane-track" title="Calibrated weights 95.36% replay and 4.64% verification"><span>Epoch progress</span><span>≈67.9%</span></div><div class="phase-meters"><div class="phase-meter replay"><span>Replay</span><span>71.2%</span><progress value="307741" max="432000" aria-label="Epoch 146 replay progress" aria-valuetext="71.2%"></progress></div><div class="phase-meter verification"><span>Verification</span><span>0%</span><progress value="0" max="1" aria-label="Epoch 146 verification progress" aria-valuetext="0%"></progress></div></div>
 </div>
 <dl><dt>Slot</dt><dd>63,379,740</dd><dt>Archive ETA</dt><dd><time datetime="2026-12-02T17:22:34.549000+00:00" title="2026-12-02 17:22 UTC">Dec 2 · 17:22</time></dd></dl></article><article class="lane" aria-label="Epoch 162">
 <div><div class="lane-top"><h3>Epoch 162</h3><span class="state go">Progressing</span></div>
-<div class="lane-phase"><span class="phase">Interval replay</span><span class="running">38m running</span></div>
+<div class="lane-phase"><span class="phase">Interval replay</span><span class="running">This run 38m</span><span class="run-start">Started <time datetime="2026-11-29T23:09:31+00:00" title="2026-11-29 23:09 UTC">23:09 UTC</time></span></div>
 <div class="lane-track" title="Calibrated weights 95.36% replay and 4.64% verification · Includes private checkpoint slots. Full archive replay may repeat this work."><span>Epoch progress</span><span>≈11.4%</span></div><div class="phase-meters"><div class="phase-meter replay"><span>Replay</span><span>12%</span><progress value="51731" max="432000" aria-label="Epoch 162 replay progress" aria-valuetext="12%"></progress></div><div class="phase-meter verification"><span>Verification</span><span>0%</span><progress value="0" max="1" aria-label="Epoch 162 verification progress" aria-valuetext="0%"></progress></div></div>
 <p class="lane-phase-progress" title="2,774 of 7,063 slots · 70,032,961–70,040,023"><span>Interval progress</span><span>39.2%<span class="progress-details"> · 2,774 of 7,063 slots · 70,032,961–70,040,023</span></span></p></div>
 <dl><dt>Slot</dt><dd>70,035,734</dd><dt>Archive ETA</dt><dd><time datetime="2026-12-05T11:25:46.090000+00:00" title="2026-12-05 11:25 UTC">Dec 5 · 11:25</time></dd></dl></article></div></section>

@@ -186,7 +186,8 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
 }
 
 .lane-phase {display:flex;align-items:baseline;justify-content:space-between;gap:.1rem .4rem;flex-wrap:wrap}
-.lane-phase .running,.lane-phase .epoch-age,.lane-track span,.lane-phase-progress {font-size:.76rem;color:var(--muted);white-space:nowrap}
+.lane-phase .running,.lane-phase .run-start,.lane-phase .epoch-age,.lane-track span,.lane-phase-progress {font-size:.76rem;color:var(--muted);white-space:nowrap}
+.lane-phase .run-start {white-space:normal}
 .lane-track,.lane-phase-progress {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:.1rem .25rem}
 .lane-track {margin:.18rem 0 .08rem}
 .lane-track span {font-weight:620;color:var(--ink)}
@@ -202,7 +203,7 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
 .phase-meter progress:indeterminate {background:repeating-linear-gradient(120deg,var(--track) 0 5px,var(--quiet) 5px 7px)}
 .phase-meter progress:indeterminate::-webkit-progress-bar {background:transparent}
 @media (min-width:45rem) and (max-height:38rem) {
-  .lane-phase,.lane-phase .running,.lane-phase .epoch-age,.lane .phase,.lane-track span,.lane-phase-progress,.lane-attention {font-size:.75rem;line-height:1.22}
+  .lane-phase,.lane-phase .running,.lane-phase .run-start,.lane-phase .epoch-age,.lane .phase,.lane-track span,.lane-phase-progress,.lane-attention {font-size:.75rem;line-height:1.22}
   .lane-track {margin:.13rem 0 .03rem}
   .phase-meters {margin-bottom:.05rem}
   .plot-field {height:clamp(5.15rem,17vh,8rem)}
@@ -234,7 +235,7 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
 }
 </style></head>
 <body><main><header class="mast"><h1><i class="brand" aria-hidden="true"></i>Horizon <span class="host">${host}</span></h1>
-<p class="stamp">Updated ${observation}<span class="sep" aria-hidden="true"></span>30 min cadence</p></header>
+<p class="stamp">Observed ${observation}<span class="sep" aria-hidden="true"></span>30 min cadence</p></header>
 <div class="summary"><div><h2>Epochs ${epoch_range}</h2><p class="count"><strong>${percent}%</strong><span>${ready} of ${total} on R2</span></p><progress value="${ready}" max="${total}" aria-label="Epochs published to R2"></progress></div>
 <div><p class="metric-label">Range ETA</p><p class="eta-big">${range_eta}</p><p class="pace" title="Pace fitted to all ${ready} R2 archive and checksum landing times">${pace}</p></div>
 ${disk}</div>

@@ -35,7 +35,7 @@ The following example shows one verified landing and one active lane on a two-la
   "lanes": [{
     "epoch": 302, "state": "Progressing", "work": "Full epoch replay",
     "slot": 130568399, "through": 130895999, "progress_first": 130464000,
-    "progress_last": 130895999, "elapsed_seconds": 7200, "epoch_age_seconds": 39600,
+    "progress_last": 130895999, "started_at": "2026-11-29T18:48:08Z", "epoch_age_seconds": 39600,
     "eta": "2026-11-30T02:00:00Z",
     "epoch_progress": {
       "typical_total_seconds": 17397,
@@ -93,7 +93,10 @@ document rendered from the server’s latest accepted sample.
   With inclusive admitted bounds `[first, last]` and a measured slot `s` between `first - 1`
   and `last`, use `(s - first + 1) / (last - first + 1)`. Show the measured counts or bounds
   in the detail. Leave the secondary fraction pending when its measurement is unavailable.
-  Keep the elapsed runtime tied to the sampled producer invocation. Optionally supply
+  Bind `started_at` to the producer invocation executing at `sampled_at`. The card displays
+  its UTC start and calculates **This run** from those timestamps. A new checkpoint worker
+  gets its own start. A finished worker leaves the active list at the next observation.
+  Older collectors can supply `elapsed_seconds` measured at that same sample. Optionally supply
   `epoch_age_seconds` from the first evidenced work on the epoch and a short `attention`
   string describing an actionable status. **Archive ETA** still refers to a verified landing.
 - **Review slow lanes at each update.** Compare whole-epoch progress and wall age across
@@ -118,6 +121,13 @@ document rendered from the server’s latest accepted sample.
   dark modes. Exercise empty and full lane capacity, clustered forecasts and overdue estimates.
   Check that the curve meets the authenticated ready count at the observation, that hover and
   keyboard focus identify the epochs, and that lane labels and disk values remain readable.
+
+At every new observation, rebuild all fields from its inputs, including lane membership, phase,
+slot, both progress bars, runtime, epoch age, ETA, arrivals and disk space. Recalculate relative
+times against that observation. Use pending for unavailable active measurements. A presentation
+edit of the same observation keeps its original clock. Check two successive samples of one
+invocation and a checkpoint handoff: the start stays fixed as its runtime advances, then changes
+when the successor takes over. Check that the published sample time and bytes match the render.
 
 Reuse the range’s existing 30-minute cadence. Compare the latest accepted document with this
 publisher’s current board. If it differs, publish once at the revision obtained from the scoped
