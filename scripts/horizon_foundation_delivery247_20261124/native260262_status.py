@@ -23,6 +23,7 @@ CONTROL = V / "horizon-seven-publication-controller-v222"
 STATUS = Path("/home/ubuntu/.jetstreamer-private/r2-status-receipts")
 INITIAL = V / "horizon-native260262-status-activation-v1"
 DELIVERY262 = V / "horizon262-current-reader-delivery-v1"
+TIMEOUT226 = V / "horizon226-reader-timeout-status-v1"
 BASELINE = {
     "path": str(V / "horizon252-status-delivery-baseline-v1/timing.json"),
     "sha256": "6d5803578f0863c7fc26d25db06b919a1c0f6889c28cbf7dd7650372dced91cd",
@@ -32,6 +33,9 @@ FIELDS = ["ActiveState", "SubState", "MainPID", "InvocationID", "NRestarts",
 
 
 def adopt(statuses):
+    # An earlier invocation of this adapter may have retained a terminal
+    # delivery status. Revalidate its owner before the next adoption.
+    LANES.pop(226, None)
     for epoch in LANES:
         path = INITIAL / str(epoch) / "completion.json"
         if epoch not in statuses and path.is_file():
@@ -47,6 +51,28 @@ def adopt(statuses):
     adopt_delivery_phase(statuses)
     adopt_delivery_repair(statuses)
     adopt_226_delivery(statuses)
+    adopt_226_timeout(statuses)
+
+    adopt_271_failure(statuses)
+
+
+def adopt_271_failure(statuses):
+    event = V / "horizon271-v1814-tail-instruction-failure-v1/canonical-status/completion.json"
+    if 271 not in statuses or not event.is_file():
+        return
+    recent = ref(event)
+    assert recent["sha256"] == "2c5335b8f17ac12789080af33005d2f081a41bf73327358e85d9c45a438677f1"
+    update = bound(recent)
+    intent = bound(update["intent"])
+    prior = bound(statuses[271])
+    if prior != bound(intent["previous"]):
+        return
+    assert update["authenticated_exact_byte_readback"]
+    assert update["key"] == prior["key"] == "epoch-271.epoch-status.json"
+    assert intent["owner"]["controller"] == os.environ["CODEX_THREAD_ID"]
+    payload = bound(update["readback"])
+    assert payload == intent["payload"] and payload["epoch"] == 271 and payload["phase"] == "verification"
+    statuses[271] = recent
 
 
 def adopt_226_delivery(statuses):
@@ -76,6 +102,40 @@ def adopt_226_delivery(statuses):
     else:
         assert prior["key"] == receipt["key"]
         assert bound(prior["readback"])["sampled_at_utc"] >= payload["sampled_at_utc"]
+
+
+def adopt_226_timeout(statuses):
+    path = TIMEOUT226 / "completion.json"
+    if 226 not in statuses or not path.is_file():
+        return
+    from delivery261 import configuration, registered
+
+    registration = registered(226)
+    if registration is None or configuration(registration, 226) is not None:
+        return
+    claim_ref, claim, _ = registration
+    update = ref(path)
+    receipt = bound(update)
+    intent = bound(receipt["intent"])
+    previous = bound(statuses[226])
+    terminal = intent["terminal_state"]
+    assert intent["schema"] == "foundation-epoch226-reader-timeout-status-v1"
+    assert intent["terminal_claim"] == claim_ref
+    assert terminal["InvocationID"] == claim["invocation_id"]
+    assert terminal["ActiveState"] == "failed" and terminal["Result"] == "timeout"
+    assert terminal["MainPID"] == terminal["ControlPID"] == "0"
+    assert not terminal["Job"] and not terminal["ControlGroup"]
+    assert props(claim["unit"], list(terminal)) == terminal
+    assert receipt["authenticated_exact_byte_readback"] and not receipt["archive_or_sidecar_mutation"]
+    assert receipt["key"] == previous["key"] == "epoch-226.epoch-status.json"
+    payload = bound(receipt["readback"])
+    assert payload == intent["payload"] and payload["epoch"] == 226 and payload["phase"] == "verification"
+    if previous != receipt and previous != bound(intent["previous"]):
+        return
+    statuses[226] = update
+    # The cadence's native status branch carries forward the repair receipt
+    # when a scoped epoch has no live replay or delivery.
+    LANES[226] = None
 
 
 def adopt_delivery_phase(statuses):

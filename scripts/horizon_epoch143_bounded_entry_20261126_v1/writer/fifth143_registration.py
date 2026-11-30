@@ -45,7 +45,7 @@ def static_inputs(smoke):
     if smoke:
         # A never-installed source-test binding exercises the actual idle catalog. It cannot be issued.
         dummy = {"path":str(route.BASE/"UNQUALIFIED_SOURCE_TEST.json"),"sha256":"a"*64}
-        static = dict(contract=dummy,operator=dummy,inputs=route.ACCEPTED)
+        static = dict(contract=dict(dummy,path=str(route.BASE/"contract-v1/LAUNCH_PROFILE.json")),operator=dummy,inputs=route.ACCEPTED)
         old = {n:Path(sealed_member(route.OLD_OPERATOR,n)["path"]).read_text()
                for n in ("launch_fourth_hourly143.py","fourth143_guard.py","capture_fourth_hourly143.py")}
         return static,route.members(old)["fifth143_guard.py"]
@@ -135,7 +135,15 @@ def qualify(current, rev, smoke):
          "different incumbent or newly charged idle worker")
     price_result = dict(phase=whole["fifth_hourly_143_accounting"],fleet=whole["fleet"],
                         existing=whole["base_169"]["native"]["observed_actors"])
-    if not smoke:
+    if smoke:
+        calc=runpy.run_path(str(Path(p["path"]).parent/"fifth143_runway.py"))
+        budget, evaluated=calc["physical_admission"](whole,"prestart",None,60<<30,28_800)
+        need(budget["candidate"]==(60<<30)+(64<<20) and budget["guard_floor"]==budget["inventory"]["minimum"]
+             and {a["unit"] for a in budget["active"]}=={a["unit"] for a in price_result["existing"]},
+             "wrong lifetime reservation or omitted sibling")
+        price_result.update(prospective_upper_bound_only=True,physical=budget,
+                            read_time_home_margin=evaluated["home_margin"],read_time_ram_margin=evaluated["ram_margin"])
+    else:
         q = invoke(p,"fifth143_roster")
         row = q["fifth_hourly_143_accounting"]
         disk = q["fifth143_physical"]
