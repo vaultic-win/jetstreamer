@@ -107,6 +107,10 @@ def cycle(text, number):
     point = "                need(ready[key] == hourly170_from_73794079_status.INTERFACE, 'unregistered private 170 receiver')"
     text = once(text,point,f'                if FAILED166_VERSION >= {after}:\n                    key = {third.READY!r}\n'+point)
     point = "    if FAILED166_VERSION >= 107 and len(sys.argv) == 4 and sys.argv[1] == '--enroll-retry-170-from-73794079':"
+    module_check = '        for module in modules:'
+    text = once(text,module_check,f'        if FAILED166_VERSION >= {after}:\n'
+                '            previous = hourly170_from_73794079_status.history\n'
+                '            modules.extend([previous, previous.contract, previous.gap])\n'+module_check)
     start = text.index(point)
     end = text.index('        return\n',start)+len('        return\n')
     previous = text[start:end]
