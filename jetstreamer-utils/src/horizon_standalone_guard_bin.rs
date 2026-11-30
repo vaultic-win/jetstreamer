@@ -23,6 +23,9 @@ mod handoff;
 mod native227;
 #[path = "horizon_standalone_guard_root.rs"]
 mod root_budget;
+#[cfg(feature = "epoch227-split-layout-check")]
+#[path = "horizon_standalone_guard_split227.rs"]
+mod split227;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -880,16 +883,16 @@ fn validate_plan(plan: &Plan) -> Result<()> {
 fn run() -> Result<()> {
     ensure!(unsafe { libc::geteuid() } == 0, "guard requires root");
     let args: Vec<_> = env::args().collect();
+    let mode = args.get(6).map(String::as_str);
+    let split_layout = cfg!(feature = "epoch227-split-layout-check")
+        && mode == Some("--check-epoch227-split-layout");
     ensure!(
-        (args.len() == 6
-            || (args.len() == 7
-                && matches!(
-                    args[6].as_str(),
-                    "--root-capability-only" | "--validate-plan-only"
-                )))
+        (6..=7).contains(&args.len())
+            && (matches!(mode, None | Some("--root-capability-only" | "--validate-plan-only")) || split_layout)
             && args[2] == "--plan-sha256"
             && args[4] == "--self-sha256",
-        "usage: guard PLAN --plan-sha256 HEX --self-sha256 HEX [--root-capability-only]"
+        "usage: guard PLAN --plan-sha256 HEX --self-sha256 HEX [--root-capability-only | --validate-plan-only{}]",
+        if cfg!(feature = "epoch227-split-layout-check") { " | --check-epoch227-split-layout" } else { "" }
     );
     let capability_only = args.get(6).is_some_and(|a| a == "--root-capability-only");
     ensure!(digest(&args[3]) && digest(&args[5]), "invalid digest");
@@ -900,6 +903,10 @@ fn run() -> Result<()> {
     );
     let bytes = read_private(Path::new(&args[1]))?;
     ensure!(sha(&bytes) == args[3], "guard plan digest mismatch");
+    #[cfg(feature = "epoch227-split-layout-check")]
+    if split_layout {
+        return split227::check(&bytes, &args[3], &args[5]);
+    }
     let plan: Plan = serde_json::from_slice(&bytes)?;
     validate_plan(&plan)?;
     if args.get(6).is_some_and(|a| a == "--validate-plan-only") {
