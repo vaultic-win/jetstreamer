@@ -101,6 +101,10 @@ def static(completed, api, job, summary, save, *, route):
     plan = dict(schema="jetstreamer-horizon-standalone-guard-plan-v1",unit=route.unit,worker_root=str(route.run),
                 receipt_directory=str(base/"guard-receipts"),filesystem="/home/sol",invocation_id="1"*32,
                 maximum_worker_vmas=3500000,minimum_free_bytes=floor,maximum_root_physical_bytes=cap)
+    if hasattr(route, "physical_budget"):
+        budget = route.physical_budget()
+        floor = budget["minimum"]
+        plan.update(minimum_free_bytes=floor, archive_inventory=budget["inventory"])
     cases = []
     for name, delta in [("exact",{}),("foreign-unit",{"unit":route.unit.replace("v1","v9")}),
                         ("previous-unit",{"unit":route.previous_unit}),("other-root",{"worker_root":str(route.run)+"-other"}),

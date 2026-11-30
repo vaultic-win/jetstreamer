@@ -21,7 +21,7 @@ from stage_adjacent_hourly170 import persist_members
 from derive143_bootstrap_retry import read_package
 
 
-def revision(retry=False,third=False,following=False,postguard=False,after_73279774=False,after_73286733=False,after_73293577=False,after_73300335=False,after_73307237=False):
+def revision(retry=False,third=False,following=False,postguard=False,after_73279774=False,after_73286733=False,after_73293577=False,after_73300335=False,after_73307237=False,after_73314141=False):
     repo=HERE.parents[1]
     rev=git(repo,'rev-parse','HEAD').decode().strip()
     git(repo,'merge-base','--is-ancestor',rev,'origin/account-updates')
@@ -62,6 +62,11 @@ def revision(retry=False,third=False,following=False,postguard=False,after_73279
         files += [HERE/name for name in ("checkpoint169_after_73307237.py","registered169_after_73307237.py",
                   "price169_after_73307237.py","writer169_after_73307237.py","check169_after_73307237.py",
                   "stage169_after_73307237.py","input169_after_73307237.py","native169_after_73307237.py")]
+    if after_73314141:
+        files += [HERE/name for name in ("checkpoint169_after_73314141.py","registered169_after_73314141.py",
+                   "price169_after_73314141.py","writer169_after_73314141.py","check169_after_73314141.py",
+                   "physical169_checkpoint.py","checkpoint169_archive_guard.py")]
+        files += [HERE.parent/"horizon_epoch170_checkpoint_suffix"/name for name in ("physical170_price.py","following_prepare.py")]
     for path in files:
         need(git(repo,'show',rev+':'+str(path.relative_to(repo)))==path.read_bytes(),'unpublished '+path.name)
     return rev
@@ -119,7 +124,9 @@ def stage(component, contract, current, rev, directory, *, expected=None):
         need(key+'_interface' not in ledger,'checkpoint price already exists in the parent')
         inherited=read_package(pdir,prior['sha256'])
         backend = price
-        if getattr(contract,'after_73307237',False):
+        if getattr(contract,'after_73314141',False):
+            import price169_after_73314141 as backend
+        elif getattr(contract,'after_73307237',False):
             import price169_after_73307237 as backend
         elif getattr(contract,'after_73300335',False):
             import price169_after_73300335 as backend
@@ -143,7 +150,9 @@ def stage(component, contract, current, rev, directory, *, expected=None):
         old=Path(ready['package']['path']).parent
         inherited=read_package(old,ready['package']['sha256'])
         backend = writer
-        if getattr(contract,'after_73307237',False):
+        if getattr(contract,'after_73314141',False):
+            import writer169_after_73314141 as backend
+        elif getattr(contract,'after_73307237',False):
             import writer169_after_73307237 as backend
         elif getattr(contract,'after_73300335',False):
             import writer169_after_73300335 as backend
@@ -290,6 +299,7 @@ def main():
     cli=argparse.ArgumentParser(description=__doc__)
     cli.add_argument('mode',choices=('fixture','issue-price','issue-writer','ready','quote','enroll','launch'))
     attempts=cli.add_mutually_exclusive_group()
+    attempts.add_argument('--after-73314141',action='store_true',help='register the successor with the range archive guard')
     attempts.add_argument('--after-73307237',action='store_true',help='register the interval after checkpoint 73,307,237')
     attempts.add_argument('--after-73300335',action='store_true',help='register the interval after the completed 73,300,335 checkpoint')
     attempts.add_argument('--after-73293577',action='store_true',help='register the interval after the completed 73,293,577 checkpoint')
@@ -306,12 +316,14 @@ def main():
     args=cli.parse_args()
     need(os.geteuid()==0 and __debug__,'validated root context required')
     os.umask(0o077)
-    after_completed = args.after_73279774 or args.after_73286733 or args.after_73293577 or args.after_73300335 or args.after_73307237
+    after_completed = args.after_73279774 or args.after_73286733 or args.after_73293577 or args.after_73300335 or args.after_73307237 or args.after_73314141
     rev=revision(args.retry or args.third,args.third,args.after_73272879 or args.after_73272879_guard or after_completed,
-                 args.after_73272879_guard or after_completed,after_completed,args.after_73286733 or args.after_73293577 or args.after_73300335 or args.after_73307237,
-                 args.after_73293577 or args.after_73300335 or args.after_73307237,args.after_73300335 or args.after_73307237,args.after_73307237)
+                 args.after_73272879_guard or after_completed,after_completed,args.after_73286733 or args.after_73293577 or args.after_73300335 or args.after_73307237 or args.after_73314141,
+                 args.after_73293577 or args.after_73300335 or args.after_73307237 or args.after_73314141,args.after_73300335 or args.after_73307237 or args.after_73314141,args.after_73307237 or args.after_73314141,args.after_73314141)
     registration=reg
-    if args.after_73307237:
+    if args.after_73314141:
+        import registered169_after_73314141 as registration
+    elif args.after_73307237:
         import registered169_after_73307237 as registration
     elif args.after_73300335:
         import registered169_after_73300335 as registration
