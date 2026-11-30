@@ -62,11 +62,15 @@ fn check_custody(custody: &Value, launch: &Bound, park: &Bound, admission: &Boun
 
 pub(super) async fn run(value: Value, spec: &Bound) -> Result<()> {
     let plan: Recheck = serde_json::from_value(value)?;
-    let root = Path::new(ROOT);
     ensure!(
-        plan.schema == SCHEMA && plan.launch.path == root.join("launch.json"),
-        "foreign epoch 260 custody recheck plan or launch path"
+        plan.schema == SCHEMA,
+        "foreign epoch 260 custody recheck plan"
     );
+    let scope = [ORIGINAL, RETRY]
+        .into_iter()
+        .find(|s| plan.launch.path == Path::new(s.root).join("launch.json"))
+        .context("foreign epoch 260 custody recheck launch")?;
+    let root = Path::new(scope.root);
     mapping(&plan.mapping)?;
     let launch = saved(&plan.launch)?;
     let park: Bound = serde_json::from_value(launch["plan"].clone())?;
@@ -89,7 +93,7 @@ pub(super) async fn run(value: Value, spec: &Bound) -> Result<()> {
             && json!(parked.mapping) == json!(plan.mapping)
             && json!(parked.admission) == json!(admission)
             && booking["schema"] == roster::ADMISSION_SCHEMA
-            && booking["unit"] == UNIT
+            && booking["unit"] == scope.unit
             && booking["source"] == json!(binding(STAGED))
             && booking["retirement_authorized"] == false
             && booking["publication_authorized"] == false,
@@ -105,8 +109,8 @@ pub(super) async fn run(value: Value, spec: &Bound) -> Result<()> {
         .and_then(|v| v.parse::<u32>().ok())
         .filter(|pid| *pid > 1)
         .context("invalid registered park PID")?;
-    check_launch(&launch, &park, &admission, iid, pid)?;
-    let terminal = closure::successful_drained_service(UNIT, iid)?;
+    check_launch(&launch, &park, &admission, iid, pid, scope)?;
+    let terminal = closure::successful_drained_service(scope.unit, iid)?;
     let original: Stamp = serde_json::from_value(custody["source_identity"].clone())?;
     validate_input(
         &saved(&binding(STAGED))?,
@@ -117,7 +121,23 @@ pub(super) async fn run(value: Value, spec: &Bound) -> Result<()> {
     let (etag, length, sha) = manifest_pin(manifest)?;
     let intent = intent_binding(sha, length)?;
     saved(&intent)?;
-    let key = retained_key()?;
+    let key = if scope == RETRY {
+        ensure!(
+            custody["retry"] == retry::evidence()?,
+            "epoch 260 retry custody is missing its original wire/key evidence"
+        );
+        ensure!(
+            sha == retry::WIRE_SHA && length == retry::WIRE_BYTES,
+            "epoch 260 retry custody refers to a different ciphertext"
+        );
+        retry::original_key()?
+    } else {
+        ensure!(
+            custody.get("retry").is_none(),
+            "foreign retry evidence on the original 260 park"
+        );
+        retained_key()?
+    };
     ensure!(
         key == custody["retained_key"],
         "epoch 260 decryption key identity differs"

@@ -7,6 +7,23 @@ use std::os::unix::fs::DirBuilderExt;
 
 #[path = "holding_foundation_bootstrap260_recheck.rs"]
 mod recheck;
+#[path = "holding_foundation_bootstrap260_retry.rs"]
+mod retry;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Scope {
+    root: &'static str,
+    unit: &'static str,
+}
+
+const ORIGINAL: Scope = Scope {
+    root: ROOT,
+    unit: UNIT,
+};
+const RETRY: Scope = Scope {
+    root: roster::RETRY_ROOT,
+    unit: roster::RETRY_UNIT,
+};
 
 const CHECK: &str = "holding-foundation-260-bootstrap-check";
 const TMPFS: &str = "/tmp/foundation-260-bootstrap-custody";
@@ -62,7 +79,7 @@ fn binding((path, sha): (&str, &str)) -> Bound {
 }
 
 pub(super) fn command(action: &str) -> bool {
-    matches!(action, CHECK | PARK | recheck::ACTION)
+    matches!(action, CHECK | PARK | recheck::ACTION | retry::ACTION)
 }
 
 #[derive(Deserialize)]
@@ -133,30 +150,42 @@ fn closed_source() -> Result<Stamp> {
         terminal["state"] == "local-cohort-committed"
             && terminal["epoch"] == 260
             && terminal["unit"] == PRODUCER
-            && terminal["invocation_id"] == PRODUCER_IID
-            && drain["schema"] == "foundation-epoch260-committed-guard-drain-v1"
+            && terminal["invocation_id"] == PRODUCER_IID,
+        "epoch 260 replay terminal or producer invocation changed"
+    );
+    ensure!(
+        drain["schema"] == "foundation-epoch260-committed-guard-drain-v1"
             && drain["producer"]["invocation_id"] == PRODUCER_IID
             && drain["producer"]["state"] == "inactive"
             && drain["producer"]["result"] == "success"
             && drain["timer"]["state"] == "inactive"
-            && drain["guard"]["main_pid"] == 0
-            && archive["path"] == ARCHIVE
+            && drain["guard"]["main_pid"] == 0,
+        "epoch 260 replay guard or timer drain changed"
+    );
+    ensure!(
+        archive["path"] == ARCHIVE
             && archive["sha256"] == canonical.sha256_hex
             && expected["device"] == canonical.identity.device
             && expected["inode"] == canonical.identity.inode
             && expected["length"] == canonical.identity.length
             && expected["modified_seconds"] == canonical.identity.modified_seconds
-            && expected["modified_nanoseconds"] == canonical.identity.modified_nanoseconds
-            && local["full_exit_code"] == 0
+            && expected["modified_nanoseconds"] == canonical.identity.modified_nanoseconds,
+        "epoch 260 retained canonical archive or sidecar identity changed"
+    );
+    ensure!(
+        local["full_exit_code"] == 0
             && local["full_invocation"][0] == ARCHIVE
             && local["local_playback"]["process_exit_code"] == 0
-            && local["local_playback"]["report"]["full_epoch_verified"] == true
-            && published["schema"] == "jetstreamer-horizon-r2-receipt-v1"
+            && local["local_playback"]["report"]["full_epoch_verified"] == true,
+        "epoch 260 full or plugin verification receipt changed"
+    );
+    ensure!(
+        published["schema"] == "jetstreamer-horizon-r2-receipt-v1"
             && published["epoch"] == 260
             && published["remote_sha256_readback"] == true
             && published["archive_length"] == canonical.identity.length
             && published["archive_sha256"] == archive["sha256"],
-        "epoch 260 closed producer, retained verified archive or published receipt changed"
+        "epoch 260 canonical publication receipt changed"
     );
     for (unit, iid) in [
         (PRODUCER, PRODUCER_IID),
@@ -164,7 +193,8 @@ fn closed_source() -> Result<Stamp> {
         (GUARD, "ba16bc62dbd54d08bf3bea9081b4ed78"),
         (TIMER, "ed46ef3970d04fcfa06681ee651c22a5"),
     ] {
-        closure::properties(unit, iid, true)?;
+        closure::properties(unit, iid, true)
+            .with_context(|| format!("epoch 260 consumer {unit} has not drained"))?;
     }
     no_references(Path::new(FILE))?;
     ensure!(
@@ -174,7 +204,31 @@ fn closed_source() -> Result<Stamp> {
     Ok(before)
 }
 
-fn check_fit(fit: &Value, source: &Stamp, now: u64) -> Result<u64> {
+#[derive(Debug, PartialEq, Eq)]
+struct DiskLimits {
+    entry: u64,
+    guard: u64,
+}
+impl DiskLimits {
+    fn check_entry(&self, free: u64) -> Result<()> {
+        ensure!(
+            free >= self.entry,
+            "epoch 260 admission has {free} free bytes, below the complete fleet requirement {}",
+            self.entry
+        );
+        Ok(())
+    }
+    fn check_completion(&self, free: u64) -> Result<()> {
+        ensure!(
+            free >= self.guard,
+            "epoch 260 completion has {free} free bytes, below the recorded guard floor {}",
+            self.guard
+        );
+        Ok(())
+    }
+}
+
+fn check_fit(fit: &Value, source: &Stamp, now: u64, scope: Scope) -> Result<DiskLimits> {
     let quote = &fit["epoch260_bootstrap_custody_quote"];
     let cap = &fit["capacity"];
     ensure!(
@@ -185,7 +239,7 @@ fn check_fit(fit: &Value, source: &Stamp, now: u64) -> Result<u64> {
                 .as_u64()
                 .and_then(|t| now.checked_sub(t))
                 .is_some_and(|age| age <= 110)
-            && quote["unit"] == UNIT
+            && quote["unit"] == scope.unit
             && quote["source"] == json!(binding(STAGED))
             && quote["tmpfs_bytes"] == TMPFS_BYTES
             && quote["candidate_cpus"] == json!([8, 9])
@@ -197,10 +251,22 @@ fn check_fit(fit: &Value, source: &Stamp, now: u64) -> Result<u64> {
             && cap["fits"] == true,
         "epoch 260 park requires a fresh fit for the exact bootstrap, CPUs, memory and receipt space"
     );
-    cap["protected_existing_disk_bytes"]
+    let protected = cap["protected_existing_disk_bytes"]
         .as_u64()
         .filter(|floor| *floor > 0)
-        .context("missing positive protected disk budget")
+        .context("missing positive protected disk budget")?;
+    let entry = protected
+        .checked_add(DISK)
+        .context("epoch 260 admission budget overflow")?;
+    let guard = cap["guard_floor_bytes"]
+        .as_u64()
+        .filter(|floor| *floor > 0 && *floor <= protected)
+        .context("invalid recorded physical guard floor")?;
+    ensure!(
+        cap["required_disk_bytes"] == entry,
+        "native roster full entry budget differs from peer commitments plus receipts"
+    );
+    Ok(DiskLimits { entry, guard })
 }
 
 fn check_launch(
@@ -209,13 +275,14 @@ fn check_launch(
     admission: &Bound,
     iid: &str,
     pid: u32,
+    scope: Scope,
 ) -> Result<()> {
     let actual = &launch["actual"];
     ensure!(
         launch["schema"] == roster::LAUNCH_SCHEMA
             && launch["plan"] == json!(spec)
             && launch["admission"] == json!(admission)
-            && actual["Id"] == UNIT
+            && actual["Id"] == scope.unit
             && actual["InvocationID"] == iid
             && actual["MainPID"] == pid.to_string()
             && actual["AllowedCPUs"] == CPUS
@@ -226,8 +293,13 @@ fn check_launch(
     Ok(())
 }
 
-async fn await_admission(spec: &Bound, admission: &Bound, source: &Stamp) -> Result<(u64, Bound)> {
-    let root = Path::new(ROOT);
+async fn await_admission(
+    spec: &Bound,
+    admission: &Bound,
+    source: &Stamp,
+    scope: Scope,
+) -> Result<(DiskLimits, Bound)> {
+    let root = Path::new(scope.root);
     ensure!(
         spec.path == root.join("park.json") && admission.path == root.join("admission.json"),
         "foreign epoch 260 park plan or admission"
@@ -238,7 +310,7 @@ async fn await_admission(spec: &Bound, admission: &Bound, source: &Stamp) -> Res
     ensure!(
         record["schema"] == roster::ADMISSION_SCHEMA
             && record["source"] == json!(binding(STAGED))
-            && record["unit"] == UNIT
+            && record["unit"] == scope.unit
             && env::current_exe()? == binary.path
             && regular_identity(&binary.path)? == identity(&fs::metadata("/proc/self/exe")?)
             && env::args().nth(6).as_deref() == Some(binary.sha256.as_str())
@@ -267,8 +339,12 @@ async fn await_admission(spec: &Bound, admission: &Bound, source: &Stamp) -> Res
         admission,
         &env::var("INVOCATION_ID")?,
         std::process::id(),
+        scope,
     )?;
-    Ok((check_fit(&saved(&roster)?, source, clock()?)?, launch))
+    Ok((
+        check_fit(&saved(&roster)?, source, clock()?, scope)?,
+        launch,
+    ))
 }
 
 fn object_key() -> String {
@@ -320,11 +396,16 @@ pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> 
     if action == recheck::ACTION {
         return recheck::run(value, spec).await;
     }
+    let scope = if action == retry::ACTION {
+        RETRY
+    } else {
+        ORIGINAL
+    };
     let plan: Plan = serde_json::from_value(value)?;
     ensure!(
         command(action)
             && plan.schema == roster::PLAN_SCHEMA
-            && (action == PARK) == plan.admission.is_some(),
+            && (action != CHECK) == plan.admission.is_some(),
         "foreign epoch 260 bootstrap plan or admission"
     );
     mapping(&plan.mapping)?;
@@ -340,7 +421,7 @@ pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> 
     let admission = plan
         .admission
         .context("missing epoch 260 custody admission")?;
-    accounts229::admitted_scope(UNIT, MEMORY)?;
+    accounts229::admitted_scope(scope.unit, MEMORY)?;
     ensure!(
         fs::read_to_string("/proc/self/status")?
             .lines()
@@ -349,67 +430,91 @@ pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> 
                 .is_some_and(|v| v.trim() == CPUS)),
         "epoch 260 park escaped its admitted CPUs"
     );
-    let (floor, launch) = await_admission(spec, &admission, &before).await?;
+    let (disk, launch) = await_admission(spec, &admission, &before, scope).await?;
     let tmpfs = Path::new(TMPFS);
     accounts229::tmpfs_scope(tmpfs, TMPFS_BYTES, BYTES + OVERHEAD)?;
     ensure!(
-        fs::metadata(ROOT)?.dev() == before.device
-            && fs::metadata(Path::new(STATE).join("receipts"))?.dev() == before.device
-            && available(Path::new(FILE))?
-                >= floor.checked_add(DISK).context("park budget overflow")?,
-        "epoch 260 park would cross protected disk budget"
+        fs::metadata(scope.root)?.dev() == before.device,
+        "epoch 260 park control state is on an unquoted filesystem"
     );
+    ensure!(
+        fs::metadata(Path::new(STATE).join("receipts"))?.dev() == before.device,
+        "epoch 260 custody receipts are on an unquoted filesystem"
+    );
+    disk.check_entry(available(Path::new(FILE))?)?;
+    let predecessor_key = if scope == RETRY {
+        Some(retry::original_key()?)
+    } else {
+        None
+    };
     let home = tmpfs.join("gpg");
     fs::DirBuilder::new().mode(0o700).create(&home)?;
     let r2 = r2_config_from_env()?;
     ensure!(r2.bucket == BUCKET, "foreign Foundation holding bucket");
     let client = s3_client(&r2);
     let key = object_key();
-    let (remote, wire_sha) = openpgp::park(
-        &client,
-        openpgp::Park {
-            object_key: &key,
-            source_path: Path::new(FILE),
-            before: &before,
-            clear_sha: SHA,
-            cipher_overhead: OVERHEAD,
-            key_root: Path::new(ROOT),
-            key_name: KEY_FILE,
-            tmpfs,
-            format: FORMAT,
-        },
-        &home,
-        |sha, len| {
-            let (name, doc) = intent(sha, len)?;
-            receipt(&name, &doc)?;
-            Ok(())
-        },
-        intent_binding,
-        stamp,
-    )
-    .await?;
-    let retained_key = retained_key()?;
+    let (remote, wire_sha) = if scope == RETRY {
+        retry::restore_existing(&client, &home, tmpfs).await?
+    } else {
+        openpgp::park(
+            &client,
+            openpgp::Park {
+                object_key: &key,
+                source_path: Path::new(FILE),
+                before: &before,
+                clear_sha: SHA,
+                cipher_overhead: OVERHEAD,
+                key_root: Path::new(ROOT),
+                key_name: KEY_FILE,
+                tmpfs,
+                format: FORMAT,
+            },
+            &home,
+            |sha, len| {
+                let (name, doc) = intent(sha, len)?;
+                receipt(&name, &doc)?;
+                Ok(())
+            },
+            intent_binding,
+            stamp,
+        )
+        .await?
+    };
+    let retained_key = retained_key().context("epoch 260 closing key inspection failed")?;
+    if let Some(key) = predecessor_key {
+        ensure!(
+            retained_key == key,
+            "epoch 260 original v1 decryption key changed during retry readback"
+        );
+    }
     ensure!(
-        closed_source()? == before && available(Path::new(FILE))? >= floor,
-        "epoch 260 bootstrap, consumers or protected disk changed during custody"
+        closed_source().context("epoch 260 post-readback source closure")? == before,
+        "epoch 260 bootstrap inode identity changed across the transfer"
     );
+    let final_free = available(Path::new(FILE))?;
+    disk.check_completion(final_free)?;
     let manifest = encrypted_manifest(&remote.etag, remote.length, &wire_sha);
     let bytes = serde_json::to_vec(&manifest)?;
     let manifest_sha = hex_lower(&Sha256::digest(&bytes));
     let marker = manifest_key(&manifest_sha)?;
     small_create(&client, &marker, &bytes).await?;
+    let mut custody = json!({
+        "schema":"foundation-epoch260-encrypted-bootstrap-custody-v1","epoch":260,"plan":spec,
+        "admission":admission,"launch":launch,"source_identity":before,"remote_bucket":BUCKET,"manifest":manifest,
+        "manifest_key":marker,"manifest_sha256":manifest_sha,"invocation_id":env::var("INVOCATION_ID")?,
+        "retained_key":retained_key,
+        "retained_terminal":binding(TERMINAL),"guard_drain":binding(DRAIN),"published":binding(PUBLISHED),
+        "remote_ciphertext_sha256_verified":true,"remote_authenticated_decryption_verified":true,
+        "restored_plaintext_reread_verified":true,"local_source_revalidated":true,
+        "publication_authorized":false,"local_retirement_authorized":false,
+        "admission_required_free_bytes":disk.entry,"guard_floor_bytes":disk.guard,"completion_free_bytes":final_free,
+    });
+    if scope == RETRY {
+        custody["retry"] = retry::evidence()?;
+    }
     let result = receipt(
         &format!("bootstrap260-custody-{}.json", spec.sha256),
-        &json!({
-            "schema":"foundation-epoch260-encrypted-bootstrap-custody-v1","epoch":260,"plan":spec,
-            "admission":admission,"launch":launch,"source_identity":before,"remote_bucket":BUCKET,"manifest":manifest,
-            "manifest_key":marker,"manifest_sha256":manifest_sha,"invocation_id":env::var("INVOCATION_ID")?,
-            "retained_key":retained_key,
-            "retained_terminal":binding(TERMINAL),"guard_drain":binding(DRAIN),"published":binding(PUBLISHED),
-            "remote_ciphertext_sha256_verified":true,"remote_authenticated_decryption_verified":true,
-            "restored_plaintext_reread_verified":true,"local_source_revalidated":true,
-            "publication_authorized":false,"local_retirement_authorized":false
-        }),
+        &custody,
     )?;
     println!("{}", result.display());
     Ok(())
@@ -474,15 +579,25 @@ mod tests {
                 "tmpfs_bytes":TMPFS_BYTES,"candidate_cpus":[8,9],"exclusive_online_cpus":[8,9,72,73]},
             "capacity":{"fits":true,"candidate_disk_bytes":DISK,
                 "candidate_total_memory_bytes":MEMORY,"protected_existing_disk_bytes":123,
-                "disk_shortfall_bytes":0,"memory_shortfall_bytes":0}});
-        assert_eq!(check_fit(&fit, &source, 1110).unwrap(), 123);
-        assert!(check_fit(&fit, &source, 1111).is_err());
-        assert!(check_fit(&fit, &source, 999).is_err());
+                "disk_shortfall_bytes":0,"memory_shortfall_bytes":0,"guard_floor_bytes":100,"required_disk_bytes":123 + DISK}});
+        assert_eq!(
+            check_fit(&fit, &source, 1110, ORIGINAL).unwrap(),
+            DiskLimits {
+                entry: 123 + DISK,
+                guard: 100
+            }
+        );
+        assert!(check_fit(&fit, &source, 1111, ORIGINAL).is_err());
+        assert!(check_fit(&fit, &source, 999, ORIGINAL).is_err());
+        assert!(check_fit(&fit, &source, 1000, RETRY).is_err());
         for (pointer, replacement) in [
             ("/capacity/fits", json!(false)),
             ("/capacity/candidate_disk_bytes", json!(0)),
             ("/capacity/candidate_total_memory_bytes", json!(4u64 << 30)),
             ("/capacity/protected_existing_disk_bytes", json!(0)),
+            ("/capacity/guard_floor_bytes", json!(0)),
+            ("/capacity/guard_floor_bytes", json!(124)),
+            ("/capacity/required_disk_bytes", json!(DISK)),
             ("/capacity/disk_shortfall_bytes", json!(1)),
             ("/capacity/memory_shortfall_bytes", json!(1)),
             ("/filesystem_device", json!(0)),
@@ -505,8 +620,24 @@ mod tests {
         ] {
             let mut wrong = fit.clone();
             *wrong.pointer_mut(pointer).unwrap() = replacement;
-            assert!(check_fit(&wrong, &source, 1001).is_err(), "{pointer}");
+            assert!(
+                check_fit(&wrong, &source, 1001, ORIGINAL).is_err(),
+                "{pointer}"
+            );
         }
+    }
+
+    #[test]
+    fn already_consumed_peer_growth_is_only_a_commitment_at_entry() {
+        let limits = DiskLimits {
+            entry: 1200,
+            guard: 1000,
+        };
+        assert!(limits.check_entry(1200).is_ok());
+        assert!(limits.check_entry(1100).is_err());
+        assert!(limits.check_completion(1100).is_ok());
+        assert!(limits.check_completion(1000).is_ok());
+        assert!(limits.check_completion(999).is_err());
     }
 
     #[test]
@@ -523,7 +654,7 @@ mod tests {
         let launch = json!({"schema":roster::LAUNCH_SCHEMA,"plan":plan,"admission":admission,
             "actual":{"Id":UNIT,"MainPID":"2712","InvocationID":iid,"AllowedCPUs":CPUS,
                       "MemoryMax":MEMORY.to_string(),"MemorySwapMax":"0"}});
-        check_launch(&launch, &plan, &admission, iid, 2712).unwrap();
+        check_launch(&launch, &plan, &admission, iid, 2712, ORIGINAL).unwrap();
         for (pointer, replacement) in [
             ("/schema", json!(roster::ADMISSION_SCHEMA)),
             ("/plan/sha256", json!("0".repeat(64))),
@@ -538,7 +669,7 @@ mod tests {
             let mut wrong = launch.clone();
             *wrong.pointer_mut(pointer).unwrap() = replacement;
             assert!(
-                check_launch(&wrong, &plan, &admission, iid, 2712).is_err(),
+                check_launch(&wrong, &plan, &admission, iid, 2712, ORIGINAL).is_err(),
                 "{pointer}"
             );
         }

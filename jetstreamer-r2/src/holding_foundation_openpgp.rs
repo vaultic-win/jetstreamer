@@ -167,6 +167,17 @@ pub(super) struct Park<'a> {
     pub(super) format: &'a str,
 }
 
+pub(super) async fn verify_owner(client: &Client) -> Result<()> {
+    let owner = get_mutable_object(client, BUCKET, &format!("{}owner.json", host::PREFIX))
+        .await?
+        .context("missing Foundation holding owner")?;
+    ensure!(
+        owner.bytes == owner_bytes()?,
+        "foreign Foundation holding owner"
+    );
+    Ok(())
+}
+
 /// Re-read the holding owner, content-addressed manifest and current ciphertext identity.
 pub(super) async fn authenticated_head(
     client: &Client,
@@ -183,13 +194,7 @@ pub(super) async fn authenticated_head(
         custody["manifest_key"] == marker && custody["manifest_sha256"] == sha,
         "private holding manifest address differs from the custody receipt"
     );
-    let owner = get_mutable_object(client, BUCKET, &format!("{}owner.json", host::PREFIX))
-        .await?
-        .context("missing Foundation holding owner")?;
-    ensure!(
-        owner.bytes == owner_bytes()?,
-        "foreign Foundation holding owner"
-    );
+    verify_owner(client).await?;
     let observed = get_mutable_object(client, BUCKET, &marker)
         .await?
         .context("missing authenticated Foundation holding manifest")?;
@@ -202,6 +207,43 @@ pub(super) async fn authenticated_head(
         .context("missing authenticated Foundation holding ciphertext")?;
     remote_matches(&head, key, length, wire_sha, Some(etag))?;
     Ok(head)
+}
+
+/// Restore the entire authenticated ciphertext to bounded scratch, then rehash both identities.
+pub(super) async fn verify_restored_bundle(
+    client: &Client,
+    read: RemoteReadSpec<'_>,
+    decryptor: Command,
+    tmpfs: &Path,
+    clear_bytes: u64,
+    clear_sha: &str,
+) -> Result<()> {
+    let restored = tempfile::NamedTempFile::new_in(tmpfs)?;
+    let plain_file = restored.reopen()?;
+    let expected_sha = clear_sha.to_owned();
+    read_decrypted(client, read, decryptor, move |plain| {
+        copy_verified_plaintext(plain, &plain_file, clear_bytes, &expected_sha, || Ok(()))?;
+        plain_file.sync_all()?;
+        Ok(())
+    })
+    .await?;
+    let restored_identity = regular_identity(restored.path())?;
+    let restored_proof = hash_and_etag(restored.path(), restored_identity, DEFAULT_PART_SIZE)?;
+    ensure!(
+        restored_identity.length == clear_bytes && restored_proof.sha256_hex == clear_sha,
+        "encrypted custody restored local bundle differs"
+    );
+    let final_remote = head_archive(client, read.bucket, read.key)
+        .await?
+        .context("encrypted custody ciphertext disappeared during verification")?;
+    remote_matches(
+        &final_remote,
+        read.key,
+        read.expected_length,
+        read.expected_sha256,
+        Some(read.etag),
+    )?;
+    Ok(())
 }
 
 /// Create an encrypted object without clobbering, then independently restore
@@ -305,12 +347,7 @@ pub(super) async fn park(
         "encrypted custody remote ciphertext length differs"
     );
     remote_matches(&remote, object_key, length, &wire_sha, Some(&remote.etag))?;
-    // The upload's temporary ciphertext has been dropped. Use the same
-    // bounded volume for a complete authenticated restore of the bundle.
-    let restored = tempfile::NamedTempFile::new_in(tmpfs)?;
-    let plain_file = restored.reopen()?;
-    let expected_sha = clear_sha.to_owned();
-    read_decrypted(
+    verify_restored_bundle(
         client,
         RemoteReadSpec {
             bucket: BUCKET,
@@ -321,29 +358,11 @@ pub(super) async fn park(
             concurrency: 2,
         },
         gpg(home, &key_file)?,
-        move |plain| {
-            copy_verified_plaintext(plain, &plain_file, clear_bytes, &expected_sha, || Ok(()))?;
-            plain_file.sync_all()?;
-            Ok(())
-        },
+        tmpfs,
+        clear_bytes,
+        clear_sha,
     )
     .await?;
-    let restored_identity = regular_identity(restored.path())?;
-    let restored_proof = hash_and_etag(restored.path(), restored_identity, DEFAULT_PART_SIZE)?;
-    ensure!(
-        restored_identity.length == clear_bytes && restored_proof.sha256_hex == clear_sha,
-        "encrypted custody restored local bundle differs"
-    );
-    let final_remote = head_archive(client, BUCKET, object_key)
-        .await?
-        .context("encrypted custody ciphertext disappeared during verification")?;
-    remote_matches(
-        &final_remote,
-        object_key,
-        length,
-        &wire_sha,
-        Some(&remote.etag),
-    )?;
     Ok((remote, wire_sha))
 }
 
