@@ -142,7 +142,7 @@ def run(mode, interval=ELEVENTH, pricer=funding):
             target = out / Path(boot["name"]).name
             receipt = out / "BOOTSTRAP_CUSTODY.json"
             if mode == "restore" and receipt.is_file() and target.is_file():
-                bookings = sorted(STATE.glob("BOOTSTRAP_BOOKING_*.json"))
+                bookings = sorted(state.glob("BOOTSTRAP_BOOKING_*.json"))
                 need(bool(bookings), "restored bytes have no native booking")
                 intent = ref(bookings[-1])
                 booking = read(intent)
