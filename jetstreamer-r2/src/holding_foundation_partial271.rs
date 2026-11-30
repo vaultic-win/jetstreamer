@@ -2,6 +2,9 @@
 use super::*;
 use std::os::unix::fs::DirBuilderExt;
 
+#[path = "holding_foundation_partial271_retire.rs"]
+mod retire;
+
 const CHECK: &str = "holding-foundation-271-partial-check";
 const PARK: &str = "holding-foundation-271-partial-park";
 const ROOT: &str = "/var/lib/jetstreamer/horizon271-partial-custody-v1";
@@ -30,7 +33,7 @@ struct Plan {
 }
 
 pub(super) fn command(action: &str) -> bool {
-    matches!(action, CHECK | PARK)
+    matches!(action, CHECK | PARK) || retire::command(action)
 }
 
 fn binding(directory: &str, name: &str, sha: &str) -> Bound {
@@ -78,7 +81,7 @@ fn source(proof: &Value) -> Result<Stamp> {
     Ok(stamp)
 }
 
-fn verify_closed(proof: &Value) -> Result<()> {
+fn verify_failed_run(proof: &Value) -> Result<()> {
     let fence = binding(
         FAILURE_ROOT,
         "stale-extraction-closed.json",
@@ -122,6 +125,11 @@ fn verify_closed(proof: &Value) -> Result<()> {
             "epoch 271 old guard or extraction consumer is live: {unit}"
         );
     }
+    Ok(())
+}
+
+fn verify_closed(proof: &Value) -> Result<()> {
+    verify_failed_run(proof)?;
     no_references(Path::new(FILE))?;
     Ok(())
 }
@@ -184,6 +192,9 @@ fn intent(key: &str, wire_sha: &str, wire_bytes: u64) -> Result<(String, Value)>
 }
 
 pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> {
+    if retire::command(action) {
+        return retire::run(action, value).await;
+    }
     let plan: Plan = serde_json::from_value(value)?;
     ensure!(
         command(action) && plan.schema == "foundation-epoch271-partial-custody-plan-v1",
