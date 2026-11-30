@@ -952,12 +952,18 @@ fn window266_scope(command: &str) -> Result<&'static window266::Window> {
         | "finish-window114988960-terminal" => Ok(&window266::WINDOW_114988960),
         "capture-window114995346-exit" | "collect-window114995346-terminal"
         | "finish-window114995346-terminal" => Ok(&window266::WINDOW_114995346),
+        "capture-window115002263-bridge-exit" | "collect-window115002263-bridge-terminal"
+        | "finish-window115002263-bridge-terminal" => Ok(&window266::BRIDGE_115002263),
         _ => bail!("unsupported epoch 266 terminal command"),
     }
 }
 
 pub(super) fn capture_window266_exit(launch_sha: &str, destination: &Path, command: &str) -> Result<Value> {
     exit::capture_window266(window266_scope(command)?, launch_sha, destination)
+}
+
+pub(super) fn close_bridge266(launch_sha: &str) -> Result<Value> {
+    window266::close_bridge(launch_sha)
 }
 
 fn hourly_271_scope(command: &str) -> Result<&'static hourly271::Replay> {

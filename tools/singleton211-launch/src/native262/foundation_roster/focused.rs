@@ -479,6 +479,18 @@ pub(super) const WINDOW_114995346: Focused = Focused {
     scratch_cap: 12 << 30,
     ..WINDOW_114988960
 };
+pub(super) const BRIDGE_115002263: Focused = Focused {
+    unit: "horizon-qualify-checkpoint-continuation-266-window-115002263-bridge-v1.service",
+    guard: "horizon-266-window-115002263-bridge-protective-v1",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115002263-bridge-v1",
+    last: 115_002_263,
+    cpus: window266_next::CPUS,
+    state: "/var/lib/jetstreamer/horizon266-window-114988961-115002263-bridge-runtime-v1",
+    preflight_schema: "foundation-epoch266-retained-bootstrap-bridge-preflight-v1",
+    preflight_sha: "da08f7711b969081302c90b7b5f62e8d1eb54770fafebe4317daa0d0d6dead7a",
+    profile_sha: "c7d90301ffb78ba04960e2c80c794e247d33353578b6ccf88599aa6098bc6acd",
+    ..WINDOW_114995346
+};
 pub(super) const NEXT_HOURLY_266_EXCLUSIVE: &str = "32-39,96-103";
 const NEXT_HOURLY_266_CUSTODY: (&str, &str) = (
     "/var/lib/jetstreamer/horizon266-window-114949778-114955253-static-inputs-v1/custody.json",
@@ -574,7 +586,7 @@ pub(super) const FEATURE_296: Focused = Focused {
     profile_sha: "975056b8b99b13a3d43c5b118e9f2a2ba45b2f46f1bcb9f074f0509f28d8620d",
 };
 
-pub(super) const SCOPES: [&Focused; 29] = [
+pub(super) const SCOPES: [&Focused; 30] = [
     &GAP_230,
     &HOURLY_230,
     &SECOND_HOURLY_230,
@@ -601,6 +613,7 @@ pub(super) const SCOPES: [&Focused; 29] = [
     &WINDOW_114982600,
     &WINDOW_114988960,
     &WINDOW_114995346,
+    &BRIDGE_115002263,
     &LOADER_296,
     &TRACE_296,
     &FEATURE_296,
@@ -1181,6 +1194,11 @@ pub(super) fn window_266_drained(
             "/var/lib/jetstreamer/horizon266-window-114995346-terminal-v1/evidence/terminal-evidence.json",
             "2MfRz5YBXrBQweAQxe6jRG3hxwdgiToAvTJCiMJ8ecYC",
         ),
+        unit if unit == BRIDGE_115002263.unit => (
+            None,
+            "/var/lib/jetstreamer/horizon266-window-115002263-bridge-terminal-v1/evidence/terminal-evidence.json",
+            "7kSP4Ua3n39nQpXxsgTUBtx8YeN2Reg1fvCdXp4ApWhv",
+        ),
         unit if unit == WINDOW_114966869.unit => (
             None,
             "/var/lib/jetstreamer/horizon266-window-114966869-terminal-v1/evidence/terminal-evidence.json",
@@ -1503,7 +1521,7 @@ impl Focused {
     }
 
     pub(super) fn is_sibling_guard_window_266(&self) -> bool {
-        [NEXT_HOURLY_266.unit, WINDOW_114961313.unit, WINDOW_114966869.unit, WINDOW_114971743.unit, WINDOW_114977106.unit, WINDOW_114982600.unit, WINDOW_114988960.unit, WINDOW_114995346.unit].contains(&self.unit)
+        [NEXT_HOURLY_266.unit, WINDOW_114961313.unit, WINDOW_114966869.unit, WINDOW_114971743.unit, WINDOW_114977106.unit, WINDOW_114982600.unit, WINDOW_114988960.unit, WINDOW_114995346.unit, BRIDGE_115002263.unit].contains(&self.unit)
     }
 
     pub(super) fn is_following_window_266(&self) -> bool {
@@ -1575,7 +1593,7 @@ impl Focused {
                 "foundation-epoch266-next-window-bootstrap-private-custody-v1",
                 Some(("1641767214660434", 15_842_297_251_u64)),
             )
-        } else if self.unit == WINDOW_114995346.unit {
+        } else if [WINDOW_114995346.unit, BRIDGE_115002263.unit].contains(&self.unit) {
             (
                 WINDOW_114995346_CUSTODY,
                 "foundation-epoch266-next-window-bootstrap-private-custody-v1",
@@ -1667,13 +1685,19 @@ impl Focused {
         );
         if let Some((generation, bytes)) = remote {
             let nanos = |seconds, fraction| i128::from(seconds) * 1_000_000_000 + i128::from(fraction);
+            let source_digest = if self.unit == BRIDGE_115002263.unit {
+                let bridge = window266_next::bridge_source()?;
+                ensure!(profile["node_plan_inputs"]["source_window"] == json!(bridge), "epoch 266 bridge profile changed");
+                bridge.sealed()?["previous_window"]["sha256"].clone()
+            } else {
+                profile["node_plan_inputs"]["source_window"]["sha256"].clone()
+            };
             ensure!(
                 input["generation"] == generation
                     && input["bytes"] == bytes
                     && input["mtime_ns"] == json!(nanos(meta.mtime(), meta.mtime_nsec()))
                     && input["ctime_ns"] == json!(nanos(meta.ctime(), meta.ctime_nsec()))
-                    && custody["source_window"]["sha256"]
-                        == profile["node_plan_inputs"]["source_window"]["sha256"]
+                    && custody["source_window"]["sha256"] == source_digest
                     && profile["node_plan_inputs"]["bootstrap_custody"] == json!(reference),
                 "epoch 266 successor bootstrap generation, identity or source scope changed"
             );
@@ -1725,9 +1749,14 @@ impl Focused {
                 );
             }
             if self.is_sibling_guard_window_266() {
+                let guard_cpu = if self.unit == BRIDGE_115002263.unit {
+                    window266_next::GUARD_CPU
+                } else {
+                    96
+                };
                 ensure!(
                     mount["input_views"] == profile["readonly_bindings"]
-                        && profile["guard_cpu"] == 96,
+                        && profile["guard_cpu"] == guard_cpu,
                     "epoch 266 next hourly window lost its preflight input views or guard CPU"
                 );
             }

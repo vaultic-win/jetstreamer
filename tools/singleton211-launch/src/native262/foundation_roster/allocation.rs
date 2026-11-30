@@ -97,8 +97,14 @@ fn growing_archive(root: &Path, directory: &Path, name: &OsStr) -> bool {
     let assembled = root == Path::new(assembly226::ROOT)
         && directory == Path::new("./output")
         && name == OsStr::new("epoch-226-worker-transition-v3.jet");
+    // The guarded tail retry writes this archive on one inode. Growth should
+    // retain only the exclusive extents present in both physical scans.
+    let tail_retry = root == Path::new(capitalization271::TAIL_RETRY_ROOT)
+        && directory == Path::new("./output")
+        && name == OsStr::new("epoch-271-with-verification-tail.jet");
     layered_prefix
         || assembled
+        || tail_retry
         || (directory.file_name() == Some(OsStr::new("archives"))
             && name
                 .to_str()
@@ -388,7 +394,7 @@ pub(super) fn measure(n: &Native, guards: &BTreeMap<u64, Value>, device: u64) ->
 
 #[cfg(test)]
 mod tests {
-    use super::{EXTRACT_226_ROOT, assembly226, common_ranges, growing_archive};
+    use super::{EXTRACT_226_ROOT, assembly226, capitalization271, common_ranges, growing_archive};
     use std::{ffi::OsStr, path::Path};
 
     #[test]
@@ -397,6 +403,21 @@ mod tests {
             common_ranges(&[(64, 16), (0, 32)], vec![(32, 16), (56, 16), (8, 8)]),
             vec![(8, 8), (64, 8)]
         );
+    }
+
+    #[test]
+    fn recognizes_only_the_exact_epoch_271_tail_retry_archive() {
+        let root = Path::new(capitalization271::TAIL_RETRY_ROOT);
+        let directory = Path::new("./output");
+        let archive = OsStr::new("epoch-271-with-verification-tail.jet");
+        assert!(growing_archive(root, directory, archive));
+        assert!(!growing_archive(Path::new("/tmp"), directory, archive));
+        assert!(!growing_archive(root, Path::new("./other/output"), archive));
+        assert!(!growing_archive(
+            root,
+            directory,
+            OsStr::new("epoch-271-with-verification-tail.jet.sha256")
+        ));
     }
 
     #[test]

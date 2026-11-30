@@ -375,7 +375,20 @@ WINDOW_114995346_DRAIN = {
     "path": str(WINDOW_114988960.state / "terminal.json"),
     "sha256": "40dab20accbe722ae51fb0dbb69851c7ed82b0114dedb41e10ecc5fb04d79aff",
 }
+BRIDGE_115002263 = replace(
+    WINDOW_114995346,
+    state=V / "horizon266-window-114988961-115002263-bridge-runtime-v1",
+    unit="horizon-qualify-checkpoint-continuation-266-window-115002263-bridge-v1.service",
+    guard="horizon-266-window-115002263-bridge-protective-v1.service",
+    profile_sha="c7d90301ffb78ba04960e2c80c794e247d33353578b6ccf88599aa6098bc6acd",
+    preflight_sha="da08f7711b969081302c90b7b5f62e8d1eb54770fafebe4317daa0d0d6dead7a",
+    cpus="56-63",
+)
+BRIDGE_115002263_RELEASE = V / "horizon266-window-115002263-bridge-fleet-v1/acceptance.json"
 SIBLING_GUARD_WINDOWS_266 = {
+    BRIDGE_115002263.unit: (BRIDGE_115002263_RELEASE, V / "horizon266-window-115002263-bridge-admitted-v1",
+                           "foundation-epoch266-retained-bootstrap-bridge-fleet-release-v1",
+                           WINDOW_114988960, WINDOW_114995346_DRAIN),
     NEXT_HOURLY_266.unit: (NEXT_HOURLY_266_FLEET, NEXT_HOURLY_266_PLAN,
                            "foundation-epoch266-next-hourly-fleet-release-v1",
                            FOLLOWING_266_RETRY, NEXT_HOURLY_266_DRAIN),
@@ -430,6 +443,7 @@ SCOPED_ARGS = {
     "--window-114982600": WINDOW_114982600,
     "--window-114988960": WINDOW_114988960,
     "--window-114995346": WINDOW_114995346,
+    "--window-115002263-bridge": BRIDGE_115002263,
     "--epoch230": GAP_230, "--epoch258": RESTORE_258, "--epoch260": RESTORE_260,
     "--hourly230": HOURLY_230, "--hourly230-second": SECOND_HOURLY_230,
     "--overlap266": OVERLAP_266,
@@ -533,9 +547,15 @@ def current_fit(kit, roster, root, scope, *, held=False):
             "sha256": "bfbe32883090db61ddefdd7965b3a5ec0b1f5f719510f3f9abb5da45c6f08b5f",
         }, "83570f51464941abad92787617653423", 99_524_336)
     if scope.epoch == 266:
-        protected_cpus = (set(range(32, 40)) | set(range(96, 104))
-                          if scope.unit in SIBLING_GUARD_WINDOWS_266 else epoch266_overlap.EXCLUSIVE)
-        guard_cpu = 96 if scope.unit in SIBLING_GUARD_WINDOWS_266 else 30
+        if scope is BRIDGE_115002263:
+            protected_cpus = cpus("56-63 120-127")
+            guard_cpu = 120
+        elif scope.unit in SIBLING_GUARD_WINDOWS_266:
+            protected_cpus = cpus("32-39 96-103")
+            guard_cpu = 96
+        else:
+            protected_cpus = epoch266_overlap.EXCLUSIVE
+            guard_cpu = 30
         assert roster["focused_266_quote"]["exclusive_online_cpus"] == sorted(protected_cpus)
         for cpu in (*selected, guard_cpu):
             sibling_path = Path(f"/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list")
@@ -793,6 +813,7 @@ def launch_window_266(kit, roster_ref, scope):
         WINDOW_114982600.unit: "foundation-266-window-114982600-inventory-v1",
         WINDOW_114988960.unit: "foundation-266-window-114988960-inventory-v1",
         WINDOW_114995346.unit: "foundation-266-window-114995346-inventory-v1",
+        BRIDGE_115002263.unit: "foundation-266-window-115002263-bridge-inventory-v1",
         FOLLOWING_266_RETRY.unit: "foundation-266-following-window-retry-inventory-v2",
         FOLLOWING_266.unit: "foundation-266-following-window-inventory-v1",
         SUCCESSOR_266.unit: "foundation-266-successor-window-inventory-v1",
@@ -852,7 +873,7 @@ def launch_window_266(kit, roster_ref, scope):
     assert template["minimum_free_bytes"] == floor and template["receipt_directory"] == str(state / "guard-receipts")
 
     guard_cpu = str(profile["guard_cpu"]) if hourly is not None else "30"
-    assert guard_cpu == ("96" if hourly is not None else "30")
+    assert guard_cpu == ("120" if scope is BRIDGE_115002263 else "96" if hourly is not None else "30")
 
     def confirm_held(held, plan, sample, clock, next_tick):
         assert sample["producer_invocation_id"] == held["InvocationID"]
@@ -896,7 +917,7 @@ def launch_window_266(kit, roster_ref, scope):
         kit, 266, state, tokens, scope.unit, scope.guard, profile["guard"], template, admission,
         props, f"ExecStartPre=/usr/bin/bash {hook} 60 {tokens}", argv,
         guard_cpuset=guard_cpu, before_release=confirm_held)
-    return ops.funds.put(state / "cadence-registration.json", {
+    registered = ops.funds.put(state / "cadence-registration.json", {
         "schema": "jetstreamer-historical-performance-launch-receipt-v1",
         "kind": scope.kind, "epoch": 266, "unit": scope.unit, "run_root": str(root),
         "invocation_id": owner["invocation_id"], "main_pid": owner["main_pid"],
@@ -908,10 +929,28 @@ def launch_window_266(kit, roster_ref, scope):
         "cursor_normalization_qualified": False, "canonical_epoch_publication_authorized": False,
         "remote_mutations": False, "r2_mutations": False,
     })
+    if scope is BRIDGE_115002263:
+        collector = ops.checked_image(acceptance["collector"])
+        pid1 = V / "horizon266-window-115002263-bridge-pid1-exit-v1/evidence"
+        subprocess.run([
+            "systemd-run", "--quiet", "--unit=epoch266-window-115002263-bridge-terminal",
+            f"--path-property=PathExists={pid1 / 'pid1-exit.json'}",
+            "--property=Type=oneshot", "--property=RemainAfterExit=yes",
+            "--property=AllowedCPUs=120", "--property=MemoryMax=512M",
+            collector, "close-window115002263-bridge", registered["sha256"],
+        ], check=True, timeout=15)
+        subprocess.run([
+            "systemd-run", "--quiet", "--unit=epoch266-window-115002263-bridge-exit",
+            "--property=Type=exec", "--property=RuntimeMaxSec=14510",
+            "--property=AllowedCPUs=120", "--property=MemoryMax=64M",
+            collector, "capture-window115002263-bridge-exit", registered["sha256"],
+            str(pid1),
+        ], check=True, timeout=15)
+    return registered
 
 
 def launch(kit, roster_ref, scope):
-    if scope in (WINDOW_266, SUCCESSOR_266, FOLLOWING_266, FOLLOWING_266_RETRY, NEXT_HOURLY_266, WINDOW_114961313, WINDOW_114966869, WINDOW_114971743, WINDOW_114977106, WINDOW_114982600, WINDOW_114988960, WINDOW_114995346):
+    if scope in (WINDOW_266, SUCCESSOR_266, FOLLOWING_266, FOLLOWING_266_RETRY) or scope.unit in SIBLING_GUARD_WINDOWS_266:
         return launch_window_266(kit, roster_ref, scope)
     ops = kit.ops
     state = scope.state

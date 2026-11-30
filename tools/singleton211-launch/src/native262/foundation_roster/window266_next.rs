@@ -1,0 +1,174 @@
+//! Price the next private epoch 266 window while its GCS access is unavailable.
+use super::*;
+
+pub(super) const CPUS: &str = "56-63";
+pub(super) const EXCLUSIVE_CPUS: &str = "56-63,120-127";
+pub(super) const GUARD_CPU: u64 = 120;
+pub(super) const BOOTSTRAP: u64 = 114_995_346;
+pub(super) const TERMINAL: u64 = 115_002_263;
+pub(super) const SNAPSHOT_BYTES: u64 = 15_897_994_428;
+pub(super) const RETAINED_BOOTSTRAP: u64 = 114_988_960;
+const RETAINED_SNAPSHOT_BYTES: u64 = 15_874_347_369;
+const BRIDGE: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon266-window-115002263-local-bridge-inputs-v1/source-window.json",
+    "8cae98b7a332a6d10be23334ddacbfb38091506479b6e6bd50720c945d36a289",
+);
+
+pub(super) fn is_bridge(reference: &Bound) -> bool {
+    reference.path == Path::new(BRIDGE.0) && reference.sha256 == BRIDGE.1
+}
+
+pub(super) fn bridge_source() -> Result<Bound> {
+    let reference = Bound::new(BRIDGE.0, BRIDGE.1);
+    let bridge = reference.sealed()?;
+    let custody = binding(&bridge["bootstrap_custody"])?.sealed()?;
+    let input = &custody["input"];
+    let retained = &bridge["retained_bootstrap"];
+    let snapshot = Path::new(text(retained, "path")?);
+    let (device, inode, bytes, uid, mode, links, mtime, mtime_ns, ctime, ctime_ns) =
+        identity(snapshot)?;
+    let original_source = binding(&bridge["previous_window"])?;
+    let extension = binding(&bridge["extension_window"])?.sealed()?;
+    ensure!(
+        bridge["schema"] == "foundation-epoch266-retained-bootstrap-bridge-source-v1"
+            && bridge["epoch"] == 266
+            && bridge["bootstrap_slot"] == RETAINED_BOOTSTRAP
+            && bridge["first_slot"] == RETAINED_BOOTSTRAP + 1
+            && bridge["last_slot"] == TERMINAL
+            && bridge["slot_positions"] == TERMINAL - RETAINED_BOOTSTRAP
+            && bridge["replay_launch_authorized"] == false
+            && bridge["publication_authorized"] == false
+            && bridge["bootstrap_checkpoint"] == original_source.sealed()?["bootstrap_checkpoint"]
+            && bridge["intermediate_checkpoint"] == extension["bootstrap_checkpoint"]
+            && extension["source_metadata"] == json!(source()?)
+            && custody["schema"] == "foundation-epoch266-next-window-bootstrap-private-custody-v1"
+            && custody["bootstrap_slot"] == RETAINED_BOOTSTRAP
+            && custody["source_window"] == json!(original_source)
+            && custody["copy_drained"] == true
+            && custody["whole_file_sha256_rechecked"] == true
+            && input["path"] == retained["path"]
+            && input["sha256"] == retained["sha256"]
+            && input["generation"] == "1641767218592431"
+            && retained["generation"] == input["generation"]
+            && retained["bytes"] == RETAINED_SNAPSHOT_BYTES
+            && input["bytes"] == bytes
+            && bytes == RETAINED_SNAPSHOT_BYTES
+            && input["device"] == device
+            && input["inode"] == inode
+            && input["mtime_ns"].as_i64() == Some(mtime * 1_000_000_000 + mtime_ns)
+            && input["ctime_ns"].as_i64() == Some(ctime * 1_000_000_000 + ctime_ns)
+            && uid == 0
+            && mode & 0o222 == 0
+            && links == 1,
+        "epoch 266 retained bootstrap or sealed checkpoint chain changed"
+    );
+    Ok(reference)
+}
+
+pub(super) fn source() -> Result<Bound> {
+    let reference = Bound::new(
+        "/var/lib/jetstreamer/horizon266-window-114995347-115002263-source-metadata-v1/source-metadata.json",
+        "0832d4805fb81a7a82f3251332d989f67e826cbf325f6a171d3fe6b04aa95519",
+    );
+    let source = reference.sealed()?;
+    let bootstrap = &source["bootstrap"];
+    let terminal = &source["terminal"];
+    ensure!(
+        source["schema"] == "foundation-epoch266-next-window-cached-source-v1"
+            && source["epoch"] == 266
+            && source["first_slot"] == BOOTSTRAP + 1
+            && source["last_slot"] == TERMINAL
+            && source["positions"] == TERMINAL - BOOTSTRAP
+            && source["gcs_metadata_refresh_required"] == true
+            && source["snapshot_downloaded"] == false
+            && source["replay_launch_authorized"] == false
+            && source["publication_authorized"] == false
+            && bootstrap["slot"] == BOOTSTRAP
+            && bootstrap["generation"] == "1641767216635998"
+            && bootstrap["size"] == SNAPSHOT_BYTES
+            && terminal["slot"] == TERMINAL
+            && terminal["generation"] == "1641767213574183",
+        "epoch 266 cached source differs from the proposed window"
+    );
+    let rows = binding(&source["cached_hourly_inventory"])?.sealed()?;
+    let rows = rows
+        .as_array()
+        .context("missing epoch 266 hourly inventory rows")?;
+    for object in [bootstrap, terminal] {
+        let bytes = num(object, "size")?.to_string();
+        let count = rows
+            .iter()
+            .filter(|row| {
+                let metadata = &row["metadata"];
+                row["url"] == object["versioned_uri"]
+                    && metadata["bucket"] == object["bucket"]
+                    && metadata["name"] == object["name"]
+                    && metadata["generation"] == object["generation"]
+                    && metadata["size"] == bytes
+                    && metadata["crc32c"] == object["crc32c_hash"]
+                    && metadata["md5Hash"] == object["md5_hash"]
+                    && metadata["etag"] == object["etag"]
+            })
+            .count();
+        ensure!(
+            count == 1,
+            "epoch 266 source differs from its cached generation metadata"
+        );
+    }
+    let request = binding(&source["rpc_request"])?.sealed()?;
+    let response = binding(&source["rpc_response"])?.sealed()?;
+    ensure!(
+        request["method"] == "getBlock"
+            && request["params"][0] == TERMINAL
+            && request["params"][1]["commitment"] == "finalized"
+            && response["id"] == request["id"]
+            && response["result"]["blockhash"] == terminal["finalized_blockhash"],
+        "epoch 266 terminal finalized witness changed"
+    );
+    Ok(reference)
+}
+
+pub(super) fn predecessor(n: &mut Native, source: &Bound) -> Result<Bound> {
+    let drain = focused::window_266_drained(n, &WINDOW_114995346, None)?
+        .context("epoch 266 preceding window has not drained")?;
+    let terminal = binding(&drain.sealed()?["native_terminal"])?.sealed()?;
+    let checkpoint = &terminal["terminal_checkpoint"];
+    let document = source.sealed()?;
+    if is_bridge(source) {
+        let previous = focused::window_266_drained(n, &WINDOW_114988960, None)?
+            .context("epoch 266 retained bootstrap predecessor has not drained")?;
+        let prior_terminal = binding(&previous.sealed()?["native_terminal"])?.sealed()?;
+        ensure!(
+            *checkpoint == document["intermediate_checkpoint"]
+                && prior_terminal["terminal_checkpoint"] == document["bootstrap_checkpoint"],
+            "epoch 266 retained bootstrap or intermediate checkpoint changed"
+        );
+        return Ok(previous);
+    }
+    let bootstrap = &document["bootstrap"];
+    ensure!(
+        checkpoint["slot"] == BOOTSTRAP
+            && checkpoint["slot_complete"] == true
+            && checkpoint["accounts_hash"] == bootstrap["accounts_hash"]
+            && checkpoint["last_blockhash"] == bootstrap["finalized_blockhash"],
+        "epoch 266 preceding Bank does not match the proposed bootstrap"
+    );
+    Ok(drain)
+}
+
+pub(super) fn resources(source: &Bound) -> Result<(u64, u64)> {
+    let window = &WINDOW_114995346;
+    let receipts_and_tree = capacity::add(window.scratch_cap, window.receipt_disk)?;
+    let snapshot = if is_bridge(source) {
+        0
+    } else {
+        capacity::add(SNAPSHOT_BYTES, BOOTSTRAP_COPY_OVERHEAD)?
+    };
+    Ok((
+        capacity::add(snapshot, receipts_and_tree)?,
+        capacity::add(
+            window.producer_memory,
+            capacity::add(window.control_memory(), 1 << 30)?,
+        )?,
+    ))
+}

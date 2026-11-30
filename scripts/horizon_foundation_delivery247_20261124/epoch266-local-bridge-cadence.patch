@@ -1,0 +1,50 @@
+--- a/cycle.py
++++ b/cycle.py
+@@ -406,14 +406,31 @@
+     return reference, release
+
+
++def epoch266_local_bridge_release():
++    path = V / "horizon266-window-115002263-bridge-fleet-v1/acceptance.json"
++    reference = sealed_226_file(path)
++    release = bound(reference)
++    assert release["schema"] == "foundation-epoch266-retained-bootstrap-bridge-fleet-release-v1"
++    assert release["fleet_reconcile_only"] and release["admission_authorized"] is False
++    assert release["publication_authorized"] is False
++    assert release["cycle"]["sha256"] == sealed_226_file(Path(__file__))["sha256"]
++    assert release["adapter"]["sha256"] == sealed_226_file(Path(diagnostic296_meter.__file__))["sha256"]
++    _, state, _ = diagnostic296_meter.attempt_paths(diagnostic296_meter.BRIDGE_115002263)
++    assert release["preflight"] == sealed_226_file(state / "preflight.json")
++    assert release["preflight"]["sha256"] == diagnostic296_meter.BRIDGE_115002263_PREFLIGHT_SHA
++    assert release["prestart_token_probe"] == sealed_226_file(state / "evidence/prestart-token-probe.json")
++    return reference, release
++
++
+ def epoch230_following_lifecycle():
+     _, state, _ = diagnostic296_meter.attempt_paths(diagnostic296_meter.FOLLOWING_REPLAY_230)
+     reference = sealed_226_file(state / "installed-lifecycle.json")
+     release = bound(reference)
+     assert release["schema"] == "foundation-epoch230-following-lifecycle-installation-v1"
+     assert release["publication_authorized"] is False and release["admission_authorized"] is False
+-    assert release["controller"] == sealed_226_file(Path(__file__))
+-    assert release["adapter"] == sealed_226_file(Path(diagnostic296_meter.__file__))
++    _, bridge = epoch266_local_bridge_release()
++    assert release["controller"] == bridge["previous_cycle"]
++    assert release["adapter"] == bridge["previous_adapter"]
+     assert release["status"] == sealed_226_file(Path(focused_foundation_status.__file__))
+     assert release["closed_status"] == sealed_226_file(T / "seven_status.py")
+     assert release["previous_controller"] == sealed_226_file(T / "cycle.py.before-following230")
+@@ -1871,6 +1888,13 @@
+     diagnostic296_meter.register_following_230(plan)
+     add(plan["gates"]["230"], following_ref, following["preflight"])
+     cohort += "-following230"
++    bridge_ref, bridge = epoch266_local_bridge_release()
++    assert following["fleet"] == bridge["predecessor"]
++    assert publication_handoff.checked_image(bridge["predecessor"]) == str(fleet_image)
++    fleet_image = Path(publication_handoff.checked_image(bridge["fleet"]))
++    diagnostic296_meter.register_attempt(plan, diagnostic296_meter.BRIDGE_115002263, ordinary_replay=False, include_focused=True)
++    add(plan["gates"]["266"], bridge_ref, bridge["preflight"], bridge["prestart_token_probe"])
++    cohort += "-bridge266"
+     active_private_intervals = set()
+     for ordinal, cohort_label in ((2, "-private141"), (3, "-private141-third"), (4, "-private141-fourth"), (5, "-private141-fifth"), (6, "-private141-sixth"), (7, "-private141-seventh"), (8, "-private141-eighth")):
+         interval141_launch = V / f"horizon141-foundation-interval{ordinal}-runtime-v1/replay-launch.json"

@@ -21,6 +21,7 @@ mod replay260;
 mod replay263;
 mod replay296;
 use focused::{
+    BRIDGE_115002263,
     ADJACENT_230, FEATURE_296, FIRST_7871_230, FOLLOWING_REPLAY_230, FOLLOWING_REPLAY_230_EXCLUSIVE, FOLLOWING_WINDOW_266, FOLLOWING_WINDOW_266_RETRY, GAP_230, HOURLY_230, LOADER_296, NEXT_V1627_230, OVERLAP_266,
     NEXT_HOURLY_266, NEXT_HOURLY_266_EXCLUSIVE, OVERLAP_266_EXCLUSIVE, PREDECESSOR_266, RESTORE_258, RESTORE_260, RETRY_NEXT_V1627_230, SCOPES, SECOND_HOURLY_230,
     SUCCESSOR_REPLAY_230, SUCCESSOR_WINDOW_266, WINDOW_266,
@@ -29,6 +30,7 @@ use focused::{
 mod suffix226;
 mod vote_boundary;
 mod capitalization271;
+mod window266_next;
 
 struct AuxiliaryOwner {
     launch: Bound,
@@ -206,6 +208,7 @@ enum Quote {
     SuccessorIntake266(Bound),
     FollowingIntake266(Bound),
     HourlyIntake266(&'static Hourly266Intake, Bound),
+    NextWindow266Preview(Bound),
     RuntimeComparison271(&'static capitalization271::Scope, Bound),
     VerificationTailBuild271(Bound),
     VerificationTailReplay271(Bound),
@@ -2124,6 +2127,17 @@ fn measure(
     } else {
         None
     };
+    let next_window_266_drain = if let Some(Quote::NextWindow266Preview(source)) = &quote {
+        Some(window266_next::predecessor(n, source)?)
+    } else {
+        None
+    };
+    let bridge_266_drain = match &quote {
+        Some(Quote::Focused(spec, _)) if spec.unit == BRIDGE_115002263.unit => {
+            Some(window266_next::predecessor(n, &window266_next::bridge_source()?)?)
+        }
+        _ => None,
+    };
     let tail_build_271 = matches!(&quote, Some(Quote::VerificationTailBuild271(_)));
     let following_266_drain = if following_266_replay
         || matches!(&quote, Some(Quote::FollowingIntake266(_)))
@@ -2386,7 +2400,7 @@ fn measure(
         Some(Quote::Delivery262(_)) => 262,
         Some(Quote::Bootstrap263(_) | Quote::Restore263(_)) => 263,
         Some(Quote::AdjacentIntake230(_) | Quote::SuccessorIntake230(_) | Quote::FollowingIntake230(_) | Quote::FollowingPoh230(_)) => 230,
-        Some(Quote::NextIntake266(_) | Quote::SuccessorIntake266(_) | Quote::FollowingIntake266(_) | Quote::HourlyIntake266(..)) => 266,
+        Some(Quote::NextIntake266(_) | Quote::SuccessorIntake266(_) | Quote::FollowingIntake266(_) | Quote::HourlyIntake266(..) | Quote::NextWindow266Preview(_)) => 266,
         Some(Quote::Replay296(_)) => 296,
         Some(Quote::RuntimeComparison271(..) | Quote::VerificationTailBuild271(_) | Quote::VerificationTailReplay271(_)) => 271,
         Some(Quote::Focused(spec, _)) => spec.epoch,
@@ -2571,7 +2585,7 @@ fn measure(
         closed_predecessor_266 = Some((rows.remove(index), proof));
     }
     if quote.is_some() && !live_replays.contains_key(&266) {
-        for spec in [&WINDOW_266, &SUCCESSOR_WINDOW_266, &FOLLOWING_WINDOW_266_RETRY, &NEXT_HOURLY_266, &WINDOW_114961313, &WINDOW_114966869, &WINDOW_114971743, &WINDOW_114977106, &WINDOW_114982600, &WINDOW_114988960, &WINDOW_114995346] {
+        for spec in [&WINDOW_266, &SUCCESSOR_WINDOW_266, &FOLLOWING_WINDOW_266_RETRY, &NEXT_HOURLY_266, &WINDOW_114961313, &WINDOW_114966869, &WINDOW_114971743, &WINDOW_114977106, &WINDOW_114982600, &WINDOW_114988960, &WINDOW_114995346, &BRIDGE_115002263] {
             if let Some(index) = rows.iter().position(|row| {
                 row["epoch"] == 266 && row["producer"]["Id"] == spec.unit
             }) && let Some(proof) = focused::window_266_drained(n, spec, Some(&rows[index]))?
@@ -2730,6 +2744,7 @@ fn measure(
         263 if matches!(&quote, Some(Quote::Restore263(_))) => restore263::CPUS,
         263 => BOOTSTRAP_263_CPU,
         266 if next_266 => NEXT_266_CPU,
+        266 if next_window_266_drain.is_some() || bridge_266_drain.is_some() => window266_next::CPUS,
         266 => OVERLAP_266.cpus,
         271 if tail_build_271 => BUILD_271_CPUS,
         271 => capitalization271::CPUS,
@@ -2765,6 +2780,7 @@ fn measure(
     let tail_replay_288_group = units::parse_cpu_list(TAIL_REPLAY_288_EXCLUSIVE)?;
     let restore_263_group = units::parse_cpu_list(restore263::EXCLUSIVE)?;
     let next_266_group = units::parse_cpu_list(NEXT_266_EXCLUSIVE)?;
+    let next_window_266_group = units::parse_cpu_list(window266_next::EXCLUSIVE_CPUS)?;
     let build_271_group = units::parse_cpu_list(BUILD_271_EXCLUSIVE)?;
     let runtime_comparison_271_exclusive = matches!(&quote, Some(Quote::RuntimeComparison271(..) | Quote::VerificationTailReplay271(_)))
         .then(capitalization271::exclusive)
@@ -2802,6 +2818,10 @@ fn measure(
             replay296::verify_cpu_group(NEXT_266_CPU, &next_266_group)?;
             &next_266_group
         }
+        Some(Quote::NextWindow266Preview(_)) => {
+            replay296::verify_cpu_group(window266_next::CPUS, &next_window_266_group)?;
+            &next_window_266_group
+        }
         Some(Quote::Restore263(_) | Quote::FullReplay(FullReplayQuote {epoch: 263, ..})) => {
             replay296::verify_cpu_group(restore263::CPUS, &restore_263_group)?;
             &restore_263_group
@@ -2834,6 +2854,10 @@ fn measure(
         Some(Quote::Focused(spec, _)) if v1627_candidate || adjacent_replay_candidate || next_v1627_candidate => {
             replay296::verify_cpu_group(spec.cpus, &bridge_group)?;
             &bridge_group
+        }
+        Some(Quote::Focused(spec, _)) if spec.unit == BRIDGE_115002263.unit => {
+            replay296::verify_cpu_group(spec.cpus, &next_window_266_group)?;
+            &next_window_266_group
         }
         Some(Quote::Focused(spec, _)) if spec.is_sibling_guard_window_266() => {
             replay296::verify_cpu_group(spec.cpus, &next_hourly_266_exclusive)?;
@@ -2965,6 +2989,13 @@ fn measure(
             ensure!(
                 exclusive.is_disjoint(&next_hourly_266_exclusive),
                 "epoch {epoch} overlaps the epoch 266 next hourly window's physical cores"
+            );
+        }
+        if replay.unit == BRIDGE_115002263.unit {
+            replay296::verify_cpu_group(BRIDGE_115002263.cpus, &next_window_266_group)?;
+            ensure!(
+                exclusive.is_disjoint(&next_window_266_group),
+                "epoch {epoch} overlaps the active epoch 266 bridge physical cores"
             );
         }
         if [OVERLAP_266.unit, PREDECESSOR_266.unit, WINDOW_266.unit, SUCCESSOR_WINDOW_266.unit, FOLLOWING_WINDOW_266.unit, FOLLOWING_WINDOW_266_RETRY.unit]
@@ -3355,6 +3386,7 @@ fn measure(
             capacity::add(spec.payload, BOOTSTRAP_COPY_OVERHEAD)?,
             BOOTSTRAP_COPY_MEMORY,
         ),
+        Some(Quote::NextWindow266Preview(source)) => window266_next::resources(source)?,
         Some(Quote::Restore263(_)) => (
             restore263::RECEIPT_DISK,
             capacity::add(
@@ -3542,6 +3574,7 @@ fn measure(
         266 if matches!(&quote, Some(Quote::HourlyIntake266(..))) =>
             "foundation-epoch266-hourly-bootstrap-intake-roster-binding-v1",
         266 if next_266 => "foundation-epoch266-next-bootstrap-intake-roster-binding-v1",
+        266 if next_window_266_drain.is_some() => "foundation-epoch266-next-window-placement-preview-v1",
         266 if matches!(&quote, Some(Quote::Focused(spec, _)) if spec.is_window_266()) =>
             "foundation-epoch266-private-window-roster-binding-v1",
         266 if matches!(&quote, Some(Quote::Focused(spec, _)) if spec.unit == PREDECESSOR_266.unit) =>
@@ -3604,6 +3637,7 @@ fn measure(
         "active_window_114982600_registration":live_replays.get(&266).filter(|replay| replay.unit == WINDOW_114982600.unit).map(|replay| &replay.reference),
         "active_window_114988960_registration":live_replays.get(&266).filter(|replay| replay.unit == WINDOW_114988960.unit).map(|replay| &replay.reference),
         "active_window_114995346_registration":live_replays.get(&266).filter(|replay| replay.unit == WINDOW_114995346.unit).map(|replay| &replay.reference),
+        "active_window_115002263_bridge_registration":live_replays.get(&266).filter(|replay| replay.unit == BRIDGE_115002263.unit).map(|replay| &replay.reference),
         "active_following_window_266_registration":live_replays.get(&266).filter(|replay| [FOLLOWING_WINDOW_266.unit, FOLLOWING_WINDOW_266_RETRY.unit].contains(&replay.unit)).map(|replay| &replay.reference),
         "active_interval_141_launch":active_interval_141.iter().find(|interval| interval.ordinal() <= 3).map(|interval| &interval.launch),
         "active_interval_141_fourth_launch":active_interval_141.iter().find(|interval| interval.ordinal() == 4).map(|interval| &interval.launch),
@@ -3835,6 +3869,27 @@ fn measure(
             "exclusive_online_cpus":next_266_group,"single_payload_copy":true,
         });
     }
+    if let (Some(Quote::NextWindow266Preview(source)), Some(drain)) = (&quote, next_window_266_drain) {
+        ensure!(
+            window266_next::predecessor(n, source)? == drain,
+            "epoch 266 preceding window changed during placement"
+        );
+        let bridge = window266_next::is_bridge(source);
+        let bootstrap = if bridge { window266_next::RETAINED_BOOTSTRAP } else { window266_next::BOOTSTRAP };
+        evidence["next_window_266_preview"] = json!({
+            "source":source,"predecessor_drain":drain,
+            "bootstrap_slot":bootstrap,
+            "first_slot":bootstrap + 1,
+            "last_slot":window266_next::TERMINAL,
+            "bootstrap_intake_bytes":if bridge { 0 } else { window266_next::SNAPSHOT_BYTES },
+            "retained_bootstrap_already_local":bridge,
+            "guarded_whole_tree_cap_bytes":WINDOW_114995346.scratch_cap,
+            "candidate_disk_bytes":candidate_disk,"candidate_memory_bytes":candidate,
+            "producer_cpus":selected,"guard_cpu":window266_next::GUARD_CPU,
+            "exclusive_online_cpus":next_window_266_group,
+            "gcs_metadata_refresh_required":!bridge,"runtime_qualified":false,
+        });
+    }
     if let Some(Quote::VerificationTailBuild271(witness)) = &quote {
         evidence["epoch271_tail_build_quote"] = json!({
             "signed_bank_comparison":witness,"candidate_disk_bytes":candidate_disk,
@@ -3923,6 +3978,14 @@ fn measure(
             binding["bootstrap_custody"] = json!(spec.predecessor_custody()?);
         } else if spec.is_window_266() {
             binding["bootstrap_custody"] = json!(spec.window_266_custody()?);
+            if let Some(drain) = &bridge_266_drain {
+                ensure!(
+                    &window266_next::predecessor(n, &window266_next::bridge_source()?)? == drain,
+                    "epoch 266 bridge checkpoints changed during admission pricing"
+                );
+                binding["predecessor_drain"] = json!(drain);
+                binding["guard_cpu"] = json!(window266_next::GUARD_CPU);
+            }
             if following_266_replay {
                 let drain = following_266_drain.as_ref().context("missing following window predecessor")?;
                 ensure!(
@@ -4149,6 +4212,9 @@ pub fn run() -> Result<()> {
                         | "--window-114982600-quote"
                         | "--window-114988960-quote"
                         | "--window-114995346-quote"
+                        | "--window-115002263-bridge-quote"
+                        | "--window-115002263-preview"
+                        | "--window-115002263-local-preview"
                         | "--predecessor266-quote"
                         | "--bootstrap263-intake-quote"
                         | "--tail288-intake-quote"
@@ -4320,6 +4386,10 @@ pub fn run() -> Result<()> {
             .and_then(|source| measure(&mut native, None, Some(Quote::SuccessorIntake266(source)))),
         Some(flag) if flag == "--following266-intake-quote" => following_266_intake()
             .and_then(|source| measure(&mut native, None, Some(Quote::FollowingIntake266(source)))),
+        Some(flag) if flag == "--window-115002263-preview" => window266_next::source()
+            .and_then(|source| measure(&mut native, None, Some(Quote::NextWindow266Preview(source)))),
+        Some(flag) if flag == "--window-115002263-local-preview" => window266_next::bridge_source()
+            .and_then(|source| measure(&mut native, None, Some(Quote::NextWindow266Preview(source)))),
         Some(flag) if matches!(
             flag.to_str(),
             Some("--hourly266-intake-quote" | "--window-114966869-intake-quote" | "--window-114971743-intake-quote"
@@ -4378,6 +4448,7 @@ pub fn run() -> Result<()> {
                         | "--window-114982600-quote"
                         | "--window-114988960-quote"
                         | "--window-114995346-quote"
+                        | "--window-115002263-bridge-quote"
                         | "--predecessor266-quote"
                         | "--focused296-quote"
                         | "--trace296-quote"
@@ -4411,6 +4482,7 @@ pub fn run() -> Result<()> {
                 Some("--window-114982600-quote") => &WINDOW_114982600,
                 Some("--window-114988960-quote") => &WINDOW_114988960,
                 Some("--window-114995346-quote") => &WINDOW_114995346,
+                Some("--window-115002263-bridge-quote") => &BRIDGE_115002263,
                 Some("--predecessor266-quote") => &PREDECESSOR_266,
                 Some("--trace296-quote") => &TRACE_296,
                 Some("--feature296-quote") => &FEATURE_296,

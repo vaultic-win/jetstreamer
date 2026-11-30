@@ -413,7 +413,8 @@ pub(super) fn capture_window266(scope: &super::window266::Window, launch_sha: &s
         pid,
         node: Path::new(scope.node),
     };
-    let (_held, properties) = capture_properties(&producer, 7_300_000)?;
+    let timeout = if scope.is_bridge() { 14_500_000 } else { 7_300_000 };
+    let (_held, properties) = capture_properties(&producer, timeout)?;
     ensure!(
         reference.read()? == launch,
         "epoch 266 window launch changed during capture"

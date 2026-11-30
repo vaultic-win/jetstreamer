@@ -94,13 +94,16 @@ pub(super) const TAIL_REPLAY: Scope = Scope {
     )),
 };
 
+pub(super) const TAIL_RETRY_ROOT: &str =
+    "/home/ubuntu/.jetstreamer-private/qualification-271-v1814-tail-v2";
+
 const TAIL_RETRY: Scope = Scope {
     unit: "horizon-perf-epoch271-v1814@tail-v2.service",
     guard: "horizon-271-v1814-tail-protective-v2",
     guard_service: "horizon-271-v1814-tail-protective-v2.service",
     guard_binary: "/var/lib/jetstreamer/horizon271-v1814-tail-profile-v2/guard",
     state: "/var/lib/jetstreamer/horizon271-v1814-tail-runtime-v2",
-    root: "/home/ubuntu/.jetstreamer-private/qualification-271-v1814-tail-v2",
+    root: TAIL_RETRY_ROOT,
     pid1_capture: Some((
         "/var/lib/jetstreamer/horizon271-tail-pid1-exit-v2/evidence/pid1-exit.json",
         "foundation-epoch271-v1814-tail-pid1-exit-v1",

@@ -193,9 +193,19 @@ const WINDOW_114995346: WindowScope = WindowScope {
     first: 114_988_961,
     last: 114_995_346,
 };
+const BRIDGE_115002263: WindowScope = WindowScope {
+    unit: "horizon-qualify-checkpoint-continuation-266-window-115002263-bridge-v1.service",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115002263-bridge-v1",
+    state: "horizon266-window-114988961-115002263-bridge-runtime-v1",
+    admitted: "horizon266-window-115002263-bridge-admitted-v1",
+    profile_sha: "c7d90301ffb78ba04960e2c80c794e247d33353578b6ccf88599aa6098bc6acd",
+    preflight_sha: "da08f7711b969081302c90b7b5f62e8d1eb54770fafebe4317daa0d0d6dead7a",
+    last: 115_002_263,
+    ..WINDOW_114995346
+};
 
 fn window_scope(unit: &str) -> Option<&'static WindowScope> {
-    [&WINDOW_266, &SUCCESSOR_266, &FOLLOWING_266, &FOLLOWING_266_RETRY, &NEXT_HOURLY_266, &WINDOW_114961313, &WINDOW_114966869, &WINDOW_114971743, &WINDOW_114977106, &WINDOW_114982600, &WINDOW_114988960, &WINDOW_114995346]
+    [&WINDOW_266, &SUCCESSOR_266, &FOLLOWING_266, &FOLLOWING_266_RETRY, &NEXT_HOURLY_266, &WINDOW_114961313, &WINDOW_114966869, &WINDOW_114971743, &WINDOW_114977106, &WINDOW_114982600, &WINDOW_114988960, &WINDOW_114995346, &BRIDGE_115002263]
         .into_iter()
         .find(|scope| scope.unit == unit)
 }
@@ -409,6 +419,13 @@ const SCOPES: &[Scope] = &[
         unit: WINDOW_114995346.unit,
         attempt: "window-114995346-v1",
         state: WINDOW_114995346.state,
+        kind: "epoch266-private-hourly-window",
+    },
+    Scope {
+        epoch: 266,
+        unit: BRIDGE_115002263.unit,
+        attempt: "window-115002263-bridge-v1",
+        state: BRIDGE_115002263.state,
         kind: "epoch266-private-hourly-window",
     },
     Scope {

@@ -404,7 +404,50 @@ const WINDOW_114995346: WindowSpec = WindowSpec {
     }),
 };
 
-const RETAINED_ANCESTORS: [(&RetainedSegment, &str, &str); 10] = [
+const RETAINED_114995346: RetainedSegment = RetainedSegment {
+    first: RETAINED_114988960.last + 1,
+    last: WINDOW_114995346.bounds.end_inclusive,
+    accounts_hash: WINDOW_114995346.terminal_accounts,
+    bytes: 3_118_217_881,
+    archive_digest: "6f3d6e9948fce69dffaa5cf5df0f5bb51114d7874be4d80ddd6e2cc9dcef7576",
+    manifest_digest: "5910d361a3aa03f4f8bf28a4b22fd76b89f5c78f5229926bfdbc623cf1414368",
+    terminal_digest: "be8902241925acb41facb64abc1c5e9c6735ed648c1ed90156d6495870163c81",
+};
+
+const WINDOW_115002263: WindowSpec = WindowSpec {
+    bounds: QualificationPlan {
+        epoch: EPOCH,
+        bootstrap_slot: RETAINED_114995346.last,
+        replay_start: RETAINED_114995346.last + 1,
+        output_slot_start: RETAINED_114995346.last + 1,
+        end_inclusive: 115_002_263,
+    },
+    source_digest: "465973c5f2c5ca820e19bdf448ddb79d3d843c8c0671a9f6ac8ddd5ee19a7232",
+    bootstrap_accounts: RETAINED_114995346.accounts_hash,
+    terminal_accounts: "7kSP4Ua3n39nQpXxsgTUBtx8YeN2Reg1fvCdXp4ApWhv",
+    snapshot_name: "snapshot-114995346-2MfRz5YBXrBQweAQxe6jRG3hxwdgiToAvTJCiMJ8ecYC.tar.zst",
+    snapshot_bytes: 15_897_994_428,
+    predecessor: &RETAINED_114995346,
+    custody: Some(SnapshotCustody {
+        path: "/var/lib/jetstreamer/horizon266-window-115002263-bootstrap-custody-v1/custody.json",
+        schema: "foundation-epoch266-next-window-bootstrap-private-custody-v1",
+        generation: "1641767216635998",
+    }),
+};
+
+// Reuse the previous immutable snapshot if the immediate bootstrap is
+// unavailable. Reverify the old terminal checkpoint while replaying through it.
+const BRIDGE_115002263: WindowSpec = WindowSpec {
+    bounds: QualificationPlan {
+        end_inclusive: WINDOW_115002263.bounds.end_inclusive,
+        ..WINDOW_114995346.bounds
+    },
+    source_digest: "8cae98b7a332a6d10be23334ddacbfb38091506479b6e6bd50720c945d36a289",
+    terminal_accounts: WINDOW_115002263.terminal_accounts,
+    ..WINDOW_114995346
+};
+
+const RETAINED_ANCESTORS: [(&RetainedSegment, &str, &str); 11] = [
     (
         &OVERLAP,
         "/home/ubuntu/.jetstreamer-private/qualification-266-hourly-overlap-114929697-v1/work/output/epoch-266-slots-114923431-114929697.jet",
@@ -455,6 +498,11 @@ const RETAINED_ANCESTORS: [(&RetainedSegment, &str, &str); 10] = [
         "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-114982600-v1/output/epoch-266-slots-114977107-114982600.jet",
         "/var/lib/jetstreamer/horizon266-window-114982601-114988960-static-inputs-v1",
     ),
+    (
+        &RETAINED_114988960,
+        "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-114988960-v1/output/epoch-266-slots-114982601-114988960.jet",
+        "/var/lib/jetstreamer/horizon266-window-114988961-114995346-static-inputs-v1",
+    ),
 ];
 
 fn window_for(source_digest: &str) -> Result<&'static WindowSpec, String> {
@@ -470,6 +518,8 @@ fn window_for(source_digest: &str) -> Result<&'static WindowSpec, String> {
         &WINDOW_114982600,
         &WINDOW_114988960,
         &WINDOW_114995346,
+        &WINDOW_115002263,
+        &BRIDGE_115002263,
     ]
     .into_iter()
     .find(|spec| spec.source_digest == source_digest)
@@ -657,11 +707,16 @@ fn validate_snapshot(plan: &Plan, spec: &WindowSpec) -> Result<[u8; 32], String>
         let input = &custody["input"];
         let metadata = snapshot.metadata().map_err(|err| err.to_string())?;
         let nanos = |sec, frac| i128::from(sec) * 1_000_000_000 + i128::from(frac);
+        let custody_source = if spec.source_digest == BRIDGE_115002263.source_digest {
+            WINDOW_114995346.source_digest
+        } else {
+            spec.source_digest
+        };
         require(
             custody["schema"] == expected.schema
                 && custody["epoch"] == EPOCH
                 && custody["bootstrap_slot"] == spec.bounds.bootstrap_slot
-                && custody["source_window"]["sha256"] == spec.source_digest
+                && custody["source_window"]["sha256"] == custody_source
                 && custody["copy_drained"] == true
                 && custody["whole_file_sha256_rechecked"] == true
                 && custody["publication_authorized"] == false
@@ -1002,11 +1057,16 @@ pub(crate) async fn run(
         spec,
         verified: AtomicBool::new(false),
     };
+    let intermediate = (spec.source_digest == BRIDGE_115002263.source_digest).then_some((
+        RETAINED_114995346.last,
+        RETAINED_114995346.accounts_hash,
+    ));
     let hashes = [
         (boot, spec.bootstrap_accounts),
         (end, spec.terminal_accounts),
     ]
     .into_iter()
+    .chain(intermediate)
     .map(|(slot, hash)| {
         hash.parse::<Hash>()
             .map(|hash| (slot, BankHashExpectation::LegacyAccountsHash(hash)))
@@ -1057,7 +1117,7 @@ pub(crate) async fn run(
     )?;
     checkpoint_matches(&proof.terminal, &segment.bootstrap)?;
     require_no_checksum(&output)?;
-    let receipt = json!({
+    let mut receipt = json!({
         "schema":"foundation-epoch266-private-window-result-v1", "epoch":EPOCH,
         "invocation_id":invocation, "plan":plan_evidence, "first_slot":bounds.output_slot_start, "last_slot":end,
         "archive":output, "archive_sha256":sha256_hex_string(&segment.archive_sha256),
@@ -1066,6 +1126,10 @@ pub(crate) async fn run(
         "actual_native_restart_verified":true, "canonical_terminal_verified":true,
         "original_epoch_root_still_required":true, "publication_authorized":false
     });
+    if let Some((slot, accounts_hash)) = intermediate {
+        receipt["verified_intermediate_accounts_checkpoint"] =
+            json!({"slot":slot,"accounts_hash":accounts_hash});
+    }
     write_new(
         &plan.run_root.join("receipts/window.json"),
         &serde_json::to_vec_pretty(&receipt).map_err(|err| err.to_string())?,
@@ -1276,6 +1340,21 @@ mod tests {
             6_386
         );
         assert_eq!(successor.bootstrap_accounts, next.terminal_accounts);
+        let next = window_for(WINDOW_115002263.source_digest).unwrap();
+        assert_eq!(next.predecessor.first, successor.bounds.replay_start);
+        assert_eq!(next.bounds.bootstrap_slot, successor.bounds.end_inclusive);
+        assert_eq!(next.bounds.replay_start, next.bounds.bootstrap_slot + 1);
+        assert_eq!(
+            next.bounds.end_inclusive - next.bounds.replay_start + 1,
+            6_917
+        );
+        assert_eq!(next.bootstrap_accounts, successor.terminal_accounts);
+        let bridge = window_for(BRIDGE_115002263.source_digest).unwrap();
+        assert_eq!(bridge.bounds.bootstrap_slot, successor.bounds.bootstrap_slot);
+        assert_eq!(bridge.bounds.output_slot_start, successor.bounds.output_slot_start);
+        assert_eq!(bridge.bounds.end_inclusive, next.bounds.end_inclusive);
+        assert_eq!(bridge.terminal_accounts, next.terminal_accounts);
+        assert_eq!(bridge.bounds.end_inclusive - bridge.bounds.replay_start + 1, 13_303);
         assert!(window_for(&"0".repeat(64)).is_err());
         assert!(!proof.covers_trusted_root(EPOCH, BOOT, BOOT + 1, END));
         assert!(matches!(

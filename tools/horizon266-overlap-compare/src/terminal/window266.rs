@@ -216,7 +216,26 @@ pub(super) const WINDOW_114995346: Window = Window {
     snapshot_sha: "f86d64d3ec95a25ae5b138c789eb54f85c46306abc78ac013c6edf30054bcd0e",
 };
 
+pub(super) const BRIDGE_115002263: Window = Window {
+    state: "/var/lib/jetstreamer/horizon266-window-114988961-115002263-bridge-runtime-v1",
+    unit: "horizon-qualify-checkpoint-continuation-266-window-115002263-bridge-v1.service",
+    node: "/var/lib/jetstreamer/horizon266-window-115002263-bridge-node-b8e5aabc6-v1/jetstreamer-node",
+    profile_sha: "c7d90301ffb78ba04960e2c80c794e247d33353578b6ccf88599aa6098bc6acd",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115002263-bridge-v1",
+    pid1_exit: "/var/lib/jetstreamer/horizon266-window-115002263-bridge-pid1-exit-v1/evidence/pid1-exit.json",
+    terminal: "/var/lib/jetstreamer/horizon266-window-115002263-bridge-terminal-v1/evidence/terminal-evidence.json",
+    guard: "horizon-266-window-115002263-bridge-protective-v1.service",
+    timer: "horizon-266-window-115002263-bridge-protective-v1.timer",
+    last: 115_002_263,
+    terminal_accounts: "7kSP4Ua3n39nQpXxsgTUBtx8YeN2Reg1fvCdXp4ApWhv",
+    ..WINDOW_114995346
+};
+
 impl Window {
+    pub(super) fn is_bridge(&self) -> bool {
+        self.unit == BRIDGE_115002263.unit
+    }
+
     fn archive(&self) -> PathBuf {
         Path::new(self.root).join(format!(
             "output/epoch-266-slots-{}-{}.jet",
@@ -255,11 +274,16 @@ fn check_manifest(scope: &Window, manifest: &HistoricalSegmentManifest) -> Resul
 
 fn events(scope: &Window, invocation: &str) -> Result<Vec<Value>> {
     let (unit, bootstrap, last) = (scope.unit, scope.bootstrap, scope.last);
+    let intermediate = if scope.is_bridge() {
+        "|verified legacy accounts hash at slot 114995346$"
+    } else {
+        ""
+    };
     journal_rows(&[
         "--lines=5",
         "--output-fields=MESSAGE,_SYSTEMD_INVOCATION_ID,_SYSTEMD_UNIT,_SYSTEMD_CGROUP,_PID,_UID,_EXE,_BOOT_ID",
         &format!(
-            "--grep=verified epoch 266 native restart at slot {bootstrap} before replay entries|historical checkpoint slot={last} |snapshot verification complete|published verified historical segment evidence "
+            "--grep=verified epoch 266 native restart at slot {bootstrap} before replay entries|historical checkpoint slot={last} |snapshot verification complete|published verified historical segment evidence {intermediate}"
         ),
         &format!("_SYSTEMD_UNIT={unit}"),
         &format!("_SYSTEMD_INVOCATION_ID={invocation}"),
@@ -277,15 +301,18 @@ fn check_events(
     boot: &str,
 ) -> Result<()> {
     let (unit, bootstrap) = (scope.unit, scope.bootstrap);
-    let expected = [
-        format!("verified epoch 266 native restart at slot {bootstrap} before replay entries"),
+    let mut expected = vec![format!("verified epoch 266 native restart at slot {bootstrap} before replay entries")];
+    if scope.is_bridge() {
+        expected.push("verified legacy accounts hash at slot 114995346".to_owned());
+    }
+    expected.extend([
         checkpoint_message(&manifest.terminal),
         "snapshot verification complete".to_owned(),
         format!(
             "published verified historical segment evidence {}",
             manifest_path.display()
         ),
-    ];
+    ]);
     ensure!(
         rows.len() == expected.len(),
         "epoch 266 verification markers are incomplete or repeated"
@@ -388,6 +415,11 @@ pub(super) fn collect(scope: &Window, launch_sha: &str, exit_sha: &str, destinat
             && result["whole_prefix_reread"] == true
             && result["actual_native_restart_verified"] == true
             && result["canonical_terminal_verified"] == true
+            && (!scope.is_bridge()
+                || result["verified_intermediate_accounts_checkpoint"] == json!({
+                    "slot":WINDOW_114995346.last,
+                    "accounts_hash":WINDOW_114995346.terminal_accounts,
+                }))
             && result["original_epoch_root_still_required"] == true
             && result["publication_authorized"] == false,
         "epoch 266 result does not bind the exact native segment and predecessor checkpoint"
@@ -460,6 +492,22 @@ pub(super) fn collect(scope: &Window, launch_sha: &str, exit_sha: &str, destinat
     Ok(
         json!({"terminal_evidence": Reference::new(destination.join("terminal-evidence.json"), &receipt.sha256)}),
     )
+}
+
+pub(in crate::terminal) fn close_bridge(launch_sha: &str) -> Result<Value> {
+    require_root()?;
+    let scope = &BRIDGE_115002263;
+    let terminal = Path::new(scope.terminal);
+    if !terminal.try_exists()? {
+        let (exit, _) = predecessor::sealed_document(Path::new(scope.pid1_exit))?;
+        collect(
+            scope,
+            launch_sha,
+            &exit.sha256,
+            terminal.parent().context("bridge terminal directory")?,
+        )?;
+    }
+    finish(scope, launch_sha)
 }
 
 pub(super) fn finish(scope: &Window, launch_sha: &str) -> Result<Value> {
