@@ -25,7 +25,9 @@ OUTPUT = 4 * G
 
 
 def registrations(contract):
-    if getattr(contract, "after_73320933", False):
+    if getattr(contract, "after_73327837", False):
+        import registered169_after_73327837 as current
+    elif getattr(contract, "after_73320933", False):
         import registered169_after_73320933 as current
     elif getattr(contract, "after_73314141", False):
         import registered169_after_73314141 as current
@@ -224,6 +226,10 @@ def check_postguard(proof,contract):
                      eleventh["booking"],eleventh["observation"],proof["handoff"],"eleventh"),"different eleventh 162 reservation")
             need(proof["siblings"]["tenth_162_accounting"]==seventh162_assignment(
                  tenth["booking"],tenth["observation"],proof["handoff"],"tenth"),"different tenth 162 reservation")
+        if getattr(contract,"after_73327837",False) and "twelfth162_interface" in proof["handoff"]:
+            twelfth=proof["twelfth162"]
+            need(proof["siblings"]["twelfth_162_accounting"]==seventh162_assignment(
+                 twelfth["booking"],twelfth["observation"],proof["handoff"],"twelfth"),"different twelfth 162 reservation")
         need(ninth["observation"] and proof["siblings"]["ninth_162_accounting"] ==
              seventh162_assignment(ninth["booking"],ninth["observation"],proof["handoff"],"ninth"),
              "different ninth 162 reservation or owner")
@@ -258,7 +264,10 @@ def run(contract,current,revision):
     workspace_margin = baseline["home_margin"]
     physical_workspace = None
     if getattr(contract, "after_73320933", False):
-        import check169_after_73320933 as source_check
+        if getattr(contract, "after_73327837", False):
+            import check169_after_73327837 as source_check
+        else:
+            import check169_after_73320933 as source_check
         baseline_pin = save(route.base/f"CHECKPOINT169_REGISTRATION_ROSTER_{time.time_ns()}.json",baseline)
         derivation = source_check.run(revision,baseline_pin)
         input_price = contract.operator.PRICING_SEAL
@@ -334,7 +343,11 @@ def run(contract,current,revision):
                     tenth_fleet=fleet
                     if getattr(contract,"after_73320933",False) and "eleventh162_interface" in proposal:
                         eleventh_peer=runpy.run_path(str(p/"eleventh162_peer.py"))
-                        tenth_fleet=eleventh_peer["prior_fleet"](sealed_reader,fleet)
+                        eleventh_fleet=fleet
+                        if getattr(contract,"after_73327837",False) and "twelfth162_interface" in proposal:
+                            twelfth_peer=runpy.run_path(str(p/"twelfth162_peer.py"))
+                            eleventh_fleet=twelfth_peer["prior_fleet"](sealed_reader,fleet)
+                        tenth_fleet=eleventh_peer["prior_fleet"](sealed_reader,eleventh_fleet)
                     ninth_fleet=tenth_peer["prior_fleet"](sealed_reader,tenth_fleet)
                 eighth_fleet = ninth_peer["prior_fleet"](sealed_reader, ninth_fleet)
             seventh_fleet = eighth_peer["prior_fleet"](sealed_reader, eighth_fleet)
@@ -355,8 +368,12 @@ def run(contract,current,revision):
             siblings["tenth_162_accounting"]=seventh162_assignment(tenth["booking"],tenth["observation"],proposal,"tenth")
         if getattr(contract,"after_73320933",False) and "eleventh162_interface" in proposal:
             eleventh_reader=runpy.run_path(proposal["eleventh162_reader"]["path"])
-            eleventh=dict(booking=whole["eleventh_162_accounting"],observation=eleventh_reader["current"](fleet))
+            eleventh=dict(booking=whole["eleventh_162_accounting"],observation=eleventh_reader["current"](eleventh_fleet))
             siblings["eleventh_162_accounting"]=seventh162_assignment(eleventh["booking"],eleventh["observation"],proposal,"eleventh")
+        if getattr(contract,"after_73327837",False) and "twelfth162_interface" in proposal:
+            twelfth_reader=runpy.run_path(proposal["twelfth162_reader"]["path"])
+            twelfth=dict(booking=whole["twelfth_162_accounting"],observation=twelfth_reader["current"](fleet))
+            siblings["twelfth_162_accounting"]=seventh162_assignment(twelfth["booking"],twelfth["observation"],proposal,"twelfth")
         publisher = whole["publication167_allocation"]
         pub_owner = proposal["protected_167_publisher"]
         siblings["publication167"] = adopt167_169.accounting(publisher,pub_owner,read,need)
@@ -394,6 +411,8 @@ def run(contract,current,revision):
             proof["eleventh162"]=eleventh
     if getattr(contract, "after_73300335", False):
         proof["ninth162"] = ninth
+    if "twelfth_162_accounting" in siblings:
+        proof["twelfth162"]=twelfth
     if "publication172" in siblings:
         proof["publication172"] = whole["publication172_allocation"]
     if newest:
