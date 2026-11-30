@@ -26,6 +26,8 @@ def adapt(name, text, prior, scope, proof):
     if name == "layout.py":
         text = exact(exact(text, prior["scope"]["sha256"], reference(SCOPE)["sha256"]),
                      prior["guard"]["sha256"], proof["guard"]["sha256"])
+        floor = bind(proof["cases"][0]["plan"])["minimum_free_bytes"]
+        text = exact(text, "MIN_FLOOR = 9_470_567_509_909", f"MIN_FLOOR = {floor}")
         return exact(text, '        "minimum_free_bytes": floor,',
                      '        "minimum_free_bytes": floor,\n        "archive_inventory": scope()["archive_inventory"],')
     if name == "terminal_bank.py":
