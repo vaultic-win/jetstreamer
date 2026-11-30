@@ -385,10 +385,84 @@ def close_expired_retry(apply):
             timer_stopped_after_exit=True,native_cgroups_drained=True,resource_credit_bytes=0))
 
 
+def next_namespace(qualify):
+    previous = registration.CONTROL
+    destination = previous.with_name('retry-v3')
+    original = install_plan()
+    namespace_program = PACKET/'retry_namespace.py'
+    source = namespace_program.read_bytes()
+    need(sha256(source).hexdigest() == 'd94da51a1e2784a7a1e056a087fc2018d1bb8c2c85a349a5743279617d112c56',
+         'different workerless namespace qualification')
+    source = registration.once(source.decode(),'"horizon-170-retry2-namespace-"','"horizon-170-retry3-namespace-"')
+    source = registration.once(source,'(*receipts, scope["barrier"])','(receipts[0], scope["barrier"])')
+    source = registration.once(source,'        path = RETRY/UNIT\n',
+        '        path = RETRY/UNIT\n        if path.exists():\n'
+        '            st = path.lstat()\n'
+        '            need(path.resolve(strict=True) == path and stat.S_ISREG(st.st_mode) and st.st_nlink == 1\n'
+        '                 and st.st_uid == 0 and not st.st_mode & 0o222\n'
+        '                 and path.read_text() == packet["proposed_service"], "different staged retry service")\n')
+    namespace = dict(__name__='third_attempt_namespace', __file__=str(namespace_program))
+    exec(compile(source,str(namespace_program),'exec'),namespace)
+    need(namespace['RETRY'] == previous,'different previous attempt directory')
+    iid = 'c21acb2db86e4448879c4dc574a9fd7f'
+    drain, closed = receipt(previous/f'ROOT_UNRELEASED_DRAIN_{iid}.json')
+    scope = read(SCOPE)
+    need(drain['sha256'] == 'cf218eb1d57520135b1dcb2c397dd0e12d1458a51276242d547b7765ebec685c'
+         and closed['schema'] == 'horizon-170-prepermit-native-drain-v1' and closed['owner']['path'] == scope['actor_path']
+         and read(closed['owner'])['producer_invocation_id'] == iid and closed['guard']['path'] == scope['plan_path']
+         and closed['timer_stopped_after_exit'] and closed['native_cgroups_drained'] and closed['permit_absent']
+         and read(closed['diagnosis'])['interface'] == SCOPE and closed['resource_credit_bytes'] == 0,
+         'wrong prior drained retry')
+
+    def evidence(*, drained_native):
+        packet = original.evidence(drained_native=drained_native)
+        need(packet['scope'] == scope['previous_interface_for_retry'] and scope['unreleased_failed_attempt'] == packet['drain']
+             and packet['previous_scope']['following_input'] == scope['following_input'], 'different original inputs')
+        for key in ('release_path','barrier','enrollment_path'):
+            need(not os.path.lexists(scope[key]),'previous attempt acquired '+key)
+        text = Path(scope['retry_service']['path']).read_text()
+        need(reference(Path(scope['retry_service']['path'])) == scope['retry_service'], 'different second service')
+        run = Path(scope['run'])
+        revised = dict(scope,previous_interface_for_retry=SCOPE,unreleased_failed_attempt=drain)
+        for key in ('actor_path','plan_path','release_path','enrollment_path','barrier'):
+            revised[key] = str(destination/Path(scope[key]).relative_to(previous))
+        revised['log'] = str(run/'producer-attempt3.log')
+        text = registration.once(text,'BindReadOnlyPaths='+str(previous/'barrier')+':',
+                                 'BindReadOnlyPaths='+str(destination/'barrier')+':')
+        text = registration.once(text,'StandardOutput=append:'+scope['log'],'StandardOutput=append:'+revised['log'])
+        return dict(packet, previous_scope=scope,proposed_scope=revised,proposed_service=text,drain=drain)
+
+    namespace.update(RETRY=destination,evidence=evidence)
+    if not qualify:
+        packet = evidence(drained_native=True)
+        return dict(drain=drain,native_members=len(packet['native_members']),bootstrap=packet['bootstrap'],
+                    first=scope['first_new_slot'],last=scope['last'],barrier=packet['proposed_scope']['barrier'],
+                    launch_authorized=False)
+    record = destination/'NAMESPACE.json'
+    interface = destination/'RETRY_WRITER_INTERFACE.json'
+    if record.exists():
+        packet = evidence(drained_native=True)
+        pin, report = receipt(record)
+        next_scope = packet['proposed_scope']
+        need(report['prior_drain'] == drain and report['predecessor_namespace'] == scope['namespace']
+             and report['parser_preflight'] == scope['source_preflight'] and report['seal'] == scope['guard_seal']
+             and report['service']['path'] == str(destination/scope['expected_producer_unit'])
+             and reference(Path(report['service']['path'])) == report['service']
+             and Path(report['service']['path']).read_text() == packet['proposed_service'],
+             'different third namespace already recorded')
+        next_scope.update(namespace=pin,profile=dict(scope['profile'],namespace=pin),retry_service=report['service'])
+    else:
+        result = namespace['qualify']()
+        next_scope, pin = result['candidate_scope'], result['namespace']
+    return dict(namespace=pin,interface=save(interface,next_scope),launch_authorized=False)
+
+
 def run(args):
     parents=PARENTS
     if args.action in ('check-expired','drain-expired'):
         return close_expired_retry(args.action == 'drain-expired')
+    if args.action in ('next-inputs','next-namespace'):
+        return next_namespace(args.action == 'next-namespace')
     if args.action == 'prepare':
         return prepare(parents)
     plan = install_plan()
@@ -426,7 +500,7 @@ def launch_fixture():
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=('prepare','quote','fixture','fixture-worker','check','issue','activate','advance','start','arm','release','progress','check-expired','drain-expired'))
+    parser.add_argument('action',choices=('prepare','quote','fixture','fixture-worker','check','issue','activate','advance','start','arm','release','progress','check-expired','drain-expired','next-inputs','next-namespace'))
     parser.add_argument('--qualification',nargs=2)
     parser.add_argument('--price-sha256',help='controller-supplied seal for the registered P78 compiler settlement')
     result = run(parser.parse_args())
