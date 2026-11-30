@@ -17,7 +17,7 @@ PAIR = dict(path=str(BASE / "GENERATION_PINNED_PAIR.json"),
             sha256="bf3e3b0dcabc78ce021658cc30e1aa0d05c00c88a515f6ac125723dbdb1d75b7")
 HOOK = dict(path=str(PREVIOUS / "terminal-capture-v1/ARMED.json"),
             sha256="816acf38a64771852b5998c837ce9690bdb9c48660865dc748cd8020d3fb1599")
-READER = prefix.Reader("sixth", BASE, 61_818_362, 61_819_933, IID)
+READER = prefix.Reader("sixth", BASE, 61_818_362, 61_819_933, IID, runtime_seconds=50)
 DRAIN = BASE / "SIXTH_TERMINAL_NATIVE_DRAIN.json"
 PLAN = BASE / "SIXTH_PREFIX_READER_PLAN.json"
 INTAKE = shared.Intake("seventh", READER.last, BASE, incoming.DEST, PAIR, IID)
@@ -98,6 +98,12 @@ def require_owner(roster, closure):
 
 
 def quote(api, disk, ram, cpu, **kwargs):
+    # The prior 2.49 GB reader took 22s with this half-core and 512 MiB allocation.
+    # Bind the shorter runtime to the actual closed 404 MB segment before admission.
+    closure = kwargs["closed_prefix"]
+    need(closure["archive_identity"]["bytes"] == 404_424_305
+         and closure["archive_sha256"] == "55500268806f8d0de620c8fa84438e50f5834f2d7774f267ee05d1da27fcd83b",
+         "different closed sixth archive for the bounded reader")
     return shared.quote(api, disk, ram, cpu, owner_check=require_owner, intake=INTAKE, **kwargs)
 
 

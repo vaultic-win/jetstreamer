@@ -31,6 +31,7 @@ class Reader:
     boot: int
     last: int
     invocation: str
+    runtime_seconds: int = 180
 
     @property
     def report(self):
@@ -125,7 +126,7 @@ def command(scope,root,unit,reader=FIFTH):
     projection=root/'projection'; original=Path(scope['archive']); manifest=Path(scope['manifest'])
     archive=projection/original.name; sidecar=projection/manifest.name; result=root/reader.report
     return ['systemd-run','--quiet','--wait','--pipe','--service-type=exec','--slice=horizonaudit.slice','--unit='+unit,
-        '--property=RuntimeMaxSec=180','--property=TimeoutStopSec=15','--property=Restart=no','--property=MemoryMax=512M',
+        f'--property=RuntimeMaxSec={reader.runtime_seconds}','--property=TimeoutStopSec=15','--property=Restart=no','--property=MemoryMax=512M',
         '--property=MemorySwapMax=0','--property=CPUQuota=50%','--property=TasksMax=32','--property=PrivateMounts=yes',
         '--property=ProtectSystem=strict','--property=ProtectHome=read-only','--property=PrivateTmp=yes','--property=PrivateNetwork=yes',
         '--property=NoNewPrivileges=yes','--property=ReadWritePaths='+str(root),'--setenv=RAYON_NUM_THREADS=1',
@@ -170,7 +171,7 @@ def verify(scope, reader=FIFTH, quote_fn=quote, closure_fn=closed):
             root=p.parent
             if (root/reader.report).exists():
                 return attest(scope,closure,root,reference(p),reader,closure_fn)
-        q,roster=quote_fn(api,80*MIB,512*MIB,500_000,time_needed=240,closed_prefix=closure)
+        q,roster=quote_fn(api,80*MIB,512*MIB,500_000,time_needed=reader.runtime_seconds+60,closed_prefix=closure)
         need(q['fits'],'independent reader would exceed the current fleet or cadence window')
         stamp=time.time_ns(); root=reader.base/f'{reader.phase}-prefix-reader-{stamp}'
         root.mkdir(mode=0o700); projection=root/'projection'; projection.mkdir(mode=0o700)
@@ -179,7 +180,7 @@ def verify(scope, reader=FIFTH, quote_fn=quote, closure_fn=closed):
         unit=f'horizon-validate-143-{reader.phase}-hourly-{stamp}.service'; args=command(scope,root,unit,reader)
         intent=save(root/'INTENT.json',dict(unit=unit,scope=scope,closure=closure,quote=q,command=args,
                     roster=save(root/'ROSTER.json',roster),exclusive_lock_through_exit=True))
-        subprocess.run(args,check=True,timeout=215)
+        subprocess.run(args,check=True,timeout=reader.runtime_seconds+35)
         return attest(scope,closure,root,intent,reader,closure_fn)
 
 
