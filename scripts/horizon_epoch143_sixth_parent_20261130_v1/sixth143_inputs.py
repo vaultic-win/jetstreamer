@@ -63,16 +63,38 @@ def stage():
     return seal(RESTORE.parent,{RESTORE.name:(source,0o444)},BASE/'RESTORE_PLAN.json')
 
 
-def quote(api, disk, ram, cpu, *, time_needed):
+def require_owner(roster, closed_prefix):
+    account = roster['fifth_hourly_143_accounting']
+    owner = account['owner']
+    if closed_prefix is None:
+        need(owner.get('invocation_id') == IID and account['charged'],
+             'unaccounted fifth epoch 143 producer')
+        return
+    # The existing provider drops the live-only invocation_id when the actor drains.
+    # Its retained iid and actor must match the native exit and the accepted fleet.
+    pair = read(PAIR)
+    actor = pair['preceding_owner']
+    native = read(closed_prefix['native'])
+    terminal = read(roster['fleet'])['current_private143_fifth_hourly']
+    event = closed_prefix['manager']
+    need(account['phase'] == owner['phase'] == 'drained' and not account['charged']
+         and owner['iid'] == native['monitor']['MONITOR_INVOCATION_ID'] == IID
+         and owner['unit'] == event['UNIT'] == native['monitor']['MONITOR_UNIT']
+         and owner['actor'] == native['producer'] == terminal['held_owner'] == actor
+         and terminal['phase'] == 'terminal' and terminal['native_terminal']['invocation_id'] == IID
+         and terminal['native_terminal']['cursor'] == event['__CURSOR']
+         and not any(row['epoch'] == 143 for row in roster['base_169']['native']['observed_actors']),
+         'fifth epoch 143 prefix does not belong to the drained roster owner')
+
+
+def quote(api, disk, ram, cpu, *, time_needed, closed_prefix=None):
     (pv,directory),(wv,writer)=api['current']()
     roster=runpy.run_path(str(directory/'capacity.py'))['complete_roster'](False,active143_for_retry=True)
     latest=max(RT.glob('root*/ROOT_COMPLETE_OPERATIONAL_FLEET.json'),key=lambda p:p.stat().st_mtime_ns)
     need(roster['fleet']==reference(latest) and roster['package']==api['package'](directory) and
          roster['writer']==api['ref'](writer) and not roster['resource_credit_bytes'] and
          not roster['preparation_only'] and read(roster['fleet'])['owner']=='/root','superseded or incomplete native census')
-    owner=roster['fifth_hourly_143_accounting']['owner']
-    need(owner['invocation_id']==IID and roster['fifth_hourly_143_accounting']['charged'],
-         'unaccounted fifth epoch 143 producer or retained custody')
+    require_owner(roster, closed_prefix)
     code=RT/'epoch143-fifth-hourly-20261129-v1/parent-operator-v6/compiler_funding.py'
     need(reference(code)['sha256']=='c8f3d27737acfeee31efbe35c1a71ce87808575a574cab677ad7461ff184134f','different physical inventory model')
     physical=runpy.run_path(str(code))['compiler_disk'](api,directory,roster)

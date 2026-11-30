@@ -140,7 +140,7 @@ def verify(scope):
             root=p.parent
             if (root/REPORT).exists():
                 return attest(scope,closure,root,reference(p))
-        q,roster=quote(api,80*MIB,512*MIB,500_000,time_needed=240)
+        q,roster=quote(api,80*MIB,512*MIB,500_000,time_needed=240,closed_prefix=closure)
         need(q['fits'],'independent reader would exceed the current fleet or cadence window')
         stamp=time.time_ns(); root=BASE/f'fifth-prefix-reader-{stamp}'
         root.mkdir(mode=0o700); projection=root/'projection'; projection.mkdir(mode=0o700)
