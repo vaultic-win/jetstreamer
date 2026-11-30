@@ -30,48 +30,76 @@ def material():
                                          (1634787437156938,2125038546,1634787437192387,2127197406))
 
 
-def readers(pair, custody, names, live):
-    handoff = read(PREFETCH) if live else read(reference(PREV / "INPUT_HANDOFF.json"))
+def generation_tuple(pair):
+    return ",".join(str(pair[key][field]) for key in ("bootstrap", "terminal")
+                    for field in ("generation", "size"))
+
+
+def readers(pair, custody, names, live, route=None):
+    route = route or sys.modules[__name__]
+    old = route.predecessor
+    handoff = read(route.PREFETCH) if live else read(reference(route.PREV / "INPUT_HANDOFF.json"))
     package = handoff["operator"]
+    if not live:
+        need(package == route.OPERATOR, "different preceding closed input operator")
     prior.package(package)
     folder = Path(package["path"]).parent
-    need(package == (read(PREFETCH)["operator"] if live else OPERATOR), "different preceding input operator")
+    need(folder == route.PREV / ("input-prefetch-v3" if live else "input-operator-v1"),
+         "different preceding input operator path")
+    before, after = read(handoff["pair"]), read(pair)
+    need(before["first"] == old.FIRST and before["last"] == old.LAST == route.FIRST - 1
+         and after["first"] == route.FIRST and after["last"] == route.LAST
+         and before["terminal"] == after["bootstrap"], "nonadjacent pair")
     previous_custody = handoff["predecessor"] if live else handoff["custody"]
-    common = {"73320933": "73327837", handoff["pair"]["sha256"]:pair["sha256"], predecessor.BOOT_HASH:BOOT_HASH}
-    shared_stage = dict(common, **{previous_custody["sha256"]:custody["sha256"],
-                        reference(predecessor.P/"checkpoints.txt")["sha256"]:names["sha256"],
-                        "checkpoint_169_73314141_accounting":"checkpoint_169_73320933_accounting",predecessor.IID:IID,
-                        "1634787433130418,2120896257,1634787437156938,2125038546":"1634787437156938,2125038546,1634787437192387,2127197406"})
-    stream = dict(common, **{"SLOT = 73_327_837":"SLOT = 73_334_571","1634787437156938":"1634787437192387",
-                             "(73_320_934, SLOT, 6_904)":"(73_327_838, SLOT, 6_734)","2_125_038_546":"2_127_197_406"})
-    return {"stage.py":rewrite((folder/"stage.py").read_text(),shared_stage),
-            "stream.py":rewrite((folder/"stream.py").read_text(),stream)}
+    common = {str(old.FIRST - 1): str(route.FIRST - 1),
+              handoff["pair"]["sha256"]: pair["sha256"], old.BOOT_HASH: route.BOOT_HASH}
+    stage = common | {
+        previous_custody["sha256"]: custody["sha256"],
+        reference(old.P / "checkpoints.txt")["sha256"]: names["sha256"],
+        f"checkpoint_169_{old.predecessor.FIRST - 1}_accounting": f"checkpoint_169_{old.FIRST - 1}_accounting",
+        old.IID: route.IID, generation_tuple(before): generation_tuple(after),
+    }
+    def slot_expression(data):
+        return f"({data['first']:_}, SLOT, {data['positions']:_})"
+    stream = common | {
+        f"SLOT = {old.LAST:_}": f"SLOT = {route.LAST:_}",
+        before["terminal"]["generation"]: after["terminal"]["generation"],
+        slot_expression(before): slot_expression(after),
+        f"{before['terminal']['size']:_}": f"{after['terminal']['size']:_}",
+    }
+    return {"stage.py": rewrite((folder / "stage.py").read_text(), stage),
+            "stream.py": rewrite((folder / "stream.py").read_text(), stream)}
 
 
 def prefetched(pair, custody, names, route):
-    need(route is sys.modules[__name__],"different checkpoint inputs")
-    return readers(pair,custody,names,True)
+    return readers(pair, custody, names, True, route)
 
 
-def run(mode):
+def run(mode, route=None):
+    route = route or sys.modules[__name__]
     repo = HERE.parents[1]
-    revision = git(repo,"rev-parse","HEAD").decode().strip()
-    git(repo,"merge-base","--is-ancestor",revision,"origin/account-updates")
-    for f in (Path(__file__), Path(predecessor.__file__), Path(prefetch.__file__)):
-        need(git(repo,"show",revision+":"+str(f.relative_to(repo)))==f.read_bytes(),"unpublished source "+f.name)
+    revision = git(repo, "rev-parse", "HEAD").decode().strip()
+    git(repo, "merge-base", "--is-ancestor", revision, "origin/account-updates")
+    for module in (route, sys.modules[__name__], predecessor, prefetch):
+        f = Path(module.__file__)
+        need(git(repo, "show", revision + ":" + str(f.relative_to(repo))) == f.read_bytes(),
+             "unpublished source " + f.name)
     if mode == "prefetch":
-        return prefetch.main(sys.modules[__name__],version=3,derive=prefetched)
-    pair,custody,names,source = predecessor.closed_inputs(sys.modules[__name__])
-    ROOT.mkdir(mode=0o700,exist_ok=True)
-    staging = ROOT/"input-source-v1"
-    staging.mkdir(mode=0o700,exist_ok=True)
+        return prefetch.main(route, version=3, derive=prefetched)
+    need(mode == "close", "unknown input phase")
+    pair, custody, names, source = predecessor.closed_inputs(route)
+    route.ROOT.mkdir(mode=0o700, exist_ok=True)
+    staging = route.ROOT / "input-source-v1"
+    staging.mkdir(mode=0o700, exist_ok=True)
     files = {}
-    for name,body in readers(pair,custody,names,False).items():
-        prior.persist(staging/name,body,0o444)
-        files[name] = staging/name,0o444
-    pkg = seal(ROOT/"input-operator-v1",files,ROOT/"INPUT_OPERATOR_V1_PLAN.json")
-    return persist_json(ROOT/"INPUT_HANDOFF.json",dict(revision=revision,operator=pkg,pair=pair,custody=custody,
-                        source=source,predecessor=read(source)["predecessor"],next=["fixture","terminal","bootstrap"]))
+    for name, body in readers(pair, custody, names, False, route).items():
+        prior.persist(staging / name, body, 0o444)
+        files[name] = staging / name, 0o444
+    package = seal(route.ROOT / "input-operator-v1", files, route.ROOT / "INPUT_OPERATOR_V1_PLAN.json")
+    return persist_json(route.ROOT / "INPUT_HANDOFF.json",
+                        dict(revision=revision, operator=package, pair=pair, custody=custody,
+                             source=source, predecessor=read(source)["predecessor"],
+                             next=["fixture", "terminal", "bootstrap"]))
 
 
 if __name__ == "__main__":
