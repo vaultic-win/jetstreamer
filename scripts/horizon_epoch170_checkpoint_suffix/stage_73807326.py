@@ -19,7 +19,7 @@ from qualify_73787145 import child, refuse, cutover_check
 
 def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bootstrap-slot", type=int, choices=(73807326,73814094,73820715), default=73807326)
+    parser.add_argument("--bootstrap-slot", type=int, choices=(73807326,73814094,73820715,73827564), default=73807326)
     parser.add_argument("mode", choices=("fixture","operator-test","price","writer","operator"))
     parser.add_argument("values", nargs="*")
     return parser.parse_args()
@@ -27,7 +27,13 @@ def arguments():
 
 args = arguments() if __name__ == "__main__" else None
 bootstrap = args.bootstrap_slot if args else 73807326
-if bootstrap == 73820715:
+if bootstrap == 73827564:
+    import receiver_73827564 as observer
+    import writer_73827564 as writer
+    import operator_73827564 as operator
+    import funding_73827564 as funding
+    import price_73827564 as price
+elif bootstrap == 73820715:
     import receiver_73820715 as observer
     import writer_73820715 as writer
     import operator_73820715 as operator
@@ -47,21 +53,25 @@ else:
     import price_73807326 as price
 
 route = observer.route
-need(bootstrap != 73820715 or funding.IID == route.IID, "different eighth 170 funding invocation")
+need(bootstrap not in (73820715, 73827564) or funding.IID == route.IID, "different predecessor 170 funding invocation")
 SCOPE, PACKAGE = price.certificates()
 sources = ("stage_73807326.py","funding_73807326.py","price_73807326.py","writer_73807326.py","operator_73807326.py",
            "funding_73800728.py","receiver_73807326.py","hourly170_from_73807326.py","prepare_73807326_bootstrap.py",
            "receiver_73800728.py","hourly170_from_73800728.py","qualify_73800728.py","qualify_73787145.py",
            "fixture_writer_cutover.py","fixture_73794079.py","qualify_adjacent_hourly170.py")
-if bootstrap in (73814094, 73820715):
+if bootstrap in (73814094, 73820715, 73827564):
     from guard_fixture_73814094 import exercise as guard_fixture
     sources += ("receiver_73814094.py","writer_73814094.py","operator_73814094.py","funding_73814094.py",
                 "price_73814094.py","guard_fixture_73814094.py","eighth170_sibling143.py","hourly170_from_73814094.py",
                 "prepare_73814094_bootstrap.py","hourly_73807326_reader_build.py")
-if bootstrap == 73820715:
+if bootstrap in (73820715, 73827564):
     sources += ("receiver_73820715.py", "writer_73820715.py", "operator_73820715.py",
                 "funding_73820715.py", "price_73820715.py", "hourly170_from_73820715.py",
                 "prepare_73820715_bootstrap.py", "hourly_73814094_reader_build.py")
+if bootstrap == 73827564:
+    sources += ("receiver_73827564.py", "writer_73827564.py", "operator_73827564.py",
+                "funding_73827564.py", "price_73827564.py", "hourly170_from_73827564.py",
+                "prepare_73827564_bootstrap.py", "hourly_73820715_reader_build.py")
 schema = f"horizon-{bootstrap}-joint-qualification-v1"
 
 
@@ -83,7 +93,7 @@ def state():
 def issue(mode, previous_price, previous_writer, qualification=None):
     if qualification:
         proof = read(qualification)
-        if bootstrap in (73814094, 73820715):
+        if bootstrap in (73814094, 73820715, 73827564):
             need(proof["guard_floor_fixture"] is True, "missing 170 guard-floor qualification")
         need(proof["schema"] == schema and proof["scope"] == SCOPE
              and proof["receiver"] == PACKAGE and proof["previous_writer"]["sha256"] == previous_writer
@@ -138,8 +148,8 @@ def operator_test(path):
          and held["fits"] and module.gap.physical_funding(held,held["selected_guard_floor"])
          and not module.gap.physical_funding(held,held["selected_guard_floor"]+1), "unqualified postguard funding")
     guard_evidence = {}
-    if bootstrap in (73814094, 73820715):
-        ordinal = "ninth" if bootstrap == 73820715 else "eighth"
+    if bootstrap in (73814094, 73820715, 73827564):
+        ordinal = {73814094: "eighth", 73820715: "ninth", 73827564: "tenth"}[bootstrap]
         guard_evidence["guard_floor_fixture"] = guard_fixture(q.PROVIDER, whole, receiver=observer, ordinal=ordinal)
     return dict(**guard_evidence,genuine_physical_funding=True,held_registration=True,negative_disk=negative["home_margin"],
                 negative_ram=negative_ram["ram_margin"],premature_enrollment=early,
@@ -148,7 +158,7 @@ def operator_test(path):
 
 
 def fixture():
-    memory_limit = (640 if bootstrap == 73820715 else 384) << 20
+    memory_limit = (640 if bootstrap in (73820715, 73827564) else 384) << 20
     group=Path("/sys/fs/cgroup")/Path("/proc/self/cgroup").read_text().strip().split(":",2)[2].lstrip("/")
     need(not os.path.samefile("/proc/self/ns/mnt","/proc/1/ns/mnt") and group.name.startswith(f"horizon-170-from{bootstrap}-fixture-")
          and (group/"memory.max").read_text().strip()==str(memory_limit) and (group/"memory.swap.max").read_text().strip()=="0"
@@ -176,7 +186,7 @@ def fixture():
          and route.UNIT not in data["protected_private_assignments"] and data["protected_167_publisher"] is not None
          and all(data.get(k)==v for k,v in prior_ready.items() if k.endswith("_interface"))
          and data["thirteenth162_interface"]==prior_ready["thirteenth162_interface"],"foreign cadence lineage")
-    if bootstrap == 73820715:
+    if bootstrap in (73820715, 73827564):
         live, = (row["epoch167_publication"] for row in read(head)["epochs"] if row["epoch"] == 167)
         protected = data["protected_167_publisher"]
         invocation = live["publisher"]["invocation_id"] if live["stage"] == "ready" else live["invocation"]

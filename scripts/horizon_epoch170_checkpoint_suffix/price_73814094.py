@@ -56,10 +56,9 @@ def derive(files, parent, revision, scope, package, terminal, *, receiver=receiv
     name = "after_stop.py"
     predecessor = predecessor_ordinal + "170"
     candidate = ordinal + "170"
-    prior_live = "live_seventh170 or live_current170 or live_next_slot or live_slot170 or active_adjacent170 or active_next_hourly or active_hourly or live_successor"
-    if predecessor_ordinal != "seventh":
-        prior_live = f"live_{predecessor} or " + prior_live
-    anchor = "    effective = "+prior_live
+    anchor, = (line for line in out[name][0].decode().splitlines() if line.startswith("    effective = "))
+    prior_live = anchor.removeprefix("    effective = ")
+    need(prior_live.startswith(f"live_{predecessor} or "), "different active predecessor 170 priority")
     edit(name, anchor, f"""    {candidate}_ops = runpy.run_path(str(directory/{ROSTER!r}))
     {candidate} = {candidate}_ops['owner'](core,fleet)
     live_{candidate} = {candidate} if {candidate} and {candidate}['phase'] != 'terminal' else None
