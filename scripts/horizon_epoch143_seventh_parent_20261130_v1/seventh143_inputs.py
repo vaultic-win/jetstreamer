@@ -54,13 +54,37 @@ def source_pair():
                 payloads_read=False, publication_authorized=False)
 
 
+def check_exit(actor, iid, unit, armed, exit_ref, event, journal):
+    need(armed["bindings"]["actor"] == event["producer"] == actor
+         and armed["producer"]["InvocationID"] == iid and armed["producer"]["Id"] == unit
+         and armed["hooks"]["OnSuccess"] == event["handler"]
+         and event["operator"] == armed["operator"]
+         and event["monitor"] == dict(MONITOR_UNIT=unit, MONITOR_INVOCATION_ID=iid,
+                                      MONITOR_EXIT_CODE="exited", MONITOR_EXIT_STATUS="0", MONITOR_SERVICE_RESULT="success")
+         and journal["exit"] == exit_ref, "different terminal owner or unsuccessful exit")
+    manager, = journal["events"]
+    need(manager["UNIT"] == unit and manager["INVOCATION_ID"] == iid and manager["_PID"] == "1"
+         and manager["_UID"] == "0" and manager["MESSAGE_ID"] == "7ad2d189f7e94e70a38c781354912448",
+         "missing successful manager event")
+
+
 def require_owner(roster, closed_prefix):
     account = roster["sixth_hourly_143_accounting"]
     owner = account["owner"]
-    need(closed_prefix is None and account["charged"]
-         and owner["actor"] == ACTOR and owner["invocation_id"] == owner["iid"] == IID
-         and owner["unit"] == UNIT and owner["phase"] == account["phase"] == "released"
-         and not account["resource_credit_bytes"], "sixth replay is outside the live preparation window")
+    need(closed_prefix is None and owner["actor"] == ACTOR and owner["iid"] == IID
+         and owner["unit"] == UNIT and account["phase"] == owner["phase"],
+         "foreign sixth replay")
+    if account["charged"]:
+        need(owner["invocation_id"] == IID and owner["phase"] == "released" and not account["resource_credit_bytes"],
+             "sixth replay has not released its worker")
+        return
+    need(owner["phase"] == "drained" and not any(row["epoch"] == 143 for row in roster["base_169"]["native"]["observed_actors"]),
+         "sixth replay still booked")
+    directory = PREVIOUS / "terminal-capture-v1"
+    armed = read(dict(path=str(directory / "ARMED.json"),
+                      sha256="816acf38a64771852b5998c837ce9690bdb9c48660865dc748cd8020d3fb1599"))
+    exit_ref = reference(directory / "PID1_EXIT.json")
+    check_exit(ACTOR, IID, UNIT, armed, exit_ref, read(exit_ref), read(reference(directory / "PID1_JOURNAL.json")))
 
 
 def check_directory(path, uid, gid):
