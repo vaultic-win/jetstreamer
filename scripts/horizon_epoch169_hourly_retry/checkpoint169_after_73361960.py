@@ -40,6 +40,7 @@ class Route(prior.Route):
     sources = [Path(__file__).resolve(), Path(build.__file__).resolve(), Path(build.intake.__file__).resolve(),
                *prior.Route.sources]
     preparation_file, pair, predecessor_custody = PREP, PAIR, CUSTODY
+    closed_bootstrap_operator = PRICING_SEAL
     previous_key, key = prior.KEY, KEY
     previous_account, account = prior.ACCOUNT, ACCOUNT
     previous_field, former_parent_field = prior.FIELD, prior.Route.previous_field

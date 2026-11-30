@@ -219,8 +219,11 @@ def record(completed, route=Route, verify_native=native_inputs, input_seal=INPUT
     for name in ("fixture","terminal","bootstrap"):
         pin=ref(input_dir/(name.upper()+"_READ_COMPLETE.json"))
         phase=bind(pin)
+        expected_operators = (input_seal,)
+        if name == "bootstrap" and hasattr(route, "closed_bootstrap_operator"):
+            expected_operators += (route.closed_bootstrap_operator,)
         need(api["confirm"](name,phase["intent"],pair,witness)==pin and job["input_completions"][name]==pin
-             and bind(phase["intent"])["operator"]==input_seal, "different input receipt "+name)
+             and bind(phase["intent"])["operator"] in expected_operators, "different input receipt "+name)
         phases[name],receipts[name]=pin,phase["receipt"]
     end=bind(phases["terminal"])
     witness=bind(receipts["terminal"])
