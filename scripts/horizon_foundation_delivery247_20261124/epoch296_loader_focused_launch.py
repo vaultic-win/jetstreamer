@@ -394,7 +394,7 @@ EXTENSION_115008107 = replace(
     preflight_sha="bdce6f9e3b7bdc98936757782a436510658f7ad2800f875c1c1033f4e763f28c",
     cap=16 << 30,
 )
-EXTENSION_115008107_RELEASE = V / "horizon266-window-115008107-extension-fleet-v2/acceptance.json"
+EXTENSION_115008107_RELEASE = V / "horizon266-window-115008107-extension-fleet-v3/acceptance.json"
 RETAINED_BOOTSTRAP_WINDOWS_266 = {
     BRIDGE_115002263.unit: "window-115002263-bridge",
     EXTENSION_115008107.unit: "window-115008107-extension",
