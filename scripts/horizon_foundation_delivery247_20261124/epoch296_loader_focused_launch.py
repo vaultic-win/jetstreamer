@@ -394,7 +394,7 @@ EXTENSION_115008107 = replace(
     preflight_sha="bdce6f9e3b7bdc98936757782a436510658f7ad2800f875c1c1033f4e763f28c",
     cap=16 << 30,
 )
-EXTENSION_115008107_RELEASE = V / "horizon266-window-115008107-extension-fleet-v1/acceptance.json"
+EXTENSION_115008107_RELEASE = V / "horizon266-window-115008107-extension-fleet-v3/acceptance.json"
 RETAINED_BOOTSTRAP_WINDOWS_266 = {
     BRIDGE_115002263.unit: "window-115002263-bridge",
     EXTENSION_115008107.unit: "window-115008107-extension",
@@ -754,6 +754,23 @@ def launch_window_266(kit, roster_ref, scope):
         filename = ADAPTER if name == "adapter" else "cycle.py"
         assert ops.ref(Path(saved["path"])) == saved
         assert (CONTROL / filename).read_bytes() == Path(saved["path"]).read_bytes()
+    if scope is EXTENSION_115008107:
+        for name in ("successor_cycle", "extension_adapter"):
+            binding = acceptance[name]
+            assert ops.ref(Path(binding["path"])) == binding
+        command = ops.props("foundation-publication-cadence-v222.service", ["ExecStart"])["ExecStart"]
+        assert f"argv[]=/usr/bin/python3 -B {acceptance['successor_cycle']['path']} run ;" in command
+    window = RETAINED_BOOTSTRAP_WINDOWS_266.get(scope.unit)
+    if window:
+        collector = ops.checked_image(acceptance["collector"])
+        capture_parent = V / f"horizon266-{window}-pid1-exit-v1"
+        terminal_parent = V / f"horizon266-{window}-terminal-v1"
+        for parent in (capture_parent, terminal_parent):
+            parent.mkdir(mode=0o700, exist_ok=True)
+            meta = parent.lstat()
+            assert parent.resolve() == parent and stat.S_ISDIR(meta.st_mode)
+            assert meta.st_uid == 0 and meta.st_mode & 0o777 == 0o700
+            assert not os.path.lexists(parent / "evidence")
     for name in ("node", "worker", "guard"):
         ops.checked_image(profile[name])
     hook = ops.checked_image(HOOK)
@@ -950,9 +967,8 @@ def launch_window_266(kit, roster_ref, scope):
         "cursor_normalization_qualified": False, "canonical_epoch_publication_authorized": False,
         "remote_mutations": False, "r2_mutations": False,
     })
-    if window := RETAINED_BOOTSTRAP_WINDOWS_266.get(scope.unit):
-        collector = ops.checked_image(acceptance["collector"])
-        pid1 = V / f"horizon266-{window}-pid1-exit-v1/evidence"
+    if window:
+        pid1 = capture_parent / "evidence"
         subprocess.run([
             "systemd-run", "--quiet", f"--unit=epoch266-{window}-terminal",
             f"--path-property=PathExists={pid1 / 'pid1-exit.json'}",

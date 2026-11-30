@@ -3,7 +3,9 @@ import copy
 import json
 from pathlib import Path
 import runpy
+import subprocess
 import tempfile
+from unittest.mock import patch
 
 p = runpy.run_path(str(Path(__file__).with_name("prepare172.py")))
 
@@ -16,10 +18,48 @@ def need_rejection(call):
     raise AssertionError("accepted altered evidence")
 
 
+def check_replacement():
+    root = p["READER_ROOT"]
+    qa = dict(path=str(root/"qa-1234567890123456789/acceptance.json"), sha256="a"*64)
+    fields = dict(reader_commit=p["READER_COMMIT"], qualification=qa,
+                  pipeline=dict(path=str(root/"output/horizon_pipeline"), sha256="b"*64),
+                  full_verifier=dict(path=str(root/"output/verify_archive"), sha256="c"*64))
+    attempt = dict(successor_reader=qa, plan={"path":"plan", "sha256":"d"*64})
+    closed = dict(native_receipt={"path":"native"}, remote_playback={"path":"playback"})
+    docs = {"plan": {**fields, "threads":42, "epoch_expectations":{"167": "only for 167"}},
+            qa["path"]: {**fields, "schema":"horizon-current-reader-main-acceptance-v1",
+                         "minimum_thread_stack_bytes":67108864, "source_artifact_correspondence_accepted":True,
+                         "full_and_plugin_capabilities_accepted":True},
+            "native": {"schema":"jetstreamer-horizon-r2-receipt-v1", "epoch":167, "remote_sha256_readback":True,
+                       "current_reader_playback":closed["remote_playback"]},
+            "playback": {"schema":"horizon-r2-current-reader-playback-acceptance-v1", "epoch":167,
+                         "reader_plan":attempt["plan"], "qualification":qa}}
+    read = p["successor_reader"]
+    def check(documents):
+        def document(binding, **kwargs):
+            return documents[binding["path"]]
+        with patch.dict(read.__globals__, document=document):
+            return read(attempt, closed)
+    assert check(docs) == fields
+    for name, field, changed in (("plan","reader_commit","0"*40), ("playback","reader_plan",{}),
+                                 ("native","remote_sha256_readback",False), (qa["path"],"pipeline",{}),
+                                 (qa["path"],"minimum_thread_stack_bytes",1)):
+        other = copy.deepcopy(docs)
+        other[name][field] = changed
+        need_rejection(lambda:check(other))
+    return fields
+
+
 def main():
     static, started, full = p["static_inputs"]()
     baseline, checked, manifest = p["reader_check"](static, full)
-    p["current_source"](static, checked, manifest)
+    replacement = check_replacement()
+    # Compare against the fetched fixture worktree while the live publisher owns its repository.
+    fixture = copy.deepcopy(static)
+    repo = subprocess.check_output(["/usr/sbin/runuser", "-u", "sol", "--", "/usr/bin/git", "-C", str(Path(__file__).parent),
+                                    "rev-parse", "--show-toplevel"], text=True).strip()
+    fixture["plan_before_fresh_admission"]["repository"] = repo
+    p["current_source"](fixture, checked, manifest, replacement=replacement)
     plan = started["plan"]
     local = dict(schema="horizon-172-independent-local-verification-v1", epoch=172, invocation=p["IID"],
                  admission=started["admission"], event=plan["event"], hash=static["archive_hash_evidence"],
@@ -57,7 +97,8 @@ def main():
         assert first==p["write_bytes_once"](f,b"pinned fixture") and f.lstat().st_nlink==1
         need_rejection(lambda:p["write_bytes_once"](f,b"different"))
     print(json.dumps(dict(retained_full=full, source_review=baseline, altered_reports_refused=len(bads),
-                          idempotent_local_fixture=True, synthetic_playback=True, publication_started=False)))
+                          idempotent_local_fixture=True, synthetic_playback=True, synthetic_reader_handoff=True,
+                          publication_started=False)))
 
 
 if __name__=="__main__":

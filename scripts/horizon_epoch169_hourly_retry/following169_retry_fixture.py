@@ -25,7 +25,9 @@ OUTPUT = 4 * G
 
 
 def registrations(contract):
-    if getattr(contract, "after_73314141", False):
+    if getattr(contract, "after_73320933", False):
+        import registered169_after_73320933 as current
+    elif getattr(contract, "after_73314141", False):
         import registered169_after_73314141 as current
     elif getattr(contract, "after_73307237", False):
         import registered169_after_73307237 as current
@@ -128,7 +130,7 @@ def cases(whole, peer, rules, reporter, head, contract, *, observed_fleet=None):
 
 
 def seventh162_assignment(booking, row, handoff, ordinal="seventh"):
-    need(ordinal in ("seventh","eighth","ninth","tenth"), "unregistered 162 checkpoint")
+    need(ordinal in ("seventh","eighth","ninth","tenth","eleventh"), "unregistered 162 checkpoint")
     prefix = ordinal+"162_"
     unit = read(handoff[prefix+"interface"])["unit"]
     protected = handoff["protected_private_assignments"].get(unit)
@@ -216,6 +218,10 @@ def check_postguard(proof,contract):
         ninth = proof["ninth162"]
         if getattr(contract,"after_73314141",False):
             tenth=proof["tenth162"]
+            if getattr(contract,"after_73320933",False) and "eleventh162_interface" in proof["handoff"]:
+                eleventh=proof["eleventh162"]
+                need(proof["siblings"]["eleventh_162_accounting"]==seventh162_assignment(
+                     eleventh["booking"],eleventh["observation"],proof["handoff"],"eleventh"),"different eleventh 162 reservation")
             need(proof["siblings"]["tenth_162_accounting"]==seventh162_assignment(
                  tenth["booking"],tenth["observation"],proof["handoff"],"tenth"),"different tenth 162 reservation")
         need(ninth["observation"] and proof["siblings"]["ninth_162_accounting"] ==
@@ -249,10 +255,24 @@ def run(contract,current,revision):
     quota,period=map(int,(group/"cpu.max").read_text().split())
     loan=baseline["base_169"]["native"]["adjacent_169_effective_cap"]
     old=baseline[prior_account+"_accounting"]
+    workspace_margin = baseline["home_margin"]
+    physical_workspace = None
+    if getattr(contract, "after_73320933", False):
+        import check169_after_73320933 as source_check
+        baseline_pin = save(route.base/f"CHECKPOINT169_REGISTRATION_ROSTER_{time.time_ns()}.json",baseline)
+        derivation = source_check.run(revision,baseline_pin)
+        input_price = contract.operator.PRICING_SEAL
+        directory = Path(input_price["path"]).parent
+        intake = runpy.run_path(str(directory / "stage.py"))
+        need(intake["package"](directory) == input_price, "different physical fixture price")
+        custody = intake["inputs"]()[1]
+        fs = os.statvfs(route.base)
+        physical_workspace = intake["input_room"](baseline, custody, fs.f_bavail * fs.f_frsize, baseline["available_ram"])
+        workspace_margin = physical_workspace["available_for_input"]
     need(limit<=512<<20 and int((group/"memory.swap.max").read_text())==0 and quota<=2*period
          and old["phase"]=="terminal" and old["owner"]["invocation_id"]==route.previous_iid and loan["selected"] and loan["producer_max"]==48*G
          and not any(r["epoch"]==169 for r in baseline["base_169"]["observed_actors"])
-         and baseline["package"]==parent and baseline["writer"]==owner and baseline["home_margin"]>=2<<20
+         and baseline["package"]==parent and baseline["writer"]==owner and workspace_margin>=2<<20
          and baseline["available_ram"]>=baseline["required_ram"]-loan["producer_max"]+limit+CONTROL
          and not os.path.lexists(route.base/"split-v1"),"occupied 169 loan or insufficient fixture resources")
     subprocess.run(["/usr/bin/mount","-t","tmpfs","-o","size=96M,noswap,mode=0700","tmpfs","/tmp"],check=True)
@@ -311,7 +331,11 @@ def run(contract,current,revision):
                 ninth_fleet=fleet
                 if getattr(contract,"after_73314141",False):
                     tenth_peer=runpy.run_path(str(p/"tenth162_peer.py"))
-                    ninth_fleet=tenth_peer["prior_fleet"](sealed_reader,fleet)
+                    tenth_fleet=fleet
+                    if getattr(contract,"after_73320933",False) and "eleventh162_interface" in proposal:
+                        eleventh_peer=runpy.run_path(str(p/"eleventh162_peer.py"))
+                        tenth_fleet=eleventh_peer["prior_fleet"](sealed_reader,fleet)
+                    ninth_fleet=tenth_peer["prior_fleet"](sealed_reader,tenth_fleet)
                 eighth_fleet = ninth_peer["prior_fleet"](sealed_reader, ninth_fleet)
             seventh_fleet = eighth_peer["prior_fleet"](sealed_reader, eighth_fleet)
         observation = observer["current"](seventh_fleet)
@@ -327,8 +351,12 @@ def run(contract,current,revision):
             siblings["ninth_162_accounting"] = seventh162_assignment(ninth["booking"],ninth["observation"],proposal,"ninth")
         if getattr(contract,"after_73314141",False):
             tenth_reader=runpy.run_path(proposal["tenth162_reader"]["path"])
-            tenth=dict(booking=whole["tenth_162_accounting"],observation=tenth_reader["current"](fleet))
+            tenth=dict(booking=whole["tenth_162_accounting"],observation=tenth_reader["current"](tenth_fleet))
             siblings["tenth_162_accounting"]=seventh162_assignment(tenth["booking"],tenth["observation"],proposal,"tenth")
+        if getattr(contract,"after_73320933",False) and "eleventh162_interface" in proposal:
+            eleventh_reader=runpy.run_path(proposal["eleventh162_reader"]["path"])
+            eleventh=dict(booking=whole["eleventh_162_accounting"],observation=eleventh_reader["current"](fleet))
+            siblings["eleventh_162_accounting"]=seventh162_assignment(eleventh["booking"],eleventh["observation"],proposal,"eleventh")
         publisher = whole["publication167_allocation"]
         pub_owner = proposal["protected_167_publisher"]
         siblings["publication167"] = adopt167_169.accounting(publisher,pub_owner,read,need)
@@ -355,8 +383,15 @@ def run(contract,current,revision):
                price_members=deploy.sealed_values(price),writer_members=deploy.sealed_values(writer),handoff=proposal,
                complete_cutover=cycle,price=proposed,checks=checks,predecessor=old,checkpoint=lane,siblings=siblings,
                projection=contract.additional["held_index_access"],simultaneous_runways=whole["fifth162_simultaneous_runways"],production_started=False)
+    if physical_workspace is not None:
+        compiler = whole["fifth143_compiler_accounting"]
+        need(compiler == baseline["fifth143_compiler_accounting"] and not compiler["resource_credit_bytes"],
+             "compiler changed during 169 qualification")
+        proof.update(fixture_workspace=physical_workspace,source_check=derivation,compiler143=compiler)
     if getattr(contract,"after_73314141",False):
         proof["tenth162"]=tenth
+        if "eleventh_162_accounting" in siblings:
+            proof["eleventh162"]=eleventh
     if getattr(contract, "after_73300335", False):
         proof["ninth162"] = ninth
     if "publication172" in siblings:
