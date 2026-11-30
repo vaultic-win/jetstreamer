@@ -509,6 +509,7 @@ fn main() -> Result<()> {
         args.get(1).map(String::as_str),
         Some("--check-bootstrap-296" | "--retire-bootstrap-296"
             | "--check-bootstrap-260" | "--retire-bootstrap-260"
+            | "--check-held-bootstrap-260" | "--retire-held-bootstrap-260"
             | "--check-bootstrap-262" | "--retire-bootstrap-262"
             | "--check-bootstrap-266-114910768" | "--retire-bootstrap-266-114910768"
             | "--check-bootstrap-266-114923430" | "--retire-bootstrap-266-114923430"
@@ -534,7 +535,7 @@ fn main() -> Result<()> {
     ) {
         ensure!(
             unsafe { libc::geteuid() } == 0 && args.len() == 5,
-            "usage: horizon275-scratch-retire --check-bootstrap-296|--retire-bootstrap-296|--check-bootstrap-230-SLOT|--retire-bootstrap-230-SLOT SELF_SHA256 GENERATION_RECHECK METADATA_SHA256"
+            "usage: horizon275-scratch-retire BOOTSTRAP_MODE SELF_SHA256 RECOVERY_RECHECK RECHECK_SHA256"
         );
         let mut binary = File::open("/proc/self/exe")?;
         let metadata = binary.metadata()?;
@@ -543,7 +544,13 @@ fn main() -> Result<()> {
             "unsealed retirement image"
         );
         if args[1].ends_with("-bootstrap-260") {
-            return snapshot260::run(args[1].starts_with("--retire-"), &args[2], Path::new(&args[3]), &args[4]);
+            return snapshot260::run(
+                args[1].starts_with("--retire-"),
+                args[1].contains("-held-"),
+                &args[2],
+                Path::new(&args[3]),
+                &args[4],
+            );
         }
         if args[1].ends_with("-bootstrap-262") {
             return snapshot262::run(args[1].starts_with("--retire-"), &args[2], Path::new(&args[3]), &args[4]);

@@ -289,6 +289,23 @@ pub(super) fn evict_cache(
     observe: impl Fn() -> Result<(Value, Value)>,
     archive_state: impl Fn() -> Result<()>,
 ) -> Result<()> {
+    evict_cache_with_recovery(cache, observe, archive_state, false)
+}
+
+pub(super) fn evict_held_cache(
+    cache: BoundCache<'_>,
+    observe: impl Fn() -> Result<(Value, Value)>,
+    archive_state: impl Fn() -> Result<()>,
+) -> Result<()> {
+    evict_cache_with_recovery(cache, observe, archive_state, true)
+}
+
+fn evict_cache_with_recovery(
+    cache: BoundCache<'_>,
+    observe: impl Fn() -> Result<(Value, Value)>,
+    archive_state: impl Fn() -> Result<()>,
+    held: bool,
+) -> Result<()> {
     let BoundCache {
         apply,
         state,
@@ -320,12 +337,13 @@ pub(super) fn evict_cache(
         return Ok(());
     }
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-    let observed = proof["observed_unix_seconds"]
-        .as_u64()
-        .context("missing GCS observation time")?;
+    let observed = proof["observed_unix_seconds"].as_u64().with_context(|| {
+        if held { "missing holding observation time" } else { "missing GCS observation time" }
+    })?;
     ensure!(
         now.checked_sub(observed).is_some_and(|age| age <= 900),
-        "GCS generation recheck is stale"
+        "{} recheck is stale",
+        if held { "authenticated holding" } else { "GCS generation" }
     );
     let (scheduled, consumers) = observe()?;
     let parent = OpenOptions::new()
@@ -421,11 +439,16 @@ pub(super) fn evict_cache(
             .is_err_and(|e| e.kind() == io::ErrorKind::NotFound),
         "cache still present"
     );
+    let recovery = if held {
+        "source_restorable_by_authenticated_holding"
+    } else {
+        "source_restorable_by_pinned_generation"
+    };
     let receipt = write_json(
         &done_path,
         &json!({"scope":context,"intent":intent,"allocated_bytes_removed":released,
         "free_after_bytes":available(dir)?,"scheduled":schedule,"consumers":consumers,
-        "archive_preserved":true,"source_restorable_by_pinned_generation":true,"r2_mutations":false,"remote_mutations":false}),
+        "archive_preserved":true,(recovery):true,"r2_mutations":false,"remote_mutations":false}),
     );
     println!("{}", serde_json::to_string(&receipt?)?);
     Ok(())
