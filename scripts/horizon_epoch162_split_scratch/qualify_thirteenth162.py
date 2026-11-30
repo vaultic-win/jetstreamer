@@ -11,7 +11,7 @@ import sys
 import time
 from types import SimpleNamespace
 
-from checkpoint162_registration import bind as read, need, reference
+from checkpoint162_registration import REGISTRATIONS, bind as read, need, reference
 from checkpoint169_registration import shared
 from checkpoint169_turnover import latest_fleet, sealed_values
 from following_prepare import save
@@ -141,12 +141,10 @@ def qualify(deploy, current):
         "sixth_162_accounting", "seventh_162_accounting", "eighth_162_accounting", "ninth_162_accounting",
         "tenth_162_accounting", "eleventh_162_accounting", "twelfth_162_accounting",
     ]
-    if c.name in ("fourteenth", "fifteenth", "sixteenth"):
-        retained_keys.append("thirteenth_162_accounting")
-    if c.name in ("fifteenth", "sixteenth"):
-        retained_keys.append("fourteenth_162_accounting")
-    if c.name == "sixteenth":
-        retained_keys.append("fifteenth_162_accounting")
+    for earlier in REGISTRATIONS:
+        if earlier == c.name:
+            break
+        retained_keys.append(earlier + "_162_accounting")
     retained = [model[key] for key in retained_keys]
     need(model["package"] == proposed_price and model["writer"] == owner and head == latest_fleet()
          and lane["charged"] and lane["phase"] == "precharged" and not lane["owner"] and not lane["writer_enrolled"]
