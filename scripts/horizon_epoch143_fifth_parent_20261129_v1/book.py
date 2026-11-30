@@ -17,7 +17,7 @@ import time
 
 RT = Path('/var/lib/jetstreamer/horizon_runtime_data')
 SCOPE = RT / 'epoch143-fifth-hourly-20261129-v1'
-OP = SCOPE / 'parent-operator-v3'
+OP = SCOPE / 'parent-operator-v4'
 STAGE = SCOPE / 'parent-build-v1'
 PRICER = RT / 'epoch169-from-73286733-20261129-v1/input-operator-v1'
 SERIAL = Path('/run/lock/horizon-epoch140-suffix-compiler.lock')
@@ -84,13 +84,15 @@ def funding(api, disk_new):
                 fits=roster['fits'] and min(margins.values()) >= 0)
 
 
-def runtime(api, price):
+def runtime(api, price, handoff_unix=None):
     timer = api['read'](price['room']['fleet'])['sole_next_timer']
     state = props(timer, ('Id', 'ActiveState', 'NextElapseUSecRealtime'))
     need(state['Id'] == timer and state['ActiveState'] == 'active', 'the accepted cadence is unavailable')
     due = int(run('date', '-u', '-d', state['NextElapseUSecRealtime'], '+%s'))
+    if handoff_unix is not None:
+        due = min(due, handoff_unix)
     seconds = min(MAX_SLICE, int(due - time.time()) - 60)
-    need(seconds >= 180, 'insufficient time before the existing cadence')
+    need(seconds >= 180, 'insufficient build time before the handoff or cadence')
     return seconds
 
 
@@ -114,12 +116,12 @@ def existing(api):
     return None
 
 
-def book(api, source, inputs, price):
+def book(api, source, inputs, price, handoff_unix=None):
     import dbus
 
     save, ref = api['save'], api['ref']
     need(price['fits'], 'serial build does not fit the current roster')
-    runtime(api, price)
+    runtime(api, price, handoff_unix)
     STAGE.mkdir(mode=0o700, exist_ok=True)
     s = STAGE.lstat()
     need(STAGE.resolve() == STAGE and s.st_uid == 0 and stat.S_IMODE(s.st_mode) == 0o700
@@ -153,7 +155,7 @@ def book(api, source, inputs, price):
     output = directory / 'output'
     output.mkdir(mode=0o700)
     unit = f'horizon-143-fifth-parent-{stamp}.service'
-    seconds = runtime(api, latest)
+    seconds = runtime(api, latest, handoff_unix)
     script = OP / 'build.sh'
     limits = ('Restart=no', f'RuntimeMaxSec={seconds}', 'TimeoutStopSec=25', 'MemoryMax=6G',
               'MemorySwapMax=0', 'CPUQuota=100%', 'CPUQuotaPeriodSec=100ms', 'TasksMax=256',
@@ -166,7 +168,8 @@ def book(api, source, inputs, price):
     argv = ['systemd-run', '--quiet', '--service-type=exec', '--slice=horizonaudit.slice', '--unit='+unit,
             *['--property='+value for value in limits], '--', '/bin/bash', str(script), str(booking)]
     ticket = save(booking, dict(unit=unit, revision=REVISION, source=str(source), inputs=inputs, argv=argv,
-                               limits=limits, image_identity=identity, roster_before=before, roster_after=after))
+                               limits=limits, image_identity=identity, roster_before=before, roster_after=after,
+                               planned_handoff_unix=handoff_unix))
     manager_bus = dbus.SystemBus(private=True)
     manager = dbus.Interface(manager_bus.get_object('org.freedesktop.systemd1', '/org/freedesktop/systemd1'),
                              'org.freedesktop.systemd1.Manager')
@@ -243,6 +246,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=('quote', 'book'))
     parser.add_argument('source', type=Path)
+    parser.add_argument('--handoff-unix', type=int, metavar='TIME',
+                        help='end compilation a minute before this planned registration handoff (Unix seconds)')
     opts = parser.parse_args()
     os.umask(0o077)
     need(os.geteuid() == 0 and Path(__file__).resolve() == OP / 'book.py', 'use the sealed Root operator')
@@ -261,7 +266,10 @@ def main():
         if image.exists():
             image_identity(image)
         price = funding(api, 0 if image.exists() else DISK)
-        print(json.dumps({key: price[key] for key in ('fits', 'caps', 'margins', 'room')}), flush=True)
+        summary = {key: price[key] for key in ('fits', 'caps', 'margins', 'room')}
+        if opts.handoff_unix is not None:
+            summary['maximum_slice_seconds'] = runtime(api, price, opts.handoff_unix)
+        print(json.dumps(summary), flush=True)
         if opts.action == 'quote':
             return
         prior = existing(api)
@@ -270,7 +278,7 @@ def main():
             return
         with SERIAL.open('rb') as serial:
             fcntl.flock(serial, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        active = book(api, opts.source, inputs, price)
+        active = book(api, opts.source, inputs, price, opts.handoff_unix)
         # The current roster has no compiler member. Hold its issuance lock until
         # this bounded slice drains, with the runtime cutoff ahead of the observer.
         print(json.dumps(dict(terminal=finish(api, active))), flush=True)
