@@ -124,7 +124,9 @@ def run(contract, current, revision):
     handoff = deploy.proposal(w, wv + 1, owner, head, writer, contract)
     siblings = compare_assignments(whole, handoff)
     for row in read(head)["actual_active_private_diagnostics"]:
-        unit, invocation = row["unit"]["Id"], row["producer_invocation_id"]
+        unit, invocation = row["unit"]["Id"], row["unit"]["InvocationID"]
+        need(invocation and row.get("producer_invocation_id", invocation) == invocation,
+             "different sampled invocation for " + unit)
         need(handoff["protected_private_assignments"].get(unit, {}).get("iid") == invocation
              or handoff["terminal_private_invocations"].get(unit) == invocation, "shared writer lost " + unit)
     exercise = dict(proposal=save(scratch / "HANDOFF.json", handoff), pre=active["new"],
