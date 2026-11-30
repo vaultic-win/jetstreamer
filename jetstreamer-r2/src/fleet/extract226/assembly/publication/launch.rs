@@ -295,7 +295,7 @@ fn staged_deployment(sha: &str) -> Result<(&'static str, Value)> {
     for (key, name) in [
         (
             "cadence_dropin",
-            "/etc/systemd/system/foundation-publication-cadence-v222.service.d/60-epoch226-staged-delivery.conf",
+            "/etc/systemd/system/foundation-publication-cadence-v222.service.d/70-epoch226-staged-delivery.conf",
         ),
         (
             "reader_plan",
