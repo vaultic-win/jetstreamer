@@ -105,6 +105,13 @@ fn walk(fd: &File, dev: u64, depth: u32, s: &mut Scan, deadline: Instant) -> Res
     Ok(())
 }
 pub(super) fn observe(root: &Path, maximum: u64) -> Result<Observation> {
+    observe_pinned(root, maximum, None)
+}
+pub(super) fn observe_pinned(
+    root: &Path,
+    maximum: u64,
+    backing: Option<(u64, u64)>,
+) -> Result<Observation> {
     ensure!(maximum > 0, "physical budget must be nonzero");
     ensure!(
         root.is_absolute() && root.canonicalize()? == root,
@@ -112,6 +119,10 @@ pub(super) fn observe(root: &Path, maximum: u64) -> Result<Observation> {
     );
     let file = directory(root)?;
     let initial = file.metadata()?;
+    ensure!(
+        backing.is_none_or(|expected| expected == (initial.dev(), initial.ino())),
+        "physical budget root differs from the pinned HOME backing directory"
+    );
     let deadline = Instant::now() + Duration::from_secs(30);
     let mut first = Scan::default();
     walk(&file, initial.dev(), 0, &mut first, deadline)?;

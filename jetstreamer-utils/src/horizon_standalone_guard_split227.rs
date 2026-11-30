@@ -1,4 +1,4 @@
-//! Read-only mount check for the bounded epoch 227 producer's own namespace.
+//! Mount and resource observations in the bounded epoch 227 producer's namespace.
 use super::{Unit, active, bound, identity, sample};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -29,7 +29,27 @@ struct MountPin {
     birth: (i64, u32),
 }
 
-#[derive(Deserialize)]
+// Timer firings can have fresh guard mount namespaces. The HOME backing
+// directory survives them; the mount ID seen by each guard need not.
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct HomeBacking {
+    device: u64,
+    inode: u64,
+    birth: (i64, u32),
+}
+
+impl MountPin {
+    fn backing(&self) -> HomeBacking {
+        HomeBacking {
+            device: self.device,
+            inode: self.inode,
+            birth: self.birth,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Scope {
     schema: String,
@@ -41,11 +61,18 @@ struct Scope {
     home_output: MountPin,
 }
 
+#[derive(Debug, Serialize)]
+struct Observation {
+    scratch_used_bytes: u64,
+    scratch_free_inodes: u64,
+    home_available_bytes: u64,
+}
+
 impl Scope {
     fn root(&self) -> Result<PathBuf> {
         let suffix = self
             .unit
-            .strip_prefix("horizon-qualify-227-v1625-bounded-resource-")
+            .strip_prefix(super::EPOCH227_PREFIX)
             .and_then(|s| s.strip_suffix(".service"))
             .context("wrong epoch 227 unit")?;
         ensure!(
@@ -144,7 +171,13 @@ fn descriptor_pin(fd: &File) -> Result<MountPin> {
     })
 }
 
-fn check_mountinfo(table: &str, root: &Path, scratch: &MountPin, output: &MountPin) -> Result<()> {
+fn check_mountinfo(
+    table: &str,
+    root: &Path,
+    scratch: &MountPin,
+    output: &MountPin,
+    periodic: bool,
+) -> Result<()> {
     let scratch_path = root.join("scratch");
     let output_path = root.join("output");
     let device = |dev| format!("{}:{}", libc::major(dev), libc::minor(dev));
@@ -163,6 +196,17 @@ fn check_mountinfo(table: &str, root: &Path, scratch: &MountPin, output: &MountP
         let path = Path::new(fields[4]);
         let flag = |wanted| fields[5].split(',').any(|v| v == wanted);
         let super_flag = |wanted| fs[2].split(',').any(|v| v == wanted);
+        if periodic
+            && path.starts_with(root)
+            && path != root
+            && path != scratch_path
+            && path != output_path
+        {
+            ensure!(
+                flag("ro") && !flag("rw"),
+                "unbound writable mount in producer run root"
+            );
+        }
         if path.starts_with(&scratch_path) || mount_id == scratch.mount_id {
             ensure!(
                 !saw_scratch
@@ -209,13 +253,40 @@ fn statvfs(fd: &File) -> Result<libc::statvfs> {
     Ok(unsafe { stats.assume_init() })
 }
 
+fn mount_table(path: &Path) -> Result<String> {
+    let mut table = String::new();
+    let limit = 4 << 20;
+    File::open(path)?
+        .take(limit + 1)
+        .read_to_string(&mut table)?;
+    ensure!(table.len() as u64 <= limit, "mount table too large");
+    Ok(table)
+}
+
+fn guard_backing(root: &Path) -> Result<MountPin> {
+    let host = under(File::open("/")?, root.strip_prefix("/")?)?;
+    for row in mount_table(Path::new("/proc/self/mountinfo"))?.lines() {
+        let path = Path::new(
+            row.split_whitespace()
+                .nth(4)
+                .context("missing guard mount path")?,
+        );
+        ensure!(
+            path == root || !path.starts_with(root),
+            "submount obscures guard HOME census"
+        );
+    }
+    descriptor_pin(&host)
+}
+
 fn inspect(
     proc_dir: &Path,
     root: &Path,
     scope: &Scope,
     bytes: u64,
     inodes: u64,
-) -> Result<(u64, u64, u64)> {
+    home_root: Option<&HomeBacking>,
+) -> Result<Observation> {
     let namespace = File::open(proc_dir.join("ns/mnt"))?;
     ensure!(
         namespace.metadata()?.ino() == scope.mount_namespace_inode,
@@ -223,6 +294,14 @@ fn inspect(
     );
     let relative = root.strip_prefix("/")?;
     let producer_root = under(File::open(proc_dir.join("root"))?, relative)?;
+    if let Some(pin) = home_root {
+        let host = under(File::open("/")?, relative)?;
+        ensure!(
+            descriptor_pin(&host)?.backing() == *pin
+                && descriptor_pin(&producer_root)?.backing() == *pin,
+            "producer run root no longer maps to the pinned HOME backing directory"
+        );
+    }
     let scratch = under(producer_root.try_clone()?, Path::new("scratch"))?;
     let output = under(producer_root, Path::new("output"))?;
     ensure!(
@@ -236,16 +315,14 @@ fn inspect(
                 == (scope.home_output.device, scope.home_output.inode),
         "producer output does not resolve to the retained HOME directory"
     );
-    let mut table = String::new();
-    let limit = 4 << 20;
-    File::open(proc_dir.join("mountinfo"))?
-        .take(limit + 1)
-        .read_to_string(&mut table)?;
-    ensure!(
-        table.len() as u64 <= limit,
-        "producer mount table too large"
-    );
-    check_mountinfo(&table, root, &scope.scratch, &scope.home_output)?;
+    let table = mount_table(&proc_dir.join("mountinfo"))?;
+    check_mountinfo(
+        &table,
+        root,
+        &scope.scratch,
+        &scope.home_output,
+        home_root.is_some(),
+    )?;
     let s = statvfs(&scratch)?;
     ensure!(
         s.f_blocks.checked_mul(s.f_frsize) == Some(bytes)
@@ -266,14 +343,16 @@ fn inspect(
         .f_bavail
         .checked_mul(h.f_frsize)
         .context("HOME free-space overflow")?;
-    Ok(((s.f_blocks - s.f_bavail) * s.f_frsize, s.f_ffree, home_free))
+    Ok(Observation {
+        scratch_used_bytes: (s.f_blocks - s.f_bavail) * s.f_frsize,
+        scratch_free_inodes: s.f_ffree,
+        home_available_bytes: home_free,
+    })
 }
 
-pub(super) fn check(bytes: &[u8], plan_sha: &str, guard_sha: &str) -> Result<()> {
-    let scope: Scope = serde_json::from_slice(bytes)?;
+fn observe(scope: &Scope, before: &Unit, home_root: Option<&HomeBacking>) -> Result<Observation> {
     let root = scope.root()?;
-    let before = sample(&scope.unit)?;
-    scope.bound_unit(&before)?;
+    scope.bound_unit(before)?;
     let process = File::open(format!("/proc/{}", scope.main_pid))?;
     let proc_dir = PathBuf::from(format!("/proc/self/fd/{}", process.as_raw_fd()));
     let observe = || -> Result<_> {
@@ -281,23 +360,152 @@ pub(super) fn check(bytes: &[u8], plan_sha: &str, guard_sha: &str) -> Result<()>
             fs::read_to_string(proc_dir.join("cgroup"))?.trim() == format!("0::{}", before.cgroup),
             "producer escaped bound cgroup"
         );
-        inspect(&proc_dir, &root, &scope, SCRATCH_BYTES, SCRATCH_INODES)
+        inspect(
+            &proc_dir,
+            &root,
+            scope,
+            SCRATCH_BYTES,
+            SCRATCH_INODES,
+            home_root,
+        )
     };
-    let _ = observe()?;
-    let (scratch_used, free_inodes, home_free) = observe()?;
+    let first = observe()?;
+    let second = observe()?;
+    Ok(Observation {
+        scratch_used_bytes: first.scratch_used_bytes.max(second.scratch_used_bytes),
+        scratch_free_inodes: first.scratch_free_inodes.min(second.scratch_free_inodes),
+        home_available_bytes: first.home_available_bytes.min(second.home_available_bytes),
+    })
+}
+
+pub(super) fn check(bytes: &[u8], plan_sha: &str, guard_sha: &str) -> Result<()> {
+    let scope: Scope = serde_json::from_slice(bytes)?;
+    let root = scope.root()?;
+    let before = sample(&scope.unit)?;
+    let guard_root = if cfg!(feature = "epoch227-split-periodic-guard") {
+        Some(guard_backing(&root)?)
+    } else {
+        None
+    };
+    let backing = guard_root.as_ref().map(MountPin::backing);
+    let observed = observe(&scope, &before, backing.as_ref())?;
+    if let Some(guard_root) = &guard_root {
+        ensure!(
+            guard_backing(&root)? == *guard_root,
+            "guard HOME backing changed during split layout check"
+        );
+    }
     ensure!(
         sample(&scope.unit)? == before,
         "producer changed during split layout check"
     );
-    println!(
-        "{}",
-        json!({"schema":"jetstreamer-epoch227-split-layout-observation-v1", "unit":scope.unit,
+    let mut evidence = json!({"schema":"jetstreamer-epoch227-split-layout-observation-v1", "unit":scope.unit,
         "producer_invocation_id":scope.invocation_id,"main_pid":scope.main_pid,"mount_namespace_inode":scope.mount_namespace_inode,
         "plan_sha256":plan_sha,"guard_sha256":guard_sha,"scratch":scope.scratch,"home_output":scope.home_output,
-        "scratch_bytes":SCRATCH_BYTES,"scratch_used_bytes":scratch_used,"scratch_inodes":SCRATCH_INODES,
-        "scratch_free_inodes":free_inodes,"home_available_bytes":home_free,"producer_signaled":false,"replay_launch_authorized":false})
-    );
+        "scratch_bytes":SCRATCH_BYTES,"scratch_used_bytes":observed.scratch_used_bytes,"scratch_inodes":SCRATCH_INODES,
+        "scratch_free_inodes":observed.scratch_free_inodes,"home_available_bytes":observed.home_available_bytes,"producer_signaled":false,"replay_launch_authorized":false});
+    if let Some(backing) = backing {
+        evidence["home_run_root"] = json!(backing);
+    }
+    println!("{evidence}");
     Ok(())
+}
+
+#[cfg(feature = "epoch227-split-periodic-guard")]
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Binding {
+    scope: Scope,
+    home_run_root: HomeBacking,
+    maximum_scratch_used_bytes: u64,
+    minimum_free_scratch_inodes: u64,
+}
+
+#[cfg(feature = "epoch227-split-periodic-guard")]
+impl Binding {
+    pub(super) fn validate(&self, plan: &super::Plan) -> Result<()> {
+        let root = self.scope.root()?;
+        ensure!(
+            self.scope.unit == plan.unit
+                && self.scope.invocation_id == plan.invocation_id
+                && plan.worker_root.as_os_str() == root.as_os_str()
+                && plan.filesystem.as_os_str() == HOME
+                && plan.maximum_root_physical_bytes.is_some_and(|n| n > 0)
+                && plan.maximum_worker_vmas == 3_500_000
+                && plan.native_main.is_none()
+                && plan.bounded_measurement.is_none()
+                && plan
+                    .bounded_canary
+                    .as_ref()
+                    .is_some_and(|c| c.maximum_drainage_seconds == 120)
+                && self.home_run_root.device == self.scope.home_output.device
+                && self.home_run_root.inode != 0
+                && self.home_run_root.inode != self.scope.home_output.inode
+                && (1..SCRATCH_BYTES).contains(&self.maximum_scratch_used_bytes)
+                && (1..SCRATCH_INODES).contains(&self.minimum_free_scratch_inodes),
+            "invalid epoch 227 periodic split storage scope or ceilings"
+        );
+        Ok(())
+    }
+
+    pub(super) fn bind_lifecycle(&self, unit: &Unit) -> Result<()> {
+        if unit.pid == 0 && matches!(unit.active.as_str(), "inactive" | "failed") {
+            let group = Path::new("/sys/fs/cgroup/system.slice").join(&self.scope.unit);
+            match fs::read_to_string(group.join("cgroup.events")) {
+                Ok(values) => ensure!(
+                    values.lines().any(|row| row == "populated 0"),
+                    "epoch 227 producer cgroup has not drained"
+                ),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound && !group.try_exists()? => {}
+                Err(e) => return Err(e.into()),
+            }
+            Ok(())
+        } else {
+            self.scope.bound_unit(unit)
+        }
+    }
+
+    pub(super) fn home_usage(
+        &self,
+        root: &Path,
+        maximum: u64,
+    ) -> Result<super::root_budget::Observation> {
+        // Same-device bind mounts can hide retained blocks from a directory walk.
+        // The guard must see the unprojected backing tree throughout the census.
+        let initial = guard_backing(root)?;
+        ensure!(
+            initial.backing() == self.home_run_root,
+            "guard HOME backing directory changed"
+        );
+        let pin = (self.home_run_root.device, self.home_run_root.inode);
+        let usage = super::root_budget::observe_pinned(root, maximum, Some(pin))?;
+        ensure!(
+            guard_backing(root)? == initial,
+            "guard HOME backing changed during census"
+        );
+        Ok(usage)
+    }
+
+    pub(super) fn sample(&self, unit: &Unit) -> super::StorageSample {
+        let result = observe(&self.scope, unit, Some(&self.home_run_root));
+        let reason = match &result {
+            Err(_) => Some("split-layout-observation-failed"),
+            Ok(s) if s.scratch_used_bytes > self.maximum_scratch_used_bytes => {
+                Some("scratch-physical-budget")
+            }
+            Ok(s) if s.scratch_free_inodes < self.minimum_free_scratch_inodes => {
+                Some("scratch-inode-floor")
+            }
+            _ => None,
+        };
+        let available = result.as_ref().ok().map(|s| s.home_available_bytes);
+        let error = result.as_ref().err().map(|e| format!("{e:#}"));
+        super::StorageSample {
+            available,
+            reason,
+            split_evidence: Some(json!({"binding":self, "observation":result.ok(), "error":error})),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -375,7 +583,7 @@ mod tests {
             root.display(),
             root.display()
         );
-        let check = |v: &str| check_mountinfo(v, &root, &s.scratch, &s.home_output);
+        let check = |v: &str| check_mountinfo(v, &root, &s.scratch, &s.home_output, false);
         check(&table).unwrap();
         for bad in [
             table.replace("rw,nosuid,nodev", "rw,nosuid,nodev,noexec"),
@@ -400,6 +608,69 @@ mod tests {
             format!("{table}\n{table}"),
         ] {
             assert!(check(&bad).is_err(), "accepted {bad}");
+        }
+        let input = format!(
+            "{table}\n25 23 259:1 /pkg {}/immutable ro - ext4 /dev/root rw",
+            root.display()
+        );
+        let periodic = |v: &str| check_mountinfo(v, &root, &s.scratch, &s.home_output, true);
+        periodic(&input).unwrap();
+        assert!(periodic(&input.replace("immutable ro", "immutable rw")).is_err());
+    }
+
+    #[cfg(feature = "epoch227-split-periodic-guard")]
+    #[test]
+    fn periodic_plan_requires_both_storage_budgets_the_exact_canary_and_one_owner() {
+        let s = scope();
+        let root = s.root().unwrap();
+        let mut host = serde_json::to_value(s.home_output.backing()).unwrap();
+        host["inode"] = json!(222);
+        let p = json!({"schema":"jetstreamer-horizon-standalone-guard-plan-v1","unit":s.unit,"invocation_id":s.invocation_id,
+            "filesystem":HOME,"minimum_free_bytes":1,"worker_root":root,"maximum_worker_vmas":3_500_000,"maximum_root_physical_bytes":8192,
+            "receipt_directory":"/private/receipts","bounded_canary":{"expected_uid":1000,"target_stop_intent":root.join("receipts/target-stop.json"),"maximum_drainage_seconds":120},
+            "epoch227_split_storage":{"scope":s,"home_run_root":host,"maximum_scratch_used_bytes":8192,"minimum_free_scratch_inodes":100}});
+        let validate = |v| super::super::validate_plan(&serde_json::from_value(v)?);
+        validate(p.clone()).unwrap();
+        for (field, invalid) in [
+            (
+                "/unit",
+                json!("horizon-qualify-225-bounded-resource-fixture.service"),
+            ),
+            ("/epoch227_split_storage", json!(null)),
+            (
+                "/epoch227_split_storage/scope/unit",
+                json!("horizon-qualify-227-v1625-bounded-resource-other.service"),
+            ),
+            (
+                "/epoch227_split_storage/scope/invocation_id",
+                json!("b".repeat(32)),
+            ),
+            ("/epoch227_split_storage/home_run_root/device", json!(0)),
+            (
+                "/epoch227_split_storage/home_run_root/inode",
+                json!(s.home_output.inode),
+            ),
+            (
+                "/epoch227_split_storage/maximum_scratch_used_bytes",
+                json!(SCRATCH_BYTES),
+            ),
+            (
+                "/epoch227_split_storage/minimum_free_scratch_inodes",
+                json!(0),
+            ),
+            ("/maximum_root_physical_bytes", json!(null)),
+            (
+                "/worker_root",
+                json!("/home/ubuntu/.jetstreamer-private/other"),
+            ),
+            ("/filesystem", json!("/")),
+            ("/bounded_canary", json!(null)),
+            ("/bounded_canary/expected_uid", json!(0)),
+            ("/bounded_canary/maximum_drainage_seconds", json!(180)),
+        ] {
+            let mut mutated = p.clone();
+            *mutated.pointer_mut(field).unwrap() = invalid;
+            assert!(validate(mutated).is_err(), "accepted {field}");
         }
     }
 
@@ -468,15 +739,19 @@ mod tests {
             fs::metadata(&scratch)?.dev() == s.home_output.device,
             "fixture mount escaped to the host"
         );
-        let (used, free, home) = inspect(&proc_dir, root, &s, 1 << 20, 128)?;
-        assert!(used <= 4096 && (1..=128).contains(&free) && home > 0);
-        assert!(inspect(&proc_dir, root, &s, SCRATCH_BYTES, SCRATCH_INODES).is_err());
-        assert!(inspect(&proc_dir, root, &s, 1 << 20, 127).is_err());
+        let sample = inspect(&proc_dir, root, &s, 1 << 20, 128, None)?;
+        assert!(
+            sample.scratch_used_bytes <= 4096
+                && (1..=128).contains(&sample.scratch_free_inodes)
+                && sample.home_available_bytes > 0
+        );
+        assert!(inspect(&proc_dir, root, &s, SCRATCH_BYTES, SCRATCH_INODES, None).is_err());
+        assert!(inspect(&proc_dir, root, &s, 1 << 20, 127, None).is_err());
         s.home_output.inode += 1;
-        assert!(inspect(&proc_dir, root, &s, 1 << 20, 128).is_err());
+        assert!(inspect(&proc_dir, root, &s, 1 << 20, 128, None).is_err());
         s.home_output.inode -= 1;
         s.mount_namespace_inode += 1;
-        assert!(inspect(&proc_dir, root, &s, 1 << 20, 128).is_err());
+        assert!(inspect(&proc_dir, root, &s, 1 << 20, 128, None).is_err());
         s.mount_namespace_inode = ns;
         writeln!(child.stdin.as_mut().context("fixture stdin")?, "replace")?;
         ensure!(
@@ -492,7 +767,7 @@ mod tests {
             "private fixture scratch mount before={:?} after={:?}",
             s.scratch, after
         );
-        let error = inspect(&proc_dir, root, &s, 1 << 20, 128).unwrap_err();
+        let error = inspect(&proc_dir, root, &s, 1 << 20, 128, None).unwrap_err();
         assert!(error.to_string().contains("descriptor changed"));
         drop(child.stdin.take());
         ensure!(child.wait()?.success(), "fixture process failed");

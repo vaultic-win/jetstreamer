@@ -46,6 +46,9 @@ struct Plan {
     bounded_canary: Option<BoundedCanary>,
     #[serde(default)]
     native_main: Option<native227::Binding>,
+    #[cfg(feature = "epoch227-split-periodic-guard")]
+    #[serde(default)]
+    epoch227_split_storage: Option<split227::Binding>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -102,6 +105,12 @@ fn read_canary_evidence(path: &Path, uid: u32, maximum: u64) -> Result<Vec<u8>> 
     Ok(bytes)
 }
 
+const EPOCH227_PREFIX: &str = "horizon-qualify-227-v1625-bounded-resource-";
+
+fn periodic227(unit: &str) -> bool {
+    cfg!(feature = "epoch227-split-periodic-guard") && unit.starts_with(EPOCH227_PREFIX)
+}
+
 fn canary_scope(unit: &str) -> Result<(&'static str, u64)> {
     ensure!(
         unit.ends_with(".service")
@@ -110,7 +119,12 @@ fn canary_scope(unit: &str) -> Result<(&'static str, u64)> {
                 .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)),
         "invalid bounded-canary unit"
     );
-    if unit.starts_with("horizon-qualify-225-bounded-resource-") {
+    if periodic227(unit) {
+        Ok((
+            "jetstreamer-private-epoch227-v1625-comparison-stop-v1",
+            98_091_122,
+        ))
+    } else if unit.starts_with("horizon-qualify-225-bounded-resource-") {
         Ok((
             "jetstreamer-private-epoch225-canary-target-stop-v1",
             97_202_500,
@@ -145,13 +159,17 @@ fn validate_canary_target(
     maximum_age: u64,
 ) -> Result<()> {
     let (schema, target) = canary_scope(unit)?;
+    let split = periodic227(unit);
     ensure!(
         intent["schema"] == schema
             && intent["invocation_id"] == invocation
             && intent["target_slot"] == target
-            && intent["observed_slot"]
-                .as_u64()
-                .is_some_and(|s| (target..=target + 1000).contains(&s))
+            && intent["observed_slot"].as_u64().is_some_and(|s| if split {
+                s == target
+            } else {
+                (target..=target + 1000).contains(&s)
+            })
+            && (!split || intent["target_stop_protocol"] == "cooperative-resume-only")
             && intent["child_pid"]
                 .as_u64()
                 .is_some_and(|p| p > 1 && p <= i32::MAX as u64)
@@ -194,7 +212,7 @@ fn validate_canary_target(
             ))
             && capture["scratch"]["physical_bytes"]
                 .as_u64()
-                .is_some_and(|b| b <= 256u64 << 30)
+                .is_some_and(|b| b <= (if split { 96 } else { 256 }) << 30)
             && capture["accounts_state"]["regular_files"]
                 .as_u64()
                 .is_some_and(|n| n > 0)
@@ -844,6 +862,13 @@ fn supported_unit(plan: &Plan) -> bool {
 }
 
 fn validate_plan(plan: &Plan) -> Result<()> {
+    #[cfg(feature = "epoch227-split-periodic-guard")]
+    if periodic227(&plan.unit) || plan.epoch227_split_storage.is_some() {
+        plan.epoch227_split_storage
+            .as_ref()
+            .context("missing epoch 227 split storage binding")?
+            .validate(plan)?;
+    }
     ensure!(
         plan.bounded_measurement.is_none() || plan.bounded_canary.is_none(),
         "choose exactly one bounded guard profile"
@@ -878,6 +903,38 @@ fn validate_plan(plan: &Plan) -> Result<()> {
         native227::validate(plan, native)?;
     }
     Ok(())
+}
+
+struct StorageSample {
+    available: Option<u64>,
+    reason: Option<&'static str>,
+    split_evidence: Option<Value>,
+}
+
+fn storage_sample(plan: &Plan, _unit: &Unit) -> Result<StorageSample> {
+    #[cfg(feature = "epoch227-split-periodic-guard")]
+    if let Some(split) = plan
+        .epoch227_split_storage
+        .as_ref()
+        .filter(|_| active(_unit))
+    {
+        return Ok(split.sample(_unit));
+    }
+    let filesystem = std::ffi::CString::new(plan.filesystem.as_os_str().as_encoded_bytes())?;
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    ensure!(
+        unsafe { libc::statvfs(filesystem.as_ptr(), &mut stat) } == 0,
+        "statvfs failed"
+    );
+    let available = stat
+        .f_bavail
+        .checked_mul(stat.f_frsize)
+        .context("free bytes overflow")?;
+    Ok(StorageSample {
+        available: Some(available),
+        reason: None,
+        split_evidence: None,
+    })
 }
 
 fn run() -> Result<()> {
@@ -924,6 +981,11 @@ fn run() -> Result<()> {
         "root capability needs an explicit own-tree budget and no target-stop profile"
     );
     for path in [&plan.filesystem, &plan.worker_root, &plan.receipt_directory] {
+        // A missing or replaced live split root must reach the protective stop.
+        // Its exact paths were validated against the sealed unit above.
+        if periodic227(&plan.unit) && path != &plan.receipt_directory {
+            continue;
+        }
         ensure!(
             path.is_absolute() && path.canonicalize()? == *path && path.is_dir(),
             "guard path must be canonical directory"
@@ -1011,16 +1073,11 @@ fn run() -> Result<()> {
         return Ok(());
     }
     bound(&before, &plan.invocation_id)?;
-    let filesystem = std::ffi::CString::new(plan.filesystem.as_os_str().as_encoded_bytes())?;
-    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
-    ensure!(
-        unsafe { libc::statvfs(filesystem.as_ptr(), &mut stat) } == 0,
-        "statvfs failed"
-    );
-    let available = stat
-        .f_bavail
-        .checked_mul(stat.f_frsize)
-        .context("free bytes overflow")?;
+    #[cfg(feature = "epoch227-split-periodic-guard")]
+    if let Some(split) = &plan.epoch227_split_storage {
+        split.bind_lifecycle(&before)?;
+    }
+    let storage = storage_sample(&plan, &before)?;
     let observed_workers = if active(&before) {
         if let Some(native) = &plan.native_main {
             native227::observe(&before, native)
@@ -1035,8 +1092,13 @@ fn run() -> Result<()> {
     let error = observed_workers.as_ref().err().map(ToString::to_string);
     let worker_list = observed_workers.unwrap_or_default();
     let root_observation = if active(&before) || observe_root_for_import_prestart(&plan, &before) {
-        plan.maximum_root_physical_bytes
-            .map(|limit| root_budget::observe(&plan.worker_root, limit))
+        plan.maximum_root_physical_bytes.map(|limit| {
+            #[cfg(feature = "epoch227-split-periodic-guard")]
+            if let Some(split) = &plan.epoch227_split_storage {
+                return split.home_usage(&plan.worker_root, limit);
+            }
+            root_budget::observe(&plan.worker_root, limit)
+        })
     } else {
         None
     };
@@ -1091,6 +1153,8 @@ fn run() -> Result<()> {
     let handoff_evidence = handoff.and_then(Result::ok);
     let reason = if intent.is_some() {
         Some("resume-stop-intent")
+    } else if storage.reason.is_some() {
+        storage.reason
     } else if error.is_some() {
         Some("worker-observation-failed")
     } else if root_error.is_some() {
@@ -1099,7 +1163,9 @@ fn run() -> Result<()> {
         Some("root-physical-budget")
     } else if active(&before) {
         measurement_trip_reason(
-            available,
+            storage
+                .available
+                .context("guard sample omits free-space measurement")?,
             plan.minimum_free_bytes,
             &worker_list,
             plan.maximum_worker_vmas,
@@ -1120,9 +1186,9 @@ fn run() -> Result<()> {
         before == after,
         "producer identity or state changed during guard sample"
     );
-    let evidence = json!({"schema":"jetstreamer-horizon-standalone-guard-sample-v1", "recorded_unix_seconds":now,
+    let mut evidence = json!({"schema":"jetstreamer-horizon-standalone-guard-sample-v1", "recorded_unix_seconds":now,
         "plan":args[1],"plan_sha256":args[3],"guard_sha256":args[5],"guard_invocation_id":invocation,
-        "producer":after,"producer_invocation_id":plan.invocation_id,"available_bytes":available,
+        "producer":after,"producer_invocation_id":plan.invocation_id,"available_bytes":storage.available,
         "minimum_free_bytes":plan.minimum_free_bytes,"maximum_worker_vmas":plan.maximum_worker_vmas,
         "producer_stop_enabled":!capability_only,"maximum_root_physical_bytes":plan.maximum_root_physical_bytes,
         "root_physical_observation":root_observation,"root_physical_observation_error":root_error,
@@ -1131,6 +1197,9 @@ fn run() -> Result<()> {
         "bounded_canary":plan.bounded_canary,"canary_target_stop_valid":valid_target,"canary_target_error":target_error,
         "target_handoff":handoff_evidence,"target_handoff_error":handoff_error,
         "native_main":plan.native_main,"remote_mutations":false,"r2_mutations":false,"scratch_deleted":false});
+    if let Some(details) = storage.split_evidence {
+        evidence["epoch227_split_storage"] = details;
+    }
     if publish_root_capability(capability_only, &evidence, reason, |capability| {
         persist(
             &plan
@@ -1158,6 +1227,10 @@ fn run() -> Result<()> {
             )?;
         }
         let current = sample(&plan.unit)?;
+        #[cfg(feature = "epoch227-split-periodic-guard")]
+        if let Some(split) = &plan.epoch227_split_storage {
+            split.bind_lifecycle(&current)?;
+        }
         stop_if_bound(&current, &plan.invocation_id, || {
             let stopped = Command::new("systemctl")
                 .args(["stop", &plan.unit])
@@ -1183,6 +1256,10 @@ fn run() -> Result<()> {
             }
         } else {
             bound(&terminal, &plan.invocation_id)?;
+            #[cfg(feature = "epoch227-split-periodic-guard")]
+            if let Some(split) = &plan.epoch227_split_storage {
+                split.bind_lifecycle(&terminal)?;
+            }
         }
         ensure!(
             !active(&terminal) && terminal.pid == 0,
@@ -1951,6 +2028,8 @@ mod tests {
             maximum_worker_vmas: 3_500_000,
             maximum_root_physical_bytes: None,
             native_main: None,
+            #[cfg(feature = "epoch227-split-periodic-guard")]
+            epoch227_split_storage: None,
             receipt_directory: "/sealed/receipts".into(),
             bounded_measurement: None,
             bounded_canary: None,
@@ -2156,6 +2235,27 @@ mod tests {
         let capture = json!({"scratch":{"path":root.join("scratch"),"physical_bytes":4096},"accounts_state":{"path":root.join("scratch/runtime/accounts-state"),"regular_files":1},"cgroup":{"memory.current":"100\n"}});
         let intent = json!({"schema":"jetstreamer-private-epoch225-canary-target-stop-v1","invocation_id":"a".repeat(32),"target_slot":97202500,"observed_slot":97202505,"child_pid":123,"written_unix_seconds":1000,"scratch_snapshot_captured":true,"external_signal":0,"capture_path":root.join("receipts/target-capture.json"),"capture_canonical_json_sha256":sha(&serde_json::to_vec(&capture).unwrap())});
         (intent, capture)
+    }
+    #[cfg(feature = "epoch227-split-periodic-guard")]
+    #[test]
+    fn split227_workerless_handoff_requires_the_exact_cooperative_target() {
+        let root = Path::new("/private/canary");
+        let unit = "horizon-qualify-227-v1625-bounded-resource-fixture.service";
+        let (mut intent, capture) = target_fixture(root);
+        let (schema, slot) = canary_scope(unit).unwrap();
+        assert_eq!(slot, 98_091_122);
+        intent["schema"] = json!(schema);
+        intent["target_slot"] = json!(slot);
+        intent["observed_slot"] = json!(slot);
+        intent["target_stop_protocol"] = json!("cooperative-resume-only");
+        let validate =
+            |i: &Value| validate_canary_target(unit, i, &capture, &"a".repeat(32), root, 1100, 120);
+        validate(&intent).unwrap();
+        intent["observed_slot"] = json!(slot + 1);
+        assert!(validate(&intent).is_err());
+        intent["observed_slot"] = json!(slot);
+        intent["target_stop_protocol"] = json!("signal");
+        assert!(validate(&intent).is_err());
     }
     #[test]
     fn canary_target_binds_scope_time_capture_and_absence_of_external_signal() {
