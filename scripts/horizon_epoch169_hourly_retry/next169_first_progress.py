@@ -14,6 +14,7 @@ ROUTES = {
     73_265_924: ("6e9dba41a66b83ac3fb9e6f52e1a58a4e7afe6391e4caec1651d167fe6b0e45a", "CHECKPOINT169", "checkpoint-73265924"),
     73_279_774: ("f3de21a475caca1de1ee2db0c18006a9f5bae9e65fca440879bb50d203f3cb47", "CHECKPOINT169_73279774", "checkpoint-73279774"),
     73_286_733: ("5a0c70659043297b0344f27c6eeea64629410801698215f57ef2ca518731f113", "CHECKPOINT169_73286733", "checkpoint-73286733"),
+    73_341_365: (None, "CHECKPOINT169_73341365", "checkpoint-73341365"),
     73_334_571: (None, "CHECKPOINT169_73334571", "checkpoint-73334571"),
     73_327_837: ("c106bf35642ba09f720b4d1ed52a1856772479f6435e19fa8646a509ca31087a", "CHECKPOINT169_73327837", "checkpoint-73327837"),
     73_320_933: ("cde57a52e32f2f8c1abf7c4fbccb47b24d8e619e11f765d18eb367492729d5af", "CHECKPOINT169_73320933", "checkpoint-73320933"),
@@ -49,7 +50,7 @@ def first(iid, transactions=False, *, bootstrap_slot=73_252_243, retry=False, th
         pin = "6966e8bf713da1b96b11b38479794adf4910f3ef2bd67bcc5ec08433b493f645"
         prefix,label,attempt = "CHECKPOINT169_THIRD","checkpoint-73265924-third","v3"
     day = "20261129" if bootstrap_slot in (73_279_774, 73_286_733, 73_293_577) else "20261128"
-    if bootstrap_slot in (73_300_335, 73_307_237, 73_314_141, 73_320_933, 73_327_837, 73_334_571):
+    if bootstrap_slot in (73_300_335, 73_307_237, 73_314_141, 73_320_933, 73_327_837, 73_334_571, 73_341_365):
         day = "20261130"
     root = prior.BASE.with_name(f"epoch169-from-{bootstrap_slot}-{day}-{attempt}")
     interface_name="INTERFACE_48_HELD.json" if third else "INTERFACE_48.json"
@@ -75,7 +76,7 @@ def first(iid, transactions=False, *, bootstrap_slot=73_252_243, retry=False, th
         if old not in text:
             raise ValueError("changed progress binding "+old)
         text = text.replace(old,new)
-    if bootstrap_slot == 73_334_571:
+    if bootstrap_slot in (73_334_571, 73_341_365):
         old = "        proc.terminate()\n        proc.wait(timeout=10)\n        proc.stdout.close()"
         new = ("        proc.stdout.close()\n        proc.terminate()\n        try:\n            proc.wait(timeout=10)\n"
                "        except subprocess.TimeoutExpired:\n            proc.kill()\n            proc.wait(timeout=10)")

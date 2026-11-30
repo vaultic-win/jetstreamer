@@ -7,7 +7,7 @@ from checkpoint169_registration import need, read
 from checkpoint169_retry_price import change
 from following169_writer import after_line
 from price169_after_73334571 import next_interval
-from registered169_after_73334571 import KEY, OLD_KEY, ROUTE, writer_target
+from registered169_after_73327837 import writer_target
 from stage_next_hourly170_cadence import lift
 from writer169_after_73327837 import transition
 
@@ -15,6 +15,11 @@ HERE = Path(__file__).resolve().parent
 
 
 def build(files, owner, package, active, version, contract):
+    route = contract.route
+    KEY, OLD_KEY = route.key, route.previous_key
+    old_bank = route.previous_first - 1
+    former_bank = read(contract.old["previous_interface"])["first_slot"] - 1
+
     def source(name):
         return files[name][0].decode()
 
@@ -30,10 +35,10 @@ def build(files, owner, package, active, version, contract):
     next_version = version + 1
     cycle = lift(source("status_cycle.py"), version, next_version)
     point = f"import {OLD_KEY}_route as retry169_status"
-    cycle = after_line(cycle, point, ["checkpoint169_from_73327837 = retry169_status",f"if FAILED166_VERSION >= {next_version}:",
+    cycle = after_line(cycle, point, [f"checkpoint169_from_{old_bank} = retry169_status",f"if FAILED166_VERSION >= {next_version}:",
                                       f"    import {KEY}_route as retry169_status"])
-    point = "modules += [checkpoint169_from_73320933,checkpoint169_from_73320933.live,checkpoint169_from_73320933.progress,checkpoint169_from_73320933.refs]"
-    cycle = after_line(cycle, point, [f"if FAILED166_VERSION >= {next_version}:", "    "+point.replace("73320933","73327837")])
+    point = f"modules += [checkpoint169_from_{former_bank},checkpoint169_from_{former_bank}.live,checkpoint169_from_{former_bank}.progress,checkpoint169_from_{former_bank}.refs]"
+    cycle = after_line(cycle, point, [f"if FAILED166_VERSION >= {next_version}:", "    "+point.replace(str(former_bank),str(old_bank))])
     previous = source(OLD_KEY+"_route.py")
     point = "def legacy_fleet(fleet):\n"
     projected = change(previous, point, point+f"    from {KEY}_route import legacy_fleet as next_projection\n"
@@ -58,6 +63,6 @@ def build(files, owner, package, active, version, contract):
     changes[f"cutover{next_version}.py"] = change(cut, ready["old_owner"]["sha256"], owner["sha256"])
     for name, count in (("full170_status.py",1),("cold170_status.py",5),("joint168_status.py",3)):
         changes[name] = change(source(name),repr(old.name)+")",repr(old.name)+", "+repr(target.name)+")",count)
-    point = repr(ROUTE.previous_unit)+"):"
-    changes["split_wire.py"] = change(source("split_wire.py"),point,repr(ROUTE.previous_unit)+", "+repr(ROUTE.unit)+"):")
+    point = repr(route.previous_unit)+"):"
+    changes["split_wire.py"] = change(source("split_wire.py"),point,repr(route.previous_unit)+", "+repr(route.unit)+"):")
     return target, {name:body.encode() for name,body in changes.items()}

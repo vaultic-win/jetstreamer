@@ -21,7 +21,7 @@ from stage_adjacent_hourly170 import persist_members
 from derive143_bootstrap_retry import read_package
 
 
-def revision(retry=False,third=False,following=False,postguard=False,after_73279774=False,after_73286733=False,after_73293577=False,after_73300335=False,after_73307237=False,after_73314141=False,after_73320933=False,after_73327837=False,after_73334571=False):
+def revision(retry=False,third=False,following=False,postguard=False,after_73279774=False,after_73286733=False,after_73293577=False,after_73300335=False,after_73307237=False,after_73314141=False,after_73320933=False,after_73327837=False,after_73334571=False,after_73341365=False):
     repo=HERE.parents[1]
     rev=git(repo,'rev-parse','HEAD').decode().strip()
     git(repo,'merge-base','--is-ancestor',rev,'origin/account-updates')
@@ -75,6 +75,8 @@ def revision(retry=False,third=False,following=False,postguard=False,after_73279
     if after_73334571:
         files += [HERE / f"{mode}169_after_73334571.py" for mode in ("input","native","checkpoint","price","writer","check","stage","registered")]
         files += [HERE.parent / "horizon_epoch162_split_scratch" / "thirteenth162_turnover.py"]
+    if after_73341365:
+        files += [HERE / f"{mode}169_after_73341365.py" for mode in ("input","native","checkpoint","stage","registered")]
     for path in files:
         need(git(repo,'show',rev+':'+str(path.relative_to(repo)))==path.read_bytes(),'unpublished '+path.name)
     return rev
@@ -332,6 +334,7 @@ def main():
     cli=argparse.ArgumentParser(description=__doc__)
     cli.add_argument('mode',choices=('fixture','issue-price','issue-writer','ready','quote','enroll','launch'))
     attempts=cli.add_mutually_exclusive_group()
+    attempts.add_argument('--after-73341365',action='store_true',help='register the interval ending at 73,348,190')
     attempts.add_argument('--after-73334571',action='store_true',help='register the interval ending at 73,341,365')
     cli.add_argument('--sealed',nargs=2,metavar=('PACKAGE_SHA','HELD_INDEX_SHA'))
     attempts.add_argument('--after-73327837',action='store_true',help='register the interval ending at 73,334,571')
@@ -353,14 +356,17 @@ def main():
     args=cli.parse_args()
     need(os.geteuid()==0 and __debug__,'validated root context required')
     os.umask(0o077)
-    following_27837 = args.after_73327837 or args.after_73334571
+    following_34571 = args.after_73334571 or args.after_73341365
+    following_27837 = args.after_73327837 or following_34571
     latest = args.after_73320933 or following_27837
     after_completed = args.after_73279774 or args.after_73286733 or args.after_73293577 or args.after_73300335 or args.after_73307237 or (args.after_73314141 or latest)
     rev=revision(args.retry or args.third,args.third,args.after_73272879 or args.after_73272879_guard or after_completed,
                  args.after_73272879_guard or after_completed,after_completed,args.after_73286733 or args.after_73293577 or args.after_73300335 or args.after_73307237 or (args.after_73314141 or latest),
-                 args.after_73293577 or args.after_73300335 or args.after_73307237 or (args.after_73314141 or latest),args.after_73300335 or args.after_73307237 or (args.after_73314141 or latest),args.after_73307237 or (args.after_73314141 or latest),(args.after_73314141 or latest),latest,following_27837,args.after_73334571)
+                 args.after_73293577 or args.after_73300335 or args.after_73307237 or (args.after_73314141 or latest),args.after_73300335 or args.after_73307237 or (args.after_73314141 or latest),args.after_73307237 or (args.after_73314141 or latest),(args.after_73314141 or latest),latest,following_27837,following_34571,args.after_73341365)
     registration=reg
-    if args.after_73334571:
+    if args.after_73341365:
+        import registered169_after_73341365 as registration
+    elif args.after_73334571:
         import registered169_after_73334571 as registration
     elif args.after_73327837:
         import registered169_after_73327837 as registration
@@ -386,7 +392,7 @@ def main():
         import checkpoint169_third_registration as registration
     elif args.retry:
         import checkpoint169_retry_registration as registration
-    need(bool(args.sealed) == args.after_73334571, "supply the independently returned package and held-index hashes for checkpoint 73334571")
+    need(bool(args.sealed) == following_34571, "supply the independently returned package and held-index hashes for this checkpoint")
     pins = dict(zip(("package_sha","indexes_sha"),args.sealed,strict=True)) if args.sealed else {}
     contract=registration.Contract(args.interface_sha256,args.predecessor_terminal_sha256,**pins)
     with shared.LOCK.open('rb') as lock:

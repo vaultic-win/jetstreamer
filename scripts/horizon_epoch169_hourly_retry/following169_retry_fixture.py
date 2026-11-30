@@ -25,7 +25,9 @@ OUTPUT = 4 * G
 
 
 def registrations(contract):
-    if getattr(contract, "after_73334571", False):
+    if getattr(contract, "after_73341365", False):
+        import registered169_after_73341365 as current
+    elif getattr(contract, "after_73334571", False):
         import registered169_after_73334571 as current
     elif getattr(contract, "after_73327837", False):
         import registered169_after_73327837 as current
@@ -239,6 +241,10 @@ def check_postguard(proof,contract):
             need(proof["siblings"]["twelfth_162_accounting"]==seventh162_assignment(
                  twelfth["booking"],twelfth["observation"],proof["handoff"],"twelfth"),"different twelfth 162 reservation")
         if getattr(contract,"after_73334571",False) and "thirteenth162_interface" in proof["handoff"]:
+            if getattr(contract,"after_73341365",False) and "fourteenth162_interface" in proof["handoff"]:
+                item = proof["fourteenth162"]
+                need(proof["siblings"]["fourteenth_162_accounting"] == seventh162_assignment(
+                     item["booking"],item["observation"],proof["handoff"],"fourteenth"), "different fourteenth 162 reservation")
             thirteenth=proof["thirteenth162"]
             need(proof["siblings"]["thirteenth_162_accounting"] == seventh162_assignment(
                 thirteenth["booking"],thirteenth["observation"],proof["handoff"],"thirteenth"), "different thirteenth 162 reservation")
@@ -365,7 +371,11 @@ def run(contract,current,revision):
                             twelfth_fleet=fleet
                             if getattr(contract,"after_73334571",False) and "thirteenth162_interface" in proposal:
                                 thirteenth_peer=runpy.run_path(str(p/"thirteenth162_peer.py"))
-                                twelfth_fleet=thirteenth_peer["prior_fleet"](sealed_reader,fleet)
+                                thirteenth_fleet=fleet
+                                if getattr(contract,"after_73341365",False) and "fourteenth162_interface" in proposal:
+                                    fourteenth_peer=runpy.run_path(str(p/"fourteenth162_peer.py"))
+                                    thirteenth_fleet=fourteenth_peer["prior_fleet"](sealed_reader,fleet)
+                                twelfth_fleet=thirteenth_peer["prior_fleet"](sealed_reader,thirteenth_fleet)
                             eleventh_fleet=twelfth_peer["prior_fleet"](sealed_reader,twelfth_fleet)
                         tenth_fleet=eleventh_peer["prior_fleet"](sealed_reader,eleventh_fleet)
                     ninth_fleet=tenth_peer["prior_fleet"](sealed_reader,tenth_fleet)
@@ -400,7 +410,11 @@ def run(contract,current,revision):
             from check169_after_73334571 import publisher_cases
             if "thirteenth162_interface" in proposal:
                 reader=runpy.run_path(proposal["thirteenth162_reader"]["path"])
-                thirteenth=dict(booking=whole["thirteenth_162_accounting"],observation=reader["current"](fleet))
+                if getattr(contract,"after_73341365",False) and "fourteenth162_interface" in proposal:
+                    newest_reader=runpy.run_path(proposal["fourteenth162_reader"]["path"])
+                    fourteenth=dict(booking=whole["fourteenth_162_accounting"],observation=newest_reader["current"](fleet))
+                    siblings["fourteenth_162_accounting"]=seventh162_assignment(fourteenth["booking"],fourteenth["observation"],proposal,"fourteenth")
+                thirteenth=dict(booking=whole["thirteenth_162_accounting"],observation=reader["current"](thirteenth_fleet))
                 siblings["thirteenth_162_accounting"]=seventh162_assignment(thirteenth["booking"],thirteenth["observation"],proposal,"thirteenth")
             witness=publisher_cases(w,publisher,owner=pub_owner)
             siblings["publication167"]=witness["observed"]
@@ -441,6 +455,8 @@ def run(contract,current,revision):
             proof["eleventh162"]=eleventh
     if getattr(contract, "after_73300335", False):
         proof["ninth162"] = ninth
+    if "fourteenth_162_accounting" in siblings:
+        proof["fourteenth162"]=fourteenth
     if "thirteenth_162_accounting" in siblings:
         proof["thirteenth162"]=thirteenth
     if "twelfth_162_accounting" in siblings:

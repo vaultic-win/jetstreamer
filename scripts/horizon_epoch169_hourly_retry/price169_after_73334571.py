@@ -5,26 +5,31 @@ from pathlib import Path
 from checkpoint169_registration import json_bytes, need, read
 from checkpoint169_retry_price import change
 from following169_price import substitutions
-from registered169_after_73334571 import ACCOUNT, KEY, OLD_ACCOUNT, OLD_KEY, ROUTE, PRIOR_INDEX_SHA, price_target, prior
+from registered169_after_73327837 import price_target
 
 
 def next_interval(source, contract):
+    route = contract.route
     old, info = contract.old, contract.info
+    old_bank, new_bank = old["first_slot"]-1, route.first-1
+    former_bank = read(old["previous_interface"])["first_slot"]-1
+    KEY, OLD_KEY = route.key, route.previous_key
+    ACCOUNT, OLD_ACCOUNT = route.account, route.previous_account
     before, archive = read(old["previous"])["archive"], contract.end["archive"]
     names = {
-        prior.OLD_KEY: OLD_KEY, prior.OLD_ACCOUNT: OLD_ACCOUNT,
+        f"checkpoint169_{former_bank}": OLD_KEY, f"checkpoint_169_{former_bank}": OLD_ACCOUNT,
         OLD_KEY: KEY, OLD_KEY.upper(): KEY.upper(), OLD_ACCOUNT: ACCOUNT,
-        "private169_from_73320933": "private169_from_73327837",
-        "private169_from_73327837": "private169_from_73334571",
-        "from-73320933-20261130-v1": "from-73327837-20261130-v1",
-        "from-73327837-20261130-v1": "from-73334571-20261130-v1",
+        f"private169_from_{former_bank}": f"private169_from_{old_bank}",
+        f"private169_from_{old_bank}": f"private169_from_{new_bank}",
+        f"from-{former_bank}-20261130-v1": f"from-{old_bank}-20261130-v1",
+        f"from-{old_bank}-20261130-v1": f"from-{new_bank}-20261130-v1",
         f"{old['first_slot']-1:_}": f"{info['first_slot']-1:_}",
         f"{old['first_slot']:_}": f"{info['first_slot']:_}",
         f"{old['last_slot']:_}": f"{info['last_slot']:_}",
-        "73,327,837": "73,334,571", "checkpoint-73327837-": "checkpoint-73334571-",
-        "completed_73327837_report": "completed_73334571_report",
-        prior.ROUTE.previous_iid: ROUTE.previous_iid,
-        PRIOR_INDEX_SHA: contract.additional["held_index_access"]["sha256"],
+        f"{old_bank:,}": f"{new_bank:,}", f"checkpoint-{old_bank}-": f"checkpoint-{new_bank}-",
+        f"completed_{old_bank}_report": f"completed_{new_bank}_report",
+        route.former_parent_iid: route.previous_iid,
+        contract.pins["index_qualification"]["sha256"]: contract.additional["held_index_access"]["sha256"],
         f"{before['bytes']:_}": f"{archive['bytes']:_}",
         before["sha256"]: archive["sha256"], before["manifest_sha256"]: archive["manifest_sha256"],
         old["previous"]["sha256"]: contract.previous["sha256"],
@@ -37,11 +42,15 @@ def next_interval(source, contract):
 
 
 def runways(source, contract):
+    route = contract.route
+    new_bank = route.first-1
+    KEY, OLD_KEY = route.key, route.previous_key
+    ACCOUNT, OLD_ACCOUNT = route.account, route.previous_account
     old = "    successor=whole[" + repr(OLD_ACCOUNT + "_accounting") + "]"
     info = contract.info
     source = change(source, old, old + f"""
     need(successor['charged'] and successor['phase']=='terminal' and successor['owner']['actor']=={info["previous_held"]!r}
-         and successor['owner']['lease']=={info["previous_lease"]!r} and successor['owner']['invocation_id']=={ROUTE.previous_iid!r}
+         and successor['owner']['lease']=={info["previous_lease"]!r} and successor['owner']['invocation_id']=={route.previous_iid!r}
          and successor['additional_home']==4*G+CONTROL and successor['resident_bytes']==successor['additional_ram']==successor['additional_cpu']==0,
          'previous 169 image and controls are not retained')
     successor=whole[{ACCOUNT+"_accounting"!r}]""")
@@ -50,10 +59,14 @@ def runways(source, contract):
     source = change(source, repr(OLD_KEY+"_joint_guard_requirement"), repr(KEY+"_joint_guard_requirement"), 2)
     marker = "def report169(whole, bound):"
     before, previous = source.split(marker)
-    return before + "def completed_73334571_report(whole, bound):" + previous + "\n\n" + marker + next_interval(previous, contract)
+    return before + f"def completed_{new_bank}_report(whole, bound):" + previous + "\n\n" + marker + next_interval(previous, contract)
 
 
 def derive(files, parent_pin, revision, contract):
+    route = contract.route
+    old_bank, new_bank = route.previous_first-1, route.first-1
+    KEY, OLD_KEY = route.key, route.previous_key
+    ACCOUNT, OLD_ACCOUNT = route.account, route.previous_account
     parent = Path(parent_pin["path"]).parent
     target = price_target(parent_pin)
     result = {n:(b.replace(bytes(parent),bytes(target)) if n.endswith(".py") else b,m)
@@ -71,43 +84,43 @@ def derive(files, parent_pin, revision, contract):
     for suffix in ("_peer.py", "_price.py"):
         put(KEY+suffix, next_interval(get(OLD_KEY+suffix), contract))
     # Keep the shared predecessor helper byte-identical for its existing callers.
-    model_name = "physical169_73334571.py"
-    model = get("physical169_73327837.py")
-    model = change(model, "BANK=73_327_837", "BANK=73_334_571")
-    model = change(model, "LAST=73_334_571", "LAST=73_341_365")
+    model_name = f"physical169_{new_bank}.py"
+    model = get(f"physical169_{old_bank}.py")
+    model = change(model, f"BANK={old_bank:_}", f"BANK={new_bank:_}")
+    model = change(model, f"LAST={new_bank:_}", f"LAST={route.last:_}")
     need("duplicate live 170 charge for the same invocation" in model, "missing registered 170 startup accounting")
     put(model_name, model)
-    edit(KEY+"_price.py", repr("physical169_73327837.py"), repr(model_name))
+    edit(KEY+"_price.py", repr(f"physical169_{old_bank}.py"), repr(model_name))
     put("fifth162_runways.py", runways(get("fifth162_runways.py"), contract))
 
     name = "following_peers.py"
-    point = f"    bank73327837 = runpy.run_path(str(Path(__file__).with_name('{OLD_KEY}_peer.py')))"
-    edit(name, point, point + "\n" + point.replace("bank73327837 =", "bank73334571 =").replace(OLD_KEY,KEY))
-    point = "bank73327837['prior_fleet'](peer162,full)"
-    edit(name, point, "bank73327837['prior_fleet'](peer162,bank73334571['prior_fleet'](peer162,full))", 2)
-    point = "    earlier73327837_view = bank73327837['prior_fleet'](peer162,fleet)"
-    edit(name, point, "    earlier73334571_view = bank73334571['prior_fleet'](peer162,fleet)\n" + point.replace("peer162,fleet","peer162,earlier73334571_view"))
-    point = "    bank73327837_before = bank73327837['sample'](peer162,fleet,writer)"
-    edit(name, point, point.replace("peer162,fleet","peer162,earlier73334571_view") + "\n    bank73334571_before = bank73334571['sample'](peer162,fleet,writer)")
-    point = OLD_ACCOUNT + "=bank73327837_before,"
-    edit(name, point, point + " " + ACCOUNT + "=bank73334571_before,")
+    point = f"    bank{old_bank} = runpy.run_path(str(Path(__file__).with_name('{OLD_KEY}_peer.py')))"
+    edit(name, point, point + "\n" + point.replace(f"bank{old_bank} =", f"bank{new_bank} =").replace(OLD_KEY,KEY))
+    point = f"bank{old_bank}['prior_fleet'](peer162,full)"
+    edit(name, point, f"bank{old_bank}['prior_fleet'](peer162,bank{new_bank}['prior_fleet'](peer162,full))", 2)
+    point = f"    earlier{old_bank}_view = bank{old_bank}['prior_fleet'](peer162,fleet)"
+    edit(name, point, f"    earlier{new_bank}_view = bank{new_bank}['prior_fleet'](peer162,fleet)\n" + point.replace("peer162,fleet",f"peer162,earlier{new_bank}_view"))
+    point = f"    bank{old_bank}_before = bank{old_bank}['sample'](peer162,fleet,writer)"
+    edit(name, point, point.replace("peer162,fleet",f"peer162,earlier{new_bank}_view") + f"\n    bank{new_bank}_before = bank{new_bank}['sample'](peer162,fleet,writer)")
+    point = OLD_ACCOUNT + f"=bank{old_bank}_before,"
+    edit(name, point, point + " " + ACCOUNT + f"=bank{new_bank}_before,")
 
     name = "after_stop.py"
-    point = f'    bank73327837 = runpy.run_path(str(directory/"{OLD_KEY}_peer.py"))'
-    edit(name, point, point + "\n" + point.replace("bank73327837 =", "bank73334571 =").replace(OLD_KEY,KEY))
-    point = '    earlier73327837_fleet=bank73327837["prior_fleet"](operations[2],fleet)'
-    edit(name, point, '    earlier73334571_fleet=bank73334571["prior_fleet"](operations[2],fleet)\n' + point.replace("operations[2],fleet", "operations[2],earlier73334571_fleet"))
-    point = f'    census169 = bank73327837["live"](first["{OLD_ACCOUNT}"])'
-    edit(name, point, f'    core.need(not bank73327837["live"](first["{OLD_ACCOUNT}"]) and first["{OLD_ACCOUNT}"]["phase"]=="terminal", "occupied 169 predecessor")\n'
-         + f'    census169 = bank73334571["live"](first["{ACCOUNT}"])')
-    point = '    last_bank73327837 = bank73327837["sample"](operations[2],fleet,first["writer"])'
-    edit(name, point, point.replace("operations[2],fleet", "operations[2],earlier73334571_fleet"))
-    point = f'    bank73327837["apply"](native,first["{OLD_ACCOUNT}"],last_bank73327837)'
-    edit(name, point, point + f'\n    last_bank73334571 = bank73334571["sample"](operations[2],fleet,first["writer"])\n'
-         f'    bank73334571["apply"](native,first["{ACCOUNT}"],last_bank73334571)')
+    point = f'    bank{old_bank} = runpy.run_path(str(directory/"{OLD_KEY}_peer.py"))'
+    edit(name, point, point + "\n" + point.replace(f"bank{old_bank} =", f"bank{new_bank} =").replace(OLD_KEY,KEY))
+    point = f'    earlier{old_bank}_fleet=bank{old_bank}["prior_fleet"](operations[2],fleet)'
+    edit(name, point, f'    earlier{new_bank}_fleet=bank{new_bank}["prior_fleet"](operations[2],fleet)\n' + point.replace("operations[2],fleet", f"operations[2],earlier{new_bank}_fleet"))
+    point = f'    census169 = bank{old_bank}["live"](first["{OLD_ACCOUNT}"])'
+    edit(name, point, f'    core.need(not bank{old_bank}["live"](first["{OLD_ACCOUNT}"]) and first["{OLD_ACCOUNT}"]["phase"]=="terminal", "occupied 169 predecessor")\n'
+         + f'    census169 = bank{new_bank}["live"](first["{ACCOUNT}"])')
+    point = f'    last_bank{old_bank} = bank{old_bank}["sample"](operations[2],fleet,first["writer"])'
+    edit(name, point, point.replace("operations[2],fleet", f"operations[2],earlier{new_bank}_fleet"))
+    point = f'    bank{old_bank}["apply"](native,first["{OLD_ACCOUNT}"],last_bank{old_bank})'
+    edit(name, point, point + f'\n    last_bank{new_bank} = bank{new_bank}["sample"](operations[2],fleet,first["writer"])\n'
+         f'    bank{new_bank}["apply"](native,first["{ACCOUNT}"],last_bank{new_bank})')
 
-    point = repr(ROUTE.previous_unit) + ")"
-    edit("successor_price.py", point, repr(ROUTE.previous_unit)+", "+repr(ROUTE.unit)+")", 2)
+    point = repr(route.previous_unit) + ")"
+    edit("successor_price.py", point, repr(route.previous_unit)+", "+repr(route.unit)+")", 2)
     point = '"' + OLD_ACCOUNT + '_owner",'
     edit("price143_floor_retry.py", point, point+' "'+ACCOUNT+'_owner",')
     point = repr(OLD_KEY+"_price.py")+","
@@ -115,9 +128,9 @@ def derive(files, parent_pin, revision, contract):
     edit("capacity.py", point, point+"".join(repr(name)+"," for name in new_members))
     point = OLD_KEY+"=False,"
     edit("capacity.py", point, point+" "+KEY+"=False,")
-    point = '    bank73327837["checked_reserve"](custody,'+OLD_KEY+')'
-    edit("capacity.py", point, point + f'\n    bank73334571=runpy.run_path(str(STOPPED.parent/{KEY+"_peer.py"!r}))\n'
-         + f'    bank73334571["checked_reserve"](custody,{KEY})')
+    point = f'    bank{old_bank}["checked_reserve"](custody,'+OLD_KEY+')'
+    edit("capacity.py", point, point + f'\n    bank{new_bank}=runpy.run_path(str(STOPPED.parent/{KEY+"_peer.py"!r}))\n'
+         + f'    bank{new_bank}["checked_reserve"](custody,{KEY})')
     point = repr(OLD_KEY+"_joint_guard_requirement")+")"
     edit("fourth143_account.py", point, point[:-1]+","+repr(KEY+"_joint_guard_requirement")+")")
     ledger = json.loads(get("SOURCE.json"))
