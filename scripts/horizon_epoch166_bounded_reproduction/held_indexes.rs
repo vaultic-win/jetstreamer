@@ -63,7 +63,9 @@ const FIXTURE_GROUP: &str = "0::/system.slice/horizon-162-twelfth-held-index-fix
 const FIXTURE_GROUP: &str = "0::/system.slice/horizon-162-thirteenth-held-index-fixture.service";
 #[cfg(epoch162_fourteenth_hourly)]
 const FIXTURE_GROUP: &str = "0::/system.slice/horizon-162-fourteenth-held-index-fixture.service";
-#[cfg(any(epoch162_fifth_third, epoch162_sixth_hourly, epoch162_seventh_hourly, epoch162_eighth_hourly, epoch162_ninth_hourly, epoch162_tenth_hourly, epoch162_eleventh_hourly, epoch162_twelfth_hourly, epoch162_thirteenth_hourly, epoch162_fourteenth_hourly))]
+#[cfg(epoch162_fifteenth_hourly)]
+const FIXTURE_GROUP: &str = "0::/system.slice/horizon-162-fifteenth-held-index-fixture.service";
+#[cfg(any(epoch162_fifth_third, epoch162_sixth_hourly, epoch162_seventh_hourly, epoch162_eighth_hourly, epoch162_ninth_hourly, epoch162_tenth_hourly, epoch162_eleventh_hourly, epoch162_twelfth_hourly, epoch162_thirteenth_hourly, epoch162_fourteenth_hourly, epoch162_fifteenth_hourly))]
 const INDEXES: [(&str, u64); 3] = [
     ("161/epoch-161-bafyreiahbucwspkphdlfzj2o5ve62b6drypmpyhnqbz4cy3yoayfa5ibie-mainnet-slot-to-cid.index", 15_679_750),
     ("162/epoch-162-bafyreih2fczglc4fk7nrdwvtb2wce5hjvtvpd4yhzb6ispjid45p7lrhiy-mainnet-cid-to-offset-and-size.index", 4_279_953_722),
