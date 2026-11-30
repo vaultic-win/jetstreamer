@@ -5,8 +5,11 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 pub(super) fn predecessor(release: &Value) -> Result<(Value, Value)> {
-    let scope_ref =
-        json!({"path": Path::new(ROOT).join("NEXT_HOURLY_WRITER_INTERFACE.json"),"sha256":SCOPE});
+    predecessor_for_interface(release, "NEXT_HOURLY_WRITER_INTERFACE.json")
+}
+
+pub(super) fn predecessor_for_interface(release: &Value, filename: &str) -> Result<(Value, Value)> {
+    let scope_ref = json!({"path": Path::new(ROOT).join(filename),"sha256":SCOPE});
     ensure!(release["interface"] == scope_ref, "different hourly scope");
     let scope = evidence::bound(&scope_ref)?;
     let (comparison, terminal) = bounded_report::previous_segment(release)?;
