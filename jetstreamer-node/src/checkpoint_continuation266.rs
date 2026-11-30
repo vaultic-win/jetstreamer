@@ -469,13 +469,25 @@ const EXTENSION_115013869: WindowSpec = WindowSpec {
 };
 const EXTENSION_115013869_BLOCKHASH: &str = "7SN26rrs9vCKeZZjtmBvuxG4GzTREz4aXFpkrA1bQhPF";
 
+const EXTENSION_115021104: WindowSpec = WindowSpec {
+    bounds: QualificationPlan {
+        end_inclusive: 115_021_104,
+        ..WINDOW_114995346.bounds
+    },
+    source_digest: "a58642f699970d9e4f71637ed0cbd812496edd11fabc488c7c163a5c765ff246",
+    terminal_accounts: "7DLvNhGzDpx9Hn2pLCDoHrBVxKjcbcbofB8rGt8aD1cW",
+    ..WINDOW_114995346
+};
+const EXTENSION_115021104_BLOCKHASH: &str = "9s7QCuWefayTZw6SPLt6qKsGmN3iLEHTeeMWV9wqBKuY";
+
 impl WindowSpec {
     fn custody_source_digest(&self) -> &'static str {
         match self.source_digest {
             digest
                 if digest == BRIDGE_115002263.source_digest
                     || digest == EXTENSION_115008107.source_digest
-                    || digest == EXTENSION_115013869.source_digest =>
+                    || digest == EXTENSION_115013869.source_digest
+                    || digest == EXTENSION_115021104.source_digest =>
             {
                 WINDOW_114995346.source_digest
             }
@@ -493,10 +505,15 @@ impl WindowSpec {
             EXTENSION_115008107.bounds.end_inclusive,
             EXTENSION_115008107.terminal_accounts,
         );
+        const FOURTH: (u64, &str) = (
+            EXTENSION_115013869.bounds.end_inclusive,
+            EXTENSION_115013869.terminal_accounts,
+        );
         match self.source_digest {
             digest if digest == BRIDGE_115002263.source_digest => &[FIRST],
             digest if digest == EXTENSION_115008107.source_digest => &[FIRST, SECOND],
             digest if digest == EXTENSION_115013869.source_digest => &[FIRST, SECOND, THIRD],
+            digest if digest == EXTENSION_115021104.source_digest => &[FIRST, SECOND, THIRD, FOURTH],
             _ => &[],
         }
     }
@@ -505,6 +522,7 @@ impl WindowSpec {
         let expected = match self.source_digest {
             digest if digest == EXTENSION_115008107.source_digest => EXTENSION_115008107_BLOCKHASH,
             digest if digest == EXTENSION_115013869.source_digest => EXTENSION_115013869_BLOCKHASH,
+            digest if digest == EXTENSION_115021104.source_digest => EXTENSION_115021104_BLOCKHASH,
             _ => return Ok(()),
         };
         require(
@@ -589,6 +607,7 @@ fn window_for(source_digest: &str) -> Result<&'static WindowSpec, String> {
         &BRIDGE_115002263,
         &EXTENSION_115008107,
         &EXTENSION_115013869,
+        &EXTENSION_115021104,
     ]
     .into_iter()
     .find(|spec| spec.source_digest == source_digest)
@@ -1258,6 +1277,33 @@ mod tests {
         assert_eq!(spec.intermediate_accounts()[2], (115_008_107, EXTENSION_115008107.terminal_accounts));
         assert!(spec.verify_finalized_blockhash(EXTENSION_115013869_BLOCKHASH).is_ok());
         assert!(spec.verify_finalized_blockhash(EXTENSION_115008107_BLOCKHASH).is_err());
+    }
+
+    #[test]
+    fn retained_bootstrap_carries_all_four_verified_accounts_checkpoints() {
+        let spec = window_for(EXTENSION_115021104.source_digest).unwrap();
+        assert!(sha(spec.source_digest).is_ok());
+        assert_eq!(spec.custody_source_digest(), WINDOW_114995346.source_digest);
+        assert_eq!(spec.bounds.bootstrap_slot, 114_988_960);
+        assert_eq!(spec.bounds.replay_start, 114_988_961);
+        assert_eq!(spec.bounds.end_inclusive, 115_021_104);
+        assert_eq!(spec.intermediate_accounts().len(), 4);
+        assert_eq!(
+            &spec.intermediate_accounts()[..3],
+            EXTENSION_115013869.intermediate_accounts()
+        );
+        assert_eq!(
+            spec.intermediate_accounts()[3],
+            (115_013_869, EXTENSION_115013869.terminal_accounts)
+        );
+        assert!(
+            spec.verify_finalized_blockhash(EXTENSION_115021104_BLOCKHASH)
+                .is_ok()
+        );
+        assert!(
+            spec.verify_finalized_blockhash(EXTENSION_115013869_BLOCKHASH)
+                .is_err()
+        );
     }
 
     #[test]
