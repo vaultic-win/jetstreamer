@@ -20,6 +20,13 @@ from retry73794079_launcher import launch_api
 third, old, reg = packages.third, packages.third.retry, packages.reg
 once = third.once
 LOCK = Path('/run/horizon-epoch171-to136-g1.operation.lock')
+PROGRAM = Path(__file__).resolve()
+PREVIOUS_SCOPE = old.SCOPE
+SCHEMA = 'horizon-170-third-gate-private-qualification-v1'
+EXTRA_SOURCES = ()
+metadata_margin = old.metadata_margin
+FIXTURE_UNIT = 'horizon-170-third-private-'
+
 
 
 def sources(revision=None):
@@ -29,7 +36,7 @@ def sources(revision=None):
     git(repo,'merge-base','--is-ancestor',revision,'origin/account-updates')
     for name in ('third_retry73794079_lifecycle','third_retry73794079_operator','third_retry73794079_packages','third_retry73794079_plan',
                  'third_retry73794079_receiver','control_live169_retry170','derive_retry73794079',
-                 'retry73794079_launcher','retry73794079_price','retry73794079_transition'):
+                 'retry73794079_launcher','retry73794079_price','retry73794079_transition') + EXTRA_SOURCES:
         path = HERE/(name+'.py')
         need(git(repo,'show',revision+':'+str(path.relative_to(repo))) == path.read_bytes(),
              'unpublished source '+name)
@@ -86,14 +93,14 @@ def ancestor_ready(ready,head,parent):
 
 def price_probe(program, provider, bundle_pin, parent):
     """Use a fresh process for the operator's distinct authority-specific import roots."""
-    result = subprocess.check_output([sys.executable,'-IB',str(Path(__file__).resolve()),'receive-test',
+    result = subprocess.check_output([sys.executable,'-IB',str(PROGRAM),'receive-test',
                                       str(provider),packages.QA['sha256']],text=True,timeout=90)
     check = json.loads(result)
     need(check['interface'] == third.SCOPE and check['unreleased'] == third.DRAIN and check['native']==program,
          'candidate launcher or receiver selected another scope')
     from third_retry73794079_lifecycle import exercise
     cli = launch_api(reference(provider/'deployment-seal-receipt.json'))
-    check['controller_trial'] = exercise(operator(bundle_pin,parent),third.SCOPE,read(bundle_pin),Path('/tmp'),cli['publish_permit'])
+    check['controller_trial'] = exercise(operator(bundle_pin,parent),third.SCOPE,read(bundle_pin),Path('/tmp'),cli['publish_permit'],packages.ENROLL)
     return check
 
 
@@ -104,7 +111,7 @@ def receive_test(provider,token):
     cli = launch_api(installed)
     route = planner.attach(provider)
     scope = route.interface()
-    need(scope['previous_interface_for_retry'] == old.SCOPE and scope['unreleased_failed_attempt'] == third.DRAIN and
+    need(scope['previous_interface_for_retry'] == PREVIOUS_SCOPE and scope['unreleased_failed_attempt'] == third.DRAIN and
          cli['q'].compare_predecessor() == scope['retained_comparison'], 'different third-attempt launcher')
     cli['actor'].__globals__['q'].scope = lambda: (scope,route.INTERFACE)
     need(cli['q'].scope() == (scope,third.SCOPE), 'new gate failed native operator rebind')
@@ -144,11 +151,11 @@ def fixture_program(bundle_pin,parent):
     code = once(code,'native_cutover=cutover,','native_cutover=cutover, operator=launcher,')
     code = once(code,'ready["hourly170_from_73794079_retry_drain"]','ready['+repr(third.FAILURE_KEY)+']')
     code = once(code,'--check-v106-handoff',f'--check-v{parent.writer_version+1}-handoff')
-    code = once(code,'horizon-170-retry-p75-v106-private-qualification-v1','horizon-170-third-gate-private-qualification-v1')
+    code = once(code,'horizon-170-retry-p75-v106-private-qualification-v1',SCHEMA)
     env = dict(__file__=str(path),__name__='third_gate_fixture',
         P74=parent.price(),P75=parent.price(1),P74_SEAL=parent.price_seal,V105=parent.writer(),V106=parent.writer(1),
-        ACTIVE=parent.owner,IID=third.IID,KEY=third.READY,ORIGINAL=old.SCOPE,DRAIN=third.DRAIN,
-        retry_plan=planner.for_parent(parent),parents=parent,metadata_margin=old.metadata_margin,
+        ACTIVE=parent.owner,IID=third.IID,KEY=third.READY,ORIGINAL=PREVIOUS_SCOPE,DRAIN=third.DRAIN,
+        retry_plan=planner.for_parent(parent),parents=parent,metadata_margin=metadata_margin,
         ancestor_ready=ancestor_ready,peer_identity=lambda w:planner.peer(w,parent),price_probe=price_probe,
         native_path=reference(planner.source_plan().OP/'bounded_successor.py'))
     exec(compile(code,str(path),'exec'),env)
@@ -157,8 +164,8 @@ def fixture_program(bundle_pin,parent):
 
 
 def qualified_check(proof, bundle_pin, parent):
-    need(proof['schema'] == 'horizon-170-third-gate-private-qualification-v1' and proof['bundle'] == bundle_pin
-         and proof['epoch169'] == proof['booking']['peer169'] and proof['prior170']['actor']['interface'] == old.SCOPE
+    need(proof['schema'] == SCHEMA and proof['bundle'] == bundle_pin
+         and proof['epoch169'] == proof['booking']['peer169'] and proof['prior170']['actor']['interface'] == PREVIOUS_SCOPE
          and proof['prior170']['actor']['invocation'] == third.IID
          and proof['operator']['interface'] == third.SCOPE and proof['operator']['unreleased'] == third.DRAIN
          and proof['operator']['worker_started'] is False and proof['ready'][third.FAILURE_KEY] == third.DRAIN
@@ -233,13 +240,13 @@ def operator(bundle_pin,parent):
 
 
 def launch_fixture(args):
-    name=f'horizon-170-third-private-{time.time_ns()}'
+    name=FIXTURE_UNIT+str(time.time_ns())
     cmd=['systemd-run','--wait','--pipe','--collect','--service-type=exec','--unit='+name,
          '--property=MemoryMax=384M','--property=MemorySwapMax=0','--property=CPUQuota=100%',
          '--property=CPUQuotaPeriodSec=100ms','--property=TasksMax=96','--property=RuntimeMaxSec=8min','--',
          '/usr/bin/unshare','--mount','--propagation','private','/bin/bash','-euc',
          '/usr/bin/mount -t tmpfs -o size=96M,noswap,exec,nodev,nosuid,mode=1777 tmpfs /tmp\numask 022\nexec /usr/bin/python3 -IB "$1" fixture-worker "$2" "$3"',
-         '--',str(Path(__file__).resolve()),args.first,args.second]
+         '--',str(PROGRAM),args.first,args.second]
     subprocess.run(cmd,check=True)
 
 
