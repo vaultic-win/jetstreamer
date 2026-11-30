@@ -17,7 +17,7 @@ import time
 
 RT = Path('/var/lib/jetstreamer/horizon_runtime_data')
 SCOPE = RT / 'epoch143-fifth-hourly-20261129-v1'
-OP = SCOPE / 'parent-operator-v5'
+OP = SCOPE / 'parent-operator-v6'
 STAGE = SCOPE / 'parent-build-v1'
 PRICER = RT / 'epoch169-from-73286733-20261129-v1/input-operator-v1'
 SERIAL = Path('/run/lock/horizon-epoch140-suffix-compiler.lock')
@@ -81,7 +81,7 @@ def funding(api, disk_new):
     margins = dict(home=room['available_for_input'], ram=room['ram_after_other_bookings'] - RAM,
                    cpu=room['cpu_after_other_bookings'] - CPU)
     return dict(roster=roster, room=room, caps=caps, margins=margins,
-                fits=roster['fits'] and min(margins.values()) >= 0)
+                fits=min(margins.values()) >= 0)
 
 
 def runtime(api, price, handoff_unix=None):
