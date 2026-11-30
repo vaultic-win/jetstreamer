@@ -73,6 +73,18 @@ def derive(files, parent_pin, revision, contract):
     model = get("physical169_73320933.py")
     model = change(model, "BANK=73_320_933", "BANK=73_327_837")
     model = change(model, "LAST=73_327_837", "LAST=73_334_571")
+    # During the short interval between startup and release, use the registered
+    # actor that owns the observed unit. The older shared helper stays sealed.
+    line = "    binding = q['hourly170_from_73794079_accounting']"
+    model = change(model, line, """    bindings = [row for key, row in q.items()
+                if key.startswith('hourly170_from_') and key.endswith('_accounting')
+                and isinstance(row, dict) and isinstance(row.get('actor'), dict)
+                and row['actor']['unit'] == actor['unit']
+                and row['actor']['invocation'] == actor['invocation_id']]
+    if not bindings:
+        return common['live_budget'](actor,q,fleet,now,span)
+    need(len(bindings) == 1, 'duplicate live 170 charge for the same invocation')
+    binding = bindings[0]""")
     put(model_name, model)
     edit(KEY+"_price.py", repr("physical169_73320933.py"), repr(model_name))
     put("fifth162_runways.py", runways(get("fifth162_runways.py"), contract))
