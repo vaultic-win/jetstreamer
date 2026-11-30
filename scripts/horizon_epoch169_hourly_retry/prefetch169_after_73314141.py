@@ -19,11 +19,11 @@ def replace_section(text, first, last, replacement):
     return left + replacement + last + right
 
 
-def source_material():
+def source_material(intake=intake):
     previous, meta, boot, terminal, stream_ref, stream, names = intake.material()
     grant = read(intake.GRANT)
     held = read(grant['held'])
-    progress = reference(intake.PREV/'CHECKPOINT169_73307237_FIRST_PROTECTED_TRANSACTIONS.json')
+    progress = reference(intake.PREV/f"CHECKPOINT169_{intake.predecessor.FIRST-1}_FIRST_PROTECTED_TRANSACTIONS.json")
     tx = read(progress)
     need(grant['iid'] == held['producer_invocation_id'] == tx['actor']['invocation'] == intake.IID
          and tx['grant'] == intake.GRANT and tx['held'] == grant['held'] and tx['transaction_delta'] > 0
@@ -38,7 +38,7 @@ def source_material():
     return pair, custody, names
 
 
-def members(pair, custody, names):
+def members(pair, custody, names, intake=intake):
     source = intake.operator_members(pair, custody, names)
     stage = source['stage.py'].decode()
     stage = stage.replace("OP = ROOT/'input-operator-v1'", "OP = ROOT/'input-prefetch-v2'")
@@ -78,7 +78,7 @@ def members(pair, custody, names):
     return {'stage.py': stage.encode(), 'stream.py': stream.encode()}
 
 
-def main():
+def main(intake=intake, finalize=None):
     need(os.geteuid()==0 and __debug__, 'validated input preparation owner required')
     os.umask(0o077)
     repo=HERE.parents[1]
@@ -87,7 +87,7 @@ def main():
     for module in (Path(__file__), Path(intake.__file__)):
         need(git(repo,'show',rev+':'+str(module.relative_to(repo)))==module.read_bytes(),'unpublished early reader')
     intake.prior.package(intake.OPERATOR)
-    data, track, entries = source_material()
+    data, track, entries = source_material(intake)
     pair=persist_json(intake.P/'PREFETCH_PAIR.json', data, 0o444)
     custody=persist_json(intake.P/'PREFETCH_PREDECESSOR.json', track)
     namefile=intake.P/'checkpoints.txt'
@@ -97,7 +97,10 @@ def main():
     directory=intake.ROOT/'prefetch-source-v2'
     directory.mkdir(mode=0o700,exist_ok=True)
     files={}
-    for name, body in members(pair,custody,names).items():
+    bodies = members(pair,custody,names,intake)
+    if finalize:
+        bodies = finalize(bodies)
+    for name, body in bodies.items():
         path=directory/name
         compile(body,str(path),'exec')
         intake.prior.persist(path,body,0o444)

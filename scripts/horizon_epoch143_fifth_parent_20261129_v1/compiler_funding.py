@@ -3,7 +3,7 @@
 from pathlib import Path
 import os
 import runpy
-import subprocess
+import time
 
 
 RT = Path('/var/lib/jetstreamer/horizon_runtime_data')
@@ -11,10 +11,7 @@ PRICES = RT / 'epoch162-first-hourly-completion-20261127-v2'
 GIB = 1 << 30
 MIB = 1 << 20
 DRAW = 20_011_974_656
-DRAIN170 = {
-    'path': str(RT / 'epoch170-from-73794079-ram-20261128-v1/retry-v3/ROOT_UNARMED_DRAIN_92a13b2efe234c6b921b10b9d5e62198.json'),
-    'sha256': '22ea422449ec09738eae69be21e4fccd6437bf8722b72f0ad0bc440d06462008',
-}
+PHYSICAL_HELPER_SHA = '418e5e12bb523314ee0e897ea6940215b7d02e63f0d75d86352087a128d04f32'
 
 
 def need(ok, reason):
@@ -22,27 +19,42 @@ def need(ok, reason):
         raise ValueError(reason)
 
 
-def deferred_output(whole, drain):
-    """The compiler holds the admission lock until it exits. A queued replay cannot write meanwhile."""
-    lane = whole['hourly170_from_73794079_accounting']
-    owner = lane.get('actor') or {}
+def compiler_disk(api, provider, whole):
+    """Charge the remaining growth of each guarded tree and each outstanding auxiliary write."""
+    module = provider / 'physical169_checkpoint.py'
+    need(api['ref'](module)['sha256'] == PHYSICAL_HELPER_SHA, 'unqualified physical pricing helper')
+    helper = runpy.run_path(str(module))
+    core = helper['common']
     actors = whole['base_169']['native']['observed_actors']
-    guards = whole['held_guard_floor_comparisons']['observed'].values()
-    if (drain is None or owner.get('phase') != 'terminal' or owner.get('release') or owner.get('guard_plan')
-            or any(row['epoch'] == 170 for row in actors) or any(row['epoch'] == 170 for row in guards)):
-        return 0
-    terminal = drain['native_terminal']
-    if (owner['actor'] != drain['owner'] or owner['native_terminal'] != terminal
-            or owner['invocation'] != terminal['INVOCATION_ID'] or owner['unit'] != terminal['UNIT']):
-        return 0
-    need(drain['native_cgroups_drained'] and drain['permit_absent'] and drain['guard_never_armed']
-         and drain['schema'] == 'horizon-170-unarmed-native-drain-v1' and terminal['_PID'] == '1'
-         and not drain['resource_credit_bytes'], 'incomplete 170 terminal receipt')
-    planned = whole['fifth162_simultaneous_runways']['epoch170']
-    return planned if planned == lane['home_growth'] == 8 * GIB else 0
+    guards = whole['held_guard_floor_comparisons']['observed']
+    now = time.time()
+    need(len(actors) == len(guards) and {actor['unit'] for actor in actors} == set(guards)
+         and 0 <= now - whole['recorded_unix_seconds'] <= 90, 'incomplete or stale native roster')
+    need(whole['fits'] == (whole['home_margin'] >= 0 and whole['ram_margin'] >= 0),
+         'fleet admission has an additional constraint')
+    fleet = api['read'](whole['fleet'])
+    inventory = core['century_reserve'](fleet)
+    lanes = []
+    for actor in actors:
+        unit, iid = actor['unit'], actor['invocation_id']
+        # The shared reader checks native identity and the protected tree sample.
+        # A held epoch 170 with no sample is charged its entire measured booking.
+        lane = helper['sibling_budget'](actor, whole, fleet, now, 25 * 60)
+        guard = guards[unit]
+        need(lane['unit'] == unit and lane['invocation'] == iid == guard['invocation']
+             and guard['epoch'] == actor['epoch'] and lane['minimum_free'] == guard['installed'],
+             'changed replay owner or guard for ' + unit)
+        # Budget the entire remaining cap over the build, including startup and drain.
+        lanes.append(dict(lane, overlap_growth=lane['remaining_cap']))
+    writes = helper['named_writes'](whole)
+    # The measured background drawdown and control allowance cover writes outside the replay trees.
+    writes['background_drawdown'] = DRAW
+    writes['audit_and_control'] = 80 * MIB
+    _, live_floor, required = core['physical_floor'](inventory, 0, writes, lanes)
+    return dict(required=required, live_floor=live_floor, inventory=inventory, lanes=lanes, writes=writes)
 
 
-def price(whole, *, disk_new, available_home, available_ram, drain=None):
+def price(whole, *, disk_new, available_home, available_ram, physical):
     prepared = whole['fifth143_preparation']
     joint = whole['fifth162_simultaneous_runways']
     need(not prepared['fifth_replay_admitted'] and not prepared['resource_credit_bytes']
@@ -54,9 +66,6 @@ def price(whole, *, disk_new, available_home, available_ram, drain=None):
          'compiler allocation does not match accepted fifth preparation budget')
     need(not whole['resource_credit_bytes'] and not whole['preparation_only']
          and whole['fourth_hourly_143_accounting']['phase'] == 'drained', 'closed fourth custody changed')
-    protected = max(whole['required_home'], whole['available_home'] - whole['home_margin'],
-                    whole['epoch143_protected_runway_required_home'], whole['guard_floor'],
-                    *(value for key, value in whole.items() if key.endswith('_joint_guard_requirement')))
     active_169 = [x for x in whole['base_169']['native']['observed_actors'] if x['epoch'] == 169]
     guards = whole['held_guard_floor_comparisons']['observed']
     if active_169:
@@ -75,9 +84,6 @@ def price(whole, *, disk_new, available_home, available_ram, drain=None):
              and guard['epoch'] == 169 and guard['invocation'] == actor['invocation_id']
              and lane['observed_floor'] == guard['installed']
              and joint['epoch169'] == lane['remaining_output'], 'active 169 guard or remaining growth missing')
-    # Keep the active guard floors, every other runway and the measured HOME
-    # drawdown. The compiler image is already paid via epoch143 in the joint.
-    sibling_floor = max([joint['minimum_floor'], *(row['installed'] for row in guards.values())]) + joint['total']
     audit = 2 * GIB
     checksum = whole['closed_167_suballocations']['checksum_read']
     pub = whole['publication167_allocation']
@@ -85,13 +91,7 @@ def price(whole, *, disk_new, available_home, available_ram, drain=None):
          and pub['memory_max'] == 8 * GIB and not pub['resource_credit_bytes']
          and checksum['ram_bytes'] == 128 * MIB and checksum['home_evidence_bytes'] == 2 * MIB
          and checksum['cpu_micros_per_second'] == 250000, 'epoch 167 owner or independent check changed')
-    deferred = deferred_output(whole, drain)
-    floor = max(protected, sibling_floor) + DRAW
-    if deferred:
-        # Preserve every whole-roster requirement and installed guard. The 170
-        # successor will take a fresh price after this serial build has drained.
-        floor = max(protected, floor - deferred)
-    floor += (64 + 16) * MIB + checksum['home_evidence_bytes']
+    floor = physical['required']
     ram = min(whole['ram_margin'], min(whole['available_ram'], available_ram) - whole['required_ram'])
     ram -= (768 + 64) * MIB + audit + checksum['ram_bytes']
     cpu = min(whole[key]['remaining_donor_cpu_micros'] for key in ('third143_exit_recorder', 'fifth162_exit_recorder'))
@@ -102,7 +102,7 @@ def price(whole, *, disk_new, available_home, available_ram, drain=None):
                 ram_after_other_bookings=ram, cpu_after_other_bookings=cpu,
                 active169=active_169, charged_fifth_home=prepared['future_home_bytes'],
                 charged_compiler_home=prepared['future_compiler_bytes'], drawdown=DRAW,
-                deferred_170_output=deferred, terminal_170=DRAIN170 if deferred else None)
+                physical=physical)
 
 
 def current(api, disk_new):
@@ -118,14 +118,9 @@ def current(api, disk_new):
     latest = max(RT.glob('root*/ROOT_COMPLETE_OPERATIONAL_FLEET.json'), key=lambda path: path.stat().st_mtime_ns)
     need(api['current']() == parents and whole['writer'] == writer_ref and whole['package'] == pin
          and whole['fleet'] == api['ref'](latest), 'price or writer replaced during the current roster check')
+    physical = compiler_disk(api, provider, whole)
     f = os.statvfs('/home/sol')
     ram = next(int(line.split()[1])*1024 for line in Path('/proc/meminfo').read_text().splitlines()
                if line.startswith('MemAvailable:'))
-    prefix = 'horizon-qualify-170-'
-    native = subprocess.check_output(['systemctl', 'list-units', '--all', '--plain', '--no-legend',
-                                      '--state=active,activating,deactivating', prefix + '*'], text=True, timeout=15)
-    jobs = subprocess.check_output(['systemctl', 'list-jobs', '--plain', '--no-legend'], text=True, timeout=15)
-    busy = native.strip() or any(fields[1].startswith(prefix) for fields in map(str.split, jobs.splitlines())
-                                 if len(fields) >= 2)
-    drain = None if busy else api['read'](DRAIN170)
-    return whole, price(whole, disk_new=disk_new, available_home=f.f_bavail*f.f_frsize, available_ram=ram, drain=drain)
+    return whole, price(whole, disk_new=disk_new, available_home=f.f_bavail*f.f_frsize,
+                        available_ram=ram, physical=physical)
