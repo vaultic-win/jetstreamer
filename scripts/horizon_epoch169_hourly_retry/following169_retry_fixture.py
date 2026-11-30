@@ -23,7 +23,9 @@ OUTPUT = 4 * G
 
 
 def registrations(contract):
-    if getattr(contract, "after_73293577", False):
+    if getattr(contract, "after_73300335", False):
+        import registered169_after_73300335 as current
+    elif getattr(contract, "after_73293577", False):
         import registered169_after_73293577 as current
     elif getattr(contract, "after_73286733", False):
         import registered169_after_73286733 as current
@@ -97,7 +99,7 @@ def cases(whole, peer, rules, reporter, head, contract, *, observed_fleet=None):
 
 
 def seventh162_assignment(booking, row, handoff, ordinal="seventh"):
-    need(ordinal in ("seventh","eighth"), "unregistered 162 checkpoint")
+    need(ordinal in ("seventh","eighth","ninth"), "unregistered 162 checkpoint")
     prefix = ordinal+"162_"
     unit = read(handoff[prefix+"interface"])["unit"]
     protected = handoff["protected_private_assignments"].get(unit)
@@ -181,6 +183,11 @@ def check_postguard(proof,contract):
                  and proof["complete_cutover"]["endpoints"]["publication167"] == owner
                  and all(proof["checks"][name] for name in ("different_publisher","different_publisher_pid","publisher_charge")),
                  "different eighth 162 or epoch 167 publisher qualification")
+    if getattr(contract, "after_73300335", False):
+        ninth = proof["ninth162"]
+        need(ninth["observation"] and proof["siblings"]["ninth_162_accounting"] ==
+             seventh162_assignment(ninth["booking"],ninth["observation"],proof["handoff"],"ninth"),
+             "different ninth 162 reservation or owner")
     if getattr(contract,"after_73293577",False) and "publication172" in proof["handoff"]:
         handoff = proof["handoff"]
         sample = handoff["protected_172_publisher"]
@@ -265,14 +272,22 @@ def run(contract,current,revision):
             # peer validates its live identity before projecting it out of that view.
             eighth_peer = runpy.run_path(str(p / "eighth162_peer.py"))
             sealed_reader = runpy.run_path(str(p / "successor_price.py"))
-            seventh_fleet = eighth_peer["prior_fleet"](sealed_reader, fleet)
+            eighth_fleet = fleet
+            if getattr(contract, "after_73300335", False):
+                ninth_peer = runpy.run_path(str(p / "ninth162_peer.py"))
+                eighth_fleet = ninth_peer["prior_fleet"](sealed_reader, fleet)
+            seventh_fleet = eighth_peer["prior_fleet"](sealed_reader, eighth_fleet)
         observation = observer["current"](seventh_fleet)
         siblings["seventh_162_accounting"] = seventh162_assignment(booking, observation, proposal)
     if newest:
         import adopt167_169
         eighth_reader = runpy.run_path(proposal["eighth162_reader"]["path"])
-        eighth = dict(booking=whole["eighth_162_accounting"],observation=eighth_reader["current"](fleet))
+        eighth = dict(booking=whole["eighth_162_accounting"],observation=eighth_reader["current"](eighth_fleet))
         siblings["eighth_162_accounting"] = seventh162_assignment(eighth["booking"],eighth["observation"],proposal,"eighth")
+        if getattr(contract, "after_73300335", False):
+            reader = runpy.run_path(proposal["ninth162_reader"]["path"])
+            ninth = dict(booking=whole["ninth_162_accounting"], observation=reader["current"](fleet))
+            siblings["ninth_162_accounting"] = seventh162_assignment(ninth["booking"],ninth["observation"],proposal,"ninth")
         publisher = whole["publication167_allocation"]
         pub_owner = proposal["protected_167_publisher"]
         siblings["publication167"] = adopt167_169.accounting(publisher,pub_owner,read,need)
@@ -291,6 +306,8 @@ def run(contract,current,revision):
                price_members=deploy.sealed_values(price),writer_members=deploy.sealed_values(writer),handoff=proposal,
                complete_cutover=cycle,price=proposed,checks=checks,predecessor=old,checkpoint=lane,siblings=siblings,
                projection=contract.additional["held_index_access"],simultaneous_runways=whole["fifth162_simultaneous_runways"],production_started=False)
+    if getattr(contract, "after_73300335", False):
+        proof["ninth162"] = ninth
     if "publication172" in siblings:
         proof["publication172"] = whole["publication172_allocation"]
     if newest:
