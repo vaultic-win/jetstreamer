@@ -7,7 +7,7 @@ import time
 from following_prepare import need, read, reference, save
 
 
-def exercise(module, scope_pin, bundle, location, native):
+def exercise(module, scope_pin, bundle, location, native, enroll='--enroll-third-170-from-73794079'):
     root = Path(tempfile.mkdtemp(dir=location,prefix='third-170-gate-'))
     runner = module['Retry'].__new__(module['Retry'])
     scope = dict(read(scope_pin))
@@ -56,7 +56,7 @@ def exercise(module, scope_pin, bundle, location, native):
             events.append(('start',iid))
             state['running']=True
             return ''
-        if '--enroll-third-170-from-73794079' in argv:
+        if enroll in argv:
             import json
             need(state['guard'] and not (root/'allow').exists(),'enrolled before guard')
             events.append(('enroll',iid))
