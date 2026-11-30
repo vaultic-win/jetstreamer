@@ -1238,6 +1238,57 @@ mod tests {
     }
 
     #[test]
+    fn epoch271_signed_message_preserves_274_account_references() {
+        use bincode::Options;
+
+        run_big_stack(|| {
+            let raw = include_bytes!("../tests/fixtures/epoch271-slot117247119-tx253.bin");
+            let tx: VersionedTransaction = bincode::DefaultOptions::new()
+                .with_fixint_encoding()
+                .reject_trailing_bytes()
+                .deserialize(raw)
+                .unwrap();
+            tx.sanitize().unwrap();
+            tx.verify_and_hash_message().unwrap();
+            assert_eq!(
+                tx.signatures[0].to_string(),
+                "3StJyfkP4Wg8uJLSFTCBt1ZFzfBFsinTatQnSxtZuR8iDKvpUsuyFnEtBxxjNpPwicadd5LM76FjC8ZyMKabX3kL"
+            );
+            assert_eq!(tx.message.instructions()[4].accounts.len(), 274);
+            let meta = TransactionStatusMeta {
+                status: Err(TransactionError::InstructionError(
+                    4,
+                    InstructionError::Custom(6008),
+                )),
+                ..TransactionStatusMeta::default()
+            };
+            let mut archive_tx = Transaction::new_boxed();
+            populate_transaction(&mut archive_tx, &tx, &meta).unwrap();
+            let VersionedMessage::Legacy(message) = &archive_tx.message else {
+                panic!("expected the signed legacy message");
+            };
+            let instructions = tx.message.instructions();
+            assert_eq!(message.instructions.len(), instructions.len());
+            for (actual, expected) in message.instructions.iter().zip(instructions) {
+                assert_eq!(actual.program_id_index, expected.program_id_index);
+                assert_eq!(actual.accounts, expected.accounts.as_slice());
+                assert_eq!(actual.data, expected.data.as_slice());
+            }
+            let mut bytes = vec![0; 4096];
+            let len = archive_tx
+                .encode_ext(&mut lencode::io::Cursor::new(&mut bytes[..]), None)
+                .unwrap();
+            let mut decoded = Transaction::new_boxed();
+            decoded
+                .decode_into(&mut lencode::io::Cursor::new(&bytes[..len]), None)
+                .unwrap();
+            assert_eq!(decoded.message, archive_tx.message);
+            assert_eq!(decoded.signatures.as_slice(), tx.signatures.as_slice());
+            assert_eq!(result_from_status(&decoded.status).unwrap(), meta.status);
+        });
+    }
+
+    #[test]
     fn epoch234_sixty_five_instruction_message_converts_without_losing_failed_status() {
         // Shape regression for slot 101,249,927 transaction 298. This is a
         // packet-sized synthetic message, not a substitute for a separately

@@ -5,12 +5,14 @@
 //! complete maximum-size instruction for every possible top-level instruction.
 //! The descriptor offsets are private memory layout: the codec still writes a
 //! count followed by program index, account-index bytes and data for each item.
+//! Each account index fits in a byte, but a message can repeat indices, so the
+//! number of references is bounded by the packet arena.
 
 use core::{fmt, iter::FusedIterator, ops::Range};
 use lencode::prelude::*;
 
 use crate::{
-    limits::{MAX_IX_ACCOUNTS, MAX_IX_DATA_LEN, MAX_TX_INSTRUCTION_BYTES, MAX_TX_INSTRUCTIONS},
+    limits::{MAX_IX_DATA_LEN, MAX_TX_INSTRUCTION_BYTES, MAX_TX_INSTRUCTIONS},
     zero_vec::{ZeroAlloc, ZeroVec, assert_zero_alloc},
 };
 
@@ -101,7 +103,11 @@ impl MessageInstructions {
     ) -> Result<(), PushInstructionError> {
         for (field, len, max) in [
             ("message.instructions", self.len() + 1, MAX_TX_INSTRUCTIONS),
-            ("instruction.accounts", accounts.len(), MAX_IX_ACCOUNTS),
+            (
+                "instruction.accounts",
+                accounts.len(),
+                MAX_TX_INSTRUCTION_BYTES,
+            ),
             ("instruction.data", data.len(), MAX_IX_DATA_LEN),
         ] {
             if len > max {
@@ -170,7 +176,8 @@ impl MessageInstructions {
         for _ in 0..len {
             let program_id_index = u8::decode_ext(reader, ctx.as_deref_mut())?;
             let remaining = MAX_TX_INSTRUCTION_BYTES - self.bytes.len();
-            let accounts_len = decode_bytes(reader, &mut scratch[..remaining], MAX_IX_ACCOUNTS)?;
+            let accounts_len =
+                decode_bytes(reader, &mut scratch[..remaining], MAX_TX_INSTRUCTION_BYTES)?;
             let data_len = decode_bytes(
                 reader,
                 &mut scratch[accounts_len..remaining],
@@ -448,7 +455,7 @@ mod tests {
         );
         assert_eq!(
             arena
-                .push(2, &vec![0; MAX_IX_ACCOUNTS + 1], &[])
+                .push(2, &vec![0; MAX_TX_INSTRUCTION_BYTES + 1], &[])
                 .unwrap_err()
                 .field,
             "instruction.accounts"
@@ -546,12 +553,12 @@ mod tests {
         assert_eq!(arena.len(), 1);
         assert_eq!(arena.get(0).unwrap().data.len(), 1000);
 
-        // Preserve the previous per-instruction account bound as well.
+        // Reject a single accounts vector larger than the full arena.
         let mut wire = vec![0u8; 1024];
         let mut cursor = Cursor::new(&mut wire[..]);
         MessageInstructions::encode_len(1, &mut cursor).unwrap();
         0u8.encode_ext(&mut cursor, None).unwrap();
-        MessageInstructions::encode_len((MAX_IX_ACCOUNTS + 1) << 1, &mut cursor).unwrap();
+        MessageInstructions::encode_len((MAX_TX_INSTRUCTION_BYTES + 1) << 1, &mut cursor).unwrap();
         assert!(MessageInstructions::decode_ext(&mut Cursor::new(wire.as_slice()), None).is_err());
     }
 

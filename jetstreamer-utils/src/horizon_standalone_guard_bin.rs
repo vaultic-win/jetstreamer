@@ -693,6 +693,20 @@ fn supported_unit(plan: &Plan) -> bool {
             && plan.bounded_canary.is_none();
     }
 
+    if plan.unit == "horizon-perf-epoch271-v1814@tail-v3.service" {
+        return plan.filesystem == Path::new("/")
+            && plan.worker_root
+                == Path::new("/home/ubuntu/.jetstreamer-private/qualification-271-v1814-tail-v3")
+            && plan.receipt_directory
+                == Path::new("/var/lib/jetstreamer/horizon271-v1814-tail-runtime-v3/guard-receipts")
+            && plan.minimum_free_bytes == 3_770_104_987_645
+            && plan.maximum_root_physical_bytes == Some(522_676_178_529)
+            && plan.maximum_worker_vmas == 3_500_000
+            && plan.native_main.is_none()
+            && plan.bounded_measurement.is_none()
+            && plan.bounded_canary.is_none();
+    }
+
     if plan.unit == "horizon-perf-epoch271-reward-tuples@v299.service" {
         return plan.filesystem == Path::new("/")
             && plan.worker_root
@@ -1844,6 +1858,42 @@ mod tests {
             changed[key] = value;
             assert!(
                 validate_plan(&serde_json::from_value(changed).unwrap()).is_err(),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn epoch271_repaired_tail_guard_requires_its_enrolled_scope() {
+        let plan = json!({
+            "schema": "jetstreamer-horizon-standalone-guard-plan-v1",
+            "unit": "horizon-perf-epoch271-v1814@tail-v3.service",
+            "invocation_id": "a".repeat(32),
+            "filesystem": "/",
+            "worker_root": "/home/ubuntu/.jetstreamer-private/qualification-271-v1814-tail-v3",
+            "receipt_directory": "/var/lib/jetstreamer/horizon271-v1814-tail-runtime-v3/guard-receipts",
+            "minimum_free_bytes": 3_770_104_987_645u64,
+            "maximum_root_physical_bytes": 522_676_178_529u64,
+            "maximum_worker_vmas": 3_500_000,
+        });
+        assert!(validate_plan(&serde_json::from_value(plan.clone()).unwrap()).is_ok());
+        for (key, value) in [
+            ("unit", json!("horizon-perf-epoch271-v1814@tail-v4.service")),
+            (
+                "worker_root",
+                json!("/home/ubuntu/.jetstreamer-private/qualification-271-v1814-tail-v2"),
+            ),
+            (
+                "receipt_directory",
+                json!("/var/lib/jetstreamer/horizon271-v1814-tail-runtime-v2/guard-receipts"),
+            ),
+            ("minimum_free_bytes", json!(3_770_104_987_644u64)),
+            ("maximum_root_physical_bytes", json!(522_676_178_530u64)),
+        ] {
+            let mut invalid = plan.clone();
+            invalid[key] = value;
+            assert!(
+                validate_plan(&serde_json::from_value(invalid).unwrap()).is_err(),
                 "{key}"
             );
         }

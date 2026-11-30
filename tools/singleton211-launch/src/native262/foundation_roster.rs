@@ -723,8 +723,10 @@ fn hourly_266_intake(spec: &Hourly266Intake, observed_sha256: Option<&str>) -> R
     Ok(source)
 }
 
-const BUILD_271_CPUS: &str = "34-35";
-const BUILD_271_EXCLUSIVE: &str = "34-35,98-99";
+// Use two physical cores from the epoch 271 replay placement. The full
+// roster comparison still requires those cores and their siblings to be free.
+const BUILD_271_CPUS: &str = "40-41";
+const BUILD_271_EXCLUSIVE: &str = "40-41,104-105";
 const BUILD_271_DISK: u64 = 6 << 30;
 const BUILD_271_MEMORY: u64 = 7 << 30;
 

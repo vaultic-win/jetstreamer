@@ -17,8 +17,7 @@ pub const MAX_ACCOUNT_DATA_LEN: usize = solana_system_interface::MAX_PERMITTED_D
 /// [`solana_transaction_context::MAX_ACCOUNTS_PER_TRANSACTION`].
 pub const MAX_TX_ACCOUNTS: usize = solana_transaction_context::MAX_ACCOUNTS_PER_TRANSACTION;
 
-/// Max accounts referenced by a single instruction (u8::MAX - 1 after the
-/// program_id slot). Mirrors
+/// Max account references retained for one inner instruction. Mirrors
 /// [`solana_transaction_context::MAX_ACCOUNTS_PER_INSTRUCTION`].
 pub const MAX_IX_ACCOUNTS: usize = solana_transaction_context::MAX_ACCOUNTS_PER_INSTRUCTION;
 

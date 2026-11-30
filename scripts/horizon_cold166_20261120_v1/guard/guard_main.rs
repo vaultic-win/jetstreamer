@@ -720,6 +720,9 @@ fn supported_unit(plan: &Plan) -> bool {
     if plan.unit == "horizon-qualify-169-from-73300335-20261130-v1.service" {
         return cfg!(feature = "epoch169-from-73300335");
     }
+    if plan.unit == "horizon-qualify-169-from-73307237-20261130-v1.service" {
+        return cfg!(feature = "epoch169-from-73307237");
+    }
     if plan.unit == "horizon-qualify-169-from-73272879-20261128-v1.service" {
         return cfg!(feature = "epoch169-from-73272879");
     }
@@ -825,7 +828,8 @@ fn validate_plan(plan: &Plan) -> Result<()> {
     feature = "epoch169-from-73279774",
     feature = "epoch169-from-73286733",
     feature = "epoch169-from-73293577",
-    feature = "epoch169-from-73300335"
+    feature = "epoch169-from-73300335",
+    feature = "epoch169-from-73307237"
 ))]
 fn validate_checkpoint_scope(plan: &Plan) -> Result<()> {
     let (worker_root, receipts, minimum_floor, maximum_tree_bytes) = match plan.unit.as_str() {
@@ -924,6 +928,13 @@ fn validate_checkpoint_scope(plan: &Plan) -> Result<()> {
         "horizon-qualify-169-from-73300335-20261130-v1.service" => (
             "/home/sol/.jetstreamer-private/epoch169-from-73300335-20261130-v1",
             "/var/lib/jetstreamer/horizon_runtime_data/epoch169-from-73300335-20261130-v1/guard-receipts",
+            9_605_558_988_436,
+            (4u64 << 30) + (64u64 << 20),
+        ),
+        #[cfg(feature = "epoch169-from-73307237")]
+        "horizon-qualify-169-from-73307237-20261130-v1.service" => (
+            "/home/sol/.jetstreamer-private/epoch169-from-73307237-20261130-v1",
+            "/var/lib/jetstreamer/horizon_runtime_data/epoch169-from-73307237-20261130-v1/guard-receipts",
             9_605_558_988_436,
             (4u64 << 30) + (64u64 << 20),
         ),
@@ -1907,7 +1918,8 @@ fn run() -> Result<()> {
         feature = "epoch169-from-73279774",
         feature = "epoch169-from-73286733",
         feature = "epoch169-from-73293577",
-        feature = "epoch169-from-73300335"
+        feature = "epoch169-from-73300335",
+        feature = "epoch169-from-73307237"
     ))]
     validate_checkpoint_scope(&plan)?;
     if args.get(6).is_some_and(|a| a == "--measure-root-only") {
@@ -1967,7 +1979,8 @@ fn run() -> Result<()> {
         feature = "epoch169-from-73279774",
         feature = "epoch169-from-73286733",
         feature = "epoch169-from-73293577",
-        feature = "epoch169-from-73300335"
+        feature = "epoch169-from-73300335",
+        feature = "epoch169-from-73307237"
     )))]
     ensure!(
         plan.unit == data_fulfillment::COLD_UNIT
