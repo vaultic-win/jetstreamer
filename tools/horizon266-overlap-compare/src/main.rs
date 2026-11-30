@@ -478,6 +478,9 @@ fn main() -> Result<()> {
         [command, digest] if command == "compare-266-bridge-overlap" => {
             bridge266_overlap::compare(digest)?
         }
+        [command, digest] if command == "compare-266-extension-overlap" => {
+            bridge266_overlap::compare_extension(digest)?
+        }
         [command, tail] if command == "compare-288-retained-overlap" => {
             epoch288_overlap::compare(Path::new(tail))?
         }

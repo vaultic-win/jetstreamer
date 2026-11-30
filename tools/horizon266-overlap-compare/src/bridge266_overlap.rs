@@ -14,13 +14,24 @@ const ORIGINAL_UNIT: &str =
     "horizon-qualify-checkpoint-continuation-266-window-114995346-v1.service";
 const BRIDGE_UNIT: &str =
     "horizon-qualify-checkpoint-continuation-266-window-115002263-bridge-v1.service";
+const BRIDGE_DRAIN_SHA: &str = "b127afd84c055126964ead68b8b1d41975e00768edf01d0d6d30f233d473f167";
+const EXTENSION_LAST: u64 = 115_008_107;
+const EXTENSION_DRAIN: &str =
+    "/var/lib/jetstreamer/horizon266-window-114988961-115008107-extension-runtime-v1/terminal.json";
+const EXTENSION_UNIT: &str =
+    "horizon-qualify-checkpoint-continuation-266-window-115008107-extension-v1.service";
 
 fn capture_window(
     drain_path: &str,
     drain_sha: &str,
     unit: &str,
     last: u64,
+    shared_last: u64,
 ) -> Result<(Overlap, HistoricalSegmentManifest, Value)> {
+    ensure!(
+        (FIRST..=last).contains(&shared_last),
+        "epoch 266 overlap ends outside the selected window"
+    );
     let drain = bound_json(drain_path, drain_sha)?;
     ensure!(
         drain["schema"] == "foundation-epoch266-private-window-drain-v1"
@@ -84,7 +95,7 @@ fn capture_window(
     let mut reader = ArchiveReader::open(BufReader::new(&source))?;
     validate_provenance(&mut reader, &manifest)?;
     reader.verify_chain = true;
-    let shared_range = FIRST..SHARED_LAST + 1;
+    let shared_range = FIRST..shared_last + 1;
     let mut overlap = Overlap::new(
         EPOCH,
         shared_range.clone(),
@@ -99,10 +110,20 @@ fn capture_window(
 }
 
 pub(super) fn compare(bridge_sha: &str) -> Result<Value> {
-    let (bridge, bridge_manifest, bridge_terminal) =
-        capture_window(BRIDGE_DRAIN, bridge_sha, BRIDGE_UNIT, BRIDGE_LAST)?;
-    let (original, original_manifest, original_terminal) =
-        capture_window(ORIGINAL_DRAIN, ORIGINAL_SHA, ORIGINAL_UNIT, SHARED_LAST)?;
+    let (bridge, bridge_manifest, bridge_terminal) = capture_window(
+        BRIDGE_DRAIN,
+        bridge_sha,
+        BRIDGE_UNIT,
+        BRIDGE_LAST,
+        SHARED_LAST,
+    )?;
+    let (original, original_manifest, original_terminal) = capture_window(
+        ORIGINAL_DRAIN,
+        ORIGINAL_SHA,
+        ORIGINAL_UNIT,
+        SHARED_LAST,
+        SHARED_LAST,
+    )?;
     ensure!(
         bridge_manifest.bootstrap == original_manifest.bootstrap
             && bridge.parent_hash == original_manifest.terminal.last_blockhash,
@@ -123,6 +144,45 @@ pub(super) fn compare(bridge_sha: &str) -> Result<Value> {
     }))
 }
 
+pub(super) fn compare_extension(extension_sha: &str) -> Result<Value> {
+    let (extension, extension_manifest, extension_terminal) = capture_window(
+        EXTENSION_DRAIN,
+        extension_sha,
+        EXTENSION_UNIT,
+        EXTENSION_LAST,
+        BRIDGE_LAST,
+    )?;
+    let (bridge, bridge_manifest, bridge_terminal) = capture_window(
+        BRIDGE_DRAIN,
+        BRIDGE_DRAIN_SHA,
+        BRIDGE_UNIT,
+        BRIDGE_LAST,
+        BRIDGE_LAST,
+    )?;
+    ensure!(
+        extension_manifest.bootstrap == bridge_manifest.bootstrap
+            && extension.parent_hash == bridge_manifest.terminal.last_blockhash,
+        "epoch 266 extension disagrees with the verified bridge at the overlap boundary"
+    );
+    let digest = normalized::compare(
+        "epoch 266 retained-bootstrap extension",
+        &bridge,
+        &extension,
+    )?;
+    Ok(json!({
+        "schema": "foundation-epoch266-retained-bootstrap-extension-overlap-v1", "epoch": EPOCH,
+        "first_slot": FIRST, "last_slot": BRIDGE_LAST, "slot_count": BRIDGE_LAST - FIRST + 1,
+        "normalized_sha256": sha256_hex_string(&digest), "overlap_blockhash": extension.parent_hash,
+        "bridge_drain": {"path": BRIDGE_DRAIN, "sha256": BRIDGE_DRAIN_SHA},
+        "extension_drain": {"path": EXTENSION_DRAIN, "sha256": extension_sha},
+        "bridge_archive": bridge_terminal["archive"], "extension_archive": extension_terminal["archive"],
+        "bridge_raw_start": bridge.versions.first_raw, "extension_raw_start": extension.versions.first_raw,
+        "bridge_raw_end_exclusive": bridge.versions.next_raw,
+        "extension_raw_end_exclusive": extension.versions.next_raw,
+        "original_epoch_root_still_required": true, "publication_authorized": false,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -130,8 +190,13 @@ mod tests {
     #[test]
     #[ignore = "requires the sealed retained archive and root-owned terminal evidence"]
     fn retained_window_has_all_bridge_overlap_positions() -> Result<()> {
-        let (overlap, manifest, _) =
-            capture_window(ORIGINAL_DRAIN, ORIGINAL_SHA, ORIGINAL_UNIT, SHARED_LAST)?;
+        let (overlap, manifest, _) = capture_window(
+            ORIGINAL_DRAIN,
+            ORIGINAL_SHA,
+            ORIGINAL_UNIT,
+            SHARED_LAST,
+            SHARED_LAST,
+        )?;
         assert_eq!(overlap.parent_slot, SHARED_LAST);
         assert_eq!(overlap.parent_hash, manifest.terminal.last_blockhash);
         assert_eq!(overlap.range, FIRST..SHARED_LAST + 1);
