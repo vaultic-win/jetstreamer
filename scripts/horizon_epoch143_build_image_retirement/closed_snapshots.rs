@@ -60,6 +60,22 @@ const A: Scope = Scope {
         ),
     ],
 };
+const TERMINAL168: Scope = Scope {
+    epoch: 168,
+    parent: SOURCE168,
+    file: "snapshot-73015141-AMGwDZrCFvsqDGXU4cYAxCLFmea8tAmFREpNgcVtmNVi.tar.zst",
+    parent_identity: A.parent_identity,
+    generation: "1634787417500401",
+    size: 1985030748,
+    allocated: 3877024 * 512,
+    ids: (116326987, 1001, 1001, 0o600),
+    times: (1795700952, 877079852, 1795700952, 914080036),
+    md5: "DUqRTs66KTnZuW/lm6TlQg==",
+    crc: "g4vaNA==",
+    source: A.source,
+    publication: A.publication,
+    fragments: A.fragments,
+};
 const B: Scope = Scope {
     epoch: 199,
     parent: BASE199,
@@ -112,6 +128,9 @@ impl Scope {
 fn identity168(m: &Metadata) -> Result<()> {
     A.identity(m)
 }
+fn identity_terminal168(m: &Metadata) -> Result<()> {
+    TERMINAL168.identity(m)
+}
 fn identity199(m: &Metadata) -> Result<()> {
     B.identity(m)
 }
@@ -123,6 +142,7 @@ fn verify_json(path: &Path, sha: &str) -> Result<Value> {
 pub(super) fn run(apply: bool, epoch: &str, path: &str, digest: &str) -> Result<()> {
     let (s, identity): (&Scope, fn(&Metadata) -> Result<()>) = match epoch {
         "168" => (&A, identity168),
+        "168-terminal" => (&TERMINAL168, identity_terminal168),
         "199" => (&B, identity199),
         _ => anyhow::bail!("unsupported epoch"),
     };
@@ -148,7 +168,8 @@ pub(super) fn run(apply: bool, epoch: &str, path: &str, digest: &str) -> Result<
         stamp <= now
             && now - stamp <= 120
             && proof["epoch"] == s.epoch
-            && proof["masked_price_and_writer"] == true,
+            && proof["masked_price_and_writer"] == true
+            && (epoch != "168-terminal" || proof["scope"] == epoch),
         "wrong or expired readback"
     );
     // The controller holds the joint booking lock continuously from the pricing proof through detach.
@@ -172,10 +193,10 @@ pub(super) fn run(apply: bool, epoch: &str, path: &str, digest: &str) -> Result<
     let remote = &proof["remote"];
     let expected_name = format!(
         "{}/hourly/{}",
-        if s.epoch == 168 {
-            "72575704"
-        } else {
-            "85967282"
+        match epoch {
+            "168" => "72575704",
+            "168-terminal" => "73007829",
+            _ => "85967282",
         },
         s.file
     );

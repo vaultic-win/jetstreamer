@@ -17,10 +17,17 @@ WORK=BASE/'snapshot-inputs-build-v1'
 TOOL=BASE/'snapshot-inputs-tools-v2'
 CONTROLLER=OP
 COMPILED=BASE/'snapshot-inputs-build-v2'
+TERMINAL_SCOPE='168-terminal'
+TERMINAL_CONTROLLER=BASE/'snapshot-terminal168-controller-v1'
+if Path(__file__).resolve().parent == TERMINAL_CONTROLLER:
+    CONTROLLER=TERMINAL_CONTROLLER
+    TOOL=BASE/'reader168-tools-v2'
 PRICE=RT/'epoch169-from-73286733-20261129-v1/input-operator-v1/stage.py'
 CREDENTIALS=Path('/home/sol/.jetstreamer-private/next-170-169-bootstrap-20261128.lIpsC5N8/epoch-169-input/BOOTSTRAP_CUSTODY.json')
 NAMES={168:'snapshot-72994766-B9ETcpnA6DWUEweDVfBTjqJjXML6GmHdbtXWZKBZEZ6J.tar.zst',199:'snapshot-86397997-2Qqd3vyqYQByQGbmzyXE9GgG5X5C3xRUSFSdDnsiBSaw.tar.zst'}
 DIRS={168:Path('/home/sol/.jetstreamer-private/epoch168-tail-source-20261126.IsliDR5k/gcs-tail-pair.Ify3Ueef'),199:RT/'epoch199-hourly-tail-source-20261126-v1/inputs'}
+NAMES[TERMINAL_SCOPE]='snapshot-73015141-AMGwDZrCFvsqDGXU4cYAxCLFmea8tAmFREpNgcVtmNVi.tar.zst'
+DIRS[TERMINAL_SCOPE]=DIRS[168]
 M=1<<20
 
 
@@ -29,8 +36,9 @@ def need(ok,message):
 
 
 def origin(api,epoch):
-    if epoch==168:
-        old=api['fixed'](RT/'epoch168-tail-authenticated-source-20261126-v1/AUTHENTICATED_INPUT_CUSTODY.json','04a7aed3cf2bfa2f392f13fcac8332f882587f23607eae27323efd87e33d3865')['bootstrap']
+    if epoch in (168,TERMINAL_SCOPE):
+        kind='terminal' if epoch==TERMINAL_SCOPE else 'bootstrap'
+        old=api['fixed'](RT/'epoch168-tail-authenticated-source-20261126-v1/AUTHENTICATED_INPUT_CUSTODY.json','04a7aed3cf2bfa2f392f13fcac8332f882587f23607eae27323efd87e33d3865')[kind]
     else:
         old=api['fixed'](DIRS[199].parent/'gcs-metadata.json','8c26c4f809a8784a2ba7bc40187672adb6d088747fe5f466928947221a7afe28')
     cred=api['fixed'](CREDENTIALS,'2f14031b351b0d98471e65fc47c90a09b7889fcbf69aee60910d25da61da5ad6')
@@ -61,7 +69,7 @@ def assigned_funding(q):
                 recovery_ram=account['recovery']['maximum_memory'],additional_package=account['new_package_bytes'])
 
 
-def projection(api):
+def projection(api,scope):
     # Bind to the installed price and writer, not a cached price or previous board sample.
     (pv,provider),(wv,writer)=api['current']()
     pp=api['package'](provider);wp=api['ref'](writer)
@@ -74,8 +82,14 @@ def projection(api):
     actors=sorted([r['unit'],r['invocation_id']] for r in q['base_169']['native']['observed_actors'])
     inventory=api['read'](fleet['authenticated_inventory']);rows={r['epoch']:r for r in inventory['entries'] if r['epoch'] in NAMES}
     need(len(rows)==2 and all(row['state']=='ready-pair' for row in rows.values()) and env['FAILED166_VERSION']==wv and api['current']()==((pv,provider),(wv,writer)), 'publication or active writer changed')
+    if scope==TERMINAL_SCOPE:
+        need(pv>=76 and wv>=106, 'terminal retirement requires the current closed-172 roster')
+        funding=dict(required_ram=q['required_ram'],closed_167=q['closed_167_suballocations'],
+                     resource_credit=q['resource_credit_bytes'])
+    else:
+        funding=assigned_funding(q)
     return dict(price=pp,writer=wp,fleet=q['fleet'],inventory=fleet['authenticated_inventory'],ready=rows,actor_ids=actors,protected={unit:row['iid'] for unit,row in protected.items()},terminal=terminal,resource_credit=q['resource_credit_bytes'],installed_floors=q['observed_sibling_guard_floors'],
-                assigned_funding=assigned_funding(q),required_above_floor=q['required_home']-q['guard_floor'],
+                assigned_funding=funding,required_above_floor=q['required_home']-q['guard_floor'],
                 native_measurements={k:q[k] for k in ('available_home','guard_floor','required_home')})
 
 
@@ -102,30 +116,41 @@ def mask(epoch):
 
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('action',choices=['origin','check','apply','masked']);parser.add_argument('epoch',type=int,choices=[168,199]);args=parser.parse_args();os.umask(0o077)
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('action',choices=['origin','check','apply','masked']);parser.add_argument('epoch',choices=['168','199',TERMINAL_SCOPE]);args=parser.parse_args();os.umask(0o077)
+    scope=args.epoch if args.epoch==TERMINAL_SCOPE else int(args.epoch)
+    epoch=168 if scope==TERMINAL_SCOPE else scope
+    need((scope==TERMINAL_SCOPE)==(CONTROLLER==TERMINAL_CONTROLLER), 'wrong controller for this snapshot')
     need(os.geteuid()==0 and Path(__file__).resolve()==CONTROLLER/'snapshot_inputs.py','call the sealed root operator')
     need(hashlib.sha256(PRICE.read_bytes()).hexdigest()=='33802a8957c544b1903aed2dbef670cd576b5202013d0fad1d6c661966f51d00','price adapter source changed')
     api=runpy.run_path(str(PRICE)); api['package'](CONTROLLER)
-    if args.action=='origin':return origin(api,args.epoch)
-    if args.action=='masked':mask(args.epoch);return projection(api)
-    builder=runpy.run_path(str(OP/'dispatch_fallback168.py')); api['package'](TOOL)
-    result=api['read'](api['ref'](COMPILED/'BUILD.json'));builder['confirm'](api,result['ticket'])
+    if args.action=='origin':return origin(api,scope)
+    if args.action=='masked':mask(scope);return projection(api,scope)
+    sealed=api['read'](api['package'](TOOL))
+    if scope==TERMINAL_SCOPE:
+        result=api['read'](api['ref'](TOOL/'BUILD.json'))
+        file=api['ref'](TOOL/'retire')
+        need(result['artifact']['sha256']==file['sha256']
+             and any(row['name']=='retire' and row['sha256']==file['sha256'] for row in sealed['members']),
+             'wrong sealed terminal retirement tool')
+    else:
+        builder=runpy.run_path(str(OP/'dispatch_fallback168.py'))
+        result=api['read'](api['ref'](COMPILED/'BUILD.json'));builder['confirm'](api,result['ticket'])
     prefix='epoch'+str(args.epoch)+'-snapshot'
     with api['LOCK'].open('rb') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         complete=WORK/(prefix+'-unlink-complete.json'); previous=WORK/(prefix+'-check.json')
         if complete.exists():
-            done=api['read'](api['ref'](complete));need(done['path']==str(DIRS[args.epoch]/NAMES[args.epoch]) and not os.path.lexists(done['path']) and done['removed_allocated_bytes']=={199:8022323200,168:2106802176}[args.epoch], 'incomplete previous custody');return api['ref'](complete)
+            done=api['read'](api['ref'](complete));need(done['path']==str(DIRS[scope]/NAMES[scope]) and not os.path.lexists(done['path']) and done['removed_allocated_bytes']=={199:8022323200,168:2106802176,TERMINAL_SCOPE:1985036288}[scope], 'incomplete previous custody');return api['ref'](complete)
         if args.action=='check' and previous.exists():return api['ref'](previous)
-        remote=origin(api,args.epoch)
-        before=projection(api);start=time.time()
+        remote=origin(api,scope)
+        before=projection(api,scope);start=time.time()
         checked=json.loads(subprocess.check_output(['/usr/bin/unshare','--mount','--propagation','private','--','/usr/bin/python3','-IB',str(CONTROLLER/'snapshot_inputs.py'),'masked',str(args.epoch)],timeout=90))
         baseline=json.loads(json.dumps(before))
         changed=[k for k in sorted(set(baseline)|set(checked)) if k!='native_measurements' and baseline.get(k)!=checked.get(k)]
         if changed:
-            diff=api['save'](WORK/('MASK_DIFFERENCE_'+str(time.time_ns())+'.json'),dict(changed=changed,before=baseline,masked=checked,epoch=args.epoch))
+            diff=api['save'](WORK/('MASK_DIFFERENCE_'+str(time.time_ns())+'.json'),dict(changed=changed,before=baseline,masked=checked,epoch=epoch,scope=scope))
             raise ValueError('masked projection differs at '+','.join(changed)+'; evidence '+diff['path'])
-        proof=api['save'](WORK/('QUALIFIED_'+str(time.time_ns())+'.json'),dict(unix=int(time.time()),epoch=args.epoch,remote=remote,ready=before['ready'][args.epoch],projection=before,masked_measurements=checked['native_measurements'],masked_price_and_writer=True,mask_seconds=time.time()-start))
+        proof=api['save'](WORK/('QUALIFIED_'+str(time.time_ns())+'.json'),dict(unix=int(time.time()),epoch=epoch,scope=scope,remote=remote,ready=before['ready'][epoch],projection=before,masked_measurements=checked['native_measurements'],masked_price_and_writer=True,mask_seconds=time.time()-start))
         binary=TOOL/'retire';subprocess.run([str(binary),'--'+args.action+'-snapshot',str(args.epoch),proof['path'],proof['sha256']],check=True,pass_fds=(lock.fileno(),),env=dict(os.environ,HORIZON_SNAPSHOT_OPERATION_FD=str(lock.fileno())))
         return api['ref'](complete if args.action=='apply' else previous)
 
