@@ -48,16 +48,23 @@ def main():
         prior,mode=files["tenth162_price.py"]
         program=prior.decode()
         anchor='    return dict(schema="horizon-162-split-fleet-price-v1"'
-        need(program.count(anchor)==1 and "serial162_price.py" not in program,"unexpected tenth provider")
-        addition='''    serial = runpy.run_path(str(Path(__file__).with_name("serial162_price.py")))
+        need(program.count(anchor)==1,"unexpected tenth provider")
+        external='''    serial = runpy.run_path(str(Path(__file__).with_name("serial162_price.py")))
     if not serial["active_170"](whole):
         installed = whole["tenth_162_accounting"]["observed_floor"]
         initial = layout["pinned"](layout["DATA"] / "PRESTART.json")[0] if phase == "postguard" else None
         result = serial["geometry"](whole, result, phase, free,
                                     history["worst_observed_90s_free_byte_decrease"], installed, initial)
 '''
-        files["tenth162_price.py"]=((program.replace(anchor,addition+anchor)).encode(),mode)
-        files["serial162_price.py"]=((HERE/"serial162_price.py").read_bytes(),0o444)
+        inline=external.replace('    serial = runpy.run_path(str(Path(__file__).with_name("serial162_price.py")))\n',"")
+        inline=inline.replace('serial["active_170"]','active_170').replace('serial["geometry"]','serial_geometry')
+        program=program.replace(external,"")
+        need('def serial_geometry(' not in program,"serial policy is already bundled")
+        helper=(HERE/"serial162_price.py").read_text().split('import subprocess\n',1)[1]
+        helper=helper.replace('def geometry(', 'def serial_geometry(')
+        helper=helper.replace('def need(condition, message):\n    if not condition:\n        raise ValueError(message)\n\n\n','')
+        files["tenth162_price.py"]=((program.replace(anchor,inline+anchor)+"\nimport subprocess\n"+helper).encode(),mode)
+        files.pop("serial162_price.py",None)
         source.update(revision=revision,prior_shared_price=old,serial162_policy=revision,
                       serial162_writer=owner)
         files["SOURCE.json"]=((json.dumps(source,indent=2,sort_keys=True)+"\n").encode(),0o444)
