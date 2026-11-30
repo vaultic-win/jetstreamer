@@ -175,6 +175,24 @@ def source_after_overlap(prior, terminal):
     }
 
 
+def seal_source(directory, source):
+    directory.mkdir(mode=0o700, exist_ok=True)
+    assert directory.resolve() == directory and directory.stat().st_uid == 0
+    assert stat.S_IMODE(directory.stat().st_mode) in (0o700, 0o555)
+    reference = record(directory, "source-window.json", source)
+    with Path(reference["path"]).open("rb") as stream:
+        # The replay Node validates the digest in its isolated UID 1000 service.
+        os.fchmod(stream.fileno(), 0o444)
+        os.fsync(stream.fileno())
+    descriptor = os.open(directory, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fchmod(descriptor, 0o555)
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+    return reference
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -192,11 +210,7 @@ def main():
             "slot_positions": LAST - BOOTSTRAP, "guarded_admission_issued": False,
         }, sort_keys=True))
         return
-    source = source_after_overlap(prior, terminal)
-    STATE.mkdir(mode=0o700, exist_ok=True)
-    assert STATE.resolve() == STATE and STATE.stat().st_uid == 0
-    assert stat.S_IMODE(STATE.stat().st_mode) == 0o700
-    print(json.dumps(record(STATE, "source-window.json", source)))
+    print(json.dumps(seal_source(STATE, source_after_overlap(prior, terminal))))
 
 
 if __name__ == "__main__":
