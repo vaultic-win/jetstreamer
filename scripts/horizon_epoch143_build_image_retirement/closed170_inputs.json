@@ -1,0 +1,134 @@
+[
+  {
+    "slot": 73760367,
+    "last": 73766969,
+    "file": "/home/sol/.jetstreamer-private/epoch170-guarded-gap-20261128.cx1SXtA5/payload/snapshot-73760367-7gcF7iqN9FvU2JrCkdqX7DmeV1X1AvZaGYoJjrLkCrsF.tar.zst",
+    "identity": [
+      64512,
+      107558921,
+      2144617297,
+      2144624640,
+      1001,
+      1001,
+      384,
+      1795830918610698220,
+      1795830936236785965
+    ],
+    "parent": [
+      64512,
+      107558847,
+      1001,
+      1001,
+      448
+    ],
+    "custody": {
+      "path": "/home/sol/.jetstreamer-private/epoch170-guarded-gap-20261128.cx1SXtA5/payload/GENERATION_CUSTODY.json",
+      "sha256": "9878b95b4d8051db2d321e7a5c97485f8f3689ed66b0956d7d941457957e79e7"
+    },
+    "drain": {
+      "path": "/var/lib/jetstreamer/horizon_runtime_data/epoch170-from-73766969-gap-20261128-v1/THIRD_GUARD_DRAIN.json",
+      "sha256": "545c245b34f3cdcb943ba8e8be8c4d8e14eba411f1e095e3663fc353d04df249"
+    },
+    "unit": "horizon-qualify-170-from-73760367-ram-20261128-v3.service",
+    "invocation": "5f7a0dc3b03346b7b7cfa17a51e150aa"
+  },
+  {
+    "slot": 73773645,
+    "last": 73780397,
+    "file": "/home/sol/.jetstreamer-private/next-170-169-bootstrap-20261128.lIpsC5N8/epoch-170-input/snapshot-73773645-GEvQZbTmrNhrdazo7Ps8NB53WoMujqmsgQtrdCtEEhtG.tar.zst",
+    "identity": [
+      64512,
+      120208002,
+      2156130725,
+      2156138496,
+      1001,
+      1003,
+      384,
+      1795871461624368654,
+      1795871470563415885
+    ],
+    "parent": [
+      64512,
+      120206816,
+      1001,
+      1003,
+      448
+    ],
+    "custody": {
+      "path": "/home/sol/.jetstreamer-private/next-170-169-bootstrap-20261128.lIpsC5N8/epoch-170-input/BOOTSTRAP_CUSTODY.json",
+      "sha256": "330a1e5b5c398e2cb9d7ef2b38e3602459dba7c0f3d1b7ac4837c3f035ace62f"
+    },
+    "drain": {
+      "path": "/var/lib/jetstreamer/horizon_runtime_data/epoch170-from-73773645-ram-20261128-v1/HOURLY_GUARD_DRAIN.json",
+      "sha256": "6910b06340d4f4060e59c4d5c98bc64050f03e40cfa178f542dcdce86702d68b"
+    },
+    "unit": "horizon-qualify-170-from-73773645-ram-20261128-v1.service",
+    "invocation": "2f29696f86564cc092152ddad1567ae3"
+  },
+  {
+    "slot": 73780397,
+    "last": 73787145,
+    "file": "/home/sol/.jetstreamer-private/epoch170-from-73780397-prep-20261128.pNF9SodK/intake/snapshot-73780397-FoYysVkrEjbJZfUPAV5XRFwauzKYb85NKZ4BsfdsK3YE.tar.zst",
+    "identity": [
+      64512,
+      99687647,
+      2145581770,
+      2145587200,
+      1001,
+      1001,
+      384,
+      1795880155264625570,
+      1795880172492719303
+    ],
+    "parent": [
+      64512,
+      99687639,
+      1001,
+      1001,
+      448
+    ],
+    "custody": {
+      "path": "/home/sol/.jetstreamer-private/epoch170-from-73780397-prep-20261128.pNF9SodK/intake/BOOTSTRAP_CUSTODY.json",
+      "sha256": "580ce626474d731beee55efd530e0628a663cc9ffbd897b1d5a3ec3b94bb10b8"
+    },
+    "drain": {
+      "path": "/var/lib/jetstreamer/horizon_runtime_data/epoch170-from-73780397-ram-20261128-v1/HOURLY_GUARD_DRAIN.json",
+      "sha256": "8806aac169d60b94064d8394331775a290cf6bc201d870fb5d0e17f877ec7600"
+    },
+    "unit": "horizon-qualify-170-from-73780397-ram-20261128-v1.service",
+    "invocation": "3b885e6027b5423f9f4edc946f705304"
+  },
+  {
+    "slot": 73787145,
+    "last": 73794079,
+    "file": "/home/sol/.jetstreamer-private/epoch170-from-73787145-prep-20261128.I4XjaaSA/intake/snapshot-73787145-7j3rWLfnNNsTXQfh5M3x8DsyCpnYACYnPq9DnQPpkrB9.tar.zst",
+    "identity": [
+      64512,
+      108733935,
+      2147838670,
+      2147844096,
+      1001,
+      1003,
+      384,
+      1795887156124394425,
+      1795887173773483819
+    ],
+    "parent": [
+      64512,
+      108733931,
+      1001,
+      1003,
+      448
+    ],
+    "custody": {
+      "path": "/home/sol/.jetstreamer-private/epoch170-from-73787145-prep-20261128.I4XjaaSA/intake/BOOTSTRAP_CUSTODY.json",
+      "sha256": "f01ad1ccb93aa01b28b2a2ad1097350da788722166768ec72b19165c1c7d232a"
+    },
+    "drain": {
+      "path": "/var/lib/jetstreamer/horizon_runtime_data/epoch170-from-73787145-ram-20261128-v1/HOURLY_GUARD_DRAIN.json",
+      "sha256": "69c485b153e9a75ba9e5dd9b8525a5ee77366e9ecb0644ccaca7d8c6e8b67f61"
+    },
+    "unit": "horizon-qualify-170-from-73787145-ram-20261128-v1.service",
+    "invocation": "3dbac08e65834e7d8eb9c14fb43c6801"
+  }
+]

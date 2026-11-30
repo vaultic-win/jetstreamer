@@ -1,4 +1,6 @@
 //! Check or retire the detached compiler upper after the sealed epoch 143 node superseded it.
+#[cfg(epoch170_closed_bootstraps)]
+mod closed170_inputs;
 mod closed_snapshots;
 mod fallback168;
 mod prefix162;
@@ -356,6 +358,18 @@ fn apply(image: &Path, parent: &Path, check: &Value, state: &Path) -> Result<()>
 
 fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
+    #[cfg(epoch170_closed_bootstraps)]
+    if args.len() == 1
+        && matches!(
+            args[0].as_str(),
+            "--check-170-inputs"
+                | "--apply-170-inputs"
+                | "--masked-170-inputs"
+                | "--test-170-input-evidence"
+        )
+    {
+        return closed170_inputs::run(&args[0]);
+    }
     if args == ["--test-199-staged-paths"] {
         return closed_snapshots::test_199_paths();
     }
