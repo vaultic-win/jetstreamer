@@ -1,11 +1,12 @@
-"""Reproduce the sealed twelfth capacity package and cadence package from their actual parents."""
+"""Reproduce the two sealed registrations and a predecessor exit between accepted observations."""
 import json
 from pathlib import Path
+import runpy
 import sys
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from checkpoint162_registration import Registration, bind, need, reference
+from checkpoint162_registration import Registration, bind, need, reference, thirteenth
 from checkpoint162_price import price
 from checkpoint162_writer import writer
 from checkpoint169_turnover import member_values, sealed_values
@@ -22,18 +23,21 @@ PROOF = dict(path=str(ROOT/"TWELFTH162_REGISTRATION_QA_1796030532874664853.json"
 
 def predecessor():
     c = Registration("twelfth", "eleventh", "tenth", TWELFTH_INTERFACE, INDEX, ELEVENTH_INTERFACE, TWELFTH)
-    proof = bind(PROOF)
-    need(proof["interface"] == TWELFTH_INTERFACE and proof["indexes"] == INDEX and all(proof["checks"].values())
-         and proof["cutover"]["fixture_lock_transferred"] and not proof["production_started"], "different twelfth fixture")
+    return reproduce(c, PROOF, 94, 119)
+
+def reproduce(c, receipt, pv, wv):
+    proof = bind(receipt)
+    need(proof["interface"] == c.interface and proof["indexes"] == c.indexes and all(proof["checks"].values())
+         and proof["cutover"]["fixture_lock_transferred"] and not proof["production_started"], "different checkpoint fixture")
     owner, ppin = proof["writer_parent"], proof["price_parent"]
     active = bind(owner)
     ready = bind(active["ready"])
-    need(ready["package"] == proof["writer_parent_package"], "different twelfth writer parent")
+    need(ready["package"] == proof["writer_parent_package"], "different checkpoint writer parent")
     pd, wd = (Path(pin["path"]).parent for pin in (ppin, ready["package"]))
-    pnext = pd.with_name("issued-price-v94")
-    wnext = wd.with_name("tools-cold168-retry5-failed166-v119-entry146")
+    pnext = pd.with_name(f"issued-price-v{pv}")
+    wnext = wd.with_name(f"tools-cold168-retry5-failed166-v{wv}-entry146")
     got_price = price(read_package(pd, ppin["sha256"]), pd, pnext, ppin, proof["revision"], c)
-    got_writer = writer(read_package(wd, ready["package"]["sha256"]), wd, wnext, 118, owner, active, ready, proof["revision"], c)
+    got_writer = writer(read_package(wd, ready["package"]["sha256"]), wd, wnext, wv-1, owner, active, ready, proof["revision"], c)
     counts = {}
     for label, got, target in (("price", got_price, pnext), ("writer", got_writer, wnext)):
         expected = proof[label+"_members"]
@@ -41,10 +45,61 @@ def predecessor():
         need(sealed_values(seal) == expected, "retained package differs from its private qualification")
         actual = member_values(got)
         differences = {name for name in actual.keys() | expected.keys() if actual.get(name) != expected.get(name)}
-        need(not differences, f"{label} differs from the sealed twelfth fixture: {sorted(differences)}")
+        need(not differences, f"{label} differs from the sealed {c.name} fixture: {sorted(differences)}")
         counts[label] = len(actual)
+    # Exercise issuance in the real split state: new price already installed,
+    # prior writer still active. The immutable historical writer already exists.
+    from thirteenth162_turnover import Turnover
+    if c.name == "thirteenth":
+        candidate = Turnover(c, proof["revision"])
+        price_pin = reference(pnext/"deployment-seal-receipt.json")
+        writer_pin = reference(wnext/"deployment-seal-receipt.json")
+        needs_writer = (pv, pnext, price_pin, wv-1, owner, active, ready)
+        need(candidate.issue("issue-writer", needs_writer, proof) == writer_pin,
+             "could not recover the fixture writer after its price was issued")
     return counts
 
 
+THIRTEENTH_PROOF = dict(
+    path=str(ROOT.with_name("epoch162-thirteenth-replay-20261130-v1")/"THIRTEENTH162_REGISTRATION_QA_1796037808669240438.json"),
+    sha256="77017cabc893ea24e1b7e23221f1429a2665f3a090d71dc2b0cefd5e68b9ad5d")
+
+
+def last_registration():
+    proof = bind(THIRTEENTH_PROOF)
+    interval = thirteenth(proof["interface"]["sha256"], proof["indexes"]["sha256"])
+    return reproduce(interval, THIRTEENTH_PROOF, 97, 122)
+
+
+def check_terminal_projection():
+    from checkpoint162_predecessor import predecessor_fleet
+    report = bind(THIRTEENTH_PROOF)
+    info = bind(report["interface"])
+    prior = bind(info["previous_interface"])
+    field = prior["field"]
+    observer = runpy.run_path(prior["reader"]["path"])
+    layout = observer["api"]()
+    fleet_pin = dict(path=str(ROOT.parent/"root104808-live166167170-20261130-v1/ROOT_COMPLETE_OPERATIONAL_FLEET.json"),
+                    sha256="ae53f9aeda00ed7e7b0f4ad62dd917b26c344aa2ae440ef657613d5caafd56a2")
+    fleet = bind(fleet_pin)
+    projected = predecessor_fleet(fleet, info["previous_interface"], info["previous"], layout)
+    need(fleet[field]["phase"] == "worker" and projected[field]["phase"] == "terminal"
+         and projected[field]["terminal"] == bind(info["previous"])["pid1"]
+         and projected["actual_active_private_diagnostics"] == [r for r in fleet["actual_active_private_diagnostics"] if r != fleet[field]]
+         and {k for k in fleet if projected[k] != fleet[k]} == {field,"actual_active_private_diagnostics"},
+         "terminal projection changed another owner or the accepted clock")
+    for change in ({"producer_invocation_id": "0"*32}, {"release": None}, {"guard_plan": None}):
+        altered = dict(fleet[field], **change)
+        forged = dict(fleet, **{field: altered}, actual_active_private_diagnostics=[
+            altered if row == fleet[field] else row for row in fleet["actual_active_private_diagnostics"]])
+        try:
+            predecessor_fleet(forged, info["previous_interface"], info["previous"], layout)
+        except ValueError as error:
+            need("unrecognized 162 predecessor" in str(error), "unexpected projection rejection")
+        else:
+            raise ValueError("foreign predecessor accepted")
+    return projected[field]["producer_invocation_id"]
+
+
 if __name__ == "__main__":
-    print(json.dumps(predecessor(), sort_keys=True))
+    print(json.dumps(dict(twelfth=predecessor(), thirteenth=last_registration(), projected=check_terminal_projection()), sort_keys=True))

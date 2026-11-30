@@ -177,6 +177,10 @@ def finish():
         "first_slot", "last_slot", "extension_drain", "bridge_drain", "extension_archive", "bridge_archive"
     ))
     assert re.fullmatch("[0-9a-f]{64}", verified["normalized_sha256"]) and verified["publication_authorized"] is False
+    with Path(result["path"]).open("rb") as stream:
+        assert hashlib.file_digest(stream, "sha256").hexdigest() == result["sha256"]
+        os.fchmod(stream.fileno(), 0o400)
+        os.fsync(stream.fileno())
     return record("completion.json", dict(
         schema="foundation-epoch266-retained-bootstrap-extension-overlap-completion-v1",
         launch=launch_ref, result=result, invocation_id=invocation, compared_slots=13_303,

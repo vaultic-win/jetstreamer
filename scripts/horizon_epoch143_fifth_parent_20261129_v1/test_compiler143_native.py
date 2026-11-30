@@ -16,12 +16,12 @@ from test_compiler143_census import with_globals, rejects
 HERE=Path(__file__).resolve().parent
 
 
-def exercise(scope):
+def exercise(scope, *, census_path=None, actual_image=None, input_fixture=None):
     binder=runpy.run_path(str(Path(scope['operator']['path']).with_name('book.py')))
-    census=runpy.run_path(str(HERE/'compiler143_census.py'))
+    census=runpy.run_path(str(census_path or HERE/'compiler143_census.py'))
     api=runpy.run_path(str(binder['PRICER']/'stage.py'))
-    old=api['read'](api['ref'](binder['STAGE']/'attempt-1796019083046421616/BOOKING.json'))
-    actual_image=binder['IMAGE']
+    old = input_fixture or api['read'](api['ref'](binder['STAGE']/'attempt-1796019083046421616/BOOKING.json'))
+    actual_image = actual_image or binder['IMAGE']
     retained_id=binder['image_identity'](actual_image)
     template='jetstreamer-private-compiler-bind-{}.service'
     pattern=re.compile(r'jetstreamer-private-compiler-bind-([1-9][0-9]+)\.service')

@@ -16,6 +16,8 @@ from receiver_73800728 import seal_receiver, template
 PREFIX = "hourly170_from_73807326"
 OLD = route.PREVIOUS_ACCOUNT
 OLD_READY = OLD + "_interface"
+READY = PREFIX + "_interface"
+INTERFACE = route.ROOT / "NEXT_HOURLY_WRITER_INTERFACE.json"
 PACKAGE = dict(path=str(route.PREVIOUS / "observer-modules-v1/deployment-seal-receipt.json"),
                sha256="263aee6c469d5e98ed9d31d31a3f1049e147fa4606e11d25743902a7a2f56ef3")
 

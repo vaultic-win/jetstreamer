@@ -14,6 +14,7 @@ ROUTES = {
     73_265_924: ("6e9dba41a66b83ac3fb9e6f52e1a58a4e7afe6391e4caec1651d167fe6b0e45a", "CHECKPOINT169", "checkpoint-73265924"),
     73_279_774: ("f3de21a475caca1de1ee2db0c18006a9f5bae9e65fca440879bb50d203f3cb47", "CHECKPOINT169_73279774", "checkpoint-73279774"),
     73_286_733: ("5a0c70659043297b0344f27c6eeea64629410801698215f57ef2ca518731f113", "CHECKPOINT169_73286733", "checkpoint-73286733"),
+    73_334_571: (None, "CHECKPOINT169_73334571", "checkpoint-73334571"),
     73_327_837: ("c106bf35642ba09f720b4d1ed52a1856772479f6435e19fa8646a509ca31087a", "CHECKPOINT169_73327837", "checkpoint-73327837"),
     73_320_933: ("cde57a52e32f2f8c1abf7c4fbccb47b24d8e619e11f765d18eb367492729d5af", "CHECKPOINT169_73320933", "checkpoint-73320933"),
     73_314_141: ("a14f0e9adb524ffc900c34ed17e03431aec708f559011cd7cee730547ecb8474", "CHECKPOINT169_73314141", "checkpoint-73314141"),
@@ -24,12 +25,19 @@ ROUTES = {
 }
 
 
-def first(iid, transactions=False, *, bootstrap_slot=73_252_243, retry=False, third=False):
+def first(iid, transactions=False, *, bootstrap_slot=73_252_243, retry=False, third=False, interface_sha256=None):
     if retry and third:
         raise ValueError("select one checkpoint attempt")
     if third and bootstrap_slot != 73_265_924 or retry and bootstrap_slot not in (73_265_924,73_272_879):
         raise ValueError("no retry is registered for this checkpoint")
     pin, prefix, label = ROUTES[bootstrap_slot]
+    if pin is None:
+        import re
+        if not interface_sha256 or not re.fullmatch("[0-9a-f]{64}",interface_sha256):
+            raise ValueError("supply the sealed interface SHA-256 for this checkpoint")
+        pin = interface_sha256
+    elif interface_sha256 is not None and interface_sha256 != pin:
+        raise ValueError("different progress interface")
     attempt = "v2" if retry else "v1"
     if retry and bootstrap_slot == 73_272_879:
         pin = "6a572e65337eb043cf18b571a03fd16cfadff3532fd59d013f2c420884cf5582"
@@ -41,7 +49,7 @@ def first(iid, transactions=False, *, bootstrap_slot=73_252_243, retry=False, th
         pin = "6966e8bf713da1b96b11b38479794adf4910f3ef2bd67bcc5ec08433b493f645"
         prefix,label,attempt = "CHECKPOINT169_THIRD","checkpoint-73265924-third","v3"
     day = "20261129" if bootstrap_slot in (73_279_774, 73_286_733, 73_293_577) else "20261128"
-    if bootstrap_slot in (73_300_335, 73_307_237, 73_314_141, 73_320_933, 73_327_837):
+    if bootstrap_slot in (73_300_335, 73_307_237, 73_314_141, 73_320_933, 73_327_837, 73_334_571):
         day = "20261130"
     root = prior.BASE.with_name(f"epoch169-from-{bootstrap_slot}-{day}-{attempt}")
     interface_name="INTERFACE_48_HELD.json" if third else "INTERFACE_48.json"
@@ -67,6 +75,13 @@ def first(iid, transactions=False, *, bootstrap_slot=73_252_243, retry=False, th
         if old not in text:
             raise ValueError("changed progress binding "+old)
         text = text.replace(old,new)
+    if bootstrap_slot == 73_334_571:
+        old = "        proc.terminate()\n        proc.wait(timeout=10)\n        proc.stdout.close()"
+        new = ("        proc.stdout.close()\n        proc.terminate()\n        try:\n            proc.wait(timeout=10)\n"
+               "        except subprocess.TimeoutExpired:\n            proc.kill()\n            proc.wait(timeout=10)")
+        if text.count(old) != 1:
+            raise ValueError("unrecognized journal reader cleanup")
+        text = text.replace(old,new)
     api = {"__name__":"next169_progress_event","__file__":str(__file__)}
     exec(compile(text,str(prior.ORIGINAL),"exec"),api)
     return api["first"](iid,transactions)
@@ -77,7 +92,8 @@ if __name__=="__main__":
     parser.add_argument("iid")
     parser.add_argument("--transactions",action="store_true")
     parser.add_argument("--bootstrap-slot", type=int, choices=tuple(ROUTES), default=73_252_243)
+    parser.add_argument("--interface-sha256")
     parser.add_argument("--retry",action="store_true")
     parser.add_argument("--third",action="store_true")
     args=parser.parse_args()
-    print(json.dumps(first(args.iid, args.transactions, bootstrap_slot=args.bootstrap_slot,retry=args.retry,third=args.third),sort_keys=True),flush=True)
+    print(json.dumps(first(args.iid, args.transactions, bootstrap_slot=args.bootstrap_slot,retry=args.retry,third=args.third,interface_sha256=args.interface_sha256),sort_keys=True),flush=True)

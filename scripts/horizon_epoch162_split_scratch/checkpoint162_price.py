@@ -95,7 +95,15 @@ def physical(files, c):
     # between that base and the required twelfth custody, with its hash bound to the interface.
     previous = c.old["previous"]
     body = f'    historical = {previous!r}\n    path = Path(historical["path"])\n    need(reference(path) == historical, "changed earlier 162 terminal")\n    paths = (*INTERVALS, path)'
-    return one(source, "    paths = INTERVALS", body)
+    if c.name == "thirteenth":
+        return one(source, "    paths = INTERVALS", body)
+    # Extend the retained history just before the current predecessor is added.
+    anchor = "    if predecessor is not None:"
+    extension = (f"    historical = {previous!r}\n"
+                 '    path = Path(historical["path"])\n'
+                 '    need(reference(path) == historical, "changed earlier 162 terminal")\n'
+                 '    paths = (*paths, path)\n')
+    return one(source, anchor, extension + anchor)
 
 
 def price(files, parent, dest, parent_pin, revision, c):

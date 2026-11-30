@@ -21,7 +21,7 @@ from stage_adjacent_hourly170 import persist_members
 from derive143_bootstrap_retry import read_package
 
 
-def revision(retry=False,third=False,following=False,postguard=False,after_73279774=False,after_73286733=False,after_73293577=False,after_73300335=False,after_73307237=False,after_73314141=False,after_73320933=False,after_73327837=False):
+def revision(retry=False,third=False,following=False,postguard=False,after_73279774=False,after_73286733=False,after_73293577=False,after_73300335=False,after_73307237=False,after_73314141=False,after_73320933=False,after_73327837=False,after_73334571=False):
     repo=HERE.parents[1]
     rev=git(repo,'rev-parse','HEAD').decode().strip()
     git(repo,'merge-base','--is-ancestor',rev,'origin/account-updates')
@@ -72,6 +72,9 @@ def revision(retry=False,third=False,following=False,postguard=False,after_73279
         files.extend(HERE / name for name in ("prefetch169_after_73314141.py", "check169_after_73286733.py"))
     if after_73327837:
         files += [HERE / f"{mode}169_after_73327837.py" for mode in ("input","native","checkpoint","price","writer","check","stage","registered")]
+    if after_73334571:
+        files += [HERE / f"{mode}169_after_73334571.py" for mode in ("input","native","checkpoint","price","writer","check","stage","registered")]
+        files += [HERE.parent / "horizon_epoch162_split_scratch" / "thirteenth162_turnover.py"]
     for path in files:
         need(git(repo,'show',rev+':'+str(path.relative_to(repo)))==path.read_bytes(),'unpublished '+path.name)
     return rev
@@ -129,7 +132,9 @@ def stage(component, contract, current, rev, directory, *, expected=None):
         need(key+'_interface' not in ledger,'checkpoint price already exists in the parent')
         inherited=read_package(pdir,prior['sha256'])
         backend = price
-        if getattr(contract,'after_73327837',False):
+        if getattr(contract,'after_73334571',False):
+            import price169_after_73334571 as backend
+        elif getattr(contract,'after_73327837',False):
             import price169_after_73327837 as backend
         elif getattr(contract,'after_73320933',False):
             import price169_after_73320933 as backend
@@ -159,7 +164,9 @@ def stage(component, contract, current, rev, directory, *, expected=None):
         old=Path(ready['package']['path']).parent
         inherited=read_package(old,ready['package']['sha256'])
         backend = writer
-        if getattr(contract,'after_73327837',False):
+        if getattr(contract,'after_73334571',False):
+            import writer169_after_73334571 as backend
+        elif getattr(contract,'after_73327837',False):
             import writer169_after_73327837 as backend
         elif getattr(contract,'after_73320933',False):
             import writer169_after_73320933 as backend
@@ -223,6 +230,18 @@ def confirm_price(pin,proof,contract):
          and sealed_values(pin)==proof['price_members'],'issued price differs from its qualification')
 
 
+def qualified_writer_parents(current, proof, contract):
+    """Recreate the parent pair used to qualify the writer after the new price is issued."""
+    pv, directory, pin, wv, owner, active, ready = current
+    confirm_price(pin, proof, contract)
+    previous = proof["price_parent"]
+    parent_dir = directory.with_name(f"issued-price-v{pv-1}")
+    need(previous == frozen(parent_dir / "deployment-seal-receipt.json")
+         and owner == proof["writer_parent"] and ready["package"] == proof["writer_package"],
+         "issued price or current writer has a different qualified predecessor")
+    return pv-1, parent_dir, previous, wv, owner, active, ready
+
+
 def issue(mode, contract, current, rev, proof):
     route, key = contract.route, contract.key
     pv,pdir,pin,wv,owner,active,ready=current
@@ -238,7 +257,8 @@ def issue(mode, contract, current, rev, proof):
     if mode=='issue-price':
         return pin
     if mode=='issue-writer':
-        return stage('writer',contract,current,rev,route.base,expected=proof['writer_members'])
+        parents = qualified_writer_parents(current, proof, contract)
+        return stage('writer',contract,parents,rev,route.base,expected=proof['writer_members'])
     path=Path(active['new']['program']).parent.with_name(f'tools-cold168-retry5-failed166-v{wv+1}-entry146')
     pkg=frozen(path/'deployment-seal-receipt.json')
     need(sealed_values(pkg)==proof['writer_members'],'unqualified writer')
@@ -312,6 +332,8 @@ def main():
     cli=argparse.ArgumentParser(description=__doc__)
     cli.add_argument('mode',choices=('fixture','issue-price','issue-writer','ready','quote','enroll','launch'))
     attempts=cli.add_mutually_exclusive_group()
+    attempts.add_argument('--after-73334571',action='store_true',help='register the interval ending at 73,341,365')
+    cli.add_argument('--sealed',nargs=2,metavar=('PACKAGE_SHA','HELD_INDEX_SHA'))
     attempts.add_argument('--after-73327837',action='store_true',help='register the interval ending at 73,334,571')
     attempts.add_argument('--after-73320933',action='store_true',help='register the interval ending at 73,327,837')
     attempts.add_argument('--after-73314141',action='store_true',help='register the successor with the range archive guard')
@@ -331,13 +353,16 @@ def main():
     args=cli.parse_args()
     need(os.geteuid()==0 and __debug__,'validated root context required')
     os.umask(0o077)
-    latest = args.after_73320933 or args.after_73327837
+    following_27837 = args.after_73327837 or args.after_73334571
+    latest = args.after_73320933 or following_27837
     after_completed = args.after_73279774 or args.after_73286733 or args.after_73293577 or args.after_73300335 or args.after_73307237 or (args.after_73314141 or latest)
     rev=revision(args.retry or args.third,args.third,args.after_73272879 or args.after_73272879_guard or after_completed,
                  args.after_73272879_guard or after_completed,after_completed,args.after_73286733 or args.after_73293577 or args.after_73300335 or args.after_73307237 or (args.after_73314141 or latest),
-                 args.after_73293577 or args.after_73300335 or args.after_73307237 or (args.after_73314141 or latest),args.after_73300335 or args.after_73307237 or (args.after_73314141 or latest),args.after_73307237 or (args.after_73314141 or latest),(args.after_73314141 or latest),latest,args.after_73327837)
+                 args.after_73293577 or args.after_73300335 or args.after_73307237 or (args.after_73314141 or latest),args.after_73300335 or args.after_73307237 or (args.after_73314141 or latest),args.after_73307237 or (args.after_73314141 or latest),(args.after_73314141 or latest),latest,following_27837,args.after_73334571)
     registration=reg
-    if args.after_73327837:
+    if args.after_73334571:
+        import registered169_after_73334571 as registration
+    elif args.after_73327837:
         import registered169_after_73327837 as registration
     elif args.after_73320933:
         import registered169_after_73320933 as registration
@@ -361,7 +386,9 @@ def main():
         import checkpoint169_third_registration as registration
     elif args.retry:
         import checkpoint169_retry_registration as registration
-    contract=registration.Contract(args.interface_sha256,args.predecessor_terminal_sha256)
+    need(bool(args.sealed) == args.after_73334571, "supply the independently returned package and held-index hashes for checkpoint 73334571")
+    pins = dict(zip(("package_sha","indexes_sha"),args.sealed,strict=True)) if args.sealed else {}
+    contract=registration.Contract(args.interface_sha256,args.predecessor_terminal_sha256,**pins)
     with shared.LOCK.open('rb') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
         current=shared.current()

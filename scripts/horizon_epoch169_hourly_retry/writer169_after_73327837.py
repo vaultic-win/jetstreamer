@@ -36,12 +36,12 @@ def preceding170_handoff(fleet, config):
     return dict(fleet, actual_active_private_diagnostics=view["actual_active_private_diagnostics"]), config
 
 
-def transition(owner, package, active, version, has_172):
+def transition(owner, package, active, version, has_172, *, key=KEY, old_key=OLD_KEY):
     source = (HERE/"transition_v80.py").read_text()
     source = change(source, "import transition_v79 as prior", f"import transition_v{version} as prior\nimport adopt167_169\nimport publication167")
-    source = change(source, "import successor169_route as route", f"import {KEY}_route as route")
+    source = change(source, "import successor169_route as route", f"import {key}_route as route")
     source = source.replace("V79", f"V{version}").replace("V80", f"V{version+1}")
-    source = change(source, "SUCCESSOR169_ENROLLMENT", KEY.upper()+"_ENROLLMENT")
+    source = change(source, "SUCCESSOR169_ENROLLMENT", key.upper()+"_ENROLLMENT")
     source = change(source, "active, closed = prior.native_assignments(fleet)",
                     "active, closed = prior.native_assignments(route.legacy_fleet(fleet))")
     point = "    fleet = checked(head)"
@@ -53,7 +53,7 @@ def transition(owner, package, active, version, has_172):
              "changed registered 172 publisher")
     fleet = checked(head)''')
     point = '         and inherited["next_hourly170_interface"]'
-    source = change(source, point, f'         and inherited[{OLD_KEY+"_interface"!r}] == route.refs.PREVIOUS_INTERFACE\n'
+    source = change(source, point, f'         and inherited[{old_key+"_interface"!r}] == route.refs.PREVIOUS_INTERFACE\n'
                     '         and inherited["publication167"] and inherited["eighth162_interface"]\n'
                     '         and inherited["hourly170_from_73794079_interface"] and inherited["fourth_hourly143_v4_contract"]\n' + point)
     point = "terminal_private_invocations=closed,epoch167_assembly_owner=assembly.owner_binding()"

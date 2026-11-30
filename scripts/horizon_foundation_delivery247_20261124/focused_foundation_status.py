@@ -17,6 +17,8 @@ from ordinary249.delivery248 import D, V, aws, bound, funds, props, ref
 CONTROL = V / "horizon-seven-publication-controller-v222"
 INITIAL = V / "horizon-focused-foundation-status-activation-v1"
 VERIFICATION_TAIL_271 = V / "horizon271-v1814-tail-runtime-v2/cadence-registration-v2.json"
+CODEC_TAIL_271 = V / "horizon271-v1814-tail-runtime-v3/cadence-registration-v2.json"
+CODEC_TAIL_271_UNIT = "horizon-perf-epoch271-v1814@tail-v3.service"
 REGISTRATIONS = {
     226: V / "horizon226-extract-v3/fleet-launch.json",
     230: V / "horizon230-middle-hourly-second-runtime-v1/cadence-registration.json",
@@ -171,6 +173,9 @@ def closed_successor_230_comparison(intent):
 
 
 def registration_for_sample(epoch, sample):
+    if epoch == 271 and any(row["producer_unit"] == CODEC_TAIL_271_UNIT
+                            for row in sample["diagnostic_replays"]):
+        return CODEC_TAIL_271
     if epoch != 230:
         return REGISTRATIONS[epoch]
     units = {row["producer_unit"] for row in sample["diagnostic_replays"]}
@@ -270,10 +275,18 @@ def placement(epoch, sample):
         archive = root / "output/epoch-271-with-verification-tail.jet"
         assert f"--horizon-output={archive}" in argv
         replay_seconds = math.ceil((endpoint - slot) / rate)
+        delivery = DELIVERY_SECONDS
+        phase = "verification"
+        if registration == CODEC_TAIL_271:
+            assert int(owner["MainPID"]) == launch["main_pid"]
+            correction = bound(ref(CODEC_TAIL_271.parent / "replay-status-v1/intent.json"))
+            assert correction["launch"] == launch_ref and correction["owner"]["invocation_id"] == launch["invocation_id"]
+            delivery = correction["forecast"]["post_replay_seconds"]
+            assert type(delivery) is int and delivery > 0
+            phase = "replay"
         model = dict(verification_end_slot=endpoint, observed_slot=slot, replay_slots_per_sec=rate,
-                     replay_seconds=replay_seconds, delivery_seconds=DELIVERY_SECONDS,
-                     private_verification=True)
-        return owner, None, "verification", archive, replay_seconds + DELIVERY_SECONDS, [*evidence, profile_ref], model
+                     replay_seconds=replay_seconds, delivery_seconds=delivery, private_verification=True)
+        return owner, None, phase, archive, replay_seconds + delivery, [*evidence, profile_ref], model
     remaining = {"path": str(V / "horizon230-retained-segment-bindings.tkl5l1q7/bindings.json"),
                  "sha256": "52d1e4fb7ab373cebba7994a7a0b4cdb2f0b27570b00a32d081833131bc3d9ff"}
     first, last = bound(remaining)["remaining_replay"]

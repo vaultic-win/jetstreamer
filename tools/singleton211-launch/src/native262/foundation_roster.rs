@@ -11,6 +11,7 @@ mod delivery262;
 mod focused;
 mod holding296;
 pub mod holding226;
+pub mod holding260;
 pub mod holding288;
 mod restore263;
 mod restore266;
@@ -22,7 +23,7 @@ mod replay260;
 mod replay263;
 mod replay296;
 use focused::{
-    BRIDGE_115002263, EXTENSION_115008107,
+    BRIDGE_115002263, EXTENSION_115008107, EXTENSION_115013869,
     ADJACENT_230, FEATURE_296, FIRST_7871_230, FOLLOWING_REPLAY_230, FOLLOWING_REPLAY_230_EXCLUSIVE, FOLLOWING_WINDOW_266, FOLLOWING_WINDOW_266_RETRY, GAP_230, HOURLY_230, LOADER_296, NEXT_V1627_230, OVERLAP_266,
     NEXT_HOURLY_266, NEXT_HOURLY_266_EXCLUSIVE, OVERLAP_266_EXCLUSIVE, PREDECESSOR_266, RESTORE_258, RESTORE_260, RETRY_NEXT_V1627_230, SCOPES, SECOND_HOURLY_230,
     SUCCESSOR_REPLAY_230, SUCCESSOR_WINDOW_266, WINDOW_266,
@@ -191,6 +192,7 @@ enum Quote {
     Assembly226(Bound),
     Verify226(Bound),
     Holding226(Bound, bool),
+    Holding260(Bound),
     Holding288(Bound),
     Accounts288(Bound),
     Stream288(Bound),
@@ -213,6 +215,7 @@ enum Quote {
     FollowingIntake266(Bound),
     HourlyIntake266(&'static Hourly266Intake, Bound),
     NextWindow266Preview(Bound),
+    Extension266Preview(Bound),
     VerifyBridge266(Bound),
     VerifyExtension266(Bound),
     RuntimeComparison271(&'static capitalization271::Scope, Bound),
@@ -2245,10 +2248,12 @@ fn measure(
     } else {
         None
     };
-    let next_window_266_drain = if let Some(Quote::NextWindow266Preview(source)) = &quote {
-        Some(window266_next::predecessor(n, source)?)
-    } else {
-        None
+    let next_window_266_drain = match &quote {
+        Some(Quote::NextWindow266Preview(source)) => Some(window266_next::predecessor(n, source)?),
+        Some(Quote::Extension266Preview(source)) => Some(window266_next::next_extension_predecessor(n, source)?),
+        Some(Quote::Focused(spec, _)) if spec.unit == EXTENSION_115013869.unit =>
+            Some(window266_next::next_extension_predecessor(n, &window266_next::next_extension_source()?)?),
+        _ => None,
     };
     let bridge_266_drain = match &quote {
         Some(Quote::Focused(spec, _)) if spec.unit == BRIDGE_115002263.unit => {
@@ -2429,6 +2434,14 @@ fn measure(
         .contains(CUSTODY_271_UNIT)
         .then(|| live_tail_custody_271(n))
         .transpose()?;
+    let active_holding_260 = before
+        .contains(holding260::UNIT)
+        .then(|| holding260::active(n))
+        .transpose()?;
+    ensure!(
+        active_holding_260.is_none() || !matches!(&quote, Some(Quote::Holding260(_))),
+        "epoch 260 bootstrap custody is already running"
+    );
     ensure!(
         !tail_custody_271 || active_holding_271.is_none(),
         "epoch 271 partial custody is already running"
@@ -2479,6 +2492,7 @@ fn measure(
     let auxiliary = [
         (extraction271::UNIT, extraction_271.as_ref().map(|(owner, _)| owner)),
         (holding_226_unit, active_holding_226.as_ref()),
+        (holding260::UNIT, active_holding_260.as_ref()),
         (CUSTODY_271_UNIT, active_holding_271.as_ref()),
         (holding296::UNIT, active_holding_296.as_ref()),
         (holding288::UNIT, active_holding_288.as_ref()),
@@ -2541,11 +2555,11 @@ fn measure(
         Some(Quote::Holding288(_) | Quote::Accounts288(_) | Quote::Stream288(_) | Quote::TailBootstrap288(_) | Quote::TailReplay288(_)) => 288,
         Some(Quote::Delivery252) => 252,
         Some(Quote::Delivery261(_)) => 261,
-        Some(Quote::Delivery260(_)) => 260,
+        Some(Quote::Delivery260(_) | Quote::Holding260(_)) => 260,
         Some(Quote::Delivery262(_)) => 262,
         Some(Quote::Bootstrap263(_) | Quote::Restore263(_)) => 263,
         Some(Quote::AdjacentIntake230(_) | Quote::SuccessorIntake230(_) | Quote::FollowingIntake230(_) | Quote::FollowingPoh230(_) | Quote::ClosedPoh230(_)) => 230,
-        Some(Quote::NextIntake266(_) | Quote::SuccessorIntake266(_) | Quote::FollowingIntake266(_) | Quote::HourlyIntake266(..) | Quote::NextWindow266Preview(_) | Quote::VerifyBridge266(_) | Quote::VerifyExtension266(_)) => 266,
+        Some(Quote::NextIntake266(_) | Quote::SuccessorIntake266(_) | Quote::FollowingIntake266(_) | Quote::HourlyIntake266(..) | Quote::NextWindow266Preview(_) | Quote::Extension266Preview(_) | Quote::VerifyBridge266(_) | Quote::VerifyExtension266(_)) => 266,
         Some(Quote::Replay296(_)) => 296,
         Some(Quote::RuntimeComparison271(..) | Quote::VerificationTailBuild271(_) | Quote::VerificationTailCustody271(_) | Quote::VerificationTailReplay271 { .. } | Quote::Extraction271(_)) => 271,
         Some(Quote::Focused(spec, _)) => spec.epoch,
@@ -2730,7 +2744,7 @@ fn measure(
         closed_predecessor_266 = Some((rows.remove(index), proof));
     }
     if quote.is_some() && !live_replays.contains_key(&266) {
-        for spec in [&WINDOW_266, &SUCCESSOR_WINDOW_266, &FOLLOWING_WINDOW_266_RETRY, &NEXT_HOURLY_266, &WINDOW_114961313, &WINDOW_114966869, &WINDOW_114971743, &WINDOW_114977106, &WINDOW_114982600, &WINDOW_114988960, &WINDOW_114995346, &BRIDGE_115002263, &EXTENSION_115008107] {
+        for spec in [&WINDOW_266, &SUCCESSOR_WINDOW_266, &FOLLOWING_WINDOW_266_RETRY, &NEXT_HOURLY_266, &WINDOW_114961313, &WINDOW_114966869, &WINDOW_114971743, &WINDOW_114977106, &WINDOW_114982600, &WINDOW_114988960, &WINDOW_114995346, &BRIDGE_115002263, &EXTENSION_115008107, &EXTENSION_115013869] {
             if let Some(index) = rows.iter().position(|row| {
                 row["epoch"] == 266 && row["producer"]["Id"] == spec.unit
             }) && let Some(proof) = focused::window_266_drained(n, spec, Some(&rows[index]))?
@@ -2758,6 +2772,11 @@ fn measure(
             ensure!(
                 epoch_inventory.len() == 1 && staged226::archive_identity_matches(epoch_inventory[0]),
                 "epoch 226 accepted inventory does not match the staged archive pin"
+            );
+        } else if matches!(&quote, Some(Quote::Holding260(_))) {
+            ensure!(
+                epoch_inventory.len() == 1 && holding260::archive_matches(epoch_inventory[0])?,
+                "epoch 260 accepted inventory does not match its verified publication"
             );
         } else {
             ensure!(
@@ -2893,6 +2912,7 @@ fn measure(
         258 if matches!(&quote, Some(Quote::FullReplay(_))) => replay258::CPUS,
         258 => RESTORE_258.cpus,
         260 if delivery_260 => delivery260::CPUS,
+        260 if matches!(&quote, Some(Quote::Holding260(_))) => holding260::CPUS,
         260 => RESTORE_260.cpus,
         263 if matches!(&quote, Some(Quote::FullReplay(_))) => restore263::CPUS,
         263 if matches!(&quote, Some(Quote::Restore263(_))) => restore263::CPUS,
@@ -2916,7 +2936,7 @@ fn measure(
         })?
     };
     let cpu_width = if copy_230 || verify_230 || next_266 || bootstrap_263 || tail_bootstrap_288 || verify_266_overlap { 1 } else if private_141.is_some() { 3 }
-        else if tail_build_271 || tail_custody_271 || matches!(&quote, Some(Quote::Holding226(..) | Quote::Holding288(_) | Quote::Accounts288(_) | Quote::Stream288(_))) { 2 } else { 8 };
+        else if tail_build_271 || tail_custody_271 || matches!(&quote, Some(Quote::Holding226(..) | Quote::Holding260(_) | Quote::Holding288(_) | Quote::Accounts288(_) | Quote::Stream288(_))) { 2 } else { 8 };
     let cpus = units::affinity_width(&json!({"cpu_affinity":selected}), cpu_width)?;
     let private_exclusive = private_141.as_ref().map(interval141::Candidate::exclusive).transpose()?;
     let assembly_exclusive = units::parse_cpu_list(assembly226::EXCLUSIVE)?;
@@ -2926,6 +2946,7 @@ fn measure(
     let holding_exclusive = units::parse_cpu_list(holding288::EXCLUSIVE)?;
     let stream_288_exclusive = units::parse_cpu_list(holding288::stream::EXCLUSIVE)?;
     let holding_226_exclusive = units::parse_cpu_list(holding226::EXCLUSIVE)?;
+    let holding_260_exclusive = units::parse_cpu_list(holding260::EXCLUSIVE)?;
     let overlap_exclusive = units::parse_cpu_list(OVERLAP_266_EXCLUSIVE)?;
     let next_hourly_266_exclusive = units::parse_cpu_list(NEXT_HOURLY_266_EXCLUSIVE)?;
     let bridge_group = units::parse_cpu_list("48-55,112-119")?;
@@ -2963,6 +2984,10 @@ fn measure(
             replay296::verify_cpu_group(holding226::CPUS, &holding_226_exclusive)?;
             &holding_226_exclusive
         }
+        Some(Quote::Holding260(_)) => {
+            replay296::verify_cpu_group(holding260::CPUS, &holding_260_exclusive)?;
+            &holding_260_exclusive
+        }
         Some(Quote::Stream288(_)) => {
             replay296::verify_cpu_group(holding288::stream::CPUS, &stream_288_exclusive)?;
             &stream_288_exclusive
@@ -2975,7 +3000,7 @@ fn measure(
             replay296::verify_cpu_group(NEXT_266_CPU, &next_266_group)?;
             &next_266_group
         }
-        Some(Quote::NextWindow266Preview(_)) => {
+        Some(Quote::NextWindow266Preview(_) | Quote::Extension266Preview(_)) => {
             replay296::verify_cpu_group(window266_next::CPUS, &next_window_266_group)?;
             &next_window_266_group
         }
@@ -3080,6 +3105,11 @@ fn measure(
         ensure!(exclusive.is_disjoint(&holding_226_exclusive),
             "epoch {epoch} overlaps the epoch 226 prefix custody physical cores");
     }
+    if active_holding_260.is_some() {
+        replay296::verify_cpu_group(holding260::CPUS, &holding_260_exclusive)?;
+        ensure!(exclusive.is_disjoint(&holding_260_exclusive),
+            "epoch {epoch} overlaps the epoch 260 bootstrap custody physical cores");
+    }
     if extraction_271.is_some() {
         let cores = units::parse_cpu_list(extraction271::EXCLUSIVE)?;
         replay296::verify_cpu_group(extraction271::CPUS, &cores)?;
@@ -3175,7 +3205,7 @@ fn measure(
                 "epoch {epoch} overlaps the epoch 266 next hourly window's physical cores"
             );
         }
-        if [BRIDGE_115002263.unit, EXTENSION_115008107.unit].contains(&replay.unit) {
+        if [BRIDGE_115002263.unit, EXTENSION_115008107.unit, EXTENSION_115013869.unit].contains(&replay.unit) {
             replay296::verify_cpu_group(BRIDGE_115002263.cpus, &next_window_266_group)?;
             ensure!(
                 exclusive.is_disjoint(&next_window_266_group),
@@ -3482,6 +3512,7 @@ fn measure(
     // Keep the complete phase reserve through the ciphertext-to-readback
     // turnover. The staging inode disappears before readback grows its own.
     let holding_226_disk = active_holding_226.as_ref().map_or(0, |_| holding226::DISK);
+    let holding_260_disk = active_holding_260.as_ref().map_or(0, |_| holding260::DISK);
     let holding_271_disk = active_holding_271.as_ref().map_or(0, |_| CUSTODY_271_DISK);
     let extraction_271_disk = extraction_271.as_ref().map_or(0, |(_, bytes)| *bytes);
     let holding_288_disk = capacity::add(
@@ -3493,7 +3524,7 @@ fn measure(
     let overlap_266_disk = active_overlap_266.as_ref().map_or(0, |_| window266_next::OVERLAP_RECEIPTS);
     let interval_141_disk = active_interval_141.len() as u64 * interval141::DISK;
     let shares_suffix = copy_230 || verify_230 || following_replay_230 || next_266 || tail_bootstrap_288 || tail_replay_288
-        || matches!(&quote, Some(Quote::Restore263(_) | Quote::FullReplay(FullReplayQuote {epoch: 263, ..})))
+        || matches!(&quote, Some(Quote::Restore263(_) | Quote::Extension266Preview(_) | Quote::FullReplay(FullReplayQuote {epoch: 263, ..})))
         || matches!(&quote, Some(Quote::Focused(scope, _))
             if bridge_windows.contains(&scope.unit) || scope.epoch == 266)
         || live_replays.get(&230).is_some_and(|replay| {
@@ -3525,7 +3556,7 @@ fn measure(
         )?,
         capacity::add(capacity::add(growth, pending_suffix_disk)?, capacity::add(
             capacity::add(capacity::add(holding_226_disk, holding_271_disk)?, extraction_271_disk)?,
-            capacity::add(holding_288_disk, verification_226_disk)?,
+            capacity::add(capacity::add(holding_288_disk, verification_226_disk)?, holding_260_disk)?,
         )?)?,
     )?;
     let (candidate_disk, candidate) = match &quote {
@@ -3580,6 +3611,10 @@ fn measure(
             BOOTSTRAP_COPY_MEMORY,
         ),
         Some(Quote::NextWindow266Preview(source)) => window266_next::resources(source)?,
+        Some(Quote::Extension266Preview(_)) => (
+            capacity::add(EXTENSION_115008107.scratch_cap, EXTENSION_115008107.receipt_disk)?,
+            capacity::add(EXTENSION_115008107.producer_memory, capacity::add(EXTENSION_115008107.control_memory(), 1 << 30)?)?,
+        ),
         Some(Quote::VerifyBridge266(_) | Quote::VerifyExtension266(_)) => (window266_next::OVERLAP_RECEIPTS, window266_next::OVERLAP_MEMORY),
         Some(Quote::Restore263(_)) => (
             restore263::RECEIPT_DISK,
@@ -3622,6 +3657,7 @@ fn measure(
         ),
         Some(Quote::VerificationTailBuild271(_)) => (BUILD_271_DISK, BUILD_271_MEMORY),
         Some(Quote::VerificationTailCustody271(_)) => (CUSTODY_271_DISK, CUSTODY_271_MEMORY),
+        Some(Quote::Holding260(_)) => (holding260::DISK, holding260::MEMORY),
         Some(Quote::Extraction271(candidate)) => {
             let (bytes, memory) = candidate.resources()?;
             let control = controller.as_ref().filter(|c| extraction271::quote_unit(c.unit))
@@ -3695,6 +3731,7 @@ fn measure(
         "active_delivery_260_disk_bytes":delivery_260_disk,
         "active_delivery_262_disk_bytes":delivery_262_disk,
         "active_holding_226_disk_bytes":holding_226_disk,
+        "active_holding_260_disk_bytes":holding_260_disk,
         "active_holding_271_disk_bytes":holding_271_disk,
         "active_extraction_271_disk_bytes":extraction_271_disk,
         "active_holding_296_disk_bytes":holding_296_disk,
@@ -3736,6 +3773,7 @@ fn measure(
         226 if matches!(&quote, Some(Quote::Delivery226(_))) => delivery226::schema(staged_226_candidate),
         226 => "foundation-epoch226-suffix-roster-binding-v1",
         260 if delivery_260 => delivery260::SCHEMA,
+        260 if matches!(&quote, Some(Quote::Holding260(_))) => holding260::SCHEMA,
         262 if matches!(&quote, Some(Quote::Delivery262(_))) => delivery262::SCHEMA,
         288 if matches!(&quote, Some(Quote::Accounts288(_))) => holding288::ACCOUNTS_ROSTER_SCHEMA,
         288 if matches!(&quote, Some(Quote::Stream288(_))) => holding288::stream::SCHEMA,
@@ -3781,8 +3819,10 @@ fn measure(
         266 if next_266 => "foundation-epoch266-next-bootstrap-intake-roster-binding-v1",
         266 if matches!(&quote, Some(Quote::VerifyExtension266(_))) =>
             "foundation-epoch266-extension-overlap-roster-v1",
+        266 if matches!(&quote, Some(Quote::Extension266Preview(_))) =>
+            "foundation-epoch266-retained-extension-turnover-preview-v1",
         266 if verify_266_overlap => "foundation-epoch266-bridge-overlap-roster-v1",
-        266 if next_window_266_drain.is_some() => "foundation-epoch266-next-window-placement-preview-v1",
+        266 if matches!(&quote, Some(Quote::NextWindow266Preview(_))) => "foundation-epoch266-next-window-placement-preview-v1",
         266 if matches!(&quote, Some(Quote::Focused(spec, _)) if spec.is_window_266()) =>
             "foundation-epoch266-private-window-roster-binding-v1",
         266 if matches!(&quote, Some(Quote::Focused(spec, _)) if spec.unit == PREDECESSOR_266.unit) =>
@@ -3832,6 +3872,7 @@ fn measure(
         "active_holding_296_launch":active_holding_296.as_ref().map(|holding| &holding.launch),
         "active_accounts_288_launch":active_accounts_288.as_ref().map(|row| &row.launch),
         "active_holding_288_launch":active_holding_288.as_ref().map(|holding| &holding.launch),
+        "active_holding_260_launch":active_holding_260.as_ref().map(|holding| &holding.launch),
         "active_holding_271_launch":active_holding_271.as_ref().map(|holding| &holding.launch),
         "active_extraction_271_launch":extraction_271.as_ref().map(|(owner, _)| &owner.launch),
         "active_stream_288_launch":active_stream_288.as_ref().map(|holding| &holding.launch),
@@ -4082,9 +4123,9 @@ fn measure(
             "exclusive_online_cpus":next_266_group,"single_payload_copy":true,
         });
     }
-    if let (Some(Quote::NextWindow266Preview(source)), Some(drain)) = (&quote, next_window_266_drain) {
+    if let (Some(Quote::NextWindow266Preview(source)), Some(drain)) = (&quote, &next_window_266_drain) {
         ensure!(
-            window266_next::predecessor(n, source)? == drain,
+            &window266_next::predecessor(n, source)? == drain,
             "epoch 266 preceding window changed during placement"
         );
         let bridge = window266_next::is_bridge(source);
@@ -4103,6 +4144,24 @@ fn measure(
             "gcs_metadata_refresh_required":!bridge,"runtime_qualified":false,
         });
     }
+    if let (Some(Quote::Extension266Preview(source)), Some(drain)) = (&quote, &next_window_266_drain) {
+        ensure!(
+            &window266_next::next_extension_predecessor(n, source)? == drain,
+            "epoch 266 extension predecessor changed during placement"
+        );
+        evidence["epoch266_retained_extension_preview"] = json!({
+            "source_window":source, "previous_drain":drain,
+            "bootstrap_slot":window266_next::RETAINED_BOOTSTRAP,
+            "first_slot":window266_next::RETAINED_BOOTSTRAP + 1,
+            "last_slot":window266_next::NEXT_EXTENSION_LAST,
+            "bootstrap_intake_bytes":0,
+            "guarded_whole_tree_cap_bytes":EXTENSION_115008107.scratch_cap,
+            "candidate_disk_bytes":candidate_disk, "candidate_memory_bytes":candidate,
+            "producer_cpus":selected, "guard_cpu":window266_next::GUARD_CPU,
+            "exclusive_online_cpus":next_window_266_group,
+            "runtime_qualified":false, "publication_authorized":false,
+        });
+    }
     if let Some(Quote::VerificationTailBuild271(witness)) = &quote {
         evidence["epoch271_tail_build_quote"] = json!({
             "signed_bank_comparison":witness,"candidate_disk_bytes":candidate_disk,
@@ -4119,6 +4178,15 @@ fn measure(
             "source":source,"unit":CUSTODY_271_UNIT,"tmpfs_bytes":CUSTODY_271_TMPFS,
             "candidate_disk_bytes":candidate_disk,"candidate_memory_bytes":candidate,
             "candidate_cpus":selected,"exclusive_online_cpus":build_271_group,
+            "local_retirement_authorized":false,"publication_authorized":false
+        });
+    }
+    if let Some(Quote::Holding260(source)) = &quote {
+        ensure!(&holding260::source()? == source, "epoch 260 custody source changed during fit");
+        evidence["epoch260_bootstrap_custody_quote"] = json!({
+            "source":source,"unit":holding260::UNIT,"tmpfs_bytes":holding260::TMPFS_BYTES,
+            "candidate_disk_bytes":candidate_disk,"candidate_memory_bytes":candidate,
+            "candidate_cpus":selected,"exclusive_online_cpus":holding_260_exclusive,
             "local_retirement_authorized":false,"publication_authorized":false
         });
     }
@@ -4246,6 +4314,16 @@ fn measure(
                     "epoch 266 extension checkpoints changed during admission pricing"
                 );
                 binding["predecessor_drain"] = json!(drain);
+                binding["guard_cpu"] = json!(window266_next::GUARD_CPU);
+            }
+            if spec.unit == EXTENSION_115013869.unit {
+                let source = window266_next::next_extension_source()?;
+                let drain = window266_next::next_extension_predecessor(n, &source)?;
+                ensure!(next_window_266_drain.as_ref() == Some(&drain),
+                    "epoch 266 next extension changed during complete admission pricing");
+                binding["predecessor_drain"] = json!(drain);
+                binding["retained_source_window"] = json!(source);
+                binding["producer_unit"] = json!(spec.unit);
                 binding["guard_cpu"] = json!(window266_next::GUARD_CPU);
             }
             if following_266_replay {
@@ -4481,10 +4559,12 @@ pub fn run() -> Result<()> {
                         | "--window-114995346-quote"
                         | "--window-115002263-bridge-quote"
                         | "--window-115008107-extension-quote"
+                        | "--window-115013869-extension-quote"
                         | "--verify266-bridge-overlap-quote"
                         | "--verify266-extension-overlap-quote"
                         | "--window-115002263-preview"
                         | "--window-115002263-local-preview"
+                        | "--window-115013869-local-preview"
                         | "--predecessor266-quote"
                         | "--bootstrap263-intake-quote"
                         | "--tail288-intake-quote"
@@ -4508,6 +4588,7 @@ pub fn run() -> Result<()> {
                         | "--window-114995346-intake-quote"
                         | "--tail271-build-quote"
                         | "--tail271-partial-custody-quote"
+                        | "--bootstrap260-custody-quote"
                         | "--tail271-replay-quote"
                         | "--tail271-codec-retry-quote"
                         | "--extraction271-quote"
@@ -4676,6 +4757,8 @@ pub fn run() -> Result<()> {
             .and_then(|source| measure(&mut native, None, Some(Quote::NextWindow266Preview(source)))),
         Some(flag) if flag == "--window-115002263-local-preview" => window266_next::bridge_source()
             .and_then(|source| measure(&mut native, None, Some(Quote::NextWindow266Preview(source)))),
+        Some(flag) if flag == "--window-115013869-local-preview" => window266_next::next_extension_source()
+            .and_then(|source| measure(&mut native, None, Some(Quote::Extension266Preview(source)))),
         Some(flag) if matches!(
             flag.to_str(),
             Some("--hourly266-intake-quote" | "--window-114966869-intake-quote" | "--window-114971743-intake-quote"
@@ -4697,6 +4780,8 @@ pub fn run() -> Result<()> {
             .and_then(|witness| measure(&mut native, None, Some(Quote::VerificationTailBuild271(witness)))),
         Some(flag) if flag == "--tail271-partial-custody-quote" => verification_tail_custody_271(&mut native)
             .and_then(|source| measure(&mut native, None, Some(Quote::VerificationTailCustody271(source)))),
+        Some(flag) if flag == "--bootstrap260-custody-quote" => holding260::source()
+            .and_then(|source| measure(&mut native, None, Some(Quote::Holding260(source)))),
         Some(flag) if flag == "--extraction271-event" || flag == "--extraction271-codec-event" => {
             let codec = flag == "--extraction271-codec-event";
             let controller = controller.context("epoch 271 event needs its booked quote service")?;
@@ -4761,6 +4846,7 @@ pub fn run() -> Result<()> {
                         | "--window-114995346-quote"
                         | "--window-115002263-bridge-quote"
                         | "--window-115008107-extension-quote"
+                        | "--window-115013869-extension-quote"
                         | "--predecessor266-quote"
                         | "--focused296-quote"
                         | "--trace296-quote"
@@ -4796,6 +4882,7 @@ pub fn run() -> Result<()> {
                 Some("--window-114995346-quote") => &WINDOW_114995346,
                 Some("--window-115002263-bridge-quote") => &BRIDGE_115002263,
                 Some("--window-115008107-extension-quote") => &EXTENSION_115008107,
+                Some("--window-115013869-extension-quote") => &EXTENSION_115013869,
                 Some("--predecessor266-quote") => &PREDECESSOR_266,
                 Some("--trace296-quote") => &TRACE_296,
                 Some("--feature296-quote") => &FEATURE_296,

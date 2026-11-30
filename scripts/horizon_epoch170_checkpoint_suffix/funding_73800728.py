@@ -47,8 +47,9 @@ def physical(whole, provider, *, candidate=8*G):
                 maximum_scratch_per_lane=common["SCRATCH_CEILING"])
 
 
-def evaluate(whole, scope, proof, physical, phase):
-    old, current = whole[OLD], whole[CURRENT]
+def evaluate(whole, scope, proof, physical, phase, *, old_key=OLD, current_key=CURRENT,
+             previous_iid="6003d71634fd418c9ac2119f13391ec3", previous_intent="retry_intent"):
+    old, current = whole[old_key], whole[current_key]
     closure = read(proof["predecessor"])
     done = read(closure["custody"])
     drained = read(closure["drain"])
@@ -57,9 +58,9 @@ def evaluate(whole, scope, proof, physical, phase):
     need(phase in ("start","held") and not whole["resource_credit_bytes"] and not whole["preparation_only"]
          and whole["fits"] == (whole["ram_margin"] >= 0 and whole["home_margin"] >= 0)
          and actor["interface"] == old["scope"] == proof["previous_interface"]
-         and actor["phase"] == "terminal" and old["intent"] and old["producer_booking_reused"] and old["retry_intent"]
-         and read(old["retry_intent"])["interface"] == old["scope"]
-         and actor["invocation"] == done["bindings"]["invocation"] == "6003d71634fd418c9ac2119f13391ec3"
+         and actor["phase"] == "terminal" and old["intent"] and old["producer_booking_reused"] and old[previous_intent]
+         and read(old[previous_intent])["interface"] == old["scope"]
+         and actor["invocation"] == done["bindings"]["invocation"] == previous_iid
          and actor["actor"] == done["bindings"]["actor"] and actor["release"] == done["bindings"]["release"]
          and actor["native_terminal"] == done["native_producer"]["producer"] and actor["guard_plan"] == drained["guard_plan"]
          and drained["custody"] == closure["custody"] and drained["scratch_released"] and drained["guard_drained"]

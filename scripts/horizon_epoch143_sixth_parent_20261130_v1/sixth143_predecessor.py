@@ -19,6 +19,7 @@ VALIDATOR_SHA='b075d4548224cd3ca01f6f7bb441d835b7db4dd769136065d0b516fdeceac582'
 WORKER='2cca500106d274ebfbbc8c5bfa0e6e8343cd5e41003f9e82c93282800732d8c8'
 BOOT=61_808_486
 LAST=61_818_362
+REPORT = f'epoch143-through-{LAST}.validation.json'
 SUCCESS='7ad2d189f7e94e70a38c781354912448'
 
 
@@ -92,7 +93,7 @@ def closed(scope):
 
 def command(scope,root,unit):
     projection=root/'projection'; original=Path(scope['archive']); manifest=Path(scope['manifest'])
-    archive=projection/original.name; sidecar=projection/manifest.name; result=root/'VALIDATION.json'
+    archive=projection/original.name; sidecar=projection/manifest.name; result=root/REPORT
     return ['systemd-run','--quiet','--wait','--pipe','--service-type=exec','--slice=horizonaudit.slice','--unit='+unit,
         '--property=RuntimeMaxSec=180','--property=TimeoutStopSec=15','--property=Restart=no','--property=MemoryMax=512M',
         '--property=MemorySwapMax=0','--property=CPUQuota=50%','--property=TasksMax=32','--property=PrivateMounts=yes',
@@ -109,7 +110,7 @@ def attest(scope, closure, root, intent):
     event=api['successful'](unit)
     need(event['UNIT']==unit and event['MESSAGE_ID']==SUCCESS and closed(scope)==closure,'predecessor or reader changed')
     drained(unit,'horizonaudit.slice')
-    report=reference(root/'VALIDATION.json'); body=read(report)
+    report=reference(root/REPORT); body=read(report)
     archive=Path(scope['archive']); manifest=Path(scope['manifest'])
     checks={ 'schema':'jetstreamer-focused-qualification-artifact-validation-v1','validation':'pass','epoch':143,
         'bootstrap_slot':BOOT,'terminal_slot':LAST,'output_slot_start':BOOT+1,'output_slot_count':LAST-BOOT,
@@ -137,9 +138,9 @@ def verify(scope):
             return attest(scope,closure,Path(intent['path']).parent,intent)
         for p in sorted(BASE.glob('fifth-prefix-reader-*/INTENT.json')):
             root=p.parent
-            if (root/'VALIDATION.json').exists():
+            if (root/REPORT).exists():
                 return attest(scope,closure,root,reference(p))
-        q,roster=quote(api,80*MIB,512*MIB,500_000,time_needed=240)
+        q,roster=quote(api,80*MIB,512*MIB,500_000,time_needed=240,closed_prefix=closure)
         need(q['fits'],'independent reader would exceed the current fleet or cadence window')
         stamp=time.time_ns(); root=BASE/f'fifth-prefix-reader-{stamp}'
         root.mkdir(mode=0o700); projection=root/'projection'; projection.mkdir(mode=0o700)

@@ -503,6 +503,18 @@ pub(super) const EXTENSION_115008107: Focused = Focused {
     scratch_cap: 16 << 30,
     ..BRIDGE_115002263
 };
+pub(super) const EXTENSION_115013869: Focused = Focused {
+    unit: "horizon-qualify-checkpoint-continuation-266-window-115013869-extension-v1.service",
+    guard: "horizon-266-window-115013869-extension-protective-v1",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115013869-extension-v1",
+    last: 115_013_869,
+    state: "/var/lib/jetstreamer/horizon266-window-114988961-115013869-extension-runtime-v1",
+    preflight_schema: "foundation-epoch266-retained-bootstrap-extension-115013869-preflight-v1",
+    preflight_sha: "30bf9aba9ed020525591e16685435224d11b10468266b28749350c5062bff321",
+    profile_sha: "23f2c1a293ff456d630b19d3aa6d73120297d8163aa250d6fe4d548fdd367425",
+    scratch_cap: 16 << 30,
+    ..BRIDGE_115002263
+};
 pub(super) const NEXT_HOURLY_266_EXCLUSIVE: &str = "32-39,96-103";
 const NEXT_HOURLY_266_CUSTODY: (&str, &str) = (
     "/var/lib/jetstreamer/horizon266-window-114949778-114955253-static-inputs-v1/custody.json",
@@ -598,7 +610,7 @@ pub(super) const FEATURE_296: Focused = Focused {
     profile_sha: "975056b8b99b13a3d43c5b118e9f2a2ba45b2f46f1bcb9f074f0509f28d8620d",
 };
 
-pub(super) const SCOPES: [&Focused; 31] = [
+pub(super) const SCOPES: [&Focused; 32] = [
     &GAP_230,
     &HOURLY_230,
     &SECOND_HOURLY_230,
@@ -627,6 +639,7 @@ pub(super) const SCOPES: [&Focused; 31] = [
     &WINDOW_114995346,
     &BRIDGE_115002263,
     &EXTENSION_115008107,
+    &EXTENSION_115013869,
     &LOADER_296,
     &TRACE_296,
     &FEATURE_296,
@@ -1212,6 +1225,11 @@ pub(super) fn window_266_drained(
             "/var/lib/jetstreamer/horizon266-window-115002263-bridge-terminal-v1/evidence/terminal-evidence.json",
             "7kSP4Ua3n39nQpXxsgTUBtx8YeN2Reg1fvCdXp4ApWhv",
         ),
+        unit if unit == EXTENSION_115013869.unit => (
+            None,
+            "/var/lib/jetstreamer/horizon266-window-115013869-extension-terminal-v1/evidence/terminal-evidence.json",
+            "AkwU15QTVV3SPLkY4d2Vhv8TUo9JwVm5uWnAbqZxRq7N",
+        ),
         unit if unit == EXTENSION_115008107.unit => (
             None,
             "/var/lib/jetstreamer/horizon266-window-115008107-extension-terminal-v1/evidence/terminal-evidence.json",
@@ -1539,11 +1557,11 @@ impl Focused {
     }
 
     pub(super) fn is_sibling_guard_window_266(&self) -> bool {
-        [NEXT_HOURLY_266.unit, WINDOW_114961313.unit, WINDOW_114966869.unit, WINDOW_114971743.unit, WINDOW_114977106.unit, WINDOW_114982600.unit, WINDOW_114988960.unit, WINDOW_114995346.unit, BRIDGE_115002263.unit, EXTENSION_115008107.unit].contains(&self.unit)
+        [NEXT_HOURLY_266.unit, WINDOW_114961313.unit, WINDOW_114966869.unit, WINDOW_114971743.unit, WINDOW_114977106.unit, WINDOW_114982600.unit, WINDOW_114988960.unit, WINDOW_114995346.unit, BRIDGE_115002263.unit, EXTENSION_115008107.unit, EXTENSION_115013869.unit].contains(&self.unit)
     }
 
     pub(super) fn uses_retained_bootstrap_266(&self) -> bool {
-        [BRIDGE_115002263.unit, EXTENSION_115008107.unit].contains(&self.unit)
+        [BRIDGE_115002263.unit, EXTENSION_115008107.unit, EXTENSION_115013869.unit].contains(&self.unit)
     }
 
     pub(super) fn is_following_window_266(&self) -> bool {
@@ -1615,7 +1633,7 @@ impl Focused {
                 "foundation-epoch266-next-window-bootstrap-private-custody-v1",
                 Some(("1641767214660434", 15_842_297_251_u64)),
             )
-        } else if [WINDOW_114995346.unit, BRIDGE_115002263.unit, EXTENSION_115008107.unit].contains(&self.unit) {
+        } else if [WINDOW_114995346.unit, BRIDGE_115002263.unit, EXTENSION_115008107.unit, EXTENSION_115013869.unit].contains(&self.unit) {
             (
                 WINDOW_114995346_CUSTODY,
                 "foundation-epoch266-next-window-bootstrap-private-custody-v1",
@@ -1712,6 +1730,17 @@ impl Focused {
                 ensure!(profile["node_plan_inputs"]["source_window"] == json!(extension),
                     "epoch 266 extension profile changed");
                 json!(previous.sha256)
+            } else if self.unit == EXTENSION_115013869.unit {
+                let extension = window266_next::next_extension_source()?;
+                let inputs = extension.sealed()?;
+                let (previous, original) = window266_next::extension_source()?;
+                ensure!(
+                    profile["node_plan_inputs"]["source_window"] == json!(extension)
+                        && inputs["predecessor_source"] == json!(previous)
+                        && inputs["retained_source_window"] == previous.sealed()?["retained_source_window"],
+                    "epoch 266 next extension profile changed"
+                );
+                json!(original.sha256)
             } else if self.unit == BRIDGE_115002263.unit {
                 let bridge = window266_next::bridge_source()?;
                 ensure!(profile["node_plan_inputs"]["source_window"] == json!(bridge), "epoch 266 bridge profile changed");
