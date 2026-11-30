@@ -5,6 +5,9 @@ use horizon_singleton211_launch::native262::foundation_roster::holding260::{
 };
 use std::os::unix::fs::DirBuilderExt;
 
+#[path = "holding_foundation_bootstrap260_recheck.rs"]
+mod recheck;
+
 const CHECK: &str = "holding-foundation-260-bootstrap-check";
 const TMPFS: &str = "/tmp/foundation-260-bootstrap-custody";
 const PRODUCER: &str = "horizon-qualify-260-singleton-v1.service";
@@ -59,7 +62,7 @@ fn binding((path, sha): (&str, &str)) -> Bound {
 }
 
 pub(super) fn command(action: &str) -> bool {
-    matches!(action, CHECK | PARK)
+    matches!(action, CHECK | PARK | recheck::ACTION)
 }
 
 #[derive(Deserialize)]
@@ -285,7 +288,38 @@ fn intent(wire_sha: &str, bytes: u64) -> Result<(String, Value)> {
     ))
 }
 
+fn intent_binding(sha: &str, length: u64) -> Result<Bound> {
+    let (name, document) = intent(sha, length)?;
+    let mut bytes = serde_json::to_vec_pretty(&document)?;
+    bytes.push(b'\n');
+    Ok(Bound {
+        path: Path::new(STATE).join("receipts").join(name),
+        sha256: hex_lower(&Sha256::digest(bytes)),
+    })
+}
+
+fn retained_key() -> Result<Value> {
+    let key = openpgp::key_file(Path::new(ROOT), KEY_FILE, false)?;
+    let before = Stamp::of(&key.symlink_metadata()?);
+    let bytes = read_stable_bounded(&key, 65, "epoch 260 retained custody key")?;
+    ensure!(
+        before == Stamp::of(&key.symlink_metadata()?),
+        "epoch 260 retained key changed during read"
+    );
+    Ok(json!({"path":key,"identity":before,"sha256":hex_lower(&Sha256::digest(bytes))}))
+}
+
+fn encrypted_manifest(etag: &str, length: u64, wire_sha: &str) -> Value {
+    json!({"schema":"foundation-epoch260-encrypted-bootstrap-manifest-v1","epoch":260,
+        "snapshot_slot":SLOT,"generation":GENERATION,"versioned_uri":URI,"source":binding(STAGED),
+        "format":FORMAT,"plaintext_length":BYTES,"plaintext_sha256":SHA,
+        "object_key":object_key(),"object_etag":etag,"ciphertext_length":length,"ciphertext_sha256":wire_sha})
+}
+
 pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> {
+    if action == recheck::ACTION {
+        return recheck::run(value, spec).await;
+    }
     let plan: Plan = serde_json::from_value(value)?;
     ensure!(
         command(action)
@@ -350,35 +384,16 @@ pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> 
             receipt(&name, &doc)?;
             Ok(())
         },
-        |sha, len| {
-            let (name, doc) = intent(sha, len)?;
-            let mut bytes = serde_json::to_vec_pretty(&doc)?;
-            bytes.push(b'\n');
-            Ok(Bound {
-                path: Path::new(STATE).join("receipts").join(name),
-                sha256: hex_lower(&Sha256::digest(&bytes)),
-            })
-        },
+        intent_binding,
         stamp,
     )
     .await?;
-    let retained_key = openpgp::key_file(Path::new(ROOT), KEY_FILE, false)?;
-    let key_identity = Stamp::of(&retained_key.symlink_metadata()?);
-    let key_digest = hex_lower(&Sha256::digest(read_stable_bounded(
-        &retained_key,
-        65,
-        "epoch 260 retained custody key",
-    )?));
+    let retained_key = retained_key()?;
     ensure!(
-        Stamp::of(&retained_key.symlink_metadata()?) == key_identity
-            && closed_source()? == before
-            && available(Path::new(FILE))? >= floor,
-        "epoch 260 custody key, bootstrap, consumers or protected disk changed during custody"
+        closed_source()? == before && available(Path::new(FILE))? >= floor,
+        "epoch 260 bootstrap, consumers or protected disk changed during custody"
     );
-    let manifest = json!({"schema":"foundation-epoch260-encrypted-bootstrap-manifest-v1","epoch":260,
-        "snapshot_slot":SLOT,"generation":GENERATION,"versioned_uri":URI,"source":binding(STAGED),
-        "format":FORMAT,"plaintext_length":BYTES,"plaintext_sha256":SHA,
-        "object_key":key,"object_etag":remote.etag,"ciphertext_length":remote.length,"ciphertext_sha256":wire_sha});
+    let manifest = encrypted_manifest(&remote.etag, remote.length, &wire_sha);
     let bytes = serde_json::to_vec(&manifest)?;
     let manifest_sha = hex_lower(&Sha256::digest(&bytes));
     let marker = manifest_key(&manifest_sha)?;
@@ -389,7 +404,7 @@ pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> 
             "schema":"foundation-epoch260-encrypted-bootstrap-custody-v1","epoch":260,"plan":spec,
             "admission":admission,"launch":launch,"source_identity":before,"remote_bucket":BUCKET,"manifest":manifest,
             "manifest_key":marker,"manifest_sha256":manifest_sha,"invocation_id":env::var("INVOCATION_ID")?,
-            "retained_key":{"path":retained_key,"identity":key_identity,"sha256":key_digest},
+            "retained_key":retained_key,
             "retained_terminal":binding(TERMINAL),"guard_drain":binding(DRAIN),"published":binding(PUBLISHED),
             "remote_ciphertext_sha256_verified":true,"remote_authenticated_decryption_verified":true,
             "restored_plaintext_reread_verified":true,"local_source_revalidated":true,

@@ -167,6 +167,43 @@ pub(super) struct Park<'a> {
     pub(super) format: &'a str,
 }
 
+/// Re-read the holding owner, content-addressed manifest and current ciphertext identity.
+pub(super) async fn authenticated_head(
+    client: &Client,
+    custody: &Value,
+    key: &str,
+    length: u64,
+    wire_sha: &str,
+    etag: &str,
+) -> Result<RemoteArchive> {
+    let bytes = serde_json::to_vec(&custody["manifest"])?;
+    let sha = hex_lower(&Sha256::digest(&bytes));
+    let marker = manifest_key(&sha)?;
+    ensure!(
+        custody["manifest_key"] == marker && custody["manifest_sha256"] == sha,
+        "private holding manifest address differs from the custody receipt"
+    );
+    let owner = get_mutable_object(client, BUCKET, &format!("{}owner.json", host::PREFIX))
+        .await?
+        .context("missing Foundation holding owner")?;
+    ensure!(
+        owner.bytes == owner_bytes()?,
+        "foreign Foundation holding owner"
+    );
+    let observed = get_mutable_object(client, BUCKET, &marker)
+        .await?
+        .context("missing authenticated Foundation holding manifest")?;
+    ensure!(
+        observed.bytes == bytes,
+        "authenticated holding manifest differs"
+    );
+    let head = head_archive(client, BUCKET, key)
+        .await?
+        .context("missing authenticated Foundation holding ciphertext")?;
+    remote_matches(&head, key, length, wire_sha, Some(etag))?;
+    Ok(head)
+}
+
 /// Create an encrypted object without clobbering, then independently restore
 /// and rehash its plaintext through the pinned authenticated R2 read path.
 pub(super) async fn park(

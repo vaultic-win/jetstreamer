@@ -1,7 +1,6 @@
 //! Retire the closed epoch 271 partial after exact encrypted custody.
 use super::super::{retirement, runner};
 use super::*;
-use std::process::Command;
 
 const CHECK: &str = "holding-foundation-271-partial-check-retire";
 const APPLY: &str = "holding-foundation-271-partial-retire";
@@ -37,46 +36,7 @@ fn key_binding() -> Bound {
 }
 
 fn park_terminal() -> Result<Value> {
-    let state = closure::properties(UNIT, PARK_IID, true)?;
-    ensure!(
-        state["ActiveState"] == "inactive"
-            && state["SubState"] == "dead"
-            && state["Result"] == "success"
-            && state["ExecMainStatus"] == "0"
-            && !Path::new("/sys/fs/cgroup/system.slice")
-                .join(UNIT)
-                .try_exists()?,
-        "epoch 271 custody must exit successfully and drain before retirement"
-    );
-    let output = Command::new("/usr/bin/journalctl")
-        .args([
-            "-b",
-            "--no-pager",
-            "--quiet",
-            "-o",
-            "json",
-            "_PID=1",
-            "_UID=0",
-            &format!("UNIT={UNIT}"),
-            &format!("INVOCATION_ID={PARK_IID}"),
-            "MESSAGE_ID=7ad2d189f7e94e70a38c781354912448",
-        ])
-        .output()?;
-    ensure!(
-        output.status.success(),
-        "cannot inspect epoch 271 custody PID 1 exit"
-    );
-    let event: Value = serde_json::from_slice(&output.stdout)
-        .context("missing exact epoch 271 custody success in PID 1 journal")?;
-    ensure!(
-        event["UNIT"] == UNIT
-            && event["INVOCATION_ID"] == PARK_IID
-            && event["_PID"] == "1"
-            && event["_UID"] == "0"
-            && event["__CURSOR"].as_str().is_some(),
-        "foreign epoch 271 custody terminal event"
-    );
-    Ok(event)
+    closure::successful_drained_service(UNIT, PARK_IID)
 }
 
 fn verify_key(launch: &Value) -> Result<()> {
@@ -152,14 +112,7 @@ async fn authenticate(client: &Client, custody: &Value, launch: &Value) -> Resul
     let etag = manifest["object_etag"]
         .as_str()
         .context("missing ciphertext ETag")?;
-    let payload = serde_json::to_vec(manifest)?;
-    let sha = hex_lower(&Sha256::digest(&payload));
-    let marker = manifest_key(&sha)?;
     let key = object_key();
-    ensure!(
-        custody["manifest_key"] == marker && custody["manifest_sha256"] == sha,
-        "epoch 271 manifest address differs from its custody receipt"
-    );
     let (name, record) = intent(&key, wire_sha, length)?;
     let mut bytes = serde_json::to_vec_pretty(&record)?;
     bytes.push(b'\n');
@@ -168,24 +121,8 @@ async fn authenticate(client: &Client, custody: &Value, launch: &Value) -> Resul
         &name,
         &hex_lower(&Sha256::digest(bytes)),
     ))?;
-    let owner = get_mutable_object(client, BUCKET, &format!("{}owner.json", host::PREFIX))
-        .await?
-        .context("missing Foundation holding owner")?;
-    ensure!(
-        owner.bytes == owner_bytes()?,
-        "foreign Foundation holding owner"
-    );
-    let observed = get_mutable_object(client, BUCKET, &marker)
-        .await?
-        .context("missing epoch 271 holding manifest")?;
-    ensure!(
-        observed.bytes == payload,
-        "authenticated epoch 271 manifest differs"
-    );
-    let head = head_archive(client, BUCKET, &key)
-        .await?
-        .context("missing epoch 271 ciphertext")?;
-    remote_matches(&head, &key, length, wire_sha, Some(etag))
+    openpgp::authenticated_head(client, custody, &key, length, wire_sha, etag).await?;
+    Ok(())
 }
 
 fn expected_identity(closed: &Value) -> Result<(Stamp, u64)> {

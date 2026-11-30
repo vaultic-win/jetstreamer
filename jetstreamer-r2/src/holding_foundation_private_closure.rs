@@ -193,6 +193,55 @@ pub(super) fn properties(unit: &str, iid: &str, pinned_history: bool) -> Result<
         &o.stderr,
     )
 }
+
+pub(super) fn successful_drained_service(unit: &str, iid: &str) -> Result<Value> {
+    let state = properties(unit, iid, true)?;
+    ensure!(
+        state["ActiveState"] == "inactive"
+            && state["SubState"] == "dead"
+            && state["Result"] == "success"
+            && state["ExecMainStatus"] == "0"
+            && !Path::new("/sys/fs/cgroup/system.slice")
+                .join(unit)
+                .try_exists()?,
+        "{unit} must exit successfully and drain"
+    );
+    const SUCCESS: &str = "7ad2d189f7e94e70a38c781354912448";
+    let output = Command::new("/usr/bin/journalctl")
+        .args([
+            "-b",
+            "--quiet",
+            "--no-pager",
+            "--lines=2",
+            "-o",
+            "json",
+            "_PID=1",
+            "_UID=0",
+        ])
+        .arg(format!("UNIT={unit}"))
+        .arg(format!("INVOCATION_ID={iid}"))
+        .arg(format!("MESSAGE_ID={SUCCESS}"))
+        .output()?;
+    ensure!(
+        output.status.success(),
+        "cannot inspect PID 1 exit for {unit}"
+    );
+    let event: Value = serde_json::from_slice(&output.stdout)
+        .with_context(|| format!("missing unique PID 1 success for {unit} invocation {iid}"))?;
+    ensure!(
+        event["UNIT"] == unit
+            && event["INVOCATION_ID"] == iid
+            && event["MESSAGE_ID"] == SUCCESS
+            && event["_PID"] == "1"
+            && event["_UID"] == "0"
+            && event["__CURSOR"]
+                .as_str()
+                .is_some_and(|cursor| !cursor.is_empty()),
+        "foreign custody terminal event for {unit}"
+    );
+    Ok(event)
+}
+
 fn actors(c: &Closure, history: &BTreeSet<String>) -> Result<Value> {
     let mut result = serde_json::Map::new();
     for (name, iid) in &c.terminal_units {
