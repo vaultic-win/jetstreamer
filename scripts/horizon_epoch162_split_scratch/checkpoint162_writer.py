@@ -89,7 +89,7 @@ def writer(files, old, target, number, owner, active, ready, revision, c):
         "    "+modules.replace(prev+"_bindings", name+"_bindings")])
     transition_name = f"transition_v{number+1}.py"
     next_transition = transition(files, c, number, owner, ready["package"], active["ready"]["sha256"])
-    if c.name in ("fifteenth", "sixteenth", "seventeenth"):
+    if c.name in ("fifteenth", "sixteenth", "seventeenth", "eighteenth"):
         point = "    fleet = checked(head)"
         verify = ""
         if c.name == "fifteenth":
@@ -136,7 +136,7 @@ def writer(files, old, target, number, owner, active, ready, revision, c):
         need(n == 1, "different writer cutover "+key)
     before = bind(bind(ready["old_owner"])["ready"])["package"]
     cut = one(cut, before["sha256"], ready["package"]["sha256"])
-    if c.name in ("fifteenth", "sixteenth", "seventeenth") and "publication172" in ready:
+    if c.name in ("fifteenth", "sixteenth", "seventeenth", "eighteenth") and "publication172" in ready:
         sample = f"publication172=transition_v{number+1}.publisher172()"
         if sample not in cut:
             point = f"publication167=transition_v{number+1}.adopt167_169.current(fleet)"
