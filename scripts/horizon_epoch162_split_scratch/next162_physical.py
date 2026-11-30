@@ -11,7 +11,7 @@ import sys
 import time
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "horizon_epoch170_checkpoint_suffix"))
+sys.path[:0] = [str(HERE), str(HERE.parent / "horizon_epoch170_checkpoint_suffix")]
 
 from following_prepare import need, read, reference
 
