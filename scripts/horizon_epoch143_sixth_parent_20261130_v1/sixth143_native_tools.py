@@ -61,7 +61,7 @@ def source_plan(source):
                 compiler=recipe["compiler_sha256"],externs=recipe["externs"])
 
 
-def finish(api, root, plan):
+def finish(api, root, plan, *, output=OUTPUT):
     ticket = reference(root/"BOOKING.json")
     booking = read(ticket)
     data = read(reference(root/"BUILD.json"))
@@ -73,10 +73,10 @@ def finish(api, root, plan):
     members = {}
     for name, pin in data["outputs"].items():
         dest = root/name
-        need(pin == reference(dest), "changed sixth native output " + name)
+        need(pin == reference(dest), "changed native output " + name)
         members[name] = dest, 0o555
     members["BUILD.json"] = root/"BUILD.json", 0o444
-    return seal(OUTPUT, members, BASE/"NATIVE_TOOLS_PLAN.json")
+    return seal(output, members, output.parent/"NATIVE_TOOLS_PLAN.json")
 
 
 def book(source):
@@ -115,12 +115,18 @@ def book(source):
 
 
 def worker(pin):
+    return build_tools(pin, base=BASE, unit_prefix=UNIT, operator=Path(__file__).resolve(),
+                       recipe=source_plan, revision=REVISION,
+                       guard_test="sixth_hourly_143_guard_requires_its_own_tree_and_receipts")
+
+
+def build_tools(pin, *, base, unit_prefix, operator, recipe, revision, guard_test):
     booking=read(pin)
     root=Path(pin["path"]).parent
     unit=booking["unit"]
-    need(root.parent==BASE and root.name=="native-tools-"+unit[len(UNIT):-8] and
-         re.fullmatch(UNIT+r"[0-9]+\.service",unit) and booking["quote"]["fits"]
-         and booking["operator"]==reference(Path(__file__).resolve()),"foreign native build ticket")
+    need(root.parent==base and root.name=="native-tools-"+unit[len(unit_prefix):-8] and
+         re.fullmatch(unit_prefix+r"[0-9]+\.service",unit) and booking["quote"]["fits"]
+         and booking["operator"]==reference(operator),"foreign native build ticket")
     iid=os.environ["INVOCATION_ID"]
     group=Path("/sys/fs/cgroup/system.slice")/unit
     need(Path("/proc/self/cgroup").read_text().strip()=="0::/system.slice/"+unit and re.fullmatch("[0-9a-f]{32}",iid),
@@ -133,7 +139,7 @@ def worker(pin):
              "different compiler filesystem for "+str(path))
     plan=booking["plan"]
     source=Path(plan["source"])
-    need(source_plan(source)==plan,"compiler source changed after booking")
+    need(recipe(source)==plan,"compiler source changed after booking")
     os.chdir("/tmp")
     tests,outputs,actual={},{},{}
     for cmd in plan["commands"]:
@@ -160,11 +166,12 @@ def worker(pin):
         with log.open("xb") as out:
             result=subprocess.run(cmd,env=dict(os.environ,TMPDIR=str(scratch)),stdout=out,stderr=subprocess.STDOUT)
         body=log.read_text()
-        case="hourly_143_uses_exact_plan_and_private_run" if name=="next-gate-tests" else "sixth_hourly_143_guard_requires_its_own_tree_and_receipts"
+        case="hourly_143_uses_exact_plan_and_private_run" if name=="next-gate-tests" else guard_test
         need(result.returncode==0 and case+" ... ok" in body and "0 failed" in body,"native tests failed; see "+str(log))
         tests[name]=reference(log)
-    need({GATE,GUARD}.issubset(actual) and set(outputs)=={"hold","guard"} and len(tests)==2,"incomplete sixth tool pair")
-    return save(root/"BUILD.json",dict(booking=pin,invocation=iid,source=REVISION,compiled_inputs=actual,
+    need({GATE,GUARD}.issubset(actual) and set(outputs)=={"hold","guard"} and len(tests)==2,"incomplete hourly 143 tool pair")
+    need(plan.get("compiled_members", sorted(actual)) == sorted(actual), "different native compiler input closure")
+    return save(root/"BUILD.json",dict(booking=pin,invocation=iid,source=revision,compiled_inputs=actual,
                 tests=tests,outputs=outputs,producer_started=False))
 
 
