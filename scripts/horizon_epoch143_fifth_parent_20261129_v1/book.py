@@ -17,7 +17,7 @@ import time
 
 RT = Path('/var/lib/jetstreamer/horizon_runtime_data')
 SCOPE = RT / 'epoch143-fifth-hourly-20261129-v1'
-OP = SCOPE / 'parent-operator-v4'
+OP = SCOPE / 'parent-operator-v5'
 STAGE = SCOPE / 'parent-build-v1'
 PRICER = RT / 'epoch169-from-73286733-20261129-v1/input-operator-v1'
 SERIAL = Path('/run/lock/horizon-epoch140-suffix-compiler.lock')
