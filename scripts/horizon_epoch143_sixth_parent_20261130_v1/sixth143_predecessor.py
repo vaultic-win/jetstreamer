@@ -41,13 +41,13 @@ def plan():
         span=[BOOT+1,LAST],runtime_profile='solana-v1.4.25',publication_authorized=False,resource_credit_bytes=0)
 
 
-def drained(unit):
+def drained(unit,slice_name="system.slice"):
     keys='Id,ActiveState,ControlGroup,MainPID,ControlPID,Job'
     raw=subprocess.check_output(['systemctl','show','--all','-p',keys,unit],text=True,timeout=12)
     state=dict(s.split('=',1) for s in raw.splitlines())
     need(state['Id']==unit and state['ActiveState'] in ('inactive','failed') and not state['Job']
          and not state.get('ControlGroup') and state.get('MainPID','0')==state.get('ControlPID','0')=='0'
-         and not Path('/sys/fs/cgroup/system.slice',unit).exists(),'undrained '+unit)
+         and not Path('/sys/fs/cgroup',slice_name,unit).exists(),'undrained '+unit)
     return state
 
 
@@ -59,6 +59,7 @@ def journal(entries):
 def closed(scope):
     armed=read(scope['native_hook']); actor=read(scope['producer']); launch=read(scope['scope'])
     unit=actor['unit']; boot=actor['boot_id'].replace('-','')
+    need(Path(scope['exit_path']).is_file(),'fifth replay has no native exit receipt yet')
     raw=reference(Path(scope['exit_path'])); native=read(raw); monitor=native['monitor']
     need(native['schema']=='horizon-143-fifth-hourly-manager-exit-v1' and native['producer']==scope['producer']
          and native['operator']==armed['operator'] and native['progress']==armed['bindings']['progress']
@@ -107,7 +108,7 @@ def attest(scope, closure, root, intent):
     booked=read(intent); unit=booked['unit']; api=adapter()
     event=api['successful'](unit)
     need(event['UNIT']==unit and event['MESSAGE_ID']==SUCCESS and closed(scope)==closure,'predecessor or reader changed')
-    drained(unit)
+    drained(unit,'horizonaudit.slice')
     report=reference(root/'VALIDATION.json'); body=read(report)
     archive=Path(scope['archive']); manifest=Path(scope['manifest'])
     checks={ 'schema':'jetstreamer-focused-qualification-artifact-validation-v1','validation':'pass','epoch':143,
