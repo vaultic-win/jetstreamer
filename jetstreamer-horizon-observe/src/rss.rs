@@ -6,6 +6,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::Path,
+    time::Duration,
 };
 use std::{fmt, io};
 
@@ -401,8 +402,15 @@ pub(crate) fn capture(cgroup: &Path, group: &Path) -> Report {
 // Retry a complete host census only for transient disappearance or positively
 // detected identity/membership churn. Failed attempts contribute no partial sum.
 // This is bounded work inside one observation, never a new campaign sample.
-fn host_resident_attempts(mut attempt: impl FnMut() -> Result<Value>) -> Value {
-    const MAX_ATTEMPTS: usize = 3;
+fn host_resident_attempts(
+    mut attempt: impl FnMut() -> Result<Value>,
+    mut wait: impl FnMut(Duration),
+) -> Value {
+    // Busy services can create several consecutive waves of short-lived
+    // processes. Give them time to drain without leaving this observation
+    // or using partial measurements from any failed census.
+    const RETRY_DELAY_MS: [u64; 4] = [250, 500, 1000, 2000];
+    const MAX_ATTEMPTS: usize = RETRY_DELAY_MS.len() + 1;
     let mut failures = Vec::new();
     for number in 1..=MAX_ATTEMPTS {
         match attempt() {
@@ -422,6 +430,7 @@ fn host_resident_attempts(mut attempt: impl FnMut() -> Result<Value>) -> Value {
                         "error":failures.last(),"census_attempts":number,
                         "discarded_attempt_errors":failures});
                 }
+                wait(Duration::from_millis(RETRY_DELAY_MS[number - 1]));
             }
         }
     }
@@ -429,19 +438,27 @@ fn host_resident_attempts(mut attempt: impl FnMut() -> Result<Value>) -> Value {
 }
 
 pub(crate) fn host_resident() -> Value {
-    host_resident_attempts(|| {
-        let report = capture_processes(
-            Path::new("/sys/fs/cgroup"),
-            Path::new("/"),
-            Path::new("/proc"),
-            true,
-        )?;
-        let kernel = kernel_bytes(&fs::read_to_string("/proc/meminfo")?)?;
-        Ok(serde_json::json!({"status":"observed","rss":report,
-            "kernel_components_bytes":kernel,"scope":"entire visible cgroup hierarchy",
-            "accounting_basis":"process RSS plus Slab,KernelStack,PageTables,Percpu; unmapped file cache excluded",
-            "shared_pages_may_be_counted_per_process":true,"admission_authorized":false}))
-    })
+    host_resident_attempts(
+        || {
+            let report = capture_processes(
+                Path::new("/sys/fs/cgroup"),
+                Path::new("/"),
+                Path::new("/proc"),
+                true,
+            )?;
+            let kernel = kernel_bytes(&fs::read_to_string("/proc/meminfo")?)?;
+            Ok(serde_json::json!({
+                "status": "observed",
+                "rss": report,
+                "kernel_components_bytes": kernel,
+                "scope": "entire visible cgroup hierarchy",
+                "accounting_basis": "process RSS plus Slab,KernelStack,PageTables,Percpu; unmapped file cache excluded",
+                "shared_pages_may_be_counted_per_process": true,
+                "admission_authorized": false
+            }))
+        },
+        std::thread::sleep,
+    )
 }
 
 fn kernel_bytes(text: &str) -> Result<BTreeMap<String, u64>> {
@@ -479,6 +496,10 @@ fn kernel_bytes(text: &str) -> Result<BTreeMap<String, u64>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn capture_without_wait(attempt: impl FnMut() -> Result<Value>) -> Value {
+        host_resident_attempts(attempt, |_| {})
+    }
     #[test]
     fn sampled_process_binding_requires_unique_positive_identity_and_stable_census() {
         let mut report = Report::test_process(42, 123);
@@ -531,7 +552,7 @@ mod tests {
         fs::write(cg.join("cgroup.procs"), "7\n8\n").unwrap();
         fixture_process(&proc_root, 7, 10);
         let mut calls = 0;
-        let result = host_resident_attempts(|| {
+        let result = capture_without_wait(|| {
             calls += 1;
             if calls == 2 {
                 // Simulate a now-complete new census: the retry must read both
@@ -567,7 +588,7 @@ mod tests {
         fs::write(root.join("stat"), stat.replacen(") S ", ") Z ", 1)).unwrap();
         fs::write(root.join("status"), "Pid: 8\nTgid: 8\n").unwrap();
         let mut calls = 0;
-        let result = host_resident_attempts(|| {
+        let result = capture_without_wait(|| {
             calls += 1;
             if calls == 2 {
                 fixture_process(&proc_root, 8, 12);
@@ -607,7 +628,7 @@ mod tests {
         .unwrap();
         fs::write(root.join("status"), "Pid: 8\nTgid: 8\n").unwrap();
         let mut attempts = 0;
-        let result = host_resident_attempts(|| {
+        let result = capture_without_wait(|| {
             attempts += 1;
             if attempts == 2 {
                 fixture_process(&proc_root, 8, 12);
@@ -626,7 +647,7 @@ mod tests {
         // A missing field from a stable, non-exiting process remains a hard
         // failure, with enough evidence to diagnose it from the saved receipt.
         fs::write(root.join("status"), "Pid: 8\nTgid: 8\n").unwrap();
-        let result = host_resident_attempts(|| {
+        let result = capture_without_wait(|| {
             process_status(&root, 8, 12, true)?;
             unreachable!()
         });
@@ -647,7 +668,7 @@ mod tests {
         fixture_process(temp.path(), 7, 10);
         let root = temp.path().join("7");
         fs::write(root.join("status"), "Pid: 7\nTgid: 7\n").unwrap();
-        let result = host_resident_attempts(|| {
+        let result = capture_without_wait(|| {
             process_status(&root, 7, 10, true)?;
             unreachable!()
         });
@@ -667,7 +688,7 @@ mod tests {
                 stat.replacen(") S ", &format!(") {state} "), 1),
             )
             .unwrap();
-            let result = host_resident_attempts(|| {
+            let result = capture_without_wait(|| {
                 process_status(&root, 7, 10, true)?;
                 unreachable!()
             });
@@ -700,22 +721,45 @@ mod tests {
     #[test]
     fn host_churn_retry_is_bounded_and_keeps_every_failure() {
         let mut calls = 0;
-        let result = host_resident_attempts(|| {
+        let result = capture_without_wait(|| {
             calls += 1;
             Err(CensusChurn("RSS process census changed").into())
         });
-        assert_eq!(calls, 3);
+        assert_eq!(calls, 5);
         assert_eq!(result["status"], "unavailable");
         assert_eq!(
             result["discarded_attempt_errors"].as_array().unwrap().len(),
-            3
+            5
         );
         assert!(result.get("rss").is_none());
-        let result = host_resident_attempts(|| {
+        let result = capture_without_wait(|| {
             Err(io::Error::from(io::ErrorKind::NotFound)).context("fixture missing stat")
         });
-        assert_eq!(result["census_attempts"], 3);
+        assert_eq!(result["census_attempts"], 5);
         assert_eq!(result["status"], "unavailable");
+    }
+
+    #[test]
+    fn host_backs_off_between_complete_censuses_on_transient_churn() {
+        let mut calls = 0;
+        let mut delays = Vec::new();
+        let result = host_resident_attempts(
+            || {
+                calls += 1;
+                if calls <= 4 {
+                    return Err(CensusChurn("RSS process census changed").into());
+                }
+                Ok(serde_json::json!({"status":"observed", "rss":{"aggregate_rss_bytes":512}}))
+            },
+            |delay| delays.push(delay.as_millis()),
+        );
+        assert_eq!(delays, [250, 500, 1000, 2000]);
+        assert_eq!(result["census_attempts"], 5);
+        assert_eq!(result["rss"]["aggregate_rss_bytes"], 512);
+        assert_eq!(
+            result["discarded_attempt_errors"].as_array().unwrap().len(),
+            4
+        );
     }
 
     #[test]
@@ -726,7 +770,7 @@ mod tests {
             anyhow::anyhow!("RSS process left its lane"),
         ] {
             let mut error = Some(error);
-            let result = host_resident_attempts(|| Err(error.take().expect("must not retry")));
+            let result = capture_without_wait(|| Err(error.take().expect("must not retry")));
             assert_eq!(result["census_attempts"], 1);
             assert_eq!(result["status"], "unavailable");
         }
