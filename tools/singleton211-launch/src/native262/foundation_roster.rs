@@ -21,7 +21,7 @@ mod replay260;
 mod replay263;
 mod replay296;
 use focused::{
-    BRIDGE_115002263,
+    BRIDGE_115002263, EXTENSION_115008107,
     ADJACENT_230, FEATURE_296, FIRST_7871_230, FOLLOWING_REPLAY_230, FOLLOWING_REPLAY_230_EXCLUSIVE, FOLLOWING_WINDOW_266, FOLLOWING_WINDOW_266_RETRY, GAP_230, HOURLY_230, LOADER_296, NEXT_V1627_230, OVERLAP_266,
     NEXT_HOURLY_266, NEXT_HOURLY_266_EXCLUSIVE, OVERLAP_266_EXCLUSIVE, PREDECESSOR_266, RESTORE_258, RESTORE_260, RETRY_NEXT_V1627_230, SCOPES, SECOND_HOURLY_230,
     SUCCESSOR_REPLAY_230, SUCCESSOR_WINDOW_266, WINDOW_266,
@@ -2245,6 +2245,12 @@ fn measure(
         }
         _ => None,
     };
+    let extension_266_drain = match &quote {
+        Some(Quote::Focused(spec, _)) if spec.unit == EXTENSION_115008107.unit => {
+            Some(window266_next::extension_predecessor(n)?)
+        }
+        _ => None,
+    };
     let tail_build_271 = matches!(&quote, Some(Quote::VerificationTailBuild271(_)));
     let tail_custody_271 = matches!(&quote, Some(Quote::VerificationTailCustody271(_)));
     let following_266_drain = if following_266_replay
@@ -2702,7 +2708,7 @@ fn measure(
         closed_predecessor_266 = Some((rows.remove(index), proof));
     }
     if quote.is_some() && !live_replays.contains_key(&266) {
-        for spec in [&WINDOW_266, &SUCCESSOR_WINDOW_266, &FOLLOWING_WINDOW_266_RETRY, &NEXT_HOURLY_266, &WINDOW_114961313, &WINDOW_114966869, &WINDOW_114971743, &WINDOW_114977106, &WINDOW_114982600, &WINDOW_114988960, &WINDOW_114995346, &BRIDGE_115002263] {
+        for spec in [&WINDOW_266, &SUCCESSOR_WINDOW_266, &FOLLOWING_WINDOW_266_RETRY, &NEXT_HOURLY_266, &WINDOW_114961313, &WINDOW_114966869, &WINDOW_114971743, &WINDOW_114977106, &WINDOW_114982600, &WINDOW_114988960, &WINDOW_114995346, &BRIDGE_115002263, &EXTENSION_115008107] {
             if let Some(index) = rows.iter().position(|row| {
                 row["epoch"] == 266 && row["producer"]["Id"] == spec.unit
             }) && let Some(proof) = focused::window_266_drained(n, spec, Some(&rows[index]))?
@@ -2980,7 +2986,7 @@ fn measure(
             replay296::verify_cpu_group(window266_next::OVERLAP_CPU, &bridge_overlap_group)?;
             &bridge_overlap_group
         }
-        Some(Quote::Focused(spec, _)) if spec.unit == BRIDGE_115002263.unit => {
+        Some(Quote::Focused(spec, _)) if spec.uses_retained_bootstrap_266() => {
             replay296::verify_cpu_group(spec.cpus, &next_window_266_group)?;
             &next_window_266_group
         }
@@ -3122,7 +3128,7 @@ fn measure(
                 "epoch {epoch} overlaps the epoch 266 next hourly window's physical cores"
             );
         }
-        if replay.unit == BRIDGE_115002263.unit {
+        if [BRIDGE_115002263.unit, EXTENSION_115008107.unit].contains(&replay.unit) {
             replay296::verify_cpu_group(BRIDGE_115002263.cpus, &next_window_266_group)?;
             ensure!(
                 exclusive.is_disjoint(&next_window_266_group),
@@ -3786,6 +3792,7 @@ fn measure(
         "active_window_114988960_registration":live_replays.get(&266).filter(|replay| replay.unit == WINDOW_114988960.unit).map(|replay| &replay.reference),
         "active_window_114995346_registration":live_replays.get(&266).filter(|replay| replay.unit == WINDOW_114995346.unit).map(|replay| &replay.reference),
         "active_window_115002263_bridge_registration":live_replays.get(&266).filter(|replay| replay.unit == BRIDGE_115002263.unit).map(|replay| &replay.reference),
+        "active_window_115008107_extension_registration":live_replays.get(&266).filter(|replay| replay.unit == EXTENSION_115008107.unit).map(|replay| &replay.reference),
         "active_following_window_266_registration":live_replays.get(&266).filter(|replay| [FOLLOWING_WINDOW_266.unit, FOLLOWING_WINDOW_266_RETRY.unit].contains(&replay.unit)).map(|replay| &replay.reference),
         "active_interval_141_launch":active_interval_141.iter().find(|interval| interval.ordinal() <= 3).map(|interval| &interval.launch),
         "active_interval_141_fourth_launch":active_interval_141.iter().find(|interval| interval.ordinal() == 4).map(|interval| &interval.launch),
@@ -4168,6 +4175,14 @@ fn measure(
                 binding["predecessor_drain"] = json!(drain);
                 binding["guard_cpu"] = json!(window266_next::GUARD_CPU);
             }
+            if let Some(drain) = &extension_266_drain {
+                ensure!(
+                    &window266_next::extension_predecessor(n)? == drain,
+                    "epoch 266 extension checkpoints changed during admission pricing"
+                );
+                binding["predecessor_drain"] = json!(drain);
+                binding["guard_cpu"] = json!(window266_next::GUARD_CPU);
+            }
             if following_266_replay {
                 let drain = following_266_drain.as_ref().context("missing following window predecessor")?;
                 ensure!(
@@ -4395,6 +4410,7 @@ pub fn run() -> Result<()> {
                         | "--window-114988960-quote"
                         | "--window-114995346-quote"
                         | "--window-115002263-bridge-quote"
+                        | "--window-115008107-extension-quote"
                         | "--verify266-bridge-overlap-quote"
                         | "--window-115002263-preview"
                         | "--window-115002263-local-preview"
@@ -4653,6 +4669,7 @@ pub fn run() -> Result<()> {
                         | "--window-114988960-quote"
                         | "--window-114995346-quote"
                         | "--window-115002263-bridge-quote"
+                        | "--window-115008107-extension-quote"
                         | "--predecessor266-quote"
                         | "--focused296-quote"
                         | "--trace296-quote"
@@ -4687,6 +4704,7 @@ pub fn run() -> Result<()> {
                 Some("--window-114988960-quote") => &WINDOW_114988960,
                 Some("--window-114995346-quote") => &WINDOW_114995346,
                 Some("--window-115002263-bridge-quote") => &BRIDGE_115002263,
+                Some("--window-115008107-extension-quote") => &EXTENSION_115008107,
                 Some("--predecessor266-quote") => &PREDECESSOR_266,
                 Some("--trace296-quote") => &TRACE_296,
                 Some("--feature296-quote") => &FEATURE_296,

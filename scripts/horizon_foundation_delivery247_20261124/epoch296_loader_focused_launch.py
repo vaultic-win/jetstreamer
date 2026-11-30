@@ -385,7 +385,26 @@ BRIDGE_115002263 = replace(
     cpus="56-63",
 )
 BRIDGE_115002263_RELEASE = V / "horizon266-window-115002263-bridge-fleet-v1/acceptance.json"
+EXTENSION_115008107 = replace(
+    BRIDGE_115002263,
+    state=V / "horizon266-window-114988961-115008107-extension-runtime-v1",
+    unit="horizon-qualify-checkpoint-continuation-266-window-115008107-extension-v1.service",
+    guard="horizon-266-window-115008107-extension-protective-v1.service",
+    profile_sha="4a0ef720b3e98a2e1f6895ffae895c113cfd7fce8064cd78bd2dbd4e29ad7e84",
+    preflight_sha="bdce6f9e3b7bdc98936757782a436510658f7ad2800f875c1c1033f4e763f28c",
+    cap=16 << 30,
+)
+EXTENSION_115008107_RELEASE = V / "horizon266-window-115008107-extension-fleet-v1/acceptance.json"
+RETAINED_BOOTSTRAP_WINDOWS_266 = {
+    BRIDGE_115002263.unit: "window-115002263-bridge",
+    EXTENSION_115008107.unit: "window-115008107-extension",
+}
 SIBLING_GUARD_WINDOWS_266 = {
+    EXTENSION_115008107.unit: (
+        EXTENSION_115008107_RELEASE, V / "horizon266-window-115008107-extension-admitted-v1",
+        "foundation-epoch266-retained-bootstrap-extension-fleet-release-v1",
+        WINDOW_114988960, WINDOW_114995346_DRAIN,
+    ),
     BRIDGE_115002263.unit: (BRIDGE_115002263_RELEASE, V / "horizon266-window-115002263-bridge-admitted-v1",
                            "foundation-epoch266-retained-bootstrap-bridge-fleet-release-v1",
                            WINDOW_114988960, WINDOW_114995346_DRAIN),
@@ -444,6 +463,7 @@ SCOPED_ARGS = {
     "--window-114988960": WINDOW_114988960,
     "--window-114995346": WINDOW_114995346,
     "--window-115002263-bridge": BRIDGE_115002263,
+    "--window-115008107-extension": EXTENSION_115008107,
     "--epoch230": GAP_230, "--epoch258": RESTORE_258, "--epoch260": RESTORE_260,
     "--hourly230": HOURLY_230, "--hourly230-second": SECOND_HOURLY_230,
     "--overlap266": OVERLAP_266,
@@ -547,7 +567,7 @@ def current_fit(kit, roster, root, scope, *, held=False):
             "sha256": "bfbe32883090db61ddefdd7965b3a5ec0b1f5f719510f3f9abb5da45c6f08b5f",
         }, "83570f51464941abad92787617653423", 99_524_336)
     if scope.epoch == 266:
-        if scope is BRIDGE_115002263:
+        if scope.unit in RETAINED_BOOTSTRAP_WINDOWS_266:
             protected_cpus = cpus("56-63 120-127")
             guard_cpu = 120
         elif scope.unit in SIBLING_GUARD_WINDOWS_266:
@@ -814,6 +834,7 @@ def launch_window_266(kit, roster_ref, scope):
         WINDOW_114988960.unit: "foundation-266-window-114988960-inventory-v1",
         WINDOW_114995346.unit: "foundation-266-window-114995346-inventory-v1",
         BRIDGE_115002263.unit: "foundation-266-window-115002263-bridge-inventory-v1",
+        EXTENSION_115008107.unit: "foundation-266-window-115008107-extension-inventory-v1",
         FOLLOWING_266_RETRY.unit: "foundation-266-following-window-retry-inventory-v2",
         FOLLOWING_266.unit: "foundation-266-following-window-inventory-v1",
         SUCCESSOR_266.unit: "foundation-266-successor-window-inventory-v1",
@@ -873,7 +894,7 @@ def launch_window_266(kit, roster_ref, scope):
     assert template["minimum_free_bytes"] == floor and template["receipt_directory"] == str(state / "guard-receipts")
 
     guard_cpu = str(profile["guard_cpu"]) if hourly is not None else "30"
-    assert guard_cpu == ("120" if scope is BRIDGE_115002263 else "96" if hourly is not None else "30")
+    assert guard_cpu == ("120" if scope.unit in RETAINED_BOOTSTRAP_WINDOWS_266 else "96" if hourly is not None else "30")
 
     def confirm_held(held, plan, sample, clock, next_tick):
         assert sample["producer_invocation_id"] == held["InvocationID"]
@@ -929,21 +950,21 @@ def launch_window_266(kit, roster_ref, scope):
         "cursor_normalization_qualified": False, "canonical_epoch_publication_authorized": False,
         "remote_mutations": False, "r2_mutations": False,
     })
-    if scope is BRIDGE_115002263:
+    if window := RETAINED_BOOTSTRAP_WINDOWS_266.get(scope.unit):
         collector = ops.checked_image(acceptance["collector"])
-        pid1 = V / "horizon266-window-115002263-bridge-pid1-exit-v1/evidence"
+        pid1 = V / f"horizon266-{window}-pid1-exit-v1/evidence"
         subprocess.run([
-            "systemd-run", "--quiet", "--unit=epoch266-window-115002263-bridge-terminal",
+            "systemd-run", "--quiet", f"--unit=epoch266-{window}-terminal",
             f"--path-property=PathExists={pid1 / 'pid1-exit.json'}",
             "--property=Type=oneshot", "--property=RemainAfterExit=yes",
             "--property=AllowedCPUs=120", "--property=MemoryMax=512M",
-            collector, "close-window115002263-bridge", registered["sha256"],
+            collector, f"close-{window.replace('window-', 'window', 1)}", registered["sha256"],
         ], check=True, timeout=15)
         subprocess.run([
-            "systemd-run", "--quiet", "--unit=epoch266-window-115002263-bridge-exit",
+            "systemd-run", "--quiet", f"--unit=epoch266-{window}-exit",
             "--property=Type=exec", "--property=RuntimeMaxSec=14510",
             "--property=AllowedCPUs=120", "--property=MemoryMax=64M",
-            collector, "capture-window115002263-bridge-exit", registered["sha256"],
+            collector, f"capture-{window.replace('window-', 'window', 1)}-exit", registered["sha256"],
             str(pid1),
         ], check=True, timeout=15)
     return registered
