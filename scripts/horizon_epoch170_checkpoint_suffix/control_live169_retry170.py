@@ -153,7 +153,7 @@ def metadata_margin(whole,quote):
 
 
 def dispatch_provider(api,root,registered,expected):
-    (version, directory), writer = api['current']()
+    (version, directory), _ = api['current']()
     if directory == root:
         need(version == 77 and api['package'](root) == registered and expected in (None,registered['sha256']),
              'original 170 price changed before dispatch')
@@ -218,6 +218,13 @@ def instrument(fixture,bundle,parents):
             ' and proof["booking"]["peer169"] == proof["epoch169"] and proof["epoch169"]["actor"] == HELD, "unqualified 169 actor")')
         text = registration.once(text,'NEED(ready["fleet"] == fleet and ready["protected_private_assignments"][PEER]["iid"] == PEER_IID',
             'NEED(incumbent_ready(ready,fleet,dict(iid=PEER_IID,pid=peer()["MainPID"]),parents)')
+        text = registration.once(text,'states = api["current"]()',
+            'states = api["current"]()\n        if states[0][0] == 78:\n'
+            '            registered = exact_package(P75,bundle["plans"]["price"])\n'
+            '            dispatch_provider(api,P75,registered,requested_price)\n'
+            '            NEED(states[1] == (107,ACTIVE) and writer_active(bundle) == plan.ref(ACTIVE), "changed 170 writer")')
+        text = registration.once(text,'NEED(states[0][0] in (74,75) and states[1][0] in (105,106)',
+                                 'NEED((states[0][0] in (74,75) or states[0][0] == 78) and states[1][0] in (105,106)')
         text = text.replace('(74,75)',f'({src},{dst})').replace('(105,106)',f'({old},{new})')
         text = text.replace('prices[0] == 74:',f'prices[0] == {src}:').replace('writers[0] == 105:',f'writers[0] == {old}:')
         text = text.replace('((price_version,provider),(106,ACTIVE))',f'((price_version,provider),({new},ACTIVE))')
