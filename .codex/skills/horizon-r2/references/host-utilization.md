@@ -375,6 +375,27 @@ headroom in a repeated host reserve. Capacity still has to satisfy actual availa
 pressure, disk, CPU, VMA and compatibility gates. An invalid RSS sample grants no capacity increase;
 keep the last valid century evidence, diagnose the telemetry, and retain normal protection.
 
+### Replay disk budget
+
+Use decimal units for planning. Budget each lane's measured scratch peak up to
+1,000,000,000,000 bytes. Smaller proven profiles keep their smaller budgets. A completed
+`.jet` in the Anza range is usually 190 GB or smaller. The operator has seen modern archives
+as large as 350 GB. Use the actual length when known and allow larger valid outputs.
+
+Start with filesystem available bytes. Charge remaining writes for concurrently active
+or starting phases. An archive produced inside an already budgeted scratch peak counts
+once. Charge a separate copy only while it actually overlaps. For scale, five lanes with
+1 TB of scratch and a separate 190 GB archive each total 5.95 TB from empty. Existing
+allocations already reduce filesystem availability. A drained producer has no further
+replay growth. Record any remaining delivery, restore or verification writes under the
+job that will perform them.
+
+When a host that has run five lanes has about 9 TB available and a third or fourth launch
+is refused, compare the actual phase peaks and live guard thresholds with the refusal.
+Correct inherited closed-job allowances, duplicated copies or a repeated host reserve
+in the admitting code and retry the launch. Apply the same ownership check to RAM using
+current MemAvailable and [observed lane RSS](#memory-reservations-from-lane-rss).
+
 ### Capped-shrink scratch estimates by century
 
 Use a separately recorded scratch estimate for each century and worker/runtime profile. For this
