@@ -21,7 +21,7 @@ from stage_adjacent_hourly170 import persist_members
 from derive143_bootstrap_retry import read_package
 
 
-def revision(retry=False,third=False,following=False,postguard=False,after_73279774=False,after_73286733=False,after_73293577=False,after_73300335=False,after_73307237=False,after_73314141=False,after_73320933=False,after_73327837=False,after_73334571=False,after_73341365=False,after_73348190=False,after_73355110=False):
+def revision(retry=False,third=False,following=False,postguard=False,after_73279774=False,after_73286733=False,after_73293577=False,after_73300335=False,after_73307237=False,after_73314141=False,after_73320933=False,after_73327837=False,after_73334571=False,after_73341365=False,after_73348190=False,after_73355110=False,after_73361960=False):
     repo=HERE.parents[1]
     rev=git(repo,'rev-parse','HEAD').decode().strip()
     git(repo,'merge-base','--is-ancestor',rev,'origin/account-updates')
@@ -75,6 +75,8 @@ def revision(retry=False,third=False,following=False,postguard=False,after_73279
     if after_73334571:
         files += [HERE / f"{mode}169_after_73334571.py" for mode in ("input","native","checkpoint","price","writer","check","stage","registered")]
         files += [HERE.parent / "horizon_epoch162_split_scratch" / "thirteenth162_turnover.py"]
+    if after_73361960:
+        files += [HERE / f"{mode}169_after_73361960.py" for mode in ("input","native","checkpoint","stage","registered")]
     if after_73355110:
         files += [HERE / f"{mode}169_after_73355110.py" for mode in ("input","native","checkpoint","stage","registered")]
     if after_73348190:
@@ -338,6 +340,7 @@ def main():
     cli=argparse.ArgumentParser(description=__doc__)
     cli.add_argument('mode',choices=('fixture','issue-price','issue-writer','ready','quote','enroll','launch'))
     attempts=cli.add_mutually_exclusive_group()
+    attempts.add_argument('--after-73361960',action='store_true',help='register the interval ending at 73,368,852')
     attempts.add_argument('--after-73355110',action='store_true',help='register the interval ending at 73,361,960')
     attempts.add_argument('--after-73348190',action='store_true',help='register the interval ending at 73,355,110')
     attempts.add_argument('--after-73341365',action='store_true',help='register the interval ending at 73,348,190')
@@ -362,7 +365,8 @@ def main():
     args=cli.parse_args()
     need(os.geteuid()==0 and __debug__,'validated root context required')
     os.umask(0o077)
-    following_48190 = args.after_73348190 or args.after_73355110
+    following_55110 = args.after_73355110 or args.after_73361960
+    following_48190 = args.after_73348190 or following_55110
     following_41365 = args.after_73341365 or following_48190
     following_34571 = args.after_73334571 or following_41365
     following_27837 = args.after_73327837 or following_34571
@@ -370,9 +374,11 @@ def main():
     after_completed = args.after_73279774 or args.after_73286733 or args.after_73293577 or args.after_73300335 or args.after_73307237 or (args.after_73314141 or latest)
     rev=revision(args.retry or args.third,args.third,args.after_73272879 or args.after_73272879_guard or after_completed,
                  args.after_73272879_guard or after_completed,after_completed,args.after_73286733 or args.after_73293577 or args.after_73300335 or args.after_73307237 or (args.after_73314141 or latest),
-                 args.after_73293577 or args.after_73300335 or args.after_73307237 or (args.after_73314141 or latest),args.after_73300335 or args.after_73307237 or (args.after_73314141 or latest),args.after_73307237 or (args.after_73314141 or latest),(args.after_73314141 or latest),latest,following_27837,following_34571,following_41365,following_48190,args.after_73355110)
+                 args.after_73293577 or args.after_73300335 or args.after_73307237 or (args.after_73314141 or latest),args.after_73300335 or args.after_73307237 or (args.after_73314141 or latest),args.after_73307237 or (args.after_73314141 or latest),(args.after_73314141 or latest),latest,following_27837,following_34571,following_41365,following_48190,following_55110,args.after_73361960)
     registration=reg
-    if args.after_73355110:
+    if args.after_73361960:
+        import registered169_after_73361960 as registration
+    elif args.after_73355110:
         import registered169_after_73355110 as registration
     elif args.after_73348190:
         import registered169_after_73348190 as registration
