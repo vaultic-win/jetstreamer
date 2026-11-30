@@ -463,6 +463,8 @@ def next_namespace(qualify, *, after_unarmed=False):
         '            need(path.resolve(strict=True) == path and stat.S_ISREG(st.st_mode) and st.st_nlink == 1\n'
         '                 and st.st_uid == 0 and not st.st_mode & 0o222\n'
         '                 and path.read_text() == packet["proposed_service"], "different staged retry service")\n')
+    if after_unarmed:
+        source = registration.once(source, 'fcntl.LOCK_EX | fcntl.LOCK_NB', 'fcntl.LOCK_EX')
     namespace = dict(__name__='retry_namespace_fixture', __file__=str(namespace_program))
     exec(compile(source,str(namespace_program),'exec'),namespace)
     need(namespace['RETRY'] == registration.CONTROL,'different namespace fixture')
