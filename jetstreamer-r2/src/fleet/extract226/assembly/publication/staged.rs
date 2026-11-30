@@ -106,8 +106,7 @@ pub(super) fn prepare(proof: &Value, qualification: &Path, sha: &str) -> Result<
         "epoch 226 requires a newly qualified reader pair"
     );
     for key in ["pipeline", "full_verifier"] {
-        let image = &qualified[key];
-        suffix::bytes(image, Path::new(text(image, "path")?), 128 << 20)?;
+        reader_image(&qualified[key])?;
     }
     let mut reader = Map::new();
     for key in ["reader_commit", "pipeline", "full_verifier"] {
@@ -118,6 +117,16 @@ pub(super) fn prepare(proof: &Value, qualification: &Path, sha: &str) -> Result<
         reader,
         predecessor: previous,
     })
+}
+
+fn reader_image(value: &Value) -> Result<()> {
+    let image: crate::current_reader::Bound = serde_json::from_value(value.clone())?;
+    let metadata = image.path.symlink_metadata()?;
+    ensure!(
+        metadata.nlink() == 1 && metadata.len() > 0 && metadata.mode() & 0o111 != 0,
+        "epoch 226 reader image must be a singly linked executable"
+    );
+    crate::current_reader::bound_file(&image)
 }
 
 fn iid_text(value: &str, length: usize) -> bool {
@@ -149,4 +158,25 @@ pub(super) fn validate(handoff: &Value) -> Result<()> {
         "epoch 226 staged handoff changed"
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires root for sealed reader files"]
+    fn streams_a_sealed_executable_larger_than_128_mib() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let image = directory.path().join("horizon_pipeline");
+        let file = File::create(&image)?;
+        file.set_len((128 << 20) + 1)?;
+        file.set_permissions(fs::Permissions::from_mode(0o500))?;
+        let sha = crate::current_reader::hash_file(&image)?.0;
+        reader_image(&reference(&image, &sha))?;
+        assert!(reader_image(&reference(&image, &"0".repeat(64))).is_err());
+        file.set_permissions(fs::Permissions::from_mode(0o700))?;
+        assert!(reader_image(&reference(&image, &sha)).is_err());
+        Ok(())
+    }
 }

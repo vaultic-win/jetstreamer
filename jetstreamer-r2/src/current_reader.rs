@@ -316,7 +316,7 @@ pub(crate) fn hash_file(path: &Path) -> Result<(String, u64)> {
     Ok((format!("{:x}", digest.finalize()), before.len()))
 }
 
-fn bound_file(binding: &Bound) -> Result<()> {
+pub(crate) fn bound_file(binding: &Bound) -> Result<()> {
     ensure!(
         hex(&binding.sha256, 64)
             && binding.path.is_absolute()
