@@ -24,7 +24,7 @@ struct RetirePlan {
 }
 
 pub(super) fn command(action: &str) -> bool {
-    matches!(action, CHECK | APPLY | stream::CHECK | stream::VERIFY) || recovery::command(action)
+    matches!(action, CHECK | APPLY) || stream::command(action) || recovery::command(action)
 }
 
 fn park_launch() -> Bound {
@@ -479,7 +479,7 @@ fn load_park_launch() -> Result<Value> {
 }
 
 pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> {
-    if matches!(action, stream::CHECK | stream::VERIFY) {
+    if stream::command(action) {
         return stream::run(action, value, spec).await;
     }
     if recovery::command(action) {

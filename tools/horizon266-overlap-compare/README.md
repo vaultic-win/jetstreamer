@@ -104,3 +104,14 @@ two raw write ranges, normalized digest and local tail file identity.
 Use the authenticated holding stream and retain its transport receipt with
 the comparison. The result covers the overlap. Full tail validation through
 124,854,441 and the archive publication checks remain separate.
+
+The native R2 holding helper supplies the authenticated stream. Its
+`holding-foundation-288-retained-overlap-check` action checks the sealed
+comparator and the retained object's manifest and HEAD without fetching the
+payload. Use the existing metadata-only retained-stream plan for this check.
+For `holding-foundation-288-retained-overlap-compare`, bind the fresh native
+retained-stream admission and the closed tail's absolute private archive path,
+exact filesystem identity and sealed segment manifest in the plan's `tail`
+field. The helper hashes that local archive and streams the pinned ciphertext
+through authenticated decryption into the comparator. The completion binds
+both byte identities and the overlap report to the exact invocation.
