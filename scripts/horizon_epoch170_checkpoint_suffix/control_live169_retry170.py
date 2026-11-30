@@ -244,6 +244,11 @@ def instrument(fixture,bundle,parents):
         text = registration.once(text,'self.provider = exact_package(P75,bundle["plans"]["price"])',
             'registered = exact_package(P75,bundle["plans"]["price"])\n'
             '        provider,self.provider,price_version = dispatch_provider(api,P75,registered,requested_price)')
+        text = registration.once(text,'        clear_terminal(UNIT,plan.IID)',
+            '        booked_floor = max(fit["selected_guard_floor"],original_price["selected_guard_floor"])\n'
+            '        NEED(plan.runway_fits(fit["runway"],booked_floor,fit["minimum_guard_floor"]), '
+            '"saved epoch 170 guard floor is unfunded before startup")\n'
+            '        clear_terminal(UNIT,plan.IID)')
         text = registration.once(text,'((75,P75),(106,ACTIVE))','((price_version,provider),(106,ACTIVE))')
         timer_probe = 'import runpy,sys;runpy.run_path(sys.argv[1])["transition_v107"].drained_guard_timer()'
         text = registration.once(text,'clear_terminal(TIMER,None)',
