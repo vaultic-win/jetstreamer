@@ -154,7 +154,9 @@ def lane_rows(fleet, observer, sample, forecasts):
     etas = {row["epoch"]: row["eta"] for row in forecasts}
     for active in fleet["active"]:
         epoch = active["epoch"]
-        producer = active["producer"]
+        producer = active.get("producer")
+        if producer is None:
+            continue
         if not FIRST <= epoch <= LAST or producer["ActiveState"] != "active" or producer["SubState"] != "running":
             continue
         measured = sample_work(active, observer)

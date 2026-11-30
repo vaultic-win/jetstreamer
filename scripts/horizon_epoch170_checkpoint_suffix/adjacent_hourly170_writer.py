@@ -13,7 +13,7 @@ HERE = Path(__file__).resolve().parent
 
 def cycle(source, before, *, old="next_hourly170", old_prior="next_hourly_prior",
           predecessor="after_floor170", old_version=76, old_enroll="--enroll-next-hourly-170",
-          prefix=PREFIX, newest_prior="adjacent_hourly_prior", enroll=ENROLL):
+          prefix=PREFIX, newest_prior="adjacent_hourly_prior", enroll=ENROLL, enrollment_version=None):
     after = before + 1
     group = f"modules.extend([transition_v{before}, third_hourly143])"
     if group in source:
@@ -59,9 +59,10 @@ def cycle(source, before, *, old="next_hourly170", old_prior="next_hourly_prior"
                 {newest_prior} = {prefix}_status.retained_population(fleet,previous_cfg)
                 previous_cfg = {prefix}_status.history_config(fleet,previous_cfg)
 """ + anchor)
-    command = f"    if {old_gate} and len(sys.argv) == 4 and sys.argv[1] == '{old_enroll}':\n"
+    enrollment_gate = old_gate if enrollment_version is None else f"FAILED166_VERSION >= {enrollment_version}"
+    command = f"    if {enrollment_gate} and len(sys.argv) == 4 and sys.argv[1] == '{old_enroll}':\n"
     block, = re.finditer(r"^" + re.escape(command) + r"(?:        [^\n]*\n)+", code, re.M)
-    new = block[0].replace(old_gate, gate).replace(old_enroll, enroll).replace(old + "_status", prefix + "_status")
+    new = block[0].replace(enrollment_gate, gate).replace(old_enroll, enroll).replace(old + "_status", prefix + "_status")
     code = code[:block.end()] + new + code[block.end():]
     ast.parse(code)
     return code

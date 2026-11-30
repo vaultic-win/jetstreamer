@@ -19,6 +19,7 @@ use std::{
     epoch143_third_hourly,
     epoch143_fourth_hourly,
     epoch143_fifth_hourly,
+    epoch143_sixth_hourly,
     epoch162_second_hourly,
     epoch162_third_hourly,
     epoch162_fourth_hourly,
@@ -31,6 +32,7 @@ use std::{
     epoch162_eleventh_hourly,
     epoch162_twelfth_hourly,
     epoch162_thirteenth_hourly,
+    epoch162_fourteenth_hourly,
     epoch169_following_hourly
 )))]
 mod route {
@@ -172,6 +174,16 @@ mod route {
         "snapshot-70068166-7spSZAMzUY2A4i1ympdbGebpsW1SrbeH4DP61jDton1e.tar.zst";
     pub(super) const TERMINAL_SLOT: u64 = 70_075_056;
 }
+#[cfg(epoch162_fourteenth_hourly)]
+mod route {
+    pub(super) const EPOCH: u64 = 162;
+    pub(super) const UNIT: &str = "horizon-qualify-162-fourteenth-replay-20261130-v1.service";
+    pub(super) const ALIAS: &str = "/run/horizon-162-fourteenth-replay-v1";
+    pub(super) const RUN: &str = "/home/sol/.jetstreamer-private/epoch162-fourteenth-replay-20261130-v1";
+    pub(super) const SNAPSHOT: &str =
+        "snapshot-70075056-5iQvHbegZExWeUrvEdHUnhD6FTMqyWbgk4S6nwcBRFuA.tar.zst";
+    pub(super) const TERMINAL_SLOT: u64 = 70_082_390;
+}
 #[cfg(all(epoch162_fifth_retry, epoch162_fifth_third))]
 compile_error!("select one fifth epoch 162 attempt");
 #[cfg(all(any(epoch162_fifth_retry, epoch162_fifth_third), not(epoch162_fifth_hourly)))]
@@ -201,7 +213,7 @@ mod route {
         "snapshot-70011988-BC6c3vsSRrxWNRDrrgxHMxaKBKE2RHUqye7b1FcohFXs.tar.zst";
     pub(super) const TERMINAL_SLOT: u64 = 70_019_040;
 }
-#[cfg(all(epoch169_following_hourly, not(any(epoch169_from_73252243, epoch169_from_73259077, epoch169_from_73265924, epoch169_from_73272879, epoch169_from_73279774, epoch169_from_73286733, epoch169_from_73293577, epoch169_from_73300335, epoch169_from_73307237, epoch169_from_73314141, epoch169_from_73320933, epoch169_from_73327837))))]
+#[cfg(all(epoch169_following_hourly, not(any(epoch169_from_73252243, epoch169_from_73259077, epoch169_from_73265924, epoch169_from_73272879, epoch169_from_73279774, epoch169_from_73286733, epoch169_from_73293577, epoch169_from_73300335, epoch169_from_73307237, epoch169_from_73314141, epoch169_from_73320933, epoch169_from_73327837, epoch169_from_73334571))))]
 mod route {
     pub(super) const EPOCH: u64 = 169;
     pub(super) const UNIT: &str = "horizon-qualify-169-from-73245218-20261128-v1.service";
@@ -399,11 +411,26 @@ mod route {
         "snapshot-73327837-2Fcq7kFzdtDhA7L1fVuCj9zSWqEnx5avhK65NScWHnK3.tar.zst";
     pub(super) const TERMINAL_SLOT: u64 = 73_334_571;
 }
+#[cfg(all(epoch169_following_hourly, epoch169_from_73334571))]
+mod route {
+    pub(super) const EPOCH: u64 = 169;
+    pub(super) const UNIT: &str = "horizon-qualify-169-from-73334571-20261130-v1.service";
+    pub(super) const ALIAS: &str = "/run/horizon-169-from-73334571-v1";
+    pub(super) const RUN: &str = "/home/sol/.jetstreamer-private/epoch169-from-73334571-20261130-v1";
+    pub(super) const SNAPSHOT: &str =
+        "snapshot-73334571-ENxwaWbMf2ENwRxqXrG7tmiQP9sF1ZdLRfQcsu2acvEu.tar.zst";
+    pub(super) const TERMINAL_SLOT: u64 = 73_341_365;
+}
 #[cfg(all(
     epoch169_from_73327837,
     any(not(epoch169_following_hourly), epoch169_from_73252243, epoch169_from_73259077, epoch169_from_73265924, epoch169_from_73272879, epoch169_from_73279774, epoch169_from_73286733, epoch169_from_73293577, epoch169_from_73300335, epoch169_from_73307237, epoch169_from_73314141, epoch169_from_73320933)
 ))]
 compile_error!("select the epoch 169 route from 73327837 only with its base hourly route");
+#[cfg(all(
+    epoch169_from_73334571,
+    any(not(epoch169_following_hourly), epoch169_from_73252243, epoch169_from_73259077, epoch169_from_73265924, epoch169_from_73272879, epoch169_from_73279774, epoch169_from_73286733, epoch169_from_73293577, epoch169_from_73300335, epoch169_from_73307237, epoch169_from_73314141, epoch169_from_73320933, epoch169_from_73327837)
+))]
+compile_error!("select the epoch 169 route from 73334571 only with its base hourly route");
 #[cfg(all(epoch169_from_73272879_retry, not(epoch169_from_73272879)))]
 compile_error!("the epoch 169 retry from 73272879 requires its checkpoint route");
 #[cfg(all(epoch169_from_73252243, not(epoch169_following_hourly)))]
@@ -516,6 +543,17 @@ mod route {
     pub(super) const TERMINAL_SLOT: u64 = 61_818_362;
     pub(super) const SNAPSHOT_BYTES: u64 = 2_453_854_177;
     pub(super) const PLAN_FLAG: &str = "--epoch143-fifth-hourly-plan";
+}
+#[cfg(epoch143_sixth_hourly)]
+mod route {
+    pub(super) const EPOCH: u64 = 143;
+    pub(super) const UNIT: &str = "horizon-qualify-143-sixth-hourly-20261130-v1.service";
+    pub(super) const ALIAS: &str = "/run/horizon143-sixth-hourly-v1";
+    pub(super) const RUN: &str = "/home/sol/.jetstreamer-private/epoch143-sixth-hourly-20261130-v1";
+    pub(super) const SNAPSHOT: &str = "/home/sol/.jetstreamer-private/epoch143-sixth-input-20261130-v1/intake/snapshot-61818362-8KBaz3kPazQ7DtjFp9ppYQBLoGCST42KaMquSQN9FSnT.tar.zst";
+    pub(super) const TERMINAL_SLOT: u64 = 61_819_933;
+    pub(super) const SNAPSHOT_BYTES: u64 = 2_398_454_039;
+    pub(super) const PLAN_FLAG: &str = "--epoch143-sixth-hourly-plan";
 }
 
 #[cfg(epoch141_first_hourly)]
@@ -717,9 +755,9 @@ compile_error!("the post-floor epoch 170 hourly run requires its own continuatio
 ))]
 compile_error!("each hourly epoch 170 checkpoint requires its dedicated continuation profile");
 use route::*;
-#[cfg(not(any(epoch170_suffix, epoch170_continuation, epoch162_second_hourly, epoch162_third_hourly, epoch162_fourth_hourly, epoch162_fifth_hourly, epoch162_sixth_hourly, epoch162_seventh_hourly, epoch162_eighth_hourly, epoch162_ninth_hourly, epoch162_tenth_hourly, epoch162_eleventh_hourly, epoch162_twelfth_hourly, epoch162_thirteenth_hourly, epoch169_following_hourly)))]
+#[cfg(not(any(epoch170_suffix, epoch170_continuation, epoch162_second_hourly, epoch162_third_hourly, epoch162_fourth_hourly, epoch162_fifth_hourly, epoch162_sixth_hourly, epoch162_seventh_hourly, epoch162_eighth_hourly, epoch162_ninth_hourly, epoch162_tenth_hourly, epoch162_eleventh_hourly, epoch162_twelfth_hourly, epoch162_thirteenth_hourly, epoch162_fourteenth_hourly, epoch169_following_hourly)))]
 const RELEASE_TIMEOUT: Duration = Duration::from_secs(180);
-#[cfg(any(epoch170_suffix, epoch170_continuation, epoch162_second_hourly, epoch162_third_hourly, epoch162_fourth_hourly, epoch162_fifth_hourly, epoch162_sixth_hourly, epoch162_seventh_hourly, epoch162_eighth_hourly, epoch162_ninth_hourly, epoch162_tenth_hourly, epoch162_eleventh_hourly, epoch162_twelfth_hourly, epoch162_thirteenth_hourly, epoch169_following_hourly))]
+#[cfg(any(epoch170_suffix, epoch170_continuation, epoch162_second_hourly, epoch162_third_hourly, epoch162_fourth_hourly, epoch162_fifth_hourly, epoch162_sixth_hourly, epoch162_seventh_hourly, epoch162_eighth_hourly, epoch162_ninth_hourly, epoch162_tenth_hourly, epoch162_eleventh_hourly, epoch162_twelfth_hourly, epoch162_thirteenth_hourly, epoch162_fourteenth_hourly, epoch169_following_hourly))]
 const RELEASE_TIMEOUT: Duration = Duration::from_secs(600);
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(60);
 
@@ -729,7 +767,7 @@ compile_error!("the short epoch 170 bridge must use the epoch 170 suffix gate");
 #[cfg(all(epoch170_continuation_short, not(epoch170_continuation)))]
 compile_error!("the short epoch 170 continuation requires its own gate");
 
-#[cfg(not(any(epoch140_suffix, epoch143_second_hourly, epoch143_third_hourly, epoch143_fourth_hourly, epoch143_fifth_hourly)))]
+#[cfg(not(any(epoch140_suffix, epoch143_second_hourly, epoch143_third_hourly, epoch143_fourth_hourly, epoch143_fifth_hourly, epoch143_sixth_hourly)))]
 fn replay_args() -> Vec<String> {
     #[cfg(not(any(
         epoch170_bridge,
@@ -851,7 +889,7 @@ fn check_bootstrap_binding(args: &[String]) -> io::Result<()> {
     checked_143_snapshot(path, 3_714_834_246)
 }
 
-#[cfg(any(epoch143_first_hourly, epoch143_second_hourly, epoch143_third_hourly, epoch143_fourth_hourly, epoch143_fifth_hourly))]
+#[cfg(any(epoch143_first_hourly, epoch143_second_hourly, epoch143_third_hourly, epoch143_fourth_hourly, epoch143_fifth_hourly, epoch143_sixth_hourly))]
 fn checked_143_snapshot(path: &str, bytes: u64) -> io::Result<()> {
     let mut snapshot = fs::File::open(path)
         .map_err(|error| io::Error::new(error.kind(), format!("{path}: {error}")))?;
@@ -872,7 +910,7 @@ fn checked_143_snapshot(path: &str, bytes: u64) -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(any(epoch143_second_hourly, epoch143_third_hourly, epoch143_fourth_hourly, epoch143_fifth_hourly))]
+#[cfg(any(epoch143_second_hourly, epoch143_third_hourly, epoch143_fourth_hourly, epoch143_fifth_hourly, epoch143_sixth_hourly))]
 fn hourly143_args(digest: &str) -> io::Result<Vec<String>> {
     if digest.len() != 64
         || !digest
@@ -891,17 +929,17 @@ fn hourly143_args(digest: &str) -> io::Result<Vec<String>> {
     ])
 }
 
-#[cfg(any(epoch169_from_73327837, epoch169_from_73320933, epoch169_from_73314141, epoch169_from_73307237, epoch169_from_73300335, epoch169_from_73293577, epoch169_from_73286733, epoch169_from_73279774, epoch169_from_73272879, epoch169_from_73265924_third, epoch162_fifth_third, epoch162_sixth_hourly, epoch162_seventh_hourly, epoch162_eighth_hourly, epoch162_ninth_hourly, epoch162_tenth_hourly, epoch162_eleventh_hourly, epoch162_twelfth_hourly, epoch162_thirteenth_hourly))]
+#[cfg(any(epoch169_from_73334571, epoch169_from_73327837, epoch169_from_73320933, epoch169_from_73314141, epoch169_from_73307237, epoch169_from_73300335, epoch169_from_73293577, epoch169_from_73286733, epoch169_from_73279774, epoch169_from_73272879, epoch169_from_73265924_third, epoch162_fifth_third, epoch162_sixth_hourly, epoch162_seventh_hourly, epoch162_eighth_hourly, epoch162_ninth_hourly, epoch162_tenth_hourly, epoch162_eleventh_hourly, epoch162_twelfth_hourly, epoch162_thirteenth_hourly, epoch162_fourteenth_hourly))]
 mod held_indexes;
 
 fn main() -> io::Result<()> {
-    #[cfg(any(epoch169_from_73327837, epoch169_from_73320933, epoch169_from_73314141, epoch169_from_73307237, epoch169_from_73300335, epoch169_from_73293577, epoch169_from_73286733, epoch169_from_73279774, epoch169_from_73272879, epoch169_from_73265924_third, epoch162_fifth_third, epoch162_sixth_hourly, epoch162_seventh_hourly, epoch162_eighth_hourly, epoch162_ninth_hourly, epoch162_tenth_hourly, epoch162_eleventh_hourly, epoch162_twelfth_hourly, epoch162_thirteenth_hourly))]
+    #[cfg(any(epoch169_from_73334571, epoch169_from_73327837, epoch169_from_73320933, epoch169_from_73314141, epoch169_from_73307237, epoch169_from_73300335, epoch169_from_73293577, epoch169_from_73286733, epoch169_from_73279774, epoch169_from_73272879, epoch169_from_73265924_third, epoch162_fifth_third, epoch162_sixth_hourly, epoch162_seventh_hourly, epoch162_eighth_hourly, epoch162_ninth_hourly, epoch162_tenth_hourly, epoch162_eleventh_hourly, epoch162_twelfth_hourly, epoch162_thirteenth_hourly, epoch162_fourteenth_hourly))]
     if env::args_os().len() == 2 && env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--qualify-held-indexes")) {
         return held_indexes::fixture(Path::new(RUN));
     }
     #[cfg(epoch140_suffix)]
     let (executable, args) = recording_command()?;
-    #[cfg(not(any(epoch140_suffix, epoch143_first_hourly, epoch143_second_hourly, epoch143_third_hourly, epoch143_fourth_hourly, epoch143_fifth_hourly)))]
+    #[cfg(not(any(epoch140_suffix, epoch143_first_hourly, epoch143_second_hourly, epoch143_third_hourly, epoch143_fourth_hourly, epoch143_fifth_hourly, epoch143_sixth_hourly)))]
     let (executable, args) = (format!("{ALIAS}/jetstreamer-node"), replay_args());
     #[cfg(epoch143_first_hourly)]
     let (executable, args) = (NODE, replay_args());
@@ -911,7 +949,7 @@ fn main() -> io::Result<()> {
     {
         return check_bootstrap_binding(&args);
     }
-    #[cfg(any(epoch143_second_hourly, epoch143_third_hourly, epoch143_fourth_hourly, epoch143_fifth_hourly))]
+    #[cfg(any(epoch143_second_hourly, epoch143_third_hourly, epoch143_fourth_hourly, epoch143_fifth_hourly, epoch143_sixth_hourly))]
     let (executable, args) = {
         let arguments = env::args().skip(1).collect::<Vec<_>>();
         let [argument] = arguments.as_slice() else {
@@ -928,7 +966,7 @@ fn main() -> io::Result<()> {
         checked_143_snapshot(snapshot, SNAPSHOT_BYTES)?;
         (format!("{ALIAS}/jetstreamer-node"), args)
     };
-    #[cfg(not(any(epoch140_suffix, epoch143_second_hourly, epoch143_third_hourly, epoch143_fourth_hourly, epoch143_fifth_hourly)))]
+    #[cfg(not(any(epoch140_suffix, epoch143_second_hourly, epoch143_third_hourly, epoch143_fourth_hourly, epoch143_fifth_hourly, epoch143_sixth_hourly)))]
     if env::args_os().len() != 1 {
         return Err(io::Error::other(format!(
             "unexpected epoch {EPOCH} gate arguments"
@@ -947,7 +985,7 @@ fn main() -> io::Result<()> {
     #[cfg(epoch143_first_hourly)]
     check_bootstrap_binding(&args)?;
     // Keep the real producer's descriptors available to the independent guard-side check until exec.
-    #[cfg(any(epoch169_from_73327837, epoch169_from_73320933, epoch169_from_73314141, epoch169_from_73307237, epoch169_from_73300335, epoch169_from_73293577, epoch169_from_73286733, epoch169_from_73279774, epoch169_from_73272879, epoch169_from_73265924_third, epoch162_fifth_third, epoch162_sixth_hourly, epoch162_seventh_hourly, epoch162_eighth_hourly, epoch162_ninth_hourly, epoch162_tenth_hourly, epoch162_eleventh_hourly, epoch162_twelfth_hourly, epoch162_thirteenth_hourly))]
+    #[cfg(any(epoch169_from_73334571, epoch169_from_73327837, epoch169_from_73320933, epoch169_from_73314141, epoch169_from_73307237, epoch169_from_73300335, epoch169_from_73293577, epoch169_from_73286733, epoch169_from_73279774, epoch169_from_73272879, epoch169_from_73265924_third, epoch162_fifth_third, epoch162_sixth_hourly, epoch162_seventh_hourly, epoch162_eighth_hourly, epoch162_ninth_hourly, epoch162_tenth_hourly, epoch162_eleventh_hourly, epoch162_twelfth_hourly, epoch162_thirteenth_hourly, epoch162_fourteenth_hourly))]
     let _indexes = held_indexes::open(Path::new(RUN))?;
     let release = Path::new(ALIAS).join("barrier/allow");
     let started = Instant::now();
@@ -995,7 +1033,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(any(epoch143_second_hourly, epoch143_third_hourly, epoch143_fourth_hourly, epoch143_fifth_hourly))]
+    #[cfg(any(epoch143_second_hourly, epoch143_third_hourly, epoch143_fourth_hourly, epoch143_fifth_hourly, epoch143_sixth_hourly))]
     fn hourly_143_uses_exact_plan_and_private_run() {
         let digest = "b".repeat(64);
         let args = hourly143_args(&digest).unwrap();
@@ -1022,10 +1060,18 @@ mod tests {
             assert!(Path::new(SNAPSHOT).is_absolute());
             assert!(SNAPSHOT.ends_with("/intake/snapshot-61808486-5qhGfL5MJfRH29J3S5qaKJQCtZ9gdTA3PouBy97gAWoM.tar.zst"));
         }
+        #[cfg(epoch143_sixth_hourly)]
+        {
+            assert_eq!(args[3], "--epoch143-sixth-hourly-plan=/run/horizon143-sixth-hourly-v1/plan.json");
+            assert_eq!(TERMINAL_SLOT, 61_819_933);
+            assert_eq!(SNAPSHOT_BYTES, 2_398_454_039);
+            assert!(Path::new(SNAPSHOT).is_absolute());
+            assert!(SNAPSHOT.ends_with("/intake/snapshot-61818362-8KBaz3kPazQ7DtjFp9ppYQBLoGCST42KaMquSQN9FSnT.tar.zst"));
+        }
     }
 
     #[test]
-    #[cfg(not(any(epoch140_suffix, epoch143_second_hourly, epoch143_third_hourly, epoch143_fourth_hourly, epoch143_fifth_hourly)))]
+    #[cfg(not(any(epoch140_suffix, epoch143_second_hourly, epoch143_third_hourly, epoch143_fourth_hourly, epoch143_fifth_hourly, epoch143_sixth_hourly)))]
     fn replay_uses_the_pinned_snapshot_and_private_bounded_output() {
         let args = replay_args();
         assert_eq!(args[0], EPOCH.to_string());
@@ -1094,6 +1140,13 @@ mod tests {
             assert_eq!(args[3], "--snapshot-archive=/run/horizon-162-thirteenth-replay-v1/snapshot-70068166-7spSZAMzUY2A4i1ympdbGebpsW1SrbeH4DP61jDton1e.tar.zst");
             assert_eq!(args[4], format!("--epoch-hashes={ALIAS}/canonical-hashes.txt"));
         }
+        #[cfg(epoch162_fourteenth_hourly)]
+        {
+            assert_eq!(args[0], "162");
+            assert_eq!(args[7], "--qualification-end-slot=70082390");
+            assert_eq!(args[3], "--snapshot-archive=/run/horizon-162-fourteenth-replay-v1/snapshot-70075056-5iQvHbegZExWeUrvEdHUnhD6FTMqyWbgk4S6nwcBRFuA.tar.zst");
+            assert_eq!(args[4], format!("--epoch-hashes={ALIAS}/canonical-hashes.txt"));
+        }
         #[cfg(epoch162_fourth_hourly)]
         {
             assert_eq!(args[0], "162");
@@ -1113,7 +1166,7 @@ mod tests {
             assert_eq!(args[3], "--snapshot-archive=/run/horizon-162-fifth-replay-v3/snapshot-70011988-BC6c3vsSRrxWNRDrrgxHMxaKBKE2RHUqye7b1FcohFXs.tar.zst");
             assert_eq!(args[4], format!("--epoch-hashes={ALIAS}/canonical-hashes.txt"));
         }
-        #[cfg(all(epoch169_following_hourly, not(any(epoch169_from_73252243, epoch169_from_73259077, epoch169_from_73265924, epoch169_from_73272879, epoch169_from_73279774, epoch169_from_73286733, epoch169_from_73293577, epoch169_from_73300335, epoch169_from_73307237, epoch169_from_73314141, epoch169_from_73320933, epoch169_from_73327837))))]
+        #[cfg(all(epoch169_following_hourly, not(any(epoch169_from_73252243, epoch169_from_73259077, epoch169_from_73265924, epoch169_from_73272879, epoch169_from_73279774, epoch169_from_73286733, epoch169_from_73293577, epoch169_from_73300335, epoch169_from_73307237, epoch169_from_73314141, epoch169_from_73320933, epoch169_from_73327837, epoch169_from_73334571))))]
         {
             assert_eq!(args[0], "169");
             assert_eq!(args[7], "--qualification-end-slot=73252243");
@@ -1188,6 +1241,13 @@ mod tests {
             assert_eq!(args[0], "169");
             assert_eq!(args[7], "--qualification-end-slot=73334571");
             assert_eq!(args[3], "--snapshot-archive=/run/horizon-169-from-73327837-v1/snapshot-73327837-2Fcq7kFzdtDhA7L1fVuCj9zSWqEnx5avhK65NScWHnK3.tar.zst");
+            assert_eq!(args[4], format!("--epoch-hashes={ALIAS}/canonical-hashes.txt"));
+        }
+        #[cfg(all(epoch169_following_hourly, epoch169_from_73334571))]
+        {
+            assert_eq!(args[0], "169");
+            assert_eq!(args[7], "--qualification-end-slot=73341365");
+            assert_eq!(args[3], "--snapshot-archive=/run/horizon-169-from-73334571-v1/snapshot-73334571-ENxwaWbMf2ENwRxqXrG7tmiQP9sF1ZdLRfQcsu2acvEu.tar.zst");
             assert_eq!(args[4], format!("--epoch-hashes={ALIAS}/canonical-hashes.txt"));
         }
         #[cfg(all(epoch169_following_hourly, epoch169_from_73272879))]
@@ -1322,6 +1382,7 @@ mod tests {
             epoch162_eleventh_hourly,
             epoch162_twelfth_hourly,
             epoch162_thirteenth_hourly,
+            epoch162_fourteenth_hourly,
             epoch169_following_hourly
         )))]
         assert_eq!(

@@ -50,6 +50,7 @@ def render_successor(base):
 
 
 def run_native_binding(path, version):
+    sys.path.insert(0, "/var/lib/jetstreamer/horizon249-delivery-v214-tools")
     import delivery261_staged
     import epoch266_extension_cadence_v3
 

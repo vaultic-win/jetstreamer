@@ -293,13 +293,16 @@ def current_source(static, checked, manifest, commit=None, replacement=None):
     )
     # The 226 staged command adds a dispatcher alias. Ordinary sync still calls
     # exactly the same plan, build-evidence and executable checks in qualified_reader.
-    staged226 = (
-        ":100644 100644 37dbaa012f9ac7d4c13caa689daae50ef29b6c0f "
-        "b62a53f71ea752eff55c12671612a7807b2aeab9 M\tjetstreamer-r2/src/current_reader.rs\n"
+    dispatcher = (
         ":100644 100644 e111a7ad46eee02f6c91f2d7bdefee095b81cf9c "
         "52eea85894145398e346a58e665441aac0842aba M\tjetstreamer-r2/src/main.rs"
     )
-    need(uploader_delta in ("", qualified_export, staged226),
+    # ab7cf5aff makes the same bound_file check callable from the staged 226 preparer.
+    staged226 = {
+        f":100644 100644 37dbaa012f9ac7d4c13caa689daae50ef29b6c0f {blob} M\tjetstreamer-r2/src/current_reader.rs\n{dispatcher}"
+        for blob in ("b62a53f71ea752eff55c12671612a7807b2aeab9", "cd6ba53e0f230696c782e0a32d3537dbfd55d82c")
+    }
+    need(uploader_delta in ("", qualified_export) or uploader_delta in staged226,
          "ordinary uploader inputs changed since the qualified comparison")
     need(git("rev-parse","refs/remotes/origin/account-updates")==head,"reader branch moved during comparison")
     return revision

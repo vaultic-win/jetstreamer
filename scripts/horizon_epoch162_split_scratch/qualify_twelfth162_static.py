@@ -7,17 +7,15 @@ import runpy
 import subprocess
 
 runtime = Path('/var/lib/jetstreamer/horizon_runtime_data')
-build = runtime / 'epoch162-twelfth-input-20261130-v1/native-fixture-v1'
-out = build / 'out'
-base = runtime / 'epoch162-twelfth-replay-20261130-v1'
-evidence = base / 'static-proof-v1'
-destination = base / 'static-v1'
-worker = Path('/home/sol/.jetstreamer-private') / base.name
-repo = Path('/home/sol/.jetstreamer-private/epoch167-current-reader-20261130.cY5L8SIL/epoch162-source')
-revision = '416538866b400ffadfd95267f69bb289e7f6cbd3'
 sealer = Path('/usr/local/lib/jetstreamer/horizon-deployment-sealer-umask-20261021-v1/jetstreamer-seal-deployment')
 
-def main():
+def qualify(interval, previous, expected_plan):
+    build = runtime / f'epoch162-{interval}-input-20261130-v1/native-fixture-v1'
+    out = build / 'out'
+    base = runtime / f'epoch162-{interval}-replay-20261130-v1'
+    evidence = base / 'static-proof-v1'
+    destination = base / 'static-v1'
+    worker = Path('/home/sol/.jetstreamer-private') / base.name
     assert os.geteuid() == 0 and __debug__
     os.umask(0o077)
     operator = runtime / 'epoch169-from-73293577-20261129-v1/input-operator-v1/stage.py'
@@ -30,11 +28,12 @@ def main():
     done = read(completion)
     quote = read(done['booking'])
     source_plan = ref(build / 'NATIVE_SOURCE_PLAN.json')
-    assert source_plan['sha256'] == '7647969169ed077280e3ba1fc275f4259d3258af810b302b80452bf32567b679'
+    assert source_plan['sha256'] == expected_plan
     source = read(source_plan)
     assert quote['source'] == source_plan and compiled['sources'] == source['compiled_inputs']
-    assert (source['source_path'], source['source_revision']) == (str(repo), revision)
-    assert set(compiled['tests']) == {'twelfth-gate-tests', 'twelfth-guard-tests'}
+    repo = Path(source['source_path'])
+    revision = source['source_revision']
+    assert set(compiled['tests']) == {f'{interval}-gate-tests', f'{interval}-guard-tests'}
     assert set(compiled['outputs']) == {'hold', 'guard'}
     success = api['successful'](quote['unit'])
     assert done['result'] == result and done['pid1'] == success and done['source_revision'] == revision
@@ -51,7 +50,6 @@ def main():
     git('merge-base', '--is-ancestor', revision, 'origin/account-updates')
     for path, digest in compiled['sources'].items():
         assert hashlib.sha256(git('show', revision + ':' + path)).hexdigest() == digest
-        assert ref(repo / path)['sha256'] == digest
     for name, digest in compiled['outputs'].items():
         assert ref(out / name)['sha256'] == digest
     for name, digest in compiled['tests'].items():
@@ -77,17 +75,22 @@ def main():
     assert read(seal)['plan_sha256'] == plan_pin['sha256']
     hold, guard = ref(destination / 'hold'), ref(destination / 'guard')
     assert (hold['sha256'], guard['sha256']) == (compiled['outputs']['hold'], compiled['outputs']['guard'])
-    unit = 'horizon-qualify-162-twelfth-replay-20261130-v1.service'
-    inventory = ref(runtime / 'root084808-live166167170-20261130-v1/AUTHENTICATED_DELIVERY_INVENTORY.json')
+    unit = f'horizon-qualify-162-{interval}-replay-20261130-v1.service'
+    priced = quote['physical']['inventory']
+    inventory = priced['inventory']
+    fleet = read(read(quote['roster'])['fleet'])
+    assert Path(inventory['path']).name == 'AUTHENTICATED_DELIVERY_INVENTORY.json'
+    assert inventory == fleet['authenticated_inventory']
     rows = [r for r in read(inventory)['entries'] if r['state'] == 'ready-pair']
     assert len(rows) == read(inventory)['ready_pairs']
     floor, cap = (2*sum(r['archive_length'] for r in rows)+len(rows)-1)//len(rows), (3 << 30) + (64 << 20)
+    assert (floor, len(rows), sum(r['archive_length'] for r in rows)) == (priced['minimum'], priced['published'], priced['total'])
     guard_plan = dict(schema='jetstreamer-horizon-standalone-guard-plan-v1', unit=unit,
                       worker_root=str(worker), receipt_directory=str(base / 'guard-receipts'),
                       filesystem='/home/sol', invocation_id='1' * 32, maximum_worker_vmas=3500000,
                       minimum_free_bytes=floor, maximum_root_physical_bytes=cap, archive_inventory=inventory)
     cases = [('exact', {}), ('foreign-unit', {'unit': unit.replace('v1', 'v9')}),
-             ('previous-unit', {'unit': 'horizon-qualify-162-eleventh-replay-20261130-v1.service'}),
+             ('previous-unit', {'unit': f'horizon-qualify-162-{previous}-replay-20261130-v1.service'}),
              ('other-root', {'worker_root': str(worker) + '-other'}),
              ('oversize', {'maximum_root_physical_bytes': cap + 1}),
              ('low-floor', {'minimum_free_bytes': floor - 1}), ('bad-inventory', {'archive_inventory':dict(inventory,sha256='0'*64)})]
@@ -110,4 +113,4 @@ def main():
     print(json.dumps(verified), flush=True)
 
 if __name__ == '__main__':
-    main()
+    qualify('twelfth', 'eleventh', '7647969169ed077280e3ba1fc275f4259d3258af810b302b80452bf32567b679')

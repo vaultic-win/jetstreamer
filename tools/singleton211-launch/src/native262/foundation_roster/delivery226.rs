@@ -38,6 +38,12 @@ pub(super) fn is_staged(handoff: &Bound) -> bool {
     handoff.path == Path::new(staged::STATE).join("handoff.json")
 }
 
+pub(super) fn same_live_command(actual: &str, recorded: &str) -> Result<bool> {
+    // PID1 can clear ExecStart history during daemon-reload. The caller
+    // separately authenticates the live invocation, PID, and start ticks.
+    Ok(periodic::stable_command(actual)? == periodic::stable_command(recorded)?)
+}
+
 fn route(handoff: &Value, retry: bool) -> Result<()> {
     let state = Path::new(state(retry));
     let view = state.join("view");
@@ -265,6 +271,17 @@ pub(super) fn preparation(n: &mut Native, retry: bool) -> Result<Bound> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn staged_delivery_accepts_cleared_history_with_the_same_command() -> Result<()> {
+        let command = "{ path=/sealed/r2 ; argv[]=/sealed/r2 sync /sealed/view ; ignore_errors=no";
+        let launched = format!("{command} ; start_time=[Mon 2026-11-30 09:16:45 UTC] ; stop_time=[n/a] ; pid=281885 ; code=(null) ; status=0/0 }}");
+        let reloaded = format!("{command} ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }}");
+        assert!(same_live_command(&reloaded, &launched)?);
+        assert!(!same_live_command(&reloaded.replace("/sealed/view", "/other/view"), &launched)?);
+        assert!(same_live_command(&reloaded.replace("ignore_errors=no", "ignore_errors=yes"), &launched).is_err());
+        Ok(())
+    }
 
     #[test]
     fn delivery_route_pins_upload_name_arguments_and_original_inode_projection() {

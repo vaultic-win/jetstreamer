@@ -177,6 +177,42 @@ const SUCCESSOR_NEXT_SOURCE: (&str, &str) = (
     "6edf90ede023650d28c5989645321654aeab17ec3f944dbebdb7ae1303abe878",
 );
 
+const FOLLOWING_TERMINAL: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon230-following-terminal-collector-v1/evidence/terminal-evidence.json",
+    "621233fa8fc99f90172bad26d67e8ee8597bfeab7332b422aa8a7b5875ca6618",
+);
+const FOLLOWING: Window = Window {
+    slot: 99_524_336,
+    end: 99_532_078,
+    cache: "/home/ubuntu/.jetstreamer-private/epoch230-99524336-intake-v1",
+    name: "snapshot-99524336-3kQLrCXHhgpA1LvzMW8rFiGpy1C6eNojUUy15j8yNuys.tar.zst",
+    size: 10_448_771_471,
+    owner: 0,
+    sha: "343a95227470a4220fbd98e730645e3d71349bf56b635193dd0e3fce16f1fef5",
+    generation: 1_633_495_978_410_053,
+    bucket: "mainnet-beta-ledger-europe-fr2",
+    prefix: "99359376/hourly",
+    crc32c: "d5z/XA==",
+    md5: "rILfLH4RIs6sFLfbMnCbjQ==",
+    etag: "CMWApNz+tPMCEAE=",
+    restore_sha: "3a4b3ba7c4c0890a9278043684e946e30170e1b05ebe6075389035c1390da876",
+    closure: (
+        "/var/lib/jetstreamer/horizon230-following-99524336-runtime-v1/terminal.json",
+        "3c62214494c97a80882901e62b2a0728ed9de6d0d7b2486159aa725801ac89e6",
+        "foundation-epoch230-following-drain-v1",
+    ),
+    native: Some(FOLLOWING_TERMINAL),
+    playback: "/var/lib/jetstreamer/horizon230-through-99532078-full-poh-v1/receipt.json",
+    archive_sha: "f0aa7ae16b486ae354ef2f981d6e0a8be7b0b9264b9a7132787c385bc1c434e7",
+    unit: "horizon-qualify-230-following-99524336-v1.service",
+    timer: "horizon-230-following-99524336-protective-v1.timer",
+};
+const FOLLOWING_NEXT_SOURCE: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon230-window-99532079-99540161-source-preparation-v1/source-preparation.json",
+    "abe7130fc9573f8eb51f37395dc5b11012ebd24f26714494957a8dc5dc4905c1",
+);
+const FOLLOWING_VERIFIER: &str = "foundation-230-through-99532078-full-poh-v1.service";
+
 const VOTE: Window = Window {
     slot: 99_430_284,
     end: 99_437_433,
@@ -218,6 +254,7 @@ pub(super) fn for_command(command: &str) -> Option<&'static Window> {
         "--check-bootstrap-230-99468089" | "--retire-bootstrap-230-99468089" => Some(&RETRY),
         "--check-bootstrap-230-99476782" | "--retire-bootstrap-230-99476782" => Some(&SECOND),
         "--check-bootstrap-230-99516304" | "--retire-bootstrap-230-99516304" => Some(&SUCCESSOR),
+        "--check-bootstrap-230-99524336" | "--retire-bootstrap-230-99524336" => Some(&FOLLOWING),
         _ => None,
     }
 }
@@ -389,17 +426,37 @@ pub(super) fn run(
             && played["publication_authorized"] == false,
         "independent epoch 230 playback is incomplete"
     );
-    if window.slot == SUCCESSOR.slot {
-        let next: Value = read_bound(Path::new(SUCCESSOR_NEXT_SOURCE.0), SUCCESSOR_NEXT_SOURCE.1, JSON_LIMIT)?;
+    if window.slot == SUCCESSOR.slot || window.slot == FOLLOWING.slot {
+        let (next_source, schema, next_generation) = if window.slot == FOLLOWING.slot {
+            ensure!(
+                played["unit"] == FOLLOWING_VERIFIER
+                    && played["native_terminal"] == json!({
+                        "path":FOLLOWING_TERMINAL.0,"sha256":FOLLOWING_TERMINAL.1
+                    }),
+                "foreign epoch 230 following-window verification receipt"
+            );
+            (
+                FOLLOWING_NEXT_SOURCE,
+                "foundation-epoch230-next-window-source-preparation-v1",
+                "1633495977633831",
+            )
+        } else {
+            (
+                SUCCESSOR_NEXT_SOURCE,
+                "foundation-epoch230-next-hourly-source-metadata-v1",
+                "1633495978410053",
+            )
+        };
+        let next: Value = read_bound(Path::new(next_source.0), next_source.1, JSON_LIMIT)?;
         let bootstrap = &next["bootstrap"];
         let closure = window.closure;
         ensure!(
-            next["schema"] == "foundation-epoch230-next-hourly-source-metadata-v1"
+            next["schema"] == schema
                 && next["epoch"] == 230
                 && next["first_slot"] == window.end + 1
                 && next["predecessor_drain"] == json!({"path":closure.0, "sha256":closure.1})
                 && bootstrap["slot"] == window.end
-                && bootstrap["generation"] == "1633495978410053"
+                && bootstrap["generation"] == next_generation
                 && bootstrap["accounts_hash"] == edge["accounts_hash"]
                 && bootstrap["finalized_blockhash"] == edge["last_blockhash"]
                 && next["publication_authorized"] == false,
@@ -462,6 +519,11 @@ pub(super) fn run(
     let observe = || -> Result<(Value, Value)> {
         terminal_unit(window.unit)?;
         terminal_unit(window.timer)?;
+        if window.slot == FOLLOWING.slot {
+            terminal_unit("foundation-230-following-99524336-intake-v1.service")?;
+            terminal_unit("horizon-230-following-99524336-protective-v1.service")?;
+            terminal_unit(FOLLOWING_VERIFIER)?;
+        }
         assert_no_nested_mount(&path)?;
         let stopped: &[(&str, &str, StoppedReference)] = if window.slot == VOTE.slot {
             terminal_unit("horizon-230-bounded-mismatch-protective-v2.timer")?;
