@@ -106,9 +106,16 @@ fn read_canary_evidence(path: &Path, uid: u32, maximum: u64) -> Result<Vec<u8>> 
 }
 
 const EPOCH227_PREFIX: &str = "horizon-qualify-227-v1625-bounded-resource-";
+#[cfg(feature = "epoch227-split-layout-check")]
+const EPOCH229_COMPACT_PREFIX: &str = "horizon-qualify-229-hourly-compact-";
 
 fn periodic227(unit: &str) -> bool {
     cfg!(feature = "epoch227-split-periodic-guard") && unit.starts_with(EPOCH227_PREFIX)
+}
+
+#[cfg(feature = "epoch227-split-periodic-guard")]
+fn periodic_split(unit: &str) -> bool {
+    periodic227(unit) || unit.starts_with(EPOCH229_COMPACT_PREFIX)
 }
 
 fn canary_scope(unit: &str) -> Result<(&'static str, u64)> {
@@ -882,7 +889,7 @@ fn supported_unit(plan: &Plan) -> bool {
 
 fn validate_plan(plan: &Plan) -> Result<()> {
     #[cfg(feature = "epoch227-split-periodic-guard")]
-    if periodic227(&plan.unit) || plan.epoch227_split_storage.is_some() {
+    if periodic_split(&plan.unit) || plan.epoch227_split_storage.is_some() {
         plan.epoch227_split_storage
             .as_ref()
             .context("missing epoch 227 split storage binding")?
@@ -1002,7 +1009,8 @@ fn run() -> Result<()> {
     for path in [&plan.filesystem, &plan.worker_root, &plan.receipt_directory] {
         // A missing or replaced live split root must reach the protective stop.
         // Its exact paths were validated against the sealed unit above.
-        if periodic227(&plan.unit) && path != &plan.receipt_directory {
+        #[cfg(feature = "epoch227-split-periodic-guard")]
+        if periodic_split(&plan.unit) && path != &plan.receipt_directory {
             continue;
         }
         ensure!(

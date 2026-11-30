@@ -1,4 +1,4 @@
-//! Mount and resource observations in the bounded epoch 227 producer's namespace.
+//! Invocation-bound mount and resource observations for private epoch replays.
 use super::{Unit, active, bound, identity, sample};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -14,6 +14,9 @@ use std::{
 };
 
 const SCRATCH_BYTES: u64 = 96 << 30;
+const EPOCH229_SCRATCH_BYTES: u64 = 72 << 30;
+#[cfg(feature = "epoch227-split-periodic-guard")]
+const EPOCH229_HOME_BYTES: u64 = 4 << 30;
 const SCRATCH_INODES: u64 = 1_048_576;
 const HOME: &str = "/home/ubuntu";
 // Linux 6.8 statx UAPI flag, absent from the pinned libc bindings.
@@ -69,12 +72,32 @@ struct Observation {
 }
 
 impl Scope {
+    fn compact229(&self) -> bool {
+        self.unit.starts_with(super::EPOCH229_COMPACT_PREFIX)
+    }
+
+    fn scratch_bytes(&self) -> u64 {
+        if self.compact229() {
+            EPOCH229_SCRATCH_BYTES
+        } else {
+            SCRATCH_BYTES
+        }
+    }
+
     fn root(&self) -> Result<PathBuf> {
+        let (unit_prefix, root_prefix) = if self.compact229() {
+            (
+                super::EPOCH229_COMPACT_PREFIX,
+                "qualification-229-hourly-compact-",
+            )
+        } else {
+            (super::EPOCH227_PREFIX, "bounded-resource-227-v1625-")
+        };
         let suffix = self
             .unit
-            .strip_prefix(super::EPOCH227_PREFIX)
+            .strip_prefix(unit_prefix)
             .and_then(|s| s.strip_suffix(".service"))
-            .context("wrong epoch 227 unit")?;
+            .context("wrong split-storage producer unit")?;
         ensure!(
             self.schema == "jetstreamer-epoch227-split-layout-check-v1"
                 && self.unit.len() <= 255
@@ -97,11 +120,11 @@ impl Scope {
                 && self.home_output.unique_mount_id != 0
                 && self.scratch.unique_mount_id != self.home_output.unique_mount_id
                 && self.scratch.device != self.home_output.device,
-            "invalid epoch 227 producer or split mount bindings"
+            "invalid producer or split mount bindings"
         );
         Ok(Path::new(HOME)
             .join(".jetstreamer-private")
-            .join(format!("bounded-resource-227-v1625-{suffix}")))
+            .join(format!("{root_prefix}{suffix}")))
     }
 
     fn bound_unit(&self, unit: &Unit) -> Result<()> {
@@ -364,7 +387,7 @@ fn observe(scope: &Scope, before: &Unit, home_root: Option<&HomeBacking>) -> Res
             &proc_dir,
             &root,
             scope,
-            SCRATCH_BYTES,
+            scope.scratch_bytes(),
             SCRATCH_INODES,
             home_root,
         )
@@ -402,7 +425,7 @@ pub(super) fn check(bytes: &[u8], plan_sha: &str, guard_sha: &str) -> Result<()>
     let mut evidence = json!({"schema":"jetstreamer-epoch227-split-layout-observation-v1", "unit":scope.unit,
         "producer_invocation_id":scope.invocation_id,"main_pid":scope.main_pid,"mount_namespace_inode":scope.mount_namespace_inode,
         "plan_sha256":plan_sha,"guard_sha256":guard_sha,"scratch":scope.scratch,"home_output":scope.home_output,
-        "scratch_bytes":SCRATCH_BYTES,"scratch_used_bytes":observed.scratch_used_bytes,"scratch_inodes":SCRATCH_INODES,
+        "scratch_bytes":scope.scratch_bytes(),"scratch_used_bytes":observed.scratch_used_bytes,"scratch_inodes":SCRATCH_INODES,
         "scratch_free_inodes":observed.scratch_free_inodes,"home_available_bytes":observed.home_available_bytes,"producer_signaled":false,"replay_launch_authorized":false});
     if let Some(backing) = backing {
         evidence["home_run_root"] = json!(backing);
@@ -507,6 +530,15 @@ impl Binding {
         if let Some(startup) = &self.startup {
             startup.deadline()?;
         }
+        let valid_protocol = if self.scope.compact229() {
+            plan.bounded_canary.is_none()
+                && plan.maximum_root_physical_bytes == Some(EPOCH229_HOME_BYTES)
+                && self.startup.is_some()
+        } else {
+            plan.bounded_canary
+                .as_ref()
+                .is_some_and(|c| c.maximum_drainage_seconds == 120)
+        };
         ensure!(
             self.scope.unit == plan.unit
                 && self.scope.invocation_id == plan.invocation_id
@@ -516,16 +548,13 @@ impl Binding {
                 && plan.maximum_worker_vmas == 3_500_000
                 && plan.native_main.is_none()
                 && plan.bounded_measurement.is_none()
-                && plan
-                    .bounded_canary
-                    .as_ref()
-                    .is_some_and(|c| c.maximum_drainage_seconds == 120)
+                && valid_protocol
                 && self.home_run_root.device == self.scope.home_output.device
                 && self.home_run_root.inode != 0
                 && self.home_run_root.inode != self.scope.home_output.inode
-                && (1..SCRATCH_BYTES).contains(&self.maximum_scratch_used_bytes)
+                && (1..self.scope.scratch_bytes()).contains(&self.maximum_scratch_used_bytes)
                 && (1..SCRATCH_INODES).contains(&self.minimum_free_scratch_inodes),
-            "invalid epoch 227 periodic split storage scope or ceilings"
+            "invalid periodic split storage scope or ceilings"
         );
         Ok(())
     }
@@ -590,10 +619,12 @@ impl Binding {
             super::persist(&closed, &expected)?;
             return Ok(None);
         }
-        if reason != Some("zero-workers-before-target")
-            || unit.active != "active"
-            || unit.sub != "running"
-        {
+        let expected_reason = if self.scope.compact229() {
+            None
+        } else {
+            Some("zero-workers-before-target")
+        };
+        if reason != expected_reason || unit.active != "active" || unit.sub != "running" {
             return Ok(None);
         }
         let proc_dir = File::open(format!("/proc/{}", self.scope.main_pid))?;
@@ -824,6 +855,54 @@ mod tests {
             *mutated.pointer_mut(field).unwrap() = invalid;
             assert!(validate(mutated).is_err(), "accepted {field}");
         }
+    }
+
+    #[cfg(feature = "epoch227-split-periodic-guard")]
+    #[test]
+    fn epoch229_requires_its_smaller_mount_and_natural_completion() {
+        let mut s = scope();
+        s.unit = "horizon-qualify-229-hourly-compact-fixture.service".into();
+        let root = s.root().unwrap();
+        assert_eq!(s.scratch_bytes(), 72 << 30);
+        let body = json!({
+            "schema":"jetstreamer-horizon-standalone-guard-plan-v1","unit":s.unit,
+            "invocation_id":s.invocation_id,"filesystem":HOME,"minimum_free_bytes":1,
+            "worker_root":root,"maximum_worker_vmas":3_500_000,"maximum_root_physical_bytes":EPOCH229_HOME_BYTES,
+            "receipt_directory":"/var/lib/jetstreamer/epoch229-compact-fixture",
+            "epoch227_split_storage":{
+                "scope":s,"home_run_root":{"device":s.home_output.device,"inode":456,"birth":[1,2]},
+                "maximum_scratch_used_bytes":EPOCH229_SCRATCH_BYTES-(64<<20),
+                "minimum_free_scratch_inodes":1024,
+                "startup":{"main_pid_start_ticks":12,"exec_main_start_monotonic_usec":1000,"maximum_seconds":120}
+            }
+        });
+        let validate = |value: serde_json::Value| {
+            let plan = serde_json::from_value(value).unwrap();
+            super::super::validate_plan(&plan)
+        };
+        assert!(validate(body.clone()).is_ok());
+        for (pointer, changed) in [
+            ("/epoch227_split_storage", json!(null)),
+            ("/epoch227_split_storage/startup", json!(null)),
+            (
+                "/epoch227_split_storage/maximum_scratch_used_bytes",
+                json!(SCRATCH_BYTES - 1),
+            ),
+            (
+                "/maximum_root_physical_bytes",
+                json!(EPOCH229_HOME_BYTES + 1),
+            ),
+        ] {
+            let mut rejected = body.clone();
+            *rejected.pointer_mut(pointer).unwrap() = changed;
+            assert!(validate(rejected).is_err(), "{pointer}");
+        }
+        let mut canary = body;
+        canary["bounded_canary"] = json!({
+            "expected_uid":1000,"maximum_drainage_seconds":120,
+            "target_stop_intent":root.join("receipts/target-stop.json"),
+        });
+        assert!(validate(canary).is_err());
     }
 
     #[cfg(feature = "epoch227-split-periodic-guard")]
