@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 SCRIPT = Path(__file__).parents[1] / "horizon_foundation_delivery247_20261124/epoch271_extraction_launch.py"
@@ -116,6 +116,71 @@ class ExtractionQuoteTest(unittest.TestCase):
                 with self.assertRaisesRegex(AssertionError, "quote controller still active"):
                     LAUNCHER.launch({})
             self.assertFalse(state.exists())
+
+    def test_codec_event_reads_only_after_controller_drains(self):
+        path = LAUNCHER.BASE / ("horizon262-foundation-roster-271-codec-extraction-" + "ab" * 16) / "roster.json"
+        stopped = {"ActiveState": "inactive", "MainPID": "0", "ControlGroup": "", "Job": ""}
+        calls = Mock()
+        calls.properties.side_effect = [self.controller, stopped]
+        calls.binding.return_value = {"path": str(path), "sha256": "a" * 64}
+        calls.sealed.return_value = self.fit
+        with (
+            patch.object(LAUNCHER, "properties", calls.properties),
+            patch.object(LAUNCHER, "binding", calls.binding),
+            patch.object(LAUNCHER, "sealed", calls.sealed),
+            patch.object(LAUNCHER, "launch", calls.launch),
+            patch.object(time, "sleep"),
+        ):
+            self.assertEqual(LAUNCHER.codec_event(path), calls.launch.return_value)
+        self.assertEqual([call[0] for call in calls.mock_calls],
+                         ["properties", "properties", "binding", "sealed", "launch"])
+        calls.launch.assert_called_once_with(calls.binding.return_value, wait_for_lock=True)
+
+    def test_codec_event_refuses_a_failed_controller_or_capacity(self):
+        path = LAUNCHER.BASE / ("horizon262-foundation-roster-271-codec-extraction-" + "ab" * 16) / "roster.json"
+        stopped = {"ActiveState": "failed", "MainPID": "0", "ControlGroup": "", "Job": ""}
+        with (
+            patch.object(LAUNCHER, "properties", return_value=stopped),
+            patch.object(LAUNCHER, "binding") as bind,
+            patch.object(LAUNCHER, "launch") as launch,
+        ):
+            with self.assertRaisesRegex(AssertionError, "quote controller failed"):
+                LAUNCHER.codec_event(path)
+            bind.assert_not_called()
+            launch.assert_not_called()
+        self.fit["capacity"].update(fits=False, disk_shortfall_bytes=17, memory_shortfall_bytes=0)
+        with (
+            patch.object(LAUNCHER, "properties", return_value=stopped | {"ActiveState": "inactive"}),
+            patch.object(LAUNCHER, "binding"),
+            patch.object(LAUNCHER, "sealed", return_value=self.fit),
+            patch.object(LAUNCHER, "launch") as launch,
+        ):
+            with self.assertRaisesRegex(AssertionError, "HOME 17 bytes, RAM 0 bytes"):
+                LAUNCHER.codec_event(path)
+            launch.assert_not_called()
+
+    def test_codec_event_census_rejects_an_owner_or_guard_change(self):
+        self.fit["owners"] = {"horizon-other-owner.service": {}}
+        self.fit["periodic_guards"] = {"263": {
+            "unit": "horizon-guard.service", "timer": "horizon-guard.timer",
+            "timer_invocation_id": "ab" * 16,
+        }}
+        timer = {"ActiveState": "active", "InvocationID": "ab" * 16,
+                 "Unit": "horizon-guard.service"}
+        expected = "\n".join(f"{unit} loaded active running" for unit in (
+            "horizon-other-owner.service", "horizon-guard.service", LAUNCHER.CODEC_APPLY_UNIT,
+        ))
+        with (
+            patch.object(LAUNCHER.subprocess, "check_output", return_value=expected) as listed,
+            patch.object(LAUNCHER, "properties", return_value=timer) as state,
+        ):
+            LAUNCHER.verify_owner_census(self.fit)
+            state.return_value = timer | {"InvocationID": "cd" * 16}
+            with self.assertRaisesRegex(AssertionError, "peer guard changed"):
+                LAUNCHER.verify_owner_census(self.fit)
+            listed.return_value = expected + "\nfoundation-new-owner.service loaded active running"
+            with self.assertRaisesRegex(AssertionError, "owner census changed"):
+                LAUNCHER.verify_owner_census(self.fit)
 
 
 if __name__ == "__main__":

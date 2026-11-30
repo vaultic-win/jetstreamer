@@ -17,7 +17,9 @@ STATE = BASE / "horizon271-extraction-production-v1"
 LOCK = BASE / "horizon-seven-publication-controller-v222/cycle.lock"
 UNIT = "foundation-271-private-prefix-extraction-v1.service"
 CODEC_QUOTE_UNIT = "foundation-271-codec-extraction-quote-v1.service"
+CODEC_APPLY_UNIT = "foundation-271-codec-extraction-apply-v1.service"
 QUOTE_MEMORY = 512 << 20
+FIT_MAX_AGE = 120
 IMAGE = BASE / "horizon271-private-tail-v3-extractor-v1/jetstreamer-epoch271-prefix-extract"
 OUTPUT = Path("/home/ubuntu/.jetstreamer-private/qualification-271-v1814-tail-v3/output")
 CPUS = "40-47"
@@ -163,6 +165,52 @@ def successful_exit(unit, invocation):
     return event
 
 
+def codec_event(path):
+    assert path.parent.parent == BASE and path.name == "roster.json"
+    assert re.fullmatch(r"horizon262-foundation-roster-271-codec-extraction-[0-9a-f]{32}",
+                        path.parent.name)
+    # Only a closed quote can be consumed. The receipt is written directly,
+    # so a live quote process may still be writing or syncing it.
+    deadline = time.monotonic() + 15
+    while True:
+        owner = properties(CODEC_QUOTE_UNIT, OWNER + ",Job")
+        if drained(owner):
+            assert owner["ActiveState"] == "inactive", "epoch 271 quote controller failed"
+            break
+        assert time.monotonic() < deadline, "epoch 271 quote controller has not drained"
+        time.sleep(0.2)
+    reference = binding(path)
+    fit = sealed(reference)
+    assert fit["controller"] is not None, "epoch 271 codec event requires the native quote controller"
+    capacity = fit["capacity"]
+    assert capacity["fits"] is True, (
+        f"epoch 271 extraction shortfall: HOME {capacity['disk_shortfall_bytes']} bytes, "
+        f"RAM {capacity['memory_shortfall_bytes']} bytes"
+    )
+    # A concurrent cadence may take the lock after the quote exits. Retry
+    # only that lock acquisition, within the original fit age.
+    return launch(reference, wait_for_lock=True)
+
+
+def verify_owner_census(fit):
+    active = subprocess.check_output([
+        "/usr/bin/systemctl", "list-units", "--type=service", "--state=running,activating",
+        "--plain", "--no-legend", "--no-pager",
+    ], text=True)
+    guard_services = {row["unit"] for row in fit["periodic_guards"].values()}
+    excluded = guard_services | {CODEC_APPLY_UNIT}
+    units = (line.split()[0] for line in active.splitlines() if line.strip())
+    observed = {unit for unit in units
+                if unit.startswith(("foundation-", "horizon-", "jetstreamer-", "archive-"))}
+    assert observed - excluded == set(fit["owners"]), (
+        f"epoch 271 extraction owner census changed: {(observed - excluded) ^ set(fit['owners'])}"
+    )
+    for guard in fit["periodic_guards"].values():
+        timer = properties(guard["timer"], "ActiveState,InvocationID,Unit")
+        assert timer == {"ActiveState": "active", "InvocationID": guard["timer_invocation_id"],
+                         "Unit": guard["unit"]}, f"epoch 271 peer guard changed: {guard['timer']}"
+
+
 def register(reference, scope):
     for _ in range(60):
         owner = properties(UNIT, OWNER + ",LimitFSIZE,User,Job")
@@ -190,11 +238,21 @@ def register(reference, scope):
     })
 
 
-def launch(reference):
+def launch(reference, *, wait_for_lock=False):
     fit, scope = scope_for(reference)
     intent = {"schema": "foundation-epoch271-extraction-intent-v1", "roster": reference}
     with LOCK.open("rb") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if not wait_for_lock:
+                    raise
+                assert 0 <= time.time() - fit["recorded_unix_seconds"] <= FIT_MAX_AGE, (
+                    "epoch 271 extraction fit expired waiting for the cadence lock"
+                )
+                time.sleep(0.2)
         if STATE.exists():
             assert STATE.resolve() == STATE and STATE.stat().st_uid == 0
             assert stat.S_IMODE(STATE.stat().st_mode) == 0o700
@@ -203,7 +261,7 @@ def launch(reference):
                 return binding(STATE / "launch.json")
             assert properties(UNIT)["ActiveState"] == "active", "reconcile the recorded launch before retry"
         else:
-            assert 0 <= time.time() - fit["recorded_unix_seconds"] <= 120, "stale extraction fit"
+            assert 0 <= time.time() - fit["recorded_unix_seconds"] <= FIT_MAX_AGE, "stale extraction fit"
             assert drained(properties(UNIT, OWNER + ",Job"))
             controller = fit["controller"]
             if controller is not None:
@@ -215,6 +273,8 @@ def launch(reference):
                     and owner["InvocationID"] in ("", invocation)
                 ), "quote controller still active or changed"
                 successful_exit(CODEC_QUOTE_UNIT, invocation)
+            if wait_for_lock:
+                verify_owner_census(fit)
             for name, previous in fit["owners"].items():
                 current = properties(name)
                 assert all(current[key] == previous["systemd"][key] for key in current), name
@@ -299,6 +359,8 @@ if __name__ == "__main__":
         with LOCK.open("rb") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             print(json.dumps(finish()))
+    elif len(sys.argv) == 3 and sys.argv[1] == "--codec-event":
+        print(json.dumps(codec_event(Path(sys.argv[2]))))
     else:
         _, path, sha = sys.argv
         path = Path(path)
