@@ -18,7 +18,7 @@ TOOL=BASE/'snapshot-inputs-tools-v2'
 CONTROLLER=OP
 COMPILED=BASE/'snapshot-inputs-build-v2'
 TERMINAL_SCOPE='168-terminal'
-TERMINAL_CONTROLLER=BASE/'snapshot-terminal168-controller-v2'
+TERMINAL_CONTROLLER=BASE/'snapshot-terminal168-controller-v3'
 if Path(__file__).resolve().parent == TERMINAL_CONTROLLER:
     CONTROLLER=TERMINAL_CONTROLLER
     TOOL=BASE/'reader168-tools-v2'
@@ -78,12 +78,14 @@ def projection(api,scope):
     need(q['package']==pp and q['writer']==wp and q['fleet']==api['ref'](latest) and not q['resource_credit_bytes'] and not q['preparation_only'],'stale or incomplete roster')
     fleet=api['read'](q['fleet']);need(fleet['owner']=='/root','unexpected campaign owner')
     active=api['read'](wp);program=Path(active['new']['program']); ready=api['read'](active['ready']);need(ready['package']==api['package'](program.parent),'writer package changed')
-    env=runpy.run_path(str(program))
     if scope==TERMINAL_SCOPE:
         # Use the writer's actual --check-entry call and its latest committed
         # observations. Historical handoff validators expect enrollment-time views.
-        need(env['entry']()==ready['package'] and fleet['all_active_status_reports_authenticated_readback'],
+        entry=json.loads(subprocess.check_output([
+            '/usr/bin/python3','-IB',str(program),'--check-entry'],timeout=30))
+        need(entry==ready['package'] and fleet['all_active_status_reports_authenticated_readback'],
              'active writer entry or authenticated observation changed')
+        writer_version_matches=program.parent.name==f'tools-cold168-retry5-failed166-v{wv}-entry146'
         observer=fleet['sole_next_observer']
         api['read'](observer)
         protected={r['unit']['Id']:r['unit']['InvocationID']
@@ -91,15 +93,17 @@ def projection(api,scope):
                    for r in fleet[key]}
         terminal=ready['terminal_private_invocations']
     else:
+        env=runpy.run_path(str(program))
         assigned,terminal=env['transition_v'+str(wv)].native_assignments(fleet)
         protected={unit:row['iid'] for unit,row in assigned.items()}
         observer=None
+        writer_version_matches=env['FAILED166_VERSION']==wv
     actors=sorted([r['unit'],r['invocation_id']] for r in q['base_169']['native']['observed_actors'])
     inventory=api['read'](fleet['authenticated_inventory'])
     publication_epochs={168} if scope==TERMINAL_SCOPE else {168,199}
     rows={r['epoch']:r for r in inventory['entries'] if r['epoch'] in publication_epochs}
     need(set(rows)==publication_epochs and all(row['state']=='ready-pair' for row in rows.values())
-         and env['FAILED166_VERSION']==wv and api['current']()==((pv,provider),(wv,writer)),
+         and writer_version_matches and api['current']()==((pv,provider),(wv,writer)),
          'publication or active writer changed')
     if scope==TERMINAL_SCOPE:
         funding=dict(required_ram=q['required_ram'],closed_167=q['closed_167_suballocations'],
