@@ -19,7 +19,8 @@ from following_prepare import git
 M=1<<20
 
 def context(module, program):
-    reader=runpy.run_path(str(Path(module.INPUT_SEAL["path"]).with_name("stage.py")))
+    price_operator=getattr(module, "PRICING_SEAL", module.INPUT_SEAL)
+    reader=runpy.run_path(str(Path(price_operator["path"]).with_name("stage.py")))
     return SimpleNamespace(scope=module, program=program, api=reader,
                            unit=f"horizon-169-from-{module.FIRST-1}-held-index-fixture.service")
 
@@ -30,7 +31,8 @@ need,ref,read,save=(default.api[k] for k in ("need","ref","read","save"))
 def pricing(kind,charge,extra,ctx=default):
     scope,api=ctx.scope,ctx.api
     custody=api["inputs"]()[1]
-    need(api["package"](Path(scope.INPUT_SEAL["path"]).parent)==scope.INPUT_SEAL,"different input operator")
+    price_operator=getattr(scope, "PRICING_SEAL", scope.INPUT_SEAL)
+    need(api["package"](Path(price_operator["path"]).parent)==price_operator,"different input operator")
     whole,room=api["funding"](custody)
     stamp=str(time.time_ns())
     margin={k:room[field]-charge[k] for k,field in (("home","available_for_input"),("ram","ram_after_other_bookings"),
