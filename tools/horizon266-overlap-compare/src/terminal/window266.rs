@@ -296,6 +296,16 @@ impl Window {
         !self.intermediate_checkpoints().is_empty()
     }
 
+    pub(super) fn exit_capture_timeout_ms(&self) -> i32 {
+        if self.unit == EXTENSION_115013869.unit {
+            18_100_000
+        } else if self.uses_retained_bootstrap() {
+            14_500_000
+        } else {
+            7_300_000
+        }
+    }
+
     fn finalized_blockhash(&self) -> Option<&'static str> {
         match self.unit {
             unit if unit == EXTENSION_115008107.unit => Some(EXTENSION_BLOCKHASH),
