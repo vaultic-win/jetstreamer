@@ -16,12 +16,18 @@ pub(super) const OVERLAP_RECEIPTS: u64 = 16 << 20;
 pub(super) const OVERLAP_UNIT: &str = "foundation-266-bridge-overlap-v1.service";
 pub(super) const EXTENSION_OVERLAP_UNIT: &str = "foundation-266-extension-overlap-v1.service";
 pub(super) const NEXT_EXTENSION_OVERLAP_UNIT: &str = "foundation-266-115013869-overlap-v1.service";
+pub(super) const SUCCESSOR_OVERLAP_UNIT: &str = "foundation-266-115021104-overlap-v1.service";
+pub(super) const SUCCESSOR_OVERLAP_MEMORY: u64 = 3 << 30;
 const EXTENSION_OVERLAP_LAUNCH: &str =
     "/var/lib/jetstreamer/horizon266-extension-overlap-production-v1/launch.json";
 const NEXT_OVERLAP_LAUNCH: &str =
     "/var/lib/jetstreamer/horizon266-window-115013869-overlap-production-v1/launch.json";
 const NEXT_OVERLAP_TOOL: &str =
     "/var/lib/jetstreamer/horizon266-window-115013869-overlap-tools-v1/acceptance.json";
+const SUCCESSOR_OVERLAP_LAUNCH: &str =
+    "/var/lib/jetstreamer/horizon266-window-115021104-overlap-production-v1/launch.json";
+const SUCCESSOR_OVERLAP_TOOL: &str =
+    "/var/lib/jetstreamer/horizon266-window-115021104-overlap-tools-v1/acceptance.json";
 const OVERLAP_TOOL: (&str, &str) = (
     "/var/lib/jetstreamer/horizon266-bridge-overlap-compare-v1/acceptance.json",
     "cd88aae818069fde2f4f697c364b280b555ff262747bc9ca00e923347e26e406",
@@ -124,48 +130,87 @@ pub(super) fn next_extension_overlap_input(n: &mut Native) -> Result<Bound> {
         .context("epoch 266 115013869 overlap needs its verified terminal and drained guard")
 }
 
-pub(super) fn next_extension_overlap_evidence(n: &mut Native, current: &Bound) -> Result<Value> {
-    ensure!(&next_extension_overlap_input(n)? == current, "epoch 266 current terminal changed");
-    require_overlap_idle(n, NEXT_EXTENSION_OVERLAP_UNIT)?;
-    let previous = extension_overlap_input(n)?;
+pub(super) fn successor_overlap_input(n: &mut Native) -> Result<Bound> {
+    focused::window_266_drained(n, &EXTENSION_115021104, None)?
+        .context("epoch 266 115021104 overlap needs its verified terminal and drained guard")
+}
+
+struct RetainedOverlap {
+    current: &'static focused::Focused,
+    previous: &'static focused::Focused,
+    unit: &'static str,
+    acceptance: &'static str,
+    qualification_schema: &'static str,
+    command: &'static str,
+    memory: u64,
+}
+
+fn retained_overlap_evidence(n: &mut Native, current: &Bound, scope: RetainedOverlap) -> Result<Value> {
+    ensure!(
+        focused::window_266_drained(n, scope.current, None)?.as_ref() == Some(current),
+        "epoch 266 current terminal changed"
+    );
+    require_overlap_idle(n, scope.unit)?;
+    let previous = focused::window_266_drained(n, scope.previous, None)?
+        .context("epoch 266 preceding overlap archive no longer has its verified drain")?;
     let current_terminal = binding(&current.sealed()?["native_terminal"])?.sealed()?;
     let previous_terminal = binding(&previous.sealed()?["native_terminal"])?.sealed()?;
-    let path = Path::new(NEXT_OVERLAP_TOOL);
+    let path = Path::new(scope.acceptance);
     trusted_parents(path)?;
     let release = Bound::new(path, hash(path)?);
     let qualification = release.sealed()?;
     let image = binding(&qualification["image"])?;
     ensure!(
-        qualification["schema"] == "foundation-epoch266-115013869-overlap-tool-qualification-v1"
+        qualification["schema"] == scope.qualification_schema
             && qualification["previous_drain"] == json!(previous)
-            && qualification["shared_positions"] == EXTENSION_115008107.last - RETAINED_BOOTSTRAP
+            && qualification["shared_positions"] == scope.previous.last - RETAINED_BOOTSTRAP
             && qualification["missing_terminal_refused"] == true
             && qualification["publication_authorized"] == false
-            && current_terminal["last_slot"] == EXTENSION_115013869.last
-            && previous_terminal["last_slot"] == EXTENSION_115008107.last
+            && current_terminal["last_slot"] == scope.current.last
+            && previous_terminal["last_slot"] == scope.previous.last
             && current_terminal["bootstrap_checkpoint"] == previous_terminal["bootstrap_checkpoint"],
-        "epoch 266 115013869 overlap inputs differ from the sealed tool and predecessor"
+        "epoch 266 overlap inputs differ from the sealed tool and predecessor"
     );
     image.artifact()?;
     Ok(json!({
-        "unit":NEXT_EXTENSION_OVERLAP_UNIT,"release":release,"image":image,
+        "unit":scope.unit,"release":release,"image":image,
         "previous_drain":previous,"current_drain":current,
         "previous_archive":previous_terminal["archive"],"current_archive":current_terminal["archive"],
         "previous_manifest":previous_terminal["segment_manifest"],"current_manifest":current_terminal["segment_manifest"],
-        "argv":[image.path,"compare-266-115013869-overlap",current.sha256],
-        "first_slot":RETAINED_BOOTSTRAP + 1,"last_slot":EXTENSION_115008107.last,
-        "slot_count":EXTENSION_115008107.last - RETAINED_BOOTSTRAP,
-        "memory_max_bytes":OVERLAP_MEMORY,"receipt_bytes":OVERLAP_RECEIPTS,
+        "argv":[image.path,scope.command,current.sha256],
+        "first_slot":RETAINED_BOOTSTRAP + 1,"last_slot":scope.previous.last,
+        "slot_count":scope.previous.last - RETAINED_BOOTSTRAP,
+        "memory_max_bytes":scope.memory,"receipt_bytes":OVERLAP_RECEIPTS,
         "archive_copy_bytes":0,"publication_authorized":false,
     }))
 }
 
+pub(super) fn next_extension_overlap_evidence(n: &mut Native, current: &Bound) -> Result<Value> {
+    retained_overlap_evidence(n, current, RetainedOverlap {
+        current: &EXTENSION_115013869, previous: &EXTENSION_115008107,
+        unit: NEXT_EXTENSION_OVERLAP_UNIT, acceptance: NEXT_OVERLAP_TOOL,
+        qualification_schema: "foundation-epoch266-115013869-overlap-tool-qualification-v1",
+        command: "compare-266-115013869-overlap", memory: OVERLAP_MEMORY,
+    })
+}
+
+pub(super) fn successor_overlap_evidence(n: &mut Native, current: &Bound) -> Result<Value> {
+    retained_overlap_evidence(n, current, RetainedOverlap {
+        current: &EXTENSION_115021104, previous: &EXTENSION_115013869,
+        unit: SUCCESSOR_OVERLAP_UNIT, acceptance: SUCCESSOR_OVERLAP_TOOL,
+        qualification_schema: "foundation-epoch266-115021104-overlap-tool-qualification-v1",
+        command: "compare-266-115021104-overlap", memory: SUCCESSOR_OVERLAP_MEMORY,
+    })
+}
+
 pub(super) fn active_extension_overlap(n: &mut Native, unit: &str) -> Result<AuxiliaryOwner> {
-    let launch_path = Path::new(match unit {
-        EXTENSION_OVERLAP_UNIT => EXTENSION_OVERLAP_LAUNCH,
-        NEXT_EXTENSION_OVERLAP_UNIT => NEXT_OVERLAP_LAUNCH,
+    let (launch_path, memory_cap) = match unit {
+        EXTENSION_OVERLAP_UNIT => (EXTENSION_OVERLAP_LAUNCH, OVERLAP_MEMORY),
+        NEXT_EXTENSION_OVERLAP_UNIT => (NEXT_OVERLAP_LAUNCH, OVERLAP_MEMORY),
+        SUCCESSOR_OVERLAP_UNIT => (SUCCESSOR_OVERLAP_LAUNCH, SUCCESSOR_OVERLAP_MEMORY),
         _ => bail!("foreign epoch 266 extension overlap unit"),
-    });
+    };
+    let launch_path = Path::new(launch_path);
     let owner = n.show_fields(unit, &format!("{OWNER_FIELDS},LimitFSIZE"))?;
     trusted_parents(launch_path)?;
     let launch = Bound::new(launch_path, hash(launch_path)?);
@@ -187,7 +232,8 @@ pub(super) fn active_extension_overlap(n: &mut Native, unit: &str) -> Result<Aux
             && fit["schema"] == "foundation-epoch266-extension-overlap-roster-v1"
             && fit["capacity"]["fits"] == true
             && scope["unit"] == unit
-            && scope["memory_max_bytes"] == OVERLAP_MEMORY
+            && scope["memory_max_bytes"] == memory_cap
+            && fit["capacity"]["candidate_total_memory_bytes"] == memory_cap
             && scope["receipt_bytes"] == OVERLAP_RECEIPTS
             && owner["AllowedCPUs"] == OVERLAP_CPU
             && owner["LimitFSIZE"] == (8_u64 << 20).to_string()
@@ -200,7 +246,7 @@ pub(super) fn active_extension_overlap(n: &mut Native, unit: &str) -> Result<Aux
         "epoch 266 overlap launch image, receipt, or live allocation changed"
     );
     image.artifact()?;
-    let memory = live::finite_owner(&owner, unit, text(&owner, "InvocationID")?, OVERLAP_MEMORY)?;
+    let memory = live::finite_owner(&owner, unit, text(&owner, "InvocationID")?, memory_cap)?;
     Ok(AuxiliaryOwner { launch, owner, memory, ticks })
 }
 

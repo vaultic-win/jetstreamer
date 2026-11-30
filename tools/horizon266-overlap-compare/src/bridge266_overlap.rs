@@ -26,6 +26,12 @@ const NEXT_DRAIN: &str =
     "/var/lib/jetstreamer/horizon266-window-114988961-115013869-extension-runtime-v1/terminal.json";
 const NEXT_UNIT: &str =
     "horizon-qualify-checkpoint-continuation-266-window-115013869-extension-v1.service";
+const NEXT_SHA: &str = "451764d1ca339eaa4e97a60ace94a546e096492db5a18ebf31d8cee827dad261";
+const SUCCESSOR_LAST: u64 = 115_021_104;
+const SUCCESSOR_DRAIN: &str =
+    "/var/lib/jetstreamer/horizon266-window-114988961-115021104-extension-runtime-v1/terminal.json";
+const SUCCESSOR_UNIT: &str =
+    "horizon-qualify-checkpoint-continuation-266-window-115021104-extension-v1.service";
 
 fn capture_window(
     drain_path: &str,
@@ -189,33 +195,41 @@ pub(super) fn compare_extension(extension_sha: &str) -> Result<Value> {
     }))
 }
 
-pub(super) fn compare_next_extension(drain_sha: &str) -> Result<Value> {
+struct Extension {
+    drain: &'static str,
+    unit: &'static str,
+    last: u64,
+}
+
+fn compare_extensions(
+    current: Extension,
+    current_sha: &str,
+    previous: Extension,
+    previous_sha: &str,
+    result_schema: &str,
+) -> Result<Value> {
+    let shared_last = previous.last;
     let (next, next_manifest, next_terminal) =
-        capture_window(NEXT_DRAIN, drain_sha, NEXT_UNIT, NEXT_LAST, EXTENSION_LAST)?;
-    let (prior, prior_manifest, prior_terminal) = capture_window(
-        EXTENSION_DRAIN,
-        EXTENSION_SHA,
-        EXTENSION_UNIT,
-        EXTENSION_LAST,
-        EXTENSION_LAST,
-    )?;
+        capture_window(current.drain, current_sha, current.unit, current.last, shared_last)?;
+    let (prior, prior_manifest, prior_terminal) =
+        capture_window(previous.drain, previous_sha, previous.unit, shared_last, shared_last)?;
     ensure!(
         next_manifest.bootstrap == prior_manifest.bootstrap
-            && next.parent_slot == EXTENSION_LAST
+            && next.parent_slot == shared_last
             && next.parent_hash == prior_manifest.terminal.last_blockhash,
         "epoch 266 next extension differs from the preceding verified overlap checkpoint"
     );
-    let digest = normalized::compare("epoch 266 overlap through 115008107", &prior, &next)?;
+    let digest = normalized::compare(&format!("epoch 266 overlap through {shared_last}"), &prior, &next)?;
     Ok(json!({
-        "schema": "foundation-epoch266-retained-bootstrap-115013869-overlap-v1",
+        "schema": result_schema,
         "epoch": EPOCH,
         "first_slot": FIRST,
-        "last_slot": EXTENSION_LAST,
-        "slot_count": EXTENSION_LAST - FIRST + 1,
+        "last_slot": shared_last,
+        "slot_count": shared_last - FIRST + 1,
         "normalized_sha256": sha256_hex_string(&digest),
         "overlap_blockhash": next.parent_hash,
-        "previous_drain": {"path": EXTENSION_DRAIN, "sha256": EXTENSION_SHA},
-        "current_drain": {"path": NEXT_DRAIN, "sha256": drain_sha},
+        "previous_drain": {"path": previous.drain, "sha256": previous_sha},
+        "current_drain": {"path": current.drain, "sha256": current_sha},
         "previous_archive": prior_terminal["archive"],
         "current_archive": next_terminal["archive"],
         "previous_raw_end_exclusive": prior.versions.next_raw,
@@ -223,6 +237,26 @@ pub(super) fn compare_next_extension(drain_sha: &str) -> Result<Value> {
         "original_epoch_root_still_required": true,
         "publication_authorized": false,
     }))
+}
+
+pub(super) fn compare_next_extension(drain_sha: &str) -> Result<Value> {
+    compare_extensions(
+        Extension { drain: NEXT_DRAIN, unit: NEXT_UNIT, last: NEXT_LAST },
+        drain_sha,
+        Extension { drain: EXTENSION_DRAIN, unit: EXTENSION_UNIT, last: EXTENSION_LAST },
+        EXTENSION_SHA,
+        "foundation-epoch266-retained-bootstrap-115013869-overlap-v1",
+    )
+}
+
+pub(super) fn compare_successor_extension(drain_sha: &str) -> Result<Value> {
+    compare_extensions(
+        Extension { drain: SUCCESSOR_DRAIN, unit: SUCCESSOR_UNIT, last: SUCCESSOR_LAST },
+        drain_sha,
+        Extension { drain: NEXT_DRAIN, unit: NEXT_UNIT, last: NEXT_LAST },
+        NEXT_SHA,
+        "foundation-epoch266-retained-bootstrap-115021104-overlap-v1",
+    )
 }
 
 #[cfg(test)]

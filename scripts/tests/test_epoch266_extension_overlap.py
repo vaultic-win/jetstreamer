@@ -22,6 +22,7 @@ class ExtensionOverlapTest(unittest.TestCase):
             "last_slot": window.last_slot,
             "slot_count": window.slot_count,
             "receipt_bytes": 16 << 20,
+            "memory_max_bytes": window.memory_bytes,
             "archive_copy_bytes": 0,
             "publication_authorized": False,
             "unit": window.unit,
@@ -36,7 +37,7 @@ class ExtensionOverlapTest(unittest.TestCase):
             "capacity": {
                 "fits": True,
                 "cpus": "9",
-                "candidate_total_memory_bytes": 2 << 30,
+                "candidate_total_memory_bytes": window.memory_bytes,
                 "candidate_disk_bytes": 16 << 20,
             },
             "epoch266_extension_overlap_quote": scope,
@@ -62,6 +63,21 @@ class ExtensionOverlapTest(unittest.TestCase):
             OVERLAP, "binding", return_value=scope["image"],
         ):
             self.assertEqual(OVERLAP.scope_for({}, OVERLAP.PREVIOUS), (roster, scope))
+            with self.assertRaises(AssertionError):
+                OVERLAP.scope_for({}, OVERLAP.WINDOW_115013869)
+
+    def test_successor_quote_requires_exact_span_and_memory_cap(self):
+        window = OVERLAP.WINDOW_115021104
+        roster, scope = self.fixture(window)
+        self.assertEqual((scope["first_slot"], scope["last_slot"]), (114_988_961, 115_013_869))
+        self.assertEqual(scope["slot_count"], 24_909)
+        with patch.object(OVERLAP, "bound", return_value=roster), patch.object(
+            OVERLAP, "binding", return_value=scope["image"],
+        ):
+            self.assertEqual(OVERLAP.scope_for({}, window), (roster, scope))
+            for key, value in (("last_slot", 115_021_104), ("memory_max_bytes", 2 << 30)):
+                with patch.dict(scope, {key: value}), self.assertRaises(AssertionError):
+                    OVERLAP.scope_for({}, window)
             with self.assertRaises(AssertionError):
                 OVERLAP.scope_for({}, OVERLAP.WINDOW_115013869)
 

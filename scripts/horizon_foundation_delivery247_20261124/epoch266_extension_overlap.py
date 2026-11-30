@@ -30,6 +30,7 @@ class Comparison:
     manifest_keys: tuple[str, str]
     result_schema: str
     completion_schema: str
+    memory_bytes: int = MEMORY
 
     @property
     def slot_count(self):
@@ -59,6 +60,19 @@ WINDOW_115013869 = Comparison(
     manifest_keys=("previous_manifest", "current_manifest"),
     result_schema="foundation-epoch266-retained-bootstrap-115013869-overlap-v1",
     completion_schema="foundation-epoch266-retained-bootstrap-115013869-overlap-completion-v1",
+)
+WINDOW_115021104 = Comparison(
+    state=BASE / "horizon266-window-115021104-overlap-production-v1",
+    unit="foundation-266-115021104-overlap-v1.service",
+    image=BASE / "horizon266-window-115021104-overlap-tools-v1/horizon266-overlap-compare",
+    command="compare-266-115021104-overlap",
+    last_slot=115_013_869,
+    drain_keys=WINDOW_115013869.drain_keys,
+    archive_keys=WINDOW_115013869.archive_keys,
+    manifest_keys=WINDOW_115013869.manifest_keys,
+    result_schema="foundation-epoch266-retained-bootstrap-115021104-overlap-v1",
+    completion_schema="foundation-epoch266-retained-bootstrap-115021104-overlap-completion-v1",
+    memory_bytes=3 << 30,
 )
 
 
@@ -121,7 +135,7 @@ def scope_for(reference, comparison):
     scope = fit["epoch266_extension_overlap_quote"]
     capacity = fit["capacity"]
     assert capacity["fits"] is True and capacity["cpus"] == "9"
-    assert capacity["candidate_total_memory_bytes"] == MEMORY
+    assert capacity["candidate_total_memory_bytes"] == scope["memory_max_bytes"] == comparison.memory_bytes
     assert capacity["candidate_disk_bytes"] == scope["receipt_bytes"]
     assert (scope["first_slot"], scope["last_slot"]) == (114_988_961, comparison.last_slot)
     assert scope["slot_count"] == comparison.slot_count and scope["receipt_bytes"] == 16 << 20
@@ -167,7 +181,7 @@ def launch(reference, comparison):
             record(state, "admission.json", admission)
             settings = [
                 "Type=exec", "User=root", "Group=root", "UMask=0077", "Restart=no",
-                "KillMode=control-group", "MemorySwapMax=0", f"MemoryMax={MEMORY}",
+                "KillMode=control-group", "MemorySwapMax=0", f"MemoryMax={comparison.memory_bytes}",
                 "AllowedCPUs=9", "CPUAffinity=9", "CPUQuota=100%", "TasksMax=64",
                 "LimitFSIZE=8M", "RuntimeMaxSec=5400", "TimeoutStopSec=30",
                 "NoNewPrivileges=yes", "ProtectControlGroups=yes",
@@ -192,7 +206,7 @@ def launch(reference, comparison):
             time.sleep(0.2)
         else:
             raise RuntimeError("epoch 266 comparison startup is recorded but its owner could not be bound")
-        assert owner["AllowedCPUs"] == "9" and owner["MemoryMax"] == str(MEMORY)
+        assert owner["AllowedCPUs"] == "9" and owner["MemoryMax"] == str(comparison.memory_bytes)
         assert owner["MemorySwapMax"] == "0" and re.fullmatch("[0-9a-f]{32}", owner["InvocationID"])
         assert process.joinpath("cmdline").read_bytes() == b"\0".join(map(os.fsencode, scope["argv"])) + b"\0"
         return record(state, "launch.json", dict(
@@ -248,9 +262,9 @@ if __name__ == "__main__":
     os.umask(0o077)
     args = sys.argv[1:]
     comparison = PREVIOUS
-    if args[:1] == ["--window-115013869"]:
-        comparison = WINDOW_115013869
-        args = args[1:]
+    windows = {"--window-115013869": WINDOW_115013869, "--window-115021104": WINDOW_115021104}
+    if args and args[0] in windows:
+        comparison = windows[args.pop(0)]
     if args == ["--finish"]:
         print(json.dumps(finish(comparison)))
     else:
