@@ -33,10 +33,14 @@ COMBINED_RECIPE = dict(path=str(route.ROOT / "static-v1/BUILD.json"),
                        sha256="26fcfd50144674aaab6134614f0ad43ae30705b16765e43a3f8214cd8f7a5a82")
 SEVENTH_RECIPE = dict(path=str(route.ROOT.with_name("epoch170-from-73807326-ram-20261130-v1") / "static-v1/BUILD.json"),
                       sha256="6d16a06957fec0d664fa5c3b33fe3a94920498eb08b6cfc68209158b6c49e111")
+EIGHTH_RECIPE = dict(path=str(route.ROOT.with_name("epoch170-from-73814094-ram-20261130-v1") / "static-v1/BUILD.json"),
+                     sha256="a966073ec0b39d82762898c83a8ee2383eeb9f4bde1e356c99300859f410b521")
 M = 1 << 20
 
 
 def recipe_refs():
+    if route.SLOTS[0] == 73_820_715:
+        return EIGHTH_RECIPE, EIGHTH_RECIPE
     if route.SLOTS[0] == 73_814_094:
         return SEVENTH_RECIPE, SEVENTH_RECIPE
     if route.SLOTS[0] == 73_807_326:
@@ -48,7 +52,11 @@ def recipe():
     gate_ref, guard_ref = recipe_refs()
     gate, guard = read(gate_ref), read(guard_ref)
     if gate_ref == guard_ref:
-        expected = (COMBINED_RECIPE, COMBINED_RECIPE) if gate_ref == SEVENTH_RECIPE else (GATE_RECIPE, GUARD_RECIPE)
+        expected = {
+            EIGHTH_RECIPE["sha256"]: (SEVENTH_RECIPE, SEVENTH_RECIPE),
+            SEVENTH_RECIPE["sha256"]: (COMBINED_RECIPE, COMBINED_RECIPE),
+            COMBINED_RECIPE["sha256"]: (GATE_RECIPE, GUARD_RECIPE),
+        }[gate_ref["sha256"]]
         need((gate["recipe"], gate["guard_recipe"]) == expected
              and gate["schema"] == f"horizon-170-{route.prior.SLOTS[0]}-native-build-v1" and gate["source_pair"] == route.prior.PAIR,
              "different predecessor build lineage")
@@ -199,7 +207,7 @@ def issue(phase):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bootstrap-slot", type=int, choices=(73_800_728, 73_807_326, 73_814_094), default=73_800_728)
+    parser.add_argument("--bootstrap-slot", type=int, choices=(73_800_728, 73_807_326, 73_814_094, 73_820_715), default=73_800_728)
     parser.add_argument("phase", choices=("recipe","check","native","static","package","namespace","compile","seal-static","seal-package"))
     parser.add_argument("ticket", nargs="*")
     args = parser.parse_args()
