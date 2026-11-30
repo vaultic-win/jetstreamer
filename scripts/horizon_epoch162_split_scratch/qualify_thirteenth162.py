@@ -86,8 +86,10 @@ def publisher_account(directory, allocation, owner):
     # Load the adoption logic from the candidate writer, including its current-reader
     # binding when enrollment 167 has already happened. The roster loads older modules
     # with these same names in this process.
-    script = """import json, sys
+    script = """import json, runpy, sys
+from pathlib import Path
 sys.path.insert(0, sys.argv[1])
+runpy.run_path(str(Path(sys.argv[1]) / "status_cycle.py"))
 from adopt167_169 import accounting
 from evidence import checked, need
 allocation, owner = json.load(sys.stdin)

@@ -62,20 +62,22 @@ def source_revision():
     return revision
 
 
-def qualify(interval, interface, revision):
+def qualify(interval, interface, revision, *, previous_interface=PREVIOUS_INTERFACE,
+            prior_index_sha=PRIOR_INDEX_SHA, program=Path(__file__).resolve()):
     base = replay_root(interval)
     package = base / "operator-54-v1"
     info = bind(interface)
-    prior_pin = dict(path=str(interval.predecessor / "HELD_INDEX_ACCESS.json"), sha256=PRIOR_INDEX_SHA)
+    prior_pin = dict(path=str(interval.predecessor / "HELD_INDEX_ACCESS.json"), sha256=prior_index_sha)
     prior = bind(prior_pin)
     closure = reference(interval.predecessor / "split-v1/TERMINAL.json")
     static = reference(base / "static-proof-v1/NATIVE_GUARD_VALIDATED.json")
-    unit = "horizon-qualify-162-thirteenth-replay-20261130-v1.service"
-    need(info["scope"] == reference(base / "SCOPE_54.json") and info["previous_interface"] == PREVIOUS_INTERFACE
+    unit = f"horizon-qualify-162-{interval.name}-replay-20261130-v1.service"
+    fixture_unit = f"horizon-162-{interval.name}-held-index-fixture.service"
+    need(info["scope"] == reference(base / "SCOPE_54.json") and info["previous_interface"] == previous_interface
          and info["previous_held"] == interval.held and info["previous_grant"] == interval.grant
          and info["previous"] == closure and info["guard_validation"] == static and info["unit"] == unit
          and info["provider"] == reference(package / "deployment-seal-receipt.json")
-         and prior["interface"] == PREVIOUS_INTERFACE, "different operator, predecessor or native gate")
+         and prior["interface"] == previous_interface, "different operator, predecessor or native gate")
     layout = SimpleNamespace(**runpy.run_path(str(package / "layout.py")))
     paths = (layout.DATA, layout.RUN, layout.ALLOW.parent)
     receipt = base / "HELD_INDEX_ACCESS.json"
@@ -86,13 +88,13 @@ def qualify(interval, interface, revision):
             pin = reference(receipt)
             past = bind(pin)
             need(past["interface"] == interface and past["previous"] == closure and past["native"] == static
-                 and past["predecessor_indexes"] == prior_pin and past["fixture_unit"] == FIXTURE_UNIT
+                 and past["predecessor_indexes"] == prior_pin and past["fixture_unit"] == fixture_unit
                  and past["production_unit"] == unit and past["actual"]["invocation"] == past["pid1"]["INVOCATION_ID"]
                  and index_identities(past["actual"]) == index_identities(prior["actual"])
                  and not past["production_started"], "different completed held-index fixture")
             return pin
-        need(not any(os.path.lexists(p) for p in paths), "thirteenth replay has occupied its production paths")
-        for name in (unit, FIXTURE_UNIT, layout.TIMER, layout.TIMER.replace(".timer", ".service")):
+        need(not any(os.path.lexists(p) for p in paths), interval.name + " replay has occupied its production paths")
+        for name in (unit, fixture_unit, layout.TIMER, layout.TIMER.replace(".timer", ".service")):
             state = layout.manager(name)
             need(state["ActiveState"] in ("failed", "inactive") and not state["Job"] and not state.get("ControlGroup"),
                  "active replay or fixture " + name)
@@ -103,7 +105,7 @@ def qualify(interval, interface, revision):
         stamp = time.time_ns()
         save = stage_api["save"]
         booking = save(base / f"HELD_INDEX_BOOKING_{stamp}.json", dict(
-            interface=interface, previous=closure, native=static, source_revision=revision, unit=FIXTURE_UNIT, ram=RAM, cpu_micros=CPU,
+            interface=interface, previous=closure, native=static, source_revision=revision, unit=fixture_unit, ram=RAM, cpu_micros=CPU,
             home=fixture.HOME_BUDGET, margin=margin, loan=loan, fit=fits, exclusive_lock_through_exit=True,
             physical=quote["physical"], observer_deadline=quote["observer_deadline"],
             roster=save(base / f"HELD_INDEX_ROSTER_{stamp}.json", roster)))
@@ -112,18 +114,18 @@ def qualify(interval, interface, revision):
         stage = base / f"held-index-fixture-{stamp}"
         stage.mkdir(mode=0o700)
         helper = package / "held162_outcome.py"
-        actual, guard, plan, event = fixture.observe_fixture(layout, stage, FIXTURE_UNIT, Path(__file__).resolve(), helper)
+        actual, guard, plan, event = fixture.observe_fixture(layout, stage, fixture_unit, program, helper)
         seed = reference(stage / "SEED.json")
         case, = bind(seed)["cases"]
         need(case["exit"] == 0 and (case["producer_uid"], case["producer_gid"], case["projections"]) == (1001, 1003, 3)
              and (actual["uid"], actual["gid"], len(actual["indexes"])) == (1001, 1003, 3)
              and index_identities(actual) == index_identities(prior["actual"])
-             and actual["unit"] == event["UNIT"] == FIXTURE_UNIT and event["INVOCATION_ID"] == actual["invocation"]
+             and actual["unit"] == event["UNIT"] == fixture_unit and event["INVOCATION_ID"] == actual["invocation"]
              and guard["validated"] and guard["unit"] == unit and guard["self_sha256"] == info["guard"]["sha256"]
              and not any(os.path.lexists(p) for p in paths), "different held indexes, guard, fixture owner or drain")
         return save(receipt, dict(interface=interface, native=static, previous=closure, predecessor_indexes=prior_pin,
                                   booking=booking, helper=reference(helper), seed=seed, actual=actual, guard=guard,
-                                  guard_plan=plan, pid1=event, fixture_unit=FIXTURE_UNIT, production_unit=unit,
+                                  guard_plan=plan, pid1=event, fixture_unit=fixture_unit, production_unit=unit,
                                   production_started=False))
 
 
