@@ -87,6 +87,44 @@ def require_owner(roster, closed_prefix):
          'fifth epoch 143 prefix does not belong to the drained roster owner')
 
 
+def preparation_deadline(head, fleet, writer):
+    """Use the sole observer, including its authenticated reschedule after a missed RSS census."""
+    timer = head["sole_next_timer"]
+    tick = subprocess.check_output(["systemctl","show",timer,"-p","NextElapseUSecRealtime","--value"],text=True).strip()
+    if tick:
+        return int(subprocess.check_output(["date","-u","-d",tick,"+%s"],text=True)), None
+    program = Path(read(writer)["new"]["program"])
+    original = head["sole_next_observer"]
+    root = program.parent.parent
+    need(root == RT/"survivor172-cadence-20261122-v1" and program.name == "status_cycle.py", "unexpected writer")
+    record = root / ("recover-" + original["sha256"][:20])
+    receipt = reference(record/"REGISTERED.json")
+    recovered = read(receipt)
+    need(recovered["terminal"]["path"] == str(record/"TERMINAL.json")
+         and recovered["config"]["path"] == str(record/"sealed-next/observer.json"), "foreign recovery registration")
+    missed = read(recovered["terminal"])
+    api = runpy.run_path(str(program))
+    cfg = api["sealed"](original)
+    replacement = api["sealed"](recovered["config"])
+    sample = read(missed["failed_sample"])
+    due = replacement["not_before_utc"]
+    names = api["names"](due)
+    need(missed["prior_config"] == original and missed["fleet"] == fleet and missed["error"] == "native HOST RSS unavailable"
+         and missed["failed_sample"]["path"] == cfg["output"] and api["resident_clock"].incomplete(sample)
+         and api["names"](cfg["not_before_utc"])["timer"] == timer
+         and replacement == dict(cfg,not_before_utc=due,output=str(names["sample"]))
+         and (api["utc"](due)-api["utc"](sample["recorded_at_utc"])).total_seconds() >= 1800
+         and api["timer_names"]() == [names["timer"]], "different recovered observation or concurrent clock")
+    props = api["owners"].show(names["timer"],("ActiveState","SubState","Triggers","TimersCalendar"))
+    unit = names["timer"].removesuffix(".timer") + ".service"
+    command = api["owners"].show(unit,("ExecStart",))["ExecStart"]
+    need(props["ActiveState"] == "active" and props["SubState"] == "waiting" and props["Triggers"] == unit
+         and api["utc"](due).strftime("%F %T UTC") in props["TimersCalendar"]
+         and str(api["race166"].NATIVE)+" "+recovered["config"]["path"]+" " in command,
+         "recovery timer differs from its sealed config")
+    return int(api["utc"](due).timestamp()), receipt
+
+
 def quote(api, disk, ram, cpu, *, time_needed, closed_prefix=None):
     (pv,directory),(wv,writer)=api['current']()
     roster=runpy.run_path(str(directory/'capacity.py'))['complete_roster'](False,active143_for_retry=True)
@@ -104,10 +142,9 @@ def quote(api, disk, ram, cpu, *, time_needed, closed_prefix=None):
                  ram=min(roster['ram_margin'],memory-roster['required_ram'])-(2048+128+768+64)*MIB-ram,
                  cpu=min(roster[k]['remaining_donor_cpu_micros'] for k in ('third143_exit_recorder','fifth162_exit_recorder'))-750_000-cpu)
     head=read(roster['fleet'])
-    tick=subprocess.check_output(['systemctl','show',head['sole_next_timer'],'-p','NextElapseUSecRealtime','--value'],text=True).strip()
-    deadline=int(subprocess.check_output(['date','-u','-d',tick,'+%s'],text=True))
+    deadline, recovery = preparation_deadline(head,roster["fleet"],roster["writer"])
     return dict(fits=min(margins.values())>=0 and deadline-time.time()>time_needed,margins=margins,caps=dict(home=disk,ram=ram,cpu_micros=cpu),
-                floor=physical['required'],physical=physical,observer_deadline=deadline,fleet=roster['fleet'],
+                floor=physical['required'],physical=physical,observer_deadline=deadline,observer_recovery=recovery,fleet=roster['fleet'],
                 provider=roster['package'],writer=roster['writer'],resource_credit_bytes=0),roster
 
 
