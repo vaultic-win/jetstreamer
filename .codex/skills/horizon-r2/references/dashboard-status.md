@@ -30,7 +30,7 @@ The renderer accepts one UTF-8 JSON object on stdin and writes standalone UTF-8 
 | `sampled_at`, `epochs_per_day` | Accepted observation instant with UTC offset, and measured landing rate or `null`. |
 | `r2_pairs` | Records with integer `epoch` and verified `landed_at` instant. |
 | `forecast_epochs` | Records with integer `epoch` and estimated `eta` instant, including overdue arrivals. |
-| `lanes` | Each executing epoch’s `epoch`, `state`, `work`, current `slot`, `through`, admitted `progress_first` and `progress_last`, `started_at`, and `eta`. Supply observed `epoch_age_seconds`, `lane_occupied_seconds`, and `lane_occupied_partial` for its time accounting. |
+| `lanes` | Each executing epoch’s `epoch`, `state`, `work`, current `slot`, measured `slot_delta`, `through`, admitted `progress_first` and `progress_last`, `started_at`, and `eta`. Supply observed `epoch_age_seconds`, `lane_occupied_seconds`, and `lane_occupied_partial` for its time accounting. |
 | `lanes[].epoch_progress` | Separate `replay` and `verification` objects with `completed`, `total` and calibrated `weight_seconds`; use `typical_total_seconds` for pace comparisons. |
 | `disk` | Integer byte counts for `used`, `available` and filesystem `reserved`. |
 
@@ -55,17 +55,29 @@ from the same filesystem observation. Publish the document rendered from the ser
   once they have a future estimate. Multiple epochs at one timestamp each contribute one step.
 - **Active lanes.** Show the count of executing replay lanes over this host’s expected maximum
   replay lanes. Keep the denominator visible during idle or capacity-constrained periods.
+  Reserve green **Progressing** for a positive slot advance between two timestamped
+  observations of the same live producer invocation inside the accepted sampling interval.
+  The last observation must be within five minutes of the sample cutoff.
+  Supply that difference as `slot_delta` and display it with the current slot. Use
+  **No slot advance** when that comparison yields zero and **Awaiting slot evidence**
+  when the comparison is unavailable. A running PID, bootstrap activity, a checkpoint
+  number without a comparison or an old progress line cannot supply green status.
+  Investigate missing or zero advance at the same check-in and distinguish occupied
+  lanes from lanes that actually advanced when reporting the count.
+  An unknown archive ETA reads **No estimate**. Missing coverage, phase measurements or
+  timing read **Unmeasured**, and a missing current slot reads **Unobserved**.
+  These fields describe separate measurements and never determine the lane badge.
   Show **Epoch progress** as a headline number. Under it, show two labeled progress bars,
   **Replay** and **Verification**, each with its own measured percentage. Each bar uses
   that phase’s own completed units and total. An evidenced unstarted phase reads 0%.
-  A missing measurement leaves only that phase pending. Measured bars remain readable
-  even when calibration for the overall estimate is pending. Supply an optional `epoch_progress` object
+  A missing measurement leaves only that phase unmeasured. Measured bars remain readable
+  while the overall estimate awaits calibration. Supply an optional `epoch_progress` object
   with `replay` and `verification` records. In each record, `completed` and `total` are
   comparable integer work units and `weight_seconds` is the positive measured phase
   duration from comparable historical work. Show the weighted mean of the two measured
   fractions as an estimate. For replay, measure accepted coverage across the full epoch
   without double-counting overlapping work. Use a zero fraction where evidence establishes
-  that a phase has yet to start. Missing coverage or calibration leaves the headline pending.
+  that a phase has yet to start. Missing coverage or calibration leaves the headline unmeasured.
   Calibrate on comparable completed epochs. For each one, measure successful generation/replay
   and verification against the same archive. Take the union of concurrent verifier intervals.
   Compute the median replay share across epochs and give verification the remaining share.
@@ -78,13 +90,13 @@ from the same filesystem observation. Publish the document rendered from the ser
   from the whole-phase measurement. For replay, confirm the measured terminal equals the admitted last slot.
   With inclusive admitted bounds `[first, last]` and a measured slot `s` between `first - 1`
   and `last`, use `(s - first + 1) / (last - first + 1)`. Show the measured counts or bounds
-  in the detail. Leave the secondary fraction pending when its measurement is unavailable.
+  in the detail. Leave the secondary fraction unmeasured when its measurement is unavailable.
   Show **Total lane time** as a primary per-epoch stat. Sum the union of the host’s occupied
   replay-lane intervals across checkpoint handoffs, retries and the current run, clipped at
   the observation. Include bootstrap/hold time while the producer owns a lane and exclude
   unoccupied gaps, build queues and separate verification. Supply `lane_occupied_seconds`
   and `lane_occupied_partial` (false only with complete history). Show a lower bound when only some intervals are evidenced,
-  and Pending when there is no measurement.
+  and Unmeasured when there is no measurement.
   Bind `started_at` to the producer invocation executing at `sampled_at`. The card displays
   its New York local start and calculates **This run** from those timestamps. A new checkpoint worker
   gets its own start. A finished worker leaves the active list at the next observation.
@@ -116,7 +128,7 @@ from the same filesystem observation. Publish the document rendered from the ser
 
 At every new observation, rebuild all fields from its inputs, including lane membership, phase,
 slot, both progress bars, runtime, epoch age, ETA, arrivals and disk space. Recalculate relative
-times against that observation. Use pending for unavailable active measurements. A presentation
+times against that observation. Use field-specific labels for unavailable measurements. A presentation
 edit of the same observation keeps its original clock. Check two successive samples of one
 invocation and a checkpoint handoff: the start stays fixed as its runtime advances, then changes
 when the successor takes over. Check that the published sample time and bytes match the render.

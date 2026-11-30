@@ -179,7 +179,7 @@ def run_start(producer):
     return None
 
 
-def sample_work(active, observer):
+def sample_work(active, observer, sample):
     producer = active["producer"]
     invocation = producer["InvocationID"]
     work = active.get("useful_work")
@@ -191,9 +191,20 @@ def sample_work(active, observer):
                     measured.get("invocation_binding_stable")):
                 work = measured.get("useful_work")
                 break
-    if work and work["journal_invocation_id"] == invocation:
-        return work["last"] or {}
-    return {}
+    if not work or work.get("journal_invocation_id") != invocation:
+        return {}, None
+    first, last = work.get("first") or {}, work.get("last") or {}
+    start_slot, slot = first.get("slot"), last.get("slot")
+    first_mark, last_mark = first.get("realtime_microseconds"), last.get("realtime_microseconds")
+    since, until = work.get("since_unix_seconds"), work.get("until_unix_seconds")
+    cutoff = int(sample.timestamp())
+    if (all(type(value) is int for value in (start_slot, slot, first_mark, last_mark, since, until))
+            and since * 1_000_000 <= first_mark < last_mark < (until + 1) * 1_000_000
+            and 0 <= cutoff - until <= 1 and 0 <= start_slot <= slot
+            and last_mark >= (cutoff - 5 * 60) * 1_000_000
+            and work.get("counter_resets", 0) == 0 and work.get("slot_delta") == slot - start_slot):
+        return last, slot - start_slot
+    return last, None
 
 
 def lane_rows(fleet, observer, sample, forecasts):
@@ -206,9 +217,10 @@ def lane_rows(fleet, observer, sample, forecasts):
             continue
         if not FIRST <= epoch <= LAST or producer["ActiveState"] != "active" or producer["SubState"] != "running":
             continue
-        measured = sample_work(active, observer)
+        measured, advance = sample_work(active, observer, sample)
         started = run_start(producer)
-        lane = {"epoch": epoch, "state": "Replaying", "eta": etas.get(epoch),
+        state = "Awaiting slot evidence" if advance is None else "Progressing" if advance > 0 else "No slot advance"
+        lane = {"epoch": epoch, "state": state, "eta": etas.get(epoch), "slot_delta": advance,
                 "slot": measured.get("slot"), "through": measured.get("terminal_slot")}
         if started and started <= sample:
             elapsed = int((sample - started).total_seconds())
@@ -304,7 +316,7 @@ def publish(document, fleet_sha):
     return current
 
 
-def publish_latest():
+def publish_latest(*, refresh_render=False):
     with (PUBLISHER_STATE / "publish.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         completion, fleet, observer, inventory = accepted_sample()
@@ -313,13 +325,20 @@ def publish_latest():
         destination.mkdir(exist_ok=True)
         fleet_sha = completion["fleet"]["sha256"]
         saved = destination / "render.json"
-        if saved.exists():
+        cached = saved.exists()
+        if cached:
             render = read(saved)
             document = (destination / "dashboard.html").read_bytes()
             if render["fleet_sha256"] != fleet_sha or render["html_sha256"] != sha(document):
                 raise ValueError("Previously rendered sample no longer matches the accepted fleet")
-        else:
-            data = project(fleet, observer, inventory, list_objects(), completion["statuses"])
+        if not cached or refresh_render:
+            if cached:
+                data = read(destination / "accepted-dashboard.json")
+                if datetime.fromisoformat(data["sampled_at"]) != sample:
+                    raise ValueError("Cached projection observation differs from the accepted fleet")
+                data["lanes"] = lane_rows(fleet, observer, sample, data["forecast_epochs"])
+            else:
+                data = project(fleet, observer, inventory, list_objects(), completion["statuses"])
             raw = json.dumps(data, indent=2).encode("utf-8")
             document = subprocess.check_output([sys.executable, "-B", str(RENDERER)], input=raw, timeout=15)
             write_atomic(destination / "accepted-dashboard.json", raw)
@@ -339,9 +358,12 @@ def main():
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--listing", type=Path)
     source.add_argument("--publish", action="store_true")
+    parser.add_argument("--refresh-render", action="store_true")
     args = parser.parse_args()
+    if args.refresh_render and not args.publish:
+        parser.error("--refresh-render requires --publish")
     if args.publish:
-        publish_latest()
+        publish_latest(refresh_render=args.refresh_render)
         return
     completion, fleet, observer, inventory = accepted_sample()
     listing = read(args.listing) if args.listing else list_objects()

@@ -94,8 +94,8 @@ def phase_bar(lane, name):
     aria = f'Epoch {lane["epoch"]} {name} progress'
     part = phase_record(lane, name)
     if part is None:
-        percent = "Pending"
-        attrs = f'aria-label="{aria} pending"'
+        percent = "Unmeasured"
+        attrs = f'aria-label="{aria} unmeasured"'
     else:
         done, total, _ = part
         percent = progress_percent(rounded_tenths(Fraction(done, total)), 1000)
@@ -108,7 +108,7 @@ def epoch_progress_track(lane):
     phases = measured_phases(lane)
     if not phases:
         description = "Waiting for measured epoch coverage and applicable phase calibration"
-        percent = "Pending"
+        percent = "Unmeasured"
     else:
         total_weight = sum(weight for _, _, weight in phases)
         scaled = rounded_tenths(weighted_fraction(phases))
@@ -126,7 +126,7 @@ def phase_progress_row(lane):
         return ""
     first, last = lane.get("progress_first"), lane.get("progress_last")
     label = {"Interval replay": "Interval progress", "Full epoch replay": "Replay progress"}.get(lane["work"], "Phase progress")
-    description, percent = "Waiting for measured phase progress", "Pending"
+    description, percent = "No measured phase coverage", "Unmeasured"
     if "completed_bytes" in lane or "total_bytes" in lane:
         label = "Byte progress"
         done, span = lane.get("completed_bytes"), lane.get("total_bytes")
@@ -165,7 +165,7 @@ def lane_time(lane):
     partial = lane.get("lane_occupied_partial", True)
     if type(partial) is not bool or (seconds is not None and (type(seconds) is not int or seconds < 0)):
         raise ValueError("Invalid cumulative lane occupancy")
-    label = "Pending"
+    label = "Unmeasured"
     detail = "No measured lane occupancy available"
     if seconds is not None:
         days, rest = divmod(seconds, 86400)
@@ -180,9 +180,18 @@ def lane_time(lane):
 def lane_card(lane, sample):
     epoch = int(lane["epoch"])
     state = lane["state"]
-    tone = {"Progressing": "go", "Waiting": "wait", "Stalled": "stop", "Blocked": "stop"}.get(state, "")
-    slot = f'{int(lane["slot"]):,}' if lane["slot"] is not None else "Pending"
-    eta = when(stamp(lane["eta"])) if lane.get("eta") else "Pending"
+    advance = lane.get("slot_delta")
+    slot_number = lane["slot"]
+    if type(advance) is not int or type(slot_number) is not int or not 0 <= advance <= slot_number:
+        advance = None
+    if state in ("Progressing", "Replaying"):
+        state = "Awaiting slot evidence" if advance is None else "Progressing" if advance > 0 else "No slot advance"
+    tone = {"Progressing": "go", "Awaiting slot evidence": "wait", "No slot advance": "stop",
+            "Waiting": "wait", "Stalled": "stop", "Blocked": "stop"}.get(state, "")
+    slot = f"{slot_number:,}" if type(slot_number) is int else "Unobserved"
+    if advance is not None:
+        slot += f' <span title="Slots advanced this sample">· +{advance:,}</span>'
+    eta = when(stamp(lane["eta"])) if lane.get("eta") else "No estimate"
     epoch_age = lane.get("epoch_age_seconds")
     age_detail = ""
     if epoch_age is not None:
@@ -438,7 +447,7 @@ def render(data):
         if finish < sample:
             rate += " · forecast elapsed"
     else:
-        eta, rate = "Pending", f"{total-ready} remaining"
+        eta, rate = "No estimate", f"{total-ready} remaining"
     primary, separator, secondary = rate.partition(" · ")
     rate_html = escape(primary)
     if separator:

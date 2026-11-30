@@ -3,12 +3,16 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 
 SOURCE = Path(__file__).parents[1] / "horizon_foundation_delivery247_20261124" / "gent_dashboard.py"
 SPEC = importlib.util.spec_from_file_location("gent_dashboard", SOURCE)
 DASHBOARD = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(DASHBOARD)
+RENDERER_SPEC = importlib.util.spec_from_file_location("render_dashboard", DASHBOARD.RENDERER)
+RENDERER = importlib.util.module_from_spec(RENDERER_SPEC)
+RENDERER_SPEC.loader.exec_module(RENDERER)
 
 
 class DiagnosticReplayEtaTest(unittest.TestCase):
@@ -64,3 +68,43 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
     def test_ordinary_valid_eta_needs_no_diagnostic_receipt(self):
         self.status["current_eta_valid"] = True
         self.assertEqual(DASHBOARD.eta_rows(self.fleet, self.sample, {}), self.expected)
+
+    def test_lane_badge_uses_only_recent_same_invocation_slot_evidence(self):
+        active = self.fleet["active"][0]
+        self.producer["ExecStart"] = "node --qualification-end-slot=1000"
+        end = int(self.sample.timestamp())
+        work = {"journal_invocation_id": self.producer["InvocationID"], "slot_delta": 50,
+                "since_unix_seconds": end - 1800, "until_unix_seconds": end,
+                "first": {"slot": 900, "realtime_microseconds": (end - 1750) * 1_000_000},
+                "last": {"slot": 950, "terminal_slot": 1000,
+                         "realtime_microseconds": (end - 5) * 1_000_000}}
+        diagnostic = {"producer_unit": self.producer["Id"],
+                      "expected_producer_invocation_id": self.producer["InvocationID"],
+                      "observation": {"invocation_binding_stable": True, "useful_work": work}}
+        with patch.object(DASHBOARD, "run_start", return_value=None):
+            def lane():
+                return DASHBOARD.lane_rows(self.fleet, {"diagnostic_replays": [diagnostic]},
+                                           self.sample, [])[0]
+            good = lane()
+            self.assertEqual((good["state"], good["slot_delta"], good["eta"]), ("Progressing", 50, None))
+            work.update(slot_delta=0)
+            work["last"]["slot"] = 900
+            self.assertEqual((lane()["state"], lane()["slot_delta"]), ("No slot advance", 0))
+            work.update(slot_delta=50)
+            work["last"].update(slot=950, realtime_microseconds=(end - 301) * 1_000_000)
+            self.assertEqual((lane()["state"], lane()["slot_delta"]), ("Awaiting slot evidence", None))
+            active["useful_work"] = dict(work, journal_invocation_id="b" * 32)
+            self.assertEqual((lane()["state"], lane()["slot"]), ("Awaiting slot evidence", None))
+
+    def test_renderer_downgrades_green_without_slot_advance(self):
+        lane = {"epoch": 271, "work": "Interval replay", "state": "Progressing",
+                "slot": 950, "eta": None, "slot_delta": 50}
+        html = RENDERER.lane_card(lane, self.sample)
+        self.assertIn('class="state go">Progressing', html)
+        self.assertIn("Slots advanced this sample", html)
+        self.assertIn("<dt>Archive ETA</dt><dd>No estimate</dd>", html)
+        self.assertNotIn("Pending", html)
+        lane["slot_delta"] = 0
+        self.assertIn('class="state stop">No slot advance', RENDERER.lane_card(lane, self.sample))
+        lane.pop("slot_delta")
+        self.assertIn('class="state wait">Awaiting slot evidence', RENDERER.lane_card(lane, self.sample))
