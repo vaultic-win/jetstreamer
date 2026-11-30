@@ -90,8 +90,8 @@ fn collected(v: &Value, unit: &str) -> bool {
     common
         && if unit.ends_with(".service") {
             inert.iter().all(|(name, expected)| v[*name] == *expected)
-        } else if unit.ends_with(".timer") {
-            // Timer replies need not expose Service-interface properties.
+        } else if unit.ends_with(".timer") || unit.ends_with(".path") {
+            // Collected trigger units need not expose Service-interface properties.
             // If supplied, those values still must be explicitly inert.
             inert.iter().all(|(name, expected)| {
                 v.get(*name)
@@ -553,6 +553,25 @@ mod tests {
             assert!(parse_properties(unit, &iid, true, Some(4), bad.as_bytes(), b"").is_err());
         }
     }
+    #[test]
+    fn collected_path_requires_an_inert_trigger_and_pinned_history() {
+        let unit = "foundation-271-extraction-source-v2.path";
+        let collected = format!(
+            "Id={unit}\nLoadState=not-found\nActiveState=inactive\nSubState=dead\nJob=\nInvocationID=\nResult=success\n"
+        );
+        assert!(parse_properties(unit, "", true, Some(0), collected.as_bytes(), b"").is_ok());
+        assert!(parse_properties(unit, "", false, Some(0), collected.as_bytes(), b"").is_err());
+        for (old, new) in [
+            ("ActiveState=inactive", "ActiveState=active"),
+            ("SubState=dead", "SubState=waiting"),
+            ("Job=\n", "Job=12\n"),
+            ("Result=success", "Result=failed"),
+        ] {
+            let invalid = collected.replace(old, new);
+            assert!(parse_properties(unit, "", true, Some(0), invalid.as_bytes(), b"").is_err());
+        }
+    }
+
     #[test]
     fn collected_timer_accepts_genuine_inert_shape_without_service_properties() {
         let unit = "horizon-closed-private-fixture.timer";
