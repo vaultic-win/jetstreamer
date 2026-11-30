@@ -210,7 +210,12 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX)
         STATE.mkdir(mode=0o700, exist_ok=True)
         failure = failed_owner()
-        recovery = save(STATE / "RECOVERY.json", failure)
+        receipt = STATE / "RECOVERY.json"
+        if receipt.exists():
+            recovery = reference(receipt)
+            need(read(recovery) == failure, "different existing V140 failure receipt")
+        else:
+            recovery = save(receipt, failure)
         old, new, files = derive(revision, recovery)
         expected = sha256(json.dumps(member_values(files), sort_keys=True).encode()).hexdigest()
         if args.mode == "fixture":
