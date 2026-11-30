@@ -18,10 +18,10 @@ from following_prepare import git
 
 M=1<<20
 
-def context(module, program):
+def context(module, program, *, physical_price=False):
     price_operator=getattr(module, "PRICING_SEAL", module.INPUT_SEAL)
     reader=runpy.run_path(str(Path(price_operator["path"]).with_name("stage.py")))
-    return SimpleNamespace(scope=module, program=program, api=reader,
+    return SimpleNamespace(scope=module, program=program, api=reader, physical_price=physical_price,
                            unit=f"horizon-169-from-{module.FIRST-1}-held-index-fixture.service")
 
 default=context(scope,Path(__file__).resolve())
@@ -37,9 +37,19 @@ def pricing(kind,charge,extra,ctx=default):
     stamp=str(time.time_ns())
     margin={k:room[field]-charge[k] for k,field in (("home","available_for_input"),("ram","ram_after_other_bookings"),
                                                       ("cpu","cpu_after_other_bookings"))}
+    roster_fits = whole["fits"]
+    if ctx.physical_price:
+        # This sealed reader accounts for the measured remaining growth of each active
+        # guard. Preserve the roster's RAM and CPU commitments in the phase margins.
+        checksum = whole["closed_167_suballocations"]["checksum_read"]["home_evidence_bytes"]
+        need(whole["fits"] == (whole["home_margin"] >= 0 and whole["ram_margin"] >= 0)
+             and room["protected_floor"] == room["physical"]["required"] + checksum
+             and room["available_for_input"] == room["available_home"] - room["protected_floor"],
+             "different complete physical phase price")
+        roster_fits = room["available_for_input"] >= 0 and whole["ram_margin"] >= 0
     roster=save(scope.BASE/(kind+"_ROSTER_"+stamp+".json"),whole)
     price=save(scope.BASE/(kind+"_PRICE_"+stamp+".json"),dict(roster=roster,funding=room,charge=charge,margin=margin,
-               fits=bool(whole["fits"] and min(margin.values())>=0),**extra))
+               fits=bool(roster_fits and min(margin.values())>=0),**extra))
     print(json.dumps(dict(price=price,margin=margin)),flush=True)
     need(read(price)["fits"],"current roster cannot admit "+kind)
     return price,stamp
