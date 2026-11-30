@@ -242,6 +242,24 @@ def reader_check(static, full_ref):
     return binding, checked, manifest
 
 
+def replacement_sources(replacement):
+    acceptance = document(replacement["qualification"])
+    builds = [item for item in acceptance["source_build_evidence"]
+              if item["path"] == str(READER_ROOT / "output/BUILD_EVIDENCE.json")]
+    need(len(builds) == 1, "missing replacement reader build manifest")
+    built = document(builds[0])
+    need(built["schema"] == "horizon-167-local-compiled-reader-evidence-v1"
+         and built["commit"] == replacement["reader_commit"]
+         and all(built["artifacts"][name]["file"]["sha256"] == replacement[field]["sha256"]
+                 for field, name in (("pipeline", "horizon_pipeline"), ("full_verifier", "verify_archive"))),
+         "different replacement reader build or binaries")
+    paths = built["compiled_inputs"]
+    need(paths and all(isinstance(path, str) and path and not Path(path).is_absolute()
+                       and ".." not in Path(path).parts and re.fullmatch("[0-9a-f]{40}", blob)
+                       for path, blob in paths.items()), "missing compiled source bindings")
+    return list(paths)
+
+
 def current_source(static, checked, manifest, commit=None, replacement=None):
     # The admission owner fetches origin/account-updates in the plan's ordinary reader repository first.
     repo = static["plan_before_fresh_admission"]["repository"]
@@ -260,9 +278,9 @@ def current_source(static, checked, manifest, commit=None, replacement=None):
     paths = manifest["compared_paths"]
     if replacement:
         # Include new files in the replacement reader's crates and its build configuration.
-        paths = [*paths, "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo", "vendor", "src",
+        paths = [*paths, *replacement_sources(replacement), "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo", "vendor", "src",
                  "historical-runtime", "jetstreamer-plugin", "jetstreamer-utils", "jetstreamer-firehose",
-                 "jetstreamer-horizon", "jetstreamer-horizon-observe"]
+                 "jetstreamer-horizon"]
     need(not git("diff", "--name-only", reader_base, head, "--", *paths),
          "reader inputs changed since the qualified comparison")
     uploader_delta = git("diff", "--raw", "--no-abbrev", "--no-renames", checked["fetched"], head,
@@ -273,7 +291,15 @@ def current_source(static, checked, manifest, commit=None, replacement=None):
         ":100644 100644 37dbaa012f9ac7d4c13caa689daae50ef29b6c0f "
         "bf06908e58e607f51b82852209658aee640acfb1 M\tjetstreamer-r2/src/current_reader.rs"
     )
-    need(uploader_delta in ("", qualified_export),
+    # The 226 staged command adds a dispatcher alias. Ordinary sync still calls
+    # exactly the same plan, build-evidence and executable checks in qualified_reader.
+    staged226 = (
+        ":100644 100644 37dbaa012f9ac7d4c13caa689daae50ef29b6c0f "
+        "b62a53f71ea752eff55c12671612a7807b2aeab9 M\tjetstreamer-r2/src/current_reader.rs\n"
+        ":100644 100644 e111a7ad46eee02f6c91f2d7bdefee095b81cf9c "
+        "52eea85894145398e346a58e665441aac0842aba M\tjetstreamer-r2/src/main.rs"
+    )
+    need(uploader_delta in ("", qualified_export, staged226),
          "ordinary uploader inputs changed since the qualified comparison")
     need(git("rev-parse","refs/remotes/origin/account-updates")==head,"reader branch moved during comparison")
     return revision

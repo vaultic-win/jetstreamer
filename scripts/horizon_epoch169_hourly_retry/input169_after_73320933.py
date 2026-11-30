@@ -26,19 +26,24 @@ BOOT_HASH = 'e1c8d3605d6a23a4b4f1a6cdbd5d0215e38c902b37531f1948b10b8d59d248a8'
 
 
 def material():
-    previous = read(dict(path=str(predecessor.P / 'CHECKPOINT_PAIR.json'), sha256=PAIR_SHA))
-    metadata = [previous['terminal_metadata'], META]
+    return checkpoint_material(predecessor.P, PAIR_SHA, META, PREV, BOOT_HASH, FIRST, LAST,
+                               (1634787433130418,2120896257,1634787437156938,2125038546))
+
+
+def checkpoint_material(previous_dir, pair_sha, metadata_ref, runtime, boot_hash, first, last, identities):
+    previous = read(dict(path=str(previous_dir / 'CHECKPOINT_PAIR.json'), sha256=pair_sha))
+    metadata = [previous['terminal_metadata'], metadata_ref]
     boot, terminal = (read(pin) for pin in metadata)
-    stream_ref = reference(PREV / 'STREAMED_TERMINAL_BANK.json')
+    stream_ref = reference(runtime / 'STREAMED_TERMINAL_BANK.json')
     stream = read(stream_ref)
     complete, witness = read(stream['input_completion']), read(stream['witness'])
     need(complete['exit'] == stream['exit'] == 0 and complete['receipt'] == stream['witness']
          and stream['source'] == boot == witness['source'] and stream['raw_archive_readback'] == witness['raw_archive_readback']
-         and witness['raw_archive_readback']['sha256'] == BOOT_HASH and witness['bank']['slot'] == FIRST-1,
+         and witness['raw_archive_readback']['sha256'] == boot_hash and witness['bank']['slot'] == first-1,
          'different completed terminal Bank stream')
     catalog = read(previous['catalog'])
     names = []
-    for item, slot in ((boot,FIRST-1),(terminal,LAST)):
+    for item, slot in ((boot,first-1),(terminal,last)):
         name = Path(item['name']).name
         need(re.fullmatch(f'snapshot-{slot}-[1-9A-HJ-NP-Za-km-z]{{32,44}}\\.tar\\.zst', name)
              and item['storage_url'] == 'gs://mainnet-beta-ledger-us-ny5/'+item['name']+'#'+item['generation']
@@ -46,36 +51,40 @@ def material():
              == [(item['generation'],item['size'],item['md5_hash'],item['crc32c_hash'])], 'source differs from the hourly catalog')
         names.append(name)
     need((int(boot['generation']),boot['size'],int(terminal['generation']),terminal['size']) ==
-         (1634787433130418,2120896257,1634787437156938,2125038546), 'unexpected checkpoint identities')
+         identities, 'unexpected checkpoint identities')
     return previous, metadata, boot, terminal, stream_ref, stream, names
 
 
 def bind():
-    previous, metadata, boot, terminal, stream_ref, stream, names = material()
-    end_ref = reference(PREV / 'split-v1/TERMINAL.json')
-    end, grant = read(end_ref), read(GRANT)
+    return closed_inputs(sys.modules[__name__])
+
+
+def closed_inputs(route):
+    previous, metadata, boot, terminal, stream_ref, stream, names = route.material()
+    end_ref = reference(route.PREV / 'split-v1/TERMINAL.json')
+    end, grant = read(end_ref), read(route.GRANT)
     held = read(grant['held'])
-    tx = reference(PREV / 'CHECKPOINT169_73314141_FIRST_PROTECTED_TRANSACTIONS.json')
-    need(grant['iid'] == held['producer_invocation_id'] == IID and end['grant'] == GRANT
-         and end['held'] == grant['held'] and read(tx)['grant'] == GRANT and read(tx)['cumulative_transactions']>0,
+    tx = reference(route.PREV / f"CHECKPOINT169_{route.predecessor.FIRST-1}_FIRST_PROTECTED_TRANSACTIONS.json")
+    need(grant['iid'] == held['producer_invocation_id'] == route.IID and end['grant'] == route.GRANT
+         and end['held'] == grant['held'] and read(tx)['grant'] == route.GRANT and read(tx)['cumulative_transactions']>0,
          'different guarded predecessor')
-    track = dict(scope=reference(PREV/'SCOPE_48.json'), interface=reference(PREV/'INTERFACE_48.json'),
-                 index_qualification=reference(PREV/'HELD_INDEX_ACCESS.json'), first_protected_transactions=tx,
-                 invocation=IID, held=grant['held'], grant=GRANT, postguard=grant['postguard'], lease=reference(PREV/'split-v1/LEASE.json'))
-    source = dict(bootstrap_full_read=stream['input_completion'],bootstrap_generation=boot['generation'],bootstrap_sha256=BOOT_HASH,
-                  credential_binding=previous['credential_binding'],epoch=169,first=FIRST,last=LAST,positions=LAST-FIRST+1,
-                  predecessor=end_ref,prior_native_bank=stream['witness'],terminal=META,terminal_bank_read=False)
-    source_ref = persist_json(P/'NEXT_CHECKPOINT_INPUTS.json',source)
-    pair = dict(first=FIRST,last=LAST,positions=LAST-FIRST+1,bootstrap=boot,terminal=terminal,bootstrap_metadata=metadata[0],
-                terminal_metadata=META,predecessor_stream=stream_ref,prior_native_bank=stream['witness'],running_predecessor=track,
+    track = dict(scope=reference(route.PREV/'SCOPE_48.json'), interface=reference(route.PREV/'INTERFACE_48.json'),
+                 index_qualification=reference(route.PREV/'HELD_INDEX_ACCESS.json'), first_protected_transactions=tx,
+                 invocation=route.IID, held=grant['held'], grant=route.GRANT, postguard=grant['postguard'], lease=reference(route.PREV/'split-v1/LEASE.json'))
+    source = dict(bootstrap_full_read=stream['input_completion'],bootstrap_generation=boot['generation'],bootstrap_sha256=route.BOOT_HASH,
+                  credential_binding=previous['credential_binding'],epoch=169,first=route.FIRST,last=route.LAST,positions=route.LAST-route.FIRST+1,
+                  predecessor=end_ref,prior_native_bank=stream['witness'],terminal=route.META,terminal_bank_read=False)
+    source_ref = persist_json(route.P/'NEXT_CHECKPOINT_INPUTS.json',source)
+    pair = dict(first=route.FIRST,last=route.LAST,positions=route.LAST-route.FIRST+1,bootstrap=boot,terminal=terminal,bootstrap_metadata=metadata[0],
+                terminal_metadata=route.META,predecessor_stream=stream_ref,prior_native_bank=stream['witness'],running_predecessor=track,
                 schema='horizon-169-hourly-input-pair-v1',catalog=previous['catalog'],credential_binding=previous['credential_binding'],
                 source_metadata=source_ref)
     closed = prior.accepted(pair,end_ref,end)
-    namefile = P/'checkpoints.txt'
+    namefile = route.P/'checkpoints.txt'
     prior.persist(namefile, ('\n'.join(names)+'\n').encode(),0o444)
-    pair_ref = persist_json(P/'CHECKPOINT_PAIR.json',pair,0o444)
+    pair_ref = persist_json(route.P/'CHECKPOINT_PAIR.json',pair,0o444)
     closed['checkpoint_pair'] = pair_ref
-    return pair_ref,persist_json(P/'PREDECESSOR_CUSTODY.json',closed),reference(namefile),source_ref
+    return pair_ref,persist_json(route.P/'PREDECESSOR_CUSTODY.json',closed),reference(namefile),source_ref
 
 
 def operator_members(pair, custody, names):

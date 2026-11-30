@@ -78,7 +78,7 @@ def members(pair, custody, names, intake=intake):
     return {'stage.py': stage.encode(), 'stream.py': stream.encode()}
 
 
-def main(intake=intake, finalize=None, version=2):
+def main(intake=intake, finalize=None, version=2, derive=members):
     need(os.geteuid()==0 and __debug__, 'validated input preparation owner required')
     os.umask(0o077)
     repo=HERE.parents[1]
@@ -97,7 +97,7 @@ def main(intake=intake, finalize=None, version=2):
     directory=intake.ROOT/f'prefetch-source-v{version}'
     directory.mkdir(mode=0o700,exist_ok=True)
     files={}
-    bodies = members(pair,custody,names,intake)
+    bodies = derive(pair,custody,names,intake)
     if finalize:
         bodies = finalize(bodies)
     for name, body in bodies.items():
