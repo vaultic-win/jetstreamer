@@ -1,4 +1,4 @@
-"""Book the small epoch 169 operator build or its native fixture on Anza's P74 roster."""
+"""Book the small epoch 169 operator build or its native fixture on the registered roster."""
 import argparse
 import fcntl
 import json
@@ -23,13 +23,13 @@ P167 = "d1dde540c741446098f917d284a6c0a6"
 LAUNCHED = "7e4d7e539b164002a42840e5059fdfa9"
 INPUT_OP = P169/"input-operator-v1"
 SERIAL = Path("/run/lock/horizon-epoch140-suffix-compiler.lock")
-HELPER = RT/"epoch143-fifth-hourly-20261129-v1/parent-operator-v2/compiler_funding.py"
+HELPER = RT/"epoch143-fifth-hourly-20261129-v1/parent-operator-v3/compiler_funding.py"
 BOOKINGS = REVIEW/"one-core-preparation-v1"
 SAVED = dict(path=str(P169/"split-v1/POST_GUARD.json"),sha256="06068791ca3261110ac9496ea56377fa6f76a8eb3474a44c87ef375796b86b1c")
 
 
 def helper():
-    need(reference(HELPER)["sha256"]=="bd7d97463b48a875feaca24fb8a3a52cfc5d8d4a4dcbc839cc4dc8c5e4dc2d9f",
+    need(reference(HELPER)["sha256"]=="118ead9bb1464230a9fe9d4223b8328657c23809cc6fe1b43082d03f5b57e0bf",
          "different current 169-aware fifth compiler formula")
     return runpy.run_path(str(HELPER))
 
@@ -37,9 +37,22 @@ def helper():
 def terms(whole,room):
     pub=whole["publication167_allocation"]
     audit=whole["original_172_accounting"]
-    need(whole["package"]==room["provider"]==dict(path=str(P74_PATH),sha256=P74)
-         and room["active169"]==[dict(epoch=169,unit="horizon-qualify-169-from-73286733-20261129-v1.service",invocation_id=LAUNCHED)]
-         and whole["checkpoint_169_73286733_accounting"]["writer_enrolled"] and whole["eighth_162_accounting"]["writer_enrolled"]
+    previous = whole["checkpoint_169_73286733_accounting"]
+    checkpoint = whole.get("checkpoint_169_73293577_accounting")
+    if checkpoint is None:
+        need(whole["package"] == dict(path=str(P74_PATH), sha256=P74), "different historical checkpoint price")
+        unit = "horizon-qualify-169-from-73286733-20261129-v1.service"
+        invocation = LAUNCHED
+    else:
+        terminal = dict(path=str(P169/"split-v1/TERMINAL.json"),
+                        sha256="38fc1fd73c656233b06b769bb3289ecbd2483ae60b554668599c9d1e7134c8e1")
+        need(previous["phase"] == "terminal" and previous["owner"]["invocation_id"] == LAUNCHED
+             and checkpoint["previous"]["previous_invocation"] == LAUNCHED and checkpoint["predecessor"] == terminal
+             and checkpoint["charged"] and checkpoint["writer_enrolled"], "different predecessor or new 169 enrollment")
+        unit = "horizon-qualify-169-from-73293577-20261129-v1.service"
+        invocation = "ab5081beed154caab3f733312250aacd"
+    need(whole["package"] == room["provider"] and room["active169"] == [dict(epoch=169, unit=unit, invocation_id=invocation)]
+         and previous["writer_enrolled"] and whole["eighth_162_accounting"]["writer_enrolled"]
          and pub["charged"] and pub["cpu_micros_per_second"]==2_000_000 and pub["memory_max"]==8*GIB
          and pub["owner"]["phase"] in ("running","terminal") and
          (pub["owner"]["phase"]=="terminal" or pub["owner"]["native"]["InvocationID"]==P167)
@@ -108,8 +121,13 @@ def run(kind,rev,whole,price):
     payload=["/usr/bin/python3","-IB",str(prepare),"build"]
     if kind=="fixture":
         tools=reference(TOOLS/"deployment-seal-receipt.json")
+        parent = whole["package"]
+        directory = Path(parent["path"]).parent
+        version = int(directory.name.removeprefix("issued-price-v"))
+        need(directory == P74_PATH.parent.parent / f"issued-price-v{version}" and version >= 74,
+             "unexpected registration parent")
         payload=["/usr/bin/unshare","--mount","--propagation","private","/usr/bin/python3","-IB",
-                 str(prepare),"fixture","74",P74,tools["sha256"]]
+                 str(prepare),"fixture",str(version),parent["sha256"],tools["sha256"]]
     invocation=["/usr/bin/systemd-run","--quiet","--wait","--pipe","--service-type=exec","--unit="+unit,
                 "--property=PrivateNetwork=yes","--property=PrivateMounts=yes","--property=MemoryMax=512M",
                 "--property=MemorySwapMax=0","--property=CPUQuota=50%","--property=CPUQuotaPeriodSec=100ms",
