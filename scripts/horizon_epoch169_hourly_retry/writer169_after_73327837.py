@@ -1,5 +1,6 @@
 """Enroll the next 169 scope in a successor of the actual shared cadence writer."""
 import json
+import inspect
 from pathlib import Path
 import re
 
@@ -11,6 +12,28 @@ from registered169_after_73327837 import KEY, OLD_KEY, ROUTE, writer_target
 from stage_next_hourly170_cadence import lift
 
 HERE = Path(__file__).resolve().parent
+
+
+def preceding170_handoff(fleet, config):
+    """Validate the current 170 worker using the accepted fifth-attempt closure."""
+    from evidence import BASE, bound, checked, need
+    import hourly170_from_73800728_status as current
+    import retry73794079_status as retry
+
+    parent = fleet.get(retry.FIELD)
+    if not fleet.get(current.FIELD) or parent and parent["interface"] == current.contract.previous.INTERFACE:
+        return current.preceding_handoff(fleet, config)
+    # Earlier receivers project the failed original into the shared 170 row.
+    # Restore the accepted parent only inside the new owner's own validation.
+    head = max(BASE.glob("root*/ROOT_COMPLETE_OPERATIONAL_FLEET.json"), key=lambda p: p.stat().st_mtime_ns)
+    signed = checked(bound(head))
+    need(fleet["observer"] == signed["observer"] and fleet["sole_next_observer"] == signed["sole_next_observer"]
+         and fleet[current.FIELD] == signed[current.FIELD]
+         and parent == retry.contract.require_failed(signed[retry.FAILED_FIELD]),
+         "different projected epoch 170 parent, worker or observer")
+    original = current.contract.stopped_owner(signed)
+    view, config = current.preceding_handoff(dict(fleet, **{retry.FIELD: original}), config)
+    return dict(fleet, actual_active_private_diagnostics=view["actual_active_private_diagnostics"]), config
 
 
 def transition(owner, package, active, version, has_172):
@@ -78,6 +101,11 @@ def build(files, owner, package, active, version, contract):
                KEY+"_bindings.py":"".join(f"{name} = {value!r}\n" for name,value in refs.items()),
                KEY+"_provider.json":json.dumps(info["provider"],sort_keys=True)+"\n",
                f"transition_v{next_version}.py":transition(owner,package,active,version,has_172)}
+    if "hourly170_from_73800728_interface" in ready:
+        marker = "    fleet, config = current.preceding_handoff(fleet, config)"
+        changes["transition_v58.py"] = change(source("transition_v58.py"), marker,
+            f"    from {KEY}_route import preceding170_handoff\n    fleet, config = preceding170_handoff(fleet, config)")
+        changes[KEY+"_route.py"] += "\n\n" + inspect.getsource(preceding170_handoff)
     cut = re.sub(r"(cutover|[vV])("+str(version-1)+"|"+str(version)+r")(?!\d)",
                  lambda match:match[1]+str(int(match[2])+1),source(f"cutover{version}.py"))
     older_package = read(read(ready["old_owner"])["ready"])["package"]
