@@ -374,3 +374,74 @@ pub(super) fn resources(source: &Bound) -> Result<(u64, u64)> {
         )?,
     ))
 }
+
+pub(super) const NEXT_EXTENSION_LAST: u64 = 115_013_869;
+const NEXT_EXTENSION_SOURCE: &str =
+    "/var/lib/jetstreamer/horizon266-window-114988961-115013869-static-inputs-v1/source-window.json";
+const OVERLAP_COMPLETION: &str =
+    "/var/lib/jetstreamer/horizon266-extension-overlap-production-v1/completion.json";
+
+pub(super) fn next_extension_source() -> Result<Bound> {
+    let path = Path::new(NEXT_EXTENSION_SOURCE);
+    trusted_parents(path)?;
+    let source = Bound::new(path, hash(path)?);
+    source.sealed()?;
+    Ok(source)
+}
+
+pub(super) fn next_extension_predecessor(n: &mut Native, source: &Bound) -> Result<Bound> {
+    ensure!(
+        &next_extension_source()? == source,
+        "epoch 266 extension source custody changed"
+    );
+    require_overlap_idle(n, EXTENSION_OVERLAP_UNIT)?;
+    let drain = extension_overlap_input(n)?;
+    let record = source.sealed()?;
+    let previous = Bound::new(EXTENSION.0, EXTENSION.1);
+    let prior = previous.sealed()?;
+    let native = binding(&drain.sealed()?["native_terminal"])?;
+    let terminal = native.sealed()?;
+    let configured_overlap = binding(&record["previous_overlap"])?;
+    ensure!(
+        configured_overlap.path == Path::new(OVERLAP_COMPLETION),
+        "epoch 266 extension does not bind the exact overlap"
+    );
+    let completion = configured_overlap.sealed()?;
+    let compared = binding(&completion["result"])?.sealed()?;
+    let mut interim = prior["intermediate_checkpoints"].as_array()
+        .context("missing prior epoch 266 intermediate checkpoints")?.clone();
+    interim.push(terminal["terminal_checkpoint"].clone());
+    let checkpoint = &record["terminal"];
+    ensure!(
+        record["schema"] == "foundation-epoch266-retained-bootstrap-extension-115013869-source-v1"
+            && record["epoch"] == 266
+            && record["bootstrap_slot"] == RETAINED_BOOTSTRAP
+            && record["first_slot"] == RETAINED_BOOTSTRAP + 1
+            && record["last_slot"] == NEXT_EXTENSION_LAST
+            && record["slot_positions"] == NEXT_EXTENSION_LAST - RETAINED_BOOTSTRAP
+            && record["predecessor_source"] == json!(previous)
+            && record["previous_drain"] == json!(drain)
+            && record["previous_terminal"] == json!(native)
+            && record["bootstrap_custody"] == prior["bootstrap_custody"]
+            && record["bootstrap_checkpoint"] == prior["bootstrap_checkpoint"]
+            && record["retained_bootstrap"] == prior["retained_bootstrap"]
+            && record["intermediate_checkpoints"] == json!(interim)
+            && completion["schema"] == "foundation-epoch266-retained-bootstrap-extension-overlap-completion-v1"
+            && completion["compared_slots"] == TERMINAL - RETAINED_BOOTSTRAP
+            && completion["publication_authorized"] == false
+            && compared["extension_drain"] == json!(drain)
+            && compared["extension_archive"] == terminal["archive"]
+            && compared["normalized_sha256"] == completion["normalized_sha256"]
+            && hex(text(&compared, "normalized_sha256")?, 64)
+            && checkpoint["slot"] == NEXT_EXTENSION_LAST
+            && checkpoint["generation"] == "1641767208346237"
+            && checkpoint["accounts_hash"] == "AkwU15QTVV3SPLkY4d2Vhv8TUo9JwVm5uWnAbqZxRq7N"
+            && checkpoint["finalized_blockhash"] == "7SN26rrs9vCKeZZjtmBvuxG4GzTREz4aXFpkrA1bQhPF"
+            && record["original_epoch_root_still_required"] == true
+            && record["replay_launch_authorized"] == false
+            && record["publication_authorized"] == false,
+        "epoch 266 extension turnover differs from its retained source and overlap"
+    );
+    bridge_source()?;
+    Ok(drain)
+}

@@ -458,12 +458,24 @@ const EXTENSION_115008107: WindowSpec = WindowSpec {
 };
 const EXTENSION_115008107_BLOCKHASH: &str = "DxEMDkNdKUcsw5TJrPyA7uy4NiHcheMvEb87iZvCXpkG";
 
+const EXTENSION_115013869: WindowSpec = WindowSpec {
+    bounds: QualificationPlan {
+        end_inclusive: 115_013_869,
+        ..WINDOW_114995346.bounds
+    },
+    source_digest: "2e9cfa5ddf806e6f091375824b4acb24d70023c691138d36f5030e9dc626f2a4",
+    terminal_accounts: "AkwU15QTVV3SPLkY4d2Vhv8TUo9JwVm5uWnAbqZxRq7N",
+    ..WINDOW_114995346
+};
+const EXTENSION_115013869_BLOCKHASH: &str = "7SN26rrs9vCKeZZjtmBvuxG4GzTREz4aXFpkrA1bQhPF";
+
 impl WindowSpec {
     fn custody_source_digest(&self) -> &'static str {
         match self.source_digest {
             digest
                 if digest == BRIDGE_115002263.source_digest
-                    || digest == EXTENSION_115008107.source_digest =>
+                    || digest == EXTENSION_115008107.source_digest
+                    || digest == EXTENSION_115013869.source_digest =>
             {
                 WINDOW_114995346.source_digest
             }
@@ -477,17 +489,26 @@ impl WindowSpec {
             WINDOW_115002263.bounds.end_inclusive,
             WINDOW_115002263.terminal_accounts,
         );
+        const THIRD: (u64, &str) = (
+            EXTENSION_115008107.bounds.end_inclusive,
+            EXTENSION_115008107.terminal_accounts,
+        );
         match self.source_digest {
             digest if digest == BRIDGE_115002263.source_digest => &[FIRST],
             digest if digest == EXTENSION_115008107.source_digest => &[FIRST, SECOND],
+            digest if digest == EXTENSION_115013869.source_digest => &[FIRST, SECOND, THIRD],
             _ => &[],
         }
     }
 
     fn verify_finalized_blockhash(&self, actual: &str) -> Result<(), String> {
+        let expected = match self.source_digest {
+            digest if digest == EXTENSION_115008107.source_digest => EXTENSION_115008107_BLOCKHASH,
+            digest if digest == EXTENSION_115013869.source_digest => EXTENSION_115013869_BLOCKHASH,
+            _ => return Ok(()),
+        };
         require(
-            self.source_digest != EXTENSION_115008107.source_digest
-                || actual == EXTENSION_115008107_BLOCKHASH,
+            actual == expected,
             "epoch 266 terminal blockhash differs from the independently finalized blockhash",
         )
     }
@@ -567,6 +588,7 @@ fn window_for(source_digest: &str) -> Result<&'static WindowSpec, String> {
         &WINDOW_115002263,
         &BRIDGE_115002263,
         &EXTENSION_115008107,
+        &EXTENSION_115013869,
     ]
     .into_iter()
     .find(|spec| spec.source_digest == source_digest)
@@ -1222,6 +1244,20 @@ mod tests {
                 .verify_finalized_blockhash("legacy behavior")
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn retained_bootstrap_carries_all_three_verified_accounts_checkpoints() {
+        let spec = window_for(EXTENSION_115013869.source_digest).unwrap();
+        assert_eq!(spec.custody_source_digest(), WINDOW_114995346.source_digest);
+        assert_eq!(spec.bounds.bootstrap_slot, 114_988_960);
+        assert_eq!(spec.bounds.replay_start, 114_988_961);
+        assert_eq!(spec.bounds.end_inclusive, 115_013_869);
+        assert_eq!(spec.intermediate_accounts().len(), 3);
+        assert_eq!(&spec.intermediate_accounts()[..2], EXTENSION_115008107.intermediate_accounts());
+        assert_eq!(spec.intermediate_accounts()[2], (115_008_107, EXTENSION_115008107.terminal_accounts));
+        assert!(spec.verify_finalized_blockhash(EXTENSION_115013869_BLOCKHASH).is_ok());
+        assert!(spec.verify_finalized_blockhash(EXTENSION_115008107_BLOCKHASH).is_err());
     }
 
     #[test]
