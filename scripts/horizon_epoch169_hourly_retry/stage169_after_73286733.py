@@ -18,10 +18,10 @@ from following_prepare import git
 
 M=1<<20
 
-def context(module, program, *, physical_price=False):
+def context(module, program, *, physical_price=False, failed_package=None):
     price_operator=getattr(module, "PRICING_SEAL", module.INPUT_SEAL)
     reader=runpy.run_path(str(Path(price_operator["path"]).with_name("stage.py")))
-    return SimpleNamespace(scope=module, program=program, api=reader, physical_price=physical_price,
+    return SimpleNamespace(scope=module, program=program, api=reader, physical_price=physical_price, failed_package=failed_package,
                            unit=f"horizon-169-from-{module.FIRST-1}-held-index-fixture.service")
 
 default=context(scope,Path(__file__).resolve())
@@ -66,11 +66,24 @@ def package(revision,completed,ctx=default):
     need(scope.native_inputs(completed)[2]["build"] and not (scope.BASE/"split-v1").exists(),"different native build or running route")
     for old in sorted(scope.BASE.glob("PACKAGE_JOB_*.json"),reverse=True):
         intent=ref(old);j=read(intent)
-        need(j["build"]==completed and j["source"]==revision, "different retained package booking")
+        need(j["build"]==completed, "different retained package build")
         state=subprocess.check_output(["systemctl","show",j["unit"],"-p","ActiveState","--value"],text=True).strip()
         need(state in ("inactive","failed"),"package unit is still running")
         success=subprocess.check_output(["journalctl","-q","--no-pager","-o","cat","_PID=1","_UID=0","UNIT="+j["unit"],
                                          "MESSAGE_ID="+api["SUCCESS"]]).strip()
+        if j["source"] != revision:
+            need(not success and ctx.failed_package is not None
+                 and intent == ctx.failed_package["intent"], "different retained package booking")
+            failed = subprocess.check_output(
+                ["journalctl", "-q", "--no-pager", "-o", "json", "_PID=1", "_UID=0",
+                 "UNIT="+j["unit"], "MESSAGE_ID=98e322203f7a4ed290d09fe03c09fe15"],
+                text=True).splitlines()
+            events = [json.loads(row) for row in failed]
+            need(len(events)==1 and events[0]["UNIT"]==j["unit"]
+                 and events[0]["INVOCATION_ID"]==ctx.failed_package["invocation"]
+                 and events[0]["COMMAND"]=="ExecStart" and events[0]["EXIT_CODE"]=="exited"
+                 and events[0]["EXIT_STATUS"]=="1", "previous package did not exit with its recorded failure")
+            continue
         if success:
             return finish(j,intent,ctx)
     price,tick=pricing("PACKAGE",{"home":8*M,"ram":256*M,"cpu":500000},dict(build=completed,source=revision),ctx)
