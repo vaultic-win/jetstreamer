@@ -475,6 +475,14 @@ pub(super) const EXTENSION_115021104_LAST: u64 = 115_021_104;
 const EXTENSION_115021104_SOURCE: &str =
     "/var/lib/jetstreamer/horizon266-window-114988961-115021104-static-inputs-v1/source-window.json";
 const EXTENSION_115021104_SOURCE_SHA: &str = "a58642f699970d9e4f71637ed0cbd812496edd11fabc488c7c163a5c765ff246";
+pub(super) const EXTENSION_115028054_LAST: u64 = 115_028_054;
+const EXTENSION_115028054_SOURCE: &str =
+    "/var/lib/jetstreamer/horizon266-window-114988961-115028054-static-inputs-v1/source-window.json";
+const EXTENSION_115028054_SOURCE_SHA: &str = "052511df0cb44390e6e0408b8c53a32d6921d9990124c2c0f063ac911c117b80";
+const SUCCESSOR_OVERLAP_COMPLETION: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon266-window-115021104-overlap-production-v1/completion.json",
+    "5acf6ea2dfdee7610c6b4c41aed110c5e56ce976803755660a5e6eee7aed76e5",
+);
 const NEXT_OVERLAP_COMPLETION: &str =
     "/var/lib/jetstreamer/horizon266-window-115013869-overlap-production-v1/completion.json";
 const NEXT_EXTENSION_SOURCE: &str =
@@ -537,6 +545,84 @@ pub(super) fn extension_115021104_predecessor(n: &mut Native) -> Result<Bound> {
             && source["replay_launch_authorized"] == false
             && source["publication_authorized"] == false,
         "epoch 266 successor turnover differs from the verified 115013869 overlap"
+    );
+    Ok(drain)
+}
+
+pub(super) fn extension_115028054_source() -> Bound {
+    Bound::new(EXTENSION_115028054_SOURCE, EXTENSION_115028054_SOURCE_SHA)
+}
+
+pub(super) fn extension_115028054_predecessor(n: &mut Native) -> Result<Bound> {
+    require_overlap_idle(n, SUCCESSOR_OVERLAP_UNIT)?;
+    let drain = successor_overlap_input(n)?;
+    let source = extension_115028054_source().sealed()?;
+    let previous = extension_115021104_source();
+    let prior = previous.sealed()?;
+    let native = binding(&drain.sealed()?["native_terminal"])?;
+    let terminal = native.sealed()?;
+
+    let overlap = Bound::new(SUCCESSOR_OVERLAP_COMPLETION.0, SUCCESSOR_OVERLAP_COMPLETION.1);
+    ensure!(
+        source["previous_overlap"] == json!(overlap),
+        "epoch 266 115028054 source does not bind the exact overlap completion"
+    );
+    let completion = overlap.sealed()?;
+    let launch = binding(&completion["launch"])?;
+    ensure!(
+        launch.path == Path::new(SUCCESSOR_OVERLAP_LAUNCH),
+        "epoch 266 115021104 overlap launch changed"
+    );
+    let launched = launch.sealed()?;
+    let compared = binding(&completion["result"])?.sealed()?;
+    let overlap_slots = EXTENSION_115013869.last - RETAINED_BOOTSTRAP;
+    let prior_checkpoint = &terminal["terminal_checkpoint"];
+    let mut interim = prior["intermediate_checkpoints"]
+        .as_array().context("missing prior epoch 266 intermediate checkpoints")?.clone();
+    interim.push(prior_checkpoint.clone());
+    let checkpoint = &source["terminal"];
+
+    ensure!(
+        source["schema"] == "foundation-epoch266-retained-bootstrap-extension-115028054-source-v1"
+            && source["epoch"] == 266
+            && source["bootstrap_slot"] == RETAINED_BOOTSTRAP
+            && source["first_slot"] == RETAINED_BOOTSTRAP + 1
+            && source["last_slot"] == EXTENSION_115028054_LAST
+            && source["slot_positions"] == EXTENSION_115028054_LAST - RETAINED_BOOTSTRAP
+            && source["archive_overlap_slots_to_recheck"] == EXTENSION_115021104_LAST - RETAINED_BOOTSTRAP
+            && source["predecessor_source"] == json!(previous)
+            && source["previous_drain"] == json!(drain)
+            && source["previous_terminal"] == json!(native)
+            && source["bootstrap_checkpoint"] == prior["bootstrap_checkpoint"]
+            && source["bootstrap_custody"] == prior["bootstrap_custody"]
+            && source["retained_bootstrap"] == prior["retained_bootstrap"]
+            && source["retained_source_window"] == prior["retained_source_window"]
+            && source["intermediate_checkpoints"] == json!(interim)
+            && prior_checkpoint["slot"] == EXTENSION_115021104_LAST
+            && prior_checkpoint["accounts_hash"] == prior["terminal"]["accounts_hash"]
+            && prior_checkpoint["last_blockhash"] == prior["terminal"]["finalized_blockhash"]
+            && completion["schema"] == "foundation-epoch266-retained-bootstrap-115021104-overlap-completion-v1"
+            && completion["compared_slots"] == overlap_slots
+            && completion["original_epoch_root_still_required"] == true
+            && completion["publication_authorized"] == false
+            && launched["owner"]["Id"] == SUCCESSOR_OVERLAP_UNIT
+            && launched["owner"]["InvocationID"] == completion["invocation_id"]
+            && compared["schema"] == "foundation-epoch266-retained-bootstrap-115021104-overlap-v1"
+            && compared["first_slot"] == RETAINED_BOOTSTRAP + 1
+            && compared["last_slot"] == EXTENSION_115013869.last
+            && compared["slot_count"] == overlap_slots
+            && compared["current_drain"] == json!(drain)
+            && compared["current_archive"] == terminal["archive"]
+            && compared["normalized_sha256"] == completion["normalized_sha256"]
+            && hex(text(&compared, "normalized_sha256")?, 64)
+            && checkpoint["slot"] == EXTENSION_115028054_LAST
+            && checkpoint["generation"] == "1641767226239013"
+            && checkpoint["accounts_hash"] == "2CN83zaBHyFn6NKwXovnvHJNstYg5hi1wFhWFf6C9ZJ3"
+            && checkpoint["finalized_blockhash"] == "CFzohmTnBMzvLnE4A39ELaW9LoHia3GCVHt4uJRAZiop"
+            && source["original_epoch_root_still_required"] == true
+            && source["replay_launch_authorized"] == false
+            && source["publication_authorized"] == false,
+        "epoch 266 115028054 turnover differs from the verified 115021104 overlap"
     );
     Ok(drain)
 }

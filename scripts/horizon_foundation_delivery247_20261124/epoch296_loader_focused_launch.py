@@ -413,6 +413,16 @@ EXTENSION_115021104 = replace(
     preflight_sha="052f3c39103ca7ba0b2193c3061e77a7b7f8bb4804ab9112fb3b43676f7c02dd",
     cap=20 << 30,
 )
+EXTENSION_115028054 = replace(
+    EXTENSION_115021104,
+    state=V / "horizon266-window-114988961-115028054-extension-runtime-v1",
+    unit="horizon-qualify-checkpoint-continuation-266-window-115028054-extension-v1.service",
+    guard="horizon-266-window-115028054-extension-protective-v1.service",
+    profile_sha="23be8e3cbb01fabcc5864ddcbda9542359221452b024c3567c2dcf9fe337394b",
+    preflight_sha="453249264b24bfd4b528d53a23ba5df2b71349b8c01f9ced36344bf6bf8f97c0",
+    cap=24 << 30,
+)
+EXTENSION_115028054_RELEASE = V / "horizon266-window-115028054-extension-fleet-v1/acceptance.json"
 EXTENSION_115021104_RELEASE = V / "horizon266-window-115021104-extension-fleet-v1/acceptance.json"
 EXTENSION_115013869_RELEASE = V / "horizon266-window-115013869-extension-fleet-v1/acceptance.json"
 RETAINED_BOOTSTRAP_WINDOWS_266 = {
@@ -420,8 +430,17 @@ RETAINED_BOOTSTRAP_WINDOWS_266 = {
     EXTENSION_115008107.unit: "window-115008107-extension",
     EXTENSION_115013869.unit: "window-115013869-extension",
     EXTENSION_115021104.unit: "window-115021104-extension",
+    EXTENSION_115028054.unit: "window-115028054-extension",
 }
 SIBLING_GUARD_WINDOWS_266 = {
+    EXTENSION_115028054.unit: (
+        EXTENSION_115028054_RELEASE, V / "horizon266-window-115028054-extension-admitted-v1",
+        "foundation-epoch266-window-115028054-fleet-release-v1",
+        EXTENSION_115021104, {
+            "path": str(EXTENSION_115021104.state / "terminal.json"),
+            "sha256": "57e4d5ce77552c8e99b0633aa9c87642f13f8f53b6663cee9b890fbe92cf3bb6",
+        },
+    ),
     EXTENSION_115021104.unit: (
         EXTENSION_115021104_RELEASE, V / "horizon266-window-115021104-extension-admitted-v1",
         "foundation-epoch266-window-115021104-fleet-release-v1",
@@ -504,6 +523,7 @@ SCOPED_ARGS = {
     "--window-115008107-extension": EXTENSION_115008107,
     "--window-115013869-extension": EXTENSION_115013869,
     "--window-115021104-extension": EXTENSION_115021104,
+    "--window-115028054-extension": EXTENSION_115028054,
     "--epoch230": GAP_230, "--epoch258": RESTORE_258, "--epoch260": RESTORE_260,
     "--hourly230": HOURLY_230, "--hourly230-second": SECOND_HOURLY_230,
     "--overlap266": OVERLAP_266,
@@ -803,12 +823,18 @@ def launch_window_266(kit, roster_ref, scope):
         filename = ADAPTER if name == "adapter" else "cycle.py"
         assert ops.ref(Path(saved["path"])) == saved
         assert (CONTROL / filename).read_bytes() == Path(saved["path"]).read_bytes()
-    if scope in (EXTENSION_115008107, EXTENSION_115013869, EXTENSION_115021104):
+    if scope.unit in RETAINED_BOOTSTRAP_WINDOWS_266 and scope is not BRIDGE_115002263:
         for name in ("successor_cycle", "extension_adapter"):
             binding = acceptance[name]
             assert ops.ref(Path(binding["path"])) == binding
         command = ops.props("foundation-publication-cadence-v222.service", ["ExecStart"])["ExecStart"]
         assert f"argv[]=/usr/bin/python3 -B {acceptance['successor_cycle']['path']} run ;" in command
+    if scope is EXTENSION_115028054:
+        proof = roster["focused_266_quote"]
+        assert proof["retained_source_window"] == profile["node_plan_inputs"]["source_window"]
+        assert proof["producer_unit"] == profile["unit"] == scope.unit
+        assert proof["guard_cpu"] == profile["guard_cpu"] == 120
+        assert acceptance["prestart_token_probe"] == preflight["prestart_token_probe"]
     window = RETAINED_BOOTSTRAP_WINDOWS_266.get(scope.unit)
     if window:
         collector = ops.checked_image(acceptance["collector"])
@@ -903,6 +929,7 @@ def launch_window_266(kit, roster_ref, scope):
         EXTENSION_115008107.unit: "foundation-266-window-115008107-extension-inventory-v1",
         EXTENSION_115013869.unit: "foundation-266-window-115013869-extension-inventory-v1",
         EXTENSION_115021104.unit: "foundation-266-window-115021104-extension-inventory-v1",
+        EXTENSION_115028054.unit: "foundation-266-window-115028054-extension-inventory-v1",
         FOLLOWING_266_RETRY.unit: "foundation-266-following-window-retry-inventory-v2",
         FOLLOWING_266.unit: "foundation-266-following-window-inventory-v1",
         SUCCESSOR_266.unit: "foundation-266-successor-window-inventory-v1",
