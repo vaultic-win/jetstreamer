@@ -47,6 +47,37 @@ def transition(template, number, owner, ready_package, ready_sha):
     return template.replace("V102_SHA", f"V{number}_SHA").replace("V102_SEAL", f"V{number}_SEAL")
 
 
+def inherited_retry_views(source):
+    # V107 lends the original no-permit row to older validators. Derive the
+    # same projection from the authenticated head in their exact-view checks.
+    third = source("fifth162_third_route.py")
+    third = one(third, "    return legacy_fleet(earlier_fleet(checked(head)))",
+                "    from retry73794079_status import legacy_fleet as before_retry\n"
+                "    return before_retry(legacy_fleet(earlier_fleet(checked(head))))")
+    checkpoint = source("checkpoint169_73272879_route.py")
+    checkpoint = one(checkpoint,
+                     "    current = checkpoint169_73265924_route.legacy_fleet(earlier_fleet(signed))",
+                     "    from retry73794079_status import legacy_fleet as before_retry\n"
+                     "    current = checkpoint169_73265924_route.legacy_fleet(before_retry(earlier_fleet(signed)))")
+    # This exact retained terminal predates the new observer. Its historical
+    # observation remains pinned and the original attempt remains validated.
+    native = source("hourly170_from_73794079_native.py")
+    native = one(native, '         and prior["actor_ref"] == bound(ACTOR) and prior["observer"] == fleet["observer"]',
+                 '         and prior["actor_ref"] == bound(ACTOR)\n'
+                 '         and (prior["observer"] == fleet["observer"] or retained_no_permit(fleet, prior))')
+    native = one(native, "def retained_population(fleet, config):",
+                 "def retained_no_permit(fleet, row):\n"
+                 "    from retry73794079_status import FAILED_FIELD, contract\n"
+                 "    if row != fleet.get(FAILED_FIELD):\n"
+                 "        return False\n"
+                 "    contract.require_failed(row)\n"
+                 '    checked(row["observer"])\n'
+                 "    return True\n\n\n"
+                 "def retained_population(fleet, config):")
+    return {"fifth162_third_route.py": third, "checkpoint169_73272879_route.py": checkpoint,
+            "hourly170_from_73794079_native.py": native}
+
+
 def writer(files, old, target, number, owner, active, ready, revision):
     info = checked()
     need(ready["eighth162_interface"] == PREVIOUS_INTERFACE and ready["fourth_hourly143_v4_contract"]
@@ -58,6 +89,7 @@ def writer(files, old, target, number, owner, active, ready, revision):
 
     prior_route = source("eighth162_route.py")
     changes = {
+        **inherited_retry_views(source),
         "ninth162_bindings.py": header(bindings(info) | dict(OPERATOR=info["provider"], PREVIOUS_INTERFACE=PREVIOUS_INTERFACE)),
         "ninth162_status.py": Path(info["reader"]["path"]).read_text(),
         "ninth162_provider.json": json.dumps(info["provider"], sort_keys=True) + "\n",
