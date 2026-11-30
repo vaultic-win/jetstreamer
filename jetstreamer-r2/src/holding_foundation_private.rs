@@ -31,6 +31,8 @@ mod old237;
 mod partial223;
 #[path = "holding_foundation_prefix226.rs"]
 mod prefix226;
+#[path = "holding_foundation_partial271.rs"]
+mod partial271;
 #[path = "holding_foundation_partial288.rs"]
 mod partial288;
 #[path = "holding_foundation_private_retire.rs"]
@@ -1028,7 +1030,7 @@ pub(super) fn launch_288_accounts() -> Result<()> {
 }
 
 pub(super) fn command(s: &str) -> bool {
-    if partial288::command(s) || accounts288::command(s) {
+    if partial271::command(s) || partial288::command(s) || accounts288::command(s) {
         return true;
     }
     matches!(s, accounts229::ACTION | accounts229::RECHECK | accounts229::RESTORE | failed296::CHECK | failed296::ACTION | failed296::RECHECK) || canary224::command(s) || prefix226::command(s) || ext4_228::command(s) || appendvec288::command(s) || appendvec292::command(s) || matches!(
@@ -1087,6 +1089,9 @@ pub(super) async fn run(action: &str, v: Value, spec: &Bound) -> Result<()> {
     }
     if action == accounts288::PARK {
         return accounts288::park(v, spec).await;
+    }
+    if partial271::command(action) {
+        return partial271::run(action, v, spec).await;
     }
     if partial288::command(action) {
         return partial288::run(action, v, spec).await;

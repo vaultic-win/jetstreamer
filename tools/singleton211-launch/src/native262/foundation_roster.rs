@@ -213,6 +213,7 @@ enum Quote {
     VerifyBridge266(Bound),
     RuntimeComparison271(&'static capitalization271::Scope, Bound),
     VerificationTailBuild271(Bound),
+    VerificationTailCustody271(Bound),
     VerificationTailReplay271 {
         predecessor: Bound,
         failed_retry: Option<Bound>,
@@ -732,6 +733,11 @@ const BUILD_271_CPUS: &str = "40-41";
 const BUILD_271_EXCLUSIVE: &str = "40-41,104-105";
 const BUILD_271_DISK: u64 = 6 << 30;
 const BUILD_271_MEMORY: u64 = 7 << 30;
+const CUSTODY_271_MEMORY: u64 = 80 << 30;
+const CUSTODY_271_TMPFS: u64 = 76 << 30;
+const CUSTODY_271_DISK: u64 = 64 << 20;
+const CUSTODY_271_UNIT: &str = "foundation-271-partial-custody-v1.service";
+const CUSTODY_271_ROOT: &str = "/var/lib/jetstreamer/horizon271-partial-custody-v1";
 
 fn verification_tail_build_271() -> Result<Bound> {
     let witness = Bound::new(
@@ -748,6 +754,96 @@ fn verification_tail_build_271() -> Result<Bound> {
         "epoch 271 build does not bind the verified feature activation"
     );
     Ok(witness)
+}
+
+fn verification_tail_custody_271(n: &mut Native) -> Result<Bound> {
+    let drain = capitalization271::codec_retry_drain(n)?;
+    let source = Bound::new(
+        "/var/lib/jetstreamer/horizon271-v1814-tail-instruction-failure-v1/closed-partial-archive-identity.json",
+        "c2c0fd8f7087d94dcd3166deadc9b14b38cbbc8326c43344afd4639defe1baa8",
+    );
+    let evidence = source.sealed()?;
+    let fields = &evidence["source"]["identity"];
+    let path = Path::new(text(&evidence["source"], "path")?);
+    let (device, inode, bytes, uid, mode, links, mtime, mtime_ns, ctime, ctime_ns) =
+        identity(path)?;
+    ensure!(
+        evidence["schema"] == "foundation-epoch271-closed-incomplete-archive-identity-v1"
+            && evidence["epoch"] == 271
+            && evidence["guard_drain"] == json!(drain)
+            && evidence["complete_archive"] == false
+            && evidence["checkpoint_resume_qualified"] == false
+            && evidence["retirement_authorized"] == false
+            && evidence["publication_authorized"] == false
+            && path == Path::new(capitalization271::TAIL_RETRY_ROOT)
+                .join("output/epoch-271-with-verification-tail.jet")
+            && fields["device"] == device && fields["inode"] == inode
+            && fields["uid"] == uid && fields["links"] == links
+            && fields["mode"] == mode && fields["bytes"] == bytes
+            && fields["mtime_ns"].as_i64().map(i128::from)
+                == Some(i128::from(mtime) * 1_000_000_000 + i128::from(mtime_ns))
+            && fields["ctime_ns"].as_i64().map(i128::from)
+                == Some(i128::from(ctime) * 1_000_000_000 + i128::from(ctime_ns)),
+        "epoch 271 custody requires the sealed closed archive inode and exact failure drain"
+    );
+    Ok(source)
+}
+
+fn live_tail_custody_271(n: &mut Native) -> Result<AuxiliaryOwner> {
+    let owner = n.show_fields(CUSTODY_271_UNIT, OWNER_FIELDS)?;
+    let iid = text(&owner, "InvocationID")?;
+    let memory = live::finite_owner(&owner, CUSTODY_271_UNIT, iid, CUSTODY_271_MEMORY)?;
+    let root = Path::new(CUSTODY_271_ROOT);
+    let launch_path = root.join("launch.json");
+    let launch = Bound::new(&launch_path, hash(&launch_path)?);
+    let launched = launch.sealed()?;
+    let admission = binding(&launched["admission"])?;
+    let plan = binding(&launched["plan"])?;
+    let admitted = admission.sealed()?;
+    let image = binding(&admitted["binary"])?;
+    let body = plan.sealed()?;
+    ensure!(
+        launched["schema"] == "foundation-epoch271-partial-custody-launch-v1"
+            && owner["AllowedCPUs"] == BUILD_271_CPUS
+            && owner["MemorySwapMax"] == "0"
+            && admission.path == root.join("admission.json")
+            && plan.path == root.join("park.json")
+            && admitted["schema"] == "foundation-epoch271-partial-custody-admission-v1"
+            && admitted["unit"] == CUSTODY_271_UNIT
+            && admitted["source"] == json!(verification_tail_custody_271(n)?)
+            && admitted["retirement_authorized"] == false
+            && admitted["publication_authorized"] == false
+            && body["schema"] == "foundation-epoch271-partial-custody-plan-v1"
+            && body["admission"] == json!(admission),
+        "epoch 271 private custody admission or plan changed"
+    );
+    for field in ["Id", "InvocationID", "MainPID", "AllowedCPUs", "MemoryMax", "MemorySwapMax"] {
+        ensure!(
+            !owner[field].is_null() && launched["actual"][field] == owner[field],
+            "epoch 271 custody incarnation changed {field}"
+        );
+    }
+    image.artifact()?;
+    let pid = text(&owner, "MainPID")?.parse()?;
+    let ticks = process_ticks(pid)?;
+    let proc = PathBuf::from(format!("/proc/{pid}"));
+    let expected = [
+        image.path.to_str().context("invalid epoch 271 custody executable")?,
+        "holding-foundation-271-partial-park",
+        plan.path.to_str().context("invalid epoch 271 custody plan path")?,
+        "--spec-sha256",
+        &plan.sha256,
+        "--self-sha256",
+        &image.sha256,
+    ].join("\0") + "\0";
+    ensure!(
+        fs::read_link(proc.join("exe"))? == image.path
+            && metadata_identity(&fs::metadata(proc.join("exe"))?) == identity(&image.path)?
+            && fs::read(proc.join("cmdline"))? == expected.as_bytes()
+            && process_ticks(pid)? == ticks,
+        "epoch 271 custody executable or arguments differ from the admitted invocation"
+    );
+    Ok(AuxiliaryOwner { launch, owner, memory, ticks })
 }
 
 struct Replay296Quote {
@@ -2150,6 +2246,7 @@ fn measure(
         _ => None,
     };
     let tail_build_271 = matches!(&quote, Some(Quote::VerificationTailBuild271(_)));
+    let tail_custody_271 = matches!(&quote, Some(Quote::VerificationTailCustody271(_)));
     let following_266_drain = if following_266_replay
         || matches!(&quote, Some(Quote::FollowingIntake266(_)))
     {
@@ -2311,6 +2408,14 @@ fn measure(
         .contains(holding288::UNIT)
         .then(|| holding288::active(n))
         .transpose()?;
+    let active_holding_271 = before
+        .contains(CUSTODY_271_UNIT)
+        .then(|| live_tail_custody_271(n))
+        .transpose()?;
+    ensure!(
+        !tail_custody_271 || active_holding_271.is_none(),
+        "epoch 271 partial custody is already running"
+    );
     let active_accounts_288 = before
         .contains(holding288::ACCOUNTS_UNIT)
         .then(|| holding288::active_accounts(n))
@@ -2351,6 +2456,7 @@ fn measure(
         .transpose()?;
     let auxiliary = [
         (holding_226_unit, active_holding_226.as_ref()),
+        (CUSTODY_271_UNIT, active_holding_271.as_ref()),
         (holding296::UNIT, active_holding_296.as_ref()),
         (holding288::UNIT, active_holding_288.as_ref()),
         (holding288::ACCOUNTS_UNIT, active_accounts_288.as_ref()),
@@ -2413,7 +2519,7 @@ fn measure(
         Some(Quote::AdjacentIntake230(_) | Quote::SuccessorIntake230(_) | Quote::FollowingIntake230(_) | Quote::FollowingPoh230(_)) => 230,
         Some(Quote::NextIntake266(_) | Quote::SuccessorIntake266(_) | Quote::FollowingIntake266(_) | Quote::HourlyIntake266(..) | Quote::NextWindow266Preview(_) | Quote::VerifyBridge266(_)) => 266,
         Some(Quote::Replay296(_)) => 296,
-        Some(Quote::RuntimeComparison271(..) | Quote::VerificationTailBuild271(_) | Quote::VerificationTailReplay271 { .. } | Quote::Extraction271(_)) => 271,
+        Some(Quote::RuntimeComparison271(..) | Quote::VerificationTailBuild271(_) | Quote::VerificationTailCustody271(_) | Quote::VerificationTailReplay271 { .. } | Quote::Extraction271(_)) => 271,
         Some(Quote::Focused(spec, _)) => spec.epoch,
         _ => EPOCH,
     };
@@ -2760,7 +2866,7 @@ fn measure(
         266 if next_266 => NEXT_266_CPU,
         266 if next_window_266_drain.is_some() || bridge_266_drain.is_some() => window266_next::CPUS,
         266 => OVERLAP_266.cpus,
-        271 if tail_build_271 => BUILD_271_CPUS,
+        271 if tail_build_271 || tail_custody_271 => BUILD_271_CPUS,
         271 => capitalization271::CPUS,
         288 if matches!(&quote, Some(Quote::Stream288(_))) => holding288::stream::CPUS,
         288 if tail_bootstrap_288 => BOOTSTRAP_263_CPU,
@@ -2774,7 +2880,7 @@ fn measure(
         })?
     };
     let cpu_width = if copy_230 || verify_230 || next_266 || bootstrap_263 || tail_bootstrap_288 || bridge_overlap { 1 } else if private_141.is_some() { 3 }
-        else if tail_build_271 || matches!(&quote, Some(Quote::Holding226(..) | Quote::Holding288(_) | Quote::Accounts288(_) | Quote::Stream288(_))) { 2 } else { 8 };
+        else if tail_build_271 || tail_custody_271 || matches!(&quote, Some(Quote::Holding226(..) | Quote::Holding288(_) | Quote::Accounts288(_) | Quote::Stream288(_))) { 2 } else { 8 };
     let cpus = units::affinity_width(&json!({"cpu_affinity":selected}), cpu_width)?;
     let private_exclusive = private_141.as_ref().map(interval141::Candidate::exclusive).transpose()?;
     let assembly_exclusive = units::parse_cpu_list(assembly226::EXCLUSIVE)?;
@@ -2889,7 +2995,7 @@ fn measure(
         Some(Quote::Replay296(replay)) => &replay.placement.exclusive_cpus,
         Some(Quote::RuntimeComparison271(..) | Quote::VerificationTailReplay271 { .. } | Quote::Extraction271(_)) =>
             runtime_comparison_271_exclusive.as_ref().context("missing epoch 271 physical cores")?,
-        Some(Quote::VerificationTailBuild271(_)) => {
+        Some(Quote::VerificationTailBuild271(_) | Quote::VerificationTailCustody271(_)) => {
             replay296::verify_cpu_group(BUILD_271_CPUS, &build_271_group)?;
             &build_271_group
         }
@@ -2933,6 +3039,12 @@ fn measure(
         replay296::verify_cpu_group(holding226::CPUS, &holding_226_exclusive)?;
         ensure!(exclusive.is_disjoint(&holding_226_exclusive),
             "epoch {epoch} overlaps the epoch 226 prefix custody physical cores");
+    }
+    if active_holding_271.is_some() {
+        ensure!(
+            exclusive.is_disjoint(&build_271_group),
+            "epoch {epoch} overlaps the epoch 271 custody physical cores"
+        );
     }
     if active_holding_288.is_some() || active_accounts_288.is_some() {
         ensure!(
@@ -3317,6 +3429,7 @@ fn measure(
     // Keep the complete phase reserve through the ciphertext-to-readback
     // turnover. The staging inode disappears before readback grows its own.
     let holding_226_disk = active_holding_226.as_ref().map_or(0, |_| holding226::DISK);
+    let holding_271_disk = active_holding_271.as_ref().map_or(0, |_| CUSTODY_271_DISK);
     let holding_288_disk = capacity::add(
         active_holding_288.as_ref().or(active_accounts_288.as_ref()).map_or(0, |_| holding288::RECEIPT_BYTES),
         active_stream_288.as_ref().map_or(0, |_| holding288::stream::DISK),
@@ -3352,7 +3465,10 @@ fn measure(
                 capacity::add(capacity::add(replay_disk, restore_266_disk)?, capacity::add(holding_296_disk, interval_141_disk)?)?,
             )?,
         )?,
-        capacity::add(capacity::add(growth, pending_suffix_disk)?, capacity::add(holding_226_disk, capacity::add(holding_288_disk, verification_226_disk)?)?)?,
+        capacity::add(capacity::add(growth, pending_suffix_disk)?, capacity::add(
+            capacity::add(holding_226_disk, holding_271_disk)?,
+            capacity::add(holding_288_disk, verification_226_disk)?,
+        )?)?,
     )?;
     let (candidate_disk, candidate) = match &quote {
         Some(Quote::Interval141(_)) => private_141.as_ref().context("private 141 inputs")?.resources()?,
@@ -3447,6 +3563,7 @@ fn measure(
             capitalization271::CANDIDATE_MEMORY,
         ),
         Some(Quote::VerificationTailBuild271(_)) => (BUILD_271_DISK, BUILD_271_MEMORY),
+        Some(Quote::VerificationTailCustody271(_)) => (CUSTODY_271_DISK, CUSTODY_271_MEMORY),
         Some(Quote::Extraction271(candidate)) => {
             let (bytes, memory) = candidate.resources()?;
             let control = controller.as_ref().filter(|c| c.unit == extraction271::QUOTE_UNIT)
@@ -3520,6 +3637,7 @@ fn measure(
         "active_delivery_260_disk_bytes":delivery_260_disk,
         "active_delivery_262_disk_bytes":delivery_262_disk,
         "active_holding_226_disk_bytes":holding_226_disk,
+        "active_holding_271_disk_bytes":holding_271_disk,
         "active_holding_296_disk_bytes":holding_296_disk,
         "active_holding_288_disk_bytes":holding_288_disk,
         "active_restore_266_receipt_bytes":restore_266_disk,
@@ -3609,6 +3727,7 @@ fn measure(
         266 => "foundation-epoch266-hourly-overlap-roster-binding-v1",
         271 if matches!(&quote, Some(Quote::Extraction271(_))) => extraction271::SCHEMA,
         271 if tail_build_271 => "foundation-epoch271-verification-tail-build-roster-binding-v1",
+        271 if tail_custody_271 => "foundation-epoch271-partial-custody-roster-v1",
         271 if matches!(&quote, Some(Quote::VerificationTailReplay271 { .. })) =>
             "foundation-epoch271-v1814-tail-replay-roster-binding-v1",
         271 => capitalization271::ROSTER_SCHEMA,
@@ -3650,6 +3769,7 @@ fn measure(
         "active_holding_296_launch":active_holding_296.as_ref().map(|holding| &holding.launch),
         "active_accounts_288_launch":active_accounts_288.as_ref().map(|row| &row.launch),
         "active_holding_288_launch":active_holding_288.as_ref().map(|holding| &holding.launch),
+        "active_holding_271_launch":active_holding_271.as_ref().map(|holding| &holding.launch),
         "active_stream_288_launch":active_stream_288.as_ref().map(|holding| &holding.launch),
         "active_restore_266_launch":active_restore_266.as_ref().map(|restore| &restore.launch),
         "active_capture_266_producer":active_capture_266.as_ref().map(|capture| &capture.launch),
@@ -3923,6 +4043,18 @@ fn measure(
             "signed_bank_comparison":witness,"candidate_disk_bytes":candidate_disk,
             "candidate_memory_bytes":candidate,"candidate_cpus":selected,
             "exclusive_online_cpus":build_271_group,
+        });
+    }
+    if let Some(Quote::VerificationTailCustody271(source)) = &quote {
+        ensure!(
+            &verification_tail_custody_271(n)? == source,
+            "epoch 271 custody source changed during the roster fit"
+        );
+        evidence["epoch271_partial_custody_quote"] = json!({
+            "source":source,"unit":CUSTODY_271_UNIT,"tmpfs_bytes":CUSTODY_271_TMPFS,
+            "candidate_disk_bytes":candidate_disk,"candidate_memory_bytes":candidate,
+            "candidate_cpus":selected,"exclusive_online_cpus":build_271_group,
+            "local_retirement_authorized":false,"publication_authorized":false
         });
     }
     if let Some(Quote::VerifyBridge266(bridge)) = &quote {
@@ -4287,6 +4419,7 @@ pub fn run() -> Result<()> {
                         | "--window-114988960-intake-quote"
                         | "--window-114995346-intake-quote"
                         | "--tail271-build-quote"
+                        | "--tail271-partial-custody-quote"
                         | "--tail271-replay-quote"
                         | "--tail271-codec-retry-quote"
                         | "--extraction271-quote"
@@ -4465,6 +4598,8 @@ pub fn run() -> Result<()> {
         }
         Some(flag) if flag == "--tail271-build-quote" => verification_tail_build_271()
             .and_then(|witness| measure(&mut native, None, Some(Quote::VerificationTailBuild271(witness)))),
+        Some(flag) if flag == "--tail271-partial-custody-quote" => verification_tail_custody_271(&mut native)
+            .and_then(|source| measure(&mut native, None, Some(Quote::VerificationTailCustody271(source)))),
         Some(flag) if flag == "--extraction271-event" => {
             let controller = controller.context("epoch 271 event needs its booked quote service")?;
             controller.check(&mut native, false, true)
