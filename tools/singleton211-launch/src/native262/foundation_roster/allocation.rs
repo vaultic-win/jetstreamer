@@ -99,7 +99,8 @@ fn growing_archive(root: &Path, directory: &Path, name: &OsStr) -> bool {
         && name == OsStr::new("epoch-226-worker-transition-v3.jet");
     // The guarded tail retry writes this archive on one inode. Growth should
     // retain only the exclusive extents present in both physical scans.
-    let tail_retry = root == Path::new(capitalization271::TAIL_RETRY_ROOT)
+    let tail_retry = (root == Path::new(capitalization271::TAIL_RETRY_ROOT)
+        || root == Path::new(capitalization271::CODEC_RETRY_ROOT))
         && directory == Path::new("./output")
         && name == OsStr::new("epoch-271-with-verification-tail.jet");
     layered_prefix
@@ -411,6 +412,11 @@ mod tests {
         let directory = Path::new("./output");
         let archive = OsStr::new("epoch-271-with-verification-tail.jet");
         assert!(growing_archive(root, directory, archive));
+        assert!(growing_archive(
+            Path::new(capitalization271::CODEC_RETRY_ROOT),
+            directory,
+            archive
+        ));
         assert!(!growing_archive(Path::new("/tmp"), directory, archive));
         assert!(!growing_archive(root, Path::new("./other/output"), archive));
         assert!(!growing_archive(

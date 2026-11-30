@@ -213,7 +213,10 @@ enum Quote {
     VerifyBridge266(Bound),
     RuntimeComparison271(&'static capitalization271::Scope, Bound),
     VerificationTailBuild271(Bound),
-    VerificationTailReplay271(Bound),
+    VerificationTailReplay271 {
+        predecessor: Bound,
+        failed_retry: Option<Bound>,
+    },
     Extraction271(extraction271::Candidate),
     Replay296(Replay296Quote),
     Focused(&'static focused::Focused, Bound),
@@ -2410,7 +2413,7 @@ fn measure(
         Some(Quote::AdjacentIntake230(_) | Quote::SuccessorIntake230(_) | Quote::FollowingIntake230(_) | Quote::FollowingPoh230(_)) => 230,
         Some(Quote::NextIntake266(_) | Quote::SuccessorIntake266(_) | Quote::FollowingIntake266(_) | Quote::HourlyIntake266(..) | Quote::NextWindow266Preview(_) | Quote::VerifyBridge266(_)) => 266,
         Some(Quote::Replay296(_)) => 296,
-        Some(Quote::RuntimeComparison271(..) | Quote::VerificationTailBuild271(_) | Quote::VerificationTailReplay271(_) | Quote::Extraction271(_)) => 271,
+        Some(Quote::RuntimeComparison271(..) | Quote::VerificationTailBuild271(_) | Quote::VerificationTailReplay271 { .. } | Quote::Extraction271(_)) => 271,
         Some(Quote::Focused(spec, _)) => spec.epoch,
         _ => EPOCH,
     };
@@ -2794,7 +2797,7 @@ fn measure(
     let next_window_266_group = units::parse_cpu_list(window266_next::EXCLUSIVE_CPUS)?;
     let bridge_overlap_group = units::parse_cpu_list(window266_next::OVERLAP_EXCLUSIVE)?;
     let build_271_group = units::parse_cpu_list(BUILD_271_EXCLUSIVE)?;
-    let runtime_comparison_271_exclusive = matches!(&quote, Some(Quote::RuntimeComparison271(..) | Quote::VerificationTailReplay271(_) | Quote::Extraction271(_)))
+    let runtime_comparison_271_exclusive = matches!(&quote, Some(Quote::RuntimeComparison271(..) | Quote::VerificationTailReplay271 { .. } | Quote::Extraction271(_)))
         .then(capitalization271::exclusive)
         .transpose()?;
     let exclusive = match &quote {
@@ -2884,7 +2887,7 @@ fn measure(
             &overlap_exclusive
         }
         Some(Quote::Replay296(replay)) => &replay.placement.exclusive_cpus,
-        Some(Quote::RuntimeComparison271(..) | Quote::VerificationTailReplay271(_) | Quote::Extraction271(_)) =>
+        Some(Quote::RuntimeComparison271(..) | Quote::VerificationTailReplay271 { .. } | Quote::Extraction271(_)) =>
             runtime_comparison_271_exclusive.as_ref().context("missing epoch 271 physical cores")?,
         Some(Quote::VerificationTailBuild271(_)) => {
             replay296::verify_cpu_group(BUILD_271_CPUS, &build_271_group)?;
@@ -3450,7 +3453,7 @@ fn measure(
                 .map_or(0, |_| extraction271::QUOTE_MEMORY);
             (bytes, capacity::add(memory, control)?)
         },
-        Some(Quote::VerificationTailReplay271(_)) => (
+        Some(Quote::VerificationTailReplay271 { .. }) => (
             capacity::add(capitalization271::TAIL_REPLAY_DISK, capitalization271::TAIL_REPLAY_RECEIPTS)?,
             capitalization271::CANDIDATE_MEMORY,
         ),
@@ -3606,7 +3609,7 @@ fn measure(
         266 => "foundation-epoch266-hourly-overlap-roster-binding-v1",
         271 if matches!(&quote, Some(Quote::Extraction271(_))) => extraction271::SCHEMA,
         271 if tail_build_271 => "foundation-epoch271-verification-tail-build-roster-binding-v1",
-        271 if matches!(&quote, Some(Quote::VerificationTailReplay271(_))) =>
+        271 if matches!(&quote, Some(Quote::VerificationTailReplay271 { .. })) =>
             "foundation-epoch271-v1814-tail-replay-roster-binding-v1",
         271 => capitalization271::ROSTER_SCHEMA,
         296 => "foundation-epoch296-replay-roster-binding-v1",
@@ -3933,12 +3936,20 @@ fn measure(
         evidence["epoch271_extraction_quote"] =
             candidate.evidence(capacity::add(protected, extraction271::RECEIPTS)?)?;
     }
-    if let Some(Quote::VerificationTailReplay271(predecessor)) = &quote {
+    if let Some(Quote::VerificationTailReplay271 { predecessor, failed_retry }) = &quote {
         ensure!(
             &capitalization271::tail_replay_predecessor(n)? == predecessor,
             "epoch 271 hourly drain changed during full replay fit"
         );
-        let inputs = capitalization271::tail_replay_inputs()?;
+        let inputs = if let Some(drain) = failed_retry {
+            ensure!(
+                &capitalization271::codec_retry_drain(n)? == drain,
+                "epoch 271 failed invocation changed during codec retry fit"
+            );
+            capitalization271::codec_retry_inputs()?
+        } else {
+            capitalization271::tail_replay_inputs()?
+        };
         evidence["epoch271_tail_replay_quote"] = json!({
             "predecessor_drain":predecessor,"inputs":inputs,
             "first_output_slot":117_072_000u64,"last_epoch_slot":117_503_999u64,
@@ -3948,6 +3959,9 @@ fn measure(
             "candidate_cpus":selected,"exclusive_online_cpus":runtime_comparison_271_exclusive,
             "extraction_requires_separate_admission":true,
         });
+        if let Some(drain) = failed_retry {
+            evidence["epoch271_tail_replay_quote"]["failed_retry_drain"] = json!(drain);
+        }
     }
     if let Some(Quote::RuntimeComparison271(scope, predecessor)) = &quote {
         ensure!(
@@ -4274,6 +4288,7 @@ pub fn run() -> Result<()> {
                         | "--window-114995346-intake-quote"
                         | "--tail271-build-quote"
                         | "--tail271-replay-quote"
+                        | "--tail271-codec-retry-quote"
                         | "--extraction271-quote"
                         | "--runtime-comparison271-quote"
                         | "--runtime-streaming271-quote"
@@ -4458,8 +4473,13 @@ pub fn run() -> Result<()> {
         }
         Some(flag) if flag == "--extraction271-quote" => extraction271::prepare(&mut native)
             .and_then(|candidate| measure(&mut native, None, Some(Quote::Extraction271(candidate)))),
-        Some(flag) if flag == "--tail271-replay-quote" => capitalization271::tail_replay_predecessor(&mut native)
-            .and_then(|proof| measure(&mut native, None, Some(Quote::VerificationTailReplay271(proof)))),
+        Some(flag) if flag == "--tail271-replay-quote" || flag == "--tail271-codec-retry-quote" => {
+            let predecessor = capitalization271::tail_replay_predecessor(&mut native)?;
+            let failed_retry = (flag == "--tail271-codec-retry-quote")
+                .then(|| capitalization271::codec_retry_drain(&mut native))
+                .transpose()?;
+            measure(&mut native, None, Some(Quote::VerificationTailReplay271 { predecessor, failed_retry }))
+        }
         Some(flag) if flag == "--adjacent230-intake-quote" => adjacent_230_intake()
             .and_then(|source| measure(&mut native, None, Some(Quote::AdjacentIntake230(source)))),
         Some(flag) if flag == "--successor230-intake-quote" => successor_230_intake()

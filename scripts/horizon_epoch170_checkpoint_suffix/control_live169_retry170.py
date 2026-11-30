@@ -293,6 +293,93 @@ def install_plan():
     return retry_plan
 
 
+def expired_owner(scope_ref, actor_ref, fleet_ref):
+    from after_ram170_drain import idle_service, properties
+
+    scope, actor = read(scope_ref), read(actor_ref)
+    producer = scope['expected_producer_unit']
+    iid = actor['producer_invocation_id']
+    need(actor['unit'] == producer and actor['interface'] == scope_ref
+         and actor_ref['path'] == scope['actor_path'], 'wrong timed gate')
+    fleet = read(fleet_ref)
+    row = fleet['current_private170_from_73794079']
+    end = row['native_terminal']
+    raw = subprocess.check_output(['/usr/bin/journalctl','-q','--no-pager','-o','json',
+        '_PID=1','_UID=0','_BOOT_ID='+actor['boot_id'].replace('-',''),
+        'INVOCATION_ID='+iid,'UNIT='+producer],text=True,timeout=20)
+    events = [json.loads(line) for line in raw.splitlines()]
+    need(row['phase'] == 'terminal' and row['actor_ref'] == actor_ref and row['actor'] == actor
+         and row['interface'] == scope_ref and row['release'] is row['observer_config'] is None
+         and not row['transaction_replay_claimed'] and not row['resource_credit_bytes']
+         and [event for event in events if event.get('MESSAGE_ID') == '98e322203f7a4ed290d09fe03c09fe15'] == [end]
+         and end['EXIT_CODE'] == 'exited' and end['EXIT_STATUS'] == '1',
+         'missing invocation-bound pre-permit terminal')
+    idle_service(producer)
+    state = properties(producer,'Id,ActiveState,SubState,Job,Result,InvocationID,MainPID,ControlPID,ControlGroup,ExecMainPID')
+    need(state['InvocationID'] == iid and state['ActiveState'] == 'failed' and state['Result'] == 'exit-code'
+         and state['ExecMainPID'] == str(actor['producer_pid']), 'producer was replaced after expiry')
+    run = Path(scope['run'])
+    for name in ('barrier','release_path','enrollment_path'):
+        need(not os.path.lexists(scope[name]), 'expired retry has '+name)
+    for name in ('scratch','private','tmp'):
+        path = run/name
+        need(path.resolve(strict=True) == path and path.stat().st_dev == run.stat().st_dev
+             and not any(path.iterdir()), 'expired retry retains private payload in '+name)
+    log = Path(scope['log'])
+    info = log.lstat()
+    identity = [info.st_dev,info.st_ino,info.st_mode,info.st_uid,info.st_gid]
+    need(log.resolve(strict=True) == log and info.st_nlink == 1 and stat.S_ISREG(info.st_mode)
+         and identity == read(scope['namespace'])['report']['append_log'][:5] and info.st_size < (64 << 10),
+         'different held-gate log')
+    records = log.read_text().splitlines()
+    prefix = 'epoch 170: invocation '+iid+' '
+    need(records and records[0] == prefix+'waiting at most 600 seconds for guard and capacity release'
+         and all(line.startswith(prefix+'still waiting for guard and capacity release, ') for line in records[1:-1])
+         and records[-1] == 'Error: Custom { kind: Other, error: "epoch 170 guard and capacity release expired" }',
+         'gate did not expire waiting for this permit')
+    return events, end, reference(log)
+
+
+def close_unarmed_third(apply):
+    import fcntl
+    from after_ram170_drain import CGROUP, LOCK, idle_service, properties
+    from third_retry73794079_receiver import CONTROL, SCOPE as scope_ref, DRAIN
+
+    iid = '92a13b2efe234c6b921b10b9d5e62198'
+    scope = read(scope_ref)
+    owner = dict(path=scope['actor_path'], sha256='3682e1adbff8b3701c82f0e3fff7ee7ef3c67112f9b26b6915b66b5044475f40')
+    start = dict(path=str(CONTROL/'SUCCESSOR_START_INTENT.json'), sha256='f65fd42b8240d69cfa0f292013c3309b4cde9734f826c30f7476e40c7e202ada')
+    fleet = dict(path=str(registration.ROOT/'root034808-live166167170-20261130-v1'/'ROOT_COMPLETE_OPERATIONAL_FLEET.json'),
+                 sha256='1154dd40c7b2e44cada87281aabe62f1ab0fe531c2f2ba995b078b13ee897948')
+    result = CONTROL/f'ROOT_UNARMED_DRAIN_{iid}.json'
+    with LOCK.open('rb') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if result.exists():
+            pin, saved = receipt(result)
+            need(saved['owner'] == owner and saved['scope'] == scope_ref and saved['start'] == start
+                 and saved['prior_drain'] == DRAIN and saved['fleet'] == fleet
+                 and saved['guard_never_armed'] and saved['native_cgroups_drained'] and saved['permit_absent']
+                 and saved['native_terminal']['INVOCATION_ID'] == iid, 'different saved unarmed drain')
+            return pin
+        actor, intent = read(owner), read(start)
+        need(actor['producer_invocation_id'] == iid and intent['interface'] == scope_ref
+             and intent['prior_drain'] == DRAIN == scope['unreleased_failed_attempt']
+             and read(intent['price'])['fits'], 'unbound prestart')
+        events, terminal, log = expired_owner(scope_ref, owner, fleet)
+        producer, guard, clock = (scope[k] for k in ('expected_producer_unit','expected_guard_unit','expected_guard_timer'))
+        items = [properties(u,'Id,ActiveState,SubState,Job,Result,InvocationID,MainPID,ControlPID,ControlGroup') for u in (producer,guard,clock)]
+        need(items[0]['InvocationID'] == iid and items[0]['ActiveState'] == 'failed'
+             and all(not x['Job'] and not x.get('ControlGroup') and x.get('MainPID','0') == x.get('ControlPID','0') == '0' for x in items)
+             and all(x['ActiveState'] == 'inactive' and not x['InvocationID'] for x in items[1:])
+             and not any((CGROUP/u).exists() for u in (producer,guard)) and not Path(scope['plan_path']).exists()
+             and not any(CONTROL.glob('HELD_PRICE_*.json')) and not any(CONTROL.glob('POST_GUARD_PRICE_*.json'))
+             and not any((Path(scope['run'])/'ledger').glob('epoch-170*.jet*')), 'timed gate armed, left output or still has an owner')
+        document = dict(schema='horizon-170-unarmed-native-drain-v1',owner=owner,scope=scope_ref,start=start,
+                        prior_drain=DRAIN,fleet=fleet,log=log,native_terminal=terminal,pid1=events,units=items,
+                        permit_absent=True,guard_never_armed=True,native_cgroups_drained=True,resource_credit_bytes=0)
+        return save(result,document) if apply else document
+
+
 def close_expired_retry(apply):
     import fcntl
     from after_ram170_drain import CGROUP, LOCK, idle_service, properties, timer
@@ -320,49 +407,14 @@ def close_expired_retry(apply):
             return pin
         fleet_path = registration.ROOT/'root014808-live166167170-20261130-v1'/'ROOT_COMPLETE_OPERATIONAL_FLEET.json'
         fleet_ref = dict(path=str(fleet_path),sha256='23462acce1003e1b496e405d61a5ac4a3b753075368e8864410597cbebd9833c')
-        fleet = read(fleet_ref)
-        row = fleet['current_private170_from_73794079']
-        end = row['native_terminal']
-        raw = subprocess.check_output(['/usr/bin/journalctl','-q','--no-pager','-o','json',
-            '_PID=1','_UID=0','_BOOT_ID='+actor['boot_id'].replace('-',''),
-            'INVOCATION_ID='+iid,'UNIT='+producer],text=True,timeout=20)
-        events = [json.loads(line) for line in raw.splitlines()]
-        need(row['phase'] == 'terminal' and row['actor_ref'] == actor_ref and row['actor'] == actor
-             and row['interface'] == SCOPE and row['release'] is row['observer_config'] is None
-             and not row['transaction_replay_claimed'] and not row['resource_credit_bytes']
-             and [event for event in events if event.get('MESSAGE_ID') == '98e322203f7a4ed290d09fe03c09fe15'] == [end]
-             and end['EXIT_CODE'] == 'exited' and end['EXIT_STATUS'] == '1',
-             'missing invocation-bound pre-permit terminal')
-        idle_service(producer)
-        state = properties(producer,'Id,ActiveState,SubState,Job,Result,InvocationID,MainPID,ControlPID,ControlGroup,ExecMainPID')
-        need(state['InvocationID'] == iid and state['ActiveState'] == 'failed' and state['Result'] == 'exit-code'
-             and state['ExecMainPID'] == str(actor['producer_pid']), 'producer was replaced after expiry')
-        run = Path(scope['run'])
-        for name in ('barrier','release_path','enrollment_path'):
-            need(not os.path.lexists(scope[name]), 'expired retry has '+name)
-        for name in ('scratch','private','tmp'):
-            path = run/name
-            need(path.resolve(strict=True) == path and path.stat().st_dev == run.stat().st_dev
-                 and not any(path.iterdir()), 'expired retry retains private payload in '+name)
-        log = Path(scope['log'])
-        info = log.lstat()
-        identity = [info.st_dev,info.st_ino,info.st_mode,info.st_uid,info.st_gid]
-        need(log.resolve(strict=True) == log and info.st_nlink == 1 and stat.S_ISREG(info.st_mode)
-             and identity == read(scope['namespace'])['report']['append_log'][:5] and info.st_size < (64 << 10),
-             'different held-gate log')
-        records = log.read_text().splitlines()
-        prefix = 'epoch 170: invocation '+iid+' '
-        need(records and records[0] == prefix+'waiting at most 600 seconds for guard and capacity release'
-             and all(line.startswith(prefix+'still waiting for guard and capacity release, ') for line in records[1:-1])
-             and records[-1] == 'Error: Custom { kind: Other, error: "epoch 170 guard and capacity release expired" }',
-             'gate did not expire waiting for this permit')
+        events, end, log_ref = expired_owner(SCOPE, actor_ref, fleet_ref)
         grant = dict(guard_plan=plan_ref,guard_timer_invocation_id=timer_id)
         selectors = dict(producer=producer,service=guard,timer_name=clock,timer_id=timer_id,producer_id=iid)
         intent_path = control/f'RETRY_DRAIN_INTENT_{iid}.json'
         running = timer(scope,grant,**selectors)
         need(running or intent_path.exists(), 'guard timer inactive without its recorded drain intent')
         diagnosis = dict(actor=actor_ref,guard=plan_ref,interface=SCOPE,fleet=fleet_ref,native_terminal=end,
-                         reason='held gate expired before permit',log=reference(log),timer_invocation_id=timer_id)
+                         reason='held gate expired before permit',log=log_ref,timer_invocation_id=timer_id)
         if not apply:
             return diagnosis
         intent = save(intent_path,diagnosis)
@@ -390,15 +442,20 @@ def close_expired_retry(apply):
             timer_stopped_after_exit=True,native_cgroups_drained=True,resource_credit_bytes=0))
 
 
-def next_namespace(qualify):
-    previous = registration.CONTROL
-    destination = previous.with_name('retry-v3')
+def next_namespace(qualify, *, after_unarmed=False):
+    # A new attempt keeps the old PID 1 evidence, barrier and output log intact.
+    if after_unarmed:
+        import third_retry73794079_receiver as third
+        previous, scope_pin, attempt = third.CONTROL, third.SCOPE, 4
+    else:
+        previous, scope_pin, attempt = registration.CONTROL, SCOPE, 3
+    destination = previous.with_name(f'retry-v{attempt}')
     original = install_plan()
     namespace_program = PACKET/'retry_namespace.py'
     source = namespace_program.read_bytes()
     need(sha256(source).hexdigest() == 'd94da51a1e2784a7a1e056a087fc2018d1bb8c2c85a349a5743279617d112c56',
          'different workerless namespace qualification')
-    source = registration.once(source.decode(),'"horizon-170-retry2-namespace-"','"horizon-170-retry3-namespace-"')
+    source = registration.once(source.decode(),'"horizon-170-retry2-namespace-"',f'"horizon-170-retry{attempt}-namespace-"')
     source = registration.once(source,'(*receipts, scope["barrier"])','(receipts[0], scope["barrier"])')
     source = registration.once(source,'        path = RETRY/UNIT\n',
         '        path = RETRY/UNIT\n        if path.exists():\n'
@@ -406,32 +463,46 @@ def next_namespace(qualify):
         '            need(path.resolve(strict=True) == path and stat.S_ISREG(st.st_mode) and st.st_nlink == 1\n'
         '                 and st.st_uid == 0 and not st.st_mode & 0o222\n'
         '                 and path.read_text() == packet["proposed_service"], "different staged retry service")\n')
-    namespace = dict(__name__='third_attempt_namespace', __file__=str(namespace_program))
+    namespace = dict(__name__='retry_namespace_fixture', __file__=str(namespace_program))
     exec(compile(source,str(namespace_program),'exec'),namespace)
-    need(namespace['RETRY'] == previous,'different previous attempt directory')
-    iid = 'c21acb2db86e4448879c4dc574a9fd7f'
-    drain, closed = receipt(previous/f'ROOT_UNRELEASED_DRAIN_{iid}.json')
-    scope = read(SCOPE)
-    need(drain['sha256'] == 'cf218eb1d57520135b1dcb2c397dd0e12d1458a51276242d547b7765ebec685c'
-         and closed['schema'] == 'horizon-170-prepermit-native-drain-v1' and closed['owner']['path'] == scope['actor_path']
-         and read(closed['owner'])['producer_invocation_id'] == iid and closed['guard']['path'] == scope['plan_path']
-         and closed['timer_stopped_after_exit'] and closed['native_cgroups_drained'] and closed['permit_absent']
-         and read(closed['diagnosis'])['interface'] == SCOPE and closed['resource_credit_bytes'] == 0,
-         'wrong prior drained retry')
+    need(namespace['RETRY'] == registration.CONTROL,'different namespace fixture')
+    scope = read(scope_pin)
+    if after_unarmed:
+        iid = '92a13b2efe234c6b921b10b9d5e62198'
+        drain, closed = receipt(previous / f'ROOT_UNARMED_DRAIN_{iid}.json')
+        need(closed['schema'] == 'horizon-170-unarmed-native-drain-v1' and closed['owner']['path'] == scope['actor_path']
+             and read(closed['owner'])['producer_invocation_id'] == closed['native_terminal']['INVOCATION_ID'] == iid
+             and closed['scope'] == scope_pin and closed['prior_drain'] == third.DRAIN == scope['unreleased_failed_attempt']
+             and closed['native_cgroups_drained'] and closed['permit_absent'] and closed['guard_never_armed']
+             and closed['resource_credit_bytes'] == 0, 'different unarmed third producer')
+    else:
+        iid = 'c21acb2db86e4448879c4dc574a9fd7f'
+        drain, closed = receipt(previous/f'ROOT_UNRELEASED_DRAIN_{iid}.json')
+        need(drain['sha256'] == 'cf218eb1d57520135b1dcb2c397dd0e12d1458a51276242d547b7765ebec685c'
+             and closed['schema'] == 'horizon-170-prepermit-native-drain-v1' and closed['owner']['path'] == scope['actor_path']
+             and read(closed['owner'])['producer_invocation_id'] == iid and closed['guard']['path'] == scope['plan_path']
+             and closed['timer_stopped_after_exit'] and closed['native_cgroups_drained'] and closed['permit_absent']
+             and read(closed['diagnosis'])['interface'] == scope_pin and closed['resource_credit_bytes'] == 0,
+             'wrong prior drained retry')
+
 
     def evidence(*, drained_native):
-        packet = original.evidence(drained_native=drained_native)
+        if after_unarmed:
+            from third_retry73794079_plan import packet as third_packet
+            packet = third_packet(original, drained_native)
+        else:
+            packet = original.evidence(drained_native=drained_native)
         need(packet['scope'] == scope['previous_interface_for_retry'] and scope['unreleased_failed_attempt'] == packet['drain']
              and packet['previous_scope']['following_input'] == scope['following_input'], 'different original inputs')
         for key in ('release_path','barrier','enrollment_path'):
             need(not os.path.lexists(scope[key]),'previous attempt acquired '+key)
         text = Path(scope['retry_service']['path']).read_text()
-        need(reference(Path(scope['retry_service']['path'])) == scope['retry_service'], 'different second service')
+        need(reference(Path(scope['retry_service']['path'])) == scope['retry_service'], 'different previous gate service')
         run = Path(scope['run'])
-        revised = dict(scope,previous_interface_for_retry=SCOPE,unreleased_failed_attempt=drain)
+        revised = dict(scope,previous_interface_for_retry=scope_pin,unreleased_failed_attempt=drain)
         for key in ('actor_path','plan_path','release_path','enrollment_path','barrier'):
             revised[key] = str(destination/Path(scope[key]).relative_to(previous))
-        revised['log'] = str(run/'producer-attempt3.log')
+        revised['log'] = str(run/f'producer-attempt{attempt}.log')
         text = registration.once(text,'BindReadOnlyPaths='+str(previous/'barrier')+':',
                                  'BindReadOnlyPaths='+str(destination/'barrier')+':')
         text = registration.once(text,'StandardOutput=append:'+scope['log'],'StandardOutput=append:'+revised['log'])
@@ -454,7 +525,7 @@ def next_namespace(qualify):
              and report['service']['path'] == str(destination/scope['expected_producer_unit'])
              and reference(Path(report['service']['path'])) == report['service']
              and Path(report['service']['path']).read_text() == packet['proposed_service'],
-             'different third namespace already recorded')
+             'different successor namespace already recorded')
         next_scope.update(namespace=pin,profile=dict(scope['profile'],namespace=pin),retry_service=report['service'])
     else:
         result = namespace['qualify']()
@@ -464,8 +535,12 @@ def next_namespace(qualify):
 
 def run(args):
     parents=PARENTS
+    if args.action in ('check-unarmed-third','close-unarmed-third'):
+        return close_unarmed_third(args.action == 'close-unarmed-third')
     if args.action in ('check-expired','drain-expired'):
         return close_expired_retry(args.action == 'drain-expired')
+    if args.action in ('fourth-inputs','fourth-namespace'):
+        return next_namespace(args.action == 'fourth-namespace', after_unarmed=True)
     if args.action in ('next-inputs','next-namespace'):
         return next_namespace(args.action == 'next-namespace')
     if args.action == 'prepare':
@@ -505,7 +580,7 @@ def launch_fixture():
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=('prepare','quote','fixture','fixture-worker','check','issue','activate','advance','start','arm','release','progress','check-expired','drain-expired','next-inputs','next-namespace'))
+    parser.add_argument('action',choices=('prepare','quote','fixture','fixture-worker','check','issue','activate','advance','start','arm','release','progress','check-unarmed-third','close-unarmed-third','check-expired','drain-expired','next-inputs','next-namespace','fourth-inputs','fourth-namespace'))
     parser.add_argument('--qualification',nargs=2)
     parser.add_argument('--price-sha256',help='controller-supplied seal for the registered P78 compiler settlement')
     result = run(parser.parse_args())
