@@ -36,7 +36,7 @@ def input_funding(api, packet, *, previous, invocation):
     api["need"](roster["package"] == api["package"](provider) and roster["writer"] == api["ref"](writer),
                 "shared roster changed before physical comparison")
     source = RT / "epoch143-fifth-hourly-20261129-v1/parent-operator-v6/compiler_funding.py"
-    api["need"](api["ref"](source)["sha256"] == "c8f3d27737acfeee31efbe35c1a71ce87808575a574cab677ad7461ff184f",
+    api["need"](api["ref"](source)["sha256"] == "c8f3d27737acfeee31efbe35c1a71ce87808575a574cab677ad7461ff184134f",
                 "different installed physical model")
     physical = runpy.run_path(str(source))["compiler_disk"](api, provider, roster)
     disk = os.statvfs("/home/sol")
