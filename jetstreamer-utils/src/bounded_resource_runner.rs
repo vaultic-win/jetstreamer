@@ -26,6 +26,7 @@ use {
 
 use crate::profile::*;
 const GENESIS: &str = "133f7eaefcd59466f3b291aadd1b0d3522432072cf5b539445218c6c125ea945";
+const CONTROLLED_DRAIN_TIMEOUT: Duration = Duration::from_secs(120);
 static EXTERNAL_SIGNAL: AtomicI32 = AtomicI32::new(0);
 
 #[derive(Clone, Deserialize)]
@@ -524,6 +525,32 @@ fn reader<R: Read + Send + 'static>(input: R, tx: mpsc::SyncSender<Result<String
     });
 }
 
+fn drain_child_logs(
+    rx: &mpsc::Receiver<Result<String, String>>,
+    mut output: impl Write,
+    deadline: Instant,
+) -> Result<()> {
+    // The leader has been reaped. Forward remaining evidence without acting on
+    // late progress markers or waiting indefinitely for an inherited pipe.
+    let deadline = deadline.min(Instant::now() + Duration::from_secs(5));
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        match rx.recv_timeout(remaining) {
+            Ok(Ok(line)) => {
+                output.write_all(line.as_bytes())?;
+                output.flush()?;
+            }
+            Ok(Err(error)) => anyhow::bail!("child log: {error}"),
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
+            Err(mpsc::RecvTimeoutError::Timeout) => break,
+        }
+    }
+    anyhow::bail!("child log pipes did not reach EOF before the drain deadline")
+}
+
 fn controlled_success(target: bool, external: i32, code: Option<i32>) -> bool {
     target && external == 0 && matches!(code, Some(0 | 1))
 }
@@ -849,6 +876,8 @@ fn measure_root(
             if let Some(status) = child.0.try_wait()? {
                 child.1 = true;
                 code = status.code();
+                let deadline = started + Duration::from_secs(p.maximum_runtime_seconds);
+                drain_child_logs(&rx, std::io::stdout().lock(), deadline)?;
                 ensure!(status.success(), "root-prefix parent failed: {status}");
                 break;
             }
@@ -1008,9 +1037,14 @@ fn measure(
             if let Some(status) = child.0.try_wait()? {
                 child.1 = true;
                 exit = Some(status);
+                let deadline = match stop_at {
+                    Some(stop) => stop + CONTROLLED_DRAIN_TIMEOUT,
+                    None => started + Duration::from_secs(p.maximum_runtime_seconds),
+                };
+                drain_child_logs(&rx, std::io::stdout().lock(), deadline)?;
                 break;
             }
-            if stop_at.is_some_and(|t| t.elapsed() > Duration::from_secs(120)) {
+            if stop_at.is_some_and(|t| t.elapsed() > CONTROLLED_DRAIN_TIMEOUT) {
                 anyhow::bail!("controlled child drainage timed out");
             }
         }
@@ -1591,6 +1625,8 @@ mod tests {
         std::os::unix::fs::symlink(&path, &link).unwrap();
         assert!(bound_file(&link, &sha, 100).is_err());
     }
+    const CHILD_LOG_DRAIN_FIXTURE: &str = "JETSTREAMER_TEST_CHILD_LOG_DRAIN";
+
     // Separate test-harness process; production accepts no fake-node override.
     #[test]
     fn canary_child_fixture() {
@@ -1607,6 +1643,14 @@ mod tests {
                     .starts_with("epoch225-resource-fixture-")
         );
         if env::var("JETSTREAMER_TEST_225_PRETARGET_EXIT").is_ok() {
+            if env::var_os(CHILD_LOG_DRAIN_FIXTURE).is_some() {
+                println!();
+                for i in 0..96 {
+                    println!("pipe-stdout-{i}");
+                    eprintln!("pipe-stderr-{i}");
+                }
+                std::process::exit(0);
+            }
             std::process::exit(1);
         }
         let accounts = root.join("scratch/runtime/accounts-state");
@@ -1777,6 +1821,64 @@ mod tests {
         assert_eq!(receipt["child_return_code"], 1);
         assert!(!receipt["cgroup_before"].is_null() && !receipt["cgroup_after"].is_null());
         assert!(!temp.path().join("receipts/resource.json").exists());
+    }
+
+    #[test]
+    fn short_child_exit_forwards_both_pipes_through_eof() {
+        if env::var_os(CHILD_LOG_DRAIN_FIXTURE).is_none() {
+            let run = Command::new(env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "bounded_resource_runner::tests::short_child_exit_forwards_both_pipes_through_eof",
+                    "--nocapture",
+                ])
+                .env(CHILD_LOG_DRAIN_FIXTURE, "1")
+                .output()
+                .unwrap();
+            assert!(
+                run.status.success(),
+                "{}",
+                String::from_utf8_lossy(&run.stderr)
+            );
+            let log = String::from_utf8(run.stdout).unwrap();
+            for prefix in ["pipe-stdout-", "pipe-stderr-"] {
+                let observed = log.lines().filter(|line| line.starts_with(prefix));
+                assert!(
+                    observed.eq((0..96).map(|i| format!("{prefix}{i}"))),
+                    "incomplete {prefix} output"
+                );
+            }
+            return;
+        }
+
+        struct WaitForExit;
+        impl StorageHooks for WaitForExit {
+            fn guard(&self, _: &Plan, _: &str, pid: u32, _: Duration, _: bool) -> Result<()> {
+                // Let the short child exit before the runner reads its first line.
+                // Both pipes fit in the kernel buffers, even with a full reader queue.
+                let deadline = Instant::now() + Duration::from_secs(5);
+                let stat = format!("/proc/{pid}/stat");
+                while stat_group_state(&fs::read_to_string(&stat)?)?.1 != 'Z' {
+                    ensure!(Instant::now() < deadline, "fixture child failed to exit");
+                    thread::sleep(Duration::from_millis(1));
+                }
+                Ok(())
+            }
+        }
+        let (temp, result) = exercise_child_with_storage(true, &WaitForExit);
+        assert!(result.is_err());
+        let raw = fs::read(temp.path().join("receipts/failure.json")).unwrap();
+        let receipt: Value = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(receipt["child_return_code"], 0);
+        assert_eq!(receipt["target_reached"], false);
+    }
+
+    #[test]
+    fn post_exit_log_drain_fails_when_a_pipe_stays_open() {
+        let (_open_pipe, rx) = mpsc::sync_channel(1);
+        let deadline = Instant::now() + Duration::from_millis(10);
+        let error = drain_child_logs(&rx, std::io::sink(), deadline).unwrap_err();
+        assert!(error.to_string().contains("did not reach EOF"));
     }
 
     #[test]
