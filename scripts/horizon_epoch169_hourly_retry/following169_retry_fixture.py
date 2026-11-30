@@ -258,12 +258,20 @@ def run(contract,current,revision):
     if successor:
         observer = runpy.run_path(proposal["seventh162_reader"]["path"])
         booking = whole["seventh_162_accounting"]
-        observation = observer["current"](read(head))
+        fleet = read(head)
+        seventh_fleet = fleet
+        if newest:
+            # The seventh reader accepts a single 162 owner. The registered eighth
+            # peer validates its live identity before projecting it out of that view.
+            eighth_peer = runpy.run_path(str(p / "eighth162_peer.py"))
+            sealed_reader = runpy.run_path(str(p / "successor_price.py"))
+            seventh_fleet = eighth_peer["prior_fleet"](sealed_reader, fleet)
+        observation = observer["current"](seventh_fleet)
         siblings["seventh_162_accounting"] = seventh162_assignment(booking, observation, proposal)
     if newest:
         import adopt167_169
         eighth_reader = runpy.run_path(proposal["eighth162_reader"]["path"])
-        eighth = dict(booking=whole["eighth_162_accounting"],observation=eighth_reader["current"](read(head)))
+        eighth = dict(booking=whole["eighth_162_accounting"],observation=eighth_reader["current"](fleet))
         siblings["eighth_162_accounting"] = seventh162_assignment(eighth["booking"],eighth["observation"],proposal,"eighth")
         publisher = whole["publication167_allocation"]
         pub_owner = proposal["protected_167_publisher"]
