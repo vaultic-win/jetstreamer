@@ -68,6 +68,7 @@ def accepted_sample():
     if (fleet["first_epoch"], fleet["last_epoch"]) != (FIRST, LAST):
         raise ValueError("Fleet assignment differs from Foundation")
     if (audit["fleet"] != completion["fleet"] or audit["observer"] != completion["observer"]
+            or audit["statuses"] != completion["statuses"]
             or fleet["observer_sha256"] != completion["observer"]["sha256"]
             or observer["recorded_at_utc"] != fleet["sampled_at_utc"]):
         raise ValueError("The fleet, inventory and observer are from different cadences")
@@ -112,18 +113,44 @@ def landing_rows(inventory, listing, sample):
     return rows
 
 
-def eta_rows(fleet, sample):
+def diagnostic_replay_eta_valid(status, receipt, producer):
+    if (receipt is None or producer is None or status["payload"]["phase"] != "replay"
+            or not status["sample_matches_observer"] or not producer["InvocationID"]
+            or producer["ActiveState"] != "active" or producer["SubState"] != "running"
+            or int(producer["MainPID"]) <= 0):
+        return False
+    proof = bound(receipt)
+    if (proof["authenticated_exact_byte_readback"] is not True or proof["key"] != status["key"]
+            or proof["etag"].strip('"') != status["etag"].strip('"')
+            or proof["readback"]["sha256"] != status["sha256"]):
+        return False
+    intent = bound(proof["intent"])
+    payload = bound(proof["readback"])
+    return (intent["key"] == status["key"] and intent["payload"]["sha256"] == status["sha256"]
+            and payload == status["payload"]
+            and all(intent["owner"].get(field) == producer[field]
+                    for field in ("Id", "InvocationID", "MainPID", "ActiveState", "SubState")))
+
+
+def eta_rows(fleet, sample, receipts):
     rows = []
+    diagnostics = {item["epoch"]: item.get("producer") for item in fleet["active"]
+                   if item["phase"] == "diagnostic-qualification"}
     for item in fleet["epochs"]:
         status = item["status"]
-        if status is None or not status["current_eta_valid"]:
+        epoch = item["epoch"]
+        if status is None:
             continue
         payload = status["payload"]
+        if not status["current_eta_valid"] and not (
+                payload["sampled_at_utc"] == fleet["sampled_at_utc"] and payload["epoch"] == epoch
+                and diagnostic_replay_eta_valid(status, receipts.get(str(epoch)), diagnostics.get(epoch))):
+            continue
         stamp = datetime.fromisoformat(payload["sampled_at_utc"])
         remaining = payload["estimated_remaining_millis"]
         if stamp <= sample and type(remaining) is int and remaining >= 0:
             eta = stamp + timedelta(milliseconds=remaining)
-            rows.append({"epoch": item["epoch"], "eta": eta.isoformat()})
+            rows.append({"epoch": epoch, "eta": eta.isoformat()})
     return rows
 
 
@@ -210,10 +237,10 @@ def lane_rows(fleet, observer, sample, forecasts):
     return rows
 
 
-def project(fleet, observer, inventory, listing):
+def project(fleet, observer, inventory, listing, receipts):
     sample = datetime.fromisoformat(fleet["sampled_at_utc"])
     pairs = landing_rows(inventory, listing, sample)
-    forecasts = eta_rows(fleet, sample)
+    forecasts = eta_rows(fleet, sample, receipts)
     lanes = lane_rows(fleet, observer, sample, forecasts)
     fs = Path(observer["filesystem"]["path"])
     if fs.stat().st_dev != WORKSPACE.stat().st_dev:
@@ -292,7 +319,7 @@ def publish_latest():
             if render["fleet_sha256"] != fleet_sha or render["html_sha256"] != sha(document):
                 raise ValueError("Previously rendered sample no longer matches the accepted fleet")
         else:
-            data = project(fleet, observer, inventory, list_objects())
+            data = project(fleet, observer, inventory, list_objects(), completion["statuses"])
             raw = json.dumps(data, indent=2).encode("utf-8")
             document = subprocess.check_output([sys.executable, "-B", str(RENDERER)], input=raw, timeout=15)
             write_atomic(destination / "accepted-dashboard.json", raw)
@@ -316,9 +343,9 @@ def main():
     if args.publish:
         publish_latest()
         return
-    _, fleet, observer, inventory = accepted_sample()
+    completion, fleet, observer, inventory = accepted_sample()
     listing = read(args.listing) if args.listing else list_objects()
-    json.dump(project(fleet, observer, inventory, listing), sys.stdout, indent=2)
+    json.dump(project(fleet, observer, inventory, listing, completion["statuses"]), sys.stdout, indent=2)
     print()
 
 
