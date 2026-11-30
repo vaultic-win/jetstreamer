@@ -230,6 +230,18 @@ def confirm_price(pin,proof,contract):
          and sealed_values(pin)==proof['price_members'],'issued price differs from its qualification')
 
 
+def qualified_writer_parents(current, proof, contract):
+    """Recreate the parent pair used to qualify the writer after the new price is issued."""
+    pv, directory, pin, wv, owner, active, ready = current
+    confirm_price(pin, proof, contract)
+    previous = proof["price_parent"]
+    parent_dir = directory.with_name(f"issued-price-v{pv-1}")
+    need(previous == frozen(parent_dir / "deployment-seal-receipt.json")
+         and owner == proof["writer_parent"] and ready["package"] == proof["writer_package"],
+         "issued price or current writer has a different qualified predecessor")
+    return pv-1, parent_dir, previous, wv, owner, active, ready
+
+
 def issue(mode, contract, current, rev, proof):
     route, key = contract.route, contract.key
     pv,pdir,pin,wv,owner,active,ready=current
@@ -245,7 +257,8 @@ def issue(mode, contract, current, rev, proof):
     if mode=='issue-price':
         return pin
     if mode=='issue-writer':
-        return stage('writer',contract,current,rev,route.base,expected=proof['writer_members'])
+        parents = qualified_writer_parents(current, proof, contract)
+        return stage('writer',contract,parents,rev,route.base,expected=proof['writer_members'])
     path=Path(active['new']['program']).parent.with_name(f'tools-cold168-retry5-failed166-v{wv+1}-entry146')
     pkg=frozen(path/'deployment-seal-receipt.json')
     need(sealed_values(pkg)==proof['writer_members'],'unqualified writer')
