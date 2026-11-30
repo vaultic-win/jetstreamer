@@ -125,7 +125,11 @@ def restore(api, pair, boot, q, roster):
         choices=[p for p in BASE.glob('BOOTSTRAP_INTENT_*.json') if read(reference(p))['source']==PAIR]
         need(len(choices)==1,'interrupted intake has ambiguous custody')
         return custody(api,pair,boot,reference(choices[0]))
-    need(q['fits'] and reference(RESTORE)['sha256']==RESTORE_SHA,'unfunded or unsealed intake')
+    need(reference(RESTORE)['sha256']==RESTORE_SHA,'different sealed intake tool')
+    if not q['fits']:
+        pin=save(BASE/f'BOOTSTRAP_REFUSED_{time.time_ns()}.json',q)
+        raise ValueError('bootstrap quote refused '+json.dumps(dict(quote=pin,margins=q['margins'],
+                         seconds_to_observer=round(q['observer_deadline']-time.time())),sort_keys=True))
     if not OUT.exists():
         OUT.mkdir(mode=0o700)
         os.chown(OUT,1001,1003)
