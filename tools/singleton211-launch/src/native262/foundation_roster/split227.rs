@@ -4,6 +4,12 @@ pub(super) const SCHEMA: &str = "foundation-epoch227-split-comparison-roster-v1"
 pub(super) const UNIT: &str = "horizon-qualify-227-v1625-bounded-resource-split-v1.service";
 pub(super) const RUN_ROOT: &str =
     "/home/ubuntu/.jetstreamer-private/bounded-resource-227-v1625-split-v1";
+pub(super) const STATE: &str = "/var/lib/jetstreamer/horizon227-split-production-v1";
+pub(super) const GUARD: &str = "horizon-227-split-production-protective-v1";
+pub(super) const GUARD_SERVICE: &str = "horizon-227-split-production-protective-v1.service";
+const GUARD_TIMER: &str = "horizon-227-split-production-protective-v1.timer";
+pub(super) const GUARD_BINARY: &str =
+    "/var/lib/jetstreamer/horizon227-startup-runner-fixture-v1/native-periodic/guard";
 pub(super) const PRODUCER_CPUS: &str = "24-31";
 pub(super) const GUARD_CPU: u64 = 10;
 pub(super) const CPUS: &str = "10,24-31";
@@ -11,6 +17,7 @@ pub(super) const EXCLUSIVE: &str = "10,24-31,74,88-95";
 pub(super) const PRODUCER_MEMORY: u64 = 144 << 30;
 pub(super) const GUARD_MEMORY: u64 = 1 << 30;
 pub(super) const HOME_BYTES: u64 = (12 << 30) + (80 << 20);
+pub(super) const EXTERNAL_EVIDENCE: u64 = 16 << 20;
 const TMPFS: u64 = 96 << 30;
 const TARGET: u64 = 98_091_122;
 const MINIMUM_FREE: u64 = 3_770_104_987_645;
@@ -61,6 +68,7 @@ pub(super) fn inputs() -> Result<Value> {
     guard.artifact()?;
     ensure!(
         tested["schema"] == "foundation-epoch227-native-guarded-startup-fixture-v1"
+            && guard.path == Path::new(GUARD_BINARY)
             && tested["real_guard_samples"] == true
             && tested["cases"]["passes"]["published_sample"].is_object()
             && tested["cases"]["expires"]["stop_completion"].is_object(),
@@ -92,6 +100,129 @@ pub(super) fn quote(prepared: &Value, protected_floor: u64) -> Result<Value> {
         "exclusive_online_cpus":units::parse_cpu_list(EXCLUSIVE)?,
         "producer_memory_bytes":PRODUCER_MEMORY,"guard_memory_bytes":GUARD_MEMORY,
         "tmpfs_bytes":TMPFS,"maximum_swap_bytes":0,"home_tree_and_evidence_bytes":HOME_BYTES,
+        "external_evidence_bytes":EXTERNAL_EVIDENCE,
         "minimum_free_bytes":protected_floor,"entry_replay_authorized":false
     }))
+}
+
+pub(super) fn live(n: &mut Native) -> Result<LiveReplay> {
+    let state = Path::new(STATE);
+    let registration_path = state.join("launch.json");
+    let reference = Bound::new(&registration_path, hash(&registration_path)?);
+    let launch = reference.sealed()?;
+    let quote_ref = binding(&launch["roster"])?;
+    let admitted = quote_ref.sealed()?;
+    let scope = &admitted["epoch227_split_comparison_quote"];
+    let input = inputs()?;
+    let runner = binding(&input["runner"])?;
+    let runner_plan = binding(&launch["runner_plan"])?;
+    let runner_scope = runner_plan.sealed()?;
+    let release = binding(&launch["startup_release"])?.sealed()?;
+    let guard_plan = binding(&release["guard_plan"])?;
+    let guard = guard_plan.sealed()?;
+    let sample_pin = binding(&release["published_sample"])?;
+    let sample = sample_pin.sealed()?;
+    let owner = n.show_fields(UNIT, OWNER_FIELDS)?;
+    let invocation = text(&owner, "InvocationID")?;
+    let pid = text(&owner, "MainPID")?.parse::<u64>()?;
+    let ticks = process_ticks(pid)?;
+    let proc = PathBuf::from(format!("/proc/{pid}"));
+    let mounted_exe = fs::metadata(proc.join("exe"))?;
+    let pinned_exe = fs::metadata(&runner.path)?;
+    let argv = [
+        runner.path.to_str().context("epoch 227 runner path")?,
+        runner_plan
+            .path
+            .to_str()
+            .context("epoch 227 runner plan path")?,
+        "--plan-sha256",
+        &runner_plan.sha256,
+        "--self-sha256",
+        &runner.sha256,
+    ]
+    .join("\0")
+        + "\0";
+    ensure!(
+        launch["schema"] == "foundation-epoch227-split-launch-v1"
+            && launch["epoch"] == 227
+            && launch["unit"] == UNIT
+            && launch["invocation_id"] == invocation
+            && launch["main_pid"] == pid
+            && launch["process_start_ticks"] == ticks
+            && launch["publication_authorized"] == false
+            && admitted["schema"] == SCHEMA
+            && admitted["capacity"]["fits"] == true
+            && admitted["capacity"]["candidate_disk_bytes"] == HOME_BYTES + EXTERNAL_EVIDENCE
+            && admitted["capacity"]["candidate_total_memory_bytes"]
+                == PRODUCER_MEMORY + GUARD_MEMORY
+            && scope == &quote(&input, num(&scope, "minimum_free_bytes")?)?,
+        "epoch 227 launch does not match its accepted fit"
+    );
+    let floor = num(scope, "minimum_free_bytes")?;
+    let released = &release["producer"];
+    let published = &sample["epoch227_startup"];
+    ensure!(
+        runner_scope["unit"] == UNIT
+            && runner_scope["run_root"] == RUN_ROOT
+            && runner_scope["minimum_free_bytes"] == floor
+            && runner_scope["target_slot"] == TARGET
+            && release["source_sample"]["sha256"] == sample_pin.sha256
+            && sample_pin.path
+                == state
+                    .join("startup")
+                    .join(invocation)
+                    .join("guard-sample.json")
+            && released["unit"] == UNIT
+            && released["producer_invocation_id"] == invocation
+            && released["main_pid"] == pid
+            && released["main_pid_start_ticks"] == ticks
+            && released["mount_namespace_inode"] == fs::metadata(proc.join("ns/mnt"))?.ino()
+            && published["producer_invocation_id"] == invocation
+            && published["main_pid"] == pid
+            && published["main_pid_start_ticks"] == ticks
+            && published["mount_namespace_inode"] == released["mount_namespace_inode"]
+            && sample["guard_sha256"] == input["guard"]["sha256"]
+            && sample["plan_sha256"] == guard_plan.sha256
+            && sample["plan"] == json!(guard_plan.path)
+            && sample["trip_reason"].is_null()
+            && guard["unit"] == UNIT
+            && guard["invocation_id"] == invocation
+            && guard["worker_root"] == RUN_ROOT
+            && guard["minimum_free_bytes"] == floor
+            && guard["maximum_root_physical_bytes"] == HOME_BYTES
+            && owner["AllowedCPUs"] == PRODUCER_CPUS
+            && (mounted_exe.dev(), mounted_exe.ino()) == (pinned_exe.dev(), pinned_exe.ino())
+            && fs::read(proc.join("cmdline"))? == argv.as_bytes()
+            && process_ticks(pid)? == ticks,
+        "epoch 227 startup release or live invocation changed"
+    );
+    let memory = live::finite_owner(&owner, UNIT, invocation, PRODUCER_MEMORY)?;
+    let guard_booking = json!({"sample":sample_pin,"floor_bytes":floor,"cap_bytes":HOME_BYTES});
+    Ok(LiveReplay {
+        reference,
+        unit: UNIT,
+        owner,
+        memory,
+        ticks,
+        guard_booking,
+        receipt_disk: EXTERNAL_EVIDENCE,
+    })
+}
+
+pub(super) fn require_guard_drained(n: &mut Native) -> Result<()> {
+    let timer = n.show_fields(GUARD_TIMER, "ActiveState,Job")?;
+    let service = n.show_fields(GUARD_SERVICE, "ActiveState,MainPID,ControlGroup,Job")?;
+    ensure!(
+        timer["ActiveState"] == "inactive"
+            && timer["Job"] == ""
+            && matches!(service["ActiveState"].as_str(), Some("inactive" | "failed"))
+            && service["MainPID"] == "0"
+            && service["ControlGroup"] == ""
+            && service["Job"] == ""
+            && !Path::new("/sys/fs/cgroup/system.slice")
+                .join(GUARD_SERVICE)
+                .exists(),
+        "epoch 227 guard must drain before releasing its booking"
+    );
+    Ok(())
 }

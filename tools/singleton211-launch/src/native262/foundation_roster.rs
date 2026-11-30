@@ -1604,7 +1604,7 @@ fn fleet_roster<'a>(
             continue;
         }
         if let Some(replay) = live_replays.get(&epoch) {
-            let phase = if matches!(epoch, 226 | 230) || capitalization271::SCOPES.iter().any(|scope| scope.unit == replay.unit)
+            let phase = if matches!(epoch, 226 | 227 | 230) || capitalization271::SCOPES.iter().any(|scope| scope.unit == replay.unit)
                 || SCOPES.iter().any(|spec| spec.unit == replay.unit)
             {
                 "diagnostic-qualification"
@@ -1923,6 +1923,29 @@ mod roster_tests {
         assert!(
             fleet_roster(&handoff, &booking, &all_released, &deliveries, &live_suffix).is_err()
         );
+
+        let mut split = live_suffix[&226].owner.clone();
+        split["Id"] = json!(split227::UNIT);
+        split["InvocationID"] = json!("epoch227-split-invocation");
+        let registered = BTreeMap::from([(
+            227,
+            LiveReplay {
+                reference: Bound::new("/test/227-split.json", "test"),
+                unit: split227::UNIT,
+                owner: split.clone(),
+                memory: 0,
+                ticks: 0,
+                guard_booking: Value::Null,
+                receipt_disk: split227::EXTERNAL_EVIDENCE,
+            },
+        )]);
+        let mut split_sample = before.clone();
+        let rows = split_sample["active"].as_array_mut().unwrap();
+        rows.push(json!({"epoch":227,"phase":"diagnostic-qualification","producer":split}));
+        assert!(fleet_roster(&split_sample, &booking, &none, &deliveries, &registered).is_ok());
+        assert!(fleet_roster(&split_sample, &booking, &none, &deliveries, &live_replays).is_err());
+        split_sample["active"].as_array_mut().unwrap().last_mut().unwrap()["phase"] = json!("replay");
+        assert!(fleet_roster(&split_sample, &booking, &none, &deliveries, &registered).is_err());
     }
 }
 
@@ -1961,6 +1984,7 @@ fn listed_owners(n: &mut Native) -> Result<BTreeSet<String>> {
             (scoped
                 && unit != restore263::GUARD_UNIT
                 && unit != vote_boundary::GUARD_SERVICE
+                && unit != split227::GUARD_SERVICE
                 && !capitalization271::SCOPES.iter().any(|scope| scope.guard_service == unit)
                 && unit != suffix226::GUARD_SERVICE
                 && unit != assembly226::GUARD_SERVICE
@@ -2022,6 +2046,8 @@ fn guard_binding(
     let guard_pin = Bound::new(
         if guard == vote_boundary::GUARD {
             vote_boundary::GUARD_BINARY
+        } else if guard == split227::GUARD {
+            split227::GUARD_BINARY
         } else if let Some(scope) = capitalization271::SCOPES.iter().find(|scope| scope.guard == guard) {
             scope.guard_binary
         } else if epoch == 288 {
@@ -2634,6 +2660,12 @@ fn measure(
         );
         live_replays.insert(230, vote_boundary::live(n)?);
     }
+    if before.contains(split227::UNIT) {
+        ensure!(epoch != 227, "epoch 227 split producer already owns the lane");
+        live_replays.insert(227, split227::live(n)?);
+    } else if Path::new(split227::STATE).exists() {
+        split227::require_guard_drained(n)?;
+    }
     for spec in SCOPES {
         if before.contains(spec.unit) {
             ensure!(
@@ -3224,6 +3256,11 @@ fn measure(
     ];
     for replay in live_replays.values() {
         require_disjoint_cpus(epoch, exclusive, replay.unit, &replay.owner)?;
+        if replay.unit == split227::UNIT {
+            let cores = units::parse_cpu_list(split227::EXCLUSIVE)?;
+            replay296::verify_cpu_group(split227::CPUS, &cores)?;
+            ensure!(exclusive.is_disjoint(&cores), "epoch {epoch} overlaps epoch 227 physical cores");
+        }
         if replay.unit == FOLLOWING_REPLAY_230.unit {
             replay296::verify_cpu_group(FOLLOWING_REPLAY_230.cpus, &following_replay_group)?;
             ensure!(
@@ -3352,6 +3389,9 @@ fn measure(
         guards.insert(271, guard_binding(
             n, 271, scope.guard, &replay.guard_booking, &replay.owner, device,
         )?);
+    }
+    if let Some(replay) = live_replays.get(&227) {
+        guards.insert(227, guard_binding(n, 227, split227::GUARD, &replay.guard_booking, &replay.owner, device)?);
     }
     let disk_floor = guards
         .values()
@@ -3563,7 +3603,7 @@ fn measure(
         || live_replays.get(&230).is_some_and(|replay| {
             replay.unit == FOLLOWING_REPLAY_230.unit || bridge_windows.contains(&replay.unit)
         })
-        || live_replays.contains_key(&266);
+        || live_replays.contains_key(&266) || live_replays.contains_key(&227);
     let suffix_quote = matches!(&quote, Some(Quote::Suffix226(_) | Quote::Suffix226Preview));
     let suffix_active = live_replays.get(&226).is_some_and(|lane| lane.unit == suffix226::UNIT);
     let (pending_suffix_disk, pending_suffix_memory) = if suffix226::reserve_for_overlap(shares_suffix, suffix_quote, suffix_active) {
@@ -3594,7 +3634,7 @@ fn measure(
     )?;
     let (candidate_disk, candidate) = match &quote {
         Some(Quote::Split227(_)) => (
-            split227::HOME_BYTES,
+            capacity::add(split227::HOME_BYTES, split227::EXTERNAL_EVIDENCE)?,
             capacity::add(split227::PRODUCER_MEMORY, split227::GUARD_MEMORY)?,
         ),
         Some(Quote::Interval141(_)) => private_141.as_ref().context("private 141 inputs")?.resources()?,
@@ -3945,6 +3985,9 @@ fn measure(
         "active_delivery_262_claim":active_deliveries.get(&262).map(|(claim, _, _, _)| claim),
         "active_replay_262_registration":live_replays.get(&262).map(|replay| &replay.reference),
         "active_replay_296_registration":live_replays.get(&296).map(|replay| &replay.reference)});
+    if let Some(replay) = live_replays.get(&227) {
+        evidence["active_diagnostic_227_registration"] = json!(replay.reference);
+    }
     if let Some(candidate) = &private_141 {
         evidence["private_interval_141_candidate"] = candidate.inputs.clone();
     }
