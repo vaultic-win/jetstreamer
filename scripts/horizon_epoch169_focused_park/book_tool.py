@@ -23,7 +23,7 @@ P167 = "d1dde540c741446098f917d284a6c0a6"
 LAUNCHED = "7e4d7e539b164002a42840e5059fdfa9"
 INPUT_OP = P169/"input-operator-v1"
 SERIAL = Path("/run/lock/horizon-epoch140-suffix-compiler.lock")
-HELPER = HERE.parent/"horizon_epoch143_fifth_parent_20261129_v1/compiler_funding.py"
+HELPER = RT/"epoch143-fifth-hourly-20261129-v1/parent-operator-v2/compiler_funding.py"
 BOOKINGS = REVIEW/"one-core-preparation-v1"
 SAVED = dict(path=str(P169/"split-v1/POST_GUARD.json"),sha256="06068791ca3261110ac9496ea56377fa6f76a8eb3474a44c87ef375796b86b1c")
 

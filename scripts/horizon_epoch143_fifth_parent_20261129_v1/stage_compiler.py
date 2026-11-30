@@ -1,57 +1,50 @@
-"""Prepare the same fifth node build with a whole-roster 169-aware admission quote."""
+"""Seal the fifth epoch 143 compiler with the registered checkpoint's live funding."""
 
-import ast
-from hashlib import sha256
-import json
+import fcntl
 from pathlib import Path
-
+import sys
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / 'horizon_epoch170_checkpoint_suffix'))
+from following_prepare import git, need, read, reference, seal
+from closed_successor import persist
+
 BASE = Path('/var/lib/jetstreamer/horizon_runtime_data/epoch143-fifth-hourly-20261129-v1')
-OLD = BASE / 'parent-operator-v1'
-DEST = BASE / 'parent-operator-v2'
-OLD_SHA = '5354fd4cbf4fb054b1b76b26dc7bd222ba97444474fa5b085c6b837403a9a537'
+PARENT = BASE / 'parent-operator-v2'
+DEST = BASE / 'parent-operator-v3'
+PARENT_SHA = '5f81d621df27595a4f5c91a4dec24222dd75f8afe75de66282bcc19b7f967241'
+LOCK = Path('/run/horizon-epoch171-to136-g1.operation.lock')
 
 
 def main():
-    raw = (OLD / 'deployment-seal-receipt.json').read_bytes()
-    if sha256(raw).hexdigest() != OLD_SHA:
-        raise ValueError('unexpected previous compiler seal')
-    package = json.loads(raw)
-    files = {}
-    for member in package['members']:
-        path = OLD / member['name']
-        payload = path.read_bytes()
-        if sha256(payload).hexdigest() != member['sha256']:
-            raise ValueError('changed parent compiler ' + str(path))
-        files[member['name']] = payload, int(member['mode'], 8)
-    before, mode = files['book.py']
-    text = before.decode().replace("OP = SCOPE / 'parent-operator-v1'", "OP = SCOPE / 'parent-operator-v2'")
-    first, last = text.index('def funding(api, disk_new):'), text.index('def runtime(api, price):')
-    text = text[:first] + '''def funding(api, disk_new):
-    helper = runpy.run_path(str(Path(__file__).with_name('compiler_funding.py')))
-    roster, room = helper['current'](api, disk_new)
-    caps = dict(home=0, already_reserved_home=disk_new + RETAINED, ram=RAM, cpu=CPU)
-    margins = dict(home=room['available_for_input'], ram=room['ram_after_other_bookings'] - RAM,
-                   cpu=room['cpu_after_other_bookings'] - CPU)
-    return dict(roster=roster, room=room, caps=caps, margins=margins,
-                fits=roster['fits'] and min(margins.values()) >= 0)
-
-
-''' + text[last:]
-    ast.parse(text)
-    files['book.py'] = text.encode(), mode
-    helper = (HERE / 'compiler_funding.py').read_bytes()
-    ast.parse(helper)
-    files['compiler_funding.py'] = helper, 0o444
-    folder = HERE / 'private-compiler-v2-source'
-    folder.mkdir(mode=0o700)
-    members = []
-    for name, (value, mode) in files.items():
-        path = folder / name
-        path.write_bytes(value)
-        members.append(dict(name=name, source=str(path), sha256=sha256(value).hexdigest(), mode=mode))
-    print(json.dumps(dict(schema='jetstreamer-sealed-deployment-plan-v1', destination=str(DEST), members=members), indent=2))
+    repo = HERE.parents[1]
+    revision = git(repo, 'rev-parse', 'HEAD').decode().strip()
+    git(repo, 'merge-base', '--is-ancestor', revision, 'origin/account-updates')
+    parent = reference(PARENT / 'deployment-seal-receipt.json')
+    need(parent['sha256'] == PARENT_SHA, 'unexpected parent compiler')
+    sources = {}
+    for row in read(parent)['members']:
+        path = HERE / row['name']
+        need(path.parent == HERE, 'indirect compiler input')
+        data = git(repo, 'show', revision + ':' + str(path.relative_to(repo)))
+        need(data == path.read_bytes(), 'unpublished compiler input')
+        sources[path.name] = data, int(row['mode'], 8)
+    need(set(sources) == {'book.py', 'build.sh', 'compiler_funding.py'}, 'different parent compiler inputs')
+    need((PARENT / 'build.sh').read_bytes() == sources['build.sh'][0], 'different build commands')
+    old = (PARENT / 'book.py').read_bytes()
+    before, after = b"OP = SCOPE / 'parent-operator-v2'", b"OP = SCOPE / 'parent-operator-v3'"
+    need(old.count(before) == 1 and old.replace(before, after) == sources['book.py'][0],
+         'booking must preserve all resource, cache and timer checks')
+    with LOCK.open('rb') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        storage = BASE / 'parent-operator-v3-source'
+        storage.mkdir(mode=0o700, exist_ok=True)
+        members = {}
+        for name, (data, mode) in sources.items():
+            path = storage / name
+            persist(path, data)
+            members[name] = path, mode
+        print(seal(DEST, members, BASE / 'PARENT_OPERATOR_V3_PLAN.json'))
 
 
 if __name__ == '__main__':

@@ -17,7 +17,7 @@ import time
 
 RT = Path('/var/lib/jetstreamer/horizon_runtime_data')
 SCOPE = RT / 'epoch143-fifth-hourly-20261129-v1'
-OP = SCOPE / 'parent-operator-v1'
+OP = SCOPE / 'parent-operator-v3'
 STAGE = SCOPE / 'parent-build-v1'
 PRICER = RT / 'epoch169-from-73286733-20261129-v1/input-operator-v1'
 SERIAL = Path('/run/lock/horizon-epoch140-suffix-compiler.lock')
@@ -75,14 +75,13 @@ def image_identity(image):
 
 
 def funding(api, disk_new):
-    custody = api['fixed'](api['P'] / 'PREDECESSOR_CUSTODY.json',
-                           'f27e9ca5587f484221c7d1e34864325dd6ed411e84b42bb850dc5fe7df18ebd5')
-    roster, room = api['funding'](custody)
-    need(room['fourth143_phase'] == 'drained', 'fourth epoch 143 still owns compute')
-    caps = dict(home=disk_new + RETAINED, ram=RAM, cpu=CPU)
-    margins = dict(home=room['available_for_input'] - caps['home'], ram=room['ram_after_other_bookings'] - RAM,
+    helper = runpy.run_path(str(Path(__file__).with_name('compiler_funding.py')))
+    roster, room = helper['current'](api, disk_new)
+    caps = dict(home=0, already_reserved_home=disk_new + RETAINED, ram=RAM, cpu=CPU)
+    margins = dict(home=room['available_for_input'], ram=room['ram_after_other_bookings'] - RAM,
                    cpu=room['cpu_after_other_bookings'] - CPU)
-    return dict(roster=roster, room=room, caps=caps, margins=margins, fits=roster['fits'] and min(margins.values()) >= 0)
+    return dict(roster=roster, room=room, caps=caps, margins=margins,
+                fits=roster['fits'] and min(margins.values()) >= 0)
 
 
 def runtime(api, price):

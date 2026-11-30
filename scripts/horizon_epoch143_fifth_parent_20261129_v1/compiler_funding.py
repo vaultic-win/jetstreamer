@@ -10,7 +10,6 @@ PRICES = RT / 'epoch162-first-hourly-completion-20261127-v2'
 GIB = 1 << 30
 MIB = 1 << 20
 DRAW = 20_011_974_656
-NEXT = 'checkpoint_169_73286733_accounting'
 
 
 def need(ok, reason):
@@ -36,13 +35,19 @@ def price(whole, *, disk_new, available_home, available_ram):
     active_169 = [x for x in whole['base_169']['native']['observed_actors'] if x['epoch'] == 169]
     guards = whole['held_guard_floor_comparisons']['observed']
     if active_169:
-        need(len(active_169) == 1 and whole[NEXT]['charged'] and whole[NEXT]['phase'] in ('held', 'bootstrap', 'worker'),
-             'different registered 169 scope')
+        need(len(active_169) == 1, 'multiple executing epoch 169 owners')
         actor = active_169[0]
+        bookings = [row for key, row in whole.items()
+                    if key.startswith('checkpoint_169_') and key.endswith('_accounting')
+                    and row['phase'] in ('held', 'bootstrap', 'worker')]
+        need(len(bookings) == 1, 'expected one active registered epoch 169 checkpoint')
+        lane = bookings[0]
+        owner = lane['owner']
         guard = guards[actor['unit']]
-        lane = whole[NEXT]
-        need(guard['epoch'] == 169 and guard['invocation'] == actor['invocation_id']
-             and lane['owner']['invocation_id'] == actor['invocation_id']
+        need(lane['charged'] and lane['writer_enrolled'] and owner['epoch'] == 169
+             and owner['phase'] == lane['phase'] and owner['unit']['Id'] == actor['unit']
+             and owner['unit']['InvocationID'] == owner['invocation_id'] == actor['invocation_id']
+             and guard['epoch'] == 169 and guard['invocation'] == actor['invocation_id']
              and lane['observed_floor'] == guard['installed']
              and joint['epoch169'] == lane['remaining_output'], 'active 169 guard or remaining growth missing')
     # Keep the active guard floors, every other runway and the measured HOME
