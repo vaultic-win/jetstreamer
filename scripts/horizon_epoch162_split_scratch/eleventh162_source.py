@@ -50,6 +50,7 @@ class CheckpointInterval:
     bootstrap_generation: str
     terminal_generation: str
     bank_schema: str
+    version_list: dict | None = None
 
     @property
     def predecessor(self):
@@ -82,8 +83,9 @@ def inputs(interval=ELEVENTH):
     need(source["epoch"] == 162 and (source["first"], source["last"]) == (first,interval.last)
          and (boot["generation"],end["generation"]) == (interval.bootstrap_generation, interval.terminal_generation),
          "different generation-pinned checkpoint pair")
-    catalog = Path(VERSION_LIST["path"])
-    need(reference(catalog) == VERSION_LIST, "versioned catalog changed")
+    version_list = VERSION_LIST if interval.version_list is None else interval.version_list
+    catalog = Path(version_list["path"])
+    need(reference(catalog) == version_list, "versioned catalog changed")
     prefix = "gs://mainnet-beta-ledger-us-ny5/69983760/hourly/snapshot-"
     candidates = []
     for line in catalog.read_text().splitlines():
@@ -117,7 +119,7 @@ def inputs(interval=ELEVENTH):
          "different checkpoint interval coverage")
     return dict(schema=f"horizon-162-{interval.name}-source-v1", epoch=162, first=first, last=interval.last,
                 positions=positions, bootstrap=boot, terminal=end, source=interval.source, bootstrap_read=interval.boot_read,
-                prior_held=interval.held, prior_grant=interval.grant, prior_scope=interval.scope, version_list=VERSION_LIST,
+                prior_held=interval.held, prior_grant=interval.grant, prior_scope=interval.scope, version_list=version_list,
                 resident=prior["original_inodes"], source_index=reference(index),
                 source_index_manifest=coverage["manifest"], encoded_positions=len(entries),
                 indexed_bytes=length, skipped_positions=positions-len(entries),
