@@ -183,6 +183,7 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
   .section-head h2,.lane-usage {flex-wrap:wrap}
 }
 @media (max-width:16rem) {
+  main {overflow-wrap:anywhere}
   .summary {grid-template-columns:minmax(0,1fr)}
   .disk dl {flex-basis:100%;max-width:none}
   .disk dl div {display:flex;justify-content:space-between;white-space:normal}
@@ -206,6 +207,7 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
 .lane-phase-progress > :first-child {white-space:normal}
 .phase-meters {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.65rem;margin:.12rem 0 .2rem}
 .phase-meter {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:.08rem .22rem;color:var(--muted);font-size:.76rem;line-height:1.15}
+.phase-meter span {min-width:0;overflow-wrap:anywhere}
 .phase-meter progress {grid-column:1/-1;min-width:0;height:.32rem}
 .phase-meter.verification progress {color:var(--forecast);accent-color:var(--forecast)}
 .phase-meter.verification progress::-webkit-progress-value {background:var(--forecast)}
@@ -220,12 +222,16 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
   .phase-meters {margin-bottom:.05rem}
 }
 @container (max-width:10rem) {
+  .lane-track,.lane-phase-progress {grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .lane-track > :nth-child(2),.lane-phase-progress > :nth-child(2) {text-align:right}
   .lane-track span,.lane-phase-progress {font-size:.69rem}
   .lane dl dt:last-of-type,.lane dl dd:last-child {grid-column:1/-1}
   .lane dl dd:last-child {text-align:left}
 }
 @container (max-width:13.5rem) {
   .phase-meters {grid-template-columns:1fr;gap:.2rem}
+  .phase-meter {display:flex;flex-wrap:wrap;justify-content:space-between}
+  .phase-meter progress {flex:0 0 100%}
 }
 @media (min-width:45rem) and (max-width:52rem) {
   main:has(.lane-attention) .lane-section {margin-top:.22rem}
