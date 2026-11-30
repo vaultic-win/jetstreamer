@@ -3,11 +3,14 @@ use super::*;
 
 pub const UNIT: &str = "foundation-260-bootstrap-custody-v1.service";
 pub const ROOT: &str = "/var/lib/jetstreamer/horizon260-bootstrap-custody-v1";
+pub const RETRY_UNIT: &str = "foundation-260-bootstrap-custody-v2.service";
+pub const RETRY_ROOT: &str = "/var/lib/jetstreamer/horizon260-bootstrap-custody-v2";
 pub const SCHEMA: &str = "foundation-epoch260-bootstrap-custody-roster-v1";
 pub const ADMISSION_SCHEMA: &str = "foundation-epoch260-bootstrap-custody-admission-v1";
 pub const PLAN_SCHEMA: &str = "foundation-epoch260-bootstrap-custody-plan-v1";
 pub const LAUNCH_SCHEMA: &str = "foundation-epoch260-bootstrap-custody-launch-v1";
 pub const PARK: &str = "holding-foundation-260-bootstrap-park";
+pub const RETRY: &str = "holding-foundation-260-bootstrap-retry";
 pub const CPUS: &str = "8-9";
 pub(super) const EXCLUSIVE: &str = "8-9,72-73";
 pub const TMPFS_BYTES: u64 = 16 << 30;
@@ -70,11 +73,16 @@ pub(super) fn archive_matches(row: &Value) -> Result<bool> {
         && row["sidecar_sha256"] == publication["archive_sha256"])
 }
 
-pub(super) fn active(n: &mut Native) -> Result<AuxiliaryOwner> {
-    let owner = n.show_fields(UNIT, OWNER_FIELDS)?;
+pub(super) fn active(n: &mut Native, unit: &str) -> Result<AuxiliaryOwner> {
+    let (root, action) = match unit {
+        UNIT => (ROOT, PARK),
+        RETRY_UNIT => (RETRY_ROOT, RETRY),
+        _ => bail!("foreign epoch 260 bootstrap custody unit"),
+    };
+    let root = Path::new(root);
+    let owner = n.show_fields(unit, OWNER_FIELDS)?;
     let iid = text(&owner, "InvocationID")?;
-    let memory = live::finite_owner(&owner, UNIT, iid, MEMORY)?;
-    let root = Path::new(ROOT);
+    let memory = live::finite_owner(&owner, unit, iid, MEMORY)?;
     let launch_path = root.join("launch.json");
     let launch = Bound::new(&launch_path, hash(&launch_path)?);
     let launched = launch.sealed()?;
@@ -90,13 +98,14 @@ pub(super) fn active(n: &mut Native) -> Result<AuxiliaryOwner> {
             && admission.path == root.join("admission.json")
             && plan.path == root.join("park.json")
             && admitted["schema"] == ADMISSION_SCHEMA
-            && admitted["unit"] == UNIT
+            && admitted["unit"] == unit
             && admitted["source"] == json!(source()?)
             && admitted["retirement_authorized"] == false
             && admitted["publication_authorized"] == false
             && body["schema"] == PLAN_SCHEMA
             && body["admission"] == json!(admission)
             && quote["schema"] == SCHEMA
+            && quote["epoch260_bootstrap_custody_quote"]["unit"] == unit
             && quote["capacity"]["fits"] == true
             && quote["capacity"]["candidate_disk_bytes"] == DISK
             && quote["capacity"]["candidate_total_memory_bytes"] == MEMORY,
@@ -114,7 +123,7 @@ pub(super) fn active(n: &mut Native) -> Result<AuxiliaryOwner> {
     let proc = PathBuf::from(format!("/proc/{pid}"));
     let expected = [
         image.path.to_str().context("invalid epoch 260 custody image")?,
-        PARK,
+        action,
         plan.path.to_str().context("invalid epoch 260 custody plan path")?,
         "--spec-sha256",
         &plan.sha256,

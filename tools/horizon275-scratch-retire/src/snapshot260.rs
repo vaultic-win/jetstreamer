@@ -13,6 +13,8 @@ const HELD_STATE: &str = "/var/lib/jetstreamer/horizon260-held-bootstrap-retirem
 const HOLDING_RECEIPTS: &str = "/var/lib/jetstreamer/horizon-foundation-closed-private-holding-v1/receipts";
 const PARK_UNIT: &str = "foundation-260-bootstrap-custody-v1.service";
 const PARK_LAUNCH: &str = "/var/lib/jetstreamer/horizon260-bootstrap-custody-v1/launch.json";
+const RETRY_UNIT: &str = "foundation-260-bootstrap-custody-v2.service";
+const RETRY_LAUNCH: &str = "/var/lib/jetstreamer/horizon260-bootstrap-custody-v2/launch.json";
 const PARK_KEY: &str = "/var/lib/jetstreamer/horizon260-bootstrap-custody-v1/bootstrap-custody.key";
 const HOLDING_OBJECT: &str = "foundation_node_01/closed-private-v1/encrypted-bootstrap260/13da2e1b74ae44e2e6fc154cc9a74a1252820b668a4c668c94e3e4710a700704.blob";
 const BUCKET: &str = "solana-archive-with-accounts-data";
@@ -75,6 +77,7 @@ fn held_proof(proof: &Value, uri: &str) -> Result<Value> {
     let head = &proof["head"];
     let size = manifest["ciphertext_length"].as_u64().context("missing ciphertext length")?;
     let park = &proof["park_terminal"];
+    let unit = park_unit(proof)?;
     let launch = value(&proof["launch"])?;
     ensure!(
         proof["schema"] == "foundation-epoch260-consumed-bootstrap-holding-recheck-v1"
@@ -85,11 +88,10 @@ fn held_proof(proof: &Value, uri: &str) -> Result<Value> {
             && proof["local_retirement_authorized"] == false
             && proof["publication_authorized"] == false
             && proof["park_cgroup_absent"] == true
-            && proof["launch"]["path"] == PARK_LAUNCH
             && proof["launch"] == custody["launch"]
-            && launch["actual"]["Id"] == PARK_UNIT
+            && launch["actual"]["Id"] == unit
             && launch["actual"]["InvocationID"] == custody["invocation_id"]
-            && park["UNIT"] == PARK_UNIT
+            && park["UNIT"] == unit
             && park["INVOCATION_ID"] == custody["invocation_id"]
             && park["MESSAGE_ID"] == "7ad2d189f7e94e70a38c781354912448"
             && park["_PID"] == "1" && park["_UID"] == "0"
@@ -141,17 +143,26 @@ fn retained_holding(custody: &Value) -> Result<()> {
     Ok(())
 }
 
+fn park_unit(proof: &Value) -> Result<&'static str> {
+    match proof["launch"]["path"].as_str() {
+        Some(PARK_LAUNCH) => Ok(PARK_UNIT),
+        Some(RETRY_LAUNCH) => Ok(RETRY_UNIT),
+        _ => anyhow::bail!("foreign epoch 260 custody launch"),
+    }
+}
+
 fn park_drained(proof: &Value) -> Result<()> {
-    terminal_unit(PARK_UNIT)?;
+    let unit = park_unit(proof)?;
+    terminal_unit(unit)?;
     ensure!(
-        !Path::new("/sys/fs/cgroup/system.slice").join(PARK_UNIT).try_exists()?,
+        !Path::new("/sys/fs/cgroup/system.slice").join(unit).try_exists()?,
         "epoch 260 park still has a cgroup"
     );
     let original = &proof["park_terminal"];
     let invocation = original["INVOCATION_ID"].as_str().context("park invocation")?;
     let output = Command::new("/usr/bin/journalctl").args([
         "-b", "--no-pager", "-o", "json", "_PID=1", "_UID=0",
-        &format!("UNIT={PARK_UNIT}"), &format!("INVOCATION_ID={invocation}"),
+        &format!("UNIT={unit}"), &format!("INVOCATION_ID={invocation}"),
         "MESSAGE_ID=7ad2d189f7e94e70a38c781354912448",
     ]).output()?;
     ensure!(output.status.success(), "epoch 260 custody PID1 exit lookup failed");
