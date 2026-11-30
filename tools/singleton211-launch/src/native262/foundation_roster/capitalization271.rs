@@ -174,8 +174,9 @@ pub(super) fn tail_replay_predecessor(n: &mut Native) -> Result<Bound> {
     Ok(reference)
 }
 
-pub(super) fn tail_retry_terminal(n: &mut Native) -> Result<Bound> {
-    let (reference, producer) = drained(n, &TAIL_RETRY)?;
+pub(super) fn extraction_terminal(n: &mut Native, codec: bool) -> Result<Bound> {
+    let scope = if codec { &CODEC_RETRY } else { &TAIL_RETRY };
+    let (reference, producer) = drained(n, scope)?;
     let terminal = reference.sealed()?;
     let checkpoint = &terminal["evidence"]["terminal_checkpoint"];
     ensure!(

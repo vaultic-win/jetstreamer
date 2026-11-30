@@ -2117,7 +2117,7 @@ pub(super) struct Controller<'a> {
 
 impl Controller<'_> {
     fn check(&self, n: &mut Native, restore_263: bool, extraction_event: bool) -> Result<Value> {
-        let extraction = extraction_event && self.unit == extraction271::QUOTE_UNIT && !self.held;
+        let extraction = extraction_event && extraction271::quote_unit(self.unit) && !self.held;
         let epoch = if extraction { 271 } else if restore_263 { 263 } else { 262 };
         ensure!(
             (extraction || self.unit.starts_with(&format!("horizon-native{epoch}-controller-")))
@@ -3589,7 +3589,7 @@ fn measure(
         Some(Quote::VerificationTailCustody271(_)) => (CUSTODY_271_DISK, CUSTODY_271_MEMORY),
         Some(Quote::Extraction271(candidate)) => {
             let (bytes, memory) = candidate.resources()?;
-            let control = controller.as_ref().filter(|c| c.unit == extraction271::QUOTE_UNIT)
+            let control = controller.as_ref().filter(|c| extraction271::quote_unit(c.unit))
                 .map_or(0, |_| extraction271::QUOTE_MEMORY);
             (bytes, capacity::add(memory, control)?)
         },
@@ -4086,7 +4086,7 @@ fn measure(
     }
     if let Some(Quote::Extraction271(candidate)) = &quote {
         ensure!(
-            &extraction271::prepare(n)? == candidate,
+            &extraction271::prepare(n, candidate.codec)? == candidate,
             "epoch 271 extraction inputs changed during the complete roster fit"
         );
         evidence["epoch271_extraction_quote"] =
@@ -4456,6 +4456,7 @@ pub fn run() -> Result<()> {
                         | "--tail271-replay-quote"
                         | "--tail271-codec-retry-quote"
                         | "--extraction271-quote"
+                        | "--extraction271-codec-quote"
                         | "--runtime-comparison271-quote"
                         | "--runtime-streaming271-quote"
                         | "--adjacent230-replay-quote"
@@ -4485,6 +4486,7 @@ pub fn run() -> Result<()> {
             None
         }
         Some(flag) if flag == "--extraction271-event" => Some(extraction271::QUOTE_UNIT.to_owned()),
+        Some(flag) if flag == "--extraction271-codec-event" => Some(extraction271::CODEC_QUOTE_UNIT.to_owned()),
         Some(flag) if flag == "--as-controller" || flag == "--restore263-launch-fit" || flag == "--restore263-first-fire" || flag == "--restore263-run" => Some(
             args.next()
                 .context("controller unit")?
@@ -4634,14 +4636,22 @@ pub fn run() -> Result<()> {
             .and_then(|witness| measure(&mut native, None, Some(Quote::VerificationTailBuild271(witness)))),
         Some(flag) if flag == "--tail271-partial-custody-quote" => verification_tail_custody_271(&mut native)
             .and_then(|source| measure(&mut native, None, Some(Quote::VerificationTailCustody271(source)))),
-        Some(flag) if flag == "--extraction271-event" => {
+        Some(flag) if flag == "--extraction271-event" || flag == "--extraction271-codec-event" => {
+            let codec = flag == "--extraction271-codec-event";
             let controller = controller.context("epoch 271 event needs its booked quote service")?;
             controller.check(&mut native, false, true)
-                .and_then(|_| extraction271::prepare(&mut native))
+                .and_then(|_| {
+                    if codec {
+                        extraction271::freeze_codec(&mut native)?;
+                    }
+                    extraction271::prepare(&mut native, codec)
+                })
                 .and_then(|candidate| measure(&mut native, Some(controller), Some(Quote::Extraction271(candidate))))
         }
-        Some(flag) if flag == "--extraction271-quote" => extraction271::prepare(&mut native)
-            .and_then(|candidate| measure(&mut native, None, Some(Quote::Extraction271(candidate)))),
+        Some(flag) if flag == "--extraction271-quote" || flag == "--extraction271-codec-quote" => {
+            extraction271::prepare(&mut native, flag == "--extraction271-codec-quote")
+                .and_then(|candidate| measure(&mut native, None, Some(Quote::Extraction271(candidate))))
+        }
         Some(flag) if flag == "--tail271-replay-quote" || flag == "--tail271-codec-retry-quote" => {
             let predecessor = capitalization271::tail_replay_predecessor(&mut native)?;
             let failed_retry = (flag == "--tail271-codec-retry-quote")

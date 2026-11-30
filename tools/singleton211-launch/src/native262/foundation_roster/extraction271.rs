@@ -1,9 +1,11 @@
 //! Price the private epoch 271 prefix extraction after exact replay custody.
 use super::*;
+use std::os::unix::fs::PermissionsExt;
 
 pub(super) const SCHEMA: &str = "foundation-epoch271-private-extraction-roster-v1";
 pub(super) const UNIT: &str = "foundation-271-private-prefix-extraction-v1.service";
 pub(super) const QUOTE_UNIT: &str = "foundation-271-extraction-quote-v1.service";
+pub(super) const CODEC_QUOTE_UNIT: &str = "foundation-271-codec-extraction-quote-v1.service";
 pub(super) const QUOTE_CPU: &str = "104";
 pub(super) const QUOTE_MEMORY: u64 = 512 << 20;
 pub(super) const MEMORY: u64 = 128 << 30;
@@ -13,10 +15,21 @@ const OUTPUT: &str = "/home/ubuntu/.jetstreamer-private/qualification-271-v1814-
 const CUSTODY: &str =
     "/var/lib/jetstreamer/horizon271-v1814-tail-runtime-v2/extraction-source-frozen.json";
 const RELEASE: &str = "/var/lib/jetstreamer/horizon271-private-tail-v2-extractor-v1/";
+const CODEC_STATE: &str = "/var/lib/jetstreamer/horizon271-v1814-tail-runtime-v3";
+const CODEC_OUTPUT: &str =
+    "/home/ubuntu/.jetstreamer-private/qualification-271-v1814-tail-v3/output";
+const CODEC_RELEASE: &str = "/var/lib/jetstreamer/horizon271-private-tail-v3-extractor-v1";
 const WORKER_SHA: &str = "afb62e7d116f5d094d1c79ea39a4eb03e70440005fec582753c784a7b7d2f32d";
+const ARCHIVE: &str = "epoch-271-with-verification-tail.jet";
+const MANIFEST: &str = "epoch-271-with-verification-tail.jet.segment.json";
+
+pub(super) fn quote_unit(unit: &str) -> bool {
+    matches!(unit, QUOTE_UNIT | CODEC_QUOTE_UNIT)
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Candidate {
+    pub(super) codec: bool,
     custody: Bound,
     terminal: Bound,
     archive: Value,
@@ -31,20 +44,170 @@ impl Candidate {
     }
 
     pub(super) fn evidence(&self, floor: u64) -> Result<Value> {
+        let (output, mode) = extraction_target(self.codec);
         Ok(json!({
             "unit": UNIT, "source_custody": self.custody, "terminal": self.terminal,
             "archive": self.archive, "manifest": self.manifest, "extractor": self.extractor,
-            "output_path": Path::new(OUTPUT).join("epoch-271.jet"),
+            "output_path": output.join("epoch-271.jet"),
             "first_slot": 117_072_000u64, "last_slot": 117_503_999u64,
             "archive_input_copy_bytes": 0, "output_cap_bytes": self.output_cap,
             "encoder_growth_allowance_bytes": ENCODE_GROWTH_ALLOWANCE,
             "receipt_scratch_maximum_bytes": RECEIPTS, "memory_max_bytes": MEMORY,
-            "argv": [self.extractor.path, "--tail-v2", text(&self.manifest, "sha256")?,
+            "argv": [self.extractor.path, mode, text(&self.manifest, "sha256")?,
                 WORKER_SHA, self.output_cap.to_string(), floor.to_string()],
             "minimum_free_bytes": floor,
             "admission_issued": false, "publication_authorized": false,
         }))
     }
+}
+
+fn extraction_target(codec: bool) -> (&'static Path, &'static str) {
+    if codec {
+        (Path::new(CODEC_OUTPUT), "--tail-v3")
+    } else {
+        (Path::new(OUTPUT), "--tail-v2")
+    }
+}
+
+fn content_identity(identity: Identity) -> Value {
+    let (dev, inode, bytes, _, _, _, mtime, mtime_ns, ctime, ctime_ns) = identity;
+    json!({
+        "device":dev,"inode":inode,"bytes":bytes,
+        "mtime_ns":i128::from(mtime) * 1_000_000_000 + i128::from(mtime_ns),
+        "ctime_ns":i128::from(ctime) * 1_000_000_000 + i128::from(ctime_ns)
+    })
+}
+
+fn custody_file(path: &Path) -> Result<Bound> {
+    trusted_parents(path)?;
+    let reference = Bound::new(path, hash(path)?);
+    reference.sealed()?;
+    Ok(reference)
+}
+
+pub(super) fn freeze_codec(n: &mut Native) -> Result<Bound> {
+    let terminal = capitalization271::extraction_terminal(n, true)?;
+    let record = terminal.sealed()?;
+    let sources = [
+        &record["evidence"]["archive"],
+        &record["evidence"]["segment_manifest"],
+    ];
+    let state = Path::new(CODEC_STATE);
+    let done = state.join("extraction-source-frozen.json");
+    if done.try_exists()? {
+        let receipt = custody_file(&done)?;
+        ensure!(
+            receipt.sealed()?["terminal"] == json!(terminal),
+            "epoch 271 frozen terminal changed"
+        );
+        return Ok(receipt);
+    }
+    let wanted = json!({
+        "schema":"foundation-epoch271-extraction-source-freeze-intent-v1",
+        "terminal":terminal,"sources":sources
+    });
+    let intent_name = "extraction-source-freeze-intent.json";
+    let intent_path = state.join(intent_name);
+    let prior = intent_path
+        .try_exists()?
+        .then(|| custody_file(&intent_path))
+        .transpose()?;
+    if let Some(reference) = &prior {
+        ensure!(
+            reference.sealed()? == wanted,
+            "epoch 271 freeze intent changed"
+        );
+    }
+    let output = Path::new(CODEC_OUTPUT);
+    let device = fs::metadata("/home/sol")?.dev();
+    let output_meta = output.symlink_metadata()?;
+    ensure!(
+        output.canonicalize()? == output
+            && output_meta.is_dir()
+            && output_meta.uid() == 1000
+            && output_meta.mode() & 0o777 == 0o700
+            && output_meta.dev() == device
+            && fs::metadata(state)?.dev() == device,
+        "epoch 271 codec output is not its private HOME directory"
+    );
+    let mut opened = Vec::new();
+    for (source, name) in sources.into_iter().zip([ARCHIVE, MANIFEST]) {
+        let path = output.join(name);
+        let before = identity(&path)?;
+        let stamp = content_identity(before);
+        let mode = before.4 & 0o777;
+        ensure!(
+            source["path"] == json!(path)
+                && before.0 == device
+                && before.2 > 0
+                && before.3 == 1000
+                && matches!(mode, 0o400 | 0o600)
+                && hex(text(source, "sha256")?, 64),
+            "epoch 271 codec source custody changed: {name}"
+        );
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(&path)?;
+        ensure!(
+            metadata_identity(&file.metadata()?) == before,
+            "epoch 271 source changed at open"
+        );
+        if stamp != source["identity"] {
+            ensure!(
+                prior.is_some()
+                    && mode == 0o400
+                    && ["device", "inode", "bytes", "mtime_ns"]
+                        .iter()
+                        .all(|key| stamp[key] == source["identity"][key])
+                    && hash(&path)? == text(source, "sha256")?
+                    && identity(&path)? == before,
+                "epoch 271 codec source differs from the terminal identity"
+            );
+        }
+        opened.push((source, path, file, before));
+    }
+    ensure!(
+        capitalization271::extraction_terminal(n, true)? == terminal,
+        "epoch 271 drain changed before freeze"
+    );
+    let intent = match prior {
+        Some(reference) => reference,
+        None => save_json(state, intent_name, &wanted)?,
+    };
+    let mut frozen = Vec::new();
+    for (source, path, file, before) in opened {
+        ensure!(
+            identity(&path)? == before && metadata_identity(&file.metadata()?) == before,
+            "epoch 271 source changed before freeze"
+        );
+        if before.4 & 0o222 != 0 {
+            file.set_permissions(fs::Permissions::from_mode(0o400))?;
+            file.sync_all()?;
+        }
+        let after = identity(&path)?;
+        let stamp = content_identity(after);
+        let evidence = json!({"path":path,"identity":stamp,"sha256":source["sha256"]});
+        check_file(&evidence, source, &path, device, 1000)?;
+        ensure!(
+            metadata_identity(&file.metadata()?) == after,
+            "epoch 271 freeze descriptor changed"
+        );
+        frozen.push(evidence);
+    }
+    ensure!(
+        capitalization271::extraction_terminal(n, true)? == terminal,
+        "epoch 271 drain changed after freeze"
+    );
+    save_json(
+        state,
+        "extraction-source-frozen.json",
+        &json!({
+            "schema":"foundation-epoch271-extraction-source-frozen-v1","epoch":271,
+            "terminal":terminal,"intent":intent,"sources":frozen,"copy_bytes":0,
+            "extraction_admitted":false,"publication_authorized":false
+        }),
+    )
 }
 
 fn check_file(
@@ -83,12 +246,14 @@ fn check_file(
     Ok(bytes)
 }
 
-pub(super) fn prepare(n: &mut Native) -> Result<Candidate> {
-    let custody = Bound::new(
-        CUSTODY,
-        hash(Path::new(CUSTODY))
-            .context("epoch 271 needs its frozen extraction inputs after verified replay drain")?,
-    );
+pub(super) fn prepare(n: &mut Native, codec: bool) -> Result<Candidate> {
+    let custody_path = if codec {
+        Path::new(CODEC_STATE).join("extraction-source-frozen.json")
+    } else {
+        PathBuf::from(CUSTODY)
+    };
+    let custody = custody_file(&custody_path)
+        .context("epoch 271 needs its frozen extraction inputs after verified replay drain")?;
     let sealed = custody.sealed()?;
     let unit = n.show_fields(UNIT, "ActiveState,MainPID,ControlGroup,Job")?;
     ensure!(
@@ -98,12 +263,12 @@ pub(super) fn prepare(n: &mut Native) -> Result<Candidate> {
             && unit["Job"] == "",
         "epoch 271 already has an extraction owner"
     );
-    let terminal = capitalization271::tail_retry_terminal(n)?;
+    let terminal = capitalization271::extraction_terminal(n, codec)?;
     let prior = terminal.sealed()?;
     let sources = sealed["sources"]
         .as_array()
         .context("epoch 271 frozen source list")?;
-    let output = Path::new(OUTPUT);
+    let (output, mode) = extraction_target(codec);
     let directory = output.symlink_metadata()?;
     let device = fs::metadata("/home/sol")?.dev();
     ensure!(
@@ -125,14 +290,14 @@ pub(super) fn prepare(n: &mut Native) -> Result<Candidate> {
     let bytes = check_file(
         &sources[0],
         &prior["evidence"]["archive"],
-        &output.join("epoch-271-with-verification-tail.jet"),
+        &output.join(ARCHIVE),
         device,
         1000,
     )?;
     check_file(
         &sources[1],
         &prior["evidence"]["segment_manifest"],
-        &output.join("epoch-271-with-verification-tail.jet.segment.json"),
+        &output.join(MANIFEST),
         device,
         1000,
     )?;
@@ -140,26 +305,33 @@ pub(super) fn prepare(n: &mut Native) -> Result<Candidate> {
         hash(Path::new(text(&sources[1], "path")?))? == text(&sources[1], "sha256")?,
         "epoch 271 frozen manifest digest changed"
     );
+    let release = Path::new(if codec { CODEC_RELEASE } else { RELEASE });
+    let path = release.join("qualification.json");
+    let qualification_sha = if codec {
+        "ac0a3d23791ccabb382bba16f40535e82bda72acfe12d9852cd51c53c28c10da"
+    } else {
+        "e3f8b2d232faf68d8292edf518a9d5085b8725ad0d73cab5ef1242a2c2d8b088"
+    };
+    let qualification = Bound::new(&path, qualification_sha).sealed()?;
     let extractor = Bound::new(
-        Path::new(RELEASE).join("jetstreamer-epoch271-prefix-extract"),
-        "b37408c0b9de17263d4ca44de0b08d6adebeafbeb02823631404ddc2cb7d5e9f",
+        release.join("jetstreamer-epoch271-prefix-extract"),
+        text(&qualification, "sha256")?,
     );
-    let qualification = Bound::new(
-        Path::new(RELEASE).join("qualification.json"),
-        "e3f8b2d232faf68d8292edf518a9d5085b8725ad0d73cab5ef1242a2c2d8b088",
-    )
-    .sealed()?;
     ensure!(
-        qualification["sha256"] == extractor.sha256
-            && qualification["mode"] == "--tail-v2"
+        qualification["schema"] == "foundation-epoch271-private-prefix-extractor-qualification-v1"
+            && (codec
+                || extractor.sha256
+                    == "b37408c0b9de17263d4ca44de0b08d6adebeafbeb02823631404ddc2cb7d5e9f")
+            && qualification["mode"] == mode
             && qualification["exact_cut_fixture_passed"] == true
-            && qualification["source_output_root"] == OUTPUT
+            && qualification["source_output_root"] == json!(output)
             && qualification["expected_output_first_slot"] == 117_072_000u64
             && qualification["expected_output_last_slot"] == 117_503_999u64,
         "epoch 271 extractor qualification differs"
     );
     extractor.artifact()?;
     Ok(Candidate {
+        codec,
         custody,
         terminal,
         extractor,
