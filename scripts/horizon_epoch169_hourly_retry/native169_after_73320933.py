@@ -21,45 +21,54 @@ PAIR = "da8c3fde4bfd34342c5c964af4f7991075ce9e8768419095541e3f56f7efe8cc"
 CUSTODY = "3fb91267f5b1fb6825a23d4248ab99ce3bbed6163fb5d8781ce05656c746c2bd"
 
 
-def source_plan():
+PREVIOUS_NATIVE = "315e1251c9e1fbc8d451be548a3e583ab6450ef125fbc97b4441ccc83640049c"
+PREVIOUS_OPERATOR = "2bc05a08bf5b89f54d165ce394905a03fdd3c7d66b9a420e6e7612eab83de7fd"
+
+
+def source_plan(route=None):
+    route = route or sys.modules[__name__]
+    intake, source, revision = route.intake, route.SOURCE, route.REV
+    boot, old_boot = intake.FIRST - 1, intake.predecessor.FIRST - 1
     prior = {"path": str(intake.PREV / "native-build-v1/COMPLETED.json"),
-             "sha256": "315e1251c9e1fbc8d451be548a3e583ab6450ef125fbc97b4441ccc83640049c"}
+             "sha256": route.PREVIOUS_NATIVE}
     summary = read(prior)
     completed = read(summary["build"])
     old = read(summary["settings"])
     recipe = old["next_native_build"]
     need(completed["plan"] == summary["settings"] and completed["commands"] == recipe["command_argv"]
          and completed["compiled_inputs"] == recipe["source_hashes"], "different qualified predecessor build")
-    git(SOURCE, "merge-base", "--is-ancestor", REV, "origin/account-updates")
+    git(source, "merge-base", "--is-ancestor", revision, "origin/account-updates")
     hashes = {}
     for name, old_hash in recipe["source_hashes"].items():
-        raw = (SOURCE / name).read_bytes()
-        need(raw == git(SOURCE, "show", REV + ":" + name), "different source for " + name)
+        raw = (source / name).read_bytes()
+        need(raw == git(source, "show", revision + ":" + name), "different source for " + name)
         hashes[name] = sha256(raw).hexdigest()
         need((hashes[name] != old_hash) == (name in (previous.GATE, previous.GUARD, previous.INDEXES)),
              "unexpected change in compiled inputs for " + name)
-    commands = [[arg.replace(old["source_checkout"], str(SOURCE))
-                    .replace("epoch169_from_73314141", "epoch169_from_73320933")
-                    .replace("epoch169-from-73314141", "epoch169-from-73320933") for arg in row]
+    commands = [[arg.replace(old["source_checkout"], str(source))
+                    .replace(f"epoch169_from_{old_boot}", f"epoch169_from_{boot}")
+                    .replace(f"epoch169-from-{old_boot}", f"epoch169-from-{boot}") for arg in row]
                 for row in recipe["command_argv"]]
-    need(sum("epoch169_from_73320933" in row for row in commands) == 2
-         and sum('feature="epoch169-from-73320933"' in row for row in commands) == 2,
+    need(sum(f"epoch169_from_{boot}" in row for row in commands) == 2
+         and sum(f'feature="epoch169-from-{boot}"' in row for row in commands) == 2,
          "missing gate or guard feature in test or release")
-    pair = {"path": str(intake.P / "PREFETCH_PAIR.json"), "sha256": PAIR}
+    pair = {"path": str(intake.P / "PREFETCH_PAIR.json"), "sha256": route.PAIR}
     data = read(pair)
-    need((data["first"], data["last"], data["positions"]) == (73_320_934, 73_327_837, 6_904),
+    need((data["first"], data["last"], data["positions"]) == (intake.FIRST, intake.LAST, intake.LAST-boot),
          "different epoch 169 interval")
-    return dict(source_revision=REV, source_checkout=str(SOURCE), prior_completion=prior,
-                input_operator=dict(path=str(STAGE / "deployment-seal-receipt.json"), sha256=INPUT_SEAL),
+    return dict(source_revision=revision, source_checkout=str(source), prior_completion=prior,
+                input_operator=dict(path=str(route.STAGE / "deployment-seal-receipt.json"), sha256=route.INPUT_SEAL),
                 checkpoint_pair=pair, next_native_build=dict(recipe, source_hashes=hashes, command_argv=commands))
 
 
-def install():
-    plan = source_plan()
-    api = runpy.run_path(str(STAGE / "stage.py"))
+def install(route=None):
+    route = route or sys.modules[__name__]
+    intake = route.intake
+    plan = source_plan(route)
+    api = runpy.run_path(str(route.STAGE / "stage.py"))
     pair, custody, witness, _ = api["inputs"]()
-    need(api["package"](STAGE) == plan["input_operator"]
-         and reference(intake.P / "PREFETCH_PREDECESSOR.json")["sha256"] == CUSTODY, "different custody")
+    need(api["package"](route.STAGE) == plan["input_operator"]
+         and reference(intake.P / "PREFETCH_PREDECESSOR.json")["sha256"] == route.CUSTODY, "different custody")
     phases = {}
     for name in ("fixture", "terminal", "bootstrap"):
         pin = reference(intake.P / (name.upper() + "_READ_COMPLETE.json"))
@@ -67,20 +76,21 @@ def install():
         phases[name] = pin["sha256"]
     old_operator = intake.PREV / "native-build-operator-v1"
     intake.prior.package({"path": str(old_operator / "deployment-seal-receipt.json"),
-                          "sha256": "2bc05a08bf5b89f54d165ce394905a03fdd3c7d66b9a420e6e7612eab83de7fd"})
+                          "sha256": route.PREVIOUS_OPERATOR})
     body = intake.prior.json_bytes(plan)
     settings = intake.P / "NATIVE_SOURCE_FIXTURE.json"
     pin = intake.prior.pin_bytes(settings, body)
     values = {"BASE": f"Path({str(intake.ROOT)!r})", "PRIVATE": f"Path({str(intake.P)!r})",
-              "SOURCE": f"Path({str(SOURCE)!r})", "STAGE": "BASE/'input-prefetch-v3'",
-              "PLAN": repr(pin), "INPUT_SHA": repr(INPUT_SEAL), "NATIVE_REV": repr(REV),
-              "UNIT_PREFIX": repr("horizon-169-from-73320933-native-"), "PHASES": repr(phases)}
+              "SOURCE": f"Path({str(route.SOURCE)!r})", "STAGE": "BASE/'input-prefetch-v3'",
+              "PLAN": repr(pin), "INPUT_SHA": repr(route.INPUT_SEAL), "NATIVE_REV": repr(route.REV),
+              "UNIT_PREFIX": repr(f"horizon-169-from-{intake.FIRST-1}-native-"), "PHASES": repr(phases)}
     code = previous.operator_source((old_operator / "native.py").read_text(), values)
     need("record['checkpoint_pair']==ref(PRIVATE/'PREFETCH_PAIR.json')" in code,
          "wrong checkpoint fixture input")
     old = "return margin, bool(q['fits'] and min(margin.values())>=0)"
-    need(code.count(old)==1, "unexpected prior native build admission")
-    code = code.replace(old, "return margin, bool(room['physical'] and min(margin.values())>=0)")
+    physical = "return margin, bool(room['physical'] and min(margin.values())>=0)"
+    need(code.count(old) + code.count(physical) == 1, "unexpected prior native build admission")
+    code = code.replace(old, physical)
     return previous.install_native(intake.ROOT, intake.ROOT / "native-build-v1",
                                    intake.ROOT / "native-build-operator-v1", settings, plan, body, pin, code)
 
