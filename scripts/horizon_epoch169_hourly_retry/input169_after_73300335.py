@@ -90,24 +90,26 @@ def main():
     old=PREV/'input-operator-v1'
     shared={'73293577-20261129-v1':'73300335-20261130-v1',PAIR_SHA:pair['sha256'],
             '47b30b0560fc273914433e8be20344c4d1d38daeda50f5ee12160d339033f3dc':inputs['bootstrap_sha256']}
-    base=ROOT/'input-source-v1'
+    base=ROOT/'input-source-v2'
     ROOT.mkdir(mode=0o700,exist_ok=True)
     base.mkdir(mode=0o700,exist_ok=True)
-    stage=shared|{'73293577':'73300335','checkpoint_169_73286733_accounting':'checkpoint_169_73293577_accounting',
+    stage=shared|{"OP = ROOT/'input-operator-v1'":"OP = ROOT/'input-operator-v2'",
+                  '73293577':'73300335','checkpoint_169_73286733_accounting':'checkpoint_169_73293577_accounting',
                   '7e4d7e539b164002a42840e5059fdfa9':'ab5081beed154caab3f733312250aacd',
                   'bcd20c83b88116a9c69df80a2910e103014fc3792043a9a5b49b2d40fba69fde':custody['sha256'],
                   'd6be17f97ff7bb62dab3d4ddc7702f03837689c781d2c3edbe54c54b250bf9dd':names['sha256'],
                   '1634787437083270,2112627774,1634787433986566,2117944272':'1634787433986566,2117944272,1634787435758338,2118417413'}
     stream=shared|{'SLOT = 73_300_335':'SLOT = 73_307_237','1634787433986566':'1634787435758338',
+                   '(73_293_578, SLOT, 6_758)':'(73_300_336, SLOT, 6_902)',
                    '2_117_944_272':'2_118_417_413','from-73293577-independent':'from-73300335-independent'}
     members={}
     for name,mapping in (('stage.py',stage),('stream.py',stream)):
         path=base/name
         prior.persist(path,rewrite((old/name).read_text(),mapping),0o444)
         members[name]=(path,0o444)
-    dest=ROOT/'input-operator-v1'
-    installed=seal(dest,members,ROOT/'INPUT_OPERATOR_V1_PLAN.json')
-    print(json.dumps(persist_json(ROOT/'INPUT_HANDOFF.json',dict(revision=rev,operator=installed,pair=pair,custody=custody,
+    dest=ROOT/'input-operator-v2'
+    installed=seal(dest,members,ROOT/'INPUT_OPERATOR_V2_PLAN.json')
+    print(json.dumps(persist_json(ROOT/'INPUT_HANDOFF_V2.json',dict(revision=rev,operator=installed,pair=pair,custody=custody,
                      predecessor=inputs['predecessor'],next=['fixture','terminal','bootstrap']))))
 
 
