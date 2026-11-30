@@ -52,6 +52,11 @@ packet, build, exporter or scheduled reassessment does not fill an idle replay l
 guarded worker execution, or record the action attempted and its specific failed gate. Keep the
 next disjoint candidates ready while existing lanes run so completion can trigger replacement.
 An observation, skill edit or pushed commit does not resolve an operational lane shortfall.
+For Anza epochs 101–200, budget **at most 1 TB of scratch per replay lane** and use
+**190 GB** as the usual planning size for a finished `.jet` (decimal units). The largest
+modern `.jet` reported by the operator was **350 GB**. Prefer known archive lengths and
+measured phase peaks. Apply the [disk budget](references/host-utilization.md#replay-disk-budget)
+when admitting lanes and when an inherited reservation would leave a proven lane idle.
 Carry the last attempted action and its result across handoffs; resume its next executable
 dependency rather than repeatedly reassessing the same idle capacity.
 When a prerequisite finishes, immediately advance the dependent admission or launch step using
@@ -723,8 +728,8 @@ not stall otherwise admissible ordinary campaign work.
   800 GB for the 900s was illustrative, not an adopted bound. Keep actual resource guards and
   increase concurrency through the normal one-lane experiment beyond the proven operating point.
 - Define the filesystem safety floor for a campaign century from resulting `.jet` sizes, not from
-  snapshots, replay scratch, or a fixed multi-terabyte constant. For the current century use epochs
-  200 through 300 inclusive. Select each epoch at most once and include only canonical complete
+  snapshots, replay scratch, or a fixed multi-terabyte constant. Use the configured epoch range
+  for that campaign (101–200 on Anza). Select each epoch at most once and include only canonical complete
   `.jet` lengths backed by the normal full/plugin and R2 ready-pair evidence; exclude partial,
   diagnostic, verification-tail, archive-only, and currently growing files. Let `S` be the sum of
   those lengths and `C` their count. The floor is `ceil(2 * S / C)` bytes. Recompute it before every
