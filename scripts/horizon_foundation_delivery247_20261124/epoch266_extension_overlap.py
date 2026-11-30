@@ -1,5 +1,6 @@
 """Launch and collect the private comparison after the epoch 266 extension drains."""
 
+from dataclasses import dataclass
 import fcntl
 import hashlib
 import json
@@ -12,12 +13,53 @@ import time
 
 
 BASE = Path("/var/lib/jetstreamer")
-STATE = BASE / "horizon266-extension-overlap-production-v1"
 LOCK = BASE / "horizon-seven-publication-controller-v222/cycle.lock"
-UNIT = "foundation-266-extension-overlap-v1.service"
-IMAGE = BASE / "horizon266-window-115008107-extension-fleet-v1/horizon266-overlap-compare"
 MEMORY = 2 << 30
 OWNER = "Id,ActiveState,MainPID,InvocationID,ControlGroup,AllowedCPUs,MemoryMax,MemorySwapMax"
+
+
+@dataclass(frozen=True)
+class Comparison:
+    state: Path
+    unit: str
+    image: Path
+    command: str
+    last_slot: int
+    drain_keys: tuple[str, str]
+    archive_keys: tuple[str, str]
+    manifest_keys: tuple[str, str]
+    result_schema: str
+    completion_schema: str
+
+    @property
+    def slot_count(self):
+        return self.last_slot - 114_988_960
+
+
+PREVIOUS = Comparison(
+    state=BASE / "horizon266-extension-overlap-production-v1",
+    unit="foundation-266-extension-overlap-v1.service",
+    image=BASE / "horizon266-window-115008107-extension-fleet-v1/horizon266-overlap-compare",
+    command="compare-266-extension-overlap",
+    last_slot=115_002_263,
+    drain_keys=("bridge_drain", "extension_drain"),
+    archive_keys=("bridge_archive", "extension_archive"),
+    manifest_keys=("bridge_manifest", "extension_manifest"),
+    result_schema="foundation-epoch266-retained-bootstrap-extension-overlap-v1",
+    completion_schema="foundation-epoch266-retained-bootstrap-extension-overlap-completion-v1",
+)
+WINDOW_115013869 = Comparison(
+    state=BASE / "horizon266-window-115013869-overlap-production-v1",
+    unit="foundation-266-115013869-overlap-v1.service",
+    image=BASE / "horizon266-window-115013869-overlap-tools-v1/horizon266-overlap-compare",
+    command="compare-266-115013869-overlap",
+    last_slot=115_008_107,
+    drain_keys=("previous_drain", "current_drain"),
+    archive_keys=("previous_archive", "current_archive"),
+    manifest_keys=("previous_manifest", "current_manifest"),
+    result_schema="foundation-epoch266-retained-bootstrap-115013869-overlap-v1",
+    completion_schema="foundation-epoch266-retained-bootstrap-115013869-overlap-completion-v1",
+)
 
 
 def digest(path):
@@ -40,8 +82,8 @@ def bound(reference):
     return json.loads(raw)
 
 
-def record(name, body):
-    path = STATE / name
+def record(state, name, body):
+    path = state / name
     if path.exists():
         assert bound(binding(path)) == body
         return binding(path)
@@ -54,7 +96,7 @@ def record(name, body):
         os.fsync(stream.fileno())
     os.link(temporary, path)
     temporary.unlink()
-    directory = os.open(STATE, os.O_DIRECTORY | os.O_NOFOLLOW)
+    directory = os.open(state, os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         os.fsync(directory)
     finally:
@@ -73,7 +115,7 @@ def ticks(pid):
     return int(Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[1].split()[19])
 
 
-def scope_for(reference):
+def scope_for(reference, comparison):
     fit = bound(reference)
     assert fit["schema"] == "foundation-epoch266-extension-overlap-roster-v1" and fit["epoch"] == 266
     scope = fit["epoch266_extension_overlap_quote"]
@@ -81,31 +123,35 @@ def scope_for(reference):
     assert capacity["fits"] is True and capacity["cpus"] == "9"
     assert capacity["candidate_total_memory_bytes"] == MEMORY
     assert capacity["candidate_disk_bytes"] == scope["receipt_bytes"]
-    assert (scope["first_slot"], scope["last_slot"]) == (114_988_961, 115_002_263)
-    assert scope["slot_count"] == 13_303 and scope["receipt_bytes"] == 16 << 20
+    assert (scope["first_slot"], scope["last_slot"]) == (114_988_961, comparison.last_slot)
+    assert scope["slot_count"] == comparison.slot_count and scope["receipt_bytes"] == 16 << 20
     assert scope["archive_copy_bytes"] == 0 and scope["publication_authorized"] is False
-    assert scope["unit"] == UNIT and scope["image"] == binding(IMAGE)
-    assert scope["argv"] == [str(IMAGE), "compare-266-extension-overlap", scope["extension_drain"]["sha256"]]
+    assert scope["unit"] == comparison.unit and scope["image"] == binding(comparison.image)
+    assert scope["argv"] == [
+        str(comparison.image), comparison.command, scope[comparison.drain_keys[-1]]["sha256"],
+    ]
     return fit, scope
 
 
-def launch(reference):
-    fit, scope = scope_for(reference)
+def launch(reference, comparison):
+    fit, scope = scope_for(reference, comparison)
+    state = comparison.state
+    unit = comparison.unit
     admission = dict(schema="foundation-epoch266-extension-overlap-admission-v1",
                      roster=reference, publication_authorized=False)
     with LOCK.open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if STATE.exists():
-            assert STATE.resolve() == STATE and STATE.stat().st_uid == 0
-            assert STATE.stat().st_mode & 0o777 == 0o700
-            assert bound(binding(STATE / "admission.json")) == admission
-            if (STATE / "launch.json").exists():
-                return binding(STATE / "launch.json")
+        if state.exists():
+            assert state.resolve() == state and state.stat().st_uid == 0
+            assert state.stat().st_mode & 0o777 == 0o700
+            assert bound(binding(state / "admission.json")) == admission
+            if (state / "launch.json").exists():
+                return binding(state / "launch.json")
             # A previously queued invocation can be registered after interruption.
-            assert properties(UNIT)["ActiveState"] == "active", "reconcile the recorded launch before retry"
+            assert properties(unit)["ActiveState"] == "active", "reconcile the recorded launch before retry"
         else:
             assert 0 <= time.time() - fit["recorded_unix_seconds"] <= 120
-            assert properties(UNIT)["ActiveState"] == "inactive"
+            assert properties(unit)["ActiveState"] == "inactive"
             for name, saved in fit["owners"].items():
                 current = properties(name)
                 assert all(current[k] == saved["systemd"][k] for k in current)
@@ -115,10 +161,10 @@ def launch(reference):
             available = next(line.split()[1] for line in Path("/proc/meminfo").read_text().splitlines()
                              if line.startswith("MemAvailable:"))
             assert int(available) * 1024 >= fit["capacity"]["required_remaining_memory_bytes"]
-            for key in ("extension_drain", "bridge_drain"):
+            for key in comparison.drain_keys:
                 bound(scope[key])
-            STATE.mkdir(mode=0o700)
-            record("admission.json", admission)
+            state.mkdir(mode=0o700)
+            record(state, "admission.json", admission)
             settings = [
                 "Type=exec", "User=root", "Group=root", "UMask=0077", "Restart=no",
                 "KillMode=control-group", "MemorySwapMax=0", f"MemoryMax={MEMORY}",
@@ -127,21 +173,21 @@ def launch(reference):
                 "NoNewPrivileges=yes", "ProtectControlGroups=yes",
                 "ProtectSystem=strict", "ProtectHome=read-only", "PrivateNetwork=yes",
                 "PrivateTmp=yes", "CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_FOWNER",
-                f"ReadWritePaths={STATE}", f"StandardOutput=append:{STATE / 'result.json'}",
+                f"ReadWritePaths={state}", f"StandardOutput=append:{state / 'result.json'}",
             ]
-            for key in ("bridge_archive", "extension_archive", "bridge_manifest", "extension_manifest"):
+            for key in (*comparison.archive_keys, *comparison.manifest_keys):
                 settings.append(f"BindReadOnlyPaths={scope[key]['path']}")
             subprocess.run(
-                ["/usr/bin/systemd-run", "--quiet", "--no-block", f"--unit={UNIT}",
+                ["/usr/bin/systemd-run", "--quiet", "--no-block", f"--unit={unit}",
                  *(f"--property={value}" for value in settings), *scope["argv"]],
                 check=True,
             )
         for _ in range(60):
-            owner = properties(UNIT)
+            owner = properties(unit)
             pid = owner["MainPID"]
             if owner["ActiveState"] == "active" and pid != "0":
                 process = Path(f"/proc/{pid}")
-                if process.joinpath("exe").resolve() == IMAGE:
+                if process.joinpath("exe").resolve() == comparison.image:
                     break
             time.sleep(0.2)
         else:
@@ -149,41 +195,49 @@ def launch(reference):
         assert owner["AllowedCPUs"] == "9" and owner["MemoryMax"] == str(MEMORY)
         assert owner["MemorySwapMax"] == "0" and re.fullmatch("[0-9a-f]{32}", owner["InvocationID"])
         assert process.joinpath("cmdline").read_bytes() == b"\0".join(map(os.fsencode, scope["argv"])) + b"\0"
-        return record("launch.json", dict(
+        return record(state, "launch.json", dict(
             schema="foundation-epoch266-extension-overlap-launch-v1",
             roster=reference, owner=owner, process_start_ticks=ticks(pid), publication_authorized=False,
         ))
 
 
-def finish():
-    launch_ref = binding(STATE / "launch.json")
+def validate_result(verified, scope, comparison):
+    assert verified["schema"] == comparison.result_schema and verified["epoch"] == 266
+    assert verified["slot_count"] == comparison.slot_count
+    assert all(verified[key] == scope[key] for key in (
+        "first_slot", "last_slot", *comparison.drain_keys, *comparison.archive_keys
+    ))
+    assert re.fullmatch("[0-9a-f]{64}", verified["normalized_sha256"])
+    assert verified["original_epoch_root_still_required"] is True
+    assert verified["publication_authorized"] is False
+
+
+def finish(comparison):
+    state = comparison.state
+    unit = comparison.unit
+    launch_ref = binding(state / "launch.json")
     recorded = bound(launch_ref)
-    _, scope = scope_for(recorded["roster"])
-    owner = properties(UNIT)
+    _, scope = scope_for(recorded["roster"], comparison)
+    owner = properties(unit)
     invocation = recorded["owner"]["InvocationID"]
     assert owner["ActiveState"] == "inactive" and owner["MainPID"] == "0" and owner["ControlGroup"] == ""
     assert owner["InvocationID"] in ("", invocation)
     raw = subprocess.check_output(
         ["/usr/bin/journalctl", "-b", "--no-pager", "-o", "json", "_PID=1", "_UID=0",
-         f"UNIT={UNIT}", f"INVOCATION_ID={invocation}", "MESSAGE_ID=7ad2d189f7e94e70a38c781354912448"]
+         f"UNIT={unit}", f"INVOCATION_ID={invocation}", "MESSAGE_ID=7ad2d189f7e94e70a38c781354912448"]
     )
     exit_receipt = json.loads(raw)
-    assert exit_receipt["MESSAGE"] == f"{UNIT}: Deactivated successfully."
-    result = binding(STATE / "result.json")
+    assert exit_receipt["MESSAGE"] == f"{unit}: Deactivated successfully."
+    result = binding(state / "result.json")
     verified = bound(result)
-    assert verified["schema"] == "foundation-epoch266-retained-bootstrap-extension-overlap-v1"
-    assert verified["epoch"] == 266 and verified["slot_count"] == 13_303
-    assert all(verified[key] == scope[key] for key in (
-        "first_slot", "last_slot", "extension_drain", "bridge_drain", "extension_archive", "bridge_archive"
-    ))
-    assert re.fullmatch("[0-9a-f]{64}", verified["normalized_sha256"]) and verified["publication_authorized"] is False
+    validate_result(verified, scope, comparison)
     with Path(result["path"]).open("rb") as stream:
         assert hashlib.file_digest(stream, "sha256").hexdigest() == result["sha256"]
         os.fchmod(stream.fileno(), 0o400)
         os.fsync(stream.fileno())
-    return record("completion.json", dict(
-        schema="foundation-epoch266-retained-bootstrap-extension-overlap-completion-v1",
-        launch=launch_ref, result=result, invocation_id=invocation, compared_slots=13_303,
+    return record(state, "completion.json", dict(
+        schema=comparison.completion_schema,
+        launch=launch_ref, result=result, invocation_id=invocation, compared_slots=comparison.slot_count,
         normalized_sha256=verified["normalized_sha256"], pid1_success_cursor=exit_receipt["__CURSOR"],
         original_epoch_root_still_required=True, publication_authorized=False,
     ))
@@ -192,11 +246,16 @@ def finish():
 if __name__ == "__main__":
     assert __debug__ and os.geteuid() == 0
     os.umask(0o077)
-    if sys.argv[1:] == ["--finish"]:
-        print(json.dumps(finish()))
+    args = sys.argv[1:]
+    comparison = PREVIOUS
+    if args[:1] == ["--window-115013869"]:
+        comparison = WINDOW_115013869
+        args = args[1:]
+    if args == ["--finish"]:
+        print(json.dumps(finish(comparison)))
     else:
-        _, path, sha = sys.argv
+        path, sha = args
         path = Path(path)
         assert path.parent.parent == BASE and path.name == "roster.json"
         assert re.fullmatch("[0-9a-f]{64}", sha)
-        print(json.dumps(launch({"path": str(path), "sha256": sha})))
+        print(json.dumps(launch({"path": str(path), "sha256": sha}, comparison)))
