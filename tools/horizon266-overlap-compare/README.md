@@ -90,3 +90,17 @@ checkpoint at 114,923,430. That evidence must supply Bank hash, accounts hash
 and kind, last blockhash, capitalization, transaction count, tick height,
 complete-slot state and the predecessor-local write cursor. Full-prefix PoH
 and the original cohort root at 115,343,448 remain separate gates.
+
+## Epoch 288 retained-stream overlap
+
+Run `horizon266-overlap-compare compare-288-retained-overlap TAIL.jet` with
+the authenticated retained plaintext on stdin and the closed private tail
+archive at an absolute path. The command matches the sealed retained request,
+verifies the entire footerless plaintext and its block links, and compares
+all 6,693 positions from 124,791,515 through 124,798,207 with the indexed
+tail. It checks the tail's snapshot and runtime provenance and records the
+two raw write ranges, normalized digest and local tail file identity.
+
+Use the authenticated holding stream and retain its transport receipt with
+the comparison. The result covers the overlap. Full tail validation through
+124,854,441 and the archive publication checks remain separate.

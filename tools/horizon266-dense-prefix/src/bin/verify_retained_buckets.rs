@@ -1,9 +1,12 @@
 //! Verify the authenticated plaintext of a stopped Horizon writer without a
 //! footer, without altering its header, and without creating an archive copy.
 use jetstreamer_horizon::{
-    archive::{BucketDecoder, BucketHeader, Consumption, SlotVisitor, parse_file_header},
+    account_updates::AccountUpdateView,
+    archive::{BucketDecoder, BucketHeader, Consumption, SlotKind, SlotVisitor, parse_file_header},
     block_metas::BlockNotification,
     entries::EntryRecord,
+    epochs::EpochMeta,
+    transactions::Transaction,
 };
 use lencode::prelude::Decode;
 use serde::Deserialize;
@@ -20,7 +23,7 @@ const MAX_STORED_BUCKET_BYTES: u64 = 512 << 20;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Request {
+pub(crate) struct Request {
     epoch: u64,
     first_slot: u64,
     declared_slots: u64,
@@ -28,15 +31,15 @@ struct Request {
     plaintext_bytes: u64,
     plaintext_sha256: String,
     first_parent: Boundary,
-    cut: Boundary,
-    retained_end: Boundary,
+    pub(crate) cut: Boundary,
+    pub(crate) retained_end: Boundary,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Boundary {
-    slot: u64,
-    blockhash: String,
+pub(crate) struct Boundary {
+    pub(crate) slot: u64,
+    pub(crate) blockhash: String,
 }
 
 struct DigestReader<R> {
@@ -67,20 +70,63 @@ impl<R: Read> Read for HeaderCapture<'_, R> {
     }
 }
 
-struct Blocks {
+struct Blocks<'a> {
     last: (u64, Hash),
     cut_slot: u64,
     cut_hash: Option<Hash>,
     count: u64,
     consecutive_parents: bool,
+    overlap: Option<&'a mut dyn SlotVisitor>,
+    emit_overlap: bool,
 }
 
-impl SlotVisitor for Blocks {
+impl SlotVisitor for Blocks<'_> {
     fn consumption(&self) -> Consumption {
         Consumption::all().without_block_account_update_arenas()
     }
 
-    fn on_block(&mut self, notification: &BlockNotification, _: &[EntryRecord]) {
+    fn on_slot_start(&mut self, slot: u64, kind: SlotKind) {
+        self.emit_overlap = slot > self.cut_slot;
+        if self.emit_overlap
+            && let Some(visitor) = &mut self.overlap
+        {
+            visitor.on_slot_start(slot, kind);
+        }
+    }
+
+    fn on_epoch(&mut self, meta: &EpochMeta) {
+        if self.emit_overlap
+            && let Some(visitor) = &mut self.overlap
+        {
+            visitor.on_epoch(meta);
+        }
+    }
+
+    fn on_pre_account_update(&mut self, slot: u64, update: &AccountUpdateView<'_>) {
+        if self.emit_overlap
+            && let Some(visitor) = &mut self.overlap
+        {
+            visitor.on_pre_account_update(slot, update);
+        }
+    }
+
+    fn on_transaction(&mut self, slot: u64, index: u32, tx: &Transaction) {
+        if self.emit_overlap
+            && let Some(visitor) = &mut self.overlap
+        {
+            visitor.on_transaction(slot, index, tx);
+        }
+    }
+
+    fn on_post_account_update(&mut self, slot: u64, update: &AccountUpdateView<'_>) {
+        if self.emit_overlap
+            && let Some(visitor) = &mut self.overlap
+        {
+            visitor.on_post_account_update(slot, update);
+        }
+    }
+
+    fn on_block(&mut self, notification: &BlockNotification, entries: &[EntryRecord]) {
         if let BlockNotification::Block(block) = notification {
             self.consecutive_parents &= (block.parent_slot, block.parent_blockhash) == self.last;
             self.last = (block.slot, block.blockhash);
@@ -88,6 +134,11 @@ impl SlotVisitor for Blocks {
                 self.cut_hash = Some(block.blockhash);
             }
             self.count += 1;
+        }
+        if self.emit_overlap
+            && let Some(visitor) = &mut self.overlap
+        {
+            visitor.on_block(notification, entries);
         }
     }
 }
@@ -100,6 +151,14 @@ fn require(ok: bool, detail: &'static str) -> Result<()> {
 }
 
 fn verify(input: impl Read, request: &Request) -> Result<Value> {
+    verify_with_overlap(input, request, None)
+}
+
+pub(crate) fn verify_with_overlap(
+    input: impl Read,
+    request: &Request,
+    overlap: Option<&mut dyn SlotVisitor>,
+) -> Result<Value> {
     let end = request
         .first_slot
         .checked_add(request.retained_slots)
@@ -147,6 +206,8 @@ fn verify(input: impl Read, request: &Request) -> Result<Value> {
         cut_hash: None,
         count: 0,
         consecutive_parents: true,
+        overlap,
+        emit_overlap: false,
     };
     decoder.verify_chain = true;
     decoder.set_consumption(blocks.consumption());
