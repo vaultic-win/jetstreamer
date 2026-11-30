@@ -32,6 +32,7 @@ mod suffix226;
 mod vote_boundary;
 mod capitalization271;
 mod extraction271;
+mod poh230;
 mod window266_next;
 
 struct AuxiliaryOwner {
@@ -206,6 +207,7 @@ enum Quote {
     SuccessorIntake230(Bound),
     FollowingIntake230(Bound),
     FollowingPoh230(Bound),
+    ClosedPoh230(Value),
     NextIntake266(Bound),
     SuccessorIntake266(Bound),
     FollowingIntake266(Bound),
@@ -1039,6 +1041,13 @@ fn live_delivery(n: &mut Native, epoch: u64, staged_226: bool) -> Result<(Bound,
     let invocation = text(&claim, "invocation_id")?;
     let pid = text(&owner, "MainPID")?.parse()?;
     let ticks = process_ticks(pid)?;
+    let command = text(&owner, "ExecStart")?;
+    let expected_command = text(&claim, "expected_exec_start")?;
+    let command_matches = if staged_226 {
+        delivery226::same_live_command(command, expected_command)?
+    } else {
+        command == expected_command
+    };
     ensure!(
         claim["epoch"] == epoch
             && claim["unit"] == unit
@@ -1065,7 +1074,8 @@ fn live_delivery(n: &mut Native, epoch: u64, staged_226: bool) -> Result<(Bound,
             && binding(&launch["booking"])? == booking_ref
             && launch["process_start_ticks"] == ticks
             && owner["AllowedCPUs"] == cpu
-            && owner["ExecStart"] == claim["expected_exec_start"],
+            && launched["ExecStart"] == expected_command
+            && command_matches,
         "epoch {epoch} delivery booking or live invocation changed"
     );
     for field in [
@@ -1073,7 +1083,6 @@ fn live_delivery(n: &mut Native, epoch: u64, staged_226: bool) -> Result<(Bound,
         "InvocationID",
         "MainPID",
         "ControlGroup",
-        "ExecStart",
     ] {
         ensure!(
             owner[field] == launched[field],
@@ -2527,7 +2536,7 @@ fn measure(
         Some(Quote::Delivery260(_)) => 260,
         Some(Quote::Delivery262(_)) => 262,
         Some(Quote::Bootstrap263(_) | Quote::Restore263(_)) => 263,
-        Some(Quote::AdjacentIntake230(_) | Quote::SuccessorIntake230(_) | Quote::FollowingIntake230(_) | Quote::FollowingPoh230(_)) => 230,
+        Some(Quote::AdjacentIntake230(_) | Quote::SuccessorIntake230(_) | Quote::FollowingIntake230(_) | Quote::FollowingPoh230(_) | Quote::ClosedPoh230(_)) => 230,
         Some(Quote::NextIntake266(_) | Quote::SuccessorIntake266(_) | Quote::FollowingIntake266(_) | Quote::HourlyIntake266(..) | Quote::NextWindow266Preview(_) | Quote::VerifyBridge266(_)) => 266,
         Some(Quote::Replay296(_)) => 296,
         Some(Quote::RuntimeComparison271(..) | Quote::VerificationTailBuild271(_) | Quote::VerificationTailCustody271(_) | Quote::VerificationTailReplay271 { .. } | Quote::Extraction271(_)) => 271,
@@ -2858,7 +2867,7 @@ fn measure(
     let bridge_overlap = matches!(&quote, Some(Quote::VerifyBridge266(_)));
     let adjacent_230 = matches!(&quote, Some(Quote::AdjacentIntake230(_)));
     let copy_230 = adjacent_230 || matches!(&quote, Some(Quote::SuccessorIntake230(_) | Quote::FollowingIntake230(_)));
-    let verify_230 = matches!(&quote, Some(Quote::FollowingPoh230(_)));
+    let verify_230 = matches!(&quote, Some(Quote::FollowingPoh230(_) | Quote::ClosedPoh230(_)));
     let next_266 = matches!(&quote, Some(Quote::NextIntake266(_) | Quote::SuccessorIntake266(_) | Quote::FollowingIntake266(_) | Quote::HourlyIntake266(..)));
     let selected = if let Some(candidate) = &private_141 {
         candidate.cpus()
@@ -2868,7 +2877,7 @@ fn measure(
         226 => "16-23",
         230 => match &quote {
             Some(Quote::AdjacentIntake230(_) | Quote::SuccessorIntake230(_)) => "48",
-            Some(Quote::FollowingIntake230(_) | Quote::FollowingPoh230(_)) => FOLLOWING_230_CPU,
+            Some(Quote::FollowingIntake230(_) | Quote::FollowingPoh230(_) | Quote::ClosedPoh230(_)) => FOLLOWING_230_CPU,
             Some(Quote::Focused(spec, _)) => spec.cpus,
             _ => GAP_230.cpus,
         },
@@ -2978,7 +2987,7 @@ fn measure(
             replay296::verify_cpu_group("48", &adjacent_copy_group)?;
             &adjacent_copy_group
         }
-        Some(Quote::FollowingIntake230(_) | Quote::FollowingPoh230(_)) => {
+        Some(Quote::FollowingIntake230(_) | Quote::FollowingPoh230(_) | Quote::ClosedPoh230(_)) => {
             replay296::verify_cpu_group(FOLLOWING_230_CPU, &following_230_group)?;
             &following_230_group
         }
@@ -3573,7 +3582,7 @@ fn measure(
             capacity::add(SUCCESSOR_230_BYTES, BOOTSTRAP_COPY_OVERHEAD)?,
             BOOTSTRAP_COPY_MEMORY,
         ),
-        Some(Quote::FollowingPoh230(_)) => (FOLLOWING_230_POH_RECEIPT_BYTES, BOOTSTRAP_COPY_MEMORY),
+        Some(Quote::FollowingPoh230(_) | Quote::ClosedPoh230(_)) => (FOLLOWING_230_POH_RECEIPT_BYTES, BOOTSTRAP_COPY_MEMORY),
         Some(Quote::FollowingIntake230(_)) => (
             capacity::add(FOLLOWING_230_BYTES, BOOTSTRAP_COPY_OVERHEAD)?,
             BOOTSTRAP_COPY_MEMORY,
@@ -3708,6 +3717,7 @@ fn measure(
         230 if adjacent_230 => "foundation-epoch230-adjacent-intake-roster-binding-v1",
         230 if matches!(&quote, Some(Quote::FollowingIntake230(_))) =>
             "foundation-epoch230-following-intake-roster-binding-v1",
+        230 if matches!(&quote, Some(Quote::ClosedPoh230(_))) => poh230::SCHEMA,
         230 if verify_230 => "foundation-epoch230-following-poh-roster-binding-v1",
         230 if copy_230 => "foundation-epoch230-successor-intake-roster-binding-v1",
         230 if matches!(&quote, Some(Quote::Focused(spec, _)) if spec.unit == HOURLY_230.unit) => {
@@ -4149,6 +4159,10 @@ fn measure(
             "exclusive_online_cpus":adjacent_copy_group,"single_payload_copy":true,
         });
     }
+    if let Some(Quote::ClosedPoh230(verification)) = &quote {
+        ensure!(&poh230::prepare(n)? == verification, "epoch 230 verification inputs changed during fit");
+        evidence["closed_230_poh_quote"] = verification.clone();
+    }
     if let (Some(Quote::FollowingIntake230(source) | Quote::FollowingPoh230(source)), Some(drain)) = (&quote, &following_230_drain) {
         let document = source.sealed()?;
         ensure!(
@@ -4446,6 +4460,7 @@ pub fn run() -> Result<()> {
                         | "--successor230-intake-quote"
                         | "--following230-intake-quote"
                         | "--following230-poh-quote"
+                        | "--closed230-poh-quote"
                         | "--next266-intake-quote"
                         | "--successor266-intake-quote"
                         | "--following266-intake-quote"
@@ -4674,6 +4689,8 @@ pub fn run() -> Result<()> {
             .and_then(|source| measure(&mut native, None, Some(Quote::SuccessorIntake230(source)))),
         Some(flag) if flag == "--following230-intake-quote" => following_230_intake()
             .and_then(|source| measure(&mut native, None, Some(Quote::FollowingIntake230(source)))),
+        Some(flag) if flag == "--closed230-poh-quote" => poh230::prepare(&mut native)
+            .and_then(|candidate| measure(&mut native, None, Some(Quote::ClosedPoh230(candidate)))),
         Some(flag) if flag == "--following230-poh-quote" => following_230_intake()
             .and_then(|source| measure(&mut native, None, Some(Quote::FollowingPoh230(source)))),
         Some(flag)
