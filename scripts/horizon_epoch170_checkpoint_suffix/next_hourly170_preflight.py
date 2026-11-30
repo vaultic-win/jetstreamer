@@ -193,10 +193,14 @@ assert not any((r/'scratch').iterdir())
             report = identified["report"]
         else:
             with outer_slice(token) as parent:
-                v = launch(unit,props+common+["CPUQuota=600%","MemoryHigh=52G","MemoryMax=56G"],
-                           ["/usr/bin/python3","-IB","-c",workspace+"\n"+text,json.dumps(info)],parent)
-            need(v.returncode==0,v.stderr.decode(errors="replace")[-3000:])
-            report = json.loads(v.stdout)
+                properties = props+common+["CPUQuota=600%","MemoryHigh=52G","MemoryMax=56G"]
+                program = workspace+"\n"+text
+                if hasattr(route, "namespace_report"):
+                    report = route.namespace_report(unit,properties,parent,program,info,path)
+                else:
+                    v = launch(unit,properties,["/usr/bin/python3","-IB","-c",program,json.dumps(info)],parent)
+                    need(v.returncode==0,v.stderr.decode(errors="replace")[-3000:])
+                    report = json.loads(v.stdout)
             need(report["private_mounts"] and report["scratch"]["bytes"]==40<<30
                  and not report["worker_started"] and not any((run/"scratch").iterdir()),"unsafe workerless namespace")
             namespace = save(root/"NAMESPACE.json",dict(report=report,service=spec,seal=deploy,source=source_ref,
