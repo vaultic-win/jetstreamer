@@ -6,13 +6,16 @@ import json
 import os
 from pathlib import Path
 import runpy
+import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from eleventh162_read import BUNDLE, LAST, PACKET, ROUTE_SHA, SOURCE_SHA
 from tenth162_terminal_operator import PRICER, PRICER_SHA, ROUTE, RT, funding, stream
 from tenth162_source import reference
 
 STATE = RT / "epoch162-eleventh-input-20261130-v1"
 STREAM = STATE / "stream-v1"
+STREAM_SEAL = "7a7158ab840ab4e6ca6729a6607bf791a21ac802a190e1819569db2dc1773a65"
 PREVIOUS = RT / "epoch162-tenth-replay-20261130-v1/split-v1/HELD_OWNER.json"
 INVOCATION = "00fcdfd1810542dc8bc17301728b5512"
 
@@ -49,7 +52,8 @@ def main():
         result = quote
         if args.mode == "stream":
             bundle = api["package"](STREAM)
-            need(api["read"](api["ref"](STREAM / "ELEVENTH_INPUT_SOURCE.json")) == source,
+            need(bundle["sha256"] == STREAM_SEAL
+                 and api["read"](api["ref"](STREAM / "ELEVENTH_INPUT_SOURCE.json")) == source,
                  "different sealed terminal source")
             result = stream(api, quote, roster, source, bundle, route, interval="eleventh",
                             state=STATE, packet_root=PACKET, bundle=STREAM, alias=str(BUNDLE), last=LAST)
