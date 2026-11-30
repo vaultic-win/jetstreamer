@@ -515,13 +515,13 @@ fn main() -> Result<()> {
         }
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command, digest, destination]
-            if matches!(command.as_str(), "capture-271-streaming-exit" | "capture-271-tail-exit" | "capture-271-tail-retry-exit") =>
+            if matches!(command.as_str(), "capture-271-streaming-exit" | "capture-271-tail-exit" | "capture-271-tail-retry-exit" | "capture-271-tail-codec-exit") =>
         {
             terminal::capture_271_exit(digest, Path::new(destination), command)?
         }
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command, digest]
-            if matches!(command.as_str(), "finish-271-streaming" | "finish-271-tail" | "finish-271-tail-retry") =>
+            if matches!(command.as_str(), "finish-271-streaming" | "finish-271-tail" | "finish-271-tail-retry" | "finish-271-tail-codec") =>
         {
             terminal::finish_271(digest, command)?
         }
