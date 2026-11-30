@@ -1,4 +1,4 @@
-"""Register the thirteenth epoch 162 replay against the current capacity provider and sole writer."""
+"""Register the next bounded epoch 162 replay against the current capacity provider and sole writer."""
 import argparse
 import fcntl
 import json
@@ -11,7 +11,7 @@ import time
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from checkpoint162_registration import bind, need, reference, thirteenth
+from checkpoint162_registration import bind, need, reference, fourteenth, thirteenth
 from checkpoint162_price import price
 from checkpoint162_writer import writer
 from checkpoint169_registration import shared
@@ -45,7 +45,10 @@ def siblings(ledger, ready):
                   if key.startswith(("checkpoint169_", "hourly170_from_")) and key.endswith("_interface")}
     need({"checkpoint169_73327837_interface", "hourly170_from_73800728_interface"} <= interfaces,
          "shared parents predate the running 169 and 170 registrations")
-    for key in sorted(interfaces | {"twelfth162_interface"}):
+    checkpoint_interfaces = {key for key in ledger.keys() | ready.keys()
+                             if key.endswith("162_interface") and key.startswith(("twelfth", "thirteenth", "fourteenth"))}
+    need("twelfth162_interface" in checkpoint_interfaces, "missing prior 162 registration")
+    for key in sorted(interfaces | checkpoint_interfaces):
         need(ledger.get(key) == ready.get(key) and bind(ledger[key]), "different shared price and writer "+key)
     resumed = ledger.get("publication167_current_reader")
     original = ready.get("publication167_original", ready["publication167"])
@@ -95,10 +98,10 @@ class Turnover:
                    head["path"], head["sha256"]]
         proposal = json.loads(subprocess.check_output(command, timeout=180))
         need(proposal["package"] == pkg and proposal["old_owner"] == owner and proposal["fleet"] == head == latest_fleet()
-             and proposal["thirteenth162_interface"] == c.interface and proposal["thirteenth162_predecessor"] == c.info["previous"]
-             and proposal["thirteenth162_indexes"] == c.indexes and proposal["thirteenth162_provider"] == c.info["provider"]
-             and proposal["thirteenth162_reader"] == reference(directory/"thirteenth162_status.py")
-             and proposal["thirteenth162_reader"]["sha256"] == c.info["reader"]["sha256"]
+             and proposal[c.name+"162_interface"] == c.interface and proposal[c.name+"162_predecessor"] == c.info["previous"]
+             and proposal[c.name+"162_indexes"] == c.indexes and proposal[c.name+"162_provider"] == c.info["provider"]
+             and proposal[c.name+"162_reader"] == reference(directory/(c.name+"162_status.py"))
+             and proposal[c.name+"162_reader"]["sha256"] == c.info["reader"]["sha256"]
              and proposal["terminal_private_invocations"][c.old["unit"]] == c.iid
              and c.unit not in proposal["protected_private_assignments"], "different checkpoint writer handoff")
         return proposal
@@ -107,38 +110,42 @@ class Turnover:
         c = self.c
         proof = bind(pin)
         path = Path(pin["path"])
-        need(path.parent == c.base and path.name.startswith("THIRTEENTH162_REGISTRATION_QA_")
+        need(path.parent == c.base and path.name.startswith(c.name.upper()+"162_REGISTRATION_QA_")
              and proof["revision"] == self.revision and proof["interface"] == c.interface and proof["indexes"] == c.indexes
              and proof["private_mounts"] and proof["price_members"] and proof["writer_members"]
              and all(proof["checks"].values()) and proof["cutover"]["fixture_lock_transferred"]
              and proof["cutover"]["exact_cli_exit"] == 0 and not proof["cutover"]["production_lock_transferred"]
              and not proof["production_started"] and proof["writer_parent"] == proof["handoff"]["old_owner"]
-             and proof["fleet"] == proof["handoff"]["fleet"], "invalid thirteenth registration qualification")
+             and proof["fleet"] == proof["handoff"]["fleet"], "invalid checkpoint registration qualification")
         return proof
 
     def issue(self, mode, current, proof):
         c = self.c
-        _, pd, ppin, wv, owner, active, ready = current
+        pv, pd, ppin, wv, owner, active, ready = current
         if ppin == proof["price_parent"]:
             need(mode == "issue-price" and owner == proof["writer_parent"], "issue the qualified capacity package first")
             return self.stage("price", current, c.base, proof["price_members"])
         ledger = bind(reference(pd/"SOURCE.json"))
-        need(ledger["thirteenth162_interface"] == c.interface and ledger["thirteenth162_revision"] == self.revision
+        need(ledger[c.name+"162_interface"] == c.interface and ledger[c.name+"162_revision"] == self.revision
              and ledger["prior_shared_price"] == proof["price_parent"] and sealed_values(ppin) == proof["price_members"],
              "different installed checkpoint capacity package")
         if mode == "issue-price":
             return ppin
-        if ready.get("thirteenth162_interface") == c.interface:
+        if ready.get(c.name+"162_interface") == c.interface:
             need(ready["old_owner"] == proof["writer_parent"] and sealed_values(ready["package"]) == proof["writer_members"],
                  "another writer superseded the qualified handoff")
             return ready["package"] if mode == "issue-writer" else active["ready"]
         need(owner == proof["writer_parent"] and ready["package"] == proof["writer_parent_package"], "writer parent advanced")
         if mode == "issue-writer":
-            return self.stage("writer", current, c.base, proof["writer_members"])
+            parent = pd.with_name(f"issued-price-v{pv-1}")
+            previous = reference(parent/"deployment-seal-receipt.json")
+            need(previous == proof["price_parent"], "installed price does not follow the qualified parent")
+            parents = pv-1, parent, previous, wv, owner, active, ready
+            return self.stage("writer", parents, c.base, proof["writer_members"])
         wd = self.destination(ready, wv+1)
         pkg = reference(wd/"deployment-seal-receipt.json")
         need(sealed_values(pkg) == proof["writer_members"], "different staged cadence package")
-        return save(c.base/f"THIRTEENTH162_V{wv+1}_HANDOFF_{time.time_ns()}.json",
+        return save(c.base/f"{c.name.upper()}162_V{wv+1}_HANDOFF_{time.time_ns()}.json",
                     self.proposal(wd, wv+1, owner, latest_fleet(), pkg))
 
     def dispatch(self, mode, current):
@@ -146,25 +153,26 @@ class Turnover:
         _, pd, ppin, _, owner, _, ready = current
         ledger = bind(reference(pd/"SOURCE.json"))
         siblings(ledger, ready)
-        need(ledger["thirteenth162_interface"] == ready["thirteenth162_interface"] == c.interface
-             and ledger["thirteenth162_indexes"] == ready["thirteenth162_indexes"] == c.indexes
-             and ledger["thirteenth162_predecessor"] == ready["thirteenth162_predecessor"] == c.info["previous"]
-             and ledger["thirteenth162_revision"] == self.revision
-             and ready["thirteenth162_reader"]["sha256"] == c.info["reader"]["sha256"], "unregistered replay")
+        need(ledger[c.name+"162_interface"] == ready[c.name+"162_interface"] == c.interface
+             and ledger[c.name+"162_indexes"] == ready[c.name+"162_indexes"] == c.indexes
+             and ledger[c.name+"162_predecessor"] == ready[c.name+"162_predecessor"] == c.info["previous"]
+             and ledger[c.name+"162_revision"] == self.revision
+             and ready[c.name+"162_reader"]["sha256"] == c.info["reader"]["sha256"], "unregistered replay")
         launch = runpy.run_path(str(c.package/"launch.py"))
         layout = launch["l"]
-        spec = dict(schema="horizon-private-162-thirteenth-enrollment-v1", writer_active=owner, operator=c.info["provider"],
-                    capacity=reference(pd/"thirteenth162_price.py"), whole_roster=ppin, source_commit=self.revision,
+        spec = dict(schema=f"horizon-private-162-{c.name}-enrollment-v1", writer_active=owner, operator=c.info["provider"],
+                    capacity=reference(pd/(c.name+"162_price.py")), whole_roster=ppin, source_commit=self.revision,
                     interface=c.interface, donor=dict(path=str(layout.DONOR),sha256=layout.DONOR_SHA),
-                    twelfth_terminal=c.info["previous"], held_indexes=c.indexes, guard_validation=c.info["guard_validation"],
+                    held_indexes=c.indexes, guard_validation=c.info["guard_validation"],
                     bootstrap=c.info["bootstrap"]["verified_local_custody"], kernel_qualification=c.info["kernel_qualification"])
+        spec[c.previous+"_terminal"] = c.info["previous"]
         if os.path.lexists(layout.DATA):
             enrollment = reference(launch["ENROLL"])
             registered = bind(enrollment)
             held = reference(layout.DATA/"HELD_OWNER.json")
             actor = bind(held)
             iid = actor["producer_invocation_id"]
-            need(registered["interface"] == c.interface and registered["twelfth_terminal"] == c.info["previous"]
+            need(registered["interface"] == c.interface and registered[c.previous+"_terminal"] == c.info["previous"]
                  and actor["producer_unit"] == c.unit, "another registration owns the interval")
             if not (layout.DATA/"GRANT.json").exists():
                 closure = reference(layout.DATA/"UNRELEASED_GUARD_CLOSURE.json")
@@ -177,9 +185,9 @@ class Turnover:
             need(installed["held"] == held and installed["iid"] == iid and installed["writer"] == enrollment
                  and bind(installed["postguard"])["fits"], "different guarded grant")
             return dict(invocation=iid, grant=grant)
-        preview = layout.save(c.base/f"THIRTEENTH162_PREVIEW_{time.time_ns()}.json", dict(spec, preview=True), 0o400)
+        preview = layout.save(c.base/f"{c.name.upper()}162_PREVIEW_{time.time_ns()}.json", dict(spec, preview=True), 0o400)
         quote = runpy.run_path(spec["capacity"]["path"])["quote"]("prestart", None, layout.profile(36), preview)
-        result = dict(price=layout.save(c.base/f"THIRTEENTH162_QUOTE_{time.time_ns()}.json",quote,0o400),
+        result = dict(price=layout.save(c.base/f"{c.name.upper()}162_QUOTE_{time.time_ns()}.json",quote,0o400),
                       **{key:quote[key] for key in ("fits", "home_margin", "ram_margin", "guard_floor")})
         if quote["fits"]:
             launch["validate_quote"](quote, "prestart", None, preview)
@@ -192,6 +200,7 @@ class Turnover:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("fixture","issue-price","issue-writer","ready","quote","launch"))
+    parser.add_argument("--interval", choices=("thirteenth","fourteenth"), default="thirteenth")
     parser.add_argument("--interface-sha256", required=True)
     parser.add_argument("--indexes-sha256", required=True)
     parser.add_argument("--qualification", nargs=2, metavar=("PATH","SHA256"))
@@ -199,7 +208,8 @@ def main():
     need(os.geteuid() == 0 and __debug__, "use the checkpoint operator")
     os.umask(0o077)
     from qualify_thirteenth162 import qualify
-    c = thirteenth(args.interface_sha256,args.indexes_sha256)
+    registration = {"thirteenth": thirteenth, "fourteenth": fourteenth}[args.interval]
+    c = registration(args.interface_sha256,args.indexes_sha256)
     deploy = Turnover(c, source_revision())
     with shared.LOCK.open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)

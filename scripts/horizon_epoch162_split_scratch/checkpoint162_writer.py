@@ -27,6 +27,9 @@ def route(inherited, c):
     })
     need(f'bounds=({c.start:_},{c.last:_})' in result and f'["position_count"] == {c.last-c.start+1}' in result,
          "different writer range or position count")
+    if c.name == "fourteenth":
+        for entry in ("def earlier_fleet(fleet):", f"def completed_{old}(fleet):"):
+            result = one(result, entry+"\n", entry+"\n    fleet = fifth.preceding_fleet(fleet)\n")
     return result
 
 

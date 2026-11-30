@@ -12,7 +12,7 @@ import thirteenth162_operator as previous
 from second_interval import bind, need
 
 SIZES = (1_821_987_617, 1_825_170_935)
-SOURCES = (*previous.EXTRA, "fourteenth162_read.py", "fourteenth162_inputs.py", "fourteenth162_operator.py")
+SOURCES = (*previous.EXTRA, "fourteenth162_read.py", "fourteenth162_inputs.py", "fourteenth162_operator.py", "checkpoint162_predecessor.py")
 
 
 def run(action, previous_digest):

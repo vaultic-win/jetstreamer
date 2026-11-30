@@ -50,7 +50,14 @@ def adapt(member, text, prior, scope, proof, *, interval, scope_pin, ancestor):
                      f'preceding = fleet.get("{prior["field"]}")')
         text = exact(text, bind(prior["previous_held"])["producer_invocation_id"], interval.invocation)
         text = exact(text, f"{previous}162_provider.json", f"{name}162_provider.json")
-        return exact(text, f"{ancestor} 162 replay or custody changed", f"{previous} 162 replay or custody changed")
+        text = exact(text, f"{ancestor} 162 replay or custody changed", f"{previous} 162 replay or custody changed")
+        if name == "fourteenth":
+            helper = Path(__file__).with_name("checkpoint162_predecessor.py").read_text()
+            text += "\n" + helper + "\n"
+            text += (f"\ndef preceding_fleet(fleet):\n"
+                     f"    return predecessor_fleet(fleet, {scope['previous_interface']!r}, {scope['previous']!r}, api())\n")
+            text = exact(text, "def current(fleet):\n    l = api()", "def current(fleet):\n    fleet = preceding_fleet(fleet)\n    l = api()")
+        return text
     if member == "launch.py":
         text = text.replace(f"{previous}162_", f"{name}162_")
         text = exact(text, f"{previous}_162_predecessor", f"{name}_162_predecessor")

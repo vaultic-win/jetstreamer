@@ -1,4 +1,4 @@
-"""Exercise the thirteenth roster and sole-writer handoff in a disposable mount namespace."""
+"""Exercise a checkpoint roster and sole-writer handoff in a disposable mount namespace."""
 
 from copy import deepcopy
 import datetime as dt
@@ -27,9 +27,9 @@ def wire_turnover(directory, head, scratch, c):
     api = runpy.run_path(str(directory / "status_cycle.py"))
     route = api["second162_route"]
     fleet = read(head)
-    previous = route.completed_twelfth(fleet)
+    previous = getattr(route, "completed_"+c.previous)(fleet)
     need(route.current(fleet) == previous and previous["producer_invocation_id"] == c.iid
-         and not route.fifth.current(fleet), "different twelfth or thirteenth wire owner")
+         and not route.fifth.current(fleet), "different predecessor or proposed wire owner")
     event = fleet["complete_active_status_receipts"]["162"]
     old = read(event)
     capture = read(c.indexes)["actual"]
@@ -42,10 +42,10 @@ def wire_turnover(directory, head, scratch, c):
     context = SimpleNamespace(fleet=fleet, now=now, stamp=now.strftime("%Y-%m-%dT%H:%M:%SZ"),
                               prior=read(fleet["authenticated_status_audit"]))
     after, extra = route.forecast(context, row, old["after_status"], old, event, api["delivery_eta"].estimate)
-    turnover = extra["private162_thirteenth_turnover"]
+    turnover = extra["private162_"+c.name+"_turnover"]
     need(extra[route.STATUS_KEY] == held and extra["producer_invocation_id"] == iid
-         and turnover["previous_receipt"] == event and turnover["completed_twelfth"] == route.TERMINAL
-         and after["phase"] == "verification", "thirteenth wire update lost the previous custody")
+         and turnover["previous_receipt"] == event and turnover["completed_"+c.previous] == route.TERMINAL
+         and after["phase"] == "verification", "checkpoint wire update lost the previous custody")
     return turnover
 
 
@@ -58,12 +58,12 @@ def prices(model, issuer, incumbent169, c):
     price = quote(model)
     need(price["fits"] and price["guard_floor"] == price["physical_disk"]["inventory"]["minimum"],
          "live physical price does not fund the next bounded 162 interval")
-    checks = dict(no_unregistered_producer=refusal(lambda: quote(model,proposal=False),"unbooked thirteenth"),
+    checks = dict(no_unregistered_producer=refusal(lambda: quote(model,proposal=False),"unbooked "+c.name),
                   insufficient_home=not quote(model,home=price["required_home"]-1)["fits"],
                   insufficient_ram=not quote(model,ram=price["required_ram"]-1)["fits"])
     foreign=deepcopy(model)
-    foreign["twelfth_162_accounting"]["owner"]["invocation_id"]="0"*32
-    checks["foreign_predecessor"] = refusal(lambda: quote(foreign),"different retained twelfth")
+    foreign[c.previous+"_162_accounting"]["owner"]["invocation_id"]="0"*32
+    checks["foreign_predecessor"] = refusal(lambda: quote(foreign),"different retained "+c.previous)
     native=read(c.indexes)
     plan=read(native["guard_plan"])
     plan_rows = read(plan["archive_inventory"])["entries"]
@@ -78,7 +78,7 @@ def prices(model, issuer, incumbent169, c):
     confirm = runpy.run_path(str(folder / "fifth162_gate_census.py"))["current_release"]
     confirm(launcher["l"], dict(fleet=model["fleet"],whole_roster=model,peers={"169":incumbent169}))
     checks["current_169_borrower"] = True
-    need(all(checks.values()), "incomplete thirteenth refusal or native checks")
+    need(all(checks.values()), "incomplete checkpoint refusal or native checks")
     return price, price, dict(plan=native["guard_plan"], separate_native_fixture=True), checks
 
 
@@ -104,7 +104,7 @@ def qualify(deploy, current):
     c, revision = deploy.c, deploy.revision
     pv, directory, price, wv, owner, active, ready = current
     need(not os.path.samefile("/proc/self/ns/mnt", "/proc/1/ns/mnt")
-         and not os.path.lexists(c.base/"split-v1"), "use a private thirteenth registration fixture")
+         and not os.path.lexists(c.base/"split-v1"), "use a private checkpoint registration fixture")
     baseline = runpy.run_path(str(directory / "capacity.py"))["complete_roster"](False, active143_for_retry=True)
     group = Path("/sys/fs/cgroup") / Path(Path("/proc/self/cgroup").read_text().strip().removeprefix("0::/"))
     limit = int((group / "memory.max").read_text())
@@ -117,15 +117,15 @@ def qualify(deploy, current):
     free = min(baseline["available_home"], fs.f_bavail*fs.f_frsize)
     need(baseline["package"] == price and baseline["writer"] == owner and loan["selected"]
          and loan["producer_max"] == 54*G and not loan["resource_credit_bytes"]
-         and baseline["twelfth_162_accounting"]["phase"] == "terminal"
-         and baseline["twelfth_162_accounting"]["owner"]["invocation_id"] == c.iid
-         and baseline["twelfth_162_accounting"]["owner"]["actor"] == c.info["previous_held"]
-         and baseline["twelfth_162_accounting"]["owner"]["terminal"] == c.closure["pid1"]
+         and baseline[c.previous+"_162_accounting"]["phase"] == "terminal"
+         and baseline[c.previous+"_162_accounting"]["owner"]["invocation_id"] == c.iid
+         and baseline[c.previous+"_162_accounting"]["owner"]["actor"] == c.info["previous_held"]
+         and baseline[c.previous+"_162_accounting"]["owner"]["terminal"] == c.closure["pid1"]
          and not any(actor["epoch"] in (162,166) for actor in baseline["base_169"]["native"]["observed_actors"])
          and limit <= 512 << 20 and int((group / "memory.swap.max").read_text()) == 0 and quota <= 2*period
          and free - booking["required"] >= 2 << 20
          and baseline["available_ram"] >= baseline["required_ram"]-loan["producer_max"]+limit+(64 << 20),
-         "occupied or underfunded thirteenth fixture")
+         "occupied or underfunded checkpoint fixture")
     subprocess.run(["/usr/bin/mount", "-t", "tmpfs", "-o", "size=96M,noswap,mode=0700", "tmpfs", "/tmp"], check=True)
     scratch = Path("/tmp")
     for parent in (shared.price.PRICE_ROOT, shared.price.WRITER_ROOT):
@@ -133,23 +133,28 @@ def qualify(deploy, current):
     proposed_price = deploy.stage("price", current, scratch)
     proposed_writer = deploy.stage("writer", current, scratch)
     pd, wd = (Path(pin["path"]).parent for pin in (proposed_price, proposed_writer))
-    model = runpy.run_path(str(pd / "capacity.py"))["complete_roster"](False, thirteenth162=True, active143_for_retry=True)
-    lane = model["thirteenth_162_accounting"]
+    model = runpy.run_path(str(pd / "capacity.py"))["complete_roster"](False, active143_for_retry=True, **{c.name+"162": True})
+    lane = model[c.name+"_162_accounting"]
     head = model["fleet"]
-    retained = [model[key] for key in ("closed_fifth_162_accounting", "fifth_162_retry_accounting",
-                                      "fifth_162_third_accounting", "sixth_162_accounting", "seventh_162_accounting", "eighth_162_accounting",
-                                      "ninth_162_accounting", "tenth_162_accounting", "eleventh_162_accounting", "twelfth_162_accounting")]
+    retained_keys = [
+        "closed_fifth_162_accounting", "fifth_162_retry_accounting", "fifth_162_third_accounting",
+        "sixth_162_accounting", "seventh_162_accounting", "eighth_162_accounting", "ninth_162_accounting",
+        "tenth_162_accounting", "eleventh_162_accounting", "twelfth_162_accounting",
+    ]
+    if c.name == "fourteenth":
+        retained_keys.append("thirteenth_162_accounting")
+    retained = [model[key] for key in retained_keys]
     need(model["package"] == proposed_price and model["writer"] == owner and head == latest_fleet()
          and lane["charged"] and lane["phase"] == "precharged" and not lane["owner"] and not lane["writer_enrolled"]
          and lane["remaining_output"] == 3*G == model["fifth162_simultaneous_runways"]["epoch162"]
          and all(row["charged"] and row["additional_home"] == 3*G+(64 << 20) and row["phase"] == "terminal"
                  and not row["resident_credit"] for row in retained)
-         and len({row["owner"]["invocation_id"] for row in retained}) == len(retained) == 10
+         and len({row["owner"]["invocation_id"] for row in retained}) == len(retained)
          and model["private_verification167"] and model["publication168_allocation"]
          and model["original_172_accounting"]["retained_home_cap"] == 288*G,
-         "thirteenth booking omits predecessor custody or incumbent work")
+         "checkpoint booking omits predecessor custody or incumbent work")
     incumbent169 = runpy.run_path(str(pd / "fifth162_runways.py"))["report169"](model, read)
-    issuer = runpy.run_path(str(pd / "thirteenth162_price.py"))
+    issuer = runpy.run_path(str(pd / (c.name+"162_price.py")))
     issuer["FIXTURE_PROFILE"] = read(c.info["previous_lease"])["profile"]
     physical, pre, post, checks = prices(model, issuer, incumbent169, c)
     handoff = deploy.proposal(wd, wv+1, owner, head, proposed_writer)
@@ -177,7 +182,7 @@ def qualify(deploy, current):
         siblings[unit] = captured
     checks["previous_162"] = handoff["terminal_private_invocations"][c.old["unit"]] == c.iid
     wire = wire_turnover(wd, head, scratch, c)
-    checks["wire_predecessor"] = wire["completed_twelfth"] == lane["previous"]["terminal"]
+    checks["wire_predecessor"] = wire["completed_"+c.previous] == lane["previous"]["terminal"]
     # Capacity providers import historical copies of some observer modules by
     # name. Run the fixture in its own interpreter so it loads the sealed
     # candidate's modules, as the real cutover CLI does.
@@ -195,7 +200,7 @@ def qualify(deploy, current):
                   runways=model["fifth162_simultaneous_runways"], lane=lane, physical_price=physical,
                   funded_prestart=pre, funded_postguard=post, checks=checks, cutover=cycle, wire_turnover=wire,
                   production_started=False)
-    receipt = save(c.base / f"THIRTEENTH162_REGISTRATION_QA_{time.time_ns()}.json", report)
+    receipt = save(c.base / f"{c.name.upper()}162_REGISTRATION_QA_{time.time_ns()}.json", report)
     deploy.validate(receipt)
     return dict(qualification=receipt, price_parent=price, writer_parent=owner, price_version=pv+1, writer_version=wv+1,
                 **{key:physical[key] for key in ("fits", "home_margin", "ram_margin", "guard_floor")})
