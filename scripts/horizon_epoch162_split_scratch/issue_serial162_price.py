@@ -34,7 +34,7 @@ def main():
         need((repo/name).read_bytes()==subprocess.check_output([*git,"show",f"{revision}:{name}"]),
              "unmerged serial 162 provider source")
     with shared.LOCK.open("rb") as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        fcntl.flock(lock,fcntl.LOCK_EX)
         pv,parent,old,wv,owner,_,ready=shared.current()
         need(pv>=83 and wv>=112 and ready.get("tenth162_interface"),"tenth 162 is not registered")
         active=read_package(parent,old["sha256"])
