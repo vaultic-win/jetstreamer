@@ -78,7 +78,7 @@ def members(pair, custody, names, intake=intake):
     return {'stage.py': stage.encode(), 'stream.py': stream.encode()}
 
 
-def main(intake=intake, finalize=None):
+def main(intake=intake, finalize=None, version=2):
     need(os.geteuid()==0 and __debug__, 'validated input preparation owner required')
     os.umask(0o077)
     repo=HERE.parents[1]
@@ -94,7 +94,7 @@ def main(intake=intake, finalize=None):
     intake.prior.persist(namefile, ('\n'.join(entries)+'\n').encode(),0o444)
     names=reference(namefile)
     intake.ROOT.mkdir(mode=0o700,exist_ok=True)
-    directory=intake.ROOT/'prefetch-source-v2'
+    directory=intake.ROOT/f'prefetch-source-v{version}'
     directory.mkdir(mode=0o700,exist_ok=True)
     files={}
     bodies = members(pair,custody,names,intake)
@@ -105,8 +105,8 @@ def main(intake=intake, finalize=None):
         compile(body,str(path),'exec')
         intake.prior.persist(path,body,0o444)
         files[name]=(path,0o444)
-    operator=seal(intake.ROOT/'input-prefetch-v2',files,intake.ROOT/'INPUT_PREFETCH_V2_PLAN.json')
-    return persist_json(intake.ROOT/'INPUT_PREFETCH_HANDOFF_V2.json',
+    operator=seal(intake.ROOT/f'input-prefetch-v{version}',files,intake.ROOT/f'INPUT_PREFETCH_V{version}_PLAN.json')
+    return persist_json(intake.ROOT/f'INPUT_PREFETCH_HANDOFF_V{version}.json',
                         dict(revision=rev,pair=pair,predecessor=custody,operator=operator))
 
 
