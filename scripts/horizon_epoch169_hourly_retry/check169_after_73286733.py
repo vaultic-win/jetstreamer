@@ -116,7 +116,7 @@ def writer_cases(writer, contract, fleet, *, key=KEY, route_type=ROUTE, transiti
         need(view==fleet, "169 projection changed signed siblings or canonical producers")
         return protected.copy(),{route_type.previous_unit:route_type.previous_iid}
     transition = functions(writer,transition_name,("native_assignments",),route=route,prior=SimpleNamespace(native_assignments=previous),
-                           checked=checked,need=need)
+                           prior_assignments=previous, checked=checked, need=need)
     parked,closed = transition.native_assignments(fleet)
     row = dict(epoch=169,phase="worker",unit=dict(Id=route_type.unit,InvocationID=held["producer_invocation_id"],MainPID="123"),
                producer_invocation_id=held["producer_invocation_id"],held_owner=tag,actor=held,guard=True,release=True,

@@ -57,7 +57,7 @@ def adapt(member, text, prior, scope, proof, *, interval, scope_pin, ancestor):
             text += (f"\ndef preceding_fleet(fleet):\n"
                      f"    return predecessor_fleet(fleet, {scope['previous_interface']!r}, {scope['previous']!r}, api())\n")
             text = exact(text, "def current(fleet):\n    l = api()", "def current(fleet):\n    fleet = preceding_fleet(fleet)\n    l = api()")
-        elif name in ("fifteenth", "sixteenth"):
+        elif name in ("fifteenth", "sixteenth", "seventeenth"):
             before = f"return predecessor_fleet(fleet, {prior['previous_interface']!r}, {prior['previous']!r}, api())"
             after = f"return predecessor_fleet(fleet, {scope['previous_interface']!r}, {scope['previous']!r}, api())"
             text = exact(text, before, after)
