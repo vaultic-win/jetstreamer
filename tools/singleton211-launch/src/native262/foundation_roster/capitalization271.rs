@@ -111,8 +111,36 @@ const TAIL_RETRY: Scope = Scope {
     ..TAIL_REPLAY
 };
 
-pub(super) const SCOPES: [&Scope; 6] = [
-    &CAPITALIZATION, &REWARD_BUDGET, &RUNTIME_COMPARISON, &RUNTIME_STREAMING, &TAIL_REPLAY, &TAIL_RETRY,
+pub(super) const CODEC_RETRY_ROOT: &str =
+    "/home/ubuntu/.jetstreamer-private/qualification-271-v1814-tail-v3";
+const CODEC_RETRY_NODE: &str =
+    "/var/lib/jetstreamer/horizon271-v1814-codec-node-e57aa2d6-v1/jetstreamer-node";
+const CODEC_RETRY_GUARD: &str = "/var/lib/jetstreamer/horizon271-v1814-tail-guard-v3/guard";
+
+const CODEC_RETRY: Scope = Scope {
+    unit: "horizon-perf-epoch271-v1814@tail-v3.service",
+    guard: "horizon-271-v1814-tail-protective-v3",
+    guard_service: "horizon-271-v1814-tail-protective-v3.service",
+    guard_binary: CODEC_RETRY_GUARD,
+    state: "/var/lib/jetstreamer/horizon271-v1814-tail-runtime-v3",
+    root: CODEC_RETRY_ROOT,
+    node: CODEC_RETRY_NODE,
+    terminal_schema: "foundation-epoch271-v1814-tail-codec-terminal-v1",
+    pid1_capture: Some((
+        "/var/lib/jetstreamer/horizon271-tail-pid1-exit-v3/evidence/pid1-exit.json",
+        "foundation-epoch271-v1814-tail-pid1-exit-v1",
+    )),
+    ..TAIL_REPLAY
+};
+
+pub(super) const SCOPES: [&Scope; 7] = [
+    &CAPITALIZATION,
+    &REWARD_BUDGET,
+    &RUNTIME_COMPARISON,
+    &RUNTIME_STREAMING,
+    &TAIL_REPLAY,
+    &TAIL_RETRY,
+    &CODEC_RETRY,
 ];
 
 const COMPARISON_KIND: &str = "europe-rooted-vote-comparison";
@@ -162,6 +190,78 @@ pub(super) fn tail_retry_terminal(n: &mut Native) -> Result<Bound> {
         "epoch 271 extraction requires the verified full replay and exact guard drain"
     );
     Ok(reference)
+}
+
+pub(super) fn codec_retry_drain(n: &mut Native) -> Result<Bound> {
+    let drain_ref = Bound::new(
+        "/var/lib/jetstreamer/horizon271-v1814-tail-instruction-failure-v1/guard-drained.json",
+        "7d31b9b600bb1c0f8fea354db3b76b12beedc3e3e209fdc9ca0ba87354fec077",
+    );
+    let drain = drain_ref.sealed()?;
+    let intent = binding(&drain["intent"])?.sealed()?;
+    let failure = binding(&intent["failure"])?.sealed()?;
+    let exit = binding(&failure["pid1_exit"])?.sealed()?;
+    let invocation = text(&drain, "invocation")?;
+    let state = n.show_fields(TAIL_RETRY.unit,
+        "Id,ActiveState,InvocationID,MainPID,ControlPID,ControlGroup,Job,Result,ExecMainStatus")?;
+    let guard = n.show_fields(TAIL_RETRY.guard_service, "ActiveState,ControlGroup,Id,Job,MainPID")?;
+    let timer = n.show_fields(&format!("{}.timer", TAIL_RETRY.guard), "ActiveState,Job")?;
+    ensure!(
+        drain["schema"] == "foundation-epoch271-failed-guard-drain-v1"
+            && drain["unit"] == TAIL_RETRY.unit
+            && drain["completed_archive"] == false
+            && failure["schema"] == "foundation-epoch271-v1814-tail-instruction-failure-v1"
+            && failure["epoch"] == 271
+            && failure["failed_conversion_slot"] == 117_247_119
+            && failure["transaction_index"] == 253
+            && failure["publication_authorized"] == false
+            && failure["archive_completion_claimed"] == false
+            && exit["producer_invocation"] == invocation
+            && exit["properties"]["InvocationID"] == invocation
+            && state == json!({"Id":TAIL_RETRY.unit,"ActiveState":"failed","InvocationID":invocation,
+                "MainPID":"0","ControlPID":"0","ControlGroup":"","Job":"","Result":"exit-code","ExecMainStatus":"1"})
+            && guard == drain["guard"]
+            && timer == json!({"ActiveState":"inactive","Job":""})
+            && !Path::new("/sys/fs/cgroup/system.slice").join(TAIL_RETRY.unit).exists()
+            && !Path::new("/sys/fs/cgroup/system.slice").join(TAIL_RETRY.guard_service).exists(),
+        "epoch 271 codec retry requires the exact failed invocation and drained guard"
+    );
+    Ok(drain_ref)
+}
+
+pub(super) fn codec_retry_inputs() -> Result<Value> {
+    let mut inputs = tail_replay_inputs()?;
+    let node_proof = Bound::new(
+        "/var/lib/jetstreamer/horizon271-codec-node-build-preparation-v1/node-acceptance.json",
+        "06bc9e2e9422f6ac192f1ddd49abc1fd99ee2fb95fa686a87c6e60726cf13a3a",
+    );
+    let guard_proof = Bound::new(
+        "/var/lib/jetstreamer/horizon271-codec-node-build-preparation-v1/guard-static-acceptance-v3.json",
+        "462b7544c4f2afe451cd041bf10294f4f52c3c16cb6b5b4e5204be9352b0a029",
+    );
+    let node = node_proof.sealed()?;
+    let guard = guard_proof.sealed()?;
+    let node_image = binding(&node["node"])?;
+    let guard_image = binding(&guard["guard"])?;
+    node_image.artifact()?;
+    guard_image.artifact()?;
+    ensure!(
+        node["schema"] == "foundation-epoch271-codec-node-acceptance-v1"
+            && node["cli_smoke_passed"] == true
+            && node["production_launch_authorized"] == false
+            && node["inherited_worker"] == inputs["worker"]
+            && node_image.path == Path::new(CODEC_RETRY.node)
+            && guard["unit"] == CODEC_RETRY.unit
+            && guard["validation"]["validated"] == true
+            && guard["producer_started"] == false
+            && guard_image.path == Path::new(CODEC_RETRY.guard_binary),
+        "epoch 271 codec retry does not bind its tested node, inherited worker and static guard"
+    );
+    inputs["node"] = json!(node_image);
+    inputs["node_proof"] = json!(node_proof);
+    inputs["guard"] = json!(guard_image);
+    inputs["guard_proof"] = json!(guard_proof);
+    Ok(inputs)
 }
 
 pub(super) fn tail_replay_inputs() -> Result<Value> {
