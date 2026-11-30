@@ -413,7 +413,7 @@ pub(super) fn capture_window266(scope: &super::window266::Window, launch_sha: &s
         pid,
         node: Path::new(scope.node),
     };
-    let timeout = if scope.is_bridge() { 14_500_000 } else { 7_300_000 };
+    let timeout = if scope.uses_retained_bootstrap() { 14_500_000 } else { 7_300_000 };
     let (_held, properties) = capture_properties(&producer, timeout)?;
     ensure!(
         reference.read()? == launch,
