@@ -28,6 +28,10 @@ def following_interval(interface_sha256):
     interval = successor_interval(previous_interface, (70_089_330, 70_096_377), BOOT_READ, reader,
                                   name="seventeenth", previous="sixteenth", bootstrap_generation="1634787226079483",
                                   terminal_generation="1634787220150770")
+    need(interface_sha256 == "a44372cb1aed125c7d2ee025d51a635a8e8ba7b3b8e64105711f3553657ffe83"
+         and interval.invocation == "7a56795d11cf4075b25c2a981fb8d8e7"
+         and interval.grant["sha256"] == "c76af18abd68d0771d2de8cc68d8d30de8dc5cf85b484e48f0b72b66ee794deb",
+         "different guarded sixteenth replay")
     return replace(interval, version_list=VERSION_LIST)
 
 
