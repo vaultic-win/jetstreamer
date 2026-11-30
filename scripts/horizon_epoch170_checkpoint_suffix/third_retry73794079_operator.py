@@ -24,6 +24,7 @@ PROGRAM = Path(__file__).resolve()
 PREVIOUS_SCOPE = old.SCOPE
 SCHEMA = 'horizon-170-third-gate-private-qualification-v1'
 EXTRA_SOURCES = ()
+PIN_GUARD_INVENTORY = False
 metadata_margin = old.metadata_margin
 FIXTURE_UNIT = 'horizon-170-third-private-'
 FIXTURE_TIME = ['--property=RuntimeMaxSec=8min']
@@ -180,6 +181,9 @@ def operator(bundle_pin,parent):
     path = old.PACKET/'control_retry170.py'
     code = old.script(path.name)
     code = once(code,'import retry_plan as plan','plan = selected_plan')
+    if PIN_GUARD_INVENTORY:
+        field = 'minimum_free_bytes=floor,maximum_root_physical_bytes=plan.CAP'
+        code = once(code,field,field+',archive_inventory=fit["physical_disk"]["inventory"]["inventory"]')
     code = once(code,old.OLD_BUNDLE,'BUNDLE = '+repr(bundle_pin))
     code = once(code,'proof["epoch169"]["iid"] == PEER_IID','qualified_check(proof,BUNDLE,parents)')
     code = code.replace('hourly170_from_73794079_retry_interface',third.READY)
