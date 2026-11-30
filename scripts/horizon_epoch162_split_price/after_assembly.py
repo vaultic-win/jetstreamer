@@ -12,6 +12,32 @@ PHASE_END = RT/'epoch143-first-hourly-20261127-v1/PHASE_170_FIRST_168_RELEASED.j
 END_SHA = 'f97355db620e55478840e20ded06943a59ac9b85a6cd3a7d348882407ea1be88'
 
 
+def check_compiler_image(core, compiler):
+    """Bind a retired image to its native unlink and continue pricing its actual allocation."""
+    directory = RT / 'root-0156-build-image-retirement-review-20261129-v1'
+    receipt = directory / 'epoch168-reader-compiler-unlink-complete.json'
+    try:
+        receipt.lstat()
+    except FileNotFoundError:
+        core.need(compiler['image_physically_funded_bytes'] == 4 * G, 'funded compiler image is missing')
+        return
+    done, _ = core.read(receipt, '907b5c1ae0cf8d4fddb0731e3a07d1f7fd15ce374976e33a2289c31d08ff997c')
+    intent, _ = core.read(directory / 'epoch168-reader-compiler-unlink-intent.json',
+                          '245c6b32543750ae47ef925d4d5b3cafbc96e9401512329aa0c10a0ac9aaf028')
+    image = Path(compiler['image_path'])
+    core.need(str(image) == intent['path'] == done['path'] and compiler['image_inode'] == intent['inode']
+              and compiler['terminal']['sha256'] == '16b0e10e77dbf48c442ca59e3bb993aab9c9cc7c38bf35a3b5ab8fc533981b20'
+              and compiler['invocation'] == 'b0c51472c443489bac4367144fb5d85c'
+              and done['removed_allocated_bytes'] == intent['allocated'] and not done['resource_credit_bytes']
+              and compiler['image_physically_funded_bytes'] == 0 and image.parent.stat().st_dev == intent['device'],
+              'different retired epoch 168 compiler or filesystem')
+    try:
+        image.lstat()
+    except FileNotFoundError:
+        return
+    raise ValueError('retired epoch 168 compiler path is occupied')
+
+
 def budget169(core, native, snapshot, operations, paid, verification, extra_home, helper):
     other, peer169, peer162 = operations
     cap = other['capacity']
@@ -22,6 +48,7 @@ def budget169(core, native, snapshot, operations, paid, verification, extra_home
     support = campaign['bound_tools']()
     core.need(support.accepted_fleet(ref) == fleet, 'different accepted funding')
     compiler = support.compiler_reservation()
+    check_compiler_image(core, compiler)
     recovery = support.recovery_reservation(compiler)
     serial = support.repeated_serial_slot(native['raw'], book)
     copier, micro = campaign['input_cost'](support), campaign['micro_cost'](support)
@@ -36,7 +63,7 @@ def budget169(core, native, snapshot, operations, paid, verification, extra_home
               verification['armed'] == paid['verification168_listener']['armed'] and
               settled['issued_input'] == copier['custody'] == paid['input170']['custody'] and
               settled['compiler_excess_ram'] == settled['concluded_copier_ram'] == G and
-              serial == paid['serial'] and compiler['terminal'] and compiler['image_physically_funded_bytes'] == 4*G and
+              serial == paid['serial'] and compiler['terminal'] and
               recovery['maximum_memory'] == paid['recovery']['maximum_memory'] == 3*G, 'funded serial slots changed')
     written = paid['fixed_HOME'] - paid['verification168_listener']['additional_home'] + verification['additional_home']
     home = rooms['remaining_home'] - written - 16*M - copier['additional_home'] - micro['retained_evidence'] - extra_home
