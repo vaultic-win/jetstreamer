@@ -5,7 +5,9 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import stat
 import struct
+import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -28,6 +30,7 @@ BOOT_READ = dict(path=str(RT / "epoch162-tenth-input-20261130-v1/TERMINAL_READ_C
                  sha256="21d9d36e874a532c9737d8c643489cb41440e61ad0e1621f91fa098094326991")
 END_READ = RT / "epoch162-eleventh-input-20261130-v1/TERMINAL_READ_COMPLETE.json"
 SUCCESS = "7ad2d189f7e94e70a38c781354912448"
+TENTH_FIRST = 70_046_941
 
 
 def inputs():
@@ -108,10 +111,65 @@ def verified_inputs():
                 terminal_witness=read(end)["receipt"], terminal_sha256=terminal["raw_archive_readback"]["sha256"])
 
 
+def bind_tenth():
+    pair = verified_inputs()
+    completion = reference(PREVIOUS / "split-v1/TERMINAL.json")
+    closed = read(completion)
+    held = read(HELD)
+    grant = read(GRANT)
+    archive = closed["archive"]
+    manifest = archive["typed_manifest"]
+    terminal = manifest["terminal"]
+    bootstrap = read(pair["bootstrap_witness"])
+    need(closed["private_checkpoint_matched"] and not closed["canonical_writes"]
+         and not closed["complete_epoch"] and not closed["resource_credit_bytes"]
+         and not closed["whole_archive_playback"] and not grant["canonical_publication_authorized"]
+         and closed["grant"] == GRANT and closed["held"] == HELD
+         and manifest["epoch"] == 162 and manifest["output_slot_start"] == TENTH_FIRST
+         and manifest["output_slot_count"] == BOOT - TENTH_FIRST + 1
+         and terminal["slot"] == BOOT and terminal["slot_complete"]
+         and terminal["bank_hash"] == bootstrap["bank"]["bank_hash"]
+         and terminal["accounts_hash"] == bootstrap["accounts_hash"]
+         and manifest["archive_sha256"] == archive["sha256"]
+         and closed["terminal_bank"]["checkpoint"][:3] == [str(BOOT),terminal["bank_hash"],terminal["accounts_hash"]],
+         "different completed tenth interval or bootstrap Bank")
+    image = Path(closed["image_path"])
+    st = image.lstat()
+    mounts = held["mounts"]
+    need(image == HOME / "epoch162-tenth-replay-20261130-v1/mutable.ext4"
+         and image.resolve(strict=True) == image and str(image) == mounts["backing"]
+         and stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and not st.st_mode & 0o222
+         and [st.st_dev,st.st_ino,st.st_size] == closed["image"] == mounts["image"]
+         and archive["kernel_backing"] == "/" + str(image.relative_to("/home/sol")),
+         "different retained tenth image")
+    witness = closed["pid1"]
+    native = subprocess.check_output(["/usr/bin/journalctl","-q","--no-pager","-o","json",
+        "--cursor="+witness["__CURSOR"],"-n","1","_PID=1","_UID=0","UNIT="+PRIOR_UNIT,
+        "INVOCATION_ID="+INVOCATION,"MESSAGE_ID="+SUCCESS], timeout=15)
+    event = json.loads(native)
+    need(all(event.get(key) == value for key,value in witness.items()), "different native tenth receipt")
+    guard = PRIOR_UNIT.replace("-qualify-", "-guard-")
+    for unit in (PRIOR_UNIT, guard, guard.removesuffix(".service")+".timer"):
+        observed = subprocess.run(["/usr/bin/systemctl","show","--all","--no-pager",
+            "-p","Id,ActiveState,Job,ControlGroup,MainPID,ControlPID","--",unit],
+            capture_output=True,text=True,timeout=15)
+        status = dict(row.split("=",1) for row in observed.stdout.splitlines())
+        need(observed.returncode in (0,4) and status["Id"] == unit and status["ActiveState"] == "inactive"
+             and not status["Job"] and not status.get("ControlGroup")
+             and status.get("ControlPID","0") == status.get("MainPID","0") == "0"
+             and not (Path("/sys/fs/cgroup/system.slice") / unit).exists(), "tenth guard or worker still holds custody")
+    return dict(pair, tenth_closure=completion)
+
+
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("mode",choices=("check","verify"))
+    cli.add_argument("mode",choices=("check","verify","bind"))
     mode = cli.parse_args().mode
     os.umask(0o077)
-    result = inputs() if mode == "check" else save(PACKET / "VERIFIED_INPUTS.json", verified_inputs())
+    if mode == "check":
+        result = inputs()
+    elif mode == "verify":
+        result = save(PACKET / "VERIFIED_INPUTS.json", verified_inputs())
+    else:
+        result = save(PACKET / "CHECKPOINT_PAIR_METADATA.json", bind_tenth())
     print(json.dumps(result,sort_keys=True))
