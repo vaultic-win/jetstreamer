@@ -148,9 +148,10 @@ def operator_test(path):
 
 
 def fixture():
+    memory_limit = (640 if bootstrap == 73820715 else 384) << 20
     group=Path("/sys/fs/cgroup")/Path("/proc/self/cgroup").read_text().strip().split(":",2)[2].lstrip("/")
     need(not os.path.samefile("/proc/self/ns/mnt","/proc/1/ns/mnt") and group.name.startswith(f"horizon-170-from{bootstrap}-fixture-")
-         and (group/"memory.max").read_text().strip()==str(384<<20) and (group/"memory.swap.max").read_text().strip()=="0"
+         and (group/"memory.max").read_text().strip()==str(memory_limit) and (group/"memory.swap.max").read_text().strip()=="0"
          and (group/"cpu.max").read_text().strip()=="100000 100000", "different private fixture limits")
     scratch=Path("/tmp")
     need("noswap" in subprocess.check_output(["findmnt","-n","-o","OPTIONS","-T",str(scratch)],text=True).strip().split(",")
@@ -159,7 +160,7 @@ def fixture():
     baseline=runpy.run_path(str(pdir/"capacity.py"))["complete_roster"](False,active143_for_retry=True)
     room=funding.physical(baseline,pdir,candidate=8<<20)
     need(baseline["writer"]==owner and baseline["package"]==previous and room["margin"]>=0
-         and baseline["ram_margin"]>=384<<20 and baseline[funding.OLD]["actor"]["phase"]=="terminal"
+         and baseline["ram_margin"]>=memory_limit and baseline[funding.OLD]["actor"]["phase"]=="terminal"
          and baseline[funding.OLD]["actor"]["invocation"]==route.IID, "metadata fixture funding changed")
     for family in (shared.PRICES,shared.WRITERS,route.ROOT):
         overlay(scratch,family)
