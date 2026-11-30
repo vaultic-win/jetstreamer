@@ -152,6 +152,32 @@ def metadata_margin(whole,quote):
     return available-max(whole['required_home'],whole['available_home']-whole['home_margin'],peer_floor)
 
 
+def dispatch_provider(api,root,registered,expected):
+    (version, directory), writer = api['current']()
+    if directory == root:
+        need(version == 77 and api['package'](root) == registered and expected in (None,registered['sha256']),
+             'original 170 price changed before dispatch')
+        return directory,registered,version
+    need(version == 78 and directory == root.with_name('issued-price-v78') and expected,
+         'supply the separately received seal for the compiler retirement price')
+    pin = api['package'](directory)
+    need(pin['sha256'] == expected, 'different successor price seal')
+    before = registration.read_package(root,registered['sha256'])
+    current = registration.read_package(directory,expected)
+    source = json.loads(current['SOURCE.json'][0])
+    prior_source = json.loads(before['SOURCE.json'][0])
+    need(source['prior_shared_price'] == registered and all(source[key] == prior_source[key] for key in
+         (registration.KEY,registration.FAILURE_KEY,registration.PREFIX+'_retry_receiver',
+          'checkpoint169_73293577_interface','closed172_compute_return','eighth162_interface','publication167')),
+         'compiler price changed the admitted 170 or sibling registrations')
+    for member in (registration.ROSTER,'after_stop.py','continuation_price.py',
+                   'checkpoint169_73293577_peer.py','closed172_compute.py'):
+        data,mode = before[member]
+        need(current[member] == (data.replace(bytes(root),bytes(directory)),mode),
+             'successor changed a guarded replay pricing component '+member)
+    return directory,pin,version
+
+
 def instrument(fixture,bundle,parents):
     name = 'qualify_p75_v106.py' if fixture else 'control_retry170.py'
     text = registration.once(script(name),OLD_BUNDLE,'BUNDLE = '+repr(bundle))
@@ -178,11 +204,15 @@ def instrument(fixture,bundle,parents):
                             'and booking["peer169"] == peer169 and incumbent_ready(ready,head,peer169,parents)')
         text = text.replace('horizon-170-retry-p75-v106-private-qualification-v1','horizon-170-retry-live169-private-qualification-v1')
     else:
+        text = registration.once(text,'self.provider = exact_package(P75,bundle["plans"]["price"])',
+            'registered = exact_package(P75,bundle["plans"]["price"])\n'
+            '        provider,self.provider,price_version = dispatch_provider(api,P75,registered,requested_price)')
+        text = registration.once(text,'((75,P75),(106,ACTIVE))','((price_version,provider),(106,ACTIVE))')
         text = registration.once(text,'self.original = runpy.run_path(str(plan.OP/"bounded_successor.py"))',
                                  'self.original = launch_api(self.provider)')
         begin = text.index('        self.receiver = runpy.run_path(')
         end = text.index('        self.scope, self.scope_ref',begin)
-        text = text[:begin]+'        self.receiver = read_receiver(P75)\n'+text[end:]
+        text = text[:begin]+'        self.receiver = read_receiver(provider)\n'+text[end:]
         text = registration.once(text,'cut = proof["native_cutover"]',
             'cut = proof["native_cutover"]\n    NEED(proof["schema"] == "horizon-170-retry-live169-private-qualification-v1"'
             ' and proof["booking"]["peer169"] == proof["epoch169"] and proof["epoch169"]["actor"] == HELD, "unqualified 169 actor")')
@@ -190,7 +220,7 @@ def instrument(fixture,bundle,parents):
             'NEED(incumbent_ready(ready,fleet,dict(iid=PEER_IID,pid=peer()["MainPID"]),parents)')
         text = text.replace('(74,75)',f'({src},{dst})').replace('(105,106)',f'({old},{new})')
         text = text.replace('prices[0] == 74:',f'prices[0] == {src}:').replace('writers[0] == 105:',f'writers[0] == {old}:')
-        text = text.replace('((75,P75),(106,ACTIVE))',f'(({dst},P75),({new},ACTIVE))')
+        text = text.replace('((price_version,provider),(106,ACTIVE))',f'((price_version,provider),({new},ACTIVE))')
         text = text.replace('issued-price-v75"',f'issued-price-v{dst}"')
     text = re.sub(r'P74|P75|V105|V106|v105|v106|cutover106',lambda m:versions[m[0]],text)
     return compile(text,str(PACKET/name),'exec'),PACKET/name
@@ -223,7 +253,7 @@ def run(args):
         return launch_fixture()
     fixture=args.action == 'fixture-worker'
     code,path=instrument(fixture,bundle,parents)
-    module = dict(globals(),__file__=str(path),__name__='qualified_170_adapter',parents=parents)
+    module = dict(globals(),__file__=str(path),__name__='qualified_170_adapter',parents=parents,requested_price=args.price_sha256)
     exec(code,module)
     if fixture:
         return module['qualify'](registration.CONTROL/f'QUALIFIED_LIVE169_{time.time_ns()}.json')
@@ -248,6 +278,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action',choices=('prepare','quote','fixture','fixture-worker','check','issue','activate','advance','start','arm','release','progress'))
     parser.add_argument('--qualification',nargs=2)
+    parser.add_argument('--price-sha256',help='controller-supplied seal for the registered P78 compiler settlement')
     result = run(parser.parse_args())
     if result is not None:
         print(json.dumps(result,indent=2),flush=True)
