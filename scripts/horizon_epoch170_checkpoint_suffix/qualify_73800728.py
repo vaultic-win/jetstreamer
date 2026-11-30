@@ -83,7 +83,9 @@ def worker(ticket):
             need(path.read_bytes() == git(REPO,"show",revision+":"+relative), "unpublished Rust input "+relative)
             compiled[relative] = reference(path)["sha256"]
         if binary.name.endswith("-tests"):
-            with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            # The allocation-window tests inspect ext4 block identities on the campaign filesystem.
+            test_root = output if binary.name == "guard-tests" else Path("/tmp")
+            with tempfile.TemporaryDirectory(dir=test_root) as tmp:
                 cmd = [str(binary),"--test-threads=1"]
                 if binary.name == "guard-tests":
                     cmd = ["/usr/bin/prlimit","--fsize=1099511627776:1099511627776","--",*cmd]

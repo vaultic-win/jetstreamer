@@ -90,8 +90,13 @@ def stage(route=adjacent):
                 directory(run, 0o555, 0, 0, dev)]
         rows.extend(directory(run / part, 0o700, 1001, 1003, dev) for part in PARTS)
         dirs = {Path(row["path"]) for row in rows}
+        artifacts = {}
+        entries = set(dirs)
+        if hasattr(route, "stage_log"):
+            artifacts["append_log"] = route.stage_log(run)
+            entries.add(Path(artifacts["append_log"]["path"]))
         for parent in dirs:
-            need(set(parent.iterdir()) == {p for p in dirs if p.parent == parent},
+            need(set(parent.iterdir()) == {p for p in entries if p.parent == parent},
                  "unexpected contents under " + str(parent))
         need(not os.path.ismount(run / "scratch"), "unexpected existing scratch mount")
         allocated = int(subprocess.check_output(["du", "-sx", "-B1", run]).split()[0])
@@ -99,7 +104,7 @@ def stage(route=adjacent):
         return save(root / "STAGED_LAYOUT.json", dict(
             predecessor=ready, source=static["source"], static_guard=static_ref, prior_layout=old_layout,
             guard_plan=static["checks"][0]["plan"], allocated=allocated, directories=rows,
-            scratch_unmounted_and_empty=True, release_created=False, no_replay_started=True))
+            scratch_unmounted_and_empty=True, release_created=False, no_replay_started=True, **artifacts))
 
 
 if __name__ == "__main__":

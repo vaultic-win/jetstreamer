@@ -1,11 +1,15 @@
 """Bind the guarded epoch 170 successor to the fifth attempt's closed Bank at 73,800,728."""
+import json
+import os
 from pathlib import Path
 import runpy
+import stat
 import subprocess
 
 import hourly170_from_73794079 as prior
 import prepare_73800728_bootstrap as restore
 from following_prepare import need, read, reference
+from ram170_workspace import identity
 
 PREVIOUS = restore.reader.ROOT
 ROOT = DEST = PREVIOUS.parent.with_name("epoch170-from-73800728-ram-20261130-v1")
@@ -66,6 +70,64 @@ def local_bootstrap(custody, endpoint):
     result = prior.preceding.shared.local_bootstrap(custody, endpoint, generation=GENERATIONS[0])
     need(result["sha256"] == verified["sha256"], "bootstrap digest changed after restore")
     return result
+
+
+def stage_log(run):
+    """Pre-create the live stdout inode in the root-owned, non-writable run directory."""
+    directory = run.lstat()
+    need(run.resolve(strict=True) == run and directory.st_uid == directory.st_gid == 0
+         and stat.S_ISDIR(directory.st_mode) and stat.S_IMODE(directory.st_mode) == 0o555,
+         "different epoch 170 run directory")
+    log = run / "producer.log"
+    if not os.path.lexists(log):
+        fd = os.open(log, os.O_CREAT | os.O_NOFOLLOW | os.O_EXCL | os.O_WRONLY, 0o600)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        fd = os.open(run, os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    info = log.lstat()
+    need(stat.S_ISREG(info.st_mode) and info.st_dev == directory.st_dev
+         and (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode), info.st_nlink, info.st_size)
+         == (0, 0, 0o600, 1, 0), "different or occupied epoch 170 append log")
+    return dict(path=str(log), identity=list(identity(info)))
+
+
+def namespace_report(unit, properties, parent, program, info, service):
+    staged = read(reference(ROOT / "STAGED_LAYOUT.json"))["append_log"]
+    log = Path(staged["path"])
+    option = "StandardOutput=append:" + str(log)
+    need(log == Path(info["run"]) / "producer.log" and stage_log(log.parent) == staged
+         and service.read_text().splitlines().count(option) == 1,
+         "service stdout differs from the staged append log")
+    anchor = "print(json.dumps(dict(scratch=scratch,"
+    need(program.count(anchor) == 1, "different namespace fixture report")
+    check = """import fcntl
+fd = os.fstat(1)
+assert identity(fd) == identity(Path(args['log']).lstat())
+assert list(identity(fd)) == args['append_log'] and fd.st_nlink == 1
+assert fcntl.fcntl(1, fcntl.F_GETFL) & os.O_APPEND
+sys.stdout = sys.stderr
+"""
+    program = program.replace(anchor, check + anchor.replace("dict(", "dict(append_log=list(identity(fd)),"))
+    info = dict(info, log=str(log), append_log=staged["identity"])
+    properties = [*properties, option, "StandardError=journal", "SyslogIdentifier=" + unit]
+    subprocess.run(["/usr/bin/systemd-run", "--wait", "--quiet", "--collect", "--service-type=exec",
+                    "--unit=" + unit, "--slice=" + parent, *("--property=" + p for p in properties),
+                    "--", "/usr/bin/python3", "-IB", "-c", program, json.dumps(info)], check=True, timeout=150)
+    journal = subprocess.check_output(["/usr/bin/journalctl", "--no-pager", "-q", "-o", "json",
+                                      "_SYSTEMD_UNIT=" + unit + ".service", "SYSLOG_IDENTIFIER=" + unit], text=True)
+    event, = [json.loads(line) for line in journal.splitlines()]
+    report = json.loads(event["MESSAGE"])
+    need(report["invocation"] == event["_SYSTEMD_INVOCATION_ID"] and event["_UID"] == "1001"
+         and event["_GID"] == "1003" and report["unit"] == unit
+         and report["append_log"] == stage_log(log.parent)["identity"] == staged["identity"],
+         "epoch 170 namespace did not reproduce the producer's append descriptor")
+    return report
 
 
 def guard_fixture(source):
