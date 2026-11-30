@@ -1,6 +1,6 @@
 """Derive the V106 observer and P75 roster for the qualified same-unit 170 retry."""
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import ast
 from hashlib import sha256
 import json
@@ -77,6 +77,11 @@ LIVE_PARENTS = Registration(
     dict(path=str(P75/"deployment-seal-receipt.json"),
          sha256="5c8a787dd74ba23696d7b60ebd916c3382db2aed683290a77dc347fcd0a6dd20"),
     73293577,
+)
+SETTLED_PARENTS = replace(
+    LIVE_PARENTS, price_version=76,
+    price_seal=dict(path=str(P75.with_name("issued-price-v76")/"deployment-seal-receipt.json"),
+                    sha256="8f6992d5e58aa41db5e1116cb784492032d3fecc6ddd61bc0c123ee287bc6a36"),
 )
 
 
@@ -191,6 +196,9 @@ def writer(parent, scope, parents=ORIGINAL_PARENTS):
          and KEY not in ready, f"different V{before} roster")
     updates = templates(parent, scope)
     transition = (HERE/"retry73794079_transition.py").read_text()
+    if parents.peer_bank == LIVE_PARENTS.peer_bank:
+        transition = once(transition, "prior.prior.publication167.ready_fields(old)",
+                          "prior.publication167.ready_fields(old)")
     transition = re.sub(r"([vV])(105|106)(?!\d)", lambda match:
                         match[1] + str(before if match[2] == '105' else after), transition)
     for name, value in (("OWNER",parents.owner),("PACKAGE",parents.writer_seal),("READY",active["ready"]["sha256"])):
@@ -311,8 +319,11 @@ if __name__ == "__main__":
     parser.add_argument("part",choices=("preview","interface","receiver","writer","price"))
     parser.add_argument("--stage",type=Path)
     parser.add_argument("--receiver-sha256")
-    parser.add_argument("--after-live169",action="store_true")
+    lineage = parser.add_mutually_exclusive_group()
+    lineage.add_argument("--after-live169",action="store_true")
+    lineage.add_argument("--after-settled172",action="store_true")
     args = parser.parse_args()
     need(args.part in ("preview","interface") or args.stage and args.stage.is_absolute(), "absolute stage required")
     need(args.part != "price" or args.receiver_sha256, "sealed receiver SHA required")
-    print(json.dumps(derive(args.stage,args.part,args.receiver_sha256,LIVE_PARENTS if args.after_live169 else ORIGINAL_PARENTS),indent=2))
+    chosen = SETTLED_PARENTS if args.after_settled172 else LIVE_PARENTS if args.after_live169 else ORIGINAL_PARENTS
+    print(json.dumps(derive(args.stage,args.part,args.receiver_sha256,chosen),indent=2))

@@ -21,7 +21,7 @@ RECEIVER = dict(path=str(registration.RECEIVER/'deployment-seal-receipt.json'),
                 sha256='171651ec212b8e71de9cbcb2315321d6ffac7066d1597febda38324f338eab27')
 SCOPE = dict(path=str(registration.CONTROL/'RETRY_WRITER_INTERFACE.json'),
              sha256='e6ae6403bb199191f79e19dead12d6a880d36c30881aecc770ad20d19e415a4a')
-PARENTS = registration.LIVE_PARENTS
+PARENTS = registration.SETTLED_PARENTS
 PEER = 'horizon-qualify-169-from-73293577-20261129-v1.service'
 IID = 'ab5081beed154caab3f733312250aacd'
 ACCOUNT = 'checkpoint_169_73293577_accounting'
@@ -47,7 +47,8 @@ def script(name):
 
 
 def binding(parents):
-    return registration.CONTROL / f'CANDIDATE_RETRY_P{parents.price_version+1}_V{parents.writer_version+1}_LIVE169.json'
+    revision = git(HERE.parents[1], 'rev-parse', 'HEAD').decode().strip()
+    return registration.CONTROL / f'CANDIDATE_RETRY_P{parents.price_version+1}_V{parents.writer_version+1}_{revision}.json'
 
 
 def prepare(parents):
