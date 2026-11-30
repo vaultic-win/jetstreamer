@@ -184,6 +184,14 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
 }
 @media (max-width:16rem) {
   .summary {grid-template-columns:minmax(0,1fr)}
+  .disk dl {flex-basis:100%;max-width:none}
+  .disk dl div {display:flex;justify-content:space-between;white-space:normal}
+  .section-head h2 {display:block;min-width:0;max-width:100%;overflow-wrap:anywhere}
+  .lane-usage {display:flex;margin-top:.2rem}
+  .lane-top {grid-template-columns:minmax(0,1fr)}
+  .lane :is(.state,.running,.epoch-age,.lane-track span,.lane-phase-progress) {
+    min-width:0;white-space:normal;overflow-wrap:anywhere
+  }
 }
 
 .occupancy {display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:.04rem .35rem;color:var(--ink);margin:.15rem 0;line-height:1.15}
