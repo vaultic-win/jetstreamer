@@ -1,9 +1,11 @@
 """Qualify the funded guard comparison and the normal writer handoff for the unreleased 169 retry."""
 from copy import deepcopy
+import json
 import os
 from pathlib import Path
 import runpy
 import subprocess
+import sys
 import time
 
 import checkpoint169_turnover as deploy
@@ -11,7 +13,7 @@ from checkpoint169_registration import need, read, shared
 from following169_fixture import repeated_projection
 from following169_retry_registration import ACCOUNT, KEY, OLD_ACCOUNT, OLD_KEY, Route, op
 from following_prepare import save
-from fixture_writer_cutover import exercise
+import fixture_writer_cutover
 from next169_first_progress import first
 from qualify_adjacent_hourly170 import overlay
 from qualify_checkpoint169 import refused
@@ -300,7 +302,15 @@ def run(contract,current,revision):
     if getattr(contract,"after_73293577",False) and "publication172" in ready:
         siblings["publication172"] = preserved172(whole["publication172_allocation"],ready["publication172"],
                                                   proposal["protected_172_publisher"])
-    cycle=exercise(scratch,save(scratch/"HANDOFF.json",proposal),active["new"],Path(active["new"]["program"]).parent,w,shared.LOCK,head)
+    # Historical capacity providers also import named observer modules. Start
+    # with the candidate writer's own imports, exactly as its production CLI does.
+    exercise_args = dict(proposal=save(scratch / "HANDOFF.json", proposal), pre=active["new"],
+                         old_dir=str(Path(active["new"]["program"]).parent), new_dir=str(w),
+                         operation_lock=str(shared.LOCK), head=head)
+    cycle = json.loads(subprocess.check_output(
+        [sys.executable, "-IB", str(fixture_writer_cutover.THIS), "exercise", str(scratch)],
+        input=json.dumps(exercise_args), text=True, timeout=120,
+    ))
     proof=dict(revision=revision,interface=contract.interface,previous=contract.previous,previous_iid=route.previous_iid,
                private_mounts=True,price_parent=parent,writer_parent=owner,writer_package=ready["package"],fleet=head,
                price_members=deploy.sealed_values(price),writer_members=deploy.sealed_values(writer),handoff=proposal,
