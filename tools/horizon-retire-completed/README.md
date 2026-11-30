@@ -35,7 +35,9 @@ The tool checks live consumers and the remaining names under the mutation lock
 at each unlink. It counts allocation once, after the last name is removed.
 Outside the private root,
 `external_bootstrap_review` supports only the exact sealed obsolete bootstrap
-file registered for each of epochs 207, 210, 246–249, 251, 257, 261 and 265. The immutable review binds
+file registered for each of epochs 205, 207, 210, 246–249, 251, 257, 261 and 265.
+The epoch 205 profile binds the sealed slot 88,991,050 copy and its inactive,
+untriggered historical consumers. The immutable review binds
 the file identity, original copy evidence and every registered consumer unit.
 Epochs 207, 210, 247–249, 251, 257, 261 and 265 also require authenticated metadata for their exact GCS
 snapshot generation. The tool hashes the local bootstrap and checks the

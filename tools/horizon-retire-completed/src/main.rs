@@ -54,6 +54,14 @@ const HOME_ROOT: &str = if cfg!(any(
     "/home/ubuntu"
 };
 const LIMIT: u64 = 16 << 20;
+const EPOCH205_TERMINAL: &str = "/var/lib/jetstreamer/horizon-terminal205-input-e94ae66-v1/snapshot-88991050-BAsq3Vn4KyLYuLqrevCL2dnE1fjLyA6NSX9qQjG7VCDp.tar.zst";
+const EPOCH205_TERMINAL_SHA: &str =
+    "1b2a41f022847dc2ba9609e5a13aadc0e79b213b5245166b06954bf8c6d9042f";
+const EPOCH205_TERMINAL_UNITS: &[&str] = &[
+    "horizon-qualify-205-capped-continuation-bounded8-v1.service",
+    "horizon-guard-205-capped-continuation-bounded8-refresh421-v1.service",
+    "horizon-qualify-205-capped-continuation-bounded8-refresh421-v1.service",
+];
 const EPOCH246_BOOTSTRAP: &str = "/var/lib/jetstreamer/horizon246-bootstrap-copy1636-work-v2/projection/bootstrap/snapshot-106271618-6LSJUywaryX8vRn53cbWqLJiTwBCCb3wnNTPevWfqtQD.tar.zst";
 const EPOCH246_BOOTSTRAP_SHA: &str =
     "c5abfce5d852b78860d22d71f1ce57f6752f45bb428257a73e037895ec6a03e7";
@@ -493,6 +501,8 @@ fn check_target(t: &Target) -> Result<()> {
                 .context("external bootstrap needs an authenticated generation lookup")?;
             let metadata: Value = serde_json::from_slice(&bound(generation, LIMIT)?)?;
             validate_cloud_source(profile, &completion, &metadata)?;
+        } else if t.epoch == 205 {
+            validate_sealed_snapshot(&t.path, EPOCH205_TERMINAL_SHA, t.identity.len, &completion)?;
         } else {
             ensure!(
                 completion["schema"]
@@ -504,7 +514,7 @@ fn check_target(t: &Target) -> Result<()> {
                 "external bootstrap differs from original copy evidence"
             );
         }
-        inactive(&review.inactive_units)?;
+        check_units(&review.inactive_units, t.epoch == 205)?;
     } else {
         ensure!(
             t.external_bootstrap_review.is_none(),
@@ -534,6 +544,9 @@ fn cloud_bootstrap(epoch: u64) -> Option<&'static CloudBootstrap> {
 }
 
 fn external_bootstrap_sha(epoch: u64, path: &Path) -> Option<&'static str> {
+    if epoch == 205 && path == Path::new(EPOCH205_TERMINAL) {
+        return Some(EPOCH205_TERMINAL_SHA);
+    }
     if epoch == 246 && path == Path::new(EPOCH246_BOOTSTRAP) {
         return Some(EPOCH246_BOOTSTRAP_SHA);
     }
@@ -545,6 +558,12 @@ fn validate_bootstrap_review(t: &Target, r: &BootstrapReview) -> Result<()> {
     let profile = cloud_bootstrap(t.epoch);
     let (schema, size, required_units): (&str, u64, &[&str]) = if let Some(profile) = profile {
         (profile.review_schema, profile.bytes, profile.inactive_units)
+    } else if t.epoch == 205 {
+        (
+            "horizon205-obsolete-terminal-snapshot-review-v1",
+            8_407_269_066,
+            EPOCH205_TERMINAL_UNITS,
+        )
     } else {
         ensure!(t.epoch == 246, "unsupported external bootstrap review");
         (
@@ -580,8 +599,7 @@ fn validate_bootstrap_review(t: &Target, r: &BootstrapReview) -> Result<()> {
     }
     Ok(())
 }
-fn validate_cloud_source(profile: &CloudBootstrap, seal: &Value, metadata: &Value) -> Result<()> {
-    let path = Path::new(profile.path);
+fn validate_sealed_snapshot(path: &Path, sha256: &str, bytes: u64, seal: &Value) -> Result<()> {
     let members = seal["members"]
         .as_array()
         .context("missing sealed members")?;
@@ -593,10 +611,15 @@ fn validate_cloud_source(profile: &CloudBootstrap, seal: &Value, metadata: &Valu
         seal["schema"] == "jetstreamer-sealed-deployment-receipt-v1"
             && seal["destination"].as_str() == path.parent().and_then(Path::to_str)
             && matching.next().is_none()
-            && member["sha256"] == profile.sha256
-            && member["bytes"] == profile.bytes,
+            && member["sha256"] == sha256
+            && member["bytes"] == bytes,
         "bootstrap is outside the original sealed deployment"
     );
+    Ok(())
+}
+
+fn validate_cloud_source(profile: &CloudBootstrap, seal: &Value, metadata: &Value) -> Result<()> {
+    validate_sealed_snapshot(Path::new(profile.path), profile.sha256, profile.bytes, seal)?;
     ensure!(
         metadata["bucket"] == "mainnet-beta-ledger-us-ny5"
             && metadata["name"] == profile.key
@@ -636,6 +659,12 @@ fn check_units(units: &[String], untriggered: bool) -> Result<()> {
                 "Job",
                 "-p",
                 "TriggeredBy",
+                "-p",
+                "Triggers",
+                "-p",
+                "WantedBy",
+                "-p",
+                "RequiredBy",
             ])
             .output()?;
         ensure!(o.status.success(), "cannot inspect unit {unit}");
@@ -647,7 +676,10 @@ fn check_units(units: &[String], untriggered: bool) -> Result<()> {
                     .lines()
                     .any(|s| s.starts_with("MainPID=") && s != "MainPID=0")
                 && s.lines().any(|s| s == "Job=")
-                && (!untriggered || s.lines().any(|s| s == "TriggeredBy=")),
+                && (!untriggered
+                    || ["TriggeredBy=", "Triggers=", "WantedBy=", "RequiredBy="]
+                        .into_iter()
+                        .all(|property| s.lines().any(|line| line == property))),
             "unit is live: {unit}"
         );
     }
@@ -1239,6 +1271,11 @@ mod tests {
     }
     #[test]
     fn external_routes_select_exact_epoch_files_and_never_metadata() {
+        assert_eq!(
+            external_bootstrap_sha(205, Path::new(EPOCH205_TERMINAL)),
+            Some(EPOCH205_TERMINAL_SHA)
+        );
+        assert!(external_bootstrap_sha(206, Path::new(EPOCH205_TERMINAL)).is_none());
         assert_eq!(
             external_bootstrap_sha(246, Path::new(EPOCH246_BOOTSTRAP)),
             Some(EPOCH246_BOOTSTRAP_SHA)
