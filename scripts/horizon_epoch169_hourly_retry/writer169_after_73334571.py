@@ -14,6 +14,45 @@ from writer169_after_73327837 import transition
 HERE = Path(__file__).resolve().parent
 
 
+def enable_resident_retry(cycle, transition_source):
+    # The current timer keeps the incumbent's exact command. New timers use
+    # the qualified build; a later writer still authenticates either image.
+    definitions = '''RESIDENT_RETRY = Path("/var/lib/jetstreamer/horizon_runtime_data/resident-rss-retry-20261130-v1/observer/jetstreamer-horizon-observe")
+RESIDENT_RETRY_SHA = "91c0a200b89bc211b16ecd51844dc13e9660b58cb54f5f4dd45a17ce0e75de02"
+RESIDENT_RETRY_SEAL = "56edcb6aa9cdf2eae99daa155ecd80395b4e5a1f3692b3c692ee3741e9524929"
+
+
+def observer_command_matches(command, ref):
+    return any(
+        f"path={path} ; argv[]={path} {ref['path']} ;" in command
+        for path in (race166.NATIVE, RESIDENT_RETRY)
+    )
+
+
+def validate_package():'''
+    cycle = change(cycle, "def validate_package():", definitions)
+    validation = '''    from evidence import raw
+    target = RESIDENT_RETRY.parent
+    image = {"path": str(RESIDENT_RETRY), "sha256": RESIDENT_RETRY_SHA}
+    seal = checked({"path": str(target / "deployment-seal-receipt.json"), "sha256": RESIDENT_RETRY_SEAL})
+    need(seal["destination"] == str(target)
+         and sum(row["name"] == RESIDENT_RETRY.name and row["sha256"] == RESIDENT_RETRY_SHA
+                 for row in seal["members"]) == 1 and bound(RESIDENT_RETRY) == image,
+         "different sealed RSS retry observer")
+    for row in checked'''
+    cycle = change(cycle, '    from evidence import raw\n    for row in checked', validation)
+    cycle = change(cycle, "'--timer-property=RemainAfterElapse=no',race166.NATIVE,ref['path'])",
+                   "'--timer-property=RemainAfterElapse=no',RESIDENT_RETRY,ref['path'])")
+    cycle = change(cycle, "str(race166.NATIVE)+' '+ref['path']+' ' in command",
+                   "observer_command_matches(command, ref)")
+    transition_source = change(
+        transition_source,
+        'str(api["race166"].NATIVE)+" "+receipt["path"]+" " in service["ExecStart"]',
+        'api["observer_command_matches"](service["ExecStart"], receipt)',
+    )
+    return cycle, transition_source
+
+
 def build(files, owner, package, active, version, contract):
     route = contract.route
     KEY, OLD_KEY = route.key, route.previous_key
@@ -51,6 +90,8 @@ def build(files, owner, package, active, version, contract):
                KEY+"_bindings.py":"".join(f"{name} = {value!r}\n" for name,value in refs.items()),
                KEY+"_provider.json":json.dumps(info["provider"],sort_keys=True)+"\n",
                f"transition_v{next_version}.py":transition(owner,package,active,version,has_172,key=KEY,old_key=OLD_KEY)}
+    if getattr(contract, "after_73361960", False):
+        changes["status_cycle.py"], changes["transition.py"] = enable_resident_retry(cycle, source("transition.py"))
     if getattr(contract, "after_73355110", False) and "seventh_hourly143_contract" in ready:
         # The seventh worker can receive its permit between the fleet sample and this cutover.
         need("eighth170_sibling143.py" in files and "seventh_hourly143.py" in files,
