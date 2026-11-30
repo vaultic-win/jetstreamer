@@ -64,6 +64,38 @@ def writer(files, old, target, number, owner, active, ready, revision):
             .replace("70_046_941 <= slot <= 70_054_025", "70_054_026 <= slot <= 70_061_148")
             .replace(previous["guard"]["sha256"], info["guard"]["sha256"]),
     }
+    before170 = source("transition_v58.py")
+    project170 = "    config = preceding170_config(fleet, config)"
+    if project170 not in before170:
+        changes["eleventh162_route.py"] += """
+
+def preceding170_config(fleet, config):
+    from evidence import BASE, bound, checked, need
+    import fifth73794079_status as current
+    import retry73794079_status as first_retry
+    row = fleet.get(current.FIELD)
+    if not row or row["interface"] != first_retry.history.INTERFACE or not row.get("native_terminal"):
+        return config
+    assigned = [item for item in config["diagnostic_replays"] if item["producer_unit"] == current.UNIT]
+    if not assigned:
+        return config
+    latest = max(BASE.glob("root*/ROOT_COMPLETE_OPERATIONAL_FLEET.json"),key=lambda p:p.stat().st_mtime_ns)
+    signed = checked(bound(latest))
+    need(fleet["observer"]==signed["observer"] and fleet["sole_next_observer"]==signed["sole_next_observer"]
+         and config==checked(signed["sole_next_observer"]) and current.INTERFACE==signed[current.FIELD]["interface"]
+         and row==first_retry.contract.require_failed(signed[first_retry.FAILED_FIELD]),
+         "unbound registered 170 observer projection")
+    live = current.retained_population(signed,config)
+    need(live["phase"]=="worker" and assigned==[live["observer_config"]] and live["release"]
+         and live["actor_ref"]==bound(current.gap.ACTOR) and live["actor"]==checked(live["actor_ref"])
+         and live["actor"]["producer_invocation_id"]==assigned[0]["expected_producer_invocation_id"]
+         ==assigned[0]["expected_controller_invocation_id"] and live["unit"]["Id"]==current.UNIT,
+         "different active 170 in the historical handoff")
+    return current.history_config(signed,config)
+"""
+        entry = "    fleet, config = successor.preceding_handoff(fleet, config)"
+        changes["transition_v58.py"] = one(before170,entry,
+            "    from eleventh162_route import preceding170_config\n"+project170+"\n"+entry)
     anchor = "    row = fleet.get(fifth.FIELD)"
     statement = "    from eleventh162_route import earlier_fleet as before_eleventh\n    fleet = before_eleventh(fleet)\n"
     # This anchor also occurs in current() checks. Patch only the earlier_fleet function.
