@@ -57,12 +57,18 @@ def build(files, owner, package, active, version, contract):
              "missing enrolled 143 census or reconciliation helper")
         name = f"transition_v{next_version}.py"
         anchor = "    active, closed = prior.native_assignments(route.legacy_fleet(fleet))"
-        changes[name] = change(changes[name], anchor, anchor + f"""
+        changes[name] = change(changes[name], anchor, "    active, closed = prior_assignments(route.legacy_fleet(fleet))")
+        changes[name] += f"""
+
+def prior_assignments(fleet):
     import seventh_hourly143
     import eighth170_sibling143
+    active, closed = prior.native_assignments(fleet)
     head = bound(max(BASE.glob("root*/ROOT_COMPLETE_OPERATIONAL_FLEET.json"), key=lambda p:p.stat().st_mtime_ns))
     eighth170_sibling143.reconcile(fleet, head, seventh_hourly143, {ready["seventh_hourly143_contract"]!r},
-                                   active, closed, checked, need)""")
+                                   active, closed, checked, need)
+    return active, closed
+"""
     need("checkpoint169_73327837_route import preceding170_handoff" in source("transition_v58.py"),
          "missing inherited epoch 170 handoff guard")
     cut = re.sub(r"(cutover|[vV])("+str(version-1)+"|"+str(version)+r")(?!\d)",
