@@ -19,10 +19,17 @@ def active_170(whole):
         return True
     units = subprocess.check_output([
         "/usr/bin/systemctl", "list-units", "--all", "--plain", "--no-legend",
-        "--type=service,timer,path", "--state=running,activating,deactivating,waiting",
+        "--type=service", "--state=running,activating,deactivating",
         "horizon-qualify-170-*", "horizon-guard-170-*", "horizon-170-*", "jetstreamer-170-*",
     ], text=True, timeout=15)
-    return bool(units.strip())
+    if units.strip():
+        return True
+    jobs = subprocess.check_output(
+        ["/usr/bin/systemctl", "list-jobs", "--plain", "--no-legend"], text=True, timeout=15,
+    )
+    return any(fields[1].startswith(("horizon-qualify-170-", "horizon-170-", "jetstreamer-170-"))
+               and fields[1].endswith(".service")
+               for line in jobs.splitlines() if len(fields := line.split()) > 1)
 
 
 def geometry(whole, legacy, phase, free, drawdown, installed, prestart=None):

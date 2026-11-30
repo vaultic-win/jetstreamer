@@ -58,8 +58,11 @@ def main():
 '''
         inline=external.replace('    serial = runpy.run_path(str(Path(__file__).with_name("serial162_price.py")))\n',"")
         inline=inline.replace('serial["active_170"]','active_170').replace('serial["geometry"]','serial_geometry')
-        program=program.replace(external,"")
-        need('def serial_geometry(' not in program,"serial policy is already bundled")
+        program=program.replace(external,"").replace(inline,"")
+        if 'def serial_geometry(' in program:
+            marker="\nimport subprocess\n\n\nRANGE_FLOOR = "
+            need(program.count(marker)==1,"unrecognized bundled 162 pricing policy")
+            program=program.split(marker,1)[0]
         helper=(HERE/"serial162_price.py").read_text().split('import subprocess\n',1)[1]
         helper=helper.replace('def geometry(', 'def serial_geometry(')
         helper=helper.replace('def need(condition, message):\n    if not condition:\n        raise ValueError(message)\n\n\n','')
