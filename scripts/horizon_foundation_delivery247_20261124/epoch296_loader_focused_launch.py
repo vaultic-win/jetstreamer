@@ -732,6 +732,15 @@ def predecessor_namespace(ops, scope, preflight, profile):
 def launch_window_266(kit, roster_ref, scope):
     """Use the existing invocation-bound startup for the sealed continuation."""
     ops = kit.ops
+    profile_path = Path(scope.profile["path"])
+    profile_mode = profile_path.lstat()
+    assert (
+        profile_path.resolve() == profile_path
+        and stat.S_ISREG(profile_mode.st_mode)
+        and profile_mode.st_uid == 0
+        and profile_mode.st_nlink == 1
+        and not profile_mode.st_mode & 0o077
+    ), f"Epoch 266 fleet reconciliation requires a private profile: {profile_path}"
     preflight = ops.bound(scope.preflight)
     hourly = SIBLING_GUARD_WINDOWS_266.get(scope.unit)
     if hourly is not None:
