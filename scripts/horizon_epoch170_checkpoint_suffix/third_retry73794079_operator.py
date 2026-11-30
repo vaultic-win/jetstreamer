@@ -113,6 +113,16 @@ def receive_test(provider,token):
                 bootstrap=scope['bootstrap'],last=scope['last'],worker_started=False)
 
 
+def cutover_trial(staging,proposal,pre,old_dir,new_dir,operation_lock,head):
+    # The pricer intentionally imports the independent sealed observer. Run the
+    # writer fixture in a clean interpreter, as the deployed writer will run.
+    arguments = dict(proposal=proposal,pre=pre,old_dir=str(old_dir),new_dir=str(new_dir),
+                     operation_lock=str(operation_lock),head=head)
+    output = subprocess.check_output([sys.executable,'-IB',str(HERE/'fixture_writer_cutover.py'),
+        'exercise',str(staging)],input=json.dumps(arguments),text=True,timeout=130)
+    return json.loads(output)
+
+
 def fixture_program(bundle_pin,parent):
     path = old.PACKET/'qualify_p75_v106.py'
     code = old.script(path.name)
@@ -142,6 +152,7 @@ def fixture_program(bundle_pin,parent):
         ancestor_ready=ancestor_ready,peer_identity=lambda w:planner.peer(w,parent),price_probe=price_probe,
         native_path=reference(planner.source_plan().OP/'bounded_successor.py'))
     exec(compile(code,str(path),'exec'),env)
+    env['exercise'] = cutover_trial
     return env
 
 
