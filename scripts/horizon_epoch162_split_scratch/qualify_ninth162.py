@@ -2,17 +2,19 @@
 
 from copy import deepcopy
 import datetime as dt
+import json
 import os
 from pathlib import Path
 import runpy
 import subprocess
+import sys
 import time
 from types import SimpleNamespace
 
 import ninth162_turnover as deploy
 from ninth162_turnover import INDEX, INTERFACE, PREVIOUS_INTERFACE, BASE, DATA, INVOCATION, UNIT
 from ninth162_turnover import latest_fleet, need, read, save, sealed_values, shared
-from fixture_writer_cutover import exercise
+import fixture_writer_cutover
 from qualify_adjacent_hourly170 import overlay
 from qualify_fifth162_retry import compare_assignments, refusal
 
@@ -155,8 +157,16 @@ def qualify(current, revision):
     checks["previous_162"] = handoff["terminal_private_invocations"][read(PREVIOUS_INTERFACE)["unit"]] == INVOCATION
     wire = wire_turnover(wd, head, scratch)
     checks["wire_predecessor"] = wire["completed_eighth"] == lane["previous"]["terminal"]
-    cycle = exercise(scratch, save(scratch / "HANDOFF.json", handoff), active["new"],
-                     Path(active["new"]["program"]).parent, wd, shared.LOCK, head)
+    # Capacity providers import historical copies of some observer modules by
+    # name. Run the fixture in its own interpreter so it loads the sealed
+    # candidate's modules, as the real cutover CLI does.
+    exercise_args = dict(proposal=save(scratch / "HANDOFF.json", handoff), pre=active["new"],
+                         old_dir=str(Path(active["new"]["program"]).parent), new_dir=str(wd),
+                         operation_lock=str(shared.LOCK), head=head)
+    cycle = json.loads(subprocess.check_output(
+        [sys.executable, "-IB", str(fixture_writer_cutover.THIS), "exercise", str(scratch)],
+        input=json.dumps(exercise_args), text=True, timeout=120,
+    ))
     report = dict(revision=revision, interface=INTERFACE, indexes=INDEX, fleet=head, private_mounts=True,
                   price_parent=price, writer_parent=owner, writer_parent_package=ready["package"],
                   price_members=sealed_values(proposed_price), writer_members=sealed_values(proposed_writer),

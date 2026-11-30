@@ -216,4 +216,10 @@ if __name__=='__main__':
     mode,where,*rest=sys.argv[1:]
     if mode=='hold': hold(Path(where),rest[0])
     elif mode=='manager': manager(Path(where),rest)
+    elif mode=='exercise':
+        need(not rest, 'unexpected fixture exercise arguments')
+        args=json.load(sys.stdin)
+        result=exercise(Path(where),args['proposal'],args['pre'],Path(args['old_dir']),Path(args['new_dir']),
+                        Path(args['operation_lock']),args['head'])
+        print(json.dumps(result,sort_keys=True))
     else: raise ValueError('unknown fixture operation')

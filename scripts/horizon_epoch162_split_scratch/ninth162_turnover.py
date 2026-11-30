@@ -31,6 +31,7 @@ def source_revision():
              "ninth162_writer.py", "ninth162_scope.py", "ninth162_operator.py", "qualify_ninth162_indexes.py",
              "sixth162_packages.py", "eighth162_packages.py")
     paths = [str((HERE / name).relative_to(repo)) for name in names]
+    paths.append("scripts/horizon_epoch170_checkpoint_suffix/fixture_writer_cutover.py")
     rev = git(repo, "log", "-1", "--format=%H", "HEAD", "--", *paths).decode().strip()
     git(repo, "merge-base", "--is-ancestor", rev, "origin/account-updates")
     for path in paths:
