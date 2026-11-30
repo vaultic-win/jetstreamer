@@ -9,7 +9,8 @@ import sys
 
 from standalone_current167 import derive, enrollment, latest_fleet, need, read, shared
 from standalone167 import REPO, member_values
-from fixture167 import exercise, fixture_limit, private_overlay
+from fixture167 import fixture_limit, private_overlay
+from fixture_writer_cutover import THIS as CUTOVER_FIXTURE
 from following_prepare import git, reference, save, seal
 from stage_adjacent_hourly170 import persist_members
 from resume167_price import measure
@@ -201,7 +202,13 @@ def qualify(current, revision, config):
          and ready["publication167"] == prior_ready["publication167"] | config | dict(original_actor=enrollment.ORIGINAL_ACTOR)
          and ready["protected_167_publisher"]["actor"] == enrollment.ORIGINAL_ACTOR,
          "different protected actor or qualified writer enrollment")
-    cutover = exercise(temp, save(temp / "HANDOFF.json", ready), active["new"], old, wnew, shared.LOCK, head)
+    # The previous and candidate prices import their own sealed observer
+    # modules. Start the cutover fixture with a fresh import cache.
+    inputs = dict(proposal=save(temp / "HANDOFF.json", ready), pre=active["new"],
+                  old_dir=str(old), new_dir=str(wnew), operation_lock=str(shared.LOCK), head=head)
+    cutover = json.loads(subprocess.check_output(
+        [sys.executable, "-IB", str(CUTOVER_FIXTURE), "exercise", str(temp)],
+        input=json.dumps(inputs), text=True, timeout=125))
     need(cutover["exact_cli_exit"] == 0 and cutover["fixture_lock_transferred"]
          and not cutover["production_lock_transferred"], "staged 167 writer qualification failed")
     return dict(schema="horizon-current-reader-167-registration-qualification-v1",

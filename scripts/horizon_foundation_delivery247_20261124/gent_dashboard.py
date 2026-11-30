@@ -129,7 +129,27 @@ def eta_rows(fleet, sample):
 
 def run_start(producer):
     stamp = re.search(r"start_time=\[[A-Za-z]{3} (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) UTC\]", producer["ExecStart"])
-    return datetime.fromisoformat(stamp[1]).replace(tzinfo=UTC) if stamp else None
+    if stamp:
+        return datetime.fromisoformat(stamp[1]).replace(tzinfo=UTC)
+    # A daemon reload can clear ExecStart's execution history while the invocation
+    # stays live. The manager's start event still binds its original clock.
+    unit = producer["Id"]
+    invocation = producer["InvocationID"]
+    if not re.fullmatch(r"[0-9a-f]{32}", invocation):
+        return None
+    try:
+        raw = subprocess.check_output([
+            "/usr/bin/journalctl", "-b", "--no-pager", "-o", "json",
+            "_PID=1", "_UID=0", f"UNIT={unit}", f"INVOCATION_ID={invocation}",
+            "MESSAGE_ID=39f53479d3a045ac8e11786248231fbf",
+        ], timeout=5)
+        event = json.loads(raw)
+        if event["UNIT"] == unit and event["INVOCATION_ID"] == invocation:
+            seconds, micros = divmod(int(event["__REALTIME_TIMESTAMP"]), 1_000_000)
+            return datetime.fromtimestamp(seconds, UTC).replace(microsecond=micros)
+    except (subprocess.SubprocessError, ValueError, KeyError, OverflowError, OSError):
+        return None
+    return None
 
 
 def sample_work(active, observer):
