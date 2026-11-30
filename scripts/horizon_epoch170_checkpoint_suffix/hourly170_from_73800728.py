@@ -9,7 +9,6 @@ import subprocess
 import hourly170_from_73794079 as prior
 import prepare_73800728_bootstrap as restore
 from following_prepare import need, read, reference
-from ram170_workspace import identity
 
 PREVIOUS = restore.reader.ROOT
 ROOT = DEST = PREVIOUS.parent.with_name("epoch170-from-73800728-ram-20261130-v1")
@@ -94,7 +93,9 @@ def stage_log(run):
     need(stat.S_ISREG(info.st_mode) and info.st_dev == directory.st_dev
          and (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode), info.st_nlink, info.st_size)
          == (0, 0, 0o600, 1, 0), "different or occupied epoch 170 append log")
-    return dict(path=str(log), identity=list(identity(info)))
+    # The full-fleet reader loads a separately sealed module with this basename.
+    workspace = runpy.run_path(str(Path(__file__).with_name("ram170_workspace.py")))
+    return dict(path=str(log), identity=list(workspace["identity"](info)))
 
 
 def namespace_report(unit, properties, parent, program, info, service):

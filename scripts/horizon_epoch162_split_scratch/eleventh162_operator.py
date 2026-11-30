@@ -68,30 +68,35 @@ def derive():
          and scope["unit"] == UNIT and (scope["first_slot"], scope["last_slot"]) == (BOOT + 1, LAST)
          and scope["native_guard_validation"] == reference(STATIC) and scope["first_hourly_guard"] == proof["guard"],
          "different qualified eleventh scope")
+    members = derive_members(PRIOR_PACKAGE, prior, scope, proof, adapt)
+    return prior, scope, proof, members
+
+
+def derive_members(prior_package, prior, scope, proof, adapter):
     package = bind(prior["provider"])
-    need(package["destination"] == str(PRIOR_PACKAGE), "different predecessor reader package")
+    need(package["destination"] == str(prior_package), "different predecessor reader package")
     members = {}
     for row in package["members"]:
         name = row["name"]
         if not name.endswith(".py"):
             continue
-        old = PRIOR_PACKAGE / name
-        need(old.parent == PRIOR_PACKAGE and reference(old)["sha256"] == row["sha256"],
+        old = prior_package / name
+        need(old.parent == prior_package and reference(old)["sha256"] == row["sha256"],
              "changed predecessor operator source")
-        text = adapt(name, old.read_text(), prior, scope, proof)
+        text = adapter(name, old.read_text(), prior, scope, proof)
         compile(text, name, "exec")
         members[name] = text.encode()
     need(set(members) == {"layout.py", "close.py", "status162.py", "terminal_bank.py",
                           "launch.py", "fifth162_gate_census.py", "held162_outcome.py"},
-         "unexpected eleventh operator source set")
-    return prior, scope, proof, members
+         "unexpected predecessor operator source set")
+    return members
 
 
-def merged_source():
+def merged_source(extra_paths=()):
     repo = HERE.parents[1]
     git = ["/usr/bin/git", "-c", "safe.directory=" + str(repo), "-C", str(repo)]
     paths = [str((HERE / name).relative_to(repo)) for name in (
-        "eleventh162_operator.py", "eleventh162_scope.py", "eleventh162_source.py", "second_interval.py", "third_inputs.py", "third_interval.py")]
+        "eleventh162_operator.py", "eleventh162_scope.py", "eleventh162_source.py", "second_interval.py", "third_inputs.py", "third_interval.py", *extra_paths)]
     revision = subprocess.check_output([*git, "log", "-1", "--format=%H", "HEAD", "--", *paths],
                                        text=True).strip()
     subprocess.run([*git, "merge-base", "--is-ancestor", revision, "origin/account-updates"], check=True)
@@ -101,37 +106,41 @@ def merged_source():
     return revision
 
 
-def prepare(prior, scope, proof, members):
-    revision = merged_source()
-    save = runpy.run_path(str(PRIOR_PACKAGE / "layout.py"))["save"]
-    stage = BASE / "operator-source-v1"
+def prepare(prior, scope, proof, members, *, base=BASE, prior_package=PRIOR_PACKAGE, interface=INTERFACE,
+            unit=UNIT, field=FIELD, last=LAST, extra_paths=()):
+    revision = merged_source(extra_paths)
+    pkg = base / "operator-54-v1"
+    scope_path = base / "SCOPE_54.json"
+    static = base / "static-proof-v1/NATIVE_GUARD_VALIDATED.json"
+    save = runpy.run_path(str(prior_package / "layout.py"))["save"]
+    stage = base / "operator-source-v1"
     stage.mkdir(mode=0o700, exist_ok=True)
     for name, body in members.items():
         save(stage / name, body)
     origin = stage / "ORIGIN.json"
-    save(origin, dict(revision=revision, previous=prior["provider"], scope=reference(SCOPE), verified_static=reference(STATIC)))
+    save(origin, dict(revision=revision, previous=prior["provider"], scope=reference(scope_path), verified_static=reference(static)))
     names = sorted([*members, origin.name])
-    deployed = seal({name: (stage / name, 0o444) for name in names}, PKG, save, plan_root=BASE)
-    layout = runpy.run_path(str(PKG / "layout.py"))
-    status = runpy.run_path(str(PKG / "status162.py"))
-    terminal = runpy.run_path(str(PKG / "terminal_bank.py"))
+    deployed = seal({name: (stage / name, 0o444) for name in names}, pkg, save, plan_root=base)
+    layout = runpy.run_path(str(pkg / "layout.py"))
+    status = runpy.run_path(str(pkg / "status162.py"))
+    terminal = runpy.run_path(str(pkg / "terminal_bank.py"))
     guard = bind(proof["cases"][0]["plan"])
     need(layout["scope"]() == scope and layout["sources"]() == scope["profile"]["readonly_projections"]
          and layout["profile"](36) == bind(scope["previous_lease"])["profile"]
          and layout["guard_plan"](guard["invocation_id"], guard["minimum_free_bytes"]) == guard
-         and layout["UNIT"] == status["api"]().UNIT == terminal["UNIT"] == UNIT
-         and layout["PKG"] == PKG and status["PKG"] == PKG
-         and runpy.run_path(str(PKG/"launch.py"))["SEAL"] == PKG/"deployment-seal-receipt.json"
-         and status["FIELD"] == FIELD and terminal["TARGET"] == LAST
+         and layout["UNIT"] == status["api"]().UNIT == terminal["UNIT"] == unit
+         and layout["PKG"] == pkg and status["PKG"] == pkg
+         and runpy.run_path(str(pkg/"launch.py"))["SEAL"] == pkg/"deployment-seal-receipt.json"
+         and status["FIELD"] == field and terminal["TARGET"] == last
          and terminal["WITNESS"] == Path(scope["terminal"]["terminal_witness"]["path"]),
-         "different eleventh producer, guard, observation or terminal route")
-    return save(BASE / "INTERFACE_54.json", dict(
-        operator_revision=revision, provider=deployed, scope=reference(SCOPE), reader=reference(PKG / "status162.py"),
-        unit=UNIT, field=FIELD, first_slot=scope["first_slot"], last_slot=scope["last_slot"],
-        previous=scope["previous"], previous_interface=INTERFACE, previous_held=scope["previous_held"],
+         "different checkpoint producer, guard, observation or terminal route")
+    return save(base / "INTERFACE_54.json", dict(
+        operator_revision=revision, provider=deployed, scope=reference(scope_path), reader=reference(pkg / "status162.py"),
+        unit=unit, field=field, first_slot=scope["first_slot"], last_slot=scope["last_slot"],
+        previous=scope["previous"], previous_interface=interface, previous_held=scope["previous_held"],
         previous_grant=scope["previous_grant"], previous_lease=scope["previous_lease"],
         kernel_qualification=scope["kernel_qualification"], gate=proof["hold"], guard=proof["guard"],
-        guard_validation=reference(STATIC), bootstrap=scope["bootstrap"], terminal=scope["terminal"]), 0o400)
+        guard_validation=reference(static), bootstrap=scope["bootstrap"], terminal=scope["terminal"]), 0o400)
 
 
 if __name__ == "__main__":

@@ -35,7 +35,7 @@ INTERVALS = tuple(
 )
 
 
-def overlap_history(paths=INTERVALS):
+def overlap_history(paths=INTERVALS, boundary=BOUNDARY):
     intervals = []
     maximum = 0
     for path in paths:
@@ -65,13 +65,13 @@ def overlap_history(paths=INTERVALS):
         micros = int(end["__MONOTONIC_TIMESTAMP"]) - int(start["__MONOTONIC_TIMESTAMP"])
         need(micros > 0, "invalid 162 interval duration")
         seconds = math.ceil(micros / 1_000_000)
-        scaled = max(seconds, math.ceil(seconds * (BOUNDARY[1] - BOUNDARY[0]) / (last - first)))
+        scaled = max(seconds, math.ceil(seconds * (boundary[1] - boundary[0]) / (last - first)))
         maximum = max(maximum, scaled)
         intervals.append(dict(bootstrap_slot=first, terminal_slot=last, terminal=pin,
                               unit=unit, invocation=invocation, seconds=seconds,
                               start_cursor=start["__CURSOR"], exit_cursor=end["__CURSOR"]))
     return dict(seconds=math.ceil(maximum / 300) * 300,
-                positions=BOUNDARY[1] - BOUNDARY[0], comparisons=intervals)
+                positions=boundary[1] - boundary[0], comparisons=intervals)
 
 
 def auxiliaries(core, q):
@@ -98,7 +98,7 @@ def auxiliaries(core, q):
     return claims
 
 
-def calculate(physical, q, profile, *, held_invocation=None):
+def calculate(physical, q, profile, *, held_invocation=None, unit=UNIT, boundary=BOUNDARY, predecessor=None):
     with physical.open("rb") as artifact:
         need(file_digest(artifact, "sha256").hexdigest() == PHYSICAL_SHA256,
              "different shared physical model")
@@ -109,8 +109,13 @@ def calculate(physical, q, profile, *, held_invocation=None):
          and profile["scratch_bytes"] == 36 * GIB and profile["producer_cpu_micros"] == 2_000_000
          and profile["guard_cpu_micros"] == 1_000_000,
          "different capped 162 profile")
-    comparison = overlap_history()
-    need(comparison["comparisons"][-1]["terminal_slot"] == BOUNDARY[0], "unclosed tenth interval")
+    paths = INTERVALS
+    if predecessor is not None:
+        path = Path(predecessor["path"])
+        need(reference(path) == predecessor, "different preceding checkpoint closure")
+        paths = (*paths, path)
+    comparison = overlap_history(paths, boundary)
+    need(comparison["comparisons"][-1]["terminal_slot"] == boundary[0], "unclosed preceding interval")
     now = time.time()
     need(0 <= now-q["recorded_unix_seconds"] <= 90 and not q["preparation_only"]
          and not q["resource_credit_bytes"] and q["available_ram"] - q["required_ram"] == q["ram_margin"],
@@ -121,7 +126,7 @@ def calculate(physical, q, profile, *, held_invocation=None):
     need(len({row["epoch"] for row in census}) == len(census), "overlapping native replay owners")
     active, candidate = [], CANDIDATE
     own = [row for row in census if row["epoch"] == 162]
-    need(not own if held_invocation is None else len(own) == 1 and own[0]["unit"] == UNIT
+    need(not own if held_invocation is None else len(own) == 1 and own[0]["unit"] == unit
          and own[0]["invocation_id"] == held_invocation, "unexpected active 162 claim")
     for row in census:
         measured = core["live_budget"](row, q, fleet, now, comparison["seconds"])
@@ -138,5 +143,5 @@ def calculate(physical, q, profile, *, held_invocation=None):
     return dict(guard_floor=own_floor, live_floor=admission_floor, required_home=required,
                 available_home=available, home_margin=available-required, candidate=candidate,
                 active=active, auxiliaries=claims, inventory=inventory, overlap=comparison,
-                source_revision=PHYSICAL_REVISION, range=BOUNDARY,
+                source_revision=PHYSICAL_REVISION, range=boundary,
                 fits=bool(available >= required and q["ram_margin"] >= 0))
