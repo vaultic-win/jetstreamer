@@ -1,6 +1,7 @@
 """Bind the eleventh epoch 162 source to the actual tenth checkpoint and compact range."""
 
 import argparse
+from dataclasses import dataclass
 from hashlib import sha256
 import json
 import os
@@ -33,17 +34,53 @@ SUCCESS = "7ad2d189f7e94e70a38c781354912448"
 TENTH_FIRST = 70_046_941
 
 
-def inputs():
-    prior, held, grant = map(read, (SCOPE, HELD, GRANT))
-    need(prior["unit"] == held["producer_unit"] == PRIOR_UNIT and prior["last_slot"] == BOOT
-         and held["producer_invocation_id"] == grant["iid"] == INVOCATION and grant["held"] == HELD,
-         "different tenth interval custody")
-    boot_read = read(BOOT_READ)
+@dataclass(frozen=True)
+class CheckpointInterval:
+    name: str
+    previous: str
+    previous_first: int
+    boot: int
+    last: int
+    invocation: str
+    source: dict
+    scope: dict
+    held: dict
+    grant: dict
+    boot_read: dict
+    bootstrap_generation: str
+    terminal_generation: str
+    bank_schema: str
+
+    @property
+    def predecessor(self):
+        return Path(self.scope["path"]).parent
+
+    @property
+    def packet(self):
+        return Path(self.source["path"]).parent
+
+    @property
+    def unit(self):
+        return f"horizon-qualify-162-{self.previous}-replay-20261130-v1.service"
+
+
+ELEVENTH = CheckpointInterval("eleventh", "tenth", TENTH_FIRST, BOOT, LAST, INVOCATION,
+                              SOURCE, SCOPE, HELD, GRANT, BOOT_READ,
+                              "1634787243872607", "1634787239959337", SCHEMA)
+
+
+def inputs(interval=ELEVENTH):
+    first = interval.boot + 1
+    prior, held, grant = map(read, (interval.scope, interval.held, interval.grant))
+    need(prior["unit"] == held["producer_unit"] == interval.unit and prior["last_slot"] == interval.boot
+         and held["producer_invocation_id"] == grant["iid"] == interval.invocation and grant["held"] == interval.held,
+         "different predecessor interval custody")
+    boot_read = read(interval.boot_read)
     boot = boot_read["source"]
-    source = read(SOURCE)
+    source = read(interval.source)
     end = source["terminal"]
-    need(source["epoch"] == 162 and (source["first"], source["last"]) == (FIRST,LAST)
-         and (boot["generation"],end["generation"]) == ("1634787243872607","1634787239959337"),
+    need(source["epoch"] == 162 and (source["first"], source["last"]) == (first,interval.last)
+         and (boot["generation"],end["generation"]) == (interval.bootstrap_generation, interval.terminal_generation),
          "different generation-pinned checkpoint pair")
     catalog = Path(VERSION_LIST["path"])
     need(reference(catalog) == VERSION_LIST, "versioned catalog changed")
@@ -53,9 +90,9 @@ def inputs():
         line = line.strip()
         if line.startswith(prefix) and ".tar.zst#" in line:
             boundary = line[len(prefix):].split("-",1)[0]
-            if boundary.isdecimal() and BOOT <= int(boundary) <= LAST:
+            if boundary.isdecimal() and interval.boot <= int(boundary) <= interval.last:
                 candidates.append((int(boundary),line))
-    need(sorted(candidates) == [(BOOT,boot["storage_url"]),(LAST,end["storage_url"])],
+    need(sorted(candidates) == [(interval.boot,boot["storage_url"]),(interval.last,end["storage_url"])],
          "different hourly catalog continuity")
     resident = read(prior["original_inodes"])
     for row in resident["originals"]:
@@ -68,19 +105,19 @@ def inputs():
     need(identity(index) == coverage["source_identity"] and len(raw) == 432000 * 12
          and sha256(raw).hexdigest() == expected == coverage["independent_raw_sha256"],
          "different epoch 162 source index")
-    offset = (FIRST - 162 * 432000) * 12
-    positions = LAST - FIRST + 1
+    offset = (first - 162 * 432000) * 12
+    positions = interval.last - first + 1
     rows = raw[offset:offset + positions * 12]
-    entries = [(i,start,length) for i,(start,length) in enumerate(struct.iter_unpack("<QI",rows), FIRST) if length]
+    entries = [(i,start,length) for i,(start,length) in enumerate(struct.iter_unpack("<QI",rows), first) if length]
     length = sum(length for _,_,length in entries)
     need(len(rows) == positions * 12 and positions == source["positions"]
-         and len(entries) == source["encoded_positions"] and (entries[0][0],entries[-1][0]) == (FIRST,LAST)
+         and len(entries) == source["encoded_positions"] and (entries[0][0],entries[-1][0]) == (first,interval.last)
          and all(a[1] + a[2] <= b[1] for a,b in zip(entries,entries[1:]))
          and length == source["indexed_bytes"] and sha256(rows).hexdigest() == source["interval_sha256"],
-         "different eleventh interval coverage")
-    return dict(schema="horizon-162-eleventh-source-v1", epoch=162, first=FIRST, last=LAST,
-                positions=positions, bootstrap=boot, terminal=end, source=SOURCE, bootstrap_read=BOOT_READ,
-                prior_held=HELD, prior_grant=GRANT, prior_scope=SCOPE, version_list=VERSION_LIST,
+         "different checkpoint interval coverage")
+    return dict(schema=f"horizon-162-{interval.name}-source-v1", epoch=162, first=first, last=interval.last,
+                positions=positions, bootstrap=boot, terminal=end, source=interval.source, bootstrap_read=interval.boot_read,
+                prior_held=interval.held, prior_grant=interval.grant, prior_scope=interval.scope, version_list=VERSION_LIST,
                 resident=prior["original_inodes"], source_index=reference(index),
                 source_index_manifest=coverage["manifest"], encoded_positions=len(entries),
                 indexed_bytes=length, skipped_positions=positions-len(entries),
@@ -100,23 +137,23 @@ def verify_bank(pin, source, slot):
     return witness
 
 
-def verified_inputs():
-    pair = inputs()
-    bootstrap = verify_bank(BOOT_READ, pair["bootstrap"], BOOT)
-    end = reference(END_READ)
-    terminal = verify_bank(end, pair["terminal"], LAST)
-    need(terminal["schema"] == SCHEMA, "different independent Bank reader")
-    return dict(pair, bootstrap_witness=read(BOOT_READ)["receipt"],
+def verified_inputs(interval=ELEVENTH):
+    pair = inputs(interval)
+    bootstrap = verify_bank(interval.boot_read, pair["bootstrap"], interval.boot)
+    end = reference(RT / interval.packet.name / "TERMINAL_READ_COMPLETE.json")
+    terminal = verify_bank(end, pair["terminal"], interval.last)
+    need(terminal["schema"] == interval.bank_schema, "different independent Bank reader")
+    return dict(pair, bootstrap_witness=read(interval.boot_read)["receipt"],
                 bootstrap_sha256=bootstrap["raw_archive_readback"]["sha256"], terminal_read=end,
                 terminal_witness=read(end)["receipt"], terminal_sha256=terminal["raw_archive_readback"]["sha256"])
 
 
-def bind_tenth():
-    pair = verified_inputs()
-    completion = reference(PREVIOUS / "split-v1/TERMINAL.json")
+def bind_previous(interval):
+    pair = verified_inputs(interval)
+    completion = reference(interval.predecessor / "split-v1/TERMINAL.json")
     closed = read(completion)
-    held = read(HELD)
-    grant = read(GRANT)
+    held = read(interval.held)
+    grant = read(interval.grant)
     archive = closed["archive"]
     manifest = archive["typed_manifest"]
     terminal = manifest["terminal"]
@@ -124,32 +161,32 @@ def bind_tenth():
     need(closed["private_checkpoint_matched"] and not closed["canonical_writes"]
          and not closed["complete_epoch"] and not closed["resource_credit_bytes"]
          and not closed["whole_archive_playback"] and not grant["canonical_publication_authorized"]
-         and closed["grant"] == GRANT and closed["held"] == HELD
-         and manifest["epoch"] == 162 and manifest["output_slot_start"] == TENTH_FIRST
-         and manifest["output_slot_count"] == BOOT - TENTH_FIRST + 1
-         and terminal["slot"] == BOOT and terminal["slot_complete"]
+         and closed["grant"] == interval.grant and closed["held"] == interval.held
+         and manifest["epoch"] == 162 and manifest["output_slot_start"] == interval.previous_first
+         and manifest["output_slot_count"] == interval.boot - interval.previous_first + 1
+         and terminal["slot"] == interval.boot and terminal["slot_complete"]
          and terminal["bank_hash"] == bootstrap["bank"]["bank_hash"]
          and terminal["accounts_hash"] == bootstrap["accounts_hash"]
          and manifest["archive_sha256"] == archive["sha256"]
-         and closed["terminal_bank"]["checkpoint"][:3] == [str(BOOT),terminal["bank_hash"],terminal["accounts_hash"]],
-         "different completed tenth interval or bootstrap Bank")
+         and closed["terminal_bank"]["checkpoint"][:3] == [str(interval.boot),terminal["bank_hash"],terminal["accounts_hash"]],
+         "different completed predecessor interval or bootstrap Bank")
     image = Path(closed["image_path"])
     st = image.lstat()
     mounts = held["mounts"]
-    need(image == HOME / "epoch162-tenth-replay-20261130-v1/mutable.ext4"
+    need(image == HOME / interval.predecessor.name / "mutable.ext4"
          and image.resolve(strict=True) == image and str(image) == mounts["backing"]
          and stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and not st.st_mode & 0o222
          and [st.st_dev,st.st_ino,st.st_size] == closed["image"] == mounts["image"]
          and archive["kernel_backing"] == "/" + str(image.relative_to("/home/sol")),
-         "different retained tenth image")
+         "different retained predecessor image")
     witness = closed["pid1"]
     native = subprocess.check_output(["/usr/bin/journalctl","-q","--no-pager","-o","json",
-        "--cursor="+witness["__CURSOR"],"-n","1","_PID=1","_UID=0","UNIT="+PRIOR_UNIT,
-        "INVOCATION_ID="+INVOCATION,"MESSAGE_ID="+SUCCESS], timeout=15)
+        "--cursor="+witness["__CURSOR"],"-n","1","_PID=1","_UID=0","UNIT="+interval.unit,
+        "INVOCATION_ID="+interval.invocation,"MESSAGE_ID="+SUCCESS], timeout=15)
     event = json.loads(native)
-    need(all(event.get(key) == value for key,value in witness.items()), "different native tenth receipt")
-    guard = PRIOR_UNIT.replace("-qualify-", "-guard-")
-    for unit in (PRIOR_UNIT, guard, guard.removesuffix(".service")+".timer"):
+    need(all(event.get(key) == value for key,value in witness.items()), "different native predecessor receipt")
+    guard = interval.unit.replace("-qualify-", "-guard-")
+    for unit in (interval.unit, guard, guard.removesuffix(".service")+".timer"):
         observed = subprocess.run(["/usr/bin/systemctl","show","--all","--no-pager",
             "-p","Id,ActiveState,Job,ControlGroup,MainPID,ControlPID","--",unit],
             capture_output=True,text=True,timeout=15)
@@ -157,8 +194,12 @@ def bind_tenth():
         need(observed.returncode in (0,4) and status["Id"] == unit and status["ActiveState"] == "inactive"
              and not status["Job"] and not status.get("ControlGroup")
              and status.get("ControlPID","0") == status.get("MainPID","0") == "0"
-             and not (Path("/sys/fs/cgroup/system.slice") / unit).exists(), "tenth guard or worker still holds custody")
-    return dict(pair, tenth_closure=completion)
+             and not (Path("/sys/fs/cgroup/system.slice") / unit).exists(), "predecessor guard or worker still holds custody")
+    return dict(pair, **{f"{interval.previous}_closure": completion})
+
+
+def bind_tenth():
+    return bind_previous(ELEVENTH)
 
 
 if __name__ == "__main__":

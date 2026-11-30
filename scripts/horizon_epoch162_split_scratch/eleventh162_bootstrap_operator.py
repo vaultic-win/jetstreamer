@@ -12,21 +12,20 @@ import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from eleventh162_read import PACKET, ROUTE_SHA
-from eleventh162_source import BOOT, INVOCATION, reference, verified_inputs
+from eleventh162_read import ROUTE_SHA
+from eleventh162_source import ELEVENTH, reference, verified_inputs
 from tenth162_terminal_operator import CAP, MIB, PRICER, PRICER_SHA, ROUTE, RT, funding
 
-STATE = RT / "epoch162-eleventh-input-20261130-v1"
 RESTORE_SHA = "38a2b4bf9d3e854694e114caaf04ca92599dc131ce2db4d407962c190d7c325a"
 RESTORE_RAM = 768 * MIB
 
 
-def validate_restore(api, unit, receipt, source, digest, destination):
+def validate_restore(api, unit, receipt, source, digest, destination, boot_slot):
     result = api["read"](receipt)
     file = result["file"]
     st = destination.lstat()
     api["need"](result["destination"] == str(destination) and result["versioned_uri"] == source["storage_url"]
-        and result["generation"] == int(source["generation"]) and result["snapshot_slot"] == BOOT
+        and result["generation"] == int(source["generation"]) and result["snapshot_slot"] == boot_slot
         and not result["r2_mutations"] and not result["remote_mutations"]
         and result["script_sha256"] == RESTORE_SHA and destination.is_file() and not destination.is_symlink()
         and st.st_nlink == 1 and st.st_mode & 0o777 == 0o600
@@ -38,8 +37,8 @@ def validate_restore(api, unit, receipt, source, digest, destination):
     return api["successful"](unit)
 
 
-def restore_quote(api, pair):
-    original, roster = funding(api,pair,previous="tenth",invocation=INVOCATION)
+def restore_quote(api, pair, interval):
+    original, roster = funding(api,pair,previous=interval.previous,invocation=interval.invocation)
     length = pair["bootstrap"]["size"]
     budget = ((length + 4095) // 4096) * 4096 + 128 * MIB
     caps = dict(home=budget,ram=RESTORE_RAM,cpu=CAP["cpu"])
@@ -49,14 +48,15 @@ def restore_quote(api, pair):
                 fits=original["fits"] and min(margins.values()) >= 0), roster
 
 
-def restore(api, pair, route, restorer, quote, roster):
+def restore(api, pair, route, restorer, quote, roster, interval):
+    state = RT / interval.packet.name
     ref, need, save = (api[key] for key in ("ref","need","save"))
     boot = pair["bootstrap"]
     caps, margins = quote["caps"], quote["margins"]
     need(quote["fits"], "bootstrap restore does not fit the current fleet")
     stamp = time.time_ns()
-    unit = f"horizon-162-eleventh-bootstrap-{stamp}.service"
-    out = PACKET / "incoming"
+    unit = f"horizon-162-{interval.name}-bootstrap-{stamp}.service"
+    out = interval.packet / "incoming"
     if not out.exists():
         out.mkdir(mode=0o700)
         os.chown(out,1001,1003)
@@ -65,12 +65,12 @@ def restore(api, pair, route, restorer, quote, roster):
          and not any(out.iterdir()), "bootstrap destination already has custody")
     target = out / Path(boot["name"]).name
     receipt = out / "BOOTSTRAP_CUSTODY.json"
-    plan = save(STATE / f"BOOTSTRAP_BOOKING_{stamp}.json",
+    plan = save(state / f"BOOTSTRAP_BOOKING_{stamp}.json",
         dict(unit=unit, source=pair, restorer=restorer, caps=caps, margins=margins,
-             roster=save(STATE / f"BOOTSTRAP_ROSTER_{stamp}.json",roster),
+             roster=save(state / f"BOOTSTRAP_ROSTER_{stamp}.json",roster),
              exclusive_lock_through_exit=True, resource_credit_bytes=0))
     print(json.dumps(dict(booking=plan,margins=margins),sort_keys=True),flush=True)
-    with tempfile.TemporaryDirectory(prefix="bootstrap-auth-",dir=PACKET) as temp:
+    with tempfile.TemporaryDirectory(prefix="bootstrap-auth-",dir=interval.packet) as temp:
         private = Path(temp)
         os.chown(private,1001,1003)
         config = private / "config"
@@ -105,15 +105,13 @@ def restore(api, pair, route, restorer, quote, roster):
            "--minimum-free-bytes",str(quote["floor"] + (82 + 128) * MIB)]
         subprocess.run(command,check=True,timeout=270)
     pin = ref(receipt)
-    pid1 = validate_restore(api,unit,pin,boot,pair["bootstrap_sha256"],target)
-    return save(STATE / "BOOTSTRAP_READ_COMPLETE.json",
+    pid1 = validate_restore(api,unit,pin,boot,pair["bootstrap_sha256"],target,interval.boot)
+    return save(state / "BOOTSTRAP_READ_COMPLETE.json",
                 dict(intent=plan,unit=unit,pid1=pid1,receipt=pin,source=boot,exit=0))
 
 
-def main():
-    cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("mode",choices=("quote","restore"))
-    args = cli.parse_args()
+def run(mode, interval=ELEVENTH):
+    state = RT / interval.packet.name
     os.umask(0o077)
     if os.geteuid() != 0 or reference(PRICER)["sha256"] != PRICER_SHA:
         raise ValueError("different roster adapter or operator")
@@ -123,25 +121,25 @@ def main():
     route = api["fixed"](ROUTE,ROUTE_SHA)
     need(restorer["sha256"] == RESTORE_SHA and ref(Path(route["gcloud_bin"]))["sha256"] == route["gcloud_bin_sha256"],
          "different generation-pinned restore or GCS client")
-    pair = verified_inputs()
-    need(read(ref(PACKET / "VERIFIED_INPUTS.json")) == pair, "different verified checkpoint pair")
+    pair = verified_inputs(interval)
+    need(read(ref(interval.packet / "VERIFIED_INPUTS.json")) == pair, "different verified checkpoint pair")
     with api["LOCK"].open("rb") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX | fcntl.LOCK_NB)
-        complete = STATE / "BOOTSTRAP_READ_COMPLETE.json"
+        complete = state / "BOOTSTRAP_READ_COMPLETE.json"
         if complete.exists():
             result = ref(complete)
             past = read(result)
             boot = pair["bootstrap"]
-            target = PACKET / "incoming" / Path(boot["name"]).name
+            target = interval.packet / "incoming" / Path(boot["name"]).name
             need(past["exit"] == 0 and past["source"] == boot
-                 and validate_restore(api,past["unit"],past["receipt"],boot,pair["bootstrap_sha256"],target) == past["pid1"],
+                 and validate_restore(api,past["unit"],past["receipt"],boot,pair["bootstrap_sha256"],target,interval.boot) == past["pid1"],
                  "different earlier bootstrap completion")
         else:
             boot = pair["bootstrap"]
-            out = PACKET / "incoming"
+            out = interval.packet / "incoming"
             target = out / Path(boot["name"]).name
             receipt = out / "BOOTSTRAP_CUSTODY.json"
-            if args.mode == "restore" and receipt.is_file() and target.is_file():
+            if mode == "restore" and receipt.is_file() and target.is_file():
                 bookings = sorted(STATE.glob("BOOTSTRAP_BOOKING_*.json"))
                 need(bool(bookings), "restored bytes have no native booking")
                 intent = ref(bookings[-1])
@@ -150,14 +148,16 @@ def main():
                      "different interrupted bootstrap attempt")
                 unit = booking["unit"]
                 pin = ref(receipt)
-                pid1 = validate_restore(api,unit,pin,boot,pair["bootstrap_sha256"],target)
+                pid1 = validate_restore(api,unit,pin,boot,pair["bootstrap_sha256"],target,interval.boot)
                 result = api["save"](complete,dict(intent=intent,unit=unit,pid1=pid1,receipt=pin,source=boot,exit=0))
                 print(json.dumps(result,sort_keys=True),flush=True)
                 return
-            quote, roster = restore_quote(api,pair)
-            result = quote if args.mode == "quote" else restore(api,pair,route,restorer,quote,roster)
+            quote, roster = restore_quote(api,pair,interval)
+            result = quote if mode == "quote" else restore(api,pair,route,restorer,quote,roster,interval)
         print(json.dumps(result,sort_keys=True),flush=True)
 
 
 if __name__ == "__main__":
-    main()
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("mode", choices=("quote","restore"))
+    run(cli.parse_args().mode)
