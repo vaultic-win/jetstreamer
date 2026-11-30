@@ -51,21 +51,25 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("check", "quote-terminal", "stream", "verify", "quote-bootstrap", "restore", "bind"))
     action = parser.parse_args().action
+    run_action(action, TWELFTH, reader, STREAM_SEAL)
+
+
+def run_action(action, interval, terminal_reader, stream_seal):
     os.umask(0o077)
     if action in ("quote-terminal", "stream"):
-        book("quote" if action == "quote-terminal" else "stream", reader, interval=TWELFTH.name,
-             previous_name=TWELFTH.previous, previous_path=Path(TWELFTH.held["path"]),
-             invocation=TWELFTH.invocation, stream_seal=STREAM_SEAL, pricer=input_funding)
+        book("quote" if action == "quote-terminal" else "stream", terminal_reader, interval=interval.name,
+             previous_name=interval.previous, previous_path=Path(interval.held["path"]),
+             invocation=interval.invocation, stream_seal=stream_seal, pricer=input_funding)
         return
     if action in ("quote-bootstrap", "restore"):
-        bootstrap("quote" if action == "quote-bootstrap" else "restore", TWELFTH, input_funding)
+        bootstrap("quote" if action == "quote-bootstrap" else "restore", interval, input_funding)
         return
     if action == "check":
-        result = inputs(TWELFTH)
+        result = inputs(interval)
     elif action == "verify":
-        result = save(reader.PACKET / "VERIFIED_INPUTS.json", verified_inputs(TWELFTH))
+        result = save(interval.packet / "VERIFIED_INPUTS.json", verified_inputs(interval))
     else:
-        result = save(reader.PACKET / "CHECKPOINT_PAIR_METADATA.json", bind_previous(TWELFTH))
+        result = save(interval.packet / "CHECKPOINT_PAIR_METADATA.json", bind_previous(interval))
     print(json.dumps(result, sort_keys=True))
 
 
