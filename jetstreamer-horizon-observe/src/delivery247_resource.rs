@@ -1041,6 +1041,40 @@ mod staged226;
     }
 
     #[test]
+    fn epoch_226_staged_telemetry_requires_the_pinned_resume_command() -> Result<()> {
+        let claim = DeliveryClaim {
+            retry_unit: Some(staged226::UNIT.to_owned()),
+            invocation_id: "b".repeat(32),
+            pid: 17,
+            claim_sha256: "c".repeat(64),
+        };
+        let epoch = OrdinaryEpoch::Current226.select(&claim)?;
+        let plan_sha = "a".repeat(64);
+        let args = epoch.argv_for_plan(&plan_sha);
+        let payload = json!({
+            "epoch": 226,
+            "phase": "upload-readback",
+            "unit": staged226::UNIT,
+            "invocation_id": claim.invocation_id,
+            "evidence": [{}, {}],
+            "expected_exec_start": format!(
+                "{{ path={IMAGE226} ; argv[]={0} ; ignore_errors=no ; start_time=test }}",
+                args.join(" ")
+            ),
+        });
+        assert_eq!(epoch.unit(), staged226::UNIT);
+        assert_eq!(epoch.claim_path(), Path::new(staged226::STATE).join("pipeline-claim.json"));
+        assert_eq!(&args[args.len()-4..], [
+            "--staged-archive-etag", staged226::ETAG, "--staged-archive-bytes",
+            &staged226::LENGTH.to_string(),
+        ]);
+        claim.claim_command(epoch, &args, &payload)?;
+        let legacy = OrdinaryEpoch::Current226.argv_for_plan(&plan_sha);
+        assert!(claim.claim_command(epoch, &legacy, &payload).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn current_257_telemetry_requires_the_exact_uploader_command() {
         for retry_unit in [None, Some(staged::RETRY257_UNIT.to_owned())] {
             let binding = DeliveryClaim {
