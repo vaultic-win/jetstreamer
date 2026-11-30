@@ -18,7 +18,7 @@ TOOL=BASE/'snapshot-inputs-tools-v2'
 CONTROLLER=OP
 COMPILED=BASE/'snapshot-inputs-build-v2'
 TERMINAL_SCOPE='168-terminal'
-TERMINAL_CONTROLLER=BASE/'snapshot-terminal168-controller-v1'
+TERMINAL_CONTROLLER=BASE/'snapshot-terminal168-controller-v2'
 if Path(__file__).resolve().parent == TERMINAL_CONTROLLER:
     CONTROLLER=TERMINAL_CONTROLLER
     TOOL=BASE/'reader168-tools-v2'
@@ -78,7 +78,22 @@ def projection(api,scope):
     need(q['package']==pp and q['writer']==wp and q['fleet']==api['ref'](latest) and not q['resource_credit_bytes'] and not q['preparation_only'],'stale or incomplete roster')
     fleet=api['read'](q['fleet']);need(fleet['owner']=='/root','unexpected campaign owner')
     active=api['read'](wp);program=Path(active['new']['program']); ready=api['read'](active['ready']);need(ready['package']==api['package'](program.parent),'writer package changed')
-    env=runpy.run_path(str(program)); protected,terminal=env['transition_v'+str(wv)].native_assignments(fleet)
+    env=runpy.run_path(str(program))
+    if scope==TERMINAL_SCOPE:
+        # Use the writer's actual --check-entry call and its latest committed
+        # observations. Historical handoff validators expect enrollment-time views.
+        need(env['entry']()==ready['package'] and fleet['all_active_status_reports_authenticated_readback'],
+             'active writer entry or authenticated observation changed')
+        observer=fleet['sole_next_observer']
+        api['read'](observer)
+        protected={r['unit']['Id']:r['unit']['InvocationID']
+                   for key in ('actual_executing_replays','actual_active_private_diagnostics','actual_active_bootstraps')
+                   for r in fleet[key]}
+        terminal=ready['terminal_private_invocations']
+    else:
+        assigned,terminal=env['transition_v'+str(wv)].native_assignments(fleet)
+        protected={unit:row['iid'] for unit,row in assigned.items()}
+        observer=None
     actors=sorted([r['unit'],r['invocation_id']] for r in q['base_169']['native']['observed_actors'])
     inventory=api['read'](fleet['authenticated_inventory'])
     publication_epochs={168} if scope==TERMINAL_SCOPE else {168,199}
@@ -91,7 +106,7 @@ def projection(api,scope):
                      resource_credit=q['resource_credit_bytes'])
     else:
         funding=assigned_funding(q)
-    return dict(price=pp,writer=wp,fleet=q['fleet'],inventory=fleet['authenticated_inventory'],ready=rows,actor_ids=actors,protected={unit:row['iid'] for unit,row in protected.items()},terminal=terminal,resource_credit=q['resource_credit_bytes'],installed_floors=q['observed_sibling_guard_floors'],
+    return dict(price=pp,writer=wp,fleet=q['fleet'],inventory=fleet['authenticated_inventory'],ready=rows,actor_ids=actors,protected=protected,terminal=terminal,observer=observer,resource_credit=q['resource_credit_bytes'],installed_floors=q['observed_sibling_guard_floors'],
                 assigned_funding=funding,required_above_floor=q['required_home']-q['guard_floor'],
                 native_measurements={k:q[k] for k in ('available_home','guard_floor','required_home')})
 
