@@ -140,7 +140,7 @@ def cases(whole, peer, rules, reporter, head, contract, *, observed_fleet=None):
 
 
 def seventh162_assignment(booking, row, handoff, ordinal="seventh"):
-    need(ordinal in ("seventh","eighth","ninth","tenth","eleventh","twelfth","thirteenth","fourteenth"), "unregistered 162 checkpoint")
+    need(ordinal in ("seventh","eighth","ninth","tenth","eleventh","twelfth","thirteenth","fourteenth","fifteenth","sixteenth"), "unregistered 162 checkpoint")
     prefix = ordinal+"162_"
     unit = read(handoff[prefix+"interface"])["unit"]
     protected = handoff["protected_private_assignments"].get(unit)
@@ -173,6 +173,20 @@ def seventh162_assignment(booking, row, handoff, ordinal="seventh"):
              "seventh 162 protected assignment or guard differs")
     return dict(unit=unit, phase=phase, invocation=iid, held=row["held_owner"], guard_plan=actor["guard_plan"],
                 guard=row.get("guard"), terminal=row["terminal"])
+
+
+def recent162_views(contract, fleet, directory, handoff, sealed_reader):
+    views = {}
+    current = fleet
+    if getattr(contract, "after_73355110", False):
+        for ordinal in ("sixteenth", "fifteenth"):
+            prefix = ordinal + "162"
+            if prefix + "_interface" in handoff:
+                peer = runpy.run_path(str(directory / (prefix + "_peer.py")))
+                reader = runpy.run_path(handoff[prefix + "_reader"]["path"])
+                views[ordinal] = reader["current"](current)
+                current = peer["prior_fleet"](sealed_reader, current)
+    return current, views
 
 
 def preserved172(allocation, registration, sample):
@@ -255,6 +269,15 @@ def check_postguard(proof,contract):
         need(ninth["observation"] and proof["siblings"]["ninth_162_accounting"] ==
              seventh162_assignment(ninth["booking"],ninth["observation"],proof["handoff"],"ninth"),
              "different ninth 162 reservation or owner")
+    if getattr(contract, "after_73355110", False):
+        handoff = proof["handoff"]
+        need("fifteenth162_interface" in handoff, "missing fifteenth 162 registration")
+        for ordinal in ("fifteenth", "sixteenth"):
+            prefix = ordinal + "162"
+            if prefix + "_interface" in handoff:
+                item = proof[prefix]
+                need(proof["siblings"][ordinal + "_162_accounting"] == seventh162_assignment(
+                    item["booking"], item["observation"], handoff, ordinal), "different " + ordinal + " 162 assignment")
     if getattr(contract,"after_73293577",False) and "publication172" in proof["handoff"]:
         handoff = proof["handoff"]
         sample = handoff["protected_172_publisher"]
@@ -355,6 +378,7 @@ def run(contract,current,revision):
         booking = whole["seventh_162_accounting"]
         fleet = read(head)
         seventh_fleet = fleet
+        recent162 = {}
         if newest:
             # The seventh reader accepts a single 162 owner. The registered eighth
             # peer validates its live identity before projecting it out of that view.
@@ -378,7 +402,8 @@ def run(contract,current,revision):
                                 thirteenth_fleet=fleet
                                 if getattr(contract,"after_73341365",False) and "fourteenth162_interface" in proposal:
                                     fourteenth_peer=runpy.run_path(str(p/"fourteenth162_peer.py"))
-                                    thirteenth_fleet=fourteenth_peer["prior_fleet"](sealed_reader,fleet)
+                                    fourteenth_fleet, recent162 = recent162_views(contract, fleet, p, proposal, sealed_reader)
+                                    thirteenth_fleet=fourteenth_peer["prior_fleet"](sealed_reader,fourteenth_fleet)
                                 twelfth_fleet=thirteenth_peer["prior_fleet"](sealed_reader,thirteenth_fleet)
                             eleventh_fleet=twelfth_peer["prior_fleet"](sealed_reader,twelfth_fleet)
                         tenth_fleet=eleventh_peer["prior_fleet"](sealed_reader,eleventh_fleet)
@@ -416,7 +441,7 @@ def run(contract,current,revision):
                 reader=runpy.run_path(proposal["thirteenth162_reader"]["path"])
                 if getattr(contract,"after_73341365",False) and "fourteenth162_interface" in proposal:
                     newest_reader=runpy.run_path(proposal["fourteenth162_reader"]["path"])
-                    fourteenth=dict(booking=whole["fourteenth_162_accounting"],observation=newest_reader["current"](fleet))
+                    fourteenth=dict(booking=whole["fourteenth_162_accounting"],observation=newest_reader["current"](fourteenth_fleet))
                     siblings["fourteenth_162_accounting"]=seventh162_assignment(fourteenth["booking"],fourteenth["observation"],proposal,"fourteenth")
                 thirteenth=dict(booking=whole["thirteenth_162_accounting"],observation=reader["current"](thirteenth_fleet))
                 siblings["thirteenth_162_accounting"]=seventh162_assignment(thirteenth["booking"],thirteenth["observation"],proposal,"thirteenth")
@@ -431,6 +456,14 @@ def run(contract,current,revision):
                                                        "different epoch 167 publication reservation")
             checks["publisher_charge"] = refused(lambda:adopt167_169.accounting(dict(publisher,additional_home=1),pub_owner,read,need),
                                                 "incorrect epoch 167 publication charge")
+    recent_evidence = {}
+    if getattr(contract, "after_73355110", False):
+        need("fifteenth" in recent162, "missing enrolled fifteenth 162 reader")
+        for ordinal, observation in recent162.items():
+            key162 = ordinal + "_162_accounting"
+            booking162 = whole[key162]
+            siblings[key162] = seventh162_assignment(booking162, observation, proposal, ordinal)
+            recent_evidence[ordinal + "162"] = dict(booking=booking162, observation=observation)
     if getattr(contract,"after_73293577",False) and "publication172" in ready:
         siblings["publication172"] = preserved172(whole["publication172_allocation"],ready["publication172"],
                                                   proposal["protected_172_publisher"])
@@ -459,6 +492,7 @@ def run(contract,current,revision):
             proof["eleventh162"]=eleventh
     if getattr(contract, "after_73300335", False):
         proof["ninth162"] = ninth
+    proof.update(recent_evidence)
     if "fourteenth_162_accounting" in siblings:
         proof["fourteenth162"]=fourteenth
     if "thirteenth_162_accounting" in siblings:
