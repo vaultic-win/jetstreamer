@@ -144,7 +144,7 @@ def sample_work(active, observer):
                 work = measured.get("useful_work")
                 break
     if work and work["journal_invocation_id"] == invocation:
-        return work["last"]
+        return work["last"] or {}
     return {}
 
 
