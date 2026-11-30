@@ -322,6 +322,10 @@ the larger of (a) the century floor plus all protected remaining-growth claims a
 `minimum_free_bytes` in the existing invocation-bound guard plans/receipts. Do not sum a shared
 threshold once per lane, count the candidate twice, or lower another owner's guard to make it fit.
 Keep this inherited guard constraint separate from the twice-average-century `.jet` safety floor.
+Use the live siblings' thresholds to price their overlap at admission. Set the new worker's
+own lifetime free-space threshold from the range floor and the writes it must protect.
+Copying the full admission requirement into each successor's guard carries expired reservations
+forward and can increase the threshold at every handoff.
 A lane that fits the growth calculation can still trip an existing guard; record the exact
 shortfall and qualify reclamation/offload or a separate reviewed guard handoff before launch.
 Enforce this calculation in actual admission as well as planning, using the same coordinated
@@ -374,6 +378,27 @@ verification/restore work, and document any genuine host reserve; do not hide ex
 headroom in a repeated host reserve. Capacity still has to satisfy actual available memory,
 pressure, disk, CPU, VMA and compatibility gates. An invalid RSS sample grants no capacity increase;
 keep the last valid century evidence, diagnose the telemetry, and retain normal protection.
+
+### Replay disk budget
+
+Use decimal units for planning. Budget each lane's measured scratch peak up to
+1,000,000,000,000 bytes. Smaller proven profiles keep their smaller budgets. A completed
+`.jet` in the Anza range is usually 190 GB or smaller. The operator has seen modern archives
+as large as 350 GB. Use the actual length when known and allow larger valid outputs.
+
+Start with filesystem available bytes. Charge remaining writes for concurrently active
+or starting phases. An archive produced inside an already budgeted scratch peak counts
+once. Charge a separate copy only while it actually overlaps. For scale, five lanes with
+1 TB of scratch and a separate 190 GB archive each total 5.95 TB from empty. Existing
+allocations already reduce filesystem availability. A drained producer has no further
+replay growth. Record any remaining delivery, restore or verification writes under the
+job that will perform them.
+
+When a host that has run five lanes has about 9 TB available and a third or fourth launch
+is refused, compare the actual phase peaks and live guard thresholds with the refusal.
+Correct inherited closed-job allowances, duplicated copies or a repeated host reserve
+in the admitting code and retry the launch. Apply the same ownership check to RAM using
+current MemAvailable and [observed lane RSS](#memory-reservations-from-lane-rss).
 
 ### Capped-shrink scratch estimates by century
 
