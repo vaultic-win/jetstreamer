@@ -24,7 +24,7 @@ from stage_adjacent_hourly170 import persist_members
 def source_revision():
     repo = HERE.parents[1]
     paths = {Path(__file__).resolve(), HERE / "qualify_thirteenth162.py", HERE / "twelfth162_geometry.py",
-             HERE / "next162_physical.py", HERE / "fourth162_first_progress.py", HERE / "third162_first_progress.py",
+             HERE / "checkpoint162_recovery_clock.py", HERE / "next162_physical.py", HERE / "fourth162_first_progress.py", HERE / "third162_first_progress.py",
              HERE.parent / "horizon_epoch170_checkpoint_suffix/fixture_writer_cutover.py",
              HERE.parent / "horizon_epoch170_checkpoint_suffix/eighth170_sibling143.py"}
     for module in tuple(sys.modules.values()):

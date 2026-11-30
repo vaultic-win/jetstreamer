@@ -174,13 +174,23 @@ def exercise(staging,proposal,pre,old_dir,new_dir,operation_lock,head):
         fleet=read(Path(head['path']))
         initial=accessor['endpoints'](fleet)
         scanner,accepted_scan = scanner_evidence(initial['verification168']['audits'])
-        start_clock=accessor['clock'](fleet['sole_next_timer'])
+        timer=fleet['sole_next_timer']
+        publication=read(Path(proposal['path']))
+        recovery=publication.get('sixteenth162_recovery_clock')
+        if recovery and recovery['fleet']==head and recovery['original']==publication['config']:
+            for pin in (recovery['registration'], recovery['config']):
+                path=Path(pin['path'])
+                need(path.resolve(strict=True)==path and hashlib.sha256(path.read_bytes()).hexdigest()==pin['sha256'],
+                     'changed fixture recovery receipt')
+            need(read(Path(recovery['registration']['path']))['config']==recovery['config'], 'different fixture recovery clock')
+            timer=recovery['timer']
+        start_clock=accessor['clock'](timer)
         rows.append(holder(root,'old',old_dir/'status_cycle.py'))
         need(held_elsewhere(private_lock),'unlocked private writer prior to cutover')
         cli=[sys.executable,'-IB',str(new_dir/f'cutover{version}.py'),'--cutover',proposal['path']]
         receipt=json.loads(subprocess.check_output(cli,text=True,timeout=75))
         end=accessor['endpoints'](fleet)
-        after_clock=accessor['clock'](fleet['sole_next_timer'])
+        after_clock=accessor['clock'](timer)
         fresh=read(root/'new-pid')
         rows.append(fresh)
         state=read(active); new=state['new']

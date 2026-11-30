@@ -120,6 +120,14 @@ def writer(files, old, target, number, owner, active, ready, revision, c):
             next_transition = one(next_transition, anchor, anchor + reconcile)
         if verify:
             next_transition = one(next_transition, point, verify + point)
+    if c.name == "sixteenth":
+        helper = Path(__file__).with_name("checkpoint162_recovery_clock.py")
+        changes["sixteenth162_clock.py"] = helper.read_text()
+        next_transition = one(next_transition, "    sample = clock(api,fleet,api['sealed'](config),timer,config)",
+                              "    from sixteenth162_clock import inherit\n"
+                              "    sample, recovery = inherit(api,head,fleet,config,timer,clock)")
+        next_transition = one(next_transition, "timer=timer,completed_sample=sample,",
+                              "timer=timer,completed_sample=sample,sixteenth162_recovery_clock=recovery,")
     changes[transition_name] = next_transition
     cut = re.sub(r"(cutover|[vV])("+str(number-1)+"|"+str(number)+")",
                  lambda m:m[1]+str(int(m[2])+1), source(f"cutover{number}.py"))
@@ -133,6 +141,11 @@ def writer(files, old, target, number, owner, active, ready, revision, c):
         if sample not in cut:
             point = f"publication167=transition_v{number+1}.adopt167_169.current(fleet)"
             cut = one(cut, point, sample+", "+point)
+    if c.name == "sixteenth":
+        cut = one(cut, '    timer = proposed["timer"]', '    timer = proposed["timer"]\n'
+                  '    recovery = proposed.get("sixteenth162_recovery_clock")\n'
+                  '    if recovery and recovery["fleet"] == head and recovery["original"] == proposed["config"]:\n'
+                  '        timer = recovery["timer"]')
     changes[f"cutover{number+1}.py"] = one(cut, ready["old_owner"]["sha256"], owner["sha256"])
     for member, n in (("full170_status.py", 1), ("cold170_status.py", 5), ("joint168_status.py", 3)):
         anchor = repr(old.name)+")"
