@@ -21,6 +21,7 @@ QUOTE_MEMORY = 512 << 20
 IMAGE = BASE / "horizon271-private-tail-v3-extractor-v1/jetstreamer-epoch271-prefix-extract"
 OUTPUT = Path("/home/ubuntu/.jetstreamer-private/qualification-271-v1814-tail-v3/output")
 CPUS = "40-47"
+NATIVE_QUOTE_CPUS = "40 41 42 43 44 45 46 47"
 MEMORY = 128 << 30
 RECEIPTS = 256 << 20
 OWNER = "Id,ActiveState,MainPID,InvocationID,ControlGroup,AllowedCPUs,MemoryMax,MemorySwapMax"
@@ -80,7 +81,8 @@ def scope_for(reference):
     scope = fit["epoch271_extraction_quote"]
     cap, floor = scope["output_cap_bytes"], scope["minimum_free_bytes"]
     capacity = fit["capacity"]
-    assert capacity["fits"] is True and capacity["cpus"] == CPUS
+    assert capacity["fits"] is True
+    assert capacity["cpus"] in (NATIVE_QUOTE_CPUS, CPUS), "extraction fit CPU group differs"
     controller = fit["controller"]
     if controller is not None:
         assert controller["Id"] == CODEC_QUOTE_UNIT and controller["Type"] == "exec"

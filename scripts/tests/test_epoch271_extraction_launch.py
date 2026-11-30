@@ -34,7 +34,7 @@ class ExtractionQuoteTest(unittest.TestCase):
             "epoch": 271, "controller": self.controller, "owners": {},
             "admission_issued": False,
             "capacity": {
-                "fits": True, "cpus": LAUNCHER.CPUS,
+                "fits": True, "cpus": "40 41 42 43 44 45 46 47",
                 "candidate_total_memory_bytes": LAUNCHER.MEMORY + LAUNCHER.QUOTE_MEMORY,
                 "candidate_disk_bytes": self.cap + LAUNCHER.RECEIPTS,
                 "required_disk_bytes": self.floor + self.cap,
@@ -92,6 +92,11 @@ class ExtractionQuoteTest(unittest.TestCase):
 
     def test_manual_fit_rejects_unbound_controller_charge(self):
         self.fit["controller"] = None
+        with self.assertRaises(AssertionError):
+            self.inspect(self.fit)
+
+    def test_quote_rejects_a_different_native_cpu_group(self):
+        self.fit["capacity"]["cpus"] = "40 41 42 43 44 45 46 48"
         with self.assertRaises(AssertionError):
             self.inspect(self.fit)
 
