@@ -2475,7 +2475,9 @@ fn measure(
         .contains(window266_next::EXTENSION_OVERLAP_UNIT)
         .then(|| window266_next::active_extension_overlap(n))
         .transpose()?;
+    let extraction_271 = extraction271::active(n, before.contains(extraction271::UNIT))?;
     let auxiliary = [
+        (extraction271::UNIT, extraction_271.as_ref().map(|(owner, _)| owner)),
         (holding_226_unit, active_holding_226.as_ref()),
         (CUSTODY_271_UNIT, active_holding_271.as_ref()),
         (holding296::UNIT, active_holding_296.as_ref()),
@@ -3078,6 +3080,14 @@ fn measure(
         ensure!(exclusive.is_disjoint(&holding_226_exclusive),
             "epoch {epoch} overlaps the epoch 226 prefix custody physical cores");
     }
+    if extraction_271.is_some() {
+        let cores = units::parse_cpu_list(extraction271::EXCLUSIVE)?;
+        replay296::verify_cpu_group(extraction271::CPUS, &cores)?;
+        ensure!(
+            exclusive.is_disjoint(&cores),
+            "epoch {epoch} overlaps the epoch 271 extractor's physical cores"
+        );
+    }
     if active_holding_271.is_some() {
         ensure!(
             exclusive.is_disjoint(&build_271_group),
@@ -3473,6 +3483,7 @@ fn measure(
     // turnover. The staging inode disappears before readback grows its own.
     let holding_226_disk = active_holding_226.as_ref().map_or(0, |_| holding226::DISK);
     let holding_271_disk = active_holding_271.as_ref().map_or(0, |_| CUSTODY_271_DISK);
+    let extraction_271_disk = extraction_271.as_ref().map_or(0, |(_, bytes)| *bytes);
     let holding_288_disk = capacity::add(
         active_holding_288.as_ref().or(active_accounts_288.as_ref()).map_or(0, |_| holding288::RECEIPT_BYTES),
         active_stream_288.as_ref().map_or(0, |_| holding288::stream::DISK),
@@ -3513,7 +3524,7 @@ fn measure(
             )?,
         )?,
         capacity::add(capacity::add(growth, pending_suffix_disk)?, capacity::add(
-            capacity::add(holding_226_disk, holding_271_disk)?,
+            capacity::add(capacity::add(holding_226_disk, holding_271_disk)?, extraction_271_disk)?,
             capacity::add(holding_288_disk, verification_226_disk)?,
         )?)?,
     )?;
@@ -3685,6 +3696,7 @@ fn measure(
         "active_delivery_262_disk_bytes":delivery_262_disk,
         "active_holding_226_disk_bytes":holding_226_disk,
         "active_holding_271_disk_bytes":holding_271_disk,
+        "active_extraction_271_disk_bytes":extraction_271_disk,
         "active_holding_296_disk_bytes":holding_296_disk,
         "active_holding_288_disk_bytes":holding_288_disk,
         "active_restore_266_receipt_bytes":restore_266_disk,
@@ -3821,6 +3833,7 @@ fn measure(
         "active_accounts_288_launch":active_accounts_288.as_ref().map(|row| &row.launch),
         "active_holding_288_launch":active_holding_288.as_ref().map(|holding| &holding.launch),
         "active_holding_271_launch":active_holding_271.as_ref().map(|holding| &holding.launch),
+        "active_extraction_271_launch":extraction_271.as_ref().map(|(owner, _)| &owner.launch),
         "active_stream_288_launch":active_stream_288.as_ref().map(|holding| &holding.launch),
         "active_restore_266_launch":active_restore_266.as_ref().map(|restore| &restore.launch),
         "active_capture_266_producer":active_capture_266.as_ref().map(|capture| &capture.launch),
