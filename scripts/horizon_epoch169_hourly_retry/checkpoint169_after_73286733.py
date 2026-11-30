@@ -106,7 +106,7 @@ def static(completed, api, job, summary, save, *, route):
         floor = budget["minimum"]
         plan.update(minimum_free_bytes=floor, archive_inventory=budget["inventory"])
     cases = []
-    for name, delta in [("exact",{}),("foreign-unit",{"unit":route.unit.replace("v1","v9")}),
+    for name, delta in [("exact",{}),("foreign-unit",{"unit":route.unit.rsplit("-",1)[0]+"-v9.service"}),
                         ("previous-unit",{"unit":route.previous_unit}),("other-root",{"worker_root":str(route.run)+"-other"}),
                         ("oversize",{"maximum_root_physical_bytes":cap+1}),("low-floor",{"minimum_free_bytes":floor-1})]:
         pin = save(folder/(name+".json"),dict(plan,**delta),0o400)
