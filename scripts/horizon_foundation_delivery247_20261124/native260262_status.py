@@ -24,6 +24,7 @@ STATUS = Path("/home/ubuntu/.jetstreamer-private/r2-status-receipts")
 INITIAL = V / "horizon-native260262-status-activation-v1"
 DELIVERY262 = V / "horizon262-current-reader-delivery-v1"
 TIMEOUT226 = V / "horizon226-reader-timeout-status-v1"
+CODEC271 = V / "horizon271-v1814-tail-runtime-v3"
 BASELINE = {
     "path": str(V / "horizon252-status-delivery-baseline-v1/timing.json"),
     "sha256": "6d5803578f0863c7fc26d25db06b919a1c0f6889c28cbf7dd7650372dced91cd",
@@ -54,6 +55,7 @@ def adopt(statuses):
     adopt_226_timeout(statuses)
 
     adopt_271_failure(statuses)
+    adopt_271_codec_replay(statuses)
 
 
 def adopt_271_failure(statuses):
@@ -73,6 +75,31 @@ def adopt_271_failure(statuses):
     payload = bound(update["readback"])
     assert payload == intent["payload"] and payload["epoch"] == 271 and payload["phase"] == "verification"
     statuses[271] = recent
+
+
+def adopt_271_codec_replay(statuses):
+    path = CODEC271 / "replay-status-v1/completion.json"
+    if 271 not in statuses or not path.is_file():
+        return
+    update = ref(path)
+    receipt = bound(update)
+    if statuses[271] == update:
+        return
+    intent = bound(receipt["intent"])
+    if bound(statuses[271]) != bound(intent["previous"]):
+        return
+    launch_ref = ref(CODEC271 / "cadence-registration-v2.json")
+    launch = bound(launch_ref)
+    progress = bound(intent["first_protected_progress"])
+    assert intent["schema"] == "foundation-epoch271-codec-replay-status-v1"
+    assert intent["owner"]["controller"] == os.environ["CODEX_THREAD_ID"]
+    assert intent["launch"] == progress["registration"] == launch_ref
+    assert launch["invocation_id"] == progress["invocation_id"] == intent["owner"]["invocation_id"]
+    assert receipt["authenticated_exact_byte_readback"] and not receipt["archive_or_sidecar_mutation"]
+    assert receipt["key"] == "epoch-271.epoch-status.json"
+    payload = bound(receipt["readback"])
+    assert payload == intent["payload"] and payload["epoch"] == 271 and payload["phase"] == "replay"
+    statuses[271] = update
 
 
 def adopt_226_delivery(statuses):

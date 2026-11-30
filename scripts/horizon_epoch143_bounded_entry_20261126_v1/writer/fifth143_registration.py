@@ -1,5 +1,6 @@
 """Qualify the fifth 143 price and writer privately, then issue the exact qualified bytes."""
 import argparse
+from datetime import datetime, timezone
 import fcntl
 import json
 import os
@@ -78,7 +79,44 @@ def invoke(package, action, *args):
     return json.loads(subprocess.check_output(cmd,text=True,timeout=240))
 
 
-def writer_checks(package, owner, version, static, smoke):
+def projection_cases(view,pop,fleet,parent,status):
+    need(not os.path.samefile("/proc/self/ns/mnt","/proc/1/ns/mnt"),"private forecast projection required")
+    profile = view.PROFILE
+    iid = "a"*32
+    actor = dict(unit=profile.unit, contract=profile.contract, producer_invocation_id=iid)
+    pin = save(Path("/tmp")/"fifth-source-fixture-actor.json",actor)
+    row = dict(epoch=143,phase="bootstrap",unit=dict(Id=profile.unit,InvocationID=iid,MainPID="1234"),actor=actor,
+               held_owner=pin,canonical_replay_claimed=False,archive_publication_authorized=False,resource_credit_bytes=0,
+               observer_config=None,transaction_replay_claimed=False)
+    def with_row(candidate):
+        return dict(fleet,**{profile.field:candidate},actual_active_private_diagnostics=[
+            *fleet["actual_active_private_diagnostics"],candidate])
+    need(view.legacy_fleet(with_row(row))==fleet,"fifth projection lost fourth history or a sibling")
+    bad = dict(row,unit=dict(row["unit"],InvocationID="b"*32))
+    try:
+        view.legacy_fleet(with_row(bad))
+    except (ValueError,RuntimeError,AssertionError):
+        pass
+    else:
+        raise ValueError("foreign fifth invocation was accepted")
+    config = dict(range="143",producer_unit=profile.unit,expected_producer_invocation_id=iid)
+    context = SimpleNamespace(next_cfg=dict(diagnostic_replays=[dict(range="162"),dict(range="143")]))
+    pop.project_all(context,[(profile,dict(row,phase="worker",observer_config=config))])
+    need(context.next_cfg["diagnostic_replays"]==[dict(range="162"),config],"wrong fifth observer or displaced sibling")
+    previous = read(status)
+    now = datetime.now(timezone.utc)
+    clock = SimpleNamespace(now=now,stamp=now.isoformat(),prior=dict(inventory=previous["delivery_forecast"]["inventory"]))
+    forecast, detail = view.forecast(clock,row,previous)
+    preceding,_ = view.forecast(clock,parent,previous)
+    need(detail[view.ACTOR_FIELD]==pin and detail[view.PROGRESS_FIELD] is None and detail["producer_invocation_id"]==iid
+         and forecast["estimated_remaining_millis"]==sum(detail["planning_milliseconds"].values())
+         and forecast["phase"]==preceding["phase"]=="verification" and forecast["epoch"]==143
+         and detail["delivery_forecast"]["projected_archive_bytes"]>0,"wrong fifth ETA or missing fourth history")
+    return dict(bootstrap_forecast=forecast["phase"],rejected_foreign_invocation=True,observer_projection=True,
+                sibling_census_preserved=True)
+
+
+def writer_checks(package, owner, version, static, smoke, *, fixture=False):
     directory = Path(package["path"]).parent
     fleet_ref = head()
     fleet = read(fleet_ref)
@@ -100,6 +138,8 @@ def writer_checks(package, owner, version, static, smoke):
     status, = (r["current_authenticated_status_receipt"] for r in fleet["epochs"] if r["epoch"]==143)
     need(view.baseline(status)==status,"changed 143 public status chain")
     result = dict(fleet=fleet_ref,closed_143=route.PREVIOUS,protected=protected,public_baseline=status,prestart=True)
+    if fixture:
+        result["projection_cases"] = projection_cases(view,pop,fleet,parent,status)
     if smoke:
         return result
     handoff = json.loads(subprocess.check_output([sys.executable,"-IB",str(directory/"status_cycle.py"),
@@ -155,7 +195,7 @@ def qualify(current, rev, smoke):
              and disk["guard_floor"]==disk["inventory"]["minimum"] and disk["required"]==q["required_home"]
              and q["fits"]==(min(q["home_margin"],q["ram_margin"])>=0),"unbound fifth physical quote")
         price_result.update(fits=q["fits"],home_margin=q["home_margin"],ram_margin=q["ram_margin"],physical=disk)
-    checked = writer_checks(w,owner,wv+1,static,smoke)
+    checked = writer_checks(w,owner,wv+1,static,smoke,fixture=True)
     record = dict(source=rev,price_parent=prior,writer_parent=owner,writer_package=ready["package"],
                   fixture_price=p,fixture_writer=w,price=price_result,writer=checked,source_only=smoke,
                   isolated=True,production_started=False)
