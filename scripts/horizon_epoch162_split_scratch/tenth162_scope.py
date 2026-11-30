@@ -7,6 +7,9 @@ from pathlib import Path
 import runpy
 import stat
 import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from second_interval import bind, need, reference
 from third_inputs import local_bootstrap, validate_previous, validate_source
