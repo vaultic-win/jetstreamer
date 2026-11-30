@@ -134,31 +134,41 @@ def construct():
             "PRIVATE":f"Path({str(h.INPUT)!r})","SOURCE":f"Path({str(SOURCE)!r})","PLAN":repr(setting),
             "INPUT_SHA":repr(INPUT_SEAL),"NATIVE_REV":repr(REV),"UNIT_PREFIX":repr("horizon-169-from-73293577-native-"),
             "PHASES":repr(phases)}
+    code = operator_source(original, values).replace("73,286,733.","73,293,577.")
+    return plan,body,setting,code
+
+
+def operator_source(original, values):
+    values = dict(values)
     lines=original.splitlines(keepends=True)
     for node in reversed(ast.parse(original).body):
         if isinstance(node,ast.Assign) and isinstance(node.targets[0],ast.Name) and node.targets[0].id in values:
             key=node.targets[0].id
             lines[node.lineno-1:node.end_lineno]=[key+" = "+values.pop(key)+"\n"]
     need(not values,"missing native build assignments")
-    code="".join(lines).replace("73,286,733.","73,293,577.")
+    code="".join(lines)
     compile(code,"native.py","exec")
-    return plan,body,setting,code
+    return code
 
 
 def install():
     plan,body,setting,code=construct()
-    h.persist(SETTINGS,body,0o400)
-    need(reference(SETTINGS)==setting,"different native build settings")
-    for directory in (h.ROOT/"native-build-source-v1",WORK,WORK/"out"):
+    return install_native(h.ROOT, WORK, OP, SETTINGS, plan, body, setting, code)
+
+
+def install_native(base, work, operator, settings, plan, body, setting, code):
+    h.persist(settings,body,0o400)
+    need(reference(settings)==setting,"different native build settings")
+    for directory in (base/"native-build-source-v1",work,work/"out"):
         directory.mkdir(mode=0o700,exist_ok=True)
         st=directory.lstat()
         need(directory.resolve(strict=True)==directory and st.st_uid==0 and not st.st_mode & 0o077,"unsafe build directory")
-    src=h.ROOT/"native-build-source-v1/native.py"
+    src=base/"native-build-source-v1/native.py"
     h.persist(src,code.encode(),0o400)
-    package=seal(OP,{"native.py":(src,0o444)},h.ROOT/"NATIVE_BUILD_OPERATOR_V1_PLAN.json")
-    check=json.loads(subprocess.check_output([sys.executable,"-IB",str(OP/"native.py"),"check"],text=True))
-    need(check["source_plan"]==setting and check["source_revision"]==REV and check["operator"]==package,"wrong sealed native operator")
-    return dict(operator=package,settings=setting,profile=plan["next_native_build"]["charge"],next=[sys.executable,"-IB",str(OP/"native.py"),"run"])
+    package=seal(operator,{"native.py":(src,0o444)},base/"NATIVE_BUILD_OPERATOR_V1_PLAN.json")
+    check=json.loads(subprocess.check_output([sys.executable,"-IB",str(operator/"native.py"),"check"],text=True))
+    need(check["source_plan"]==setting and check["source_revision"]==plan["source_revision"] and check["operator"]==package,"wrong sealed native operator")
+    return dict(operator=package,settings=setting,profile=plan["next_native_build"]["charge"],next=[sys.executable,"-IB",str(operator/"native.py"),"run"])
 
 
 if __name__=="__main__":
