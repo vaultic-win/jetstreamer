@@ -58,13 +58,16 @@ def render():
         expected_route_tests=5,requires_scoped_compiler_booking=True,compiler_started=False)
 
 
-def stage():
-    body,scope=render()
-    source=BASE/'parent-build-recipe-source-v1'
+def stage_recipe(base, body, scope):
+    source=base/'parent-build-recipe-source-v1'
     source.mkdir(mode=0o700,exist_ok=True)
     p=source/'build.sh'; persist(p,body)
     spec=save(source/'RECIPE.json',scope|dict(script_sha256=sha256(body).hexdigest()))
-    return seal(DEST,{'build.sh':(p,0o555),'RECIPE.json':(Path(spec['path']),0o444)},BASE/'PARENT_BUILD_RECIPE_PLAN.json')
+    return seal(base/'parent-build-recipe-v1',{'build.sh':(p,0o555),'RECIPE.json':(Path(spec['path']),0o444)},base/'PARENT_BUILD_RECIPE_PLAN.json')
+
+
+def stage():
+    return stage_recipe(BASE, *render())
 
 
 if __name__=='__main__':
