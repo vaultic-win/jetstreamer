@@ -997,8 +997,6 @@ pub(super) fn sample_ordinary(epoch: OrdinaryEpoch, claim: &DeliveryClaim, clock
 #[cfg(test)]
 mod tests {
     use super::*;
-#[path = "../../tools/horizon226_staged_command.rs"]
-mod staged226;
 
     impl OrdinaryEpoch {
         fn digest(self) -> &'static str {
