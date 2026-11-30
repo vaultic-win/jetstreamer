@@ -111,17 +111,16 @@ def preflight(folder):
                 reserve=budget,operator_members=sorted(files),native=results,producer_started=False)
 
 
-def qualified_parent(pin):
+def verify_parent(pin, compiler_root, unit_prefix, expected_inputs, revision=None):
     receipt=read(pin)
     p=Path(pin["path"]); folder=p.parent
-    need(folder.parent==op.BASE/"parent-build-v1" and folder.name.startswith("attempt-") and p.name=="NATIVE_EXIT.json",
+    need(folder.parent==compiler_root and folder.name.startswith("attempt-") and p.name=="NATIVE_EXIT.json",
          "unexpected parent-build destination")
     start=read(receipt["bound"]); booking=read(start["booking"])
     end=receipt["native"]; before=start["native"]
     artifact=receipt["artifact"]; out=folder/"output"
-    info=read(op.ACCEPTED)
-    need(booking["inputs"]==dict(bootstrap=info["source_restore"],predecessor=info["predecessor_acceptance"],worker=info["worker"])
-         and booking["unit"]=="horizon-143-fifth-parent-"+folder.name.removeprefix("attempt-")+".service",
+    need(booking["inputs"]==expected_inputs and (revision is None or booking["revision"]==revision)
+         and booking["unit"]==unit_prefix+folder.name.removeprefix("attempt-")+".service",
          "parent compiler used different inputs or invocation")
     need(receipt["outcome"]=="qualified" and end["Result"]=="success" and end["ExecMainCode"]=="1" and end["ExecMainStatus"]=="0"
          and end["Id"]==booking["unit"] and end["InvocationID"]==before["InvocationID"]==(out/"INVOCATION_ID").read_text().strip()
@@ -131,68 +130,80 @@ def qualified_parent(pin):
     return artifact
 
 
-def stage(parent_pin):
-    info,prior,old,gate,guard,files=inputs()
-    node=qualified_parent(parent_pin)
-    folder=op.BASE/"fifth-static-source-v1"
+def qualified_parent(pin):
+    info=read(op.ACCEPTED)
+    expected=dict(bootstrap=info["source_restore"],predecessor=info["predecessor_acceptance"],worker=info["worker"])
+    return verify_parent(pin,op.BASE/"parent-build-v1","horizon-143-fifth-parent-",expected)
+
+
+def seal_package(ordinal, route, prepared, parent_pin, node, *, previous_profile, previous_terminal, terminal_hash, sources):
+    info,prior,old,gate,guard,files=prepared
+    folder=route.BASE/(ordinal+"-static-source-v1")
     folder.mkdir(mode=0o700,exist_ok=True)
     rev=git(REPO,"rev-parse","HEAD").decode().strip()
     git(REPO,"merge-base","--is-ancestor",rev,"origin/account-updates")
-    for path in (Path(__file__).resolve(),Path(op.__file__)):
+    for path in sources:
         need(git(REPO,"show",rev+":"+str(path.relative_to(REPO)))==path.read_bytes(),"unpublished "+path.name)
     programs={}
     for name,body in files.items():
         path=folder/name
         persist(path,body.encode())
         programs[name]=(path,0o444)
-    provenance=save(folder/"SOURCE.json",dict(source=rev,input=op.ACCEPTED,gate_qualification=op.GATE_PROOF,
-                                              guard=op.PHYSICAL,predecessor_operator=op.OLD_OPERATOR,qualified_parent=parent_pin))
+    provenance=save(folder/"SOURCE.json",dict(source=rev,input=route.ACCEPTED,gate_qualification=route.GATE_PROOF,
+                                              guard=route.PHYSICAL,predecessor_operator=route.OLD_OPERATOR,qualified_parent=parent_pin))
     programs["SOURCE.json"]=(Path(provenance["path"]),0o444)
-    operator=seal(op.BASE/"operator-v1",programs,folder/"OPERATOR_PLAN.json")
-    tools=seal(op.BASE/"tools-v1",{"hold-143":(Path(gate["path"]),0o555)},folder/"TOOLS_PLAN.json")
+    operator=seal(route.BASE/"operator-v1",programs,folder/"OPERATOR_PLAN.json")
+    tools=seal(route.BASE/"tools-v1",{"hold-143":(Path(gate["path"]),0o555)},folder/"TOOLS_PLAN.json")
     gate=sealed_member(tools,"hold-143")
-    node_seal=seal(op.BASE/"node-v1",{"jetstreamer-node":(Path(node["path"]),0o555),
+    node_seal=seal(route.BASE/"node-v1",{"jetstreamer-node":(Path(node["path"]),0o555),
                                     "BUILD_EXIT.json":(Path(parent_pin["path"]),0o444)},folder/"NODE_PLAN.json")
     node=sealed_member(node_seal,"jetstreamer-node")
-    cdir=op.BASE/"contract-v1"
+    cdir=route.BASE/"contract-v1"
     prefix=dict(info["predecessor_acceptance"],path=str(cdir/"prefix.json"))
     custody=dict(info["private_native_custody"],path=str(cdir/"custody.json"))
-    genesis=dict(info["genesis"],path=str(op.RUN/"ledger/genesis.tar.bz2"))
-    binds={pin["path"]:str(op.ALIAS/name) for pin,name in ((gate,"hold-143"),(node,"jetstreamer-node"),(prefix,"prefix.json"),(custody,"custody.json"))}
+    genesis=dict(info["genesis"],path=str(route.RUN/"ledger/genesis.tar.bz2"))
+    binds={pin["path"]:str(route.ALIAS/name) for pin,name in ((gate,"hold-143"),(node,"jetstreamer-node"),(prefix,"prefix.json"),(custody,"custody.json"))}
     for path in (info["local_file"]["path"],genesis["path"],prior["archive"]["path"],prior["segment_manifest"]["path"],info["worker"]["path"]):
         binds[path]=path
     inherited=("producer_RAM_bytes","producer_RAM_high_bytes","guard_RAM_bytes","producer_cpu_quota_micros",
                "guard_cpu_quota_micros","guard_maximum_worker_vmas","guarded_HOME_bytes","separate_evidence_HOME_bytes","runtime_max_seconds")
-    contract=dict({k:old[k] for k in inherited},schema="horizon-epoch143-fifth-hourly-launch-profile-v1",unit=op.UNIT,
-                  guard_timer=op.GUARD+".timer",private_run=str(op.RUN),bootstrap_slot=op.FIRST-1,start_slot=op.FIRST,last_slot=op.LAST,
-                  terminal_generation=str(info["terminal_generation_identity_only"]),terminal_accounts_hash=TERMINAL_HASH,
-                  predecessor_iid=op.PREVIOUS,predecessor_terminal=info["fourth_terminal"],prefix_acceptance=prefix,
+    contract=dict({k:old[k] for k in inherited},schema=f"horizon-epoch143-{ordinal}-hourly-launch-profile-v1",unit=route.UNIT,
+                  guard_timer=route.GUARD+".timer",private_run=str(route.RUN),bootstrap_slot=route.FIRST-1,start_slot=route.FIRST,last_slot=route.LAST,
+                  terminal_generation=str(info["terminal_generation_identity_only"]),terminal_accounts_hash=terminal_hash,
+                  predecessor_iid=route.PREVIOUS,predecessor_terminal=previous_terminal,prefix_acceptance=prefix,
                   prefix_acceptance_original=info["predecessor_acceptance"],prefix_manifest=prior["segment_manifest"],
-                  qualified_parent=parent_pin,source_packet=op.ACCEPTED,read_only_bind_map=binds,deployment_source=OLD_PROFILE,
-                  producer_env={k:v.replace(old["private_run"],str(op.RUN)) for k,v in old["producer_env"].items()},
-                  guard_receipts=str(op.BASE/"guard-receipts"),gate=gate,guard=guard,guard_seal=op.PHYSICAL,tools_seal=tools,
+                  qualified_parent=parent_pin,source_packet=route.ACCEPTED,read_only_bind_map=binds,deployment_source=previous_profile,
+                  producer_env={k:v.replace(old["private_run"],str(route.RUN)) for k,v in old["producer_env"].items()},
+                  guard_receipts=str(route.BASE/"guard-receipts"),gate=gate,guard=guard,guard_seal=route.PHYSICAL,tools_seal=tools,
                   node=node,node_seal=node_seal,worker=info["worker"],genesis=genesis,genesis_source=info["genesis"],
                   snapshot_custody=custody,canonical_bootstrap_custody=info["private_native_custody"],earlier_archive=prior["archive"],
-                  prepared_output_file=str(op.RUN/f"epoch-143-through-{op.LAST}.jet"),operator=operator,
+                  prepared_output_file=str(route.RUN/f"epoch-143-through-{route.LAST}.jet"),operator=operator,
                   archive_publication_authorized=False,replay_dispatch_authorized=False,resource_credit_bytes=0)
-    for path in [op.RUN,*(op.RUN/n for n in ("private","scratch","ledger"))]:
+    for path in [route.RUN,*(route.RUN/n for n in ("private","scratch","ledger"))]:
         if not path.exists():
             path.mkdir(mode=0o700); os.chown(path,1001,1003)
         st=path.lstat()
         need(path.resolve(strict=True)==path and stat.S_ISDIR(st.st_mode) and stat.S_IMODE(st.st_mode)==0o700
-             and (st.st_uid,st.st_gid,st.st_dev)==(1001,1003,op.RUN.parent.stat().st_dev),"foreign private tree")
+             and (st.st_uid,st.st_gid,st.st_dev)==(1001,1003,route.RUN.parent.stat().st_dev),"foreign private tree")
     persist(Path(genesis["path"]),Path(info["genesis"]["path"]).read_bytes())
     gs=Path(genesis["path"]).lstat()
     need(gs.st_uid==0 and gs.st_nlink==1 and stat.S_ISREG(gs.st_mode) and reference(genesis["path"])==genesis,"foreign genesis")
     if stat.S_IMODE(gs.st_mode)==0o400:os.chmod(genesis["path"],0o444)
-    guard_dir=op.BASE/"guard-receipts";guard_dir.mkdir(mode=0o700,exist_ok=True)
+    guard_dir=route.BASE/"guard-receipts";guard_dir.mkdir(mode=0o700,exist_ok=True)
     need(guard_dir.resolve(strict=True)==guard_dir and guard_dir.lstat().st_uid==0
          and stat.S_IMODE(guard_dir.lstat().st_mode)==0o700,"foreign guard directory")
     profile=save(folder/"LAUNCH_PROFILE.json",contract)
     cseal=seal(cdir,{"LAUNCH_PROFILE.json":(Path(profile["path"]),0o444),"prefix.json":(Path(info["predecessor_acceptance"]["path"]),0o444),
                      "custody.json":(Path(info["private_native_custody"]["path"]),0o444)},folder/"CONTRACT_PLAN.json")
-    return save(op.BASE/"FIFTH_STATIC.json",dict(source=rev,contract=sealed_member(cseal,"LAUNCH_PROFILE.json"),contract_seal=cseal,
-                operator=operator,gate=tools,guard=op.PHYSICAL,qualified_parent=parent_pin,inputs=op.ACCEPTED,producer_started=False))
+    return save(route.BASE/(ordinal.upper()+"_STATIC.json"),dict(source=rev,contract=sealed_member(cseal,"LAUNCH_PROFILE.json"),contract_seal=cseal,
+                operator=operator,gate=tools,guard=route.PHYSICAL,qualified_parent=parent_pin,inputs=route.ACCEPTED,producer_started=False))
+
+
+def stage(parent_pin):
+    prepared=inputs()
+    return seal_package("fifth",op,prepared,parent_pin,qualified_parent(parent_pin),previous_profile=OLD_PROFILE,
+                        previous_terminal=prepared[0]["fourth_terminal"],terminal_hash=TERMINAL_HASH,
+                        sources=(Path(__file__).resolve(),Path(op.__file__)))
 
 
 if __name__=="__main__":
