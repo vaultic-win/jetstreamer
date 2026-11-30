@@ -17,6 +17,11 @@ use custody::Opened;
 use custody::{Bound, bound, num, reference, string};
 mod lifecycle;
 mod price;
+#[cfg(publication_epoch167_resume)]
+mod reader_resume;
+
+#[cfg(all(publication_epoch167_resume, not(publication_epoch167)))]
+compile_error!("the staged reader resume requires the epoch 167 profile");
 
 #[cfg(publication_epoch167)]
 #[path = "profile167.rs"]
@@ -161,9 +166,14 @@ fn main() -> Result<()> {
             price::account(serde_json::from_str(&input)?, &own_seal()?)?
         }
         ["quote", p, h] => price::quote(&fixed(*p, h))?,
+        #[cfg(not(publication_epoch167_resume))]
         ["admit", p, h, i, s, sock] => {
-            lifecycle::admit(&fixed(*p, h), &fixed(*i, s), Path::new(sock))?
+            lifecycle::admit(&fixed(*p, h), &fixed(*i, s), Path::new(sock), None)?
         }
+        #[cfg(publication_epoch167_resume)]
+        ["admit", p, h, i, s, sock, q, digest] => lifecycle::admit(
+            &fixed(*p, h), &fixed(*i, s), Path::new(sock), Some(&fixed(*q, digest)),
+        )?,
         ["enter", p, h] => lifecycle::enter(&fixed(*p, h))?,
         ["finish"] => lifecycle::finish()?,
         #[cfg(any(publication_epoch167, publication_epoch172))]
