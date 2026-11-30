@@ -15,7 +15,7 @@ assigned range. Use a local capacity sample for the filesystem holding the epoch
 Use the [shared template](../assets/dashboard-template.html) for the page and its inline CSS.
 The [renderer](../scripts/render_dashboard.py) fills it and draws the graph, arrival ticks,
 disk chart and lane cards. The [standalone example](../assets/dashboard-example.html) is the
-historical HTML from Anza revision 114 and can be opened directly in a browser.
+rendered Anza sample from November 29 at 23:48 UTC and can be opened directly in a browser.
 Every host supplies its own measurements to the same renderer. From the skill directory, run
 the following command on the accepted sample before publishing.
 

@@ -259,6 +259,8 @@ For a long-running range, use the repository's `jetstreamer-r2-progressive` Rust
 
 Maintain a Gent HTML dashboard for each server running a Horizon range. Use the server’s own
 assigned epochs, expected replay lanes, working filesystem and accepted 30-minute fleet sample.
+Each lane shows its calibrated overall percentage and two progress bars, one for replay and
+one for verification. Review pace warnings when publishing the sample.
 Use the [shared HTML and CSS template](assets/dashboard-template.html) and
 [renderer](scripts/render_dashboard.py) on every server. The [rendered example](assets/dashboard-example.html)
 contains the exact markup from the approved Anza board. Follow the

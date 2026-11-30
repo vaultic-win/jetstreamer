@@ -94,7 +94,7 @@ def phase_bar(lane, name):
             f'<progress {attrs}></progress></div>')
 
 
-def epoch_progress_track(lane, epoch):
+def epoch_progress_track(lane):
     phases = measured_phases(lane)
     if not phases:
         description = "Waiting for measured epoch coverage and applicable phase calibration"
@@ -103,7 +103,7 @@ def epoch_progress_track(lane, epoch):
         total_weight = sum(weight for _, _, weight in phases)
         scaled = rounded_tenths(weighted_fraction(phases))
         percent = "≈" + progress_percent(scaled, 1000)
-        replay_share, verification_share = (progress_percent(weight, total_weight) for _, _, weight in phases)
+        replay_share, verification_share = (f"{weight / total_weight:.2%}" for _, _, weight in phases)
         description = f"Calibrated weights {replay_share} replay and {verification_share} verification"
         if lane["epoch_progress"].get("checkpoint_based") is True:
             description += " · Includes private checkpoint slots. Full archive replay may repeat this work."
@@ -154,7 +154,7 @@ def lane_card(lane):
     return f'''<article class="lane" aria-label="Epoch {epoch}">
 <div><div class="lane-top"><h3>Epoch {epoch}</h3><span class="state {tone}">{escape(state)}</span></div>
 <div class="lane-phase"><span class="phase">{escape(lane["work"])}</span><span class="running">{running}</span>{age_detail}</div>
-{epoch_progress_track(lane, epoch)}
+{epoch_progress_track(lane)}
 {phase_progress_row(lane)}{attention}</div>
 <dl><dt>Slot</dt><dd>{slot}</dd><dt>Archive ETA</dt><dd>{eta}</dd></dl></article>'''
 
