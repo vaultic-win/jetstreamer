@@ -53,7 +53,7 @@ def run(invocation):
         sys.stderr.buffer.write(result.stderr)
         # Closing the source can wake this service while its writer still
         # holds the Foundation cadence lock. Retry just that transient case.
-        if result.stderr.rstrip() == b"Error: Foundation cadence lock is busy":
+        if result.stderr.rstrip() == b"Foundation cadence lock is busy":
             return 75
         return 1
 
