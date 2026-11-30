@@ -3,6 +3,7 @@
 The caller supplies the separately sealed native artifacts and owns qualification,
 shared version allocation, and cutover. No files are written here.
 """
+from hashlib import sha256
 import json
 from pathlib import Path
 
@@ -24,7 +25,19 @@ def price(files, registration):
                 f"immutable(publication, {registration['operator_binary']['sha256']!r})")
     body = once(body, f"immutable(publication.with_name(\"deployment-seal-receipt.json\"), {OPERATOR_SEAL['sha256']!r})",
                 f"immutable(publication.with_name(\"deployment-seal-receipt.json\"), {registration['operator']['sha256']!r})")
+    helper = (HERE / "resume167_price.py").read_bytes()
+    digest = sha256(helper).hexdigest()
+    body += f"""
+
+def publication167_resume_roster():
+    whole = complete_roster(False, active143_for_retry=True)
+    helper = Path(__file__).with_name("resume167_price.py")
+    immutable(helper, {digest!r})
+    geometry = runpy.run_path(str(helper))["measure"](whole, helper.parent)
+    return dict(whole, publication167_resume_geometry=geometry)
+"""
     member(result, "capacity.py", body)
+    result["resume167_price.py"] = helper, 0o444
     # Keep the certified historical 172 settlement. Its check must recognize the
     # exact replacement consuming the same serial slot.
     body = result["closed172_compute.py"][0].decode()

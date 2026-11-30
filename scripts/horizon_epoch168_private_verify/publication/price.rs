@@ -243,12 +243,17 @@ fn provider(ref_: &Bound) -> Result<Value> {
         .context("missing capacity")?;
     let entry = dir.join("capacity.py");
     fixed(&entry, string(member, "sha256")?).binary()?;
+    #[cfg(publication_epoch167_resume)]
+    let roster = "publication167_resume_roster";
+    #[cfg(not(publication_epoch167_resume))]
+    let roster = "whole_roster";
     let output = command(&[
         "/usr/bin/python3",
         "-IB",
         "-c",
-        "import json,runpy,sys; print(json.dumps(runpy.run_path(sys.argv[1])['whole_roster']()))",
+        "import json,runpy,sys; print(json.dumps(runpy.run_path(sys.argv[1])[sys.argv[2]]()))",
         entry.to_str().unwrap(),
+        roster,
     ])?;
     let w: Value = serde_json::from_str(&output)?;
     let time = w["recorded_unix_seconds"]
@@ -297,27 +302,94 @@ pub(super) fn quote(provider_: &Bound) -> Result<Value> {
         "publication allocation is closed or missing"
     );
     let (free, ram) = actual()?;
-    let floor = num(&complete, "required_home")?
-        .max(num(&complete, "guard_floor")?)
-        .max(u64::try_from(
-            i128::from(num(&complete, "available_home")?)
-                - i128::from(signed(&complete, "home_margin")?),
-        )?);
+    let (floor, booked) = home_budget(&complete)?;
     let avail = free.min(num(&complete, "available_home")?);
     let available_ram = ram.min(num(&complete, "available_ram")?);
     let need_ram = num(&complete, "required_ram")?;
     Ok(
         json!({"schema":format!("horizon-{EPOCH}-native-publication-quote-v1"),"provider":provider_,"whole_roster":complete,
-        "fits":complete["fits"]==true && avail>=floor && available_ram>=need_ram,
+        "fits":booked && avail>=floor && available_ram>=need_ram,
         "home_available":avail,"minimum_free_bytes":floor,"home_margin":i128::from(avail)-i128::from(floor),
         "ram_available":available_ram,"required_ram":need_ram,"ram_margin":i128::from(available_ram)-i128::from(need_ram),
         "resource_credit_bytes":0,"additional_ram":0,"additional_home":META,"boot":boot()?}),
     )
 }
 
+#[cfg(not(publication_epoch167_resume))]
+fn home_budget(complete: &Value) -> Result<(u64, bool)> {
+    let floor = num(complete, "required_home")?
+        .max(num(complete, "guard_floor")?)
+        .max(u64::try_from(
+            i128::from(num(complete, "available_home")?)
+                - i128::from(signed(complete, "home_margin")?),
+        )?);
+    Ok((floor, complete["fits"] == true))
+}
+
+#[cfg(publication_epoch167_resume)]
+fn home_budget(complete: &Value) -> Result<(u64, bool)> {
+    let evidence = &complete["publication167_resume_geometry"];
+    let model = &evidence["physical"];
+    let charged = num(evidence, "charged_metadata_bytes")?;
+    let required = num(model, "required")?;
+    let observed = model["writes"][UNIT].as_u64().unwrap_or(0);
+    let ram_ok = signed(complete, "ram_margin")? >= 0;
+    let legacy_disk_ok = signed(complete, "home_margin")? >= 0;
+    ensure!(
+        evidence["schema"] == "horizon-167-retained-physical-home-v1"
+            && ["package", "fleet", "writer"]
+                .into_iter()
+                .all(|field| evidence[field] == complete[field])
+            && complete["fits"] == (legacy_disk_ok && ram_ok)
+            && required >= num(model, "live_floor")?
+            && num(model, "live_floor")? > 0
+            && [0, META].contains(&charged)
+            && observed == charged,
+        "unbound staged publication HOME geometry"
+    );
+    let floor = required
+        .checked_add(META - charged)
+        .context("staged publication HOME overflow")?;
+    ensure!(
+        num(evidence, "minimum_free_bytes")? == floor,
+        "staged publication metadata omitted from the physical floor"
+    );
+    Ok((floor, ram_ok))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(publication_epoch167_resume)]
+    #[test]
+    fn staged_quote_counts_metadata_once_and_preserves_other_obligations() {
+        let mut quote = json!({
+            "fits":false, "home_margin":-100, "ram_margin":1,
+            "package":{"sha256":"price"}, "writer":{"sha256":"writer"}, "fleet":{"sha256":"fleet"},
+            "publication167_resume_geometry":{
+                "schema":"horizon-167-retained-physical-home-v1",
+                "package":{"sha256":"price"}, "writer":{"sha256":"writer"}, "fleet":{"sha256":"fleet"},
+                "physical":{"required":1000, "live_floor":900, "writes":{}},
+                "charged_metadata_bytes":0, "minimum_free_bytes":1000+META
+            }
+        });
+        assert_eq!(home_budget(&quote).unwrap(), (1000 + META, true));
+        quote["ram_margin"] = json!(-1);
+        assert_eq!(home_budget(&quote).unwrap(), (1000 + META, false));
+        quote["ram_margin"] = json!(1);
+        let geometry = &mut quote["publication167_resume_geometry"];
+        geometry["physical"]["writes"][UNIT] = json!(META);
+        geometry["physical"]["required"] = json!(1000 + META);
+        geometry["charged_metadata_bytes"] = json!(META);
+        assert_eq!(home_budget(&quote).unwrap(), (1000 + META, true));
+        quote["publication167_resume_geometry"]["minimum_free_bytes"] = json!(1000);
+        assert!(home_budget(&quote).is_err());
+        quote["publication167_resume_geometry"]["minimum_free_bytes"] = json!(1000 + META);
+        quote["publication167_resume_geometry"]["writer"]["sha256"] = json!("foreign");
+        assert!(home_budget(&quote).is_err());
+    }
+
     pub fn roster() -> Value {
         let mut q = json!({"resource_credit_bytes":0,"epoch157_lanej_rotation":{"sublease":{"ram_bytes":0,"cpu_micros_per_second":0}},
             "epoch167_private_assembly":{"phase":"booked","booking":{"sha256":ASSEMBLY},"additional_compute_cpu":0,"additional_compute_ram":0,"output_cap":137506062336u64},

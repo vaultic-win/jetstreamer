@@ -1,0 +1,37 @@
+"""Measure retained HOME obligations for the staged epoch 167 publisher."""
+from pathlib import Path
+import runpy
+
+ROOT = Path("/var/lib/jetstreamer/horizon_runtime_data")
+ADAPTER = ROOT / "epoch169-from-73293577-20261129-v1/input-operator-v1/stage.py"
+FUNDING = ROOT / "epoch143-fifth-hourly-20261129-v1/parent-operator-v6/compiler_funding.py"
+UNIT = "horizon-retained-publish-167-20261129-v1.service"
+META = 16 << 20
+
+
+def measure(whole, provider):
+    api = runpy.run_path(str(ADAPTER))
+    need = api["need"]
+    need(api["ref"](ADAPTER)["sha256"] == "cb1c9faef264afc16914a1b82a523926e4af4d27d2ab912a4cf0af817e0017ea"
+         and api["ref"](FUNDING)["sha256"] == "c8f3d27737acfeee31efbe35c1a71ce87808575a574cab677ad7461ff184134f",
+         "changed physical floor helper or roster adapter")
+    parents = api["current"]()
+    (_, active_price), (_, active_writer) = parents
+    head = max(ROOT.glob("root*/ROOT_COMPLETE_OPERATIONAL_FLEET.json"), key=lambda p: p.stat().st_mtime_ns)
+    booking = whole["publication167_allocation"]
+    need(active_price == provider and whole["package"] == api["package"](provider)
+         and whole["writer"] == api["ref"](active_writer) and whole["fleet"] == api["ref"](head)
+         and api["read"](whole["fleet"])["owner"] == "/root"
+         and not whole["preparation_only"] and not whole["resource_credit_bytes"]
+         and booking["unit"] == UNIT and booking["epoch"] == 167 and booking["charged"]
+         and booking["metadata_bytes"] == booking["additional_home"] == META
+         and not booking["archive_scratch_bytes"] and not booking["resource_credit_bytes"],
+         "different current roster or staged publication allocation")
+    physical = runpy.run_path(str(FUNDING))["compiler_disk"](api, provider, whole)
+    charged = physical["writes"].get(UNIT, 0)
+    need(charged in (0, META) and physical["required"] >= physical["live_floor"] > 0
+         and api["current"]() == parents and whole["fleet"] == api["ref"](head),
+         "different native replay floor or publisher metadata")
+    return dict(schema="horizon-167-retained-physical-home-v1", physical=physical, charged_metadata_bytes=charged,
+                minimum_free_bytes=physical["required"] + META - charged,
+                package=whole["package"], writer=whole["writer"], fleet=whole["fleet"])

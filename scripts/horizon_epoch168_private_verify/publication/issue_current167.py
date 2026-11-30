@@ -15,7 +15,7 @@ from standalone167 import HERE, REPO
 from following_prepare import git
 
 TRACKED = ("adopt_current167.py", "enroll_current167.py", "standalone_current167.py",
-           "transition_current167.py", "qualify_current167.py", "issue_current167.py")
+           "transition_current167.py", "qualify_current167.py", "issue_current167.py", "resume167_price.py")
 
 
 def source_revision():

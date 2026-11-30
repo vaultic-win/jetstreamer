@@ -12,11 +12,11 @@ from standalone167 import REPO, member_values
 from fixture167 import exercise, fixture_limit, private_overlay
 from following_prepare import git, reference, save, seal
 from stage_adjacent_hourly170 import persist_members
+from resume167_price import measure
 
 BASE = enrollment.OPERATOR.parent.parent
 BUILDS = BASE.parent / "epoch167-current-reader-20261130-v1"
 READER = "bc853db9d046b8a53fc6036f22266a5e4eb7c664"
-RELEASE = "ec9001eb7014b09c657bd29af9e3349bf90fd0ba"
 MIB = 1 << 20
 COMPILE_UNIT = "horizon-167-current-reader-publisher-20261130-v1.service"
 GOOD = "7ad2d189f7e94e70a38c781354912448"
@@ -30,6 +30,15 @@ def immutable(path):
     return reference(path)
 
 
+def native_release():
+    native = Path(__file__).resolve().parent.relative_to(REPO)
+    files = ["main.rs", "lifecycle.rs", "price.rs", "profile167.rs", "reader_resume.rs"]
+    paths = [str(native / name) for name in files] + [str(native.parent / "custody.rs")]
+    revision = git(REPO, "log", "-1", "--format=%H", "HEAD", "--", *paths).decode().strip()
+    git(REPO, "merge-base", "--is-ancestor", revision, "origin/account-updates")
+    return revision
+
+
 def build_pin(folder):
     stamp = folder.name.removeprefix("qa-")
     need(folder.parent == BUILDS and folder.name == "qa-" + stamp
@@ -38,7 +47,7 @@ def build_pin(folder):
          "use the funded epoch 167 publisher build")
     identity = immutable(folder / "native-build-identity")
     release, invocation = Path(identity["path"]).read_text().splitlines()
-    need(release == RELEASE and len(invocation) == 32
+    need(release == native_release() and len(invocation) == 32
          and all(char in "0123456789abcdef" for char in invocation),
          "different epoch 167 publisher build identity")
     journal = subprocess.check_output(["/usr/bin/journalctl", "-q", "--no-pager", "-o", "json",
@@ -98,7 +107,7 @@ def registration(acceptance):
     provenance, = (entry for entry in document["members"] if entry["name"] == "SUCCESSOR_OPERATOR_BUILD.json")
     build = read(dict(path=str(path.with_name(provenance["name"])), sha256=provenance["sha256"]))
     need(document["destination"] == str(path.parent) and chosen["sha256"] == binary["sha256"]
-         and chosen["mode"] == "0555" and build["source"] == RELEASE
+         and chosen["mode"] == "0555" and build["source"] == native_release()
          and build["members"]["publication"]["sha256"] == binary["sha256"]
          and not document["publication_authorized"] and not document["remote_mutations"],
          "changed current-reader epoch 167 admission seal")
@@ -143,8 +152,17 @@ def same_reservation(old, new, config, old_owner):
          and later["metadata_bytes"] == later["additional_home"] == 16 * MIB
          and all(later[key] == 0 for key in ("additional_ram", "additional_cpu", "resource_credit_bytes", "archive_scratch_bytes")),
          "current-reader enrollment moved the serial publication charge")
-    for field in ("required_ram", "required_home", "guard_floor", "closed_167_suballocations"):
-        need(old[field] == new[field], "candidate changed retained allocation: " + field)
+    need(old["closed_167_suballocations"] == new["closed_167_suballocations"],
+         "candidate changed the retained 167 suballocations")
+    identity = lambda quote: {(item["unit"], item["invocation_id"])
+                              for item in quote["base_169"]["native"]["observed_actors"]}
+    need(identity(old) == identity(new), "another native replay entered or exited during qualification")
+
+
+def physical_room(roster, geometry):
+    fs = os.statvfs("/home/sol")
+    home = min(roster["available_home"], fs.f_bavail * fs.f_frsize)
+    return home - geometry["minimum_free_bytes"]
 
 
 def qualify(current, revision, config):
@@ -152,9 +170,10 @@ def qualify(current, revision, config):
     old_owner = drained(config)
     _, pdir, prior_price, version, owner, active, prior_ready = current
     head = latest_fleet()
-    baseline = runpy.run_path(str(pdir / "capacity.py"))["whole_roster"]()
+    baseline = runpy.run_path(str(pdir / "capacity.py"))["complete_roster"](False, active143_for_retry=True)
+    old_room = physical_room(baseline, measure(baseline, pdir))
     need(baseline["package"] == prior_price and baseline["writer"] == owner and baseline["fleet"] == head
-         and baseline["fits"] and baseline["ram_margin"] >= handoff_limit and not baseline["resource_credit_bytes"],
+         and old_room >= 0 and baseline["ram_margin"] >= handoff_limit and not baseline["resource_credit_bytes"],
          "existing roster cannot cover the isolated qualification")
     (pnew, old, wnew), prices, writers = derive(current, revision, config)
     need(not pnew.exists() and not wnew.exists(), "next live package version is occupied")
@@ -165,9 +184,12 @@ def qualify(current, revision, config):
         private_overlay(temp, directory)
     new_price = stage(temp / "price", pnew, pdir, prices)
     new_writer = stage(temp / "writer", wnew, old, writers)
-    checked = runpy.run_path(str(pnew / "capacity.py"))["whole_roster"]()
+    checked = runpy.run_path(str(pnew / "capacity.py"))["publication167_resume_roster"]()
+    geometry = checked["publication167_resume_geometry"]
+    room = physical_room(checked, geometry)
     need(checked["package"] == new_price and checked["writer"] == owner and checked["fleet"] == head == latest_fleet()
-         and checked["fits"] and not checked["resource_credit_bytes"], "different qualified successor whole roster")
+         and room >= 0 and checked["ram_margin"] >= handoff_limit and not checked["resource_credit_bytes"],
+         "different qualified successor whole roster")
     same_reservation(baseline, checked, config, old_owner)
     refusal = native(config, "quote", new_price["path"], new_price["sha256"], timeout=120)
     need(refusal.returncode != 0 and not refusal.stdout
@@ -186,4 +208,5 @@ def qualify(current, revision, config):
                 revision=revision, registration=config, original_failed=old_owner, price_parent=prior_price,
                 writer_parent=owner, fleet=head, price_members=member_values(prices), writer_members=member_values(writers),
                 handoff=ready, cutover=cutover, fitted_existing_slot=True, old_writer_quote_refused=True,
+                measured_home_margins=dict(previous=old_room, successor=room), measured_home=geometry,
                 production_started=False, r2_mutations=False)
