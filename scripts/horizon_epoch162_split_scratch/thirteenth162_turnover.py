@@ -60,9 +60,10 @@ def siblings(ledger, ready):
     else:
         need("publication167_original" in ready and all(ready["publication167"][k] == v for k,v in resumed.items())
              and ready["publication167_resume_bindings"], "different enrolled current-reader 167 publisher")
-    for key in ("sixth_hourly143_contract", "sixth_hourly143_operator"):
+    for key in ("sixth_hourly143_contract", "sixth_hourly143_operator",
+                "seventh_hourly143_contract", "seventh_hourly143_operator"):
         if key in ledger or key in ready:
-            need(ledger.get(key) == ready.get(key) and bind(ready[key]), "different sixth 143 binding " + key)
+            need(ledger.get(key) == ready.get(key) and bind(ready[key]), "different epoch 143 binding " + key)
             interfaces.add(key)
     if "publication172" in ledger or "publication172" in ready:
         need(ledger.get("publication172") == ready["publication172"], "different 172 publisher registration")

@@ -106,4 +106,17 @@ def fifteenth(interface_sha, index_sha):
                         dict(path=str(base / "HELD_INDEX_ACCESS.json"), sha256=index_sha), previous, interval)
 
 
-REGISTRATIONS = {"thirteenth": thirteenth, "fourteenth": fourteenth, "fifteenth": fifteenth}
+def sixteenth(interface_sha, index_sha):
+    from sixteenth162_inputs import PREVIOUS, following_interval
+    from thirteenth162_operator import replay_root
+
+    previous = dict(path=str(PREVIOUS / "INTERFACE_54.json"),
+                    sha256="d7c1bacfb86a93acd4755e1a2907a63c83f55604753a3f95cbeb08cc385bac9d")
+    interval = following_interval(previous["sha256"])
+    base = replay_root(interval)
+    return Registration("sixteenth", "fifteenth", "fourteenth",
+                        dict(path=str(base / "INTERFACE_54.json"), sha256=interface_sha),
+                        dict(path=str(base / "HELD_INDEX_ACCESS.json"), sha256=index_sha), previous, interval)
+
+
+REGISTRATIONS = {"thirteenth": thirteenth, "fourteenth": fourteenth, "fifteenth": fifteenth, "sixteenth": sixteenth}

@@ -89,13 +89,14 @@ def writer(files, old, target, number, owner, active, ready, revision, c):
         "    "+modules.replace(prev+"_bindings", name+"_bindings")])
     transition_name = f"transition_v{number+1}.py"
     next_transition = transition(files, c, number, owner, ready["package"], active["ready"]["sha256"])
-    if c.name == "fifteenth":
-        # Recheck publisher bindings at the handoff, including an enrolled serial successor.
+    if c.name in ("fifteenth", "sixteenth"):
         point = "    fleet = checked(head)"
-        verify = ("    import publication167\n"
-                  "    need(all(inherited[k] == v for k, v in publication167.ready_fields(old).items()),\n"
-                  "         'different epoch 167 publisher')\n")
-        if "publication172" in ready:
+        verify = ""
+        if c.name == "fifteenth":
+            verify = ("    import publication167\n"
+                      "    need(all(inherited[k] == v for k, v in publication167.ready_fields(old).items()),\n"
+                      "         'different epoch 167 publisher')\n")
+        if "publication172" in ready and "def publisher172():" not in next_transition:
             point172 = "def native_assignments(fleet):"
             next_transition = one(next_transition, point172,
                 "def publisher172():\n    from datetime import datetime, timezone\n"
@@ -117,7 +118,8 @@ def writer(files, old, target, number, owner, active, ready, revision, c):
                          f"    eighth170_sibling143.reconcile(fleet, head, sixth_hourly143, {ready['sixth_hourly143_contract']!r}, "
                          "active, closed, checked, need)")
             next_transition = one(next_transition, anchor, anchor + reconcile)
-        next_transition = one(next_transition, point, verify + point)
+        if verify:
+            next_transition = one(next_transition, point, verify + point)
     changes[transition_name] = next_transition
     cut = re.sub(r"(cutover|[vV])("+str(number-1)+"|"+str(number)+")",
                  lambda m:m[1]+str(int(m[2])+1), source(f"cutover{number}.py"))
@@ -126,7 +128,7 @@ def writer(files, old, target, number, owner, active, ready, revision, c):
         need(n == 1, "different writer cutover "+key)
     before = bind(bind(ready["old_owner"])["ready"])["package"]
     cut = one(cut, before["sha256"], ready["package"]["sha256"])
-    if c.name == "fifteenth" and "publication172" in ready:
+    if c.name in ("fifteenth", "sixteenth") and "publication172" in ready:
         sample = f"publication172=transition_v{number+1}.publisher172()"
         if sample not in cut:
             point = f"publication167=transition_v{number+1}.adopt167_169.current(fleet)"
