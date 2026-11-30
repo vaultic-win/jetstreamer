@@ -22,15 +22,8 @@
 body {margin:0}
 main {width:min(100%,78rem);margin:0 auto;padding:.85rem clamp(.75rem,2.1vw,1.6rem) 1rem}
 h1,h2,h3,p,ol,ul,figure {margin:0}
-.mast {display:flex;align-items:center;justify-content:space-between;gap:.35rem 1.25rem;flex-wrap:wrap;padding-bottom:.8rem;border-bottom:1px solid var(--rule)}
-h1 {font-weight:680;font-size:1.22rem;letter-spacing:-.033em;display:flex;align-items:center;gap:.6rem}
-.brand {display:inline-block;position:relative;width:1.5rem;height:.9rem;border-bottom:2px solid var(--mint)}
-.brand::before {content:"";position:absolute;bottom:.16rem;left:.28rem;width:.94rem;height:.47rem;border:2px solid var(--mint);border-radius:1rem 1rem 0 0;border-bottom:0}
-.host {color:var(--muted);border-left:1px solid var(--rule);padding-left:.65rem;font-weight:520}
-.stamp {display:flex;align-items:center;gap:.5rem;color:var(--muted);font-size:.81rem}
-.stamp .sep {width:3px;height:3px;border-radius:50%;background:var(--quiet)}
 .summary {display:grid;grid-template-columns:minmax(12rem,1.1fr) minmax(10rem,.72fr) minmax(12rem,1fr);gap:clamp(.75rem,2.4vw,2rem);align-items:center;padding:.8rem 0}
-.summary h2,.metric-label {font-size:.91rem;font-weight:550;color:var(--muted)}
+.summary :is(h1,h2),.metric-label {font-size:.91rem;font-weight:550;color:var(--muted)}
 .count {display:flex;align-items:baseline;gap:.48rem;line-height:1.1;margin:.25rem 0 .48rem}
 .count strong {font-size:clamp(2.1rem,4vw,3rem);letter-spacing:-.055em;font-weight:630}
 .count span {font-size:.97rem;color:var(--muted)}
@@ -116,6 +109,7 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
   left:clamp(0px,calc(var(--pos) - 7rem),calc(100% - 14rem));width:min(14rem,100%);
   padding:.43rem .58rem;background:var(--inset);border:1px solid var(--rule);border-radius:.35rem;
   box-shadow:0 4px 16px #0004;font-size:.81rem;color:var(--ink);max-height:9rem;overflow-y:auto}
+.graph-hit + .tick-detail {top:100%;bottom:auto}
 .graph-hit:is(:hover,:focus) + .tick-detail,.tick-target:is(:hover,:focus) + .tick-detail,.tick-detail:hover {display:block}
 .graph-hit:hover + .tick-detail,.tick-target:hover + .tick-detail,.tick-detail:hover {z-index:3}
 .point {display:flex;justify-content:space-between;gap:.25rem .55rem;flex-wrap:wrap}
@@ -145,15 +139,12 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
   .graph {grid-template-columns:.9rem minmax(0,1fr)}
   .eta-big span {font-size:.81rem}
   .count span {font-size:.84rem}
-  .stamp {font-size:.77rem}
   .lane {padding:.46rem .55rem}
 }
 @media (min-width:45rem) and (max-height:38rem) {
   main {padding:.49rem .72rem .33rem}
-  .mast {padding-bottom:.28rem}
-  h1 {font-size:1.07rem}
   .summary {padding:.38rem 0;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr) minmax(0,1fr);gap:.7rem}
-  .summary h2,.metric-label {font-size:.83rem}
+  .summary :is(h1,h2),.metric-label {font-size:.83rem}
   .disk-content {margin-top:.2rem;gap:.48rem}
   .pie {width:2.95rem}
   .disk dl {font-size:.73rem}
@@ -239,9 +230,8 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
   main:has(.lanes[data-count="5"]) .landings .section-head {margin-bottom:.12rem}
 }
 </style></head>
-<body><main><header class="mast"><h1><i class="brand" aria-hidden="true"></i>Horizon <span class="host">${host}</span></h1>
-<p class="stamp">Observed ${observation}<span class="sep" aria-hidden="true"></span>30 min cadence</p></header>
-<div class="summary"><div><h2>Epochs ${epoch_range}</h2><p class="count"><strong>${percent}%</strong><span>${ready} of ${total} on R2</span></p><progress value="${ready}" max="${total}" aria-label="Epochs published to R2"></progress></div>
+<body><main>
+<div class="summary"><div><h1>Epochs ${epoch_range}</h1><p class="count"><strong>${percent}%</strong><span>${ready} of ${total} on R2</span></p><progress value="${ready}" max="${total}" aria-label="Epochs published to R2"></progress></div>
 <div><p class="metric-label">Range ETA</p><p class="eta-big">${range_eta}</p><p class="pace" title="Pace fitted to all ${ready} R2 archive and checksum landing times">${pace}</p></div>
 ${disk}</div>
 <section class="landings panel" aria-labelledby="time-heading">
@@ -249,5 +239,5 @@ ${disk}</div>
 ${curve}
 ${arrivals}
 </section>
-<section class="lane-section" aria-labelledby="lane-heading"><div class="section-head"><h2 id="lane-heading">Active lanes ${lane_usage}</h2><span class="section-note">New York time</span></div><div class="lanes" data-count="${lane_count}">${cards}</div></section>
+<section class="lane-section" aria-labelledby="lane-heading"><div class="section-head"><h2 id="lane-heading">Active lanes ${lane_usage}</h2><span class="section-note">Observed ${observation}</span></div><div class="lanes" data-count="${lane_count}">${cards}</div></section>
 </main></body></html>

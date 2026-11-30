@@ -7,7 +7,7 @@ Absence means no published live estimate; it never means the epoch is storage-co
 
 ## Per-server Gent dashboard
 
-Name the host and assigned epoch range on its board, and display observation times, starts, arrivals and ETAs in New York local time using a 12-hour clock with AM/PM and the date-specific EST or EDT abbreviation. Convert with `America/New_York` at display time. Keep offset-aware instants in inputs, receipts and HTML `datetime` attributes.
+Use the Gent board title for the host and assigned epoch range. Start the HTML body with the range metrics. Gent supplies the page header. Place the sample time beside Active lanes. Display observation times, starts, arrivals and ETAs in New York local time using a 12-hour clock with AM/PM and the date-specific EST or EDT abbreviation. Convert with `America/New_York` at display time. Keep offset-aware instants in inputs, receipts and HTML `datetime` attributes.
 Render one scriptless UTF-8 HTML document from the accepted fleet observation, authenticated
 ready-pair inventory and reconciled status reports. Filter every count, event and ETA to the
 assigned range. Use a local capacity sample for the filesystem holding the epoch working data.
