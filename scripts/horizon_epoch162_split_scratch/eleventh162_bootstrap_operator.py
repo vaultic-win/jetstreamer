@@ -65,10 +65,12 @@ def restore(api, pair, route, restorer, quote, roster, interval):
          and not any(out.iterdir()), "bootstrap destination already has custody")
     target = out / Path(boot["name"]).name
     receipt = out / "BOOTSTRAP_CUSTODY.json"
-    plan = save(state / f"BOOTSTRAP_BOOKING_{stamp}.json",
-        dict(unit=unit, source=pair, restorer=restorer, caps=caps, margins=margins,
-             roster=save(state / f"BOOTSTRAP_ROSTER_{stamp}.json",roster),
-             exclusive_lock_through_exit=True, resource_credit_bytes=0))
+    booking = dict(unit=unit, source=pair, restorer=restorer, caps=caps, margins=margins,
+                   roster=save(state / f"BOOTSTRAP_ROSTER_{stamp}.json",roster),
+                   exclusive_lock_through_exit=True, resource_credit_bytes=0)
+    if "physical" in quote:
+        booking.update({key:quote[key] for key in ("physical","floor","previous_floor","available_home","fits")})
+    plan = save(state / f"BOOTSTRAP_BOOKING_{stamp}.json", booking)
     print(json.dumps(dict(booking=plan,margins=margins),sort_keys=True),flush=True)
     with tempfile.TemporaryDirectory(prefix="bootstrap-auth-",dir=interval.packet) as temp:
         private = Path(temp)

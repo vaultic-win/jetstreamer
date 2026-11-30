@@ -44,7 +44,7 @@ def input_funding(api, packet, *, previous, invocation):
     margins = dict(quote["margins"], home=available - physical["required"] - 82*MIB - CAP["home"])
     fits = roster["ram_margin"] >= 0 and min(margins.values()) >= 0 and quote["observer_deadline"] - time.time() > 330
     return dict(quote, floor=physical["required"], margins=margins, fits=fits,
-                previous_floor=quote["floor"], physical=physical), roster
+                previous_floor=quote["floor"], available_home=available, physical=physical), roster
 
 
 def main():
