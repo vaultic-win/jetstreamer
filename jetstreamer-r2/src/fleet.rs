@@ -58,6 +58,7 @@ mod native211_event;
 mod native211_guard;
 mod native211_protection;
 mod native211_terminal;
+pub(crate) mod split227;
 mod native227_v1625;
 mod native227_v1625_admission;
 mod native227_v1625_capture;
@@ -1625,6 +1626,9 @@ fn diagnostic_guard_profile_matches(claim: &DiagnosticClaim, plan: &Value) -> bo
 }
 
 fn validate_diagnostic_launch(receipt: &Value, claim: &DiagnosticClaim) -> Result<()> {
+    if split227::matches(&claim.unit) || receipt["schema"] == split227::LAUNCH_SCHEMA {
+        return split227::validate(claim, receipt);
+    }
     if extract226::assembly::namespace(claim) || extract226::assembly::matches_schema(receipt) {
         return extract226::assembly::validate_launch(claim, receipt);
     }
@@ -3779,6 +3783,11 @@ pub(super) async fn run() -> Result<()> {
         let current = &before[&claim.unit];
         let is_active = (current["ActiveState"] == "active" && current["SubState"] == "running")
             || (retained220::namespace(claim) && retained220::live(current));
+        let split_work = if split227::matches(&claim.unit) {
+            split227::observe(claim, current, &observer, is_active)?
+        } else {
+            None
+        };
         let extraction_resources = if extract226::namespace(claim) {
             let broker = &before[extract226::broker_for(claim)?];
             if is_active {
@@ -3993,6 +4002,8 @@ pub(super) async fn run() -> Result<()> {
                 "native-ledger-read-only"
             } else if assembly144::namespace(claim) {
                 "private-assembly-only"
+            } else if split227::matches(&claim.unit) {
+                "bounded-replay"
             } else if extraction_resources.is_some() {
                 "private-held-extraction"
             } else if continuation144::namespace(claim) || continuation203::namespace(claim) {
@@ -4021,6 +4032,10 @@ pub(super) async fn run() -> Result<()> {
                 "scope_last_epoch":diagnostic_scope(claim).end(),
                 "resource_basis":"hash-bound private diagnostic launch and invocation identity; consult bound admission, guard and terminal evidence",
                 "ordinary_replay_claim":false,"current_sidecar_eta_valid":false});
+            if split227::matches(&claim.unit) {
+                entry["useful_work"] = split_work.unwrap_or_else(|| json!({}));
+                entry["bounds"] = json!([split227::FIRST, split227::LAST]);
+            }
             if let Some(resources) = extraction_resources {
                 entry["capacity_owners"] = resources;
             }
