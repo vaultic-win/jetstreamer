@@ -62,6 +62,15 @@ def derive(files, owner, active, ready, static, revision, guard):
          and "sixth_hourly143_contract" not in ready
          and static["contract"]["path"] == str(BASE / "contract-v1/LAUNCH_PROFILE.json")
          and ("publication172" in ready) == ("publication172.py" in files), "different or repeated sixth enrollment")
+    return derive_next(files,owner,active,ready,static,revision,guard,
+                       preceding="fifth",upcoming="sixth",next_reader=reader,make_transition=transition)
+
+
+def derive_next(files,owner,active,ready,static,revision,guard,*,preceding,upcoming,next_reader,make_transition):
+    """Carry every registered sibling and replace only the new 143 interval's projections."""
+    package = ready["package"]
+    old = Path(package["path"]).parent
+    match = re.fullmatch(r"tools-cold168-retry5-failed166-v(\d+)-entry146",old.name)
     version = int(match[1])
     new = version + 1
     target = old.with_name(f"tools-cold168-retry5-failed166-v{new}-entry146")
@@ -69,20 +78,23 @@ def derive(files, owner, active, ready, static, revision, guard):
     def body(name):
         return files[name][0].decode()
 
+    before, current = f"{preceding}_hourly143", f"{upcoming}_hourly143"
     cycle = lift(body("status_cycle.py"), version, new)
-    for marker in ("import fifth_hourly143", "modules.extend([fifth_hourly143,fifth_hourly143.telemetry])",
-                   "forecaster = fifth_hourly143", "status143 = fifth_hourly143",
-                   "successor = fleet.get(fifth_hourly143.PROFILE.field) or successor"):
-        cycle = after(cycle, marker, [f"if FAILED166_VERSION >= {new}:", "    " + marker.replace("fifth", "sixth")])
-    population = after(body("hourly_population.py"), "import fifth_hourly143 as fifth", ["import sixth_hourly143 as sixth"])
-    population = after(population, "rows.append((fifth.PROFILE, fifth.census(context,fourth_row)))",
-                       ["rows.append((sixth.PROFILE, sixth.census(context, rows[-1][1])))"])
-    legacy = after(body("fifth_hourly143.py"), "def legacy_fleet(fleet):",
-                   ["    from sixth_hourly143 import legacy_fleet as before_sixth", "    fleet = before_sixth(fleet)"])
+    for marker in (f"import {before}", f"modules.extend([{before},{before}.telemetry])",
+                   f"forecaster = {before}", f"status143 = {before}",
+                   f"successor = fleet.get({before}.PROFILE.field) or successor"):
+        cycle = after(cycle, marker, [f"if FAILED166_VERSION >= {new}:", "    " + marker.replace(before,current)])
+    population = after(body("hourly_population.py"),f"import {before} as {preceding}",[f"import {current} as {upcoming}"])
+    prior_row = "fourth_row" if preceding == "fifth" else "rows[-1][1]"
+    population = after(population, f"rows.append(({preceding}.PROFILE, {preceding}.census(context, {prior_row})))"
+                       if preceding != "fifth" else "rows.append((fifth.PROFILE, fifth.census(context,fourth_row)))",
+                       [f"rows.append(({upcoming}.PROFILE, {upcoming}.census(context, rows[-1][1])))"])
+    legacy = after(body(before+".py"),"def legacy_fleet(fleet):",
+                   [f"    from {current} import legacy_fleet as before_{upcoming}",f"    fleet = before_{upcoming}(fleet)"])
     changes = {
-        "status_cycle.py": cycle, "hourly_population.py": population, "fifth_hourly143.py": legacy,
-        "sixth_hourly143.py": reader(files["fifth_hourly143.py"][0], static["contract"]),
-        "sixth143_guard.py": guard, f"transition_v{new}.py": transition(version, owner, active, ready, static),
+        "status_cycle.py":cycle,"hourly_population.py":population,before+".py":legacy,
+        current+".py":next_reader(files[before+".py"][0],static["contract"]),
+        upcoming+"143_guard.py":guard,f"transition_v{new}.py":make_transition(version,owner,active,ready,static),
     }
     pattern = rf"(cutover|[vV])({version - 1}|{version})(?!\d)"
     cut = re.sub(pattern, lambda m: m[1] + str(int(m[2]) + 1), body(f"cutover{version}.py"))
@@ -106,7 +118,7 @@ def derive(files, owner, active, ready, static, revision, guard):
         output[name] = (source.encode(), files.get(name, (None, 0o444))[1])
     history = json.loads(body("SOURCE.json"))
     history.update(source_commit=revision, preceding_writer=owner, preceding_package=package,
-                   sixth_hourly143_contract=static["contract"], sixth_hourly143_operator=static["operator"],
-                   sixth_hourly143_inputs=static["inputs"], updated=sorted(changes))
+                   **{current+"_contract":static["contract"],current+"_operator":static["operator"],
+                      current+"_inputs":static["inputs"],"updated":sorted(changes)})
     output["SOURCE.json"] = json.dumps(history, indent=2, sort_keys=True).encode() + b"\n", 0o444
     return target, output
