@@ -16,6 +16,8 @@ BASE = Path("/var/lib/jetstreamer")
 STATE = BASE / "horizon271-extraction-production-v1"
 LOCK = BASE / "horizon-seven-publication-controller-v222/cycle.lock"
 UNIT = "foundation-271-private-prefix-extraction-v1.service"
+CODEC_QUOTE_UNIT = "foundation-271-codec-extraction-quote-v1.service"
+QUOTE_MEMORY = 512 << 20
 IMAGE = BASE / "horizon271-private-tail-v3-extractor-v1/jetstreamer-epoch271-prefix-extract"
 OUTPUT = Path("/home/ubuntu/.jetstreamer-private/qualification-271-v1814-tail-v3/output")
 CPUS = "40-47"
@@ -79,7 +81,18 @@ def scope_for(reference):
     cap, floor = scope["output_cap_bytes"], scope["minimum_free_bytes"]
     capacity = fit["capacity"]
     assert capacity["fits"] is True and capacity["cpus"] == CPUS
-    assert capacity["candidate_total_memory_bytes"] == MEMORY
+    controller = fit["controller"]
+    if controller is not None:
+        assert controller["Id"] == CODEC_QUOTE_UNIT and controller["Type"] == "exec"
+        assert controller["ActiveState"] == "active" and controller["SubState"] == "running"
+        assert re.fullmatch("[0-9a-f]{32}", controller["InvocationID"])
+        assert int(controller["MainPID"]) > 1 and controller["Job"] == ""
+        assert controller["ControlGroup"] == f"/system.slice/{CODEC_QUOTE_UNIT}"
+        assert controller["AllowedCPUs"] == "104"
+        assert controller["MemoryMax"] == str(QUOTE_MEMORY) and controller["MemorySwapMax"] == "0"
+        assert CODEC_QUOTE_UNIT not in fit["owners"]
+    quote_memory = QUOTE_MEMORY if controller is not None else 0
+    assert capacity["candidate_total_memory_bytes"] == MEMORY + quote_memory
     assert capacity["candidate_disk_bytes"] == cap + RECEIPTS
     assert capacity["required_disk_bytes"] == floor + cap
     assert floor == capacity["protected_existing_disk_bytes"] + RECEIPTS
@@ -138,6 +151,16 @@ def drained(owner):
             and owner["ControlGroup"] == "" and owner["Job"] == "")
 
 
+def successful_exit(unit, invocation):
+    raw = subprocess.check_output([
+        "/usr/bin/journalctl", "-b", "--no-pager", "-o", "json", "_PID=1", "_UID=0",
+        f"UNIT={unit}", f"INVOCATION_ID={invocation}", "MESSAGE_ID=7ad2d189f7e94e70a38c781354912448",
+    ])
+    event = json.loads(raw)
+    assert event["MESSAGE"] == f"{unit}: Deactivated successfully."
+    return event
+
+
 def register(reference, scope):
     for _ in range(60):
         owner = properties(UNIT, OWNER + ",LimitFSIZE,User,Job")
@@ -180,6 +203,16 @@ def launch(reference):
         else:
             assert 0 <= time.time() - fit["recorded_unix_seconds"] <= 120, "stale extraction fit"
             assert drained(properties(UNIT, OWNER + ",Job"))
+            controller = fit["controller"]
+            if controller is not None:
+                owner = properties(CODEC_QUOTE_UNIT, OWNER + ",Job")
+                invocation = controller["InvocationID"]
+                assert (
+                    owner["ActiveState"] == "inactive"
+                    and drained(owner)
+                    and owner["InvocationID"] in ("", invocation)
+                ), "quote controller still active or changed"
+                successful_exit(CODEC_QUOTE_UNIT, invocation)
             for name, previous in fit["owners"].items():
                 current = properties(name)
                 assert all(current[key] == previous["systemd"][key] for key in current), name
@@ -223,12 +256,7 @@ def finish():
     owner = properties(UNIT, OWNER + ",Job")
     invocation = launched["owner"]["InvocationID"]
     assert drained(owner) and owner["InvocationID"] in ("", invocation)
-    raw = subprocess.check_output([
-        "/usr/bin/journalctl", "-b", "--no-pager", "-o", "json", "_PID=1", "_UID=0",
-        f"UNIT={UNIT}", f"INVOCATION_ID={invocation}", "MESSAGE_ID=7ad2d189f7e94e70a38c781354912448",
-    ])
-    exit_record = json.loads(raw)
-    assert exit_record["MESSAGE"] == f"{UNIT}: Deactivated successfully."
+    exit_record = successful_exit(UNIT, invocation)
     result_path = STATE / "result.json"
     result_ref = binding(result_path)
     result = json.loads(result_path.read_bytes())
