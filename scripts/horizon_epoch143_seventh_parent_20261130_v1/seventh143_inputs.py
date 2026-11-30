@@ -131,7 +131,9 @@ def main(mode):
                                      time_needed=330, owner_check=require_owner, intake=intake)
         if mode == "quote":
             return quote
-        return shared.restore(api, pair, boot, quote, roster, intake)
+        accepted_path = BASE / "SIXTH_PREFIX_ACCEPTANCE.json"
+        accepted = reference(accepted_path) if accepted_path.exists() else None
+        return shared.restore(api, pair, boot, quote, roster, intake, predecessor_acceptance=accepted)
 
 
 if __name__ == "__main__":

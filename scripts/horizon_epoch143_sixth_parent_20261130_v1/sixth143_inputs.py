@@ -197,6 +197,13 @@ def custody(api, pair, boot, intent, intake=SIXTH):
     result=dict(source=pair['bootstrap'],pair=intake.pair,intent=intent,receipt=pin,
                 local_native_custody=native_ref,unit=unit,pid1=event,file=file,predecessor_invocation=intake.predecessor,
                 predecessor_completed=False,predecessor_acceptance_required=True,publication_authorized=False)
+    acceptance = booking.get("predecessor_acceptance")
+    if acceptance:
+        checked = read(acceptance)
+        need(checked["producer_invocation_id"] == intake.predecessor and checked["terminal_slot"] == intake.slot
+             and checked["reader_drained"] and not checked["publication_authorized"],
+             "different accepted predecessor for the restored bootstrap")
+        result.update(predecessor_completed=True, predecessor_acceptance=acceptance)
     path = intake.base / 'VERIFIED_BOOTSTRAP.json'
     if path.exists():
         existing = reference(path)
@@ -205,7 +212,7 @@ def custody(api, pair, boot, intent, intake=SIXTH):
     return save(path, result)
 
 
-def restore(api, pair, boot, q, roster, intake=SIXTH):
+def restore(api, pair, boot, q, roster, intake=SIXTH, *, predecessor_acceptance=None):
     complete=intake.base/'VERIFIED_BOOTSTRAP.json'
     if complete.exists():
         saved=read(reference(complete))
@@ -227,7 +234,8 @@ def restore(api, pair, boot, q, roster, intake=SIXTH):
          and intake.destination.resolve()==intake.destination and not any(intake.destination.iterdir()),'occupied or foreign private intake')
     target=intake.destination/Path(boot['name']).name
     stamp=time.time_ns(); unit=f'horizon-143-{intake.name}-bootstrap-{stamp}.service'
-    intent=save(intake.base/f'BOOTSTRAP_INTENT_{stamp}.json',dict(q,source=intake.pair,restorer=reference(intake.restorer),unit=unit,
+    intent=save(intake.base/f'BOOTSTRAP_INTENT_{stamp}.json',dict(q,**({"predecessor_acceptance":predecessor_acceptance} if predecessor_acceptance else {}),
+                source=intake.pair,restorer=reference(intake.restorer),unit=unit,
         destination=str(target),roster=save(intake.base/f'BOOTSTRAP_ROSTER_{stamp}.json',roster),exclusive_lock_through_exit=True))
     route=api['fixed'](ROUTE,ROUTE_SHA)
     need(reference(Path(route['gcloud_bin']))['sha256']==route['gcloud_bin_sha256'],'different GCS client')
