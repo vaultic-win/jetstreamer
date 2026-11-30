@@ -208,9 +208,9 @@ def instrument(fixture,bundle,parents):
             'registered = exact_package(P75,bundle["plans"]["price"])\n'
             '        provider,self.provider,price_version = dispatch_provider(api,P75,registered,requested_price)')
         text = registration.once(text,'((75,P75),(106,ACTIVE))','((price_version,provider),(106,ACTIVE))')
+        timer_probe = 'import runpy,sys;runpy.run_path(sys.argv[1])["transition_v107"].drained_guard_timer()'
         text = registration.once(text,'clear_terminal(TIMER,None)',
-            'command("/usr/bin/python3","-IB","-c",'
-            '"import sys;sys.path.insert(0,sys.argv[1]);import transition_v107 as t;t.drained_guard_timer()",V106)')
+            f'command("/usr/bin/python3","-IB","-c",{timer_probe!r},V106/"status_cycle.py")')
         text = registration.once(text,'self.original = runpy.run_path(str(plan.OP/"bounded_successor.py"))',
                                  'self.original = launch_api(self.provider)')
         begin = text.index('        self.receiver = runpy.run_path(')
