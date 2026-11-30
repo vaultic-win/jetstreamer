@@ -75,7 +75,7 @@ def peer(inherited, info):
         "tenth162_": "eleventh162_",
         'final["tenth162_producer_residency"]["realized_bytes"]': 'final["tenth162_producer_residency"]["realized_bytes"]',
         "162-tenth-replay-20261130-v1": "162-eleventh-replay-20261130-v1",
-        "162-ninth-replay-20261129-v1": "162-tenth-replay-20261130-v1",
+        "162-ninth-replay-20261130-v1": "162-tenth-replay-20261130-v1",
         "horizon-private-162-tenth-enrollment-v1": "horizon-private-162-eleventh-enrollment-v1",
         "70_046_940": f"{SLOTS[0]:_}", "70_046_941": f"{SLOTS[0]+1:_}", "70_054_025": f"{SLOTS[1]:_}",
         "retained ninth 162": "retained tenth 162",
