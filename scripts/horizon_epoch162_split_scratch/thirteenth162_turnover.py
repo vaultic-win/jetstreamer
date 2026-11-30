@@ -11,7 +11,7 @@ import time
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from checkpoint162_registration import bind, need, reference, fourteenth, thirteenth
+from checkpoint162_registration import REGISTRATIONS, bind, need, reference
 from checkpoint162_price import price
 from checkpoint162_writer import writer
 from checkpoint169_registration import shared
@@ -25,7 +25,8 @@ def source_revision():
     repo = HERE.parents[1]
     paths = {Path(__file__).resolve(), HERE / "qualify_thirteenth162.py", HERE / "twelfth162_geometry.py",
              HERE / "next162_physical.py", HERE / "fourth162_first_progress.py", HERE / "third162_first_progress.py",
-             HERE.parent / "horizon_epoch170_checkpoint_suffix/fixture_writer_cutover.py"}
+             HERE.parent / "horizon_epoch170_checkpoint_suffix/fixture_writer_cutover.py",
+             HERE.parent / "horizon_epoch170_checkpoint_suffix/eighth170_sibling143.py"}
     for module in tuple(sys.modules.values()):
         name = getattr(module, "__file__", None)
         if name and Path(name).is_relative_to(repo):
@@ -46,7 +47,7 @@ def siblings(ledger, ready):
     need({"checkpoint169_73327837_interface", "hourly170_from_73800728_interface"} <= interfaces,
          "shared parents predate the running 169 and 170 registrations")
     checkpoint_interfaces = {key for key in ledger.keys() | ready.keys()
-                             if key.endswith("162_interface") and key.startswith(("twelfth", "thirteenth", "fourteenth"))}
+                             if key.endswith("162_interface") and key.startswith(("twelfth", *REGISTRATIONS))}
     need("twelfth162_interface" in checkpoint_interfaces, "missing prior 162 registration")
     for key in sorted(interfaces | checkpoint_interfaces):
         need(ledger.get(key) == ready.get(key) and bind(ledger[key]), "different shared price and writer "+key)
@@ -59,6 +60,15 @@ def siblings(ledger, ready):
     else:
         need("publication167_original" in ready and all(ready["publication167"][k] == v for k,v in resumed.items())
              and ready["publication167_resume_bindings"], "different enrolled current-reader 167 publisher")
+    for key in ("sixth_hourly143_contract", "sixth_hourly143_operator"):
+        if key in ledger or key in ready:
+            need(ledger.get(key) == ready.get(key) and bind(ready[key]), "different sixth 143 binding " + key)
+            interfaces.add(key)
+    if "publication172" in ledger or "publication172" in ready:
+        need(ledger.get("publication172") == ready["publication172"], "different 172 publisher registration")
+        for key in ("operator", "serial_predecessor", "verified_inputs", "verified_scan"):
+            bind(ready["publication172"][key])
+        interfaces.add("publication172")
     return {key: ready[key] for key in sorted(interfaces | {"publication167"})}
 
 
@@ -200,7 +210,7 @@ class Turnover:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("fixture","issue-price","issue-writer","ready","quote","launch"))
-    parser.add_argument("--interval", choices=("thirteenth","fourteenth"), default="thirteenth")
+    parser.add_argument("--interval", choices=tuple(REGISTRATIONS), default="thirteenth")
     parser.add_argument("--interface-sha256", required=True)
     parser.add_argument("--indexes-sha256", required=True)
     parser.add_argument("--qualification", nargs=2, metavar=("PATH","SHA256"))
@@ -208,7 +218,7 @@ def main():
     need(os.geteuid() == 0 and __debug__, "use the checkpoint operator")
     os.umask(0o077)
     from qualify_thirteenth162 import qualify
-    registration = {"thirteenth": thirteenth, "fourteenth": fourteenth}[args.interval]
+    registration = REGISTRATIONS[args.interval]
     c = registration(args.interface_sha256,args.indexes_sha256)
     deploy = Turnover(c, source_revision())
     with shared.LOCK.open("rb") as lock:

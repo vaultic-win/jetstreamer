@@ -141,8 +141,10 @@ def qualify(deploy, current):
         "sixth_162_accounting", "seventh_162_accounting", "eighth_162_accounting", "ninth_162_accounting",
         "tenth_162_accounting", "eleventh_162_accounting", "twelfth_162_accounting",
     ]
-    if c.name == "fourteenth":
+    if c.name in ("fourteenth", "fifteenth"):
         retained_keys.append("thirteenth_162_accounting")
+    if c.name == "fifteenth":
+        retained_keys.append("fourteenth_162_accounting")
     retained = [model[key] for key in retained_keys]
     need(model["package"] == proposed_price and model["writer"] == owner and head == latest_fleet()
          and lane["charged"] and lane["phase"] == "precharged" and not lane["owner"] and not lane["writer_enrolled"]
@@ -165,6 +167,10 @@ def qualify(deploy, current):
     siblings = compare_assignments(model, handoff)
     siblings["publication167"] = publisher_account(wd, model["publication167_allocation"], handoff["protected_167_publisher"])
     checks["current_167_publisher"] = siblings["publication167"]["owner"] == handoff["protected_167_publisher"]
+    if "publication172" in ready:
+        from following169_retry_fixture import preserved172
+        siblings["publication172"] = preserved172(model["publication172_allocation"], handoff["publication172"],
+                                                 handoff["protected_172_publisher"])
     fleet = read(head)
     canonical = {row["unit"]["Id"]:row for row in fleet["actual_executing_replays"] + fleet["actual_active_bootstraps"]}
     need(handoff["config"] == fleet["sole_next_observer"], "different next coordinated observer")
@@ -193,6 +199,9 @@ def qualify(deploy, current):
         [sys.executable, "-IB", str(fixture_writer_cutover.THIS), "exercise", str(scratch)],
         input=json.dumps(exercise_args), text=True, timeout=120,
     ))
+    if "publication172" in ready:
+        need(cycle["endpoints"]["publication172"] == handoff["protected_172_publisher"],
+             "172 publisher changed during checkpoint cutover")
     report = dict(revision=revision, interface=c.interface, indexes=c.indexes, fleet=head, private_mounts=True,
                   price_parent=price, writer_parent=owner, writer_parent_package=ready["package"],
                   price_members=sealed_values(proposed_price), writer_members=sealed_values(proposed_writer),
