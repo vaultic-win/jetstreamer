@@ -85,18 +85,34 @@ def derive(interval, interface, ancestor, pair):
     return prior, scope, proof, members
 
 
-def check_predecessor():
-    from twelfth162_scope import INTERFACE as eleventh_interface, TWELFTH
-    twelfth = bind(INTERFACE)
-    pair = bind(reference(TWELFTH.packet / "CHECKPOINT_PAIR_METADATA.json"))
-    *_, members = derive(TWELFTH, eleventh_interface, "tenth", pair)
-    deployment = bind(twelfth["provider"])
+def check_members(interval, interface, parent_interface, ancestor):
+    deployed = bind(interface)
+    pair = bind(reference(interval.packet / "CHECKPOINT_PAIR_METADATA.json"))
+    *_, members = derive(interval, parent_interface, ancestor, pair)
+    deployment = bind(deployed["provider"])
     sealed = {row["name"]: row["sha256"] for row in deployment["members"] if row["name"].endswith(".py")}
     package = Path(deployment["destination"])
     hashes = {name: hashlib.sha256(body).hexdigest() for name, body in members.items()}
     need(hashes == sealed and all(body == (package / name).read_bytes() for name, body in members.items()),
-         "derived operators differ from the seven sealed twelfth sources")
+         "derived operators differ from the seven sealed " + interval.name + " sources")
     return hashes
+
+
+def check_predecessor():
+    from twelfth162_scope import INTERFACE as eleventh_interface, TWELFTH
+    return check_members(TWELFTH, INTERFACE, eleventh_interface, "tenth")
+
+
+def operator(interval, interface, sizes, ancestor, sources, action):
+    checked = qualify_inputs(interval, interface, sizes)
+    prior, scope, proof, members = derive(interval, interface, ancestor, checked["pair"])
+    if action == "seal":
+        return prepare(prior, scope, proof, members, base=replay_root(interval),
+                       prior_package=interval.predecessor / "operator-54-v1", interface=interface,
+                       unit=scope["unit"], field=f"current_private162_{interval.name}_hourly",
+                       last=interval.last, extra_paths=sources)
+    need(action == "derive", "unknown operator action")
+    return {name: hashlib.sha256(body).hexdigest() for name, body in members.items()}
 
 
 def main():
@@ -108,16 +124,7 @@ def main():
     if action == "check-predecessor":
         result = check_predecessor()
     else:
-        interval = following_interval()
-        checked = qualify_inputs(interval, INTERFACE, SIZES)
-        prior, scope, proof, members = derive(interval, INTERFACE, "eleventh", checked["pair"])
-        if action == "seal":
-            result = prepare(prior, scope, proof, members, base=replay_root(interval),
-                             prior_package=interval.predecessor / "operator-54-v1", interface=INTERFACE,
-                             unit=scope["unit"], field=f"current_private162_{interval.name}_hourly",
-                             last=interval.last, extra_paths=EXTRA)
-        else:
-            result = {name: hashlib.sha256(body).hexdigest() for name, body in members.items()}
+        result = operator(following_interval(), INTERFACE, SIZES, "eleventh", EXTRA, action)
     print(json.dumps(result, sort_keys=True))
 
 
