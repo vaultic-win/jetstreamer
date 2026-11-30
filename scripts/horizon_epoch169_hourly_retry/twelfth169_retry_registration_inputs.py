@@ -69,7 +69,20 @@ def verify_inputs(interface_sha, indexes_sha, current, fleet_pin):
         package_sha=frozen(original.ROUTE.base / "PRIVATE_PACKAGE_COMPLETE.json")["sha256"],
         indexes_sha=ledger[original.KEY + "_held_index_access"]["sha256"],
     )
-    registered.parents(ledger, ready)
+    lineage = ledger
+    if KEY + "_interface" not in ready and KEY + "_interface" in ledger:
+        pending = {
+            "interface": interface, "predecessor": registered.previous,
+            "provider": info["provider"], "donor": info["previous_lease"],
+            "held_index_access": indexes, "unreleased_attempt": predecessors["failed_attempt"],
+            "unreleased_interface": registered.interface,
+        }
+        expected = {KEY + "_" + name: pin for name, pin in pending.items()}
+        installed = {name: pin for name, pin in ledger.items() if name.startswith(KEY + "_")}
+        need(installed == expected and not any(name.startswith(KEY + "_") for name in ready),
+             "different pending retry price or incomplete writer registration")
+        lineage = {name: pin for name, pin in ledger.items() if name not in expected}
+    registered.parents(lineage, ready)
     for name, pin in {
         "interface": registered.interface, "predecessor": registered.previous,
         "provider": registered.info["provider"], "donor": registered.info["previous_lease"],
