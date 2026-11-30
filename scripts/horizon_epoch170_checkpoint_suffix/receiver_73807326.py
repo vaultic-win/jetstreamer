@@ -1,0 +1,69 @@
+"""Prepare the adjacent 170 receiver from its predecessor's sealed observer package."""
+import argparse
+import ast
+import json
+import os
+from pathlib import Path
+import sys
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import hourly170_from_73807326 as route
+from derive_ram170_writer import once
+from following_prepare import need, read
+from receiver_73800728 import seal_receiver, template
+
+PREFIX = "hourly170_from_73807326"
+OLD = route.PREVIOUS_ACCOUNT
+OLD_READY = OLD + "_interface"
+PACKAGE = dict(path=str(route.PREVIOUS / "observer-modules-v1/deployment-seal-receipt.json"),
+               sha256="263aee6c469d5e98ed9d31d31a3f1049e147fa4606e11d25743902a7a2f56ef3")
+
+
+def members(scope):
+    prior = read(route.SCOPE)
+    # The sealed predecessor's run and signed packet determine the adjacent guard root.
+    pair = route.restore.sources()[0]
+    need(prior["source_packet"] == pair["predecessor_static"] and prior["last"] == route.SLOTS[0]
+         and prior["expected_producer_unit"] == route.prior.UNIT, "different predecessor run or bounds")
+    run = Path(prior["run"]).with_name(f"from-{route.SLOTS[0]}-to-{route.SLOTS[1]}-ram-v1")
+    files = {}
+    for part in ("workspace", "contract", "native", "status"):
+        name = PREFIX + "_" + part + ".py"
+        code = template(PACKAGE, OLD + "_" + part + ".py")
+        code = (code.replace(route.prior.ROOT.name, route.ROOT.name)
+                .replace(route.prior.UNIT, route.UNIT)
+                .replace(route.prior.UNIT.replace("qualify", "guard").replace(".service", ".timer"),
+                         route.UNIT.replace("qualify", "guard").replace(".service", ".timer"))
+                .replace("170_from_73800728", "170_from_73807326"))
+        if part == "contract":
+            code = once(code, "import fifth73794079_contract as previous", f"import {OLD}_contract as previous")
+            code = once(code, route.prior.IID, route.IID)
+            code = once(code, repr(route.SCOPE["sha256"]), repr(scope["sha256"]))
+            code = once(code, "73_800_728, 73_807_326", "73_807_326, 73_814_094")
+            code = once(code, 'fleet["current_private170_from_73794079"]', 'fleet["current_private170_from_73800728"]')
+        elif part == "native":
+            code = once(code, route.prior.ALIAS, route.ALIAS)
+            code = once(code, repr(prior["run"]), repr(str(run)))
+            code = once(code, "iid not in (PREVIOUS,", f"iid not in (PREVIOUS, {route.prior.IID!r},")
+        elif part == "status":
+            code = once(code, "hourly170_from_73794079_fifth_interface", OLD_READY)
+            code = once(code, "6,598-position", "6,768-position")
+            code = once(code, "73,800,729–73,807,326", "73,807,327–73,814,094")
+        ast.parse(code, filename=name)
+        files[name] = code.encode()
+    return files
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=("templates", "seal"))
+    args = parser.parse_args()
+    need(os.geteuid() == 0 and __debug__, "use the private evidence owner")
+    if args.mode == "templates":
+        path = route.ROOT / "NEXT_HOURLY_WRITER_INTERFACE.json"
+        files = members(dict(path=str(path), sha256="0"*64))
+        result = dict(template=PACKAGE, modules=list(files), candidate_slots=list(route.SLOTS), installed=False)
+    else:
+        result = seal_receiver(route, PREFIX, OLD_READY, members, Path(__file__))
+    print(json.dumps(result))

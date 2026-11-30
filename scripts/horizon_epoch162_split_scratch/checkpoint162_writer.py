@@ -1,0 +1,108 @@
+"""Install a checkpoint's observation and wire handoff on the current sole-writer package."""
+import ast
+import json
+from pathlib import Path
+import re
+
+from checkpoint162_registration import bind, header, need, substitute
+from following169_writer import after_line
+from sixth162_packages import encoded, one
+from stage_next_hourly170_cadence import lift
+
+
+def route(inherited, c):
+    old, new, earlier = c.previous, c.name, c.ancestor
+    result = substitute(inherited, {
+        f"import {earlier}162_route as prior": f"import {old}162_route as prior",
+        "private162_"+earlier+"_held": "private162_"+old+"_held",
+        "private162_"+old+"_": "private162_"+new+"_", old+"162_": new+"162_",
+        "completed_"+earlier: "completed_"+old, c.old["unit"]: c.unit,
+        c.old["previous"]["sha256"]: c.info["previous"]["sha256"],
+        bind(c.old["previous_held"])["producer_invocation_id"]: c.iid,
+        f"{c.old_start:_}": f"{c.start:_}", f"{c.old_last:_}": f"{c.last:_}",
+        f'["position_count"] == {c.old_last-c.old_start+1}': f'["position_count"] == {c.last-c.start+1}',
+        f"after the {earlier} checkpoint": f"after the {old} checkpoint",
+        earlier+" replay custody": old+" replay custody", earlier+" terminal": old+" terminal",
+        old+" 162": new+" 162", old+" interval": new+" interval",
+    })
+    need(f'bounds=({c.start:_},{c.last:_})' in result and f'["position_count"] == {c.last-c.start+1}' in result,
+         "different writer range or position count")
+    return result
+
+
+def transition(files, c, number, owner, package, ready_sha):
+    old, new, earlier = c.previous, c.name, c.ancestor
+    candidates = [body.decode() for name, (body, _) in files.items() if re.fullmatch(r"transition_v\d+\.py", name)
+                  and f"\nimport {old}162_route as route\n".encode() in body]
+    need(len(candidates) == 1, "expected one inherited 162 transition")
+    template, = candidates
+    old_version, = re.findall(r"^import transition_v(\d+) as prior$", template, re.M)
+    body = one(template, f"import transition_v{old_version} as prior", f"import transition_v{number} as prior")
+    body = one(body, f"import {old}162_route as route", f"import {new}162_route as route")
+    body = one(body, f"route.completed_{earlier}(fleet)", f"route.completed_{old}(fleet)")
+    body = one(body, f"missing accepted {earlier} 162", f"missing accepted {old} 162")
+    for prefix, suffix in (("foreign ", ""), ("different ", ""), ("", " has"), ("", " is")):
+        body = body.replace(prefix+old+" 162"+suffix, prefix+new+" 162"+suffix)
+    if c.name == "thirteenth":
+        body = one(body, "epoch167_assembly_owner=assembly.owner_binding())",
+                   "epoch167_assembly_owner=assembly.owner_binding(), protected_167_publisher=adopt167_169.current(fleet))")
+    for key, value in (("OWNER", owner), ("PACKAGE", package), ("READY", ready_sha)):
+        body, n = re.subn("^"+key+" = .*$", lambda m: key+" = "+repr(value), body, flags=re.M)
+        need(n == 1, "different writer transition binding "+key)
+    return body.replace(f"V{old_version}_SHA", f"V{number}_SHA").replace(f"V{old_version}_SEAL", f"V{number}_SEAL")
+
+
+def writer(files, old, target, number, owner, active, ready, revision, c):
+    prev, name = c.previous+"162", c.name+"162"
+    need(ready[prev+"_interface"] == c.prior_interface and ready["fourth_hourly143_v4_contract"]
+         and name+"_interface" not in ready, "different shared writer parent")
+    def source(member):
+        return files[member][0].decode()
+
+    prior_route = source(prev+"_route.py")
+    progress = source(prev+"_progress.py").replace(c.prior_root.name.removeprefix("epoch"), c.base.name.removeprefix("epoch"))
+    progress = one(progress, f"{c.old_start:_} <= slot <= {c.old_last:_}", f"{c.start:_} <= slot <= {c.last:_}")
+    progress = one(progress, c.old["guard"]["sha256"], c.info["guard"]["sha256"])
+    changes = {
+        name+"_bindings.py": header(c.bindings() | dict(OPERATOR=c.info["provider"], PREVIOUS_INTERFACE=c.prior_interface)),
+        name+"_status.py": Path(c.info["reader"]["path"]).read_text(),
+        name+"_provider.json": json.dumps(c.info["provider"], sort_keys=True)+"\n",
+        name+"_route.py": route(prior_route, c),
+        name+"_progress.py": progress,
+    }
+    anchor = "    row = fleet.get(fifth.FIELD)"
+    statement = f"    from {name}_route import earlier_fleet as before_{c.name}\n    fleet = before_{c.name}(fleet)\n"
+    start, following = prior_route.split("def earlier_fleet(fleet):")
+    boundary = f"def completed_{c.ancestor}(fleet):"
+    earlier, rest = following.split(boundary)
+    changes[prev+"_route.py"] = start+"def earlier_fleet(fleet):"+one(earlier, anchor, statement+anchor)+boundary+rest
+    cycle = lift(source("status_cycle.py"), number, number+1)
+    cycle = after_line(cycle, f"import {prev}_route as second162_route", [
+        f"{prev}_route = second162_route", f"if FAILED166_VERSION >= {number+1}:", f"    import {name}_route as second162_route"])
+    modules = f"modules.extend([second162_route,second162_route.fifth,second162_route.progress,{prev}_bindings])"
+    keep = modules.replace("second162_route", prev+"_route")
+    changes["status_cycle.py"] = after_line(one(cycle, modules, keep), keep, [
+        f"if FAILED166_VERSION >= {number+1}:", f"    import {name}_bindings",
+        "    "+modules.replace(prev+"_bindings", name+"_bindings")])
+    changes[f"transition_v{number+1}.py"] = transition(files, c, number, owner, ready["package"], active["ready"]["sha256"])
+    cut = re.sub(r"(cutover|[vV])("+str(number-1)+"|"+str(number)+")",
+                 lambda m:m[1]+str(int(m[2])+1), source(f"cutover{number}.py"))
+    for key, path in (("OLD",old), ("NEW",target)):
+        cut, n = re.subn("^"+key+" = BASE / [^\n]+", key+" = BASE / "+repr(path.name), cut, flags=re.M)
+        need(n == 1, "different writer cutover "+key)
+    before = bind(bind(ready["old_owner"])["ready"])["package"]
+    cut = one(cut, before["sha256"], ready["package"]["sha256"])
+    changes[f"cutover{number+1}.py"] = one(cut, ready["old_owner"]["sha256"], owner["sha256"])
+    for member, n in (("full170_status.py", 1), ("cold170_status.py", 5), ("joint168_status.py", 3)):
+        anchor = repr(old.name)+")"
+        text = source(member)
+        need(text.count(anchor) == n, "unexpected writer lineage in "+member)
+        changes[member] = text.replace(anchor, repr(old.name)+", "+repr(target.name)+")")
+    out = {name: value for name, value in files.items() if name not in ("SHA256SUMS", "SOURCE.json")}
+    for member, body in changes.items():
+        if member.endswith(".py"):
+            ast.parse(body, filename=member)
+        out[member] = body.encode(), files.get(member, (None, 0o444))[1]
+    out["SOURCE.json"] = encoded(dict(source_commit=revision, previous_writer=owner,
+        previous_package=ready["package"], interface=c.interface, indexes=c.indexes, scope=c.scope, changed=sorted(changes))), 0o444
+    return out

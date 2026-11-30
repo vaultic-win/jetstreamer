@@ -84,11 +84,11 @@ def members(scope):
     return files
 
 
-def validate(scope, files):
+def validate(scope, files, route=route, old_ready=OLD_READY, prefix=PREFIX):
     source = route.source()
     result = read(scope)
     qualified = read(result["source_preflight"])
-    need(scope == reference(INTERFACE) and result["previous_interface"] == route.SCOPE
+    need(scope == reference(route.ROOT / "NEXT_HOURLY_WRITER_INTERFACE.json") and result["previous_interface"] == route.SCOPE
          and result["expected_producer_unit"] == route.UNIT and result["run"] == source["run"]
          and (result["bootstrap"], result["last"]) == route.SLOTS
          and qualified["seal"] == result["guard_seal"] == result["profile"]["sealed_package"]
@@ -102,15 +102,15 @@ def validate(scope, files):
     active = read(reference(writer_path))
     path = Path(active["new"]["program"])
     ready = read(active["ready"])
-    need(price["package"](path.parent) == ready["package"] and ready[OLD_READY] == route.SCOPE,
-         "current writer lacks the closed fifth scope")
+    need(price["package"](path.parent) == ready["package"] and ready[old_ready] == route.SCOPE,
+         "current writer lacks the closed predecessor scope")
     runpy.run_path(str(path))
     for name, raw in files.items():
         module = ModuleType(Path(name).stem)
-        module.__file__ = str(DEST / name)
+        module.__file__ = str(route.ROOT / "observer-modules-v1" / name)
         sys.modules[module.__name__] = module
         exec(compile(raw, module.__file__, "exec"), module.__dict__)
-    receiver = sys.modules[PREFIX + "_status"]
+    receiver = sys.modules[prefix + "_status"]
     fleet_path = max(route.ROOT.parent.glob("root*/ROOT_COMPLETE_OPERATIONAL_FLEET.json"),
                      key=lambda p: p.stat().st_mtime_ns)
     head = reference(fleet_path)
@@ -121,7 +121,7 @@ def validate(scope, files):
          and receiver.interface() == result and receiver.contract.checkpoint(result) == result["retained_comparison"]
          and receiver.retained_population(fleet, config) is None
          and receiver.preceding_handoff(fleet, config) == (fleet, config)
-         and price["current"]() == parents, "different stopped fifth actor or cadence population")
+         and price["current"]() == parents, "different stopped predecessor or cadence population")
     return dict(interface=scope, predecessor=route.SCOPE, predecessor_actor=predecessor["actor_ref"],
                 predecessor_terminal=predecessor["native_terminal"], fleet=head, writer=reference(writer_path),
                 append_log=read(result["namespace"])["report"]["append_log"], producer_started=False)
@@ -131,22 +131,26 @@ def run(mode):
     synthetic = dict(path=str(INTERFACE), sha256="0"*64)
     if mode == "templates":
         return dict(inherited=[ORDINARY, PHYSICAL], files=list(members(synthetic)), production_started=False)
-    scope = reference(INTERFACE)
-    files = members(scope)
+    return seal_receiver(route, PREFIX, OLD_READY, members, Path(__file__))
+
+
+def seal_receiver(route, prefix, old_ready, make_members, driver):
+    scope = reference(route.ROOT / "NEXT_HOURLY_WRITER_INTERFACE.json")
+    files = make_members(scope)
     with route.restore.LOCK.open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        qa = validate(scope, files)
+        qa = validate(scope, files, route, old_ready, prefix)
         repo = HERE.parents[1]
         revision = git(repo, "rev-parse", "HEAD").decode().strip()
         git(repo, "merge-base", "--is-ancestor", revision, "origin/account-updates")
-        for source in (Path(__file__), Path(route.__file__)):
+        for source in {Path(__file__), driver, Path(route.__file__)}:
             need(source.read_bytes() == git(repo,"show",revision+":"+str(source.relative_to(repo))),
                  "unpublished receiver " + source.name)
         staged = route.ROOT / "observer-source-v1"
         staged.mkdir(mode=0o700, exist_ok=True)
         for name, raw in files.items():
             persist(staged / name, raw)
-        bundle = seal(DEST, {n:(staged/n,0o444) for n in files}, route.ROOT / "OBSERVER_PLAN.json")
+        bundle = seal(route.ROOT / "observer-modules-v1", {n:(staged/n,0o444) for n in files}, route.ROOT / "OBSERVER_PLAN.json")
         return save(route.ROOT / "OBSERVER_QA.json", dict(qa, revision=revision, package=bundle))
 
 

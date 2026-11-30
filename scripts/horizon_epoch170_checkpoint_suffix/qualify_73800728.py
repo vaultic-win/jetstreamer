@@ -18,24 +18,39 @@ from following_prepare import git, need, read, reference, save
 from physical170_guard_build import GUARD, SERIAL
 from seal_hourly170_from_73780397 import prepare
 from stage_hourly170_turnover import stage
+from next_hourly170 import route_for
 from next_hourly170_package import package, document
 from next_hourly170_preflight import preflight
 
 REPO = HERE.parents[1]
-PRIVATE = route.PREPARATION
 LOCK = route.restore.LOCK
 GATE = "scripts/horizon_epoch166_bounded_reproduction/gate.rs"
 GATE_RECIPE = dict(path=str(route.PREVIOUS.parent / "static-v1/BUILD.json"),
                    sha256="edcee0de148c481930ad1d9d32be7b7b61b6e14b5100b2482af9f327539c6891")
 GUARD_RECIPE = dict(path=str(route.PREVIOUS.parent / "physical-guard-qualification-v1/tools-v1/BUILD.json"),
                     sha256="9111be48bc11d451f5f3f483eb4d523446367fe239ae1a84fbb7d6a5f4e25492")
+COMBINED_RECIPE = dict(path=str(route.ROOT / "static-v1/BUILD.json"),
+                       sha256="26fcfd50144674aaab6134614f0ad43ae30705b16765e43a3f8214cd8f7a5a82")
 M = 1 << 20
 
 
+def recipe_refs():
+    if route.SLOTS[0] == 73_807_326:
+        return COMBINED_RECIPE, COMBINED_RECIPE
+    return GATE_RECIPE, GUARD_RECIPE
+
+
 def recipe():
-    gate, guard = read(GATE_RECIPE), read(GUARD_RECIPE)
-    need(guard["previous_recipe"] == GATE_RECIPE and gate["compiler"] == guard["compiler"]
-         and gate["externs"] == guard["externs"], "different native Rust closure")
+    gate_ref, guard_ref = recipe_refs()
+    gate, guard = read(gate_ref), read(guard_ref)
+    if gate_ref == guard_ref:
+        need(gate["recipe"] == GATE_RECIPE and gate["guard_recipe"] == GUARD_RECIPE
+             and gate["schema"] == "horizon-170-73800728-native-build-v1" and gate["source_pair"] == route.prior.PAIR,
+             "different predecessor build lineage")
+    else:
+        need(guard["previous_recipe"] == gate_ref, "different prior gate recipe")
+    need(gate["compiler"] == guard["compiler"] and gate["externs"] == guard["externs"],
+         "different native Rust closure")
     commands = []
     for name in ("gate-tests","guard-tests","gate","guard"):
         gate_build = name.startswith("gate")
@@ -45,13 +60,22 @@ def recipe():
         index, = [i for i,x in enumerate(command) if x.endswith("/"+part)]
         command[index] = str(REPO / part)
         flags = [command[i+1] for i,s in enumerate(command) if s == "--cfg"]
+        combined = gate_ref == guard_ref
+        slot = route.SLOTS[0]
         if gate_build:
-            need(flags == ["epoch170_continuation", "epoch170_from_73794079"], "foreign gate route")
-            command[command.index(flags[-1])] = "epoch170_from_73800728"
+            old = "epoch170_from_73800728" if combined else "epoch170_from_73794079"
+            need(flags == ["epoch170_continuation", old], "foreign gate route")
+            command[command.index(old)] = f"epoch170_from_{slot}"
         else:
-            need(flags == ['feature="root-budget-fd"','feature="epoch170-checkpoint-continuation"',
-                           'feature="epoch170-from-73794079-physical"'], "foreign guard features")
-            command[-2:-2] = ["--cfg", 'feature="epoch170-from-73800728"']
+            old = 'feature="epoch170-from-73800728"'
+            common = ['feature="root-budget-fd"', 'feature="epoch170-checkpoint-continuation"',
+                      'feature="epoch170-from-73794079-physical"']
+            need(flags == (common + [old] if combined else common), "foreign guard features")
+            new = f'feature="epoch170-from-{slot}"'
+            if combined:
+                command[command.index(old)] = new
+            else:
+                command[-2:-2] = ["--cfg", new]
         commands.append(command)
     return gate["compiler"], gate["externs"], commands
 
@@ -60,7 +84,7 @@ def worker(ticket):
     booked = read(ticket)
     output = Path(ticket["path"]).parent
     group = Path("/sys/fs/cgroup") / Path("/proc/self/cgroup").read_text().strip().removeprefix("0::/")
-    need(group.name == booked["unit"] and output.parent == PRIVATE and
+    need(group.name == booked["unit"] and output.parent == route.PREPARATION and
          [(group / k).read_text().strip() for k in ("memory.max","memory.swap.max","cpu.max","pids.max")]
          == [str(768*M),"0","50000 100000","96"] and booked["driver"] == reference(__file__),
          "different native booking or compiler cgroup")
@@ -103,13 +127,13 @@ def worker(ticket):
                 out.flush()
                 os.fsync(out.fileno())
             outputs[binary.name] = reference(target)
-    return save(output/"BUILD.json", dict(schema="horizon-170-73800728-native-build-v1", invocation=os.environ["INVOCATION_ID"],
+    return save(output/"BUILD.json", dict(schema=f"horizon-170-{route.SLOTS[0]}-native-build-v1", invocation=os.environ["INVOCATION_ID"],
                  source_commit=revision, compiled_inputs=compiled, tests=tests, commands=commands, compiler=rustc, externs=externs,
-                 recipe=GATE_RECIPE, guard_recipe=GUARD_RECIPE, source_pair=route.PAIR, outputs=outputs, production_launch=False))
+                 recipe=recipe_refs()[0], guard_recipe=recipe_refs()[1], source_pair=route.PAIR, outputs=outputs, production_launch=False))
 
 
 def run_child(name, memory, home, timeout, action, evidence):
-    done_path = PRIVATE/(name.upper()+"_COMPLETE.json")
+    done_path = route.PREPARATION/(name.upper()+"_COMPLETE.json")
     with LOCK.open("rb") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
         if done_path.exists():
@@ -129,7 +153,7 @@ def run_child(name, memory, home, timeout, action, evidence):
         stamp = time.time_ns()
         root = route.ROOT
         root.mkdir(mode=0o700,exist_ok=True)
-        folder = PRIVATE / (name+"-"+str(stamp))
+        folder = route.PREPARATION / (name+"-"+str(stamp))
         folder.mkdir(mode=0o700)
         unit = f"horizon-170-next-{name}-{stamp}.service"
         roster = save(folder/"ROSTER.json",whole)
@@ -142,7 +166,7 @@ def run_child(name, memory, home, timeout, action, evidence):
                  "TemporaryFileSystem=/tmp:rw,noswap,exec,size=128M,mode=1777",
                  "ReadWritePaths="+str(folder)+(" "+str(root) if name != "native" else "")]
         cmd = ["systemd-run","--quiet","--wait","--pipe","--service-type=exec","--unit="+unit,*["--property="+x for x in props],
-               "--",sys.executable,"-IB",__file__,action,ticket["path"],ticket["sha256"]]
+               "--",sys.executable,"-IB",__file__,"--bootstrap-slot",str(route.SLOTS[0]),action,ticket["path"],ticket["sha256"]]
         print(json.dumps(dict(booking=ticket,unit=unit,ram_margin=fit["ram_margin"],disk_margin=fit["home_margin"])),flush=True)
         subprocess.run(cmd,check=True)
         completed = read(reference(folder/"RESULT.json"))
@@ -158,7 +182,7 @@ def issue(phase):
         with open(SERIAL,"rb") as serial:
             fcntl.flock(serial,fcntl.LOCK_EX|fcntl.LOCK_NB)
             return run_child(phase,768*M,16*M,285,"compile",route.PAIR)
-    build = read(reference(PRIVATE/"NATIVE_COMPLETE.json"))["result"]
+    build = read(reference(route.PREPARATION/"NATIVE_COMPLETE.json"))["result"]
     if phase == "static":
         return run_child(phase,128*M,16*M,60,"seal-static",build)
     if phase == "package":
@@ -170,14 +194,19 @@ def issue(phase):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("phase", choices=("check","native","static","package","namespace","compile","seal-static","seal-package"))
+    parser.add_argument("--bootstrap-slot", type=int, choices=(73_800_728, 73_807_326), default=73_800_728)
+    parser.add_argument("phase", choices=("recipe","check","native","static","package","namespace","compile","seal-static","seal-package"))
     parser.add_argument("ticket", nargs="*")
     args = parser.parse_args()
+    route = route_for(args.bootstrap_slot)
     os.umask(0o077)
     need(os.geteuid()==0 and __debug__,"use the evidence owner")
-    if args.phase == "check":
+    if args.phase == "recipe":
+        compiler, externs, commands = recipe()
+        result = dict(bootstrap=route.SLOTS[0], compiler=compiler, externs=len(externs), commands=len(commands))
+    elif args.phase == "check":
         source = route.source()
-        result = dict(scope=[source["first"],source["last"]], input=route.INPUT, recipes=[GATE_RECIPE,GUARD_RECIPE],
+        result = dict(scope=[source["first"],source["last"]], input=route.input_ref(), recipes=recipe_refs(),
                       test_and_release_commands=len(recipe()[2]), fixture_plan=route.guard_fixture(source))
     elif args.ticket:
         ticket = dict(zip(("path","sha256"),args.ticket,strict=True))
@@ -190,7 +219,7 @@ if __name__ == "__main__":
         elif args.phase == "seal-static" and data["phase"] == "static":
             result = prepare(data["evidence"],route)
         elif args.phase == "seal-package" and data["phase"] == "package":
-            result = package(read(route.INPUT)["custody"],reference(route.ROOT/"PREDECESSOR_READY.json"),data["evidence"],route)["package"]
+            result = package(read(route.input_ref())["custody"],reference(route.ROOT/"PREDECESSOR_READY.json"),data["evidence"],route)["package"]
         else:
             raise ValueError("wrong worker phase")
         save(Path(ticket["path"]).with_name("RESULT.json"), dict(booking=ticket,invocation=os.environ["INVOCATION_ID"],result=result))

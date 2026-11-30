@@ -24,8 +24,26 @@ RETRY_INTERFACE = dict(path=str(RETRY_BASE/"INTERFACE_54.json"),sha256="5dc9ca62
 THIRD_INTERFACE_SHA = "f19919608e702dac163656f5f47be4955118e93cd6a7baa52f3c77d405280cd9"
 
 
+def thirteenth_registration():
+    from second_interval import bind, reference
+    from thirteenth162_inputs import following_interval
+    from thirteenth162_operator import replay_root
+    from checkpoint162_registration import thirteenth
+
+    root = replay_root(following_interval())
+    enrollment = bind(reference(root / "SPLIT162_ENROLLMENT.json"))
+    c = thirteenth(enrollment["interface"]["sha256"], enrollment["held_indexes"]["sha256"])
+    need(enrollment["interface"] == c.interface and enrollment["held_indexes"] == c.indexes
+         and enrollment["operator"] == c.info["provider"], "foreign thirteenth progress enrollment")
+    return c
+
+
 def event_reader(compact=False, *, interval="fourth"):
-    if interval == "twelfth":
+    if interval == "thirteenth":
+        c = thirteenth_registration()
+        need(compact, "the thirteenth interval uses the compact operator")
+        root, pin, first, last = c.base, c.interface["sha256"], c.start, c.last
+    elif interval == "twelfth":
         from qualify_twelfth162_indexes import BASE as root, INTERFACE, TWELFTH
         need(compact, "the twelfth interval uses the compact operator")
         pin, first, last = INTERFACE["sha256"], TWELFTH.boot+1, TWELFTH.last
@@ -78,6 +96,13 @@ def event_reader(compact=False, *, interval="fourth"):
         text = exact(text,'ROOT/"operator-54-v1/status162.py"','ROOT/"operator-54-v3/status162.py"')
     if interval == "sixth":
         text = exact(text,'ROOT/"INTERFACE_54.json"','ROOT/"INTERFACE_54_v3.json"')
+    if interval == "thirteenth":
+        # A stopped reader can leave journalctl blocked writing a full pipe. Close
+        # our read end before reaping this child so a saved receipt can return.
+        before = "        proc.terminate()\n        proc.wait(timeout=10)\n        proc.stdout.close()"
+        after = ("        proc.stdout.close()\n        proc.terminate()\n        try:\n            proc.wait(timeout=10)\n"
+                 "        except subprocess.TimeoutExpired:\n            proc.kill()\n            proc.wait(timeout=10)")
+        text = exact(text, before, after)
     module = {"__name__":interval+"162_event_reader","__file__":str(__file__)}
     exec(compile(text,str(SOURCE),"exec"),module)
     need(module["ROOT"]==root and module["PIN"]==pin and module["NAME"]==prefix+"FIRST_PROTECTED_BLOCK.json"
@@ -88,10 +113,13 @@ def event_reader(compact=False, *, interval="fourth"):
 if __name__ == "__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("invocation")
-    p.add_argument("--interval",choices=("fourth","fifth","fifth-retry","fifth-third","sixth","seventh","ninth","twelfth"),default="fourth")
+    p.add_argument("--interval",choices=("fourth","fifth","fifth-retry","fifth-third","sixth","seventh","ninth","twelfth","thirteenth"),default="fourth")
     p.add_argument("--transactions",action="store_true")
     args=p.parse_args()
-    if args.interval == "twelfth":
+    if args.interval == "thirteenth":
+        c = thirteenth_registration()
+        root, receivers = c.base, [(c.interface, True)]
+    elif args.interval == "twelfth":
         from qualify_twelfth162_indexes import BASE as root, INTERFACE
         receivers = [(INTERFACE, True)]
     elif args.interval == "ninth":

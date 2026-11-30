@@ -1,0 +1,82 @@
+"""Bind a checkpoint registration to its sealed interval, native indexes and predecessor grant."""
+import re
+from pathlib import Path
+import sys
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent / "horizon_epoch169_hourly_retry")]
+from second_interval import bind, need, reference
+from sixth162_packages import header
+
+
+class Registration:
+    def __init__(self, name, previous, ancestor, interface, indexes, prior, interval):
+        self.name, self.previous, self.ancestor = name, previous, ancestor
+        self.interface, self.indexes, self.prior_interface = interface, indexes, prior
+        self.base = Path(interface["path"]).parent
+        self.package = self.base / "operator-54-v1"
+        self.scope = reference(self.base / "SCOPE_54.json")
+        self.info, self.old, projection = map(bind, (interface, prior, indexes))
+        self.unit = self.info["unit"]
+        self.iid = interval.invocation
+        self.start, self.last = self.info["first_slot"], self.info["last_slot"]
+        self.boot = self.start - 1
+        self.old_start, self.old_last = self.old["first_slot"], self.old["last_slot"]
+        self.prior_root = Path(prior["path"]).parent
+        need(interface["path"] == str(self.base / "INTERFACE_54.json")
+             and indexes["path"] == str(self.base / "HELD_INDEX_ACCESS.json")
+             and self.unit == f"horizon-qualify-162-{name}-replay-20261130-v1.service"
+             and self.info["field"] == f"current_private162_{name}_hourly"
+             and self.old["field"] == f"current_private162_{previous}_hourly"
+             and bind(self.old["previous_interface"])["field"] == f"current_private162_{ancestor}_hourly"
+             and (self.start, self.last) == (interval.boot + 1, interval.last)
+             and (self.old_start, self.old_last) == (interval.previous_first, self.boot),
+             "different registered checkpoint dates or interval")
+        info = self.info
+        self.closure = bind(info["previous"])
+        end = self.closure
+        need(info["previous_interface"] == prior and info["scope"] == self.scope
+             and bind(self.scope)["original_inodes"] == bind(self.old["scope"])["original_inodes"]
+             and info["provider"] == reference(self.package / "deployment-seal-receipt.json")
+             and info["reader"] == reference(self.package / "status162.py")
+             and projection["interface"] == interface and projection["previous"] == info["previous"]
+             and projection["native"] == info["guard_validation"] and projection["production_unit"] == self.unit
+             and projection["actual"]["invocation"] == projection["pid1"]["INVOCATION_ID"]
+             and projection["pid1"]["MESSAGE_ID"] == "7ad2d189f7e94e70a38c781354912448"
+             and len(projection["actual"]["indexes"]) == 3 and projection["guard"]["validated"]
+             and not projection["production_started"], "different native checkpoint index fixture")
+        need(end["private_checkpoint_matched"] and not end["complete_epoch"] and not end["canonical_writes"]
+             and not end["resource_credit_bytes"] and end["held"] == info["previous_held"] == interval.held
+             and end["grant"] == info["previous_grant"] == interval.grant
+             and bind(end["held"])["producer_invocation_id"] == bind(end["grant"])["iid"] == self.iid
+             and end["archive"]["typed_manifest"]["terminal"]["slot"] == self.boot,
+             "different retained checkpoint or invocation")
+
+    def bindings(self):
+        info = self.info
+        return dict(INTERFACE=self.interface, SCOPE=self.scope, INDEX=self.indexes, UNIT=self.unit,
+                    PRIOR_IID=self.iid, PRIOR_HELD=info["previous_held"], PRIOR_LEASE=info["previous_lease"],
+                    PRIOR_GRANT=info["previous_grant"], PRIOR_TERMINAL=info["previous"],
+                    PROVIDER=info["provider"], READER=info["reader"])
+
+    def advance_names(self, text):
+        return substitute(text, {self.previous: self.name, self.ancestor: self.previous})
+
+    def endpoint_changes(self):
+        return {f"{self.old_start-1:_}": f"{self.boot:_}", f"{self.old_start:_}": f"{self.start:_}",
+                f"{self.old_last:_}": f"{self.last:_}"}
+
+
+def substitute(text, changes):
+    pattern = "|".join(re.escape(key) for key in sorted(changes, key=len, reverse=True))
+    return re.sub(pattern, lambda m: changes[m[0]], text)
+
+
+def thirteenth(interface_sha, index_sha):
+    from thirteenth162_inputs import INTERFACE, following_interval
+    from thirteenth162_operator import replay_root
+    interval = following_interval()
+    base = replay_root(interval)
+    return Registration("thirteenth", "twelfth", "eleventh",
+                        dict(path=str(base / "INTERFACE_54.json"), sha256=interface_sha),
+                        dict(path=str(base / "HELD_INDEX_ACCESS.json"), sha256=index_sha), INTERFACE, interval)
