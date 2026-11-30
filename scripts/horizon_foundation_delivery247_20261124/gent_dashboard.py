@@ -219,9 +219,14 @@ def lane_rows(fleet, observer, sample, forecasts):
             continue
         measured, advance = sample_work(active, observer, sample)
         started = run_start(producer)
-        state = "Awaiting slot evidence" if advance is None else "Progressing" if advance > 0 else "No slot advance"
-        lane = {"epoch": epoch, "state": state, "eta": etas.get(epoch), "slot_delta": advance,
-                "slot": measured.get("slot"), "through": measured.get("terminal_slot")}
+        slot, through = measured.get("slot"), measured.get("terminal_slot")
+        at_endpoint = type(slot) is int and slot == through
+        progressing = not at_endpoint and advance is not None and advance > 0
+        lane = {"epoch": epoch, "state": "Progressing" if progressing else "Stalled",
+                "executing_replay": progressing, "eta": etas.get(epoch),
+                "slot_delta": None if at_endpoint else advance, "slot": slot, "through": through}
+        if not progressing:
+            lane["attention"] = "Awaiting slot evidence" if advance is None else "No slot advance"
         if started and started <= sample:
             elapsed = int((sample - started).total_seconds())
             lane.update(started_at=started.isoformat(),
@@ -241,10 +246,12 @@ def lane_rows(fleet, observer, sample, forecasts):
             bootstrap = re.search(r"--snapshot-archive=\S*/snapshot-(\d+)-", argv)
             if bootstrap and lane["through"] == int(scope[1]):
                 lane.update(progress_first=int(bootstrap[1]) + 1, progress_last=int(scope[1]))
-            if epoch == 271:
+            if epoch == 271 and progressing:
                 lane["attention"] = "Priority replay through the verification tail"
         else:
             lane["work"] = "Replay"
+        if at_endpoint:
+            lane.update(work="Replay finalization", attention="Replay endpoint reached. Awaiting verification evidence.")
         rows.append(lane)
     return rows
 

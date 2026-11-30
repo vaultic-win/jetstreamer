@@ -74,8 +74,12 @@ from the same filesystem observation. Publish the document rendered from the ser
     resume. Describe the repair in `attention` and set `executing_replay` to false.
   Use current worker evidence and the execution plan to assign states. Keep waiting and
   repairing epochs visible when they are part of the current plan. Only progressing replay
-  increments the active lane count.
-  An unknown archive ETA reads **No estimate**. Missing coverage, phase measurements or
+  increments the active lane count. A queued launch, snapshot restore before the first slot
+  advances, and a completed replay awaiting verification all show **Stalled** with the specific
+  prerequisite or measurement finding. Re-evaluate the phase and the worker binding after a
+  handoff so a previous run's advance cannot carry the new phase.
+  **Archive ETA** measures time to a verified landing. An unknown archive ETA reads **No estimate**
+  regardless of lane state. Missing coverage, phase measurements or
   timing read **Unmeasured**, and a missing current slot reads **Unobserved**.
   Show **Epoch progress** as a headline number. Under it, show two labeled progress bars,
   **Replay** and **Verification**, each with its own measured percentage. Each bar uses
@@ -124,7 +128,7 @@ from the same filesystem observation. Publish the document rendered from the ser
   Between replay invocations, carry forward the latest evidenced coverage and epoch age
   on the corresponding `forecast_epochs` record using the same fields. The arrival tick
   then shows overall progress on hover or focus, and a pace warning stays visible beside
-  the rail. Count the epoch as an active lane only when a worker is executing.
+  the rail. Count the epoch as an active lane only with recent measured replay advance.
   Mark estimates that include private checkpoint coverage with `epoch_progress.checkpoint_based`.
   Full archive replay may repeat those slots. Archive completion requires its verified landing.
 - **Disk space.** Render a pie with labeled used, available and filesystem-reserved bytes. Use

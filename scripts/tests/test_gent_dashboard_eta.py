@@ -87,14 +87,27 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
                                            self.sample, [])[0]
             good = lane()
             self.assertEqual((good["state"], good["slot_delta"], good["eta"]), ("Progressing", 50, None))
+            self.assertTrue(good["executing_replay"])
+            work["last"]["terminal_slot"] = 950
+            finalizing = lane()
+            self.assertEqual((finalizing["state"], finalizing["work"]),
+                             ("Stalled", "Replay finalization"))
+            self.assertFalse(finalizing["executing_replay"])
+            work["last"]["terminal_slot"] = 1000
             work.update(slot_delta=0)
             work["last"]["slot"] = 900
-            self.assertEqual((lane()["state"], lane()["slot_delta"]), ("No slot advance", 0))
+            stopped = lane()
+            self.assertEqual((stopped["state"], stopped["slot_delta"], stopped["attention"]),
+                             ("Stalled", 0, "No slot advance"))
+            self.assertFalse(stopped["executing_replay"])
             work.update(slot_delta=50)
             work["last"].update(slot=950, realtime_microseconds=(end - 301) * 1_000_000)
-            self.assertEqual((lane()["state"], lane()["slot_delta"]), ("Awaiting slot evidence", None))
+            stale = lane()
+            self.assertEqual((stale["state"], stale["slot_delta"], stale["attention"]),
+                             ("Stalled", None, "Awaiting slot evidence"))
+            self.assertFalse(stale["executing_replay"])
             active["useful_work"] = dict(work, journal_invocation_id="b" * 32)
-            self.assertEqual((lane()["state"], lane()["slot"]), ("Awaiting slot evidence", None))
+            self.assertEqual((lane()["state"], lane()["slot"]), ("Stalled", None))
 
     def test_renderer_downgrades_green_without_slot_advance(self):
         lane = {"epoch": 271, "work": "Interval replay", "state": "Progressing",

@@ -276,9 +276,10 @@ Use the [shared renderer](scripts/render_dashboard.py) and [exact HTML/CSS templ
 for the cumulative landings and forecast graph, arrival ticks, disk pie and executing/target
 lane count. Each card shows total lane time, current run duration and phase, calibrated epoch
 progress, and separate replay and verification bars. Use green **Progressing** for measured,
-recent generation or verification on the same live invocation, red **Stalled** while waiting on
-a prerequisite, and yellow **Repairing** while development is underway to resume. Refresh every
-field at the sample time. Show an unknown archive ETA as **No estimate**.
+recent generation or verification on the same live invocation, red **Stalled** when advance
+is zero or unmeasured or a prerequisite is pending, and yellow **Repairing** while development
+is underway to resume. Count only replay with measured advance toward Active lanes. Refresh
+every field at the sample time. Show an unknown archive ETA as **No estimate**.
 Display times in New York local time with AM/PM. The [publishing procedure](references/dashboard-status.md#per-server-gent-dashboard)
 covers the collector inputs, first publication, unattended updates, readback and Refresh.
 
