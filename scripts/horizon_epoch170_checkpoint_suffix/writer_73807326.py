@@ -19,27 +19,32 @@ def build(files, owner, package, active, sealed, before):
     settings = dict(old=OLD, old_prior="slot73800728_prior", predecessor="hourly170_from_73794079",
                     old_version=120, enrollment_version=120, old_enroll="--enroll-170-from-73800728",
                     prefix=PREFIX, newest_prior="slot73807326_prior", enroll=ENROLL)
+    return next_writer(files, owner, package, active, sealed, before, ready, settings,
+                       "    import hourly170_from_73800728_status as current", "next170", "fifth")
+
+
+def next_writer(files, owner, package, active, sealed, before, ready, settings, preceding_import, alias, ordinal):
+    prefix, old = settings["prefix"], settings["old"]
     target, changes = adjacent.build(files, owner, package, active, sealed, before,
-                                     prefix=PREFIX, preceding=OLD, cycle_options=settings)
+                                     prefix=prefix, preceding=old, cycle_options=settings)
     # Validate the new owner's configuration before the historical adapters inspect their own views.
     name = "transition_v58.py"
     previous = files[name][0].decode()
-    anchor = "    import hourly170_from_73800728_status as current"
-    changes[name] = once(previous, anchor, f"    import {PREFIX}_status as next170\n"
-                         "    fleet, config = next170.preceding_handoff(fleet, config)\n" + anchor).encode()
+    changes[name] = once(previous, preceding_import, f"    import {prefix}_status as {alias}\n"
+                         f"    fleet, config = {alias}.preceding_handoff(fleet, config)\n" + preceding_import).encode()
     version = before + 1
     name = f"transition_v{version}.py"
     body = changes[name].decode()
     body = once(body, "assembly = prior.assembly", "assembly = prior.assembly\nimport adopt167_169\nimport publication167")
     anchor = "    fleet = checked(head)"
-    body = once(body, anchor, '''    need(all(previous[key] == value for key, value in publication167.ready_fields(old).items()),
+    body = once(body, anchor, f'''    need(all(previous[key] == value for key, value in publication167.ready_fields(old).items()),
          "changed epoch 167 publisher")
     if "publication172" in previous:
         import publication172
         need(all(previous[key] == value for key, value in publication172.ready_fields(old).items()),
              "changed epoch 172 publisher")
-    need(previous["hourly170_from_73800728_interface"] == route.contract.previous.INTERFACE,
-         "changed fifth 170 interface")
+    need(previous["{old}_interface"] == route.contract.previous.INTERFACE,
+         "changed {ordinal} 170 interface")
 ''' + anchor)
     anchor = "def native_assignments(fleet):"
     body = once(body, anchor, '''def publisher172():
