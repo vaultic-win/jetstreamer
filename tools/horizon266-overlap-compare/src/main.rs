@@ -4,6 +4,7 @@
 #[path = "../../../jetstreamer-node/src/archive_checksum.rs"]
 mod archive_checksum;
 mod boundary;
+mod bridge266_overlap;
 mod epoch288_overlap;
 mod normalized {
     include!(concat!(env!("OUT_DIR"), "/normalized.rs"));
@@ -474,6 +475,9 @@ fn compare(plan_path: &Path, plan_sha: &str) -> Result<Value> {
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let output = match args.as_slice() {
+        [command, digest] if command == "compare-266-bridge-overlap" => {
+            bridge266_overlap::compare(digest)?
+        }
         [command, tail] if command == "compare-288-retained-overlap" => {
             epoch288_overlap::compare(Path::new(tail))?
         }

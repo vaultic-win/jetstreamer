@@ -1,0 +1,140 @@
+//! Compare the entire retained epoch 266 window against its verified bridge.
+use super::*;
+use std::io::BufReader;
+
+const FIRST: u64 = 114_988_961;
+const SHARED_LAST: u64 = 114_995_346;
+const BRIDGE_LAST: u64 = 115_002_263;
+const ORIGINAL_DRAIN: &str =
+    "/var/lib/jetstreamer/horizon266-window-114988961-114995346-runtime-v1/terminal.json";
+const ORIGINAL_SHA: &str = "469ce6ba4dd92824bc4b115903d3f3bfca2fd04590e989732757a4804c72f132";
+const BRIDGE_DRAIN: &str =
+    "/var/lib/jetstreamer/horizon266-window-114988961-115002263-bridge-runtime-v1/terminal.json";
+const ORIGINAL_UNIT: &str =
+    "horizon-qualify-checkpoint-continuation-266-window-114995346-v1.service";
+const BRIDGE_UNIT: &str =
+    "horizon-qualify-checkpoint-continuation-266-window-115002263-bridge-v1.service";
+
+fn capture_window(
+    drain_path: &str,
+    drain_sha: &str,
+    unit: &str,
+    last: u64,
+) -> Result<(Overlap, HistoricalSegmentManifest, Value)> {
+    let drain = bound_json(drain_path, drain_sha)?;
+    ensure!(
+        drain["schema"] == "foundation-epoch266-private-window-drain-v1"
+            && drain["state"] == "local-segment-committed"
+            && drain["epoch"] == EPOCH
+            && drain["unit"] == unit
+            && drain["guard_drained"] == true
+            && drain["publication_authorized"] == false,
+        "epoch 266 comparison requires both verified terminal drains"
+    );
+    let reference = &drain["native_terminal"];
+    let string = |object: &'_ Value, field: &str| {
+        object[field]
+            .as_str()
+            .map(str::to_owned)
+            .with_context(|| format!("missing {field}"))
+    };
+    let terminal = bound_json(&string(reference, "path")?, &string(reference, "sha256")?)?;
+    ensure!(
+        terminal["schema"] == "foundation-epoch266-private-window-terminal-evidence-v1"
+            && terminal["epoch"] == EPOCH
+            && terminal["unit"] == unit
+            && terminal["invocation_id"] == drain["invocation_id"]
+            && terminal["launch"] == drain["launch"]
+            && terminal["producer_exit_status"] == 0
+            && terminal["native_manifest_complete_verified"] == true
+            && terminal["producer_drained"] == true
+            && terminal["publication_authorized"] == false
+            && terminal["first_slot"] == FIRST
+            && terminal["last_slot"] == last,
+        "epoch 266 terminal evidence does not match the selected window"
+    );
+    let archive = &terminal["archive"];
+    let path = PathBuf::from(string(archive, "path")?);
+    let sidecar = &terminal["segment_manifest"];
+    let sidecar_path = PathBuf::from(string(sidecar, "path")?);
+    let (source, actual) = open(&path)?;
+    let (manifest_file, manifest_identity) = open(&sidecar_path)?;
+    ensure!(
+        json!(actual) == archive["identity"] && json!(manifest_identity) == sidecar["identity"],
+        "epoch 266 archive or manifest identity changed after terminal validation"
+    );
+    let manifest: HistoricalSegmentManifest = serde_json::from_slice(&bound_bytes(
+        &sidecar_path,
+        &string(sidecar, "sha256")?,
+        JSON_LIMIT,
+        false,
+    )?)?;
+    ensure!(
+        manifest.epoch == EPOCH
+            && manifest.output_slot_start == FIRST
+            && manifest.output_slot_count == last - FIRST + 1
+            && manifest.bootstrap.slot == FIRST - 1
+            && manifest.terminal.slot == last
+            && json!(manifest.bootstrap) == terminal["bootstrap_checkpoint"]
+            && json!(manifest.terminal) == terminal["terminal_checkpoint"]
+            && sha256_hex_string(&manifest.archive_sha256) == archive["sha256"]
+            && sha256_hex_string(&manifest.worker_executable_sha256) == WORKER_SHA,
+        "epoch 266 manifest differs from the verified native terminal"
+    );
+    let mut reader = ArchiveReader::open(BufReader::new(&source))?;
+    validate_provenance(&mut reader, &manifest)?;
+    reader.verify_chain = true;
+    let shared_range = FIRST..SHARED_LAST + 1;
+    let mut overlap = Overlap::new(
+        EPOCH,
+        shared_range.clone(),
+        &manifest.bootstrap.last_blockhash,
+        Some(FIRST..last + 1),
+    );
+    let visited = reader.read_slots(FIRST, shared_range.end - FIRST, &mut overlap)?;
+    overlap.validate(visited, true)?;
+    unchanged(&path, &source, actual)?;
+    unchanged(&sidecar_path, &manifest_file, manifest_identity)?;
+    Ok((overlap, manifest, terminal))
+}
+
+pub(super) fn compare(bridge_sha: &str) -> Result<Value> {
+    let (bridge, bridge_manifest, bridge_terminal) =
+        capture_window(BRIDGE_DRAIN, bridge_sha, BRIDGE_UNIT, BRIDGE_LAST)?;
+    let (original, original_manifest, original_terminal) =
+        capture_window(ORIGINAL_DRAIN, ORIGINAL_SHA, ORIGINAL_UNIT, SHARED_LAST)?;
+    ensure!(
+        bridge_manifest.bootstrap == original_manifest.bootstrap
+            && bridge.parent_hash == original_manifest.terminal.last_blockhash,
+        "epoch 266 bridge disagrees with the retained bootstrap or overlap checkpoint"
+    );
+    let digest = normalized::compare("epoch 266 retained-bootstrap bridge", &original, &bridge)?;
+    Ok(json!({
+        "schema": "foundation-epoch266-retained-bootstrap-bridge-overlap-v1", "epoch": EPOCH,
+        "first_slot": FIRST, "last_slot": SHARED_LAST, "slot_count": SHARED_LAST - FIRST + 1,
+        "normalized_sha256": sha256_hex_string(&digest), "overlap_blockhash": bridge.parent_hash,
+        "original_drain": {"path": ORIGINAL_DRAIN, "sha256": ORIGINAL_SHA},
+        "bridge_drain": {"path": BRIDGE_DRAIN, "sha256": bridge_sha},
+        "original_archive": original_terminal["archive"], "bridge_archive": bridge_terminal["archive"],
+        "original_raw_start": original.versions.first_raw, "bridge_raw_start": bridge.versions.first_raw,
+        "original_raw_end_exclusive": original.versions.next_raw,
+        "bridge_raw_end_exclusive": bridge.versions.next_raw,
+        "original_epoch_root_still_required": true, "publication_authorized": false,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires the sealed retained archive and root-owned terminal evidence"]
+    fn retained_window_has_all_bridge_overlap_positions() -> Result<()> {
+        let (overlap, manifest, _) =
+            capture_window(ORIGINAL_DRAIN, ORIGINAL_SHA, ORIGINAL_UNIT, SHARED_LAST)?;
+        assert_eq!(overlap.parent_slot, SHARED_LAST);
+        assert_eq!(overlap.parent_hash, manifest.terminal.last_blockhash);
+        assert_eq!(overlap.range, FIRST..SHARED_LAST + 1);
+        Ok(())
+    }
+}
