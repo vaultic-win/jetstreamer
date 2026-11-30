@@ -459,11 +459,11 @@ def run(contract,current,revision):
     recent_evidence = {}
     if getattr(contract, "after_73355110", False):
         need("fifteenth" in recent162, "missing enrolled fifteenth 162 reader")
-        for ordinal, observation in recent162.items():
+        for ordinal, recent_row in recent162.items():
             key162 = ordinal + "_162_accounting"
             booking162 = whole[key162]
-            siblings[key162] = seventh162_assignment(booking162, observation, proposal, ordinal)
-            recent_evidence[ordinal + "162"] = dict(booking=booking162, observation=observation)
+            siblings[key162] = seventh162_assignment(booking162, recent_row, proposal, ordinal)
+            recent_evidence[ordinal + "162"] = dict(booking=booking162, observation=recent_row)
     if getattr(contract,"after_73293577",False) and "publication172" in ready:
         siblings["publication172"] = preserved172(whole["publication172_allocation"],ready["publication172"],
                                                   proposal["protected_172_publisher"])
