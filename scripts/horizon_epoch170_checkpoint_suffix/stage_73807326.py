@@ -108,7 +108,7 @@ def operator_test(path):
 
 def fixture():
     group=Path("/sys/fs/cgroup")/Path("/proc/self/cgroup").read_text().strip().split(":",2)[2].lstrip("/")
-    need(not os.path.samefile("/proc/self/ns/mnt","/proc/1/ns/mnt") and group.name.startswith("horizon-170-from73800728-fixture-")
+    need(not os.path.samefile("/proc/self/ns/mnt","/proc/1/ns/mnt") and group.name.startswith("horizon-170-from73807326-fixture-")
          and (group/"memory.max").read_text().strip()==str(384<<20) and (group/"memory.swap.max").read_text().strip()=="0"
          and (group/"cpu.max").read_text().strip()=="100000 100000", "different private fixture limits")
     scratch=Path("/tmp")
