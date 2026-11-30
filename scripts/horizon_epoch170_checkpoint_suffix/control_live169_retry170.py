@@ -95,11 +95,44 @@ def receipt(path):
     return pin,read(pin)
 
 
+def peer_state(plan):
+    state = plan.native_state(PEER)
+    actor,grant = read(HELD),read(GRANT)
+    guard = read(actor['guard_plan'])
+    need(actor['producer_unit'] == guard['unit'] == PEER and actor['producer_invocation_id'] == grant['iid']
+         == guard['invocation_id'] == IID and grant['held'] == HELD,'changed 169 native owner or guard')
+    if state['ActiveState'] == 'active':
+        need(state['InvocationID'] == IID and int(state['MainPID']) > 1,'replaced 169 native owner')
+        return dict(iid=IID,phase='running',pid=state['MainPID'],terminal=None)
+    need(state['ActiveState'] in ('inactive','failed') and not state['ControlGroup'] and
+         state['MainPID'] == state['ControlPID'] == '0','169 is still draining')
+    reader = PEER_DIR.parent/'operator-48-v1/status169.py'
+    need(reference(reader)['sha256'] == '11cebe3db95551ed0e93030392bbd0e1f960b51b190e029ad126b872385196f2',
+         'different 169 terminal reader')
+    observer = runpy.run_path(str(reader))
+    terminal = observer['native_end'](observer['api'](),actor)
+    need(terminal['MESSAGE_ID'] == '7ad2d189f7e94e70a38c781354912448',
+         '169 lacks a successful invocation-bound PID1 terminal')
+    return dict(iid=IID,phase='terminal',pid=0,terminal=terminal)
+
+
 def identity(whole):
     row = whole[ACCOUNT]
     owner, actor, grant = row['owner'], read(HELD), read(GRANT)
     guard = read(actor['guard_plan'])
     observed = [r for r in whole['base_169']['native']['observed_actors'] if r['epoch'] == 169]
+    if row['phase'] == 'terminal':
+        import retry_plan
+        end = peer_state(retry_plan)
+        need(end['phase'] == owner['phase'] == 'terminal' and row['charged'] and row['writer_enrolled']
+             and owner['invocation_id'] == IID and owner['actor'] == HELD and owner['guard_plan'] == actor['guard_plan']
+             and owner['terminal'] == end['terminal'] and owner['unit']['Id'] == guard['unit'] == PEER
+             and not observed and not owner['unit']['ControlGroup'] and whole['fifth162_simultaneous_runways']['epoch169'] == 0
+             and row['resident_bytes'] == row['additional_ram'] == row['additional_cpu'] == 0
+             and row['additional_home'] == row['remaining_output'] + row['control'] and row['control'] == 64 << 20
+             and row['remaining_output'] == row['maximum_output'] == 4 << 30,
+             'closed peer lost its exact PID1 terminal or retained 169 booking')
+        return dict(end,unit=PEER,actor=HELD,release=GRANT,guard=owner['guard_plan'])
     need(row['phase'] == owner['phase'] in ('worker','bootstrap') and row['charged'] and row['writer_enrolled']
          and owner['invocation_id'] == actor['producer_invocation_id'] == guard['invocation_id'] == grant['iid'] == IID
          and owner['actor'] == grant['held'] == HELD and owner['release'] == GRANT
@@ -109,7 +142,7 @@ def identity(whole):
          and len(observed) == 1 and observed[0]['unit'] == PEER and observed[0]['invocation_id'] == IID
          and 0 <= row['remaining_output'] <= row['maximum_output'] == 4 << 30,
          'the active 169 booking or guarded peer changed')
-    return dict(iid=IID,unit=PEER,actor=HELD,release=GRANT,guard=owner['guard_plan'],pid=owner['unit']['MainPID'])
+    return dict(iid=IID,unit=PEER,actor=HELD,release=GRANT,guard=owner['guard_plan'],pid=owner['unit']['MainPID'],phase='running')
 
 
 def incumbent_ready(ready,head,peer,parents):
@@ -130,9 +163,13 @@ def checked_screen(original,whole,evidence,**kwargs):
     peer = identity(whole)
     result = original(whole,evidence,**kwargs)
     runway = result['runway']
-    need(result['epoch169_account'] == ACCOUNT and runway['protected_peer_output'][ACCOUNT] >= whole[ACCOUNT]['remaining_output']
-         and result['minimum_guard_floor'] >= whole[ACCOUNT]['observed_floor']
-         and runway['drawdown_allowance'] == 20_011_974_656, 'current sibling cost omitted')
+    if peer['phase'] == 'terminal':
+        need(ACCOUNT not in runway['protected_peer_output'] and not whole['resource_credit_bytes'],
+             'closed 169 was credited or charged as an advancing producer')
+    else:
+        need(runway['protected_peer_output'][ACCOUNT] >= whole[ACCOUNT]['remaining_output']
+             and result['minimum_guard_floor'] >= whole[ACCOUNT]['observed_floor'],'169 guard or runoff omitted')
+    need(result['epoch169_account'] == ACCOUNT and runway['drawdown_allowance'] == 20_011_974_656, 'current sibling cost omitted')
     return dict(result,epoch169_peer=peer)
 
 
@@ -216,11 +253,15 @@ def instrument(fixture,bundle,parents):
         begin = text.index('        self.receiver = runpy.run_path(')
         end = text.index('        self.scope, self.scope_ref',begin)
         text = text[:begin]+'        self.receiver = read_receiver(provider)\n'+text[end:]
+        begin,end = text.index('def peer():'),text.index('def clear_terminal(')
+        text = text[:begin]+'def peer():\n    return peer_state(plan)\n\n\n'+text[end:]
+        text = text.replace('peer169=peer()["InvocationID"]','peer169=peer()["iid"],peer169_state=peer()')
+        text = text.replace('peer169=PEER_IID,phase="released"','peer169=PEER_IID,peer169_state=peer(),phase="released"')
         text = registration.once(text,'cut = proof["native_cutover"]',
             'cut = proof["native_cutover"]\n    NEED(proof["schema"] == "horizon-170-retry-live169-private-qualification-v1"'
             ' and proof["booking"]["peer169"] == proof["epoch169"] and proof["epoch169"]["actor"] == HELD, "unqualified 169 actor")')
         text = registration.once(text,'NEED(ready["fleet"] == fleet and ready["protected_private_assignments"][PEER]["iid"] == PEER_IID',
-            'NEED(incumbent_ready(ready,fleet,dict(iid=PEER_IID,pid=peer()["MainPID"]),parents)')
+            'NEED(incumbent_ready(ready,fleet,dict(iid=PEER_IID,pid=peer()["pid"]),parents)')
         text = registration.once(text,'states = api["current"]()',
             'states = api["current"]()\n        if states[0][0] == 78:\n'
             '            registered = exact_package(P75,bundle["plans"]["price"])\n'
