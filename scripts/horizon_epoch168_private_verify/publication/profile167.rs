@@ -3,7 +3,10 @@ use super::*;
 pub(super) const EPOCH: u64 = 167;
 pub(super) const ALLOCATION: &str = "publication167_allocation";
 pub(super) const STATE: &str = "epoch167-exact-publication-v1";
+#[cfg(not(publication_epoch167_resume))]
 pub(super) const TOOLS: &str = "admission-tools-v1";
+#[cfg(publication_epoch167_resume)]
+pub(super) const TOOLS: &str = "admission-tools-current-reader-v2";
 pub(super) const UNIT: &str = "horizon-retained-publish-167-20261129-v1.service";
 pub(super) const GROUP: &str = "/system.slice/horizon-retained-publish-167-20261129-v1.service";
 pub(super) const ARCHIVE: &str = "/home/sol/.jetstreamer-private/epoch167-private-assembly-20261127-v1/output/accepted/epoch-167.jet";

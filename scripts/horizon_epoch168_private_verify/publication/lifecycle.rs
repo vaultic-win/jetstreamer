@@ -369,7 +369,7 @@ fn validate_inventory_age(inv: &Bound, budget_seconds: u128) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn admit(p: &Bound, inventory: &Bound, socket: &Path) -> Result<Value> {
+pub(super) fn admit(p: &Bound, inventory: &Bound, socket: &Path, reader: Option<&Bound>) -> Result<Value> {
     let _guard = lock()?;
     let inputs = scope(false)?;
     let seal = own_seal()?;
@@ -410,6 +410,13 @@ pub(super) fn admit(p: &Bound, inventory: &Bound, socket: &Path) -> Result<Value
     let stamp = nanos()?;
     let mut plan = inputs["plan_before_root_prices_minimum_free_bytes"].clone();
     plan["minimum_free_bytes"] = q["minimum_free_bytes"].clone();
+    #[cfg(not(publication_epoch167_resume))]
+    ensure!(reader.is_none(), "unexpected reader recovery option");
+    #[cfg(publication_epoch167_resume)]
+    {
+        ensure!(owner["phase"] == "failed_drained", "original publisher must drain");
+        reader_resume::staged(&mut plan, reader.context("missing current reader qualification")?, &inventory.json()?)?;
+    }
     let first = dir.join("plan.json");
     let plan_ref = if first.try_exists()? {
         let prior = bound(&first)?;
@@ -424,13 +431,17 @@ pub(super) fn admit(p: &Bound, inventory: &Bound, socket: &Path) -> Result<Value
     let mut base = uploader_argv(&inputs, &plan_ref)?;
     base.extend(extra);
     let quote = write_once(&data().join(format!("QUOTE-{stamp}.json")), &q)?;
-    let ad = write_once(
-        &data().join(format!("ATTEMPT-{stamp}.json")),
-        &json!({"schema":format!("horizon-{EPOCH}-native-publication-attempt-v1"),"unit":UNIT,
+    let attempt = json!({"schema":format!("horizon-{EPOCH}-native-publication-attempt-v1"),"unit":UNIT,
         "operator":seal,"provider":p,"quote":quote,"inventory":inventory,"plan":plan_ref,"arguments":base,
         "boot":boot()?,"recorded_unix_ns":stamp,"minimum_free_bytes":q["minimum_free_bytes"],"required_ram":q["required_ram"],
-        "workspace_sha256":WORKSPACE,"private_reconciliation_sha256":RECONCILED,"local_pair_sha256":PAIR}),
-    )?;
+        "workspace_sha256":WORKSPACE,"private_reconciliation_sha256":RECONCILED,"local_pair_sha256":PAIR});
+    #[cfg(publication_epoch167_resume)]
+    let attempt = {
+        let mut bound = attempt;
+        bound["successor_reader"] = serde_json::to_value(reader)?;
+        bound
+    };
+    let ad = write_once(&data().join(format!("ATTEMPT-{stamp}.json")), &attempt)?;
     Ok(
         json!({"attempt":ad,"plan":plan_ref,"quote":quote,"root_dispatch_argv":systemd_args(&ad,socket,string(&plan,"repository")?),"starts_publication":false}),
     )
@@ -476,9 +487,12 @@ pub(super) fn enter(a: &Bound) -> Result<Value> {
     let plan = reference(&ad, "plan")?.json()?;
     let mut template = inputs["plan_before_root_prices_minimum_free_bytes"].clone();
     template["minimum_free_bytes"] = ad["minimum_free_bytes"].clone();
-    ensure!(plan == template, "changed publication plan");
     let inv = reference(&ad, "inventory")?;
-    let extra = inventory_arguments(&inv.json()?)?;
+    let inventory = inv.json()?;
+    #[cfg(publication_epoch167_resume)]
+    reader_resume::staged(&mut template, &reference(&ad, "successor_reader")?, &inventory)?;
+    ensure!(plan == template, "changed publication plan");
+    let extra = inventory_arguments(&inventory)?;
     #[cfg(not(any(publication_epoch167, publication_epoch172)))]
     let _ = extra;
     #[cfg(any(publication_epoch167, publication_epoch172))]
