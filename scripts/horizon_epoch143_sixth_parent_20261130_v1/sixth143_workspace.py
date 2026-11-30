@@ -28,45 +28,45 @@ def terminal(unit):
     return event
 
 
-def provision():
+def provision(*, base=BASE, dest=DEST, source=SOURCE, image=IMAGE, operator=OPERATOR, ordinal="sixth"):
     repo = HERE.parents[1]
     revision = git(repo,"rev-parse","HEAD").decode().strip()
     git(repo,"merge-base","--is-ancestor",revision,"origin/account-updates")
     need(git(repo,"show",revision+":"+str(Path(__file__).relative_to(repo))) == Path(__file__).read_bytes(),
-         "unpublished sixth compiler allocator")
-    need(reference(DEST/"deployment-seal-receipt.json") == OPERATOR, "different compiler enrollment")
-    book = runpy.run_path(str(DEST/"book.py"))
+         "unpublished compiler allocator")
+    need(reference(dest/"deployment-seal-receipt.json") == operator, "different compiler enrollment")
+    book = runpy.run_path(str(dest/"book.py"))
     api = runpy.run_path(str(book["PRICER"]/"stage.py"))
-    book["verify_source"](api, SOURCE)
+    book["verify_source"](api, source)
     with api["LOCK"].open("rb") as lock, book["SERIAL"].open("rb") as serial:
         fcntl.flock(lock,fcntl.LOCK_EX)
         fcntl.flock(serial,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        done = BASE/"PARENT_COMPILER_FILESYSTEM.json"
-        intent_path = BASE/"PARENT_COMPILER_FILESYSTEM_INTENT.json"
+        done = base/"PARENT_COMPILER_FILESYSTEM.json"
+        intent_path = base/"PARENT_COMPILER_FILESYSTEM_INTENT.json"
         if done.is_file():
             rec = reference(done)
             data = read(rec)
-            need(data["operator"]==OPERATOR and data["identity"]==book["image_identity"](IMAGE)
+            need(data["operator"]==operator and data["identity"]==book["image_identity"](image)
                  and data["intent"]==reference(intent_path), "different accepted build filesystem")
             return rec
         price = book["funding"](api,7200)
-        need(price["room"]["preceding_drained"] and price["fits"], "sixth compiler does not fit")
-        stage = IMAGE.parent
+        need(price["room"]["preceding_drained"] and price["fits"], "compiler does not fit")
+        stage = image.parent
         stage.mkdir(mode=0o700,exist_ok=True)
         (stage/"work").mkdir(mode=0o700,exist_ok=True)
         if intent_path.exists():
             intent = reference(intent_path)
             plan = read(intent)
-            need(plan["operator"]==OPERATOR and plan["bytes"]==book["DISK"] and plan["target"]==str(IMAGE)
-                 and re.fullmatch(r"horizon-143-sixth-filesystem-[0-9]+",plan["unit_prefix"]),
+            need(plan["operator"]==operator and plan["bytes"]==book["DISK"] and plan["target"]==str(image)
+                 and re.fullmatch(rf"horizon-143-{ordinal}-filesystem-[0-9]+",plan["unit_prefix"]),
                  "changed filesystem intent")
         else:
-            need(not IMAGE.exists() and price["room"]["reserved_future_image_bytes"] == book["DISK"],
+            need(not image.exists() and price["room"]["reserved_future_image_bytes"] == book["DISK"],
                  "unowned build image or incomplete physical reservation")
             now=time.time_ns()
-            fit=save(BASE/f"PARENT_COMPILER_FILESYSTEM_FIT_{now}.json",price)
-            plan=dict(unit_prefix=f"horizon-143-sixth-filesystem-{now}",fit=fit,target=str(IMAGE),bytes=book["DISK"],
-                      operator=OPERATOR,revision=revision)
+            fit=save(base/f"PARENT_COMPILER_FILESYSTEM_FIT_{now}.json",price)
+            plan=dict(unit_prefix=f"horizon-143-{ordinal}-filesystem-{now}",fit=fit,target=str(image),bytes=book["DISK"],
+                      operator=operator,revision=revision)
             intent=save(intent_path,plan)
         tmp=stage/"pending.ext4"
         attempts = sorted(stage.glob("FS_INVOCATION_*.json"))
@@ -78,7 +78,7 @@ def provision():
             state = subprocess.check_output(["systemctl","show","-p","ActiveState","--value",last["unit"]],text=True).strip()
             need(state in ("inactive","failed"), "the previous filesystem allocation is still running")
             event = terminal(last["unit"])
-        if not IMAGE.exists():
+        if not image.exists():
             if not tmp.exists():
                 need(not attempts, "in-flight filesystem inode disappeared")
                 fd=os.open(tmp,os.O_EXCL|os.O_NOFOLLOW|os.O_CREAT|os.O_WRONLY,0o600)
@@ -86,7 +86,7 @@ def provision():
             st=tmp.lstat()
             need(stat.S_ISREG(st.st_mode) and st.st_uid==0 and stat.S_IMODE(st.st_mode)==0o600
                  and tmp.resolve(strict=True)==tmp and st.st_nlink==1 and st.st_size in (0,book["DISK"]),
-                 "different in-flight sixth build image")
+                 "different in-flight build image")
             fid=[st.st_dev, st.st_ino]
             if attempts:
                 need(last["file"] == fid, "initializer inode changed")
@@ -107,17 +107,17 @@ def provision():
                 os.fsync(fh.fileno())
             need(subprocess.check_output(["blkid","-s","TYPE","-o","value",str(tmp)],text=True).strip()=="ext4",
                  "private allocation lacks an ext4 superblock")
-            os.rename(tmp,IMAGE)
+            os.rename(tmp,image)
             fd=os.open(stage,os.O_DIRECTORY)
             try: os.fsync(fd)
             finally: os.close(fd)
-        identity=book["image_identity"](IMAGE)
+        identity=book["image_identity"](image)
         last=read(reference(sorted(stage.glob("FS_INVOCATION_*.json"))[-1]))
         need(event and event["UNIT"] == last["unit"] and last["intent"] == intent and
-             last["file"] == [IMAGE.stat().st_dev, IMAGE.stat().st_ino] and
-             subprocess.check_output(["blkid","-s","TYPE","-o","value",str(IMAGE)],text=True).strip()=="ext4",
+             last["file"] == [image.stat().st_dev, image.stat().st_ino] and
+             subprocess.check_output(["blkid","-s","TYPE","-o","value",str(image)],text=True).strip()=="ext4",
              "different native filesystem initialization")
-        return save(done,dict(intent=intent,operator=OPERATOR,identity=identity,terminal=event,source_revision=revision))
+        return save(done,dict(intent=intent,operator=operator,identity=identity,terminal=event,source_revision=revision))
 
 
 if __name__ == "__main__":
