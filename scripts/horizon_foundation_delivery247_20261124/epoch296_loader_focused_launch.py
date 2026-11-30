@@ -404,13 +404,32 @@ EXTENSION_115013869 = replace(
     preflight_sha="30bf9aba9ed020525591e16685435224d11b10468266b28749350c5062bff321",
     cap=16 << 30,
 )
+EXTENSION_115021104 = replace(
+    EXTENSION_115013869,
+    state=V / "horizon266-window-114988961-115021104-extension-runtime-v1",
+    unit="horizon-qualify-checkpoint-continuation-266-window-115021104-extension-v1.service",
+    guard="horizon-266-window-115021104-extension-protective-v1.service",
+    profile_sha="300d20ed00c6915c4a55cfdd2fea32d90b541102b41bc377078931fbdfcae974",
+    preflight_sha="052f3c39103ca7ba0b2193c3061e77a7b7f8bb4804ab9112fb3b43676f7c02dd",
+    cap=20 << 30,
+)
+EXTENSION_115021104_RELEASE = V / "horizon266-window-115021104-extension-fleet-v1/acceptance.json"
 EXTENSION_115013869_RELEASE = V / "horizon266-window-115013869-extension-fleet-v1/acceptance.json"
 RETAINED_BOOTSTRAP_WINDOWS_266 = {
     BRIDGE_115002263.unit: "window-115002263-bridge",
     EXTENSION_115008107.unit: "window-115008107-extension",
     EXTENSION_115013869.unit: "window-115013869-extension",
+    EXTENSION_115021104.unit: "window-115021104-extension",
 }
 SIBLING_GUARD_WINDOWS_266 = {
+    EXTENSION_115021104.unit: (
+        EXTENSION_115021104_RELEASE, V / "horizon266-window-115021104-extension-admitted-v1",
+        "foundation-epoch266-window-115021104-fleet-release-v1",
+        EXTENSION_115013869, {
+            "path": str(EXTENSION_115013869.state / "terminal.json"),
+            "sha256": "451764d1ca339eaa4e97a60ace94a546e096492db5a18ebf31d8cee827dad261",
+        },
+    ),
     EXTENSION_115013869.unit: (
         EXTENSION_115013869_RELEASE, V / "horizon266-window-115013869-extension-admitted-v1",
         "foundation-epoch266-window-115013869-fleet-release-v1",
@@ -484,6 +503,7 @@ SCOPED_ARGS = {
     "--window-115002263-bridge": BRIDGE_115002263,
     "--window-115008107-extension": EXTENSION_115008107,
     "--window-115013869-extension": EXTENSION_115013869,
+    "--window-115021104-extension": EXTENSION_115021104,
     "--epoch230": GAP_230, "--epoch258": RESTORE_258, "--epoch260": RESTORE_260,
     "--hourly230": HOURLY_230, "--hourly230-second": SECOND_HOURLY_230,
     "--overlap266": OVERLAP_266,
@@ -783,7 +803,7 @@ def launch_window_266(kit, roster_ref, scope):
         filename = ADAPTER if name == "adapter" else "cycle.py"
         assert ops.ref(Path(saved["path"])) == saved
         assert (CONTROL / filename).read_bytes() == Path(saved["path"]).read_bytes()
-    if scope in (EXTENSION_115008107, EXTENSION_115013869):
+    if scope in (EXTENSION_115008107, EXTENSION_115013869, EXTENSION_115021104):
         for name in ("successor_cycle", "extension_adapter"):
             binding = acceptance[name]
             assert ops.ref(Path(binding["path"])) == binding
@@ -882,6 +902,7 @@ def launch_window_266(kit, roster_ref, scope):
         BRIDGE_115002263.unit: "foundation-266-window-115002263-bridge-inventory-v1",
         EXTENSION_115008107.unit: "foundation-266-window-115008107-extension-inventory-v1",
         EXTENSION_115013869.unit: "foundation-266-window-115013869-extension-inventory-v1",
+        EXTENSION_115021104.unit: "foundation-266-window-115021104-extension-inventory-v1",
         FOLLOWING_266_RETRY.unit: "foundation-266-following-window-retry-inventory-v2",
         FOLLOWING_266.unit: "foundation-266-following-window-inventory-v1",
         SUCCESSOR_266.unit: "foundation-266-successor-window-inventory-v1",

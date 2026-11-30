@@ -260,6 +260,20 @@ pub(super) const EXTENSION_115013869: Window = Window {
     ..BRIDGE_115002263
 };
 const EXTENSION_BLOCKHASH: &str = "DxEMDkNdKUcsw5TJrPyA7uy4NiHcheMvEb87iZvCXpkG";
+pub(super) const EXTENSION_115021104: Window = Window {
+    state: "/var/lib/jetstreamer/horizon266-window-114988961-115021104-extension-runtime-v1",
+    unit: "horizon-qualify-checkpoint-continuation-266-window-115021104-extension-v1.service",
+    node: "/var/lib/jetstreamer/horizon266-window-115021104-extension-node-e98996c44-v1/jetstreamer-node",
+    profile_sha: "300d20ed00c6915c4a55cfdd2fea32d90b541102b41bc377078931fbdfcae974",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115021104-extension-v1",
+    pid1_exit: "/var/lib/jetstreamer/horizon266-window-115021104-extension-pid1-exit-v1/evidence/pid1-exit.json",
+    terminal: "/var/lib/jetstreamer/horizon266-window-115021104-extension-terminal-v1/evidence/terminal-evidence.json",
+    guard: "horizon-266-window-115021104-extension-protective-v1.service",
+    timer: "horizon-266-window-115021104-extension-protective-v1.timer",
+    last: 115_021_104,
+    terminal_accounts: "7DLvNhGzDpx9Hn2pLCDoHrBVxKjcbcbofB8rGt8aD1cW",
+    ..BRIDGE_115002263
+};
 
 #[test]
 fn retained_bootstrap_extension_requires_both_verified_intermediate_accounts_hashes() {
@@ -281,6 +295,28 @@ fn retained_bootstrap_extension_requires_both_verified_intermediate_accounts_has
     assert!(!EXTENSION_115008107.checkpoints_match_result(&result));
 }
 
+#[test]
+fn successor_requires_four_intermediate_checkpoints_and_its_finalized_blockhash() {
+    let mut result = json!({
+        "verified_intermediate_accounts_checkpoints": [
+            {"slot": 114_995_346, "accounts_hash": WINDOW_114995346.terminal_accounts},
+            {"slot": 115_002_263, "accounts_hash": BRIDGE_115002263.terminal_accounts},
+            {"slot": 115_008_107, "accounts_hash": EXTENSION_115008107.terminal_accounts},
+            {"slot": 115_013_869, "accounts_hash": EXTENSION_115013869.terminal_accounts},
+        ],
+        "verified_finalized_terminal_blockhash": EXTENSION_115021104.finalized_blockhash(),
+    });
+    assert!(EXTENSION_115021104.checkpoints_match_result(&result));
+    result["verified_finalized_terminal_blockhash"] = json!(EXTENSION_115013869.finalized_blockhash());
+    assert!(!EXTENSION_115021104.checkpoints_match_result(&result));
+    result["verified_finalized_terminal_blockhash"] = json!(EXTENSION_115021104.finalized_blockhash());
+    result["verified_intermediate_accounts_checkpoints"]
+        .as_array_mut()
+        .unwrap()
+        .pop();
+    assert!(!EXTENSION_115021104.checkpoints_match_result(&result));
+}
+
 impl Window {
     fn intermediate_checkpoints(&self) -> &'static [&'static Window] {
         match self.unit {
@@ -288,6 +324,8 @@ impl Window {
             unit if unit == EXTENSION_115008107.unit => &[&WINDOW_114995346, &BRIDGE_115002263],
             unit if unit == EXTENSION_115013869.unit =>
                 &[&WINDOW_114995346, &BRIDGE_115002263, &EXTENSION_115008107],
+            unit if unit == EXTENSION_115021104.unit =>
+                &[&WINDOW_114995346, &BRIDGE_115002263, &EXTENSION_115008107, &EXTENSION_115013869],
             _ => &[],
         }
     }
@@ -297,7 +335,9 @@ impl Window {
     }
 
     pub(super) fn exit_capture_timeout_ms(&self) -> i32 {
-        if self.unit == EXTENSION_115013869.unit {
+        if self.unit == EXTENSION_115021104.unit {
+            25_300_000
+        } else if self.unit == EXTENSION_115013869.unit {
             18_100_000
         } else if self.uses_retained_bootstrap() {
             14_500_000
@@ -311,6 +351,8 @@ impl Window {
             unit if unit == EXTENSION_115008107.unit => Some(EXTENSION_BLOCKHASH),
             unit if unit == EXTENSION_115013869.unit =>
                 Some("7SN26rrs9vCKeZZjtmBvuxG4GzTREz4aXFpkrA1bQhPF"),
+            unit if unit == EXTENSION_115021104.unit =>
+                Some("9s7QCuWefayTZw6SPLt6qKsGmN3iLEHTeeMWV9wqBKuY"),
             _ => None,
         }
     }
