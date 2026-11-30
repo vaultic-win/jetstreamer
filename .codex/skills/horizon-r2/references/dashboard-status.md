@@ -59,6 +59,9 @@ from the same filesystem observation. Publish the document rendered from the ser
   once they have a future estimate. Multiple epochs at one timestamp each contribute one step.
 - **Active lanes.** Show the count of executing replay lanes over this host’s expected maximum
   replay lanes. Keep the denominator visible during idle or capacity-constrained periods.
+  If current target calculation fails, carry forward the last valid target from authenticated
+  fleet history and label it **Last valid target**. Show its sample time and the current
+  calculation blocker. This display value carries no admission authority.
   Give every tracked epoch one state, using the shared badge markup and colors.
   - **Progressing** (green) means a generating or verifying worker is doing measured work.
     Use the positive `slot_delta` for replay or `verification_delta` in comparable work

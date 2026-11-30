@@ -49,6 +49,27 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
                                                    "authenticated_exact_byte_readback": authenticated})
         return {"271": completion}
 
+    def test_invalid_current_target_uses_hash_bound_previous_target(self):
+        previous = {"first_epoch": 201, "last_epoch": 300,
+                    "sampled_at_utc": "2026-11-30T14:47:11Z",
+                    "memory_target": {"valid": True, "desired_production_lanes": 7}}
+        reference = self.seal("previous-fleet.json", previous)
+        fleet = {"sampled_at_utc": self.fleet["sampled_at_utc"], "previous_fleet": reference,
+                 "memory_target": {"valid": False, "limiting_gate": "Missing <owner>"}}
+        result = DASHBOARD.lane_target(fleet)
+        self.assertEqual(result["expected_lanes"], 7)
+        self.assertEqual(result["lane_target_sampled_at"], previous["sampled_at_utc"])
+        html = RENDERER.lane_usage(4, "Foundation", result["expected_lanes"],
+                                   result["lane_target_sampled_at"], result["lane_target_gate"])
+        self.assertIn("4 / 7", html)
+        self.assertIn("Last valid target", html)
+        self.assertIn("14:47 UTC", html)
+        self.assertIn("Missing &lt;owner&gt;", html)
+        self.seal("previous-fleet.json", previous | {"last_epoch": 299})
+        with self.assertRaisesRegex(ValueError, "Cadence evidence changed"):
+            DASHBOARD.lane_target(fleet)
+        self.assertEqual(DASHBOARD.lane_target(previous), {"expected_lanes": 7})
+
     def test_exact_live_diagnostic_receipt_supplies_eta(self):
         self.assertEqual(DASHBOARD.eta_rows(self.fleet, self.sample, self.receipts(self.producer)),
                          self.expected)

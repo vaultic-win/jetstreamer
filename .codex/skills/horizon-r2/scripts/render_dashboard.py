@@ -349,11 +349,16 @@ style="--used:{used:.5f}%;--accessible:{accessible:.5f}%"></div>
 <dl>{entries}</dl></div></section>"""
 
 
-def lane_usage(active, host, expected):
+def lane_usage(active, host, expected, target_sample=None, target_gate=None):
     segments = "".join('<i class="filled"></i>' if index < active else '<i></i>'
                        for index in range(max(active, expected)))
     tip = f"{active} active, {host} target {expected} replay lanes"
-    return f'<span class="lane-usage" title="{tip}"><b aria-label="{tip}">{active} / {expected}</b><span class="lane-meter" aria-hidden="true">{segments}</span></span>'
+    previous = ""
+    if target_sample is not None:
+        tip += f" (last valid, {stamp(target_sample):%Y-%m-%d %H:%M UTC}). {target_gate}"
+        previous = '<span class="section-note">Last valid target</span>'
+    tip = escape(tip, quote=True)
+    return f'<span class="lane-usage" title="{tip}"><b aria-label="{tip}">{active} / {expected}</b><span class="lane-meter" aria-hidden="true">{segments}</span>{previous}</span>'
 
 
 def arrival_chart(pairs, estimates, sample, capacity):
@@ -503,7 +508,9 @@ def render(data):
         percent=f"{ready*100/total:.0f}", ready=ready, total=total,
         range_eta=eta, pace=rate_html, disk=disk_chart(disk),
         curve=arrival_chart(pairs, estimates, sample, total), arrivals=forecast_rail(estimates, sample),
-        lane_usage=lane_usage(active_lanes, safe_host, expected), lane_count=len(cards),
+        lane_usage=lane_usage(active_lanes, host, expected,
+                             data.get("lane_target_sampled_at"), data.get("lane_target_gate")),
+        lane_count=len(cards),
         cards="".join(cards) or '<p class="empty">No active replay lanes.</p>',
     )
 

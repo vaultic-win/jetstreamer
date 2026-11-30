@@ -299,6 +299,29 @@ def lane_rows(fleet, observer, sample, forecasts):
     return rows
 
 
+def lane_target(fleet):
+    current = fleet
+    seen = set()
+    while current["memory_target"]["valid"] is False:
+        reference = current["previous_fleet"]
+        if reference["sha256"] in seen:
+            raise ValueError("Cycle in accepted fleet history")
+        seen.add(reference["sha256"])
+        previous = bound(reference)
+        if ((previous["first_epoch"], previous["last_epoch"]) != (FIRST, LAST)
+                or datetime.fromisoformat(previous["sampled_at_utc"])
+                >= datetime.fromisoformat(current["sampled_at_utc"])):
+            raise ValueError("Previous fleet is outside the accepted Foundation history")
+        current = previous
+    projection = {"expected_lanes": current["memory_target"]["desired_production_lanes"]}
+    if current is not fleet:
+        projection.update(
+            lane_target_sampled_at=current["sampled_at_utc"],
+            lane_target_gate=fleet["memory_target"]["limiting_gate"],
+        )
+    return projection
+
+
 def project(fleet, observer, inventory, listing, receipts):
     sample = datetime.fromisoformat(fleet["sampled_at_utc"])
     pairs = landing_rows(inventory, listing, sample)
@@ -310,7 +333,7 @@ def project(fleet, observer, inventory, listing, receipts):
     stats = os.statvfs(fs)
     return {
         "host": "Foundation", "first_epoch": FIRST, "last_epoch": LAST, "sampled_at": sample.isoformat(),
-        "expected_lanes": fleet["memory_target"]["desired_production_lanes"],
+        **lane_target(fleet),
         "epochs_per_day": sum(datetime.fromisoformat(row["landed_at"]) > sample - timedelta(days=30)
                               for row in pairs) / 30,
         "r2_pairs": pairs, "forecast_epochs": forecasts, "lanes": lanes,
@@ -387,6 +410,7 @@ def publish_latest(*, refresh_render=False):
                 if datetime.fromisoformat(data["sampled_at"]) != sample:
                     raise ValueError("Cached projection observation differs from the accepted fleet")
                 data["lanes"] = lane_rows(fleet, observer, sample, data["forecast_epochs"])
+                data.update(lane_target(fleet))
             else:
                 data = project(fleet, observer, inventory, list_objects(), completion["statuses"])
             raw = json.dumps(data, indent=2).encode("utf-8")
