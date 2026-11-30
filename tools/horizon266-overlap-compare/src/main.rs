@@ -478,6 +478,9 @@ fn main() -> Result<()> {
         [command, digest] if command == "compare-266-bridge-overlap" => {
             bridge266_overlap::compare(digest)?
         }
+        [command, digest] if command == "compare-266-extension-overlap" => {
+            bridge266_overlap::compare_extension(digest)?
+        }
         [command, tail] if command == "compare-288-retained-overlap" => {
             epoch288_overlap::compare(Path::new(tail))?
         }
@@ -527,13 +530,13 @@ fn main() -> Result<()> {
         }
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command, digest, destination]
-            if matches!(command.as_str(), "capture-window266-exit" | "capture-successor266-exit" | "capture-following266-exit" | "capture-following266-retry-exit" | "capture-next-hourly266-exit" | "capture-window114961313-exit" | "capture-window114966869-exit" | "capture-window114971743-exit" | "capture-window114977106-exit" | "capture-window114982600-exit" | "capture-window114988960-exit" | "capture-window114995346-exit" | "capture-window115002263-bridge-exit") =>
+            if matches!(command.as_str(), "capture-window266-exit" | "capture-successor266-exit" | "capture-following266-exit" | "capture-following266-retry-exit" | "capture-next-hourly266-exit" | "capture-window114961313-exit" | "capture-window114966869-exit" | "capture-window114971743-exit" | "capture-window114977106-exit" | "capture-window114982600-exit" | "capture-window114988960-exit" | "capture-window114995346-exit" | "capture-window115002263-bridge-exit" | "capture-window115008107-extension-exit") =>
         {
             terminal::capture_window266_exit(digest, Path::new(destination), command)?
         }
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command, launch, exit, destination]
-            if matches!(command.as_str(), "collect-window266-terminal" | "collect-successor266-terminal" | "collect-following266-terminal" | "collect-following266-retry-terminal" | "collect-next-hourly266-terminal" | "collect-window114961313-terminal" | "collect-window114966869-terminal" | "collect-window114971743-terminal" | "collect-window114977106-terminal" | "collect-window114982600-terminal" | "collect-window114988960-terminal" | "collect-window114995346-terminal" | "collect-window115002263-bridge-terminal") =>
+            if matches!(command.as_str(), "collect-window266-terminal" | "collect-successor266-terminal" | "collect-following266-terminal" | "collect-following266-retry-terminal" | "collect-next-hourly266-terminal" | "collect-window114961313-terminal" | "collect-window114966869-terminal" | "collect-window114971743-terminal" | "collect-window114977106-terminal" | "collect-window114982600-terminal" | "collect-window114988960-terminal" | "collect-window114995346-terminal" | "collect-window115002263-bridge-terminal" | "collect-window115008107-extension-terminal") =>
         {
             terminal::collect_window266_terminal(launch, exit, Path::new(destination), command)?
         }
@@ -544,8 +547,12 @@ fn main() -> Result<()> {
             terminal::close_bridge266(launch)?
         }
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
+        [command, launch] if command == "close-window115008107-extension" => {
+            terminal::close_extension266(launch)?
+        }
+        #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command, launch]
-            if matches!(command.as_str(), "finish-window266-terminal" | "finish-successor266-terminal" | "finish-following266-terminal" | "finish-following266-retry-terminal" | "finish-next-hourly266-terminal" | "finish-window114961313-terminal" | "finish-window114966869-terminal" | "finish-window114971743-terminal" | "finish-window114977106-terminal" | "finish-window114982600-terminal" | "finish-window114988960-terminal" | "finish-window114995346-terminal" | "finish-window115002263-bridge-terminal") =>
+            if matches!(command.as_str(), "finish-window266-terminal" | "finish-successor266-terminal" | "finish-following266-terminal" | "finish-following266-retry-terminal" | "finish-next-hourly266-terminal" | "finish-window114961313-terminal" | "finish-window114966869-terminal" | "finish-window114971743-terminal" | "finish-window114977106-terminal" | "finish-window114982600-terminal" | "finish-window114988960-terminal" | "finish-window114995346-terminal" | "finish-window115002263-bridge-terminal" | "finish-window115008107-extension-terminal") =>
         {
             terminal::finish_window266_terminal(launch, command)?
         }

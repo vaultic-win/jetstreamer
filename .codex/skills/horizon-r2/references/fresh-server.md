@@ -52,8 +52,8 @@ epochs touch a slot interval marked unsupported by the checked-in runtime regist
    last-observed state from the replay's authoritative launch time before starting its timer, then
    run the monitor once manually to prove it can write evidence. A monitor setup failure does not
    justify restarting a healthy producer. Check the live producer's identity contract before any
-   reload; [epoch 225 extraction](epoch225-extraction.md) forbids global reload throughout its live
-   lifetime and uses proven on-demand loading for new guard units. A permitted
+   reload. For a [prefix extractor](prefix-extraction.md) bound to raw actor metadata, use
+   qualified on-demand loading of new guard units throughout its live invocation. A permitted
    `systemctl daemon-reload` can move a pending monotonic `OnActiveSec` deadline; after every
    reload, verify each active monitor's next deadline
    and immediately run only an overdue oneshot monitor so `OnUnitActiveSec` re-anchors the cadence.
@@ -100,6 +100,10 @@ completion marker, but a private receipt from another host is not portable compl
 For an explicit range, do not generate epochs already represented by a valid canonical R2 pair.
 Do not infer completeness from an archive-only object, a sidecar-only object, or a local filename.
 
+Publish the first accepted range sample to the host’s Gent dashboard and attach its publisher
+to the same 30-minute observation that maintains the fleet. Verify one unattended update by
+reading back its revision and HTML. Follow the [per-server dashboard procedure](dashboard-status.md#per-server-gent-dashboard).
+
 ## Prove runtime support first
 
 Read the `Historical replay compatibility` table in `README.md` and the `RUNTIME_ERAS` registry in
@@ -108,8 +112,8 @@ requested epoch and require the registry to plan all of it. Then run the snapsho
 planning mode for the exact epoch range. An `unsupported runtime era` or `outside ... supported`
 error is a required stop, not a setup problem to bypass.
 
-The registry may contain bounded candidate eras separated by explicit unsupported gaps. A request
-for epochs 201–300 must plan the complete range and begin compatibility qualification at its lowest
+The registry may contain bounded candidate eras separated by explicit unsupported gaps. Plan the complete
+assigned range and begin compatibility qualification at its lowest
 unsupported slot; support for a later bounded envelope does not authorize skipping an earlier gap.
 Do not extend the preceding worker by adjacency, route historical slots through modern Agave, or
 publish diagnostic output. Once a reviewed commit has genuinely qualified a bounded range, the
@@ -203,18 +207,10 @@ pre-execution account evidence. Preserve the native failure; never skip the tran
    `scripts/run_independent_qualification_validator.py`. Run the copy and the independent validator
    as ordered, non-restarting persistent services; a private partial copy or a failed staging
    attempt is never qualification evidence and must not acquire a canonical sidecar.
-   For the v1.6.16 epoch-208 qualification, make canonical slot `89,856,107` a required conflict
-   gate. Transactions 7 and 8 both succeed and consecutively write payer account
-   `FJwFtQFEyKEA4M6ZTrosTRPJphEpDA9ckUeMq9pRJdd4`: signature
-   `2jFfi2JubVwgEZd11pQZkX3kBHr9M4CjH5jbeULzJ4JijrfNwS8amU2ipd1Y3BZEfgWYQ143eVseceSn46TkPL1y`
-   leaves `848104700000` lamports, then signature
-   `3oKU6ZkBjX9SP6njWLoiSChvP87y73Y26GBuj6TL8X62nhZ1FABjDfYT3AZc4eS54fppWgFzyPCrSGHKFxDbuyov`
-   leaves `848104695000`. Pass these as the four atomic `--expected-conflict-*` options to
-   `jetstreamer-qualification-verify`. Require its digest-bound JSON evidence to show both
-   successful, correctly attributed writes and increasing write versions; a standalone RPC record
-   or unit test is not qualification evidence. A launcher or wrapper must compare all four supplied
-   values with these exact canonical literals before starting the full reread; checking only that
-   the options are present together still permits a consistently mistyped gate.
+   If a qualification includes a known conflicting-write fixture, obtain its canonical slot,
+   account, signatures and resulting balances from the sealed campaign inputs. Bind all four
+   `--expected-conflict-*` options to those inputs. Require the independent reader to verify
+   both successful writes, their ordering, attribution and increasing write versions.
    If this qualification later fails in the reconstructed confirmed-block interval, compare the
    same input under the conflict-wave worker and the last qualified true-singleton worker before
    changing batching. An identical slot, signature, expected status, and actual status disproves
@@ -224,9 +220,8 @@ pre-execution account evidence. Preserve the native failure; never skip the tran
    parent's Bank/`SlotHashes` hash, investigate reconstructed slot completion and child-Bank sysvar
    continuity; do not promote a singleton guard merely because the affected recovery groups are
    synthetic entry boundaries.
-   Before declaring the underlying PoH or sysvar source unavailable, audit the official regional
-   GCS ledger replicas (`mainnet-beta-ledger-us-ny5`, `mainnet-beta-ledger-europe-fr2`, and
-   `mainnet-beta-ledger-asia-sg1`) by reading their generation-bound `bounds.txt` objects. Bind each
+   Before declaring the underlying PoH or sysvar source unavailable, audit all relevant official regional
+   GCS ledger replicas in the campaign source catalog by reading their generation-bound `bounds.txt` objects. Bind each
    object's exact generation or versioned `storage_url`, size, CRC32C, MD5, rooted range, and full
    data range in a durable receipt. Do this before downloading a hundreds-of-gigabytes RocksDB
    archive: bounds that end before and restart after the target prove that replica cannot contain
@@ -270,8 +265,7 @@ sidecar-free; never place it in the public Horizon directory or include it in th
 
 ## Coordinate a second server
 
-- Give each server a disjoint explicit range and bind every controller to that range. For the
-  Foundation host assigned 201–300, leave 101–200 to the existing host.
+- Give each server a disjoint explicit range and bind every controller and dashboard publisher to its own assignment.
 - Publication requires full archive verification and the current plugin. Local retirement also
   requires both adjacent boundary receipts. This ordering is deliberate: publish a verified edge
   archive so the neighboring host can restore it into explicit private scratch, close the

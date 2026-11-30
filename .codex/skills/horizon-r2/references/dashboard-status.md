@@ -13,40 +13,26 @@ ready-pair inventory and reconciled status reports. Filter every count, event an
 assigned range. Use a local capacity sample for the filesystem holding the epoch working data.
 
 Use the [shared template](../assets/dashboard-template.html) for the page and its inline CSS.
-The [renderer](../scripts/render_dashboard.py) fills it and draws the graph, arrival ticks,
-disk chart and lane cards. The [standalone example](../assets/dashboard-example.html) is the
-rendered Anza sample from November 29 at 9:48 PM EST and can be opened directly in a browser.
-Every host supplies its own measurements to the same renderer. From the skill directory, run
-the following command on the accepted sample before publishing.
+The [renderer](../scripts/render_dashboard.py) fills the template and draws the graph, arrival
+ticks, disk chart and lane cards. Each publishing agent runs it with the latest accepted local
+projection. The [standalone layout example](../assets/dashboard-example.html) illustrates
+the resulting markup with symbolic epoch labels.
 
 ```sh
 python3 scripts/render_dashboard.py < accepted-dashboard.json > dashboard.html
 ```
 
-The renderer takes a UTF-8 JSON object on stdin and writes standalone UTF-8 HTML on stdout.
-The following example shows one verified landing and one active lane on a two-lane host.
+The renderer accepts one UTF-8 JSON object on stdin and writes standalone UTF-8 HTML on stdout.
 
-```json
-{
-  "host": "Observer West", "first_epoch": 301, "last_epoch": 400, "expected_lanes": 2,
-  "sampled_at": "2026-11-29T20:48:08Z", "epochs_per_day": null,
-  "r2_pairs": [{"epoch": 301, "landed_at": "2026-11-28T06:00:00Z"}],
-  "forecast_epochs": [{"epoch": 302, "eta": "2026-11-30T02:00:00Z"}],
-  "lanes": [{
-    "epoch": 302, "state": "Progressing", "work": "Full epoch replay",
-    "slot": 130568399, "through": 130895999, "progress_first": 130464000,
-    "progress_last": 130895999, "started_at": "2026-11-29T18:48:08Z", "epoch_age_seconds": 39600,
-    "lane_occupied_seconds": 18300, "lane_occupied_partial": false,
-    "eta": "2026-11-30T02:00:00Z",
-    "epoch_progress": {
-      "typical_total_seconds": 17397,
-      "replay": {"completed": 104400, "total": 432000, "weight_seconds": 12480},
-      "verification": {"completed": 0, "total": 1, "weight_seconds": 4917}
-    }
-  }],
-  "disk": {"used": 4398046511104, "available": 8796093022208, "reserved": 549755813888}
-}
-```
+| Input | Values to supply |
+| --- | --- |
+| `host`, `first_epoch`, `last_epoch`, `expected_lanes` | Local display name, inclusive assignment bounds and configured replay-lane target. |
+| `sampled_at`, `epochs_per_day` | Accepted observation instant with UTC offset, and measured landing rate or `null`. |
+| `r2_pairs` | Records with integer `epoch` and verified `landed_at` instant. |
+| `forecast_epochs` | Records with integer `epoch` and estimated `eta` instant, including overdue arrivals. |
+| `lanes` | Each executing epoch’s `epoch`, `state`, `work`, current `slot`, `through`, admitted `progress_first` and `progress_last`, `started_at`, and `eta`. Supply observed `epoch_age_seconds`, `lane_occupied_seconds`, and `lane_occupied_partial` for its time accounting. |
+| `lanes[].epoch_progress` | Separate `replay` and `verification` objects with `completed`, `total` and calibrated `weight_seconds`; use `typical_total_seconds` for pace comparisons. |
+| `disk` | Integer byte counts for `used`, `available` and filesystem `reserved`. |
 
 Supply all verified pairs, including those before the visible window. Each array contains
 unique epoch numbers in the inclusive range. Supply forecast times from the reconciled
@@ -55,8 +41,7 @@ a UTC offset. For a lane, `through` is the terminal slot reported by the worker 
 `progress_last` is the admitted terminal slot. Use `work` values `Interval replay` and
 `Full epoch replay` for those two replay scopes. Use `null` for an unknown slot, ETA or runtime.
 For a byte-based phase, supply `completed_bytes` and `total_bytes`. Disk values are bytes
-from the same filesystem observation. The example HTML contains a past sample. Publish the
-document rendered from the server’s latest accepted sample.
+from the same filesystem observation. Publish the document rendered from the server’s latest accepted sample.
 
 - **Landings.** Plot cumulative completed epochs from 30 days before the sample through 30 days
   after it. Start the curve at the number already landed by the left edge, including earlier
@@ -136,12 +121,24 @@ edit of the same observation keeps its original clock. Check two successive samp
 invocation and a checkpoint handoff: the start stays fixed as its runtime advances, then changes
 when the successor takes over. Check that the published sample time and bytes match the render.
 
-Reuse the range’s existing 30-minute cadence. Compare the latest accepted document with this
-publisher’s current board. If it differs, publish once at the revision obtained from the scoped
-read. On a new server, use its established publishing chat to import the HTML and call
-`gent_dashboard_publish({expected_revision, title, file_id})`. The configuration owner can then
-issue a grant for that board. Keep that credential local to the publisher. For an unattended
-update on an existing board, pass the revision from the first read to the update.
+On startup or resume, locate the board owned by the range’s publishing chat. Give it a title
+that identifies the host and its assigned bounds. If this is its first HTML publication,
+import the rendered UTF-8 document as `text/html` and call
+`gent_dashboard_publish({expected_revision, title, file_id})` using the revision of the
+existing board, or the initial revision for a new board. Retain the returned publisher
+identity, revision and SHA-256. The configuration owner can issue the unattended collector
+a grant scoped to this board. Issuing the grant advances its revision.
+
+```sh
+gent --json dashboard grant "$BOARD" --expected-revision "$REVISION" --out "$GRANT_FILE"
+```
+
+If an existing board still uses the native layout and its publisher cannot yet call the HTML
+tool, the owner can seed it with the same accepted document using `--initial-html "$ACCEPTED_HTML"`
+on the grant command. Keep the grant local with owner-only permissions. Use the existing
+30-minute fleet collector to publish every accepted sample, including an idle sample.
+On a scoped read, compare the current HTML to the new render. If the bytes differ, update
+using that read’s revision and read back the result.
 
 ```sh
 gent --json dashboard get "$BOARD" --grant "$GRANT_FILE"

@@ -231,9 +231,68 @@ pub(super) const BRIDGE_115002263: Window = Window {
     ..WINDOW_114995346
 };
 
+pub(super) const EXTENSION_115008107: Window = Window {
+    state: "/var/lib/jetstreamer/horizon266-window-114988961-115008107-extension-runtime-v1",
+    unit: "horizon-qualify-checkpoint-continuation-266-window-115008107-extension-v1.service",
+    node: "/var/lib/jetstreamer/horizon266-window-115008107-extension-node-2f1394d9e-v1/jetstreamer-node",
+    profile_sha: "4a0ef720b3e98a2e1f6895ffae895c113cfd7fce8064cd78bd2dbd4e29ad7e84",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115008107-extension-v1",
+    pid1_exit: "/var/lib/jetstreamer/horizon266-window-115008107-extension-pid1-exit-v1/evidence/pid1-exit.json",
+    terminal: "/var/lib/jetstreamer/horizon266-window-115008107-extension-terminal-v1/evidence/terminal-evidence.json",
+    guard: "horizon-266-window-115008107-extension-protective-v1.service",
+    timer: "horizon-266-window-115008107-extension-protective-v1.timer",
+    last: 115_008_107,
+    terminal_accounts: "82YD1gpGGGyRAjTnZSrjMjFDmqGEcXprd68MXQbiMPPF",
+    ..BRIDGE_115002263
+};
+const EXTENSION_BLOCKHASH: &str = "DxEMDkNdKUcsw5TJrPyA7uy4NiHcheMvEb87iZvCXpkG";
+
+#[test]
+fn retained_bootstrap_extension_requires_both_verified_intermediate_accounts_hashes() {
+    let mut result = json!({
+        "verified_intermediate_accounts_checkpoints": [
+            {"slot": 114_995_346, "accounts_hash": WINDOW_114995346.terminal_accounts},
+            {"slot": 115_002_263, "accounts_hash": BRIDGE_115002263.terminal_accounts},
+        ],
+        "verified_finalized_terminal_blockhash": EXTENSION_BLOCKHASH,
+    });
+    assert!(EXTENSION_115008107.checkpoints_match_result(&result));
+    result["verified_finalized_terminal_blockhash"] = json!("unexpected");
+    assert!(!EXTENSION_115008107.checkpoints_match_result(&result));
+    result["verified_finalized_terminal_blockhash"] = json!(EXTENSION_BLOCKHASH);
+    result["verified_intermediate_accounts_checkpoints"]
+        .as_array_mut()
+        .unwrap()
+        .pop();
+    assert!(!EXTENSION_115008107.checkpoints_match_result(&result));
+}
+
 impl Window {
-    pub(super) fn is_bridge(&self) -> bool {
-        self.unit == BRIDGE_115002263.unit
+    fn intermediate_checkpoints(&self) -> &'static [&'static Window] {
+        match self.unit {
+            unit if unit == BRIDGE_115002263.unit => &[&WINDOW_114995346],
+            unit if unit == EXTENSION_115008107.unit => &[&WINDOW_114995346, &BRIDGE_115002263],
+            _ => &[],
+        }
+    }
+
+    pub(super) fn uses_retained_bootstrap(&self) -> bool {
+        !self.intermediate_checkpoints().is_empty()
+    }
+
+    fn checkpoints_match_result(&self, result: &Value) -> bool {
+        let checkpoint = |scope: &Window| {
+            json!({"slot":scope.last, "accounts_hash":scope.terminal_accounts})
+        };
+        match self.intermediate_checkpoints() {
+            [] => true,
+            [one] => result["verified_intermediate_accounts_checkpoint"] == checkpoint(one),
+            both => {
+                result["verified_intermediate_accounts_checkpoints"]
+                    == json!(both.iter().map(|scope| checkpoint(scope)).collect::<Vec<_>>())
+                    && result["verified_finalized_terminal_blockhash"] == EXTENSION_BLOCKHASH
+            }
+        }
     }
 
     fn archive(&self) -> PathBuf {
@@ -257,6 +316,8 @@ fn check_manifest(scope: &Window, manifest: &HistoricalSegmentManifest) -> Resul
             && manifest.bootstrap.slot_complete
             && manifest.terminal.slot == scope.last
             && manifest.terminal.accounts_hash == scope.terminal_accounts
+            && (scope.unit != EXTENSION_115008107.unit
+                || manifest.terminal.last_blockhash == EXTENSION_BLOCKHASH)
             && manifest.terminal.slot_complete
             && manifest.runtime.runtime_profile == "solana-v1.8.11"
             && manifest.runtime.runtime_revision == "423a4d65461e36fefb371a2f164c20c4e7ed5afa"
@@ -274,16 +335,15 @@ fn check_manifest(scope: &Window, manifest: &HistoricalSegmentManifest) -> Resul
 
 fn events(scope: &Window, invocation: &str) -> Result<Vec<Value>> {
     let (unit, bootstrap, last) = (scope.unit, scope.bootstrap, scope.last);
-    let intermediate = if scope.is_bridge() {
-        "|verified legacy accounts hash at slot 114995346$"
-    } else {
-        ""
-    };
+    let intermediate = scope.intermediate_checkpoints();
+    let patterns = intermediate.iter()
+        .map(|item| format!("|verified legacy accounts hash at slot {}$", item.last))
+        .collect::<String>();
     journal_rows(&[
-        "--lines=5",
+        &format!("--lines={}", 5 + intermediate.len()),
         "--output-fields=MESSAGE,_SYSTEMD_INVOCATION_ID,_SYSTEMD_UNIT,_SYSTEMD_CGROUP,_PID,_UID,_EXE,_BOOT_ID",
         &format!(
-            "--grep=verified epoch 266 native restart at slot {bootstrap} before replay entries|historical checkpoint slot={last} |snapshot verification complete|published verified historical segment evidence {intermediate}"
+            "--grep=verified epoch 266 native restart at slot {bootstrap} before replay entries|historical checkpoint slot={last} |snapshot verification complete|published verified historical segment evidence {patterns}"
         ),
         &format!("_SYSTEMD_UNIT={unit}"),
         &format!("_SYSTEMD_INVOCATION_ID={invocation}"),
@@ -302,9 +362,8 @@ fn check_events(
 ) -> Result<()> {
     let (unit, bootstrap) = (scope.unit, scope.bootstrap);
     let mut expected = vec![format!("verified epoch 266 native restart at slot {bootstrap} before replay entries")];
-    if scope.is_bridge() {
-        expected.push("verified legacy accounts hash at slot 114995346".to_owned());
-    }
+    expected.extend(scope.intermediate_checkpoints().iter()
+        .map(|item| format!("verified legacy accounts hash at slot {}", item.last)));
     expected.extend([
         checkpoint_message(&manifest.terminal),
         "snapshot verification complete".to_owned(),
@@ -415,11 +474,7 @@ pub(super) fn collect(scope: &Window, launch_sha: &str, exit_sha: &str, destinat
             && result["whole_prefix_reread"] == true
             && result["actual_native_restart_verified"] == true
             && result["canonical_terminal_verified"] == true
-            && (!scope.is_bridge()
-                || result["verified_intermediate_accounts_checkpoint"] == json!({
-                    "slot":WINDOW_114995346.last,
-                    "accounts_hash":WINDOW_114995346.terminal_accounts,
-                }))
+            && scope.checkpoints_match_result(&result)
             && result["original_epoch_root_still_required"] == true
             && result["publication_authorized"] == false,
         "epoch 266 result does not bind the exact native segment and predecessor checkpoint"
@@ -494,9 +549,9 @@ pub(super) fn collect(scope: &Window, launch_sha: &str, exit_sha: &str, destinat
     )
 }
 
-pub(in crate::terminal) fn close_bridge(launch_sha: &str) -> Result<Value> {
+pub(in crate::terminal) fn close_retained_window(scope: &Window, launch_sha: &str) -> Result<Value> {
     require_root()?;
-    let scope = &BRIDGE_115002263;
+    ensure!(scope.uses_retained_bootstrap(), "expected an epoch 266 retained-bootstrap window");
     let terminal = Path::new(scope.terminal);
     if !terminal.try_exists()? {
         let (exit, _) = predecessor::sealed_document(Path::new(scope.pid1_exit))?;
@@ -504,7 +559,7 @@ pub(in crate::terminal) fn close_bridge(launch_sha: &str) -> Result<Value> {
             scope,
             launch_sha,
             &exit.sha256,
-            terminal.parent().context("bridge terminal directory")?,
+            terminal.parent().context("retained-bootstrap terminal directory")?,
         )?;
     }
     finish(scope, launch_sha)

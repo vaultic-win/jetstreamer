@@ -10,12 +10,12 @@ scratch? Do not infer the answer from a directory named `scratch`, an empty syst
 or the existence of `JETSTREAMER_ROOT_COHORT_RESUME_RUN`. A cursor-free run-directory reuse path
 can preserve old output while still restarting replay at the predecessor snapshot. Retain a
 useful partial archive even when that mutable scratch has no in-place continuation path. Never
-generalize the epoch-213 diagnostic continuation into another epoch's qualification.
+generalize one diagnostic continuation into another epoch’s qualification.
 
 ## Rust singleton profile
 
 `jetstreamer-r2 reserve-retire-scratch` currently supports the independent-singleton preparation
-schema with an immutable packaged node/bootstrap and the exact `/home/sol/.jetstreamer-private/`
+schema with an immutable packaged node/bootstrap and the exact private campaign root allowed by the sealed tool. Require its
 `epochN-singleton-.../lane-a/private/destination-.../work/root-cohort-N-N/run-PID-NONCE/scratch`
 layout. It is not a generic tree remover, complete-archive retirer, or multi-epoch cleanup tool.
 An unsupported host/layout needs its own reviewed, tested profile, not renamed state or fabricated

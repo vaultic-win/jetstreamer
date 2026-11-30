@@ -447,6 +447,52 @@ const BRIDGE_115002263: WindowSpec = WindowSpec {
     ..WINDOW_114995346
 };
 
+const EXTENSION_115008107: WindowSpec = WindowSpec {
+    bounds: QualificationPlan {
+        end_inclusive: 115_008_107,
+        ..WINDOW_114995346.bounds
+    },
+    source_digest: "9555485ea2724c4fb1ccff9c489cbbb50a6cd5d3af8cfa1c8882e4b8119a38fb",
+    terminal_accounts: "82YD1gpGGGyRAjTnZSrjMjFDmqGEcXprd68MXQbiMPPF",
+    ..WINDOW_114995346
+};
+const EXTENSION_115008107_BLOCKHASH: &str = "DxEMDkNdKUcsw5TJrPyA7uy4NiHcheMvEb87iZvCXpkG";
+
+impl WindowSpec {
+    fn custody_source_digest(&self) -> &'static str {
+        match self.source_digest {
+            digest
+                if digest == BRIDGE_115002263.source_digest
+                    || digest == EXTENSION_115008107.source_digest =>
+            {
+                WINDOW_114995346.source_digest
+            }
+            digest => digest,
+        }
+    }
+
+    fn intermediate_accounts(&self) -> &'static [(u64, &'static str)] {
+        const FIRST: (u64, &str) = (RETAINED_114995346.last, RETAINED_114995346.accounts_hash);
+        const SECOND: (u64, &str) = (
+            WINDOW_115002263.bounds.end_inclusive,
+            WINDOW_115002263.terminal_accounts,
+        );
+        match self.source_digest {
+            digest if digest == BRIDGE_115002263.source_digest => &[FIRST],
+            digest if digest == EXTENSION_115008107.source_digest => &[FIRST, SECOND],
+            _ => &[],
+        }
+    }
+
+    fn verify_finalized_blockhash(&self, actual: &str) -> Result<(), String> {
+        require(
+            self.source_digest != EXTENSION_115008107.source_digest
+                || actual == EXTENSION_115008107_BLOCKHASH,
+            "epoch 266 terminal blockhash differs from the independently finalized blockhash",
+        )
+    }
+}
+
 const RETAINED_ANCESTORS: [(&RetainedSegment, &str, &str); 11] = [
     (
         &OVERLAP,
@@ -520,6 +566,7 @@ fn window_for(source_digest: &str) -> Result<&'static WindowSpec, String> {
         &WINDOW_114995346,
         &WINDOW_115002263,
         &BRIDGE_115002263,
+        &EXTENSION_115008107,
     ]
     .into_iter()
     .find(|spec| spec.source_digest == source_digest)
@@ -707,16 +754,11 @@ fn validate_snapshot(plan: &Plan, spec: &WindowSpec) -> Result<[u8; 32], String>
         let input = &custody["input"];
         let metadata = snapshot.metadata().map_err(|err| err.to_string())?;
         let nanos = |sec, frac| i128::from(sec) * 1_000_000_000 + i128::from(frac);
-        let custody_source = if spec.source_digest == BRIDGE_115002263.source_digest {
-            WINDOW_114995346.source_digest
-        } else {
-            spec.source_digest
-        };
         require(
             custody["schema"] == expected.schema
                 && custody["epoch"] == EPOCH
                 && custody["bootstrap_slot"] == spec.bounds.bootstrap_slot
-                && custody["source_window"]["sha256"] == custody_source
+                && custody["source_window"]["sha256"] == spec.custody_source_digest()
                 && custody["copy_drained"] == true
                 && custody["whole_file_sha256_rechecked"] == true
                 && custody["publication_authorized"] == false
@@ -1057,16 +1099,13 @@ pub(crate) async fn run(
         spec,
         verified: AtomicBool::new(false),
     };
-    let intermediate = (spec.source_digest == BRIDGE_115002263.source_digest).then_some((
-        RETAINED_114995346.last,
-        RETAINED_114995346.accounts_hash,
-    ));
+    let intermediate = spec.intermediate_accounts();
     let hashes = [
         (boot, spec.bootstrap_accounts),
         (end, spec.terminal_accounts),
     ]
     .into_iter()
-    .chain(intermediate)
+    .chain(intermediate.iter().copied())
     .map(|(slot, hash)| {
         hash.parse::<Hash>()
             .map(|hash| (slot, BankHashExpectation::LegacyAccountsHash(hash)))
@@ -1107,6 +1146,12 @@ pub(crate) async fn run(
         "epoch 266 replay interrupted or missed the actual native restart barrier",
     )?;
     verifier.finish()?;
+    let terminal = &replay
+        .historical_evidence
+        .as_ref()
+        .ok_or("epoch 266 replay completed without native terminal evidence")?
+        .terminal;
+    spec.verify_finalized_blockhash(&segment_checkpoint_summary(terminal).last_blockhash)?;
     let segment = publish_historical_segment_manifest(EPOCH, bounds, &output, &replay)?;
     require(
         segment.bootstrap_archive_sha256 == Some(snapshot_digest)
@@ -1126,9 +1171,17 @@ pub(crate) async fn run(
         "actual_native_restart_verified":true, "canonical_terminal_verified":true,
         "original_epoch_root_still_required":true, "publication_authorized":false
     });
-    if let Some((slot, accounts_hash)) = intermediate {
+    if let [(slot, accounts_hash)] = intermediate {
         receipt["verified_intermediate_accounts_checkpoint"] =
             json!({"slot":slot,"accounts_hash":accounts_hash});
+    } else if !intermediate.is_empty() {
+        receipt["verified_intermediate_accounts_checkpoints"] = json!(
+            intermediate
+                .iter()
+                .map(|(slot, accounts_hash)| json!({"slot":slot,"accounts_hash":accounts_hash}))
+                .collect::<Vec<_>>()
+        );
+        receipt["verified_finalized_terminal_blockhash"] = json!(segment.terminal.last_blockhash);
     }
     write_new(
         &plan.run_root.join("receipts/window.json"),
@@ -1139,6 +1192,37 @@ pub(crate) async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retained_bootstrap_extension_pins_both_intermediate_accounts_hashes_and_terminal() {
+        let spec = window_for(EXTENSION_115008107.source_digest).unwrap();
+        assert_eq!(spec.custody_source_digest(), WINDOW_114995346.source_digest);
+        assert_eq!(spec.bounds.bootstrap_slot, 114_988_960);
+        assert_eq!(spec.bounds.replay_start, 114_988_961);
+        assert_eq!(spec.bounds.output_slot_start, 114_988_961);
+        assert_eq!(spec.bounds.end_inclusive, 115_008_107);
+        assert_eq!(
+            spec.intermediate_accounts(),
+            &[
+                (114_995_346, RETAINED_114995346.accounts_hash),
+                (115_002_263, WINDOW_115002263.terminal_accounts),
+            ]
+        );
+        assert_eq!(
+            BRIDGE_115002263.intermediate_accounts(),
+            &spec.intermediate_accounts()[..1]
+        );
+        assert!(
+            spec.verify_finalized_blockhash(EXTENSION_115008107_BLOCKHASH)
+                .is_ok()
+        );
+        assert!(spec.verify_finalized_blockhash("unexpected").is_err());
+        assert!(
+            BRIDGE_115002263
+                .verify_finalized_blockhash("legacy behavior")
+                .is_ok()
+        );
+    }
 
     #[test]
     fn exact_window_requires_both_bootstrap_and_native_terminal() {
@@ -1330,8 +1414,8 @@ mod tests {
             6_360
         );
         assert_eq!(next.bootstrap_accounts, successor.terminal_accounts);
-        assert_eq!(next.bounds.replay_start, first);
         let successor = window_for(WINDOW_114995346.source_digest).unwrap();
+        assert_eq!(successor.bounds.replay_start, first);
         assert_eq!(successor.predecessor.first, next.bounds.replay_start);
         assert_eq!(successor.bounds.bootstrap_slot, next.bounds.end_inclusive);
         assert_eq!(successor.bounds.replay_start, next.bounds.end_inclusive + 1);
@@ -1350,11 +1434,20 @@ mod tests {
         );
         assert_eq!(next.bootstrap_accounts, successor.terminal_accounts);
         let bridge = window_for(BRIDGE_115002263.source_digest).unwrap();
-        assert_eq!(bridge.bounds.bootstrap_slot, successor.bounds.bootstrap_slot);
-        assert_eq!(bridge.bounds.output_slot_start, successor.bounds.output_slot_start);
+        assert_eq!(
+            bridge.bounds.bootstrap_slot,
+            successor.bounds.bootstrap_slot
+        );
+        assert_eq!(
+            bridge.bounds.output_slot_start,
+            successor.bounds.output_slot_start
+        );
         assert_eq!(bridge.bounds.end_inclusive, next.bounds.end_inclusive);
         assert_eq!(bridge.terminal_accounts, next.terminal_accounts);
-        assert_eq!(bridge.bounds.end_inclusive - bridge.bounds.replay_start + 1, 13_303);
+        assert_eq!(
+            bridge.bounds.end_inclusive - bridge.bounds.replay_start + 1,
+            13_303
+        );
         assert!(window_for(&"0".repeat(64)).is_err());
         assert!(!proof.covers_trusted_root(EPOCH, BOOT, BOOT + 1, END));
         assert!(matches!(

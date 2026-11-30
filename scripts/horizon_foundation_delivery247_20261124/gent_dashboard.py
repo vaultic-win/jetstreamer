@@ -1,0 +1,304 @@
+"""Project the accepted Foundation cadence into the shared Gent HTML template."""
+
+import argparse
+from datetime import UTC, datetime, timedelta
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from tempfile import NamedTemporaryFile
+from urllib.parse import urlsplit
+
+DIAGNOSTICS = Path("/home/ubuntu/.codex/diagnostics")
+WORKSPACE = Path("/home/ubuntu/.jetstreamer-private")
+CADENCE = "horizon-foundation-seven-lane-v"
+FIRST, LAST = 201, 300
+BUCKET = "solana-archive-with-accounts-data"
+TITLE = "Foundation · Epochs 201–300"
+AWS = "/home/linuxbrew/.linuxbrew/bin/aws"
+GENT = "/home/ubuntu/.cargo/bin/gent"
+PUBLISHER_STATE = Path("/var/lib/jetstreamer/horizon-foundation-gent-dashboard-v1")
+PUBLISHER_RUNTIME = Path("/run/gent-foundation-dashboard")
+GRANT = WORKSPACE / "foundation-gent-dashboard/grant.json"
+BOARD = "d8fe5c0e-93d6-8cca-8f97-0804a224ca5c"
+RENDERER = Path(__file__).resolve().parents[2] / ".codex/skills/horizon-r2/scripts/render_dashboard.py"
+
+
+def sha(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def read(path):
+    return json.loads(Path(path).read_bytes())
+
+
+def write_atomic(path, raw):
+    with NamedTemporaryFile(dir=path.parent, delete=False) as temporary:
+        temporary.write(raw)
+        temporary.flush()
+        os.fsync(temporary.fileno())
+    os.replace(temporary.name, path)
+    directory = os.open(path.parent, os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+def bound(ref):
+    raw = Path(ref["path"]).read_bytes()
+    if sha(raw) != ref["sha256"]:
+        raise ValueError(f"Cadence evidence changed at {ref['path']}")
+    return json.loads(raw)
+
+
+def accepted_sample():
+    completions = (
+        path for path in DIAGNOSTICS.glob(f"{CADENCE}*/completion.json")
+        if path.parent.name.removeprefix(CADENCE).isdigit()
+    )
+    latest = max(completions, key=lambda path: int(path.parent.name.removeprefix(CADENCE)))
+    completion = read(latest)
+    fleet, observer = bound(completion["fleet"]), bound(completion["observer"])
+    audit = read(latest.parent / "status-audit.json")
+    if (fleet["first_epoch"], fleet["last_epoch"]) != (FIRST, LAST):
+        raise ValueError("Fleet assignment differs from Foundation")
+    if (audit["fleet"] != completion["fleet"] or audit["observer"] != completion["observer"]
+            or fleet["observer_sha256"] != completion["observer"]["sha256"]
+            or observer["recorded_at_utc"] != fleet["sampled_at_utc"]):
+        raise ValueError("The fleet, inventory and observer are from different cadences")
+    return completion, fleet, observer, audit["inventory"]
+
+
+def list_objects():
+    endpoint = urlsplit(os.environ["HORIZON_S3_ENDPOINT"])
+    if endpoint.scheme != "https" or not endpoint.hostname.endswith(".r2.cloudflarestorage.com"):
+        raise ValueError("Expected the configured authenticated R2 endpoint")
+    if endpoint.path.strip("/") not in ("", BUCKET):
+        raise ValueError("Configured R2 endpoint identifies a different bucket")
+    env = dict(os.environ, AWS_ACCESS_KEY_ID=os.environ["HORIZON_ACCESS_KEY_ID"],
+               AWS_SECRET_ACCESS_KEY=os.environ["HORIZON_SECRET_ACCESS_KEY"],
+               AWS_DEFAULT_REGION="auto", AWS_EC2_METADATA_DISABLED="true")
+    env.pop("AWS_SESSION_TOKEN", None)
+    return json.loads(subprocess.check_output([
+        AWS, "s3api", "list-objects-v2", "--prefix", "epoch-", "--bucket", BUCKET,
+        "--endpoint-url", f"https://{endpoint.netloc}", "--output", "json", "--no-cli-pager",
+    ], env=env, timeout=30))
+
+
+def landing_rows(inventory, listing, sample):
+    if inventory["anomalies"] or [entry["epoch"] for entry in inventory["entries"]] != list(range(FIRST, LAST + 1)):
+        raise ValueError("Expected an anomaly-free authenticated range inventory")
+    objects = {item["Key"]: item for item in listing["Contents"]}
+    rows = []
+    for item in inventory["entries"]:
+        if item["state"] != "ready-pair":
+            continue
+        epoch = item["epoch"]
+        archive = objects[f"epoch-{epoch}.jet"]
+        marker = objects[f"epoch-{epoch}.jet.sha256"]
+        if archive["ETag"].strip('"') != item["archive_etag"].strip('"') or archive["Size"] != item["archive_length"]:
+            raise ValueError(f"Epoch {epoch} archive changed after the accepted sample")
+        landed = max(datetime.fromisoformat(obj["LastModified"]) for obj in (archive, marker))
+        if landed > sample:
+            raise ValueError(f"Epoch {epoch} listing is newer than the accepted sample")
+        rows.append({"epoch": epoch, "landed_at": landed.isoformat()})
+    if len(rows) != inventory["ready_pairs"]:
+        raise ValueError("Ready-pair census does not match the authenticated inventory")
+    return rows
+
+
+def eta_rows(fleet, sample):
+    rows = []
+    for item in fleet["epochs"]:
+        status = item["status"]
+        if status is None or not status["current_eta_valid"]:
+            continue
+        payload = status["payload"]
+        stamp = datetime.fromisoformat(payload["sampled_at_utc"])
+        remaining = payload["estimated_remaining_millis"]
+        if stamp <= sample and type(remaining) is int and remaining >= 0:
+            eta = stamp + timedelta(milliseconds=remaining)
+            rows.append({"epoch": item["epoch"], "eta": eta.isoformat()})
+    return rows
+
+
+def run_start(producer):
+    stamp = re.search(r"start_time=\[[A-Za-z]{3} (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) UTC\]", producer["ExecStart"])
+    return datetime.fromisoformat(stamp[1]).replace(tzinfo=UTC) if stamp else None
+
+
+def sample_work(active, observer):
+    producer = active["producer"]
+    invocation = producer["InvocationID"]
+    work = active.get("useful_work")
+    if work is None:
+        for diagnostic in observer["diagnostic_replays"]:
+            measured = diagnostic.get("observation") or {}
+            if (diagnostic["producer_unit"] == producer["Id"] and
+                    diagnostic["expected_producer_invocation_id"] == invocation and
+                    measured.get("invocation_binding_stable")):
+                work = measured.get("useful_work")
+                break
+    if work and work["journal_invocation_id"] == invocation:
+        return work["last"] or {}
+    return {}
+
+
+def lane_rows(fleet, observer, sample, forecasts):
+    rows = []
+    etas = {row["epoch"]: row["eta"] for row in forecasts}
+    for active in fleet["active"]:
+        epoch = active["epoch"]
+        producer = active["producer"]
+        if not FIRST <= epoch <= LAST or producer["ActiveState"] != "active" or producer["SubState"] != "running":
+            continue
+        measured = sample_work(active, observer)
+        started = run_start(producer)
+        lane = {"epoch": epoch, "state": "Replaying", "eta": etas.get(epoch),
+                "slot": measured.get("slot"), "through": measured.get("terminal_slot")}
+        if started and started <= sample:
+            elapsed = int((sample - started).total_seconds())
+            lane.update(started_at=started.isoformat(),
+                        epoch_age_seconds=elapsed, lane_occupied_seconds=elapsed,
+                        lane_occupied_partial=True)
+        first, last = epoch * 432_000, (epoch + 1) * 432_000 - 1
+        argv = producer["ExecStart"]
+        if active["phase"] == "replay" and "--root-checkpoint-cohort" in argv and lane["through"] == last:
+            lane.update(work="Full epoch replay", progress_first=first, progress_last=last)
+            if first - 1 <= lane["slot"] <= last:
+                lane["epoch_progress"] = {
+                    "replay": {"completed": lane["slot"] - first + 1, "total": last - first + 1},
+                    "verification": {"completed": 0, "total": 1},
+                }
+        elif scope := re.search(r"--qualification-end-slot=(\d+)\b", argv):
+            lane["work"] = "Interval replay"
+            bootstrap = re.search(r"--snapshot-archive=\S*/snapshot-(\d+)-", argv)
+            if bootstrap and lane["through"] == int(scope[1]):
+                lane.update(progress_first=int(bootstrap[1]) + 1, progress_last=int(scope[1]))
+            if epoch == 271:
+                lane["attention"] = "Priority replay through the verification tail"
+        else:
+            lane["work"] = "Replay"
+        rows.append(lane)
+    return rows
+
+
+def project(fleet, observer, inventory, listing):
+    sample = datetime.fromisoformat(fleet["sampled_at_utc"])
+    pairs = landing_rows(inventory, listing, sample)
+    forecasts = eta_rows(fleet, sample)
+    lanes = lane_rows(fleet, observer, sample, forecasts)
+    fs = Path(observer["filesystem"]["path"])
+    if fs.stat().st_dev != WORKSPACE.stat().st_dev:
+        raise ValueError("The cadence filesystem differs from Foundation replay storage")
+    stats = os.statvfs(fs)
+    return {
+        "host": "Foundation", "first_epoch": FIRST, "last_epoch": LAST, "sampled_at": sample.isoformat(),
+        "expected_lanes": fleet["memory_target"]["desired_production_lanes"],
+        "epochs_per_day": sum(datetime.fromisoformat(row["landed_at"]) > sample - timedelta(days=30)
+                              for row in pairs) / 30,
+        "r2_pairs": pairs, "forecast_epochs": forecasts, "lanes": lanes,
+        "disk": {"used": (stats.f_blocks - stats.f_bfree) * stats.f_frsize,
+                 "available": stats.f_bavail * stats.f_frsize,
+                 "reserved": (stats.f_bfree - stats.f_bavail) * stats.f_frsize},
+    }
+
+
+def gent(action, extra=()):
+    command = ["/usr/sbin/runuser", "-u", "ubuntu", "--", GENT, "--json",
+               "dashboard", action, BOARD, "--grant", str(GRANT), *extra]
+    env = {key: value for key, value in os.environ.items() if not key.startswith(("HORIZON_", "AWS_"))}
+    return json.loads(subprocess.check_output(command, env=env, timeout=30))
+
+
+def update(document, revision):
+    owner = GRANT.stat()
+    with NamedTemporaryFile(dir=PUBLISHER_RUNTIME, suffix=".html") as temporary:
+        temporary.write(document)
+        temporary.flush()
+        os.fchmod(temporary.fileno(), 0o400)
+        os.fchown(temporary.fileno(), owner.st_uid, owner.st_gid)
+        return gent("update", ("--expected-revision", str(revision),
+                               "--html-file", temporary.name))
+
+
+def validate_board(result):
+    if (result["agent"] != BOARD or result["title"] != TITLE or
+            sha(result["html"].encode("utf-8")) != result["sha256"]):
+        raise ValueError("Gent returned a different board or inconsistent HTML digest")
+    return result
+
+
+def publish(document, fleet_sha):
+    current = validate_board(gent("get"))
+    for _ in range(2):
+        if current["html"].encode("utf-8") == document:
+            return current
+        if accepted_sample()[0]["fleet"]["sha256"] != fleet_sha:
+            raise ValueError("A newer accepted sample superseded this dashboard render")
+        revision = current["revision"]
+        try:
+            changed = update(document, revision)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            changed = None
+        current = validate_board(gent("get"))
+        if changed and current["revision"] == changed["revision"]:
+            if changed["revision"] <= revision or changed["sha256"] != sha(document):
+                raise ValueError("The Gent update receipt has an unexpected revision or digest")
+    if current["html"].encode("utf-8") != document:
+        raise ValueError("The scoped Gent readback does not match this sample")
+    return current
+
+
+def publish_latest():
+    with (PUBLISHER_STATE / "publish.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        completion, fleet, observer, inventory = accepted_sample()
+        sample = datetime.fromisoformat(fleet["sampled_at_utc"])
+        destination = PUBLISHER_STATE / sample.strftime("%Y%m%dT%H%M%SZ")
+        destination.mkdir(exist_ok=True)
+        fleet_sha = completion["fleet"]["sha256"]
+        saved = destination / "render.json"
+        if saved.exists():
+            render = read(saved)
+            document = (destination / "dashboard.html").read_bytes()
+            if render["fleet_sha256"] != fleet_sha or render["html_sha256"] != sha(document):
+                raise ValueError("Previously rendered sample no longer matches the accepted fleet")
+        else:
+            data = project(fleet, observer, inventory, list_objects())
+            raw = json.dumps(data, indent=2).encode("utf-8")
+            document = subprocess.check_output([sys.executable, "-B", str(RENDERER)], input=raw, timeout=15)
+            write_atomic(destination / "accepted-dashboard.json", raw)
+            write_atomic(destination / "dashboard.html", document)
+            render = {"fleet_sha256": fleet_sha, "html_sha256": sha(document)}
+            write_atomic(saved, json.dumps(render).encode("utf-8"))
+        readback = publish(document, fleet_sha)
+        receipt = {"board_id": BOARD, "revision": readback["revision"], "sampled_at": sample.isoformat(),
+                   "sha256": readback["sha256"], "byte_length": len(document),
+                   "fleet": completion["fleet"], "exact_html_readback": True}
+        write_atomic(destination / "receipt.json", json.dumps(receipt, indent=2).encode("utf-8"))
+        print(json.dumps(receipt))
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--listing", type=Path)
+    source.add_argument("--publish", action="store_true")
+    args = parser.parse_args()
+    if args.publish:
+        publish_latest()
+        return
+    _, fleet, observer, inventory = accepted_sample()
+    listing = read(args.listing) if args.listing else list_objects()
+    json.dump(project(fleet, observer, inventory, listing), sys.stdout, indent=2)
+    print()
+
+
+if __name__ == "__main__":
+    main()
