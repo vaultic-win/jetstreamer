@@ -56,6 +56,7 @@ def adopt(statuses):
 
     adopt_271_failure(statuses)
     adopt_271_codec_replay(statuses)
+    adopt_271_accepted_refresh(statuses)
 
 
 def adopt_271_failure(statuses):
@@ -100,6 +101,26 @@ def adopt_271_codec_replay(statuses):
     payload = bound(receipt["readback"])
     assert payload == intent["payload"] and payload["epoch"] == 271 and payload["phase"] == "replay"
     statuses[271] = update
+
+
+def adopt_271_accepted_refresh(statuses):
+    path = CODEC271 / "accepted-status-refresh-v1/completion.json"
+    if 271 not in statuses or not path.is_file():
+        return
+    update = ref(path)
+    receipt = bound(update)
+    intent = bound(receipt["intent"])
+    payload = bound(receipt["readback"])
+    prior = bound(statuses[271])
+    assert receipt["authenticated_exact_byte_readback"]
+    assert receipt["key"] == intent["key"] == prior["key"] == "epoch-271.epoch-status.json"
+    assert intent["owner"]["Id"] == "horizon-perf-epoch271-v1814@tail-v3.service"
+    assert intent["owner"]["InvocationID"] == bound(ref(CODEC271 / "cadence-registration-v2.json"))["invocation_id"]
+    assert payload == bound(intent["payload"]) and payload["epoch"] == 271 and payload["phase"] == "replay"
+    if prior == bound(intent["previous"]):
+        statuses[271] = update
+    else:
+        assert bound(prior["readback"])["sampled_at_utc"] >= payload["sampled_at_utc"]
 
 
 def adopt_226_delivery(statuses):
