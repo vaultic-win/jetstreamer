@@ -60,12 +60,12 @@ struct Plan {
     // Malformed proof fields must trip the bound stop path, never escape during Plan decoding.
     #[serde(default)]
     data_fulfillment: Option<Value>,
-    #[cfg(feature = "epoch169-from-73314141")]
+    #[cfg(any(feature = "epoch169-from-73314141", feature = "epoch162-eleventh-hourly"))]
     #[serde(default)]
     archive_inventory: Option<ArchiveInventoryPin>,
 }
 
-#[cfg(feature = "epoch169-from-73314141")]
+#[cfg(any(feature = "epoch169-from-73314141", feature = "epoch162-eleventh-hourly"))]
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ArchiveInventoryPin {
@@ -73,7 +73,7 @@ struct ArchiveInventoryPin {
     sha256: String,
 }
 
-#[cfg(feature = "epoch169-from-73314141")]
+#[cfg(any(feature = "epoch169-from-73314141", feature = "epoch162-eleventh-hourly"))]
 fn ready_archive_floor(inventory: &Value) -> Result<u64> {
     ensure!(
         inventory["schema"] == "jetstreamer-horizon-r2-inventory-v1"
@@ -104,7 +104,7 @@ fn ready_archive_floor(inventory: &Value) -> Result<u64> {
     u64::try_from((2 * bytes).div_ceil(u128::from(count))).context("archive reserve overflow")
 }
 
-#[cfg(all(test, feature = "epoch169-from-73314141"))]
+#[cfg(all(test, any(feature = "epoch169-from-73314141", feature = "epoch162-eleventh-hourly")))]
 #[test]
 fn checkpoint_169_reserve_counts_each_ready_pair_once() {
     let fingerprint = "a".repeat(64);
@@ -129,8 +129,8 @@ fn checkpoint_169_reserve_counts_each_ready_pair_once() {
     assert!(ready_archive_floor(&wrong_count).is_err());
 }
 
-#[cfg(feature = "epoch169-from-73314141")]
-fn epoch169_inventory_floor(plan: &Plan) -> Result<u64> {
+#[cfg(any(feature = "epoch169-from-73314141", feature = "epoch162-eleventh-hourly"))]
+fn checkpoint_inventory_floor(plan: &Plan) -> Result<u64> {
     let pin = plan.archive_inventory.as_ref().context("missing accepted archive inventory")?;
     let root = Path::new("/var/lib/jetstreamer/horizon_runtime_data");
     let folder = pin.path.parent().context("missing inventory directory")?;
@@ -772,6 +772,9 @@ fn supported_unit(plan: &Plan) -> bool {
     if plan.unit == "horizon-qualify-162-ninth-replay-20261130-v1.service" {
         return cfg!(feature = "epoch162-ninth-hourly");
     }
+    if plan.unit == "horizon-qualify-162-eleventh-replay-20261130-v1.service" {
+        return cfg!(feature = "epoch162-eleventh-hourly");
+    }
     if plan.unit == "horizon-qualify-162-tenth-replay-20261130-v1.service" {
         return cfg!(feature = "epoch162-tenth-hourly");
     }
@@ -905,6 +908,7 @@ fn validate_plan(plan: &Plan) -> Result<()> {
     feature = "epoch162-eighth-hourly",
     feature = "epoch162-ninth-hourly",
     feature = "epoch162-tenth-hourly",
+    feature = "epoch162-eleventh-hourly",
     feature = "epoch169-following-hourly",
     feature = "epoch169-from-73252243",
     feature = "epoch169-from-73259077",
@@ -1031,7 +1035,7 @@ fn validate_checkpoint_scope(plan: &Plan) -> Result<()> {
         "horizon-qualify-169-from-73314141-20261130-v1.service" => (
             "/home/sol/.jetstreamer-private/epoch169-from-73314141-20261130-v1",
             "/var/lib/jetstreamer/horizon_runtime_data/epoch169-from-73314141-20261130-v1/guard-receipts",
-            epoch169_inventory_floor(plan)?,
+            checkpoint_inventory_floor(plan)?,
             (4u64 << 30) + (64u64 << 20),
         ),
         #[cfg(feature = "epoch169-from-73272879")]
@@ -1174,6 +1178,13 @@ fn validate_checkpoint_scope(plan: &Plan) -> Result<()> {
                 CAP,
             )
         }
+        #[cfg(feature = "epoch162-eleventh-hourly")]
+        "horizon-qualify-162-eleventh-replay-20261130-v1.service" => (
+            "/home/sol/.jetstreamer-private/epoch162-eleventh-replay-20261130-v1",
+            "/var/lib/jetstreamer/horizon_runtime_data/epoch162-eleventh-replay-20261130-v1/guard-receipts",
+            checkpoint_inventory_floor(plan)?,
+            (3u64 << 30) + (64u64 << 20),
+        ),
         #[cfg(feature = "epoch162-tenth-hourly")]
         "horizon-qualify-162-tenth-replay-20261130-v1.service" => {
             const CAP: u64 = (3 << 30) + (64 << 20);
@@ -2003,6 +2014,7 @@ fn run() -> Result<()> {
         feature = "epoch162-eighth-hourly",
         feature = "epoch162-ninth-hourly",
         feature = "epoch162-tenth-hourly",
+        feature = "epoch162-eleventh-hourly",
         feature = "epoch169-following-hourly",
         feature = "epoch169-from-73252243",
         feature = "epoch169-from-73259077",
@@ -2065,6 +2077,7 @@ fn run() -> Result<()> {
         feature = "epoch162-eighth-hourly",
         feature = "epoch162-ninth-hourly",
         feature = "epoch162-tenth-hourly",
+        feature = "epoch162-eleventh-hourly",
         feature = "epoch169-following-hourly",
         feature = "epoch169-from-73252243",
         feature = "epoch169-from-73259077",
@@ -2715,7 +2728,7 @@ mod tests {
             maximum_worker_vmas: 3_500_000,
             maximum_root_physical_bytes: None,
             native_main: None,
-            #[cfg(feature = "epoch169-from-73314141")]
+            #[cfg(any(feature = "epoch169-from-73314141", feature = "epoch162-eleventh-hourly"))]
             archive_inventory: None,
             data_fulfillment: None,
             receipt_directory: "/sealed/receipts".into(),
