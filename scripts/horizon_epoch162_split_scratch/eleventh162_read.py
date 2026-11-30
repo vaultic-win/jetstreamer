@@ -15,9 +15,9 @@ SCHEMA = "horizon-162-eleventh-independent-v156-bank-v1"
 
 
 def main():
-    require(len(sys.argv) == 1, "this unit only reads the sealed terminal generation")
+    require(sys.argv[1:] == ["terminal"], "this unit only reads the sealed terminal generation")
     input_service("terminal", interval="eleventh")
-    source = load(BUNDLE / "TERMINAL_SOURCE.json", SOURCE_SHA)
+    source = load(BUNDLE / "ELEVENTH_INPUT_SOURCE.json", SOURCE_SHA)
     pin = source["terminal"]
     require(source["epoch"] == 162 and source["last"] == LAST
             and pin["generation"] == "1634787239959337"

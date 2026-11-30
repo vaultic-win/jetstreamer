@@ -27,21 +27,21 @@ MIB = 1 << 20
 CAP = dict(home=16*MIB, ram=528*MIB, unit_memory=512*MIB, cpu=500_000, maximum_receipt_bytes=65536)
 
 
-def funding(api, packet):
+def funding(api, packet, *, previous="ninth", invocation=IID):
     (pv, provider), (wv, writer) = versions = api['current']()
     need = api['need']
     need(pv >= 79 and wv >= 108, 'price and writer predate the ninth 162 enrollment')
     roster = runpy.run_path(str(provider/'capacity.py'))['complete_roster'](False, active143_for_retry=True)
     head = api['read'](roster['fleet'])
     latest = max(RT.glob('root*/ROOT_COMPLETE_OPERATIONAL_FLEET.json'), key=lambda p:p.stat().st_mtime_ns)
-    lane = roster['ninth_162_accounting']
+    lane = roster[f'{previous}_162_accounting']
     owner = lane['owner']
     need(api['current']() == versions and roster['fleet'] == api['ref'](latest) and head['owner'] == '/root'
          and head['all_active_status_reports_authenticated_readback'] and roster['writer'] == api['ref'](writer)
          and roster['package'] == api['package'](provider) and not roster['preparation_only']
          and not roster['resource_credit_bytes'] and lane['writer_enrolled'] and lane['charged']
-         and owner and owner['invocation_id'] == IID and owner['actor'] == packet['prior_held']
-         and lane['phase'] in ('worker', 'terminal'), 'different live or closed ninth 162 custody')
+         and owner and owner['invocation_id'] == invocation and owner['actor'] == packet['prior_held']
+         and lane['phase'] in ('worker', 'terminal'), f'different live or closed {previous} 162 custody')
     fs = os.statvfs('/home/sol')
     mem = next(int(row.split()[1])*1024 for row in Path('/proc/meminfo').read_text().splitlines()
                if row.startswith('MemAvailable:'))
@@ -61,28 +61,30 @@ def funding(api, packet):
     quote = dict(fits=roster['fits'] and min(margin.values()) >= 0 and deadline-time.time() > 330,
                  floor=floor, margins=margin, caps=CAP, observer_deadline=deadline,
                  fleet=roster['fleet'], writer=roster['writer'], provider=roster['package'],
-                 ninth_phase=lane['phase'], previous_invocation=IID, borrowed_reserve_used_bytes=0)
+                 previous_invocation=invocation, borrowed_reserve_used_bytes=0,
+                 **{f'{previous}_phase':lane['phase']})
     return quote, roster
 
 
-def stream(api, quote, roster, packet, stream_pin, route):
+def stream(api, quote, roster, packet, stream_pin, route, *, interval="tenth",
+           state=STATE, packet_root=PACKET, bundle=STREAM, alias=ALIAS, last=LAST):
     need, save, ref = (api[k] for k in ('need','save','ref'))
     need(quote['fits'], 'the funded terminal read would overbook the fleet or cross its next sample')
     stamp = time.time_ns()
-    unit = f'horizon-162-tenth-terminal-{stamp}.service'
-    bank = PACKET/'bank'
+    unit = f'horizon-162-{interval}-terminal-{stamp}.service'
+    bank = packet_root/'bank'
     witness = bank/'TERMINAL_BANK_WITNESS.json'
     need(bank.resolve() == bank and not any(bank.iterdir())
          and (bank.stat().st_uid, bank.stat().st_gid, bank.stat().st_mode & 0o777) == (1001,1003,0o700)
-         and STATE.stat().st_dev == bank.stat().st_dev == Path('/home/sol').stat().st_dev,
+         and state.stat().st_dev == bank.stat().st_dev == Path('/home/sol').stat().st_dev,
          'terminal receipt directory has foreign state or storage')
-    need(not (STATE/'TERMINAL_READ_COMPLETE.json').exists(), 'terminal stage is already complete')
-    booked = save(STATE/f'TERMINAL_BOOKING_{stamp}.json',
-                  dict(quote, unit=unit, stream=stream_pin, packet=ref(STREAM/'TENTH_INPUT_SOURCE.json'),
-                       roster=save(STATE/f'ROSTER_{stamp}.json',roster), exclusive_lock_through_exit=True))
+    need(not (state/'TERMINAL_READ_COMPLETE.json').exists(), 'terminal stage is already complete')
+    booked = save(state/f'TERMINAL_BOOKING_{stamp}.json',
+                  dict(quote, unit=unit, stream=stream_pin, packet=ref(bundle / f'{interval.upper()}_INPUT_SOURCE.json'),
+                       roster=save(state/f'ROSTER_{stamp}.json',roster), exclusive_lock_through_exit=True))
     print(json.dumps(dict(booking=booked,margins=quote['margins']),sort_keys=True),flush=True)
     # The token and Cloud SDK state are private, scoped and kept off the shared workspace.
-    with tempfile.TemporaryDirectory(prefix='stream-auth-',dir=PACKET) as temp:
+    with tempfile.TemporaryDirectory(prefix='stream-auth-',dir=packet_root) as temp:
         token = Path(temp)/'token'
         os.chown(temp,1001,1003)
         with token.open('xb') as out:
@@ -101,10 +103,10 @@ def stream(api, quote, roster, packet, stream_pin, route):
                 '--property=RuntimeMaxSec=240','--property=ProtectSystem=strict','--property=ProtectHome=read-only',
                 '--property=PrivateDevices=yes','--property=PrivateTmp=yes','--property=NoNewPrivileges=yes',
                 '--property=TemporaryFileSystem=/tmp:rw,nosuid,nodev,noswap,size=16M,mode=1777',
-                '--property=LimitFSIZE=65536',f'--property=BindReadOnlyPaths={STREAM}:{ALIAS}',
+                '--property=LimitFSIZE=65536',f'--property=BindReadOnlyPaths={bundle}:{alias}',
                 '--property=ReadWritePaths='+str(bank),'--setenv=CLOUDSDK_CONFIG=/tmp/gcloud',
                 '--setenv=CLOUDSDK_AUTH_ACCESS_TOKEN_FILE='+str(token),'--setenv=CLOUDSDK_CORE_DISABLE_FILE_LOGGING=true',
-                '--setenv=CLOUDSDK_CORE_DISABLE_PROMPTS=1','--',api['BUNDLED'],'-IB',ALIAS+'/read.py','terminal']
+                '--setenv=CLOUDSDK_CORE_DISABLE_PROMPTS=1','--',api['BUNDLED'],'-IB',alias+'/read.py','terminal']
         subprocess.run(args,check=True,timeout=270)
     event = api['successful'](unit)
     need([p.name for p in bank.iterdir()] == [witness.name] and witness.stat().st_size <= CAP['maximum_receipt_bytes'],
@@ -113,13 +115,13 @@ def stream(api, quote, roster, packet, stream_pin, route):
     body = api['read'](pin)
     terminal = packet['terminal']
     raw = body['raw_archive_readback']
-    need(body['schema'] == 'horizon-162-tenth-independent-v156-bank-v1'
+    need(body['schema'] == f'horizon-162-{interval}-independent-v156-bank-v1'
          and body['invocation_id'] == event['INVOCATION_ID'] and not body['payload_stored']
-         and body['source'] == terminal and (body['bank']['slot'], body['bank']['epoch']) == (LAST,162)
+         and body['source'] == terminal and (body['bank']['slot'], body['bank']['epoch']) == (last,162)
          and body['bank']['slot_complete'] and body['version'] == '1.2.0'
          and raw['bytes'] == terminal['size'] and all(raw[k] == terminal[k] for k in ('md5_hash','crc32c_hash')),
          'terminal Bank receipt does not identify the planned generation')
-    return save(STATE/'TERMINAL_READ_COMPLETE.json',
+    return save(state/'TERMINAL_READ_COMPLETE.json',
                 dict(intent=booked,unit=unit,pid1=event,receipt=pin,source=terminal,exit=0))
 
 
