@@ -27,7 +27,7 @@ def sources(revision=None):
     revision = revision or git(repo,'rev-parse','HEAD').decode().strip()
     need(re.fullmatch('[0-9a-f]{40}',revision), 'expected a complete source revision')
     git(repo,'merge-base','--is-ancestor',revision,'origin/account-updates')
-    for name in ('third_retry73794079_operator','third_retry73794079_packages','third_retry73794079_plan',
+    for name in ('third_retry73794079_lifecycle','third_retry73794079_operator','third_retry73794079_packages','third_retry73794079_plan',
                  'third_retry73794079_receiver','control_live169_retry170','derive_retry73794079',
                  'retry73794079_launcher','retry73794079_price','retry73794079_transition'):
         path = HERE/(name+'.py')
@@ -84,13 +84,16 @@ def ancestor_ready(ready,head,parent):
             and ready[third.FAILURE_KEY] == third.DRAIN)
 
 
-def price_probe(program, provider):
+def price_probe(program, provider, bundle_pin, parent):
     """Use a fresh process for the operator's distinct authority-specific import roots."""
     result = subprocess.check_output([sys.executable,'-IB',str(Path(__file__).resolve()),'receive-test',
                                       str(provider),packages.QA['sha256']],text=True,timeout=90)
     check = json.loads(result)
     need(check['interface'] == third.SCOPE and check['unreleased'] == third.DRAIN and check['native']==program,
          'candidate launcher or receiver selected another scope')
+    from third_retry73794079_lifecycle import exercise
+    cli = launch_api(reference(provider/'deployment-seal-receipt.json'))
+    check['controller_trial'] = exercise(operator(bundle_pin,parent),third.SCOPE,read(bundle_pin),Path('/tmp'),cli['publish_permit'])
     return check
 
 
@@ -126,7 +129,7 @@ def fixture_program(bundle_pin,parent):
                 'home_margin=room - (8 << 20), full_170_home_margin=quote["home_margin"]')
     code = once(code,'and ready["protected_private_assignments"][U169]["iid"] == I169',
                 'and booking["peer169"] == peer169 and ancestor_ready(ready,head,parents)')
-    code = once(code,'        head = whole["fleet"]','''        launcher = price_probe(native_path,P75)
+    code = once(code,'        head = whole["fleet"]','''        launcher = price_probe(native_path,P75,BUNDLE,parents)
         head = whole["fleet"]''')
     code = once(code,'native_cutover=cutover,','native_cutover=cutover, operator=launcher,')
     code = once(code,'ready["hourly170_from_73794079_retry_drain"]','ready['+repr(third.FAILURE_KEY)+']')
@@ -148,6 +151,8 @@ def qualified_check(proof, bundle_pin, parent):
          and proof['prior170']['actor']['invocation'] == third.IID
          and proof['operator']['interface'] == third.SCOPE and proof['operator']['unreleased'] == third.DRAIN
          and proof['operator']['worker_started'] is False and proof['ready'][third.FAILURE_KEY] == third.DRAIN
+         and proof['operator']['controller_trial']['saved_unfunded_floor_refused']
+         and proof['operator']['controller_trial']['recovered_prepermit_grant']
          and proof['ready'][parent.peer_field] == proof['epoch169']['interface'], 'incomplete native qualification')
     return True
 
