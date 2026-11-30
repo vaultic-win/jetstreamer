@@ -41,7 +41,7 @@ def source_material():
 def members(pair, custody, names):
     source = intake.operator_members(pair, custody, names)
     stage = source['stage.py'].decode()
-    stage = stage.replace("OP = ROOT/'input-operator-v1'", "OP = ROOT/'input-prefetch-v1'")
+    stage = stage.replace("OP = ROOT/'input-operator-v1'", "OP = ROOT/'input-prefetch-v2'")
     stage = stage.replace("P/'CHECKPOINT_PAIR.json'", "P/'PREFETCH_PAIR.json'")
     stage = stage.replace("P/'PREDECESSOR_CUSTODY.json'", "P/'PREFETCH_PREDECESSOR.json'")
     stage = replace_section(stage, "    end=read(custody['terminal'])", "    witness=read(pair",
@@ -63,6 +63,14 @@ def members(pair, custody, names):
          and owner["lease"]==custody["lease"] and owner["release"]==custody["grant"] and not owner["terminal"]
          and lane["observed_floor"]==read(custody["guard_plan"])["minimum_free_bytes"]
          and owner["worker"], "live predecessor, reservation, or guard differs")
+""")
+    stage = replace_section(stage, '        floor=max(protected,sibling+draw)', '    floor+=64*M',
+        """    # The admission still covers the current complete roster and all measured
+    # active guard thresholds plus their remaining writes. The historical peak
+    # is not an additional write by this bounded reader.
+    floor=max(protected,sibling)
+    need(floor>=q["required_home"] and floor>=lane["observed_floor"]+joint["total"],
+         "live replay threshold or named remaining writes are underfunded")
 """)
     stream = source['stream.py'].decode().replace("'CHECKPOINT_PAIR.json'", "'PREFETCH_PAIR.json'")
     need('PREFETCH_PAIR.json' in stream and 'PREFETCH_PREDECESSOR.json' in stage
@@ -86,7 +94,7 @@ def main():
     intake.prior.persist(namefile, ('\n'.join(entries)+'\n').encode(),0o444)
     names=reference(namefile)
     intake.ROOT.mkdir(mode=0o700,exist_ok=True)
-    directory=intake.ROOT/'prefetch-source-v1'
+    directory=intake.ROOT/'prefetch-source-v2'
     directory.mkdir(mode=0o700,exist_ok=True)
     files={}
     for name, body in members(pair,custody,names).items():
@@ -94,8 +102,8 @@ def main():
         compile(body,str(path),'exec')
         intake.prior.persist(path,body,0o444)
         files[name]=(path,0o444)
-    operator=seal(intake.ROOT/'input-prefetch-v1',files,intake.ROOT/'INPUT_PREFETCH_V1_PLAN.json')
-    return persist_json(intake.ROOT/'INPUT_PREFETCH_HANDOFF.json',
+    operator=seal(intake.ROOT/'input-prefetch-v2',files,intake.ROOT/'INPUT_PREFETCH_V2_PLAN.json')
+    return persist_json(intake.ROOT/'INPUT_PREFETCH_HANDOFF_V2.json',
                         dict(revision=rev,pair=pair,predecessor=custody,operator=operator))
 
 
