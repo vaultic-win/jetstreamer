@@ -64,6 +64,12 @@ runtime_tail_retry.PACKAGE = Path("/var/lib/jetstreamer/horizon271-v1814-tail-ru
 runtime_tail_retry.RUN_ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-271-v1814-tail-v2")
 runtime_tail_retry.REGISTRATION = runtime_tail_retry.PACKAGE / "cadence-registration-v2.json"
 
+runtime_tail_codec = independent_observer()
+runtime_tail_codec.UNIT = "horizon-perf-epoch271-v1814@tail-v3.service"
+runtime_tail_codec.PACKAGE = Path("/var/lib/jetstreamer/horizon271-v1814-tail-runtime-v3")
+runtime_tail_codec.RUN_ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-271-v1814-tail-v3")
+runtime_tail_codec.REGISTRATION = runtime_tail_codec.PACKAGE / "cadence-registration-v2.json"
+
 
 def tail_receipt(scope):
     if not scope.REGISTRATION.is_file():
@@ -88,14 +94,19 @@ def retry_tail_receipt():
     return tail_receipt(runtime_tail_retry)
 
 
+def codec_tail_receipt():
+    return tail_receipt(runtime_tail_codec)
+
+
 runtime_tail.receipt = original_tail_receipt
 runtime_tail_retry.receipt = retry_tail_receipt
+runtime_tail_codec.receipt = codec_tail_receipt
 
 def configuration():
     return (
         observer.configuration() + priority.configuration() + budget.configuration()
         + runtime_comparison.configuration() + runtime_streaming.configuration()
-        + runtime_tail.configuration() + runtime_tail_retry.configuration()
+        + runtime_tail.configuration() + runtime_tail_retry.configuration() + runtime_tail_codec.configuration()
     )
 
 
@@ -103,7 +114,7 @@ def owns(row):
     return (
         observer.owns(row) or priority.owns(row) or budget.owns(row)
         or runtime_comparison.owns(row) or runtime_streaming.owns(row)
-        or runtime_tail.owns(row) or runtime_tail_retry.owns(row)
+        or runtime_tail.owns(row) or runtime_tail_retry.owns(row) or runtime_tail_codec.owns(row)
     )
 
 
@@ -134,7 +145,7 @@ def gate(plan):
                 "Check the three native v1.8.14 feature activations against the signed child Bank "
                 "and the authenticated hourly accounts checkpoint."
             )
-    for tail in (runtime_tail, runtime_tail_retry):
+    for tail in (runtime_tail, runtime_tail_retry, runtime_tail_codec):
         tail.gate(plan)
         if tail.receipt() is not None and not (tail.PACKAGE / "terminal.json").is_file():
             plan["gates"]["271"]["next_action"] = (

@@ -46,6 +46,7 @@ TAIL_REPLAY = False
 TAIL_RETRY = False
 TAIL_CODEC = False
 CODEC_PREPARATION = V / "horizon271-codec-node-build-preparation-v1"
+CODEC_TERMINAL = V / "horizon271-codec-tail-terminal-v1"
 CODEC_SOURCE = "e57aa2d6844a35a39c07a44212cde37de17127b5"
 CODEC_DRAIN = {
     "path": str(V / "horizon271-v1814-tail-instruction-failure-v1/guard-drained.json"),
@@ -511,6 +512,11 @@ def check_fit(ops, roster, profile, held=False):
         assert quote["predecessor_drain"] == profile["prior_trace"]
         assert quote["inputs"]["node"] == profile["node"] and quote["inputs"]["worker"] == profile["worker"]
         assert quote["inputs"]["input_seal"] == profile["input_seal"]
+        if TAIL_CODEC:
+            assert quote["failed_retry_drain"] == profile["failed_retry_drain"] == CODEC_DRAIN
+            assert quote["inputs"]["guard"] == profile["guard"]
+            assert quote["inputs"]["node_proof"] == ops.ref(CODEC_PREPARATION / "node-acceptance.json")
+            assert quote["inputs"]["guard_proof"] == ops.ref(CODEC_PREPARATION / "guard-static-acceptance-v3.json")
         assert quote["whole_tree_cap_bytes"] == profile["disk_cap_bytes"]
         assert quote["candidate_disk_bytes"] == profile["disk_cap_bytes"] + (256 << 20)
         assert quote["candidate_memory_bytes"] == profile["memory_max_bytes"] + GIB
@@ -585,7 +591,10 @@ def install_adapter(ops, branch, adapter):
         backup = STATE / "cadence-adapter.before-v2.py"
     else:
         if TAIL_REPLAY:
-            predecessor = TAIL_FAILURE_STATE if TAIL_RETRY else V / "horizon271-v1814-runtime-v2"
+            if TAIL_CODEC:
+                predecessor = V / "horizon271-v1814-tail-runtime-v2"
+            else:
+                predecessor = TAIL_FAILURE_STATE if TAIL_RETRY else V / "horizon271-v1814-runtime-v2"
             prior = ops.bound(ops.ref(predecessor / "cadence-deployment.json"))
             assert original == prior["installed"]
         elif RUNTIME_STREAMING:
@@ -656,6 +665,56 @@ def reconcile_registration(kit):
     return result
 
 
+def codec_terminal_scope(ops, branch):
+    collector = sealed_image(ops, CODEC_TERMINAL / "horizon266-overlap-compare")
+    recipe = ops.bound(ops.ref(CODEC_TERMINAL / "recipe.json"))
+    root = Path(recipe["commands"][0]["cwd"])
+    for source, digest in recipe["sources_and_direct_libraries"].items():
+        path = Path(source)
+        if path.is_relative_to(root):
+            tracked = path.relative_to(root)
+            assert hashlib.sha256(git("show", f"{branch}:{tracked}")).hexdigest() == digest, tracked
+    exit_root = V / "horizon271-tail-pid1-exit-v3"
+    if not exit_root.exists():
+        mkdir(exit_root, 0o700)
+    stamp = exit_root.lstat()
+    assert stat.S_ISDIR(stamp.st_mode) and stamp.st_uid == 0 and stat.S_IMODE(stamp.st_mode) == 0o700
+    destination = exit_root / "evidence"
+    assert not destination.exists()
+    return collector, destination
+
+
+def arm_codec_terminal(ops, collector, destination, registration):
+    observer = "epoch271-tail-codec-pid1-exit-v1.service"
+    terminal = "epoch271-tail-codec-terminal-collector-v1.service"
+    for unit in (observer, terminal, terminal.replace(".service", ".path")):
+        assert ops.props(unit, ["LoadState", "ActiveState", "Job"]) == dict(
+            LoadState="not-found", ActiveState="inactive", Job=""), unit
+    subprocess.run([
+        "systemd-run", "--quiet", f"--unit={terminal}",
+        f"--path-property=PathExists={destination / 'pid1-exit.json'}",
+        "--path-property=TriggerLimitIntervalSec=1h", "--path-property=TriggerLimitBurst=1",
+        "--property=Type=oneshot", "--property=RemainAfterExit=yes", "--property=Restart=no",
+        "--property=AllowedCPUs=41-42", "--property=CPUQuota=150%", "--property=MemoryMax=7G",
+        "--property=MemorySwapMax=0", "--property=TimeoutStartSec=2h", "--property=UMask=0077",
+        "--", collector["path"], "finish-271-tail-codec", registration["sha256"],
+    ], check=True, timeout=12)
+    subprocess.run([
+        "systemd-run", "--quiet", f"--unit={observer}", "--property=Type=exec",
+        "--property=AllowedCPUs=40", "--property=CPUQuota=25%", "--property=MemoryMax=128M",
+        "--property=MemorySwapMax=0", "--property=RuntimeMaxSec=434000", "--property=UMask=0077",
+        "--", collector["path"], "capture-271-tail-codec-exit", registration["sha256"], str(destination),
+    ], check=True, timeout=12)
+    path = terminal.replace(".service", ".path")
+    armed = ops.props(path, ["ActiveState", "SubState", "Unit"])
+    assert armed == dict(ActiveState="active", SubState="waiting", Unit=terminal), armed
+    active = ops.props(observer, ["ActiveState", "SubState", "InvocationID", "MainPID"])
+    assert active["ActiveState"] == "active" and active["SubState"] == "running" and int(active["MainPID"]) > 0
+    return ops.funds.put(STATE / "terminal-capture.json", dict(
+        registration=registration, collector=collector, exit_destination=str(destination),
+        observer=active, observer_unit=observer, terminal_unit=terminal, terminal_trigger=armed))
+
+
 def launch(kit, roster_ref, archive):
     ops = kit.ops
     branch, adapter = source_pin(ops)
@@ -669,7 +728,7 @@ def launch(kit, roster_ref, archive):
         terminal, custody, snapshot, seal = tail_inputs(ops)
         assert (terminal, custody, seal) == tuple(profile[key] for key in ("prior_trace", "snapshot", "input_seal"))
         worker, node, guard = (sealed_image(ops, image) for image in (WORKER, NODE, GUARD_BINARY))
-        config = TAIL_PACKAGE / "producer.service"
+        config = (STATE if TAIL_CODEC else TAIL_PACKAGE) / "producer.service"
         assert ns["profile_sha256"] == profile["producer"]["sha256"]
         mounts = {row["target"]: dict(device=row["dev"], inode=row["ino"], size=row["size"])
                   for row in ns["mounted_inputs"]}
@@ -699,7 +758,13 @@ def launch(kit, roster_ref, archive):
             LoadState="not-found", ActiveState="inactive", Job=""), unit
     roster = ops.bound(roster_ref)
     measured = check_fit(ops, roster, profile)
-    template_path = TAIL_PACKAGE / "static-plan.json" if TAIL_REPLAY else PRIOR / "static-guard-plan.json"
+    if TAIL_CODEC:
+        collector, destination = codec_terminal_scope(ops, branch)
+        template_path = CODEC_PREPARATION / "static-guard-plan-v3.json"
+        guard_proof = ops.bound(roster["epoch271_tail_replay_quote"]["inputs"]["guard_proof"])
+        assert ops.ref(template_path) == guard_proof["template"]
+    else:
+        template_path = TAIL_PACKAGE / "static-plan.json" if TAIL_REPLAY else PRIOR / "static-guard-plan.json"
     template = ops.bound(ops.ref(template_path))
     assert template["maximum_root_physical_bytes"] == profile["disk_cap_bytes"]
     template.update(unit=UNIT, worker_root=str(ROOT), receipt_directory=str(STATE / "guard-receipts"),
@@ -740,8 +805,8 @@ def launch(kit, roster_ref, archive):
             kit, 271, STATE, TOKENS, UNIT, GUARD, guard, template, admission, props,
             f"ExecStartPre=/usr/bin/bash {HOOK} 60 {TOKENS}", argv, on_held=capture,
             before_release=release, guard_cpuset=GUARD_CPU)
-        return registration(ops, STATE / "cadence-registration-v2.json", unit, admission, plan,
-                            first_active_guard, token)
+        registered = registration(ops, STATE / "cadence-registration-v2.json", unit, admission, plan,
+                                  first_active_guard, token)
     except Exception as error:
         current = ops.props(UNIT, ["ActiveState", "InvocationID", "MainPID", "ControlPID", "ControlGroup"])
         ops.funds.put(STATE / "startup-error-v2.json", dict(error=repr(error), owner=current, admission=admission))
@@ -752,6 +817,10 @@ def launch(kit, roster_ref, archive):
             assert drained["MainPID"] == drained["ControlPID"] == "0" and not drained["ControlGroup"]
             subprocess.run(["systemctl", "stop", TIMER, GUARD], check=True, timeout=100)
         raise
+
+    if TAIL_CODEC:
+        arm_codec_terminal(ops, collector, destination, registered)
+    return registered
 
 
 def main():
@@ -775,7 +844,7 @@ def main():
         assert args.action in ("prepare", "launch")
         select_tail_replay(retry=args.v1814_tail_retry)
     if args.v1814_tail_codec:
-        assert args.action == "prepare"
+        assert args.action in ("prepare", "launch")
         select_tail_replay(codec=True)
     assert __debug__ and os.geteuid() == 0
     os.umask(0o077)
@@ -783,7 +852,11 @@ def main():
     assert os.environ["CODEX_THREAD_ID"] == kit.replay.THREAD
     roster = archive = None
     if args.action == "launch":
-        if TAIL_REPLAY:
+        if TAIL_CODEC:
+            tool = TAIL_ROSTER / "horizon-native262-foundation-roster"
+            roster_image = sealed_image(kit.ops, tool)
+            quote = "--tail271-codec-retry-quote"
+        elif TAIL_REPLAY:
             tool = TAIL_ROSTER / "horizon-native262-foundation-roster"
             roster_image = kit.ops.bound(kit.ops.ref(TAIL_ROSTER / "acceptance.json"))["roster"]
             quote = "--tail271-replay-quote"
