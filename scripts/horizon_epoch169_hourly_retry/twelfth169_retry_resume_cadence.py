@@ -151,6 +151,7 @@ def derive(revision, recovery):
 
 
 def stage(old, new, files, scratch):
+    scratch.mkdir(mode=0o700, exist_ok=True)
     members = persist_members(scratch / "members", files, old)
     package = seal(new, members, scratch / "PLAN.json")
     need(sealed_values(package) == member_values(files), "different sealed writer recovery members")
