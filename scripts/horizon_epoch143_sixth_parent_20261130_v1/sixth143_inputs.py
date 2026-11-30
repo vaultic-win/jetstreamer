@@ -23,7 +23,7 @@ PACKET = Path('/home/sol/.jetstreamer-private')/BASE.name
 PAIR = dict(path=str(BASE/'GENERATION_PINNED_PAIR.json'),sha256='ae57ee6d53c3c0f554e11e8da65f69bdcb88f5c59af43b10b346d9806361fad7')
 RESTORE_SHA = '3760456b57b93fa12a5fbd3656e1af3d0faea3c95ee64806decd39b274b6de37'
 RESTORE = BASE/'restore-operator-v1/restore_bound_gcs_snapshot.py'
-PRIVATE_HELPER = '/run/horizon-143-sixth-restore.py'
+PRIVATE_HELPER = '/run/horizon-143-sixth-restore/restore.py'
 IID = 'f88b3f1e2b1c48aeb4bc9e290f3fec60'
 MIB = 1 << 20
 CAP_RAM = 768*MIB
@@ -150,7 +150,7 @@ def restore(api, pair, boot, q, roster):
         token.chmod(0o400); os.chown(token,1001,1003)
         props=['User=sol','Group=horizon','MemoryMax=768M','MemorySwapMax=0','CPUQuota=50%','TasksMax=128','RuntimeMaxSec=240',
             'TimeoutStopSec=20','ProtectSystem=strict','ProtectHome=read-only','PrivateDevices=yes','PrivateTmp=yes',
-            'NoNewPrivileges=yes','UMask=0077','TemporaryFileSystem=/run:rw,nosuid,nodev,size=2M,mode=0755',
+            'NoNewPrivileges=yes','UMask=0077','TemporaryFileSystem=/run/horizon-143-sixth-restore:rw,nosuid,nodev,size=2M,mode=0755',
             f'BindReadOnlyPaths={RESTORE}:{PRIVATE_HELPER}',f'LimitFSIZE={boot["size"]}',f'ReadWritePaths={OUT} {config}']
         env={'CLOUDSDK_CONFIG':config,'CLOUDSDK_AUTH_ACCESS_TOKEN_FILE':token,'CLOUDSDK_CORE_DISABLE_FILE_LOGGING':'true',
              'CLOUDSDK_CORE_DISABLE_PROMPTS':'1','CLOUDSDK_STORAGE_PROCESS_COUNT':'1','CLOUDSDK_STORAGE_THREAD_COUNT':'1',
