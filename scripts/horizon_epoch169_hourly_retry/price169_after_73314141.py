@@ -127,7 +127,8 @@ def physical_module():
     point = '"' + OLD_ACCOUNT + '_owner",'
     edit("price143_floor_retry.py", point, point+' "'+ACCOUNT+'_owner",')
     point = repr(OLD_KEY+"_price.py")+","
-    edit("capacity.py", point, point+repr(KEY+"_peer.py")+","+repr(KEY+"_price.py")+",")
+    new_members = (KEY+"_peer.py", KEY+"_price.py", "physical169_checkpoint.py", "physical170_price.py", "following_prepare.py")
+    edit("capacity.py", point, point+"".join(repr(name)+"," for name in new_members))
     point = OLD_KEY+"=False,"
     edit("capacity.py", point, point+" "+KEY+"=False,")
     point = '    bank73307237["checked_reserve"](custody,'+OLD_KEY+')'

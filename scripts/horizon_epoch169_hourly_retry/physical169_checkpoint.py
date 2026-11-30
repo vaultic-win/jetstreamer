@@ -85,6 +85,41 @@ def named_writes(q):
     return sizes
 
 
+
+def sibling_budget(actor, q, fleet, now, span):
+    if actor['epoch'] != 170:
+        return common['live_budget'](actor,q,fleet,now,span)
+    binding = q['hourly170_from_73794079_accounting']
+    owner = binding.get('actor') or {}
+    if owner.get('phase') != 'held':
+        return common['live_budget'](actor,q,fleet,now,span)
+
+    # A held 170 gate has a booked workspace and may have no guard samples
+    # before release. Charge the entire booking to both overlap and lifetime.
+    iid, unit = actor['invocation_id'], actor['unit']
+    pin = common['plan_for_actor'](actor,q,fleet)
+    plan, held, info = (read(p) for p in (pin,owner['actor'],owner['interface']))
+    state = common['service_state'](unit)
+    pid = int(state['MainPID'])
+    process = Path('/proc')/str(pid)
+    cap = info['profile']['new_home_total_bytes']
+    need(held['interface']==owner['interface'] and owner['actor']['path']==info['actor_path']
+         and owner['guard_plan']==pin and pin['path']==info['plan_path']
+         and held['unit']==owner['unit']==info['expected_producer_unit']==plan['unit']==unit
+         and held['producer_invocation_id']==owner['invocation']==state['InvocationID']==plan['invocation_id']==iid
+         and held['boot_id']==Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+         and state['ActiveState']=='active' and not state['Job'] and state['NRestarts']=='0'
+         and pid==held['producer_pid']==owner['pid'] and pid>1
+         and int((process/'stat').read_text().rsplit(')',1)[1].split()[19])==held['start_ticks']
+         and owner['release'] is None and not any(os.path.lexists(info[name]) for name in ('barrier','release_path'))
+         and plan['filesystem']=='/home/sol' and owner['floor']==plan['minimum_free_bytes']>0
+         and cap==binding['home_growth']==plan['maximum_root_physical_bytes']+info['profile']['new_control_bytes']
+         and 0<cap<=common['SCRATCH_CEILING'], 'unbound held 170 workspace or release transition')
+    return dict(epoch=170,unit=unit,invocation=iid,held=owner['actor'],guard=pin,sample=None,
+                minimum_free=plan['minimum_free_bytes'],cap=cap,resident=0,remaining_cap=cap,
+                overlap_growth=cap,history=None)
+
+
 def current(q, scope, remaining, phase, iid):
     now=time.time()
     need(0<=now-q['recorded_unix_seconds']<=90 and not q['preparation_only'] and not q['resource_credit_bytes']
@@ -97,7 +132,7 @@ def current(q, scope, remaining, phase, iid):
     need(not ours if phase=='prestart' else len(ours)==1 and ours[0]['invocation_id']==iid
          and ours[0]['unit']==scope['unit'], 'unregistered or foreign 169 actor')
     span=duration(scope['previous_scope'])
-    lanes=[common['live_budget'](r,q,fleet,now,span['seconds']) for r in actors if r['epoch']!=169]
+    lanes=[sibling_budget(r,q,fleet,now,span['seconds']) for r in actors if r['epoch']!=169]
     need(0<=remaining<=4*G and 4*G+CONTROL<=common['SCRATCH_CEILING'], 'unqualified working set')
     candidate=remaining+CONTROL
     auxiliary=named_writes(q)
