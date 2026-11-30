@@ -111,7 +111,7 @@ def fixture():
          and (group/"memory.max").read_text().strip()==str(384<<20) and (group/"memory.swap.max").read_text().strip()=="0"
          and (group/"cpu.max").read_text().strip()=="100000 100000", "different private fixture limits")
     scratch=Path("/tmp")
-    need("noswap" in subprocess.check_output(["findmnt","-n","-o","OPTIONS","-T",str(scratch)],text=True).split(",")
+    need("noswap" in subprocess.check_output(["findmnt","-n","-o","OPTIONS","-T",str(scratch)],text=True).strip().split(",")
          and os.statvfs(scratch).f_blocks*os.statvfs(scratch).f_frsize <= 96<<20,"unbounded registration scratch")
     _, pdir, previous, ver, old, owner, active, original=state()
     baseline=runpy.run_path(str(pdir/"capacity.py"))["complete_roster"](False,active143_for_retry=True)
