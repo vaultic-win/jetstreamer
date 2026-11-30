@@ -9,9 +9,46 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from checkpoint169_registration import frozen, need, read, shared
 from checkpoint169_turnover import latest_fleet
-from prepare_twelfth169_retry import BASE, OLD_INTERFACE, Route
+from prepare_twelfth169_retry import ACCOUNT, BASE, KEY, OLD_INTERFACE, Route as OperatorRoute
 import registered169_after_73361960 as original
 from verify_twelfth169_retry import verified_predecessors
+
+
+class Route(OperatorRoute):
+    key, account = KEY, ACCOUNT
+
+
+class Contract:
+    key, route = KEY, Route
+    schema = "horizon-private-169-checkpoint-73361960-retry-enrollment-v1"
+    held_outcome = True
+    twelfth_retry = True
+
+    def __init__(self, interface_sha, indexes_sha, current, fleet):
+        result = verify_inputs(interface_sha, indexes_sha, current, fleet)
+        self.interface = result["interface"]
+        self.indexes = result["indexes"]
+        self.info = read(self.interface)
+        self.previous = result["verified_bank"]
+        self.end = read(self.previous)
+        self.original = result["original_interface"]
+        self.old = read(self.original)
+        self.predecessors = result["predecessors"]
+        self.closed = read(self.predecessors["failed_attempt"])
+        self.additional = {
+            "held_index_access": self.indexes,
+            "unreleased_attempt": self.predecessors["failed_attempt"],
+            "unreleased_interface": self.original,
+        }
+
+    def parents(self, ledger, ready):
+        for field, pin in {
+            "interface": self.original, "predecessor": self.previous,
+            "provider": self.old["provider"], "donor": self.info["previous_lease"],
+            "held_index_access": read(self.indexes)["predecessor_indexes"],
+        }.items():
+            key = original.KEY + "_" + field
+            need(ledger[key] == ready[key] == pin, "different original registration " + key)
 
 
 def index_signatures(receipt):
@@ -69,14 +106,21 @@ def verify_inputs(interface_sha, indexes_sha, current, fleet_pin):
 
     fleet, closure = read(fleet_pin), read(predecessors["failed_attempt"])
     original_owner = fleet[original.ROUTE.field]
+    executing = [lane for lane in fleet["actual_active_private_diagnostics"] if lane["epoch"] == 169]
+    retry = fleet.get(Route.field)
+    need(not executing or (retry is not None and executing == [retry]
+         and ready.get(KEY + "_interface") == ledger.get(KEY + "_interface") == interface
+         and retry["unit"]["Id"] == Route.unit and retry["phase"] in ("bootstrap", "worker")
+         and read(retry["held_owner"]) == retry["actor"]
+         and retry["producer_invocation_id"] == retry["unit"]["InvocationID"]
+             == retry["actor"]["producer_invocation_id"]
+         and not retry["resource_credit_bytes"]), "overlapping or foreign retry lane")
     need(original_owner["phase"] == "terminal" and closure["no_grant"]
          and original_owner["producer_invocation_id"] == closure["invocation"]
          and original_owner["unit"]["Id"] == closure["unit"] == original.ROUTE.unit
          and original_owner["held_owner"] == closure["held"] and original_owner["terminal"] == closure["pid1"]
          and original_owner["unreleased_guard_closure"] == predecessors["failed_attempt"]
-         and not original_owner["resource_credit_bytes"]
-         and not any(lane["epoch"] == 169 for lane in fleet["actual_active_private_diagnostics"]),
-         "original retry predecessor has incomplete drain or overlapping live lane")
+         and not original_owner["resource_credit_bytes"], "original retry predecessor has incomplete drain")
     return {"interface": interface, "indexes": indexes, "verified_bank": registered.previous,
             "original_interface": registered.interface, "predecessors": predecessors,
             "price_parent": price, "writer_parent": writer, "fleet": fleet_pin}

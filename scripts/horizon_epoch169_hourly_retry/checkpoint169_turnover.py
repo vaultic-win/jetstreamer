@@ -98,6 +98,11 @@ def check_proof(ref, contract, rev):
     need(p.parent==route.base and p.name.startswith('CHECKPOINT169_REGISTRATION_QA_') and frozen(p)==ref,
          'untrusted registration qualification')
     proof=read(ref)
+    required = {'foreign_held','underfunded_disk','underfunded_ram','missing_grant','overlap',
+                'unregistered_start','underpaid_predecessor','wrong_output','wrong_invocation'}
+    if getattr(contract, 'twelfth_retry', False):
+        from twelfth169_retry_fixture import REQUIRED_CHECKS
+        required = REQUIRED_CHECKS
     need(proof['revision']==rev and proof['interface']==contract.interface and proof['previous']==contract.previous
          and proof['previous_iid']==route.previous_iid and proof['private_mounts']
          and proof['handoff']['fleet']==proof['fleet'] and proof['handoff']['old_owner']==proof['writer_parent']
@@ -105,10 +110,12 @@ def check_proof(ref, contract, rev):
          and proof['handoff']['terminal_private_invocations'][route.previous_unit]==route.previous_iid
          and proof['complete_cutover']['exact_cli_exit']==0 and proof['complete_cutover']['fixture_lock_transferred']
          and not proof['complete_cutover']['production_lock_transferred'] and not proof['production_started'] and proof['price_members'] and proof['writer_members']
-         and set(proof['checks']) >= {'foreign_held','underfunded_disk','underfunded_ram','missing_grant','overlap',
-                                      'unregistered_start','underpaid_predecessor','wrong_output','wrong_invocation'}
+         and set(proof['checks']) >= required
          and all(proof['checks'].values()),'qualification does not bind the actual turnover')
-    if getattr(contract,'postguard',False) or getattr(contract,'after_73279774',False) or getattr(contract,'after_73286733',False) or getattr(contract,'after_73293577',False):
+    if getattr(contract, 'twelfth_retry', False):
+        from twelfth169_retry_fixture import verify
+        verify(proof, contract)
+    elif getattr(contract,'postguard',False) or getattr(contract,'after_73279774',False) or getattr(contract,'after_73286733',False) or getattr(contract,'after_73293577',False):
         from following169_retry_fixture import check_postguard
         check_postguard(proof,contract)
     elif getattr(contract,'following',False):
@@ -140,7 +147,9 @@ def stage(component, contract, current, rev, directory, *, expected=None):
         need(key+'_interface' not in ledger,'checkpoint price already exists in the parent')
         inherited=read_package(pdir,prior['sha256'])
         backend = price
-        if getattr(contract,'after_73334571',False):
+        if getattr(contract, 'twelfth_retry', False):
+            import twelfth169_retry_price as backend
+        elif getattr(contract,'after_73334571',False):
             import price169_after_73334571 as backend
         elif getattr(contract,'after_73327837',False):
             import price169_after_73327837 as backend
@@ -172,7 +181,9 @@ def stage(component, contract, current, rev, directory, *, expected=None):
         old=Path(ready['package']['path']).parent
         inherited=read_package(old,ready['package']['sha256'])
         backend = writer
-        if getattr(contract,'after_73334571',False):
+        if getattr(contract, 'twelfth_retry', False):
+            import twelfth169_retry_writer as backend
+        elif getattr(contract,'after_73334571',False):
             import writer169_after_73334571 as backend
         elif getattr(contract,'after_73327837',False):
             import writer169_after_73327837 as backend
