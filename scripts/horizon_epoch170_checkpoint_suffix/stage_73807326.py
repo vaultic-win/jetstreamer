@@ -13,14 +13,33 @@ import time
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
 import stage_adjacent_hourly170 as shared
-import receiver_73807326 as observer
-import writer_73807326 as writer
-import operator_73807326 as operator
-import funding_73807326 as funding
-import price_73807326 as price
 from following_prepare import need, read, reference, save
 from qualify_adjacent_hourly170 import overlay, signature
 from qualify_73787145 import child, refuse, cutover_check
+
+def arguments():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bootstrap-slot", type=int, choices=(73807326,73814094), default=73807326)
+    parser.add_argument("mode", choices=("fixture","operator-test","price","writer","operator"))
+    parser.add_argument("values", nargs="*")
+    return parser.parse_args()
+
+
+args = arguments() if __name__ == "__main__" else None
+bootstrap = args.bootstrap_slot if args else 73807326
+if bootstrap == 73814094:
+    import receiver_73814094 as observer
+    import writer_73814094 as writer
+    import operator_73814094 as operator
+    import funding_73814094 as funding
+    import price_73814094 as price
+    import guard_fixture_73814094
+else:
+    import receiver_73807326 as observer
+    import writer_73807326 as writer
+    import operator_73807326 as operator
+    import funding_73807326 as funding
+    import price_73807326 as price
 
 route = observer.route
 SCOPE, PACKAGE = price.certificates()
@@ -28,6 +47,11 @@ sources = ("stage_73807326.py","funding_73807326.py","price_73807326.py","writer
            "funding_73800728.py","receiver_73807326.py","hourly170_from_73807326.py","prepare_73807326_bootstrap.py",
            "receiver_73800728.py","hourly170_from_73800728.py","qualify_73800728.py","qualify_73787145.py",
            "fixture_writer_cutover.py","fixture_73794079.py","qualify_adjacent_hourly170.py")
+if bootstrap == 73814094:
+    sources += ("receiver_73814094.py","writer_73814094.py","operator_73814094.py","funding_73814094.py",
+                "price_73814094.py","guard_fixture_73814094.py","hourly170_from_73814094.py",
+                "prepare_73814094_bootstrap.py","hourly_73807326_reader_build.py")
+schema = f"horizon-{bootstrap}-joint-qualification-v1"
 
 
 
@@ -48,7 +72,9 @@ def state():
 def issue(mode, previous_price, previous_writer, qualification=None):
     if qualification:
         proof = read(qualification)
-        need(proof["schema"] == "horizon-73807326-joint-qualification-v1" and proof["scope"] == SCOPE
+        if bootstrap == 73814094:
+            need(proof["guard_floor_fixture"] is True, "missing eighth 170 guard-floor qualification")
+        need(proof["schema"] == schema and proof["scope"] == SCOPE
              and proof["receiver"] == PACKAGE and proof["previous_writer"]["sha256"] == previous_writer
              and proof["cutover"]["exact_cli_exit"] == 0 and proof["cutover"]["fixture_lock_transferred"]
              and not proof["cutover"]["production_lock_transferred"] and proof["projection"]["worker_projected"]
@@ -100,7 +126,10 @@ def operator_test(path):
     need(derived[funding.CURRENT]["intent"] == intent and held["retained170_booking"] == actor
          and held["fits"] and module.gap.physical_funding(held,held["selected_guard_floor"])
          and not module.gap.physical_funding(held,held["selected_guard_floor"]+1), "unqualified postguard funding")
-    return dict(genuine_physical_funding=True,held_registration=True,negative_disk=negative["home_margin"],
+    guard_evidence = {}
+    if bootstrap == 73814094:
+        guard_evidence["guard_floor_fixture"] = guard_fixture_73814094.exercise(q.PROVIDER, whole)
+    return dict(**guard_evidence,genuine_physical_funding=True,held_registration=True,negative_disk=negative["home_margin"],
                 negative_ram=negative_ram["ram_margin"],premature_enrollment=early,
                 available=quote["available_home"],required=quote["required_home"],
                 ram_margin=quote["ram_margin"],sibling_guards=quote["physical_disk"]["active"])
@@ -108,7 +137,7 @@ def operator_test(path):
 
 def fixture():
     group=Path("/sys/fs/cgroup")/Path("/proc/self/cgroup").read_text().strip().split(":",2)[2].lstrip("/")
-    need(not os.path.samefile("/proc/self/ns/mnt","/proc/1/ns/mnt") and group.name.startswith("horizon-170-from73807326-fixture-")
+    need(not os.path.samefile("/proc/self/ns/mnt","/proc/1/ns/mnt") and group.name.startswith(f"horizon-170-from{bootstrap}-fixture-")
          and (group/"memory.max").read_text().strip()==str(384<<20) and (group/"memory.swap.max").read_text().strip()=="0"
          and (group/"cpu.max").read_text().strip()=="100000 100000", "different private fixture limits")
     scratch=Path("/tmp")
@@ -131,7 +160,7 @@ def fixture():
     need(data["package"]==proposed and data["old_owner"]==owner and data[observer.READY]==SCOPE
          and data[observer.OLD_READY]==route.SCOPE and data["terminal_private_invocations"][route.prior.UNIT]==route.IID
          and route.UNIT not in data["protected_private_assignments"] and data["protected_167_publisher"] is not None
-         and all(data[k]==read(active["ready"])[k] for k in read(active["ready"]) if k.endswith("_interface") and k in data)
+         and all(data.get(k)==v for k,v in read(active["ready"]).items() if k.endswith("_interface"))
          and data["thirteenth162_interface"]==read(active["ready"])["thirteenth162_interface"],"foreign cadence lineage")
     # Exercise the full new command in a separate interpreter to isolate historical module imports.
     import fixture_writer_cutover
@@ -140,8 +169,8 @@ def fixture():
     cut=json.loads(subprocess.check_output([sys.executable,"-IB",str(fixture_writer_cutover.THIS),"exercise",str(scratch)],
                    input=json.dumps(values),text=True,timeout=180))
     projection=child(HERE/"fixture_73794079.py",wd,head["path"],head["sha256"],observer.PREFIX+"_status")
-    result=child(__file__,"operator-test",str(Path(launcher["path"]).parent))
-    pin=save(route.PREPARATION/f"REGISTRATION_{time.time_ns()}.json",dict(schema="horizon-73807326-joint-qualification-v1",
+    result=child(__file__,"--bootstrap-slot",bootstrap,"operator-test",str(Path(launcher["path"]).parent))
+    pin=save(route.PREPARATION/f"REGISTRATION_{time.time_ns()}.json",dict(schema=schema,
              previous_price=previous,previous_writer=owner,previous_package=original,revision=shared.source_revision(sources),
              receiver=PACKAGE,scope=SCOPE,members=dict(price=signature(current),writer=signature(proposed),operator=signature(launcher)),
              cutover=cut,projection=projection,handoff=dict(registered=SCOPE,protected=data["protected_private_assignments"],
@@ -151,10 +180,6 @@ def fixture():
 
 
 if __name__=="__main__":
-    parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode",choices=("fixture","operator-test","price","writer","operator"))
-    parser.add_argument("values",nargs="*")
-    args=parser.parse_args()
     need(os.geteuid()==0 and __debug__,"run through the private evidence owner")
     os.umask(0o077)
     if args.mode=="operator-test":

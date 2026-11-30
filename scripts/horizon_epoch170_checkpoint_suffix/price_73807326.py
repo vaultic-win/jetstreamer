@@ -13,7 +13,8 @@ ROSTER = PREFIX+"_roster.py"
 OLD_ROSTER_SHA = "a42c3f83b5aea0ecc91779251e7e312dfe231e7f24e250769dd2f692b21d0e7d"
 
 
-def certificates():
+def certificates(receiver=receiver):
+    route = receiver.route
     scope = frozen(receiver.INTERFACE)
     record = frozen(route.ROOT/"OBSERVER_QA.json")
     qa = read(record)
@@ -22,7 +23,7 @@ def certificates():
          qa["predecessor_actor"]==route.restore.reader.bindings()["actor"] and
          read(scope)["expected_producer_unit"]==route.UNIT and not qa["producer_started"] and
          qa["package"]==frozen(route.ROOT/"observer-modules-v1/deployment-seal-receipt.json"),
-         "different terminal or seventh observer")
+         "different terminal or 170 observer")
     return scope, qa["package"]
 
 
