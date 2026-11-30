@@ -21,9 +21,14 @@ BOOT_READ = dict(path=str(RT / "epoch162-fifteenth-input-20261130-v1/TERMINAL_RE
 
 def following_interval(interface_sha256):
     previous_interface = dict(path=str(PREVIOUS / "INTERFACE_54.json"), sha256=interface_sha256)
-    return successor_interval(previous_interface, (70_082_391, 70_089_329), BOOT_READ, reader,
+    interval = successor_interval(previous_interface, (70_082_391, 70_089_329), BOOT_READ, reader,
                               name="sixteenth", previous="fifteenth", bootstrap_generation="1634787283046684",
                               terminal_generation="1634787226079483")
+    need(interface_sha256 == "d7c1bacfb86a93acd4755e1a2907a63c83f55604753a3f95cbeb08cc385bac9d"
+         and interval.invocation == "7cb80ee21cd64b5eb45f6ff7a981d28a"
+         and interval.grant["sha256"] == "edb28d6015266e50609a5d13cd7f5cfe5174dd29684bdbeee3ad2e7a048dd375",
+         "different guarded fifteenth replay")
+    return interval
 
 
 if __name__ == "__main__":

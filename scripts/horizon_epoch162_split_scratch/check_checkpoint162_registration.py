@@ -1,4 +1,4 @@
-"""Reproduce three sealed registrations and a predecessor exit between accepted observations."""
+"""Reproduce four sealed registrations and a predecessor exit between accepted observations."""
 import json
 from pathlib import Path
 import runpy
@@ -6,7 +6,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from checkpoint162_registration import Registration, bind, fourteenth, need, reference, thirteenth
+from checkpoint162_registration import Registration, bind, fifteenth, fourteenth, need, reference, thirteenth
 from checkpoint162_price import price
 from checkpoint162_writer import writer
 from checkpoint169_turnover import member_values, sealed_values
@@ -82,6 +82,17 @@ def fourteenth_registration():
     return reproduce(interval, FOURTEENTH_PROOF, 105, 127)
 
 
+FIFTEENTH_PROOF = dict(
+    path=str(ROOT.with_name("epoch162-fifteenth-replay-20261130-v1")/"FIFTEENTH162_REGISTRATION_QA_1796057751149713142.json"),
+    sha256="926db7b1afafe168aaa58578d1e2aec3289e993de349a7852df0ca7faf609e04")
+
+
+def fifteenth_registration():
+    proof = bind(FIFTEENTH_PROOF)
+    interval = fifteenth(proof["interface"]["sha256"], proof["indexes"]["sha256"])
+    return reproduce(interval, FIFTEENTH_PROOF, 110, 131)
+
+
 def check_terminal_projection():
     from checkpoint162_predecessor import predecessor_fleet
     report = bind(THIRTEENTH_PROOF)
@@ -113,4 +124,4 @@ def check_terminal_projection():
 
 
 if __name__ == "__main__":
-    print(json.dumps(dict(twelfth=predecessor(), thirteenth=last_registration(), fourteenth=fourteenth_registration(), projected=check_terminal_projection()), sort_keys=True))
+    print(json.dumps(dict(twelfth=predecessor(), thirteenth=last_registration(), fourteenth=fourteenth_registration(), fifteenth=fifteenth_registration(), projected=check_terminal_projection()), sort_keys=True))
