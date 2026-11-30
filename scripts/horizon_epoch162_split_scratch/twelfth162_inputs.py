@@ -3,13 +3,16 @@ import argparse
 import json
 import os
 from pathlib import Path
+import runpy
 import sys
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import twelfth162_read as reader
 from eleventh162_bootstrap_operator import run as bootstrap
 from eleventh162_source import CheckpointInterval, RT, bind_previous, inputs, save, verified_inputs
 from eleventh162_terminal_operator import book
+from tenth162_terminal_operator import CAP, MIB, funding
 
 PREVIOUS = RT / "epoch162-eleventh-replay-20261130-v1"
 STREAM_SEAL = "5ca35bc27920b44dbe06cdb110ccaa0b5f8018da65af38e95735b426106494b7"
@@ -27,6 +30,23 @@ TWELFTH = CheckpointInterval(
 )
 
 
+def input_funding(api, packet, *, previous, invocation):
+    quote, roster = funding(api, packet, previous=previous, invocation=invocation)
+    (_, provider), (_, writer) = api["current"]()
+    api["need"](roster["package"] == api["package"](provider) and roster["writer"] == api["ref"](writer),
+                "shared roster changed before physical comparison")
+    source = RT / "epoch143-fifth-hourly-20261129-v1/parent-operator-v6/compiler_funding.py"
+    api["need"](api["ref"](source)["sha256"] == "c8f3d27737acfeee31efbe35c1a71ce87808575a574cab677ad7461ff184f",
+                "different installed physical model")
+    physical = runpy.run_path(str(source))["compiler_disk"](api, provider, roster)
+    disk = os.statvfs("/home/sol")
+    available = min(roster["available_home"], disk.f_bavail * disk.f_frsize)
+    margins = dict(quote["margins"], home=available - physical["required"] - 82*MIB - CAP["home"])
+    fits = roster["ram_margin"] >= 0 and min(margins.values()) >= 0 and quote["observer_deadline"] - time.time() > 330
+    return dict(quote, floor=physical["required"], margins=margins, fits=fits,
+                previous_floor=quote["floor"], physical=physical), roster
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("check", "quote-terminal", "stream", "verify", "quote-bootstrap", "restore", "bind"))
@@ -35,10 +55,10 @@ def main():
     if action in ("quote-terminal", "stream"):
         book("quote" if action == "quote-terminal" else "stream", reader, interval=TWELFTH.name,
              previous_name=TWELFTH.previous, previous_path=Path(TWELFTH.held["path"]),
-             invocation=TWELFTH.invocation, stream_seal=STREAM_SEAL)
+             invocation=TWELFTH.invocation, stream_seal=STREAM_SEAL, pricer=input_funding)
         return
     if action in ("quote-bootstrap", "restore"):
-        bootstrap("quote" if action == "quote-bootstrap" else "restore", TWELFTH)
+        bootstrap("quote" if action == "quote-bootstrap" else "restore", TWELFTH, input_funding)
         return
     if action == "check":
         result = inputs(TWELFTH)

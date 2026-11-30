@@ -37,8 +37,8 @@ def validate_restore(api, unit, receipt, source, digest, destination, boot_slot)
     return api["successful"](unit)
 
 
-def restore_quote(api, pair, interval):
-    original, roster = funding(api,pair,previous=interval.previous,invocation=interval.invocation)
+def restore_quote(api, pair, interval, pricer=funding):
+    original, roster = pricer(api,pair,previous=interval.previous,invocation=interval.invocation)
     length = pair["bootstrap"]["size"]
     budget = ((length + 4095) // 4096) * 4096 + 128 * MIB
     caps = dict(home=budget,ram=RESTORE_RAM,cpu=CAP["cpu"])
@@ -110,7 +110,7 @@ def restore(api, pair, route, restorer, quote, roster, interval):
                 dict(intent=plan,unit=unit,pid1=pid1,receipt=pin,source=boot,exit=0))
 
 
-def run(mode, interval=ELEVENTH):
+def run(mode, interval=ELEVENTH, pricer=funding):
     state = RT / interval.packet.name
     os.umask(0o077)
     if os.geteuid() != 0 or reference(PRICER)["sha256"] != PRICER_SHA:
@@ -152,7 +152,7 @@ def run(mode, interval=ELEVENTH):
                 result = api["save"](complete,dict(intent=intent,unit=unit,pid1=pid1,receipt=pin,source=boot,exit=0))
                 print(json.dumps(result,sort_keys=True),flush=True)
                 return
-            quote, roster = restore_quote(api,pair,interval)
+            quote, roster = restore_quote(api,pair,interval,pricer)
             result = quote if mode == "quote" else restore(api,pair,route,restorer,quote,roster,interval)
         print(json.dumps(result,sort_keys=True),flush=True)
 

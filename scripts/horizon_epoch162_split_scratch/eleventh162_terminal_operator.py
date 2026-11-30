@@ -18,7 +18,7 @@ PREVIOUS = RT / "epoch162-tenth-replay-20261130-v1/split-v1/HELD_OWNER.json"
 INVOCATION = "00fcdfd1810542dc8bc17301728b5512"
 
 
-def book(mode, reader, *, interval, previous_name, previous_path, invocation, stream_seal):
+def book(mode, reader, *, interval, previous_name, previous_path, invocation, stream_seal, pricer=funding):
     state = RT / reader.PACKET.name
     stream_path = state / "stream-v1"
     if os.geteuid() != 0 or reference(PRICER)["sha256"] != PRICER_SHA:
@@ -44,7 +44,7 @@ def book(mode, reader, *, interval, previous_name, previous_path, invocation, st
                  "different retired terminal read")
             print(json.dumps(pin, sort_keys=True), flush=True)
             return
-        quote, roster = funding(api, dict(source, prior_held=previous), previous=previous_name,
+        quote, roster = pricer(api, dict(source, prior_held=previous), previous=previous_name,
                                 invocation=invocation)
         result = quote
         if mode == "stream":
