@@ -1225,6 +1225,11 @@ pub(super) fn window_266_drained(
             "/var/lib/jetstreamer/horizon266-window-115002263-bridge-terminal-v1/evidence/terminal-evidence.json",
             "7kSP4Ua3n39nQpXxsgTUBtx8YeN2Reg1fvCdXp4ApWhv",
         ),
+        unit if unit == EXTENSION_115013869.unit => (
+            None,
+            "/var/lib/jetstreamer/horizon266-window-115013869-extension-terminal-v1/evidence/terminal-evidence.json",
+            "AkwU15QTVV3SPLkY4d2Vhv8TUo9JwVm5uWnAbqZxRq7N",
+        ),
         unit if unit == EXTENSION_115008107.unit => (
             None,
             "/var/lib/jetstreamer/horizon266-window-115008107-extension-terminal-v1/evidence/terminal-evidence.json",

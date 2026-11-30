@@ -2733,7 +2733,7 @@ fn measure(
         closed_predecessor_266 = Some((rows.remove(index), proof));
     }
     if quote.is_some() && !live_replays.contains_key(&266) {
-        for spec in [&WINDOW_266, &SUCCESSOR_WINDOW_266, &FOLLOWING_WINDOW_266_RETRY, &NEXT_HOURLY_266, &WINDOW_114961313, &WINDOW_114966869, &WINDOW_114971743, &WINDOW_114977106, &WINDOW_114982600, &WINDOW_114988960, &WINDOW_114995346, &BRIDGE_115002263, &EXTENSION_115008107] {
+        for spec in [&WINDOW_266, &SUCCESSOR_WINDOW_266, &FOLLOWING_WINDOW_266_RETRY, &NEXT_HOURLY_266, &WINDOW_114961313, &WINDOW_114966869, &WINDOW_114971743, &WINDOW_114977106, &WINDOW_114982600, &WINDOW_114988960, &WINDOW_114995346, &BRIDGE_115002263, &EXTENSION_115008107, &EXTENSION_115013869] {
             if let Some(index) = rows.iter().position(|row| {
                 row["epoch"] == 266 && row["producer"]["Id"] == spec.unit
             }) && let Some(proof) = focused::window_266_drained(n, spec, Some(&rows[index]))?
