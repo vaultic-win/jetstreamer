@@ -49,7 +49,7 @@ sources = ("stage_73807326.py","funding_73807326.py","price_73807326.py","writer
            "fixture_writer_cutover.py","fixture_73794079.py","qualify_adjacent_hourly170.py")
 if bootstrap == 73814094:
     sources += ("receiver_73814094.py","writer_73814094.py","operator_73814094.py","funding_73814094.py",
-                "price_73814094.py","guard_fixture_73814094.py","hourly170_from_73814094.py",
+                "price_73814094.py","guard_fixture_73814094.py","eighth170_sibling143.py","hourly170_from_73814094.py",
                 "prepare_73814094_bootstrap.py","hourly_73807326_reader_build.py")
 schema = f"horizon-{bootstrap}-joint-qualification-v1"
 
