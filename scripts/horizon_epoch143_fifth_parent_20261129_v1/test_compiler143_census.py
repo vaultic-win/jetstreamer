@@ -27,9 +27,11 @@ def qualification(candidate, scope, quote):
     native=dict(snapshot["native"],Job="",NRestarts="0",KillMode="control-group",Restart="no",TasksMax="256",
                 PrivateNetwork="yes",PrivateMounts="yes",NoNewPrivileges="yes")
     # Use the accepted old launch and substitute only the candidate script path for this isolated fixture.
-    args=list(ticket["argv"])
+    args=[arg.replace("--slice=horizonaudit.slice","--slice=system.slice") for arg in ticket["argv"]]
+    native["ControlGroup"]="/system.slice/"+unit
+    snapshot=dict(snapshot,native=dict(snapshot["native"],ControlGroup=native["ControlGroup"]),operator_seal=scope["operator"])
     args[-2]=scope["script"]["path"]
-    ticket=dict(ticket,argv=args)
+    ticket=dict(ticket,argv=args,operator_seal=scope['operator'])
     seconds=int(next(s.split("=",1)[1] for s in ticket["limits"] if s.startswith("RuntimeMaxSec=")))
     identify=with_globals(api["unit_identity"],run=lambda *args:f"t {seconds*1_000_000}")
     pid,iid,group=identify(unit,native,snapshot,ticket,scope)
@@ -46,14 +48,15 @@ def qualification(candidate, scope, quote):
     whole=dummy(quote)
     limits=(whole["required_home"],whole["required_ram"])
     ordinary=apply(whole,fixture)
-    checks=dict(previous_pid1_binding=(pid,iid,group)==(3005114,"4af7802768014898a52ce268f063881b","/horizonaudit.slice/"+unit),
+    checks=dict(previous_pid1_binding=(pid,iid,group)==(3005114,"4af7802768014898a52ce268f063881b","/system.slice/"+unit),
                 charged_once=ordinary["active"] and not any(ordinary[k] for k in ("additional_ram","additional_home","additional_cpu"))
                     and limits==(whole["required_home"],whole["required_ram"]),
                 actual_idle=api["current"]() is None,ram=rejects(identify,unit,dict(native,MemoryMax="1"),snapshot,ticket,scope),
                 invocation=rejects(identify,unit,dict(native,InvocationID="1"*32),snapshot,ticket,scope),
-                cgroup=rejects(identify,unit,dict(native,ControlGroup="/system.slice/"+unit),snapshot,ticket,scope),
+                cgroup=rejects(identify,unit,dict(native,ControlGroup="/horizonaudit.slice/"+unit),snapshot,ticket,scope),
                 stale_pid=rejects(identify,unit,dict(native,MainPID=str(pid+1)),snapshot,ticket,scope),
                 restart=rejects(identify,unit,dict(native,NRestarts="1"),snapshot,ticket,scope),
+                operator=rejects(identify,unit,native,snapshot,dict(ticket,operator_seal={}),scope),
                 runtime=rejects(with_globals(api["unit_identity"],run=lambda *a:"t 6000000000"),unit,native,snapshot,ticket,scope),
                 foreign_script=rejects(identify,unit,native,snapshot,dict(ticket,argv=args[:-2]+["/bin/false",args[-1]]),scope),
                 prospective_replay=rejects(apply,dummy(quote),fixture,True),
