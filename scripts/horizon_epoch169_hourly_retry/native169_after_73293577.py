@@ -156,16 +156,17 @@ def install():
     return install_native(h.ROOT, WORK, OP, SETTINGS, plan, body, setting, code)
 
 
-def install_native(base, work, operator, settings, plan, body, setting, code):
+def install_native(base, work, operator, settings, plan, body, setting, code, *, version=1):
     h.persist(settings,body,0o400)
     need(reference(settings)==setting,"different native build settings")
-    for directory in (base/"native-build-source-v1",work,work/"out"):
+    stage=base/f"native-build-source-v{version}"
+    for directory in (stage,work,work/"out"):
         directory.mkdir(mode=0o700,exist_ok=True)
         st=directory.lstat()
         need(directory.resolve(strict=True)==directory and st.st_uid==0 and not st.st_mode & 0o077,"unsafe build directory")
-    src=base/"native-build-source-v1/native.py"
+    src=stage/"native.py"
     h.persist(src,code.encode(),0o400)
-    package=seal(operator,{"native.py":(src,0o444)},base/"NATIVE_BUILD_OPERATOR_V1_PLAN.json")
+    package=seal(operator,{"native.py":(src,0o444)},base/f"NATIVE_BUILD_OPERATOR_V{version}_PLAN.json")
     check=json.loads(subprocess.check_output([sys.executable,"-IB",str(operator/"native.py"),"check"],text=True))
     need(check["source_plan"]==setting and check["source_revision"]==plan["source_revision"] and check["operator"]==package,"wrong sealed native operator")
     return dict(operator=package,settings=setting,profile=plan["next_native_build"]["charge"],next=[sys.executable,"-IB",str(operator/"native.py"),"run"])

@@ -19,12 +19,13 @@ BUILD = ROOT / "native-build-v1/COMPLETED.json"
 BUILD_SHA256 = "db8d979b090b01622b3923d9c290f904e643f2dd0d3d3b4e373eeb07a01cd12c"
 OPERATOR = ROOT / "native-build-operator-v1"
 OPERATOR_SHA256 = "e635daa8c2289fbbf1eda0dcf66b3a8438318270d33dd38a9e521d1b0e7c2052"
-SETTINGS = SOURCE.parent / "NATIVE_RETRY_SOURCE_FIXTURE.json"
+VERSION = 2
+SETTINGS = SOURCE.parent / f"NATIVE_RETRY_SOURCE_FIXTURE_V{VERSION}.json"
 
 
 def source_plan(revision):
     git(SOURCE, "merge-base", "--is-ancestor", revision, "origin/account-updates")
-    for filename in (Path(__file__), HERE / "verify_twelfth169_retry.py"):
+    for filename in (Path(__file__), HERE / "verify_twelfth169_retry.py", HERE / "native169_after_73293577.py"):
         need(filename.read_bytes() == git(SOURCE, "show", f"{revision}:{filename.relative_to(SOURCE)}"),
              f"Unpublished retry source {filename.name}")
     predecessors = verified_predecessors()
@@ -44,10 +45,15 @@ def source_plan(revision):
     commands = []
     for row in recipe["command_argv"]:
         argv = [arg.replace(former["source_checkout"], str(SOURCE)) for arg in row]
+        config = []
         if "epoch169_from_73361960" in argv:
-            argv.extend(["--cfg", "epoch169_from_73361960_retry"])
+            config = ["--cfg", "epoch169_from_73361960_retry"]
         if 'feature="epoch169-from-73361960"' in argv:
-            argv.extend(["--cfg", 'feature="epoch169-from-73361960-retry"'])
+            config = ["--cfg", 'feature="epoch169-from-73361960-retry"']
+        if config:
+            need(argv[-2] == "-o" and Path(argv[-1]).parent == Path("/tmp"),
+                 "Native recipe does not end with its pinned output")
+            argv[-2:-2] = config
         commands.append(argv)
     need(len(commands) == 6 and sum("epoch169_from_73361960_retry" in row for row in commands) == 2
          and sum('feature="epoch169-from-73361960-retry"' in row for row in commands) == 2,
@@ -67,8 +73,12 @@ def install(revision, plan):
          "Different previous native build operator")
     body = (json.dumps(plan, indent=2, sort_keys=True) + "\n").encode()
     setting = {"path": str(SETTINGS), "sha256": sha256(body).hexdigest()}
+    work = BASE / f"native-build-v{VERSION}"
+    operator = BASE / f"native-build-operator-v{VERSION}"
     code = operator_source(source.decode(), {
         "BASE": f"Path({str(BASE)!r})",
+        "OP": f"BASE / {operator.name!r}",
+        "WORK": f"BASE / {work.name!r}",
         "STAGE": f"Path({str(ROOT / 'input-prefetch-v3')!r})",
         "SOURCE": f"Path({str(SOURCE)!r})",
         "PLAN": repr(setting),
@@ -85,8 +95,7 @@ def install(revision, plan):
     st = BASE.lstat()
     need(BASE.resolve(strict=True) == BASE and st.st_uid == 0 and not st.st_mode & 0o077,
          "Unsafe retry build root")
-    return install_native(BASE, BASE / "native-build-v1", BASE / "native-build-operator-v1",
-                          SETTINGS, plan, body, setting, code)
+    return install_native(BASE, work, operator, SETTINGS, plan, body, setting, code, version=VERSION)
 
 
 if __name__ == "__main__":
