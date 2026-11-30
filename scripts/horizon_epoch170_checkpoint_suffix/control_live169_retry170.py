@@ -14,6 +14,7 @@ import time
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import derive_retry73794079 as registration
+from retry73794079_launcher import launch_api, read_receiver
 from following_prepare import git, need, read, reference, save
 
 PACKET = Path('/home/sol/.jetstreamer-private/epoch170-73794079-retry-20261129.gIuJbMkD')
@@ -48,6 +49,11 @@ def script(name):
 
 def binding(parents):
     revision = git(HERE.parents[1], 'rev-parse', 'HEAD').decode().strip()
+    actual = parents.price(1)/'deployment-seal-receipt.json'
+    if actual.exists():
+        need(reference(actual)['sha256'] == '83aff4f77ac0773dc2351c9030a7b05ffc5e87618e074128e4a4cbad6b637ec8',
+             'this active registration has a different price seal')
+        revision = 'aa831454c5c0b670fa6a855231f558f676ba0f41'
     return registration.CONTROL / f'CANDIDATE_RETRY_P{parents.price_version+1}_V{parents.writer_version+1}_{revision}.json'
 
 
@@ -172,6 +178,11 @@ def instrument(fixture,bundle,parents):
                             'and booking["peer169"] == peer169 and incumbent_ready(ready,head,peer169,parents)')
         text = text.replace('horizon-170-retry-p75-v106-private-qualification-v1','horizon-170-retry-live169-private-qualification-v1')
     else:
+        text = registration.once(text,'self.original = runpy.run_path(str(plan.OP/"bounded_successor.py"))',
+                                 'self.original = launch_api(self.provider)')
+        begin = text.index('        self.receiver = runpy.run_path(')
+        end = text.index('        self.scope, self.scope_ref',begin)
+        text = text[:begin]+'        self.receiver = read_receiver(P75)\n'+text[end:]
         text = registration.once(text,'cut = proof["native_cutover"]',
             'cut = proof["native_cutover"]\n    NEED(proof["schema"] == "horizon-170-retry-live169-private-qualification-v1"'
             ' and proof["booking"]["peer169"] == proof["epoch169"] and proof["epoch169"]["actor"] == HELD, "unqualified 169 actor")')
