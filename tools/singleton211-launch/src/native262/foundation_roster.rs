@@ -30,6 +30,7 @@ use focused::{
     TRACE_296, V1627_230, WINDOW_114961313, WINDOW_114966869, WINDOW_114971743, WINDOW_114977106, WINDOW_114982600, WINDOW_114988960, WINDOW_114995346,
 };
 mod suffix226;
+mod split227;
 mod vote_boundary;
 mod capitalization271;
 mod extraction271;
@@ -192,6 +193,7 @@ enum Quote {
     Assembly226(Bound),
     Verify226(Bound),
     Holding226(Bound, bool),
+    Split227(Value),
     Holding260(Bound, &'static str),
     Holding288(Bound),
     Accounts288(Bound),
@@ -2575,6 +2577,7 @@ fn measure(
         Some(Quote::Interval141(_)) => 141,
         Some(Quote::FullReplay(full)) => full.epoch,
         Some(Quote::Suffix226(_) | Quote::Suffix226Preview | Quote::Assembly226(_) | Quote::Verify226(_) | Quote::Delivery226(_) | Quote::Holding226(..)) => 226,
+        Some(Quote::Split227(_)) => 227,
         Some(Quote::Holding288(_) | Quote::Accounts288(_) | Quote::Stream288(_) | Quote::TailBootstrap288(_) | Quote::TailReplay288(_)) => 288,
         Some(Quote::Delivery252) => 252,
         Some(Quote::Delivery261(_)) => 261,
@@ -2925,6 +2928,7 @@ fn measure(
         units::parse_cpu_list(match epoch {
         226 if matches!(&quote, Some(Quote::Holding226(..))) => holding226::CPUS,
         226 => "16-23",
+        227 => split227::CPUS,
         230 => match &quote {
             Some(Quote::AdjacentIntake230(_) | Quote::SuccessorIntake230(_)) => "48",
             Some(Quote::FollowingIntake230(_) | Quote::FollowingPoh230(_) | Quote::ClosedPoh230(_)) => FOLLOWING_230_CPU,
@@ -2959,10 +2963,12 @@ fn measure(
         })?
     };
     let cpu_width = if copy_230 || verify_230 || next_266 || bootstrap_263 || tail_bootstrap_288 || verify_266_overlap { 1 } else if private_141.is_some() { 3 }
+        else if epoch == 227 { 9 }
         else if tail_build_271 || tail_custody_271 || matches!(&quote, Some(Quote::Holding226(..) | Quote::Holding260(..) | Quote::Holding288(_) | Quote::Accounts288(_) | Quote::Stream288(_))) { 2 } else { 8 };
     let cpus = units::affinity_width(&json!({"cpu_affinity":selected}), cpu_width)?;
     let private_exclusive = private_141.as_ref().map(interval141::Candidate::exclusive).transpose()?;
     let assembly_exclusive = units::parse_cpu_list(assembly226::EXCLUSIVE)?;
+    let split_227_exclusive = units::parse_cpu_list(split227::EXCLUSIVE)?;
     let delivery_226_exclusive = units::parse_cpu_list(delivery226::EXCLUSIVE)?;
     let delivery_260_exclusive = units::parse_cpu_list(delivery260::EXCLUSIVE)?;
     let delivery_262_exclusive = units::parse_cpu_list(delivery262::EXCLUSIVE)?;
@@ -2987,6 +2993,10 @@ fn measure(
         .then(capitalization271::exclusive)
         .transpose()?;
     let exclusive = match &quote {
+        Some(Quote::Split227(_)) => {
+            replay296::verify_cpu_group(split227::CPUS, &split_227_exclusive)?;
+            &split_227_exclusive
+        }
         Some(Quote::Assembly226(_) | Quote::Verify226(_)) => {
             replay296::verify_cpu_group("14,16-23", &assembly_exclusive)?;
             &assembly_exclusive
@@ -3547,7 +3557,7 @@ fn measure(
     let overlap_266_disk = active_overlap_266.as_ref().map_or(0, |_| window266_next::OVERLAP_RECEIPTS);
     let interval_141_disk = active_interval_141.len() as u64 * interval141::DISK;
     let shares_suffix = copy_230 || verify_230 || following_replay_230 || next_266 || tail_bootstrap_288 || tail_replay_288
-        || matches!(&quote, Some(Quote::Restore263(_) | Quote::Extension266Preview(_) | Quote::FullReplay(FullReplayQuote {epoch: 263, ..})))
+        || matches!(&quote, Some(Quote::Split227(_) | Quote::Restore263(_) | Quote::Extension266Preview(_) | Quote::FullReplay(FullReplayQuote {epoch: 263, ..})))
         || matches!(&quote, Some(Quote::Focused(scope, _))
             if bridge_windows.contains(&scope.unit) || scope.epoch == 266)
         || live_replays.get(&230).is_some_and(|replay| {
@@ -3583,6 +3593,10 @@ fn measure(
         )?)?,
     )?;
     let (candidate_disk, candidate) = match &quote {
+        Some(Quote::Split227(_)) => (
+            split227::HOME_BYTES,
+            capacity::add(split227::PRODUCER_MEMORY, split227::GUARD_MEMORY)?,
+        ),
         Some(Quote::Interval141(_)) => private_141.as_ref().context("private 141 inputs")?.resources()?,
         Some(Quote::FullReplay(quote)) => (
             capacity::add(quote.working_disk, DISK_RECEIPTS)?,
@@ -3797,6 +3811,7 @@ fn measure(
         226 if matches!(&quote, Some(Quote::Verify226(_))) => assembly226::VERIFY_SCHEMA,
         226 if matches!(&quote, Some(Quote::Delivery226(_))) => delivery226::schema(staged_226_candidate),
         226 => "foundation-epoch226-suffix-roster-binding-v1",
+        227 => split227::SCHEMA,
         260 if delivery_260 => delivery260::SCHEMA,
         260 if matches!(&quote, Some(Quote::Holding260(..))) => holding260::SCHEMA,
         262 if matches!(&quote, Some(Quote::Delivery262(_))) => delivery262::SCHEMA,
@@ -3932,6 +3947,9 @@ fn measure(
         "active_replay_296_registration":live_replays.get(&296).map(|replay| &replay.reference)});
     if let Some(candidate) = &private_141 {
         evidence["private_interval_141_candidate"] = candidate.inputs.clone();
+    }
+    if let Some(Quote::Split227(prepared)) = &quote {
+        evidence["epoch227_split_comparison_quote"] = split227::quote(prepared, disk_floor)?;
     }
     if let Some(Quote::Holding226(crypto, restore)) = &quote {
         let unit = if *restore { holding226::RESTORE_UNIT } else { holding226::UNIT };
@@ -4566,7 +4584,8 @@ pub fn run() -> Result<()> {
             if matches!(
                 flag.to_str(),
                 Some(
-                    "--full-replay-quote"
+                    "--split227-replay-quote"
+                        | "--full-replay-quote"
                         | "--full256-quote"
                         | "--full258-quote"
                         | "--full260-quote"
@@ -4756,6 +4775,8 @@ pub fn run() -> Result<()> {
         return Ok(());
     }
     let result = match command.as_deref() {
+        Some(flag) if flag == "--split227-replay-quote" => split227::inputs()
+            .and_then(|inputs| measure(&mut native, None, Some(Quote::Split227(inputs)))),
         Some(flag) if flag == "--full-replay-quote" => full_replay_quote()
             .and_then(|quote| measure(&mut native, None, Some(Quote::FullReplay(quote)))),
         Some(flag) if flag == "--full256-quote" => replay256::quote()
