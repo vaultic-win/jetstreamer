@@ -132,7 +132,7 @@ def cases(whole, peer, rules, reporter, head, contract, *, observed_fleet=None):
 
 
 def seventh162_assignment(booking, row, handoff, ordinal="seventh"):
-    need(ordinal in ("seventh","eighth","ninth","tenth","eleventh"), "unregistered 162 checkpoint")
+    need(ordinal in ("seventh","eighth","ninth","tenth","eleventh","twelfth"), "unregistered 162 checkpoint")
     prefix = ordinal+"162_"
     unit = read(handoff[prefix+"interface"])["unit"]
     protected = handoff["protected_private_assignments"].get(unit)
