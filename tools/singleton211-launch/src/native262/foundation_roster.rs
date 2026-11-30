@@ -2013,10 +2013,11 @@ pub(super) struct Controller<'a> {
 }
 
 impl Controller<'_> {
-    fn check(&self, n: &mut Native, restore_263: bool) -> Result<Value> {
-        let epoch = if restore_263 { 263 } else { 262 };
+    fn check(&self, n: &mut Native, restore_263: bool, extraction_event: bool) -> Result<Value> {
+        let extraction = extraction_event && self.unit == extraction271::QUOTE_UNIT && !self.held;
+        let epoch = if extraction { 271 } else if restore_263 { 263 } else { 262 };
         ensure!(
-            self.unit.starts_with(&format!("horizon-native{epoch}-controller-"))
+            (extraction || self.unit.starts_with(&format!("horizon-native{epoch}-controller-")))
                 && self.unit.ends_with(".service")
                 && self
                     .unit
@@ -2030,10 +2031,12 @@ impl Controller<'_> {
         ensure!(
             row["Type"] == "exec"
                 && text(&row, "MainPID")?.parse::<u32>()? == std::process::id()
-                && (!restore_263 || row["AllowedCPUs"] == "6"),
+                && (!restore_263 || row["AllowedCPUs"] == "6")
+                && (!extraction || row["AllowedCPUs"] == extraction271::QUOTE_CPU),
             "epoch {epoch} capacity checker does not match the booked main process and CPUs"
         );
-        live::finite_owner(&row, self.unit, self.invocation, CONTROLLER_MEMORY)?;
+        let cap = if extraction { extraction271::QUOTE_MEMORY } else { CONTROLLER_MEMORY };
+        live::finite_owner(&row, self.unit, self.invocation, cap)?;
         Ok(row)
     }
 }
@@ -2644,9 +2647,10 @@ fn measure(
     }
     let restore_263 = matches!(&quote, Some(Quote::Restore263(_)));
     let launch_fit_263 = restore_263 && controller.is_some();
+    let extraction_event = matches!(&quote, Some(Quote::Extraction271(_))) && controller.is_some();
     let controller_owner = controller
         .as_ref()
-        .map(|c| c.check(n, launch_fit_263))
+        .map(|c| c.check(n, launch_fit_263, extraction_event))
         .transpose()?;
     let held = if controller.as_ref().is_some_and(|c| c.held) {
         Some(held_owner(n, launch_fit_263)?)
@@ -3246,7 +3250,7 @@ fn measure(
         );
     }
     if let (Some(controller), Some(prior)) = (&controller, &controller_owner) {
-        live::same_owner(prior, &controller.check(n, launch_fit_263)?)?;
+        live::same_owner(prior, &controller.check(n, launch_fit_263, extraction_event)?)?;
     }
     if let Some((prior, start)) = &held {
         let (after, new_start) = held_owner(n, launch_fit_263)?;
@@ -3429,7 +3433,12 @@ fn measure(
             capitalization271::CANDIDATE_MEMORY,
         ),
         Some(Quote::VerificationTailBuild271(_)) => (BUILD_271_DISK, BUILD_271_MEMORY),
-        Some(Quote::Extraction271(candidate)) => candidate.resources()?,
+        Some(Quote::Extraction271(candidate)) => {
+            let (bytes, memory) = candidate.resources()?;
+            let control = controller.as_ref().filter(|c| c.unit == extraction271::QUOTE_UNIT)
+                .map_or(0, |_| extraction271::QUOTE_MEMORY);
+            (bytes, capacity::add(memory, control)?)
+        },
         Some(Quote::VerificationTailReplay271(_)) => (
             capacity::add(capitalization271::TAIL_REPLAY_DISK, capitalization271::TAIL_REPLAY_RECEIPTS)?,
             capitalization271::CANDIDATE_MEMORY,
@@ -4277,6 +4286,7 @@ pub fn run() -> Result<()> {
         {
             None
         }
+        Some(flag) if flag == "--extraction271-event" => Some(extraction271::QUOTE_UNIT.to_owned()),
         Some(flag) if flag == "--as-controller" || flag == "--restore263-launch-fit" || flag == "--restore263-first-fire" || flag == "--restore263-run" => Some(
             args.next()
                 .context("controller unit")?
@@ -4422,6 +4432,12 @@ pub fn run() -> Result<()> {
         }
         Some(flag) if flag == "--tail271-build-quote" => verification_tail_build_271()
             .and_then(|witness| measure(&mut native, None, Some(Quote::VerificationTailBuild271(witness)))),
+        Some(flag) if flag == "--extraction271-event" => {
+            let controller = controller.context("epoch 271 event needs its booked quote service")?;
+            controller.check(&mut native, false, true)
+                .and_then(|_| extraction271::prepare(&mut native))
+                .and_then(|candidate| measure(&mut native, Some(controller), Some(Quote::Extraction271(candidate))))
+        }
         Some(flag) if flag == "--extraction271-quote" => extraction271::prepare(&mut native)
             .and_then(|candidate| measure(&mut native, None, Some(Quote::Extraction271(candidate)))),
         Some(flag) if flag == "--tail271-replay-quote" => capitalization271::tail_replay_predecessor(&mut native)

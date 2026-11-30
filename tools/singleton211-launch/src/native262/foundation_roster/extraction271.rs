@@ -3,6 +3,9 @@ use super::*;
 
 pub(super) const SCHEMA: &str = "foundation-epoch271-private-extraction-roster-v1";
 pub(super) const UNIT: &str = "foundation-271-private-prefix-extraction-v1.service";
+pub(super) const QUOTE_UNIT: &str = "foundation-271-extraction-quote-v1.service";
+pub(super) const QUOTE_CPU: &str = "104";
+pub(super) const QUOTE_MEMORY: u64 = 512 << 20;
 pub(super) const MEMORY: u64 = 128 << 30;
 pub(super) const RECEIPTS: u64 = 256 << 20;
 const ENCODE_GROWTH_ALLOWANCE: u64 = 16 << 30;
