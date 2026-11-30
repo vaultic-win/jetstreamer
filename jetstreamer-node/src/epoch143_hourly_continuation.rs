@@ -140,6 +140,28 @@ const FIFTH: HourlyScope = HourlyScope {
     output_archive: "epoch-143-through-61818362.jet",
 };
 
+const SIXTH: HourlyScope = HourlyScope {
+    bootstrap_slot: FIFTH.terminal_slot,
+    terminal_slot: 61_819_933,
+    bootstrap_hash: FIFTH.terminal_hash,
+    terminal_hash: "GEFRxDwbhUyaUrr8VNnv3doxPkXG6HEEcR7qYSnXPYqY",
+    snapshot: "snapshot-61818362-8KBaz3kPazQ7DtjFp9ppYQBLoGCST42KaMquSQN9FSnT.tar.zst",
+    snapshot_bytes: 2_398_454_039,
+    snapshot_generation: 1_634_786_434_962_169,
+    snapshot_crc32c: "mBRz3A==",
+    snapshot_md5: "vF5fi1BLYIBbAXqidR7ZcQ==",
+    prefix_schema: "horizon-143-private-fifth-hourly-independent-acceptance-v1",
+    prefix_invocation: "f88b3f1e2b1c48aeb4bc9e290f3fec60",
+    prefix_archive: "/home/sol/.jetstreamer-private/epoch143-fifth-hourly-20261129-v1/epoch-143-through-61818362.jet",
+    prefix_start: FIFTH.bootstrap_slot + 1,
+    run: "/home/sol/.jetstreamer-private/epoch143-sixth-hourly-20261130-v1",
+    unit: "horizon-qualify-143-sixth-hourly-20261130-v1.service",
+    plan_schema: "horizon-143-private-sixth-hourly-native-plan-v1",
+    plan_argument: "--epoch143-sixth-hourly-plan=",
+    digest_argument: "--epoch143-sixth-hourly-plan-sha256=",
+    output_archive: "epoch-143-through-61819933.jet",
+};
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Plan {
@@ -181,7 +203,7 @@ pub(super) fn parse(args: &[String]) -> Result<(&'static HourlyScope, Evidence),
             "expected 143 PRIVATE_ROOT --verify and the exact hourly plan and digest flags".into(),
         );
     };
-    let scope = [&SECOND, &THIRD, &FOURTH, &FIFTH]
+    let scope = [&SECOND, &THIRD, &FOURTH, &FIFTH, &SIXTH]
         .into_iter()
         .find(|scope| root == scope.run)
         .ok_or("unexpected epoch 143 hourly command")?;
@@ -547,6 +569,36 @@ mod tests {
         assert!(parse(&args).is_err());
         args[4] = format!("{}{digest}", FIFTH.digest_argument);
         args[1] = FOURTH.run.into();
+        assert!(parse(&args).is_err());
+    }
+
+    #[test]
+    fn sixth_interval_binds_its_own_plan_and_the_fifth_terminal() {
+        let digest = "d".repeat(64);
+        let mut args = [
+            "143".to_string(),
+            SIXTH.run.into(),
+            "--verify".into(),
+            format!("{}{}", SIXTH.plan_argument, "/run/epoch143/plan.json"),
+            format!("{}{digest}", SIXTH.digest_argument),
+        ];
+        let (scope, _) = parse(&args).unwrap();
+        let plan = scope.qualification();
+        assert_eq!(plan.replay_start, 61_818_363);
+        assert_eq!(plan.output_slot_start, plan.replay_start);
+        assert_eq!(plan.end_inclusive, 61_819_933);
+        assert_eq!(scope.bootstrap_hash, FIFTH.terminal_hash);
+        assert_eq!(
+            Path::new(scope.prefix_archive),
+            Path::new(FIFTH.run).join(FIFTH.output_archive)
+        );
+        args[3] = format!("{}{}", FIFTH.plan_argument, "/run/epoch143/plan.json");
+        assert!(parse(&args).is_err());
+        args[3] = format!("{}{}", SIXTH.plan_argument, "/run/epoch143/plan.json");
+        args[4] = format!("{}{digest}", FIFTH.digest_argument);
+        assert!(parse(&args).is_err());
+        args[4] = format!("{}{digest}", SIXTH.digest_argument);
+        args[1] = FIFTH.run.into();
         assert!(parse(&args).is_err());
     }
 }

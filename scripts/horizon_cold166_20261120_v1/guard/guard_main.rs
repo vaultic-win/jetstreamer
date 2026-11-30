@@ -60,12 +60,12 @@ struct Plan {
     // Malformed proof fields must trip the bound stop path, never escape during Plan decoding.
     #[serde(default)]
     data_fulfillment: Option<Value>,
-    #[cfg(any(feature = "epoch143-fifth-hourly", feature = "epoch162-eleventh-hourly", feature = "epoch162-twelfth-hourly", feature = "epoch162-thirteenth-hourly", feature = "epoch169-from-73314141", feature = "epoch169-from-73320933", feature = "epoch169-from-73327837", feature = "epoch170-from-73794079-physical"))]
+    #[cfg(any(feature = "epoch143-fifth-hourly", feature = "epoch143-sixth-hourly", feature = "epoch162-eleventh-hourly", feature = "epoch162-twelfth-hourly", feature = "epoch162-thirteenth-hourly", feature = "epoch169-from-73314141", feature = "epoch169-from-73320933", feature = "epoch169-from-73327837", feature = "epoch170-from-73794079-physical"))]
     #[serde(default)]
     archive_inventory: Option<ArchiveInventoryPin>,
 }
 
-#[cfg(any(feature = "epoch143-fifth-hourly", feature = "epoch162-eleventh-hourly", feature = "epoch162-twelfth-hourly", feature = "epoch162-thirteenth-hourly", feature = "epoch169-from-73314141", feature = "epoch169-from-73320933", feature = "epoch169-from-73327837", feature = "epoch170-from-73794079-physical"))]
+#[cfg(any(feature = "epoch143-fifth-hourly", feature = "epoch143-sixth-hourly", feature = "epoch162-eleventh-hourly", feature = "epoch162-twelfth-hourly", feature = "epoch162-thirteenth-hourly", feature = "epoch169-from-73314141", feature = "epoch169-from-73320933", feature = "epoch169-from-73327837", feature = "epoch170-from-73794079-physical"))]
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ArchiveInventoryPin {
@@ -73,7 +73,7 @@ struct ArchiveInventoryPin {
     sha256: String,
 }
 
-#[cfg(any(feature = "epoch143-fifth-hourly", feature = "epoch162-eleventh-hourly", feature = "epoch162-twelfth-hourly", feature = "epoch162-thirteenth-hourly", feature = "epoch169-from-73314141", feature = "epoch169-from-73320933", feature = "epoch169-from-73327837", feature = "epoch170-from-73794079-physical"))]
+#[cfg(any(feature = "epoch143-fifth-hourly", feature = "epoch143-sixth-hourly", feature = "epoch162-eleventh-hourly", feature = "epoch162-twelfth-hourly", feature = "epoch162-thirteenth-hourly", feature = "epoch169-from-73314141", feature = "epoch169-from-73320933", feature = "epoch169-from-73327837", feature = "epoch170-from-73794079-physical"))]
 fn ready_archive_floor(inventory: &Value) -> Result<u64> {
     ensure!(
         inventory["schema"] == "jetstreamer-horizon-r2-inventory-v1"
@@ -104,7 +104,7 @@ fn ready_archive_floor(inventory: &Value) -> Result<u64> {
     u64::try_from((2 * bytes).div_ceil(u128::from(count))).context("archive reserve overflow")
 }
 
-#[cfg(all(test, any(feature = "epoch143-fifth-hourly", feature = "epoch162-eleventh-hourly", feature = "epoch162-twelfth-hourly", feature = "epoch162-thirteenth-hourly", feature = "epoch169-from-73314141", feature = "epoch169-from-73320933", feature = "epoch169-from-73327837", feature = "epoch170-from-73794079-physical")))]
+#[cfg(all(test, any(feature = "epoch143-fifth-hourly", feature = "epoch143-sixth-hourly", feature = "epoch162-eleventh-hourly", feature = "epoch162-twelfth-hourly", feature = "epoch162-thirteenth-hourly", feature = "epoch169-from-73314141", feature = "epoch169-from-73320933", feature = "epoch169-from-73327837", feature = "epoch170-from-73794079-physical")))]
 #[test]
 fn century_reserve_counts_each_ready_pair_once() {
     let fingerprint = "a".repeat(64);
@@ -129,7 +129,7 @@ fn century_reserve_counts_each_ready_pair_once() {
     assert!(ready_archive_floor(&wrong_count).is_err());
 }
 
-#[cfg(any(feature = "epoch143-fifth-hourly", feature = "epoch162-eleventh-hourly", feature = "epoch162-twelfth-hourly", feature = "epoch162-thirteenth-hourly", feature = "epoch169-from-73314141", feature = "epoch169-from-73320933", feature = "epoch169-from-73327837", feature = "epoch170-from-73794079-physical"))]
+#[cfg(any(feature = "epoch143-fifth-hourly", feature = "epoch143-sixth-hourly", feature = "epoch162-eleventh-hourly", feature = "epoch162-twelfth-hourly", feature = "epoch162-thirteenth-hourly", feature = "epoch169-from-73314141", feature = "epoch169-from-73320933", feature = "epoch169-from-73327837", feature = "epoch170-from-73794079-physical"))]
 fn accepted_inventory_floor(plan: &Plan, read_evidence: impl FnOnce(&Path) -> Result<Vec<u8>>) -> Result<u64> {
     let pin = plan.archive_inventory.as_ref().context("missing accepted archive inventory")?;
     let root = Path::new("/var/lib/jetstreamer/horizon_runtime_data");
@@ -745,6 +745,9 @@ fn supported_unit(plan: &Plan) -> bool {
     if plan.unit == "horizon-qualify-143-fifth-hourly-20261129-v1.service" {
         return cfg!(feature = "epoch143-fifth-hourly");
     }
+    if plan.unit == "horizon-qualify-143-sixth-hourly-20261130-v1.service" {
+        return cfg!(feature = "epoch143-sixth-hourly");
+    }
     if plan.unit == "horizon-qualify-162-third-replay-20261128-v1.service" {
         return cfg!(feature = "epoch162-third-hourly");
     }
@@ -907,6 +910,7 @@ fn validate_plan(plan: &Plan) -> Result<()> {
     feature = "epoch143-third-hourly",
     feature = "epoch143-fourth-hourly",
     feature = "epoch143-fifth-hourly",
+    feature = "epoch143-sixth-hourly",
     feature = "epoch162-second-hourly",
     feature = "epoch162-second-retry",
     feature = "epoch162-second-reserved",
@@ -1334,7 +1338,11 @@ fn validate_checkpoint_scope(plan: &Plan) -> Result<()> {
         }
         #[cfg(feature = "epoch143-fifth-hourly")]
         "horizon-qualify-143-fifth-hourly-20261129-v1.service" => {
-            fifth_143_limits(plan, read_private)?
+            hourly_143_limits(plan, read_private)?
+        }
+        #[cfg(feature = "epoch143-sixth-hourly")]
+        "horizon-qualify-143-sixth-hourly-20261130-v1.service" => {
+            hourly_143_limits(plan, read_private)?
         }
         #[cfg(feature = "epoch143-second-hourly")]
         "horizon-qualify-143-second-hourly-20261128-v1.service"
@@ -1562,22 +1570,30 @@ fn validate_checkpoint_scope(plan: &Plan) -> Result<()> {
     validate_checkpoint_limits(plan, worker_root, receipts, minimum_floor, maximum_tree_bytes)
 }
 
-#[cfg(feature = "epoch143-fifth-hourly")]
-fn fifth_143_limits(
+#[cfg(any(feature = "epoch143-fifth-hourly", feature = "epoch143-sixth-hourly"))]
+fn hourly_143_limits(
     plan: &Plan,
     read_evidence: impl FnOnce(&Path) -> Result<Vec<u8>>,
 ) -> Result<(&'static str, &'static str, u64, u64)> {
     const CAP: u64 = 60 << 30;
     ensure!(
         plan.maximum_root_physical_bytes == Some(CAP),
-        "epoch 143 fifth hourly replay requires its 60 GiB guard cap"
+        "epoch 143 hourly replay requires its 60 GiB guard cap"
     );
-    Ok((
-        "/home/sol/.jetstreamer-private/epoch143-fifth-hourly-20261129-v1",
-        "/var/lib/jetstreamer/horizon_runtime_data/epoch143-fifth-hourly-20261129-v1/guard-receipts",
-        accepted_inventory_floor(plan, read_evidence)?,
-        CAP,
-    ))
+    let (root, receipts) = match plan.unit.as_str() {
+        #[cfg(feature = "epoch143-fifth-hourly")]
+        "horizon-qualify-143-fifth-hourly-20261129-v1.service" => (
+            "/home/sol/.jetstreamer-private/epoch143-fifth-hourly-20261129-v1",
+            "/var/lib/jetstreamer/horizon_runtime_data/epoch143-fifth-hourly-20261129-v1/guard-receipts",
+        ),
+        #[cfg(feature = "epoch143-sixth-hourly")]
+        "horizon-qualify-143-sixth-hourly-20261130-v1.service" => (
+            "/home/sol/.jetstreamer-private/epoch143-sixth-hourly-20261130-v1",
+            "/var/lib/jetstreamer/horizon_runtime_data/epoch143-sixth-hourly-20261130-v1/guard-receipts",
+        ),
+        _ => anyhow::bail!("different epoch 143 hourly guard unit"),
+    };
+    Ok((root, receipts, accepted_inventory_floor(plan, read_evidence)?, CAP))
 }
 
 #[cfg(feature = "root-budget-fd")]
@@ -1686,6 +1702,17 @@ fn fourth_hourly_143_guard_requires_its_own_tree_and_cap() {
 #[cfg(all(test, feature = "epoch143-fifth-hourly"))]
 #[test]
 fn fifth_hourly_143_guard_requires_its_own_tree_and_receipts() {
+    exercise_hourly_143_guard("fifth-hourly-20261129-v1");
+}
+
+#[cfg(all(test, feature = "epoch143-sixth-hourly"))]
+#[test]
+fn sixth_hourly_143_guard_requires_its_own_tree_and_receipts() {
+    exercise_hourly_143_guard("sixth-hourly-20261130-v1");
+}
+
+#[cfg(all(test, any(feature = "epoch143-fifth-hourly", feature = "epoch143-sixth-hourly")))]
+fn exercise_hourly_143_guard(interval: &str) {
     let digest = "a".repeat(64);
     let entries: Vec<_> = (101..=200).map(|epoch| {
         if epoch == 143 {
@@ -1702,7 +1729,7 @@ fn fifth_hourly_143_guard_requires_its_own_tree_and_receipts() {
     let path = "/var/lib/jetstreamer/horizon_runtime_data/root-test/AUTHENTICATED_DELIVERY_INVENTORY.json";
     let check = |value| {
         let plan: Plan = serde_json::from_value(value).unwrap();
-        let (root, receipts, floor, cap) = fifth_143_limits(&plan, |requested| {
+        let (root, receipts, floor, cap) = hourly_143_limits(&plan, |requested| {
             ensure!(requested == Path::new(path), "different test inventory");
             Ok(inventory.clone())
         })?;
@@ -1710,10 +1737,10 @@ fn fifth_hourly_143_guard_requires_its_own_tree_and_receipts() {
     };
     let plan = json!({
         "schema":"jetstreamer-horizon-standalone-guard-plan-v1",
-        "unit":"horizon-qualify-143-fifth-hourly-20261129-v1.service",
+        "unit":format!("horizon-qualify-143-{interval}.service"),
         "filesystem":"/home/sol",
-        "worker_root":"/home/sol/.jetstreamer-private/epoch143-fifth-hourly-20261129-v1",
-        "receipt_directory":"/var/lib/jetstreamer/horizon_runtime_data/epoch143-fifth-hourly-20261129-v1/guard-receipts",
+        "worker_root":format!("/home/sol/.jetstreamer-private/epoch143-{interval}"),
+        "receipt_directory":format!("/var/lib/jetstreamer/horizon_runtime_data/epoch143-{interval}/guard-receipts"),
         "invocation_id":"1234567890abcdef1234567890abcdef",
         "archive_inventory":{"path":path,"sha256":sha(&inventory)},
         "minimum_free_bytes":190_000_000_000_u64,
@@ -2116,6 +2143,7 @@ fn run() -> Result<()> {
         feature = "epoch143-third-hourly",
         feature = "epoch143-fourth-hourly",
         feature = "epoch143-fifth-hourly",
+    feature = "epoch143-sixth-hourly",
         feature = "epoch162-second-hourly",
         feature = "epoch162-second-retry",
         feature = "epoch162-second-reserved",
@@ -2183,6 +2211,7 @@ fn run() -> Result<()> {
         feature = "epoch143-third-hourly",
         feature = "epoch143-fourth-hourly",
         feature = "epoch143-fifth-hourly",
+    feature = "epoch143-sixth-hourly",
         feature = "epoch162-second-hourly",
         feature = "epoch162-second-retry",
         feature = "epoch162-second-reserved",
@@ -2851,7 +2880,7 @@ mod tests {
             maximum_worker_vmas: 3_500_000,
             maximum_root_physical_bytes: None,
             native_main: None,
-            #[cfg(any(feature = "epoch143-fifth-hourly", feature = "epoch162-eleventh-hourly", feature = "epoch162-twelfth-hourly", feature = "epoch162-thirteenth-hourly", feature = "epoch169-from-73314141", feature = "epoch169-from-73320933", feature = "epoch169-from-73327837", feature = "epoch170-from-73794079-physical"))]
+            #[cfg(any(feature = "epoch143-fifth-hourly", feature = "epoch143-sixth-hourly", feature = "epoch162-eleventh-hourly", feature = "epoch162-twelfth-hourly", feature = "epoch162-thirteenth-hourly", feature = "epoch169-from-73314141", feature = "epoch169-from-73320933", feature = "epoch169-from-73327837", feature = "epoch170-from-73794079-physical"))]
             archive_inventory: None,
             data_fulfillment: None,
             receipt_directory: "/sealed/receipts".into(),
