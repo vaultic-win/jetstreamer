@@ -124,7 +124,7 @@ def prepare(install):
         from closed_successor import persist
         for name,(raw,_) in files.items():
             persist(stage/name,raw)
-        pin = seal(DEST,[(name,stage/name,mode) for name,(_,mode) in files.items()],CONTROL/'OBSERVER_PLAN.json')
+        pin = seal(DEST,{name:(stage/name,mode) for name,(_,mode) in files.items()},CONTROL/'OBSERVER_PLAN.json')
         need(retry.registration.read_package(DEST,pin['sha256']) == files,'sealed receiver mismatch')
         return save(CONTROL/'OBSERVER_QA.json',dict(evidence,revision=revision,package=pin))
 
