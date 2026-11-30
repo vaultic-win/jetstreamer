@@ -22,6 +22,7 @@ TITLE = "Foundation · Epochs 201–300"
 AWS = "/home/linuxbrew/.linuxbrew/bin/aws"
 GENT = "/home/ubuntu/.cargo/bin/gent"
 PUBLISHER_STATE = Path("/var/lib/jetstreamer/horizon-foundation-gent-dashboard-v1")
+PUBLISHER_RUNTIME = Path("/run/gent-foundation-dashboard")
 GRANT = WORKSPACE / "foundation-gent-dashboard/grant.json"
 BOARD = "d8fe5c0e-93d6-8cca-8f97-0804a224ca5c"
 RENDERER = Path(__file__).resolve().parents[2] / ".codex/skills/horizon-r2/scripts/render_dashboard.py"
@@ -208,11 +209,22 @@ def project(fleet, observer, inventory, listing):
     }
 
 
-def gent(action, extra=(), document=None):
+def gent(action, extra=()):
     command = ["/usr/sbin/runuser", "-u", "ubuntu", "--", GENT, "--json",
                "dashboard", action, BOARD, "--grant", str(GRANT), *extra]
     env = {key: value for key, value in os.environ.items() if not key.startswith(("HORIZON_", "AWS_"))}
-    return json.loads(subprocess.check_output(command, input=document, env=env, timeout=30))
+    return json.loads(subprocess.check_output(command, env=env, timeout=30))
+
+
+def update(document, revision):
+    owner = GRANT.stat()
+    with NamedTemporaryFile(dir=PUBLISHER_RUNTIME, suffix=".html") as temporary:
+        temporary.write(document)
+        temporary.flush()
+        os.fchmod(temporary.fileno(), 0o400)
+        os.fchown(temporary.fileno(), owner.st_uid, owner.st_gid)
+        return gent("update", ("--expected-revision", str(revision),
+                               "--html-file", temporary.name))
 
 
 def validate_board(result):
@@ -231,8 +243,7 @@ def publish(document, fleet_sha):
             raise ValueError("A newer accepted sample superseded this dashboard render")
         revision = current["revision"]
         try:
-            changed = gent("update", ("--expected-revision", str(revision),
-                                       "--html-file", "/dev/stdin"), document)
+            changed = update(document, revision)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
             changed = None
         current = validate_board(gent("get"))
