@@ -31,10 +31,14 @@ GUARD_RECIPE = dict(path=str(route.PREVIOUS.parent / "physical-guard-qualificati
                     sha256="9111be48bc11d451f5f3f483eb4d523446367fe239ae1a84fbb7d6a5f4e25492")
 COMBINED_RECIPE = dict(path=str(route.ROOT / "static-v1/BUILD.json"),
                        sha256="26fcfd50144674aaab6134614f0ad43ae30705b16765e43a3f8214cd8f7a5a82")
+SEVENTH_RECIPE = dict(path=str(route.ROOT.with_name("epoch170-from-73807326-ram-20261130-v1") / "static-v1/BUILD.json"),
+                      sha256="6d16a06957fec0d664fa5c3b33fe3a94920498eb08b6cfc68209158b6c49e111")
 M = 1 << 20
 
 
 def recipe_refs():
+    if route.SLOTS[0] == 73_814_094:
+        return SEVENTH_RECIPE, SEVENTH_RECIPE
     if route.SLOTS[0] == 73_807_326:
         return COMBINED_RECIPE, COMBINED_RECIPE
     return GATE_RECIPE, GUARD_RECIPE
@@ -44,8 +48,9 @@ def recipe():
     gate_ref, guard_ref = recipe_refs()
     gate, guard = read(gate_ref), read(guard_ref)
     if gate_ref == guard_ref:
-        need(gate["recipe"] == GATE_RECIPE and gate["guard_recipe"] == GUARD_RECIPE
-             and gate["schema"] == "horizon-170-73800728-native-build-v1" and gate["source_pair"] == route.prior.PAIR,
+        expected = (COMBINED_RECIPE, COMBINED_RECIPE) if gate_ref == SEVENTH_RECIPE else (GATE_RECIPE, GUARD_RECIPE)
+        need((gate["recipe"], gate["guard_recipe"]) == expected
+             and gate["schema"] == f"horizon-170-{route.prior.SLOTS[0]}-native-build-v1" and gate["source_pair"] == route.prior.PAIR,
              "different predecessor build lineage")
     else:
         need(guard["previous_recipe"] == gate_ref, "different prior gate recipe")
@@ -63,11 +68,11 @@ def recipe():
         combined = gate_ref == guard_ref
         slot = route.SLOTS[0]
         if gate_build:
-            old = "epoch170_from_73800728" if combined else "epoch170_from_73794079"
+            old = f"epoch170_from_{route.prior.SLOTS[0]}" if combined else "epoch170_from_73794079"
             need(flags == ["epoch170_continuation", old], "foreign gate route")
             command[command.index(old)] = f"epoch170_from_{slot}"
         else:
-            old = 'feature="epoch170-from-73800728"'
+            old = f'feature="epoch170-from-{route.prior.SLOTS[0]}"' if combined else None
             common = ['feature="root-budget-fd"', 'feature="epoch170-checkpoint-continuation"',
                       'feature="epoch170-from-73794079-physical"']
             need(flags == (common + [old] if combined else common), "foreign guard features")
@@ -194,7 +199,7 @@ def issue(phase):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bootstrap-slot", type=int, choices=(73_800_728, 73_807_326), default=73_800_728)
+    parser.add_argument("--bootstrap-slot", type=int, choices=(73_800_728, 73_807_326, 73_814_094), default=73_800_728)
     parser.add_argument("phase", choices=("recipe","check","native","static","package","namespace","compile","seal-static","seal-package"))
     parser.add_argument("ticket", nargs="*")
     args = parser.parse_args()
