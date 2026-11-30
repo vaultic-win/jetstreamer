@@ -104,8 +104,14 @@ def writer_cases(writer, contract, fleet, *, key=KEY, route_type=ROUTE, transiti
     route.UNIT,route.OLD_IID,route.live=route_type.unit,route_type.previous_iid,live
     actual = route.previous(fleet)
     active = fleet["actual_active_private_diagnostics"]
-    protected = {r["unit"]["Id"]:dict(unit=r["unit"]["Id"],iid=r["unit"]["InvocationID"],pid=r["unit"]["MainPID"],
-                                      intent=r["held_owner"]) for r in active}
+    protected = {}
+    for row in active:
+        actor_pin = row.get("held_owner") or row["actor_ref"]
+        unit = row["unit"]
+        actor = checked(actor_pin)
+        need(actor == row["actor"] and actor["producer_invocation_id"] == unit["InvocationID"],
+             "different sibling actor or invocation in saved fleet")
+        protected[unit["Id"]] = dict(unit=unit["Id"], iid=unit["InvocationID"], pid=unit["MainPID"], intent=actor_pin)
     def previous(view):
         need(view==fleet, "169 projection changed signed siblings or canonical producers")
         return protected.copy(),{route_type.previous_unit:route_type.previous_iid}
