@@ -28,7 +28,31 @@ def reader(static):
         ("previous.current_profile()","previous.profile_for(parent)"),
         ("different 143 third-interval phase","different 143 fifth-interval phase")):
         text = once(text,a,b)
-    return text
+    return text + '''
+def preceding170_config(fleet, config):
+    from evidence import BASE
+    import fifth73794079_status as current
+    import retry73794079_status as first_retry
+    row = fleet.get(current.FIELD)
+    if not row or row["interface"] != first_retry.history.INTERFACE or not row.get("native_terminal"):
+        return config
+    assigned = [item for item in config["diagnostic_replays"] if item["producer_unit"] == current.UNIT]
+    if not assigned:
+        return config
+    latest = max(BASE.glob("root*/ROOT_COMPLETE_OPERATIONAL_FLEET.json"),key=lambda p:p.stat().st_mtime_ns)
+    signed = checked(bound(latest))
+    need(fleet["observer"]==signed["observer"] and fleet["sole_next_observer"]==signed["sole_next_observer"]
+         and config==checked(signed["sole_next_observer"]) and current.INTERFACE==signed[current.FIELD]["interface"]
+         and row==first_retry.contract.require_failed(signed[first_retry.FAILED_FIELD]),
+         "unbound registered 170 observer projection")
+    live = current.retained_population(signed,config)
+    need(live["phase"]=="worker" and assigned==[live["observer_config"]] and live["release"]
+         and live["actor_ref"]==bound(current.gap.ACTOR) and live["actor"]==checked(live["actor_ref"])
+         and live["actor"]["producer_invocation_id"]==assigned[0]["expected_producer_invocation_id"]
+         ==assigned[0]["expected_controller_invocation_id"] and live["unit"]["Id"]==current.UNIT,
+         "different active 170 in the historical handoff")
+    return current.history_config(signed,config)
+'''
 
 
 def transition(version,owner,ready,static,active):
@@ -75,7 +99,10 @@ def derive(files, owner, active, ready, static, revision, guard):
                        ["rows.append((fifth.PROFILE, fifth.census(context,fourth_row)))"])
     legacy = once(body("fourth_hourly143.py"),"def legacy_fleet(fleet):\n",
                   "def legacy_fleet(fleet):\n    from fifth_hourly143 import legacy_fleet as before_fifth\n    fleet = before_fifth(fleet)\n")
-    changes = {"fifth143_guard.py":guard,"fifth_hourly143.py":reader(static),"fourth_hourly143.py":legacy,
+    native_history = once(body("transition_v58.py"),"    fleet, config = successor.preceding_handoff(fleet, config)",
+        "    from fifth_hourly143 import preceding170_config\n    config = preceding170_config(fleet, config)\n"
+        "    fleet, config = successor.preceding_handoff(fleet, config)")
+    changes = {"transition_v58.py":native_history,"fifth143_guard.py":guard,"fifth_hourly143.py":reader(static),"fourth_hourly143.py":legacy,
                "status_cycle.py":cycle,"hourly_population.py":population,
                f"transition_v{v}.py":transition(version,owner,ready,static,active)}
     pattern = r"(cutover|[vV])("+str(version-1)+"|"+str(version)+r")(?!\d)"
