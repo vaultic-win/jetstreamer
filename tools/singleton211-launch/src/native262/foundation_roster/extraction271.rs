@@ -4,6 +4,9 @@ use std::os::unix::fs::PermissionsExt;
 
 pub(super) const SCHEMA: &str = "foundation-epoch271-private-extraction-roster-v1";
 pub(super) const UNIT: &str = "foundation-271-private-prefix-extraction-v1.service";
+pub(super) const CPUS: &str = capitalization271::CPUS;
+pub(super) const EXCLUSIVE: &str = "40-47,104-111";
+const LAUNCH: &str = "/var/lib/jetstreamer/horizon271-extraction-production-v1/launch.json";
 pub(super) const QUOTE_UNIT: &str = "foundation-271-extraction-quote-v1.service";
 pub(super) const CODEC_QUOTE_UNIT: &str = "foundation-271-codec-extraction-quote-v1.service";
 pub(super) const QUOTE_CPU: &str = "104";
@@ -50,6 +53,7 @@ impl Candidate {
             "archive": self.archive, "manifest": self.manifest, "extractor": self.extractor,
             "output_path": output.join("epoch-271.jet"),
             "first_slot": 117_072_000u64, "last_slot": 117_503_999u64,
+            "cpus": CPUS, "uid": 1000,
             "archive_input_copy_bytes": 0, "output_cap_bytes": self.output_cap,
             "encoder_growth_allowance_bytes": ENCODE_GROWTH_ALLOWANCE,
             "receipt_scratch_maximum_bytes": RECEIPTS, "memory_max_bytes": MEMORY,
@@ -340,6 +344,81 @@ pub(super) fn prepare(n: &mut Native, codec: bool) -> Result<Candidate> {
         manifest: sources[1].clone(),
         output_cap: capacity::add(bytes, ENCODE_GROWTH_ALLOWANCE)?,
     })
+}
+
+pub(super) fn active(n: &mut Native, listed: bool) -> Result<Option<(AuxiliaryOwner, u64)>> {
+    if !listed {
+        let owner = n.show_fields(UNIT, "ActiveState,MainPID,ControlGroup,Job")?;
+        ensure!(
+            matches!(owner["ActiveState"].as_str(), Some("inactive" | "failed"))
+                && owner["MainPID"] == "0"
+                && owner["ControlGroup"] == ""
+                && owner["Job"] == "",
+            "epoch 271 extraction hasn't reached a stable owner or drained"
+        );
+        return Ok(None);
+    }
+
+    let owner = n.show_fields(UNIT, &format!("{OWNER_FIELDS},LimitFSIZE,User"))?;
+    let launch = custody_file(Path::new(LAUNCH))?;
+    let launch_record = launch.sealed()?;
+    let fit = binding(&launch_record["roster"])?.sealed()?;
+    let scope = &fit["epoch271_extraction_quote"];
+    let image = binding(&scope["extractor"])?;
+    let output_cap = num(scope, "output_cap_bytes")?;
+    let disk = capacity::add(output_cap, RECEIPTS)?;
+    let pid = text(&owner, "MainPID")?.parse()?;
+    let proc = PathBuf::from(format!("/proc/{pid}"));
+    let ticks = process_ticks(pid)?;
+    let argv = scope["argv"]
+        .as_array()
+        .context("epoch 271 extraction argv")?
+        .iter()
+        .map(|arg| arg.as_str().context("invalid extraction argument"))
+        .collect::<Result<Vec<_>>>()?
+        .join("\0")
+        + "\0";
+    ensure!(
+        launch_record["schema"] == "foundation-epoch271-extraction-launch-v1"
+            && launch_record["publication_authorized"] == false
+            && launch_record["process_start_ticks"] == ticks
+            && fit["schema"] == SCHEMA
+            && fit["capacity"]["fits"] == true
+            && fit["capacity"]["candidate_disk_bytes"] == disk
+            && scope["unit"] == UNIT
+            && scope["memory_max_bytes"] == MEMORY
+            && scope["uid"] == 1000
+            && owner["User"] == "1000"
+            && scope["cpus"] == CPUS
+            && owner["AllowedCPUs"] == CPUS
+            && owner["LimitFSIZE"] == output_cap.to_string()
+            && ["Id", "InvocationID", "MainPID", "ControlGroup"]
+                .into_iter()
+                .all(|key| owner[key] == launch_record["owner"][key])
+            && fs::read_link(proc.join("exe"))? == image.path
+            && metadata_identity(&fs::metadata(proc.join("exe"))?) == identity(&image.path)?
+            && fs::read(proc.join("cmdline"))? == argv.as_bytes()
+            && process_ticks(pid)? == ticks,
+        "epoch 271 extraction launch or live allocation changed"
+    );
+    image.artifact()?;
+    let memory = live::finite_owner(&owner, UNIT, text(&owner, "InvocationID")?, MEMORY)?;
+    let cgroup =
+        Path::new("/sys/fs/cgroup").join(text(&owner, "ControlGroup")?.trim_start_matches('/'));
+    ensure!(
+        fs::read_to_string(cgroup.join("cpuset.cpus.effective"))?.trim() == CPUS,
+        "epoch 271 extraction kernel cpuset changed"
+    );
+    // Charge the whole output and evidence ceiling until the unit and cgroup drain.
+    Ok(Some((
+        AuxiliaryOwner {
+            launch,
+            owner,
+            memory,
+            ticks,
+        },
+        disk,
+    )))
 }
 
 #[cfg(test)]

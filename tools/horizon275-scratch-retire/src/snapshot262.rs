@@ -19,6 +19,38 @@ const TERMINAL_SHA: &str = "210ff7eadffdb1a5b396a5dd6f6ac09f6c91ee8f1f917d4edb2e
 const LOCAL: &str = "/var/lib/jetstreamer/horizon262-current-reader-delivery-v1/playback/epoch-262-3533233-1795904132918582263/local-acceptance.json";
 const LOCAL_SHA: &str = "41fe2a7fd4333f6d61c3b7366091c7eb01dd6ff27009831a96f486984032e8a7";
 
+pub(super) fn local_verification_matches(local: &Value, archive: &Path, first: u64, last: u64) -> bool {
+    let report = &local["local_playback"]["report"];
+    local["schema"] == "horizon-current-reader-local-acceptance-v1"
+        && local["full_exit_code"] == 0
+        && local["full_invocation"][0] == json!(archive)
+        && local["local_playback"]["process_exit_code"] == 0
+        && report["expected_first_slot"] == first
+        && report["expected_last_slot"] == last
+        && report["full_epoch_verified"] == true
+        && report["source"] == json!(archive.parent())
+}
+
+pub(super) fn retained_archive_matches(archive: &Value, path: &Path) -> Result<()> {
+    let expected = &archive["identity"];
+    let meta = open_regular(path)?.metadata()?;
+    let name = path.file_name().and_then(|name| name.to_str()).context("archive filename")?;
+    let sha = archive["sha256"].as_str().context("missing archive SHA-256")?;
+    ensure!(
+        expected["device"] == meta.dev()
+            && expected["inode"] == meta.ino()
+            && expected["length"] == meta.len()
+            && expected["modified_seconds"] == meta.mtime()
+            && expected["modified_nanoseconds"] == meta.mtime_nsec()
+            && expected["changed_seconds"] == meta.ctime()
+            && expected["changed_nanoseconds"] == meta.ctime_nsec()
+            && meta.nlink() == 1
+            && fs::read(path.with_extension("jet.sha256"))? == format!("{sha}  {name}\n").into_bytes(),
+        "verified local archive or sidecar changed: {}", path.display()
+    );
+    Ok(())
+}
+
 fn closed_producer_references(cache: &Path, path: &Path) -> Result<(Value, Value)> {
     let fragment = PathBuf::from(format!("/run/systemd/system/{PRODUCER}"));
     let sealed = PathBuf::from(
@@ -135,24 +167,14 @@ pub(super) fn run(
         JSON_LIMIT,
     )?;
     let local: Value = read_bound(Path::new(LOCAL), LOCAL_SHA, JSON_LIMIT)?;
-    let report = &local["local_playback"]["report"];
-    let root = Path::new(RETAINED)
-        .parent()
-        .context("retained archive parent")?;
+    let archive_path = Path::new(RETAINED);
     ensure!(
         terminal["state"] == "local-cohort-committed"
             && terminal["epoch"] == 262
             && terminal["unit"] == PRODUCER
             && terminal["invocation_id"] == INVOCATION
             && terminal["archive"]["path"] == RETAINED
-            && local["schema"] == "horizon-current-reader-local-acceptance-v1"
-            && local["full_exit_code"] == 0
-            && local["full_invocation"][0] == RETAINED
-            && local["local_playback"]["process_exit_code"] == 0
-            && report["expected_first_slot"] == 113_184_000
-            && report["expected_last_slot"] == 113_615_999
-            && report["full_epoch_verified"] == true
-            && report["source"] == json!(root),
+            && local_verification_matches(&local, archive_path, 113_184_000, 113_615_999),
         "the exact epoch 262 archive lacks local full and plugin verification"
     );
     let exit = Command::new("/usr/bin/journalctl")
@@ -177,31 +199,7 @@ pub(super) fn run(
         exit["__CURSOR"] == terminal["terminal_journal_cursor"],
         "epoch 262 original PID1 exit changed"
     );
-    let retained = || -> Result<()> {
-        let archive = &terminal["archive"];
-        let expected = &archive["identity"];
-        let meta = open_regular(Path::new(RETAINED))?.metadata()?;
-        ensure!(
-            expected["device"] == meta.dev()
-                && expected["inode"] == meta.ino()
-                && expected["length"] == meta.len()
-                && expected["modified_seconds"] == meta.mtime()
-                && expected["modified_nanoseconds"] == meta.mtime_nsec()
-                && expected["changed_seconds"] == meta.ctime()
-                && expected["changed_nanoseconds"] == meta.ctime_nsec()
-                && meta.nlink() == 1
-                && fs::read(root.join("epoch-262.jet.sha256"))?
-                    == format!(
-                        "{}  epoch-262.jet\n",
-                        archive["sha256"]
-                            .as_str()
-                            .context("missing archive SHA-256")?
-                    )
-                    .into_bytes(),
-            "epoch 262 verified local archive or sidecar changed"
-        );
-        Ok(())
-    };
+    let retained = || retained_archive_matches(&terminal["archive"], archive_path);
     retained()?;
     let observe = || -> Result<(Value, Value)> {
         terminal_unit(PRODUCER)?;

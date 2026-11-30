@@ -14,10 +14,29 @@ pub(super) const OVERLAP_EXCLUSIVE: &str = "9,73";
 pub(super) const OVERLAP_MEMORY: u64 = 2 << 30;
 pub(super) const OVERLAP_RECEIPTS: u64 = 16 << 20;
 pub(super) const OVERLAP_UNIT: &str = "foundation-266-bridge-overlap-v1.service";
+pub(super) const EXTENSION_OVERLAP_UNIT: &str = "foundation-266-extension-overlap-v1.service";
+const EXTENSION_OVERLAP_LAUNCH: &str =
+    "/var/lib/jetstreamer/horizon266-extension-overlap-production-v1/launch.json";
 const OVERLAP_TOOL: (&str, &str) = (
     "/var/lib/jetstreamer/horizon266-bridge-overlap-compare-v1/acceptance.json",
     "cd88aae818069fde2f4f697c364b280b555ff262747bc9ca00e923347e26e406",
 );
+const EXTENSION_OVERLAP_TOOL: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon266-window-115008107-extension-fleet-v1/acceptance.json",
+    "451bac18ad36779c892f4148f28ad9270548888ecbcb944994e556b5ad1d010b",
+);
+
+fn require_overlap_idle(n: &mut Native, name: &str) -> Result<()> {
+    let unit = n.show_fields(name, "ActiveState,MainPID,ControlGroup,Job")?;
+    ensure!(
+        unit["ActiveState"] == "inactive"
+            && unit["MainPID"] == "0"
+            && unit["ControlGroup"] == ""
+            && unit["Job"] == "",
+        "epoch 266 overlap already has a live owner: {name}"
+    );
+    Ok(())
+}
 
 pub(super) fn bridge_overlap_input(n: &mut Native) -> Result<Bound> {
     focused::window_266_drained(n, &BRIDGE_115002263, None)?
@@ -33,17 +52,13 @@ pub(super) fn bridge_overlap_evidence(n: &mut Native, bridge: &Bound) -> Result<
     let qualification = release.sealed()?;
     let image = binding(&qualification["image"])?;
     let retained = binding(&qualification["original_drain"])?;
-    let unit = n.show_fields(OVERLAP_UNIT, "ActiveState,MainPID,ControlGroup,Job")?;
+    require_overlap_idle(n, OVERLAP_UNIT)?;
     ensure!(
         qualification["schema"] == "foundation-epoch266-bridge-overlap-tool-qualification-v1"
             && qualification["retained_window_test_passed"] == true
             && qualification["retained_window_slots"] == 6386
-            && qualification["publication_authorized"] == false
-            && unit["ActiveState"] == "inactive"
-            && unit["MainPID"] == "0"
-            && unit["ControlGroup"] == ""
-            && unit["Job"] == "",
-        "epoch 266 overlap qualification changed or already has a live owner"
+            && qualification["publication_authorized"] == false,
+        "epoch 266 overlap qualification changed"
     );
     ensure!(
         focused::window_266_drained(n, &WINDOW_114995346, None)?.as_ref() == Some(&retained),
@@ -58,6 +73,86 @@ pub(super) fn bridge_overlap_evidence(n: &mut Native, bridge: &Bound) -> Result<
         "memory_max_bytes": OVERLAP_MEMORY, "receipt_bytes": OVERLAP_RECEIPTS,
         "archive_copy_bytes": 0, "publication_authorized": false,
     }))
+}
+
+pub(super) fn extension_overlap_input(n: &mut Native) -> Result<Bound> {
+    focused::window_266_drained(n, &EXTENSION_115008107, None)?
+        .context("epoch 266 extension overlap needs its verified terminal and drained guard")
+}
+
+pub(super) fn extension_overlap_evidence(n: &mut Native, extension: &Bound) -> Result<Value> {
+    ensure!(
+        &extension_overlap_input(n)? == extension,
+        "epoch 266 extension terminal changed during overlap fit"
+    );
+    require_overlap_idle(n, EXTENSION_OVERLAP_UNIT)?;
+    let bridge = bridge_overlap_input(n)?;
+    let extension_terminal = binding(&extension.sealed()?["native_terminal"])?.sealed()?;
+    let bridge_terminal = binding(&bridge.sealed()?["native_terminal"])?.sealed()?;
+    let release = Bound::new(EXTENSION_OVERLAP_TOOL.0, EXTENSION_OVERLAP_TOOL.1);
+    let qualification = release.sealed()?;
+    let image = binding(&qualification["collector"])?;
+    ensure!(
+        qualification["schema"] == "foundation-epoch266-retained-bootstrap-extension-fleet-release-v1"
+            && qualification["publication_authorized"] == false
+            && extension_terminal["bootstrap_checkpoint"] == bridge_terminal["bootstrap_checkpoint"]
+            && extension_terminal["last_slot"] == EXTENSION_115008107.last
+            && bridge_terminal["last_slot"] == TERMINAL,
+        "epoch 266 extension overlap inputs differ from the verified bridge and release"
+    );
+    image.artifact()?;
+    Ok(json!({
+        "unit":EXTENSION_OVERLAP_UNIT,"release":release,"image":image,
+        "bridge_drain":bridge,"extension_drain":extension,
+        "bridge_archive":bridge_terminal["archive"],"extension_archive":extension_terminal["archive"],
+        "bridge_manifest":bridge_terminal["segment_manifest"],"extension_manifest":extension_terminal["segment_manifest"],
+        "argv":[image.path,"compare-266-extension-overlap",extension.sha256],
+        "first_slot":RETAINED_BOOTSTRAP + 1,"last_slot":TERMINAL,
+        "slot_count":TERMINAL - RETAINED_BOOTSTRAP,
+        "memory_max_bytes":OVERLAP_MEMORY,"receipt_bytes":OVERLAP_RECEIPTS,
+        "archive_copy_bytes":0,"publication_authorized":false,
+    }))
+}
+
+pub(super) fn active_extension_overlap(n: &mut Native) -> Result<AuxiliaryOwner> {
+    let unit = EXTENSION_OVERLAP_UNIT;
+    let owner = n.show_fields(unit, &format!("{OWNER_FIELDS},LimitFSIZE"))?;
+    let launch_path = Path::new(EXTENSION_OVERLAP_LAUNCH);
+    trusted_parents(launch_path)?;
+    let launch = Bound::new(launch_path, hash(launch_path)?);
+    let registration = launch.sealed()?;
+    let fit = binding(&registration["roster"])?.sealed()?;
+    let scope = &fit["epoch266_extension_overlap_quote"];
+    let planned = &registration["owner"];
+    let image = binding(&scope["image"])?;
+    let pid = text(&owner, "MainPID")?.parse()?;
+    let ticks = process_ticks(pid)?;
+    let args = scope["argv"].as_array().context("epoch 266 overlap command")?
+        .iter().map(|arg| arg.as_str().context("invalid overlap argument"))
+        .collect::<Result<Vec<_>>>()?.join("\0") + "\0";
+    let proc = PathBuf::from(format!("/proc/{pid}"));
+    ensure!(
+        registration["schema"] == "foundation-epoch266-extension-overlap-launch-v1"
+            && registration["publication_authorized"] == false
+            && registration["process_start_ticks"] == ticks
+            && fit["schema"] == "foundation-epoch266-extension-overlap-roster-v1"
+            && fit["capacity"]["fits"] == true
+            && scope["unit"] == unit
+            && scope["memory_max_bytes"] == OVERLAP_MEMORY
+            && scope["receipt_bytes"] == OVERLAP_RECEIPTS
+            && owner["AllowedCPUs"] == OVERLAP_CPU
+            && owner["LimitFSIZE"] == (8_u64 << 20).to_string()
+            && ["Id", "InvocationID", "MainPID", "ControlGroup"]
+                .into_iter().all(|key| owner[key] == planned[key])
+            && fs::read_link(proc.join("exe"))? == image.path
+            && metadata_identity(&fs::metadata(proc.join("exe"))?) == identity(&image.path)?
+            && fs::read(proc.join("cmdline"))? == args.as_bytes()
+            && process_ticks(pid)? == ticks,
+        "epoch 266 overlap launch image, receipt, or live allocation changed"
+    );
+    image.artifact()?;
+    let memory = live::finite_owner(&owner, unit, text(&owner, "InvocationID")?, OVERLAP_MEMORY)?;
+    Ok(AuxiliaryOwner { launch, owner, memory, ticks })
 }
 
 const BRIDGE: (&str, &str) = (

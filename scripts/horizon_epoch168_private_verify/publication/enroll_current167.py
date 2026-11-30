@@ -25,6 +25,8 @@ def price(files, registration):
                 f"immutable(publication, {registration['operator_binary']['sha256']!r})")
     body = once(body, f"immutable(publication.with_name(\"deployment-seal-receipt.json\"), {OPERATOR_SEAL['sha256']!r})",
                 f"immutable(publication.with_name(\"deployment-seal-receipt.json\"), {registration['operator']['sha256']!r})")
+    body = once(body, "'closed172_compute.py','prepare172.py'}",
+                "'closed172_compute.py','prepare172.py','resume167_price.py'}")
     helper = (HERE / "resume167_price.py").read_bytes()
     digest = sha256(helper).hexdigest()
     body += f"""

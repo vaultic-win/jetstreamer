@@ -30,25 +30,33 @@ PACKAGE_SOURCES = ("hourly170_from_73794079.py", "prepare_73800728_bootstrap.py"
                    "hourly_73794079_reader_build.py", "hourly_73773645_reader_build.py")
 
 
+def input_ref():
+    return INPUT
+
+
 def source():
+    return checked_source(restore, INPUT, SCOPE, PACKAGE, SLOTS, GENERATIONS, LENGTHS, UNIT, ALIAS)
+
+
+def checked_source(restore, intake_ref, scope_ref, package_ref, slots, generations, lengths, unit, alias):
     pair, bindings, _ = restore.sources()
     closure = restore.predecessor(pair, bindings)
-    intake = read(INPUT)
-    scope = read(SCOPE)
+    intake = read(intake_ref)
+    scope = read(scope_ref)
     profile = scope["profile"]
     start, end = pair["bootstrap"], pair["terminal"]
     actual = read(closure["custody"])["actual_terminal"]
     need(pair["predecessor_static"] == scope["source_packet"] and
-         intake["source"] == PAIR and intake["predecessor"] == closure and
-         (intake["generation"], intake["bytes"]) == (GENERATIONS[0], LENGTHS[0]) and
-         profile["sealed_package"] == PACKAGE and profile["checkpoints"] == [start["name"]] and
+         intake["source"] == restore.PAIR and intake["predecessor"] == closure and
+         (intake["generation"], intake["bytes"]) == (generations[0], lengths[0]) and
+         profile["sealed_package"] == package_ref and profile["checkpoints"] == [start["name"]] and
          start["name"] == f"snapshot-{actual['slot']}-{actual['accounts_hash']}.tar.zst" and
-         (start["slot"], end["slot"]) == SLOTS and scope["last"] == SLOTS[0],
+         (start["slot"], end["slot"]) == slots and scope["last"] == slots[0],
          "different sealed predecessor, matched Bank or single-copy bootstrap")
-    prior.preceding.checked_vote_endpoints((start,end), GENERATIONS, LENGTHS)
-    run = Path(scope["run"]).with_name(f"from-{SLOTS[0]}-to-{SLOTS[1]}-ram-v1")
-    return dict(schema="horizon-170-next-private-hourly-source-v1", previous=SCOPE, pins=PAIR,
-                preceding_invocation=IID, route=UNIT, run=str(run), alias=ALIAS, first=pair["first"],
+    prior.preceding.checked_vote_endpoints((start,end), generations, lengths)
+    run = Path(scope["run"]).with_name(f"from-{slots[0]}-to-{slots[1]}-ram-v1")
+    return dict(schema="horizon-170-next-private-hourly-source-v1", previous=scope_ref, pins=restore.PAIR,
+                preceding_invocation=restore.reader.IID, route=unit, run=str(run), alias=alias, first=pair["first"],
                 last=pair["last"], positions=pair["positions"], endpoints=[start,end],
                 producer_memory=profile["producer_memory_bytes"], guard_memory=profile["guard_memory_bytes"],
                 scratch_noswap_tmpfs=profile["scratch_noswap_tmpfs_bytes"], home_tree_cap=profile["new_home_total_bytes"],
@@ -98,8 +106,8 @@ def stage_log(run):
     return dict(path=str(log), identity=list(workspace["identity"](info)))
 
 
-def namespace_report(unit, properties, parent, program, info, service):
-    staged = read(reference(ROOT / "STAGED_LAYOUT.json"))["append_log"]
+def namespace_report(unit, properties, parent, program, info, service, root=ROOT):
+    staged = read(reference(root / "STAGED_LAYOUT.json"))["append_log"]
     log = Path(staged["path"])
     option = "StandardOutput=append:" + str(log)
     need(log == Path(info["run"]) / "producer.log" and stage_log(log.parent) == staged
@@ -131,12 +139,12 @@ sys.stdout = sys.stderr
     return report
 
 
-def guard_fixture(source):
+def guard_fixture(source, intake=None, iid=IID):
     # Use the closed invocation's inventory for the static fixture. The actual plan uses its fresh admission.
-    closed = read(INPUT)["predecessor"]
+    closed = read(INPUT if intake is None else intake)["predecessor"]
     actual = read(read(closed["drain"])["guard_plan"])
     cap = source["home_tree_cap"] - source["control_home"]
-    need(actual["invocation_id"] == IID and actual["maximum_worker_vmas"] == 3_500_000 and
+    need(actual["invocation_id"] == iid and actual["maximum_worker_vmas"] == 3_500_000 and
          actual["maximum_root_physical_bytes"] == cap == (8 << 30) - (64 << 20),
          "wrong predecessor guard profile")
     read(actual["archive_inventory"])
@@ -167,6 +175,10 @@ def workerless_capacity(memory, home):
          limits["guard_memory_max"] == lane["guard_memory"] == original["guard_still_charged"] == 1 << 30 and
          limits["producer_cpu_quota_micros"] == 6_000_000 and lane["home_growth"] == 8 << 30,
          "different retired epoch 170 booking, guard, or output custody")
+    return physical_capacity(api, whole, parents, lane, closure, lane["retry_intent"], memory, home)
+
+
+def physical_capacity(api, whole, parents, lane, closure, intent, memory, home):
     active = subprocess.check_output(["systemctl","list-units","--no-legend","--plain","--type=service",
         "--state=running,activating,deactivating","horizon-qualify-170-*","horizon-170-hourly-closed-read-*",
         "horizon-170-hourly-reader-*","horizon-170-next-*","horizon-input-170-*"],text=True)
@@ -176,6 +188,6 @@ def workerless_capacity(memory, home):
                 if line.startswith("MemAvailable:"))
     ram = min(live,whole["available_ram"]) - whole["required_ram"] + lane["producer_memory"] - memory
     available = disk["margin"] - home
-    return whole, parents, dict(fits=min(available,ram)>=0, retired_producer=lane["retry_intent"], predecessor=closure,
+    return whole, parents, dict(fits=min(available,ram)>=0, retired_producer=intent, predecessor=closure,
             retired_ram=lane["producer_memory"], guard_still_charged=lane["guard_memory"], memory=memory,
             cpu_quota_micros=500_000, future_home=home, disk=disk, home_margin=available, ram_margin=ram, resource_credit_bytes=0)
