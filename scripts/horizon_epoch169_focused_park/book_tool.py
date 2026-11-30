@@ -51,7 +51,19 @@ def terms(whole,room):
              and checkpoint["charged"] and checkpoint["writer_enrolled"], "different predecessor or new 169 enrollment")
         unit = "horizon-qualify-169-from-73293577-20261129-v1.service"
         invocation = "ab5081beed154caab3f733312250aacd"
-    need(whole["package"] == room["provider"] and room["active169"] == [dict(epoch=169, unit=unit, invocation_id=invocation)]
+    expected = [dict(epoch=169, unit=unit, invocation_id=invocation)]
+    if checkpoint is not None and checkpoint["phase"] == "terminal":
+        path = RT/"epoch169-from-73293577-20261129-v1/split-v1/TERMINAL.json"
+        closed = read(dict(path=str(path), sha256="6a6e4b4f928394ce51516b6c35ed7ec307334649de30acdba3c0b7418c993a05"))
+        owner = checkpoint["owner"]
+        need(owner["phase"] == "terminal" and owner["invocation_id"] == invocation
+             and owner["unit"]["Id"] == unit and not owner["unit"]["ControlGroup"]
+             and owner["actor"] == closed["held"] and owner["terminal"] == closed["pid1"]
+             and closed["private_checkpoint_matched"] and closed["archive"]["typed_manifest"]["terminal"]["slot"] == 73_300_335
+             and checkpoint["resident_bytes"] == 0 and checkpoint["additional_home"] == checkpoint["remaining_output"] + checkpoint["control"],
+             "different 169 closure or retained output accounting")
+        expected = []
+    need(whole["package"] == room["provider"] and room["active169"] == expected
          and previous["writer_enrolled"] and whole["eighth_162_accounting"]["writer_enrolled"]
          and pub["charged"] and pub["cpu_micros_per_second"]==2_000_000 and pub["memory_max"]==8*GIB
          and pub["owner"]["phase"] in ("running","terminal") and
