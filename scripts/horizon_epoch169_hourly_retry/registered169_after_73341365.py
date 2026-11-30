@@ -9,6 +9,7 @@ from checkpoint169_registration import frozen, need, read
 KEY, ACCOUNT, ROUTE = op.KEY, op.ACCOUNT, op.Route
 OLD_KEY, OLD_ACCOUNT = prior.KEY, prior.ACCOUNT
 EIGHTH_INTERFACE = "8ebef792ec564e16ad2cf59115de63975ad954ee8704dbcce3e3a9296e5442cb"
+EIGHTH_TERMINAL = "df19653326d48ae163cca4f17c69fa49eaefb2f21f937dd8c1f78115ed6074c5"
 EIGHTH_PRIOR_TERMINAL = "e1223d5a8bc8f241fc9ff981e6adcbf03cdbb7356a8295dea2112aa573cfd4e9"
 EIGHTH_PACKAGE = "d294c9c820f46b1f9e12438049b8412c115a0be95645647036d00f89f7d769e2"
 EIGHTH_INDEXES = "679c4aba0e54b6e23f5eedb823e1778a280d15bb3741c674819cd7e44d99416c"
@@ -20,6 +21,7 @@ class Contract(prior.Contract):
     after_73341365 = True
 
     def __init__(self, interface_sha, terminal_sha, *, package_sha, indexes_sha):
+        need(terminal_sha == EIGHTH_TERMINAL, "different eighth terminal receipt")
         following169_registration.Contract.__init__(self, interface_sha, terminal_sha)
         package = frozen(ROUTE.base / "PRIVATE_PACKAGE_COMPLETE.json")
         need(package["sha256"] == package_sha and read(package)["interface"] == self.interface
