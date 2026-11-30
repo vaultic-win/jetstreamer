@@ -69,7 +69,11 @@ document rendered from the server’s latest accepted sample.
   once they have a future estimate. Multiple epochs at one timestamp each contribute one step.
 - **Active lanes.** Show the count of executing replay lanes over this host’s expected maximum
   replay lanes. Keep the denominator visible during idle or capacity-constrained periods.
-  Show **Epoch progress** as the headline bar. Supply an optional `epoch_progress` object
+  Show **Epoch progress** as a headline number. Under it, show two labeled progress bars,
+  **Replay** and **Verification**, each with its own measured percentage. Each bar uses
+  that phase’s own completed units and total. An evidenced unstarted phase reads 0%.
+  A missing measurement leaves only that phase pending. Measured bars remain readable
+  even when calibration for the overall estimate is pending. Supply an optional `epoch_progress` object
   with `replay` and `verification` records. In each record, `completed` and `total` are
   comparable integer work units and `weight_seconds` is the positive measured phase
   duration from comparable historical work. Show the weighted mean of the two measured
@@ -84,8 +88,8 @@ document rendered from the server’s latest accepted sample.
   private calibration. Revisit it as comparable runs finish or the replay or verification
   method changes. Keep partial intervals, failed attempts and admission waits out of the
   active-time calibration. Include waits and retries in the age shown to the operator.
-  Show **Interval progress**, **Replay progress**, **Byte progress** or **Phase progress**
-  in a secondary row. For replay, confirm the measured terminal equals the admitted last slot.
+  Show the current checkpoint or byte counter in a secondary row when its scope differs
+  from the whole-phase measurement. For replay, confirm the measured terminal equals the admitted last slot.
   With inclusive admitted bounds `[first, last]` and a measured slot `s` between `first - 1`
   and `last`, use `(s - first + 1) / (last - first + 1)`. Show the measured counts or bounds
   in the detail. Leave the secondary fraction pending when its measurement is unavailable.

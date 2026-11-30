@@ -189,13 +189,18 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
 .lane-phase .running,.lane-phase .epoch-age,.lane-track span,.lane-phase-progress {font-size:.76rem;color:var(--muted);white-space:nowrap}
 .lane-track,.lane-phase-progress {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:.1rem .25rem}
 .lane-track {margin:.18rem 0 .08rem}
-.lane-track progress {grid-column:1/-1;min-width:0;height:.34rem}
 .lane-track span {font-weight:620;color:var(--ink)}
-.lane-track .progress-scope,.lane-phase-progress > :first-child {white-space:normal}
+.lane-phase-progress > :first-child {white-space:normal}
+.phase-meters {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.65rem;margin:.12rem 0 .2rem}
+.phase-meter {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:.08rem .22rem;color:var(--muted);font-size:.76rem;line-height:1.15}
+.phase-meter progress {grid-column:1/-1;min-width:0;height:.32rem}
+.phase-meter.verification progress {color:var(--forecast);accent-color:var(--forecast)}
+.phase-meter.verification progress::-webkit-progress-value {background:var(--forecast)}
+.phase-meter.verification progress::-moz-progress-bar {background:var(--forecast)}
 .progress-details {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .lane-attention {margin-top:.12rem;color:var(--gold);font-size:.76rem;overflow-wrap:anywhere}
-.lane-track progress:indeterminate {background:repeating-linear-gradient(120deg,var(--track) 0 5px,var(--quiet) 5px 7px)}
-.lane-track progress:indeterminate::-webkit-progress-bar {background:transparent}
+.phase-meter progress:indeterminate {background:repeating-linear-gradient(120deg,var(--track) 0 5px,var(--quiet) 5px 7px)}
+.phase-meter progress:indeterminate::-webkit-progress-bar {background:transparent}
 @media (min-width:45rem) and (max-height:38rem) {
   .lane-phase,.lane-phase .running,.lane-phase .epoch-age,.lane .phase,.lane-track span,.lane-phase-progress,.lane-attention {font-size:.75rem;line-height:1.22}
   .lane-track {margin:.13rem 0 .03rem}
@@ -205,6 +210,9 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
   .lane-track span,.lane-phase-progress {font-size:.69rem}
   .lane dl dt:last-of-type,.lane dl dd:last-child {grid-column:1/-1}
   .lane dl dd:last-child {text-align:left}
+}
+@container (max-width:13.5rem) {
+  .phase-meters {grid-template-columns:1fr;gap:.2rem}
 }
 @media (min-width:45rem) and (max-height:33rem) {
   main:has(.lane-attention) .plot-field {height:4rem}
@@ -220,9 +228,6 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
   main:has(.lanes[data-count="5"]) .lane h3 {font-size:.9rem;line-height:1.18}
   main:has(.lanes[data-count="5"]) .lane-phase {gap:.06rem .3rem}
   main:has(.lanes[data-count="5"]) .lane-track {margin:.08rem 0 0}
-  main:has(.lanes[data-count="5"]) .progress-scope {grid-column:1/-1}
-  main:has(.lanes[data-count="5"]) .lane-track span:nth-child(2) {grid-row:2;grid-column:2}
-  main:has(.lanes[data-count="5"]) .lane-track progress {grid-row:2;grid-column:1;align-self:center}
   main:has(.lanes[data-count="5"]) .lane-phase-progress {column-gap:.12rem;letter-spacing:-.014em}
   main:has(.lanes[data-count="5"]) .landings .section-head {margin-bottom:.12rem}
 }

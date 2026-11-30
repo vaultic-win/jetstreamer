@@ -36,21 +36,19 @@ def progress_percent(done, total):
     return f"{1000 * done // total / 10:g}%"
 
 
-def measured_phases(lane):
+def phase_record(lane, name):
     model = lane.get("epoch_progress")
-    phases = []
-    if isinstance(model, dict):
-        for name in ("replay", "verification"):
-            part = model.get(name)
-            if not isinstance(part, dict):
-                break
-            done, total, weight = (part.get(key) for key in ("completed", "total", "weight_seconds"))
-            if any(type(value) is not int for value in (done, total, weight)):
-                break
-            if not (weight > 0 and total > 0 and 0 <= done <= total):
-                break
-            phases.append((done, total, weight))
-    return phases if len(phases) == 2 else []
+    part = model.get(name) if isinstance(model, dict) else None
+    if isinstance(part, dict):
+        done, total = part.get("completed"), part.get("total")
+        if type(done) is int and type(total) is int and total > 0 and 0 <= done <= total:
+            return done, total, part.get("weight_seconds")
+    return None
+
+
+def measured_phases(lane):
+    phases = [phase_record(lane, name) for name in ("replay", "verification")]
+    return phases if all(p and type(p[2]) is int and p[2] > 0 for p in phases) else []
 
 
 def weighted_fraction(phases):
@@ -58,8 +56,7 @@ def weighted_fraction(phases):
             / sum(weight for _, _, weight in phases))
 
 
-def progress_tenths(phases):
-    fraction = weighted_fraction(phases)
+def rounded_tenths(fraction):
     return 1000 if fraction == 1 else min(999, round(1000 * fraction))
 
 
@@ -82,34 +79,41 @@ def pace_warning(lane):
     return None
 
 
+def phase_bar(lane, name):
+    label = name.capitalize()
+    aria = f'Epoch {lane["epoch"]} {name} progress'
+    part = phase_record(lane, name)
+    if part is None:
+        percent = "Pending"
+        attrs = f'aria-label="{aria} pending"'
+    else:
+        done, total, _ = part
+        percent = progress_percent(rounded_tenths(Fraction(done, total)), 1000)
+        attrs = f'value="{done}" max="{total}" aria-label="{aria}" aria-valuetext="{percent}"'
+    return (f'<div class="phase-meter {name}"><span>{label}</span><span>{percent}</span>'
+            f'<progress {attrs}></progress></div>')
+
+
 def epoch_progress_track(lane, epoch):
     phases = measured_phases(lane)
-    label = f"Epoch {epoch} overall progress"
-    if len(phases) != 2:
+    if not phases:
         description = "Waiting for measured epoch coverage and applicable phase calibration"
         percent = "Pending"
-        bar = f'<progress aria-label="{label} pending"></progress>'
     else:
         total_weight = sum(weight for _, _, weight in phases)
-        scaled = progress_tenths(phases)
+        scaled = rounded_tenths(weighted_fraction(phases))
         percent = "≈" + progress_percent(scaled, 1000)
-        replay, verification = (progress_percent(done, total) for done, total, _ in phases)
         replay_share, verification_share = (progress_percent(weight, total_weight) for _, _, weight in phases)
-        description = (
-            f"Replay {replay} · Verification {verification} · "
-            f"Calibrated weights {replay_share} replay and {verification_share} verification"
-        )
+        description = f"Calibrated weights {replay_share} replay and {verification_share} verification"
         if lane["epoch_progress"].get("checkpoint_based") is True:
             description += " · Includes private checkpoint slots. Full archive replay may repeat this work."
-        bar = (
-            f'<progress value="{scaled}" max="1000" aria-label="{label}" '
-            f'aria-valuetext="Estimated {percent[1:]}, {description}"></progress>'
-        )
-    return (f'<div class="lane-track" title="{description}"><span class="progress-scope">Epoch progress</span>'
-            f'<span>{percent}</span>{bar}</div>')
+    return (f'<div class="lane-track" title="{description}"><span>Epoch progress</span><span>{percent}</span></div>'
+            f'<div class="phase-meters">{phase_bar(lane, "replay")}{phase_bar(lane, "verification")}</div>')
 
 
 def phase_progress_row(lane):
+    if lane["work"] == "Full epoch replay" and phase_record(lane, "replay"):
+        return ""
     first, last = lane.get("progress_first"), lane.get("progress_last")
     label = {"Interval replay": "Interval progress", "Full epoch replay": "Replay progress"}.get(lane["work"], "Phase progress")
     description, percent = "Waiting for measured phase progress", "Pending"
@@ -194,7 +198,7 @@ def forecast_rail(records, sample):
     for rec in records:
         phases = measured_phases(rec)
         if phases:
-            percent = progress_percent(progress_tenths(phases), 1000)
+            percent = progress_percent(rounded_tenths(weighted_fraction(phases)), 1000)
             epoch = rec["epoch"]
             notes[epoch] = f"≈{percent} overall"
             if rec["epoch_progress"].get("checkpoint_based") is True:
