@@ -210,6 +210,7 @@ enum Quote {
     FollowingIntake266(Bound),
     HourlyIntake266(&'static Hourly266Intake, Bound),
     NextWindow266Preview(Bound),
+    VerifyBridge266(Bound),
     RuntimeComparison271(&'static capitalization271::Scope, Bound),
     VerificationTailBuild271(Bound),
     VerificationTailReplay271(Bound),
@@ -2405,7 +2406,7 @@ fn measure(
         Some(Quote::Delivery262(_)) => 262,
         Some(Quote::Bootstrap263(_) | Quote::Restore263(_)) => 263,
         Some(Quote::AdjacentIntake230(_) | Quote::SuccessorIntake230(_) | Quote::FollowingIntake230(_) | Quote::FollowingPoh230(_)) => 230,
-        Some(Quote::NextIntake266(_) | Quote::SuccessorIntake266(_) | Quote::FollowingIntake266(_) | Quote::HourlyIntake266(..) | Quote::NextWindow266Preview(_)) => 266,
+        Some(Quote::NextIntake266(_) | Quote::SuccessorIntake266(_) | Quote::FollowingIntake266(_) | Quote::HourlyIntake266(..) | Quote::NextWindow266Preview(_) | Quote::VerifyBridge266(_)) => 266,
         Some(Quote::Replay296(_)) => 296,
         Some(Quote::RuntimeComparison271(..) | Quote::VerificationTailBuild271(_) | Quote::VerificationTailReplay271(_) | Quote::Extraction271(_)) => 271,
         Some(Quote::Focused(spec, _)) => spec.epoch,
@@ -2725,6 +2726,7 @@ fn measure(
     let bootstrap_263 = matches!(&quote, Some(Quote::Bootstrap263(_)));
     let tail_bootstrap_288 = matches!(&quote, Some(Quote::TailBootstrap288(_)));
     let tail_replay_288 = matches!(&quote, Some(Quote::TailReplay288(_)));
+    let bridge_overlap = matches!(&quote, Some(Quote::VerifyBridge266(_)));
     let adjacent_230 = matches!(&quote, Some(Quote::AdjacentIntake230(_)));
     let copy_230 = adjacent_230 || matches!(&quote, Some(Quote::SuccessorIntake230(_) | Quote::FollowingIntake230(_)));
     let verify_230 = matches!(&quote, Some(Quote::FollowingPoh230(_)));
@@ -2749,6 +2751,7 @@ fn measure(
         263 if matches!(&quote, Some(Quote::FullReplay(_))) => restore263::CPUS,
         263 if matches!(&quote, Some(Quote::Restore263(_))) => restore263::CPUS,
         263 => BOOTSTRAP_263_CPU,
+        266 if bridge_overlap => window266_next::OVERLAP_CPU,
         266 if next_266 => NEXT_266_CPU,
         266 if next_window_266_drain.is_some() || bridge_266_drain.is_some() => window266_next::CPUS,
         266 => OVERLAP_266.cpus,
@@ -2765,7 +2768,7 @@ fn measure(
         _ => "40-47",
         })?
     };
-    let cpu_width = if copy_230 || verify_230 || next_266 || bootstrap_263 || tail_bootstrap_288 { 1 } else if private_141.is_some() { 3 }
+    let cpu_width = if copy_230 || verify_230 || next_266 || bootstrap_263 || tail_bootstrap_288 || bridge_overlap { 1 } else if private_141.is_some() { 3 }
         else if tail_build_271 || matches!(&quote, Some(Quote::Holding226(..) | Quote::Holding288(_) | Quote::Accounts288(_) | Quote::Stream288(_))) { 2 } else { 8 };
     let cpus = units::affinity_width(&json!({"cpu_affinity":selected}), cpu_width)?;
     let private_exclusive = private_141.as_ref().map(interval141::Candidate::exclusive).transpose()?;
@@ -2787,6 +2790,7 @@ fn measure(
     let restore_263_group = units::parse_cpu_list(restore263::EXCLUSIVE)?;
     let next_266_group = units::parse_cpu_list(NEXT_266_EXCLUSIVE)?;
     let next_window_266_group = units::parse_cpu_list(window266_next::EXCLUSIVE_CPUS)?;
+    let bridge_overlap_group = units::parse_cpu_list(window266_next::OVERLAP_EXCLUSIVE)?;
     let build_271_group = units::parse_cpu_list(BUILD_271_EXCLUSIVE)?;
     let runtime_comparison_271_exclusive = matches!(&quote, Some(Quote::RuntimeComparison271(..) | Quote::VerificationTailReplay271(_) | Quote::Extraction271(_)))
         .then(capitalization271::exclusive)
@@ -2860,6 +2864,10 @@ fn measure(
         Some(Quote::Focused(spec, _)) if v1627_candidate || adjacent_replay_candidate || next_v1627_candidate => {
             replay296::verify_cpu_group(spec.cpus, &bridge_group)?;
             &bridge_group
+        }
+        Some(Quote::VerifyBridge266(_)) => {
+            replay296::verify_cpu_group(window266_next::OVERLAP_CPU, &bridge_overlap_group)?;
+            &bridge_overlap_group
         }
         Some(Quote::Focused(spec, _)) if spec.unit == BRIDGE_115002263.unit => {
             replay296::verify_cpu_group(spec.cpus, &next_window_266_group)?;
@@ -3393,6 +3401,7 @@ fn measure(
             BOOTSTRAP_COPY_MEMORY,
         ),
         Some(Quote::NextWindow266Preview(source)) => window266_next::resources(source)?,
+        Some(Quote::VerifyBridge266(_)) => (window266_next::OVERLAP_RECEIPTS, window266_next::OVERLAP_MEMORY),
         Some(Quote::Restore263(_)) => (
             restore263::RECEIPT_DISK,
             capacity::add(
@@ -3586,6 +3595,7 @@ fn measure(
         266 if matches!(&quote, Some(Quote::HourlyIntake266(..))) =>
             "foundation-epoch266-hourly-bootstrap-intake-roster-binding-v1",
         266 if next_266 => "foundation-epoch266-next-bootstrap-intake-roster-binding-v1",
+        266 if bridge_overlap => "foundation-epoch266-bridge-overlap-roster-v1",
         266 if next_window_266_drain.is_some() => "foundation-epoch266-next-window-placement-preview-v1",
         266 if matches!(&quote, Some(Quote::Focused(spec, _)) if spec.is_window_266()) =>
             "foundation-epoch266-private-window-roster-binding-v1",
@@ -3909,6 +3919,9 @@ fn measure(
             "candidate_memory_bytes":candidate,"candidate_cpus":selected,
             "exclusive_online_cpus":build_271_group,
         });
+    }
+    if let Some(Quote::VerifyBridge266(bridge)) = &quote {
+        evidence["epoch266_bridge_overlap_quote"] = window266_next::bridge_overlap_evidence(n, bridge)?;
     }
     if let Some(Quote::Extraction271(candidate)) = &quote {
         ensure!(
@@ -4234,6 +4247,7 @@ pub fn run() -> Result<()> {
                         | "--window-114988960-quote"
                         | "--window-114995346-quote"
                         | "--window-115002263-bridge-quote"
+                        | "--verify266-bridge-overlap-quote"
                         | "--window-115002263-preview"
                         | "--window-115002263-local-preview"
                         | "--predecessor266-quote"
@@ -4409,6 +4423,8 @@ pub fn run() -> Result<()> {
             .and_then(|source| measure(&mut native, None, Some(Quote::SuccessorIntake266(source)))),
         Some(flag) if flag == "--following266-intake-quote" => following_266_intake()
             .and_then(|source| measure(&mut native, None, Some(Quote::FollowingIntake266(source)))),
+        Some(flag) if flag == "--verify266-bridge-overlap-quote" => window266_next::bridge_overlap_input(&mut native)
+            .and_then(|proof| measure(&mut native, None, Some(Quote::VerifyBridge266(proof)))),
         Some(flag) if flag == "--window-115002263-preview" => window266_next::source()
             .and_then(|source| measure(&mut native, None, Some(Quote::NextWindow266Preview(source)))),
         Some(flag) if flag == "--window-115002263-local-preview" => window266_next::bridge_source()

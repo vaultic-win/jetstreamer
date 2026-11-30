@@ -9,6 +9,57 @@ pub(super) const TERMINAL: u64 = 115_002_263;
 pub(super) const SNAPSHOT_BYTES: u64 = 15_897_994_428;
 pub(super) const RETAINED_BOOTSTRAP: u64 = 114_988_960;
 const RETAINED_SNAPSHOT_BYTES: u64 = 15_874_347_369;
+pub(super) const OVERLAP_CPU: &str = "9";
+pub(super) const OVERLAP_EXCLUSIVE: &str = "9,73";
+pub(super) const OVERLAP_MEMORY: u64 = 2 << 30;
+pub(super) const OVERLAP_RECEIPTS: u64 = 16 << 20;
+pub(super) const OVERLAP_UNIT: &str = "foundation-266-bridge-overlap-v1.service";
+const OVERLAP_TOOL: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon266-bridge-overlap-compare-v1/acceptance.json",
+    "cd88aae818069fde2f4f697c364b280b555ff262747bc9ca00e923347e26e406",
+);
+
+pub(super) fn bridge_overlap_input(n: &mut Native) -> Result<Bound> {
+    focused::window_266_drained(n, &BRIDGE_115002263, None)?
+        .context("epoch 266 bridge overlap needs its verified terminal and drained guard")
+}
+
+pub(super) fn bridge_overlap_evidence(n: &mut Native, bridge: &Bound) -> Result<Value> {
+    ensure!(
+        &bridge_overlap_input(n)? == bridge,
+        "epoch 266 bridge terminal changed during overlap fit"
+    );
+    let release = Bound::new(OVERLAP_TOOL.0, OVERLAP_TOOL.1);
+    let qualification = release.sealed()?;
+    let image = binding(&qualification["image"])?;
+    let retained = binding(&qualification["original_drain"])?;
+    let unit = n.show_fields(OVERLAP_UNIT, "ActiveState,MainPID,ControlGroup,Job")?;
+    ensure!(
+        qualification["schema"] == "foundation-epoch266-bridge-overlap-tool-qualification-v1"
+            && qualification["retained_window_test_passed"] == true
+            && qualification["retained_window_slots"] == 6386
+            && qualification["publication_authorized"] == false
+            && unit["ActiveState"] == "inactive"
+            && unit["MainPID"] == "0"
+            && unit["ControlGroup"] == ""
+            && unit["Job"] == "",
+        "epoch 266 overlap qualification changed or already has a live owner"
+    );
+    ensure!(
+        focused::window_266_drained(n, &WINDOW_114995346, None)?.as_ref() == Some(&retained),
+        "epoch 266 retained overlap drain changed"
+    );
+    image.artifact()?;
+    Ok(json!({
+        "unit": OVERLAP_UNIT, "release": release, "retained_drain": retained,
+        "bridge_drain": bridge, "image": image,
+        "argv": [image.path, "compare-266-bridge-overlap", bridge.sha256],
+        "first_slot": RETAINED_BOOTSTRAP + 1, "last_slot": BOOTSTRAP,
+        "memory_max_bytes": OVERLAP_MEMORY, "receipt_bytes": OVERLAP_RECEIPTS,
+        "archive_copy_bytes": 0, "publication_authorized": false,
+    }))
+}
+
 const BRIDGE: (&str, &str) = (
     "/var/lib/jetstreamer/horizon266-window-115002263-local-bridge-inputs-v1/source-window.json",
     "8cae98b7a332a6d10be23334ddacbfb38091506479b6e6bd50720c945d36a289",
