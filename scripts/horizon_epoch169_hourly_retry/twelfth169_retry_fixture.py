@@ -110,6 +110,9 @@ def run(contract, current, revision):
     checks["original_custody"] = refused(lambda: peer["sample"](reader, altered, owner),
                                          "changed original 169 closure or retained image")
     checks["repeatable_projection"] = repeated_projection(peer, w, scratch, route)
+    progress = w / (contract.key + "_progress.py")
+    declaration = f'UNIT = "{route.unit}"'
+    need(declaration in progress.read_text().splitlines(), "journal fallback bound another producer unit")
     for transactions in (False, True):
         try:
             first("3" * 32, transactions, bootstrap_slot=route.first - 1, retry=True,

@@ -104,6 +104,7 @@ def build(files, owner, package, active, version, contract):
                       PREVIOUS_INTERFACE=info["previous_interface"], ORIGINAL_INTERFACE=contract.original,
                       UNRELEASED=contract.additional["unreleased_attempt"], HELD_INDEX_ACCESS=contract.indexes)
     progress = source(OLD_KEY + "_progress.py").replace(OLD_ROUTE.base.name, contract.route.base.name)
+    progress = change(progress, f'UNIT = "{OLD_ROUTE.unit}"', f'UNIT = "{contract.route.unit}"')
     progress = change(progress, contract.old["guard"]["sha256"], info["guard"]["sha256"])
     changes = {
         "status_cycle.py": cycle,
