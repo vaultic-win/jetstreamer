@@ -20,6 +20,7 @@ def configure():
     operator.SCHEMA='horizon-170-fourth-gate-private-qualification-v1'
     operator.PROGRAM=Path(__file__).resolve()
     operator.FIXTURE_UNIT='horizon-170-fourth-private-'
+    operator.FIXTURE_TIME=['--property=RuntimeMaxSec=180s','--property=TimeoutStopSec=5s']
     operator.metadata_margin=planner.metadata_margin
     operator.EXTRA_SOURCES=('fourth_retry73794079_operator','fourth_retry73794079_plan','fourth_retry73794079_packages',
                             'fourth_retry73794079_receiver','physical170_price')
