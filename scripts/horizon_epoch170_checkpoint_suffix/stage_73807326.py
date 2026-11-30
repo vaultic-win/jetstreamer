@@ -19,7 +19,7 @@ from qualify_73787145 import child, refuse, cutover_check
 
 def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bootstrap-slot", type=int, choices=(73807326,73814094), default=73807326)
+    parser.add_argument("--bootstrap-slot", type=int, choices=(73807326,73814094,73820715), default=73807326)
     parser.add_argument("mode", choices=("fixture","operator-test","price","writer","operator"))
     parser.add_argument("values", nargs="*")
     return parser.parse_args()
@@ -27,13 +27,18 @@ def arguments():
 
 args = arguments() if __name__ == "__main__" else None
 bootstrap = args.bootstrap_slot if args else 73807326
-if bootstrap == 73814094:
+if bootstrap == 73820715:
+    import receiver_73820715 as observer
+    import writer_73820715 as writer
+    import operator_73820715 as operator
+    import funding_73820715 as funding
+    import price_73820715 as price
+elif bootstrap == 73814094:
     import receiver_73814094 as observer
     import writer_73814094 as writer
     import operator_73814094 as operator
     import funding_73814094 as funding
     import price_73814094 as price
-    import guard_fixture_73814094
 else:
     import receiver_73807326 as observer
     import writer_73807326 as writer
@@ -42,15 +47,21 @@ else:
     import price_73807326 as price
 
 route = observer.route
+need(bootstrap != 73820715 or funding.IID == route.IID, "different eighth 170 funding invocation")
 SCOPE, PACKAGE = price.certificates()
 sources = ("stage_73807326.py","funding_73807326.py","price_73807326.py","writer_73807326.py","operator_73807326.py",
            "funding_73800728.py","receiver_73807326.py","hourly170_from_73807326.py","prepare_73807326_bootstrap.py",
            "receiver_73800728.py","hourly170_from_73800728.py","qualify_73800728.py","qualify_73787145.py",
            "fixture_writer_cutover.py","fixture_73794079.py","qualify_adjacent_hourly170.py")
-if bootstrap == 73814094:
+if bootstrap in (73814094, 73820715):
+    from guard_fixture_73814094 import exercise as guard_fixture
     sources += ("receiver_73814094.py","writer_73814094.py","operator_73814094.py","funding_73814094.py",
                 "price_73814094.py","guard_fixture_73814094.py","eighth170_sibling143.py","hourly170_from_73814094.py",
                 "prepare_73814094_bootstrap.py","hourly_73807326_reader_build.py")
+if bootstrap == 73820715:
+    sources += ("receiver_73820715.py", "writer_73820715.py", "operator_73820715.py",
+                "funding_73820715.py", "price_73820715.py", "hourly170_from_73820715.py",
+                "prepare_73820715_bootstrap.py", "hourly_73814094_reader_build.py")
 schema = f"horizon-{bootstrap}-joint-qualification-v1"
 
 
@@ -72,8 +83,8 @@ def state():
 def issue(mode, previous_price, previous_writer, qualification=None):
     if qualification:
         proof = read(qualification)
-        if bootstrap == 73814094:
-            need(proof["guard_floor_fixture"] is True, "missing eighth 170 guard-floor qualification")
+        if bootstrap in (73814094, 73820715):
+            need(proof["guard_floor_fixture"] is True, "missing 170 guard-floor qualification")
         need(proof["schema"] == schema and proof["scope"] == SCOPE
              and proof["receiver"] == PACKAGE and proof["previous_writer"]["sha256"] == previous_writer
              and proof["cutover"]["exact_cli_exit"] == 0 and proof["cutover"]["fixture_lock_transferred"]
@@ -127,8 +138,9 @@ def operator_test(path):
          and held["fits"] and module.gap.physical_funding(held,held["selected_guard_floor"])
          and not module.gap.physical_funding(held,held["selected_guard_floor"]+1), "unqualified postguard funding")
     guard_evidence = {}
-    if bootstrap == 73814094:
-        guard_evidence["guard_floor_fixture"] = guard_fixture_73814094.exercise(q.PROVIDER, whole)
+    if bootstrap in (73814094, 73820715):
+        ordinal = "ninth" if bootstrap == 73820715 else "eighth"
+        guard_evidence["guard_floor_fixture"] = guard_fixture(q.PROVIDER, whole, receiver=observer, ordinal=ordinal)
     return dict(**guard_evidence,genuine_physical_funding=True,held_registration=True,negative_disk=negative["home_margin"],
                 negative_ram=negative_ram["ram_margin"],premature_enrollment=early,
                 available=quote["available_home"],required=quote["required_home"],
@@ -157,11 +169,19 @@ def fixture():
     wd=Path(proposed["path"]).parent
     head=baseline["fleet"]
     data=child(wd/"status_cycle.py",f"--check-v{ver+1}-handoff",head["path"],head["sha256"])
+    prior_ready = read(active["ready"])
     need(data["package"]==proposed and data["old_owner"]==owner and data[observer.READY]==SCOPE
          and data[observer.OLD_READY]==route.SCOPE and data["terminal_private_invocations"][route.prior.UNIT]==route.IID
          and route.UNIT not in data["protected_private_assignments"] and data["protected_167_publisher"] is not None
-         and all(data.get(k)==v for k,v in read(active["ready"]).items() if k.endswith("_interface"))
-         and data["thirteenth162_interface"]==read(active["ready"])["thirteenth162_interface"],"foreign cadence lineage")
+         and all(data.get(k)==v for k,v in prior_ready.items() if k.endswith("_interface"))
+         and data["thirteenth162_interface"]==prior_ready["thirteenth162_interface"],"foreign cadence lineage")
+    if bootstrap == 73820715:
+        live, = (row["epoch167_publication"] for row in read(head)["epochs"] if row["epoch"] == 167)
+        protected = data["protected_167_publisher"]
+        invocation = live["publisher"]["invocation_id"] if live["stage"] == "ready" else live["invocation"]
+        need(all(data.get(k)==v for k,v in prior_ready.items() if k.endswith("_hourly143_contract"))
+             and protected["invocation"] == invocation,
+             "changed registered epoch 143 contract or epoch 167 publisher")
     # Exercise the full new command in a separate interpreter to isolate historical module imports.
     import fixture_writer_cutover
     values=dict(proposal=save(scratch/"HANDOFF.json",data),pre=active["new"],old_dir=str(old),new_dir=str(wd),

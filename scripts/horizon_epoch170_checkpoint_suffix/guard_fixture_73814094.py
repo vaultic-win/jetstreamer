@@ -6,12 +6,12 @@ from following_prepare import need
 import receiver_73814094 as receiver
 
 
-def exercise(provider, whole):
+def exercise(provider, whole, *, receiver=receiver, ordinal="eighth"):
     protect = runpy.run_path(str(provider/"price143_floor_retry.py"))["protect"]
     unit = receiver.route.UNIT
     iid = "80d4fd91000000000000000000000001"
     floor = 9_600_000_000_000
-    pin = {"fixture": "eighth-170-plan"}
+    pin = {"fixture": ordinal + "-170-plan"}
     plan = dict(unit=unit, invocation_id=iid, minimum_free_bytes=floor)
 
     def bound(ref):
@@ -38,11 +38,11 @@ def exercise(provider, whole):
         return protect(SimpleNamespace(need=need,bound=bound),test)["held_guard_floor_comparisons"]["observed"]
 
     need(observed("held") == {} and observed("worker") == {unit:dict(epoch=170,invocation=iid,installed=floor)},
-         "eighth 170 floor missing or counted twice")
+         f"{ordinal} 170 floor missing or counted twice")
     for phase in ("held","worker"):
         try:
             observed(phase,"90d4fd91000000000000000000000002")
         except ValueError:
             continue
-        raise ValueError("eighth 170 accepted a foreign "+phase+" identity")
+        raise ValueError(f"{ordinal} 170 accepted a foreign {phase} identity")
     return True

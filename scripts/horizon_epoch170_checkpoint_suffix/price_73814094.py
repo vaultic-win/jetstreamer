@@ -18,22 +18,26 @@ def certificates():
     return checked_receiver(receiver)
 
 
-def roster(source, scope, package):
-    need(sha256(source).hexdigest() == PREVIOUS_ROSTER_SHA, "different seventh roster")
+def roster(source, scope, package, *, receiver=receiver, previous_roster_sha=PREVIOUS_ROSTER_SHA):
+    route, prefix, old = receiver.route, receiver.PREFIX, receiver.OLD
+    need(sha256(source).hexdigest() == previous_roster_sha, "different predecessor 170 roster")
     older = route.prior.PREVIOUS_ACCOUNT
     body = source.decode().replace(route.prior.UNIT, route.UNIT).replace(route.prior.ROOT.name, route.ROOT.name)
-    body = body.replace(OLD, PREFIX)
+    body = body.replace(old, prefix)
     # The path in each pinned reference moved above; bind the exact receiver and scope digests.
     for before, after in ((route.SCOPE, scope), (receiver.PACKAGE, package)):
         projected = dict(before, path=before["path"].replace(route.prior.ROOT.name, route.ROOT.name))
         body = once(body, repr(projected), repr(after))
-    body = once(body, repr(older+"_accounting"), repr(OLD+"_accounting"))
+    body = once(body, repr(older+"_accounting"), repr(old+"_accounting"))
     body = once(body, repr(route.prior.IID), repr(route.IID))
     previous_zero = f'              and native["{older}_residency"]["realized_bytes"] == 0'
-    return once(body, previous_zero, previous_zero.replace(older, OLD) + "\n" + previous_zero)
+    return once(body, previous_zero, previous_zero.replace(older, old) + "\n" + previous_zero)
 
 
-def derive(files, parent, revision, scope, package, terminal):
+def derive(files, parent, revision, scope, package, terminal, *, receiver=receiver,
+           previous_roster_sha=PREVIOUS_ROSTER_SHA, ordinal="eighth", predecessor_ordinal="seventh"):
+    route, PREFIX, OLD = receiver.route, receiver.PREFIX, receiver.OLD
+    ROSTER = PREFIX + "_roster.py"
     directory = Path(parent["path"]).parent
     target = directory.with_name("issued-price-v"+str(int(directory.name.removeprefix("issued-price-v"))+1))
     ledger = json.loads(files["SOURCE.json"][0])
@@ -50,22 +54,26 @@ def derive(files, parent, revision, scope, package, terminal):
         edit(name, old, old+"\n"+new)
 
     name = "after_stop.py"
+    predecessor = predecessor_ordinal + "170"
+    candidate = ordinal + "170"
     prior_live = "live_seventh170 or live_current170 or live_next_slot or live_slot170 or active_adjacent170 or active_next_hourly or active_hourly or live_successor"
+    if predecessor_ordinal != "seventh":
+        prior_live = f"live_{predecessor} or " + prior_live
     anchor = "    effective = "+prior_live
-    edit(name, anchor, f"""    eighth170_ops = runpy.run_path(str(directory/{ROSTER!r}))
-    eighth170 = eighth170_ops['owner'](core,fleet)
-    live_eighth170 = eighth170 if eighth170 and eighth170['phase'] != 'terminal' else None
-    core.need(not eighth170 or (seventh170 and seventh170['phase'] == 'terminal'
-              and seventh170['interface'] == {route.SCOPE!r} and seventh170['invocation'] == {route.IID!r}
-              and not ({prior_live})), 'overlapping or unrelated eighth epoch 170 owner')
-    effective = live_eighth170 or {prior_live}""")
-    for block in ("    seventh170_view = {'receiver': seventh170_ops['receiver']}\n"
-                  "    seventh170_before = residency['sample'](core,seventh170_view,seventh170)",
-                  "    seventh170_after = residency['sample'](core,seventh170_view,seventh170)\n"
-                  "    seventh170_ops['apply_residency'](core,native,residency,seventh170_before,seventh170_after)",
-                  "              and seventh170_ops['stable'](seventh170_ops['owner'](core,fleet))==seventh170_ops['stable'](seventh170)"):
-        after(name, block, block.replace("seventh170","eighth170"))
-    after(name, f"    native['{OLD}'] = seventh170", f"    native['{PREFIX}'] = eighth170")
+    edit(name, anchor, f"""    {candidate}_ops = runpy.run_path(str(directory/{ROSTER!r}))
+    {candidate} = {candidate}_ops['owner'](core,fleet)
+    live_{candidate} = {candidate} if {candidate} and {candidate}['phase'] != 'terminal' else None
+    core.need(not {candidate} or ({predecessor} and {predecessor}['phase'] == 'terminal'
+              and {predecessor}['interface'] == {route.SCOPE!r} and {predecessor}['invocation'] == {route.IID!r}
+              and not ({prior_live})), 'overlapping or unrelated {ordinal} epoch 170 owner')
+    effective = live_{candidate} or {prior_live}""")
+    for block in (f"    {predecessor}_view = {{'receiver': {predecessor}_ops['receiver']}}\n"
+                  f"    {predecessor}_before = residency['sample'](core,{predecessor}_view,{predecessor})",
+                  f"    {predecessor}_after = residency['sample'](core,{predecessor}_view,{predecessor})\n"
+                  f"    {predecessor}_ops['apply_residency'](core,native,residency,{predecessor}_before,{predecessor}_after)",
+                  f"              and {predecessor}_ops['stable']({predecessor}_ops['owner'](core,fleet))=={predecessor}_ops['stable']({predecessor})"):
+        after(name, block, block.replace(predecessor, candidate))
+    after(name, f"    native['{OLD}'] = {predecessor}", f"    native['{PREFIX}'] = {candidate}")
     name = "successor_price.py"
     first = f'        if gap170 and gap170["unit"] == "{route.prior.UNIT}"'
     original = first + out[name][0].decode().split(first,1)[1].split("        elif ",1)[0]
@@ -81,7 +89,8 @@ def derive(files, parent, revision, scope, package, terminal):
     name = "price143_floor_retry.py"
     edit(name, f'"{OLD}"):', f'"{OLD}", "{PREFIX}"):')
     edit(name, f'newer = native.get("{OLD}")', f'newer = native.get("{PREFIX}") or native.get("{OLD}")')
-    out[ROSTER] = roster(files[OLD+"_roster.py"][0],scope,package).encode(), 0o444
+    out[ROSTER] = roster(files[OLD+"_roster.py"][0],scope,package,receiver=receiver,
+                         previous_roster_sha=previous_roster_sha).encode(), 0o444
     ledger.update(revision=revision, prior_shared_price=parent)
     ledger.update({PREFIX+"_interface":scope, PREFIX+"_receiver":package, PREFIX+"_terminal":terminal})
     out["SOURCE.json"] = (json.dumps(ledger,indent=2,sort_keys=True)+"\n").encode(), 0o444
