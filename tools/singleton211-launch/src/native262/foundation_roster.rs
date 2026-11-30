@@ -4318,6 +4318,10 @@ pub fn quote_226_suffix(drain_path: &Path, drain_sha256: &str) -> Result<Value> 
 }
 
 pub(crate) fn cadence_lock() -> Result<File> {
+    take_cadence_lock(false)
+}
+
+fn take_cadence_lock(wait: bool) -> Result<File> {
     let path = Path::new(CADENCE_LOCK);
     trusted_parents(path)?;
     let lock = OpenOptions::new()
@@ -4330,8 +4334,9 @@ pub(crate) fn cadence_lock() -> Result<File> {
         "Foundation cadence lock custody"
     );
     use std::os::fd::AsRawFd;
+    let operation = libc::LOCK_EX | if wait { 0 } else { libc::LOCK_NB };
     ensure!(
-        unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0,
+        unsafe { libc::flock(lock.as_raw_fd(), operation) } == 0,
         "Foundation cadence lock is busy"
     );
     Ok(lock)
@@ -4526,7 +4531,11 @@ pub fn run() -> Result<()> {
         "Foundation roster evidence directory scope"
     );
     trusted_parents(&root)?;
-    let _lock = cadence_lock()?;
+    // The terminal collector can emit the receipt while holding this lock.
+    // The systemd-bounded handoff waits for it to release the lock.
+    let _lock = take_cadence_lock(
+        command.as_deref().is_some_and(|flag| flag == "--extraction271-codec-event"),
+    )?;
     fs::DirBuilder::new().mode(0o700).create(&root)?;
     let mut native = Native {
         root,
