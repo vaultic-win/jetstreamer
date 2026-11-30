@@ -15,8 +15,13 @@ pub(super) const OVERLAP_MEMORY: u64 = 2 << 30;
 pub(super) const OVERLAP_RECEIPTS: u64 = 16 << 20;
 pub(super) const OVERLAP_UNIT: &str = "foundation-266-bridge-overlap-v1.service";
 pub(super) const EXTENSION_OVERLAP_UNIT: &str = "foundation-266-extension-overlap-v1.service";
+pub(super) const NEXT_EXTENSION_OVERLAP_UNIT: &str = "foundation-266-115013869-overlap-v1.service";
 const EXTENSION_OVERLAP_LAUNCH: &str =
     "/var/lib/jetstreamer/horizon266-extension-overlap-production-v1/launch.json";
+const NEXT_OVERLAP_LAUNCH: &str =
+    "/var/lib/jetstreamer/horizon266-window-115013869-overlap-production-v1/launch.json";
+const NEXT_OVERLAP_TOOL: &str =
+    "/var/lib/jetstreamer/horizon266-window-115013869-overlap-tools-v1/acceptance.json";
 const OVERLAP_TOOL: (&str, &str) = (
     "/var/lib/jetstreamer/horizon266-bridge-overlap-compare-v1/acceptance.json",
     "cd88aae818069fde2f4f697c364b280b555ff262747bc9ca00e923347e26e406",
@@ -114,10 +119,54 @@ pub(super) fn extension_overlap_evidence(n: &mut Native, extension: &Bound) -> R
     }))
 }
 
-pub(super) fn active_extension_overlap(n: &mut Native) -> Result<AuxiliaryOwner> {
-    let unit = EXTENSION_OVERLAP_UNIT;
+pub(super) fn next_extension_overlap_input(n: &mut Native) -> Result<Bound> {
+    focused::window_266_drained(n, &EXTENSION_115013869, None)?
+        .context("epoch 266 115013869 overlap needs its verified terminal and drained guard")
+}
+
+pub(super) fn next_extension_overlap_evidence(n: &mut Native, current: &Bound) -> Result<Value> {
+    ensure!(&next_extension_overlap_input(n)? == current, "epoch 266 current terminal changed");
+    require_overlap_idle(n, NEXT_EXTENSION_OVERLAP_UNIT)?;
+    let previous = extension_overlap_input(n)?;
+    let current_terminal = binding(&current.sealed()?["native_terminal"])?.sealed()?;
+    let previous_terminal = binding(&previous.sealed()?["native_terminal"])?.sealed()?;
+    let path = Path::new(NEXT_OVERLAP_TOOL);
+    trusted_parents(path)?;
+    let release = Bound::new(path, hash(path)?);
+    let qualification = release.sealed()?;
+    let image = binding(&qualification["image"])?;
+    ensure!(
+        qualification["schema"] == "foundation-epoch266-115013869-overlap-tool-qualification-v1"
+            && qualification["previous_drain"] == json!(previous)
+            && qualification["shared_positions"] == EXTENSION_115008107.last - RETAINED_BOOTSTRAP
+            && qualification["missing_terminal_refused"] == true
+            && qualification["publication_authorized"] == false
+            && current_terminal["last_slot"] == EXTENSION_115013869.last
+            && previous_terminal["last_slot"] == EXTENSION_115008107.last
+            && current_terminal["bootstrap_checkpoint"] == previous_terminal["bootstrap_checkpoint"],
+        "epoch 266 115013869 overlap inputs differ from the sealed tool and predecessor"
+    );
+    image.artifact()?;
+    Ok(json!({
+        "unit":NEXT_EXTENSION_OVERLAP_UNIT,"release":release,"image":image,
+        "previous_drain":previous,"current_drain":current,
+        "previous_archive":previous_terminal["archive"],"current_archive":current_terminal["archive"],
+        "previous_manifest":previous_terminal["segment_manifest"],"current_manifest":current_terminal["segment_manifest"],
+        "argv":[image.path,"compare-266-115013869-overlap",current.sha256],
+        "first_slot":RETAINED_BOOTSTRAP + 1,"last_slot":EXTENSION_115008107.last,
+        "slot_count":EXTENSION_115008107.last - RETAINED_BOOTSTRAP,
+        "memory_max_bytes":OVERLAP_MEMORY,"receipt_bytes":OVERLAP_RECEIPTS,
+        "archive_copy_bytes":0,"publication_authorized":false,
+    }))
+}
+
+pub(super) fn active_extension_overlap(n: &mut Native, unit: &str) -> Result<AuxiliaryOwner> {
+    let launch_path = Path::new(match unit {
+        EXTENSION_OVERLAP_UNIT => EXTENSION_OVERLAP_LAUNCH,
+        NEXT_EXTENSION_OVERLAP_UNIT => NEXT_OVERLAP_LAUNCH,
+        _ => bail!("foreign epoch 266 extension overlap unit"),
+    });
     let owner = n.show_fields(unit, &format!("{OWNER_FIELDS},LimitFSIZE"))?;
-    let launch_path = Path::new(EXTENSION_OVERLAP_LAUNCH);
     trusted_parents(launch_path)?;
     let launch = Bound::new(launch_path, hash(launch_path)?);
     let registration = launch.sealed()?;

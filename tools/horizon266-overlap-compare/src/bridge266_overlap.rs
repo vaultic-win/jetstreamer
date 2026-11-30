@@ -20,6 +20,12 @@ const EXTENSION_DRAIN: &str =
     "/var/lib/jetstreamer/horizon266-window-114988961-115008107-extension-runtime-v1/terminal.json";
 const EXTENSION_UNIT: &str =
     "horizon-qualify-checkpoint-continuation-266-window-115008107-extension-v1.service";
+const EXTENSION_SHA: &str = "9a42ba12982e66e77aa844f67d623a3577d558c34dd6f6d013cefaf08d84ff16";
+const NEXT_LAST: u64 = 115_013_869;
+const NEXT_DRAIN: &str =
+    "/var/lib/jetstreamer/horizon266-window-114988961-115013869-extension-runtime-v1/terminal.json";
+const NEXT_UNIT: &str =
+    "horizon-qualify-checkpoint-continuation-266-window-115013869-extension-v1.service";
 
 fn capture_window(
     drain_path: &str,
@@ -180,6 +186,42 @@ pub(super) fn compare_extension(extension_sha: &str) -> Result<Value> {
         "bridge_raw_end_exclusive": bridge.versions.next_raw,
         "extension_raw_end_exclusive": extension.versions.next_raw,
         "original_epoch_root_still_required": true, "publication_authorized": false,
+    }))
+}
+
+pub(super) fn compare_next_extension(drain_sha: &str) -> Result<Value> {
+    let (next, next_manifest, next_terminal) =
+        capture_window(NEXT_DRAIN, drain_sha, NEXT_UNIT, NEXT_LAST, EXTENSION_LAST)?;
+    let (prior, prior_manifest, prior_terminal) = capture_window(
+        EXTENSION_DRAIN,
+        EXTENSION_SHA,
+        EXTENSION_UNIT,
+        EXTENSION_LAST,
+        EXTENSION_LAST,
+    )?;
+    ensure!(
+        next_manifest.bootstrap == prior_manifest.bootstrap
+            && next.parent_slot == EXTENSION_LAST
+            && next.parent_hash == prior_manifest.terminal.last_blockhash,
+        "epoch 266 next extension differs from the preceding verified overlap checkpoint"
+    );
+    let digest = normalized::compare("epoch 266 overlap through 115008107", &prior, &next)?;
+    Ok(json!({
+        "schema": "foundation-epoch266-retained-bootstrap-115013869-overlap-v1",
+        "epoch": EPOCH,
+        "first_slot": FIRST,
+        "last_slot": EXTENSION_LAST,
+        "slot_count": EXTENSION_LAST - FIRST + 1,
+        "normalized_sha256": sha256_hex_string(&digest),
+        "overlap_blockhash": next.parent_hash,
+        "previous_drain": {"path": EXTENSION_DRAIN, "sha256": EXTENSION_SHA},
+        "current_drain": {"path": NEXT_DRAIN, "sha256": drain_sha},
+        "previous_archive": prior_terminal["archive"],
+        "current_archive": next_terminal["archive"],
+        "previous_raw_end_exclusive": prior.versions.next_raw,
+        "current_raw_end_exclusive": next.versions.next_raw,
+        "original_epoch_root_still_required": true,
+        "publication_authorized": false,
     }))
 }
 
