@@ -2,6 +2,7 @@
 mod closed_snapshots;
 mod fallback168;
 mod prefix162;
+mod reader168;
 mod third143;
 mod wire;
 
@@ -401,6 +402,16 @@ fn main() -> Result<()> {
             "root and a single mode required"
         );
         return third143::run(args[0] == "--apply-third143");
+    }
+    if matches!(
+        args.first().map(String::as_str),
+        Some("--check-reader168" | "--apply-reader168")
+    ) {
+        ensure!(
+            args.len() == 1 && unsafe { libc::geteuid() } == 0,
+            "root and a single mode required"
+        );
+        return reader168::run(args[0] == "--apply-reader168");
     }
     let execute = args == ["--apply"];
     ensure!(
