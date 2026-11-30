@@ -23,6 +23,9 @@ FULL_SHA = "192e5ab6ab5522380c4dac4b9a827a7692adb2bb80f7107ba5cff3a7f224a51a"
 DISPATCH_SHA = "77f254fa496987038359ef438378307480d7f13bebcb81833db85b4f87ec76b5"
 OLD_SEAL = "c68840b4ee986aa70cc6d56998a282f26a87a52ba0d4a3a2484162ff8403fa76"
 OLD_EXE = "0524219909f6f39734187379cbbe935077d52ce9c0f8e3145a3e18b3026dfcd0"
+READER_ROOT = RT / "epoch167-current-reader-20261130-v1"
+READER_COMMIT = "bc853db9d046b8a53fc6036f22266a5e4eb7c664"
+READER_FIELDS = ("reader_commit", "qualification", "pipeline", "full_verifier")
 IID = "97b0da3fc0e24c5da1cdf4b4375ffacc"
 UNIT = "horizon-172-original-private-verification-20261128-v1.service"
 OLD_UNIT = "horizon-retained-publish-167-20261129-v1.service"
@@ -158,11 +161,47 @@ def scan_terminal(boot):
     return {key:rows[0][key] for key in ("MESSAGE_ID","INVOCATION_ID","UNIT","_BOOT_ID","_PID","_UID","__CURSOR","__REALTIME_TIMESTAMP")}
 
 
-def predecessor():
-    old_seal = pin(OLD / "admission-tools-v1/deployment-seal-receipt.json", OLD_SEAL)
-    executable = OLD / "admission-tools-v1/publication"
-    need(any(m["name"]=="publication" and m["sha256"]==OLD_EXE for m in document(old_seal)["members"])
-         and snapshot(executable,limit=16<<20)[0]==pin(executable,OLD_EXE), "different serial publisher operator")
+def successor_reader(attempt, closed):
+    plan = document(attempt["plan"])
+    qualification = attempt["successor_reader"]
+    path = Path(qualification["path"])
+    need(path.parent.parent == READER_ROOT and re.fullmatch(r"qa-[0-9]{19}", path.parent.name)
+         and path.name == "acceptance.json" and plan["qualification"] == qualification
+         and plan["reader_commit"] == READER_COMMIT, "different admitted replacement reader")
+    accepted = document(qualification)
+    need(accepted["schema"] == "horizon-current-reader-main-acceptance-v1"
+         and accepted["reader_commit"] == READER_COMMIT
+         and accepted["minimum_thread_stack_bytes"] == 67108864
+         and accepted["source_artifact_correspondence_accepted"] is True
+         and accepted["full_and_plugin_capabilities_accepted"] is True, "incomplete replacement reader qualification")
+    for field, name in (("pipeline", "horizon_pipeline"), ("full_verifier", "verify_archive")):
+        need(accepted[field] == plan[field] and plan[field]["path"] == str(READER_ROOT / "output" / name)
+             and re.fullmatch(r"[0-9a-f]{64}", plan[field]["sha256"]), "different admitted reader binary")
+    receipt = document(closed["native_receipt"], writable=True)
+    playback = document(closed["remote_playback"], writable=True)
+    need(receipt["schema"] == "jetstreamer-horizon-r2-receipt-v1" and receipt["epoch"] == 167
+         and receipt["remote_sha256_readback"] is True
+         and receipt["current_reader_playback"] == closed["remote_playback"]
+         and playback["schema"] == "horizon-r2-current-reader-playback-acceptance-v1"
+         and playback["epoch"] == 167 and playback["reader_plan"] == attempt["plan"]
+         and playback["qualification"] == qualification, "different completed 167 playback")
+    return {k: plan[k] for k in READER_FIELDS}
+
+
+def predecessor(successor_seal=None):
+    tools = "admission-tools-v1" if successor_seal is None else "admission-tools-current-reader-v2"
+    digest = OLD_SEAL if successor_seal is None else successor_seal
+    need(re.fullmatch(r"[0-9a-f]{64}", digest), "expected the sealed publisher SHA-256")
+    directory = OLD / tools
+    old_seal = pin(directory / "deployment-seal-receipt.json", digest)
+    seal = document(old_seal)
+    executable = directory / "publication"
+    members = [m for m in seal["members"] if m["name"] == "publication"]
+    need(seal["schema"] == "jetstreamer-sealed-deployment-receipt-v1" and seal["destination"] == str(directory)
+         and len(members) == 1 and members[0]["mode"] == "0555", "different serial publisher deployment")
+    binary, raw = snapshot(executable, limit=16<<20)
+    need(binary["sha256"] == members[0]["sha256"] and len(raw) == members[0]["bytes"]
+         and (successor_seal is not None or binary["sha256"] == OLD_EXE), "different serial publisher binary")
     result = json.loads(subprocess.check_output([str(executable),"inspect-owner"],timeout=30))
     binding = result["owner"].get("closure")
     need(result["operator"]==old_seal and result["epoch"]==167 and result["unit"]==OLD_UNIT
@@ -175,7 +214,12 @@ def predecessor():
          and closed["event"]["id"]==GOOD and closed["event"]["invocation"]==actor["invocation"]
          and actor["attempt"]==closed["attempt"] and attempt["operator"]==old_seal and closed["unit"]==OLD_UNIT,
          "incomplete serial publisher release")
-    return binding
+    need(attempt["schema"] == "horizon-167-native-publication-attempt-v1" and attempt["unit"] == OLD_UNIT
+         and actor["plan"] == attempt["plan"] and actor["boot"] == attempt["boot"]
+         and ("successor_reader" in attempt) == (successor_seal is not None),
+         "different predecessor admission")
+    replacement = successor_reader(attempt, closed) if successor_seal is not None else None
+    return binding, old_seal, binary, replacement
 
 
 def write_once(path, data):
@@ -198,7 +242,7 @@ def reader_check(static, full_ref):
     return binding, checked, manifest
 
 
-def current_source(static, checked, manifest, commit=None):
+def current_source(static, checked, manifest, commit=None, replacement=None):
     # The admission owner fetches origin/account-updates in the plan's ordinary reader repository first.
     repo = static["plan_before_fresh_admission"]["repository"]
     def git(*args):
@@ -211,7 +255,15 @@ def current_source(static, checked, manifest, commit=None):
     need(re.fullmatch("[0-9a-f]{40}",revision), "invalid retained branch revision")
     git("merge-base","--is-ancestor",checked["fetched"],revision)
     git("merge-base","--is-ancestor",revision,head)
-    need(not git("diff", "--name-only", checked["fetched"], head, "--", *manifest["compared_paths"]),
+    reader_base = replacement["reader_commit"] if replacement else checked["fetched"]
+    git("merge-base", "--is-ancestor", reader_base, revision)
+    paths = manifest["compared_paths"]
+    if replacement:
+        # Include new files in the replacement reader's crates and its build configuration.
+        paths = [*paths, "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo", "vendor", "src",
+                 "historical-runtime", "jetstreamer-plugin", "jetstreamer-utils", "jetstreamer-firehose",
+                 "jetstreamer-horizon", "jetstreamer-horizon-observe"]
+    need(not git("diff", "--name-only", reader_base, head, "--", *paths),
          "reader inputs changed since the qualified comparison")
     uploader_delta = git("diff", "--raw", "--no-abbrev", "--no-renames", checked["fetched"], head,
                          "--", *static["standalone_uploader_reviewed_paths"])
@@ -227,7 +279,7 @@ def current_source(static, checked, manifest, commit=None):
     return revision
 
 
-def prepare(install=False):
+def prepare(install=False, successor_seal=None):
     static, started, full_ref = static_inputs()
     baseline, reviewed, manifest = reader_check(static, full_ref)
     verified, raw = snapshot(static["expected_local_completion"])
@@ -241,20 +293,25 @@ def prepare(install=False):
              "native playback output changed")
     boot = document(started["plan"]["terminal"])["manager_terminal"]["_BOOT_ID"]
     terminal = scan_terminal(boot)
-    old = predecessor()
+    old, operator, executable, replacement = predecessor(successor_seal)
     ws = ROOT / "VERIFIED_INPUTS_FOR_ADMISSION.json"
     prior = json.loads(snapshot(ws)[1]) if ws.exists() else {}
-    revision = current_source(static,reviewed,manifest,prior.get("reader_equivalent_through"))
+    revision = current_source(static,reviewed,manifest,prior.get("reader_equivalent_through"),replacement)
     result = dict(schema="horizon-172-native-publication-inputs-v1", epoch=172, verified_scan=verified,
                   static=pin(ROOT/"PUBLICATION_STATIC_INPUTS.json", STATIC_SHA), full=full_ref,
                   archive=static["archive"], plugin=local["plugin"], counters=plugin["report"],
                   scan_terminal=terminal, scan_dispatch=pin(SCAN/"DISPATCH.json",DISPATCH_SHA),
                   prior_publication=old, reader_comparison=baseline, reader_equivalent_through=revision,
                   publication_started=False, r2_mutations=False)
+    if replacement:
+        result["replacement_reader"] = replacement
     raw = (json.dumps(result, sort_keys=True, indent=2)+"\n").encode()
     workspace = pin(ws,hashlib.sha256(raw).hexdigest())
     values = {"WORKSPACE": workspace["sha256"], "RECONCILED": verified["sha256"], "OLD_CLOSURE_SHA": old["sha256"]}
     data = "".join(f'pub(super) const {key}: &str = "{sha}";\n' for key,sha in values.items())
+    if replacement:
+        data += (f'pub(super) const OLD_SEAL: &str = "{operator["sha256"]}";\n'
+                 f'const OLD_EXE: &str = "{executable["sha256"]}";\n')
     if install:
         need(os.geteuid()==0 and ROOT.resolve(strict=True)==ROOT and ROOT.stat().st_uid==0
              and stat.S_IMODE(ROOT.stat().st_mode)==0o700, "unexpected private preparation directory")
@@ -262,7 +319,8 @@ def prepare(install=False):
         write_bytes_once(ROOT/"pins172.rs",data.encode())
     return dict(workspace=workspace, native_build_include=str(ROOT/"pins172.rs"),
                 native_pins_sha256=hashlib.sha256(data.encode()).hexdigest(), verified_scan=verified,
-                predecessor=old, source=revision, published=False)
+                predecessor=old, source=revision, published=False,
+                rust_cfg=["publication_epoch172", "publication_epoch172_current_reader"] if replacement else ["publication_epoch172"])
 
 
 def write_bytes_once(path, raw):
@@ -291,13 +349,14 @@ def write_bytes_once(path, raw):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("static", "check", "prepare"))
+    parser.add_argument("--successor-seal-sha256", help="verified deployment seal of the resumed epoch 167 publisher")
     args=parser.parse_args()
     if args.action=="static":
         static, started, full = static_inputs()
         baseline, _, _ = reader_check(static, full)
         result=dict(full=full, invocation=started["invocation"], comparison=baseline, static_only=True)
     else:
-        result=prepare(args.action=="prepare")
+        result=prepare(args.action=="prepare", args.successor_seal_sha256)
     print(json.dumps(result,sort_keys=True))
 
 

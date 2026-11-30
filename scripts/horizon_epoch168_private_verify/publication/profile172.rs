@@ -17,9 +17,15 @@ pub(super) const LENGTH: u64 = 114_876_760_099;
 pub(super) const PAIR: &str = "6649cae12044459032b9ef90c1b0f5b83e96bff90f6c06d72451968d683053f9";
 pub(super) const RECON: &str = "epoch172-current-delivery-20261121-v1/verification-runs/scan-1795904129129590572/VERIFIED_LOCAL.json";
 pub(super) const OLD_CLOSURE: &str = "epoch167-exact-publication-v1/admission/CLOSED.json";
+#[cfg(not(publication_epoch172_current_reader))]
 pub(super) const OLD_SEAL: &str =
     "c68840b4ee986aa70cc6d56998a282f26a87a52ba0d4a3a2484162ff8403fa76";
+#[cfg(not(publication_epoch172_current_reader))]
 const OLD_EXE: &str = "0524219909f6f39734187379cbbe935077d52ce9c0f8e3145a3e18b3026dfcd0";
+#[cfg(not(publication_epoch172_current_reader))]
+const PREVIOUS_TOOLS: &str = "epoch167-exact-publication-v1/admission-tools-v1";
+#[cfg(publication_epoch172_current_reader)]
+const PREVIOUS_TOOLS: &str = "epoch167-exact-publication-v1/admission-tools-current-reader-v2";
 const STATIC: &str = "0493af54eb5d630cdae02f5154cfc029c03343fafbc69850dacb4e3f32d90b90";
 const FULL: &str = "192e5ab6ab5522380c4dac4b9a827a7692adb2bb80f7107ba5cff3a7f224a51a";
 const IID: &str = "97b0da3fc0e24c5da1cdf4b4375ffacc";
@@ -121,7 +127,7 @@ pub(super) fn scope(_require_sidecar: bool) -> Result<Value> {
     let body = format!("{ARCHIVE_SHA}  epoch-{EPOCH}.jet\n");
     let closure = fixed(Path::new(RT).join(OLD_CLOSURE), OLD_CLOSURE_SHA);
     let closed = closure.json()?;
-    let prior_dir = Path::new(RT).join("epoch167-exact-publication-v1/admission-tools-v1");
+    let prior_dir = Path::new(RT).join(PREVIOUS_TOOLS);
     let prior = fixed(prior_dir.join("publication"), OLD_EXE);
     prior.binary()?;
     let previous: Value =
@@ -170,6 +176,39 @@ pub(super) fn scope(_require_sidecar: bool) -> Result<Value> {
             && stamp(Path::new(ARCHIVE).symlink_metadata()?) == archive_stamp,
         "changed epoch 172 archive, existing sidecar, native reader or serial publisher closure"
     );
+
+    #[cfg(publication_epoch172_current_reader)]
+    let template = {
+        let attempt = reference(&closed, "attempt")?.json()?;
+        let plan = reference(&attempt, "plan")?.json()?;
+        let qualification = reference(&attempt, "successor_reader")?;
+        let accepted = qualification.json()?;
+        let playback = lifecycle::root_snapshot(&reference(&closed, "remote_playback")?)?;
+        let replacement = &workspace["replacement_reader"];
+        ensure!(
+            attempt["operator"] == previous["operator"]
+                && attempt["unit"] == closed["unit"]
+                && playback["reader_plan"] == attempt["plan"]
+                && playback["qualification"] == json!(qualification)
+                && plan["qualification"] == json!(qualification)
+                && plan["reader_commit"] == accepted["reader_commit"]
+                && accepted["source_artifact_correspondence_accepted"] == true
+                && accepted["full_and_plugin_capabilities_accepted"] == true,
+            "different predecessor reader or verified playback"
+        );
+        let mut next = template;
+        for key in ["reader_commit", "qualification", "pipeline", "full_verifier"] {
+            ensure!(replacement[key] == plan[key], "different admitted {key}");
+            next[key] = plan[key].clone();
+        }
+        for key in ["pipeline", "full_verifier"] {
+            ensure!(accepted[key] == next[key], "different qualified {key}");
+            reference(&next, key)?.binary()?;
+        }
+        next
+    };
+    #[cfg(not(publication_epoch172_current_reader))]
+    ensure!(workspace.get("replacement_reader").is_none(), "requires the replacement-reader profile");
 
     static_inputs["canonical_first_upload_argv"] = json!([
         static_inputs["uploader"]["path"],
