@@ -275,9 +275,10 @@ verified sample in the host’s `current_plan.md`.
 Use the [shared renderer](scripts/render_dashboard.py) and [exact HTML/CSS template](assets/dashboard-template.html)
 for the cumulative landings and forecast graph, arrival ticks, disk pie and executing/target
 lane count. Each card shows total lane time, current run duration and phase, calibrated epoch
-progress, and separate replay and verification bars. Refresh every field at the sample time.
-Use green **Progressing** only for recent, measured slot advance on the same live invocation.
-Label zero advance and missing slot evidence explicitly. Show an unknown archive ETA as **No estimate**.
+progress, and separate replay and verification bars. Use green **Progressing** for measured,
+recent generation or verification on the same live invocation, red **Stalled** while waiting on
+a prerequisite, and yellow **Repairing** while development is underway to resume. Refresh every
+field at the sample time. Show an unknown archive ETA as **No estimate**.
 Display times in New York local time with AM/PM. The [publishing procedure](references/dashboard-status.md#per-server-gent-dashboard)
 covers the collector inputs, first publication, unattended updates, readback and Refresh.
 

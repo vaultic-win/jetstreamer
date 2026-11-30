@@ -30,7 +30,7 @@ The renderer accepts one UTF-8 JSON object on stdin and writes standalone UTF-8 
 | `sampled_at`, `epochs_per_day` | Accepted observation instant with UTC offset, and measured landing rate or `null`. |
 | `r2_pairs` | Records with integer `epoch` and verified `landed_at` instant. |
 | `forecast_epochs` | Records with integer `epoch` and estimated `eta` instant, including overdue arrivals. |
-| `lanes` | Each executing epoch’s `epoch`, `state`, `work`, current `slot`, measured `slot_delta`, `through`, admitted `progress_first` and `progress_last`, `started_at`, and `eta`. Supply observed `epoch_age_seconds`, `lane_occupied_seconds`, and `lane_occupied_partial` for its time accounting. |
+| `lanes` | Each tracked epoch’s `epoch`, `state`, `work`, `executing_replay` (boolean), current `slot`, measured `slot_delta` or `verification_delta`, `through`, admitted `progress_first` and `progress_last`, `started_at`, and `eta`. Supply observed `epoch_age_seconds`, `lane_occupied_seconds`, and `lane_occupied_partial` for its time accounting. |
 | `lanes[].epoch_progress` | Separate `replay` and `verification` objects with `completed`, `total` and calibrated `weight_seconds`; use `typical_total_seconds` for pace comparisons. |
 | `disk` | Integer byte counts for `used`, `available` and filesystem `reserved`. |
 
@@ -55,18 +55,24 @@ from the same filesystem observation. Publish the document rendered from the ser
   once they have a future estimate. Multiple epochs at one timestamp each contribute one step.
 - **Active lanes.** Show the count of executing replay lanes over this host’s expected maximum
   replay lanes. Keep the denominator visible during idle or capacity-constrained periods.
-  Reserve green **Progressing** for a positive slot advance between two timestamped
-  observations of the same live producer invocation inside the accepted sampling interval.
-  The last observation must be within five minutes of the sample cutoff.
-  Supply that difference as `slot_delta` and display it with the current slot. Use
-  **No slot advance** when that comparison yields zero and **Awaiting slot evidence**
-  when the comparison is unavailable. A running PID, bootstrap activity, a checkpoint
-  number without a comparison or an old progress line cannot supply green status.
-  Investigate missing or zero advance at the same check-in and distinguish occupied
-  lanes from lanes that actually advanced when reporting the count.
+  Give every tracked epoch one state, using the shared badge markup and colors.
+  - **Progressing** (green) means a generating or verifying worker is doing measured work.
+    Use the positive `slot_delta` for replay or `verification_delta` in comparable work
+    units for verification. Bind both observations to the same live invocation inside the
+    accepted sampling interval, with the last within five minutes of the cutoff. Display
+    the slot delta with the current slot. Set `executing_replay` to true for productive
+    generation or replay and false for verification.
+  - **Stalled** (red) means work is waiting on a prerequisite such as disk space, input,
+    admission, or a handoff. Name the blocker in `attention`. When an executing worker
+    lacks recent measured progress, identify missing evidence or zero advance and investigate
+    at the same check-in. Set `executing_replay` to false.
+  - **Repairing** (yellow) means development work is actively underway to let the epoch
+    resume. Describe the repair in `attention` and set `executing_replay` to false.
+  Use current worker evidence and the execution plan to assign states. Keep waiting and
+  repairing epochs visible when they are part of the current plan. Only progressing replay
+  increments the active lane count.
   An unknown archive ETA reads **No estimate**. Missing coverage, phase measurements or
   timing read **Unmeasured**, and a missing current slot reads **Unobserved**.
-  These fields describe separate measurements and never determine the lane badge.
   Show **Epoch progress** as a headline number. Under it, show two labeled progress bars,
   **Replay** and **Verification**, each with its own measured percentage. Each bar uses
   that phase’s own completed units and total. An evidenced unstarted phase reads 0%.
@@ -99,7 +105,8 @@ from the same filesystem observation. Publish the document rendered from the ser
   and Unmeasured when there is no measurement.
   Bind `started_at` to the producer invocation executing at `sampled_at`. The card displays
   its New York local start and calculates **This run** from those timestamps. A new checkpoint worker
-  gets its own start. A finished worker leaves the active list at the next observation.
+  gets its own start. Clear the previous run’s runtime when it finishes and update the card
+  from the current phase or blocker.
   Older collectors can supply `elapsed_seconds` measured at that same sample. Optionally supply
   `epoch_age_seconds` from the first evidenced work on the epoch and a short `attention`
   string describing an actionable status. **Archive ETA** still refers to a verified landing.

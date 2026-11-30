@@ -11,6 +11,17 @@ import sys
 
 NEW_YORK = ZoneInfo("America/New_York")
 TEMPLATE = Path(__file__).resolve().parent.parent / "assets" / "dashboard-template.html"
+LANE_STATES = {
+    "Progressing": "Progressing",
+    "Stalled": "Stalled",
+    "Repairing": "Repairing",
+    # Older accepted projections may still carry these labels.
+    "Replaying": "Progressing",
+    "Waiting": "Stalled",
+    "Blocked": "Stalled",
+    "No slot advance": "Stalled",
+    "Awaiting slot evidence": "Stalled",
+}
 
 
 def stamp(value):
@@ -150,7 +161,7 @@ def run_timing(lane, sample):
     else:
         elapsed = lane.get("elapsed_seconds")
         if elapsed is None:
-            return '<span class="running">Runtime pending</span>'
+            return '<span class="running">Runtime unmeasured</span>'
         if type(elapsed) is not int or elapsed < 0:
             raise ValueError("Invalid sampled lane runtime")
         started = sample - timedelta(seconds=elapsed)
@@ -177,17 +188,33 @@ def lane_time(lane):
             f'<strong>{label}</strong></div>')
 
 
-def lane_card(lane, sample):
-    epoch = int(lane["epoch"])
-    state = lane["state"]
-    advance = lane.get("slot_delta")
-    slot_number = lane["slot"]
-    if type(advance) is not int or type(slot_number) is not int or not 0 <= advance <= slot_number:
+def lane_status(lane):
+    reported_state = lane["state"]
+    state = LANE_STATES.get(reported_state)
+    if state is None:
+        raise ValueError(f"Unsupported lane state for epoch {lane['epoch']}: {reported_state!r}")
+    advance, slot = lane.get("slot_delta"), lane["slot"]
+    if type(advance) is not int or type(slot) is not int or not 0 <= advance <= slot:
         advance = None
-    if state in ("Progressing", "Replaying"):
-        state = "Awaiting slot evidence" if advance is None else "Progressing" if advance > 0 else "No slot advance"
-    tone = {"Progressing": "go", "Awaiting slot evidence": "wait", "No slot advance": "stop",
-            "Waiting": "wait", "Stalled": "stop", "Blocked": "stop"}.get(state, "")
+    finding = None
+    if reported_state in ("No slot advance", "Awaiting slot evidence"):
+        finding = reported_state
+    if state == "Progressing":
+        verifying = "verification_delta" in lane
+        delta = lane.get("verification_delta") if verifying else advance
+        if type(delta) is not int or delta <= 0:
+            state = "Stalled"
+            if verifying:
+                finding = "No verification advance" if delta == 0 else "Awaiting verification evidence"
+            else:
+                finding = "No slot advance" if delta == 0 else "Awaiting slot evidence"
+    return state, advance, finding
+
+
+def lane_card(lane, sample, status=None):
+    epoch = int(lane["epoch"])
+    state, advance, finding = status or lane_status(lane)
+    slot_number = lane["slot"]
     slot = f"{slot_number:,}" if type(slot_number) is int else "Unobserved"
     if advance is not None:
         slot += f' <span title="Slots advanced this sample">· +{advance:,}</span>'
@@ -200,11 +227,14 @@ def lane_card(lane, sample):
         days, rest = divmod(epoch_age, 86400)
         age = f"{days}d {rest // 3600}h" if days else elapsed_label(rest)
         age_detail = f'<span class="epoch-age">Epoch age {age}</span>'
-    notices = dict.fromkeys([pace_warning(lane), lane.get("attention")])
+    notices = dict.fromkeys([finding, lane.get("attention"), pace_warning(lane)])
     attention = "".join(f'<p class="lane-attention">{escape(note)}</p>' for note in notices if note)
+    timing = run_timing(lane, sample) if (
+        state == "Progressing" or lane.get("started_at") is not None or lane.get("elapsed_seconds") is not None
+    ) else ""
     return f'''<article class="lane" aria-label="Epoch {epoch}">
-<div><div class="lane-top"><h3>Epoch {epoch}</h3><span class="state {tone}">{escape(state)}</span></div>
-<div class="lane-phase"><span class="phase">{escape(lane["work"])}</span>{run_timing(lane, sample)}{age_detail}</div>
+<div><div class="lane-top"><h3>Epoch {epoch}</h3><span class="state {state.lower()}">{state}</span></div>
+<div class="lane-phase"><span class="phase">{escape(lane["work"])}</span>{timing}{age_detail}</div>
 {lane_time(lane)}
 {epoch_progress_track(lane)}
 {phase_progress_row(lane)}{attention}</div>
@@ -433,7 +463,17 @@ def render(data):
     landed = {row["epoch"] for row in pairs}
     estimates = sorted((row for row in range_rows("forecast_epochs") if row["epoch"] not in landed),
                        key=lambda row: (stamp(row["eta"]), row["epoch"]))
-    lanes = sorted(range_rows("lanes"), key=lambda row: row["epoch"])
+    cards = []
+    active_lanes = 0
+    for row in sorted(range_rows("lanes"), key=lambda row: row["epoch"]):
+        status = lane_status(row)
+        verifying = "verification_delta" in row
+        executing = row.get("executing_replay", status[0] == "Progressing" and not verifying)
+        if type(executing) is not bool or (executing and verifying):
+            raise ValueError(f"Invalid executing replay status for epoch {row['epoch']}")
+        if executing and status[0] == "Progressing":
+            active_lanes += 1
+        cards.append(lane_card(row, sample, status))
     pace = data.get("epochs_per_day")
     if pace is not None and (type(pace) not in (int, float) or not math.isfinite(pace) or pace < 0):
         raise ValueError("Invalid range landing rate")
@@ -463,8 +503,8 @@ def render(data):
         percent=f"{ready*100/total:.0f}", ready=ready, total=total,
         range_eta=eta, pace=rate_html, disk=disk_chart(disk),
         curve=arrival_chart(pairs, estimates, sample, total), arrivals=forecast_rail(estimates, sample),
-        lane_usage=lane_usage(len(lanes), safe_host, expected), lane_count=len(lanes),
-        cards="".join(lane_card(lane, sample) for lane in lanes) or '<p class="empty">No active replay lanes.</p>',
+        lane_usage=lane_usage(active_lanes, safe_host, expected), lane_count=len(cards),
+        cards="".join(cards) or '<p class="empty">No active replay lanes.</p>',
     )
 
 

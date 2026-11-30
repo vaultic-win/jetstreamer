@@ -100,11 +100,36 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         lane = {"epoch": 271, "work": "Interval replay", "state": "Progressing",
                 "slot": 950, "eta": None, "slot_delta": 50}
         html = RENDERER.lane_card(lane, self.sample)
-        self.assertIn('class="state go">Progressing', html)
+        self.assertIn('class="state progressing">Progressing', html)
         self.assertIn("Slots advanced this sample", html)
         self.assertIn("<dt>Archive ETA</dt><dd>No estimate</dd>", html)
         self.assertNotIn("Pending", html)
         lane["slot_delta"] = 0
-        self.assertIn('class="state stop">No slot advance', RENDERER.lane_card(lane, self.sample))
+        html = RENDERER.lane_card(lane, self.sample)
+        self.assertIn('class="state stalled">Stalled', html)
+        self.assertIn("No slot advance", html)
         lane.pop("slot_delta")
-        self.assertIn('class="state wait">Awaiting slot evidence', RENDERER.lane_card(lane, self.sample))
+        html = RENDERER.lane_card(lane, self.sample)
+        self.assertIn('class="state stalled">Stalled', html)
+        self.assertIn("Awaiting slot evidence", html)
+
+    def test_only_progressing_replay_counts_toward_active_lanes(self):
+        replay = {"epoch": 270, "work": "Interval replay", "state": "Progressing",
+                  "slot": 950, "slot_delta": 50, "executing_replay": True}
+        verifying = {"epoch": 271, "work": "Verification", "state": "Progressing",
+                     "slot": None, "verification_delta": 12, "executing_replay": False}
+        stalled = {"epoch": 272, "work": "Input", "state": "Stalled", "slot": None,
+                   "attention": "Waiting for scratch space", "executing_replay": False}
+        repairing = {"epoch": 273, "work": "Replay", "state": "Repairing", "slot": None,
+                     "attention": "Repairing a replay regression", "executing_replay": False}
+        html = RENDERER.render({"host": "Example", "first_epoch": 270, "last_epoch": 273,
+                                "expected_lanes": 5, "sampled_at": self.sample.isoformat(),
+                                "r2_pairs": [], "forecast_epochs": [],
+                                "lanes": [replay, verifying, stalled, repairing],
+                                "disk": {"used": 1, "available": 1, "reserved": 0}})
+        self.assertIn("1 / 5", html)
+        self.assertEqual(html.count('class="state progressing">Progressing'), 2)
+        self.assertIn('class="state stalled">Stalled', html)
+        self.assertIn('class="state repairing">Repairing', html)
+        self.assertIn("Waiting for scratch space", html)
+        self.assertIn("Repairing a replay regression", html)

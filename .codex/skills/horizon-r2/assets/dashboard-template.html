@@ -45,7 +45,9 @@ progress::-webkit-progress-bar {background:var(--track)} progress::-webkit-progr
 .lane h3 {font-size:1.08rem;font-weight:640;letter-spacing:-.025em}
 .state {display:inline-flex;align-items:center;gap:.32rem;font-size:.79rem;font-weight:560;white-space:nowrap;color:var(--muted)}
 .state::before {content:"";display:block;width:.44rem;height:.44rem;background:currentColor;border-radius:50%;flex:none}
-.go {color:var(--mint)} .wait {color:var(--gold)} .stop,.late {color:var(--red)}
+.state.progressing {color:var(--mint)}
+.state.stalled,.late {color:var(--red)}
+.state.repairing {color:var(--gold)}
 .phase {color:var(--muted);font-size:.87rem}
 .lane dl {border-top:1px solid var(--soft-rule);padding-top:.31rem;margin:.22rem 0 0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:.13rem .55rem;align-items:baseline;font-size:.875rem}
 dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}

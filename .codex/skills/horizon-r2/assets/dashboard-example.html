@@ -45,7 +45,9 @@ progress::-webkit-progress-bar {background:var(--track)} progress::-webkit-progr
 .lane h3 {font-size:1.08rem;font-weight:640;letter-spacing:-.025em}
 .state {display:inline-flex;align-items:center;gap:.32rem;font-size:.79rem;font-weight:560;white-space:nowrap;color:var(--muted)}
 .state::before {content:"";display:block;width:.44rem;height:.44rem;background:currentColor;border-radius:50%;flex:none}
-.go {color:var(--mint)} .wait {color:var(--gold)} .stop,.late {color:var(--red)}
+.state.progressing {color:var(--mint)}
+.state.stalled,.late {color:var(--red)}
+.state.repairing {color:var(--gold)}
 .phase {color:var(--muted);font-size:.87rem}
 .lane dl {border-top:1px solid var(--soft-rule);padding-top:.31rem;margin:.22rem 0 0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:.13rem .55rem;align-items:baseline;font-size:.875rem}
 dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
@@ -257,7 +259,7 @@ aria-label="Cumulative epochs: 1 before the 30-day window, 3 verified now, 5 pro
 <div class="axis" aria-hidden="true"><span style="--pos:0.000%">Now</span><span style="--pos:33.333%">+1d</span><span style="--pos:66.667%">+2d</span><span style="--pos:100.000%">+3d</span></div></section>
 </section>
 <section class="lane-section" aria-labelledby="lane-heading"><div class="section-head"><h2 id="lane-heading">Active lanes <span class="lane-usage" title="1 active, Local host target 4 replay lanes"><b aria-label="1 active, Local host target 4 replay lanes">1 / 4</b><span class="lane-meter" aria-hidden="true"><i class="filled"></i><i></i><i></i><i></i></span></span></h2><span class="section-note">Observed <time datetime="2026-01-15T16:30:00+00:00" title="Jan 15, 2026 · 11:30 AM EST">Jan 15 · 11:30 AM EST</time></span></div><div class="lanes" data-count="1"><article class="lane" aria-label="Epoch D">
-<div><div class="lane-top"><h3>Epoch D</h3><span class="state go">Progressing</span></div>
+<div><div class="lane-top"><h3>Epoch D</h3><span class="state progressing">Progressing</span></div>
 <div class="lane-phase"><span class="phase">Full epoch replay</span><span class="running">This run 3h 00m</span><span class="run-start">Started <time datetime="2026-01-15T13:30:00+00:00" title="Jan 15, 2026 · 8:30 AM EST">8:30 AM EST</time></span><span class="epoch-age">Epoch age 4h 00m</span></div>
 <div class="occupancy" title="Total recorded time occupying a replay lane across all runs"><span>Total lane time</span><strong>3h 00m</strong></div>
 <div class="lane-track" title="Calibrated weights 66.67% replay and 33.33% verification"><span>Epoch progress</span><span>≈28.1%</span></div><div class="phase-meters"><div class="phase-meter replay"><span>Replay</span><span>42.1%</span><progress value="421" max="1000" aria-label="Epoch D replay progress" aria-valuetext="42.1%"></progress></div><div class="phase-meter verification"><span>Verification</span><span>0%</span><progress value="0" max="1" aria-label="Epoch D verification progress" aria-valuetext="0%"></progress></div></div>
