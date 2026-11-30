@@ -1,6 +1,7 @@
-"""Bind the retained epoch 266 bootstrap and verified windows to slot 115021104."""
+"""Bind the retained epoch 266 bootstrap to the next verified rollover."""
 
 import argparse
+from dataclasses import dataclass
 import hashlib
 import json
 import os
@@ -11,6 +12,8 @@ import stat
 from epoch266_extension_overlap import (
     BASE,
     WINDOW_115013869,
+    WINDOW_115021104,
+    Comparison,
     binding,
     bound,
     record,
@@ -40,6 +43,50 @@ CONSENSUS_FIELDS = (
 )
 
 
+@dataclass(frozen=True)
+class SourceWindow:
+    last_slot: int
+    previous_slot: int
+    replay_unit: str
+    replay_invocation: str
+    previous_runtime: Path
+    previous_source: dict
+    preparation: dict
+    overlap: Comparison
+    previous_checkpoints: tuple[int, ...]
+
+    @property
+    def state(self):
+        return BASE / f"horizon266-window-{BOOTSTRAP + 1}-{self.last_slot}-static-inputs-v1"
+
+    @staticmethod
+    def schema(slot):
+        return f"foundation-epoch266-retained-bootstrap-extension-{slot}-source-v1"
+
+
+CURRENT = SourceWindow(
+    LAST, CLOSED, REPLAY_UNIT, REPLAY_INVOCATION, REPLAY_RUNTIME, PRIOR, PREPARATION,
+    WINDOW_115013869, (114_995_346, 115_002_263, 115_008_107),
+)
+FOLLOWING = SourceWindow(
+    115_028_054,
+    LAST,
+    "horizon-qualify-checkpoint-continuation-266-window-115021104-extension-v1.service",
+    "751fb2f69a1e49bba3a5470af7e9cedc",
+    BASE / "horizon266-window-114988961-115021104-extension-runtime-v1",
+    {
+        "path": str(STATE / "source-window.json"),
+        "sha256": "a58642f699970d9e4f71637ed0cbd812496edd11fabc488c7c163a5c765ff246",
+    },
+    {
+        "path": "/home/ubuntu/.jetstreamer-private/epoch266-after-115021104.eWb4Exto/source-preparation.json",
+        "sha256": "73ed860049ea59cf51967c3089916fd2ef9ff75702bd88cf1b5afe710a55ec18",
+    },
+    WINDOW_115021104,
+    (*CURRENT.previous_checkpoints, CLOSED),
+)
+
+
 def catalog_identity(rows, candidate, slot):
     matches = [row["metadata"] for row in rows if row["url"] == candidate["uri"]]
     assert len(matches) == 1, "checkpoint URI must identify one cached generation"
@@ -61,13 +108,14 @@ def catalog_identity(rows, candidate, slot):
     }
 
 
-def checked_inputs():
-    prior = bound(PRIOR)
-    prep = read_pinned(PREPARATION)
-    assert prior["schema"] == "foundation-epoch266-retained-bootstrap-extension-115013869-source-v1"
-    assert (prior["epoch"], prior["bootstrap_slot"], prior["last_slot"]) == (266, BOOTSTRAP, CLOSED)
-    assert (prep["first_slot"], prep["terminal_slot"], prep["new_positions"]) == (CLOSED + 1, LAST, LAST - CLOSED)
-    assert (prep["retained_bootstrap_slot"], prep["retained_replay_positions"]) == (BOOTSTRAP, LAST - BOOTSTRAP)
+def checked_inputs(window=CURRENT):
+    prior = bound(window.previous_source)
+    prep = read_pinned(window.preparation)
+    closed, last = window.previous_slot, window.last_slot
+    assert prior["schema"] == window.schema(closed)
+    assert (prior["epoch"], prior["bootstrap_slot"], prior["last_slot"]) == (266, BOOTSTRAP, closed)
+    assert (prep["first_slot"], prep["terminal_slot"], prep["new_positions"]) == (closed + 1, last, last - closed)
+    assert (prep["retained_bootstrap_slot"], prep["retained_replay_positions"]) == (BOOTSTRAP, last - BOOTSTRAP)
     assert prep["guarded_admission_issued"] is False and prep["publication_authorized"] is False
 
     custody = bound(prior["bootstrap_custody"])
@@ -84,14 +132,14 @@ def checked_inputs():
     )
 
     rows = bound(prep["cached_inventory"])
-    seam = catalog_identity(rows, prep["bootstrap_candidate"], CLOSED)
+    seam = catalog_identity(rows, prep["bootstrap_candidate"], closed)
     assert seam == {key: prior["terminal"][key] for key in seam}
-    terminal = catalog_identity(rows, prep["terminal_candidate"], LAST)
+    terminal = catalog_identity(rows, prep["terminal_candidate"], last)
     request = read_pinned(prep["terminal_finalized_rpc_request"])
     response = read_pinned(prep["terminal_finalized_rpc_response"])
-    assert request["method"] == "getBlock" and request["params"][0] == LAST
+    assert request["method"] == "getBlock" and request["params"][0] == last
     assert request["params"][1]["commitment"] == "finalized" and request["id"] == response["id"]
-    assert response["result"]["parentSlot"] == LAST - 1
+    assert response["result"]["parentSlot"] == last - 1
     assert response["result"]["blockhash"] == prep["terminal_finalized_blockhash"]
     terminal["finalized_blockhash"] = prep["terminal_finalized_blockhash"]
     return prior, terminal
@@ -108,16 +156,18 @@ def read_pinned(reference):
     return json.loads(payload)
 
 
-def previous_checkpoint(prior, drain, native):
+def previous_checkpoint(prior, drain, native, window=CURRENT):
+    closed = window.previous_slot
+    owner = (266, window.replay_unit, window.replay_invocation)
     assert drain["schema"] == "foundation-epoch266-private-window-drain-v1"
     assert drain["guard_drained"] is True and drain["state"] == "local-segment-committed"
     assert drain["publication_authorized"] is False
-    assert (drain["epoch"], drain["unit"], drain["invocation_id"]) == (266, REPLAY_UNIT, REPLAY_INVOCATION)
+    assert (drain["epoch"], drain["unit"], drain["invocation_id"]) == owner
     assert native["schema"] == "foundation-epoch266-private-window-terminal-evidence-v1"
-    assert (native["epoch"], native["unit"], native["invocation_id"]) == (266, REPLAY_UNIT, REPLAY_INVOCATION)
+    assert (native["epoch"], native["unit"], native["invocation_id"]) == owner
     assert native["launch"] == drain["launch"] and native["producer_exit_status"] == 0
     assert (native["first_slot"], native["last_slot"], native["slot_count"]) == (
-        BOOTSTRAP + 1, CLOSED, CLOSED - BOOTSTRAP,
+        BOOTSTRAP + 1, closed, closed - BOOTSTRAP,
     )
     assert all(native[key] is True for key in (
         "producer_drained", "native_manifest_complete_verified", "predecessor_consensus_fields_match",
@@ -126,16 +176,17 @@ def previous_checkpoint(prior, drain, native):
     assert all(native["bootstrap_checkpoint"][key] == prior["bootstrap_checkpoint"][key]
                for key in CONSENSUS_FIELDS)
     checkpoint = native["terminal_checkpoint"]
-    assert checkpoint["slot"] == CLOSED and checkpoint["slot_complete"] is True
+    assert checkpoint["slot"] == closed and checkpoint["slot_complete"] is True
     assert checkpoint["accounts_hash"] == prior["terminal"]["accounts_hash"]
     assert checkpoint["last_blockhash"] == prior["terminal"]["finalized_blockhash"]
     return checkpoint
 
 
-def source_after_overlap(prior, terminal):
-    window = WINDOW_115013869
+def source_after_overlap(prior, terminal, source_window=CURRENT):
+    window = source_window.overlap
+    closed, last = source_window.previous_slot, source_window.last_slot
     completion_path = window.state / "completion.json"
-    assert completion_path.is_file(), "await the verified 19,147-position overlap"
+    assert completion_path.is_file(), f"await the verified {window.slot_count:,}-position overlap"
     completion_ref = binding(completion_path)
     completion = bound(completion_ref)
     assert completion["schema"] == window.completion_schema
@@ -153,23 +204,23 @@ def source_after_overlap(prior, terminal):
     assert result["previous_drain"] == prior["previous_drain"]
     assert result["normalized_sha256"] == completion["normalized_sha256"]
     drain_ref = result["current_drain"]
-    assert drain_ref["path"] == str(REPLAY_RUNTIME / "terminal.json")
+    assert drain_ref["path"] == str(source_window.previous_runtime / "terminal.json")
     drain = bound(drain_ref)
     native = bound(drain["native_terminal"])
     assert native["archive"] == result["current_archive"] and native["segment_manifest"] == scope["current_manifest"]
-    interim = prior["intermediate_checkpoints"] + [previous_checkpoint(prior, drain, native)]
-    assert [item["slot"] for item in interim] == [114_995_346, 115_002_263, 115_008_107, CLOSED]
+    assert tuple(item["slot"] for item in prior["intermediate_checkpoints"]) == source_window.previous_checkpoints
+    interim = prior["intermediate_checkpoints"] + [previous_checkpoint(prior, drain, native, source_window)]
     return {
-        "schema": "foundation-epoch266-retained-bootstrap-extension-115021104-source-v1",
-        "epoch": 266, "first_slot": BOOTSTRAP + 1, "last_slot": LAST,
-        "slot_positions": LAST - BOOTSTRAP, "bootstrap_slot": BOOTSTRAP,
+        "schema": source_window.schema(last),
+        "epoch": 266, "first_slot": BOOTSTRAP + 1, "last_slot": last,
+        "slot_positions": last - BOOTSTRAP, "bootstrap_slot": BOOTSTRAP,
         "bootstrap_checkpoint": prior["bootstrap_checkpoint"],
         "bootstrap_custody": prior["bootstrap_custody"], "retained_bootstrap": prior["retained_bootstrap"],
-        "retained_source_window": prior["retained_source_window"], "predecessor_source": PRIOR,
+        "retained_source_window": prior["retained_source_window"], "predecessor_source": source_window.previous_source,
         "previous_terminal": drain["native_terminal"], "previous_drain": drain_ref,
         "previous_overlap": completion_ref, "intermediate_checkpoints": interim,
-        "terminal": terminal, "extension_checkpoint_evidence": PREPARATION,
-        "archive_overlap_slots_to_recheck": CLOSED - BOOTSTRAP,
+        "terminal": terminal, "extension_checkpoint_evidence": source_window.preparation,
+        "archive_overlap_slots_to_recheck": closed - BOOTSTRAP,
         "original_epoch_root_still_required": True, "publication_authorized": False,
         "replay_launch_authorized": False,
     }
@@ -195,6 +246,7 @@ def seal_source(directory, source):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--window-115028054", action="store_true")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check-inputs", action="store_true")
     mode.add_argument("--seal", action="store_true")
@@ -202,15 +254,16 @@ def main():
     if not __debug__ or os.geteuid() != 0:
         raise SystemExit("run with root and assertions enabled")
     os.umask(0o077)
-    prior, terminal = checked_inputs()
+    window = FOLLOWING if args.window_115028054 else CURRENT
+    prior, terminal = checked_inputs(window)
     if args.check_inputs:
         print(json.dumps({
-            "predecessor_source": PRIOR, "preparation": PREPARATION,
+            "predecessor_source": window.previous_source, "preparation": window.preparation,
             "retained_bootstrap": prior["retained_bootstrap"], "terminal": terminal,
-            "slot_positions": LAST - BOOTSTRAP, "guarded_admission_issued": False,
+            "slot_positions": window.last_slot - BOOTSTRAP, "guarded_admission_issued": False,
         }, sort_keys=True))
         return
-    print(json.dumps(seal_source(STATE, source_after_overlap(prior, terminal))))
+    print(json.dumps(seal_source(window.state, source_after_overlap(prior, terminal, window))))
 
 
 if __name__ == "__main__":
