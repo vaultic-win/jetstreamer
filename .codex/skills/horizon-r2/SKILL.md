@@ -268,8 +268,9 @@ assigned epochs, expected replay lanes, working filesystem and accepted 30-minut
 Each lane shows its calibrated overall percentage and two progress bars, one for replay and
 one for verification. Review pace warnings when publishing the sample.
 Use the [shared HTML and CSS template](assets/dashboard-template.html) and
-refresh every displayed field from each accepted observation. Show the current run’s UTC
-start and elapsed time separately from the epoch’s age. Use the shared
+refresh every displayed field from each accepted observation. Display every timestamp in New York local time with AM/PM.
+Give cumulative occupied lane time headline placement on each epoch card. Show the current
+run’s start and duration separately from the epoch’s wall-clock age. Use the shared
 [renderer](scripts/render_dashboard.py) on every server. The [rendered example](assets/dashboard-example.html)
 contains the exact markup from the approved Anza board. Follow the
 [sample format and scoped publication procedure](references/dashboard-status.md#per-server-gent-dashboard).

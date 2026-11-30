@@ -7,7 +7,7 @@ Absence means no published live estimate; it never means the epoch is storage-co
 
 ## Per-server Gent dashboard
 
-Name the host and assigned epoch range on its board, and show the observation time in UTC.
+Name the host and assigned epoch range on its board, and display observation times, starts, arrivals and ETAs in New York local time using a 12-hour clock with AM/PM and the date-specific EST or EDT abbreviation. Convert with `America/New_York` at display time. Keep offset-aware instants in inputs, receipts and HTML `datetime` attributes.
 Render one scriptless UTF-8 HTML document from the accepted fleet observation, authenticated
 ready-pair inventory and reconciled status reports. Filter every count, event and ETA to the
 assigned range. Use a local capacity sample for the filesystem holding the epoch working data.
@@ -15,7 +15,7 @@ assigned range. Use a local capacity sample for the filesystem holding the epoch
 Use the [shared template](../assets/dashboard-template.html) for the page and its inline CSS.
 The [renderer](../scripts/render_dashboard.py) fills it and draws the graph, arrival ticks,
 disk chart and lane cards. The [standalone example](../assets/dashboard-example.html) is the
-rendered Anza sample from November 29 at 23:48 UTC and can be opened directly in a browser.
+rendered Anza sample from November 29 at 9:48 PM EST and can be opened directly in a browser.
 Every host supplies its own measurements to the same renderer. From the skill directory, run
 the following command on the accepted sample before publishing.
 
@@ -36,6 +36,7 @@ The following example shows one verified landing and one active lane on a two-la
     "epoch": 302, "state": "Progressing", "work": "Full epoch replay",
     "slot": 130568399, "through": 130895999, "progress_first": 130464000,
     "progress_last": 130895999, "started_at": "2026-11-29T18:48:08Z", "epoch_age_seconds": 39600,
+    "lane_occupied_seconds": 18300, "lane_occupied_partial": false,
     "eta": "2026-11-30T02:00:00Z",
     "epoch_progress": {
       "typical_total_seconds": 17397,
@@ -93,8 +94,14 @@ document rendered from the server’s latest accepted sample.
   With inclusive admitted bounds `[first, last]` and a measured slot `s` between `first - 1`
   and `last`, use `(s - first + 1) / (last - first + 1)`. Show the measured counts or bounds
   in the detail. Leave the secondary fraction pending when its measurement is unavailable.
+  Show **Total lane time** as a primary per-epoch stat. Sum the union of the host’s occupied
+  replay-lane intervals across checkpoint handoffs, retries and the current run, clipped at
+  the observation. Include bootstrap/hold time while the producer owns a lane and exclude
+  unoccupied gaps, build queues and separate verification. Supply `lane_occupied_seconds`
+  and `lane_occupied_partial` (false only with complete history). Show a lower bound when only some intervals are evidenced,
+  and Pending when there is no measurement.
   Bind `started_at` to the producer invocation executing at `sampled_at`. The card displays
-  its UTC start and calculates **This run** from those timestamps. A new checkpoint worker
+  its New York local start and calculates **This run** from those timestamps. A new checkpoint worker
   gets its own start. A finished worker leaves the active list at the next observation.
   Older collectors can supply `elapsed_seconds` measured at that same sample. Optionally supply
   `epoch_age_seconds` from the first evidenced work on the epoch and a short `attention`

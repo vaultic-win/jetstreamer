@@ -6,8 +6,10 @@ import json
 import math
 from pathlib import Path
 from string import Template
+from zoneinfo import ZoneInfo
 import sys
 
+NEW_YORK = ZoneInfo("America/New_York")
 TEMPLATE = Path(__file__).resolve().parent.parent / "assets" / "dashboard-template.html"
 
 
@@ -18,13 +20,21 @@ def stamp(value):
     return moment.astimezone(timezone.utc)
 
 
-def day(t):
+def day(local):
     months = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
-    return f"{months[t.month - 1]} {t.day}"
+    return f"{months[local.month - 1]} {local.day}"
+
+
+def clock(local):
+    period = "AM" if local.hour < 12 else "PM"
+    return f"{local.hour % 12 or 12}:{local:%M} {period} {local:%Z}"
 
 
 def when(t, label=None):
-    return f'<time datetime="{t.isoformat()}" title="{t:%Y-%m-%d %H:%M UTC}">{escape(label or (day(t) + " · " + t.strftime("%H:%M")))}</time>'
+    local = t.astimezone(NEW_YORK)
+    text = f"{day(local)} · {clock(local)}"
+    title = f"{day(local)}, {local.year} · {clock(local)}"
+    return f'<time datetime="{t.isoformat()}" title="{title}">{escape(label or text)}</time>'
 
 
 def elapsed_label(seconds):
@@ -144,11 +154,27 @@ def run_timing(lane, sample):
         if type(elapsed) is not int or elapsed < 0:
             raise ValueError("Invalid sampled lane runtime")
         started = sample - timedelta(seconds=elapsed)
-    clock = started.strftime("%H:%M UTC")
-    if started.date() != sample.date():
-        clock = day(started) + " · " + clock
+    local = started.astimezone(NEW_YORK)
+    label = clock(local) if local.date() == sample.astimezone(NEW_YORK).date() else None
     return (f'<span class="running">This run {elapsed_label(elapsed)}</span>'
-            f'<span class="run-start">Started {when(started, clock)}</span>')
+            f'<span class="run-start">Started {when(started, label)}</span>')
+
+
+def lane_time(lane):
+    seconds = lane.get("lane_occupied_seconds")
+    partial = lane.get("lane_occupied_partial", True)
+    if type(partial) is not bool or (seconds is not None and (type(seconds) is not int or seconds < 0)):
+        raise ValueError("Invalid cumulative lane occupancy")
+    label = "Pending"
+    detail = "No measured lane occupancy available"
+    if seconds is not None:
+        days, rest = divmod(seconds, 86400)
+        duration = (f"{days}d {elapsed_label(rest)}" if days else elapsed_label(rest))
+        label = f"≥ {duration}" if partial else duration
+        detail = ("Total recorded time occupying a replay lane across all runs" if not partial else
+                  "At least this much time is confirmed by the available lane history")
+    return (f'<div class="occupancy" title="{detail}"><span>Total lane time</span>'
+            f'<strong>{label}</strong></div>')
 
 
 def lane_card(lane, sample):
@@ -170,6 +196,7 @@ def lane_card(lane, sample):
     return f'''<article class="lane" aria-label="Epoch {epoch}">
 <div><div class="lane-top"><h3>Epoch {epoch}</h3><span class="state {tone}">{escape(state)}</span></div>
 <div class="lane-phase"><span class="phase">{escape(lane["work"])}</span>{run_timing(lane, sample)}{age_detail}</div>
+{lane_time(lane)}
 {epoch_progress_track(lane)}
 {phase_progress_row(lane)}{attention}</div>
 <dl><dt>Slot</dt><dd>{slot}</dd><dt>Archive ETA</dt><dd>{eta}</dd></dl></article>'''
@@ -229,7 +256,7 @@ def forecast_rail(records, sample):
     for epoch, timestamp in entries:
         delta = (timestamp - sample).total_seconds()
         pos = min(100, max(0, 100 * delta / span))
-        detail = estimate_detail(delta)
+        detail = when(timestamp, estimate_detail(delta))
         tone = " overdue" if delta < 0 else ""
         ticks.append(f'<i class="tick{tone}" style="--pos:{pos:.3f}%"></i>')
         if not groups or pos - groups[-1][0][0] >= 5.5:
@@ -334,7 +361,7 @@ def arrival_chart(pairs, estimates, sample, capacity):
         label = ", ".join(f"Epoch {epoch}" for epoch, _, _ in events)
         for epoch, timestamp, count in events:
             projected = index >= 30
-            timing = estimate_detail((timestamp - sample).total_seconds()) if projected else when(timestamp)
+            timing = when(timestamp, estimate_detail((timestamp - sample).total_seconds())) if projected else when(timestamp)
             status = "projected" if projected else "verified"
             rows.append(f'<span class="point"><b>Epoch {epoch}</b><span>{timing}</span></span>'
                         f'<span class="point-total">{count} {status} in total</span>')
@@ -405,7 +432,8 @@ def render(data):
         eta, rate = "Complete", "All epochs published"
     elif pace and pairs:
         finish = stamp(pairs[-1]["landed_at"]) + timedelta(days=(total-ready)/pace)
-        eta = when(finish, day(finish)) + f' <span>{finish:%H:%M} UTC</span>'
+        local = finish.astimezone(NEW_YORK)
+        eta = when(finish, day(local)) + f' <span>{clock(local)}</span>'
         rate = f"{pace:.2f} epochs/day · {total-ready} remaining"
         if finish < sample:
             rate += " · forecast elapsed"
@@ -422,7 +450,7 @@ def render(data):
     safe_host = escape(host)
     return Template(TEMPLATE.read_text(encoding="utf-8")).substitute(
         host=safe_host, epoch_range=f"{first}–{last}",
-        observation=when(sample, day(sample) + " · " + sample.strftime("%H:%M UTC")),
+        observation=when(sample),
         percent=f"{ready*100/total:.0f}", ready=ready, total=total,
         range_eta=eta, pace=rate_html, disk=disk_chart(disk),
         curve=arrival_chart(pairs, estimates, sample, total), arrivals=forecast_rail(estimates, sample),

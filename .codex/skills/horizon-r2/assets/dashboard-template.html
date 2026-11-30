@@ -175,7 +175,7 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
   .lane {padding:.32rem .48rem}
   .lane h3 {font-size:1rem}
   .lane dl {margin-top:.11rem;padding-top:.2rem;line-height:1.2;font-size:.78rem;gap:.12rem .24rem}
-  .lane dd time {white-space:nowrap;letter-spacing:-.015em}
+  .lane dd time {white-space:normal;letter-spacing:-.015em}
   .lane .phase {font-size:.79rem}
 }
 @media (max-width:22rem) {
@@ -185,6 +185,9 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
   .disk dl div {gap:.55rem}
 }
 
+.occupancy {display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:.04rem .35rem;color:var(--ink);margin:.15rem 0;line-height:1.15}
+.occupancy span {font-size:.78rem;font-weight:600}
+.occupancy strong {font-size:1.05rem;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
 .lane-phase {display:flex;align-items:baseline;justify-content:space-between;gap:.1rem .4rem;flex-wrap:wrap}
 .lane-phase .running,.lane-phase .run-start,.lane-phase .epoch-age,.lane-track span,.lane-phase-progress {font-size:.76rem;color:var(--muted);white-space:nowrap}
 .lane-phase .run-start {white-space:normal}
@@ -221,9 +224,11 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
   main:has(.lane-attention) .lane-section {margin-top:.22rem}
   main:has(.lane-attention) .summary {padding-block:.1rem}
   .plot > .lane-attention {grid-column:1/-1}
-  main:has(.lanes[data-count="5"]) .plot {display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:.8rem}
-  main:has(.lanes[data-count="5"]) .plot h3 {display:block;grid-row:span 2}
-  main:has(.lanes[data-count="5"]) .plot h3 small {display:block}
+  .occupancy {margin:0}
+  .lane {gap:.08rem}
+  .plot {display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:.8rem}
+  .plot h3 {display:block;grid-row:span 2}
+  .plot h3 small {display:block}
   main:has(.lanes[data-count="5"]) .plot-field {height:4rem}
   main:has(.lanes[data-count="5"]) .lane-section {margin-top:.18rem}
   main:has(.lanes[data-count="5"]) .lane {padding:.15rem .32rem}
@@ -244,5 +249,5 @@ ${disk}</div>
 ${curve}
 ${arrivals}
 </section>
-<section class="lane-section" aria-labelledby="lane-heading"><div class="section-head"><h2 id="lane-heading">Active lanes ${lane_usage}</h2><span class="section-note">Lane status · UTC</span></div><div class="lanes" data-count="${lane_count}">${cards}</div></section>
+<section class="lane-section" aria-labelledby="lane-heading"><div class="section-head"><h2 id="lane-heading">Active lanes ${lane_usage}</h2><span class="section-note">New York time</span></div><div class="lanes" data-count="${lane_count}">${cards}</div></section>
 </main></body></html>
