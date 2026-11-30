@@ -1,5 +1,5 @@
 //! Launch the ordinary uploader only after the verified assembly fits the live fleet.
-use super::*;
+use super::{staged, *};
 use std::os::unix::{fs::FileTypeExt, process::CommandExt};
 
 const UNIT: &str = "horizon-upload-226-current-reader-v1.service";
@@ -9,15 +9,56 @@ const RECEIPTS: u64 = 1 << 30;
 const AUTH: &str = "/etc/jetstreamer/horizon-r2-upload.env";
 const CONTROLLER: &str = "/var/lib/jetstreamer/horizon-seven-publication-controller-v222";
 const RELEASE: &str = "/home/sol/.jetstreamer-private/horizon226-delivery-fleet-v1/acceptance.json";
-const SUCCESSOR: &str = "/home/sol/.jetstreamer-private/horizon226-delivery-fleet-v4/acceptance.json";
+const SUCCESSOR: &str =
+    "/home/sol/.jetstreamer-private/horizon226-delivery-fleet-v4/acceptance.json";
 const CADENCE_SUCCESSOR: &str =
     "/home/sol/.jetstreamer-private/horizon226-delivery-fleet-v5/acceptance.json";
 const PREFIX_ENROLLMENT: &str =
     "/var/lib/jetstreamer/horizon226-prefix-holding-v1/cadence-acceptance.json";
 const SCHEMA: &str = "foundation-epoch226-delivery-fleet-release-v1";
 
-fn path(leaf: &str) -> PathBuf {
-    Path::new(STATE).join(leaf)
+#[derive(Clone, Copy)]
+struct Delivery {
+    unit: &'static str,
+    state: &'static str,
+    schema: &'static str,
+    quote_schema: &'static str,
+    inventory_key: &'static str,
+    check_view: &'static str,
+    max_runtime: &'static str,
+}
+
+const INITIAL: Delivery = Delivery {
+    unit: UNIT,
+    state: STATE,
+    schema: HANDOFF_SCHEMA,
+    quote_schema: "foundation-epoch226-delivery-roster-binding-v1",
+    inventory_key: "authenticated_missing_pair",
+    check_view: "--check-view",
+    max_runtime: "24h",
+};
+const STAGED: Delivery = Delivery {
+    unit: staged::route::UNIT,
+    state: staged::route::STATE,
+    schema: staged::route::SCHEMA,
+    quote_schema: staged::route::QUOTE_SCHEMA,
+    inventory_key: "authenticated_staged_archive",
+    check_view: "--check-staged-view",
+    // The first 226 run spent 10h25m on local playback and hit 24h during
+    // public playback. Keep its one-thread layout and allow the remote pass to finish.
+    max_runtime: "72h",
+};
+const STAGED_RELEASE: &str =
+    "/home/sol/.jetstreamer-private/horizon226-staged-delivery-fleet-v1/acceptance.json";
+
+impl Delivery {
+    fn path(self, leaf: &str) -> PathBuf {
+        Path::new(self.state).join(leaf)
+    }
+
+    fn is_staged(self) -> bool {
+        self.unit == STAGED.unit
+    }
 }
 
 fn git_metadata() -> Result<Vec<PathBuf>> {
@@ -59,6 +100,7 @@ fn git_metadata() -> Result<Vec<PathBuf>> {
 }
 
 fn service_args(
+    delivery: Delivery,
     handoff: &Value,
     handoff_ref: &Value,
     preflight: &Path,
@@ -69,7 +111,7 @@ fn service_args(
     let target = Path::new(text(handoff, "mount_target")?);
     ensure!(
         source == Path::new(spec::ROOT).join(ARCHIVE)
-            && target == path("view").join(ARCHIVE_NAME)
+            && target == delivery.path("view").join(ARCHIVE_NAME)
             && canonical_digest(&handoff_ref["sha256"]),
         "foreign epoch 226 delivery mount"
     );
@@ -83,7 +125,7 @@ fn service_args(
     );
     let ssh = socket.to_str().context("epoch 226 SSH socket encoding")?;
     let mut service = vec![
-        format!("--unit={UNIT}"),
+        format!("--unit={}", delivery.unit),
         "--slice=system.slice".into(),
         "--no-block".into(),
         format!("--setenv=SSH_AUTH_SOCK={ssh}"),
@@ -103,7 +145,6 @@ fn service_args(
         "MemorySwapMax=0",
         "TasksMax=512",
         "LimitFSIZE=64M",
-        "RuntimeMaxSec=24h",
         "TimeoutStartSec=90",
         "TimeoutStopSec=90",
         "ProtectSystem=strict",
@@ -117,23 +158,39 @@ fn service_args(
     ] {
         service.push(format!("--property={property}"));
     }
-    let writable = [path("reader"), path("receipts"), path("operation.log")]
-        .into_iter()
-        .chain(git.iter().cloned())
-        .map(|path| path.display().to_string())
-        .collect::<Vec<_>>();
+    let writable = [
+        delivery.path("reader"),
+        delivery.path("receipts"),
+        delivery.path("operation.log"),
+    ]
+    .into_iter()
+    .chain(git.iter().cloned())
+    .map(|path| path.display().to_string())
+    .collect::<Vec<_>>();
     service.extend([
+        format!("--property=RuntimeMaxSec={}", delivery.max_runtime),
         format!("--property=MemoryMax={MEMORY}"),
         format!("--property=AllowedCPUs={CPU}"),
         format!("--property=CPUAffinity={CPU}"),
         format!("--property=EnvironmentFile={AUTH}"),
-        format!("--property=BindReadOnlyPaths={}:{}", source.display(), target.display()),
+        format!(
+            "--property=BindReadOnlyPaths={}:{}",
+            source.display(),
+            target.display()
+        ),
         format!("--property=ReadWritePaths={}", writable.join(" ")),
-        format!("--property=StandardOutput=append:{}", path("operation.log").display()),
+        format!(
+            "--property=StandardOutput=append:{}",
+            delivery.path("operation.log").display()
+        ),
         "--property=StandardError=inherit".into(),
-        format!("--property=ExecStartPre={} prepare-epoch226-publication --check-view --handoff-sha256 {}",
-            preflight.display(), text(handoff_ref, "sha256")?),
-        "--".into()
+        format!(
+            "--property=ExecStartPre={} prepare-epoch226-publication {} --handoff-sha256 {}",
+            preflight.display(),
+            delivery.check_view,
+            text(handoff_ref, "sha256")?
+        ),
+        "--".into(),
     ]);
     for value in args {
         service.push(
@@ -222,7 +279,54 @@ fn deployment(sha: &str) -> Result<(&'static str, Value)> {
     Ok((release_path, release))
 }
 
-fn quote(path: &Path, sha: &str, handoff_ref: &Value) -> Result<Value> {
+fn staged_deployment(sha: &str) -> Result<(&'static str, Value)> {
+    let release = sealed(STAGED_RELEASE, sha)?;
+    let executable = env::current_exe()?;
+    ensure!(
+        release["schema"] == "foundation-epoch226-staged-delivery-fleet-release-v1"
+            && release["epoch"] == 226
+            && release["unit"] == STAGED.unit
+            && release["publication_authorized"] == false
+            && release["runner"] == release["preflight"]
+            && executable == Path::new(STAGED_RELEASE).with_file_name("jetstreamer-r2"),
+        "foreign epoch 226 staged delivery release"
+    );
+    suffix::bytes(&release["runner"], &executable, 128 << 20)?;
+    for (key, name) in [
+        (
+            "cadence_dropin",
+            "/etc/systemd/system/foundation-publication-cadence-v222.service.d/60-epoch226-staged-delivery.conf",
+        ),
+        (
+            "reader_plan",
+            "/home/sol/.jetstreamer-private/horizon226-publication-staged-v1/reader-plan.json",
+        ),
+    ] {
+        suffix::bytes(&release[key], Path::new(name), 1 << 20)?;
+    }
+    for key in [
+        "controller",
+        "observer",
+        "fleet",
+        "native_binding",
+        "delivery_adapter",
+    ] {
+        let item = &release[key];
+        suffix::bytes(item, Path::new(text(item, "path")?), 128 << 20)?;
+    }
+    let command = format!(
+        "argv[]=/usr/bin/python3 -B {} run ;",
+        text(&release["controller"], "path")?
+    );
+    let controller = drain::show(suffix::CADENCE)?;
+    ensure!(
+        text(&controller, "ExecStart")?.contains(&command),
+        "epoch 226 staged delivery controller is not active in systemd"
+    );
+    Ok((STAGED_RELEASE, release))
+}
+
+fn quote(delivery: Delivery, path: &Path, sha: &str, handoff_ref: &Value) -> Result<Value> {
     ensure!(
         path.file_name().is_some_and(|name| name == "roster.json")
             && path.parent().is_some_and(|parent| parent.parent()
@@ -235,11 +339,11 @@ fn quote(path: &Path, sha: &str, handoff_ref: &Value) -> Result<Value> {
     );
     let result = sealed_json(&reference(path, sha), path)?;
     ensure!(
-        result["schema"] == "foundation-epoch226-delivery-roster-binding-v1"
+        result["schema"] == delivery.quote_schema
             && result["epoch"] == 226
             && result["admission_issued"] == false
             && result["assembly_226_delivery_quote"]["handoff"] == *handoff_ref
-            && result["assembly_226_delivery_quote"]["producer_unit"] == UNIT
+            && result["assembly_226_delivery_quote"]["producer_unit"] == delivery.unit
             && result["assembly_226_delivery_quote"]["archive_copy_bytes"] == 0
             && result["capacity"]["fits"] == true
             && result["capacity"]["candidate_disk_bytes"] == RECEIPTS
@@ -256,7 +360,7 @@ fn amount(value: &Value, key: &str) -> Result<u64> {
         .with_context(|| format!("epoch 226 quota missing {key}"))
 }
 
-fn fresh_fit(roster: &Value) -> Result<()> {
+fn fresh_fit(delivery: Delivery, roster: &Value) -> Result<()> {
     let now = SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_secs();
@@ -265,7 +369,7 @@ fn fresh_fit(roster: &Value) -> Result<()> {
         now.checked_sub(amount(roster, "recorded_unix_seconds")?)
             .is_some_and(|age| age <= 90)
             && singleton227_admission::disk_free()? >= amount(capacity, "required_disk_bytes")?
-            && fs::metadata(STATE)?.dev() == amount(roster, "filesystem_device")?,
+            && fs::metadata(delivery.state)?.dev() == amount(roster, "filesystem_device")?,
         "epoch 226 delivery disk or quote freshness changed"
     );
     let mut remaining = amount(capacity, "required_remaining_memory_bytes")?;
@@ -321,7 +425,7 @@ fn fresh_fit(roster: &Value) -> Result<()> {
     Ok(())
 }
 
-fn inventory(image: &str) -> Result<Value> {
+fn inventory(delivery: Delivery, image: &str) -> Result<Value> {
     let result = ProcessCommand::new("/usr/bin/timeout")
         .args([
             "25s",
@@ -338,7 +442,7 @@ fn inventory(image: &str) -> Result<Value> {
         ])
         .arg(format!("--property=EnvironmentFile={AUTH}"))
         .args(["--", image, "inventory"])
-        .arg(path("view"))
+        .arg(delivery.path("view"))
         .args(["--epochs", "226-226"])
         .output()?;
     ensure!(
@@ -346,20 +450,25 @@ fn inventory(image: &str) -> Result<Value> {
         "epoch 226 authenticated delivery inventory failed"
     );
     let body: Value = serde_json::from_slice(&result.stdout)?;
-    ensure!(
+    let expected = if delivery.is_staged() {
+        staged::route::inventory_matches(&body)
+    } else {
         body["schema"] == "jetstreamer-horizon-r2-inventory-v1"
             && body["anomalies"] == 0
             && body["entries"]
                 .as_array()
                 .is_some_and(|rows| rows.len() == 1)
             && body["entries"][0]["epoch"] == 226
-            && body["entries"][0]["state"] == "missing",
-        "epoch 226 has a staged or ready object in R2"
+            && body["entries"][0]["state"] == "missing"
+    };
+    ensure!(
+        expected,
+        "epoch 226 authenticated inventory differs from the booked publication route"
     );
     Ok(body)
 }
 
-fn register(booking_ref: &Value, handoff: &Value) -> Result<Value> {
+fn register(delivery: Delivery, booking_ref: &Value, handoff: &Value) -> Result<Value> {
     let arguments = handoff["ordinary_upload_argv"]
         .as_array()
         .context("epoch 226 upload argv")?;
@@ -370,7 +479,7 @@ fn register(booking_ref: &Value, handoff: &Value) -> Result<Value> {
         .join("\0")
         + "\0";
     let owner = suffix::wait(45, "epoch 226 uploader preflight and activation", || {
-        let row = drain::show(UNIT)?;
+        let row = drain::show(delivery.unit)?;
         if row["ActiveState"] == "failed" {
             anyhow::bail!("epoch 226 uploader preflight failed");
         }
@@ -392,26 +501,29 @@ fn register(booking_ref: &Value, handoff: &Value) -> Result<Value> {
         .nth(19)
         .context("epoch 226 process ticks")?
         .parse::<u64>()?;
-    let cg = Path::new("/sys/fs/cgroup/system.slice").join(UNIT);
+    let cg = Path::new("/sys/fs/cgroup/system.slice").join(delivery.unit);
     ensure!(
         fs::read_link(proc.join("exe"))? == Path::new(text(&handoff["uploader"], "path")?)
             && fs::read(proc.join("cmdline"))? == expected.as_bytes()
-            && owner["ControlGroup"] == format!("/system.slice/{UNIT}")
+            && owner["ControlGroup"] == format!("/system.slice/{}", delivery.unit)
             && fs::read_to_string(cg.join("memory.max"))?.trim() == MEMORY.to_string()
             && fs::read_to_string(cg.join("memory.swap.max"))?.trim() == "0"
             && fs::read_to_string(cg.join("cpuset.cpus.effective"))?.trim() == CPU
-            && drain::show(UNIT)? == owner,
+            && drain::show(delivery.unit)? == owner,
         "epoch 226 uploader identity or limits changed"
     );
     let launch = json!({"schema":"foundation-epoch226-current-reader-delivery-launch-v1",
         "epoch":226,"booking":booking_ref,"owner":owner,"process_start_ticks":ticks,
         "argv":handoff["ordinary_upload_argv"]});
-    let launch_path = path("launch.json");
+    let launch_path = delivery.path("launch.json");
     let launch_ref = metadata_file(&launch_path, &suffix::encode(&launch)?)?;
-    let claim = json!({"epoch":226,"phase":"upload-readback","unit":UNIT,
+    let claim = json!({"epoch":226,"phase":"upload-readback","unit":delivery.unit,
         "invocation_id":owner["InvocationID"],"expected_exec_start":owner["ExecStart"],
         "evidence":[booking_ref,launch_ref]});
-    metadata_file(&path("pipeline-claim.json"), &suffix::encode(&claim)?)
+    metadata_file(
+        &delivery.path("pipeline-claim.json"),
+        &suffix::encode(&claim)?,
+    )
 }
 
 pub(crate) fn run() -> Result<()> {
@@ -421,7 +533,7 @@ pub(crate) fn run() -> Result<()> {
             && args.len() == 7
             && args[3] == "--quote-sha256"
             && args[5] == "--release-sha256",
-        "usage: launch-epoch226-delivery ROSTER --quote-sha256 HEX --release-sha256 HEX"
+        "usage: launch-epoch226-delivery|launch-epoch226-staged-delivery ROSTER --quote-sha256 HEX --release-sha256 HEX"
     );
     ensure!(
         env::var("CODEX_THREAD_ID").as_deref() == Ok(suffix::THREAD),
@@ -435,28 +547,40 @@ pub(crate) fn run() -> Result<()> {
                 > 100_000_000,
         "epoch 226 delivery requires an idle interval in the existing cadence"
     );
-    let (release_path, release) = deployment(&args[6])?;
-    let handoff_path = path("handoff.json");
+    let delivery = if args[1] == "launch-epoch226-staged-delivery" {
+        STAGED
+    } else {
+        INITIAL
+    };
+    let (release_path, release) = if delivery.is_staged() {
+        staged_deployment(&args[6])?
+    } else {
+        deployment(&args[6])?
+    };
+    let handoff_path = delivery.path("handoff.json");
     let handoff_ref = private157::file_binding(&handoff_path)?;
     let handoff = sealed_json(&handoff_ref, &handoff_path)?;
     let proof = verified_artifact()?;
     ensure!(
-        handoff["schema"] == HANDOFF_SCHEMA
+        handoff["schema"] == delivery.schema
             && handoff["artifact"] == proof
             && handoff["uploader"] == uploader()?
             && handoff["archive_copy_bytes"] == 0,
         "epoch 226 publication input changed"
     );
-    if path("pipeline-claim.json").try_exists()? {
+    if delivery.is_staged() {
+        staged::validate(&handoff)?;
+    }
+    if delivery.path("pipeline-claim.json").try_exists()? {
         println!(
             "{}",
-            private157::file_binding(&path("pipeline-claim.json"))?
+            private157::file_binding(&delivery.path("pipeline-claim.json"))?
         );
         return Ok(());
     }
     let quote_ref = reference(&args[2], &args[4]);
-    let roster = quote(Path::new(&args[2]), &args[4], &handoff_ref)?;
-    let booking = path("booking.json");
+    let roster = quote(delivery, Path::new(&args[2]), &args[4], &handoff_ref)?;
+    let booking = delivery.path("booking.json");
     if booking.try_exists()? {
         let prior = suffix::document(&booking)?;
         ensure!(
@@ -467,13 +591,13 @@ pub(crate) fn run() -> Result<()> {
         );
         println!(
             "{}",
-            register(&private157::file_binding(&booking)?, &handoff)?
+            register(delivery, &private157::file_binding(&booking)?, &handoff)?
         );
         return Ok(());
     }
-    let current = drain::show(UNIT)?;
+    let current = drain::show(delivery.unit)?;
     ensure!(
-        current["LoadState"] == "not-found" && drain::quiet_service(UNIT, &current),
+        current["LoadState"] == "not-found" && drain::quiet_service(delivery.unit, &current),
         "epoch 226 delivery already has an owner"
     );
     let socket = PathBuf::from(env::var("SSH_AUTH_SOCK")?);
@@ -488,27 +612,34 @@ pub(crate) fn run() -> Result<()> {
         "epoch 226 uploader authentication file is unsafe"
     );
     let preflight = Path::new(text(&release["preflight"], "path")?);
-    let service = service_args(&handoff, &handoff_ref, preflight, &socket, &git_metadata()?)?;
-    fresh_fit(&roster)?;
-    let missing = inventory(text(&handoff["uploader"], "path")?)?;
-    fresh_fit(&roster)?;
+    let service = service_args(
+        delivery,
+        &handoff,
+        &handoff_ref,
+        preflight,
+        &socket,
+        &git_metadata()?,
+    )?;
+    fresh_fit(delivery, &roster)?;
+    let remote = inventory(delivery, text(&handoff["uploader"], "path")?)?;
+    fresh_fit(delivery, &roster)?;
     fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
-        .open(path("operation.log"))?
+        .open(delivery.path("operation.log"))?
         .sync_all()?;
     let booking_ref = suffix::record(
         &booking,
         &json!({
-            "schema":"foundation-epoch226-delivery-booking-v1","epoch":226,"unit":UNIT,
+            "schema":"foundation-epoch226-delivery-booking-v1","epoch":226,"unit":delivery.unit,
             "handoff":handoff_ref,"storage_quote":quote_ref,"reader_plan":handoff["reader_plan"],
-            "uploader":handoff["uploader"],"authenticated_missing_pair":missing,
+            "uploader":handoff["uploader"],(delivery.inventory_key):remote,
             "deployment":reference(release_path,&args[6]),"archive_copy_bytes":0
         }),
     )?;
     suffix::start(&service)?;
-    println!("{}", register(&booking_ref, &handoff)?);
+    println!("{}", register(delivery, &booking_ref, &handoff)?);
     Ok(())
 }
 
@@ -518,12 +649,14 @@ mod tests {
 
     #[test]
     fn upload_service_binds_read_only_source_with_native_preflight_and_caps() {
+        let delivery = INITIAL;
         let image = "/qualified/jetstreamer-r2";
         let handoff = json!({"mount_source":Path::new(spec::ROOT).join(ARCHIVE),
-            "mount_target":path("view").join(ARCHIVE_NAME),"uploader":{"path":image},
-            "ordinary_upload_argv":[image,"sync",path("view"),"--epochs","226-226"]});
-        let binding = reference(path("handoff.json"), &"a".repeat(64));
+            "mount_target":delivery.path("view").join(ARCHIVE_NAME),"uploader":{"path":image},
+            "ordinary_upload_argv":[image,"sync",delivery.path("view"),"--epochs","226-226"]});
+        let binding = reference(delivery.path("handoff.json"), &"a".repeat(64));
         let argv = service_args(
+            delivery,
             &handoff,
             &binding,
             Path::new("/qualified/view-preflight"),
@@ -546,6 +679,7 @@ mod tests {
         foreign["mount_source"] = json!("/tmp/epoch-226.jet");
         assert!(
             service_args(
+                delivery,
                 &foreign,
                 &binding,
                 Path::new("/qualified/view-preflight"),
@@ -554,5 +688,32 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn staged_service_uses_its_own_owner_and_checks_the_staged_view() -> Result<()> {
+        let image = "/qualified/jetstreamer-r2";
+        let digest = "a".repeat(64);
+        let args = staged::route::arguments(image, &digest);
+        let handoff = json!({
+            "mount_source":Path::new(spec::ROOT).join(ARCHIVE),
+            "mount_target":STAGED.path("view").join(ARCHIVE_NAME),
+            "uploader":{"path":image},"ordinary_upload_argv":args,
+        });
+        let binding = reference(STAGED.path("handoff.json"), &digest);
+        let argv = service_args(
+            STAGED,
+            &handoff,
+            &binding,
+            Path::new("/qualified/view-preflight"),
+            Path::new("/agent/socket"),
+            &[],
+        )?;
+        assert!(argv.contains(&format!("--unit={}", STAGED.unit)));
+        assert!(argv.contains(&"--property=RuntimeMaxSec=72h".to_owned()));
+        assert!(argv.iter().any(|arg| arg.contains("--check-staged-view")));
+        assert!(argv.ends_with(&args));
+        assert!(!argv.iter().any(|arg| arg == "--overwrite-existing"));
+        Ok(())
     }
 }

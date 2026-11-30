@@ -3,6 +3,7 @@ use super::*;
 use serde_json::Value;
 
 pub(crate) mod launch;
+mod staged;
 
 const STATE: &str = "/home/sol/.jetstreamer-private/horizon226-publication-v1";
 const REPOSITORY: &str =
@@ -181,7 +182,12 @@ fn metadata_file(path: &Path, bytes: &[u8]) -> Result<Value> {
     }
 }
 
-fn input(state: &Path, proof: &Value, uploader: &Value) -> Result<Value> {
+fn input(
+    state: &Path,
+    proof: &Value,
+    uploader: &Value,
+    staged: Option<staged::Input>,
+) -> Result<Value> {
     let archive = &proof["archive"];
     let hash = text(archive, "sha256")?;
     let length = archive["identity"]["length"]
@@ -197,7 +203,7 @@ fn input(state: &Path, proof: &Value, uploader: &Value) -> Result<Value> {
     let checksum = view.join(CHECKSUM_NAME);
     let metadata = format!("{hash}  {ARCHIVE_NAME}\n");
     let plan_path = state.join("reader-plan.json");
-    let plan = json!({
+    let mut plan = json!({
         "schema":"horizon-current-reader-plan-v1","repository":REPOSITORY,"origin_url":ORIGIN,
         "reader_commit":READER,"pipeline":reference(verify::PLUGIN,verify::PLUGIN_SHA),
         "full_verifier":reference(verify::FULL,verify::FULL_SHA),
@@ -205,6 +211,11 @@ fn input(state: &Path, proof: &Value, uploader: &Value) -> Result<Value> {
         "scratch_directory":state.join("reader"),"threads":1,"maximum_archive_bytes":length,
         "minimum_free_bytes":SHARED_FLOOR,"epoch_expectations":{"226":proof["expectation"]}
     });
+    if let Some(retry) = &staged {
+        for (key, value) in &retry.reader {
+            plan[key] = value.clone();
+        }
+    }
     for directory_path in [
         state.to_owned(),
         view.clone(),
@@ -235,11 +246,19 @@ fn input(state: &Path, proof: &Value, uploader: &Value) -> Result<Value> {
         "--concurrency",
         "1"
     ]);
-    let handoff = json!({
+    let mut handoff = json!({
         "schema":HANDOFF_SCHEMA,"epoch":226,"artifact":proof,"uploader":uploader,"reader_plan":reader_plan,
         "sidecar":sidecar,"mount_source":source,"mount_target":mounted,
         "ordinary_upload_argv":argv,"archive_copy_bytes":0,"upload_admitted":false,"r2_mutations":false
     });
+    if let Some(retry) = staged {
+        handoff["schema"] = json!(staged::route::SCHEMA);
+        handoff["ordinary_upload_argv"] = json!(staged::route::arguments(
+            text(uploader, "path")?,
+            text(&reader_plan, "sha256")?
+        ));
+        handoff["predecessor"] = retry.predecessor;
+    }
     metadata_file(&state.join("handoff.json"), &suffix::encode(&handoff)?)
 }
 
@@ -258,6 +277,14 @@ pub(crate) fn run() -> Result<()> {
                 json!({"epoch":226,"uploader":image,"archive_copy_bytes":0,"prepared":false})
             );
         }
+        "--check-staged" if args.len() == 3 => {
+            let proof = verified_artifact()?;
+            let previous = staged::predecessor(&proof)?;
+            println!(
+                "{}",
+                json!({"epoch":226,"predecessor":previous,"archive":proof["archive"]})
+            );
+        }
         "--prepare" if args.len() == 3 => {
             ensure!(
                 env::var("CODEX_THREAD_ID").as_deref() == Ok(suffix::THREAD),
@@ -266,16 +293,43 @@ pub(crate) fn run() -> Result<()> {
             let _lock = suffix::cadence_lock()?;
             let proof = verified_artifact()?;
             let image = uploader()?;
-            println!("{}", input(state, &proof, &image)?);
+            println!("{}", input(state, &proof, &image, None)?);
         }
-        "--check-view" if args.len() == 5 && args[3] == "--handoff-sha256" => {
+        "--prepare-staged" if args.len() == 6 && args[4] == "--qualification-sha256" => {
+            ensure!(
+                env::var("CODEX_THREAD_ID").as_deref() == Ok(suffix::THREAD),
+                "Foundation controller changed"
+            );
+            let _lock = suffix::cadence_lock()?;
+            let proof = verified_artifact()?;
+            let image = uploader()?;
+            let retry = staged::prepare(&proof, Path::new(&args[3]), &args[5])?;
+            println!(
+                "{}",
+                input(Path::new(staged::route::STATE), &proof, &image, Some(retry))?
+            );
+        }
+        operation @ ("--check-view" | "--check-staged-view")
+            if args.len() == 5 && args[3] == "--handoff-sha256" =>
+        {
+            let is_staged = operation == "--check-staged-view";
+            let state = if is_staged {
+                Path::new(staged::route::STATE)
+            } else {
+                state
+            };
+            let schema = if is_staged {
+                staged::route::SCHEMA
+            } else {
+                HANDOFF_SCHEMA
+            };
             let filed = state.join("handoff.json");
             let handoff = sealed_json(&reference(&filed, &args[4]), &filed)?;
             let proof = verified_artifact()?;
             let target = state.join("view").join(ARCHIVE_NAME);
             let source = Path::new(text(&proof["archive"], "path")?);
             ensure!(
-                handoff["schema"] == HANDOFF_SCHEMA
+                handoff["schema"] == schema
                     && handoff["epoch"] == 226
                     && handoff["artifact"] == proof
                     && handoff["uploader"] == uploader()?
@@ -285,6 +339,9 @@ pub(crate) fn run() -> Result<()> {
                     && handoff["upload_admitted"] == false,
                 "foreign epoch 226 publication input"
             );
+            if is_staged {
+                staged::validate(&handoff)?;
+            }
             check_projection(
                 source,
                 &target,
@@ -302,13 +359,18 @@ pub(crate) fn run() -> Result<()> {
                 "epoch 226 canonical local checksum differs"
             );
             sealed_json(&handoff["reader_plan"], &state.join("reader-plan.json"))?;
+            if is_staged {
+                crate::current_reader::check_current_reader(&serde_json::from_value(
+                    handoff["reader_plan"].clone(),
+                )?)?;
+            }
             println!(
                 "{}",
                 json!({"epoch":226,"same_inode_read_only":true,"archive_copy_bytes":0,"uploaded":false})
             );
         }
         _ => anyhow::bail!(
-            "usage: prepare-epoch226-publication --check|--prepare|--check-view --handoff-sha256 HEX"
+            "usage: prepare-epoch226-publication --check|--check-staged | --prepare | --prepare-staged MAIN_ACCEPTANCE --qualification-sha256 HEX | --check-view|--check-staged-view --handoff-sha256 HEX"
         ),
     }
     Ok(())

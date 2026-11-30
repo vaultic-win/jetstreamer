@@ -14,6 +14,9 @@ UNIT = "horizon-upload-261-current-reader-v1.service"
 STATE226 = Path("/home/sol/.jetstreamer-private/horizon226-publication-v1")
 RELEASE226 = Path("/home/sol/.jetstreamer-private/horizon226-delivery-fleet-v4")
 UNIT226 = "horizon-upload-226-current-reader-v1.service"
+STAGED_STATE226 = Path("/home/sol/.jetstreamer-private/horizon226-publication-staged-v1")
+STAGED_RELEASE226 = Path("/home/sol/.jetstreamer-private/horizon226-staged-delivery-fleet-v1")
+STAGED_UNIT226 = "horizon-upload-226-staged-current-reader-v1.service"
 STATE260 = V / "horizon260-current-reader-delivery-v1"
 RELEASE260 = Path("/home/sol/.jetstreamer-private/horizon260-delivery-fleet-v1")
 UNIT260 = "horizon-upload-260-current-reader-v1.service"
@@ -38,6 +41,9 @@ PLAN = {
 
 def scope(epoch):
     if epoch == 226:
+        if (STAGED_STATE226 / "pipeline-claim.json").is_file():
+            return (STAGED_STATE226, STAGED_STATE226, STAGED_UNIT226,
+                    ref(STAGED_STATE226 / "reader-plan.json"))
         plan = STATE226 / "reader-plan.json"
         return STATE226, STATE226, UNIT226, ref(plan) if plan.is_file() else None
     if epoch == 261:
@@ -72,7 +78,16 @@ def registered(epoch=261):
         handoff_ref = booking["handoff"]
         assert handoff_ref == ref(state / "handoff.json")
         handoff = bound(handoff_ref)
-        assert handoff["schema"] == "foundation-epoch226-verified-publication-input-v1"
+        if unit == STAGED_UNIT226:
+            assert handoff["schema"] == "foundation-epoch226-staged-publication-input-v1"
+            assert handoff["predecessor"]["claim"] == ref(STATE226 / "pipeline-claim.json")
+            entry, = booking["authenticated_staged_archive"]["entries"]
+            identity = handoff["predecessor"]["remote_archive_identity"]
+            assert all(entry[key] == identity[key] for key in (
+                "epoch", "state", "archive_etag", "archive_length", "archive_metadata_sha256",
+                "sidecar_sha256"))
+        else:
+            assert handoff["schema"] == "foundation-epoch226-verified-publication-input-v1"
         assert handoff["epoch"] == epoch and handoff["reader_plan"] == reader
         assert handoff["archive_copy_bytes"] == booking["archive_copy_bytes"] == 0
         assert launch["argv"] == handoff["ordinary_upload_argv"]
@@ -109,7 +124,7 @@ def configuration(registration, epoch=261):
     assert current["MainPID"] == launch["owner"]["MainPID"] and int(current["MainPID"]) > 1
     result = dict(invocation_id=current["InvocationID"], pid=int(current["MainPID"]),
                   claim_sha256=reference["sha256"])
-    if unit == RETRY_UNIT262:
+    if unit in (RETRY_UNIT262, STAGED_UNIT226):
         result["retry_unit"] = unit
     return result
 
@@ -139,7 +154,11 @@ def refresh(previous, sample, cycle, registration, epoch=261):
 
 
 def image(kind, name, epoch=261):
-    _, _, _, reader = scope(epoch)
+    _, _, unit, reader = scope(epoch)
+    if unit == STAGED_UNIT226:
+        release = staged_release226()
+        assert release["reader_plan"] == reader
+        return publication_handoff.checked_image(release[kind])
     directory = {226: RELEASE226, 252: V / "horizon252-delivery-fleet-v3", 260: RELEASE260,
                  261: RELEASE, 262: RELEASE262}[epoch]
     release = bound(ref(directory / "acceptance.json"))
@@ -148,6 +167,14 @@ def image(kind, name, epoch=261):
         assert release["reader_plan"] == reader
     assert release[kind]["path"] == str(directory / name)
     return publication_handoff.checked_image(release[kind])
+
+
+def staged_release226():
+    release = bound(ref(STAGED_RELEASE226 / "acceptance.json"))
+    assert release["schema"] == "foundation-epoch226-staged-delivery-fleet-release-v1"
+    assert release["epoch"] == 226 and release["unit"] == STAGED_UNIT226
+    assert release["publication_authorized"] is False
+    return release
 
 
 def register_fleet(plan, registration, active, add, epoch=261):

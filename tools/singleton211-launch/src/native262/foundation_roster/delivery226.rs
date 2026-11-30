@@ -1,5 +1,6 @@
 //! Price delivery of the exact verified epoch 226 assembly via its read-only view.
 use super::*;
+use crate::delivery226_stage as staged;
 
 pub(super) const UNIT: &str = "horizon-upload-226-current-reader-v1.service";
 pub(super) const CPU: &str = "16-23";
@@ -12,22 +13,73 @@ const UPLOADER: &str =
     "/home/sol/.jetstreamer-private/horizon-r2-reader-example-equivalence-v1/jetstreamer-r2";
 const UPLOADER_SHA: &str = "0e707d8da4d33f006d6be030eb4733331b10b631b217e68473700ec8d7ae732b";
 
-pub(super) fn publication_json(reference: &Bound, name: &str) -> Result<Value> {
+pub(super) fn publication_json(reference: &Bound, name: &str, retry: bool) -> Result<Value> {
     ensure!(
-        reference.path == Path::new(STATE).join(name),
+        reference.path == Path::new(state(retry)).join(name),
         "foreign epoch 226 publication metadata: {name}"
     );
     trusted_parents(&reference.path)?;
     Ok(serde_json::from_slice(&reference.bytes(true)?)?)
 }
 
-fn route(handoff: &Value) -> Result<()> {
-    let state = Path::new(STATE);
+pub(super) fn state(retry: bool) -> &'static str {
+    if retry { staged::STATE } else { STATE }
+}
+
+pub(super) fn unit(retry: bool) -> &'static str {
+    if retry { staged::UNIT } else { UNIT }
+}
+
+pub(super) fn schema(retry: bool) -> &'static str {
+    if retry { staged::QUOTE_SCHEMA } else { SCHEMA }
+}
+
+pub(super) fn is_staged(handoff: &Bound) -> bool {
+    handoff.path == Path::new(staged::STATE).join("handoff.json")
+}
+
+fn route(handoff: &Value, retry: bool) -> Result<()> {
+    let state = Path::new(state(retry));
     let view = state.join("view");
     let source = Path::new(assembly226::ROOT).join("output/epoch-226-worker-transition-v3.jet");
     let reader = binding(&handoff["reader_plan"])?;
+    let (schema, arguments) = if retry {
+        ensure!(
+            handoff["predecessor"]["turnover"]
+                == json!(Bound::new(staged::TURNOVER_PATH, staged::TURNOVER_SHA))
+                && staged::archive_identity_matches(
+                    &handoff["predecessor"]["remote_archive_identity"]
+                )
+                && handoff["artifact"]["archive"]["sha256"] == staged::SHA256
+                && handoff["artifact"]["archive"]["identity"]["length"] == staged::LENGTH,
+            "epoch 226 staged handoff differs from the verified predecessor"
+        );
+        (
+            staged::SCHEMA,
+            json!(staged::arguments(UPLOADER, &reader.sha256)),
+        )
+    } else {
+        (
+            "foundation-epoch226-verified-publication-input-v1",
+            json!([
+                UPLOADER,
+                "sync",
+                view,
+                "--epochs",
+                "226-226",
+                "--current-reader-plan",
+                reader.path,
+                "--current-reader-plan-sha256",
+                reader.sha256,
+                "--receipt-directory",
+                state.join("receipts"),
+                "--concurrency",
+                "1"
+            ]),
+        )
+    };
     ensure!(
-        handoff["schema"] == "foundation-epoch226-verified-publication-input-v1"
+        handoff["schema"] == schema
             && handoff["epoch"] == 226
             && handoff["archive_copy_bytes"] == 0
             && handoff["upload_admitted"] == false
@@ -38,51 +90,41 @@ fn route(handoff: &Value) -> Result<()> {
             && handoff["uploader"] == json!(Bound::new(UPLOADER, UPLOADER_SHA))
             && reader.path == state.join("reader-plan.json")
             && handoff["sidecar"]["path"] == json!(view.join("epoch-226.jet.sha256"))
-            && handoff["ordinary_upload_argv"]
-                == json!([
-                    UPLOADER,
-                    "sync",
-                    view,
-                    "--epochs",
-                    "226-226",
-                    "--current-reader-plan",
-                    reader.path,
-                    "--current-reader-plan-sha256",
-                    reader.sha256,
-                    "--receipt-directory",
-                    state.join("receipts"),
-                    "--concurrency",
-                    "1"
-                ]),
+            && handoff["ordinary_upload_argv"] == arguments,
         "epoch 226 delivery does not bind the original archive and ordinary no-copy uploader"
     );
     Ok(())
 }
 
-pub(super) fn claim() -> Result<Bound> {
-    let path = Path::new(STATE).join("pipeline-claim.json");
+pub(super) fn claim(retry: bool) -> Result<Bound> {
+    let path = Path::new(state(retry)).join("pipeline-claim.json");
     trusted_parents(&path)?;
     Ok(Bound::new(&path, hash(&path)?))
 }
 
-pub(super) fn booked(booking: &Value, fit: &Value, launch: &Value) -> Result<bool> {
+pub(super) fn booked(booking: &Value, fit: &Value, launch: &Value, retry: bool) -> Result<bool> {
     let reference = binding(&booking["handoff"])?;
-    let handoff = publication_json(&reference, "handoff.json")?;
-    route(&handoff)?;
+    let handoff = publication_json(&reference, "handoff.json", retry)?;
+    route(&handoff, retry)?;
     let quote = &fit["assembly_226_delivery_quote"];
-    let inventory = &booking["authenticated_missing_pair"];
+    let inventory_matches = if retry {
+        staged::inventory_matches(&booking["authenticated_staged_archive"])
+    } else {
+        let inventory = &booking["authenticated_missing_pair"];
+        inventory["schema"] == "jetstreamer-horizon-r2-inventory-v1"
+            && inventory["anomalies"] == 0
+            && inventory["entries"].as_array().is_some_and(|rows| {
+                rows.len() == 1 && rows[0]["epoch"] == 226 && rows[0]["state"] == "missing"
+            })
+    };
     Ok(booking["archive_copy_bytes"] == 0
         && booking["reader_plan"] == handoff["reader_plan"]
         && booking["uploader"] == handoff["uploader"]
-        && inventory["schema"] == "jetstreamer-horizon-r2-inventory-v1"
-        && inventory["anomalies"] == 0
-        && inventory["entries"].as_array().is_some_and(|rows| {
-            rows.len() == 1 && rows[0]["epoch"] == 226 && rows[0]["state"] == "missing"
-        })
-        && fit["schema"] == SCHEMA
+        && inventory_matches
+        && fit["schema"] == schema(retry)
         && fit["epoch"] == 226
         && quote["handoff"] == json!(reference)
-        && quote["producer_unit"] == UNIT
+        && quote["producer_unit"] == unit(retry)
         && quote["archive_copy_bytes"] == 0
         && quote["receipt_scratch_maximum_bytes"] == RECEIPTS
         && quote["candidate_memory_max_bytes"] == MEMORY
@@ -149,16 +191,17 @@ fn verification_closed(n: &mut Native, artifact: &Value) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn preparation(n: &mut Native) -> Result<Bound> {
-    let path = Path::new(STATE).join("handoff.json");
+pub(super) fn preparation(n: &mut Native, retry: bool) -> Result<Bound> {
+    let state = Path::new(state(retry));
+    let path = state.join("handoff.json");
     trusted_parents(&path)
         .context("epoch 226 upload handoff is pending independent verification")?;
     let reference = Bound::new(
         &path,
         hash(&path).context("epoch 226 upload handoff is pending independent verification")?,
     );
-    let handoff = publication_json(&reference, "handoff.json")?;
-    route(&handoff)?;
+    let handoff = publication_json(&reference, "handoff.json", retry)?;
+    route(&handoff, retry)?;
     let artifact = &handoff["artifact"];
     verification_closed(n, artifact)?;
     let closure = assembly226::closed(n)?;
@@ -181,12 +224,16 @@ pub(super) fn preparation(n: &mut Native) -> Result<Bound> {
                 }),
         "epoch 226 verified source changed before delivery pricing"
     );
-    let plan = publication_json(&binding(&handoff["reader_plan"])?, "reader-plan.json")?;
+    let plan = publication_json(
+        &binding(&handoff["reader_plan"])?,
+        "reader-plan.json",
+        retry,
+    )?;
     ensure!(
         plan["schema"] == "horizon-current-reader-plan-v1"
             && plan["epoch_expectations"]["226"] == artifact["expectation"]
             && plan["maximum_archive_bytes"] == file.len()
-            && plan["scratch_directory"] == json!(Path::new(STATE).join("reader"))
+            && plan["scratch_directory"] == json!(state.join("reader"))
             && plan["threads"] == 1,
         "epoch 226 delivery reader plan differs"
     );
@@ -207,7 +254,9 @@ pub(super) fn preparation(n: &mut Native) -> Result<Bound> {
     );
     binding(&handoff["uploader"])?.artifact()?;
     ensure!(
-        !listed_owners(n)?.contains(UNIT),
+        !listed_owners(n)?
+            .iter()
+            .any(|name| name == UNIT || name == staged::UNIT),
         "epoch 226 delivery already has an owner"
     );
     Ok(reference)
@@ -216,6 +265,7 @@ pub(super) fn preparation(n: &mut Native) -> Result<Bound> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::delivery226_stage as staged;
 
     #[test]
     fn delivery_route_pins_upload_name_arguments_and_original_inode_projection() {
@@ -233,7 +283,7 @@ mod tests {
                 "--current-reader-plan",reader.path,"--current-reader-plan-sha256",reader.sha256,
                 "--receipt-directory",state.join("receipts"),"--concurrency","1"]
         });
-        route(&handoff).unwrap();
+        route(&handoff, false).unwrap();
         for (key, value) in [
             ("epoch", json!(227)),
             ("mount_source", json!("/tmp/epoch-226.jet")),
@@ -247,7 +297,7 @@ mod tests {
         ] {
             let mut changed = handoff.clone();
             changed[key] = value;
-            assert!(route(&changed).is_err(), "{key}");
+            assert!(route(&changed, false).is_err(), "{key}");
         }
     }
 }

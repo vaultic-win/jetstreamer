@@ -3957,7 +3957,7 @@ async fn main() -> Result<()> {
     if env::args().nth(1).as_deref() == Some("epoch258-full-replay-prestart") {
         return fleet::replay258::prestart();
     }
-    if env::args().nth(1).as_deref() == Some("launch-epoch226-delivery") {
+    if matches!(env::args().nth(1).as_deref(), Some("launch-epoch226-delivery" | "launch-epoch226-staged-delivery")) {
         return fleet::extract226::assembly::publication::launch::run();
     }
     if env::args().nth(1).as_deref() == Some("prepare-epoch226-publication") {

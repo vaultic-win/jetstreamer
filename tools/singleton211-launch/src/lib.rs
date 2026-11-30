@@ -16,6 +16,7 @@ use std::{
 mod admission;
 mod capacity;
 mod delivery247;
+pub mod delivery226_stage;
 mod finalization;
 mod full211_peer;
 mod full211_window;

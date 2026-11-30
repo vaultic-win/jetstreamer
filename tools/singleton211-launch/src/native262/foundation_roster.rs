@@ -4,6 +4,7 @@ mod allocation;
 pub mod assembly226;
 mod capture266;
 mod delivery226;
+use crate::delivery226_stage as staged226;
 mod delivery252;
 mod delivery260;
 mod delivery262;
@@ -998,9 +999,9 @@ fn delivery_261_preparation() -> Result<Bound> {
     Ok(reference)
 }
 
-fn live_delivery(n: &mut Native, epoch: u64) -> Result<(Bound, Value, u64, u64)> {
+fn live_delivery(n: &mut Native, epoch: u64, staged_226: bool) -> Result<(Bound, Value, u64, u64)> {
     let (unit, reference) = match epoch {
-        226 => (delivery226::UNIT, delivery226::claim()?),
+        226 => (delivery226::unit(staged_226), delivery226::claim(staged_226)?),
         252 => (
             delivery252::UPLOADER,
             Bound::new(delivery252::CLAIM, hash(Path::new(delivery252::CLAIM))?),
@@ -1018,7 +1019,7 @@ fn live_delivery(n: &mut Native, epoch: u64) -> Result<(Bound, Value, u64, u64)>
     };
     let read = |reference: &Bound, leaf| {
         if epoch == 226 {
-            delivery226::publication_json(reference, leaf)
+            delivery226::publication_json(reference, leaf, staged_226)
         } else {
             reference.sealed()
         }
@@ -1047,7 +1048,7 @@ fn live_delivery(n: &mut Native, epoch: u64) -> Result<(Bound, Value, u64, u64)>
             && booking["unit"] == unit
             && booked_fit["capacity"]["fits"] == true
             && (match epoch {
-                226 => delivery226::booked(&booking, &booked_fit, &launch)?,
+                226 => delivery226::booked(&booking, &booked_fit, &launch, staged_226)?,
                 260 => delivery260::booked(&booking, &booked_fit, &launch)?,
                 262 => delivery262::booked(&booking, &booked_fit, &launch)?,
                 _ => {
@@ -2477,16 +2478,20 @@ fn measure(
         _ => None,
     };
     let mut active_deliveries = BTreeMap::new();
-    if before.contains(delivery226::UNIT) {
+    let staged_226_candidate =
+        matches!(&quote, Some(Quote::Delivery226(handoff)) if delivery226::is_staged(handoff));
+    let staged_226_active = before.contains(staged226::UNIT);
+    if before.contains(delivery226::UNIT) || staged_226_active {
         ensure!(
-            active_verifier_226.is_none()
+            !(staged_226_active && before.contains(delivery226::UNIT))
+                && active_verifier_226.is_none()
                 && !before.contains(assembly226::UNIT)
                 && !before.contains(suffix226::UNIT)
                 && !before.contains(EXTRACT_226)
                 && !matches!(&quote, Some(Quote::Suffix226(_) | Quote::Suffix226Preview | Quote::Assembly226(_) | Quote::Verify226(_) | Quote::Delivery226(_))),
             "epoch 226 delivery overlaps another epoch 226 phase"
         );
-        active_deliveries.insert(226, live_delivery(n, 226)?);
+        active_deliveries.insert(226, live_delivery(n, 226, staged_226_active)?);
     }
     for (epoch, unit, candidate, closed) in [
         (
@@ -2509,7 +2514,7 @@ fn measure(
                 !candidate && closed,
                 "epoch {epoch} delivery overlaps its candidate or replay"
             );
-            active_deliveries.insert(epoch, live_delivery(n, epoch)?);
+            active_deliveries.insert(epoch, live_delivery(n, epoch, false)?);
         }
     }
     let epoch = match &quote {
@@ -2726,18 +2731,25 @@ fn measure(
         &live_replays,
     )?;
     if private_141.is_none() {
-        let missing: Vec<_> = fleet["inventory"]["entries"]
+        let epoch_inventory: Vec<_> = fleet["inventory"]["entries"]
             .as_array()
             .context("Foundation inventory")?
             .iter()
             .filter(|row| row["epoch"] == epoch)
             .collect();
-        ensure!(
-            missing.len() == 1 && (missing[0]["state"] == "missing"
-                || matches!(&quote, Some(Quote::Holding226(_, true)))
-                    && matches!(missing[0]["state"].as_str(), Some("ready-pair" | "archive-only"))),
-            "epoch {epoch} inventory no longer missing"
-        );
+        if staged_226_candidate {
+            ensure!(
+                epoch_inventory.len() == 1 && staged226::archive_identity_matches(epoch_inventory[0]),
+                "epoch 226 accepted inventory does not match the staged archive pin"
+            );
+        } else {
+            ensure!(
+                epoch_inventory.len() == 1 && (epoch_inventory[0]["state"] == "missing"
+                    || matches!(&quote, Some(Quote::Holding226(_, true)))
+                        && matches!(epoch_inventory[0]["state"].as_str(), Some("ready-pair" | "archive-only"))),
+                "epoch {epoch} inventory no longer missing"
+            );
+        }
     }
     let booked: BTreeSet<String> = booking["owners"]
         .as_object()
@@ -3684,7 +3696,7 @@ fn measure(
         226 if matches!(&quote, Some(Quote::Holding226(..))) => holding226::SCHEMA,
         226 if matches!(&quote, Some(Quote::Assembly226(_))) => assembly226::ROSTER_SCHEMA,
         226 if matches!(&quote, Some(Quote::Verify226(_))) => assembly226::VERIFY_SCHEMA,
-        226 if matches!(&quote, Some(Quote::Delivery226(_))) => delivery226::SCHEMA,
+        226 if matches!(&quote, Some(Quote::Delivery226(_))) => delivery226::schema(staged_226_candidate),
         226 => "foundation-epoch226-suffix-roster-binding-v1",
         260 if delivery_260 => delivery260::SCHEMA,
         262 if matches!(&quote, Some(Quote::Delivery262(_))) => delivery262::SCHEMA,
@@ -3838,7 +3850,7 @@ fn measure(
     }
     if let Some(Quote::Delivery226(handoff)) = &quote {
         evidence["assembly_226_delivery_quote"] = json!({
-            "handoff":handoff,"producer_unit":delivery226::UNIT,
+            "handoff":handoff,"producer_unit":delivery226::unit(staged_226_candidate),
             "candidate_cpus":selected,"exclusive_online_cpus":delivery_226_exclusive,
             "archive_copy_bytes":0,"receipt_scratch_maximum_bytes":delivery226::RECEIPTS,
             "candidate_memory_max_bytes":delivery226::MEMORY,
@@ -4456,6 +4468,7 @@ pub fn run() -> Result<()> {
                         | "--assembly226-quote"
                         | "--verify226-quote"
                         | "--delivery226-quote"
+                        | "--staged-delivery226-quote"
                         | "--partial288-custody-quote"
                         | "--partial288-stream-quote"
                         | "--accounts288-custody-quote"
@@ -4479,7 +4492,7 @@ pub fn run() -> Result<()> {
                 .map_err(|_| anyhow::anyhow!("invalid controller name"))?,
         ),
         Some(_) => bail!(
-            "use --as-controller UNIT, --full-replay-quote, --full256-quote, --full258-quote, --full260-quote, --delivery226-quote, --delivery252-quote, --delivery261-quote, --replay296-quote, --focused230-quote, --hourly230-quote, --hourly230-second-quote, --first7871-230-quote, --v1627-230-quote, --next-v1627-230-quote, --retry-next-v1627-230-quote, --focused258-quote, --focused260-quote, --overlap266-quote, --focused296-quote, --trace296-quote, --feature296-quote, --suffix226-preview, --interval141-third-quote, --interval141-fourth-quote, --interval141-fifth-quote, --interval141-sixth-quote or --interval141-seventh-quote"
+            "use --as-controller UNIT, --full-replay-quote, --full256-quote, --full258-quote, --full260-quote, --delivery226-quote, --staged-delivery226-quote, --delivery252-quote, --delivery261-quote, --replay296-quote, --focused230-quote, --hourly230-quote, --hourly230-second-quote, --first7871-230-quote, --v1627-230-quote, --next-v1627-230-quote, --retry-next-v1627-230-quote, --focused258-quote, --focused260-quote, --overlap266-quote, --focused296-quote, --trace296-quote, --feature296-quote, --suffix226-preview, --interval141-third-quote, --interval141-fourth-quote, --interval141-fifth-quote, --interval141-sixth-quote or --interval141-seventh-quote"
         ),
     };
     let source_packet_sha256 = if matches!(
@@ -4723,7 +4736,7 @@ pub fn run() -> Result<()> {
         }
         Some(flag) if flag == "--assembly226-quote" => assembly226::preparation(&mut native)
             .and_then(|proof| measure(&mut native, None, Some(Quote::Assembly226(proof)))),
-        Some(flag) if flag == "--delivery226-quote" => delivery226::preparation(&mut native)
+        Some(flag) if matches!(flag.to_str(), Some("--delivery226-quote" | "--staged-delivery226-quote")) => delivery226::preparation(&mut native, flag == "--staged-delivery226-quote")
             .and_then(|proof| measure(&mut native, None, Some(Quote::Delivery226(proof)))),
         Some(flag) if flag == "--verify226-quote" => assembly226::closed(&mut native)
             .and_then(|proof| measure(&mut native, None, Some(Quote::Verify226(proof)))),

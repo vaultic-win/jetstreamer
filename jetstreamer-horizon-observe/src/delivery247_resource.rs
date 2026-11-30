@@ -1,6 +1,8 @@
 //! Exact live delivery owner, measured inside the coordinated observer cadence.
 //! Reuses native process-image checks and ordinary unit/cgroup/RSS sampling.
 use super::*;
+#[path = "../../tools/horizon226_staged_command.rs"]
+mod staged226;
 #[path = "../../tools/horizon247_recovery_delivery.rs"]
 mod fourth;
 use jetstreamer_horizon_observe::staged247_rss as staged;
@@ -40,7 +42,7 @@ impl Owner<'_> {
     fn range(&self) -> &'static str {
         match self.unit {
             UNIT211 | STAGED211 | STAGED211_RETRY => "211-211",
-            UNIT226 => "226-226",
+            UNIT226 | staged226::UNIT => "226-226",
             UNIT248 | STAGED248 => "248-248",
             UNIT249 => "249-249",
             UNIT250 | STAGED250 => "250-250",
@@ -517,6 +519,7 @@ pub(super) enum OrdinaryEpoch {
     Staged211,
     Staged211Retry,
     Current226,
+    Staged226,
     Pinned247,
     Epoch248,
     Staged248,
@@ -539,7 +542,7 @@ impl OrdinaryEpoch {
     fn number(self) -> u64 {
         match self {
             Self::Epoch211 | Self::Staged211 | Self::Staged211Retry => 211,
-            Self::Current226 => 226,
+            Self::Current226 | Self::Staged226 => 226,
             Self::Pinned247 => 247,
             Self::Epoch248 | Self::Staged248 => 248,
             Self::Epoch249 => 249,
@@ -559,6 +562,7 @@ impl OrdinaryEpoch {
             Self::Staged211 => STAGED211,
             Self::Staged211Retry => STAGED211_RETRY,
             Self::Current226 => UNIT226,
+            Self::Staged226 => staged226::UNIT,
             Self::Pinned247 => PINNED247,
             Self::Epoch248 => UNIT248,
             Self::Staged248 => STAGED248,
@@ -580,7 +584,7 @@ impl OrdinaryEpoch {
     }
     fn image(self) -> (&'static str, &'static str) {
         match self {
-            Self::Current226 | Self::Current260 | Self::Current262 | Self::Retry262 => (IMAGE226, SHA226),
+            Self::Current226 | Self::Staged226 | Self::Current260 | Self::Current262 | Self::Retry262 => (IMAGE226, SHA226),
             Self::Current252 => (staged::CURRENT252_IMAGE, staged::CURRENT252_IMAGE_SHA),
             Self::Current257 | Self::Retry257 | Self::Current261 => {
                 (staged::CURRENT257_IMAGE, staged::CURRENT257_IMAGE_SHA)
@@ -596,7 +600,7 @@ impl OrdinaryEpoch {
     }
     fn fixed_digest(self) -> Option<&'static str> {
         Some(match self {
-            Self::Current226 => return None,
+            Self::Current226 | Self::Staged226 => return None,
             Self::Epoch211 => "ce03172902f1108c996e0ac9e9ac90df9180ef8ba49440a3c428d177a7945da2",
             Self::Staged211 => "d8217282aa7e280568082309a6881fb0a22040156f17524637e2737cf0e9245c",
             Self::Staged211Retry => PUBLISHED211_PLAN_SHA,
@@ -624,6 +628,7 @@ impl OrdinaryEpoch {
             (_, None) => Ok(self),
             (Self::Epoch211, Some(STAGED211)) => Ok(Self::Staged211),
             (Self::Epoch211, Some(STAGED211_RETRY)) => Ok(Self::Staged211Retry),
+            (Self::Current226, Some(staged226::UNIT)) => Ok(Self::Staged226),
             (Self::Epoch248, Some(STAGED248)) => Ok(Self::Staged248),
             (Self::Epoch250, Some(STAGED250)) => Ok(Self::Staged250),
             (Self::Current257, Some(staged::RETRY257_UNIT)) => Ok(Self::Retry257),
@@ -636,6 +641,7 @@ impl OrdinaryEpoch {
     fn claim_path(self) -> PathBuf {
         match self {
             Self::Current226 => Path::new(STATE226).join("pipeline-claim.json"),
+            Self::Staged226 => Path::new(staged226::STATE).join("pipeline-claim.json"),
             Self::Current252 => Path::new(staged::CURRENT252_DIRECTORY).join("pipeline-claim.json"),
             Self::Current257 => Path::new(staged::CURRENT257_DIRECTORY).join("pipeline-claim.json"),
             Self::Retry257 => Path::new(staged::RETRY257_DIRECTORY).join("pipeline-claim.json"),
@@ -651,6 +657,7 @@ impl OrdinaryEpoch {
     fn argv_for_plan(self, plan_sha: &str) -> Vec<String> {
         let epoch = self.number();
         let (source, receipts, plan) = match self {
+            Self::Staged226 => return staged226::arguments(IMAGE226, plan_sha),
             Self::Current226 => {
                 return [
                     IMAGE226,
@@ -870,6 +877,7 @@ impl DeliveryClaim {
                         | OrdinaryEpoch::Staged248
                         | OrdinaryEpoch::Staged250
                         | OrdinaryEpoch::Current226
+                        | OrdinaryEpoch::Staged226
                         | OrdinaryEpoch::Current252
                         | OrdinaryEpoch::Current257
                         | OrdinaryEpoch::Retry257
@@ -928,7 +936,7 @@ impl DeliveryClaim {
         let plan_sha = match epoch.fixed_digest() {
             Some(digest) => digest.to_owned(),
             None => {
-                let plan = Path::new(PLAN226);
+                let plan = epoch.claim_path().with_file_name("reader-plan.json");
                 let metadata = plan.symlink_metadata()?;
                 ensure!(
                     plan.canonicalize()? == plan
@@ -939,7 +947,7 @@ impl DeliveryClaim {
                         && metadata.mode() & 0o222 == 0,
                     "epoch 226 reader plan custody"
                 );
-                sha256(&read_bounded(plan, 1 << 20, "epoch 226 reader plan")?)
+                sha256(&read_bounded(&plan, 1 << 20, "epoch 226 reader plan")?)
             }
         };
         let mut args = epoch.argv_for_plan(&plan_sha);
@@ -967,7 +975,7 @@ pub(super) fn sample_ordinary(epoch: OrdinaryEpoch, claim: &DeliveryClaim, clock
         sha,
         cap: match epoch {
             OrdinaryEpoch::Pinned247 => 24 << 30,
-            OrdinaryEpoch::Current226 => 128 << 30,
+            OrdinaryEpoch::Current226 | OrdinaryEpoch::Staged226 => 128 << 30,
             OrdinaryEpoch::Current252 => staged::CURRENT252_MEMORY_CAP,
             OrdinaryEpoch::Current257 => staged::CURRENT257_MEMORY_CAP,
             OrdinaryEpoch::Retry257 => staged::RETRY257_MEMORY_CAP,
@@ -989,6 +997,8 @@ pub(super) fn sample_ordinary(epoch: OrdinaryEpoch, claim: &DeliveryClaim, clock
 #[cfg(test)]
 mod tests {
     use super::*;
+#[path = "../../tools/horizon226_staged_command.rs"]
+mod staged226;
 
     impl OrdinaryEpoch {
         fn digest(self) -> &'static str {

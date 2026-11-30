@@ -513,6 +513,24 @@ fn validate_qualification(plan: &Plan, q: &Qualification) -> Result<()> {
     Ok(())
 }
 
+fn qualified_reader(plan: &Plan) -> Result<Qualification> {
+    let qualification = serde_json::from_value(bound_json(&plan.qualification)?)?;
+    validate_qualification(plan, &qualification)?;
+    for evidence in &qualification.source_build_evidence {
+        bound_file(evidence)?;
+    }
+    bound_file(&plan.pipeline)?;
+    bound_file(&plan.full_verifier)?;
+    Ok(qualification)
+}
+
+pub(crate) fn check_current_reader(binding: &Bound) -> Result<()> {
+    let plan = serde_json::from_value(bound_json(binding)?)?;
+    qualified_reader(&plan)?;
+    current_branch(&plan)?;
+    Ok(())
+}
+
 fn validate_thread_stack(bytes: Option<u64>) -> Result<()> {
     ensure!(
         bytes.is_none_or(|bytes| (2 * 1024 * 1024..=64 * 1024 * 1024).contains(&bytes)),
@@ -635,14 +653,7 @@ impl Gate {
                 && (plan.origin_url.starts_with("git@") || plan.origin_url.starts_with("ssh://")),
             "invalid current-reader plan"
         );
-        let qualification: Qualification =
-            serde_json::from_value(bound_json(&plan.qualification)?)?;
-        validate_qualification(&plan, &qualification)?;
-        for evidence in &qualification.source_build_evidence {
-            bound_file(evidence)?;
-        }
-        bound_file(&plan.pipeline)?;
-        bound_file(&plan.full_verifier)?;
+        let qualification = qualified_reader(&plan)?;
         let expectation_binding = plan
             .epoch_expectations
             .get(&epoch)
