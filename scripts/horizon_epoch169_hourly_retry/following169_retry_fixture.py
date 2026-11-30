@@ -25,7 +25,9 @@ OUTPUT = 4 * G
 
 
 def registrations(contract):
-    if getattr(contract, "after_73307237", False):
+    if getattr(contract, "after_73314141", False):
+        import registered169_after_73314141 as current
+    elif getattr(contract, "after_73307237", False):
         import registered169_after_73307237 as current
     elif getattr(contract, "after_73300335", False):
         import registered169_after_73300335 as current
@@ -44,13 +46,18 @@ def registrations(contract):
 
 def cases(whole, peer, rules, reporter, head, contract, *, observed_fleet=None):
     account, key, prior_account, route, field, previous_held, previous_lease, previous_grant = registrations(contract)
-    def quote(row, phase="prestart", iid=None, *, home=None, ram=None, proposal=True):
+    physical=None
+    if getattr(contract,"after_73314141",False):
+        budget=rules["physical_module"]()
+        physical=budget["current"](whole,read(contract.info["scope"]),whole[account+"_accounting"]["remaining_output"],"prestart",None)
+    def quote(row, phase="prestart", iid=None, *, home=None, ram=None, proposal=True, scenario=None):
         return rules["geometry"](row,phase,iid,row["available_home"] if home is None else home,
-                                 row["available_ram"] if ram is None else ram,proposal=proposal)
+                                 row["available_ram"] if ram is None else ram,proposal=proposal,
+                                 **({"physical":physical if scenario is None else scenario} if physical else {}))
 
     proposed = quote(whole)
     bad = dict(unregistered_start=refused(lambda:quote(whole,proposal=False),"wrong image or borrowed compute"))
-    low = quote(whole,home=whole["required_home"]-1)
+    low = quote(whole,home=(physical["required"] if physical else whole["required_home"])-1)
     bad["underfunded_disk"] = not low["fits"] and low["home_margin"] < 0
     low = quote(whole,ram=whole["required_ram"]-1)
     bad["underfunded_ram"] = not low["fits"] and low["ram_margin"] < 0
@@ -83,6 +90,24 @@ def cases(whole, peer, rules, reporter, head, contract, *, observed_fleet=None):
     iid="1"*32
     funded[account+"_accounting"].update(phase="held",enrollment={"fixture":True},writer_enrolled=True,observed_floor=floor,
              owner=dict(phase="held",unit={"Id":route.unit},invocation_id=iid,release=None))
+    if physical:
+        qualified=quote(funded,"postguard",iid)
+        common=budget["common"]
+        inventory=physical["inventory"]
+        high=funded["available_home"]+1
+        sibling=dict(minimum_free=high,remaining_cap=16*G,overlap_growth=2*G)
+        own,overlap,required=common["physical_floor"](inventory,physical["candidate"],physical["auxiliaries"],[*physical["active"],sibling])
+        stronger=quote(funded,"postguard",iid,scenario=dict(physical,guard_floor=own,live_floor=overlap,required=required))
+        bad["startup_charge_once"]=physical["candidate"]==whole[account+"_accounting"]["remaining_output"]+CONTROL
+        bad["independent_floor"]=qualified["fits"] and qualified["guard_floor"]==inventory["minimum"]==floor
+        bad["full_budget_retained"]=required>=overlap+physical["candidate"]+sibling["overlap_growth"]
+        bad["foreign_held"]=refused(lambda:quote(funded,"postguard","2"*32),"different 169 held gate")
+        bad["independent_increase_refused"]=not stronger["fits"] and stronger["guard_floor"]==floor and stronger["required_home"]>high
+        wrong=deepcopy(funded)
+        wrong[account+"_accounting"]["observed_floor"]+=1
+        bad["different_installed_floor"]=refused(lambda:quote(wrong,"postguard",iid),"native guard differs from inventory")
+        need(all(bad.values()),"missing physical guard or custody checks")
+        return proposed,bad
     # This is the exact extra seen on both prior held transitions. Full HOME must still cover it.
     inclusive=floor+CONTROL
     joint=funded["fifth162_simultaneous_runways"]
@@ -103,7 +128,7 @@ def cases(whole, peer, rules, reporter, head, contract, *, observed_fleet=None):
 
 
 def seventh162_assignment(booking, row, handoff, ordinal="seventh"):
-    need(ordinal in ("seventh","eighth","ninth"), "unregistered 162 checkpoint")
+    need(ordinal in ("seventh","eighth","ninth","tenth"), "unregistered 162 checkpoint")
     prefix = ordinal+"162_"
     unit = read(handoff[prefix+"interface"])["unit"]
     protected = handoff["protected_private_assignments"].get(unit)
@@ -189,6 +214,10 @@ def check_postguard(proof,contract):
                  "different eighth 162 or epoch 167 publisher qualification")
     if getattr(contract, "after_73300335", False):
         ninth = proof["ninth162"]
+        if getattr(contract,"after_73314141",False):
+            tenth=proof["tenth162"]
+            need(proof["siblings"]["tenth_162_accounting"]==seventh162_assignment(
+                 tenth["booking"],tenth["observation"],proof["handoff"],"tenth"),"different tenth 162 reservation")
         need(ninth["observation"] and proof["siblings"]["ninth_162_accounting"] ==
              seventh162_assignment(ninth["booking"],ninth["observation"],proof["handoff"],"ninth"),
              "different ninth 162 reservation or owner")
@@ -279,7 +308,11 @@ def run(contract,current,revision):
             eighth_fleet = fleet
             if getattr(contract, "after_73300335", False):
                 ninth_peer = runpy.run_path(str(p / "ninth162_peer.py"))
-                eighth_fleet = ninth_peer["prior_fleet"](sealed_reader, fleet)
+                ninth_fleet=fleet
+                if getattr(contract,"after_73314141",False):
+                    tenth_peer=runpy.run_path(str(p/"tenth162_peer.py"))
+                    ninth_fleet=tenth_peer["prior_fleet"](sealed_reader,fleet)
+                eighth_fleet = ninth_peer["prior_fleet"](sealed_reader, ninth_fleet)
             seventh_fleet = eighth_peer["prior_fleet"](sealed_reader, eighth_fleet)
         observation = observer["current"](seventh_fleet)
         siblings["seventh_162_accounting"] = seventh162_assignment(booking, observation, proposal)
@@ -290,8 +323,12 @@ def run(contract,current,revision):
         siblings["eighth_162_accounting"] = seventh162_assignment(eighth["booking"],eighth["observation"],proposal,"eighth")
         if getattr(contract, "after_73300335", False):
             reader = runpy.run_path(proposal["ninth162_reader"]["path"])
-            ninth = dict(booking=whole["ninth_162_accounting"], observation=reader["current"](fleet))
+            ninth = dict(booking=whole["ninth_162_accounting"], observation=reader["current"](ninth_fleet))
             siblings["ninth_162_accounting"] = seventh162_assignment(ninth["booking"],ninth["observation"],proposal,"ninth")
+        if getattr(contract,"after_73314141",False):
+            tenth_reader=runpy.run_path(proposal["tenth162_reader"]["path"])
+            tenth=dict(booking=whole["tenth_162_accounting"],observation=tenth_reader["current"](fleet))
+            siblings["tenth_162_accounting"]=seventh162_assignment(tenth["booking"],tenth["observation"],proposal,"tenth")
         publisher = whole["publication167_allocation"]
         pub_owner = proposal["protected_167_publisher"]
         siblings["publication167"] = adopt167_169.accounting(publisher,pub_owner,read,need)
@@ -318,6 +355,8 @@ def run(contract,current,revision):
                price_members=deploy.sealed_values(price),writer_members=deploy.sealed_values(writer),handoff=proposal,
                complete_cutover=cycle,price=proposed,checks=checks,predecessor=old,checkpoint=lane,siblings=siblings,
                projection=contract.additional["held_index_access"],simultaneous_runways=whole["fifth162_simultaneous_runways"],production_started=False)
+    if getattr(contract,"after_73314141",False):
+        proof["tenth162"]=tenth
     if getattr(contract, "after_73300335", False):
         proof["ninth162"] = ninth
     if "publication172" in siblings:

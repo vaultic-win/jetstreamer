@@ -122,7 +122,8 @@ def observe_fixture(l,stage,unit,driver,control,*,inside_action="inside"):
                 break
             time.sleep(.18)
         need(sampled,'no bound gate descriptors')
-        plan=save(stage/'PLAN.json',l.guard_plan(iid,l.MIN_FLOOR))
+        floor=l.fixture_guard_floor() if hasattr(l,'fixture_guard_floor') else l.MIN_FLOOR
+        plan=save(stage/'PLAN.json',l.guard_plan(iid,floor))
         args=[str(l.GUARD),plan['path'],'--plan-sha256',plan['sha256'],'--self-sha256',l.GUARD_SHA,'--validate-plan-only']
         guard=json.loads(subprocess.check_output(args))
         need(guard['validated'] and not guard['replay_launch_authorized'] and guard['resource_samples_taken']==0,'different guard CLI')
