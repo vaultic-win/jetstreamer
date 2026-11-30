@@ -146,6 +146,24 @@ pub(super) fn tail_replay_predecessor(n: &mut Native) -> Result<Bound> {
     Ok(reference)
 }
 
+pub(super) fn tail_retry_terminal(n: &mut Native) -> Result<Bound> {
+    let (reference, producer) = drained(n, &TAIL_RETRY)?;
+    let terminal = reference.sealed()?;
+    let checkpoint = &terminal["evidence"]["terminal_checkpoint"];
+    ensure!(
+        terminal["verification_tail_checkpoint_verified"] == true
+            && terminal["canonical_epoch_publication_authorized"] == false
+            && terminal["last_epoch_slot"] == 117_503_999u64
+            && checkpoint["slot"] == 117_515_824u64
+            && checkpoint["accounts_hash"] == "7tSMYJiQq4tsgVWiSL8UmCjCfXJ2uuwoBwdHQfm3qGCb"
+            && checkpoint["slot_complete"] == true
+            && producer["Result"] == "success"
+            && producer["ExecMainStatus"] == "0",
+        "epoch 271 extraction requires the verified full replay and exact guard drain"
+    );
+    Ok(reference)
+}
+
 pub(super) fn tail_replay_inputs() -> Result<Value> {
     let node = Bound::new(TAIL_REPLAY_NODE, "9746658c4447f11352b95dc0853ba764ccccbceacb553ab9fb61d4bb5c3d4a2f");
     let worker = Bound::new(TAIL_REPLAY_WORKER, "afb62e7d116f5d094d1c79ea39a4eb03e70440005fec582753c784a7b7d2f32d");

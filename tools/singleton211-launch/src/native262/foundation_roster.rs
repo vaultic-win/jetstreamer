@@ -30,6 +30,7 @@ use focused::{
 mod suffix226;
 mod vote_boundary;
 mod capitalization271;
+mod extraction271;
 mod window266_next;
 
 struct AuxiliaryOwner {
@@ -212,6 +213,7 @@ enum Quote {
     RuntimeComparison271(&'static capitalization271::Scope, Bound),
     VerificationTailBuild271(Bound),
     VerificationTailReplay271(Bound),
+    Extraction271(extraction271::Candidate),
     Replay296(Replay296Quote),
     Focused(&'static focused::Focused, Bound),
 }
@@ -2402,7 +2404,7 @@ fn measure(
         Some(Quote::AdjacentIntake230(_) | Quote::SuccessorIntake230(_) | Quote::FollowingIntake230(_) | Quote::FollowingPoh230(_)) => 230,
         Some(Quote::NextIntake266(_) | Quote::SuccessorIntake266(_) | Quote::FollowingIntake266(_) | Quote::HourlyIntake266(..) | Quote::NextWindow266Preview(_)) => 266,
         Some(Quote::Replay296(_)) => 296,
-        Some(Quote::RuntimeComparison271(..) | Quote::VerificationTailBuild271(_) | Quote::VerificationTailReplay271(_)) => 271,
+        Some(Quote::RuntimeComparison271(..) | Quote::VerificationTailBuild271(_) | Quote::VerificationTailReplay271(_) | Quote::Extraction271(_)) => 271,
         Some(Quote::Focused(spec, _)) => spec.epoch,
         _ => EPOCH,
     };
@@ -2782,7 +2784,7 @@ fn measure(
     let next_266_group = units::parse_cpu_list(NEXT_266_EXCLUSIVE)?;
     let next_window_266_group = units::parse_cpu_list(window266_next::EXCLUSIVE_CPUS)?;
     let build_271_group = units::parse_cpu_list(BUILD_271_EXCLUSIVE)?;
-    let runtime_comparison_271_exclusive = matches!(&quote, Some(Quote::RuntimeComparison271(..) | Quote::VerificationTailReplay271(_)))
+    let runtime_comparison_271_exclusive = matches!(&quote, Some(Quote::RuntimeComparison271(..) | Quote::VerificationTailReplay271(_) | Quote::Extraction271(_)))
         .then(capitalization271::exclusive)
         .transpose()?;
     let exclusive = match &quote {
@@ -2868,7 +2870,7 @@ fn measure(
             &overlap_exclusive
         }
         Some(Quote::Replay296(replay)) => &replay.placement.exclusive_cpus,
-        Some(Quote::RuntimeComparison271(..) | Quote::VerificationTailReplay271(_)) =>
+        Some(Quote::RuntimeComparison271(..) | Quote::VerificationTailReplay271(_) | Quote::Extraction271(_)) =>
             runtime_comparison_271_exclusive.as_ref().context("missing epoch 271 physical cores")?,
         Some(Quote::VerificationTailBuild271(_)) => {
             replay296::verify_cpu_group(BUILD_271_CPUS, &build_271_group)?;
@@ -3427,6 +3429,7 @@ fn measure(
             capitalization271::CANDIDATE_MEMORY,
         ),
         Some(Quote::VerificationTailBuild271(_)) => (BUILD_271_DISK, BUILD_271_MEMORY),
+        Some(Quote::Extraction271(candidate)) => candidate.resources()?,
         Some(Quote::VerificationTailReplay271(_)) => (
             capacity::add(capitalization271::TAIL_REPLAY_DISK, capitalization271::TAIL_REPLAY_RECEIPTS)?,
             capitalization271::CANDIDATE_MEMORY,
@@ -3580,6 +3583,7 @@ fn measure(
         266 if matches!(&quote, Some(Quote::Focused(spec, _)) if spec.unit == PREDECESSOR_266.unit) =>
             "foundation-epoch266-original-predecessor-roster-binding-v1",
         266 => "foundation-epoch266-hourly-overlap-roster-binding-v1",
+        271 if matches!(&quote, Some(Quote::Extraction271(_))) => extraction271::SCHEMA,
         271 if tail_build_271 => "foundation-epoch271-verification-tail-build-roster-binding-v1",
         271 if matches!(&quote, Some(Quote::VerificationTailReplay271(_))) =>
             "foundation-epoch271-v1814-tail-replay-roster-binding-v1",
@@ -3896,6 +3900,14 @@ fn measure(
             "candidate_memory_bytes":candidate,"candidate_cpus":selected,
             "exclusive_online_cpus":build_271_group,
         });
+    }
+    if let Some(Quote::Extraction271(candidate)) = &quote {
+        ensure!(
+            &extraction271::prepare(n)? == candidate,
+            "epoch 271 extraction inputs changed during the complete roster fit"
+        );
+        evidence["epoch271_extraction_quote"] =
+            candidate.evidence(capacity::add(protected, extraction271::RECEIPTS)?)?;
     }
     if let Some(Quote::VerificationTailReplay271(predecessor)) = &quote {
         ensure!(
@@ -4237,6 +4249,7 @@ pub fn run() -> Result<()> {
                         | "--window-114995346-intake-quote"
                         | "--tail271-build-quote"
                         | "--tail271-replay-quote"
+                        | "--extraction271-quote"
                         | "--runtime-comparison271-quote"
                         | "--runtime-streaming271-quote"
                         | "--adjacent230-replay-quote"
@@ -4409,6 +4422,8 @@ pub fn run() -> Result<()> {
         }
         Some(flag) if flag == "--tail271-build-quote" => verification_tail_build_271()
             .and_then(|witness| measure(&mut native, None, Some(Quote::VerificationTailBuild271(witness)))),
+        Some(flag) if flag == "--extraction271-quote" => extraction271::prepare(&mut native)
+            .and_then(|candidate| measure(&mut native, None, Some(Quote::Extraction271(candidate)))),
         Some(flag) if flag == "--tail271-replay-quote" => capitalization271::tail_replay_predecessor(&mut native)
             .and_then(|proof| measure(&mut native, None, Some(Quote::VerificationTailReplay271(proof)))),
         Some(flag) if flag == "--adjacent230-intake-quote" => adjacent_230_intake()
