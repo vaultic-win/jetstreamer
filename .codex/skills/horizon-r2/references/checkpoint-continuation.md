@@ -36,12 +36,10 @@ equivalent workloads. Seal an isolated no-clobber plan, use a persistent non-res
 bind its exact invocation to a proven reserve/VMA guard, and capture terminal evidence. Keep the
 new outputs private and canonical-sidecar-free during diagnostic qualification.
 
-For the current epoch-213 experiment, the dedicated
-`epoch213-checkpoint-continuation-diagnostic` build in `README.md` is restricted to the exact retained
-prefix through slot 92,447,542 and the 457 remaining slots through 92,447,999. Its explicit V4
-same-runtime restart provenance preserves both source generations and independent write cursors;
-it does not grant ordinary V4 reuse, publication or R2 authority. Consult the checked-in CLI/plan
-implementation rather than inventing broader flags or substituting another epoch or snapshot.
+Use the diagnostic build and CLI qualified for the exact retained prefix and remaining
+slots. Read their checked-in scope and the sealed plan before dispatch. For a V4 same-runtime
+restart, preserve both source generations and independent write cursors. Keep ordinary V4
+reuse and publication subject to their own qualification.
 
 ## Close the normal publication gates
 
@@ -53,7 +51,7 @@ restart does not prove the epoch's initial boundary. Normal archive/sidecar and 
 gates still apply independently; do not make upload wait for retirement-only boundary receipts.
 After the archive publication gates pass, authenticated upload/readback may commit the R2 sidecar,
 followed by the authorized status-JSON cleanup. Never overwrite or delete R2
-archives or sidecars, expose the epoch-301 tail, or use this path to restart a healthy legacy lane.
+archives or sidecars, expose a private verification tail, or use this path to restart a healthy legacy lane.
 
 Record prefix validation, native restart validation, suffix replay, assembly, independent final and
 plugin verification, upload/readback, and sidecar commit timings separately. Keep any in-flight

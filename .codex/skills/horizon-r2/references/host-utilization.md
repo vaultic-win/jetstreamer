@@ -6,9 +6,9 @@ lane, or deciding whether the machine can safely do more work. The user's concur
 
 ## Current execution plan
 
-Keep one file named `current_plan.md` in the host's campaign working directory. On Anza
-use `/home/sol/horizon/current_plan.md` for epochs 101–200. Read it on resume. The
-controlling agent owns its decisions while other operators report their milestones.
+Keep one `current_plan.md` in the host's campaign working directory. Record the assigned epoch
+range and configured replay-lane target there. Read it on resume. The controlling agent owns
+its decisions while other operators report their milestones.
 
 Update the plan at **every 30-minute observation**, even when the chosen allocation still
 fits, and **as soon as a decision changes** between observations. Examples include an
@@ -39,9 +39,8 @@ Keep the following information together so another operator can execute the next
 ## Recover idle replay lanes
 
 Keep several replay lanes executing whenever the memory-selected target and qualified work permit.
-On Anza, maintain five executing replay lanes whenever fresh admissions fit. Four executing
-lanes leave one opening to fill. Elsewhere use the host's configured operating target and
-measured per-lane resource demand. Once at target, make replacement preparation the first
+Use the host's configured operating target and measured per-lane resource demand. Show executing
+lanes as a count against that target on the host's dashboard for its assigned range. Once at target, make replacement preparation the first
 priority. In `current_plan.md`, match each expected opening to its next epoch or checkpoint,
 owner, remaining preparation and launch trigger. Stage independent inputs and builds while
 the current workers run. Reconcile the actual released resources at handoff.
@@ -127,25 +126,15 @@ another lane:
 - I/O pressure, major faults, memory pressure, and any current verifier, uploader, or snapshot
   activity that materially contends with replay.
 
-When testing a guard alongside a live verifier, check the verifier's service-name
-and process selectors before starting the fixture. The Anza verifier inventories
-every active `horizon-qualify-*` service across all slices. A disposable sleep
-holder with that prefix stopped epoch 145 verification. Use a distinct fixture
-name when it exercises the same guard behavior. If the guard requires the
-production prefix, run that case under an isolated systemd manager or after
-the verifier finishes.
+Before testing a guard alongside a live verifier, inspect the verifier's service and process
+selectors. A host-wide census can match a fixture by its unit prefix or executable name across
+systemd slices, including a node that is still validating inputs. Use a distinct fixture name
+when it exercises the same behavior. If the test requires a production name, use an isolated
+manager or wait for the verifier's next safe boundary. Before running a native preflight, check
+that the active capacity provider accounts for that exact probe and its reservation.
 
-Epoch 145's Anza guard also lists `jetstreamer-node` processes across the host
-before matching them to admitted owners. The epoch 147 worker-copy preflight
-triggered this check while its parent node was still validating inputs. The
-same census applies to worker-copy preflights in every slice. Before invoking a
-native node alongside this verifier, confirm that the active capacity provider
-accepts that exact probe and its reservation. Use manifest and input-custody
-checks while waiting for the verifier to exit.
-
-On a busy host, a global systemd reload can block read-only manager queries long enough
-to terminate a guarded verifier. On dev-samjohnson, an eight-second `systemctl show`
-timed out during watcher installation and epoch 145 lost its in-memory verification progress.
+On a busy host a global systemd reload can delay a guard's read-only manager queries past their
+deadline and terminate an in-memory verification.
 For a new, previously unloaded unit, install the qualified files in the unit search path
 and inspect `LoadState`, `FragmentPath`, `NeedDaemonReload` and the effective `Paths` or
 `ExecStart`. When the manager has loaded the intended definition, start the intended
@@ -236,7 +225,7 @@ ControlPID around the read. A short prerequisite can finish between `systemctl s
 and while the same actor remains in start-pre; never substitute another process or restart it.
 
 Keep guard receipts separate from readable admission tokens. The existing reserve guard requires
-its Root-owned receipt directory to be `0700`; token ancestors traversed by an Ubuntu process
+its Root-owned receipt directory to be `0700`; token ancestors traversed by the service account
 need Root ownership and readable, non-writable access for that process. Check actual owners,
 modes, mount access and absent token paths before activation. Preserve source and prior targets.
 
@@ -334,10 +323,9 @@ sample and authenticated guard evidence; it does not authorize another routine r
 Protect runtime-enforced available-memory floors as well. Bind each live owner's actual wrapper
 and guard reserve. Use the larger of the host reserve and the largest enforced live-owner floor
 once, then add the candidate allowance and protected remaining hard-memory growth once. Do not
-add a shared floor per lane or substitute current RSS for remaining hard growth. The existing
-native epoch 223 prefix enforces 480 GiB available memory; that inherited constraint is separate
-from the user's 90 percent target and must not become a default reserve for new profiles. Keep
-the memory-selected desired lane count while qualifying execution or a supported guard handoff.
+add a shared floor per lane or substitute current RSS for remaining hard growth. Read inherited
+thresholds from the running guard. Keep them local to that invocation when pricing a successor
+against the 90 percent utilization target.
 An admission path that cannot protect a live owner's enforced reserve is not qualified for that
 owner; do not lower its guard or mutate its sealed wrapper to make another lane fit.
 
@@ -361,14 +349,22 @@ Individual process high-water marks may occur at different times, so their sum i
 concurrent lane peak. Assembly/restore/verifier roles should remain labeled separately from settled
 replay when comparing lane shapes.
 
-The user's policy is a per-lane scheduling memory reservation **no greater than 1.5× the maximum
-valid aggregate lane RSS observed in that century**, superseding the earlier 2× multiplier. Use
-integer bytes and compute `floor(3 * maximum_lane_rss_bytes / 2)` with checked arithmetic; do not
-round a whole-GiB reservation above the ceiling. For epochs 200–300 the initial user-selected RSS
-estimate is 150,000,000,000 B, so the initial memory reservation is 225,000,000,000 B per lane. This is
-an estimate until replaced by observed aggregate RSS; it is separate from the 300 GB scratch budget.
-Maintain the century maximum from durable identity-valid samples, without silently resetting it
-when a lane finishes or a new observer is deployed. Other centuries need their own RSS history.
+Nearby epochs usually need similar RAM when replaying the same phase with the same runtime and
+AccountsDb settings. For a new lane, start with the nearest measured epochs in the assigned
+range that meet those conditions. Record which epochs, phases and invocation-bound RSS samples
+support the estimate. Compare several neighboring measurements when available. Bootstrap,
+settled replay, compaction and restore can have different peaks, including within the same epoch.
+After a runtime, account-layout or phase change, use a comparable measurement for the new profile
+or qualify an initial estimate with a bounded run. Recalibrate at each coordinated sample as
+the lane produces its own measurements.
+
+The per-lane scheduling reservation is **at most 1.5× the maximum valid aggregate lane RSS observed
+in its century**. Compute the ceiling in integer bytes as `(3 * maximum_lane_rss_bytes) // 2`.
+Track that maximum durably with its sample identities as lanes finish or observers change. Use
+measurements from the assigned range and record the century when the assignment spans several.
+If that century has no valid observation yet, record an explicitly provisional estimate from
+the nearest comparable epoch or the campaign's accepted initial estimate. Replace that estimate
+as soon as the first valid local measurement is available.
 
 Use this policy in newly sealed scheduling/admission generations. Preserve healthy producers and
 their existing hard cgroup limits; scheduling reservations and hard stop limits are different.
@@ -381,34 +377,29 @@ keep the last valid century evidence, diagnose the telemetry, and retain normal 
 
 ### Replay disk budget
 
-Use decimal units for planning. Budget each lane's measured scratch peak up to
-1,000,000,000,000 bytes. Smaller proven profiles keep their smaller budgets. A completed
-`.jet` in the Anza range is usually 190 GB or smaller. The operator has seen modern archives
-as large as 350 GB. Use the actual length when known and allow larger valid outputs.
+Budget up to **1 TB of scratch per replay lane** (1,000,000,000,000 bytes, decimal) and
+**about 200 GB per finished `.jet`** (200,000,000,000 bytes) as the initial output estimate.
+Use a smaller measured scratch envelope when the worker and phase match. Replace estimated
+output with known lengths or locally measured archive sizes from nearby epochs in the assigned
+range. A valid output can exceed the planning estimate.
 
-Start with filesystem available bytes. Charge remaining writes for concurrently active
-or starting phases. An archive produced inside an already budgeted scratch peak counts
-once. Charge a separate copy only while it actually overlaps. For scale, five lanes with
-1 TB of scratch and a separate 190 GB archive each total 5.95 TB from empty. Existing
-allocations already reduce filesystem availability. A drained producer has no further
-replay growth. Record any remaining delivery, restore or verification writes under the
-job that will perform them.
+Start with available bytes on the backing filesystem. Add only outstanding writes for concurrent
+phases. If the archive grows inside the scratch budget, count those bytes once. If a separate
+output copy, restore staging or verification overlaps, add its incremental peak for that phase.
+A drained producer has no further replay growth. Record outstanding delivery or verification
+writes under their actual owner.
 
-When a host that has run five lanes has about 9 TB available and a third or fourth launch
-is refused, compare the actual phase peaks and live guard thresholds with the refusal.
-Correct inherited closed-job allowances, duplicated copies or a repeated host reserve
-in the admitting code and retry the launch. Apply the same ownership check to RAM using
-current MemAvailable and [observed lane RSS](#memory-reservations-from-lane-rss).
+When disk admission fails below the host's target, compare live guard thresholds, remaining
+phase peaks and available bytes with the refusal. Correct closed-job allowances, duplicated
+copies or repeated host reserves, then retry. Check RAM against current `MemAvailable` and
+the lane's RSS measurements. [Memory reservations from lane RSS](#memory-reservations-from-lane-rss)
 
 ### Capped-shrink scratch estimates by century
 
-Use a separately recorded scratch estimate for each century and worker/runtime profile. For this
-campaign, the user selected **300,000,000,000 bytes (300 GB, decimal)** per capped-shrink lane for
-epochs 200–300. This is an authorized planning assumption, not a claim that every epoch's peak has
-been measured. It can support a newly sealed bounded admission without first demanding a completed
-full-epoch peak experiment for every candidate. Exact input/runtime capability and protective guards
-still have to pass. Keep uncapped historical measurements labeled with their original worker;
-neither impose their larger projection on a capped candidate nor erase the evidence.
+Record the applicable century, worker/runtime and phase with each capped-shrink scratch estimate.
+Use an accepted local estimate to plan a bounded admission while the candidate's full-epoch peak
+is still unknown. Verify runtime capability and guard coverage, and retain uncapped historical
+measurements with the profile that produced them.
 
 Keep the scratch estimate separate from archive output, cached or restored inputs, assembly/copy,
 verification staging and margin. Count overlapping phases at their incremental peak and avoid
@@ -429,19 +420,17 @@ exceeded. For a separately admitted diagnostic, enforce its reserved filesystem 
 directly, alongside hard memory and VMA controls; label the per-lane scratch amount as a planning
 estimate. Do not claim an exact own-tree cap without a working qualified measurement or quota.
 Retire failed preparation scratch only through a cleanup profile that accepts its actual evidence
-schema. The Rust failed-diagnostic retirement tool's `warmup223_v3` profile binds that exact failed
-attempt, preserves its run root/output/receipts, rehashes retained inputs, requires the old guard
-timer inactive and checks live process references before deleting only scratch. It cannot retire
-the current attempt or close the original replay failure. Never substitute another epoch's cleanup
-schema or treat a failed restore as a resumable checkpoint.
+schema. Bind the retirement profile to the failed invocation, preserve its run root, outputs and
+receipts, rehash retained inputs, verify that the old guard is inactive, and check live references
+before deleting the exact scratch set. Keep the replay incident open through recovery.
 A directory name or unused R2 holding prefix has freed no local capacity.
 
 Reassess the estimate with each existing coordinated observation. If measured scratch approaches or
 exceeds the planning allowance, stop increasing concurrency, preserve the healthy work and update
 the century/profile estimate and fresh admission using the actual evidence. Changes to a live
 reservation or guard need an explicit immutable transition with protection maintained throughout;
-do not rewrite sealed plans. Do not transfer 300 GB to later centuries. The user's suggestion that
-the 900s might need about 800 GB is illustrative until that century's estimate is measured or chosen.
+preserve the original sealed plan. Reassess scratch before applying a profile to a different
+century or runtime.
 
 When an unqualified or inherited capacity estimate is the only reason a staged singleton cannot
 launch, record the missing bound and stage the smallest useful bounded experiment to resolve it.
@@ -464,14 +453,14 @@ slot, raw message and finalized result before choosing another runtime experimen
 RPC bytes and distinguish post-commit trace observations from loaded account preimages. A newer
 worker passing a short suffix does not qualify it for an older cold prefix; follow independently
 checkpointed era boundaries rather than repeating an unchanged failing warmup or suppressing the
-native error. See [the epoch 223 investigation](../../../../docs/epoch223-fee-load-diagnostics.md).
+native error.
 
 Measure restore baseline separately from settled replay growth: physical and apparent scratch,
 file count, VMAs, CPU, memory peak/events, I/O pressure, transactions and account updates. Bind the
 exact worker, parent, snapshot, runtime settings, and source interval. Use multiple comparable
 windows and account for nonlinear growth, compaction, archive assembly, verification scratch, and
 overlapping delivery work when proposing a conservative incremental-peak envelope. A short canary,
-low current use, or a cheap 457-slot continuation is not a full cold-epoch resource bound.
+low current use, or a short checkpoint continuation cannot establish a full cold-epoch resource bound.
 
 Use an optimized test harness for a full cold snapshot load/freeze qualification or performance
 measurement. Bind its build mode, exact ignored-test selection, source and executable digest in
@@ -561,7 +550,7 @@ The event clock is not a new resource observation or launch permission. Clear an
 when constructing the next normal-cycle plan, while retaining its evidence and owner history.
 
 Validate native queue-census framing on the actual systemd version before using it as an admission
-gate. On systemd255, `systemctl list-jobs --output=json` can still emit text. Use the reviewed typed
+gate. Some versions emit text for `systemctl list-jobs --output=json`. Use the reviewed typed
 `Manager.ListJobs` D-Bus adapter where that occurs; validate its signature, return nesting, job and
 unit identities, and preserve the existing queued-entry denials. Never treat a parse failure as an
 empty queue or bypass the census to unblock admission.
@@ -635,7 +624,7 @@ status-JSON estimates; a ranking is never a substitute for an admission or integ
 Keep the lowest unsupported assigned epoch on an explicit active qualification/recovery path;
 short-job scheduling must not silently skip it or indefinitely starve older admitted work. Preserve
 healthy legacy cohorts and cross-host ownership, stay within the assigned publication range, and
-keep the epoch-301 verification tail private.
+keep any verification tail outside that range private.
 
 Known failures remain a priority repair backlog when a replacement singleton starts. Preserve the
 failed attempt and advance safe diagnosis or qualified recovery alongside replacement replay;

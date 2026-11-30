@@ -7,17 +7,13 @@ description: Generate, verify, upload, and safely retire Horizon epoch archives 
 
 ## Campaign operating priority
 
-On `dev-samjohnson`, place all Horizon epoch work on the `/home/sol` filesystem:
-archives, replay ledgers, snapshots, audit receipts, source/build caches,
-temporary files, logs and runtime artifacts. The small root filesystem must not
-limit work while admitted home capacity is available. Check `findmnt -T` and
-`statvfs` for the actual backing filesystem, not just the pathname. Root-owned
-bind mounts from home-backed storage may preserve established `/var/lib` or
-`/usr/local/lib` paths, receipt bindings and service sandbox access. Keep only
-small system service/mount definitions on root. Migrate existing storage at a
-safe owner boundary, preserving receipts, hashes, locks and recovery state;
-do not restart healthy replay just to change a path. Charge copied bytes and
-remaining growth to the home filesystem's existing complete fleet commitments.
+Keep archives, ledgers, snapshots, receipts, build caches, temporary files and logs on
+the host's designated campaign filesystem. Verify the backing device with `findmnt -T`
+and `statvfs`. If services need stable absolute paths, bind-mount their data from this
+filesystem. Move existing data at an owner handoff and charge any overlapping copies
+and remaining growth to the same filesystem. Record local paths and assignments in
+the host's `current_plan.md`.
+
 To verify an existing R2 epoch, stream it directly from the public origin with the
 multithreaded Jetstreamer verification plugin. This needs **zero bytes of local archive
 storage**. The verifier keeps active decoders in RAM and writes only the small inventory,
@@ -32,8 +28,8 @@ continue. An attached terminal client alone does not establish a second campaign
 
 Maintain a host-local [current_plan.md](references/host-utilization.md#current-execution-plan)
 for the assigned range. The controlling agent must review and update it every 30-minute
-observation and immediately whenever the execution plan changes. Anza’s target is **five executing replay lanes**. On other
-hosts use their configured replay-lane target. Whenever a lane is open, prioritize getting the
+observation and immediately whenever the execution plan changes. Record the host’s configured
+target for executing replay lanes in the plan. Whenever a lane is open, prioritize getting the
 next qualified replay running. At target, switch the primary work to preparing the replacements
 that will take over as current lanes finish. Order those preparations by expected finish time
 and lead time. On a finish or failure, recheck the actual disk and RAM overlap and launch the
@@ -52,11 +48,15 @@ packet, build, exporter or scheduled reassessment does not fill an idle replay l
 guarded worker execution, or record the action attempted and its specific failed gate. Keep the
 next disjoint candidates ready while existing lanes run so completion can trigger replacement.
 An observation, skill edit or pushed commit does not resolve an operational lane shortfall.
-For Anza epochs 101–200, budget **at most 1 TB of scratch per replay lane** and use
-**190 GB** as the usual planning size for a finished `.jet` (decimal units). The largest
-modern `.jet` reported by the operator was **350 GB**. Prefer known archive lengths and
-measured phase peaks. Apply the [disk budget](references/host-utilization.md#replay-disk-budget)
-when admitting lanes and when an inherited reservation would leave a proven lane idle.
+For ordinary replay, **1 TB of scratch per lane and about 200 GB for a separate finished
+`.jet` are generally enough** (decimal units). Typical archives are around 190 GB or
+smaller, and the operator has observed modern archives up to 350 GB. Use known sizes
+and measured peaks when available. Charge an archive already included in scratch once.
+Nearby epochs usually have similar replay RAM needs. Carry forward measured lane RSS
+from nearby epochs with the same runtime, worker settings and phase, then update the
+estimate from the normal observation. See the [disk budget](references/host-utilization.md#replay-disk-budget)
+and [RAM reservations](references/host-utilization.md#memory-reservations-from-lane-rss).
+
 Carry the last attempted action and its result across handoffs; resume its next executable
 dependency rather than repeatedly reassessing the same idle capacity.
 When a prerequisite finishes, immediately advance the dependent admission or launch step using
@@ -69,7 +69,7 @@ Assess reclaimable local bytes and eligible R2 offloads as part of every next-la
 Disk pressure triggers qualified cleanup and juggling through this host's already authorized
 R2 scratch/holding prefix; it does not lower the memory-selected lane target. Treat that prefix as
 part of the working capacity plan before declaring a disk-blocked lane unavailable. Reuse the recorded prefix
-authorization (`dev-samjohnson`: `node_02/`) and execute the
+authorization for the host’s private prefix and execute the
 [holding lifecycle](references/r2-holding.md) when needed, accounting
 for restore space and time. First retire completed, unneeded local data; next park eligible closed
 artifacts; checkpoint and stop a selected live job only through its qualified restore path. A disk
@@ -99,9 +99,8 @@ authorizes its replacement; a mismatch alone does not establish which copy is wr
 Cloudflare R2 public access is a bucket-level origin setting, not an S3 object ACL. R2 does not
 support `public-read`, `PutObjectAcl`, or the `x-amz-acl` upload header. Keep the authenticated S3
 API endpoint in `HORIZON_S3_ENDPOINT`. Do not rewrite objects or attempt per-object ACL changes to
-make them public. For the canonical archive bucket, the anonymous reader origin is
-`https://pub-e7795f13d2d04a5f829e49e8f3ef3011.r2.dev`. Archives are at
-`/epoch-N.jet` and readiness markers at `/epoch-N.jet.sha256`. Authenticated inventory,
+make them public. Read the anonymous reader origin for the canonical archive bucket from the campaign
+configuration. Archive keys are `/epoch-N.jet` and readiness markers are `/epoch-N.jet.sha256`. Authenticated inventory,
 upload, status and private holding operations continue to use the configured S3 endpoint.
 If asked to enable public access, change only the named bucket’s managed origin or custom
 domain through the authorized control plane. Preserve all existing objects and metadata.
@@ -140,11 +139,10 @@ Use the public bucket base URL and an absolute path to an authenticated inventor
 the target `.jet` by key, strong ETag and length. Give the plugin the target epoch as a
 one-epoch slot range, an existing private report directory, and the qualified reader executable.
 If the reader qualification specifies `minimum_thread_stack_bytes`, set `RUST_MIN_STACK`
-to that value for the direct CLI invocation. Foundation's sealed `58709604` reader uses
-`67108864` bytes. The uploader already applies the stack size from its qualification.
+to that value for the direct CLI invocation. The uploader applies the qualified stack size.
 
 ```sh
-public_origin=https://pub-e7795f13d2d04a5f829e49e8f3ef3011.r2.dev
+# Set public_origin to the canonical public archive origin recorded for this campaign.
 horizon_pipeline "$epoch:$epoch" "$public_origin" --verify-only --slot-ranges \
   --threads 256 --archive-inventory "$inventory" --verification-report-dir "$reports"
 ```
@@ -221,8 +219,7 @@ Use the repository's `jetstreamer-r2` binary for upload and remote proof. Do not
   helper's actual artifact proof plus the new routes. Retained diagnostics still require their
   generation features when no lanes are active. Preserve that exact union, test it, and verify the
   production artifact's actual feature list and rustc flags; a matching source commit or a passing
-  different configuration is insufficient. In this campaign, retained history requires both
-  `native210-small` and `native227-small` alongside the enabled integration routes.
+  different configuration is insufficient. Record required historical features in the local plan.
 - When relinking a Frame CLI or its consumers, test the immediate accepted predecessor with a
   different successor image through the complete outer validator. The same-image shortcut can
   conceal a missing predecessor registration. Bind the predecessor's genuine native acceptance,
@@ -268,17 +265,19 @@ For a long-running range, use the repository's `jetstreamer-r2-progressive` Rust
 
 ### Per-server Gent dashboard
 
-Maintain a Gent HTML dashboard for each server running a Horizon range. Use the server’s own
-assigned epochs, expected replay lanes, working filesystem and accepted 30-minute fleet sample.
-Each lane shows its calibrated overall percentage and two progress bars, one for replay and
-one for verification. Review pace warnings when publishing the sample.
-Use the [shared HTML and CSS template](assets/dashboard-template.html) and
-refresh every displayed field from each accepted observation. Display every timestamp in New York local time with AM/PM.
-Give cumulative occupied lane time headline placement on each epoch card. Show the current
-run’s start and duration separately from the epoch’s wall-clock age. Use the shared
-[renderer](scripts/render_dashboard.py) on every server. The [rendered example](assets/dashboard-example.html)
-contains the exact markup from the approved Anza board. Follow the
-[sample format and scoped publication procedure](references/dashboard-status.md#per-server-gent-dashboard).
+Every server that owns an epoch range publishes its own Gent dashboard. On campaign start or
+resume, identify the publisher and board for the assigned range. Publish the latest accepted
+sample immediately if the board is missing or stale. On every subsequent 30-minute observation,
+render fresh HTML, publish it through that same board, and read back the revision, digest and
+exact bytes. Publish even when there are zero active lanes. Record the board identity and last
+verified sample in the host’s `current_plan.md`.
+
+Use the [shared renderer](scripts/render_dashboard.py) and [exact HTML/CSS template](assets/dashboard-template.html)
+for the cumulative landings and forecast graph, arrival ticks, disk pie and executing/target
+lane count. Each card shows total lane time, current run duration and phase, calibrated epoch
+progress, and separate replay and verification bars. Refresh every field at the sample time.
+Display times in New York local time with AM/PM. The [publishing procedure](references/dashboard-status.md#per-server-gent-dashboard)
+covers the collector inputs, first publication, unattended updates, readback and Refresh.
 
 ### In-flight epoch status objects
 
@@ -319,18 +318,10 @@ contains the exact markup from the approved Anza board. Follow the
   gate.
 - Use this JSON shape. The four numeric fields are mandatory JSON integers, never `null`, strings,
   ranges, infinities, or omitted values. `sampled_at_utc` and `phase` make freshness and the estimate
-  basis explicit:
-
-  ```json
-  {
-    "epoch": 224,
-    "jet_size_bytes": 0,
-    "elapsed_execution_millis": 0,
-    "estimated_remaining_millis": 0,
-    "sampled_at_utc": "2026-10-17T00:40:00Z",
-    "phase": "replay"
-  }
-  ```
+  basis explicit. For each row emit the claimed epoch number, observed archive bytes, elapsed
+  execution milliseconds, estimated remaining milliseconds, UTC sample time and accepted phase
+  as `epoch`, `jet_size_bytes`, `elapsed_execution_millis`, `estimated_remaining_millis`,
+  `sampled_at_utc` and `phase`, respectively.
 
 - The live Vaultic dashboard accepts exactly `replay`, `verification`, `upload`, and `readback`
   as lowercase status phases. Use `replay` for observed transaction execution even when its
@@ -710,26 +701,22 @@ not stall otherwise admissible ordinary campaign work.
   RSS high-water marks, and the largest valid aggregate lane RSS observed for the current century.
   Do not substitute cgroup `memory.peak` or sum process high-water marks as a concurrent lane peak.
   Use **1.5 times the century's maximum observed lane RSS** as the per-lane memory reservation
-  ceiling, superseding the earlier 2-times rule. The user's initial RSS estimate for epochs 200–300
-  is **150 GB decimal**, giving an initial **225 GB decimal memory reservation per lane**; the
-  separate scratch estimate remains 300 GB. Replace the seed with valid observed lane RSS as it
-  accumulates. Read the memory policy in [references/host-utilization.md](references/host-utilization.md).
+  ceiling. Seed a new campaign from its comparable nearby epochs or its operator-approved
+  estimate. Refresh the baseline from valid aggregate lane RSS as observations accumulate.
+  Read the [memory policy](references/host-utilization.md#memory-reservations-from-lane-rss).
 - Prefer capped-shrink workers for new replays when that exact runtime/worker profile is supported.
   Bind the capped worker's actual digest and settings in the sealed package, capability evidence,
   admission and guard; never substitute a worker beneath a live job. Preserve healthy existing
   producers. Capped shrink changes resource planning, not canonical checkpoint, full/current-plugin,
   provenance or publication requirements. Read the century-specific scratch policy in
   [references/host-utilization.md](references/host-utilization.md) when budgeting a candidate.
-  For epochs 200–300, the user has chosen **300 GB (300,000,000,000 bytes) of scratch per capped-shrink
-  lane** as the planning assumption. Use it for new admission generations instead of carrying an
-  uncapped worker's historical scratch projection into a capped candidate. Account separately for
-  archive output, restore/copy and verification overlap, all live remaining-growth claims and the
-  century safety floor. Other centuries need their own measured or user-selected scratch assumption;
-  800 GB for the 900s was illustrative, not an adopted bound. Keep actual resource guards and
-  increase concurrency through the normal one-lane experiment beyond the proven operating point.
+  Carry forward measured or operator-selected scratch peaks for the same capped worker profile.
+  Account separately for archive or restore copies and verification writes that will overlap.
+  Keep the actual resource guards and increase concurrency through a one-lane experiment
+  beyond the proven operating point.
 - Define the filesystem safety floor for a campaign century from resulting `.jet` sizes, not from
   snapshots, replay scratch, or a fixed multi-terabyte constant. Use the configured epoch range
-  for that campaign (101–200 on Anza). Select each epoch at most once and include only canonical complete
+  for that campaign. Select each epoch at most once and include only canonical complete
   `.jet` lengths backed by the normal full/plugin and R2 ready-pair evidence; exclude partial,
   diagnostic, verification-tail, archive-only, and currently growing files. Let `S` be the sum of
   those lengths and `C` their count. The floor is `ceil(2 * S / C)` bytes. Recompute it before every
@@ -749,7 +736,7 @@ not stall otherwise admissible ordinary campaign work.
   lost behind a shared completion gate. Do not make one epoch wait for an adjacent epoch before its
   own verification, upload, readback, or `.sha256` sidecar. Preserve healthy legacy multi-epoch
   replays already in flight instead of restarting them. Use a multi-epoch verification cohort only
-  when an exact compatibility/root requirement or the explicitly private epoch-301 verification
+  when an exact compatibility/root requirement or a private verification
   tail requires it, and keep its publication boundary sealed.
 - Use `HORIZON_DIR` when set; otherwise use `$HOME/horizon`. Keep only `epoch-N.jet` and `epoch-N.jet.sha256` in that public directory.
 - Authenticated storage credentials are `HORIZON_S3_ENDPOINT`, `HORIZON_ACCESS_KEY_ID`, and
@@ -813,8 +800,8 @@ lease: if ranges overlap accidentally, stop the duplicate producer rather than r
   worker cannot reach the barrier by its deadline, stop only that scope and preserve its failure
   evidence and genuine map state; never overwrite its one-shot gate or initialize absent worker
   facts for a retry.
-- Before launching epoch 225 prefix extraction, read
-  [references/epoch225-extraction.md](references/epoch225-extraction.md) for its exact actor,
+- Before launching a qualified prefix extractor, read
+  [the extraction procedure](references/prefix-extraction.md) for its exact actor,
   guard, timer and initial status handoff requirements. Prepare the full launch sequence before
   starting its bounded waiter.
 - Before cold-replaying an epoch with a retained verified prefix, read
@@ -839,8 +826,8 @@ lease: if ranges overlap accidentally, stop the duplicate producer rather than r
   this state is not monitoring the replay; diagnose monitor failures without restarting a healthy
   producer. For new watchers, use the [unit installation procedure](references/host-utilization.md)
   to keep the manager available to guards with short query timeouts.
-  First respect each live producer's identity contract: epoch 225 extraction's raw actor
-  snapshot forbids global `daemon-reload` throughout its live lifetime. After a permitted
+  If a live producer binds its raw systemd actor snapshot, defer global `daemon-reload` until
+  that producer has finished. After a permitted
   `systemctl daemon-reload` while monotonic monitor timers are active, re-observe
   every timer's next deadline: systemd can move a pending `OnActiveSec` deadline relative to the
   reload. If that delays an already-due check, run only the oneshot monitor immediately and confirm
@@ -877,8 +864,7 @@ lease: if ranges overlap accidentally, stop the duplicate producer rather than r
   same-cluster genesis expected by the loader. A cached snapshot does not imply the genesis is
   present. Preseed only from digest-bound retained evidence and verify the copied digest and
   ownership; otherwise validate noninteractive gcloud authentication for the service identity.
-- Evaluate Blockzilla bank snapshots at
-  `https://pub-97348740d6ef467aa2f1b4b62daa98dc.r2.dev` when an exact snapshot key or
+- Evaluate bank snapshots on the configured Blockzilla origin when an exact snapshot key or
   catalog is available. The documented Compact V2 block and PoH files supply ledger inputs.
   A replay bootstrap also needs the bank and account state. Before selecting a Blockzilla
   snapshot, bind its cluster, object identity and digest, restore it with the intended
@@ -887,14 +873,10 @@ lease: if ranges overlap accidentally, stop the duplicate producer rather than r
   Bind any PoH verification receipt to the same data and range. Compare actual transfer
   sizes for equivalent inputs and use measured bytes for capacity planning. Continue
   using the qualified GCS generation for epochs awaiting this evidence.
-- For the Foundation Compact V2 query backup, read the per-epoch file manifest at
-  `/compact-v2/blockzilla-20261004/epoch-N/BLOCKZILLA-QUERY-WITH-SIGNATURES-MANIFEST.json`
-  on that public origin. The manifests for 166, 167, 170 and 208 identify CAR-derived block,
-  registry and signature files. They explicitly exclude `poh.wincode` and list no bank
-  snapshot. Inspect `source_files`, `excluded_files` and `previously_uploaded_extras_retained`
-  for the target epoch before planning a transfer. The separate Blockzilla samples Worker
-  serves `/compact-v2/900/poh.wincode` (9,681,441,209 bytes). Use each source's own path
-  convention and verify coverage for the specific epoch. [Epoch 208 manifest](https://pub-97348740d6ef467aa2f1b4b62daa98dc.r2.dev/compact-v2/blockzilla-20261004/epoch-208/BLOCKZILLA-QUERY-WITH-SIGNATURES-MANIFEST.json) · [Epoch 900 PoH sample](https://blockzilla-archive-samples-v1.cheron-augustin.workers.dev/compact-v2/900/poh.wincode)
+- For a Compact V2 backup, inspect the target epoch's manifest, including `source_files`,
+  `excluded_files` and `previously_uploaded_extras_retained`. Identify block, registry,
+  signature, PoH and bank snapshot inputs separately. Check coverage and object identity
+  on each configured source before transfer.
 - Before sealing a generation-pinned GCS restore helper, exercise its metadata parser against the
   host's live `gcloud storage objects describe --format=json` output. Current Homebrew gcloud uses
   normalized `crc32c_hash`, `md5_hash`, integer `size`, and `storage_url` fields, while older
@@ -1065,8 +1047,7 @@ lease: if ranges overlap accidentally, stop the duplicate producer rather than r
   `--recover-staged-cohort-only` invocation. Require a regression at that controller call site; a
   unit test of the command builder alone is insufficient. Fail closed if a truncated boundary is
   outside its cohort, appears before a later cohort, or disagrees with the report-level publication
-  boundary. This is mandatory for a private verification tail: for a 298-301 gate bounded at 300,
-  epoch 301 must remain private even after all four archives verify successfully.
+  boundary. Keep the out-of-range verification tail private after all archives pass verification.
   Keep independently root-verifiable singleton epochs parallel whenever fresh admission is healthy:
   historical execution is often mostly serial within one worker, so fleet concurrency is the main
   wall-time lever. Never cross a runtime or compatibility boundary, exceed the immutable worker's
@@ -1439,13 +1420,12 @@ lease: if ranges overlap accidentally, stop the duplicate producer rather than r
   When Blockzilla supplies a Compact V2 `poh.wincode`, extract only through the reviewed Rust
   `jetstreamer-blockzilla-poh-extract` binary. Bind every requested slot and boundary count to the
   sealed skipped-slot audit, use the runtime's exact ticks-per-slot value, and require the tool to
-  hash the complete singly linked, non-writable input while decoding it. For epoch 208, all 25
-  post-gap slots, 96 total boundaries, and 71 hidden intermediate boundaries are mandatory. Pass
+  hash the complete singly linked, non-writable input while decoding it. Require complete coverage of the audited post-gap slots and all intermediate and final boundaries. Pass
   the sealed extractor JSON, skipped-slot audit, and finalized block metadata through the reviewed
   Rust `jetstreamer-blockzilla-boundary-collect` binary before deployment. The collector must bind
-  all three exact input SHA-256 values, require the fixed 25-slot epoch-208 census and canonical
+  all three exact input SHA-256 values, require the exact audited slot census and canonical
   parent arithmetic, require every extracted final boundary and final entry hash to equal the
-  preserved finalized blockhash, and reject a repeated hash anywhere among the 96 hidden or final
+  preserved finalized blockhash, and reject a repeated hash anywhere among the hidden or final
   boundaries. Its no-clobber output and receipt remain private and explicitly deny publication,
   runtime-route promotion, remote mutation, and R2 mutation. A decoded file, extractor or collector
   success, or matching final hashes alone do not authorize runtime-route promotion, canonical

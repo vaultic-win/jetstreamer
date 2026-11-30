@@ -1,8 +1,7 @@
-# Epoch 225 extraction launch and ownership
+# Prefix extraction launch and ownership
 
-These constraints apply to the qualified epoch 225 prefix extractor and its existing Rust
-admission, release, fleet and status commands. Keep the original source and private epoch 226
-tail, qualified artifact and policy bindings, fresh complete capacity admission, actual waiter
+For a qualified prefix extractor, use its bound Rust admission, release, fleet and status
+commands. Keep the original source and private verification tail, qualified artifact and policy bindings, fresh complete capacity admission, actual waiter
 identity and normal protective guard checks. Metadata preparation alone grants no source reads
 or archive publication authority.
 
@@ -37,15 +36,14 @@ extraction unless its exact qualified lifecycle supports that change.
   oneshot was collected can remain `active (elapsed)` without a future deadline. Require
   `active (waiting)`, a future deadline and a genuine healthy completed sample with producer
   stopping enabled before release. A capability-only sample is insufficient.
-- Release within the actual 300-second waiter deadline and 900-second admission lifetime. A
+- Release before the invocation’s waiter deadline and the booked admission expiry. A
   failed or expired attempt remains preserved; never restart into its occupied output tree.
 
 ## Enroll and publish immediately after release
 
 Prepare the event, fleet and status request machinery before launch. After genuine `launch.json`
 appears, promptly prepare the initial event, reconcile its fleet plan and publish authenticated
-status reports for both claimed epochs. The initial event and status window is 300 seconds from
-the immutable launch capture; unrelated diagnosis or builds must not consume that window.
+status reports for both claimed epochs. The initial event and status window begins at the immutable launch capture; unrelated diagnosis or builds must not consume that window.
 
 Before launch, qualify fleet handling of the guard's normal invocation rollover across the
 entire observation bracket. A 30-second periodic guard can change identity during a 60-second
@@ -61,7 +59,6 @@ fabricated metadata event. Keep the single 30-minute observation cadence. Mainta
 current-owner status reports through the narrowly scoped authenticated status-only fallback
 while qualified enrollment is pending; this does not create a fleet or publication receipt.
 
-The live candidate is `epoch-225.jet` directly beneath the extraction attempt root. Do not report
-the retained input's bytes or assume an `output/` child. Both wire phases remain `verification`
-during extraction and preparation; epoch 226's definite estimate must include its remaining
+Read the live candidate's archive path from the extractor contract and measure that file directly. Both wire phases remain `verification`
+during extraction and preparation; the verification-tail epoch’s estimate must include its remaining
 suffix, qualification and delivery debt. A preserved private tail is not a complete archive.
