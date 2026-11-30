@@ -18,7 +18,7 @@ from following_prepare import git, need, read, reference, save, seal
 retry, once = previous.retry, previous.once
 ROOT = previous.ROOT
 CONTROL = ROOT / 'retry-v4'
-DEST = CONTROL / 'observer-modules'
+DEST = CONTROL / 'observer-modules-physical-v1'
 IID = '92a13b2efe234c6b921b10b9d5e62198'
 DRAIN = dict(path=str(previous.CONTROL / f'ROOT_UNARMED_DRAIN_{IID}.json'),
              sha256='22ea422449ec09738eae69be21e4fccd6437bf8722b72f0ad0bc440d06462008')
@@ -59,6 +59,41 @@ def members(scope_pin):
     native = original[third + '_native.py'][0].decode()
     native = once(native, 'from '+third+'_contract import', 'from '+FOURTH+'_contract import')
     native = once(native, 'iid not in (FAILURE_IID, ', 'iid not in (FAILURE_IID, '+repr(previous.IID)+', ')
+    native = once(native,'and plan["minimum_free_bytes"] >= 8958105897878',
+                  'and plan["minimum_free_bytes"] > 0')
+    native = once(native,'and funding["runway"]["drawdown_allowance"] == 20_011_974_656',
+                  'and physical_funding(funding, plan["minimum_free_bytes"])')
+    anchor = 'def release(scope, actor_ref, actor, closed_ref):'
+    native = once(native,anchor,'''def physical_funding(funding, floor):
+    physical = funding["physical_disk"]
+    census = physical["inventory"]
+    fleet = checked(funding["fleet"])
+    inventory = checked(census["inventory"])
+    entries = inventory["entries"]
+    ready = [v["archive_length"] for v in entries if v["state"] == "ready-pair"]
+    if not ready or min(ready) <= 0:
+        return False
+    reserve = (2 * sum(ready) + len(ready) - 1) // len(ready)
+    candidate = physical["candidate"]
+    auxiliaries = sum(physical["auxiliaries"].values())
+    lanes = physical["active"]
+    live = max([reserve] + [row["minimum_free"] for row in lanes])
+    lifetime = reserve + candidate + auxiliaries + sum(row["remaining_cap"] for row in lanes)
+    overlap = live + candidate + auxiliaries + sum(row["overlap_growth"] for row in lanes)
+    return (funding["disk_policy"] == "live-guard-overlap-and-century-reserve-v1"
+            and census["inventory"] == fleet["authenticated_inventory"]
+            and inventory["schema"] == "jetstreamer-horizon-r2-inventory-v1"
+            and [row["epoch"] for row in entries] == list(range(101,201))
+            and census["published"] == inventory["ready_pairs"] == len(ready) and census["total"] == sum(ready)
+            and floor == reserve == census["minimum"] == physical["guard_floor"]
+            and floor == funding["selected_guard_floor"] == funding["minimum_guard_floor"]
+            and candidate == 8 << 30 and physical["maximum_scratch_per_lane"] == 1_000_000_000_000
+            and live == physical["live_floor"] and max(lifetime,overlap) == physical["required"]
+            and physical["available"] - physical["required"] == physical["margin"] == funding["home_margin"]
+            and physical["margin"] >= 0 and funding["runway"]["drawdown_allowance"] == 0)
+
+
+'''+anchor)
     status = original[third + '_status.py'][0].decode()
     status = once(status, 'import '+previous.SECOND+'_status as history', 'import '+third+'_status as history')
     status = once(status, 'import '+third+'_contract as contract', 'import '+FOURTH+'_contract as contract')
@@ -116,7 +151,18 @@ def check(scope_pin, files):
         except ValueError:
             continue
         raise ValueError('fourth receiver accepted a different native exit')
+    observed=read(dict(path=str(CONTROL/'PHYSICAL_ADMISSION_CHECK_1796014091289831737.json'),
+        sha256='a5ab18f88ac6eda275c9f860d2deca1d4f9666fe21266ac19447cb44ec213d11'))
+    d=observed['physical']
+    price=dict(disk_policy='live-guard-overlap-and-century-reserve-v1',physical_disk=d,fleet=observed['fleet'],
+               home_margin=d['margin'],selected_guard_floor=d['guard_floor'],minimum_guard_floor=d['guard_floor'],
+               runway=dict(drawdown_allowance=0))
+    valid=dict(price,physical_disk=dict(d,available=d['required'],margin=0),home_margin=0)
+    need(not route.gap.physical_funding(price,d['guard_floor'])
+         and route.gap.physical_funding(valid,d['guard_floor'])
+         and not route.gap.physical_funding(valid,d['live_floor']), 'physical guard substitution was accepted')
     return dict(interface=scope_pin, prior=previous.SCOPE, drain=DRAIN, fleet=HEAD,
+                verifies_physical_guard_and_overlap=True,
                 previous_invocations=[x['actor']['producer_invocation_id'] for x in (first,middle,old)],
                 receiver_files=list(files), producer_started=False)
 
@@ -136,13 +182,13 @@ def run(scope_sha, install):
     with Path('/run/horizon-epoch171-to136-g1.operation.lock').open('rb') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         need(scope() == pin and members(pin) == files, 'fourth receiver bindings changed before sealing')
-        stage = CONTROL/'observer-source'
+        stage = CONTROL/'observer-physical-source-v1'
         stage.mkdir(mode=0o700, exist_ok=True)
         for name,(raw,_) in files.items():
             persist(stage/name,raw)
-        package = seal(DEST,{name:(stage/name, mode) for name,(_,mode) in files.items()},CONTROL/'OBSERVER_PLAN.json')
+        package = seal(DEST,{name:(stage/name, mode) for name,(_,mode) in files.items()},CONTROL/'OBSERVER_PHYSICAL_PLAN.json')
         need(retry.registration.read_package(DEST,package['sha256']) == files, 'sealed fourth receiver mismatch')
-        return save(CONTROL/'OBSERVER_QA.json',dict(result,revision=rev,package=package))
+        return save(CONTROL/'OBSERVER_PHYSICAL_QA.json',dict(result,revision=rev,package=package))
 
 
 if __name__ == '__main__':
