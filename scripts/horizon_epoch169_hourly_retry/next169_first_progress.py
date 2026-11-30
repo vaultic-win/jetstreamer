@@ -41,7 +41,7 @@ def first(iid, transactions=False, *, bootstrap_slot=73_252_243, retry=False, th
         pin = "6966e8bf713da1b96b11b38479794adf4910f3ef2bd67bcc5ec08433b493f645"
         prefix,label,attempt = "CHECKPOINT169_THIRD","checkpoint-73265924-third","v3"
     day = "20261129" if bootstrap_slot in (73_279_774, 73_286_733, 73_293_577) else "20261128"
-    if bootstrap_slot in (73_300_335, 73_307_237, 73_314_141, 73_320_933):
+    if bootstrap_slot in (73_300_335, 73_307_237, 73_314_141, 73_320_933, 73_327_837):
         day = "20261130"
     root = prior.BASE.with_name(f"epoch169-from-{bootstrap_slot}-{day}-{attempt}")
     interface_name="INTERFACE_48_HELD.json" if third else "INTERFACE_48.json"
