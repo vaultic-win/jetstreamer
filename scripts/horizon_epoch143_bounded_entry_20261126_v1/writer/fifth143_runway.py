@@ -67,6 +67,15 @@ def account(whole, early, later, phase, owner):
         whole["fits"] = whole["fits"] and whole["home_margin"] >= 0
         return whole
 
+    budget,priced = physical_admission(whole,phase,later,remaining,contract["runtime_max_seconds"])
+    whole.update({k:v for k,v in priced.items() if k != "physical_disk"})
+    whole["fifth143_physical"] = budget
+    return whole
+
+
+def physical_admission(whole,phase,later,remaining,seconds):
+    need(phase in ("prestart","postguard") and 0 <= remaining <= TREE and seconds == 28_800,
+         "unqualified prospective interval, guard phase or duration")
     now = time.time()
     actors = whole["base_169"]["native"]["observed_actors"]
     ours = [actor for actor in actors if actor["epoch"] == 143]
@@ -79,7 +88,6 @@ def account(whole, early, later, phase, owner):
          "complete roster has an additional admission constraint")
     fleet = read(whole["fleet"])
     inventory = shared["century_reserve"](fleet)
-    seconds = contract["runtime_max_seconds"]
     lanes = [physical["sibling_budget"](a,whole,fleet,now,seconds) for a in actors if a["epoch"] != 143]
     auxiliary = physical["named_writes"](whole)
     candidate = remaining + CONTROL
@@ -91,6 +99,4 @@ def account(whole, early, later, phase, owner):
     ram_kib, = (int(line.split()[1]) for line in Path("/proc/meminfo").read_text().splitlines()
                 if line.startswith("MemAvailable:"))
     priced = physical["evaluate"](budget,whole,available,ram_kib*1024,later["floor"] if later else None,phase)
-    whole.update({k:v for k,v in priced.items() if k != "physical_disk"})
-    whole["fifth143_physical"] = budget
-    return whole
+    return budget, priced
