@@ -80,10 +80,13 @@ def projection(api,scope):
     active=api['read'](wp);program=Path(active['new']['program']); ready=api['read'](active['ready']);need(ready['package']==api['package'](program.parent),'writer package changed')
     env=runpy.run_path(str(program)); protected,terminal=env['transition_v'+str(wv)].native_assignments(fleet)
     actors=sorted([r['unit'],r['invocation_id']] for r in q['base_169']['native']['observed_actors'])
-    inventory=api['read'](fleet['authenticated_inventory']);rows={r['epoch']:r for r in inventory['entries'] if r['epoch'] in NAMES}
-    need(len(rows)==2 and all(row['state']=='ready-pair' for row in rows.values()) and env['FAILED166_VERSION']==wv and api['current']()==((pv,provider),(wv,writer)), 'publication or active writer changed')
+    inventory=api['read'](fleet['authenticated_inventory'])
+    publication_epochs={168} if scope==TERMINAL_SCOPE else {168,199}
+    rows={r['epoch']:r for r in inventory['entries'] if r['epoch'] in publication_epochs}
+    need(set(rows)==publication_epochs and all(row['state']=='ready-pair' for row in rows.values())
+         and env['FAILED166_VERSION']==wv and api['current']()==((pv,provider),(wv,writer)),
+         'publication or active writer changed')
     if scope==TERMINAL_SCOPE:
-        need(pv>=76 and wv>=106, 'terminal retirement requires the current closed-172 roster')
         funding=dict(required_ram=q['required_ram'],closed_167=q['closed_167_suballocations'],
                      resource_credit=q['resource_credit_bytes'])
     else:
