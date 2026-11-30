@@ -3,6 +3,7 @@
 from pathlib import Path
 import os
 import runpy
+import subprocess
 
 
 RT = Path('/var/lib/jetstreamer/horizon_runtime_data')
@@ -10,6 +11,10 @@ PRICES = RT / 'epoch162-first-hourly-completion-20261127-v2'
 GIB = 1 << 30
 MIB = 1 << 20
 DRAW = 20_011_974_656
+DRAIN170 = {
+    'path': str(RT / 'epoch170-from-73794079-ram-20261128-v1/retry-v3/ROOT_UNARMED_DRAIN_92a13b2efe234c6b921b10b9d5e62198.json'),
+    'sha256': '22ea422449ec09738eae69be21e4fccd6437bf8722b72f0ad0bc440d06462008',
+}
 
 
 def need(ok, reason):
@@ -17,7 +22,27 @@ def need(ok, reason):
         raise ValueError(reason)
 
 
-def price(whole, *, disk_new, available_home, available_ram):
+def deferred_output(whole, drain):
+    """The compiler holds the admission lock until it exits. A queued replay cannot write meanwhile."""
+    lane = whole['hourly170_from_73794079_accounting']
+    owner = lane.get('actor') or {}
+    actors = whole['base_169']['native']['observed_actors']
+    guards = whole['held_guard_floor_comparisons']['observed'].values()
+    if (drain is None or owner.get('phase') != 'terminal' or owner.get('release') or owner.get('guard_plan')
+            or any(row['epoch'] == 170 for row in actors) or any(row['epoch'] == 170 for row in guards)):
+        return 0
+    terminal = drain['native_terminal']
+    if (owner['actor'] != drain['owner'] or owner['native_terminal'] != terminal
+            or owner['invocation'] != terminal['INVOCATION_ID'] or owner['unit'] != terminal['UNIT']):
+        return 0
+    need(drain['native_cgroups_drained'] and drain['permit_absent'] and drain['guard_never_armed']
+         and drain['schema'] == 'horizon-170-unarmed-native-drain-v1' and terminal['_PID'] == '1'
+         and not drain['resource_credit_bytes'], 'incomplete 170 terminal receipt')
+    planned = whole['fifth162_simultaneous_runways']['epoch170']
+    return planned if planned == lane['home_growth'] == 8 * GIB else 0
+
+
+def price(whole, *, disk_new, available_home, available_ram, drain=None):
     prepared = whole['fifth143_preparation']
     joint = whole['fifth162_simultaneous_runways']
     need(not prepared['fifth_replay_admitted'] and not prepared['resource_credit_bytes']
@@ -60,7 +85,13 @@ def price(whole, *, disk_new, available_home, available_ram):
          and pub['memory_max'] == 8 * GIB and not pub['resource_credit_bytes']
          and checksum['ram_bytes'] == 128 * MIB and checksum['home_evidence_bytes'] == 2 * MIB
          and checksum['cpu_micros_per_second'] == 250000, 'epoch 167 owner or independent check changed')
-    floor = max(protected, sibling_floor) + DRAW + (64 + 16) * MIB + checksum['home_evidence_bytes']
+    deferred = deferred_output(whole, drain)
+    floor = max(protected, sibling_floor) + DRAW
+    if deferred:
+        # Preserve every whole-roster requirement and installed guard. The 170
+        # successor will take a fresh price after this serial build has drained.
+        floor = max(protected, floor - deferred)
+    floor += (64 + 16) * MIB + checksum['home_evidence_bytes']
     ram = min(whole['ram_margin'], min(whole['available_ram'], available_ram) - whole['required_ram'])
     ram -= (768 + 64) * MIB + audit + checksum['ram_bytes']
     cpu = min(whole[key]['remaining_donor_cpu_micros'] for key in ('third143_exit_recorder', 'fifth162_exit_recorder'))
@@ -70,7 +101,8 @@ def price(whole, *, disk_new, available_home, available_ram):
                 available_home=available, available_for_input=available-floor,
                 ram_after_other_bookings=ram, cpu_after_other_bookings=cpu,
                 active169=active_169, charged_fifth_home=prepared['future_home_bytes'],
-                charged_compiler_home=prepared['future_compiler_bytes'], drawdown=DRAW)
+                charged_compiler_home=prepared['future_compiler_bytes'], drawdown=DRAW,
+                deferred_170_output=deferred, terminal_170=DRAIN170 if deferred else None)
 
 
 def current(api, disk_new):
@@ -89,4 +121,11 @@ def current(api, disk_new):
     f = os.statvfs('/home/sol')
     ram = next(int(line.split()[1])*1024 for line in Path('/proc/meminfo').read_text().splitlines()
                if line.startswith('MemAvailable:'))
-    return whole, price(whole, disk_new=disk_new, available_home=f.f_bavail*f.f_frsize, available_ram=ram)
+    prefix = 'horizon-qualify-170-'
+    native = subprocess.check_output(['systemctl', 'list-units', '--all', '--plain', '--no-legend',
+                                      '--state=active,activating,deactivating', prefix + '*'], text=True, timeout=15)
+    jobs = subprocess.check_output(['systemctl', 'list-jobs', '--plain', '--no-legend'], text=True, timeout=15)
+    busy = native.strip() or any(fields[1].startswith(prefix) for fields in map(str.split, jobs.splitlines())
+                                 if len(fields) >= 2)
+    drain = None if busy else api['read'](DRAIN170)
+    return whole, price(whole, disk_new=disk_new, available_home=f.f_bavail*f.f_frsize, available_ram=ram, drain=drain)
