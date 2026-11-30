@@ -30,8 +30,16 @@ def measure(whole, provider):
     physical = runpy.run_path(str(FUNDING))["compiler_disk"](api, provider, whole)
     charged = physical["writes"].get(UNIT, 0)
     need(charged in (0, META) and physical["required"] >= physical["live_floor"] > 0
+         and all(0 <= lane["remaining_cap"] == lane["overlap_growth"] <= lane["cap"] for lane in physical["lanes"])
          and api["current"]() == parents and whole["fleet"] == api["ref"](head),
          "different native replay floor or publisher metadata")
+    # Admission and the later native entry are separate complete censuses.
+    # Reserve the full caps here so changes in measured residency cannot raise
+    # the floor after admission while the exact guard obligations are unchanged.
+    stable = physical["live_floor"] + sum(physical["writes"].values()) + sum(lane["cap"] for lane in physical["lanes"])
+    need(stable >= physical["required"], "full native guard caps understate the measured floor")
+    physical = dict(physical, required=stable, observed_required=physical["required"],
+                    full_guard_caps_reserved=True)
     return dict(schema="horizon-167-retained-physical-home-v1", physical=physical, charged_metadata_bytes=charged,
-                minimum_free_bytes=physical["required"] + META - charged,
+                minimum_free_bytes=stable + META - charged,
                 package=whole["package"], writer=whole["writer"], fleet=whole["fleet"])
