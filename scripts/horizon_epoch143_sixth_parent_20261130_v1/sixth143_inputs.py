@@ -1,5 +1,6 @@
 """Restore the sixth epoch 143 bootstrap from the exact FR2 generation and retain local custody."""
 import argparse
+from dataclasses import dataclass
 import fcntl
 import json
 import os
@@ -23,12 +24,35 @@ PACKET = Path('/home/sol/.jetstreamer-private')/BASE.name
 PAIR = dict(path=str(BASE/'GENERATION_PINNED_PAIR.json'),sha256='ae57ee6d53c3c0f554e11e8da65f69bdcb88f5c59af43b10b346d9806361fad7')
 RESTORE_SHA = '3760456b57b93fa12a5fbd3656e1af3d0faea3c95ee64806decd39b274b6de37'
 RESTORE = BASE/'restore-operator-v1/restore_bound_gcs_snapshot.py'
-PRIVATE_HELPER = '/run/horizon-143-sixth-restore/restore.py'
 IID = 'f88b3f1e2b1c48aeb4bc9e290f3fec60'
 MIB = 1 << 20
 CAP_RAM = 768*MIB
 CAP_CPU = 500_000
-OUT = PACKET/'intake'
+
+
+@dataclass(frozen=True)
+class Intake:
+    name: str
+    slot: int
+    base: Path
+    packet: Path
+    pair: dict
+    predecessor: str
+
+    @property
+    def destination(self):
+        return self.packet / "intake"
+
+    @property
+    def restorer(self):
+        return self.base / "restore-operator-v1/restore_bound_gcs_snapshot.py"
+
+    @property
+    def helper_directory(self):
+        return f"/run/horizon-143-{self.name}-restore"
+
+
+SIXTH = Intake("sixth", 61_818_362, BASE, PACKET, PAIR, IID)
 
 
 def sources():
@@ -125,18 +149,18 @@ def preparation_deadline(head, fleet, writer):
     return int(api["utc"](due).timestamp()), receipt
 
 
-def quote(api, disk, ram, cpu, *, time_needed, closed_prefix=None):
+def quote(api, disk, ram, cpu, *, time_needed, closed_prefix=None, owner_check=require_owner, intake=SIXTH):
     (pv,directory),(wv,writer)=api['current']()
     roster=runpy.run_path(str(directory/'capacity.py'))['complete_roster'](False,active143_for_retry=True)
     latest=max(RT.glob('root*/ROOT_COMPLETE_OPERATIONAL_FLEET.json'),key=lambda p:p.stat().st_mtime_ns)
     need(roster['fleet']==reference(latest) and roster['package']==api['package'](directory) and
          roster['writer']==api['ref'](writer) and not roster['resource_credit_bytes'] and
          not roster['preparation_only'] and read(roster['fleet'])['owner']=='/root','superseded or incomplete native census')
-    require_owner(roster, closed_prefix)
+    owner_check(roster, closed_prefix)
     code=RT/'epoch143-fifth-hourly-20261129-v1/parent-operator-v6/compiler_funding.py'
     need(reference(code)['sha256']=='c8f3d27737acfeee31efbe35c1a71ce87808575a574cab677ad7461ff184134f','different physical inventory model')
     physical=runpy.run_path(str(code))['compiler_disk'](api,directory,roster)
-    fs=os.statvfs(BASE); available=min(roster['available_home'],fs.f_bavail*fs.f_frsize)
+    fs=os.statvfs(intake.base); available=min(roster['available_home'],fs.f_bavail*fs.f_frsize)
     memory=next(int(line.split()[1])*1024 for line in Path('/proc/meminfo').read_text().splitlines() if line.startswith('MemAvailable:'))
     margins=dict(home=available-physical['required']-82*MIB-disk,
                  ram=min(roster['ram_margin'],memory-roster['required_ram'])-(2048+128+768+64)*MIB-ram,
@@ -148,15 +172,15 @@ def quote(api, disk, ram, cpu, *, time_needed, closed_prefix=None):
                 provider=roster['package'],writer=roster['writer'],resource_credit_bytes=0),roster
 
 
-def custody(api, pair, boot, intent):
+def custody(api, pair, boot, intent, intake=SIXTH):
     booking=read(intent)
     unit=booking['unit']
-    pin=reference(OUT/'BOOTSTRAP_CUSTODY.json')
-    body=read(pin); target=OUT/Path(boot['name']).name; st=target.lstat(); file=body['file']
-    need(booking['source']==PAIR and booking['restorer']==reference(RESTORE) and booking['unit'].startswith('horizon-143-sixth-bootstrap-')
+    pin=reference(intake.destination/'BOOTSTRAP_CUSTODY.json')
+    body=read(pin); target=intake.destination/Path(boot['name']).name; st=target.lstat(); file=body['file']
+    need(booking['source']==intake.pair and booking['restorer']==reference(intake.restorer) and booking['unit'].startswith(f'horizon-143-{intake.name}-bootstrap-')
          and booking['destination']==body['destination']==str(target) and booking['fits']
          and body['versioned_uri']==boot['storage_url'] and body['generation']==int(boot['generation'])
-         and body['snapshot_slot']==61_818_362 and body['script_sha256']==RESTORE_SHA and
+         and body['snapshot_slot']==intake.slot and body['script_sha256']==RESTORE_SHA and
          not body['remote_mutations'] and not body['r2_mutations'] and file['size']==boot['size']
          and file['crc32c_base64']==boot['crc32c_hash'] and file['md5_base64']==boot['md5_hash']
          and re.fullmatch('[0-9a-f]{64}',file['sha256']) and stat.S_ISREG(st.st_mode) and st.st_nlink==1
@@ -166,42 +190,48 @@ def custody(api, pair, boot, intent):
     event=api['successful'](unit)
     need(event['MESSAGE_ID']=='7ad2d189f7e94e70a38c781354912448' and event['UNIT']==unit
          and not Path('/sys/fs/cgroup/system.slice',unit).exists(),'bootstrap unit still occupied')
-    native=dict(schema='horizon-143-hourly-custody-v1',slot=61_818_362,bytes=st.st_size,
+    native=dict(schema='horizon-143-hourly-custody-v1',slot=intake.slot,bytes=st.st_size,
                 generation=int(boot['generation']),crc32c=boot['crc32c_hash'],md5=boot['md5_hash'],
                 snapshot=dict(path=str(target),sha256=file['sha256']))
-    native_ref=save(BASE/'SIXTH_BOOTSTRAP_NATIVE_CUSTODY.json',native)
-    return save(BASE/'VERIFIED_BOOTSTRAP.json',dict(source=pair['bootstrap'],pair=PAIR,intent=intent,receipt=pin,
-                local_native_custody=native_ref,unit=unit,pid1=event,file=file,predecessor_invocation=IID,
-                predecessor_completed=False,predecessor_acceptance_required=True,publication_authorized=False))
+    native_ref=save(intake.base/f'{intake.name.upper()}_BOOTSTRAP_NATIVE_CUSTODY.json',native)
+    result=dict(source=pair['bootstrap'],pair=intake.pair,intent=intent,receipt=pin,
+                local_native_custody=native_ref,unit=unit,pid1=event,file=file,predecessor_invocation=intake.predecessor,
+                predecessor_completed=False,predecessor_acceptance_required=True,publication_authorized=False)
+    path = intake.base / 'VERIFIED_BOOTSTRAP.json'
+    if path.exists():
+        existing = reference(path)
+        need(read(existing) == result, 'different existing bootstrap custody')
+        return existing
+    return save(path, result)
 
 
-def restore(api, pair, boot, q, roster):
-    complete=BASE/'VERIFIED_BOOTSTRAP.json'
+def restore(api, pair, boot, q, roster, intake=SIXTH):
+    complete=intake.base/'VERIFIED_BOOTSTRAP.json'
     if complete.exists():
         saved=read(reference(complete))
-        return custody(api,pair,boot,saved['intent'])
-    if (OUT/'BOOTSTRAP_CUSTODY.json').exists():
-        choices=[p for p in BASE.glob('BOOTSTRAP_INTENT_*.json') if read(reference(p))['source']==PAIR]
+        return custody(api,pair,boot,saved['intent'],intake)
+    if (intake.destination/'BOOTSTRAP_CUSTODY.json').exists():
+        choices=[p for p in intake.base.glob('BOOTSTRAP_INTENT_*.json') if read(reference(p))['source']==intake.pair]
         need(len(choices)==1,'interrupted intake has ambiguous custody')
-        return custody(api,pair,boot,reference(choices[0]))
-    need(reference(RESTORE)['sha256']==RESTORE_SHA,'different sealed intake tool')
+        return custody(api,pair,boot,reference(choices[0]),intake)
+    need(reference(intake.restorer)['sha256']==RESTORE_SHA,'different sealed intake tool')
     if not q['fits']:
-        pin=save(BASE/f'BOOTSTRAP_REFUSED_{time.time_ns()}.json',q)
+        pin=save(intake.base/f'BOOTSTRAP_REFUSED_{time.time_ns()}.json',q)
         raise ValueError('bootstrap quote refused '+json.dumps(dict(quote=pin,margins=q['margins'],
                          seconds_to_observer=round(q['observer_deadline']-time.time())),sort_keys=True))
-    if not OUT.exists():
-        OUT.mkdir(mode=0o700)
-        os.chown(OUT,1001,1003)
-    st=OUT.lstat()
+    if not intake.destination.exists():
+        intake.destination.mkdir(mode=0o700)
+        os.chown(intake.destination,1001,1003)
+    st=intake.destination.lstat()
     need(stat.S_ISDIR(st.st_mode) and st.st_mode&0o777==0o700 and (st.st_uid,st.st_gid)==(1001,1003)
-         and OUT.resolve()==OUT and not any(OUT.iterdir()),'occupied or foreign private intake')
-    target=OUT/Path(boot['name']).name
-    stamp=time.time_ns(); unit=f'horizon-143-sixth-bootstrap-{stamp}.service'
-    intent=save(BASE/f'BOOTSTRAP_INTENT_{stamp}.json',dict(q,source=PAIR,restorer=reference(RESTORE),unit=unit,
-        destination=str(target),roster=save(BASE/f'BOOTSTRAP_ROSTER_{stamp}.json',roster),exclusive_lock_through_exit=True))
+         and intake.destination.resolve()==intake.destination and not any(intake.destination.iterdir()),'occupied or foreign private intake')
+    target=intake.destination/Path(boot['name']).name
+    stamp=time.time_ns(); unit=f'horizon-143-{intake.name}-bootstrap-{stamp}.service'
+    intent=save(intake.base/f'BOOTSTRAP_INTENT_{stamp}.json',dict(q,source=intake.pair,restorer=reference(intake.restorer),unit=unit,
+        destination=str(target),roster=save(intake.base/f'BOOTSTRAP_ROSTER_{stamp}.json',roster),exclusive_lock_through_exit=True))
     route=api['fixed'](ROUTE,ROUTE_SHA)
     need(reference(Path(route['gcloud_bin']))['sha256']==route['gcloud_bin_sha256'],'different GCS client')
-    with tempfile.TemporaryDirectory(prefix='auth-',dir=PACKET) as name:
+    with tempfile.TemporaryDirectory(prefix='auth-',dir=intake.packet) as name:
         private=Path(name); os.chown(private,1001,1003)
         config=private/'config'; config.mkdir(mode=0o700); os.chown(config,1001,1003)
         token=private/'token'
@@ -211,21 +241,22 @@ def restore(api, pair, boot, q, roster):
                 'auth','print-access-token','--account',route['gcloud_account']],stdout=stream,stderr=subprocess.DEVNULL,timeout=25,check=True)
             need(stream.tell()>20,'existing GCS session did not issue a token')
         token.chmod(0o400); os.chown(token,1001,1003)
+        helper = intake.helper_directory + "/restore.py"
         props=['User=sol','Group=horizon','MemoryMax=768M','MemorySwapMax=0','CPUQuota=50%','TasksMax=128','RuntimeMaxSec=240',
             'TimeoutStopSec=20','ProtectSystem=strict','ProtectHome=read-only','PrivateDevices=yes','PrivateTmp=yes',
-            'NoNewPrivileges=yes','UMask=0077','TemporaryFileSystem=/run/horizon-143-sixth-restore:rw,nosuid,nodev,size=2M,mode=0755',
-            f'BindReadOnlyPaths={RESTORE}:{PRIVATE_HELPER}',f'LimitFSIZE={boot["size"]}',f'ReadWritePaths={OUT} {config}']
+            'NoNewPrivileges=yes','UMask=0077',f'TemporaryFileSystem={intake.helper_directory}:rw,nosuid,nodev,size=2M,mode=0755',
+            f'BindReadOnlyPaths={intake.restorer}:{helper}',f'LimitFSIZE={boot["size"]}',f'ReadWritePaths={intake.destination} {config}']
         env={'CLOUDSDK_CONFIG':config,'CLOUDSDK_AUTH_ACCESS_TOKEN_FILE':token,'CLOUDSDK_CORE_DISABLE_FILE_LOGGING':'true',
              'CLOUDSDK_CORE_DISABLE_PROMPTS':'1','CLOUDSDK_STORAGE_PROCESS_COUNT':'1','CLOUDSDK_STORAGE_THREAD_COUNT':'1',
              'CLOUDSDK_STORAGE_SLICED_OBJECT_DOWNLOAD_THRESHOLD':'0'}
         need(q['observer_deadline']-time.time()>285,'restore no longer fits the current cadence window')
         subprocess.run(['systemd-run','--quiet','--wait','--service-type=exec','--unit='+unit,
-            *['--property='+p for p in props],*[f'--setenv={k}={v}' for k,v in env.items()],'--','/usr/bin/python3','-IB',PRIVATE_HELPER,
+            *['--property='+p for p in props],*[f'--setenv={k}={v}' for k,v in env.items()],'--','/usr/bin/python3','-IB',helper,
             '--gcloud-bin',route['gcloud_bin'],'--gcloud-account',route['gcloud_account'],'--billing-project',route['billing_project'],
             '--versioned-uri',boot['storage_url'],'--destination',str(target),'--expected-size',str(boot['size']),
-            '--expected-crc32c',boot['crc32c_hash'],'--expected-md5',boot['md5_hash'],'--receipt',str(OUT/'BOOTSTRAP_CUSTODY.json'),
+            '--expected-crc32c',boot['crc32c_hash'],'--expected-md5',boot['md5_hash'],'--receipt',str(intake.destination/'BOOTSTRAP_CUSTODY.json'),
             '--filesystem','/home/sol','--minimum-free-bytes',str(q['floor']+(82+128)*MIB)],check=True,timeout=270)
-    return custody(api,pair,boot,intent)
+    return custody(api,pair,boot,intent,intake)
 
 
 if __name__=='__main__':
