@@ -30,8 +30,11 @@ known live controller. Resolve overlapping ownership through an explicit handoff
 mutations; preserve healthy workers and completed evidence. Independent, disjoint source work may
 continue. An attached terminal client alone does not establish a second campaign controller.
 
-Keep several replay lanes executing whenever qualified capacity permits; aim for at least three
-when the memory-selected target and fresh admissions allow, and continue toward that target.
+Maintain a host-local [current_plan.md](references/host-utilization.md#current-execution-plan)
+for the assigned range. The controlling agent must review and update it every 30-minute
+observation and immediately whenever the execution plan changes. On Anza, plan for four
+to five executing replay lanes out of five. On other hosts use their configured target.
+Prepare replacements ahead of checkpoint completion and launch as capacity becomes available.
 Treat useful background replay during coding as a standing campaign requirement. Preserve running
 lanes while repairing code, and prepare several replacements concurrently. If no replay is running,
 opening the next qualified lane is the main agent's immediate task; coding must directly advance

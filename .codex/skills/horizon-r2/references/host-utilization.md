@@ -4,11 +4,43 @@ Use this guidance whenever choosing replay concurrency, resuming a host, replaci
 lane, or deciding whether the machine can safely do more work. The user's concurrency policy targets
 90% system-memory utilization; measure verified upload throughput as the useful outcome as well.
 
+## Current execution plan
+
+Keep one file named `current_plan.md` in the host's campaign working directory. On Anza
+use `/home/sol/horizon/current_plan.md` for epochs 101–200. Read it on resume. The
+controlling agent owns its decisions while other operators report their milestones.
+
+Update the plan at **every 30-minute observation**, even when the chosen allocation still
+fits, and **as soon as a decision changes** between observations. Examples include an
+early finish, a failed start, a new disk or RAM constraint, or a change of launch order.
+Record the observation time and decision time separately. Compare the previous plan with
+what actually ran, report progress or the failed dependency, and explain the resulting
+allocation. A clock or dashboard refresh alone does not complete the review.
+
+Keep the following information together so another operator can execute the next step.
+
+- Record host, range, executing count, target and shortfall. List each running epoch,
+  phase, last measured progress and likely handoff. Track preparation, delivery and
+  verification separately so each replay lane is counted once.
+- Budget the **overlapping phases** of running jobs and prospective launches. Show
+  physical free disk and available RAM, outstanding growth or peak working sets, guard
+  reserves, and capacity left for the next action. Name the supporting measurement or
+  receipt. Count resident data once and credit a release after its owner has drained and
+  the space or reservation has actually been recovered.
+- Choose which jobs can overlap and which should run in sequence. For each open lane,
+  name the next epoch, operator, prerequisite, next action and trigger. Include useful
+  stopped data eligible for retirement or offload, the bytes it would release, and any
+  restore deadline. Mark missing quantities as unknown and identify how to measure them.
+- Take the next feasible action and record its outcome. A subtarget plan needs a concrete
+  recovery step and a fallback if its dependency slips. If the plan holds, record which
+  progress and resource measurements support keeping it. Leave the next decision time
+  or event visible. Keep current decisions easy to find by replacing superseded entries.
+
 ## Recover idle replay lanes
 
 Keep several replay lanes executing whenever the memory-selected target and qualified work permit.
-Aim for at least three when that target and fresh admissions permit, then continue toward the
-memory-selected target; three is neither a substitute target nor permission to bypass a gate.
+On Anza, maintain four to five executing lanes when fresh admissions fit. Elsewhere use
+the host's configured operating target and its measured per-lane resource demand.
 Assess this at the start of each campaign work cycle, after a lane completes or fails, and after
 cleanup or offload makes room. Use the accepted coordinated sample and authenticated events;
 retain the single 30-minute resource-observation cadence. Do not wait for the user to ask why the
