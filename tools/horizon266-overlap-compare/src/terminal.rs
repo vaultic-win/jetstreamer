@@ -971,6 +971,7 @@ fn hourly_271_scope(command: &str) -> Result<&'static hourly271::Replay> {
         "capture-271-streaming-exit" | "finish-271-streaming" => Ok(&hourly271::HOURLY),
         "capture-271-tail-exit" | "finish-271-tail" => Ok(&hourly271::TAIL),
         "capture-271-tail-retry-exit" | "finish-271-tail-retry" => Ok(&hourly271::TAIL_RETRY),
+        "capture-271-tail-codec-exit" | "finish-271-tail-codec" => Ok(&hourly271::CODEC_RETRY),
         _ => bail!("unsupported epoch 271 replay scope"),
     }
 }

@@ -26,6 +26,7 @@ SCHEMA = 'horizon-170-third-gate-private-qualification-v1'
 EXTRA_SOURCES = ()
 metadata_margin = old.metadata_margin
 FIXTURE_UNIT = 'horizon-170-third-private-'
+FIXTURE_TIME = ['--property=RuntimeMaxSec=8min']
 
 
 
@@ -243,7 +244,7 @@ def launch_fixture(args):
     name=FIXTURE_UNIT+str(time.time_ns())
     cmd=['systemd-run','--wait','--pipe','--collect','--service-type=exec','--unit='+name,
          '--property=MemoryMax=384M','--property=MemorySwapMax=0','--property=CPUQuota=100%',
-         '--property=CPUQuotaPeriodSec=100ms','--property=TasksMax=96','--property=RuntimeMaxSec=8min','--',
+         '--property=CPUQuotaPeriodSec=100ms','--property=TasksMax=96',*FIXTURE_TIME,'--',
          '/usr/bin/unshare','--mount','--propagation','private','/bin/bash','-euc',
          '/usr/bin/mount -t tmpfs -o size=96M,noswap,exec,nodev,nosuid,mode=1777 tmpfs /tmp\numask 022\nexec /usr/bin/python3 -IB "$1" fixture-worker "$2" "$3"',
          '--',str(PROGRAM),args.first,args.second]

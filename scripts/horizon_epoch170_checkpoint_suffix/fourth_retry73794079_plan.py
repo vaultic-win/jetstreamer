@@ -1,6 +1,7 @@
 """Validate the held fourth 170 gate and fund its worker from current physical storage."""
 from pathlib import Path
 import runpy
+import subprocess
 
 import fourth_retry73794079_packages as packages
 import third_retry73794079_plan as previous
@@ -113,6 +114,17 @@ def metadata_margin(whole, quote):
          and quote['disk_policy']==POLICY, '170 fixture no longer owns its idle booking')
     # The 8 MiB fixture replaces the full 170 candidate while it holds the operation lock.
     # Return the space above commitments before the common fixture deducts its own 8 MiB.
-    # RuntimeMaxSec=8min plus systemd's 90-second stop timeout bounds this qualification.
-    d=calculate(whole,candidate=8 << 20,bounded_seconds=570)
+    # The previous complete native writer trial ran for 144.2 seconds. Limit the
+    # private, workerless fixture and bind the charge to its actual PID 1 settings.
+    unit = Path(Path('/proc/self/cgroup').read_text().strip().split(':',2)[2]).name
+    need(unit.startswith('horizon-170-fourth-private-') and unit.endswith('.service'),
+         'physical fixture price requires its own native unit')
+    raw = subprocess.check_output(['/usr/bin/systemctl','show','--all','-p',
+          'Id,RuntimeMaxUSec,TimeoutStopUSec,KillMode',unit],text=True,timeout=15)
+    fields=dict(line.split('=',1) for line in raw.splitlines())
+    need(fields==dict(Id=unit,RuntimeMaxUSec='3min',TimeoutStopUSec='5s',KillMode='control-group'),
+         'different maximum lifetime for the private metadata fixture')
+    d=calculate(whole,candidate=8 << 20,bounded_seconds=185)
+    print('Fourth 170 private fixture HOME margin',d['margin'],'at',d['available'],'available',flush=True)
+
     return d['margin']+d['candidate']
