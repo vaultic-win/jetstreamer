@@ -32,6 +32,7 @@ def exercise(module, scope_pin, bundle, location, native, enroll='--enroll-third
         events.append(('fit',phase))
         return dict(provider=runner.provider,writer=runner.writer,phase=phase,observed=time.time(),
             selected_guard_floor=state['floor'], minimum_guard_floor=100,fits=True,
+            physical_disk=dict(inventory=dict(inventory=dict(path='fixture-inventory',sha256='a'*64))),
             epoch169_peer=dict(phase='worker'),retained170_booking=reference(root/'actor') if state['running'] else None,
             runway=dict(fits=True,guard_floor=state['floor'], home_margin=state['margin'], available_home=state['floor']+10,
                         required_home=state['floor'],drawdown_allowance=1),guard_timer_invocation_id=timer,

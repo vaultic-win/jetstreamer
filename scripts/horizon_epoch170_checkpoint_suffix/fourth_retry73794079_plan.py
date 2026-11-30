@@ -45,7 +45,7 @@ def packet(original, drained):
                 terminal=terminal,second_drain=third.DRAIN)
 
 
-def validate_booking(q, evidence, held):
+def validate_booking(q, evidence, held, scope_pin=packages.SCOPE, previous_iid=fourth.IID):
     row = q['hourly170_from_73794079_accounting']
     actor = row['actor']
     need(not q['preparation_only'] and q['resource_credit_bytes']==0 and row['producer_booking_reused']
@@ -58,25 +58,25 @@ def validate_booking(q, evidence, held):
          'missing existing publication booking')
     if held:
         scope=evidence['proposed_scope']
-        need(actor['phase']=='held' and actor['invocation']!=fourth.IID and actor['release'] is None
-             and actor['interface']==packages.SCOPE and actor['actor']['path']==scope['actor_path']
-             and read(packages.SCOPE)==scope, 'wrong native invocation for held fit')
+        need(actor['phase']=='held' and actor['invocation']!=previous_iid and actor['release'] is None
+             and actor['interface']==scope_pin and actor['actor']['path']==scope['actor_path']
+             and read(scope_pin)==scope, 'wrong native invocation for held fit')
     else:
-        need(actor['phase']=='terminal' and actor['invocation']==fourth.IID and actor['interface']==evidence['scope']
+        need(actor['phase']=='terminal' and actor['invocation']==previous_iid and actor['interface']==evidence['scope']
              and actor['release'] is None and actor['native_terminal']['__CURSOR']==evidence['terminal']['__CURSOR'],
              'missing exact unarmed prior owner')
     return row
 
 
-def for_parent(parent):
+def for_parent(parent, *, attempt=fourth, scope_pin=packages.SCOPE, make_packet=packet, lookup='fourth_receiver'):
     original=source_plan()
     scoped=source_plan()
-    scoped.IID,scoped.RETRY=fourth.IID,fourth.CONTROL
+    scoped.IID,scoped.RETRY=attempt.IID,attempt.CONTROL
     scoped.PEER_169=f'checkpoint_169_{parent.peer_bank}_accounting'
-    scoped.evidence=lambda *,drained_native:packet(original,drained_native)
+    scoped.evidence=lambda *,drained_native:make_packet(original,drained_native)
     def screen(q,evidence, *,held=False,armed_floor=None):
         identity=peer(q,parent)
-        account=validate_booking(q,evidence,held)
+        account=validate_booking(q,evidence,held,scope_pin,attempt.IID)
         # The accepted roster still covers resources, including the bounded verifier.
         # Its historical disk allowance is superseded only for this new producer.
         runtime=scoped.installed_pricer()(q,evidence['drawdown'])
@@ -104,12 +104,12 @@ def for_parent(parent):
     scoped.screen=screen
     body=third.retry.script('retry_plan.py')
     begin,end=body.index('def fresh_locked('),body.index('def main(')
-    fresh=third.once(body[begin:end],'receiver = price_api["retry_receiver"](core)','receiver = price_api["fourth_receiver"](core)')
+    fresh=third.once(body[begin:end],'receiver = price_api["retry_receiver"](core)',f'receiver = price_api["{lookup}"](core)')
     exec(compile(fresh,scoped.__file__,'exec'),scoped.__dict__)
     return scoped
 
 
-def metadata_margin(whole, quote):
+def metadata_margin(whole, quote, prefix='horizon-170-fourth-private-'):
     need(whole['hourly170_from_73794079_accounting']['actor']['phase']=='terminal'
          and quote['disk_policy']==POLICY, '170 fixture no longer owns its idle booking')
     # The 8 MiB fixture replaces the full 170 candidate while it holds the operation lock.
@@ -117,7 +117,7 @@ def metadata_margin(whole, quote):
     # The previous complete native writer trial ran for 144.2 seconds. Limit the
     # private, workerless fixture and bind the charge to its actual PID 1 settings.
     unit = Path(Path('/proc/self/cgroup').read_text().strip().split(':',2)[2]).name
-    need(unit.startswith('horizon-170-fourth-private-') and unit.endswith('.service'),
+    need(unit.startswith(prefix) and unit.endswith('.service'),
          'physical fixture price requires its own native unit')
     raw = subprocess.check_output(['/usr/bin/systemctl','show','--all','-p',
           'Id,RuntimeMaxUSec,TimeoutStopUSec,KillMode',unit],text=True,timeout=15)

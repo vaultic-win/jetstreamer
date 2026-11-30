@@ -20,7 +20,7 @@ ENROLL = '--enroll-fourth-170-from-73794079'
 encoded = shared.encoded
 
 
-def parents(price_sha, owner_sha):
+def parents(price_sha, owner_sha, *, history=third, history_scope=third.SCOPE, successor=fourth):
     need(reference(shared.ENTRY)['sha256'] == shared.ENTRY_SHA, 'unrecognized roster selector')
     api=runpy.run_path(str(shared.ENTRY))
     (pv,folder),(wv,owner_path)=api['current']()
@@ -29,8 +29,8 @@ def parents(price_sha, owner_sha):
     ready=read(read(owner)['ready']); src=read(reference(folder/'SOURCE.json'))
     banks={int(k.removeprefix('checkpoint169_').removesuffix('_interface')) for k in ready if re.fullmatch(r'checkpoint169_\d+_interface',k)}
     need(banks and all(ready[k]==src[k] for k in ready if re.fullmatch(r'checkpoint169_\d+_interface|(?:ninth|tenth)162_interface',k))
-         and src[third.READY]==ready[third.READY]==third.SCOPE and src[third.FAILURE_KEY]==ready[third.FAILURE_KEY]==third.DRAIN
-         and fourth.READY not in src and fourth.READY not in ready and ready['publication167'] and src['publication167'],
+         and src[history.READY]==ready[history.READY]==history_scope and src[history.FAILURE_KEY]==ready[history.FAILURE_KEY]==history.DRAIN
+         and successor.READY not in src and successor.READY not in ready and ready['publication167'] and src['publication167'],
          'parent lost an accepted receiver or already added this fourth attempt')
     p=Registration(wv,owner,ready['package'],pv,price,max(banks))
     need(p.price()==folder and p.writer()/'status_cycle.py'==Path(read(owner)['new']['program'])
@@ -139,6 +139,14 @@ def writer(files,p,modules,revision):
 
 
 '''+key)
+    return finish_writer(files,p,updates,revision,SCOPE,QA,fourth.DRAIN)
+
+
+def finish_writer(files,p,updates,revision,scope,qualification,drain):
+    num=p.writer_version
+    after=num+1
+    src=lambda name:files[name][0].decode()
+    ready=read(read(p.owner)['ready'])
     cut=re.sub(rf'(cutover|[vV])({num-1}|{num})(?!\d)',lambda m:m[1]+str(int(m[2])+1),src(f'cutover{num}.py'))
     predecessor=read(read(ready['old_owner'])['ready'])['package']
     cut=once(cut,predecessor['sha256'],p.writer_seal['sha256'])
@@ -152,7 +160,7 @@ def writer(files,p,modules,revision):
     for name,body in updates.items():
         result[name]=body.encode(),files.get(name,(None,0o444))[1]
     result['SOURCE.json']=encoded(dict(source_commit=revision,preceding_writer=p.owner,preceding_package=p.writer_seal,
-        interface=SCOPE,receiver_qualification=QA,prior_drain=fourth.DRAIN,changed=sorted(updates))),0o444
+        interface=scope,receiver_qualification=qualification,prior_drain=drain,changed=sorted(updates))),0o444
     return result
 
 
@@ -163,11 +171,16 @@ def derive(p):
     revision=git(HERE.parents[1],'rev-parse','HEAD').decode().strip()
     proposals=dict(price=price(read_package(p.price(),p.price_seal['sha256']),p,receiver,revision),
         writer=writer(read_package(p.writer(),p.writer_seal['sha256']),p,modules,revision))
+    checks=package_checks(proposals)
+    return proposals,dict(source_commit=revision,price_parent=p.price_seal,writer_parent=p.owner,writer_parent_package=p.writer_seal,
+        interface=SCOPE,receiver=receiver,receiver_qa=QA,prior_drain=fourth.DRAIN,peer_bank=p.peer_bank,packages=checks)
+
+
+def package_checks(proposals):
     checks={}
     for name,parts in proposals.items():
         for fn,(raw,_) in parts.items():
             if fn.endswith('.py'):compile(raw,fn,'exec')
         manifest=[(n,sha256(raw).hexdigest(),mode) for n,(raw,mode) in sorted(parts.items())]
         checks[name]=dict(member_count=len(parts),sha256=sha256(encoded(manifest)).hexdigest())
-    return proposals,dict(source_commit=revision,price_parent=p.price_seal,writer_parent=p.owner,writer_parent_package=p.writer_seal,
-        interface=SCOPE,receiver=receiver,receiver_qa=QA,prior_drain=fourth.DRAIN,peer_bank=p.peer_bank,packages=checks)
+    return checks
