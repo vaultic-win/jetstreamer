@@ -9,6 +9,7 @@ from input169_after_73348190 import GRANT, IID
 
 KEY, ACCOUNT, ROUTE = op.KEY, op.ACCOUNT, op.Route
 OLD_KEY, OLD_ACCOUNT = prior.KEY, prior.ACCOUNT
+NINTH_TERMINAL = "b4031ec4ab073a26b9538a7f36146b8b351b59d1ab523021edb554fee6c7c4d6"
 NINTH_INTERFACE = "5925feb8a81eb3786eee68c7141cb44bf83e7b0568d484af676e8279ae79e22f"
 NINTH_PACKAGE = "5b13e43f63092c2376e8b923fe634b05be4706f8249080f7e5654e641835a478"
 NINTH_INDEXES = "95e24a279bbc949a49ffc50a11b790c7d0d1bc30ed4715625223e2031db6dfef"
@@ -20,6 +21,7 @@ class Contract(prior.Contract):
     after_73348190 = True
 
     def __init__(self, interface_sha, terminal_sha, *, package_sha, indexes_sha):
+        need(terminal_sha == NINTH_TERMINAL, "different ninth terminal receipt")
         following169_registration.Contract.__init__(self, interface_sha, terminal_sha)
         package = frozen(ROUTE.base / "PRIVATE_PACKAGE_COMPLETE.json")
         need(package["sha256"] == package_sha and read(package)["interface"] == self.interface
