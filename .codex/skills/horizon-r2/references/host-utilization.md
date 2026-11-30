@@ -39,8 +39,12 @@ Keep the following information together so another operator can execute the next
 ## Recover idle replay lanes
 
 Keep several replay lanes executing whenever the memory-selected target and qualified work permit.
-On Anza, maintain four to five executing lanes when fresh admissions fit. Elsewhere use
-the host's configured operating target and its measured per-lane resource demand.
+On Anza, maintain five executing replay lanes whenever fresh admissions fit. Four executing
+lanes leave one opening to fill. Elsewhere use the host's configured operating target and
+measured per-lane resource demand. Once at target, make replacement preparation the first
+priority. In `current_plan.md`, match each expected opening to its next epoch or checkpoint,
+owner, remaining preparation and launch trigger. Stage independent inputs and builds while
+the current workers run. Reconcile the actual released resources at handoff.
 Assess this at the start of each campaign work cycle, after a lane completes or fails, and after
 cleanup or offload makes room. Use the accepted coordinated sample and authenticated events;
 retain the single 30-minute resource-observation cadence. Do not wait for the user to ask why the

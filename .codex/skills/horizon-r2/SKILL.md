@@ -32,9 +32,12 @@ continue. An attached terminal client alone does not establish a second campaign
 
 Maintain a host-local [current_plan.md](references/host-utilization.md#current-execution-plan)
 for the assigned range. The controlling agent must review and update it every 30-minute
-observation and immediately whenever the execution plan changes. On Anza, plan for four
-to five executing replay lanes out of five. On other hosts use their configured target.
-Prepare replacements ahead of checkpoint completion and launch as capacity becomes available.
+observation and immediately whenever the execution plan changes. Anza’s target is **five executing replay lanes**. On other
+hosts use their configured replay-lane target. Whenever a lane is open, prioritize getting the
+next qualified replay running. At target, switch the primary work to preparing the replacements
+that will take over as current lanes finish. Order those preparations by expected finish time
+and lead time. On a finish or failure, recheck the actual disk and RAM overlap and launch the
+ready replacement as soon as it fits.
 Treat useful background replay during coding as a standing campaign requirement. Preserve running
 lanes while repairing code, and prepare several replacements concurrently. If no replay is running,
 opening the next qualified lane is the main agent's immediate task; coding must directly advance
