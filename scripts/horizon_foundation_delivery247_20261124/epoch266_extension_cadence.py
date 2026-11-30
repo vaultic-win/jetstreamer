@@ -10,7 +10,7 @@ UNIT = "horizon-qualify-checkpoint-continuation-266-window-115008107-extension-v
 ROOT = Path("/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115008107-extension-v1")
 PROFILE_SHA = "4a0ef720b3e98a2e1f6895ffae895c113cfd7fce8064cd78bd2dbd4e29ad7e84"
 PREFLIGHT_SHA = "bdce6f9e3b7bdc98936757782a436510658f7ad2800f875c1c1033f4e763f28c"
-RELEASE = Path("/var/lib/jetstreamer/horizon266-window-115008107-extension-fleet-v1/acceptance.json")
+RELEASE = Path("/var/lib/jetstreamer/horizon266-window-115008107-extension-fleet-v2/acceptance.json")
 HISTORICAL_CYCLE_SHA = "08e1f0a2d102c330a70400e2ef1bc8157144289e5da39aaddd7ba429b253abc1"
 HISTORICAL_METER_SHA = "73d061f64d2d870373ffaa8ee461f414989176bb3a8c2ccb8edc7e62d981a229"
 
@@ -34,7 +34,7 @@ def render_successor(base):
     meter = "import diagnostic296_meter\n"
     assert code.count(meter) == 1
     code = code.replace(meter, meter + (
-        "import epoch266_extension_cadence\n"
+        "import epoch266_extension_cadence_v2 as epoch266_extension_cadence\n"
         "epoch266_extension_cadence.install_meter(diagnostic296_meter)\n"
     ))
     anchor = '    cohort += "-bridge266"\n'
@@ -60,7 +60,7 @@ def render_successor(base):
     diagnostic296_meter.register_attempt(
         plan, epoch266_extension_cadence.VERSION, ordinary_replay=False, include_focused=True)
     add(plan["gates"]["266"], extension_ref, extension["preflight"], extension["prestart_token_probe"])
-    cohort += "-extension266"
+    cohort = hashlib.sha256(cohort.encode("utf-8")).hexdigest() + "-extension266"
 ''')
     compile(code, "cycle-epoch266-extension.py", "exec")
     return code.encode("utf-8")
