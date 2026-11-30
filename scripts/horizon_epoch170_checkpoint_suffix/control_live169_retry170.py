@@ -288,8 +288,107 @@ def install_plan():
     return retry_plan
 
 
+def close_expired_retry(apply):
+    import fcntl
+    from after_ram170_drain import CGROUP, LOCK, idle_service, properties, timer
+
+    control = registration.CONTROL
+    iid = 'c21acb2db86e4448879c4dc574a9fd7f'
+    timer_id = '20f6b39ff2b2438c863b5b3b56847ad4'
+    result_path = control/f'ROOT_UNRELEASED_DRAIN_{iid}.json'
+    actor_ref = dict(path=str(control/'SUCCESSOR_ACTOR.json'),
+                     sha256='cd0b838f7f86a4097f6a3a1a0ab52ddbbd72edc008d505aa0aeeea1745af1dfe')
+    plan_ref = dict(path=str(control/'ACTUAL_GUARD_PLAN.json'),
+                    sha256='b8588721e7502201fa9ec47b26867046f81f189a76c764cc0f77bdc7c2e37593')
+    scope, actor = read(SCOPE), read(actor_ref)
+    producer, guard, clock = (scope[key] for key in ('expected_producer_unit','expected_guard_unit','expected_guard_timer'))
+    need(actor['unit'] == producer and actor['producer_invocation_id'] == iid and actor['interface'] == SCOPE
+         and read(plan_ref)['invocation_id'] == iid, 'different expired retry actor')
+    with LOCK.open('rb') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if result_path.exists():
+            pin, saved = receipt(result_path)
+            need(saved['owner'] == actor_ref and saved['guard'] == plan_ref
+                 and saved['timer_invocation_id'] == timer_id and saved['native_cgroups_drained']
+                 and saved['permit_absent'] and read(saved['diagnosis'])['actor'] == actor_ref,
+                 'different completed retry drain')
+            return pin
+        fleet_path = registration.ROOT/'root014808-live166167170-20261130-v1'/'ROOT_COMPLETE_OPERATIONAL_FLEET.json'
+        fleet_ref = dict(path=str(fleet_path),sha256='23462acce1003e1b496e405d61a5ac4a3b753075368e8864410597cbebd9833c')
+        fleet = read(fleet_ref)
+        row = fleet['current_private170_from_73794079']
+        end = row['native_terminal']
+        raw = subprocess.check_output(['/usr/bin/journalctl','-q','--no-pager','-o','json',
+            '_PID=1','_UID=0','_BOOT_ID='+actor['boot_id'].replace('-',''),
+            'INVOCATION_ID='+iid,'UNIT='+producer],text=True,timeout=20)
+        events = [json.loads(line) for line in raw.splitlines()]
+        need(row['phase'] == 'terminal' and row['actor_ref'] == actor_ref and row['actor'] == actor
+             and row['interface'] == SCOPE and row['release'] is row['observer_config'] is None
+             and not row['transaction_replay_claimed'] and not row['resource_credit_bytes']
+             and [event for event in events if event.get('MESSAGE_ID') == '98e322203f7a4ed290d09fe03c09fe15'] == [end]
+             and end['EXIT_CODE'] == 'exited' and end['EXIT_STATUS'] == '1',
+             'missing invocation-bound pre-permit terminal')
+        idle_service(producer)
+        state = properties(producer,'Id,ActiveState,SubState,Job,Result,InvocationID,MainPID,ControlPID,ControlGroup,ExecMainPID')
+        need(state['InvocationID'] == iid and state['ActiveState'] == 'failed' and state['Result'] == 'exit-code'
+             and state['ExecMainPID'] == str(actor['producer_pid']), 'producer was replaced after expiry')
+        run = Path(scope['run'])
+        for name in ('barrier','release_path','enrollment_path'):
+            need(not os.path.lexists(scope[name]), 'expired retry has '+name)
+        for name in ('scratch','private','tmp'):
+            path = run/name
+            need(path.resolve(strict=True) == path and path.stat().st_dev == run.stat().st_dev
+                 and not any(path.iterdir()), 'expired retry retains private payload in '+name)
+        log = Path(scope['log'])
+        info = log.lstat()
+        identity = [info.st_dev,info.st_ino,info.st_mode,info.st_uid,info.st_gid]
+        need(log.resolve(strict=True) == log and info.st_nlink == 1 and stat.S_ISREG(info.st_mode)
+             and identity == read(scope['namespace'])['report']['append_log'][:5] and info.st_size < (64 << 10),
+             'different held-gate log')
+        records = log.read_text().splitlines()
+        prefix = 'epoch 170: invocation '+iid+' '
+        need(records and records[0] == prefix+'waiting at most 600 seconds for guard and capacity release'
+             and all(line.startswith(prefix+'still waiting for guard and capacity release, ') for line in records[1:-1])
+             and records[-1] == 'Error: Custom { kind: Other, error: "epoch 170 guard and capacity release expired" }',
+             'gate did not expire waiting for this permit')
+        grant = dict(guard_plan=plan_ref,guard_timer_invocation_id=timer_id)
+        selectors = dict(producer=producer,service=guard,timer_name=clock,timer_id=timer_id,producer_id=iid)
+        intent_path = control/f'RETRY_DRAIN_INTENT_{iid}.json'
+        running = timer(scope,grant,**selectors)
+        need(running or intent_path.exists(), 'guard timer inactive without its recorded drain intent')
+        diagnosis = dict(actor=actor_ref,guard=plan_ref,interface=SCOPE,fleet=fleet_ref,native_terminal=end,
+                         reason='held gate expired before permit',log=reference(log),timer_invocation_id=timer_id)
+        if not apply:
+            return diagnosis
+        intent = save(intent_path,diagnosis)
+        if running:
+            need(timer(scope,grant,**selectors), 'guard timer changed at handback')
+            subprocess.run(['/usr/bin/systemctl','stop','--',clock],check=True,timeout=30)
+        deadline = time.monotonic()+30
+        while True:
+            try:
+                need(not timer(scope,grant,**selectors),'timer still active')
+                idle_service(guard)
+                break
+            except ValueError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(.2)
+        fields = 'Id,ActiveState,SubState,Job,Result,InvocationID,MainPID,ControlPID,ControlGroup'
+        units = [properties(name,fields) for name in (producer,guard,clock)]
+        need(units[0]['InvocationID'] == iid and units[0]['ActiveState'] == 'failed'
+             and all(unit['ActiveState'] == 'inactive' for unit in units[1:])
+             and not any((CGROUP/name).exists() for name in (producer,guard)),
+             'retry was replaced or its native guard is still draining')
+        return save(result_path,dict(schema='horizon-170-prepermit-native-drain-v1',owner=actor_ref,guard=plan_ref,
+            diagnosis=intent,timer_invocation_id=timer_id,pid1=events,units=units,permit_absent=True,
+            timer_stopped_after_exit=True,native_cgroups_drained=True,resource_credit_bytes=0))
+
+
 def run(args):
     parents=PARENTS
+    if args.action in ('check-expired','drain-expired'):
+        return close_expired_retry(args.action == 'drain-expired')
     if args.action == 'prepare':
         return prepare(parents)
     plan = install_plan()
@@ -327,7 +426,7 @@ def launch_fixture():
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action',choices=('prepare','quote','fixture','fixture-worker','check','issue','activate','advance','start','arm','release','progress'))
+    parser.add_argument('action',choices=('prepare','quote','fixture','fixture-worker','check','issue','activate','advance','start','arm','release','progress','check-expired','drain-expired'))
     parser.add_argument('--qualification',nargs=2)
     parser.add_argument('--price-sha256',help='controller-supplied seal for the registered P78 compiler settlement')
     result = run(parser.parse_args())

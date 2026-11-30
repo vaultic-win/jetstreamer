@@ -73,22 +73,23 @@ def clean_custody():
     return scope, release_ref, release, custody_ref, progress["worker"]["scratch_mount"]
 
 
-def timer(scope, grant):
-    idle_service(UNIT)
-    row = properties(TIMER, "Id,ActiveState,SubState,Job,InvocationID,Triggers")
+def timer(scope, grant, *, producer=UNIT, service=GUARD, timer_name=TIMER,
+          timer_id=TIMER_IID, producer_id=IID):
+    idle_service(producer)
+    row = properties(timer_name, "Id,ActiveState,SubState,Job,InvocationID,Triggers")
     if row["ActiveState"] == "inactive":
         return False
-    guard = properties(GUARD, "Id,Job,TriggeredBy,ExecStart,MemoryMax,MemorySwapMax,CPUQuotaPerSecUSec,Restart")
+    guard = properties(service, "Id,Job,TriggeredBy,ExecStart,MemoryMax,MemorySwapMax,CPUQuotaPerSecUSec,Restart")
     plan_ref = grant["guard_plan"]
     plan = prep.read(plan_ref)
     image = Path(scope["guard_seal"]["path"]).with_name("guard")
     expected = f"argv[]={image} {plan_ref['path']} --plan-sha256 {plan_ref['sha256']} --self-sha256 {scope['guard_sha']} ;"
     prep.need(row["ActiveState"] == "active" and row["SubState"] in ("waiting", "running")
-              and row["InvocationID"] == grant["guard_timer_invocation_id"] == TIMER_IID
-              and row["Triggers"] == GUARD and guard["TriggeredBy"] == TIMER and guard["Restart"] == "no"
+              and row["InvocationID"] == grant["guard_timer_invocation_id"] == timer_id
+              and row["Triggers"] == service and guard["TriggeredBy"] == timer_name and guard["Restart"] == "no"
               and (guard["MemoryMax"],guard["MemorySwapMax"],guard["CPUQuotaPerSecUSec"]) == (str(1 << 30),"0","1s")
               and expected in guard["ExecStart"] and prep.reference(image)["sha256"] == scope["guard_sha"]
-              and plan["unit"] == UNIT and plan["invocation_id"] == IID and plan["receipt_directory"] == scope["guard_receipts"],
+              and plan["unit"] == producer and plan["invocation_id"] == producer_id and plan["receipt_directory"] == scope["guard_receipts"],
               "different RAM guard timer, image, plan or caps")
     return True
 
