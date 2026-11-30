@@ -94,6 +94,15 @@ def members():
                 'timer_name=scope["expected_guard_timer"],timer_id=grant["guard_timer_invocation_id"],producer_id=r.IID)')
     need(text.count("guard.timer(scope,grant)") == 4, "different prior timer validation")
     text = text.replace("guard.timer(scope,grant)", callback)
+    # The native booking tool imports an older checkout. Resolve this exact
+    # parameterized timer validator from the same sealed package as the closer.
+    marker = 'guard=__import__("after_ram170_drain")'
+    pinned = '8872f02627c1e4ae29899b1cc0c3f62ac20d1129978b5fc9402034a5a590bdf8'
+    text = prepared.change(text, marker,
+        'from types import SimpleNamespace\n'
+        'timer_source=Path(__file__).with_name("guard.py")\n'
+        f'need(ref(timer_source)["sha256"] == {pinned!r}, "different native timer validator")\n'
+        'guard=SimpleNamespace(**runpy.run_path(str(timer_source)))')
     compile(text, "closed.py", "exec")
     return text.encode()
 
@@ -104,15 +113,18 @@ def stage():
     repo = HERE.parents[1]
     revision = git(repo, "rev-parse", "HEAD").decode().strip()
     git(repo, "merge-base", "--is-ancestor", revision, "origin/account-updates")
-    for name in (__file__, prepared.__file__):
+    guard = HERE / "after_ram170_drain.py"
+    need(reference(guard)["sha256"] == '8872f02627c1e4ae29899b1cc0c3f62ac20d1129978b5fc9402034a5a590bdf8',
+         "different parameterized timer validation")
+    for name in (__file__, prepared.__file__, guard):
         path = Path(name).resolve()
         need(path.read_bytes() == git(repo, "show", revision + ":" + str(path.relative_to(repo))), "unmerged source")
-    folder = ROOT / "terminal-control-source-v1"
+    folder = ROOT / "terminal-control-source-v2"
     folder.mkdir(exist_ok=True, mode=0o700)
     source = folder / "closed.py"
     persist(source, members())
-    package = seal(ROOT / "terminal-control-v1", {"closed.py": (source, 0o444)}, folder / "SEAL_PLAN.json")
-    return save(ROOT / "TERMINAL_CONTROL_HANDOFF.json",
+    package = seal(ROOT / "terminal-control-v2", {"closed.py": (source, 0o444), "guard.py": (guard, 0o444)}, folder / "SEAL_PLAN.json")
+    return save(ROOT / "TERMINAL_CONTROL_HANDOFF_V2.json",
                 dict(revision=revision, package=package, reader=HANDOFF, previous=reference(OLD)))
 
 
