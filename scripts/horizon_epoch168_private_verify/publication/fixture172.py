@@ -59,7 +59,17 @@ def main():
     repo = subprocess.check_output(["/usr/sbin/runuser", "-u", "sol", "--", "/usr/bin/git", "-C", str(Path(__file__).parent),
                                     "rev-parse", "--show-toplevel"], text=True).strip()
     fixture["plan_before_fresh_admission"]["repository"] = repo
-    p["current_source"](fixture, checked, manifest, replacement=replacement)
+    build_path = str(p["READER_ROOT"] / "output/BUILD_EVIDENCE.json")
+    build_pin = dict(path=build_path, sha256="d"*64)
+    build = dict(schema="horizon-167-local-compiled-reader-evidence-v1", commit=replacement["reader_commit"],
+                 compiled_inputs={"jetstreamer-horizon/src/lib.rs":"e"*40},
+                 artifacts={name:{"file":replacement[field]} for field,name in
+                            (("pipeline","horizon_pipeline"), ("full_verifier","verify_archive"))})
+    sources = {replacement["qualification"]["path"]:{"source_build_evidence":[build_pin]}, build_path:build}
+    with patch.dict(p["current_source"].__globals__, document=lambda ref:sources[ref["path"]]):
+        p["current_source"](fixture, checked, manifest, replacement=replacement)
+        build["artifacts"]["verify_archive"] = {"file": {"sha256":"0"*64}}
+        need_rejection(lambda:p["replacement_sources"](replacement))
     plan = started["plan"]
     local = dict(schema="horizon-172-independent-local-verification-v1", epoch=172, invocation=p["IID"],
                  admission=started["admission"], event=plan["event"], hash=static["archive_hash_evidence"],
