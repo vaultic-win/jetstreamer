@@ -64,6 +64,10 @@ const BRIDGE: (&str, &str) = (
     "/var/lib/jetstreamer/horizon266-window-115002263-local-bridge-inputs-v1/source-window.json",
     "8cae98b7a332a6d10be23334ddacbfb38091506479b6e6bd50720c945d36a289",
 );
+const EXTENSION: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon266-window-114988961-115008107-static-inputs-v1/source-window.json",
+    "9555485ea2724c4fb1ccff9c489cbbb50a6cd5d3af8cfa1c8882e4b8119a38fb",
+);
 
 pub(super) fn is_bridge(reference: &Bound) -> bool {
     reference.path == Path::new(BRIDGE.0) && reference.sha256 == BRIDGE.1
@@ -114,6 +118,58 @@ pub(super) fn bridge_source() -> Result<Bound> {
         "epoch 266 retained bootstrap or sealed checkpoint chain changed"
     );
     Ok(reference)
+}
+
+pub(super) fn extension_source() -> Result<(Bound, Bound)> {
+    let reference = Bound::new(EXTENSION.0, EXTENSION.1);
+    let extension = reference.sealed()?;
+    let bridge_ref = bridge_source()?;
+    let bridge = bridge_ref.sealed()?;
+    let previous = binding(&bridge["previous_window"])?;
+    let evidence = binding(&extension["extension_checkpoint_evidence"])?.sealed()?;
+    ensure!(
+        extension["schema"] == "foundation-epoch266-retained-bootstrap-extension-source-v1"
+            && extension["epoch"] == 266
+            && extension["bootstrap_slot"] == RETAINED_BOOTSTRAP
+            && extension["first_slot"] == RETAINED_BOOTSTRAP + 1
+            && extension["last_slot"] == EXTENSION_115008107.last
+            && extension["slot_positions"] == EXTENSION_115008107.last - RETAINED_BOOTSTRAP
+            && extension["retained_source_window"] == json!(bridge_ref)
+            && extension["retained_bootstrap"] == bridge["retained_bootstrap"]
+            && extension["bootstrap_custody"] == bridge["bootstrap_custody"]
+            && extension["bootstrap_checkpoint"] == bridge["bootstrap_checkpoint"]
+            && extension["terminal"] == evidence["terminal"]
+            && extension["original_epoch_root_still_required"] == true
+            && extension["publication_authorized"] == false,
+        "epoch 266 extension source differs from the retained bootstrap and endpoint"
+    );
+    Ok((reference, previous))
+}
+
+pub(super) fn extension_predecessor(n: &mut Native) -> Result<Bound> {
+    let (reference, _) = extension_source()?;
+    let document = reference.sealed()?;
+    let bridge_source = bridge_source()?;
+    let previous = predecessor(n, &bridge_source)?;
+    let bridge = bridge_overlap_input(n)?;
+    let bridge_terminal = binding(&bridge.sealed()?["native_terminal"])?;
+    let terminal = bridge_terminal.sealed()?;
+    let retained = bridge_source.sealed()?;
+    let overlap = binding(&document["previous_overlap"])?.sealed()?;
+    let result = binding(&overlap["result"])?.sealed()?;
+    ensure!(
+        document["previous_terminal"] == json!(bridge_terminal)
+            && document["intermediate_checkpoints"] == json!([
+                retained["intermediate_checkpoint"], terminal["terminal_checkpoint"]
+            ])
+            && overlap["schema"] == "foundation-epoch266-retained-bootstrap-bridge-overlap-completion-v1"
+            && overlap["compared_slots"] == BOOTSTRAP - RETAINED_BOOTSTRAP
+            && overlap["publication_authorized"] == false
+            && result["bridge_drain"] == json!(bridge)
+            && result["normalized_sha256"] == overlap["normalized_sha256"],
+        "epoch 266 extension requires the previous native checkpoints and overlap"
+    );
+    Ok(previous)
 }
 
 pub(super) fn source() -> Result<Bound> {
