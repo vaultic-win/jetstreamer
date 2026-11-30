@@ -53,6 +53,8 @@ from the same filesystem observation. Publish the document rendered from the ser
   rail of ETA ticks with hover or keyboard details for the epoch and time remaining at the sample.
   Let expanded arrival and landing details increase the document height in normal flow.
   Keep chart and lane content free of nested vertical scroll areas.
+  Base chart dimensions and responsive layout on width so an embedded host can resize
+  the viewport to the document height without changing the document layout.
   Keep overdue or due-now pending epochs visible on the rail. Include those in the forecast curve
   once they have a future estimate. Multiple epochs at one timestamp each contribute one step.
 - **Active lanes.** Show the count of executing replay lanes over this host’s expected maximum

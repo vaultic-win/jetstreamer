@@ -3,6 +3,7 @@
 <meta name="color-scheme" content="light dark"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>Horizon · Local host · Assigned epoch range</title><style>:root {
   color-scheme: dark light;
+  scrollbar-gutter: stable;
   --bg:#303030; --surface:#3a3a3a; --inset:#1a1a1a; --rule:#575757;
   --soft-rule:#505050; --ink:#f1f5f4; --muted:#acb9bc; --quiet:#9badaf;
   --mint:#64d6b3; --mint-bg:#193a34; --gold:#f1c483; --red:#ff9a91;
@@ -72,7 +73,7 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
 .landings .section-head {margin-bottom:.48rem}
 .chart-key {position:absolute;top:.8rem;right:.9rem;display:flex;gap:.85rem;align-items:center;color:var(--ink);font-size:.79rem}
 .chart-key small {color:var(--muted);font-size:inherit}
-.graph {--plot-height:clamp(6.25rem,22vh,12rem);display:grid;grid-template-columns:1.2rem minmax(0,1fr);
+.graph {--plot-height:clamp(6.25rem,16vw,12rem);display:grid;grid-template-columns:1.2rem minmax(0,1fr);
   gap:.4rem;padding-right:.16rem;margin:.14rem 0 .3rem}
 .scale {position:relative;height:var(--plot-height);font-size:.71rem;line-height:1;color:var(--muted)}
 .scale span {position:absolute;right:0;transform:translateY(-50%)}
@@ -143,7 +144,7 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
   .count span {font-size:.84rem}
   .lane {padding:.46rem .55rem}
 }
-@media (min-width:45rem) and (max-height:38rem) {
+@media (min-width:45rem) and (max-width:64rem) {
   main {padding:.49rem .72rem .33rem}
   .summary {padding:.38rem 0;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr) minmax(0,1fr);gap:.7rem}
   .summary :is(h1,h2),.metric-label {font-size:.83rem}
@@ -158,7 +159,6 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
   .landings {padding:.32rem .68rem .39rem}
   .landings .section-head {margin-bottom:.2rem}
   .chart-key {font-size:.75rem}
-  .graph {--plot-height:clamp(6.15rem,20vh,8rem)}
   .plot {padding-top:.26rem;margin-top:0}
   .strip {--strip-height:1.55rem}
   .chart-key {top:.47rem;right:.68rem}
@@ -172,10 +172,18 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
   .lane .phase {font-size:.79rem}
 }
 @media (max-width:22rem) {
+  .summary {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .eta-big span,.pace .rate-part {white-space:normal}
   .lanes {grid-template-columns:1fr}
   .count {display:block}
   .count span {display:block}
-  .disk dl div {gap:.55rem}
+  .disk-content {gap:.4rem;flex-wrap:wrap}
+  .disk dl {flex:1 1 6rem;min-width:0}
+  .disk dl div {gap:.1rem .3rem;flex-wrap:wrap}
+  .section-head h2,.lane-usage {flex-wrap:wrap}
+}
+@media (max-width:16rem) {
+  .summary {grid-template-columns:minmax(0,1fr)}
 }
 
 .occupancy {display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:.04rem .35rem;color:var(--ink);margin:.15rem 0;line-height:1.15}
@@ -198,11 +206,10 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
 .lane-attention {margin-top:.12rem;color:var(--gold);font-size:.76rem;overflow-wrap:anywhere}
 .phase-meter progress:indeterminate {background:repeating-linear-gradient(120deg,var(--track) 0 5px,var(--quiet) 5px 7px)}
 .phase-meter progress:indeterminate::-webkit-progress-bar {background:transparent}
-@media (min-width:45rem) and (max-height:38rem) {
+@media (min-width:45rem) and (max-width:64rem) {
   .lane-phase,.lane-phase .running,.lane-phase .run-start,.lane-phase .epoch-age,.lane .phase,.lane-track span,.lane-phase-progress,.lane-attention {font-size:.75rem;line-height:1.22}
   .lane-track {margin:.13rem 0 .03rem}
   .phase-meters {margin-bottom:.05rem}
-  .graph {--plot-height:clamp(5.15rem,17vh,8rem)}
 }
 @container (max-width:10rem) {
   .lane-track span,.lane-phase-progress {font-size:.69rem}
@@ -212,8 +219,7 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
 @container (max-width:13.5rem) {
   .phase-meters {grid-template-columns:1fr;gap:.2rem}
 }
-@media (min-width:45rem) and (max-height:33rem) {
-  main:has(.lane-attention) .graph {--plot-height:4rem}
+@media (min-width:45rem) and (max-width:52rem) {
   main:has(.lane-attention) .lane-section {margin-top:.22rem}
   main:has(.lane-attention) .summary {padding-block:.1rem}
   .plot > .lane-attention {grid-column:1/-1}
@@ -222,7 +228,6 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
   .plot {display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;column-gap:.8rem}
   .plot h3 {display:block}
   .plot h3 small {display:block}
-  main:has(.lanes[data-count="5"]) .graph {--plot-height:4rem}
   main:has(.lanes[data-count="5"]) .lane-section {margin-top:.18rem}
   main:has(.lanes[data-count="5"]) .lane {padding:.15rem .32rem}
   main:has(.lanes[data-count="5"]) .lane h3 {font-size:.9rem;line-height:1.18}
