@@ -126,6 +126,43 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.assertIn('class="state stalled">Stalled', html)
         self.assertIn("Awaiting slot evidence", html)
 
+    def test_split_227_uses_only_accepted_append_log_evidence(self):
+        producer = self.producer | {"Id": DASHBOARD.SPLIT_227_UNIT, "ExecStart": "runner"}
+        log = {"path": "/guarded/stdout.log", "device": 41, "inode": 81}
+        scope = self.seal("append-log-scope.json", {
+            "schema": "foundation-epoch227-append-log-scope-v1", "unit": producer["Id"],
+            "main_pid": int(producer["MainPID"]), "invocation_id": producer["InvocationID"],
+            "scope": [98_064_000, 98_091_122], "append_log": log,
+        })
+        fleet = {"active": [], "unit_census": {producer["Id"]: producer},
+                 "epochs": [{"epoch": 227, "gate_evidence": [scope]}]}
+        cutoff = int(self.sample.timestamp())
+        work = {
+            "journal_invocation_id": producer["InvocationID"],
+            "since_unix_seconds": cutoff - 1800, "until_unix_seconds": cutoff,
+            "first": {"slot": 98_064_000, "realtime_microseconds": (cutoff - 20) * 1_000_000},
+            "last": {"slot": 98_064_020, "realtime_microseconds": (cutoff - 3) * 1_000_000,
+                     "terminal_slot": 98_495_291},
+            "slot_delta": 20,
+            "append_log_evidence": log | {"producer_main_pid": int(producer["MainPID"]),
+                                          "stdout_append_binding_verified": True},
+        }
+        diagnostic = {"producer_unit": producer["Id"], "status": "observed",
+                      "expected_producer_invocation_id": producer["InvocationID"],
+                      "observation": {"invocation_binding_stable": True, "useful_work": work}}
+        observer = {"diagnostic_replays": [diagnostic]}
+        with patch.object(DASHBOARD, "SPLIT_227_SCOPE", Path(scope["path"])), \
+                patch.object(DASHBOARD, "run_start", return_value=None):
+            lane, = DASHBOARD.lane_rows(fleet, observer, self.sample, [])
+            self.assertTrue(lane["executing_replay"])
+            self.assertEqual((lane["slot_delta"], lane["through"], lane["eta"]), (20, 98_091_122, None))
+            work["append_log_evidence"]["inode"] += 1
+            lane, = DASHBOARD.lane_rows(fleet, observer, self.sample, [])
+            self.assertEqual((lane["state"], lane["slot_delta"], lane["executing_replay"]),
+                             ("Stalled", None, False))
+            producer["InvocationID"] = "b" * 32
+            self.assertEqual(DASHBOARD.lane_rows(fleet, observer, self.sample, []), [])
+
     def test_only_progressing_replay_counts_toward_active_lanes(self):
         replay = {"epoch": 270, "work": "Interval replay", "state": "Progressing",
                   "slot": 950, "slot_delta": 50, "executing_replay": True}

@@ -26,6 +26,8 @@ PUBLISHER_RUNTIME = Path("/run/gent-foundation-dashboard")
 GRANT = WORKSPACE / "foundation-gent-dashboard/grant.json"
 BOARD = "d8fe5c0e-93d6-8cca-8f97-0804a224ca5c"
 RENDERER = Path(__file__).resolve().parents[2] / ".codex/skills/horizon-r2/scripts/render_dashboard.py"
+SPLIT_227_UNIT = "horizon-qualify-227-v1625-bounded-resource-split-v1.service"
+SPLIT_227_SCOPE = Path("/var/lib/jetstreamer/horizon227-split-production-v1/append-log-scope.json")
 
 
 def sha(raw):
@@ -207,10 +209,46 @@ def sample_work(active, observer, sample):
     return last, None
 
 
+def split_227_active(fleet, observer):
+    producer = fleet.get("unit_census", {}).get(SPLIT_227_UNIT)
+    if not producer or (producer["ActiveState"], producer["SubState"]) != ("active", "running"):
+        return None
+    epoch = next((row for row in fleet["epochs"] if row["epoch"] == 227), {})
+    scope = next((ref for ref in epoch.get("gate_evidence", []) if ref["path"] == str(SPLIT_227_SCOPE)), None)
+    if scope is None:
+        return None
+    scope = bound(scope)
+    if (scope["schema"] != "foundation-epoch227-append-log-scope-v1"
+            or (scope["unit"], scope["invocation_id"], str(scope["main_pid"]), scope["scope"])
+            != (producer["Id"], producer["InvocationID"], producer["MainPID"], [98_064_000, 98_091_122])):
+        return None
+    work = {}
+    for diagnostic in observer["diagnostic_replays"]:
+        if (diagnostic["producer_unit"] != SPLIT_227_UNIT or diagnostic["status"] != "observed"
+                or diagnostic["expected_producer_invocation_id"] != producer["InvocationID"]):
+            continue
+        observation = diagnostic["observation"]
+        candidate = observation["useful_work"]
+        source = candidate.get("append_log_evidence")
+        if (observation["invocation_binding_stable"] and source and source["stdout_append_binding_verified"]
+                and str(source["producer_main_pid"]) == producer["MainPID"]
+                and all(source[key] == scope["append_log"][key] for key in ("path", "device", "inode"))):
+            first = (candidate.get("first") or {}).get("slot")
+            last = (candidate.get("last") or {}).get("slot")
+            if type(first) is int and type(last) is int and scope["scope"][0] <= first <= last <= scope["scope"][1]:
+                work = candidate
+        break
+    return {"epoch": 227, "producer": producer, "phase": "bounded-replay", "useful_work": work,
+            "bounds": scope["scope"]}
+
+
 def lane_rows(fleet, observer, sample, forecasts):
     rows = []
     etas = {row["epoch"]: row["eta"] for row in forecasts}
-    for active in fleet["active"]:
+    active_rows = list(fleet["active"])
+    if not any(row["epoch"] == 227 for row in active_rows) and (split := split_227_active(fleet, observer)):
+        active_rows.append(split)
+    for active in active_rows:
         epoch = active["epoch"]
         producer = active.get("producer")
         if producer is None:
@@ -220,6 +258,8 @@ def lane_rows(fleet, observer, sample, forecasts):
         measured, advance = sample_work(active, observer, sample)
         started = run_start(producer)
         slot, through = measured.get("slot"), measured.get("terminal_slot")
+        if active["phase"] == "bounded-replay":
+            through = active["bounds"][1]
         at_endpoint = type(slot) is int and slot == through
         progressing = not at_endpoint and advance is not None and advance > 0
         lane = {"epoch": epoch, "state": "Progressing" if progressing else "Stalled",
@@ -234,7 +274,10 @@ def lane_rows(fleet, observer, sample, forecasts):
                         lane_occupied_partial=True)
         first, last = epoch * 432_000, (epoch + 1) * 432_000 - 1
         argv = producer["ExecStart"]
-        if active["phase"] == "replay" and "--root-checkpoint-cohort" in argv and lane["through"] == last:
+        if active["phase"] == "bounded-replay":
+            lane.update(work="Interval replay", eta=None,
+                        progress_first=active["bounds"][0], progress_last=through)
+        elif active["phase"] == "replay" and "--root-checkpoint-cohort" in argv and lane["through"] == last:
             lane.update(work="Full epoch replay", progress_first=first, progress_last=last)
             if first - 1 <= lane["slot"] <= last:
                 lane["epoch_progress"] = {
