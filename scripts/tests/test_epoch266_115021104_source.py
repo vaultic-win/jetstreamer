@@ -12,7 +12,12 @@ with patch.object(sys, "path", [str(SCRIPTS), *sys.path]):
 
 class NextWindowSourceTest(unittest.TestCase):
     def test_reused_bootstrap_requires_exact_verified_predecessor(self):
-        boot, closed = SOURCE["BOOTSTRAP"], SOURCE["CLOSED"]
+        for window in (SOURCE["CURRENT"], SOURCE["FOLLOWING"]):
+            with self.subTest(window=window.last_slot):
+                self.check_predecessor(window)
+
+    def check_predecessor(self, window):
+        boot, closed = SOURCE["BOOTSTRAP"], window.previous_slot
         bootstrap = dict.fromkeys(SOURCE["CONSENSUS_FIELDS"], 1)
         bootstrap["slot"] = boot
         terminal = {"accounts_hash": "accounts", "finalized_blockhash": "block"}
@@ -23,8 +28,8 @@ class NextWindowSourceTest(unittest.TestCase):
             "state": "local-segment-committed",
             "publication_authorized": False,
             "epoch": 266,
-            "unit": SOURCE["REPLAY_UNIT"],
-            "invocation_id": SOURCE["REPLAY_INVOCATION"],
+            "unit": window.replay_unit,
+            "invocation_id": window.replay_invocation,
             "launch": {"path": "/example", "sha256": "a" * 64},
         }
         checkpoint = {
@@ -43,13 +48,15 @@ class NextWindowSourceTest(unittest.TestCase):
             "terminal_checkpoint": checkpoint,
         }
         verify = SOURCE["previous_checkpoint"]
-        self.assertEqual(verify(prior, drain, native), checkpoint)
+        self.assertEqual(verify(prior, drain, native, window), checkpoint)
         with self.assertRaises(AssertionError):
-            verify(prior, {**drain, "guard_drained": False}, native)
+            verify(prior, {**drain, "guard_drained": False}, native, window)
         with self.assertRaises(AssertionError):
-            verify(prior, drain, {**native, "invocation_id": "0" * 32})
+            verify(prior, drain, {**native, "invocation_id": "0" * 32}, window)
         with self.assertRaises(AssertionError):
-            verify(prior, drain, {**native, "terminal_checkpoint": {**checkpoint, "last_blockhash": "wrong"}})
+            verify(prior, drain, {**native, "terminal_checkpoint": {**checkpoint, "last_blockhash": "wrong"}}, window)
+        with self.assertRaises(AssertionError):
+            verify(prior, drain, {**native, "slot_count": closed - boot - 1}, window)
 
     def test_terminal_generation_is_exact_and_unique(self):
         slot = SOURCE["LAST"]
