@@ -86,7 +86,8 @@ fn custody_file(path: &Path) -> Result<Bound> {
 }
 
 pub(super) fn freeze_codec(n: &mut Native) -> Result<Bound> {
-    let terminal = capitalization271::extraction_terminal(n, true)?;
+    let terminal = capitalization271::extraction_terminal(n, true)
+        .context("epoch 271 codec extraction awaits the verified replay exit and guard drain")?;
     let record = terminal.sealed()?;
     let sources = [
         &record["evidence"]["archive"],
