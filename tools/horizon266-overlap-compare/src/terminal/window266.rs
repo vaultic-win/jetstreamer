@@ -245,6 +245,20 @@ pub(super) const EXTENSION_115008107: Window = Window {
     terminal_accounts: "82YD1gpGGGyRAjTnZSrjMjFDmqGEcXprd68MXQbiMPPF",
     ..BRIDGE_115002263
 };
+pub(super) const EXTENSION_115013869: Window = Window {
+    state: "/var/lib/jetstreamer/horizon266-window-114988961-115013869-extension-runtime-v1",
+    unit: "horizon-qualify-checkpoint-continuation-266-window-115013869-extension-v1.service",
+    node: "/var/lib/jetstreamer/horizon266-window-115013869-extension-node-d3567fcff-v1/jetstreamer-node",
+    profile_sha: "23f2c1a293ff456d630b19d3aa6d73120297d8163aa250d6fe4d548fdd367425",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115013869-extension-v1",
+    pid1_exit: "/var/lib/jetstreamer/horizon266-window-115013869-extension-pid1-exit-v1/evidence/pid1-exit.json",
+    terminal: "/var/lib/jetstreamer/horizon266-window-115013869-extension-terminal-v1/evidence/terminal-evidence.json",
+    guard: "horizon-266-window-115013869-extension-protective-v1.service",
+    timer: "horizon-266-window-115013869-extension-protective-v1.timer",
+    last: 115_013_869,
+    terminal_accounts: "AkwU15QTVV3SPLkY4d2Vhv8TUo9JwVm5uWnAbqZxRq7N",
+    ..BRIDGE_115002263
+};
 const EXTENSION_BLOCKHASH: &str = "DxEMDkNdKUcsw5TJrPyA7uy4NiHcheMvEb87iZvCXpkG";
 
 #[test]
@@ -272,12 +286,23 @@ impl Window {
         match self.unit {
             unit if unit == BRIDGE_115002263.unit => &[&WINDOW_114995346],
             unit if unit == EXTENSION_115008107.unit => &[&WINDOW_114995346, &BRIDGE_115002263],
+            unit if unit == EXTENSION_115013869.unit =>
+                &[&WINDOW_114995346, &BRIDGE_115002263, &EXTENSION_115008107],
             _ => &[],
         }
     }
 
     pub(super) fn uses_retained_bootstrap(&self) -> bool {
         !self.intermediate_checkpoints().is_empty()
+    }
+
+    fn finalized_blockhash(&self) -> Option<&'static str> {
+        match self.unit {
+            unit if unit == EXTENSION_115008107.unit => Some(EXTENSION_BLOCKHASH),
+            unit if unit == EXTENSION_115013869.unit =>
+                Some("7SN26rrs9vCKeZZjtmBvuxG4GzTREz4aXFpkrA1bQhPF"),
+            _ => None,
+        }
     }
 
     fn checkpoints_match_result(&self, result: &Value) -> bool {
@@ -287,10 +312,11 @@ impl Window {
         match self.intermediate_checkpoints() {
             [] => true,
             [one] => result["verified_intermediate_accounts_checkpoint"] == checkpoint(one),
-            both => {
+            checkpoints => {
                 result["verified_intermediate_accounts_checkpoints"]
-                    == json!(both.iter().map(|scope| checkpoint(scope)).collect::<Vec<_>>())
-                    && result["verified_finalized_terminal_blockhash"] == EXTENSION_BLOCKHASH
+                    == json!(checkpoints.iter().map(|scope| checkpoint(scope)).collect::<Vec<_>>())
+                    && self.finalized_blockhash().is_some_and(|hash|
+                        result["verified_finalized_terminal_blockhash"] == hash)
             }
         }
     }
@@ -316,8 +342,7 @@ fn check_manifest(scope: &Window, manifest: &HistoricalSegmentManifest) -> Resul
             && manifest.bootstrap.slot_complete
             && manifest.terminal.slot == scope.last
             && manifest.terminal.accounts_hash == scope.terminal_accounts
-            && (scope.unit != EXTENSION_115008107.unit
-                || manifest.terminal.last_blockhash == EXTENSION_BLOCKHASH)
+            && scope.finalized_blockhash().is_none_or(|hash| manifest.terminal.last_blockhash == hash)
             && manifest.terminal.slot_complete
             && manifest.runtime.runtime_profile == "solana-v1.8.11"
             && manifest.runtime.runtime_revision == "423a4d65461e36fefb371a2f164c20c4e7ed5afa"
