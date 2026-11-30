@@ -60,12 +60,12 @@ struct Plan {
     // Malformed proof fields must trip the bound stop path, never escape during Plan decoding.
     #[serde(default)]
     data_fulfillment: Option<Value>,
-    #[cfg(any(feature = "epoch169-from-73314141", feature = "epoch170-from-73794079-physical"))]
+    #[cfg(any(feature = "epoch143-fifth-hourly", feature = "epoch169-from-73314141", feature = "epoch170-from-73794079-physical"))]
     #[serde(default)]
     archive_inventory: Option<ArchiveInventoryPin>,
 }
 
-#[cfg(any(feature = "epoch169-from-73314141", feature = "epoch170-from-73794079-physical"))]
+#[cfg(any(feature = "epoch143-fifth-hourly", feature = "epoch169-from-73314141", feature = "epoch170-from-73794079-physical"))]
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ArchiveInventoryPin {
@@ -73,7 +73,7 @@ struct ArchiveInventoryPin {
     sha256: String,
 }
 
-#[cfg(any(feature = "epoch169-from-73314141", feature = "epoch170-from-73794079-physical"))]
+#[cfg(any(feature = "epoch143-fifth-hourly", feature = "epoch169-from-73314141", feature = "epoch170-from-73794079-physical"))]
 fn ready_archive_floor(inventory: &Value) -> Result<u64> {
     ensure!(
         inventory["schema"] == "jetstreamer-horizon-r2-inventory-v1"
@@ -129,8 +129,8 @@ fn century_reserve_counts_each_ready_pair_once() {
     assert!(ready_archive_floor(&wrong_count).is_err());
 }
 
-#[cfg(any(feature = "epoch169-from-73314141", feature = "epoch170-from-73794079-physical"))]
-fn accepted_inventory_floor(plan: &Plan) -> Result<u64> {
+#[cfg(any(feature = "epoch143-fifth-hourly", feature = "epoch169-from-73314141", feature = "epoch170-from-73794079-physical"))]
+fn accepted_inventory_floor(plan: &Plan, read_evidence: impl FnOnce(&Path) -> Result<Vec<u8>>) -> Result<u64> {
     let pin = plan.archive_inventory.as_ref().context("missing accepted archive inventory")?;
     let root = Path::new("/var/lib/jetstreamer/horizon_runtime_data");
     let folder = pin.path.parent().context("missing inventory directory")?;
@@ -140,7 +140,7 @@ fn accepted_inventory_floor(plan: &Plan) -> Result<u64> {
             && pin.path.file_name().is_some_and(|s| s == "AUTHENTICATED_DELIVERY_INVENTORY.json")
             && digest(&pin.sha256), "invalid archive inventory pin"
     );
-    let bytes = read_private(&pin.path)?;
+    let bytes = read_evidence(&pin.path)?;
     ensure!(sha(&bytes) == pin.sha256, "archive inventory digest mismatch");
     let floor = ready_archive_floor(&serde_json::from_slice(&bytes)?)?;
     ensure!(plan.minimum_free_bytes == floor, "lifetime guard must use the accepted century reserve");
@@ -1031,7 +1031,7 @@ fn validate_checkpoint_scope(plan: &Plan) -> Result<()> {
         "horizon-qualify-169-from-73314141-20261130-v1.service" => (
             "/home/sol/.jetstreamer-private/epoch169-from-73314141-20261130-v1",
             "/var/lib/jetstreamer/horizon_runtime_data/epoch169-from-73314141-20261130-v1/guard-receipts",
-            accepted_inventory_floor(plan)?,
+            accepted_inventory_floor(plan, read_private)?,
             (4u64 << 30) + (64u64 << 20),
         ),
         #[cfg(feature = "epoch169-from-73272879")]
@@ -1279,17 +1279,7 @@ fn validate_checkpoint_scope(plan: &Plan) -> Result<()> {
         }
         #[cfg(feature = "epoch143-fifth-hourly")]
         "horizon-qualify-143-fifth-hourly-20261129-v1.service" => {
-            const TREE_CAP: u64 = 60 << 30;
-            ensure!(
-                plan.maximum_root_physical_bytes == Some(TREE_CAP),
-                "epoch 143 fifth hourly replay requires its 60 GiB guard cap"
-            );
-            (
-                "/home/sol/.jetstreamer-private/epoch143-fifth-hourly-20261129-v1",
-                "/var/lib/jetstreamer/horizon_runtime_data/epoch143-fifth-hourly-20261129-v1/guard-receipts",
-                9_470_567_509_909,
-                TREE_CAP,
-            )
+            return validate_fifth_143_guard(plan, read_private);
         }
         #[cfg(feature = "epoch143-second-hourly")]
         "horizon-qualify-143-second-hourly-20261128-v1.service"
@@ -1469,7 +1459,7 @@ fn validate_checkpoint_scope(plan: &Plan) -> Result<()> {
                         plan.maximum_root_physical_bytes == Some((8_u64 << 30) - (64_u64 << 20)),
                         "physical epoch 170 requires the exact replay and control allocation"
                     );
-                    accepted_inventory_floor(plan)?
+                    accepted_inventory_floor(plan, read_private)?
                 }
                 #[cfg(not(feature = "epoch170-from-73794079-physical"))]
                 {
@@ -1501,6 +1491,36 @@ fn validate_checkpoint_scope(plan: &Plan) -> Result<()> {
         ),
         _ => anyhow::bail!("unexpected checkpoint replay unit"),
     };
+    validate_checkpoint_limits(plan, worker_root, receipts, minimum_floor, maximum_tree_bytes)
+}
+
+#[cfg(feature = "epoch143-fifth-hourly")]
+fn validate_fifth_143_guard(
+    plan: &Plan,
+    read_evidence: impl FnOnce(&Path) -> Result<Vec<u8>>,
+) -> Result<()> {
+    const CAP: u64 = 60 << 30;
+    ensure!(
+        plan.maximum_root_physical_bytes == Some(CAP),
+        "epoch 143 fifth hourly replay requires its 60 GiB guard cap"
+    );
+    validate_checkpoint_limits(
+        plan,
+        "/home/sol/.jetstreamer-private/epoch143-fifth-hourly-20261129-v1",
+        "/var/lib/jetstreamer/horizon_runtime_data/epoch143-fifth-hourly-20261129-v1/guard-receipts",
+        accepted_inventory_floor(plan, read_evidence)?,
+        CAP,
+    )
+}
+
+#[cfg(feature = "root-budget-fd")]
+fn validate_checkpoint_limits(
+    plan: &Plan,
+    worker_root: &str,
+    receipts: &str,
+    minimum_floor: u64,
+    maximum_tree_bytes: u64,
+) -> Result<()> {
     ensure!(
         plan.filesystem == Path::new("/home/sol")
             && plan.worker_root == Path::new(worker_root)
@@ -1599,6 +1619,27 @@ fn fourth_hourly_143_guard_requires_its_own_tree_and_cap() {
 #[cfg(all(test, feature = "epoch143-fifth-hourly"))]
 #[test]
 fn fifth_hourly_143_guard_requires_its_own_tree_and_receipts() {
+    let digest = "a".repeat(64);
+    let entries: Vec<_> = (101..=200).map(|epoch| {
+        if epoch == 143 {
+            json!({"epoch":epoch,"state":"ready-pair","archive_length":95_000_000_000_u64,
+                   "sidecar_sha256":digest,"archive_metadata_sha256":digest})
+        } else {
+            json!({"epoch":epoch,"state":"missing"})
+        }
+    }).collect();
+    let inventory = serde_json::to_vec(&json!({
+        "schema":"jetstreamer-horizon-r2-inventory-v1","first_epoch":101,"last_epoch":200,
+        "requested_epochs":100,"ready_pairs":1,"anomalies":0,"entries":entries,
+    })).unwrap();
+    let path = "/var/lib/jetstreamer/horizon_runtime_data/root-test/AUTHENTICATED_DELIVERY_INVENTORY.json";
+    let check = |value| {
+        let plan: Plan = serde_json::from_value(value).unwrap();
+        validate_fifth_143_guard(&plan, |requested| {
+            ensure!(requested == Path::new(path), "different test inventory");
+            Ok(inventory.clone())
+        })
+    };
     let plan = json!({
         "schema":"jetstreamer-horizon-standalone-guard-plan-v1",
         "unit":"horizon-qualify-143-fifth-hourly-20261129-v1.service",
@@ -1606,22 +1647,26 @@ fn fifth_hourly_143_guard_requires_its_own_tree_and_receipts() {
         "worker_root":"/home/sol/.jetstreamer-private/epoch143-fifth-hourly-20261129-v1",
         "receipt_directory":"/var/lib/jetstreamer/horizon_runtime_data/epoch143-fifth-hourly-20261129-v1/guard-receipts",
         "invocation_id":"1234567890abcdef1234567890abcdef",
-        "minimum_free_bytes":9_470_567_509_909_u64,
+        "archive_inventory":{"path":path,"sha256":sha(&inventory)},
+        "minimum_free_bytes":190_000_000_000_u64,
         "maximum_root_physical_bytes":60_u64 << 30,
         "maximum_worker_vmas":3_500_000
     });
     let exact = serde_json::from_value(plan.clone()).unwrap();
     assert!(supported_unit(&exact));
-    validate_checkpoint_scope(&exact).unwrap();
+    check(plan.clone()).unwrap();
     for (key, value) in [
         ("worker_root", json!("/home/sol/.jetstreamer-private/epoch143-fourth-hourly-20261128-v1")),
         ("receipt_directory", json!("/var/lib/jetstreamer/horizon_runtime_data/epoch143-fourth-hourly-20261128-v1/retry-v4/guard-receipts")),
-        ("minimum_free_bytes", json!(9_470_567_509_908_u64)),
+        ("minimum_free_bytes", json!(9_470_567_509_909_u64)),
+        ("minimum_free_bytes", json!(189_999_999_999_u64)),
+        ("archive_inventory", Value::Null),
+        ("archive_inventory", json!({"path":path,"sha256":"b".repeat(64)})),
         ("maximum_root_physical_bytes", json!(64_u64 << 30)),
     ] {
         let mut changed = plan.clone();
         changed[key] = value;
-        assert!(validate_checkpoint_scope(&serde_json::from_value(changed).unwrap()).is_err());
+        assert!(check(changed).is_err());
     }
 }
 
@@ -2728,7 +2773,7 @@ mod tests {
             maximum_worker_vmas: 3_500_000,
             maximum_root_physical_bytes: None,
             native_main: None,
-            #[cfg(any(feature = "epoch169-from-73314141", feature = "epoch170-from-73794079-physical"))]
+            #[cfg(any(feature = "epoch143-fifth-hourly", feature = "epoch169-from-73314141", feature = "epoch170-from-73794079-physical"))]
             archive_inventory: None,
             data_fulfillment: None,
             receipt_directory: "/sealed/receipts".into(),
