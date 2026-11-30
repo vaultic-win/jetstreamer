@@ -33,6 +33,8 @@ def route(inherited, info):
 def transition(template, number, owner, ready_package, ready_sha):
     template = one(template, "import transition_v102 as prior", f"import transition_v{number} as prior")
     template = one(template, "import eighth162_route as route", "import ninth162_route as route")
+    template = one(template, "assembly = prior.assembly",
+                   "assembly, adopt167_169 = prior.assembly, prior.adopt167_169")
     template = one(template, "route.completed_seventh(fleet)", "route.completed_eighth(fleet)")
     template = template.replace("eighth 162", "ninth 162")
     template = one(template, "missing accepted seventh 162", "missing accepted eighth 162")
