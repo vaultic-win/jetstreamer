@@ -442,9 +442,13 @@ def close_expired_retry(apply):
             timer_stopped_after_exit=True,native_cgroups_drained=True,resource_credit_bytes=0))
 
 
-def next_namespace(qualify, *, after_unarmed=False):
+def next_namespace(qualify, *, after_unarmed=False, after_guard_refusal=False):
     # A new attempt keeps the old PID 1 evidence, barrier and output log intact.
-    if after_unarmed:
+    if after_guard_refusal:
+        from fourth_retry73794079_packages import SCOPE as scope_pin, fourth as third
+        previous, attempt = third.CONTROL, 5
+        after_unarmed = True
+    elif after_unarmed:
         import third_retry73794079_receiver as third
         previous, scope_pin, attempt = third.CONTROL, third.SCOPE, 4
     else:
@@ -470,7 +474,7 @@ def next_namespace(qualify, *, after_unarmed=False):
     need(namespace['RETRY'] == registration.CONTROL,'different namespace fixture')
     scope = read(scope_pin)
     if after_unarmed:
-        iid = '92a13b2efe234c6b921b10b9d5e62198'
+        iid = '4d114377d85b4a24b697c2fde843aa75' if after_guard_refusal else '92a13b2efe234c6b921b10b9d5e62198'
         drain, closed = receipt(previous / f'ROOT_UNARMED_DRAIN_{iid}.json')
         need(closed['schema'] == 'horizon-170-unarmed-native-drain-v1' and closed['owner']['path'] == scope['actor_path']
              and read(closed['owner'])['producer_invocation_id'] == closed['native_terminal']['INVOCATION_ID'] == iid
@@ -489,7 +493,11 @@ def next_namespace(qualify, *, after_unarmed=False):
 
 
     def evidence(*, drained_native):
-        if after_unarmed:
+        if after_guard_refusal:
+            from fourth_retry73794079_plan import packet as fourth_packet
+            from physical170_guard_turnover import qualified_guard
+            packet = fourth_packet(original, drained_native)
+        elif after_unarmed:
             from third_retry73794079_plan import packet as third_packet
             packet = third_packet(original, drained_native)
         else:
@@ -502,6 +510,8 @@ def next_namespace(qualify, *, after_unarmed=False):
         need(reference(Path(scope['retry_service']['path'])) == scope['retry_service'], 'different previous gate service')
         run = Path(scope['run'])
         revised = dict(scope,previous_interface_for_retry=scope_pin,unreleased_failed_attempt=drain)
+        if after_guard_refusal:
+            revised.update(qualified_guard())
         for key in ('actor_path','plan_path','release_path','enrollment_path','barrier'):
             revised[key] = str(destination/Path(scope[key]).relative_to(previous))
         revised['log'] = str(run/f'producer-attempt{attempt}.log')

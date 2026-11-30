@@ -33,9 +33,9 @@ def load(path, expected):
     return json.loads(path.read_bytes())
 
 
-def input_service(action):
+def input_service(action, *, interval="tenth"):
     group = Path('/proc/self/cgroup').read_text().strip()
-    pattern = rf'0::/system.slice/horizon-162-tenth-{action}-[0-9]+\.service'
+    pattern = rf'0::/system.slice/horizon-162-{re.escape(interval)}-{action}-[0-9]+\.service'
     require(re.fullmatch(pattern, group) and re.fullmatch('[0-9a-f]{32}', os.environ['INVOCATION_ID']),
             'wrong input unit or invocation')
     cgroup = Path('/sys/fs/cgroup' + group[3:])
@@ -45,8 +45,11 @@ def input_service(action):
             (cgroup/'cpu.max').read_text().split() == ['50000', '100000'], 'different input cgroup caps')
 
 
-def terminal(pin, route):
-    reader = BUNDLE/'terminal-bank-witness.py'
+def terminal(pin, route, *, slot=70_054_025,
+             receipt=PACKET/"bank/TERMINAL_BANK_WITNESS.json",
+             schema="horizon-162-tenth-independent-v156-bank-v1",
+             bundle=BUNDLE):
+    reader = bundle/"terminal-bank-witness.py"
     require(digest(reader) == '84092de43e8d19b4a461f655e137382300a8cf11a02da2b4811e695578ddb72d',
             'different v1.5.6 native Bank decoder')
     api = runpy.run_path(str(reader))
@@ -55,17 +58,17 @@ def terminal(pin, route):
     with subprocess.Popen(command, stdout=subprocess.PIPE) as cloud:
         try:
             with cloud.stdout as stream:
-                bank, version, raw = api['archive_witness'](stream, 70_054_025, pin['size'])
+                bank, version, raw = api['archive_witness'](stream, slot, pin['size'])
             require(cloud.wait() == 0, 'generation-pinned read did not complete')
         finally:
             if cloud.poll() is None:
                 cloud.kill()
     require(raw['bytes'] == pin['size'] and all(raw[k] == pin[k] for k in ('md5_hash', 'crc32c_hash')),
             'terminal snapshot identity differs')
-    require(bank['slot'] == 70_054_025 and bank['epoch'] == 162 and bank['slot_complete'] and version == '1.2.0',
+    require(bank['slot'] == slot and bank['epoch'] == 162 and bank['slot_complete'] and version == '1.2.0',
             'wrong terminal Bank')
-    api['persist'](PACKET/'bank/TERMINAL_BANK_WITNESS.json', dict(
-        schema='horizon-162-tenth-independent-v156-bank-v1', observed_at_utc=datetime.now(timezone.utc).isoformat(),
+    api['persist'](receipt, dict(
+        schema=schema, observed_at_utc=datetime.now(timezone.utc).isoformat(),
         source=pin, bank=bank, version=version, raw_archive_readback=raw,
         accounts_hash=Path(pin['name']).name.split('-')[-1].split('.')[0],
         reader_sha256=digest(reader), boot_id=Path('/proc/sys/kernel/random/boot_id').read_text().strip(),
