@@ -103,6 +103,8 @@ document rendered from the server’s latest accepted sample.
   on the corresponding `forecast_epochs` record using the same fields. The arrival tick
   then shows overall progress on hover or focus, and a pace warning stays visible beside
   the rail. Count the epoch as an active lane only when a worker is executing.
+  Mark estimates that include private checkpoint coverage with `epoch_progress.checkpoint_based`.
+  Full archive replay may repeat those slots. Archive completion requires its verified landing.
 - **Disk space.** Render a pie with labeled used, available and filesystem-reserved bytes. Use
   one measurement of the actual working filesystem. With `statvfs`, multiply block counts by
   `f_frsize`. Used is `f_blocks - f_bfree`, available is `f_bavail`, and the reserve is

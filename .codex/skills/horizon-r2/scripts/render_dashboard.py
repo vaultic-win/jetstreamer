@@ -99,6 +99,8 @@ def epoch_progress_track(lane, epoch):
             f"Replay {replay} · Verification {verification} · "
             f"Calibrated weights {replay_share} replay and {verification_share} verification"
         )
+        if lane["epoch_progress"].get("checkpoint_based") is True:
+            description += " · Includes private checkpoint slots. Full archive replay may repeat this work."
         bar = (
             f'<progress value="{scaled}" max="1000" aria-label="{label}" '
             f'aria-valuetext="Estimated {percent[1:]}, {description}"></progress>'
@@ -195,6 +197,8 @@ def forecast_rail(records, sample):
             percent = progress_percent(progress_tenths(phases), 1000)
             epoch = rec["epoch"]
             notes[epoch] = f"≈{percent} overall"
+            if rec["epoch_progress"].get("checkpoint_based") is True:
+                notes[epoch] += " (checkpoint estimate)"
             warning = pace_warning(rec)
             if warning:
                 attention.append(f'<p class="lane-attention">Epoch {epoch} · {notes[epoch]} · {escape(warning)}</p>')

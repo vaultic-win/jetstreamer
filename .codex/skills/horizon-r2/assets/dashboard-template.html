@@ -207,6 +207,10 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
   .lane dl dd:last-child {text-align:left}
 }
 @media (min-width:45rem) and (max-height:33rem) {
+  main:has(.lane-attention) .plot-field {height:4rem}
+  main:has(.lane-attention) .lane-section {margin-top:.22rem}
+  main:has(.lane-attention) .summary {padding-block:.1rem}
+  .plot > .lane-attention {grid-column:1/-1}
   main:has(.lanes[data-count="5"]) .plot {display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:.8rem}
   main:has(.lanes[data-count="5"]) .plot h3 {display:block;grid-row:span 2}
   main:has(.lanes[data-count="5"]) .plot h3 small {display:block}
