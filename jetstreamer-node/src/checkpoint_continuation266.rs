@@ -480,6 +480,17 @@ const EXTENSION_115021104: WindowSpec = WindowSpec {
 };
 const EXTENSION_115021104_BLOCKHASH: &str = "9s7QCuWefayTZw6SPLt6qKsGmN3iLEHTeeMWV9wqBKuY";
 
+const EXTENSION_115028054: WindowSpec = WindowSpec {
+    bounds: QualificationPlan {
+        end_inclusive: 115_028_054,
+        ..WINDOW_114995346.bounds
+    },
+    source_digest: "052511df0cb44390e6e0408b8c53a32d6921d9990124c2c0f063ac911c117b80",
+    terminal_accounts: "2CN83zaBHyFn6NKwXovnvHJNstYg5hi1wFhWFf6C9ZJ3",
+    ..WINDOW_114995346
+};
+const EXTENSION_115028054_BLOCKHASH: &str = "CFzohmTnBMzvLnE4A39ELaW9LoHia3GCVHt4uJRAZiop";
+
 impl WindowSpec {
     fn custody_source_digest(&self) -> &'static str {
         match self.source_digest {
@@ -487,7 +498,8 @@ impl WindowSpec {
                 if digest == BRIDGE_115002263.source_digest
                     || digest == EXTENSION_115008107.source_digest
                     || digest == EXTENSION_115013869.source_digest
-                    || digest == EXTENSION_115021104.source_digest =>
+                    || digest == EXTENSION_115021104.source_digest
+                    || digest == EXTENSION_115028054.source_digest =>
             {
                 WINDOW_114995346.source_digest
             }
@@ -509,11 +521,18 @@ impl WindowSpec {
             EXTENSION_115013869.bounds.end_inclusive,
             EXTENSION_115013869.terminal_accounts,
         );
+        const FIFTH: (u64, &str) = (
+            EXTENSION_115021104.bounds.end_inclusive,
+            EXTENSION_115021104.terminal_accounts,
+        );
         match self.source_digest {
             digest if digest == BRIDGE_115002263.source_digest => &[FIRST],
             digest if digest == EXTENSION_115008107.source_digest => &[FIRST, SECOND],
             digest if digest == EXTENSION_115013869.source_digest => &[FIRST, SECOND, THIRD],
             digest if digest == EXTENSION_115021104.source_digest => &[FIRST, SECOND, THIRD, FOURTH],
+            digest if digest == EXTENSION_115028054.source_digest => {
+                &[FIRST, SECOND, THIRD, FOURTH, FIFTH]
+            }
             _ => &[],
         }
     }
@@ -523,6 +542,7 @@ impl WindowSpec {
             digest if digest == EXTENSION_115008107.source_digest => EXTENSION_115008107_BLOCKHASH,
             digest if digest == EXTENSION_115013869.source_digest => EXTENSION_115013869_BLOCKHASH,
             digest if digest == EXTENSION_115021104.source_digest => EXTENSION_115021104_BLOCKHASH,
+            digest if digest == EXTENSION_115028054.source_digest => EXTENSION_115028054_BLOCKHASH,
             _ => return Ok(()),
         };
         require(
@@ -608,6 +628,7 @@ fn window_for(source_digest: &str) -> Result<&'static WindowSpec, String> {
         &EXTENSION_115008107,
         &EXTENSION_115013869,
         &EXTENSION_115021104,
+        &EXTENSION_115028054,
     ]
     .into_iter()
     .find(|spec| spec.source_digest == source_digest)
@@ -1302,6 +1323,38 @@ mod tests {
         );
         assert!(
             spec.verify_finalized_blockhash(EXTENSION_115013869_BLOCKHASH)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn retained_bootstrap_carries_all_five_verified_accounts_checkpoints() {
+        let spec = window_for(EXTENSION_115028054.source_digest).unwrap();
+        assert!(sha(spec.source_digest).is_ok());
+        assert_eq!(spec.custody_source_digest(), WINDOW_114995346.source_digest);
+        assert_eq!(spec.bounds.bootstrap_slot, 114_988_960);
+        assert_eq!(spec.bounds.replay_start, 114_988_961);
+        assert_eq!(spec.bounds.output_slot_start, 114_988_961);
+        assert_eq!(spec.bounds.end_inclusive, 115_028_054);
+        assert_eq!(
+            spec.bounds.end_inclusive - spec.bounds.output_slot_start + 1,
+            39_094
+        );
+        assert_eq!(spec.intermediate_accounts().len(), 5);
+        assert_eq!(
+            &spec.intermediate_accounts()[..4],
+            EXTENSION_115021104.intermediate_accounts()
+        );
+        assert_eq!(
+            spec.intermediate_accounts()[4],
+            (115_021_104, EXTENSION_115021104.terminal_accounts)
+        );
+        assert!(
+            spec.verify_finalized_blockhash(EXTENSION_115028054_BLOCKHASH)
+                .is_ok()
+        );
+        assert!(
+            spec.verify_finalized_blockhash(EXTENSION_115021104_BLOCKHASH)
                 .is_err()
         );
     }
