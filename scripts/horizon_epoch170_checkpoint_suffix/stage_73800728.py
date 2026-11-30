@@ -1,0 +1,169 @@
+"""Qualify and issue the 170 checkpoint on the actual shared writer and resource price."""
+import argparse
+import copy
+import fcntl
+import json
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+import time
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0,str(HERE))
+import stage_adjacent_hourly170 as shared
+import receiver_73800728 as observer
+import writer_73800728 as writer
+import operator_73800728 as operator
+import funding_73800728 as funding
+import price_73800728 as price
+from following_prepare import need, read, reference, save
+from qualify_adjacent_hourly170 import overlay, signature
+from qualify_73787145 import child, refuse, cutover_check
+
+route = observer.route
+SCOPE = price.INTERFACE
+sources = ("stage_73800728.py","funding_73800728.py","price_73800728.py","writer_73800728.py","operator_73800728.py",
+           "receiver_73800728.py","hourly170_from_73800728.py","qualify_73800728.py","qualify_73787145.py",
+           "fixture_writer_cutover.py","fixture_73794079.py","qualify_adjacent_hourly170.py")
+PACKAGE = read(price.QA)["package"]
+
+
+class Prices:
+    @staticmethod
+    def derive(files, parent, revision, scope, receiver):
+        need(scope == SCOPE and receiver == PACKAGE, "unqualified receiver package")
+        return price.derive(files,parent,revision)[1]
+
+
+components = (route,observer,Prices,writer,operator)
+
+
+def state():
+    return shared.current(SCOPE["sha256"],route)
+
+
+def issue(mode, previous_price, previous_writer, qualification=None):
+    if qualification:
+        proof = read(qualification)
+        need(proof["schema"] == "horizon-73800728-joint-qualification-v1" and proof["scope"] == SCOPE
+             and proof["receiver"] == PACKAGE and proof["previous_writer"]["sha256"] == previous_writer
+             and proof["cutover"]["exact_cli_exit"] == 0 and proof["cutover"]["fixture_lock_transferred"]
+             and not proof["cutover"]["production_lock_transferred"] and proof["projection"]["worker_projected"]
+             and len(proof["projection"]["foreign_refusals"]) == 11 and proof["held_registration"]
+             and proof["negative_ram"] < 0 and proof["genuine_physical_funding"] and not proof["producer_mutations"],
+             "incomplete isolated receiver, price or cadence test")
+    else:
+        need(not os.path.samefile("/proc/self/ns/mnt","/proc/1/ns/mnt") and all(
+             subprocess.check_output(["findmnt","-n","-o","FSTYPE","-T",str(p)],text=True).strip() == "overlay"
+             for p in (shared.WRITERS,shared.PRICES,route.ROOT)), "use tested issuance or the isolated fixture")
+    return shared.stage(mode,SCOPE["sha256"],previous_price,previous_writer,qualification,registration=sys.modules[__name__])
+
+
+def operator_test(path):
+    api = runpy.run_path(str(path/"bounded_successor.py"))
+    q = api["q"]
+    layout, pin = api["static"]()
+    need(api["compare"]() == layout["retained_comparison"] and pin == SCOPE, "foreign closed checkpoint")
+    quote = q.price("start",preliminary=True)
+    need(quote["scope"] == SCOPE and quote["actor"] is None and not quote["writer_ready"]
+         and quote["fits"] and api["funded_guard"](quote,quote["guard_floor"],quote["guard_cap"]),
+         "unfunded or premature start")
+    # Use the actual matched price and native receiver for both funding boundaries.
+    prior, bound_scope = q.scope()
+    whole = runpy.run_path(str(q.PROVIDER/"capacity.py"))["complete_roster"](False,active143_for_retry=True)
+    original = funding.evaluate(whole,bound_scope,prior,quote["physical_disk"],"start")
+    low = dict(quote["physical_disk"],available=quote["required_home"]-1,margin=-1)
+    negative = funding.evaluate(whole,bound_scope,prior,low,"start")
+    mem = dict(whole,required_ram=whole["available_ram"]+1,ram_margin=-1,fits=False)
+    negative_ram = funding.evaluate(mem,bound_scope,prior,quote["physical_disk"],"start")
+    early = refuse(q.writer)
+    need(original["fits"] and not negative["fits"] and not negative_ram["fits"], "underfunded boundary passed")
+    # Materialize a held row on the private overlay and prove the actual roster folds it into one booking.
+    fleet = copy.deepcopy(whole)
+    actor_path = Path(prior["actor_path"])
+    need(subprocess.check_output(["findmnt","-n","-o","FSTYPE","-T",str(actor_path.parent)],text=True).strip()=="overlay",
+         "fixture actor is outside the private seal")
+    iid="9eacedd3000000000000000000000001"
+    actor=save(actor_path,dict(unit=route.UNIT,interface=pin,producer_invocation_id=iid))
+    price_pin=save(route.ROOT/"FIXTURE_START_FIT.json",quote)
+    intent=save(route.ROOT/"SUCCESSOR_START_INTENT.json",dict(interface=pin,price=price_pin,producer_unit=route.UNIT,
+               closed_comparison=prior["retained_comparison"],archive_publication_authorized=False))
+    native=fleet["base_169"]["native"]
+    native[observer.PREFIX]=dict(phase="held",interface=pin,actor=actor,release=None,invocation=iid)
+    native["observed_actors"].append(dict(epoch=170,unit=route.UNIT,invocation_id=iid))
+    derived=runpy.run_path(str(q.PROVIDER/price.ROSTER))["register"](q.prior,fleet)
+    held=funding.evaluate(derived,bound_scope,prior,quote["physical_disk"],"held")
+    module=runpy.run_path(str(q.PROVIDER/price.ROSTER))["receiver"](q.prior)
+    need(derived[funding.CURRENT]["intent"] == intent and held["retained170_booking"] == actor
+         and held["fits"] and module.gap.physical_funding(held,held["selected_guard_floor"])
+         and not module.gap.physical_funding(held,held["selected_guard_floor"]+1), "unqualified postguard funding")
+    return dict(genuine_physical_funding=True,held_registration=True,negative_disk=negative["home_margin"],
+                negative_ram=negative_ram["ram_margin"],premature_enrollment=early,
+                available=quote["available_home"],required=quote["required_home"],
+                ram_margin=quote["ram_margin"],sibling_guards=quote["physical_disk"]["active"])
+
+
+def fixture():
+    group=Path("/sys/fs/cgroup")/Path("/proc/self/cgroup").read_text().strip().split(":",2)[2].lstrip("/")
+    need(not os.path.samefile("/proc/self/ns/mnt","/proc/1/ns/mnt") and group.name.startswith("horizon-170-from73800728-fixture-")
+         and (group/"memory.max").read_text().strip()==str(384<<20) and (group/"memory.swap.max").read_text().strip()=="0"
+         and (group/"cpu.max").read_text().strip()=="100000 100000", "different private fixture limits")
+    scratch=Path("/tmp")
+    need("noswap" in subprocess.check_output(["findmnt","-n","-o","OPTIONS","-T",str(scratch)],text=True).split(",")
+         and os.statvfs(scratch).f_blocks*os.statvfs(scratch).f_frsize <= 96<<20,"unbounded registration scratch")
+    _, pdir, previous, ver, old, owner, active, original=state()
+    baseline=runpy.run_path(str(pdir/"capacity.py"))["complete_roster"](False,active143_for_retry=True)
+    room=funding.physical(baseline,pdir,candidate=8<<20)
+    need(baseline["writer"]==owner and baseline["package"]==previous and room["margin"]>=0
+         and baseline["ram_margin"]>=384<<20 and baseline[funding.OLD]["actor"]["phase"]=="terminal"
+         and baseline[funding.OLD]["actor"]["invocation"]==route.IID, "metadata fixture funding changed")
+    for family in (shared.PRICES,shared.WRITERS,route.ROOT):
+        overlay(scratch,family)
+    current=issue("price",previous["sha256"],owner["sha256"])
+    proposed=issue("writer",current["sha256"],owner["sha256"])
+    launcher=issue("operator",current["sha256"],owner["sha256"])
+    wd=Path(proposed["path"]).parent
+    head=baseline["fleet"]
+    data=child(wd/"status_cycle.py",f"--check-v{ver+1}-handoff",head["path"],head["sha256"])
+    need(data["package"]==proposed and data["old_owner"]==owner and data[observer.READY]==SCOPE
+         and data[observer.OLD_READY]==route.SCOPE and data["terminal_private_invocations"][route.prior.UNIT]==route.IID
+         and route.UNIT not in data["protected_private_assignments"] and data["protected_167_publisher"] is not None
+         and data["twelfth162_interface"]==read(active["ready"])["twelfth162_interface"],"foreign cadence lineage")
+    # Exercise the full new command in a separate interpreter to isolate historical module imports.
+    import fixture_writer_cutover
+    values=dict(proposal=save(scratch/"HANDOFF.json",data),pre=active["new"],old_dir=str(old),new_dir=str(wd),
+                operation_lock=str(shared.LOCK),head=head)
+    cut=json.loads(subprocess.check_output([sys.executable,"-IB",str(fixture_writer_cutover.THIS),"exercise",str(scratch)],
+                   input=json.dumps(values),text=True,timeout=180))
+    projection=child(HERE/"fixture_73794079.py",wd,head["path"],head["sha256"],observer.PREFIX+"_status")
+    result=child(__file__,"operator-test",str(Path(launcher["path"]).parent))
+    pin=save(route.PREPARATION/f"REGISTRATION_{time.time_ns()}.json",dict(schema="horizon-73800728-joint-qualification-v1",
+             previous_price=previous,previous_writer=owner,previous_package=original,revision=shared.source_revision(sources),
+             receiver=PACKAGE,scope=SCOPE,members=dict(price=signature(current),writer=signature(proposed),operator=signature(launcher)),
+             cutover=cut,projection=projection,handoff=dict(registered=SCOPE,protected=data["protected_private_assignments"],
+             terminal=data["terminal_private_invocations"]),fleet=head,worker_started=False,writer_activated=False,
+             producer_mutations=False,**result))
+    return pin
+
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode",choices=("fixture","operator-test","price","writer","operator"))
+    parser.add_argument("values",nargs="*")
+    args=parser.parse_args()
+    need(os.geteuid()==0 and __debug__,"run through the private evidence owner")
+    os.umask(0o077)
+    if args.mode=="operator-test":
+        print(json.dumps(operator_test(Path(args.values[0]))))
+    else:
+        with shared.LOCK.open("rb") as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX)
+            if args.mode=="fixture":
+                result=fixture()
+            else:
+                need(len(args.values)==4,"give the priced parents and qualified proof")
+                p,w,location,digest=args.values
+                result=issue(args.mode,p,w,dict(path=location,sha256=digest))
+            print(json.dumps(result),flush=True)

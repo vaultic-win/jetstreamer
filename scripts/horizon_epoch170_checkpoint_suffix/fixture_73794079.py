@@ -11,13 +11,13 @@ import uuid
 HERE = Path(__file__).resolve().parent
 
 
-def exercise(directory, head):
+def exercise(directory, head, status_module='hourly170_from_73794079_status'):
     sys.path[:0] = [str(directory),str(HERE)]
-    route = runpy.run_path(str(directory/"status_cycle.py"))["hourly170_from_73794079_status"]
+    route = runpy.run_path(str(directory/"status_cycle.py"))[status_module]
     from following_prepare import need, read, reference, save
     from qualify_73787145 import refuse
     scope=route.interface()
-    owner=route.gap.ROOT
+    owner=Path(scope["actor_path"]).parent
     run=Path(scope["run"])
     need(not os.path.samefile("/proc/self/ns/mnt","/proc/1/ns/mnt") and
          subprocess.check_output(["findmnt","-n","-o","FSTYPE","-T",str(owner)],text=True).strip()=="overlay",
@@ -85,4 +85,4 @@ def exercise(directory, head):
 
 if __name__=="__main__":
     os.umask(0o077)
-    print(json.dumps(exercise(Path(sys.argv[1]),dict(path=sys.argv[2],sha256=sys.argv[3]))))
+    print(json.dumps(exercise(Path(sys.argv[1]),dict(path=sys.argv[2],sha256=sys.argv[3]), *sys.argv[4:])))
