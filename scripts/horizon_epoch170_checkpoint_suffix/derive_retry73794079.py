@@ -1,5 +1,6 @@
 """Derive the V106 observer and P75 roster for the qualified same-unit 170 retry."""
 import argparse
+from dataclasses import dataclass
 import ast
 from hashlib import sha256
 import json
@@ -43,6 +44,40 @@ ROSTER = PREFIX+"_roster.py"
 FAILURE_KEY = PREFIX+"_retry_drain"
 TRACKED = ("derive_retry73794079.py", "retry73794079_contract.py", "retry73794079_status.py",
            "retry73794079_price.py", "retry73794079_transition.py")
+
+
+@dataclass(frozen=True)
+class Registration:
+    writer_version: int
+    owner: dict
+    writer_seal: dict
+    price_version: int
+    price_seal: dict
+    peer_bank: int
+
+    def writer(self, step=0):
+        return WRITER / f"tools-cold168-retry5-failed166-v{self.writer_version + step}-entry146"
+
+    def price(self, step=0):
+        return P74.parent / f"issued-price-v{self.price_version + step}"
+
+    @property
+    def peer_field(self):
+        return f"checkpoint169_{self.peer_bank}_interface"
+
+
+ORIGINAL_PARENTS = Registration(105, ACTIVE, V105_SEAL, 74, P74_SEAL, 73286733)
+LIVE_PARENTS = Registration(
+    106,
+    dict(path=str(WRITER/"FAILED166_CADENCE_V106_ACTIVE.json"),
+         sha256="4d6fc73e6c3f9568f4e5753f6cb72b078824683ab45adaf1bc2dae898d4273f7"),
+    dict(path=str(V106/"deployment-seal-receipt.json"),
+         sha256="ba20295b8a0954f6d52aeba4c540bef462a03d0be68c16d6339ea38295bda420"),
+    75,
+    dict(path=str(P75/"deployment-seal-receipt.json"),
+         sha256="5c8a787dd74ba23696d7b60ebd916c3382db2aed683290a77dc347fcd0a6dd20"),
+    73293577,
+)
 
 
 def interface_document():
@@ -113,51 +148,57 @@ def templates(parent, scope):
             "retry73794079_status.py":(HERE/"retry73794079_status.py").read_bytes()}
 
 
-def cycle(source):
-    code = lift(source, 105, 106)
+def cycle(source, before=105):
+    after = before + 1
+    code = lift(source, before, after)
     point = "                                    import hourly170_from_73794079_status"
     code = once(code, point, point + "\n"
-                "                                    if FAILED166_VERSION >= 106:\n"
+                f"                                    if FAILED166_VERSION >= {after}:\n"
                 "                                        import retry73794079_status as hourly170_from_73794079_status")
     point = "        hourly170_from_73794079_status.install(fleet,c.hourly170_from_73794079)"
-    code = once(code, point, '''        if FAILED166_VERSION >= 106:
+    code = once(code, point, f'''        if FAILED166_VERSION >= {after}:
             hourly170_from_73794079_status.install(fleet,c.hourly170_from_73794079,
                                                      getattr(c, "hourly170_retry_previous", None))
         else:
     '''+point)
     point = "                need(ready['hourly170_from_73794079_interface'] == hourly170_from_73794079_status.INTERFACE, 'unregistered private 170 receiver')"
     code = once(code, point,
-                "                key = 'hourly170_from_73794079_retry_interface' if FAILED166_VERSION >= 106 else 'hourly170_from_73794079_interface'\n"
+                f"                key = 'hourly170_from_73794079_retry_interface' if FAILED166_VERSION >= {after} else 'hourly170_from_73794079_interface'\n"
                 "                need(ready[key] == hourly170_from_73794079_status.INTERFACE, 'unregistered private 170 receiver')")
-    point = "modules.append(transition_v106)"
+    point = f"modules.append(transition_v{after})"
     match, = re.finditer(r"^( *)"+re.escape(point)+r"$",code,re.M)
     indent = match[1]
-    code = once(code, indent+point, indent+point+"\n"+indent+"modules.append(transition_v106.route.history)")
+    code = once(code, indent+point, indent+point+"\n"+indent+f"modules.append(transition_v{after}.route.history)")
     point = "    if FAILED166_VERSION >= 94 and len(sys.argv) == 4 and sys.argv[1] == '--enroll-170-from-73794079':"
-    code = once(code, point, point.replace(">= 94", ">= 106").replace("--enroll-170-from-73794079",
+    code = once(code, point, point.replace(">= 94", f">= {after}").replace("--enroll-170-from-73794079",
                  "--enroll-retry-170-from-73794079")+'''
         head = dict(path=str(Path(sys.argv[2])), sha256=sys.argv[3])
         os.umask(0o077)
         writer = bound(ROOT / f'FAILED166_CADENCE_V{FAILED166_VERSION}_ACTIVE.json')
         print(json.dumps(hourly170_from_73794079_status.enroll(globals(), head, writer)))
         return
-'''+point.replace("FAILED166_VERSION >= 94", "94 <= FAILED166_VERSION <= 105"))
+'''+point.replace("FAILED166_VERSION >= 94", f"94 <= FAILED166_VERSION <= {before}"))
     return code
 
 
-def writer(parent, scope):
-    active = read(ACTIVE)
+def writer(parent, scope, parents=ORIGINAL_PARENTS):
+    before = parents.writer_version
+    after = before + 1
+    active = read(parents.owner)
     ready = read(active["ready"])
-    need(ready["package"] == V105_SEAL and ready[PREFIX+"_interface"] == ORIGINAL
-         and ready["checkpoint169_73286733_interface"] and ready["publication167"]
-         and KEY not in ready, "different V105 roster")
+    need(ready["package"] == parents.writer_seal and ready[PREFIX+"_interface"] == ORIGINAL
+         and ready[parents.peer_field] and ready["publication167"]
+         and KEY not in ready, f"different V{before} roster")
     updates = templates(parent, scope)
     transition = (HERE/"retry73794079_transition.py").read_text()
-    for name, value in (("OWNER",ACTIVE),("PACKAGE",V105_SEAL),("READY",active["ready"]["sha256"])):
-        transition = once(transition, f"V105_{name} = None", f"V105_{name} = {value!r}")
-    updates["transition_v106.py"] = once(transition, "V105_SHA = V105_SEAL = None",
-        f"V105_SHA = {ACTIVE['sha256']!r}\nV105_SEAL = {V105_SEAL['sha256']!r}").encode()
-    updates["status_cycle.py"] = cycle(parent["status_cycle.py"][0].decode()).encode()
+    transition = re.sub(r"([vV])(105|106)(?!\d)", lambda match:
+                        match[1] + str(before if match[2] == '105' else after), transition)
+    for name, value in (("OWNER",parents.owner),("PACKAGE",parents.writer_seal),("READY",active["ready"]["sha256"])):
+        transition = once(transition, f"V{before}_{name} = None", f"V{before}_{name} = {value!r}")
+    transition = once(transition, f"V{before}_SHA = V{before}_SEAL = None",
+        f"V{before}_SHA = {parents.owner['sha256']!r}\nV{before}_SEAL = {parents.writer_seal['sha256']!r}")
+    updates[f"transition_v{after}.py"] = transition.encode()
+    updates["status_cycle.py"] = cycle(parent["status_cycle.py"][0].decode(),before).encode()
     old_transition = parent["transition_v94.py"][0].decode()
     updates["transition_v94.py"] = once(old_transition,
         '            need(row["native_terminal"] == route.gap.terminal(row["actor"]),"different next-hourly terminal")',
@@ -166,24 +207,24 @@ def writer(parent, scope):
                 retry.require_failed(row)
             else:
                 need(row["native_terminal"] == route.gap.terminal(row["actor"]),"different next-hourly terminal")''').encode()
-    cutover = re.sub(r"(cutover|[vV])(104|105)(?!\d)", lambda m:m[1]+str(int(m[2])+1), parent["cutover105.py"][0].decode())
+    cutover = re.sub(rf"(cutover|[vV])({before-1}|{before})(?!\d)", lambda m:m[1]+str(int(m[2])+1), parent[f"cutover{before}.py"][0].decode())
     old_ready = read(read(ready["old_owner"])["ready"])
-    cutover = once(cutover, old_ready["package"]["sha256"], V105_SEAL["sha256"])
-    cutover = once(cutover, ready["old_owner"]["sha256"], ACTIVE["sha256"])
-    updates["cutover106.py"] = cutover.encode()
+    cutover = once(cutover, old_ready["package"]["sha256"], parents.writer_seal["sha256"])
+    cutover = once(cutover, ready["old_owner"]["sha256"], parents.owner["sha256"])
+    updates[f"cutover{after}.py"] = cutover.encode()
     for name, count in (("full170_status.py",1),("cold170_status.py",5),("joint168_status.py",3)):
         original = parent[name][0].decode()
-        anchor = repr(V105.name)+")"
-        need(original.count(anchor) == count, "changed V105 allowlist in "+name)
-        updates[name] = original.replace(anchor, repr(V105.name)+", "+repr(V106.name)+")").encode()
+        anchor = repr(parents.writer().name)+")"
+        need(original.count(anchor) == count, f"changed V{before} allowlist in "+name)
+        updates[name] = original.replace(anchor, repr(parents.writer().name)+", "+repr(parents.writer(1).name)+")").encode()
     return updates
 
 
-def price(parent, scope, receiver, revision):
+def price(parent, scope, receiver, revision, parents=ORIGINAL_PARENTS):
     history = json.loads(parent["SOURCE.json"][0])
-    need(history[PREFIX+"_interface"] == ORIGINAL and history["checkpoint169_73286733_interface"]
-         and KEY not in history and history["closed_fourth_preparation"] and history["publication167"], "different P74 roster")
-    out = {name:(raw.replace(bytes(P74), bytes(P75)) if name.endswith(".py") else raw, mode)
+    need(history[PREFIX+"_interface"] == ORIGINAL and history[parents.peer_field]
+         and KEY not in history and history["closed_fourth_preparation"] and history["publication167"], "different epoch 170 price roster")
+    out = {name:(raw.replace(bytes(parents.price()), bytes(parents.price(1))) if name.endswith(".py") else raw, mode)
            for name,(raw,mode) in parent.items() if name not in {"SOURCE.json", "SHA256SUMS"}}
     raw, mode = out[ROSTER]
     body = once(raw.decode(), "def owner(core, fleet):\n    scope = core.bound(SCOPE)",
@@ -198,12 +239,14 @@ def price(parent, scope, receiver, revision):
     body = once(body, "interface=SCOPE,plan=actor", 'interface=actor["interface"],plan=actor')
     body = once(body, "def register(core, whole):", "def register_initial(core, whole):")
     adapter = (HERE/"retry73794079_price.py").read_text()
+    adapter = once(adapter, '"checkpoint_169_73286733_accounting"',
+                   f'"checkpoint_169_{parents.peer_bank}_accounting"')
     for key,value in (("RETRY_SCOPE",scope),("RETRY_RECEIVER",receiver),("FAILURE",DRAIN)):
         adapter = once(adapter,key+" = None",key+" = "+repr(value))
     out[ROSTER] = (body+"\n"+adapter).encode(),mode
     content, mode = out["after_stop.py"]
     out["after_stop.py"] = once(content.decode(), "next_slot_ops['receiver']", "next_slot_ops['selected_receiver']").encode(),mode
-    history.update(revision=revision, prior_shared_price=P74_SEAL)
+    history.update(revision=revision, prior_shared_price=parents.price_seal)
     history.update({KEY:scope, FAILURE_KEY:DRAIN, PREFIX+"_retry_receiver":receiver})
     out["SOURCE.json"] = (json.dumps(history,indent=2,sort_keys=True)+"\n").encode(),0o444
     return out
@@ -223,7 +266,7 @@ def plan(files, directory, destination):
                 dict(schema="jetstreamer-sealed-deployment-plan-v1", destination=str(destination), members=entries))
 
 
-def derive(stage, part, receiver_sha):
+def derive(stage, part, receiver_sha, parents=ORIGINAL_PARENTS):
     repo = HERE.parents[1]
     revision = git(repo,"rev-parse","HEAD").decode().strip()
     for name in TRACKED:
@@ -239,28 +282,28 @@ def derive(stage, part, receiver_sha):
         sha256=sha256((json.dumps(expected,indent=2)+"\n").encode()).hexdigest())
     if part != "preview":
         need(read(scope) == expected, "different persisted retry interface")
-    parent = read_package(V105,V105_SEAL["sha256"])
+    parent = read_package(parents.writer(),parents.writer_seal["sha256"])
     if part == "receiver":
         files = {name:(data,0o444) for name,data in templates(parent,scope).items()}
         return plan(files,stage,RECEIVER)
     if part == "writer":
-        updates = writer(parent,scope)
+        updates = writer(parent,scope,parents)
         files = {name:entry for name,entry in parent.items() if name!="SHA256SUMS"}
         for name,data in updates.items():
             files[name] = data,parent.get(name,(None,0o444))[1]
-        files["SOURCE.json"] = (json.dumps(dict(source_commit=revision, preceding_package=V105_SEAL,
-            preceding_writer=ACTIVE, interface=scope, prior_drain=DRAIN, changed=sorted(updates)),indent=2)+"\n").encode(),0o444
-        return plan(files,stage,V106)
+        files["SOURCE.json"] = (json.dumps(dict(source_commit=revision, preceding_package=parents.writer_seal,
+            preceding_writer=parents.owner, interface=scope, prior_drain=DRAIN, changed=sorted(updates)),indent=2)+"\n").encode(),0o444
+        return plan(files,stage,parents.writer(1))
     receiver = dict(path=str(RECEIVER/"deployment-seal-receipt.json"), sha256=receiver_sha)
-    pricer = read_package(P74,P74_SEAL["sha256"])
+    pricer = read_package(parents.price(),parents.price_seal["sha256"])
     if part == "price":
         need(set(read_package(RECEIVER,receiver_sha)) == set(templates(parent,scope)), "wrong sealed retry receiver")
-        return plan(price(pricer,scope,receiver,revision),stage,P75)
-    outputs = writer(parent,scope) | {name:raw for name,(raw,_) in price(pricer,scope,receiver,revision).items()}
+        return plan(price(pricer,scope,receiver,revision,parents),stage,parents.price(1))
+    outputs = writer(parent,scope,parents) | {name:raw for name,(raw,_) in price(pricer,scope,receiver,revision,parents).items()}
     for name,raw in outputs.items():
         if name.endswith(".py"):
             ast.parse(raw,filename=name)
-    return dict(interface=scope, prospective_writer=str(V106), prospective_price=str(P75), members=len(outputs))
+    return dict(interface=scope, prospective_writer=str(parents.writer(1)), prospective_price=str(parents.price(1)), members=len(outputs))
 
 
 if __name__ == "__main__":
@@ -268,7 +311,8 @@ if __name__ == "__main__":
     parser.add_argument("part",choices=("preview","interface","receiver","writer","price"))
     parser.add_argument("--stage",type=Path)
     parser.add_argument("--receiver-sha256")
+    parser.add_argument("--after-live169",action="store_true")
     args = parser.parse_args()
     need(args.part in ("preview","interface") or args.stage and args.stage.is_absolute(), "absolute stage required")
     need(args.part != "price" or args.receiver_sha256, "sealed receiver SHA required")
-    print(json.dumps(derive(args.stage,args.part,args.receiver_sha256),indent=2))
+    print(json.dumps(derive(args.stage,args.part,args.receiver_sha256,LIVE_PARENTS if args.after_live169 else ORIGINAL_PARENTS),indent=2))
