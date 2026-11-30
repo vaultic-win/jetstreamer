@@ -10,6 +10,7 @@ import subprocess
 
 BASE = Path("/var/lib/jetstreamer/horizon_runtime_data/epoch143-fifth-hourly-20261129-v1")
 STAGE = BASE/"parent-build-v1"
+IMAGE = STAGE/"compiler.ext4"
 SCOPE = Path(__file__).with_name("compiler143_registration.json")
 PATTERN = re.compile(r"horizon-143-fifth-parent-([1-9][0-9]+)\.service")
 REVISION = "f102442c36d16d8b828aacf0544bf391bb678acd"
@@ -18,6 +19,7 @@ RAM = 6 << 30
 CPU = 1_000_000
 LIMIT = 7200
 WORKSPACE = 6 << 30
+SERIAL = Path("/run/lock/horizon-epoch140-suffix-compiler.lock")
 INPUTS = dict(bootstrap="4be50f49c0f6599bafa8ee436f174ede508673615c57364a29501a4a8f176f12",
               predecessor="d6b85b99688895600620310d031018c1843e897bfc1f5cb3ff1e3710251abc04",
               worker="2cca500106d274ebfbbc8c5bfa0e6e8343cd5e41003f9e82c93282800732d8c8")
@@ -90,7 +92,7 @@ def unit_identity(unit, native, bound, ticket, scope):
          and args[-4:]==["--","/bin/bash",scope["script"]["path"],bound["booking"]["path"]],
          "wrong native compiler launch")
     limits=dict(s.split("=",1) for s in ticket["limits"])
-    need(len(limits)==len(ticket["limits"]) and 0<int(limits["RuntimeMaxSec"])<=LIMIT and
+    need(len(limits)==len(ticket["limits"]) and 0<int(limits["RuntimeMaxSec"])==ticket["runtime_seconds"]<=LIMIT and
          limits["CPUQuota"]=="100%" and limits["MemoryMax"]=="6G" and limits["MemorySwapMax"]=="0"
          and limits["CPUQuotaPeriodSec"]=="100ms" and limits["TasksMax"]=="256","wrong compiler ticket limits")
     raw=int(run("/usr/bin/busctl","get-property","org.freedesktop.systemd1",
@@ -134,6 +136,10 @@ def current():
                      b"/bin/bash",os.fsencode(scope["script"]["path"]),os.fsencode(bound["booking"]["path"]),b""]
                  and proc.joinpath("cgroup").read_text().strip()=="0::"+group and
                  str(pid) in (cg/"cgroup.procs").read_text().split(), "compiler executable or cgroup changed")
+            need(bound["compiler_lock_fd"]==8 and (proc/"fd/8").samefile(SERIAL) and
+                 re.search(r"^lock:\s+\d+: FLOCK\s+ADVISORY\s+WRITE\s",(proc/"fdinfo/8").read_text(),re.M) and
+                 (proc/"root"/scope["script"]["path"].lstrip("/")).samefile(scope["script"]["path"]) and
+                 (proc/"fd/255").samefile(scope["script"]["path"]),"compiler lost its exclusive lock or sealed script")
             return int((proc/"stat").read_text().rsplit(") ",1)[1].split()[19])
         start=identity()
         boot=Path("/proc/sys/kernel/random/boot_id").read_text().strip()
@@ -141,7 +147,7 @@ def current():
              (cg/"cpu.max").read_text().strip()=="100000 100000" and (cg/"memory.max").read_text().strip()==str(RAM)
              and (cg/"memory.swap.max").read_text().strip()=="0" and (cg/"pids.max").read_text().strip()=="256",
              "different compiler process start or hard subtree limits")
-        image=STAGE/"compiler.ext4"
+        image=IMAGE
         st=image.lstat()
         identity_string=f"{st.st_dev}:{st.st_ino}:{st.st_size}:{st.st_uid}:{stat.S_IMODE(st.st_mode):o}:{st.st_nlink}"
         need(image.resolve()==image and stat.S_ISREG(st.st_mode) and st.st_uid==0 and stat.S_IMODE(st.st_mode)==0o600

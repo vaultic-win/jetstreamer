@@ -33,6 +33,7 @@ def qualification(candidate, scope, quote):
     args[-2]=scope["script"]["path"]
     ticket=dict(ticket,argv=args,operator_seal=scope['operator'])
     seconds=int(next(s.split("=",1)[1] for s in ticket["limits"] if s.startswith("RuntimeMaxSec=")))
+    ticket["runtime_seconds"]=seconds
     identify=with_globals(api["unit_identity"],run=lambda *args:f"t {seconds*1_000_000}")
     pid,iid,group=identify(unit,native,snapshot,ticket,scope)
     fixture=dict(unit=unit,invocation_id=iid,pid=pid,boot_id="fixture",start_ticks=42,

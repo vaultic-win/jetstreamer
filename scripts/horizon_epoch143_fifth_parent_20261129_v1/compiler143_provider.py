@@ -102,6 +102,31 @@ def deploy(prior,scope,rev,scratch,expected=None):
     return package,values
 
 
+def exercise(parent,scope,rev,scratch,owner,*,smoke=False):
+    candidate,values=deploy(parent,scope,rev,scratch)
+    quote=invoke(candidate,"whole_roster")
+    need(quote["fifth143_compiler_accounting"]==dict(active=False,owner=None,resource_credit_bytes=0)
+         and quote["package"]==candidate and quote["writer"]==owner and quote["fleet"]==head()
+         and quote["fourth_hourly_143_accounting"]["owner"]["iid"]=="379ae43bb99f4d03bdd925547a831ab5",
+         "wrong ordinary no-compiler census")
+    priced=runpy.run_path(str(Path(candidate["path"]).with_name("compiler143_census.py")))["reservation"](quote,7200)
+    if not smoke:
+        compiler_root=Path(scope["operator"]["path"]).parent
+        operator=runpy.run_path(str(compiler_root/"book.py"))
+        op_api=runpy.run_path(str(operator["PRICER"]/"stage.py"))
+        source_checkout=Path(read(frozen(operator["STAGE"]/"attempt-1796019083046421616/BOOKING.json"))["source"])
+        operator["verify_source"](op_api,source_checkout)
+        latest=operator["funding"](op_api,7200)
+        need(latest["package"]==candidate and latest["operator"]==scope["operator"]
+             and latest["writer"]==owner and latest["room"]["seconds"]==7200,"registered operator quote did not reach the candidate")
+        priced=latest["room"]
+    test=runpy.run_path(str(HERE/"test_compiler143_census.py"))["qualification"](candidate,scope,quote)
+    result=dict(source=rev,isolated=True,smoke=smoke,production_started=False,
+                parent=parent,owner=owner,scope=scope,fixture_package=candidate,members=values,checks=test,
+                fleet=quote["fleet"],room=priced,running=quote["base_169"]["native"]["observed_actors"])
+    return result
+
+
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument("mode",choices=("smoke","qualify","issue"))
@@ -119,17 +144,7 @@ def main():
         subprocess.run(["mount","--make-rprivate","/"],check=True)
         subprocess.run(["mount","-t","tmpfs","-o","size=96M,noswap,nodev,nosuid,mode=0700","tmpfs",str(scratch)],check=True)
         overlay(scratch,pdir.parent)
-        candidate,values=deploy(parent,scope,rev,scratch)
-        quote=invoke(candidate,"whole_roster")
-        need(quote["fifth143_compiler_accounting"]==dict(active=False,owner=None,resource_credit_bytes=0)
-             and quote["package"]==candidate and quote["writer"]==owner and quote["fleet"]==head()
-             and quote["fourth_hourly_143_accounting"]["owner"]["iid"]=="379ae43bb99f4d03bdd925547a831ab5",
-             "wrong ordinary no-compiler census")
-        priced=runpy.run_path(str(Path(candidate["path"]).with_name("compiler143_census.py")))["reservation"](quote,7200)
-        test=runpy.run_path(str(HERE/"test_compiler143_census.py"))["qualification"](candidate,scope,quote)
-        result=dict(source=rev,isolated=True,smoke=a.mode=="smoke",production_started=False,
-                    parent=parent,owner=owner,scope=scope,fixture_package=candidate,members=values,checks=test,
-                    fleet=quote["fleet"],room=priced,running=quote["base_169"]["native"]["observed_actors"])
+        result=exercise(parent,scope,rev,scratch,owner,smoke=a.mode=="smoke")
         if a.mode=="smoke":
             result.pop("members")
             return result

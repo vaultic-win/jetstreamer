@@ -15,7 +15,7 @@ source=$(jq -er .source "$descriptor")
 [[ "$unit" =~ ^horizon-143-fifth-parent-[0-9]+\.service$ ]]
 [[ "$revision" == f102442c36d16d8b828aacf0544bf391bb678acd ]]
 cg="/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)"
-[[ "$cg" == "/sys/fs/cgroup/horizonaudit.slice/$unit" ]]
+[[ "$cg" == "/sys/fs/cgroup/system.slice/$unit" ]]
 [[ $(cat "$cg/cpu.max") == '100000 100000' && $(cat "$cg/memory.max") == 6442450944 ]]
 [[ $(cat "$cg/memory.swap.max") == 0 && $(cat "$cg/pids.max") == 256 ]]
 [[ $(readlink /proc/self/ns/mnt) != "$(readlink /proc/1/ns/mnt)" ]]
@@ -30,6 +30,13 @@ done
 jq -e --arg iid "$INVOCATION_ID" --arg pid "$$" --arg unit "$unit" --arg script "$script" \
     '.native.InvocationID==$iid and .native.MainPID==$pid and .native.Id==$unit and .script.path==$script and .pidfd_bound and .unit_reference_held' \
     "$attempt_dir/NATIVE_BOUND.json" >/dev/null
+operator=${script%/*}/deployment-seal-receipt.json
+boot=$(cat /proc/sys/kernel/random/boot_id)
+start_ticks=$(awk '{print $22}' "/proc/$$/stat")
+jq -e --arg boot "$boot" --argjson start "$start_ticks" --arg operator "$operator" --slurpfile booking "$descriptor" \
+    '.boot_id==$boot and .start_ticks==$start and .operator_seal==$booking[0].operator_seal and .operator_seal.path==$operator' \
+    "$attempt_dir/NATIVE_BOUND.json" >/dev/null
+[[ $(sha256sum "$operator" | cut -d' ' -f1) == "$(jq -er .operator_seal.sha256 "$descriptor")" ]]
 [[ $(sha256sum "$descriptor" | cut -d' ' -f1) == "$(jq -er .booking.sha256 "$attempt_dir/NATIVE_BOUND.json")" ]]
 [[ $(sha256sum "$script" | cut -d' ' -f1) == "$(jq -er .script.sha256 "$attempt_dir/NATIVE_BOUND.json")" ]]
 [[ $(stat -c '%d:%i:%s:%u:%a:%h' "$image") == "$(jq -er .image_identity "$descriptor")" ]]

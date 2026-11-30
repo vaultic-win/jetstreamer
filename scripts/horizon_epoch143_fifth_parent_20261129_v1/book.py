@@ -11,13 +11,12 @@ import runpy
 import select
 import stat
 import subprocess
-import tempfile
 import time
 
 
 RT = Path('/var/lib/jetstreamer/horizon_runtime_data')
 SCOPE = RT / 'epoch143-fifth-hourly-20261129-v1'
-OP = SCOPE / 'parent-operator-v6'
+OP = SCOPE / 'parent-operator-v7'
 STAGE = SCOPE / 'parent-build-v1'
 PRICER = RT / 'epoch169-from-73286733-20261129-v1/input-operator-v1'
 SERIAL = Path('/run/lock/horizon-epoch140-suffix-compiler.lock')
@@ -25,7 +24,9 @@ REVISION = 'f102442c36d16d8b828aacf0544bf391bb678acd'
 G = 1 << 30
 M = 1 << 20
 DISK, RETAINED, RAM, CPU = 6 * G, 256 * M, 6 * G, 1_000_000
-MAX_SLICE = 25 * 60
+MAX_SLICE = 2 * 60 * 60
+UNIT_FORMAT = "horizon-143-fifth-parent-{}.service"
+IMAGE = STAGE / 'compiler.ext4'
 UNIT = re.compile(r'horizon-143-fifth-parent-[0-9]+\.service')
 PROPS = ('Id', 'InvocationID', 'ActiveState', 'SubState', 'MainPID', 'ControlPID', 'ExecMainPID',
          'ExecMainCode', 'ExecMainStatus', 'Result', 'ExecMainStartTimestampMonotonic',
@@ -74,26 +75,9 @@ def image_identity(image):
     return f'{s.st_dev}:{s.st_ino}:{s.st_size}:{s.st_uid}:{stat.S_IMODE(s.st_mode):o}:{s.st_nlink}'
 
 
-def funding(api, disk_new):
-    helper = runpy.run_path(str(Path(__file__).with_name('compiler_funding.py')))
-    roster, room = helper['current'](api, disk_new)
-    caps = dict(home=0, already_reserved_home=disk_new + RETAINED, ram=RAM, cpu=CPU)
-    margins = dict(home=room['available_for_input'], ram=room['ram_after_other_bookings'] - RAM,
-                   cpu=room['cpu_after_other_bookings'] - CPU)
-    return dict(roster=roster, room=room, caps=caps, margins=margins,
-                fits=min(margins.values()) >= 0)
-
-
-def runtime(api, price, handoff_unix=None):
-    timer = api['read'](price['room']['fleet'])['sole_next_timer']
-    state = props(timer, ('Id', 'ActiveState', 'NextElapseUSecRealtime'))
-    need(state['Id'] == timer and state['ActiveState'] == 'active', 'the accepted cadence is unavailable')
-    due = int(run('date', '-u', '-d', state['NextElapseUSecRealtime'], '+%s'))
-    if handoff_unix is not None:
-        due = min(due, handoff_unix)
-    seconds = min(MAX_SLICE, int(due - time.time()) - 60)
-    need(seconds >= 180, 'insufficient build time before the handoff or cadence')
-    return seconds
+def funding(api, seconds):
+    helper = runpy.run_path(str(OP / 'compiler_funding.py'))
+    return helper['current'](api, OP, seconds)
 
 
 def existing(api):
@@ -116,46 +100,19 @@ def existing(api):
     return None
 
 
-def book(api, source, inputs, price, handoff_unix=None):
+def book(api, source, inputs, price, seconds, operator):
     import dbus
 
     save, ref = api['save'], api['ref']
     need(price['fits'], 'serial build does not fit the current roster')
-    runtime(api, price, handoff_unix)
-    STAGE.mkdir(mode=0o700, exist_ok=True)
-    s = STAGE.lstat()
-    need(STAGE.resolve() == STAGE and s.st_uid == 0 and stat.S_IMODE(s.st_mode) == 0o700
-         and s.st_dev == Path('/home/sol').stat().st_dev, 'wrong HOME build scope')
-    (STAGE / 'work').mkdir(mode=0o700, exist_ok=True)
-    image = STAGE / 'compiler.ext4'
-    if not image.exists():
-        with tempfile.NamedTemporaryFile(dir=STAGE, prefix='.compiler-', delete=False) as file:
-            temporary = Path(file.name)
-        try:
-            with temporary.open('r+b') as file:
-                os.posix_fallocate(file.fileno(), 0, DISK)
-            run('mkfs.ext4', '-q', '-E', 'nodiscard,lazy_itable_init=0,lazy_journal_init=0', str(temporary))
-            with temporary.open('rb') as file:
-                os.fsync(file.fileno())
-            os.replace(temporary, image)
-            fd = os.open(STAGE, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(fd)
-            finally:
-                os.close(fd)
-        finally:
-            temporary.unlink(missing_ok=True)
+    image = IMAGE
     identity = image_identity(image)
-    latest = funding(api, 0)
-    need(latest['fits'] and (latest['room']['fleet'], latest['room']['provider'], latest['room']['writer'])
-         == (price['room']['fleet'], price['room']['provider'], price['room']['writer']), 'build room changed during provisioning')
     stamp = str(time.time_ns())
     directory = STAGE / ('attempt-' + stamp)
     directory.mkdir(mode=0o700)
     output = directory / 'output'
     output.mkdir(mode=0o700)
-    unit = f'horizon-143-fifth-parent-{stamp}.service'
-    seconds = runtime(api, latest, handoff_unix)
+    unit = UNIT_FORMAT.format(stamp)
     script = OP / 'build.sh'
     limits = ('Restart=no', f'RuntimeMaxSec={seconds}', 'TimeoutStopSec=25', 'MemoryMax=6G',
               'MemorySwapMax=0', 'CPUQuota=100%', 'CPUQuotaPeriodSec=100ms', 'TasksMax=256',
@@ -163,13 +120,12 @@ def book(api, source, inputs, price, handoff_unix=None):
               'ProtectHome=read-only', 'NoNewPrivileges=yes', 'UMask=0077', 'LimitCORE=0',
               f'ReadWritePaths={image} {output}')
     before = save(directory / 'ROSTER_BEFORE_PROVISION.json', price)
-    after = save(directory / 'ROSTER_BEFORE_START.json', latest)
     booking = directory / 'BOOKING.json'
-    argv = ['systemd-run', '--quiet', '--service-type=exec', '--slice=horizonaudit.slice', '--unit='+unit,
+    argv = ['systemd-run', '--quiet', '--service-type=exec', '--slice=system.slice', '--unit='+unit,
             *['--property='+value for value in limits], '--', '/bin/bash', str(script), str(booking)]
     ticket = save(booking, dict(unit=unit, revision=REVISION, source=str(source), inputs=inputs, argv=argv,
-                               limits=limits, image_identity=identity, roster_before=before, roster_after=after,
-                               planned_handoff_unix=handoff_unix))
+                               limits=limits, image_identity=identity, roster_before=before, operator_seal=operator,
+                               runtime_seconds=seconds))
     manager_bus = dbus.SystemBus(private=True)
     manager = dbus.Interface(manager_bus.get_object('org.freedesktop.systemd1', '/org/freedesktop/systemd1'),
                              'org.freedesktop.systemd1.Manager')
@@ -181,15 +137,32 @@ def book(api, source, inputs, price, handoff_unix=None):
         need(pid > 1 and native['Id'] == unit and native['ActiveState'] == 'active'
              and native['ExecMainPID'] == str(pid) and native['MemoryMax'] == str(RAM)
              and native['CPUQuotaPerSecUSec'] == '1s' and native['MemorySwapMax'] == '0'
-             and native['ControlGroup'] == '/horizonaudit.slice/' + unit
+             and native['ControlGroup'] == '/system.slice/' + unit
              and re.fullmatch('[0-9a-f]{32}', native['InvocationID']), 'wrong native compiler invocation')
         pidfd = os.pidfd_open(pid)
         try:
             need(not select.select([pidfd], [], [], 0)[0]
                  and props(unit, ('InvocationID', 'MainPID')) == {key: native[key] for key in ('InvocationID', 'MainPID')},
                  'compiler main process changed')
+            proc = Path('/proc') / str(pid)
+            start_ticks = int((proc / 'stat').read_text().rsplit(') ', 1)[1].split()[19])
+            boot_id = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+            need((proc / 'cmdline').read_bytes().split(b'\0') ==
+                 [b'/bin/bash', os.fsencode(script), os.fsencode(booking), b''] and
+                 (proc / 'exe').samefile('/bin/bash') and
+                 (proc / 'cgroup').read_text().strip() == '0::/system.slice/' + unit and
+                 not select.select([pidfd], [], [], 0)[0], 'unbound compiler executable or invocation')
+            for _ in range(50):
+                lock_fd = proc / 'fd/8'
+                if (lock_fd.exists() and lock_fd.samefile(SERIAL) and
+                        re.search(r'^lock:\s+\d+: FLOCK\s+ADVISORY\s+WRITE\s', (proc / 'fdinfo/8').read_text(), re.M)):
+                    break
+                need(not select.select([pidfd], [], [], 0.1)[0], 'compiler exited before locking its reservation')
+            else:
+                raise ValueError('compiler does not hold its exclusive reservation')
             armed = save(directory / 'NATIVE_BOUND.json', dict(native=native, booking=ticket, script=ref(script),
-                          pidfd_bound=True, unit_reference_held=True))
+                          pidfd_bound=True, unit_reference_held=True, boot_id=boot_id,
+                          start_ticks=start_ticks, operator_seal=operator, compiler_lock_fd=8))
         except BaseException:
             os.close(pidfd)
             raise
@@ -217,7 +190,7 @@ def finish(api, active):
              and all(original[key] == native[key] for key in ('Id', 'InvocationID', 'ExecMainPID', 'ExecMainStartTimestampMonotonic'))
              and int(native['ExecMainExitTimestampMonotonic']) > int(original['ExecMainStartTimestampMonotonic']),
              'compiler terminal is absent or belongs to a different invocation')
-        image_identity(STAGE / 'compiler.ext4')
+        image_identity(IMAGE)
         success = native['Result'] == 'success' and native['ExecMainCode'] == '1' and native['ExecMainStatus'] == '0'
         output = directory / 'output'
         artifact = None
@@ -242,12 +215,23 @@ def finish(api, active):
                 bus.close()
 
 
+def enroll(api, source, inputs, seconds, operator):
+    with api['LOCK'].open('rb') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        prior = existing(api)
+        if prior:
+            return prior, None
+        with SERIAL.open('rb') as serial:
+            fcntl.flock(serial, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        price = funding(api, seconds)
+        return None, book(api, source, inputs, price, seconds, operator)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=('quote', 'book'))
     parser.add_argument('source', type=Path)
-    parser.add_argument('--handoff-unix', type=int, metavar='TIME',
-                        help='end compilation a minute before this planned registration handoff (Unix seconds)')
+    parser.add_argument('--seconds', type=int, default=MAX_SLICE, help='maximum native runtime (180–7200 seconds)')
     opts = parser.parse_args()
     os.umask(0o077)
     need(os.geteuid() == 0 and Path(__file__).resolve() == OP / 'book.py', 'use the sealed Root operator')
@@ -258,30 +242,19 @@ def main():
     api = runpy.run_path(str(path))
     need(api['package'](PRICER)['sha256'] == '928302f392d525b952d3faf7e7f9645933d9f5da0b44faaa855710f5828f335b',
          'different pricing operator seal')
-    api['package'](OP)
+    operator = api['package'](OP)
+    need(180 <= opts.seconds <= MAX_SLICE, 'runtime must be between three minutes and two hours')
     inputs = verify_source(api, opts.source)
-    with api['LOCK'].open('rb') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        image = STAGE / 'compiler.ext4'
-        if image.exists():
-            image_identity(image)
-        price = funding(api, 0 if image.exists() else DISK)
-        summary = {key: price[key] for key in ('fits', 'caps', 'margins', 'room')}
-        if opts.handoff_unix is not None:
-            summary['maximum_slice_seconds'] = runtime(api, price, opts.handoff_unix)
-        print(json.dumps(summary), flush=True)
-        if opts.action == 'quote':
-            return
-        prior = existing(api)
-        if prior:
-            print(json.dumps(dict(qualified=prior)), flush=True)
-            return
-        with SERIAL.open('rb') as serial:
-            fcntl.flock(serial, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        active = book(api, opts.source, inputs, price, opts.handoff_unix)
-        # The current roster has no compiler member. Hold its issuance lock until
-        # this bounded slice drains, with the runtime cutoff ahead of the observer.
-        print(json.dumps(dict(terminal=finish(api, active))), flush=True)
+    if opts.action == 'quote':
+        print(json.dumps(funding(api, opts.seconds)), flush=True)
+        return
+    prior, active = enroll(api, opts.source, inputs, opts.seconds, operator)
+    if prior:
+        print(json.dumps(dict(qualified=prior)), flush=True)
+        return
+    # PID1 enforces the lifetime. The child holds the exclusive compiler lock
+    # and every subsequent operation can now recognize its authenticated owner.
+    print(json.dumps(dict(terminal=finish(api, active))), flush=True)
 
 
 if __name__ == '__main__':
