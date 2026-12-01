@@ -87,6 +87,16 @@ def writer(files, old, target, number, owner, active, ready, revision, c):
     changes["status_cycle.py"] = after_line(one(cycle, modules, keep), keep, [
         f"if FAILED166_VERSION >= {number+1}:", f"    import {name}_bindings",
         "    "+modules.replace(prev+"_bindings", name+"_bindings")])
+    if number == 146 and ready.get("saved_sample_recovery"):
+        module = f"transition_v{number}.py"
+        anchor = '    need(checked(head) == fleet, "different predecessor fleet for terminal recovery")'
+        changes[module] = one(source(module), anchor,
+            '    recovered_at = checked(sample)["recorded_at_utc"]\n'
+            '    if fleet["sampled_at_utc"] >= recovered_at:\n'
+            '        need(fleet["sampled_at_utc"] != recovered_at or fleet["observer"] == sample,\n'
+            '             "different committed observer for terminal recovery")\n'
+            '        return prior.native_assignments(fleet)\n'
+            + anchor)
     transition_name = f"transition_v{number+1}.py"
     next_transition = transition(files, c, number, owner, ready["package"], active["ready"]["sha256"])
     peer170 = "checkpoint162_peer170.py"
