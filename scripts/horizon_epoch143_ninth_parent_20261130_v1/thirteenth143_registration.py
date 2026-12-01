@@ -161,7 +161,8 @@ def qualify(current, rev):
     checked = writer_checks(writer, owner, version + 1, static, fixture=True)
     need(checked["fleet"] == fleet, "cadence turned over during qualification")
     isolated = exercise(scratch, save(scratch / "THIRTEENTH_HANDOFF.json", checked["handoff"]), active["new"],
-                        Path(ready["package"]["path"]).parent, Path(writer["path"]).parent, LOCK, fleet)
+                        Path(ready["package"]["path"]).parent, Path(writer["path"]).parent, LOCK, fleet,
+                        cutover_timeout=150)
     need(isolated["exact_cli_exit"] == 0 and isolated["fixture_lock_transferred"] and not isolated["production_lock_transferred"]
          and isolated["source_clock"] == isolated["end_clock"], "private cutover failed to preserve clock or incumbents")
     endpoints, handoff = isolated["endpoints"], checked["handoff"]
