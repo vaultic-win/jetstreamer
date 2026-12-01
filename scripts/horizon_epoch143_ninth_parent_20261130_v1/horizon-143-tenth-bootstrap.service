@@ -1,0 +1,11 @@
+[Unit]
+Description=Restore the verified epoch 143 snapshot at slot 61832751
+ConditionPathExists=/var/lib/jetstreamer/horizon_runtime_data/epoch143-tenth-input-20261201-v1/NINTH_PREFIX_ACCEPTANCE.json
+ConditionPathExists=/var/lib/jetstreamer/horizon_runtime_data/epoch143-tenth-input-20261201-v1/GENERATION_PINNED_PAIR.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon_runtime_data/epoch143-tenth-input-20261201-v1/VERIFIED_BOOTSTRAP.json
+
+[Service]
+Type=oneshot
+UMask=0077
+TimeoutStartSec=15min
+ExecStart=/usr/bin/python3 -B -E -s /var/lib/jetstreamer/horizon_runtime_data/epoch143-tenth-input-20261201-v1/controller-source/scripts/horizon_epoch143_ninth_parent_20261130_v1/tenth143_inputs.py restore
