@@ -327,6 +327,8 @@ impl HistoricalReplay {
         let checkpoint_slots = {
             let mut slots = checkpoint_slots;
             slots.insert(crate::called_program_demotion::DIVERGENT_SLOT);
+            #[cfg(feature = "epoch229-hourly-transaction-demotion-qualification")]
+            slots.insert(crate::called_program_demotion::DIVERGENT_SLOT - 1);
             slots
         };
         let diagnostic_warmup_target = bounded_epoch223_warmup_target(

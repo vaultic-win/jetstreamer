@@ -53,6 +53,7 @@ fn hex_prefix(bytes: &[u8], take: usize) -> String {
 fn main() {
     const EPOCH229: &str = "CARGO_FEATURE_EPOCH229_CHECKPOINT_CONTINUATION_DIAGNOSTIC";
     const EPOCH231: &str = "CARGO_FEATURE_EPOCH231_CHECKPOINT_CONTINUATION_DIAGNOSTIC";
+    const EPOCH229_HOURLY: &str = "CARGO_FEATURE_EPOCH229_HOURLY_TRANSACTION_DEMOTION_QUALIFICATION";
     const EPOCH230_VOTE_BOUNDARY: &str =
         "CARGO_FEATURE_EPOCH230_VOTE_BOUNDARY_DEMOTION_QUALIFICATION";
     for (feature, scope) in [
@@ -61,6 +62,7 @@ fn main() {
             "epoch 141 hourly original entries",
         ),
         (EPOCH229, "epoch 229 continuation"),
+        (EPOCH229_HOURLY, "epoch 229 hourly transaction demotion"),
         (EPOCH231, "epoch 231–232 continuation"),
         (EPOCH230_VOTE_BOUNDARY, "epoch 230 vote boundary"),
     ] {
@@ -87,6 +89,7 @@ fn main() {
     if env::var_os("CARGO_FEATURE_EPOCH229_CALLED_PROGRAM_DEMOTION_QUALIFICATION").is_some()
         || env::var_os("CARGO_FEATURE_EPOCH230_CALLED_PROGRAM_DEMOTION_QUALIFICATION").is_some()
         || env::var_os("CARGO_FEATURE_EPOCH231_CALLED_PROGRAM_DEMOTION_QUALIFICATION").is_some()
+        || env::var_os(EPOCH229_HOURLY).is_some()
         || env::var_os(EPOCH230_VOTE_BOUNDARY).is_some()
     {
         println!("cargo:rustc-cfg=called_program_demotion_replay");

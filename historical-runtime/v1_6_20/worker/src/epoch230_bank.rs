@@ -212,3 +212,174 @@ fn upgradeable_loader_preserves_the_epoch230_program_write_lock() {
         writable
     );
 }
+
+#[cfg(feature = "epoch229-hourly-transaction-demotion")]
+#[test]
+fn later_hourly_demotion_preserves_the_exact_signed_message_and_other_locks() {
+    use crate::epoch229_profile::find_hourly_transaction;
+    use solana_sdk::message::epoch229_hourly_demotion::{
+        with_signed_message, FOURTH_SLOT, FOURTH_WIRE, LATER_SLOT, LATER_WIRE, SLOT, THIRD_SLOT,
+        THIRD_WIRE,
+    };
+
+    for &(slot, expected_wire, signature) in &[
+        (
+            LATER_SLOT,
+            LATER_WIRE,
+            "23HWz5n5NcPbm2UCvktA1QmXu1n6KbBPJKR8ScrKCgsE25h3h4HgdDZWwT2frGCZjasfhDNoQY2XGgXM8Lmap6KP",
+        ),
+        (
+            THIRD_SLOT,
+            THIRD_WIRE,
+            "31L3zPNKCaFEUg7hXG9mCpiApNJ7hejtdviuzi2JY453dxkstFGEH1gP7geqcsscKspw7mQQJxq66V3FCo3BhT6W",
+        ),
+        (
+            FOURTH_SLOT,
+            FOURTH_WIRE,
+            "38gRKYLXr6hDJUwW62KHLSko1Ej6hKqSsnUh4VZkqdaPGpTPSRfNYbgEckHuEUrwGrqpDTpYSJmuXkDyLcdZgZ8M",
+        ),
+    ] {
+        let wire = expected_wire.to_vec();
+        let tx: Transaction = bincode::deserialize(&wire).unwrap();
+        tx.verify().unwrap();
+        assert_eq!(bincode::serialize(&tx).unwrap(), wire);
+        assert_eq!(tx.signatures[0].to_string(), signature);
+        assert_eq!(find_hourly_transaction(slot, &[wire.clone()], &[tx.clone()]).unwrap(), Some(0));
+        assert!(find_hourly_transaction(SLOT, &[wire.clone()], &[tx.clone()]).is_err());
+        assert!(find_hourly_transaction(slot, &[wire.clone(), wire.clone()], &[tx.clone(), tx.clone()]).is_err());
+
+        let mut altered = wire.clone();
+        altered[1] ^= 1;
+        let bad_signature: Transaction = bincode::deserialize(&altered).unwrap();
+        assert!(find_hourly_transaction(slot, &[altered], &[bad_signature]).is_err());
+        assert!(with_signed_message(SLOT, &wire, &tx.message, || unreachable!()).is_err());
+
+        let normal = tx.message.clone();
+        let before: Vec<_> = (0..normal.account_keys.len()).map(|index| normal.is_writable(index, true)).collect();
+        assert!(before[3]);
+        assert_eq!(normal.program_index(1), Some(3));
+        with_signed_message(slot, &wire, &tx.message, || {
+            for (index, was_writable) in before.iter().enumerate() {
+                assert_eq!(tx.message.is_writable(index, true), *was_writable && index != 3);
+                assert_eq!(normal.is_writable(index, true), *was_writable);
+            }
+        }).unwrap();
+        assert!(tx.message.is_writable(3, true));
+    }
+}
+
+#[cfg(feature = "epoch229-hourly-transaction-demotion")]
+#[test]
+fn hourly_demotion_is_bound_to_one_signed_transaction_and_one_native_program_lock() {
+    use crate::epoch229_profile::find_hourly_transaction;
+    use solana_sdk::message::epoch229_hourly_demotion::{with_signed_message, SLOT, WIRE};
+
+    let tx: Transaction = bincode::deserialize(&WIRE[..]).unwrap();
+    tx.verify().unwrap();
+    assert_eq!(bincode::serialize(&tx).unwrap().as_slice(), &WIRE[..]);
+    assert_eq!(
+        tx.signatures[0].to_string(),
+        "5BaQ6jtHEdNmqiiA7wnGT747yxSLVU5xhiPcN8LJ99D9YQf5eVkXYJ53SP1CQJ7Lb2L51YTz5YMjRh6GsVEuXyTy"
+    );
+    let msg = &tx.message;
+    let program_index = 3;
+    let token = msg.account_keys[program_index];
+    assert_eq!(
+        token.to_string(),
+        "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+    );
+    assert_eq!(msg.program_index(1), Some(program_index));
+    assert_eq!(msg.instructions[1].data[0], 3);
+    let wire = WIRE.to_vec();
+    for &slot in &[SLOT - 1, SLOT + 1] {
+        assert!(find_hourly_transaction(slot, &[wire.clone()], &[tx.clone()]).is_err());
+        assert!(with_signed_message(slot, &wire, msg, || unreachable!()).is_err());
+    }
+    assert_eq!(
+        find_hourly_transaction(SLOT, &[wire.clone()], &[tx.clone()]).unwrap(),
+        Some(0)
+    );
+    assert!(find_hourly_transaction(
+        SLOT,
+        &[wire.clone(), wire.clone()],
+        &[tx.clone(), tx.clone()]
+    )
+    .is_err());
+    let mut bad_sig = wire.clone();
+    bad_sig[1] ^= 1;
+    let altered: Transaction = bincode::deserialize(&bad_sig).unwrap();
+    assert!(find_hourly_transaction(SLOT, &[bad_sig.clone()], &[altered]).is_err());
+    assert!(with_signed_message(SLOT, &bad_sig, msg, || unreachable!()).is_err());
+
+    let mut bad_program = tx.clone();
+    bad_program.message.account_keys[program_index] = bpf_loader_upgradeable::id();
+    let changed = bincode::serialize(&bad_program).unwrap();
+    assert!(find_hourly_transaction(SLOT, &[changed], &[bad_program.clone()]).is_err());
+    assert!(with_signed_message(SLOT, &wire, &bad_program.message, || unreachable!()).is_err());
+
+    let old_wire = include_bytes!("../../../fixtures/epoch229-98931633-tx1764.bin");
+    let old_tx: Transaction = bincode::deserialize(old_wire).unwrap();
+    assert_eq!(
+        find_hourly_transaction(SLOT, &[old_wire.to_vec()], &[old_tx.clone()]).unwrap(),
+        None
+    );
+    let control = tx.clone();
+    let before: Vec<_> = (0..msg.account_keys.len())
+        .map(|i| msg.is_writable(i, true))
+        .collect();
+    assert!(before[program_index]);
+
+    let genesis = create_genesis_config_with_leader(1_000_000, &Pubkey::new_unique(), 500_000);
+    let bank = Bank::new(&genesis.genesis_config);
+    let reader = Keypair::new();
+    let read = |key| {
+        Transaction::new_signed_with_payer(
+            &[Instruction::new_with_bytes(
+                Pubkey::new_unique(),
+                &[],
+                vec![AccountMeta::new_readonly(key, false)],
+            )],
+            Some(&reader.pubkey()),
+            &[&reader],
+            bank.last_blockhash(),
+        )
+    };
+    let read_token = read(token);
+    let read_payer = read(msg.account_keys[0]);
+    with_signed_message(SLOT, &wire, msg, || {
+        for (index, writable) in before.iter().enumerate() {
+            assert_eq!(
+                msg.is_writable(index, true),
+                *writable && index != program_index
+            );
+        }
+        assert!(msg.is_writable(program_index, false));
+        assert!(old_tx.message.is_writable(program_index, true));
+        assert!(control.message.is_writable(program_index, true));
+        let keys = writable_key_attribution(std::slice::from_ref(&tx), true).unwrap();
+        assert!(!keys.contains_key(token.as_ref()));
+        assert!(keys.contains_key(msg.account_keys[0].as_ref()));
+        let locked = bank.prepare_batch(std::iter::once(&tx));
+        assert_eq!(locked.lock_results(), &[Ok(())]);
+        assert_eq!(
+            bank.prepare_batch(std::iter::once(&read_token))
+                .lock_results(),
+            &[Ok(())]
+        );
+        assert_eq!(
+            bank.prepare_batch(std::iter::once(&read_payer))
+                .lock_results(),
+            &[Err(TransactionError::AccountInUse)]
+        );
+    })
+    .unwrap();
+
+    assert!(msg.is_writable(program_index, true));
+    let locked = bank.prepare_batch(std::iter::once(&tx));
+    assert_eq!(locked.lock_results(), &[Ok(())]);
+    assert_eq!(
+        bank.prepare_batch(std::iter::once(&read_token))
+            .lock_results(),
+        &[Err(TransactionError::AccountInUse)]
+    );
+}

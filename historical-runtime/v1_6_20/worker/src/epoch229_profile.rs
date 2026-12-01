@@ -1,10 +1,56 @@
-//! Private epoch 229 replay span from the authenticated bootstrap to the next checked root.
+//! Each private epoch 229 worker has one authenticated bootstrap and terminal checkpoint.
+pub(crate) const ENABLED: bool = cfg!(any(
+    feature = "epoch229-called-program-demotion",
+    feature = "epoch229-hourly-transaction-demotion",
+));
+#[cfg(not(feature = "epoch229-hourly-transaction-demotion"))]
 pub(crate) const BOOTSTRAP_SLOT: u64 = 98_927_417;
+#[cfg(not(feature = "epoch229-hourly-transaction-demotion"))]
 pub(crate) const END_EXCLUSIVE: u64 = 98_939_267;
+
+#[cfg(feature = "epoch229-hourly-transaction-demotion")]
+pub(crate) const BOOTSTRAP_SLOT: u64 = 98_939_266;
+#[cfg(all(
+    feature = "epoch229-hourly-transaction-demotion",
+    not(feature = "epoch229-hourly-window-98947808")
+))]
+pub(crate) const END_EXCLUSIVE: u64 = 98_940_236;
+#[cfg(feature = "epoch229-hourly-window-98947808")]
+pub(crate) const END_EXCLUSIVE: u64 = 98_947_809;
 
 pub(crate) fn validate_snapshot(slot: u64) -> Result<(), String> {
     if slot != BOOTSTRAP_SLOT {
-        return Err("epoch 229 demotion requires the exact cold snapshot 98927417".into());
+        return Err(format!(
+            "epoch 229 demotion requires the exact cold snapshot {}",
+            BOOTSTRAP_SLOT
+        ));
     }
     Ok(())
+}
+
+#[cfg(feature = "epoch229-hourly-transaction-demotion")]
+pub(crate) fn find_hourly_transaction(
+    slot: u64,
+    wires: &[Vec<u8>],
+    transactions: &[solana_sdk::transaction::Transaction],
+) -> Result<Option<usize>, String> {
+    use solana_sdk::message::epoch229_hourly_demotion::{MESSAGE_OFFSET, SIGNED_MESSAGES};
+    let mut target = None;
+    for (index, (wire, transaction)) in wires.iter().zip(transactions).enumerate() {
+        let signature = transaction.signatures.first().map(|signature| signature.as_ref());
+        let selected = SIGNED_MESSAGES.iter().find(|(signed_slot, expected)| {
+            signature == Some(&expected[1..MESSAGE_OFFSET])
+                || (slot == *signed_slot && wire.get(MESSAGE_OFFSET..) == Some(&expected[MESSAGE_OFFSET..]))
+        });
+        if let Some((signed_slot, expected)) = selected {
+            if slot != *signed_slot || wire.as_slice() != &expected[..] || target.is_some() {
+                return Err("unexpected or duplicate epoch 229 hourly Token transaction".into());
+            }
+            transaction
+                .verify()
+                .map_err(|error| format!("epoch 229 hourly signature: {}", error))?;
+            target = Some(index);
+        }
+    }
+    Ok(target)
 }

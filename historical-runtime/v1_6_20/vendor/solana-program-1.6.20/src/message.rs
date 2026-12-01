@@ -23,6 +23,14 @@ pub const EPOCH228_CALLED_PROGRAM_DEMOTION: bool =
 pub const EPOCH230_CALLED_PROGRAM_DEMOTION: bool =
     cfg!(feature = "epoch230-called-program-demotion");
 
+/// Private worker and SDK must agree on the scoped epoch 229 policy.
+pub const EPOCH229_HOURLY_TRANSACTION_DEMOTION: bool =
+    cfg!(feature = "epoch229-hourly-transaction-demotion");
+
+#[cfg(feature = "epoch229-hourly-transaction-demotion")]
+#[path = "epoch229_hourly_demotion.rs"]
+pub mod epoch229_hourly_demotion;
+
 lazy_static! {
     // Copied keys over since direct references create cyclical dependency.
     static ref BUILTIN_PROGRAMS_KEYS: [Pubkey; 10] = {
@@ -378,6 +386,10 @@ impl Message {
     }
 
     pub fn is_writable(&self, i: usize, demote_sysvar_write_locks: bool) -> bool {
+        let demote_called_program = EPOCH230_CALLED_PROGRAM_DEMOTION;
+        #[cfg(feature = "epoch229-hourly-transaction-demotion")]
+        let demote_called_program =
+            demote_called_program || epoch229_hourly_demotion::selected(self, i);
         (i < (self.header.num_required_signatures - self.header.num_readonly_signed_accounts)
             as usize
             || (i >= self.header.num_required_signatures as usize
@@ -390,7 +402,7 @@ impl Message {
             }
             && !(EPOCH228_CALLED_PROGRAM_DEMOTION && self.is_key_called_as_program(i))
             // September 29, 2021 Solana backport a005a6b8164b12e335012ba03bbdbd37a04b8a62.
-            && !(EPOCH230_CALLED_PROGRAM_DEMOTION
+            && !(demote_called_program
                 && demote_sysvar_write_locks
                 && self.is_key_called_as_program(i)
                 && !self.account_keys.contains(&bpf_loader_upgradeable::id()))
