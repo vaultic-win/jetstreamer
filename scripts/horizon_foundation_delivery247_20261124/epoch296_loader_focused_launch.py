@@ -789,6 +789,17 @@ def require_window_cadence(ops, scope, fleet, acceptance):
     for name in ("previous_cycle", "adapter", "cycle"):
         ops.checked_image(successor[name])
     cycle = successor["cycle"]
+    if f"argv[]=/usr/bin/python3 -B {cycle['path']} run ;" in command:
+        return cycle
+    longer_window = V / "horizon229-window-98947808-fleet-v1/acceptance.json"
+    window = ops.bound(ops.ref(longer_window))
+    assert window["schema"] == "foundation-epoch229-window-98947808-fleet-v1"
+    assert window["previous_release"] == EXTENSION_115028054_CADENCE_SUCCESSOR
+    assert window["previous_cycle"] == cycle
+    assert window["admission_authorized"] is False and window["publication_authorized"] is False
+    for name in ("previous_cycle", "adapter", "cycle"):
+        ops.checked_image(window[name])
+    cycle = window["cycle"]
     assert f"argv[]=/usr/bin/python3 -B {cycle['path']} run ;" in command
     return cycle
 
