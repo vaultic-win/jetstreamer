@@ -215,6 +215,41 @@ fn upgradeable_loader_preserves_the_epoch230_program_write_lock() {
 
 #[cfg(feature = "epoch229-hourly-transaction-demotion")]
 #[test]
+fn later_hourly_demotion_preserves_the_exact_signed_message_and_other_locks() {
+    use crate::epoch229_profile::find_hourly_transaction;
+    use solana_sdk::message::epoch229_hourly_demotion::{with_signed_message, LATER_SLOT, LATER_WIRE, SLOT};
+
+    let wire = LATER_WIRE.to_vec();
+    let tx: Transaction = bincode::deserialize(&wire).unwrap();
+    tx.verify().unwrap();
+    assert_eq!(bincode::serialize(&tx).unwrap(), wire);
+    assert_eq!(tx.signatures[0].to_string(),
+               "23HWz5n5NcPbm2UCvktA1QmXu1n6KbBPJKR8ScrKCgsE25h3h4HgdDZWwT2frGCZjasfhDNoQY2XGgXM8Lmap6KP");
+    assert_eq!(find_hourly_transaction(LATER_SLOT, &[wire.clone()], &[tx.clone()]).unwrap(), Some(0));
+    assert!(find_hourly_transaction(SLOT, &[wire.clone()], &[tx.clone()]).is_err());
+    assert!(find_hourly_transaction(LATER_SLOT, &[wire.clone(), wire.clone()], &[tx.clone(), tx.clone()]).is_err());
+
+    let mut altered = wire.clone();
+    altered[1] ^= 1;
+    let bad_signature: Transaction = bincode::deserialize(&altered).unwrap();
+    assert!(find_hourly_transaction(LATER_SLOT, &[altered], &[bad_signature]).is_err());
+    assert!(with_signed_message(SLOT, &wire, &tx.message, || unreachable!()).is_err());
+
+    let normal = tx.message.clone();
+    let before: Vec<_> = (0..normal.account_keys.len()).map(|index| normal.is_writable(index, true)).collect();
+    assert!(before[3]);
+    assert_eq!(normal.program_index(1), Some(3));
+    with_signed_message(LATER_SLOT, &wire, &tx.message, || {
+        for (index, was_writable) in before.iter().enumerate() {
+            assert_eq!(tx.message.is_writable(index, true), *was_writable && index != 3);
+            assert_eq!(normal.is_writable(index, true), *was_writable);
+        }
+    }).unwrap();
+    assert!(tx.message.is_writable(3, true));
+}
+
+#[cfg(feature = "epoch229-hourly-transaction-demotion")]
+#[test]
 fn hourly_demotion_is_bound_to_one_signed_transaction_and_one_native_program_lock() {
     use crate::epoch229_profile::find_hourly_transaction;
     use solana_sdk::message::epoch229_hourly_demotion::{with_signed_message, SLOT, WIRE};

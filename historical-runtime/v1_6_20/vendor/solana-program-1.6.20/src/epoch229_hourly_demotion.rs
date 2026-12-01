@@ -1,4 +1,4 @@
-//! Select the one signed message whose invoked Token account is read-only at this boundary.
+//! Select the exact signed messages with a historical read-only invoked Token account.
 use super::Message;
 use std::{cell::Cell, ptr};
 
@@ -6,6 +6,10 @@ pub const SLOT: u64 = 98_939_329;
 pub const WIRE: &[u8; 415] = include_bytes!("../../../../fixtures/epoch229-98939329-tx392.bin");
 // The legacy fixture has one compact-length byte and a single 64-byte signature.
 pub const MESSAGE_OFFSET: usize = 65;
+pub const LATER_SLOT: u64 = 98_940_329;
+pub const LATER_WIRE: &[u8; 415] = include_bytes!("../../../../fixtures/epoch229-98940329-tx851.bin");
+
+pub const SIGNED_MESSAGES: [(u64, &[u8; 415]); 2] = [(SLOT, WIRE), (LATER_SLOT, LATER_WIRE)];
 const TOKEN_INDEX: usize = 3;
 
 mod token {
@@ -29,9 +33,12 @@ pub fn with_signed_message<T>(
     message: &Message,
     commit: impl FnOnce() -> T,
 ) -> Result<T, &'static str> {
-    if slot != SLOT
-        || wire != &WIRE[..]
-        || message.serialize().as_slice() != &WIRE[MESSAGE_OFFSET..]
+    let expected = SIGNED_MESSAGES
+        .iter()
+        .find_map(|(signed_slot, expected)| (*signed_slot == slot).then(|| *expected))
+        .ok_or("epoch 229 hourly signed Token transaction slot differs")?;
+    if wire != &expected[..]
+        || message.serialize().as_slice() != &expected[MESSAGE_OFFSET..]
         || message.account_keys.get(TOKEN_INDEX) != Some(&token::id())
         || message.program_index(1) != Some(TOKEN_INDEX)
     {

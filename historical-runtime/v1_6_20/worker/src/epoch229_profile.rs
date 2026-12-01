@@ -34,18 +34,16 @@ pub(crate) fn find_hourly_transaction(
     wires: &[Vec<u8>],
     transactions: &[solana_sdk::transaction::Transaction],
 ) -> Result<Option<usize>, String> {
-    use solana_sdk::message::epoch229_hourly_demotion::{MESSAGE_OFFSET, SLOT, WIRE};
+    use solana_sdk::message::epoch229_hourly_demotion::{MESSAGE_OFFSET, SIGNED_MESSAGES};
     let mut target = None;
     for (index, (wire, transaction)) in wires.iter().zip(transactions).enumerate() {
-        let signed = transaction
-            .signatures
-            .first()
-            .map(|signature| signature.as_ref())
-            == Some(&WIRE[1..MESSAGE_OFFSET]);
-        let same_message =
-            slot == SLOT && wire.get(MESSAGE_OFFSET..) == Some(&WIRE[MESSAGE_OFFSET..]);
-        if signed || same_message {
-            if slot != SLOT || wire.as_slice() != &WIRE[..] || target.is_some() {
+        let signature = transaction.signatures.first().map(|signature| signature.as_ref());
+        let selected = SIGNED_MESSAGES.iter().find(|(signed_slot, expected)| {
+            signature == Some(&expected[1..MESSAGE_OFFSET])
+                || (slot == *signed_slot && wire.get(MESSAGE_OFFSET..) == Some(&expected[MESSAGE_OFFSET..]))
+        });
+        if let Some((signed_slot, expected)) = selected {
+            if slot != *signed_slot || wire.as_slice() != &expected[..] || target.is_some() {
                 return Err("unexpected or duplicate epoch 229 hourly Token transaction".into());
             }
             transaction
