@@ -39,7 +39,7 @@ def source():
 
 
 def checked_source(restore, intake_ref, scope_ref, package_ref, slots, generations, lengths, unit, alias,
-                   *, predecessor_static=None):
+                   *, predecessor_static=None, object_prefixes=("73439777/hourly/",) * 2):
     pair, bindings, _ = restore.sources()
     closure = restore.predecessor(pair, bindings)
     intake = read(intake_ref)
@@ -55,7 +55,7 @@ def checked_source(restore, intake_ref, scope_ref, package_ref, slots, generatio
          start["name"] == f"snapshot-{actual['slot']}-{actual['accounts_hash']}.tar.zst" and
          (start["slot"], end["slot"]) == slots and scope["last"] == slots[0],
          "different sealed predecessor, matched Bank or single-copy bootstrap")
-    prior.preceding.checked_vote_endpoints((start,end), generations, lengths)
+    prior.preceding.checked_vote_endpoints((start, end), generations, lengths, object_prefixes=object_prefixes)
     run = Path(scope["run"]).with_name(f"from-{slots[0]}-to-{slots[1]}-ram-v1")
     return dict(schema="horizon-170-next-private-hourly-source-v1", previous=scope_ref, pins=restore.PAIR,
                 preceding_invocation=restore.reader.IID, route=unit, run=str(run), alias=alias, first=pair["first"],

@@ -41,7 +41,7 @@ def source():
     need(static == reference(PREVIOUS / "STATIC_GUARD_READY.json"),
          "collected predecessor does not name its original static guard")
     return shared.checked_source(restore, input_ref(), SCOPE, PACKAGE, SLOTS, GENERATIONS, LENGTHS, UNIT, ALIAS,
-                                       predecessor_static=static)
+                                 predecessor_static=static, object_prefixes=("73439777/hourly/", "73871796/"))
 
 
 def service(packet, snapshot_path):

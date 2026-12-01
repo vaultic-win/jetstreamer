@@ -33,10 +33,10 @@ PREVIOUS_ISSUER = "adjacent_hourly170_issuer.py"
 CHECKPOINT_PROOFS = True
 
 
-def checked_vote_endpoints(points, generations, lengths):
-    for point, generation, length in zip(points, generations, lengths, strict=True):
+def checked_vote_endpoints(points, generations, lengths, *, object_prefixes=("73439777/hourly/",) * 2):
+    for point, generation, length, prefix in zip(points, generations, lengths, object_prefixes, strict=True):
         md, vote = read(point["metadata"]), read(point["vote"])
-        need(md["bucket"] == "mainnet-beta-ledger-us-ny5" and md["name"] == "73439777/hourly/" + point["name"]
+        need(md["bucket"] == "mainnet-beta-ledger-us-ny5" and md["name"] == prefix + point["name"]
              and int(md["generation"]) == generation and int(md["size"]) == point["length"] == length
              and md["storage_url"] == point["storage_url"] == f"gs://{md['bucket']}/{md['name']}#{generation}"
              and md["crc32c_hash"] == point["crc32c"] and md["md5_hash"] == point["md5"] and md["etag"]
