@@ -18,10 +18,11 @@ from following_prepare import git
 
 M=1<<20
 
-def context(module, program, *, physical_price=False, failed_package=None):
+def context(module, program, *, physical_price=False, failed_package=None, cpu_quota=50):
     price_operator=getattr(module, "PRICING_SEAL", module.INPUT_SEAL)
     reader=runpy.run_path(str(Path(price_operator["path"]).with_name("stage.py")))
-    return SimpleNamespace(scope=module, program=program, api=reader, physical_price=physical_price, failed_package=failed_package,
+    return SimpleNamespace(scope=module, program=program, api=reader, physical_price=physical_price,
+                           failed_package=failed_package, cpu_quota=cpu_quota,
                            unit=f"horizon-169-from-{module.FIRST-1}-held-index-fixture.service")
 
 default=context(scope,Path(__file__).resolve())
@@ -86,9 +87,9 @@ def package(revision,completed,ctx=default):
             continue
         if success:
             return finish(j,intent,ctx)
-    price,tick=pricing("PACKAGE",{"home":8*M,"ram":256*M,"cpu":500000},dict(build=completed,source=revision),ctx)
+    price,tick=pricing("PACKAGE",{"home":8*M,"ram":256*M,"cpu":ctx.cpu_quota * 10000},dict(build=completed,source=revision),ctx)
     unit=f"horizon-169-{scope.FIRST-1}-package-{tick}.service"
-    props=["CPUQuota=50%","MemoryMax=256M","MemorySwapMax=0","TasksMax=64","RuntimeMaxSec=5min","PrivateNetwork=yes",
+    props=[f"CPUQuota={ctx.cpu_quota}%","MemoryMax=256M","MemorySwapMax=0","TasksMax=64","RuntimeMaxSec=5min","PrivateNetwork=yes",
            "PrivateDevices=yes","ProtectSystem=strict","ProtectHome=read-only","ReadWritePaths="+str(scope.BASE),
            "NoNewPrivileges=yes","PrivateTmp=yes","UMask=0077","LimitCORE=0"]
     j=dict(price=price,source=revision,build=completed,unit=unit,properties=props)
@@ -130,11 +131,11 @@ def indexes(revision,ctx=default):
         state=layout.manager(name)
         need(state["ActiveState"] in ("inactive","failed") and not state["Job"] and not state.get("ControlGroup"),"occupied "+name)
     need(all(not os.path.lexists(p) for p in (layout.DATA,layout.RUN,layout.ALLOW.parent)),"production namespace already occupied")
-    price,tick=pricing("HELD_INDEX",dict(home=held_fixture.HOME_BUDGET,ram=held_fixture.CAP,cpu=500000),
+    price,tick=pricing("HELD_INDEX",dict(home=held_fixture.HOME_BUDGET,ram=held_fixture.CAP,cpu=ctx.cpu_quota * 10000),
                        dict(unit=UNIT,interface=interface,source=revision),ctx)
     stage=scope.BASE/("held-index-fixture-"+tick);stage.mkdir(mode=0o700)
     control=route.pkg/"held169_outcome.py"
-    actual,guard,guard_plan,pid1=held_fixture.observe_fixture(layout,stage,UNIT,ctx.program,control)
+    actual,guard,guard_plan,pid1=held_fixture.observe_fixture(layout,stage,UNIT,ctx.program,control,cpu_quota=ctx.cpu_quota)
     seed=ref(stage/"SEED.json");case,=read(seed)["cases"];previous=pins["index_qualification"]
     need(case["exit"]==0 and case["projections"]==3 and (case["producer_uid"],case["producer_gid"])==(1001,1003)
          and actual["invocation"]==pid1["INVOCATION_ID"] and len(actual["indexes"])==3

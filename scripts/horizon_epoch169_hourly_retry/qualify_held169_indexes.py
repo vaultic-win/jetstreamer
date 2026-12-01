@@ -104,8 +104,8 @@ def qualify():
                 guard_plan=plan,pid1=pid1,fixture_unit=UNIT,production_unit=l.UNIT,production_started=False))
 
 
-def observe_fixture(l,stage,unit,driver,control,*,inside_action="inside"):
-    props=['Type=exec','MemoryMax=192M','MemorySwapMax=0','CPUQuota=50%','TasksMax=32','Restart=no','RuntimeMaxSec=120',
+def observe_fixture(l,stage,unit,driver,control,*,inside_action="inside",cpu_quota=50):
+    props=['Type=exec','MemoryMax=192M','MemorySwapMax=0',f'CPUQuota={cpu_quota}%','TasksMax=32','Restart=no','RuntimeMaxSec=120',
            'ProtectHome=read-only','ProtectSystem=strict','PrivateMounts=yes','PrivateNetwork=yes','LimitCORE=0','NoNewPrivileges=yes',
            'TemporaryFileSystem=/tmp:rw,exec,noswap,nosuid,nodev,size=124M,mode=1777','ReadWritePaths='+str(stage)]
     args=['/usr/bin/systemd-run','--quiet','--unit='+unit]+['--property='+v for v in props]

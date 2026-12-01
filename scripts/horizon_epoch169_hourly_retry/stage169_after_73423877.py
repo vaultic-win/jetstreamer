@@ -9,4 +9,4 @@ from stage169_after_73286733 import context, main
 
 
 if __name__ == "__main__":
-    main(context(scope, Path(__file__).resolve(), physical_price=True))
+    main(context(scope, Path(__file__).resolve(), physical_price=True, cpu_quota=25))
