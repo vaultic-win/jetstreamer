@@ -95,6 +95,26 @@ def twelfth143_roster():''')
          + "\n    thirteenth_owner = thirteenth['native']()\n    current = thirteenth['select'](current,thirteenth_owner)")
     edit("idle143_compute_return.py", "(twelfth if twelfth_owner else eleventh if eleventh_owner",
          "(thirteenth if thirteenth_owner else twelfth if twelfth_owner else eleventh if eleventh_owner")
+    marker = "    result = dict(whole, production147_allocation=charge,"
+    edit("production_account.py", marker, '''    home_charge = DISK
+    geometry = whole.get("thirteenth143_physical")
+    if geometry is not None:
+        lanes = [lane for lane in geometry["active"] if lane["epoch"] == 147]
+        auxiliary = geometry["auxiliaries"]["epoch147_first_hourly"]
+        need(geometry["required"] == whole["required_home"], "different thirteenth 143 physical requirement")
+        if owner:
+            need(len(lanes) == 1 and lanes[0]["guard"] == owner["guard_plan"]
+                 and lanes[0]["unit"] == UNIT and lanes[0]["invocation"] == owner["invocation_id"]
+                 and lanes[0]["cap"] == WORKSPACE_CAP and auxiliary == CONTROL_CAP,
+                 "unaccounted active 147 geometry in thirteenth 143 admission")
+        else:
+            need(not lanes and auxiliary == DISK, "unaccounted idle 147 reserve in thirteenth 143 admission")
+        home_charge = 0
+''' + marker)
+    edit("production_account.py", 'required_home=whole["required_home"] + DISK',
+         'required_home=whole["required_home"] + home_charge')
+    edit("production_account.py", 'home_margin=whole["home_margin"] - DISK',
+         'home_margin=whole["home_margin"] - home_charge')
     history = json.loads(out["SOURCE.json"][0])
     history.update(revision=revision, prior_shared_price=parent, thirteenth_hourly143_contract=static["contract"],
                    thirteenth_hourly143_inputs=static["inputs"], thirteenth_hourly143_operator=static["operator"])
