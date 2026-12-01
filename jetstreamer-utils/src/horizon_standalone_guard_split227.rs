@@ -95,7 +95,7 @@ impl Scope {
     }
 
     fn checkpoint227(&self) -> bool {
-        self.unit == super::EPOCH227_CHECKPOINT_UNIT
+        super::checkpoint227(&self.unit)
     }
 
     fn scratch_bytes(&self) -> u64 {
@@ -988,13 +988,18 @@ mod tests {
     #[cfg(feature = "epoch227-split-periodic-guard")]
     #[test]
     fn epoch227_checkpoint_requires_its_exact_mount_and_natural_completion() {
-        check_natural_split_budget(
-            super::super::EPOCH227_CHECKPOINT_UNIT,
-            "qualification-227-v1625-98095759-v1",
-            EPOCH227_CHECKPOINT_SCRATCH_BYTES,
-            EPOCH227_CHECKPOINT_SCRATCH_BYTES - (64 << 20),
-            EPOCH227_CHECKPOINT_HOME_BYTES,
-        );
+        for (unit, root) in [
+            (super::super::EPOCH227_CHECKPOINT_UNIT, "qualification-227-v1625-98095759-v1"),
+            (super::super::EPOCH227_EXTENSION_UNIT, "qualification-227-v1625-98103492-v1"),
+        ] {
+            check_natural_split_budget(
+                unit,
+                root,
+                EPOCH227_CHECKPOINT_SCRATCH_BYTES,
+                EPOCH227_CHECKPOINT_SCRATCH_BYTES - (64 << 20),
+                EPOCH227_CHECKPOINT_HOME_BYTES,
+            );
+        }
     }
 
     #[test]

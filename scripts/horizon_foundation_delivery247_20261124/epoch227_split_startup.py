@@ -185,7 +185,10 @@ def issue(plan_ref, guard, runner, runner_plan, timer, release_root):
     ready_path = Path(plan["worker_root"]) / "receipts/startup-ready.json"
     canary = plan.get("bounded_canary")
     if canary is None:
-        assert plan["unit"] == 'horizon-qualify-227-v1625-checkpoint-98095759-v1.service'
+        assert plan["unit"] in (
+            'horizon-qualify-227-v1625-checkpoint-98095759-v1.service',
+            'horizon-qualify-227-v1625-checkpoint-98103492-v1.service',
+        )
     ready_uid = 1000 if canary is None else canary["expected_uid"]
     ready_ref, ready, _ = read_document(ready_path, ready_uid)
     destination = release_root / identity["producer_invocation_id"] / "guard-sample.json"

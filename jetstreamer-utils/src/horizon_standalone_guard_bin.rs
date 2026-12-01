@@ -110,6 +110,13 @@ const EPOCH227_PREFIX: &str = "horizon-qualify-227-v1625-bounded-resource-";
 const EPOCH229_COMPACT_PREFIX: &str = "horizon-qualify-229-hourly-compact-";
 #[cfg(feature = "epoch227-split-layout-check")]
 const EPOCH227_CHECKPOINT_UNIT: &str = "horizon-qualify-227-v1625-checkpoint-98095759-v1.service";
+#[cfg(feature = "epoch227-split-layout-check")]
+const EPOCH227_EXTENSION_UNIT: &str = "horizon-qualify-227-v1625-checkpoint-98103492-v1.service";
+
+#[cfg(feature = "epoch227-split-layout-check")]
+fn checkpoint227(unit: &str) -> bool {
+    matches!(unit, EPOCH227_CHECKPOINT_UNIT | EPOCH227_EXTENSION_UNIT)
+}
 
 fn periodic227(unit: &str) -> bool {
     cfg!(feature = "epoch227-split-periodic-guard") && unit.starts_with(EPOCH227_PREFIX)
@@ -117,7 +124,7 @@ fn periodic227(unit: &str) -> bool {
 
 #[cfg(feature = "epoch227-split-periodic-guard")]
 fn periodic_split(unit: &str) -> bool {
-    periodic227(unit) || unit == EPOCH227_CHECKPOINT_UNIT || unit.starts_with(EPOCH229_COMPACT_PREFIX)
+    periodic227(unit) || checkpoint227(unit) || unit.starts_with(EPOCH229_COMPACT_PREFIX)
 }
 
 fn canary_scope(unit: &str) -> Result<(&'static str, u64)> {
