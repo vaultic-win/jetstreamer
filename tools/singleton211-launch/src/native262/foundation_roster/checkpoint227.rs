@@ -52,7 +52,22 @@ pub const SUCCESSOR: Scope = Scope {
     blockhash: "7EkyzSJACP2hz8ceXWJpKEnaKZqo9v8fBmPkVw55rpNT",
 };
 
-pub const ROUTES: &[&Scope] = &[&PREDECESSOR, &SUCCESSOR];
+pub const REPAIR: Scope = Scope {
+    unit: "horizon-qualify-227-v1625-checkpoint-98103492-repair-v1.service",
+    run_root: "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98103492-repair-v1",
+    state: "/var/lib/jetstreamer/horizon227-checkpoint-98103492-repair-production-v1",
+    launch_schema: "foundation-epoch227-checkpoint-98103492-repair-launch-v1",
+    roster_schema: "foundation-epoch227-checkpoint-98103492-repair-roster-v1",
+    quote_flag: "--checkpoint227-98103492-repair-quote",
+    guard: "horizon-227-checkpoint-98103492-repair-protective-v1",
+    guard_service: "horizon-227-checkpoint-98103492-repair-protective-v1.service",
+    guard_timer: "horizon-227-checkpoint-98103492-repair-protective-v1.timer",
+    guard_binary: "/var/lib/jetstreamer/horizon227-checkpoint-98103492-repair-runtime-assets-v1/guard",
+    controller: "qa-227-checkpoint-98103492-repair-controller-v1.service",
+    ..SUCCESSOR
+};
+
+pub const ROUTES: &[&Scope] = &[&PREDECESSOR, &SUCCESSOR, &REPAIR];
 pub const FIRST: u64 = 98_063_465;
 pub(super) const QUOTE: &str = "epoch227_checkpoint_quote";
 
@@ -194,14 +209,44 @@ fn read_predecessor_profile(reference: &Bound) -> Result<Value> {
     Ok(profile)
 }
 
-fn read_successor_profile(reference: &Bound) -> Result<(Value, Bound)> {
+fn read_successor_profile(route: &Scope, reference: &Bound) -> Result<(Value, Bound)> {
+    let repairing = route.unit == REPAIR.unit;
+    let (digest, schema) = if repairing {
+        (
+            option_env!("JETSTREAMER_EPOCH227_REPAIR_PROFILE_SHA256").unwrap_or(""),
+            "foundation-epoch227-checkpoint-98103492-repair-prepared-profile-v1",
+        )
+    } else {
+        (
+            "dc9cf4b3d5b8ed6d3eb0596a08f2fbb2dab94f18f681bf9741fd3449d34b1fe0",
+            "foundation-epoch227-checkpoint-98103492-prepared-profile-v1",
+        )
+    };
     ensure!(
-        reference.path == Path::new(SUCCESSOR.state).join("profile.json")
-            && reference.sha256
-                == "dc9cf4b3d5b8ed6d3eb0596a08f2fbb2dab94f18f681bf9741fd3449d34b1fe0",
+        hex(digest, 64)
+            && reference.path == Path::new(route.state).join("profile.json")
+            && reference.sha256 == digest,
         "epoch 227 successor profile must match the qualified retained inputs"
     );
     let profile = reference.sealed()?;
+    if repairing {
+        let failure = Bound::new(
+            Path::new(SUCCESSOR.state).join("terminal.json"),
+            "ff82dad20c3318fb12f38d110460fd8c2d954be361ae2c43ab8e08c52cbd3454",
+        );
+        let ended = failure.sealed()?;
+        ensure!(
+            profile["failed_successor_terminal"] == json!(failure)
+                && ended["unit"] == SUCCESSOR.unit
+                && ended["invocation_id"] == "b0e4f3cc1bc64e3f8c389201d9e1e2d7"
+                && ended["exit_status"] == 1
+                && ended["producer_drained"] == true
+                && ended["guard_drained"] == true
+                && ended["terminal_checkpoint_verified"] == false
+                && ended["protective_stop"].is_null(),
+            "epoch 227 repair requires the exact drained worker-cutoff failure"
+        );
+    }
     let launch_ref = binding(&profile["predecessor_launch"])?;
     let launch = launch_ref.sealed()?;
     let terminal_ref = state_binding(&PREDECESSOR, "terminal.json")?;
@@ -213,10 +258,10 @@ fn read_successor_profile(reference: &Bound) -> Result<(Value, Bound)> {
     let verification_ref = Bound::new(verification_path, hash(verification_path)?);
     let verification = verification_ref.sealed()?;
     ensure!(
-        profile["schema"] == "foundation-epoch227-checkpoint-98103492-prepared-profile-v1"
-            && profile["unit"] == SUCCESSOR.unit
-            && profile["run_root"] == SUCCESSOR.run_root
-            && profile["terminal_slot"] == SUCCESSOR.last
+        profile["schema"] == schema
+            && profile["unit"] == route.unit
+            && profile["run_root"] == route.run_root
+            && profile["terminal_slot"] == route.last
             && profile["producer_uid_capability_verified"] == true
             && profile["publication_authorized"] == false
             && launch_ref.path == Path::new(PREDECESSOR.state).join("launch.json")
@@ -262,11 +307,11 @@ fn read_successor_profile(reference: &Bound) -> Result<(Value, Bound)> {
 }
 
 pub(super) fn inputs(route: &Scope, profile: &Bound) -> Result<Value> {
-    let (scope, predecessor) = if route.unit == SUCCESSOR.unit {
-        let (scope, verification) = read_successor_profile(profile)?;
-        (scope, Some(verification))
-    } else {
+    let (scope, predecessor) = if route.unit == PREDECESSOR.unit {
         (read_predecessor_profile(profile)?, None)
+    } else {
+        let (scope, verification) = read_successor_profile(route, profile)?;
+        (scope, Some(verification))
     };
     let mut evidence = json!({
         "profile": profile, "node":scope["node"], "worker":scope["worker"], "guard":scope["guard"],
