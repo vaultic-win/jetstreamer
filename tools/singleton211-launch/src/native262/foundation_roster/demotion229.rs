@@ -15,11 +15,17 @@ pub(super) struct Scope {
     controller: Option<&'static str>,
     scratch: u64,
     producer: u64,
+    home: u64,
+    evidence: u64,
 }
 
 impl Scope {
     pub(super) fn memory(&self) -> u64 {
         self.producer + GUARD_MEMORY + LAUNCHER
+    }
+
+    pub(super) fn disk(&self) -> u64 {
+        self.home + self.evidence
     }
 }
 
@@ -40,6 +46,8 @@ pub(super) const PRIOR: Scope = Scope {
     controller: None,
     scratch: 72 << 30,
     producer: 104 << 30,
+    home: HOME,
+    evidence: RECEIPTS,
 };
 pub(super) const WINDOW_98947808: Scope = Scope {
     schema: "foundation-epoch229-hourly-demotion-roster-v2",
@@ -226,6 +234,31 @@ pub(super) const SCRATCH96: Scope = Scope {
     producer: 128 << 30,
     ..FOURTH_98944218
 };
+pub(super) const HOME_SCRATCH_FLAG: &str = "--demotion229-window-98955115-home-scratch-quote";
+pub(super) const HOME_SCRATCH_CONTROLLER: &str = "qa-229-hourly-98955115-home-scratch-controller-v1.service";
+pub(super) const HOME_SCRATCH: Scope = Scope {
+    schema: "foundation-epoch229-hourly-demotion-roster-v13",
+    unit: "horizon-qualify-229-hourly-98955115-home-scratch-v1.service",
+    state: "/var/lib/jetstreamer/horizon229-98955115-home-scratch-production-v1",
+    guard: "horizon-229-hourly-98955115-home-scratch-protective-v1",
+    guard_service: "horizon-229-hourly-98955115-home-scratch-protective-v1.service",
+    guard_binary: SCRATCH96.guard_binary,
+    run_root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-98955115-home-scratch-v1",
+    source: (
+        "/var/lib/jetstreamer/horizon229-98955115-home-scratch-scope-v1/scope.json",
+        match option_env!("JETSTREAMER_EPOCH229_HOME_SCRATCH_SCOPE_SHA256") {
+            Some(sha) => sha,
+            None => "",
+        },
+    ),
+    last_slot: 98_955_115,
+    longer_startup: None,
+    controller: Some(HOME_SCRATCH_CONTROLLER),
+    scratch: 0,
+    home: 216 << 30,
+    evidence: 256 << 20,
+    ..SCRATCH96
+};
 pub(super) const SCOPES: &[Scope] = &[
     PRIOR,
     WINDOW_98947808,
@@ -237,6 +270,7 @@ pub(super) const SCOPES: &[Scope] = &[
     THIRD_98941808,
     FOURTH_98944218,
     SCRATCH96,
+    HOME_SCRATCH,
 ];
 
 pub(super) fn by_unit(unit: &str) -> Option<&'static Scope> {
@@ -250,7 +284,6 @@ const GUARD_MEMORY: u64 = 1 << 30;
 pub(super) const LAUNCHER: u64 = 512 << 20;
 const HOME: u64 = 4 << 30;
 const RECEIPTS: u64 = 80 << 20;
-pub(super) const DISK: u64 = HOME + RECEIPTS;
 
 const OLD_GUARD_FIXTURE: (&str, &str) = (
     "/var/lib/jetstreamer/horizon229-hourly-native-split-fixture-v3/qualification.json",
@@ -264,10 +297,14 @@ fn has_bank_capture(route: &Scope) -> bool {
         || route.unit == THIRD_98941808.unit
         || route.unit == FOURTH_98944218.unit
         || route.unit == SCRATCH96.unit
+        || route.unit == HOME_SCRATCH.unit
 }
 
 pub(super) fn inputs(route: &Scope) -> Result<Value> {
     let source = Bound::new(route.source.0, route.source.1);
+    if route.unit == HOME_SCRATCH.unit {
+        return home_scratch_inputs(route, source);
+    }
     if route.unit == SCRATCH96.unit {
         ensure!(hex(&source.sha256, 64), "build the epoch 229 roster with its sealed scratch96 scope SHA-256");
     }
@@ -371,6 +408,66 @@ pub(super) fn inputs(route: &Scope) -> Result<Value> {
     }))
 }
 
+fn home_scratch_inputs(route: &Scope, source: Bound) -> Result<Value> {
+    ensure!(hex(&source.sha256, 64), "build the epoch 229 roster with the sealed disk-backed scope");
+    let scope = source.sealed()?;
+    let layout_ref = binding(&scope["execution_layout"])?;
+    let layout = layout_ref.sealed()?;
+    let native_ref = binding(&scope["native_acceptance"])?;
+    let native = native_ref.sealed()?;
+    let fixture_ref = binding(&scope["startup_fixture"])?;
+    let fixture = fixture_ref.sealed()?;
+    let node = binding(&scope["node"])?;
+    let worker = binding(&scope["worker"])?;
+    let guard = binding(&scope["guard"])?;
+    let runner = binding(&scope["runner"])?;
+    for artifact in [&node, &worker, &guard, &runner] {
+        artifact.artifact()?;
+    }
+    ensure!(
+        scope["schema"] == "foundation-epoch229-home-scratch-scope-v1"
+            && scope["epoch"] == 229
+            && scope["unit"] == route.unit
+            && scope["run_root"] == route.run_root
+            && scope["slots"] == json!([98_939_267u64, route.last_slot])
+            && scope["admission_issued"] == false
+            && scope["publication_authorized"] == false
+            && native["schema"] == "foundation-epoch229-98955115-native-parent-acceptance-v1"
+            && native["node"]["path"] == scope["node"]["path"]
+            && native["node"]["sha256"] == scope["node"]["sha256"]
+            && native["worker_sha256"] == worker.sha256
+            && native["execution_layout"]["sha256"] == layout_ref.sha256
+            && native["execution_layout"]["path"] == json!(layout_ref.path)
+            && native["compiler_drained"]["ActiveState"] == "inactive"
+            && native["compiler_drained"]["Result"] == "success"
+            && native["tests_passed"] == 3
+            && layout["argv"] == scope["exact_cli"]
+            && layout["worker_environment"] == scope["worker_environment"]
+            && layout["storage"]["whole_root_guard_bytes"] == route.home
+            && layout["storage"]["external_evidence_bytes"] == route.evidence
+            && layout["storage"]["temporary_scratch_mount"] == false
+            && layout["storage"]["reserved_home_bytes"] == route.disk()
+            && layout["resources"]["producer_ram_bytes"] == route.producer
+            && layout["resources"]["guard_ram_bytes"] == GUARD_MEMORY
+            && layout["resources"]["controller_ram_bytes"] == LAUNCHER
+            && layout["resources"]["maximum_swap_bytes"] == 0
+            && layout["resources"]["producer_cpus"] == json!(units::parse_cpu_list(PRODUCER_CPUS)?)
+            && layout["resources"]["guard_cpu"] == 11
+            && guard.path == Path::new(route.guard_binary)
+            && layout["guard"] == scope["guard"]
+            && fixture["schema"] == "foundation-epoch229-disk-backed-startup-fixture-v1"
+            && fixture["guard"] == scope["guard"]
+            && fixture["runner"]["sha256"] == runner.sha256
+            && fixture["historical_worker_started"] == false
+            && fixture["drained"] == true,
+        "epoch 229 disk-backed source, native acceptance or startup receipt changed"
+    );
+    Ok(json!({
+        "scope":source,"native_acceptance":native_ref,"guard_fixture":fixture_ref,
+        "node":node,"worker":worker,"guard":guard,"issuer":runner,
+    }))
+}
+
 pub(super) fn quote(route: &Scope, prepared: &Value, floor: u64) -> Result<Value> {
     ensure!(
         &inputs(route)? == prepared,
@@ -382,7 +479,7 @@ pub(super) fn quote(route: &Scope, prepared: &Value, floor: u64) -> Result<Value
         "exclusive_online_cpus":units::parse_cpu_list(EXCLUSIVE)?,
         "producer_memory_bytes":route.producer,"guard_memory_bytes":GUARD_MEMORY,"launcher_memory_bytes":LAUNCHER,
         "tmpfs_bytes_inside_producer_cgroup":route.scratch,"maximum_swap_bytes":0,
-        "home_tree_bytes":HOME,"external_evidence_bytes":RECEIPTS,"minimum_free_bytes":floor,
+        "home_tree_bytes":route.home,"external_evidence_bytes":route.evidence,"minimum_free_bytes":floor,
         "historical_trace":false,"frozen_bank_trace":route.unit == TRACE_98940329.unit || has_bank_capture(route),
         "capture_directory":has_bank_capture(route).then(|| format!("{}/receipts/bank-trace", route.run_root)),
         "entry_replay_authorized":false,"publication_authorized":false,
@@ -438,7 +535,7 @@ pub(super) fn live(n: &mut Native, route: &'static Scope) -> Result<LiveReplay> 
             && admission["admitted"] == true
             && roster["schema"] == route.schema
             && roster["capacity"]["fits"] == true
-            && roster["capacity"]["candidate_disk_bytes"] == DISK
+            && roster["capacity"]["candidate_disk_bytes"] == route.disk()
             && roster["capacity"]["candidate_total_memory_bytes"] == route.memory()
             && quote_receipt == &quote(route, &expected, floor)?
             && profile["node"] == expected["node"]
@@ -452,7 +549,7 @@ pub(super) fn live(n: &mut Native, route: &'static Scope) -> Result<LiveReplay> 
             && plan["invocation_id"] == invocation
             && plan["worker_root"] == route.run_root
             && plan["minimum_free_bytes"] == floor
-            && plan["maximum_root_physical_bytes"] == HOME
+            && plan["maximum_root_physical_bytes"] == route.home
             && (route.unit != SCRATCH96.unit
                 || (plan["epoch227_split_storage"]["maximum_scratch_used_bytes"] == SCRATCH96_TRIP
                     && sample["epoch227_split_storage"]["binding"] == plan["epoch227_split_storage"]))
@@ -469,7 +566,7 @@ pub(super) fn live(n: &mut Native, route: &'static Scope) -> Result<LiveReplay> 
         "epoch 229 launch, fit or live protection binding changed"
     );
     let memory = live::finite_owner(&owner, route.unit, invocation, route.producer)?;
-    let guard_booking = json!({"sample":sample_ref,"floor_bytes":floor,"cap_bytes":HOME});
+    let guard_booking = json!({"sample":sample_ref,"floor_bytes":floor,"cap_bytes":route.home});
     Ok(LiveReplay {
         reference,
         unit: route.unit,
@@ -477,7 +574,7 @@ pub(super) fn live(n: &mut Native, route: &'static Scope) -> Result<LiveReplay> 
         memory,
         ticks,
         guard_booking,
-        receipt_disk: RECEIPTS,
+        receipt_disk: route.evidence,
     })
 }
 
@@ -600,8 +697,8 @@ pub(super) fn require_guard_drained(n: &mut Native, route: &Scope) -> Result<()>
     Ok(())
 }
 
-pub(super) fn scratch96_controller(n: &mut Native) -> Result<Option<Value>> {
-    let name = SCRATCH96_CONTROLLER;
+pub(super) fn active_controller(n: &mut Native, route: &Scope) -> Result<Option<Value>> {
+    let name = route.controller.context("epoch 229 route has no supervisor")?;
     let row = n.show_fields(name, OWNER_FIELDS)?;
     if matches!(row["ActiveState"].as_str(), Some("inactive" | "failed"))
         && row["Id"] == name && row["MainPID"] == "0" && row["Job"] == ""
@@ -609,7 +706,7 @@ pub(super) fn scratch96_controller(n: &mut Native) -> Result<Option<Value>> {
     {
         return Ok(None);
     }
-    ensure!(row["AllowedCPUs"] == "11", "epoch 229 scratch96 supervisor CPU changed");
+    ensure!(row["AllowedCPUs"] == "11", "epoch 229 supervisor CPU changed");
     live::finite_owner(&row, name, text(&row, "InvocationID")?, LAUNCHER)?;
     Ok(Some(row))
 }
@@ -624,7 +721,7 @@ mod tests {
         assert_eq!(SCRATCH96_TRIP, 94 << 30);
         assert_eq!(SCRATCH96.producer, 128 << 30);
         assert_eq!(SCRATCH96.memory(), (129 << 30) + (512 << 20));
-        assert_eq!(DISK, (4 << 30) + (80 << 20));
+        assert_eq!(SCRATCH96.disk(), (4 << 30) + (80 << 20));
         assert!(has_bank_capture(&SCRATCH96));
         assert_eq!(by_unit(SCRATCH96.unit).unwrap().schema, SCRATCH96.schema);
         for old in SCOPES.iter().filter(|route| route.unit != SCRATCH96.unit) {
@@ -633,5 +730,14 @@ mod tests {
             assert_eq!(old.scratch, 72 << 30);
             assert_eq!(old.memory(), (105 << 30) + (512 << 20));
         }
+    }
+
+    #[test]
+    fn disk_backed_route_reserves_the_whole_local_tree() {
+        assert_eq!(HOME_SCRATCH.scratch, 0);
+        assert_eq!(HOME_SCRATCH.disk(), (216 << 30) + (256 << 20));
+        assert_eq!(HOME_SCRATCH.memory(), SCRATCH96.memory());
+        assert_eq!(HOME_SCRATCH.last_slot, 98_955_115);
+        assert_eq!(by_unit(HOME_SCRATCH.unit).unwrap().controller, Some(HOME_SCRATCH_CONTROLLER));
     }
 }

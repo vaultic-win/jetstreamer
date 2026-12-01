@@ -14,6 +14,9 @@ struct Scope {
 
 const BOUNDARY_SCHEMA: &str = "foundation-epoch229-hourly-demotion-roster-v12";
 const SCRATCH96_SCHEMA: &str = "foundation-epoch229-hourly-demotion-roster-v11";
+const HOME_SCRATCH_SCHEMA: &str = "foundation-epoch229-hourly-demotion-roster-v13";
+const HOME_SCRATCH_TREE: u64 = 216 << 30;
+const HOME_SCRATCH_EVIDENCE: u64 = 256 << 20;
 const SCOPES: &[Scope] = &[
     Scope {
         unit: "horizon-qualify-229-hourly-compact-transaction-demotion-v1.service",
@@ -140,6 +143,22 @@ const SCOPES: &[Scope] = &[
         roster_schema: BOUNDARY_SCHEMA,
         last_slot: 98_947_808,
     },
+    Scope {
+        unit: "horizon-qualify-229-hourly-98955115-home-scratch-v1.service",
+        state: "/var/lib/jetstreamer/horizon229-98955115-home-scratch-production-v1",
+        root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-98955115-home-scratch-v1",
+        node_sha: match option_env!("JETSTREAMER_EPOCH229_HOME_SCRATCH_NODE_SHA256") {
+            Some(sha) => sha,
+            None => "",
+        },
+        worker_sha: "d10cec251122651984ab2f537729aab32e064a3824061890b6d5533211872c0c",
+        source_sha: match option_env!("JETSTREAMER_EPOCH229_HOME_SCRATCH_SCOPE_SHA256") {
+            Some(sha) => sha,
+            None => "",
+        },
+        roster_schema: HOME_SCRATCH_SCHEMA,
+        last_slot: 98_955_115,
+    },
 ];
 const KIND: &str = "epoch229-private-hourly-transaction-demotion";
 const PRIOR_WORKER_SHA: &str = "3132a364e2c83c7afec341a9a162d36a18d4668837d4d7156db0d79198fbd691";
@@ -200,7 +219,8 @@ pub(super) fn validate(claim: &DiagnosticClaim, receipt: &Value) -> Result<()> {
         "foundation-epoch229-hourly-demotion-roster-v6" | "foundation-epoch229-hourly-demotion-roster-v7"
         | "foundation-epoch229-hourly-demotion-roster-v8"
         | "foundation-epoch229-hourly-demotion-roster-v9"
-        | "foundation-epoch229-hourly-demotion-roster-v10" | SCRATCH96_SCHEMA | BOUNDARY_SCHEMA);
+        | "foundation-epoch229-hourly-demotion-roster-v10" | SCRATCH96_SCHEMA | BOUNDARY_SCHEMA
+        | HOME_SCRATCH_SCHEMA);
     let frozen_trace = bank_capture || scope.roster_schema == "foundation-epoch229-hourly-demotion-roster-v4";
     if matches!(scope.roster_schema, SCRATCH96_SCHEMA | BOUNDARY_SCHEMA) {
         let quote = &roster["epoch229_hourly_demotion_quote"];
@@ -223,6 +243,35 @@ pub(super) fn validate(claim: &DiagnosticClaim, receipt: &Value) -> Result<()> {
             "epoch 229 scratch96 build pins, admission or guard geometry changed"
         );
     }
+    let root_bytes = if scope.roster_schema == HOME_SCRATCH_SCHEMA {
+        let quote = &roster["epoch229_hourly_demotion_quote"];
+        let layout = evidence(&source, "execution_layout")?;
+        let fixture = evidence(&source, "startup_fixture")?;
+        ensure!(
+            quote["home_tree_bytes"] == HOME_SCRATCH_TREE
+                && quote["external_evidence_bytes"] == HOME_SCRATCH_EVIDENCE
+                && quote["tmpfs_bytes_inside_producer_cgroup"] == 0
+                && quote["producer_memory_bytes"] == 128u64 << 30
+                && quote["guard_memory_bytes"] == 1u64 << 30
+                && quote["launcher_memory_bytes"] == 512u64 << 20
+                && quote["maximum_swap_bytes"] == 0
+                && quote["producer_cpus"] == serde_json::json!([0, 1, 2, 3, 4, 5, 7, 12])
+                && quote["guard_cpu"] == 11
+                && roster["capacity"]["candidate_disk_bytes"] == HOME_SCRATCH_TREE + HOME_SCRATCH_EVIDENCE
+                && roster["capacity"]["candidate_total_memory_bytes"] == (129u64 << 30) + (512u64 << 20)
+                && layout["argv"] == profile["argv"]
+                && layout["storage"]["temporary_scratch_mount"] == false
+                && fixture["schema"] == "foundation-epoch229-disk-backed-startup-fixture-v1"
+                && fixture["drained"] == true
+                && fixture["historical_worker_started"] == false
+                && guard["epoch227_split_storage"].is_null()
+                && sample["maximum_root_physical_bytes"] == HOME_SCRATCH_TREE,
+            "epoch 229 disk-backed checkout, guard, or admission changed"
+        );
+        HOME_SCRATCH_TREE
+    } else {
+        4u64 << 30
+    };
     ensure!(
         profile["source"]["sha256"] == scope.source_sha
             && profile["node"] == source["node"]
@@ -254,7 +303,7 @@ pub(super) fn validate(claim: &DiagnosticClaim, receipt: &Value) -> Result<()> {
             && guard["worker_root"] == scope.root
             && guard["invocation_id"] == claim.invocation_id
             && guard["minimum_free_bytes"] == roster["capacity"]["guard_floor_bytes"]
-            && guard["maximum_root_physical_bytes"] == 4u64 << 30
+            && guard["maximum_root_physical_bytes"] == root_bytes
             && sample["producer_invocation_id"] == claim.invocation_id
             && sample["producer"]["pid"] == receipt["main_pid"]
             && sample["plan_sha256"] == receipt["guard_plan"]["sha256"]
