@@ -189,6 +189,38 @@ def repair_guard_floor(files, parent, revision):
     return destination, out
 
 
+def repair_guard_geometry(files, parent, revision):
+    root = Path(parent["path"]).parent
+    version = int(re.fullmatch(r"issued-price-v([1-9][0-9]*)", root.name)[1])
+    destination = root.with_name(f"issued-price-v{version + 1}")
+    ledger = json.loads(files["SOURCE.json"][0])
+    need("production147_guard_floor_revision" in ledger and "production147_guard_geometry_revision" not in ledger,
+         "different enrolled epoch 147 guard geometry parent")
+    original = {name: data for name, (data, _) in files.items() if name.endswith(".py")}
+    out = {name: (data.replace(bytes(root), bytes(destination)) if name.endswith(".py") else data, mode)
+           for name, (data, mode) in files.items() if name != "SHA256SUMS"}
+    body, mode = out["physical170_price.py"]
+    anchor = "    candidates = []\n    for name,row in q.items():"
+    lookup = '''    if ep == 147:
+        import runpy
+        entry = runpy.run_path(str(Path(__file__).with_name("production_account.py")))
+        owner = entry["guarded_owner"]()
+        need(owner and (owner["unit"], owner["invocation_id"]) == (unit, iid), "different epoch 147 geometry owner")
+        entry["guarded_plan"](owner)
+        accounting = q.get("production147_accounting")
+        need(accounting is None or accounting["owner"] == owner, "epoch 147 changed after capacity pricing")
+        return owner["guard_plan"]
+'''
+    out["physical170_price.py"] = once(body.decode(), anchor, lookup + anchor).encode(), mode
+    propagate_member_hashes(original, out)
+    ledger.update(prior_shared_price=parent, revision=revision, production147_guard_geometry_revision=revision)
+    out["SOURCE.json"] = (json.dumps(ledger, sort_keys=True, indent=2) + "\n").encode(), 0o444
+    for name, (body, _) in out.items():
+        if name.endswith(".py"):
+            compile(body, str(destination / name), "exec")
+    return destination, out
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("parent", type=Path)
