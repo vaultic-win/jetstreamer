@@ -41,10 +41,10 @@ def plan():
     return prefix.bound_plan(READER, PREVIEW, pair, read(preview["bootstrap"]), hook)
 
 
-def settle(scope, api):
+def settle(scope, api, *, reader=READER, plan_path=PLAN):
     with api["LOCK"].open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        closed = prefix.closed(scope, READER, allow_initial_mode=True)
+        closed = prefix.closed(scope, reader, allow_initial_mode=True)
         archive = Path(scope["archive"])
         with os.fdopen(os.open(archive, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as handle:
             status = os.fstat(handle.fileno())
@@ -52,36 +52,37 @@ def settle(scope, api):
             need((status.st_dev, status.st_ino, status.st_mtime_ns, status.st_size)
                  == tuple(identity[key] for key in ("device", "inode", "mtime_ns", "bytes"))
                  and status.st_nlink == 1 and (status.st_uid, status.st_gid) == (1001, 1003),
-                 "different closed tenth archive")
+                 "different closed predecessor archive")
             mode = stat.S_IMODE(status.st_mode)
             if mode == 0o644:
-                save(BASE / "TENTH_ARCHIVE_OWNER_ONLY_INTENT.json", dict(scope=reference(PLAN), closure=closed))
+                save(reader.base / f"{reader.phase.upper()}_ARCHIVE_OWNER_ONLY_INTENT.json",
+                     dict(scope=reference(plan_path), closure=closed))
                 os.fchmod(handle.fileno(), 0o600)
             else:
                 need(mode == 0o600, "unexpected tenth archive mode")
-        need(prefix.closed(scope, READER) == closed, "closure changed before the independent read")
+        need(prefix.closed(scope, reader) == closed, "closure changed before the independent read")
 
 
-def require_owner(roster, closure):
-    accounting = roster["tenth_hourly_143_accounting"]
+def require_owner(roster, closure, *, reader=READER, actor_ref=ACTOR, unit=UNIT):
+    accounting = roster[f"{reader.phase}_hourly_143_accounting"]
     owner = accounting["owner"]
-    observed = read(roster["fleet"])["current_private143_tenth_hourly"]
+    observed = read(roster["fleet"])[f"current_private143_{reader.phase}_hourly"]
     manager = closure["manager"]
     need(accounting["phase"] == owner["phase"] == "drained" and not accounting["charged"]
-         and owner["actor"] == observed["held_owner"] == ACTOR
-         and owner["iid"] == manager["INVOCATION_ID"] == READER.invocation
-         and owner["unit"] == manager["UNIT"] == UNIT
+         and owner["actor"] == observed["held_owner"] == actor_ref
+         and owner["iid"] == manager["INVOCATION_ID"] == reader.invocation
+         and owner["unit"] == manager["UNIT"] == unit
          and not any(row["epoch"] == 143 for row in roster["base_169"]["native"]["observed_actors"]),
-         "tenth replay has not fully drained")
+         "predecessor replay has not fully drained")
     if observed["phase"] == "terminal":
         terminal = observed["native_terminal"]
-        need(terminal["invocation_id"] == READER.invocation and terminal["cursor"] == manager["__CURSOR"],
+        need(terminal["invocation_id"] == reader.invocation and terminal["cursor"] == manager["__CURSOR"],
              "different terminal fleet observation")
     else:
-        actor = read(ACTOR)
+        actor = read(actor_ref)
         need(observed["phase"] == "worker" and observed["actor"] == actor
-             and observed["unit"]["InvocationID"] == READER.invocation
-             and observed["unit"]["Id"] == UNIT
+             and observed["unit"]["InvocationID"] == reader.invocation
+             and observed["unit"]["Id"] == unit
              and int(observed["unit"]["MainPID"]) == actor["producer_pid"]
              and observed["first_progress"] == read(closure["native"])["progress"]
              and not observed.get("native_terminal"), "different live fleet predecessor")
@@ -110,41 +111,43 @@ def verify(scope):
     return prefix.verify(scope, READER, quote, wait_for_lock=True)
 
 
-def restore(scope, accepted):
+def restore(scope, accepted, *, reader=READER, preview_ref=PREVIEW, next_name="eleventh", quote_fn=quote):
     helper = HERE.parent / "restore_bound_gcs_snapshot.py"
     published_source(helper)
-    preview = read(PREVIEW)
+    preview = read(preview_ref)
     first, last = preview["first"], preview["last"]
     boot, tip = (read(preview[key]) for key in ("bootstrap", "terminal"))
     for source, slot in ((boot, first - 1), (tip, last)):
         need(Path(source["name"]).name.startswith(f"snapshot-{slot}-")
              and source["storage_url"] == f"gs://{source['bucket']}/{source['name']}#{source['generation']}"
-             and source["size"] > 0, "different generation-pinned eleventh snapshot")
-    pair = dict(schema="horizon-143-eleventh-source-pair-v1", epoch=143, first=first, last=last,
-                positions=last - first + 1, preceding_interface=scope["scope"], preceding_owner=ACTOR,
-                preceding_invocation=READER.invocation, predecessor=accepted,
+             and source["size"] > 0, "different generation-pinned successor snapshot")
+    pair = dict(schema=f"horizon-143-{next_name}-source-pair-v1", epoch=143, first=first, last=last,
+                positions=last - first + 1, preceding_interface=scope["scope"], preceding_owner=scope["producer"],
+                preceding_invocation=reader.invocation, predecessor=accepted,
                 bootstrap=preview["bootstrap"], terminal=preview["terminal"], publication_authorized=False)
-    packet = PRIVATE / BASE.name
+    base = reader.base
+    packet = PRIVATE / base.name
     check_directory(packet, 1001, 1003)
-    pair_pin = save(BASE / "GENERATION_PINNED_PAIR.json", pair)
-    intake = shared.Intake("eleventh", READER.last, BASE, packet, pair_pin, READER.invocation)
+    pair_pin = save(base / "GENERATION_PINNED_PAIR.json", pair)
+    intake = shared.Intake(next_name, reader.last, base, packet, pair_pin, reader.invocation)
     need(reference(helper)["sha256"] == shared.RESTORE_SHA, "changed restoration helper")
-    shared.seal(intake.restorer.parent, {helper.name: (helper, 0o444)}, BASE / "RESTORE_PLAN.json")
+    shared.seal(intake.restorer.parent, {helper.name: (helper, 0o444)}, base / "RESTORE_PLAN.json")
     api = shared.adapter()
     with api["LOCK"].open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        closed = prefix.closed(scope, READER)
+        closed = prefix.closed(scope, reader)
         receipt = read(accepted)
-        need(receipt["producer_invocation_id"] == READER.invocation and receipt["terminal_slot"] == first - 1
+        need(receipt["producer_invocation_id"] == reader.invocation and receipt["terminal_slot"] == first - 1
              and receipt["reader_drained"] and not receipt["publication_authorized"]
              and receipt["terminal"] == closed["native"] and receipt["segment_manifest"] == closed["manifest"]
              and receipt["archive"] == dict(path=scope["archive"], sha256=closed["archive_sha256"]),
-             "different verified tenth checkpoint")
-        if BOOTSTRAP.exists():
-            stored = read(reference(BOOTSTRAP))
+             "different verified predecessor checkpoint")
+        bootstrap = base / "VERIFIED_BOOTSTRAP.json"
+        if bootstrap.exists():
+            stored = read(reference(bootstrap))
             return shared.custody(api, pair, boot, stored["intent"], intake)
         disk = (boot["size"] + 4095) // 4096 * 4096 + 128 * shared.MIB
-        budget, roster = quote(api, disk, shared.CAP_RAM, shared.CAP_CPU, time_needed=330, closed_prefix=closed)
+        budget, roster = quote_fn(api, disk, shared.CAP_RAM, shared.CAP_CPU, time_needed=330, closed_prefix=closed)
         return shared.restore(api, pair, boot, budget, roster, intake, predecessor_acceptance=accepted)
 
 
