@@ -498,6 +498,9 @@ fn main() -> Result<()> {
         [command, predecessor, successor] if command == "compare-227-retained-overlap" => {
             checkpoint227_overlap::compare(predecessor, successor)?
         }
+        [command, predecessor, successor] if command == "compare-227-repair-retained-overlap" => {
+            checkpoint227_overlap::compare_repair(predecessor, successor)?
+        }
         [command] if command == "retained" => {
             let old = retained()?;
             json!({

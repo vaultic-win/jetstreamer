@@ -13,15 +13,34 @@ const SUCCESSOR_ACCOUNTS: &str = "BkuHgvXW17iDm9z6eKXfQ47aDfogn943RKrXPiHHbYrB";
 const PRIOR_INVOCATION: &str = "92b8bd7835be4dcbbb37211dc8b57597";
 const VERIFY: &str =
     "/var/lib/jetstreamer/horizon227-checkpoint-98095759-private-verification-v1/verification.json";
-const LAUNCH: &str =
-    "/var/lib/jetstreamer/horizon227-checkpoint-98103492-production-v1/launch.json";
-const TERMINAL: &str =
-    "/var/lib/jetstreamer/horizon227-checkpoint-98103492-production-v1/terminal.json";
-const PID1: &str = "/var/lib/jetstreamer/horizon227-checkpoint-98103492-production-v1/pid1.jsonl";
-const UNIT: &str = "horizon-qualify-227-v1625-checkpoint-98103492-v1.service";
 const PRIOR_ARCHIVE: &str = "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98095759-v1/output/epoch-227-through-98095759.jet";
-const NEXT_ARCHIVE: &str = "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98103492-v1/output/epoch-227-through-98103492.jet";
-const PROFILE_DIGEST: &str = "dc9cf4b3d5b8ed6d3eb0596a08f2fbb2dab94f18f681bf9741fd3449d34b1fe0";
+
+struct Successor {
+    state: &'static str,
+    archive: &'static str,
+    unit: &'static str,
+    launch_schema: &'static str,
+    result_schema: &'static str,
+    profile_digest: &'static str,
+}
+
+const ORIGINAL: Successor = Successor {
+    state: "/var/lib/jetstreamer/horizon227-checkpoint-98103492-production-v1",
+    archive: "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98103492-v1/output/epoch-227-through-98103492.jet",
+    unit: "horizon-qualify-227-v1625-checkpoint-98103492-v1.service",
+    launch_schema: "foundation-epoch227-checkpoint-98103492-launch-v1",
+    result_schema: "foundation-epoch227-98103492-retained-overlap-v1",
+    profile_digest: "dc9cf4b3d5b8ed6d3eb0596a08f2fbb2dab94f18f681bf9741fd3449d34b1fe0",
+};
+
+const REPAIR: Successor = Successor {
+    state: "/var/lib/jetstreamer/horizon227-checkpoint-98103492-repair-production-v1",
+    archive: "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98103492-repair-v1/output/epoch-227-through-98103492.jet",
+    unit: "horizon-qualify-227-v1625-checkpoint-98103492-repair-v1.service",
+    launch_schema: "foundation-epoch227-checkpoint-98103492-repair-launch-v1",
+    result_schema: "foundation-epoch227-98103492-repair-retained-overlap-v1",
+    profile_digest: "4b32c1bf882898da43a73d76e76edecf3cf3a2dd5df451f5e266a675cfa49175",
+};
 
 fn capture(expected: &str, reference: &Value, last: u64) -> Result<Overlap> {
     let path = Path::new(expected);
@@ -75,6 +94,17 @@ fn capture(expected: &str, reference: &Value, last: u64) -> Result<Overlap> {
 }
 
 pub(super) fn compare(prior_sha: &str, successor_sha: &str) -> Result<Value> {
+    compare_successor(&ORIGINAL, prior_sha, successor_sha)
+}
+
+pub(super) fn compare_repair(prior_sha: &str, successor_sha: &str) -> Result<Value> {
+    compare_successor(&REPAIR, prior_sha, successor_sha)
+}
+
+fn compare_successor(route: &Successor, prior_sha: &str, successor_sha: &str) -> Result<Value> {
+    let launch_path = format!("{}/launch.json", route.state);
+    let terminal_path = format!("{}/terminal.json", route.state);
+    let pid1_path = format!("{}/pid1.jsonl", route.state);
     let prior = bound_json(VERIFY, prior_sha)?;
     ensure!(
         prior["schema"] == "foundation-epoch227-98095759-private-full-poh-v1"
@@ -87,7 +117,7 @@ pub(super) fn compare(prior_sha: &str, successor_sha: &str) -> Result<Value> {
             && prior["publication_authorized"] == false,
         "epoch 227 predecessor lacks full PoH qualification"
     );
-    let terminal = bound_json(TERMINAL, successor_sha)?;
+    let terminal = bound_json(&terminal_path, successor_sha)?;
     let invocation = terminal["invocation_id"]
         .as_str()
         .context("successor invocation")?;
@@ -95,16 +125,16 @@ pub(super) fn compare(prior_sha: &str, successor_sha: &str) -> Result<Value> {
         .as_str()
         .context("successor launch digest")?;
     ensure!(
-        terminal["launch"]["path"] == LAUNCH
+        terminal["launch"]["path"] == launch_path
             && hex(invocation, 32)
             && invocation != PRIOR_INVOCATION,
         "epoch 227 successor launch binding differs"
     );
-    let launch = bound_json(LAUNCH, launch_sha)?;
+    let launch = bound_json(&launch_path, launch_sha)?;
     ensure!(
         terminal["schema"] == "foundation-epoch227-checkpoint-98103492-terminal-v1"
             && terminal["epoch"] == EPOCH
-            && terminal["unit"] == UNIT
+            && terminal["unit"] == route.unit
             && terminal["exit_status"] == 0
             && terminal["producer_drained"] == true
             && terminal["guard_drained"] == true
@@ -113,19 +143,19 @@ pub(super) fn compare(prior_sha: &str, successor_sha: &str) -> Result<Value> {
             && terminal["terminal_accounts_hash"] == SUCCESSOR_ACCOUNTS
             && terminal["terminal_blockhash"] == SUCCESSOR_BLOCK
             && terminal["publication_authorized"] == false
-            && launch["schema"] == "foundation-epoch227-checkpoint-98103492-launch-v1"
+            && launch["schema"] == route.launch_schema
             && launch["epoch"] == EPOCH
-            && launch["unit"] == UNIT
+            && launch["unit"] == route.unit
             && launch["invocation_id"] == invocation
             && launch["publication_authorized"] == false
-            && launch["profile"]["sha256"] == PROFILE_DIGEST
-            && terminal["pid1"]["path"] == PID1,
+            && launch["profile"]["sha256"] == route.profile_digest
+            && terminal["pid1"]["path"] == pid1_path,
         "epoch 227 successor lacks its successful drained checkpoint"
     );
     let pid1_digest = terminal["pid1"]["sha256"]
         .as_str()
         .context("PID 1 receipt digest")?;
-    let pid1 = bound_bytes(Path::new(PID1), pid1_digest, JSON_LIMIT, true)?;
+    let pid1 = bound_bytes(Path::new(&pid1_path), pid1_digest, JSON_LIMIT, true)?;
     let events = std::str::from_utf8(&pid1)?
         .lines()
         .map(serde_json::from_str::<Value>)
@@ -135,7 +165,7 @@ pub(super) fn compare(prior_sha: &str, successor_sha: &str) -> Result<Value> {
             .iter()
             .filter(|row| row["_PID"] == "1"
                 && row["_UID"] == "0"
-                && row["UNIT"] == UNIT
+                && row["UNIT"] == route.unit
                 && row["INVOCATION_ID"] == invocation
                 && row["MESSAGE_ID"] == "7ad2d189f7e94e70a38c781354912448")
             .count()
@@ -143,14 +173,14 @@ pub(super) fn compare(prior_sha: &str, successor_sha: &str) -> Result<Value> {
         "epoch 227 successor lacks a unique PID 1 success event"
     );
     let old = capture(PRIOR_ARCHIVE, &prior["archive"], PREDECESSOR_LAST)?;
-    let new = capture(NEXT_ARCHIVE, &terminal["private_output"], SUCCESSOR_LAST)?;
+    let new = capture(route.archive, &terminal["private_output"], SUCCESSOR_LAST)?;
     let digest = normalized::compare("epoch 227 retained bootstrap", &old, &new)?;
     Ok(json!({
-        "schema":"foundation-epoch227-98103492-retained-overlap-v1", "epoch":EPOCH,
+        "schema":route.result_schema, "epoch":EPOCH,
         "first_slot":FIRST, "last_slot":PREDECESSOR_LAST, "positions":PREDECESSOR_LAST - FIRST + 1,
         "terminal_overlap_blockhash":PREDECESSOR_BLOCK, "normalized_sha256":sha256_hex_string(&digest),
         "predecessor_verification":{"path":VERIFY,"sha256":prior_sha}, "predecessor_archive":prior["archive"],
-        "successor_terminal":{"path":TERMINAL,"sha256":successor_sha}, "successor_archive":terminal["private_output"],
+        "successor_terminal":{"path":terminal_path,"sha256":successor_sha}, "successor_archive":terminal["private_output"],
         "successor_invocation":invocation, "publication_authorized":false,
     }))
 }
