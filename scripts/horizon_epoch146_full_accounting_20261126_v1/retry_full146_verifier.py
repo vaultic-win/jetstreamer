@@ -11,7 +11,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-sys.path.insert(0, str(HERE.parent / "horizon_epoch170_checkpoint_suffix"))
+sys.path[:0] = [str(HERE), str(HERE.parent / "horizon_epoch170_checkpoint_suffix")]
 from closed146_compute import DISPATCH, PLAN, ROOT, STATE, TERMINAL, VERIFIER_RAM, native
 from following_prepare import git, need, read, reference, save
 from prepare_73847915_bootstrap import LOCK, current
