@@ -1,5 +1,6 @@
 """Qualify and start epoch 143’s eleventh replay from its sealed launch package."""
 
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -55,10 +56,22 @@ def advance():
         args = ["--proof", proof["path"], proof["sha256"]]
         for mode in ("issue-price", "issue-writer"):
             result([*PYTHON, ENTRY, mode, *args], last_line=True)
-        handoff = result([*PYTHON, ENTRY, "ready", *args], last_line=True)
-        writer = read(handoff)["package"]
-        operator = registration.sealed_member(writer, f"cutover{current[3] + 1}.py")
-        result([*PYTHON, operator["path"], "--cutover", handoff["path"]], last_line=True)
+        while True:
+            handoff = result([*PYTHON, ENTRY, "ready", *args], last_line=True)
+            writer = read(handoff)["package"]
+            operator = registration.sealed_member(writer, f"cutover{current[3] + 1}.py")
+            cutover = subprocess.run([*PYTHON, operator["path"], "--cutover", handoff["path"]],
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            print(cutover.stdout, end="", flush=True)
+            if cutover.returncode == 0:
+                break
+            print(cutover.stderr, end="", file=sys.stderr, flush=True)
+            if ("fcntl.LOCK_EX | fcntl.LOCK_NB" not in cutover.stderr
+                    or "BlockingIOError: [Errno 11]" not in cutover.stderr):
+                cutover.check_returncode()
+            # Wait behind the active admission and refresh the fleet-bound handoff.
+            with registration.shared.LOCK.open("rb") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
         current = registration.shared.current()
     price, owner, ready = current[2], current[4], current[-1]
     need(ready[key] == static["contract"]
