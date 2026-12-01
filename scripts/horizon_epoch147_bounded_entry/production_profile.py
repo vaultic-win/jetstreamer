@@ -20,6 +20,7 @@ GUARD_MEMORY = 1 << 30
 WORKSPACE_CAP = 128 << 30
 CONTROL_CAP = 64 << 20
 PRODUCER_CPU = GUARD_CPU = 500_000
+PRODUCER_TASKS = 256
 FIRST, LAST = 63_503_457, 63_515_794
 RUNTIME = 8 * 3600
 PROFILE = ALIAS / "profile.json"
@@ -89,7 +90,7 @@ def properties(profile, projection, control=None):
         "CapabilityBoundingSet=", "Restart=no", "KillMode=control-group", "Delegate=no", "TimeoutStopSec=20s",
         "TemporaryFileSystem=/run:ro,noswap,size=1M,mode=0755",
         "TemporaryFileSystem=/tmp:ro,noswap,size=1M,mode=0755", "InaccessiblePaths=-/dev/shm -/var/tmp",
-        "CPUQuota=50%", "MemorySwapMax=0", "TasksMax=96", "LimitCORE=0", "LimitFSIZE=infinity",
+        "CPUQuota=50%", "MemorySwapMax=0", f"TasksMax={PRODUCER_TASKS}", "LimitCORE=0", "LimitFSIZE=infinity",
         f"MemoryMax={profile['producer_memory_bytes']}", f"RuntimeMaxSec={profile['runtime_seconds']}",
         f"BindPaths={root}", f"WorkingDirectory={root}",
         f"BindReadOnlyPaths={Path(__file__).resolve()}:{PROGRAM}", f"BindReadOnlyPaths={projection}:{PROFILE}",
@@ -111,9 +112,11 @@ def validate_namespace(digest_pin):
     cgroup, = Path("/proc/self/cgroup").read_text().strip().splitlines()
     check(cgroup == f"0::/system.slice/{profile['unit']}", "probe outside expected production cgroup")
     limit_path = Path("/sys/fs/cgroup") / cgroup.split("::", 1)[1].lstrip("/")
-    limits = {name: (limit_path / name).read_text().strip() for name in ("memory.max", "memory.swap.max", "cpu.max")}
+    limits = {name: (limit_path / name).read_text().strip()
+              for name in ("memory.max", "memory.swap.max", "cpu.max", "pids.max")}
     check(limits == {"memory.max": str(profile["producer_memory_bytes"]), "memory.swap.max": "0",
-                    "cpu.max": "50000 100000"}, "different production resource ceilings")
+                    "cpu.max": "50000 100000", "pids.max": str(PRODUCER_TASKS)},
+          "different production resource ceilings")
     readonly = {row[4] for line in Path("/proc/self/mountinfo").read_text().splitlines()
                 if (row := line.split()) and "ro" in row[5].split(",")}
     for target, row in profile["mounts"].items():
