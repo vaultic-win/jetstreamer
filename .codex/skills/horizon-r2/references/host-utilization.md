@@ -52,6 +52,22 @@ proven. Derive the desired count from the existing RSS policy; dividing RAM by a
 `MemoryMax` is not the memory-utilization target. Check the accepted capacity receipt before
 answering a capacity question and label any unqualified estimate explicitly.
 
+### Automatic checkpoint handoffs
+
+Before a bounded replay ends, register its planned successor with the host controller, including
+the exact predecessor invocation, terminal checkpoint, next interval, and qualified operators.
+At the verified terminal and guard drain, run the next applicable preparation, admission, or
+launch step. Let a verified prerequisite receipt trigger the dependent step. Fit the successor
+against the live roster under the existing operation lock and require the usual guard and
+first-progress checks.
+
+Use the controller's receipt events or the host's existing service manager. Reuse completion
+receipts when the controller restarts so a second trigger cannot launch a duplicate. If the
+next step needs a fresh accepted roster, retry when that roster commits on the existing cadence.
+Record the specific pending prerequisite or failed check in the plan and the dashboard. A
+closed interval with an eligible successor does not need a user message or a separate
+observation timer.
+
 When executing lanes are below target, the main agent owns the path to the next actual replay:
 
 1. Check disjoint missing epochs across the full assigned range. Fill available proven capacity

@@ -84,6 +84,8 @@ from the same filesystem observation. Publish the document rendered from the ser
   prerequisite or measurement finding. This includes a queued launch, a snapshot restore before
   the first slot advances, and a completed replay awaiting verification. Re-evaluate the phase
   and the worker binding after a handoff so a previous run's advance cannot carry the new phase.
+  For an interval handoff, show the specific step the automatic controller is waiting on,
+  such as archive verification, snapshot restore, a fresh capacity receipt, or guard admission.
   **Archive ETA** measures time to a verified landing. An unknown archive ETA reads **No estimate**
   regardless of lane state. Missing coverage, phase measurements or
   timing read **Unmeasured**, and a missing current slot reads **Unobserved**.

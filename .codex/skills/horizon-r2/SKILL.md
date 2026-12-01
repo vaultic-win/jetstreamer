@@ -62,6 +62,9 @@ dependency rather than repeatedly reassessing the same idle capacity.
 When a prerequisite finishes, immediately advance the dependent admission or launch step using
 its completion evidence. A failed recovery attempt requires a changed, evidence-backed next step;
 repeated metadata generations without opening the failed gate do not satisfy lane recovery.
+Arrange automatic checkpoint handoffs in the host's existing controller. Register the next
+qualified interval while the current worker runs, and have completion and prerequisite receipts
+trigger the next applicable step. See [automatic checkpoint handoffs](references/host-utilization.md#automatic-checkpoint-handoffs).
 The 30-minute observation interval limits routine polling; it is not a
 waiting period for lane recovery or qualified cleanup/offload/restore transitions.
 
