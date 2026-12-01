@@ -2,7 +2,7 @@
 use super::*;
 use std::io::{Seek, SeekFrom};
 
-const MAX_TAIL: u64 = 8 * 1024 * 1024;
+const MAX_TAIL: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
