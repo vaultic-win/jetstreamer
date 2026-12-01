@@ -33,7 +33,7 @@ BANK_FIELDS = ("slot", "bank_hash", "accounts_hash", "last_blockhash", "capitali
 
 
 HOURLY_BOOTSTRAPS = (73_773_645, 73_780_397, 73_787_145, 73_794_079, 73_800_728, 73_807_326, 73_814_094, 73_820_715,
-                     73_827_564, 73_834_369, 73_841_166)
+                     73_827_564, 73_834_369, 73_841_166, 73_847_915)
 
 
 def route_for(slot):
@@ -59,6 +59,8 @@ def route_for(slot):
         import hourly170_from_73834369 as route
     elif slot == 73_841_166:
         import hourly170_from_73841166 as route
+    elif slot == 73_847_915:
+        import hourly170_from_73847915 as route
     else:
         raise ValueError("unregistered bootstrap slot " + str(slot))
     return route

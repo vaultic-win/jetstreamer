@@ -41,10 +41,14 @@ TENTH_RECIPE = dict(path=str(route.ROOT.with_name("epoch170-from-73827564-ram-20
                      sha256="78ded83d07dccd7932fb9eb4847b0cf9c743cbd6aca7f9d65f1658cf1d127666")
 ELEVENTH_RECIPE = dict(path=str(route.ROOT.with_name("epoch170-from-73834369-ram-20261130-v1") / "static-v1/BUILD.json"),
                        sha256="2d32ad72cebe4166bff286bee07b737cbdac64fd7a6f60e63990ab7e9c0acf87")
+TWELFTH_RECIPE = dict(path=str(route.ROOT.with_name("epoch170-from-73841166-ram-20261130-v1") / "static-v1/BUILD.json"),
+                      sha256="66e95a09f04bf591cd8c71402e79a37ca5562e2fe38ca8c0ece016abd992e0e0")
 M = 1 << 20
 
 
 def recipe_refs():
+    if route.SLOTS[0] == 73_847_915:
+        return TWELFTH_RECIPE, TWELFTH_RECIPE
     if route.SLOTS[0] == 73_841_166:
         return ELEVENTH_RECIPE, ELEVENTH_RECIPE
     if route.SLOTS[0] == 73_834_369:
@@ -65,6 +69,7 @@ def recipe():
     gate, guard = read(gate_ref), read(guard_ref)
     if gate_ref == guard_ref:
         expected = {
+            TWELFTH_RECIPE["sha256"]: (ELEVENTH_RECIPE, ELEVENTH_RECIPE),
             ELEVENTH_RECIPE["sha256"]: (TENTH_RECIPE, TENTH_RECIPE),
             TENTH_RECIPE["sha256"]: (NINTH_RECIPE, NINTH_RECIPE),
             NINTH_RECIPE["sha256"]: (EIGHTH_RECIPE, EIGHTH_RECIPE),
@@ -223,7 +228,7 @@ def issue(phase, *, wait_for_compiler=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bootstrap-slot", type=int,
-                        choices=(73_800_728, 73_807_326, 73_814_094, 73_820_715, 73_827_564, 73_834_369, 73_841_166),
+                        choices=(73_800_728, 73_807_326, 73_814_094, 73_820_715, 73_827_564, 73_834_369, 73_841_166, 73_847_915),
                         default=73_800_728)
     parser.add_argument("phase", choices=("recipe", "check", "prepare", "native", "static", "package",
                                           "namespace", "compile", "seal-static", "seal-package"))
