@@ -29,7 +29,16 @@ M = 1 << 20
 
 def check_source(base, source, *, building):
     root = Path(source['source_path'])
-    git = ['runuser', '-u', 'sol', '--', 'git', '-C', str(root)]
+    checkout = root.lstat()
+    private = checkout.st_uid == 0
+    git = ['/usr/bin/git', '-C', str(root)]
+    if private:
+        metadata = root / '.git'
+        need(root.resolve(strict=True) == root and stat.S_ISDIR(checkout.st_mode) and not checkout.st_mode & 0o077
+             and metadata.resolve(strict=True) == metadata and metadata.is_dir() and metadata.stat().st_uid == 0,
+             'different private native source checkout')
+    else:
+        git = ['runuser', '-u', 'sol', '--', *git]
     revision = source['source_revision']
     subprocess.run([*git, 'merge-base', '--is-ancestor', revision, 'origin/account-updates'], check=True)
     need(sha(base / 'build.py') == source['build']['sha256'], 'different native compiler recipe')
@@ -37,8 +46,11 @@ def check_source(base, source, *, building):
         recorded = subprocess.check_output([*git, 'show', revision + ':' + name])
         need(hashlib.sha256(recorded).hexdigest() == digest, 'different committed native input ' + name)
     if building:
+        # Root-owned staging checks out only the compiler's source tree. Verify
+        # every planned member without requiring unrelated workspace files.
+        status_scope = ['--', *source['compiled_inputs']] if private else []
         need(subprocess.run([*git, 'merge-base', '--is-ancestor', revision, 'HEAD']).returncode == 0
-             and not subprocess.check_output([*git, 'status', '--porcelain'])
+             and not subprocess.check_output([*git, 'status', '--porcelain', *status_scope])
              and all(sha(root / name) == digest for name, digest in source['compiled_inputs'].items()),
              'compiled source working tree changed')
 
