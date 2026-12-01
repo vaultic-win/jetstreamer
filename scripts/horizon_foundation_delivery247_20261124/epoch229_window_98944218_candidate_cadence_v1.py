@@ -206,6 +206,17 @@ def render_binding(raw):
     return source.encode()
 
 
+def render_launcher(raw):
+    assert hashlib.sha256(raw).hexdigest() == "1ac1e7e3a60880d3fa5b08edf38010a767ab018ad08017342d204c2d6a98bb70"
+    source = replaced_once(
+        raw.decode(),
+        'assert roster["schema"] == "foundation-epoch229-hourly-demotion-roster-v9"',
+        'assert roster["schema"] == "foundation-epoch229-hourly-demotion-roster-v10"',
+    )
+    compile(source, "epoch229_demotion_launch.py", "exec")
+    return source.encode()
+
+
 def bound_reference(path):
     metadata = path.lstat()
     assert path.resolve(strict=True) == path and stat.S_ISREG(metadata.st_mode)
@@ -246,6 +257,6 @@ if __name__ == "__main__":
     if command == "--run-native-binding":
         run_native_binding(source, destination)
     else:
-        render = {"--cycle": render_cycle, "--binding": render_binding}[command]
+        render = {"--cycle": render_cycle, "--binding": render_binding, "--launcher": render_launcher}[command]
         with Path(destination).open("xb") as output:
             output.write(render(Path(source).read_bytes()))
