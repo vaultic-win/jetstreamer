@@ -307,7 +307,7 @@ mod route {
         "snapshot-70011988-BC6c3vsSRrxWNRDrrgxHMxaKBKE2RHUqye7b1FcohFXs.tar.zst";
     pub(super) const TERMINAL_SLOT: u64 = 70_019_040;
 }
-#[cfg(all(epoch169_following_hourly, not(any(epoch169_from_73252243, epoch169_from_73259077, epoch169_from_73265924, epoch169_from_73272879, epoch169_from_73279774, epoch169_from_73286733, epoch169_from_73293577, epoch169_from_73300335, epoch169_from_73307237, epoch169_from_73314141, epoch169_from_73320933, epoch169_from_73327837, epoch169_from_73334571, epoch169_from_73341365, epoch169_from_73348190, epoch169_from_73355110, epoch169_from_73361960, epoch169_from_73368852, epoch169_from_73375639, epoch169_from_73382400, epoch169_from_73389294, epoch169_from_73396174))))]
+#[cfg(all(epoch169_following_hourly, not(any(epoch169_from_73252243, epoch169_from_73259077, epoch169_from_73265924, epoch169_from_73272879, epoch169_from_73279774, epoch169_from_73286733, epoch169_from_73293577, epoch169_from_73300335, epoch169_from_73307237, epoch169_from_73314141, epoch169_from_73320933, epoch169_from_73327837, epoch169_from_73334571, epoch169_from_73341365, epoch169_from_73348190, epoch169_from_73355110, epoch169_from_73361960, epoch169_from_73368852, epoch169_from_73375639, epoch169_from_73382400, epoch169_from_73389294, epoch169_from_73396174, epoch169_from_73403037))))]
 mod route {
     pub(super) const EPOCH: u64 = 169;
     pub(super) const UNIT: &str = "horizon-qualify-169-from-73245218-20261128-v1.service";
@@ -614,6 +614,16 @@ mod route {
         "snapshot-73396174-SK3EFh16ZjqujAn8K9y8JH2gJxp63U9ZMb8Mq79FkBj.tar.zst";
     pub(super) const TERMINAL_SLOT: u64 = 73_403_037;
 }
+#[cfg(all(epoch169_following_hourly, epoch169_from_73403037))]
+mod route {
+    pub(super) const EPOCH: u64 = 169;
+    pub(super) const UNIT: &str = "horizon-qualify-169-from-73403037-20261201-v1.service";
+    pub(super) const ALIAS: &str = "/run/horizon-169-from-73403037-v1";
+    pub(super) const RUN: &str = "/home/sol/.jetstreamer-private/epoch169-from-73403037-20261201-v1";
+    pub(super) const SNAPSHOT: &str =
+        "snapshot-73403037-8qY7X4h6MvT9GeMHDcsgP1h22XJEkjK5XCustDSnuCzn.tar.zst";
+    pub(super) const TERMINAL_SLOT: u64 = 73_410_088;
+}
 #[cfg(all(
     epoch169_from_73327837,
     any(not(epoch169_following_hourly), epoch169_from_73252243, epoch169_from_73259077, epoch169_from_73265924, epoch169_from_73272879, epoch169_from_73279774, epoch169_from_73286733, epoch169_from_73293577, epoch169_from_73300335, epoch169_from_73307237, epoch169_from_73314141, epoch169_from_73320933)
@@ -671,6 +681,11 @@ compile_error!("select the epoch 169 route from 73389294 only with its base hour
     any(not(epoch169_following_hourly), epoch169_from_73252243, epoch169_from_73259077, epoch169_from_73265924, epoch169_from_73272879, epoch169_from_73279774, epoch169_from_73286733, epoch169_from_73293577, epoch169_from_73300335, epoch169_from_73307237, epoch169_from_73314141, epoch169_from_73320933, epoch169_from_73327837, epoch169_from_73334571, epoch169_from_73341365, epoch169_from_73348190, epoch169_from_73355110, epoch169_from_73361960, epoch169_from_73368852, epoch169_from_73375639, epoch169_from_73382400, epoch169_from_73389294)
 ))]
 compile_error!("select the epoch 169 route from 73396174 only with its base hourly route");
+#[cfg(all(
+    epoch169_from_73403037,
+    any(not(epoch169_following_hourly), epoch169_from_73252243, epoch169_from_73259077, epoch169_from_73265924, epoch169_from_73272879, epoch169_from_73279774, epoch169_from_73286733, epoch169_from_73293577, epoch169_from_73300335, epoch169_from_73307237, epoch169_from_73314141, epoch169_from_73320933, epoch169_from_73327837, epoch169_from_73334571, epoch169_from_73341365, epoch169_from_73348190, epoch169_from_73355110, epoch169_from_73361960, epoch169_from_73368852, epoch169_from_73375639, epoch169_from_73382400, epoch169_from_73389294, epoch169_from_73396174)
+))]
+compile_error!("select the epoch 169 route from 73403037 only with its base hourly route");
 #[cfg(all(epoch169_from_73272879_retry, not(epoch169_from_73272879)))]
 compile_error!("the epoch 169 retry from 73272879 requires its checkpoint route");
 #[cfg(all(epoch169_from_73252243, not(epoch169_following_hourly)))]
@@ -1332,11 +1347,11 @@ fn hourly143_args(digest: &str) -> io::Result<Vec<String>> {
     ])
 }
 
-#[cfg(any(epoch169_from_73375639, epoch169_from_73382400, epoch169_from_73389294, epoch169_from_73396174, epoch169_from_73368852, epoch169_from_73361960, epoch169_from_73355110, epoch169_from_73348190, epoch169_from_73341365, epoch169_from_73334571, epoch169_from_73327837, epoch169_from_73320933, epoch169_from_73314141, epoch169_from_73307237, epoch169_from_73300335, epoch169_from_73293577, epoch169_from_73286733, epoch169_from_73279774, epoch169_from_73272879, epoch169_from_73265924_third, epoch162_fifth_third, epoch162_sixth_hourly, epoch162_seventh_hourly, epoch162_eighth_hourly, epoch162_ninth_hourly, epoch162_tenth_hourly, epoch162_eleventh_hourly, epoch162_twelfth_hourly, epoch162_thirteenth_hourly, epoch162_fourteenth_hourly, epoch162_fifteenth_hourly, epoch162_sixteenth_hourly, epoch162_seventeenth_hourly, epoch162_eighteenth_hourly, epoch162_nineteenth_hourly, epoch162_twentieth_hourly, epoch162_twentyfirst_hourly, epoch162_twentysecond_hourly))]
+#[cfg(any(epoch169_from_73375639, epoch169_from_73382400, epoch169_from_73389294, epoch169_from_73396174, epoch169_from_73403037, epoch169_from_73368852, epoch169_from_73361960, epoch169_from_73355110, epoch169_from_73348190, epoch169_from_73341365, epoch169_from_73334571, epoch169_from_73327837, epoch169_from_73320933, epoch169_from_73314141, epoch169_from_73307237, epoch169_from_73300335, epoch169_from_73293577, epoch169_from_73286733, epoch169_from_73279774, epoch169_from_73272879, epoch169_from_73265924_third, epoch162_fifth_third, epoch162_sixth_hourly, epoch162_seventh_hourly, epoch162_eighth_hourly, epoch162_ninth_hourly, epoch162_tenth_hourly, epoch162_eleventh_hourly, epoch162_twelfth_hourly, epoch162_thirteenth_hourly, epoch162_fourteenth_hourly, epoch162_fifteenth_hourly, epoch162_sixteenth_hourly, epoch162_seventeenth_hourly, epoch162_eighteenth_hourly, epoch162_nineteenth_hourly, epoch162_twentieth_hourly, epoch162_twentyfirst_hourly, epoch162_twentysecond_hourly))]
 mod held_indexes;
 
 fn main() -> io::Result<()> {
-    #[cfg(any(epoch169_from_73375639, epoch169_from_73382400, epoch169_from_73389294, epoch169_from_73396174, epoch169_from_73368852, epoch169_from_73361960, epoch169_from_73355110, epoch169_from_73348190, epoch169_from_73341365, epoch169_from_73334571, epoch169_from_73327837, epoch169_from_73320933, epoch169_from_73314141, epoch169_from_73307237, epoch169_from_73300335, epoch169_from_73293577, epoch169_from_73286733, epoch169_from_73279774, epoch169_from_73272879, epoch169_from_73265924_third, epoch162_fifth_third, epoch162_sixth_hourly, epoch162_seventh_hourly, epoch162_eighth_hourly, epoch162_ninth_hourly, epoch162_tenth_hourly, epoch162_eleventh_hourly, epoch162_twelfth_hourly, epoch162_thirteenth_hourly, epoch162_fourteenth_hourly, epoch162_fifteenth_hourly, epoch162_sixteenth_hourly, epoch162_seventeenth_hourly, epoch162_eighteenth_hourly, epoch162_nineteenth_hourly, epoch162_twentieth_hourly, epoch162_twentyfirst_hourly, epoch162_twentysecond_hourly))]
+    #[cfg(any(epoch169_from_73375639, epoch169_from_73382400, epoch169_from_73389294, epoch169_from_73396174, epoch169_from_73403037, epoch169_from_73368852, epoch169_from_73361960, epoch169_from_73355110, epoch169_from_73348190, epoch169_from_73341365, epoch169_from_73334571, epoch169_from_73327837, epoch169_from_73320933, epoch169_from_73314141, epoch169_from_73307237, epoch169_from_73300335, epoch169_from_73293577, epoch169_from_73286733, epoch169_from_73279774, epoch169_from_73272879, epoch169_from_73265924_third, epoch162_fifth_third, epoch162_sixth_hourly, epoch162_seventh_hourly, epoch162_eighth_hourly, epoch162_ninth_hourly, epoch162_tenth_hourly, epoch162_eleventh_hourly, epoch162_twelfth_hourly, epoch162_thirteenth_hourly, epoch162_fourteenth_hourly, epoch162_fifteenth_hourly, epoch162_sixteenth_hourly, epoch162_seventeenth_hourly, epoch162_eighteenth_hourly, epoch162_nineteenth_hourly, epoch162_twentieth_hourly, epoch162_twentyfirst_hourly, epoch162_twentysecond_hourly))]
     if env::args_os().len() == 2 && env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--qualify-held-indexes")) {
         return held_indexes::fixture(Path::new(RUN));
     }
@@ -1388,7 +1403,7 @@ fn main() -> io::Result<()> {
     #[cfg(epoch143_first_hourly)]
     check_bootstrap_binding(&args)?;
     // Keep the real producer's descriptors available to the independent guard-side check until exec.
-    #[cfg(any(epoch169_from_73375639, epoch169_from_73382400, epoch169_from_73389294, epoch169_from_73396174, epoch169_from_73368852, epoch169_from_73361960, epoch169_from_73355110, epoch169_from_73348190, epoch169_from_73341365, epoch169_from_73334571, epoch169_from_73327837, epoch169_from_73320933, epoch169_from_73314141, epoch169_from_73307237, epoch169_from_73300335, epoch169_from_73293577, epoch169_from_73286733, epoch169_from_73279774, epoch169_from_73272879, epoch169_from_73265924_third, epoch162_fifth_third, epoch162_sixth_hourly, epoch162_seventh_hourly, epoch162_eighth_hourly, epoch162_ninth_hourly, epoch162_tenth_hourly, epoch162_eleventh_hourly, epoch162_twelfth_hourly, epoch162_thirteenth_hourly, epoch162_fourteenth_hourly, epoch162_fifteenth_hourly, epoch162_sixteenth_hourly, epoch162_seventeenth_hourly, epoch162_eighteenth_hourly, epoch162_nineteenth_hourly, epoch162_twentieth_hourly, epoch162_twentyfirst_hourly, epoch162_twentysecond_hourly))]
+    #[cfg(any(epoch169_from_73375639, epoch169_from_73382400, epoch169_from_73389294, epoch169_from_73396174, epoch169_from_73403037, epoch169_from_73368852, epoch169_from_73361960, epoch169_from_73355110, epoch169_from_73348190, epoch169_from_73341365, epoch169_from_73334571, epoch169_from_73327837, epoch169_from_73320933, epoch169_from_73314141, epoch169_from_73307237, epoch169_from_73300335, epoch169_from_73293577, epoch169_from_73286733, epoch169_from_73279774, epoch169_from_73272879, epoch169_from_73265924_third, epoch162_fifth_third, epoch162_sixth_hourly, epoch162_seventh_hourly, epoch162_eighth_hourly, epoch162_ninth_hourly, epoch162_tenth_hourly, epoch162_eleventh_hourly, epoch162_twelfth_hourly, epoch162_thirteenth_hourly, epoch162_fourteenth_hourly, epoch162_fifteenth_hourly, epoch162_sixteenth_hourly, epoch162_seventeenth_hourly, epoch162_eighteenth_hourly, epoch162_nineteenth_hourly, epoch162_twentieth_hourly, epoch162_twentyfirst_hourly, epoch162_twentysecond_hourly))]
     let _indexes = held_indexes::open(Path::new(RUN))?;
     let release = Path::new(ALIAS).join("barrier/allow");
     let started = Instant::now();
@@ -1674,7 +1689,7 @@ mod tests {
             assert_eq!(args[3], "--snapshot-archive=/run/horizon-162-fifth-replay-v3/snapshot-70011988-BC6c3vsSRrxWNRDrrgxHMxaKBKE2RHUqye7b1FcohFXs.tar.zst");
             assert_eq!(args[4], format!("--epoch-hashes={ALIAS}/canonical-hashes.txt"));
         }
-        #[cfg(all(epoch169_following_hourly, not(any(epoch169_from_73252243, epoch169_from_73259077, epoch169_from_73265924, epoch169_from_73272879, epoch169_from_73279774, epoch169_from_73286733, epoch169_from_73293577, epoch169_from_73300335, epoch169_from_73307237, epoch169_from_73314141, epoch169_from_73320933, epoch169_from_73327837, epoch169_from_73334571, epoch169_from_73341365, epoch169_from_73348190, epoch169_from_73355110, epoch169_from_73361960, epoch169_from_73368852, epoch169_from_73375639, epoch169_from_73382400, epoch169_from_73389294, epoch169_from_73396174))))]
+        #[cfg(all(epoch169_following_hourly, not(any(epoch169_from_73252243, epoch169_from_73259077, epoch169_from_73265924, epoch169_from_73272879, epoch169_from_73279774, epoch169_from_73286733, epoch169_from_73293577, epoch169_from_73300335, epoch169_from_73307237, epoch169_from_73314141, epoch169_from_73320933, epoch169_from_73327837, epoch169_from_73334571, epoch169_from_73341365, epoch169_from_73348190, epoch169_from_73355110, epoch169_from_73361960, epoch169_from_73368852, epoch169_from_73375639, epoch169_from_73382400, epoch169_from_73389294, epoch169_from_73396174, epoch169_from_73403037))))]
         {
             assert_eq!(args[0], "169");
             assert_eq!(args[7], "--qualification-end-slot=73252243");
@@ -1826,6 +1841,13 @@ mod tests {
             assert_eq!(args[0], "169");
             assert_eq!(args[7], "--qualification-end-slot=73403037");
             assert_eq!(args[3], "--snapshot-archive=/run/horizon-169-from-73396174-v1/snapshot-73396174-SK3EFh16ZjqujAn8K9y8JH2gJxp63U9ZMb8Mq79FkBj.tar.zst");
+            assert_eq!(args[4], format!("--epoch-hashes={ALIAS}/canonical-hashes.txt"));
+        }
+        #[cfg(all(epoch169_following_hourly, epoch169_from_73403037))]
+        {
+            assert_eq!(args[0], "169");
+            assert_eq!(args[7], "--qualification-end-slot=73410088");
+            assert_eq!(args[3], "--snapshot-archive=/run/horizon-169-from-73403037-v1/snapshot-73403037-8qY7X4h6MvT9GeMHDcsgP1h22XJEkjK5XCustDSnuCzn.tar.zst");
             assert_eq!(args[4], format!("--epoch-hashes={ALIAS}/canonical-hashes.txt"));
         }
         #[cfg(all(epoch169_following_hourly, epoch169_from_73272879))]
