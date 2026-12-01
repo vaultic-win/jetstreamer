@@ -9,6 +9,8 @@ IID = "9effac48a61f421380055b46e5800bc9"
 READER_BUILD_SHA = "aeff15144e9da1e70b1a9c147e758fd68f8959588f61df900385e1844c0f970f"
 READER_UNIT = "horizon-170-73847915-independent-close-v1.service"
 READER_IID = "ad3a86af98e8457589a5296310edec66"
+BANK_FIELDS = ("slot", "bank_hash", "accounts_hash", "last_blockhash", "capitalization",
+               "transaction_count", "tick_height", "slot_complete")
 
 
 def evaluate(whole, scope, proof, disk, phase):
@@ -18,15 +20,17 @@ def evaluate(whole, scope, proof, disk, phase):
     bindings = custody["bindings"]
     build = read(custody["reader_start"])
     native = custody["native_read"]
+    comparison = read(custody["comparison"])
+    endpoint = custody["actual_terminal"]
     accepted = read(read(bindings["release"])["post_guard_capacity"])
     need(custody["reader_start"]["sha256"] == READER_BUILD_SHA
          and build["bindings"] == custody["native_producer"]["bindings"] == drain["bindings"] == bindings
          and not build["canonical_publication_authorized"] and build["native_tests"]
          and native["unit"] == READER_UNIT and native["invocation"] == READER_IID
-         and read(native["report"]) == read(custody["comparison"])
+         and read(native["report"]) == comparison and comparison["checkpoints"][-1] == endpoint
          and predecessor["closed_comparison"] == custody["comparison"]
          and predecessor["archive"] == custody["archive"]
-         and predecessor["actual_terminal"] == custody["actual_terminal"]
+         and predecessor["actual_terminal"] == {key: endpoint[key] for key in BANK_FIELDS}
          and drain["reader_capacity_released"] and not drain["publication_authorized"]
          and accepted["scope"] == proof["previous_interface"] and accepted["phase"] == "post-guard"
          and accepted["retained170_booking"] == bindings["actor"] and accepted["fits"],
