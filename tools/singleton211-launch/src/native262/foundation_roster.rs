@@ -2726,6 +2726,11 @@ fn measure(
             closed_271.push(terminal);
         }
     }
+    let closed_229 = if before.contains(demotion229::UNIT) {
+        None
+    } else {
+        demotion229::release_observation(n, rows)?
+    };
     if let Some(handoff) = &closed_replay262 {
         delivery262::release_sample(rows, handoff)?;
     }
@@ -4033,6 +4038,9 @@ fn measure(
         "active_replay_296_registration":live_replays.get(&296).map(|replay| &replay.reference)});
     if let Some(replay) = live_replays.get(&227) {
         evidence["active_diagnostic_227_registration"] = json!(replay.reference);
+    }
+    if let Some(terminal) = closed_229 {
+        evidence["closed_diagnostic_229"] = json!(terminal);
     }
     if let Some(candidate) = &private_141 {
         evidence["private_interval_141_candidate"] = candidate.inputs.clone();

@@ -179,6 +179,70 @@ pub(super) fn live(n: &mut Native) -> Result<LiveReplay> {
     })
 }
 
+pub(super) fn release_observation(
+    n: &mut Native,
+    rows: &mut Vec<Value>,
+) -> Result<Option<Bound>> {
+    let Some(index) = rows.iter().position(|row| row["producer"]["Id"] == UNIT) else {
+        return Ok(None);
+    };
+    let observed = &rows[index];
+    let invocation = text(&observed["producer"], "InvocationID")?;
+    let main_pid = text(&observed["producer"], "MainPID")?.parse::<u64>()?;
+    let state = Path::new(STATE);
+    let path = state.join("terminal.json");
+    let reference = Bound::new(&path, hash(&path)?);
+    let terminal = reference.sealed()?;
+    let launch_ref = binding(&terminal["launch"])?;
+    let launch = launch_ref.sealed()?;
+    let drained = n.show_fields(UNIT, "ActiveState,MainPID,ControlGroup,Job")?;
+    ensure!(
+        observed["epoch"] == 229
+            && observed["phase"] == "diagnostic-qualification"
+            && observed["ordinary_replay_claim"] == false
+            && launch_ref.path == state.join("cadence-registration.json")
+            && launch["unit"] == UNIT
+            && launch["invocation_id"] == invocation
+            && launch["main_pid"] == main_pid
+            && terminal["schema"] == "foundation-epoch229-hourly-demotion-terminal-v1"
+            && terminal["epoch"] == 229
+            && terminal["invocation_id"] == invocation
+            && terminal["exit_status"] == 0
+            && terminal["guard_drained"] == true
+            && terminal["producer"] == drained
+            && drained == json!({"ActiveState":"inactive","MainPID":"0","ControlGroup":"","Job":""})
+            && !Path::new("/sys/fs/cgroup/system.slice").join(UNIT).exists(),
+        "epoch 229 terminal does not bind the accepted replay and producer drain"
+    );
+    let event = n.run(
+        "/usr/bin/journalctl",
+        &[
+            "-b",
+            "--no-pager",
+            "-o",
+            "json",
+            "_PID=1",
+            "_UID=0",
+            &format!("UNIT={UNIT}"),
+            &format!("INVOCATION_ID={invocation}"),
+            "MESSAGE_ID=7ad2d189f7e94e70a38c781354912448",
+        ],
+    )?;
+    let event: Value = serde_json::from_slice(&event).context("epoch 229 PID 1 exit")?;
+    let pid1 = binding(&terminal["pid1"])?;
+    ensure!(pid1.path == state.join("pid1.jsonl"), "epoch 229 PID 1 receipt path changed");
+    trusted_parents(&pid1.path)?;
+    let retained = pid1.bytes(true)?;
+    ensure!(
+        retained.split(|byte| *byte == b'\n').any(|line| {
+            serde_json::from_slice::<Value>(line).is_ok_and(|row| row == event)
+        }),
+        "epoch 229 retained exit does not match PID 1"
+    );
+    rows.remove(index);
+    Ok(Some(reference))
+}
+
 pub(super) fn require_guard_drained(n: &mut Native) -> Result<()> {
     let timer = n.show_fields(&format!("{GUARD}.timer"), "ActiveState,Job")?;
     let service = n.show_fields(GUARD_SERVICE, "ActiveState,MainPID,ControlGroup,Job")?;
