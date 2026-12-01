@@ -64,7 +64,9 @@ const HOURLY_229: bool = cfg!(feature = "epoch229-hourly-transaction-demotion-qu
 const SEPARATE_SCRATCH: bool = VOTE_BOUNDARY || HOURLY_229;
 const BEFORE_SIGNED_TRANSACTION: u8 = if HOURLY_229 { 2 } else { 1 };
 const AFTER_DIVERGENT_BANK: u8 = BEFORE_SIGNED_TRANSACTION + 2;
-const BEFORE_TERMINAL: u8 = AFTER_DIVERGENT_BANK + HOURLY_229 as u8;
+const BEFORE_OVERLAP: u8 = AFTER_DIVERGENT_BANK + HOURLY_229 as u8;
+const BEFORE_TERMINAL: u8 =
+    BEFORE_OVERLAP + cfg!(feature = "epoch229-hourly-window-98947808-qualification") as u8;
 
 fn ledger_dir(root: &Path) -> std::path::PathBuf {
     root.join(if HOURLY_229 { "ledger" } else { "output" })
@@ -360,7 +362,21 @@ pub(crate) fn expectations(
             );
         }
     }
-    let root_count = if cfg!(feature = "epoch230-final-tail-demotion-qualification") {
+    #[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
+    {
+        let overlap = BankHashExpectation::LegacyAccountsHash(
+            OVERLAP_ACCOUNTS
+                .parse()
+                .map_err(|error| format!("{error}"))?,
+        );
+        if expected.get(&OVERLAP_SLOT) != Some(&overlap) {
+            return Err("epoch 229 requires its verified overlap checkpoint".into());
+        }
+    }
+    let root_count = if cfg!(any(
+        feature = "epoch230-final-tail-demotion-qualification",
+        feature = "epoch229-hourly-window-98947808-qualification",
+    )) {
         3
     } else {
         2
@@ -518,7 +534,26 @@ impl Verification {
                 }
                 self.advance(BEFORE_SIGNED_TRANSACTION + 1, AFTER_DIVERGENT_BANK)?;
             }
+            #[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
+            OVERLAP_SLOT => {
+                if !checkpoint.slot_complete
+                    || accounts.to_string() != OVERLAP_ACCOUNTS
+                    || bank.to_string() != OVERLAP_BANK
+                    || Hash::new_from_array(checkpoint.last_blockhash).to_string() != OVERLAP_POH
+                    || checkpoint.capitalization != OVERLAP_CAPITALIZATION
+                    || checkpoint.transaction_count != OVERLAP_TRANSACTIONS
+                    || checkpoint.tick_height != OVERLAP_TICK_HEIGHT
+                    || checkpoint.next_write_version != OVERLAP_WRITE_VERSION
+                {
+                    return Err("epoch 229 candidate differs from the verified overlap checkpoint".into());
+                }
+                self.advance(BEFORE_OVERLAP, BEFORE_TERMINAL)?;
+            }
             END => {
+                #[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
+                if Hash::new_from_array(checkpoint.last_blockhash).to_string() != TERMINAL_POH {
+                    return Err("epoch 229 terminal PoH differs from the finalized block".into());
+                }
                 if !checkpoint.slot_complete || accounts.to_string() != TERMINAL_ACCOUNTS {
                     return Err(format!(
                         "epoch {EPOCH} candidate differs from the pinned terminal root"
@@ -664,6 +699,37 @@ mod tests {
         assert!(expectations(incomplete, q, snapshot, bootstrap).is_err());
     }
 
+    #[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
+    #[test]
+    fn longer_epoch229_window_requires_the_exact_overlap_registry() {
+        let snapshot = format!("snapshot-{BOOTSTRAP}-{BOOT_ACCOUNTS}.tar.zst");
+        let plan = QualificationPlan {
+            epoch: EPOCH,
+            bootstrap_slot: BOOTSTRAP,
+            replay_start: FIRST,
+            output_slot_start: FIRST,
+            end_inclusive: END,
+        };
+        let roots = [
+            (BOOTSTRAP, BOOT_ACCOUNTS),
+            (OVERLAP_SLOT, OVERLAP_ACCOUNTS),
+            (END, TERMINAL_ACCOUNTS),
+        ]
+        .into_iter()
+        .map(|(slot, hash)| {
+            (
+                slot,
+                BankHashExpectation::LegacyAccountsHash(hash.parse().unwrap()),
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
+        let bootstrap = c::SOLANA_V1_6_20_RUNTIME.bootstrap;
+        assert!(expectations(roots.clone(), plan, Path::new(&snapshot), bootstrap).is_ok());
+        let mut wrong = roots;
+        wrong.insert(OVERLAP_SLOT, wrong[&BOOTSTRAP]);
+        assert!(expectations(wrong, plan, Path::new(&snapshot), bootstrap).is_err());
+    }
+
     #[test]
     fn exact_transaction_and_real_root_are_required_before_natural_completion() {
         let raw = |hash: &str| hash.parse::<Hash>().unwrap().to_bytes();
@@ -756,6 +822,20 @@ mod tests {
             }];
             gate.outcomes(&entry, &vote_actual).unwrap();
             checkpoint.accounts_hash = raw(BOOT_ACCOUNTS);
+        }
+        #[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
+        {
+            checkpoint.slot = OVERLAP_SLOT;
+            assert!(gate.checkpoint(&checkpoint).is_err());
+            checkpoint.accounts_hash = raw(OVERLAP_ACCOUNTS);
+            checkpoint.bank_hash = raw(OVERLAP_BANK);
+            checkpoint.last_blockhash = raw(OVERLAP_POH);
+            checkpoint.capitalization = OVERLAP_CAPITALIZATION;
+            checkpoint.transaction_count = OVERLAP_TRANSACTIONS;
+            checkpoint.tick_height = OVERLAP_TICK_HEIGHT;
+            checkpoint.next_write_version = OVERLAP_WRITE_VERSION;
+            gate.checkpoint(&checkpoint).unwrap();
+            checkpoint.last_blockhash = raw(TERMINAL_POH);
         }
         checkpoint.slot = END;
         assert!(gate.checkpoint(&checkpoint).is_err());

@@ -3,7 +3,10 @@
 pub(crate) const EPOCH: u64 = 229;
 pub(crate) const BOOTSTRAP: u64 = 98_939_266;
 pub(super) const FIRST: u64 = BOOTSTRAP + 1;
+#[cfg(not(feature = "epoch229-hourly-window-98947808-qualification"))]
 pub(super) const END: u64 = 98_940_235;
+#[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
+pub(super) const END: u64 = 98_947_808;
 pub(crate) const DIVERGENT_SLOT: u64 = 98_939_329;
 pub(super) const PRIOR_BANK: &str = "EW8d53xmLD8o6bu3yQzwLbKRk6V58czmynXdSUm55JJd";
 pub(super) const DIVERGENT_BANK: &str = "35j3wjfKLtynBsnXzMAWFchW4bzpitDydoFzKWZKVJtS";
@@ -11,8 +14,10 @@ pub(crate) const BACKEND: &str = "solana-v1.6.20-epoch229-hourly-transaction-dem
 pub(super) const WORKER_ENV: &str = "JETSTREAMER_HISTORICAL_WORKER_EPOCH229_HOURLY_DEMOTION";
 pub(super) const WORKER_SHA: Option<&str> =
     option_env!("JETSTREAMER_EPOCH229_HOURLY_DEMOTION_WORKER_SHA256");
+#[cfg(not(feature = "epoch229-hourly-window-98947808-qualification"))]
 pub(super) const RUN_ROOT: &str =
     "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-transaction-demotion-v1";
+#[cfg(not(feature = "epoch229-hourly-window-98947808-qualification"))]
 pub(super) const OUTPUT: &str = "epoch-229-98939267-98940235.jet";
 pub(super) const BOOT_ACCOUNTS: &str = "61jJuhUUEDjQKbwocjURSWvzujFopxnh2hQetKKRcrp7";
 pub(super) const BOOT_BANK: &str = "B8UndiApP3kKfEi5estMGN4Skfak9umc2VwxoRVtbBww";
@@ -21,7 +26,33 @@ pub(super) const BOOT_CAPITALIZATION: u64 = 505_326_725_593_465_448;
 pub(super) const BOOT_TRANSACTIONS: u64 = 30_410_549_632;
 pub(super) const BOOT_TICK_HEIGHT: u64 = 6_332_113_088;
 pub(super) const BOOT_WRITE_VERSION: u64 = 114_679_923_454;
+#[cfg(not(feature = "epoch229-hourly-window-98947808-qualification"))]
 pub(super) const TERMINAL_ACCOUNTS: &str = "8DCd6h35NwJKhbAMuXSWAHMNHRPEcgLo2LSoUtECS6oT";
+#[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
+pub(super) const RUN_ROOT: &str =
+    "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-transaction-demotion-98947808-v1";
+#[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
+pub(super) const OUTPUT: &str = "epoch-229-98939267-98947808.jet";
+#[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
+pub(super) const TERMINAL_ACCOUNTS: &str = "2Y6zpTZYqn8to4jgksRY7uXkqQpSAJh5nFo5xR8i5XgF";
+#[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
+pub(super) const TERMINAL_POH: &str = "GGfmpTrySUKhTh5H6cqwvGg8TQDddFMBPPi2cKrHM6Hd";
+#[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
+pub(super) const OVERLAP_SLOT: u64 = 98_940_235;
+#[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
+pub(super) const OVERLAP_ACCOUNTS: &str = "8DCd6h35NwJKhbAMuXSWAHMNHRPEcgLo2LSoUtECS6oT";
+#[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
+pub(super) const OVERLAP_BANK: &str = "7vktrG3AJxmQDv4TWdMc8MPCVEaEVa4YFiJrbaRP9Vwt";
+#[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
+pub(super) const OVERLAP_POH: &str = "BMW7wBMdT91AwZmjeynnRzMWGnNsmv8ApjtbUxRfF6Wr";
+#[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
+pub(super) const OVERLAP_CAPITALIZATION: u64 = 505_326_722_721_571_576;
+#[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
+pub(super) const OVERLAP_TRANSACTIONS: u64 = 30_411_534_855;
+#[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
+pub(super) const OVERLAP_TICK_HEIGHT: u64 = 6_332_175_104;
+#[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
+pub(super) const OVERLAP_WRITE_VERSION: u64 = 114_683_031_723;
 pub(super) const SNAPSHOT_SHA: &str =
     "922cf4b44ca74f311890e040ddac76d63024fec5b11a14c71f00887a14c6bcf9";
 pub(super) const SNAPSHOT_BYTES: u64 = 10_116_745_902;
