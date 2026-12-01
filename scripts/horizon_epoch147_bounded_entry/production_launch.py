@@ -59,7 +59,8 @@ def enrolled_quote():
     need(scope == ready.get("production147_profile") == PROFILE_REF
          and not activation["producer_mutations"], "epoch 147 needs the matching production reservation and writer")
     quote = tool(provider, "capacity.py")["production147_quote"]()
-    need(quote["profile"] == scope and quote["guard_qa"] == GUARD_QA_REF and quote["fits"]
+    need(quote["profile"] == scope and quote["guard_qa"] == GUARD_QA_REF
+         and quote["production_reserved"] and quote["fits"]
          and quote["provider"] == provider and quote["writer"] == writer
          and current() == (provider, writer) and not quote["resource_credit_bytes"],
          "epoch 147 reservation changed or no longer fits")

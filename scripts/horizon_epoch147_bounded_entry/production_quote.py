@@ -35,7 +35,7 @@ def tool(provider, name):
     return runpy.run_path(str(file))
 
 
-def quote():
+def quote(*, roster=None, enrolled=False):
     profile = dict(path=str(PROFILE), sha256=PROFILE_SHA)
     guard_qa = dict(path=str(GUARD_QA), sha256=GUARD_QA_SHA)
     plan, validation = read(profile), read(guard_qa)
@@ -43,11 +43,19 @@ def quote():
          and validation["guard_validation"]["validated"] and not validation["worker_started"],
          "different production projection or static guard")
     provider, writer = current()
-    roster = tool(provider, "capacity.py")["complete_roster"](False, active143_for_retry=True)
+    if enrolled:
+        source = read(reference(Path(provider["path"]).with_name("SOURCE.json")))
+        activation = read(writer)
+        ready = read(activation["ready"])
+        need(source.get("production147_profile") == ready.get("production147_profile") == profile
+             and not activation["producer_mutations"], "epoch 147 reservation and writer are not enrolled together")
+    if roster is None:
+        roster = tool(provider, "capacity.py")["complete_roster"](False, active143_for_retry=True)
     need(roster["package"] == provider and roster["writer"] == writer
          and not roster["preparation_only"] and not roster["resource_credit_bytes"]
+         and "production147_allocation" not in roster
          and not any(row["epoch"] == 147 for row in roster["base_169"]["native"]["observed_actors"]),
-         "stale current roster or an incumbent epoch 147 owner")
+         "stale current roster or an epoch 147 charge/owner already present")
     fleet = read(roster["fleet"])
     inventory = read(fleet["authenticated_inventory"])
     item, = (row for row in inventory["entries"] if row["epoch"] == 147)
@@ -75,7 +83,8 @@ def quote():
     return dict(schema="horizon-147-bounded-production-quote-v1", profile=profile, guard_qa=guard_qa,
                 provider=provider, writer=writer, fleet=roster["fleet"], inventory=fleet["authenticated_inventory"],
                 guard_floor=disk["inventory"]["minimum"], disk=disk, margin=dict(home=home, ram=ram, cpu=cpu),
-                fits=min(home, ram, cpu) >= 0, quote_unix_ns=time.time_ns(), production_reserved=False)
+                fits=min(home, ram, cpu) >= 0, quote_unix_ns=time.time_ns(),
+                production_reserved=enrolled, resource_credit_bytes=roster["resource_credit_bytes"])
 
 
 if __name__ == "__main__":
