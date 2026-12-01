@@ -152,9 +152,10 @@ def launch(*, car_transport=False):
         booking_path = DATA / f"PRODUCTION_BOOKING_{quote['quote_unix_ns']}.json"
         booked = save(booking_path, dict(quote, revision=revision, unit=UNIT, car_transport=car_transport))
         opts = profile.properties(plan, PROFILE, CONTROL, car_transport=car_transport)
+        transport_args = ("--car-transport",) if car_transport else ()
         command("/usr/bin/systemd-run", "--unit=" + UNIT, "--service-type=exec",
                 *["--property=" + item for item in opts], "--", "/usr/bin/python3", "-IB",
-                str(profile.PROGRAM), "hold", PROFILE_SHA)
+                str(profile.PROGRAM), "hold", PROFILE_SHA, *transport_args)
         actor = held_identity()
         try:
             return release(plan, static, quote, booked, actor)

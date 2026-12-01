@@ -174,10 +174,26 @@ def validate_permit(permit, sample, sample_sha, actor, profile, now):
           "release lacks a current invocation-bound guard and reservation")
 
 
-def hold(digest_pin):
+def prepare_indexes(profile, root, *, car_transport):
+    destination = root / "output/compact-indexes"
+    inputs = Path(profile["indexes"])
+    if not car_transport:
+        destination.symlink_to(inputs)
+        return
+    destination.mkdir()
+    for name in profile["mounts"]:
+        index = Path(name)
+        if index.is_relative_to(inputs):
+            entry = destination / index.relative_to(inputs)
+            entry.parent.mkdir(parents=True, exist_ok=True)
+            entry.symlink_to(index)
+
+
+def hold(digest_pin, *, car_transport=False):
     profile, _, readonly = validate_namespace(digest_pin)
     check(profile["unit"] == UNIT and Path(profile["root"]) == DATA / "run-v1"
-          and str(CONTROL) in readonly, "unexpected production unit, workspace or permit directory")
+          and str(CONTROL) in readonly and (not car_transport or CAR_RESOLVER in readonly),
+          "unexpected production unit, workspace, permit directory or resolver")
     ticks = int(Path("/proc/self/stat").read_text().rsplit(")", 1)[1].split()[19])
     actor = dict(unit=UNIT, profile_sha256=digest_pin, invocation=os.environ["INVOCATION_ID"],
                  pid=os.getpid(), start_ticks=ticks)
@@ -194,7 +210,7 @@ def hold(digest_pin):
         root = Path(profile["root"])
         with Path(profile["genesis"]).open("rb") as source, (root / "output/genesis.tar.bz2").open("xb") as dest:
             dest.write(source.read())
-        (root / "output/compact-indexes").symlink_to(profile["indexes"])
+        prepare_indexes(profile, root, car_transport=car_transport)
         env = dict(profile["child_environment"], INVOCATION_ID=actor["invocation"], PATH="/usr/bin:/bin")
         os.execve(profile["argv"][0], profile["argv"], env)
     raise ValueError("held epoch 147 producer timed out before a guarded permit")
@@ -241,10 +257,11 @@ if __name__ == "__main__":
     p.add_argument("sha256")
     h = commands.add_parser("hold")
     h.add_argument("sha256")
+    h.add_argument("--car-transport", action="store_true")
     args = parser.parse_args()
     if args.command == "probe":
         probe(args.sha256)
     elif args.command == "hold":
-        hold(args.sha256)
+        hold(args.sha256, car_transport=args.car_transport)
     else:
         print(json.dumps(qualify(args.workspace, args.profile), sort_keys=True))
