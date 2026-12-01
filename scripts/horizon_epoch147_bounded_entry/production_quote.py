@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import sys
 import time
@@ -12,7 +13,10 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "horizon_epoch170_checkpoint_suffix")]
 from production_profile import DATA, CONTROL_CAP, GUARD_CPU, GUARD_MEMORY, PRODUCER_CPU, WORKER_MEMORY, WORKSPACE_CAP, layout
 from following_prepare import need, read, reference, save
-from stage_adjacent_hourly170 import PRICES, WRITERS, recent
+from following_prepare import ROOT
+
+PRICES = ROOT / "epoch162-first-hourly-completion-20261127-v2"
+WRITERS = ROOT / "survivor172-cadence-20261122-v1"
 
 PROFILE = DATA / "PRODUCTION_PROFILE_V1.json"
 PROFILE_SHA = "ae7b799ec213128cd53f63b80936394301b52ee08bc4c2ed715871362b9cd059"
@@ -23,8 +27,12 @@ MIB = 1 << 20
 
 
 def current():
-    _, price = recent(PRICES, r"issued-price-v([1-9][0-9]*)", True)
-    _, writer = recent(WRITERS, r"FAILED166_CADENCE_V([1-9][0-9]*)_ACTIVE.json", False)
+    _, price = max((int(match[1]), path) for path in PRICES.iterdir()
+                   if (match := re.fullmatch(r"issued-price-v([1-9][0-9]*)", path.name))
+                   and (path / "deployment-seal-receipt.json").is_file())
+    _, writer = max((int(match[1]), path) for path in WRITERS.iterdir()
+                    if (match := re.fullmatch(r"FAILED166_CADENCE_V([1-9][0-9]*)_ACTIVE.json", path.name))
+                    and path.is_file())
     return reference(price / "deployment-seal-receipt.json"), reference(writer)
 
 
@@ -35,7 +43,7 @@ def tool(provider, name):
     return runpy.run_path(str(file))
 
 
-def quote(*, roster=None, enrolled=False):
+def quote(*, roster=None, enrolled=False, unreserved=None):
     profile = dict(path=str(PROFILE), sha256=PROFILE_SHA)
     guard_qa = dict(path=str(GUARD_QA), sha256=GUARD_QA_SHA)
     plan, validation = read(profile), read(guard_qa)
@@ -50,7 +58,8 @@ def quote(*, roster=None, enrolled=False):
         need(source.get("production147_profile") == ready.get("production147_profile") == profile
              and not activation["producer_mutations"], "epoch 147 reservation and writer are not enrolled together")
     if roster is None:
-        roster = tool(provider, "capacity.py")["complete_roster"](False, active143_for_retry=True)
+        basis = unreserved if unreserved is not None else tool(provider, "capacity.py")["complete_roster"]
+        roster = basis(False, active143_for_retry=True)
     need(roster["package"] == provider and roster["writer"] == writer
          and not roster["preparation_only"] and not roster["resource_credit_bytes"]
          and "production147_allocation" not in roster
@@ -77,7 +86,10 @@ def quote(*, roster=None, enrolled=False):
     cpu -= 500_000 + checksum["cpu_micros_per_second"] + PRODUCER_CPU + GUARD_CPU
     fs = os.statvfs(DATA)
     home = min(fs.f_bavail * fs.f_frsize, roster["available_home"]) - disk["required"]
-    home -= checksum["home_evidence_bytes"] + WORKSPACE_CAP + CONTROL_CAP
+    reserved_disk = disk["writes"].get("epoch147_first_hourly", 0)
+    need(reserved_disk == (WORKSPACE_CAP + CONTROL_CAP if enrolled else 0),
+         "different physical reservation for the idle epoch 147 producer")
+    home -= checksum["home_evidence_bytes"] + WORKSPACE_CAP + CONTROL_CAP - reserved_disk
     need(current() == (provider, writer) and 0 <= time.time() - roster["recorded_unix_seconds"] <= 90,
          "provider or writer changed during the quote")
     return dict(schema="horizon-147-bounded-production-quote-v1", profile=profile, guard_qa=guard_qa,
