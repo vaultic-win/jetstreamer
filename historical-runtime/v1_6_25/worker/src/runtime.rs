@@ -91,6 +91,7 @@ const EPOCH225_DIAGNOSTIC_END_EXCLUSIVE: u64 = 97_202_600;
 const EPOCH225_QUALIFICATION_END_EXCLUSIVE: u64 = 98_063_465;
 const EPOCH227_SNAPSHOT_SLOT: u64 = 98_063_464;
 const EPOCH227_DIAGNOSTIC_END_EXCLUSIVE: u64 = 98_091_123;
+const EPOCH227_CHECKPOINT_END_EXCLUSIVE: u64 = 98_095_760;
 const EPOCH227_QUALIFICATION_END_EXCLUSIVE: u64 = 98_496_000;
 #[cfg(all(
     any(
@@ -1111,6 +1112,8 @@ fn effective_min_supported_entry_slot() -> u64 {
 fn effective_max_supported_entry_slot_exclusive() -> u64 {
     if cfg!(feature = "epoch227-v1-6-25-diagnostic") {
         EPOCH227_DIAGNOSTIC_END_EXCLUSIVE
+    } else if cfg!(feature = "epoch227-v1-6-25-checkpoint-98095759") {
+        EPOCH227_CHECKPOINT_END_EXCLUSIVE
     } else if cfg!(feature = "epoch227-v1-6-25-qualification") {
         EPOCH227_QUALIFICATION_END_EXCLUSIVE
     } else if cfg!(feature = "epoch223-fee-load-warmup-diagnostic") {
@@ -2168,6 +2171,8 @@ mod tests {
             entry_end,
             if cfg!(feature = "epoch227-v1-6-25-diagnostic") {
                 EPOCH227_DIAGNOSTIC_END_EXCLUSIVE
+            } else if cfg!(feature = "epoch227-v1-6-25-checkpoint-98095759") {
+                98_095_760
             } else if cfg!(feature = "epoch227-v1-6-25-qualification") {
                 EPOCH227_QUALIFICATION_END_EXCLUSIVE
             } else if cfg!(feature = "epoch223-fee-load-warmup-diagnostic") {
