@@ -338,8 +338,14 @@ def launch(native):
             release = issuer.issue(guard, profile['guard'], profile['runner'], plan, GUARD + '.timer', STATE / 'startup')
             assert release['producer'] == identity
             release_ref = shared.document(STATE / 'startup-release.json', {**release, 'guard_plan': guard})
-            sample = shared.wait(lambda: shared.worker_sample(invocation, guard, issuer, profile),
-                                 85, '227 guard did not observe the build-pinned worker')
+
+            def protected_worker():
+                status = child.poll()
+                if status is not None:
+                    raise RuntimeError(f'227 node exited with status {status} before its protected worker started. See {LOG}')
+                return shared.worker_sample(invocation, guard, issuer, profile)
+
+            sample = shared.wait(protected_worker, 85, '227 guard did not observe the build-pinned worker')
             assert proc.joinpath('cmdline').read_bytes() == b''.join(os.fsencode(arg)+b'\0' for arg in profile['argv'])
             info = LOG.stat()
             launch_ref = shared.document(STATE / 'launch.json', {
