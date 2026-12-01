@@ -65,20 +65,20 @@ def checked_inputs():
     return info, prefix, old
 
 
-def native_pair():
-    seal = reference(native.OUTPUT / "deployment-seal-receipt.json")
+def native_pair(tools=native, source_pair=predecessor.PAIR):
+    seal = reference(tools.OUTPUT / "deployment-seal-receipt.json")
     report = sealed_member(seal, "BUILD.json")
     built = read(report)
     booking = read(built["booking"])
     plan = booking["plan"]
-    need(built["source"] == native.REVISION == plan["revision"] and plan["pair"] == predecessor.PAIR
+    need(built["source"] == tools.REVISION == plan["revision"] and plan["pair"] == source_pair
          and built["producer_started"] is False and booking["quote"]["fits"]
          and set(built["outputs"]) == {"hold", "guard"}
-         and {native.GATE, native.GUARD}.issubset(built["compiled_inputs"])
+         and {tools.GATE, tools.GUARD}.issubset(built["compiled_inputs"])
          and all(plan["inputs"].get(name) == digest for name, digest in built["compiled_inputs"].items()),
-         "different eighth native compiler, inputs or build")
+         "different native compiler, inputs or build")
     for name, case in (("next-gate-tests", "hourly_143_uses_exact_plan_and_private_run"),
-                       ("next-guard-tests", native.GUARD_TEST)):
+                       ("next-guard-tests", tools.GUARD_TEST)):
         pin = built["tests"][name]
         path = Path(pin["path"])
         log = path.read_text()
@@ -87,7 +87,7 @@ def native_pair():
              "different native test " + name)
     gate, guard = (sealed_member(seal, name) for name in ("hold", "guard"))
     need([pin["sha256"] for pin in (gate, guard)] == [built["outputs"][name]["sha256"] for name in ("hold", "guard")],
-         "deployed eighth gate or guard differs from the tested image")
+         "deployed gate or guard differs from the tested image")
     return seal, report, gate, guard
 
 
