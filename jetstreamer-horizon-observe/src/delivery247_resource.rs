@@ -15,6 +15,10 @@ const PLAN226: &str = "/home/sol/.jetstreamer-private/horizon226-publication-v1/
 const IMAGE226: &str =
     "/home/sol/.jetstreamer-private/horizon-r2-reader-example-equivalence-v1/jetstreamer-r2";
 const SHA226: &str = "0e707d8da4d33f006d6be030eb4733331b10b631b217e68473700ec8d7ae732b";
+const UNIT258: &str = "horizon-upload-258-current-reader-v1.service";
+const STATE258: &str = "/var/lib/jetstreamer/horizon258-current-reader-delivery-v1";
+const PLAN258: &str = "/var/lib/jetstreamer/horizon258-263-cohort-terminal-v1/epoch-258/reader-plan.json";
+const PLAN_SHA258: &str = "1c95b5070cf1c603681db1572870c51bdc572ab6f5d9f7bfc622aca26d1d9a8c";
 const UNIT260: &str = "horizon-upload-260-current-reader-v1.service";
 const STATE260: &str = "/var/lib/jetstreamer/horizon260-current-reader-delivery-v1";
 const PLAN260: &str = "/var/lib/jetstreamer/horizon260-current-reader-preparation-v1/epoch-260-plan.json";
@@ -49,6 +53,7 @@ impl Owner<'_> {
             UNIT251 => "251-251",
             staged::CURRENT252_UNIT => "252-252",
             staged::CURRENT257_UNIT | staged::RETRY257_UNIT => "257-257",
+            UNIT258 => "258-258",
             staged::CURRENT261_UNIT => "261-261",
             UNIT260 => "260-260",
             UNIT262 | RETRY_UNIT262 => "262-262",
@@ -164,6 +169,7 @@ pub(super) fn validate(c: &Config) -> Result<()> {
         (Epoch251, &c.delivery251_claim),
         (Current252, &c.delivery252_claim),
         (Current257, &c.delivery257_claim),
+        (Current258, &c.delivery258_claim),
         (Current261, &c.delivery261_claim),
         (Current260, &c.delivery260_claim),
         (Current262, &c.delivery262_claim),
@@ -530,6 +536,7 @@ pub(super) enum OrdinaryEpoch {
     Current252,
     Current257,
     Retry257,
+    Current258,
     Current261,
     Current260,
     Current262,
@@ -550,6 +557,7 @@ impl OrdinaryEpoch {
             Self::Epoch251 => 251,
             Self::Current252 => 252,
             Self::Current257 | Self::Retry257 => 257,
+            Self::Current258 => 258,
             Self::Current260 => 260,
             Self::Current261 => 261,
             Self::Current262 | Self::Retry262 => 262,
@@ -573,6 +581,7 @@ impl OrdinaryEpoch {
             Self::Current252 => staged::CURRENT252_UNIT,
             Self::Current257 => staged::CURRENT257_UNIT,
             Self::Retry257 => staged::RETRY257_UNIT,
+            Self::Current258 => UNIT258,
             Self::Current261 => staged::CURRENT261_UNIT,
             Self::Current260 => UNIT260,
             Self::Current262 => UNIT262,
@@ -584,7 +593,8 @@ impl OrdinaryEpoch {
     }
     fn image(self) -> (&'static str, &'static str) {
         match self {
-            Self::Current226 | Self::Staged226 | Self::Current260 | Self::Current262 | Self::Retry262 => (IMAGE226, SHA226),
+            Self::Current226 | Self::Staged226 | Self::Current258 | Self::Current260
+            | Self::Current262 | Self::Retry262 => (IMAGE226, SHA226),
             Self::Current252 => (staged::CURRENT252_IMAGE, staged::CURRENT252_IMAGE_SHA),
             Self::Current257 | Self::Retry257 | Self::Current261 => {
                 (staged::CURRENT257_IMAGE, staged::CURRENT257_IMAGE_SHA)
@@ -613,6 +623,7 @@ impl OrdinaryEpoch {
             Self::Current252 => "b272a3372d3e6b0fd5239b50ec3eb9c4ed4b8617db8952238488b62ed456aa77",
             Self::Current257 => "a4a86f9d1a571c15f89e76be632c5dd69509d412cd0d46414699e82ba64abf07",
             Self::Retry257 => "8f880f488d6732da513716d1dda8073451afe773906fc761f525223567b4dc49",
+            Self::Current258 => PLAN_SHA258,
             Self::Current261 => "e0b08c8ffdd57dba7d3e24cb4bb24990aae95d88d9ec2e577a4962899c5736f1",
             Self::Current260 => PLAN_SHA260,
             Self::Current262 | Self::Retry262 => "a8718fb62b04f6d2f13b3bbccfb99be7b48fe607c0d273cb8014fbbdc0ce4efe",
@@ -645,6 +656,7 @@ impl OrdinaryEpoch {
             Self::Current252 => Path::new(staged::CURRENT252_DIRECTORY).join("pipeline-claim.json"),
             Self::Current257 => Path::new(staged::CURRENT257_DIRECTORY).join("pipeline-claim.json"),
             Self::Retry257 => Path::new(staged::RETRY257_DIRECTORY).join("pipeline-claim.json"),
+            Self::Current258 => Path::new(STATE258).join("pipeline-claim.json"),
             Self::Current261 => Path::new(staged::CURRENT261_DIRECTORY).join("pipeline-claim.json"),
             Self::Current260 => Path::new(STATE260).join("pipeline-claim.json"),
             Self::Current262 => Path::new(STATE262).join("pipeline-claim.json"),
@@ -679,7 +691,7 @@ impl OrdinaryEpoch {
                 .collect();
             }
             Self::Current252 | Self::Current257 | Self::Retry257 | Self::Current261
-            | Self::Current260 | Self::Current262 | Self::Retry262 => {
+            | Self::Current258 | Self::Current260 | Self::Current262 | Self::Retry262 => {
                 let (source, receipts, plan) = match self {
                     Self::Current252 => (
                         "/home/ubuntu/.jetstreamer-private/qualification-252-regional-singleton-v1/output",
@@ -695,6 +707,11 @@ impl OrdinaryEpoch {
                         "/home/ubuntu/.jetstreamer-private/qualification-260-singleton-v1/output",
                         "/var/lib/jetstreamer/horizon260-current-reader-delivery-v1/receipts",
                         PLAN260,
+                    ),
+                    Self::Current258 => (
+                        "/home/ubuntu/.jetstreamer-private/qualification-258-singleton-v1/output",
+                        "/var/lib/jetstreamer/horizon258-current-reader-delivery-v1/receipts",
+                        PLAN258,
                     ),
                     Self::Current262 => (
                         "/home/ubuntu/.jetstreamer-private/qualification-262-singleton-v1/output",
@@ -881,6 +898,7 @@ impl DeliveryClaim {
                         | OrdinaryEpoch::Current252
                         | OrdinaryEpoch::Current257
                         | OrdinaryEpoch::Retry257
+                        | OrdinaryEpoch::Current258
                         | OrdinaryEpoch::Current261
                         | OrdinaryEpoch::Current260
                         | OrdinaryEpoch::Current262
@@ -980,7 +998,8 @@ pub(super) fn sample_ordinary(epoch: OrdinaryEpoch, claim: &DeliveryClaim, clock
             OrdinaryEpoch::Current257 => staged::CURRENT257_MEMORY_CAP,
             OrdinaryEpoch::Retry257 => staged::RETRY257_MEMORY_CAP,
             OrdinaryEpoch::Current261 => staged::CURRENT261_MEMORY_CAP,
-            OrdinaryEpoch::Current260 | OrdinaryEpoch::Current262 | OrdinaryEpoch::Retry262 => 64 << 30,
+            OrdinaryEpoch::Current258 | OrdinaryEpoch::Current260 | OrdinaryEpoch::Current262
+            | OrdinaryEpoch::Retry262 => 64 << 30,
             _ => 10 << 30,
         },
     };
@@ -1148,6 +1167,7 @@ mod tests {
     fn each_current_reader_delivery_uses_its_own_plan_and_claim() {
         for (epoch, range, directory) in [
             (OrdinaryEpoch::Current252, "252-252", staged::CURRENT252_DIRECTORY),
+            (OrdinaryEpoch::Current258, "258-258", STATE258),
             (OrdinaryEpoch::Current261, "261-261", staged::CURRENT261_DIRECTORY),
             (OrdinaryEpoch::Current260, "260-260", STATE260),
             (OrdinaryEpoch::Current262, "262-262", STATE262),

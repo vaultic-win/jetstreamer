@@ -17,6 +17,12 @@ UNIT226 = "horizon-upload-226-current-reader-v1.service"
 STAGED_STATE226 = Path("/home/sol/.jetstreamer-private/horizon226-publication-staged-v1")
 STAGED_RELEASE226 = Path("/home/sol/.jetstreamer-private/horizon226-staged-delivery-fleet-v1")
 STAGED_UNIT226 = "horizon-upload-226-staged-current-reader-v1.service"
+STATE258 = V / "horizon258-current-reader-delivery-v1"
+UNIT258 = "horizon-upload-258-current-reader-v1.service"
+PLAN258 = {
+    "path": str(V / "horizon258-263-cohort-terminal-v1/epoch-258/reader-plan.json"),
+    "sha256": "1c95b5070cf1c603681db1572870c51bdc572ab6f5d9f7bfc622aca26d1d9a8c",
+}
 STATE260 = V / "horizon260-current-reader-delivery-v1"
 RELEASE260 = Path("/home/sol/.jetstreamer-private/horizon260-delivery-fleet-v1")
 UNIT260 = "horizon-upload-260-current-reader-v1.service"
@@ -48,6 +54,8 @@ def scope(epoch):
         return STATE226, STATE226, UNIT226, ref(plan) if plan.is_file() else None
     if epoch == 261:
         return STATE, PREPARATION, UNIT, PLAN
+    if epoch == 258:
+        return STATE258, STATE258, UNIT258, PLAN258
     if epoch == 260:
         return STATE260, STATE260, UNIT260, PLAN260
     if epoch == 262:
@@ -104,6 +112,13 @@ def registered(epoch=261):
             assert failure["failed_claim"] == ref(STATE262 / "pipeline-claim.json")
             fields = list(failure["failed_terminal"])
             assert props(UNIT262, fields) == failure["failed_terminal"]
+    if epoch == 258:
+        handoff = bound(booking["handoff"])
+        assert handoff["schema"] == "foundation-epoch258-committed-guard-drain-v1"
+        assert handoff["epoch"] == epoch and handoff["capacity_released"] is True
+        assert handoff["publication_authorized"] is False
+        assert handoff["terminal"] == bound(booking["closed_producer"])
+        assert launch["argv"] == booking["argv"] and booking["staging_copy_required"] is False
     assert booking["reader_plan"] == reader and launch["booking"] == booking_ref
     assert launch["owner"]["InvocationID"] == claim["invocation_id"]
     assert launch["owner"]["Id"] == unit and launch["owner"]["ExecStart"] == claim["expected_exec_start"]
@@ -223,7 +238,7 @@ def collect(registration, statuses, record, epoch=261):
         producer = bound(booking["closed_producer"])
         assert producer["epoch"] == epoch and producer["state"] == "local-cohort-committed"
         prior_owner = dict(unit=producer["unit"], invocation_id=producer["invocation_id"])
-    if epoch in (260, 262):
+    if epoch in (258, 260, 262):
         producer = bound(booking["closed_producer"])
         status_owner = bound(bound(statuses[epoch])["intent"])["owner"]
         if status_owner.get("claim") is None:
