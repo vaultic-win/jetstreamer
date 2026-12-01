@@ -1,0 +1,94 @@
+"""Qualify and issue the missing guarded epoch 147 legacy census binding."""
+
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+import time
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import qualify_enrollment as qa
+from following_prepare import git, need, read, reference, save
+from production_launch import DATA, LOCK, active_observer
+from production_quote import current
+from registration_provider import package, repair_census
+
+SCHEMA = "horizon-147-guarded-provider-census-repair-v1"
+
+
+def revision():
+    repo = HERE.parents[1]
+    head = git(repo, "rev-parse", "HEAD").decode().strip()
+    git(repo, "merge-base", "--is-ancestor", head, "origin/account-updates")
+    for path in (Path(__file__).resolve(), HERE / "registration_provider.py", HERE / "qualify_enrollment.py"):
+        need(git(repo, "show", f"{head}:{path.relative_to(repo)}") == path.read_bytes(), "unpublished repair member")
+    return head
+
+
+def checked(provider, writer, assignment):
+    path = Path(provider["path"]).with_name("capacity.py")
+    data = runpy.run_path(str(path))["complete_roster"](False, active143_for_retry=True)
+    owner = data["production147_accounting"]["owner"]
+    iid = assignment["expected_producer_invocation_id"]
+    actual = [row for row in data["base_169"]["native"]["observed_actors"] if row["epoch"] == 147]
+    need(data["package"] == provider and data["writer"] == writer and current() == (provider, writer)
+         and owner["invocation_id"] == iid and owner["unit"] == assignment["producer_unit"]
+         and actual == [dict(epoch=147, unit=owner["unit"], invocation_id=iid)]
+         and not data["resource_credit_bytes"] and active_observer() == assignment,
+         "changed guarded roster, writer or epoch 147 owner")
+    return dict(owner=owner, fleet=data["fleet"])
+
+
+def qualify(parent, writer, head, assignment, destination, files):
+    need(not os.path.samefile("/proc/self/ns/mnt", "/proc/1/ns/mnt"), "private mount namespace required")
+    scratch = Path("/tmp")
+    subprocess.run(["mount", "--make-rprivate", "/"], check=True)
+    subprocess.run(["mount", "-t", "tmpfs", "-o", "size=96M,noswap,nodev,nosuid,mode=0700", "tmpfs", str(scratch)],
+                   check=True)
+    qa.overlay(destination.parent, scratch)
+    candidate = qa.materialize(destination, files, scratch / "repair-provider", inherited=Path(parent["path"]).parent)
+    proof = checked(candidate, writer, assignment)
+    stamp = time.time_ns()
+    return save(DATA / f"PROVIDER_CENSUS_QA_{stamp}.json",
+                dict(schema=SCHEMA, parent=parent, writer=writer, revision=head, signature=qa.signature(files), **proof))
+
+
+def issue(parent, writer, head, assignment, destination, files, path, digest):
+    pin = dict(path=str(path), sha256=digest)
+    need(path.parent == DATA and path.is_file() and path.stat().st_uid == 0
+         and not path.stat().st_mode & 0o222, "invalid census repair qualification")
+    proof = read(pin)
+    need(proof["schema"] == SCHEMA and proof["parent"] == parent and proof["writer"] == writer
+         and proof["revision"] == head and proof["signature"] == qa.signature(files)
+         and proof["owner"]["invocation_id"] == assignment["expected_producer_invocation_id"],
+         "different qualified owner, source or provider")
+    candidate = qa.materialize(destination, files, DATA / ("provider-census-repair-" + digest[:14]),
+                              inherited=Path(parent["path"]).parent)
+    return dict(provider=candidate, proof=pin, readback=checked(candidate, writer, assignment))
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("mode", choices=("qualify", "issue"))
+    cli.add_argument("proof", nargs="*")
+    args = cli.parse_args()
+    need(os.geteuid() == 0 and __debug__, "use the receipt owner")
+    os.umask(0o077)
+    head = revision()
+    with LOCK.open("rb") as hold:
+        fcntl.flock(hold, fcntl.LOCK_EX)
+        parent, writer = current()
+        assigned = active_observer()
+        need(assigned, "guarded epoch 147 is absent")
+        destination, files = repair_census(package(parent), parent, head)
+        if args.mode == "qualify":
+            result = qualify(parent, writer, head, assigned, destination, files)
+        else:
+            path, digest = args.proof
+            result = issue(parent, writer, head, assigned, destination, files, Path(path), digest)
+    print(json.dumps(result, sort_keys=True), flush=True)

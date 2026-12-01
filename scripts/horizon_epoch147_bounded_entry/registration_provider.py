@@ -37,6 +37,44 @@ def once(body, old, new):
     return body.replace(old, new, 1)
 
 
+def include_guarded_census(body):
+    marker = '    need(units == expected, "replay owner changed: "+repr(units ^ expected))'
+    return once(body, marker, '''    entry147 = runpy.run_path(str(Path(__file__).with_name("production_account.py")))
+    owner147 = entry147["guarded_owner"]()
+    if owner147:
+        observed = state(owner147["unit"])
+        need(observed["Id"] not in expected and observed["ActiveState"] == "active"
+             and observed["InvocationID"] == owner147["invocation_id"]
+             and int(observed["MainPID"]) == owner147["pid"] and not observed["Job"]
+             and observed["MemoryMax"] == str(entry147["WORKER_MEMORY"])
+             and observed["CPUQuotaPerSecUSec"] == "500ms" and observed["MemorySwapMax"] == "0"
+             and owner147 == entry147["guarded_owner"](), "different guarded epoch 147 owner")
+        expected.add(observed["Id"])
+''' + marker)
+
+
+def propagate_member_hashes(original, out):
+    # Consumers pin the physical arithmetic and its importers by digest.
+    # Propagate changes through the sealed package and reject dependency cycles.
+    base = {name: out[name] for name in original}
+    for _ in range(len(base) + 1):
+        changed = {}
+        for name in original:
+            if original[name] != out[name][0]:
+                old = hashlib.sha256(original[name]).hexdigest().encode()
+                new = hashlib.sha256(out[name][0]).hexdigest().encode()
+                changed[old] = new
+        mapped = {}
+        for name, (body, mode) in base.items():
+            for old, new in changed.items():
+                body = body.replace(old, new)
+            mapped[name] = body, mode
+        if all(mapped[name] == out[name] for name in mapped):
+            return
+        out.update(mapped)
+    raise ValueError("cyclic sealed member dependency")
+
+
 def derive(files, parent, revision):
     root = Path(parent["path"]).parent
     version = int(re.fullmatch(r"issued-price-v([1-9][0-9]*)", root.name)[1])
@@ -51,17 +89,6 @@ def derive(files, parent, revision):
     def replace(name, old, new):
         raw, mode = out[name]
         out[name] = once(raw.decode(), old, new).encode(), mode
-
-    # Consumers pin the physical arithmetic and its importers by digest. Propagate any
-    # changed embedded digests to the same package and reject dependency cycles.
-    def propagate():
-        changed = {}
-        for name in original:
-            if original[name] != out[name][0]:
-                old = hashlib.sha256(original[name]).hexdigest().encode()
-                new = hashlib.sha256(out[name][0]).hexdigest().encode()
-                changed[old] = new
-        return changed
 
     marker = "    if directory == STOPPED.parent:\n        names = MODULES | "
     members = "{" + ", ".join(repr(name) for name in sorted(ADDED)) + "}"
@@ -95,26 +122,36 @@ def derive(files, parent, revision):
     replace("physical170_price.py", marker, '''    import runpy
     runpy.run_path(str(Path(__file__).with_name("production_account.py")))["physical"](auxiliaries, lanes)
 ''' + marker)
-    # Propagate from the pre-registration disk amounts into the aggregate storage helper
-    # and every frozen indirect caller, retaining all unrelated source bytes.
-    base = {name: out[name] for name in original}
-    for _ in range(len(base) + 1):
-        changed = propagate()
-        mapped = {}
-        for name, (body, mode) in base.items():
-            for old, new in changed.items():
-                body = body.replace(old, new)
-            mapped[name] = body, mode
-        if all(mapped[name] == out[name] for name in mapped):
-            break
-        out.update(mapped)
-    else:
-        raise ValueError("cyclic sealed member dependency")
+    raw, mode = out["successor_price.py"]
+    out["successor_price.py"] = include_guarded_census(raw.decode()).encode(), mode
+    propagate_member_hashes(original, out)
     source = json.loads(out["SOURCE.json"][0])
     source.update(prior_shared_price=parent, production147_revision=revision,
                   production147_profile=dict(path=str(PROFILE), sha256=PROFILE_SHA),
                   production147_guard_qa=dict(path=str(GUARD_QA), sha256=GUARD_QA_SHA))
     out["SOURCE.json"] = (json.dumps(source, sort_keys=True, indent=2) + "\n").encode(), 0o444
+    for name, (body, _) in out.items():
+        if name.endswith(".py"):
+            compile(body, str(destination / name), "exec")
+    return destination, out
+
+
+def repair_census(files, parent, revision):
+    root = Path(parent["path"]).parent
+    version = int(re.fullmatch(r"issued-price-v([1-9][0-9]*)", root.name)[1])
+    destination = root.with_name(f"issued-price-v{version + 1}")
+    ledger = json.loads(files["SOURCE.json"][0])
+    need(ledger.get("production147_profile") == dict(path=str(PROFILE), sha256=PROFILE_SHA)
+         and "production147_census_revision" not in ledger, "different enrolled 147 or already repaired census")
+    original = {name: data for name, (data, _) in files.items() if name.endswith(".py")}
+    out = {name: (body.replace(bytes(root), bytes(destination)) if name.endswith(".py") else body, mode)
+           for name, (body, mode) in files.items() if name != "SHA256SUMS"}
+    body, mode = out["successor_price.py"]
+    need("different guarded epoch 147 owner" not in body.decode(), "census already has the owner check")
+    out["successor_price.py"] = include_guarded_census(body.decode()).encode(), mode
+    propagate_member_hashes(original, out)
+    ledger.update(prior_shared_price=parent, revision=revision, production147_census_revision=revision)
+    out["SOURCE.json"] = (json.dumps(ledger, sort_keys=True, indent=2) + "\n").encode(), 0o444
     for name, (body, _) in out.items():
         if name.endswith(".py"):
             compile(body, str(destination / name), "exec")
