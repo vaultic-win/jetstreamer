@@ -2076,6 +2076,11 @@ fn guard_binding(
         ensure!(limits["AllowedCPUs"] == "10" && limits["MemorySwapMax"] == "0",
             "epoch 227 checkpoint guard CPU or swap limit changed");
     }
+    if guard == demotion229::SCRATCH96.guard {
+        let limits = n.show_fields(&guard_unit, "AllowedCPUs,MemorySwapMax")?;
+        ensure!(limits["AllowedCPUs"] == "11" && limits["MemorySwapMax"] == "0",
+            "epoch 229 scratch96 guard CPU or swap limit changed");
+    }
     let timer = n.show_fields(&timer_unit, GUARD_FIELDS)?;
     let plan = Bound::new(text(&sample, "plan")?, text(&sample, "plan_sha256")?);
     let body = plan.sealed()?;
@@ -2755,6 +2760,12 @@ fn measure(
     } else if Path::new(checkpoint227::STATE).join("guard-plan.json").exists() {
         checkpoint227::require_guard_drained(n)?;
     }
+    let scratch96_candidate = matches!(&quote, Some(Quote::Demotion229(route, _))
+        if route.unit == demotion229::SCRATCH96.unit);
+    let scratch96_live = before.contains(demotion229::SCRATCH96.unit);
+    let check_scratch96 = scratch96_candidate || scratch96_live || Path::new(demotion229::SCRATCH96.state).exists();
+    let scratch96_controller = if check_scratch96 { demotion229::scratch96_controller(n)? } else { None };
+    ensure!(!scratch96_live || scratch96_controller.is_some(), "epoch 229 scratch96 supervisor absent");
     for route in demotion229::SCOPES {
         if before.contains(route.unit) {
             ensure!(
@@ -3414,6 +3425,11 @@ fn measure(
         FIRST_7871_230.unit, SUCCESSOR_REPLAY_230.unit, V1627_230.unit, ADJACENT_230.unit,
         NEXT_V1627_230.unit, RETRY_NEXT_V1627_230.unit,
     ];
+    if !scratch96_candidate && !scratch96_live && scratch96_controller.is_some() {
+        let group = units::parse_cpu_list("11,75")?;
+        replay296::verify_cpu_group("11", &group)?;
+        ensure!(exclusive.is_disjoint(&group), "epoch {epoch} overlaps the epoch 229 scratch96 supervisor");
+    }
     if !checkpoint_227_candidate && checkpoint_227_controller.is_some() && !checkpoint_227_live {
         let group = units::parse_cpu_list(checkpoint227::CONTROLLER_EXCLUSIVE)?;
         replay296::verify_cpu_group("8", &group)?;
@@ -3720,6 +3736,10 @@ fn measure(
             "Foundation guard timer changed during roster binding"
         );
     }
+    if check_scratch96 {
+        ensure!(demotion229::scratch96_controller(n)? == scratch96_controller,
+            "epoch 229 scratch96 supervisor changed during the roster fit");
+    }
     if checkpoint_227_candidate || checkpoint_227_live || checkpoint_227_prepared {
         ensure!(
             checkpoint227::active_controller(n)? == checkpoint_227_controller,
@@ -3830,7 +3850,7 @@ fn measure(
         )?)?,
     )?;
     let (candidate_disk, candidate) = match &quote {
-        Some(Quote::Demotion229(..)) => (demotion229::DISK, demotion229::MEMORY),
+        Some(Quote::Demotion229(route, _)) => (demotion229::DISK, route.memory()),
         Some(Quote::Checkpoint227(_)) => (checkpoint227::DISK, checkpoint227::MEMORY),
         Some(Quote::Split227(_)) => (
             capacity::add(split227::HOME_BYTES, split227::EXTERNAL_EVIDENCE)?,
@@ -3986,7 +4006,9 @@ fn measure(
         }),
     )?;
     let periodic_reserve = capacity::add(periodic_reserve,
-        if live_replays.contains_key(&229) { demotion229::LAUNCHER } else { 0 })?;
+        if live_replays.contains_key(&229) || (!scratch96_candidate && scratch96_controller.is_some()) {
+            demotion229::LAUNCHER
+        } else { 0 })?;
     let periodic_reserve = capacity::add(periodic_reserve,
         if !checkpoint_227_candidate && (checkpoint_227_live || checkpoint_227_controller.is_some()) {
             checkpoint227::CONTROLLER_MEMORY
@@ -4230,6 +4252,9 @@ fn measure(
     }
     if let Some(replay) = live_replays.get(&229) {
         evidence["active_diagnostic_229_registration"] = json!(replay.reference);
+    }
+    if let Some(control) = scratch96_controller {
+        evidence["epoch229_scratch96_supervisor"] = control;
     }
     if let Some(Quote::Demotion229(route, prepared)) = &quote {
         evidence["epoch229_hourly_demotion_quote"] = demotion229::quote(route, prepared, disk_floor)?;
@@ -4907,6 +4932,7 @@ pub fn run() -> Result<()> {
                         | "--demotion229-window-98947808-capped-quote"
                         | "--demotion229-window-98947808-third-candidate-quote"
                         | "--demotion229-window-98947808-fourth-candidate-quote"
+                        | demotion229::SCRATCH96_FLAG
                         | "--full-replay-quote"
                         | "--full256-quote"
                         | "--full258-quote"
@@ -5116,7 +5142,8 @@ pub fn run() -> Result<()> {
             | "--demotion229-window-98947808-corrected-quote"
             | "--demotion229-window-98947808-capped-quote"
             | "--demotion229-window-98947808-third-candidate-quote"
-            | "--demotion229-window-98947808-fourth-candidate-quote")) => {
+            | "--demotion229-window-98947808-fourth-candidate-quote"
+            | demotion229::SCRATCH96_FLAG)) => {
             let route = match flag.to_str() {
                 Some("--demotion229-replay-quote") => &demotion229::PRIOR,
                 Some("--demotion229-window-98947808-quote") => &demotion229::WINDOW_98947808,
@@ -5126,6 +5153,7 @@ pub fn run() -> Result<()> {
                 Some("--demotion229-window-98947808-capped-quote") => &demotion229::CAPPED_98940329,
                 Some("--demotion229-window-98947808-third-candidate-quote") => &demotion229::THIRD_98941808,
                 Some("--demotion229-window-98947808-fourth-candidate-quote") => &demotion229::FOURTH_98944218,
+                Some(demotion229::SCRATCH96_FLAG) => &demotion229::SCRATCH96,
                 _ => &demotion229::REPLACEMENT_98947808,
             };
             demotion229::inputs(route)

@@ -15,6 +15,12 @@ use std::{
 
 const SCRATCH_BYTES: u64 = 96 << 30;
 const EPOCH229_SCRATCH_BYTES: u64 = 72 << 30;
+const EPOCH229_SCRATCH96_UNIT: &str =
+    "horizon-qualify-229-hourly-compact-transaction-demotion-98944218-scratch96-v1.service";
+const EPOCH229_SCRATCH96_FIXTURE_UNIT: &str =
+    "horizon-qualify-229-hourly-compact-transaction-demotion-98944218-scratch96-fixture-v1.service";
+#[cfg(feature = "epoch227-split-periodic-guard")]
+const EPOCH229_SCRATCH96_TRIP_BYTES: u64 = 94 << 30;
 const EPOCH227_CHECKPOINT_SCRATCH_BYTES: u64 = 112 << 30;
 #[cfg(feature = "epoch227-split-periodic-guard")]
 const EPOCH229_HOME_BYTES: u64 = 4 << 30;
@@ -79,6 +85,15 @@ impl Scope {
         self.unit.starts_with(super::EPOCH229_COMPACT_PREFIX)
     }
 
+    fn scratch96_229(&self) -> bool {
+        matches!(self.unit.as_str(), EPOCH229_SCRATCH96_UNIT | EPOCH229_SCRATCH96_FIXTURE_UNIT)
+    }
+
+    #[cfg(feature = "epoch227-split-periodic-guard")]
+    fn scratch_trip(&self, used: u64, limit: u64) -> bool {
+        used > limit || (used == limit && self.scratch96_229())
+    }
+
     fn checkpoint227(&self) -> bool {
         self.unit == super::EPOCH227_CHECKPOINT_UNIT
     }
@@ -86,7 +101,7 @@ impl Scope {
     fn scratch_bytes(&self) -> u64 {
         if self.checkpoint227() {
             EPOCH227_CHECKPOINT_SCRATCH_BYTES
-        } else if self.compact229() {
+        } else if self.compact229() && !self.scratch96_229() {
             EPOCH229_SCRATCH_BYTES
         } else {
             SCRATCH_BYTES
@@ -583,6 +598,8 @@ impl Binding {
                 && self.home_run_root.inode != 0
                 && self.home_run_root.inode != self.scope.home_output.inode
                 && (1..self.scope.scratch_bytes()).contains(&self.maximum_scratch_used_bytes)
+                && (!self.scope.scratch96_229()
+                    || self.maximum_scratch_used_bytes == EPOCH229_SCRATCH96_TRIP_BYTES)
                 && (1..SCRATCH_INODES).contains(&self.minimum_free_scratch_inodes),
             "invalid periodic split storage scope or ceilings"
         );
@@ -703,7 +720,7 @@ impl Binding {
         let result = observe(&self.scope, unit, Some(&self.home_run_root));
         let reason = match &result {
             Err(_) => Some("split-layout-observation-failed"),
-            Ok(s) if s.scratch_used_bytes > self.maximum_scratch_used_bytes => {
+            Ok(s) if self.scope.scratch_trip(s.scratch_used_bytes, self.maximum_scratch_used_bytes) => {
                 Some("scratch-physical-budget")
             }
             Ok(s) if s.scratch_free_inodes < self.minimum_free_scratch_inodes => {
@@ -888,11 +905,14 @@ mod tests {
     }
 
     #[cfg(feature = "epoch227-split-periodic-guard")]
-    fn check_natural_split_budget(unit: &str, root_leaf: &str, scratch: u64, home: u64) {
+    fn check_natural_split_budget(unit: &str, root_leaf: &str, scratch: u64, trip: u64, home: u64) {
         let mut s = scope();
         s.unit = unit.into();
         let root = s.root().unwrap();
         assert_eq!(s.scratch_bytes(), scratch);
+        assert!(!s.scratch_trip(trip - 1, trip));
+        assert_eq!(s.scratch_trip(trip, trip), s.scratch96_229());
+        assert!(s.scratch_trip(trip + 1, trip));
         assert_eq!(root, Path::new(HOME).join(".jetstreamer-private").join(root_leaf));
         let body = json!({
             "schema":"jetstreamer-horizon-standalone-guard-plan-v1","unit":s.unit,
@@ -901,7 +921,7 @@ mod tests {
             "receipt_directory":"/var/lib/jetstreamer/epoch229-compact-fixture",
             "epoch227_split_storage":{
                 "scope":s,"home_run_root":{"device":s.home_output.device,"inode":456,"birth":[1,2]},
-                "maximum_scratch_used_bytes":scratch-(64<<20),
+                "maximum_scratch_used_bytes":trip,
                 "minimum_free_scratch_inodes":1024,
                 "startup":{"main_pid_start_ticks":12,"exec_main_start_monotonic_usec":1000,"maximum_seconds":120}
             }
@@ -911,6 +931,13 @@ mod tests {
             super::super::validate_plan(&plan)
         };
         assert!(validate(body.clone()).is_ok());
+        if trip == EPOCH229_SCRATCH96_TRIP_BYTES {
+            for wrong in [72 << 30, trip - 1, trip + 1, scratch - (64 << 20)] {
+                let mut changed = body.clone();
+                changed["epoch227_split_storage"]["maximum_scratch_used_bytes"] = json!(wrong);
+                assert!(validate(changed).is_err());
+            }
+        }
         for (pointer, changed) in [
             ("/epoch227_split_storage", json!(null)),
             ("/epoch227_split_storage/startup", json!(null)),
@@ -942,8 +969,20 @@ mod tests {
             "horizon-qualify-229-hourly-compact-fixture.service",
             "qualification-229-hourly-compact-fixture",
             EPOCH229_SCRATCH_BYTES,
+            EPOCH229_SCRATCH_BYTES - (64 << 20),
             EPOCH229_HOME_BYTES,
         );
+    }
+
+    #[cfg(feature = "epoch227-split-periodic-guard")]
+    #[test]
+    fn epoch229_scratch96_requires_its_own_root_and_exact_94_gib_trip() {
+        for (unit, root) in [
+            (EPOCH229_SCRATCH96_UNIT, "qualification-229-hourly-compact-transaction-demotion-98944218-scratch96-v1"),
+            (EPOCH229_SCRATCH96_FIXTURE_UNIT, "qualification-229-hourly-compact-transaction-demotion-98944218-scratch96-fixture-v1"),
+        ] {
+            check_natural_split_budget(unit, root, 96 << 30, 94 << 30, EPOCH229_HOME_BYTES);
+        }
     }
 
     #[cfg(feature = "epoch227-split-periodic-guard")]
@@ -953,6 +992,7 @@ mod tests {
             super::super::EPOCH227_CHECKPOINT_UNIT,
             "qualification-227-v1625-98095759-v1",
             EPOCH227_CHECKPOINT_SCRATCH_BYTES,
+            EPOCH227_CHECKPOINT_SCRATCH_BYTES - (64 << 20),
             EPOCH227_CHECKPOINT_HOME_BYTES,
         );
     }

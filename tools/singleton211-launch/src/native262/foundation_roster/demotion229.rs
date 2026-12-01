@@ -13,6 +13,14 @@ pub(super) struct Scope {
     last_slot: u64,
     longer_startup: Option<(&'static str, &'static str)>,
     controller: Option<&'static str>,
+    scratch: u64,
+    producer: u64,
+}
+
+impl Scope {
+    pub(super) fn memory(&self) -> u64 {
+        self.producer + GUARD_MEMORY + LAUNCHER
+    }
 }
 
 pub(super) const PRIOR: Scope = Scope {
@@ -30,6 +38,8 @@ pub(super) const PRIOR: Scope = Scope {
     last_slot: 98_940_235,
     longer_startup: None,
     controller: None,
+    scratch: 72 << 30,
+    producer: 104 << 30,
 };
 pub(super) const WINDOW_98947808: Scope = Scope {
     schema: "foundation-epoch229-hourly-demotion-roster-v2",
@@ -49,6 +59,7 @@ pub(super) const WINDOW_98947808: Scope = Scope {
         "/var/lib/jetstreamer/horizon229-window-98947808-startup-assets-v1/epoch227_split_startup.py",
     )),
     controller: Some("qa-229-hourly-98947808-controller-v1.service"),
+    ..PRIOR
 };
 pub(super) const REPLACEMENT_98947808: Scope = Scope {
     schema: "foundation-epoch229-hourly-demotion-roster-v3",
@@ -68,6 +79,7 @@ pub(super) const REPLACEMENT_98947808: Scope = Scope {
         "/var/lib/jetstreamer/horizon229-window-98947808-startup-assets-v2/epoch227_split_startup.py",
     )),
     controller: Some("qa-229-hourly-98947808-controller-v2.service"),
+    ..PRIOR
 };
 pub(super) const TRACE_98940329: Scope = Scope {
     schema: "foundation-epoch229-hourly-demotion-roster-v4",
@@ -177,6 +189,36 @@ pub(super) const FOURTH_98944218: Scope = Scope {
     controller: Some("qa-229-hourly-98944218-candidate-controller-v1.service"),
     ..REPLACEMENT_98947808
 };
+pub(super) const SCRATCH96_FLAG: &str = "--demotion229-window-98947808-scratch96-quote";
+pub(super) const SCRATCH96_CONTROLLER: &str = "qa-229-hourly-98944218-scratch96-controller-v1.service";
+const SCRATCH96_PARENT_SOURCE: &str = "4c2693ae1c97aa3aa3ecf3de842d835367472d96";
+const SCRATCH96_GUARD_SOURCE: &str = "4c2693ae1c97aa3aa3ecf3de842d835367472d96";
+const CORRECTED_WORKER: &str = "a3afca0a82dcb5f0ab0f189d157731229310979fd6b49d0381a5a073fb711f1c";
+const SCRATCH96_TRIP: u64 = 94 << 30;
+pub(super) const SCRATCH96: Scope = Scope {
+    schema: "foundation-epoch229-hourly-demotion-roster-v11",
+    unit: "horizon-qualify-229-hourly-compact-transaction-demotion-98944218-scratch96-v1.service",
+    state: "/var/lib/jetstreamer/horizon229-98944218-scratch96-production-v1",
+    guard: "horizon-229-hourly-transaction-demotion-98944218-scratch96-protective-v1",
+    guard_service: "horizon-229-hourly-transaction-demotion-98944218-scratch96-protective-v1.service",
+    guard_binary: "/var/lib/jetstreamer/horizon229-98944218-scratch96-guard-v1/guard",
+    run_root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-compact-transaction-demotion-98944218-scratch96-v1",
+    source: (
+        "/var/lib/jetstreamer/horizon229-98944218-scratch96-scope-v1/scope.json",
+        match option_env!("JETSTREAMER_EPOCH229_SCRATCH96_SCOPE_SHA256") {
+            Some(sha) => sha,
+            None => "",
+        },
+    ),
+    longer_startup: Some((
+        SCRATCH96_GUARD_SOURCE,
+        "/var/lib/jetstreamer/horizon229-98944218-scratch96-startup-assets-v1/epoch227_split_startup.py",
+    )),
+    controller: Some(SCRATCH96_CONTROLLER),
+    scratch: 96 << 30,
+    producer: 128 << 30,
+    ..FOURTH_98944218
+};
 pub(super) const SCOPES: &[Scope] = &[
     PRIOR,
     WINDOW_98947808,
@@ -187,6 +229,7 @@ pub(super) const SCOPES: &[Scope] = &[
     CAPPED_98940329,
     THIRD_98941808,
     FOURTH_98944218,
+    SCRATCH96,
 ];
 
 pub(super) fn by_unit(unit: &str) -> Option<&'static Scope> {
@@ -196,13 +239,10 @@ pub(super) fn by_unit(unit: &str) -> Option<&'static Scope> {
 pub(super) const CPUS: &str = "0-5,7,11-12";
 pub(super) const EXCLUSIVE: &str = "0-5,7,11-12,64-69,71,75-76";
 const PRODUCER_CPUS: &str = "0-5,7,12";
-const SCRATCH: u64 = 72 << 30;
-const PRODUCER: u64 = 104 << 30;
 const GUARD_MEMORY: u64 = 1 << 30;
 pub(super) const LAUNCHER: u64 = 512 << 20;
 const HOME: u64 = 4 << 30;
 const RECEIPTS: u64 = 80 << 20;
-pub(super) const MEMORY: u64 = PRODUCER + GUARD_MEMORY + LAUNCHER;
 pub(super) const DISK: u64 = HOME + RECEIPTS;
 
 const OLD_GUARD_FIXTURE: (&str, &str) = (
@@ -216,10 +256,14 @@ fn has_bank_capture(route: &Scope) -> bool {
         || route.unit == CAPPED_98940329.unit
         || route.unit == THIRD_98941808.unit
         || route.unit == FOURTH_98944218.unit
+        || route.unit == SCRATCH96.unit
 }
 
 pub(super) fn inputs(route: &Scope) -> Result<Value> {
     let source = Bound::new(route.source.0, route.source.1);
+    if route.unit == SCRATCH96.unit {
+        ensure!(hex(&source.sha256, 64), "build the epoch 229 roster with its sealed scratch96 scope SHA-256");
+    }
     let armed = source.sealed()?;
     let native_receipt = binding(&armed["native_acceptance"])?;
     let native = native_receipt.sealed()?;
@@ -277,6 +321,19 @@ pub(super) fn inputs(route: &Scope) -> Result<Value> {
         );
         let fixture = binding(&armed["startup_fixture"])?;
         let startup = fixture.sealed()?;
+        if route.unit == SCRATCH96.unit {
+            ensure!(
+                native["source_revision"] == SCRATCH96_PARENT_SOURCE
+                    && worker.sha256 == CORRECTED_WORKER
+                    && armed["previous_scope"] == json!(Bound::new(FOURTH_98944218.source.0, FOURTH_98944218.source.1))
+                    && armed["resources"]["producer_memory_bytes"] == route.producer
+                    && armed["resources"]["scratch_bytes"] == route.scratch
+                    && armed["resources"]["maximum_scratch_used_bytes"] == SCRATCH96_TRIP
+                    && guard_accepted["scratch_bytes"] == route.scratch
+                    && guard_accepted["maximum_scratch_used_bytes"] == SCRATCH96_TRIP,
+                "epoch 229 scratch96 scope, native qualification or guard profile changed"
+            );
+        }
         let issuer = Bound::new(issuer_path, text(&startup, "issuer_sha256")?);
         issuer.artifact()?;
         ensure!(
@@ -311,17 +368,21 @@ pub(super) fn quote(route: &Scope, prepared: &Value, floor: u64) -> Result<Value
         &inputs(route)? == prepared,
         "epoch 229 candidate bindings changed during roster fit"
     );
-    Ok(json!({
+    let mut price = json!({
         "inputs":prepared,"unit":route.unit,"run_root":route.run_root,"first_slot":98_939_267_u64,"last_slot":route.last_slot,
         "producer_cpus":units::parse_cpu_list(PRODUCER_CPUS)?,"guard_cpu":11,
         "exclusive_online_cpus":units::parse_cpu_list(EXCLUSIVE)?,
-        "producer_memory_bytes":PRODUCER,"guard_memory_bytes":GUARD_MEMORY,"launcher_memory_bytes":LAUNCHER,
-        "tmpfs_bytes_inside_producer_cgroup":SCRATCH,"maximum_swap_bytes":0,
+        "producer_memory_bytes":route.producer,"guard_memory_bytes":GUARD_MEMORY,"launcher_memory_bytes":LAUNCHER,
+        "tmpfs_bytes_inside_producer_cgroup":route.scratch,"maximum_swap_bytes":0,
         "home_tree_bytes":HOME,"external_evidence_bytes":RECEIPTS,"minimum_free_bytes":floor,
         "historical_trace":false,"frozen_bank_trace":route.unit == TRACE_98940329.unit || has_bank_capture(route),
         "capture_directory":has_bank_capture(route).then(|| format!("{}/receipts/bank-trace", route.run_root)),
         "entry_replay_authorized":false,"publication_authorized":false,
-    }))
+    });
+    if route.unit == SCRATCH96.unit {
+        price["maximum_scratch_used_bytes"] = json!(SCRATCH96_TRIP);
+    }
+    Ok(price)
 }
 
 pub(super) fn live(n: &mut Native, route: &'static Scope) -> Result<LiveReplay> {
@@ -370,7 +431,7 @@ pub(super) fn live(n: &mut Native, route: &'static Scope) -> Result<LiveReplay> 
             && roster["schema"] == route.schema
             && roster["capacity"]["fits"] == true
             && roster["capacity"]["candidate_disk_bytes"] == DISK
-            && roster["capacity"]["candidate_total_memory_bytes"] == MEMORY
+            && roster["capacity"]["candidate_total_memory_bytes"] == route.memory()
             && quote_receipt == &quote(route, &expected, floor)?
             && profile["node"] == expected["node"]
             && profile["historical_trace"] == false
@@ -384,6 +445,9 @@ pub(super) fn live(n: &mut Native, route: &'static Scope) -> Result<LiveReplay> 
             && plan["worker_root"] == route.run_root
             && plan["minimum_free_bytes"] == floor
             && plan["maximum_root_physical_bytes"] == HOME
+            && (route.unit != SCRATCH96.unit
+                || (plan["epoch227_split_storage"]["maximum_scratch_used_bytes"] == SCRATCH96_TRIP
+                    && sample["epoch227_split_storage"]["binding"] == plan["epoch227_split_storage"]))
             && sample["plan"] == json!(plan_ref.path)
             && sample["plan_sha256"] == plan_ref.sha256
             && sample["guard_sha256"] == expected["guard"]["sha256"]
@@ -396,7 +460,7 @@ pub(super) fn live(n: &mut Native, route: &'static Scope) -> Result<LiveReplay> 
             && process_ticks(pid)? == ticks,
         "epoch 229 launch, fit or live protection binding changed"
     );
-    let memory = live::finite_owner(&owner, route.unit, invocation, PRODUCER)?;
+    let memory = live::finite_owner(&owner, route.unit, invocation, route.producer)?;
     let guard_booking = json!({"sample":sample_ref,"floor_bytes":floor,"cap_bytes":HOME});
     Ok(LiveReplay {
         reference,
@@ -526,4 +590,40 @@ pub(super) fn require_guard_drained(n: &mut Native, route: &Scope) -> Result<()>
         "epoch 229 guard must drain before releasing its booking"
     );
     Ok(())
+}
+
+pub(super) fn scratch96_controller(n: &mut Native) -> Result<Option<Value>> {
+    let name = SCRATCH96_CONTROLLER;
+    let row = n.show_fields(name, OWNER_FIELDS)?;
+    if matches!(row["ActiveState"].as_str(), Some("inactive" | "failed"))
+        && row["Id"] == name && row["MainPID"] == "0" && row["Job"] == ""
+        && row["ControlGroup"] == "" && !Path::new("/sys/fs/cgroup/system.slice").join(name).exists()
+    {
+        return Ok(None);
+    }
+    ensure!(row["AllowedCPUs"] == "11", "epoch 229 scratch96 supervisor CPU changed");
+    live::finite_owner(&row, name, text(&row, "InvocationID")?, LAUNCHER)?;
+    Ok(Some(row))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scratch96_has_its_own_booking_and_keeps_earlier_quotes() {
+        assert_eq!(SCRATCH96.scratch, 96 << 30);
+        assert_eq!(SCRATCH96_TRIP, 94 << 30);
+        assert_eq!(SCRATCH96.producer, 128 << 30);
+        assert_eq!(SCRATCH96.memory(), (129 << 30) + (512 << 20));
+        assert_eq!(DISK, (4 << 30) + (80 << 20));
+        assert!(has_bank_capture(&SCRATCH96));
+        assert_eq!(by_unit(SCRATCH96.unit).unwrap().schema, SCRATCH96.schema);
+        for old in SCOPES.iter().filter(|route| route.unit != SCRATCH96.unit) {
+            assert_ne!(old.state, SCRATCH96.state);
+            assert_ne!(old.run_root, SCRATCH96.run_root);
+            assert_eq!(old.scratch, 72 << 30);
+            assert_eq!(old.memory(), (105 << 30) + (512 << 20));
+        }
+    }
 }

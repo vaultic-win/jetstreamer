@@ -12,8 +12,11 @@ pub(super) const PRIOR_BANK: &str = "EW8d53xmLD8o6bu3yQzwLbKRk6V58czmynXdSUm55JJ
 pub(super) const DIVERGENT_BANK: &str = "35j3wjfKLtynBsnXzMAWFchW4bzpitDydoFzKWZKVJtS";
 pub(crate) const BACKEND: &str = "solana-v1.6.20-epoch229-hourly-transaction-demotion-candidate";
 pub(super) const WORKER_ENV: &str = "JETSTREAMER_HISTORICAL_WORKER_EPOCH229_HOURLY_DEMOTION";
-pub(super) const WORKER_SHA: Option<&str> =
-    option_env!("JETSTREAMER_EPOCH229_HOURLY_DEMOTION_WORKER_SHA256");
+pub(super) const WORKER_SHA: Option<&str> = if cfg!(feature = "epoch229-hourly-window-98947808-scratch96-qualification") {
+    Some("a3afca0a82dcb5f0ab0f189d157731229310979fd6b49d0381a5a073fb711f1c")
+} else {
+    option_env!("JETSTREAMER_EPOCH229_HOURLY_DEMOTION_WORKER_SHA256")
+};
 #[cfg(not(feature = "epoch229-hourly-window-98947808-qualification"))]
 pub(super) const RUN_ROOT: &str =
     "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-transaction-demotion-v1";
@@ -29,8 +32,11 @@ pub(super) const BOOT_WRITE_VERSION: u64 = 114_679_923_454;
 #[cfg(not(feature = "epoch229-hourly-window-98947808-qualification"))]
 pub(super) const TERMINAL_ACCOUNTS: &str = "8DCd6h35NwJKhbAMuXSWAHMNHRPEcgLo2LSoUtECS6oT";
 #[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
-pub(super) const RUN_ROOT: &str =
-    "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-compact-transaction-demotion-98944218-candidate-v1";
+pub(super) const RUN_ROOT: &str = if cfg!(feature = "epoch229-hourly-window-98947808-scratch96-qualification") {
+    "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-compact-transaction-demotion-98944218-scratch96-v1"
+} else {
+    "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-compact-transaction-demotion-98944218-candidate-v1"
+};
 #[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
 pub(super) const OUTPUT: &str = "epoch-229-98939267-98947808.jet";
 #[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
