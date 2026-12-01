@@ -171,8 +171,21 @@ def twentieth(interface_sha, index_sha):
                         dict(path=str(base / "HELD_INDEX_ACCESS.json"), sha256=index_sha), previous, interval)
 
 
+
+def twentyfirst(interface_sha, index_sha):
+    from twentyfirst162_inputs import PREVIOUS, PREVIOUS_INTERFACE, following_interval
+    from thirteenth162_operator import replay_root
+
+    previous = dict(path=str(PREVIOUS / "INTERFACE_54.json"), sha256=PREVIOUS_INTERFACE)
+    interval = following_interval()
+    base = replay_root(interval)
+    return Registration("twentyfirst", "twentieth", "nineteenth",
+                        dict(path=str(base / "INTERFACE_54.json"), sha256=interface_sha),
+                        dict(path=str(base / "HELD_INDEX_ACCESS.json"), sha256=index_sha), previous, interval)
+
+
 REGISTRATIONS = {
     "thirteenth": thirteenth, "fourteenth": fourteenth, "fifteenth": fifteenth,
     "sixteenth": sixteenth, "seventeenth": seventeenth, "eighteenth": eighteenth, "nineteenth": nineteenth,
-    "twentieth": twentieth,
+    "twentieth": twentieth, "twentyfirst": twentyfirst,
 }
