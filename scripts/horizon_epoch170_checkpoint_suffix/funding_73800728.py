@@ -15,7 +15,13 @@ PHYSICAL_SHA = "418e5e12bb523314ee0e897ea6940215b7d02e63f0d75d86352087a128d04f32
 
 def physical(whole, provider, *, candidate=8*G):
     helper = provider/"physical169_checkpoint.py"
-    need(reference(helper)["sha256"] == PHYSICAL_SHA, "different shared physical price")
+    pin = whole["package"]
+    package = read(pin)
+    need(Path(pin["path"]) == provider / "deployment-seal-receipt.json"
+         and package["destination"] == str(provider), "different shared provider")
+    members = {row["name"]: row["sha256"] for row in package["members"]}
+    expected = members[helper.name] if "compiler_funding_146.py" in members else PHYSICAL_SHA
+    need(reference(helper)["sha256"] == expected, "different shared physical price")
     shared = runpy.run_path(str(helper))
     common = shared["common"]
     fleet = read(whole["fleet"])
