@@ -9,8 +9,10 @@ import subprocess
 runtime = Path('/var/lib/jetstreamer/horizon_runtime_data')
 sealer = Path('/usr/local/lib/jetstreamer/horizon-deployment-sealer-umask-20261021-v1/jetstreamer-seal-deployment')
 
-def qualify(interval, previous, expected_plan):
-    build = runtime / f'epoch162-{interval}-input-20261130-v1/native-fixture-v1'
+def qualify(interval, previous, expected_plan, *, input_root=None):
+    if input_root is None:
+        input_root = runtime / f'epoch162-{interval}-input-20261130-v1'
+    build = input_root / 'native-fixture-v1'
     out = build / 'out'
     base = runtime / f'epoch162-{interval}-replay-20261130-v1'
     evidence = base / 'static-proof-v1'
