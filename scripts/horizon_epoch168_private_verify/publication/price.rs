@@ -315,7 +315,7 @@ pub(super) fn quote(provider_: &Bound) -> Result<Value> {
     )
 }
 
-#[cfg(not(publication_epoch167_resume))]
+#[cfg(not(any(publication_epoch167_resume, publication_epoch172)))]
 fn home_budget(complete: &Value) -> Result<(u64, bool)> {
     let floor = num(complete, "required_home")?
         .max(num(complete, "guard_floor")?)
@@ -326,9 +326,9 @@ fn home_budget(complete: &Value) -> Result<(u64, bool)> {
     Ok((floor, complete["fits"] == true))
 }
 
-#[cfg(publication_epoch167_resume)]
+#[cfg(any(publication_epoch167_resume, publication_epoch172))]
 fn home_budget(complete: &Value) -> Result<(u64, bool)> {
-    let evidence = &complete["publication167_resume_geometry"];
+    let evidence = &complete[HOME_GEOMETRY];
     let model = &evidence["physical"];
     let charged = num(evidence, "charged_metadata_bytes")?;
     let required = num(model, "required")?;
@@ -336,7 +336,7 @@ fn home_budget(complete: &Value) -> Result<(u64, bool)> {
     let ram_ok = signed(complete, "ram_margin")? >= 0;
     let legacy_disk_ok = signed(complete, "home_margin")? >= 0;
     ensure!(
-        evidence["schema"] == "horizon-167-retained-physical-home-v1"
+        evidence["schema"] == format!("horizon-{EPOCH}-retained-physical-home-v1")
             && ["package", "fleet", "writer"]
                 .into_iter()
                 .all(|field| evidence[field] == complete[field])
@@ -357,18 +357,23 @@ fn home_budget(complete: &Value) -> Result<(u64, bool)> {
     Ok((floor, ram_ok))
 }
 
+#[cfg(publication_epoch167_resume)]
+const HOME_GEOMETRY: &str = "publication167_resume_geometry";
+#[cfg(publication_epoch172)]
+const HOME_GEOMETRY: &str = "publication172_geometry";
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[cfg(publication_epoch167_resume)]
+    #[cfg(any(publication_epoch167_resume, publication_epoch172))]
     #[test]
-    fn staged_quote_counts_metadata_once_and_preserves_other_obligations() {
+    fn retained_quote_counts_metadata_once_and_preserves_other_obligations() {
         let mut quote = json!({
             "fits":false, "home_margin":-100, "ram_margin":1,
             "package":{"sha256":"price"}, "writer":{"sha256":"writer"}, "fleet":{"sha256":"fleet"},
-            "publication167_resume_geometry":{
-                "schema":"horizon-167-retained-physical-home-v1",
+            (HOME_GEOMETRY):{
+                "schema":format!("horizon-{EPOCH}-retained-physical-home-v1"),
                 "package":{"sha256":"price"}, "writer":{"sha256":"writer"}, "fleet":{"sha256":"fleet"},
                 "physical":{"required":1000, "live_floor":900, "writes":{}},
                 "charged_metadata_bytes":0, "minimum_free_bytes":1000+META
@@ -378,15 +383,15 @@ mod tests {
         quote["ram_margin"] = json!(-1);
         assert_eq!(home_budget(&quote).unwrap(), (1000 + META, false));
         quote["ram_margin"] = json!(1);
-        let geometry = &mut quote["publication167_resume_geometry"];
+        let geometry = &mut quote[HOME_GEOMETRY];
         geometry["physical"]["writes"][UNIT] = json!(META);
         geometry["physical"]["required"] = json!(1000 + META);
         geometry["charged_metadata_bytes"] = json!(META);
         assert_eq!(home_budget(&quote).unwrap(), (1000 + META, true));
-        quote["publication167_resume_geometry"]["minimum_free_bytes"] = json!(1000);
+        quote[HOME_GEOMETRY]["minimum_free_bytes"] = json!(1000);
         assert!(home_budget(&quote).is_err());
-        quote["publication167_resume_geometry"]["minimum_free_bytes"] = json!(1000 + META);
-        quote["publication167_resume_geometry"]["writer"]["sha256"] = json!("foreign");
+        quote[HOME_GEOMETRY]["minimum_free_bytes"] = json!(1000 + META);
+        quote[HOME_GEOMETRY]["writer"]["sha256"] = json!("foreign");
         assert!(home_budget(&quote).is_err());
     }
 

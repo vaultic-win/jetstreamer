@@ -28,7 +28,7 @@ TOOLCHAIN = dict(path=str(PREVIOUS / "toolchain.sha256"),
 COMPILER = "/home/sol/.rustup/toolchains/1.98.0-x86_64-unknown-linux-gnu/bin/rustc"
 M = 1 << 20
 UNIT = "horizon-172-native-publisher-build-"
-READY = ROOT / "NATIVE_PUBLISHER_BUILD.json"
+READY = ROOT / "NATIVE_PUBLISHER_PHYSICAL_BUILD.json"
 CAPS = ("CPUQuota=50%", "MemoryMax=768M", "MemorySwapMax=0", "TasksMax=64", "RuntimeMaxSec=180",
         "ProtectHome=read-only", "ProtectSystem=strict", "PrivateNetwork=yes", "PrivateDevices=yes",
         "NoNewPrivileges=yes", "TemporaryFileSystem=/tmp:rw,nosuid,nodev,exec,noswap,size=128M,mode=1777")
@@ -109,7 +109,7 @@ def finish(api, built, ticket):
     exit_record = api["successful"](booking["unit"])
     need(receipt["booking"] == ticket and receipt["invocation"] == exit_record["INVOCATION_ID"]
          and reference(receipt["artifact"]["path"]) == receipt["artifact"], "different native compiler exit")
-    destination = ROOT / "admission-tools-v1"
+    destination = ROOT / "admission-tools-v2"
     plan = Path(built["path"]).with_name("PLAN.json")
     deployment = seal(destination, {"publication": (Path(receipt["artifact"]["path"]), 0o555)}, plan)
     binary = destination / "publication"

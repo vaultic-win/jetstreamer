@@ -7,7 +7,7 @@ include!(env!("HORIZON172_PUBLICATION_PINS"));
 pub(super) const EPOCH: u64 = 172;
 pub(super) const ALLOCATION: &str = "publication172_allocation";
 pub(super) const STATE: &str = "epoch172-exact-publication-v1";
-pub(super) const TOOLS: &str = "admission-tools-v1";
+pub(super) const TOOLS: &str = "admission-tools-v2";
 pub(super) const UNIT: &str = "horizon-retained-publish-172-20261129-v1.service";
 pub(super) const GROUP: &str = "/system.slice/horizon-retained-publish-172-20261129-v1.service";
 pub(super) const ARCHIVE: &str = "/home/sol/.jetstreamer-private/epoch172-standard-lane-20261110-v1/full-metered-20261120-v1/ledger/epoch-172.jet";
