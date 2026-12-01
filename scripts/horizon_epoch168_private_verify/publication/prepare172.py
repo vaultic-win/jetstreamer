@@ -277,12 +277,22 @@ def current_source(static, checked, manifest, commit=None, replacement=None):
     git("merge-base", "--is-ancestor", reader_base, revision)
     paths = manifest["compared_paths"]
     if replacement:
-        # Include new files in the replacement reader's crates and its build configuration.
-        paths = [*paths, *replacement_sources(replacement), "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo", "vendor", "src",
+        compiled = replacement_sources(replacement)
+        paths = [*paths, *compiled, "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo", "vendor", "src",
                  "historical-runtime", "jetstreamer-plugin", "jetstreamer-utils", "jetstreamer-firehose",
                  "jetstreamer-horizon"]
-    need(not git("diff", "--name-only", reader_base, head, "--", *paths),
-         "reader inputs changed since the qualified comparison")
+    if git("diff", "--name-only", reader_base, head, "--", *paths):
+        # The 229/227 opt-in historical workers and standalone guards change
+        # this broader scope. The qualified reader's 175 depfile inputs and
+        # locked default feature graph matched at the reviewed commit.
+        reviewed = "3d28deb94556675cc56a8423c0ef0dc49db304e0"
+        need(replacement and reader_base == READER_COMMIT
+             and not git("diff", "--name-only", reader_base, head, "--", *compiled,
+                         "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo"),
+             "compiled reader inputs changed since qualification")
+        git("merge-base", "--is-ancestor", reviewed, head)
+        need(not git("diff", "--name-only", reviewed, head, "--", *paths),
+             "reader source scope changed after the locked-graph review")
     uploader_delta = git("diff", "--raw", "--no-abbrev", "--no-renames", checked["fetched"], head,
                          "--", *static["standalone_uploader_reviewed_paths"])
     # Foundation's 125058a9d exports hash_file to its private custody path.
