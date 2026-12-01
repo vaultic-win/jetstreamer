@@ -41,6 +41,24 @@ PREVIOUS_INDEXES = {
     'path': str(BASE / 'horizon227-split-runtime-assets-v1/envelope/qualification.json'),
     'sha256': '34eafbbc280c78ae68319ecbc7f5f5a222669d6ac9ffc195dfa1c104d120eaae',
 }
+SUCCESSOR = 98_103_492
+SUCCESSOR_PROFILE_SHA256 = 'dc9cf4b3d5b8ed6d3eb0596a08f2fbb2dab94f18f681bf9741fd3449d34b1fe0'
+
+
+def select_successor():
+    global ASSETS, STATE, ROOT, UNIT, GUARD, CONTROL, END, ACCOUNTS, BLOCKHASH, ARTIFACT, LOG, HELPER_SHA256
+    END = SUCCESSOR
+    ASSETS = BASE / f'horizon227-checkpoint-{END}-runtime-assets-v1'
+    STATE = BASE / f'horizon227-checkpoint-{END}-production-v1'
+    ROOT = Path(f'/home/ubuntu/.jetstreamer-private/qualification-227-v1625-{END}-v1')
+    UNIT = f'horizon-qualify-227-v1625-checkpoint-{END}-v1.service'
+    GUARD = f'horizon-227-checkpoint-{END}-protective-v1'
+    CONTROL = f'qa-227-checkpoint-{END}-controller-v1.service'
+    ACCOUNTS = 'BkuHgvXW17iDm9z6eKXfQ47aDfogn943RKrXPiHHbYrB'
+    BLOCKHASH = '7EkyzSJACP2hz8ceXWJpKEnaKZqo9v8fBmPkVw55rpNT'
+    ARTIFACT = ROOT / f'output/epoch-227-through-{END}.jet'
+    LOG = STATE / 'replay.log'
+    HELPER_SHA256 = '7501f7c4f39578534632e07a0fc02ac316f3177397c6151f4773bd64c76b8c6d'
 
 
 def helpers():
@@ -125,11 +143,7 @@ def prepare():
     assert genesis.stat().st_size == 20144 and genesis.resolve(strict=True) == genesis
     genesis_copy = immutable(ASSETS / 'genesis.tar.bz2')
     assert genesis_copy['sha256'] == shared.ref(genesis)['sha256']
-    STATE.mkdir(mode=0o755)
-    STATE.chmod(0o755)
-    (STATE / 'startup').mkdir(mode=0o755)
-    (STATE / 'startup').chmod(0o755)
-    (STATE / 'guard-receipts').mkdir(mode=0o700)
+    prepare_state()
     return shared.document(STATE / 'profile.json', {
         'schema': 'foundation-epoch227-checkpoint-98095759-profile-v1', 'epoch': 227,
         'unit': UNIT, 'run_root': str(ROOT), 'argv': [node['path'], *selected['argv']],
@@ -140,6 +154,47 @@ def prepare():
         'inputs': inputs, 'genesis': genesis_copy, 'bootstrap_stamp': bootstrap_stamp,
         'publication_authorized': False,
     })
+
+
+def prepare_state():
+    STATE.mkdir(mode=0o755)
+    STATE.chmod(0o755)
+    (STATE / 'startup').mkdir(mode=0o755)
+    (STATE / 'startup').chmod(0o755)
+    (STATE / 'guard-receipts').mkdir(mode=0o700)
+
+
+def prepare_successor():
+    prepared_path = ASSETS / 'prepared-profile.json'
+    prepared_ref = immutable(prepared_path)
+    assert prepared_ref['sha256'] == SUCCESSOR_PROFILE_SHA256
+    profile = check_ref(prepared_ref)
+    assert profile['terminal_slot'] == END and profile['unit'] == UNIT
+    assert profile['producer_uid_capability_verified'] and not profile['launch_admitted']
+    assert not profile['publication_authorized'] and not ROOT.exists()
+    predecessor_state = BASE / 'horizon227-checkpoint-98095759-production-v1'
+    terminal = immutable(predecessor_state / 'terminal.json')
+    verification_path = BASE / 'horizon227-checkpoint-98095759-private-verification-v1/verification.json'
+    verified = check_ref(immutable(verification_path))
+    ending = check_ref(terminal)
+    assert verified['terminal'] == terminal and ending['launch'] == profile['predecessor_launch']
+    assert verified['replay_invocation'] == ending['invocation_id'] and verified['full_poh_verified']
+    assert verified['slots'] == [98_064_000, 98_095_759] and verified['positions'] == 31_760
+    assert ending['exit_status'] == 0 and ending['terminal_checkpoint_verified']
+    assert ending['producer_drained'] and ending['guard_drained'] and ending['protective_stop'] is None
+    assert verified['archive'] == ending['private_output'] and not verified['publication_authorized']
+    assert immutable(Path(verified['archive']['path'])) == verified['archive']
+    for name in ('qa-227-checkpoint-98095759-controller-v1.service',
+                 'epoch227-98095759-private-verification-v1.service'):
+        assert shared.props(name, 'ActiveState,MainPID,ControlGroup,Job') == {
+            'ActiveState': 'inactive', 'MainPID': '0', 'ControlGroup': '', 'Job': '',
+        }, name
+    with LOCK.open('rb') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        prepare_state()
+        result = shared.publish(STATE / 'profile.json', prepared_path.read_bytes())
+        assert result['sha256'] == SUCCESSOR_PROFILE_SHA256
+        return result
 
 
 def settings(profile):
@@ -243,7 +298,7 @@ def finish(child, launch_ref, identity):
         output = immutable(ARTIFACT)
     passed = clean and exit_status == 0 and protective_stop is None and checkpoint and output is not None
     return shared.document(STATE / 'terminal.json', {
-        'schema': 'foundation-epoch227-checkpoint-98095759-terminal-v1', 'epoch': 227, 'unit': UNIT,
+        'schema': f'foundation-epoch227-checkpoint-{END}-terminal-v1', 'epoch': 227, 'unit': UNIT,
         'invocation_id': invocation, 'launch': launch_ref, 'producer_drained': True, 'guard_drained': True,
         'guard_drain': drained, 'exit_status': exit_status, 'terminal_checkpoint_verified': passed,
         'terminal_accounts_hash': ACCOUNTS if passed else None, 'terminal_blockhash': BLOCKHASH if passed else None,
@@ -253,7 +308,7 @@ def finish(child, launch_ref, identity):
 
 
 def record_first_progress(child, launch_ref, invocation, initial_guard):
-    pattern = re.compile(r'progress slot (\d+)/98095759\b')
+    pattern = re.compile(rf'progress slot (\d+)/{END}\b')
     prior = None
     with LOG.open() as stream:
         while child.poll() is None:
@@ -275,7 +330,7 @@ def record_first_progress(child, launch_ref, invocation, initial_guard):
                 if shared.props(GUARD + '.timer', 'ActiveState')['ActiveState'] != 'active':
                     return None
                 return shared.document(STATE / 'first-protected-progress.json', {
-                    'schema': 'foundation-epoch227-checkpoint-98095759-first-progress-v1',
+                    'schema': f'foundation-epoch227-checkpoint-{END}-first-progress-v1',
                     'epoch': 227, 'invocation_id': invocation, 'launch': launch_ref,
                     'initial_guard': initial_guard, 'first_slot': prior, 'second_slot': slot,
                     'publication_authorized': False,
@@ -293,16 +348,18 @@ def launch(native):
         assert immutable(Path(profile[key]['path'])) == profile[key], key
     issuer = shared.load_issuer(profile)
     assert index_projections() == profile['inputs']
-    assert stamp(Path(check_ref(SOURCE)['bootstrap']['path'])) == profile['bootstrap_stamp']
-    quote_dir = BASE / ('horizon262-foundation-roster-227-98095759-launch-' + time.strftime('%Y%m%dT%H%M%SZ', time.gmtime()))
-    shared.run(str(native), str(quote_dir), '--checkpoint227-98095759-quote', profile_ref['path'], profile_ref['sha256'])
+    bootstrap = profile['bootstrap'] if END == SUCCESSOR else check_ref(SOURCE)['bootstrap']
+    assert stamp(Path(bootstrap['path'])) == profile['bootstrap_stamp']
+    quote_dir = BASE / (f'horizon262-foundation-roster-227-{END}-launch-' + time.strftime('%Y%m%dT%H%M%SZ', time.gmtime()))
+    shared.run(str(native), str(quote_dir), f'--checkpoint227-{END}-quote', profile_ref['path'], profile_ref['sha256'])
     roster_ref = immutable(quote_dir / 'roster.json')
     roster = shared.read(roster_ref)
     with LOCK.open('rb') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         quote = roster['epoch227_checkpoint_quote']
-        assert roster['schema'] == 'foundation-epoch227-checkpoint-98095759-roster-v1' and roster['capacity']['fits']
+        assert roster['schema'] == f'foundation-epoch227-checkpoint-{END}-roster-v1' and roster['capacity']['fits']
         assert quote['unit'] == UNIT and quote['run_root'] == str(ROOT)
+        assert quote['inputs']['profile'] == profile_ref and quote['terminal_slot'] == END
         floor = roster['capacity']['guard_floor_bytes']
         assert quote['minimum_free_bytes'] == floor
         assert roster['capacity']['candidate_total_memory_bytes'] == MEMORY + (1 << 30) + (512 << 20)
@@ -310,7 +367,7 @@ def launch(native):
         verify_peers(roster)
         make_tree(profile)
         plan = shared.document(STATE / 'runner-plan.json', {
-            'schema':'foundation-epoch227-checkpoint-98095759-startup-v1', 'unit': UNIT, 'run_root': str(ROOT),
+            'schema':f'foundation-epoch227-checkpoint-{END}-startup-v1', 'unit': UNIT, 'run_root': str(ROOT),
             'startup_seconds': 90, 'argv': profile['argv'], 'node_sha256': profile['node']['sha256'],
             'minimum_free_bytes': floor, 'guard_plan_path': str(STATE / 'guard-plan.json'),
             'guard_sha256': profile['guard']['sha256'], 'release_root': str(STATE / 'startup'),
@@ -349,7 +406,7 @@ def launch(native):
             assert proc.joinpath('cmdline').read_bytes() == b''.join(os.fsencode(arg)+b'\0' for arg in profile['argv'])
             info = LOG.stat()
             launch_ref = shared.document(STATE / 'launch.json', {
-                'schema':'foundation-epoch227-checkpoint-98095759-launch-v1', 'epoch':227, 'unit':UNIT, 'run_root':str(ROOT),
+                'schema':f'foundation-epoch227-checkpoint-{END}-launch-v1', 'epoch':227, 'unit':UNIT, 'run_root':str(ROOT),
                 'invocation_id':invocation, 'main_pid':pid, 'process_start_ticks':identity['main_pid_start_ticks'],
                 'roster':roster_ref, 'profile':profile_ref, 'executable':profile['node'], 'argv':profile['argv'],
                 'startup_release':release_ref, 'guard_plan':guard, 'active_guard':sample,
@@ -374,10 +431,14 @@ def launch(native):
 if __name__ == '__main__':
     assert os.geteuid() == 0 and __debug__
     os.umask(0o077)
+    if sys.argv[1:2] in (['--prepare-successor'], ['--launch-successor']):
+        select_successor()
     shared = helpers()
     if sys.argv[1:] == ['--prepare']:
         print(json.dumps(prepare()))
-    elif len(sys.argv) == 3 and sys.argv[1] == '--launch':
+    elif sys.argv[1:] == ['--prepare-successor']:
+        print(json.dumps(prepare_successor()))
+    elif len(sys.argv) == 3 and sys.argv[1] in ('--launch', '--launch-successor'):
         launch(Path(sys.argv[2]))
     else:
-        raise SystemExit('usage: epoch227_checkpoint_launch.py --prepare | --launch NATIVE_ROSTER')
+        raise SystemExit('usage: epoch227_checkpoint_launch.py --prepare[-successor] | --launch[-successor] NATIVE_ROSTER')

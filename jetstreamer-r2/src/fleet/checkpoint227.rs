@@ -2,17 +2,28 @@
 use super::*;
 use horizon_singleton211_launch::native262::foundation_roster::checkpoint227 as scope;
 
-pub(super) use scope::{FIRST, LAST, LAUNCH_SCHEMA};
+pub(super) use scope::FIRST;
+
+pub(super) fn matches_schema(value: &Value) -> bool {
+    scope::ROUTES
+        .iter()
+        .any(|route| value["schema"] == route.launch_schema)
+}
+
+pub(super) fn bounds(unit: &str) -> Option<[u64; 2]> {
+    scope::by_unit(unit).map(|route| [FIRST, route.last])
+}
 
 pub(crate) fn matches(unit: &str) -> bool {
-    unit == scope::UNIT
+    scope::by_unit(unit).is_some()
 }
 
 pub(super) fn validate(claim: &DiagnosticClaim, launch: &Value) -> Result<()> {
+    let route = scope::by_unit(&claim.unit).context("unknown epoch 227 checkpoint unit")?;
     ensure!(
         claim.epoch == 227
-            && claim.unit == scope::UNIT
-            && claim.scratch_path == Path::new(scope::RUN_ROOT)
+            && launch["schema"] == route.launch_schema
+            && claim.scratch_path == Path::new(route.run_root)
             && launch["invocation_id"] == claim.invocation_id
             && scope::launch_evidence(&claim.launch_receipt.path, &claim.launch_receipt.sha256)?
                 == *launch,
@@ -21,7 +32,7 @@ pub(super) fn validate(claim: &DiagnosticClaim, launch: &Value) -> Result<()> {
     Ok(())
 }
 
-fn bounded_work(work: &Value, launch: &Value) -> bool {
+fn bounded_work(work: &Value, launch: &Value, last_slot: u64) -> bool {
     let append = &work["append_log_evidence"];
     let expected = &launch["append_log"];
     work["journal_invocation_id"] == launch["invocation_id"]
@@ -33,7 +44,7 @@ fn bounded_work(work: &Value, launch: &Value) -> bool {
         && work["first"]["slot"]
             .as_u64()
             .zip(work["last"]["slot"].as_u64())
-            .is_some_and(|(first, last)| FIRST <= first && first <= last && last <= LAST)
+            .is_some_and(|(first, last)| FIRST <= first && first <= last && last <= last_slot)
 }
 
 pub(super) fn observe(
@@ -41,20 +52,21 @@ pub(super) fn observe(
     current: &Value,
     observer: &Value,
 ) -> Result<Option<Value>> {
+    let route = scope::by_unit(&claim.unit).context("unknown epoch 227 checkpoint unit")?;
     let launch = bound_json(&claim.launch_receipt)?;
     scope::check_live_process(&launch, current)?;
     let mut candidates = observer["diagnostic_replays"]
         .as_array()
         .context("missing diagnostic resource observations")?
         .iter()
-        .filter(|row| row["producer_unit"] == scope::UNIT);
+        .filter(|row| row["producer_unit"] == route.unit);
     let row = candidates
         .next()
         .context("epoch 227 checkpoint missing from diagnostics")?;
     ensure!(
         candidates.next().is_none()
             && row["expected_producer_invocation_id"] == claim.invocation_id
-            && row["scratch_path"] == scope::RUN_ROOT,
+            && row["scratch_path"] == route.run_root,
         "epoch 227 checkpoint observation scope changed"
     );
     if row["status"] != "observed" {
@@ -70,7 +82,7 @@ pub(super) fn observe(
         "epoch 227 checkpoint resource sample changed owners"
     );
     let work = &sample["useful_work"];
-    Ok(bounded_work(work, &launch).then(|| work.clone()))
+    Ok(bounded_work(work, &launch, route.last).then(|| work.clone()))
 }
 
 #[cfg(test)]
@@ -79,15 +91,16 @@ mod tests {
 
     #[test]
     fn checkpoint_progress_requires_append_identity_and_bounded_slots() {
+        let last = scope::PREDECESSOR.last;
         let launch = json!({"invocation_id":"current","main_pid":17,
             "append_log":{"path":"/log","device":4,"inode":5}});
-        let work = json!({"journal_invocation_id":"current","first":{"slot":FIRST},"last":{"slot":LAST},
+        let work = json!({"journal_invocation_id":"current","first":{"slot":FIRST},"last":{"slot":last},
             "append_log_evidence":{"path":"/log","device":4,"inode":5,"producer_main_pid":17,
                 "stdout_append_binding_verified":true}});
-        assert!(bounded_work(&work, &launch));
+        assert!(bounded_work(&work, &launch, last));
         for (field, value) in [
             ("/first/slot", json!(FIRST - 1)),
-            ("/last/slot", json!(LAST + 1)),
+            ("/last/slot", json!(last + 1)),
             ("/journal_invocation_id", json!("previous")),
             ("/append_log_evidence/inode", json!(6)),
             ("/append_log_evidence/producer_main_pid", json!(18)),
@@ -98,7 +111,7 @@ mod tests {
         ] {
             let mut changed = work.clone();
             *changed.pointer_mut(field).unwrap() = value;
-            assert!(!bounded_work(&changed, &launch), "accepted {field}");
+            assert!(!bounded_work(&changed, &launch, last), "accepted {field}");
         }
     }
 }

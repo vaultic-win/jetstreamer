@@ -1,21 +1,72 @@
 //! Invocation-bound accounting for the private epoch 227 hourly checkpoint replay.
 use super::*;
 
-pub const UNIT: &str = "horizon-qualify-227-v1625-checkpoint-98095759-v1.service";
-pub const RUN_ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98095759-v1";
-pub const STATE: &str = "/var/lib/jetstreamer/horizon227-checkpoint-98095759-production-v1";
-pub const LAUNCH_SCHEMA: &str = "foundation-epoch227-checkpoint-98095759-launch-v1";
+pub struct Scope {
+    pub unit: &'static str,
+    pub run_root: &'static str,
+    pub launch_schema: &'static str,
+    pub last: u64,
+    pub(super) state: &'static str,
+    pub(super) roster_schema: &'static str,
+    pub(super) quote_flag: &'static str,
+    pub(super) guard: &'static str,
+    pub(super) guard_service: &'static str,
+    pub(super) guard_binary: &'static str,
+    guard_timer: &'static str,
+    controller: &'static str,
+    accounts_hash: &'static str,
+    blockhash: &'static str,
+}
+
+pub const PREDECESSOR: Scope = Scope {
+    unit: "horizon-qualify-227-v1625-checkpoint-98095759-v1.service",
+    run_root: "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98095759-v1",
+    state: "/var/lib/jetstreamer/horizon227-checkpoint-98095759-production-v1",
+    launch_schema: "foundation-epoch227-checkpoint-98095759-launch-v1",
+    roster_schema: "foundation-epoch227-checkpoint-98095759-roster-v1",
+    quote_flag: "--checkpoint227-98095759-quote",
+    guard: "horizon-227-checkpoint-98095759-protective-v1",
+    guard_service: "horizon-227-checkpoint-98095759-protective-v1.service",
+    guard_timer: "horizon-227-checkpoint-98095759-protective-v1.timer",
+    guard_binary: "/var/lib/jetstreamer/horizon227-checkpoint-98095759-runtime-assets-v1/guard",
+    controller: "qa-227-checkpoint-98095759-controller-v1.service",
+    last: 98_095_759,
+    accounts_hash: "4R7SEkHXa1ZZxmureWFc6cTYUwY8fD7m1cMvWfU7zwyg",
+    blockhash: "AdAcNtC3uKsXqCi4DR9wwtmJoFEewsV5nXGVoBGPpdKZ",
+};
+
+pub const SUCCESSOR: Scope = Scope {
+    unit: "horizon-qualify-227-v1625-checkpoint-98103492-v1.service",
+    run_root: "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98103492-v1",
+    state: "/var/lib/jetstreamer/horizon227-checkpoint-98103492-production-v1",
+    launch_schema: "foundation-epoch227-checkpoint-98103492-launch-v1",
+    roster_schema: "foundation-epoch227-checkpoint-98103492-roster-v1",
+    quote_flag: "--checkpoint227-98103492-quote",
+    guard: "horizon-227-checkpoint-98103492-protective-v1",
+    guard_service: "horizon-227-checkpoint-98103492-protective-v1.service",
+    guard_timer: "horizon-227-checkpoint-98103492-protective-v1.timer",
+    guard_binary: "/var/lib/jetstreamer/horizon227-checkpoint-98103492-runtime-assets-v1/guard",
+    controller: "qa-227-checkpoint-98103492-controller-v1.service",
+    last: 98_103_492,
+    accounts_hash: "BkuHgvXW17iDm9z6eKXfQ47aDfogn943RKrXPiHHbYrB",
+    blockhash: "7EkyzSJACP2hz8ceXWJpKEnaKZqo9v8fBmPkVw55rpNT",
+};
+
+pub const ROUTES: &[&Scope] = &[&PREDECESSOR, &SUCCESSOR];
 pub const FIRST: u64 = 98_063_465;
-pub const LAST: u64 = 98_095_759;
-pub(super) const SCHEMA: &str = "foundation-epoch227-checkpoint-98095759-roster-v1";
-pub(super) const QUOTE_FLAG: &str = "--checkpoint227-98095759-quote";
 pub(super) const QUOTE: &str = "epoch227_checkpoint_quote";
-pub(super) const GUARD: &str = "horizon-227-checkpoint-98095759-protective-v1";
-pub(super) const GUARD_SERVICE: &str = "horizon-227-checkpoint-98095759-protective-v1.service";
-pub(super) const GUARD_BINARY: &str =
-    "/var/lib/jetstreamer/horizon227-checkpoint-98095759-runtime-assets-v1/guard";
-const GUARD_TIMER: &str = "horizon-227-checkpoint-98095759-protective-v1.timer";
-const CONTROLLER: &str = "qa-227-checkpoint-98095759-controller-v1.service";
+
+pub fn by_unit(unit: &str) -> Option<&'static Scope> {
+    ROUTES.iter().copied().find(|route| route.unit == unit)
+}
+
+pub(super) fn by_flag(flag: &str) -> Option<&'static Scope> {
+    ROUTES
+        .iter()
+        .copied()
+        .find(|route| route.quote_flag == flag)
+}
+
 const CONTROLLER_CPU: u64 = 8;
 pub(super) const CONTROLLER_EXCLUSIVE: &str = "8,72";
 const GUARD_CPU: u64 = 10;
@@ -33,8 +84,6 @@ pub(super) const DISK: u64 = HOME_BYTES + EVIDENCE_BYTES;
 const MINIMUM_FREE: u64 = 3_770_104_987_645;
 const BOOTSTRAP: u64 = FIRST - 1;
 const FIRST_ARCHIVE: u64 = 98_064_000;
-const ACCOUNTS_HASH: &str = "4R7SEkHXa1ZZxmureWFc6cTYUwY8fD7m1cMvWfU7zwyg";
-const BLOCKHASH: &str = "AdAcNtC3uKsXqCi4DR9wwtmJoFEewsV5nXGVoBGPpdKZ";
 const ASSETS: &str = "/var/lib/jetstreamer/horizon227-checkpoint-98095759-runtime-assets-v1";
 const SOURCE: (&str, &str) = (
     "/var/lib/jetstreamer/horizon227-checkpoint-98095759-source-v1/source.json",
@@ -49,9 +98,9 @@ const CHECKPOINT_NAMES: (&str, &str) = (
     "f3ee6d288790098f0e79d9d9aa8d5c17fe659aa2d24410d720c5dbe1fd7c3da5",
 );
 
-fn read_profile(reference: &Bound) -> Result<Value> {
+fn read_predecessor_profile(reference: &Bound) -> Result<Value> {
     ensure!(
-        reference.path == Path::new(STATE).join("profile.json"),
+        reference.path == Path::new(PREDECESSOR.state).join("profile.json"),
         "epoch 227 checkpoint profile path changed"
     );
     let profile = reference.sealed()?;
@@ -67,15 +116,15 @@ fn read_profile(reference: &Bound) -> Result<Value> {
     let assets = Path::new(ASSETS);
     ensure!(
         profile["schema"] == "foundation-epoch227-checkpoint-98095759-profile-v1"
-            && profile["unit"] == UNIT
-            && profile["run_root"] == RUN_ROOT
+            && profile["unit"] == PREDECESSOR.unit
+            && profile["run_root"] == PREDECESSOR.run_root
             && profile["bootstrap_slot"] == BOOTSTRAP
             && profile["first_replay_slot"] == FIRST
             && profile["first_archive_slot"] == FIRST_ARCHIVE
-            && profile["terminal_slot"] == LAST
+            && profile["terminal_slot"] == PREDECESSOR.last
             && profile["publication_authorized"] == false
             && node.path == assets.join("jetstreamer-node")
-            && guard.path == Path::new(GUARD_BINARY)
+            && guard.path == Path::new(PREDECESSOR.guard_binary)
             && parent.path == assets.join("parent-acceptance.json")
             && capability.path == assets.join("capability.json")
             && guard_acceptance.path == assets.join("guard-acceptance.json")
@@ -99,9 +148,9 @@ fn read_profile(reference: &Bound) -> Result<Value> {
             .cloned(),
     );
     ensure!(
-        inputs["range"]["checkpoint_end_slot_inclusive"] == LAST
-            && inputs["ending_checkpoint"]["accounts_hash"] == ACCOUNTS_HASH
-            && inputs["ending_checkpoint"]["last_blockhash"] == BLOCKHASH
+        inputs["range"]["checkpoint_end_slot_inclusive"] == PREDECESSOR.last
+            && inputs["ending_checkpoint"]["accounts_hash"] == PREDECESSOR.accounts_hash
+            && inputs["ending_checkpoint"]["last_blockhash"] == PREDECESSOR.blockhash
             && inputs["native_replay_admitted"] == false
             && inputs["publication_authorized"] == false
             && accepted_parent["schema"] == "foundation-epoch227-98095759-native-parent-build-v1"
@@ -114,9 +163,9 @@ fn read_profile(reference: &Bound) -> Result<Value> {
             && capability["runtime"] == "solana-v1.6.25"
             && capability["bootstrap_slot"] == BOOTSTRAP
             && capability["first_archive_slot"] == FIRST_ARCHIVE
-            && capability["terminal_slot"] == LAST
-            && capability["terminal_accounts_hash"] == ACCOUNTS_HASH
-            && capability["terminal_blockhash"] == BLOCKHASH
+            && capability["terminal_slot"] == PREDECESSOR.last
+            && capability["terminal_accounts_hash"] == PREDECESSOR.accounts_hash
+            && capability["terminal_blockhash"] == PREDECESSOR.blockhash
             && capability["worker_path"] == json!(worker.path)
             && capability["worker_sha256"] == worker.sha256
             && capability["worker_started"] == false
@@ -125,7 +174,7 @@ fn read_profile(reference: &Bound) -> Result<Value> {
             && accepted_guard["schema"]
                 == "foundation-epoch227-checkpoint-98095759-guard-acceptance-v1"
             && accepted_guard["guard"] == profile["guard"]
-            && accepted_guard["guard_unit"] == UNIT
+            && accepted_guard["guard_unit"] == PREDECESSOR.unit
             && accepted_guard["compiler_drained"] == true
             && accepted_guard["startup_fixture"] == profile["startup_fixture"]
             && accepted_guard["publication_authorized"] == false
@@ -145,28 +194,104 @@ fn read_profile(reference: &Bound) -> Result<Value> {
     Ok(profile)
 }
 
-pub(super) fn inputs(profile: &Bound) -> Result<Value> {
-    let scope = read_profile(profile)?;
-    Ok(json!({
+fn read_successor_profile(reference: &Bound) -> Result<(Value, Bound)> {
+    ensure!(
+        reference.path == Path::new(SUCCESSOR.state).join("profile.json")
+            && reference.sha256
+                == "dc9cf4b3d5b8ed6d3eb0596a08f2fbb2dab94f18f681bf9741fd3449d34b1fe0",
+        "epoch 227 successor profile must match the qualified retained inputs"
+    );
+    let profile = reference.sealed()?;
+    let launch_ref = binding(&profile["predecessor_launch"])?;
+    let launch = launch_ref.sealed()?;
+    let terminal_ref = state_binding(&PREDECESSOR, "terminal.json")?;
+    let terminal = terminal_ref.sealed()?;
+    let verification_path = Path::new(
+        "/var/lib/jetstreamer/horizon227-checkpoint-98095759-private-verification-v1/verification.json",
+    );
+    trusted_parents(verification_path)?;
+    let verification_ref = Bound::new(verification_path, hash(verification_path)?);
+    let verification = verification_ref.sealed()?;
+    ensure!(
+        profile["schema"] == "foundation-epoch227-checkpoint-98103492-prepared-profile-v1"
+            && profile["unit"] == SUCCESSOR.unit
+            && profile["run_root"] == SUCCESSOR.run_root
+            && profile["terminal_slot"] == SUCCESSOR.last
+            && profile["producer_uid_capability_verified"] == true
+            && profile["publication_authorized"] == false
+            && launch_ref.path == Path::new(PREDECESSOR.state).join("launch.json")
+            && launch["schema"] == PREDECESSOR.launch_schema
+            && check_terminal(&PREDECESSOR, &terminal, &launch, &launch_ref)? == 0
+            && terminal["terminal_checkpoint_verified"] == true
+            && verification["schema"] == "foundation-epoch227-98095759-private-full-poh-v1"
+            && verification["replay_invocation"] == launch["invocation_id"]
+            && verification["predecessor_launch"] == json!(launch_ref)
+            && verification["terminal"] == json!(terminal_ref)
+            && verification["archive"] == terminal["private_output"]
+            && verification["slots"] == json!([FIRST_ARCHIVE, PREDECESSOR.last])
+            && verification["positions"] == PREDECESSOR.last - FIRST_ARCHIVE + 1
+            && verification["terminal_blockhash"] == PREDECESSOR.blockhash
+            && verification["full_poh_verified"] == true
+            && verification["publication_authorized"] == false,
+        "epoch 227 successor requires the complete verified predecessor on the same archive"
+    );
+    let archive = binding(&terminal["private_output"])?;
+    let metadata = fs::symlink_metadata(&archive.path)?;
+    let custody = fs::symlink_metadata(
+        archive
+            .path
+            .parent()
+            .context("predecessor archive parent")?,
+    )?;
+    ensure!(
+        archive.path.canonicalize()? == archive.path
+            && custody.is_dir()
+            && custody.uid() == 0
+            && custody.mode() & 0o222 == 0
+            && metadata.is_file()
+            && metadata.uid() == 0
+            && metadata.nlink() == 1
+            && metadata.mode() & 0o222 == 0
+            && (1..=HOME_BYTES).contains(&metadata.len()),
+        "epoch 227 predecessor archive must remain in immutable local custody"
+    );
+    for field in ["node", "worker", "guard", "checkpoint_names"] {
+        binding(&profile[field])?.artifact()?;
+    }
+    Ok((profile, verification_ref))
+}
+
+pub(super) fn inputs(route: &Scope, profile: &Bound) -> Result<Value> {
+    let (scope, predecessor) = if route.unit == SUCCESSOR.unit {
+        let (scope, verification) = read_successor_profile(profile)?;
+        (scope, Some(verification))
+    } else {
+        (read_predecessor_profile(profile)?, None)
+    };
+    let mut evidence = json!({
         "profile": profile, "node":scope["node"], "worker":scope["worker"], "guard":scope["guard"],
         "source":scope["source"], "capability":scope["capability"],
         "startup_fixture":scope["startup_fixture"],
-    }))
+    });
+    if let Some(reference) = predecessor {
+        evidence["predecessor_full_poh"] = json!(reference);
+    }
+    Ok(evidence)
 }
 
-pub(super) fn quote(prepared: &Value, floor: u64) -> Result<Value> {
+pub(super) fn quote(route: &Scope, prepared: &Value, floor: u64) -> Result<Value> {
     ensure!(
-        floor >= MINIMUM_FREE && inputs(&binding(&prepared["profile"])?)? == *prepared,
+        floor >= MINIMUM_FREE && inputs(route, &binding(&prepared["profile"])?)? == *prepared,
         "epoch 227 checkpoint source or protected floor changed during pricing"
     );
-    Ok(quote_evidence(prepared, floor)?)
+    Ok(quote_evidence(route, prepared, floor)?)
 }
 
-fn quote_evidence(prepared: &Value, floor: u64) -> Result<Value> {
+fn quote_evidence(route: &Scope, prepared: &Value, floor: u64) -> Result<Value> {
     Ok(json!({
-        "inputs":prepared, "unit":UNIT, "run_root":RUN_ROOT, "bootstrap_slot":BOOTSTRAP,
-        "first_replay_slot":FIRST, "first_archive_slot":FIRST_ARCHIVE, "terminal_slot":LAST,
-        "terminal_accounts_hash":ACCOUNTS_HASH, "terminal_blockhash":BLOCKHASH,
+        "inputs":prepared, "unit":route.unit, "run_root":route.run_root, "bootstrap_slot":BOOTSTRAP,
+        "first_replay_slot":FIRST, "first_archive_slot":FIRST_ARCHIVE, "terminal_slot":route.last,
+        "terminal_accounts_hash":route.accounts_hash, "terminal_blockhash":route.blockhash,
         "producer_cpus":units::parse_cpu_list(PRODUCER_CPUS)?, "guard_cpu":GUARD_CPU,
         "controller_cpu":CONTROLLER_CPU, "exclusive_online_cpus":units::parse_cpu_list(EXCLUSIVE)?,
         "producer_memory_bytes":PRODUCER_MEMORY, "guard_memory_bytes":GUARD_MEMORY,
@@ -177,28 +302,34 @@ fn quote_evidence(prepared: &Value, floor: u64) -> Result<Value> {
     }))
 }
 
-fn state_binding(name: &str) -> Result<Bound> {
-    let path = Path::new(STATE).join(name);
+fn state_binding(route: &Scope, name: &str) -> Result<Bound> {
+    let path = Path::new(route.state).join(name);
     trusted_parents(&path)?;
     Ok(Bound::new(&path, hash(&path)?))
 }
 
-fn guard_sample(sample: &Value, plan: &Bound, launch: &Value, guard: &Value) -> bool {
+fn guard_sample(
+    route: &Scope,
+    sample: &Value,
+    plan: &Bound,
+    launch: &Value,
+    guard: &Value,
+) -> bool {
     sample["schema"] == "jetstreamer-horizon-standalone-guard-sample-v1"
         && sample["plan"] == json!(plan.path)
         && sample["plan_sha256"] == plan.sha256
         && sample["guard_sha256"] == guard["sha256"]
         && sample["producer_invocation_id"] == launch["invocation_id"]
         && sample["producer"]["pid"] == launch["main_pid"]
-        && sample["producer"]["cgroup"] == format!("/system.slice/{UNIT}")
+        && sample["producer"]["cgroup"] == format!("/system.slice/{}", route.unit)
         && sample["producer_stop_enabled"] == true
         && sample["trip_reason"].is_null()
         && sample["remote_mutations"] == false
         && sample["r2_mutations"] == false
 }
 
-fn registration(reference: &Bound) -> Result<Value> {
-    let state = Path::new(STATE);
+fn registration(route: &Scope, reference: &Bound) -> Result<Value> {
+    let state = Path::new(route.state);
     ensure!(
         reference.path == state.join("launch.json"),
         "epoch 227 checkpoint launch path changed"
@@ -211,7 +342,7 @@ fn registration(reference: &Bound) -> Result<Value> {
     let roster = binding(&launch["roster"])?.sealed()?;
     let quote = &roster[QUOTE];
     let floor = num(quote, "minimum_free_bytes")?;
-    let prepared = inputs(&profile_ref)?;
+    let prepared = inputs(route, &profile_ref)?;
     let profile = profile_ref.sealed()?;
     let plan_ref = binding(&launch["guard_plan"])?;
     let plan = plan_ref.sealed()?;
@@ -230,17 +361,17 @@ fn registration(reference: &Bound) -> Result<Value> {
     let append = &launch["append_log"];
 
     ensure!(
-        launch["schema"] == LAUNCH_SCHEMA
+        launch["schema"] == route.launch_schema
             && launch["epoch"] == 227
-            && launch["unit"] == UNIT
-            && launch["run_root"] == RUN_ROOT
+            && launch["unit"] == route.unit
+            && launch["run_root"] == route.run_root
             && launch["publication_authorized"] == false
             && launch["executable"] == profile["node"]
             && launch["argv"] == profile["argv"]
             && hex(invocation, 32)
             && pid > 0
             && ticks > 0
-            && roster["schema"] == SCHEMA
+            && roster["schema"] == route.roster_schema
             && roster["admission_issued"] == false
             && roster["candidate_held"] == false
             && roster["capacity"]["fits"] == true
@@ -248,17 +379,17 @@ fn registration(reference: &Bound) -> Result<Value> {
             && roster["capacity"]["candidate_total_memory_bytes"] == MEMORY
             && roster["capacity"]["guard_floor_bytes"] == floor
             && floor >= MINIMUM_FREE
-            && quote == &quote_evidence(&prepared, floor)?
+            && quote == &quote_evidence(route, &prepared, floor)?
             && plan_ref.path == state.join("guard-plan.json")
-            && plan["unit"] == UNIT
+            && plan["unit"] == route.unit
             && plan["invocation_id"] == invocation
-            && plan["worker_root"] == RUN_ROOT
+            && plan["worker_root"] == route.run_root
             && plan["minimum_free_bytes"] == floor
             && plan["maximum_root_physical_bytes"] == HOME_BYTES
             && plan["receipt_directory"] == json!(state.join("guard-receipts"))
             && plan["bounded_canary"].is_null()
             && plan["bounded_measurement"].is_null()
-            && guard_scope["unit"] == UNIT
+            && guard_scope["unit"] == route.unit
             && guard_scope["invocation_id"] == invocation
             && guard_scope["main_pid"] == pid
             && num(guard_scope, "mount_namespace_inode")? > 0
@@ -270,7 +401,7 @@ fn registration(reference: &Bound) -> Result<Value> {
                     .join("startup")
                     .join(invocation)
                     .join("guard-sample.json")
-            && issued["unit"] == UNIT
+            && issued["unit"] == route.unit
             && issued["producer_invocation_id"] == invocation
             && issued["main_pid"] == pid
             && issued["main_pid_start_ticks"] == ticks
@@ -279,11 +410,17 @@ fn registration(reference: &Bound) -> Result<Value> {
             && protected_start["main_pid"] == pid
             && protected_start["main_pid_start_ticks"] == ticks
             && protected_start["mount_namespace_inode"] == issued["mount_namespace_inode"]
-            && guard_sample(&startup_sample, &plan_ref, &launch, &profile["guard"])
+            && guard_sample(
+                route,
+                &startup_sample,
+                &plan_ref,
+                &launch,
+                &profile["guard"]
+            )
             && (first_sample.path == state.join("active-guard.json")
                 || first_sample.path.parent()
                     == Some(Path::new(text(&plan, "receipt_directory")?)))
-            && guard_sample(&sample, &plan_ref, &launch, &profile["guard"])
+            && guard_sample(route, &sample, &plan_ref, &launch, &profile["guard"])
             && matches!(workers.as_slice(), [worker]
                 if worker[0].as_u64().is_some_and(|pid| pid > 0)
                     && worker[1].as_u64().is_some_and(|vmas| vmas > 0))
@@ -297,11 +434,16 @@ fn registration(reference: &Bound) -> Result<Value> {
 
 /// Revalidate the sealed registration for the private checkpoint's fleet claim.
 pub fn launch_evidence(path: &Path, sha: &str) -> Result<Value> {
-    registration(&Bound::new(path, sha))
+    let route = ROUTES
+        .iter()
+        .find(|route| Path::new(route.state).join("launch.json") == path)
+        .context("unknown epoch 227 checkpoint launch path")?;
+    registration(route, &Bound::new(path, sha))
 }
 
 /// Match systemd and the real post-startup node before accounting for this producer.
 pub fn check_live_process(launch: &Value, owner: &Value) -> Result<()> {
+    let route = by_unit(text(launch, "unit")?).context("unknown epoch 227 checkpoint unit")?;
     let pid = num(launch, "main_pid")?;
     let ticks = num(launch, "process_start_ticks")?;
     let proc = PathBuf::from(format!("/proc/{pid}"));
@@ -319,10 +461,10 @@ pub fn check_live_process(launch: &Value, owner: &Value) -> Result<()> {
     let stdout = proc.join("fd/1");
     let log = fs::metadata(&stdout)?;
     ensure!(
-        owner["Id"] == UNIT
+        owner["Id"] == route.unit
             && owner["MainPID"] == pid.to_string()
             && owner["InvocationID"] == launch["invocation_id"]
-            && owner["ControlGroup"] == format!("/system.slice/{UNIT}")
+            && owner["ControlGroup"] == format!("/system.slice/{}", route.unit)
             && process_ticks(pid)? == ticks
             && (exe.dev(), exe.ino()) == (pinned.dev(), pinned.ino())
             && fs::read(proc.join("cmdline"))? == argv.as_bytes()
@@ -339,10 +481,10 @@ pub fn check_live_process(launch: &Value, owner: &Value) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn live(n: &mut Native) -> Result<LiveReplay> {
-    let reference = state_binding("launch.json")?;
-    let launch = registration(&reference)?;
-    let owner = n.show_fields(UNIT, OWNER_FIELDS)?;
+pub(super) fn live(n: &mut Native, route: &'static Scope) -> Result<LiveReplay> {
+    let reference = state_binding(route, "launch.json")?;
+    let launch = registration(route, &reference)?;
+    let owner = n.show_fields(route.unit, OWNER_FIELDS)?;
     check_live_process(&launch, &owner)?;
     ensure!(
         units::parse_cpu_list(text(&owner, "AllowedCPUs")?)?
@@ -351,7 +493,7 @@ pub(super) fn live(n: &mut Native) -> Result<LiveReplay> {
     );
     let memory = live::finite_owner(
         &owner,
-        UNIT,
+        route.unit,
         text(&launch, "invocation_id")?,
         PRODUCER_MEMORY,
     )?;
@@ -368,7 +510,7 @@ pub(super) fn live(n: &mut Native) -> Result<LiveReplay> {
     );
     Ok(LiveReplay {
         reference,
-        unit: UNIT,
+        unit: route.unit,
         owner,
         memory,
         ticks: num(&launch, "process_start_ticks")?,
@@ -379,9 +521,9 @@ pub(super) fn live(n: &mut Native) -> Result<LiveReplay> {
     })
 }
 
-pub(super) fn active_controller(n: &mut Native) -> Result<Option<Value>> {
-    let controller = n.show_fields(CONTROLLER, OWNER_FIELDS)?;
-    if drained(&controller, CONTROLLER) {
+pub(super) fn active_controller(n: &mut Native, route: &Scope) -> Result<Option<Value>> {
+    let controller = n.show_fields(route.controller, OWNER_FIELDS)?;
+    if drained(&controller, route.controller) {
         return Ok(None);
     }
     ensure!(
@@ -390,7 +532,7 @@ pub(super) fn active_controller(n: &mut Native) -> Result<Option<Value>> {
     );
     live::finite_owner(
         &controller,
-        CONTROLLER,
+        route.controller,
         text(&controller, "InvocationID")?,
         CONTROLLER_MEMORY,
     )?;
@@ -406,19 +548,27 @@ fn drained(unit: &Value, name: &str) -> bool {
         && !Path::new("/sys/fs/cgroup/system.slice").join(name).exists()
 }
 
-pub(super) fn require_guard_drained(n: &mut Native) -> Result<()> {
-    let timer = n.show_fields(GUARD_TIMER, "ActiveState,Job")?;
-    let service = n.show_fields(GUARD_SERVICE, "Id,ActiveState,MainPID,ControlGroup,Job")?;
+pub(super) fn require_guard_drained(n: &mut Native, route: &Scope) -> Result<()> {
+    let timer = n.show_fields(route.guard_timer, "ActiveState,Job")?;
+    let service = n.show_fields(
+        route.guard_service,
+        "Id,ActiveState,MainPID,ControlGroup,Job",
+    )?;
     ensure!(
         timer["ActiveState"] == "inactive"
             && timer["Job"] == ""
-            && drained(&service, GUARD_SERVICE),
+            && drained(&service, route.guard_service),
         "epoch 227 checkpoint guard has not drained"
     );
     Ok(())
 }
 
-fn check_terminal(terminal: &Value, launch: &Value, launch_ref: &Bound) -> Result<u64> {
+fn check_terminal(
+    route: &Scope,
+    terminal: &Value,
+    launch: &Value,
+    launch_ref: &Bound,
+) -> Result<u64> {
     let exit_status = num(terminal, "exit_status")?;
     let verified = terminal["terminal_checkpoint_verified"]
         .as_bool()
@@ -427,22 +577,24 @@ fn check_terminal(terminal: &Value, launch: &Value, launch_ref: &Bound) -> Resul
     if stopped {
         ensure!(
             binding(&terminal["protective_stop"])?.path
-                == Path::new(STATE).join("guard-receipts/stop-completion.json"),
+                == Path::new(route.state).join("guard-receipts/stop-completion.json"),
             "epoch 227 terminal protective-stop evidence path changed"
         );
     }
     if verified {
         let output = binding(&terminal["private_output"])?;
         ensure!(
-            output.path == Path::new(RUN_ROOT).join(format!("output/epoch-227-through-{LAST}.jet"))
+            output.path
+                == Path::new(route.run_root)
+                    .join(format!("output/epoch-227-through-{}.jet", route.last))
                 && hex(&output.sha256, 64),
             "epoch 227 terminal private archive identity changed"
         );
     }
     ensure!(
-        terminal["schema"] == "foundation-epoch227-checkpoint-98095759-terminal-v1"
+        terminal["schema"] == format!("foundation-epoch227-checkpoint-{}-terminal-v1", route.last)
             && terminal["epoch"] == 227
-            && terminal["unit"] == UNIT
+            && terminal["unit"] == route.unit
             && terminal["invocation_id"] == launch["invocation_id"]
             && terminal["launch"] == json!(launch_ref)
             && terminal["producer_drained"] == true
@@ -451,39 +603,49 @@ fn check_terminal(terminal: &Value, launch: &Value, launch_ref: &Bound) -> Resul
             && (!verified
                 || (exit_status == 0
                     && !stopped
-                    && terminal["terminal_accounts_hash"] == ACCOUNTS_HASH
-                    && terminal["terminal_blockhash"] == BLOCKHASH
+                    && terminal["terminal_accounts_hash"] == route.accounts_hash
+                    && terminal["terminal_blockhash"] == route.blockhash
                     && terminal["private_output"].is_object())),
         "epoch 227 checkpoint terminal differs from its launch or canonical checkpoint"
     );
     Ok(exit_status)
 }
 
-pub(super) fn release_observation(n: &mut Native, rows: &mut Vec<Value>) -> Result<Option<Bound>> {
-    let Some(index) = rows.iter().position(|row| row["producer"]["Id"] == UNIT) else {
+pub(super) fn release_observation(
+    n: &mut Native,
+    rows: &mut Vec<Value>,
+    route: &Scope,
+) -> Result<Option<Bound>> {
+    let Some(index) = rows
+        .iter()
+        .position(|row| row["producer"]["Id"] == route.unit)
+    else {
         return Ok(None);
     };
     let observed = &rows[index];
-    let reference = state_binding("terminal.json")?;
+    let reference = state_binding(route, "terminal.json")?;
     let terminal = reference.sealed()?;
     let launch_ref = binding(&terminal["launch"])?;
-    let launch = registration(&launch_ref)?;
-    let exit_status = check_terminal(&terminal, &launch, &launch_ref)?;
+    let launch = registration(route, &launch_ref)?;
+    let exit_status = check_terminal(route, &terminal, &launch, &launch_ref)?;
     let invocation = text(&launch, "invocation_id")?;
-    let producer = n.show_fields(UNIT, "Id,ActiveState,MainPID,InvocationID,ControlGroup,Job")?;
-    let controller = n.show_fields(CONTROLLER, "Id,ActiveState,MainPID,ControlGroup,Job")?;
-    require_guard_drained(n)?;
+    let producer = n.show_fields(
+        route.unit,
+        "Id,ActiveState,MainPID,InvocationID,ControlGroup,Job",
+    )?;
+    let controller = n.show_fields(route.controller, "Id,ActiveState,MainPID,ControlGroup,Job")?;
+    require_guard_drained(n, route)?;
     ensure!(
         observed["epoch"] == 227
             && observed["phase"] == "diagnostic-qualification"
             && observed["ordinary_replay_claim"] == false
             && observed["producer"]["InvocationID"] == invocation
             && observed["producer"]["MainPID"] == num(&launch, "main_pid")?.to_string()
-            && observed["producer"]["ControlGroup"] == format!("/system.slice/{UNIT}")
+            && observed["producer"]["ControlGroup"] == format!("/system.slice/{}", route.unit)
             && observed["launch_receipt"] == json!(launch_ref.path)
             && observed["launch_receipt_sha256"] == launch_ref.sha256
-            && drained(&producer, UNIT)
-            && drained(&controller, CONTROLLER)
+            && drained(&producer, route.unit)
+            && drained(&controller, route.controller)
             && (producer["InvocationID"] == "" || producer["InvocationID"] == invocation),
         "epoch 227 checkpoint terminal does not bind the last fleet owner and complete drain"
     );
@@ -501,7 +663,7 @@ pub(super) fn release_observation(n: &mut Native, rows: &mut Vec<Value>) -> Resu
             "json",
             "_PID=1",
             "_UID=0",
-            &format!("UNIT={UNIT}"),
+            &format!("UNIT={}", route.unit),
             &format!("INVOCATION_ID={invocation}"),
             &format!("MESSAGE_ID={event_id}"),
         ],
@@ -509,12 +671,12 @@ pub(super) fn release_observation(n: &mut Native, rows: &mut Vec<Value>) -> Resu
     let event: Value = serde_json::from_slice(&event).context("epoch 227 checkpoint PID 1 exit")?;
     let pid1 = binding(&terminal["pid1"])?;
     ensure!(
-        pid1.path == Path::new(STATE).join("pid1.jsonl"),
+        pid1.path == Path::new(route.state).join("pid1.jsonl"),
         "epoch 227 checkpoint PID 1 evidence path changed"
     );
     trusted_parents(&pid1.path)?;
     ensure!(
-        event["UNIT"] == UNIT
+        event["UNIT"] == route.unit
             && event["INVOCATION_ID"] == invocation
             && (exit_status == 0 || event["EXIT_STATUS"] == exit_status.to_string())
             && pid1.bytes(true)?.split(|byte| *byte == b'\n').any(|line| {
@@ -532,17 +694,26 @@ mod tests {
 
     #[test]
     fn natural_checkpoint_requires_verified_hashes_and_private_output() {
-        let launch_ref = Bound::new(Path::new(STATE).join("launch.json"), "a".repeat(64));
+        for &route in ROUTES {
+            validate_natural_checkpoint(route);
+        }
+    }
+
+    fn validate_natural_checkpoint(route: &Scope) {
+        let launch_ref = Bound::new(Path::new(route.state).join("launch.json"), "a".repeat(64));
         let launch = json!({"invocation_id":"a".repeat(32)});
         let terminal = json!({
-            "schema":"foundation-epoch227-checkpoint-98095759-terminal-v1",
-            "epoch":227, "unit":UNIT, "invocation_id":launch["invocation_id"], "launch":launch_ref,
+            "schema":format!("foundation-epoch227-checkpoint-{}-terminal-v1", route.last),
+            "epoch":227, "unit":route.unit, "invocation_id":launch["invocation_id"], "launch":launch_ref,
             "producer_drained":true, "guard_drained":true, "publication_authorized":false,
             "exit_status":0, "terminal_checkpoint_verified":true, "protective_stop":null,
-            "terminal_accounts_hash":ACCOUNTS_HASH, "terminal_blockhash":BLOCKHASH,
-            "private_output":Bound::new(Path::new(RUN_ROOT).join(format!("output/epoch-227-through-{LAST}.jet")), "b".repeat(64)),
+            "terminal_accounts_hash":route.accounts_hash, "terminal_blockhash":route.blockhash,
+            "private_output":Bound::new(Path::new(route.run_root).join(format!("output/epoch-227-through-{}.jet", route.last)), "b".repeat(64)),
         });
-        assert_eq!(check_terminal(&terminal, &launch, &launch_ref).unwrap(), 0);
+        assert_eq!(
+            check_terminal(route, &terminal, &launch, &launch_ref).unwrap(),
+            0
+        );
         for (key, value) in [
             ("guard_drained", json!(false)),
             ("invocation_id", json!("b".repeat(32))),
@@ -553,7 +724,7 @@ mod tests {
             (
                 "protective_stop",
                 json!(Bound::new(
-                    Path::new(STATE).join("guard-receipts/stop-completion.json"),
+                    Path::new(route.state).join("guard-receipts/stop-completion.json"),
                     "c".repeat(64)
                 )),
             ),
@@ -561,7 +732,7 @@ mod tests {
             let mut changed = terminal.clone();
             changed[key] = value;
             assert!(
-                check_terminal(&changed, &launch, &launch_ref).is_err(),
+                check_terminal(route, &changed, &launch, &launch_ref).is_err(),
                 "accepted {key}"
             );
         }
@@ -569,6 +740,9 @@ mod tests {
         failure["exit_status"] = json!(1);
         failure["terminal_checkpoint_verified"] = json!(false);
         failure["private_output"] = Value::Null;
-        assert_eq!(check_terminal(&failure, &launch, &launch_ref).unwrap(), 1);
+        assert_eq!(
+            check_terminal(route, &failure, &launch, &launch_ref).unwrap(),
+            1
+        );
     }
 }

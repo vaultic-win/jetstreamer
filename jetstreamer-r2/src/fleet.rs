@@ -1631,7 +1631,7 @@ fn validate_diagnostic_launch(receipt: &Value, claim: &DiagnosticClaim) -> Resul
     if demotion229::owns(&claim.unit) {
         return demotion229::validate(claim, receipt);
     }
-    if checkpoint227::matches(&claim.unit) || receipt["schema"] == checkpoint227::LAUNCH_SCHEMA {
+    if checkpoint227::matches(&claim.unit) || checkpoint227::matches_schema(receipt) {
         return checkpoint227::validate(claim, receipt);
     }
     if split227::matches(&claim.unit) || receipt["schema"] == split227::LAUNCH_SCHEMA {
@@ -4052,9 +4052,9 @@ pub(super) async fn run() -> Result<()> {
                 entry["useful_work"] = split_work.unwrap_or_else(|| json!({}));
                 entry["bounds"] = json!([split227::FIRST, split227::LAST]);
             }
-            if checkpoint227::matches(&claim.unit) {
+            if let Some(bounds) = checkpoint227::bounds(&claim.unit) {
                 entry["useful_work"] = checkpoint_work.unwrap_or_else(|| json!({}));
-                entry["bounds"] = json!([checkpoint227::FIRST, checkpoint227::LAST]);
+                entry["bounds"] = json!(bounds);
             }
             if let Some(resources) = extraction_resources {
                 entry["capacity_owners"] = resources;
