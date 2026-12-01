@@ -7,8 +7,8 @@ import runpy
 import sys
 
 
-PRIOR = "cycle-epoch266-115028054-v1.py"
-PRIOR_SHA = "fe509b6c0e3d536cdb393d162aef2149856bd666a6aeaa990fde0a0b6c352509"
+PRIOR = "cycle-epoch266-115028054-v2.py"
+PRIOR_SHA = "442b1ef04d1836b1e2984fba4190bacaae4c1e9849dec2d0923d7e66d0a09f56"
 STATE = Path("/var/lib/jetstreamer/horizon229-hourly-transaction-demotion-v1")
 UNIT = "horizon-qualify-229-hourly-compact-transaction-demotion-v1.service"
 ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-229-hourly-transaction-demotion-v1")
@@ -98,8 +98,6 @@ def render(base):
     anchor = "cfg['diagnostic_replays'] += epoch229_hourly_cadence.configuration()\n"
     replace(anchor, anchor + "import epoch229_demotion_cadence as demotion229\n"
             "cfg['diagnostic_replays'] += demotion229.configuration()\n")
-    replace('assert extension["successor_cycle"] == sealed_226_file(Path(__file__))',
-            'assert extension["successor_cycle"] == sealed_226_file(T / demotion229.PRIOR)')
     anchor = '    cohort = hashlib.sha256(cohort.encode("utf-8")).hexdigest() + "-266115028054"\n'
     replace(anchor, anchor + """
     demotion_ref = sealed_226_file(demotion229.RELEASE)

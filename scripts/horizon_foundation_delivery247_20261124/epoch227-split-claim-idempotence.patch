@@ -1,0 +1,17 @@
+--- a/cycle-epoch266-115028054-v1.py
++++ b/cycle-epoch266-115028054-v1.py
+@@ -2070,4 +2070,7 @@
+-    assert not any(row["unit"] == split227_unit for row in plan["diagnostics"])
+-    plan["diagnostics"].append(dict(epoch=227, unit=split227_unit, invocation_id=split227_iid,
+-                                    scratch_path=log_227["append_log"]["path"].rsplit("/", 1)[0],
+-                                    launch_receipt=split227_launch))
++    split_claim = dict(epoch=227, unit=split227_unit, invocation_id=split227_iid,
++                       scratch_path=log_227["append_log"]["path"].rsplit("/", 1)[0],
++                       launch_receipt=split227_launch)
++    existing_split = [row for row in plan["diagnostics"] if row["unit"] == split227_unit]
++    assert not existing_split or existing_split == [split_claim]
++    if not existing_split:
++        plan["diagnostics"].append(split_claim)
+@@ -2083 +2086 @@
+-    assert extension["successor_cycle"] == sealed_226_file(Path(__file__))
++    assert extension["successor_cycle"] == sealed_226_file(T / "cycle-epoch266-115028054-v1.py")
