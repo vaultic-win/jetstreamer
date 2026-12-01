@@ -36,7 +36,8 @@ def route(inherited, c):
 def transition(files, c, number, owner, package, ready_sha):
     old, new, earlier = c.previous, c.name, c.ancestor
     candidates = [body.decode() for name, (body, _) in files.items() if re.fullmatch(r"transition_v\d+\.py", name)
-                  and f"\nimport {old}162_route as route\n".encode() in body]
+                  and f"\nimport {old}162_route as route\n".encode() in body
+                  and f"route.completed_{earlier}(fleet)".encode() in body]
     need(len(candidates) == 1, "expected one inherited 162 transition")
     template, = candidates
     old_version, = re.findall(r"^import transition_v(\d+) as prior$", template, re.M)
@@ -113,7 +114,7 @@ def writer(files, old, target, number, owner, active, ready, revision, c):
             "\n    import hourly170_from_73834369_status as peer170\n"
             "    from checkpoint162_peer170 import reconcile\n"
             "    reconcile(fleet, active, closed, checked, need, peer=peer170)")
-    if c.name in ("fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth", "twentyfirst"):
+    if c.name in ("fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth", "twentyfirst", "twentysecond"):
         point = "    fleet = checked(head)"
         verify = ""
         if c.name == "fifteenth":
@@ -160,7 +161,7 @@ def writer(files, old, target, number, owner, active, ready, revision, c):
         need(n == 1, "different writer cutover "+key)
     before = bind(bind(ready["old_owner"])["ready"])["package"]
     cut = one(cut, before["sha256"], ready["package"]["sha256"])
-    if c.name in ("fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth", "twentyfirst") and "publication172" in ready:
+    if c.name in ("fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth", "twentyfirst", "twentysecond") and "publication172" in ready:
         sample = f"publication172=transition_v{number+1}.publisher172()"
         if sample not in cut:
             point = f"publication167=transition_v{number+1}.adopt167_169.current(fleet)"
