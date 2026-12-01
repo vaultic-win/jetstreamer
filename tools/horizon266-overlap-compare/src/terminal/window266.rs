@@ -275,6 +275,21 @@ pub(super) const EXTENSION_115021104: Window = Window {
     ..BRIDGE_115002263
 };
 
+pub(super) const EXTENSION_115028054: Window = Window {
+    state: "/var/lib/jetstreamer/horizon266-window-114988961-115028054-extension-runtime-v1",
+    unit: "horizon-qualify-checkpoint-continuation-266-window-115028054-extension-v1.service",
+    node: "/var/lib/jetstreamer/horizon266-window-115028054-extension-node-2498b0b66-v1/jetstreamer-node",
+    profile_sha: "23be8e3cbb01fabcc5864ddcbda9542359221452b024c3567c2dcf9fe337394b",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115028054-extension-v1",
+    pid1_exit: "/var/lib/jetstreamer/horizon266-window-115028054-extension-pid1-exit-v1/evidence/pid1-exit.json",
+    terminal: "/var/lib/jetstreamer/horizon266-window-115028054-extension-terminal-v1/evidence/terminal-evidence.json",
+    guard: "horizon-266-window-115028054-extension-protective-v1.service",
+    timer: "horizon-266-window-115028054-extension-protective-v1.timer",
+    last: 115_028_054,
+    terminal_accounts: "2CN83zaBHyFn6NKwXovnvHJNstYg5hi1wFhWFf6C9ZJ3",
+    ..EXTENSION_115021104
+};
+
 #[test]
 fn retained_bootstrap_extension_requires_both_verified_intermediate_accounts_hashes() {
     let mut result = json!({
@@ -317,6 +332,24 @@ fn successor_requires_four_intermediate_checkpoints_and_its_finalized_blockhash(
     assert!(!EXTENSION_115021104.checkpoints_match_result(&result));
 }
 
+#[test]
+fn next_successor_requires_the_previous_terminal_as_a_fifth_checkpoint() {
+    let mut checkpoints = EXTENSION_115021104.intermediate_checkpoints().iter()
+        .map(|scope| json!({"slot": scope.last, "accounts_hash": scope.terminal_accounts}))
+        .collect::<Vec<_>>();
+    let result = json!({
+        "verified_intermediate_accounts_checkpoints": &checkpoints,
+        "verified_finalized_terminal_blockhash": EXTENSION_115028054.finalized_blockhash(),
+    });
+    assert!(!EXTENSION_115028054.checkpoints_match_result(&result));
+    checkpoints.push(json!({"slot":115_021_104,"accounts_hash":EXTENSION_115021104.terminal_accounts}));
+    let mut result = result;
+    result["verified_intermediate_accounts_checkpoints"] = json!(checkpoints);
+    assert!(EXTENSION_115028054.checkpoints_match_result(&result));
+    result["verified_finalized_terminal_blockhash"] = json!(EXTENSION_115021104.finalized_blockhash());
+    assert!(!EXTENSION_115028054.checkpoints_match_result(&result));
+}
+
 impl Window {
     fn intermediate_checkpoints(&self) -> &'static [&'static Window] {
         match self.unit {
@@ -326,6 +359,10 @@ impl Window {
                 &[&WINDOW_114995346, &BRIDGE_115002263, &EXTENSION_115008107],
             unit if unit == EXTENSION_115021104.unit =>
                 &[&WINDOW_114995346, &BRIDGE_115002263, &EXTENSION_115008107, &EXTENSION_115013869],
+            unit if unit == EXTENSION_115028054.unit => &[
+                &WINDOW_114995346, &BRIDGE_115002263, &EXTENSION_115008107,
+                &EXTENSION_115013869, &EXTENSION_115021104,
+            ],
             _ => &[],
         }
     }
@@ -335,7 +372,9 @@ impl Window {
     }
 
     pub(super) fn exit_capture_timeout_ms(&self) -> i32 {
-        if self.unit == EXTENSION_115021104.unit {
+        if self.unit == EXTENSION_115028054.unit {
+            28_900_000
+        } else if self.unit == EXTENSION_115021104.unit {
             25_300_000
         } else if self.unit == EXTENSION_115013869.unit {
             18_100_000
@@ -353,6 +392,8 @@ impl Window {
                 Some("7SN26rrs9vCKeZZjtmBvuxG4GzTREz4aXFpkrA1bQhPF"),
             unit if unit == EXTENSION_115021104.unit =>
                 Some("9s7QCuWefayTZw6SPLt6qKsGmN3iLEHTeeMWV9wqBKuY"),
+            unit if unit == EXTENSION_115028054.unit =>
+                Some("CFzohmTnBMzvLnE4A39ELaW9LoHia3GCVHt4uJRAZiop"),
             _ => None,
         }
     }
