@@ -22,6 +22,7 @@ from qualify_fifth162_retry import compare_assignments
 G = 1 << 30
 CONTROL = 64 << 20
 OUTPUT = 4 * G
+RECENT162 = ("eighteenth", "seventeenth", "sixteenth", "fifteenth")
 
 
 def registrations(contract):
@@ -183,7 +184,7 @@ def recent162_views(contract, fleet, directory, handoff, sealed_reader):
     views = {}
     current = fleet
     if getattr(contract, "after_73355110", False):
-        for ordinal in ("sixteenth", "fifteenth"):
+        for ordinal in RECENT162:
             prefix = ordinal + "162"
             if prefix + "_interface" in handoff:
                 peer = runpy.run_path(str(directory / (prefix + "_peer.py")))
@@ -276,7 +277,7 @@ def check_postguard(proof,contract):
     if getattr(contract, "after_73355110", False):
         handoff = proof["handoff"]
         need("fifteenth162_interface" in handoff, "missing fifteenth 162 registration")
-        for ordinal in ("fifteenth", "sixteenth"):
+        for ordinal in RECENT162:
             prefix = ordinal + "162"
             if prefix + "_interface" in handoff:
                 item = proof[prefix]
