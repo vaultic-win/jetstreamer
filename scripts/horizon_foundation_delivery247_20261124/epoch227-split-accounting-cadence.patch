@@ -1,0 +1,34 @@
+--- a/cycle-epoch227-split-v3.py
++++ b/cycle-epoch227-split-v3.py
+@@ -2057,7 +2057,18 @@
+     assert plan["tracked_units"].count(split227_unit) == 1
+     assert log_227["launch"] == split227_launch
+     add(plan["gates"]["227"], split227_launch, split227_guard, sealed_226_file(split_227_log_scope))
+-    cohort = hashlib.sha256(cohort.encode("utf-8")).hexdigest() + "-22798091122"
++    split_release = bound(sealed_226_file(V / "horizon227-split-fleet-accounting-v1/acceptance.json"))
++    assert split_release["schema"] == "foundation-epoch227-split-fleet-accounting-v1"
++    assert split_release["launch"] == split227_launch
++    assert split_release["append_log"] == sealed_226_file(split_227_log_scope)
++    assert split_release["admission_authorized"] is False
++    assert publication_handoff.checked_image(split_release["predecessor"]) == str(fleet_image)
++    fleet_image = Path(publication_handoff.checked_image(split_release["fleet"]))
++    assert not any(row["unit"] == split227_unit for row in plan["diagnostics"])
++    plan["diagnostics"].append(dict(epoch=227, unit=split227_unit, invocation_id=split227_iid,
++                                    scratch_path=log_227["append_log"]["path"].rsplit("/", 1)[0],
++                                    launch_receipt=split227_launch))
++    cohort = hashlib.sha256(cohort.encode("utf-8")).hexdigest() + "-22798091122-native-fleet"
+     active_private_intervals = set()
+     for ordinal, cohort_label in ((2, "-private141"), (3, "-private141-third"), (4, "-private141-fourth"), (5, "-private141-fifth"), (6, "-private141-sixth"), (7, "-private141-seventh"), (8, "-private141-eighth")):
+         interval141_launch = V / f"horizon141-foundation-interval{ordinal}-runtime-v1/replay-launch.json"
+@@ -2124,6 +2135,11 @@
+                 and not (r["phase"] == "diagnostic-qualification" and r.get("producer", {}).get("Id") == epoch229_hourly_cadence.UNIT)
+                 and not holding288_resource.owns(r) and not verification226_resource.owns(r)
+                 and not accounts288_resource.owns(r)]
++    bounded = [r for r in f["active"] if r.get("producer", {}).get("Id") == split227_unit]
++    assert all(r["epoch"] == 227 and r["phase"] == "bounded-replay"
++               and r["ordinary_replay_claim"] is False for r in bounded)
++    assert len(bounded) == (current227["ActiveState"] == "active")
++    ordinary = [r for r in ordinary if r.get("producer", {}).get("Id") != split227_unit]
+     ordinary = [row for row in ordinary
+                 if not (row['epoch'] == 257 and row['phase'] == 'upload-readback'
+                         and row["unit"]["Id"] in (delivery257_retry.PREVIOUS_UNIT, delivery257_retry.UNIT))]
