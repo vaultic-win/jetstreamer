@@ -283,10 +283,10 @@ def current_source(static, checked, manifest, commit=None, replacement=None):
                  "jetstreamer-horizon"]
     if git("diff", "--name-only", reader_base, head, "--", *paths):
         # The broader scope includes opt-in historical workers and guards.
-        # After the locked default graph review, the only reader-scope change
-        # was split227, imported by the standalone guard binary under its opt-in feature.
-        # All 175 qualified reader inputs and the workspace resolution still match.
-        reviewed = "abf145eef1c2ecca12c503f1fccea7c0e45b74a0"
+        # The incremental delta changes only the standalone guard binary
+        # and its opt-in epoch 227 module. The locked reader feature graph,
+        # all 175 qualified inputs and the workspace resolution agree.
+        reviewed = "5f0e049581891f949aa8563045b3dbdda78be465"
         need(replacement and reader_base == READER_COMMIT
              and not git("diff", "--name-only", reader_base, head, "--", *compiled,
                          "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo"),
