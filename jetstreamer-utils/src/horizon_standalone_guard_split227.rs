@@ -122,9 +122,12 @@ impl Scope {
                 && self.scratch.device != self.home_output.device,
             "invalid producer or split mount bindings"
         );
-        Ok(Path::new(HOME)
-            .join(".jetstreamer-private")
-            .join(format!("{root_prefix}{suffix}")))
+        let leaf = if self.unit == "horizon-qualify-229-hourly-compact-transaction-demotion-v1.service" {
+            "qualification-229-hourly-transaction-demotion-v1".into()
+        } else {
+            format!("{root_prefix}{suffix}")
+        };
+        Ok(Path::new(HOME).join(".jetstreamer-private").join(leaf))
     }
 
     fn bound_unit(&self, unit: &Unit) -> Result<()> {
@@ -903,6 +906,18 @@ mod tests {
             "target_stop_intent":root.join("receipts/target-stop.json"),
         });
         assert!(validate(canary).is_err());
+    }
+
+    #[test]
+    fn transaction_demotion_has_one_exact_guarded_root() {
+        let mut s = scope();
+        s.unit = "horizon-qualify-229-hourly-compact-transaction-demotion-v1.service".into();
+        assert_eq!(s.root().unwrap(), Path::new(HOME)
+            .join(".jetstreamer-private/qualification-229-hourly-transaction-demotion-v1"));
+        assert_eq!(s.scratch_bytes(), 72 << 30);
+        s.unit = "horizon-qualify-229-hourly-compact-transaction-demotion-v2.service".into();
+        assert_eq!(s.root().unwrap(), Path::new(HOME)
+            .join(".jetstreamer-private/qualification-229-hourly-compact-transaction-demotion-v2"));
     }
 
     #[cfg(feature = "epoch227-split-periodic-guard")]
