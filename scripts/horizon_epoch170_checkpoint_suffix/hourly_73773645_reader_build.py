@@ -42,11 +42,11 @@ def build():
     build_reader(ROOT, SCOPE, 73_773_645, "hourly_73773645_checkpoints.rs", bindings, Path(__file__))
 
 
-def build_reader(root, scope, bootstrap_slot, reader_name, binding_check, driver, *, collected=False):
+def build_reader(root, scope, bootstrap_slot, reader_name, binding_check, driver, *, collected=False, cpu_quota=50_000):
     group = Path("/sys/fs/cgroup")/Path("/proc/self/cgroup").read_text().strip().removeprefix("0::/")
     need(group.name.startswith("horizon-170-hourly-reader-build-") and
          [(group/file).read_text().strip() for file in ("memory.max","memory.swap.max","cpu.max","pids.max")]
-         == [str(704<<20),"0","50000 100000","64"], "different reader build scope")
+         == [str(704<<20),"0",f"{cpu_quota} 100000","64"], "different reader build scope")
     scratch = Path("/tmp")
     fs = os.statvfs(scratch)
     mount = subprocess.check_output(["findmnt","-n","-o","FSTYPE,OPTIONS","-T",scratch],text=True).split()
