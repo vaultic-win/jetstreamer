@@ -157,7 +157,15 @@ def run(mode):
         intake.prior.persist(staging / "stage.py", body, 0o444)
         files = {"stage.py": (staging / "stage.py", 0o444), "stream.py": (PARENT / "stream.py", 0o444)}
         summary["operator"] = seal(PACKAGE, files, intake.ROOT / "INPUT_OPERATOR_V2_PLAN.json")
-        return save(intake.ROOT / "QUARTER_CORE_INPUT_HANDOFF.json", summary)
+        handoff = intake.ROOT / "QUARTER_CORE_INPUT_HANDOFF.json"
+        if handoff.exists():
+            existing = reference(handoff)
+            issued = read(existing)
+            git(repo, "merge-base", "--is-ancestor", issued["source_revision"], revision)
+            need(issued == dict(summary, source_revision=issued["source_revision"]),
+                 "different previously issued quarter-core handoff")
+            return existing
+        return save(handoff, summary)
     return dict(summary, observation_window=window, seconds_remaining=window["deadline"]-time.time(),
                 profiles={k:dict(margin=p["margin"],within_limits=p["within_limits"]) for k,p in profiles.items()})
 
