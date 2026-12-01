@@ -15,6 +15,7 @@ struct Scope {
 const BOUNDARY_SCHEMA: &str = "foundation-epoch229-hourly-demotion-roster-v12";
 const SCRATCH96_SCHEMA: &str = "foundation-epoch229-hourly-demotion-roster-v11";
 const HOME_SCRATCH_SCHEMA: &str = "foundation-epoch229-hourly-demotion-roster-v13";
+const BANK98949359_SCHEMA: &str = "foundation-epoch229-hourly-demotion-roster-v14";
 const HOME_SCRATCH_TREE: u64 = 216 << 30;
 const HOME_SCRATCH_EVIDENCE: u64 = 256 << 20;
 const SCOPES: &[Scope] = &[
@@ -159,6 +160,19 @@ const SCOPES: &[Scope] = &[
         roster_schema: HOME_SCRATCH_SCHEMA,
         last_slot: 98_955_115,
     },
+    Scope {
+        unit: "horizon-qualify-229-hourly-98955115-bank98949359-v1.service",
+        state: "/var/lib/jetstreamer/horizon229-98955115-bank98949359-production-v1",
+        root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-98955115-bank98949359-v1",
+        node_sha: "c3224fc34d23bfaf7b41dbde7073bd2110ce455067009f808191d45ed61c7393",
+        worker_sha: "bdfa01769e46494f3ea1aa12c0e1943218a884ef4f722f22c20b17bbf41c7e6c",
+        source_sha: match option_env!("JETSTREAMER_EPOCH229_BANK98949359_SCOPE_SHA256") {
+            Some(sha) => sha,
+            None => "",
+        },
+        roster_schema: BANK98949359_SCHEMA,
+        last_slot: 98_955_115,
+    },
 ];
 const KIND: &str = "epoch229-private-hourly-transaction-demotion";
 const PRIOR_WORKER_SHA: &str = "3132a364e2c83c7afec341a9a162d36a18d4668837d4d7156db0d79198fbd691";
@@ -220,7 +234,7 @@ pub(super) fn validate(claim: &DiagnosticClaim, receipt: &Value) -> Result<()> {
         | "foundation-epoch229-hourly-demotion-roster-v8"
         | "foundation-epoch229-hourly-demotion-roster-v9"
         | "foundation-epoch229-hourly-demotion-roster-v10" | SCRATCH96_SCHEMA | BOUNDARY_SCHEMA
-        | HOME_SCRATCH_SCHEMA);
+        | HOME_SCRATCH_SCHEMA | BANK98949359_SCHEMA);
     let frozen_trace = bank_capture || scope.roster_schema == "foundation-epoch229-hourly-demotion-roster-v4";
     if matches!(scope.roster_schema, SCRATCH96_SCHEMA | BOUNDARY_SCHEMA) {
         let quote = &roster["epoch229_hourly_demotion_quote"];
@@ -243,7 +257,7 @@ pub(super) fn validate(claim: &DiagnosticClaim, receipt: &Value) -> Result<()> {
             "epoch 229 scratch96 build pins, admission or guard geometry changed"
         );
     }
-    let root_bytes = if scope.roster_schema == HOME_SCRATCH_SCHEMA {
+    let root_bytes = if matches!(scope.roster_schema, HOME_SCRATCH_SCHEMA | BANK98949359_SCHEMA) {
         let quote = &roster["epoch229_hourly_demotion_quote"];
         let layout = evidence(&source, "execution_layout")?;
         let fixture = evidence(&source, "startup_fixture")?;

@@ -259,6 +259,29 @@ pub(super) const HOME_SCRATCH: Scope = Scope {
     evidence: 256 << 20,
     ..SCRATCH96
 };
+pub(super) const BANK98949359_FLAG: &str = "--demotion229-window-98955115-bank98949359-quote";
+pub(super) const BANK98949359: Scope = Scope {
+    schema: "foundation-epoch229-hourly-demotion-roster-v14",
+    unit: "horizon-qualify-229-hourly-98955115-bank98949359-v1.service",
+    state: "/var/lib/jetstreamer/horizon229-98955115-bank98949359-production-v1",
+    guard: "horizon-229-hourly-98955115-bank98949359-protective-v1",
+    guard_service: "horizon-229-hourly-98955115-bank98949359-protective-v1.service",
+    run_root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-98955115-bank98949359-v1",
+    source: (
+        "/var/lib/jetstreamer/horizon229-98955115-bank98949359-scope-v1/scope.json",
+        match option_env!("JETSTREAMER_EPOCH229_BANK98949359_SCOPE_SHA256") {
+            Some(sha) => sha,
+            None => "",
+        },
+    ),
+    controller: Some("qa-229-hourly-98955115-bank98949359-controller-v1.service"),
+    ..HOME_SCRATCH
+};
+
+pub(super) fn is_disk_backed(route: &Scope) -> bool {
+    [HOME_SCRATCH.unit, BANK98949359.unit].contains(&route.unit)
+}
+
 pub(super) const SCOPES: &[Scope] = &[
     PRIOR,
     WINDOW_98947808,
@@ -271,6 +294,7 @@ pub(super) const SCOPES: &[Scope] = &[
     FOURTH_98944218,
     SCRATCH96,
     HOME_SCRATCH,
+    BANK98949359,
 ];
 
 pub(super) fn by_unit(unit: &str) -> Option<&'static Scope> {
@@ -297,12 +321,12 @@ fn has_bank_capture(route: &Scope) -> bool {
         || route.unit == THIRD_98941808.unit
         || route.unit == FOURTH_98944218.unit
         || route.unit == SCRATCH96.unit
-        || route.unit == HOME_SCRATCH.unit
+        || is_disk_backed(route)
 }
 
 pub(super) fn inputs(route: &Scope) -> Result<Value> {
     let source = Bound::new(route.source.0, route.source.1);
-    if route.unit == HOME_SCRATCH.unit {
+    if is_disk_backed(route) {
         return home_scratch_inputs(route, source);
     }
     if route.unit == SCRATCH96.unit {
@@ -424,6 +448,28 @@ fn home_scratch_inputs(route: &Scope, source: Bound) -> Result<Value> {
     for artifact in [&node, &worker, &guard, &runner] {
         artifact.artifact()?;
     }
+    let native_matches = if route.unit == BANK98949359.unit {
+        native["schema"] == "foundation-epoch229-98949359-candidate-native-v1"
+            && native["worker"]["path"] == scope["worker"]["path"]
+            && native["worker"]["sha256"] == worker.sha256
+            && native["parent_drained"] == true
+            && native["worker_drained"] == true
+            && native["qualification_only"] == true
+            && native["replay_started"] == false
+            && native["publication_authorized"] == false
+            && native["compiled"]["native-test-0.txt"].is_object()
+            && native["compiled"]["native-test-1.txt"].is_object()
+            && native["compiled"]["native-test-2.txt"].is_object()
+            && layout["native_acceptance"] == json!(native_ref)
+    } else {
+        native["schema"] == "foundation-epoch229-98955115-native-parent-acceptance-v1"
+            && native["worker_sha256"] == worker.sha256
+            && native["execution_layout"]["sha256"] == layout_ref.sha256
+            && native["execution_layout"]["path"] == json!(layout_ref.path)
+            && native["compiler_drained"]["ActiveState"] == "inactive"
+            && native["compiler_drained"]["Result"] == "success"
+            && native["tests_passed"] == 3
+    };
     ensure!(
         scope["schema"] == "foundation-epoch229-home-scratch-scope-v1"
             && scope["epoch"] == 229
@@ -432,15 +478,9 @@ fn home_scratch_inputs(route: &Scope, source: Bound) -> Result<Value> {
             && scope["slots"] == json!([98_939_267u64, route.last_slot])
             && scope["admission_issued"] == false
             && scope["publication_authorized"] == false
-            && native["schema"] == "foundation-epoch229-98955115-native-parent-acceptance-v1"
+            && native_matches
             && native["node"]["path"] == scope["node"]["path"]
             && native["node"]["sha256"] == scope["node"]["sha256"]
-            && native["worker_sha256"] == worker.sha256
-            && native["execution_layout"]["sha256"] == layout_ref.sha256
-            && native["execution_layout"]["path"] == json!(layout_ref.path)
-            && native["compiler_drained"]["ActiveState"] == "inactive"
-            && native["compiler_drained"]["Result"] == "success"
-            && native["tests_passed"] == 3
             && layout["argv"] == scope["exact_cli"]
             && layout["worker_environment"] == scope["worker_environment"]
             && layout["storage"]["whole_root_guard_bytes"] == route.home
