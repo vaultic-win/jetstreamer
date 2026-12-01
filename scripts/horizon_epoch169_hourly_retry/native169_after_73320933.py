@@ -25,12 +25,12 @@ PREVIOUS_NATIVE = "315e1251c9e1fbc8d451be548a3e583ab6450ef125fbc97b4441ccc836400
 PREVIOUS_OPERATOR = "2bc05a08bf5b89f54d165ce394905a03fdd3c7d66b9a420e6e7612eab83de7fd"
 
 
-def source_plan(route=None, *, template_root=None, closed=False):
+def source_plan(route=None, *, template_root=None, closed=False, previous_version=1):
     route = route or sys.modules[__name__]
     intake, source, revision = route.intake, route.SOURCE, route.REV
     boot, old_boot = intake.FIRST - 1, intake.predecessor.FIRST - 1
     previous_root = template_root or intake.PREV
-    prior = {"path": str(previous_root / "native-build-v1/COMPLETED.json"),
+    prior = {"path": str(previous_root / f"native-build-v{previous_version}/COMPLETED.json"),
              "sha256": route.PREVIOUS_NATIVE}
     summary = read(prior)
     completed = read(summary["build"])
@@ -63,10 +63,10 @@ def source_plan(route=None, *, template_root=None, closed=False):
                 checkpoint_pair=pair, next_native_build=dict(recipe, source_hashes=hashes, command_argv=commands))
 
 
-def install(route=None, *, template_root=None, closed=False):
+def install(route=None, *, template_root=None, closed=False, previous_version=1, version=1):
     route = route or sys.modules[__name__]
     intake = route.intake
-    plan = source_plan(route, template_root=template_root, closed=closed)
+    plan = source_plan(route, template_root=template_root, closed=closed, previous_version=previous_version)
     api = runpy.run_path(str(route.STAGE / "stage.py"))
     pair, custody, witness, _ = api["inputs"]()
     custody_name = "PREDECESSOR_CUSTODY.json" if closed else "PREFETCH_PREDECESSOR.json"
@@ -77,11 +77,11 @@ def install(route=None, *, template_root=None, closed=False):
         pin = reference(intake.P / (name.upper() + "_READ_COMPLETE.json"))
         need(api["confirm"](name, read(pin)["intent"], pair, witness) == pin, "different completed " + name)
         phases[name] = pin["sha256"]
-    old_operator = (template_root or intake.PREV) / "native-build-operator-v1"
+    old_operator = (template_root or intake.PREV) / f"native-build-operator-v{previous_version}"
     intake.prior.package({"path": str(old_operator / "deployment-seal-receipt.json"),
                           "sha256": route.PREVIOUS_OPERATOR})
     body = intake.prior.json_bytes(plan)
-    settings = intake.P / "NATIVE_SOURCE_FIXTURE.json"
+    settings = intake.P / ("NATIVE_SOURCE_FIXTURE.json" if version == 1 else f"NATIVE_SOURCE_FIXTURE_V{version}.json")
     pin = intake.prior.pin_bytes(settings, body)
     values = {"BASE": f"Path({str(intake.ROOT)!r})", "PRIVATE": f"Path({str(intake.P)!r})",
               "SOURCE": f"Path({str(route.SOURCE)!r})", "STAGE": f"BASE/{route.STAGE.name!r}",
@@ -97,8 +97,9 @@ def install(route=None, *, template_root=None, closed=False):
     physical = "return margin, bool(room['physical'] and min(margin.values())>=0)"
     need(code.count(old) + code.count(physical) == 1, "unexpected prior native build admission")
     code = code.replace(old, physical)
-    return previous.install_native(intake.ROOT, intake.ROOT / "native-build-v1",
-                                   intake.ROOT / "native-build-operator-v1", settings, plan, body, pin, code)
+    return previous.install_native(intake.ROOT, intake.ROOT / f"native-build-v{version}",
+                                   intake.ROOT / f"native-build-operator-v{version}", settings, plan, body, pin, code,
+                                   version=version)
 
 
 if __name__ == "__main__":
