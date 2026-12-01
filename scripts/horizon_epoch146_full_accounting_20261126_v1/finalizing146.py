@@ -1,4 +1,7 @@
 """Account for the enrolled epoch 146 producer after its replay worker exits."""
+from base64 import b64decode
+from hashlib import sha256
+import json
 import os
 from pathlib import Path
 import re
@@ -14,7 +17,7 @@ RUN = Path("/home/sol/.jetstreamer-private/epoch146-standard-lane-20261122-v1/fu
 ROOT = Path("/var/lib/jetstreamer/horizon_runtime_data/epoch146-full-local-admission-20261126-v1")
 
 
-def archive_evidence(core, row):
+def archive_evidence(core, row, *, committed=False):
     need, read = core["need"], core["read"]
     enrollment, ref = read(ROOT / "FULL146_STATUS_ENROLLMENT.json", ENROLLMENT_SHA)
     original, _ = read(ROOT / "FULL146_FIRST_PROTECTED_WORKER.json", WORKER_SHA)
@@ -24,7 +27,7 @@ def archive_evidence(core, row):
          "different epoch 146 enrollment or native producer")
     worker = Path(original["worker"]["path"])
     scratch, = (p for p in worker.parents if p.name == "scratch")
-    archive = scratch.parent / "archives/epoch-146.jet"
+    archive = RUN / "ledger/epoch-146.jet" if committed else scratch.parent / "archives/epoch-146.jet"
     need(archive.is_relative_to(RUN) and archive.resolve(strict=True) == archive,
          "different epoch 146 archive path")
     log = RUN / "producer.log"
@@ -44,8 +47,52 @@ def archive_evidence(core, row):
          and stat.S_ISREG(info.st_mode) and not info.st_mode & 0o222 and info.st_nlink == 1
          and info.st_uid == 1001 and info.st_dev == meta.st_dev,
          "epoch 146 terminal Bank, snapshot or archive finalization is incomplete")
-    return dict(path=str(archive), device=info.st_dev, inode=info.st_ino, bytes=info.st_size,
-                mtime_ns=info.st_mtime_ns, ctime_ns=info.st_ctime_ns)
+    stamp = dict(path=str(archive), device=info.st_dev, inode=info.st_ino, bytes=info.st_size,
+                 mtime_ns=info.st_mtime_ns, ctime_ns=info.st_ctime_ns)
+    if committed:
+        return stamp | committed_evidence(need, tail, archive, info)
+    return stamp
+
+
+def committed_evidence(need, tail, archive, info):
+    line = re.search(rb"published 1 archive\(s\) with checksums in transaction ([0-9a-f]{64}); receipt (\S+) is durable", tail)
+    need(line, "missing durable epoch 146 local commit")
+    transaction = line[1].decode()
+    path = Path(os.fsdecode(line[2]))
+    info_receipt = path.lstat()
+    need(path.is_relative_to(RUN / "private") and "archive-batches" in path.parts
+         and path.resolve(strict=True) == path and path.name == f"batch-{transaction}.json"
+         and stat.S_ISREG(info_receipt.st_mode) and info_receipt.st_uid in (0, 1001) and info_receipt.st_nlink == 1
+         and not info_receipt.st_mode & 0o022 and 0 < info_receipt.st_size < 1 << 20,
+         "different local archive receipt")
+    raw = path.read_bytes()
+    receipt = json.loads(raw)
+    archive_member, = receipt["outcome"]["members"]
+    sidecar = archive.with_suffix(".jet.sha256")
+    need(receipt["schema"] == "jetstreamer-root-cohort-publication-receipt-v2" and receipt["transaction_id"] == transaction
+         and receipt["epochs"] == [146] and receipt["outcome"]["kind"] == "committed"
+         and archive_member["epoch"] == 146 and archive_member["initial_archive"] is None
+         and archive_member["initial_checksum"] is None
+         and b64decode(archive_member["archive_path_base64"], validate=True) == os.fsencode(archive)
+         and b64decode(archive_member["checksum_path_base64"], validate=True) == os.fsencode(sidecar)
+         and b64decode(receipt["destination"]["path_base64"], validate=True) == os.fsencode(archive.parent)
+         and (receipt["destination"]["device"], receipt["destination"]["inode"])
+             == (archive.parent.stat().st_dev, archive.parent.stat().st_ino),
+         "different committed checkpoint members or destination")
+    for output, metadata, expected in ((archive, info, archive_member["committed_archive"]),
+                                        (sidecar, sidecar.lstat(), archive_member["committed_checksum"])):
+        need(output.resolve(strict=True) == output and stat.S_ISREG(metadata.st_mode)
+             and not metadata.st_mode & 0o222 and metadata.st_uid == 1001 and metadata.st_nlink == 1
+             and (metadata.st_dev, metadata.st_ino, metadata.st_size, metadata.st_uid, metadata.st_gid, metadata.st_mode,
+                  *divmod(metadata.st_mtime_ns, 10**9), *divmod(metadata.st_ctime_ns, 10**9))
+             == tuple(expected[key] for key in ("device", "inode", "length", "uid", "gid", "mode", "modified_seconds",
+                                               "modified_nanoseconds", "changed_seconds", "changed_nanoseconds")),
+             "committed epoch 146 file changed")
+    digest = archive_member["archive_sha256"]
+    need(re.fullmatch("[0-9a-f]{64}", digest) and sidecar.read_text() == f"{digest}  epoch-146.jet\n",
+         "committed epoch 146 checksum changed")
+    return dict(sha256=digest, receipt=dict(path=str(path), sha256=sha256(raw).hexdigest()),
+                sidecar=str(sidecar), allocated_bytes=min(info.st_blocks * 512, info.st_size))
 
 
 def observe(core, fleet, rosters, anchors):
@@ -60,11 +107,12 @@ def observe(core, fleet, rosters, anchors):
          and original["producer"]["pid"] == parent[0]
          and original["producer"]["cgroup"] == "/system.slice/" + UNIT,
          "different epoch 146 parent in inherited allocation")
-    archive = archive_evidence(core, row)
+    archive = archive_evidence(core, row, committed=row["phase"] == "terminal")
     if row["phase"] == "terminal":
         terminal = bound(row["terminal"])
         event = terminal["pid1_terminal_event"]
         need(terminal["enrollment"] == row["enrollment"] and terminal["disposition"] == "local-complete"
+             and terminal["archive"] == archive
              and terminal["resource_credit_bytes"] == 0 and not terminal["archive_publication_authorized"]
              and event["_PID"] == "1" and event["_UID"] == "0" and event["UNIT"] == UNIT
              and event["INVOCATION_ID"] == INVOCATION
@@ -74,7 +122,7 @@ def observe(core, fleet, rosters, anchors):
         need(not Path("/sys/fs/cgroup/system.slice", UNIT, "cgroup.procs").exists(),
              "epoch 146 cgroup has yet to drain")
         return dict(phase="terminal", unit=UNIT, invocation=INVOCATION, archive=archive,
-                    terminal=row["terminal"], sample=None, physical=0, resident=0)
+                    terminal=row["terminal"], sample=None, physical=archive["allocated_bytes"], resident=0)
 
     def identity(manager):
         return (manager["Id"], manager["InvocationID"], manager["MainPID"], manager["ControlGroup"],
