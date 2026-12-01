@@ -27,13 +27,18 @@ BANK_FIELDS = ("slot", "bank_hash", "last_blockhash", "capitalization", "transac
 
 def validate_source(pin, witness, slot, generation, size, filename):
     available = witness["source"]
-    keys = ("bucket", "name", "storage_url", "generation", "etag", "size", "md5_hash", "crc32c_hash")
-    need(all(available[k] == pin[k] for k in keys), "different historical snapshot generation")
+    keys = ("name", "storage_url", "generation", "etag", "size", "md5_hash", "crc32c_hash")
+    uri = pin["storage_url"]
+    bucket, slash, _ = uri.removeprefix("gs://").partition("/")
+    # Compact Bank witnesses carry the bucket in the exact versioned URI.
+    need(uri.startswith("gs://") and bucket and slash
+         and pin.get("bucket", bucket) == available.get("bucket", bucket) == bucket
+         and all(available[k] == pin[k] for k in keys), "different historical snapshot generation")
     bank, raw = witness["bank"], witness["raw_archive_readback"]
     need(bank["slot"] == slot and bank["epoch"] == 162 and bank["slot_complete"] is True
          and bank["tick_height"] == bank["max_tick_height"]
          and int(pin["generation"]) == generation and int(pin["size"]) == raw["bytes"] == size
-         and pin["storage_url"] == f"gs://{pin['bucket']}/{pin['name']}#{generation}"
+         and uri == f"gs://{bucket}/{pin['name']}#{generation}"
          and pin["md5_hash"] == raw["md5_hash"] and pin["crc32c_hash"] == raw["crc32c_hash"]
          and filename == Path(pin["name"]).name == f"snapshot-{slot}-{witness['accounts_hash']}.tar.zst",
          "source and frozen Bank disagree")
