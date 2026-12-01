@@ -16,6 +16,7 @@ import time
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent/'horizon_epoch170_checkpoint_suffix'), str(HERE.parent/'horizon_epoch162_split_scratch')]
 from following_prepare import git, need, read, reference, save, seal
+from installed_physical import compiler_disk
 from tenth162_terminal_operator import PRICER, PRICER_SHA, ROUTE, RT
 from twelfth162_read import ROUTE_SHA
 
@@ -157,9 +158,7 @@ def quote(api, disk, ram, cpu, *, time_needed, closed_prefix=None, owner_check=r
          roster['writer']==api['ref'](writer) and not roster['resource_credit_bytes'] and
          not roster['preparation_only'] and read(roster['fleet'])['owner']=='/root','superseded or incomplete native census')
     owner_check(roster, closed_prefix)
-    code=RT/'epoch143-fifth-hourly-20261129-v1/parent-operator-v6/compiler_funding.py'
-    need(reference(code)['sha256']=='c8f3d27737acfeee31efbe35c1a71ce87808575a574cab677ad7461ff184134f','different physical inventory model')
-    physical=runpy.run_path(str(code))['compiler_disk'](api,directory,roster)
+    physical=compiler_disk(api,directory,roster)
     fs=os.statvfs(intake.base); available=min(roster['available_home'],fs.f_bavail*fs.f_frsize)
     memory=next(int(line.split()[1])*1024 for line in Path('/proc/meminfo').read_text().splitlines() if line.startswith('MemAvailable:'))
     margins=dict(home=available-physical['required']-82*MIB-disk,
