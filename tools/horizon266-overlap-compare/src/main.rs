@@ -5,6 +5,7 @@
 mod archive_checksum;
 mod boundary;
 mod bridge266_overlap;
+mod checkpoint227_overlap;
 mod epoch288_overlap;
 mod normalized {
     include!(concat!(env!("OUT_DIR"), "/normalized.rs"));
@@ -490,6 +491,9 @@ fn main() -> Result<()> {
         }
         [command, tail] if command == "compare-288-retained-overlap" => {
             epoch288_overlap::compare(Path::new(tail))?
+        }
+        [command, predecessor, successor] if command == "compare-227-retained-overlap" => {
+            checkpoint227_overlap::compare(predecessor, successor)?
         }
         [command] if command == "retained" => {
             let old = retained()?;
