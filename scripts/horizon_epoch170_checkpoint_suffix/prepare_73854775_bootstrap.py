@@ -15,13 +15,15 @@ PRIVATE = previous.PRIVATE.with_name("epoch170-after-73854775-20261201-v1")
 PAIR = dict(path=str(PRIVATE / "NEXT_CHECKPOINT_INPUTS.json"),
             sha256="6d3e75797a8771278c872cf4e6881d3ae87822168ebbe8de69a8a5dc8692c186")
 KEY = "hourly170_from_73847915_accounting"
+CONTROL, CONTROL_SHA = previous.CONTROL, previous.CONTROL_SHA
+restore = previous.restore
 
 
 def sources():
-    pair, bindings, credentials = previous.restore.sources(
+    pair, bindings, credentials = restore.sources(
         reader, PAIR, (73_854_776, 73_861_391, 6616),
         (1_634_787_466_780_308, 1_634_787_493_352_887), (2_168_886_435, 2_168_288_605),
-        previous.CONTROL, previous.CONTROL_SHA,
+        CONTROL, CONTROL_SHA,
     )
     need(pair["schema"] == "horizon-170-adjacent-authenticated-source-v1" and not pair["bootstrap_restored"]
          and read(reader.SCOPE)["last"] == pair["bootstrap"]["slot"] == pair["first"] - 1
@@ -32,7 +34,7 @@ def sources():
 
 
 def predecessor(pair, bindings):
-    return previous.restore.predecessor(pair, bindings, reader)
+    return restore.predecessor(pair, bindings, reader)
 
 
 def shared():
@@ -57,8 +59,8 @@ if __name__ == "__main__":
         pair, bindings, _ = sources()
         result = dict(source=PAIR, first=pair["first"], last=pair["last"], invocation=bindings["invocation"])
     else:
-        result = previous.restore.execute(
-            sources, predecessor, PRIVATE, PAIR, previous.CONTROL, booking, __file__,
+        result = restore.execute(
+            sources, predecessor, PRIVATE, PAIR, CONTROL, booking, __file__,
             admission=dict(shared=shared, disk_headroom=disk_headroom),
         )
     print(json.dumps(result, sort_keys=True), flush=True)
