@@ -15,6 +15,7 @@ import eleventh143_registration as registration
 BASE = registration.BASE
 PYTHON = ["/usr/bin/python3", "-IB"]
 ENTRY = str(HERE / "eleventh143_registration.py")
+ORIGINAL_REPO = registration.intake.BASE / "turnover-source-v1"
 need, read, frozen = registration.need, registration.read, registration.frozen
 
 
@@ -27,21 +28,33 @@ def result(command, *, last_line=False):
 def qualification(current, revision):
     price, owner = current[2], current[4]
     static = frozen(registration.STATIC)
+    repo = HERE.parents[1]
+    original_entry = ORIGINAL_REPO / Path(ENTRY).relative_to(repo)
+    original_revision = None
+    if original_entry.is_file():
+        original_revision = registration.intake.shared.git(
+            ORIGINAL_REPO, "rev-parse", "HEAD").decode().strip()
+        registration.intake.shared.git(repo, "merge-base", "--is-ancestor",
+                                       original_revision, "origin/account-updates")
     for path in sorted(BASE.glob("ELEVENTH_REGISTRATION_QA_*.json"), reverse=True):
         pin = frozen(path)
         proof = read(pin)
-        if proof["source"] != revision or proof["static"] != static or proof["writer_parent"] != owner:
+        if proof["static"] != static or proof["writer_parent"] != owner:
             continue
-        if price == proof["price_parent"] or (price["path"] == proof["fixture_price"]["path"]
-                and registration.signature(registration.members(price)) == proof["price_members"]):
-            return pin
-    return result([
+        issued = (price["path"] == proof["fixture_price"]["path"]
+                  and registration.signature(registration.members(price)) == proof["price_members"])
+        if proof["source"] == revision and (price == proof["price_parent"] or issued):
+            return pin, ENTRY
+        if issued and proof["source"] == original_revision:
+            return pin, str(original_entry)
+    proof = result([
         "/usr/bin/systemd-run", "--quiet", "--collect", "--wait", "--pipe", "--service-type=exec",
         f"--unit=horizon-epoch143-eleventh-registration-{time.time_ns()}.service",
         "--property=CPUQuota=175%", "--property=MemoryMax=512M", "--property=MemorySwapMax=0",
         "--property=TasksMax=96", "--property=PrivateMounts=yes", "--property=RuntimeMaxSec=9min",
         "--", *PYTHON, ENTRY, "qualify",
     ], last_line=True)
+    return proof, ENTRY
 
 
 def advance():
@@ -51,13 +64,13 @@ def advance():
     current = registration.shared.current()
     key = "eleventh_hourly143_contract"
     if key not in current[-1]:
-        proof = qualification(current, revision)
+        proof, entry = qualification(current, revision)
         need(read(proof)["price"]["fits"], "epoch 143’s next guarded replay does not fit")
         args = ["--proof", proof["path"], proof["sha256"]]
         for mode in ("issue-price", "issue-writer"):
-            result([*PYTHON, ENTRY, mode, *args], last_line=True)
+            result([*PYTHON, entry, mode, *args], last_line=True)
         while True:
-            handoff = result([*PYTHON, ENTRY, "ready", *args], last_line=True)
+            handoff = result([*PYTHON, entry, "ready", *args], last_line=True)
             writer = read(handoff)["package"]
             operator = registration.sealed_member(writer, f"cutover{current[3] + 1}.py")
             cutover = subprocess.run([*PYTHON, operator["path"], "--cutover", handoff["path"]],
