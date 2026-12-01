@@ -1,0 +1,11 @@
+[Unit]
+Description=Qualify the exact epoch 169 replay after slot 73375639
+ConditionPathExists=/home/sol/.jetstreamer-private/epoch169-after-73375639-20261130-v1/BOOTSTRAP_READ_COMPLETE.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon_runtime_data/epoch169-from-73375639-20261130-v1/native-build-v1/COMPLETED.json
+
+[Service]
+Type=oneshot
+UMask=0077
+TimeoutStartSec=20min
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon_runtime_data/epoch169-from-73375639-20261130-v1/native-controller-source/scripts/horizon_epoch169_hourly_retry/native169_after_73375639.py seal
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon_runtime_data/epoch169-from-73375639-20261130-v1/native-build-operator-v1/native.py run
