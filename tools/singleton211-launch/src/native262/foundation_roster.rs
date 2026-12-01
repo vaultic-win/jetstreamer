@@ -1015,10 +1015,11 @@ fn delivery_261_preparation() -> Result<Bound> {
     Ok(reference)
 }
 
-fn live_delivery(n: &mut Native, epoch: u64, staged_226: bool) -> Result<(Bound, Value, u64, u64)> {
+fn live_delivery(n: &mut Native, epoch: u64, successor: bool) -> Result<(Bound, Value, u64, u64)> {
+    let staged_226 = epoch == 226 && successor;
     let (unit, reference) = match epoch {
         226 => (delivery226::unit(staged_226), delivery226::claim(staged_226)?),
-        258 => (delivery258::UNIT, delivery258::claim()?),
+        258 => (delivery258::unit(successor), delivery258::claim(successor)?),
         252 => (
             delivery252::UPLOADER,
             Bound::new(delivery252::CLAIM, hash(Path::new(delivery252::CLAIM))?),
@@ -1074,7 +1075,7 @@ fn live_delivery(n: &mut Native, epoch: u64, staged_226: bool) -> Result<(Bound,
             && booked_fit["capacity"]["fits"] == true
             && (match epoch {
                 226 => delivery226::booked(&booking, &booked_fit, &launch, staged_226)?,
-                258 => delivery258::booked(&booking, &booked_fit, &launch)?,
+                258 => delivery258::booked(&booking, &booked_fit, &launch, successor)?,
                 260 => delivery260::booked(&booking, &booked_fit, &launch)?,
                 262 => delivery262::booked(&booking, &booked_fit, &launch)?,
                 _ => {
@@ -2417,12 +2418,15 @@ fn measure(
     }
     let before = listed_owners(n)?;
     let delivery_258 = matches!(&quote, Some(Quote::Delivery258(_)));
-    let drained_delivery258 = if quote.is_some() && !before.contains(delivery258::UNIT) {
+    let retry_258 = before.contains(delivery258::RETRY_UNIT);
+    ensure!(!retry_258 || !before.contains(delivery258::UNIT), "overlapping epoch 258 uploaders");
+    let live_258_unit = delivery258::unit(retry_258);
+    let drained_delivery258 = if quote.is_some() && !before.contains(live_258_unit) {
         delivery258::drained_sample(n, &fleet)?
     } else {
         None
     };
-    let closed_delivery258 = if delivery_258 || before.contains(delivery258::UNIT) {
+    let closed_delivery258 = if delivery_258 || before.contains(live_258_unit) {
         ensure!(!before.contains(replay258::UNIT), "epoch 258 delivery overlaps replay");
         Some(delivery258::input(n)?)
     } else {
@@ -2632,7 +2636,7 @@ fn measure(
             delivery_252,
             closed_replay252.is_some(),
         ),
-        (258, delivery258::UNIT, delivery_258, closed_delivery258.is_some()),
+        (258, live_258_unit, delivery_258, closed_delivery258.is_some()),
         (260, delivery260::UNIT, delivery_260, closed_replay260.is_some()),
         (261, UPLOAD_261, delivery_261, closed_replay.is_some()),
         (
@@ -2647,7 +2651,7 @@ fn measure(
                 !candidate && closed,
                 "epoch {epoch} delivery overlaps its candidate or replay"
             );
-            active_deliveries.insert(epoch, live_delivery(n, epoch, false)?);
+            active_deliveries.insert(epoch, live_delivery(n, epoch, epoch == 258 && retry_258)?);
         }
     }
     let epoch = match &quote {
@@ -4147,7 +4151,7 @@ fn measure(
         evidence["active_delivery_258_claim"] = json!(claim);
     }
     if let Some(Quote::Delivery258(handoff)) = &quote {
-        evidence["delivery_quote"] = delivery258::quote(handoff)?;
+        evidence["delivery_quote"] = delivery258::quote(handoff, true)?;
     }
     if let Some(candidate) = &private_141 {
         evidence["private_interval_141_candidate"] = candidate.inputs.clone();
