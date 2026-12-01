@@ -296,6 +296,52 @@ def dispatch(registration, socket):
     return dict(attempt=pin, inventory=inventory, unit=unit)
 
 
+def advance(revision, registration, socket):
+    with shared.LOCK.open("rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        current = shared.current()
+        _, pdir, price, _, owner, _, ready = current
+        handoff = None
+        if ready.get(KEY) != registration:
+            ledger = read(immutable(pdir / "SOURCE.json"))
+            previous = ledger["prior_shared_price"] if ledger.get(KEY) == registration else price
+            for path in sorted(STATE.glob("registration-*/QUALIFICATION.json"), reverse=True):
+                proof = immutable(path)
+                record = read(proof)
+                if (record["revision"], record["registration"], record["price_parent"], record["writer_parent"]) == (
+                        revision, registration, previous, owner):
+                    break
+            else:
+                raise ValueError("no publisher qualification for the current writer and provider")
+            if previous != price:
+                pv, _, _, *rest = current
+                current = pv - 1, Path(previous["path"]).parent, previous, *rest
+            handoff = read(issue(current, revision, registration, proof))
+    if handoff:
+        version = handoff["version"]
+        writer = Path(handoff["writer"]["path"])
+        name = f"cutover{version}.py"
+        cutover = writer.with_name(name)
+        entry, = (row for row in read(handoff["writer"])["members"] if row["name"] == name)
+        need(immutable(cutover)["sha256"] == entry["sha256"], "changed sealed publisher cutover")
+        command = [sys.executable, "-IB", str(cutover), "--cutover", handoff["proposal"]["path"]]
+        result = subprocess.run(command, stderr=subprocess.PIPE, text=True)
+        print(result.stderr, end="", file=sys.stderr, flush=True)
+        if result.returncode:
+            active = writer.parent.parent / f"FAILED166_CADENCE_V{version}_ACTIVE.json"
+            missing = f"FileNotFoundError: [Errno 2] No such file or directory: '{active}'"
+            if missing not in result.stderr.splitlines():
+                result.check_returncode()
+            deadline = time.monotonic() + 45
+            while not active.is_file() and time.monotonic() < deadline:
+                time.sleep(0.25)
+            _, _, live_price, live_version, _, live, ready = shared.current()
+            need(live_price == handoff["price"] and live_version == version
+                 and live["ready"]["sha256"] == handoff["proposal"]["sha256"] and ready[KEY] == registration,
+                 "publisher activation did not settle on its qualified writer")
+    return dispatch(registration, socket)
+
+
 def source():
     revision = git(REPO, "rev-parse", "HEAD").decode().strip()
     git(REPO, "merge-base", "--is-ancestor", revision, "origin/account-updates")
@@ -308,7 +354,7 @@ def source():
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("mode", choices=("check", "qualify", "issue", "dispatch"))
+    cli.add_argument("mode", choices=("check", "qualify", "issue", "dispatch", "advance"))
     cli.add_argument("proof", type=Path, nargs="?")
     cli.add_argument("--ssh-agent", type=Path)
     args = cli.parse_args()
@@ -316,9 +362,10 @@ if __name__ == "__main__":
     os.umask(0o077)
     revision = source()
     registration = config()
-    if args.mode == "dispatch":
+    if args.mode in ("dispatch", "advance"):
         need(args.ssh_agent is not None, "provide the repository owner's SSH agent")
-        result = dispatch(registration, args.ssh_agent)
+        result = (dispatch(registration, args.ssh_agent) if args.mode == "dispatch"
+                  else advance(revision, registration, args.ssh_agent))
     else:
         with shared.LOCK.open("rb") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
