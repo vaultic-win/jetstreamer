@@ -24,6 +24,12 @@ const OVERLAP_115028054_LAUNCH: &str =
     "/var/lib/jetstreamer/horizon266-window-115028054-overlap-production-v1/launch.json";
 const OVERLAP_115028054_TOOL: &str =
     "/var/lib/jetstreamer/horizon266-window-115028054-overlap-tools-v1/acceptance.json";
+pub(super) const OVERLAP_115034707_UNIT: &str = "foundation-266-115034707-overlap-v1.service";
+pub(super) const OVERLAP_115034707_MEMORY: u64 = 4 << 30;
+const OVERLAP_115034707_LAUNCH: &str =
+    "/var/lib/jetstreamer/horizon266-window-115034707-overlap-production-v1/launch.json";
+const OVERLAP_115034707_TOOL: &str =
+    "/var/lib/jetstreamer/horizon266-window-115034707-overlap-tools-v1/acceptance.json";
 const EXTENSION_OVERLAP_LAUNCH: &str =
     "/var/lib/jetstreamer/horizon266-extension-overlap-production-v1/launch.json";
 const NEXT_OVERLAP_LAUNCH: &str =
@@ -146,6 +152,11 @@ pub(super) fn overlap_115028054_input(n: &mut Native) -> Result<Bound> {
         .context("epoch 266 115028054 overlap needs its verified terminal and drained guard")
 }
 
+pub(super) fn overlap_115034707_input(n: &mut Native) -> Result<Bound> {
+    focused::window_266_drained(n, &EXTENSION_115034707, None)?
+        .context("epoch 266 115034707 overlap needs its verified terminal and drained guard")
+}
+
 struct RetainedOverlap {
     current: &'static focused::Focused,
     previous: &'static focused::Focused,
@@ -226,12 +237,25 @@ pub(super) fn overlap_115028054_evidence(n: &mut Native, current: &Bound) -> Res
     })
 }
 
+pub(super) fn overlap_115034707_evidence(n: &mut Native, current: &Bound) -> Result<Value> {
+    retained_overlap_evidence(n, current, RetainedOverlap {
+        current: &EXTENSION_115034707,
+        previous: &EXTENSION_115028054,
+        unit: OVERLAP_115034707_UNIT,
+        acceptance: OVERLAP_115034707_TOOL,
+        qualification_schema: "foundation-epoch266-115034707-overlap-tool-qualification-v1",
+        command: "compare-266-115034707-overlap",
+        memory: OVERLAP_115034707_MEMORY,
+    })
+}
+
 pub(super) fn active_extension_overlap(n: &mut Native, unit: &str) -> Result<AuxiliaryOwner> {
     let (launch_path, memory_cap) = match unit {
         EXTENSION_OVERLAP_UNIT => (EXTENSION_OVERLAP_LAUNCH, OVERLAP_MEMORY),
         NEXT_EXTENSION_OVERLAP_UNIT => (NEXT_OVERLAP_LAUNCH, OVERLAP_MEMORY),
         SUCCESSOR_OVERLAP_UNIT => (SUCCESSOR_OVERLAP_LAUNCH, SUCCESSOR_OVERLAP_MEMORY),
         OVERLAP_115028054_UNIT => (OVERLAP_115028054_LAUNCH, OVERLAP_115028054_MEMORY),
+        OVERLAP_115034707_UNIT => (OVERLAP_115034707_LAUNCH, OVERLAP_115034707_MEMORY),
         _ => bail!("foreign epoch 266 extension overlap unit"),
     };
     let launch_path = Path::new(launch_path);
