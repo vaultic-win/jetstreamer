@@ -133,19 +133,26 @@ def publisher_map(source):
 
 
 def allow_bootstrap_advance(source):
-    checks = '''    for key in ("phase", "unit", "held_owner", "worker", "profile", "mounts", "donor", "terminal"):
-        if now.get(key) != row.get(key):
-            raise ValueError("changed 162 identity " + key)'''
-    return change(source, checks, '''    phase_order = {"held": 0, "bootstrap": 1, "worker": 2}
-    before, after = row["phase"], now["phase"]
-    advanced = before in phase_order and after in phase_order and phase_order[before] < phase_order[after]
-    for key in ("phase", "unit", "held_owner", "worker", "profile", "mounts", "donor", "terminal"):
-        if now.get(key) == row.get(key):
-            continue
-        if advanced and (key == "phase" or key == "worker" and row["worker"] is None
-                         and now["worker"] is not None):
-            continue
-        raise ValueError("changed 162 identity " + key)''')
+    return change(source, "        second162_route.recheck(c.fleet, c.split162)",
+                  '''        # The sealed reader verifies the release, worker and mounts on every read.
+        row = c.split162
+        if second162_route.receiver(row) is second162_route.fifth:
+            now = second162_route.current(c.fleet)
+            need(second162_route.receiver(now) is second162_route.fifth,
+                 "162 turnover during cadence")
+            phase_order = {"held": 0, "bootstrap": 1, "worker": 2}
+            before, after = row["phase"], now["phase"]
+            advanced = before in phase_order and after in phase_order and phase_order[before] < phase_order[after]
+            for key in ("unit", "held_owner", "producer_invocation_id", "worker", "profile", "mounts", "donor", "terminal"):
+                if advanced and key == "worker" and row[key] is None and now[key] is not None:
+                    continue
+                need(now[key] == row[key], "changed 162 identity " + key)
+            need(advanced or before == after, "changed 162 identity phase")
+            if advanced:
+                need(now["release"] and (before == "held" or now["release"] == row["release"]),
+                     "changed 162 release during bootstrap")
+        else:
+            second162_route.recheck(c.fleet, row)''')
 
 
 def derive(revision, recovery, repair=PUBLISHERS):
@@ -190,8 +197,7 @@ def derive(revision, recovery, repair=PUBLISHERS):
                        "            except full170_terminal.RecoveryEstimateElapsed:\n                return")
     else:
         need(repair == PHASE_162 and set(publishers) == {145, 199}, "different phase recovery writer")
-        observer = "twentyfirst162_status.py"
-        write(observer, allow_bootstrap_advance(body(observer)))
+        cycle = allow_bootstrap_advance(cycle)
     write("status_cycle.py", cycle)
     transition = TRANSITION.replace("148", str(previous))
     if repair == PHASE_162:
