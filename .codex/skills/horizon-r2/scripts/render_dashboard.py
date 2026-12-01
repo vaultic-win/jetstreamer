@@ -100,11 +100,28 @@ def pace_warning(lane):
     return None
 
 
+def slot_progress(lane):
+    first, last, slot = lane.get("progress_first"), lane.get("progress_last"), lane.get("slot")
+    if (type(first) is int and type(last) is int and type(slot) is int
+            and lane.get("through") == last and first <= last and first - 1 <= slot <= last):
+        done, total = slot - first + 1, last - first + 1
+        return done, total, f"{done:,} of {total:,} slots · {first:,}–{last:,}"
+    return None
+
+
 def phase_bar(lane, name):
     label = name.capitalize()
     aria = f'Epoch {lane["epoch"]} {name} progress'
     part = phase_record(lane, name)
-    if part is None:
+    interval = slot_progress(lane) if name == "replay" and part is None and lane.get("work") == "Interval replay" else None
+    if interval is not None:
+        label = "Replay interval"
+        done, total, description = interval
+        percent = progress_percent(done, total)
+        attrs = (f'value="{done}" max="{total}" title="{description}" '
+                 f'aria-label="Epoch {lane["epoch"]} replay interval progress" '
+                 f'aria-valuetext="{percent} · {description}"')
+    elif part is None:
         percent = "Unmeasured"
         attrs = f'aria-label="{aria} unmeasured"'
     else:
@@ -135,7 +152,6 @@ def epoch_progress_track(lane):
 def phase_progress_row(lane):
     if lane["work"] == "Full epoch replay" and phase_record(lane, "replay"):
         return ""
-    first, last = lane.get("progress_first"), lane.get("progress_last")
     label = {"Interval replay": "Interval progress", "Full epoch replay": "Replay progress"}.get(lane["work"], "Phase progress")
     description, percent = "No measured phase coverage", "Unmeasured"
     if "completed_bytes" in lane or "total_bytes" in lane:
@@ -143,10 +159,10 @@ def phase_progress_row(lane):
         done, span = lane.get("completed_bytes"), lane.get("total_bytes")
         if type(done) is int and type(span) is int and 0 <= done <= span and span > 0:
             description, percent = f"{done:,} of {span:,} bytes", progress_percent(done, span)
-    elif (type(first) is int and type(last) is int and type(lane["slot"]) is int
-          and lane.get("through") == last and first <= last and first - 1 <= lane["slot"] <= last):
-        done, span = lane["slot"] - first + 1, last - first + 1
-        description = f"{done:,} of {span:,} slots · {first:,}–{last:,}"
+    elif (progress := slot_progress(lane)) is not None:
+        if lane["work"] == "Interval replay" and phase_record(lane, "replay") is None:
+            return ""
+        done, span, description = progress
         percent = progress_percent(done, span)
     return (f'<p class="lane-phase-progress" title="{description}"><span>{label}</span>'
             f'<span>{percent}<span class="progress-details"> · {description}</span></span></p>')

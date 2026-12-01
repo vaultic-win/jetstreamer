@@ -87,7 +87,9 @@ from the same filesystem observation. Publish the document rendered from the ser
   Show **Epoch progress** as a headline number. Under it, show two labeled progress bars,
   **Replay** and **Verification**, each with its own measured percentage. Each bar uses
   that phase’s own completed units and total. An evidenced unstarted phase reads 0%.
-  A missing measurement leaves only that phase unmeasured. Measured bars remain readable
+  When whole-epoch replay coverage is unavailable, show a measured bounded replay as
+  **Replay interval**. Use its admitted slot bounds and sampled slot for the bar. Keep this
+  interval fraction separate from the whole-epoch estimate. Measured bars remain readable
   while the overall estimate awaits calibration. Supply an optional `epoch_progress` object
   with `replay` and `verification` records. In each record, `completed` and `total` are
   comparable integer work units and `weight_seconds` is the positive measured phase
