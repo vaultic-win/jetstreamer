@@ -43,7 +43,7 @@ def current():
             recent(WRITERS, r"FAILED166_CADENCE_V([1-9][0-9]*)_ACTIVE.json", False))
 
 
-def shared():
+def current_roster(reader, key):
     parents = current()
     (_, provider), (_, active) = parents
     price = reference(provider / "deployment-seal-receipt.json")
@@ -60,23 +60,27 @@ def shared():
          and whole["package"] == price and whole["writer"] == writer and not whole["preparation_only"]
          and not (whole["resource_credit_bytes"] or state["producer_mutations"])
          and ready["package"] == reference(program.parent / "deployment-seal-receipt.json")
-         and ready["hourly170_from_73841166_interface"] == whole[KEY]["scope"] == reader.SCOPE,
+         and ready[key.removesuffix("_accounting") + "_interface"] == whole[key]["scope"] == reader.SCOPE,
          "current fleet or enrolled 170 writer changed")
     return whole, dict(provider=price, writer=writer, program=reference(program))
 
 
-def disk_headroom(whole):
+def shared():
+    return current_roster(reader, KEY)
+
+
+def disk_headroom(whole, private=PRIVATE):
     provider = Path(whole["package"]["path"]).parent
     physical = compiler_disk(dict(read=read, ref=reference, need=need), provider, whole)
-    fs = os.statvfs(PRIVATE)
+    fs = os.statvfs(private)
     available = min(whole["available_home"], fs.f_bavail * fs.f_frsize)
     floor = physical["required"] + whole["closed_167_suballocations"]["checksum_read"]["home_evidence_bytes"]
-    need(PRIVATE.stat().st_dev == Path("/home/sol").stat().st_dev, "different bootstrap filesystem")
+    need(private.stat().st_dev == Path("/home/sol").stat().st_dev, "different bootstrap filesystem")
     return dict(available=available, required_floor=floor, margin=available - floor, physical=physical)
 
 
-def booking(whole, bindings, closure):
-    lane = whole[KEY]
+def booking(whole, bindings, closure, reader=reader, key=KEY):
+    lane = whole[key]
     actor = lane["actor"]
     custody, drain = (read(closure[key]) for key in ("custody", "drain"))
     grant = read(bindings["release"])

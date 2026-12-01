@@ -113,7 +113,7 @@ def previous_booking(whole, bindings, prior):
 
 
 def execute(source=sources, predecessor_check=predecessor, private=PRIVATE, packet=PAIR,
-            controller=CONTROL, booking=previous_booking, driver=__file__):
+            controller=CONTROL, booking=previous_booking, driver=__file__, *, admission=None):
     repo = HERE.parents[1]
     revision = git(repo, "rev-parse", "HEAD").decode().strip()
     git(repo, "merge-base", "--is-ancestor", revision, "origin/account-updates")
@@ -129,7 +129,7 @@ def execute(source=sources, predecessor_check=predecessor, private=PRIVATE, pack
         payload = intake / boot["name"]
         if (intake / "BOOTSTRAP_CUSTODY.json").is_file():
             return accepted(boot, credentials, prior, private, packet)
-        control = runpy.run_path(str(controller))
+        control = runpy.run_path(str(controller)) if admission is None else admission
         whole, parents = control["shared"]()
         lane = booking(whole, bindings, prior)
         disk = control["disk_headroom"](whole)
