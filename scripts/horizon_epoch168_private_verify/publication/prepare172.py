@@ -282,10 +282,11 @@ def current_source(static, checked, manifest, commit=None, replacement=None):
                  "historical-runtime", "jetstreamer-plugin", "jetstreamer-utils", "jetstreamer-firehose",
                  "jetstreamer-horizon"]
     if git("diff", "--name-only", reader_base, head, "--", *paths):
-        # The 229/227 opt-in historical workers and standalone guards change
-        # this broader scope. The qualified reader's 175 depfile inputs and
-        # locked default feature graph matched at the reviewed commit.
-        reviewed = "3d28deb94556675cc56a8423c0ef0dc49db304e0"
+        # The broader scope includes opt-in historical workers and guards.
+        # After the locked default graph review, the only reader-scope change
+        # was split227, imported by the standalone guard binary under its opt-in feature.
+        # All 175 qualified reader inputs and the workspace resolution still match.
+        reviewed = "abf145eef1c2ecca12c503f1fccea7c0e45b74a0"
         need(replacement and reader_base == READER_COMMIT
              and not git("diff", "--name-only", reader_base, head, "--", *compiled,
                          "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo"),
