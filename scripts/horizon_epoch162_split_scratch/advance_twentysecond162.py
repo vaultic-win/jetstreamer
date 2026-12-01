@@ -1,0 +1,88 @@
+"""Advance the sealed twenty-second replay from its predecessor and accepted roster receipts."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from checkpoint162_registration import bind, need, reference
+from checkpoint169_registration import shared
+from qualify_twentysecond162_indexes import BASE, PREVIOUS
+
+PYTHON = ["/usr/bin/python3", "-IB"]
+NAME = "twentysecond"
+KEY = NAME + "162"
+ENTRY = [*PYTHON, str(HERE / "thirteenth162_turnover.py")]
+
+
+def invoke(command):
+    result = subprocess.run(command, stdout=subprocess.PIPE, text=True)
+    print(result.stdout, end="", flush=True)
+    result.check_returncode()
+    return json.loads(result.stdout.strip().splitlines()[-1])
+
+
+def registration_proof(current, interface, indexes, args):
+    pv, directory, price, _, owner, _, _ = current
+    ledger = bind(reference(directory / "SOURCE.json"))
+    if ledger.get(KEY + "_interface") == interface:
+        previous = reference(directory.with_name(f"issued-price-v{pv - 1}") / "deployment-seal-receipt.json")
+        for path in sorted(BASE.glob(KEY.upper() + "_REGISTRATION_QA_*.json"), reverse=True):
+            pin = reference(path)
+            proof = bind(pin)
+            if (proof["interface"] == interface and proof["indexes"] == indexes
+                    and proof["revision"] == ledger[KEY + "_revision"]
+                    and proof["writer_parent"] == owner and proof["price_parent"] == previous):
+                return pin
+        raise ValueError(f"issued epoch 162 price {price['sha256']} lacks its registration fixture")
+    fixture = invoke([
+        "/usr/bin/systemd-run", "--quiet", "--collect", "--wait", "--pipe", "--service-type=exec",
+        f"--unit=horizon-epoch162-twentysecond-registration-{time.time_ns()}.service",
+        "--property=CPUQuota=200%", "--property=MemoryMax=512M", "--property=MemorySwapMax=0",
+        # The service may queue behind checkpoint preparation on the shared operation lock.
+        "--property=TasksMax=96", "--property=PrivateMounts=yes", "--property=RuntimeMaxSec=20min",
+        "--", *ENTRY, "fixture", *args,
+    ])
+    need(fixture["fits"], "epoch 162 registration did not fit the accepted roster")
+    return fixture["qualification"]
+
+
+def advance():
+    interface = reference(BASE / "INTERFACE_54.json")
+    prior_indexes = reference(PREVIOUS / "HELD_INDEX_ACCESS.json")
+    indexes = invoke([
+        *PYTHON, str(HERE / "qualify_twentysecond162_indexes.py"),
+        "--previous-index-sha256", prior_indexes["sha256"], "--interface-sha256", interface["sha256"],
+    ])
+    args = ["--interval", NAME, "--interface-sha256", interface["sha256"], "--indexes-sha256", indexes["sha256"]]
+    current = shared.current()
+    if current[-1].get(KEY + "_interface") != interface:
+        proof = registration_proof(current, interface, indexes, args)
+        options = ["--qualification", proof["path"], proof["sha256"]]
+        for mode in ("issue-price", "issue-writer"):
+            invoke([*ENTRY, mode, *args, *options])
+        ready = invoke([*ENTRY, "ready", *args, *options])
+        writer = bind(ready)["package"]
+        cutover = Path(writer["path"]).with_name(f"cutover{current[3] + 1}.py")
+        member, = (row for row in bind(writer)["members"] if row["name"] == cutover.name)
+        need(reference(cutover)["sha256"] == member["sha256"], "changed sealed writer cutover")
+        subprocess.run([*PYTHON, str(cutover), "--cutover", ready["path"]], check=True)
+    launch = invoke([*ENTRY, "launch", *args])
+    need(launch.get("fits", True) and "unreleased_closure" not in launch,
+         "the epoch 162 replay did not receive its guarded grant")
+    actor = launch.get("launch", launch)
+    invocation = actor.get("invocation") or actor["invocation_id"]
+    progress = [*PYTHON, str(HERE / "fourth162_first_progress.py"), invocation, "--interval", NAME]
+    if not (BASE / (KEY.upper() + "_FIRST_PROTECTED_BLOCK.json")).exists():
+        invoke(progress)
+    invoke([*progress, "--transactions"])
+
+
+if __name__ == "__main__":
+    need(os.geteuid() == 0 and __debug__, "use the verified checkpoint controller")
+    os.umask(0o077)
+    advance()
