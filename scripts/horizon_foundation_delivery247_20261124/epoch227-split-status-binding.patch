@@ -1,0 +1,28 @@
+--- a/native_binding_replays_260.py
++++ b/native_binding_replays_260.py
+@@ -53,0 +54,12 @@
++def split227(row):
++    unit = "horizon-qualify-227-v1625-bounded-resource-split-v1.service"
++    if row.get("producer", {}).get("Id") != unit:
++        return False
++    assert row["epoch"] == 227 and row["phase"] == "bounded-replay"
++    assert row["ordinary_replay_claim"] is False
++    assert row["producer"] == f["unit_census"][unit]
++    claims = [claim for claim in f["diagnostics"] if claim["unit"]["Id"] == unit]
++    assert len(claims) == 1 and claims[0]["live"]
++    assert claims[0]["launch_invocation_id"] == row["producer"]["InvocationID"]
++    return True
++
+@@ -54,0 +67 @@
++            and not split227(r)
+--- a/cycle-epoch227-split-v4.py
++++ b/cycle-epoch227-split-v4.py
+@@ -2329,0 +2330,5 @@
++    split_status = bound(sealed_226_file(V / "horizon227-split-native-status-binding-v1/acceptance.json"))
++    assert split_status["schema"] == "foundation-split227-native-status-binding-v1"
++    assert split_status["previous_binding"] == sealed_226_file(binding_script)
++    binding_script = T / "native_binding_replays_260_split227.py"
++    assert split_status["successor_binding"] == sealed_226_file(binding_script)
+@@ -2331 +2336 @@
+-    cmd = [sys.executable, "-B", extension_115021104.__file__,
++    cmd = [sys.executable, "-B", str(T / "split227_native_binding.py"),

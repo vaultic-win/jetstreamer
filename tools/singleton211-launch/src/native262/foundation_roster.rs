@@ -1604,7 +1604,13 @@ fn fleet_roster<'a>(
             continue;
         }
         if let Some(replay) = live_replays.get(&epoch) {
-            let phase = if matches!(epoch, 226 | 227 | 230) || capitalization271::SCOPES.iter().any(|scope| scope.unit == replay.unit)
+            let phase = if replay.unit == split227::UNIT {
+                ensure!(
+                    epoch == 227 && row["ordinary_replay_claim"] == false,
+                    "split epoch 227 must remain a bounded private replay"
+                );
+                "bounded-replay"
+            } else if matches!(epoch, 226 | 230) || capitalization271::SCOPES.iter().any(|scope| scope.unit == replay.unit)
                 || SCOPES.iter().any(|spec| spec.unit == replay.unit)
             {
                 "diagnostic-qualification"

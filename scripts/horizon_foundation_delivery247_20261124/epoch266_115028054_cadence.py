@@ -3,7 +3,7 @@ import hashlib
 from pathlib import Path
 import sys
 
-import epoch266_115021104_cadence as predecessor
+import split227_native_binding as predecessor
 
 VERSION = "window-115028054-extension-v1"
 STATE = "horizon266-window-114988961-115028054-extension-runtime-v1"
@@ -11,7 +11,7 @@ UNIT = "horizon-qualify-checkpoint-continuation-266-window-115028054-extension-v
 ROOT = Path("/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115028054-extension-v1")
 PROFILE_SHA = "23be8e3cbb01fabcc5864ddcbda9542359221452b024c3567c2dcf9fe337394b"
 PREFLIGHT_SHA = "453249264b24bfd4b528d53a23ba5df2b71349b8c01f9ced36344bf6bf8f97c0"
-PREVIOUS_CYCLE_SHA = "549596b145bfac910167f35fa07c33d07bcf1128c66e93634659138269e7d2ff"
+PREVIOUS_CYCLE_SHA = "fad88337f9a33d3b8c063144cd3ad64530e5a98529ec014d90012b915031197a"
 RELEASE = Path("/var/lib/jetstreamer/horizon266-window-115028054-extension-fleet-v1/acceptance.json")
 
 
@@ -56,7 +56,7 @@ extension_115028054.install_meter(diagnostic296_meter)
     add(plan["gates"]["266"], extension_ref, extension["preflight"], extension["prestart_token_probe"])
     cohort = hashlib.sha256(cohort.encode("utf-8")).hexdigest() + "-266115028054"
 """)
-    replace('    cmd = [sys.executable, "-B", extension_115021104.__file__,\n',
+    replace('    cmd = [sys.executable, "-B", str(T / "split227_native_binding.py"),\n',
             '    cmd = [sys.executable, "-B", extension_115028054.__file__,\n')
     compile(code, "cycle-epoch266-115028054-v1.py", "exec")
     return code.encode()
