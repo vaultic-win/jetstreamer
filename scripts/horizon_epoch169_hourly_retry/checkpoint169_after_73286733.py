@@ -214,6 +214,15 @@ class Route(preceding.Successor):
         return files
 
 
+def input_phase_operators(route, name, receipt, input_seal):
+    retained = getattr(route, "retained_input_fixture", None)
+    if name == "fixture" and retained and receipt == retained["receipt"]:
+        return (retained["operator"],)
+    if name == "bootstrap" and hasattr(route, "closed_bootstrap_operator"):
+        return input_seal, route.closed_bootstrap_operator
+    return (input_seal,)
+
+
 def record(completed, route=Route, verify_native=native_inputs, input_seal=INPUT_SEAL):
     input_dir = Path(route.pair["path"]).parent
     pair,pins,_ = route.previous_evidence()
@@ -226,9 +235,7 @@ def record(completed, route=Route, verify_native=native_inputs, input_seal=INPUT
     for name in ("fixture","terminal","bootstrap"):
         pin=ref(input_dir/(name.upper()+"_READ_COMPLETE.json"))
         phase=bind(pin)
-        expected_operators = (input_seal,)
-        if name == "bootstrap" and hasattr(route, "closed_bootstrap_operator"):
-            expected_operators += (route.closed_bootstrap_operator,)
+        expected_operators = input_phase_operators(route, name, pin, input_seal)
         need(api["confirm"](name,phase["intent"],pair,witness)==pin and job["input_completions"][name]==pin
              and bind(phase["intent"])["operator"] in expected_operators, "different input receipt "+name)
         phases[name],receipts[name]=pin,phase["receipt"]

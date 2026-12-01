@@ -40,6 +40,9 @@ class Route(prior.Route):
     sizes = (2_145_788_486, 2_153_614_174)
     sources = [Path(__file__).resolve(), Path(build.__file__).resolve(), Path(build.intake.__file__).resolve(),
                Path(build.recovery.__file__).resolve(), *prior.Route.sources]
+    retained_input_fixture = dict(
+        receipt=common.pinned(INPUT / "FIXTURE_READ_COMPLETE.json", build.recovery.FIXTURE),
+        operator=common.pinned(build.recovery.PARENT / "deployment-seal-receipt.json", build.recovery.SEALED))
     preparation_file, pair, predecessor_custody = PREP, PAIR, CUSTODY
     previous_key, key = prior.KEY, KEY
     previous_account, account = prior.ACCOUNT, ACCOUNT
