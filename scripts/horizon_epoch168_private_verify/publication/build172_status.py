@@ -26,6 +26,7 @@ TEMPLATE = dict(
 )
 CACHE = Path("/home/sol/.jetstreamer-private/epoch167-ready-status-20261129.xivnmgEn"
              "/attempt-1795981844641403605/compiler.ext4")
+READER_CACHE = ROOT / "epoch167-current-reader-20261130-v1/compiler.ext4"
 NATIVE_EVENTS = ROOT / "epoch169-from-73279774-20261129-v1/input-operator-v2/stage.py"
 TOOLS = STATE / "fallback-ready-tools-v1"
 GIB = 1 << 30
@@ -43,6 +44,12 @@ def recipe(source, unit, build):
     for old, new in (
         ("horizon-168-ready-status-qualifier-20261128-v1.service", unit),
         ("4294967296", str(RAM)),
+        ('old=/home/sol/.jetstreamer-private/epoch168-anza-reader-build-20261127.jMydZnTw/compiler.ext4',
+         f"old={READER_CACHE}"),
+        ("275453a64ddc78d5864d281509557e47176c6ac92055e2f6e7fb1dc530589b5a",
+         "6eac552cf7288de149efdffbe5c9039f8a7f29bb81b0c0e069ec0bc8ea279bd0"),
+        ('''[[ $(sha256sum "$previous/proof/jetstreamer-r2.log" | cut -d' ' -f1) == 664b276cefcf4313ebe99808f421f394f1fc51ff11fe09f7c09ce53347ef743a ]]''',
+         '''[[ $(cat "$previous/proof/source-commit") == bc853db9d046b8a53fc6036f22266a5e4eb7c664 ]]'''),
         ('GIT_CONFIG_VALUE_0="$source_dir"', "GIT_CONFIG_VALUE_0=" + shlex.quote(str(source))),
         (image_mount, image_mount + "\nmount -o ro,loop,noload,nodev,nosuid,noexec "
          + shlex.quote(str(CACHE)) + ' "$stage/status-cache"'),
@@ -122,8 +129,10 @@ def build(source):
             os.posix_fallocate(stream.fileno(), 0, IMAGE_BYTES)
             os.fsync(stream.fileno())
         subprocess.run(["/usr/sbin/mkfs.ext4", "-q", "-F", "-m", "0", str(image)], check=True)
-        need(CACHE.stat().st_size == IMAGE_BYTES and not subprocess.check_output(["losetup", "-j", str(CACHE)]).strip(),
-             "unavailable retained ready-status build cache")
+        for cache, size in ((CACHE, IMAGE_BYTES), (READER_CACHE, 4 * GIB)):
+            need(cache.stat().st_size == size and cache.stat().st_uid == 0
+                 and not subprocess.check_output(["losetup", "-j", str(cache)]).strip(),
+                 "unavailable retained build cache " + cache.name)
         script = output / "compile.sh"
         script.write_text(recipe(source, unit, output))
         script.chmod(0o400)
