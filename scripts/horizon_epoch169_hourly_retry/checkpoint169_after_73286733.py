@@ -143,6 +143,7 @@ class Route(preceding.Successor):
     former_parent_field = "current_private169_from_73272879_postguard"
     former_parent_iid = prior.Route.previous_iid
     previous_scope_depth = 1
+    previous_route_suffix = ""
     previous_evidence = staticmethod(predecessor)
 
     def __init__(self, preparation_sha, terminal_sha=None):
@@ -164,6 +165,7 @@ class Route(preceding.Successor):
         info=bind(self.interface)
         old_pkg = bind(info["provider"])
         files = {}
+        previous_slug = f"{self.previous_first - 1}{self.previous_route_suffix}"
         for row in old_pkg["members"]:
             name = row["name"]
             if not name.endswith(".py"):
@@ -178,7 +180,7 @@ class Route(preceding.Successor):
                     content=one(content,before,after)
             elif name=="launch.py":
                 content=content.replace(self.previous_key,self.key).replace(self.previous_key.upper(),self.key.upper()).replace(self.previous_account,self.account)
-                content=one(content,f"checkpoint-{self.previous_first-1}-fleet-price",f"checkpoint-{self.first-1}-fleet-price")
+                content=one(content,f"checkpoint-{previous_slug}-fleet-price",f"checkpoint-{self.first-1}-fleet-price")
             elif name=="status169.py":
                 content=one(content,'FIELD = "'+self.previous_field+'"','FIELD = "'+self.field+'"')
                 content=one(content,self.previous_key+"_provider.json",self.key+"_provider.json")
@@ -189,12 +191,17 @@ class Route(preceding.Successor):
                     ancestry = f'l.bound({ancestry}["previous_scope"])'
                 content=one(content,"completed_scope = "+ancestry,f'completed_scope = l.bound({ancestry}["previous_scope"])')
                 content=one(content,self.former_parent_iid,self.previous_iid)
+                if self.previous_route_suffix == "-retry":
+                    retry_scope = f'l.bound({info["scope"]!r})'
+                    for receipt in ("failed_attempt", "peer_guard_drain"):
+                        lookup = f'["retry_predecessors"][{json.dumps(receipt)}]'
+                        content = one(content, "model" + lookup, retry_scope + lookup)
             elif name=="terminal_bank.py":
                 content=one(content,self.banks[0]["path"],self.banks[1]["path"])
                 content=one(content,self.banks[0]["sha256"],self.banks[1]["sha256"])
                 content=one(content,f"TARGET = {self.first-1}",f"TARGET = {self.last}")
             elif name=="close.py":
-                content=content.replace(f"from-{self.previous_first-1}-readback",f"from-{self.first-1}-readback")
+                content=content.replace(f"from-{previous_slug}-readback",f"from-{self.first-1}-readback")
                 content=one(content,f"({self.previous_first},{self.first-self.previous_first})",f"({self.first},{self.last-self.first+1})")
                 content=one(content,f'manifest["bootstrap"]["slot"] == {self.previous_first-1}',f'manifest["bootstrap"]["slot"] == {self.first-1}')
                 content=one(content,f'manifest["terminal"]["slot"] == {self.first-1}',f'manifest["terminal"]["slot"] == {self.last}')
