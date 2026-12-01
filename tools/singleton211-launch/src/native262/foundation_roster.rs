@@ -32,6 +32,8 @@ use focused::{
     TRACE_296, V1627_230, WINDOW_114961313, WINDOW_114966869, WINDOW_114971743, WINDOW_114977106, WINDOW_114982600, WINDOW_114988960, WINDOW_114995346,
 };
 mod suffix226;
+#[doc(hidden)]
+pub mod checkpoint227;
 mod split227;
 mod demotion229;
 mod vote_boundary;
@@ -196,6 +198,7 @@ enum Quote {
     Assembly226(Bound),
     Verify226(Bound),
     Holding226(Bound, bool),
+    Checkpoint227(Value),
     Split227(Value),
     Demotion229(&'static demotion229::Scope, Value),
     Holding260(Bound, &'static str),
@@ -1620,6 +1623,12 @@ fn fleet_roster<'a>(
                     "split epoch 227 must remain a bounded private replay"
                 );
                 "bounded-replay"
+            } else if replay.unit == checkpoint227::UNIT {
+                ensure!(
+                    epoch == 227 && row["ordinary_replay_claim"] == false,
+                    "epoch 227 checkpoint must remain a private qualification"
+                );
+                "diagnostic-qualification"
             } else if demotion229::by_unit(replay.unit).is_some() {
                 ensure!(epoch == 229 && row["ordinary_replay_claim"] == false,
                     "epoch 229 demotion must remain a bounded private replay");
@@ -2006,6 +2015,7 @@ fn listed_owners(n: &mut Native) -> Result<BTreeSet<String>> {
             (scoped
                 && unit != restore263::GUARD_UNIT
                 && unit != vote_boundary::GUARD_SERVICE
+                && unit != checkpoint227::GUARD_SERVICE
                 && unit != split227::GUARD_SERVICE
                 && !demotion229::SCOPES.iter().any(|route| unit == route.guard_service)
                 && !capitalization271::SCOPES.iter().any(|scope| scope.guard_service == unit)
@@ -2061,6 +2071,11 @@ fn guard_binding(
     let guard_unit = format!("{guard}.service");
     let timer_unit = format!("{guard}.timer");
     let service = n.show_fields(&guard_unit, GUARD_FIELDS)?;
+    if guard == checkpoint227::GUARD {
+        let limits = n.show_fields(&guard_unit, "AllowedCPUs,MemorySwapMax")?;
+        ensure!(limits["AllowedCPUs"] == "10" && limits["MemorySwapMax"] == "0",
+            "epoch 227 checkpoint guard CPU or swap limit changed");
+    }
     let timer = n.show_fields(&timer_unit, GUARD_FIELDS)?;
     let plan = Bound::new(text(&sample, "plan")?, text(&sample, "plan_sha256")?);
     let body = plan.sealed()?;
@@ -2069,6 +2084,8 @@ fn guard_binding(
     let guard_pin = Bound::new(
         if guard == vote_boundary::GUARD {
             vote_boundary::GUARD_BINARY
+        } else if guard == checkpoint227::GUARD {
+            checkpoint227::GUARD_BINARY
         } else if guard == split227::GUARD {
             split227::GUARD_BINARY
         } else if let Some(route) = demotion229::SCOPES.iter().find(|route| route.guard == guard) {
@@ -2658,7 +2675,7 @@ fn measure(
         Some(Quote::Interval141(_)) => 141,
         Some(Quote::FullReplay(full)) => full.epoch,
         Some(Quote::Suffix226(_) | Quote::Suffix226Preview | Quote::Assembly226(_) | Quote::Verify226(_) | Quote::Delivery226(_) | Quote::Holding226(..)) => 226,
-        Some(Quote::Split227(_)) => 227,
+        Some(Quote::Split227(_) | Quote::Checkpoint227(_)) => 227,
         Some(Quote::Demotion229(..)) => 229,
         Some(Quote::Holding288(_) | Quote::Accounts288(_) | Quote::Stream288(_) | Quote::TailBootstrap288(_) | Quote::TailReplay288(_)) => 288,
         Some(Quote::Delivery252) => 252,
@@ -2723,6 +2740,21 @@ fn measure(
     } else if Path::new(split227::STATE).exists() {
         split227::require_guard_drained(n)?;
     }
+    let checkpoint_227_candidate = matches!(&quote, Some(Quote::Checkpoint227(_)));
+    let checkpoint_227_live = before.contains(checkpoint227::UNIT);
+    let checkpoint_227_prepared = Path::new(checkpoint227::STATE).exists();
+    let checkpoint_227_controller = if checkpoint_227_candidate || checkpoint_227_live || checkpoint_227_prepared {
+        checkpoint227::active_controller(n)?
+    } else {
+        None
+    };
+    if checkpoint_227_live {
+        ensure!(epoch != 227 && !live_replays.contains_key(&227),
+            "epoch 227 checkpoint already owns the same replay lane");
+        live_replays.insert(227, checkpoint227::live(n)?);
+    } else if Path::new(checkpoint227::STATE).join("guard-plan.json").exists() {
+        checkpoint227::require_guard_drained(n)?;
+    }
     for route in demotion229::SCOPES {
         if before.contains(route.unit) {
             ensure!(
@@ -2783,6 +2815,11 @@ fn measure(
         None
     } else {
         split227::release_observation(n, rows)?
+    };
+    let closed_checkpoint_227 = if before.contains(checkpoint227::UNIT) {
+        None
+    } else {
+        checkpoint227::release_observation(n, rows)?
     };
     let mut closed_229 = Vec::new();
     for route in demotion229::SCOPES {
@@ -3057,6 +3094,7 @@ fn measure(
         units::parse_cpu_list(match epoch {
         226 if matches!(&quote, Some(Quote::Holding226(..))) => holding226::CPUS,
         226 => "16-23",
+        227 if matches!(&quote, Some(Quote::Checkpoint227(_))) => checkpoint227::CPUS,
         227 => split227::CPUS,
         229 => demotion229::CPUS,
         230 => match &quote {
@@ -3099,6 +3137,7 @@ fn measure(
     let cpus = units::affinity_width(&json!({"cpu_affinity":selected}), cpu_width)?;
     let private_exclusive = private_141.as_ref().map(interval141::Candidate::exclusive).transpose()?;
     let assembly_exclusive = units::parse_cpu_list(assembly226::EXCLUSIVE)?;
+    let checkpoint_227_exclusive = units::parse_cpu_list(checkpoint227::EXCLUSIVE)?;
     let split_227_exclusive = units::parse_cpu_list(split227::EXCLUSIVE)?;
     let demotion_229_exclusive = units::parse_cpu_list(demotion229::EXCLUSIVE)?;
     let delivery_226_exclusive = units::parse_cpu_list(delivery226::EXCLUSIVE)?;
@@ -3129,6 +3168,10 @@ fn measure(
         Some(Quote::Demotion229(..)) => {
             replay296::verify_cpu_group(demotion229::CPUS, &demotion_229_exclusive)?;
             &demotion_229_exclusive
+        }
+        Some(Quote::Checkpoint227(_)) => {
+            replay296::verify_cpu_group(checkpoint227::CPUS, &checkpoint_227_exclusive)?;
+            &checkpoint_227_exclusive
         }
         Some(Quote::Split227(_)) => {
             replay296::verify_cpu_group(split227::CPUS, &split_227_exclusive)?;
@@ -3370,8 +3413,18 @@ fn measure(
         FIRST_7871_230.unit, SUCCESSOR_REPLAY_230.unit, V1627_230.unit, ADJACENT_230.unit,
         NEXT_V1627_230.unit, RETRY_NEXT_V1627_230.unit,
     ];
+    if !checkpoint_227_candidate && checkpoint_227_controller.is_some() && !checkpoint_227_live {
+        let group = units::parse_cpu_list(checkpoint227::CONTROLLER_EXCLUSIVE)?;
+        replay296::verify_cpu_group("8", &group)?;
+        ensure!(exclusive.is_disjoint(&group), "epoch {epoch} overlaps the checkpoint 227 supervisor");
+    }
     for replay in live_replays.values() {
         require_disjoint_cpus(epoch, exclusive, replay.unit, &replay.owner)?;
+        if replay.unit == checkpoint227::UNIT {
+            replay296::verify_cpu_group(checkpoint227::CPUS, &checkpoint_227_exclusive)?;
+            ensure!(exclusive.is_disjoint(&checkpoint_227_exclusive),
+                "epoch {epoch} overlaps epoch 227 checkpoint physical cores");
+        }
         if replay.unit == split227::UNIT {
             let cores = units::parse_cpu_list(split227::EXCLUSIVE)?;
             replay296::verify_cpu_group(split227::CPUS, &cores)?;
@@ -3512,7 +3565,8 @@ fn measure(
         )?);
     }
     if let Some(replay) = live_replays.get(&227) {
-        guards.insert(227, guard_binding(n, 227, split227::GUARD, &replay.guard_booking, &replay.owner, device)?);
+        let guard = if replay.unit == checkpoint227::UNIT { checkpoint227::GUARD } else { split227::GUARD };
+        guards.insert(227, guard_binding(n, 227, guard, &replay.guard_booking, &replay.owner, device)?);
     }
     if let Some(replay) = live_replays.get(&229) {
         let route = demotion229::by_unit(replay.unit).context("unknown epoch 229 guard")?;
@@ -3665,6 +3719,12 @@ fn measure(
             "Foundation guard timer changed during roster binding"
         );
     }
+    if checkpoint_227_candidate || checkpoint_227_live || checkpoint_227_prepared {
+        ensure!(
+            checkpoint227::active_controller(n)? == checkpoint_227_controller,
+            "epoch 227 checkpoint supervisor changed during the roster fit"
+        );
+    }
     if let (Some(controller), Some(prior)) = (&controller, &controller_owner) {
         live::same_owner(prior, &controller.check(n, launch_fit_263, extraction_event)?)?;
     }
@@ -3733,7 +3793,7 @@ fn measure(
     let overlap_266_disk = active_overlap_266.as_ref().map_or(0, |_| window266_next::OVERLAP_RECEIPTS);
     let interval_141_disk = active_interval_141.len() as u64 * interval141::DISK;
     let shares_suffix = copy_230 || verify_230 || following_replay_230 || next_266 || tail_bootstrap_288 || tail_replay_288
-        || matches!(&quote, Some(Quote::Split227(_) | Quote::Demotion229(..) | Quote::Restore263(_) | Quote::Extension266Preview(_) | Quote::FullReplay(FullReplayQuote {epoch: 263, ..})))
+        || matches!(&quote, Some(Quote::Split227(_) | Quote::Checkpoint227(_) | Quote::Demotion229(..) | Quote::Restore263(_) | Quote::Extension266Preview(_) | Quote::FullReplay(FullReplayQuote {epoch: 263, ..})))
         || matches!(&quote, Some(Quote::Focused(scope, _))
             if bridge_windows.contains(&scope.unit) || scope.epoch == 266)
         || live_replays.get(&230).is_some_and(|replay| {
@@ -3770,6 +3830,7 @@ fn measure(
     )?;
     let (candidate_disk, candidate) = match &quote {
         Some(Quote::Demotion229(..)) => (demotion229::DISK, demotion229::MEMORY),
+        Some(Quote::Checkpoint227(_)) => (checkpoint227::DISK, checkpoint227::MEMORY),
         Some(Quote::Split227(_)) => (
             capacity::add(split227::HOME_BYTES, split227::EXTERNAL_EVIDENCE)?,
             capacity::add(split227::PRODUCER_MEMORY, split227::GUARD_MEMORY)?,
@@ -3925,6 +3986,12 @@ fn measure(
     )?;
     let periodic_reserve = capacity::add(periodic_reserve,
         if live_replays.contains_key(&229) { demotion229::LAUNCHER } else { 0 })?;
+    let periodic_reserve = capacity::add(periodic_reserve,
+        if !checkpoint_227_candidate && (checkpoint_227_live || checkpoint_227_controller.is_some()) {
+            checkpoint227::CONTROLLER_MEMORY
+        } else {
+            0
+        })?;
     let guard_141_memory = active_interval_141.len() as u64 * interval141::GUARD_MEMORY;
     let restore_allowance = active_restore_266.as_ref().map_or(0, |_| restore266::ADDITIONAL_MEMORY);
     let guarded_memory = capacity::add(guard_141_memory, restore_allowance)?;
@@ -3993,6 +4060,7 @@ fn measure(
         226 if matches!(&quote, Some(Quote::Verify226(_))) => assembly226::VERIFY_SCHEMA,
         226 if matches!(&quote, Some(Quote::Delivery226(_))) => delivery226::schema(staged_226_candidate),
         226 => "foundation-epoch226-suffix-roster-binding-v1",
+        227 if matches!(&quote, Some(Quote::Checkpoint227(_))) => checkpoint227::SCHEMA,
         227 => split227::SCHEMA,
         229 => match &quote {
             Some(Quote::Demotion229(route, _)) => route.schema,
@@ -4138,6 +4206,9 @@ fn measure(
     if let Some(terminal) = closed_227 {
         evidence["closed_diagnostic_227"] = json!(terminal);
     }
+    if let Some(terminal) = closed_checkpoint_227 {
+        evidence["closed_epoch227_checkpoint"] = json!(terminal);
+    }
     if let Some(terminal) = closed_229.first() {
         evidence["closed_diagnostic_229"] = json!(terminal);
     }
@@ -4161,6 +4232,9 @@ fn measure(
     }
     if let Some(Quote::Demotion229(route, prepared)) = &quote {
         evidence["epoch229_hourly_demotion_quote"] = demotion229::quote(route, prepared, disk_floor)?;
+    }
+    if let Some(Quote::Checkpoint227(prepared)) = &quote {
+        evidence[checkpoint227::QUOTE] = checkpoint227::quote(prepared, disk_floor)?;
     }
     if let Some(Quote::Split227(prepared)) = &quote {
         evidence["epoch227_split_comparison_quote"] = split227::quote(prepared, disk_floor)?;
@@ -4822,6 +4896,7 @@ pub fn run() -> Result<()> {
                 flag.to_str(),
                 Some(
                     "--split227-replay-quote"
+                        | checkpoint227::QUOTE_FLAG
                         | "--demotion229-replay-quote"
                         | "--demotion229-window-98947808-quote"
                         | "--demotion229-window-98947808-replacement-quote"
@@ -4947,6 +5022,13 @@ pub fn run() -> Result<()> {
             "use --as-controller UNIT, --full-replay-quote, --full256-quote, --full258-quote, --full260-quote, --delivery226-quote, --staged-delivery226-quote, --delivery252-quote, --delivery261-quote, --replay296-quote, --focused230-quote, --hourly230-quote, --hourly230-second-quote, --first7871-230-quote, --v1627-230-quote, --next-v1627-230-quote, --retry-next-v1627-230-quote, --focused258-quote, --focused260-quote, --overlap266-quote, --focused296-quote, --trace296-quote, --feature296-quote, --suffix226-preview, --interval141-third-quote, --interval141-fourth-quote, --interval141-fifth-quote, --interval141-sixth-quote or --interval141-seventh-quote"
         ),
     };
+    let checkpoint_227_profile = if command.as_deref().is_some_and(|flag| flag == checkpoint227::QUOTE_FLAG) {
+        let path = args.next().context("provide the epoch 227 checkpoint profile path")?;
+        let sha = args.next().context("provide the epoch 227 checkpoint profile SHA-256")?;
+        Some(Bound::new(path, sha.into_string().map_err(|_| anyhow::anyhow!("invalid epoch 227 profile SHA-256"))?))
+    } else {
+        None
+    };
     let source_packet_sha256 = if matches!(
         command.as_deref().and_then(|flag| flag.to_str()),
         Some("--window-114977106-intake-quote" | "--window-114982600-intake-quote" | "--window-114988960-intake-quote" | "--window-114995346-intake-quote")
@@ -5048,6 +5130,9 @@ pub fn run() -> Result<()> {
             demotion229::inputs(route)
                 .and_then(|inputs| measure(&mut native, None, Some(Quote::Demotion229(route, inputs))))
         }
+        Some(flag) if flag == checkpoint227::QUOTE_FLAG => checkpoint227::inputs(
+            &checkpoint_227_profile.context("missing epoch 227 checkpoint profile")?)
+            .and_then(|inputs| measure(&mut native, None, Some(Quote::Checkpoint227(inputs)))),
         Some(flag) if flag == "--split227-replay-quote" => split227::inputs()
             .and_then(|inputs| measure(&mut native, None, Some(Quote::Split227(inputs)))),
         Some(flag) if flag == "--full-replay-quote" => full_replay_quote()

@@ -58,6 +58,7 @@ mod native211_event;
 mod native211_guard;
 mod native211_protection;
 mod native211_terminal;
+pub(crate) mod checkpoint227;
 pub(crate) mod split227;
 pub(crate) mod demotion229;
 mod native227_v1625;
@@ -1629,6 +1630,9 @@ fn diagnostic_guard_profile_matches(claim: &DiagnosticClaim, plan: &Value) -> bo
 fn validate_diagnostic_launch(receipt: &Value, claim: &DiagnosticClaim) -> Result<()> {
     if demotion229::owns(&claim.unit) {
         return demotion229::validate(claim, receipt);
+    }
+    if checkpoint227::matches(&claim.unit) || receipt["schema"] == checkpoint227::LAUNCH_SCHEMA {
+        return checkpoint227::validate(claim, receipt);
     }
     if split227::matches(&claim.unit) || receipt["schema"] == split227::LAUNCH_SCHEMA {
         return split227::validate(claim, receipt);
@@ -3808,6 +3812,11 @@ pub(super) async fn run() -> Result<()> {
             None
         };
         if is_active {
+            let checkpoint_work = if checkpoint227::matches(&claim.unit) {
+                checkpoint227::observe(claim, current, &observer)?
+            } else {
+                None
+            };
             register_live_diagnostic_scope(&mut live_diagnostic_epochs, claim)?;
             if private157::namespace(claim) {
                 private157::live_limits()?;
@@ -4042,6 +4051,10 @@ pub(super) async fn run() -> Result<()> {
             if split227::matches(&claim.unit) {
                 entry["useful_work"] = split_work.unwrap_or_else(|| json!({}));
                 entry["bounds"] = json!([split227::FIRST, split227::LAST]);
+            }
+            if checkpoint227::matches(&claim.unit) {
+                entry["useful_work"] = checkpoint_work.unwrap_or_else(|| json!({}));
+                entry["bounds"] = json!([checkpoint227::FIRST, checkpoint227::LAST]);
             }
             if let Some(resources) = extraction_resources {
                 entry["capacity_owners"] = resources;
