@@ -1953,7 +1953,9 @@ mod roster_tests {
         )]);
         let mut split_sample = before.clone();
         let rows = split_sample["active"].as_array_mut().unwrap();
-        rows.push(json!({"epoch":227,"phase":"diagnostic-qualification","producer":split}));
+        rows.push(json!({
+            "epoch":227,"phase":"bounded-replay","ordinary_replay_claim":false,"producer":split
+        }));
         assert!(fleet_roster(&split_sample, &booking, &none, &deliveries, &registered).is_ok());
         assert!(fleet_roster(&split_sample, &booking, &none, &deliveries, &live_replays).is_err());
         split_sample["active"].as_array_mut().unwrap().last_mut().unwrap()["phase"] = json!("replay");
