@@ -183,6 +183,7 @@ def fixture():
     need(not os.path.samefile("/proc/self/ns/mnt","/proc/1/ns/mnt") and group.name.startswith(f"horizon-170-from{bootstrap}-fixture-")
          and (group/"memory.max").read_text().strip()==str(memory_limit) and (group/"memory.swap.max").read_text().strip()=="0"
          and (group/"cpu.max").read_text().strip()=="100000 100000", "different private fixture limits")
+    subprocess.run(["/usr/bin/mount", "--make-rprivate", "/"], check=True)
     scratch=Path("/tmp")
     need("noswap" in subprocess.check_output(["findmnt","-n","-o","OPTIONS","-T",str(scratch)],text=True).strip().split(",")
          and os.statvfs(scratch).f_blocks*os.statvfs(scratch).f_frsize <= 96<<20,"unbounded registration scratch")
