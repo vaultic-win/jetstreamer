@@ -160,16 +160,22 @@ def estimate_phase(lane, name):
     if part:
         done, total, _ = part
         return Fraction(done, total), f"{name.capitalize()} from recorded coverage"
-    if name == "replay" and type(lane.get("slot")) is int:
-        # Solana warmup was over before the ranges on these dashboards.
-        first = lane["epoch"] * 432_000
-        done = min(max(lane["slot"] - first + 1, 0), 432_000)
-        return Fraction(done, 432_000), "Replay estimated from the slot position in the epoch"
+    if name == "replay":
+        slot = lane.get("slot")
+        basis = "Replay estimated from the last recorded slot position in the epoch"
+        if type(slot) is not int and type(lane.get("progress_first")) is int:
+            slot = lane["progress_first"] - 1
+            basis = "Replay estimated from the bootstrap position without measured slot advance"
+        if type(slot) is int:
+            # Solana warmup was over before the ranges on these dashboards.
+            first = lane["epoch"] * 432_000
+            done = min(max(slot - first + 1, 0), 432_000)
+            return Fraction(done, 432_000), basis
     if name == "verification" and lane.get("work") in ("R2 readback", "Public playback"):
         done, total = lane.get("completed_bytes"), lane.get("total_bytes")
         if type(done) is int and type(total) is int and 0 <= done <= total and total > 0:
             return Fraction(done, 2 * total), "Current byte check estimated as half of verification"
-    return Fraction(0), f"No completed {name} work counted yet"
+    return Fraction(0), f"Zero credit assumed for {name} without coverage evidence"
 
 
 def phase_progress_row(lane):
@@ -254,7 +260,7 @@ def lane_status(lane):
 
 def lane_eta(lane, sample):
     if lane.get("eta"):
-        return stamp(lane["eta"]), None
+        return stamp(lane["eta"]), "Accepted estimate to verified archive landing"
     phase_remaining = lane.get("estimated_remaining_seconds")
     if type(phase_remaining) is int and phase_remaining > 0:
         start = stamp(lane["phase_observed_at"]) if lane.get("phase_observed_at") else sample

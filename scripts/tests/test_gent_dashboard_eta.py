@@ -181,6 +181,18 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.assertIn('class="state progressing">Progressing', html)
         self.assertNotIn("<span>Unmeasured</span>", html)
 
+    def test_bootstrap_based_estimate_does_not_supply_slot_measurement(self):
+        first = 229 * 432_000
+        lane = {"epoch": 229, "work": "Interval replay", "state": "Progressing",
+                "slot": None, "progress_first": first + 216_000,
+                "through": first + 220_000, "progress_last": first + 220_000}
+        html = RENDERER.lane_card(lane, self.sample)
+        self.assertIn("Replay estimated from the bootstrap position", html)
+        self.assertIn("<span>Epoch progress</span><span>≈45%</span>", html)
+        self.assertIn("<dt>Slot</dt><dd>Unobserved</dd>", html)
+        self.assertIn('class="state stalled">Stalled', html)
+        self.assertGreater(RENDERER.lane_eta(lane, self.sample)[0], self.sample)
+
     def test_wrapper_bounds_need_exact_launch_identity(self):
         active = self.fleet["active"][0]
         first, last = 117_071_000, 117_515_824

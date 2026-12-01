@@ -89,9 +89,11 @@ from the same filesystem observation. Publish the document rendered from the ser
   For an interval handoff, show the specific step the automatic controller is waiting on,
   such as archive verification, snapshot restore, a fresh capacity receipt, or guard admission.
   **Archive ETA** measures time to a verified landing. For each tracked lane, supply the
-  best available estimate from its current phase. Prefer an accepted landing ETA, then a
-  current rate with allowances for the remaining phases, then a rough planning estimate
-  based on recorded progress or a comparable run. Mark extrapolations and show their basis.
+  best available estimate on every observation, including when work is stalled or repairing.
+  Prefer a current accepted landing ETA, then a measured rate with allowances for the
+  remaining phases, then a planning estimate based on recorded progress or a comparable run.
+  Use the documented baseline when the lane has no usable rate or comparable run. Label the
+  estimate and show its basis. Apply the same fallback to the forecast for tracked lanes.
   Keep the estimate separate from the evidence for the badge. A missing current slot reads
   **Unobserved**. Include running verification and readback with comparable counters and
   their observation time when it differs from the fleet sample.
@@ -108,8 +110,11 @@ from the same filesystem observation. Publish the document rendered from the ser
   fractions as an estimate. For replay, measure accepted coverage across the full epoch
   without double-counting overlapping work. Use a zero fraction where evidence establishes
   that a phase has yet to start. With incomplete coverage or calibration, display a labeled
-  approximation from the best phase counters or slot position and a documented weighting
-  assumption. The shared renderer defaults to 90% replay and 10% verification. Its rough ETA
+  approximation from the best phase counters, latest recorded slot or admitted replay start
+  and a documented weighting assumption. A replay-start estimate uses the bootstrap position
+  and does not establish that earlier slots have been replayed for the archive. With no usable
+  phase evidence, show a labeled zero-credit estimate. The shared renderer defaults to 90%
+  replay and 10% verification. Its rough ETA
   extrapolates recorded occupancy when enough progress is visible and otherwise uses a
   72-hour planning baseline. These defaults are estimates for the Gent display. Update them
   from comparable evidence when available and keep canonical landing and active replay counts
