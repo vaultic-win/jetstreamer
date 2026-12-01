@@ -109,8 +109,17 @@ def writer_cases(writer, contract, fleet, *, key=KEY, route_type=ROUTE, transiti
         actor_pin = row.get("held_owner") or row["actor_ref"]
         unit = row["unit"]
         actor = checked(actor_pin)
-        need(actor == row["actor"] and actor["producer_invocation_id"] == unit["InvocationID"],
-             "different sibling actor or invocation in saved fleet")
+        if row["epoch"] == 147:
+            owner = actor["actor"]
+            need(row["actor"] == dict(owner, producer_pid=owner["pid"])
+                 and owner["unit"] == unit["Id"]
+                 and owner["invocation"] == row["producer_invocation_id"] == unit["InvocationID"]
+                 and str(owner["pid"]) == unit["MainPID"]
+                 and actor["observer_config"] == row["observer_config"]
+                 and actor["guard_plan"] == row["guard_plan"], "different epoch 147 saved owner")
+        else:
+            need(actor == row["actor"] and actor["producer_invocation_id"] == unit["InvocationID"],
+                 "different sibling actor or invocation in saved fleet")
         protected[unit["Id"]] = dict(unit=unit["Id"], iid=unit["InvocationID"], pid=unit["MainPID"], intent=actor_pin)
     def previous(view):
         need(view==fleet, "169 projection changed signed siblings or canonical producers")
