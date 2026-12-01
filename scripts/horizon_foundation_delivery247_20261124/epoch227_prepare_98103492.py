@@ -180,7 +180,11 @@ def main():
         assert checked(profile['node']) == profile['node']
         result = subprocess.check_output([
             '/usr/sbin/runuser', '-u', 'ubuntu', '--', target, f'--epoch227-{END}-capability',
-        ], timeout=10)
+        ], env={
+            'PATH': '/usr/bin:/bin',
+            'JETSTREAMER_ALLOW_CANDIDATE_RUNTIME': '1',
+            'JETSTREAMER_HISTORICAL_WORKER_V1_6_25': profile['worker']['path'],
+        }, timeout=10)
         _, capability = checked(profile['capability'], True)
         assert json.loads(result) == capability
         disk_after = os.statvfs(ASSETS)
