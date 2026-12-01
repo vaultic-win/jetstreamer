@@ -539,6 +539,19 @@ pub(super) const EXTENSION_115028054: Focused = Focused {
     scratch_cap: 24 << 30,
     ..EXTENSION_115021104
 };
+
+pub(super) const EXTENSION_115034707: Focused = Focused {
+    unit: "horizon-qualify-checkpoint-continuation-266-window-115034707-extension-v1.service",
+    guard: "horizon-266-window-115034707-extension-protective-v1",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115034707-extension-v1",
+    last: window266_next::EXTENSION_115034707_LAST,
+    state: "/var/lib/jetstreamer/horizon266-window-114988961-115034707-extension-runtime-v1",
+    preflight_schema: "foundation-epoch266-retained-bootstrap-extension-115034707-preflight-v1",
+    preflight_sha: "a96370ee544ceafdc0a9893ef3683191f3865d4045a8264939edc9a0e7f1beb1",
+    profile_sha: "93bac568cb180d85bb9240839951379cb3ce581bb8b0446ef4ae205093001558",
+    scratch_cap: 26 << 30,
+    ..EXTENSION_115028054
+};
 pub(super) const NEXT_HOURLY_266_EXCLUSIVE: &str = "32-39,96-103";
 const NEXT_HOURLY_266_CUSTODY: (&str, &str) = (
     "/var/lib/jetstreamer/horizon266-window-114949778-114955253-static-inputs-v1/custody.json",
@@ -666,6 +679,7 @@ pub(super) const SCOPES: [&Focused; 34] = [
     &EXTENSION_115013869,
     &EXTENSION_115021104,
     &EXTENSION_115028054,
+    &EXTENSION_115034707,
     &LOADER_296,
     &TRACE_296,
     &FEATURE_296,
@@ -1256,6 +1270,11 @@ pub(super) fn window_266_drained(
             "/var/lib/jetstreamer/horizon266-window-115028054-extension-terminal-v1/evidence/terminal-evidence.json",
             "2CN83zaBHyFn6NKwXovnvHJNstYg5hi1wFhWFf6C9ZJ3",
         ),
+        unit if unit == EXTENSION_115034707.unit => (
+            None,
+            "/var/lib/jetstreamer/horizon266-window-115034707-extension-terminal-v1/evidence/terminal-evidence.json",
+            "BqzFyofZnK3d4qCC66QmyUMXK4M5pa4jdUGbKgB4bDa3",
+        ),
         unit if unit == EXTENSION_115021104.unit => (
             None,
             "/var/lib/jetstreamer/horizon266-window-115021104-extension-terminal-v1/evidence/terminal-evidence.json",
@@ -1597,7 +1616,7 @@ impl Focused {
     }
 
     pub(super) fn uses_retained_bootstrap_266(&self) -> bool {
-        [BRIDGE_115002263.unit, EXTENSION_115008107.unit, EXTENSION_115013869.unit, EXTENSION_115021104.unit, EXTENSION_115028054.unit].contains(&self.unit)
+        [BRIDGE_115002263.unit, EXTENSION_115008107.unit, EXTENSION_115013869.unit, EXTENSION_115021104.unit, EXTENSION_115028054.unit, EXTENSION_115034707.unit].contains(&self.unit)
     }
 
     pub(super) fn is_following_window_266(&self) -> bool {
@@ -1776,6 +1795,18 @@ impl Focused {
                         && inputs["predecessor_source"] == json!(previous)
                         && inputs["retained_source_window"] == previous.sealed()?["retained_source_window"],
                     "epoch 266 115028054 extension profile changed"
+                );
+                json!(original.sha256)
+            } else if self.unit == EXTENSION_115034707.unit {
+                let extension = window266_next::extension_115034707_source();
+                let inputs = extension.sealed()?;
+                let previous = window266_next::extension_115028054_source();
+                let (_, original) = window266_next::extension_source()?;
+                ensure!(
+                    profile["node_plan_inputs"]["source_window"] == json!(extension)
+                        && inputs["predecessor_source"] == json!(previous)
+                        && inputs["retained_source_window"] == previous.sealed()?["retained_source_window"],
+                    "epoch 266 115034707 extension profile changed"
                 );
                 json!(original.sha256)
             } else if self.unit == EXTENSION_115021104.unit {

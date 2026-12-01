@@ -422,6 +422,16 @@ EXTENSION_115028054 = replace(
     preflight_sha="453249264b24bfd4b528d53a23ba5df2b71349b8c01f9ced36344bf6bf8f97c0",
     cap=24 << 30,
 )
+EXTENSION_115034707 = replace(
+    EXTENSION_115028054,
+    state=V / "horizon266-window-114988961-115034707-extension-runtime-v1",
+    unit="horizon-qualify-checkpoint-continuation-266-window-115034707-extension-v1.service",
+    guard="horizon-266-window-115034707-extension-protective-v1.service",
+    profile_sha="93bac568cb180d85bb9240839951379cb3ce581bb8b0446ef4ae205093001558",
+    preflight_sha="a96370ee544ceafdc0a9893ef3683191f3865d4045a8264939edc9a0e7f1beb1",
+    cap=26 << 30,
+)
+EXTENSION_115034707_RELEASE = V / "horizon266-window-115034707-extension-fleet-v1/acceptance.json"
 EXTENSION_115028054_RELEASE = V / "horizon266-window-115028054-extension-fleet-v1/acceptance.json"
 EXTENSION_115028054_CADENCE_SUCCESSOR = {
     "path": str(V / "horizon229-hourly-demotion-fleet-v1/acceptance.json"),
@@ -435,8 +445,17 @@ RETAINED_BOOTSTRAP_WINDOWS_266 = {
     EXTENSION_115013869.unit: "window-115013869-extension",
     EXTENSION_115021104.unit: "window-115021104-extension",
     EXTENSION_115028054.unit: "window-115028054-extension",
+    EXTENSION_115034707.unit: "window-115034707-extension",
 }
 SIBLING_GUARD_WINDOWS_266 = {
+    EXTENSION_115034707.unit: (
+        EXTENSION_115034707_RELEASE, V / "horizon266-window-115034707-extension-admitted-v1",
+        "foundation-epoch266-window-115034707-fleet-release-v1",
+        EXTENSION_115028054, {
+            "path": str(EXTENSION_115028054.state / "terminal.json"),
+            "sha256": "04b7d5b8f6c1837de4c292c9e4a4a2b26134864790df66ee6cc21034251e34db",
+        },
+    ),
     EXTENSION_115028054.unit: (
         EXTENSION_115028054_RELEASE, V / "horizon266-window-115028054-extension-admitted-v1",
         "foundation-epoch266-window-115028054-fleet-release-v1",
@@ -528,6 +547,7 @@ SCOPED_ARGS = {
     "--window-115013869-extension": EXTENSION_115013869,
     "--window-115021104-extension": EXTENSION_115021104,
     "--window-115028054-extension": EXTENSION_115028054,
+    "--window-115034707-extension": EXTENSION_115034707,
     "--epoch230": GAP_230, "--epoch258": RESTORE_258, "--epoch260": RESTORE_260,
     "--hourly230": HOURLY_230, "--hourly230-second": SECOND_HOURLY_230,
     "--overlap266": OVERLAP_266,
@@ -860,7 +880,7 @@ def launch_window_266(kit, roster_ref, scope):
         assert (CONTROL / filename).read_bytes() == Path(saved["path"]).read_bytes()
     if scope.unit in RETAINED_BOOTSTRAP_WINDOWS_266 and scope is not BRIDGE_115002263:
         require_window_cadence(ops, scope, fleet, acceptance)
-    if scope is EXTENSION_115028054:
+    if scope in (EXTENSION_115028054, EXTENSION_115034707):
         proof = roster["focused_266_quote"]
         assert proof["retained_source_window"] == profile["node_plan_inputs"]["source_window"]
         assert proof["producer_unit"] == profile["unit"] == scope.unit
@@ -961,6 +981,7 @@ def launch_window_266(kit, roster_ref, scope):
         EXTENSION_115013869.unit: "foundation-266-window-115013869-extension-inventory-v1",
         EXTENSION_115021104.unit: "foundation-266-window-115021104-extension-inventory-v1",
         EXTENSION_115028054.unit: "foundation-266-window-115028054-extension-inventory-v1",
+        EXTENSION_115034707.unit: "foundation-266-window-115034707-extension-inventory-v1",
         FOLLOWING_266_RETRY.unit: "foundation-266-following-window-retry-inventory-v2",
         FOLLOWING_266.unit: "foundation-266-following-window-inventory-v1",
         SUCCESSOR_266.unit: "foundation-266-successor-window-inventory-v1",

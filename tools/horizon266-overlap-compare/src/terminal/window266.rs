@@ -290,6 +290,21 @@ pub(super) const EXTENSION_115028054: Window = Window {
     ..EXTENSION_115021104
 };
 
+pub(super) const EXTENSION_115034707: Window = Window {
+    state: "/var/lib/jetstreamer/horizon266-window-114988961-115034707-extension-runtime-v1",
+    unit: "horizon-qualify-checkpoint-continuation-266-window-115034707-extension-v1.service",
+    node: "/var/lib/jetstreamer/horizon266-window-115034707-extension-node-ea3a5b613-v1/jetstreamer-node",
+    profile_sha: "93bac568cb180d85bb9240839951379cb3ce581bb8b0446ef4ae205093001558",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115034707-extension-v1",
+    pid1_exit: "/var/lib/jetstreamer/horizon266-window-115034707-extension-pid1-exit-v1/evidence/pid1-exit.json",
+    terminal: "/var/lib/jetstreamer/horizon266-window-115034707-extension-terminal-v1/evidence/terminal-evidence.json",
+    guard: "horizon-266-window-115034707-extension-protective-v1.service",
+    timer: "horizon-266-window-115034707-extension-protective-v1.timer",
+    last: 115_034_707,
+    terminal_accounts: "BqzFyofZnK3d4qCC66QmyUMXK4M5pa4jdUGbKgB4bDa3",
+    ..EXTENSION_115028054
+};
+
 #[test]
 fn retained_bootstrap_extension_requires_both_verified_intermediate_accounts_hashes() {
     let mut result = json!({
@@ -363,6 +378,10 @@ impl Window {
                 &WINDOW_114995346, &BRIDGE_115002263, &EXTENSION_115008107,
                 &EXTENSION_115013869, &EXTENSION_115021104,
             ],
+            unit if unit == EXTENSION_115034707.unit => &[
+                &WINDOW_114995346, &BRIDGE_115002263, &EXTENSION_115008107,
+                &EXTENSION_115013869, &EXTENSION_115021104, &EXTENSION_115028054,
+            ],
             _ => &[],
         }
     }
@@ -372,7 +391,9 @@ impl Window {
     }
 
     pub(super) fn exit_capture_timeout_ms(&self) -> i32 {
-        if self.unit == EXTENSION_115028054.unit {
+        if self.unit == EXTENSION_115034707.unit {
+            36_100_000
+        } else if self.unit == EXTENSION_115028054.unit {
             28_900_000
         } else if self.unit == EXTENSION_115021104.unit {
             25_300_000
@@ -394,6 +415,8 @@ impl Window {
                 Some("9s7QCuWefayTZw6SPLt6qKsGmN3iLEHTeeMWV9wqBKuY"),
             unit if unit == EXTENSION_115028054.unit =>
                 Some("CFzohmTnBMzvLnE4A39ELaW9LoHia3GCVHt4uJRAZiop"),
+            unit if unit == EXTENSION_115034707.unit =>
+                Some("CMuXMxiLpwyopf2eMcsHDD4rgj4BpGcGwB1sJfsqCmZy"),
             _ => None,
         }
     }
