@@ -991,6 +991,7 @@ mod tests {
         for (unit, root) in [
             (super::super::EPOCH227_CHECKPOINT_UNIT, "qualification-227-v1625-98095759-v1"),
             (super::super::EPOCH227_EXTENSION_UNIT, "qualification-227-v1625-98103492-v1"),
+            (super::super::EPOCH227_EXTENSION_REPAIR_UNIT, "qualification-227-v1625-98103492-repair-v1"),
         ] {
             check_natural_split_budget(
                 unit,

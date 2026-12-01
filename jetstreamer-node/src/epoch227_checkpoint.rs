@@ -8,7 +8,10 @@ use solana_hash::Hash;
 use crate::{compatibility, historical, historical::HistoricalCheckpoint};
 
 const EXTENDED: bool = cfg!(feature = "epoch227-v1-6-25-checkpoint-98103492");
-pub(crate) const CAPABILITY_ARG: &str = if EXTENDED {
+const BOUND_REPAIR: bool = cfg!(feature = "epoch227-v1-6-25-checkpoint-98103492-repair");
+pub(crate) const CAPABILITY_ARG: &str = if BOUND_REPAIR {
+    "--epoch227-98103492-repair-capability"
+} else if EXTENDED {
     "--epoch227-98103492-capability"
 } else {
     "--epoch227-98095759-capability"
@@ -29,7 +32,9 @@ const BLOCKHASH: &str = if EXTENDED {
 } else {
     PRIOR_BLOCKHASH
 };
-const ROOT: &str = if EXTENDED {
+const ROOT: &str = if BOUND_REPAIR {
+    "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98103492-repair-v1"
+} else if EXTENDED {
     "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98103492-v1"
 } else {
     "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98095759-v1"
@@ -212,5 +217,11 @@ mod tests {
             assert!(validate_arguments(&changed).is_err(), "accepted {value}");
         }
         assert!(validate_arguments(&good[..7]).is_err());
+        if BOUND_REPAIR {
+            let mut original_path = good;
+            original_path[1] =
+                "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98103492-v1/ledger".into();
+            assert!(validate_arguments(&original_path).is_err());
+        }
     }
 }
