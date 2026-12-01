@@ -113,12 +113,12 @@ def binding(path):
     return {"path": str(path), "sha256": digest(path)}
 
 
-def bound(reference):
+def bound(reference, *, maximum_bytes=8 << 20):
     path = Path(reference["path"])
     assert path.resolve(strict=True) == path
     metadata = path.lstat()
     assert metadata.st_uid == 0 and not metadata.st_mode & 0o022 and metadata.st_nlink == 1
-    assert metadata.st_size <= 8 << 20
+    assert metadata.st_size <= maximum_bytes
     raw = path.read_bytes()
     assert hashlib.sha256(raw).hexdigest() == reference["sha256"]
     return json.loads(raw)

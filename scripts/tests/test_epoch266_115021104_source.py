@@ -12,7 +12,7 @@ with patch.object(sys, "path", [str(SCRIPTS), *sys.path]):
 
 class NextWindowSourceTest(unittest.TestCase):
     def test_reused_bootstrap_requires_exact_verified_predecessor(self):
-        for window in (SOURCE["CURRENT"], SOURCE["FOLLOWING"]):
+        for window in (SOURCE["CURRENT"], SOURCE["FOLLOWING"], SOURCE["AFTER_115028054"], SOURCE["AFTER_115034707"]):
             with self.subTest(window=window.last_slot):
                 self.check_predecessor(window)
 

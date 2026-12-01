@@ -12,6 +12,7 @@ import subprocess
 
 from epoch266_115021104_source import (
     AFTER_115028054,
+    AFTER_115034707,
     BASE,
     BOOTSTRAP,
     CURRENT,
@@ -65,6 +66,10 @@ FOLLOWING_PROFILE = ProfileWindow(
 AFTER_115028054_PROFILE = ProfileWindow(
     AFTER_115028054, "23be8e3cbb01fabcc5864ddcbda9542359221452b024c3567c2dcf9fe337394b",
     24, 8, 26, 10,
+)
+AFTER_115034707_PROFILE = ProfileWindow(
+    AFTER_115034707, "93bac568cb180d85bb9240839951379cb3ce581bb8b0446ef4ae205093001558",
+    26, 10, 28, 11,
 )
 
 
@@ -180,6 +185,7 @@ def main():
     windows = parser.add_mutually_exclusive_group()
     windows.add_argument("--window-115028054", dest="window", action="store_const", const=FOLLOWING_PROFILE)
     windows.add_argument("--window-115034707", dest="window", action="store_const", const=AFTER_115028054_PROFILE)
+    windows.add_argument("--window-115040225", dest="window", action="store_const", const=AFTER_115034707_PROFILE)
     parser.set_defaults(window=CURRENT_PROFILE)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check-template", action="store_true")

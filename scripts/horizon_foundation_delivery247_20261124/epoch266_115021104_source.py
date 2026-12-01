@@ -14,6 +14,7 @@ from epoch266_extension_overlap import (
     WINDOW_115013869,
     WINDOW_115021104,
     WINDOW_115028054,
+    WINDOW_115034707,
     Comparison,
     binding,
     bound,
@@ -105,6 +106,24 @@ AFTER_115028054 = SourceWindow(
     (*FOLLOWING.previous_checkpoints, FOLLOWING.previous_slot),
 )
 
+AFTER_115034707 = SourceWindow(
+    115_040_225,
+    AFTER_115028054.last_slot,
+    "horizon-qualify-checkpoint-continuation-266-window-115034707-extension-v1.service",
+    "11175d0381fb42f5899bede3c1a3f77d",
+    BASE / "horizon266-window-114988961-115034707-extension-runtime-v1",
+    {
+        "path": str(AFTER_115028054.state / "source-window.json"),
+        "sha256": "5b162c07b67863433506d59c744effc7ad8c0ff42928fe163721b5db7284e324",
+    },
+    {
+        "path": str(BASE / "horizon266-after-115034707-source-preparation-v1/source-preparation.json"),
+        "sha256": "02d3519a22daf6c9d73282f2e1ad5e36a39b5f9c580ac5dd0cfcf4809de04e97",
+    },
+    WINDOW_115034707,
+    (*AFTER_115028054.previous_checkpoints, AFTER_115028054.previous_slot),
+)
+
 
 def catalog_identity(rows, candidate, slot):
     matches = [row["metadata"] for row in rows if row["url"] == candidate["uri"]]
@@ -127,15 +146,45 @@ def catalog_identity(rows, candidate, slot):
     }
 
 
+def prepared_checkpoints(window, prep):
+    closed, last = window.previous_slot, window.last_slot
+    assert (prep["retained_bootstrap_slot"], prep["retained_replay_positions"]) == (BOOTSTRAP, last - BOOTSTRAP)
+    assert prep["publication_authorized"] is False
+    if window == AFTER_115034707:
+        assert prep["schema"] == "foundation-hourly-successor-source-preparation-v1"
+        assert (prep["epoch"], prep["first_new_slot"], prep["last_slot"], prep["new_positions"]) == (
+            266, closed + 1, last, last - closed,
+        )
+        assert prep["admission_issued"] is False and prep["predecessor_clean_terminal_required"] is True
+        assert prep["predecessor_invocation_id"] == window.replay_invocation
+        assert prep["predecessor_source"] == window.previous_source
+        assert prep["terminal_finalized_parent"] == last - 1
+        seam, terminal = bound(prep["snapshot_metadata"])
+        assert (seam["slot"], terminal["slot"]) == (closed, last)
+        candidates = [
+            {
+                "uri": item["versioned_uri"], "length": item["bytes"], "generation": item["generation"],
+                "crc32c": item["crc32c"], "md5": item["md5"], "etag": item["etag"],
+            }
+            for item in (seam, terminal)
+        ]
+        return (*candidates, prep["finalized_request"], prep["finalized_response"], prep["terminal_blockhash"])
+
+    assert (prep["first_slot"], prep["terminal_slot"], prep["new_positions"]) == (closed + 1, last, last - closed)
+    assert prep["guarded_admission_issued"] is False
+    return (
+        prep["bootstrap_candidate"], prep["terminal_candidate"], prep["terminal_finalized_rpc_request"],
+        prep["terminal_finalized_rpc_response"], prep["terminal_finalized_blockhash"],
+    )
+
+
 def checked_inputs(window=CURRENT):
     prior = bound(window.previous_source)
     prep = read_pinned(window.preparation)
     closed, last = window.previous_slot, window.last_slot
     assert prior["schema"] == window.schema(closed)
     assert (prior["epoch"], prior["bootstrap_slot"], prior["last_slot"]) == (266, BOOTSTRAP, closed)
-    assert (prep["first_slot"], prep["terminal_slot"], prep["new_positions"]) == (closed + 1, last, last - closed)
-    assert (prep["retained_bootstrap_slot"], prep["retained_replay_positions"]) == (BOOTSTRAP, last - BOOTSTRAP)
-    assert prep["guarded_admission_issued"] is False and prep["publication_authorized"] is False
+    seam_pin, terminal_pin, request_ref, response_ref, blockhash = prepared_checkpoints(window, prep)
 
     custody = bound(prior["bootstrap_custody"])
     snapshot = custody["input"]
@@ -150,17 +199,21 @@ def checked_inputs(window=CURRENT):
         snapshot["device"], snapshot["inode"], snapshot["bytes"], snapshot["mtime_ns"], snapshot["ctime_ns"],
     )
 
-    rows = bound(prep["cached_inventory"])
-    seam = catalog_identity(rows, prep["bootstrap_candidate"], closed)
+    if window == AFTER_115034707:
+        # This preparation pins the full NY5 listing instead of a small hourly extract.
+        rows = bound(prep["cached_inventory"], maximum_bytes=64 << 20)
+    else:
+        rows = bound(prep["cached_inventory"])
+    seam = catalog_identity(rows, seam_pin, closed)
     assert seam == {key: prior["terminal"][key] for key in seam}
-    terminal = catalog_identity(rows, prep["terminal_candidate"], last)
-    request = read_pinned(prep["terminal_finalized_rpc_request"])
-    response = read_pinned(prep["terminal_finalized_rpc_response"])
+    terminal = catalog_identity(rows, terminal_pin, last)
+    request = read_pinned(request_ref)
+    response = read_pinned(response_ref)
     assert request["method"] == "getBlock" and request["params"][0] == last
     assert request["params"][1]["commitment"] == "finalized" and request["id"] == response["id"]
     assert response["result"]["parentSlot"] == last - 1
-    assert response["result"]["blockhash"] == prep["terminal_finalized_blockhash"]
-    terminal["finalized_blockhash"] = prep["terminal_finalized_blockhash"]
+    assert response["result"]["blockhash"] == blockhash
+    terminal["finalized_blockhash"] = blockhash
     return prior, terminal
 
 
@@ -225,6 +278,8 @@ def source_after_overlap(prior, terminal, source_window=CURRENT):
     drain_ref = result["current_drain"]
     assert drain_ref["path"] == str(source_window.previous_runtime / "terminal.json")
     drain = bound(drain_ref)
+    if source_window == AFTER_115034707:
+        assert drain["launch"] == read_pinned(source_window.preparation)["predecessor_launch"]
     native = bound(drain["native_terminal"])
     assert native["archive"] == result["current_archive"] and native["segment_manifest"] == scope["current_manifest"]
     assert tuple(item["slot"] for item in prior["intermediate_checkpoints"]) == source_window.previous_checkpoints
@@ -268,6 +323,7 @@ def main():
     windows = parser.add_mutually_exclusive_group()
     windows.add_argument("--window-115028054", action="store_true")
     windows.add_argument("--window-115034707", action="store_true")
+    windows.add_argument("--window-115040225", action="store_true")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check-inputs", action="store_true")
     mode.add_argument("--seal", action="store_true")
@@ -275,7 +331,9 @@ def main():
     if not __debug__ or os.geteuid() != 0:
         raise SystemExit("run with root and assertions enabled")
     os.umask(0o077)
-    if args.window_115034707:
+    if args.window_115040225:
+        window = AFTER_115034707
+    elif args.window_115034707:
         window = AFTER_115028054
     elif args.window_115028054:
         window = FOLLOWING
