@@ -1,4 +1,4 @@
-"""Recover the original 04:18 sample after the writer inherited epoch keys as versions."""
+"""Recover the original accepted observer sample after a scoped writer failure."""
 import argparse
 import ast
 from dataclasses import dataclass
@@ -37,6 +37,8 @@ class Repair:
     state: Path
     owner: dict
     error: str
+    head: dict = None
+    observed_at: str = TIME
 
 
 PUBLISHERS = Repair(148, STATE, OWNER, "KeyError: 148")
@@ -44,6 +46,15 @@ EXPIRY = Repair(149, WRITERS / "cadence-recovery-0418-expiry-20261201-v1",
                 {"path": str(WRITERS / "FAILED166_CADENCE_V149_ACTIVE.json"),
                  "sha256": "5dad516792758e3e383cbad4326348ad8c39de7b7bd478287c56f303dcac6026"},
                 "ValueError: metered epoch 170 now requires a fresh recovery estimate")
+PHASE_162 = Repair(
+    156, WRITERS / "cadence-recovery-0948-epoch162-phase-20261201-v1",
+    {"path": str(WRITERS / "FAILED166_CADENCE_V156_ACTIVE.json"),
+     "sha256": "cc62ac6611439b709e83221c42d892603c66b34903dfb4923760be5672ef80bd"},
+    "ValueError: changed 162 identity phase",
+    {"path": str(ROOT / "root091808-live166167170-20261201-v1/ROOT_COMPLETE_OPERATIONAL_FLEET.json"),
+     "sha256": "863a76a86140d043998e889e24702468fd9d2434631d8dedeca77665b7abb1a5"},
+    "2026-12-01T09:48:08Z",
+)
 
 TRANSITION = '''"""Keep the original 04:18 observer and enrolled roster across writer recovery."""
 from pathlib import Path
@@ -90,6 +101,7 @@ def validate(api, proposed, seal):
 
 
 def failure(repair=PUBLISHERS):
+    head = repair.head or HEAD
     old = read(repair.owner)["new"]
     fields = ("ActiveState", "MainPID", "ControlPID", "ControlGroup", "Job", "Result")
     state = dict(row.split("=", 1) for row in subprocess.check_output(
@@ -101,16 +113,16 @@ def failure(repair=PUBLISHERS):
                      "MESSAGE_ID=98e322203f7a4ed290d09fe03c09fe15")
     error, = journal("_PID=" + str(old["pid"]), "_SYSTEMD_INVOCATION_ID=" + old["invocation_id"],
                      "MESSAGE=" + repair.error)
-    fleet = read(HEAD)
+    fleet = read(head)
     config = read(fleet["sole_next_observer"])
     sample = reference(Path(config["output"]))
     native = read(sample)
-    need(HEAD == latest_fleet() and event["EXIT_CODE"] == "exited" and event["EXIT_STATUS"] == "1"
+    need(head == latest_fleet() and event["EXIT_CODE"] == "exited" and event["EXIT_STATUS"] == "1"
          and error["_BOOT_ID"] == event["_BOOT_ID"]
          and int(error["__REALTIME_TIMESTAMP"]) <= int(event["__REALTIME_TIMESTAMP"])
-         and native["recorded_at_utc"] == native["cadence"]["configured_not_before_utc"] == TIME,
-         "different V148 failure or original sample")
-    return dict(owner=repair.owner, fleet=HEAD, sample=sample, exit=event, exception=error)
+         and native["recorded_at_utc"] == native["cadence"]["configured_not_before_utc"] == repair.observed_at,
+         "different writer failure or original sample")
+    return dict(owner=repair.owner, fleet=head, sample=sample, exit=event, exception=error)
 
 
 def publisher_map(source):
@@ -118,6 +130,22 @@ def publisher_map(source):
                    and any(isinstance(target, ast.Name) and target.id == "PUBLICATION_INVOCATIONS"
                            for target in node.targets))
     return ast.get_source_segment(source, assignment), ast.literal_eval(assignment.value)
+
+
+def allow_bootstrap_advance(source):
+    checks = '''    for key in ("phase", "unit", "held_owner", "worker", "profile", "mounts", "donor", "terminal"):
+        if now.get(key) != row.get(key):
+            raise ValueError("changed 162 identity " + key)'''
+    return change(source, checks, '''    phase_order = {"held": 0, "bootstrap": 1, "worker": 2}
+    before, after = row["phase"], now["phase"]
+    advanced = before in phase_order and after in phase_order and phase_order[before] < phase_order[after]
+    for key in ("phase", "unit", "held_owner", "worker", "profile", "mounts", "donor", "terminal"):
+        if now.get(key) == row.get(key):
+            continue
+        if advanced and (key == "phase" or key == "worker" and row["worker"] is None
+                         and now["worker"] is not None):
+            continue
+        raise ValueError("changed 162 identity " + key)''')
 
 
 def derive(revision, recovery, repair=PUBLISHERS):
@@ -145,7 +173,7 @@ def derive(revision, recovery, repair=PUBLISHERS):
              "different erroneous publisher entries")
         cycle = change(cycle, original, "PUBLICATION_INVOCATIONS = " +
                        repr({epoch: publishers[epoch] for epoch in (145, 199)}))
-    else:
+    elif repair == EXPIRY:
         need(set(publishers) == {145, 199}, "different repaired publisher map")
         code = body("full170_terminal.py")
         target = ("    need(age >= 0 and remaining > 0 and elapsed >= prior['elapsed_execution_millis'],\n"
@@ -160,8 +188,16 @@ def derive(revision, recovery, repair=PUBLISHERS):
         cycle = change(cycle, "            after, extra = full170_terminal.forecast(c, prior, old, stop['model'])",
                        "            try:\n                after, extra = full170_terminal.forecast(c, prior, old, stop['model'])\n"
                        "            except full170_terminal.RecoveryEstimateElapsed:\n                return")
+    else:
+        need(repair == PHASE_162 and set(publishers) == {145, 199}, "different phase recovery writer")
+        observer = "twentyfirst162_status.py"
+        write(observer, allow_bootstrap_advance(body(observer)))
     write("status_cycle.py", cycle)
     transition = TRANSITION.replace("148", str(previous))
+    if repair == PHASE_162:
+        transition = change(transition, "04:18 observer", "09:48 observer")
+        transition = change(transition, "import checkpoint169_73375639_route as route",
+                            "import twentyfirst162_route as route")
     for key, pin in ((f"V{previous}_OWNER", repair.owner), (f"V{previous}_PACKAGE", old_ready["package"]),
                      (f"V{previous}_READY", active["ready"]), ("RECOVERY", recovery)):
         transition = change(transition, key + " = None", key + " = " + repr(pin))
@@ -184,8 +220,9 @@ def stage(old, new, files, scratch, expected, repair):
     members = persist_members(scratch / "members", files, old)
     package = seal(new, members, scratch / "PLAN.json")
     need(sealed_values(package) == member_values(files), "different verified recovery package")
+    head = expected["fleet"]
     ready = json.loads(subprocess.check_output(
-        [sys.executable, "-IB", str(new / "status_cycle.py"), f"--check-v{repair.version+1}-handoff", HEAD["path"], HEAD["sha256"]],
+        [sys.executable, "-IB", str(new / "status_cycle.py"), f"--check-v{repair.version+1}-handoff", head["path"], head["sha256"]],
         timeout=90))
     need(ready["package"] == package and ready["old_owner"] == repair.owner and ready["completed_sample"] == expected["sample"],
          "different original observation or startup proposal")
@@ -195,9 +232,11 @@ def stage(old, new, files, scratch, expected, repair):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("fixture", "issue"))
-    parser.add_argument("--expired-170", action="store_true")
+    cause = parser.add_mutually_exclusive_group()
+    cause.add_argument("--expired-170", action="store_true")
+    cause.add_argument("--phase-162", action="store_true")
     args = parser.parse_args()
-    repair = EXPIRY if args.expired_170 else PUBLISHERS
+    repair = PHASE_162 if args.phase_162 else EXPIRY if args.expired_170 else PUBLISHERS
     need(os.geteuid() == 0 and __debug__, "use the native writer controller")
     os.umask(0o077)
     repo = HERE.parents[1]
@@ -217,6 +256,7 @@ def main():
         expected = sha256(json.dumps(member_values(files), sort_keys=True).encode()).hexdigest()
         if args.mode == "fixture":
             need(not os.path.samefile("/proc/self/ns/mnt", "/proc/1/ns/mnt"), "use a private mount namespace")
+            subprocess.run(["/usr/bin/mount", "--make-rprivate", "/"], check=True)
             subprocess.run(["/usr/bin/mount", "-t", "tmpfs", "-o", "size=96M,noswap,mode=0700", "tmpfs", "/tmp"], check=True)
             overlay(Path("/tmp"), WRITERS)
             ready = stage(old, new, files, Path("/tmp") / "staging", observed, repair)
