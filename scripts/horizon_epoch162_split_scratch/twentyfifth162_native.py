@@ -56,9 +56,11 @@ def stage():
         inputs[path] = digest
     if not SOURCE.exists():
         git_dir = git(repo, "rev-parse", "--absolute-git-dir").decode().strip()
-        subprocess.run(["/usr/bin/git", "-c", f"safe.directory={repo}", "-c", f"safe.directory={git_dir}",
-                        "clone", "--quiet", "--shared", "--no-checkout", "--no-tags",
-                        str(repo), str(SOURCE)], check=True)
+        config = dict(os.environ, GIT_CONFIG_COUNT="2",
+                      GIT_CONFIG_KEY_0="safe.directory", GIT_CONFIG_VALUE_0=str(repo),
+                      GIT_CONFIG_KEY_1="safe.directory", GIT_CONFIG_VALUE_1=git_dir)
+        subprocess.run(["/usr/bin/git", "clone", "--quiet", "--shared", "--no-checkout", "--no-tags",
+                        str(repo), str(SOURCE)], env=config, check=True)
         git(SOURCE, "update-ref", "--no-deref", "HEAD", revision)
         git(SOURCE, "update-ref", "refs/remotes/origin/account-updates", origin)
         git(SOURCE, "read-tree", revision)
