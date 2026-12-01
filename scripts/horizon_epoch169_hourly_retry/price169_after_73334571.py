@@ -23,7 +23,7 @@ def next_interval(source, contract):
         f"private169_from_{former_bank}": f"private169_from_{old_bank}",
         f"private169_from_{old_bank}": f"private169_from_{new_bank}",
         f"from-{former_bank}-20261130-v1": f"from-{old_bank}-20261130-v1",
-        f"from-{old_bank}-20261130-v1": f"from-{new_bank}-20261130-v1",
+        f"from-{old_bank}-20261130-v1": route.base.name.removeprefix("epoch169-"),
         f"{old['first_slot']-1:_}": f"{info['first_slot']-1:_}",
         f"{old['first_slot']:_}": f"{info['first_slot']:_}",
         f"{old['last_slot']:_}": f"{info['last_slot']:_}",
