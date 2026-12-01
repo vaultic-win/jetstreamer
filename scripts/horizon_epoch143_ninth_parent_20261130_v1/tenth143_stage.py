@@ -1,5 +1,6 @@
 """Seal the tenth epoch 143 replay when its exact parent compiler qualifies."""
 import argparse
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -19,6 +20,7 @@ UNIT = "horizon-qualify-143-tenth-hourly-20261130-v1.service"
 GUARD = "horizon-guard-143-tenth-hourly-20261130-v1"
 RUN = Path("/home/sol/.jetstreamer-private") / BASE.name
 ALIAS = Path("/run/horizon143-tenth-hourly-v1")
+LOCK = Path("/run/horizon-epoch171-to136-g1.operation.lock")
 TERMINAL_HASH = "3Eu9uUsdiGBTKNy6AL1qgQLAFNDGuBFkzKeQSgCSfxPH"
 TERMINAL_GENERATION = 1634786655306285
 PRIOR_GUARD = "66610855576c255f5826384fc94ef4a383b04b1e7c88ed7d0978de175592fd5a"
@@ -102,5 +104,7 @@ if __name__ == "__main__":
         _, packet, _, _, _, _, _, _, files = candidate()
         result = dict(span=packet["span"], programs=sorted(files), producer_started=False)
     else:
-        result = stage(args.parent_exit)
+        with LOCK.open("rb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            result = stage(args.parent_exit)
     print(json.dumps(result, sort_keys=True), flush=True)
