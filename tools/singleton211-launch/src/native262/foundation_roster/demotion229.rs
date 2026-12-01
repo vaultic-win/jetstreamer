@@ -7,7 +7,7 @@ pub(super) const GUARD: &str = "horizon-229-hourly-transaction-demotion-protecti
 pub(super) const GUARD_SERVICE: &str =
     "horizon-229-hourly-transaction-demotion-protective-v1.service";
 pub(super) const GUARD_BINARY: &str =
-    "/var/lib/jetstreamer/horizon229-hourly-native-split-fixture-v3/guard";
+    "/var/lib/jetstreamer/horizon229-transaction-demotion-native-guard-v1/guard";
 const RUN_ROOT: &str =
     "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-transaction-demotion-v1";
 pub(super) const CPUS: &str = "0-5,7,11-12";
@@ -40,7 +40,11 @@ pub(super) fn inputs() -> Result<Value> {
     let guard_fixture = prior.sealed()?;
     let node = binding(&armed["node"])?;
     let worker = binding(&armed["worker"])?;
-    let guard = binding(&armed["guard_reference"])?;
+    let guard_path = Path::new(GUARD_BINARY);
+    let guard_proof = guard_path.with_file_name("acceptance.json");
+    let guard_receipt = Bound::new(&guard_proof, hash(&guard_proof)?);
+    let guard_accepted = guard_receipt.sealed()?;
+    let guard = binding(&guard_accepted["guard"])?;
     node.artifact()?;
     worker.artifact()?;
     guard.artifact()?;
@@ -58,12 +62,18 @@ pub(super) fn inputs() -> Result<Value> {
             && native["native_worker_tests"] == 3
             && native["native_parent_tests"] == 2
             && native["replay_started"] == false
-            && guard.path == Path::new(GUARD_BINARY)
-            && guard_fixture["guard"] == json!(guard),
+            && guard.path == guard_path
+            && guard_accepted["schema"] == "foundation-epoch229-demotion-guard-acceptance-v1"
+            && guard_accepted["source_revision"] == "f843827c74cad24edfeb6e4e4d12bd7ccb598878"
+            && guard_accepted["guard_unit"] == UNIT
+            && guard_accepted["run_root"] == RUN_ROOT
+            && guard_accepted["exact_root_test_passed"] == true
+            && guard_accepted["earlier_guard"] == armed["guard_reference"]
+            && guard_fixture["guard"] == armed["guard_reference"],
         "epoch 229 private demotion replay input or guard binding changed"
     );
     Ok(json!({
-        "scope":source,"native_acceptance":native_receipt,"guard_fixture":prior,
+        "scope":source,"native_acceptance":native_receipt,"guard_fixture":prior,"guard_acceptance":guard_receipt,
         "node":node,"worker":worker,"guard":guard,"issuer":guard_fixture["issuer"],
     }))
 }

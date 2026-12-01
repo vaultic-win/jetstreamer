@@ -22,6 +22,7 @@ SOURCE = {
     "sha256": "2538b15dd21776ba4bee32cdd5f3395acad91237adadce88e27bd1477cb3e538",
 }
 ASSETS = Path(__file__).resolve().parent
+GUARD_ACCEPTANCE = BASE / "horizon229-transaction-demotion-native-guard-v1/acceptance.json"
 ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-229-hourly-transaction-demotion-v1")
 UNIT = "horizon-qualify-229-hourly-compact-transaction-demotion-v1.service"
 GUARD = "horizon-229-hourly-transaction-demotion-protective-v1"
@@ -92,7 +93,13 @@ def prepare():
     issuer = ref(ASSETS / "epoch227_split_startup.py")
     assert tested["schema"] == "foundation-epoch229-demotion-startup-fixture-v1"
     assert tested["runner_sha256"] == runner["sha256"] and tested["issuer_sha256"] == issuer["sha256"]
-    assert tested["guard"] == source["guard_reference"] and tested["fixture_drained"]
+    guard_receipt = ref(GUARD_ACCEPTANCE)
+    guard = read(guard_receipt)
+    assert guard["schema"] == "foundation-epoch229-demotion-guard-acceptance-v1"
+    assert guard["guard_unit"] == UNIT and guard["run_root"] == str(ROOT)
+    assert guard["earlier_guard"] == source["guard_reference"]
+    assert tested["guard"] == guard["guard"] and tested["fixture_drained"]
+    assert ref(Path(tested["guard"]["path"])) == tested["guard"]
     for name in ("node", "worker", "guard_reference", "checkpoints"):
         selected = source[name]
         assert ref(Path(selected["path"])) == selected
@@ -125,7 +132,7 @@ def prepare():
         "schema": "foundation-epoch229-hourly-demotion-profile-v1",
         "epoch": 229, "unit": UNIT, "run_root": str(ROOT), "range": [FIRST, LAST],
         "source": SOURCE, "native_acceptance": source["native_acceptance"], "node": source["node"],
-        "runner": runner, "worker": worker, "guard": source["guard_reference"], "issuer": issuer,
+        "runner": runner, "worker": worker, "guard": tested["guard"], "guard_acceptance": guard_receipt, "issuer": issuer,
         "startup_fixture": fixture, "historical_trace": False,
         "argv": source["exact_cli"], "inputs": source["inputs"], "checkpoint_names": source["checkpoints"],
         "publication_authorized": False,
@@ -406,7 +413,7 @@ def launch(roster_image):
         assert quote["unit"] == UNIT and quote["run_root"] == str(ROOT)
         assert quote["producer_memory_bytes"] == MEMORY and quote["tmpfs_bytes_inside_producer_cgroup"] == SCRATCH
         assert quote["producer_cpus"] == [0, 1, 2, 3, 4, 5, 7, 12] and quote["guard_cpu"] == 11
-        for key in ("node", "guard", "issuer", "native_acceptance"):
+        for key in ("node", "guard", "guard_acceptance", "issuer", "native_acceptance"):
             assert quote["inputs"][key] == profile[key]
         assert profile["source"] == quote["inputs"]["scope"]
         assert profile["worker"]["sha256"] == quote["inputs"]["worker"]["sha256"]
