@@ -75,6 +75,20 @@ WINDOW_115021104 = Comparison(
     memory_bytes=3 << 30,
 )
 
+WINDOW_115028054 = Comparison(
+    state=BASE / "horizon266-window-115028054-overlap-production-v1",
+    unit="foundation-266-115028054-overlap-v1.service",
+    image=BASE / "horizon266-window-115028054-overlap-tools-v1/horizon266-overlap-compare",
+    command="compare-266-115028054-overlap",
+    last_slot=115_021_104,
+    drain_keys=WINDOW_115021104.drain_keys,
+    archive_keys=WINDOW_115021104.archive_keys,
+    manifest_keys=WINDOW_115021104.manifest_keys,
+    result_schema="foundation-epoch266-retained-bootstrap-115028054-overlap-v1",
+    completion_schema="foundation-epoch266-retained-bootstrap-115028054-overlap-completion-v1",
+    memory_bytes=4 << 30,
+)
+
 
 def digest(path):
     with path.open("rb") as stream:
@@ -262,7 +276,11 @@ if __name__ == "__main__":
     os.umask(0o077)
     args = sys.argv[1:]
     comparison = PREVIOUS
-    windows = {"--window-115013869": WINDOW_115013869, "--window-115021104": WINDOW_115021104}
+    windows = {
+        "--window-115013869": WINDOW_115013869,
+        "--window-115021104": WINDOW_115021104,
+        "--window-115028054": WINDOW_115028054,
+    }
     if args and args[0] in windows:
         comparison = windows[args.pop(0)]
     if args == ["--finish"]:

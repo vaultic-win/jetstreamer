@@ -13,6 +13,7 @@ from epoch266_extension_overlap import (
     BASE,
     WINDOW_115013869,
     WINDOW_115021104,
+    WINDOW_115028054,
     Comparison,
     binding,
     bound,
@@ -84,6 +85,24 @@ FOLLOWING = SourceWindow(
     },
     WINDOW_115021104,
     (*CURRENT.previous_checkpoints, CLOSED),
+)
+
+AFTER_115028054 = SourceWindow(
+    115_034_707,
+    FOLLOWING.last_slot,
+    "horizon-qualify-checkpoint-continuation-266-window-115028054-extension-v1.service",
+    "3a9ea03d6a6247c8bfaa2f84e9169e5e",
+    BASE / "horizon266-window-114988961-115028054-extension-runtime-v1",
+    {
+        "path": str(FOLLOWING.state / "source-window.json"),
+        "sha256": "052511df0cb44390e6e0408b8c53a32d6921d9990124c2c0f063ac911c117b80",
+    },
+    {
+        "path": '/home/ubuntu/.jetstreamer-private/epoch266-after-115028054.ARcxYs/source-preparation.json',
+        "sha256": "36a6f4ab05b6ae0ffbe119c6a3e4c988f1d5127e734fca6eb0f5410ed26ae22f",
+    },
+    WINDOW_115028054,
+    (*FOLLOWING.previous_checkpoints, FOLLOWING.previous_slot),
 )
 
 
@@ -246,7 +265,9 @@ def seal_source(directory, source):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--window-115028054", action="store_true")
+    windows = parser.add_mutually_exclusive_group()
+    windows.add_argument("--window-115028054", action="store_true")
+    windows.add_argument("--window-115034707", action="store_true")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check-inputs", action="store_true")
     mode.add_argument("--seal", action="store_true")
@@ -254,7 +275,12 @@ def main():
     if not __debug__ or os.geteuid() != 0:
         raise SystemExit("run with root and assertions enabled")
     os.umask(0o077)
-    window = FOLLOWING if args.window_115028054 else CURRENT
+    if args.window_115034707:
+        window = AFTER_115028054
+    elif args.window_115028054:
+        window = FOLLOWING
+    else:
+        window = CURRENT
     prior, terminal = checked_inputs(window)
     if args.check_inputs:
         print(json.dumps({
