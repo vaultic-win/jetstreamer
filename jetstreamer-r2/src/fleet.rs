@@ -1627,7 +1627,7 @@ fn diagnostic_guard_profile_matches(claim: &DiagnosticClaim, plan: &Value) -> bo
 }
 
 fn validate_diagnostic_launch(receipt: &Value, claim: &DiagnosticClaim) -> Result<()> {
-    if claim.unit == demotion229::UNIT {
+    if demotion229::owns(&claim.unit) {
         return demotion229::validate(claim, receipt);
     }
     if split227::matches(&claim.unit) || receipt["schema"] == split227::LAUNCH_SCHEMA {
@@ -3873,7 +3873,7 @@ pub(super) async fn run() -> Result<()> {
             if focused_foundation::contains(&claim.unit) {
                 focused_foundation::check_live(claim, current)?;
             }
-            if claim.unit == demotion229::UNIT {
+            if demotion229::owns(&claim.unit) {
                 demotion229::check_live(claim, current)?;
             }
             if private_225_verification(claim)

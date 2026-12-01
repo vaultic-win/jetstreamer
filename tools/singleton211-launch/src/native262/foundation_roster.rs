@@ -4826,6 +4826,7 @@ pub fn run() -> Result<()> {
                         | "--demotion229-window-98947808-corrected-quote"
                         | "--demotion229-window-98947808-capped-quote"
                         | "--demotion229-window-98947808-third-candidate-quote"
+                        | "--demotion229-window-98947808-fourth-candidate-quote"
                         | "--full-replay-quote"
                         | "--full256-quote"
                         | "--full258-quote"
@@ -5027,7 +5028,8 @@ pub fn run() -> Result<()> {
             | "--demotion229-window-98947808-capture-quote"
             | "--demotion229-window-98947808-corrected-quote"
             | "--demotion229-window-98947808-capped-quote"
-            | "--demotion229-window-98947808-third-candidate-quote")) => {
+            | "--demotion229-window-98947808-third-candidate-quote"
+            | "--demotion229-window-98947808-fourth-candidate-quote")) => {
             let route = match flag.to_str() {
                 Some("--demotion229-replay-quote") => &demotion229::PRIOR,
                 Some("--demotion229-window-98947808-quote") => &demotion229::WINDOW_98947808,
@@ -5036,6 +5038,7 @@ pub fn run() -> Result<()> {
                 Some("--demotion229-window-98947808-corrected-quote") => &demotion229::CORRECTED_98940329,
                 Some("--demotion229-window-98947808-capped-quote") => &demotion229::CAPPED_98940329,
                 Some("--demotion229-window-98947808-third-candidate-quote") => &demotion229::THIRD_98941808,
+                Some("--demotion229-window-98947808-fourth-candidate-quote") => &demotion229::FOURTH_98944218,
                 _ => &demotion229::REPLACEMENT_98947808,
             };
             demotion229::inputs(route)

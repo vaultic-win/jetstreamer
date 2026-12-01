@@ -1,14 +1,119 @@
 //! Private, checkpoint-bounded replay of the epoch 229 historical correction.
 use super::*;
 
-pub(crate) const UNIT: &str = "horizon-qualify-229-hourly-compact-transaction-demotion-v1.service";
-const STATE: &str = "/var/lib/jetstreamer/horizon229-hourly-transaction-demotion-v1";
-const ROOT: &str =
-    "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-transaction-demotion-v1";
+struct Scope {
+    unit: &'static str,
+    state: &'static str,
+    root: &'static str,
+    node_sha: &'static str,
+    worker_sha: &'static str,
+    source_sha: &'static str,
+    roster_schema: &'static str,
+    last_slot: u64,
+}
+
+const SCOPES: &[Scope] = &[
+    Scope {
+        unit: "horizon-qualify-229-hourly-compact-transaction-demotion-v1.service",
+        state: "/var/lib/jetstreamer/horizon229-hourly-transaction-demotion-v1",
+        root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-transaction-demotion-v1",
+        node_sha: "ef9dac9fb7b46d82fe476f9217b296f80465dd66a731ee12ef2f849c117e388c",
+        worker_sha: PRIOR_WORKER_SHA,
+        source_sha: "2538b15dd21776ba4bee32cdd5f3395acad91237adadce88e27bd1477cb3e538",
+        roster_schema: "foundation-epoch229-hourly-demotion-roster-v1",
+        last_slot: 98_940_235,
+    },
+    Scope {
+        unit: "horizon-qualify-229-hourly-compact-transaction-demotion-98947808-v1.service",
+        state: "/var/lib/jetstreamer/horizon229-window-98947808-production-v1",
+        root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-transaction-demotion-98947808-v1",
+        node_sha: "e7301c3c2bb8399677b9ea86bc6525a7a0c83b89282dbbfa60138b5bdc6060cf",
+        worker_sha: PRIOR_WORKER_SHA,
+        source_sha: "bc866c4900971d3c159176430bb7ff36374427ee9c18b0366328e1f843346e40",
+        roster_schema: "foundation-epoch229-hourly-demotion-roster-v2",
+        last_slot: 98_947_808,
+    },
+    Scope {
+        unit: "horizon-qualify-229-hourly-compact-transaction-demotion-98947808-v2.service",
+        state: "/var/lib/jetstreamer/horizon229-window-98947808-production-v2",
+        root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-transaction-demotion-98947808-v2",
+        node_sha: "4e7336cb4a7bab04478ed7b6f69eee6a99823d8a0e02b5824732917e24cc07fe",
+        worker_sha: "a592f7b6d516c7e0ab156ccc49dc7cda14f613a6f6536415df745df61c58d8d3",
+        source_sha: "e8eb5feba71dc4a9c4328e4117d736f57724cc8d21d5df746cfc4a94d3b1186f",
+        roster_schema: "foundation-epoch229-hourly-demotion-roster-v3",
+        last_slot: 98_947_808,
+    },
+    Scope {
+        unit: "horizon-qualify-229-hourly-compact-transaction-demotion-98940329-trace-v1.service",
+        state: "/var/lib/jetstreamer/horizon229-98940329-trace-production-v1",
+        root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-compact-transaction-demotion-98940329-trace-v1",
+        node_sha: "6e63bd0f2c22d00fd8144dc60ea33861b24af4a41c299d487b8c670de68af2b4",
+        worker_sha: "74c0c8a0a6a23f2cd133b227efcbac7af4bc7b57beb56149728a6efa6eee8e5e",
+        source_sha: "e7e8aa3b0b23b527f08370370f24771685ee7bbfc771343de19922dd7d679bcd",
+        roster_schema: "foundation-epoch229-hourly-demotion-roster-v4",
+        last_slot: 98_947_808,
+    },
+    Scope {
+        unit: "horizon-qualify-229-hourly-compact-transaction-demotion-98940329-capture-v1.service",
+        state: "/var/lib/jetstreamer/horizon229-98940329-capture-production-v2",
+        root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-compact-transaction-demotion-98940329-capture-v1",
+        node_sha: "3788f2640c2f044e41d3767ea97f76a992044a9dce6bef0c3c59a93bb171bbb8",
+        worker_sha: "99613cbfc3cafa2009cbcb5b6a49a126767604805a49488e763e569f18a4af6a",
+        source_sha: "1231c9b75858672b21162bfdef7b0573fa725c66c12dd6ffe4aaffc5ddab836a",
+        roster_schema: "foundation-epoch229-hourly-demotion-roster-v6",
+        last_slot: 98_947_808,
+    },
+    Scope {
+        unit: "horizon-qualify-229-hourly-compact-transaction-demotion-98940329-corrected-v1.service",
+        state: "/var/lib/jetstreamer/horizon229-98940329-corrected-production-v1",
+        root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-compact-transaction-demotion-98940329-corrected-v1",
+        node_sha: "e34003c6c88f05674848eaf2220ac6179c3cffc5d08dd2b5c6b1e1922ae7aa8a",
+        worker_sha: "492247f9e65c888e086e4ff21ab99e87fa7b41871823198ec6b65c00a56b8d0e",
+        source_sha: "940879cb98e2877a73c76e649a041ac236c71e018b20024e20ec6ed429bf91ac",
+        roster_schema: "foundation-epoch229-hourly-demotion-roster-v7",
+        last_slot: 98_947_808,
+    },
+    Scope {
+        unit: "horizon-qualify-229-hourly-compact-transaction-demotion-98940329-capped-v1.service",
+        state: "/var/lib/jetstreamer/horizon229-98940329-capped-production-v1",
+        root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-compact-transaction-demotion-98940329-capped-v1",
+        node_sha: "c9c817712bfb1e7f9d4560489d6aba043874b5bc7e55d28446f2cbf935e26bf5",
+        worker_sha: "2eac63b3b94208f8a7bc192b2e703bc2940d75ae87f5b1e05fd745dc23cd5490",
+        source_sha: "8c679efe6485267aaa42e55fbd744ebcf11c285002c0f43a2946efa591d4c90a",
+        roster_schema: "foundation-epoch229-hourly-demotion-roster-v8",
+        last_slot: 98_947_808,
+    },
+    Scope {
+        unit: "horizon-qualify-229-hourly-compact-transaction-demotion-98941808-candidate-v1.service",
+        state: "/var/lib/jetstreamer/horizon229-98941808-candidate-production-v1",
+        root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-compact-transaction-demotion-98941808-candidate-v1",
+        node_sha: "1da4df79c7d0de1291f473cfd95115c5b8f929c85decc3333542f498ee2752f9",
+        worker_sha: "f3693c78ff9f51eda565eb71a213165af5d6577314213a2caded0904152b9c16",
+        source_sha: "86a3232cb39899e40dd73b324ac39543f1c99d612023cb8ef77cefe39794b395",
+        roster_schema: "foundation-epoch229-hourly-demotion-roster-v9",
+        last_slot: 98_947_808,
+    },
+    Scope {
+        unit: "horizon-qualify-229-hourly-compact-transaction-demotion-98944218-candidate-v1.service",
+        state: "/var/lib/jetstreamer/horizon229-98944218-candidate-production-v1",
+        root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-compact-transaction-demotion-98944218-candidate-v1",
+        node_sha: "215ca9c4c6afd803aff6135b448898cd6369a1b9e70ffaf283aaee0b1249226c",
+        worker_sha: "a3afca0a82dcb5f0ab0f189d157731229310979fd6b49d0381a5a073fb711f1c",
+        source_sha: "b1282a41d1ad56740734984c5fef1462025b766ee064c0fa2da8323126178756",
+        roster_schema: "foundation-epoch229-hourly-demotion-roster-v10",
+        last_slot: 98_947_808,
+    },
+];
 const KIND: &str = "epoch229-private-hourly-transaction-demotion";
-const NODE_SHA: &str = "ef9dac9fb7b46d82fe476f9217b296f80465dd66a731ee12ef2f849c117e388c";
-const WORKER_SHA: &str = "3132a364e2c83c7afec341a9a162d36a18d4668837d4d7156db0d79198fbd691";
-const SOURCE_SHA: &str = "2538b15dd21776ba4bee32cdd5f3395acad91237adadce88e27bd1477cb3e538";
+const PRIOR_WORKER_SHA: &str = "3132a364e2c83c7afec341a9a162d36a18d4668837d4d7156db0d79198fbd691";
+
+fn scope(unit: &str) -> Option<&'static Scope> {
+    SCOPES.iter().find(|scope| scope.unit == unit)
+}
+
+pub(crate) fn owns(unit: &str) -> bool {
+    scope(unit).is_some()
+}
 
 fn evidence(parent: &Value, key: &str) -> Result<Value> {
     let reference: BoundFile = serde_json::from_value(parent[key].clone())?;
@@ -25,21 +130,21 @@ fn evidence(parent: &Value, key: &str) -> Result<Value> {
 }
 
 pub(super) fn validate(claim: &DiagnosticClaim, receipt: &Value) -> Result<()> {
+    let scope = scope(&claim.unit).context("unknown epoch 229 unit")?;
     ensure!(
         claim.epoch == 229
-            && claim.unit == UNIT
-            && claim.scratch_path == Path::new(ROOT)
-            && claim.launch_receipt.path == Path::new(STATE).join("cadence-registration.json")
+            && claim.scratch_path == Path::new(scope.root)
+            && claim.launch_receipt.path == Path::new(scope.state).join("cadence-registration.json")
             && receipt["schema"] == "jetstreamer-historical-performance-launch-receipt-v1"
             && receipt["kind"] == KIND
             && receipt["epoch"] == 229
-            && receipt["unit"] == UNIT
+            && receipt["unit"] == scope.unit
             && receipt["invocation_id"] == claim.invocation_id
-            && receipt["run_root"] == ROOT
+            && receipt["run_root"] == scope.root
             && receipt["bootstrap_slot"] == 98_939_266u64
             && receipt["first_replay_slot"] == 98_939_267u64
-            && receipt["terminal_slot"] == 98_940_235u64
-            && receipt["worker"]["sha256"] == WORKER_SHA
+            && receipt["terminal_slot"] == scope.last_slot
+            && receipt["worker"]["sha256"] == scope.worker_sha
             && receipt["launched"] == true
             && receipt["remote_mutations"] == false
             && receipt["r2_mutations"] == false
@@ -54,27 +159,41 @@ pub(super) fn validate(claim: &DiagnosticClaim, receipt: &Value) -> Result<()> {
     let plan = evidence(receipt, "runner_plan")?;
     let release = evidence(receipt, "startup_release")?;
     let source = evidence(&profile, "source")?;
+    let bank_capture = matches!(scope.roster_schema,
+        "foundation-epoch229-hourly-demotion-roster-v6" | "foundation-epoch229-hourly-demotion-roster-v7"
+        | "foundation-epoch229-hourly-demotion-roster-v8"
+        | "foundation-epoch229-hourly-demotion-roster-v9"
+        | "foundation-epoch229-hourly-demotion-roster-v10");
+    let frozen_trace = bank_capture || scope.roster_schema == "foundation-epoch229-hourly-demotion-roster-v4";
     ensure!(
-        profile["source"]["sha256"] == SOURCE_SHA
+        profile["source"]["sha256"] == scope.source_sha
             && profile["node"] == source["node"]
-            && profile["node"]["sha256"] == NODE_SHA
+            && profile["node"]["sha256"] == scope.node_sha
             && profile["worker"] == receipt["worker"]
             && profile["historical_trace"] == false
+            && (!frozen_trace
+                || profile["frozen_bank_trace"] == true
+                    && roster["epoch229_hourly_demotion_quote"]["frozen_bank_trace"] == true
+                    && source["worker_environment"]["JETSTREAMER_EPOCH229_FROZEN_BANK_TRACE"] == "1")
+            && (!bank_capture
+                || profile["capture_directory"] == format!("{}/receipts/bank-trace", scope.root)
+                    && roster["epoch229_hourly_demotion_quote"]["capture_directory"] == profile["capture_directory"]
+                    && source["worker_environment"]["JETSTREAMER_EPOCH229_BANK_TRACE_DIR"] == profile["capture_directory"])
             && profile["native_acceptance"] == source["native_acceptance"]
             && profile["publication_authorized"] == false
             && profile["argv"] == source["exact_cli"]
             && plan["argv"] == profile["argv"]
-            && plan["node_sha256"] == NODE_SHA
-            && plan["unit"] == UNIT
-            && plan["run_root"] == ROOT
+            && plan["node_sha256"] == scope.node_sha
+            && plan["unit"] == scope.unit
+            && plan["run_root"] == scope.root
             && admission["schema"] == "foundation-epoch229-hourly-demotion-admission-v1"
             && admission["profile"] == receipt["profile"]
             && admission["admitted"] == true
-            && roster["schema"] == "foundation-epoch229-hourly-demotion-roster-v1"
+            && roster["schema"] == scope.roster_schema
             && roster["capacity"]["fits"] == true
             && roster["epoch229_hourly_demotion_quote"]["inputs"]["scope"] == profile["source"]
-            && guard["unit"] == UNIT
-            && guard["worker_root"] == ROOT
+            && guard["unit"] == scope.unit
+            && guard["worker_root"] == scope.root
             && guard["invocation_id"] == claim.invocation_id
             && guard["minimum_free_bytes"] == roster["capacity"]["guard_floor_bytes"]
             && guard["maximum_root_physical_bytes"] == 4u64 << 30
@@ -92,6 +211,7 @@ pub(super) fn validate(claim: &DiagnosticClaim, receipt: &Value) -> Result<()> {
 }
 
 pub(super) fn check_live(claim: &DiagnosticClaim, unit: &Value) -> Result<()> {
+    let scope = scope(&claim.unit).context("unknown epoch 229 unit")?;
     let receipt = bound_json(&claim.launch_receipt)?;
     let profile = evidence(&receipt, "profile")?;
     let pid = receipt["main_pid"]
@@ -115,10 +235,10 @@ pub(super) fn check_live(claim: &DiagnosticClaim, unit: &Value) -> Result<()> {
     let actual = fs::metadata(executable)?;
     let expected = fs::metadata(pinned)?;
     ensure!(
-        unit["Id"] == UNIT
+        unit["Id"] == scope.unit
             && unit["MainPID"] == pid.to_string()
             && unit["InvocationID"] == claim.invocation_id
-            && unit["ControlGroup"] == format!("/system.slice/{UNIT}")
+            && unit["ControlGroup"] == format!("/system.slice/{}", scope.unit)
             && fs::read(process.join("cmdline"))? == cmd.as_bytes()
             && (actual.dev(), actual.ino()) == (expected.dev(), expected.ino()),
         "epoch 229 diagnostic no longer matches its launched process"

@@ -159,6 +159,24 @@ pub(super) const THIRD_98941808: Scope = Scope {
     controller: Some("qa-229-hourly-98941808-candidate-controller-v1.service"),
     ..REPLACEMENT_98947808
 };
+pub(super) const FOURTH_98944218: Scope = Scope {
+    schema: "foundation-epoch229-hourly-demotion-roster-v10",
+    unit: "horizon-qualify-229-hourly-compact-transaction-demotion-98944218-candidate-v1.service",
+    state: "/var/lib/jetstreamer/horizon229-98944218-candidate-production-v1",
+    guard: "horizon-229-hourly-transaction-demotion-98944218-candidate-protective-v1",
+    guard_service: "horizon-229-hourly-transaction-demotion-98944218-candidate-protective-v1.service",
+    run_root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-compact-transaction-demotion-98944218-candidate-v1",
+    source: (
+        "/var/lib/jetstreamer/horizon229-98944218-candidate-scope-v1/scope.json",
+        "b1282a41d1ad56740734984c5fef1462025b766ee064c0fa2da8323126178756",
+    ),
+    longer_startup: Some((
+        "e95145b512f44cb5ce74ca5cf0be308f78e5406e",
+        "/var/lib/jetstreamer/horizon229-98944218-candidate-startup-assets-v1/epoch227_split_startup.py",
+    )),
+    controller: Some("qa-229-hourly-98944218-candidate-controller-v1.service"),
+    ..REPLACEMENT_98947808
+};
 pub(super) const SCOPES: &[Scope] = &[
     PRIOR,
     WINDOW_98947808,
@@ -168,6 +186,7 @@ pub(super) const SCOPES: &[Scope] = &[
     CORRECTED_98940329,
     CAPPED_98940329,
     THIRD_98941808,
+    FOURTH_98944218,
 ];
 
 pub(super) fn by_unit(unit: &str) -> Option<&'static Scope> {
@@ -196,6 +215,7 @@ fn has_bank_capture(route: &Scope) -> bool {
         || route.unit == CORRECTED_98940329.unit
         || route.unit == CAPPED_98940329.unit
         || route.unit == THIRD_98941808.unit
+        || route.unit == FOURTH_98944218.unit
 }
 
 pub(super) fn inputs(route: &Scope) -> Result<Value> {

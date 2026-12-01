@@ -326,7 +326,7 @@ fn checked(o: &Value, ledger: &Value) -> Result<Value> {
         }
         let comparable = !bounded_mismatch_trace
             && !super::fleet::split227::matches(name)
-            && name != super::fleet::demotion229::UNIT
+            && !super::fleet::demotion229::owns(name)
             && !super::fleet::focused_foundation::resource_only(name)
             && !super::fleet::extract226::assembly::resource_only(name)
             && matches!(
