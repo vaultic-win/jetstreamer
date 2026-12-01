@@ -23,6 +23,10 @@ UNIT = "horizon-qualify-170-from-73847915-ram-20261201-v1.service"
 PREVIOUS_ACCOUNT = "hourly170_from_73841166"
 CHECKPOINT_PROOFS = True
 USE_RETIRED_PRODUCER_FOR_NATIVE_BUILD = True
+RETAINED_CONTROLLER_CHECKOUTS = {
+    "controller-source-v1": "8e4a3d2927214c2e7dfa8e1e4de65a39d2bcc335",
+    "controller-source-v2": "45b790d6c3a2bf09d7f9e71c36518fbc5f9754d0",
+}
 PACKAGE_SOURCES = (*prior.PACKAGE_SOURCES, "hourly170_from_73841166.py", "prepare_73847915_bootstrap.py",
                    "hourly_73841166_reader_build.py")
 stage_log = prior.stage_log

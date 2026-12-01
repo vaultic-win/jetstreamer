@@ -91,6 +91,31 @@ def mounts(source, spec, deploy, route=n):
     return props, targets
 
 
+def control_footprint(route, service):
+    root = route.ROOT
+    checkouts = getattr(route, "RETAINED_CONTROLLER_CHECKOUTS", {})
+    excluded = []
+    for name, revision in checkouts.items():
+        path = root / name
+        info = path.stat()
+        need(path.resolve(strict=True) == path and path.is_dir() and info.st_uid == 0
+             and not info.st_mode & 0o022 and info.st_dev == root.stat().st_dev
+             and str(path) not in service
+             and git(path, "rev-parse", "HEAD").decode().strip() == revision,
+             "different retained controller checkout " + name)
+        excluded.append(path)
+    command = ["/usr/bin/du", "-sx", "-B1"]
+    total = int(subprocess.check_output([*command, str(root)]).split()[0])
+    if not excluded:
+        return total, 0
+    control = int(subprocess.check_output([
+        *command, *(f"--exclude={path}" for path in excluded), str(root)
+    ]).split()[0])
+    # The host availability measurement still includes these retained source trees.
+    need(0 < control < total, "unexpected checkout or control allocation")
+    return control, total - control
+
+
 def preflight(route=n):
     root = route.ROOT
     repo = HERE.parents[1]
@@ -157,9 +182,9 @@ def preflight(route=n):
             need((funded["fits"] if funded else roster["ram_margin"] >= 256 << 20) and
                  roster["available_home"] - max(floors) >= 32 << 20,
                  "insufficient RAM or protected peer runway for adjacent 170 preflight")
+        control, retained_source_bytes = control_footprint(route, path.read_text())
         filesystem = os.statvfs("/home/sol")
         available = filesystem.f_bavail*filesystem.f_frsize
-        control = int(subprocess.check_output(["/usr/bin/du","-sx","-B1",str(root)]).split()[0])
         home_margin = funded["disk"]["margin"] if physical else roster["home_margin"]
         required_floor = funded["disk"]["required_floor"] if physical else max(roster["guard_floor"],*roster["observed_sibling_guard_floors"])
         need(roster["package"]==provider and (funded["fits"] if funded else roster["fits"]) and home_margin>=32<<20
@@ -168,7 +193,8 @@ def preflight(route=n):
              and not (Path("/sys/fs/cgroup/system.slice")/route.UNIT).exists(),"insufficient shared runway for the bounded preflight")
         fit = save(root/("PREFLIGHT_FIT_"+token+".json"),dict(provider=provider,whole_roster=roster,source=source_ref,
             staged=source["staged_layout"],predecessor=source["predecessor"],runtime_max=120,memory_max=256<<20,
-            cpu_max=500000,control_limit=32<<20,host_available=available,worker_execution_authorized=False,
+            cpu_max=500000,control_limit=32<<20,control_bytes=control,
+            retained_controller_checkout_bytes=retained_source_bytes,host_available=available,worker_execution_authorized=False,
             **({"funded_workerless_sublease":funded} if funded else {})))
         props, targets = mounts(source, path, deploy, route)
         common = ["PrivateNetwork=yes","TasksMax=64","RuntimeMaxSec=120s"]
