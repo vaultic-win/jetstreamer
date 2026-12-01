@@ -1,5 +1,7 @@
 [Unit]
 Description=Qualify the next epoch 169 replay when its verified inputs are ready
+Wants=horizon-169-native-73375639.service
+RequiresMountsFor=/home/sol /var/lib/jetstreamer/horizon_runtime_data
 
 [Path]
 PathChanged=/home/sol/.jetstreamer-private/epoch169-after-73375639-20261130-v1/BOOTSTRAP_READ_COMPLETE.json

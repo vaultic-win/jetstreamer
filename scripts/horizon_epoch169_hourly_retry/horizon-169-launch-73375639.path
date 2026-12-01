@@ -1,5 +1,7 @@
 [Unit]
 Description=Advance epoch 169 after its package and held indexes verify
+Wants=horizon-169-launch-73375639.service
+RequiresMountsFor=/home/sol /var/lib/jetstreamer/horizon_runtime_data
 
 [Path]
 PathChanged=/var/lib/jetstreamer/horizon_runtime_data/epoch169-from-73375639-20261130-v1/HELD_INDEX_ACCESS.json

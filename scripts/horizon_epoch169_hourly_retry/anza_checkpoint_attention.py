@@ -28,7 +28,7 @@ def accepted_receipt(path, sampled_at):
     except FileNotFoundError:
         return False
     return (stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o222
-            and info.st_mtime < sampled_at + 1)
+            and info.st_mtime <= sampled_at)
 
 
 def pending(diagnostic, sample):
@@ -44,7 +44,8 @@ def pending(diagnostic, sample):
             return "Closed interval verified. Prepare and qualify the next snapshot."
         return "Independently verify the closed checkpoint archive."
     if unit == "horizon-qualify-170-from-73834369-ram-20261130-v1.service":
-        if diagnostic.get("closed_comparison") is None:
+        comparison = diagnostic.get("closed_comparison") or {}
+        if Path(comparison.get("path", "")).parent.name != "epoch170-from-73834369-ram-20261130-v1":
             return "Verify the original replay’s exit and closed checkpoint."
         return "Prepare and qualify the next snapshot."
     return "Verify the closed checkpoint and qualify its successor."

@@ -1,5 +1,7 @@
 [Unit]
 Description=Package epoch 169 and verify its indexes when the native build completes
+Wants=horizon-169-package-73375639.service
+RequiresMountsFor=/home/sol /var/lib/jetstreamer/horizon_runtime_data
 
 [Path]
 PathChanged=/var/lib/jetstreamer/horizon_runtime_data/epoch169-from-73375639-20261130-v1/native-build-v1/COMPLETED.json
