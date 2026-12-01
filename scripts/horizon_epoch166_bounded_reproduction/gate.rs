@@ -948,7 +948,8 @@ mod route {
         epoch170_from_73827564,
         epoch170_from_73834369,
         epoch170_from_73841166,
-        epoch170_from_73847915
+        epoch170_from_73847915,
+        epoch170_from_73854775
     ))
 ))]
 mod route {
@@ -1142,6 +1143,16 @@ mod route {
     pub(super) const RUN: &str = "/home/sol/.jetstreamer-private/epoch170-standard-lane-20261109-v1/replacement-local3retry7-20261110-v1/replacement-local3retry10-20261121-v1/metered-hourly-20261124-v1/from-73847915-to-73854775-ram-v1";
     pub(super) const TERMINAL_SLOT: u64 = 73_854_775;
 }
+#[cfg(all(epoch170_continuation, epoch170_from_73854775))]
+mod route {
+    pub(super) const EPOCH: u64 = 170;
+    pub(super) const UNIT: &str = "horizon-qualify-170-from-73854775-ram-20261201-v1.service";
+    pub(super) const ALIAS: &str = "/run/horizon-170-from-73854775-v1";
+    pub(super) const SNAPSHOT: &str =
+        "snapshot-73854775-HrPpPzvc1N9W5e5MFv5Aey5sCzJdkBjMNhYrEyLg1Bvn.tar.zst";
+    pub(super) const RUN: &str = "/home/sol/.jetstreamer-private/epoch170-standard-lane-20261109-v1/replacement-local3retry7-20261110-v1/replacement-local3retry10-20261121-v1/metered-hourly-20261124-v1/from-73854775-to-73861391-ram-v1";
+    pub(super) const TERMINAL_SLOT: u64 = 73_861_391;
+}
 #[cfg(all(
     epoch170_after_floor_hourly,
     any(not(all(epoch170_continuation, epoch170_from_73766969)), epoch170_after_checkpoint_gap)
@@ -1163,7 +1174,8 @@ compile_error!("the post-floor epoch 170 hourly run requires its own continuatio
         epoch170_from_73827564,
         epoch170_from_73834369,
         epoch170_from_73841166,
-        epoch170_from_73847915
+        epoch170_from_73847915,
+        epoch170_from_73854775
     ),
     any(
         not(epoch170_continuation),
@@ -1184,8 +1196,9 @@ compile_error!("the post-floor epoch 170 hourly run requires its own continuatio
         all(epoch170_from_73834369, any(epoch170_from_73773645, epoch170_from_73780397, epoch170_from_73787145, epoch170_from_73794079, epoch170_from_73800728, epoch170_from_73807326, epoch170_from_73814094, epoch170_from_73820715, epoch170_from_73827564)),
         all(epoch170_from_73841166, any(epoch170_from_73773645, epoch170_from_73780397, epoch170_from_73787145, epoch170_from_73794079, epoch170_from_73800728, epoch170_from_73807326, epoch170_from_73814094, epoch170_from_73820715, epoch170_from_73827564, epoch170_from_73834369)),
         all(epoch170_from_73847915, any(epoch170_from_73773645, epoch170_from_73780397, epoch170_from_73787145, epoch170_from_73794079, epoch170_from_73800728, epoch170_from_73807326, epoch170_from_73814094, epoch170_from_73820715, epoch170_from_73827564, epoch170_from_73834369, epoch170_from_73841166)),
+        all(epoch170_from_73854775, any(epoch170_from_73773645, epoch170_from_73780397, epoch170_from_73787145, epoch170_from_73794079, epoch170_from_73800728, epoch170_from_73807326, epoch170_from_73814094, epoch170_from_73820715, epoch170_from_73827564, epoch170_from_73834369, epoch170_from_73841166, epoch170_from_73847915)),
         all(
-            any(epoch170_from_73773645, epoch170_from_73780397, epoch170_from_73787145, epoch170_from_73794079, epoch170_from_73800728, epoch170_from_73807326, epoch170_from_73814094, epoch170_from_73820715, epoch170_from_73827564, epoch170_from_73834369, epoch170_from_73841166, epoch170_from_73847915),
+            any(epoch170_from_73773645, epoch170_from_73780397, epoch170_from_73787145, epoch170_from_73794079, epoch170_from_73800728, epoch170_from_73807326, epoch170_from_73814094, epoch170_from_73820715, epoch170_from_73827564, epoch170_from_73834369, epoch170_from_73841166, epoch170_from_73847915, epoch170_from_73854775),
             any(
                 epoch170_from_73746882,
                 epoch170_from_73760367,
@@ -2239,6 +2252,15 @@ mod tests {
             assert_eq!(args[6], format!("--replay-scratch={RUN}/scratch"));
             assert_eq!(args[7], "--qualification-end-slot=73854775");
         }
+        #[cfg(epoch170_from_73854775)]
+        {
+            assert_eq!(UNIT, "horizon-qualify-170-from-73854775-ram-20261201-v1.service");
+            assert_eq!(args[0], "170");
+            assert_eq!(args[3], "--snapshot-archive=/run/horizon-170-from-73854775-v1/snapshot-73854775-HrPpPzvc1N9W5e5MFv5Aey5sCzJdkBjMNhYrEyLg1Bvn.tar.zst");
+            assert_eq!(args[4], "--epoch-hashes=/run/horizon-170-from-73854775-v1/canonical-hashes.txt");
+            assert_eq!(args[6], format!("--replay-scratch={RUN}/scratch"));
+            assert_eq!(args[7], "--qualification-end-slot=73861391");
+        }
         #[cfg(all(
             epoch170_continuation,
             not(any(
@@ -2256,7 +2278,8 @@ mod tests {
                 epoch170_from_73827564,
                 epoch170_from_73834369,
                 epoch170_from_73841166,
-                epoch170_from_73847915
+                epoch170_from_73847915,
+                epoch170_from_73854775
             ))
         ))]
         {
