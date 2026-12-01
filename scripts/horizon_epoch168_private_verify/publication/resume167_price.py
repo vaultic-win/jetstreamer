@@ -1,4 +1,4 @@
-"""Measure retained HOME obligations for the staged epoch 167 publisher."""
+"""Measure the retained HOME obligations for staged archive publication."""
 from pathlib import Path
 import runpy
 
@@ -26,7 +26,13 @@ def measure_retained(whole, provider, *, epoch, unit):
          and booking["metadata_bytes"] == booking["additional_home"] == META
          and not booking["archive_scratch_bytes"] and not booking["resource_credit_bytes"],
          "different current roster or staged publication allocation")
-    physical = runpy.run_path(str(FUNDING))["compiler_disk"](api, provider, whole)
+    funding = FUNDING
+    for member in api["read"](whole["package"])["members"]:
+        if member["name"] == "compiler_funding_146.py":
+            funding = provider / member["name"]
+            need(api["ref"](funding)["sha256"] == member["sha256"], "changed provider physical model")
+            break
+    physical = runpy.run_path(str(funding))["compiler_disk"](api, provider, whole)
     charged = physical["writes"].get(unit, 0)
     need(charged in (0, META) and physical["required"] >= physical["live_floor"] > 0
          and all(0 <= lane["remaining_cap"] == lane["overlap_growth"] <= lane["cap"] for lane in physical["lanes"])
