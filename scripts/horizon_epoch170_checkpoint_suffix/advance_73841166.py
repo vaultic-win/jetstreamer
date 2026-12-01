@@ -11,8 +11,6 @@ from following_prepare import git, need, read, reference, save
 import receiver_73841166 as observer
 import stage_adjacent_hourly170 as stage
 
-ROUTE = observer.route
-ROOT = ROUTE.ROOT
 PYTHON = ["/usr/bin/python3", "-IB"]
 TURNOVER = HERE.parents[1].with_name("turnover-source-v5")
 ACTION = TURNOVER / "scripts/horizon_epoch170_checkpoint_suffix/stage_73807326.py"
@@ -25,9 +23,9 @@ def command(*argv):
     return json.loads(result.stdout.strip().splitlines()[-1])
 
 
-def find_qualification(scope, provider, owner):
+def find_qualification(scope, provider, owner, observer):
     price = read(reference(Path(provider["path"]).with_name("SOURCE.json")))
-    for path in sorted(ROUTE.PREPARATION.glob("REGISTRATION_*.json"), reverse=True):
+    for path in sorted(observer.route.PREPARATION.glob("REGISTRATION_*.json"), reverse=True):
         pin = reference(path)
         proof = read(pin)
         if (proof["scope"] == scope and proof["previous_writer"] == owner
@@ -37,41 +35,45 @@ def find_qualification(scope, provider, owner):
     return None
 
 
-def latest_fleet():
-    return reference(max(ROOT.parent.glob("root*/ROOT_COMPLETE_OPERATIONAL_FLEET.json"),
+def latest_fleet(root):
+    return reference(max(root.parent.glob("root*/ROOT_COMPLETE_OPERATIONAL_FLEET.json"),
                          key=lambda path: path.stat().st_mtime_ns))
 
 
-def advance():
+def advance(observer=observer, action=ACTION, driver=Path(__file__)):
+    route = observer.route
+    root = route.ROOT
     repo = HERE.parents[1]
     rev = git(repo, "rev-parse", "HEAD").decode().strip()
     git(repo, "merge-base", "--is-ancestor", rev, "origin/account-updates")
-    need(git(repo, "show", rev + ":" + str(Path(__file__).resolve().relative_to(repo))) == Path(__file__).read_bytes(),
-         "unpublished epoch 170 continuation controller")
+    for path in {Path(__file__), driver}:
+        path = path.resolve()
+        need(git(repo, "show", rev + ":" + str(path.relative_to(repo))) == path.read_bytes(),
+             "unpublished epoch 170 continuation source: " + path.name)
     scope = reference(observer.INTERFACE)
-    _, _, price, version, _, owner, active, _ = stage.current(scope["sha256"], ROUTE)
-    package_dir = ROOT / "operator-v1"
+    _, _, price, version, _, owner, active, _ = stage.current(scope["sha256"], route)
+    package_dir = root / "operator-v1"
     ready = read(active["ready"])
     if ready.get(observer.READY) != scope:
-        proof = find_qualification(scope, price, owner)
+        proof = find_qualification(scope, price, owner, observer)
         if proof is None:
             return dict(scope=scope, waiting_for="isolated registration")
         binding = read(proof)
         args = (proof["path"], proof["sha256"])
         def issue(mode, source):
-            return command(*PYTHON, str(ACTION), "--bootstrap-slot", str(ROUTE.SLOTS[0]), mode,
+            return command(*PYTHON, str(action), "--bootstrap-slot", str(route.SLOTS[0]), mode,
                            source["sha256"], owner["sha256"], *args)
         if price == binding["previous_price"]:
             price = issue("price", price)
         writer = issue("writer", price)
         issue("operator", price)
         directory = Path(writer["path"]).parent
-        head = latest_fleet()
+        head = latest_fleet(root)
         proposal = command(*PYTHON, str(directory / "status_cycle.py"), f"--check-v{version+1}-handoff",
                            head["path"], head["sha256"])
         need(proposal["old_owner"] == owner and proposal["package"] == writer and proposal[observer.READY] == scope,
              "different live writer handoff")
-        proposal_ref = save(ROOT / f"V{version+1}_PROPOSED_{head['sha256'][:16]}.json", proposal)
+        proposal_ref = save(root / f"V{version+1}_PROPOSED_{head['sha256'][:16]}.json", proposal)
         cutover = directory / f"cutover{version+1}.py"
         member, = (row for row in read(writer)["members"] if row["name"] == cutover.name)
         need(reference(cutover)["sha256"] == member["sha256"], "changed staged cutover")
