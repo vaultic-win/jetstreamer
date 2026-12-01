@@ -39,7 +39,7 @@ class Route(prior.Route):
     generations = (1634787441443101, 1634787444964134)
     sizes = (2_145_788_486, 2_153_614_174)
     sources = [Path(__file__).resolve(), Path(build.__file__).resolve(), Path(build.intake.__file__).resolve(),
-               *prior.Route.sources]
+               Path(build.recovery.__file__).resolve(), *prior.Route.sources]
     preparation_file, pair, predecessor_custody = PREP, PAIR, CUSTODY
     previous_key, key = prior.KEY, KEY
     previous_account, account = prior.ACCOUNT, ACCOUNT
