@@ -7,4 +7,4 @@ ConditionPathExists=!/var/lib/jetstreamer/horizon_runtime_data/epoch169-from-733
 Type=oneshot
 UMask=0077
 TimeoutStartSec=25min
-ExecStart=/usr/bin/python3 -B -E -s /var/lib/jetstreamer/horizon_runtime_data/epoch169-from-73375639-20261130-v1/launch-controller-source/scripts/horizon_epoch169_hourly_retry/launch169_after_73375639.py
+ExecStart=/usr/bin/python3 -B -E -s /var/lib/jetstreamer/horizon_runtime_data/epoch169-from-73375639-20261130-v1/launch-controller-source-v2/scripts/horizon_epoch169_hourly_retry/launch169_after_73375639.py

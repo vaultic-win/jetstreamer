@@ -83,7 +83,8 @@ def runways(source, contract):
         template = function(before, "original_twelfth_report").split("\n", 1)[1]
         return (before + f"def completed_{route.previous_first - 1}_retry_report(whole, bound):" + previous
                 + "\n\n" + marker + "\n" + next_interval(template, contract) + "\n")
-    return before + f"def completed_{new_bank}_report(whole, bound):" + previous + "\n\n" + marker + next_interval(previous, contract)
+    closed_bank = route.previous_first - 1 if getattr(contract, "after_73375639", False) else new_bank
+    return before + f"def completed_{closed_bank}_report(whole, bound):" + previous + "\n\n" + marker + next_interval(previous, contract)
 
 
 def derive(files, parent_pin, revision, contract):
