@@ -806,6 +806,7 @@ impl RuntimeState {
         );
         if cfg!(any(
             feature = "capped-shrink-candidate",
+            feature = "epoch229-hourly-window-98947808-capped",
             feature = "epoch223-prefix-qualification",
             feature = "epoch227-capped-qualification",
             feature = "epoch228-capped-qualification"
@@ -2106,6 +2107,7 @@ mod tests {
 
     #[cfg(any(
         feature = "capped-shrink-candidate",
+        feature = "epoch229-hourly-window-98947808-capped",
         feature = "epoch223-prefix-qualification",
         feature = "epoch227-capped-qualification",
         feature = "epoch228-capped-qualification"
