@@ -13,9 +13,9 @@ import time
 
 
 BASE = Path('/var/lib/jetstreamer')
-STATE = BASE / 'horizon229-98955115-home-scratch-fixture-v1'
-ROOT = Path('/home/ubuntu/.jetstreamer-private/qualification-229-98955115-home-scratch-fixture-v1')
-UNIT = 'horizon-qualify-229-hourly-98955115-home-scratch-fixture-v1.service'
+STATE = BASE / 'horizon229-98955115-home-scratch-fixture-v2'
+ROOT = Path('/home/ubuntu/.jetstreamer-private/qualification-229-98955115-home-scratch-fixture-v2')
+UNIT = 'horizon-qualify-229-hourly-98955115-home-scratch-fixture-v2.service'
 GUARD = BASE / 'horizon229-98947168-scratch96-guard-v1/guard'
 GUARD_SHA = '12ac337d91cc66e53c1b1038a48205cf161adf21aa7c2734316afdc18bc98da9'
 CAP = 4 << 20
@@ -97,11 +97,12 @@ def child():
     release = json.loads(token.read_bytes())
     assert release['invocation'] == inv and release['ready'] == ready
     exe = ROOT / 'ledger/historical-worker'
-    os.execv(exe, [str(exe), '80'])
+    # The host's coreutils sleep rejects execution under the guard's worker name.
+    os.execv(exe, [str(exe), '-IB', '-c', 'import time; time.sleep(80)'])
 
 
 def sample(plan, stage):
-    unit = f'epoch229-home-scratch-fixture-guard-{stage}-v1'
+    unit = f'epoch229-home-scratch-fixture-guard-{stage}-v2'
     output = run('systemd-run', '--quiet', '--wait', '--pipe', '--collect', f'--unit={unit}',
                  '--property=AllowedCPUs=11', '--property=MemoryMax=256M', '--property=MemorySwapMax=0',
                  '--property=RuntimeMaxSec=20', str(GUARD), plan['path'], '--plan-sha256', plan['sha256'],
@@ -122,6 +123,8 @@ def fixture(fit_path):
     assert fit['schema'] == 'foundation-epoch229-home-scratch-fixture-fit-v1'
     assert 0 <= time.time() - fit['recorded_unix_seconds'] < 90 and fit['admitted'] is True
     assert fit['producer_cpus'] == [0] and fit['guard_cpus'] == [11]
+    this = Path(__file__).resolve(strict=True)
+    assert fit['fixture_source'] == ref(this)
     assert props(UNIT, 'LoadState,ActiveState') == {'LoadState': 'not-found', 'ActiveState': 'inactive'}
     ROOT.mkdir(mode=0o700)
     os.chown(ROOT, 1000, 1000)
@@ -134,11 +137,10 @@ def fixture(fit_path):
     data = STATE / 'projection.bin'
     inert = STATE / 'inert'
     allocate(data, PROJECTION, 0o444)
-    shutil.copyfile('/usr/bin/sleep', inert)
+    shutil.copyfile(sys.executable, inert)
     inert.chmod(0o555)
     receipts = STATE / 'guard-receipts'
     receipts.mkdir(mode=0o700)
-    this = Path(__file__).resolve(strict=True)
     launch = ['systemd-run', '--unit', UNIT, '--uid=1000', '--gid=1000', '--service-type=exec',
               '--property=AllowedCPUs=0', '--property=MemoryMax=512M', '--property=MemorySwapMax=0',
               '--property=RuntimeMaxSec=85', '--property=KillMode=control-group', '--property=LimitFSIZE=16M',
