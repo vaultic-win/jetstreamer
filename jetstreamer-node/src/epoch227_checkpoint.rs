@@ -89,6 +89,7 @@ fn verify_inputs() -> Result<(), String> {
 pub(crate) fn capability() -> Result<serde_json::Value, String> {
     verify_inputs()?;
     let route = compatibility::select_focused_qualification_runtime(BOOTSTRAP + 1..END + 1, true)?;
+    crate::historical_worker_profile(route.descriptor)?;
     let name = route.descriptor.identity.name;
     let worker = route
         .descriptor
