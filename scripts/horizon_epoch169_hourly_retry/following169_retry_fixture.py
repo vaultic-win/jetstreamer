@@ -493,9 +493,13 @@ def run(contract,current,revision):
     exercise_args = dict(proposal=save(scratch / "HANDOFF.json", proposal), pre=active["new"],
                          old_dir=str(Path(active["new"]["program"]).parent), new_dir=str(w),
                          operation_lock=str(shared.LOCK), head=head)
+    exercise_timeout = 120
+    if getattr(contract, "after_73417069", False):
+        exercise_args["cutover_timeout"] = 120
+        exercise_timeout = 180
     cycle = json.loads(subprocess.check_output(
         [sys.executable, "-IB", str(fixture_writer_cutover.THIS), "exercise", str(scratch)],
-        input=json.dumps(exercise_args), text=True, timeout=120,
+        input=json.dumps(exercise_args), text=True, timeout=exercise_timeout,
     ))
     proof=dict(revision=revision,interface=contract.interface,previous=contract.previous,previous_iid=route.previous_iid,
                private_mounts=True,price_parent=parent,writer_parent=owner,writer_package=ready["package"],fleet=head,
