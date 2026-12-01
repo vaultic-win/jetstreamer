@@ -122,10 +122,12 @@ impl Scope {
                 && self.scratch.device != self.home_output.device,
             "invalid producer or split mount bindings"
         );
-        let leaf = if self.unit == "horizon-qualify-229-hourly-compact-transaction-demotion-v1.service" {
-            "qualification-229-hourly-transaction-demotion-v1".into()
-        } else {
-            format!("{root_prefix}{suffix}")
+        let leaf = match self.unit.as_str() {
+            "horizon-qualify-229-hourly-compact-transaction-demotion-v1.service" =>
+                "qualification-229-hourly-transaction-demotion-v1".into(),
+            "horizon-qualify-229-hourly-compact-transaction-demotion-98947808-v1.service" =>
+                "qualification-229-hourly-transaction-demotion-98947808-v1".into(),
+            _ => format!("{root_prefix}{suffix}"),
         };
         Ok(Path::new(HOME).join(".jetstreamer-private").join(leaf))
     }
@@ -914,6 +916,10 @@ mod tests {
         s.unit = "horizon-qualify-229-hourly-compact-transaction-demotion-v1.service".into();
         assert_eq!(s.root().unwrap(), Path::new(HOME)
             .join(".jetstreamer-private/qualification-229-hourly-transaction-demotion-v1"));
+        assert_eq!(s.scratch_bytes(), 72 << 30);
+        s.unit = "horizon-qualify-229-hourly-compact-transaction-demotion-98947808-v1.service".into();
+        assert_eq!(s.root().unwrap(), Path::new(HOME)
+            .join(".jetstreamer-private/qualification-229-hourly-transaction-demotion-98947808-v1"));
         assert_eq!(s.scratch_bytes(), 72 << 30);
         s.unit = "horizon-qualify-229-hourly-compact-transaction-demotion-v2.service".into();
         assert_eq!(s.root().unwrap(), Path::new(HOME)
