@@ -84,7 +84,13 @@ def runways(source, contract):
         return (before + f"def completed_{route.previous_first - 1}_retry_report(whole, bound):" + previous
                 + "\n\n" + marker + "\n" + next_interval(template, contract) + "\n")
     closed_bank = route.previous_first - 1 if getattr(contract, "after_73375639", False) else new_bank
-    return before + f"def completed_{closed_bank}_report(whole, bound):" + previous + "\n\n" + marker + next_interval(previous, contract)
+    report = next_interval(previous, contract)
+    if getattr(contract, "after_73382400", False):
+        closed_bank = route.previous_first - 1
+        former_bank = read(contract.old["previous_interface"])["first_slot"] - 1
+        report = change(report, f"previous = completed_{former_bank}_report(whole,bound)",
+                        f"previous = completed_{closed_bank}_report(whole,bound)")
+    return before + f"def completed_{closed_bank}_report(whole, bound):" + previous + "\n\n" + marker + report
 
 
 def derive(files, parent_pin, revision, contract):
