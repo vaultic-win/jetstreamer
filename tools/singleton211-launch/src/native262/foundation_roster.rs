@@ -7,6 +7,7 @@ mod cohort_drain;
 mod delivery226;
 use crate::delivery226_stage as staged226;
 mod delivery252;
+mod delivery258;
 mod delivery260;
 mod delivery262;
 mod focused;
@@ -208,6 +209,7 @@ enum Quote {
     Delivery261(Bound),
     Delivery260(Bound),
     Delivery262(Bound),
+    Delivery258(Bound),
     Bootstrap263(Bound),
     Restore263(Bound),
     AdjacentIntake230(Bound),
@@ -1016,6 +1018,7 @@ fn delivery_261_preparation() -> Result<Bound> {
 fn live_delivery(n: &mut Native, epoch: u64, staged_226: bool) -> Result<(Bound, Value, u64, u64)> {
     let (unit, reference) = match epoch {
         226 => (delivery226::unit(staged_226), delivery226::claim(staged_226)?),
+        258 => (delivery258::UNIT, delivery258::claim()?),
         252 => (
             delivery252::UPLOADER,
             Bound::new(delivery252::CLAIM, hash(Path::new(delivery252::CLAIM))?),
@@ -1027,6 +1030,7 @@ fn live_delivery(n: &mut Native, epoch: u64, staged_226: bool) -> Result<(Bound,
     };
     let (cpu, memory_cap) = match epoch {
         226 => (delivery226::CPU, delivery226::MEMORY),
+        258 => (delivery258::CPUS, delivery258::MEMORY),
         260 => (delivery260::CPUS, delivery260::MEMORY),
         262 => (delivery262::CPUS, delivery262::MEMORY),
         _ => ("24-31", UPLOAD_261_MEMORY),
@@ -1070,6 +1074,7 @@ fn live_delivery(n: &mut Native, epoch: u64, staged_226: bool) -> Result<(Bound,
             && booked_fit["capacity"]["fits"] == true
             && (match epoch {
                 226 => delivery226::booked(&booking, &booked_fit, &launch, staged_226)?,
+                258 => delivery258::booked(&booking, &booked_fit, &launch)?,
                 260 => delivery260::booked(&booking, &booked_fit, &launch)?,
                 262 => delivery262::booked(&booking, &booked_fit, &launch)?,
                 _ => {
@@ -1596,7 +1601,7 @@ fn fleet_roster<'a>(
     let mut observed_replays = BTreeSet::new();
     for row in rows {
         let epoch = num(row, "epoch")?;
-        if matches!(epoch, 226 | 252 | 260 | 261 | 262) && row["phase"] == "upload-readback" {
+        if matches!(epoch, 226 | 252 | 258 | 260 | 261 | 262) && row["phase"] == "upload-readback" {
             let (_, owner, _, _) = deliveries
                 .get(&epoch)
                 .with_context(|| format!("unbooked epoch {epoch} delivery in fleet"))?;
@@ -2406,6 +2411,16 @@ fn measure(
         released_replays.insert(261, REPLAY_261);
     }
     let before = listed_owners(n)?;
+    let delivery_258 = matches!(&quote, Some(Quote::Delivery258(_)));
+    let closed_delivery258 = if delivery_258 || before.contains(delivery258::UNIT) {
+        ensure!(!before.contains(replay258::UNIT), "epoch 258 delivery overlaps replay");
+        Some(delivery258::input(n)?)
+    } else {
+        None
+    };
+    if let Some(Quote::Delivery258(handoff)) = &quote {
+        ensure!(closed_delivery258.as_ref() == Some(handoff), "epoch 258 handoff changed");
+    }
     let delivery_260 = matches!(&quote, Some(Quote::Delivery260(_)));
     let closed_replay260 = if delivery_260 || before.contains(delivery260::UNIT) {
         ensure!(
@@ -2607,6 +2622,7 @@ fn measure(
             delivery_252,
             closed_replay252.is_some(),
         ),
+        (258, delivery258::UNIT, delivery_258, closed_delivery258.is_some()),
         (260, delivery260::UNIT, delivery_260, closed_replay260.is_some()),
         (261, UPLOAD_261, delivery_261, closed_replay.is_some()),
         (
@@ -2632,6 +2648,7 @@ fn measure(
         Some(Quote::Demotion229(..)) => 229,
         Some(Quote::Holding288(_) | Quote::Accounts288(_) | Quote::Stream288(_) | Quote::TailBootstrap288(_) | Quote::TailReplay288(_)) => 288,
         Some(Quote::Delivery252) => 252,
+        Some(Quote::Delivery258(_)) => 258,
         Some(Quote::Delivery261(_)) => 261,
         Some(Quote::Delivery260(_) | Quote::Holding260(..)) => 260,
         Some(Quote::Delivery262(_)) => 262,
@@ -2735,7 +2752,7 @@ fn measure(
             if !before.contains(unit)
                 && let Some(index) = rows.iter().position(|row| row["producer"]["Id"] == unit)
             {
-                let proof = scope.closed(n, &rows[index])?;
+                let proof = scope.closed(n, Some(&rows[index]))?;
                 closed_cohorts.push((scope, rows.remove(index), proof));
             }
         }
@@ -3032,6 +3049,7 @@ fn measure(
         },
         256 => replay256::CPUS,
         258 if matches!(&quote, Some(Quote::FullReplay(_))) => replay258::CPUS,
+        258 if delivery_258 => delivery258::CPUS,
         258 => RESTORE_258.cpus,
         260 if delivery_260 => delivery260::CPUS,
         260 if matches!(&quote, Some(Quote::Holding260(..))) => holding260::CPUS,
@@ -3068,6 +3086,7 @@ fn measure(
     let delivery_226_exclusive = units::parse_cpu_list(delivery226::EXCLUSIVE)?;
     let delivery_260_exclusive = units::parse_cpu_list(delivery260::EXCLUSIVE)?;
     let delivery_262_exclusive = units::parse_cpu_list(delivery262::EXCLUSIVE)?;
+    let delivery_258_exclusive = units::parse_cpu_list(delivery258::EXCLUSIVE)?;
     let holding_exclusive = units::parse_cpu_list(holding288::EXCLUSIVE)?;
     let stream_288_exclusive = units::parse_cpu_list(holding288::stream::EXCLUSIVE)?;
     let holding_226_exclusive = units::parse_cpu_list(holding226::EXCLUSIVE)?;
@@ -3112,6 +3131,10 @@ fn measure(
         Some(Quote::Delivery262(_)) => {
             replay296::verify_cpu_group(delivery262::CPUS, &delivery_262_exclusive)?;
             &delivery_262_exclusive
+        }
+        Some(Quote::Delivery258(_)) => {
+            replay296::verify_cpu_group(delivery258::CPUS, &delivery_258_exclusive)?;
+            &delivery_258_exclusive
         }
         Some(Quote::Holding226(..)) => {
             replay296::verify_cpu_group(holding226::CPUS, &holding_226_exclusive)?;
@@ -3314,6 +3337,13 @@ fn measure(
             ensure!(
                 exclusive.is_disjoint(&delivery_262_exclusive),
                 "epoch {epoch} overlaps epoch 262 upload physical cores"
+            );
+        }
+        if *delivery_epoch == 258 {
+            replay296::verify_cpu_group(delivery258::CPUS, &delivery_258_exclusive)?;
+            ensure!(
+                exclusive.is_disjoint(&delivery_258_exclusive),
+                "epoch {epoch} overlaps epoch 258 upload physical cores"
             );
         }
         recorded.insert(unit.to_owned(), (owner.clone(), *memory, *ticks));
@@ -3531,9 +3561,12 @@ fn measure(
     }
     for (scope, row, proof) in &closed_cohorts {
         ensure!(
-            scope.closed(n, row)? == *proof,
+            scope.closed(n, Some(row))? == *proof,
             "epoch {} terminal changed during roster binding", scope.registration.epoch
         );
+    }
+    if let Some(closed) = &closed_delivery258 {
+        ensure!(&delivery258::input(n)? == closed, "epoch 258 delivery handoff changed during fit");
     }
     if closed_230.is_some() {
         ensure!(
@@ -3659,6 +3692,7 @@ fn measure(
         })?;
     let delivery_226_disk = active_deliveries.get(&226).map_or(0, |_| delivery226::RECEIPTS);
     let delivery_252_disk = active_deliveries.get(&252).map_or(0, |_| UPLOAD_261_DISK);
+    let delivery_258_disk = active_deliveries.get(&258).map_or(0, |_| delivery258::RECEIPTS);
     let delivery_260_disk = active_deliveries.get(&260).map_or(0, |_| delivery260::RECEIPTS);
     let delivery_261_disk = active_deliveries.get(&261).map_or(0, |_| UPLOAD_261_DISK);
     let delivery_262_disk = active_deliveries.get(&262).map_or(0, |_| delivery262::RECEIPTS);
@@ -3702,7 +3736,7 @@ fn measure(
             capacity::add(disk_floor, non_guard_disk)?,
             capacity::add(
                 capacity::add(
-                    capacity::add(delivery_226_disk, delivery_252_disk)?,
+                    capacity::add(capacity::add(delivery_226_disk, delivery_252_disk)?, delivery_258_disk)?,
                     capacity::add(delivery_260_disk, capacity::add(delivery_261_disk, delivery_262_disk)?)?,
                 )?,
                 capacity::add(
@@ -3756,6 +3790,7 @@ fn measure(
         ),
         Some(Quote::Delivery260(_)) => (delivery260::RECEIPTS, delivery260::MEMORY),
         Some(Quote::Delivery262(_)) => (delivery262::RECEIPTS, delivery262::MEMORY),
+        Some(Quote::Delivery258(_)) => (delivery258::RECEIPTS, delivery258::MEMORY),
         Some(Quote::NextIntake266(_)) => (
             capacity::add(NEXT_266_PAYLOAD, BOOTSTRAP_COPY_OVERHEAD)?,
             BOOTSTRAP_COPY_MEMORY,
@@ -3948,6 +3983,7 @@ fn measure(
         260 if delivery_260 => delivery260::SCHEMA,
         260 if matches!(&quote, Some(Quote::Holding260(..))) => holding260::SCHEMA,
         262 if matches!(&quote, Some(Quote::Delivery262(_))) => delivery262::SCHEMA,
+        258 if delivery_258 => delivery258::SCHEMA,
         288 if matches!(&quote, Some(Quote::Accounts288(_))) => holding288::ACCOUNTS_ROSTER_SCHEMA,
         288 if matches!(&quote, Some(Quote::Stream288(_))) => holding288::stream::SCHEMA,
         288 if tail_bootstrap_288 => "foundation-epoch288-tail-bootstrap-intake-roster-binding-v1",
@@ -4089,6 +4125,12 @@ fn measure(
     }
     for (scope, _, proof) in &closed_cohorts {
         evidence[format!("closed_replay_{}", scope.registration.epoch)] = json!(proof);
+    }
+    if let Some((claim, _, _, _)) = active_deliveries.get(&258) {
+        evidence["active_delivery_258_claim"] = json!(claim);
+    }
+    if let Some(Quote::Delivery258(handoff)) = &quote {
+        evidence["delivery_quote"] = delivery258::quote(handoff)?;
     }
     if let Some(candidate) = &private_141 {
         evidence["private_interval_141_candidate"] = candidate.inputs.clone();
@@ -4766,6 +4808,7 @@ pub fn run() -> Result<()> {
                         | "--delivery261-quote"
                         | "--delivery260-quote"
                         | "--delivery262-quote"
+                        | "--delivery258-quote"
                         | "--replay296-quote"
                         | "--focused230-quote"
                         | "--hourly230-quote"
@@ -4992,6 +5035,8 @@ pub fn run() -> Result<()> {
         }
         Some(flag) if flag == "--delivery262-quote" => delivery262::handoff()
             .and_then(|proof| measure(&mut native, None, Some(Quote::Delivery262(proof)))),
+        Some(flag) if flag == "--delivery258-quote" => delivery258::input(&mut native)
+            .and_then(|proof| measure(&mut native, None, Some(Quote::Delivery258(proof)))),
         Some(flag) if flag == "--replay296-quote" => replay_296_quote(&mut native)
             .and_then(|quote| measure(&mut native, None, Some(Quote::Replay296(quote)))),
         Some(flag) if flag == "--restore263-quote" => restore263::preparation()

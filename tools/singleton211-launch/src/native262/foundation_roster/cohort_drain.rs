@@ -7,12 +7,14 @@ const COLLECTOR: (&str, &str) = (
 );
 const TERMINALS: &str = "/var/lib/jetstreamer/horizon258-263-cohort-terminal-v1";
 
+pub(super) const EPOCH258: Scope = Scope {
+    registration: replay258::REGISTRATION,
+    registration_sha: "53fca65d6996201c2a4b49b8897ccd7bcdc58454e7633af076569889af728535",
+    guard: replay258::GUARD,
+};
+
 pub(super) const SCOPES: [Scope; 2] = [
-    Scope {
-        registration: replay258::REGISTRATION,
-        registration_sha: "53fca65d6996201c2a4b49b8897ccd7bcdc58454e7633af076569889af728535",
-        guard: replay258::GUARD,
-    },
+    EPOCH258,
     Scope {
         registration: replay263::REGISTRATION,
         registration_sha: "f41dec373f91e90256cd7462ad9fc35b1de1b2ff42411cbdd8ae4cba456b6086",
@@ -27,7 +29,7 @@ pub(super) struct Scope {
 }
 
 impl Scope {
-    pub(super) fn closed(&self, n: &mut Native, row: &Value) -> Result<Bound> {
+    pub(super) fn closed(&self, n: &mut Native, sample: Option<&Value>) -> Result<Bound> {
         let epoch = self.registration.epoch;
         let unit = self.registration.unit;
         let path = Path::new(TERMINALS).join(format!("epoch-{epoch}-completion.json"));
@@ -39,23 +41,28 @@ impl Scope {
         let body = proof.sealed()?;
         let registration = Bound::new(self.registration.receipt.0, self.registration_sha);
         let registered = registration.sealed()?;
-        let owner = &row["producer"];
         let invocation = text(&registered, "invocation_id")?;
+        if let Some(row) = sample {
+            let owner = &row["producer"];
+            ensure!(
+                row["epoch"] == epoch
+                    && row["phase"] == "replay"
+                    && owner["Id"] == unit
+                    && owner["InvocationID"] == invocation
+                    && owner["MainPID"] == registered["main_pid"].to_string()
+                    && owner["ControlGroup"] == format!("/system.slice/{unit}"),
+                "epoch {epoch} drain does not match the sampled replay invocation"
+            );
+        }
         ensure!(
-            row["epoch"] == epoch
-                && row["phase"] == "replay"
-                && owner["Id"] == unit
-                && owner["InvocationID"] == invocation
-                && owner["MainPID"] == registered["main_pid"].to_string()
-                && owner["ControlGroup"] == format!("/system.slice/{unit}")
-                && body["schema"] == format!("foundation-epoch{epoch}-committed-guard-drain-v1")
+            body["schema"] == format!("foundation-epoch{epoch}-committed-guard-drain-v1")
                 && body["epoch"] == epoch
                 && body["producer"] == unit
                 && body["invocation_id"] == invocation
                 && body["registration"] == json!(registration)
                 && body["capacity_released"] == true
                 && body["publication_authorized"] == false,
-            "epoch {epoch} drain does not match the sampled replay invocation"
+            "epoch {epoch} drain does not match the original replay invocation"
         );
         let timer_unit = format!("{}.timer", self.guard);
         let guard_unit = format!("{}.service", self.guard);
