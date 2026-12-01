@@ -191,8 +191,8 @@ pub(super) const FOURTH_98944218: Scope = Scope {
 };
 pub(super) const SCRATCH96_FLAG: &str = "--demotion229-window-98947808-scratch96-quote";
 pub(super) const SCRATCH96_CONTROLLER: &str = "qa-229-hourly-98944218-scratch96-controller-v1.service";
-const SCRATCH96_PARENT_SOURCE: &str = "13d63378e9d41aa9b4792421a14a4dbc3bbf3400";
-const SCRATCH96_GUARD_SOURCE: &str = "171fc167f8e943e0c3ef409cf3bd2a880ca87c30";
+const SCRATCH96_PARENT_SOURCE: &str = "4c2693ae1c97aa3aa3ecf3de842d835367472d96";
+const SCRATCH96_GUARD_SOURCE: &str = "4c2693ae1c97aa3aa3ecf3de842d835367472d96";
 const CORRECTED_WORKER: &str = "a3afca0a82dcb5f0ab0f189d157731229310979fd6b49d0381a5a073fb711f1c";
 const SCRATCH96_TRIP: u64 = 94 << 30;
 pub(super) const SCRATCH96: Scope = Scope {
