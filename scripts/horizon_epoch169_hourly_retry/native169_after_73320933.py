@@ -25,11 +25,12 @@ PREVIOUS_NATIVE = "315e1251c9e1fbc8d451be548a3e583ab6450ef125fbc97b4441ccc836400
 PREVIOUS_OPERATOR = "2bc05a08bf5b89f54d165ce394905a03fdd3c7d66b9a420e6e7612eab83de7fd"
 
 
-def source_plan(route=None):
+def source_plan(route=None, *, template_root=None, closed=False):
     route = route or sys.modules[__name__]
     intake, source, revision = route.intake, route.SOURCE, route.REV
     boot, old_boot = intake.FIRST - 1, intake.predecessor.FIRST - 1
-    prior = {"path": str(intake.PREV / "native-build-v1/COMPLETED.json"),
+    previous_root = template_root or intake.PREV
+    prior = {"path": str(previous_root / "native-build-v1/COMPLETED.json"),
              "sha256": route.PREVIOUS_NATIVE}
     summary = read(prior)
     completed = read(summary["build"])
@@ -52,7 +53,8 @@ def source_plan(route=None):
     need(sum(f"epoch169_from_{boot}" in row for row in commands) == 2
          and sum(f'feature="epoch169-from-{boot}"' in row for row in commands) == 2,
          "missing gate or guard feature in test or release")
-    pair = {"path": str(intake.P / "PREFETCH_PAIR.json"), "sha256": route.PAIR}
+    pair_name = "CHECKPOINT_PAIR.json" if closed else "PREFETCH_PAIR.json"
+    pair = {"path": str(intake.P / pair_name), "sha256": route.PAIR}
     data = read(pair)
     need((data["first"], data["last"], data["positions"]) == (intake.FIRST, intake.LAST, intake.LAST-boot),
          "different epoch 169 interval")
@@ -61,32 +63,34 @@ def source_plan(route=None):
                 checkpoint_pair=pair, next_native_build=dict(recipe, source_hashes=hashes, command_argv=commands))
 
 
-def install(route=None):
+def install(route=None, *, template_root=None, closed=False):
     route = route or sys.modules[__name__]
     intake = route.intake
-    plan = source_plan(route)
+    plan = source_plan(route, template_root=template_root, closed=closed)
     api = runpy.run_path(str(route.STAGE / "stage.py"))
     pair, custody, witness, _ = api["inputs"]()
+    custody_name = "PREDECESSOR_CUSTODY.json" if closed else "PREFETCH_PREDECESSOR.json"
     need(api["package"](route.STAGE) == plan["input_operator"]
-         and reference(intake.P / "PREFETCH_PREDECESSOR.json")["sha256"] == route.CUSTODY, "different custody")
+         and reference(intake.P / custody_name)["sha256"] == route.CUSTODY, "different custody")
     phases = {}
     for name in ("fixture", "terminal", "bootstrap"):
         pin = reference(intake.P / (name.upper() + "_READ_COMPLETE.json"))
         need(api["confirm"](name, read(pin)["intent"], pair, witness) == pin, "different completed " + name)
         phases[name] = pin["sha256"]
-    old_operator = intake.PREV / "native-build-operator-v1"
+    old_operator = (template_root or intake.PREV) / "native-build-operator-v1"
     intake.prior.package({"path": str(old_operator / "deployment-seal-receipt.json"),
                           "sha256": route.PREVIOUS_OPERATOR})
     body = intake.prior.json_bytes(plan)
     settings = intake.P / "NATIVE_SOURCE_FIXTURE.json"
     pin = intake.prior.pin_bytes(settings, body)
     values = {"BASE": f"Path({str(intake.ROOT)!r})", "PRIVATE": f"Path({str(intake.P)!r})",
-              "SOURCE": f"Path({str(route.SOURCE)!r})", "STAGE": "BASE/'input-prefetch-v3'",
+              "SOURCE": f"Path({str(route.SOURCE)!r})", "STAGE": f"BASE/{route.STAGE.name!r}",
               "PLAN": repr(pin), "INPUT_SHA": repr(route.INPUT_SEAL), "NATIVE_REV": repr(route.REV),
               "UNIT_PREFIX": repr(f"horizon-169-from-{intake.FIRST-1}-native-"), "PHASES": repr(phases)}
     code = previous.operator_source((old_operator / "native.py").read_text(), values)
-    need("record['checkpoint_pair']==ref(PRIVATE/'PREFETCH_PAIR.json')" in code,
-         "wrong checkpoint fixture input")
+    pair_check = "record['checkpoint_pair']==ref(PRIVATE/'PREFETCH_PAIR.json')"
+    need(code.count(pair_check) == 1, "wrong checkpoint fixture input")
+    code = code.replace(pair_check, pair_check.replace("PREFETCH_PAIR.json", Path(plan["checkpoint_pair"]["path"]).name))
     old = "return margin, bool(q['fits'] and min(margin.values())>=0)"
     physical = "return margin, bool(room['physical'] and min(margin.values())>=0)"
     need(code.count(old) + code.count(physical) == 1, "unexpected prior native build admission")
