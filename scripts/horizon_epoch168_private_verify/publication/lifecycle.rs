@@ -132,8 +132,6 @@ pub(super) fn owner() -> Result<Value> {
             .unwrap_or(&cmd)
             .split(|b| *b == 0)
             .collect();
-        let uploader =
-            Path::new(RT).join("epoch168-current-anza-reader-20261127-v1/jetstreamer-r2");
         let op = root().join(TOOLS).join(BINARY);
         let same = |p: &Path| -> Result<bool> {
             let m = fs::metadata(p)?;
@@ -153,6 +151,18 @@ pub(super) fn owner() -> Result<Value> {
         }
         let act = latest_actor.context("unbound native uploader")?;
         let m = act.json()?;
+        #[cfg(publication_epoch172_reader_gate)]
+        let uploader = {
+            let expected = replacement_uploader()?;
+            ensure!(
+                reference(&m, "uploader")? == expected,
+                "different replacement uploader recorded by native entry"
+            );
+            expected.path
+        };
+        #[cfg(not(publication_epoch172_reader_gate))]
+        let uploader =
+            Path::new(RT).join("epoch168-current-anza-reader-20261127-v1/jetstreamer-r2");
         let expected = ad["arguments"]
             .as_array()
             .context("native argv")?
