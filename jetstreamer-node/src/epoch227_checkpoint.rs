@@ -2,12 +2,10 @@
 
 use std::{env, fs, os::unix::fs::MetadataExt, path::Path};
 
+use jetstreamer_node::segment_manifest::sha256_hex_string;
 use solana_hash::Hash;
 
-use crate::{
-    compatibility, historical, historical::HistoricalCheckpoint,
-    segment_manifest::sha256_hex_string,
-};
+use crate::{compatibility, historical, historical::HistoricalCheckpoint};
 
 pub(crate) const CAPABILITY_ARG: &str = "--epoch227-98095759-capability";
 const BOOTSTRAP: u64 = 98_063_464;
