@@ -41,6 +41,8 @@ epoch229-called-program-demotion = ["solana-program/epoch230-called-program-demo
 # Demote only the invoked Token program in the exact signed hourly-boundary transaction.
 epoch229-hourly-transaction-demotion = ["solana-program/epoch229-hourly-transaction-demotion"]
 epoch229-hourly-window-98947808 = ["epoch229-hourly-transaction-demotion"]
+# Private observation of the vote boundary on the exact hourly worker.
+epoch229-hourly-window-98947808-trace = ["epoch229-hourly-window-98947808", "solana-runtime/epoch229-bank-trace"]
 # Private epoch 230 replay through its independently verified hourly root.
 epoch230-called-program-demotion = ["solana-program/epoch230-called-program-demotion"]
 # Repeat the later vote-boundary failure with the same activation-gated rule.
