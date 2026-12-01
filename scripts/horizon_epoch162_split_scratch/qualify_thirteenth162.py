@@ -58,8 +58,10 @@ def prices(model, issuer, incumbent169, c):
     price = quote(model)
     need(price["fits"] and price["guard_floor"] == price["physical_disk"]["inventory"]["minimum"],
          "live physical price does not fund the next bounded 162 interval")
+    # Each geometry call reads fresh sibling guard samples. The live growth
+    # allowance can shrink as those siblings allocate their booked bytes.
     checks = dict(no_unregistered_producer=refusal(lambda: quote(model,proposal=False),"unbooked "+c.name),
-                  insufficient_home=not quote(model,home=price["required_home"]-1)["fits"],
+                  insufficient_home=not quote(model,home=price["guard_floor"]-1)["fits"],
                   insufficient_ram=not quote(model,ram=price["required_ram"]-1)["fits"])
     foreign=deepcopy(model)
     foreign[c.previous+"_162_accounting"]["owner"]["invocation_id"]="0"*32
@@ -78,7 +80,8 @@ def prices(model, issuer, incumbent169, c):
     confirm = runpy.run_path(str(folder / "fifth162_gate_census.py"))["current_release"]
     confirm(launcher["l"], dict(fleet=model["fleet"],whole_roster=model,peers={"169":incumbent169}))
     checks["current_169_borrower"] = True
-    need(all(checks.values()), "incomplete checkpoint refusal or native checks")
+    failed = [name for name, passed in checks.items() if not passed]
+    need(not failed, "incomplete checkpoint refusal or native checks: " + ", ".join(failed))
     return price, price, dict(plan=native["guard_plan"], separate_native_fixture=True), checks
 
 
