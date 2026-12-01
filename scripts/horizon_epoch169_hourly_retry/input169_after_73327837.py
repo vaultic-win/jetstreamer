@@ -43,9 +43,15 @@ def readers(pair, custody, names, live, route=None, *, template_root=None, accou
     package = handoff["operator"]
     if not live:
         need(package == route.OPERATOR, "different preceding closed input operator")
+    replacement = None if live else getattr(route, "CLOSED_TEMPLATE", None)
+    if replacement:
+        need(Path(replacement["path"]).parent == template_root / "input-operator-v2",
+             "different reviewed closed input template")
+        package = replacement
     prior.package(package)
     folder = Path(package["path"]).parent
-    need(folder == template_root / ("input-prefetch-v3" if live else "input-operator-v1"),
+    source_dir = "input-prefetch-v3" if live else "input-operator-v2" if replacement else "input-operator-v1"
+    need(folder == template_root / source_dir,
          "different preceding input operator path")
     before, after = read(handoff["pair"]), read(pair)
     need(before["first"] == old.FIRST and before["last"] == old.LAST == route.FIRST - 1
@@ -70,6 +76,10 @@ def readers(pair, custody, names, live, route=None, *, template_root=None, accou
         slot_expression(before): slot_expression(after),
         f"{before['terminal']['size']:_}": f"{after['terminal']['size']:_}",
     }
+    if replacement:
+        stage["OP = ROOT/'input-operator-v2'"] = "OP = ROOT/'input-operator-v1'"
+        stage[old.ROOT.name] = route.ROOT.name
+        stage[old.P.name] = stream[old.P.name] = route.P.name
     return {"stage.py": rewrite((folder / "stage.py").read_text(), stage),
             "stream.py": rewrite((folder / "stream.py").read_text(), stream)}
 
