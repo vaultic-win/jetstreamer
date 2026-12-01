@@ -12,6 +12,7 @@ struct Scope {
     last_slot: u64,
 }
 
+const SCRATCH96_SCHEMA: &str = "foundation-epoch229-hourly-demotion-roster-v11";
 const SCOPES: &[Scope] = &[
     Scope {
         unit: "horizon-qualify-229-hourly-compact-transaction-demotion-v1.service",
@@ -103,6 +104,22 @@ const SCOPES: &[Scope] = &[
         roster_schema: "foundation-epoch229-hourly-demotion-roster-v10",
         last_slot: 98_947_808,
     },
+    Scope {
+        unit: "horizon-qualify-229-hourly-compact-transaction-demotion-98944218-scratch96-v1.service",
+        state: "/var/lib/jetstreamer/horizon229-98944218-scratch96-production-v1",
+        root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-compact-transaction-demotion-98944218-scratch96-v1",
+        node_sha: match option_env!("JETSTREAMER_EPOCH229_SCRATCH96_NODE_SHA256") {
+            Some(sha) => sha,
+            None => "",
+        },
+        worker_sha: "a3afca0a82dcb5f0ab0f189d157731229310979fd6b49d0381a5a073fb711f1c",
+        source_sha: match option_env!("JETSTREAMER_EPOCH229_SCRATCH96_SCOPE_SHA256") {
+            Some(sha) => sha,
+            None => "",
+        },
+        roster_schema: SCRATCH96_SCHEMA,
+        last_slot: 98_947_808,
+    },
 ];
 const KIND: &str = "epoch229-private-hourly-transaction-demotion";
 const PRIOR_WORKER_SHA: &str = "3132a364e2c83c7afec341a9a162d36a18d4668837d4d7156db0d79198fbd691";
@@ -163,8 +180,29 @@ pub(super) fn validate(claim: &DiagnosticClaim, receipt: &Value) -> Result<()> {
         "foundation-epoch229-hourly-demotion-roster-v6" | "foundation-epoch229-hourly-demotion-roster-v7"
         | "foundation-epoch229-hourly-demotion-roster-v8"
         | "foundation-epoch229-hourly-demotion-roster-v9"
-        | "foundation-epoch229-hourly-demotion-roster-v10");
+        | "foundation-epoch229-hourly-demotion-roster-v10" | SCRATCH96_SCHEMA);
     let frozen_trace = bank_capture || scope.roster_schema == "foundation-epoch229-hourly-demotion-roster-v4";
+    if scope.roster_schema == SCRATCH96_SCHEMA {
+        let quote = &roster["epoch229_hourly_demotion_quote"];
+        let split = &guard["epoch227_split_storage"];
+        ensure!(
+            [scope.source_sha, scope.node_sha].iter().all(|sha| sha.len() == 64
+                && sha.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()))
+                && quote["producer_memory_bytes"] == 128u64 << 30
+                && quote["guard_memory_bytes"] == 1u64 << 30
+                && quote["launcher_memory_bytes"] == 512u64 << 20
+                && quote["tmpfs_bytes_inside_producer_cgroup"] == 96u64 << 30
+                && quote["maximum_scratch_used_bytes"] == 94u64 << 30
+                && quote["maximum_swap_bytes"] == 0
+                && quote["producer_cpus"] == serde_json::json!([0, 1, 2, 3, 4, 5, 7, 12])
+                && quote["guard_cpu"] == 11
+                && roster["capacity"]["candidate_total_memory_bytes"] == (129u64 << 30) + (512u64 << 20)
+                && roster["capacity"]["candidate_disk_bytes"] == (4u64 << 30) + (80u64 << 20)
+                && split["maximum_scratch_used_bytes"] == quote["maximum_scratch_used_bytes"]
+                && sample["epoch227_split_storage"]["binding"] == *split,
+            "epoch 229 scratch96 build pins, admission or guard geometry changed"
+        );
+    }
     ensure!(
         profile["source"]["sha256"] == scope.source_sha
             && profile["node"] == source["node"]
