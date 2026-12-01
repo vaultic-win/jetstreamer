@@ -20,6 +20,7 @@ UNIT = launch.UNIT
 STOP_INTENT = launch.DATA / "CAR_TRANSPORT_STOP_INTENT.json"
 STOP_COMPLETE = launch.DATA / "CAR_TRANSPORT_STOP_COMPLETE.json"
 QUARANTINE = launch.DATA / f"stalled-car-{IID}"
+UNIT_STOPPED = "9d1aaa27d60140bd96365438aad20286"
 
 
 def published():
@@ -72,7 +73,8 @@ def stop():
     rows = launch.command("/usr/bin/journalctl", "-q", "--no-pager", "-o", "json", "_PID=1", "_UID=0",
                           f"UNIT={UNIT}", f"INVOCATION_ID={IID}", timeout=20)
     events = [json.loads(line) for line in rows.splitlines()]
-    need(events and all(row["INVOCATION_ID"] == IID and row["UNIT"] == UNIT for row in events),
+    need(all(row["INVOCATION_ID"] == IID and row["UNIT"] == UNIT for row in events)
+         and sum(row.get("MESSAGE_ID") == UNIT_STOPPED for row in events) == 1,
          "missing exact PID 1 record for stopped epoch 147")
     return save(STOP_COMPLETE, dict(intent=reference(STOP_INTENT), manager=state, events=events))
 
