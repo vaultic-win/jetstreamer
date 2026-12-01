@@ -27,7 +27,7 @@ ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-229-hourly-transact
 UNIT = "horizon-qualify-229-hourly-compact-transaction-demotion-v1.service"
 GUARD = "horizon-229-hourly-transaction-demotion-protective-v1"
 LOCK = BASE / "horizon-seven-publication-controller-v222/cycle.lock"
-SUPERVISOR = "qa-229-hourly-demotion-controller-v1.service"
+SUPERVISOR = "qa-229-hourly-demotion-controller-v2.service"
 BOOTSTRAP, FIRST, LAST = 98939266, 98939267, 98940235
 KIND = "epoch229-private-hourly-transaction-demotion"
 SCRATCH = 72 << 30
@@ -413,8 +413,11 @@ def launch(roster_image):
         assert quote["unit"] == UNIT and quote["run_root"] == str(ROOT)
         assert quote["producer_memory_bytes"] == MEMORY and quote["tmpfs_bytes_inside_producer_cgroup"] == SCRATCH
         assert quote["producer_cpus"] == [0, 1, 2, 3, 4, 5, 7, 12] and quote["guard_cpu"] == 11
-        for key in ("node", "guard", "guard_acceptance", "issuer", "native_acceptance"):
-            assert quote["inputs"][key] == profile[key]
+        for key in ("node", "guard", "guard_acceptance", "native_acceptance"):
+            assert quote["inputs"][key] == profile[key], key
+        earlier_issuer = quote["inputs"]["issuer"]
+        assert ref(Path(earlier_issuer["path"])) == earlier_issuer
+        assert earlier_issuer["sha256"] == profile["issuer"]["sha256"], "startup issuer bytes differ"
         assert profile["source"] == quote["inputs"]["scope"]
         assert profile["worker"]["sha256"] == quote["inputs"]["worker"]["sha256"]
         assert quote["historical_trace"] is False and profile["historical_trace"] is False
