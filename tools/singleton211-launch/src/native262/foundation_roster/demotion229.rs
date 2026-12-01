@@ -191,8 +191,8 @@ pub(super) const FOURTH_98944218: Scope = Scope {
 };
 pub(super) const SCRATCH96_FLAG: &str = "--demotion229-window-98947808-boundary-quote";
 pub(super) const SCRATCH96_CONTROLLER: &str = "qa-229-hourly-98947168-scratch96-controller-v1.service";
-const SCRATCH96_PARENT_SOURCE: &str = "9457af26f4976260778960db5079096c98891e03";
-const SCRATCH96_GUARD_SOURCE: &str = "9457af26f4976260778960db5079096c98891e03";
+const SCRATCH96_PARENT_SOURCE: &str = "87768631119364a1b9f7895b21b6a3897dc545ee";
+const SCRATCH96_GUARD_SOURCE: &str = "87768631119364a1b9f7895b21b6a3897dc545ee";
 const CORRECTED_WORKER: &str = match option_env!("JETSTREAMER_EPOCH229_BOUNDARY_WORKER_SHA256") {
     Some(sha) => sha,
     None => "",
