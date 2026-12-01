@@ -42,7 +42,7 @@ def build():
     build_reader(ROOT, SCOPE, 73_773_645, "hourly_73773645_checkpoints.rs", bindings, Path(__file__))
 
 
-def build_reader(root, scope, bootstrap_slot, reader_name, binding_check, driver):
+def build_reader(root, scope, bootstrap_slot, reader_name, binding_check, driver, *, collected=False):
     group = Path("/sys/fs/cgroup")/Path("/proc/self/cgroup").read_text().strip().removeprefix("0::/")
     need(group.name.startswith("horizon-170-hourly-reader-build-") and
          [(group/file).read_text().strip() for file in ("memory.max","memory.swap.max","cpu.max","pids.max")]
@@ -91,6 +91,13 @@ def build_reader(root, scope, bootstrap_slot, reader_name, binding_check, driver
     closed = subprocess.run([exe,"closed"],capture_output=True,text=True)
     need(closed.returncode==1 and not (root/"hourly-exit/PID1_EXIT.json").exists(),
          "unexpected success before recorded producer exit")
+    preflight = {}
+    if collected:
+        evidence = json.loads(subprocess.check_output([exe, "collected-preflight"], text=True))
+        need(evidence["source"] == "pid1-journal-after-unit-collection"
+             and evidence["started"]["INVOCATION_ID"] == evidence["journal"]["INVOCATION_ID"] == proof["invocation"]
+             and "native" not in evidence, "different post-collection native evidence")
+        preflight["collected_preflight"] = evidence
     directory=root/"hourly-reader-build"/os.environ["INVOCATION_ID"]
     directory.mkdir(mode=0o700)
     dest=directory/exe.name
@@ -100,7 +107,7 @@ def build_reader(root, scope, bootstrap_slot, reader_name, binding_check, driver
     result=save(directory/"BUILD.json",dict(bindings=proof,unit=group.name,invocation=os.environ["INVOCATION_ID"],
         source_revision=revision,source=members,recipe=RECIPE,commands=commands,compiler=recipe["compiler"],
         binary=reference(dest),bootstrap=bootstrap,native_tests=tests,closed_refusal=closed.stderr,
-        canonical_publication_authorized=False))
+        canonical_publication_authorized=False,**preflight))
     print(json.dumps(result),flush=True)
 
 

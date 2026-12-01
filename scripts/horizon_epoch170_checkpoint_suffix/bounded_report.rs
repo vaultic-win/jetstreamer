@@ -54,10 +54,23 @@ pub(super) fn previous_segment(release: &Value) -> Result<(Value, Value)> {
 }
 
 pub(super) fn run(predecessor: fn(&Value) -> Result<(Value, Value)>) -> Result<()> {
+    run_with_collected(predecessor, None)
+}
+
+type CollectedExit = fn(&Value, &Value, &Value, &Value) -> Result<Value>;
+
+pub(super) fn run_with_collected(
+    predecessor: fn(&Value) -> Result<(Value, Value)>,
+    collected_exit: Option<CollectedExit>,
+) -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    let collected =
+        args.len() == 1 && matches!(args[0].as_str(), "collected-preflight" | "closed-collected");
     ensure!(
-        args.len() == 1 && matches!(args[0].as_str(), "capture-exit" | "bootstrap" | "closed"),
-        "use capture-exit, bootstrap or closed"
+        args.len() == 1
+            && (matches!(args[0].as_str(), "capture-exit" | "bootstrap" | "closed")
+                || collected && collected_exit.is_some()),
+        "unsupported checkpoint comparison mode"
     );
     let root = Path::new(ROOT);
     let release_ref = evidence::reference(&root.join("SUCCESSOR_RELEASE.json"))?;
@@ -75,8 +88,8 @@ pub(super) fn run(predecessor: fn(&Value) -> Result<(Value, Value)>) -> Result<(
     if args[0] == "capture-exit" {
         return bridge_exit::capture(&actor, &release_ref);
     }
-    let closed = args[0] == "closed";
-    let exit = if closed {
+    let closed = matches!(args[0].as_str(), "closed" | "closed-collected");
+    let mut exit = if args[0] == "closed" {
         segment_evidence::clean_exit(&actor)?
     } else {
         Value::Null
@@ -90,6 +103,15 @@ pub(super) fn run(predecessor: fn(&Value) -> Result<(Value, Value)>) -> Result<(
             && proof["producer_pid"] == actor["producer_pid"],
         "foreign first progress"
     );
+    if collected {
+        exit = collected_exit.context("post-collection evidence is unavailable")?(
+            &actor, &release, &scope, &proof,
+        )?;
+        if !closed {
+            println!("{}", serde_json::to_string(&exit)?);
+            return Ok(());
+        }
+    }
     let logpath = Path::new(evidence::word(&scope, "log")?);
     let (mut f, id) = segment_evidence::open_artifact(logpath, 0)?;
     let progress = &proof["progress"];
@@ -119,6 +141,12 @@ pub(super) fn run(predecessor: fn(&Value) -> Result<(Value, Value)>) -> Result<(
             u64::try_from(prefix.len())? == len && evidence::stamp(logpath)? == id,
             "closed log changed"
         );
+        if collected {
+            ensure!(
+                evidence::digest(&prefix) == exit["producer_close"]["log"]["sha256"],
+                "original producer close log changed during independent read"
+            );
+        }
     }
     let points = segment_evidence::checkpoints(
         std::str::from_utf8(&prefix)?,
@@ -155,6 +183,14 @@ pub(super) fn run(predecessor: fn(&Value) -> Result<(Value, Value)>) -> Result<(
                 && segment["raw_write_versions"]["end"] == endpoint["next_write_version"],
             "raw writer span differs"
         );
+        if collected {
+            ensure!(
+                segment["identity"] == exit["archive_identity"]
+                    && segment["manifest"] == exit["manifest"]
+                    && signed.last() == Some(&exit["signed_endpoint"]),
+                "post-collection inputs changed during independent read"
+            );
+        }
         let mut report = json!({"comparison":"closed","closed_segment":segment,
             "signed_endpoint":signed.last().context("missing signed endpoint")?,"pid1_exit":exit});
         if signed.len() > 1 {

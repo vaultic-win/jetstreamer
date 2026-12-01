@@ -20,4 +20,5 @@ def bindings():
 
 
 if __name__ == "__main__":
-    build_reader(ROOT, SCOPE, 73_834_369, "hourly_73834369_checkpoints.rs", bindings, Path(__file__))
+    build_reader(ROOT, SCOPE, 73_834_369, "hourly_73834369_checkpoints.rs", bindings, Path(__file__),
+                 collected=True)

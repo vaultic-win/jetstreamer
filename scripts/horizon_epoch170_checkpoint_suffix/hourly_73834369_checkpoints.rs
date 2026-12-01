@@ -6,6 +6,7 @@ mod bridge_exit;
 mod evidence;
 #[allow(dead_code)]
 mod hourly_predecessor;
+mod post_collection_73834369;
 mod segment_evidence;
 
 use anyhow::Result;
@@ -38,5 +39,8 @@ const HASHES: [&str; 2] = [
 ];
 
 fn main() -> Result<()> {
-    bounded_report::run(hourly_predecessor::predecessor)
+    bounded_report::run_with_collected(
+        hourly_predecessor::predecessor,
+        Some(post_collection_73834369::verify),
+    )
 }
