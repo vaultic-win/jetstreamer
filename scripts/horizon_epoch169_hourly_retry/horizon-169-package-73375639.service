@@ -1,0 +1,10 @@
+[Unit]
+Description=Package and verify the index bindings for epoch 169 after slot 73375639
+ConditionPathExists=/var/lib/jetstreamer/horizon_runtime_data/epoch169-from-73375639-20261130-v1/native-build-v1/COMPLETED.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon_runtime_data/epoch169-from-73375639-20261130-v1/HELD_INDEX_ACCESS.json
+
+[Service]
+Type=oneshot
+UMask=0077
+TimeoutStartSec=20min
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon_runtime_data/epoch169-from-73375639-20261130-v1/automatic-package-v1/package169_after_73375639.py
