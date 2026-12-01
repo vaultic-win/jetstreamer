@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -38,6 +39,25 @@ def find_qualification(scope, provider, owner, observer):
 def latest_fleet(root):
     return reference(max(root.parent.glob("root*/ROOT_COMPLETE_OPERATIONAL_FLEET.json"),
                          key=lambda path: path.stat().st_mtime_ns))
+
+
+def activate(cutover, proposal, version, scope, observer):
+    command = [*PYTHON, str(cutover), "--cutover", proposal["path"]]
+    result = subprocess.run(command, stderr=subprocess.PIPE, text=True)
+    print(result.stderr, end="", file=sys.stderr, flush=True)
+    if result.returncode == 0:
+        return
+    active = cutover.parent.parent / f"FAILED166_CADENCE_V{version}_ACTIVE.json"
+    missing = f"FileNotFoundError: [Errno 2] No such file or directory: '{active}'"
+    if missing not in result.stderr.splitlines():
+        result.check_returncode()
+    deadline = time.monotonic() + 45
+    while not active.is_file() and time.monotonic() < deadline:
+        time.sleep(0.25)
+    _, _, _, observed_version, _, owner, running, _ = stage.current(scope["sha256"], observer.route)
+    need(observed_version == version and owner == reference(active)
+         and running["ready"]["sha256"] == proposal["sha256"]
+         and read(running["ready"])[observer.READY] == scope, "writer activation did not settle on the proposed scope")
 
 
 def advance(observer=observer, action=ACTION, driver=Path(__file__)):
@@ -77,7 +97,7 @@ def advance(observer=observer, action=ACTION, driver=Path(__file__)):
         cutover = directory / f"cutover{version+1}.py"
         member, = (row for row in read(writer)["members"] if row["name"] == cutover.name)
         need(reference(cutover)["sha256"] == member["sha256"], "changed staged cutover")
-        subprocess.run([*PYTHON, str(cutover), "--cutover", proposal_ref["path"]], check=True)
+        activate(cutover, proposal_ref, version + 1, scope, observer)
     operator = reference(package_dir / "deployment-seal-receipt.json")
     members = {row["name"]: row["sha256"] for row in read(operator)["members"]}
     dispatch = package_dir / "continuation_dispatch.py"
