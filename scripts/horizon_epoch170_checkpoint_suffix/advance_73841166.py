@@ -1,4 +1,5 @@
 """Issue the isolated epoch 170 qualification and advance the guarded replay."""
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -43,7 +44,14 @@ def latest_fleet(root):
 
 def activate(cutover, proposal, version, scope, observer):
     command = [*PYTHON, str(cutover), "--cutover", proposal["path"]]
-    result = subprocess.run(command, stderr=subprocess.PIPE, text=True)
+    for attempt in range(3):
+        result = subprocess.run(command, stderr=subprocess.PIPE, text=True)
+        busy = (result.returncode != 0 and "fcntl.LOCK_EX | fcntl.LOCK_NB" in result.stderr
+                and "BlockingIOError: [Errno 11] Resource temporarily unavailable" in result.stderr)
+        if not busy or attempt == 2:
+            break
+        with observer.route.restore.LOCK.open("rb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
     print(result.stderr, end="", file=sys.stderr, flush=True)
     if result.returncode == 0:
         return
