@@ -93,6 +93,7 @@ epoch225-v1-6-25-diagnostic = []
 # Complete private epoch 225 plus its first later-root verification suffix.
 epoch225-v1-6-25-qualification = []
 epoch227-v1-6-25-checkpoint-98095759 = []
+epoch227-v1-6-25-checkpoint-98103492 = ["epoch227-v1-6-25-checkpoint-98095759"]
 
 [[bin]]
 name = "jetstreamer-epoch228-demotion-cold-protocol"
