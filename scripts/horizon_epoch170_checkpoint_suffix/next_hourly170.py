@@ -65,6 +65,8 @@ def route_for(slot):
         import hourly170_from_73854775 as route
     elif slot == 73_861_391:
         import hourly170_from_73861391 as route
+    elif slot == 73_868_047:
+        import hourly170_from_73868047 as route
     else:
         raise ValueError("unregistered bootstrap slot " + str(slot))
     return route

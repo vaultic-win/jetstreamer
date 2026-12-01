@@ -47,10 +47,14 @@ THIRTEENTH_RECIPE = dict(path=str(route.ROOT.with_name("epoch170-from-73847915-r
                          sha256="e706f0093119f02bb4573df202fd8bb265f8258da34f0de7be48707cab3914ff")
 FOURTEENTH_RECIPE = dict(path=str(route.ROOT.with_name("epoch170-from-73854775-ram-20261201-v1") / "static-v1/BUILD.json"),
                          sha256="86e9c46754f381cc11ec6ca660f385ddfad984c249ec5e49556778801ba773ac")
+FIFTEENTH_RECIPE = dict(path=str(route.ROOT.with_name("epoch170-from-73861391-ram-20261201-v1") / "static-v1/BUILD.json"),
+                        sha256="5e640c6046637611a7aa179e418c9b073ea39ce330164d6016ffbab9a93d5b6c")
 M = 1 << 20
 
 
 def recipe_refs():
+    if route.SLOTS[0] == 73_868_047:
+        return FIFTEENTH_RECIPE, FIFTEENTH_RECIPE
     if route.SLOTS[0] == 73_861_391:
         return FOURTEENTH_RECIPE, FOURTEENTH_RECIPE
     if route.SLOTS[0] == 73_854_775:
@@ -77,6 +81,7 @@ def recipe():
     gate, guard = read(gate_ref), read(guard_ref)
     if gate_ref == guard_ref:
         expected = {
+            FIFTEENTH_RECIPE["sha256"]: (FOURTEENTH_RECIPE, FOURTEENTH_RECIPE),
             FOURTEENTH_RECIPE["sha256"]: (THIRTEENTH_RECIPE, THIRTEENTH_RECIPE),
             THIRTEENTH_RECIPE["sha256"]: (TWELFTH_RECIPE, TWELFTH_RECIPE),
             TWELFTH_RECIPE["sha256"]: (ELEVENTH_RECIPE, ELEVENTH_RECIPE),
@@ -243,7 +248,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bootstrap-slot", type=int,
                         choices=(73_800_728, 73_807_326, 73_814_094, 73_820_715, 73_827_564,
-                                 73_834_369, 73_841_166, 73_847_915, 73_854_775, 73_861_391),
+                                 73_834_369, 73_841_166, 73_847_915, 73_854_775, 73_861_391, 73_868_047),
                         default=73_800_728)
     parser.add_argument("phase", choices=("recipe", "check", "prepare", "native", "static", "package",
                                           "namespace", "compile", "seal-static", "seal-package"))

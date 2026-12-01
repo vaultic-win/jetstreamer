@@ -2013,6 +2013,19 @@ fn validate_checkpoint_scope(plan: &Plan) -> Result<()> {
             },
             (8_u64 << 30) - (64_u64 << 20),
         ),
+        #[cfg(feature = "epoch170-from-73868047")]
+        "horizon-qualify-170-from-73868047-ram-20261201-v1.service" => (
+            "/home/sol/.jetstreamer-private/epoch170-standard-lane-20261109-v1/replacement-local3retry7-20261110-v1/replacement-local3retry10-20261121-v1/metered-hourly-20261124-v1/from-73868047-to-73871796-ram-v1",
+            "/var/lib/jetstreamer/horizon_runtime_data/epoch170-from-73868047-ram-20261201-v1/guard-receipts",
+            {
+                ensure!(
+                    plan.maximum_root_physical_bytes == Some((8_u64 << 30) - (64_u64 << 20)),
+                    "epoch 170 checkpoint requires the exact replay and control allocation"
+                );
+                accepted_inventory_floor(plan, read_private)?
+            },
+            (8_u64 << 30) - (64_u64 << 20),
+        ),
         #[cfg(feature = "epoch170-checkpoint-continuation")]
         "horizon-qualify-170-from-73766969-gap-20261128-v1.service" => (
             "/home/sol/.jetstreamer-private/epoch170-standard-lane-20261109-v1",
