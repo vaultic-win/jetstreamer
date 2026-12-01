@@ -1176,7 +1176,11 @@ mod tests {
             let args = epoch.argv();
             assert_eq!(Owner { unit: epoch.unit(), ..ORIGINAL }.range(), range);
             assert_eq!(args[4..7], [range, "--concurrency", "1"]);
-            assert!(args[10].ends_with(&format!("/epoch-{}-plan.json", epoch.number())));
+            if matches!(epoch, OrdinaryEpoch::Current258) {
+                assert_eq!(args[10], PLAN258);
+            } else {
+                assert!(args[10].ends_with(&format!("/epoch-{}-plan.json", epoch.number())));
+            }
             assert_eq!(args[12], epoch.digest());
             assert_eq!(epoch.claim_path(), Path::new(directory).join("pipeline-claim.json"));
         }
