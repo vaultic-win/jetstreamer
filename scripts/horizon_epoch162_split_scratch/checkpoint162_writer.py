@@ -106,6 +106,13 @@ def writer(files, old, target, number, owner, active, ready, revision, c):
         next_transition = one(next_transition, anchor, anchor +
             "\n    from checkpoint162_peer170 import reconcile\n"
             "    reconcile(fleet, active, closed, checked, need)")
+    if c.name == "nineteenth":
+        changes[peer170] = Path(__file__).with_name(peer170).read_text()
+        anchor = "    active, closed = prior.native_assignments(route.earlier_fleet(fleet))"
+        next_transition = one(next_transition, anchor, anchor +
+            "\n    import hourly170_from_73834369_status as peer170\n"
+            "    from checkpoint162_peer170 import reconcile\n"
+            "    reconcile(fleet, active, closed, checked, need, peer=peer170)")
     if c.name in ("fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth"):
         point = "    fleet = checked(head)"
         verify = ""

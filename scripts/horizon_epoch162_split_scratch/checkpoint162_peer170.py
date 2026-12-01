@@ -2,8 +2,9 @@
 from datetime import datetime
 
 
-def reconcile(fleet, active, closed, checked, need):
-    import hourly170_from_73827564_status as peer
+def reconcile(fleet, active, closed, checked, need, peer=None):
+    if peer is None:
+        import hourly170_from_73827564_status as peer
 
     row = fleet.get(peer.FIELD)
     unit = peer.UNIT
