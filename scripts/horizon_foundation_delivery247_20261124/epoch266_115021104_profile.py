@@ -11,6 +11,7 @@ import stat
 import subprocess
 
 from epoch266_115021104_source import (
+    AFTER_115028054,
     BASE,
     BOOTSTRAP,
     CURRENT,
@@ -60,6 +61,10 @@ CURRENT_PROFILE = ProfileWindow(
 )
 FOLLOWING_PROFILE = ProfileWindow(
     FOLLOWING, "300d20ed00c6915c4a55cfdd2fea32d90b541102b41bc377078931fbdfcae974", 20, 7, 24, 8,
+)
+AFTER_115028054_PROFILE = ProfileWindow(
+    AFTER_115028054, "23be8e3cbb01fabcc5864ddcbda9542359221452b024c3567c2dcf9fe337394b",
+    24, 8, 26, 10,
 )
 
 
@@ -172,7 +177,10 @@ def exact_inputs(build_receipt, window=CURRENT_PROFILE):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--window-115028054", action="store_true")
+    windows = parser.add_mutually_exclusive_group()
+    windows.add_argument("--window-115028054", dest="window", action="store_const", const=FOLLOWING_PROFILE)
+    windows.add_argument("--window-115034707", dest="window", action="store_const", const=AFTER_115028054_PROFILE)
+    parser.set_defaults(window=CURRENT_PROFILE)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check-template", action="store_true")
     mode.add_argument("--prepare", type=Path, metavar="SEALED_BUILD_RECEIPT")
@@ -180,7 +188,7 @@ def main():
     if not __debug__ or os.geteuid() != 0:
         raise SystemExit("run with root and assertions enabled")
     os.umask(0o077)
-    window = FOLLOWING_PROFILE if args.window_115028054 else CURRENT_PROFILE
+    window = args.window
     previous = bound(window.previous_profile)
     profile, guard = render_layout(previous, bound(previous["static_guard_plan"]), window)
     if args.check_template:
