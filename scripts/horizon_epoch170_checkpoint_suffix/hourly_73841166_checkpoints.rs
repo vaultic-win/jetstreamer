@@ -33,8 +33,8 @@ const SIGNED_CHECKPOINTS: &[(u64, &str)] = &[
     ),
 ];
 const HASHES: [&str; 2] = [
-    "CgqAUgofmkZM3ExUPipg6XqCFn7VHAasqXmqEVrV4F19",
-    "4eJKXkPmzxSzAJCcmBW3xUeibqwW2EjuvgGdkYVFmUr4",
+    "AtDUUEqGSbAEXtccSwkd5DedegABP98ibC59qsXU5K35",
+    "A3Rg2n3UHR1JDk15X9r8Uso57fiCTZDwsEu7JpcEnYyE",
 ];
 
 fn main() -> Result<()> {
