@@ -55,7 +55,9 @@ def stage():
         need((digest != old) == (path in CHANGED), "unexpected native compiler input " + path)
         inputs[path] = digest
     if not SOURCE.exists():
-        subprocess.run(["/usr/bin/git", "clone", "--quiet", "--shared", "--no-checkout", "--no-tags",
+        git_dir = git(repo, "rev-parse", "--absolute-git-dir").decode().strip()
+        subprocess.run(["/usr/bin/git", "-c", f"safe.directory={repo}", "-c", f"safe.directory={git_dir}",
+                        "clone", "--quiet", "--shared", "--no-checkout", "--no-tags",
                         str(repo), str(SOURCE)], check=True)
         git(SOURCE, "update-ref", "--no-deref", "HEAD", revision)
         git(SOURCE, "update-ref", "refs/remotes/origin/account-updates", origin)
