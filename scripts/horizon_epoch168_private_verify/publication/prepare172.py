@@ -282,11 +282,11 @@ def current_source(static, checked, manifest, commit=None, replacement=None):
                  "historical-runtime", "jetstreamer-plugin", "jetstreamer-utils", "jetstreamer-firehose",
                  "jetstreamer-horizon"]
     if git("diff", "--name-only", reader_base, head, "--", *paths):
-        # The broader scope includes opt-in historical workers and guards.
-        # The incremental delta changes only the standalone guard binary
-        # and its opt-in epoch 227 module. The locked reader feature graph,
-        # all 175 qualified inputs and the workspace resolution agree.
-        reviewed = "5f0e049581891f949aa8563045b3dbdda78be465"
+        # The broad closure includes opt-in standalone guards and the private
+        # v1.6.20 replay worker. Through 615d7363a, the 175 qualified reader
+        # inputs, workspace resolution and locked default Linux feature graph
+        # for jetstreamer and jetstreamer-horizon match the qualified reader.
+        reviewed = "615d7363adadad12b77e3b4ed6d163e6c1188272"
         need(replacement and reader_base == READER_COMMIT
              and not git("diff", "--name-only", reader_base, head, "--", *compiled,
                          "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo"),
