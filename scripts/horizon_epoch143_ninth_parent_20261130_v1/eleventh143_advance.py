@@ -25,6 +25,21 @@ def result(command, *, last_line=False):
     return json.loads(response.strip().splitlines()[-1] if last_line else response)
 
 
+def run_guarded(command):
+    process = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    print(process.stdout, end="", flush=True)
+    print(process.stderr, end="", file=sys.stderr, flush=True)
+    if process.returncode == 0:
+        return True
+    if ("fcntl.LOCK_EX | fcntl.LOCK_NB" not in process.stderr
+            or "BlockingIOError: [Errno 11]" not in process.stderr):
+        process.check_returncode()
+    # The next attempt must use the roster and owner current after the active admission.
+    with registration.shared.LOCK.open("rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+    return False
+
+
 def qualification(current, revision):
     price, owner = current[2], current[4]
     static = frozen(registration.STATIC)
@@ -73,30 +88,21 @@ def advance():
             handoff = result([*PYTHON, entry, "ready", *args], last_line=True)
             writer = read(handoff)["package"]
             operator = registration.sealed_member(writer, f"cutover{current[3] + 1}.py")
-            cutover = subprocess.run([*PYTHON, operator["path"], "--cutover", handoff["path"]],
-                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            print(cutover.stdout, end="", flush=True)
-            if cutover.returncode == 0:
+            if run_guarded([*PYTHON, operator["path"], "--cutover", handoff["path"]]):
                 break
-            print(cutover.stderr, end="", file=sys.stderr, flush=True)
-            if ("fcntl.LOCK_EX | fcntl.LOCK_NB" not in cutover.stderr
-                    or "BlockingIOError: [Errno 11]" not in cutover.stderr):
-                cutover.check_returncode()
-            # Wait behind the active admission and refresh the fleet-bound handoff.
-            with registration.shared.LOCK.open("rb") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX)
-        current = registration.shared.current()
-    price, owner, ready = current[2], current[4], current[-1]
-    need(ready[key] == static["contract"]
-         and read(frozen(Path(price["path"]).with_name("SOURCE.json")))[key] == static["contract"],
-         "active writer or capacity provider enrolled a different replay")
     held = BASE / "HELD_OWNER.json"
     permit = BASE / "barrier/allow"
-    if not held.exists():
+    while not held.exists():
+        current = registration.shared.current()
+        price, owner, ready = current[2], current[4], current[-1]
+        need(ready[key] == static["contract"]
+             and read(frozen(Path(price["path"]).with_name("SOURCE.json")))[key] == static["contract"],
+             "active writer or capacity provider enrolled a different replay")
         launcher = registration.sealed_member(static["operator"], "launch_eleventh_hourly143.py")
         values = [value for pin in (static["contract"], owner, price, static["guard"])
                   for value in (pin["path"], pin["sha256"])]
-        result([*PYTHON, launcher["path"], *values])
+        if run_guarded([*PYTHON, launcher["path"], *values]):
+            break
     actor = read(frozen(held))
     need(permit.read_text() == actor["producer_invocation_id"] and actor["contract"] == static["contract"],
          "the next replay has no permit for its exact guarded invocation")
