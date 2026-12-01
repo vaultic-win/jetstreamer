@@ -52,12 +52,14 @@ def readers(pair, custody, names, live, route=None, *, template_root=None, accou
          and after["first"] == route.FIRST and after["last"] == route.LAST
          and before["terminal"] == after["bootstrap"], "nonadjacent pair")
     previous_custody = handoff["predecessor"] if live else handoff["custody"]
+    previous_accounting = getattr(route, "PREVIOUS_ACCOUNTING",
+                                  f"checkpoint_169_{old.predecessor.FIRST - 1}_accounting")
     common = {str(old.FIRST - 1): str(route.FIRST - 1),
               handoff["pair"]["sha256"]: pair["sha256"], old.BOOT_HASH: route.BOOT_HASH}
     stage = common | {
         previous_custody["sha256"]: custody["sha256"],
         reference(old.P / "checkpoints.txt")["sha256"]: names["sha256"],
-        f"checkpoint_169_{old.predecessor.FIRST - 1}_accounting": accounting or f"checkpoint_169_{old.FIRST - 1}_accounting",
+        previous_accounting: accounting or f"checkpoint_169_{old.FIRST - 1}_accounting",
         old.IID: route.IID, generation_tuple(before): generation_tuple(after),
     }
     def slot_expression(data):

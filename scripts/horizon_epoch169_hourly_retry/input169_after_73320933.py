@@ -30,11 +30,13 @@ def material():
                                (1634787433130418,2120896257,1634787437156938,2125038546))
 
 
-def checkpoint_material(previous_dir, pair_sha, metadata_ref, runtime, boot_hash, first, last, identities):
+def checkpoint_material(previous_dir, pair_sha, metadata_ref, runtime, boot_hash, first, last, identities, *,
+                        stream_ref=None):
     previous = read(dict(path=str(previous_dir / 'CHECKPOINT_PAIR.json'), sha256=pair_sha))
     metadata = [previous['terminal_metadata'], metadata_ref]
     boot, terminal = (read(pin) for pin in metadata)
-    stream_ref = reference(runtime / 'STREAMED_TERMINAL_BANK.json')
+    if stream_ref is None:
+        stream_ref = reference(runtime / 'STREAMED_TERMINAL_BANK.json')
     stream = read(stream_ref)
     complete, witness = read(stream['input_completion']), read(stream['witness'])
     need(complete['exit'] == stream['exit'] == 0 and complete['receipt'] == stream['witness']
