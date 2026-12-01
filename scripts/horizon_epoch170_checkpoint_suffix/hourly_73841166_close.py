@@ -22,24 +22,24 @@ CONTROL_SHA = "20e69a2a2c8e2dbb9faf7b3ea743833c261b17115c88b69b5dab17be2e55a47c"
 BUILD = dict(path=str(ROOT / "hourly-reader-build/829e5dd30ed94d12898bbd522bbe7560/BUILD.json"),
              sha256="aeff15144e9da1e70b1a9c147e758fd68f8959588f61df900385e1844c0f970f")
 VERIFY_UNIT = "horizon-170-73847915-independent-close-v1.service"
-REPORT = ROOT / "native-closed-v1/REPORT.json"
 
 
-def verified():
+def verified(reader, build_ref, verify_unit, slots):
+    root = reader.ROOT
     need(reference(CONTROL)["sha256"] == CONTROL_SHA, "different guard control")
     guard = runpy.run_path(str(CONTROL))["guard"]
-    bindings, build = reader.bindings(), read(BUILD)
-    process = guard.properties(VERIFY_UNIT, "Id,ActiveState,SubState,Result,Job,InvocationID,ExecStart,ExecMainCode,ExecMainStatus")
+    bindings, build = reader.bindings(), read(build_ref)
+    process = guard.properties(verify_unit, "Id,ActiveState,SubState,Result,Job,InvocationID,ExecStart,ExecMainCode,ExecMainStatus")
     need(process["ActiveState"] == "active" and process["SubState"] == "exited"
          and process["Result"] == "success" and process["ExecMainCode"] == "1" and process["ExecMainStatus"] == "0"
          and "argv[]=" + build["binary"]["path"] + " closed ;" in process["ExecStart"]
          and build["bindings"] == bindings and reference(build["binary"]["path"]) == build["binary"],
          "the independent reader has not completed successfully")
-    report_ref = reference(REPORT)
+    report_ref = reference(root / "native-closed-v1/REPORT.json")
     report = read(report_ref)
     release = read(bindings["release"])
     scope = read(reader.SCOPE)
-    capture = reference(ROOT / "hourly-exit/PID1_EXIT.json")
+    capture = reference(root / "hourly-exit/PID1_EXIT.json")
     native = read(capture)
     end = report["evidence"]["pid1_exit"]
     segment = report["evidence"]["closed_segment"]
@@ -53,7 +53,7 @@ def verified():
          and report["actor"] == bindings["actor"] and native["actor"] == read(bindings["actor"])
          and report["interface"] == reader.SCOPE and end["native"] == native["properties"]
          and end["journal"]["INVOCATION_ID"] == reader.IID and report["evidence"]["comparison"] == "closed"
-         and [row["slot"] for row in report["checkpoints"]] == [73_841_166, 73_847_915]
+         and [row["slot"] for row in report["checkpoints"]] == list(slots)
          and point == manifest["terminal"] and manifest["archive_sha256"] == segment["sha256"]
          and not report["canonical_publication_authorized"]
          and path == Path(scope["run"]) / "ledger/epoch-170.diagnostic.jet" and path.resolve(strict=True) == path
@@ -63,8 +63,11 @@ def verified():
     return guard, bindings, release, scope, capture, report_ref, report, process["InvocationID"]
 
 
-def close(commit):
-    guard, bindings, grant, scope, capture, report_ref, report, read_invocation = verified()
+def close(commit, *, reader, build, verify_unit, slots):
+    root = reader.ROOT
+    guard, bindings, grant, scope, capture, report_ref, report, read_invocation = verified(
+        reader, build, verify_unit, slots,
+    )
     timer, guard_unit = scope["expected_guard_timer"], scope["expected_guard_unit"]
     timer_id = grant["guard_timer_invocation_id"]
     scratch_source = read(bindings["progress"])["worker"]["scratch_mount"]
@@ -78,12 +81,12 @@ def close(commit):
     if not commit:
         return dict(report=report_ref, archive=report["evidence"]["closed_segment"]["sha256"],
                     terminal=report["checkpoints"][-1]["slot"], guard_active=active)
-    intent_path = ROOT / "HOURLY_GUARD_DRAIN_INTENT.json"
+    intent_path = root / "HOURLY_GUARD_DRAIN_INTENT.json"
     need(active or intent_path.exists(), "unrecorded guard retirement")
-    comparison = save(ROOT / "HOURLY_CLOSED_COMPARISON.json", report)
-    custody = save(ROOT / "HOURLY_TERMINAL_AND_CUSTODY.json", dict(
+    comparison = save(root / "HOURLY_CLOSED_COMPARISON.json", report)
+    custody = save(root / "HOURLY_TERMINAL_AND_CUSTODY.json", dict(
         comparison=comparison, archive=report["evidence"]["closed_segment"], actual_terminal=report["checkpoints"][-1],
-        bindings=bindings, reader_start=BUILD, native_read=dict(unit=VERIFY_UNIT, invocation=read_invocation, report=report_ref),
+        bindings=bindings, reader_start=build, native_read=dict(unit=verify_unit, invocation=read_invocation, report=report_ref),
         native_producer=dict(source="pid1-native-capture", pid1=capture,
                              producer=report["evidence"]["pid1_exit"]["journal"], bindings=bindings),
         archive_publication_authorized=False))
@@ -105,7 +108,7 @@ def close(commit):
                 raise
             time.sleep(0.2)
     scratch = guard.scratch_drained(scratch["source"], scope)
-    path = ROOT / "HOURLY_GUARD_DRAIN.json"
+    path = root / "HOURLY_GUARD_DRAIN.json"
     if path.exists():
         pin = reference(path)
         prior = read(pin)
@@ -118,22 +121,28 @@ def close(commit):
                            guard_drained=True, producer_drained=True, reader_capacity_released=True))
 
 
-if __name__ == "__main__":
-    cli = argparse.ArgumentParser(description=__doc__)
+def main(source, description, *, reader, build, verify_unit, slots):
+    cli = argparse.ArgumentParser(description=description)
     cli.add_argument("mode", choices=("check", "drain"))
     args = cli.parse_args()
     need(os.geteuid() == 0 and __debug__, "use the private receipt owner")
     os.umask(0o077)
+    closure = dict(reader=reader, build=build, verify_unit=verify_unit, slots=slots)
     if args.mode == "check":
-        result = close(False)
+        result = close(False, **closure)
     else:
-        source = Path(__file__).resolve()
+        source = Path(source).resolve()
         repo = HERE.parents[1]
         revision = git(repo, "rev-parse", "HEAD").decode().strip()
         git(repo, "merge-base", "--is-ancestor", revision, "origin/account-updates")
-        need(source.read_bytes() == git(repo, "show", revision + ":" + str(source.relative_to(repo))),
-             "unpublished custody and drain control")
+        for member in {source, Path(__file__).resolve(), Path(reader.__file__).resolve()}:
+            need(member.read_bytes() == git(repo, "show", revision + ":" + str(member.relative_to(repo))),
+                 "unpublished custody and drain control")
         with LOCK.open("rb") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            result = close(True)
+            result = close(True, **closure)
     print(json.dumps(result, sort_keys=True), flush=True)
+
+
+if __name__ == "__main__":
+    main(__file__, __doc__, reader=reader, build=BUILD, verify_unit=VERIFY_UNIT, slots=(73_841_166, 73_847_915))
