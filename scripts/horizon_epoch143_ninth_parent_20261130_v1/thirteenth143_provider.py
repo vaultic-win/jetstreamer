@@ -21,6 +21,19 @@ shared, BASE = intake.shared, intake.BASE
 need, read, reference, save = intake.need, intake.read, intake.reference, intake.save
 CENSUS = "dd943e44c03807e6261ebee67ea9010fb0f04099833962e0243e705b9a036660"
 ROOM = "e5b9975581b696da17213b5ce5c730ddd1b140e009a89ff797107a74d3f7bfc4"
+COMPILER_ACCOUNT = '''    compiler = runpy.run_path(str(Path(__file__).with_name("thirteenth143_compiler_census.py")))["current"]()
+    room = runpy.run_path(str(Path(__file__).with_name("thirteenth143_room.py")))
+    priced = room["account"](priced, compiler, third143 or fourth143 or fifth143 or sixth143 or seventh143 or eighth143 or ninth143 or tenth143 or eleventh143 or twelfth143)
+'''
+TWELFTH_RETURN = '''    return twelfth_price["account"](priced, base["native"]["raw"]["twelfth_hourly_143_owner"],
+                                    twelfth_owner["native"](), twelfth143, twelfth_owner)'''
+
+
+def account_after_twelfth(source):
+    # The compiler's live-owner check consumes the exact twelfth replay's
+    # drained allocation. Allocate that row before checking compiler overlap.
+    replay = TWELFTH_RETURN.replace("return", "priced =", 1)
+    return one(source, TWELFTH_RETURN, replay + "\n" + COMPILER_ACCOUNT + "    return priced")
 
 
 def descriptor():
@@ -96,11 +109,8 @@ def derive(parent, revision, scope, inputs):
 
 
 ''' + marker)
-    marker = '    closed146 = runpy.run_path(str(STOPPED.parent / "closed146_compute.py"))'
-    edit("capacity.py", marker, '''    compiler = runpy.run_path(str(Path(__file__).with_name("thirteenth143_compiler_census.py")))["current"]()
-    room = runpy.run_path(str(Path(__file__).with_name("thirteenth143_room.py")))
-    priced = room["account"](priced, compiler, third143 or fourth143 or fifth143 or sixth143 or seventh143 or eighth143 or ninth143 or tenth143 or eleventh143 or twelfth143)
-''' + marker)
+    capacity, mode = out["capacity.py"]
+    out["capacity.py"] = account_after_twelfth(capacity.decode()).encode(), mode
     marker = '    need(sum(bool(owner) for owner in (compiler,sixth,seventh,eighth,ninth,tenth,eleventh,twelfth)) <= 1, "overlapping epoch 143 compiler bookings")'
     edit("idle143_compute_return.py", marker,
          '    thirteenth = runpy.run_path(str(Path(__file__).with_name("thirteenth143_compiler_census.py")))["current"]()\n'
