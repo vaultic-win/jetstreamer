@@ -88,22 +88,32 @@ from the same filesystem observation. Publish the document rendered from the ser
   and the worker binding after a handoff so a previous run's advance cannot carry the new phase.
   For an interval handoff, show the specific step the automatic controller is waiting on,
   such as archive verification, snapshot restore, a fresh capacity receipt, or guard admission.
-  **Archive ETA** measures time to a verified landing. An unknown archive ETA reads **No estimate**
-  regardless of lane state. Missing coverage, phase measurements or
-  timing read **Unmeasured**, and a missing current slot reads **Unobserved**.
+  **Archive ETA** measures time to a verified landing. For each tracked lane, supply the
+  best available estimate from its current phase. Prefer an accepted landing ETA, then a
+  current rate with allowances for the remaining phases, then a rough planning estimate
+  based on recorded progress or a comparable run. Mark extrapolations and show their basis.
+  Keep the estimate separate from the evidence for the badge. A missing current slot reads
+  **Unobserved**. Include running verification and readback with comparable counters and
+  their observation time when it differs from the fleet sample.
   Show **Epoch progress** as a headline number. Under it, show two labeled progress bars,
   **Replay** and **Verification**, each with its own measured percentage. Each bar uses
   that phase’s own completed units and total. An evidenced unstarted phase reads 0%.
   When whole-epoch replay coverage is unavailable, show a measured bounded replay as
   **Replay interval**. Use its admitted slot bounds and sampled slot for the bar. Keep this
-  interval fraction separate from the whole-epoch estimate. Measured bars remain readable
-  while the overall estimate awaits calibration. Supply an optional `epoch_progress` object
+  interval fraction separate from the whole-epoch estimate. Display the measured bars even
+  when the overall percentage is rough. Supply an optional `epoch_progress` object
   with `replay` and `verification` records. In each record, `completed` and `total` are
   comparable integer work units and `weight_seconds` is the positive measured phase
   duration from comparable historical work. Show the weighted mean of the two measured
   fractions as an estimate. For replay, measure accepted coverage across the full epoch
   without double-counting overlapping work. Use a zero fraction where evidence establishes
-  that a phase has yet to start. Missing coverage or calibration leaves the headline unmeasured.
+  that a phase has yet to start. With incomplete coverage or calibration, display a labeled
+  approximation from the best phase counters or slot position and a documented weighting
+  assumption. The shared renderer defaults to 90% replay and 10% verification. Its rough ETA
+  extrapolates recorded occupancy when enough progress is visible and otherwise uses a
+  72-hour planning baseline. These defaults are estimates for the Gent display. Update them
+  from comparable evidence when available and keep canonical landing and active replay counts
+  based on verified records.
   Calibrate on comparable completed epochs. For each one, measure successful generation/replay
   and verification against the same archive. Take the union of concurrent verifier intervals.
   Compute the median replay share across epochs and give verification the remaining share.
@@ -116,7 +126,7 @@ from the same filesystem observation. Publish the document rendered from the ser
   from the whole-phase measurement. For replay, confirm the measured terminal equals the admitted last slot.
   With inclusive admitted bounds `[first, last]` and a measured slot `s` between `first - 1`
   and `last`, use `(s - first + 1) / (last - first + 1)`. Show the measured counts or bounds
-  in the detail. Leave the secondary fraction unmeasured when its measurement is unavailable.
+  in the detail. Omit the secondary row when the phase has no separate measured counter.
   Show **Total lane time** as a primary per-epoch stat. Sum the union of the host’s occupied
   replay-lane intervals across checkpoint handoffs, retries and the current run, clipped at
   the observation. Include bootstrap/hold time while the producer owns a lane and exclude

@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 from tempfile import NamedTemporaryFile
 from urllib.parse import urlsplit
 
@@ -157,7 +158,7 @@ def eta_rows(fleet, sample, receipts):
 
 
 def run_start(producer):
-    stamp = re.search(r"start_time=\[[A-Za-z]{3} (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) UTC\]", producer["ExecStart"])
+    stamp = re.search(r"start_time=\[[A-Za-z]{3} (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) UTC\]", producer.get("ExecStart", ""))
     if stamp:
         return datetime.fromisoformat(stamp[1]).replace(tzinfo=UTC)
     # A daemon reload can clear ExecStart's execution history while the invocation
@@ -208,7 +209,7 @@ def sample_work(active, observer, sample):
             and 0 <= cutoff - until <= 1 and 0 <= start_slot <= slot
             and last_mark >= (cutoff - 5 * 60) * 1_000_000
             and work.get("slot_delta") == slot - start_slot):
-        return last, slot - start_slot
+        return last | {"slots_per_second": (slot - start_slot) * 1_000_000 / (last_mark - first_mark)}, slot - start_slot
     return last, None
 
 
@@ -245,6 +246,148 @@ def split_227_active(fleet, observer):
             "bounds": scope["scope"]}
 
 
+def replay_bounds(active, producer, terminal):
+    if active.get("bounds"):
+        return active["bounds"]
+    if active.get("launch_receipt_sha256") and active.get("launch_receipt"):
+        launch = bound({"path": active["launch_receipt"], "sha256": active["launch_receipt_sha256"]})
+        if (launch.get("epoch"), launch.get("unit"), launch.get("invocation_id"), str(launch.get("main_pid"))) == (
+                active["epoch"], producer["Id"], producer["InvocationID"], producer["MainPID"]):
+            first, last = launch.get("first_replay_slot"), launch.get("terminal_slot")
+            if type(first) is int and type(last) is int and first <= last == terminal:
+                return [first, last]
+    return None
+
+
+def live_owner(launch):
+    owner = launch["owner"]
+    keys = ("Id", "InvocationID", "MainPID", "ActiveState", "SubState")
+    exact = {key: owner.get(key, "running") if key == "SubState" else owner[key] for key in keys}
+    raw = subprocess.check_output(["/usr/bin/systemctl", "show", owner["Id"], "-p", ",".join(keys)],
+                                  text=True, timeout=5)
+    if (dict(line.split("=", 1) for line in raw.splitlines()) != exact
+            or exact["ActiveState"] != "active" or exact["SubState"] != "running"):
+        return None
+    process = Path("/proc") / owner["MainPID"]
+    ticks = int((process / "stat").read_text().rsplit(")", 1)[1].split()[19])
+    return process if ticks == launch["process_start_ticks"] else None
+
+
+def verification_lane(epoch, label, replay_slot, done, total, delta, launch, observed, eta):
+    row = {"epoch": epoch, "work": label, "state": "Progressing" if delta > 0 else "Stalled",
+           "slot": replay_slot, "executing_replay": False, "verification_delta": delta,
+           "completed_bytes": done, "total_bytes": total, "phase_observed_at": observed.isoformat(),
+           "eta": eta}
+    if started := run_start(launch["owner"]):
+        row["started_at"] = started.isoformat()
+        row["phase_age_seconds"] = max(0, int((observed - started).total_seconds()))
+    if delta <= 0:
+        row["attention"] = "Awaiting a fresh verification counter"
+    return row
+
+
+def live_readback(active, eta):
+    if active["phase"] != "upload-readback" or active.get("live") is not True:
+        return None
+    epoch = active["epoch"]
+    ref = next((ref for ref in active["evidence"] if Path(ref["path"]).name == "launch.json"), None)
+    if ref is None:
+        return None
+    launch = bound(ref)
+    if launch["owner"]["InvocationID"] != active["expected_invocation_id"] or not (process := live_owner(launch)):
+        return None
+    log = Path(ref["path"]).with_name("operation.log")
+    if not log.samefile(process / "fd/2"):
+        return None
+    with log.open("rb") as handle:
+        stamp = os.fstat(handle.fileno())
+        offset = max(0, stamp.st_size - 256 * 1024)
+        handle.seek(offset)
+        lines = handle.read(stamp.st_size - offset).splitlines()
+    key = f"epoch-{epoch}.jet"
+    marks = []
+    for line in lines[bool(offset):]:
+        if not line.startswith(b"{"):
+            continue
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if item.get("key") == key and item.get("event", "").startswith("r2-readback-"):
+            if item["event"] == "r2-readback-start":
+                marks.clear()
+            marks.append(item)
+    if not marks or live_owner(launch) is None:
+        return None
+    current = marks[-1]
+    done, total = current["hashed_bytes"], current["total_bytes"]
+    if not 0 <= done <= total or total <= 0:
+        return None
+    now = datetime.now(UTC)
+    fresh = 0 <= now.timestamp() - stamp.st_mtime <= 300
+    previous = marks[-2] if len(marks) >= 2 else current
+    delta = done - previous["hashed_bytes"] if fresh and previous["total_bytes"] == total else 0
+    replay_end = (epoch + 1) * 432_000 - 1
+    if current["event"] == "r2-readback-verified":
+        row = verification_lane(epoch, "Public playback", replay_end, done, total, 0, launch, now, eta)
+        row["attention"] = "Readback complete. Awaiting a playback counter."
+    else:
+        row = verification_lane(epoch, "R2 readback", replay_end, done, total, delta, launch, now, eta)
+    row["epoch_progress"] = {"replay": {"completed": 1, "total": 1}}
+    if delta > 0 and eta is None and row["work"] == "R2 readback":
+        elapsed = current["elapsed_millis"] - previous["elapsed_millis"]
+        if elapsed > 0:
+            row["estimated_remaining_seconds"] = max(3600, (total - done) * elapsed // (1000 * delta) + 3600)
+    return row
+
+
+def overlap_cursor(process, archives):
+    for entry in (process / "fd").iterdir():
+        try:
+            opened = entry.stat()
+            preceding = 0
+            for archive in archives:
+                ident = archive["identity"]
+                if (opened.st_dev, opened.st_ino, opened.st_size, opened.st_mtime_ns, opened.st_ctime_ns) == (
+                        ident["device"], ident["inode"], ident["bytes"], ident["mtime_ns"], ident["ctime_ns"]):
+                    info = (process / "fdinfo" / entry.name).read_text()
+                    position = int(re.search(r"^pos:\s*(\d+)", info, re.MULTILINE)[1])
+                    if 0 <= position <= opened.st_size and entry.stat() == opened:
+                        return preceding + position
+                preceding += ident["bytes"]
+        except FileNotFoundError:
+            continue
+    return None
+
+
+def live_overlap(eta):
+    for path in sorted(PUBLISHER_STATE.parent.glob("horizon266-window-*-overlap-production-v1/launch.json"), reverse=True):
+        launch = read(path)
+        if launch.get("schema") != "foundation-epoch266-extension-overlap-launch-v1" or not (process := live_owner(launch)):
+            continue
+        quote = bound(launch["roster"])["epoch266_extension_overlap_quote"]
+        if quote["unit"] != launch["owner"]["Id"]:
+            continue
+        archives = [quote["current_archive"], quote["previous_archive"]]
+        first = overlap_cursor(process, archives)
+        if first is None:
+            continue
+        done = first
+        for _ in range(3):
+            time.sleep(4)
+            done = overlap_cursor(process, archives)
+            if done != first:
+                break
+        if done is None or live_owner(launch) is None:
+            continue
+        replayed = bound(quote["current_drain"])["native_terminal"]
+        slot = bound(replayed)["last_slot"]
+        return verification_lane(266, "Archive overlap verification", slot, done,
+                                 sum(item["identity"]["bytes"] for item in archives),
+                                 max(0, done - first), launch, datetime.now(UTC), eta)
+    return None
+
+
 def lane_rows(fleet, observer, sample, forecasts):
     rows = []
     etas = {row["epoch"]: row["eta"] for row in forecasts}
@@ -255,13 +398,19 @@ def lane_rows(fleet, observer, sample, forecasts):
         epoch = active["epoch"]
         producer = active.get("producer")
         if producer is None:
+            try:
+                lane = live_readback(active, etas.get(epoch))
+            except (OSError, subprocess.SubprocessError, ValueError):
+                lane = None
+            if lane is not None:
+                rows.append(lane)
             continue
         if not FIRST <= epoch <= LAST or producer["ActiveState"] != "active" or producer["SubState"] != "running":
             continue
         measured, advance = sample_work(active, observer, sample)
         started = run_start(producer)
         slot, through = measured.get("slot"), measured.get("terminal_slot")
-        bounded = active.get("bounds")
+        bounded = replay_bounds(active, producer, through)
         if bounded:
             through = bounded[1]
         at_endpoint = type(slot) is int and slot == through
@@ -279,7 +428,7 @@ def lane_rows(fleet, observer, sample, forecasts):
         first, last = epoch * 432_000, (epoch + 1) * 432_000 - 1
         argv = producer["ExecStart"]
         if bounded:
-            lane.update(work="Interval replay", eta=None,
+            lane.update(work="Interval replay",
                         progress_first=bounded[0], progress_last=through)
         elif active["phase"] == "replay" and "--root-checkpoint-cohort" in argv and lane["through"] == last:
             lane.update(work="Full epoch replay", progress_first=first, progress_last=last)
@@ -297,9 +446,20 @@ def lane_rows(fleet, observer, sample, forecasts):
                 lane["attention"] = "Priority replay through the verification tail"
         else:
             lane["work"] = "Replay"
+        if lane["eta"] is None and progressing and (rate := measured.get("slots_per_second")):
+            end = max(last, through) if type(through) is int else last
+            # At the sampled rate, reserve another ninth of the replay time for verification.
+            lane["estimated_remaining_seconds"] = round((max(0, end - slot) + 48_000) / rate)
         if at_endpoint:
             lane.update(work="Replay finalization", attention="Replay endpoint reached. Awaiting verification evidence.")
         rows.append(lane)
+    if not any(lane["epoch"] == 266 for lane in rows):
+        try:
+            lane = live_overlap(etas.get(266))
+        except (OSError, subprocess.SubprocessError, ValueError):
+            lane = None
+        if lane is not None:
+            rows.append(lane)
     return rows
 
 

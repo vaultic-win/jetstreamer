@@ -17,6 +17,7 @@ RENDERER_SPEC.loader.exec_module(RENDERER)
 
 class DiagnosticReplayEtaTest(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.object(DASHBOARD, "live_overlap", return_value=None))
         directory = self.enterContext(TemporaryDirectory())
         self.root = Path(directory)
         timestamp = "2026-11-30T15:17:11Z"
@@ -147,7 +148,7 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         html = RENDERER.lane_card(lane, self.sample)
         self.assertIn('class="state progressing">Progressing', html)
         self.assertIn("Slots advanced this sample", html)
-        self.assertIn("<dt>Archive ETA</dt><dd>No estimate</dd>", html)
+        self.assertIn("Planning estimate from a 72-hour baseline", html)
         self.assertNotIn("Pending", html)
         lane["slot_delta"] = 0
         html = RENDERER.lane_card(lane, self.sample)
@@ -157,6 +158,28 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         html = RENDERER.lane_card(lane, self.sample)
         self.assertIn('class="state stalled">Stalled', html)
         self.assertIn("Awaiting slot evidence", html)
+
+    def test_interval_progress_without_whole_epoch_calibration(self):
+        first = 227 * 432_000
+        lane = {"epoch": 227, "work": "Interval replay", "state": "Progressing",
+                "slot": first + 199, "slot_delta": 50, "through": first + 299,
+                "progress_first": first + 100, "progress_last": first + 299}
+        html = RENDERER.lane_card(lane, self.sample)
+        self.assertIn("<span>Replay interval</span><span>50%</span>", html)
+        self.assertIn("Rough estimate using 90% replay and 10% verification", html)
+        self.assertIn('class="state progressing">Progressing', html)
+        self.assertNotIn("<span>Unmeasured</span>", html)
+
+    def test_wrapper_bounds_need_exact_launch_identity(self):
+        active = self.fleet["active"][0]
+        first, last = 117_071_000, 117_515_824
+        launch = {"epoch": 271, "unit": self.producer["Id"], "invocation_id": self.producer["InvocationID"],
+                  "main_pid": int(self.producer["MainPID"]), "first_replay_slot": first, "terminal_slot": last}
+        ref = self.seal("launch.json", launch)
+        active.update(launch_receipt=ref["path"], launch_receipt_sha256=ref["sha256"])
+        self.assertEqual(DASHBOARD.replay_bounds(active, self.producer, last), [first, last])
+        self.assertIsNone(DASHBOARD.replay_bounds(active, self.producer, last - 1))
+        self.assertIsNone(DASHBOARD.replay_bounds(active, self.producer | {"InvocationID": "b" * 32}, last))
 
     def test_split_227_uses_only_accepted_append_log_evidence(self):
         producer = self.producer | {"Id": DASHBOARD.SPLIT_227_UNIT, "ExecStart": "runner"}

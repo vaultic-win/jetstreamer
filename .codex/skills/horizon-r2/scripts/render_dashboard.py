@@ -122,8 +122,11 @@ def phase_bar(lane, name):
                  f'aria-label="Epoch {lane["epoch"]} replay interval progress" '
                  f'aria-valuetext="{percent} · {description}"')
     elif part is None:
-        percent = "Unmeasured"
-        attrs = f'aria-label="{aria} unmeasured"'
+        fraction, basis = estimate_phase(lane, name)
+        value = rounded_tenths(fraction)
+        percent = "≈" + progress_percent(value, 1000)
+        attrs = (f'value="{value}" max="1000" title="{basis}" '
+                 f'aria-label="{aria} estimate" aria-valuetext="{percent} · {basis}"')
     else:
         done, total, _ = part
         percent = progress_percent(rounded_tenths(Fraction(done, total)), 1000)
@@ -134,36 +137,59 @@ def phase_bar(lane, name):
 
 def epoch_progress_track(lane):
     phases = measured_phases(lane)
-    if not phases:
-        description = "Waiting for measured epoch coverage and applicable phase calibration"
-        percent = "Unmeasured"
-    else:
+    if phases:
         total_weight = sum(weight for _, _, weight in phases)
         scaled = rounded_tenths(weighted_fraction(phases))
-        percent = "≈" + progress_percent(scaled, 1000)
         replay_share, verification_share = (f"{weight / total_weight:.2%}" for _, _, weight in phases)
         description = f"Calibrated weights {replay_share} replay and {verification_share} verification"
         if lane["epoch_progress"].get("checkpoint_based") is True:
             description += " · Includes private checkpoint slots. Full archive replay may repeat this work."
+    else:
+        replay, replay_basis = estimate_phase(lane, "replay")
+        verification, verification_basis = estimate_phase(lane, "verification")
+        scaled = rounded_tenths((9 * replay + verification) / 10)
+        description = f"Rough estimate using 90% replay and 10% verification. {replay_basis}. {verification_basis}."
+    # The verified landing count comes from the ready-pair inventory.
+    percent = "≈" + progress_percent(min(scaled, 999), 1000)
     return (f'<div class="lane-track" title="{description}"><span>Epoch progress</span><span>{percent}</span></div>'
             f'<div class="phase-meters">{phase_bar(lane, "replay")}{phase_bar(lane, "verification")}</div>')
+
+
+def estimate_phase(lane, name):
+    part = phase_record(lane, name)
+    if part:
+        done, total, _ = part
+        return Fraction(done, total), f"{name.capitalize()} from recorded coverage"
+    if name == "replay" and type(lane.get("slot")) is int:
+        # Solana warmup was over before the ranges on these dashboards.
+        first = lane["epoch"] * 432_000
+        done = min(max(lane["slot"] - first + 1, 0), 432_000)
+        return Fraction(done, 432_000), "Replay estimated from the slot position in the epoch"
+    if name == "verification" and lane.get("work") in ("R2 readback", "Public playback"):
+        done, total = lane.get("completed_bytes"), lane.get("total_bytes")
+        if type(done) is int and type(total) is int and 0 <= done <= total and total > 0:
+            return Fraction(done, 2 * total), "Current byte check estimated as half of verification"
+    return Fraction(0), f"No completed {name} work counted yet"
 
 
 def phase_progress_row(lane):
     if lane["work"] == "Full epoch replay" and phase_record(lane, "replay"):
         return ""
     label = {"Interval replay": "Interval progress", "Full epoch replay": "Replay progress"}.get(lane["work"], "Phase progress")
-    description, percent = "No measured phase coverage", "Unmeasured"
     if "completed_bytes" in lane or "total_bytes" in lane:
         label = "Byte progress"
         done, span = lane.get("completed_bytes"), lane.get("total_bytes")
         if type(done) is int and type(span) is int and 0 <= done <= span and span > 0:
             description, percent = f"{done:,} of {span:,} bytes", progress_percent(done, span)
+        else:
+            return ""
     elif (progress := slot_progress(lane)) is not None:
         if lane["work"] == "Interval replay" and phase_record(lane, "replay") is None:
             return ""
         done, span, description = progress
         percent = progress_percent(done, span)
+    else:
+        return ""
     return (f'<p class="lane-phase-progress" title="{description}"><span>{label}</span>'
             f'<span>{percent}<span class="progress-details"> · {description}</span></span></p>')
 
@@ -192,14 +218,13 @@ def lane_time(lane):
     partial = lane.get("lane_occupied_partial", True)
     if type(partial) is not bool or (seconds is not None and (type(seconds) is not int or seconds < 0)):
         raise ValueError("Invalid cumulative lane occupancy")
-    label = "Unmeasured"
-    detail = "No measured lane occupancy available"
-    if seconds is not None:
-        days, rest = divmod(seconds, 86400)
-        duration = (f"{days}d {elapsed_label(rest)}" if days else elapsed_label(rest))
-        label = f"≥ {duration}" if partial else duration
-        detail = ("Total recorded time occupying a replay lane across all runs" if not partial else
-                  "At least this much time is confirmed by the available lane history")
+    if seconds is None:
+        return ""
+    days, rest = divmod(seconds, 86400)
+    duration = (f"{days}d {elapsed_label(rest)}" if days else elapsed_label(rest))
+    label = f"≥ {duration}" if partial else duration
+    detail = ("Total recorded time occupying a replay lane across all runs" if not partial else
+              "At least this much time is confirmed by the available lane history")
     return (f'<div class="occupancy" title="{detail}"><span>Total lane time</span>'
             f'<strong>{label}</strong></div>')
 
@@ -227,6 +252,30 @@ def lane_status(lane):
     return state, advance, finding
 
 
+def lane_eta(lane, sample):
+    if lane.get("eta"):
+        return stamp(lane["eta"]), None
+    phase_remaining = lane.get("estimated_remaining_seconds")
+    if type(phase_remaining) is int and phase_remaining > 0:
+        start = stamp(lane["phase_observed_at"]) if lane.get("phase_observed_at") else sample
+        basis = ("Estimated at the latest readback rate, plus one hour for playback and publication"
+                 if lane.get("work") == "R2 readback"
+                 else "Estimated at the latest slot rate, with time added for verification")
+        return start + timedelta(seconds=phase_remaining), basis
+    replay, _ = estimate_phase(lane, "replay")
+    verification, _ = estimate_phase(lane, "verification")
+    phases = measured_phases(lane)
+    fraction = weighted_fraction(phases) if phases else (9 * replay + verification) / 10
+    age = lane.get("lane_occupied_seconds")
+    if type(age) is int and age > 0 and fraction >= Fraction(1, 20):
+        remaining = age * (1 - fraction) / fraction
+        basis = "Extrapolated from recorded lane time and estimated epoch progress"
+    else:
+        remaining = 72 * 3600 * (1 - fraction)
+        basis = "Planning estimate from a 72-hour baseline and estimated epoch progress"
+    return sample + timedelta(seconds=max(3600, int(remaining))), basis + " · minimum one hour"
+
+
 def lane_card(lane, sample, status=None):
     epoch = int(lane["epoch"])
     state, advance, finding = status or lane_status(lane)
@@ -234,7 +283,10 @@ def lane_card(lane, sample, status=None):
     slot = f"{slot_number:,}" if type(slot_number) is int else "Unobserved"
     if advance is not None:
         slot += f' <span title="Slots advanced this sample">· +{advance:,}</span>'
-    eta = when(stamp(lane["eta"])) if lane.get("eta") else "No estimate"
+    landing, basis = lane_eta(lane, sample)
+    eta = when(landing)
+    if basis:
+        eta = f'<span title="{basis}">≈ {eta}</span>'
     epoch_age = lane.get("epoch_age_seconds")
     age_detail = ""
     if epoch_age is not None:
@@ -245,9 +297,12 @@ def lane_card(lane, sample, status=None):
         age_detail = f'<span class="epoch-age">Epoch age {age}</span>'
     notices = dict.fromkeys([finding, lane.get("attention"), pace_warning(lane)])
     attention = "".join(f'<p class="lane-attention">{escape(note)}</p>' for note in notices if note)
-    timing = run_timing(lane, sample) if (
+    phase_observed = lane.get("phase_observed_at")
+    timing = run_timing(lane, stamp(phase_observed) if phase_observed else sample) if (
         state == "Progressing" or lane.get("started_at") is not None or lane.get("elapsed_seconds") is not None
     ) else ""
+    if phase_observed:
+        timing += f'<span class="run-start">Checked {when(stamp(phase_observed))}</span>'
     return f'''<article class="lane" aria-label="Epoch {epoch}">
 <div><div class="lane-top"><h3>Epoch {epoch}</h3><span class="state {state.lower()}">{state}</span></div>
 <div class="lane-phase"><span class="phase">{escape(lane["work"])}</span>{timing}{age_detail}</div>
@@ -500,11 +555,17 @@ def render(data):
         raise ValueError("Verified landings must precede or coincide with the observation")
     ready = len(pairs)
     landed = {row["epoch"] for row in pairs}
-    estimates = sorted((row for row in range_rows("forecast_epochs") if row["epoch"] not in landed),
+    forecasts = {row["epoch"]: row for row in range_rows("forecast_epochs")}
+    lanes = range_rows("lanes")
+    for lane in lanes:
+        if lane["epoch"] not in forecasts:
+            landing, _ = lane_eta(lane, sample)
+            forecasts[lane["epoch"]] = {"epoch": lane["epoch"], "eta": landing.isoformat()}
+    estimates = sorted((row for row in forecasts.values() if row["epoch"] not in landed),
                        key=lambda row: (stamp(row["eta"]), row["epoch"]))
     cards = []
     active_lanes = 0
-    for row in sorted(range_rows("lanes"), key=lambda row: row["epoch"]):
+    for row in sorted(lanes, key=lambda row: row["epoch"]):
         status = lane_status(row)
         verifying = "verification_delta" in row
         executing = row.get("executing_replay", status[0] == "Progressing" and not verifying)
