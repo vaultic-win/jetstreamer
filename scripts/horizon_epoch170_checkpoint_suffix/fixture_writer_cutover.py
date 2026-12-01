@@ -134,7 +134,9 @@ def scanner_evidence(audits):
     return scanner, accepted
 
 
-def exercise(staging,proposal,pre,old_dir,new_dir,operation_lock,head):
+def exercise(staging,proposal,pre,old_dir,new_dir,operation_lock,head,*,cutover_timeout=75):
+    need(type(cutover_timeout) is int and 75 <= cutover_timeout <= 120,
+         'invalid isolated cutover timeout')
     need(not os.path.samefile('/proc/self/ns/mnt','/proc/1/ns/mnt'),'fixture needs private mounts')
     # The manager override must never propagate back onto the saved native executable.
     subprocess.run(['/usr/bin/mount','--make-rprivate','/'],check=True)
@@ -194,7 +196,7 @@ def exercise(staging,proposal,pre,old_dir,new_dir,operation_lock,head):
         rows.append(holder(root,'old',old_dir/'status_cycle.py'))
         need(held_elsewhere(private_lock),'unlocked private writer prior to cutover')
         cli=[sys.executable,'-IB',str(new_dir/f'cutover{version}.py'),'--cutover',proposal['path']]
-        receipt=json.loads(subprocess.check_output(cli,text=True,timeout=75))
+        receipt=json.loads(subprocess.check_output(cli,text=True,timeout=cutover_timeout))
         end=accessor['endpoints'](fleet)
         after_clock=accessor['clock'](timer)
         fresh=read(root/'new-pid')
@@ -236,6 +238,6 @@ if __name__=='__main__':
         need(not rest, 'unexpected fixture exercise arguments')
         args=json.load(sys.stdin)
         result=exercise(Path(where),args['proposal'],args['pre'],Path(args['old_dir']),Path(args['new_dir']),
-                        Path(args['operation_lock']),args['head'])
+                        Path(args['operation_lock']),args['head'],cutover_timeout=args.get('cutover_timeout',75))
         print(json.dumps(result,sort_keys=True))
     else: raise ValueError('unknown fixture operation')

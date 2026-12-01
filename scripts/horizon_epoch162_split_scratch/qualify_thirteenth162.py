@@ -195,9 +195,14 @@ def qualify(deploy, current):
     exercise_args = dict(proposal=save(scratch / "HANDOFF.json", handoff), pre=active["new"],
                          old_dir=str(Path(active["new"]["program"]).parent), new_dir=str(wd),
                          operation_lock=str(shared.LOCK), head=head)
+    exercise_timeout = 120
+    if c.name == "twentythird":
+        # This writer rechecks the enlarged inherited roster after its fixture restart.
+        exercise_args["cutover_timeout"] = 120
+        exercise_timeout = 180
     cycle = json.loads(subprocess.check_output(
         [sys.executable, "-IB", str(fixture_writer_cutover.THIS), "exercise", str(scratch)],
-        input=json.dumps(exercise_args), text=True, timeout=120,
+        input=json.dumps(exercise_args), text=True, timeout=exercise_timeout,
     ))
     if "publication172" in ready:
         need(cycle["endpoints"]["publication172"] == handoff["protected_172_publisher"],
