@@ -43,7 +43,8 @@ def registration_proof(current, interface, indexes, args):
         "/usr/bin/systemd-run", "--quiet", "--collect", "--wait", "--pipe", "--service-type=exec",
         f"--unit=horizon-epoch162-twentyfirst-registration-{time.time_ns()}.service",
         "--property=CPUQuota=200%", "--property=MemoryMax=512M", "--property=MemorySwapMax=0",
-        "--property=TasksMax=96", "--property=PrivateMounts=yes", "--property=RuntimeMaxSec=9min",
+        # The service may queue behind checkpoint preparation on the shared operation lock.
+        "--property=TasksMax=96", "--property=PrivateMounts=yes", "--property=RuntimeMaxSec=20min",
         "--", *ENTRY, "fixture", *args,
     ])
     need(fixture["fits"], "epoch 162 registration did not fit the accepted roster")
