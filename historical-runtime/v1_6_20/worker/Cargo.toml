@@ -40,6 +40,7 @@ epoch228-called-program-demotion = ["epoch228-capped-qualification", "solana-pro
 epoch229-called-program-demotion = ["solana-program/epoch230-called-program-demotion"]
 # Demote only the invoked Token program in the exact signed hourly-boundary transaction.
 epoch229-hourly-transaction-demotion = ["solana-program/epoch229-hourly-transaction-demotion"]
+epoch229-hourly-window-98947808 = ["epoch229-hourly-transaction-demotion"]
 # Private epoch 230 replay through its independently verified hourly root.
 epoch230-called-program-demotion = ["solana-program/epoch230-called-program-demotion"]
 # Repeat the later vote-boundary failure with the same activation-gated rule.

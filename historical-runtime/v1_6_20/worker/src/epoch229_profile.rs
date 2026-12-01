@@ -10,8 +10,13 @@ pub(crate) const END_EXCLUSIVE: u64 = 98_939_267;
 
 #[cfg(feature = "epoch229-hourly-transaction-demotion")]
 pub(crate) const BOOTSTRAP_SLOT: u64 = 98_939_266;
-#[cfg(feature = "epoch229-hourly-transaction-demotion")]
+#[cfg(all(
+    feature = "epoch229-hourly-transaction-demotion",
+    not(feature = "epoch229-hourly-window-98947808")
+))]
 pub(crate) const END_EXCLUSIVE: u64 = 98_940_236;
+#[cfg(feature = "epoch229-hourly-window-98947808")]
+pub(crate) const END_EXCLUSIVE: u64 = 98_947_809;
 
 pub(crate) fn validate_snapshot(slot: u64) -> Result<(), String> {
     if slot != BOOTSTRAP_SLOT {

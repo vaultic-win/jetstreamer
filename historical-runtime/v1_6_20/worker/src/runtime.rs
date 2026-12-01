@@ -1798,7 +1798,10 @@ mod tests {
         assert!(validate_candidate_entry_slot(entry_end).is_err());
         assert_eq!(
             entry_end,
-            if cfg!(feature = "epoch229-hourly-transaction-demotion") {
+            if cfg!(feature = "epoch229-hourly-window-98947808") {
+                assert!(validate_candidate_entry_slot(98_940_236).is_ok());
+                98_947_809
+            } else if cfg!(feature = "epoch229-hourly-transaction-demotion") {
                 98_940_236
             } else if cfg!(feature = "epoch229-called-program-demotion") {
                 98_939_267
