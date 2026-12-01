@@ -25,6 +25,7 @@ epoch229-called-program-demotion-qualification = []
 epoch229-hourly-transaction-demotion-qualification = []
 epoch229-hourly-window-98947808-qualification = ["epoch229-hourly-transaction-demotion-qualification"]
 epoch229-hourly-window-98947808-scratch96-qualification = ["epoch229-hourly-window-98947808-qualification"]
+epoch229-hourly-window-98955115-retained-qualification = ["epoch229-hourly-window-98947808-qualification"]
 epoch229-called-program-demotion-retry = ["epoch229-called-program-demotion-qualification"]
 epoch230-called-program-demotion-qualification = []
 # Private epoch 230 later vote boundary through its independently pinned hourly root.
