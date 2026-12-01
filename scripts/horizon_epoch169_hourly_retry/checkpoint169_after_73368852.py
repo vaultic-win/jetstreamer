@@ -17,6 +17,7 @@ FIELD, KEY, ACCOUNT = "current_private169_from_73368852", "checkpoint169_7336885
 PAIR = common.pinned(INPUT / "CHECKPOINT_PAIR.json", build.PAIR)
 CUSTODY = common.pinned(INPUT / "PREDECESSOR_CUSTODY.json", build.CUSTODY)
 INPUT_SEAL = common.pinned(build.STAGE / "deployment-seal-receipt.json", build.INPUT_SEAL)
+PRICING_SEAL = INPUT_SEAL
 native_inputs = partial(shared.native_inputs, base=BASE, package=build.STAGE, operator=INPUT_SEAL,
                         pair_ref=PAIR, native_base=build.REV)
 

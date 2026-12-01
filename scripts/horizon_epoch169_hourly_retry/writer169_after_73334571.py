@@ -58,6 +58,9 @@ def build(files, owner, package, active, version, contract):
     KEY, OLD_KEY = route.key, route.previous_key
     old_bank = route.previous_first - 1
     former_bank = read(contract.old["previous_interface"])["first_slot"] - 1
+    from_retry = getattr(contract, "after_73368852", False)
+    previous_module = f"checkpoint169_from_{old_bank}" + ("_retry" if from_retry else "")
+    former_module = f"checkpoint169_from_{old_bank if from_retry else former_bank}"
 
     def source(name):
         return files[name][0].decode()
@@ -74,19 +77,26 @@ def build(files, owner, package, active, version, contract):
     next_version = version + 1
     cycle = lift(source("status_cycle.py"), version, next_version)
     point = f"import {OLD_KEY}_route as retry169_status"
-    cycle = after_line(cycle, point, [f"checkpoint169_from_{old_bank} = retry169_status",f"if FAILED166_VERSION >= {next_version}:",
+    cycle = after_line(cycle, point, [f"{previous_module} = retry169_status",f"if FAILED166_VERSION >= {next_version}:",
                                       f"    import {KEY}_route as retry169_status"])
-    point = f"modules += [checkpoint169_from_{former_bank},checkpoint169_from_{former_bank}.live,checkpoint169_from_{former_bank}.progress,checkpoint169_from_{former_bank}.refs]"
-    cycle = after_line(cycle, point, [f"if FAILED166_VERSION >= {next_version}:", "    "+point.replace(str(former_bank),str(old_bank))])
+    point = f"modules += [{former_module},{former_module}.live,{former_module}.progress,{former_module}.refs]"
+    cycle = after_line(cycle, point, [f"if FAILED166_VERSION >= {next_version}:", "    "+point.replace(former_module, previous_module)])
     previous = source(OLD_KEY+"_route.py")
+    template, progress = previous, source(OLD_KEY+"_progress.py")
+    if from_retry:
+        original_key = f"checkpoint169_{old_bank}"
+        template = source(original_key+"_route.py").split("\ndef preceding170_handoff(", 1)[0]
+        template = change(template, f"    from {OLD_KEY}_route import legacy_fleet as retry_view\n"
+                                    "    fleet = retry_view(fleet)\n", "")
+        progress = source(original_key+"_progress.py")
     point = "def legacy_fleet(fleet):\n"
     projected = change(previous, point, point+f"    from {KEY}_route import legacy_fleet as next_projection\n"
                        "    fleet = next_projection(fleet)\n")
     has_172 = "publication172" in ready
     need(has_172 == ("publication172.py" in files), "incomplete 172 writer registration")
-    changes = {"status_cycle.py":cycle, OLD_KEY+"_route.py":projected, KEY+"_route.py":next_interval(previous,contract),
+    changes = {"status_cycle.py":cycle, OLD_KEY+"_route.py":projected, KEY+"_route.py":next_interval(template,contract),
                KEY+"_status.py":Path(info["reader"]["path"]).read_text(),
-               KEY+"_progress.py":next_interval(source(OLD_KEY+"_progress.py"),contract),
+               KEY+"_progress.py":next_interval(progress,contract),
                KEY+"_bindings.py":"".join(f"{name} = {value!r}\n" for name,value in refs.items()),
                KEY+"_provider.json":json.dumps(info["provider"],sort_keys=True)+"\n",
                f"transition_v{next_version}.py":transition(owner,package,active,version,has_172,key=KEY,old_key=OLD_KEY)}

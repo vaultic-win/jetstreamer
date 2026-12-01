@@ -25,7 +25,9 @@ OUTPUT = 4 * G
 
 
 def registrations(contract):
-    if getattr(contract, "after_73361960", False):
+    if getattr(contract, "after_73368852", False):
+        import registered169_after_73368852 as current
+    elif getattr(contract, "after_73361960", False):
         import registered169_after_73361960 as current
     elif getattr(contract, "after_73355110", False):
         import registered169_after_73355110 as current
