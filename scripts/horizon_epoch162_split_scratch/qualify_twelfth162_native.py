@@ -63,7 +63,7 @@ def check_fixture():
          'fixed-size fully allocated ext4 fixture is unavailable')
 
 
-def run(interval=TWELFTH, expected_plan=TWELFTH_PLAN):
+def run(interval=TWELFTH, expected_plan=TWELFTH_PLAN, *, cpu_quota=1_000_000, runtime_seconds=120):
     os.umask(0o077)
     base = RT / interval.packet.name / 'native-fixture-v1'
     plan = ref(base / 'NATIVE_SOURCE_PLAN.json')
@@ -99,21 +99,22 @@ def run(interval=TWELFTH, expected_plan=TWELFTH_PLAN):
         caps = quote["caps"]
         margins = dict(home=quote["margins"]["home"] + caps["home"] - 128*M,
                        ram=quote["margins"]["ram"] + caps["ram"] - 736*M,
-                       cpu=quote["margins"]["cpu"] + caps["cpu"] - 1_000_000)
+                       cpu=quote["margins"]["cpu"] + caps["cpu"] - cpu_quota)
         seconds = quote["observer_deadline"] - time.time()
-        ok = q["ram_margin"] >= 0 and min(margins.values()) >= 0 and seconds > 160
+        ok = q["ram_margin"] >= 0 and min(margins.values()) >= 0 and seconds > runtime_seconds + 40
         ticket = save(base/f"BOOKING_{stamp}.json", dict(
             unit=unit, source=plan, roster=save(base/f"ROSTER_{stamp}.json", q),
             price=quote["provider"], writer=quote["writer"], margins=margins,
             physical=quote["physical"], minimum_free_bytes=quote["floor"],
-            memory_max=736*M, cpu_quota=1_000_000, maximum_retained_native_outputs=8*M,
+            memory_max=736*M, cpu_quota=cpu_quota, maximum_retained_native_outputs=8*M,
             home_reservation=128*M, large_payload_home_growth=0, fixture_blocks_preallocated=True,
             fully_allocated_existing_ext4_fixture=str(FIXTURE), tmpfs_limit=128*M,
             ordinary_capacity_sufficient=ok, exclusive_lock_through_exit=True, borrowed_162_reserve=0,
             seconds_until_observer=seconds, fits=ok))
         print(json.dumps(dict(ticket=ticket,margins=margins,seconds=seconds,fits=ok)),flush=True)
         need(ok, "timing or whole-roster budget cannot fund qualification")
-        props=['MemoryMax=736M','MemorySwapMax=0','CPUQuota=100%','TasksMax=64','RuntimeMaxSec=120s','TimeoutStopSec=15s','Restart=no',
+        props=['MemoryMax=736M','MemorySwapMax=0',f'CPUQuota={cpu_quota / 10000:g}%','TasksMax=64',
+               f'RuntimeMaxSec={runtime_seconds}s','TimeoutStopSec=15s','Restart=no',
                'ProtectSystem=strict','ProtectHome=read-only','PrivateDevices=yes','PrivateNetwork=yes','LimitCORE=0','UMask=0077','NoNewPrivileges=yes',
                'TemporaryFileSystem=/tmp:rw,nosuid,nodev,exec,noswap,size=128M,mode=1777','MountImages='+str(FIXTURE)+':/mnt:rw','ReadWritePaths='+str(base/'out')]
         subprocess.run(['systemd-run','--quiet','--wait','--service-type=exec','--unit='+unit,*['--property='+p for p in props],
