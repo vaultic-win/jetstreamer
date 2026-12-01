@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -55,16 +56,20 @@ def stage():
         need((digest != old) == (path in CHANGED), "unexpected native compiler input " + path)
         inputs[path] = digest
     if not SOURCE.exists():
-        git_dir = git(repo, "rev-parse", "--absolute-git-dir").decode().strip()
-        config = dict(os.environ, GIT_CONFIG_COUNT="2",
-                      GIT_CONFIG_KEY_0="safe.directory", GIT_CONFIG_VALUE_0=str(repo),
-                      GIT_CONFIG_KEY_1="safe.directory", GIT_CONFIG_VALUE_1=git_dir)
-        subprocess.run(["/usr/bin/git", "clone", "--quiet", "--shared", "--no-checkout", "--no-tags",
-                        str(repo), str(SOURCE)], env=config, check=True)
-        git(SOURCE, "update-ref", "--no-deref", "HEAD", revision)
-        git(SOURCE, "update-ref", "refs/remotes/origin/account-updates", origin)
-        git(SOURCE, "read-tree", revision)
-        git(SOURCE, "checkout-index", "--", *inputs)
+        objects = Path(git(repo, "rev-parse", "--path-format=absolute", "--git-path", "objects").decode().strip())
+        need(objects.is_dir() and objects.resolve(strict=True) == objects
+             and "\n" not in str(objects), "different local Git object store")
+        with TemporaryDirectory(dir=BASE, prefix="native-source-") as directory:
+            staged = Path(directory) / "repository"
+            subprocess.run(["/usr/bin/git", "init", "--quiet", str(staged)], check=True)
+            persist(staged / ".git/objects/info/alternates", (str(objects) + "\n").encode())
+            git(staged, "update-ref", "--no-deref", "HEAD", revision)
+            git(staged, "update-ref", "refs/remotes/origin/account-updates", origin)
+            git(staged, "read-tree", revision)
+            git(staged, "checkout-index", "--", *inputs)
+            need(all(reference(staged / name)["sha256"] == digest for name, digest in inputs.items()),
+                 "different staged native source bytes")
+            staged.rename(SOURCE)
     need(git(SOURCE, "rev-parse", "HEAD").decode().strip() == revision
          and all(reference(SOURCE / name)["sha256"] == digest for name, digest in inputs.items()),
          "different staged native checkout")
