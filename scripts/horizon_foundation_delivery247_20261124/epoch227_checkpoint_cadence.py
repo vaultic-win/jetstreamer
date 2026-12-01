@@ -91,6 +91,18 @@ def register(plan):
     return claim['launch_receipt']
 
 
+def classify_replay_owners(code):
+    previous = '    ordinary = [r for r in ordinary if r.get("producer", {}).get("Id") != split227_unit]\n'
+    assert code.count(previous) == 1
+    return code.replace(previous, previous + '''    checkpoint_replays = [r for r in ordinary if r.get("producer", {}).get("Id") == checkpoint227.UNIT]
+    assert len(checkpoint_replays) <= 1
+    assert all(r["epoch"] == 227 and r["phase"] == "diagnostic-qualification"
+               and r["bounds"] == [98063465, 98095759] and r["ordinary_replay_claim"] is False
+               for r in checkpoint_replays)
+    ordinary = [r for r in ordinary if r not in checkpoint_replays]
+''')
+
+
 def checked_release():
     from ordinary249.delivery248 import bound
     from epoch258_retry_cadence import sealed
@@ -131,6 +143,7 @@ def render(raw):
             '        cohort += "-22798095759-" + checkpoint_ref["sha256"]\n'
             '    cohort = hashlib.sha256(cohort.encode()).hexdigest()\n'
             "    binding=record(out/f'seven-owner-plan-{cohort}.json',plan)\n")
+    code = classify_replay_owners(code)
     compile(code, str(CYCLE), 'exec')
     return code.encode()
 
