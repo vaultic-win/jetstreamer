@@ -1924,10 +1924,18 @@ impl Focused {
                 && build["exact_entrypoint_reached_plan_loader"] == true
                 && build["artifacts"].as_array().and_then(|items| items.last())
                     .is_some_and(|artifact| artifact["sha256"] == profile["node"]["sha256"])
-                && seal["members"].as_array().is_some_and(|members| members.iter().any(|item| {
-                    item["name"] == "jetstreamer-node"
-                        && item["sha256"] == profile["node"]["sha256"]
-                }))
+                && if self.unit == EXTENSION_115034707.unit {
+                    seal["schema"] == "foundation-epoch266-next-node-deployment-seal-v1"
+                        && seal["node_sha256"] == profile["node"]["sha256"]
+                        && seal["build_sha256"] == receipt["node_build"]["sha256"]
+                        && seal["source"] == profile["node_plan_inputs"]["source_window"]
+                        && seal["replay_launch_authorized"] == false
+                } else {
+                    seal["members"].as_array().is_some_and(|members| members.iter().any(|item| {
+                        item["name"] == "jetstreamer-node"
+                            && item["sha256"] == profile["node"]["sha256"]
+                    }))
+                }
         } else if self.unit == PREDECESSOR_266.unit {
             self.predecessor_custody()?;
             let guard = binding(&receipt["static_guard_validation"])?.sealed()?;
