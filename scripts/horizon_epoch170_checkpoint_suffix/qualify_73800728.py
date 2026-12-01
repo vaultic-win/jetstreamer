@@ -39,10 +39,14 @@ NINTH_RECIPE = dict(path=str(route.ROOT.with_name("epoch170-from-73820715-ram-20
                      sha256="63dbbfdf9da7fbe02c87f0ee252815e1248a630bd31963561aaf15144c3b91ee")
 TENTH_RECIPE = dict(path=str(route.ROOT.with_name("epoch170-from-73827564-ram-20261130-v1") / "static-v1/BUILD.json"),
                      sha256="78ded83d07dccd7932fb9eb4847b0cf9c743cbd6aca7f9d65f1658cf1d127666")
+ELEVENTH_RECIPE = dict(path=str(route.ROOT.with_name("epoch170-from-73834369-ram-20261130-v1") / "static-v1/BUILD.json"),
+                       sha256="2d32ad72cebe4166bff286bee07b737cbdac64fd7a6f60e63990ab7e9c0acf87")
 M = 1 << 20
 
 
 def recipe_refs():
+    if route.SLOTS[0] == 73_841_166:
+        return ELEVENTH_RECIPE, ELEVENTH_RECIPE
     if route.SLOTS[0] == 73_834_369:
         return TENTH_RECIPE, TENTH_RECIPE
     if route.SLOTS[0] == 73_827_564:
@@ -61,6 +65,7 @@ def recipe():
     gate, guard = read(gate_ref), read(guard_ref)
     if gate_ref == guard_ref:
         expected = {
+            ELEVENTH_RECIPE["sha256"]: (TENTH_RECIPE, TENTH_RECIPE),
             TENTH_RECIPE["sha256"]: (NINTH_RECIPE, NINTH_RECIPE),
             NINTH_RECIPE["sha256"]: (EIGHTH_RECIPE, EIGHTH_RECIPE),
             EIGHTH_RECIPE["sha256"]: (SEVENTH_RECIPE, SEVENTH_RECIPE),
@@ -200,10 +205,10 @@ def run_child(name, memory, home, timeout, action, evidence):
         return completed["result"]
 
 
-def issue(phase):
+def issue(phase, *, wait_for_compiler=False):
     if phase == "native":
         with open(SERIAL,"rb") as serial:
-            fcntl.flock(serial,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            fcntl.flock(serial, fcntl.LOCK_EX if wait_for_compiler else fcntl.LOCK_EX | fcntl.LOCK_NB)
             return run_child(phase,768*M,16*M,285,"compile",route.PAIR)
     build = read(reference(route.PREPARATION/"NATIVE_COMPLETE.json"))["result"]
     if phase == "static":
@@ -217,8 +222,11 @@ def issue(phase):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bootstrap-slot", type=int, choices=(73_800_728, 73_807_326, 73_814_094, 73_820_715, 73_827_564, 73_834_369), default=73_800_728)
-    parser.add_argument("phase", choices=("recipe","check","native","static","package","namespace","compile","seal-static","seal-package"))
+    parser.add_argument("--bootstrap-slot", type=int,
+                        choices=(73_800_728, 73_807_326, 73_814_094, 73_820_715, 73_827_564, 73_834_369, 73_841_166),
+                        default=73_800_728)
+    parser.add_argument("phase", choices=("recipe", "check", "prepare", "native", "static", "package",
+                                          "namespace", "compile", "seal-static", "seal-package"))
     parser.add_argument("ticket", nargs="*")
     args = parser.parse_args()
     route = route_for(args.bootstrap_slot)
@@ -231,6 +239,9 @@ if __name__ == "__main__":
         source = route.source()
         result = dict(scope=[source["first"],source["last"]], input=route.input_ref(), recipes=recipe_refs(),
                       test_and_release_commands=len(recipe()[2]), fixture_plan=route.guard_fixture(source))
+    elif args.phase == "prepare":
+        need(not args.ticket, "preparation does not consume a worker ticket")
+        result = {phase: issue(phase, wait_for_compiler=True) for phase in ("native", "static", "package", "namespace")}
     elif args.ticket:
         ticket = dict(zip(("path","sha256"),args.ticket,strict=True))
         data = read(ticket)

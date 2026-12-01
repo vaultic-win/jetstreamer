@@ -38,7 +38,8 @@ def source():
     return checked_source(restore, INPUT, SCOPE, PACKAGE, SLOTS, GENERATIONS, LENGTHS, UNIT, ALIAS)
 
 
-def checked_source(restore, intake_ref, scope_ref, package_ref, slots, generations, lengths, unit, alias):
+def checked_source(restore, intake_ref, scope_ref, package_ref, slots, generations, lengths, unit, alias,
+                   *, predecessor_static=None):
     pair, bindings, _ = restore.sources()
     closure = restore.predecessor(pair, bindings)
     intake = read(intake_ref)
@@ -46,7 +47,8 @@ def checked_source(restore, intake_ref, scope_ref, package_ref, slots, generatio
     profile = scope["profile"]
     start, end = pair["bootstrap"], pair["terminal"]
     actual = read(closure["custody"])["actual_terminal"]
-    need(pair["predecessor_static"] == scope["source_packet"] and
+    expected_static = predecessor_static if predecessor_static is not None else scope["source_packet"]
+    need(pair["predecessor_static"] == expected_static and
          intake["source"] == restore.PAIR and intake["predecessor"] == closure and
          (intake["generation"], intake["bytes"]) == (generations[0], lengths[0]) and
          profile["sealed_package"] == package_ref and profile["checkpoints"] == [start["name"]] and

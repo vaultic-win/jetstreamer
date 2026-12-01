@@ -18,11 +18,12 @@ PAIR = dict(path=str(PRIVATE / "NEXT_CHECKPOINT_INPUTS.json"),
 BOUNDS = (73_841_167, 73_847_915, 6_749)
 GENERATIONS = (1_634_787_468_731_201, 1_634_787_467_215_206)
 LENGTHS = (2_164_108_875, 2_167_225_937)
+CONTROL, CONTROL_SHA = previous.CONTROL, previous.CONTROL_SHA
 
 
 def sources():
     pair, bindings, credentials = restore.sources(reader, PAIR, BOUNDS, GENERATIONS, LENGTHS,
-                                                   previous.CONTROL, previous.CONTROL_SHA)
+                                                   CONTROL, CONTROL_SHA)
     need(pair["schema"] == "horizon-170-adjacent-authenticated-source-v1" and not pair["bootstrap_restored"]
          and read(reader.SCOPE)["last"] == pair["bootstrap"]["slot"] == BOUNDS[0] - 1
          and pair["terminal"]["slot"] == BOUNDS[1]
@@ -66,5 +67,5 @@ if __name__ == "__main__":
         pair, bindings, _ = sources()
         result = dict(source=PAIR, predecessor=predecessor(pair, bindings), first=pair["first"], last=pair["last"])
     else:
-        result = restore.execute(sources, predecessor, PRIVATE, PAIR, previous.CONTROL, booking, __file__)
+        result = restore.execute(sources, predecessor, PRIVATE, PAIR, CONTROL, booking, __file__)
     print(json.dumps(result, sort_keys=True), flush=True)
