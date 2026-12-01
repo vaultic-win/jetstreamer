@@ -1,0 +1,197 @@
+"""Recover the original 04:18 sample after the writer inherited epoch keys as versions."""
+import argparse
+import ast
+import fcntl
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from checkpoint169_registration import need, shared
+from checkpoint169_retry_price import change
+from checkpoint169_turnover import latest_fleet, member_values, sealed_values
+from derive143_bootstrap_retry import read_package
+from following_prepare import git, read, reference, save, seal
+from qualify_adjacent_hourly170 import overlay
+from resume_0248_writer import ROOT, WRITER, WRITERS, journal
+from stage_adjacent_hourly170 import persist_members
+from stage_next_hourly170_cadence import lift
+
+STATE = WRITERS / "cadence-recovery-0418-20261201-v1"
+OWNER = {"path": str(WRITERS / "FAILED166_CADENCE_V148_ACTIVE.json"),
+         "sha256": "37e8230dabb795ba1d2a0619c7b6d1685b578e3baef3326ce52c239257c86164"}
+HEAD = {"path": str(ROOT / "root034808-live166167170-20261201-v1/ROOT_COMPLETE_OPERATIONAL_FLEET.json"),
+        "sha256": "6c0befc394fe3a91989e5a34a236661da33a32568741f6a45696711810cb885b"}
+TIME = "2026-12-01T04:18:08Z"
+
+TRANSITION = '''"""Keep the original 04:18 observer and enrolled roster across writer recovery."""
+from pathlib import Path
+from evidence import BASE, bound, checked, need
+from transition import clock
+import transition_v148 as prior
+
+V148_OWNER = None
+V148_PACKAGE = None
+V148_READY = None
+RECOVERY = None
+V148_SHA = V148_OWNER["sha256"]
+V148_SEAL = V148_PACKAGE["sha256"]
+assembly, adopt167_169, native_assignments = prior.assembly, prior.adopt167_169, prior.native_assignments
+
+
+def ready(api, head, seal):
+    latest = max(BASE.glob("root*/ROOT_COMPLETE_OPERATIONAL_FLEET.json"), key=lambda p: p.stat().st_mtime_ns)
+    active, inherited, recovery = map(checked, (V148_OWNER, V148_READY, RECOVERY))
+    old, new = Path(V148_PACKAGE["path"]).parent, api["CURRENT"].parent
+    need(head == bound(latest) == recovery["fleet"] and recovery["owner"] == V148_OWNER
+         and active["ready"] == V148_READY and inherited["package"] == V148_PACKAGE
+         and active["new"]["program"] == str(old / "status_cycle.py") and not active["producer_mutations"]
+         and all(inherited[k] == pin for k, pin in prior.route.ready_fields(old).items()),
+         "different failed writer or checkpoint registration")
+    fleet = checked(head)
+    protected, closed = native_assignments(fleet)
+    config, timer = fleet["sole_next_observer"], fleet["sole_next_timer"]
+    sample = clock(api, fleet, api["sealed"](config), timer, config)
+    need(sample == recovery["sample"], "different original completed observation")
+    copies = {key: bound(new / Path(item["path"]).name) for key, item in inherited.items()
+              if key != "package" and isinstance(item, dict) and "path" in item
+              and Path(item["path"]).parent == old}
+    return inherited | copies | dict(package=seal, old_owner=V148_OWNER, fleet=head, config=config, timer=timer,
+        completed_sample=sample, protected_private_assignments=protected, terminal_private_invocations=closed,
+        epoch167_assembly_owner=assembly.owner_binding(), protected_167_publisher=adopt167_169.current(fleet),
+        saved_sample_recovery=RECOVERY)
+
+
+def validate(api, proposed, seal):
+    need(ready(api, proposed["fleet"], seal) == proposed, "changed recovery observer or live roster")
+'''
+
+
+def failure():
+    old = read(OWNER)["new"]
+    fields = ("ActiveState", "MainPID", "ControlPID", "ControlGroup", "Job", "Result")
+    state = dict(row.split("=", 1) for row in subprocess.check_output(
+        ["/usr/bin/systemctl", "show", WRITER, *(arg for f in fields for arg in ("-p", f))],
+        text=True).splitlines())
+    need(old["unit"] == WRITER and state == dict(zip(fields, ("failed", "0", "0", "", "", "exit-code"))),
+         "the failed writer still owns the service")
+    event, = journal("_PID=1", "_UID=0", "UNIT=" + WRITER, "INVOCATION_ID=" + old["invocation_id"],
+                     "MESSAGE_ID=98e322203f7a4ed290d09fe03c09fe15")
+    error, = journal("_PID=" + str(old["pid"]), "_SYSTEMD_INVOCATION_ID=" + old["invocation_id"],
+                     "MESSAGE=KeyError: 148")
+    fleet = read(HEAD)
+    config = read(fleet["sole_next_observer"])
+    sample = reference(Path(config["output"]))
+    native = read(sample)
+    need(HEAD == latest_fleet() and event["EXIT_CODE"] == "exited" and event["EXIT_STATUS"] == "1"
+         and error["_BOOT_ID"] == event["_BOOT_ID"]
+         and int(error["__REALTIME_TIMESTAMP"]) <= int(event["__REALTIME_TIMESTAMP"])
+         and native["recorded_at_utc"] == native["cadence"]["configured_not_before_utc"] == TIME,
+         "different V148 failure or original sample")
+    return dict(owner=OWNER, fleet=HEAD, sample=sample, exit=event, exception=error)
+
+
+def publisher_map(source):
+    assignment, = (node for node in ast.parse(source).body if isinstance(node, ast.Assign)
+                   and any(isinstance(target, ast.Name) and target.id == "PUBLICATION_INVOCATIONS"
+                           for target in node.targets))
+    return ast.get_source_segment(source, assignment), ast.literal_eval(assignment.value)
+
+
+def derive(revision, recovery):
+    active = read(OWNER)
+    old_ready = read(active["ready"])
+    old = Path(old_ready["package"]["path"]).parent
+    new = old.with_name("tools-cold168-retry5-failed166-v149-entry146")
+    inherited = read_package(old, old_ready["package"]["sha256"])
+    files = {name: member for name, member in inherited.items() if name != "SHA256SUMS"}
+
+    def body(name):
+        return files[name][0].decode()
+
+    def write(name, data):
+        compile(data, name, "exec")
+        files[name] = data.encode(), inherited.get(name, (None, 0o444))[1]
+
+    cycle = lift(body("status_cycle.py"), 148, 149)
+    original, publishers = publisher_map(body("status_cycle.py"))
+    need(publisher_map(cycle)[1] == publishers and set(publishers) == {145, 146, 147, 148, 199}
+         and all(publishers[epoch] == publishers[145] for epoch in (146, 147, 148)),
+         "a writer version changed the independently enrolled publishers")
+    repaired = {epoch: publishers[epoch] for epoch in (145, 199)}
+    write("status_cycle.py", change(cycle, original, "PUBLICATION_INVOCATIONS = " + repr(repaired)))
+    transition = TRANSITION
+    for key, pin in (("V148_OWNER", OWNER), ("V148_PACKAGE", old_ready["package"]),
+                     ("V148_READY", active["ready"]), ("RECOVERY", recovery)):
+        transition = change(transition, key + " = None", key + " = " + repr(pin))
+    write("transition_v149.py", transition)
+    cutover = re.sub(r"(cutover|[vV])(147|148)(?!\d)", lambda m: m[1] + str(int(m[2]) + 1), body("cutover148.py"))
+    prior = read(read(old_ready["old_owner"])["ready"])["package"]
+    cutover = change(cutover, prior["sha256"], old_ready["package"]["sha256"])
+    write("cutover149.py", change(cutover, old_ready["old_owner"]["sha256"], OWNER["sha256"]))
+    for name, count in (("full170_status.py", 1), ("cold170_status.py", 5), ("joint168_status.py", 3)):
+        anchor = repr(old.name) + ")"
+        write(name, change(body(name), anchor, repr(old.name) + ", " + repr(new.name) + ")", count))
+    source = dict(source_commit=revision, previous_writer=OWNER, previous_package=old_ready["package"], recovery=recovery)
+    files["SOURCE.json"] = (json.dumps(source, sort_keys=True) + "\n").encode(), 0o444
+    return old, new, files
+
+
+def stage(old, new, files, scratch, expected):
+    scratch.mkdir(mode=0o700, exist_ok=True)
+    members = persist_members(scratch / "members", files, old)
+    package = seal(new, members, scratch / "PLAN.json")
+    need(sealed_values(package) == member_values(files), "different verified recovery package")
+    ready = json.loads(subprocess.check_output(
+        [sys.executable, "-IB", str(new / "status_cycle.py"), "--check-v149-handoff", HEAD["path"], HEAD["sha256"]],
+        timeout=90))
+    need(ready["package"] == package and ready["old_owner"] == OWNER and ready["completed_sample"] == expected["sample"],
+         "different original observation or startup proposal")
+    return ready
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=("fixture", "issue"))
+    args = parser.parse_args()
+    need(os.geteuid() == 0 and __debug__, "use the native writer controller")
+    os.umask(0o077)
+    repo = HERE.parents[1]
+    revision = git(repo, "rev-parse", "HEAD").decode().strip()
+    git(repo, "merge-base", "--is-ancestor", revision, "origin/account-updates")
+    for path in (Path(__file__).resolve(), HERE.parent / "horizon_epoch170_checkpoint_suffix/stage_next_hourly170_cadence.py"):
+        need(path.read_bytes() == git(repo, "show", f"{revision}:{path.relative_to(repo)}"), "unpublished writer source")
+    with shared.LOCK.open("rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        STATE.mkdir(mode=0o700, exist_ok=True)
+        observed = failure()
+        path = STATE / "RECOVERY.json"
+        recovery = reference(path) if path.exists() else save(path, observed)
+        need(read(recovery) == observed, "the exact failure changed")
+        old, new, files = derive(revision, recovery)
+        expected = sha256(json.dumps(member_values(files), sort_keys=True).encode()).hexdigest()
+        if args.mode == "fixture":
+            need(not os.path.samefile("/proc/self/ns/mnt", "/proc/1/ns/mnt"), "use a private mount namespace")
+            subprocess.run(["/usr/bin/mount", "-t", "tmpfs", "-o", "size=96M,noswap,mode=0700", "tmpfs", "/tmp"], check=True)
+            overlay(Path("/tmp"), WRITERS)
+            ready = stage(old, new, files, Path("/tmp") / "staging", observed)
+            outcome = save(STATE / "QUALIFICATION.json", dict(source=revision, recovery=recovery, members_sha256=expected,
+                           handoff=ready, production_started=False))
+        else:
+            qualified = read(reference(STATE / "QUALIFICATION.json"))
+            need(qualified["source"] == revision and qualified["recovery"] == recovery
+                 and qualified["members_sha256"] == expected and not qualified["production_started"],
+                 "the live package differs from qualification")
+            ready = stage(old, new, files, STATE / "staging", observed)
+            need(ready == dict(qualified["handoff"], package=ready["package"]), "recovery proposal changed")
+            outcome = save(STATE / "READY.json", ready)
+    print(json.dumps(outcome), flush=True)
+
+
+if __name__ == "__main__":
+    main()

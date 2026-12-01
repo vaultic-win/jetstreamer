@@ -24,7 +24,14 @@ def lift(source, before=75, after=76):
     versions = f", {before-1}, {before})"
     need(versions in normal,"missing predecessor cadence version")
     normal = normal.replace(versions,f", {before-1}, {before}, {after})")
-    entries = [line for line in normal.splitlines() if line.strip().startswith(f"{before}: ")]
+    # Epoch IDs can equal writer versions. Extend only the dictionaries indexed by version.
+    entries_at = sorted({key.lineno for table in ast.walk(ast.parse(normal))
+                         if isinstance(table, ast.Subscript) and isinstance(table.value, ast.Dict)
+                         and isinstance(table.slice, ast.Name) and table.slice.id == "FAILED166_VERSION"
+                         for key in table.value.keys
+                         if isinstance(key, ast.Constant) and key.value == before})
+    lines = normal.splitlines()
+    entries = [lines[line - 1] for line in entries_at]
     need(entries,"missing writer version bindings")
     for line in entries:
         replacement = line.replace(f"{before}:",f"{after}:",1)
