@@ -1,0 +1,168 @@
+"""Qualify the writable and read-only projections for epoch 147's first replay."""
+
+import argparse
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from aggregate_entry import ALIAS, check, checked_entry, digest
+
+DATA = Path("/home/sol/.jetstreamer-private/epoch147-production-20261201-v1")
+WORKER_MEMORY = 68 << 30
+GUARD_MEMORY = 1 << 30
+WORKSPACE_CAP = 128 << 30
+CONTROL_CAP = 64 << 20
+PRODUCER_CPU = GUARD_CPU = 500_000
+FIRST, LAST = 63_503_457, 63_515_794
+RUNTIME = 8 * 3600
+PROFILE = ALIAS / "profile.json"
+PROGRAM = ALIAS / "production_profile.py"
+ENTRY_HELPER = ALIAS / "aggregate_entry.py"
+
+
+def file_identity(path):
+    info = path.stat()
+    return [info.st_dev, info.st_ino, info.st_size]
+
+
+def check_workspace(root):
+    info = root.stat()
+    check(root.parent == DATA and root.is_dir() and root.resolve(strict=True) == root
+          and (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) == (1001, 1003, 0o700)
+          and info.st_dev == DATA.parent.stat().st_dev, "foreign production workspace")
+    for leaf in ("output", "private", "scratch", "temp"):
+        target = root / leaf
+        info = target.stat()
+        check(target.is_dir() and target.resolve(strict=True) == target
+              and (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) == (1001, 1003, 0o700),
+              "foreign workspace member " + leaf)
+
+
+def layout(root, unit):
+    check_workspace(root)
+    entry = checked_entry()
+    projected_indexes = ALIAS / "inputs" / "compact-indexes"
+    binds = {}
+    for item in entry["properties"]:
+        if item.startswith("BindReadOnlyPaths="):
+            host, target = item.split("=", 1)[1].split(":", 1)
+            destination = Path(target.replace("/tmp/inputs/", str(ALIAS / "inputs") + "/"))
+            check(destination.is_relative_to(ALIAS) and destination not in binds, "unexpected input projection")
+            binds[destination] = (Path(host), file_identity(Path(host)))
+    genesis = ALIAS / "genesis.tar.bz2"
+    check(genesis in binds and len(binds) == 7, "missing sealed runtime, snapshot or index")
+    entry_argv = entry["argv"]
+    argv = [arg.replace("/tmp/", str(root) + "/") for arg in entry_argv]
+    check(argv[0] == str(ALIAS / "jetstreamer-node") and argv[1] == "147"
+          and f"--qualification-end-slot={LAST}" in argv
+          and argv.count(f"--horizon-output={root}/output/epoch-147.diagnostic.jet") == 1,
+          "wrong private replay interval")
+    mounts = {str(target): {"source": str(host), "identity": identity}
+              for target, (host, identity) in binds.items()}
+    return dict(schema="horizon-147-bounded-production-profile-v1", unit=unit, root=str(root),
+                epoch=147, first=FIRST, last=LAST, argv=argv, mounts=mounts,
+                scratch_with_output_bytes=WORKSPACE_CAP, control_bytes=CONTROL_CAP,
+                producer_memory_bytes=WORKER_MEMORY, guard_memory_bytes=GUARD_MEMORY,
+                producer_cpu_micros=PRODUCER_CPU, guard_cpu_micros=GUARD_CPU, runtime_seconds=RUNTIME,
+                child_environment={"HOME": str(root), "TMPDIR": str(root / "temp"),
+                    "JETSTREAMER_PRIVATE_RUN_ROOT": str(root / "private"),
+                    "JETSTREAMER_VERIFY_SNAPSHOTS": "1", "JETSTREAMER_ALLOW_CANDIDATE_RUNTIME": "1",
+                    "JETSTREAMER_HISTORICAL_WORKER_V1_4_25": str(ALIAS / "jetstreamer-historical-worker-v1-4-25")},
+                genesis=str(genesis), indexes=str(projected_indexes), archive_publication_authorized=False)
+
+
+def properties(profile, projection):
+    root = profile["root"]
+    mounts = profile["mounts"]
+    result = [
+        "User=sol", "Group=horizon", "UMask=0077", "NoNewPrivileges=yes", "PrivateNetwork=yes",
+        "PrivateDevices=yes", "ProtectSystem=strict", "ProtectHome=tmpfs", "ProtectControlGroups=yes",
+        "CapabilityBoundingSet=", "Restart=no", "KillMode=control-group", "Delegate=no", "TimeoutStopSec=20s",
+        "TemporaryFileSystem=/run:ro,noswap,size=1M,mode=0755",
+        "TemporaryFileSystem=/tmp:ro,noswap,size=1M,mode=0755", "InaccessiblePaths=-/dev/shm -/var/tmp",
+        "CPUQuota=50%", "MemorySwapMax=0", "TasksMax=96", "LimitCORE=0", "LimitFSIZE=infinity",
+        f"MemoryMax={profile['producer_memory_bytes']}", f"RuntimeMaxSec={profile['runtime_seconds']}",
+        f"BindPaths={root}", f"WorkingDirectory={root}",
+        f"BindReadOnlyPaths={Path(__file__).resolve()}:{PROGRAM}", f"BindReadOnlyPaths={projection}:{PROFILE}",
+        f"BindReadOnlyPaths={HERE / ENTRY_HELPER.name}:{ENTRY_HELPER}",
+    ]
+    result.extend(f"BindReadOnlyPaths={row['source']}:{target}" for target, row in mounts.items())
+    return result
+
+
+def probe(digest_pin):
+    raw = PROFILE.read_bytes()
+    check(sha256(raw).hexdigest() == digest_pin, "different projected profile")
+    profile = json.loads(raw)
+    root = Path(profile["root"])
+    check(os.geteuid() == 1001 and os.getegid() == 1003 and Path.cwd() == root,
+          "unexpected namespace identity")
+    cgroup, = Path("/proc/self/cgroup").read_text().strip().splitlines()
+    check(cgroup == f"0::/system.slice/{profile['unit']}", "probe outside expected production cgroup")
+    limit_path = Path("/sys/fs/cgroup") / cgroup.split("::", 1)[1].lstrip("/")
+    limits = {name: (limit_path / name).read_text().strip() for name in ("memory.max", "memory.swap.max", "cpu.max")}
+    check(limits == {"memory.max": str(profile["producer_memory_bytes"]), "memory.swap.max": "0",
+                    "cpu.max": "50000 100000"}, "different production resource ceilings")
+    readonly = {row[4] for line in Path("/proc/self/mountinfo").read_text().splitlines()
+                if (row := line.split()) and "ro" in row[5].split(",")}
+    for target, row in profile["mounts"].items():
+        check(target in readonly and file_identity(Path(target)) == row["identity"],
+              "changed or writable sealed input " + target)
+    for target in ("/tmp", str(PROFILE), str(PROGRAM), str(ENTRY_HELPER)):
+        check(target in readonly, "writable namespace control " + target)
+    for leaf in ("output", "private", "scratch", "temp"):
+        marker = root / leaf / ".namespace-check"
+        with marker.open("xb") as stream:
+            stream.write(b"epoch 147 namespace\n")
+        marker.unlink()
+    print(json.dumps(dict(profile_sha256=digest_pin, projected_inputs=len(profile["mounts"]),
+                          limits=limits, runtime_scope=[profile["first"], profile["last"]],
+                          invocation=os.environ["INVOCATION_ID"], producer_executed=False)))
+
+
+def qualify(root, output):
+    check(os.geteuid() == 0 and __debug__, "run the bounded namespace proof as its evidence owner")
+    os.umask(0o077)
+    plan = layout(root, "horizon-147-production-namespace-20261201-v1.service")
+    with output.open("x") as stream:
+        json.dump(plan, stream, sort_keys=True)
+        stream.write("\n")
+    output.chmod(0o444)
+    pin = digest(output)
+    opts = properties(plan, output)
+    opts.remove(f"RuntimeMaxSec={plan['runtime_seconds']}")
+    opts.append("RuntimeMaxSec=30s")
+    args = ["/usr/bin/systemd-run", "--quiet", "--wait", "--pipe", "--collect", "--service-type=exec",
+            "--unit=" + plan["unit"], *["--property=" + value for value in opts],
+            "--", "/usr/bin/python3", "-IB", str(PROGRAM), "probe", pin]
+    result = subprocess.run(args, text=True, capture_output=True, timeout=55)
+    check(result.returncode == 0, "production namespace refused: " + result.stderr.strip()[-2500:])
+    report = json.loads(result.stdout)
+    check(report["profile_sha256"] == pin and not report["producer_executed"], "different namespace result")
+    report_path = output.with_name(output.stem + "-RESULT.json")
+    with report_path.open("x") as stream:
+        json.dump(report, stream, sort_keys=True)
+        stream.write("\n")
+    report_path.chmod(0o444)
+    return dict(qualification=str(report_path), qualification_sha256=digest(report_path), **report)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    q = commands.add_parser("qualify")
+    q.add_argument("workspace", type=Path)
+    q.add_argument("profile", type=Path)
+    p = commands.add_parser("probe")
+    p.add_argument("sha256")
+    args = parser.parse_args()
+    if args.command == "probe":
+        probe(args.sha256)
+    else:
+        print(json.dumps(qualify(args.workspace, args.profile), sort_keys=True))
