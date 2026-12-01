@@ -259,6 +259,24 @@ pub(super) fn compare_successor_extension(drain_sha: &str) -> Result<Value> {
     )
 }
 
+pub(super) fn compare_115034707_extension(drain_sha: &str) -> Result<Value> {
+    compare_extensions(
+        Extension {
+            drain: "/var/lib/jetstreamer/horizon266-window-114988961-115034707-extension-runtime-v1/terminal.json",
+            unit: "horizon-qualify-checkpoint-continuation-266-window-115034707-extension-v1.service",
+            last: 115_034_707,
+        },
+        drain_sha,
+        Extension {
+            drain: "/var/lib/jetstreamer/horizon266-window-114988961-115028054-extension-runtime-v1/terminal.json",
+            unit: "horizon-qualify-checkpoint-continuation-266-window-115028054-extension-v1.service",
+            last: 115_028_054,
+        },
+        "04b7d5b8f6c1837de4c292c9e4a4a2b26134864790df66ee6cc21034251e34db",
+        "foundation-epoch266-retained-bootstrap-115034707-overlap-v1",
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
