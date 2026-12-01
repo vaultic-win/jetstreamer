@@ -16,6 +16,7 @@ PAIR = dict(path=str(PRIVATE / "NEXT_CHECKPOINT_INPUTS.json"),
             sha256="6d3e75797a8771278c872cf4e6881d3ae87822168ebbe8de69a8a5dc8692c186")
 KEY = "hourly170_from_73847915_accounting"
 CONTROL, CONTROL_SHA = previous.CONTROL, previous.CONTROL_SHA
+LOCK = previous.LOCK
 restore = previous.restore
 
 
