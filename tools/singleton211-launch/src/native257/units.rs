@@ -14,7 +14,7 @@ pub(super) const GUARD_ARG: Argument = Argument {
 };
 pub(super) fn parse_cpu_list(raw: &str) -> Result<BTreeSet<u64>> {
     let mut values = BTreeSet::new();
-    for token in raw.trim().split(',') {
+    for token in raw.split_whitespace().flat_map(|extent| extent.split(',')) {
         let (left, right) = token.split_once('-').unwrap_or((token, token));
         let (lo, hi) = (left.parse::<u64>()?, right.parse::<u64>()?);
         ensure!(lo <= hi && hi < 4096, "invalid CPU extent");
@@ -22,6 +22,7 @@ pub(super) fn parse_cpu_list(raw: &str) -> Result<BTreeSet<u64>> {
             ensure!(values.insert(cpu), "repeated CPU");
         }
     }
+    ensure!(!values.is_empty(), "empty CPU list");
     Ok(values)
 }
 pub(super) fn affinity(review: &Value) -> Result<String> {
@@ -583,8 +584,12 @@ mod tests {
             parse_cpu_list("2,4-6").unwrap(),
             BTreeSet::from([2, 4, 5, 6])
         );
-        for v in ["", "4-2", "2,2", "4096", "a"] {
-            assert!(parse_cpu_list(v).is_err());
+        assert_eq!(
+            parse_cpu_list("0-5 7 12").unwrap(),
+            parse_cpu_list("0-5,7,12").unwrap()
+        );
+        for v in ["", "4-2", "2,2", "2 2", "2,,4", "4096", "a"] {
+            assert!(parse_cpu_list(v).is_err(), "accepted {v:?}");
         }
     }
 }

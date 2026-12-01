@@ -159,7 +159,8 @@ pub(super) fn live(n: &mut Native) -> Result<LiveReplay> {
             && sample["guard_sha256"] == expected["guard"]["sha256"]
             && sample["trip_reason"].is_null()
             && sample["producer_invocation_id"] == invocation
-            && owner["AllowedCPUs"] == PRODUCER_CPUS
+            && units::parse_cpu_list(text(&owner, "AllowedCPUs")?)?
+                == units::parse_cpu_list(PRODUCER_CPUS)?
             && (exe.dev(), exe.ino()) == (pinned.dev(), pinned.ino())
             && fs::read(proc.join("cmdline"))? == argv.as_bytes()
             && process_ticks(pid)? == ticks,
