@@ -36,7 +36,9 @@ pub(super) const BOOT_WRITE_VERSION: u64 = 114_679_923_454;
 #[cfg(not(feature = "epoch229-hourly-window-98947808-qualification"))]
 pub(super) const TERMINAL_ACCOUNTS: &str = "8DCd6h35NwJKhbAMuXSWAHMNHRPEcgLo2LSoUtECS6oT";
 #[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
-pub(super) const RUN_ROOT: &str = if cfg!(feature = "epoch229-hourly-window-98955115-retained-qualification") {
+pub(super) const RUN_ROOT: &str = if cfg!(feature = "epoch229-hourly-window-98955115-bank98949359-qualification") {
+    "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-98955115-bank98949359-v1"
+} else if cfg!(feature = "epoch229-hourly-window-98955115-retained-qualification") {
     "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-98955115-home-scratch-v1"
 } else if cfg!(feature = "epoch229-hourly-window-98947808-scratch96-qualification") {
     "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-compact-transaction-demotion-98944218-scratch96-v1"
