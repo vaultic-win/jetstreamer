@@ -7,23 +7,48 @@ use solana_hash::Hash;
 
 use crate::{compatibility, historical, historical::HistoricalCheckpoint};
 
-pub(crate) const CAPABILITY_ARG: &str = "--epoch227-98095759-capability";
+const EXTENDED: bool = cfg!(feature = "epoch227-v1-6-25-checkpoint-98103492");
+pub(crate) const CAPABILITY_ARG: &str = if EXTENDED {
+    "--epoch227-98103492-capability"
+} else {
+    "--epoch227-98095759-capability"
+};
 const BOOTSTRAP: u64 = 98_063_464;
 const FIRST_ARCHIVE_SLOT: u64 = 98_064_000;
-const END: u64 = 98_095_759;
-const ACCOUNTS_HASH: &str = "4R7SEkHXa1ZZxmureWFc6cTYUwY8fD7m1cMvWfU7zwyg";
-const BLOCKHASH: &str = "AdAcNtC3uKsXqCi4DR9wwtmJoFEewsV5nXGVoBGPpdKZ";
-const ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98095759-v1";
+const PRIOR_END: u64 = 98_095_759;
+const PRIOR_ACCOUNTS_HASH: &str = "4R7SEkHXa1ZZxmureWFc6cTYUwY8fD7m1cMvWfU7zwyg";
+const PRIOR_BLOCKHASH: &str = "AdAcNtC3uKsXqCi4DR9wwtmJoFEewsV5nXGVoBGPpdKZ";
+const END: u64 = if EXTENDED { 98_103_492 } else { PRIOR_END };
+const ACCOUNTS_HASH: &str = if EXTENDED {
+    "BkuHgvXW17iDm9z6eKXfQ47aDfogn943RKrXPiHHbYrB"
+} else {
+    PRIOR_ACCOUNTS_HASH
+};
+const BLOCKHASH: &str = if EXTENDED {
+    "7EkyzSJACP2hz8ceXWJpKEnaKZqo9v8fBmPkVw55rpNT"
+} else {
+    PRIOR_BLOCKHASH
+};
+const ROOT: &str = if EXTENDED {
+    "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98103492-v1"
+} else {
+    "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98095759-v1"
+};
 const SNAPSHOT: &str = concat!(
     "/var/lib/jetstreamer/horizon-stage227-bootstrap-dcaafc6-v1/",
     "snapshot-98063464-4TaJaC5esCEWtHp5Fay2aMS9XjA1o9bwQthcvBeSyYbR.tar.zst"
 );
-const CHECKPOINTS: &str =
-    "/var/lib/jetstreamer/horizon227-checkpoint-98095759-runtime-inputs-v1/epoch-hashes.txt";
+const CHECKPOINTS: &str = if EXTENDED {
+    "/var/lib/jetstreamer/horizon227-checkpoint-98103492-runtime-inputs-v1/epoch-hashes.txt"
+} else {
+    "/var/lib/jetstreamer/horizon227-checkpoint-98095759-runtime-inputs-v1/epoch-hashes.txt"
+};
 const CHECKPOINT_CONTENT: &str = concat!(
     "snapshot-98063464-4TaJaC5esCEWtHp5Fay2aMS9XjA1o9bwQthcvBeSyYbR.tar.zst\n",
     "snapshot-98095759-4R7SEkHXa1ZZxmureWFc6cTYUwY8fD7m1cMvWfU7zwyg.tar.zst\n"
 );
+const CHECKPOINT_TAIL: &str =
+    "snapshot-98103492-BkuHgvXW17iDm9z6eKXfQ47aDfogn943RKrXPiHHbYrB.tar.zst\n";
 const EXPECTED_WORKER: Option<&str> = option_env!("JETSTREAMER_EPOCH227_CHECKPOINT_WORKER_SHA256");
 
 fn arguments() -> [String; 8] {
@@ -41,9 +66,9 @@ fn arguments() -> [String; 8] {
 
 fn validate_arguments(args: &[String]) -> Result<(), String> {
     if args != arguments() {
-        return Err(
-            "epoch 227 checkpoint requires its exact private 98095759 replay command".into(),
-        );
+        return Err(format!(
+            "epoch 227 checkpoint requires its exact private {END} replay command"
+        ));
     }
     Ok(())
 }
@@ -63,9 +88,14 @@ pub(crate) fn validate_launch(args: &[String]) -> Result<(), String> {
 fn verify_inputs() -> Result<(), String> {
     let snapshot = Path::new(SNAPSHOT);
     let checkpoints = Path::new(CHECKPOINTS);
+    let checkpoint_content = if EXTENDED {
+        [CHECKPOINT_CONTENT, CHECKPOINT_TAIL].concat()
+    } else {
+        CHECKPOINT_CONTENT.to_owned()
+    };
     for (path, length) in [
         (snapshot, 10_261_480_487),
-        (checkpoints, CHECKPOINT_CONTENT.len() as u64),
+        (checkpoints, checkpoint_content.len() as u64),
     ] {
         let metadata = fs::symlink_metadata(path).map_err(|error| error.to_string())?;
         if !metadata.is_file()
@@ -80,7 +110,7 @@ fn verify_inputs() -> Result<(), String> {
             ));
         }
     }
-    if fs::read_to_string(checkpoints).map_err(|error| error.to_string())? != CHECKPOINT_CONTENT {
+    if fs::read_to_string(checkpoints).map_err(|error| error.to_string())? != checkpoint_content {
         return Err("epoch 227 checkpoint names differ from the pinned inventory".into());
     }
     Ok(())
@@ -108,7 +138,7 @@ pub(crate) fn capability() -> Result<serde_json::Value, String> {
         historical::measure_executable_sha256(executable).map_err(|error| error.to_string())?;
     verify_worker(digest)?;
     Ok(serde_json::json!({
-        "schema": "jetstreamer-private-epoch227-98095759-capability-v1",
+        "schema": format!("jetstreamer-private-epoch227-{END}-capability-v1"),
         "epoch": 227, "runtime": name, "bootstrap_slot": BOOTSTRAP,
         "first_archive_slot": FIRST_ARCHIVE_SLOT, "terminal_slot": END,
         "terminal_accounts_hash": ACCOUNTS_HASH, "terminal_blockhash": BLOCKHASH,
@@ -124,16 +154,28 @@ pub(crate) fn verify_worker(actual: [u8; 32]) -> Result<(), String> {
     Ok(())
 }
 
+fn expected_checkpoint(slot: u64) -> Option<(&'static str, &'static str)> {
+    if slot == END {
+        Some((ACCOUNTS_HASH, BLOCKHASH))
+    } else if EXTENDED && slot == PRIOR_END {
+        Some((PRIOR_ACCOUNTS_HASH, PRIOR_BLOCKHASH))
+    } else {
+        None
+    }
+}
+
 pub(crate) fn verify_checkpoint(checkpoint: &HistoricalCheckpoint) -> Result<(), String> {
-    if checkpoint.slot == END
-        && (!checkpoint.slot_complete
-            || Hash::new_from_array(checkpoint.accounts_hash).to_string() != ACCOUNTS_HASH
-            || Hash::new_from_array(checkpoint.last_blockhash).to_string() != BLOCKHASH)
+    let Some((accounts, block)) = expected_checkpoint(checkpoint.slot) else {
+        return Ok(());
+    };
+    if !checkpoint.slot_complete
+        || Hash::new_from_array(checkpoint.accounts_hash).to_string() != accounts
+        || Hash::new_from_array(checkpoint.last_blockhash).to_string() != block
     {
-        return Err(
-            "epoch 227 checkpoint 98095759 differs from the canonical accounts or block hash"
-                .into(),
-        );
+        return Err(format!(
+            "epoch 227 checkpoint {} differs from the canonical accounts or block hash",
+            checkpoint.slot
+        ));
     }
     Ok(())
 }
@@ -141,6 +183,18 @@ pub(crate) fn verify_checkpoint(checkpoint: &HistoricalCheckpoint) -> Result<(),
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "epoch227-v1-6-25-checkpoint-98103492")]
+    #[test]
+    fn extension_requires_both_canonical_checkpoint_pairs() {
+        assert_eq!(
+            expected_checkpoint(PRIOR_END),
+            Some((PRIOR_ACCOUNTS_HASH, PRIOR_BLOCKHASH))
+        );
+        assert_eq!(expected_checkpoint(END), Some((ACCOUNTS_HASH, BLOCKHASH)));
+        assert_ne!(expected_checkpoint(PRIOR_END), expected_checkpoint(END));
+        assert_eq!(expected_checkpoint(END - 1), None);
+    }
 
     #[test]
     fn only_the_exact_private_window_is_accepted() {
