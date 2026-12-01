@@ -55,7 +55,8 @@ def qualification(current, revision):
         "/usr/bin/systemd-run", "--quiet", "--collect", "--wait", "--pipe", "--service-type=exec",
         f"--unit=horizon-epoch143-thirteenth-registration-{time.time_ns()}.service",
         "--property=CPUQuota=175%", "--property=MemoryMax=512M", "--property=MemorySwapMax=0",
-        "--property=TasksMax=96", "--property=PrivateMounts=yes", "--property=RuntimeMaxSec=9min",
+        # The fixture first acquires the shared operation lock, then runs its bounded rehearsal.
+        "--property=TasksMax=96", "--property=PrivateMounts=yes", "--property=RuntimeMaxSec=16min",
         "--", *PYTHON, ENTRY, "qualify",
     ], last_line=True)
     return proof, ENTRY

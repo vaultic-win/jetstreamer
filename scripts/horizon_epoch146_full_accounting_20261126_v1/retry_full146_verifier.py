@@ -20,7 +20,15 @@ RETRY = STATE / "current-reader-verification-v2"
 CANDIDATE = dict(path=str(RETRY / "RETRY_CANDIDATE.json"),
                  sha256="9d1ce12443a14f7e594be4700146d7551037bd38ff294ddaf0a86c72d5245b30")
 UNIT = "horizon-146-archive-full-verification-20261201-v2.service"
-STANDALONE_BINARIES = {
+SEPARATE_REPLAY_INPUTS = {
+    # The historical v1.6.20 worker is outside the ordinary reader's workspace and depfile.
+    "historical-runtime/fixtures/epoch229-98947168-tx577.bin",
+    "historical-runtime/v1_6_20/vendor/solana-program-1.6.20/src/epoch229_hourly_demotion.rs",
+    "historical-runtime/v1_6_20/vendor/solana-runtime-1.6.20/src/epoch229_bank_trace.rs",
+    "historical-runtime/v1_6_20/worker/Cargo.toml",
+    "historical-runtime/v1_6_20/worker/src/epoch229_profile.rs",
+    "historical-runtime/v1_6_20/worker/src/epoch230_bank.rs",
+    "historical-runtime/v1_6_20/worker/src/runtime.rs",
     "jetstreamer-utils/src/horizon_standalone_guard_bin.rs",
     "jetstreamer-utils/src/horizon_standalone_guard_split227.rs",
 }
@@ -67,7 +75,7 @@ def scope():
          and accepted["full_verifier"] == candidate["reader"] and accepted["minimum_thread_stack_bytes"] == 67_108_864
          and not git(REPO, "diff", "--name-only", build["commit"], head, "--", *build["compiled_inputs"])
          and set(git(REPO, "diff", "--name-only", reviewed, head, "--", *build["source_scope"]).decode().splitlines())
-         <= STANDALONE_BINARIES, "unpublished operator or changed compiled reader inputs")
+         <= SEPARATE_REPLAY_INPUTS, "unpublished operator or changed compiled reader inputs")
     return candidate, dict(revision=revision, reader_equivalent_through=head)
 
 
