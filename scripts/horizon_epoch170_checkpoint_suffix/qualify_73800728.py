@@ -212,6 +212,10 @@ def run_child(name, memory, home, timeout, action, evidence):
 
 def issue(phase, *, wait_for_compiler=False):
     if phase == "native":
+        # This route books the drained producer's allocation under LOCK. Its
+        # compiler reads the sealed externs and writes to an isolated workspace.
+        if getattr(route, "USE_RETIRED_PRODUCER_FOR_NATIVE_BUILD", False):
+            return run_child(phase, 768*M, 16*M, 285, "compile", route.PAIR)
         with open(SERIAL,"rb") as serial:
             fcntl.flock(serial, fcntl.LOCK_EX if wait_for_compiler else fcntl.LOCK_EX | fcntl.LOCK_NB)
             return run_child(phase,768*M,16*M,285,"compile",route.PAIR)

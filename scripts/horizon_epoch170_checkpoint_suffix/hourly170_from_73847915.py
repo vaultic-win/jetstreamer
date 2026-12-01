@@ -22,6 +22,7 @@ ALIAS, OLD_ALIAS = "/run/horizon-170-from-73847915-v1", prior.ALIAS
 UNIT = "horizon-qualify-170-from-73847915-ram-20261201-v1.service"
 PREVIOUS_ACCOUNT = "hourly170_from_73841166"
 CHECKPOINT_PROOFS = True
+USE_RETIRED_PRODUCER_FOR_NATIVE_BUILD = True
 PACKAGE_SOURCES = (*prior.PACKAGE_SOURCES, "hourly170_from_73841166.py", "prepare_73847915_bootstrap.py",
                    "hourly_73841166_reader_build.py")
 stage_log = prior.stage_log
@@ -82,5 +83,7 @@ def workerless_capacity(memory, home):
     whole, parents = restore.shared()
     closure = read(input_ref())["predecessor"]
     lane = restore.booking(whole, closure["bindings"], closure)
+    need(read(SCOPE)["profile"]["producer_cpu_quota_micros"] == 6_000_000,
+         "different retained epoch 170 compute allocation")
     return shared.physical_capacity({"disk_headroom": restore.disk_headroom}, whole, parents,
                                     lane, closure, lane["intent"], memory, home)
