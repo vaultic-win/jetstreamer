@@ -80,10 +80,10 @@ from the same filesystem observation. Publish the document rendered from the ser
     resume. Describe the repair in `attention` and set `executing_replay` to false.
   Use current worker evidence and the execution plan to assign states. Keep waiting and
   repairing epochs visible when they are part of the current plan. Only progressing replay
-  increments the active lane count. A queued launch, snapshot restore before the first slot
-  advances, and a completed replay awaiting verification all show **Stalled** with the specific
-  prerequisite or measurement finding. Re-evaluate the phase and the worker binding after a
-  handoff so a previous run's advance cannot carry the new phase.
+  increments the active lane count. Treat a pending prerequisite as **Stalled** and name the
+  prerequisite or measurement finding. This includes a queued launch, a snapshot restore before
+  the first slot advances, and a completed replay awaiting verification. Re-evaluate the phase
+  and the worker binding after a handoff so a previous run's advance cannot carry the new phase.
   **Archive ETA** measures time to a verified landing. An unknown archive ETA reads **No estimate**
   regardless of lane state. Missing coverage, phase measurements or
   timing read **Unmeasured**, and a missing current slot reads **Unobserved**.
