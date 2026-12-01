@@ -12,6 +12,8 @@ OLD_KEY, OLD_ACCOUNT = prior.KEY, prior.ACCOUNT
 PREVIOUS_INTERFACE = "0a35ccb1f9a1a0582fdcc69db4b4d32004531f1b3a2331b5271fa9c1b07ce42f"
 PREVIOUS_PACKAGE = "ed8a790e8ff9d049bbde4dd65d7af8ae9db201e8face10315c931d326fec7e44"
 PREVIOUS_INDEXES = "121dab1de5aa0c94ca4fe82854d7371d83833e62744a9925d2f48f687654fcb1"
+# The bounded writer rehearsal starts after acquisition of the shared operation lock.
+QUALIFICATION_RUNTIME = "16min"
 
 
 class Contract(prior.Contract):

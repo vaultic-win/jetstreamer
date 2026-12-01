@@ -47,11 +47,12 @@ def qualify(contract, current, revision, args, registration):
                 turnover.confirm_price(price, proof, contract)
                 return pin
         raise ValueError("issued epoch 169 price lacks a matching registration receipt")
+    runtime = getattr(registration, "QUALIFICATION_RUNTIME", "9min")
     qualified = result([
         "/usr/bin/systemd-run", "--quiet", "--collect", "--wait", "--pipe", "--service-type=exec",
         f"--unit=horizon-169-{route.first - 1}-registration-{time.time_ns()}.service",
         "--property=CPUQuota=175%", "--property=MemoryMax=512M", "--property=MemorySwapMax=0",
-        "--property=TasksMax=96", "--property=PrivateMounts=yes", "--property=RuntimeMaxSec=9min",
+        "--property=TasksMax=96", "--property=PrivateMounts=yes", f"--property=RuntimeMaxSec={runtime}",
         "--", "/usr/bin/unshare", "--mount", "--propagation", "private",
         *PYTHON, ENTRY, "fixture", *args,
     ])
