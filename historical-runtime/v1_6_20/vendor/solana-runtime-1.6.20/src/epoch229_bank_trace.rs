@@ -1,5 +1,5 @@
 use crate::bank::RewardInfo;
-use solana_sdk::{clock::Slot, hash::Hash, pubkey::Pubkey};
+use solana_sdk::{clock::Slot, hash::Hash, pubkey::Pubkey, slot_hashes::SlotHashes};
 use std::{
     env,
     fs::{self, OpenOptions},
@@ -13,6 +13,33 @@ pub(crate) fn directory(slot: Slot) -> Option<PathBuf> {
             env::var_os("JETSTREAMER_EPOCH229_BANK_TRACE_DIR").map(PathBuf::from)
         }
         _ => None,
+    }
+}
+
+const LAST_MATCHED_VOTE_SLOT: Slot = 98_940_328;
+const MISMATCH_VOTE_PARENT: Slot = 98_940_329;
+const MISMATCH_VOTE_SLOT: Slot = 98_940_330;
+
+fn trace_following_vote() -> bool {
+    env::var_os("JETSTREAMER_EPOCH229_FROZEN_BANK_TRACE").as_deref()
+        == Some(std::ffi::OsStr::new("1"))
+}
+
+pub(crate) fn bank_hash_enabled(slot: Slot) -> bool {
+    directory(slot).is_some()
+        || (matches!(slot, LAST_MATCHED_VOTE_SLOT | MISMATCH_VOTE_PARENT) && trace_following_vote())
+}
+
+pub(crate) fn record_slot_hashes(slot: Slot, slot_hashes: &SlotHashes) {
+    if slot == MISMATCH_VOTE_SLOT && trace_following_vote() {
+        eprintln!(
+            "epoch229_slot_hashes child={} prior_slot={} prior_hash={:?} parent_slot={} parent_hash={:?}",
+            slot,
+            LAST_MATCHED_VOTE_SLOT,
+            slot_hashes.get(&LAST_MATCHED_VOTE_SLOT),
+            MISMATCH_VOTE_PARENT,
+            slot_hashes.get(&MISMATCH_VOTE_PARENT),
+        );
     }
 }
 

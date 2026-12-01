@@ -1516,6 +1516,8 @@ impl Bank {
                 .map(|account| from_account::<SlotHashes, _>(account).unwrap())
                 .unwrap_or_default();
             slot_hashes.add(self.parent_slot, self.parent_hash);
+            #[cfg(feature = "epoch229-bank-trace")]
+            crate::epoch229_bank_trace::record_slot_hashes(self.slot(), &slot_hashes);
             create_account(
                 &slot_hashes,
                 self.inherit_specially_retained_account_fields(account),
@@ -4376,7 +4378,7 @@ impl Bank {
         }
 
         #[cfg(feature = "epoch229-bank-trace")]
-        if crate::epoch229_bank_trace::directory(self.slot()).is_some() {
+        if crate::epoch229_bank_trace::bank_hash_enabled(self.slot()) {
             let hard_fork = self
                 .hard_forks
                 .read()
