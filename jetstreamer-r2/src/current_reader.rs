@@ -442,6 +442,8 @@ fn current_branch(plan: &Plan) -> Result<(String, Value)> {
         // Every exception binds the reviewed tree entries to the original artifact qualification.
         let result = if plan.reader_commit == EXAMPLE_READER_COMMIT {
             example_reader_equivalence(plan, &head, &changed)
+        } else if plan.reader_commit == ANZA_QUALIFIED_READER {
+            anza_guard_equivalence(plan, &head, &changed)
         } else {
             operator_equivalence205::validate(plan, &head, &changed)
                 .map(|()| operator_equivalence205::record(&changed))
@@ -451,6 +453,56 @@ fn current_branch(plan: &Plan) -> Result<(String, Value)> {
         )?
     };
     Ok((head, equivalence))
+}
+
+// The locked default feature graph and all 175 reader depfile inputs were
+// checked on this exact historical replay guard transition.
+const ANZA_QUALIFIED_READER: &str = "bc853db9d046b8a53fc6036f22266a5e4eb7c664";
+const ANZA_GUARD_REVIEW: &str = "5ad36bc0eed9ebb0d8c1423118e25772a1af8c3b";
+const ANZA_GUARD_PATHS: &str = concat!(
+    "jetstreamer-utils/Cargo.toml\n",
+    "jetstreamer-utils/src/bounded_resource_runner.rs\n",
+    "jetstreamer-utils/src/horizon_standalone_guard_bin.rs\n",
+    "jetstreamer-utils/src/horizon_standalone_guard_root.rs\n",
+    "jetstreamer-utils/src/horizon_standalone_guard_split227.rs",
+);
+
+fn anza_guard_equivalence(plan: &Plan, head: &str, changed: &str) -> Result<Value> {
+    ensure!(
+        plan.reader_commit == ANZA_QUALIFIED_READER
+            && plan.qualification.sha256
+                == "e81546b461c7640dfdf8249615a5553d0c5a443c31f2593b3a1753549d91659a"
+            && plan.pipeline.sha256
+                == "81dc7d26118310b1937fceeb0bceae77403b89c216a3d648234a03a23adb707f"
+            && plan.full_verifier.sha256
+                == "a679ce1b4043cf739d7c9d639910cc5849a330923dc6823637283599692fba86"
+            && changed == ANZA_GUARD_PATHS,
+        "different Anza reader qualification or reviewed guard transition"
+    );
+    git(
+        plan,
+        &["merge-base", "--is-ancestor", ANZA_GUARD_REVIEW, head],
+    )?;
+    let mut args = vec![
+        "diff",
+        "--name-only",
+        "--no-renames",
+        ANZA_GUARD_REVIEW,
+        head,
+        "--",
+    ];
+    args.extend_from_slice(reader_paths(plan));
+    ensure!(
+        git(plan, &args)?.is_empty(),
+        "reader scope differs from the reviewed guard transition"
+    );
+    Ok(json!({
+        "schema": "horizon-reader-anza-guard-equivalence-v1",
+        "original_reader_commit": ANZA_QUALIFIED_READER,
+        "qualification_sha256": plan.qualification.sha256,
+        "reviewed_commit": ANZA_GUARD_REVIEW,
+        "changed_paths": changed.lines().collect::<Vec<_>>(),
+    }))
 }
 
 const EXAMPLE_READER_COMMIT: &str = "f14f41d9a06c741e1abf6eaa38d975c0f8c54af8";
@@ -1204,6 +1256,24 @@ mod tests {
         ] {
             assert!(check_example_transition(&changed, before, &after).is_err());
         }
+    }
+
+    #[test]
+    #[ignore = "requires the sealed local epoch 172 reader plan"]
+    fn anza_guard_transition_checks_exact_artifacts_and_reviewed_tree() {
+        let path =
+            "/var/lib/jetstreamer/horizon_runtime_data/epoch172-exact-publication-v1/plan.json";
+        let mut plan: Plan = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        qualified_reader(&plan).unwrap();
+        let (head, evidence) = current_branch(&plan).unwrap();
+        assert_eq!(
+            evidence["schema"],
+            "horizon-reader-anza-guard-equivalence-v1"
+        );
+        assert!(anza_guard_equivalence(&plan, &head, "jetstreamer-utils/src/lib.rs").is_err());
+        assert!(anza_guard_equivalence(&plan, ANZA_QUALIFIED_READER, ANZA_GUARD_PATHS).is_err());
+        plan.pipeline.sha256 = "0".repeat(64);
+        assert!(anza_guard_equivalence(&plan, &head, ANZA_GUARD_PATHS).is_err());
     }
 
     #[test]
