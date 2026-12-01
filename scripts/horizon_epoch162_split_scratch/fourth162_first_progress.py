@@ -81,12 +81,16 @@ def event_reader(compact=False, *, interval="fourth"):
     need(sha256(raw).hexdigest()==SOURCE_SHA,"previous event reader changed")
     text = raw.decode()
     prefix = interval.upper().replace("-","_") + "162_"
-    for old,new in ((str(OLD),str(root)),(OLD_INTERFACE_SHA,pin),
+    root_marker = "__HORIZON_162_EVENT_ROOT__"
+    need(root_marker not in text, "ambiguous event root marker")
+    for old,new in ((str(OLD),root_marker),(OLD_INTERFACE_SHA,pin),
                     ("69_998_120 <= slot <= 70_004_937",f"{first:_} <= slot <= {last:_}"),
                     ("THIRD162_",prefix),("third",interval),
                     ("worker_executable=str(name)","worker_executable=str(exe.readlink())")):
         need(old in text,"missing source binding "+old)
         text=text.replace(old,new)
+    # Rewrite the legacy labels without changing a root such as "twentythird".
+    text = exact(text, root_marker, str(root))
     if compact:
         for before, after in (('ROOT/"SCOPE.json"', 'ROOT/"SCOPE_54.json"'),
                               ('ROOT/"INTERFACE.json"', 'ROOT/"INTERFACE_54.json"'),
