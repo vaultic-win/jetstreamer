@@ -114,17 +114,23 @@ def writer(files, old, target, number, owner, active, ready, revision, c):
             "\n    import hourly170_from_73834369_status as peer170\n"
             "    from checkpoint162_peer170 import reconcile\n"
             "    reconcile(fleet, active, closed, checked, need, peer=peer170)")
-    if c.name in ("twentysecond", "twentythird"):
+    if c.name in ("twentysecond", "twentythird", "twentyfourth"):
         need(peer170 in files and files[peer170][0] == Path(__file__).with_name(peer170).read_bytes(),
              "different sealed epoch 170 terminal reconciler")
         anchor = "    active, closed = prior.native_assignments(route.earlier_fleet(fleet))"
-        peer = "hourly170_from_73841166_status" if c.name == "twentysecond" else "hourly170_from_73847915_status"
+        peer = {
+            "twentysecond": "hourly170_from_73841166_status",
+            "twentythird": "hourly170_from_73847915_status",
+            "twentyfourth": "hourly170_from_73854775_status",
+        }[c.name]
+        if c.name == "twentyfourth" and "hourly170_from_73861391_status.py" in files:
+            peer = "hourly170_from_73861391_status"
         need(peer + ".py" in files, "missing current epoch 170 status reader")
         next_transition = one(next_transition, anchor, anchor +
             f"\n    import {peer} as peer170\n"
             "    from checkpoint162_peer170 import reconcile\n"
             "    reconcile(fleet, active, closed, checked, need, peer=peer170)")
-    if c.name in ("fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth", "twentyfirst", "twentysecond", "twentythird"):
+    if c.name in ("fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth", "twentyfirst", "twentysecond", "twentythird", "twentyfourth"):
         point = "    fleet = checked(head)"
         verify = ""
         if c.name == "fifteenth":
@@ -171,7 +177,7 @@ def writer(files, old, target, number, owner, active, ready, revision, c):
         need(n == 1, "different writer cutover "+key)
     before = bind(bind(ready["old_owner"])["ready"])["package"]
     cut = one(cut, before["sha256"], ready["package"]["sha256"])
-    if c.name in ("fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth", "twentyfirst", "twentysecond", "twentythird") and "publication172" in ready:
+    if c.name in ("fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth", "twentyfirst", "twentysecond", "twentythird", "twentyfourth") and "publication172" in ready:
         sample = f"publication172=transition_v{number+1}.publisher172()"
         if sample not in cut:
             point = f"publication167=transition_v{number+1}.adopt167_169.current(fleet)"
