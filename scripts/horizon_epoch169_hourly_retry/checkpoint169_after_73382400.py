@@ -19,6 +19,7 @@ ACCOUNT = "checkpoint_169_73382400"
 PAIR = common.pinned(INPUT / "CHECKPOINT_PAIR.json", build.PAIR)
 CUSTODY = common.pinned(INPUT / "PREDECESSOR_CUSTODY.json", build.CUSTODY)
 INPUT_SEAL = common.pinned(build.STAGE / "deployment-seal-receipt.json", build.INPUT_SEAL)
+PRICING_SEAL = INPUT_SEAL
 native_inputs = partial(shared.native_inputs, base=BASE, package=build.STAGE, operator=INPUT_SEAL,
                         pair_ref=PAIR, native_base=build.REV)
 predecessor = partial(shared.predecessor, PAIR, CUSTODY, first=FIRST, last=LAST,
