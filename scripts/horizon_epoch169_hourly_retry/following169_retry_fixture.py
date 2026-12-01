@@ -27,7 +27,9 @@ RECENT162 = ("twentyfourth", "twentythird", "twentysecond", "twentyfirst", "twen
 
 
 def registrations(contract):
-    if getattr(contract, "after_73417069", False):
+    if getattr(contract, "after_73423877", False):
+        import registered169_after_73423877 as current
+    elif getattr(contract, "after_73417069", False):
         import registered169_after_73417069 as current
     elif getattr(contract, "after_73410088", False):
         import registered169_after_73410088 as current
@@ -494,7 +496,7 @@ def run(contract,current,revision):
                          old_dir=str(Path(active["new"]["program"]).parent), new_dir=str(w),
                          operation_lock=str(shared.LOCK), head=head)
     exercise_timeout = 120
-    if getattr(contract, "after_73417069", False):
+    if any(getattr(contract, phase, False) for phase in ("after_73417069", "after_73423877")):
         exercise_args["cutover_timeout"] = 120
         exercise_timeout = 180
     cycle = json.loads(subprocess.check_output(
