@@ -89,6 +89,11 @@ impl Scope {
         matches!(self.unit.as_str(), EPOCH229_SCRATCH96_UNIT | EPOCH229_SCRATCH96_FIXTURE_UNIT)
     }
 
+    #[cfg(feature = "epoch227-split-periodic-guard")]
+    fn scratch_trip(&self, used: u64, limit: u64) -> bool {
+        used > limit || (used == limit && self.scratch96_229())
+    }
+
     fn checkpoint227(&self) -> bool {
         self.unit == super::EPOCH227_CHECKPOINT_UNIT
     }
@@ -715,7 +720,7 @@ impl Binding {
         let result = observe(&self.scope, unit, Some(&self.home_run_root));
         let reason = match &result {
             Err(_) => Some("split-layout-observation-failed"),
-            Ok(s) if s.scratch_used_bytes > self.maximum_scratch_used_bytes => {
+            Ok(s) if self.scope.scratch_trip(s.scratch_used_bytes, self.maximum_scratch_used_bytes) => {
                 Some("scratch-physical-budget")
             }
             Ok(s) if s.scratch_free_inodes < self.minimum_free_scratch_inodes => {
@@ -905,6 +910,9 @@ mod tests {
         s.unit = unit.into();
         let root = s.root().unwrap();
         assert_eq!(s.scratch_bytes(), scratch);
+        assert!(!s.scratch_trip(trip - 1, trip));
+        assert_eq!(s.scratch_trip(trip, trip), s.scratch96_229());
+        assert!(s.scratch_trip(trip + 1, trip));
         assert_eq!(root, Path::new(HOME).join(".jetstreamer-private").join(root_leaf));
         let body = json!({
             "schema":"jetstreamer-horizon-standalone-guard-plan-v1","unit":s.unit,
