@@ -195,7 +195,7 @@ enum Quote {
     Verify226(Bound),
     Holding226(Bound, bool),
     Split227(Value),
-    Demotion229(Value),
+    Demotion229(&'static demotion229::Scope, Value),
     Holding260(Bound, &'static str),
     Holding288(Bound),
     Accounts288(Bound),
@@ -224,6 +224,7 @@ enum Quote {
     VerifyExtension266(Bound),
     VerifyNextExtension266(Bound),
     VerifySuccessorOverlap266(Bound),
+    VerifyOverlap115028054(Bound),
     RuntimeComparison271(&'static capitalization271::Scope, Bound),
     VerificationTailBuild271(Bound),
     VerificationTailCustody271(Bound),
@@ -1612,7 +1613,7 @@ fn fleet_roster<'a>(
                     "split epoch 227 must remain a bounded private replay"
                 );
                 "bounded-replay"
-            } else if replay.unit == demotion229::UNIT {
+            } else if demotion229::by_unit(replay.unit).is_some() {
                 ensure!(epoch == 229 && row["ordinary_replay_claim"] == false,
                     "epoch 229 demotion must remain a bounded private replay");
                 "diagnostic-qualification"
@@ -1999,7 +2000,7 @@ fn listed_owners(n: &mut Native) -> Result<BTreeSet<String>> {
                 && unit != restore263::GUARD_UNIT
                 && unit != vote_boundary::GUARD_SERVICE
                 && unit != split227::GUARD_SERVICE
-                && unit != demotion229::GUARD_SERVICE
+                && !demotion229::SCOPES.iter().any(|route| unit == route.guard_service)
                 && !capitalization271::SCOPES.iter().any(|scope| scope.guard_service == unit)
                 && unit != suffix226::GUARD_SERVICE
                 && unit != assembly226::GUARD_SERVICE
@@ -2063,8 +2064,8 @@ fn guard_binding(
             vote_boundary::GUARD_BINARY
         } else if guard == split227::GUARD {
             split227::GUARD_BINARY
-        } else if guard == demotion229::GUARD {
-            demotion229::GUARD_BINARY
+        } else if let Some(route) = demotion229::SCOPES.iter().find(|route| route.guard == guard) {
+            route.guard_binary
         } else if let Some(scope) = capitalization271::SCOPES.iter().find(|scope| scope.guard == guard) {
             scope.guard_binary
         } else if epoch == 288 {
@@ -2554,6 +2555,7 @@ fn measure(
         window266_next::EXTENSION_OVERLAP_UNIT,
         window266_next::NEXT_EXTENSION_OVERLAP_UNIT,
         window266_next::SUCCESSOR_OVERLAP_UNIT,
+        window266_next::OVERLAP_115028054_UNIT,
     ].into_iter().filter(|unit| before.contains(*unit));
     let overlap_266_unit = overlap_units.next().unwrap_or(window266_next::EXTENSION_OVERLAP_UNIT);
     ensure!(overlap_units.next().is_none(), "epoch 266 extension comparisons overlap");
@@ -2626,7 +2628,7 @@ fn measure(
         Some(Quote::FullReplay(full)) => full.epoch,
         Some(Quote::Suffix226(_) | Quote::Suffix226Preview | Quote::Assembly226(_) | Quote::Verify226(_) | Quote::Delivery226(_) | Quote::Holding226(..)) => 226,
         Some(Quote::Split227(_)) => 227,
-        Some(Quote::Demotion229(_)) => 229,
+        Some(Quote::Demotion229(..)) => 229,
         Some(Quote::Holding288(_) | Quote::Accounts288(_) | Quote::Stream288(_) | Quote::TailBootstrap288(_) | Quote::TailReplay288(_)) => 288,
         Some(Quote::Delivery252) => 252,
         Some(Quote::Delivery261(_)) => 261,
@@ -2634,7 +2636,7 @@ fn measure(
         Some(Quote::Delivery262(_)) => 262,
         Some(Quote::Bootstrap263(_) | Quote::Restore263(_)) => 263,
         Some(Quote::AdjacentIntake230(_) | Quote::SuccessorIntake230(_) | Quote::FollowingIntake230(_) | Quote::FollowingPoh230(_) | Quote::ClosedPoh230(_)) => 230,
-        Some(Quote::NextIntake266(_) | Quote::SuccessorIntake266(_) | Quote::FollowingIntake266(_) | Quote::HourlyIntake266(..) | Quote::NextWindow266Preview(_) | Quote::Extension266Preview(_) | Quote::VerifyBridge266(_) | Quote::VerifyExtension266(_) | Quote::VerifyNextExtension266(_) | Quote::VerifySuccessorOverlap266(_)) => 266,
+        Some(Quote::NextIntake266(_) | Quote::SuccessorIntake266(_) | Quote::FollowingIntake266(_) | Quote::HourlyIntake266(..) | Quote::NextWindow266Preview(_) | Quote::Extension266Preview(_) | Quote::VerifyBridge266(_) | Quote::VerifyExtension266(_) | Quote::VerifyNextExtension266(_) | Quote::VerifySuccessorOverlap266(_) | Quote::VerifyOverlap115028054(_)) => 266,
         Some(Quote::Replay296(_)) => 296,
         Some(Quote::RuntimeComparison271(..) | Quote::VerificationTailBuild271(_) | Quote::VerificationTailCustody271(_) | Quote::VerificationTailReplay271 { .. } | Quote::Extraction271(_)) => 271,
         Some(Quote::Focused(spec, _)) => spec.epoch,
@@ -2689,11 +2691,16 @@ fn measure(
     } else if Path::new(split227::STATE).exists() {
         split227::require_guard_drained(n)?;
     }
-    if before.contains(demotion229::UNIT) {
-        ensure!(epoch != 229, "epoch 229 already has an active private replay");
-        live_replays.insert(229, demotion229::live(n)?);
-    } else if Path::new(demotion229::STATE).join("guard-plan.json").exists() {
-        demotion229::require_guard_drained(n)?;
+    for route in demotion229::SCOPES {
+        if before.contains(route.unit) {
+            ensure!(
+                epoch != 229 && !live_replays.contains_key(&229),
+                "epoch 229 already has an active private replay"
+            );
+            live_replays.insert(229, demotion229::live(n, route)?);
+        } else if Path::new(route.state).join("guard-plan.json").exists() {
+            demotion229::require_guard_drained(n, route)?;
+        }
     }
     for spec in SCOPES {
         if before.contains(spec.unit) {
@@ -2733,11 +2740,14 @@ fn measure(
     } else {
         split227::release_observation(n, rows)?
     };
-    let closed_229 = if before.contains(demotion229::UNIT) {
-        None
-    } else {
-        demotion229::release_observation(n, rows)?
-    };
+    let mut closed_229 = Vec::new();
+    for route in demotion229::SCOPES {
+        if !before.contains(route.unit)
+            && let Some(terminal) = demotion229::release_observation(n, rows, route)?
+        {
+            closed_229.push(terminal);
+        }
+    }
     if let Some(handoff) = &closed_replay262 {
         delivery262::release_sample(rows, handoff)?;
     }
@@ -2988,7 +2998,7 @@ fn measure(
     let bootstrap_263 = matches!(&quote, Some(Quote::Bootstrap263(_)));
     let tail_bootstrap_288 = matches!(&quote, Some(Quote::TailBootstrap288(_)));
     let tail_replay_288 = matches!(&quote, Some(Quote::TailReplay288(_)));
-    let verify_266_overlap = matches!(&quote, Some(Quote::VerifyBridge266(_) | Quote::VerifyExtension266(_) | Quote::VerifyNextExtension266(_) | Quote::VerifySuccessorOverlap266(_)));
+    let verify_266_overlap = matches!(&quote, Some(Quote::VerifyBridge266(_) | Quote::VerifyExtension266(_) | Quote::VerifyNextExtension266(_) | Quote::VerifySuccessorOverlap266(_) | Quote::VerifyOverlap115028054(_)));
     let adjacent_230 = matches!(&quote, Some(Quote::AdjacentIntake230(_)));
     let copy_230 = adjacent_230 || matches!(&quote, Some(Quote::SuccessorIntake230(_) | Quote::FollowingIntake230(_)));
     let verify_230 = matches!(&quote, Some(Quote::FollowingPoh230(_) | Quote::ClosedPoh230(_)));
@@ -3066,7 +3076,7 @@ fn measure(
         .then(capitalization271::exclusive)
         .transpose()?;
     let exclusive = match &quote {
-        Some(Quote::Demotion229(_)) => {
+        Some(Quote::Demotion229(..)) => {
             replay296::verify_cpu_group(demotion229::CPUS, &demotion_229_exclusive)?;
             &demotion_229_exclusive
         }
@@ -3147,7 +3157,7 @@ fn measure(
             replay296::verify_cpu_group(spec.cpus, &bridge_group)?;
             &bridge_group
         }
-        Some(Quote::VerifyBridge266(_) | Quote::VerifyExtension266(_) | Quote::VerifyNextExtension266(_) | Quote::VerifySuccessorOverlap266(_)) => {
+        Some(Quote::VerifyBridge266(_) | Quote::VerifyExtension266(_) | Quote::VerifyNextExtension266(_) | Quote::VerifySuccessorOverlap266(_) | Quote::VerifyOverlap115028054(_)) => {
             replay296::verify_cpu_group(window266_next::OVERLAP_CPU, &bridge_overlap_group)?;
             &bridge_overlap_group
         }
@@ -3306,7 +3316,7 @@ fn measure(
             replay296::verify_cpu_group(split227::CPUS, &cores)?;
             ensure!(exclusive.is_disjoint(&cores), "epoch {epoch} overlaps epoch 227 physical cores");
         }
-        if replay.unit == demotion229::UNIT {
+        if demotion229::by_unit(replay.unit).is_some() {
             replay296::verify_cpu_group(demotion229::CPUS, &demotion_229_exclusive)?;
             ensure!(exclusive.is_disjoint(&demotion_229_exclusive),
                 "epoch {epoch} overlaps epoch 229 physical cores");
@@ -3444,7 +3454,8 @@ fn measure(
         guards.insert(227, guard_binding(n, 227, split227::GUARD, &replay.guard_booking, &replay.owner, device)?);
     }
     if let Some(replay) = live_replays.get(&229) {
-        guards.insert(229, guard_binding(n, 229, demotion229::GUARD,
+        let route = demotion229::by_unit(replay.unit).context("unknown epoch 229 guard")?;
+        guards.insert(229, guard_binding(n, 229, route.guard,
             &replay.guard_booking, &replay.owner, device)?);
     }
     let disk_floor = guards
@@ -3651,7 +3662,7 @@ fn measure(
     let overlap_266_disk = active_overlap_266.as_ref().map_or(0, |_| window266_next::OVERLAP_RECEIPTS);
     let interval_141_disk = active_interval_141.len() as u64 * interval141::DISK;
     let shares_suffix = copy_230 || verify_230 || following_replay_230 || next_266 || tail_bootstrap_288 || tail_replay_288
-        || matches!(&quote, Some(Quote::Split227(_) | Quote::Demotion229(_) | Quote::Restore263(_) | Quote::Extension266Preview(_) | Quote::FullReplay(FullReplayQuote {epoch: 263, ..})))
+        || matches!(&quote, Some(Quote::Split227(_) | Quote::Demotion229(..) | Quote::Restore263(_) | Quote::Extension266Preview(_) | Quote::FullReplay(FullReplayQuote {epoch: 263, ..})))
         || matches!(&quote, Some(Quote::Focused(scope, _))
             if bridge_windows.contains(&scope.unit) || scope.epoch == 266)
         || live_replays.get(&230).is_some_and(|replay| {
@@ -3687,7 +3698,7 @@ fn measure(
         )?)?,
     )?;
     let (candidate_disk, candidate) = match &quote {
-        Some(Quote::Demotion229(_)) => (demotion229::DISK, demotion229::MEMORY),
+        Some(Quote::Demotion229(..)) => (demotion229::DISK, demotion229::MEMORY),
         Some(Quote::Split227(_)) => (
             capacity::add(split227::HOME_BYTES, split227::EXTERNAL_EVIDENCE)?,
             capacity::add(split227::PRODUCER_MEMORY, split227::GUARD_MEMORY)?,
@@ -3750,6 +3761,8 @@ fn measure(
         Some(Quote::VerifyBridge266(_) | Quote::VerifyExtension266(_) | Quote::VerifyNextExtension266(_)) => (window266_next::OVERLAP_RECEIPTS, window266_next::OVERLAP_MEMORY),
         Some(Quote::VerifySuccessorOverlap266(_)) =>
             (window266_next::OVERLAP_RECEIPTS, window266_next::SUCCESSOR_OVERLAP_MEMORY),
+        Some(Quote::VerifyOverlap115028054(_)) =>
+            (window266_next::OVERLAP_RECEIPTS, window266_next::OVERLAP_115028054_MEMORY),
         Some(Quote::Restore263(_)) => (
             restore263::RECEIPT_DISK,
             capacity::add(
@@ -3909,7 +3922,10 @@ fn measure(
         226 if matches!(&quote, Some(Quote::Delivery226(_))) => delivery226::schema(staged_226_candidate),
         226 => "foundation-epoch226-suffix-roster-binding-v1",
         227 => split227::SCHEMA,
-        229 => demotion229::SCHEMA,
+        229 => match &quote {
+            Some(Quote::Demotion229(route, _)) => route.schema,
+            _ => bail!("missing epoch 229 candidate route"),
+        },
         260 if delivery_260 => delivery260::SCHEMA,
         260 if matches!(&quote, Some(Quote::Holding260(..))) => holding260::SCHEMA,
         262 if matches!(&quote, Some(Quote::Delivery262(_))) => delivery262::SCHEMA,
@@ -3955,7 +3971,7 @@ fn measure(
         266 if matches!(&quote, Some(Quote::HourlyIntake266(..))) =>
             "foundation-epoch266-hourly-bootstrap-intake-roster-binding-v1",
         266 if next_266 => "foundation-epoch266-next-bootstrap-intake-roster-binding-v1",
-        266 if matches!(&quote, Some(Quote::VerifyExtension266(_) | Quote::VerifyNextExtension266(_) | Quote::VerifySuccessorOverlap266(_))) =>
+        266 if matches!(&quote, Some(Quote::VerifyExtension266(_) | Quote::VerifyNextExtension266(_) | Quote::VerifySuccessorOverlap266(_) | Quote::VerifyOverlap115028054(_))) =>
             "foundation-epoch266-extension-overlap-roster-v1",
         266 if matches!(&quote, Some(Quote::Extension266Preview(_))) =>
             "foundation-epoch266-retained-extension-turnover-preview-v1",
@@ -4049,7 +4065,7 @@ fn measure(
     if let Some(terminal) = closed_227 {
         evidence["closed_diagnostic_227"] = json!(terminal);
     }
-    if let Some(terminal) = closed_229 {
+    if let Some(terminal) = closed_229.first() {
         evidence["closed_diagnostic_229"] = json!(terminal);
     }
     if let Some(candidate) = &private_141 {
@@ -4058,8 +4074,8 @@ fn measure(
     if let Some(replay) = live_replays.get(&229) {
         evidence["active_diagnostic_229_registration"] = json!(replay.reference);
     }
-    if let Some(Quote::Demotion229(prepared)) = &quote {
-        evidence["epoch229_hourly_demotion_quote"] = demotion229::quote(prepared, disk_floor)?;
+    if let Some(Quote::Demotion229(route, prepared)) = &quote {
+        evidence["epoch229_hourly_demotion_quote"] = demotion229::quote(route, prepared, disk_floor)?;
     }
     if let Some(Quote::Split227(prepared)) = &quote {
         evidence["epoch227_split_comparison_quote"] = split227::quote(prepared, disk_floor)?;
@@ -4357,6 +4373,9 @@ fn measure(
     }
     if let Some(Quote::VerifySuccessorOverlap266(current)) = &quote {
         evidence["epoch266_extension_overlap_quote"] = window266_next::successor_overlap_evidence(n, current)?;
+    }
+    if let Some(Quote::VerifyOverlap115028054(current)) = &quote {
+        evidence["epoch266_extension_overlap_quote"] = window266_next::overlap_115028054_evidence(n, current)?;
     }
     if let Some(Quote::Extraction271(candidate)) = &quote {
         ensure!(
@@ -4709,6 +4728,13 @@ pub fn run() -> Result<()> {
                 Some(
                     "--split227-replay-quote"
                         | "--demotion229-replay-quote"
+                        | "--demotion229-window-98947808-quote"
+                        | "--demotion229-window-98947808-replacement-quote"
+                        | "--demotion229-window-98947808-trace-quote"
+                        | "--demotion229-window-98947808-capture-quote"
+                        | "--demotion229-window-98947808-corrected-quote"
+                        | "--demotion229-window-98947808-capped-quote"
+                        | "--demotion229-window-98947808-third-candidate-quote"
                         | "--full-replay-quote"
                         | "--full256-quote"
                         | "--full258-quote"
@@ -4750,6 +4776,7 @@ pub fn run() -> Result<()> {
                         | "--verify266-extension-overlap-quote"
                         | "--verify266-115013869-overlap-quote"
                         | "--verify266-115021104-overlap-quote"
+                        | "--verify266-115028054-overlap-quote"
                         | "--window-115002263-preview"
                         | "--window-115002263-local-preview"
                         | "--window-115013869-local-preview"
@@ -4900,8 +4927,27 @@ pub fn run() -> Result<()> {
         return Ok(());
     }
     let result = match command.as_deref() {
-        Some(flag) if flag == "--demotion229-replay-quote" => demotion229::inputs()
-            .and_then(|inputs| measure(&mut native, None, Some(Quote::Demotion229(inputs)))),
+        Some(flag) if matches!(flag.to_str(), Some(
+            "--demotion229-replay-quote" | "--demotion229-window-98947808-quote"
+            | "--demotion229-window-98947808-replacement-quote"
+            | "--demotion229-window-98947808-trace-quote"
+            | "--demotion229-window-98947808-capture-quote"
+            | "--demotion229-window-98947808-corrected-quote"
+            | "--demotion229-window-98947808-capped-quote"
+            | "--demotion229-window-98947808-third-candidate-quote")) => {
+            let route = match flag.to_str() {
+                Some("--demotion229-replay-quote") => &demotion229::PRIOR,
+                Some("--demotion229-window-98947808-quote") => &demotion229::WINDOW_98947808,
+                Some("--demotion229-window-98947808-trace-quote") => &demotion229::TRACE_98940329,
+                Some("--demotion229-window-98947808-capture-quote") => &demotion229::CAPTURE_98940329,
+                Some("--demotion229-window-98947808-corrected-quote") => &demotion229::CORRECTED_98940329,
+                Some("--demotion229-window-98947808-capped-quote") => &demotion229::CAPPED_98940329,
+                Some("--demotion229-window-98947808-third-candidate-quote") => &demotion229::THIRD_98941808,
+                _ => &demotion229::REPLACEMENT_98947808,
+            };
+            demotion229::inputs(route)
+                .and_then(|inputs| measure(&mut native, None, Some(Quote::Demotion229(route, inputs))))
+        }
         Some(flag) if flag == "--split227-replay-quote" => split227::inputs()
             .and_then(|inputs| measure(&mut native, None, Some(Quote::Split227(inputs)))),
         Some(flag) if flag == "--full-replay-quote" => full_replay_quote()
@@ -4948,6 +4994,8 @@ pub fn run() -> Result<()> {
             .and_then(|proof| measure(&mut native, None, Some(Quote::VerifyNextExtension266(proof)))),
         Some(flag) if flag == "--verify266-115021104-overlap-quote" => window266_next::successor_overlap_input(&mut native)
             .and_then(|proof| measure(&mut native, None, Some(Quote::VerifySuccessorOverlap266(proof)))),
+        Some(flag) if flag == "--verify266-115028054-overlap-quote" => window266_next::overlap_115028054_input(&mut native)
+            .and_then(|proof| measure(&mut native, None, Some(Quote::VerifyOverlap115028054(proof)))),
         Some(flag) if flag == "--verify266-bridge-overlap-quote" => window266_next::bridge_overlap_input(&mut native)
             .and_then(|proof| measure(&mut native, None, Some(Quote::VerifyBridge266(proof)))),
         Some(flag) if flag == "--window-115002263-preview" => window266_next::source()

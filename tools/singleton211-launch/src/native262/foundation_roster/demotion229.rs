@@ -1,15 +1,179 @@
 use super::*;
 
-pub(super) const SCHEMA: &str = "foundation-epoch229-hourly-demotion-roster-v1";
-pub(super) const UNIT: &str = "horizon-qualify-229-hourly-compact-transaction-demotion-v1.service";
-pub(super) const STATE: &str = "/var/lib/jetstreamer/horizon229-hourly-transaction-demotion-v1";
-pub(super) const GUARD: &str = "horizon-229-hourly-transaction-demotion-protective-v1";
-pub(super) const GUARD_SERVICE: &str =
-    "horizon-229-hourly-transaction-demotion-protective-v1.service";
-pub(super) const GUARD_BINARY: &str =
-    "/var/lib/jetstreamer/horizon229-transaction-demotion-native-guard-v1/guard";
-const RUN_ROOT: &str =
-    "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-transaction-demotion-v1";
+#[derive(Debug)]
+pub(super) struct Scope {
+    pub schema: &'static str,
+    pub unit: &'static str,
+    pub state: &'static str,
+    pub guard: &'static str,
+    pub guard_service: &'static str,
+    pub guard_binary: &'static str,
+    run_root: &'static str,
+    source: (&'static str, &'static str),
+    last_slot: u64,
+    longer_startup: Option<(&'static str, &'static str)>,
+    controller: Option<&'static str>,
+}
+
+pub(super) const PRIOR: Scope = Scope {
+    schema: "foundation-epoch229-hourly-demotion-roster-v1",
+    unit: "horizon-qualify-229-hourly-compact-transaction-demotion-v1.service",
+    state: "/var/lib/jetstreamer/horizon229-hourly-transaction-demotion-v1",
+    guard: "horizon-229-hourly-transaction-demotion-protective-v1",
+    guard_service: "horizon-229-hourly-transaction-demotion-protective-v1.service",
+    guard_binary: "/var/lib/jetstreamer/horizon229-transaction-demotion-native-guard-v1/guard",
+    run_root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-transaction-demotion-v1",
+    source: (
+        "/var/lib/jetstreamer/horizon229-transaction-demotion-replay-placement-v1/scope-preparation.json",
+        "2538b15dd21776ba4bee32cdd5f3395acad91237adadce88e27bd1477cb3e538",
+    ),
+    last_slot: 98_940_235,
+    longer_startup: None,
+    controller: None,
+};
+pub(super) const WINDOW_98947808: Scope = Scope {
+    schema: "foundation-epoch229-hourly-demotion-roster-v2",
+    unit: "horizon-qualify-229-hourly-compact-transaction-demotion-98947808-v1.service",
+    state: "/var/lib/jetstreamer/horizon229-window-98947808-production-v1",
+    guard: "horizon-229-hourly-transaction-demotion-98947808-protective-v1",
+    guard_service: "horizon-229-hourly-transaction-demotion-98947808-protective-v1.service",
+    guard_binary: "/var/lib/jetstreamer/horizon229-window-98947808-native-guard-v1/guard",
+    run_root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-transaction-demotion-98947808-v1",
+    source: (
+        "/var/lib/jetstreamer/horizon229-window-98947808-scope-v1/scope.json",
+        "bc866c4900971d3c159176430bb7ff36374427ee9c18b0366328e1f843346e40",
+    ),
+    last_slot: 98_947_808,
+    longer_startup: Some((
+        "51e5a9de75850e16133d2970a554209729fa445e",
+        "/var/lib/jetstreamer/horizon229-window-98947808-startup-assets-v1/epoch227_split_startup.py",
+    )),
+    controller: Some("qa-229-hourly-98947808-controller-v1.service"),
+};
+pub(super) const REPLACEMENT_98947808: Scope = Scope {
+    schema: "foundation-epoch229-hourly-demotion-roster-v3",
+    unit: "horizon-qualify-229-hourly-compact-transaction-demotion-98947808-v2.service",
+    state: "/var/lib/jetstreamer/horizon229-window-98947808-production-v2",
+    guard: "horizon-229-hourly-transaction-demotion-98947808-protective-v2",
+    guard_service: "horizon-229-hourly-transaction-demotion-98947808-protective-v2.service",
+    guard_binary: "/var/lib/jetstreamer/horizon229-window-98947808-native-guard-v2/guard",
+    run_root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-transaction-demotion-98947808-v2",
+    source: (
+        "/var/lib/jetstreamer/horizon229-window-98947808-scope-v2/scope.json",
+        "e8eb5feba71dc4a9c4328e4117d736f57724cc8d21d5df746cfc4a94d3b1186f",
+    ),
+    last_slot: 98_947_808,
+    longer_startup: Some((
+        "e95145b512f44cb5ce74ca5cf0be308f78e5406e",
+        "/var/lib/jetstreamer/horizon229-window-98947808-startup-assets-v2/epoch227_split_startup.py",
+    )),
+    controller: Some("qa-229-hourly-98947808-controller-v2.service"),
+};
+pub(super) const TRACE_98940329: Scope = Scope {
+    schema: "foundation-epoch229-hourly-demotion-roster-v4",
+    unit: "horizon-qualify-229-hourly-compact-transaction-demotion-98940329-trace-v1.service",
+    state: "/var/lib/jetstreamer/horizon229-98940329-trace-production-v1",
+    guard: "horizon-229-hourly-transaction-demotion-98940329-trace-protective-v1",
+    guard_service: "horizon-229-hourly-transaction-demotion-98940329-trace-protective-v1.service",
+    run_root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-compact-transaction-demotion-98940329-trace-v1",
+    source: (
+        "/var/lib/jetstreamer/horizon229-98940329-trace-scope-v1/scope.json",
+        "e7e8aa3b0b23b527f08370370f24771685ee7bbfc771343de19922dd7d679bcd",
+    ),
+    longer_startup: Some((
+        "e95145b512f44cb5ce74ca5cf0be308f78e5406e",
+        "/var/lib/jetstreamer/horizon229-98940329-trace-startup-assets-v1/epoch227_split_startup.py",
+    )),
+    controller: Some("qa-229-hourly-98940329-trace-controller-v1.service"),
+    ..REPLACEMENT_98947808
+};
+pub(super) const CAPTURE_98940329: Scope = Scope {
+    schema: "foundation-epoch229-hourly-demotion-roster-v6",
+    unit: "horizon-qualify-229-hourly-compact-transaction-demotion-98940329-capture-v1.service",
+    state: "/var/lib/jetstreamer/horizon229-98940329-capture-production-v2",
+    guard: "horizon-229-hourly-transaction-demotion-98940329-capture-protective-v1",
+    guard_service: "horizon-229-hourly-transaction-demotion-98940329-capture-protective-v1.service",
+    run_root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-compact-transaction-demotion-98940329-capture-v1",
+    source: (
+        "/var/lib/jetstreamer/horizon229-98940329-capture-scope-v2/scope.json",
+        "1231c9b75858672b21162bfdef7b0573fa725c66c12dd6ffe4aaffc5ddab836a",
+    ),
+    longer_startup: Some((
+        "e95145b512f44cb5ce74ca5cf0be308f78e5406e",
+        "/var/lib/jetstreamer/horizon229-98940329-capture-startup-assets-v2/epoch227_split_startup.py",
+    )),
+    controller: Some("qa-229-hourly-98940329-capture-controller-v2.service"),
+    ..REPLACEMENT_98947808
+};
+pub(super) const CORRECTED_98940329: Scope = Scope {
+    schema: "foundation-epoch229-hourly-demotion-roster-v7",
+    unit: "horizon-qualify-229-hourly-compact-transaction-demotion-98940329-corrected-v1.service",
+    state: "/var/lib/jetstreamer/horizon229-98940329-corrected-production-v1",
+    guard: "horizon-229-hourly-transaction-demotion-98940329-corrected-protective-v1",
+    guard_service: "horizon-229-hourly-transaction-demotion-98940329-corrected-protective-v1.service",
+    run_root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-compact-transaction-demotion-98940329-corrected-v1",
+    source: (
+        "/var/lib/jetstreamer/horizon229-98940329-corrected-scope-v1/scope.json",
+        "940879cb98e2877a73c76e649a041ac236c71e018b20024e20ec6ed429bf91ac",
+    ),
+    longer_startup: Some((
+        "e95145b512f44cb5ce74ca5cf0be308f78e5406e",
+        "/var/lib/jetstreamer/horizon229-98940329-corrected-startup-assets-v1/epoch227_split_startup.py",
+    )),
+    controller: Some("qa-229-hourly-98940329-corrected-controller-v1.service"),
+    ..REPLACEMENT_98947808
+};
+pub(super) const CAPPED_98940329: Scope = Scope {
+    schema: "foundation-epoch229-hourly-demotion-roster-v8",
+    unit: "horizon-qualify-229-hourly-compact-transaction-demotion-98940329-capped-v1.service",
+    state: "/var/lib/jetstreamer/horizon229-98940329-capped-production-v1",
+    guard: "horizon-229-hourly-transaction-demotion-98940329-capped-protective-v1",
+    guard_service: "horizon-229-hourly-transaction-demotion-98940329-capped-protective-v1.service",
+    run_root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-compact-transaction-demotion-98940329-capped-v1",
+    source: (
+        "/var/lib/jetstreamer/horizon229-98940329-capped-scope-v1/scope.json",
+        "8c679efe6485267aaa42e55fbd744ebcf11c285002c0f43a2946efa591d4c90a",
+    ),
+    longer_startup: Some((
+        "e95145b512f44cb5ce74ca5cf0be308f78e5406e",
+        "/var/lib/jetstreamer/horizon229-98940329-capped-startup-assets-v1/epoch227_split_startup.py",
+    )),
+    controller: Some("qa-229-hourly-98940329-capped-controller-v1.service"),
+    ..REPLACEMENT_98947808
+};
+pub(super) const THIRD_98941808: Scope = Scope {
+    schema: "foundation-epoch229-hourly-demotion-roster-v9",
+    unit: "horizon-qualify-229-hourly-compact-transaction-demotion-98941808-candidate-v1.service",
+    state: "/var/lib/jetstreamer/horizon229-98941808-candidate-production-v1",
+    guard: "horizon-229-hourly-transaction-demotion-98941808-candidate-protective-v1",
+    guard_service: "horizon-229-hourly-transaction-demotion-98941808-candidate-protective-v1.service",
+    run_root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-compact-transaction-demotion-98941808-candidate-v1",
+    source: (
+        "/var/lib/jetstreamer/horizon229-98941808-candidate-scope-v1/scope.json",
+        "86a3232cb39899e40dd73b324ac39543f1c99d612023cb8ef77cefe39794b395",
+    ),
+    longer_startup: Some((
+        "e95145b512f44cb5ce74ca5cf0be308f78e5406e",
+        "/var/lib/jetstreamer/horizon229-98941808-candidate-startup-assets-v1/epoch227_split_startup.py",
+    )),
+    controller: Some("qa-229-hourly-98941808-candidate-controller-v1.service"),
+    ..REPLACEMENT_98947808
+};
+pub(super) const SCOPES: &[Scope] = &[
+    PRIOR,
+    WINDOW_98947808,
+    REPLACEMENT_98947808,
+    TRACE_98940329,
+    CAPTURE_98940329,
+    CORRECTED_98940329,
+    CAPPED_98940329,
+    THIRD_98941808,
+];
+
+pub(super) fn by_unit(unit: &str) -> Option<&'static Scope> {
+    SCOPES.iter().find(|scope| scope.unit == unit)
+}
+
 pub(super) const CPUS: &str = "0-5,7,11-12";
 pub(super) const EXCLUSIVE: &str = "0-5,7,11-12,64-69,71,75-76";
 const PRODUCER_CPUS: &str = "0-5,7,12";
@@ -22,93 +186,139 @@ const RECEIPTS: u64 = 80 << 20;
 pub(super) const MEMORY: u64 = PRODUCER + GUARD_MEMORY + LAUNCHER;
 pub(super) const DISK: u64 = HOME + RECEIPTS;
 
-const SOURCE: (&str, &str) = (
-    "/var/lib/jetstreamer/horizon229-transaction-demotion-replay-placement-v1/scope-preparation.json",
-    "2538b15dd21776ba4bee32cdd5f3395acad91237adadce88e27bd1477cb3e538",
-);
 const OLD_GUARD_FIXTURE: (&str, &str) = (
     "/var/lib/jetstreamer/horizon229-hourly-native-split-fixture-v3/qualification.json",
     "b6ecc9ae561dd0d67ad098e35c57713d7c5cab9318b8b59f82bd9be90dae933f",
 );
 
-pub(super) fn inputs() -> Result<Value> {
-    let source = Bound::new(SOURCE.0, SOURCE.1);
+fn has_bank_capture(route: &Scope) -> bool {
+    route.unit == CAPTURE_98940329.unit
+        || route.unit == CORRECTED_98940329.unit
+        || route.unit == CAPPED_98940329.unit
+        || route.unit == THIRD_98941808.unit
+}
+
+pub(super) fn inputs(route: &Scope) -> Result<Value> {
+    let source = Bound::new(route.source.0, route.source.1);
     let armed = source.sealed()?;
     let native_receipt = binding(&armed["native_acceptance"])?;
     let native = native_receipt.sealed()?;
-    let prior = Bound::new(OLD_GUARD_FIXTURE.0, OLD_GUARD_FIXTURE.1);
-    let guard_fixture = prior.sealed()?;
     let node = binding(&armed["node"])?;
     let worker = binding(&armed["worker"])?;
-    let guard_path = Path::new(GUARD_BINARY);
-    let guard_proof = guard_path.with_file_name("acceptance.json");
-    let guard_receipt = Bound::new(&guard_proof, hash(&guard_proof)?);
+    let guard_path = Path::new(route.guard_binary);
+    let guard_receipt = if route.longer_startup.is_some() {
+        binding(&armed["guard_acceptance"])?
+    } else {
+        let guard_proof = guard_path.with_file_name("acceptance.json");
+        Bound::new(&guard_proof, hash(&guard_proof)?)
+    };
     let guard_accepted = guard_receipt.sealed()?;
     let guard = binding(&guard_accepted["guard"])?;
     node.artifact()?;
     worker.artifact()?;
     guard.artifact()?;
     ensure!(
-        armed["schema"] == "foundation-epoch229-hourly-demotion-prospective-scope-v1"
-            && armed["epoch"] == 229
-            && armed["slots"] == json!([98_939_267u64, 98_940_235u64])
-            && armed["run_root"] == RUN_ROOT
-            && armed["capability"]["run_root"] == RUN_ROOT
+        armed["epoch"] == 229
+            && armed["slots"] == json!([98_939_267u64, route.last_slot])
+            && armed["run_root"] == route.run_root
+            && armed["capability"]["run_root"] == route.run_root
             && armed["capability"]["worker_sha256"] == worker.sha256
             && armed["capability"]["worker_spawned"] == false
+            && armed["capability"]["terminal_slot"] == route.last_slot
             && armed["admission_issued"] == false
             && armed["publication_authorized"] == false
-            && native["schema"] == "foundation-epoch229-hourly-native-binaries-handoff-v1"
-            && native["native_worker_tests"] == 3
-            && native["native_parent_tests"] == 2
+            && ((route.unit != TRACE_98940329.unit && !has_bank_capture(route))
+                || armed["worker_environment"]["JETSTREAMER_EPOCH229_FROZEN_BANK_TRACE"] == "1")
+            && (!has_bank_capture(route)
+                || armed["worker_environment"]["JETSTREAMER_EPOCH229_BANK_TRACE_DIR"]
+                    == format!("{}/receipts/bank-trace", route.run_root))
             && native["replay_started"] == false
             && guard.path == guard_path
             && guard_accepted["schema"] == "foundation-epoch229-demotion-guard-acceptance-v1"
-            && guard_accepted["source_revision"] == "f843827c74cad24edfeb6e4e4d12bd7ccb598878"
-            && guard_accepted["guard_unit"] == UNIT
-            && guard_accepted["run_root"] == RUN_ROOT
+            && guard_accepted["guard_unit"] == route.unit
+            && guard_accepted["run_root"] == route.run_root
             && guard_accepted["exact_root_test_passed"] == true
-            && guard_accepted["earlier_guard"] == armed["guard_reference"]
-            && guard_fixture["guard"] == armed["guard_reference"],
+            && guard_accepted["earlier_guard"] == armed["guard_reference"],
         "epoch 229 private demotion replay input or guard binding changed"
     );
+    let (fixture, issuer) = if let Some((guard_revision, issuer_path)) = route.longer_startup {
+        ensure!(
+            armed["schema"] == "foundation-epoch229-hourly-demotion-prospective-scope-v2"
+                && armed["unit"] == route.unit
+                && native["schema"] == "foundation-epoch229-window-98947808-native-parent-acceptance-v1"
+                && native["node"] == armed["node"]
+                && native["workspace_scope"] == armed["source_window"]
+                && native["static_inputs"] == armed["input_plan"]
+                && native["worker_sha256"] == worker.sha256
+                && native["tests_passed"] == 3
+                && native["compiler_drained"]["ActiveState"] == "inactive"
+                && guard_accepted["source_revision"] == guard_revision,
+            "epoch 229 longer-window native acceptance changed"
+        );
+        let fixture = binding(&armed["startup_fixture"])?;
+        let startup = fixture.sealed()?;
+        let issuer = Bound::new(issuer_path, text(&startup, "issuer_sha256")?);
+        issuer.artifact()?;
+        ensure!(
+            startup["guard"] == serde_json::to_value(&guard)?
+                && startup["fixture_drained"] == true
+                && startup["actual_historical_worker_started"] == false,
+            "epoch 229 longer-window startup was not qualified"
+        );
+        (fixture, json!(issuer))
+    } else {
+        let fixture = Bound::new(OLD_GUARD_FIXTURE.0, OLD_GUARD_FIXTURE.1);
+        let previous = fixture.sealed()?;
+        ensure!(
+            armed["schema"] == "foundation-epoch229-hourly-demotion-prospective-scope-v1"
+                && native["schema"] == "foundation-epoch229-hourly-native-binaries-handoff-v1"
+                && native["native_worker_tests"] == 3
+                && native["native_parent_tests"] == 2
+                && guard_accepted["source_revision"] == "f843827c74cad24edfeb6e4e4d12bd7ccb598878"
+                && previous["guard"] == armed["guard_reference"],
+            "epoch 229 shorter-window native acceptance changed"
+        );
+        (fixture, previous["issuer"].clone())
+    };
     Ok(json!({
-        "scope":source,"native_acceptance":native_receipt,"guard_fixture":prior,"guard_acceptance":guard_receipt,
-        "node":node,"worker":worker,"guard":guard,"issuer":guard_fixture["issuer"],
+        "scope":source,"native_acceptance":native_receipt,"guard_fixture":fixture,"guard_acceptance":guard_receipt,
+        "node":node,"worker":worker,"guard":guard,"issuer":issuer,
     }))
 }
 
-pub(super) fn quote(prepared: &Value, floor: u64) -> Result<Value> {
+pub(super) fn quote(route: &Scope, prepared: &Value, floor: u64) -> Result<Value> {
     ensure!(
-        &inputs()? == prepared,
+        &inputs(route)? == prepared,
         "epoch 229 candidate bindings changed during roster fit"
     );
     Ok(json!({
-        "inputs":prepared,"unit":UNIT,"run_root":RUN_ROOT,"first_slot":98_939_267_u64,"last_slot":98_940_235_u64,
+        "inputs":prepared,"unit":route.unit,"run_root":route.run_root,"first_slot":98_939_267_u64,"last_slot":route.last_slot,
         "producer_cpus":units::parse_cpu_list(PRODUCER_CPUS)?,"guard_cpu":11,
         "exclusive_online_cpus":units::parse_cpu_list(EXCLUSIVE)?,
         "producer_memory_bytes":PRODUCER,"guard_memory_bytes":GUARD_MEMORY,"launcher_memory_bytes":LAUNCHER,
         "tmpfs_bytes_inside_producer_cgroup":SCRATCH,"maximum_swap_bytes":0,
         "home_tree_bytes":HOME,"external_evidence_bytes":RECEIPTS,"minimum_free_bytes":floor,
-        "historical_trace":false,"entry_replay_authorized":false,"publication_authorized":false,
+        "historical_trace":false,"frozen_bank_trace":route.unit == TRACE_98940329.unit || has_bank_capture(route),
+        "capture_directory":has_bank_capture(route).then(|| format!("{}/receipts/bank-trace", route.run_root)),
+        "entry_replay_authorized":false,"publication_authorized":false,
     }))
 }
 
-pub(super) fn live(n: &mut Native) -> Result<LiveReplay> {
-    let registration_path = Path::new(STATE).join("cadence-registration.json");
+pub(super) fn live(n: &mut Native, route: &'static Scope) -> Result<LiveReplay> {
+    let registration_path = Path::new(route.state).join("cadence-registration.json");
     let reference = Bound::new(&registration_path, hash(&registration_path)?);
     let registration = reference.sealed()?;
     let admission = binding(&registration["admission"])?.sealed()?;
     let roster = binding(&admission["roster"])?.sealed()?;
-    let scope = &roster["epoch229_hourly_demotion_quote"];
-    let floor = num(scope, "minimum_free_bytes")?;
-    let expected = inputs()?;
+    let quote_receipt = &roster["epoch229_hourly_demotion_quote"];
+    let floor = num(quote_receipt, "minimum_free_bytes")?;
+    let expected = inputs(route)?;
     let profile = binding(&registration["profile"])?.sealed()?;
     let plan_ref = binding(&registration["guard_plan"])?;
     let plan = plan_ref.sealed()?;
     let sample_ref = binding(&registration["active_guard"])?;
     let sample = sample_ref.sealed()?;
-    let owner = n.show_fields(UNIT, OWNER_FIELDS)?;
+    let owner = n.show_fields(route.unit, OWNER_FIELDS)?;
     let invocation = text(&owner, "InvocationID")?;
     let pid = text(&owner, "MainPID")?.parse::<u64>()?;
     let ticks = process_ticks(pid)?;
@@ -127,8 +337,8 @@ pub(super) fn live(n: &mut Native) -> Result<LiveReplay> {
     ensure!(
         registration["schema"] == "jetstreamer-historical-performance-launch-receipt-v1"
             && registration["epoch"] == 229
-            && registration["unit"] == UNIT
-            && registration["run_root"] == RUN_ROOT
+            && registration["unit"] == route.unit
+            && registration["run_root"] == route.run_root
             && registration["launched"] == true
             && registration["canonical_epoch_publication_authorized"] == false
             && registration["invocation_id"] == invocation
@@ -137,11 +347,11 @@ pub(super) fn live(n: &mut Native) -> Result<LiveReplay> {
             && admission["schema"] == "foundation-epoch229-hourly-demotion-admission-v1"
             && admission["profile"] == registration["profile"]
             && admission["admitted"] == true
-            && roster["schema"] == SCHEMA
+            && roster["schema"] == route.schema
             && roster["capacity"]["fits"] == true
             && roster["capacity"]["candidate_disk_bytes"] == DISK
             && roster["capacity"]["candidate_total_memory_bytes"] == MEMORY
-            && scope == &quote(&expected, floor)?
+            && quote_receipt == &quote(route, &expected, floor)?
             && profile["node"] == expected["node"]
             && profile["historical_trace"] == false
             && profile["source"] == expected["scope"]
@@ -149,9 +359,9 @@ pub(super) fn live(n: &mut Native) -> Result<LiveReplay> {
             && profile["worker"]["sha256"] == expected["worker"]["sha256"]
             && registration["worker"] == profile["worker"]
             && profile["publication_authorized"] == false
-            && plan["unit"] == UNIT
+            && plan["unit"] == route.unit
             && plan["invocation_id"] == invocation
-            && plan["worker_root"] == RUN_ROOT
+            && plan["worker_root"] == route.run_root
             && plan["minimum_free_bytes"] == floor
             && plan["maximum_root_physical_bytes"] == HOME
             && sample["plan"] == json!(plan_ref.path)
@@ -166,11 +376,11 @@ pub(super) fn live(n: &mut Native) -> Result<LiveReplay> {
             && process_ticks(pid)? == ticks,
         "epoch 229 launch, fit or live protection binding changed"
     );
-    let memory = live::finite_owner(&owner, UNIT, invocation, PRODUCER)?;
+    let memory = live::finite_owner(&owner, route.unit, invocation, PRODUCER)?;
     let guard_booking = json!({"sample":sample_ref,"floor_bytes":floor,"cap_bytes":HOME});
     Ok(LiveReplay {
         reference,
-        unit: UNIT,
+        unit: route.unit,
         owner,
         memory,
         ticks,
@@ -182,38 +392,68 @@ pub(super) fn live(n: &mut Native) -> Result<LiveReplay> {
 pub(super) fn release_observation(
     n: &mut Native,
     rows: &mut Vec<Value>,
+    route: &Scope,
 ) -> Result<Option<Bound>> {
-    let Some(index) = rows.iter().position(|row| row["producer"]["Id"] == UNIT) else {
+    let Some(index) = rows.iter().position(|row| row["producer"]["Id"] == route.unit) else {
         return Ok(None);
     };
     let observed = &rows[index];
     let invocation = text(&observed["producer"], "InvocationID")?;
     let main_pid = text(&observed["producer"], "MainPID")?.parse::<u64>()?;
-    let state = Path::new(STATE);
+    let state = Path::new(route.state);
     let path = state.join("terminal.json");
     let reference = Bound::new(&path, hash(&path)?);
     let terminal = reference.sealed()?;
     let launch_ref = binding(&terminal["launch"])?;
     let launch = launch_ref.sealed()?;
-    let drained = n.show_fields(UNIT, "ActiveState,MainPID,ControlGroup,Job")?;
+    let drained = n.show_fields(route.unit, "ActiveState,MainPID,ControlGroup,Job")?;
+    let exit_status = num(&terminal, "exit_status")?;
+    let state_after_exit = if exit_status == 0 {
+        "inactive"
+    } else {
+        let supervisor = route
+            .controller
+            .context("epoch 229 earlier window does not accept failed terminal turnover")?;
+        let exit = n.show_fields(route.unit, "InvocationID,Result,ExecMainCode,ExecMainStatus")?;
+        ensure!(
+            exit["InvocationID"] == invocation
+                && exit["Result"] == "exit-code"
+                && exit["ExecMainCode"] == "1"
+                && exit["ExecMainStatus"] == exit_status.to_string(),
+            "failed epoch 229 exit does not match the original systemd invocation"
+        );
+        ensure!(
+            n.show_fields(supervisor, "ActiveState,MainPID,ControlGroup,Job")?
+                == json!({"ActiveState":"inactive","MainPID":"0","ControlGroup":"","Job":""})
+                && !Path::new("/sys/fs/cgroup/system.slice").join(supervisor).exists(),
+            "failed epoch 229 supervisor has not drained"
+        );
+        require_guard_drained(n, route)?;
+        "failed"
+    };
     ensure!(
         observed["epoch"] == 229
             && observed["phase"] == "diagnostic-qualification"
             && observed["ordinary_replay_claim"] == false
             && launch_ref.path == state.join("cadence-registration.json")
-            && launch["unit"] == UNIT
+            && launch["unit"] == route.unit
             && launch["invocation_id"] == invocation
             && launch["main_pid"] == main_pid
             && terminal["schema"] == "foundation-epoch229-hourly-demotion-terminal-v1"
             && terminal["epoch"] == 229
             && terminal["invocation_id"] == invocation
-            && terminal["exit_status"] == 0
+            && terminal["publication_authorized"] == false
             && terminal["guard_drained"] == true
             && terminal["producer"] == drained
-            && drained == json!({"ActiveState":"inactive","MainPID":"0","ControlGroup":"","Job":""})
-            && !Path::new("/sys/fs/cgroup/system.slice").join(UNIT).exists(),
+            && drained == json!({"ActiveState":state_after_exit,"MainPID":"0","ControlGroup":"","Job":""})
+            && !Path::new("/sys/fs/cgroup/system.slice").join(route.unit).exists(),
         "epoch 229 terminal does not bind the accepted replay and producer drain"
     );
+    let event_id = if exit_status == 0 {
+        "7ad2d189f7e94e70a38c781354912448"
+    } else {
+        "98e322203f7a4ed290d09fe03c09fe15"
+    };
     let event = n.run(
         "/usr/bin/journalctl",
         &[
@@ -223,12 +463,19 @@ pub(super) fn release_observation(
             "json",
             "_PID=1",
             "_UID=0",
-            &format!("UNIT={UNIT}"),
+            &format!("UNIT={}", route.unit),
             &format!("INVOCATION_ID={invocation}"),
-            "MESSAGE_ID=7ad2d189f7e94e70a38c781354912448",
+            &format!("MESSAGE_ID={event_id}"),
         ],
     )?;
     let event: Value = serde_json::from_slice(&event).context("epoch 229 PID 1 exit")?;
+    ensure!(
+        event["UNIT"] == route.unit
+            && event["INVOCATION_ID"] == invocation
+            && (exit_status == 0
+                || (event["EXIT_CODE"] == "exited" && event["EXIT_STATUS"] == exit_status.to_string())),
+        "epoch 229 PID 1 exit has different scope or result"
+    );
     let pid1 = binding(&terminal["pid1"])?;
     ensure!(pid1.path == state.join("pid1.jsonl"), "epoch 229 PID 1 receipt path changed");
     trusted_parents(&pid1.path)?;
@@ -243,9 +490,9 @@ pub(super) fn release_observation(
     Ok(Some(reference))
 }
 
-pub(super) fn require_guard_drained(n: &mut Native) -> Result<()> {
-    let timer = n.show_fields(&format!("{GUARD}.timer"), "ActiveState,Job")?;
-    let service = n.show_fields(GUARD_SERVICE, "ActiveState,MainPID,ControlGroup,Job")?;
+pub(super) fn require_guard_drained(n: &mut Native, route: &Scope) -> Result<()> {
+    let timer = n.show_fields(&format!("{}.timer", route.guard), "ActiveState,Job")?;
+    let service = n.show_fields(route.guard_service, "ActiveState,MainPID,ControlGroup,Job")?;
     ensure!(
         timer["ActiveState"] == "inactive"
             && timer["Job"] == ""
@@ -254,7 +501,7 @@ pub(super) fn require_guard_drained(n: &mut Native) -> Result<()> {
             && service["ControlGroup"] == ""
             && service["Job"] == ""
             && !Path::new("/sys/fs/cgroup/system.slice")
-                .join(GUARD_SERVICE)
+                .join(route.guard_service)
                 .exists(),
         "epoch 229 guard must drain before releasing its booking"
     );
