@@ -1,0 +1,11 @@
+[Unit]
+Description=Verify epoch 143’s tenth segment and restore the next snapshot
+After=horizon-guard-143-tenth-hourly-20261130-v1.service horizon-guard-143-tenth-hourly-20261130-v1.timer
+ConditionPathExists=/var/lib/jetstreamer/horizon_runtime_data/epoch143-tenth-hourly-20261130-v1/terminal-capture-v1/PID1_EXIT.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon_runtime_data/epoch143-eleventh-input-20261201-v1/VERIFIED_BOOTSTRAP.json
+
+[Service]
+Type=oneshot
+UMask=0077
+TimeoutStartSec=15min
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon_runtime_data/epoch143-eleventh-input-20261201-v1/controller-source-v1/scripts/horizon_epoch143_ninth_parent_20261130_v1/eleventh143_prefix.py prepare

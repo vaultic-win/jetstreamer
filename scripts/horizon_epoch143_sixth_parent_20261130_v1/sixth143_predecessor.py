@@ -159,11 +159,11 @@ def attest(scope, closure, root, intent, reader=FIFTH, closure_fn=closed):
          verifier=scope['validator'],publication_authorized=False,resource_credit_bytes=0))
 
 
-def verify(scope, reader=FIFTH, quote_fn=quote, closure_fn=closed):
+def verify(scope, reader=FIFTH, quote_fn=quote, closure_fn=closed, *, wait_for_lock=False):
     closure=closure_fn(scope,reader)
     api=adapter(); complete=reader.acceptance
     with api['LOCK'].open('rb') as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        fcntl.flock(lock, fcntl.LOCK_EX if wait_for_lock else fcntl.LOCK_EX | fcntl.LOCK_NB)
         if complete.exists():
             previous=read(reference(complete)); intent=previous['verification_intent']
             return attest(scope,closure,Path(intent['path']).parent,intent,reader,closure_fn)

@@ -1,0 +1,11 @@
+[Unit]
+Description=Prepare epoch 143’s eleventh interval from the tenth replay’s exit
+Wants=horizon-epoch143-eleventh-prepare.service
+RequiresMountsFor=/home/sol /var/lib/jetstreamer/horizon_runtime_data
+
+[Path]
+PathChanged=/var/lib/jetstreamer/horizon_runtime_data/epoch143-tenth-hourly-20261130-v1/terminal-capture-v1/PID1_EXIT.json
+PathChanged=/var/lib/jetstreamer/horizon_runtime_data/gent-horizon-dashboard-anza-20261127-v1/state/PROJECTION.json
+
+[Install]
+WantedBy=multi-user.target
