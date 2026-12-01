@@ -52,6 +52,12 @@ proven. Derive the desired count from the existing RSS policy; dividing RAM by a
 `MemoryMax` is not the memory-utilization target. Check the accepted capacity receipt before
 answering a capacity question and label any unqualified estimate explicitly.
 
+For every idle lane, start its next action or name the exact resource or receipt it needs.
+While that prerequisite runs, advance independent preparation or repair immediately.
+Trigger the dependent step on the required receipt. A service-wide dependency can delay
+admission past a completed substep. Bind the handoff to the substep that frees the resource
+or supplies the evidence.
+
 ### Automatic checkpoint handoffs
 
 Before a bounded replay ends, register its planned successor with the host controller, including

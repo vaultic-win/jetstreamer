@@ -26,6 +26,11 @@ known live controller. Resolve overlapping ownership through an explicit handoff
 mutations; preserve healthy workers and completed evidence. Independent, disjoint source work may
 continue. An attached terminal client alone does not establish a second campaign controller.
 
+Maximize sustained verified-and-published epoch throughput across the assigned range.
+Run independent preparation, repair, replay and delivery concurrently when measured
+resources support it. Serialize only steps that share an exclusive resource or require
+an exact prior receipt. Keep the shared lock around the operation that needs it.
+
 Maintain a host-local [current_plan.md](references/host-utilization.md#current-execution-plan)
 for the assigned range. The controlling agent must review and update it every 30-minute
 observation and immediately whenever the execution plan changes. Record the host’s configured
