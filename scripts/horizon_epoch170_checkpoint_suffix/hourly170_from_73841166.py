@@ -1,6 +1,7 @@
 """Bind the next private epoch 170 replay to the collected checkpoint at 73,841,166."""
-import runpy
 import os
+from pathlib import Path
+import runpy
 
 import hourly170_from_73834369 as prior
 import prepare_73841166_bootstrap as restore
@@ -20,7 +21,7 @@ UNIT = "horizon-qualify-170-from-73841166-ram-20261130-v1.service"
 PREVIOUS_ACCOUNT = "hourly170_from_73834369"
 CHECKPOINT_PROOFS = True
 PACKAGE_SOURCES = (*prior.PACKAGE_SOURCES, "hourly170_from_73834369.py", "prepare_73841166_bootstrap.py",
-                   "hourly_73834369_reader_build.py")
+                   "hourly_73834369_reader_build.py", "installed_physical.py")
 stage_log = prior.stage_log
 
 
