@@ -88,9 +88,11 @@ def install(route=None, *, template_root=None, closed=False):
               "PLAN": repr(pin), "INPUT_SHA": repr(route.INPUT_SEAL), "NATIVE_REV": repr(route.REV),
               "UNIT_PREFIX": repr(f"horizon-169-from-{intake.FIRST-1}-native-"), "PHASES": repr(phases)}
     code = previous.operator_source((old_operator / "native.py").read_text(), values)
-    pair_check = "record['checkpoint_pair']==ref(PRIVATE/'PREFETCH_PAIR.json')"
+    old_pair = Path(read(read(plan["prior_completion"])["settings"])["checkpoint_pair"]["path"]).name
+    next_pair = Path(plan["checkpoint_pair"]["path"]).name
+    pair_check = f"record['checkpoint_pair']==ref(PRIVATE/{old_pair!r})"
     need(code.count(pair_check) == 1, "wrong checkpoint fixture input")
-    code = code.replace(pair_check, pair_check.replace("PREFETCH_PAIR.json", Path(plan["checkpoint_pair"]["path"]).name))
+    code = code.replace(pair_check, pair_check.replace(repr(old_pair), repr(next_pair)))
     old = "return margin, bool(q['fits'] and min(margin.values())>=0)"
     physical = "return margin, bool(room['physical'] and min(margin.values())>=0)"
     need(code.count(old) + code.count(physical) == 1, "unexpected prior native build admission")
