@@ -115,6 +115,11 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
                              ("Interval replay", 850, 980))
             self.assertTrue(bounded["executing_replay"])
             del active["bounds"]
+            work["counter_resets"] = 2
+            self.assertTrue(lane()["executing_replay"])
+            work["slot_delta"] = 500
+            self.assertFalse(lane()["executing_replay"])
+            work["slot_delta"] = 50
             work["last"]["terminal_slot"] = 950
             finalizing = lane()
             self.assertEqual((finalizing["state"], finalizing["work"]),

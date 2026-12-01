@@ -69,7 +69,9 @@ from the same filesystem observation. Publish the document rendered from the ser
   - **Progressing** (green) means a generating or verifying worker is doing measured work.
     Use the positive `slot_delta` for replay or `verification_delta` in comparable work
     units for verification. Bind both observations to the same live invocation inside the
-    accepted sampling interval, with the last within five minutes of the cutoff. Display
+    accepted sampling interval, with the last within five minutes of the cutoff. Check
+    that the measured slot delta equals the difference between the sampled slots. Use
+    the slot counter to assess replay when transaction or account counters reset. Display
     the slot delta with the current slot. Set `executing_replay` to true for productive
     generation or replay and false for verification.
   - **Stalled** (red) means work is waiting on a prerequisite such as disk space, input,

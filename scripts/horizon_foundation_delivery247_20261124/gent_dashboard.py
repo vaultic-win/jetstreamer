@@ -200,11 +200,14 @@ def sample_work(active, observer, sample):
     first_mark, last_mark = first.get("realtime_microseconds"), last.get("realtime_microseconds")
     since, until = work.get("since_unix_seconds"), work.get("until_unix_seconds")
     cutoff = int(sample.timestamp())
+    # The observer sums increments and adds the current value after a reset.
+    # A slot reset therefore makes the sum exceed the endpoint difference.
+    # Transaction and account counters can reset while slots keep advancing.
     if (all(type(value) is int for value in (start_slot, slot, first_mark, last_mark, since, until))
             and since * 1_000_000 <= first_mark < last_mark < (until + 1) * 1_000_000
             and 0 <= cutoff - until <= 1 and 0 <= start_slot <= slot
             and last_mark >= (cutoff - 5 * 60) * 1_000_000
-            and work.get("counter_resets", 0) == 0 and work.get("slot_delta") == slot - start_slot):
+            and work.get("slot_delta") == slot - start_slot):
         return last, slot - start_slot
     return last, None
 
