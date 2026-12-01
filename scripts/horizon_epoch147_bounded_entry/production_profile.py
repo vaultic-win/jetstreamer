@@ -8,6 +8,7 @@ from pathlib import Path
 import stat
 import subprocess
 import sys
+import time
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -24,6 +25,8 @@ RUNTIME = 8 * 3600
 PROFILE = ALIAS / "profile.json"
 PROGRAM = ALIAS / "production_profile.py"
 ENTRY_HELPER = ALIAS / "aggregate_entry.py"
+CONTROL = ALIAS / "control"
+UNIT = "horizon-qualify-147-first-hourly-20261201-v1.service"
 
 
 def file_identity(path):
@@ -77,7 +80,7 @@ def layout(root, unit):
                 genesis=str(genesis), indexes=str(projected_indexes), archive_publication_authorized=False)
 
 
-def properties(profile, projection):
+def properties(profile, projection, control=None):
     root = profile["root"]
     mounts = profile["mounts"]
     result = [
@@ -93,10 +96,12 @@ def properties(profile, projection):
         f"BindReadOnlyPaths={HERE / ENTRY_HELPER.name}:{ENTRY_HELPER}",
     ]
     result.extend(f"BindReadOnlyPaths={row['source']}:{target}" for target, row in mounts.items())
+    if control is not None:
+        result.append(f"BindReadOnlyPaths={control}:{CONTROL}")
     return result
 
 
-def probe(digest_pin):
+def validate_namespace(digest_pin):
     raw = PROFILE.read_bytes()
     check(sha256(raw).hexdigest() == digest_pin, "different projected profile")
     profile = json.loads(raw)
@@ -116,6 +121,13 @@ def probe(digest_pin):
               "changed or writable sealed input " + target)
     for target in ("/tmp", str(PROFILE), str(PROGRAM), str(ENTRY_HELPER)):
         check(target in readonly, "writable namespace control " + target)
+    return profile, limits, readonly
+
+
+def probe(digest_pin):
+    profile, limits, readonly = validate_namespace(digest_pin)
+    check(str(CONTROL) in readonly, "writable permit projection")
+    root = Path(profile["root"])
     for leaf in ("output", "private", "scratch", "temp"):
         marker = root / leaf / ".namespace-check"
         with marker.open("xb") as stream:
@@ -124,6 +136,61 @@ def probe(digest_pin):
     print(json.dumps(dict(profile_sha256=digest_pin, projected_inputs=len(profile["mounts"]),
                           limits=limits, runtime_scope=[profile["first"], profile["last"]],
                           invocation=os.environ["INVOCATION_ID"], producer_executed=False)))
+
+
+def sealed_document(path):
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        check(stat.S_ISREG(info.st_mode) and (info.st_uid, info.st_nlink) == (0, 1)
+              and info.st_mode & 0o222 == 0 and 0 < info.st_size <= (64 << 10),
+              "unexpected held-replay evidence " + path.name)
+        body = stream.read((64 << 10) + 1)
+        after = path.lstat()
+        check(len(body) == info.st_size and
+              (after.st_dev, after.st_ino, after.st_size, after.st_ctime_ns) ==
+              (info.st_dev, info.st_ino, info.st_size, info.st_ctime_ns),
+              "held-replay evidence changed " + path.name)
+    return json.loads(body), sha256(body).hexdigest()
+
+
+def validate_permit(permit, sample, sample_sha, actor, profile, now):
+    check(permit["schema"] == "horizon-147-guarded-permit-v1" and permit["actor"] == actor
+          and permit["guard_sample_sha256"] == sample_sha and permit["production_reservation_current"] is True
+          and permit["archive_publication_authorized"] is False
+          and sample["plan_sha256"] == permit["guard_plan_sha256"]
+          and sample["producer_invocation_id"] == actor["invocation"]
+          and sample["producer"]["invocation_id"] == actor["invocation"]
+          and sample["producer"]["pid"] == actor["pid"] and sample["producer"]["active"] == "active"
+          and sample["workers"] == [] and sample["trip_reason"] is None
+          and sample["maximum_root_physical_bytes"] == profile["scratch_with_output_bytes"]
+          and 0 <= now - sample["recorded_unix_seconds"] <= 90,
+          "release lacks a current invocation-bound guard and reservation")
+
+
+def hold(digest_pin):
+    profile, _, readonly = validate_namespace(digest_pin)
+    check(profile["unit"] == UNIT and Path(profile["root"]) == DATA / "run-v1"
+          and str(CONTROL) in readonly, "unexpected production unit, workspace or permit directory")
+    ticks = int(Path("/proc/self/stat").read_text().rsplit(")", 1)[1].split()[19])
+    actor = dict(unit=UNIT, profile_sha256=digest_pin, invocation=os.environ["INVOCATION_ID"],
+                 pid=os.getpid(), start_ticks=ticks)
+    print(json.dumps(dict(held_producer=actor, worker_executed=False), sort_keys=True), flush=True)
+    deadline = time.monotonic() + 360
+    while time.monotonic() < deadline:
+        try:
+            permit, _ = sealed_document(CONTROL / "PERMIT.json")
+        except FileNotFoundError:
+            time.sleep(0.2)
+            continue
+        sample, pin = sealed_document(CONTROL / "GUARD_ACCEPTED.json")
+        validate_permit(permit, sample, pin, actor, profile, time.time())
+        root = Path(profile["root"])
+        with Path(profile["genesis"]).open("rb") as source, (root / "output/genesis.tar.bz2").open("xb") as dest:
+            dest.write(source.read())
+        (root / "output/compact-indexes").symlink_to(profile["indexes"])
+        env = dict(profile["child_environment"], INVOCATION_ID=actor["invocation"], PATH="/usr/bin:/bin")
+        os.execve(profile["argv"][0], profile["argv"], env)
+    raise ValueError("held epoch 147 producer timed out before a guarded permit")
 
 
 def qualify(root, output):
@@ -135,7 +202,11 @@ def qualify(root, output):
         stream.write("\n")
     output.chmod(0o444)
     pin = digest(output)
-    opts = properties(plan, output)
+    control = DATA / "control-v1"
+    info = control.stat()
+    check(control.is_dir() and control.resolve(strict=True) == control and info.st_uid == 0
+          and info.st_mode & 0o022 == 0 and not any(control.iterdir()), "unexpected qualification permit directory")
+    opts = properties(plan, output, control)
     opts.remove(f"RuntimeMaxSec={plan['runtime_seconds']}")
     opts.append("RuntimeMaxSec=30s")
     args = ["/usr/bin/systemd-run", "--quiet", "--wait", "--pipe", "--collect", "--service-type=exec",
@@ -161,8 +232,12 @@ if __name__ == "__main__":
     q.add_argument("profile", type=Path)
     p = commands.add_parser("probe")
     p.add_argument("sha256")
+    h = commands.add_parser("hold")
+    h.add_argument("sha256")
     args = parser.parse_args()
     if args.command == "probe":
         probe(args.sha256)
+    elif args.command == "hold":
+        hold(args.sha256)
     else:
         print(json.dumps(qualify(args.workspace, args.profile), sort_keys=True))
