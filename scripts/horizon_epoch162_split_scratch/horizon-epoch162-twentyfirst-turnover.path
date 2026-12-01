@@ -1,5 +1,7 @@
 [Unit]
 Description=Advance epoch 162 when the guarded package or accepted roster changes
+Wants=horizon-epoch162-twentyfirst-turnover.service
+RequiresMountsFor=/home/sol /var/lib/jetstreamer/horizon_runtime_data
 
 [Path]
 PathChanged=/var/lib/jetstreamer/horizon_runtime_data/epoch162-twentyfirst-replay-20261130-v1/INTERFACE_54.json
