@@ -31,7 +31,7 @@ IID = intake.READER.invocation
 
 
 def revision():
-    previous.intake.published_source(
+    intake.previous.published_source(
         __file__, intake.__file__, staging.__file__, previous.__file__,
         thirteenth143_price.__file__, thirteenth143_writer.__file__, previous.twelfth143_writer.__file__,
     )

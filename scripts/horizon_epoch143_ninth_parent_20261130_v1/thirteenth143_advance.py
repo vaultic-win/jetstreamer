@@ -62,7 +62,7 @@ def qualification(current, revision):
 
 
 def advance():
-    registration.previous.intake.published_source(__file__)
+    registration.intake.previous.published_source(__file__)
     revision = registration.revision()
     static, _ = registration.static_inputs()
     current = registration.shared.current()
