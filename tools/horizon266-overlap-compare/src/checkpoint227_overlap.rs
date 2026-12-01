@@ -1,6 +1,6 @@
 //! Compare the complete predecessor prefix with the guarded retained-bootstrap replay.
 use super::*;
-use std::io::BufReader;
+use retained_prefix::{Prefix, require_pid1_success};
 
 const EPOCH: u64 = 227;
 const FIRST: u64 = 98_064_000;
@@ -42,56 +42,14 @@ const REPAIR: Successor = Successor {
     profile_digest: "4b32c1bf882898da43a73d76e76edecf3cf3a2dd5df451f5e266a675cfa49175",
 };
 
-fn capture(expected: &str, reference: &Value, last: u64) -> Result<Overlap> {
-    let path = Path::new(expected);
-    let sha = reference["sha256"].as_str().context("archive SHA-256")?;
-    ensure!(
-        reference["path"] == expected && hex(sha, 64),
-        "foreign epoch 227 archive"
-    );
-    let (file, identity) = open(path)?;
-    let metadata = file.metadata()?;
-    ensure!(
-        metadata.uid() == 0
-            && metadata.mode() & 0o222 == 0
-            && (1..=12u64 << 30).contains(&identity.bytes),
-        "epoch 227 archive custody or byte cap differs"
-    );
-    let mut stream = BufReader::new(&file);
-    let mut hash = Sha256::new();
-    let mut buffer = vec![0; 1 << 20];
-    loop {
-        let length = stream.read(&mut buffer)?;
-        if length == 0 {
-            break;
-        }
-        hash.update(&buffer[..length]);
-    }
-    ensure!(
-        sha256_hex_string(&hash.finalize().into()) == sha,
-        "epoch 227 archive SHA-256 differs"
-    );
-    stream.rewind()?;
-    let mut reader = ArchiveReader::open(stream)?;
-    let header = reader.header();
-    ensure!(
-        header.epoch == EPOCH
-            && header.slot_start == FIRST
-            && header.slot_count == last - FIRST + 1,
-        "epoch 227 archive bounds differ"
-    );
-    reader.verify_chain = true;
-    let prefix = FIRST..PREDECESSOR_LAST + 1;
-    let mut comparison = Overlap::new(EPOCH, prefix.clone(), ANCHOR, Some(FIRST..last + 1));
-    let visited = reader.read_slots(prefix.start, prefix.end - prefix.start, &mut comparison)?;
-    comparison.validate(visited, true)?;
-    ensure!(
-        comparison.parent_hash == PREDECESSOR_BLOCK,
-        "epoch 227 overlap checkpoint differs"
-    );
-    unchanged(path, &file, identity)?;
-    Ok(comparison)
-}
+const PREFIX: Prefix = Prefix {
+    epoch: EPOCH,
+    first: FIRST,
+    last: PREDECESSOR_LAST,
+    anchor: ANCHOR,
+    blockhash: PREDECESSOR_BLOCK,
+    archive_cap: 12 << 30,
+};
 
 pub(super) fn compare(prior_sha: &str, successor_sha: &str) -> Result<Value> {
     compare_successor(&ORIGINAL, prior_sha, successor_sha)
@@ -152,28 +110,9 @@ fn compare_successor(route: &Successor, prior_sha: &str, successor_sha: &str) ->
             && terminal["pid1"]["path"] == pid1_path,
         "epoch 227 successor lacks its successful drained checkpoint"
     );
-    let pid1_digest = terminal["pid1"]["sha256"]
-        .as_str()
-        .context("PID 1 receipt digest")?;
-    let pid1 = bound_bytes(Path::new(&pid1_path), pid1_digest, JSON_LIMIT, true)?;
-    let events = std::str::from_utf8(&pid1)?
-        .lines()
-        .map(serde_json::from_str::<Value>)
-        .collect::<Result<Vec<_>, _>>()?;
-    ensure!(
-        events
-            .iter()
-            .filter(|row| row["_PID"] == "1"
-                && row["_UID"] == "0"
-                && row["UNIT"] == route.unit
-                && row["INVOCATION_ID"] == invocation
-                && row["MESSAGE_ID"] == "7ad2d189f7e94e70a38c781354912448")
-            .count()
-            == 1,
-        "epoch 227 successor lacks a unique PID 1 success event"
-    );
-    let old = capture(PRIOR_ARCHIVE, &prior["archive"], PREDECESSOR_LAST)?;
-    let new = capture(route.archive, &terminal["private_output"], SUCCESSOR_LAST)?;
+    require_pid1_success(&terminal["pid1"], &pid1_path, route.unit, invocation)?;
+    let old = PREFIX.capture(PRIOR_ARCHIVE, &prior["archive"], PREDECESSOR_LAST)?;
+    let new = PREFIX.capture(route.archive, &terminal["private_output"], SUCCESSOR_LAST)?;
     let digest = normalized::compare("epoch 227 retained bootstrap", &old, &new)?;
     Ok(json!({
         "schema":route.result_schema, "epoch":EPOCH,

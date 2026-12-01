@@ -6,6 +6,7 @@ mod archive_checksum;
 mod boundary;
 mod bridge266_overlap;
 mod checkpoint227_overlap;
+mod epoch229_signed_overlap;
 mod epoch288_overlap;
 mod normalized {
     include!(concat!(env!("OUT_DIR"), "/normalized.rs"));
@@ -13,6 +14,7 @@ mod normalized {
 #[allow(dead_code)]
 #[path = "../../horizon266-dense-prefix/src/original_view.rs"]
 mod original_view;
+mod retained_prefix;
 #[allow(dead_code)]
 #[path = "../../../jetstreamer-node/src/segment_manifest.rs"]
 mod segment_manifest;
@@ -500,6 +502,9 @@ fn main() -> Result<()> {
         }
         [command, predecessor, successor] if command == "compare-227-repair-retained-overlap" => {
             checkpoint227_overlap::compare_repair(predecessor, successor)?
+        }
+        [command, digest] if command == "compare-229-signed-retained-overlap" => {
+            epoch229_signed_overlap::compare(digest)?
         }
         [command] if command == "retained" => {
             let old = retained()?;
