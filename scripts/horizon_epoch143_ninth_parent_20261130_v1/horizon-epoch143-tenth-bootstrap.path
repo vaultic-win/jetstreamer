@@ -1,13 +1,13 @@
 [Unit]
 Description=Restore epoch 143’s tenth input after its ninth checkpoint verifies
-Wants=horizon-143-tenth-bootstrap.service
+Wants=horizon-epoch143-tenth-bootstrap.service
 RequiresMountsFor=/home/sol /var/lib/jetstreamer/horizon_runtime_data
 
 [Path]
 PathChanged=/var/lib/jetstreamer/horizon_runtime_data/epoch143-tenth-input-20261201-v1/NINTH_PREFIX_ACCEPTANCE.json
 PathChanged=/var/lib/jetstreamer/horizon_runtime_data/epoch143-tenth-input-20261201-v1/GENERATION_PINNED_PAIR.json
 PathChanged=/var/lib/jetstreamer/horizon_runtime_data/gent-horizon-dashboard-anza-20261127-v1/state/PROJECTION.json
-Unit=horizon-143-tenth-bootstrap.service
+Unit=horizon-epoch143-tenth-bootstrap.service
 
 [Install]
 WantedBy=multi-user.target
