@@ -59,6 +59,7 @@ mod native211_guard;
 mod native211_protection;
 mod native211_terminal;
 pub(crate) mod split227;
+pub(crate) mod demotion229;
 mod native227_v1625;
 mod native227_v1625_admission;
 mod native227_v1625_capture;
@@ -1626,6 +1627,9 @@ fn diagnostic_guard_profile_matches(claim: &DiagnosticClaim, plan: &Value) -> bo
 }
 
 fn validate_diagnostic_launch(receipt: &Value, claim: &DiagnosticClaim) -> Result<()> {
+    if claim.unit == demotion229::UNIT {
+        return demotion229::validate(claim, receipt);
+    }
     if split227::matches(&claim.unit) || receipt["schema"] == split227::LAUNCH_SCHEMA {
         return split227::validate(claim, receipt);
     }
@@ -3868,6 +3872,9 @@ pub(super) async fn run() -> Result<()> {
             );
             if focused_foundation::contains(&claim.unit) {
                 focused_foundation::check_live(claim, current)?;
+            }
+            if claim.unit == demotion229::UNIT {
+                demotion229::check_live(claim, current)?;
             }
             if private_225_verification(claim)
                 || native_restore_140(claim)
