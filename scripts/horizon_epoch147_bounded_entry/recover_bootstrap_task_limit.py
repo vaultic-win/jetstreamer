@@ -52,44 +52,44 @@ def latest_fleet():
     return fleet
 
 
-def preserve():
-    state = stopped()
+def preserve(*, failed_iid=IID, failed_pid=PID, quarantine=QUARANTINE, terminal=stopped):
+    state = terminal()
     fleet = latest_fleet()
-    result = QUARANTINE / "REPLAY_RETRY_READY.json"
+    result = quarantine / "REPLAY_RETRY_READY.json"
     if result.exists():
         pin = reference(result)
-        need(read(pin)["failed_invocation"] == IID and profile.layout(RUN, UNIT) == read(launch.PROFILE_REF),
+        need(read(pin)["failed_invocation"] == failed_iid and profile.layout(RUN, UNIT) == read(launch.PROFILE_REF),
              "different completed bootstrap retry workspace")
         return pin
-    QUARANTINE.mkdir(mode=0o700, exist_ok=True)
-    need(QUARANTINE.resolve(strict=True) == QUARANTINE and QUARANTINE.stat().st_uid == 0,
+    quarantine.mkdir(mode=0o700, exist_ok=True)
+    need(quarantine.resolve(strict=True) == quarantine and quarantine.stat().st_uid == 0,
          "unsafe failed workspace location")
-    location = QUARANTINE / "FAILED_BOOTSTRAP.json"
+    location = quarantine / "FAILED_BOOTSTRAP.json"
     if not location.exists():
         held = read(reference(launch.HELD))
         permit = read(reference(launch.PERMIT))
         guard = reference(DATA / "GUARD_PLAN.json")
-        need(held["actor"] == permit["actor"] and held["actor"]["invocation"] == IID
-             and held["actor"]["pid"] == PID and guard == held["guard_plan"]
+        need(held["actor"] == permit["actor"] and held["actor"]["invocation"] == failed_iid
+             and held["actor"]["pid"] == failed_pid and guard == held["guard_plan"]
              and permit["held_owner"] == reference(launch.HELD)
              and not permit["archive_publication_authorized"]
              and not (RUN / "output/epoch-147.diagnostic.jet").exists(),
              "different held owner, permit, guard or archive")
-        save(location, dict(failed_invocation=IID, manager=state, fleet=fleet, owner=reference(launch.HELD),
+        save(location, dict(failed_invocation=failed_iid, manager=state, fleet=fleet, owner=reference(launch.HELD),
                             permit=reference(launch.PERMIT), guard=guard, booking=held["booking"],
                             run_inode=RUN.stat().st_ino, producer_tasks=profile.PRODUCER_TASKS))
     failure = read(reference(location))
-    need(failure["failed_invocation"] == IID and failure["manager"] == state, "different recovered bootstrap failure")
+    need(failure["failed_invocation"] == failed_iid and failure["manager"] == state, "different recovered bootstrap failure")
     for name in (*FILES, *DIRS):
-        live, past = DATA / name, QUARANTINE / name
+        live, past = DATA / name, quarantine / name
         if not past.exists():
             need(live.resolve(strict=True) == live, "unexpected failed input " + name)
             live.rename(past)
-    need((QUARANTINE / RUN.name).stat().st_ino == failure["run_inode"], "failed workspace identity changed")
+    need((quarantine / RUN.name).stat().st_ino == failure["run_inode"], "failed workspace identity changed")
     for name, original, owner, mode in (
-        ("run-v1", QUARANTINE / RUN.name, (1001, 1003), 0o700),
-        ("control-v1", QUARANTINE / "control-v1", (0, 0), 0o755),
-        ("guard-receipts", QUARANTINE / "guard-receipts", (0, 0), 0o700),
+        ("run-v1", quarantine / RUN.name, (1001, 1003), 0o700),
+        ("control-v1", quarantine / "control-v1", (0, 0), 0o755),
+        ("guard-receipts", quarantine / "guard-receipts", (0, 0), 0o700),
     ):
         path = DATA / name
         if not path.exists():
@@ -106,8 +106,8 @@ def preserve():
         need(not any(path.iterdir()), "retry workspace already occupied")
     need(not any(launch.CONTROL.iterdir()) and not any(launch.GUARD_RECEIPTS.iterdir())
          and not launch.HELD.exists() and profile.layout(RUN, UNIT) == read(launch.PROFILE_REF)
-         and latest_fleet() == fleet and stopped() == state, "changed failed owner or retry workspace")
-    return save(result, dict(failed_invocation=IID, failure=reference(location), fleet=fleet,
+         and latest_fleet() == fleet and terminal() == state, "changed failed owner or retry workspace")
+    return save(result, dict(failed_invocation=failed_iid, failure=reference(location), fleet=fleet,
                              producer_tasks=profile.PRODUCER_TASKS, profile=launch.PROFILE_REF))
 
 

@@ -28,6 +28,7 @@ PROGRAM = ALIAS / "production_profile.py"
 ENTRY_HELPER = ALIAS / "aggregate_entry.py"
 CONTROL = ALIAS / "control"
 UNIT = "horizon-qualify-147-first-hourly-20261201-v1.service"
+CAR_RESOLVER = "/run/systemd/resolve/stub-resolv.conf"
 
 
 def file_identity(path):
@@ -81,11 +82,12 @@ def layout(root, unit):
                 genesis=str(genesis), indexes=str(projected_indexes), archive_publication_authorized=False)
 
 
-def properties(profile, projection, control=None):
+def properties(profile, projection, control=None, *, car_transport=False):
     root = profile["root"]
     mounts = profile["mounts"]
     result = [
-        "User=sol", "Group=horizon", "UMask=0077", "NoNewPrivileges=yes", "PrivateNetwork=yes",
+        "User=sol", "Group=horizon", "UMask=0077", "NoNewPrivileges=yes",
+        "PrivateNetwork=no" if car_transport else "PrivateNetwork=yes",
         "PrivateDevices=yes", "ProtectSystem=strict", "ProtectHome=tmpfs", "ProtectControlGroups=yes",
         "CapabilityBoundingSet=", "Restart=no", "KillMode=control-group", "Delegate=no", "TimeoutStopSec=20s",
         "TemporaryFileSystem=/run:ro,noswap,size=1M,mode=0755",
@@ -99,6 +101,8 @@ def properties(profile, projection, control=None):
     result.extend(f"BindReadOnlyPaths={row['source']}:{target}" for target, row in mounts.items())
     if control is not None:
         result.append(f"BindReadOnlyPaths={control}:{CONTROL}")
+    if car_transport:
+        result.append(f"BindReadOnlyPaths={CAR_RESOLVER}")
     return result
 
 

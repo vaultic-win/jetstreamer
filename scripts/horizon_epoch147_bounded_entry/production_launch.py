@@ -134,7 +134,7 @@ def active_observer():
     return assignment
 
 
-def launch():
+def launch(*, car_transport=False):
     plan, static = static_inputs()
     repo = HERE.parents[1]
     revision = git(repo, "rev-parse", "HEAD").decode().strip()
@@ -150,8 +150,8 @@ def launch():
              and not any(GUARD_RECEIPTS.iterdir()), "epoch 147 workspace needs owner reconciliation")
         command("/usr/sbin/runuser", "-u", "sol", "--", "/usr/bin/test", "-r", str(PROFILE))
         booking_path = DATA / f"PRODUCTION_BOOKING_{quote['quote_unix_ns']}.json"
-        booked = save(booking_path, dict(quote, revision=revision, unit=UNIT))
-        opts = profile.properties(plan, PROFILE, CONTROL)
+        booked = save(booking_path, dict(quote, revision=revision, unit=UNIT, car_transport=car_transport))
+        opts = profile.properties(plan, PROFILE, CONTROL, car_transport=car_transport)
         command("/usr/bin/systemd-run", "--unit=" + UNIT, "--service-type=exec",
                 *["--property=" + item for item in opts], "--", "/usr/bin/python3", "-IB",
                 str(profile.PROGRAM), "hold", PROFILE_SHA)
