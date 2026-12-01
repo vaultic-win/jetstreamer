@@ -112,10 +112,16 @@ const EPOCH229_COMPACT_PREFIX: &str = "horizon-qualify-229-hourly-compact-";
 const EPOCH227_CHECKPOINT_UNIT: &str = "horizon-qualify-227-v1625-checkpoint-98095759-v1.service";
 #[cfg(feature = "epoch227-split-layout-check")]
 const EPOCH227_EXTENSION_UNIT: &str = "horizon-qualify-227-v1625-checkpoint-98103492-v1.service";
+#[cfg(feature = "epoch227-split-layout-check")]
+const EPOCH227_EXTENSION_REPAIR_UNIT: &str =
+    "horizon-qualify-227-v1625-checkpoint-98103492-repair-v1.service";
 
 #[cfg(feature = "epoch227-split-layout-check")]
 fn checkpoint227(unit: &str) -> bool {
-    matches!(unit, EPOCH227_CHECKPOINT_UNIT | EPOCH227_EXTENSION_UNIT)
+    matches!(
+        unit,
+        EPOCH227_CHECKPOINT_UNIT | EPOCH227_EXTENSION_UNIT | EPOCH227_EXTENSION_REPAIR_UNIT
+    )
 }
 
 fn periodic227(unit: &str) -> bool {
