@@ -3,6 +3,7 @@ use super::*;
 mod allocation;
 pub mod assembly226;
 mod capture266;
+mod cohort_drain;
 mod delivery226;
 use crate::delivery226_stage as staged226;
 mod delivery252;
@@ -2727,6 +2728,18 @@ fn measure(
     let mut closed_predecessor_266 = None;
     let mut closed_window_266 = None;
     let rows = admission_fleet["active"].as_array_mut().context("Foundation active roster")?;
+    let mut closed_cohorts = Vec::new();
+    if quote.is_some() {
+        for scope in &cohort_drain::SCOPES {
+            let unit = scope.registration.unit;
+            if !before.contains(unit)
+                && let Some(index) = rows.iter().position(|row| row["producer"]["Id"] == unit)
+            {
+                let proof = scope.closed(n, &rows[index])?;
+                closed_cohorts.push((scope, rows.remove(index), proof));
+            }
+        }
+    }
     let mut closed_271 = Vec::new();
     for scope in capitalization271::SCOPES {
         if !before.contains(scope.unit)
@@ -3516,6 +3529,12 @@ fn measure(
             "epoch 262 terminal changed during roster binding"
         );
     }
+    for (scope, row, proof) in &closed_cohorts {
+        ensure!(
+            scope.closed(n, row)? == *proof,
+            "epoch {} terminal changed during roster binding", scope.registration.epoch
+        );
+    }
     if closed_230.is_some() {
         ensure!(
             terminal_replay_230(n, &booking)? == closed_230,
@@ -4067,6 +4086,9 @@ fn measure(
     }
     if let Some(terminal) = closed_229.first() {
         evidence["closed_diagnostic_229"] = json!(terminal);
+    }
+    for (scope, _, proof) in &closed_cohorts {
+        evidence[format!("closed_replay_{}", scope.registration.epoch)] = json!(proof);
     }
     if let Some(candidate) = &private_141 {
         evidence["private_interval_141_candidate"] = candidate.inputs.clone();
