@@ -56,6 +56,16 @@ PHASE_162 = Repair(
     "2026-12-01T09:48:08Z",
 )
 
+DRAINED_162 = Repair(
+    159, WRITERS / "cadence-recovery-1148-epoch162-drain-20261201-v1",
+    {"path": str(WRITERS / "FAILED166_CADENCE_V159_ACTIVE.json"),
+     "sha256": "7726dafe3fdae15e1b40302b2e957d241220873f47ccae261a5a4d32e9141ee7"},
+    "KeyError: 'mounts'",
+    {"path": str(ROOT / "root111808-live166167170-20261201-v1/ROOT_COMPLETE_OPERATIONAL_FLEET.json"),
+     "sha256": "87bbe431d7cc555f3bc4fe4c66a80658d62edabc8caf23d7672880a0e2105ba9"},
+    "2026-12-01T11:48:08Z",
+)
+
 TRANSITION = '''"""Keep the original 04:18 observer and enrolled roster across writer recovery."""
 from pathlib import Path
 from evidence import BASE, bound, checked, need
@@ -195,15 +205,26 @@ def derive(revision, recovery, repair=PUBLISHERS):
         cycle = change(cycle, "            after, extra = full170_terminal.forecast(c, prior, old, stop['model'])",
                        "            try:\n                after, extra = full170_terminal.forecast(c, prior, old, stop['model'])\n"
                        "            except full170_terminal.RecoveryEstimateElapsed:\n                return")
-    else:
-        need(repair == PHASE_162 and set(publishers) == {145, 199}, "different phase recovery writer")
+    elif repair == PHASE_162:
+        need(set(publishers) == {145, 199}, "different phase recovery writer")
         cycle = allow_bootstrap_advance(cycle)
+    else:
+        need(repair == DRAINED_162 and set(publishers) == {145, 199}, "different terminal recovery writer")
+        cycle = change(cycle, '                need(now[key] == row[key], "changed 162 identity " + key)',
+                       '                if key == "mounts" and before == after == "terminal":\n'
+                       '                    need(now.get(key) == row.get(key), "changed terminal 162 mount evidence")\n'
+                       '                    continue\n'
+                       '                need(now[key] == row[key], "changed 162 identity " + key)')
     write("status_cycle.py", cycle)
     transition = TRANSITION.replace("148", str(previous))
     if repair == PHASE_162:
         transition = change(transition, "04:18 observer", "09:48 observer")
         transition = change(transition, "import checkpoint169_73375639_route as route",
                             "import twentyfirst162_route as route")
+    elif repair == DRAINED_162:
+        transition = change(transition, "04:18 observer", "11:48 observer")
+        transition = change(transition, "import checkpoint169_73375639_route as route",
+                            "import checkpoint169_73396174_route as route")
     for key, pin in ((f"V{previous}_OWNER", repair.owner), (f"V{previous}_PACKAGE", old_ready["package"]),
                      (f"V{previous}_READY", active["ready"]), ("RECOVERY", recovery)):
         transition = change(transition, key + " = None", key + " = " + repr(pin))
@@ -241,8 +262,9 @@ def main():
     cause = parser.add_mutually_exclusive_group()
     cause.add_argument("--expired-170", action="store_true")
     cause.add_argument("--phase-162", action="store_true")
+    cause.add_argument("--drained-162", action="store_true")
     args = parser.parse_args()
-    repair = PHASE_162 if args.phase_162 else EXPIRY if args.expired_170 else PUBLISHERS
+    repair = DRAINED_162 if args.drained_162 else PHASE_162 if args.phase_162 else EXPIRY if args.expired_170 else PUBLISHERS
     need(os.geteuid() == 0 and __debug__, "use the native writer controller")
     os.umask(0o077)
     repo = HERE.parents[1]
