@@ -1874,7 +1874,7 @@ fn validate_checkpoint_scope(plan: &Plan) -> Result<()> {
     validate_checkpoint_limits(plan, worker_root, receipts, minimum_floor, maximum_tree_bytes)
 }
 
-#[cfg(any(feature = "epoch143-fifth-hourly", feature = "epoch143-sixth-hourly", feature = "epoch143-seventh-hourly", feature = "epoch143-eighth-hourly", feature = "epoch143-ninth-hourly", feature = "epoch143-tenth-hourly"))]
+#[cfg(any(feature = "epoch143-fifth-hourly", feature = "epoch143-sixth-hourly", feature = "epoch143-seventh-hourly", feature = "epoch143-eighth-hourly", feature = "epoch143-ninth-hourly", feature = "epoch143-tenth-hourly", feature = "epoch143-eleventh-hourly"))]
 fn hourly_143_limits(
     plan: &Plan,
     read_evidence: impl FnOnce(&Path) -> Result<Vec<u8>>,
