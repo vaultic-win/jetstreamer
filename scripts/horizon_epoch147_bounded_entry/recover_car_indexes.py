@@ -29,9 +29,11 @@ def terminal():
          and state["Result"] == "exit-code" and state["PrivateNetwork"] == "no"
          and state["TasksMax"] == str(profile.PRODUCER_TASKS) and not Path(f"/proc/{PID}").exists(),
          "different failed epoch 147 producer")
-    for suffix in (".timer", ".service"):
-        guard = launch.properties(launch.GUARD + suffix, ("Id", "ActiveState", "Job"))
-        need(guard["ActiveState"] == "inactive" and not guard["Job"], "epoch 147 guard has not drained")
+    timer = launch.properties(launch.GUARD + ".timer", ("ActiveState", "Job"))
+    guard = launch.properties(launch.GUARD + ".service", ("ActiveState", "Job", "MainPID", "ControlGroup"))
+    need(timer["ActiveState"] == "inactive" and not timer["Job"]
+         and guard["ActiveState"] in ("inactive", "failed") and not guard["Job"]
+         and guard["MainPID"] == "0" and not guard["ControlGroup"], "epoch 147 guard has not drained")
     log = launch.command("/usr/bin/journalctl", "-q", "--no-pager", "-o", "cat", f"_SYSTEMD_INVOCATION_ID={IID}")
     expected = f"failed to create {RUN}/output/compact-indexes/146: Read-only file system"
     need(expected in log and "progress slot" not in log and "block slot" not in log,
@@ -52,5 +54,5 @@ if __name__ == "__main__":
     with launch.LOCK.open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         prepared = preserve(failed_iid=IID, failed_pid=PID, quarantine=QUARANTINE, terminal=terminal)
-        launch.command("/usr/bin/systemctl", "reset-failed", "--", UNIT)
+        launch.command("/usr/bin/systemctl", "reset-failed", "--", UNIT, launch.GUARD + ".service")
     print(json.dumps(dict(prepared=prepared, **launch.launch(car_transport=True))), flush=True)
