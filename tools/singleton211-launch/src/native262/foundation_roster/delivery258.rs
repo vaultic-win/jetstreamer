@@ -137,7 +137,16 @@ pub(super) fn drained_sample(n: &mut Native, fleet: &Value) -> Result<Option<Val
             && booked(&booking, &fit, &launch)?,
         "epoch 258 sampled delivery differs from its launch binding"
     );
-    live::same_owner(&row["unit"], &launch["owner"])?;
+    for field in ["Id", "InvocationID", "ActiveState", "SubState", "MainPID",
+                  "ControlGroup", "NRestarts", "ExecStart"] {
+        ensure!(row["unit"][field] == launch["owner"][field],
+            "epoch 258 sampled delivery changed {field}");
+    }
+    ensure!(
+        row["unit"]["LoadState"] == "loaded" && row["unit"]["ActiveState"] == "active"
+            && row["unit"]["SubState"] == "running",
+        "epoch 258 sample did not observe an active publisher"
+    );
     let terminal = n.show_fields(UNIT, "ActiveState,MainPID,ControlGroup,Job,InvocationID,NRestarts,Result,ExecMainStatus")?;
     ensure!(
         terminal["ActiveState"] == "failed" && terminal["InvocationID"] == invocation
