@@ -16,7 +16,11 @@ pub(crate) const BOOTSTRAP_SLOT: u64 = 98_939_266;
 ))]
 pub(crate) const END_EXCLUSIVE: u64 = 98_940_236;
 #[cfg(feature = "epoch229-hourly-window-98947808")]
-pub(crate) const END_EXCLUSIVE: u64 = 98_947_809;
+pub(crate) const END_EXCLUSIVE: u64 = if cfg!(feature = "epoch229-hourly-window-98955115-retained") {
+    98_955_116
+} else {
+    98_947_809
+};
 
 pub(crate) fn validate_snapshot(slot: u64) -> Result<(), String> {
     if slot != BOOTSTRAP_SLOT {
