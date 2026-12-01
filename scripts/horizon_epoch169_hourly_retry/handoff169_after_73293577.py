@@ -157,7 +157,7 @@ def pid1(iid,boot):
     return records[0]
 
 
-def accepted(pair,terminal,doc):
+def accepted(pair,terminal,doc,*,readback_prefix=None):
     track=pair["running_predecessor"]
     held=read(track["held"])
     scope=read(track["scope"])
@@ -171,7 +171,8 @@ def accepted(pair,terminal,doc):
     archive=doc["archive"]
     reader=pid1(archive["reader_invocation"],boot)
     base=Path(track["scope"]["path"]).parent
-    need(re.fullmatch(base.name.replace("epoch169-from-","horizon-169-from-").split("-2026")[0]+r"-readback-[0-9]{19}\.service",reader["UNIT"]),
+    prefix = readback_prefix or base.name.replace("epoch169-from-","horizon-169-from-").split("-2026")[0]+"-readback"
+    need(re.fullmatch(re.escape(prefix)+r"-[0-9]{19}\.service",reader["UNIT"]),
          "different native output readback unit")
     typed=archive["typed_manifest"]
     bank=typed["terminal"]

@@ -35,16 +35,17 @@ def generation_tuple(pair):
                     for field in ("generation", "size"))
 
 
-def readers(pair, custody, names, live, route=None):
+def readers(pair, custody, names, live, route=None, *, template_root=None, accounting=None):
     route = route or sys.modules[__name__]
     old = route.predecessor
-    handoff = read(route.PREFETCH) if live else read(reference(route.PREV / "INPUT_HANDOFF.json"))
+    template_root = template_root or route.PREV
+    handoff = read(route.PREFETCH) if live else read(reference(template_root / "INPUT_HANDOFF.json"))
     package = handoff["operator"]
     if not live:
         need(package == route.OPERATOR, "different preceding closed input operator")
     prior.package(package)
     folder = Path(package["path"]).parent
-    need(folder == route.PREV / ("input-prefetch-v3" if live else "input-operator-v1"),
+    need(folder == template_root / ("input-prefetch-v3" if live else "input-operator-v1"),
          "different preceding input operator path")
     before, after = read(handoff["pair"]), read(pair)
     need(before["first"] == old.FIRST and before["last"] == old.LAST == route.FIRST - 1
@@ -56,7 +57,7 @@ def readers(pair, custody, names, live, route=None):
     stage = common | {
         previous_custody["sha256"]: custody["sha256"],
         reference(old.P / "checkpoints.txt")["sha256"]: names["sha256"],
-        f"checkpoint_169_{old.predecessor.FIRST - 1}_accounting": f"checkpoint_169_{old.FIRST - 1}_accounting",
+        f"checkpoint_169_{old.predecessor.FIRST - 1}_accounting": accounting or f"checkpoint_169_{old.FIRST - 1}_accounting",
         old.IID: route.IID, generation_tuple(before): generation_tuple(after),
     }
     def slot_expression(data):
@@ -75,24 +76,24 @@ def prefetched(pair, custody, names, route):
     return readers(pair, custody, names, True, route)
 
 
-def run(mode, route=None):
+def run(mode, route=None, *, template_root=None, accounting=None, closed_options=None):
     route = route or sys.modules[__name__]
     repo = HERE.parents[1]
     revision = git(repo, "rev-parse", "HEAD").decode().strip()
     git(repo, "merge-base", "--is-ancestor", revision, "origin/account-updates")
-    for module in (route, sys.modules[__name__], predecessor, prefetch):
+    for module in (route, route.predecessor, sys.modules[__name__], predecessor, prefetch, prior):
         f = Path(module.__file__)
         need(git(repo, "show", revision + ":" + str(f.relative_to(repo))) == f.read_bytes(),
              "unpublished source " + f.name)
     if mode == "prefetch":
         return prefetch.main(route, version=3, derive=prefetched)
     need(mode == "close", "unknown input phase")
-    pair, custody, names, source = predecessor.closed_inputs(route)
+    pair, custody, names, source = predecessor.closed_inputs(route, **(closed_options or {}))
     route.ROOT.mkdir(mode=0o700, exist_ok=True)
     staging = route.ROOT / "input-source-v1"
     staging.mkdir(mode=0o700, exist_ok=True)
     files = {}
-    for name, body in readers(pair, custody, names, False, route).items():
+    for name, body in readers(pair, custody, names, False, route, template_root=template_root, accounting=accounting).items():
         prior.persist(staging / name, body, 0o444)
         files[name] = staging / name, 0o444
     package = seal(route.ROOT / "input-operator-v1", files, route.ROOT / "INPUT_OPERATOR_V1_PLAN.json")

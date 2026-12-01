@@ -59,12 +59,12 @@ def bind():
     return closed_inputs(sys.modules[__name__])
 
 
-def closed_inputs(route):
+def closed_inputs(route, *, progress=None, readback_prefix=None, failed_attempt=None):
     previous, metadata, boot, terminal, stream_ref, stream, names = route.material()
     end_ref = reference(route.PREV / 'split-v1/TERMINAL.json')
     end, grant = read(end_ref), read(route.GRANT)
     held = read(grant['held'])
-    tx = reference(route.PREV / f"CHECKPOINT169_{route.predecessor.FIRST-1}_FIRST_PROTECTED_TRANSACTIONS.json")
+    tx = progress or reference(route.PREV / f"CHECKPOINT169_{route.predecessor.FIRST-1}_FIRST_PROTECTED_TRANSACTIONS.json")
     need(grant['iid'] == held['producer_invocation_id'] == route.IID and end['grant'] == route.GRANT
          and end['held'] == grant['held'] and read(tx)['grant'] == route.GRANT and read(tx)['cumulative_transactions']>0,
          'different guarded predecessor')
@@ -74,12 +74,16 @@ def closed_inputs(route):
     source = dict(bootstrap_full_read=stream['input_completion'],bootstrap_generation=boot['generation'],bootstrap_sha256=route.BOOT_HASH,
                   credential_binding=previous['credential_binding'],epoch=169,first=route.FIRST,last=route.LAST,positions=route.LAST-route.FIRST+1,
                   predecessor=end_ref,prior_native_bank=stream['witness'],terminal=route.META,terminal_bank_read=False)
+    if failed_attempt:
+        need(read(track["scope"])["retry_predecessors"]["failed_attempt"] == failed_attempt
+             and read(failed_attempt)["no_grant"], "different failed attempt retained with the retry")
+        source["retained_failed_attempt"] = failed_attempt
     source_ref = persist_json(route.P/'NEXT_CHECKPOINT_INPUTS.json',source)
     pair = dict(first=route.FIRST,last=route.LAST,positions=route.LAST-route.FIRST+1,bootstrap=boot,terminal=terminal,bootstrap_metadata=metadata[0],
                 terminal_metadata=route.META,predecessor_stream=stream_ref,prior_native_bank=stream['witness'],running_predecessor=track,
                 schema='horizon-169-hourly-input-pair-v1',catalog=previous['catalog'],credential_binding=previous['credential_binding'],
                 source_metadata=source_ref)
-    closed = prior.accepted(pair,end_ref,end)
+    closed = prior.accepted(pair,end_ref,end,readback_prefix=readback_prefix)
     namefile = route.P/'checkpoints.txt'
     prior.persist(namefile, ('\n'.join(names)+'\n').encode(),0o444)
     pair_ref = persist_json(route.P/'CHECKPOINT_PAIR.json',pair,0o444)
