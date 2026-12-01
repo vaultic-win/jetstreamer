@@ -92,7 +92,7 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
   background:var(--key);border:1px solid var(--surface);transform:translate(-50%,50%);pointer-events:none}
 .graph-hit,.tick-target {appearance:none;position:absolute;margin:0;padding:0;border:0;border-radius:2px;
   cursor:help;background:transparent;color:inherit}
-.graph-hit {top:0;left:var(--pos);width:1.6667%;height:var(--plot-height);transform:translateX(-50%)}
+.graph-hit {top:0;left:var(--pos);width:max(1px,1.6667%);height:var(--plot-height);transform:translateX(-50%)}
 .graph-hit:hover,.graph-hit:focus {background:color-mix(in srgb,var(--ink) 10%,transparent)}
 .axis {position:relative;height:1rem;color:var(--muted);font-size:.71rem;white-space:nowrap}
 .axis span {position:absolute;left:var(--pos);transform:translateX(-50%)}
@@ -109,12 +109,20 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
 .rail {height:8px;background:var(--track);position:absolute;inset:.59rem 0 auto;border-radius:3px}
 .tick {position:absolute;top:-4px;left:var(--pos);width:2px;height:16px;background:var(--forecast);border-radius:1px;transform:translateX(-50%)}
 .tick.overdue {background:var(--red);width:3px}
-.tick-target {left:var(--left);width:var(--hit);top:0;height:var(--strip-height)}
+.tick-target {left:var(--left);width:max(1px,var(--hit));top:0;height:var(--strip-height)}
 .tick-target:hover,.tick-target:focus {background:color-mix(in srgb,var(--ink) 14%,transparent)}
-.tick-detail {display:none;margin:.3rem 0 .15rem;padding:.43rem .58rem;
-  background:var(--inset);border:1px solid var(--rule);border-radius:.35rem;
+.tick-detail {display:none;position:absolute;z-index:2;width:min(100%,26rem);
+  left:clamp(0px,var(--anchor) - min(50%,13rem),100% - min(100%,26rem));
+  padding:.43rem .58rem;background:var(--inset);border:1px solid var(--rule);border-radius:.35rem;
   box-shadow:0 4px 16px #0004;font-size:.81rem;color:var(--ink);overflow-wrap:anywhere}
-.graph-hit:is(:hover,:focus) + .tick-detail,.tick-target:is(:hover,:focus) + .tick-detail,.tick-detail:hover {display:block}
+.plot-field > .tick-detail {top:var(--plot-height)}
+.strip > .tick-detail {bottom:100%}
+:is(.graph-hit,.tick-target):hover + .tick-detail,.tick-detail:hover,
+.landings:not(:has(:is(.graph-hit,.tick-target,.tick-detail):hover))
+  :is(.graph-hit,.tick-target):focus + .tick-detail {display:block}
+.chart-event-list {margin:.3rem 0;color:var(--muted);font-size:.81rem;overflow-wrap:anywhere}
+.chart-event-list summary {cursor:pointer}
+.chart-event-list .point:first-of-type {margin-top:.25rem}
 .point {display:flex;justify-content:space-between;gap:.25rem .55rem;flex-wrap:wrap}
 .point + .point {margin-top:.22rem}
 .point b {font-weight:620}
@@ -172,6 +180,9 @@ dt {color:var(--quiet)} dd {margin:0;text-align:right;overflow-wrap:anywhere}
   .lane .phase {font-size:.79rem}
 }
 @media (max-width:22rem) {
+  .plot-field > .tick-detail {left:-1.3rem;right:-.16rem;width:auto}
+  .strip > .tick-detail {inset-inline:-.08rem;width:auto}
+  .tick-detail {padding-inline:.25rem}
   .summary {grid-template-columns:repeat(2,minmax(0,1fr))}
   .eta-big span,.pace .rate-part {white-space:normal}
   .lanes {grid-template-columns:1fr}

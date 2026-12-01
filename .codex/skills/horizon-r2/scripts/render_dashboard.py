@@ -285,6 +285,21 @@ def estimate_detail(seconds):
     return f"In {relative_duration(seconds)}"
 
 
+def chart_marker(kind, hint, labels, hit_style, anchor, rows):
+    preview = "".join(rows[:3])
+    disclosure = ""
+    if len(rows) > 3:
+        preview += f'<span class="point-total">{len(rows)} events. Full list below chart.</span>'
+        group = escape(f"{labels[0]} to {labels[-1]}")
+        disclosure = (f'<details class="chart-event-list"><summary>{group} · {len(rows)} events</summary>'
+                      f'{"".join(rows)}</details>')
+    label = escape(", ".join(labels), quote=True)
+    target = (f'<button type="button" class="{kind}" aria-label="{label}" aria-describedby="{hint}" '
+              f'style="{hit_style}"></button><div class="tick-detail" role="tooltip" id="{hint}" '
+              f'style="--anchor:{anchor:.3f}%">{preview}</div>')
+    return target, disclosure
+
+
 def forecast_rail(records, sample):
     label = "Expected arrivals"
     if not records:
@@ -319,21 +334,21 @@ def forecast_rail(records, sample):
         groups[-1].append((pos, epoch, detail, tone))
 
     targets = []
+    disclosures = []
     positions = [(g[0][0] + g[-1][0]) / 2 for g in groups]
     for index, group in enumerate(groups):
         pos = positions[index]
         low = max(0, group[0][0] - 3, (positions[index - 1] + pos) / 2 if index else 0)
         high = min(100, group[-1][0] + 3, (positions[index + 1] + pos) / 2
                    if index + 1 < len(groups) else 100)
-        label_text = ", ".join(f"Epoch {epoch}" for _, epoch, _, _ in group)
-        # The description is referenced even while the visual tooltip is hidden.
-        hint = f"forecast-{index}"
-        rows = "".join(f'<span class="point{tone}"><b>Epoch {epoch}</b><span>{detail}</span></span>'
-                       + (f'<span class="point-total">{notes[epoch]}</span>' if epoch in notes else "")
-                       for _, epoch, detail, tone in group)
-        targets.append(f'<button type="button" class="tick-target" aria-label="{label_text}" '
-                       f'aria-describedby="{hint}" style="--left:{low:.3f}%;--hit:{high-low:.3f}%"></button>'
-                       f'<div class="tick-detail" id="{hint}">{rows}</div>')
+        labels = [f"Epoch {epoch}" for _, epoch, _, _ in group]
+        rows = [f'<span class="point{tone}"><b>Epoch {epoch}</b><span>{detail}</span></span>'
+                + (f'<span class="point-total">{notes[epoch]}</span>' if epoch in notes else "")
+                for _, epoch, detail, tone in group]
+        target, disclosure = chart_marker("tick-target", f"forecast-{index}", labels,
+                                          f"--left:{low:.3f}%;--hit:{high-low:.3f}%", pos, rows)
+        targets.append(target)
+        disclosures.append(disclosure)
 
     axis = []
     for offset in axis_marks(days):
@@ -347,7 +362,8 @@ def forecast_rail(records, sample):
     return f"""<section class="plot">
 <h3>{label} <small>{legend}</small></h3>
 <div class="strip"><div class="strip-drawing"><div class="rail" aria-hidden="true">{"".join(ticks)}</div></div>
-<div class="axis" aria-hidden="true">{"".join(axis)}</div>{"".join(targets)}</div>{"".join(attention)}</section>"""
+<div class="axis" aria-hidden="true">{"".join(axis)}</div>{"".join(targets)}</div>
+{"".join(disclosures)}{"".join(attention)}</section>"""
 
 
 def disk_chart(disk):
@@ -416,20 +432,21 @@ def arrival_chart(pairs, estimates, sample, capacity):
         totals[tone] = cumulative
 
     targets = []
+    disclosures = []
     for index, events in hover_days.items():
         rows = []
-        label = ", ".join(f"Epoch {epoch}" for epoch, _, _ in events)
+        labels = [f"Epoch {epoch}" for epoch, _, _ in events]
         for epoch, timestamp, count in events:
             projected = index >= 30
             timing = when(timestamp, estimate_detail((timestamp - sample).total_seconds())) if projected else when(timestamp)
             status = "projected" if projected else "verified"
             rows.append(f'<span class="point"><b>Epoch {epoch}</b><span>{timing}</span></span>'
                         f'<span class="point-total">{count} {status} in total</span>')
-        hint = f"arrivals-{index}"
         pos = (index + .5) * 100 / 60
-        targets.append(f'<button type="button" class="graph-hit" aria-label="{label}" '
-                       f'aria-describedby="{hint}" style="--pos:{pos:.3f}%"></button>'
-                       f'<div class="tick-detail" id="{hint}">{"".join(rows)}</div>')
+        target, disclosure = chart_marker("graph-hit", f"arrivals-{index}", labels,
+                                          f"--pos:{pos:.3f}%", pos, rows)
+        targets.append(target)
+        disclosures.append(disclosure)
 
     levels = sorted({round(capacity * n / 4) for n in range(5)}, reverse=True)
     marks = [(100 * (capacity - value) / capacity, value) for value in levels]
@@ -449,7 +466,8 @@ aria-label="Cumulative epochs: {starting_count} before the 30-day window, {actua
 {"".join(paths)}
 <path class="grid" d="{grid}"/><path class="now" d="M300 0 V100"/></svg>
 {"".join(dots)}</div>
-<div class="axis graph-axis" aria-hidden="true">{x_axis}</div>{"".join(targets)}</div></div>"""
+<div class="axis graph-axis" aria-hidden="true">{x_axis}</div>{"".join(targets)}</div></div>
+{"".join(disclosures)}"""
 
 
 def render(data):

@@ -51,8 +51,11 @@ from the same filesystem observation. Publish the document rendered from the ser
   height at any timestamp gives the running total. Give actual and projected landings different
   colors and accessible labels. Show individual epochs as dots on the curve and use a horizontal
   rail of ETA ticks with hover or keyboard details for the epoch and time remaining at the sample.
-  Let expanded arrival and landing details increase the document height in normal flow.
-  Keep chart and lane content free of nested vertical scroll areas.
+  Use the shared, scriptless floating tooltip markup for both charts. The tooltip overlays the
+  dashboard on hover and keyboard focus, fits within the chart width, and leaves the card height
+  and surrounding content in place. Keep each marker's accessible description linked to its
+  tooltip. For a cluster of more than three events, show three in the tooltip and offer an
+  explicit disclosure for the full list. Keep chart and lane content free of nested scroll areas.
   Base chart dimensions and responsive layout on width so an embedded host can resize
   the viewport to the document height without changing the document layout.
   Keep overdue or due-now pending epochs visible on the rail. Include those in the forecast curve
@@ -143,8 +146,10 @@ from the same filesystem observation. Publish the document rendered from the ser
   and its backing filesystem once.
 - **Layout review.** Check the operator’s small desktop pane and a narrow layout, in light and
   dark modes. Exercise empty and full lane capacity, clustered forecasts and overdue estimates.
-  Check that the curve meets the authenticated ready count at the observation, that hover and
-  keyboard focus identify the epochs, and that lane labels and disk values remain readable.
+  Check that the curve meets the authenticated ready count at the observation. Hover and focus
+  markers at both edges of each chart in the narrow pane at 150% text size. Check that tooltips
+  identify the epochs, fit horizontally and leave the card height, scroll range and lane positions
+  unchanged. Check that lane labels and disk values remain readable.
 
 At every new observation, rebuild all fields from its inputs, including lane membership, phase,
 slot, both progress bars, runtime, epoch age, ETA, arrivals and disk space. Recalculate relative

@@ -274,7 +274,9 @@ verified sample in the host’s `current_plan.md`.
 
 Use the [shared renderer](scripts/render_dashboard.py) and [exact HTML/CSS template](assets/dashboard-template.html)
 for the cumulative landings and forecast graph, arrival ticks, disk pie and executing/target
-lane count. Each card shows total lane time, current run duration and phase, calibrated epoch
+lane count. Landing dots and arrival ticks show floating tooltips on hover or keyboard focus.
+Opening or closing a tooltip leaves the dashboard height and surrounding content in place.
+Each card shows total lane time, current run duration and phase, calibrated epoch
 progress, and separate replay and verification bars. Use green **Progressing** for measured,
 recent generation or verification on the same live invocation, red **Stalled** when advance
 is zero or unmeasured or a prerequisite is pending, and yellow **Repairing** while development
