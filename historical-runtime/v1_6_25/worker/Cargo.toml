@@ -34,6 +34,8 @@ epoch227-v1-6-25-diagnostic = []
 epoch227-v1-6-25-qualification = []
 # Private replay from the retained bootstrap through the first later hourly checkpoint.
 epoch227-v1-6-25-checkpoint-98095759 = ["epoch227-v1-6-25-qualification"]
+# Private retained-bootstrap extension through the next hourly checkpoint.
+epoch227-v1-6-25-checkpoint-98103492 = ["epoch227-v1-6-25-qualification"]
 
 [dependencies]
 bincode = "=1.3.1"

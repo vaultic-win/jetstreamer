@@ -92,7 +92,13 @@ const EPOCH225_QUALIFICATION_END_EXCLUSIVE: u64 = 98_063_465;
 const EPOCH227_SNAPSHOT_SLOT: u64 = 98_063_464;
 const EPOCH227_DIAGNOSTIC_END_EXCLUSIVE: u64 = 98_091_123;
 const EPOCH227_CHECKPOINT_END_EXCLUSIVE: u64 = 98_095_760;
+const EPOCH227_EXTENSION_END_EXCLUSIVE: u64 = 98_103_493;
 const EPOCH227_QUALIFICATION_END_EXCLUSIVE: u64 = 98_496_000;
+#[cfg(all(
+    feature = "epoch227-v1-6-25-checkpoint-98095759",
+    feature = "epoch227-v1-6-25-checkpoint-98103492"
+))]
+compile_error!("select only one bounded epoch 227 checkpoint");
 #[cfg(all(
     any(
         feature = "epoch227-v1-6-25-diagnostic",
@@ -1114,6 +1120,8 @@ fn effective_max_supported_entry_slot_exclusive() -> u64 {
         EPOCH227_DIAGNOSTIC_END_EXCLUSIVE
     } else if cfg!(feature = "epoch227-v1-6-25-checkpoint-98095759") {
         EPOCH227_CHECKPOINT_END_EXCLUSIVE
+    } else if cfg!(feature = "epoch227-v1-6-25-checkpoint-98103492") {
+        EPOCH227_EXTENSION_END_EXCLUSIVE
     } else if cfg!(feature = "epoch227-v1-6-25-qualification") {
         EPOCH227_QUALIFICATION_END_EXCLUSIVE
     } else if cfg!(feature = "epoch223-fee-load-warmup-diagnostic") {
@@ -2173,6 +2181,8 @@ mod tests {
                 EPOCH227_DIAGNOSTIC_END_EXCLUSIVE
             } else if cfg!(feature = "epoch227-v1-6-25-checkpoint-98095759") {
                 98_095_760
+            } else if cfg!(feature = "epoch227-v1-6-25-checkpoint-98103492") {
+                98_103_493
             } else if cfg!(feature = "epoch227-v1-6-25-qualification") {
                 EPOCH227_QUALIFICATION_END_EXCLUSIVE
             } else if cfg!(feature = "epoch223-fee-load-warmup-diagnostic") {
@@ -2194,6 +2204,14 @@ mod tests {
                 MAX_SUPPORTED_SLOT_EXCLUSIVE
             }
         );
+    }
+
+    #[cfg(feature = "epoch227-v1-6-25-checkpoint-98103492")]
+    #[test]
+    fn epoch227_extension_accepts_the_first_entry_beyond_the_previous_checkpoint() {
+        assert!(validate_candidate_entry_slot(98_095_760).is_ok());
+        assert!(validate_candidate_entry_slot(98_103_492).is_ok());
+        assert!(validate_candidate_entry_slot(98_103_493).is_err());
     }
 
     #[cfg(any(
