@@ -25,6 +25,8 @@ PARENT_SHA = "48524d8d80857e284d347018a3b0268c3b5fc1760713e31281ce73e4ea04a3cf"
 TARGET = FAMILY / "issued-price-v133"
 PRICE_SEALED = "aa1a37962a990c264c81ae5357070e0a0537417529f665ff2a625ecdf30388b3"
 PHYSICAL_TARGET = FAMILY / "issued-price-v134"
+PHYSICAL_SHA = "5fa98f1c3161f1a3ef5eba76c3e7ddbdf33d8a14d85fbe701b01ffc9a0e7a0ef"
+TERMINAL_TARGET = FAMILY / "issued-price-v135"
 COMPILER = ROOT / "epoch143-fifth-hourly-20261129-v1/parent-operator-v6/compiler_funding.py"
 COMPILER_SHA = "c8f3d27737acfeee31efbe35c1a71ce87808575a574cab677ad7461ff184134f"
 LOCK = Path("/run/horizon-epoch171-to136-g1.operation.lock")
@@ -143,6 +145,26 @@ def derive_physical(previous, parent, rev):
     return files
 
 
+def derive_terminal(previous, parent, rev):
+    history = json.loads(previous["SOURCE.json"][0])
+    need(history["original_146_physical_model"] and "original_146_terminal_model" not in history,
+         "different terminal accounting parent")
+    files = {name: (body.replace(bytes(PHYSICAL_TARGET), bytes(TERMINAL_TARGET)) if name.endswith(".py") else body, mode)
+             for name, (body, mode) in previous.items() if name != "SHA256SUMS"}
+    after_stop, mode = files["after_stop.py"]
+    files["after_stop.py"] = change(after_stop.decode(),
+        '            core.need(owner146["phase"] == "terminal" and 146 not in native, "epoch 146 terminal has an active claim")',
+        """            stale = native.pop(146, None)
+            core.need(owner146["phase"] == "terminal"
+                      and (not stale or (stale["Id"], stale["InvocationID"]) == (owner146["unit"], owner146["invocation"])),
+                      "epoch 146 terminal crossed a different accepted owner")""").encode(), mode
+    terminal = (HERE / "finalizing146.py").read_bytes()
+    files["finalizing146.py"] = terminal, 0o444
+    history.update(revision=rev, prior_shared_price=parent, original_146_terminal_model=sha256(terminal).hexdigest())
+    files["SOURCE.json"] = (json.dumps(history, sort_keys=True, indent=2) + "\n").encode(), 0o444
+    return files
+
+
 def revision():
     repo = SCRIPTS.parent
     commit = git(repo, "rev-parse", "HEAD").decode().strip()
@@ -152,14 +174,16 @@ def revision():
     return commit
 
 
-def advance(mode, work, physical):
+def advance(mode, work, model):
     need(os.geteuid() == 0 and work.resolve(strict=True) == work and work.is_relative_to(ROOT)
          and work.is_dir() and work.stat().st_uid == 0 and not work.stat().st_mode & 0o077, "invalid evidence directory")
     rev = revision()
-    source = TARGET if physical else PARENT
-    target = PHYSICAL_TARGET if physical else TARGET
-    source_sha = PRICE_SEALED if physical else PARENT_SHA
-    derive_package = derive_physical if physical else derive
+    source, target, source_sha, derive_package = {
+        "original": (PARENT, TARGET, PARENT_SHA, derive),
+        "physical": (TARGET, PHYSICAL_TARGET, PRICE_SEALED, derive_physical),
+        "terminal": (PHYSICAL_TARGET, TERMINAL_TARGET, PHYSICAL_SHA, derive_terminal),
+    }[model]
+    physical = model != "original"
     with LOCK.open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         current = recent(FAMILY, r"issued-price-v([1-9][0-9]*)", True)[1]
@@ -181,7 +205,8 @@ def advance(mode, work, physical):
             owner = raw["original_146_accounting"]
             actors = roster["base_169"]["native"]["observed_actors"]
             matches = [a for a in actors if a["epoch"] == 146]
-            need(roster["package"] == candidate and owner["phase"] in ("finalizing", "terminal")
+            phase = "terminal" if model == "terminal" else "finalizing"
+            need(roster["package"] == candidate and owner["phase"] == phase
                  and roster["resource_credit_bytes"] == 0 and len(matches) == (owner["phase"] == "finalizing")
                  and (not matches or (matches[0]["unit"], matches[0]["invocation_id"]) == (owner["unit"], owner["invocation"])),
                  "incorrect epoch 146 accounting or sealed roster")
@@ -209,7 +234,10 @@ if __name__ == "__main__":
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("mode", choices=("fixture", "issue"))
     args.add_argument("work", type=Path)
-    args.add_argument("--physical", action="store_true")
+    kind = args.add_mutually_exclusive_group()
+    kind.add_argument("--physical", action="store_const", dest="model", const="physical")
+    kind.add_argument("--terminal", action="store_const", dest="model", const="terminal")
+    args.set_defaults(model="original")
     config = args.parse_args()
     os.umask(0o077)
-    print(json.dumps(advance(config.mode, config.work, config.physical), sort_keys=True), flush=True)
+    print(json.dumps(advance(config.mode, config.work, config.model), sort_keys=True), flush=True)

@@ -95,6 +95,15 @@ def committed_evidence(need, tail, archive, info):
                 sidecar=str(sidecar), allocated_bytes=min(info.st_blocks * 512, info.st_size))
 
 
+def require_drained(core):
+    timer = core["state"](GUARD + ".timer", "Id,ActiveState,Job")
+    core["need"](timer["ActiveState"] == "inactive" and not timer["Job"], "epoch 146 guard timer remains armed")
+    for unit in (UNIT, GUARD + ".service"):
+        core["inactive"](unit)
+        core["need"](not Path("/sys/fs/cgroup/system.slice", unit, "cgroup.procs").exists(),
+                     "epoch 146 cgroup has yet to drain")
+
+
 def observe(core, fleet, rosters, anchors):
     need, state, bound = core["need"], core["state"], core["bound"]
     row = fleet["current_full146"]
@@ -107,9 +116,13 @@ def observe(core, fleet, rosters, anchors):
          and original["producer"]["pid"] == parent[0]
          and original["producer"]["cgroup"] == "/system.slice/" + UNIT,
          "different epoch 146 parent in inherited allocation")
-    archive = archive_evidence(core, row, committed=row["phase"] == "terminal")
-    if row["phase"] == "terminal":
-        terminal = bound(row["terminal"])
+    terminal_path = ROOT / "FULL146_STATUS_TERMINAL.json"
+    if row["phase"] == "terminal" or terminal_path.exists():
+        terminal, terminal_ref = core["read"](terminal_path)
+        need((row["phase"] == "terminal" and row["terminal"] == terminal_ref)
+             or (row["phase"] == "bootstrap" and row["worker"] is None),
+             "terminal evidence differs from the accepted epoch 146 phase")
+        archive = archive_evidence(core, row, committed=True)
         event = terminal["pid1_terminal_event"]
         need(terminal["enrollment"] == row["enrollment"] and terminal["disposition"] == "local-complete"
              and terminal["archive"] == archive
@@ -117,12 +130,11 @@ def observe(core, fleet, rosters, anchors):
              and event["_PID"] == "1" and event["_UID"] == "0" and event["UNIT"] == UNIT
              and event["INVOCATION_ID"] == INVOCATION
              and event["MESSAGE_ID"] == "7ad2d189f7e94e70a38c781354912448", "different epoch 146 terminal")
-        for unit in (UNIT, GUARD + ".timer", GUARD + ".service"):
-            core["inactive"](unit)
-        need(not Path("/sys/fs/cgroup/system.slice", UNIT, "cgroup.procs").exists(),
-             "epoch 146 cgroup has yet to drain")
+        require_drained(core)
         return dict(phase="terminal", unit=UNIT, invocation=INVOCATION, archive=archive,
-                    terminal=row["terminal"], sample=None, physical=archive["allocated_bytes"], resident=0)
+                    terminal=terminal_ref, sample=None, physical=archive["allocated_bytes"], resident=0)
+
+    archive = archive_evidence(core, row)
 
     def identity(manager):
         return (manager["Id"], manager["InvocationID"], manager["MainPID"], manager["ControlGroup"],

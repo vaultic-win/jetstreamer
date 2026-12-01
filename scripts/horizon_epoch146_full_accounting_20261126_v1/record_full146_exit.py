@@ -10,7 +10,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import stage_finalizing146 as stage
-from finalizing146 import GUARD, INVOCATION, ROOT, UNIT, archive_evidence
+from finalizing146 import INVOCATION, ROOT, UNIT, archive_evidence, require_drained
 
 
 def record():
@@ -29,10 +29,7 @@ def record():
             result = stage.reference(terminal)
             stage.need(stage.read(result)["enrollment"] == row["enrollment"], "different recorded terminal")
             return result
-        for unit in (UNIT, GUARD+".timer", GUARD+".service"):
-            core["inactive"](unit)
-            stage.need(not Path("/sys/fs/cgroup/system.slice", unit, "cgroup.procs").exists(),
-                       "epoch 146's exact owner hasn't drained")
+        require_drained(core)
         archive = archive_evidence(core, row, committed=True)
         event, = [json.loads(line) for line in core["cmd"](
             "/usr/bin/journalctl", "-q", "--no-pager", "-o", "json", "_PID=1", "_UID=0", "UNIT="+UNIT,
