@@ -81,7 +81,12 @@ def closure(scope, reader, initial=False):
          and body["output_slot_count"] == reader.last - reader.boot
          and re.fullmatch("[0-9a-f]{64}", body["archive_sha256"])
          and not os.path.lexists(str(archive) + ".sha256"), "different ninth private archive")
-    pin = save(BASE / "NINTH_PID1_JOURNAL.json", manager)
+    journal_path = BASE / "NINTH_PID1_JOURNAL.json"
+    if journal_path.exists():
+        pin = reference(journal_path)
+        need(read(pin) == manager, "retained PID 1 journal event changed")
+    else:
+        pin = save(journal_path, manager)
     return dict(native=pin, manager=manager, close_event=event, units=units, archive_identity=identities[0],
                 manifest_identity=identities[1], manifest=manifest_ref, archive_sha256=body["archive_sha256"])
 
