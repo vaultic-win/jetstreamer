@@ -34,11 +34,15 @@ def checked(provider, writer, assignment):
     path = Path(provider["path"]).with_name("capacity.py")
     data = runpy.run_path(str(path))["complete_roster"](False, active143_for_retry=True)
     owner = data["production147_accounting"]["owner"]
-    iid = assignment["expected_producer_invocation_id"]
     actual = [row for row in data["base_169"]["native"]["observed_actors"] if row["epoch"] == 147]
+    if assignment:
+        expected = dict(epoch=147, unit=assignment["producer_unit"],
+                        invocation_id=assignment["expected_producer_invocation_id"])
+        need(owner and actual == [expected] and all(owner[key] == expected[key] for key in ("unit", "invocation_id")),
+             "different guarded epoch 147 actor")
+    else:
+        need(owner is None and not actual, "unexpected active epoch 147 actor")
     need(data["package"] == provider and data["writer"] == writer and current() == (provider, writer)
-         and owner["invocation_id"] == iid and owner["unit"] == assignment["producer_unit"]
-         and actual == [dict(epoch=147, unit=owner["unit"], invocation_id=iid)]
          and not data["resource_credit_bytes"] and active_observer() == assignment,
          "changed guarded roster, writer or epoch 147 owner")
     return dict(owner=owner, fleet=data["fleet"])
@@ -54,8 +58,9 @@ def qualify(parent, writer, head, assignment, destination, files):
     candidate = qa.materialize(destination, files, scratch / "repair-provider", inherited=Path(parent["path"]).parent)
     proof = checked(candidate, writer, assignment)
     stamp = time.time_ns()
-    return save(DATA / f"PROVIDER_CENSUS_QA_{stamp}.json",
-                dict(schema=SCHEMA, parent=parent, writer=writer, revision=head, signature=qa.signature(files), **proof))
+    return save(DATA / f"PROVIDER_CENSUS_QA_{stamp}.json", dict(
+        schema=SCHEMA, parent=parent, writer=writer, revision=head, signature=qa.signature(files),
+        assignment=assignment, **proof))
 
 
 def issue(parent, writer, head, assignment, destination, files, path, digest):
@@ -65,7 +70,7 @@ def issue(parent, writer, head, assignment, destination, files, path, digest):
     proof = read(pin)
     need(proof["schema"] == SCHEMA and proof["parent"] == parent and proof["writer"] == writer
          and proof["revision"] == head and proof["signature"] == qa.signature(files)
-         and proof["owner"]["invocation_id"] == assignment["expected_producer_invocation_id"],
+         and proof["assignment"] == assignment,
          "different qualified owner, source or provider")
     candidate = qa.materialize(destination, files, DATA / ("provider-census-repair-" + digest[:14]),
                               inherited=Path(parent["path"]).parent)
@@ -84,7 +89,6 @@ if __name__ == "__main__":
         fcntl.flock(hold, fcntl.LOCK_EX)
         parent, writer = current()
         assigned = active_observer()
-        need(assigned, "guarded epoch 147 is absent")
         destination, files = repair_census(package(parent), parent, head)
         if args.mode == "qualify":
             result = qualify(parent, writer, head, assigned, destination, files)
