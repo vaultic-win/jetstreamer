@@ -128,7 +128,8 @@ def render(raw):
             '    fourth_closed = fourth229.register(plan)\n')
     replace("    binding=record(out/f'seven-owner-plan-{cohort}.json',plan)\n",
             '    if checkpoint_ref:\n'
-            '        cohort = hashlib.sha256(cohort.encode()).hexdigest() + "-22798095759-" + checkpoint_ref["sha256"]\n'
+            '        cohort += "-22798095759-" + checkpoint_ref["sha256"]\n'
+            '    cohort = hashlib.sha256(cohort.encode()).hexdigest()\n'
             "    binding=record(out/f'seven-owner-plan-{cohort}.json',plan)\n")
     compile(code, str(CYCLE), 'exec')
     return code.encode()
