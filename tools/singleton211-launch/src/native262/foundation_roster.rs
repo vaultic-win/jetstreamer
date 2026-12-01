@@ -3132,6 +3132,7 @@ fn measure(
         })?
     };
     let cpu_width = if copy_230 || verify_230 || next_266 || bootstrap_263 || tail_bootstrap_288 || verify_266_overlap { 1 } else if private_141.is_some() { 3 }
+        else if checkpoint_227_candidate { 10 }
         else if matches!(epoch, 227 | 229) { 9 }
         else if tail_build_271 || tail_custody_271 || matches!(&quote, Some(Quote::Holding226(..) | Quote::Holding260(..) | Quote::Holding288(_) | Quote::Accounts288(_) | Quote::Stream288(_))) { 2 } else { 8 };
     let cpus = units::affinity_width(&json!({"cpu_affinity":selected}), cpu_width)?;

@@ -258,8 +258,9 @@ def lane_rows(fleet, observer, sample, forecasts):
         measured, advance = sample_work(active, observer, sample)
         started = run_start(producer)
         slot, through = measured.get("slot"), measured.get("terminal_slot")
-        if active["phase"] == "bounded-replay":
-            through = active["bounds"][1]
+        bounded = active.get("bounds")
+        if bounded:
+            through = bounded[1]
         at_endpoint = type(slot) is int and slot == through
         progressing = not at_endpoint and advance is not None and advance > 0
         lane = {"epoch": epoch, "state": "Progressing" if progressing else "Stalled",
@@ -274,9 +275,9 @@ def lane_rows(fleet, observer, sample, forecasts):
                         lane_occupied_partial=True)
         first, last = epoch * 432_000, (epoch + 1) * 432_000 - 1
         argv = producer["ExecStart"]
-        if active["phase"] == "bounded-replay":
+        if bounded:
             lane.update(work="Interval replay", eta=None,
-                        progress_first=active["bounds"][0], progress_last=through)
+                        progress_first=bounded[0], progress_last=through)
         elif active["phase"] == "replay" and "--root-checkpoint-cohort" in argv and lane["through"] == last:
             lane.update(work="Full epoch replay", progress_first=first, progress_last=last)
             if first - 1 <= lane["slot"] <= last:
