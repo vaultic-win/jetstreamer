@@ -129,10 +129,21 @@ def diagnostic_replay_eta_valid(status, receipt, producer):
         return False
     intent = bound(proof["intent"])
     payload = bound(proof["readback"])
-    return (intent["key"] == status["key"] and intent["payload"]["sha256"] == status["sha256"]
-            and payload == status["payload"]
-            and all(intent["owner"].get(field) == producer[field]
-                    for field in ("Id", "InvocationID", "MainPID", "ActiveState", "SubState")))
+    proposed = intent.get("payload")
+    owner = intent.get("owner")
+    if not isinstance(proposed, dict) or not isinstance(owner, dict):
+        return False
+    if proposed == payload:
+        # A cadence reconciliation can record the exact payload inline and
+        # bind its running owner by PID and invocation without repeating Id.
+        unit_matches = owner.get("Id", producer["Id"]) == producer["Id"]
+    else:
+        if proposed.get("sha256") != status["sha256"]:
+            return False
+        unit_matches = owner.get("Id") == producer["Id"]
+    return (intent["key"] == status["key"] and payload == status["payload"] and unit_matches
+            and all(owner.get(field) == producer[field]
+                    for field in ("InvocationID", "MainPID", "ActiveState", "SubState")))
 
 
 def eta_rows(fleet, sample, receipts):

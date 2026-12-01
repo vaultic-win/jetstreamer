@@ -41,8 +41,8 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         path.write_bytes(raw)
         return {"path": str(path), "sha256": DASHBOARD.sha(raw)}
 
-    def receipts(self, owner, *, etag='"abc"', authenticated=True):
-        payload = self.seal("payload.json", self.payload)
+    def receipts(self, owner, *, etag='"abc"', authenticated=True, inline_payload=None):
+        payload = self.seal("payload.json", self.payload) if inline_payload is None else inline_payload
         intent = self.seal("intent.json", {"key": self.status["key"], "payload": payload,
                                            "owner": owner})
         completion = self.seal("completion.json", {"key": self.status["key"], "intent": intent,
@@ -74,6 +74,17 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
     def test_exact_live_diagnostic_receipt_supplies_eta(self):
         self.assertEqual(DASHBOARD.eta_rows(self.fleet, self.sample, self.receipts(self.producer)),
                          self.expected)
+
+    def test_reconciled_inline_payload_requires_exact_bytes_and_running_owner(self):
+        owner = {key: value for key, value in self.producer.items() if key != "Id"}
+        for candidate, payload, expected in (
+                (owner, self.payload, self.expected),
+                (owner, self.payload | {"estimated_remaining_millis": 119_000}, []),
+                (owner | {"InvocationID": "b" * 32}, self.payload, []),
+                (owner | {"Id": "other.service"}, self.payload, [])):
+            with self.subTest(owner=candidate, payload=payload):
+                receipt = self.receipts(candidate, inline_payload=payload)
+                self.assertEqual(DASHBOARD.eta_rows(self.fleet, self.sample, receipt), expected)
 
     def test_replaced_owner_stale_sample_and_unmatched_readback_do_not_supply_eta(self):
         for owner, etag, authenticated in (
