@@ -1,0 +1,11 @@
+[Unit]
+Description=Stage epoch 143’s tenth replay when parent build %i qualifies
+Wants=horizon-143-tenth-stage@%i.service
+RequiresMountsFor=/home/sol /var/lib/jetstreamer/horizon_runtime_data
+
+[Path]
+PathChanged=/var/lib/jetstreamer/horizon_runtime_data/epoch143-tenth-input-20261201-v1/parent-build-v1/attempt-%i/NATIVE_EXIT.json
+Unit=horizon-143-tenth-stage@%i.service
+
+[Install]
+WantedBy=multi-user.target

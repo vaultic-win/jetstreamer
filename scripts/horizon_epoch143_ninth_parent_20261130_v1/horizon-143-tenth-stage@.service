@@ -1,0 +1,10 @@
+[Unit]
+Description=Seal the tenth epoch 143 replay from parent build %i
+ConditionPathExists=/var/lib/jetstreamer/horizon_runtime_data/epoch143-tenth-input-20261201-v1/parent-build-v1/attempt-%i/NATIVE_EXIT.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon_runtime_data/epoch143-tenth-hourly-20261130-v1/TENTH_STATIC.json
+
+[Service]
+Type=oneshot
+UMask=0077
+TimeoutStartSec=5min
+ExecStart=/usr/bin/python3 -B -E -s /var/lib/jetstreamer/horizon_runtime_data/epoch143-tenth-input-20261201-v1/tenth-stage-source/scripts/horizon_epoch143_ninth_parent_20261130_v1/tenth143_stage.py /var/lib/jetstreamer/horizon_runtime_data/epoch143-tenth-input-20261201-v1/parent-build-v1/attempt-%i/NATIVE_EXIT.json
