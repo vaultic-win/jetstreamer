@@ -30,16 +30,17 @@ def lift(source, before=75, after=76):
         replacement = line.replace(f"{before}:",f"{after}:",1)
         replacement = replacement.replace(f"transition_v{before}.V{before-1}",f"transition_v{after}.V{before}")
         normal = once(normal,line,line+"\n"+replacement)
-    match, = re.finditer(r"^( *)import transition_v"+str(before)+r"$",normal,re.M)
-    indent = match[1]
-    anchor = indent+f"import transition_v{before}"
-    normal = once(normal,anchor,anchor+"\n"+indent+f"if FAILED166_VERSION >= {after}:\n"
-                  +indent+f"    import transition_v{after}")
-    match, = re.finditer(r"^( *)modules.append\(transition_v"+str(before)+r"\)$",normal,re.M)
-    indent = match[1]
-    anchor = indent+f"modules.append(transition_v{before})"
-    normal = once(normal,anchor,anchor+"\n"+indent+f"if FAILED166_VERSION >= {after}:\n"
-                  +indent+f"    modules.append(transition_v{after})")
+    for statement in ("import transition_v{}", "modules.append(transition_v{})"):
+        inherited = statement.format(before)
+        match, = re.finditer(r"^( *)" + re.escape(inherited) + r"$", normal, re.M)
+        indent = match[1]
+        anchor = indent + inherited
+        guard_indent = indent
+        if indent and indent[:-4] + f"if FAILED166_VERSION >= {before}:\n" + anchor in normal:
+            guard_indent = indent[:-4]
+        normal = once(normal, anchor, anchor + "\n" + guard_indent
+                      + f"if FAILED166_VERSION >= {after}:\n"
+                      + guard_indent + "    " + statement.format(after))
     anchor = f"    elif FAILED166_VERSION == {before}:\n        transition_v{before}.validate(globals(), ready, receipt)"
     normal = once(normal,anchor,anchor.replace(str(before),str(after))+"\n"+anchor)
     starts = list(re.finditer(r"^    if FAILED166_VERSION == "+str(before)+r" and len\(sys.argv\) == 4[^\n]*:\n(?:        [^\n]*\n)+",
