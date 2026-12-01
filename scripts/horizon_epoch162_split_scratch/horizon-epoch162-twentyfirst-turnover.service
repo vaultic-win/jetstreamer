@@ -1,0 +1,10 @@
+[Unit]
+Description=Qualify and launch epoch 162’s twenty-first guarded replay
+ConditionPathExists=/var/lib/jetstreamer/horizon_runtime_data/epoch162-twentyfirst-replay-20261130-v1/INTERFACE_54.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon_runtime_data/epoch162-twentyfirst-replay-20261130-v1/TWENTYFIRST162_FIRST_PROTECTED_TRANSACTIONS.json
+
+[Service]
+Type=oneshot
+UMask=0077
+TimeoutStartSec=35min
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon_runtime_data/epoch162-twentyfirst-replay-20261130-v1/turnover-source-v2/scripts/horizon_epoch162_split_scratch/advance_twentyfirst162.py

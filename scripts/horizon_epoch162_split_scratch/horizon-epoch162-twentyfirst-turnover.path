@@ -1,0 +1,9 @@
+[Unit]
+Description=Advance epoch 162 when the guarded package or accepted roster changes
+
+[Path]
+PathChanged=/var/lib/jetstreamer/horizon_runtime_data/epoch162-twentyfirst-replay-20261130-v1/INTERFACE_54.json
+PathChanged=/var/lib/jetstreamer/horizon_runtime_data/gent-horizon-dashboard-anza-20261127-v1/state/PROJECTION.json
+
+[Install]
+WantedBy=multi-user.target
