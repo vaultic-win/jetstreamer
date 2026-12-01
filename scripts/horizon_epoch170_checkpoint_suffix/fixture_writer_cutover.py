@@ -136,6 +136,8 @@ def scanner_evidence(audits):
 
 def exercise(staging,proposal,pre,old_dir,new_dir,operation_lock,head):
     need(not os.path.samefile('/proc/self/ns/mnt','/proc/1/ns/mnt'),'fixture needs private mounts')
+    # The manager override must never propagate back onto the saved native executable.
+    subprocess.run(['/usr/bin/mount','--make-rprivate','/'],check=True)
     root=Path(tempfile.mkdtemp(dir='/run',prefix='v82-isolated-manager-'))
     subprocess.run(['/usr/bin/mount','-t','tmpfs','-o','size=8M,noswap,exec,nodev,nosuid,mode=0700','tmpfs',str(root)],check=True)
     def bind(src,dst):
@@ -146,6 +148,7 @@ def exercise(staging,proposal,pre,old_dir,new_dir,operation_lock,head):
     ready=family/f'FAILED166_CADENCE_V{version}_READY.json'
     active=family/f'FAILED166_CADENCE_V{version}_ACTIVE.json'
     real_systemctl=Path('/usr/bin/systemctl')
+    native_stat=real_systemctl.stat()
     raw=root/'real-systemctl';raw.touch();bind(real_systemctl,raw)
     unitfiles=Path('/run/systemd/system')/(UNIT+'.d')
     clone=root/'dropins'
@@ -170,6 +173,9 @@ def exercise(staging,proposal,pre,old_dir,new_dir,operation_lock,head):
     result=None
     to_clean=[active,ready]
     try:
+        saved_stat=raw.stat()
+        need((saved_stat.st_dev,saved_stat.st_ino)==(native_stat.st_dev,native_stat.st_ino)
+             and not raw.samefile(real_systemctl),'private manager override replaced native systemctl')
         accessor=runpy.run_path(str(new_dir/f'cutover{version}.py'))
         fleet=read(Path(head['path']))
         initial=accessor['endpoints'](fleet)

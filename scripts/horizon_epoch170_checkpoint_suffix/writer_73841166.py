@@ -20,17 +20,22 @@ def build(files, owner, package, active, sealed, before):
                     newest_prior="slot73841166_prior", enroll=ENROLL)
     target, changes = next_writer(files, owner, package, active, sealed, before, ready, settings,
                                   f"    import {OLD}_status as eleventh170", "twelfth170", "eleventh")
-    if "tenth_hourly143_contract" in ready:
+    sibling_routes = [name for name in ("tenth_hourly143", "eleventh_hourly143")
+                      if name + "_contract" in ready]
+    if sibling_routes:
         helper = "eighth170_sibling143.py"
         need(files[helper][0] == Path(__file__).with_name(helper).read_bytes(),
              "different sealed inter-observation 143 reader")
         name = f"transition_v{before+1}.py"
         anchor = "    active, closed = prior.native_assignments(fleet)"
-        addition = f"""
-    import tenth_hourly143
+        addition = """
     import eighth170_sibling143
-    head = bound(max(BASE.glob("root*/ROOT_COMPLETE_OPERATIONAL_FLEET.json"), key=lambda path: path.stat().st_mtime_ns))
-    eighth170_sibling143.reconcile(fleet, head, tenth_hourly143, {ready["tenth_hourly143_contract"]!r},
+    head = bound(max(BASE.glob("root*/ROOT_COMPLETE_OPERATIONAL_FLEET.json"), key=lambda path: path.stat().st_mtime_ns))"""
+        for module in sibling_routes:
+            contract = ready[module + "_contract"]
+            addition += f"""
+    import {module}
+    eighth170_sibling143.reconcile(fleet, head, {module}, {contract!r},
                                   active, closed, checked, need)"""
         source = once(changes[name].decode(), anchor, anchor + addition)
         compile(source, name, "exec")
