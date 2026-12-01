@@ -11,12 +11,12 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import eleventh143_registration as registration
+import eleventh143_registration as eleventh
 import tenth143_compiler as compiler
 from tenth143_terminal import frozen, persist, seal
 
-BASE = registration.BASE
-need, read, save = registration.need, registration.read, registration.save
+BASE = eleventh.BASE
+need, read, save = eleventh.need, eleventh.read, eleventh.save
 TEMPLATE = dict(
     path=str(BASE.with_name("epoch143-tenth-hourly-20261130-v1")
              / "terminal-operator-v1/deployment-seal-receipt.json"),
@@ -67,9 +67,9 @@ def programs(run, registration, predecessor, ordinal, dates):
 
 def arm(run, files, registration, ordinal, source_file):
     base = registration.BASE
-    registration.intake.published_source(__file__, source_file, compiler.__file__)
+    eleventh.intake.published_source(__file__, source_file, compiler.__file__)
     repo = HERE.parents[1]
-    revision = registration.intake.shared.git(repo, "rev-parse", "HEAD").decode().strip()
+    revision = eleventh.intake.shared.git(repo, "rev-parse", "HEAD").decode().strip()
     staging = base / "terminal-deployment-source-v1"
     staging.mkdir(mode=0o700, exist_ok=True)
     need(staging.resolve(strict=True) == staging and staging.stat().st_uid == 0
@@ -107,5 +107,5 @@ def main(source, description, *, registration, template, predecessor, ordinal, d
 
 
 if __name__ == "__main__":
-    main(__file__, __doc__, registration=registration, template=TEMPLATE,
+    main(__file__, __doc__, registration=eleventh, template=TEMPLATE,
          predecessor="tenth", ordinal="eleventh", dates=("20261130", "20261201"))
