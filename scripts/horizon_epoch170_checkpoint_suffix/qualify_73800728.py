@@ -37,10 +37,14 @@ EIGHTH_RECIPE = dict(path=str(route.ROOT.with_name("epoch170-from-73814094-ram-2
                      sha256="a966073ec0b39d82762898c83a8ee2383eeb9f4bde1e356c99300859f410b521")
 NINTH_RECIPE = dict(path=str(route.ROOT.with_name("epoch170-from-73820715-ram-20261130-v1") / "static-v1/BUILD.json"),
                      sha256="63dbbfdf9da7fbe02c87f0ee252815e1248a630bd31963561aaf15144c3b91ee")
+TENTH_RECIPE = dict(path=str(route.ROOT.with_name("epoch170-from-73827564-ram-20261130-v1") / "static-v1/BUILD.json"),
+                     sha256="78ded83d07dccd7932fb9eb4847b0cf9c743cbd6aca7f9d65f1658cf1d127666")
 M = 1 << 20
 
 
 def recipe_refs():
+    if route.SLOTS[0] == 73_834_369:
+        return TENTH_RECIPE, TENTH_RECIPE
     if route.SLOTS[0] == 73_827_564:
         return NINTH_RECIPE, NINTH_RECIPE
     if route.SLOTS[0] == 73_820_715:
@@ -57,6 +61,7 @@ def recipe():
     gate, guard = read(gate_ref), read(guard_ref)
     if gate_ref == guard_ref:
         expected = {
+            TENTH_RECIPE["sha256"]: (NINTH_RECIPE, NINTH_RECIPE),
             NINTH_RECIPE["sha256"]: (EIGHTH_RECIPE, EIGHTH_RECIPE),
             EIGHTH_RECIPE["sha256"]: (SEVENTH_RECIPE, SEVENTH_RECIPE),
             SEVENTH_RECIPE["sha256"]: (COMBINED_RECIPE, COMBINED_RECIPE),
@@ -212,7 +217,7 @@ def issue(phase):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bootstrap-slot", type=int, choices=(73_800_728, 73_807_326, 73_814_094, 73_820_715, 73_827_564), default=73_800_728)
+    parser.add_argument("--bootstrap-slot", type=int, choices=(73_800_728, 73_807_326, 73_814_094, 73_820_715, 73_827_564, 73_834_369), default=73_800_728)
     parser.add_argument("phase", choices=("recipe","check","native","static","package","namespace","compile","seal-static","seal-package"))
     parser.add_argument("ticket", nargs="*")
     args = parser.parse_args()
