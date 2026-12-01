@@ -1,0 +1,10 @@
+[Unit]
+Description=Qualify the cadence and launch epoch 143’s eleventh replay
+ConditionPathExists=/var/lib/jetstreamer/horizon_runtime_data/epoch143-eleventh-hourly-20261201-v1/ELEVENTH_STATIC.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon_runtime_data/epoch143-eleventh-hourly-20261201-v1/FIRST_PROTECTED_PROGRESS.json
+
+[Service]
+Type=oneshot
+UMask=0077
+TimeoutStartSec=25min
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon_runtime_data/epoch143-eleventh-input-20261201-v1/turnover-source-v1/scripts/horizon_epoch143_ninth_parent_20261130_v1/eleventh143_advance.py

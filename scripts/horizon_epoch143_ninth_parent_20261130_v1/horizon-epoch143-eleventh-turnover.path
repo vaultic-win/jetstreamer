@@ -1,0 +1,11 @@
+[Unit]
+Description=Launch epoch 143’s eleventh replay after the node package qualifies
+Wants=horizon-epoch143-eleventh-turnover.service
+RequiresMountsFor=/home/sol /var/lib/jetstreamer/horizon_runtime_data
+
+[Path]
+PathChanged=/var/lib/jetstreamer/horizon_runtime_data/epoch143-eleventh-hourly-20261201-v1/ELEVENTH_STATIC.json
+PathChanged=/var/lib/jetstreamer/horizon_runtime_data/gent-horizon-dashboard-anza-20261127-v1/state/PROJECTION.json
+
+[Install]
+WantedBy=multi-user.target

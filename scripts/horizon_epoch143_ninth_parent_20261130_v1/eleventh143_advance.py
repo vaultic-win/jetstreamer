@@ -1,0 +1,91 @@
+"""Qualify and start epoch 143’s eleventh replay from its sealed launch package."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import eleventh143_registration as registration
+
+BASE = registration.BASE
+PYTHON = ["/usr/bin/python3", "-IB"]
+ENTRY = str(HERE / "eleventh143_registration.py")
+need, read, frozen = registration.need, registration.read, registration.frozen
+
+
+def result(command, *, last_line=False):
+    response = subprocess.check_output(command, text=True)
+    print(response, end="", flush=True)
+    return json.loads(response.strip().splitlines()[-1] if last_line else response)
+
+
+def qualification(current, revision):
+    price, owner = current[2], current[4]
+    static = frozen(registration.STATIC)
+    for path in sorted(BASE.glob("ELEVENTH_REGISTRATION_QA_*.json"), reverse=True):
+        pin = frozen(path)
+        proof = read(pin)
+        if proof["source"] != revision or proof["static"] != static or proof["writer_parent"] != owner:
+            continue
+        if price == proof["price_parent"] or (price["path"] == proof["fixture_price"]["path"]
+                and registration.signature(registration.members(price)) == proof["price_members"]):
+            return pin
+    return result([
+        "/usr/bin/systemd-run", "--quiet", "--collect", "--wait", "--pipe", "--service-type=exec",
+        f"--unit=horizon-epoch143-eleventh-registration-{time.time_ns()}.service",
+        "--property=CPUQuota=175%", "--property=MemoryMax=512M", "--property=MemorySwapMax=0",
+        "--property=TasksMax=96", "--property=PrivateMounts=yes", "--property=RuntimeMaxSec=9min",
+        "--", *PYTHON, ENTRY, "qualify",
+    ], last_line=True)
+
+
+def advance():
+    registration.intake.published_source(__file__)
+    revision = registration.revision()
+    static, _ = registration.static_inputs()
+    current = registration.shared.current()
+    key = "eleventh_hourly143_contract"
+    if key not in current[-1]:
+        proof = qualification(current, revision)
+        need(read(proof)["price"]["fits"], "epoch 143’s next guarded replay does not fit")
+        args = ["--proof", proof["path"], proof["sha256"]]
+        for mode in ("issue-price", "issue-writer"):
+            result([*PYTHON, ENTRY, mode, *args], last_line=True)
+        handoff = result([*PYTHON, ENTRY, "ready", *args], last_line=True)
+        writer = read(handoff)["package"]
+        operator = registration.sealed_member(writer, f"cutover{current[3] + 1}.py")
+        result([*PYTHON, operator["path"], "--cutover", handoff["path"]], last_line=True)
+        current = registration.shared.current()
+    price, owner, ready = current[2], current[4], current[-1]
+    need(ready[key] == static["contract"]
+         and read(frozen(Path(price["path"]).with_name("SOURCE.json")))[key] == static["contract"],
+         "active writer or capacity provider enrolled a different replay")
+    held = BASE / "HELD_OWNER.json"
+    permit = BASE / "barrier/allow"
+    if not held.exists():
+        launcher = registration.sealed_member(static["operator"], "launch_eleventh_hourly143.py")
+        values = [value for pin in (static["contract"], owner, price, static["guard"])
+                  for value in (pin["path"], pin["sha256"])]
+        result([*PYTHON, launcher["path"], *values])
+    actor = read(frozen(held))
+    need(permit.read_text() == actor["producer_invocation_id"] and actor["contract"] == static["contract"],
+         "the next replay has no permit for its exact guarded invocation")
+    progress = BASE / "FIRST_PROTECTED_PROGRESS.json"
+    listener = "horizon-epoch143-eleventh-first-progress"
+    if not progress.exists() and subprocess.run(["systemctl", "is-active", "--quiet", listener + ".path"]).returncode:
+        capture = registration.sealed_member(static["operator"], "capture_eleventh_hourly143.py")
+        subprocess.run(["systemd-run", "--quiet", "--unit=" + listener, "--service-type=oneshot",
+                        "--path-property=PathChanged=" + str(BASE / "guard-receipts"),
+                        "--property=ConditionPathExists=!" + str(progress),
+                        "--property=TimeoutStartSec=30s", "--", *PYTHON, capture["path"]], check=True)
+    return dict(invocation=actor["producer_invocation_id"], permit=frozen(permit), first_progress_pending=not progress.exists())
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    need(os.geteuid() == 0 and __debug__, "use the verified checkpoint controller")
+    print(json.dumps(advance(), sort_keys=True), flush=True)
