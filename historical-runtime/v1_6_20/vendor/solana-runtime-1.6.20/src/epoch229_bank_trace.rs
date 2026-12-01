@@ -13,7 +13,7 @@ pub(crate) fn directory(slot: Slot) -> Option<PathBuf> {
             env::var_os("JETSTREAMER_EPOCH229_BANK_TRACE_DIR").map(PathBuf::from)
         }
         LAST_MATCHED_VOTE_SLOT | MISMATCH_VOTE_PARENT | FOLLOWUP_PRIOR | FOLLOWUP_PARENT
-            if trace_following_vote() =>
+        | FOURTH_PRIOR | FOURTH_PARENT if trace_following_vote() =>
         {
             env::var_os("JETSTREAMER_EPOCH229_BANK_TRACE_DIR").map(PathBuf::from)
         }
@@ -27,6 +27,9 @@ const MISMATCH_VOTE_SLOT: Slot = 98_940_330;
 const FOLLOWUP_PRIOR: Slot = 98_941_807;
 const FOLLOWUP_PARENT: Slot = 98_941_808;
 const FOLLOWUP_VOTE: Slot = 98_941_809;
+const FOURTH_PRIOR: Slot = 98_944_217;
+const FOURTH_PARENT: Slot = 98_944_218;
+const FOURTH_VOTE: Slot = 98_944_219;
 
 fn trace_following_vote() -> bool {
     env::var_os("JETSTREAMER_EPOCH229_FROZEN_BANK_TRACE").as_deref()
@@ -38,6 +41,7 @@ pub(crate) fn bank_hash_enabled(slot: Slot) -> bool {
         || (matches!(
             slot,
             LAST_MATCHED_VOTE_SLOT | MISMATCH_VOTE_PARENT | FOLLOWUP_PRIOR | FOLLOWUP_PARENT
+                | FOURTH_PRIOR | FOURTH_PARENT
         ) && trace_following_vote())
 }
 
@@ -45,6 +49,7 @@ pub(crate) fn record_slot_hashes(slot: Slot, slot_hashes: &SlotHashes) {
     let (prior, parent) = match slot {
         MISMATCH_VOTE_SLOT => (LAST_MATCHED_VOTE_SLOT, MISMATCH_VOTE_PARENT),
         FOLLOWUP_VOTE => (FOLLOWUP_PRIOR, FOLLOWUP_PARENT),
+        FOURTH_VOTE => (FOURTH_PRIOR, FOURTH_PARENT),
         _ => return,
     };
     if trace_following_vote() {

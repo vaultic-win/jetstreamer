@@ -12,8 +12,15 @@ pub const LATER_WIRE: &[u8; 415] = include_bytes!("../../../../fixtures/epoch229
 pub const THIRD_SLOT: u64 = 98_941_808;
 pub const THIRD_WIRE: &[u8; 415] = include_bytes!("../../../../fixtures/epoch229-98941808-tx1520.bin");
 
-pub const SIGNED_MESSAGES: [(u64, &[u8; 415]); 3] =
-    [(SLOT, WIRE), (LATER_SLOT, LATER_WIRE), (THIRD_SLOT, THIRD_WIRE)];
+pub const FOURTH_SLOT: u64 = 98_944_218;
+pub const FOURTH_WIRE: &[u8; 415] = include_bytes!("../../../../fixtures/epoch229-98944218-tx730.bin");
+
+pub const SIGNED_MESSAGES: [(u64, &[u8; 415]); 4] = [
+    (SLOT, WIRE),
+    (LATER_SLOT, LATER_WIRE),
+    (THIRD_SLOT, THIRD_WIRE),
+    (FOURTH_SLOT, FOURTH_WIRE),
+];
 const TOKEN_INDEX: usize = 3;
 
 mod token {
