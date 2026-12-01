@@ -59,23 +59,32 @@ def register(plan):
     launch, row = registration()
     if launch is None:
         return
-    assert UNIT not in plan["tracked_units"] and not any(item["unit"] == UNIT for item in plan["diagnostics"])
-    plan["tracked_units"].append(UNIT)
+    claim = dict(epoch=229, unit=UNIT, invocation_id=row["invocation_id"],
+                 scratch_path=str(ROOT), launch_receipt=launch)
+    existing = [item for item in plan["diagnostics"] if item["unit"] == UNIT]
+    assert not existing or existing == [claim]
+    if UNIT not in plan["tracked_units"]:
+        plan["tracked_units"].append(UNIT)
     gate = plan["gates"]["229"]
-    gate["evidence"].extend((launch, row["admission"], row["active_guard"]))
+    for reference in (launch, row["admission"], row["active_guard"]):
+        if reference not in gate["evidence"]:
+            gate["evidence"].append(reference)
     gate["next_action"] = "Measure protected replay to the private accounts checkpoint at 98,940,235."
     path = STATE / "terminal.json"
     if path.is_file():
         terminal = ref(path)
         closed = bound(terminal)
         assert closed["launch"] == launch and closed["guard_drained"]
-        gate["evidence"].append(terminal)
+        if terminal not in gate["evidence"]:
+            gate["evidence"].append(terminal)
+        if existing:
+            plan["diagnostics"].remove(claim)
         gate["next_action"] = closed["next_action"]
         if closed["exit_status"] != 0:
             gate["state"] = "failed-needs-repair"
         return
-    plan["diagnostics"].append(dict(epoch=229, unit=UNIT, invocation_id=row["invocation_id"],
-                                    scratch_path=str(ROOT), launch_receipt=launch))
+    if not existing:
+        plan["diagnostics"].append(claim)
 
 
 def owns(row):
@@ -84,6 +93,21 @@ def owns(row):
     assert row["phase"] == "diagnostic-qualification" and row["epoch"] == 229
     assert row["ordinary_replay_claim"] is False
     return True
+
+
+def observer_image(previous, config):
+    if not any(row.get("append_log") and row["range"] == "227-227"
+               for row in config["diagnostic_replays"]):
+        return previous
+    from ordinary249.delivery248 import bound, ref
+    from publication_handoff import checked_image
+
+    record = bound(ref(RELEASE))
+    observer = record.get("append_log_observer")
+    if observer is None or str(previous) != observer["predecessor"]["path"]:
+        return previous
+    assert checked_image(observer["predecessor"]) == str(previous)
+    return Path(checked_image(observer["candidate"]))
 
 
 def render(base):
@@ -123,6 +147,9 @@ def render(base):
     assert demotion_status["native_binding"] == sealed_226_file(binding_script)
     cmd = [sys.executable, "-B", demotion229.__file__,
 """)
+    assert code.count("[observe_image(),config['path']") == 2
+    code = code.replace("[observe_image(),config['path']",
+                        "[demotion229.observer_image(observe_image(), cfg),config['path']")
     compile(code, "cycle-epoch229-hourly-demotion-v1.py", "exec")
     return code.encode()
 
