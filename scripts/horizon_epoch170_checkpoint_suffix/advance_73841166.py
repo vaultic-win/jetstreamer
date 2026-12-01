@@ -77,10 +77,13 @@ def advance():
         need(reference(cutover)["sha256"] == member["sha256"], "changed staged cutover")
         subprocess.run([*PYTHON, str(cutover), "--cutover", proposal_ref["path"]], check=True)
     operator = reference(package_dir / "deployment-seal-receipt.json")
+    members = {row["name"]: row["sha256"] for row in read(operator)["members"]}
+    dispatch = package_dir / "continuation_dispatch.py"
     progress = package_dir / "continuation_progress.py"
-    entry, = (row for row in read(operator)["members"] if row["name"] == progress.name)
-    need(reference(progress)["sha256"] == entry["sha256"], "changed guarded continuation operator")
-    return command(*PYTHON, str(progress), "advance")
+    for path in (dispatch, progress):
+        need(reference(path)["sha256"] == members[path.name], "changed guarded continuation operator")
+    command(*PYTHON, str(dispatch), "advance")
+    return command(*PYTHON, str(progress), "observe")
 
 
 if __name__ == "__main__":
