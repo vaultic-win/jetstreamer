@@ -13,8 +13,8 @@ from following_prepare import git, need
 
 REV = "2b46eeaa6ca5c095ebcc6f67a1e0c1fc78fdb267"
 SOURCE = intake.P / "source-native"
-STAGE = intake.ROOT / "input-operator-v1"
-INPUT_SEAL = "7e6a0d3f543d0eef4c1ab02e4f626cefb59dcd20d9a16124fee4b134fc92601a"
+STAGE = intake.ROOT / "input-operator-v2"
+INPUT_SEAL = "e1947b3c02e20bc23f3d93fb69f499332ed3848c67d9a884b7d5c8621ec45826"
 PAIR = "ffa0125efc5c8a015c8aff38bccb4cf054503133d4da09f348f79f62c9067ed3"
 CUSTODY = "e10bc219feeed7fa5744a8e9ce880ab79867e2f068296be583d4e0c58f612226"
 PREVIOUS_NATIVE = "ae7712b51000caef1d2155bbb501697c3d61937789ece9e83bf1b7e58db78234"
