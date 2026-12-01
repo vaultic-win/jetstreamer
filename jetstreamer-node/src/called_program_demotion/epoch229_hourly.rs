@@ -30,7 +30,7 @@ pub(super) const BOOT_WRITE_VERSION: u64 = 114_679_923_454;
 pub(super) const TERMINAL_ACCOUNTS: &str = "8DCd6h35NwJKhbAMuXSWAHMNHRPEcgLo2LSoUtECS6oT";
 #[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
 pub(super) const RUN_ROOT: &str =
-    "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-compact-transaction-demotion-98941808-candidate-v1";
+    "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-compact-transaction-demotion-98944218-candidate-v1";
 #[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
 pub(super) const OUTPUT: &str = "epoch-229-98939267-98947808.jet";
 #[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
