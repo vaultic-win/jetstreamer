@@ -39,7 +39,8 @@ unique epoch numbers in the inclusive range. Supply forecast times from the reco
 status reports, and the measured range landing rate when available. All timestamps include
 a UTC offset. For a lane, `through` is the terminal slot reported by the worker and
 `progress_last` is the admitted terminal slot. Use `work` values `Interval replay` and
-`Full epoch replay` for those two replay scopes. Use `null` for an unknown slot, ETA or runtime.
+`Full epoch replay` for those two replay scopes. Use `null` for a missing source value. The
+renderer supplies labeled estimates for missing landing times and progress.
 For a byte-based phase, supply `completed_bytes` and `total_bytes`. Disk values are bytes
 from the same filesystem observation. Publish the document rendered from the server’s latest accepted sample.
 
@@ -94,9 +95,12 @@ from the same filesystem observation. Publish the document rendered from the ser
   remaining phases, then a planning estimate based on recorded progress or a comparable run.
   Use the documented baseline when the lane has no usable rate or comparable run. Label the
   estimate and show its basis. Apply the same fallback to the forecast for tracked lanes.
-  Keep the estimate separate from the evidence for the badge. A missing current slot reads
-  **Unobserved**. Include running verification and readback with comparable counters and
-  their observation time when it differs from the fleet sample.
+  Keep the estimate separate from the evidence for the badge. When the current slot is missing
+  and the admitted replay start is known, show its bootstrap position as an approximate slot,
+  with the source in its label. Otherwise omit the slot row. Include running verification and
+  readback with comparable counters and their observation time when it differs from the fleet
+  sample. When there is no measured range landing rate, estimate the range finish using the
+  72-hour per-epoch baseline and the replay-lane target. Label the resulting planning rate.
   Show **Epoch progress** as a headline number. Under it, show two labeled progress bars,
   **Replay** and **Verification**, each with its own measured percentage. Each bar uses
   that phase’s own completed units and total. An evidenced unstarted phase reads 0%.
@@ -137,7 +141,7 @@ from the same filesystem observation. Publish the document rendered from the ser
   the observation. Include bootstrap/hold time while the producer owns a lane and exclude
   unoccupied gaps, build queues and separate verification. Supply `lane_occupied_seconds`
   and `lane_occupied_partial` (false only with complete history). Show a lower bound when only some intervals are evidenced,
-  and Unmeasured when there is no measurement.
+  and omit the time when there is no measurement.
   Bind `started_at` to the producer invocation executing at `sampled_at`. The card displays
   its New York local start and calculates **This run** from those timestamps. A new checkpoint worker
   gets its own start. Clear the previous run’s runtime when it finishes and update the card

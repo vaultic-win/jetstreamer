@@ -289,7 +289,9 @@ progress, and separate replay and verification bars. Use green **Progressing** f
 recent generation or verification on the same live invocation, red **Stalled** when advance
 is zero or unmeasured or a prerequisite is pending, and yellow **Repairing** while development
 is underway to resume. Count only replay with measured advance toward Active lanes. Refresh
-every field at the sample time. Show an unknown archive ETA as **No estimate**.
+every field at the sample time. Give every tracked epoch a labeled best estimate of progress and
+verified landing time, including during stalls and repairs. Use the planning baseline when
+current measurements and comparable runs are unavailable.
 Display times in New York local time with AM/PM. The [publishing procedure](references/dashboard-status.md#per-server-gent-dashboard)
 covers the collector inputs, first publication, unattended updates, readback and Refresh.
 

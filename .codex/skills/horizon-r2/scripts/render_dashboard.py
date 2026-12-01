@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 import sys
 
 NEW_YORK = ZoneInfo("America/New_York")
+PLANNING_SECONDS_PER_EPOCH = 72 * 3600
 TEMPLATE = Path(__file__).resolve().parent.parent / "assets" / "dashboard-template.html"
 LANE_STATES = {
     "Progressing": "Progressing",
@@ -209,7 +210,7 @@ def run_timing(lane, sample):
     else:
         elapsed = lane.get("elapsed_seconds")
         if elapsed is None:
-            return '<span class="running">Runtime unmeasured</span>'
+            return ""
         if type(elapsed) is not int or elapsed < 0:
             raise ValueError("Invalid sampled lane runtime")
         started = sample - timedelta(seconds=elapsed)
@@ -277,7 +278,7 @@ def lane_eta(lane, sample):
         remaining = age * (1 - fraction) / fraction
         basis = "Extrapolated from recorded lane time and estimated epoch progress"
     else:
-        remaining = 72 * 3600 * (1 - fraction)
+        remaining = PLANNING_SECONDS_PER_EPOCH * (1 - fraction)
         basis = "Planning estimate from a 72-hour baseline and estimated epoch progress"
     return sample + timedelta(seconds=max(3600, int(remaining))), basis + " · minimum one hour"
 
@@ -286,9 +287,13 @@ def lane_card(lane, sample, status=None):
     epoch = int(lane["epoch"])
     state, advance, finding = status or lane_status(lane)
     slot_number = lane["slot"]
-    slot = f"{slot_number:,}" if type(slot_number) is int else "Unobserved"
+    slot = f"{slot_number:,}" if type(slot_number) is int else ""
     if advance is not None:
         slot += f' <span title="Slots advanced this sample">· +{advance:,}</span>'
+    if not slot and type(lane.get("progress_first")) is int:
+        bootstrap = lane["progress_first"] - 1
+        slot = f'<span title="Estimated from the admitted replay start">≈ {bootstrap:,}</span>'
+    slot_row = f"<dt>Slot</dt><dd>{slot}</dd>" if slot else ""
     landing, basis = lane_eta(lane, sample)
     eta = when(landing)
     if basis:
@@ -315,7 +320,7 @@ def lane_card(lane, sample, status=None):
 {lane_time(lane)}
 {epoch_progress_track(lane)}
 {phase_progress_row(lane)}{attention}</div>
-<dl><dt>Slot</dt><dd>{slot}</dd><dt>Archive ETA</dt><dd>{eta}</dd></dl></article>'''
+<dl>{slot_row}<dt>Archive ETA</dt><dd>{eta}</dd></dl></article>'''
 
 
 def relative_duration(seconds):
@@ -585,15 +590,20 @@ def render(data):
         raise ValueError("Invalid range landing rate")
     if ready == total:
         eta, rate = "Complete", "All epochs published"
-    elif pace and pairs:
-        finish = stamp(pairs[-1]["landed_at"]) + timedelta(days=(total-ready)/pace)
+    else:
+        measured = bool(pace and pairs)
+        if measured:
+            finish = stamp(pairs[-1]["landed_at"]) + timedelta(days=(total-ready)/pace)
+        else:
+            pace = 86400 * expected / PLANNING_SECONDS_PER_EPOCH
+            finish = sample + timedelta(days=(total-ready)/pace)
         local = finish.astimezone(NEW_YORK)
         eta = when(finish, day(local)) + f' <span>{clock(local)}</span>'
-        rate = f"{pace:.2f} epochs/day · {total-ready} remaining"
+        if not measured:
+            eta = f'<span title="Planning estimate using 72 hours per epoch and the replay-lane target">≈ {eta}</span>'
+        rate = f"{'' if measured else '≈ '}{pace:.2f} epochs/day · {total-ready} remaining"
         if finish < sample:
             rate += " · forecast elapsed"
-    else:
-        eta, rate = "No estimate", f"{total-ready} remaining"
     primary, separator, secondary = rate.partition(" · ")
     rate_html = escape(primary)
     if separator:

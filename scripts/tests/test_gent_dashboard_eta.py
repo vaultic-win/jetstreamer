@@ -202,7 +202,8 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         html = RENDERER.lane_card(lane, self.sample)
         self.assertIn("Replay estimated from the bootstrap position", html)
         self.assertIn("<span>Epoch progress</span><span>≈45%</span>", html)
-        self.assertIn("<dt>Slot</dt><dd>Unobserved</dd>", html)
+        self.assertIn(f'title="Estimated from the admitted replay start">≈ {first + 215_999:,}', html)
+        self.assertNotIn("Slots advanced this sample", html)
         self.assertIn('class="state stalled">Stalled', html)
         self.assertGreater(RENDERER.lane_eta(lane, self.sample)[0], self.sample)
 
@@ -274,3 +275,5 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.assertIn('class="state repairing">Repairing', html)
         self.assertIn("Waiting for scratch space", html)
         self.assertIn("Repairing a replay regression", html)
+        self.assertIn("Planning estimate using 72 hours per epoch and the replay-lane target", html)
+        self.assertNotIn("Runtime unmeasured", html)
