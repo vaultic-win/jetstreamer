@@ -19,6 +19,7 @@ from twelfth162_operator import BASE, UNIT, EXTRA
 from eleventh162_operator import merged_source
 from twelfth162_scope import TWELFTH
 from twelfth162_read import PACKET
+from twelfth162_inputs import compiler_disk as physical_floor
 PRIOR, IID = TWELFTH.predecessor, TWELFTH.invocation
 PKG = BASE / "operator-54-v1"
 STATIC = BASE / "static-proof-v1/NATIVE_GUARD_VALIDATED.json"
@@ -32,13 +33,6 @@ PRIOR_INDEXES = dict(path=str(PRIOR / "HELD_INDEX_ACCESS.json"),
 RUNTIME = BASE.parent
 COMMON = RUNTIME / "epoch169-from-73293577-20261129-v1/input-operator-v1/stage.py"
 LOCK = Path("/run/horizon-epoch171-to136-g1.operation.lock")
-
-
-def physical_floor(api, directory, roster):
-    source = RUNTIME / "epoch143-fifth-hourly-20261129-v1/parent-operator-v6/compiler_funding.py"
-    need(reference(source)["sha256"] == "c8f3d27737acfeee31efbe35c1a71ce87808575a574cab677ad7461ff184134f",
-         "different qualified physical ledger")
-    return runpy.run_path(str(source))["compiler_disk"](api, directory, roster)
 
 
 def funding(api, info, ram, cpu):

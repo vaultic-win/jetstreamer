@@ -1,8 +1,10 @@
 """Bind the next private epoch 170 replay to the collected checkpoint at 73,841,166."""
 import runpy
+import os
 
 import hourly170_from_73834369 as prior
 import prepare_73841166_bootstrap as restore
+from installed_physical import compiler_disk
 from following_prepare import need, read, reference
 
 PREVIOUS = restore.reader.ROOT
@@ -73,10 +75,22 @@ def guard_fixture(source):
     return prior.shared.guard_fixture(source, input_ref(), IID)
 
 
+def disk_headroom(whole):
+    root = ROOT.parent
+    need(root.stat().st_dev == Path("/home/sol").stat().st_dev, "different evidence filesystem")
+    physical = compiler_disk({"need": need, "ref": reference, "read": read},
+                             Path(whole["package"]["path"]).parent, whole)
+    fs = os.statvfs(root)
+    available = min(whole["available_home"], fs.f_bavail * fs.f_frsize)
+    required = physical["required"] + whole["closed_167_suballocations"]["checksum_read"]["home_evidence_bytes"]
+    return dict(available=available, required_floor=required, margin=available-required, physical=physical)
+
+
 def workerless_capacity(memory, home):
     need(reference(restore.CONTROL)["sha256"] == restore.CONTROL_SHA, "different fleet reader")
     api = runpy.run_path(str(restore.CONTROL))
     whole, parents = api["shared"]()
     closure = read(input_ref())["predecessor"]
     lane = restore.booking(whole, closure["bindings"], closure)
-    return prior.shared.physical_capacity(api, whole, parents, lane, closure, lane["intent"], memory, home)
+    return prior.shared.physical_capacity(dict(api, disk_headroom=disk_headroom), whole, parents,
+                                          lane, closure, lane["intent"], memory, home)

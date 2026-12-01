@@ -13,6 +13,7 @@ from eleventh162_bootstrap_operator import run as bootstrap
 from eleventh162_source import CheckpointInterval, RT, bind_previous, inputs, save, verified_inputs
 from eleventh162_terminal_operator import book
 from tenth162_terminal_operator import CAP, MIB, funding
+from installed_physical import compiler_disk
 
 PREVIOUS = RT / "epoch162-eleventh-replay-20261130-v1"
 STREAM_SEAL = "5ca35bc27920b44dbe06cdb110ccaa0b5f8018da65af38e95735b426106494b7"
@@ -35,10 +36,7 @@ def input_funding(api, packet, *, previous, invocation):
     (_, provider), (_, writer) = api["current"]()
     api["need"](roster["package"] == api["package"](provider) and roster["writer"] == api["ref"](writer),
                 "shared roster changed before physical comparison")
-    source = RT / "epoch143-fifth-hourly-20261129-v1/parent-operator-v6/compiler_funding.py"
-    api["need"](api["ref"](source)["sha256"] == "c8f3d27737acfeee31efbe35c1a71ce87808575a574cab677ad7461ff184134f",
-                "different installed physical model")
-    physical = runpy.run_path(str(source))["compiler_disk"](api, provider, roster)
+    physical = compiler_disk(api, provider, roster)
     disk = os.statvfs("/home/sol")
     available = min(roster["available_home"], disk.f_bavail * disk.f_frsize)
     margins = dict(quote["margins"], home=available - physical["required"] - 82*MIB - CAP["home"])
