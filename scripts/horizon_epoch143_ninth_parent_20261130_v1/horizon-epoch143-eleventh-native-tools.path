@@ -1,0 +1,11 @@
+[Unit]
+Description=Qualify epoch 143’s eleventh gate and guard after verified restore
+Wants=horizon-epoch143-eleventh-native-tools.service
+RequiresMountsFor=/home/sol /var/lib/jetstreamer/horizon_runtime_data
+
+[Path]
+PathChanged=/var/lib/jetstreamer/horizon_runtime_data/epoch143-eleventh-input-20261201-v1/VERIFIED_BOOTSTRAP.json
+PathChanged=/var/lib/jetstreamer/horizon_runtime_data/gent-horizon-dashboard-anza-20261127-v1/state/PROJECTION.json
+
+[Install]
+WantedBy=multi-user.target
