@@ -7,7 +7,9 @@ import os
 from pathlib import Path
 import runpy
 import subprocess
+import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import thirteenth143_provider as enrollment
 
 prior, shared = enrollment.prior, enrollment.shared
