@@ -968,6 +968,9 @@ fn window266_scope(command: &str) -> Result<&'static window266::Window> {
         "capture-window115034707-extension-exit"
         | "collect-window115034707-extension-terminal"
         | "finish-window115034707-extension-terminal" => Ok(&window266::EXTENSION_115034707),
+        "capture-window115040225-extension-exit"
+        | "collect-window115040225-extension-terminal"
+        | "finish-window115040225-extension-terminal" => Ok(&window266::EXTENSION_115040225),
         _ => bail!("unsupported epoch 266 terminal command"),
     }
 }
@@ -998,6 +1001,10 @@ pub(super) fn close_extension115028054(launch_sha: &str) -> Result<Value> {
 
 pub(super) fn close_extension115034707(launch_sha: &str) -> Result<Value> {
     window266::close_retained_window(&window266::EXTENSION_115034707, launch_sha)
+}
+
+pub(super) fn close_extension115040225(launch_sha: &str) -> Result<Value> {
+    window266::close_retained_window(&window266::EXTENSION_115040225, launch_sha)
 }
 
 fn hourly_271_scope(command: &str) -> Result<&'static hourly271::Replay> {
