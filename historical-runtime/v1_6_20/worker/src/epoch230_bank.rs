@@ -219,7 +219,7 @@ fn later_hourly_demotion_preserves_the_exact_signed_message_and_other_locks() {
     use crate::epoch229_profile::find_hourly_transaction;
     use solana_sdk::message::epoch229_hourly_demotion::{
         with_signed_message, FIFTH_SLOT, FIFTH_WIRE, FOURTH_SLOT, FOURTH_WIRE, LATER_SLOT, LATER_WIRE, SLOT, THIRD_SLOT,
-        THIRD_WIRE,
+        SIXTH_SLOT, SIXTH_WIRE, THIRD_WIRE,
     };
 
     for &(slot, expected_wire, signature) in &[
@@ -242,6 +242,11 @@ fn later_hourly_demotion_preserves_the_exact_signed_message_and_other_locks() {
             FIFTH_SLOT,
             FIFTH_WIRE,
             "59gcTszdiDQNe5J1f2ZMCcDSSWTxdz5SQYETk8K9Ah6Uu9JKfaSoe9YHJk2ZGsS1AEUax1j8bFK2tX2RiMN9dXPP",
+        ),
+        (
+            SIXTH_SLOT,
+            SIXTH_WIRE,
+            "5Mso7XhTg14Uj5DCzWtxRFgEgtNib62dhxaCQcJe6jT3PKociP82d1jXm1uWUcsbaHgfkCKk4hFuA5Fr4sXMFKdd",
         ),
     ] {
         let wire = expected_wire.to_vec();
