@@ -1,0 +1,12 @@
+[Unit]
+Description=Stage epoch 143’s eleventh replay when node build %i qualifies
+Wants=horizon-epoch143-eleventh-stage@%i.service
+RequiresMountsFor=/home/sol /var/lib/jetstreamer/horizon_runtime_data
+
+[Path]
+PathChanged=/var/lib/jetstreamer/horizon_runtime_data/epoch143-eleventh-input-20261201-v1/parent-build-v1/attempt-%i/NATIVE_EXIT.json
+PathChanged=/var/lib/jetstreamer/horizon_runtime_data/gent-horizon-dashboard-anza-20261127-v1/state/PROJECTION.json
+Unit=horizon-epoch143-eleventh-stage@%i.service
+
+[Install]
+WantedBy=multi-user.target

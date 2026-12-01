@@ -1,0 +1,10 @@
+[Unit]
+Description=Seal epoch 143’s eleventh replay from node build %i
+ConditionPathExists=/var/lib/jetstreamer/horizon_runtime_data/epoch143-eleventh-input-20261201-v1/parent-build-v1/attempt-%i/NATIVE_EXIT.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon_runtime_data/epoch143-eleventh-hourly-20261201-v1/ELEVENTH_STATIC.json
+
+[Service]
+Type=oneshot
+UMask=0077
+TimeoutStartSec=10min
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon_runtime_data/epoch143-eleventh-input-20261201-v1/stage-source-v1/scripts/horizon_epoch143_ninth_parent_20261130_v1/eleventh143_stage.py /var/lib/jetstreamer/horizon_runtime_data/epoch143-eleventh-input-20261201-v1/parent-build-v1/attempt-%i/NATIVE_EXIT.json
