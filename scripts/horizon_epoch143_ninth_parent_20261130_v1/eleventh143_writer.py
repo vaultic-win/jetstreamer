@@ -40,11 +40,15 @@ def reader(body, contract):
     return source
 
 
-def transition(version, owner, active, ready, static):
+def transition_source():
     template = Path(shared_writer.__file__).with_name("sixth143_transition.py").read_text()
     ninth = previous.prior
     source = ninth.prior.advance(ninth.prior.prior.advance(template))
-    source = advance(previous.advance(ninth.advance(source)))
+    return advance(previous.advance(ninth.advance(source)))
+
+
+def transition(version, owner, active, ready, static):
+    source = transition_source()
     source = one(source, "(61_818_362, 61_818_363, 61_819_933)", f"({FIRST - 1:_}, {FIRST:_}, {LAST:_})")
     source = one(source, "import transition_v125 as prior", f"import transition_v{version} as prior")
     source = source.replace("V125_", f"V{version}_")

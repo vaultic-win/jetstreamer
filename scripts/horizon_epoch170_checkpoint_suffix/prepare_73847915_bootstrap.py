@@ -20,6 +20,7 @@ PAIR = dict(path=str(PRIVATE / "NEXT_CHECKPOINT_INPUTS.json"),
 CONTROL = reader.ROOT.with_name("epoch170-from-73827564-ram-20261130-v1") / "reader-control-v1/custody.py"
 CONTROL_SHA = "650a18f328528383857b403747160bb31a40f6c9b53cee67fdd5e3913ba2a51f"
 KEY = "hourly170_from_73841166_accounting"
+LOCK = restore.LOCK
 
 
 def sources():
