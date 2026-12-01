@@ -26,7 +26,9 @@ RECENT162 = ("twentysecond", "twentyfirst", "twentieth", "nineteenth", "eighteen
 
 
 def registrations(contract):
-    if getattr(contract, "after_73410088", False):
+    if getattr(contract, "after_73417069", False):
+        import registered169_after_73417069 as current
+    elif getattr(contract, "after_73410088", False):
         import registered169_after_73410088 as current
     elif getattr(contract, "after_73403037", False):
         import registered169_after_73403037 as current
