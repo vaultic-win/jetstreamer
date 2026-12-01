@@ -13,6 +13,13 @@ from production_quote import PROFILE, PROFILE_SHA, GUARD_QA, GUARD_QA_SHA
 
 ADDED = ("aggregate_entry.py", "guarded_fixture.py", "production_profile.py", "production_account.py",
          "production_launch.py", "production_quote.py")
+GUARD_FLOOR = '''    owner147 = runpy.run_path(str(Path(__file__).with_name("production_account.py")))["guarded_owner"]()
+    if owner147:
+        guards[owner147["unit"]] = core.bound(owner147["guard_plan"])'''
+GUARD_FLOOR_BOUND = '''    entry147 = runpy.run_path(str(Path(__file__).with_name("production_account.py")))
+    owner147 = entry147["guarded_owner"]()
+    if owner147:
+        guards[owner147["unit"]] = entry147["guarded_plan"](owner147)'''
 
 
 def package(receipt):
@@ -114,10 +121,7 @@ def derive(files, parent, revision):
         native[147] = dict(Id=owner147["unit"], InvocationID=owner147["invocation_id"])
 ''' + marker)
     marker = '    guards = {unit: core.bound(ref) for unit, ref in raw["joint"]["guard_samples"].items()}'
-    replace("price143_floor_retry.py", marker, marker + '''
-    owner147 = runpy.run_path(str(Path(__file__).with_name("production_account.py")))["guarded_owner"]()
-    if owner147:
-        guards[owner147["unit"]] = core.bound(owner147["guard_plan"])''')
+    replace("price143_floor_retry.py", marker, marker + "\n" + GUARD_FLOOR_BOUND)
     marker = "    native_minimum = inventory['minimum']"
     replace("physical170_price.py", marker, '''    import runpy
     runpy.run_path(str(Path(__file__).with_name("production_account.py")))["physical"](auxiliaries, lanes)
@@ -151,6 +155,33 @@ def repair_census(files, parent, revision):
     out["successor_price.py"] = include_guarded_census(body.decode()).encode(), mode
     propagate_member_hashes(original, out)
     ledger.update(prior_shared_price=parent, revision=revision, production147_census_revision=revision)
+    out["SOURCE.json"] = (json.dumps(ledger, sort_keys=True, indent=2) + "\n").encode(), 0o444
+    for name, (body, _) in out.items():
+        if name.endswith(".py"):
+            compile(body, str(destination / name), "exec")
+    return destination, out
+
+
+def repair_guard_floor(files, parent, revision):
+    root = Path(parent["path"]).parent
+    version = int(re.fullmatch(r"issued-price-v([1-9][0-9]*)", root.name)[1])
+    destination = root.with_name(f"issued-price-v{version + 1}")
+    ledger = json.loads(files["SOURCE.json"][0])
+    need(ledger.get("production147_profile") == dict(path=str(PROFILE), sha256=PROFILE_SHA)
+         and "production147_census_revision" in ledger and "production147_guard_floor_revision" not in ledger,
+         "different enrolled epoch 147 guard floor parent")
+    original = {name: data for name, (data, _) in files.items() if name.endswith(".py")}
+    out = {name: (data.replace(bytes(root), bytes(destination)) if name.endswith(".py") else data, mode)
+           for name, (data, mode) in files.items() if name != "SHA256SUMS"}
+    body, mode = out["price143_floor_retry.py"]
+    out["price143_floor_retry.py"] = once(body.decode(), GUARD_FLOOR, GUARD_FLOOR_BOUND).encode(), mode
+    account, mode = out["production_account.py"]
+    updated = (HERE / "production_account.py").read_bytes()
+    need(b"def guarded_plan(" not in account and b"def guarded_plan(" in updated,
+         "different epoch 147 accounting transition")
+    out["production_account.py"] = updated, mode
+    propagate_member_hashes(original, out)
+    ledger.update(prior_shared_price=parent, revision=revision, production147_guard_floor_revision=revision)
     out["SOURCE.json"] = (json.dumps(ledger, sort_keys=True, indent=2) + "\n").encode(), 0o444
     for name, (body, _) in out.items():
         if name.endswith(".py"):

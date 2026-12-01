@@ -1,10 +1,11 @@
 """Apply the single epoch 147 allocation to the incumbent provider's physical and complete rosters."""
 from pathlib import Path
+import stat
 import sys
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from production_launch import HELD, PROFILE_REF, GUARD_QA_REF, active_observer
+from production_launch import DATA, HELD, PROFILE_REF, GUARD_QA_REF, active_observer
 from production_profile import CONTROL_CAP, GUARD_CPU, GUARD_MEMORY, PRODUCER_CPU, WORKER_MEMORY, WORKSPACE_CAP, UNIT
 from following_prepare import need, read, reference
 
@@ -24,6 +25,22 @@ def guarded_owner():
          and actor["invocation"] == assignment["expected_producer_invocation_id"], "different 147 observer assignment")
     return dict(unit=UNIT, invocation_id=actor["invocation"], pid=actor["pid"], phase="released",
                 held=held, guard_plan=document["guard_plan"])
+
+
+def guarded_plan(owner):
+    path = DATA / "GUARD_PLAN.json"
+    pin = owner["guard_plan"]
+    need(pin["path"] == str(path) and path.resolve(strict=True) == path,
+         "different epoch 147 guard path")
+    metadata = path.stat()
+    need(stat.S_ISREG(metadata.st_mode) and metadata.st_uid == 0
+         and not metadata.st_mode & 0o222 and metadata.st_size <= 65536,
+         "untrusted epoch 147 guard plan")
+    plan = read(pin)
+    need(plan["unit"] == owner["unit"] == UNIT and plan["invocation_id"] == owner["invocation_id"]
+         and type(plan["minimum_free_bytes"]) is int and plan["minimum_free_bytes"] > 0
+         and owner == guarded_owner(), "different live epoch 147 guard plan")
+    return plan
 
 
 def declared(native, rows, owner):

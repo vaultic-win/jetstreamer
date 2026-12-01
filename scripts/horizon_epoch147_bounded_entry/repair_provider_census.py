@@ -16,7 +16,7 @@ import qualify_enrollment as qa
 from following_prepare import git, need, read, reference, save
 from production_launch import DATA, LOCK, active_observer
 from production_quote import current
-from registration_provider import package, repair_census
+from registration_provider import package, repair_census, repair_guard_floor
 
 SCHEMA = "horizon-147-guarded-provider-census-repair-v1"
 
@@ -25,12 +25,13 @@ def revision():
     repo = HERE.parents[1]
     head = git(repo, "rev-parse", "HEAD").decode().strip()
     git(repo, "merge-base", "--is-ancestor", head, "origin/account-updates")
-    for path in (Path(__file__).resolve(), HERE / "registration_provider.py", HERE / "qualify_enrollment.py"):
+    for path in (Path(__file__).resolve(), HERE / "registration_provider.py", HERE / "qualify_enrollment.py",
+                 HERE / "production_account.py"):
         need(git(repo, "show", f"{head}:{path.relative_to(repo)}") == path.read_bytes(), "unpublished repair member")
     return head
 
 
-def checked(provider, writer, assignment):
+def checked(provider, writer, assignment, *, guard_floor):
     path = Path(provider["path"]).with_name("capacity.py")
     data = runpy.run_path(str(path))["complete_roster"](False, active143_for_retry=True)
     owner = data["production147_accounting"]["owner"]
@@ -45,10 +46,16 @@ def checked(provider, writer, assignment):
     need(data["package"] == provider and data["writer"] == writer and current() == (provider, writer)
          and not data["resource_credit_bytes"] and active_observer() == assignment,
          "changed guarded roster, writer or epoch 147 owner")
-    return dict(owner=owner, fleet=data["fleet"])
+    result = dict(owner=owner, fleet=data["fleet"])
+    if guard_floor and owner:
+        account = runpy.run_path(str(path.with_name("production_account.py")))
+        floor = account["guarded_plan"](owner)["minimum_free_bytes"]
+        need(floor in data["observed_sibling_guard_floors"], "guard floor omitted from the live roster")
+        result["guard_floor"] = floor
+    return result
 
 
-def qualify(parent, writer, head, assignment, destination, files):
+def qualify(parent, writer, head, assignment, destination, files, *, guard_floor=False):
     need(not os.path.samefile("/proc/self/ns/mnt", "/proc/1/ns/mnt"), "private mount namespace required")
     scratch = Path("/tmp")
     subprocess.run(["mount", "--make-rprivate", "/"], check=True)
@@ -56,31 +63,32 @@ def qualify(parent, writer, head, assignment, destination, files):
                    check=True)
     qa.overlay(destination.parent, scratch)
     candidate = qa.materialize(destination, files, scratch / "repair-provider", inherited=Path(parent["path"]).parent)
-    proof = checked(candidate, writer, assignment)
+    proof = checked(candidate, writer, assignment, guard_floor=guard_floor)
     stamp = time.time_ns()
     return save(DATA / f"PROVIDER_CENSUS_QA_{stamp}.json", dict(
         schema=SCHEMA, parent=parent, writer=writer, revision=head, signature=qa.signature(files),
-        assignment=assignment, **proof))
+        assignment=assignment, guard_floor_repair=guard_floor, **proof))
 
 
-def issue(parent, writer, head, assignment, destination, files, path, digest):
+def issue(parent, writer, head, assignment, destination, files, path, digest, *, guard_floor=False):
     pin = dict(path=str(path), sha256=digest)
     need(path.parent == DATA and path.is_file() and path.stat().st_uid == 0
          and not path.stat().st_mode & 0o222, "invalid census repair qualification")
     proof = read(pin)
     need(proof["schema"] == SCHEMA and proof["parent"] == parent and proof["writer"] == writer
          and proof["revision"] == head and proof["signature"] == qa.signature(files)
-         and proof["assignment"] == assignment,
+         and proof["assignment"] == assignment and proof.get("guard_floor_repair", False) == guard_floor,
          "different qualified owner, source or provider")
     candidate = qa.materialize(destination, files, DATA / ("provider-census-repair-" + digest[:14]),
                               inherited=Path(parent["path"]).parent)
-    return dict(provider=candidate, proof=pin, readback=checked(candidate, writer, assignment))
+    return dict(provider=candidate, proof=pin, readback=checked(candidate, writer, assignment, guard_floor=guard_floor))
 
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("mode", choices=("qualify", "issue"))
     cli.add_argument("proof", nargs="*")
+    cli.add_argument("--guard-floor", action="store_true")
     args = cli.parse_args()
     need(os.geteuid() == 0 and __debug__, "use the receipt owner")
     os.umask(0o077)
@@ -89,10 +97,12 @@ if __name__ == "__main__":
         fcntl.flock(hold, fcntl.LOCK_EX)
         parent, writer = current()
         assigned = active_observer()
-        destination, files = repair_census(package(parent), parent, head)
+        derive = repair_guard_floor if args.guard_floor else repair_census
+        destination, files = derive(package(parent), parent, head)
         if args.mode == "qualify":
-            result = qualify(parent, writer, head, assigned, destination, files)
+            result = qualify(parent, writer, head, assigned, destination, files, guard_floor=args.guard_floor)
         else:
             path, digest = args.proof
-            result = issue(parent, writer, head, assigned, destination, files, Path(path), digest)
+            result = issue(parent, writer, head, assigned, destination, files, Path(path), digest,
+                           guard_floor=args.guard_floor)
     print(json.dumps(result, sort_keys=True), flush=True)
