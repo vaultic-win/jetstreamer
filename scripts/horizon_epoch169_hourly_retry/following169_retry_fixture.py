@@ -22,7 +22,8 @@ from qualify_fifth162_retry import compare_assignments
 G = 1 << 30
 CONTROL = 64 << 20
 OUTPUT = 4 * G
-RECENT162 = ("twentysecond", "twentyfirst", "twentieth", "nineteenth", "eighteenth", "seventeenth", "sixteenth", "fifteenth")
+RECENT162 = ("twentythird", "twentysecond", "twentyfirst", "twentieth", "nineteenth", "eighteenth",
+             "seventeenth", "sixteenth", "fifteenth")
 
 
 def registrations(contract):
