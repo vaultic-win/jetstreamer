@@ -12,6 +12,9 @@ pub(crate) fn directory(slot: Slot) -> Option<PathBuf> {
         98_931_631 | 98_931_633 => {
             env::var_os("JETSTREAMER_EPOCH229_BANK_TRACE_DIR").map(PathBuf::from)
         }
+        LAST_MATCHED_VOTE_SLOT | MISMATCH_VOTE_PARENT if trace_following_vote() => {
+            env::var_os("JETSTREAMER_EPOCH229_BANK_TRACE_DIR").map(PathBuf::from)
+        }
         _ => None,
     }
 }
