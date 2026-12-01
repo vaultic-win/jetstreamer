@@ -50,6 +50,14 @@ def next_interval(source, contract):
             contract.template_interface["sha256"]: contract.interface["sha256"],
             old["previous_interface"]["sha256"]: info["previous_interface"]["sha256"],
         })
+    if getattr(contract, "after_73375639", False):
+        names.update({
+            f"checkpoint169_{former_bank}_retry": OLD_KEY,
+            f"checkpoint_169_{former_bank}_retry": OLD_ACCOUNT,
+            f"private169_from_{former_bank}_retry": f"private169_from_{old_bank}",
+            f"from-{former_bank}-20261130-v2": f"from-{old_bank}-20261130-v1",
+            f"completed_{former_bank}_retry_report": f"completed_{old_bank}_report",
+        })
     return substitutions(source, names)
 
 

@@ -61,6 +61,8 @@ def build(files, owner, package, active, version, contract):
     from_retry = getattr(contract, "after_73368852", False)
     previous_module = f"checkpoint169_from_{old_bank}" + ("_retry" if from_retry else "")
     former_module = f"checkpoint169_from_{old_bank if from_retry else former_bank}"
+    if getattr(contract, "after_73375639", False):
+        former_module += "_retry"
 
     def source(name):
         return files[name][0].decode()
@@ -100,7 +102,7 @@ def build(files, owner, package, active, version, contract):
                KEY+"_bindings.py":"".join(f"{name} = {value!r}\n" for name,value in refs.items()),
                KEY+"_provider.json":json.dumps(info["provider"],sort_keys=True)+"\n",
                f"transition_v{next_version}.py":transition(owner,package,active,version,has_172,key=KEY,old_key=OLD_KEY)}
-    if getattr(contract, "after_73361960", False):
+    if getattr(contract, "after_73361960", False) and "def observer_command_matches(" not in cycle:
         changes["status_cycle.py"], changes["transition.py"] = enable_resident_retry(cycle, source("transition.py"))
     if getattr(contract, "after_73355110", False) and "seventh_hourly143_contract" in ready:
         # The seventh worker can receive its permit between the fleet sample and this cutover.
