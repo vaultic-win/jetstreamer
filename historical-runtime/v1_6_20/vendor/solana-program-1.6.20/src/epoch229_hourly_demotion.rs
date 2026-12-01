@@ -9,7 +9,11 @@ pub const MESSAGE_OFFSET: usize = 65;
 pub const LATER_SLOT: u64 = 98_940_329;
 pub const LATER_WIRE: &[u8; 415] = include_bytes!("../../../../fixtures/epoch229-98940329-tx851.bin");
 
-pub const SIGNED_MESSAGES: [(u64, &[u8; 415]); 2] = [(SLOT, WIRE), (LATER_SLOT, LATER_WIRE)];
+pub const THIRD_SLOT: u64 = 98_941_808;
+pub const THIRD_WIRE: &[u8; 415] = include_bytes!("../../../../fixtures/epoch229-98941808-tx1520.bin");
+
+pub const SIGNED_MESSAGES: [(u64, &[u8; 415]); 3] =
+    [(SLOT, WIRE), (LATER_SLOT, LATER_WIRE), (THIRD_SLOT, THIRD_WIRE)];
 const TOKEN_INDEX: usize = 3;
 
 mod token {

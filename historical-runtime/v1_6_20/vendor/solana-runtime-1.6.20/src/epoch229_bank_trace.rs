@@ -12,7 +12,9 @@ pub(crate) fn directory(slot: Slot) -> Option<PathBuf> {
         98_931_631 | 98_931_633 => {
             env::var_os("JETSTREAMER_EPOCH229_BANK_TRACE_DIR").map(PathBuf::from)
         }
-        LAST_MATCHED_VOTE_SLOT | MISMATCH_VOTE_PARENT if trace_following_vote() => {
+        LAST_MATCHED_VOTE_SLOT | MISMATCH_VOTE_PARENT | FOLLOWUP_PRIOR | FOLLOWUP_PARENT
+            if trace_following_vote() =>
+        {
             env::var_os("JETSTREAMER_EPOCH229_BANK_TRACE_DIR").map(PathBuf::from)
         }
         _ => None,
@@ -22,6 +24,9 @@ pub(crate) fn directory(slot: Slot) -> Option<PathBuf> {
 const LAST_MATCHED_VOTE_SLOT: Slot = 98_940_328;
 const MISMATCH_VOTE_PARENT: Slot = 98_940_329;
 const MISMATCH_VOTE_SLOT: Slot = 98_940_330;
+const FOLLOWUP_PRIOR: Slot = 98_941_807;
+const FOLLOWUP_PARENT: Slot = 98_941_808;
+const FOLLOWUP_VOTE: Slot = 98_941_809;
 
 fn trace_following_vote() -> bool {
     env::var_os("JETSTREAMER_EPOCH229_FROZEN_BANK_TRACE").as_deref()
@@ -30,18 +35,26 @@ fn trace_following_vote() -> bool {
 
 pub(crate) fn bank_hash_enabled(slot: Slot) -> bool {
     directory(slot).is_some()
-        || (matches!(slot, LAST_MATCHED_VOTE_SLOT | MISMATCH_VOTE_PARENT) && trace_following_vote())
+        || (matches!(
+            slot,
+            LAST_MATCHED_VOTE_SLOT | MISMATCH_VOTE_PARENT | FOLLOWUP_PRIOR | FOLLOWUP_PARENT
+        ) && trace_following_vote())
 }
 
 pub(crate) fn record_slot_hashes(slot: Slot, slot_hashes: &SlotHashes) {
-    if slot == MISMATCH_VOTE_SLOT && trace_following_vote() {
+    let (prior, parent) = match slot {
+        MISMATCH_VOTE_SLOT => (LAST_MATCHED_VOTE_SLOT, MISMATCH_VOTE_PARENT),
+        FOLLOWUP_VOTE => (FOLLOWUP_PRIOR, FOLLOWUP_PARENT),
+        _ => return,
+    };
+    if trace_following_vote() {
         eprintln!(
             "epoch229_slot_hashes child={} prior_slot={} prior_hash={:?} parent_slot={} parent_hash={:?}",
             slot,
-            LAST_MATCHED_VOTE_SLOT,
-            slot_hashes.get(&LAST_MATCHED_VOTE_SLOT),
-            MISMATCH_VOTE_PARENT,
-            slot_hashes.get(&MISMATCH_VOTE_PARENT),
+            prior,
+            slot_hashes.get(&prior),
+            parent,
+            slot_hashes.get(&parent),
         );
     }
 }
