@@ -15,7 +15,6 @@ from qualify_twentyfourth162_indexes import BASE, PREVIOUS
 
 PYTHON = ["/usr/bin/python3", "-IB"]
 NAME = "twentyfourth"
-KEY = NAME + "162"
 ENTRY = [*PYTHON, str(HERE / "thirteenth162_turnover.py")]
 
 
@@ -26,22 +25,23 @@ def invoke(command):
     return json.loads(result.stdout.strip().splitlines()[-1])
 
 
-def registration_proof(current, interface, indexes, args):
+def registration_proof(current, interface, indexes, args, *, name, base):
+    key = name + "162"
     pv, directory, price, _, owner, _, _ = current
     ledger = bind(reference(directory / "SOURCE.json"))
-    if ledger.get(KEY + "_interface") == interface:
+    if ledger.get(key + "_interface") == interface:
         previous = reference(directory.with_name(f"issued-price-v{pv - 1}") / "deployment-seal-receipt.json")
-        for path in sorted(BASE.glob(KEY.upper() + "_REGISTRATION_QA_*.json"), reverse=True):
+        for path in sorted(base.glob(key.upper() + "_REGISTRATION_QA_*.json"), reverse=True):
             pin = reference(path)
             proof = bind(pin)
             if (proof["interface"] == interface and proof["indexes"] == indexes
-                    and proof["revision"] == ledger[KEY + "_revision"]
+                    and proof["revision"] == ledger[key + "_revision"]
                     and proof["writer_parent"] == owner and proof["price_parent"] == previous):
                 return pin
         raise ValueError(f"issued epoch 162 price {price['sha256']} lacks its registration fixture")
     fixture = invoke([
         "/usr/bin/systemd-run", "--quiet", "--collect", "--wait", "--pipe", "--service-type=exec",
-        f"--unit=horizon-epoch162-twentyfourth-registration-{time.time_ns()}.service",
+        f"--unit=horizon-epoch162-{name}-registration-{time.time_ns()}.service",
         "--property=CPUQuota=200%", "--property=MemoryMax=512M", "--property=MemorySwapMax=0",
         # The service may queue behind checkpoint preparation on the shared operation lock.
         "--property=TasksMax=96", "--property=PrivateMounts=yes", "--property=RuntimeMaxSec=20min",
@@ -51,17 +51,18 @@ def registration_proof(current, interface, indexes, args):
     return fixture["qualification"]
 
 
-def advance():
-    interface = reference(BASE / "INTERFACE_54.json")
-    prior_indexes = reference(PREVIOUS / "HELD_INDEX_ACCESS.json")
+def advance(*, name=NAME, base=BASE, previous=PREVIOUS):
+    key = name + "162"
+    interface = reference(base / "INTERFACE_54.json")
+    prior_indexes = reference(previous / "HELD_INDEX_ACCESS.json")
     indexes = invoke([
-        *PYTHON, str(HERE / "qualify_twentyfourth162_indexes.py"),
+        *PYTHON, str(HERE / f"qualify_{name}162_indexes.py"),
         "--previous-index-sha256", prior_indexes["sha256"], "--interface-sha256", interface["sha256"],
     ])
-    args = ["--interval", NAME, "--interface-sha256", interface["sha256"], "--indexes-sha256", indexes["sha256"]]
+    args = ["--interval", name, "--interface-sha256", interface["sha256"], "--indexes-sha256", indexes["sha256"]]
     current = shared.current()
-    if current[-1].get(KEY + "_interface") != interface:
-        proof = registration_proof(current, interface, indexes, args)
+    if current[-1].get(key + "_interface") != interface:
+        proof = registration_proof(current, interface, indexes, args, name=name, base=base)
         options = ["--qualification", proof["path"], proof["sha256"]]
         for mode in ("issue-price", "issue-writer"):
             invoke([*ENTRY, mode, *args, *options])
@@ -76,8 +77,8 @@ def advance():
          "the epoch 162 replay did not receive its guarded grant")
     actor = launch.get("launch", launch)
     invocation = actor.get("invocation") or actor["invocation_id"]
-    progress = [*PYTHON, str(HERE / "fourth162_first_progress.py"), invocation, "--interval", NAME]
-    if not (BASE / (KEY.upper() + "_FIRST_PROTECTED_BLOCK.json")).exists():
+    progress = [*PYTHON, str(HERE / "fourth162_first_progress.py"), invocation, "--interval", name]
+    if not (base / (key.upper() + "_FIRST_PROTECTED_BLOCK.json")).exists():
         invoke(progress)
     invoke([*progress, "--transactions"])
 

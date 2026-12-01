@@ -25,7 +25,7 @@ RAM = fixture.CAP + (64 << 20)
 CPU = 500_000
 
 
-def fixture_fit(quote, roster, interval, info):
+def fixture_fit(quote, roster, interval, info, *, cpu_quota=CPU):
     lane = roster[f"{interval.previous}_162_accounting"]
     effective = roster["base_169"]["native"]["fourth162_effective_cap"]
     reserve = roster["prospective_162_interval_two"]
@@ -39,7 +39,7 @@ def fixture_fit(quote, roster, interval, info):
          and reserve["additional_compute"] == 0 and effective["selected"]
          and effective["producer_max"] == 54 << 30 and effective["guard_max"] == 1 << 30
          and not effective["resource_credit_bytes"], "predecessor still occupies the epoch 162 reservation")
-    caps = {"home": fixture.HOME_BUDGET, "ram": RAM, "cpu": CPU}
+    caps = {"home": fixture.HOME_BUDGET, "ram": RAM, "cpu": cpu_quota}
     margin = {k: quote["margins"][k] + quote["caps"][k] - cap for k, cap in caps.items()}
     loan = RAM if margin["ram"] < 0 else 0
     fits = margin["home"] >= 0 and margin["cpu"] >= 0 and (
@@ -63,7 +63,7 @@ def source_revision():
 
 
 def qualify(interval, interface, revision, *, previous_interface=PREVIOUS_INTERFACE,
-            prior_index_sha=PRIOR_INDEX_SHA, program=Path(__file__).resolve()):
+            prior_index_sha=PRIOR_INDEX_SHA, program=Path(__file__).resolve(), cpu_quota=CPU):
     base = replay_root(interval)
     package = base / "operator-54-v1"
     info = bind(interface)
@@ -100,12 +100,13 @@ def qualify(interval, interface, revision, *, previous_interface=PREVIOUS_INTERF
                  "active replay or fixture " + name)
         quote, roster = input_funding(stage_api, {"prior_held": interval.held},
                                       previous=interval.previous, invocation=interval.invocation)
-        margin, loan, fits = fixture_fit(quote, roster, interval, info)
+        margin, loan, fits = fixture_fit(quote, roster, interval, info, cpu_quota=cpu_quota)
         fits = fits and quote["observer_deadline"] - time.time() > 210
         stamp = time.time_ns()
         save = stage_api["save"]
         booking = save(base / f"HELD_INDEX_BOOKING_{stamp}.json", dict(
-            interface=interface, previous=closure, native=static, source_revision=revision, unit=fixture_unit, ram=RAM, cpu_micros=CPU,
+            interface=interface, previous=closure, native=static, source_revision=revision, unit=fixture_unit,
+            ram=RAM, cpu_micros=cpu_quota,
             home=fixture.HOME_BUDGET, margin=margin, loan=loan, fit=fits, exclusive_lock_through_exit=True,
             physical=quote["physical"], observer_deadline=quote["observer_deadline"],
             roster=save(base / f"HELD_INDEX_ROSTER_{stamp}.json", roster)))
@@ -114,7 +115,8 @@ def qualify(interval, interface, revision, *, previous_interface=PREVIOUS_INTERF
         stage = base / f"held-index-fixture-{stamp}"
         stage.mkdir(mode=0o700)
         helper = package / "held162_outcome.py"
-        actual, guard, plan, event = fixture.observe_fixture(layout, stage, fixture_unit, program, helper)
+        actual, guard, plan, event = fixture.observe_fixture(
+            layout, stage, fixture_unit, program, helper, cpu_quota=cpu_quota // 10_000)
         seed = reference(stage / "SEED.json")
         case, = bind(seed)["cases"]
         need(case["exit"] == 0 and (case["producer_uid"], case["producer_gid"], case["projections"]) == (1001, 1003, 3)

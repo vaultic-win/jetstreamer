@@ -199,7 +199,7 @@ def qualify(deploy, current):
                          old_dir=str(Path(active["new"]["program"]).parent), new_dir=str(wd),
                          operation_lock=str(shared.LOCK), head=head)
     exercise_timeout = 120
-    if c.name in ("twentythird", "twentyfourth"):
+    if c.name in ("twentythird", "twentyfourth", "twentyfifth"):
         # This writer rechecks the enlarged inherited roster after its fixture restart.
         exercise_args["cutover_timeout"] = 120
         exercise_timeout = 180

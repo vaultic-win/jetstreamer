@@ -1,0 +1,12 @@
+"""Advance epoch 162 from its verified twenty-fourth checkpoint."""
+
+import os
+
+from advance_twentyfourth162 import advance, need
+from qualify_twentyfifth162_indexes import BASE, PREVIOUS
+
+
+if __name__ == "__main__":
+    need(os.geteuid() == 0 and __debug__, "use the verified checkpoint controller")
+    os.umask(0o077)
+    advance(name="twentyfifth", base=BASE, previous=PREVIOUS)
