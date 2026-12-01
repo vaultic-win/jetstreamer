@@ -15,8 +15,11 @@ use std::{
 
 const SCRATCH_BYTES: u64 = 96 << 30;
 const EPOCH229_SCRATCH_BYTES: u64 = 72 << 30;
+const EPOCH227_CHECKPOINT_SCRATCH_BYTES: u64 = 112 << 30;
 #[cfg(feature = "epoch227-split-periodic-guard")]
 const EPOCH229_HOME_BYTES: u64 = 4 << 30;
+#[cfg(feature = "epoch227-split-periodic-guard")]
+const EPOCH227_CHECKPOINT_HOME_BYTES: u64 = (12 << 30) + (80 << 20);
 const SCRATCH_INODES: u64 = 1_048_576;
 const HOME: &str = "/home/ubuntu";
 // Linux 6.8 statx UAPI flag, absent from the pinned libc bindings.
@@ -76,8 +79,14 @@ impl Scope {
         self.unit.starts_with(super::EPOCH229_COMPACT_PREFIX)
     }
 
+    fn checkpoint227(&self) -> bool {
+        self.unit == super::EPOCH227_CHECKPOINT_UNIT
+    }
+
     fn scratch_bytes(&self) -> u64 {
-        if self.compact229() {
+        if self.checkpoint227() {
+            EPOCH227_CHECKPOINT_SCRATCH_BYTES
+        } else if self.compact229() {
             EPOCH229_SCRATCH_BYTES
         } else {
             SCRATCH_BYTES
@@ -85,7 +94,12 @@ impl Scope {
     }
 
     fn root(&self) -> Result<PathBuf> {
-        let (unit_prefix, root_prefix) = if self.compact229() {
+        let (unit_prefix, root_prefix) = if self.checkpoint227() {
+            (
+                "horizon-qualify-227-v1625-checkpoint-",
+                "qualification-227-v1625-",
+            )
+        } else if self.compact229() {
             (
                 super::EPOCH229_COMPACT_PREFIX,
                 "qualification-229-hourly-compact-",
@@ -537,14 +551,23 @@ impl Binding {
         if let Some(startup) = &self.startup {
             startup.deadline()?;
         }
-        let valid_protocol = if self.scope.compact229() {
-            plan.bounded_canary.is_none()
-                && plan.maximum_root_physical_bytes == Some(EPOCH229_HOME_BYTES)
-                && self.startup.is_some()
+        let home_cap = if self.scope.checkpoint227() {
+            Some(EPOCH227_CHECKPOINT_HOME_BYTES)
+        } else if self.scope.compact229() {
+            Some(EPOCH229_HOME_BYTES)
         } else {
-            plan.bounded_canary
+            None
+        };
+        let valid_protocol = match home_cap {
+            Some(bytes) => {
+                plan.bounded_canary.is_none()
+                    && plan.maximum_root_physical_bytes == Some(bytes)
+                    && self.startup.is_some()
+            }
+            None => plan
+                .bounded_canary
                 .as_ref()
-                .is_some_and(|c| c.maximum_drainage_seconds == 120)
+                .is_some_and(|c| c.maximum_drainage_seconds == 120),
         };
         ensure!(
             self.scope.unit == plan.unit
@@ -626,7 +649,7 @@ impl Binding {
             super::persist(&closed, &expected)?;
             return Ok(None);
         }
-        let expected_reason = if self.scope.compact229() {
+        let expected_reason = if self.scope.compact229() || self.scope.checkpoint227() {
             None
         } else {
             Some("zero-workers-before-target")
@@ -865,20 +888,20 @@ mod tests {
     }
 
     #[cfg(feature = "epoch227-split-periodic-guard")]
-    #[test]
-    fn epoch229_requires_its_smaller_mount_and_natural_completion() {
+    fn check_natural_split_budget(unit: &str, root_leaf: &str, scratch: u64, home: u64) {
         let mut s = scope();
-        s.unit = "horizon-qualify-229-hourly-compact-fixture.service".into();
+        s.unit = unit.into();
         let root = s.root().unwrap();
-        assert_eq!(s.scratch_bytes(), 72 << 30);
+        assert_eq!(s.scratch_bytes(), scratch);
+        assert_eq!(root, Path::new(HOME).join(".jetstreamer-private").join(root_leaf));
         let body = json!({
             "schema":"jetstreamer-horizon-standalone-guard-plan-v1","unit":s.unit,
             "invocation_id":s.invocation_id,"filesystem":HOME,"minimum_free_bytes":1,
-            "worker_root":root,"maximum_worker_vmas":3_500_000,"maximum_root_physical_bytes":EPOCH229_HOME_BYTES,
+            "worker_root":root,"maximum_worker_vmas":3_500_000,"maximum_root_physical_bytes":home,
             "receipt_directory":"/var/lib/jetstreamer/epoch229-compact-fixture",
             "epoch227_split_storage":{
                 "scope":s,"home_run_root":{"device":s.home_output.device,"inode":456,"birth":[1,2]},
-                "maximum_scratch_used_bytes":EPOCH229_SCRATCH_BYTES-(64<<20),
+                "maximum_scratch_used_bytes":scratch-(64<<20),
                 "minimum_free_scratch_inodes":1024,
                 "startup":{"main_pid_start_ticks":12,"exec_main_start_monotonic_usec":1000,"maximum_seconds":120}
             }
@@ -893,11 +916,11 @@ mod tests {
             ("/epoch227_split_storage/startup", json!(null)),
             (
                 "/epoch227_split_storage/maximum_scratch_used_bytes",
-                json!(SCRATCH_BYTES - 1),
+                json!(scratch),
             ),
             (
                 "/maximum_root_physical_bytes",
-                json!(EPOCH229_HOME_BYTES + 1),
+                json!(home + 1),
             ),
         ] {
             let mut rejected = body.clone();
@@ -910,6 +933,28 @@ mod tests {
             "target_stop_intent":root.join("receipts/target-stop.json"),
         });
         assert!(validate(canary).is_err());
+    }
+
+    #[cfg(feature = "epoch227-split-periodic-guard")]
+    #[test]
+    fn epoch229_requires_its_smaller_mount_and_natural_completion() {
+        check_natural_split_budget(
+            "horizon-qualify-229-hourly-compact-fixture.service",
+            "qualification-229-hourly-compact-fixture",
+            EPOCH229_SCRATCH_BYTES,
+            EPOCH229_HOME_BYTES,
+        );
+    }
+
+    #[cfg(feature = "epoch227-split-periodic-guard")]
+    #[test]
+    fn epoch227_checkpoint_requires_its_exact_mount_and_natural_completion() {
+        check_natural_split_budget(
+            super::super::EPOCH227_CHECKPOINT_UNIT,
+            "qualification-227-v1625-98095759-v1",
+            EPOCH227_CHECKPOINT_SCRATCH_BYTES,
+            EPOCH227_CHECKPOINT_HOME_BYTES,
+        );
     }
 
     #[test]
