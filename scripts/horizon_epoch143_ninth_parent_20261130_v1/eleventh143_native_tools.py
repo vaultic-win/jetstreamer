@@ -18,7 +18,7 @@ import tenth143_native_tools as prior
 shared, prefix, machinery = intake.shared, intake.prefix, prior.machinery
 BASE, BOOTSTRAP = intake.BASE, intake.BOOTSTRAP
 need, read, reference, save = intake.need, intake.read, intake.reference, intake.save
-REVISION = "6139262d5d6059a456c8a63a4aa438448207c4b4"
+REVISION = "1f10090e5ef716953a533b9d85fe61f69b54f9c4"
 PREVIOUS = dict(path=str(prior.OUTPUT / "deployment-seal-receipt.json"),
                 sha256="9d0e3aaa82fac39e056135a965d64bc159d257cf81c18e65fd014e955aeb6c69")
 PREVIOUS_BUILD = dict(path=str(prior.OUTPUT / "BUILD.json"),

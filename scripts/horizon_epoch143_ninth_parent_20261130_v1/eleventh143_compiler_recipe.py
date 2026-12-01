@@ -11,10 +11,10 @@ import sys
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import eleventh143_prefix as intake
-from eleventh143_native_tools import REVISION
 from sixth143_compiler import member
 from sixth143_parent import MODULE, one, stage_recipe
 
+REVISION = "6139262d5d6059a456c8a63a4aa438448207c4b4"
 PRIOR_BASE = intake.predecessor.BASE
 PRIOR_RECIPE = dict(path=str(PRIOR_BASE / "parent-build-recipe-v1/deployment-seal-receipt.json"),
                     sha256="791ae481301b7e07a4b5a8369707babfbc15b7add01d3a7ed9fde23bf1e742d5")
