@@ -65,6 +65,10 @@ fn main() {
         (EPOCH229_HOURLY, "epoch 229 hourly transaction demotion"),
         (EPOCH231, "epoch 231–232 continuation"),
         (EPOCH230_VOTE_BOUNDARY, "epoch 230 vote boundary"),
+        (
+            "CARGO_FEATURE_EPOCH227_V1_6_25_CHECKPOINT_98095759",
+            "epoch 227 hourly checkpoint",
+        ),
     ] {
         if env::var_os(feature).is_some() {
             assert!(
@@ -78,6 +82,7 @@ fn main() {
             );
         }
     }
+    println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH227_CHECKPOINT_WORKER_SHA256");
     let standalone_entries = env::var_os("CARGO_FEATURE_EPOCH140_SUFFIX_RECORDING").is_some()
         || env::var_os("CARGO_FEATURE_EPOCH141_HOURLY_ORIGINAL_QUALIFICATION").is_some();
     println!("cargo:rustc-check-cfg=cfg(standalone_original_entries)");

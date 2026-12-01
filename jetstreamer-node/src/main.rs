@@ -122,6 +122,8 @@ mod epoch223_qualification;
 mod epoch224_qualification;
 mod epoch225_diagnostic;
 mod epoch225_qualification;
+#[cfg(feature = "epoch227-v1-6-25-checkpoint-98095759")]
+mod epoch227_checkpoint;
 #[cfg(feature = "epoch230-v1-6-27-diagnostic")]
 mod epoch230_v1627;
 #[cfg(feature = "epoch271-v1-8-14-diagnostic")]
@@ -20104,6 +20106,22 @@ async fn run_epoch_range_supervisor_serial(
 #[tokio::main]
 async fn main() {
     let probe_args: Vec<_> = env::args().skip(1).collect();
+    #[cfg(feature = "epoch227-v1-6-25-checkpoint-98095759")]
+    if probe_args == [epoch227_checkpoint::CAPABILITY_ARG] {
+        match epoch227_checkpoint::capability() {
+            Ok(report) => println!("{report}"),
+            Err(error) => {
+                eprintln!("epoch 227 capability: {error}");
+                exit(2);
+            }
+        }
+        return;
+    }
+    #[cfg(feature = "epoch227-v1-6-25-checkpoint-98095759")]
+    if let Err(error) = epoch227_checkpoint::validate_launch(&probe_args) {
+        eprintln!("error: {error}");
+        exit(2);
+    }
     #[cfg(feature = "epoch231-checkpoint-continuation-diagnostic")]
     let continuation231 = checkpoint_continuation231::parse(&probe_args).unwrap_or_else(|error| {
         eprintln!("{error}");

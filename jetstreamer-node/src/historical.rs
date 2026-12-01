@@ -1439,6 +1439,9 @@ impl HistoricalRuntimeClient {
         // worker only the private, digest-bound copy. This closes the path
         // replacement window between parent admission and worker loading.
         let bound_executable = bind_worker_executable(&executable, private_work_dir.path())?;
+        #[cfg(feature = "epoch227-v1-6-25-checkpoint-98095759")]
+        crate::epoch227_checkpoint::verify_worker(bound_executable.sha256)
+            .map_err(|message| io::Error::new(io::ErrorKind::InvalidInput, message))?;
         #[cfg(feature = "epoch228-called-program-demotion-qualification")]
         if profile.backend_id == crate::epoch228_demotion::BACKEND {
             crate::epoch228_demotion::validate_worker_digest(bound_executable.sha256)

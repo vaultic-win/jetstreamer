@@ -1173,6 +1173,8 @@ impl HistoricalReplay {
         let summary = HistoricalCheckpointSummary::try_from(&checkpoint)?;
         #[cfg(feature = "epoch228-called-program-demotion-qualification")]
         crate::epoch228_demotion::checkpoint(&checkpoint)?;
+        #[cfg(feature = "epoch227-v1-6-25-checkpoint-98095759")]
+        crate::epoch227_checkpoint::verify_checkpoint(&checkpoint)?;
         #[cfg(called_program_demotion_replay)]
         self.called_program_demotion.checkpoint(&checkpoint)?;
         #[cfg(feature = "epoch141-hourly-original-qualification")]
