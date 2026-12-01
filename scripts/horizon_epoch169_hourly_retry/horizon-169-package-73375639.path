@@ -5,7 +5,7 @@ RequiresMountsFor=/home/sol /var/lib/jetstreamer/horizon_runtime_data
 
 [Path]
 PathChanged=/var/lib/jetstreamer/horizon_runtime_data/epoch169-from-73375639-20261130-v1/native-build-v1/COMPLETED.json
-PathChanged=/var/lib/jetstreamer/horizon_runtime_data/gent-horizon-dashboard-anza-20261127-v1/state/PUBLISHED.json
+PathChanged=/var/lib/jetstreamer/horizon_runtime_data/gent-horizon-dashboard-anza-20261127-v1/state/PROJECTION.json
 Unit=horizon-169-package-73375639.service
 
 [Install]

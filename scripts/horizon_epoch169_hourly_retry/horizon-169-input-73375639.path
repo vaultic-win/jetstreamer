@@ -6,7 +6,7 @@ RequiresMountsFor=/home/sol /var/lib/jetstreamer/horizon_runtime_data
 [Path]
 PathChanged=/var/lib/jetstreamer/horizon_runtime_data/epoch169-from-73368852-20261130-v1/split-v1/TERMINAL.json
 PathChanged=/var/lib/jetstreamer/horizon_runtime_data/root034808-live166167170-20261201-v1/ROOT_COMPLETE_OPERATIONAL_FLEET.json
-PathChanged=/var/lib/jetstreamer/horizon_runtime_data/gent-horizon-dashboard-anza-20261127-v1/state/PUBLISHED.json
+PathChanged=/var/lib/jetstreamer/horizon_runtime_data/gent-horizon-dashboard-anza-20261127-v1/state/PROJECTION.json
 PathChanged=/var/lib/jetstreamer/horizon_runtime_data/epoch169-from-73375639-20261130-v1/INPUT_HANDOFF.json
 Unit=horizon-169-input-73375639.service
 
