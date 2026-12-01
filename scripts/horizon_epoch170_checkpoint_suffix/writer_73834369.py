@@ -1,4 +1,7 @@
 """Enroll the private interval after Bank 73,834,369 in the current cadence."""
+from pathlib import Path
+
+from derive_ram170_writer import once
 import receiver_73834369 as receiver
 from following_prepare import need, read
 from writer_73807326 import next_writer
@@ -15,5 +18,21 @@ def build(files, owner, package, active, sealed, before):
     settings = dict(old=OLD, old_prior="slot73827564_prior", predecessor=receiver.OLDER,
                     old_version=138, old_enroll="--enroll-170-from-73827564", prefix=PREFIX,
                     newest_prior="slot73834369_prior", enroll=ENROLL)
-    return next_writer(files, owner, package, active, sealed, before, ready, settings,
-                       f"    import {OLD}_status as tenth170", "eleventh170", "tenth")
+    target, changes = next_writer(files, owner, package, active, sealed, before, ready, settings,
+                                  f"    import {OLD}_status as tenth170", "eleventh170", "tenth")
+    if "ninth_hourly143_contract" in ready:
+        helper = "eighth170_sibling143.py"
+        need(files[helper][0] == Path(__file__).with_name(helper).read_bytes(),
+             "different sealed inter-observation 143 reader")
+        name = f"transition_v{before+1}.py"
+        anchor = "    active, closed = prior.native_assignments(fleet)"
+        addition = f"""
+    import ninth_hourly143
+    import eighth170_sibling143
+    head = bound(max(BASE.glob("root*/ROOT_COMPLETE_OPERATIONAL_FLEET.json"), key=lambda path: path.stat().st_mtime_ns))
+    eighth170_sibling143.reconcile(fleet, head, ninth_hourly143, {ready["ninth_hourly143_contract"]!r},
+                                  active, closed, checked, need)"""
+        source = once(changes[name].decode(), anchor, anchor + addition)
+        compile(source, name, "exec")
+        changes[name] = source.encode()
+    return target, changes
