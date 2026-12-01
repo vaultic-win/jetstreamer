@@ -187,6 +187,9 @@ def launcher_geometry(raw):
 
 def fixture_helper(raw):
     code = launcher_geometry(raw)
+    code = once(code, "def check_peers(roster):", "def check_peers(roster, required_disk_bytes):")
+    code = once(code, 'space.f_bavail * space.f_frsize >= roster["capacity"]["required_disk_bytes"]',
+                'space.f_bavail * space.f_frsize >= required_disk_bytes')
     names = {"ref", "read", "publish", "document", "props", "run", "wait", "pin", "startup_settings",
              "guard_plan", "worker_sample", "guard_drained", "load_issuer", "check_peers"}
     parts = [ast.get_source_segment(code, part) for part in ast.parse(code).body
@@ -278,7 +281,8 @@ assert fit["cpu_exclusions"] == [0, 1, 2, 3, 4, 5, 7, 11, 12, 64, 65, 66, 67, 68
 roster = launch.read(fit["roster"])
 floor = roster["capacity"]["guard_floor_bytes"]
 assert floor > 0 and all(fit["margins"][key] >= 0 for key in ("hard_ram_bytes", "remaining_ram_bytes", "protected_home_bytes"))
-launch.check_peers(roster)
+required_disk_bytes = roster["capacity"]["protected_existing_disk_bytes"] + fit["fixture_disk_bytes"]
+launch.check_peers(roster, required_disk_bytes)
 scope = {{"guard_reference": fit["guard"]}}'''
     code = once(code, old_guard, new_guard)
     assert code.count(OLD) == 3
@@ -290,7 +294,7 @@ scope = {{"guard_reference": fit["guard"]}}'''
 assert launch.ref(assets / "epoch227_split_startup.py")["sha256"] == "{ISSUER_SHA}"
 assert launch.ref(Path(__file__).with_name("inert"))["sha256"] == "{INERT_SHA}"
 ''' + anchor)
-    code = once(code, "    child=subprocess.Popen", "    launch.check_peers(roster)\n    child=subprocess.Popen")
+    code = once(code, "    child=subprocess.Popen", "    launch.check_peers(roster, required_disk_bytes)\n    child=subprocess.Popen")
     return code.encode()
 
 
