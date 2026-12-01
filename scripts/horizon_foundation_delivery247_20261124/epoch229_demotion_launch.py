@@ -27,7 +27,7 @@ ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-229-hourly-transact
 UNIT = "horizon-qualify-229-hourly-compact-transaction-demotion-v1.service"
 GUARD = "horizon-229-hourly-transaction-demotion-protective-v1"
 LOCK = BASE / "horizon-seven-publication-controller-v222/cycle.lock"
-SUPERVISOR = "qa-229-hourly-demotion-controller-v2.service"
+SUPERVISOR = "qa-229-hourly-demotion-controller-v3.service"
 BOOTSTRAP, FIRST, LAST = 98939266, 98939267, 98940235
 KIND = "epoch229-private-hourly-transaction-demotion"
 SCRATCH = 72 << 30
@@ -210,7 +210,7 @@ def startup_settings(profile):
         f"MemoryMax={MEMORY}", "MemorySwapMax=0", "OOMPolicy=kill", "OOMScoreAdjust=1000",
         "RuntimeMaxSec=7200", "TimeoutStopSec=60", "ProtectSystem=strict", "ProtectHome=read-only",
         "ProtectControlGroups=yes", "PrivateTmp=yes", "NoNewPrivileges=yes", "LimitCORE=0",
-        "LimitFSIZE=4294967296",
+        f"LimitFSIZE={SCRATCH}",
         "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6", "CapabilityBoundingSet=",
         "UnsetEnvironment=HORIZON_S3_ENDPOINT HORIZON_ACCESS_KEY_ID HORIZON_SECRET_ACCESS_KEY HORIZON_PUBLIC_BASE_URL "
         "JETSTREAMER_ROOT_COHORT_RESUME_RUN JETSTREAMER_EXPORT_HANDOFF_SNAPSHOT_DIR JETSTREAMER_LOAD_FROM_DIR "
