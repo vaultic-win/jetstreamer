@@ -1,4 +1,5 @@
 """Continue the verified epoch 169 checkpoint to the first guarded work."""
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -60,6 +61,32 @@ def qualify(contract, current, revision, args, registration):
     return qualified["qualification"]
 
 
+def activate(cutover, ready, version, contract, registration):
+    command = [*PYTHON, str(cutover), "--cutover", ready["path"]]
+    active = cutover.parent.parent / f"FAILED166_CADENCE_V{version}_ACTIVE.json"
+    for attempt in range(3):
+        child = subprocess.run(command, stderr=subprocess.PIPE, text=True)
+        busy = (child.returncode != 0 and "fcntl.LOCK_EX | fcntl.LOCK_NB" in child.stderr
+                and "BlockingIOError: [Errno 11] Resource temporarily unavailable" in child.stderr)
+        if not busy or attempt == 2:
+            break
+        with shared.LOCK.open("rb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+    if child.returncode:
+        missing = f"FileNotFoundError: [Errno 2] No such file or directory: '{active}'"
+        if missing not in child.stderr.splitlines():
+            print(child.stderr, end="", file=sys.stderr, flush=True)
+            child.check_returncode()
+        deadline = time.monotonic() + 45
+        while not active.is_file() and time.monotonic() < deadline:
+            time.sleep(0.25)
+    _, _, _, observed_version, owner, running, enrolled = shared.current()
+    need(observed_version == version and owner == frozen(active)
+         and running["ready"]["sha256"] == ready["sha256"]
+         and enrolled[registration.KEY + "_interface"] == contract.interface,
+         "writer activation differs from the exact epoch 169 proposal")
+
+
 def advance(registration=previous):
     route = registration.ROUTE
     interface = frozen(route.base / "INTERFACE_48.json")["sha256"]
@@ -81,7 +108,7 @@ def advance(registration=previous):
         cutover = Path(writer["path"]).with_name(f"cutover{version}.py")
         member, = (row for row in read(writer)["members"] if row["name"] == cutover.name)
         need(frozen(cutover)["sha256"] == member["sha256"], "changed sealed writer cutover")
-        result([*PYTHON, str(cutover), "--cutover", ready["path"]])
+        activate(cutover, ready, version, contract, registration)
     launch = result([*PYTHON, ENTRY, "launch", *args])
     need(launch.get("fits", True), "guarded epoch 169 launch did not fit the current roster")
     actor = launch.get("launch", launch)

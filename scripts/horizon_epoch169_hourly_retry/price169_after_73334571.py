@@ -37,10 +37,10 @@ def next_interval(source, contract):
         old["previous_interface"]["sha256"]: info["previous_interface"]["sha256"],
         info["previous_interface"]["sha256"]: contract.interface["sha256"],
     }
-    if any(getattr(contract, phase, False) for phase in ("after_73389294", "after_73396174", "after_73403037", "after_73410088", "after_73417069", "after_73423877")):
+    if any(getattr(contract, phase, False) for phase in ("after_73389294", "after_73396174", "after_73403037", "after_73410088", "after_73417069", "after_73423877", "after_73430871")):
         names[f"from-{former_bank}-20261130-v1"] = route.previous_root.name.removeprefix("epoch169-")
         names[f"from-{old_bank}-20261201-v1"] = route.base.name.removeprefix("epoch169-")
-    if any(getattr(contract, phase, False) for phase in ("after_73396174", "after_73403037", "after_73410088", "after_73417069", "after_73423877")):
+    if any(getattr(contract, phase, False) for phase in ("after_73396174", "after_73403037", "after_73410088", "after_73417069", "after_73423877", "after_73430871")):
         names[f"from-{former_bank}-20261201-v1"] = route.previous_root.name.removeprefix("epoch169-")
     for field in ("provider", "reader", "guard", "previous_held", "previous_grant", "previous_lease"):
         names[old[field]["sha256"]] = info[field]["sha256"]
@@ -90,7 +90,7 @@ def runways(source, contract):
                 + "\n\n" + marker + "\n" + next_interval(template, contract) + "\n")
     closed_bank = route.previous_first - 1 if getattr(contract, "after_73375639", False) else new_bank
     report = next_interval(previous, contract)
-    if any(getattr(contract, phase, False) for phase in ("after_73382400", "after_73389294", "after_73396174", "after_73403037", "after_73410088", "after_73417069", "after_73423877")):
+    if any(getattr(contract, phase, False) for phase in ("after_73382400", "after_73389294", "after_73396174", "after_73403037", "after_73410088", "after_73417069", "after_73423877", "after_73430871")):
         closed_bank = route.previous_first - 1
         former_bank = read(contract.old["previous_interface"])["first_slot"] - 1
         report = change(report, f"previous = completed_{former_bank}_report(whole,bound)",
