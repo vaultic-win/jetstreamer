@@ -14,6 +14,7 @@ from input169_after_73320933 import checkpoint_material
 from input169_after_73327837 import run
 
 
+prior = predecessor.prior
 P = predecessor.P.with_name("epoch169-after-73382400-20261201-v1")
 PREV = predecessor.ROOT
 ROOT = PREV.with_name("epoch169-from-73382400-20261201-v1")
