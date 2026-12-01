@@ -109,6 +109,12 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
             good = lane()
             self.assertEqual((good["state"], good["slot_delta"], good["eta"]), ("Progressing", 50, None))
             self.assertTrue(good["executing_replay"])
+            active["bounds"] = [850, 980]
+            bounded = lane()
+            self.assertEqual((bounded["work"], bounded["progress_first"], bounded["through"]),
+                             ("Interval replay", 850, 980))
+            self.assertTrue(bounded["executing_replay"])
+            del active["bounds"]
             work["last"]["terminal_slot"] = 950
             finalizing = lane()
             self.assertEqual((finalizing["state"], finalizing["work"]),
