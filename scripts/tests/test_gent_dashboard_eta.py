@@ -86,6 +86,19 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
                 receipt = self.receipts(candidate, inline_payload=payload)
                 self.assertEqual(DASHBOARD.eta_rows(self.fleet, self.sample, receipt), expected)
 
+    def test_delivery_uses_landing_eta_from_the_exact_live_claim(self):
+        self.payload["phase"] = "readback"
+        self.readback = self.seal("readback.json", self.payload)
+        self.status["sha256"] = self.readback["sha256"]
+        active = self.fleet["active"][0]
+        active.update(phase="upload-readback", live=True, unit=self.producer,
+                      expected_invocation_id=self.producer["InvocationID"])
+        owner = {"unit": self.producer["Id"], "invocation_id": self.producer["InvocationID"]}
+        receipt = self.receipts(owner, inline_payload=self.payload)
+        self.assertEqual(DASHBOARD.eta_rows(self.fleet, self.sample, receipt), self.expected)
+        active["expected_invocation_id"] = "b" * 32
+        self.assertEqual(DASHBOARD.eta_rows(self.fleet, self.sample, receipt), [])
+
     def test_replaced_owner_stale_sample_and_unmatched_readback_do_not_supply_eta(self):
         for owner, etag, authenticated in (
                 (dict(self.producer, InvocationID="b" * 32), '"abc"', True),

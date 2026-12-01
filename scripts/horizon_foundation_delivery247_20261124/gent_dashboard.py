@@ -146,19 +146,42 @@ def diagnostic_replay_eta_valid(status, receipt, producer):
                     for field in ("InvocationID", "MainPID", "ActiveState", "SubState")))
 
 
+def delivery_eta_valid(status, receipt, delivery):
+    if (receipt is None or delivery is None or delivery.get("live") is not True
+            or not status["sample_matches_observer"]
+            or status["payload"]["phase"] not in ("readback", "verification")):
+        return False
+    unit = delivery["unit"]
+    if ((unit["ActiveState"], unit["SubState"]) != ("active", "running")
+            or int(unit["MainPID"]) <= 0 or unit["InvocationID"] != delivery["expected_invocation_id"]):
+        return False
+    proof = bound(receipt)
+    if (proof["authenticated_exact_byte_readback"] is not True or proof["key"] != status["key"]
+            or proof["etag"].strip('"') != status["etag"].strip('"')
+            or proof["readback"]["sha256"] != status["sha256"]):
+        return False
+    intent = bound(proof["intent"])
+    owner = intent.get("owner") or {}
+    return (intent["key"] == status["key"] and intent.get("payload") == bound(proof["readback"]) == status["payload"]
+            and owner.get("unit") == unit["Id"] and owner.get("invocation_id") == unit["InvocationID"])
+
+
 def eta_rows(fleet, sample, receipts):
     rows = []
     diagnostics = {item["epoch"]: item.get("producer") for item in fleet["active"]
                    if item["phase"] == "diagnostic-qualification"}
+    deliveries = {item["epoch"]: item for item in fleet["active"] if item["phase"] == "upload-readback"}
     for item in fleet["epochs"]:
         status = item["status"]
         epoch = item["epoch"]
         if status is None:
             continue
         payload = status["payload"]
+        receipt = receipts.get(str(epoch))
         if not status["current_eta_valid"] and not (
                 payload["sampled_at_utc"] == fleet["sampled_at_utc"] and payload["epoch"] == epoch
-                and diagnostic_replay_eta_valid(status, receipts.get(str(epoch)), diagnostics.get(epoch))):
+                and (diagnostic_replay_eta_valid(status, receipt, diagnostics.get(epoch))
+                     or delivery_eta_valid(status, receipt, deliveries.get(epoch)))):
             continue
         stamp = datetime.fromisoformat(payload["sampled_at_utc"])
         remaining = payload["estimated_remaining_millis"]
@@ -584,6 +607,7 @@ def publish_latest(*, refresh_render=False):
                 data = read(destination / "accepted-dashboard.json")
                 if datetime.fromisoformat(data["sampled_at"]) != sample:
                     raise ValueError("Cached projection observation differs from the accepted fleet")
+                data["forecast_epochs"] = eta_rows(fleet, sample, completion["statuses"])
                 data["lanes"] = lane_rows(fleet, observer, sample, data["forecast_epochs"])
                 data.update(lane_target(fleet))
             else:
