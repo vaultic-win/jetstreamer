@@ -9,7 +9,8 @@ import sys
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import input169_after_73382400 as predecessor
-from following_prepare import need, read
+from following_prepare import git, need, read, reference, save, seal
+from derive_ram170_writer import once
 from input169_after_73320933 import checkpoint_material
 from input169_after_73327837 import run
 
@@ -54,9 +55,42 @@ def check_closure():
          "different verified predecessor or protected replay progress")
 
 
+def physical_operator():
+    repo = HERE.parents[1]
+    revision = git(repo, "rev-parse", "HEAD").decode().strip()
+    git(repo, "merge-base", "--is-ancestor", revision, "origin/account-updates")
+    need(git(repo, "show", revision + ":" + str(Path(__file__).relative_to(repo))) == Path(__file__).read_bytes(),
+         "unpublished successor input operator")
+    handoff = reference(ROOT / "INPUT_HANDOFF.json")
+    source = read(handoff)
+    operator = source["operator"]
+    old = ROOT / "input-operator-v1"
+    need(operator == reference(old / "deployment-seal-receipt.json") and source["predecessor"] == TERMINAL,
+         "different qualified successor packet")
+    prior.package(operator)
+    stage = (old / "stage.py").read_text()
+    stage = once(stage, "OP = ROOT/'input-operator-v1'", "OP = ROOT/'input-operator-v2'")
+    anchor = "    physical = runpy.run_path(str(source))['compiler_disk']({'ref':ref,'read':read}, provider, q)"
+    stage = once(stage, anchor, """    for member in read(q['package'])['members']:
+        if member['name'] == 'compiler_funding_146.py':
+            source = provider / member['name']
+            need(ref(source)['sha256'] == member['sha256'], 'different shared finalizer physical model')
+            break
+""" + anchor)
+    compile(stage, "stage.py", "exec")
+    staging = ROOT / "input-source-v2"
+    staging.mkdir(mode=0o700, exist_ok=True)
+    prior.persist(staging / "stage.py", stage.encode(), 0o444)
+    members = {"stage.py": (staging / "stage.py", 0o444), "stream.py": (old / "stream.py", 0o444)}
+    deployed = seal(ROOT / "input-operator-v2", members, ROOT / "INPUT_OPERATOR_V2_PLAN.json")
+    return save(ROOT / "INPUT_PHYSICAL_HANDOFF.json", dict(
+        source_revision=revision, inputs=handoff, operator=deployed, predecessor=TERMINAL,
+    ))
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("check", "close"))
+    parser.add_argument("mode", choices=("check", "close", "physical"))
     args = parser.parse_args()
     need(os.geteuid() == 0 and __debug__, "use the bound receipt owner")
     os.umask(0o077)
@@ -67,6 +101,9 @@ if __name__ == "__main__":
     else:
         with LOCK.open("rb") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            result = run("close", sys.modules[__name__], accounting=ACCOUNTING,
-                         closed_options=dict(progress=PROGRESS))
+            if args.mode == "physical":
+                result = physical_operator()
+            else:
+                result = run("close", sys.modules[__name__], accounting=ACCOUNTING,
+                             closed_options=dict(progress=PROGRESS))
     print(json.dumps(result, sort_keys=True), flush=True)
