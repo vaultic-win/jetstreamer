@@ -1063,7 +1063,7 @@ fn live_delivery(n: &mut Native, epoch: u64, successor: bool) -> Result<(Bound, 
     let ticks = process_ticks(pid)?;
     let command = text(&owner, "ExecStart")?;
     let expected_command = text(&claim, "expected_exec_start")?;
-    let command_matches = if staged_226 {
+    let command_matches = if staged_226 || (epoch == 258 && successor) {
         delivery226::same_live_command(command, expected_command)?
     } else {
         command == expected_command
