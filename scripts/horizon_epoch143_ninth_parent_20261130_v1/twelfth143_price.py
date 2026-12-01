@@ -73,12 +73,12 @@ def eleventh143_roster():''')
     active = "third143 or fourth143 or fifth143 or sixth143 or seventh143 or eighth143 or ninth143 or tenth143 or eleventh143)"
     need(body.count(active.encode()) == 8, "changed compiler and replay exclusion checks")
     out[table] = body.replace(active.encode(), active.replace("eleventh143)", "eleventh143 or twelfth143)").encode()), mode
-    anchor = '    closed146 = runpy.run_path(str(STOPPED.parent / "closed146_compute.py"))'
-    edit(table, anchor, '''    twelfth_owner = runpy.run_path(str(Path(__file__).with_name("twelfth143_account.py")))
+    anchor = '    return closed146["settle"](priced, evidence["read"], need)'
+    edit(table, anchor, '''    priced = closed146["settle"](priced, evidence["read"], need)
+    twelfth_owner = runpy.run_path(str(Path(__file__).with_name("twelfth143_account.py")))
     twelfth_price = runpy.run_path(str(Path(__file__).with_name("twelfth143_runway.py")))
-    priced = twelfth_price["account"](priced, base["native"]["raw"]["twelfth_hourly_143_owner"],
-                                     twelfth_owner["native"](), twelfth143, twelfth_owner)
-''' + anchor)
+    return twelfth_price["account"](priced, base["native"]["raw"]["twelfth_hourly_143_owner"],
+                                    twelfth_owner["native"](), twelfth143, twelfth_owner)''')
     loader = "runpy.run_path(str(Path(__file__).with_name('twelfth143_account.py')))"
     anchor = "    effective143 = eleventh['select'](effective143,eleventh143)"
     edit("continuation_price.py", anchor, anchor + "\n    twelfth = " + loader
