@@ -189,30 +189,37 @@ pub(super) const FOURTH_98944218: Scope = Scope {
     controller: Some("qa-229-hourly-98944218-candidate-controller-v1.service"),
     ..REPLACEMENT_98947808
 };
-pub(super) const SCRATCH96_FLAG: &str = "--demotion229-window-98947808-scratch96-quote";
-pub(super) const SCRATCH96_CONTROLLER: &str = "qa-229-hourly-98944218-scratch96-controller-v1.service";
-const SCRATCH96_PARENT_SOURCE: &str = "4c2693ae1c97aa3aa3ecf3de842d835367472d96";
-const SCRATCH96_GUARD_SOURCE: &str = "4c2693ae1c97aa3aa3ecf3de842d835367472d96";
-const CORRECTED_WORKER: &str = "a3afca0a82dcb5f0ab0f189d157731229310979fd6b49d0381a5a073fb711f1c";
+pub(super) const SCRATCH96_FLAG: &str = "--demotion229-window-98947808-boundary-quote";
+pub(super) const SCRATCH96_CONTROLLER: &str = "qa-229-hourly-98947168-scratch96-controller-v1.service";
+const SCRATCH96_PARENT_SOURCE: &str = "87768631119364a1b9f7895b21b6a3897dc545ee";
+const SCRATCH96_GUARD_SOURCE: &str = "87768631119364a1b9f7895b21b6a3897dc545ee";
+const CORRECTED_WORKER: &str = match option_env!("JETSTREAMER_EPOCH229_BOUNDARY_WORKER_SHA256") {
+    Some(sha) => sha,
+    None => "",
+};
+const PREVIOUS_SCRATCH96_SCOPE: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon229-98944218-scratch96-scope-v1/scope.json",
+    "fceadb0fcbb9adbc8526bd5ec9e5913dbb873c695c94c1da0be150593ab00622",
+);
 const SCRATCH96_TRIP: u64 = 94 << 30;
 pub(super) const SCRATCH96: Scope = Scope {
-    schema: "foundation-epoch229-hourly-demotion-roster-v11",
-    unit: "horizon-qualify-229-hourly-compact-transaction-demotion-98944218-scratch96-v1.service",
-    state: "/var/lib/jetstreamer/horizon229-98944218-scratch96-production-v1",
-    guard: "horizon-229-hourly-transaction-demotion-98944218-scratch96-protective-v1",
-    guard_service: "horizon-229-hourly-transaction-demotion-98944218-scratch96-protective-v1.service",
-    guard_binary: "/var/lib/jetstreamer/horizon229-98944218-scratch96-guard-v1/guard",
-    run_root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-compact-transaction-demotion-98944218-scratch96-v1",
+    schema: "foundation-epoch229-hourly-demotion-roster-v12",
+    unit: "horizon-qualify-229-hourly-compact-transaction-demotion-98947168-scratch96-v1.service",
+    state: "/var/lib/jetstreamer/horizon229-98947168-scratch96-production-v1",
+    guard: "horizon-229-hourly-transaction-demotion-98947168-scratch96-protective-v1",
+    guard_service: "horizon-229-hourly-transaction-demotion-98947168-scratch96-protective-v1.service",
+    guard_binary: "/var/lib/jetstreamer/horizon229-98947168-scratch96-guard-v1/guard",
+    run_root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-compact-transaction-demotion-98947168-scratch96-v1",
     source: (
-        "/var/lib/jetstreamer/horizon229-98944218-scratch96-scope-v1/scope.json",
-        match option_env!("JETSTREAMER_EPOCH229_SCRATCH96_SCOPE_SHA256") {
+        "/var/lib/jetstreamer/horizon229-98947168-scratch96-scope-v1/scope.json",
+        match option_env!("JETSTREAMER_EPOCH229_BOUNDARY_SCOPE_SHA256") {
             Some(sha) => sha,
             None => "",
         },
     ),
     longer_startup: Some((
         SCRATCH96_GUARD_SOURCE,
-        "/var/lib/jetstreamer/horizon229-98944218-scratch96-startup-assets-v1/epoch227_split_startup.py",
+        "/var/lib/jetstreamer/horizon229-98947168-scratch96-startup-assets-v1/epoch227_split_startup.py",
     )),
     controller: Some(SCRATCH96_CONTROLLER),
     scratch: 96 << 30,
@@ -324,8 +331,9 @@ pub(super) fn inputs(route: &Scope) -> Result<Value> {
         if route.unit == SCRATCH96.unit {
             ensure!(
                 native["source_revision"] == SCRATCH96_PARENT_SOURCE
+                    && hex(CORRECTED_WORKER, 64)
                     && worker.sha256 == CORRECTED_WORKER
-                    && armed["previous_scope"] == json!(Bound::new(FOURTH_98944218.source.0, FOURTH_98944218.source.1))
+                    && armed["previous_scope"] == json!(Bound::new(PREVIOUS_SCRATCH96_SCOPE.0, PREVIOUS_SCRATCH96_SCOPE.1))
                     && armed["resources"]["producer_memory_bytes"] == route.producer
                     && armed["resources"]["scratch_bytes"] == route.scratch
                     && armed["resources"]["maximum_scratch_used_bytes"] == SCRATCH96_TRIP

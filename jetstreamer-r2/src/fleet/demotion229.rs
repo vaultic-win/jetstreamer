@@ -12,6 +12,7 @@ struct Scope {
     last_slot: u64,
 }
 
+const BOUNDARY_SCHEMA: &str = "foundation-epoch229-hourly-demotion-roster-v12";
 const SCRATCH96_SCHEMA: &str = "foundation-epoch229-hourly-demotion-roster-v11";
 const SCOPES: &[Scope] = &[
     Scope {
@@ -120,6 +121,25 @@ const SCOPES: &[Scope] = &[
         roster_schema: SCRATCH96_SCHEMA,
         last_slot: 98_947_808,
     },
+    Scope {
+        unit: "horizon-qualify-229-hourly-compact-transaction-demotion-98947168-scratch96-v1.service",
+        state: "/var/lib/jetstreamer/horizon229-98947168-scratch96-production-v1",
+        root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-compact-transaction-demotion-98947168-scratch96-v1",
+        node_sha: match option_env!("JETSTREAMER_EPOCH229_BOUNDARY_NODE_SHA256") {
+            Some(sha) => sha,
+            None => "",
+        },
+        worker_sha: match option_env!("JETSTREAMER_EPOCH229_BOUNDARY_WORKER_SHA256") {
+            Some(sha) => sha,
+            None => "",
+        },
+        source_sha: match option_env!("JETSTREAMER_EPOCH229_BOUNDARY_SCOPE_SHA256") {
+            Some(sha) => sha,
+            None => "",
+        },
+        roster_schema: BOUNDARY_SCHEMA,
+        last_slot: 98_947_808,
+    },
 ];
 const KIND: &str = "epoch229-private-hourly-transaction-demotion";
 const PRIOR_WORKER_SHA: &str = "3132a364e2c83c7afec341a9a162d36a18d4668837d4d7156db0d79198fbd691";
@@ -180,13 +200,13 @@ pub(super) fn validate(claim: &DiagnosticClaim, receipt: &Value) -> Result<()> {
         "foundation-epoch229-hourly-demotion-roster-v6" | "foundation-epoch229-hourly-demotion-roster-v7"
         | "foundation-epoch229-hourly-demotion-roster-v8"
         | "foundation-epoch229-hourly-demotion-roster-v9"
-        | "foundation-epoch229-hourly-demotion-roster-v10" | SCRATCH96_SCHEMA);
+        | "foundation-epoch229-hourly-demotion-roster-v10" | SCRATCH96_SCHEMA | BOUNDARY_SCHEMA);
     let frozen_trace = bank_capture || scope.roster_schema == "foundation-epoch229-hourly-demotion-roster-v4";
-    if scope.roster_schema == SCRATCH96_SCHEMA {
+    if matches!(scope.roster_schema, SCRATCH96_SCHEMA | BOUNDARY_SCHEMA) {
         let quote = &roster["epoch229_hourly_demotion_quote"];
         let split = &guard["epoch227_split_storage"];
         ensure!(
-            [scope.source_sha, scope.node_sha].iter().all(|sha| sha.len() == 64
+            [scope.source_sha, scope.node_sha, scope.worker_sha].iter().all(|sha| sha.len() == 64
                 && sha.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()))
                 && quote["producer_memory_bytes"] == 128u64 << 30
                 && quote["guard_memory_bytes"] == 1u64 << 30
