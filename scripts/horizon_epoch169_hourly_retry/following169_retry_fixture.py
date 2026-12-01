@@ -22,11 +22,13 @@ from qualify_fifth162_retry import compare_assignments
 G = 1 << 30
 CONTROL = 64 << 20
 OUTPUT = 4 * G
-RECENT162 = ("twentieth", "nineteenth", "eighteenth", "seventeenth", "sixteenth", "fifteenth")
+RECENT162 = ("twentyfirst", "twentieth", "nineteenth", "eighteenth", "seventeenth", "sixteenth", "fifteenth")
 
 
 def registrations(contract):
-    if getattr(contract, "after_73382400", False):
+    if getattr(contract, "after_73389294", False):
+        import registered169_after_73389294 as current
+    elif getattr(contract, "after_73382400", False):
         import registered169_after_73382400 as current
     elif getattr(contract, "after_73375639", False):
         import registered169_after_73375639 as current

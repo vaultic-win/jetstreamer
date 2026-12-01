@@ -9,6 +9,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
 import adjacent_progress as prior
 ROUTES = {
+    73_389_294: (None, "CHECKPOINT169_73389294", "checkpoint-73389294", "20261201"),
     73_382_400: (None, "CHECKPOINT169_73382400", "checkpoint-73382400", "20261201"),
     73_375_639: (None, "CHECKPOINT169_73375639", "checkpoint-73375639", "20261130"),
     73_368_852: (None, "CHECKPOINT169_73368852", "checkpoint-73368852", "20261130"),
