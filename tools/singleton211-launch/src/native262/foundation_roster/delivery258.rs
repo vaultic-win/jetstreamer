@@ -110,3 +110,55 @@ pub(super) fn booked(booking: &Value, fit: &Value, launch: &Value) -> Result<boo
         && fit["capacity"]["cpus"] == "48 49 50 51 52 53 54 55"
         && fit["delivery_quote"] == prepared)
 }
+
+pub(super) fn drained_sample(n: &mut Native, fleet: &Value) -> Result<Option<Value>> {
+    let mut sampled = fleet["active"].as_array().context("Foundation active roster")?.iter()
+        .filter(|row| row["epoch"] == 258 && row["phase"] == "upload-readback");
+    let Some(row) = sampled.next() else { return Ok(None) };
+    ensure!(sampled.next().is_none(), "duplicate sampled epoch 258 delivery");
+    let claim_ref = claim()?;
+    let claim = claim_ref.sealed()?;
+    let invocation = text(&claim, "invocation_id")?;
+    let refs = claim["evidence"].as_array().context("epoch 258 delivery evidence")?;
+    ensure!(refs.len() == 2 && hex(invocation, 32), "invalid epoch 258 delivery claim");
+    let booking_ref = binding(&refs[0])?;
+    let launch_ref = binding(&refs[1])?;
+    let booking = booking_ref.sealed()?;
+    let launch = launch_ref.sealed()?;
+    let fit = binding(&booking["storage_quote"])?.sealed()?;
+    ensure!(
+        claim["epoch"] == 258 && claim["unit"] == UNIT && claim["phase"] == "upload-readback"
+            && row["unit"]["Id"] == UNIT && row["unit"]["InvocationID"] == invocation
+            && row["expected_invocation_id"] == invocation && row["evidence"] == claim["evidence"]
+            && booking_ref.path == claim_ref.path.with_file_name("booking.json")
+            && launch_ref.path == claim_ref.path.with_file_name("launch.json")
+            && binding(&launch["booking"])? == booking_ref
+            && launch["owner"]["InvocationID"] == invocation
+            && booked(&booking, &fit, &launch)?,
+        "epoch 258 sampled delivery differs from its launch binding"
+    );
+    live::same_owner(&row["unit"], &launch["owner"])?;
+    let terminal = n.show_fields(UNIT, "ActiveState,MainPID,ControlGroup,Job,InvocationID,NRestarts,Result,ExecMainStatus")?;
+    ensure!(
+        terminal["ActiveState"] == "failed" && terminal["InvocationID"] == invocation
+            && terminal["MainPID"] == "0" && terminal["ControlGroup"] == "" && terminal["Job"] == ""
+            && terminal["NRestarts"] == "0" && terminal["Result"] == "exit-code"
+            && terminal["ExecMainStatus"] != "0"
+            && !Path::new("/sys/fs/cgroup/system.slice").join(UNIT).exists(),
+        "epoch 258 delivery did not drain with its sampled failed invocation"
+    );
+    let journal = n.run("/usr/bin/journalctl", &[
+        "--boot", "--no-pager", "--output=json", "_PID=1", "_UID=0",
+        &format!("UNIT={UNIT}"), &format!("INVOCATION_ID={invocation}"),
+        "MESSAGE_ID=d9b373ed55a64feb8242e02dbe79a49c",
+    ])?;
+    let events = std::str::from_utf8(&journal)?.lines().map(serde_json::from_str::<Value>)
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    ensure!(events.len() == 1 && events[0]["UNIT"] == UNIT
+        && events[0]["INVOCATION_ID"] == invocation && events[0]["UNIT_RESULT"] == "exit-code"
+        && events[0]["_PID"] == "1" && events[0]["_UID"] == "0"
+        && events[0]["MESSAGE_ID"] == "d9b373ed55a64feb8242e02dbe79a49c",
+        "missing exact PID 1 closure for the sampled epoch 258 delivery"
+    );
+    Ok(Some(json!({"claim":claim_ref,"systemd":terminal,"pid1":events[0]})))
+}

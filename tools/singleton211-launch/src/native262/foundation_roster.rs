@@ -2417,6 +2417,11 @@ fn measure(
     }
     let before = listed_owners(n)?;
     let delivery_258 = matches!(&quote, Some(Quote::Delivery258(_)));
+    let drained_delivery258 = if quote.is_some() && !before.contains(delivery258::UNIT) {
+        delivery258::drained_sample(n, &fleet)?
+    } else {
+        None
+    };
     let closed_delivery258 = if delivery_258 || before.contains(delivery258::UNIT) {
         ensure!(!before.contains(replay258::UNIT), "epoch 258 delivery overlaps replay");
         Some(delivery258::input(n)?)
@@ -2895,6 +2900,10 @@ fn measure(
                 break;
             }
         }
+    }
+    if drained_delivery258.is_some() {
+        admission_fleet["active"].as_array_mut().context("Foundation active roster")?
+            .retain(|row| row["epoch"] != 258 || row["phase"] != "upload-readback");
     }
     let roster = fleet_roster(
         &admission_fleet,
@@ -4130,6 +4139,9 @@ fn measure(
     }
     for (scope, _, proof) in &closed_cohorts {
         evidence[format!("closed_replay_{}", scope.registration.epoch)] = json!(proof);
+    }
+    if let Some(closed) = drained_delivery258 {
+        evidence["drained_delivery_258"] = closed;
     }
     if let Some((claim, _, _, _)) = active_deliveries.get(&258) {
         evidence["active_delivery_258_claim"] = json!(claim);
