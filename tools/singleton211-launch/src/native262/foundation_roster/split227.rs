@@ -8,6 +8,8 @@ pub(super) const STATE: &str = "/var/lib/jetstreamer/horizon227-split-production
 pub(super) const GUARD: &str = "horizon-227-split-production-protective-v1";
 pub(super) const GUARD_SERVICE: &str = "horizon-227-split-production-protective-v1.service";
 const GUARD_TIMER: &str = "horizon-227-split-production-protective-v1.timer";
+const CONTROLLER: &str = "qa-227-split-controller-v1.service";
+const GUARD_SLICE: &str = "system-qa227split.slice";
 pub(super) const GUARD_BINARY: &str =
     "/var/lib/jetstreamer/horizon227-startup-runner-fixture-v1/native-periodic/guard";
 pub(super) const PRODUCER_CPUS: &str = "24-31";
@@ -209,6 +211,83 @@ pub(super) fn live(n: &mut Native) -> Result<LiveReplay> {
     })
 }
 
+pub(super) fn release_observation(n: &mut Native, rows: &mut Vec<Value>) -> Result<Option<Bound>> {
+    let Some(index) = rows.iter().position(|row| row["producer"]["Id"] == UNIT) else {
+        return Ok(None);
+    };
+    let observed = &rows[index];
+    let owner = &observed["producer"];
+    let invocation = text(owner, "InvocationID")?;
+    let pid = text(owner, "MainPID")?.parse::<u64>()?;
+    let state = Path::new(STATE);
+    let path = state.join("terminal.json");
+    let reference = Bound::new(&path, hash(&path)?);
+    let terminal = reference.sealed()?;
+    let launch_ref = binding(&terminal["launch"])?;
+    let launch = launch_ref.sealed()?;
+    let producer = n.show_fields(UNIT, "Id,ActiveState,MainPID,InvocationID,ControlGroup,Job")?;
+    let guard = &terminal["guard_drained"];
+    let controller = n.show_fields(CONTROLLER, "ActiveState,MainPID,ControlGroup,Job")?;
+    ensure!(
+        observed["epoch"] == 227
+            && observed["phase"] == "bounded-replay"
+            && observed["ordinary_replay_claim"] == false
+            && hex(invocation, 32)
+            && pid > 0
+            && owner["ControlGroup"] == format!("/system.slice/{UNIT}")
+            && launch_ref.path == state.join("launch.json")
+            && launch["schema"] == "foundation-epoch227-split-launch-v1"
+            && launch["unit"] == UNIT
+            && launch["invocation_id"] == invocation
+            && launch["main_pid"] == pid
+            && terminal["schema"] == "foundation-epoch227-split-terminal-v1"
+            && terminal["epoch"] == 227
+            && terminal["unit"] == UNIT
+            && terminal["invocation_id"] == invocation
+            && terminal["producer_drained"]["Id"] == UNIT
+            && guard["Id"] == GUARD_SERVICE
+            && matches!(guard["ActiveState"].as_str(), Some("inactive" | "failed"))
+            && guard["MainPID"] == "0"
+            && guard["ControlGroup"] == ""
+            && guard["Job"] == ""
+            && terminal["producer_exit"]["Result"] == "success"
+            && terminal["publication_authorized"] == false
+            && ["Id", "ActiveState", "MainPID", "ControlGroup", "Job"]
+                .iter()
+                .all(|key| terminal["producer_drained"][*key] == producer[*key])
+            && producer["ActiveState"] == "inactive"
+            && producer["MainPID"] == "0"
+            && producer["ControlGroup"] == ""
+            && producer["Job"] == ""
+            && (producer["InvocationID"] == "" || producer["InvocationID"] == invocation)
+            && controller == json!({"ActiveState":"inactive","MainPID":"0","ControlGroup":"","Job":""})
+            && !Path::new("/sys/fs/cgroup/system.slice").join(UNIT).exists()
+            && !Path::new("/sys/fs/cgroup/system.slice").join(GUARD_SLICE).join(CONTROLLER).exists(),
+        "epoch 227 terminal does not bind the accepted replay and drained controller"
+    );
+    let event = n.run(
+        "/usr/bin/journalctl",
+        &[
+            "-b",
+            "--no-pager",
+            "-o",
+            "json",
+            "_PID=1",
+            "_UID=0",
+            &format!("UNIT={UNIT}"),
+            &format!("INVOCATION_ID={invocation}"),
+            "MESSAGE_ID=7ad2d189f7e94e70a38c781354912448",
+        ],
+    )?;
+    let event: Value = serde_json::from_slice(&event).context("epoch 227 PID 1 exit")?;
+    ensure!(
+        event["UNIT"] == UNIT && event["INVOCATION_ID"] == invocation,
+        "epoch 227 PID 1 exit differs from the accepted replay"
+    );
+    rows.remove(index);
+    Ok(Some(reference))
+}
+
 pub(super) fn require_guard_drained(n: &mut Native) -> Result<()> {
     let timer = n.show_fields(GUARD_TIMER, "ActiveState,Job")?;
     let service = n.show_fields(GUARD_SERVICE, "ActiveState,MainPID,ControlGroup,Job")?;
@@ -220,6 +299,7 @@ pub(super) fn require_guard_drained(n: &mut Native) -> Result<()> {
             && service["ControlGroup"] == ""
             && service["Job"] == ""
             && !Path::new("/sys/fs/cgroup/system.slice")
+                .join(GUARD_SLICE)
                 .join(GUARD_SERVICE)
                 .exists(),
         "epoch 227 guard must drain before releasing its booking"

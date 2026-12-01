@@ -2728,6 +2728,11 @@ fn measure(
             closed_271.push(terminal);
         }
     }
+    let closed_227 = if before.contains(split227::UNIT) {
+        None
+    } else {
+        split227::release_observation(n, rows)?
+    };
     let closed_229 = if before.contains(demotion229::UNIT) {
         None
     } else {
@@ -4040,6 +4045,9 @@ fn measure(
         "active_replay_296_registration":live_replays.get(&296).map(|replay| &replay.reference)});
     if let Some(replay) = live_replays.get(&227) {
         evidence["active_diagnostic_227_registration"] = json!(replay.reference);
+    }
+    if let Some(terminal) = closed_227 {
+        evidence["closed_diagnostic_227"] = json!(terminal);
     }
     if let Some(terminal) = closed_229 {
         evidence["closed_diagnostic_229"] = json!(terminal);

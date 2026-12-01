@@ -423,6 +423,10 @@ EXTENSION_115028054 = replace(
     cap=24 << 30,
 )
 EXTENSION_115028054_RELEASE = V / "horizon266-window-115028054-extension-fleet-v1/acceptance.json"
+EXTENSION_115028054_CADENCE_SUCCESSOR = {
+    "path": str(V / "horizon229-hourly-demotion-fleet-v1/acceptance.json"),
+    "sha256": "331586136a0a3934a5487302438cea43671c11e7e503fb2f50d31d9da7f3ab11",
+}
 EXTENSION_115021104_RELEASE = V / "horizon266-window-115021104-extension-fleet-v1/acceptance.json"
 EXTENSION_115013869_RELEASE = V / "horizon266-window-115013869-extension-fleet-v1/acceptance.json"
 RETAINED_BOOTSTRAP_WINDOWS_266 = {
@@ -769,6 +773,26 @@ def predecessor_namespace(ops, scope, preflight, profile):
     }
 
 
+def require_window_cadence(ops, scope, fleet, acceptance):
+    cycle = acceptance["successor_cycle"]
+    for binding in (cycle, acceptance["extension_adapter"]):
+        assert ops.ref(Path(binding["path"])) == binding
+    command = ops.props("foundation-publication-cadence-v222.service", ["ExecStart"])["ExecStart"]
+    if f"argv[]=/usr/bin/python3 -B {cycle['path']} run ;" in command:
+        return cycle
+    assert scope is EXTENSION_115028054
+    ops.checked_image(EXTENSION_115028054_CADENCE_SUCCESSOR)
+    successor = ops.bound(EXTENSION_115028054_CADENCE_SUCCESSOR)
+    assert successor["schema"] == "foundation-epoch229-hourly-demotion-fleet-v1"
+    assert successor["previous_release"] == ops.ref(fleet)
+    assert successor["admission_authorized"] is False and successor["publication_authorized"] is False
+    for name in ("previous_cycle", "adapter", "cycle"):
+        ops.checked_image(successor[name])
+    cycle = successor["cycle"]
+    assert f"argv[]=/usr/bin/python3 -B {cycle['path']} run ;" in command
+    return cycle
+
+
 def launch_window_266(kit, roster_ref, scope):
     """Use the existing invocation-bound startup for the sealed continuation."""
     ops = kit.ops
@@ -824,11 +848,7 @@ def launch_window_266(kit, roster_ref, scope):
         assert ops.ref(Path(saved["path"])) == saved
         assert (CONTROL / filename).read_bytes() == Path(saved["path"]).read_bytes()
     if scope.unit in RETAINED_BOOTSTRAP_WINDOWS_266 and scope is not BRIDGE_115002263:
-        for name in ("successor_cycle", "extension_adapter"):
-            binding = acceptance[name]
-            assert ops.ref(Path(binding["path"])) == binding
-        command = ops.props("foundation-publication-cadence-v222.service", ["ExecStart"])["ExecStart"]
-        assert f"argv[]=/usr/bin/python3 -B {acceptance['successor_cycle']['path']} run ;" in command
+        require_window_cadence(ops, scope, fleet, acceptance)
     if scope is EXTENSION_115028054:
         proof = roster["focused_266_quote"]
         assert proof["retained_source_window"] == profile["node_plan_inputs"]["source_window"]
