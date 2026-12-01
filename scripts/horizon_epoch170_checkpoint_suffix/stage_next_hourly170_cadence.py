@@ -49,7 +49,8 @@ def lift(source, before=75, after=76):
                       + f"if FAILED166_VERSION >= {after}:\n"
                       + guard_indent + "    " + statement.format(after))
     anchor = f"    elif FAILED166_VERSION == {before}:\n        transition_v{before}.validate(globals(), ready, receipt)"
-    normal = once(normal,anchor,anchor.replace(str(before),str(after))+"\n"+anchor)
+    successor = f"    elif FAILED166_VERSION == {after}:\n        transition_v{after}.validate(globals(), ready, receipt)"
+    normal = once(normal, anchor, successor + "\n" + anchor)
     starts = list(re.finditer(r"^    if FAILED166_VERSION == "+str(before)+r" and len\(sys.argv\) == 4[^\n]*:\n(?:        [^\n]*\n)+",
                              commands,re.M))
     need(len(starts)==5,"different predecessor handoff commands")
