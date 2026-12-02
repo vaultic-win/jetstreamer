@@ -170,7 +170,7 @@ pub(super) fn compare_98111185(terminal_sha: &str) -> Result<Value> {
     ensure!(
         sha256_hex_string(&histories) == boundary_digest
             && new.boundary_account_digest() == Some(histories)
-            && old.versions.first_raw == Some(BOUNDARY_VERSIONS[1])
+            && old.versions.first_raw == Some(crate::boundary::EPOCH_227_FIRST_WRITE)
             && new.versions.first_raw == old.versions.first_raw,
         "epoch 227 first-slot account histories or first write version changed"
     );
