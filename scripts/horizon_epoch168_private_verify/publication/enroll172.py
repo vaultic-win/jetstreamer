@@ -319,6 +319,31 @@ def issue(current, revision, registration, proof):
         price=staged_price, writer=staged_writer, proposal=handoff, qualification=proof, version=version+1))
 
 
+def release_failed_unit(current):
+    owner = current["owner"]
+    if owner["phase"] != "failed_drained":
+        return
+    unit = current["unit"]
+    properties = "Id,LoadState,ActiveState,InvocationID,MainPID,ControlPID,ControlGroup,Job,Result"
+    command = ["systemctl", "show", unit, "-p", properties]
+    with shared.LOCK.open("rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        status = dict(line.split("=", 1) for line in subprocess.check_output(
+            command, text=True, timeout=15).splitlines())
+        if status["LoadState"] == "not-found":
+            return
+        need(status["Id"] == unit and status["ActiveState"] == "failed"
+             and status["InvocationID"] == owner["event"]["invocation"]
+             and status["MainPID"] == status["ControlPID"] == "0"
+             and not status["ControlGroup"] and not status["Job"] and status["Result"] != "success",
+             "different failed epoch 172 publisher")
+        subprocess.run(["systemctl", "reset-failed", unit], check=True, timeout=15)
+        deadline = time.monotonic() + 10
+        while "LoadState=not-found" not in subprocess.check_output(command, text=True, timeout=15).splitlines():
+            need(time.monotonic() < deadline, "the failed transient publisher remains loaded")
+            time.sleep(0.1)
+
+
 def dispatch(registration, socket):
     need(socket.is_absolute() and socket.resolve(strict=True) == socket and socket.is_socket()
          and socket.stat().st_uid == 1001, "use the repository owner's live SSH agent")
@@ -350,6 +375,7 @@ def dispatch(registration, socket):
          and (document["first_epoch"], document["last_epoch"], row["epoch"]) == (172, 172, 172),
          "inventory did not authenticate the exact publisher scope")
     inventory = save(STATE / f"R2_FRESH_{time.time_ns()}.json", document)
+    release_failed_unit(current)
     admitted = native(registration, "admit", provider["path"], provider["sha256"],
                       inventory["path"], inventory["sha256"], str(socket))
     admitted.check_returncode()
@@ -434,6 +460,7 @@ if __name__ == "__main__":
     registration = config(args.reader_gate_retry)
     if args.mode in ("dispatch", "advance"):
         need(args.ssh_agent is not None, "provide the repository owner's SSH agent")
+        need(os.environ.get("HORIZON_S3_ENDPOINT"), "load the configured R2 environment before publisher dispatch")
         result = (dispatch(registration, args.ssh_agent) if args.mode == "dispatch"
                   else advance(revision, registration, args.ssh_agent))
     else:
