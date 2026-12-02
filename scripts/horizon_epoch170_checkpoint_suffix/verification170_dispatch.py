@@ -302,27 +302,21 @@ def private_rehearsal(parent, writer):
     subprocess.run(["/usr/bin/mount", "--make-rprivate", "/"], check=True)
     subprocess.run(["/usr/bin/mount", "-t", "tmpfs", "-o", "size=256M,noswap,nodev,nosuid,mode=0700",
                     "tmpfs", tmp], check=True)
-    need(not roster.ROOT.exists() and current() == (parent, writer),
-         "a live verification path already exists or the rehearsal parents changed")
+    need(current() == (parent, writer), "the rehearsal parents changed")
     matching_147(parent, writer)
     before = writer_identity(writer)
+    # Project only the verifier's empty booking root. Overlaying PRIVATE changes
+    # the device IDs of retained replay roots and invalidates their native custody.
+    roster.ROOT.mkdir(mode=0o700, exist_ok=True)
+    controlled()
+    need(not any(roster.ROOT.iterdir()), "a live verification booking already exists")
     with tempfile.TemporaryDirectory(prefix="verification170-fixture-", dir=HERE) as folder:
-        stage = Path(folder)
-        workspace, assembly = tmp / "verification-workspace", tmp / "verification-assembly"
-        workspace.mkdir()
-        assembly.mkdir()
-        subprocess.run(["/usr/bin/mount", "--bind", stage, workspace], check=True)
-        subprocess.run(["/usr/bin/mount", "--bind", ARCHIVE.parent, assembly], check=True)
         overlay(PRICES, tmp)
-        overlay(PRIVATE, tmp)
-        roster.ROOT.mkdir(mode=0o700)
-        subprocess.run(["/usr/bin/mount", "--bind", workspace, roster.ROOT], check=True)
-        subprocess.run(["/usr/bin/mount", "--bind", assembly, ARCHIVE.parent], check=True)
+        subprocess.run(["/usr/bin/mount", "--bind", folder, roster.ROOT], check=True)
         try:
             return rehearse_booking(parent, writer, before, tmp)
         finally:
-            subprocess.run(["/usr/bin/umount", "-R", PRIVATE], check=True)
-            subprocess.run(["/usr/bin/umount", workspace], check=True)
+            subprocess.run(["/usr/bin/umount", "-R", roster.ROOT], check=True)
 
 
 def rehearse_booking(parent, writer, before, tmp):
