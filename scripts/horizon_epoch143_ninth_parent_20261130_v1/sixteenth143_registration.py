@@ -147,13 +147,6 @@ def price_checks(package, owner, fleet):
         need(publisher["additional_home"] == budget["auxiliaries"].get(publisher["unit"])
              and quote["publication172_geometry"]["package"] == package,
              "prospective replay lost or duplicated epoch 172 publisher metadata")
-    for key in ("epoch169_bridge_accounting", "epoch170_private_assembly"):
-        incumbent = quote[key]
-        need(budget["auxiliaries"].get(incumbent["unit"], 0) == incumbent["remaining_home_bytes"],
-             "prospective replay lost a native remaining write claim")
-    capture = quote["epoch166_write_capture_accounting"]
-    need(budget["auxiliaries"].get(capture["owner"]["unit"]["Id"], 0) == capture["charge"]["home"],
-         "prospective replay lost the capture remaining write claim")
     return dict(fleet=fleet, idle=ordinary["sixteenth_hourly_143_accounting"], prospective=row, physical=budget,
                 fits=quote["fits"], home_margin=quote["home_margin"], ram_margin=quote["ram_margin"])
 

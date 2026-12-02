@@ -37,18 +37,6 @@ def controls(files, contract):
     owner = section(advance(owner), "CONTRACT = {", "def need(", f"CONTRACT = {contract!r}\n\n\n")
     runway = one(advance(runway), reference(previous.READER.acceptance)["sha256"], accepted["sha256"])
     runway = one(runway, "(61_862_720, 61_869_844)", f"({FIRST:_}, {LAST:_})")
-    runway = one(runway, '        budget, priced = physical["physical_admission"]', '''        # Carry the exact native write claims into the physical projection,
-        # which replaces the completed scalar roster's disk requirement.
-        for key in ("epoch169_bridge_accounting", "epoch170_private_assembly"):
-            row = whole[key]
-            if row["remaining_home_bytes"]:
-                need(writes.setdefault(row["unit"], row["remaining_home_bytes"])
-                     == row["remaining_home_bytes"], "conflicting native disk claim")
-        capture = whole["epoch166_write_capture_accounting"]
-        if capture["charge"]["home"]:
-            need(writes.setdefault(capture["owner"]["unit"]["Id"], capture["charge"]["home"])
-                 == capture["charge"]["home"], "conflicting capture disk claim")
-        budget, priced = physical["physical_admission"]''')
     return owner.encode(), runway.encode()
 
 
@@ -88,7 +76,9 @@ def fifteenth143_roster():""")
     need(body.count(exclusions.encode()) == 12, "changed compiler and replay exclusion checks")
     out[table] = body.replace(exclusions.encode(), (exclusions + " or sixteenth143").encode()), mode
     anchor = '    return runpy.run_path(str(Path(__file__).with_name("bridge169_cadence.py")))["account"](whole)'
-    edit(table, anchor, """    whole = runpy.run_path(str(Path(__file__).with_name("bridge169_cadence.py")))["account"](whole)
+    edit(table, anchor, """    # Price the physical runway after the scalar debits. The shared physical
+    # floor independently accounts for the same native write owners.
+    whole = runpy.run_path(str(Path(__file__).with_name("bridge169_cadence.py")))["account"](whole)
     sixteenth_owner = runpy.run_path(str(Path(__file__).with_name("sixteenth143_account.py")))
     sixteenth_price = runpy.run_path(str(Path(__file__).with_name("sixteenth143_runway.py")))
     return sixteenth_price["account"](whole, base["native"]["raw"]["sixteenth_hourly_143_owner"],
