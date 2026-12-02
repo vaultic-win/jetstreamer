@@ -43,10 +43,31 @@ def derive_provider(parent, destination, operator, revision):
     result = {name: (body.replace(bytes(origin), bytes(destination)) if name.endswith(".py") else body, mode)
               for name, (body, mode) in files.items() if name != "SHA256SUMS"}
     helper = f'runpy.run_path(str(Path(__file__).with_name("{ADAPTER}")))'
-    anchor = "'mixed_assembly170_cadence.py'}"
-    revise(result, "capacity.py", anchor, f"'mixed_assembly170_cadence.py', {ADAPTER!r}" + "}")
-    anchor = '    return runpy.run_path(str(Path(__file__).with_name("mixed_assembly170_cadence.py")))["account"](whole)'
+    enrolled_capture = "capture_enrollment_runtime.py" in files
+    final_adapter = "capture_enrollment_runtime.py" if enrolled_capture else "mixed_assembly170_cadence.py"
+    anchor = repr(final_adapter) + "}"
+    revise(result, "capacity.py", anchor, f"{final_adapter!r}, {ADAPTER!r}" + "}")
+    anchor = ('    return runpy.run_path(str(Path(__file__).with_name("capture_enrollment_runtime.py")))["account"](whole, capture_before)'
+              if enrolled_capture else
+              '    return runpy.run_path(str(Path(__file__).with_name("mixed_assembly170_cadence.py")))["account"](whole)')
     revise(result, "capacity.py", anchor, anchor.replace("return ", "whole = ") + f'\n    return {helper}["account"](whole)')
+    observe = f'    bridge = {helper}["observe"]()\n'
+    anchor = '    need(units == expected, "replay owner changed: "+repr(units ^ expected))'
+    revise(result, "successor_price.py", anchor, observe +
+           '    if bridge["phase"] in ("held", "replaying"):\n'
+           '        need(bridge["unit"] not in expected, "duplicate bridge replay owner")\n'
+           '        expected.add(bridge["unit"])\n' + anchor)
+    anchor = "    actual = {line.split()[0] for line in core.cmd("
+    revise(result, "after_stop.py", anchor, observe +
+           '    bridge_units = {bridge["unit"]} if bridge["phase"] in ("held", "replaying") else set()\n'
+           '    core.need(not bridge_units.intersection(row["Id"] for row in native.values()), "duplicate bridge replay owner")\n'
+           + anchor)
+    if enrolled_capture:
+        anchor = "and actual == capture_units | {v['Id'] for v in native.values()}"
+        revise(result, "after_stop.py", anchor, anchor.replace("actual == ", "actual == bridge_units | "))
+    else:
+        anchor = "actual == {v['Id'] for v in native.values()}"
+        revise(result, "after_stop.py", anchor, "actual == bridge_units | {v['Id'] for v in native.values()}")
     anchor = '    runpy.run_path(str(Path(__file__).with_name("mixed_assembly170_cadence.py")))["physical"](auxiliaries)'
     revise(result, "physical170_price.py", anchor, anchor + f'\n    auxiliaries = {helper}["physical"](auxiliaries)')
     anchor = '    registered = [r for r in fleet["actual_active_private_diagnostics"] if r["epoch"] == 169]'
@@ -81,7 +102,7 @@ def derive_writer(owner, destination, operator, revision):
         ("        c.assembly170 = assembly170.observe()\n",
          "        c.bridge169 = bridge169.observe()\n"
          "        if bridge_owner := bridge169.census_owner(c.bridge169):\n"
-         "            need(169 not in c.new_rows and not any(row.get('epoch') == 169 for row in native_owners.values()),\n"
+         "            need(169 not in c.new_rows and not any(row.get('epoch') == 169 or row['unit']['Id'] == bridge169.UNIT for row in native_owners.values()),\n"
          "                 'bridge overlaps an admitted epoch 169 producer')\n"
          "            native_owners = dict(native_owners, bridge169=bridge_owner)\n"),
         ("             'private epoch 170 assembly owner changed during observation')\n",
@@ -100,21 +121,72 @@ def derive_writer(owner, destination, operator, revision):
                '    from bridge169_cadence import prior_fleet as bridge_fleet\n'
                '    fleet = bridge_fleet(fleet)\n' + anchor)
 
-    transition = files[f"transition_v{version}.py"][0].decode()
-    transition = once(transition, f"import transition_v{version - 1} as prior", f"import transition_v{version} as prior")
-    transition = once(transition, "import mixed_assembly170_cadence as route", "import bridge169_cadence as route")
-    # Deployed module literals use their original dict ordering. Replace the entire assignment.
-    for name, value in (("OWNER", owner), ("PACKAGE", parent), ("READY", active["ready"])):
-        assignment = next(line for line in transition.splitlines() if line.startswith(name + " = "))
-        transition = once(transition, assignment, f"{name} = {value!r}")
-    transition = re.sub(rf"\bV{version - 1}_(SHA|SEAL)\b", rf"V{version}_\1", transition)
-    transition = once(transition, 'fleet["current_private170_signed_final_tail"]', 'fleet["current_private169_signed_final_tail"]')
-    transition = once(transition, 'if r["epoch"] == 170', 'if r["epoch"] == 169')
-    transition = transition.replace("fleet or assembly vacancy", "fleet or bridge vacancy")
-    transition = transition.replace("individual epoch 170 inventory", "individual epoch 169 inventory")
-    transition = transition.replace("private assembly writer clock", "private bridge writer clock")
-    transition = once(transition, 'epoch170_assembly_observer=bound(current / "mixed_assembly170_cadence.py"),',
-                      f'{KEY}=bound(current / "{ADAPTER}"),')
+    transition = f'''"""Register the epoch 169 bridge on the existing cadence."""
+from pathlib import Path
+
+from evidence import bound, checked, need
+from transition import clock
+from sixteenth162_clock import inherit
+import transition_v{version} as prior
+import bridge169_cadence as route
+
+OWNER = {owner!r}
+PACKAGE = {parent!r}
+READY = {active["ready"]!r}
+V{version}_SHA = OWNER["sha256"]
+V{version}_SEAL = PACKAGE["sha256"]
+assembly, adopt167_169, publisher172 = prior.assembly, prior.adopt167_169, prior.publisher172
+
+
+def native_assignments(fleet):
+    active, closed = prior.native_assignments(route.prior_fleet(fleet))
+    row = route.observe()
+    unit = route.UNIT
+    need(unit not in active and unit not in closed, "duplicate epoch 169 bridge assignment")
+    if row["phase"] in ("held", "replaying"):
+        prior_row = fleet.get(route.FIELD)
+        need(prior_row and route.identity(prior_row) == route.identity(row),
+             "epoch 169 bridge changed after the accepted fleet")
+        active[unit] = dict(unit=unit, iid=row["invocation"], pid=row["native_unit"]["MainPID"],
+                            intent=row["booking"])
+    if row["phase"] == "closed":
+        closed[unit] = checked(row["terminal"])["invocation"]
+    return active, closed
+
+
+def ready(api, head, seal):
+    owner, previous, fleet = map(checked, (OWNER, READY, head))
+    old, current = Path(PACKAGE["path"]).parent, api["CURRENT"].parent
+    latest = max(old.parent.parent.glob("root*/ROOT_COMPLETE_OPERATIONAL_FLEET.json"),
+                 key=lambda path: path.stat().st_mtime_ns)
+    need(head == bound(latest) and owner["ready"] == READY and previous["package"] == PACKAGE
+         and owner["new"]["program"] == str(old / "status_cycle.py") and not owner["producer_mutations"]
+         and route.observe()["phase"] == "vacant"
+         and fleet["current_private169_signed_final_tail"]["phase"] == "terminal",
+         "different incumbent writer, fleet or epoch 169 bridge vacancy")
+    inventory = checked(fleet["authenticated_inventory"])
+    row, = (entry for entry in inventory["entries"] if entry["epoch"] == 169)
+    need(fleet["all_active_status_reports_authenticated_readback"] and row["state"] == "missing",
+         "epoch 169 bridge requires authenticated missing inventory")
+    active, closed = native_assignments(fleet)
+    config, timer = fleet["sole_next_observer"], fleet["sole_next_timer"]
+    sample, recovery = inherit(api, head, fleet, config, timer, clock)
+    local = {{key: bound(current / Path(value["path"]).name) for key, value in previous.items()
+              if key != "package" and isinstance(value, dict) and "path" in value
+              and Path(value["path"]).parent == old}}
+    return previous | local | dict(
+        package=seal, old_owner=OWNER, fleet=head, config=config, timer=timer, completed_sample=sample,
+        sixteenth162_recovery_clock=recovery, {KEY}=bound(current / "{ADAPTER}"),
+        protected_private_assignments=active, terminal_private_invocations=closed,
+        epoch167_assembly_owner=assembly.owner_binding(), protected_167_publisher=adopt167_169.current(fleet),
+        protected_172_publisher=publisher172())
+
+
+def validate(api, proposed, seal):
+    latest = ready(api, proposed["fleet"], seal)
+    need(latest == proposed or proposed["completed_sample"] is None and latest["completed_sample"] is not None
+         and dict(latest, completed_sample=None) == proposed, "epoch 169 bridge writer clock or owner changed")
+'''
     result[f"transition_v{successor}.py"] = transition.encode(), 0o444
 
     cutover = files[f"cutover{version}.py"][0].decode()
