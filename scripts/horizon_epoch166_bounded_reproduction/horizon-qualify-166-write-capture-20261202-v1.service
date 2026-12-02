@@ -56,7 +56,7 @@ BindReadOnlyPaths=/usr/local/lib/jetstreamer/horizon-standard-local-input166-202
 BindReadOnlyPaths=/home/sol/.jetstreamer-private/epoch166-independent-cold-20261120-v1/replacement-local3retry9-20261110-v1/output/compact-indexes/166:/home/sol/.jetstreamer-private/epoch166-independent-cold-20261120-v1/bounded-write-capture-20261202-v1/ledger/compact-indexes/166
 Environment=HOME=/home/sol
 Environment=TMPDIR=/home/sol/.jetstreamer-private/epoch166-independent-cold-20261120-v1/bounded-write-capture-20261202-v1/tmp
-Environment=JETSTREAMER_PRIVATE_RUN_ROOT=/home/sol/.jetstreamer-private/epoch166-independent-cold-20261120-v1/bounded-write-capture-20261202-v1/private
+Environment=JETSTREAMER_PRIVATE_RUN_ROOT=/home/sol/.jetstreamer-private/epoch166-independent-cold-20261120-v1/bounded-write-capture-20261202-v1/private/state
 Environment=JETSTREAMER_HISTORICAL_WORKER_V1_5_6=/run/horizon-166-write-capture-v1/historical-worker-v1-5-6
 Environment=JETSTREAMER_ALLOW_CANDIDATE_RUNTIME=1 SOLANA_RAYON_THREADS=32 JETSTREAMER_HISTORICAL_POH_THREADS=10 RAYON_NUM_THREADS=10
 Environment=JETSTREAMER_HISTORICAL_REAP_TIMEOUT_SECS=600 JETSTREAMER_ARCHIVE_BACKEND=http JETSTREAMER_HTTP_BASE_URL=https://files.old-faithful.net/ JETSTREAMER_COMPACT_INDEX_BASE_URL=https://files.old-faithful.net/

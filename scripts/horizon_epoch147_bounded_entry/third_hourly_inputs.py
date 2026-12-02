@@ -111,6 +111,31 @@ def drain():
     return states
 
 
+def bootstrap_digest(contents, profile):
+    prior = read(PRIOR_BOOTSTRAP)
+    file = prior["file"]
+    recorded = contents["bootstrap_archive_sha256"]
+    if recorded is not None:
+        need(recorded == file["sha256"], "different bootstrap digest in the second-hourly archive")
+        return dict(source="manifest", sha256=recorded)
+
+    # The retained v1.4.25 writer can omit this optional manifest field. Recheck
+    # the exact accepted file projected into the already-bound producer's argv.
+    receipt = read(prior["restore"])
+    snapshot = Path(receipt["destination"])
+    mounted = str(ALIAS / snapshot.name)
+    pin = dict(path=str(snapshot), sha256=file["sha256"])
+    before = snapshot.lstat()
+    expected = [file[key] for key in ("device", "inode", "size")]
+    need(profile["argv"].count("--snapshot-archive=" + mounted) == 1
+         and profile["mounts"][mounted] == dict(source=str(snapshot), identity=expected)
+         and receipt["snapshot_slot"] == FIRST - 1 and receipt["file"] == file
+         and list(identity(before)[:3]) == expected and before.st_mtime_ns == file["mtime_ns"]
+         and exact_file(snapshot) == pin and identity(snapshot.lstat()) == identity(before),
+         "the second-hourly snapshot does not match the accepted guarded mount")
+    return dict(source="guarded-bootstrap-custody", snapshot=pin, receipt=PRIOR_BOOTSTRAP)
+
+
 def predecessor_terminal(packet):
     need(packet["predecessor"] == ACTOR and packet["predecessor_invocation"] == PREDECESSOR
          and packet["previous_profile"] == PROFILE, "foreign second-hourly predecessor")
@@ -146,7 +171,6 @@ def predecessor_terminal(packet):
     terminal = contents["terminal"]
     need(contents["epoch"] == 147 and contents["schema_version"] == 1 and contents["bootstrap"]["slot"] == FIRST - 1
          and contents["output_slot_start"] == FIRST and contents["output_slot_count"] == BOOT - FIRST + 1
-         and contents["bootstrap_archive_sha256"] == read(PRIOR_BOOTSTRAP)["file"]["sha256"]
          and contents["runtime"]["runtime_profile"] == "solana-v1.4.25"
          and contents["archive_sha256"] == archive["sha256"] and contents["worker_executable_sha256"] == WORKER_SHA
          and terminal["slot"] == BOOT and terminal["bank_hash"] == boot["bank"]
@@ -154,8 +178,12 @@ def predecessor_terminal(packet):
          and terminal["slot_complete"] is True
          and [identity(member.lstat()) for member in paths] == [identity(info) for info in before]
          and drain() == states, "second-hourly archive differs from the signed terminal")
+    bootstrap = bootstrap_digest(contents, profile)
+    need([identity(member.lstat()) for member in paths] == [identity(info) for info in before]
+         and drain() == states, "second-hourly terminal changed during bootstrap readback")
     return dict(source=packet, pid1=event, checkpoint=checkpoints[-1], archive=archive, manifest=manifest, drained=states,
-                independent_reader_required=True, admission_authorized=False, publication_authorized=False)
+                bootstrap_digest_evidence=bootstrap, independent_reader_required=True,
+                admission_authorized=False, publication_authorized=False)
 
 
 if __name__ == "__main__":

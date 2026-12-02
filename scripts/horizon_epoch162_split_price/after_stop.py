@@ -1,5 +1,6 @@
 """Price the three guarded survivors after the captured epoch 170 growth stop."""
 from pathlib import Path
+import json
 import os
 import runpy
 
@@ -15,6 +16,49 @@ COMPLETION = '68148f92fdbad715b40200416efb1ac6dc040111bb167d0d5d5ceb33241ed680'
 REFUSAL = '260cb827a5d466d8fdfa963660568ffb8002520c4da055c39cdaa0e6d72c09a7'
 ARMED = '250c37834a4f1550e04f60d771aeca1e70976ab0a7459ff9e83ca3143974a66a'
 TERMINAL169 = '07e7f475687fecb9cb5fbd154951d84443e4a134c8889f0ce1d8857b884aef3e'
+
+
+RETIRED_GUARD = (
+    Path("/var/lib/jetstreamer/horizon_runtime_data/epoch166-write-capture-20261202-v1/RETIRED_ORPHAN_170_GUARD.json"),
+    "89275d4769b19d0fa6608f6a54f27140f07934ae575bbcb673f0ac669f32019b",
+)
+
+
+def retained_guard(core, release, phase):
+    scope = core.bound(release['interface'])
+    timer_unit = scope['expected_guard_timer']
+    guard_unit = scope['expected_guard_unit']
+    timer = core.state(timer_unit, 'Id,ActiveState,SubState,InvocationID,Triggers,Job')
+    guard = core.state(guard_unit)
+    clock_id = release['guard_timer_invocation_id']
+    if timer['ActiveState'] == 'active':
+        core.need(timer['InvocationID'] == clock_id and timer['Triggers'] == guard['Id']
+                  and not timer['Job'] and guard['MemoryMax'] == str(G)
+                  and guard['MemorySwapMax'] == '0' and guard['CPUQuotaPerSecUSec'] == '1s',
+                  'changed retained epoch 170 guard')
+        return {key: value for key, value in timer.items() if key != 'SubState'}
+
+    core.need(phase == 'terminal' and timer['ActiveState'] == 'inactive' and timer['SubState'] == 'dead'
+              and not timer['Job'] and not timer['InvocationID'],
+              'retired guard requires the exact terminal epoch 170 owner')
+    for unit in (PREV, guard_unit):
+        closed = core.inactive(unit)
+        core.need(closed['ActiveState'] == 'inactive' and not closed['InvocationID'] and not closed['ControlGroup']
+                  and not (Path('/sys/fs/cgroup/system.slice') / unit).exists(),
+                  'retired epoch 170 protection still has an owner')
+    receipt, pin = core.read(*RETIRED_GUARD)
+    core.need(receipt['schema'] == 'horizon-closed-guard-timer-retirement-v1'
+              and receipt['producer'] == PREV and receipt['producer_invocation'] == IID
+              and receipt['plan'] == release['guard_plan'] and receipt['timer'] == timer_unit
+              and receipt['guard'] == guard_unit, 'different retired epoch 170 protection')
+    rows = core.cmd('/usr/bin/journalctl', '--no-pager', '-o', 'json', '_PID=1', '_UID=0',
+                    'UNIT=' + timer_unit, 'INVOCATION_ID=' + clock_id,
+                    'MESSAGE_ID=9d1aaa27d60140bd96365438aad20286', timeout=10)
+    events = [json.loads(line) for line in rows.splitlines()]
+    core.need(any(event['__CURSOR'] == receipt['stopped_cursor']
+                  and (' --plan-sha256 ' + GUARD) in event['MESSAGE'] for event in events),
+              'missing epoch 170 guard timer retirement from PID 1')
+    return dict(timer, retirement=pin)
 
 
 def stopped(core, current, fleet):
@@ -64,13 +108,7 @@ def stopped(core, current, fleet):
         core.need(all(now[k] == prior[k] for k in ('Id','Paths','Triggers','InvocationID','Job'))
                   and now['ActiveState'] in ('active','failed') and now['SubState'] in ('waiting','failed'),
                   'epoch 170 operator path changed')
-    scope = core.bound(release['interface'])
-    timer = core.state(scope['expected_guard_timer'],'Id,ActiveState,InvocationID,Triggers,Job')
-    guard = core.state(scope['expected_guard_unit'])
-    core.need(timer['ActiveState'] == 'active' and timer['InvocationID'] == release['guard_timer_invocation_id']
-              and timer['Triggers'] == guard['Id'] and not timer['Job'] and guard['MemoryMax'] == str(G)
-              and guard['MemorySwapMax'] == '0' and guard['CPUQuotaPerSecUSec'] == '1s',
-              'changed retained epoch 170 guard')
+    timer = retained_guard(core, release, fleet['current_private170_bounded_successor']['phase'])
     row = fleet['current_private170_bounded_successor']
     core.need(row['actor'] == actor and row['release'] == progress['release']
               and row['phase'] in ('worker','terminal') and not row['archive_publication_authorized'],

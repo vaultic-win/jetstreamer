@@ -133,6 +133,10 @@ fn dest() -> PathBuf {
 }
 
 fn asset(path: &Path, byte_limit: u64, sealed: bool) -> Result<Vec<u8>> {
+    asset_with_custody(path, byte_limit, sealed.then_some(0o222))
+}
+
+fn asset_with_custody(path: &Path, byte_limit: u64, writable_mask: Option<u32>) -> Result<Vec<u8>> {
     let named = path.symlink_metadata()?;
     ensure!(
         path.is_absolute()
@@ -141,7 +145,7 @@ fn asset(path: &Path, byte_limit: u64, sealed: bool) -> Result<Vec<u8>> {
             && named.nlink() == 1
             && named.len() > 0
             && named.len() <= byte_limit
-            && (!sealed || (named.uid() == 0 && named.mode() & 0o222 == 0)),
+            && writable_mask.is_none_or(|mask| named.uid() == 0 && named.mode() & mask == 0),
         "foreign bridge asset {}",
         path.display()
     );
@@ -187,7 +191,10 @@ fn frozen(path: PathBuf, limit: u64) -> Result<Pin> {
 }
 
 fn bound(pin: &Pin, max: u64) -> Result<Vec<u8>> {
-    let bytes = asset(&pin.path, max, true)?;
+    check_digest(pin, asset(&pin.path, max, true)?)
+}
+
+fn check_digest(pin: &Pin, bytes: Vec<u8>) -> Result<Vec<u8>> {
     ensure!(
         hex(&pin.sha256, 64) && digest(&bytes) == pin.sha256,
         "changed digest at {}",
@@ -742,6 +749,11 @@ fn loaded(pin: &Pin) -> Result<Value> {
     Ok(serde_json::from_slice(&bound(pin, 4 << 20)?)?)
 }
 
+fn observed(pin: &Pin, maximum_bytes: u64) -> Result<Value> {
+    let bytes = asset_with_custody(&pin.path, maximum_bytes, Some(0o022))?;
+    Ok(serde_json::from_slice(&check_digest(pin, bytes)?)?)
+}
+
 fn parse_pin(path: &str, sha256: &str) -> Pin {
     Pin {
         path: path.into(),
@@ -868,7 +880,7 @@ fn authorize(scope_hash: &str, payload: &Value) -> Result<Value> {
     let plan = record_pin(payload, "guard_plan")?;
     let first = record_pin(payload, "first_guard")?;
     let plan_obj = loaded(&plan)?;
-    let guard_digest = frozen(state("guard-tools-v2/guard"), 16 << 20)?;
+    let guard_digest = frozen(state("guard-tools-v3/guard"), 16 << 20)?;
     ensure!(
         guard == guard_digest
             && first.path.parent() == Some(Path::new(RECEIPTS))
@@ -1100,6 +1112,12 @@ fn main() -> Result<()> {
             writes
         }
         ("guard-plan", [hash, invocation]) => guard_plan(hash, invocation, &input()?)?,
+        ("guard-inventory", [hash]) => {
+            let booking = loaded(&parse_pin(state("BOOKING.json").to_str().unwrap(), hash))?;
+            validate_binding(&booking)?;
+            let (pin, floor) = guard_inventory(&booking)?;
+            json!({"archive_inventory":pin,"minimum_free_bytes":floor,"replay_launch_authorized":false})
+        }
         ("launch-plan", [hash]) => launch_plan(hash)?,
         ("grant", [hash]) => authorize(hash, &input()?)?,
         ("terminal", [hash]) => terminal(parse_pin(state("GRANT.json").to_str().unwrap(), hash))?,
@@ -1487,13 +1505,38 @@ fn guard_plan(hash: &str, iid: &str, inventory: &Value) -> Result<Value> {
             && count(&booking, "expires_unix_seconds")? >= now()?,
         "guard lacks a fresh admitted bridge"
     );
-    let pin: Pin = serde_json::from_value(inventory.clone())?;
-    let fleet = loaded(&record_pin(&booking, "fleet")?)?;
+    let (pin, floor) = guard_inventory(&booking)?;
     ensure!(
-        fleet["authenticated_inventory"] == json!(pin),
+        *inventory == json!(pin),
         "guard inventory differs from native quote"
     );
-    let rows = loaded(&pin)?;
+    let row = manager(UNIT)?;
+    let pid = field(&row, "MainPID")?.parse()?;
+    live_producer(&row, iid, pid)?;
+    Ok(
+        json!({"schema":"jetstreamer-horizon-standalone-guard-plan-v1","unit":UNIT,"invocation_id":iid,
+        "filesystem":"/home/sol","minimum_free_bytes":floor,"worker_root":RUN,"maximum_worker_vmas":WORKER_VMAS,
+        "maximum_root_physical_bytes":OUTPUT_CAP,"receipt_directory":RECEIPTS, "archive_inventory":pin}),
+    )
+}
+
+fn guard_inventory(booking: &Value) -> Result<(Pin, u64)> {
+    let fleet_pin = record_pin(booking, "fleet")?;
+    let runtime = Path::new(STATE).parent().context("missing bridge runtime")?;
+    let directory = fleet_pin.path.parent().context("missing fleet directory")?;
+    ensure!(
+        directory.parent() == Some(runtime)
+            && directory.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with("root"))
+            && fleet_pin.path.file_name().is_some_and(|name| name == "ROOT_COMPLETE_OPERATIONAL_FLEET.json"),
+        "guard needs the exact operational fleet receipt"
+    );
+    let fleet = observed(&fleet_pin, 32 << 20)?;
+    let pin = record_pin(&fleet, "authenticated_inventory")?;
+    ensure!(
+        pin.path == directory.join("AUTHENTICATED_DELIVERY_INVENTORY.json"),
+        "guard inventory is outside its operational fleet directory"
+    );
+    let rows = observed(&pin, 1 << 20)?;
     let entries = rows["entries"]
         .as_array()
         .context("missing Anza inventory")?;
@@ -1528,15 +1571,7 @@ fn guard_plan(hash: &str, iid: &str, inventory: &Value) -> Result<Value> {
         ready > 0 && rows["ready_pairs"] == ready,
         "wrong ready inventory count"
     );
-    let floor = u64::try_from((2 * total).div_ceil(u128::from(ready)))?;
-    let row = manager(UNIT)?;
-    let pid = field(&row, "MainPID")?.parse()?;
-    live_producer(&row, iid, pid)?;
-    Ok(
-        json!({"schema":"jetstreamer-horizon-standalone-guard-plan-v1","unit":UNIT,"invocation_id":iid,
-        "filesystem":"/home/sol","minimum_free_bytes":floor,"worker_root":RUN,"maximum_worker_vmas":WORKER_VMAS,
-        "maximum_root_physical_bytes":OUTPUT_CAP,"receipt_directory":RECEIPTS, "archive_inventory":pin}),
-    )
+    Ok((pin, u64::try_from((2 * total).div_ceil(u128::from(ready)))?))
 }
 
 fn launch_plan(sha: &str) -> Result<Value> {

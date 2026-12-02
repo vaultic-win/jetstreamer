@@ -89,6 +89,38 @@ class CaptureEnrollmentTests(unittest.TestCase):
         self.assertEqual(priced[route.ACCOUNT]["charge"]["ram"], 69 << 30)
         self.assertEqual(priced[route.ACCOUNT]["retained_170_replay"], evidence)
 
+    def test_periodic_guards_have_stable_paid_quota_across_recreation(self):
+        periodic = {"guard.service": {"quota": 1_000_000}}
+        producer = {"producer.service": (1234, 9_000_000)}
+        early = dict(producer, **{"guard.service": (1256, 1_000_000)})
+        self.assertEqual(price.stable_cpu_owners(early, periodic), producer)
+        self.assertEqual(price.stable_cpu_owners(producer, periodic), producer)
+        with self.assertRaisesRegex(ValueError, "guard CPU cap changed"):
+            price.stable_cpu_owners(dict(producer, **{"guard.service": (1257, 500_000)}), periodic)
+
+    def test_guard_service_cycle_preserves_the_capture_lease(self):
+        timer = dict(Id=route.TIMER, ActiveState="active", InvocationID="t" * 32,
+                     Triggers=route.GUARD, Job="", FragmentPath="/run/systemd/transient/" + route.TIMER,
+                     DropInPaths="", SubState="waiting")
+        guard = dict(Id=route.GUARD, TriggeredBy=route.TIMER, ActiveState="inactive",
+                     FragmentPath="/run/systemd/transient/" + route.GUARD, DropInPaths="",
+                     MemoryMax=str(route.GUARD_RAM), MemorySwapMax="0", CPUQuotaPerSecUSec="1s",
+                     Job="", InvocationID="", MainPID="0")
+        cycled = dict(guard, ActiveState="activating", Job="17", InvocationID="g" * 32, MainPID="456")
+        before = self.live, timer, guard
+        after = self.live, dict(timer, SubState="running"), cycled
+        for phase in ("held", "running"):
+            self.assertTrue(route.stable_capture_manager(before, after, phase))
+        self.assertFalse(route.stable_capture_manager(before, after, "drained"))
+        restarted = dict(self.live, InvocationID="b" * 32)
+        self.assertFalse(route.stable_capture_manager(before, (restarted, timer, guard), "held"))
+        changed = dict(timer, InvocationID="u" * 32)
+        self.assertFalse(route.stable_capture_manager(before, (self.live, changed, cycled), "held"))
+        for incompatible in (dict(cycled, CPUQuotaPerSecUSec="500ms"), dict(cycled, TriggeredBy="foreign.timer"),
+                             dict(cycled, ActiveState="failed")):
+            with self.assertRaisesRegex(ValueError, "different capture guard lease"):
+                route.stable_capture_manager(before, (self.live, timer, incompatible), "held")
+
     def test_shortfall_and_same_physical_price(self):
         owner = self.owner("vacant")
         charge = route.amounts(owner)

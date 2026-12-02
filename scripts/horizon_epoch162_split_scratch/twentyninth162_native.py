@@ -17,9 +17,6 @@ from closed_successor import persist
 from qualify_twelfth162_native import run
 
 BASE = RT / "epoch162-twentyninth-input-20261202-v1"
-PREVIOUS = RT / "epoch162-twentyeighth-input-20261202-v1"
-FIXTURE = BASE / "native-fixture-v1"
-SOURCE = BASE / "native-source-v1"
 TEMPLATE_SHA = "901cd6df5eb1d40ffb86fcbdab7bfa2bd79ad71210d4d08dffb55094d5083690"
 CHANGED = {
     "scripts/horizon_cold166_20261120_v1/guard/guard_main.rs":
@@ -31,46 +28,52 @@ CHANGED = {
 }
 
 
-def check_inputs(interval):
+def check_inputs(interval, base=BASE):
     pair = verified_inputs(interval)
-    bootstrap = read(reference(BASE / "BOOTSTRAP_READ_COMPLETE.json"))
+    bootstrap = read(reference(base / "BOOTSTRAP_READ_COMPLETE.json"))
     need(bootstrap["exit"] == 0 and bootstrap["source"] == pair["bootstrap"]
          and bootstrap["pid1"]["MESSAGE_ID"] == "7ad2d189f7e94e70a38c781354912448"
          and read(bootstrap["receipt"])["file"]["sha256"] == pair["bootstrap_sha256"],
          "different verified bootstrap for the native fixture")
 
 
-def stage():
+def stage_native(interval, terminal, driver, template_sha, changed, revision=None):
     repo = HERE.parents[1]
     current = git(repo, "rev-parse", "HEAD").decode().strip()
-    revision = git(repo, "log", "-1", "--format=%H", current, "--", *CHANGED).decode().strip()
+    if revision is None:
+        revision = git(repo, "log", "-1", "--format=%H", current, "--", *changed).decode().strip()
     origin = git(repo, "rev-parse", "origin/account-updates").decode().strip()
     for commit in (current, revision):
         git(repo, "merge-base", "--is-ancestor", commit, origin)
-    own = Path(__file__).resolve()
-    need(git(repo, "show", f"{current}:{own.relative_to(repo)}") == own.read_bytes(),
+    own = Path(driver).resolve()
+    common = Path(__file__).resolve()
+    need(all(git(repo, "show", f"{current}:{path.relative_to(repo)}") == path.read_bytes()
+             for path in (own, common)),
          "native driver is unpublished")
-    previous = PREVIOUS / "native-fixture-v1"
-    template = dict(path=str(previous / "build.py"), sha256=TEMPLATE_SHA)
+    base = RT / interval.packet.name
+    source = base / "native-source-v1"
+    fixture = base / "native-fixture-v1"
+    previous_base = RT / base.name.replace(f"-{interval.name}-", f"-{interval.previous}-", 1)
+    previous = previous_base / "native-fixture-v1"
+    template = dict(path=str(previous / "build.py"), sha256=template_sha)
     recipe = read(reference(previous / "NATIVE_SOURCE_PLAN.json"))
     need(recipe["build"] == template and reference(template["path"]) == template,
          "unqualified predecessor compiler")
-    interval = following_interval()
-    signed_terminal(interval)
-    check_inputs(interval)
-    need(CHANGED.keys() <= recipe["compiled_inputs"].keys(), "predecessor recipe lacks the compiled native scope")
+    terminal(interval)
+    check_inputs(interval, base)
+    need(changed.keys() <= recipe["compiled_inputs"].keys(), "predecessor recipe lacks the compiled native scope")
     inputs = {}
     for path, old in recipe["compiled_inputs"].items():
         body = git(repo, "show", f"{revision}:{path}")
         digest = sha256(body).hexdigest()
-        need(digest == CHANGED.get(path, old) and (digest != old) == (path in CHANGED),
+        need(digest == changed.get(path, old) and (digest != old) == (path in changed),
              "unexpected native compiler input " + path)
         inputs[path] = digest
-    if not SOURCE.exists():
+    if not source.exists():
         objects = Path(git(repo, "rev-parse", "--path-format=absolute", "--git-path", "objects").decode().strip())
         need(objects.is_dir() and objects.resolve(strict=True) == objects
              and "\n" not in str(objects), "different local Git object store")
-        with TemporaryDirectory(dir=BASE, prefix="native-source-") as directory:
+        with TemporaryDirectory(dir=base, prefix="native-source-") as directory:
             staged = Path(directory) / "repository"
             subprocess.run(["/usr/bin/git", "init", "--quiet", str(staged)], check=True)
             persist(staged / ".git/objects/info/alternates", (str(objects) + "\n").encode())
@@ -80,21 +83,25 @@ def stage():
             git(staged, "checkout-index", "--", *inputs)
             need(all(reference(staged / name)["sha256"] == digest for name, digest in inputs.items()),
                  "different staged native source bytes")
-            staged.rename(SOURCE)
-    need(git(SOURCE, "rev-parse", "HEAD").decode().strip() == revision
-         and all(reference(SOURCE / name)["sha256"] == digest for name, digest in inputs.items()),
+            staged.rename(source)
+    need(git(source, "rev-parse", "HEAD").decode().strip() == revision
+         and all(reference(source / name)["sha256"] == digest for name, digest in inputs.items()),
          "different staged native checkout")
-    FIXTURE.mkdir(mode=0o700, exist_ok=True)
-    (FIXTURE / "out").mkdir(mode=0o700, exist_ok=True)
-    compiler = Path(template["path"]).read_text().replace(PREVIOUS.name, BASE.name)
-    compiler = compiler.replace("twentyeighth", "twentyninth")
+    fixture.mkdir(mode=0o700, exist_ok=True)
+    (fixture / "out").mkdir(mode=0o700, exist_ok=True)
+    compiler = Path(template["path"]).read_text().replace(previous_base.name, base.name)
+    compiler = compiler.replace(interval.previous, interval.name)
     need(compiler.count("'cpu.max':'25000 100000'") == 1, "different native CPU limit template")
-    compile(compiler, str(FIXTURE / "build.py"), "exec")
-    persist(FIXTURE / "build.py", compiler.encode())
-    return save(FIXTURE / "NATIVE_SOURCE_PLAN.json", dict(
-        source_path=str(SOURCE), source_revision=revision,
-        compiled_inputs=inputs, build=reference(FIXTURE / "build.py"),
+    compile(compiler, str(fixture / "build.py"), "exec")
+    persist(fixture / "build.py", compiler.encode())
+    return save(fixture / "NATIVE_SOURCE_PLAN.json", dict(
+        source_path=str(source), source_revision=revision,
+        compiled_inputs=inputs, build=reference(fixture / "build.py"),
     ))
+
+
+def stage():
+    return stage_native(following_interval(), signed_terminal, __file__, TEMPLATE_SHA, CHANGED)
 
 
 if __name__ == "__main__":
