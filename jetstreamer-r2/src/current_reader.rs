@@ -456,9 +456,14 @@ fn current_branch(plan: &Plan) -> Result<(String, Value)> {
 }
 
 // The locked default feature graph and all 175 reader depfile inputs were
-// checked on this exact historical replay guard transition.
+// checked at both exact historical replay guard transitions.
 const ANZA_QUALIFIED_READER: &str = "bc853db9d046b8a53fc6036f22266a5e4eb7c664";
 const ANZA_GUARD_REVIEW: &str = "5ad36bc0eed9ebb0d8c1423118e25772a1af8c3b";
+const ANZA_GUARD_EXTENSION: &str = "2a456b1ac0ec3cf164a8399b4995e255070f0408";
+const ANZA_GUARD_EXTENSION_PATHS: &str = concat!(
+    "jetstreamer-utils/src/horizon_standalone_guard_bin.rs\n",
+    "jetstreamer-utils/src/horizon_standalone_guard_split227.rs",
+);
 const ANZA_GUARD_PATHS: &str = concat!(
     "jetstreamer-utils/Cargo.toml\n",
     "jetstreamer-utils/src/bounded_resource_runner.rs\n",
@@ -483,24 +488,30 @@ fn anza_guard_equivalence(plan: &Plan, head: &str, changed: &str) -> Result<Valu
         plan,
         &["merge-base", "--is-ancestor", ANZA_GUARD_REVIEW, head],
     )?;
-    let mut args = vec![
-        "diff",
-        "--name-only",
-        "--no-renames",
-        ANZA_GUARD_REVIEW,
-        head,
-        "--",
-    ];
-    args.extend_from_slice(reader_paths(plan));
-    ensure!(
-        git(plan, &args)?.is_empty(),
-        "reader scope differs from the reviewed guard transition"
-    );
+    let reader_delta = |before, after| {
+        let mut args = vec!["diff", "--name-only", "--no-renames", before, after, "--"];
+        args.extend_from_slice(reader_paths(plan));
+        git(plan, &args)
+    };
+    let reviewed_commit = if reader_delta(ANZA_GUARD_REVIEW, head)?.is_empty() {
+        ANZA_GUARD_REVIEW
+    } else {
+        git(
+            plan,
+            &["merge-base", "--is-ancestor", ANZA_GUARD_EXTENSION, head],
+        )?;
+        ensure!(
+            reader_delta(ANZA_GUARD_REVIEW, ANZA_GUARD_EXTENSION)? == ANZA_GUARD_EXTENSION_PATHS
+                && reader_delta(ANZA_GUARD_EXTENSION, head)?.is_empty(),
+            "reader scope differs from the reviewed guard extension"
+        );
+        ANZA_GUARD_EXTENSION
+    };
     Ok(json!({
         "schema": "horizon-reader-anza-guard-equivalence-v1",
         "original_reader_commit": ANZA_QUALIFIED_READER,
         "qualification_sha256": plan.qualification.sha256,
-        "reviewed_commit": ANZA_GUARD_REVIEW,
+        "reviewed_commit": reviewed_commit,
         "changed_paths": changed.lines().collect::<Vec<_>>(),
     }))
 }
@@ -1265,10 +1276,19 @@ mod tests {
             "/var/lib/jetstreamer/horizon_runtime_data/epoch172-exact-publication-v1/plan.json";
         let mut plan: Plan = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
         qualified_reader(&plan).unwrap();
-        let (head, evidence) = current_branch(&plan).unwrap();
+        plan.repository = std::env::current_dir().unwrap();
+        for reviewed in [ANZA_GUARD_REVIEW, ANZA_GUARD_EXTENSION] {
+            let evidence = anza_guard_equivalence(&plan, reviewed, ANZA_GUARD_PATHS).unwrap();
+            assert_eq!(
+                evidence["schema"],
+                "horizon-reader-anza-guard-equivalence-v1"
+            );
+            assert_eq!(evidence["reviewed_commit"], reviewed);
+        }
+        let head = git(&plan, &["rev-parse", "HEAD"]).unwrap();
         assert_eq!(
-            evidence["schema"],
-            "horizon-reader-anza-guard-equivalence-v1"
+            anza_guard_equivalence(&plan, &head, ANZA_GUARD_PATHS).unwrap()["reviewed_commit"],
+            ANZA_GUARD_EXTENSION
         );
         assert!(anza_guard_equivalence(&plan, &head, "jetstreamer-utils/src/lib.rs").is_err());
         assert!(anza_guard_equivalence(&plan, ANZA_QUALIFIED_READER, ANZA_GUARD_PATHS).is_err());
