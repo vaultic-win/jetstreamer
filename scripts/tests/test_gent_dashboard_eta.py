@@ -397,6 +397,36 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.assertIn('class="state stalled">Stalled', html)
         self.assertGreater(RENDERER.lane_eta(lane, self.sample)[0], self.sample)
 
+    def test_timed_replay_estimate_stays_within_scope_and_cannot_count_as_advance(self):
+        first = 229 * 432_000
+        lane = {"epoch": 229, "work": "Interval replay", "state": "Progressing",
+                "slot": None, "progress_first": first + 216_000,
+                "through": first + 259_199, "progress_last": first + 259_199,
+                "phase_started_at": (self.sample - timedelta(minutes=30)).isoformat(),
+                "phase_expected_seconds": 3600}
+        html = RENDERER.lane_card(lane, self.sample)
+        self.assertIn(f"≈ {first + 237_599:,}", html)
+        self.assertIn("<span>Replay</span><span>≈55%</span>", html)
+        self.assertIn('class="state stalled">Stalled', html)
+        self.assertNotIn("Slots advanced this sample", html)
+        measured = RENDERER.lane_card(lane | {"slot": first + 226_799, "slot_delta": 100}, self.sample)
+        self.assertIn("<span>Replay interval</span><span>25%</span>", measured)
+        self.assertIn('class="state progressing">Progressing', measured)
+
+    def test_timed_verification_estimate_is_limited_to_admitted_positions(self):
+        lane = {"epoch": 229, "work": "Checkpoint PoH verification", "state": "Progressing",
+                "slot": None, "verification_delta": 1, "total_slots": 43_200,
+                "phase_started_at": (self.sample - timedelta(minutes=30)).isoformat(),
+                "phase_expected_seconds": 3600}
+        html = RENDERER.lane_card(lane, self.sample)
+        self.assertIn("<span>Verification</span><span>≈5%</span>", html)
+        self.assertIn("Verification estimated within the admitted scope", html)
+        self.assertIn('class="state progressing">Progressing', html)
+        later = RENDERER.lane_card(lane, self.sample + timedelta(hours=1))
+        self.assertIn("<span>Verification</span><span>≈9.9%</span>", later)
+        measured = RENDERER.lane_card(lane | {"completed_slots": 8_640}, self.sample)
+        self.assertIn("<span>Verification</span><span>≈2%</span>", measured)
+
     def test_pending_lane_replaces_elapsed_estimates_in_card_and_forecast(self):
         expired = "2026-11-30T14:00:00Z"
         lane = {"epoch": 229, "work": "Checkpoint handoff", "state": "Stalled",

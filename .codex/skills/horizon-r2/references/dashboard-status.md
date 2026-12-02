@@ -44,6 +44,9 @@ a UTC offset. For a lane, `through` is the terminal slot reported by the worker 
 renderer supplies labeled estimates for missing landing times and progress.
 Keep tracked lanes in the projection when their first counter is missing. Supply the admitted
 start and terminal when known so the renderer can estimate startup progress and landing time.
+For a phase that has started, supply `phase_started_at` from the current invocation and
+`phase_expected_seconds` from comparable runs or the current plan. Supply its admitted
+scope using replay bounds, `total_slots`, or `overlap_positions` as applicable.
 For a byte-based phase, supply `completed_bytes` and `total_bytes`. For archive overlap verification,
 also supply the admitted `overlap_positions` so the renderer can estimate the phase's share of the
 epoch from its byte cursor. Display the cursor in bytes. Disk values are bytes
@@ -120,9 +123,11 @@ from the same filesystem observation. Publish the document rendered from the ser
   its basis on the card and arrival rail. When a tracked epoch's forecast is missing or
   its estimated landing time has elapsed, recalculate from the best available evidence.
   Between invocations, use retained coverage and time accounting from its forecast record.
-  Keep the estimate separate from the evidence for the badge. When the current slot is missing
-  and the admitted replay start is known, show its bootstrap position as an approximate slot,
-  with the source in its label. Otherwise omit the slot row. Include running verification and
+  Keep the estimate separate from the evidence for the badge. When the current slot is missing,
+  estimate the position within the admitted replay bounds from the observed phase start and
+  expected duration. Use the bootstrap position when phase timing is unavailable, and omit the
+  slot row when even the admitted start is unknown. Label the source of any approximate slot.
+  Include running verification and
   readback with comparable counters and their observation time when it differs from the fleet
   sample. Estimate the range finish from the latest sample and remaining verified inventory.
   When there is no measured range landing rate, use the 72-hour per-epoch baseline and the
@@ -144,8 +149,11 @@ from the same filesystem observation. Publish the document rendered from the ser
   approximation from the best phase counters, latest recorded slot or admitted replay start
   and a documented weighting assumption. A replay-start estimate uses the bootstrap position
   and does not establish that earlier slots have been replayed for the archive. With no usable
-  phase evidence, show a labeled zero-credit estimate. Use current verification substage
-  counters and credit completed checks even during a handoff with no live counter.
+  phase evidence, show a labeled zero-credit estimate. For a bounded verification with an
+  observed start and expected duration, estimate the phase's share of the epoch from its
+  admitted slot scope until coverage counters arrive. Use current verification substage counters
+  and credit completed checks even during a handoff with no live counter. Limit time-based
+  estimates to less than completion within the measured or admitted scope.
   The shared renderer defaults to 90% replay and 10% verification. For ordinary archive
   delivery it gives equal provisional weight to the local archive byte check, local PoH
   and decode checks, authenticated R2 readback, and public playback. Use that fallback

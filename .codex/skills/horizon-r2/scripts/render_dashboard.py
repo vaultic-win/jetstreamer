@@ -91,7 +91,7 @@ def pace_warning(lane):
     phases = measured_phases(lane)
     if not phases:
         if age >= 7 * 86400:
-            return "Review coverage · Overall progress unknown after a week"
+            return "Review coverage · Estimate still lacks full measured coverage after a week"
         return None
     progress = weighted_fraction(phases)
     if age >= 7 * 86400 and progress <= Fraction(2, 100):
@@ -164,6 +164,30 @@ def phase_plan(lane):
     return None
 
 
+def timed_phase_fraction(lane, sample):
+    plan = phase_plan(lane)
+    if plan is None:
+        return None
+    started, duration = plan
+    observed = lane.get("phase_observed_at")
+    cutoff = max(sample, stamp(observed)) if observed else sample
+    elapsed = max(0, int((cutoff - started).total_seconds()))
+    return min(Fraction(elapsed, duration), Fraction(99, 100))
+
+
+def estimated_replay_position(lane, sample):
+    first = lane.get("progress_first")
+    if type(first) is not int:
+        return None
+    terminal = lane.get("progress_last")
+    if (lane.get("work") in ("Interval replay", "Full epoch replay")
+            and type(terminal) is int and terminal >= first
+            and (elapsed := timed_phase_fraction(lane, sample)) is not None):
+        slot = first - 1 + int(elapsed * (terminal - first + 1))
+        return slot, "Estimated within the admitted bounds from the observed replay start and planned duration"
+    return first - 1, "Estimated from the admitted replay start"
+
+
 def estimate_phase(lane, name, sample):
     part = phase_record(lane, name)
     if part:
@@ -172,9 +196,10 @@ def estimate_phase(lane, name, sample):
     if name == "replay":
         slot = lane.get("slot")
         basis = "Replay estimated from the last recorded slot position in the epoch"
-        if type(slot) is not int and type(lane.get("progress_first")) is int:
-            slot = lane["progress_first"] - 1
-            basis = "Replay estimated from the bootstrap position without measured slot advance"
+        if type(slot) is not int and (estimate := estimated_replay_position(lane, sample)) is not None:
+            slot, source = estimate
+            basis = ("Replay estimated from the bootstrap position without measured slot advance"
+                     if slot == lane["progress_first"] - 1 else f"Replay {source.lower()}")
         if type(slot) is int:
             # Solana warmup was over before the ranges on these dashboards.
             first = lane["epoch"] * 432_000
@@ -207,17 +232,18 @@ def estimate_phase(lane, name, sample):
             basis = "Verification estimated from four equally weighted delivery checks"
             if type(done) is int and type(total) is int and 0 <= done <= total and total > 0:
                 current = Fraction(done, total)
-            elif plan := phase_plan(lane):
-                started, duration = plan
-                observed = lane.get("phase_observed_at")
-                cutoff = max(sample, stamp(observed)) if observed else sample
-                elapsed = max(0, int((cutoff - started).total_seconds()))
-                # Leave room for the terminal measurement and acceptance.
-                current = min(Fraction(elapsed, duration), Fraction(99, 100))
+            elif (current := timed_phase_fraction(lane, sample)) is not None:
                 basis += " · Current check estimated from its observed start and planned duration"
             else:
                 current = Fraction(0)
             return (prior + current) / 4, basis
+        if lane.get("work") in ("Verification", "Checkpoint PoH verification",
+                                "Checkpoint overlap verification", "Archive overlap verification"):
+            positions = lane.get("overlap_positions", lane.get("total_slots"))
+            if (type(positions) is int and 0 < positions <= 432_000
+                    and (elapsed := timed_phase_fraction(lane, sample)) is not None):
+                return (elapsed * Fraction(positions, 432_000),
+                        "Verification estimated within the admitted scope from its observed start and planned duration")
     return Fraction(0), f"Zero credit assumed for {name} without coverage evidence"
 
 
@@ -370,9 +396,9 @@ def lane_card(lane, sample, status=None, estimate=None):
     slot = f"{slot_number:,}" if type(slot_number) is int else ""
     if advance is not None:
         slot += f' <span title="Slots advanced this sample">· +{advance:,}</span>'
-    if not slot and type(lane.get("progress_first")) is int:
-        bootstrap = lane["progress_first"] - 1
-        slot = f'<span title="Estimated from the admitted replay start">≈ {bootstrap:,}</span>'
+    if not slot and (position := estimated_replay_position(lane, sample)) is not None:
+        approximate_slot, source = position
+        slot = f'<span title="{source}">≈ {approximate_slot:,}</span>'
     slot_row = f"<dt>Slot</dt><dd>{slot}</dd>" if slot else ""
     landing, basis = estimate or lane_eta(lane, sample)
     eta = when(landing)
