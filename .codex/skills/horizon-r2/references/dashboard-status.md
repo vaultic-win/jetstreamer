@@ -32,6 +32,7 @@ The renderer accepts one UTF-8 JSON object on stdin and writes standalone UTF-8 
 | `forecast_epochs` | Records with integer `epoch` and estimated `eta` instant, or `null` when unavailable. Include overdue arrivals so the renderer can recalculate them. An optional `eta_basis` explains the estimate. |
 | `lanes` | Each tracked epoch’s `epoch`, `state`, `work`, `executing_replay` (boolean), current `slot`, measured `slot_delta` or `verification_delta`, `through`, admitted `progress_first` and `progress_last`, `started_at`, and `eta`. Supply observed `epoch_age_seconds`, `lane_occupied_seconds`, and `lane_occupied_partial` for its time accounting. |
 | `lanes[].epoch_progress` | Separate `replay` and `verification` objects with `completed`, `total` and calibrated `weight_seconds`; use `typical_total_seconds` for pace comparisons. |
+| `lanes[].phase_started_at`, `lanes[].phase_expected_seconds` | Observed start and planned duration of the current verification check when its counter is unavailable. The duration should include the remaining publication step when used as its landing allowance. |
 | `disk` | Integer byte counts for `used`, `available` and filesystem `reserved`. |
 
 Supply all verified pairs, including those before the visible window. Each array contains
@@ -106,7 +107,9 @@ from the same filesystem observation. Publish the document rendered from the ser
   When the observed phase changes, replace the earlier phase's forecast with an estimate
   for the remaining work using the new phase's start and available counters. For example,
   after authenticated readback, use the observed public playback start and the playback
-  and publication allowance while the first playback counter is pending.
+  and publication allowance to estimate both progress and landing while playback counters
+  are unavailable. Recompute at each check-in, keep estimated progress below completion,
+  and reestimate any elapsed landing allowance. Use observed counters when they become available.
   Use the documented baseline when the lane has no usable rate or comparable run. Show the
   basis for the estimate. Use the same estimate for the lane card and forecast, with
   its basis on the card and arrival rail. When a tracked epoch's forecast is missing or
@@ -116,8 +119,9 @@ from the same filesystem observation. Publish the document rendered from the ser
   and the admitted replay start is known, show its bootstrap position as an approximate slot,
   with the source in its label. Otherwise omit the slot row. Include running verification and
   readback with comparable counters and their observation time when it differs from the fleet
-  sample. When there is no measured range landing rate, estimate the range finish using the
-  72-hour per-epoch baseline and the replay-lane target. Label the resulting planning rate.
+  sample. Estimate the range finish from the latest sample and remaining verified inventory.
+  When there is no measured range landing rate, use the 72-hour per-epoch baseline and the
+  replay-lane target. Label the resulting planning rate.
   Show **Epoch progress** as a headline number. Under it, show two labeled progress bars,
   **Replay** and **Verification**. Each bar uses that phase’s own completed units and
   total when available. Always show a labeled best estimate when a measured percentage

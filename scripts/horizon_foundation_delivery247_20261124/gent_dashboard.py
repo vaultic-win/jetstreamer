@@ -560,12 +560,9 @@ def live_readback(active, eta):
             if start:
                 playback_started = datetime.fromisoformat(start[1].decode())
                 if playback_started <= now:
-                    landing = playback_started + timedelta(hours=1)
-                    basis = "Planning estimate from public playback start, with one hour for playback and publication"
-                    if landing <= now:
-                        landing = now + timedelta(minutes=30)
-                        basis = "Planning estimate after the playback allowance elapsed, recheck in 30 minutes"
-                    row.update(eta=landing.isoformat(), eta_basis=basis)
+                    row.update(eta=None, phase_started_at=playback_started.isoformat(),
+                               phase_expected_seconds=3600)
+                    row["attention"] = "Public playback started. Decoded slot progress is estimated."
                 break
     else:
         row = verification_lane(epoch, "R2 readback", replay_end, done, total, delta, launch, now, eta)

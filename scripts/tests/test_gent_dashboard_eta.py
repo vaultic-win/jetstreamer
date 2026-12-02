@@ -203,6 +203,31 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         landing, basis = RENDERER.lane_eta(lane, self.sample, {"eta": old_eta})
         self.assertEqual(landing.isoformat(), "2026-11-30T16:00:00.123000+00:00")
         self.assertIn("Planning estimate from public playback start", basis)
+        html = RENDERER.lane_card(lane, self.sample)
+        self.assertIn("<span>Verification</span><span>≈82.2%</span>", html)
+        self.assertIn("Current check estimated from its observed start and planned duration", html)
+        later = self.sample + timedelta(hours=1)
+        html = RENDERER.lane_card(lane, later)
+        self.assertIn("<span>Verification</span><span>≈99.8%</span>", html)
+        self.assertIn('class="state stalled">Stalled', html)
+        self.assertEqual(RENDERER.lane_eta(lane, later)[0], later + timedelta(minutes=30))
+        measured = lane | {"completed_slots": 172_800, "total_slots": 432_000,
+                           "verification_delta": 100, "state": "Progressing"}
+        html = RENDERER.lane_card(measured, later)
+        self.assertIn("<span>Verification</span><span>≈85%</span>", html)
+        self.assertIn('class="state progressing">Progressing', html)
+
+    def test_range_finish_reprices_the_remaining_work_from_the_sample(self):
+        finish = self.sample + timedelta(days=1)
+        html = RENDERER.render({
+            "host": "Example", "first_epoch": 270, "last_epoch": 271,
+            "expected_lanes": 1, "sampled_at": self.sample.isoformat(), "epochs_per_day": 1,
+            "r2_pairs": [{"epoch": 270, "landed_at": (self.sample - timedelta(days=3)).isoformat()}],
+            "forecast_epochs": [], "lanes": [],
+            "disk": {"used": 1, "available": 1, "reserved": 0},
+        })
+        self.assertIn(f'datetime="{finish.isoformat()}"', html)
+        self.assertNotIn("forecast elapsed", html)
 
     def test_replaced_owner_stale_sample_and_unmatched_readback_do_not_supply_eta(self):
         for owner, etag, authenticated in (
