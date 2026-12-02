@@ -1,0 +1,34 @@
+--- cycle-epoch266-115052244-v1.py
++++ cycle-epoch231-99811168-v1.py
+@@ -258,6 +258,9 @@
+ import epoch266_115052244_cadence as extension_115052244
+ extension_115052244.install_meter(diagnostic296_meter)
+ extension_115052244.checked_release()
++import epoch231_99811168_cadence as hourly231
++hourly231.install_meter(diagnostic296_meter)
++hourly231.checked_release()
+ second_repair229.checked_release()
+ repair229.checked_release()
+ import epoch258_delivery_cadence as delivery258
+@@ -2516,7 +2519,7 @@
+     extension_ref = sealed_226_file(extension_115052244.RELEASE)
+     extension = extension_115052244.checked_release()
+     assert publication_handoff.checked_image(extension["previous_fleet"]) == str(fleet_image)
+-    assert extension["successor_cycle"] == sealed_226_file(Path(__file__))
++    assert extension["successor_cycle"] == sealed_226_file(hourly231.PREVIOUS_CYCLE)
+     _, extension_state, _ = diagnostic296_meter.attempt_paths(extension_115052244.VERSION)
+     assert extension["preflight"] == sealed_226_file(extension_state / "preflight.json")
+     assert extension["prestart_token_probe"] == sealed_226_file(extension_state / "evidence/prestart-token-probe.json")
+@@ -2524,6 +2527,12 @@
+     diagnostic296_meter.register_attempt(plan, extension_115052244.VERSION, ordinary_replay=False, include_focused=True)
+     add(plan["gates"]["266"], extension_ref, extension["preflight"], extension["prestart_token_probe"])
+     cohort += "-266115052244"
++    hourly = hourly231.checked_release()
++    assert publication_handoff.checked_image(hourly["previous_fleet"]) == str(fleet_image)
++    fleet_image = Path(publication_handoff.checked_image(hourly["fleet"]))
++    diagnostic296_meter.register_attempt(plan, hourly231.VERSION, ordinary_replay=False, include_focused=True)
++    add(plan["gates"]["231"], sealed_226_file(hourly231.RELEASE), hourly["preflight"])
++    cohort += "-23199811168"
+     if checkpoint_ref:
+         cohort += "-22798095759-" + checkpoint_ref["sha256"]
+     cohort = hashlib.sha256(cohort.encode()).hexdigest()
