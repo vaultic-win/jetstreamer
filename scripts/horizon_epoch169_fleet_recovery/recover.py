@@ -7,8 +7,10 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), *(str(HERE.parent / name) for name in (
@@ -191,10 +193,17 @@ if __name__ == "__main__":
             subprocess.run(["mount", "--make-rprivate", "/"], check=True)
             subprocess.run(["mount", "-t", "tmpfs", "-o", "size=96M,noswap,mode=0700", "tmpfs", "/tmp"], check=True)
             overlay(Path("/tmp"), ROOT)
-            overlay(Path("/tmp"), OUT)
             _, proposal = stage(old, new, files, Path("/tmp") / "staging", stopped)
-            subprocess.run([sys.executable, "-IB", str(HERE / "fixture.py"), str(new), binding["path"],
-                            binding["sha256"]], check=True, timeout=240)
+            # Native receipt paths require the campaign backing device even in a private mount.
+            with tempfile.TemporaryDirectory(dir=STATE, prefix="fleet-fixture-") as scratch:
+                copy = Path(scratch) / OUT.name
+                shutil.copytree(OUT, copy)
+                subprocess.run(["mount", "--bind", str(copy), str(OUT)], check=True)
+                try:
+                    subprocess.run([sys.executable, "-IB", str(HERE / "fixture.py"), str(new), binding["path"],
+                                    binding["sha256"]], check=True, timeout=240)
+                finally:
+                    subprocess.run(["umount", str(OUT)], check=True)
             result = save(qualification, dict(source=revision, recovery=binding,
                           members_sha256=members_hash, proposal=proposal, production_started=False))
         else:
