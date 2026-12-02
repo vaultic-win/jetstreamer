@@ -179,6 +179,15 @@ def writer(files, old, target, number, owner, active, ready, revision, c):
         need(n == 1, "different writer cutover "+key)
     before = bind(bind(ready["old_owner"])["ready"])["package"]
     cut = one(cut, before["sha256"], ready["package"]["sha256"])
+    if c.name == "twentysixth":
+        prior = f'    dropin = directory / ("z" + predecessor.name.replace("-v{number}-", "-v{number+1}-"))'
+        if prior in cut:
+            cut = one(cut, prior,
+                      '    # Sort after the legacy z-prefix chain without growing the filename.\n'
+                      '    version = int(NEW.name.split("-v", 1)[1].split("-", 1)[0])\n'
+                      '    dropin = directory / f"~horizon-{version:08d}-v{version}-entry146.conf"')
+        else:
+            need('    dropin = directory / f"~horizon-' in cut, "different cadence drop-in naming rule")
     if c.name in ("fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth", "twentyfirst", "twentysecond", "twentythird", "twentyfourth", "twentyfifth", "twentysixth") and "publication172" in ready:
         sample = f"publication172=transition_v{number+1}.publisher172()"
         if sample not in cut:
