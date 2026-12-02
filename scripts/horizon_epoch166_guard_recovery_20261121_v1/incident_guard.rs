@@ -40,11 +40,17 @@ const IMAGE: &str = "/var/lib/jetstreamer/horizon_runtime_data/epoch166-write-ve
 #[cfg(all(feature = "epoch166-write-version-reproduction", not(feature = "epoch166-write-capture-repair")))]
 const REPRODUCTION_RUN: &str =
     "epoch166-independent-cold-20261120-v1/bounded-write-version-20261124-v1";
-#[cfg(feature = "epoch166-write-capture-repair")]
+#[cfg(all(feature = "epoch166-write-capture-repair", not(feature = "epoch166-next-checkpoint")))]
 const IMAGE: &str = "/var/lib/jetstreamer/horizon_runtime_data/epoch166-write-capture-guard-20261202-v2/tools/guard";
-#[cfg(feature = "epoch166-write-capture-repair")]
+#[cfg(all(feature = "epoch166-write-capture-repair", not(feature = "epoch166-next-checkpoint")))]
 const REPRODUCTION_RUN: &str =
     "epoch166-independent-cold-20261120-v1/bounded-write-capture-20261202-v1";
+#[cfg(feature = "epoch166-next-checkpoint")]
+const IMAGE: &str =
+    "/var/lib/jetstreamer/horizon_runtime_data/epoch166-from-72004310-guard-20261202-v1/tools/guard";
+#[cfg(feature = "epoch166-next-checkpoint")]
+const REPRODUCTION_RUN: &str =
+    "epoch166-independent-cold-20261120-v1/bounded-from-72004310-20261202-v1";
 #[cfg(feature = "epoch168-cold-v5")]
 const IMAGE: &str =
     "/var/lib/jetstreamer/horizon_runtime_data/epoch168-cold-guard-20261125-v5/tools/guard";
@@ -119,11 +125,18 @@ const LANES: &[Lane] = &[Lane {
     runtime: "epoch166-write-version-gap-20261124-v1",
     cap: 288 << 30,
 }];
-#[cfg(feature = "epoch166-write-capture-repair")]
+#[cfg(all(feature = "epoch166-write-capture-repair", not(feature = "epoch166-next-checkpoint")))]
 const LANES: &[Lane] = &[Lane {
     unit: "horizon-qualify-166-write-capture-20261202-v1.service",
     tree: "epoch166-independent-cold-20261120-v1",
     runtime: "epoch166-write-capture-20261202-v1",
+    cap: 288 << 30,
+}];
+#[cfg(feature = "epoch166-next-checkpoint")]
+const LANES: &[Lane] = &[Lane {
+    unit: "horizon-qualify-166-from-72004310-20261202-v1.service",
+    tree: "epoch166-independent-cold-20261120-v1",
+    runtime: "epoch166-from-72004310-20261202-v1",
     cap: 288 << 30,
 }];
 #[cfg(feature = "epoch168-cold-v5")]
@@ -829,7 +842,7 @@ mod tests {
         ));
     }
 
-    #[cfg(feature = "epoch166-write-capture-repair")]
+    #[cfg(all(feature = "epoch166-write-capture-repair", not(feature = "epoch166-next-checkpoint")))]
     #[test]
     fn capture_166_guard_excludes_the_old_producer() {
         assert_eq!(LANES.len(), 1);
@@ -837,6 +850,16 @@ mod tests {
         assert_eq!(LANES[0].tree, "epoch166-independent-cold-20261120-v1");
         assert!(is_route("horizon-qualify-166-write-capture-20261202-v1.service"));
         assert!(!is_route("horizon-qualify-166-write-version-reproduction-20261124-v1.service"));
+    }
+
+    #[cfg(feature = "epoch166-next-checkpoint")]
+    #[test]
+    fn capture_166_successor_uses_the_same_whole_tree_cap() {
+        assert_eq!(LANES.len(), 1);
+        assert_eq!(LANES[0].cap, 288 << 30);
+        assert_eq!(LANES[0].tree, "epoch166-independent-cold-20261120-v1");
+        assert!(is_route("horizon-qualify-166-from-72004310-20261202-v1.service"));
+        assert!(!is_route("horizon-qualify-166-write-capture-20261202-v1.service"));
     }
 
     #[cfg(feature = "epoch170-full-metered")]
