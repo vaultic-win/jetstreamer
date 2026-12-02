@@ -230,6 +230,7 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         ref = self.seal("launch.json", launch)
         active.update(launch_receipt=ref["path"], launch_receipt_sha256=ref["sha256"])
         self.assertEqual(DASHBOARD.replay_bounds(active, self.producer, last), [first, last])
+        self.assertEqual(DASHBOARD.replay_bounds(active, self.producer, None), [first, last])
         self.assertIsNone(DASHBOARD.replay_bounds(active, self.producer, last - 1))
         self.assertIsNone(DASHBOARD.replay_bounds(active, self.producer | {"InvocationID": "b" * 32}, last))
 

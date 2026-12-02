@@ -288,7 +288,8 @@ def replay_bounds(active, producer, terminal):
         if (launch.get("epoch"), launch.get("unit"), launch.get("invocation_id"), str(launch.get("main_pid"))) == (
                 active["epoch"], producer["Id"], producer["InvocationID"], producer["MainPID"]):
             first, last = launch.get("first_replay_slot"), launch.get("terminal_slot")
-            if type(first) is int and type(last) is int and first <= last == terminal:
+            if (type(first) is int and type(last) is int and first <= last
+                    and (terminal is None or terminal == last)):
                 return [first, last]
     return None
 
