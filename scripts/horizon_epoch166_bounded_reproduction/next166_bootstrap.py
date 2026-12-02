@@ -1,0 +1,211 @@
+"""Restore epoch 166's generation-pinned 72,004,310 bootstrap under a fresh native quote."""
+
+import argparse
+import fcntl
+import grp
+import json
+import os
+from pathlib import Path
+import pwd
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import next166_capacity as capacity
+from capture_enrollment_runtime import CGROUP, SUCCESS, document, latest_fleet, need, read, stable
+from following_prepare import git, reference, save
+
+HOME_FILESYSTEM = Path("/home/sol")
+STAGING = (HOME_FILESYSTEM / ".jetstreamer-private/epoch166-independent-cold-20261120-v1"
+           / "bootstrap-from-72004310-20261202-v1")
+CLOUD_ROUTE = dict(
+    path="/var/lib/jetstreamer/horizon_runtime_data/epoch162-thirtysecond-input-20261202-v1/project-route.json",
+    sha256="bc37ddd0974e5d6de0033223a499b2e2e2f834e207b51f9acb1a6c2e16fb3b19",
+)
+RESTORER = Path("/usr/local/lib/jetstreamer/restore-bound-gcs-snapshot-20261011-v2.py")
+RESTORER_SHA = "38a2b4bf9d3e854694e114caaf04ca92599dc131ce2db4d407962c190d7c325a"
+LOCK = Path("/run/horizon-epoch171-to136-g1.operation.lock")
+CUSTODY = STAGING / "BOOTSTRAP_CUSTODY.json"
+COMPLETED = capacity.NEXT_INPUT / "BOOTSTRAP_RESTORED.json"
+PYTHON = "/usr/bin/python3"
+
+
+def checked_operator():
+    git_root = Path(__file__).resolve().parents[2]
+    revision = git(git_root, "rev-parse", "HEAD").decode().strip()
+    git(git_root, "merge-base", "--is-ancestor", revision, "origin/account-updates")
+    for member in (Path(__file__), Path(capacity.__file__)):
+        need(git(git_root, "show", f"{revision}:{member.relative_to(git_root)}") == member.read_bytes(),
+             "epoch 166 bootstrap source differs from account-updates")
+    tool = stable(RESTORER, RESTORER_SHA)[0]
+    cloud = read(CLOUD_ROUTE)
+    stable(cloud["gcloud_bin"], cloud["gcloud_bin_sha256"])
+    return revision, tool, cloud
+
+
+def private_directory(path, uid, gid):
+    path_info = path.lstat()
+    need(path.resolve(strict=True) == path and stat.S_ISDIR(path_info.st_mode)
+         and (path_info.st_uid, path_info.st_gid, stat.S_IMODE(path_info.st_mode)) == (uid, gid, 0o700)
+         and path_info.st_dev == HOME_FILESYSTEM.stat().st_dev,
+         "different campaign bootstrap staging directory")
+
+
+def deadline(quote):
+    fleet = read(quote["fleet"])
+    timer = fleet["sole_next_timer"]
+    need(timer.startswith("horizon-observer-") and timer.endswith(".timer") and "/" not in timer,
+         "unexpected fleet clock")
+    due = subprocess.check_output(
+        ["/usr/bin/systemctl", "show", timer, "-pNextElapseUSecRealtime", "--value"], text=True, timeout=12,
+    ).strip()
+    return int(subprocess.check_output(["/usr/bin/date", "-u", "-d", due, "+%s"], timeout=10))
+
+
+def accepted(booking, unit, target, bootstrap, uid):
+    file_info = CUSTODY.lstat()
+    need(CUSTODY.resolve(strict=True) == CUSTODY and stat.S_ISREG(file_info.st_mode)
+         and file_info.st_uid == uid and file_info.st_nlink == 1
+         and stat.S_IMODE(file_info.st_mode) == 0o600 and file_info.st_size <= 65536,
+         "different generation restore custody file")
+    result = json.loads(CUSTODY.read_bytes())
+    file = result["file"]
+    meta = target.lstat()
+    keys = (meta.st_dev, meta.st_ino, meta.st_size, meta.st_mtime_ns, meta.st_uid)
+    need(target.resolve(strict=True) == target and stat.S_ISREG(meta.st_mode)
+         and meta.st_nlink == 1 and meta.st_uid == uid and stat.S_IMODE(meta.st_mode) == 0o600
+         and keys == tuple(file[key] for key in ("device", "inode", "size", "mtime_ns", "uid"))
+         and result["destination"] == str(target) and result["snapshot_slot"] == capacity.BOOT
+         and result["versioned_uri"] == bootstrap["storage_url"]
+         and result["generation"] == int(bootstrap["generation"])
+         and result["script_sha256"] == RESTORER_SHA and file["size"] == bootstrap["size"]
+         and file["crc32c_base64"] == bootstrap["crc32c_hash"] and file["md5_base64"] == bootstrap["md5_hash"]
+         and not result["remote_mutations"] and not result["r2_mutations"],
+         "restored epoch 166 snapshot differs from its generation or receipt")
+    manager = subprocess.check_output(
+        ["/usr/bin/systemctl", "show", unit, "-pActiveState,Result,ExecMainStatus"],
+        text=True, timeout=12,
+    ).splitlines()
+    journal = subprocess.check_output(
+        ["/usr/bin/journalctl", "-q", "--no-pager", "-o", "json", "_PID=1", "_UID=0",
+         "UNIT=" + unit, "MESSAGE_ID=" + SUCCESS],
+        text=True, timeout=15,
+    )
+    event, = map(json.loads, journal.splitlines())
+    need(set(manager) == {"ActiveState=inactive", "Result=success", "ExecMainStatus=0"}
+         and event["UNIT"] == unit and len(event["INVOCATION_ID"]) == 32
+         and not (CGROUP / unit).exists(),
+         "restore service did not exit and drain successfully")
+    return dict(schema="horizon-166-generation-bootstrap-restored-v1", epoch=166, slot=capacity.BOOT,
+                booking=booking, unit=unit, invocation=event["INVOCATION_ID"],
+                exit_cursor=event["__CURSOR"], snapshot=result["file"], path=str(target),
+                custody=reference(CUSTODY), replay_admitted=False)
+
+
+def fetch(bootstrap, cloud, quote, unit, target, uid, gid):
+    with tempfile.TemporaryDirectory(prefix="cloud-", dir=STAGING) as scratch:
+        directory = Path(scratch)
+        os.chown(directory, uid, gid)
+        config = directory / "config"
+        config.mkdir(mode=0o700)
+        os.chown(config, uid, gid)
+        token = directory / "token"
+        with token.open("xb") as stream:
+            subprocess.run(
+                ["/usr/sbin/runuser", "-u", "sol", "--", "/usr/bin/env",
+                 "CLOUDSDK_CONFIG=/home/sol/.config/gcloud", "CLOUDSDK_CORE_DISABLE_FILE_LOGGING=true",
+                 "CLOUDSDK_CORE_DISABLE_PROMPTS=1", cloud["gcloud_bin"], "auth", "print-access-token",
+                 "--account", cloud["gcloud_account"]],
+                stdout=stream, stderr=subprocess.DEVNULL, check=True, timeout=25,
+            )
+            need(stream.tell() > 20, "configured snapshot account returned no access token")
+        token.chmod(0o400)
+        os.chown(token, uid, gid)
+        need(quote["fleet"] == latest_fleet() and deadline(quote) - time.time() > 285,
+             "the fleet changed or restore would cross the next scheduled observation")
+        properties = (
+            "User=sol", "Group=horizon", "MemoryMax=768M", "MemorySwapMax=0", "CPUQuota=50%",
+            "TasksMax=128", "RuntimeMaxSec=240", "TimeoutStopSec=20", "ProtectSystem=strict",
+            "ProtectHome=read-only", "NoNewPrivileges=yes", "PrivateTmp=yes", "PrivateDevices=yes",
+            "UMask=0077", f"LimitFSIZE={bootstrap['size']}", f"ReadWritePaths={STAGING}",
+        )
+        environment = dict(
+            CLOUDSDK_CONFIG=str(config), CLOUDSDK_AUTH_ACCESS_TOKEN_FILE=str(token),
+            CLOUDSDK_CORE_DISABLE_FILE_LOGGING="true", CLOUDSDK_CORE_DISABLE_PROMPTS="1",
+            CLOUDSDK_STORAGE_PROCESS_COUNT="1", CLOUDSDK_STORAGE_THREAD_COUNT="1",
+            CLOUDSDK_STORAGE_SLICED_OBJECT_DOWNLOAD_THRESHOLD="0",
+        )
+        subprocess.run(
+            ["/usr/bin/systemd-run", "--quiet", "--wait", "--service-type=exec", "--unit=" + unit,
+             *("--property=" + value for value in properties),
+             *(f"--setenv={key}={value}" for key, value in environment.items()),
+             "--", PYTHON, "-IB", str(RESTORER), "--gcloud-bin", cloud["gcloud_bin"],
+             "--gcloud-account", cloud["gcloud_account"], "--billing-project", cloud["billing_project"],
+             "--versioned-uri", bootstrap["storage_url"], "--destination", str(target),
+             "--expected-size", str(bootstrap["size"]), "--expected-crc32c", bootstrap["crc32c_hash"],
+             "--expected-md5", bootstrap["md5_hash"], "--receipt", str(CUSTODY),
+             "--filesystem", str(HOME_FILESYSTEM), "--minimum-free-bytes",
+             str(quote["protected_raw_floor_bytes"] + 128 * capacity.MIB)],
+            check=True, timeout=275,
+        )
+
+
+def restore(revision, tool, cloud, source, bootstrap):
+    uid, gid = pwd.getpwnam("sol").pw_uid, grp.getgrnam("horizon").gr_gid
+    target = STAGING / Path(bootstrap["name"]).name
+    with LOCK.open("rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if CUSTODY.exists():
+            private_directory(STAGING, uid, gid)
+            booking_path = max(capacity.NEXT_INPUT.glob("BOOTSTRAP_BOOKING_*.json"))
+            pin, booking = document(booking_path)
+            need(booking["source"] == source and booking["restorer"] == tool
+                 and booking["archive"] == bootstrap and booking["target"] == str(target),
+                 "unrelated epoch 166 bootstrap booking")
+            result = accepted(pin, booking["unit"], target, bootstrap, uid)
+        else:
+            quote = capacity.projection()
+            remaining_time = deadline(quote) - time.time()
+            print(json.dumps(dict(fleet=quote["fleet"], margins=quote["bootstrap"]["margin"],
+                                  seconds_until_observer=remaining_time)), flush=True)
+            need(quote["source"] == source and quote["bootstrap"]["fits"],
+                 "epoch 166 bootstrap does not fit the live resources")
+            need(remaining_time > 345, "epoch 166 bootstrap does not fit the live window")
+            if not STAGING.exists():
+                STAGING.mkdir(mode=0o700)
+                os.chown(STAGING, uid, gid)
+            private_directory(STAGING, uid, gid)
+            contents = set(STAGING.iterdir())
+            need(contents <= {target} and (not contents or target.is_file() and not target.is_symlink()),
+                 "epoch 166 bootstrap staging has unrelated contents")
+            stamp = time.time_ns()
+            unit = f"horizon-166-generation-input-{stamp}.service"
+            booking = save(capacity.NEXT_INPUT / f"BOOTSTRAP_BOOKING_{stamp}.json", dict(
+                source=source, revision=revision, restorer=tool, cloud=CLOUD_ROUTE, unit=unit,
+                archive=bootstrap, target=str(target), quote=quote, exclusive_lock_through_exit=True,
+            ))
+            print(json.dumps(dict(booking=booking, margins=quote["bootstrap"]["margin"])), flush=True)
+            fetch(bootstrap, cloud, quote, unit, target, uid, gid)
+            result = accepted(booking, unit, target, bootstrap, uid)
+        return save(COMPLETED, result)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("check", "restore"))
+    action = parser.parse_args().action
+    need(os.geteuid() == 0 and __debug__, "use the epoch 166 checkpoint operator")
+    os.umask(0o077)
+    revision, tool, cloud = checked_operator()
+    source, _, bootstrap = capacity.checked_source()
+    result = (restore(revision, tool, cloud, source, bootstrap) if action == "restore" else
+              dict(source=source, revision=revision, restorer=tool, generation=bootstrap["generation"],
+                   size=bootstrap["size"], staged_archive=str(STAGING / Path(bootstrap["name"]).name)))
+    print(json.dumps(result, sort_keys=True), flush=True)
+
+
+if __name__ == "__main__":
+    main()

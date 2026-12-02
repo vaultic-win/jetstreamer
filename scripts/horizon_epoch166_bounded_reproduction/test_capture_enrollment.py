@@ -9,6 +9,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import capture_enrollment as price
 import capture_enrollment_runtime as route
+import next166_capacity as successor
 
 
 class CaptureEnrollmentTests(unittest.TestCase):
@@ -70,6 +71,20 @@ class CaptureEnrollmentTests(unittest.TestCase):
                 journal.return_value = "\n".join(map(json.dumps, events))
                 with self.assertRaises(ValueError):
                     route.finish(collected, actor)
+
+    def test_successor_requires_matching_clean_drain_without_a_second_booking(self):
+        finish = dict(cursor="fixture", result=route.SUCCESS, code="1", status="0")
+        previous = self.owner("drained", terminal=finish)
+        previous["actor"] = dict(invocation_id="a" * 32, producer_pid=122, start_ticks=3)
+        source = dict(invocation=previous["actor"]["invocation_id"], terminal=finish)
+        inventory = dict(path="/fixture/inventory", sha256="d" * 64)
+        fleet = {route.FIELD: previous, "authenticated_inventory": inventory}
+        roster = dict(self.base, **{route.ACCOUNT: dict(owner=previous, charge=route.amounts(previous))})
+        self.assertEqual(successor.checked_predecessor(fleet, roster, dict(writes={}), source), inventory)
+        with self.assertRaisesRegex(ValueError, "different or undrained"):
+            successor.checked_predecessor(fleet, roster, dict(writes={route.UNIT: 1}), source)
+        with self.assertRaisesRegex(ValueError, "different or undrained"):
+            successor.checked_predecessor(fleet, roster, dict(writes={}), dict(source, invocation="b" * 32))
 
     def test_drain_releases_only_capture(self):
         result = self.owner("drained")
