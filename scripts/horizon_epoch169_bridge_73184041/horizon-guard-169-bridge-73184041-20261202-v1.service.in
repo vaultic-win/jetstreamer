@@ -15,4 +15,4 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=read-only
 ReadWritePaths=/var/lib/jetstreamer/horizon_runtime_data/epoch169-bridge-73184041-20261202-v1/guard-receipts
-ExecStart=/var/lib/jetstreamer/horizon_runtime_data/epoch169-bridge-73184041-20261202-v1/guard-tools-v1/guard /var/lib/jetstreamer/horizon_runtime_data/epoch169-bridge-73184041-20261202-v1/GUARD_PLAN.json --plan-sha256 @PLAN_SHA256@ --self-sha256 @GUARD_SHA256@
+ExecStart=/var/lib/jetstreamer/horizon_runtime_data/epoch169-bridge-73184041-20261202-v1/guard-tools-v2/guard /var/lib/jetstreamer/horizon_runtime_data/epoch169-bridge-73184041-20261202-v1/GUARD_PLAN.json --plan-sha256 @PLAN_SHA256@ --self-sha256 @GUARD_SHA256@

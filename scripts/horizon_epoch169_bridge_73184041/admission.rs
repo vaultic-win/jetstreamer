@@ -46,6 +46,13 @@ const OUTPUT_CONTROL: u64 = 64 << 20;
 const SCRATCH: u64 = 44 << 30;
 const PRODUCER_RAM: u64 = 56 << 30;
 const GUARD_RAM: u64 = 1 << 30;
+const PRECHARGED_PRODUCER_RAM: u64 = 48 << 30;
+const PRECHARGED_RAM: u64 = PRECHARGED_PRODUCER_RAM + GUARD_RAM;
+const BRIDGE_EXTRA_RAM: u64 = PRODUCER_RAM + GUARD_RAM - PRECHARGED_RAM;
+const TAIL_UNIT: &str = "horizon-qualify-169-signed-final-tail-20261202-v1.service";
+const TAIL_IID: &str = "cf8d31163712480f90f368774ead7d51";
+const TAIL_LEASE_SHA: &str = "3db86882f9b7d8ba01839b5c5199bbf7a4214c33f5ec6b56fb075d26fb5dcd1a";
+const TAIL_TERMINAL_SHA: &str = "ef048ce91ce4368399059a4b0a96eaf4fe711092d834e4bf04f4a57070fb4891";
 const PROTECTED_RAM: u64 = (8 + 7) << 30;
 const PRODUCER_CPU: u64 = 2_000_000;
 const GUARD_CPU: u64 = 1_000_000;
@@ -103,10 +110,10 @@ const PREFIX: Proof = Proof {
     booking: "PREFIX_VERIFICATION_BOOKING.json",
 };
 const BOOTSTRAP: Proof = Proof {
-    unit: "horizon-169-bridge-bank-probe-disk-20261202-v2.service",
+    unit: "horizon-169-bridge-bank-probe-disk-20261202-v3.service",
     file: "BOOTSTRAP_PROOF.json",
     exit: "BOOTSTRAP_PROOF_PID1.json",
-    booking: "DISK_BANK_PROBE_RETRY_BOOKING.json",
+    booking: "DISK_BANK_PROBE_PRECHARGED_BOOKING.json",
 };
 
 fn hex(value: &str, len: usize) -> bool {
@@ -287,8 +294,15 @@ fn closure(proof: &Proof, pin: &Pin, exit: &Pin) -> Result<()> {
             booking["kernel_swap_max"] == 0
                 && booking["resource_credit_bytes"] == 0
                 && booking["caps"]
-                    == json!({"cpu":2_000_000,"memory":9u64<<30,
+                    == json!({"cpu":2_000_000,"memory":16u64<<30,
                 "runtime_seconds":2_700,"scratch":SCRATCH})
+                && booking["additional_memory_bytes"] == 0
+                && booking["reused_reserved_memory_bytes"] == 16u64 << 30
+                && booking["accounted_existing_producer_bytes"] == PRECHARGED_PRODUCER_RAM
+                && booking["prior_reservation_lease"]["sha256"] == TAIL_LEASE_SHA
+                && booking["prior_reservation_terminal"]["MESSAGE_ID"] == DONE
+                && booking["prior_failure"]["InvocationID"] == "2ab4f8240f244b8ba55d34400ffce0b3"
+                && booking["prior_failure"]["Result"] == "oom-kill"
                 && booking["pins"]["worker"]
                     == json!({"path":state("worker-v1/v158-worker"),"sha256":WORKER_SHA})
                 && booking["pins"]["probe"]["sha256"]
@@ -608,8 +622,35 @@ fn root_capacity() -> Result<(u64, u64)> {
     ))
 }
 
+fn retained_replay_allocation(roster: &Value) -> Result<()> {
+    let tail = &roster["signed_tail_169_accounting"];
+    let last = &tail["owner"];
+    let cap = &roster["base_169"]["native"]["adjacent_169_effective_cap"];
+    ensure!(
+        tail["charged"] == true
+            && tail["phase"] == "terminal"
+            && tail["additional_ram"] == 0
+            && tail["resident_bytes"] == 0
+            && last["phase"] == "terminal"
+            && last["invocation_id"] == TAIL_IID
+            && last["unit"]["Id"] == TAIL_UNIT
+            && last["unit"]["MainPID"] == "0"
+            && last["unit"]["ControlGroup"] == ""
+            && last["lease"]["sha256"] == TAIL_LEASE_SHA
+            && last["signed_terminal"]["sha256"] == TAIL_TERMINAL_SHA
+            && last["terminal"]["MESSAGE_ID"] == DONE
+            && cap["selected"] == true
+            && cap["producer_max"] == PRECHARGED_PRODUCER_RAM
+            && cap["guard_max"] == GUARD_RAM
+            && cap["resource_credit_bytes"] == 0,
+        "epoch 169's prepaid replay allocation is not vacant and fully charged"
+    );
+    Ok(())
+}
+
 fn fit(payload: &Value, stamp: u64, free: (u64, u64), already_debited: bool) -> Result<Value> {
     let roster = &payload["roster"];
+    retained_replay_allocation(roster)?;
     let physical = &payload["physical"];
     let cpu = &payload["cpu"];
     let probe_age = stamp as f64 + 1.0
@@ -681,11 +722,7 @@ fn fit(payload: &Value, stamp: u64, free: (u64, u64), already_debited: bool) -> 
     let required_ram = count(roster, "required_ram")?
         .checked_add(PROTECTED_RAM)
         .context("reserved RAM overflow")?
-        .checked_add(if already_debited {
-            0
-        } else {
-            PRODUCER_RAM + GUARD_RAM
-        })
+        .checked_add(if already_debited { 0 } else { BRIDGE_EXTRA_RAM })
         .context("RAM overflow")?;
     let available_home = free.0.min(count(roster, "available_home")?);
     let available_ram = free.1.min(count(roster, "available_ram")?);
@@ -694,6 +731,7 @@ fn fit(payload: &Value, stamp: u64, free: (u64, u64), already_debited: bool) -> 
         "scope":payload["scope"],"held_invocation":bridge["invocation"],"provider":roster["package"],"writer":roster["writer"],"fleet":roster["fleet"],
         "profile":profile(),"native_disk_floor_bytes":disk_floor,"required_home_bytes":required_home,
         "available_home_bytes":available_home,"required_ram_bytes":required_ram,"available_ram_bytes":available_ram,
+        "precharged_replay_memory_bytes":PRECHARGED_RAM,"additional_replay_memory_bytes":BRIDGE_EXTRA_RAM,
         "complete_cpu_micros":total_cpu,"recorded_unix_seconds":stamp,"expires_unix_seconds":stamp + 120,
         "fits":disk_floor > 0 && available_home >= required_home && available_ram >= required_ram && total_cpu <= 64_000_000,
         "publication_authorized":false,"resource_credit_bytes":0
@@ -830,7 +868,7 @@ fn authorize(scope_hash: &str, payload: &Value) -> Result<Value> {
     let plan = record_pin(payload, "guard_plan")?;
     let first = record_pin(payload, "first_guard")?;
     let plan_obj = loaded(&plan)?;
-    let guard_digest = frozen(state("guard-tools-v1/guard"), 16 << 20)?;
+    let guard_digest = frozen(state("guard-tools-v2/guard"), 16 << 20)?;
     ensure!(
         guard == guard_digest
             && first.path.parent() == Some(Path::new(RECEIPTS))
@@ -1201,7 +1239,10 @@ fn status() -> Result<Value> {
     let booking_obj = loaded(&booking)?;
     validate_binding(&booking_obj)?;
     ensure!(
-        booking_obj["profile"] == profile() && booking_obj["fits"] == true,
+        booking_obj["profile"] == profile()
+            && booking_obj["fits"] == true
+            && booking_obj["precharged_replay_memory_bytes"] == PRECHARGED_RAM
+            && booking_obj["additional_replay_memory_bytes"] == BRIDGE_EXTRA_RAM,
         "foreign bridge booking to project"
     );
     row["booking"] = json!(booking);
@@ -1379,11 +1420,24 @@ fn debit(roster: &mut Value, row: Value) -> Result<()> {
             && row["resource_credit_bytes"] == 0,
         "duplicate or foreign bridge booking debit"
     );
-    for (amount, need, margin) in [
-        ("remaining_home_bytes", "required_home", "home_margin"),
-        ("active_memory_bytes", "required_ram", "ram_margin"),
+    retained_replay_allocation(roster)?;
+    let active_ram = count(&row, "active_memory_bytes")?;
+    ensure!(
+        active_ram == 0 || active_ram == PRODUCER_RAM + GUARD_RAM,
+        "bridge cgroup caps differ from the priced profile"
+    );
+    for (cost, need, margin) in [
+        (
+            count(&row, "remaining_home_bytes")?,
+            "required_home",
+            "home_margin",
+        ),
+        (
+            active_ram.saturating_sub(PRECHARGED_RAM),
+            "required_ram",
+            "ram_margin",
+        ),
     ] {
-        let cost = count(&row, amount)?;
         roster[need] = json!(
             count(roster, need)?
                 .checked_add(cost)
@@ -1506,7 +1560,7 @@ fn launch_plan(sha: &str) -> Result<Value> {
     let standard = policy.join("epoch169-standard-lane-20261109-v1/output");
     let mut binds = vec![
         (
-            state("guard-tools-v1/epoch169-bridge-admission"),
+            state("guard-tools-v2/epoch169-bridge-admission"),
             alias.join("admission"),
         ),
         (
@@ -1651,13 +1705,24 @@ mod tests {
     #[test]
     fn bridge_is_charged_once_without_retirement_credit() {
         let mut roster = json!({"required_home":100,"required_ram":200,"home_margin":250,"ram_margin":200,
-            "fits":true,"resource_credit_bytes":0});
-        let active = json!({"unit":UNIT,"resource_credit_bytes":0,"remaining_home_bytes":100,"active_memory_bytes":201});
+            "fits":true,"resource_credit_bytes":0,
+            "signed_tail_169_accounting":{"charged":true,"phase":"terminal","additional_ram":0,"resident_bytes":0,
+                "owner":{"phase":"terminal","invocation_id":TAIL_IID,
+                    "unit":{"Id":TAIL_UNIT,"MainPID":"0","ControlGroup":""},
+                    "lease":{"sha256":TAIL_LEASE_SHA},"signed_terminal":{"sha256":TAIL_TERMINAL_SHA},
+                    "terminal":{"MESSAGE_ID":DONE}}},
+            "base_169":{"native":{"adjacent_169_effective_cap":{"selected":true,
+                "producer_max":PRECHARGED_PRODUCER_RAM,"guard_max":GUARD_RAM,"resource_credit_bytes":0}}}});
+        let active = json!({"unit":UNIT,"resource_credit_bytes":0,"remaining_home_bytes":100,
+                           "active_memory_bytes":PRODUCER_RAM+GUARD_RAM});
+        let mut live_donor = roster.clone();
+        live_donor["signed_tail_169_accounting"]["phase"] = json!("worker");
+        assert!(debit(&mut live_donor, active.clone()).is_err());
         debit(&mut roster, active.clone()).unwrap();
         assert_eq!(roster["required_home"], 200);
-        assert_eq!(roster["required_ram"], 401);
+        assert_eq!(roster["required_ram"], 200 + BRIDGE_EXTRA_RAM);
         assert_eq!(roster["home_margin"], 150);
-        assert_eq!(roster["ram_margin"], -1);
+        assert_eq!(roster["ram_margin"], 200 - BRIDGE_EXTRA_RAM as i64);
         assert_eq!(roster["fits"], false);
         assert!(debit(&mut roster, active.clone()).is_err());
         let mut disk = json!({"incumbent":4096});

@@ -17,4 +17,4 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=read-only
 ReadWritePaths=/var/lib/jetstreamer/horizon_runtime_data/epoch169-bridge-73184041-20261202-v1
-ExecStart=/var/lib/jetstreamer/horizon_runtime_data/epoch169-bridge-73184041-20261202-v1/guard-tools-v1/epoch169-bridge-admission close
+ExecStart=/var/lib/jetstreamer/horizon_runtime_data/epoch169-bridge-73184041-20261202-v1/guard-tools-v2/epoch169-bridge-admission close

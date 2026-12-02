@@ -18,7 +18,7 @@ from stage_next_hourly170_cadence import lift
 ADAPTER = "bridge169_cadence.py"
 KEY = "epoch169_bridge_observer"
 STATE = deployed.RT / "epoch169-bridge-73184041-20261202-v1"
-TOOL = STATE / "guard-tools-v1/epoch169-bridge-admission"
+TOOL = STATE / "guard-tools-v2/epoch169-bridge-admission"
 UNIT = "horizon-qualify-169-bridge-73184041-20261202-v1.service"
 
 
