@@ -437,7 +437,15 @@ def quote(stage_name, operator=None, *, released=False):
          "stale native capture roster")
     retained = route.closed170_replay_allocation(whole)
     precharged_ram = retained["previously_charged_ram"] if retained else 0
-    if enrolled:
+    already_booked = ACCOUNT in whole
+    if already_booked and not enrolled:
+        vacant = fleet[route.FIELD]
+        booked_owner = whole[ACCOUNT]["owner"]
+        need(vacant["phase"] == booked_owner["phase"] == "vacant"
+             and route.identity(vacant) == route.identity(booked_owner),
+             "projection requires the same vacant capture owner in the roster and fleet")
+        evidence = vacant["evidence"]
+    if enrolled or already_booked:
         booked = whole[ACCOUNT]
         need(booked["owner"]["evidence"] == evidence and not booked["donor_transfer"]
              and booked["owner"]["phase"] == ("vacant" if actor is None else "held")
@@ -478,7 +486,7 @@ def quote(stage_name, operator=None, *, released=False):
     home, ram = sys_availability()
     if stage_name == "post-guard":
         home = min(home, actor["first_guard"]["available_bytes"])
-    result, floor = margins(whole, disk, cpu, charge, enrolled, available_home=home, available_ram=ram,
+    result, floor = margins(whole, disk, cpu, charge, already_booked, available_home=home, available_ram=ram,
                             armed=None if actor is None else actor["armed_floor"],
                             precharged_ram=precharged_ram)
     if enrolled:
