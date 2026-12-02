@@ -28,6 +28,8 @@ const EPOCH229_HOME_BYTES: u64 = 4 << 30;
 const EPOCH227_CHECKPOINT_HOME_BYTES: u64 = (12 << 30) + (80 << 20);
 #[cfg(feature = "epoch227-split-periodic-guard")]
 const EPOCH227_NEXT_HOME_BYTES: u64 = (16 << 30) + (80 << 20);
+#[cfg(feature = "epoch227-split-periodic-guard")]
+const EPOCH227_FOLLOWING_HOME_BYTES: u64 = (20 << 30) + (80 << 20);
 const SCRATCH_INODES: u64 = 1_048_576;
 const HOME: &str = "/home/ubuntu";
 // Linux 6.8 statx UAPI flag, absent from the pinned libc bindings.
@@ -568,7 +570,9 @@ impl Binding {
         if let Some(startup) = &self.startup {
             startup.deadline()?;
         }
-        let home_cap = if self.scope.unit == super::EPOCH227_NEXT_UNIT {
+        let home_cap = if self.scope.unit == super::EPOCH227_FOLLOWING_UNIT {
+            Some(EPOCH227_FOLLOWING_HOME_BYTES)
+        } else if self.scope.unit == super::EPOCH227_NEXT_UNIT {
             Some(EPOCH227_NEXT_HOME_BYTES)
         } else if self.scope.checkpoint227() {
             Some(EPOCH227_CHECKPOINT_HOME_BYTES)
@@ -1016,6 +1020,18 @@ mod tests {
             EPOCH227_CHECKPOINT_SCRATCH_BYTES,
             EPOCH227_CHECKPOINT_SCRATCH_BYTES - (64 << 20),
             EPOCH227_NEXT_HOME_BYTES,
+        );
+    }
+
+    #[cfg(feature = "epoch227-split-periodic-guard")]
+    #[test]
+    fn epoch227_following_checkpoint_keeps_its_own_archive_budget() {
+        check_natural_split_budget(
+            super::super::EPOCH227_FOLLOWING_UNIT,
+            "qualification-227-v1625-98118328-v1",
+            EPOCH227_CHECKPOINT_SCRATCH_BYTES,
+            EPOCH227_CHECKPOINT_SCRATCH_BYTES - (64 << 20),
+            EPOCH227_FOLLOWING_HOME_BYTES,
         );
     }
 
