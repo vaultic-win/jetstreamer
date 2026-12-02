@@ -222,15 +222,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("check", "quote", "restore"))
     parser.add_argument("--bootstrap-slot", type=int, choices=SCOPES, default=capacity.BOOT)
-    action = parser.parse_args().action
+    args = parser.parse_args()
     need(os.geteuid() == 0 and __debug__, "use the epoch 166 checkpoint operator")
     os.umask(0o077)
     scope = SCOPES[args.bootstrap_slot]
     revision, tool, cloud = checked_operator(scope)
     source, _, bootstrap = scope.pricing.checked_source()
-    if action == "restore":
+    if args.action == "restore":
         result = restore(scope, revision, tool, cloud, source, bootstrap)
-    elif action == "quote":
+    elif args.action == "quote":
         result = scope.pricing.projection()
     else:
         result = dict(source=source, revision=revision, restorer=tool, generation=bootstrap["generation"],
