@@ -92,13 +92,10 @@ def derive(revision, stopped, binding):
         files[name] = text.encode(), inherited.get(name, (None, 0o444))[1]
 
     add("status_cycle.py", lift(files["status_cycle.py"][0].decode(), 202, 203))
-    status = files["twelfth162_status.py"][0].decode()
-    # The imported layout stays sealed. Retry its exact read-only PID 1 call.
     from inspect import getsource
-    status = once(status, "def current(fleet):\n    l = api()\n    props = l.manager(l.UNIT)",
-        getsource(read_manager_with_retry) + "\n\ndef current(fleet):\n    l = api()\n    props = read_manager_with_retry(l.manager, l.UNIT)")
-    add("twelfth162_status.py", status)
     transition = (HERE / "transition.py.in").read_text()
+    transition = once(transition, "# Scoped manager read retry.",
+                      getsource(read_manager_with_retry))
     for name, value in (("OWNER", stopped["owner"]), ("PACKAGE", ready["package"]),
                         ("READY", active["ready"]), ("RECOVERY", binding)):
         transition = once(transition, name + " = None", name + " = " + repr(value))

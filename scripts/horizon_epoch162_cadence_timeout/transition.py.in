@@ -1,10 +1,12 @@
 """Resume the completed observation after a timed-out historical manager read."""
 
 from pathlib import Path
+import subprocess
 
 from evidence import BASE, bound, checked, need
 from transition import clock
 import transition_v202 as prior
+import twelfth162_status
 
 OWNER = None
 PACKAGE = None
@@ -14,6 +16,21 @@ V202_SHA = OWNER["sha256"]
 V202_SEAL = PACKAGE["sha256"]
 assembly, adopt167_169, publisher172 = prior.assembly, prior.adopt167_169, prior.publisher172
 native_assignments = prior.native_assignments
+
+
+# Scoped manager read retry.
+
+
+_original_twelfth = twelfth162_status.current
+
+
+def _read_twelfth(fleet):
+    unit = "horizon-qualify-162-twelfth-replay-20261130-v1.service"
+    return read_manager_with_retry(lambda _: _original_twelfth(fleet), unit)
+
+
+# Keep the historical reader and its immutable enrollment bytes intact.
+twelfth162_status.current = _read_twelfth
 
 
 def ready(api, head, seal):
