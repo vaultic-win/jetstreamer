@@ -351,6 +351,26 @@ def local_archive_progress(launch, process):
     return current, exact["bytes"], current - first
 
 
+def local_poh_progress(epoch, header, lines):
+    total = 432_000
+    opening = f"full PoH verify: epoch={epoch} slot_start={epoch * total} slot_count={total} ".encode()
+    if not any(line.startswith(opening) for line in header.splitlines()):
+        return None
+    counters = []
+    for line in lines[-2:]:
+        match = re.fullmatch(rb"\[verify\] [0-9.]+% \| ([0-9,]+) / ([0-9,]+) slots \| .+", line)
+        if match is None:
+            counters.clear()
+            continue
+        done, count = (int(field.replace(b",", b"")) for field in match.groups())
+        if count != total or not 0 <= done <= count:
+            return None
+        counters.append(done)
+    if not counters:
+        return None
+    return counters[-1], total, max(0, counters[-1] - counters[0])
+
+
 def live_readback(active, eta):
     if active["phase"] != "upload-readback" or active.get("live") is not True:
         return None
@@ -362,10 +382,12 @@ def live_readback(active, eta):
     if launch["owner"]["InvocationID"] != active["expected_invocation_id"] or not (process := live_owner(launch)):
         return None
     log = Path(ref["path"]).with_name("operation.log")
+    header = b""
     lines = []
     if log.is_file() and (process / "fd/2").exists() and log.samefile(process / "fd/2"):
         with log.open("rb") as handle:
             stamp = os.fstat(handle.fileno())
+            header = handle.read(min(stamp.st_size, 8192))
             offset = max(0, stamp.st_size - 256 * 1024)
             handle.seek(offset)
             lines = handle.read(stamp.st_size - offset).splitlines()[bool(offset):]
@@ -384,12 +406,21 @@ def live_readback(active, eta):
             marks.append(item)
     replay_end = (epoch + 1) * 432_000 - 1
     if not marks:
-        progress = local_archive_progress(launch, process)
+        now = datetime.now(UTC)
+        poh = local_poh_progress(epoch, header, lines)
+        progress = None if poh else local_archive_progress(launch, process)
         if live_owner(launch) is None:
             return None
-        label = "Local archive verification" if progress else "Archive delivery"
-        row = verification_lane(epoch, label, replay_end, *(progress or (None, None, 0)),
-                                launch, datetime.now(UTC), eta)
+        if poh:
+            done, total, delta = poh
+            fresh = 0 <= now.timestamp() - stamp.st_mtime <= 300
+            row = verification_lane(epoch, "Local PoH verification", replay_end,
+                                    None, None, delta if fresh else 0, launch, now, eta)
+            row.update(completed_slots=done, total_slots=total)
+        else:
+            label = "Local archive verification" if progress else "Archive delivery"
+            row = verification_lane(epoch, label, replay_end, *(progress or (None, None, 0)),
+                                    launch, datetime.now(UTC), eta)
         row["epoch_progress"] = {"replay": {"completed": 1, "total": 1}}
         return row
     if live_owner(launch) is None:

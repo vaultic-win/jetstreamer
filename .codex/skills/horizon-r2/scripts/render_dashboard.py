@@ -183,7 +183,13 @@ def phase_progress_row(lane):
     if lane["work"] == "Full epoch replay" and phase_record(lane, "replay"):
         return ""
     label = {"Interval replay": "Interval progress", "Full epoch replay": "Replay progress"}.get(lane["work"], "Phase progress")
-    if "completed_bytes" in lane or "total_bytes" in lane:
+    if lane.get("work") == "Local PoH verification":
+        label = "Verified slots"
+        done, span = lane.get("completed_slots"), lane.get("total_slots")
+        if type(done) is not int or type(span) is not int or not 0 <= done <= span or span <= 0:
+            return ""
+        description, percent = f"{done:,} of {span:,} slots", progress_percent(done, span)
+    elif "completed_bytes" in lane or "total_bytes" in lane:
         label = "Byte progress"
         done, span = lane.get("completed_bytes"), lane.get("total_bytes")
         if type(done) is int and type(span) is int and 0 <= done <= span and span > 0:

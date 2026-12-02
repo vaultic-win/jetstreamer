@@ -114,6 +114,15 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
                          ("Local archive verification", "Progressing", 10))
         self.assertFalse(reading["executing_replay"])
 
+    def test_local_poh_counter_requires_active_matching_epoch_log(self):
+        header = b"full PoH verify: epoch=258 slot_start=111456000 slot_count=432000 buckets=3375 threads=8\n"
+        lines = [b"[verify] 10.5% | 45,494 / 432,000 slots | 233 slots/s | eta 00:27:41",
+                 b"[verify] 10.6% | 45,615 / 432,000 slots | 233 slots/s | eta 00:27:40"]
+        self.assertEqual(DASHBOARD.local_poh_progress(258, header, lines), (45_615, 432_000, 121))
+        self.assertIsNone(DASHBOARD.local_poh_progress(257, header, lines))
+        self.assertIsNone(DASHBOARD.local_poh_progress(258, header, lines + [b"  slot frames visited: 432,000"]))
+        self.assertEqual(DASHBOARD.local_poh_progress(258, header, lines[::-1]), (45_494, 432_000, 0))
+
     def test_replaced_owner_stale_sample_and_unmatched_readback_do_not_supply_eta(self):
         for owner, etag, authenticated in (
                 (dict(self.producer, InvocationID="b" * 32), '"abc"', True),
