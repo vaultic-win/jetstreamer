@@ -41,7 +41,11 @@ pub(super) const BOOT_WRITE_VERSION: u64 = 114_679_923_454;
 pub(super) const TERMINAL_ACCOUNTS: &str = "8DCd6h35NwJKhbAMuXSWAHMNHRPEcgLo2LSoUtECS6oT";
 #[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
 pub(super) const RUN_ROOT: &str = if cfg!(feature = "epoch229-hourly-window-98970796-retained-qualification") {
-    "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-98970796-retained-v1"
+    if cfg!(feature = "epoch229-hourly-window-98970796-bank98965860-qualification") {
+        "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-98970796-bank98965860-v1"
+    } else {
+        "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-98970796-retained-v1"
+    }
 } else if cfg!(feature = "epoch229-hourly-window-98962939-bank98957070-qualification") {
     "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-98962939-bank98957070-v1"
 } else if cfg!(feature = "epoch229-hourly-window-98962939-bank98956025-qualification") {
@@ -153,6 +157,17 @@ pub(super) const VOTE_WIRE: &[u8] =
     include_bytes!("../../../historical-runtime/fixtures/epoch229-98939330-tx468.bin");
 pub(super) const VOTE_ENTRY: usize = 259;
 pub(super) const VOTE_INDEX: usize = 468;
+#[cfg(feature = "epoch229-hourly-window-98970796-bank98965860-qualification")]
+pub(crate) const REPAIR_PARENT_SLOT: u64 = 98_965_860;
+#[cfg(feature = "epoch229-hourly-window-98970796-bank98965860-qualification")]
+pub(super) const REPAIR_PARENT_BANK: &str = "Z9LrNHSfyrZyhWwBakQSFkFkCPYqkvgTrdrftAF8vAK";
+#[cfg(feature = "epoch229-hourly-window-98970796-bank98965860-qualification")]
+pub(super) const REPAIR_VOTE_WIRE: &[u8] =
+    include_bytes!("../../../historical-runtime/fixtures/epoch229-98965861-tx286.bin");
+#[cfg(feature = "epoch229-hourly-window-98970796-bank98965860-qualification")]
+pub(super) const REPAIR_VOTE_ENTRY: usize = 254;
+#[cfg(feature = "epoch229-hourly-window-98970796-bank98965860-qualification")]
+pub(super) const REPAIR_VOTE_INDEX: usize = 286;
 pub(super) const EPOCH_ARGS: [&str; 2] = ["229", "229-229"];
 pub(crate) const CAPABILITY_ARG: &str = "--epoch229-hourly-transaction-demotion-capability";
 pub(super) const CAPABILITY_SCHEMA: &str =
