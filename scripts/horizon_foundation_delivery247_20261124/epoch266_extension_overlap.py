@@ -104,6 +104,21 @@ WINDOW_115034707 = Comparison(
 )
 
 
+WINDOW_115040225 = Comparison(
+    state=BASE / "horizon266-window-115040225-overlap-production-v1",
+    unit="foundation-266-115040225-overlap-v1.service",
+    image=BASE / "horizon266-window-115040225-overlap-tools-v1/horizon266-overlap-compare",
+    command="compare-266-115040225-overlap",
+    last_slot=115_034_707,
+    drain_keys=WINDOW_115034707.drain_keys,
+    archive_keys=WINDOW_115034707.archive_keys,
+    manifest_keys=WINDOW_115034707.manifest_keys,
+    result_schema="foundation-epoch266-retained-bootstrap-115040225-overlap-v1",
+    completion_schema="foundation-epoch266-retained-bootstrap-115040225-overlap-completion-v1",
+    memory_bytes=4 << 30,
+)
+
+
 def digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
@@ -295,6 +310,7 @@ if __name__ == "__main__":
         "--window-115021104": WINDOW_115021104,
         "--window-115028054": WINDOW_115028054,
         "--window-115034707": WINDOW_115034707,
+        "--window-115040225": WINDOW_115040225,
     }
     if args and args[0] in windows:
         comparison = windows[args.pop(0)]

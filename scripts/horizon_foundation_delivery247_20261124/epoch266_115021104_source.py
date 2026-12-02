@@ -15,6 +15,7 @@ from epoch266_extension_overlap import (
     WINDOW_115021104,
     WINDOW_115028054,
     WINDOW_115034707,
+    WINDOW_115040225,
     Comparison,
     binding,
     bound,
@@ -124,6 +125,26 @@ AFTER_115034707 = SourceWindow(
     (*AFTER_115028054.previous_checkpoints, AFTER_115028054.previous_slot),
 )
 
+AFTER_115040225 = SourceWindow(
+    115_046_201,
+    AFTER_115034707.last_slot,
+    "horizon-qualify-checkpoint-continuation-266-window-115040225-extension-v1.service",
+    "1bea57bb91ee4756a0d32eb34f4d48c8",
+    BASE / "horizon266-window-114988961-115040225-extension-runtime-v1",
+    {
+        "path": str(AFTER_115034707.state / "source-window.json"),
+        "sha256": "d3819095be171c461023392fdbe23d20f7c0e1b7dad05dc91ac0a3f5782d59e0",
+    },
+    {
+        "path": str(BASE / "horizon266-after-115040225-source-preparation-v1/source-preparation.json"),
+        "sha256": "372b276dc8ab6d440a4990972a8bcc562e98291380c5d12844634454722d6ec6",
+    },
+    WINDOW_115040225,
+    (*AFTER_115034707.previous_checkpoints, AFTER_115034707.previous_slot),
+)
+
+CATALOG_WINDOWS = (AFTER_115034707, AFTER_115040225)
+
 
 def catalog_identity(rows, candidate, slot):
     matches = [row["metadata"] for row in rows if row["url"] == candidate["uri"]]
@@ -150,7 +171,7 @@ def prepared_checkpoints(window, prep):
     closed, last = window.previous_slot, window.last_slot
     assert (prep["retained_bootstrap_slot"], prep["retained_replay_positions"]) == (BOOTSTRAP, last - BOOTSTRAP)
     assert prep["publication_authorized"] is False
-    if window == AFTER_115034707:
+    if window in CATALOG_WINDOWS:
         assert prep["schema"] == "foundation-hourly-successor-source-preparation-v1"
         assert (prep["epoch"], prep["first_new_slot"], prep["last_slot"], prep["new_positions"]) == (
             266, closed + 1, last, last - closed,
@@ -199,13 +220,25 @@ def checked_inputs(window=CURRENT):
         snapshot["device"], snapshot["inode"], snapshot["bytes"], snapshot["mtime_ns"], snapshot["ctime_ns"],
     )
 
-    if window == AFTER_115034707:
-        # This preparation pins the full NY5 listing instead of a small hourly extract.
+    if window in CATALOG_WINDOWS:
+        # These preparations pin the full NY5 listing instead of a small hourly extract.
         rows = bound(prep["cached_inventory"], maximum_bytes=64 << 20)
     else:
         rows = bound(prep["cached_inventory"])
     seam = catalog_identity(rows, seam_pin, closed)
     assert seam == {key: prior["terminal"][key] for key in seam}
+    if window == AFTER_115040225:
+        blocks = []
+        for slot in (closed, closed + 1):
+            exchange = prep["finalized_continuity"][str(slot)]
+            request = read_pinned(exchange["request"])
+            response = read_pinned(exchange["response"])
+            assert request["method"] == "getBlock" and request["params"][0] == slot
+            assert request["params"][1]["commitment"] == "finalized" and request["id"] == response["id"]
+            block = response["result"]
+            assert block["parentSlot"] == slot - 1
+            blocks.append(block)
+        assert blocks[0]["blockhash"] == blocks[1]["previousBlockhash"] == prior["terminal"]["finalized_blockhash"]
     terminal = catalog_identity(rows, terminal_pin, last)
     request = read_pinned(request_ref)
     response = read_pinned(response_ref)
@@ -278,7 +311,7 @@ def source_after_overlap(prior, terminal, source_window=CURRENT):
     drain_ref = result["current_drain"]
     assert drain_ref["path"] == str(source_window.previous_runtime / "terminal.json")
     drain = bound(drain_ref)
-    if source_window == AFTER_115034707:
+    if source_window in CATALOG_WINDOWS:
         assert drain["launch"] == read_pinned(source_window.preparation)["predecessor_launch"]
     native = bound(drain["native_terminal"])
     assert native["archive"] == result["current_archive"] and native["segment_manifest"] == scope["current_manifest"]
@@ -324,6 +357,7 @@ def main():
     windows.add_argument("--window-115028054", action="store_true")
     windows.add_argument("--window-115034707", action="store_true")
     windows.add_argument("--window-115040225", action="store_true")
+    windows.add_argument("--window-115046201", action="store_true")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check-inputs", action="store_true")
     mode.add_argument("--seal", action="store_true")
@@ -331,7 +365,9 @@ def main():
     if not __debug__ or os.geteuid() != 0:
         raise SystemExit("run with root and assertions enabled")
     os.umask(0o077)
-    if args.window_115040225:
+    if args.window_115046201:
+        window = AFTER_115040225
+    elif args.window_115040225:
         window = AFTER_115034707
     elif args.window_115034707:
         window = AFTER_115028054
