@@ -292,7 +292,7 @@ def sys_availability():
     return fs.f_bavail * fs.f_frsize, ram
 
 
-def margins(whole, disk, cpu, charge, charged, *, available_home, available_ram, armed=None):
+def margins(whole, disk, cpu, charge, charged, *, available_home, available_ram, armed=None, precharged_ram=0):
     reservation = disk["writes"].get(UNIT, 0)
     need(reservation == (charge["home"] if charged else 0), "capture physical booking counted twice or absent")
     other_floor = disk["required"] - reservation
@@ -302,7 +302,9 @@ def margins(whole, disk, cpu, charge, charged, *, available_home, available_ram,
         need(armed >= floor, "held guard floor cannot cover current sibling growth")
         floor = armed
     home = min(whole["available_home"], available_home) - floor - charge["home"]
-    ram = min(whole["available_ram"], available_ram) - whole["required_ram"] - (0 if charged else charge["ram"])
+    need(0 <= precharged_ram <= charge["ram"], "different prepaid capture RAM")
+    additional_ram = charge["ram"] - precharged_ram
+    ram = min(whole["available_ram"], available_ram) - whole["required_ram"] - (0 if charged else additional_ram)
     cpu_margin = (cpu["logical_cpus"] * 1_000_000
                   - max(cpu["worst_busy_micros"], cpu["guarded_and_prepared_micros"]) - charge["cpu"])
     return dict(home=home, ram=ram, cpu=cpu_margin), floor
@@ -334,6 +336,8 @@ def quote(stage_name, operator=None):
     whole, disk = census(pair)
     need(whole["fleet"] == fleet_ref and 0 <= time.time() - whole["recorded_unix_seconds"] <= 90,
          "stale native capture roster")
+    retained = route.closed170_replay_allocation(whole)
+    precharged_ram = retained["previously_charged_ram"] if retained else 0
     if enrolled:
         booked = whole[ACCOUNT]
         need(booked["owner"]["evidence"] == evidence and not booked["donor_transfer"]
@@ -341,11 +345,14 @@ def quote(stage_name, operator=None):
              and booked["owner"]["actor"] == (None if actor is None else {k: v for k, v in actor.items() if k != "first_guard"}),
              "different capture actor in whole roster")
         charge = booked["charge"]
+        need(booked["retained_170_replay"] == retained and booked["additional_ram"] == charge["ram"] - precharged_ram,
+             "different prepaid capture RAM across providers")
         if actor:
             _, intent = document(INTENT)
             prestart = read(intent["prestart"])
             need((prestart["provider"], prestart["writer"], prestart["fleet"]) == (*pair, fleet_ref)
                  and prestart["capture_operator"] == operator and prestart[ACCOUNT]["charge"] == charge
+                 and prestart[ACCOUNT]["retained_170_replay"] == retained
                  and intent["recorded_unix_seconds"] <= time.time() <= prestart["expires_unix_seconds"],
                  "capture crossed its provider, writer or reservation")
     else:
@@ -366,7 +373,8 @@ def quote(stage_name, operator=None):
     if stage_name == "post-guard":
         home = min(home, actor["first_guard"]["available_bytes"])
     result, floor = margins(whole, disk, cpu, charge, enrolled, available_home=home, available_ram=ram,
-                            armed=None if actor is None else actor["armed_floor"])
+                            armed=None if actor is None else actor["armed_floor"],
+                            precharged_ram=precharged_ram)
     if enrolled:
         need(actor == native(stage_name, fleet_ref), "capture owner or first guard changed during pricing")
     need(parents() == pair and latest_fleet() == fleet_ref and native_limits() == cpu["native_caps"],
@@ -379,6 +387,7 @@ def quote(stage_name, operator=None):
                 replay_launch_authorized=False, recorded_unix_seconds=now, expires_unix_seconds=now + 120,
                 bookings={"166": dict(run=str(RUN), cap_bytes=CAP, remaining_bytes=CAP, control_bytes=CONTROL)},
                 **{ACCOUNT: dict(evidence=evidence, charge=charge, donor=whole["donor"],
+                                 retained_170_replay=retained, additional_ram=charge["ram"] - precharged_ram,
                                  donor_transfer=False, native_162_compute_remains_charged=True)},
                 observations=dict(disk=disk, cpu=cpu, roster_home_required=whole["required_home"],
                                   roster_ram_required=whole["required_ram"], candidate_ram=PRODUCER_RAM+GUARD_RAM,

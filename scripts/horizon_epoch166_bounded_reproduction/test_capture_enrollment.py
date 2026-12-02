@@ -79,6 +79,16 @@ class CaptureEnrollmentTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "duplicate"):
                 route.account(first)
 
+    def test_precharged_closed_replay_only_adds_the_remaining_ram(self):
+        row = self.owner("vacant")
+        evidence = dict(previously_charged_ram=57 << 30)
+        with (patch.object(route, "observe", return_value=row),
+              patch.object(route, "closed170_replay_allocation", return_value=evidence)):
+            priced = route.account(self.base)
+        self.assertEqual(priced["required_ram"] - self.base["required_ram"], 12 << 30)
+        self.assertEqual(priced[route.ACCOUNT]["charge"]["ram"], 69 << 30)
+        self.assertEqual(priced[route.ACCOUNT]["retained_170_replay"], evidence)
+
     def test_shortfall_and_same_physical_price(self):
         owner = self.owner("vacant")
         charge = route.amounts(owner)

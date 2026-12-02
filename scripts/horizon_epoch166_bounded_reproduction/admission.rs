@@ -585,6 +585,27 @@ fn verify_prestart_kind(price: &Value, evidence: &Value) -> Result<()> {
             && num(&row["charge"], "home")? == CAP + (64 << 20),
         "different capture booking"
     );
+    let retained = &row["retained_170_replay"];
+    if retained.is_null() {
+        ensure!(num(row, "additional_ram")? == 69 << 30, "undercharged capture RAM");
+    } else {
+        let drain = bound(&retained["drain"])?;
+        let custody = bound(&retained["custody"])?;
+        let iid = "a9b731e0cd3a466f9a022e6f97e95d67";
+        ensure!(
+            retained["drain"]["sha256"]
+                == "7d5863020582f158bef425d5aa060553ee203a3497d47f3648957b801b31b7ab"
+                && retained["prior_invocation"] == iid
+                && drain["bindings"]["invocation"] == iid
+                && drain["custody"] == retained["custody"]
+                && drain["producer_drained"] == true
+                && drain["guard_drained"] == true
+                && custody["native_producer"]["producer"]["INVOCATION_ID"] == iid
+                && num(retained, "previously_charged_ram")? == 57 << 30
+                && num(row, "additional_ram")? == 12 << 30,
+            "wrong closed epoch 170 replay allocation"
+        );
+    }
     for key in ["provider", "writer"] {
         bound(&price[key])?;
     }

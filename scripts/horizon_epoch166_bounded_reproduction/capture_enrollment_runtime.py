@@ -347,11 +347,49 @@ def physical(auxiliaries, lanes):
         auxiliaries[UNIT] = charge["home"]
 
 
+def closed170_replay_allocation(roster):
+    # The historical replay package remains charged even while the independent
+    # assembler uses its own eight GiB booking.
+    tail = roster.get("signed_tail170_accounting")
+    if not tail or tail["owner"] is not None:
+        return None
+    old = roster["hourly170_from_73868047_accounting"]
+    actor = old["actor"]
+    iid = "a9b731e0cd3a466f9a022e6f97e95d67"
+    producer = "horizon-qualify-170-from-73868047-ram-20261201-v1.service"
+    guard = "horizon-guard-170-from-73868047-ram-20261201-v1.service"
+    timer = guard.removesuffix(".service") + ".timer"
+    need(tail["producer_booking_reused"] and tail["additional_ram"] == 0
+         and tail["producer_memory"] == 56 << 30 and tail["guard_memory"] == 1 << 30
+         and old["producer_booking_reused"] and old["producer_memory"] == tail["producer_memory"]
+         and old["guard_memory"] == tail["guard_memory"] and old["additional_ram"] == 0
+         and old["resident_credit"] == 0 and actor["phase"] == "terminal"
+         and actor["unit"] == producer and actor["invocation"] == iid
+         and not any(row["epoch"] == 170 for row in roster["base_169"]["native"]["observed_actors"]),
+         "epoch 170 replay reservation differs or still has a live owner")
+    drain_path = RUNTIME / "epoch170-from-73868047-ram-20261201-v1/retry-v1/HOURLY_GUARD_DRAIN.json"
+    drain_pin, proof = document(drain_path, "7d5863020582f158bef425d5aa060553ee203a3497d47f3648957b801b31b7ab")
+    custody = read(proof["custody"])
+    event = custody["native_producer"]["producer"]
+    need(tail["predecessor"] == drain_pin and proof["producer_drained"] and proof["guard_drained"]
+         and proof["bindings"]["invocation"] == iid and proof["timer"] == timer
+         and proof["resource_credit_bytes"] == 0 and not proof["publication_authorized"]
+         and event["INVOCATION_ID"] == iid and event["UNIT"] == producer
+         and event["_PID"] == "1" and event["MESSAGE_ID"] == "7ad2d189f7e94e70a38c781354912448"
+         and all(drained(unit, manager(unit)) for unit in (producer, guard, timer)),
+         "epoch 170 producer or guard drain is unproven")
+    return dict(drain=drain_pin, custody=proof["custody"], prior_invocation=iid,
+                previously_charged_ram=tail["producer_memory"] + tail["guard_memory"])
+
+
 def account(roster, before=None):
     row = observe(roster["fleet"])
     need(before is None or identity(row) == identity(before), "capture owner changed during whole-roster pricing")
     check_population(roster, row)
     charge = amounts(row)
+    retained = closed170_replay_allocation(roster)
+    paid_ram = min(charge["ram"], retained["previously_charged_ram"]) if retained else 0
+    additional_ram = charge["ram"] - paid_ram
     # The physical path may already price all auxiliary writes, including this
     # capture. The legacy scalar path needs the same write budget once.
     seen = [item for item in roster.values() if isinstance(item, dict)
@@ -361,9 +399,10 @@ def account(roster, before=None):
          "different capture write budget between roster paths")
     home = 0 if seen else charge["home"]
     result = dict(roster, required_home=roster["required_home"] + home,
-                  home_margin=roster["home_margin"] - home, required_ram=roster["required_ram"] + charge["ram"],
-                  ram_margin=roster["ram_margin"] - charge["ram"])
+                  home_margin=roster["home_margin"] - home, required_ram=roster["required_ram"] + additional_ram,
+                  ram_margin=roster["ram_margin"] - additional_ram)
     result[ACCOUNT] = dict(owner=row, charge=charge, applied_home=home, donor=roster["donor"],
+                           retained_170_replay=retained, additional_ram=additional_ram,
                            donor_transfer=False, native_162_compute_remains_charged=True)
     result["fits"] = roster["fits"] and min(result["home_margin"], result["ram_margin"]) >= 0
     return result
