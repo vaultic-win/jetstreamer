@@ -270,14 +270,21 @@ def quote(tool, scope, enrolled, held):
          "different native capacity, cadence or fleet")
     cpu = deployed.cpu_headroom(whole, candidate_unit=UNIT if not held else "already-capped",
                                 candidate_micros=0 if held else 3_000_000)
-    if held and "horizon-guard-169-bridge-73184041-20261202-v1.service" not in cpu["native_caps"]:
-        cpu["guarded_and_prepared_micros"] += 1_000_000
+    guard_unit = UNIT.replace("horizon-qualify-", "horizon-guard-", 1)
+    stage = "post-guard" if held else "projection"
+    periodic = capture.periodic_guards(disk, guard_unit, stage)
+    stable_caps = capture.stable_cpu_owners(cpu["native_caps"], periodic)
+    for unit, guard in periodic.items():
+        cpu["guarded_and_prepared_micros"] += guard["quota"] - cpu["native_caps"].get(unit, (0, 0))[1]
+    cpu["periodic_guard_bindings"] = periodic
     action = "quote-held" if held else "quote"
     raw = deployed.subprocess.check_output(
         [str(tool), action, scope], input=json.dumps(dict(roster=whole, physical=disk, cpu=cpu,
          scope=dict(path=str(STATE / "SCOPE.json"), sha256=scope))), text=True, timeout=40)
     need(deployed.current() == (provider, owner) and deployed.latest_fleet() == head
-         and deployed.native_limits() == cpu["native_caps"], "native fleet, writer, provider or quota changed")
+         and capture.periodic_guards(disk, guard_unit, stage) == periodic
+         and capture.stable_cpu_owners(deployed.native_limits(), periodic) == stable_caps,
+         "native fleet, writer, provider or quota changed")
     return json.loads(raw)
 
 
