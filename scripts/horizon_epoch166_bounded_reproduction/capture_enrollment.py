@@ -450,7 +450,9 @@ def quote(stage_name, operator=None, *, released=False, successor=None):
     precharged_ram = retained["previously_charged_ram"] if retained else 0
     already_booked = account in whole
     if already_booked and not enrolled:
-        vacant = fleet[route.FIELD]
+        vacant = fleet.get(route.FIELD)
+        if vacant is None and successor is not None:
+            vacant = route.observe(fleet_ref)
         booked_owner = whole[account]["owner"]
         need(vacant["phase"] == booked_owner["phase"] == "vacant"
              and route.identity(vacant) == route.identity(booked_owner),
