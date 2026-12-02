@@ -24,8 +24,11 @@ git rev-parse v1.5.6^{} v1.5.6^{}:runtime v1.5.6^{}:LICENSE
 
 Jetstreamer changes are limited to exact Git dependency pins, bounded snapshot
 decoding, an owned write-version-ordered account view, and the zero/one-storage
-scan fast path. The isolated worker disables the account cache so every write
-retains the historical global write-version ordering. These changes do not
-alter transaction execution, account hashing, or snapshot serialization.
+scan fast path. With the opt-in `historical-write-capture` feature, the worker
+captures the original committed account postimage and write version after the
+AppendVec write and before index reclamation can clear that record. The worker
+disables the account cache. Storage maintenance rewrites with existing versions
+do not appear in the capture. These changes do not alter transaction execution,
+account hashing, or snapshot serialization.
 
 `LICENSE-APACHE` is copied from the recorded upstream commit.

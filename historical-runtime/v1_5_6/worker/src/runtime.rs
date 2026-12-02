@@ -140,6 +140,8 @@ impl RuntimeState {
             bank.feature_set
                 .activated_slot(&solana_runtime::historical_per_byte_logging::id())
         );
+        #[cfg(feature = "historical-write-capture")]
+        bank.accounts().accounts_db.start_historical_write_capture();
         let write_cursor = bank.accounts().accounts_db.next_write_version();
         let last_entry_hash = bank.last_blockhash();
         let initialized = Initialized {
@@ -734,11 +736,23 @@ impl RuntimeState {
     }
 
     fn drain_writes(&mut self, signature: Option<Vec<u8>>) -> Result<Vec<AccountWrite>, String> {
-        let (next, raw_writes) = self
-            .bank
-            .accounts()
-            .accounts_db
-            .ordered_account_writes_since(self.bank.slot(), self.write_cursor);
+        let accounts_db = &self.bank.accounts().accounts_db;
+        #[cfg(feature = "historical-write-capture")]
+        let (next, raw_writes) = {
+            let (next, writes) = accounts_db.drain_historical_writes();
+            if let Some(write) = writes.iter().find(|write| write.slot != self.bank.slot()) {
+                return Err(format!(
+                    "account write version {} belongs to slot {}, expected {}",
+                    write.write_version,
+                    write.slot,
+                    self.bank.slot()
+                ));
+            }
+            (next, writes)
+        };
+        #[cfg(not(feature = "historical-write-capture"))]
+        let (next, raw_writes) =
+            accounts_db.ordered_account_writes_since(self.bank.slot(), self.write_cursor);
         if let Some(first) = raw_writes.first() {
             if first.write_version != self.write_cursor {
                 return Err(format!(
@@ -771,6 +785,8 @@ impl RuntimeState {
 
     #[cfg(test)]
     fn from_test_bank(bank: Bank, stable_cluster: bool, state_dir: TempDir) -> Self {
+        #[cfg(feature = "historical-write-capture")]
+        bank.accounts().accounts_db.start_historical_write_capture();
         let cursor = bank.accounts().accounts_db.next_write_version();
         let last_entry_hash = bank.last_blockhash();
         Self {
@@ -2175,6 +2191,106 @@ mod tests {
                 state.bank.last_blockhash().as_ref(),
                 checkpoint.last_blockhash.as_slice()
             );
+        }
+    }
+
+    #[cfg(feature = "historical-write-capture")]
+    #[test]
+    fn historical_write_capture_survives_append_vec_reclaim() {
+        use solana_runtime::accounts_db::{AccountStorageStatus, AccountsDB, DEFAULT_FILE_SIZE};
+        use solana_sdk::account::Account;
+
+        for (payload_bytes, force_reclaim) in
+            [(128, false), (DEFAULT_FILE_SIZE as usize * 3 / 4, true)]
+                .iter()
+                .copied()
+        {
+            let db = AccountsDB::new(Vec::new(), &ClusterType::Development);
+            let slot = 1;
+            let retained = Pubkey::new_unique();
+            let replaced = Pubkey::new_unique();
+            let filler = Pubkey::new_unique();
+            let owner = Pubkey::new_unique();
+            let mut original = Account::new(5, payload_bytes, &owner);
+            original.data[0] = 9;
+            original.executable = true;
+            original.rent_epoch = 17;
+            let mut replacement = original.clone();
+            replacement.lamports = 6;
+            replacement.data[0] = 10;
+
+            // Force the exact storage state produced by a failed append. Each
+            // full store is still live at this point, so it cannot be reset.
+            let mark_full = |key| {
+                let stores = db.storage.0.get(&slot).unwrap();
+                let stores = stores.read().unwrap();
+                stores
+                    .values()
+                    .find(|store| {
+                        store
+                            .all_accounts()
+                            .iter()
+                            .any(|row| row.meta.pubkey == key)
+                    })
+                    .expect("account must exist in an AppendVec")
+                    .set_status(AccountStorageStatus::Full);
+            };
+
+            db.start_historical_write_capture();
+            let start = db.next_write_version();
+            db.store_uncached(slot, &[(&retained, &original)]);
+            if force_reclaim {
+                mark_full(retained);
+            }
+            db.store_uncached(slot, &[(&replaced, &original)]);
+            if force_reclaim {
+                mark_full(replaced);
+            }
+            db.store_uncached(slot, &[(&filler, &original)]);
+            let old_write = db
+                .ordered_account_writes_since(slot, start)
+                .1
+                .into_iter()
+                .find(|write| write.pubkey == replaced)
+                .unwrap();
+
+            db.store_uncached(slot, &[(&replaced, &replacement)]);
+            let (scan_next, scanned) = db.ordered_account_writes_since(slot, start);
+            let scanned_versions: Vec<_> =
+                scanned.iter().map(|write| write.write_version).collect();
+            if force_reclaim {
+                assert_eq!(scanned_versions, [start, start + 2, start + 3]);
+            } else {
+                assert_eq!(scanned_versions, [start, start + 1, start + 2, start + 3]);
+            }
+
+            let (next, captured) = db.drain_historical_writes();
+            assert_eq!(next, start + 4);
+            assert_eq!(next, scan_next);
+            assert_eq!(captured.len(), 4);
+            for (index, write) in captured.iter().enumerate() {
+                assert_eq!(write.write_version, start + index as u64);
+                assert_eq!(write.slot, slot);
+            }
+            assert_eq!(captured[1].pubkey, replaced);
+            assert_eq!(captured[1].account, original);
+            assert_eq!(captured[1].stored_hash, old_write.stored_hash);
+            assert_eq!(captured[3].pubkey, replaced);
+            assert_eq!(captured[3].account, replacement);
+
+            let ancestors = std::iter::once((slot, 0)).collect::<HashMap<_, _>>();
+            assert_eq!(
+                db.load_slow(&ancestors, &replaced),
+                Some((replacement, slot))
+            );
+            assert!(db.drain_historical_writes().1.is_empty());
+            let zero_lamport = Account::new(0, payload_bytes, &owner);
+            db.store_uncached(slot, &[(&retained, &zero_lamport)]);
+            let (next, captured) = db.drain_historical_writes();
+            assert_eq!(next, start + 5);
+            assert_eq!(captured.len(), 1);
+            assert_eq!(captured[0].write_version, start + 4);
+            assert_eq!(captured[0].account, Account::default());
         }
     }
 

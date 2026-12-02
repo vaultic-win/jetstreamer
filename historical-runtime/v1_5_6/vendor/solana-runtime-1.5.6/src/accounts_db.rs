@@ -675,6 +675,9 @@ pub struct AccountsDB {
 
     pub(crate) write_version: AtomicU64,
 
+    #[cfg(feature = "historical-write-capture")]
+    historical_writes: Mutex<Option<Vec<OwnedAccountWrite>>>,
+
     /// Set of storage paths to pick from
     pub(crate) paths: Vec<PathBuf>,
 
@@ -1036,6 +1039,8 @@ impl Default for AccountsDB {
             shrink_candidate_slots_v1: Mutex::new(Vec::new()),
             shrink_candidate_slots: Mutex::new(HashMap::new()),
             write_version: AtomicU64::new(0),
+            #[cfg(feature = "historical-write-capture")]
+            historical_writes: Mutex::new(None),
             paths: vec![],
             shrink_paths: RwLock::new(None),
             temp_paths: None,
@@ -2178,6 +2183,26 @@ impl AccountsDB {
         }
         writes.sort_unstable_by_key(|write| write.write_version);
         (next_write_version, writes)
+    }
+
+    /// Enable capture after restoring a snapshot, before executing its first entry.
+    /// The single historical replay driver drains after each bank operation.
+    #[cfg(feature = "historical-write-capture")]
+    pub fn start_historical_write_capture(&self) {
+        assert!(!self.caching_enabled);
+        let mut writes = self.historical_writes.lock().unwrap();
+        assert!(writes.is_none(), "historical write capture already started");
+        *writes = Some(Vec::new());
+    }
+
+    #[cfg(feature = "historical-write-capture")]
+    pub fn drain_historical_writes(&self) -> (u64, Vec<OwnedAccountWrite>) {
+        let mut writes = {
+            let mut captured = self.historical_writes.lock().unwrap();
+            std::mem::take(captured.as_mut().expect("historical write capture not started"))
+        };
+        writes.sort_unstable_by_key(|write| write.write_version);
+        (self.next_write_version(), writes)
     }
 
     pub fn next_write_version(&self) -> u64 {
@@ -3332,6 +3357,7 @@ impl AccountsDB {
         storage_finder: F,
         mut write_version_producer: P,
         is_cached_store: bool,
+        #[cfg(feature = "historical-write-capture")] assigns_new_versions: bool,
     ) -> Vec<AccountInfo> {
         let default_account = Account::default();
         let accounts_and_meta_to_store: Vec<(StoredMeta, &Account)> = accounts
@@ -3355,12 +3381,31 @@ impl AccountsDB {
         if self.caching_enabled && is_cached_store {
             self.write_accounts_to_cache(slot, hashes, &accounts_and_meta_to_store)
         } else {
-            self.write_accounts_to_storage(
+            let infos = self.write_accounts_to_storage(
                 slot,
                 hashes,
                 storage_finder,
                 &accounts_and_meta_to_store,
-            )
+            );
+
+            // Capture the same normalized values just appended to the stores.
+            // Index updates can reclaim and reset the earlier AppendVec before
+            // the worker drains the entry. Shrink rewrites existing versions.
+            #[cfg(feature = "historical-write-capture")]
+            if assigns_new_versions {
+                if let Some(writes) = self.historical_writes.lock().unwrap().as_mut() {
+                    writes.extend(accounts_and_meta_to_store.iter().zip(hashes).map(
+                        |((meta, account), hash)| OwnedAccountWrite {
+                            slot,
+                            write_version: meta.write_version,
+                            pubkey: meta.pubkey,
+                            account: (**account).clone(),
+                            stored_hash: *hash,
+                        },
+                    ));
+                }
+            }
+            infos
         }
     }
 
@@ -4455,6 +4500,8 @@ impl AccountsDB {
         let storage_finder: StorageFinder<'a> = storage_finder
             .unwrap_or_else(|| Box::new(move |slot, size| self.find_storage_candidate(slot, size)));
 
+        #[cfg(feature = "historical-write-capture")]
+        let assigns_new_versions = write_version_producer.is_none();
         let write_version_producer: Box<dyn Iterator<Item = u64>> = write_version_producer
             .unwrap_or_else(|| {
                 let mut current_version = self.bulk_assign_write_version(accounts.len());
@@ -4476,6 +4523,8 @@ impl AccountsDB {
             storage_finder,
             write_version_producer,
             is_cached_store,
+            #[cfg(feature = "historical-write-capture")]
+            assigns_new_versions,
         );
         store_accounts_time.stop();
         self.stats

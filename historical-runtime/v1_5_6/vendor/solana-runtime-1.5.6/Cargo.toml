@@ -10,6 +10,7 @@ edition = "2018"
 
 [features]
 historical-per-byte-logging = []
+historical-write-capture = []
 
 [dependencies]
 bincode = "1.3.1"
