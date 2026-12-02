@@ -31,6 +31,13 @@ const PREPARATION: (&str, &str) = (
 pub(super) const RECOVERY_UNIT: &str = "horizon-upload-258-current-reader-v3.service";
 const RECOVERY_STATE: &str = "/var/lib/jetstreamer/horizon258-current-reader-delivery-v3";
 const RETRY_INVOCATION: &str = "5a7becee5ffb4d36a65e5c5cd2ca66cd";
+const RECOVERY_INVOCATION: &str = "fa32f1e3831b4877b2d92e8f0da77d9f";
+const CURRENT_UNIT: &str = "horizon-upload-258-current-reader-v4.service";
+const CURRENT_STATE: &str = "/var/lib/jetstreamer/horizon258-current-reader-delivery-v4";
+const CURRENT_PLAN: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon258-current-reader-35844779b-qualification-v1/reader-plan.json",
+    "cc205c41f9a8243473a51d3f551828b4fa4b916b12d6d20a3a2652bf7a0500b6",
+);
 const PID1_FAILURE: &str = "d9b373ed55a64feb8242e02dbe79a49c";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +45,7 @@ pub(super) enum Route {
     Initial,
     Retry,
     Recovery,
+    CurrentRecovery,
 }
 
 impl Route {
@@ -46,6 +54,7 @@ impl Route {
             UNIT => Some(Self::Initial),
             RETRY_UNIT => Some(Self::Retry),
             RECOVERY_UNIT => Some(Self::Recovery),
+            CURRENT_UNIT => Some(Self::CurrentRecovery),
             _ => None,
         }
     }
@@ -55,6 +64,7 @@ impl Route {
             Self::Initial => UNIT,
             Self::Retry => RETRY_UNIT,
             Self::Recovery => RECOVERY_UNIT,
+            Self::CurrentRecovery => CURRENT_UNIT,
         }
     }
 
@@ -63,6 +73,21 @@ impl Route {
             Self::Initial => STATE,
             Self::Retry => RETRY_STATE,
             Self::Recovery => RECOVERY_STATE,
+            Self::CurrentRecovery => CURRENT_STATE,
+        }
+    }
+
+    pub(super) fn is_staged(self) -> bool {
+        matches!(self, Self::Recovery | Self::CurrentRecovery)
+    }
+
+    fn predecessor(self) -> Result<(Self, &'static str, &'static str)> {
+        match self {
+            Self::Recovery => Ok((Self::Retry, RETRY_INVOCATION,
+                "foundation-epoch258-current-reader-recovery-handoff-v1")),
+            Self::CurrentRecovery => Ok((Self::Recovery, RECOVERY_INVOCATION,
+                "foundation-epoch258-current-reader-recovery-handoff-v2")),
+            _ => bail!("epoch 258 route has no staged predecessor"),
         }
     }
 
@@ -118,15 +143,20 @@ fn staged_args(row: &Value, archive: &Value) -> Result<Vec<String>> {
     ])
 }
 
-fn recovery_quote(input: &Bound) -> Result<Value> {
-    let recovery_ref = sealed_member(Route::Recovery, "handoff.json")?;
+fn recovery_quote(input: &Bound, route: Route) -> Result<Value> {
+    let (prior, invocation, schema) = route.predecessor()?;
+    let recovery_ref = sealed_member(route, "handoff.json")?;
     let handoff = recovery_ref.sealed()?;
     let reader = binding(&handoff["reader_plan"])?;
     let plan = reader.sealed()?;
-    let launch_ref = sealed_member(Route::Retry, "launch.json")?;
+    let launch_ref = sealed_member(prior, "launch.json")?;
     let launch = launch_ref.sealed()?;
     let preparation = Bound::new(PREPARATION.0, PREPARATION.1).sealed()?;
-    let original_plan = Bound::new(RETRY_PLAN.0, RETRY_PLAN.1).sealed()?;
+    let original_plan = if prior == Route::Retry {
+        Bound::new(RETRY_PLAN.0, RETRY_PLAN.1).sealed()?
+    } else {
+        sealed_member(prior, "reader-plan.json")?.sealed()?
+    };
     let terminal = &handoff["prior_terminal"];
     let pid1 = &handoff["prior_pid1"];
     let inventory = binding(&handoff["authenticated_inventory"])?.sealed()?;
@@ -135,14 +165,14 @@ fn recovery_quote(input: &Bound) -> Result<Value> {
         .filter(|rows| rows.len() == 1)
         .context("epoch 258 recovery inventory count")?;
     ensure!(
-        handoff["schema"] == "foundation-epoch258-current-reader-recovery-handoff-v1"
+        handoff["schema"] == schema
             && handoff["epoch"] == 258
             && handoff["publication_authorized"] == false
             && binding(&handoff["closed_replay"])? == *input
-            && binding(&handoff["prior_claim"])? == Route::Retry.claim()?
+            && binding(&handoff["prior_claim"])? == prior.claim()?
             && binding(&handoff["prior_launch"])? == launch_ref
-            && launch["owner"]["InvocationID"] == RETRY_INVOCATION
-            && terminal["InvocationID"] == RETRY_INVOCATION
+            && launch["owner"]["InvocationID"] == invocation
+            && terminal["InvocationID"] == invocation
             && terminal["ActiveState"] == "failed"
             && terminal["Result"] == "exit-code"
             && terminal["ExecMainStatus"]
@@ -152,8 +182,8 @@ fn recovery_quote(input: &Bound) -> Result<Value> {
             && terminal["NRestarts"] == "0"
             && terminal["Job"] == ""
             && terminal["ControlGroup"] == ""
-            && pid1["UNIT"] == RETRY_UNIT
-            && pid1["INVOCATION_ID"] == RETRY_INVOCATION
+            && pid1["UNIT"] == prior.unit()
+            && pid1["INVOCATION_ID"] == invocation
             && pid1["_PID"] == "1"
             && pid1["_UID"] == "0"
             && pid1["MESSAGE_ID"] == PID1_FAILURE
@@ -161,7 +191,12 @@ fn recovery_quote(input: &Bound) -> Result<Value> {
             && plan["schema"] == "horizon-current-reader-plan-v1"
             && plan["threads"] == original_plan["threads"]
             && plan["pipeline"] == original_plan["pipeline"]
-            && plan["full_verifier"] == original_plan["full_verifier"]
+            && (if route == Route::CurrentRecovery {
+                reader == Bound::new(CURRENT_PLAN.0, CURRENT_PLAN.1)
+                    && row[0]["state"] == "archive-only"
+            } else {
+                plan["full_verifier"] == original_plan["full_verifier"]
+            })
             && plan["epoch_expectations"] == original_plan["epoch_expectations"]
             && plan["epoch_expectations"]["258"] == preparation["independent_boundary"]
             && inventory["schema"] == "jetstreamer-horizon-r2-inventory-v1"
@@ -173,24 +208,26 @@ fn recovery_quote(input: &Bound) -> Result<Value> {
     let args = staged_args(&row[0], &committed["terminal"]["archive"])?;
     Ok(json!({
         "handoff": input, "recovery_handoff": recovery_ref,
-        "producer_unit": RECOVERY_UNIT, "reader_plan": reader,
+        "producer_unit": route.unit(), "reader_plan": reader,
         "archive_copy_bytes": 0, "delivery_memory_max_bytes": MEMORY,
         "receipt_scratch_maximum_bytes": RECEIPTS,
         "authenticated_inventory": handoff["authenticated_inventory"], "staged_args": args,
     }))
 }
 
-pub(super) fn recovery_inventory_matches(input: &Bound, row: &Value) -> Result<bool> {
-    let recovery = recovery_quote(input)?;
+pub(super) fn recovery_inventory_matches(input: &Bound, row: &Value, route: Route) -> Result<bool> {
+    let recovery = recovery_quote(input, route)?;
     let committed = input.sealed()?;
     let observed = staged_args(row, &committed["terminal"]["archive"])?;
     Ok(json!(observed) == recovery["staged_args"])
 }
 
-pub(super) fn check_recovery_predecessor(n: &mut Native) -> Result<()> {
-    let data = sealed_member(Route::Recovery, "handoff.json")?.sealed()?;
+pub(super) fn check_recovery_predecessor(n: &mut Native, route: Route) -> Result<()> {
+    let (prior, invocation, _) = route.predecessor()?;
+    let unit = prior.unit();
+    let data = sealed_member(route, "handoff.json")?.sealed()?;
     let observed = n.show_fields(
-        RETRY_UNIT,
+        unit,
         "ActiveState,MainPID,ControlGroup,Job,InvocationID,NRestarts,Result,ExecMainStatus",
     )?;
     let journal = n.run(
@@ -201,8 +238,8 @@ pub(super) fn check_recovery_predecessor(n: &mut Native) -> Result<()> {
             "--output=json",
             "_PID=1",
             "_UID=0",
-            &format!("UNIT={RETRY_UNIT}"),
-            &format!("INVOCATION_ID={RETRY_INVOCATION}"),
+            &format!("UNIT={unit}"),
+            &format!("INVOCATION_ID={invocation}"),
             &format!("MESSAGE_ID={PID1_FAILURE}"),
         ],
     )?;
@@ -213,7 +250,7 @@ pub(super) fn check_recovery_predecessor(n: &mut Native) -> Result<()> {
     ensure!(
         observed == data["prior_terminal"]
             && !Path::new("/sys/fs/cgroup/system.slice")
-                .join(RETRY_UNIT)
+                .join(unit)
                 .exists()
             && events.as_slice() == [data["prior_pid1"].clone()],
         "epoch 258 recovery predecessor closure changed"
@@ -248,8 +285,8 @@ pub(super) fn input(n: &mut Native) -> Result<Bound> {
 }
 
 pub(super) fn quote(input: &Bound, route: Route) -> Result<Value> {
-    if route == Route::Recovery {
-        return recovery_quote(input);
+    if route.is_staged() {
+        return recovery_quote(input, route);
     }
     let retry = route == Route::Retry;
     let preparation = Bound::new(PREPARATION.0, PREPARATION.1).sealed()?;
@@ -292,7 +329,7 @@ pub(super) fn booked(booking: &Value, fit: &Value, launch: &Value, route: Route)
     let handoff = binding(&booking["handoff"])?;
     let terminal = handoff.sealed()?;
     let prepared = quote(&handoff, route)?;
-    let is_recovery = route == Route::Recovery;
+    let is_recovery = route.is_staged();
     let inventory_key = if is_recovery {
         "authenticated_inventory"
     } else {

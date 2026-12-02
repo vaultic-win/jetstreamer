@@ -2476,9 +2476,9 @@ fn measure(
     };
     if let Some(Quote::Delivery258(handoff, route)) = &quote {
         ensure!(closed_delivery258.as_ref() == Some(handoff), "epoch 258 handoff changed");
-        if *route == delivery258::Route::Recovery {
+        if route.is_staged() {
             ensure!(!before.contains(live_258_unit), "epoch 258 recovery overlaps a live publisher");
-            delivery258::check_recovery_predecessor(n)?;
+            delivery258::check_recovery_predecessor(n, *route)?;
         }
     }
     let delivery_260 = matches!(&quote, Some(Quote::Delivery260(_)));
@@ -3046,10 +3046,12 @@ fn measure(
                 epoch_inventory.len() == 1 && holding260::archive_matches(epoch_inventory[0])?,
                 "epoch 260 accepted inventory does not match its verified publication"
             );
-        } else if let Some(Quote::Delivery258(handoff, delivery258::Route::Recovery)) = &quote {
+        } else if let Some(Quote::Delivery258(handoff, route)) = &quote
+            && route.is_staged()
+        {
             ensure!(
                 epoch_inventory.len() == 1
-                    && delivery258::recovery_inventory_matches(handoff, epoch_inventory[0])?,
+                    && delivery258::recovery_inventory_matches(handoff, epoch_inventory[0], *route)?,
                 "epoch 258 accepted inventory does not match its recovery target"
             );
         } else {
@@ -5101,6 +5103,7 @@ pub fn run() -> Result<()> {
                         | "--delivery262-quote"
                         | "--delivery258-quote"
                         | "--delivery258-recovery-quote"
+                        | "--delivery258-current-recovery-quote"
                         | "--replay296-quote"
                         | "--focused230-quote"
                         | "--hourly230-quote"
@@ -5368,11 +5371,11 @@ pub fn run() -> Result<()> {
         }
         Some(flag) if flag == "--delivery262-quote" => delivery262::handoff()
             .and_then(|proof| measure(&mut native, None, Some(Quote::Delivery262(proof)))),
-        Some(flag) if flag == "--delivery258-quote" || flag == "--delivery258-recovery-quote" => {
-            let route = if flag == "--delivery258-recovery-quote" {
-                delivery258::Route::Recovery
-            } else {
-                delivery258::Route::Retry
+        Some(flag) if matches!(flag.to_str(), Some("--delivery258-quote" | "--delivery258-recovery-quote" | "--delivery258-current-recovery-quote")) => {
+            let route = match flag.to_str() {
+                Some("--delivery258-recovery-quote") => delivery258::Route::Recovery,
+                Some("--delivery258-current-recovery-quote") => delivery258::Route::CurrentRecovery,
+                _ => delivery258::Route::Retry,
             };
             delivery258::input(&mut native)
                 .and_then(|proof| measure(&mut native, None, Some(Quote::Delivery258(proof, route))))

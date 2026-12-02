@@ -12,7 +12,7 @@ pub(in super::super::super) const RAM: u64 = 8 << 30;
 pub(in super::super::super) const DISK: u64 = 128 << 20;
 
 const STATE: &str = "/var/lib/jetstreamer/horizon227-checkpoint-98111185-private-verification-v1";
-const IMAGE: &str = "/var/lib/jetstreamer/horizon227-98111185-verification-roster-v1/horizon-native262-foundation-roster";
+const IMAGE: &str = "/var/lib/jetstreamer/horizon227-98111185-verification-roster-v2/horizon-native262-foundation-roster";
 const PREPARATION: (&str, &str) = (
     "/var/lib/jetstreamer/horizon227-checkpoint-98111185-private-overlap-tools-v1/preparation.json",
     "ffd3ca5d314492049c7774e15aba914980c543af0d833e30b8acfbc07cb7feed",
