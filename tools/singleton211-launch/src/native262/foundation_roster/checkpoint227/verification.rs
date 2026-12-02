@@ -2,6 +2,8 @@
 use super::*;
 use std::{io::Write, os::unix::fs::DirBuilderExt};
 
+pub(in super::super) mod next;
+
 pub(in super::super) const UNIT: &str = "foundation-227-repair-checkpoint-verification-v1.service";
 pub(in super::super) const CPUS: &str = "18-19";
 pub(in super::super) const EXCLUSIVE: &str = "18-19,82-83";
@@ -192,7 +194,11 @@ pub(in super::super) fn prepare(n: &mut Native) -> Result<Value> {
 
 fn archive_identity(archive: &Bound) -> Result<Value> {
     let path = Path::new(REPAIR.run_root).join("output/epoch-227-through-98103492.jet");
-    let info = identity(&path)?;
+    archive_identity_in(archive, &path, HOME_BYTES)
+}
+
+fn archive_identity_in(archive: &Bound, path: &Path, limit: u64) -> Result<Value> {
+    let info = identity(path)?;
     let parent = fs::symlink_metadata(path.parent().context("archive parent")?)?;
     ensure!(
         archive.path == path
@@ -204,7 +210,7 @@ fn archive_identity(archive: &Bound) -> Result<Value> {
             && info.3 == 0
             && info.4 & 0o222 == 0
             && info.5 == 1
-            && (1..=HOME_BYTES).contains(&info.2),
+            && (1..=limit).contains(&info.2),
         "epoch 227 repair archive is outside sealed local custody"
     );
     Ok(json!({"device":info.0,"inode":info.1,"length":info.2,

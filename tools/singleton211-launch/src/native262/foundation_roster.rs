@@ -202,7 +202,7 @@ enum Quote {
     Suffix226Preview,
     Assembly226(Bound),
     Verify226(Bound),
-    Verify227(Value),
+    Verify227(Value, bool),
     Holding226(Bound, bool),
     Checkpoint227(&'static checkpoint227::Scope, Value),
     Split227(Value),
@@ -2619,12 +2619,21 @@ fn measure(
             || !matches!(&quote, Some(Quote::Suffix226(_) | Quote::Suffix226Preview | Quote::Assembly226(_) | Quote::Verify226(_) | Quote::Delivery226(_))),
         "epoch 226 verification is already running"
     );
-    let active_verifier_227 = before
-        .contains(verification227::UNIT)
-        .then(|| verification227::active(n))
-        .transpose()?;
+    let verify_227_next_live = before.contains(verification227::next::UNIT);
     ensure!(
-        active_verifier_227.is_none() || !matches!(&quote, Some(Quote::Verify227(_))),
+        !verify_227_next_live || !before.contains(verification227::UNIT),
+        "epoch 227 verifier stages overlap"
+    );
+    let (verify_227_unit, active_verifier_227, verify_227_disk) = if verify_227_next_live {
+        (verification227::next::UNIT, Some(verification227::next::active(n)?), verification227::next::DISK)
+    } else {
+        (verification227::UNIT,
+         before.contains(verification227::UNIT).then(|| verification227::active(n)).transpose()?,
+         verification227::DISK)
+    };
+    ensure!(
+        active_verifier_227.is_none()
+            || !matches!(&quote, Some(Quote::Verify227(..) | Quote::Checkpoint227(..) | Quote::Split227(_))),
         "epoch 227 checkpoint verification is already running"
     );
     let active_restore_266 = before
@@ -2660,7 +2669,7 @@ fn measure(
         (holding288::ACCOUNTS_UNIT, active_accounts_288.as_ref()),
         (holding288::stream::UNIT, active_stream_288.as_ref()),
         (assembly226::VERIFY_UNIT, active_verifier_226.as_ref()),
-        (verification227::UNIT, active_verifier_227.as_ref()),
+        (verify_227_unit, active_verifier_227.as_ref()),
         (restore266::UNIT, active_restore_266.as_ref()),
         (capture266::UNIT, active_capture_266.as_ref()),
         (overlap_266_unit, active_overlap_266.as_ref()),
@@ -2716,7 +2725,7 @@ fn measure(
         Some(Quote::Interval141(_)) => 141,
         Some(Quote::FullReplay(full)) => full.epoch,
         Some(Quote::Suffix226(_) | Quote::Suffix226Preview | Quote::Assembly226(_) | Quote::Verify226(_) | Quote::Delivery226(_) | Quote::Holding226(..)) => 226,
-        Some(Quote::Checkpoint227(..) | Quote::Split227(_) | Quote::Verify227(_)) => 227,
+        Some(Quote::Checkpoint227(..) | Quote::Split227(_) | Quote::Verify227(..)) => 227,
         Some(Quote::Demotion229(..)) => 229,
         Some(Quote::Holding288(_) | Quote::Accounts288(_) | Quote::Stream288(_) | Quote::TailBootstrap288(_) | Quote::TailReplay288(_)) => 288,
         Some(Quote::Delivery252) => 252,
@@ -3170,7 +3179,7 @@ fn measure(
         226 if matches!(&quote, Some(Quote::Holding226(..))) => holding226::CPUS,
         226 => "16-23",
         227 if matches!(&quote, Some(Quote::Checkpoint227(..))) => checkpoint227::CPUS,
-        227 if matches!(&quote, Some(Quote::Verify227(_))) => verification227::CPUS,
+        227 if matches!(&quote, Some(Quote::Verify227(..))) => verification227::CPUS,
         227 => split227::CPUS,
         229 => demotion229::CPUS,
         230 => match &quote {
@@ -3210,7 +3219,7 @@ fn measure(
     let cpu_width = if census { 0 }
         else if copy_230 || verify_230 || next_266 || bootstrap_263 || tail_bootstrap_288 || verify_266_overlap { 1 } else if private_141.is_some() { 3 }
         else if checkpoint_227_candidate.is_some() { 10 }
-        else if matches!(&quote, Some(Quote::Verify227(_))) { 2 }
+        else if matches!(&quote, Some(Quote::Verify227(..))) { 2 }
         else if matches!(epoch, 227 | 229) { 9 }
         else if tail_build_271 || tail_custody_271 || matches!(&quote, Some(Quote::Holding226(..) | Quote::Holding260(..) | Quote::Holding288(_) | Quote::Accounts288(_) | Quote::Stream288(_))) { 2 } else { 8 };
     let cpus = units::affinity_width(&json!({"cpu_affinity":selected}), cpu_width)?;
@@ -3257,7 +3266,7 @@ fn measure(
             replay296::verify_cpu_group(split227::CPUS, &split_227_exclusive)?;
             &split_227_exclusive
         }
-        Some(Quote::Verify227(_)) => {
+        Some(Quote::Verify227(..)) => {
             replay296::verify_cpu_group(verification227::CPUS, &verify_227_exclusive)?;
             &verify_227_exclusive
         }
@@ -3886,7 +3895,7 @@ fn measure(
         active_stream_288.as_ref().map_or(0, |_| holding288::stream::DISK),
     )?;
     let verification_226_disk = active_verifier_226.as_ref().map_or(0, |_| assembly226::RECEIPTS);
-    let verification_227_disk = active_verifier_227.as_ref().map_or(0, |_| verification227::DISK);
+    let verification_227_disk = active_verifier_227.as_ref().map_or(0, |_| verify_227_disk);
     let restore_266_disk = active_restore_266.as_ref().map_or(0, |_| restore266::RECEIPT_DISK);
     let overlap_266_disk = active_overlap_266.as_ref().map_or(0, |_| window266_next::OVERLAP_RECEIPTS);
     let interval_141_disk = active_interval_141.len() as u64 * interval141::DISK;
@@ -3951,7 +3960,8 @@ fn measure(
             capacity::add(assembly226::MEMORY, capacity::add(CONTROLLER_MEMORY, 1 << 30)?)?,
         ),
         Some(Quote::Verify226(_)) => (assembly226::RECEIPTS, assembly226::VERIFY_MEMORY),
-        Some(Quote::Verify227(_)) => (verification227::DISK, verification227::RAM),
+        Some(Quote::Verify227(_, true)) => (verification227::next::DISK, verification227::next::RAM),
+        Some(Quote::Verify227(_, false)) => (verification227::DISK, verification227::RAM),
         Some(Quote::Delivery226(_)) => (delivery226::RECEIPTS, delivery226::MEMORY),
         Some(Quote::Holding226(..)) => (holding226::DISK, holding226::MEMORY),
         Some(Quote::Holding288(_) | Quote::Accounts288(_)) => (holding288::RECEIPT_BYTES, holding288::MEMORY_BYTES),
@@ -4169,7 +4179,8 @@ fn measure(
         226 if matches!(&quote, Some(Quote::Verify226(_))) => assembly226::VERIFY_SCHEMA,
         226 if matches!(&quote, Some(Quote::Delivery226(_))) => delivery226::schema(staged_226_candidate),
         226 => "foundation-epoch226-suffix-roster-binding-v1",
-        227 if matches!(&quote, Some(Quote::Verify227(_))) => verification227::SCHEMA,
+        227 if matches!(&quote, Some(Quote::Verify227(_, true))) => verification227::next::SCHEMA,
+        227 if matches!(&quote, Some(Quote::Verify227(_, false))) => verification227::SCHEMA,
         227 if checkpoint_227_candidate.is_some() => checkpoint_227_candidate.unwrap().roster_schema,
         227 => split227::SCHEMA,
         229 => match &quote {
@@ -4375,9 +4386,14 @@ fn measure(
             "candidate_cpus":selected,"exclusive_online_cpus":assembly_exclusive,
         });
     }
-    if let Some(Quote::Verify227(verification)) = &quote {
-        ensure!(&verification227::prepare(n)? == verification, "epoch 227 verification inputs changed during fit");
-        evidence[verification227::QUOTE] = verification.clone();
+    if let Some(Quote::Verify227(verification, next)) = &quote {
+        let (scope, key) = if *next {
+            (verification227::next::prepare(n)?, verification227::next::QUOTE)
+        } else {
+            (verification227::prepare(n)?, verification227::QUOTE)
+        };
+        ensure!(&scope == verification, "epoch 227 verification inputs changed during fit");
+        evidence[key] = verification.clone();
     }
     if let Some(Quote::Verify226(terminal)) = &quote {
         evidence["assembly_226_verification_quote"] = json!({
@@ -5031,10 +5047,16 @@ pub fn run() -> Result<()> {
         args.next()
             .context("provide a new Foundation roster evidence directory")?,
     );
-    if root == Path::new(verification227::VERIFY) {
+    if root == Path::new(verification227::VERIFY) || root == Path::new(verification227::next::VERIFY) {
         let sha = args.next().context("missing epoch 227 verification plan digest")?;
         ensure!(args.next().is_none(), "unexpected epoch 227 verification argument");
-        println!("{}", verification227::execute(sha.to_str().context("invalid plan digest")?)?);
+        let sha = sha.to_str().context("invalid plan digest")?;
+        let receipt = if root == Path::new(verification227::next::VERIFY) {
+            verification227::next::execute(sha)?
+        } else {
+            verification227::execute(sha)?
+        };
+        println!("{receipt}");
         return Ok(());
     }
     let command = args.next();
@@ -5049,7 +5071,7 @@ pub fn run() -> Result<()> {
     let controller_unit = match command.as_deref() {
         None => None,
         Some(flag) if flag.to_str().and_then(checkpoint227::by_flag).is_some() => None,
-        Some(flag) if flag == CENSUS_FLAG || flag == verification227::DISPATCH || flag == verification227::PENDING => None,
+        Some(flag) if flag == CENSUS_FLAG || flag == verification227::DISPATCH || flag == verification227::next::DISPATCH || flag == verification227::PENDING => None,
         Some(flag)
             if matches!(
                 flag.to_str(),
@@ -5229,7 +5251,7 @@ pub fn run() -> Result<()> {
     // The terminal collector can emit the receipt while holding this lock.
     // The systemd-bounded handoff waits for it to release the lock.
     let _lock = take_cadence_lock(
-        command.as_deref().is_some_and(|flag| flag == "--extraction271-codec-event" || flag == verification227::DISPATCH),
+        command.as_deref().is_some_and(|flag| flag == "--extraction271-codec-event" || flag == verification227::DISPATCH || flag == verification227::next::DISPATCH),
     )?;
     fs::DirBuilder::new().mode(0o700).create(&root)?;
     let mut native = Native {
@@ -5549,7 +5571,9 @@ pub fn run() -> Result<()> {
         Some(flag) if matches!(flag.to_str(), Some("--delivery226-quote" | "--staged-delivery226-quote")) => delivery226::preparation(&mut native, flag == "--staged-delivery226-quote")
             .and_then(|proof| measure(&mut native, None, Some(Quote::Delivery226(proof)))),
         Some(flag) if flag == verification227::DISPATCH => verification227::prepare(&mut native)
-            .and_then(|scope| measure(&mut native, None, Some(Quote::Verify227(scope)))),
+            .and_then(|scope| measure(&mut native, None, Some(Quote::Verify227(scope, false)))),
+        Some(flag) if flag == verification227::next::DISPATCH => verification227::next::prepare(&mut native)
+            .and_then(|scope| measure(&mut native, None, Some(Quote::Verify227(scope, true)))),
         Some(flag) if flag == "--verify226-quote" => assembly226::closed(&mut native)
             .and_then(|proof| measure(&mut native, None, Some(Quote::Verify226(proof)))),
         Some(flag) if matches!(flag.to_str(), Some("--runtime-comparison271-quote" | "--runtime-streaming271-quote")) => {
@@ -5579,7 +5603,9 @@ pub fn run() -> Result<()> {
     match result {
         Ok(evidence) => {
             let fit = save_json(&native.root, "roster.json", &evidence)?;
-            if command.as_deref().is_some_and(|cmd| cmd == verification227::DISPATCH) {
+            if command.as_deref().is_some_and(|cmd| cmd == verification227::next::DISPATCH) {
+                println!("{}", serde_json::to_string(&verification227::next::dispatch(&mut native, &fit)?)?);
+            } else if command.as_deref().is_some_and(|cmd| cmd == verification227::DISPATCH) {
                 println!("{}", serde_json::to_string(&verification227::dispatch(&mut native, &fit)?)?);
             } else if command.as_deref().is_some_and(|cmd| cmd == "--as-controller") {
                 let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
