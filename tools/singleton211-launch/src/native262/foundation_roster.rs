@@ -2077,7 +2077,7 @@ fn guard_binding(
         ensure!(limits["AllowedCPUs"] == "10" && limits["MemorySwapMax"] == "0",
             "epoch 227 checkpoint guard CPU or swap limit changed");
     }
-    if [demotion229::SCRATCH96.guard, demotion229::HOME_SCRATCH.guard, demotion229::BANK98949359.guard].contains(&guard) {
+    if demotion229::SUPERVISED_DISK_ROUTES.iter().any(|route| route.guard == guard) {
         let limits = n.show_fields(&guard_unit, "AllowedCPUs,MemorySwapMax")?;
         ensure!(limits["AllowedCPUs"] == "11" && limits["MemorySwapMax"] == "0",
             "epoch 229 guard CPU or swap limit changed");
@@ -2782,7 +2782,7 @@ fn measure(
         "epoch 227 has concurrent checkpoint supervisors"
     );
     let mut demotion229_controllers = Vec::new();
-    for route in [&demotion229::SCRATCH96, &demotion229::HOME_SCRATCH, &demotion229::BANK98949359] {
+    for route in demotion229::SUPERVISED_DISK_ROUTES {
         let candidate = matches!(&quote, Some(Quote::Demotion229(selected, _)) if selected.unit == route.unit);
         let live = before.contains(route.unit);
         if candidate || live || Path::new(route.state).exists() {
@@ -4994,6 +4994,7 @@ pub fn run() -> Result<()> {
                         | "--demotion229-window-98947808-third-candidate-quote"
                         | "--demotion229-window-98947808-fourth-candidate-quote"
                         | demotion229::SCRATCH96_FLAG | demotion229::HOME_SCRATCH_FLAG | demotion229::BANK98949359_FLAG
+                        | demotion229::RETAINED98962939_FLAG
                         | "--full-replay-quote"
                         | "--full256-quote"
                         | "--full258-quote"
@@ -5208,7 +5209,8 @@ pub fn run() -> Result<()> {
             | "--demotion229-window-98947808-capped-quote"
             | "--demotion229-window-98947808-third-candidate-quote"
             | "--demotion229-window-98947808-fourth-candidate-quote"
-            | demotion229::SCRATCH96_FLAG | demotion229::HOME_SCRATCH_FLAG | demotion229::BANK98949359_FLAG)) => {
+            | demotion229::SCRATCH96_FLAG | demotion229::HOME_SCRATCH_FLAG | demotion229::BANK98949359_FLAG
+            | demotion229::RETAINED98962939_FLAG)) => {
             let route = match flag.to_str() {
                 Some("--demotion229-replay-quote") => &demotion229::PRIOR,
                 Some("--demotion229-window-98947808-quote") => &demotion229::WINDOW_98947808,
@@ -5221,6 +5223,7 @@ pub fn run() -> Result<()> {
                 Some(demotion229::SCRATCH96_FLAG) => &demotion229::SCRATCH96,
                 Some(demotion229::HOME_SCRATCH_FLAG) => &demotion229::HOME_SCRATCH,
                 Some(demotion229::BANK98949359_FLAG) => &demotion229::BANK98949359,
+                Some(demotion229::RETAINED98962939_FLAG) => &demotion229::RETAINED98962939,
                 _ => &demotion229::REPLACEMENT_98947808,
             };
             demotion229::inputs(route)

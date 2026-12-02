@@ -277,9 +277,30 @@ pub(super) const BANK98949359: Scope = Scope {
     controller: Some("qa-229-hourly-98955115-bank98949359-controller-v1.service"),
     ..HOME_SCRATCH
 };
+pub(super) const RETAINED98962939_FLAG: &str = "--demotion229-window-98962939-retained-quote";
+pub(super) const RETAINED98962939: Scope = Scope {
+    schema: "foundation-epoch229-hourly-demotion-roster-v15",
+    unit: "horizon-qualify-229-hourly-98962939-retained-v1.service",
+    state: "/var/lib/jetstreamer/horizon229-98962939-retained-production-v1",
+    guard: "horizon-229-hourly-98962939-retained-protective-v1",
+    guard_service: "horizon-229-hourly-98962939-retained-protective-v1.service",
+    run_root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-98962939-retained-v1",
+    source: (
+        "/var/lib/jetstreamer/horizon229-98962939-retained-scope-v1/scope.json",
+        match option_env!("JETSTREAMER_EPOCH229_RETAINED98962939_SCOPE_SHA256") {
+            Some(sha) => sha,
+            None => "",
+        },
+    ),
+    last_slot: 98_962_939,
+    controller: Some("qa-229-hourly-98962939-retained-controller-v1.service"),
+    ..BANK98949359
+};
+
+pub(super) const SUPERVISED_DISK_ROUTES: &[Scope] = &[SCRATCH96, HOME_SCRATCH, BANK98949359, RETAINED98962939];
 
 pub(super) fn is_disk_backed(route: &Scope) -> bool {
-    [HOME_SCRATCH.unit, BANK98949359.unit].contains(&route.unit)
+    [HOME_SCRATCH.unit, BANK98949359.unit, RETAINED98962939.unit].contains(&route.unit)
 }
 
 pub(super) const SCOPES: &[Scope] = &[
@@ -295,6 +316,7 @@ pub(super) const SCOPES: &[Scope] = &[
     SCRATCH96,
     HOME_SCRATCH,
     BANK98949359,
+    RETAINED98962939,
 ];
 
 pub(super) fn by_unit(unit: &str) -> Option<&'static Scope> {
@@ -448,8 +470,20 @@ fn home_scratch_inputs(route: &Scope, source: Bound) -> Result<Value> {
     for artifact in [&node, &worker, &guard, &runner] {
         artifact.artifact()?;
     }
-    let native_matches = if route.unit == BANK98949359.unit {
-        native["schema"] == "foundation-epoch229-98949359-candidate-native-v1"
+    let native_matches = if [BANK98949359.unit, RETAINED98962939.unit].contains(&route.unit) {
+        let expected_schema = if route.unit == RETAINED98962939.unit {
+            let verified = binding(&scope["predecessor_verification"])?;
+            ensure!(
+                verified.path == Path::new("/var/lib/jetstreamer/horizon229-98955115-signed-private-verification-v1/verification.json")
+                    && verified.sha256 == "42909794f2af12b84ffd3673917c4a19289a2227ec64a284ad72446d1abb95a8",
+                "epoch 229 retained successor requires the verified predecessor"
+            );
+            verified.sealed()?;
+            "foundation-epoch229-98962939-retained-native-v1"
+        } else {
+            "foundation-epoch229-98949359-candidate-native-v1"
+        };
+        native["schema"] == expected_schema
             && native["worker"]["path"] == scope["worker"]["path"]
             && native["worker"]["sha256"] == worker.sha256
             && native["parent_drained"] == true
@@ -764,7 +798,7 @@ mod tests {
         assert_eq!(SCRATCH96.disk(), (4 << 30) + (80 << 20));
         assert!(has_bank_capture(&SCRATCH96));
         assert_eq!(by_unit(SCRATCH96.unit).unwrap().schema, SCRATCH96.schema);
-        for old in SCOPES.iter().filter(|route| route.unit != SCRATCH96.unit) {
+        for old in SCOPES.iter().filter(|route| route.unit != SCRATCH96.unit && !is_disk_backed(route)) {
             assert_ne!(old.state, SCRATCH96.state);
             assert_ne!(old.run_root, SCRATCH96.run_root);
             assert_eq!(old.scratch, 72 << 30);
@@ -779,5 +813,10 @@ mod tests {
         assert_eq!(HOME_SCRATCH.memory(), SCRATCH96.memory());
         assert_eq!(HOME_SCRATCH.last_slot, 98_955_115);
         assert_eq!(by_unit(HOME_SCRATCH.unit).unwrap().controller, Some(HOME_SCRATCH_CONTROLLER));
+        assert_eq!(RETAINED98962939.scratch, 0);
+        assert_eq!(RETAINED98962939.disk(), HOME_SCRATCH.disk());
+        assert_eq!(RETAINED98962939.memory(), HOME_SCRATCH.memory());
+        assert_eq!(by_unit(RETAINED98962939.unit).unwrap().last_slot, 98_962_939);
+        assert!(has_bank_capture(&RETAINED98962939));
     }
 }
