@@ -206,6 +206,8 @@ def estimate_phase(lane, name, sample):
             done = min(max(slot - first + 1, 0), 432_000)
             return Fraction(done, 432_000), basis
     if name == "verification":
+        if lane.get("work") == "R2 upload":
+            return Fraction(1, 2), "Local checks complete. Authenticated readback and public playback follow upload"
         if lane.get("work") == "Archive overlap verification":
             done, total = lane.get("completed_bytes"), lane.get("total_bytes")
             positions = lane.get("overlap_positions")
@@ -346,9 +348,10 @@ def lane_eta(lane, sample, forecast=None):
         start = stamp(lane["phase_observed_at"]) if lane.get("phase_observed_at") else sample
         landing = start + timedelta(seconds=phase_remaining)
         if landing > sample:
-            basis = ("Estimated at the latest readback rate, plus one hour for playback and publication"
-                     if lane.get("work") == "R2 readback"
-                     else "Estimated at the latest slot rate, with time added for verification")
+            basis = {
+                "R2 readback": "Estimated at the latest readback rate, plus one hour for playback and publication",
+                "R2 upload": "Estimated from acknowledged upload bytes and comparable readback and playback times",
+            }.get(lane.get("work"), "Estimated at the latest slot rate, with time added for verification")
             return landing, basis
     if lane.get("work") == "Public playback" and (plan := phase_plan(lane)):
         started, duration = plan

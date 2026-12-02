@@ -289,6 +289,37 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.assertIn(f'datetime="{finish.isoformat()}"', html)
         self.assertNotIn("forecast elapsed", html)
 
+    def test_fresh_271_multipart_acknowledgements_supply_delivery_progress(self):
+        import os
+        launch = self.seal("launch.json", {"owner": self.producer})
+        active = {"epoch": 271, "phase": "upload-readback", "live": True,
+                  "expected_invocation_id": self.producer["InvocationID"], "evidence": [launch]}
+        log = self.root / "operation.log"
+        fd = self.root / "fd"
+        fd.mkdir()
+        (fd / "2").symlink_to(log)
+        lines = [json.dumps({"key": "epoch-271.jet", "epoch": 271, "event": "r2-upload-progress",
+                             "total_bytes": 1000, "acknowledged_bytes": done, "elapsed_millis": elapsed})
+                 for done, elapsed in ((100, 1000), (200, 2000))]
+        log.write_text("\n".join(lines) + "\n")
+        with patch.object(DASHBOARD, "live_owner", return_value=self.root), \
+                patch.object(DASHBOARD, "run_start", return_value=None), \
+                patch.object(DASHBOARD, "datetime", wraps=DASHBOARD.datetime) as clock:
+            clock.now.return_value = self.sample
+            os.utime(log, (self.sample.timestamp(), self.sample.timestamp()))
+            lane = DASHBOARD.live_readback(active, None)
+            self.assertEqual((lane["work"], lane["state"], lane["completed_bytes"], lane["verification_delta"]),
+                             ("R2 upload", "Progressing", 200, 100))
+            self.assertFalse(lane["executing_replay"])
+            eta, basis = RENDERER.lane_eta(lane, self.sample)
+            self.assertGreater(eta, self.sample)
+            self.assertIn("acknowledged upload bytes", basis)
+            self.assertIn("<span>Verification</span><span>≈50%</span>", RENDERER.lane_card(lane, self.sample))
+            earlier = self.sample.timestamp() - 301
+            os.utime(log, (earlier, earlier))
+            stale = DASHBOARD.live_readback(active, None)
+            self.assertEqual((stale["state"], stale["verification_delta"]), ("Stalled", 0))
+
     def test_replaced_owner_stale_sample_and_unmatched_readback_do_not_supply_eta(self):
         for owner, etag, authenticated in (
                 (dict(self.producer, InvocationID="b" * 32), '"abc"', True),

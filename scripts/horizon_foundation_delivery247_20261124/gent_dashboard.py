@@ -31,6 +31,8 @@ SPLIT_227_UNIT = "horizon-qualify-227-v1625-bounded-resource-split-v1.service"
 SPLIT_227_SCOPE = Path("/var/lib/jetstreamer/horizon227-split-production-v1/append-log-scope.json")
 VERIFY_227_STATE = Path("/var/lib/jetstreamer/horizon227-checkpoint-98103492-repair-private-verification-v1")
 VERIFY_227_UNIT = "foundation-227-repair-checkpoint-verification-v1.service"
+DELIVERY_271_STATE = Path("/var/lib/jetstreamer/horizon271-current-reader-delivery-v1")
+DELIVERY_271_UNIT = "horizon-upload-271-current-reader-v1.service"
 VERIFY_227_PRIOR = {
     "path": "/var/lib/jetstreamer/horizon227-checkpoint-98095759-private-verification-v1/verification.json",
     "sha256": "735776c546139c0d0dbd068cb89a11a0f1a232a27d5836e82fce7262564bd566",
@@ -336,6 +338,14 @@ def local_archive_progress(launch, process):
     if not launch.get("booking"):
         return None
     booking = bound(launch["booking"])
+    if booking.get("unit") == DELIVERY_271_UNIT:
+        candidate = bound(booking["handoff"])["candidate"]
+        archive = process / "root" / DELIVERY_271_STATE.relative_to("/") / "view/epoch-271.jet"
+        info = archive.lstat()
+        if (info.st_dev, info.st_ino, info.st_size, info.st_ctime_ns) != tuple(
+                candidate[key] for key in ("device", "inode", "bytes", "ctime_ns")):
+            return None
+        return archive_cursor_progress(process, candidate | {"mtime_ns": info.st_mtime_ns})
     closed = booking.get("closed_producer")
     archive = bound(closed).get("archive") if closed else None
     if not archive or not archive.get("identity"):
@@ -351,7 +361,11 @@ def local_archive_progress(launch, process):
         "mtime_ns": identity["modified_seconds"] * unit + identity["modified_nanoseconds"],
         "ctime_ns": identity["changed_seconds"] * unit + identity["changed_nanoseconds"],
     }
-    archives = [{"identity": exact}]
+    return archive_cursor_progress(process, exact)
+
+
+def archive_cursor_progress(process, identity):
+    archives = [{"identity": identity}]
     first = overlap_cursor(process, archives)
     if first is None:
         return None
@@ -359,7 +373,7 @@ def local_archive_progress(launch, process):
     current = overlap_cursor(process, archives)
     if current is None or current < first:
         return None
-    return current, exact["bytes"], current - first
+    return current, identity["bytes"], current - first
 
 
 def local_poh_progress(epoch, header, lines, bounds=None):
@@ -578,6 +592,7 @@ def live_readback(active, eta):
             lines = handle.read(stamp.st_size - offset).splitlines()[bool(offset):]
     key = f"epoch-{epoch}.jet"
     marks = []
+    uploads = []
     for index, line in enumerate(lines):
         if not line.startswith(b"{"):
             continue
@@ -585,17 +600,33 @@ def live_readback(active, eta):
             item = json.loads(line)
         except ValueError:
             continue
-        if item.get("key") == key and item.get("event", "").startswith("r2-readback-"):
+        if item.get("key") != key:
+            continue
+        if item.get("event", "").startswith("r2-readback-"):
             if item["event"] == "r2-readback-start":
                 marks.clear()
             marks.append((index, item))
+        if epoch == 271 and item.get("event") == "r2-upload-progress" and item.get("epoch") == epoch:
+            uploads.append(item)
     replay_end = (epoch + 1) * 432_000 - 1
     if not marks:
         now = datetime.now(UTC)
-        poh = local_poh_progress(epoch, header, lines)
-        playback = not poh and playback_started(epoch, lines, after_local_poh=True)
-        progress = None if poh or playback else local_archive_progress(launch, process)
-        if poh:
+        upload = upload_progress(uploads, now, stamp.st_mtime) if uploads else None
+        poh = None if upload else local_poh_progress(epoch, header, lines)
+        playback = not (upload or poh) and playback_started(epoch, lines, after_local_poh=True)
+        progress = None if upload or poh or playback else local_archive_progress(launch, process)
+        if upload:
+            row = verification_lane(epoch, "R2 upload", replay_end, *upload, launch, now, eta)
+            done, total, delta = upload
+            if delta > 0:
+                start_ms = uploads[-2].get("elapsed_millis")
+                end_ms = uploads[-1].get("elapsed_millis")
+                if type(start_ms) is int and type(end_ms) is int and 0 <= start_ms < end_ms:
+                    # Use the measured eight-thread epoch 258 readback and playback as a baseline.
+                    after_upload = total * 15_027 // 190_188_440_881 + 6_311 + 600
+                    remaining = (total - done) * (end_ms - start_ms) // (1000 * delta)
+                    row.update(eta=None, estimated_remaining_seconds=remaining + after_upload)
+        elif poh:
             done, total, delta = poh
             fresh = 0 <= now.timestamp() - stamp.st_mtime <= 300
             row = verification_lane(epoch, "Local PoH verification", replay_end,
@@ -631,6 +662,41 @@ def live_readback(active, eta):
         if elapsed > 0:
             row["estimated_remaining_seconds"] = max(3600, (total - done) * elapsed // (1000 * delta) + 3600)
     return row if live_owner(launch) is not None else None
+
+
+def upload_progress(marks, sample, modified_at):
+    current = marks[-1]
+    done, total = current.get("acknowledged_bytes"), current.get("total_bytes")
+    if type(done) is not int or type(total) is not int or not 0 <= done <= total or total <= 0:
+        return None
+    previous = marks[-2] if len(marks) >= 2 else current
+    delta = 0
+    if (previous.get("total_bytes") == total and 0 <= sample.timestamp() - modified_at <= 300
+            and type(previous.get("acknowledged_bytes")) is int
+            and 0 <= previous["acknowledged_bytes"] <= done):
+        delta = done - previous["acknowledged_bytes"]
+    return done, total, delta
+
+
+def live_271_delivery(eta):
+    path = DELIVERY_271_STATE / "pipeline-claim.json"
+    if not path.is_file():
+        return None
+    facts = path.lstat()
+    if facts.st_uid != 0 or facts.st_mode & 0o222 or path.resolve() != path:
+        return None
+    claim = read(path)
+    if (claim["epoch"], claim["unit"], claim["phase"]) != (271, DELIVERY_271_UNIT, "upload-readback"):
+        return None
+    booking_ref, launch_ref = claim["evidence"]
+    if (Path(booking_ref["path"]) != path.with_name("booking.json")
+            or Path(launch_ref["path"]) != path.with_name("launch.json")):
+        return None
+    launch = bound(launch_ref)
+    if (launch["schema"] != "foundation-epoch271-current-reader-delivery-launch-v1"
+            or launch["booking"] != booking_ref or launch["owner"]["Id"] != DELIVERY_271_UNIT):
+        return None
+    return live_readback(claim | {"expected_invocation_id": claim["invocation_id"], "live": True}, eta)
 
 
 def overlap_cursor(process, archives):
@@ -759,6 +825,13 @@ def lane_rows(fleet, observer, sample, forecasts):
         try:
             lane = live_checkpoint_227_verification(etas.get(227))
         except (OSError, subprocess.SubprocessError, ValueError):
+            lane = None
+        if lane is not None:
+            rows.append(lane)
+    if not any(lane["epoch"] == 271 for lane in rows):
+        try:
+            lane = live_271_delivery(etas.get(271))
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError):
             lane = None
         if lane is not None:
             rows.append(lane)
