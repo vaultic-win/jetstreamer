@@ -12,7 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[allow(dead_code)]
 #[path = "../custody.rs"]
 mod custody;
-#[cfg(not(publication_epoch172))]
+#[cfg(not(any(publication_epoch172, publication_epoch146)))]
 use custody::Opened;
 use custody::{Bound, bound, num, reference, string};
 mod lifecycle;
@@ -38,13 +38,19 @@ mod retry172;
 #[cfg(publication_epoch167)]
 #[path = "profile167.rs"]
 mod profile;
-#[cfg(not(any(publication_epoch167, publication_epoch172)))]
+#[cfg(not(any(publication_epoch167, publication_epoch172, publication_epoch146)))]
 #[path = "profile168.rs"]
 mod profile;
 #[cfg(publication_epoch172)]
 #[path = "profile172.rs"]
 mod profile;
+#[cfg(publication_epoch146)]
+#[path = "profile146.rs"]
+mod profile;
 use profile::*;
+
+#[cfg(all(publication_epoch146, any(publication_epoch167, publication_epoch172)))]
+compile_error!("select one exact epoch publication profile");
 
 const RT: &str = "/var/lib/jetstreamer/horizon_runtime_data";
 const BINARY: &str = "publication";
@@ -188,10 +194,19 @@ fn main() -> Result<()> {
         )?,
         ["enter", p, h] => lifecycle::enter(&fixed(*p, h))?,
         ["finish"] => lifecycle::finish()?,
-        #[cfg(any(publication_epoch167, publication_epoch172))]
+        #[cfg(any(publication_epoch167, publication_epoch172, publication_epoch146))]
         ["inspect-owner"] => {
             let operator = own_seal()?;
             json!({"operator":operator,"epoch":EPOCH,"unit":UNIT,"owner":lifecycle::owner()?})
+        }
+        #[cfg(publication_epoch146)]
+        ["check-layout"] => {
+            let s = scope(false)?;
+            json!({"unit":UNIT,"uploader_argv":s["canonical_first_upload_argv"],
+                    "archive":s["archive"],"observed_branch":s["observed_branch"],
+                    "memory_max":MEMORY,"cpu_micros_per_second":CPU,
+                    "memory_swap_max":0,"additional_home":META,"archive_scratch_bytes":0,
+                    "publication_authorized":false})
         }
         ["check-scope"] => {
             let s = scope(false)?;

@@ -80,7 +80,7 @@ def native_limits():
     return caps
 
 
-def cpu_headroom(whole, *, candidate_unit=UNIT, candidate_micros=1_000_000):
+def cpu_headroom(whole, *, candidate_unit=UNIT, candidate_micros=1_000_000, candidate_live=False):
     now = datetime.now(timezone.utc)
     path = f"/var/log/sysstat/sa{now:%d}"
     since = max(now - timedelta(hours=1), now.replace(hour=0, minute=0, second=0))
@@ -102,8 +102,11 @@ def cpu_headroom(whole, *, candidate_unit=UNIT, candidate_micros=1_000_000):
          and (SCOPE / "cpu.max").read_text().split()[0] == "max", "stale or capped host CPU envelope")
     caps = native_limits()
     active = whole["base_169"]["native"]["observed_actors"]
-    need(all(row["unit"] in caps for row in active) and candidate_unit not in caps,
-         "unaccounted replay CPU quota or an already live candidate")
+    candidate_cap = caps.get(candidate_unit)
+    need(all(row["unit"] in caps and row["unit"] != candidate_unit for row in active)
+         and (candidate_cap is not None and candidate_cap[1] == candidate_micros
+              if candidate_live else candidate_cap is None),
+         "unaccounted replay CPU quota or changed candidate ownership")
     # Same prepared producer ceilings used by the guarded 147 supplement.
     # Charge both prepared and active caps so a turnover between host samples fits.
     prepared = {"replay143": 3_000_000, "replay162": 3_500_000, "replay169": 2_500_000,
@@ -116,7 +119,7 @@ def cpu_headroom(whole, *, candidate_unit=UNIT, candidate_micros=1_000_000):
     return dict(source=path, samples=[(stamp.isoformat(), idle) for stamp, idle in samples],
                 logical_cpus=cpus, worst_busy_micros=math.ceil((100-min(idle for _, idle in samples))*cpus*10_000),
                 guarded_and_prepared_micros=sum(prepared.values()) + sum(cap for _, cap in caps.values()),
-                native_caps=caps, prepared=prepared, candidate_micros=candidate_micros)
+                native_caps=caps, prepared=prepared, candidate_micros=0 if candidate_live else candidate_micros)
 
 
 def invoke(tool, action, data=None):
