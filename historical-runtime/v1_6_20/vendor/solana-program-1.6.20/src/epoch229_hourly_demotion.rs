@@ -70,7 +70,7 @@ pub fn with_signed_message<T>(
 ) -> Result<T, &'static str> {
     let (expected, token_index) = SIGNED_MESSAGES
         .iter()
-        .find_map(|&(signed_slot, expected, index)| (*signed_slot == slot).then(|| (expected, index)))
+        .find_map(|&(signed_slot, expected, index)| (signed_slot == slot).then(|| (expected, index)))
         .ok_or("epoch 229 hourly signed Token transaction slot differs")?;
     if wire != &expected[..]
         || message.serialize().as_slice() != &expected[MESSAGE_OFFSET..]
