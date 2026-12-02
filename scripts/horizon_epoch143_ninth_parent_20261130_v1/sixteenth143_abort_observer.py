@@ -54,6 +54,14 @@ def accepted_predecessor(row, failed, archived):
     )
 
 
+def status_actor(ref, profile, progress):
+    failed, archived = accepted_abort(profile)
+    if ref in (failed["held_owner"], archived):
+        need(not progress, "unreleased sixteenth hold has protected status evidence")
+        return checked(archived)
+    return checked(ref)
+
+
 def observe_retry(context, profile):
     failed, archived = accepted_abort(profile)
     previous = context.fleet[profile.field]
