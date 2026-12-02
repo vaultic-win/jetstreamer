@@ -56,7 +56,7 @@ def hold(root,which):
         fcntl.flock(serial,fcntl.LOCK_EX|fcntl.LOCK_NB)
         pid=os.getpid()
         write(root/(which+'-pid'),dict(pid=pid,fd=native,start_ticks=ticks(pid),serial_fd=serial.fileno()))
-        time.sleep(90)
+        time.sleep(cfg["holder_timeout"])
 
 
 def stop_row(row):
@@ -161,7 +161,7 @@ def exercise(staging,proposal,pre,old_dir,new_dir,operation_lock,head,*,cutover_
     old=read(family/f'FAILED166_CADENCE_V{version-1}_ACTIVE.json')
     need(old['new']==pre and not ready.exists() and not active.exists(),'wrong private institution')
     write(root/'config',dict(old=pre,version=version,program=str(new_dir/'status_cycle.py'),dropins=str(unitfiles),schema=old['schema'],
-                             ready=str(ready),active=str(active)))
+                             ready=str(ready),active=str(active),holder_timeout=cutover_timeout + 120))
     raw_name=shlex.quote(str(raw))
     control=' '.join(map(shlex.quote,[sys.executable,'-IB',str(THIS),'manager',str(root)]))
     stub=root/'systemctl'
