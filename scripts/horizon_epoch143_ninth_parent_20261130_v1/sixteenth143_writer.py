@@ -38,11 +38,15 @@ def reader(body, contract):
     return source
 
 
-def transition(version, owner, active, ready, static):
+def transition_source():
     fourteenth = previous.previous.advance(previous.previous.previous.advance(
         previous.previous.previous.previous.advance(previous.previous.previous.previous.previous.transition_source())))
     fifteenth = previous.advance(fourteenth)
-    source = advance(fifteenth)
+    return advance(fifteenth)
+
+
+def transition(version, owner, active, ready, static):
+    source = transition_source()
     source = one(source, "(61_818_362, 61_818_363, 61_819_933)", f"({FIRST - 1:_}, {FIRST:_}, {LAST:_})")
     source = one(source, "import transition_v125 as prior", f"import transition_v{version} as prior")
     source = source.replace("V125_", f"V{version}_")

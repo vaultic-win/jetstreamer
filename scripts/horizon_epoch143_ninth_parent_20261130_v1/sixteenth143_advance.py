@@ -12,7 +12,6 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import sixteenth143_registration as registration
 
-BASE = registration.BASE
 PYTHON = ["/usr/bin/python3", "-IB"]
 ENTRY = str(HERE / "sixteenth143_registration.py")
 need, read, frozen = registration.need, registration.read, registration.frozen
@@ -39,10 +38,10 @@ def run_guarded(command):
     return False
 
 
-def qualification(current, revision):
+def qualification(current, revision, scope=registration.SCOPE, entry=ENTRY):
     price, owner = current[2], current[4]
-    static = frozen(registration.STATIC)
-    for path in sorted(BASE.glob("SIXTEENTH_REGISTRATION_QA_*.json"), reverse=True):
+    static = frozen(scope.static)
+    for path in sorted(scope.base.glob(f"{scope.name.upper()}_REGISTRATION_QA_*.json"), reverse=True):
         pin = frozen(path)
         proof = read(pin)
         if proof["static"] != static or proof["writer_parent"] != owner:
@@ -50,26 +49,26 @@ def qualification(current, revision):
         issued = (price["path"] == proof["fixture_price"]["path"]
                   and registration.signature(registration.members(price)) == proof["price_members"])
         if proof["source"] == revision and (price == proof["price_parent"] or issued):
-            return pin, ENTRY
+            return pin, entry
     proof = result([
         "/usr/bin/systemd-run", "--quiet", "--collect", "--wait", "--pipe", "--service-type=exec",
-        f"--unit=horizon-epoch143-sixteenth-registration-{time.time_ns()}.service",
+        f"--unit=horizon-epoch143-{scope.name}-registration-{time.time_ns()}.service",
         "--property=CPUQuota=175%", "--property=MemoryMax=512M", "--property=MemorySwapMax=0",
         # The fixture first acquires the shared operation lock, then runs its bounded rehearsal.
         "--property=TasksMax=96", "--property=PrivateMounts=yes", "--property=RuntimeMaxSec=16min",
-        "--", *PYTHON, ENTRY, "qualify",
+        "--", *PYTHON, entry, "qualify",
     ], last_line=True)
-    return proof, ENTRY
+    return proof, entry
 
 
-def advance():
-    registration.intake.previous.published_source(__file__)
-    revision = registration.revision()
-    static, _ = registration.static_inputs()
+def advance(scope=registration.SCOPE, entry=ENTRY, *, source=__file__):
+    scope.intake.previous.published_source(__file__, source)
+    revision = registration.revision(scope)
+    static, _ = registration.static_inputs(scope)
     current = registration.shared.current()
-    key = "sixteenth_hourly143_contract"
+    key = f"{scope.name}_hourly143_contract"
     if key not in current[-1]:
-        proof, entry = qualification(current, revision)
+        proof, entry = qualification(current, revision, scope, entry)
         need(read(proof)["price"]["fits"], "epoch 143’s next guarded replay does not fit")
         args = ["--proof", proof["path"], proof["sha256"]]
         for mode in ("issue-price", "issue-writer"):
@@ -80,15 +79,15 @@ def advance():
             operator = registration.sealed_member(writer, f"cutover{current[3] + 1}.py")
             if run_guarded([*PYTHON, operator["path"], "--cutover", handoff["path"]]):
                 break
-    held = BASE / "HELD_OWNER.json"
-    permit = BASE / "barrier/allow"
+    held = scope.base / "HELD_OWNER.json"
+    permit = scope.base / "barrier/allow"
     while not held.exists():
         current = registration.shared.current()
         price, owner, ready = current[2], current[4], current[-1]
         need(ready[key] == static["contract"]
              and read(frozen(Path(price["path"]).with_name("SOURCE.json")))[key] == static["contract"],
              "active writer or capacity provider enrolled a different replay")
-        launcher = registration.sealed_member(static["operator"], "launch_sixteenth_hourly143.py")
+        launcher = registration.sealed_member(static["operator"], f"launch_{scope.name}_hourly143.py")
         values = [value for pin in (static["contract"], owner, price, static["guard"])
                   for value in (pin["path"], pin["sha256"])]
         if run_guarded([*PYTHON, launcher["path"], *values]):
@@ -96,12 +95,12 @@ def advance():
     actor = read(frozen(held))
     need(permit.read_text() == actor["producer_invocation_id"] and actor["contract"] == static["contract"],
          "the next replay has no permit for its exact guarded invocation")
-    progress = BASE / "FIRST_PROTECTED_PROGRESS.json"
-    listener = "horizon-epoch143-sixteenth-first-progress"
+    progress = scope.base / "FIRST_PROTECTED_PROGRESS.json"
+    listener = f"horizon-epoch143-{scope.name}-first-progress"
     if not progress.exists() and subprocess.run(["systemctl", "is-active", "--quiet", listener + ".path"]).returncode:
-        capture = registration.sealed_member(static["operator"], "capture_sixteenth_hourly143.py")
+        capture = registration.sealed_member(static["operator"], f"capture_{scope.name}_hourly143.py")
         subprocess.run(["systemd-run", "--quiet", "--unit=" + listener, "--service-type=oneshot",
-                        "--path-property=PathChanged=" + str(BASE / "guard-receipts"),
+                        "--path-property=PathChanged=" + str(scope.base / "guard-receipts"),
                         "--property=ConditionPathExists=!" + str(progress),
                         "--property=TimeoutStartSec=30s", "--", *PYTHON, capture["path"]], check=True)
     return dict(invocation=actor["producer_invocation_id"], permit=frozen(permit), first_progress_pending=not progress.exists())
