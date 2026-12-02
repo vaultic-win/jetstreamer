@@ -4,11 +4,12 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from tenth162_read import ROUTE, digest, input_service, load, require, terminal
-from twentieth162_read import ROUTE_SHA
+from tenth162_read import digest, input_service, load, require, terminal
 
 
 BUNDLE = Path("/run/horizon-162-thirtysecond-input-v1")
+ROUTE = BUNDLE / "project-route.json"
+ROUTE_SHA = "bc37ddd0974e5d6de0033223a499b2e2e2f834e207b51f9acb1a6c2e16fb3b19"
 PACKET = Path("/home/sol/.jetstreamer-private/epoch162-thirtysecond-input-20261202-v1")
 LAST = 70_210_048
 GENERATION = "1634787231750094"

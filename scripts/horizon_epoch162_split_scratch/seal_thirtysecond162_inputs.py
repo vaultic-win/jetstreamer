@@ -26,6 +26,26 @@ OPERATOR = dict(path=str(PREVIOUS / "input-operator-v3/deployment-seal-receipt.j
                 sha256="2259a0e38c09f56e2f474fab9c93471676c942e6e1793301430be271f77f9636")
 STREAM = dict(path=str(PREVIOUS / "stream-v2/deployment-seal-receipt.json"),
               sha256="0f298c2cb8bec9be4fb7cb96c86875cedcc992d44380726656f9d77c02b5eb60")
+PRIOR_ROUTE = dict(path="/home/sol/.jetstreamer-private/epoch162-second-hourly-20261128-v1/BOOTSTRAP_CUSTODY.json",
+                   sha256="d4b8475ba06485a5123df5b88f37e00ad76fb106a0b23be484a127aa58f97b16")
+ROUTE = STATE / "project-route.json"
+ROUTE_REPLACEMENTS = {
+    "tenth162_terminal_operator.py": (
+        (f"ROUTE = Path('{PRIOR_ROUTE['path']}')", f"ROUTE = Path('{ROUTE}')"),
+    ),
+    "eleventh162_bootstrap_operator.py": (
+        ("from eleventh162_read import ROUTE_SHA", "from thirtysecond162_read import ROUTE_SHA"),
+    ),
+}
+
+
+def project_route():
+    route = read(PRIOR_ROUTE)
+    account = f"gce-ci@{route['billing_project']}.iam.gserviceaccount.com"
+    contents = (json.dumps(dict(route, gcloud_account=account), sort_keys=True) + "\n").encode()
+    need(sha256(contents).hexdigest() == reader.ROUTE_SHA, "different configured GCS project route")
+    parent = derive(Path(OPERATOR["path"]).parent, OPERATOR["sha256"], ROUTE_REPLACEMENTS)
+    return account, contents, {name: parent[name][0] for name in ROUTE_REPLACEMENTS}
 
 
 def source_bytes(interval):
@@ -64,17 +84,19 @@ def directory(path, owner, group, mode):
          and st.st_dev == Path("/home/sol").stat().st_dev, "unsafe checkpoint directory: " + str(path))
 
 
-def package_members(interval):
+def package_members(interval, operator_members):
     return {
         "stream": ("stream-v2", STREAM, {
             "read.py": Path(reader.__file__),
             "THIRTYSECOND_INPUT_SOURCE.json": Path(interval.source["path"]),
+            "project-route.json": ROUTE,
         }),
         "operator": ("input-operator-v3", OPERATOR, {
             "thirtysecond162_read.py": Path(reader.__file__),
             "thirtysecond162_inputs.py": HERE / "thirtysecond162_inputs.py",
             "eleventh162_source.py": HERE / "eleventh162_source.py",
             "thirteenth162_inputs.py": HERE / "thirteenth162_inputs.py",
+            **operator_members,
         }),
     }
 
@@ -90,8 +112,10 @@ def main(action):
         git(repo, "merge-base", "--is-ancestor", revision, "origin/account-updates")
     interval = following_interval()
     contents = source_bytes(interval)
+    account, route_bytes, operator_bytes = project_route()
     if action == "preview":
-        return dict(revision=revision, preview=PREVIEW, source=interval.source, predecessor=interval.grant)
+        return dict(revision=revision, preview=PREVIEW, source=interval.source, predecessor=interval.grant,
+                    account=account, route_sha256=reader.ROUTE_SHA)
     preview = read(PREVIEW)
     boot = read(preview["generations"][str(interval.boot)])
     closure = checked_closure(interval, verify_bank(interval.boot_read, boot, interval.boot))
@@ -100,12 +124,19 @@ def main(action):
         directory(interval.packet, 0, 1003, 0o710)
         directory(interval.packet / "bank", 1001, 1003, 0o700)
         persist(Path(interval.source["path"]), contents)
+        persist(ROUTE, route_bytes)
+    operator_source = STATE / "project-operator-source"
+    if action == "seal":
+        directory(operator_source, 0, 0, 0o700)
+        for name, body in operator_bytes.items():
+            persist(operator_source / name, body)
     pair = inputs(interval)
     need(all(pair[key] == preview[key] for key in ("source_index", "source_index_manifest", "version_list")),
          "different retained source provenance")
     result = dict(revision=revision, preview=PREVIEW, source=interval.source, thirtyfirst_closure=closure,
-                  positions=pair["positions"], encoded_positions=pair["encoded_positions"], indexed_bytes=pair["indexed_bytes"])
-    for key, (target, inherited, added) in package_members(interval).items():
+                  positions=pair["positions"], encoded_positions=pair["encoded_positions"], indexed_bytes=pair["indexed_bytes"],
+                  project_route=dict(path=str(ROUTE), sha256=reader.ROUTE_SHA))
+    for key, (target, inherited, added) in package_members(interval, {name: operator_source / name for name in operator_bytes}).items():
         if action == "seal":
             result[key] = install(target, inherited, added, result.copy(), state=STATE, previous="thirtyfirst")
         else:
