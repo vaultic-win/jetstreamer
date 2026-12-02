@@ -234,6 +234,23 @@ def derive_price(parent, scope, source):
     need(ledger["production147_profile"] == first.PROFILE_REF and ledger["production147_guard_qa"] == first.GUARD_QA_REF,
          "different or already re-enrolled epoch 147 provider")
     files.update(route_files(files, scope))
+    # The 169 lease and its terminal both bind the enrollment that launched
+    # that invocation. A sibling's price rollover cannot reissue the lease.
+    if "signed_tail169_guard_repair" in ledger:
+        name = "signed_tail169_peer.py"
+        raw, mode = files[name]
+        inherited = ledger.get("signed_tail169_enrollment_price_version", number)
+        need(type(inherited) is int and 174 <= inherited <= number,
+             "invalid inherited epoch 169 enrollment version")
+        if "signed_tail169_enrollment_price_version" not in ledger:
+            raw = provider.once(raw.decode(),
+                '    version = Path(__file__).resolve().parent.name.removeprefix("issued-price-v")',
+                f'    version = "{inherited}"').encode()
+            files[name] = raw, mode
+        else:
+            need(f'    version = "{inherited}"\n'.encode() in raw,
+                 "changed inherited epoch 169 enrollment version")
+        ledger["signed_tail169_enrollment_price_version"] = inherited
     if RECEIPT_WRITER.name not in files:
         files[RECEIPT_WRITER.name] = (RECEIPT_WRITER.read_bytes(), 0o444)
         raw, mode = files["capacity.py"]
