@@ -678,6 +678,17 @@ def live_readback(active, eta):
         elif playback:
             row = playback_lane(epoch, "Local archive playback", replay_end,
                                 None, None, launch, process, playback, eta)
+            if epoch in (263, 271) and row.get("phase_started_at"):
+                observed = datetime.fromisoformat(row["phase_observed_at"])
+                local_finish = playback + timedelta(seconds=row["phase_expected_seconds"])
+                if local_finish <= observed:
+                    local_finish = observed + timedelta(minutes=30)
+                # Use the eight-thread readback and public playback timings,
+                # with an hour of provisional upload time for the ordinary route.
+                remaining_delivery = 3600 + 15_027 + PUBLIC_PLAYBACK_AND_PUBLICATION_SECONDS
+                landing = local_finish + timedelta(seconds=remaining_delivery)
+                row.update(eta=landing.isoformat(),
+                           eta_basis="Estimated from the local playback start and comparable delivery timings")
         else:
             label = "Local archive verification" if progress else "Archive delivery"
             row = verification_lane(epoch, label, replay_end, *(progress or (None, None, 0)),

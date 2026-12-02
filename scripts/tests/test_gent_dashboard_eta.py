@@ -308,6 +308,31 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.assertIn("Playback read 1,234 bytes between checks. Decoded coverage is estimated.", html)
         self.assertIn("<span>Verification</span><span>≈62.5%</span>", html)
 
+    def test_ordinary_local_playback_uses_its_own_start_for_landing(self):
+        launch = self.seal("launch.json", {"owner": self.producer})
+        active = {"epoch": 263, "phase": "upload-readback", "live": True,
+                  "expected_invocation_id": self.producer["InvocationID"], "evidence": [launch]}
+        log = self.root / "operation.log"
+        fd = self.root / "fd"
+        fd.mkdir()
+        (fd / "2").symlink_to(log)
+        started = self.sample - timedelta(minutes=15)
+        timestamp = started.isoformat().replace("+00:00", "Z")
+        log.write_text("CANONICAL TERMINAL OK: expected slot=114047999 blockhash=anchor\n"
+                       f"[{timestamp} INFO horizon_pipeline] horizon pipeline: epoch 263 "
+                       "(slots 113616000..=114047999) with 8 threads\n")
+        earlier = (self.sample + timedelta(days=2)).isoformat()
+        with patch.object(DASHBOARD, "live_owner", return_value=self.root), \
+                patch.object(DASHBOARD, "run_start", return_value=None), \
+                patch.object(DASHBOARD, "playback_activity", return_value=(1234, 0)), \
+                patch.object(DASHBOARD, "datetime", wraps=DASHBOARD.datetime) as clock:
+            clock.now.return_value = self.sample
+            lane = DASHBOARD.live_readback(active, earlier)
+        eta, basis = RENDERER.lane_eta(lane, self.sample)
+        self.assertEqual(eta, started + timedelta(seconds=7200 + 3600 + 15_027 + 6_911))
+        self.assertIn("local playback start", basis)
+        self.assertEqual(lane["verification_delta"], 1234)
+
     def test_public_playback_refreshes_the_archive_estimate_without_crediting_advance(self):
         launch = self.seal("launch.json", {"owner": self.producer})
         active = {"epoch": 258, "phase": "upload-readback", "live": True,
