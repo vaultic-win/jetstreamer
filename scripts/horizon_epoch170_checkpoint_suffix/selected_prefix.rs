@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use std::{error::Error, fs::File, io, os::unix::fs::MetadataExt, path::Path};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
-const ORIGINAL: &str = concat!(
+pub(super) const ORIGINAL: &str = concat!(
     "/home/sol/.jetstreamer-private/epoch170-standard-lane-20261109-v1/replacement-local3retry7-20261110-v1/",
     "replacement-local3retry10-20261121-v1/cold-retry13-20261122/private/",
     "destination-9d7fbc3a094253cd1318488f6a60e44900245948f42eba157699ae1df4828fd6/",
@@ -26,7 +26,7 @@ const LENGTH: u64 = 74_610_089_740;
 const BLOCK: &str = "6oTeUyUXUCDoM4dAbeBV9DDyLMKBXNyFRPsL48bUYmAU";
 const BANK: &str = "ggS3hRABy7tV8UHdMZHdSUtb4Vt14VoSMdhJjg66JCK";
 
-fn original_identity(file: &File) -> io::Result<()> {
+pub(super) fn original_identity(file: &File) -> io::Result<()> {
     let m = file.metadata()?;
     if !m.is_file()
         || m.nlink() != 1
@@ -37,6 +37,20 @@ fn original_identity(file: &File) -> io::Result<()> {
         return Err(super::invalid("changed retained epoch 170 source"));
     }
     Ok(())
+}
+
+pub(super) fn selected(input: &mut File) -> Result<super::selected_prefix::Layout> {
+    original_identity(input)?;
+    let (header, provenance, index) = {
+        let reader = ArchiveReader::open(PrefixView::open(&mut *input, 170, FIRST, STOP)?)?;
+        let index = reader.bucket_index();
+        (
+            reader.header().clone(),
+            reader.provenance()?.ok_or("missing retained prefix provenance")?,
+            index[..index.partition_point(|bucket| bucket.first_slot <= SEAM)].to_vec(),
+        )
+    };
+    super::selected_prefix::cut(input, &header, provenance, &index, SEAM + 1)
 }
 
 fn bridge_identity(file: &File) -> io::Result<Value> {
