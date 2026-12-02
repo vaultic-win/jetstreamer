@@ -710,6 +710,12 @@ def current_fit(kit, roster, root, scope, *, held=False):
             "path": str(SUCCESSOR_REPLAY_230.state / "terminal.json"),
             "sha256": "bfbe32883090db61ddefdd7965b3a5ec0b1f5f719510f3f9abb5da45c6f08b5f",
         }, "83570f51464941abad92787617653423", 99_524_336)
+    if scope.epoch == 231:
+        protected_cpus = selected | {cpu + 64 for cpu in selected}
+        for cpu in selected:
+            sibling_path = Path(f"/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list")
+            assert cpus(sibling_path.read_text().replace(",", " ")) == {cpu, cpu + 64}
+        protected_226_fit(fit)
     if scope.epoch == 266:
         if scope.unit in RETAINED_BOOTSTRAP_WINDOWS_266:
             protected_cpus = cpus("56-63 120-127")
@@ -736,7 +742,7 @@ def current_fit(kit, roster, root, scope, *, held=False):
     guards = {row["unit"] for row in roster["periodic_guards"].values()}
     expected = set(roster["owners"])
     if held:
-        assert (scope.epoch == 266 or scope is FOLLOWING_REPLAY_230) and scope.unit in live
+        assert (scope.epoch in (231, 266) or scope is FOLLOWING_REPLAY_230) and scope.unit in live
         guards.update((scope.unit, scope.guard))
     exposed = live - guards
     assert exposed == expected, {"unbooked": sorted(exposed - expected),

@@ -11,7 +11,7 @@ import time
 BASE = Path("/var/lib/jetstreamer")
 CONTROL = BASE / "horizon-seven-publication-controller-v222"
 PRIOR = BASE / "horizon266-window-115052244-extension-fleet-v1"
-sys.path[:0] = [str(CONTROL), str(PRIOR), str(BASE / "horizon296-meter-launcher-v3")]
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(CONTROL), str(PRIOR), str(BASE / "horizon296-meter-launcher-v3")]
 from epoch296_loader_focused_launch import Scope, current_fit
 from epoch230_checkpoint_continuation_launch import activate_guarded, git, inventory, SOURCE
 from epoch288_shrink_debt_comparison import load_existing
@@ -222,7 +222,8 @@ if __name__ == "__main__":
     os.umask(0o077)
     kit = load_existing()
     assert os.environ["CODEX_THREAD_ID"] == kit.replay.THREAD
-    assert Path(__file__).read_bytes() == git("show", f"origin/account-updates:{SOURCE / Path(__file__).name}")
+    for source in (Path(__file__), Path(current_fit.__code__.co_filename)):
+        assert source.read_bytes() == git("show", f"origin/account-updates:{SOURCE / source.name}")
     installed = cadence.checked_release()
     assert f"argv[]=/usr/bin/python3 -B {installed['successor_cycle']['path']} run ;" in kit.ops.props(
         "foundation-publication-cadence-v222.service", ["ExecStart"])["ExecStart"]
