@@ -60,7 +60,7 @@ def adapt(member, text, prior, scope, proof, *, interval, scope_pin, ancestor):
             text = exact(text, "def current(fleet):\n    l = api()", "def current(fleet):\n    fleet = preceding_fleet(fleet)\n    l = api()")
         elif name in ("fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth",
                       "twentieth", "twentyfirst", "twentysecond", "twentythird", "twentyfourth", "twentyfifth", "twentysixth",
-                      "twentyseventh", "twentyeighth", "twentyninth", "thirtieth", "thirtyfirst", "thirtysecond"):
+                      "twentyseventh", "twentyeighth", "twentyninth", "thirtieth", "thirtyfirst", "thirtysecond", "thirtythird"):
             before = f"return predecessor_fleet(fleet, {prior['previous_interface']!r}, {prior['previous']!r}, api())"
             after = f"return predecessor_fleet(fleet, {scope['previous_interface']!r}, {scope['previous']!r}, api())"
             text = exact(text, before, after)
@@ -78,9 +78,16 @@ def adapt(member, text, prior, scope, proof, *, interval, scope_pin, ancestor):
     return text
 
 
+def predecessor_package(interval):
+    if interval.name == "thirtythird":
+        need(interval.previous == "thirtysecond", "different live-inventory predecessor")
+        return interval.predecessor / "operator-54-v2"
+    return interval.predecessor / "operator-54-v1"
+
+
 def derive(interval, interface, ancestor, pair):
     base = replay_root(interval)
-    prior_package = interval.predecessor / "operator-54-v1"
+    prior_package = predecessor_package(interval)
     prior = bind(interface)
     scope_pin = reference(base / "SCOPE_54.json")
     scope = bind(scope_pin)
@@ -120,13 +127,16 @@ def check_predecessor():
 def operator(interval, interface, sizes, ancestor, sources, action, *, generation=1):
     checked = qualify_inputs(interval, interface, sizes)
     prior, scope, proof, members = derive(interval, interface, ancestor, checked["pair"])
-    if generation == 2:
+    if interval.name == "thirtythird":
+        need(generation == 2 and predecessor_package(interval).name == "operator-54-v2",
+             "the successor must preserve live inventory qualification")
+    elif generation == 2:
         need(interval.name == "thirtysecond", "the live inventory operator is scoped to this checkpoint")
         from live_inventory162 import update_members
         members = update_members(members)
     if action == "seal":
         return prepare(prior, scope, proof, members, base=replay_root(interval),
-                       prior_package=interval.predecessor / "operator-54-v1", interface=interface,
+                       prior_package=predecessor_package(interval), interface=interface,
                        unit=scope["unit"], field=f"current_private162_{interval.name}_hourly",
                        last=interval.last, extra_paths=sources, generation=generation)
     need(action == "derive", "unknown operator action")
