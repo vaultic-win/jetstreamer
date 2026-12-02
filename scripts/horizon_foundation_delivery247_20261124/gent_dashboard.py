@@ -294,6 +294,11 @@ def replay_bounds(active, producer, terminal):
         if (launch.get("epoch"), launch.get("unit"), launch.get("invocation_id"), str(launch.get("main_pid"))) == (
                 active["epoch"], producer["Id"], producer["InvocationID"], producer["MainPID"]):
             first, last = launch.get("first_replay_slot"), launch.get("terminal_slot")
+            if launch.get("kind") == "epoch266-private-hourly-window":
+                profile = bound(launch["profile"])
+                if (profile.get("schema"), profile.get("epoch"), profile.get("unit")) == (
+                        "foundation-epoch266-private-window-runtime-profile-v1", active["epoch"], producer["Id"]):
+                    first, last = profile.get("first_slot"), profile.get("last_slot")
             if (type(first) is int and type(last) is int and first <= last
                     and (terminal is None or terminal == last)):
                 return [first, last]
