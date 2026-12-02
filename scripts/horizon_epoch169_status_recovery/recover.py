@@ -129,6 +129,12 @@ def stage(old, new, files, scratch, stopped):
          head["path"], head["sha256"]], timeout=150))
     need(proposal["package"] == pin and proposal["old_owner"] == stopped["owner"]
          and proposal["completed_sample"] == stopped["sample"], "recovery lost the completed observation")
+    # Exercise the same read-only protection checks used before and after the cutover.
+    subprocess.run(
+        ["/usr/bin/python3", "-IB", "-c",
+         "import sys; sys.path.insert(0, sys.argv[1]); from cutover194 import endpoints, doc; "
+         "from pathlib import Path; endpoints(doc(Path(sys.argv[2]), sys.argv[3]))",
+         str(new), head["path"], head["sha256"]], check=True, timeout=150)
     return pin, proposal
 
 

@@ -27,7 +27,7 @@ def native_assignments(fleet):
         event = checked(stopped["bridge_status"])
         witness = event["owner_evidence"]
         need(old["phase"] == "awaiting-terminal" and row["phase"] == "replaying"
-             and row["invocation"] != old["invocation"]
+             and row["booking"]["path"] == old["booking"]["path"] and row["booking"] != old["booking"]
              and row["invocation"] == witness["actual_current_producer_invocation_id"]
              and row["unit"] == witness["actual_current_producer_unit"] == bridge.UNIT
              and row["native_unit"]["MainPID"] == witness["native"]["MainPID"]
