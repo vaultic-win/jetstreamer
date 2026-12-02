@@ -1,9 +1,13 @@
 //! Release sampled singleton bookings only after their exact native commit and guard drain.
 use super::*;
 
-const COLLECTOR: (&str, &str) = (
+const COLLECTOR_258: (&str, &str) = (
     "/var/lib/jetstreamer/horizon258-263-commit-source-v1/horizon-epoch257-commit-source",
     "438e9d3e1be592ffc62fd3c7d7ab4d3b133d70efe29b14485a29d4cc7ed08775",
+);
+const COLLECTOR_263: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon263-commit-source-v3/horizon-epoch257-commit-source",
+    "f5c4ec79935c0270afbb1ab6a9a3fd1b06aefdc54d6d0828f9c613b3ddf9b088",
 );
 const TERMINALS: &str = "/var/lib/jetstreamer/horizon258-263-cohort-terminal-v1";
 
@@ -11,6 +15,7 @@ pub(super) const EPOCH258: Scope = Scope {
     registration: replay258::REGISTRATION,
     registration_sha: "53fca65d6996201c2a4b49b8897ccd7bcdc58454e7633af076569889af728535",
     guard: replay258::GUARD,
+    collector: COLLECTOR_258,
 };
 
 pub(super) const SCOPES: [Scope; 2] = [
@@ -19,6 +24,7 @@ pub(super) const SCOPES: [Scope; 2] = [
         registration: replay263::REGISTRATION,
         registration_sha: "f41dec373f91e90256cd7462ad9fc35b1de1b2ff42411cbdd8ae4cba456b6086",
         guard: replay263::GUARD,
+        collector: COLLECTOR_263,
     },
 ];
 
@@ -26,6 +32,7 @@ pub(super) struct Scope {
     pub(super) registration: ReplayRegistration,
     registration_sha: &'static str,
     guard: &'static str,
+    collector: (&'static str, &'static str),
 }
 
 impl Scope {
@@ -86,10 +93,10 @@ impl Scope {
                     .try_exists()?,
             "epoch {epoch} guard still holds the replay reservation"
         );
-        let collector = Bound::new(COLLECTOR.0, COLLECTOR.1);
+        let collector = Bound::new(self.collector.0, self.collector.1);
         collector.artifact()?;
         let recorded: Value =
-            serde_json::from_slice(&n.run(COLLECTOR.0, &[&format!("--epoch{epoch}")])?)?;
+            serde_json::from_slice(&n.run(self.collector.0, &[&format!("--epoch{epoch}")])?)?;
         collector.artifact()?;
         ensure!(
             recorded["state"] == "local-cohort-committed"

@@ -116,6 +116,22 @@ const EPOCH_262: Cohort = Cohort {
     checkpoint_hash: "9VhNZirsXzcu2X1P3PE9TbB9XNHJ383LVFuaMtDFguAo",
 };
 
+const EPOCH_263: Cohort = Cohort {
+    epoch: 263,
+    unit: "horizon-qualify-263-singleton-v1.service",
+    invocation: "fe785befeebe49da841897ba9eab2e2f",
+    pid: 4_121_087,
+    node: "/var/lib/jetstreamer/horizon262-full-node-b9b95b02-v1/jetstreamer-node",
+    run: "/home/ubuntu/.jetstreamer-private/qualification-263-singleton-v1",
+    handoff: None,
+    fingerprint: "18b45e5e4c601bc20c473bdc4d234d2e2bd64f9d7f0efe1f97b0527f82819bbc",
+    bootstrap: 113_615_476,
+    checkpoint: 114_047_032,
+    epoch_end: 114_047_999,
+    bootstrap_hash: "9VhNZirsXzcu2X1P3PE9TbB9XNHJ383LVFuaMtDFguAo",
+    checkpoint_hash: "283UdvPS41JrDcCCzGVMz2CXKSAVLBtb3SytGPHjTwRf",
+};
+
 const EPOCH_288: Cohort = Cohort {
     epoch: 288,
     unit: "horizon-qualify-288-root-shrink-debt-v1.service",
@@ -383,8 +399,14 @@ fn collect(cohort: &Cohort) -> Result<Value> {
         destination.canonicalize()? == destination && dest.is_dir() && dest.uid() == 1000,
         "foreign archive directory"
     );
-    let receipt = Path::new(cohort.run)
-        .join("state")
+    let run_root = Path::new(cohort.run);
+    // The admitted epoch 263 command used the run root as its cohort state directory.
+    let state_directory = if cohort.epoch == 263 {
+        run_root.to_path_buf()
+    } else {
+        run_root.join("state")
+    };
+    let receipt = state_directory
         .join(format!(
             "destination-{}",
             sha256(destination.as_os_str().as_encoded_bytes())
@@ -476,7 +498,7 @@ fn collect(cohort: &Cohort) -> Result<Value> {
     Ok(output)
 }
 
-const USAGE: &str = "usage: horizon-epoch257-commit-source [--epoch230-hourly | --epoch230-hourly-second | --epoch230-first-7871 | --epoch252 | --epoch260 | --epoch261 | --epoch262 | --epoch288 | --reconcile-epoch252 | --reconcile-epoch262 | --check-epoch252-delivery-deployment | --launch-epoch252-delivery QUOTE SHA256 | --launch-epoch260-delivery QUOTE SHA256 RELEASE_SHA256 | --launch-epoch262-delivery QUOTE SHA256 RELEASE_SHA256]";
+const USAGE: &str = "usage: horizon-epoch257-commit-source [--epoch230-hourly | --epoch230-hourly-second | --epoch230-first-7871 | --epoch252 | --epoch260 | --epoch261 | --epoch262 | --epoch263 | --epoch288 | --reconcile-epoch252 | --reconcile-epoch262 | --check-epoch252-delivery-deployment | --launch-epoch252-delivery QUOTE SHA256 | --launch-epoch260-delivery QUOTE SHA256 RELEASE_SHA256 | --launch-epoch262-delivery QUOTE SHA256 RELEASE_SHA256]";
 
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
@@ -556,6 +578,7 @@ fn main() -> Result<()> {
         Some(flag) if flag == "--epoch260" => &EPOCH_260,
         Some(flag) if flag == "--epoch261" => &EPOCH_261,
         Some(flag) if flag == "--epoch262" => &EPOCH_262,
+        Some(flag) if flag == "--epoch263" => &EPOCH_263,
         Some(flag) if flag == "--epoch288" => &EPOCH_288,
         _ => anyhow::bail!("{USAGE}"),
     };
