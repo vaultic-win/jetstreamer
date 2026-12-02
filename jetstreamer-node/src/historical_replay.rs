@@ -1124,15 +1124,19 @@ impl HistoricalReplay {
                     ));
                 }
                 #[cfg(feature = "epoch229-hourly-window-98962939-bank98956025-qualification")]
-                if entry.slot == 98_956_026
-                    && entry.entry_index == 70
-                    && entry.start_index + offset == 64
+                if ((entry.slot, entry.entry_index, entry.start_index + offset) == (98_956_026, 70, 64)
+                    || (cfg!(feature = "epoch229-hourly-window-98962939-bank98957070-qualification")
+                        && (entry.slot, entry.entry_index, entry.start_index + offset)
+                            == (98_957_071, 432, 469)))
                     && expected_error.is_none()
                     && !scheduled.reconstruct_fee
                     && let Some(signature) = scheduled.tx.signatures.first()
                 {
                     info!(
-                        "epoch229_verified_vote slot=98956026 entry=70 transaction=64 signature={signature}"
+                        "epoch229_verified_vote slot={} entry={} transaction={} signature={signature}",
+                        entry.slot,
+                        entry.entry_index,
+                        entry.start_index + offset,
                     );
                 }
             } else {
