@@ -92,7 +92,8 @@ def derive(files, owner, package, active, modules):
                      files["cutover177.py"][0].decode())
     cutover = once(cutover, old_package["sha256"], package["sha256"])
     cutover = once(cutover, 'dropin = directory / ("z" + predecessor.name.replace("-v177-", "-v178-"))',
-                   'dropin = directory / "~horizon-00000178-v178-entry146.conf"\n'
+                   'version = int(NEW.name.split("-v", 1)[1].split("-", 1)[0])\n'
+                   '    dropin = directory / f"~horizon-{version:08d}-v{version}-entry146.conf"\n'
                    '    need(dropin.name > predecessor.name, "candidate drop-in precedes the installed writer")')
     updates["cutover178.py"] = once(cutover, ready["old_owner"]["sha256"], owner["sha256"]).encode()
     for name in ("full170_status.py", "cold170_status.py", "joint168_status.py"):
