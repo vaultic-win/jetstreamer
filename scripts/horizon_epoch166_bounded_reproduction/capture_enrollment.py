@@ -385,11 +385,13 @@ def quote(stage_name, operator=None):
     need(parents() == pair and latest_fleet() == fleet_ref and native_limits() == cpu["native_caps"],
          "fleet, provider, writer or CPU owners changed while pricing")
     now = int(time.time())
+    # Hold setup and a second native roster scan must fit the gate's 180-second limit.
+    valid_seconds = 175 if stage_name == "prestart" else 120
     return dict(schema="horizon-166-write-capture-current-native-price-v1", epoch=166,
                 provider=provider, writer=writer, fleet=fleet_ref, inventory=fleet["authenticated_inventory"],
                 capture_operator=operator, phase=stage_name, candidate=actor, protected_raw_floor_bytes=floor,
                 margin=result, fits=min(result.values()) >= 0, resource_credit_bytes=0,
-                replay_launch_authorized=False, recorded_unix_seconds=now, expires_unix_seconds=now + 120,
+                replay_launch_authorized=False, recorded_unix_seconds=now, expires_unix_seconds=now + valid_seconds,
                 bookings={"166": dict(run=str(RUN), cap_bytes=CAP, remaining_bytes=CAP, control_bytes=CONTROL)},
                 **{ACCOUNT: dict(evidence=evidence, charge=charge, donor=whole["donor"],
                                  retained_170_replay=retained, additional_ram=charge["ram"] - precharged_ram,
