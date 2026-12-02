@@ -34,28 +34,39 @@ NATIVE = SimpleNamespace(OUTPUT=native.OUTPUT, REVISION=native.REVISION, GATE=na
                          GUARD_TEST="sixteenth_hourly_143_guard_requires_its_own_tree_and_receipts")
 
 
-def programs(previous, guard):
-    need(guard != PRIOR_GUARD, "expected a distinct sixteenth guard")
+SIXTEENTH = SimpleNamespace(name="sixteenth", previous="fifteenth", base=BASE, unit=UNIT,
+                             guard=GUARD, run=RUN, alias=ALIAS, first=FIRST, last=LAST,
+                             terminal_hash=TERMINAL_HASH, generation=TERMINAL_GENERATION,
+                             prior_guard=PRIOR_GUARD, prior_span=(61_862_720, 61_869_844),
+                             compiler=compiler, intake=intake, native=NATIVE, native_operator=native)
+
+
+def programs(previous, guard, scope=SIXTEENTH):
+    need(guard != scope.prior_guard, "expected a distinct checkpoint guard")
     files = {}
-    for name in ("launch_fifteenth_hourly143.py", "capture_fifteenth_hourly143.py", "fifteenth143_guard.py"):
+    for pattern in ("launch_{}_hourly143.py", "capture_{}_hourly143.py", "{}143_guard.py"):
+        name = pattern.format(scope.previous)
         source = Path(sealed_member(previous, name)["path"]).read_text()
-        source = source.replace("fifteenth", "sixteenth").replace("FIFTEENTH", "SIXTEENTH")
+        source = source.replace(scope.previous, scope.name).replace(scope.previous.upper(), scope.name.upper())
         if name.startswith("capture_"):
-            source = once(source, "START = 61_862_720\nEND = 61_869_844", f"START = {FIRST:_}\nEND = {LAST:_}")
-            source = once(source, "at slot 61862719 before replay entries", f"at slot {FIRST - 1} before replay entries")
+            first, last = scope.prior_span
+            source = once(source, f"START = {first:_}\nEND = {last:_}",
+                          f"START = {scope.first:_}\nEND = {scope.last:_}")
+            source = once(source, f"at slot {first - 1} before replay entries",
+                          f"at slot {scope.first - 1} before replay entries")
         elif name.endswith("_guard.py"):
-            source = once(source, "IMAGE = " + repr(PRIOR_GUARD), "IMAGE = " + repr(guard))
+            source = once(source, "IMAGE = " + repr(scope.prior_guard), "IMAGE = " + repr(guard))
         else:
-            need(str(native.OUTPUT) in source and str(RUN) in source and UNIT in source,
-                 "different sixteenth launcher tools or replay unit")
-        target = name.replace("fifteenth", "sixteenth")
+            need(str(scope.native.OUTPUT) in source and str(scope.run) in source and scope.unit in source,
+                 "different checkpoint launcher tools or replay unit")
+        target = pattern.format(scope.name)
         compile(source, target, "exec")
         files[target] = source
     return files
 
 
-def candidate():
-    _, details = compiler.controls()
+def candidate(scope=SIXTEENTH):
+    _, details = scope.compiler.controls()
     pair_pin, inputs = details["source_pair"], details["inputs"]
     pair, prefix, restore = (read(pin) for pin in (pair_pin, inputs["predecessor"], inputs["bootstrap"]))
     old, bootstrap, terminal = (read(pair[key]) for key in ("preceding_interface", "bootstrap", "terminal"))
@@ -64,47 +75,52 @@ def candidate():
     snapshot = Path(custody["snapshot"]["path"])
     st = snapshot.lstat()
     local = dict(restore["file"], path=str(snapshot), links=st.st_nlink)
-    native_seal, built, gate, guard = eighth143_stage.native_pair(NATIVE, pair_pin)
-    gate_code = intake.shared.git(HERE.parents[1], "show", f"{native.REVISION}:{NATIVE.GATE}")
-    need(sha256(gate_code).hexdigest() == read(built)["compiled_inputs"][NATIVE.GATE]
+    tools = scope.native
+    native_seal, built, gate, guard = eighth143_stage.native_pair(tools, pair_pin)
+    gate_code = scope.intake.shared.git(HERE.parents[1], "show", f"{tools.REVISION}:{tools.GATE}")
+    need(sha256(gate_code).hexdigest() == read(built)["compiled_inputs"][tools.GATE]
          and f'pub(super) const SNAPSHOT: &str = "{snapshot}";'.encode() in gate_code
-         and terminal["name"].endswith(f"/snapshot-{LAST}-{TERMINAL_HASH}.tar.zst")
-         and int(terminal["generation"]) == TERMINAL_GENERATION
-         and (pair["first"], pair["last"]) == (FIRST, LAST)
+         and terminal["name"].endswith(f"/snapshot-{scope.last}-{scope.terminal_hash}.tar.zst")
+         and int(terminal["generation"]) == scope.generation
+         and (pair["first"], pair["last"]) == (scope.first, scope.last)
          and prefix["archive"]["path"] == old["prepared_output_file"]
-         and prefix["terminal_slot"] == old["last_slot"] == custody["slot"] == FIRST - 1
-         and old["guard"]["sha256"] == PRIOR_GUARD
+         and prefix["terminal_slot"] == old["last_slot"] == custody["slot"] == scope.first - 1
+         and old["guard"]["sha256"] == scope.prior_guard
          and int(old["terminal_generation"]) == int(bootstrap["generation"]) == custody["generation"]
          and snapshot.resolve(strict=True) == snapshot and stat.S_ISREG(st.st_mode)
          and (st.st_uid, st.st_gid, st.st_nlink, stat.S_IMODE(st.st_mode)) == (1001, 1003, 1, 0o600)
          and (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
          == tuple(local[key] for key in ("device", "inode", "size", "mtime_ns"))
          and local["sha256"] == custody["snapshot"]["sha256"], "different bootstrap, gate or retained checkpoint")
-    packet = dict(schema="anza-epoch143-sixteenth-verified-inputs-v1", span=[FIRST, LAST],
-                  positions=LAST - FIRST + 1, source_pair=pair_pin, source_restore=inputs["bootstrap"],
+    packet = dict(schema=f"anza-epoch143-{scope.name}-verified-inputs-v1", span=[scope.first, scope.last],
+                  positions=scope.last - scope.first + 1, source_pair=pair_pin, source_restore=inputs["bootstrap"],
                   predecessor_acceptance=inputs["predecessor"], terminal_generation_metadata=pair["terminal"],
-                  terminal_generation_identity_only=TERMINAL_GENERATION, private_native_custody=custody_pin,
+                  terminal_generation_identity_only=scope.generation, private_native_custody=custody_pin,
                   local_file=local, worker=old["worker"], genesis=old["genesis"],
                   producer_launched=False, publication_authorized=False)
-    return pair, packet, prefix, old, native_seal, built, gate, guard, programs(old["operator"], guard["sha256"])
+    return pair, packet, prefix, old, native_seal, built, gate, guard, programs(old["operator"], guard["sha256"], scope)
 
 
-def stage(parent_path):
-    pair, packet, prefix, old, native_seal, built, gate, guard, files = candidate()
+def stage(parent_path, scope=SIXTEENTH, sources=()):
+    pair, packet, prefix, old, native_seal, built, gate, guard, files = candidate(scope)
     parent = reference(parent_path)
     inputs = dict(bootstrap=packet["source_restore"], predecessor=packet["predecessor_acceptance"],
                   worker=packet["worker"])
-    node = staging.verify_parent(parent, intake.BASE / "parent-build-v1", "horizon-143-sixteenth-parent-",
-                                 inputs, compiler.recipe.REVISION)
-    intake.check_directory(BASE, 0, 0)
-    accepted = save(BASE / "SIXTEENTH_VERIFIED_INPUTS.json", packet)
-    route = SimpleNamespace(BASE=BASE, RUN=RUN, UNIT=UNIT, GUARD=GUARD, ALIAS=ALIAS, FIRST=FIRST, LAST=LAST,
+    node = staging.verify_parent(parent, scope.intake.BASE / "parent-build-v1", f"horizon-143-{scope.name}-parent-",
+                                 inputs, scope.compiler.recipe.REVISION)
+    scope.intake.check_directory(scope.base, 0, 0)
+    accepted = save(scope.base / f"{scope.name.upper()}_VERIFIED_INPUTS.json", packet)
+    route = SimpleNamespace(BASE=scope.base, RUN=scope.run, UNIT=scope.unit, GUARD=scope.guard,
+                            ALIAS=scope.alias, FIRST=scope.first, LAST=scope.last,
                             PREVIOUS=pair["preceding_invocation"], ACCEPTED=accepted, GATE_PROOF=built,
                             PHYSICAL=native_seal, OLD_OPERATOR=old["operator"])
-    sources = (Path(__file__), *(Path(module.__file__) for module in (compiler, native, intake, eighth143_stage, staging)))
-    return staging.seal_package("sixteenth", route, (packet, prefix, old, gate, guard, files), parent, node,
+    source_files = (*sources, Path(__file__),
+                    *(Path(module.__file__) for module in (scope.compiler, scope.native_operator, scope.intake,
+                                                        eighth143_stage, staging)))
+    return staging.seal_package(scope.name, route, (packet, prefix, old, gate, guard, files), parent, node,
                                 previous_profile=pair["preceding_interface"], previous_terminal=prefix["terminal"],
-                                terminal_hash=TERMINAL_HASH, sources=tuple(path.resolve() for path in sources))
+                                terminal_hash=scope.terminal_hash,
+                                sources=tuple(path.resolve() for path in source_files))
 
 
 if __name__ == "__main__":
