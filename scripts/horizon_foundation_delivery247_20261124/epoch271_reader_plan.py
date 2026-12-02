@@ -67,6 +67,30 @@ def qualified_template():
     return template_ref, template, preparation
 
 
+def equivalent_reader(template, reference):
+    _, proof = load(Path(reference["path"]), reference)
+    _, comparison = load(Path(proof["comparison"]["path"]), proof["comparison"])
+    acceptance_ref, acceptance = load(Path(proof["qualification"]["path"]), proof["qualification"])
+    if (proof["schema"] != "foundation-current-reader-plan-equivalence-v1"
+            or proof["publication_authorized"] is not False
+            or comparison["schema"] != "foundation-current-reader-exact-source-equivalence-v1"
+            or comparison["publication_authorized"] is not False
+            or comparison["original_qualification"] != template["qualification"]
+            or comparison["qualified_reader_commit"] != template["reader_commit"]
+            or not comparison["same_compiled_source_sha256"]
+            or acceptance["schema"] != "horizon-current-reader-main-acceptance-v1"
+            or acceptance["reader_commit"] != comparison["fetched_branch_commit"]
+            or acceptance["source_artifact_correspondence_accepted"] is not True
+            or acceptance["full_and_plugin_capabilities_accepted"] is not True
+            or template["qualification"] not in acceptance["source_build_evidence"]
+            or proof["comparison"] not in acceptance["source_build_evidence"]
+            or any(template[key] != comparison[key] or template[key] != acceptance[key]
+                   for key in ("pipeline", "full_verifier"))
+            or any(comparison[key] != acceptance[key] for key in ("cargo_features", "rustc_flags"))):
+        raise ValueError("Equivalent reader does not bind the original qualified artifacts")
+    return {"reader_commit": acceptance["reader_commit"], "qualification": acceptance_ref}
+
+
 def check_candidate(candidate):
     if candidate["path"] != str(CANDIDATE) or CANDIDATE.resolve(strict=True) != CANDIDATE:
         raise ValueError("Unexpected extracted archive path")
@@ -98,7 +122,7 @@ def install(path, value):
     return reference
 
 
-def prepare(template_ref, template, preparation):
+def prepare(template_ref, template, preparation, equivalence=None):
     handoff_ref, handoff = load(HANDOFF / "handoff.json")
     if (handoff["schema"] != "foundation-epoch271-extracted-verification-handoff-v1"
             or handoff["preparation"] != PREPARATION or handoff["epoch"] != 271
@@ -131,9 +155,11 @@ def prepare(template_ref, template, preparation):
         raise ValueError("Reader scratch is outside private root custody")
     plan = template | {"scratch_directory": str(playback), "maximum_archive_bytes": candidate["bytes"],
                        "epoch_expectations": {"271": expectation_ref}}
+    if equivalence is not None:
+        plan.update(equivalent_reader(template, equivalence))
     plan_ref = install(OUTPUT / "reader-plan.json", plan)
     check_candidate(candidate)
-    return install(OUTPUT / "preparation.json", {
+    receipt = {
         "schema": "foundation-epoch271-ordinary-reader-plan-preparation-v1",
         "epoch": 271,
         "base_reader_plan": template_ref,
@@ -144,18 +170,28 @@ def prepare(template_ref, template, preparation):
         "fresh_branch_and_admission_required": True,
         "full_and_plugin_verification_complete": False,
         "publication_authorized": False,
-    })
+    }
+    if equivalence is not None:
+        receipt["reader_equivalence"] = equivalence
+    return install(OUTPUT / "preparation.json", receipt)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check-template", action="store_true")
+    parser.add_argument("--reader-equivalence", nargs=2, metavar=("PATH", "SHA256"))
     args = parser.parse_args()
     template = qualified_template()
+    proof = (dict(zip(("path", "sha256"), args.reader_equivalence, strict=True))
+             if args.reader_equivalence else None)
     if args.check_template:
-        print(json.dumps(template[0]))
+        if proof is None:
+            print(json.dumps(template[0]))
+        else:
+            print(json.dumps({"base_reader_plan": template[0], "reader_equivalence": proof,
+                              **equivalent_reader(template[1], proof)}))
     else:
-        print(json.dumps(prepare(*template)))
+        print(json.dumps(prepare(*template, equivalence=proof)))
 
 
 if __name__ == "__main__":
