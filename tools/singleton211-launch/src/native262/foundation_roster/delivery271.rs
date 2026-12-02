@@ -10,7 +10,9 @@ pub(super) const RECEIPTS: u64 = 1 << 30;
 pub(super) const SCHEMA: &str = "foundation-epoch271-delivery-roster-binding-v1";
 pub(super) const FLAG: &str = "--delivery271-quote";
 pub(super) const START: &str = "--delivery271-start";
+pub(super) const EVENT: &str = "--delivery271-event";
 pub(super) const CHECK_VIEW: &str = "--delivery271-check-view";
+pub(super) const DISPATCH_UNIT: &str = "epoch271-ordinary-delivery-dispatch-v1.service";
 const STATE: &str = "/var/lib/jetstreamer/horizon271-current-reader-delivery-v1";
 const VIEW: &str = "/var/lib/jetstreamer/horizon271-current-reader-delivery-v1/view";
 const VIEW_ARCHIVE: &str =
@@ -243,20 +245,61 @@ pub(super) fn check_view(sha256: &str) -> Result<()> {
 }
 
 fn ssh_agent(n: &mut Native) -> Result<String> {
-    let socket = std::env::var("SSH_AUTH_SOCK").context("epoch 271 needs the current SSH agent")?;
-    let path = Path::new(&socket);
-    let info = fs::symlink_metadata(path)?;
+    let usable = |n: &mut Native, path: &Path| -> Result<String> {
+        let info = fs::symlink_metadata(path)?;
+        ensure!(
+            path.is_absolute() && info.file_type().is_socket() && info.uid() == 1000,
+            "epoch 271 SSH agent is outside operator custody"
+        );
+        let socket = path.to_str().context("SSH agent path")?;
+        n.run(
+            "/usr/bin/env",
+            &[&format!("SSH_AUTH_SOCK={socket}"), "/usr/bin/ssh-add", "-l"],
+        )?;
+        Ok(socket.to_owned())
+    };
+    if let Some(path) = std::env::var_os("SSH_AUTH_SOCK")
+        && let Ok(socket) = usable(n, Path::new(&path))
+    {
+        return Ok(socket);
+    }
+    let directory = Path::new("/home/ubuntu/.ssh/agent");
+    let info = fs::symlink_metadata(directory)?;
     ensure!(
-        path.is_absolute() && info.file_type().is_socket() && info.uid() == 1000,
-        "epoch 271 SSH agent is outside operator custody"
+        info.is_dir() && info.uid() == 1000 && info.mode() & 0o022 == 0,
+        "epoch 271 SSH agent directory is outside operator custody"
     );
-    n.run("/usr/bin/ssh-add", &["-l"])?;
-    Ok(socket)
+    let mut candidates = Vec::new();
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let info = fs::symlink_metadata(entry.path())?;
+        if info.file_type().is_socket() && info.uid() == 1000 {
+            candidates.push((info.mtime(), entry.path()));
+        }
+    }
+    candidates.sort_unstable_by(|a, b| b.cmp(a));
+    for (_, path) in candidates {
+        if let Ok(socket) = usable(n, &path) {
+            return Ok(socket);
+        }
+    }
+    bail!("epoch 271 needs the current SSH agent with a loaded identity")
 }
 
 pub(super) fn preflight(n: &mut Native) -> Result<Bound> {
     prepare(n)?;
     absent(Path::new(STATE))?;
+    let cadence = n.show_fields(
+        "foundation-publication-cadence-v222.service",
+        "ExecStart,ActiveState,Job",
+    )?;
+    ensure!(
+        cadence["ActiveState"] == "inactive"
+            && cadence["Job"] == ""
+            && text(&cadence, "ExecStart")?
+                .contains("/cycle-epoch271-ordinary-delivery-v2.py run ;"),
+        "epoch 271 delivery needs its installed fleet observer cadence"
+    );
     ssh_agent(n)?;
     let identity = n.show_fields(UNIT, "LoadState,ActiveState,MainPID,Job")?;
     ensure!(

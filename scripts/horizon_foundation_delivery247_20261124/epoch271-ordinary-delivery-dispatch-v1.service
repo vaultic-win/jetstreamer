@@ -1,0 +1,23 @@
+[Unit]
+Description=Admit the prepared ordinary epoch 271 delivery
+After=foundation-271-current-reader-plan-v1.service foundation-publication-cadence-v222.service
+ConditionPathExists=/var/lib/jetstreamer/horizon271-current-reader-plan-v1/preparation.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon271-current-reader-delivery-v1/booking.json
+
+[Service]
+Type=oneshot
+User=root
+UMask=0077
+AllowedCPUs=20
+MemoryMax=256M
+MemorySwapMax=0
+TimeoutStartSec=120s
+LimitCORE=0
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectControlGroups=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX
+ReadWritePaths=/var/lib/jetstreamer
+ExecStart=/var/lib/jetstreamer/horizon271-ordinary-delivery-roster-tools-v2/horizon-native262-foundation-roster --delivery271-event

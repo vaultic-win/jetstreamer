@@ -5085,6 +5085,7 @@ pub fn run() -> Result<()> {
         args.next()
             .context("provide a new Foundation roster evidence directory")?,
     );
+    let event271 = root == Path::new(delivery271::EVENT);
     if root == Path::new(delivery271::CHECK_VIEW) {
         let sha = args.next().context("missing epoch 271 booking digest")?;
         ensure!(args.next().is_none() && unsafe { libc::geteuid() } == 0,
@@ -5103,7 +5104,17 @@ pub fn run() -> Result<()> {
         println!("{receipt}");
         return Ok(());
     }
-    let command = args.next();
+    let (root, command) = if event271 {
+        let invocation = std::env::var("INVOCATION_ID").context("epoch 271 delivery dispatch invocation")?;
+        let cgroup = fs::read_to_string("/proc/self/cgroup")?;
+        ensure!(hex(&invocation, 32)
+            && cgroup.trim() == format!("0::/system.slice/{}", delivery271::DISPATCH_UNIT),
+            "epoch 271 delivery event must run in its booked systemd scope");
+        (Path::new(FILESYSTEM).join(format!("horizon262-foundation-roster-271-delivery-event-{invocation}")),
+         Some(std::ffi::OsString::from(delivery271::START)))
+    } else {
+        (root, args.next())
+    };
     let qualify_restore263 = command.as_deref().is_some_and(|flag| flag == "--restore263-qualify-guards");
     let restore263_fit = if qualify_restore263 {
         let path = args.next().context("provide the epoch 263 mounted-fit receipt")?;
