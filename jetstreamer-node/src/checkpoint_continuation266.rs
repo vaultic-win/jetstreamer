@@ -513,6 +513,17 @@ const EXTENSION_115040225: WindowSpec = WindowSpec {
 };
 const EXTENSION_115040225_BLOCKHASH: &str = "CwZaGAQrvfAZUq5NP9PvaLDDxcX1VqvZW2Tz9WNgsfHz";
 
+const EXTENSION_115046201: WindowSpec = WindowSpec {
+    bounds: QualificationPlan {
+        end_inclusive: 115_046_201,
+        ..WINDOW_114995346.bounds
+    },
+    source_digest: "545ab2f43acb94dfffaee14bd25999fad8645cf02236da51fbd52156fb9749c2",
+    terminal_accounts: "4z9rJiohpdsxBn5YedwmuWu5kWrTcMjLD8EZo7fGCDxG",
+    ..WINDOW_114995346
+};
+const EXTENSION_115046201_BLOCKHASH: &str = "G6gANYCNbyjJALjQT8x2NqDhYcAghvECATZwwS66GULw";
+
 impl WindowSpec {
     fn custody_source_digest(&self) -> &'static str {
         match self.source_digest {
@@ -523,7 +534,8 @@ impl WindowSpec {
                     || digest == EXTENSION_115021104.source_digest
                     || digest == EXTENSION_115028054.source_digest
                     || digest == EXTENSION_115034707.source_digest
-                    || digest == EXTENSION_115040225.source_digest =>
+                    || digest == EXTENSION_115040225.source_digest
+                    || digest == EXTENSION_115046201.source_digest =>
             {
                 WINDOW_114995346.source_digest
             }
@@ -557,6 +569,10 @@ impl WindowSpec {
             EXTENSION_115034707.bounds.end_inclusive,
             EXTENSION_115034707.terminal_accounts,
         );
+        const EIGHTH: (u64, &str) = (
+            EXTENSION_115040225.bounds.end_inclusive,
+            EXTENSION_115040225.terminal_accounts,
+        );
         match self.source_digest {
             digest if digest == BRIDGE_115002263.source_digest => &[FIRST],
             digest if digest == EXTENSION_115008107.source_digest => &[FIRST, SECOND],
@@ -573,6 +589,9 @@ impl WindowSpec {
             digest if digest == EXTENSION_115040225.source_digest => {
                 &[FIRST, SECOND, THIRD, FOURTH, FIFTH, SIXTH, SEVENTH]
             }
+            digest if digest == EXTENSION_115046201.source_digest => {
+                &[FIRST, SECOND, THIRD, FOURTH, FIFTH, SIXTH, SEVENTH, EIGHTH]
+            }
             _ => &[],
         }
     }
@@ -585,6 +604,7 @@ impl WindowSpec {
             digest if digest == EXTENSION_115028054.source_digest => EXTENSION_115028054_BLOCKHASH,
             digest if digest == EXTENSION_115034707.source_digest => EXTENSION_115034707_BLOCKHASH,
             digest if digest == EXTENSION_115040225.source_digest => EXTENSION_115040225_BLOCKHASH,
+            digest if digest == EXTENSION_115046201.source_digest => EXTENSION_115046201_BLOCKHASH,
             _ => return Ok(()),
         };
         require(
@@ -673,6 +693,7 @@ fn window_for(source_digest: &str) -> Result<&'static WindowSpec, String> {
         &EXTENSION_115028054,
         &EXTENSION_115034707,
         &EXTENSION_115040225,
+        &EXTENSION_115046201,
     ]
     .into_iter()
     .find(|spec| spec.source_digest == source_digest)
@@ -1459,6 +1480,30 @@ mod tests {
             spec.verify_finalized_blockhash(EXTENSION_115034707_BLOCKHASH)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn retained_266_window_through_115046201_requires_all_predecessor_checkpoints() {
+        let spec = window_for(EXTENSION_115046201.source_digest).unwrap();
+        assert!(sha(spec.source_digest).is_ok());
+        assert_eq!(spec.custody_source_digest(), WINDOW_114995346.source_digest);
+        assert_eq!(spec.bounds.bootstrap_slot, 114_988_960);
+        assert_eq!(spec.bounds.output_slot_start, 114_988_961);
+        assert_eq!(spec.bounds.replay_start, 114_988_961);
+        assert_eq!(spec.bounds.end_inclusive, 115_046_201);
+        assert_eq!(
+            spec.bounds.end_inclusive - spec.bounds.output_slot_start + 1,
+            57_241
+        );
+        let (prev, earlier) = spec.intermediate_accounts().split_last().unwrap();
+        assert_eq!(earlier, EXTENSION_115040225.intermediate_accounts());
+        assert_eq!(*prev, (115_040_225, EXTENSION_115040225.terminal_accounts));
+        assert!(spec
+            .verify_finalized_blockhash(EXTENSION_115046201_BLOCKHASH)
+            .is_ok());
+        assert!(spec
+            .verify_finalized_blockhash(EXTENSION_115040225_BLOCKHASH)
+            .is_err());
     }
 
     #[test]
