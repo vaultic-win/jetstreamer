@@ -1,6 +1,7 @@
 """Adapt the existing guarded startup to Foundation's sealed epoch 231 scope."""
 
 import fcntl
+from hashlib import file_digest
 import os
 from pathlib import Path
 import subprocess
@@ -36,6 +37,10 @@ FIXTURE = {"path": str(BASE / "horizon231-hourly-99811168-guard-fixture-v2/accep
            "sha256": "28b2d14d39fc93d78367240e1da17fe3e6d04bf90fe7a72a189a2bfd051b9aa3"}
 HOOK = {"path": str(BASE / "horizon230-final-tail-tokens-v1/pre-start.sh"),
         "sha256": "14c316bf3fc8ff28800c9b7bb673f42f95995a2a2b1ac0b9654c36c0a83832e0"}
+PROJECTION = {
+    "path": str(STATE / "projection-namespace-fixture.json"),
+    "sha256": "5683442e94b665a6b5e39c49328ff8f75d600d32779b02d9728a0432307fa3e4",
+}
 SEALER = {"path": str(BASE / "horizon251-published-sealer-20261118-v1/horizon251-sealer"),
           "sha256": "faf7aa8270b3472969bf394d4486cdf94445e30e4f15bc6acd38bed56880877a"}
 
@@ -54,6 +59,7 @@ def deploy_plan(ops, profile, quote, resources, remote):
             "scratch_mount_bytes": profile["scratch_tmpfs_bytes"], "snapshot_sha256": inputs["snapshot"]["sha256"],
             "worker_sha256": profile["worker"]["sha256"], "index_projection_sha256": inputs["index_projection"]["sha256"],
             "profile": SCOPE.profile, "preflight": SCOPE.preflight, "roster": quote, "fixture": FIXTURE,
+            "index_projection_namespace": PROJECTION,
             "remote_inventory": remote, "admitted": True, "complete_fleet_and_century_floor_bound": True,
             "actual_guard_and_owner_qualified": True, "publication_authorized": False,
         })
@@ -89,6 +95,15 @@ def launch(kit, quote, remote):
     node = ops.checked_image(profile["node"])
     worker = ops.checked_image(profile["worker"])
     hook = ops.checked_image(HOOK)
+    projection = ops.bound(PROJECTION)
+    projection_view = Path(profile["node_plan_inputs"]["index_projection"]["path"])
+    projection_sha = profile["node_plan_inputs"]["index_projection"]["sha256"]
+    assert projection["view"] == str(projection_view) and projection["target"] == str(projection_view.parent)
+    assert projection["fixture"]["uid"] == 1000 and projection["fixture"]["readonly"]
+    assert projection["fixture"]["sha256"] == projection_sha
+    packaged_projection = Path(projection["source"])
+    assert ops.ref(packaged_projection / projection_view.name)["sha256"] == projection_sha
+    assert ops.ref(packaged_projection / "deployment-seal-receipt.json")["sha256"] == projection["deployment_seal_sha256"]
     ops.checked_image(profile["guard"])
     assert profile["run_root"] == str(ROOT) and profile["unit"] == UNIT
     assert profile["producer_cpus"] == "48-53" and profile["guard_cpu"] == 54
@@ -106,12 +121,13 @@ def launch(kit, quote, remote):
     tokens.mkdir(mode=0o755)
     tokens.chmod(0o755)
     scratch = ROOT / "scratch"
-    bindings = " ".join(f"{row['source']}:{row['target']}" for row in profile["readonly_bindings"])
+    bindings = [f"{row['source']}:{row['target']}" for row in profile["readonly_bindings"]]
+    bindings.append(f"{packaged_projection}:{projection_view.parent}")
     properties = {
         "Type": "exec", "User": "ubuntu", "Group": "ubuntu", "UMask": "0077",
         "Restart": "no", "KillMode": "control-group", "Delegate": "no", "TimeoutStartSec": "180",
         "ProtectSystem": "strict", "ProtectHome": "read-only", "LimitCORE": "0", "NoNewPrivileges": "yes",
-        "OOMPolicy": "kill", "ReadWritePaths": str(ROOT), "BindReadOnlyPaths": bindings,
+        "OOMPolicy": "kill", "ReadWritePaths": str(ROOT), "BindReadOnlyPaths": " ".join(bindings),
         "TemporaryFileSystem": f"{scratch}:rw,nosuid,nodev,exec,noswap,size=96G,mode=0700,uid=1000,gid=1000",
         "UnsetEnvironment": "HORIZON_S3_ENDPOINT HORIZON_ACCESS_KEY_ID HORIZON_SECRET_ACCESS_KEY HORIZON_PUBLIC_BASE_URL",
         **profile["properties"],
@@ -143,6 +159,11 @@ def launch(kit, quote, remote):
             assert os.statvfs(target).f_flag & os.ST_RDONLY
             assert (identity.st_dev, identity.st_ino, identity.st_size) == tuple(
                 row["identity"][key] for key in ("device", "inode", "bytes"))
+        viewed_projection = namespace / projection_view.relative_to("/")
+        assert os.statvfs(viewed_projection).f_flag & os.ST_RDONLY
+        with viewed_projection.open("rb") as stream:
+            assert file_digest(stream, "sha256").hexdigest() == projection_sha
+            assert os.fstat(stream.fileno()).st_mode & 0o777 == 0o444
         for name in ("snapshot", "prefix_archive"):
             payload = namespace / Path(profile["node_plan_inputs"][name]["path"]).relative_to("/")
             assert os.statvfs(payload).f_flag & os.ST_RDONLY
@@ -222,7 +243,7 @@ if __name__ == "__main__":
     os.umask(0o077)
     kit = load_existing()
     assert os.environ["CODEX_THREAD_ID"] == kit.replay.THREAD
-    for source in (Path(__file__), Path(current_fit.__code__.co_filename)):
+    for source in (Path(__file__), Path(current_fit.__code__.co_filename), Path(activate_guarded.__code__.co_filename)):
         assert source.read_bytes() == git("show", f"origin/account-updates:{SOURCE / source.name}")
     installed = cadence.checked_release()
     assert f"argv[]=/usr/bin/python3 -B {installed['successor_cycle']['path']} run ;" in kit.ops.props(
