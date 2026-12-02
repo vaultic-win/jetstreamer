@@ -38,7 +38,16 @@ def ready(api, head, seal):
     epoch, = (row for row in fleet["epochs"] if row["epoch"] == 172)
     historical = REGISTRATION["historical_owner"]
     sample = publisher172()
-    need(fleet["owner"] == "/root" and epoch["inventory_state"] == "missing" and sample
+    staged = REGISTRATION.get("retained_staged")
+    if staged:
+        object_readback = epoch["staged_delivery_readback"]
+        need(epoch["inventory_state"] == "archive-only" and object_readback["etag"] == staged["etag"]
+             and object_readback["size_bytes"] == staged["bytes"]
+             and object_readback["invocation_id"] == historical["event"]["invocation"],
+             "different epoch 172 staged archive or original readback invocation")
+    else:
+        need(epoch["inventory_state"] == "missing", "different epoch 172 inventory state")
+    need(fleet["owner"] == "/root" and sample
          and sample["actor"] == historical["actor"] and sample["phase"] == "failed_drained"
          and sample["terminal"] == historical["event"]
          and all(epoch["epoch172_publication"].get(key) == value for key, value in sample.items()),

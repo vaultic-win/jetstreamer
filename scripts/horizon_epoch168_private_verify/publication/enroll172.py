@@ -29,6 +29,7 @@ OPERATOR = STATE / "admission-tools-v2"
 KEY = "publication172"
 SIZE = 114_876_760_099
 DIGEST = "277695cb2f889e4345faa671827418d3e8e654a5b711c76c23bd2d47c034c240"
+STAGED_ETAG = "e7cb2c8503992579251ac0b971eec4dc-1712"
 
 
 def config(reader_gate_retry=False):
@@ -71,6 +72,28 @@ def config(reader_gate_retry=False):
     scope = native(registration, "check-scope")
     scope.check_returncode()
     need(json.loads(scope.stdout) == evidence["preflight"], "different native epoch 172 retry scope")
+    return registration
+
+
+def retained_config():
+    previous = config(True)
+    build = immutable(STATE / "NATIVE_PUBLISHER_STAGED_RECOVERY_BUILD.json")
+    evidence = read(build)
+    operator = STATE / "admission-tools-v4"
+    seal = immutable(operator / "deployment-seal-receipt.json")
+    binary = immutable(operator / "publication")
+    owner = evidence["historical_owner"]
+    need(evidence["deployment"] == seal and evidence["artifact"] == binary
+         and not evidence["publisher_started"] and owner["phase"] == "failed_drained"
+         and read(owner["actor"])["attempt"] == owner["attempt"]
+         and read(owner["actor"])["invocation"] == owner["event"]["invocation"]
+         and read(owner["attempt"])["operator"] == previous["operator"],
+         "different qualified retained epoch 172 publisher or drained owner")
+    registration = previous | dict(operator=seal, operator_binary=binary, retry_build=build,
+                                   historical_owner=owner, retained_staged=dict(bytes=SIZE, etag=STAGED_ETAG))
+    scoped = native(registration, "check-scope")
+    scoped.check_returncode()
+    need(json.loads(scoped.stdout) == evidence["preflight"], "different retained epoch 172 publisher scope")
     return registration
 
 
@@ -161,10 +184,17 @@ def derive(current, revision, registration):
     writer = read_package(old, inherited["package"]["sha256"])
     history = json.loads(price["SOURCE.json"][0])
     retry = "historical_owner" in registration
+    retained = "retained_staged" in registration
     original = history.get(KEY)
     if retry:
-        need(original == inherited.get(KEY) == config() and "publication172_original" not in history
-             and "publication172_original" not in inherited, "different incumbent epoch 172 registration")
+        prior = config(retained)
+        need(original == inherited.get(KEY) == prior, "different incumbent epoch 172 registration")
+        if retained:
+            need(history.get("publication172_original") == inherited.get("publication172_original") == config(),
+                 "different historical epoch 172 registration")
+        else:
+            need("publication172_original" not in history and "publication172_original" not in inherited,
+                 "epoch 172 already retried")
         history["publication172_original"] = original
     else:
         need(KEY not in history and KEY not in inherited, "epoch 172 already enrolled")
@@ -202,11 +232,14 @@ def derive(current, revision, registration):
     writers = {name: item for name, item in writer.items() if name != "SHA256SUMS"}
     cycle_body = writer["status_cycle.py"][0].decode()
     member(writers, "status_cycle.py", lift(cycle_body, version, version+1) if retry else cycle(cycle_body, version))
-    cadence_body = cadence_module()
-    if retry:
+    if retained:
+        cadence_body = writer["publication172.py"][0].decode()
+    elif retry:
         cadence_body = retry_cadence(writer["publication172.py"][0].decode())
         cadence_body = once(cadence_body, "from publication172_bindings import BINARY_SHA, OPERATOR, REGISTRATION",
                             "from publication172_bindings import BINARY_SHA, OPERATOR, ORIGINAL, REGISTRATION")
+    else:
+        cadence_body = cadence_module()
     member(writers, "publication172.py", cadence_body)
     member(writers, "publication172_bindings.py", "from pathlib import Path\n"
            f"OPERATOR = Path({registration['operator_binary']['path']!r})\n"
@@ -374,6 +407,10 @@ def dispatch(registration, socket):
     need(document["schema"] == "jetstreamer-horizon-r2-inventory-v1" and not document["anomalies"]
          and (document["first_epoch"], document["last_epoch"], row["epoch"]) == (172, 172, 172),
          "inventory did not authenticate the exact publisher scope")
+    if "retained_staged" in registration:
+        need(row["state"] == "archive-only" and row["archive_length"] == SIZE
+             and row["archive_etag"] == STAGED_ETAG and row["sidecar_sha256"] is None,
+             "different authenticated staged epoch 172 object")
     inventory = save(STATE / f"R2_FRESH_{time.time_ns()}.json", document)
     release_failed_unit(current)
     admitted = native(registration, "admit", provider["path"], provider["sha256"],
@@ -452,12 +489,14 @@ if __name__ == "__main__":
     cli.add_argument("mode", choices=("check", "qualify", "issue", "dispatch", "advance"))
     cli.add_argument("proof", type=Path, nargs="?")
     cli.add_argument("--ssh-agent", type=Path)
-    cli.add_argument("--reader-gate-retry", action="store_true")
+    retry = cli.add_mutually_exclusive_group()
+    retry.add_argument("--reader-gate-retry", action="store_true")
+    retry.add_argument("--retained-staged-recovery", action="store_true")
     args = cli.parse_args()
     need(os.geteuid() == 0 and __debug__, "run as the bound campaign owner")
     os.umask(0o077)
     revision = source()
-    registration = config(args.reader_gate_retry)
+    registration = retained_config() if args.retained_staged_recovery else config(args.reader_gate_retry)
     if args.mode in ("dispatch", "advance"):
         need(args.ssh_agent is not None, "provide the repository owner's SSH agent")
         need(os.environ.get("HORIZON_S3_ENDPOINT"), "load the configured R2 environment before publisher dispatch")
