@@ -493,6 +493,23 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.assertIn(f'datetime="{landing.isoformat()}"', charts)
         self.assertNotIn('datetime="2026-11-30T14:00:00+00:00"', charts)
 
+    def test_later_phase_observation_expires_estimate_in_card_and_forecast(self):
+        elapsed_eta = (self.sample + timedelta(seconds=10)).isoformat()
+        observed = self.sample + timedelta(seconds=15)
+        lane = {"epoch": 229, "work": "Public playback", "state": "Stalled", "slot": None,
+                "phase_observed_at": observed.isoformat(), "phase_expected_seconds": 3600,
+                "phase_started_at": (self.sample - timedelta(seconds=3590)).isoformat()}
+        forecast = lane | {"eta": elapsed_eta}
+        data = {"host": "Test", "first_epoch": 229, "last_epoch": 229, "expected_lanes": 1,
+                "sampled_at": self.sample.isoformat(), "r2_pairs": [], "forecast_epochs": [forecast],
+                "disk": {"used": 100, "available": 100, "reserved": 10}}
+        revised = (observed + timedelta(minutes=30)).isoformat()
+        for lanes in ([], [lane], [forecast]):
+            with self.subTest(lanes=lanes):
+                html = RENDERER.render(data | {"lanes": lanes})
+                self.assertGreaterEqual(html.count(f'datetime="{revised}"'), 2 + bool(lanes))
+                self.assertNotIn(f'datetime="{elapsed_eta}"', html)
+
     def test_wrapper_bounds_need_exact_launch_identity(self):
         active = self.fleet["active"][0]
         first, last = 117_071_000, 117_515_824

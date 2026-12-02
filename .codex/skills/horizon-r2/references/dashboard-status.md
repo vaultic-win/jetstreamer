@@ -124,7 +124,8 @@ from the same filesystem observation. Publish the document rendered from the ser
   forecasts without calibrated coverage. When a tracked epoch's forecast is missing
   or its estimated landing time has elapsed, recalculate from the best available
   evidence. Between invocations, use retained coverage and time accounting from its
-  forecast record.
+  forecast record. Use the later of the fleet sample and the lane's phase observation
+  to decide whether the estimate has elapsed and to date a replacement estimate.
   Keep the estimate separate from the evidence for the badge. When the current slot is missing,
   estimate the position within the admitted replay bounds from the observed phase start and
   expected duration. Use the bootstrap position when phase timing is unavailable, and omit the

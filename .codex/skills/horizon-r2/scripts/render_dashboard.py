@@ -173,13 +173,17 @@ def phase_plan(lane):
     return None
 
 
+def phase_cutoff(lane, sample):
+    observed = lane.get("phase_observed_at")
+    return max(sample, stamp(observed)) if observed else sample
+
+
 def timed_phase_fraction(lane, sample):
     plan = phase_plan(lane)
     if plan is None:
         return None
     started, duration = plan
-    observed = lane.get("phase_observed_at")
-    cutoff = max(sample, stamp(observed)) if observed else sample
+    cutoff = phase_cutoff(lane, sample)
     elapsed = max(0, int((cutoff - started).total_seconds()))
     return min(Fraction(elapsed, duration), Fraction(99, 100))
 
@@ -348,15 +352,16 @@ def lane_status(lane):
 
 
 def lane_eta(lane, sample, forecast=None):
+    cutoff = phase_cutoff(lane, sample)
     if lane.get("eta"):
         landing = stamp(lane["eta"])
-        if landing > sample:
+        if landing > cutoff:
             return landing, lane.get("eta_basis") or "Accepted estimate to verified archive landing"
     phase_remaining = lane.get("estimated_remaining_seconds")
     if type(phase_remaining) is int and phase_remaining > 0:
         start = stamp(lane["phase_observed_at"]) if lane.get("phase_observed_at") else sample
         landing = start + timedelta(seconds=phase_remaining)
-        if landing > sample:
+        if landing > cutoff:
             basis = {
                 "R2 readback": "Estimated at the latest readback rate, plus one hour for playback and publication",
                 "R2 upload": "Estimated from acknowledged upload bytes and comparable readback and playback times",
@@ -366,13 +371,13 @@ def lane_eta(lane, sample, forecast=None):
         started, duration = plan
         landing = started + timedelta(seconds=duration)
         work = lane["work"].lower()
-        if landing > sample:
+        if landing > cutoff:
             return landing, f"Planning estimate from {work} start, with {relative_duration(duration)} for completion and publication"
-        return (sample + timedelta(seconds=PLANNING_WAIT_SECONDS),
+        return (cutoff + timedelta(seconds=PLANNING_WAIT_SECONDS),
                 f"Planning estimate after the {work} allowance elapsed · next check-in in 30 minutes")
     if forecast and forecast.get("eta"):
         landing = stamp(forecast["eta"])
-        if landing > sample:
+        if landing > cutoff:
             return landing, forecast.get("eta_basis") or "Accepted estimate to verified archive landing"
     fraction, _ = overall_progress(lane, sample)
     age = lane.get("lane_occupied_seconds")
@@ -395,7 +400,7 @@ def lane_eta(lane, sample, forecast=None):
             wait = PLANNING_WAIT_SECONDS
             basis += " · assumes resumption after one 30-minute check-in"
         remaining += wait
-    return sample + timedelta(seconds=remaining), basis
+    return cutoff + timedelta(seconds=remaining), basis
 
 
 def lane_card(lane, sample, status=None, estimate=None):
@@ -697,7 +702,7 @@ def render(data):
             active_lanes += 1
         cards.append(lane_card(lane, sample, status, estimate=(landing, basis)))
     for epoch, forecast in forecasts.items():
-        if epoch in landed or (forecast.get("eta") and stamp(forecast["eta"]) > sample):
+        if epoch in landed or (forecast.get("eta") and stamp(forecast["eta"]) > phase_cutoff(forecast, sample)):
             continue
         pending = {"state": "Stalled", "slot": None} | forecast
         landing, basis = lane_eta(pending, sample)
