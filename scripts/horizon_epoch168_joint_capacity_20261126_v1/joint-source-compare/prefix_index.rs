@@ -18,6 +18,10 @@ mod epoch167;
 mod epoch167_assembly;
 #[path = "../../horizon_epoch170_checkpoint_suffix/selected_prefix.rs"]
 mod epoch170;
+#[path = "../../horizon_epoch170_checkpoint_suffix/stopped_middle170.rs"]
+mod stopped_middle170;
+#[path = "../../horizon_epoch170_checkpoint_suffix/mixed_assembly170.rs"]
+mod mixed_assembly170;
 mod joint_compare;
 mod selected_prefix;
 
@@ -183,6 +187,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         [selector] if selector == "--inspect-epoch167-assembly" => epoch167_assembly::inspect(),
         [selector] if selector == "--inspect-epoch170-prefix-seam" => epoch170::inspect(),
         [selector] if selector == "--select-epoch170-prefix" => epoch170::run(),
+        [selector] if selector == "--select-epoch170-stopped-middle" => stopped_middle170::run(),
+        [mode, plan, sha] if mode == "--check-epoch170-mixed-sources" => mixed_assembly170::check(plan, sha),
+        [mode, fit, sha] if mode == "--assemble-epoch170-private" => mixed_assembly170::assemble(fit, sha),
         [selector] if selector == "--select-epoch167-prefix" => epoch167::run(),
         [selector] if selector == "--select-retry4-prefix" => selected_prefix::run(),
         [selector] if selector == "--inspect-assembly-layout" => assembly_sources::inspect_layout(),
@@ -200,7 +207,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "expected --compare-joint SHA, --select-retry4-prefix, --select-epoch167-prefix, --inspect-epoch170-prefix-seam, --select-epoch170-prefix, or --check-assembly-sources/--qualify-assembly-sources LINEAGE SHA, or --check-private-assembly-plan/--assemble-private PLAN SHA",
+            "expected --compare-joint SHA, --select-retry4-prefix, --select-epoch167-prefix, --inspect-epoch170-prefix-seam, --select-epoch170-prefix, --select-epoch170-stopped-middle, --check-epoch170-mixed-sources PLAN SHA, --assemble-epoch170-private FIT SHA, or --check-assembly-sources/--qualify-assembly-sources LINEAGE SHA, or --check-private-assembly-plan/--assemble-private PLAN SHA",
         )
         .into()),
     }
