@@ -310,10 +310,14 @@ def qualify(current, revision, registration):
     need(ready["package"] == staged_writer and ready["old_owner"] == owner and ready["fleet"] == head
          and ready[KEY] == registration and ready["protected_172_publisher"] == expected_endpoint,
          "different qualified writer registration")
+    # The retained recovery fixture re-reads the live roster before and after
+    # transferring the isolated writer lock. Preserve the production clock.
+    cutover_timeout = 270 if "retained_staged" in registration else 150
     inputs = dict(proposal=save(temp / "HANDOFF.json", ready), pre=active["new"],
-                  old_dir=str(old), new_dir=str(wnew), operation_lock=str(shared.LOCK), head=head, cutover_timeout=150)
+                  old_dir=str(old), new_dir=str(wnew), operation_lock=str(shared.LOCK), head=head,
+                  cutover_timeout=cutover_timeout)
     fixture = json.loads(subprocess.check_output([sys.executable, "-IB", str(CUTOVER_FIXTURE), "exercise", str(temp)],
-                                                  input=json.dumps(inputs), text=True, timeout=220))
+                                                  input=json.dumps(inputs), text=True, timeout=cutover_timeout + 70))
     need(fixture["exact_cli_exit"] == 0 and fixture["fixture_lock_transferred"]
          and not fixture["production_lock_transferred"] and fixture["endpoints"]["publication172"] == expected_endpoint,
          "publication enrollment did not preserve the private roster and clock")
