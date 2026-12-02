@@ -6,13 +6,16 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
 
 import capture_enrollment as capture
 import capture_enrollment_runtime as route
 from retire_released_capture import RETRY, qualified_generation, released_retry
 from private_state_receiver import receiver
 
-HERE = Path(__file__).resolve().parent
 ADAPTER = capture.ADAPTER
 need = route.need
 
