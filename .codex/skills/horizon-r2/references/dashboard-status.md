@@ -121,7 +121,12 @@ from the same filesystem observation. Publish the document rendered from the ser
   Use the documented baseline when the lane has no usable rate or comparable run.
   Show the same estimated progress and landing time, with their bases, on the lane
   card and arrival rail. Every arrival forecast shows a progress estimate, including
-  forecasts without calibrated coverage. When a tracked epoch's forecast is missing
+  forecasts without calibrated coverage. Keep accepted whole-epoch coverage in the
+  forecast when a successor starts without counters. Use that coverage to estimate
+  the new lane's progress until current coverage is available. The new lane's badge,
+  slot advance and runtime still come from its own invocation. For a running singleton
+  cohort with no marker yet, use its accepted command to identify the epoch bounds.
+  When a tracked epoch's forecast is missing
   or its estimated landing time has elapsed, recalculate from the best available
   evidence. Between invocations, use retained coverage and time accounting from its
   forecast record. Use the later of the fleet sample and the lane's phase observation

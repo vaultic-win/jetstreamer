@@ -900,8 +900,12 @@ def lane_rows(fleet, observer, sample, forecasts):
         if bounded:
             lane.update(work="Interval replay",
                         progress_first=bounded[0], progress_last=through)
-        elif active["phase"] == "replay" and "--root-checkpoint-cohort" in argv and lane["through"] == last:
-            lane.update(work="Full epoch replay", progress_first=first, progress_last=last)
+        elif (active["phase"] == "replay" and "--root-checkpoint-cohort" in argv.split()
+              and (through == last or (through is None
+                   and re.search(rf"argv\[\]=\S+ {epoch} \S+", argv)))):
+            # The accepted singleton command gives us planning bounds even
+            # when the current invocation has not emitted its first slot.
+            lane.update(work="Full epoch replay", through=last, progress_first=first, progress_last=last)
             if type(slot) is int and first - 1 <= slot <= last:
                 lane["epoch_progress"] = {
                     "replay": {"completed": slot - first + 1, "total": last - first + 1},

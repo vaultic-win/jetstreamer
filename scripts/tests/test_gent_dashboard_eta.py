@@ -596,14 +596,14 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
 
     def test_full_epoch_startup_without_a_slot_still_has_an_estimate(self):
         first, last = 271 * 432_000, 272 * 432_000 - 1
-        producer = self.producer | {"ExecStart": "--root-checkpoint-cohort"}
+        producer = self.producer | {"ExecStart": "{ argv[]=/path/node 271 /path/output --root-checkpoint-cohort }"}
         fleet = {"active": [{"epoch": 271, "phase": "replay", "producer": producer}]}
-        with patch.object(DASHBOARD, "sample_work", return_value=({"terminal_slot": last}, None)), \
+        with patch.object(DASHBOARD, "sample_work", return_value=({}, None)), \
                 patch.object(DASHBOARD, "replay_bounds", return_value=None), \
                 patch.object(DASHBOARD, "run_start", return_value=None):
             lane, = DASHBOARD.lane_rows(fleet, {}, self.sample, [])
-        self.assertEqual((lane["slot"], lane["progress_first"], lane["executing_replay"]),
-                         (None, first, False))
+        self.assertEqual((lane["slot"], lane["progress_first"], lane["progress_last"],
+                          lane["executing_replay"]), (None, first, last, False))
         html = RENDERER.lane_card(lane, self.sample)
         self.assertIn('class="state stalled">Stalled', html)
         self.assertIn("Replay estimated from the bootstrap position", html)
@@ -661,6 +661,24 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.assertIn("Zero credit assumed for replay without coverage evidence", html)
         self.assertIn("Planning estimate from a 72-hour baseline", html)
         self.assertIn("0 / 1", html)
+
+    def test_new_invocation_without_counters_uses_retained_coverage_in_both_views(self):
+        forecast = {"epoch": 271, "eta": None, "slot": 271 * 432_000 + 215_999,
+                    "slot_delta": 100, "state": "Progressing",
+                    "epoch_progress": {"replay": {"completed": 1, "total": 2},
+                                       "verification": {"completed": 0, "total": 1},
+                                       "checkpoint_based": True}}
+        lane = {"epoch": 271, "work": "Interval replay", "state": "Stalled", "slot": None}
+        html = RENDERER.render({
+            "host": "Example", "first_epoch": 270, "last_epoch": 272,
+            "expected_lanes": 1, "sampled_at": self.sample.isoformat(),
+            "r2_pairs": [], "lanes": [lane], "forecast_epochs": [forecast],
+            "disk": {"used": 1, "available": 1, "reserved": 0},
+        })
+        self.assertIn("≈45% overall (checkpoint estimate)", html)
+        self.assertIn("<span>Epoch progress</span><span>≈45%</span>", html)
+        self.assertIn("0 / 1", html)
+        self.assertNotIn("Slots advanced this sample", html)
 
     def test_forecast_between_invocations_gets_a_current_estimate(self):
         due = self.sample.isoformat()

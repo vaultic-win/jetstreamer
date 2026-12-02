@@ -691,6 +691,10 @@ def render(data):
     for lane in sorted(range_rows("lanes"), key=lambda row: row["epoch"]):
         epoch = lane["epoch"]
         forecast = forecasts.get(epoch, {})
+        if lane.get("slot") is None and not lane.get("epoch_progress") and forecast.get("epoch_progress"):
+            # Retained coverage can inform a new invocation's estimate while
+            # its current counters are missing. Its runtime and badge are live.
+            lane = lane | {"epoch_progress": forecast["epoch_progress"]}
         landing, basis = lane_eta(lane, sample, forecast)
         forecasts[epoch] = lane | {"eta": landing.isoformat(), "eta_basis": basis}
         status = lane_status(lane)
