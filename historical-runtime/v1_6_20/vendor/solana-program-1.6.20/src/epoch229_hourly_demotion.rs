@@ -26,28 +26,37 @@ pub const SEVENTH_WIRE: &[u8; 415] = include_bytes!("../../../../fixtures/epoch2
 pub const EIGHTH_SLOT: u64 = 98_957_070;
 pub const EIGHTH_WIRE: &[u8; 415] = include_bytes!("../../../../fixtures/epoch229-98957070-tx736.bin");
 
-pub const SIGNED_MESSAGES: [(u64, &[u8; 415]); 8] = [
-    (SLOT, WIRE),
-    (LATER_SLOT, LATER_WIRE),
-    (THIRD_SLOT, THIRD_WIRE),
-    (FOURTH_SLOT, FOURTH_WIRE),
-    (FIFTH_SLOT, FIFTH_WIRE),
-    (SIXTH_SLOT, SIXTH_WIRE),
-    (SEVENTH_SLOT, SEVENTH_WIRE),
-    (EIGHTH_SLOT, EIGHTH_WIRE),
+#[cfg(feature = "epoch229-bank-98965860")]
+pub const NINTH_SLOT: u64 = 98_965_860;
+#[cfg(feature = "epoch229-bank-98965860")]
+pub const NINTH_WIRE: &[u8; 625] = include_bytes!("../../../../fixtures/epoch229-98965860-tx542.bin");
+
+pub const SIGNED_MESSAGES: &[(u64, &[u8], usize)] = &[
+    (SLOT, WIRE, 3),
+    (LATER_SLOT, LATER_WIRE, 3),
+    (THIRD_SLOT, THIRD_WIRE, 3),
+    (FOURTH_SLOT, FOURTH_WIRE, 3),
+    (FIFTH_SLOT, FIFTH_WIRE, 3),
+    (SIXTH_SLOT, SIXTH_WIRE, 3),
+    (SEVENTH_SLOT, SEVENTH_WIRE, 3),
+    (EIGHTH_SLOT, EIGHTH_WIRE, 3),
+    #[cfg(feature = "epoch229-bank-98965860")]
+    (NINTH_SLOT, NINTH_WIRE, 8),
 ];
-const TOKEN_INDEX: usize = 3;
 
 mod token {
     crate::declare_id!("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
 }
 
 thread_local! {
-    static ACTIVE: Cell<*const Message> = Cell::new(ptr::null());
+    static ACTIVE: Cell<(*const Message, usize)> = Cell::new((ptr::null(), 0));
 }
 
 pub(super) fn selected(message: &Message, index: usize) -> bool {
-    index == TOKEN_INDEX && ACTIVE.with(|active| ptr::eq(active.get(), message))
+    ACTIVE.with(|active| {
+        let (selected_message, selected_index) = active.get();
+        index == selected_index && ptr::eq(selected_message, message)
+    })
 }
 
 /// The native Bank borrows this same message for lock probes, execution, writeback and unlock
@@ -59,19 +68,20 @@ pub fn with_signed_message<T>(
     message: &Message,
     commit: impl FnOnce() -> T,
 ) -> Result<T, &'static str> {
-    let expected = SIGNED_MESSAGES
+    let (expected, token_index) = SIGNED_MESSAGES
         .iter()
-        .find_map(|(signed_slot, expected)| (*signed_slot == slot).then(|| *expected))
+        .find_map(|&(signed_slot, expected, index)| (*signed_slot == slot).then(|| (expected, index)))
         .ok_or("epoch 229 hourly signed Token transaction slot differs")?;
     if wire != &expected[..]
         || message.serialize().as_slice() != &expected[MESSAGE_OFFSET..]
-        || message.account_keys.get(TOKEN_INDEX) != Some(&token::id())
-        || message.program_index(1) != Some(TOKEN_INDEX)
+        || message.account_keys.get(token_index) != Some(&token::id())
+        || message.program_index(1) != Some(token_index)
     {
         return Err("epoch 229 hourly signed Token transaction binding differs");
     }
 
-    struct Restore<'a>(&'a Cell<*const Message>, *const Message);
+    type Match = (*const Message, usize);
+    struct Restore<'a>(&'a Cell<Match>, Match);
     impl Drop for Restore<'_> {
         fn drop(&mut self) {
             self.0.set(self.1);
@@ -79,7 +89,7 @@ pub fn with_signed_message<T>(
     }
 
     Ok(ACTIVE.with(|active| {
-        let _restore = Restore(active, active.replace(message));
+        let _restore = Restore(active, active.replace((message, token_index)));
         commit()
     }))
 }

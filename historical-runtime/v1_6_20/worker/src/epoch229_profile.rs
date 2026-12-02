@@ -48,11 +48,11 @@ pub(crate) fn find_hourly_transaction(
     let mut target = None;
     for (index, (wire, transaction)) in wires.iter().zip(transactions).enumerate() {
         let signature = transaction.signatures.first().map(|signature| signature.as_ref());
-        let selected = SIGNED_MESSAGES.iter().find(|(signed_slot, expected)| {
+        let selected = SIGNED_MESSAGES.iter().find(|(signed_slot, expected, _)| {
             signature == Some(&expected[1..MESSAGE_OFFSET])
                 || (slot == *signed_slot && wire.get(MESSAGE_OFFSET..) == Some(&expected[MESSAGE_OFFSET..]))
         });
-        if let Some((signed_slot, expected)) = selected {
+        if let Some((signed_slot, expected, _)) = selected {
             if slot != *signed_slot || wire.as_slice() != &expected[..] || target.is_some() {
                 return Err("unexpected or duplicate epoch 229 hourly Token transaction".into());
             }

@@ -221,8 +221,10 @@ fn later_hourly_demotion_preserves_the_exact_signed_message_and_other_locks() {
         with_signed_message, FIFTH_SLOT, FIFTH_WIRE, FOURTH_SLOT, FOURTH_WIRE, LATER_SLOT, LATER_WIRE, SLOT, THIRD_SLOT,
         EIGHTH_SLOT, EIGHTH_WIRE, SEVENTH_SLOT, SEVENTH_WIRE, SIXTH_SLOT, SIXTH_WIRE, THIRD_WIRE,
     };
+    #[cfg(feature = "epoch229-hourly-window-98970796-bank98965860")]
+    use solana_sdk::message::epoch229_hourly_demotion::{NINTH_SLOT, NINTH_WIRE};
 
-    for &(slot, expected_wire, signature) in &[
+    let cases: &[(u64, &[u8], &str)] = &[
         (
             LATER_SLOT,
             LATER_WIRE,
@@ -258,7 +260,14 @@ fn later_hourly_demotion_preserves_the_exact_signed_message_and_other_locks() {
             EIGHTH_WIRE,
             "9RKJrx6o8uC4jsECC2VUS2UrBY6rv3WgrMiCZ59nqGCew7bkihPPKM38pQ5RTxTZFpLBZVLW1mVjUaBuLw31hbU",
         ),
-    ] {
+        #[cfg(feature = "epoch229-hourly-window-98970796-bank98965860")]
+        (
+            NINTH_SLOT,
+            NINTH_WIRE,
+            "2DMy8XEiRYfxjprU9R3PZK8ovGrJLxSgMxwMik9XgqzATZGBuFyfpz9ate8jzvxGeuZTyT8BBii23PNKE658DPiR",
+        ),
+    ];
+    for &(slot, expected_wire, signature) in cases {
         let wire = expected_wire.to_vec();
         let tx: Transaction = bincode::deserialize(&wire).unwrap();
         tx.verify().unwrap();
@@ -276,15 +285,16 @@ fn later_hourly_demotion_preserves_the_exact_signed_message_and_other_locks() {
 
         let normal = tx.message.clone();
         let before: Vec<_> = (0..normal.account_keys.len()).map(|index| normal.is_writable(index, true)).collect();
-        assert!(before[3]);
-        assert_eq!(normal.program_index(1), Some(3));
+        let token_index = if slot == 98_965_860 { 8 } else { 3 };
+        assert!(before[token_index]);
+        assert_eq!(normal.program_index(1), Some(token_index));
         with_signed_message(slot, &wire, &tx.message, || {
             for (index, was_writable) in before.iter().enumerate() {
-                assert_eq!(tx.message.is_writable(index, true), *was_writable && index != 3);
+                assert_eq!(tx.message.is_writable(index, true), *was_writable && index != token_index);
                 assert_eq!(normal.is_writable(index, true), *was_writable);
             }
         }).unwrap();
-        assert!(tx.message.is_writable(3, true));
+        assert!(tx.message.is_writable(token_index, true));
     }
 }
 
