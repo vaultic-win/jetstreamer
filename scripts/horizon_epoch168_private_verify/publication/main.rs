@@ -29,6 +29,12 @@ compile_error!("the staged reader resume requires the epoch 167 profile");
 ))]
 compile_error!("the replacement uploader requires the exact epoch 172 current-reader profile");
 
+#[cfg(all(publication_epoch172_reader_gate_v4, not(publication_epoch172_reader_gate)))]
+compile_error!("the v4 replacement requires the qualified epoch 172 reader-gate operator");
+
+#[cfg(publication_epoch172_reader_gate_v4)]
+mod retry172;
+
 #[cfg(publication_epoch167)]
 #[path = "profile167.rs"]
 mod profile;

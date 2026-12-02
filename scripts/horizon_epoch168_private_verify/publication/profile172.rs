@@ -9,8 +9,10 @@ pub(super) const ALLOCATION: &str = "publication172_allocation";
 pub(super) const STATE: &str = "epoch172-exact-publication-v1";
 #[cfg(not(publication_epoch172_reader_gate))]
 pub(super) const TOOLS: &str = "admission-tools-v2";
-#[cfg(publication_epoch172_reader_gate)]
+#[cfg(all(publication_epoch172_reader_gate, not(publication_epoch172_reader_gate_v4)))]
 pub(super) const TOOLS: &str = "admission-tools-v3";
+#[cfg(publication_epoch172_reader_gate_v4)]
+pub(super) const TOOLS: &str = "admission-tools-v4";
 pub(super) const UNIT: &str = "horizon-retained-publish-172-20261129-v1.service";
 pub(super) const GROUP: &str = "/system.slice/horizon-retained-publish-172-20261129-v1.service";
 pub(super) const ARCHIVE: &str = "/home/sol/.jetstreamer-private/epoch172-standard-lane-20261110-v1/full-metered-20261120-v1/ledger/epoch-172.jet";
@@ -33,7 +35,10 @@ const STATIC: &str = "0493af54eb5d630cdae02f5154cfc029c03343fafbc69850dacb4e3f32
 const FULL: &str = "192e5ab6ab5522380c4dac4b9a827a7692adb2bb80f7107ba5cff3a7f224a51a";
 const IID: &str = "97b0da3fc0e24c5da1cdf4b4375ffacc";
 
-#[cfg(publication_epoch172_reader_gate)]
+#[cfg(publication_epoch172_reader_gate_v4)]
+pub(super) use super::retry172::replacement_uploader;
+
+#[cfg(all(publication_epoch172_reader_gate, not(publication_epoch172_reader_gate_v4)))]
 pub(super) fn replacement_uploader() -> Result<Bound> {
     let directory = root().join("uploader-reader-gate-v1");
     let deployment = fixed(

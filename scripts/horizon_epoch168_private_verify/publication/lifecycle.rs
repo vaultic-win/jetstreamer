@@ -47,7 +47,7 @@ fn valid_iid(s: &str) -> bool {
         && s.bytes()
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
-fn terminal(iid: &str, boot: &str) -> Result<Value> {
+pub(super) fn terminal(iid: &str, boot: &str) -> Result<Value> {
     ensure!(valid_iid(iid) && valid_iid(boot), "bad native invocation");
     let output = command(&[
         "/usr/bin/journalctl",
@@ -208,17 +208,24 @@ pub(super) fn owner() -> Result<Value> {
     if let Some(ar) = latest_actor {
         let d = ar.json()?;
         let event = terminal(string(&d, "invocation")?, string(&d, "boot")?)?;
+        #[cfg(publication_epoch172_reader_gate_v4)]
+        return super::retry172::terminal_owner(&ar, &d, &event);
+        #[cfg(not(publication_epoch172_reader_gate_v4))]
         let phase = if event["id"] == GOOD {
             "awaiting_verified_receipt"
         } else {
             "failed_drained"
         };
+        #[cfg(not(publication_epoch172_reader_gate_v4))]
         return Ok(json!({"phase":phase,"actor":ar,"attempt":d["attempt"],"event":event}));
     }
     Ok(json!({"phase":"reserved","latest_admission":latest_attempt}))
 }
 
 fn can_admit(phase: &Value) -> bool {
+    #[cfg(publication_epoch172_reader_gate_v4)]
+    return phase == "failed_drained";
+    #[cfg(not(publication_epoch172_reader_gate_v4))]
     matches!(phase.as_str(), Some("reserved" | "failed_drained"))
 }
 
@@ -451,6 +458,12 @@ pub(super) fn admit(p: &Bound, inventory: &Bound, socket: &Path, reader: Option<
         bound["successor_reader"] = serde_json::to_value(reader)?;
         bound
     };
+    #[cfg(publication_epoch172_reader_gate_v4)]
+    let attempt = {
+        let mut bound = attempt;
+        bound["retry_predecessor"] = owner.clone();
+        bound
+    };
     let ad = write_once(&data().join(format!("ATTEMPT-{stamp}.json")), &attempt)?;
     Ok(
         json!({"attempt":ad,"plan":plan_ref,"quote":quote,"root_dispatch_argv":systemd_args(&ad,socket,string(&plan,"repository")?),"starts_publication":false}),
@@ -476,6 +489,17 @@ pub(super) fn enter(a: &Bound) -> Result<Value> {
                 .is_none_or(|v| v["attempt"] != serde_json::to_value(a).unwrap_or(Value::Null)),
         "spent admission"
     );
+    #[cfg(publication_epoch172_reader_gate_v4)]
+    {
+        let prior = latest("ACTOR-")?.context("missing epoch 172 retry predecessor")?;
+        let actor = prior.json()?;
+        let event = terminal(string(&actor, "invocation")?, string(&actor, "boot")?)?;
+        ensure!(
+            ad["retry_predecessor"] == super::retry172::terminal_owner(&prior, &actor, &event)?
+                && ad["retry_predecessor"]["phase"] == "failed_drained",
+            "epoch 172 predecessor changed after admission"
+        );
+    }
     let original = reference(&ad, "quote")?.json()?;
     let (disk, ram) = actual()?;
     ensure!(
@@ -710,9 +734,8 @@ mod tests {
         ] {
             assert!(!can_admit(&json!(phase)));
         }
-        for phase in ["reserved", "failed_drained"] {
-            assert!(can_admit(&json!(phase)));
-        }
+        assert!(can_admit(&json!("failed_drained")));
+        assert_eq!(can_admit(&json!("reserved")), !cfg!(publication_epoch172_reader_gate_v4));
     }
 
     #[test]
