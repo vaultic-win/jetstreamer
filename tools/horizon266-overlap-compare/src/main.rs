@@ -551,6 +551,9 @@ fn main() -> Result<()> {
             )?
         }
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
+        [command, digest] if command == "monitor-hourly231-terminal" => {
+            terminal::monitor_hourly231(digest)?
+        }
         [command, digest, destination] if command == "capture-exit" => {
             terminal::capture_exit(digest, Path::new(destination))?
         }
