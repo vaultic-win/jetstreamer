@@ -625,20 +625,27 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.assertIsNone(DASHBOARD.replay_bounds(active, self.producer | {"InvocationID": "b" * 32}, last))
 
     def test_private_window_bounds_use_the_exact_launch_profile(self):
-        first, last = 114_988_961, 115_046_201
-        profile = {"schema": "foundation-epoch266-private-window-runtime-profile-v1",
-                   "epoch": 266, "unit": self.producer["Id"], "first_slot": first, "last_slot": last}
-        launch = {"epoch": 266, "unit": self.producer["Id"], "invocation_id": self.producer["InvocationID"],
-                  "main_pid": int(self.producer["MainPID"]), "kind": "epoch266-private-hourly-window",
-                  "profile": self.seal("profile.json", profile)}
-        ref = self.seal("launch.json", launch)
-        active = {"epoch": 266, "launch_receipt": ref["path"], "launch_receipt_sha256": ref["sha256"]}
-        self.assertEqual(DASHBOARD.replay_bounds(active, self.producer, last), [first, last])
-        self.assertIsNone(DASHBOARD.replay_bounds(active, self.producer, last - 1))
-        self.assertIsNone(DASHBOARD.replay_bounds(active, self.producer | {"InvocationID": "b" * 32}, last))
-        self.seal("profile.json", profile | {"last_slot": last + 1})
-        with self.assertRaisesRegex(ValueError, "Cadence evidence changed"):
-            DASHBOARD.replay_bounds(active, self.producer, last)
+        for epoch, kind, schema, first, last in (
+            (266, "epoch266-private-hourly-window", "foundation-epoch266-private-window-runtime-profile-v1",
+             114_988_961, 115_046_201),
+            (231, "epoch231-private-hourly-checkpoint", "foundation-epoch231-hourly-runtime-profile-v1",
+             99_803_090, 99_811_168),
+        ):
+            with self.subTest(epoch=epoch):
+                profile = {"schema": schema, "epoch": epoch, "unit": self.producer["Id"],
+                           "first_slot": first, "last_slot": last}
+                launch = {"epoch": epoch, "unit": self.producer["Id"], "invocation_id": self.producer["InvocationID"],
+                          "main_pid": int(self.producer["MainPID"]), "kind": kind,
+                          "profile": self.seal("profile.json", profile)}
+                ref = self.seal("launch.json", launch)
+                active = {"epoch": epoch, "launch_receipt": ref["path"], "launch_receipt_sha256": ref["sha256"]}
+                self.assertEqual(DASHBOARD.replay_bounds(active, self.producer, last), [first, last])
+                self.assertEqual(DASHBOARD.replay_bounds(active, self.producer, None), [first, last])
+                self.assertIsNone(DASHBOARD.replay_bounds(active, self.producer, last - 1))
+                self.assertIsNone(DASHBOARD.replay_bounds(active, self.producer | {"InvocationID": "b" * 32}, last))
+                self.seal("profile.json", profile | {"last_slot": last + 1})
+                with self.assertRaisesRegex(ValueError, "Cadence evidence changed"):
+                    DASHBOARD.replay_bounds(active, self.producer, last)
 
     def test_split_227_uses_only_accepted_append_log_evidence(self):
         producer = self.producer | {"Id": DASHBOARD.SPLIT_227_UNIT, "ExecStart": "runner"}
