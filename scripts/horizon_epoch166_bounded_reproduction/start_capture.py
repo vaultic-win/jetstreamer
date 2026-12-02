@@ -1,7 +1,8 @@
 """Fund a held epoch 166 capture and release its exact invocation."""
 
-import argparse, fcntl, json, os, subprocess, sys, time
+import argparse, fcntl, json, os, runpy, subprocess, sys, time
 from pathlib import Path
+from types import SimpleNamespace
 here = Path(__file__).resolve().parent
 sys.path[:0] = [str(here), str(here.parent / "horizon_epoch170_checkpoint_suffix")]
 import capture_enrollment as cap
@@ -14,9 +15,16 @@ def cmd(*argv,**kwargs):
     return subprocess.check_output(list(map(str,argv)),text=True,**kwargs)
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--released-retry", action="store_true")
-released = parser.parse_args().released_retry
-if released:
+routes = parser.add_mutually_exclusive_group()
+routes.add_argument("--released-retry", action="store_true")
+routes.add_argument("--next-checkpoint", action="store_true")
+args = parser.parse_args()
+released, successor = args.released_retry, args.next_checkpoint
+if successor:
+    from next166_enrollment import MEMBER, operator
+    native = operator()
+    enrolled_pair = cap.parents
+elif released:
     from private_state_receiver import receiver
     native, _ = receiver()
     enrolled_pair = cap.parents
@@ -32,9 +40,20 @@ with Path("/run/horizon-epoch171-to136-g1.operation.lock").open("rb") as lock:
     timer=fleet["sole_next_timer"]
     due=cmd("/usr/bin/systemctl","show",timer,"-pNextElapseUSecRealtime","--value").strip()
     assert int(cmd("/usr/bin/date","-d",due,"+%s"))-time.time()>345
-    p=cap.quote("prestart",native,released=released)
+    if successor:
+        sealed = cap.selected(provider, MEMBER)
+        route = SimpleNamespace(**runpy.run_path(sealed["path"]))
+        evidence = route.generation()
+        unit = route.manager(route.UNIT)
+        if not unit["FragmentPath"]:
+            assert route.drained(route.UNIT, unit)
+            cmd("/usr/bin/systemctl", "link", evidence["unit_file"]["path"], timeout=20)
+    route_options = dict(released=released, successor=route if successor else None)
+    p=cap.quote("prestart",native,**route_options)
     assert p["fits"] and p["fleet"]==fleet_ref and (p["provider"], p["writer"]) == (provider, writer)
-    assert p[cap.ACCOUNT]["additional_ram"]==12<<30 and min(p["margin"].values())>0
+    assert min(p["margin"].values())>=0
+    if not successor:
+        assert p[cap.ACCOUNT]["additional_ram"]==12<<30 and min(p["margin"].values())>0
     price=save(route.STATE/"PRESTART_QUOTE.json",p)
     print(json.dumps(dict(prestart=price,margin=p["margin"])),flush=True)
     intent=save(route.INTENT,dict(schema="horizon-166-write-version-reproduction-start-intent-v1",
@@ -46,10 +65,11 @@ with Path("/run/horizon-epoch171-to136-g1.operation.lock").open("rb") as lock:
     held=save(route.STATE/"HELD_OWNER.json",actor)
     print(json.dumps(dict(held=held,iid=iid,pid=actor["producer_pid"])),flush=True)
 
-    evidence=p[cap.ACCOUNT]["evidence"]
+    evidence=p[route.ACCOUNT]["evidence"]
     guard_qa=route.read(evidence["guard_qualification"])
     guard=guard_qa["guard"]
-    plan=route.read(guard_qa["static_controls"]["positive"])
+    template = guard_qa["cases"]["exact"]["plan"] if successor else guard_qa["static_controls"]["positive"]
+    plan=route.read(template)
     plan.update(invocation_id=iid,minimum_free_bytes=actor["armed_floor"])
     plan_pin=save(route.STATE/"ACTUAL_GUARD_PLAN.json",plan)
     guard_cmd=[guard["path"],plan_pin["path"],"--plan-sha256",plan_pin["sha256"],"--self-sha256",guard["sha256"]]
@@ -83,9 +103,9 @@ with Path("/run/horizon-epoch171-to136-g1.operation.lock").open("rb") as lock:
         if not published: time.sleep(.25)
     assert published, "first native raw-floor guard did not complete"
     print(json.dumps(dict(first_guard=published)),flush=True)
-    post=cap.quote("post-guard",native,released=released)
+    post=cap.quote("post-guard",native,**route_options)
     assert post["fits"] and post["candidate"]["invocation_id"]==iid and post["fleet"]==fleet_ref
-    assert post["epoch166_write_capture_accounting"]["retained_170_replay"]==p["epoch166_write_capture_accounting"]["retained_170_replay"]
+    assert post[route.ACCOUNT]["retained_170_replay"] == p[route.ACCOUNT]["retained_170_replay"]
     newest=cap.latest_fleet()
     assert newest==fleet_ref and enrolled_pair() == (provider, writer)
     assert int(time.time())<=min(p["expires_unix_seconds"],post["expires_unix_seconds"])
