@@ -111,6 +111,7 @@ struct Config {
     overwrite_existing: bool,
     repair_orphaned_archive: bool,
     recover_staged247: bool,
+    recover_staged172: bool,
     staged_archive: Option<StagedArchivePin>,
     observer_receipt: Option<PathBuf>,
     observer_sha256: Option<String>,
@@ -272,7 +273,7 @@ fn usage() -> ! {
         "[--receipt-directory DIRECTORY] [--public-receipt-directory DIRECTORY] [--delete-local] [--part-size-mib N] ",
         "[--legacy-part-size-mib N] [--legacy-etag-only] [--overwrite-existing] ",
         "[--repair-orphaned-archive] [--recover-staged-247] ",
-        "[--staged-archive-etag ETAG --staged-archive-bytes N] ",
+        "[--staged-archive-etag ETAG --staged-archive-bytes N [--recover-staged-172]] ",
         "[--current-reader-plan FILE --current-reader-plan-sha256 HEX] ",
         "[--concurrency N] [--observer-receipt FILE] [--observer-sha256 HEX] ",
         "[--expected-controller-invocation-id ID] [--expected-producer-invocation-id ID] ",
@@ -312,6 +313,7 @@ fn parse_args() -> Result<Config> {
     let mut overwrite_existing = false;
     let mut repair_orphaned_archive = false;
     let mut recover_staged247 = false;
+    let mut recover_staged172 = false;
     let mut staged_archive_etag = None;
     let mut staged_archive_bytes = None;
     let mut observer_receipt = None;
@@ -350,6 +352,7 @@ fn parse_args() -> Result<Config> {
             "--current-reader-plan" => current_reader_plan = Some(PathBuf::from(value()?)),
             "--current-reader-plan-sha256" => current_reader_plan_sha256 = Some(value()?),
             "--recover-staged-247" => recover_staged247 = true,
+            "--recover-staged-172" => recover_staged172 = true,
             "--staged-archive-etag" => staged_archive_etag = Some(value()?),
             "--staged-archive-bytes" => {
                 staged_archive_bytes = Some(
@@ -617,6 +620,10 @@ fn parse_args() -> Result<Config> {
     };
     ensure!(!epochs.is_empty(), "no Horizon epochs selected");
     ensure!(
+        !recover_staged172 || (epochs == BTreeSet::from([172]) && staged_archive.is_some()),
+        "retained epoch 172 completion requires an explicit staged object pin"
+    );
+    ensure!(
         !matches!(command, Command::StatusPublish | Command::StatusDelete) || epochs.len() == 1,
         "status-publish and status-delete require exactly one epoch"
     );
@@ -633,6 +640,7 @@ fn parse_args() -> Result<Config> {
         overwrite_existing,
         repair_orphaned_archive,
         recover_staged247,
+        recover_staged172,
         staged_archive,
         observer_receipt,
         observer_sha256,
@@ -3325,7 +3333,12 @@ async fn sync_epoch(client: &Client, r2: &R2Config, config: &Config, epoch: u64)
     let existing = head_archive(client, &r2.bucket, &archive_key).await?;
     let existing_sidecar = remote_sidecar(client, &r2.bucket, &checksum_key).await?;
     if let Some(pin) = &config.staged_archive {
-        pin.authenticate(existing.as_ref(), existing_sidecar.is_some())?;
+        let already_committed = config.recover_staged172
+            && existing_sidecar.as_deref() == Some(local.sidecar.as_slice());
+        pin.authenticate(
+            existing.as_ref(),
+            existing_sidecar.is_some() && !already_committed,
+        )?;
         ensure!(
             local.length == pin.length,
             "local archive length differs from staged pin"
@@ -3393,15 +3406,36 @@ async fn sync_epoch(client: &Client, r2: &R2Config, config: &Config, epoch: u64)
     let reader_digest = local.sha256_hex.clone();
     let reader_length = local.length;
     let reader_retained = retained.clone();
+    let resume172 = if config.recover_staged172 {
+        let observed = existing
+            .as_ref()
+            .context("missing authenticated retained archive")?;
+        Some((
+            current_reader::RemoteObject {
+                bucket: r2.bucket.clone(),
+                key: archive_key.clone(),
+                etag: observed.etag.clone(),
+                length: observed.length,
+                sha256: local.sha256_hex.clone(),
+            },
+            public.base_url.as_str().to_owned(),
+        ))
+    } else {
+        None
+    };
     let mut reader_gate = tokio::task::spawn_blocking(move || {
-        current_reader::Gate::prepare(
-            reader_binding,
-            epoch,
-            &reader_archive,
-            reader_length,
-            &reader_digest,
-            reader_retained,
-        )
+        if let Some((object, origin)) = resume172 {
+            current_reader::Gate::resume_staged172(reader_binding, &reader_archive, object, &origin)
+        } else {
+            current_reader::Gate::prepare(
+                reader_binding,
+                epoch,
+                &reader_archive,
+                reader_length,
+                &reader_digest,
+                reader_retained,
+            )
+        }
     })
     .await??;
     let (etag, _upload_composite_sha256) = if let Some(remote) =
@@ -3487,36 +3521,38 @@ async fn sync_epoch(client: &Client, r2: &R2Config, config: &Config, epoch: u64)
         current_reader::staged247::object(&r2.bucket, &archive_key, Some(&remote))?;
     }
     let native_sha256_proven = remote.composite_sha256.is_some();
-    // Authenticate the entire object, including when native checksums are present.
-    // The 247 recovery sink also compares the ordered stream against its pinned inode.
-    let mut readback_file = reader_gate.create_readback()?;
-    read_remote_sha256_resumable(
-        client,
-        RemoteReadSpec {
-            bucket: &r2.bucket,
-            key: &archive_key,
-            etag: &etag,
-            expected_length: local.length,
-            expected_sha256: &local.sha256_hex,
-            concurrency: config.concurrency,
-        },
-        &mut readback_file,
-    )
-    .await?;
-    readback_file.sync_all()?;
-    drop(readback_file);
-    let remote_object = current_reader::RemoteObject {
-        bucket: r2.bucket.clone(),
-        key: archive_key.clone(),
-        etag: etag.clone(),
-        length: local.length,
-        sha256: local.sha256_hex.clone(),
-    };
-    let reader_gate = tokio::task::spawn_blocking(move || -> Result<_> {
-        reader_gate.verify_remote(remote_object, public.base_url.as_str())?;
-        Ok(reader_gate)
-    })
-    .await??;
+    if !config.recover_staged172 {
+        // Authenticate the entire object, including when native checksums are present.
+        // The 247 recovery sink also compares the ordered stream against its pinned inode.
+        let mut readback_file = reader_gate.create_readback()?;
+        read_remote_sha256_resumable(
+            client,
+            RemoteReadSpec {
+                bucket: &r2.bucket,
+                key: &archive_key,
+                etag: &etag,
+                expected_length: local.length,
+                expected_sha256: &local.sha256_hex,
+                concurrency: config.concurrency,
+            },
+            &mut readback_file,
+        )
+        .await?;
+        readback_file.sync_all()?;
+        drop(readback_file);
+        let remote_object = current_reader::RemoteObject {
+            bucket: r2.bucket.clone(),
+            key: archive_key.clone(),
+            etag: etag.clone(),
+            length: local.length,
+            sha256: local.sha256_hex.clone(),
+        };
+        reader_gate = tokio::task::spawn_blocking(move || -> Result<_> {
+            reader_gate.verify_remote(remote_object, public.base_url.as_str())?;
+            Ok(reader_gate)
+        })
+        .await??;
+    }
     let remote_sha256_readback = true;
     let revalidation_started = Instant::now();
     eprintln!("epoch {epoch}: local source revalidation started after remote integrity proof");
@@ -3550,6 +3586,7 @@ async fn sync_epoch(client: &Client, r2: &R2Config, config: &Config, epoch: u64)
     // canonical sidecar as meaning that the corresponding archive was fully
     // uploaded and verified by this publisher.
     match remote_sidecar(client, &r2.bucket, &checksum_key).await? {
+        Some(bytes) if config.recover_staged172 && bytes == local.sidecar => (),
         Some(_) if retained.is_some() || config.staged_archive.is_some() => {
             anyhow::bail!("staged sidecar appeared during recovery")
         }
@@ -3957,7 +3994,10 @@ async fn main() -> Result<()> {
     if env::args().nth(1).as_deref() == Some("epoch258-full-replay-prestart") {
         return fleet::replay258::prestart();
     }
-    if matches!(env::args().nth(1).as_deref(), Some("launch-epoch226-delivery" | "launch-epoch226-staged-delivery")) {
+    if matches!(
+        env::args().nth(1).as_deref(),
+        Some("launch-epoch226-delivery" | "launch-epoch226-staged-delivery")
+    ) {
         return fleet::extract226::assembly::publication::launch::run();
     }
     if env::args().nth(1).as_deref() == Some("prepare-epoch226-publication") {

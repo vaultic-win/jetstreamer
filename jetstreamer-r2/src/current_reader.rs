@@ -22,6 +22,8 @@ use std::{
 mod operator_equivalence205;
 #[path = "current_reader/recovery205.rs"]
 pub mod recovery205;
+#[path = "current_reader/staged172.rs"]
+mod staged172;
 
 // Conservative closure: changes to any reader crate, workspace resolution,
 // vendored dependency, build input or compiler configuration require qualification.
