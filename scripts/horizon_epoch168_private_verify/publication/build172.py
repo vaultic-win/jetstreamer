@@ -69,7 +69,7 @@ def worker(ticket):
     subprocess.run(["/usr/bin/sha256sum", "--quiet", "-c", TOOLCHAIN["path"]], check=True)
     env = dict(os.environ, TMPDIR="/tmp", HORIZON172_PUBLICATION_PINS=booking["inputs"]["pins"]["path"])
     command = [COMPILER, "@" + ARGS["path"], "--check-cfg",
-               "cfg(publication_epoch167,publication_epoch167_resume,publication_epoch172,publication_epoch172_current_reader)",
+               "cfg(publication_epoch167,publication_epoch167_resume,publication_epoch172,publication_epoch172_current_reader,publication_epoch172_reader_gate,publication_epoch172_reader_gate_v4)",
                "--check-cfg", "cfg(test)"]
     for name in booking["inputs"]["cfg"]:
         command.extend(("--cfg", name))
