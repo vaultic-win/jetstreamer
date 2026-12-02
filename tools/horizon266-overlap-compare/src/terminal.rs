@@ -1,5 +1,6 @@
 use super::*;
 mod exit;
+mod hourly231;
 mod hourly271;
 mod predecessor;
 mod window230;
@@ -806,6 +807,10 @@ fn persist_package(staging: tempfile::TempDir, destination: &Path, parent: &Path
     drop(staging);
     File::open(parent)?.sync_all()?;
     Ok(())
+}
+
+pub(super) fn monitor_hourly231(launch_sha: &str) -> Result<Value> {
+    hourly231::monitor(launch_sha)
 }
 
 pub(super) fn capture_exit(launch_sha: &str, destination: &Path) -> Result<Value> {
