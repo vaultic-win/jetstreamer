@@ -5,7 +5,7 @@ use std::os::unix::fs::OpenOptionsExt;
 pub(super) const EPOCH: u64 = 146;
 pub(super) const ALLOCATION: &str = "publication146_allocation";
 pub(super) const STATE: &str = "epoch146-exact-publication-20261202-v1";
-pub(super) const TOOLS: &str = "admission-tools-v3";
+pub(super) const TOOLS: &str = "admission-tools-v4";
 pub(super) const UNIT: &str = "horizon-retained-publish-146-20261202-v1.service";
 pub(super) const GROUP: &str = "/system.slice/horizon-retained-publish-146-20261202-v1.service";
 pub(super) const ARCHIVE: &str = "/home/sol/.jetstreamer-private/epoch146-standard-lane-20261122-v1/full-local-v1/ledger/epoch-146.jet";
@@ -21,10 +21,10 @@ pub(super) const RECONCILED: &str =
 const LOCAL: &str =
     "epoch146-full-local-admission-20261126-v1/current-reader-plugin-v1/LOCAL_PLUGIN_COMPLETE.json";
 const TERMINAL: &str = "epoch146-full-local-admission-20261126-v1/FULL146_STATUS_TERMINAL.json";
-const UPLOADER_SHA: &str = "22fef9e995e07a5ba087a45d73195f3573390c999815e52beb013ae720380c01";
-const UPLOADER_SEAL: &str = "46b163d28d365c6bfbe01efab42856c13a3265fb5a01f07f2c2ab9eb2fad9e30";
-const RESULT: &str = "5c1acd6b359e2153ae7b4e058056fc854573352dd3e05ce3fee671ccf31eb38c";
-const UPLOADER_SOURCE: &str = "58b1588a87cf7bd2af64ca2fe26ccb0bde8d49b4";
+const UPLOADER_SHA: &str = "c44f6b435fc5b16dcd8a36700f88b80a984fcf9f139043347f49d3cce2278705";
+const UPLOADER_SEAL: &str = "5d8fc9d6bda19a59a018e068081e185cd3902889a450a2ea5c544172bf4d95a9";
+const RESULT: &str = "592f43b4231445691e5009c5a17d32b6858c97e159e2f05342219c95451abfe9";
+const UPLOADER_SOURCE: &str = "882b86fef5a542377a19285b6ce49bb754eebeaa";
 const READER_SOURCE: &str = "35844779b046c2287edc90c0f60a72b2704d1573";
 
 fn success(v: &Value) -> bool {
@@ -32,7 +32,7 @@ fn success(v: &Value) -> bool {
 }
 
 pub(super) fn replacement_uploader() -> Result<Bound> {
-    let directory = root().join("uploader-v3");
+    let directory = root().join("uploader-v4");
     let seal = fixed(
         directory.join("deployment-seal-receipt.json"),
         UPLOADER_SEAL,
@@ -41,7 +41,7 @@ pub(super) fn replacement_uploader() -> Result<Bound> {
     let qualified = fixed(directory.join("LINK_RESULT.json"), RESULT).json()?;
     let exit = fixed(
         directory.join("UPLOADER_RETRY_EXIT.json"),
-        "17d7a3a2ac2d12d588dc2022f1a479cdfb8790a2d4ce6720c069fc5e934b024c",
+        "28a246375c7c02827156cc4b96a3b3bc127c91f9a0ff9f96a3b01a22b1990320",
     )
     .json()?;
     let uploader = fixed(directory.join("jetstreamer-r2"), UPLOADER_SHA);
