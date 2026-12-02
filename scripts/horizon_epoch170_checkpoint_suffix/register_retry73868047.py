@@ -134,11 +134,6 @@ def qualify(revision):
     head=reference(max(receiver.ROOT.parent.glob("root*/ROOT_COMPLETE_OPERATIONAL_FLEET.json"),
                     key=lambda path:path.stat().st_mtime_ns))
     observed=focused(HERE/"fixture_retry73868047.py","--fleet",head["path"])
-    handoff=focused(writer.DESTINATION/"status_cycle.py","--check-v178-handoff",head["path"],head["sha256"])
-    need(handoff["old_owner"]==writer.OWNER and handoff["package"]==published("writer")
-         and handoff[price.READY]==receiver.SCOPE and handoff[receiver.PREFIX+"_retry_drain"]==receiver.DRAIN
-         and handoff["terminal_private_invocations"][price.UNIT]==receiver.IID
-         and price.UNIT not in handoff["protected_private_assignments"],"different V178 handoff")
     operator=runpy.run_path(str(DESTINATIONS["operator"]/"bounded_successor.py"))
     scope,pin=operator["static"]()
     need(pin==receiver.SCOPE and operator["compare"]()==scope["retained_comparison"],
@@ -151,6 +146,11 @@ def qualify(revision):
     held=focused(HERE/"retry73868047_price_fixture.py")
     need(held["held_full_cap_bytes"] == 8 << 30 and not held["native_operations"],"unqualified held gate")
     subprocess.run([sys.executable,"-IB",str(HERE/"test_retry73868047_writer.py")],check=True)
+    handoff=focused(writer.DESTINATION/"status_cycle.py","--check-v178-handoff",head["path"],head["sha256"])
+    need(handoff["old_owner"]==writer.OWNER and handoff["package"]==published("writer")
+         and handoff[price.READY]==receiver.SCOPE and handoff[receiver.PREFIX+"_retry_drain"]==receiver.DRAIN
+         and handoff["terminal_private_invocations"][price.UNIT]==receiver.IID
+         and price.UNIT not in handoff["protected_private_assignments"],"different V178 handoff")
     plan=save(Path("/tmp/PROPOSED.json"),handoff)
     cutover=focused(HERE/"fixture_writer_cutover.py","exercise","/tmp",input_document=dict(
         proposal=plan,pre=read(writer.OWNER)["new"],old_dir=str(writer.PARENT),new_dir=str(writer.DESTINATION),
