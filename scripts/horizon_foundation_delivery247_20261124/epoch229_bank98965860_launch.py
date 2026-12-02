@@ -15,6 +15,7 @@ import time
 BASE = Path("/var/lib/jetstreamer")
 STATE = BASE / "horizon229-98965860-repair-production-v1"
 RELEASE = BASE / "horizon229-98965860-repair-fleet-v1/acceptance.json"
+QUOTE_RELEASE = BASE / "horizon229-98965860-repair-quote-v2/acceptance.json"
 SCOPE = {
     "path": str(BASE / "horizon229-98965860-repair-scope-v1/scope.json"),
     "sha256": "f3515d7ec55c6e2e070eb422a3fa20a2df7ff69fd1d6a9569528fcab7c252b1d",
@@ -323,10 +324,16 @@ def launch(roster_image):
         assert profile["inputs"] == source["inputs"] and profile["node"] == source["node"]
         for row in profile["inputs"]:
             assert shared.stamp(Path(row["source"]["path"]).stat()) == row["stamp"]
-        release = shared.read(shared.ref(RELEASE))
+        release_ref = shared.ref(RELEASE)
+        release = shared.read(release_ref)
         assert release["schema"] == "foundation-epoch229-bank98965860-fleet-release-v1"
-        assert release["scope"] == SCOPE and release["roster"] == shared.ref(roster_image)
-        assert release["launcher"] == shared.ref(Path(__file__)) and not release["publication_authorized"]
+        assert release["scope"] == SCOPE and not release["publication_authorized"]
+        quote_release_ref = shared.ref(QUOTE_RELEASE)
+        quote_release = shared.read(quote_release_ref)
+        assert quote_release["schema"] == "foundation-epoch229-bank98965860-quote-release-v1"
+        assert quote_release["fleet_release"] == release_ref
+        assert quote_release["roster"] == shared.ref(roster_image)
+        assert quote_release["launcher"] == shared.ref(Path(__file__))
         assert release["cycle"] == shared.ref(Path(release["cycle"]["path"]))
         assert release["cycle"]["path"] + " run ;" in shared.props(CYCLE + ".service", "ExecStart")["ExecStart"]
         assert shared.props(CYCLE + ".timer", "ActiveState,Unit") == {"ActiveState": "active", "Unit": CYCLE + ".service"}
@@ -352,7 +359,8 @@ def launch(roster_image):
         floor = quote["minimum_free_bytes"]
         admission = shared.document(STATE / "admission.json", {
             "schema": "foundation-epoch229-hourly-demotion-admission-v1", "epoch": 229, "profile": profile_ref,
-            "roster": fit, "launcher": release["launcher"], "admitted": True, "publication_authorized": False,
+            "roster": fit, "launcher": quote_release["launcher"], "quote_release": quote_release_ref,
+            "admitted": True, "publication_authorized": False,
         })
         runner_plan = shared.document(STATE / "runner-plan.json", {
             "schema": "foundation-epoch229-home-scratch-startup-v1", "unit": UNIT, "run_root": str(ROOT),

@@ -598,7 +598,13 @@ fn require_bank98965860_repair(scope: &Value) -> Result<()> {
         "predecessor_verification": packet["verified_predecessor"],
     }))?;
     let failed = binding(&packet["failed_invocation"])?.sealed()?;
-    let witness = binding(&packet["linked_finalized_vote_witness"])?.sealed()?;
+    let original_witness = binding(&packet["linked_finalized_vote_witness"])?;
+    let witness = Bound::new(
+        "/var/lib/jetstreamer/horizon229-98965860-repair-source-v1/signed-witness.json",
+        original_witness.sha256,
+    )
+    .sealed()
+    .context("read the sealed copy of the epoch 229 signed vote witness")?;
     let startup = binding(&scope["production_runner_scope_qualification"])?.sealed()?;
     ensure!(
         failed["invocation_id"] == "571ca4e457cd4be7a71018e1e0ce072b"
