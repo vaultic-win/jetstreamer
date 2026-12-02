@@ -1,5 +1,6 @@
 """Check the exact epoch 166 successor mounts under the replay user."""
 
+import argparse
 import json
 import os
 from pathlib import Path
@@ -9,7 +10,8 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from next166_bootstrap import COMPLETED, STAGING
+from next166_bootstrap import COMPLETED, SCOPES, STAGING
+import following166_capacity as following
 from next166_capacity import NEXT_UNIT, checked_source
 from capture_enrollment_runtime import RUNTIME, document, need, read, selected
 from following_prepare import git, save
@@ -54,18 +56,19 @@ def identity(path):
             stat.S_IFMT(metadata.st_mode)]
 
 
-def preflight():
+def preflight(*, state=STATE, guard_path=GUARD, completed=COMPLETED, staging=STAGING,
+              source_reader=checked_source, unit_name=NEXT_UNIT):
     workspace = Path(__file__).resolve().parents[2]
     revision = git(workspace, "rev-parse", "HEAD").decode().strip()
     git(workspace, "merge-base", "--is-ancestor", revision, "origin/account-updates")
     member = Path(__file__).resolve()
     need(git(workspace, "show", f"{revision}:{member.relative_to(workspace)}") == member.read_bytes(),
          "different published mount preflight")
-    root_pin, root = document(STATE / "SUCCESSOR_ROOT.json")
-    guard_pin, guard = document(GUARD)
-    boot_pin, boot = document(COMPLETED)
-    source, _, bootstrap = checked_source()
-    snapshot = STAGING / Path(bootstrap["name"]).name
+    root_pin, root = document(state / "SUCCESSOR_ROOT.json")
+    guard_pin, guard = document(guard_path)
+    boot_pin, boot = document(completed)
+    source, _, bootstrap = source_reader()
+    snapshot = staging / Path(bootstrap["name"]).name
     quote = read(boot["booking"])
     info = snapshot.stat()
     need(guard["root"] == root_pin and guard["inputs"] == root["input_deployment"]
@@ -75,7 +78,7 @@ def preflight():
          and (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_uid) ==
          tuple(boot["snapshot"][key] for key in ("device", "inode", "size", "mtime_ns", "uid")),
          "successor mounts are missing the sealed guard or authenticated bootstrap")
-    unit = selected(root["input_deployment"], NEXT_UNIT)
+    unit = selected(root["input_deployment"], unit_name)
     text = Path(unit["path"]).read_text()
     properties = {}
     binds = {}
@@ -110,7 +113,7 @@ def preflight():
     need(checked["mounts"] == expected
          and all(identity(Path(original)) == expected[projected] for projected, original in binds.items()),
          "mount sources changed during namespace preflight")
-    return save(STATE / f"NAMESPACE_{stamp}.json", dict(
+    return save(state / f"NAMESPACE_{stamp}.json", dict(
         root=root_pin, guard=guard_pin, source=source, bootstrap=boot_pin, unit=unit, probe=probe,
         revision=revision, read_only_mounts=checked, replay_started=False,
     ))
@@ -119,4 +122,15 @@ def preflight():
 if __name__ == "__main__":
     need(os.geteuid() == 0 and __debug__, "use the successor namespace operator")
     os.umask(0o077)
-    print(json.dumps(preflight(), sort_keys=True))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bootstrap-slot", type=int, choices=SCOPES, default=72_004_310)
+    slot = parser.parse_args().bootstrap_slot
+    if slot == following.BOOT:
+        scope = SCOPES[slot]
+        state = RUNTIME / "epoch166-from-72010490-20261202-v1"
+        guard = RUNTIME / "epoch166-from-72010490-guard-20261202-v1/GUARD_QUALIFIED.json"
+        result = preflight(state=state, guard_path=guard, completed=scope.state / "BOOTSTRAP_RESTORED.json",
+                           staging=scope.staging, source_reader=following.checked_source, unit_name=following.UNIT)
+    else:
+        result = preflight()
+    print(json.dumps(result, sort_keys=True))
