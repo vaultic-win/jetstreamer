@@ -385,10 +385,15 @@ pub(super) fn drained_sample(n: &mut Native, fleet: &Value) -> Result<Option<Val
         "epoch 258 sampled delivery differs from its launch binding"
     );
     for field in ["Id", "InvocationID", "ActiveState", "SubState", "MainPID",
-                  "ControlGroup", "NRestarts", "ExecStart"] {
+                  "ControlGroup", "NRestarts"] {
         ensure!(row["unit"][field] == launch["owner"][field],
             "epoch 258 sampled delivery changed {field}");
     }
+    ensure!(
+        live::command_identity(text(&row["unit"], "ExecStart")?)?
+            == live::command_identity(text(&launch["owner"], "ExecStart")?)?,
+        "epoch 258 sampled delivery changed ExecStart"
+    );
     ensure!(
         row["unit"]["LoadState"] == "loaded" && row["unit"]["ActiveState"] == "active"
             && row["unit"]["SubState"] == "running",
