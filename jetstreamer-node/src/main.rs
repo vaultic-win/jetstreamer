@@ -90,6 +90,8 @@ compile_error!("epoch 140 suffix recording must use its dedicated build");
 mod epoch140_suffix_recording;
 #[cfg(feature = "epoch143-hourly-continuation-diagnostic")]
 mod epoch143_hourly_continuation;
+#[cfg(feature = "epoch169-v1-5-8-bridge-73184041")]
+mod epoch169_bridge;
 #[cfg(feature = "epoch169-signed-final-tail")]
 mod epoch169_signed_tail;
 #[cfg(feature = "epoch170-signed-final-tail")]
@@ -12954,6 +12956,8 @@ async fn run_geyser_replay(
                     let initialization = epoch228_demotion::bind_initialization(initialization)?;
                     #[cfg(called_program_demotion_replay)]
                     let initialization = called_program_demotion::bind_initialization(initialization)?;
+                    #[cfg(feature = "epoch169-v1-5-8-bridge-73184041")]
+                    let initialization = epoch169_bridge::bind_initialization(initialization)?;
                     let spawn = historical::WorkerSpawn {
                         executable,
                         initialization,
@@ -14393,14 +14397,18 @@ async fn run_geyser_replay(
         )?;
         return Ok(ReplayRunOutcome::Paused(report));
     }
+    let bootstrap_handoff_archive_sha256 = bootstrap_handoff_manifest
+        .map(|manifest| manifest.archive_sha256)
+        .or_else(|| checkpoint_restart.map(|prefix| prefix.snapshot_sha256()));
+    #[cfg(feature = "epoch169-v1-5-8-bridge-73184041")]
+    let bootstrap_handoff_archive_sha256 =
+        bootstrap_handoff_archive_sha256.or_else(|| Some(epoch169_bridge::snapshot_digest()));
     Ok(ReplayRunOutcome::Completed(Box::new(ReplayRunResult {
         execution,
         carried_state,
         historical_evidence,
         historical_worker_executable_sha256: worker_executable_sha256,
-        bootstrap_handoff_archive_sha256: bootstrap_handoff_manifest
-            .map(|manifest| manifest.archive_sha256)
-            .or_else(|| checkpoint_restart.map(|prefix| prefix.snapshot_sha256())),
+        bootstrap_handoff_archive_sha256,
         checkpoint_snapshot,
     })))
 }
@@ -21115,8 +21123,15 @@ async fn main() {
             exit(2);
         }
     };
+    #[cfg(all(
+        feature = "epoch169-v1-5-8-diagnostic",
+        not(feature = "epoch169-v1-5-8-bridge-73184041")
+    ))]
+    let private_epoch169_validator = validate_epoch169_diagnostic_launch;
+    #[cfg(feature = "epoch169-v1-5-8-bridge-73184041")]
+    let private_epoch169_validator = epoch169_bridge::validate_launch;
     #[cfg(feature = "epoch169-v1-5-8-diagnostic")]
-    if let Err(error) = validate_epoch169_diagnostic_launch(
+    if let Err(error) = private_epoch169_validator(
         qualification,
         env_truthy("JETSTREAMER_ALLOW_CANDIDATE_RUNTIME"),
         root_checkpoint_cohort

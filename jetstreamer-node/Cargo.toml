@@ -15,6 +15,7 @@ default = []
 epoch136-actual-input-diagnostic = []
 # Source-status differential only. Ordinary epoch 169 remains on v1.5.6.
 epoch169-v1-5-8-diagnostic = []
+epoch169-v1-5-8-bridge-73184041 = ["epoch169-v1-5-8-diagnostic"]
 # Private final suffix bound to the retained epoch 169 cut and a finalized vote.
 epoch169-signed-final-tail = []
 # Private final suffix bound to the retained epoch 170 retry and a finalized vote.
