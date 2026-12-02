@@ -222,6 +222,25 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.assertIn('class="state stalled">Stalled', html)
         self.assertGreater(RENDERER.lane_eta(lane, self.sample)[0], self.sample)
 
+    def test_pending_lane_replaces_elapsed_estimates_in_card_and_forecast(self):
+        expired = "2026-11-30T14:00:00Z"
+        lane = {"epoch": 229, "work": "Checkpoint handoff", "state": "Stalled",
+                "slot": None, "eta": expired, "phase_observed_at": expired,
+                "estimated_remaining_seconds": 900}
+        landing, basis = RENDERER.lane_eta(lane, self.sample)
+        self.assertGreater(landing, self.sample)
+        self.assertIn("Planning estimate", basis)
+        html = RENDERER.render({
+            "host": "Test", "first_epoch": 229, "last_epoch": 229, "expected_lanes": 1,
+            "sampled_at": self.sample.isoformat(), "r2_pairs": [], "lanes": [lane],
+            "forecast_epochs": [{"epoch": 229, "eta": expired}],
+            "disk": {"used": 100, "available": 100, "reserved": 10},
+        })
+        charts, card = html.rsplit("<article", 1)
+        self.assertIn(f'datetime="{landing.isoformat()}"', card.split("</article>", 1)[0])
+        self.assertIn(f'datetime="{landing.isoformat()}"', charts)
+        self.assertNotIn('datetime="2026-11-30T14:00:00+00:00"', charts)
+
     def test_wrapper_bounds_need_exact_launch_identity(self):
         active = self.fleet["active"][0]
         first, last = 117_071_000, 117_515_824

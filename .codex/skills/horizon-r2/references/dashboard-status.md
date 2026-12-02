@@ -96,8 +96,8 @@ from the same filesystem observation. Publish the document rendered from the ser
   remaining phases, then a planning estimate based on recorded progress or a comparable run.
   Use the documented baseline when the lane has no usable rate or comparable run. Show the
   basis for the estimate. Use the same estimate for the lane card and forecast, with
-  its basis on the card and arrival rail. A missing or null forecast ETA for a tracked lane
-  uses the lane's best available estimate.
+  its basis on the card and arrival rail. When a tracked lane's forecast is missing or
+  its estimated landing time has elapsed, recalculate from the best available lane evidence.
   Keep the estimate separate from the evidence for the badge. When the current slot is missing
   and the admitted replay start is known, show its bootstrap position as an approximate slot,
   with the source in its label. Otherwise omit the slot row. Include running verification and

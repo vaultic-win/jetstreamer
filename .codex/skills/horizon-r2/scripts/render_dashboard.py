@@ -261,14 +261,18 @@ def lane_status(lane):
 
 def lane_eta(lane, sample):
     if lane.get("eta"):
-        return stamp(lane["eta"]), "Accepted estimate to verified archive landing"
+        landing = stamp(lane["eta"])
+        if landing > sample:
+            return landing, "Accepted estimate to verified archive landing"
     phase_remaining = lane.get("estimated_remaining_seconds")
     if type(phase_remaining) is int and phase_remaining > 0:
         start = stamp(lane["phase_observed_at"]) if lane.get("phase_observed_at") else sample
-        basis = ("Estimated at the latest readback rate, plus one hour for playback and publication"
-                 if lane.get("work") == "R2 readback"
-                 else "Estimated at the latest slot rate, with time added for verification")
-        return start + timedelta(seconds=phase_remaining), basis
+        landing = start + timedelta(seconds=phase_remaining)
+        if landing > sample:
+            basis = ("Estimated at the latest readback rate, plus one hour for playback and publication"
+                     if lane.get("work") == "R2 readback"
+                     else "Estimated at the latest slot rate, with time added for verification")
+            return landing, basis
     replay, _ = estimate_phase(lane, "replay")
     verification, _ = estimate_phase(lane, "verification")
     phases = measured_phases(lane)
@@ -577,8 +581,10 @@ def render(data):
     for lane in sorted(range_rows("lanes"), key=lambda row: row["epoch"]):
         epoch = lane["epoch"]
         forecast = forecasts.get(epoch, {})
-        if not lane.get("eta") and forecast:
-            landing = stamp(forecast["eta"])
+        accepted_lane_eta = lane.get("eta") and stamp(lane["eta"]) > sample
+        forecast_eta = stamp(forecast["eta"]) if forecast else None
+        if not accepted_lane_eta and forecast_eta is not None and forecast_eta > sample:
+            landing = forecast_eta
             basis = forecast.get("eta_basis") or "Accepted estimate to verified archive landing"
         else:
             landing, basis = lane_eta(lane, sample)
