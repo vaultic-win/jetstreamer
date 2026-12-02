@@ -190,9 +190,10 @@ def native_assignments(fleet):
 def ready(api, head, seal):
     owner, inherited, fleet = map(checked, (OWNER, READY, head))
     old, current = Path(PACKAGE["path"]).parent, api["CURRENT"].parent
+    vacant = capture.observe(head)
     need(head == capture.latest_fleet() and owner["ready"] == READY and inherited["package"] == PACKAGE
          and owner["new"]["program"] == str(old / "status_cycle.py") and not owner["producer_mutations"]
-         and capture.observe(head)["phase"] == "vacant", "different incumbent writer, fleet or capture vacancy")
+         and vacant["phase"] == "vacant", "different incumbent writer, fleet or capture vacancy")
     inventory = checked(fleet["authenticated_inventory"])
     row, = [item for item in inventory["entries"] if item["epoch"] == 166]
     need(fleet["all_active_status_reports_authenticated_readback"] and row["state"] == "missing",
@@ -205,7 +206,7 @@ def ready(api, head, seal):
               and Path(value["path"]).parent == old}}
     return inherited | copies | dict(package=seal, old_owner=OWNER, fleet=head, config=config, timer=timer,
         completed_sample=sample, sixteenth162_recovery_clock=recovery,
-        epoch166_capture_observer=bound(current / "{ADAPTER}"),
+        epoch166_capture_observer=bound(current / "{ADAPTER}"), epoch166_capture_initial_vacancy=vacant,
         protected_private_assignments=active, terminal_private_invocations=closed,
         epoch167_assembly_owner=assembly.owner_binding(), protected_167_publisher=adopt167_169.current(fleet),
         protected_172_publisher=publisher172())
@@ -327,11 +328,15 @@ def quote(stage_name, operator=None):
         route.OPERATOR = operator
         writer_adapter = selected(ready["package"], ADAPTER)
         provider_adapter = selected(provider, ADAPTER)
+        evidence = generation()
+        vacant = fleet.get(route.FIELD)
+        if vacant is None and ready["fleet"] == fleet_ref:
+            vacant = ready.get("epoch166_capture_initial_vacancy")
         need(ready["epoch166_capture_observer"] == writer_adapter
              and writer_adapter["sha256"] == provider_adapter["sha256"] == sha256(adapter(operator)).hexdigest()
-             and fleet.get(route.FIELD, {}).get("phase") == "vacant",
+             and vacant and vacant["phase"] == "vacant" and vacant["unit"]["Id"] == UNIT
+             and vacant["evidence"] == evidence and not vacant["actor"],
              "capture capacity and cadence have not jointly accepted the vacant route")
-        evidence = generation()
         actor = native(stage_name, fleet_ref)
     whole, disk = census(pair)
     need(whole["fleet"] == fleet_ref and 0 <= time.time() - whole["recorded_unix_seconds"] <= 90,
