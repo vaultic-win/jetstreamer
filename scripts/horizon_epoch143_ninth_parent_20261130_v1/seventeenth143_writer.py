@@ -26,6 +26,15 @@ def advance(source):
 def reader(body, contract):
     need(sha256(body).hexdigest() == READER_SHA, "different sixteenth cadence reader")
     source = advance(body.decode())
+    # The predecessor observer has an invocation-specific retry adapter.
+    # This new interval uses ordinary custody checks for its own held owner.
+    for before, after in (
+        ("from seventeenth143_abort_observer import observe_retry, status_actor\n", ""),
+        ("observe_retry(context, PROFILE)", "observe(context, PROFILE)"),
+        ("status_actor(row[ACTOR_FIELD], PROFILE, row.get(PROGRESS_FIELD))", "checked(row[ACTOR_FIELD])"),
+        ("status_actor(row['held_owner'], PROFILE, row.get('first_progress'))", "checked(row['held_owner'])"),
+    ):
+        source = one(source, before, after)
     old_contract = read(intake.ACTOR)["contract"]
     for before, after in (
         ("Bank 61,869,844", f"Bank {FIRST - 1:,}"),
