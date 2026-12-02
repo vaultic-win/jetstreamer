@@ -2,6 +2,7 @@
 
 import argparse
 import fcntl
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -32,10 +33,30 @@ def command(*argv, timeout=20):
 
 
 def checked(path):
+    if path.parent == tail.RECEIPTS and re.fullmatch(r"sample-[0-9a-f]{32}\.json", path.name):
+        return guard_receipt(path)
     st = path.lstat()
     need(path.resolve(strict=True) == path and stat.S_ISREG(st.st_mode) and st.st_uid == 0
          and st.st_nlink == 1 and not st.st_mode & 0o222, "unsealed evidence " + str(path))
     return reference(path)
+
+
+def guard_receipt(path):
+    def identity(info):
+        return (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid, info.st_nlink,
+                info.st_size, info.st_ctime_ns, info.st_mtime_ns)
+
+    need(path.parent == tail.RECEIPTS and re.fullmatch(r"sample-[0-9a-f]{32}\.json", path.name)
+         and path.resolve(strict=True) == path, "foreign native guard observation")
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        before = os.fstat(stream.fileno())
+        need(stat.S_ISREG(before.st_mode) and (before.st_uid, before.st_gid, before.st_nlink) == (0, 0, 1)
+             and stat.S_IMODE(before.st_mode) in (0o400, 0o600) and 0 < before.st_size <= (1 << 16),
+             "invalid native guard observation custody")
+        raw = stream.read((1 << 16) + 1)
+        need(len(raw) == before.st_size and identity(before) == identity(os.fstat(stream.fileno()))
+             == identity(path.lstat()), "native guard observation changed during capture")
+    return dict(path=str(path), sha256=sha256(raw).hexdigest())
 
 
 def active_receipt(path):
