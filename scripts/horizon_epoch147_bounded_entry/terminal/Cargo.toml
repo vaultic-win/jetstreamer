@@ -6,6 +6,9 @@ publish = false
 
 [workspace]
 
+[features]
+second-hourly = []
+
 [dependencies]
 anyhow = "1"
 libc = "0.2"

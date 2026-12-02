@@ -14,28 +14,22 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-const PRODUCER: &str = "horizon-qualify-147-first-hourly-20261201-v1.service";
-const INVOCATION: &str = "89b66cce46fb48019916f1929ff32e1e";
-const PRODUCER_PID: &str = "2281431";
-const GUARD: &str = "horizon-guard-147-first-hourly-20261201-v1.service";
-const TIMER: &str = "horizon-guard-147-first-hourly-20261201-v1.timer";
-const TIMER_INVOCATION: &str = "58a76270b26f4d3eb99c09a1d021a7f8";
+#[cfg(not(feature = "second-hourly"))]
+#[path = "first_hourly.rs"]
+mod scope;
+#[cfg(feature = "second-hourly")]
+#[path = "second_hourly.rs"]
+mod scope;
+use scope::*;
+
 const BOOT_ID: &str = "763ea84ca81f4dddad364b1ea2ba36dd";
 const SUCCESS: &str = "7ad2d189f7e94e70a38c781354912448";
 const FAILURE: &str = "98e322203f7a4ed290d09fe03c09fe15";
 const SUBDIR: &str = "scripts/horizon_epoch147_bounded_entry";
-const BASE: &str =
-    "/var/lib/jetstreamer/horizon_runtime_data/epoch147-second-hourly-input-20261202-v1";
-const ARCHIVE: &str = "/home/sol/.jetstreamer-private/epoch147-production-20261201-v1/run-v1/output/epoch-147.diagnostic.jet";
-const BOOTSTRAP: u64 = 63_503_456;
-const FIRST: u64 = 63_504_000;
-const LAST: u64 = 63_515_794;
 const WORKER_SHA: &str = "3ea95997d956de6a8c7fa431e679d496a5d3c31e15f8a104a8ddb0086646ea3d";
 const VERIFIER: &str = "/var/lib/jetstreamer/horizon_runtime_data/epoch159-standard-producer-preflight-20261123-v1/qualification-verifier-v4/tools/jetstreamer-qualification-verify";
 const VERIFIER_SHA: &str = "7e9af2fbf6b5c49c9ed855a0ae24cf780794e16e77ce6fdf6719557c0ab9df60";
 const VERIFIER_SEAL_SHA: &str = "fa3e60f549890de167867947a2f9f0b9af22ffd20c9e920c32508b752fb52cd4";
-const SOURCE_SHA: &str = "d2cf44a1586ec22bc6c3a1dfd90888e629c6532019e6fff99e05f95491dbd212";
-const BOOTSTRAP_SHA: &str = "70f6eb81a3b2b55c2b5ebd26ff374a10b0842eccbc709f649d045f15112ea85a";
 const LOCK: &str = "/run/horizon-epoch171-to136-g1.operation.lock";
 const RUNTIME: u64 = 360;
 const MIB: u64 = 1 << 20;
@@ -345,6 +339,8 @@ fn repository(repo: &Path, revision: &str) -> Result<()> {
     ])?;
     for path in [
         format!("{SUBDIR}/successor_inputs.py"),
+        format!("{SUBDIR}/{INPUTS}"),
+        format!("{SUBDIR}/terminal/{SCOPE}"),
         format!("{SUBDIR}/successor_intake.py"),
         format!("{SUBDIR}/terminal/main.rs"),
         "scripts/horizon_epoch143_sixth_parent_20261130_v1/sixth143_inputs.py".into(),
@@ -363,7 +359,7 @@ fn producer_inputs(repo: &Path, mode: &str) -> Result<Value> {
     json_output(
         Command::new("/usr/bin/python3")
             .arg("-IB")
-            .arg(repo.join(SUBDIR).join("successor_inputs.py"))
+            .arg(repo.join(SUBDIR).join(INPUTS))
             .arg(mode),
     )
 }
@@ -484,7 +480,7 @@ fn accept(base: &Path, terminal: &Value, root: &Path, verifier: &Value) -> Resul
             && intent["verifier"] == *verifier
             && unit
                 == format!(
-                    "horizon-validate-147-first-hourly-{}.service",
+                    "horizon-validate-147-{WINDOW}-{}.service",
                     root.file_name().unwrap().to_string_lossy()
                 )
             && intent["command"] == json!(reader_command(root, unit))
@@ -535,7 +531,7 @@ fn accept(base: &Path, terminal: &Value, root: &Path, verifier: &Value) -> Resul
     save(
         &base.join("PREFIX_ACCEPTED.json"),
         &json!({
-            "schema":"horizon-147-first-hourly-independent-prefix-acceptance-v1", "epoch":147,
+            "schema":format!("horizon-147-{WINDOW}-independent-prefix-acceptance-v1"), "epoch":147,
             "producer_invocation_id":INVOCATION, "terminal_slot":LAST,
             "terminal":terminal, "archive":closure["terminal"]["archive"], "segment_manifest":closure["terminal"]["manifest"],
             "reader":verifier, "reader_exit":event, "reader_drained":true,
@@ -571,12 +567,15 @@ fn read_prefix(repo: &Path, base: &Path, event: &Value, verifier: &Value) -> Res
             return accept(base, &closure, &directory, verifier);
         }
     }
-    let prepared = json_output(
-        Command::new("/usr/bin/python3")
-            .arg("-IB")
-            .arg(repo.join(SUBDIR).join("successor_intake.py"))
-            .arg("prefix-quote"),
-    )?;
+    let mut command = Command::new("/usr/bin/python3");
+    command
+        .arg("-IB")
+        .arg(repo.join(SUBDIR).join("successor_intake.py"))
+        .arg("prefix-quote");
+    if cfg!(feature = "second-hourly") {
+        command.arg("--third-hourly");
+    }
+    let prepared = json_output(&mut command)?;
     let quote = &prepared["quote"];
     ensure!(
         quote["fits"] == true
@@ -599,7 +598,7 @@ fn read_prefix(repo: &Path, base: &Path, event: &Value, verifier: &Value) -> Res
             .mode(0o400)
             .open(path)?;
     }
-    let unit = format!("horizon-validate-147-first-hourly-{stamp}.service");
+    let unit = format!("horizon-validate-147-{WINDOW}-{stamp}.service");
     let argv = reader_command(&root, &unit);
     let roster = save(&root.join("ROSTER.json"), &prepared["roster"])?;
     save(
@@ -647,7 +646,10 @@ fn main() -> Result<()> {
         "unexpected campaign state root"
     );
     pinned(&base.join("SOURCE.json"), SOURCE_SHA)?;
-    pinned(&base.join("BOOTSTRAP_ACCEPTED.json"), BOOTSTRAP_SHA)?;
+    pinned(
+        &Path::new(BOOTSTRAP_BASE).join("BOOTSTRAP_ACCEPTED.json"),
+        BOOTSTRAP_SHA,
+    )?;
     let verifier = pinned(Path::new(VERIFIER), VERIFIER_SHA)?;
     pinned(
         &Path::new(VERIFIER).with_file_name("deployment-seal-receipt.json"),
