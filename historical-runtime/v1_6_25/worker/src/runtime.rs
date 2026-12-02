@@ -94,6 +94,7 @@ const EPOCH227_DIAGNOSTIC_END_EXCLUSIVE: u64 = 98_091_123;
 const EPOCH227_CHECKPOINT_END_EXCLUSIVE: u64 = 98_095_760;
 const EPOCH227_EXTENSION_END_EXCLUSIVE: u64 = 98_103_493;
 const EPOCH227_NEXT_END_EXCLUSIVE: u64 = 98_111_186;
+const EPOCH227_FOLLOWING_END_EXCLUSIVE: u64 = 98_118_329;
 const EPOCH227_QUALIFICATION_END_EXCLUSIVE: u64 = 98_496_000;
 #[cfg(any(
     all(
@@ -105,6 +106,14 @@ const EPOCH227_QUALIFICATION_END_EXCLUSIVE: u64 = 98_496_000;
         any(
             feature = "epoch227-v1-6-25-checkpoint-98095759",
             feature = "epoch227-v1-6-25-checkpoint-98103492"
+        )
+    ),
+    all(
+        feature = "epoch227-v1-6-25-checkpoint-98118328",
+        any(
+            feature = "epoch227-v1-6-25-checkpoint-98095759",
+            feature = "epoch227-v1-6-25-checkpoint-98103492",
+            feature = "epoch227-v1-6-25-checkpoint-98111185"
         )
     )
 ))]
@@ -1134,6 +1143,8 @@ fn effective_max_supported_entry_slot_exclusive() -> u64 {
         EPOCH227_EXTENSION_END_EXCLUSIVE
     } else if cfg!(feature = "epoch227-v1-6-25-checkpoint-98111185") {
         EPOCH227_NEXT_END_EXCLUSIVE
+    } else if cfg!(feature = "epoch227-v1-6-25-checkpoint-98118328") {
+        EPOCH227_FOLLOWING_END_EXCLUSIVE
     } else if cfg!(feature = "epoch227-v1-6-25-qualification") {
         EPOCH227_QUALIFICATION_END_EXCLUSIVE
     } else if cfg!(feature = "epoch223-fee-load-warmup-diagnostic") {
@@ -2197,6 +2208,8 @@ mod tests {
                 98_103_493
             } else if cfg!(feature = "epoch227-v1-6-25-checkpoint-98111185") {
                 98_111_186
+            } else if cfg!(feature = "epoch227-v1-6-25-checkpoint-98118328") {
+                98_118_329
             } else if cfg!(feature = "epoch227-v1-6-25-qualification") {
                 EPOCH227_QUALIFICATION_END_EXCLUSIVE
             } else if cfg!(feature = "epoch223-fee-load-warmup-diagnostic") {
@@ -2234,6 +2247,14 @@ mod tests {
         assert!(validate_candidate_entry_slot(98_103_493).is_ok());
         assert!(validate_candidate_entry_slot(98_111_185).is_ok());
         assert!(validate_candidate_entry_slot(98_111_186).is_err());
+    }
+
+    #[cfg(feature = "epoch227-v1-6-25-checkpoint-98118328")]
+    #[test]
+    fn epoch227_following_window_accepts_only_through_its_pinned_end() {
+        assert!(validate_candidate_entry_slot(98_111_186).is_ok());
+        assert!(validate_candidate_entry_slot(98_118_328).is_ok());
+        assert!(validate_candidate_entry_slot(98_118_329).is_err());
     }
 
     #[cfg(any(
