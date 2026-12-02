@@ -512,6 +512,11 @@ fn main() -> Result<()> {
         [command, digest] if command == "compare-229-signed-retained-overlap" => {
             epoch229_signed_overlap::compare(digest)?
         }
+        [command, terminal, old_vote, new_vote]
+            if command == "compare-229-98962939-second-repair-overlap" =>
+        {
+            epoch229_signed_overlap::compare_second_repair(terminal, old_vote, new_vote)?
+        }
         [command] if command == "retained" => {
             let old = retained()?;
             json!({
