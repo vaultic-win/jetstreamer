@@ -11,6 +11,7 @@ mod delivery252;
 mod delivery258;
 mod delivery260;
 mod delivery262;
+mod delivery263;
 mod delivery271;
 mod focused;
 mod holding296;
@@ -220,6 +221,7 @@ enum Quote {
     Delivery261(Bound),
     Delivery260(Bound),
     Delivery262(Bound),
+    Delivery263(Value),
     Delivery271(Value),
     Delivery258(Bound, delivery258::Route),
     Bootstrap263(Bound),
@@ -1042,6 +1044,7 @@ fn live_delivery(n: &mut Native, epoch: u64, successor: bool, route_258: deliver
         261 => (UPLOAD_261, Bound::new(CLAIM_261.0, CLAIM_261.1)),
         260 => (delivery260::UNIT, delivery260::claim()?),
         262 => (delivery262::UNIT, delivery262::claim()?),
+        263 => (delivery263::UNIT, delivery263::claim()?),
         271 => (delivery271::UNIT, delivery271::claim()?),
         _ => bail!("unsupported current-reader delivery epoch {epoch}"),
     };
@@ -1050,6 +1053,7 @@ fn live_delivery(n: &mut Native, epoch: u64, successor: bool, route_258: deliver
         258 => (delivery258::CPUS, delivery258::MEMORY),
         260 => (delivery260::CPUS, delivery260::MEMORY),
         262 => (delivery262::CPUS, delivery262::MEMORY),
+        263 => (delivery263::CPUS, delivery263::MEMORY),
         271 => (delivery271::CPUS, delivery271::MEMORY),
         _ => ("24-31", UPLOAD_261_MEMORY),
     };
@@ -1077,7 +1081,7 @@ fn live_delivery(n: &mut Native, epoch: u64, successor: bool, route_258: deliver
     let ticks = process_ticks(pid)?;
     let command = text(&owner, "ExecStart")?;
     let expected_command = text(&claim, "expected_exec_start")?;
-    let command_matches = if staged_226 || epoch == 271 || (epoch == 258 && route_258 != delivery258::Route::Initial) {
+    let command_matches = if staged_226 || matches!(epoch, 263 | 271) || (epoch == 258 && route_258 != delivery258::Route::Initial) {
         delivery226::same_live_command(command, expected_command)?
     } else {
         command == expected_command
@@ -1095,6 +1099,7 @@ fn live_delivery(n: &mut Native, epoch: u64, successor: bool, route_258: deliver
                 258 => delivery258::booked(&booking, &booked_fit, &launch, route_258)?,
                 260 => delivery260::booked(&booking, &booked_fit, &launch)?,
                 262 => delivery262::booked(&booking, &booked_fit, &launch)?,
+                263 => delivery263::booked(&booking, &booked_fit, &launch)?,
                 271 => delivery271::booked(&booking, &booked_fit, &launch)?,
                 _ => {
                     booking["staging_copy_required"] == false
@@ -1141,6 +1146,9 @@ fn live_delivery(n: &mut Native, epoch: u64, successor: bool, route_258: deliver
                 "epoch {epoch} delivery changed {field}"
             );
         }
+    }
+    if epoch == 263 {
+        delivery263::active_mount(pid, &booking)?;
     }
     if epoch == 271 {
         delivery271::active_mount(pid, &booking)?;
@@ -2691,6 +2699,11 @@ fn measure(
         _ => None,
     };
     let mut active_deliveries = BTreeMap::new();
+    let delivery_263 = matches!(&quote, Some(Quote::Delivery263(_)));
+    if before.contains(delivery263::UNIT) {
+        ensure!(!delivery_263 && !before.contains(replay263::UNIT), "epoch 263 delivery overlaps another owner");
+        active_deliveries.insert(263, live_delivery(n, 263, false, route_258)?);
+    }
     let delivery_271 = matches!(&quote, Some(Quote::Delivery271(_)));
     if before.contains(delivery271::UNIT) {
         ensure!(!delivery_271 && extraction_271.is_none(), "epoch 271 delivery already owns its archive");
@@ -2750,7 +2763,7 @@ fn measure(
         Some(Quote::Delivery260(_) | Quote::Holding260(..)) => 260,
         Some(Quote::Delivery262(_)) => 262,
         Some(Quote::Delivery271(_)) => 271,
-        Some(Quote::Bootstrap263(_) | Quote::Restore263(_)) => 263,
+        Some(Quote::Bootstrap263(_) | Quote::Restore263(_) | Quote::Delivery263(_)) => 263,
         Some(Quote::AdjacentIntake230(_) | Quote::SuccessorIntake230(_) | Quote::FollowingIntake230(_) | Quote::FollowingPoh230(_) | Quote::ClosedPoh230(_)) => 230,
         Some(Quote::NextIntake266(_) | Quote::SuccessorIntake266(_) | Quote::FollowingIntake266(_) | Quote::HourlyIntake266(..) | Quote::NextWindow266Preview(_) | Quote::Extension266Preview(_) | Quote::VerifyBridge266(_) | Quote::VerifyExtension266(_) | Quote::VerifyNextExtension266(_) | Quote::VerifySuccessorOverlap266(_) | Quote::VerifyOverlap115028054(_) | Quote::VerifyOverlap115034707(_) | Quote::VerifyOverlap115040225(_) | Quote::VerifyOverlap115046201(_)) => 266,
         Some(Quote::Replay296(_)) => 296,
@@ -3216,6 +3229,7 @@ fn measure(
         260 => RESTORE_260.cpus,
         263 if matches!(&quote, Some(Quote::FullReplay(_))) => restore263::CPUS,
         263 if matches!(&quote, Some(Quote::Restore263(_))) => restore263::CPUS,
+        263 if delivery_263 => delivery263::CPUS,
         263 => BOOTSTRAP_263_CPU,
         266 if verify_266_overlap => window266_next::OVERLAP_CPU,
         266 if next_266 => NEXT_266_CPU,
@@ -3252,6 +3266,7 @@ fn measure(
     let delivery_226_exclusive = units::parse_cpu_list(delivery226::EXCLUSIVE)?;
     let delivery_260_exclusive = units::parse_cpu_list(delivery260::EXCLUSIVE)?;
     let delivery_262_exclusive = units::parse_cpu_list(delivery262::EXCLUSIVE)?;
+    let delivery_263_exclusive = units::parse_cpu_list(delivery263::EXCLUSIVE)?;
     let delivery_271_exclusive = units::parse_cpu_list(delivery271::EXCLUSIVE)?;
     let delivery_258_exclusive = units::parse_cpu_list(delivery258::EXCLUSIVE)?;
     let holding_exclusive = units::parse_cpu_list(holding288::EXCLUSIVE)?;
@@ -3306,6 +3321,10 @@ fn measure(
         Some(Quote::Delivery262(_)) => {
             replay296::verify_cpu_group(delivery262::CPUS, &delivery_262_exclusive)?;
             &delivery_262_exclusive
+        }
+        Some(Quote::Delivery263(_)) => {
+            replay296::verify_cpu_group(delivery263::CPUS, &delivery_263_exclusive)?;
+            &delivery_263_exclusive
         }
         Some(Quote::Delivery271(_)) => {
             replay296::verify_cpu_group(delivery271::CPUS, &delivery_271_exclusive)?;
@@ -3521,6 +3540,11 @@ fn measure(
                 exclusive.is_disjoint(&delivery_262_exclusive),
                 "epoch {epoch} overlaps epoch 262 upload physical cores"
             );
+        }
+        if *delivery_epoch == 263 {
+            replay296::verify_cpu_group(delivery263::CPUS, &delivery_263_exclusive)?;
+            ensure!(exclusive.is_disjoint(&delivery_263_exclusive),
+                "epoch {epoch} overlaps epoch 263 upload physical cores");
         }
         if *delivery_epoch == 271 {
             replay296::verify_cpu_group(delivery271::CPUS, &delivery_271_exclusive)?;
@@ -3910,6 +3934,7 @@ fn measure(
     let delivery_260_disk = active_deliveries.get(&260).map_or(0, |_| delivery260::RECEIPTS);
     let delivery_261_disk = active_deliveries.get(&261).map_or(0, |_| UPLOAD_261_DISK);
     let delivery_262_disk = active_deliveries.get(&262).map_or(0, |_| delivery262::RECEIPTS);
+    let delivery_263_disk = active_deliveries.get(&263).map_or(0, |_| delivery263::RECEIPTS);
     let delivery_271_disk = active_deliveries.get(&271).map_or(0, |_| delivery271::RECEIPTS);
     let replay_disk = live_replays
         .values()
@@ -3953,7 +3978,7 @@ fn measure(
             capacity::add(
                 capacity::add(
                     capacity::add(capacity::add(delivery_226_disk, delivery_252_disk)?, delivery_258_disk)?,
-                    capacity::add(capacity::add(delivery_260_disk, delivery_271_disk)?, capacity::add(delivery_261_disk, delivery_262_disk)?)?,
+                    capacity::add(capacity::add(delivery_260_disk, delivery_271_disk)?, capacity::add(delivery_261_disk, capacity::add(delivery_262_disk, delivery_263_disk)?)?)?,
                 )?,
                 capacity::add(
                     capacity::add(capacity::add(replay_disk, restore_266_disk)?, overlap_266_disk)?,
@@ -4010,6 +4035,7 @@ fn measure(
         ),
         Some(Quote::Delivery260(_)) => (delivery260::RECEIPTS, delivery260::MEMORY),
         Some(Quote::Delivery262(_)) => (delivery262::RECEIPTS, delivery262::MEMORY),
+        Some(Quote::Delivery263(_)) => (delivery263::RECEIPTS, delivery263::MEMORY),
         Some(Quote::Delivery271(_)) => (delivery271::RECEIPTS, delivery271::MEMORY),
         Some(Quote::Delivery258(..)) => (delivery258::RECEIPTS, delivery258::MEMORY),
         Some(Quote::NextIntake266(_)) => (
@@ -4169,6 +4195,7 @@ fn measure(
         "active_delivery_252_disk_bytes":delivery_252_disk,"active_delivery_261_disk_bytes":delivery_261_disk,
         "active_delivery_260_disk_bytes":delivery_260_disk,
         "active_delivery_262_disk_bytes":delivery_262_disk,
+        "active_delivery_263_disk_bytes":delivery_263_disk,
         "active_delivery_271_disk_bytes":delivery_271_disk,
         "active_holding_226_disk_bytes":holding_226_disk,
         "active_holding_260_disk_bytes":holding_260_disk,
@@ -4259,6 +4286,7 @@ fn measure(
         260 => "foundation-epoch260-native-restore-roster-binding-v1",
         263 if matches!(&quote, Some(Quote::FullReplay(_))) => replay263::ROSTER_SCHEMA,
         263 if matches!(&quote, Some(Quote::Restore263(_))) => restore263::SCHEMA,
+        263 if delivery_263 => delivery263::SCHEMA,
         263 => "foundation-epoch263-bootstrap-intake-roster-binding-v1",
         261 => "foundation-epoch261-delivery-roster-binding-v1",
         266 if matches!(&quote, Some(Quote::SuccessorIntake266(_))) =>
@@ -4356,6 +4384,7 @@ fn measure(
         "active_delivery_261_claim":active_deliveries.get(&261).map(|(claim, _, _, _)| claim),
         "active_delivery_260_claim":active_deliveries.get(&260).map(|(claim, _, _, _)| claim),
         "active_delivery_262_claim":active_deliveries.get(&262).map(|(claim, _, _, _)| claim),
+        "active_delivery_263_claim":active_deliveries.get(&263).map(|(claim, _, _, _)| claim),
         "active_replay_262_registration":live_replays.get(&262).map(|replay| &replay.reference),
         "active_replay_296_registration":live_replays.get(&296).map(|replay| &replay.reference)});
     if let Some(replay) = live_replays.get(&227) {
@@ -4381,6 +4410,10 @@ fn measure(
     }
     if let Some(Quote::Delivery258(handoff, route)) = &quote {
         evidence["delivery_quote"] = delivery258::quote(handoff, *route)?;
+    }
+    if let Some(Quote::Delivery263(prepared)) = &quote {
+        ensure!(&delivery263::prepare(n)? == prepared, "epoch 263 delivery inputs changed during fit");
+        evidence["delivery_quote"] = prepared.clone();
     }
     if let Some(Quote::Delivery271(prepared)) = &quote {
         ensure!(&delivery271::prepare(n)? == prepared, "epoch 271 delivery inputs changed during fit");
@@ -5098,6 +5131,12 @@ pub fn run() -> Result<()> {
         return boundary263::run();
     }
     let event271 = root == Path::new(delivery271::EVENT);
+    if root == Path::new(delivery263::CHECK_VIEW) {
+        let sha = args.next().context("missing epoch 263 booking digest")?;
+        ensure!(args.next().is_none() && unsafe { libc::geteuid() } == 0,
+            "invalid epoch 263 prestart arguments");
+        return delivery263::check_view(sha.to_str().context("invalid booking digest")?);
+    }
     if root == Path::new(delivery271::CHECK_VIEW) {
         let sha = args.next().context("missing epoch 271 booking digest")?;
         ensure!(args.next().is_none() && unsafe { libc::geteuid() } == 0,
@@ -5135,9 +5174,11 @@ pub fn run() -> Result<()> {
     } else {
         None
     };
+    let delivery263_start = command.as_deref().is_some_and(|flag| flag == delivery263::START);
     let delivery271_start = command.as_deref().is_some_and(|flag| flag == delivery271::START);
     let controller_unit = match command.as_deref() {
         None => None,
+        Some(flag) if flag == delivery263::QUOTE || flag == delivery263::START => None,
         Some(flag) if flag == delivery271::FLAG || flag == delivery271::START => None,
         Some(flag) if flag.to_str().and_then(checkpoint227::by_flag).is_some() => None,
         Some(flag) if flag == CENSUS_FLAG || flag == verification227::DISPATCH || flag == verification227::next::DISPATCH || flag == verification227::PENDING => None,
@@ -5330,6 +5371,23 @@ pub fn run() -> Result<()> {
         counter: 0,
         deadline: Some(capacity::add(mono()?, if qualify_restore263 { 90_000_000 } else { 60_000_000 })?),
     };
+    if delivery263_start {
+        let attempt = (|| {
+            let scope = delivery263::prepare(&mut native)?;
+            let roster = measure(&mut native, None, Some(Quote::Delivery263(scope)))?;
+            let fit = save_json(&native.root, "roster.json", &roster)?;
+            let claim = delivery263::dispatch(&mut native, &fit)?;
+            Ok::<_, anyhow::Error>(json!({"fit":fit,"claim":claim}))
+        })();
+        match attempt {
+            Ok(receipt) => println!("{receipt}"),
+            Err(error) => {
+                save_json(&native.root, "delivery-dispatch-failure.json", &json!({"error":format!("{error:#}")}))?;
+                return Err(error);
+            }
+        }
+        return Ok(());
+    }
     if delivery271_start {
         let attempt = (|| {
             let inventory = delivery271::preflight(&mut native)?;
@@ -5459,6 +5517,8 @@ pub fn run() -> Result<()> {
         }
         Some(flag) if flag == "--delivery262-quote" => delivery262::handoff()
             .and_then(|proof| measure(&mut native, None, Some(Quote::Delivery262(proof)))),
+        Some(flag) if flag == delivery263::QUOTE => delivery263::prepare(&mut native)
+            .and_then(|scope| measure(&mut native, None, Some(Quote::Delivery263(scope)))),
         Some(flag) if flag == delivery271::FLAG => delivery271::prepare(&mut native)
             .and_then(|scope| measure(&mut native, None, Some(Quote::Delivery271(scope)))),
         Some(flag) if matches!(flag.to_str(), Some("--delivery258-quote" | "--delivery258-recovery-quote" | "--delivery258-current-recovery-quote")) => {

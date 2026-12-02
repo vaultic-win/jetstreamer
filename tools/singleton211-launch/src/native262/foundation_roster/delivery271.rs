@@ -18,13 +18,13 @@ const VIEW: &str = "/var/lib/jetstreamer/horizon271-current-reader-delivery-v1/v
 const VIEW_ARCHIVE: &str =
     "/var/lib/jetstreamer/horizon271-current-reader-delivery-v1/view/epoch-271.jet";
 const PLAYBACK: &str = "/var/lib/jetstreamer/horizon271-current-reader-plan-v1/playback";
-const AUTH: &str = "--property=EnvironmentFile=/etc/jetstreamer/horizon-r2-upload.env";
+pub(super) const AUTH: &str = "--property=EnvironmentFile=/etc/jetstreamer/horizon-r2-upload.env";
 const PREPARATION: &str = "/var/lib/jetstreamer/horizon271-current-reader-plan-v1/preparation.json";
 const READER_PLAN: &str = "/var/lib/jetstreamer/horizon271-current-reader-plan-v1/reader-plan.json";
 const EXTRACTION: &str = "/var/lib/jetstreamer/horizon271-extraction-production-v1/completion.json";
 const ARCHIVE: &str =
     "/home/ubuntu/.jetstreamer-private/qualification-271-v1814-tail-v3/output/epoch-271.jet";
-const UPLOADER: (&str, &str) = (
+pub(super) const UPLOADER: (&str, &str) = (
     "/home/sol/.jetstreamer-private/horizon-r2-reader-example-equivalence-v1/jetstreamer-r2",
     "0e707d8da4d33f006d6be030eb4733331b10b631b217e68473700ec8d7ae732b",
 );
@@ -136,13 +136,17 @@ fn uploader_argv(plan: &Bound) -> Vec<String> {
 }
 
 fn inventory_missing(inventory: &Value) -> bool {
+    inventory_missing_for(inventory, 271)
+}
+
+pub(super) fn inventory_missing_for(inventory: &Value, epoch: u64) -> bool {
     inventory["schema"] == "jetstreamer-horizon-r2-inventory-v1"
-        && inventory["first_epoch"] == 271
-        && inventory["last_epoch"] == 271
+        && inventory["first_epoch"] == epoch
+        && inventory["last_epoch"] == epoch
         && inventory["requested_epochs"] == 1
         && inventory["anomalies"] == 0
         && inventory["entries"].as_array().is_some_and(|entries| {
-            matches!(entries.as_slice(), [entry] if entry["epoch"] == 271
+            matches!(entries.as_slice(), [entry] if entry["epoch"] == epoch
                 && entry["state"] == "missing"
                 && entry["archive_etag"].is_null()
                 && entry["sidecar_sha256"].is_null())
@@ -175,7 +179,7 @@ pub(super) fn booked(booking: &Value, fit: &Value, launch: &Value) -> Result<boo
         && launch["argv"] == booking["argv"])
 }
 
-fn validate_mount(process: &Path, source: &Path, target: &Path) -> Result<()> {
+pub(super) fn validate_mount(process: &Path, source: &Path, target: &Path) -> Result<()> {
     let source = fs::metadata(source)?;
     let mounted = fs::symlink_metadata(process.join("root").join(target.strip_prefix("/")?))?;
     let mounts = fs::read_to_string(process.join("mountinfo"))?;
@@ -189,7 +193,7 @@ fn validate_mount(process: &Path, source: &Path, target: &Path) -> Result<()> {
                         .next()
                         .is_some_and(|flags| flags.split(',').any(|flag| flag == "ro"))
             }),
-        "epoch 271 uploader is outside its admitted read-only archive view"
+        "uploader is outside its admitted read-only archive view"
     );
     Ok(())
 }
@@ -244,7 +248,7 @@ pub(super) fn check_view(sha256: &str) -> Result<()> {
     Ok(())
 }
 
-fn ssh_agent(n: &mut Native) -> Result<String> {
+pub(super) fn ssh_agent(n: &mut Native) -> Result<String> {
     let usable = |n: &mut Native, path: &Path| -> Result<String> {
         let info = fs::symlink_metadata(path)?;
         ensure!(
@@ -293,11 +297,17 @@ pub(super) fn preflight(n: &mut Native) -> Result<Bound> {
         "foundation-publication-cadence-v222.service",
         "ExecStart,ActiveState,Job",
     )?;
+    let command = text(&cadence, "ExecStart")?;
     ensure!(
         cadence["ActiveState"] == "inactive"
             && cadence["Job"] == ""
-            && text(&cadence, "ExecStart")?
-                .contains("/cycle-epoch271-ordinary-delivery-v2.py run ;"),
+            && (command.contains("/cycle-epoch271-ordinary-delivery-v2.py run ;")
+                || cycle_matches(command, "cycle-epoch227-98118328-v1.py",
+                    "/var/lib/jetstreamer/horizon227-checkpoint-98118328-cadence-v1/acceptance.json",
+                    "foundation-epoch227-98118328-cadence-v1")?
+                || cycle_matches(command, "cycle-epoch263-ordinary-delivery-v1.py",
+                    "/var/lib/jetstreamer/horizon263-ordinary-delivery-cadence-v1/acceptance.json",
+                    "foundation-epoch263-ordinary-delivery-cadence-v1")?),
         "epoch 271 delivery needs its installed fleet observer cadence"
     );
     ssh_agent(n)?;
@@ -335,7 +345,18 @@ pub(super) fn preflight(n: &mut Native) -> Result<Bound> {
     save_json(&n.root, "launch-inventory.json", &inventory)
 }
 
-fn git_write_paths(n: &mut Native, plan: &Bound) -> Result<BTreeSet<String>> {
+pub(super) fn cycle_matches(command: &str, cycle: &str, release: &str, schema: &str) -> Result<bool> {
+    let path = Path::new("/var/lib/jetstreamer/horizon-seven-publication-controller-v222").join(cycle);
+    if !command.contains(&format!(" {} run ;", path.display())) {
+        return Ok(false);
+    }
+    let receipt = Bound::new(release, hash(Path::new(release))?).sealed()?;
+    let reference = binding(&receipt["cycle"])?;
+    reference.bytes(true)?;
+    Ok(receipt["schema"] == schema && reference.path == path && receipt["publication_authorized"] == false)
+}
+
+pub(super) fn git_write_paths(n: &mut Native, plan: &Bound) -> Result<BTreeSet<String>> {
     let plan = plan.sealed()?;
     let home = Path::new("/home/ubuntu");
     let repository = text(&plan, "repository")?;
@@ -376,7 +397,7 @@ fn git_write_paths(n: &mut Native, plan: &Bound) -> Result<BTreeSet<String>> {
     Ok(writable)
 }
 
-fn recheck_fit(n: &mut Native, fit: &Value) -> Result<()> {
+pub(super) fn recheck_fit(n: &mut Native, fit: &Value) -> Result<()> {
     let owners = fit["owners"]
         .as_object()
         .context("epoch 271 complete owners")?;
@@ -384,7 +405,7 @@ fn recheck_fit(n: &mut Native, fit: &Value) -> Result<()> {
         fresh(num(fit, "recorded_unix_seconds")?, now()?, 60).is_ok()
             && latest_completion()? == binding(&fit["completion"])?
             && listed_owners(n)? == owners.keys().cloned().collect(),
-        "epoch 271 capacity observation or owners changed"
+        "delivery capacity observation or owners changed"
     );
     for (unit, row) in owners {
         let actual = n.show_fields(unit, OWNER_FIELDS)?;
@@ -392,13 +413,13 @@ fn recheck_fit(n: &mut Native, fit: &Value) -> Result<()> {
         for field in ["AllowedCPUs", "MemoryMax", "MemorySwapMax"] {
             ensure!(
                 actual[field] == row["systemd"][field],
-                "epoch 271 peer {unit} changed {field}"
+                "delivery peer {unit} changed {field}"
             );
         }
         let pid = text(&actual, "MainPID")?.parse()?;
         ensure!(
             process_ticks(pid)? == num(row, "process_start_ticks")?,
-            "epoch 271 peer process changed"
+            "delivery peer process changed"
         );
     }
     let (total, available_memory, available_disk) = live::resources_at(Path::new(FILESYSTEM))?;
@@ -407,7 +428,7 @@ fn recheck_fit(n: &mut Native, fit: &Value) -> Result<()> {
         available_disk >= num(capacity, "required_disk_bytes")?
             && total == num(capacity, "host_total_memory_bytes")?
             && available_memory >= num(capacity, "required_remaining_memory_bytes")?,
-        "epoch 271 prestart resource headroom fell below the fitted budget"
+        "delivery prestart resource headroom fell below the fitted budget"
     );
     Ok(())
 }

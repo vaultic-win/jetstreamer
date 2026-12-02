@@ -153,6 +153,8 @@ struct Config {
     delivery260_claim: Option<delivery247_resource::DeliveryClaim>,
     delivery262_claim: Option<delivery247_resource::DeliveryClaim>,
     #[serde(default)]
+    delivery263_claim: Option<delivery247_resource::DeliveryClaim>,
+    #[serde(default)]
     delivery265_claim: Option<delivery247_resource::DeliveryClaim>,
     #[serde(default)]
     delivery271_claim: Option<delivery247_resource::DeliveryClaim>,
@@ -389,6 +391,7 @@ fn load_config(path: &Path) -> Result<(Config, String)> {
             || config.delivery258_claim.is_some()
             || config.delivery262_claim.is_some()
             || config.delivery265_claim.is_some()
+            || config.delivery263_claim.is_some()
             || config.delivery271_claim.is_some()
             || config.delivery247_resource_only
             || config.singleton247_finalization
@@ -451,6 +454,7 @@ fn dispatch(path: &Path, check_config: bool) -> Result<Option<Value>> {
             "delivery258_claim":config.delivery258_claim,
             "delivery262_claim":config.delivery262_claim,
             "delivery265_claim":config.delivery265_claim,
+            "delivery263_claim":config.delivery263_claim,
             "delivery271_claim":config.delivery271_claim,
             "singleton_finalization_epochs":singleton247_finalization::epochs(&config)?,
             "configuration_validated": true,
@@ -2080,6 +2084,7 @@ fn run(config: Config) -> Result<()> {
         (Current261, &config.delivery261_claim),
         (Current260, &config.delivery260_claim),
         (Current262, &config.delivery262_claim),
+        (Current263, &config.delivery263_claim),
         (Epoch265, &config.delivery265_claim),
         (Current271, &config.delivery271_claim),
     ] {
@@ -2626,6 +2631,7 @@ mod tests {
             delivery260_claim: None,
             delivery258_claim: None,
             delivery262_claim: None,
+            delivery263_claim: None,
             delivery265_claim: None,
             delivery271_claim: None,
             singleton_finalization_epochs: vec![],

@@ -637,7 +637,7 @@ def live_readback(active, eta):
             if item["event"] == "r2-readback-start":
                 marks.clear()
             marks.append((index, item))
-        if epoch == 271 and item.get("event") == "r2-upload-progress" and item.get("epoch") == epoch:
+        if epoch in (263, 271) and item.get("event") == "r2-upload-progress" and item.get("epoch") == epoch:
             uploads.append(item)
     replay_end = (epoch + 1) * 432_000 - 1
     if not marks:
