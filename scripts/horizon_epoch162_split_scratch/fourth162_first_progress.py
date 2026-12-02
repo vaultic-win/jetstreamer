@@ -27,9 +27,10 @@ THIRD_INTERFACE_SHA = "f19919608e702dac163656f5f47be4955118e93cd6a7baa52f3c77d40
 
 def checkpoint_registration(name):
     from second_interval import bind, reference
+    from eleventh162_scope import replay_name
     from eleventh162_source import RT
     need(name in REGISTRATIONS, "unknown successor progress enrollment")
-    root = RT / f"epoch162-{name}-replay-20261130-v1"
+    root = RT / replay_name(name)
     registration = REGISTRATIONS[name]
     enrollment = bind(reference(root / "SPLIT162_ENROLLMENT.json"))
     c = registration(enrollment["interface"]["sha256"], enrollment["held_indexes"]["sha256"])
