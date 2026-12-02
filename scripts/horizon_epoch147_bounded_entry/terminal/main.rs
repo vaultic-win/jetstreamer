@@ -14,11 +14,14 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-#[cfg(not(feature = "second-hourly"))]
+#[cfg(not(any(feature = "second-hourly", feature = "third-hourly")))]
 #[path = "first_hourly.rs"]
 mod scope;
-#[cfg(feature = "second-hourly")]
+#[cfg(all(feature = "second-hourly", not(feature = "third-hourly")))]
 #[path = "second_hourly.rs"]
+mod scope;
+#[cfg(feature = "third-hourly")]
+#[path = "third_hourly.rs"]
 mod scope;
 use scope::*;
 
@@ -343,6 +346,8 @@ fn repository(repo: &Path, revision: &str) -> Result<()> {
         format!("{SUBDIR}/terminal/{SCOPE}"),
         format!("{SUBDIR}/successor_intake.py"),
         format!("{SUBDIR}/terminal/main.rs"),
+        format!("{SUBDIR}/terminal/Cargo.toml"),
+        format!("{SUBDIR}/terminal/Cargo.lock"),
         "scripts/horizon_epoch143_sixth_parent_20261130_v1/sixth143_inputs.py".into(),
         "scripts/horizon_epoch170_checkpoint_suffix/following_prepare.py".into(),
         "scripts/horizon_epoch170_checkpoint_suffix/closed_successor.py".into(),
@@ -387,15 +392,34 @@ fn manifest_path() -> PathBuf {
     PathBuf::from(format!("{ARCHIVE}.segment.json"))
 }
 
+fn terminal_path(base: &Path) -> PathBuf {
+    base.join(if cfg!(feature = "third-hourly") {
+        "NATIVE_PREFIX_TERMINAL.json"
+    } else {
+        "PREFIX_TERMINAL.json"
+    })
+}
+
 fn terminal(repo: &Path, base: &Path, event: &Value) -> Result<Value> {
-    let path = base.join("PREFIX_TERMINAL.json");
+    let path = terminal_path(base);
     let identity = artifact_identity(Path::new(ARCHIVE))?;
     let manifest = artifact_identity(&manifest_path())?;
     let packet = if path.exists() {
         read_root_json(&path)?
     } else {
-        json!({"terminal":producer_inputs(repo, "terminal")?,
-               "archive_identity":identity,"manifest_identity":manifest})
+        let collected = base.join("PREFIX_TERMINAL.json");
+        let record = if cfg!(feature = "third-hourly") && collected.is_file() {
+            let record = read_root_json(&collected)?;
+            ensure!(
+                record["source"] == read_root_json(&base.join("SOURCE.json"))?
+                    && record["independent_reader_required"] == true,
+                "collector receipt is outside the exact epoch 147 source"
+            );
+            record
+        } else {
+            producer_inputs(repo, "terminal")?
+        };
+        json!({"terminal":record,"archive_identity":identity,"manifest_identity":manifest})
     };
     let record = &packet["terminal"];
     ensure!(
@@ -501,7 +525,7 @@ fn accept(base: &Path, terminal: &Value, root: &Path, verifier: &Value) -> Resul
         "independent reader is not drained"
     );
     validate_event(event, unit, iid)?;
-    let closure = read_root_json(&base.join("PREFIX_TERMINAL.json"))?;
+    let closure = read_root_json(&terminal_path(base))?;
     let path = report(root);
     let validation = read_root_json(&path)?;
     let archive = root
@@ -572,7 +596,9 @@ fn read_prefix(repo: &Path, base: &Path, event: &Value, verifier: &Value) -> Res
         .arg("-IB")
         .arg(repo.join(SUBDIR).join("successor_intake.py"))
         .arg("prefix-quote");
-    if cfg!(feature = "second-hourly") {
+    if cfg!(feature = "third-hourly") {
+        command.arg("--fourth-hourly");
+    } else if cfg!(feature = "second-hourly") {
         command.arg("--third-hourly");
     }
     let prepared = json_output(&mut command)?;

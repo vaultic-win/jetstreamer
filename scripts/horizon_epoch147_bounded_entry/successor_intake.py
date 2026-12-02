@@ -262,7 +262,9 @@ def main(action, intake):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("stage", "quote", "restore", "prefix-quote"))
-    parser.add_argument("--third-hourly", action="store_true")
+    window = parser.add_mutually_exclusive_group()
+    window.add_argument("--third-hourly", action="store_true")
+    window.add_argument("--fourth-hourly", action="store_true")
     args = parser.parse_args()
     need(os.geteuid() == 0 and __debug__, "use the exact intake owner")
     os.umask(0o022 if args.action == "stage" else 0o077)
@@ -270,4 +272,7 @@ if __name__ == "__main__":
     if args.third_hourly:
         import third_hourly_inputs
         intake = Intake(third_hourly_inputs.NAME, third_hourly_inputs)
+    elif args.fourth_hourly:
+        import fourth_hourly_inputs
+        intake = Intake(fourth_hourly_inputs.NAME, fourth_hourly_inputs)
     print(json.dumps(main(args.action, intake), sort_keys=True), flush=True)
