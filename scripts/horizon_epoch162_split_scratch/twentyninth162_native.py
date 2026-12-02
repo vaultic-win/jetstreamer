@@ -37,7 +37,8 @@ def check_inputs(interval, base=BASE):
          "different verified bootstrap for the native fixture")
 
 
-def stage_native(interval, terminal, driver, template_sha, changed, revision=None, *, generation=1, added=None):
+def stage_native(interval, terminal, driver, template_sha, changed, revision=None, *,
+                 generation=1, added=None, previous_generation=1):
     repo = HERE.parents[1]
     current = git(repo, "rev-parse", "HEAD").decode().strip()
     if revision is None:
@@ -54,7 +55,7 @@ def stage_native(interval, terminal, driver, template_sha, changed, revision=Non
     source = base / f"native-source-v{generation}"
     fixture = base / f"native-fixture-v{generation}"
     previous_base = RT / base.name.replace(f"-{interval.name}-", f"-{interval.previous}-", 1)
-    previous = previous_base / "native-fixture-v1"
+    previous = previous_base / f"native-fixture-v{previous_generation}"
     template = dict(path=str(previous / "build.py"), sha256=template_sha)
     recipe = read(reference(previous / "NATIVE_SOURCE_PLAN.json"))
     need(recipe["build"] == template and reference(template["path"]) == template,
@@ -95,7 +96,7 @@ def stage_native(interval, terminal, driver, template_sha, changed, revision=Non
     (fixture / "out").mkdir(mode=0o700, exist_ok=True)
     compiler = Path(template["path"]).read_text().replace(previous_base.name, base.name)
     compiler = compiler.replace(interval.previous, interval.name)
-    compiler = compiler.replace("native-source-v1", source.name)
+    compiler = compiler.replace(f"native-source-v{previous_generation}", source.name)
     need(compiler.count("'cpu.max':'25000 100000'") == 1, "different native CPU limit template")
     compile(compiler, str(fixture / "build.py"), "exec")
     persist(fixture / "build.py", compiler.encode())

@@ -114,7 +114,7 @@ def writer(files, old, target, number, owner, active, ready, revision, c):
             "\n    import hourly170_from_73834369_status as peer170\n"
             "    from checkpoint162_peer170 import reconcile\n"
             "    reconcile(fleet, active, closed, checked, need, peer=peer170)")
-    if c.name in ("twentysecond", "twentythird", "twentyfourth", "twentyfifth", "twentysixth", "twentyseventh", "twentyeighth", "twentyninth", "thirtieth"):
+    if c.name in ("twentysecond", "twentythird", "twentyfourth", "twentyfifth", "twentysixth", "twentyseventh", "twentyeighth", "twentyninth", "thirtieth", "thirtyfirst"):
         need(peer170 in files and files[peer170][0] == Path(__file__).with_name(peer170).read_bytes(),
              "different sealed epoch 170 terminal reconciler")
         anchor = "    active, closed = prior.native_assignments(route.earlier_fleet(fleet))"
@@ -128,6 +128,7 @@ def writer(files, old, target, number, owner, active, ready, revision, c):
             "twentyeighth": "hourly170_from_73868047_status",
             "twentyninth": "hourly170_from_73868047_status",
             "thirtieth": "hourly170_from_73868047_status",
+            "thirtyfirst": "hourly170_from_73868047_status",
         }[c.name]
         if c.name == "twentyfourth" and "hourly170_from_73861391_status.py" in files:
             peer = "hourly170_from_73861391_status"
@@ -137,7 +138,7 @@ def writer(files, old, target, number, owner, active, ready, revision, c):
             "    from checkpoint162_peer170 import reconcile\n"
             "    reconcile(fleet, active, closed, checked, need, peer=peer170)")
     if c.name in ("fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth",
-                  "twentyfirst", "twentysecond", "twentythird", "twentyfourth", "twentyfifth", "twentysixth", "twentyseventh", "twentyeighth", "twentyninth", "thirtieth"):
+                  "twentyfirst", "twentysecond", "twentythird", "twentyfourth", "twentyfifth", "twentysixth", "twentyseventh", "twentyeighth", "twentyninth", "thirtieth", "thirtyfirst"):
         point = "    fleet = checked(head)"
         verify = ""
         if c.name == "fifteenth":
@@ -201,7 +202,7 @@ def writer(files, old, target, number, owner, active, ready, revision, c):
         cut = one(cut, "    deadline = time.monotonic() + 20", "    deadline = time.monotonic() + 60")
     if c.name in ("fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth",
                   "twentyfirst", "twentysecond", "twentythird", "twentyfourth", "twentyfifth", "twentysixth",
-                  "twentyseventh", "twentyeighth", "twentyninth", "thirtieth") and "publication172" in ready:
+                  "twentyseventh", "twentyeighth", "twentyninth", "thirtieth", "thirtyfirst") and "publication172" in ready:
         sample = f"publication172=transition_v{number+1}.publisher172()"
         if sample not in cut:
             point = f"publication167=transition_v{number+1}.adopt167_169.current(fleet)"
