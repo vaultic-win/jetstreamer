@@ -43,7 +43,8 @@ OWNER_KEYS = ("Id", "ActiveState", "SubState", "MainPID", "ControlPID", "Job", "
               "ControlGroup", "ExecMainPID", "ExecMainCode", "ExecMainStatus", "MemoryMax",
               "MemorySwapMax", "CPUQuotaPerSecUSec", "FragmentPath", "DropInPaths", "Triggers")
 START = "7d4958e842da4a758f6c1cdc7b36dcc5"
-EXIT = {"7ad2d189f7e94e70a38c781354912448", "d9b373ed55a64feb8242e02dbe79a49c",
+SUCCESS = "7ad2d189f7e94e70a38c781354912448"
+EXIT = {SUCCESS, "d9b373ed55a64feb8242e02dbe79a49c",
         "98e322203f7a4ed290d09fe03c09fe15"}
 
 
@@ -145,17 +146,25 @@ def active_id(row):
 def finish(state, actor):
     raw = subprocess.check_output(
         ["/usr/bin/journalctl", "-q", "--no-pager", "-o", "json", "_PID=1", "_UID=0",
-         "_BOOT_ID=" + actor["boot_id"].replace("-", ""), "UNIT=" + UNIT,
-         "INVOCATION_ID=" + actor["invocation_id"]], text=True, timeout=15)
+         "_BOOT_ID=" + actor["boot_id"].replace("-", ""), "UNIT=" + UNIT], text=True, timeout=15)
     events = [json.loads(line) for line in raw.splitlines()]
-    opened, = [e for e in events if e.get("MESSAGE_ID") == START]
-    ends = [e for e in events if e.get("MESSAGE_ID") in EXIT]
-    need(ends and int(ends[-1]["__MONOTONIC_TIMESTAMP"]) > int(opened["__MONOTONIC_TIMESTAMP"])
-         and state["InvocationID"] in ("", actor["invocation_id"])
-         and state["ExecMainPID"] == str(actor["producer_pid"])
-         and state["ExecMainCode"] in ("1", "2", "3"), "unbound capture terminal")
-    return dict(cursor=ends[-1]["__CURSOR"], result=ends[-1]["MESSAGE_ID"],
-                code=state["ExecMainCode"], status=state["ExecMainStatus"])
+    invocation = actor["invocation_id"]
+    starts = [e for e in events if e.get("MESSAGE_ID") == START]
+    ends = [e for e in events if e.get("MESSAGE_ID") in EXIT and e.get("INVOCATION_ID") == invocation]
+    need(starts and starts[-1].get("INVOCATION_ID") == invocation and ends
+         and int(ends[-1]["__MONOTONIC_TIMESTAMP"]) > int(starts[-1]["__MONOTONIC_TIMESTAMP"])
+         and state["InvocationID"] in ("", invocation), "unbound capture terminal")
+    end = ends[-1]
+    code, status = state["ExecMainCode"], state["ExecMainStatus"]
+    if (state["ExecMainPID"], code, status) == ("0", "0", "0"):
+        need(state["InvocationID"] == "" and state["ActiveState"] == "inactive"
+             and drained(UNIT, state) and end["MESSAGE_ID"] == SUCCESS,
+             "collected capture lacks a clean PID 1 exit")
+        code, status = "1", "0"
+    else:
+        need(state["ExecMainPID"] == str(actor["producer_pid"]) and code in ("1", "2", "3"),
+             "unbound capture terminal")
+    return dict(cursor=end["__CURSOR"], result=end["MESSAGE_ID"], code=code, status=status)
 
 
 def released(intent_ref, fleet, evidence):

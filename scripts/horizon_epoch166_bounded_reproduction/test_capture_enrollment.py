@@ -1,5 +1,6 @@
 """Fixture checks for capture ownership and single booking arithmetic."""
 
+import json
 from pathlib import Path
 import sys
 import unittest
@@ -47,6 +48,28 @@ class CaptureEnrollmentTests(unittest.TestCase):
         with patch.object(route, "observe", return_value=crossed):
             with self.assertRaisesRegex(ValueError, "changed during whole-roster"):
                 route.account(self.base, held)
+
+    def test_collected_terminal_requires_the_latest_clean_pid1_exit(self):
+        actor = dict(invocation_id="a" * 32, producer_pid=122, boot_id="b" * 32)
+        collected = dict(self.vacant, ExecMainPID="0", ExecMainCode="0", ExecMainStatus="0")
+
+        def event(message, monotonic, invocation=actor["invocation_id"]):
+            return dict(MESSAGE_ID=message, INVOCATION_ID=invocation,
+                        __MONOTONIC_TIMESTAMP=str(monotonic), __CURSOR=str(monotonic))
+
+        start = event(route.START, 1)
+        success = event(route.SUCCESS, 2)
+        failed = event("98e322203f7a4ed290d09fe03c09fe15", 2)
+        restarted = event(route.START, 3, "c" * 32)
+        with patch.object(route, "CGROUP", Path("/unpopulated-fixture")), \
+             patch.object(route.subprocess, "check_output") as journal:
+            journal.return_value = "\n".join(map(json.dumps, (start, success)))
+            self.assertEqual(route.finish(collected, actor),
+                             dict(cursor="2", result=route.SUCCESS, code="1", status="0"))
+            for events in ((start, failed), (start, success, restarted), (start,)):
+                journal.return_value = "\n".join(map(json.dumps, events))
+                with self.assertRaises(ValueError):
+                    route.finish(collected, actor)
 
     def test_drain_releases_only_capture(self):
         result = self.owner("drained")
