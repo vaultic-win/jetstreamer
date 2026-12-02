@@ -93,7 +93,11 @@ from the same filesystem observation. Publish the document rendered from the ser
   such as archive verification, snapshot restore, a fresh capacity receipt, or guard admission.
   **Archive ETA** measures time to a verified landing. Give every tracked lane a labeled best
   guess on every observation, even when no current counters are available. For stalled or
-  repairing work, include the estimated wait or repair time and the phases still to run.
+  repairing work, include the estimated wait or repair time and the phases still to run. Supply
+  `estimated_wait_seconds` if the lane has no accepted landing ETA and the plan supports an
+  estimate of the delay before work resumes. With no such estimate, the renderer adds one
+  30-minute check-in to its planning fallback and labels when it assumes work can resume.
+  Replace that assumption when input, repair, or handoff timing becomes available.
   Prefer a current accepted landing ETA, then a measured rate with allowances for the
   remaining phases, then a planning estimate based on recorded progress or a comparable run.
   Use the documented baseline when the lane has no usable rate or comparable run. Show the

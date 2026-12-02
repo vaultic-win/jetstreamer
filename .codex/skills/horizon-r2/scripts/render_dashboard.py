@@ -11,6 +11,7 @@ import sys
 
 NEW_YORK = ZoneInfo("America/New_York")
 PLANNING_SECONDS_PER_EPOCH = 72 * 3600
+PLANNING_WAIT_SECONDS = 30 * 60
 TEMPLATE = Path(__file__).resolve().parent.parent / "assets" / "dashboard-template.html"
 LANE_STATES = {
     "Progressing": "Progressing",
@@ -312,7 +313,16 @@ def lane_eta(lane, sample):
     else:
         remaining = PLANNING_SECONDS_PER_EPOCH * (1 - fraction)
         basis = "Planning estimate from a 72-hour baseline and estimated epoch progress"
-    return sample + timedelta(seconds=max(3600, int(remaining))), basis + " · minimum one hour"
+    remaining = max(3600, int(remaining))
+    if lane_status(lane)[0] != "Progressing":
+        wait = lane.get("estimated_wait_seconds")
+        if type(wait) is int and wait >= 0:
+            basis += f" · includes {relative_duration(wait)} estimated wait" if wait else " · assumes immediate resumption"
+        else:
+            wait = PLANNING_WAIT_SECONDS
+            basis += " · assumes resumption after one 30-minute check-in"
+        remaining += wait
+    return sample + timedelta(seconds=remaining), basis
 
 
 def lane_card(lane, sample, status=None, estimate=None):

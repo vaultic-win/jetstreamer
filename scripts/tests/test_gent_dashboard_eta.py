@@ -284,6 +284,10 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         landing, basis = RENDERER.lane_eta(lane, self.sample)
         self.assertGreater(landing, self.sample)
         self.assertIn("Planning estimate", basis)
+        self.assertIn("assumes resumption after one 30-minute check-in", basis)
+        planned, planned_basis = RENDERER.lane_eta(lane | {"estimated_wait_seconds": 7200}, self.sample)
+        self.assertEqual((planned - landing).total_seconds(), 5400)
+        self.assertIn("includes 2 hr estimated wait", planned_basis)
         html = RENDERER.render({
             "host": "Test", "first_epoch": 229, "last_epoch": 229, "expected_lanes": 1,
             "sampled_at": self.sample.isoformat(), "r2_pairs": [], "lanes": [lane],
@@ -385,7 +389,7 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
     def test_arrival_rail_and_lane_card_agree_on_estimate_and_basis(self):
         eta = "2026-12-01T15:17:11+00:00"
         lane = {"epoch": 271, "work": "Replay", "state": "Stalled", "slot": None,
-                "epoch_progress": {"typical_total_seconds": 86_400}}
+                "estimated_wait_seconds": 0, "epoch_progress": {"typical_total_seconds": 86_400}}
         data = {"host": "Example", "first_epoch": 270, "last_epoch": 272,
                 "expected_lanes": 1, "sampled_at": self.sample.isoformat(), "r2_pairs": [],
                 "lanes": [lane], "disk": {"used": 1, "available": 1, "reserved": 0}}
