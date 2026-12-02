@@ -188,6 +188,7 @@ def writer(files, old, target, number, owner, active, ready, revision, c):
                       '    dropin = directory / f"~horizon-{version:08d}-v{version}-entry146.conf"')
         else:
             need('    dropin = directory / f"~horizon-' in cut, "different cadence drop-in naming rule")
+        cut = one(cut, "    deadline = time.monotonic() + 20", "    deadline = time.monotonic() + 60")
     if c.name in ("fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth", "twentyfirst", "twentysecond", "twentythird", "twentyfourth", "twentyfifth", "twentysixth") and "publication172" in ready:
         sample = f"publication172=transition_v{number+1}.publisher172()"
         if sample not in cut:
