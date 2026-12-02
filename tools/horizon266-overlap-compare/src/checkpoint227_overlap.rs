@@ -68,6 +68,125 @@ pub(super) fn compare_repair_boundary(prior_sha: &str, successor_sha: &str) -> R
     compare_successor(&REPAIR, prior_sha, successor_sha, true)
 }
 
+pub(super) fn compare_98111185(terminal_sha: &str) -> Result<Value> {
+    const LAST: u64 = 98_111_185;
+    const UNIT: &str = "horizon-qualify-227-v1625-checkpoint-98111185-v1.service";
+    const INVOCATION: &str = "6cb53bb58a0449b2812ada8709d25689";
+    const ARCHIVE: &str = "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98111185-v1/output/epoch-227-through-98111185.jet";
+    const STATE: &str = "/var/lib/jetstreamer/horizon227-checkpoint-98111185-production-v1";
+    const LAUNCH_SHA: &str = "c509c23e22f09e1afd1e572600b2982abb36849306c49c115f3904857276ddfd";
+    const PRIOR_VERIFICATION: (&str, &str) = (
+        "/var/lib/jetstreamer/horizon227-checkpoint-98103492-repair-private-verification-v1/verification.json",
+        "f8afd97bc29ab189d7d8573afe66e314857cbe6b467141570cf0cb64e51061c5",
+    );
+    let terminal_path = format!("{STATE}/terminal.json");
+    let launch_path = format!("{STATE}/launch.json");
+    let pid1_path = format!("{STATE}/pid1.jsonl");
+    let terminal = bound_json(&terminal_path, terminal_sha)?;
+    let launch = bound_json(&launch_path, LAUNCH_SHA)?;
+    ensure!(
+        launch["schema"] == "foundation-epoch227-checkpoint-98111185-launch-v1"
+            && launch["epoch"] == EPOCH
+            && launch["unit"] == UNIT
+            && launch["invocation_id"] == INVOCATION
+            && launch["publication_authorized"] == false
+            && terminal["schema"] == "foundation-epoch227-checkpoint-98111185-terminal-v1"
+            && terminal["epoch"] == EPOCH
+            && terminal["unit"] == UNIT
+            && terminal["invocation_id"] == INVOCATION
+            && terminal["launch"] == json!({"path":launch_path,"sha256":LAUNCH_SHA})
+            && terminal["exit_status"] == 0
+            && terminal["producer_drained"] == true
+            && terminal["guard_drained"] == true
+            && terminal.get("protective_stop").is_some_and(Value::is_null)
+            && terminal["terminal_checkpoint_verified"] == true
+            && terminal["terminal_accounts_hash"] == "9xe79aZqFEQHSMhPH6AGjxoPzmmCBvRPCmJ8vWUqKdhV"
+            && terminal["terminal_blockhash"] == "6AWbGaBSDZngx78WNTxakdPvZyz66CJbt2CxtjkAGxNz"
+            && terminal["publication_authorized"] == false,
+        "epoch 227 successor lacks its exact successful drained checkpoint"
+    );
+    require_pid1_success(&terminal["pid1"], &pid1_path, UNIT, INVOCATION)?;
+    let prior = bound_json(PRIOR_VERIFICATION.0, PRIOR_VERIFICATION.1)?;
+    ensure!(
+        prior["schema"] == "foundation-epoch227-98103492-repair-private-full-and-overlap-v1"
+            && prior["epoch"] == EPOCH
+            && prior["replay_invocation"] == "488789e733f24e8483d59219a5a49d9a"
+            && prior["slots"] == json!([FIRST, SUCCESSOR_LAST])
+            && prior["positions"] == SUCCESSOR_LAST - FIRST + 1
+            && prior["terminal_blockhash"] == SUCCESSOR_BLOCK
+            && prior["publication_authorized"] == false,
+        "epoch 227 predecessor lacks exact full PoH and overlap qualification"
+    );
+    let prior_overlap_binding = &prior["normalized_overlap"];
+    let prior_overlap = bound_json(
+        prior_overlap_binding["path"]
+            .as_str()
+            .context("prior overlap path")?,
+        prior_overlap_binding["sha256"]
+            .as_str()
+            .context("prior overlap digest")?,
+    )?;
+    let boundary = &prior_overlap["boundary_account_histories"];
+    let boundary_digest = boundary["sha256"]
+        .as_str()
+        .context("boundary account histories digest")?;
+    ensure!(
+        boundary["slot"] == FIRST
+            && boundary["retained_order_preserved_for_assembly"] == true
+            && prior_overlap["successor_archive"] == prior["archive"],
+        "epoch 227 predecessor lacks the retained first-slot account histories"
+    );
+    let prefix = Prefix {
+        epoch: EPOCH,
+        first: FIRST,
+        last: SUCCESSOR_LAST,
+        anchor: ANCHOR,
+        blockhash: SUCCESSOR_BLOCK,
+        archive_cap: 16 << 30,
+    };
+    let (old, new) = std::thread::scope(|scope| -> Result<_> {
+        let old = scope.spawn(|| {
+            prefix.capture_with_boundary(
+                REPAIR.archive,
+                &prior["archive"],
+                SUCCESSOR_LAST,
+                Some(crate::boundary::EPOCH_227),
+            )
+        });
+        let new = prefix.capture_with_boundary(
+            ARCHIVE,
+            &terminal["private_output"],
+            LAST,
+            Some(crate::boundary::EPOCH_227),
+        );
+        let old = old
+            .join()
+            .map_err(|_| anyhow::anyhow!("epoch 227 predecessor reader panicked"))??;
+        Ok((old, new?))
+    })?;
+    let histories = old
+        .boundary_account_digest()
+        .context("missing prior account histories")?;
+    ensure!(
+        sha256_hex_string(&histories) == boundary_digest
+            && new.boundary_account_digest() == Some(histories)
+            && old.versions.first_raw == Some(BOUNDARY_VERSIONS[1])
+            && new.versions.first_raw == old.versions.first_raw,
+        "epoch 227 first-slot account histories or first write version changed"
+    );
+    let digest = normalized::compare("epoch 227 repaired checkpoint through 98103492", &old, &new)?;
+    Ok(json!({
+        "schema":"foundation-epoch227-98111185-retained-overlap-v1", "epoch":EPOCH,
+        "first_slot":FIRST, "last_slot":SUCCESSOR_LAST, "positions":SUCCESSOR_LAST - FIRST + 1,
+        "terminal_overlap_blockhash":SUCCESSOR_BLOCK, "normalized_sha256":sha256_hex_string(&digest),
+        "boundary_account_histories":boundary, "predecessor_overlap":prior_overlap_binding,
+        "predecessor_verification":{"path":PRIOR_VERIFICATION.0,"sha256":PRIOR_VERIFICATION.1},
+        "predecessor_archive":prior["archive"], "successor_archive":terminal["private_output"],
+        "successor_terminal":{"path":terminal_path,"sha256":terminal_sha},
+        "successor_invocation":INVOCATION, "publication_authorized":false
+    }))
+}
+
 fn compare_successor(
     route: &Successor,
     prior_sha: &str,
