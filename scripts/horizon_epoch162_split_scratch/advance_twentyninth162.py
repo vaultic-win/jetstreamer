@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import runpy
 import sys
 
 HERE = Path(__file__).resolve().parent
@@ -29,9 +30,17 @@ def current_prerequisites():
     if os.path.lexists(terminal):
         pin = reference(terminal)
         closed = bind(pin)
+        held = bind(interval.held)
+        predecessor = bind(reference(PREVIOUS / "INTERFACE_54.json"))
+        reader = Path(predecessor["reader"]["path"])
+        need(reference(reader) == predecessor["reader"], "different predecessor reader")
+        observer = runpy.run_path(str(reader))
+        layout = observer["api"]()
         need(closed["held"] == interval.held and closed["grant"] == interval.grant
-             and closed["pid1"]["INVOCATION_ID"] == interval.invocation
-             and closed["pid1"]["MESSAGE_ID"] == "7ad2d189f7e94e70a38c781354912448"
+             and held["producer_invocation_id"] == interval.invocation
+             and layout.UNIT == held["producer_unit"] == predecessor["unit"]
+             and closed["pid1"] == observer["native_end"](layout, held)
+             and closed["pid1"]["MESSAGE_ID"] == observer["SUCCESS"]
              and closed["private_checkpoint_matched"] and not closed["complete_epoch"]
              and not closed["canonical_writes"] and closed["resource_credit_bytes"] == 0
              and closed["archive"]["typed_manifest"]["terminal"]["slot"] == interval.boot,
