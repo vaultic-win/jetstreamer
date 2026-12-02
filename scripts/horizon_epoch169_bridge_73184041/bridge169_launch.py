@@ -24,8 +24,10 @@ TIMER = GUARD.removesuffix(".service") + ".timer"
 CLOSE = "horizon-bridge-terminal-73184041-20261202-v1.service"
 LOCK = Path("/run/horizon-epoch171-to136-g1.operation.lock")
 PROJECTION = Path("/run/horizon-169-bridge-proof-custody-20261202-v1")
+MOUNT = PROJECTION / "scratch"
 PROOFS = ("PREFIX_PROOF.json", "BOOTSTRAP_PROOF.json")
 SCRATCH = Path("/home/sol/.jetstreamer-private/epoch169-bridge-73184041-20261202-v1.scratch.ext4")
+GOAL = SCRATCH.with_name(SCRATCH.name.removesuffix(".scratch.ext4")) / "v158"
 IMAGE_BYTES = 44 << 30
 
 
@@ -85,19 +87,83 @@ def provisioning():
         os.close(fd)
     cmd("/usr/sbin/mkfs.ext4", "-q", "-F", "-m", "0", "-N", "600000", "-E",
         "nodiscard,lazy_itable_init=0,lazy_journal_init=0,root_owner=1001:1003", SCRATCH, timeout=90)
+    return scratch_identity()
+
+
+def scratch_identity():
     info = SCRATCH.lstat()
-    need(info.st_uid == 0 and info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == 0o600
+    need(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1
+         and stat.S_IMODE(info.st_mode) == 0o600 and info.st_dev == GOAL.stat().st_dev
          and info.st_size == IMAGE_BYTES and info.st_blocks * 512 >= IMAGE_BYTES,
          "bridge scratch allocation is sparse or not exclusively owned")
     return dict(path=str(SCRATCH), inode=info.st_ino, device=info.st_dev, bytes=info.st_size)
 
 
-def project_argv(argv, view):
+def mount_fragment():
+    MOUNT.mkdir(mode=0o700, exist_ok=True)
+    info = MOUNT.lstat()
+    need(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not os.path.ismount(MOUNT),
+         "unexpected occupied bridge mountpoint")
+    unit = cmd("/usr/bin/systemd-escape", "--path", "--suffix=mount", MOUNT).strip()
+    body = (f"[Unit]\nStopWhenUnneeded=yes\n\n[Mount]\nWhat={SCRATCH}\nWhere={MOUNT}\n"
+            "Type=ext4\nOptions=loop,rw,nosuid,nodev,exec\n").encode()
+    return unit, install(Path("/run/systemd/system") / unit, body, 0o644)
+
+
+def project_argv(argv, view, mount_unit):
     anchors = [f"--property=BindReadOnlyPaths={STATE / name}:{STATE / name}" for name in PROOFS]
-    need(all(argv.count(anchor) == 1 for anchor in anchors) and argv.count("--") == 1, "different native proof argv")
+    anchors.append(f"--property=MountImages={SCRATCH}:{GOAL / 'scratch'}:rw,nosuid,nodev,exec")
+    need(all(argv.count(anchor) == 1 for anchor in anchors) and argv.count("--") == 1,
+         "different native proof or scratch argv")
     result = [value for value in argv if value not in anchors]
-    result.insert(result.index("--"), f"--property=BindReadOnlyPaths={view}:{STATE.parent}:norbind")
+    at = result.index("--")
+    result[at:at] = [f"--property=BindReadOnlyPaths={view}:{STATE.parent}:norbind",
+                     f"--property=BindPaths={MOUNT}:{GOAL / 'scratch'}:norbind",
+                     f"--property=BindsTo={mount_unit}", f"--property=After={mount_unit}"]
     return result
+
+
+def archive_mount_failure(digest):
+    paths = [STATE / name for name in ("BOOKING.json", "LAUNCH_INTENT.json", "LAUNCH_FAILURE.json")]
+    if not any(os.path.lexists(path) for path in paths):
+        retained = [stable(path)[0] for path in STATE.glob("unreleased-mount-*/RETAINED.json")]
+        matching = [pin for pin in retained if read(pin)["original"][2]["sha256"] == digest]
+        need(len(matching) == 1 and read(matching[0])["image"] == scratch_identity()
+             and not cmd("/usr/sbin/losetup", "-j", SCRATCH).strip(), "different retained bridge attempt")
+        return matching[0]
+    booking, intent, failure = [stable(path)[0] for path in paths]
+    previous = read(failure)
+    prior_launch = read(intent)
+    manager = systemd(UNIT, "InvocationID", "ActiveState", "MainPID", "ControlGroup", "Result")
+    iid = manager["InvocationID"]
+    need(failure["sha256"] == digest and previous["intent"] == intent and prior_launch["booking"] == booking
+         and prior_launch["image"] == scratch_identity() and previous["producer"] == manager
+         and manager["ActiveState"] == "failed" and manager["MainPID"] == "0" and not manager["ControlGroup"]
+         and previous["guard"]["ActiveState"] == previous["timer"]["ActiveState"] == "inactive"
+         and not previous["release_marker_exists"], "the failed bridge booking is not the exact drained attempt")
+    need(not any(os.path.lexists(STATE / path) for path in (
+        "GRANT.json", "barrier/allow", "barrier/GRANT.json", "GUARD_PLAN.json", "POSTGUARD_QUOTE.json"))
+        and not cmd("/usr/sbin/losetup", "-j", SCRATCH).strip(), "bridge has a release or live scratch")
+    messages = cmd("/usr/bin/journalctl", "--no-pager", "-o", "cat", f"_SYSTEMD_UNIT={UNIT}",
+                   f"_SYSTEMD_INVOCATION_ID={iid}")
+    need("Error: bridge requires disk-backed bounded exec scratch" in messages.splitlines(),
+         "the drained bridge did not fail the scratch source spelling check")
+    directory = STATE / ("unreleased-mount-" + iid)
+    directory.mkdir(mode=0o700)
+    archived = [install(directory / path.name, stable(path, pin["sha256"])[1], 0o400)
+                for path, pin in zip(paths, (booking, intent, failure), strict=True)]
+    install(directory / "producer.log", messages.encode(), 0o400)
+    receipt = save(directory / "RETAINED.json", dict(invocation=iid, original=[booking, intent, failure],
+                   archived=archived, image=prior_launch["image"], released=False))
+    for path in reversed(paths):
+        path.unlink()
+    fd = os.open(STATE, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    cmd("/usr/bin/systemctl", "reset-failed", UNIT)
+    return receipt
 
 
 def capture_guard(start_timeout, iid, pid):
@@ -157,7 +223,7 @@ def published(revision):
          "bridge launch files do not match their published source")
 
 
-def run(scope, revision):
+def run(scope, revision, retry_failure):
     with LOCK.open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         fleet = enrollment.deployed.latest_fleet()
@@ -166,23 +232,28 @@ def run(scope, revision):
         deadline = systemd(timer, "NextElapseUSecRealtime")["NextElapseUSecRealtime"]
         need(int(cmd("/usr/bin/date", "-d", deadline, "+%s")) - time.time() > 435,
              "not enough time for the two quotes before the existing observation")
-        need(not any(os.path.lexists(path) for path in (SCRATCH, STATE / "BOOKING.json",
-                 STATE / "GRANT.json", STATE / "barrier/allow")), "bridge already booked or staged")
+        retained = archive_mount_failure(retry_failure) if retry_failure else None
+        need(not any(os.path.lexists(path) for path in (STATE / "BOOKING.json", STATE / "GRANT.json",
+                 STATE / "barrier/allow")) and SCRATCH.exists() == bool(retained), "bridge already booked or staged")
         view = projection(read(scope))
+        mount_unit, mount = mount_fragment()
         terminal = install(Path("/run/systemd/system") / CLOSE, (HERE / CLOSE).read_bytes(), 0o644)
         cmd("/usr/bin/systemctl", "daemon-reload", timeout=45)
         need(systemd(CLOSE, "LoadState", "FragmentPath") == dict(LoadState="loaded", FragmentPath=terminal["path"])
+             and systemd(mount_unit, "LoadState", "FragmentPath", "ActiveState")
+             == dict(LoadState="loaded", FragmentPath=mount["path"], ActiveState="inactive")
              and systemd(timer, "NextElapseUSecRealtime")["NextElapseUSecRealtime"] == deadline,
              "terminal enrollment changed the accepted observation clock")
         quote = enrollment.quote(TOOL, scope["sha256"], True, False)
         need(quote["fits"] and quote["fleet"] == fleet, "fresh enrolled bridge quote did not fit this fleet")
         booking = save(STATE / "BOOKING.json", quote)
-        image = provisioning()
+        image = scratch_identity() if retained else provisioning()
         launch = json.loads(cmd(TOOL, "launch-plan", booking["sha256"]))
         need(launch["fleet"] == fleet, "native bridge launch changed fleet")
-        argv = project_argv(launch["argv"], view)
+        argv = project_argv(launch["argv"], view, mount_unit)
         intent = save(STATE / "LAUNCH_INTENT.json", dict(booking=booking, image=image, argv=argv,
-                      terminal_unit=terminal, source_revision=revision, canonical_publication_authorized=False))
+                      terminal_unit=terminal, mount_unit=mount, previous_attempt=retained,
+                      source_revision=revision, canonical_publication_authorized=False))
         print(json.dumps(dict(launch_intent=intent)), flush=True)
         start_and_release(argv, current["authenticated_inventory"], booking, scope, fleet, intent)
 
@@ -228,7 +299,9 @@ def start_and_release(argv, inventory, booking, scope, fleet, intent):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("revision")
-    parser.add_argument("--check-projection", action="store_true")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--check-projection", action="store_true")
+    modes.add_argument("--retry-failure", help="SHA-256 of the exact drained scratch-mount failure")
     args = parser.parse_args()
     need(os.geteuid() == 0, "use the owner of the protected bridge state")
     os.umask(0o077)
@@ -237,4 +310,4 @@ if __name__ == "__main__":
     if args.check_projection:
         print(projection(read(scope)))
     else:
-        run(scope, args.revision)
+        run(scope, args.revision, args.retry_failure)
