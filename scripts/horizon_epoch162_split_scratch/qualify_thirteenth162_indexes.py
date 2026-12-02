@@ -63,11 +63,14 @@ def source_revision():
 
 
 def qualify(interval, interface, revision, *, previous_interface=PREVIOUS_INTERFACE,
-            prior_index_sha=PRIOR_INDEX_SHA, program=Path(__file__).resolve(), cpu_quota=CPU, generation=1):
+            prior_index_sha=PRIOR_INDEX_SHA, program=Path(__file__).resolve(), cpu_quota=CPU, generation=1,
+            prior_generation=1):
     base = replay_root(interval)
     package = base / f"operator-54-v{generation}"
     info = bind(interface)
-    prior_pin = dict(path=str(interval.predecessor / "HELD_INDEX_ACCESS.json"), sha256=prior_index_sha)
+    need(prior_generation in (1, 2), "unknown predecessor index generation")
+    prior_name = "HELD_INDEX_ACCESS.json" if prior_generation == 1 else "HELD_INDEX_ACCESS_V2.json"
+    prior_pin = dict(path=str(interval.predecessor / prior_name), sha256=prior_index_sha)
     prior = bind(prior_pin)
     closure = reference(interval.predecessor / "split-v1/TERMINAL.json")
     static = reference(base / "static-proof-v1/NATIVE_GUARD_VALIDATED.json")

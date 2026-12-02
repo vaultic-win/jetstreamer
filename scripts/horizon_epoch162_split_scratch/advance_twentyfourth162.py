@@ -78,10 +78,11 @@ def wait_for_launch_window():
     raise TimeoutError("no accepted fleet with enough time for guarded launch")
 
 
-def advance(*, name=NAME, base=BASE, previous=PREVIOUS, interface_name="INTERFACE_54.json"):
+def advance(*, name=NAME, base=BASE, previous=PREVIOUS, interface_name="INTERFACE_54.json",
+            previous_index_name="HELD_INDEX_ACCESS.json"):
     key = name + "162"
     interface = reference(base / interface_name)
-    prior_indexes = reference(previous / "HELD_INDEX_ACCESS.json")
+    prior_indexes = reference(previous / previous_index_name)
     indexes = invoke([
         *PYTHON, str(HERE / f"qualify_{name}162_indexes.py"),
         "--previous-index-sha256", prior_indexes["sha256"], "--interface-sha256", interface["sha256"],
