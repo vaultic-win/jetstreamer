@@ -64,7 +64,8 @@ def enrollment(price, writer, revision):
     active = read(writer)
     ready = read(active["ready"])
     path = Path(price["path"]).parent
-    history = read(t.pin(path / "SOURCE.json", next(r["sha256"] for r in body["members"] if r["name"] == "SOURCE.json")))
+    source, = (r for r in body["members"] if r["name"] == "SOURCE.json")
+    history = read(tail.pin(path / source["name"], source["sha256"]))
     member, = (r for r in body["members"] if r["name"] == "signed_tail169_price.py")
     launch = tail.launch_profile(read)
     pins = dict(interface=tail.INTERFACE, predecessor=tail.PREVIOUS, donor=tail.DONOR,
