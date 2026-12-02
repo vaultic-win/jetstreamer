@@ -14,6 +14,7 @@ from epoch266_115021104_source import (
     AFTER_115028054,
     AFTER_115034707,
     AFTER_115040225,
+    AFTER_115046201,
     BASE,
     BOOTSTRAP,
     CURRENT,
@@ -75,6 +76,10 @@ AFTER_115034707_PROFILE = ProfileWindow(
 AFTER_115040225_PROFILE = ProfileWindow(
     AFTER_115040225, "d013d9ff0bbcc2e647c121279e876f271ec792ffc77813a54535b373f25b9a1a",
     28, 11, 32, 12,
+)
+AFTER_115046201_PROFILE = ProfileWindow(
+    AFTER_115046201, "886badfead44b70b57047278236f7b7a8bebe33607b9a67d27b2c1440624ed9a",
+    32, 12, 36, 14,
 )
 
 
@@ -192,6 +197,7 @@ def main():
     windows.add_argument("--window-115034707", dest="window", action="store_const", const=AFTER_115028054_PROFILE)
     windows.add_argument("--window-115040225", dest="window", action="store_const", const=AFTER_115034707_PROFILE)
     windows.add_argument("--window-115046201", dest="window", action="store_const", const=AFTER_115040225_PROFILE)
+    windows.add_argument("--window-115052244", dest="window", action="store_const", const=AFTER_115046201_PROFILE)
     parser.set_defaults(window=CURRENT_PROFILE)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check-template", action="store_true")
