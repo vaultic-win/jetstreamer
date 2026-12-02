@@ -40,6 +40,18 @@ def controls(files, contract):
     return owner.encode(), runway.encode()
 
 
+def defer_publisher_geometry(source):
+    start = '    if whole["publication172_allocation"]["charged"]:\n'
+    end = '    whole = runpy.run_path(str(Path(__file__).with_name("mixed_assembly170_cadence.py"))'
+    geometry, rest = source.split(start)
+    compute, following = rest.split(end)
+    source = geometry + end + following
+    begin = '    return sixteenth_price["account"]('
+    source = one(source, begin, '    whole = sixteenth_price["account"](')
+    closing = '                                        sixteenth_owner["native"](), sixteenth143, sixteenth_owner)\n'
+    return one(source, closing, closing + start + compute + '    return whole\n')
+
+
 def derive(files, parent, static, revision, guard):
     directory = Path(parent["path"]).parent
     version = re.fullmatch(r"issued-price-v([1-9][0-9]*)", directory.name)
@@ -84,6 +96,8 @@ def fifteenth143_roster():""")
     return sixteenth_price["account"](whole, base["native"]["raw"]["sixteenth_hourly_143_owner"],
                                         sixteenth_owner["native"](), sixteenth143, sixteenth_owner)
 """.rstrip())
+    body, mode = out[table]
+    out[table] = defer_publisher_geometry(body.decode()).encode(), mode
     loader = "runpy.run_path(str(Path(__file__).with_name('sixteenth143_account.py')))"
     anchor = "    effective143 = fifteenth['select'](effective143,fifteenth143)"
     edit("continuation_price.py", anchor, anchor + "\n    sixteenth = " + loader
