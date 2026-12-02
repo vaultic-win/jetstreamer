@@ -411,7 +411,10 @@ def quote(stage_name, operator=None, *, released=False, successor=None):
     actor = evidence = None
     retry = None
     if enrolled:
-        route.OPERATOR = operator
+        if successor is None:
+            route.OPERATOR = operator
+        else:
+            need(route.OPERATOR == operator, "different sealed epoch 166 successor operator")
         if successor is not None:
             from next166_enrollment import admission_inputs
             evidence = admission_inputs(pair, ready, fleet_ref, fleet, operator, route)
