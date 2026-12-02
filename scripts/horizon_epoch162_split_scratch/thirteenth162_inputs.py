@@ -17,11 +17,11 @@ STREAM_SEAL = "510bf32750e1c4bf19ce6c86377b50f8c364e0d45ec5b9981d435bcaad47b82b"
 
 
 def successor_interval(previous_interface, previous_bounds, boot_read, terminal_reader, *,
-                       name, previous, bootstrap_generation, terminal_generation):
+                       name, previous, bootstrap_generation, terminal_generation, interface_name="INTERFACE_54.json"):
     interface = bind(previous_interface)
     origin = Path(previous_interface["path"]).parent
     need(origin == RT / replay_name(previous) and
-         Path(previous_interface["path"]) == origin / "INTERFACE_54.json", "different predecessor root")
+         Path(previous_interface["path"]) == origin / interface_name, "different predecessor root")
     data = origin / "split-v1"
     held_pin, grant_pin = (reference(data / name) for name in ("HELD_OWNER.json", "GRANT.json"))
     held, grant = bind(held_pin), bind(grant_pin)
