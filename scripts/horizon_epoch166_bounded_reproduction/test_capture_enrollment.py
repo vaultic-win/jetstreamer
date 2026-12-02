@@ -89,6 +89,15 @@ class CaptureEnrollmentTests(unittest.TestCase):
         self.assertEqual(priced[route.ACCOUNT]["charge"]["ram"], 69 << 30)
         self.assertEqual(priced[route.ACCOUNT]["retained_170_replay"], evidence)
 
+    def test_periodic_guards_have_stable_paid_quota_across_recreation(self):
+        periodic = {"guard.service": {"quota": 1_000_000}}
+        producer = {"producer.service": (1234, 9_000_000)}
+        early = dict(producer, **{"guard.service": (1256, 1_000_000)})
+        self.assertEqual(price.stable_cpu_owners(early, periodic), producer)
+        self.assertEqual(price.stable_cpu_owners(producer, periodic), producer)
+        with self.assertRaisesRegex(ValueError, "guard CPU cap changed"):
+            price.stable_cpu_owners(dict(producer, **{"guard.service": (1257, 500_000)}), periodic)
+
     def test_shortfall_and_same_physical_price(self):
         owner = self.owner("vacant")
         charge = route.amounts(owner)

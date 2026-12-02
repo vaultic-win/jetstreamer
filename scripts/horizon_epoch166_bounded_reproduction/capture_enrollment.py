@@ -311,6 +311,47 @@ def margins(whole, disk, cpu, charge, charged, *, available_home, available_ram,
     return dict(home=home, ram=ram, cpu=cpu_margin), floor
 
 
+def periodic_guards(disk, own_guard, stage_name):
+    """Bind the installed timer and quota without counting ephemeral cgroup inodes."""
+    guards = {}
+    for row in disk["lanes"]:
+        unit = row["unit"]
+        need(unit.startswith("horizon-qualify-") and unit.endswith(".service"), "unknown guarded lane")
+        plan = read(row["guard"])
+        iid = plan.get("invocation_id", plan.get("producer_invocation_id"))
+        need(plan.get("unit", plan.get("producer_unit")) == unit and iid == row["invocation"],
+             "different guard plan in the CPU census")
+        guards[unit.replace("horizon-qualify-", "horizon-guard-", 1)] = None
+    if stage_name == "post-guard":
+        guards[own_guard] = 1_000_000
+
+    def properties(unit, fields):
+        raw = subprocess.check_output(
+            ["/usr/bin/systemctl", "show", "--all", "-p", ",".join(fields), "--", unit],
+            text=True, timeout=10)
+        return dict(line.split("=", 1) for line in raw.splitlines())
+
+    result = {}
+    for guard, expected in guards.items():
+        timer = guard.removesuffix(".service") + ".timer"
+        clock = properties(timer, ("Id", "ActiveState", "InvocationID", "Triggers"))
+        service = properties(guard, ("Id", "TriggeredBy", "CPUQuotaPerSecUSec", "MemorySwapMax", "MemoryMax"))
+        quota = {"1s": 1_000_000, "500ms": 500_000}.get(service["CPUQuotaPerSecUSec"])
+        need(clock["Id"] == timer and clock["ActiveState"] == "active" and clock["InvocationID"]
+             and clock["Triggers"] == service["Id"] == guard and service["TriggeredBy"] == timer
+             and service["MemoryMax"] == str(GUARD_RAM) and service["MemorySwapMax"] == "0"
+             and quota and (expected is None or quota == expected), "different periodic guard " + guard)
+        result[guard] = dict(timer=timer, invocation=clock["InvocationID"], quota=quota)
+    return result
+
+
+def stable_cpu_owners(caps, periodic):
+    for unit, guard in periodic.items():
+        if unit in caps:
+            need(caps[unit][1] == guard["quota"], "guard CPU cap changed: " + unit)
+    return {unit: value for unit, value in caps.items() if unit not in periodic}
+
+
 def quote(stage_name, operator=None):
     import capture_enrollment_runtime as route
 
@@ -332,6 +373,13 @@ def quote(stage_name, operator=None):
         vacant = fleet.get(route.FIELD)
         if vacant is None and ready["fleet"] == fleet_ref:
             vacant = ready.get("epoch166_capture_initial_vacancy")
+        if vacant and vacant["phase"] == "drained":
+            _, recovery = document(route.STATE / "RETRY_READY.json")
+            need(recovery["schema"] == "horizon-166-unreleased-capture-retry-v1"
+                 and recovery["fleet"] == fleet_ref and recovery["drained_projection"] == vacant
+                 and vacant["grant"] is None and recovery["unreleased_gate_only"],
+                 "different retired capture attempt")
+            vacant = recovery["vacancy"]
         need(ready["epoch166_capture_observer"] == writer_adapter
              and writer_adapter["sha256"] == provider_adapter["sha256"] == sha256(adapter(operator)).hexdigest()
              and vacant and vacant["phase"] == "vacant" and vacant["unit"]["Id"] == UNIT
@@ -365,6 +413,12 @@ def quote(stage_name, operator=None):
         check_population(whole, vacant)
         charge = amounts(vacant)
     cpu = cpu_headroom(whole, candidate_unit="capture166-booking", candidate_micros=charge["cpu"])
+    periodic = periodic_guards(disk, route.GUARD, stage_name)
+    stable_caps = stable_cpu_owners(cpu["native_caps"], periodic)
+    for unit, guard in periodic.items():
+        if unit != route.GUARD:
+            cpu["guarded_and_prepared_micros"] += guard["quota"] - cpu["native_caps"].get(unit, (0, 0))[1]
+    cpu["periodic_guard_bindings"] = periodic
     observed_cpu = cpu["native_caps"].get(UNIT)
     need((observed_cpu is not None) == bool(actor), "capture native CPU census disagrees with its gate")
     if observed_cpu:
@@ -382,8 +436,11 @@ def quote(stage_name, operator=None):
                             precharged_ram=precharged_ram)
     if enrolled:
         need(actor == native(stage_name, fleet_ref), "capture owner or first guard changed during pricing")
-    need(parents() == pair and latest_fleet() == fleet_ref and native_limits() == cpu["native_caps"],
-         "fleet, provider, writer or CPU owners changed while pricing")
+    late_caps = stable_cpu_owners(native_limits(), periodic)
+    changed = sorted(unit for unit in stable_caps.keys() | late_caps.keys() if stable_caps.get(unit) != late_caps.get(unit))
+    need(parents() == pair and latest_fleet() == fleet_ref
+         and periodic_guards(disk, route.GUARD, stage_name) == periodic and not changed,
+         "fleet, provider, writer or CPU owners changed while pricing: " + repr(changed))
     now = int(time.time())
     # Hold setup and a second native roster scan must fit the gate's 180-second limit.
     valid_seconds = 175 if stage_name == "prestart" else 120
