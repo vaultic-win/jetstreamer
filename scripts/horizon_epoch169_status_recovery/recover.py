@@ -83,7 +83,21 @@ def derive(revision, stopped, binding):
         compile(text, name, "exec")
         files[name] = text.encode(), inherited.get(name, (None, 0o444))[1]
 
-    add("status_cycle.py", lift(files["status_cycle.py"][0].decode(), 193, 194))
+    cycle = lift(files["status_cycle.py"][0].decode(), 193, 194)
+    cycle = once(cycle, "    observed=census(c,bridge)\n    store=status.Storage()",
+                 "    observed=census(c,bridge)\n"
+                 "    if FAILED166_VERSION >= 194:\n"
+                 "        c.sampled_bridge169 = observed['capacity'][bridge169.FIELD]\n"
+                 "    store=status.Storage()")
+    cycle = once(cycle, "        elif epoch == 168:",
+                 "        elif epoch == 169 and FAILED166_VERSION >= 194 and bridge169_status.applies(c.sampled_bridge169, old):\n"
+                 "            after,extra=bridge169_status.forecast(c,c.bridge169,c.sampled_bridge169,original,old)\n"
+                 "        elif epoch == 168:")
+    cycle = once(cycle, "    import transition_v194", "    import transition_v194\n    import bridge169_status")
+    mark, = (line for line in cycle.splitlines() if line.strip() == "modules.append(transition_v194)")
+    cycle = once(cycle, mark, mark + "\n" + mark.replace("transition_v194", "bridge169_status"))
+    add("status_cycle.py", cycle)
+    add("bridge169_status.py", (HERE / "bridge169_status.py").read_text())
 
     transition = (HERE / "transition.py.in").read_text()
     for name, value in (("OWNER", stopped["owner"]), ("PACKAGE", ready["package"]),
@@ -168,7 +182,7 @@ if __name__ == "__main__":
     repo = HERE.parents[1]
     revision = git(repo, "rev-parse", "HEAD").decode().strip()
     git(repo, "merge-base", "--is-ancestor", revision, "origin/account-updates")
-    source = (Path(__file__), HERE / "transition.py.in",
+    source = (Path(__file__), HERE / "transition.py.in", HERE / "bridge169_status.py",
               HERE.parent / "horizon_epoch169_bridge_73184041/bridge169_cadence.py")
     need(all(git(repo, "show", f"{revision}:{path.relative_to(repo)}") == path.read_bytes() for path in source),
          "different recovery source from account-updates")
