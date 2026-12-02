@@ -160,6 +160,8 @@ def route_files(files, scope):
     body = (HERE / "production_profile.py").read_text()
     body = provider.once(body, f'DATA = Path("{old_data}")', f"DATA = Path({control!r})\nRUN = Path({run!r})")
     body = provider.once(body, f'UNIT = "{old_unit}"', f"UNIT = {inputs.NEXT_UNIT!r}")
+    body = provider.once(body, "FIRST, LAST = 63_503_457, 63_515_794",
+                         f"FIRST, LAST = {inputs.BOOT + 1:_}, {inputs.LAST:_}")
     body = body.replace('DATA / "run-v1"', 'RUN')
     body = provider.once(body, "root.parent == DATA", "root == RUN")
     body = replace_region(body, "def layout(root, unit):", "def properties(", f'''def layout(root, unit):
@@ -193,6 +195,9 @@ def route_files(files, scope):
         tool_pin, = (row for row in read(provider)["members"] if row["name"] == name)
         need(reference(HERE / name)["sha256"] == tool_pin["sha256"], "changed sealed successor operator")
 ''')
+    launch = provider.once(launch, '    need(scope == ready.get("production147_profile") == PROFILE_REF',
+        f'    need(scope == ready.get("production147_profile") == PROFILE_REF\n'
+        f'         and source.get("production147_predecessor") == ready.get("production147_predecessor") == {PREFIX!r}')
     launch = provider.once(launch, "        quote = enrolled_quote()", "        quote = enrolled_quote()\n"
         "        need(quote['provider'] == provider, 'successor provider changed before admission')")
     quoted = get("production_quote.py").replace('DATA / "run-v1"', 'RUN')
@@ -308,6 +313,25 @@ def native_assignments(fleet):
         need(route.UNIT not in active and route.UNIT not in closed, 'duplicate successor epoch 147 owner')
         active[route.UNIT] = dict(unit=route.UNIT, iid=row['producer_invocation_id'],
                                   pid=row['unit']['MainPID'], intent=row['held_owner'])
+    elif route.PERMIT.exists() and route.HELD.exists():
+        import json
+        held = checked(bound(route.HELD))
+        actor = held['actor']
+        invocation = actor['invocation']
+        terminal = route.command('/usr/bin/journalctl', '-q', '--no-pager', '-o', 'json', '_PID=1', '_UID=0',
+            'UNIT=' + route.UNIT, 'INVOCATION_ID=' + invocation, 'MESSAGE_ID=7ad2d189f7e94e70a38c781354912448')
+        event, = (json.loads(line) for line in terminal.splitlines())
+        guard = held['guard_timer']['Id']
+        state = route.properties(route.UNIT, ('ActiveState', 'MainPID', 'ControlPID', 'ControlGroup', 'Job'))
+        need(actor['unit'] == route.UNIT == event['UNIT'] and invocation == event['INVOCATION_ID']
+             and state['ActiveState'] == 'inactive' and state['MainPID'] == state['ControlPID'] == '0'
+             and not state['ControlGroup'] and not state['Job']
+             and guard == route.GUARD + '.timer' and route.UNIT not in active and route.UNIT not in closed,
+             'different successful epoch 147 successor exit')
+        for unit in (guard, guard.removesuffix('.timer') + '.service'):
+            status = route.properties(unit, ('ActiveState', 'Job'))
+            need(status['ActiveState'] == 'inactive' and not status['Job'], 'successor epoch 147 guard still active')
+        closed[route.UNIT] = invocation
     return active, closed
 
 
