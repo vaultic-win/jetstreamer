@@ -27,6 +27,11 @@ NATIVE_QUOTE_CPUS = "40 41 42 43 44 45 46 47"
 MEMORY = 128 << 30
 RECEIPTS = 256 << 20
 OWNER = "Id,ActiveState,MainPID,InvocationID,ControlGroup,AllowedCPUs,MemoryMax,MemorySwapMax"
+SOURCE_PROGRESS = re.compile(
+    rb"operation=segment_source_validation epoch=271 phase=[a-z_]+"
+    rb" timestamp_unix_millis=\d+ elapsed_millis=\d+ decoded_buckets=\d+ decoded_slots=\d+"
+    rb" last_progress_millis=\d+ since_progress_millis=\d+ observational_only=true\n"
+)
 
 
 def properties(unit, fields=OWNER):
@@ -306,6 +311,13 @@ def launch(reference, *, wait_for_lock=False):
         return register(reference, scope)
 
 
+def extraction_result(raw):
+    offset = 0
+    while match := SOURCE_PROGRESS.match(raw, offset):
+        offset = match.end()
+    return json.loads(raw[offset:]), offset != 0
+
+
 def finish():
     completion = STATE / "completion.json"
     if completion.exists():
@@ -320,8 +332,13 @@ def finish():
     assert drained(owner) and owner["InvocationID"] in ("", invocation)
     exit_record = successful_exit(UNIT, invocation)
     result_path = STATE / "result.json"
-    result_ref = binding(result_path)
-    result = json.loads(result_path.read_bytes())
+    with os.fdopen(os.open(result_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        facts = os.fstat(stream.fileno())
+        assert stat.S_ISREG(facts.st_mode) and facts.st_uid == 0 and facts.st_nlink == 1
+        assert 0 < facts.st_size <= 8 << 20
+        raw = stream.read((8 << 20) + 1)
+    assert len(raw) == facts.st_size
+    result, combined = extraction_result(raw)
     assert result["schema"] == "horizon-epoch271-private-prefix-extraction-v1" and result["epoch"] == 271
     assert result["first_slot"] == scope["first_slot"] and result["slot_count"] == 432_000
     assert result["private_verification_tail_slots"] == 11_825
@@ -337,13 +354,22 @@ def finish():
     assert info.st_dev == scope["archive"]["identity"]["device"]
     assert 0 < info.st_size == result["candidate_bytes"] <= scope["output_cap_bytes"]
     assert re.fullmatch("[0-9a-f]{64}", result["candidate_sha256"])
-    with result_path.open("rb") as stream:
+    with os.fdopen(os.open(result_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        current = os.fstat(stream.fileno())
+        assert os.path.samestat(facts, current) and facts.st_ctime_ns == current.st_ctime_ns
         os.fchmod(stream.fileno(), 0o400)
         os.fsync(stream.fileno())
+    transcript = binding(result_path)
+    assert transcript["sha256"] == hashlib.sha256(raw).hexdigest()
+    result_ref = transcript
+    if combined:
+        path = STATE / "result-payload.json"
+        result_ref = binding(path) if path.exists() else record(path.name, result)
     assert sealed(result_ref) == result
     return record("completion.json", {
         "schema": "foundation-epoch271-extraction-completion-v1", "launch": launch_ref,
         "result": result_ref, "invocation_id": invocation, "pid1_success_cursor": exit_record["__CURSOR"],
+        **({"result_transcript": transcript} if combined else {}),
         "candidate": {"path": str(candidate), "sha256": result["candidate_sha256"], "bytes": info.st_size,
                       "device": info.st_dev, "inode": info.st_ino, "ctime_ns": info.st_ctime_ns},
         "verified_slots": result["slot_count"], "current_reader_required": True,

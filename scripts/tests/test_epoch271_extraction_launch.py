@@ -1,5 +1,6 @@
 from copy import deepcopy
 import importlib.util
+import json
 from pathlib import Path
 import stat
 from tempfile import TemporaryDirectory
@@ -94,6 +95,18 @@ class ExtractionQuoteTest(unittest.TestCase):
         self.fit["controller"] = None
         with self.assertRaises(AssertionError):
             self.inspect(self.fit)
+
+    def test_extraction_result_accepts_only_documented_prefix_and_one_json_result(self):
+        prefix = (b"operation=segment_source_validation epoch=271 phase=bucket_decode_progress"
+                  b" timestamp_unix_millis=12 elapsed_millis=3 decoded_buckets=2 decoded_slots=256"
+                  b" last_progress_millis=2 since_progress_millis=1 observational_only=true\n")
+        result = b'{"epoch":271,"candidate_bytes":431}'
+        expected = {"epoch": 271, "candidate_bytes": 431}
+        self.assertEqual(LAUNCHER.extraction_result(result), (expected, False))
+        self.assertEqual(LAUNCHER.extraction_result(prefix + prefix + result), (expected, True))
+        for raw in (prefix, prefix.replace(b"epoch=271", b"epoch=272") + result, prefix + result + result):
+            with self.subTest(raw=raw), self.assertRaises(json.JSONDecodeError):
+                LAUNCHER.extraction_result(raw)
 
     def test_quote_rejects_a_different_native_cpu_group(self):
         self.fit["capacity"]["cpus"] = "40 41 42 43 44 45 46 48"
