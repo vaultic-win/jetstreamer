@@ -39,6 +39,8 @@ class Intake:
     packet: Path
     pair: dict
     predecessor: str
+    cpu_micros: int = CAP_CPU
+    runtime_seconds: int = 240
 
     @property
     def destination(self):
@@ -221,6 +223,7 @@ def restore(api, pair, boot, q, roster, intake=SIXTH, *, predecessor_acceptance=
         need(len(choices)==1,'interrupted intake has ambiguous custody')
         return custody(api,pair,boot,reference(choices[0]),intake)
     need(reference(intake.restorer)['sha256']==RESTORE_SHA,'different sealed intake tool')
+    need(q['caps']['cpu_micros'] == intake.cpu_micros, 'restore CPU quota differs from the quote')
     if not q['fits']:
         pin=save(intake.base/f'BOOTSTRAP_REFUSED_{time.time_ns()}.json',q)
         raise ValueError('bootstrap quote refused '+json.dumps(dict(quote=pin,margins=q['margins'],
@@ -249,20 +252,22 @@ def restore(api, pair, boot, q, roster, intake=SIXTH, *, predecessor_acceptance=
             need(stream.tell()>20,'existing GCS session did not issue a token')
         token.chmod(0o400); os.chown(token,1001,1003)
         helper = intake.helper_directory + "/restore.py"
-        props=['User=sol','Group=horizon','MemoryMax=768M','MemorySwapMax=0','CPUQuota=50%','TasksMax=128','RuntimeMaxSec=240',
+        props=['User=sol','Group=horizon','MemoryMax=768M','MemorySwapMax=0',
+            f'CPUQuota={intake.cpu_micros / 10_000:g}%','TasksMax=128',f'RuntimeMaxSec={intake.runtime_seconds}',
             'TimeoutStopSec=20','ProtectSystem=strict','ProtectHome=read-only','PrivateDevices=yes','PrivateTmp=yes',
             'NoNewPrivileges=yes','UMask=0077',f'TemporaryFileSystem={intake.helper_directory}:rw,nosuid,nodev,size=2M,mode=0755',
             f'BindReadOnlyPaths={intake.restorer}:{helper}',f'LimitFSIZE={boot["size"]}',f'ReadWritePaths={intake.destination} {config}']
         env={'CLOUDSDK_CONFIG':config,'CLOUDSDK_AUTH_ACCESS_TOKEN_FILE':token,'CLOUDSDK_CORE_DISABLE_FILE_LOGGING':'true',
              'CLOUDSDK_CORE_DISABLE_PROMPTS':'1','CLOUDSDK_STORAGE_PROCESS_COUNT':'1','CLOUDSDK_STORAGE_THREAD_COUNT':'1',
              'CLOUDSDK_STORAGE_SLICED_OBJECT_DOWNLOAD_THRESHOLD':'0'}
-        need(q['observer_deadline']-time.time()>285,'restore no longer fits the current cadence window')
+        need(q['observer_deadline']-time.time()>intake.runtime_seconds+45,'restore no longer fits the current cadence window')
         subprocess.run(['systemd-run','--quiet','--wait','--service-type=exec','--unit='+unit,
             *['--property='+p for p in props],*[f'--setenv={k}={v}' for k,v in env.items()],'--','/usr/bin/python3','-IB',helper,
             '--gcloud-bin',route['gcloud_bin'],'--gcloud-account',route['gcloud_account'],'--billing-project',route['billing_project'],
             '--versioned-uri',boot['storage_url'],'--destination',str(target),'--expected-size',str(boot['size']),
             '--expected-crc32c',boot['crc32c_hash'],'--expected-md5',boot['md5_hash'],'--receipt',str(intake.destination/'BOOTSTRAP_CUSTODY.json'),
-            '--filesystem','/home/sol','--minimum-free-bytes',str(q['floor']+(82+128)*MIB)],check=True,timeout=270)
+            '--filesystem','/home/sol','--minimum-free-bytes',str(q['floor']+(82+128)*MIB)],
+            check=True,timeout=intake.runtime_seconds+30)
     return custody(api,pair,boot,intent,intake)
 
 

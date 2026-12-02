@@ -111,7 +111,8 @@ def verify(scope):
     return prefix.verify(scope, READER, quote, wait_for_lock=True)
 
 
-def restore(scope, accepted, *, reader=READER, preview_ref=PREVIEW, next_name="eleventh", quote_fn=quote):
+def restore(scope, accepted, *, reader=READER, preview_ref=PREVIEW, next_name="eleventh", quote_fn=quote,
+            cpu_micros=shared.CAP_CPU, runtime_seconds=240):
     helper = HERE.parent / "restore_bound_gcs_snapshot.py"
     published_source(helper)
     preview = read(preview_ref)
@@ -129,7 +130,7 @@ def restore(scope, accepted, *, reader=READER, preview_ref=PREVIEW, next_name="e
     packet = PRIVATE / base.name
     check_directory(packet, 1001, 1003)
     pair_pin = save(base / "GENERATION_PINNED_PAIR.json", pair)
-    intake = shared.Intake(next_name, reader.last, base, packet, pair_pin, reader.invocation)
+    intake = shared.Intake(next_name, reader.last, base, packet, pair_pin, reader.invocation, cpu_micros, runtime_seconds)
     need(reference(helper)["sha256"] == shared.RESTORE_SHA, "changed restoration helper")
     shared.seal(intake.restorer.parent, {helper.name: (helper, 0o444)}, base / "RESTORE_PLAN.json")
     api = shared.adapter()
@@ -147,7 +148,8 @@ def restore(scope, accepted, *, reader=READER, preview_ref=PREVIEW, next_name="e
             stored = read(reference(bootstrap))
             return shared.custody(api, pair, boot, stored["intent"], intake)
         disk = (boot["size"] + 4095) // 4096 * 4096 + 128 * shared.MIB
-        budget, roster = quote_fn(api, disk, shared.CAP_RAM, shared.CAP_CPU, time_needed=330, closed_prefix=closed)
+        budget, roster = quote_fn(api, disk, shared.CAP_RAM, intake.cpu_micros,
+                                  time_needed=intake.runtime_seconds + 90, closed_prefix=closed)
         return shared.restore(api, pair, boot, budget, roster, intake, predecessor_acceptance=accepted)
 
 

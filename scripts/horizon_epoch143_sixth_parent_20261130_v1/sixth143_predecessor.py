@@ -32,6 +32,7 @@ class Reader:
     last: int
     invocation: str
     runtime_seconds: int = 180
+    cpu_micros: int = 500_000
 
     @property
     def report(self):
@@ -127,7 +128,7 @@ def command(scope,root,unit,reader=FIFTH):
     archive=projection/original.name; sidecar=projection/manifest.name; result=root/reader.report
     return ['systemd-run','--quiet','--wait','--pipe','--service-type=exec','--slice=horizonaudit.slice','--unit='+unit,
         f'--property=RuntimeMaxSec={reader.runtime_seconds}','--property=TimeoutStopSec=15','--property=Restart=no','--property=MemoryMax=512M',
-        '--property=MemorySwapMax=0','--property=CPUQuota=50%','--property=TasksMax=32','--property=PrivateMounts=yes',
+        '--property=MemorySwapMax=0',f'--property=CPUQuota={reader.cpu_micros / 10_000:g}%','--property=TasksMax=32','--property=PrivateMounts=yes',
         '--property=ProtectSystem=strict','--property=ProtectHome=read-only','--property=PrivateTmp=yes','--property=PrivateNetwork=yes',
         '--property=NoNewPrivileges=yes','--property=ReadWritePaths='+str(root),'--setenv=RAYON_NUM_THREADS=1',
         f'--property=BindReadOnlyPaths={original}:{archive}',f'--property=BindReadOnlyPaths={manifest}:{sidecar}',
@@ -171,8 +172,10 @@ def verify(scope, reader=FIFTH, quote_fn=quote, closure_fn=closed, *, wait_for_l
             root=p.parent
             if (root/reader.report).exists():
                 return attest(scope,closure,root,reference(p),reader,closure_fn)
-        q,roster=quote_fn(api,80*MIB,512*MIB,500_000,time_needed=reader.runtime_seconds+60,closed_prefix=closure)
-        need(q['fits'],'independent reader would exceed the current fleet or cadence window')
+        q,roster=quote_fn(api,80*MIB,512*MIB,reader.cpu_micros,time_needed=reader.runtime_seconds+60,closed_prefix=closure)
+        if not q['fits']:
+            raise ValueError(f"independent reader quote refused: {q['margins']}, "
+                             f"{round(q['observer_deadline'] - time.time())} seconds to observation")
         stamp=time.time_ns(); root=reader.base/f'{reader.phase}-prefix-reader-{stamp}'
         root.mkdir(mode=0o700); projection=root/'projection'; projection.mkdir(mode=0o700)
         for source in (Path(scope['archive']),Path(scope['manifest'])):

@@ -19,7 +19,7 @@ BASE = shared.RT / "epoch143-fourteenth-input-20261201-v1"
 PREVIEW = dict(path=str(shared.RT / "epoch143-fourteenth-preview-20261201-v1/NEXT_INTERVAL.json"),
                sha256="0673a76367c62fdf5ea5900718e824680e739f937513144b6a6abdaa71653364")
 READER = prefix.Reader("thirteenth", BASE, 61_848_377, 61_855_654,
-                       "60377bad1727454a85377fc9915c2e0d")
+                       "60377bad1727454a85377fc9915c2e0d", runtime_seconds=360, cpu_micros=250_000)
 ACTOR = dict(path=str(PARENT / "HELD_OWNER.json"),
              sha256="094b1eb51dae8116ad9a15e2d6de1d0624cdf9579c06cf4fb037c821c76f9a6a")
 PLAN = BASE / "THIRTEENTH_PREFIX_READER_PLAN.json"
@@ -57,7 +57,8 @@ def prepare(scope):
     previous.settle(scope, shared.adapter(), reader=READER, plan_path=PLAN)
     accepted = prefix.verify(scope, READER, quote, wait_for_lock=True)
     return previous.restore(scope, accepted, reader=READER, preview_ref=PREVIEW,
-                            next_name="fourteenth", quote_fn=quote)
+                            next_name="fourteenth", quote_fn=quote, cpu_micros=READER.cpu_micros,
+                            runtime_seconds=360)
 
 
 if __name__ == "__main__":
