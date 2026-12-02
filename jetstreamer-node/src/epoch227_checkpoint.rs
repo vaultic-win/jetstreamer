@@ -9,7 +9,10 @@ use crate::{compatibility, historical, historical::HistoricalCheckpoint};
 
 const EXTENDED: bool = cfg!(feature = "epoch227-v1-6-25-checkpoint-98103492");
 const BOUND_REPAIR: bool = cfg!(feature = "epoch227-v1-6-25-checkpoint-98103492-repair");
-pub(crate) const CAPABILITY_ARG: &str = if BOUND_REPAIR {
+const NEXT_WINDOW: bool = cfg!(feature = "epoch227-v1-6-25-checkpoint-98111185");
+pub(crate) const CAPABILITY_ARG: &str = if NEXT_WINDOW {
+    "--epoch227-98111185-capability"
+} else if BOUND_REPAIR {
     "--epoch227-98103492-repair-capability"
 } else if EXTENDED {
     "--epoch227-98103492-capability"
@@ -21,18 +24,33 @@ const FIRST_ARCHIVE_SLOT: u64 = 98_064_000;
 const PRIOR_END: u64 = 98_095_759;
 const PRIOR_ACCOUNTS_HASH: &str = "4R7SEkHXa1ZZxmureWFc6cTYUwY8fD7m1cMvWfU7zwyg";
 const PRIOR_BLOCKHASH: &str = "AdAcNtC3uKsXqCi4DR9wwtmJoFEewsV5nXGVoBGPpdKZ";
-const END: u64 = if EXTENDED { 98_103_492 } else { PRIOR_END };
-const ACCOUNTS_HASH: &str = if EXTENDED {
-    "BkuHgvXW17iDm9z6eKXfQ47aDfogn943RKrXPiHHbYrB"
+const REPAIR_END: u64 = 98_103_492;
+const REPAIR_ACCOUNTS_HASH: &str = "BkuHgvXW17iDm9z6eKXfQ47aDfogn943RKrXPiHHbYrB";
+const REPAIR_BLOCKHASH: &str = "7EkyzSJACP2hz8ceXWJpKEnaKZqo9v8fBmPkVw55rpNT";
+const END: u64 = if NEXT_WINDOW {
+    98_111_185
+} else if EXTENDED {
+    REPAIR_END
+} else {
+    PRIOR_END
+};
+const ACCOUNTS_HASH: &str = if NEXT_WINDOW {
+    "9xe79aZqFEQHSMhPH6AGjxoPzmmCBvRPCmJ8vWUqKdhV"
+} else if EXTENDED {
+    REPAIR_ACCOUNTS_HASH
 } else {
     PRIOR_ACCOUNTS_HASH
 };
-const BLOCKHASH: &str = if EXTENDED {
-    "7EkyzSJACP2hz8ceXWJpKEnaKZqo9v8fBmPkVw55rpNT"
+const BLOCKHASH: &str = if NEXT_WINDOW {
+    "6AWbGaBSDZngx78WNTxakdPvZyz66CJbt2CxtjkAGxNz"
+} else if EXTENDED {
+    REPAIR_BLOCKHASH
 } else {
     PRIOR_BLOCKHASH
 };
-const ROOT: &str = if BOUND_REPAIR {
+const ROOT: &str = if NEXT_WINDOW {
+    "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98111185-v1"
+} else if BOUND_REPAIR {
     "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98103492-repair-v1"
 } else if EXTENDED {
     "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98103492-v1"
@@ -43,7 +61,9 @@ const SNAPSHOT: &str = concat!(
     "/var/lib/jetstreamer/horizon-stage227-bootstrap-dcaafc6-v1/",
     "snapshot-98063464-4TaJaC5esCEWtHp5Fay2aMS9XjA1o9bwQthcvBeSyYbR.tar.zst"
 );
-const CHECKPOINTS: &str = if EXTENDED {
+const CHECKPOINTS: &str = if NEXT_WINDOW {
+    "/var/lib/jetstreamer/horizon227-checkpoint-98111185-runtime-inputs-v1/epoch-hashes.txt"
+} else if EXTENDED {
     "/var/lib/jetstreamer/horizon227-checkpoint-98103492-runtime-inputs-v1/epoch-hashes.txt"
 } else {
     "/var/lib/jetstreamer/horizon227-checkpoint-98095759-runtime-inputs-v1/epoch-hashes.txt"
@@ -54,6 +74,8 @@ const CHECKPOINT_CONTENT: &str = concat!(
 );
 const CHECKPOINT_TAIL: &str =
     "snapshot-98103492-BkuHgvXW17iDm9z6eKXfQ47aDfogn943RKrXPiHHbYrB.tar.zst\n";
+const NEXT_CHECKPOINT_TAIL: &str =
+    "snapshot-98111185-9xe79aZqFEQHSMhPH6AGjxoPzmmCBvRPCmJ8vWUqKdhV.tar.zst\n";
 const EXPECTED_WORKER: Option<&str> = option_env!("JETSTREAMER_EPOCH227_CHECKPOINT_WORKER_SHA256");
 
 fn arguments() -> [String; 8] {
@@ -93,7 +115,9 @@ pub(crate) fn validate_launch(args: &[String]) -> Result<(), String> {
 fn verify_inputs() -> Result<(), String> {
     let snapshot = Path::new(SNAPSHOT);
     let checkpoints = Path::new(CHECKPOINTS);
-    let checkpoint_content = if EXTENDED {
+    let checkpoint_content = if NEXT_WINDOW {
+        [CHECKPOINT_CONTENT, CHECKPOINT_TAIL, NEXT_CHECKPOINT_TAIL].concat()
+    } else if EXTENDED {
         [CHECKPOINT_CONTENT, CHECKPOINT_TAIL].concat()
     } else {
         CHECKPOINT_CONTENT.to_owned()
@@ -162,6 +186,8 @@ pub(crate) fn verify_worker(actual: [u8; 32]) -> Result<(), String> {
 fn expected_checkpoint(slot: u64) -> Option<(&'static str, &'static str)> {
     if slot == END {
         Some((ACCOUNTS_HASH, BLOCKHASH))
+    } else if NEXT_WINDOW && slot == REPAIR_END {
+        Some((REPAIR_ACCOUNTS_HASH, REPAIR_BLOCKHASH))
     } else if EXTENDED && slot == PRIOR_END {
         Some((PRIOR_ACCOUNTS_HASH, PRIOR_BLOCKHASH))
     } else {
@@ -199,6 +225,12 @@ mod tests {
         assert_eq!(expected_checkpoint(END), Some((ACCOUNTS_HASH, BLOCKHASH)));
         assert_ne!(expected_checkpoint(PRIOR_END), expected_checkpoint(END));
         assert_eq!(expected_checkpoint(END - 1), None);
+        if NEXT_WINDOW {
+            assert_eq!(
+                expected_checkpoint(REPAIR_END),
+                Some((REPAIR_ACCOUNTS_HASH, REPAIR_BLOCKHASH))
+            );
+        }
     }
 
     #[test]
@@ -220,7 +252,8 @@ mod tests {
         if BOUND_REPAIR {
             let mut original_path = good;
             original_path[1] =
-                "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98103492-v1/ledger".into();
+                "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98103492-v1/ledger"
+                    .into();
             assert!(validate_arguments(&original_path).is_err());
         }
     }
