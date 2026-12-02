@@ -79,6 +79,10 @@ def accepted():
         path = Path(identity["source"])
         need(successor.projection(path) == identity, "different successor projection " + str(path))
     vacant(inputs.UNIT)
+    prior_guard = first.GUARD + ".timer"
+    timer = first.properties(prior_guard, ("Id", "ActiveState", "Job"))
+    need(timer == {"Id": prior_guard, "ActiveState": "inactive", "Job": ""}, "predecessor 147 guard timer is active")
+    vacant(first.GUARD + ".service")
     return plan
 
 
@@ -172,6 +176,8 @@ def route_files(files, scope):
     profile = body
     launch = get("production_launch.py").replace('DATA / "run-v1"', 'profile.RUN')
     launch = provider.once(launch, f'GUARD = "{first.GUARD}"', f"GUARD = {GUARD!r}")
+    launch = provider.once(launch, "def launch(*, car_transport=False):", "def launch(*, car_transport=True):\n"
+        "    need(car_transport, 'successor epoch 147 requires the qualified CAR transport')")
     launch = replace_region(launch, "    repo = HERE.parents[1]\n", '    with LOCK.open("rb") as lock:', '''    provider, _ = current()
     ledger = read(reference(Path(provider["path"]).with_name("SOURCE.json")))
     source = ledger["production147_successor_source"]
