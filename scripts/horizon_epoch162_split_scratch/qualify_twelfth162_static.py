@@ -11,10 +11,10 @@ from eleventh162_scope import replay_name
 runtime = Path('/var/lib/jetstreamer/horizon_runtime_data')
 sealer = Path('/usr/local/lib/jetstreamer/horizon-deployment-sealer-umask-20261021-v1/jetstreamer-seal-deployment')
 
-def qualify(interval, previous, expected_plan, *, input_root=None):
+def qualify(interval, previous, expected_plan, *, input_root=None, generation=1):
     if input_root is None:
         input_root = runtime / f'epoch162-{interval}-input-20261130-v1'
-    build = input_root / 'native-fixture-v1'
+    build = input_root / f'native-fixture-v{generation}'
     out = build / 'out'
     base = runtime / replay_name(interval)
     evidence = base / 'static-proof-v1'
