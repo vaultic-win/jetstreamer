@@ -306,7 +306,7 @@ pub(super) const BANK98956025: Scope = Scope {
     guard_service: "horizon-229-hourly-98962939-bank98956025-protective-v1.service",
     run_root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-98962939-bank98956025-v1",
     source: (
-        "/var/lib/jetstreamer/horizon229-98962939-bank98956025-scope-v1/scope.json",
+        "/var/lib/jetstreamer/horizon229-98962939-bank98956025-scope-v2/scope.json",
         match option_env!("JETSTREAMER_EPOCH229_BANK98956025_SCOPE_SHA256") {
             Some(sha) => sha,
             None => "",
@@ -514,6 +514,20 @@ fn home_scratch_inputs(route: &Scope, source: Bound) -> Result<Value> {
                         && prior["guard_drained"] == true
                         && prior["terminal_checkpoint_verified"] == false,
                     "epoch 229 failed invocation has no drained mismatch receipt"
+                );
+                let startup = binding(&scope["production_runner_scope_qualification"])?.sealed()?;
+                ensure!(
+                    startup["schema"] == "foundation-epoch229-bank98956025-production-runner-scope-v1"
+                        && startup["runner"] == scope["runner"]
+                        && startup["node"] == scope["node"]
+                        && startup["unit"] == route.unit
+                        && startup["run_root"] == route.run_root
+                        && startup["argv"] == scope["exact_cli"]
+                        && startup["guard"] == scope["guard"]
+                        && startup["inert_fixture"] == scope["startup_fixture"]
+                        && startup["scope_validated"] == true
+                        && startup["replay_started"] == false,
+                    "epoch 229 production runner scope did not qualify"
                 );
                 "foundation-epoch229-98956025-retained-native-v1"
             } else {
