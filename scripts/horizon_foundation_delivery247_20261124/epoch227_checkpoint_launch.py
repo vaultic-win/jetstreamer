@@ -64,8 +64,10 @@ def select_successor(end=SUCCESSOR):
 
 
 def select_next():
-    global HOME, ACCOUNTS, BLOCKHASH, HELPER_SHA256
+    global DURATION, HOME, ACCOUNTS, BLOCKHASH, HELPER_SHA256
     select_successor(NEXT)
+    # At the predecessor's measured rate, replay from the retained bootstrap takes about seven hours.
+    DURATION = 8 * 3600
     HOME = (16 << 30) + (80 << 20)
     ACCOUNTS = '9xe79aZqFEQHSMhPH6AGjxoPzmmCBvRPCmJ8vWUqKdhV'
     BLOCKHASH = '6AWbGaBSDZngx78WNTxakdPvZyz66CJbt2CxtjkAGxNz'
