@@ -16,6 +16,7 @@ from epoch266_extension_overlap import (
     WINDOW_115028054,
     WINDOW_115034707,
     WINDOW_115040225,
+    WINDOW_115046201,
     Comparison,
     binding,
     bound,
@@ -143,7 +144,25 @@ AFTER_115040225 = SourceWindow(
     (*AFTER_115034707.previous_checkpoints, AFTER_115034707.previous_slot),
 )
 
-CATALOG_WINDOWS = (AFTER_115034707, AFTER_115040225)
+AFTER_115046201 = SourceWindow(
+    115_052_244,
+    AFTER_115040225.last_slot,
+    "horizon-qualify-checkpoint-continuation-266-window-115046201-extension-v1.service",
+    "78f17cb0f3824b11b5320e8dd23504fa",
+    BASE / "horizon266-window-114988961-115046201-extension-runtime-v1",
+    {
+        "path": str(AFTER_115040225.state / "source-window.json"),
+        "sha256": "545ab2f43acb94dfffaee14bd25999fad8645cf02236da51fbd52156fb9749c2",
+    },
+    {
+        "path": str(BASE / "horizon266-after-115046201-source-preparation-v1/source-preparation.json"),
+        "sha256": "e7c06372e603d68b579cc14c14ba3e85c50901bd12e708ee82369df7a4542aa6",
+    },
+    WINDOW_115046201,
+    (*AFTER_115040225.previous_checkpoints, AFTER_115040225.previous_slot),
+)
+
+CATALOG_WINDOWS = (AFTER_115034707, AFTER_115040225, AFTER_115046201)
 
 
 def catalog_identity(rows, candidate, slot):
@@ -227,7 +246,7 @@ def checked_inputs(window=CURRENT):
         rows = bound(prep["cached_inventory"])
     seam = catalog_identity(rows, seam_pin, closed)
     assert seam == {key: prior["terminal"][key] for key in seam}
-    if window == AFTER_115040225:
+    if window in (AFTER_115040225, AFTER_115046201):
         blocks = []
         for slot in (closed, closed + 1):
             exchange = prep["finalized_continuity"][str(slot)]
@@ -358,6 +377,7 @@ def main():
     windows.add_argument("--window-115034707", action="store_true")
     windows.add_argument("--window-115040225", action="store_true")
     windows.add_argument("--window-115046201", action="store_true")
+    windows.add_argument("--window-115052244", action="store_true")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check-inputs", action="store_true")
     mode.add_argument("--seal", action="store_true")
@@ -365,7 +385,9 @@ def main():
     if not __debug__ or os.geteuid() != 0:
         raise SystemExit("run with root and assertions enabled")
     os.umask(0o077)
-    if args.window_115046201:
+    if args.window_115052244:
+        window = AFTER_115046201
+    elif args.window_115046201:
         window = AFTER_115040225
     elif args.window_115040225:
         window = AFTER_115034707

@@ -31,6 +31,7 @@ class Comparison:
     result_schema: str
     completion_schema: str
     memory_bytes: int = MEMORY
+    runtime_seconds: int = 5400
 
     @property
     def slot_count(self):
@@ -116,6 +117,21 @@ WINDOW_115040225 = Comparison(
     result_schema="foundation-epoch266-retained-bootstrap-115040225-overlap-v1",
     completion_schema="foundation-epoch266-retained-bootstrap-115040225-overlap-completion-v1",
     memory_bytes=4 << 30,
+)
+
+WINDOW_115046201 = Comparison(
+    state=BASE / "horizon266-window-115046201-overlap-production-v1",
+    unit="foundation-266-115046201-overlap-v1.service",
+    image=BASE / "horizon266-window-115046201-overlap-tools-v1/horizon266-overlap-compare",
+    command="compare-266-115046201-overlap",
+    last_slot=115_040_225,
+    drain_keys=WINDOW_115040225.drain_keys,
+    archive_keys=WINDOW_115040225.archive_keys,
+    manifest_keys=WINDOW_115040225.manifest_keys,
+    result_schema="foundation-epoch266-retained-bootstrap-115046201-overlap-v1",
+    completion_schema="foundation-epoch266-retained-bootstrap-115046201-overlap-completion-v1",
+    memory_bytes=5 << 30,
+    runtime_seconds=9000,
 )
 
 
@@ -226,7 +242,7 @@ def launch(reference, comparison):
                 "Type=exec", "User=root", "Group=root", "UMask=0077", "Restart=no",
                 "KillMode=control-group", "MemorySwapMax=0", f"MemoryMax={comparison.memory_bytes}",
                 "AllowedCPUs=9", "CPUAffinity=9", "CPUQuota=100%", "TasksMax=64",
-                "LimitFSIZE=8M", "RuntimeMaxSec=5400", "TimeoutStopSec=30",
+                "LimitFSIZE=8M", f"RuntimeMaxSec={comparison.runtime_seconds}", "TimeoutStopSec=30",
                 "NoNewPrivileges=yes", "ProtectControlGroups=yes",
                 "ProtectSystem=strict", "ProtectHome=read-only", "PrivateNetwork=yes",
                 "PrivateTmp=yes", "CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_FOWNER",
