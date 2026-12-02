@@ -1,5 +1,10 @@
 //! Inspect the private epoch 166 gate and reprice its existing whole-tree booking.
 mod guard_price;
+#[cfg(epoch166_next_checkpoint)]
+mod next_checkpoint;
+
+#[cfg(all(epoch166_next_checkpoint, not(epoch166_capture_repair)))]
+compile_error!("the next epoch 166 checkpoint requires the guarded capture route");
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -16,26 +21,36 @@ use std::{
 const RT: &str = "/var/lib/jetstreamer/horizon_runtime_data";
 #[cfg(not(epoch166_capture_repair))]
 const RUNTIME: &str = "epoch166-write-version-gap-20261124-v1";
-#[cfg(epoch166_capture_repair)]
+#[cfg(all(epoch166_capture_repair, not(epoch166_next_checkpoint)))]
 const RUNTIME: &str = "epoch166-write-capture-20261202-v1";
+#[cfg(epoch166_next_checkpoint)]
+const RUNTIME: &str = "epoch166-from-72004310-20261202-v1";
 const LANE: &str = "/home/sol/.jetstreamer-private/epoch166-independent-cold-20261120-v1";
 #[cfg(not(epoch166_capture_repair))]
 const RUN: &str = "bounded-write-version-20261124-v1";
-#[cfg(epoch166_capture_repair)]
+#[cfg(all(epoch166_capture_repair, not(epoch166_next_checkpoint)))]
 const RUN: &str = "bounded-write-capture-20261202-v1";
+#[cfg(epoch166_next_checkpoint)]
+const RUN: &str = "bounded-from-72004310-20261202-v1";
 const PRIOR: &str = "replacement-local3retry10-20261121-v1/cold-retry11-20261122";
 #[cfg(not(epoch166_capture_repair))]
 const UNIT: &str = "horizon-qualify-166-write-version-reproduction-20261124-v1.service";
-#[cfg(epoch166_capture_repair)]
+#[cfg(all(epoch166_capture_repair, not(epoch166_next_checkpoint)))]
 const UNIT: &str = "horizon-qualify-166-write-capture-20261202-v1.service";
+#[cfg(epoch166_next_checkpoint)]
+const UNIT: &str = "horizon-qualify-166-from-72004310-20261202-v1.service";
 #[cfg(not(epoch166_capture_repair))]
 const TIMER: &str = "horizon-guard-166-write-version-reproduction-20261124-v1.timer";
-#[cfg(epoch166_capture_repair)]
+#[cfg(all(epoch166_capture_repair, not(epoch166_next_checkpoint)))]
 const TIMER: &str = "horizon-guard-166-write-capture-20261202-v1.timer";
+#[cfg(epoch166_next_checkpoint)]
+const TIMER: &str = "horizon-guard-166-from-72004310-20261202-v1.timer";
 #[cfg(not(epoch166_capture_repair))]
 const ALIAS: &str = "/run/horizon-166-write-version-v1";
-#[cfg(epoch166_capture_repair)]
+#[cfg(all(epoch166_capture_repair, not(epoch166_next_checkpoint)))]
 const ALIAS: &str = "/run/horizon-166-write-capture-v1";
+#[cfg(epoch166_next_checkpoint)]
+const ALIAS: &str = "/run/horizon-166-from-72004310-v1";
 #[cfg(not(epoch166_capture_repair))]
 const ROOT_SHA: &str = "6330ad3f82a308d4d616c7ddcf610faad5a97b4accfc0254013532ec821bdd15";
 #[cfg(epoch166_capture_repair)]
@@ -50,8 +65,10 @@ const LOG_SHA: &str = "1aaeb6c60a550f276f739d0a4bbf1dd192372f2d16794684e37735ceb
 const LOG_SHA: &str = env!("HORIZON166_CAPTURE_LOG_SHA256");
 #[cfg(not(epoch166_capture_repair))]
 const GUARD: &str = "epoch166-write-version-reproduction-guard-20261124-v1/GUARD_QUALIFIED.json";
-#[cfg(epoch166_capture_repair)]
+#[cfg(all(epoch166_capture_repair, not(epoch166_next_checkpoint)))]
 const GUARD: &str = "epoch166-write-capture-guard-20261202-v2/GUARD_QUALIFIED.json";
+#[cfg(epoch166_next_checkpoint)]
+const GUARD: &str = "epoch166-from-72004310-guard-20261202-v1/GUARD_QUALIFIED.json";
 #[cfg(not(epoch166_capture_repair))]
 const GUARD_SHA: &str = "0dae43f20cdfe992fa26cc9141a3e395db7a68a82116a9c4e84577eb9d2fe5a5";
 #[cfg(epoch166_capture_repair)]
@@ -104,6 +121,10 @@ const V12_UNIT: &str = "horizon-archive-status-cadence-after172-20261120-v1.serv
 const SEALER_SHA: &str = "e0d565f4450b25b527ffd4455a52e1861568548b826e86a6894a1ae127e811f3";
 const CAP: u64 = 288 << 30;
 const MIN_FLOOR: u64 = 8_297_502_499_408;
+#[cfg(all(epoch166_capture_repair, not(epoch166_next_checkpoint)))]
+const CAPTURE_ACCOUNT: &str = "epoch166_write_capture_accounting";
+#[cfg(epoch166_next_checkpoint)]
+const CAPTURE_ACCOUNT: &str = "epoch166_successor_accounting";
 
 fn runtime() -> PathBuf {
     Path::new(RT).join(RUNTIME)
@@ -302,7 +323,7 @@ fn generation() -> Result<Value> {
     let unit = member(&seal, UNIT)?;
     let guard_ref = reference(&Path::new(RT).join(GUARD), GUARD_SHA);
     let guard = bound(&guard_ref)?;
-    #[cfg(epoch166_capture_repair)]
+    #[cfg(all(epoch166_capture_repair, not(epoch166_next_checkpoint)))]
     ensure!(
         guard["schema"] == "horizon-166-capture-raw-guard-qualification-v1"
             && guard["successor_root"] == root_ref
@@ -339,6 +360,8 @@ fn generation() -> Result<Value> {
         evidence["worker"] = worker;
         evidence
     };
+    #[cfg(epoch166_next_checkpoint)]
+    let evidence = next_checkpoint::generation(evidence, &guard)?;
     Ok(evidence)
 }
 
@@ -388,7 +411,10 @@ fn accepted_fleet(fleet: &Value) -> Result<Value> {
             && p.parent().and_then(Path::parent) == Some(Path::new(RT)),
         "wrong fleet path"
     );
-    bound(fleet)
+    let document = bound(fleet)?;
+    #[cfg(epoch166_next_checkpoint)]
+    next_checkpoint::check_predecessor(&document)?;
+    Ok(document)
 }
 
 fn current_fleet(fleet: &Value) -> Result<Value> {
@@ -608,7 +634,7 @@ fn verify_prestart_kind(price: &Value, evidence: &Value) -> Result<()> {
 
 #[cfg(epoch166_capture_repair)]
 fn verify_prestart_kind(price: &Value, evidence: &Value) -> Result<()> {
-    let row = &price["epoch166_write_capture_accounting"];
+    let row = &price[CAPTURE_ACCOUNT];
     ensure!(
         price["schema"] == "horizon-166-write-capture-current-native-price-v1"
             && price["phase"] == "prestart"
@@ -778,6 +804,8 @@ fn held(fleet: &Value, evidence: &Value) -> Result<Value> {
             .count();
         ensure!(present == 1, "incorrect read-only gate projection {name}");
     }
+    #[cfg(epoch166_next_checkpoint)]
+    next_checkpoint::verify_mounts(evidence, &proc.join("root"), &mounts)?;
     let exe = proc.join("exe").metadata()?;
     ensure!(
         ticks(&proc)? == start
@@ -1179,6 +1207,8 @@ fn dispatch() -> Result<Value> {
     );
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.as_slice() {
+        #[cfg(epoch166_next_checkpoint)]
+        [op] if op == "scope" => generation(),
         [op, mode, path, sha]
             if op == "owner" && matches!(mode.as_str(), "prestart" | "held" | "post-guard") =>
         {

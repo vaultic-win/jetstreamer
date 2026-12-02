@@ -34,7 +34,10 @@ pub(super) fn first_guard(actor: &Value, evidence: &Value) -> Result<Value> {
         "different native guard timer"
     );
     let q = bound(&evidence["guard_qualification"])?;
+    #[cfg(not(epoch166_next_checkpoint))]
     let template = bound(&q["static_controls"]["positive"])?;
+    #[cfg(epoch166_next_checkpoint)]
+    let template = bound(&q["cases"]["exact"]["plan"])?;
     let mut expected = template;
     expected["invocation_id"] = actor["invocation_id"].clone();
     expected["minimum_free_bytes"] = actor["armed_floor"].clone();
