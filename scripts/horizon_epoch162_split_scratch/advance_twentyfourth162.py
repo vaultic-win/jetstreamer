@@ -11,11 +11,14 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from checkpoint162_registration import bind, need, reference
 from checkpoint169_registration import shared
+from checkpoint169_turnover import latest_fleet
 from qualify_twentyfourth162_indexes import BASE, PREVIOUS
 
 PYTHON = ["/usr/bin/python3", "-IB"]
 NAME = "twentyfourth"
 ENTRY = [*PYTHON, str(HERE / "thirteenth162_turnover.py")]
+# The twenty-seventh interval spent 288 seconds from dispatch through guard release.
+LAUNCH_WINDOW = 330
 
 
 def invoke(command):
@@ -51,6 +54,30 @@ def registration_proof(current, interface, indexes, args, *, name, base):
     return fixture["qualification"]
 
 
+def wait_for_launch_window():
+    """Wait outside the operation lock so the cadence can accept its next fleet."""
+    limit = time.monotonic() + 9 * 60
+    previous = None
+    while time.monotonic() < limit:
+        fleet = latest_fleet()
+        if fleet != previous:
+            previous = fleet
+            timer = bind(fleet)["sole_next_timer"]
+            need(timer.startswith("horizon-observer-") and timer.endswith(".timer") and "/" not in timer,
+                 "different observation timer")
+            raw = subprocess.check_output(
+                ["/usr/bin/systemctl", "show", timer, "-p", "NextElapseUSecRealtime", "--value"],
+                text=True, timeout=10, env=dict(os.environ, LC_ALL="C", TZ="UTC"),
+            ).strip()
+            if raw and raw != "n/a":
+                deadline = int(subprocess.check_output(["/usr/bin/date", "-u", "-d", raw, "+%s"], timeout=5))
+                if deadline - time.time() > LAUNCH_WINDOW:
+                    return
+            print(json.dumps({"waiting_for_next_accepted_fleet": fleet}), flush=True)
+        time.sleep(2)
+    raise TimeoutError("no accepted fleet with enough time for guarded launch")
+
+
 def advance(*, name=NAME, base=BASE, previous=PREVIOUS):
     key = name + "162"
     interface = reference(base / "INTERFACE_54.json")
@@ -72,6 +99,8 @@ def advance(*, name=NAME, base=BASE, previous=PREVIOUS):
         member, = (row for row in bind(writer)["members"] if row["name"] == cutover.name)
         need(reference(cutover)["sha256"] == member["sha256"], "changed sealed writer cutover")
         subprocess.run([*PYTHON, str(cutover), "--cutover", ready["path"]], check=True)
+    if not (base / "split-v1").exists():
+        wait_for_launch_window()
     launch = invoke([*ENTRY, "launch", *args])
     need(launch.get("fits", True) and "unreleased_closure" not in launch,
          "the epoch 162 replay did not receive its guarded grant")
