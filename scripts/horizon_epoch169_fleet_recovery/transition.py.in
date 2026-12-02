@@ -1,0 +1,68 @@
+"""Finish the committed status cycle on the already registered successor clock."""
+
+from pathlib import Path
+
+from evidence import bound, checked, need
+from transition import clock
+import transition_v194 as prior
+
+OWNER = None
+PACKAGE = None
+READY = None
+RECOVERY = None
+V194_SHA = OWNER["sha256"]
+V194_SEAL = PACKAGE["sha256"]
+assembly, adopt167_169, publisher172 = prior.assembly, prior.adopt167_169, prior.publisher172
+
+
+native_assignments = prior.native_assignments
+
+
+def refuse_status_write(*args):
+    raise ValueError("the completed status wave requires authenticated readback only")
+
+
+def recovery_clock(api, reference, sample):
+    stopped = checked(RECOVERY)
+    need(reference == stopped["successor_config"] and sample == stopped["sample"],
+         "different prearmed successor configuration")
+    cfg = api["sealed"](reference)
+    timer = stopped["successor_timer"]
+    inherited = dict(sole_next_timer=timer, sole_next_observer=reference, observer=sample)
+    clock(api, inherited, cfg, timer, reference)
+    return timer
+
+
+def ready(api, head, seal):
+    owner, previous, stopped, fleet = map(checked, (OWNER, READY, RECOVERY, head))
+    old, current = Path(PACKAGE["path"]).parent, api["CURRENT"].parent
+    latest = max(api["BASE"].glob("root*/ROOT_COMPLETE_OPERATIONAL_FLEET.json"),
+                 key=lambda path: path.stat().st_mtime_ns)
+    need(head == bound(latest) == stopped["fleet"] and owner["ready"] == READY
+         and previous["package"] == PACKAGE and not owner["producer_mutations"]
+         and stopped["owner"] == OWNER and owner["new"]["program"] == str(old / "status_cycle.py"),
+         "different failed writer, package or accepted fleet")
+    config, timer = fleet["sole_next_observer"], fleet["sole_next_timer"]
+    sample = stopped["sample"]
+    api["check_sample"](fleet, checked(sample), api["sealed"](config))
+    recovery_clock(api, stopped["successor_config"], sample)
+    statuses = checked(stopped["statuses"])
+    need(statuses["observer"] == sample and statuses["fleet_predecessor"] == head
+         and statuses["authenticated_readback"] and not statuses["archives_or_sidecars_changed"],
+         "the complete authenticated status set changed")
+    store = api["status"].Storage()
+    api["authenticated"](store, 169, statuses["receipts"]["169"])
+    active, closed = native_assignments(fleet)
+    local = {key: bound(current / Path(value["path"]).name) for key, value in previous.items()
+             if key != "package" and isinstance(value, dict) and "path" in value
+             and Path(value["path"]).parent == old}
+    return previous | local | dict(
+        package=seal, old_owner=OWNER, fleet=head, config=config, timer=timer,
+        completed_sample=sample, sixteenth162_recovery_clock=None,
+        protected_private_assignments=active, terminal_private_invocations=closed, bridge169_fleet_recovery=RECOVERY,
+        epoch167_assembly_owner=assembly.owner_binding(), protected_167_publisher=adopt167_169.current(fleet),
+        protected_172_publisher=publisher172())
+
+
+def validate(api, proposed, seal):
+    need(ready(api, proposed["fleet"], seal) == proposed, "the completed sample or protected roster changed")
