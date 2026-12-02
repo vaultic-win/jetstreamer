@@ -30,36 +30,38 @@ UNIT = "horizon-143-thirteenth-native-"
 GUARD_TEST = "thirteenth_hourly_143_guard_requires_its_own_tree_and_receipts"
 
 
-def compiler_plan(source):
-    need(source.resolve(strict=True) == source and shared.git(source, "rev-parse", "HEAD").decode().strip() == REVISION,
-         "use the exact qualified-source candidate for the thirteenth gate and guard")
-    shared.git(source, "merge-base", "--is-ancestor", REVISION, "origin/account-updates")
-    seal, build = read(PREVIOUS), read(PREVIOUS_BUILD)
+def compiler_plan(source, *, revision=REVISION, previous=PREVIOUS, previous_build=PREVIOUS_BUILD,
+                  previous_revision=prior.REVISION, names=("twelfth", "thirteenth")):
+    before, after = names
+    need(source.resolve(strict=True) == source and shared.git(source, "rev-parse", "HEAD").decode().strip() == revision,
+         f"use the exact qualified-source candidate for the {after} gate and guard")
+    shared.git(source, "merge-base", "--is-ancestor", revision, "origin/account-updates")
+    seal, build = read(previous), read(previous_build)
     member, = [member for member in seal["members"] if member["name"] == "BUILD.json"]
     booking = read(build["booking"])
     plan = booking["plan"]
     changed = {GATE, GUARD}
-    need(member["sha256"] == PREVIOUS_BUILD["sha256"] and build["source"] == plan["revision"] == prior.REVISION
+    need(member["sha256"] == previous_build["sha256"] and build["source"] == plan["revision"] == previous_revision
          and booking["quote"]["fits"] and not build["producer_started"]
          and changed.issubset(build["compiled_inputs"])
          and all(plan["inputs"][name] == digest for name, digest in build["compiled_inputs"].items()),
-         "different completed twelfth native build")
+         f"different completed {before} native build")
     hashes = {}
     for name in plan["inputs"]:
         raw = (source / name).read_bytes()
-        need(raw == shared.git(source, "show", f"{REVISION}:{name}"), "changed native compiler input " + name)
+        need(raw == shared.git(source, "show", f"{revision}:{name}"), "changed native compiler input " + name)
         hashes[name] = sha256(raw).hexdigest()
     need(all((hashes[name] != digest) == (name in changed) for name, digest in build["compiled_inputs"].items()),
-         "different thirteenth native compiler dependency scope")
-    selectors = {"epoch143_twelfth_hourly": "epoch143_thirteenth_hourly",
-                 'feature="epoch143-twelfth-hourly"': 'feature="epoch143-thirteenth-hourly"'}
+         f"different {after} native compiler dependency scope")
+    selectors = {f"epoch143_{before}_hourly": f"epoch143_{after}_hourly",
+                 f'feature="epoch143-{before}-hourly"': f'feature="epoch143-{after}-hourly"'}
     commands = [[selectors.get(arg, arg).replace(plan["source"], str(source)) for arg in command]
                 for command in plan["commands"]]
     need(all(sum(selector in command for command in commands) == 2 for selector in selectors.values())
          and reference(Path(commands[0][0]))["sha256"] == plan["compiler"], "different native compiler or features")
     for name, digest in plan["externs"].items():
         need(reference(Path(name))["sha256"] == digest, "different native compiler library " + name)
-    return dict(source=str(source), revision=REVISION, previous=PREVIOUS, previous_build=PREVIOUS_BUILD,
+    return dict(source=str(source), revision=revision, previous=previous, previous_build=previous_build,
                 inputs=hashes, compiled_members=sorted(build["compiled_inputs"]), commands=commands,
                 compiler=plan["compiler"], externs=plan["externs"])
 

@@ -131,7 +131,9 @@ def build_tools(pin, *, base, unit_prefix, operator, recipe, revision, guard_tes
     group=Path("/sys/fs/cgroup/system.slice")/unit
     need(Path("/proc/self/cgroup").read_text().strip()=="0::/system.slice/"+unit and re.fullmatch("[0-9a-f]{32}",iid),
          "wrong native compiler invocation")
-    for field,value in [("cpu.max","100000 100000"),("memory.max",str(RAM)),("memory.swap.max","0"),("pids.max","64")]:
+    cpu_quota, remainder = divmod(booking["quote"]["caps"]["cpu_micros"], 10)
+    need(cpu_quota > 0 and remainder == 0, "invalid quoted CPU quota")
+    for field,value in [("cpu.max",f"{cpu_quota} 100000"),("memory.max",str(RAM)),("memory.swap.max","0"),("pids.max","64")]:
         need((group/field).read_text().strip()==value,"wrong "+field)
     scratch=root/"test-files"
     for path,kind in [(Path("/tmp"),"tmpfs"),(scratch,"ext4")]:
