@@ -7,14 +7,16 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
+from types import SimpleNamespace
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "horizon_epoch170_checkpoint_suffix")]
 
 import capture_enrollment as capture
-import capture_enrollment_runtime as route
+import capture_enrollment_runtime as legacy
 from capture_enrollment_runtime import need
 from closed_successor import persist
 from following_prepare import save
@@ -27,22 +29,42 @@ ATTEMPT_FILES = (
 EXPIRED = b'Error: Custom { kind: Other, error: "epoch 166 guard and capacity release expired" }\n'
 
 
-def retire(fleet_path, invocation, *, check_only):
+def retire(fleet_path, invocation, *, check_only, successor=False):
     with Path("/run/horizon-epoch171-to136-g1.operation.lock").open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         head = capture.latest_fleet()
         need(head["path"] == str(fleet_path), "the retry fleet is not current")
         fleet = capture.read(head)
-        saved = fleet[route.FIELD]
-        need(fleet["all_active_status_reports_authenticated_readback"]
-             and saved["phase"] == "drained" and saved["grant"] is None
-             and saved["actor"]["invocation_id"] == invocation, "the exact unreleased drain is missing")
-
-        parents = capture.active_capture_pair()
-        tool = route.STATE / "owner-tools-v2/horizon-epoch166-reproduction-admission"
-        route.OPERATOR = capture.stable(tool, executable=True)[0]
+        need(fleet["all_active_status_reports_authenticated_readback"], "unauthenticated retirement fleet")
+        if successor:
+            from next166_enrollment import MEMBER, operator
+            parents = capture.parents()
+            provider, writer = parents
+            ready = capture.read(capture.read(writer)["ready"])
+            member = capture.selected(provider, MEMBER)
+            writer_member = capture.selected(ready["package"], MEMBER)
+            need(ready["epoch166_successor_observer"] == writer_member
+                 and member["sha256"] == writer_member["sha256"], "different enrolled successor adapters")
+            route = SimpleNamespace(**runpy.run_path(member["path"]))
+            need(route.OPERATOR == operator(), "different successor owner")
+        else:
+            route = legacy
+            parents = capture.active_capture_pair()
+            tool = route.STATE / "owner-tools-v2/horizon-epoch166-reproduction-admission"
+            route.OPERATOR = capture.stable(tool, executable=True)[0]
         observed = route.observe(head)
-        need(route.identity(observed) == route.identity(saved), "capture drain changed")
+        saved = fleet.get(route.FIELD)
+        need(observed["phase"] == "drained" and observed["grant"] is None
+             and observed["actor"]["invocation_id"] == invocation, "the exact unreleased drain is missing")
+        if successor and (saved is None or saved["phase"] == "vacant"):
+            vacancy = saved or ready["epoch166_successor_initial_vacancy"]
+            need((saved is not None or ready["fleet"] == head)
+                 and vacancy["phase"] == "vacant" and vacancy["actor"] is None
+                 and vacancy["evidence"] == observed["evidence"]
+                 and observed["actor"]["fleet"] == head,
+                 "the unreleased successor is outside the latest accepted vacancy")
+        else:
+            need(saved and route.identity(observed) == route.identity(saved), "capture drain changed")
         need(all(route.drained(unit, route.manager(unit)) for unit in (route.UNIT, route.GUARD, route.TIMER)),
              "capture producer or guard is still present")
         forbidden = (route.BARRIER, route.ADMISSION, route.STATE / "POST_GUARD_QUOTE.json",
@@ -104,7 +126,7 @@ def retire(fleet_path, invocation, *, check_only):
         vacancy = route.observe(head)
         need(vacancy["phase"] == "vacant" and vacancy["evidence"] == evidence, "vacancy did not revalidate")
         return save(retry, dict(schema="horizon-166-unreleased-capture-retry-v1",
-                               fleet=head, drained_projection=saved, vacancy=vacancy,
+                               fleet=head, drained_projection=observed, vacancy=vacancy,
                                unreleased_gate_only=True, retired=retired))
 
 
@@ -113,7 +135,9 @@ if __name__ == "__main__":
     parser.add_argument("fleet", type=Path)
     parser.add_argument("invocation")
     parser.add_argument("--check-only", action="store_true")
+    parser.add_argument("--next-checkpoint", action="store_true")
     args = parser.parse_args()
     need(os.geteuid() == 0 and re.fullmatch(r"[0-9a-f]{32}", args.invocation), "use the exact capture owner")
     os.umask(0o077)
-    print(json.dumps(retire(args.fleet, args.invocation, check_only=args.check_only)), flush=True)
+    print(json.dumps(retire(args.fleet, args.invocation, check_only=args.check_only,
+                            successor=args.next_checkpoint)), flush=True)

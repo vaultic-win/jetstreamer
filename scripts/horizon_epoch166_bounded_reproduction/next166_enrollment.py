@@ -245,6 +245,15 @@ def admission_inputs(pair, ready, head, fleet, pin, route):
     vacancy = fleet.get(FIELD)
     if vacancy is None and ready["fleet"] == head:
         vacancy = ready["epoch166_successor_initial_vacancy"]
+    if vacancy and vacancy["phase"] == "drained":
+        _, retry = prior.document(route.STATE / "RETRY_READY.json")
+        archived = prior.read(retry["retired"])
+        need(retry["schema"] == "horizon-166-unreleased-capture-retry-v1"
+             and retry["fleet"] == head and route.identity(retry["drained_projection"]) == route.identity(vacancy)
+             and retry["unreleased_gate_only"] and not archived["release_existed"]
+             and route.identity(archived["actor"]) == route.identity(vacancy) and vacancy["grant"] is None,
+             "different retired successor attempt")
+        vacancy = retry["vacancy"]
     unit = route.manager(route.UNIT)
     need(ledger["epoch166_successor_operator"] == pin
          and ready["epoch166_successor_observer"] == writer_member
