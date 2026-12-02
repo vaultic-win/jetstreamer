@@ -1123,6 +1123,18 @@ impl HistoricalReplay {
                         actual.fee,
                     ));
                 }
+                #[cfg(feature = "epoch229-hourly-window-98962939-bank98956025-qualification")]
+                if entry.slot == 98_956_026
+                    && entry.entry_index == 70
+                    && entry.start_index + offset == 64
+                    && expected_error.is_none()
+                    && !scheduled.reconstruct_fee
+                    && let Some(signature) = scheduled.tx.signatures.first()
+                {
+                    info!(
+                        "epoch229_verified_vote slot=98956026 entry=70 transaction=64 signature={signature}"
+                    );
+                }
             } else {
                 // Missing or misassociated source status is not ground truth.
                 // Preserve the historical executor's result in the generated
