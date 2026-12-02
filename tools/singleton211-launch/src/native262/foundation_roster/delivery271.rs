@@ -307,7 +307,9 @@ pub(super) fn preflight(n: &mut Native) -> Result<Bound> {
                     "foundation-epoch227-98118328-cadence-v1")?
                 || cycle_matches(command, "cycle-epoch263-ordinary-delivery-v1.py",
                     "/var/lib/jetstreamer/horizon263-ordinary-delivery-cadence-v1/acceptance.json",
-                    "foundation-epoch263-ordinary-delivery-cadence-v1")?),
+                    "foundation-epoch263-ordinary-delivery-cadence-v1")?
+                || retained229_cycle_matches(command)?
+                || retained258_cycle_matches(command)?),
         "epoch 271 delivery needs its installed fleet observer cadence"
     );
     ssh_agent(n)?;
@@ -354,6 +356,29 @@ pub(super) fn cycle_matches(command: &str, cycle: &str, release: &str, schema: &
     let reference = binding(&receipt["cycle"])?;
     reference.bytes(true)?;
     Ok(receipt["schema"] == schema && reference.path == path && receipt["publication_authorized"] == false)
+}
+
+pub(super) fn retained229_cycle_matches(command: &str) -> Result<bool> {
+    cycle_matches(
+        command,
+        "cycle-epoch229-98970796-retained-v1.py",
+        "/var/lib/jetstreamer/horizon229-98970796-retained-fleet-v1/acceptance.json",
+        "foundation-epoch229-retained98970796-fleet-release-v1",
+    )
+}
+
+pub(super) fn retained258_cycle_matches(command: &str) -> Result<bool> {
+    Ok(cycle_matches(
+        command,
+        "cycle-epoch258-retained-recovery-v1.py",
+        "/var/lib/jetstreamer/horizon258-retained-recovery-cadence-v1/acceptance.json",
+        "foundation-epoch258-retained-recovery-cadence-v1",
+    )? || cycle_matches(
+        command,
+        "cycle-epoch266-115052244-v1.py",
+        "/var/lib/jetstreamer/horizon266-window-115052244-extension-fleet-v1/acceptance.json",
+        "foundation-epoch266-window-115052244-fleet-release-v1",
+    )?)
 }
 
 pub(super) fn git_write_paths(n: &mut Native, plan: &Bound) -> Result<BTreeSet<String>> {

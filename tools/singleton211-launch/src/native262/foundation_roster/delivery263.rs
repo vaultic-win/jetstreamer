@@ -233,12 +233,13 @@ pub(super) fn dispatch(n: &mut Native, fit: &Bound) -> Result<Bound> {
     ensure!(
         cadence["ActiveState"] == "inactive"
             && cadence["Job"] == ""
-            && delivery271::cycle_matches(
+            && (delivery271::cycle_matches(
                 text(&cadence, "ExecStart")?,
                 "cycle-epoch263-ordinary-delivery-v1.py",
                 "/var/lib/jetstreamer/horizon263-ordinary-delivery-cadence-v1/acceptance.json",
                 "foundation-epoch263-ordinary-delivery-cadence-v1"
-            )?,
+            )? || delivery271::retained229_cycle_matches(text(&cadence, "ExecStart")?)?
+                || delivery271::retained258_cycle_matches(text(&cadence, "ExecStart")?)?),
         "epoch 263 delivery needs its installed fleet observer cadence"
     );
     absent(state)?;
