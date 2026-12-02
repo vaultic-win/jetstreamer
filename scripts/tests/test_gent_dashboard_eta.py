@@ -136,6 +136,35 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.assertIsNone(DASHBOARD.local_poh_progress(258, header, lines + [b"  slot frames visited: 432,000"]))
         self.assertEqual(DASHBOARD.local_poh_progress(258, header, lines[::-1]), (45_494, 432_000, 0))
 
+    def test_fresh_local_poh_timing_replaces_the_replay_forecast(self):
+        import os
+
+        launch = self.seal("launch.json", {"owner": self.producer})
+        active = {"epoch": 263, "phase": "upload-readback", "live": True,
+                  "expected_invocation_id": self.producer["InvocationID"], "evidence": [launch]}
+        log = self.root / "operation.log"
+        fd = self.root / "fd"
+        fd.mkdir()
+        (fd / "2").symlink_to(log)
+        log.write_text("full PoH verify: epoch=263 slot_start=113616000 slot_count=432000 buckets=3375 threads=8\n"
+                       "[verify] 10.5% | 45,494 / 432,000 slots | 233 slots/s | eta 00:27:41\n"
+                       "[verify] 10.6% | 45,615 / 432,000 slots | 233 slots/s | eta 00:27:40\n")
+        earlier_forecast = (self.sample + timedelta(days=2)).isoformat()
+        observed = self.sample - timedelta(seconds=5)
+        with patch.object(DASHBOARD, "live_owner", return_value=self.root), \
+                patch.object(DASHBOARD, "run_start", return_value=None), \
+                patch.object(DASHBOARD, "datetime", wraps=DASHBOARD.datetime) as clock:
+            clock.now.return_value = self.sample
+            os.utime(log, (observed.timestamp(), observed.timestamp()))
+            lane = DASHBOARD.live_readback(active, earlier_forecast)
+            eta, basis = RENDERER.lane_eta(lane, self.sample)
+            self.assertEqual(eta, observed + timedelta(hours=8, minutes=27, seconds=40))
+            self.assertIn("current PoH timing", basis)
+            self.assertFalse(lane["executing_replay"])
+            stale = self.sample - timedelta(seconds=301)
+            os.utime(log, (stale.timestamp(), stale.timestamp()))
+            self.assertEqual(DASHBOARD.live_readback(active, earlier_forecast)["eta"], earlier_forecast)
+
     def test_checkpoint_poh_counters_use_the_admitted_window(self):
         first, last = 98_064_000, 98_103_492
         header = b"full PoH verify: epoch=227 slot_start=98064000 slot_count=39493 buckets=309 threads=1"

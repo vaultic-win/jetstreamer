@@ -40,6 +40,8 @@ EXTRACTION_271_STATE = Path("/var/lib/jetstreamer/horizon271-extraction-producti
 EXTRACTION_271_UNIT = "foundation-271-private-prefix-extraction-v1.service"
 # The eight-thread epoch 258 playback, plus final publication allowance.
 PUBLIC_PLAYBACK_AND_PUBLICATION_SECONDS = 6_311 + 600
+# Planning allowance for the playback, upload and readback stages after local PoH.
+LOCAL_DELIVERY_AFTER_POH_SECONDS = 8 * 3600
 VERIFY_227_PRIOR = {
     "path": "/var/lib/jetstreamer/horizon227-checkpoint-98095759-private-verification-v1/verification.json",
     "sha256": "735776c546139c0d0dbd068cb89a11a0f1a232a27d5836e82fce7262564bd566",
@@ -666,6 +668,13 @@ def live_readback(active, eta):
             row = verification_lane(epoch, "Local PoH verification", replay_end,
                                     None, None, delta if fresh else 0, launch, now, eta)
             row.update(completed_slots=done, total_slots=total)
+            remaining = re.search(rb" \| eta (\d+):([0-5]\d):([0-5]\d)$", lines[-1])
+            if fresh and delta > 0 and remaining:
+                hours, minutes, seconds = map(int, remaining.groups())
+                landing = datetime.fromtimestamp(stamp.st_mtime, UTC) + timedelta(
+                    hours=hours, minutes=minutes, seconds=seconds + LOCAL_DELIVERY_AFTER_POH_SECONDS)
+                row.update(eta=landing.isoformat(),
+                           eta_basis="Estimated from current PoH timing, plus eight hours for playback, upload, readback and publication")
         elif playback:
             row = playback_lane(epoch, "Local archive playback", replay_end,
                                 None, None, launch, process, playback, eta)
