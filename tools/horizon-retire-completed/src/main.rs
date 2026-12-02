@@ -32,6 +32,7 @@ mod anza_closed_owned_indexes;
 use anza_closed_canaries::closed_bootstrap_cohort;
 #[cfg(feature = "anza-obsolete-168")]
 mod anza_obsolete_168;
+mod foundation_canonical262;
 #[cfg(feature = "anza-parked-183")]
 mod anza_parked_183;
 
@@ -888,6 +889,9 @@ fn unlink_identity(path: &Path, expected: &Stamp) -> Result<()> {
 }
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args().collect();
+    if args.get(1).is_some_and(|arg| arg == "--foundation-canonical262") {
+        return foundation_canonical262::run(&args[2..]);
+    }
     ensure!(
         args.len() == 4 || args.len() == 5,
         "usage: horizon-retire-completed PLAN PLAN_SHA256 SELF_SHA256 [--check-only]"
