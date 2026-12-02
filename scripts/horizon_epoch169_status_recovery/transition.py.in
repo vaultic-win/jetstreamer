@@ -1,0 +1,71 @@
+"""Resume the saved observation after the bridge status events were registered."""
+
+from copy import deepcopy
+from pathlib import Path
+
+from evidence import bound, checked, need
+import bridge169_cadence as bridge
+from transition import clock
+from sixteenth162_clock import inherit
+import transition_v193 as prior
+
+OWNER = None
+PACKAGE = None
+READY = None
+RECOVERY = None
+V193_SHA = OWNER["sha256"]
+V193_SEAL = PACKAGE["sha256"]
+assembly, adopt167_169, publisher172 = prior.assembly, prior.adopt167_169, prior.publisher172
+
+
+def native_assignments(fleet):
+    stopped = checked(RECOVERY)
+    if checked(stopped["fleet"]) == fleet:
+        # This acceptance view is only for the exact previous fleet, which predates the bridge.
+        old = fleet[bridge.FIELD]
+        row = bridge.observe()
+        event = checked(stopped["bridge_status"])
+        witness = event["owner_evidence"]
+        need(old["phase"] == "awaiting-terminal" and row["phase"] == "replaying"
+             and row["invocation"] != old["invocation"]
+             and row["invocation"] == witness["actual_current_producer_invocation_id"]
+             and row["unit"] == witness["actual_current_producer_unit"] == bridge.UNIT
+             and row["native_unit"]["MainPID"] == witness["native"]["MainPID"]
+             and row["grant"] == witness["grant"] and witness["accepted_fleet"] == stopped["fleet"]
+             and event["after_status"]["phase"] == "replay",
+             "the previously unrecorded bridge does not match its authenticated event")
+        fleet = deepcopy(fleet)
+        bridge.install(fleet, row)
+    return prior.native_assignments(fleet)
+
+
+def ready(api, head, seal):
+    owner, previous, stopped, fleet = map(checked, (OWNER, READY, RECOVERY, head))
+    old, current = Path(PACKAGE["path"]).parent, api["CURRENT"].parent
+    latest = max(api["BASE"].glob("root*/ROOT_COMPLETE_OPERATIONAL_FLEET.json"),
+                 key=lambda path: path.stat().st_mtime_ns)
+    need(head == bound(latest) == stopped["fleet"] and owner["ready"] == READY
+         and previous["package"] == PACKAGE and not owner["producer_mutations"]
+         and stopped["owner"] == OWNER and owner["new"]["program"] == str(old / "status_cycle.py"),
+         "different failed writer, package or accepted fleet")
+    config, timer = fleet["sole_next_observer"], fleet["sole_next_timer"]
+    sample, clock_proof = inherit(api, head, fleet, config, timer, clock)
+    need(sample == stopped["sample"], "the completed native sample changed")
+    store = api["status"].Storage()
+    etag, raw = store.get(169)
+    event, _ = api["external_event"](169, fleet["complete_active_status_receipts"]["169"], etag, raw)
+    need(event == stopped["bridge_status"], "remote bridge status changed before recovery")
+    active, closed = native_assignments(fleet)
+    local = {key: bound(current / Path(value["path"]).name) for key, value in previous.items()
+             if key != "package" and isinstance(value, dict) and "path" in value
+             and Path(value["path"]).parent == old}
+    return previous | local | dict(
+        package=seal, old_owner=OWNER, fleet=head, config=config, timer=timer,
+        completed_sample=sample, sixteenth162_recovery_clock=clock_proof,
+        protected_private_assignments=active, terminal_private_invocations=closed, bridge169_status_recovery=RECOVERY,
+        epoch167_assembly_owner=assembly.owner_binding(), protected_167_publisher=adopt167_169.current(fleet),
+        protected_172_publisher=publisher172())
+
+
+def validate(api, proposed, seal):
+    need(ready(api, proposed["fleet"], seal) == proposed, "the completed sample or protected roster changed")
