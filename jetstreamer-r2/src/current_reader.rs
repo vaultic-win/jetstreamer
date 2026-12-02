@@ -460,6 +460,12 @@ fn current_branch(plan: &Plan) -> Result<(String, Value)> {
 const ANZA_QUALIFIED_READER: &str = "bc853db9d046b8a53fc6036f22266a5e4eb7c664";
 const ANZA_GUARD_REVIEW: &str = "5ad36bc0eed9ebb0d8c1423118e25772a1af8c3b";
 const ANZA_GUARD_EXTENSION: &str = "2a456b1ac0ec3cf164a8399b4995e255070f0408";
+const ANZA_POH_HELPER_REVIEW: &str = "627680fb980443cfb61407cd40823f14aefa8b95";
+const ANZA_NEXT_GUARD_REVIEW: &str = "8c518aa9d1aaa08d2ea2d9c4f4b73548c7a770cf";
+const ANZA_POH_HELPER_PATHS: &str = concat!(
+    "jetstreamer-horizon/examples/verify_archive.rs\n",
+    "jetstreamer-horizon/examples/verify_archive/poh.rs",
+);
 const ANZA_GUARD_EXTENSION_PATHS: &str = concat!(
     "jetstreamer-utils/src/horizon_standalone_guard_bin.rs\n",
     "jetstreamer-utils/src/horizon_standalone_guard_split227.rs",
@@ -472,7 +478,16 @@ const ANZA_GUARD_PATHS: &str = concat!(
     "jetstreamer-utils/src/horizon_standalone_guard_split227.rs",
 );
 
+fn anza_reader_delta_matches(changed: &str, moved_poh_helper: bool) -> bool {
+    if moved_poh_helper {
+        changed == format!("{ANZA_POH_HELPER_PATHS}\n{ANZA_GUARD_PATHS}")
+    } else {
+        changed == ANZA_GUARD_PATHS
+    }
+}
+
 fn anza_guard_equivalence(plan: &Plan, head: &str, changed: &str) -> Result<Value> {
+    let moved_poh_helper = changed.starts_with(ANZA_POH_HELPER_PATHS);
     ensure!(
         plan.reader_commit == ANZA_QUALIFIED_READER
             && plan.qualification.sha256
@@ -481,8 +496,8 @@ fn anza_guard_equivalence(plan: &Plan, head: &str, changed: &str) -> Result<Valu
                 == "81dc7d26118310b1937fceeb0bceae77403b89c216a3d648234a03a23adb707f"
             && plan.full_verifier.sha256
                 == "a679ce1b4043cf739d7c9d639910cc5849a330923dc6823637283599692fba86"
-            && changed == ANZA_GUARD_PATHS,
-        "different Anza reader qualification or reviewed guard transition"
+            && anza_reader_delta_matches(changed, moved_poh_helper),
+        "different Anza reader qualification or reviewed source transition"
     );
     git(
         plan,
@@ -501,17 +516,50 @@ fn anza_guard_equivalence(plan: &Plan, head: &str, changed: &str) -> Result<Valu
             &["merge-base", "--is-ancestor", ANZA_GUARD_EXTENSION, head],
         )?;
         ensure!(
-            reader_delta(ANZA_GUARD_REVIEW, ANZA_GUARD_EXTENSION)? == ANZA_GUARD_EXTENSION_PATHS
-                && reader_delta(ANZA_GUARD_EXTENSION, head)?.is_empty(),
+            reader_delta(ANZA_GUARD_REVIEW, ANZA_GUARD_EXTENSION)? == ANZA_GUARD_EXTENSION_PATHS,
             "reader scope differs from the reviewed guard extension"
         );
-        ANZA_GUARD_EXTENSION
+        if moved_poh_helper {
+            // Re-inlining the helper from this exact tree reproduces the original
+            // verify_archive source byte for byte. Its external backend is unchanged.
+            git(
+                plan,
+                &["merge-base", "--is-ancestor", ANZA_POH_HELPER_REVIEW, head],
+            )?;
+            ensure!(
+                reader_delta(ANZA_GUARD_EXTENSION, ANZA_POH_HELPER_REVIEW)?
+                    == ANZA_POH_HELPER_PATHS,
+                "reader scope differs from the reviewed PoH helper move"
+            );
+            if reader_delta(ANZA_POH_HELPER_REVIEW, head)?.is_empty() {
+                ANZA_POH_HELPER_REVIEW
+            } else {
+                git(
+                    plan,
+                    &["merge-base", "--is-ancestor", ANZA_NEXT_GUARD_REVIEW, head],
+                )?;
+                ensure!(
+                    reader_delta(ANZA_POH_HELPER_REVIEW, ANZA_NEXT_GUARD_REVIEW)?
+                        == ANZA_GUARD_EXTENSION_PATHS
+                        && reader_delta(ANZA_NEXT_GUARD_REVIEW, head)?.is_empty(),
+                    "reader scope differs from the next reviewed guard extension"
+                );
+                ANZA_NEXT_GUARD_REVIEW
+            }
+        } else {
+            ensure!(
+                reader_delta(ANZA_GUARD_EXTENSION, head)?.is_empty(),
+                "reader scope differs from the reviewed guard extension"
+            );
+            ANZA_GUARD_EXTENSION
+        }
     };
     Ok(json!({
         "schema": "horizon-reader-anza-guard-equivalence-v1",
         "original_reader_commit": ANZA_QUALIFIED_READER,
         "qualification_sha256": plan.qualification.sha256,
         "reviewed_commit": reviewed_commit,
+        "exact_poh_helper_move": moved_poh_helper,
         "changed_paths": changed.lines().collect::<Vec<_>>(),
     }))
 }
@@ -1277,8 +1325,14 @@ mod tests {
         let mut plan: Plan = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
         qualified_reader(&plan).unwrap();
         plan.repository = std::env::current_dir().unwrap();
-        for reviewed in [ANZA_GUARD_REVIEW, ANZA_GUARD_EXTENSION] {
-            let evidence = anza_guard_equivalence(&plan, reviewed, ANZA_GUARD_PATHS).unwrap();
+        let moved = format!("{ANZA_POH_HELPER_PATHS}\n{ANZA_GUARD_PATHS}");
+        for (reviewed, paths) in [
+            (ANZA_GUARD_REVIEW, ANZA_GUARD_PATHS),
+            (ANZA_GUARD_EXTENSION, ANZA_GUARD_PATHS),
+            (ANZA_POH_HELPER_REVIEW, &moved),
+            (ANZA_NEXT_GUARD_REVIEW, &moved),
+        ] {
+            let evidence = anza_guard_equivalence(&plan, reviewed, paths).unwrap();
             assert_eq!(
                 evidence["schema"],
                 "horizon-reader-anza-guard-equivalence-v1"
@@ -1287,13 +1341,15 @@ mod tests {
         }
         let head = git(&plan, &["rev-parse", "HEAD"]).unwrap();
         assert_eq!(
-            anza_guard_equivalence(&plan, &head, ANZA_GUARD_PATHS).unwrap()["reviewed_commit"],
-            ANZA_GUARD_EXTENSION
+            anza_guard_equivalence(&plan, &head, &moved).unwrap()["reviewed_commit"],
+            ANZA_NEXT_GUARD_REVIEW
         );
+        assert!(anza_guard_equivalence(&plan, &head, ANZA_GUARD_PATHS).is_err());
+        assert!(anza_guard_equivalence(&plan, ANZA_GUARD_EXTENSION, &moved).is_err());
         assert!(anza_guard_equivalence(&plan, &head, "jetstreamer-utils/src/lib.rs").is_err());
         assert!(anza_guard_equivalence(&plan, ANZA_QUALIFIED_READER, ANZA_GUARD_PATHS).is_err());
         plan.pipeline.sha256 = "0".repeat(64);
-        assert!(anza_guard_equivalence(&plan, &head, ANZA_GUARD_PATHS).is_err());
+        assert!(anza_guard_equivalence(&plan, &head, &moved).is_err());
     }
 
     #[test]
