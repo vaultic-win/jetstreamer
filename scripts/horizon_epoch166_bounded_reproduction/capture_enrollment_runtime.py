@@ -115,11 +115,13 @@ def generation():
                 worker=worker)
 
 
-def manager(unit):
-    cp = subprocess.run(["/usr/bin/systemctl", "show", "--all", "-p", ",".join(OWNER_KEYS), "--", unit],
+def manager(unit, *, periodic=False):
+    fields = (*OWNER_KEYS, "TriggeredBy") if periodic else OWNER_KEYS
+    cp = subprocess.run(["/usr/bin/systemctl", "show", "--all", "-p", ",".join(fields), "--", unit],
                         check=False, capture_output=True, text=True, timeout=12)
     row = dict(line.split("=", 1) for line in cp.stdout.splitlines())
-    need(cp.returncode in (0, 4) and row["Id"] == unit and not row["Job"], "changing manager owner " + unit)
+    need(cp.returncode in (0, 4) and row["Id"] == unit and (periodic or not row["Job"]),
+         "changing manager owner " + unit)
     return row
 
 
@@ -237,10 +239,37 @@ def select_phase(row, has_intent, has_grant, has_barrier):
     return "drained"
 
 
+def capture_manager():
+    return manager(UNIT), manager(TIMER), manager(GUARD, periodic=True)
+
+
+def guard_lease(timer, guard):
+    need(timer["ActiveState"] == "active" and timer["Id"] == TIMER and timer["InvocationID"]
+         and timer["Triggers"] == guard["Id"] == GUARD and guard["TriggeredBy"] == TIMER
+         and not timer["Job"] and guard["ActiveState"] in ("inactive", "active", "activating", "deactivating")
+         and timer["FragmentPath"] == "/run/systemd/transient/" + TIMER
+         and guard["FragmentPath"] == "/run/systemd/transient/" + GUARD
+         and not timer["DropInPaths"] and not guard["DropInPaths"]
+         and (guard["MemoryMax"], guard["MemorySwapMax"], guard["CPUQuotaPerSecUSec"]) ==
+         (str(GUARD_RAM), "0", "1s"), "different capture guard lease")
+    return timer["InvocationID"], guard["FragmentPath"]
+
+
+def stable_capture_manager(before, after, phase):
+    unit, timer, guard = before
+    late_unit, late_timer, late_guard = after
+    if unit != late_unit:
+        return False
+    if phase in ("held", "running") and timer["ActiveState"] == "active":
+        # The same bound timer can start or reap its oneshot between observations.
+        return guard_lease(timer, guard) == guard_lease(late_timer, late_guard)
+    return timer == late_timer and guard == late_guard and not guard["Job"]
+
+
 def observe(fleet=None):
     evidence = generation()
     fleet = fleet or latest_fleet()
-    before = [manager(unit) for unit in (UNIT, TIMER, GUARD)]
+    before = capture_manager()
     unit, timer, guard = before
     for name in OLD_UNITS:
         need(drained(name, manager(name)), "prior 166 reproduction is still booked")
@@ -279,7 +308,7 @@ def observe(fleet=None):
         # consumes the same booking as an installed one.
         need(drained(GUARD, guard) or (guard["MemoryMax"], guard["CPUQuotaPerSecUSec"],
              guard["MemorySwapMax"]) == (str(GUARD_RAM), "1s", "0"), "different held guard limits")
-    need(before == [manager(name) for name in (UNIT, TIMER, GUARD)], "capture ownership changed during sampling")
+    need(stable_capture_manager(before, capture_manager(), phase), "capture ownership changed during sampling")
     return dict(epoch=166, phase=phase, unit=unit, actor=actor, grant=grant, terminal=terminal,
                 evidence=evidence, resource_credit_bytes=0)
 

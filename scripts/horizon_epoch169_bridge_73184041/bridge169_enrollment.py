@@ -8,7 +8,9 @@ import re
 import sys
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "horizon_epoch170_checkpoint_suffix"))
+sys.path[:0] = [str(HERE.parent / name) for name in
+                ("horizon_epoch170_checkpoint_suffix", "horizon_epoch166_bounded_reproduction")]
+import capture_enrollment as capture
 import mixed_assembly170_enrollment as deployed
 
 from following_prepare import need, read, reference
@@ -29,6 +31,18 @@ def adapter(operator):
 def revise(files, name, point, body):
     raw, mode = files[name]
     files[name] = once(raw.decode(), point, body).encode(), mode
+
+
+def refresh_capture(files, result):
+    if capture.ADAPTER not in files:
+        return None
+    source = json.loads(files["SOURCE.json"][0])
+    operator = source["epoch166_capture_operator"]
+    need(capture.stable(operator["path"], operator["sha256"], executable=True)[0] == operator,
+         "different capture operator in the incumbent package")
+    raw = capture.adapter(operator)
+    result[capture.ADAPTER] = raw, files[capture.ADAPTER][1]
+    return operator
 
 
 def derive_provider(parent, destination, operator, revision):
@@ -74,9 +88,12 @@ def derive_provider(parent, destination, operator, revision):
     revise(result, "signed_tail169_peer.py", anchor,
            f'    fleet = {helper}["prior_fleet"](fleet)\n' + anchor)
     result[ADAPTER] = adapter(operator), 0o444
+    refreshed = refresh_capture(files, result)
     propagate_member_hashes(original, result)
     source = json.loads(result["SOURCE.json"][0])
     source.update(revision=revision, prior_shared_price=parent, epoch169_bridge_operator=operator)
+    if refreshed:
+        source["capture166_guard_lease_revision"] = revision
     result["SOURCE.json"] = (json.dumps(source, sort_keys=True, indent=2) + "\n").encode(), 0o444
     return result
 
@@ -209,6 +226,9 @@ def validate(api, proposed, seal):
     result[ADAPTER] = adapter(operator), 0o444
     ledger = dict(source_commit=revision, preceding_writer=owner, preceding_package=parent,
                   epoch169_bridge_operator=operator)
+    refreshed = refresh_capture(files, result)
+    if refreshed:
+        ledger.update(epoch166_capture_operator=refreshed, capture166_guard_lease_revision=revision)
     result["SOURCE.json"] = (json.dumps(ledger, sort_keys=True, indent=2) + "\n").encode(), 0o444
     return result
 

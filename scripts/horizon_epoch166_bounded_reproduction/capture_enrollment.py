@@ -75,9 +75,17 @@ def active_capture_pair():
     enrolled, _ = stable(route.STATE / "capture-enrollment-v2/ACTIVE_CHECKED.json")
     activation = read(enrolled)
     provider, writer = parents()
-    need(writer == activation["active"], "capture writer changed")
+    setup = read(selected(provider, "SOURCE.json"))
+    if writer != activation["active"]:
+        ready = read(read(writer)["ready"])
+        old_package = read(read(activation["active"])["ready"])["package"]
+        new_adapter = selected(ready["package"], ADAPTER)
+        need(ready["old_owner"] == activation["active"] and setup.get("capture166_guard_lease_revision")
+             and ready["epoch166_capture_observer"] == new_adapter
+             and selected(provider, ADAPTER)["sha256"] == new_adapter["sha256"]
+             and selected(old_package, ADAPTER)["sha256"] != new_adapter["sha256"],
+             "capture writer changed outside its paired guard update")
     if provider != activation["provider"]:
-        setup = read(selected(provider, "SOURCE.json"))
         receipt = setup.get("retired170_guard")
         need(setup.get("retired170_prior_provider") == activation["provider"]
              and receipt and receipt["path"] == str(route.STATE / "RETIRED_ORPHAN_170_GUARD.json")
