@@ -68,6 +68,24 @@ def parents():
     return provider, owner
 
 
+
+def active_capture_pair():
+    import capture_enrollment_runtime as route
+
+    enrolled, _ = stable(route.STATE / "capture-enrollment-v2/ACTIVE_CHECKED.json")
+    activation = read(enrolled)
+    provider, writer = parents()
+    need(writer == activation["active"], "capture writer changed")
+    if provider != activation["provider"]:
+        setup = read(selected(provider, "SOURCE.json"))
+        receipt = setup.get("retired170_guard")
+        need(setup.get("retired170_prior_provider") == activation["provider"]
+             and receipt and receipt["path"] == str(route.STATE / "RETIRED_ORPHAN_170_GUARD.json")
+             and read(receipt)["producer_invocation"] == "c3ab30cfeb05428bb8f5c48a5a44822c",
+             "capture capacity provider changed outside its guard retirement")
+    return provider, writer
+
+
 def adapter(operator):
     return once((HERE / ADAPTER).read_text(), "OPERATOR = None", "OPERATOR = " + repr(operator)).encode()
 

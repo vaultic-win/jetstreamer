@@ -1,0 +1,95 @@
+"""Fund a held epoch 166 capture and release its exact invocation."""
+
+import fcntl, json, os, subprocess, sys, time
+from pathlib import Path
+here = Path(__file__).resolve().parent
+sys.path[:0] = [str(here), str(here.parent / "horizon_epoch170_checkpoint_suffix")]
+import capture_enrollment as cap
+import capture_enrollment_runtime as route
+from following_prepare import save
+
+assert os.geteuid() == 0 and __debug__
+os.umask(0o077)
+def cmd(*argv,**kwargs):
+    return subprocess.check_output(list(map(str,argv)),text=True,**kwargs)
+
+owner=route.STATE/"owner-tools-v2/horizon-epoch166-reproduction-admission"
+native=cap.stable(owner,executable=True)[0]
+with Path("/run/horizon-epoch171-to136-g1.operation.lock").open("rb") as lock:
+    fcntl.flock(lock,fcntl.LOCK_EX)
+    fleet_ref=cap.latest_fleet()
+    fleet=cap.read(fleet_ref)
+    provider, writer = cap.active_capture_pair()
+    timer=fleet["sole_next_timer"]
+    due=cmd("/usr/bin/systemctl","show",timer,"-pNextElapseUSecRealtime","--value").strip()
+    assert int(cmd("/usr/bin/date","-d",due,"+%s"))-time.time()>345
+    p=cap.quote("prestart",native)
+    assert p["fits"] and p["fleet"]==fleet_ref and (p["provider"], p["writer"]) == (provider, writer)
+    assert p[cap.ACCOUNT]["additional_ram"]==12<<30 and min(p["margin"].values())>0
+    price=save(route.STATE/"PRESTART_QUOTE.json",p)
+    print(json.dumps(dict(prestart=price,margin=p["margin"])),flush=True)
+    intent=save(route.INTENT,dict(schema="horizon-166-write-version-reproduction-start-intent-v1",
+        epoch=166,producer_unit=route.UNIT,timer_unit=route.TIMER,fleet=fleet_ref,prestart=price,
+        armed_floor=p["protected_raw_floor_bytes"],recorded_unix_seconds=int(time.time())))
+    cmd("/usr/bin/systemctl","start",route.UNIT,timeout=20)
+    actor=json.loads(cmd(owner,"owner","held",fleet_ref["path"],fleet_ref["sha256"],timeout=15))
+    iid=actor["invocation_id"]
+    held=save(route.STATE/"HELD_OWNER.json",actor)
+    print(json.dumps(dict(held=held,iid=iid,pid=actor["producer_pid"])),flush=True)
+
+    evidence=route.generation()
+    guard_qa=route.read(evidence["guard_qualification"])
+    guard=guard_qa["guard"]
+    plan=route.read(guard_qa["static_controls"]["positive"])
+    plan.update(invocation_id=iid,minimum_free_bytes=actor["armed_floor"])
+    plan_pin=save(route.STATE/"ACTUAL_GUARD_PLAN.json",plan)
+    guard_cmd=[guard["path"],plan_pin["path"],"--plan-sha256",plan_pin["sha256"],"--self-sha256",guard["sha256"]]
+    validation=json.loads(cmd(*guard_cmd,"--validate-plan-only",timeout=10))
+    assert validation["validated"] and validation["unit"]==route.UNIT
+    guard_receipts=Path(plan["receipt_directory"])
+    cmd("/usr/bin/systemd-run","--quiet","--unit="+route.GUARD.removesuffix(".service"),
+        "--on-active=1s","--on-unit-active=10s","--timer-property=AccuracySec=1s",
+        "--timer-property=BindsTo="+route.UNIT,"--timer-property=After="+route.UNIT,
+        "--timer-property=RemainAfterElapse=no","--property=CPUQuota=100%","--property=MemoryMax=1G",
+        "--property=MemorySwapMax=0","--property=TasksMax=64","--property=Restart=no",
+        "--property=ProtectHome=read-only","--property=ProtectSystem=strict","--property=PrivateNetwork=yes",
+        "--property=ReadWritePaths="+str(guard_receipts),"--",*guard_cmd,timeout=20)
+    until=time.monotonic()+35
+    published=None
+    while not published and time.monotonic()<until:
+        for sample_path in sorted(guard_receipts.glob("sample-*.json")):
+            pin=cap.stable(sample_path)[0]
+            s=route.read(pin)
+            guard_iid=s["guard_invocation_id"]
+            if s["producer_invocation_id"]!=iid or s["trip_reason"] is not None:
+                continue
+            events=cmd("/usr/bin/journalctl","--no-pager","-o","json","_PID=1",
+                "UNIT="+route.GUARD,"INVOCATION_ID="+guard_iid,
+                "MESSAGE_ID=7ad2d189f7e94e70a38c781354912448",timeout=10).splitlines()
+            if len(events)==1:
+                timer_state=route.manager(route.TIMER)
+                assert timer_state["ActiveState"]=="active" and timer_state["Triggers"]==route.GUARD
+                published=save(route.STATE/"FIRST_GUARD.json",dict(guard_invocation=guard_iid,receipt=pin,timer=timer_state))
+                break
+        if not published: time.sleep(.25)
+    assert published, "first native raw-floor guard did not complete"
+    print(json.dumps(dict(first_guard=published)),flush=True)
+    post=cap.quote("post-guard",native)
+    assert post["fits"] and post["candidate"]["invocation_id"]==iid and post["fleet"]==fleet_ref
+    assert post["epoch166_write_capture_accounting"]["retained_170_replay"]==p["epoch166_write_capture_accounting"]["retained_170_replay"]
+    newest=cap.latest_fleet()
+    assert newest==fleet_ref and cap.active_capture_pair() == (provider, writer)
+    assert int(time.time())<=min(p["expires_unix_seconds"],post["expires_unix_seconds"])
+    post_pin=save(route.STATE/"POST_GUARD_QUOTE.json",post)
+    grant=save(route.ADMISSION,dict(schema="horizon-166-write-capture-native-release-v1",
+        start_intent=intent,postguard=post_pin,resource_credit_bytes=0,recorded_unix_seconds=int(time.time())))
+    temporary=route.BARRIER.with_name("allow."+iid)
+    with temporary.open("xb") as file:
+        os.fchmod(file.fileno(),0o444)
+        file.write(iid.encode()); file.flush(); os.fsync(file.fileno())
+    assert not os.path.lexists(route.BARRIER)
+    temporary.rename(route.BARRIER)
+    directory=os.open(route.BARRIER.parent,os.O_RDONLY|os.O_DIRECTORY)
+    try: os.fsync(directory)
+    finally: os.close(directory)
+    print(json.dumps(dict(grant=grant,iid=iid,margin=post["margin"])),flush=True)
