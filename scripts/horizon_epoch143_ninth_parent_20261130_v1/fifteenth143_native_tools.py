@@ -31,7 +31,7 @@ RUNTIME = 180
 
 
 def compiler_plan(source):
-    return prior.compiler_plan(source, revision=REVISION, previous=PREVIOUS, previous_build=PREVIOUS_BUILD,
+    return prior.prior.compiler_plan(source, revision=REVISION, previous=PREVIOUS, previous_build=PREVIOUS_BUILD,
                                previous_revision=prior.REVISION, names=("fourteenth", "fifteenth"))
 
 
