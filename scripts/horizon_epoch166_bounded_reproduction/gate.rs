@@ -29,6 +29,7 @@ use std::{
     epoch143_thirteenth_hourly,
     epoch143_fourteenth_hourly,
     epoch143_fifteenth_hourly,
+    epoch143_sixteenth_hourly,
     epoch162_second_hourly,
     epoch162_third_hourly,
     epoch162_fourth_hourly,
@@ -1073,6 +1074,18 @@ mod route {
     pub(super) const PLAN_FLAG: &str = "--epoch143-fifteenth-hourly-plan";
 }
 
+#[cfg(epoch143_sixteenth_hourly)]
+mod route {
+    pub(super) const EPOCH: u64 = 143;
+    pub(super) const UNIT: &str = "horizon-qualify-143-sixteenth-hourly-20261202-v1.service";
+    pub(super) const ALIAS: &str = "/run/horizon143-sixteenth-hourly-v1";
+    pub(super) const RUN: &str = "/home/sol/.jetstreamer-private/epoch143-sixteenth-hourly-20261202-v1";
+    pub(super) const SNAPSHOT: &str = "/home/sol/.jetstreamer-private/epoch143-sixteenth-input-20261202-v1/intake/snapshot-61869844-8ghnBweXjzUCnmtt7SdYZeFqodB3pfKkQFCfc8GZMVgw.tar.zst";
+    pub(super) const TERMINAL_SLOT: u64 = 61_877_090;
+    pub(super) const SNAPSHOT_BYTES: u64 = 3_096_848_288;
+    pub(super) const PLAN_FLAG: &str = "--epoch143-sixteenth-hourly-plan";
+}
+
 #[cfg(epoch141_first_hourly)]
 mod route {
     pub(super) const EPOCH: u64 = 141;
@@ -1414,7 +1427,7 @@ compile_error!("the short epoch 170 bridge must use the epoch 170 suffix gate");
 #[cfg(all(epoch170_continuation_short, not(epoch170_continuation)))]
 compile_error!("the short epoch 170 continuation requires its own gate");
 
-#[cfg(not(any(epoch140_suffix, epoch143_second_hourly, epoch143_third_hourly, epoch143_fourth_hourly, epoch143_fifth_hourly, epoch143_sixth_hourly, epoch143_seventh_hourly, epoch143_eighth_hourly, epoch143_ninth_hourly, epoch143_tenth_hourly, epoch143_eleventh_hourly, epoch143_twelfth_hourly, epoch143_thirteenth_hourly, epoch143_fourteenth_hourly, epoch143_fifteenth_hourly)))]
+#[cfg(not(any(epoch140_suffix, epoch143_second_hourly, epoch143_third_hourly, epoch143_fourth_hourly, epoch143_fifth_hourly, epoch143_sixth_hourly, epoch143_seventh_hourly, epoch143_eighth_hourly, epoch143_ninth_hourly, epoch143_tenth_hourly, epoch143_eleventh_hourly, epoch143_twelfth_hourly, epoch143_thirteenth_hourly, epoch143_fourteenth_hourly, epoch143_fifteenth_hourly, epoch143_sixteenth_hourly)))]
 fn replay_args() -> Vec<String> {
     #[cfg(not(any(
         epoch170_bridge,
@@ -1536,7 +1549,7 @@ fn check_bootstrap_binding(args: &[String]) -> io::Result<()> {
     checked_143_snapshot(path, 3_714_834_246)
 }
 
-#[cfg(any(epoch143_first_hourly, epoch143_second_hourly, epoch143_third_hourly, epoch143_fourth_hourly, epoch143_fifth_hourly, epoch143_sixth_hourly, epoch143_seventh_hourly, epoch143_eighth_hourly, epoch143_ninth_hourly, epoch143_tenth_hourly, epoch143_eleventh_hourly, epoch143_twelfth_hourly, epoch143_thirteenth_hourly, epoch143_fourteenth_hourly, epoch143_fifteenth_hourly))]
+#[cfg(any(epoch143_first_hourly, epoch143_second_hourly, epoch143_third_hourly, epoch143_fourth_hourly, epoch143_fifth_hourly, epoch143_sixth_hourly, epoch143_seventh_hourly, epoch143_eighth_hourly, epoch143_ninth_hourly, epoch143_tenth_hourly, epoch143_eleventh_hourly, epoch143_twelfth_hourly, epoch143_thirteenth_hourly, epoch143_fourteenth_hourly, epoch143_fifteenth_hourly, epoch143_sixteenth_hourly))]
 fn checked_143_snapshot(path: &str, bytes: u64) -> io::Result<()> {
     let mut snapshot = fs::File::open(path)
         .map_err(|error| io::Error::new(error.kind(), format!("{path}: {error}")))?;
@@ -1557,7 +1570,7 @@ fn checked_143_snapshot(path: &str, bytes: u64) -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(any(epoch143_second_hourly, epoch143_third_hourly, epoch143_fourth_hourly, epoch143_fifth_hourly, epoch143_sixth_hourly, epoch143_seventh_hourly, epoch143_eighth_hourly, epoch143_ninth_hourly, epoch143_tenth_hourly, epoch143_eleventh_hourly, epoch143_twelfth_hourly, epoch143_thirteenth_hourly, epoch143_fourteenth_hourly, epoch143_fifteenth_hourly))]
+#[cfg(any(epoch143_second_hourly, epoch143_third_hourly, epoch143_fourth_hourly, epoch143_fifth_hourly, epoch143_sixth_hourly, epoch143_seventh_hourly, epoch143_eighth_hourly, epoch143_ninth_hourly, epoch143_tenth_hourly, epoch143_eleventh_hourly, epoch143_twelfth_hourly, epoch143_thirteenth_hourly, epoch143_fourteenth_hourly, epoch143_fifteenth_hourly, epoch143_sixteenth_hourly))]
 fn hourly143_args(digest: &str) -> io::Result<Vec<String>> {
     if digest.len() != 64
         || !digest
@@ -1586,7 +1599,7 @@ fn main() -> io::Result<()> {
     }
     #[cfg(epoch140_suffix)]
     let (executable, args) = recording_command()?;
-    #[cfg(not(any(epoch140_suffix, epoch143_first_hourly, epoch143_second_hourly, epoch143_third_hourly, epoch143_fourth_hourly, epoch143_fifth_hourly, epoch143_sixth_hourly, epoch143_seventh_hourly, epoch143_eighth_hourly, epoch143_ninth_hourly, epoch143_tenth_hourly, epoch143_eleventh_hourly, epoch143_twelfth_hourly, epoch143_thirteenth_hourly, epoch143_fourteenth_hourly, epoch143_fifteenth_hourly)))]
+    #[cfg(not(any(epoch140_suffix, epoch143_first_hourly, epoch143_second_hourly, epoch143_third_hourly, epoch143_fourth_hourly, epoch143_fifth_hourly, epoch143_sixth_hourly, epoch143_seventh_hourly, epoch143_eighth_hourly, epoch143_ninth_hourly, epoch143_tenth_hourly, epoch143_eleventh_hourly, epoch143_twelfth_hourly, epoch143_thirteenth_hourly, epoch143_fourteenth_hourly, epoch143_fifteenth_hourly, epoch143_sixteenth_hourly)))]
     let (executable, args) = (format!("{ALIAS}/jetstreamer-node"), replay_args());
     #[cfg(epoch143_first_hourly)]
     let (executable, args) = (NODE, replay_args());
@@ -1596,7 +1609,7 @@ fn main() -> io::Result<()> {
     {
         return check_bootstrap_binding(&args);
     }
-    #[cfg(any(epoch143_second_hourly, epoch143_third_hourly, epoch143_fourth_hourly, epoch143_fifth_hourly, epoch143_sixth_hourly, epoch143_seventh_hourly, epoch143_eighth_hourly, epoch143_ninth_hourly, epoch143_tenth_hourly, epoch143_eleventh_hourly, epoch143_twelfth_hourly, epoch143_thirteenth_hourly, epoch143_fourteenth_hourly, epoch143_fifteenth_hourly))]
+    #[cfg(any(epoch143_second_hourly, epoch143_third_hourly, epoch143_fourth_hourly, epoch143_fifth_hourly, epoch143_sixth_hourly, epoch143_seventh_hourly, epoch143_eighth_hourly, epoch143_ninth_hourly, epoch143_tenth_hourly, epoch143_eleventh_hourly, epoch143_twelfth_hourly, epoch143_thirteenth_hourly, epoch143_fourteenth_hourly, epoch143_fifteenth_hourly, epoch143_sixteenth_hourly))]
     let (executable, args) = {
         let arguments = env::args().skip(1).collect::<Vec<_>>();
         let [argument] = arguments.as_slice() else {
@@ -1613,7 +1626,7 @@ fn main() -> io::Result<()> {
         checked_143_snapshot(snapshot, SNAPSHOT_BYTES)?;
         (format!("{ALIAS}/jetstreamer-node"), args)
     };
-    #[cfg(not(any(epoch140_suffix, epoch143_second_hourly, epoch143_third_hourly, epoch143_fourth_hourly, epoch143_fifth_hourly, epoch143_sixth_hourly, epoch143_seventh_hourly, epoch143_eighth_hourly, epoch143_ninth_hourly, epoch143_tenth_hourly, epoch143_eleventh_hourly, epoch143_twelfth_hourly, epoch143_thirteenth_hourly, epoch143_fourteenth_hourly, epoch143_fifteenth_hourly)))]
+    #[cfg(not(any(epoch140_suffix, epoch143_second_hourly, epoch143_third_hourly, epoch143_fourth_hourly, epoch143_fifth_hourly, epoch143_sixth_hourly, epoch143_seventh_hourly, epoch143_eighth_hourly, epoch143_ninth_hourly, epoch143_tenth_hourly, epoch143_eleventh_hourly, epoch143_twelfth_hourly, epoch143_thirteenth_hourly, epoch143_fourteenth_hourly, epoch143_fifteenth_hourly, epoch143_sixteenth_hourly)))]
     if env::args_os().len() != 1 {
         return Err(io::Error::other(format!(
             "unexpected epoch {EPOCH} gate arguments"
@@ -1684,7 +1697,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(any(epoch143_second_hourly, epoch143_third_hourly, epoch143_fourth_hourly, epoch143_fifth_hourly, epoch143_sixth_hourly, epoch143_seventh_hourly, epoch143_eighth_hourly, epoch143_ninth_hourly, epoch143_tenth_hourly, epoch143_eleventh_hourly, epoch143_twelfth_hourly, epoch143_thirteenth_hourly, epoch143_fourteenth_hourly, epoch143_fifteenth_hourly))]
+    #[cfg(any(epoch143_second_hourly, epoch143_third_hourly, epoch143_fourth_hourly, epoch143_fifth_hourly, epoch143_sixth_hourly, epoch143_seventh_hourly, epoch143_eighth_hourly, epoch143_ninth_hourly, epoch143_tenth_hourly, epoch143_eleventh_hourly, epoch143_twelfth_hourly, epoch143_thirteenth_hourly, epoch143_fourteenth_hourly, epoch143_fifteenth_hourly, epoch143_sixteenth_hourly))]
     fn hourly_143_uses_exact_plan_and_private_run() {
         let digest = "b".repeat(64);
         let args = hourly143_args(&digest).unwrap();
@@ -1793,10 +1806,19 @@ mod tests {
             assert!(Path::new(SNAPSHOT).is_absolute());
             assert!(SNAPSHOT.ends_with("/intake/snapshot-61862719-VWtZnmGgAS3WpPaW1csAh4aNXZfVfKHsrRfws8rjK4n.tar.zst"));
         }
+
+        #[cfg(epoch143_sixteenth_hourly)]
+        {
+            assert_eq!(args[3], "--epoch143-sixteenth-hourly-plan=/run/horizon143-sixteenth-hourly-v1/plan.json");
+            assert_eq!(TERMINAL_SLOT, 61_877_090);
+            assert_eq!(SNAPSHOT_BYTES, 3_096_848_288);
+            assert!(Path::new(SNAPSHOT).is_absolute());
+            assert!(SNAPSHOT.ends_with("/intake/snapshot-61869844-8ghnBweXjzUCnmtt7SdYZeFqodB3pfKkQFCfc8GZMVgw.tar.zst"));
+        }
     }
 
     #[test]
-    #[cfg(not(any(epoch140_suffix, epoch143_second_hourly, epoch143_third_hourly, epoch143_fourth_hourly, epoch143_fifth_hourly, epoch143_sixth_hourly, epoch143_seventh_hourly, epoch143_eighth_hourly, epoch143_ninth_hourly, epoch143_tenth_hourly, epoch143_eleventh_hourly, epoch143_twelfth_hourly, epoch143_thirteenth_hourly, epoch143_fourteenth_hourly, epoch143_fifteenth_hourly)))]
+    #[cfg(not(any(epoch140_suffix, epoch143_second_hourly, epoch143_third_hourly, epoch143_fourth_hourly, epoch143_fifth_hourly, epoch143_sixth_hourly, epoch143_seventh_hourly, epoch143_eighth_hourly, epoch143_ninth_hourly, epoch143_tenth_hourly, epoch143_eleventh_hourly, epoch143_twelfth_hourly, epoch143_thirteenth_hourly, epoch143_fourteenth_hourly, epoch143_fifteenth_hourly, epoch143_sixteenth_hourly)))]
     fn replay_uses_the_pinned_snapshot_and_private_bounded_output() {
         let args = replay_args();
         assert_eq!(args[0], EPOCH.to_string());
