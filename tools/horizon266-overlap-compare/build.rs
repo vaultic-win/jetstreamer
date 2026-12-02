@@ -154,9 +154,11 @@ fn retain_boundary_account_histories(mut visitor: String) -> String {
         ),
         (
             "    fn update_version(&mut self, raw: u64) -> u64 {",
-            r#"    pub(crate) fn with_boundary_account_histories(mut self) -> Self {
-        self.boundary_batch = Some(crate::boundary::PreAccountBatch::default());
-        self
+            r#"    pub(crate) fn retain_boundary_account_histories(&mut self, scope: crate::boundary::AccountHistoryScope) {
+        if let Some(first_write) = scope.anchor_write_version {
+            self.versions.first_event = Some(first_write);
+        }
+        self.boundary_batch = Some(crate::boundary::PreAccountBatch::new(scope));
     }
 
     pub(crate) fn boundary_account_digest(&self) -> Option<[u8; 32]> {
@@ -167,8 +169,8 @@ fn retain_boundary_account_histories(mut visitor: String) -> String {
         ),
         (
             "        self.envelope_count += 1;",
-            r#"        if self.boundary_batch.is_some()
-            && (self.current != crate::boundary::SLOT || value.updates.iter().next().is_some())
+            r#"        if self.boundary_batch.as_ref().is_some_and(|batch|
+            self.current != batch.scope.slot || value.updates.iter().next().is_some())
         {
             self.error.get_or_insert("epoch envelope differs from the boundary witness");
         }
@@ -176,8 +178,8 @@ fn retain_boundary_account_histories(mut visitor: String) -> String {
         ),
         (
             "        self.digest.on_pre_account_update(slot, &normalized);",
-            r#"        if slot == crate::boundary::SLOT
-            && let Some(batch) = self.boundary_batch.as_mut()
+            r#"        if let Some(batch) = self.boundary_batch.as_mut()
+            && slot == batch.scope.slot
         {
             if !batch.push(normalized.write_version, &normalized) {
                 self.error.get_or_insert("invalid boundary pre-account update");
@@ -188,7 +190,7 @@ fn retain_boundary_account_histories(mut visitor: String) -> String {
         ),
         (
             "        if let BlockNotification::Block(b) = block {",
-            r#"        if block.slot() == crate::boundary::SLOT
+            r#"        if self.boundary_batch.as_ref().is_some_and(|batch| block.slot() == batch.scope.slot)
             && let Some(batch) = self.boundary_batch.take()
         {
             self.boundary_hash = batch.seal();

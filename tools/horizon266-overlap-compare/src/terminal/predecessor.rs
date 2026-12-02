@@ -69,7 +69,7 @@ fn normalize_prefix(file: &File, account_histories: bool) -> Result<Overlap> {
     let range = FIRST..LAST + 1;
     let mut visitor = Overlap::new(EPOCH, range.clone(), ANCHOR, Some(range)).with_epoch_events();
     if account_histories {
-        visitor = visitor.with_boundary_account_histories();
+        visitor.retain_boundary_account_histories(crate::boundary::EPOCH_266);
     }
     let count = archive.read_slots(FIRST, LAST - FIRST + 1, &mut visitor)?;
     visitor.validate(count, true)?;

@@ -13,6 +13,16 @@ pub(crate) struct Prefix {
 
 impl Prefix {
     pub(crate) fn capture(&self, expected: &str, reference: &Value, last: u64) -> Result<Overlap> {
+        self.capture_with_boundary(expected, reference, last, None)
+    }
+
+    pub(crate) fn capture_with_boundary(
+        &self,
+        expected: &str,
+        reference: &Value,
+        last: u64,
+        boundary: Option<crate::boundary::AccountHistoryScope>,
+    ) -> Result<Overlap> {
         let path = Path::new(expected);
         let sha = reference["sha256"].as_str().context("archive SHA-256")?;
         ensure!(
@@ -58,6 +68,13 @@ impl Prefix {
             self.anchor,
             Some(self.first..last + 1),
         );
+        if let Some(boundary) = boundary {
+            ensure!(
+                boundary.slot == self.first,
+                "boundary must be the first overlap slot"
+            );
+            comparison.retain_boundary_account_histories(boundary);
+        }
         let visited =
             reader.read_slots(prefix.start, prefix.end - prefix.start, &mut comparison)?;
         comparison.validate(visited, true)?;

@@ -506,6 +506,9 @@ fn main() -> Result<()> {
         [command, predecessor, successor] if command == "compare-227-repair-retained-overlap" => {
             checkpoint227_overlap::compare_repair(predecessor, successor)?
         }
+        [command, predecessor, successor] if command == "compare-227-repair-boundary-overlap" => {
+            checkpoint227_overlap::compare_repair_boundary(predecessor, successor)?
+        }
         [command, digest] if command == "compare-229-signed-retained-overlap" => {
             epoch229_signed_overlap::compare(digest)?
         }

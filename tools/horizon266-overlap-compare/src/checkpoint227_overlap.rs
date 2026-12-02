@@ -14,6 +14,11 @@ const PRIOR_INVOCATION: &str = "92b8bd7835be4dcbbb37211dc8b57597";
 const VERIFY: &str =
     "/var/lib/jetstreamer/horizon227-checkpoint-98095759-private-verification-v1/verification.json";
 const PRIOR_ARCHIVE: &str = "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98095759-v1/output/epoch-227-through-98095759.jet";
+const BOUNDARY_DIAGNOSTIC: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon227-98064000-boundary-diagnosis-v1/completion.json",
+    "33bc6ac6730debce17abbbd17f0fb115fb6b1c1d23b275c7b2f363c100e45355",
+);
+const BOUNDARY_VERSIONS: [u64; 2] = [crate::boundary::EPOCH_227_FIRST_WRITE, 111_563_831_265];
 
 struct Successor {
     state: &'static str,
@@ -52,14 +57,23 @@ const PREFIX: Prefix = Prefix {
 };
 
 pub(super) fn compare(prior_sha: &str, successor_sha: &str) -> Result<Value> {
-    compare_successor(&ORIGINAL, prior_sha, successor_sha)
+    compare_successor(&ORIGINAL, prior_sha, successor_sha, false)
 }
 
 pub(super) fn compare_repair(prior_sha: &str, successor_sha: &str) -> Result<Value> {
-    compare_successor(&REPAIR, prior_sha, successor_sha)
+    compare_successor(&REPAIR, prior_sha, successor_sha, false)
 }
 
-fn compare_successor(route: &Successor, prior_sha: &str, successor_sha: &str) -> Result<Value> {
+pub(super) fn compare_repair_boundary(prior_sha: &str, successor_sha: &str) -> Result<Value> {
+    compare_successor(&REPAIR, prior_sha, successor_sha, true)
+}
+
+fn compare_successor(
+    route: &Successor,
+    prior_sha: &str,
+    successor_sha: &str,
+    compare_account_histories: bool,
+) -> Result<Value> {
     let launch_path = format!("{}/launch.json", route.state);
     let terminal_path = format!("{}/terminal.json", route.state);
     let pid1_path = format!("{}/pid1.jsonl", route.state);
@@ -111,15 +125,73 @@ fn compare_successor(route: &Successor, prior_sha: &str, successor_sha: &str) ->
         "epoch 227 successor lacks its successful drained checkpoint"
     );
     require_pid1_success(&terminal["pid1"], &pid1_path, route.unit, invocation)?;
-    let old = PREFIX.capture(PRIOR_ARCHIVE, &prior["archive"], PREDECESSOR_LAST)?;
-    let new = PREFIX.capture(route.archive, &terminal["private_output"], SUCCESSOR_LAST)?;
+    let boundary = if compare_account_histories {
+        let proof = bound_json(BOUNDARY_DIAGNOSTIC.0, BOUNDARY_DIAGNOSTIC.1)?;
+        let report = &proof["report"];
+        ensure!(
+            proof["schema"] == "foundation-epoch227-boundary-diagnostic-completion-v1"
+                && proof["guarded_diagnostic_complete"] == true
+                && proof["successor_authorized"] == false
+                && report["slot"] == FIRST
+                && report["predecessor"]["archive"] == prior["archive"]
+                && report["successor"]["archive"] == terminal["private_output"]
+                && report["same_block_metadata_entries_and_ordered_rewards"] == true
+                && report["same_ordered_normalized_updates"] == false
+                && report["same_per_account_write_histories"] == true
+                && ["predecessor", "successor"].iter().all(|member| {
+                    let row = &report[*member];
+                    row["raw_write_versions"] == json!(BOUNDARY_VERSIONS)
+                        && row["raw_write_versions_contiguous_and_unique"] == true
+                        && row["block"]["executed_transactions"] == 0
+                        && row["post_account_writes"] == 0
+                }),
+            "the exact epoch 227 boundary reordering evidence differs"
+        );
+        Some(crate::boundary::EPOCH_227)
+    } else {
+        None
+    };
+    let old = PREFIX.capture_with_boundary(
+        PRIOR_ARCHIVE,
+        &prior["archive"],
+        PREDECESSOR_LAST,
+        boundary,
+    )?;
+    let new = PREFIX.capture_with_boundary(
+        route.archive,
+        &terminal["private_output"],
+        SUCCESSOR_LAST,
+        boundary,
+    )?;
+    let first_slot_history = if boundary.is_some() {
+        let retained = old
+            .boundary_account_digest()
+            .context("missing retained boundary histories")?;
+        ensure!(
+            new.boundary_account_digest() == Some(retained)
+                && old.versions.first_raw == Some(BOUNDARY_VERSIONS[0])
+                && new.versions.first_raw == Some(BOUNDARY_VERSIONS[0]),
+            "epoch 227 account histories or first write version differ"
+        );
+        Some(
+            json!({"slot": FIRST, "sha256": sha256_hex_string(&retained),
+            "diagnostic": {"path": BOUNDARY_DIAGNOSTIC.0, "sha256": BOUNDARY_DIAGNOSTIC.1},
+            "retained_order_preserved_for_assembly": true}),
+        )
+    } else {
+        None
+    };
     let digest = normalized::compare("epoch 227 retained bootstrap", &old, &new)?;
-    Ok(json!({
+    let mut result = json!({
         "schema":route.result_schema, "epoch":EPOCH,
         "first_slot":FIRST, "last_slot":PREDECESSOR_LAST, "positions":PREDECESSOR_LAST - FIRST + 1,
         "terminal_overlap_blockhash":PREDECESSOR_BLOCK, "normalized_sha256":sha256_hex_string(&digest),
         "predecessor_verification":{"path":VERIFY,"sha256":prior_sha}, "predecessor_archive":prior["archive"],
         "successor_terminal":{"path":terminal_path,"sha256":successor_sha}, "successor_archive":terminal["private_output"],
         "successor_invocation":invocation, "publication_authorized":false,
-    }))
+    });
+    if let Some(history) = first_slot_history {
+        result["boundary_account_histories"] = history;
+    }
+    Ok(result)
 }

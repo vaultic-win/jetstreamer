@@ -11,21 +11,52 @@ use std::collections::BTreeMap;
 
 pub(crate) const SLOT: u64 = 114_912_004;
 pub(crate) const WRITES: usize = 430_340;
+pub(crate) const EPOCH_227_FIRST_WRITE: u64 = 111_563_614_520;
 
-#[derive(Default)]
+#[derive(Clone, Copy)]
+pub(crate) struct AccountHistoryScope {
+    pub(crate) slot: u64,
+    pub(crate) anchor_write_version: Option<u64>,
+    writes: usize,
+    domain: &'static [u8],
+}
+
+pub(crate) const EPOCH_266: AccountHistoryScope = AccountHistoryScope {
+    slot: SLOT,
+    anchor_write_version: None,
+    writes: WRITES,
+    domain: b"jetstreamer-epoch266-per-account-boundary-v1",
+};
+
+pub(crate) const EPOCH_227: AccountHistoryScope = AccountHistoryScope {
+    slot: 98_064_000,
+    anchor_write_version: Some(EPOCH_227_FIRST_WRITE),
+    writes: 216_746,
+    domain: b"jetstreamer-epoch227-per-account-boundary-v1",
+};
+
 pub(crate) struct PreAccountBatch {
+    pub(crate) scope: AccountHistoryScope,
     histories: BTreeMap<[u8; 32], Vec<[u8; 32]>>,
     versions: Vec<u64>,
 }
 
 impl PreAccountBatch {
+    pub(crate) fn new(scope: AccountHistoryScope) -> Self {
+        Self {
+            scope,
+            histories: BTreeMap::new(),
+            versions: Vec::new(),
+        }
+    }
+
     pub(crate) fn push(&mut self, version: u64, update: &AccountUpdateView<'_>) -> bool {
-        if self.versions.len() == WRITES {
+        if self.versions.len() == self.scope.writes {
             return false;
         }
         let mut digest = SemanticDigest::new();
         digest.on_pre_account_update(
-            SLOT,
+            self.scope.slot,
             &AccountUpdateView {
                 write_version: 0,
                 ..*update
@@ -42,11 +73,8 @@ impl PreAccountBatch {
         true
     }
 
-    pub(crate) fn seal(self) -> Option<[u8; 32]> {
-        self.digest(WRITES)
-    }
-
-    fn digest(mut self, count: usize) -> Option<[u8; 32]> {
+    pub(crate) fn seal(mut self) -> Option<[u8; 32]> {
+        let count = self.scope.writes;
         if self.versions.len() != count || count == 0 {
             return None;
         }
@@ -59,8 +87,8 @@ impl PreAccountBatch {
             return None;
         }
         let mut digest = Sha256::new();
-        digest.update(b"jetstreamer-epoch266-per-account-boundary-v1");
-        digest.update(SLOT.to_le_bytes());
+        digest.update(self.scope.domain);
+        digest.update(self.scope.slot.to_le_bytes());
         digest.update((count as u64).to_le_bytes());
         digest.update(self.versions[0].to_le_bytes());
         digest.update((self.histories.len() as u64).to_le_bytes());
@@ -80,7 +108,10 @@ mod tests {
     use super::*;
 
     fn batch(events: &[(u8, u64, u64)]) -> PreAccountBatch {
-        let mut batch = PreAccountBatch::default();
+        let mut batch = PreAccountBatch::new(AccountHistoryScope {
+            writes: 3,
+            ..EPOCH_266
+        });
         for &(key, value, version) in events {
             assert!(batch.push(
                 version,
@@ -100,34 +131,34 @@ mod tests {
 
     #[test]
     fn accepts_only_per_account_history_equivalence_with_same_version_extent() {
-        let reference = batch(&[(1, 10, 50), (2, 30, 51), (1, 20, 52)]).digest(3);
+        let reference = batch(&[(1, 10, 50), (2, 30, 51), (1, 20, 52)]).seal();
         assert!(reference.is_some());
         assert_eq!(
             reference,
-            batch(&[(2, 30, 50), (1, 10, 51), (1, 20, 52)]).digest(3)
+            batch(&[(2, 30, 50), (1, 10, 51), (1, 20, 52)]).seal()
         );
         assert_ne!(
             reference,
-            batch(&[(1, 20, 50), (2, 30, 51), (1, 10, 52)]).digest(3)
+            batch(&[(1, 20, 50), (2, 30, 51), (1, 10, 52)]).seal()
         );
         assert_ne!(
             reference,
-            batch(&[(1, 10, 50), (2, 31, 51), (1, 20, 52)]).digest(3)
+            batch(&[(1, 10, 50), (2, 31, 51), (1, 20, 52)]).seal()
         );
         assert_ne!(
             reference,
-            batch(&[(1, 10, 51), (2, 30, 52), (1, 20, 53)]).digest(3)
+            batch(&[(1, 10, 51), (2, 30, 52), (1, 20, 53)]).seal()
         );
         assert!(
             batch(&[(1, 10, 50), (2, 30, 50), (1, 20, 52)])
-                .digest(3)
+                .seal()
                 .is_none()
         );
         assert!(
             batch(&[(1, 10, 50), (2, 30, 52), (1, 20, 53)])
-                .digest(3)
+                .seal()
                 .is_none()
         );
-        assert!(batch(&[(1, 10, 50), (2, 30, 51)]).digest(3).is_none());
+        assert!(batch(&[(1, 10, 50), (2, 30, 51)]).seal().is_none());
     }
 }
