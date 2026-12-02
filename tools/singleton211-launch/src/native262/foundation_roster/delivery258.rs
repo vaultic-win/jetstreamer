@@ -28,18 +28,190 @@ const PREPARATION: (&str, &str) = (
     "177e1468d5508e37c0b529b304ee50b60d7c1b486e683c7ceba0ae67d262d205",
 );
 
-pub(super) fn unit(retry: bool) -> &'static str {
-    if retry { RETRY_UNIT } else { UNIT }
+pub(super) const RECOVERY_UNIT: &str = "horizon-upload-258-current-reader-v3.service";
+const RECOVERY_STATE: &str = "/var/lib/jetstreamer/horizon258-current-reader-delivery-v3";
+const RETRY_INVOCATION: &str = "5a7becee5ffb4d36a65e5c5cd2ca66cd";
+const PID1_FAILURE: &str = "d9b373ed55a64feb8242e02dbe79a49c";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Route {
+    Initial,
+    Retry,
+    Recovery,
 }
 
-fn state(retry: bool) -> &'static str {
-    if retry { RETRY_STATE } else { STATE }
+impl Route {
+    pub(super) fn from_unit(unit: &str) -> Option<Self> {
+        match unit {
+            UNIT => Some(Self::Initial),
+            RETRY_UNIT => Some(Self::Retry),
+            RECOVERY_UNIT => Some(Self::Recovery),
+            _ => None,
+        }
+    }
+
+    pub(super) fn unit(self) -> &'static str {
+        match self {
+            Self::Initial => UNIT,
+            Self::Retry => RETRY_UNIT,
+            Self::Recovery => RECOVERY_UNIT,
+        }
+    }
+
+    fn state(self) -> &'static str {
+        match self {
+            Self::Initial => STATE,
+            Self::Retry => RETRY_STATE,
+            Self::Recovery => RECOVERY_STATE,
+        }
+    }
+
+    pub(super) fn claim(self) -> Result<Bound> {
+        sealed_member(self, "pipeline-claim.json")
+    }
 }
 
-pub(super) fn claim(retry: bool) -> Result<Bound> {
-    let path = Path::new(state(retry)).join("pipeline-claim.json");
+fn sealed_member(route: Route, name: &str) -> Result<Bound> {
+    let path = Path::new(route.state()).join(name);
     trusted_parents(&path)?;
     Ok(Bound::new(&path, hash(&path)?))
+}
+
+fn staged_args(row: &Value, archive: &Value) -> Result<Vec<String>> {
+    ensure!(
+        row["epoch"] == 258 && row["sidecar_sha256"].is_null(),
+        "epoch 258 recovery target or sidecar changed"
+    );
+    if row["state"] == "missing" {
+        ensure!(
+            row["archive_etag"].is_null()
+                && row["archive_length"].is_null()
+                && row["archive_metadata_sha256"].is_null(),
+            "missing epoch 258 target reported an archive"
+        );
+        return Ok(Vec::new());
+    }
+    let etag = text(row, "archive_etag")?;
+    let (digest, count) = etag
+        .split_once('-')
+        .map_or((etag, None), |(a, b)| (a, Some(b)));
+    let strong = hex(digest, 32)
+        && count.is_none_or(|parts| {
+            parts
+                .parse::<u64>()
+                .is_ok_and(|number| number > 0 && number.to_string() == parts)
+        });
+    let bytes = num(row, "archive_length")?;
+    ensure!(
+        row["state"] == "archive-only"
+            && strong
+            && bytes > 0
+            && archive["identity"]["length"] == bytes
+            && row["archive_metadata_sha256"] == archive["sha256"],
+        "epoch 258 staged archive identity differs from the committed local archive"
+    );
+    Ok(vec![
+        "--staged-archive-etag".into(),
+        etag.into(),
+        "--staged-archive-bytes".into(),
+        bytes.to_string(),
+    ])
+}
+
+fn recovery_quote(input: &Bound) -> Result<Value> {
+    let recovery_ref = sealed_member(Route::Recovery, "handoff.json")?;
+    let handoff = recovery_ref.sealed()?;
+    let reader = binding(&handoff["reader_plan"])?;
+    let plan = reader.sealed()?;
+    let launch_ref = sealed_member(Route::Retry, "launch.json")?;
+    let launch = launch_ref.sealed()?;
+    let preparation = Bound::new(PREPARATION.0, PREPARATION.1).sealed()?;
+    let original_plan = Bound::new(RETRY_PLAN.0, RETRY_PLAN.1).sealed()?;
+    let terminal = &handoff["prior_terminal"];
+    let pid1 = &handoff["prior_pid1"];
+    let inventory = binding(&handoff["authenticated_inventory"])?.sealed()?;
+    let row = inventory["entries"]
+        .as_array()
+        .filter(|rows| rows.len() == 1)
+        .context("epoch 258 recovery inventory count")?;
+    ensure!(
+        handoff["schema"] == "foundation-epoch258-current-reader-recovery-handoff-v1"
+            && handoff["epoch"] == 258
+            && handoff["publication_authorized"] == false
+            && binding(&handoff["closed_replay"])? == *input
+            && binding(&handoff["prior_claim"])? == Route::Retry.claim()?
+            && binding(&handoff["prior_launch"])? == launch_ref
+            && launch["owner"]["InvocationID"] == RETRY_INVOCATION
+            && terminal["InvocationID"] == RETRY_INVOCATION
+            && terminal["ActiveState"] == "failed"
+            && terminal["Result"] == "exit-code"
+            && terminal["ExecMainStatus"]
+                .as_str()
+                .is_some_and(|status| status != "0" && !status.is_empty())
+            && terminal["MainPID"] == "0"
+            && terminal["NRestarts"] == "0"
+            && terminal["Job"] == ""
+            && terminal["ControlGroup"] == ""
+            && pid1["UNIT"] == RETRY_UNIT
+            && pid1["INVOCATION_ID"] == RETRY_INVOCATION
+            && pid1["_PID"] == "1"
+            && pid1["_UID"] == "0"
+            && pid1["MESSAGE_ID"] == PID1_FAILURE
+            && pid1["UNIT_RESULT"] == "exit-code"
+            && plan["schema"] == "horizon-current-reader-plan-v1"
+            && plan["threads"] == original_plan["threads"]
+            && plan["pipeline"] == original_plan["pipeline"]
+            && plan["full_verifier"] == original_plan["full_verifier"]
+            && plan["epoch_expectations"] == original_plan["epoch_expectations"]
+            && plan["epoch_expectations"]["258"] == preparation["independent_boundary"]
+            && inventory["schema"] == "jetstreamer-horizon-r2-inventory-v1"
+            && inventory["first_epoch"] == 258
+            && inventory["last_epoch"] == 258,
+        "epoch 258 recovery handoff differs from its closed publisher, reader or inventory"
+    );
+    let committed = input.sealed()?;
+    let args = staged_args(&row[0], &committed["terminal"]["archive"])?;
+    Ok(json!({
+        "handoff": input, "recovery_handoff": recovery_ref,
+        "producer_unit": RECOVERY_UNIT, "reader_plan": reader,
+        "archive_copy_bytes": 0, "delivery_memory_max_bytes": MEMORY,
+        "receipt_scratch_maximum_bytes": RECEIPTS,
+        "authenticated_inventory": handoff["authenticated_inventory"], "staged_args": args,
+    }))
+}
+
+pub(super) fn check_recovery_predecessor(n: &mut Native) -> Result<()> {
+    let data = sealed_member(Route::Recovery, "handoff.json")?.sealed()?;
+    let observed = n.show_fields(
+        RETRY_UNIT,
+        "ActiveState,MainPID,ControlGroup,Job,InvocationID,NRestarts,Result,ExecMainStatus",
+    )?;
+    let journal = n.run(
+        "/usr/bin/journalctl",
+        &[
+            "--boot",
+            "--no-pager",
+            "--output=json",
+            "_PID=1",
+            "_UID=0",
+            &format!("UNIT={RETRY_UNIT}"),
+            &format!("INVOCATION_ID={RETRY_INVOCATION}"),
+            &format!("MESSAGE_ID={PID1_FAILURE}"),
+        ],
+    )?;
+    let events = std::str::from_utf8(&journal)?
+        .lines()
+        .map(serde_json::from_str::<Value>)
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    ensure!(
+        observed == data["prior_terminal"]
+            && !Path::new("/sys/fs/cgroup/system.slice")
+                .join(RETRY_UNIT)
+                .exists()
+            && events.as_slice() == [data["prior_pid1"].clone()],
+        "epoch 258 recovery predecessor closure changed"
+    );
+    Ok(())
 }
 
 pub(super) fn input(n: &mut Native) -> Result<Bound> {
@@ -68,7 +240,11 @@ pub(super) fn input(n: &mut Native) -> Result<Bound> {
     Ok(terminal)
 }
 
-pub(super) fn quote(input: &Bound, retry: bool) -> Result<Value> {
+pub(super) fn quote(input: &Bound, route: Route) -> Result<Value> {
+    if route == Route::Recovery {
+        return recovery_quote(input);
+    }
+    let retry = route == Route::Retry;
     let preparation = Bound::new(PREPARATION.0, PREPARATION.1).sealed()?;
     let reader = if retry {
         let reader = Bound::new(RETRY_PLAN.0, RETRY_PLAN.1);
@@ -83,7 +259,7 @@ pub(super) fn quote(input: &Bound, retry: bool) -> Result<Value> {
         binding(&preparation["reader_plan"])?
     };
     let mut quote = json!({
-        "handoff": input, "producer_unit": unit(retry), "reader_plan": reader,
+        "handoff": input, "producer_unit": route.unit(), "reader_plan": reader,
         "archive_copy_bytes": 0, "delivery_memory_max_bytes": MEMORY,
         "receipt_scratch_maximum_bytes": RECEIPTS,
     });
@@ -93,7 +269,7 @@ pub(super) fn quote(input: &Bound, retry: bool) -> Result<Value> {
         ensure!(
             closed["schema"] == "foundation-epoch258-reader-retry-prior-closure-v1"
                 && closed["corrected_reader_plan"] == quote["reader_plan"]
-                && binding(&closed["failed_claim"])? == claim(false)?
+                && binding(&closed["failed_claim"])? == Route::Initial.claim()?
                 && closed["failed_terminal"]["ActiveState"] == "failed"
                 && closed["failed_terminal"]["MainPID"] == "0"
                 && closed["pid1"]["UNIT"] == UNIT
@@ -105,11 +281,17 @@ pub(super) fn quote(input: &Bound, retry: bool) -> Result<Value> {
     Ok(quote)
 }
 
-pub(super) fn booked(booking: &Value, fit: &Value, launch: &Value, retry: bool) -> Result<bool> {
+pub(super) fn booked(booking: &Value, fit: &Value, launch: &Value, route: Route) -> Result<bool> {
     let handoff = binding(&booking["handoff"])?;
     let terminal = handoff.sealed()?;
-    let prepared = quote(&handoff, retry)?;
-    let target = binding(&booking["authenticated_missing_pair"])?.sealed()?;
+    let prepared = quote(&handoff, route)?;
+    let is_recovery = route == Route::Recovery;
+    let inventory_key = if is_recovery {
+        "authenticated_inventory"
+    } else {
+        "authenticated_missing_pair"
+    };
+    let target = binding(&booking[inventory_key])?.sealed()?;
     let rows = target["entries"]
         .as_array()
         .context("epoch 258 authenticated inventory rows")?;
@@ -121,7 +303,7 @@ pub(super) fn booked(booking: &Value, fit: &Value, launch: &Value, retry: bool) 
     uploader.artifact()?;
     let reader = binding(&prepared["reader_plan"])?;
     let range = "258-258";
-    let argv = json!([
+    let mut argv = json!([
         uploader.path,
         "sync",
         OUTPUT,
@@ -130,12 +312,21 @@ pub(super) fn booked(booking: &Value, fit: &Value, launch: &Value, retry: bool) 
         "--concurrency",
         "1",
         "--receipt-directory",
-        format!("{}/receipts", state(retry)),
+        format!("{}/receipts", route.state()),
         "--current-reader-plan",
         reader.path,
         "--current-reader-plan-sha256",
         reader.sha256,
     ]);
+    if is_recovery {
+        argv.as_array_mut().context("epoch 258 base argv")?.extend(
+            prepared["staged_args"]
+                .as_array()
+                .context("epoch 258 staged argv")?
+                .iter()
+                .cloned(),
+        );
+    }
     Ok(terminal["epoch"] == 258
         && terminal["capacity_released"] == true
         && terminal["publication_authorized"] == false
@@ -144,10 +335,16 @@ pub(super) fn booked(booking: &Value, fit: &Value, launch: &Value, retry: bool) 
         && target["last_epoch"] == 258
         && rows.len() == 1
         && rows[0]["epoch"] == 258
-        && rows[0]["state"] == "missing"
-        && booking["unit"] == unit(retry)
+        && (if is_recovery {
+            booking["authenticated_inventory"] == prepared["authenticated_inventory"]
+                && booking["recovery_handoff"] == prepared["recovery_handoff"]
+        } else {
+            rows[0]["state"] == "missing"
+        })
+        && booking["unit"] == route.unit()
         && booking["reader_plan"] == prepared["reader_plan"]
-        && (!retry || booking["prior_publisher_closure"] == prepared["prior_publisher_closure"])
+        && (route != Route::Retry
+            || booking["prior_publisher_closure"] == prepared["prior_publisher_closure"])
         && booking["staging_copy_required"] == false
         && booking["argv"] == argv
         && launch["argv"] == argv
@@ -165,9 +362,8 @@ pub(super) fn drained_sample(n: &mut Native, fleet: &Value) -> Result<Option<Val
     let Some(row) = sampled.next() else { return Ok(None) };
     ensure!(sampled.next().is_none(), "duplicate sampled epoch 258 delivery");
     let unit = text(&row["unit"], "Id")?;
-    ensure!([UNIT, RETRY_UNIT].contains(&unit), "unknown sampled epoch 258 delivery");
-    let retry = unit == RETRY_UNIT;
-    let claim_ref = claim(retry)?;
+    let route = Route::from_unit(unit).context("unknown sampled epoch 258 delivery")?;
+    let claim_ref = route.claim()?;
     let claim = claim_ref.sealed()?;
     let invocation = text(&claim, "invocation_id")?;
     let refs = claim["evidence"].as_array().context("epoch 258 delivery evidence")?;
@@ -185,7 +381,7 @@ pub(super) fn drained_sample(n: &mut Native, fleet: &Value) -> Result<Option<Val
             && launch_ref.path == claim_ref.path.with_file_name("launch.json")
             && binding(&launch["booking"])? == booking_ref
             && launch["owner"]["InvocationID"] == invocation
-            && booked(&booking, &fit, &launch, retry)?,
+            && booked(&booking, &fit, &launch, route)?,
         "epoch 258 sampled delivery differs from its launch binding"
     );
     for field in ["Id", "InvocationID", "ActiveState", "SubState", "MainPID",
@@ -199,7 +395,7 @@ pub(super) fn drained_sample(n: &mut Native, fleet: &Value) -> Result<Option<Val
         "epoch 258 sample did not observe an active publisher"
     );
     let terminal = n.show_fields(unit, "ActiveState,MainPID,ControlGroup,Job,InvocationID,NRestarts,Result,ExecMainStatus")?;
-    let success = retry && terminal["ActiveState"] == "inactive" && terminal["Result"] == "success"
+    let success = route != Route::Initial && terminal["ActiveState"] == "inactive" && terminal["Result"] == "success"
         && terminal["ExecMainStatus"] == "0";
     let failed = terminal["ActiveState"] == "failed" && terminal["Result"] == "exit-code"
         && terminal["ExecMainStatus"] != "0";
@@ -225,4 +421,39 @@ pub(super) fn drained_sample(n: &mut Native, fleet: &Value) -> Result<Option<Val
         "missing exact PID 1 closure for the sampled epoch 258 delivery"
     );
     Ok(Some(json!({"claim":claim_ref,"systemd":terminal,"pid1":events[0]})))
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn staged_recovery_arguments_require_the_local_archive_identity_and_no_sidecar() {
+        let digest = "a".repeat(64);
+        let etag = format!("{}-33", "b".repeat(32));
+        let archive = json!({"sha256": digest, "identity": {"length": 123}});
+        let row = json!({"epoch": 258, "state": "archive-only", "archive_etag": etag,
+            "archive_length": 123, "archive_metadata_sha256": digest, "sidecar_sha256": null});
+        assert_eq!(
+            staged_args(&row, &archive).unwrap(),
+            ["--staged-archive-etag", &etag, "--staged-archive-bytes", "123"]
+        );
+
+        for (field, value) in [
+            ("epoch", json!(257)),
+            ("state", json!("ready-pair")),
+            ("archive_etag", json!(format!("W/\"{etag}\""))),
+            ("archive_length", json!(124)),
+            ("archive_metadata_sha256", json!("c".repeat(64))),
+            ("sidecar_sha256", json!(digest)),
+        ] {
+            let mut changed = row.clone();
+            changed[field] = value;
+            assert!(staged_args(&changed, &archive).is_err(), "{field}");
+        }
+        let missing = json!({"epoch": 258, "state": "missing", "archive_etag": null,
+            "archive_length": null, "archive_metadata_sha256": null, "sidecar_sha256": null});
+        assert!(staged_args(&missing, &archive).unwrap().is_empty());
+    }
 }
