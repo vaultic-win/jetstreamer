@@ -905,6 +905,46 @@ def live_overlap(eta):
     return None
 
 
+def repair_rows(fleet, sample, active_epochs):
+    """Project operator-owned repair work tied to the accepted failed invocation."""
+    try:
+        records = read(PUBLISHER_STATE / "repair-estimates.json")
+    except FileNotFoundError:
+        return []
+    repairs = []
+    for gate in fleet["epochs"]:
+        epoch = gate["epoch"]
+        if epoch in active_epochs or gate["state"] != "failed-needs-repair":
+            continue
+        repair = records.get(str(epoch))
+        if repair is None:
+            continue
+        terminal = next((item for item in reversed(gate.get("gate_evidence", []))
+                         if Path(item["path"]).name == "terminal.json"), None)
+        if terminal is None or repair["terminal"] != terminal:
+            continue
+        terminal_evidence = bound(terminal)
+        if terminal_evidence["epoch"] != epoch or terminal_evidence["exit_status"] == 0:
+            continue
+        observed = datetime.fromisoformat(repair["observed_at"])
+        if observed > sample:
+            continue
+        estimate = repair["estimated_wait_seconds"]
+        slot = repair["verified_replay_slot"]
+        review = datetime.fromisoformat(repair["review_at"])
+        if (type(estimate) is not int or estimate <= 0 or review <= observed
+                or type(slot) is not int or not epoch * 432_000 - 1 <= slot < (epoch + 1) * 432_000):
+            raise ValueError(f"Invalid repair estimate for epoch {epoch}")
+        fresh = sample < review
+        repairs.append({"epoch": epoch, "state": "Repairing" if fresh else "Stalled",
+                        "work": "Replay repair", "executing_replay": False, "slot": None,
+                        "retained_replay_slot": slot,
+                        "estimated_wait_seconds": max(0, estimate - int((sample - observed).total_seconds()))
+                        if fresh else None,
+                        "attention": repair["attention"] if fresh else repair["blocker"]})
+    return repairs
+
+
 def lane_rows(fleet, observer, sample, forecasts):
     rows = []
     etas = {row["epoch"]: row["eta"] for row in forecasts
@@ -996,6 +1036,7 @@ def lane_rows(fleet, observer, sample, forecasts):
             lane = None
         if lane is not None:
             rows.append(lane)
+    rows.extend(repair_rows(fleet, sample, {row["epoch"] for row in rows + active_rows}))
     return rows
 
 
@@ -1101,6 +1142,9 @@ def retain_replay_estimates(data, previous):
         if first <= epoch <= last and type(slot) is int and epoch * 432_000 - 1 <= slot < (epoch + 1) * 432_000:
             slots[epoch] = max(slot, slots.get(epoch, slot))
     forecasts = {row["epoch"]: row for row in data["forecast_epochs"]}
+    for row in data["lanes"]:
+        if type(row.get("retained_replay_slot")) is int:
+            slots[row["epoch"]] = row["retained_replay_slot"]
     for epoch in forecasts.keys() | {row["epoch"] for row in data["lanes"]}:
         if epoch in slots:
             forecasts.setdefault(epoch, {"epoch": epoch, "eta": None})["slot"] = slots[epoch]

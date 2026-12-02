@@ -21,6 +21,7 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.enterContext(patch.object(DASHBOARD, "live_overlap", return_value=None))
         directory = self.enterContext(TemporaryDirectory())
         self.root = Path(directory)
+        self.enterContext(patch.object(DASHBOARD, "PUBLISHER_STATE", self.root))
         self.enterContext(patch.object(DASHBOARD, "VERIFY_227_STATE", self.root / "verify227"))
         self.enterContext(patch.object(DASHBOARD, "VERIFY_227_NEXT_STATE", self.root / "verify227-next"))
         timestamp = "2026-11-30T15:17:11Z"
@@ -791,6 +792,39 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.assertIn("0 / 1", html)
         self.assertIn('class="state stalled">Stalled', html)
         self.assertNotIn("Slots advanced this sample", html)
+
+    def test_repair_estimate_requires_the_latest_failed_invocation(self):
+        epoch = 229
+        slot = 98_962_939
+        terminal = self.seal("terminal.json", {"epoch": epoch, "exit_status": 1})
+        repair = {
+            "terminal": terminal, "verified_replay_slot": slot,
+            "observed_at": self.sample.isoformat(),
+            "review_at": (self.sample + timedelta(hours=2)).isoformat(),
+            "estimated_wait_seconds": 3 * 3600, "attention": "Comparing signed Bank evidence",
+            "blocker": "Checkpoint replay still needs a repair",
+        }
+        self.seal("repair-estimates.json", {str(epoch): repair})
+        gate = {"epoch": epoch, "state": "failed-needs-repair", "gate_evidence": [terminal]}
+        fleet = {"epochs": [gate]}
+        with patch.object(DASHBOARD, "PUBLISHER_STATE", self.root):
+            row, = DASHBOARD.repair_rows(fleet, self.sample, set())
+            self.assertEqual(row["state"], "Repairing")
+            self.assertIsNone(row["slot"])
+            self.assertFalse(row["executing_replay"])
+            self.assertEqual(row["retained_replay_slot"], slot)
+            self.assertEqual(row["estimated_wait_seconds"], 3 * 3600)
+            self.assertEqual(DASHBOARD.repair_rows(fleet, self.sample, {epoch}), [])
+            later = self.sample + timedelta(hours=2)
+            stalled, = DASHBOARD.repair_rows(fleet, later, set())
+            self.assertEqual(stalled["state"], "Stalled")
+            self.assertIsNone(stalled["estimated_wait_seconds"])
+            gate["gate_evidence"].append(terminal | {"sha256": "b" * 64})
+            self.assertEqual(DASHBOARD.repair_rows(fleet, self.sample, set()), [])
+        data = {"first_epoch": 201, "last_epoch": 300, "lanes": [row], "forecast_epochs": []}
+        previous = data | {"lanes": [{"epoch": epoch, "slot": slot + 1000}]}
+        DASHBOARD.retain_replay_estimates(data, previous)
+        self.assertEqual(data["forecast_epochs"][0]["slot"], slot)
 
     def test_projection_retains_only_slots_for_still_tracked_epochs(self):
         first = 271 * 432_000
