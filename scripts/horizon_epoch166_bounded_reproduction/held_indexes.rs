@@ -71,6 +71,16 @@ const INDEXES: [(&str, u64); 3] = [
     ("169/epoch-169-bafyreibnyugrtsptq5qsj6tdweurgpzl55f75t7ku5r7wpxtia6e7gojbm-mainnet-cid-to-offset-and-size.index", 4_322_853_290),
 ];
 
+#[cfg(epoch170_signed_final_tail)]
+const FIXTURE_GROUP: &str = "0::/system.slice/horizon-170-signed-tail-held-index-fixture.service";
+#[cfg(epoch170_signed_final_tail)]
+const INDEXES: [(&str, u64); 4] = [
+    ("170/epoch-170-bafyreia7an3ku7nhc6mwpqygmsldmq25yli5urrrtf4j75u7k4zwx2psc4-mainnet-cid-to-offset-and-size.index", 4_334_770_962),
+    ("170/epoch-170-bafyreia7an3ku7nhc6mwpqygmsldmq25yli5urrrtf4j75u7k4zwx2psc4-mainnet-slot-to-cid.index", 15_077_987),
+    ("171/epoch-171-bafyreig27y6ox7mf73r2fl62tsyduil3rtup63bbvytzbja5jkyejhw4b4-mainnet-cid-to-offset-and-size.index", 4_331_613_618),
+    ("171/epoch-171-bafyreig27y6ox7mf73r2fl62tsyduil3rtup63bbvytzbja5jkyejhw4b4-mainnet-slot-to-cid.index", 15_007_982),
+];
+
 #[cfg(epoch162_fifth_third)]
 const FIXTURE_GROUP: &str = "0::/system.slice/horizon-162-fifth-third-held-index-fixture.service";
 #[cfg(epoch162_sixth_hourly)]
