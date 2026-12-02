@@ -26,13 +26,23 @@ PREVIOUS = dict(path=str(prior.OUTPUT / "deployment-seal-receipt.json"),
                 sha256="59b76463e62ba7b44b6d597613b0a1da73fde2245671b96cf9c83733aef4d191")
 PREVIOUS_BUILD = dict(path=str(prior.OUTPUT / "BUILD.json"),
                       sha256="ef06a49cdc191c3b797a56c8c1dd00422efc632dc6717c5f2b91ecab09acc8ce")
+BRIDGE_SCOPE = "scripts/horizon_epoch169_bridge_73184041/scope.rs"
+BRIDGE_SCOPE_SHA = "a21bf699e3a35ab85da570601292505d92281ccb9d2edfc9a4d1b88e1fe7a74c"
 CPU = 250_000
 RUNTIME = 180
 
 
 def compiler_plan(source):
-    return prior.prior.prior.prior.compiler_plan(source, revision=REVISION, previous=PREVIOUS, previous_build=PREVIOUS_BUILD,
-                               previous_revision=prior.REVISION, names=("sixteenth", "seventeenth"))
+    plan = prior.prior.prior.prior.compiler_plan(
+        source, revision=REVISION, previous=PREVIOUS, previous_build=PREVIOUS_BUILD,
+        previous_revision=prior.REVISION, names=("sixteenth", "seventeenth"))
+    bridge = source / BRIDGE_SCOPE
+    need(reference(bridge)["sha256"] == BRIDGE_SCOPE_SHA
+         and bridge.read_bytes() == shared.git(source, "show", f"{REVISION}:{BRIDGE_SCOPE}"),
+         "different epoch 169 scope in the native compiler dependency closure")
+    plan["inputs"][BRIDGE_SCOPE] = BRIDGE_SCOPE_SHA
+    plan["compiled_members"] = sorted(read(PREVIOUS_BUILD)["compiled_inputs"].keys() | {BRIDGE_SCOPE})
+    return plan
 
 
 def source_plan(source):
