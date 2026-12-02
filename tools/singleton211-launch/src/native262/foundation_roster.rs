@@ -3013,6 +3013,12 @@ fn measure(
                 epoch_inventory.len() == 1 && holding260::archive_matches(epoch_inventory[0])?,
                 "epoch 260 accepted inventory does not match its verified publication"
             );
+        } else if let Some(Quote::Delivery258(handoff, delivery258::Route::Recovery)) = &quote {
+            ensure!(
+                epoch_inventory.len() == 1
+                    && delivery258::recovery_inventory_matches(handoff, epoch_inventory[0])?,
+                "epoch 258 accepted inventory does not match its recovery target"
+            );
         } else {
             ensure!(
                 epoch_inventory.len() == 1 && (epoch_inventory[0]["state"] == "missing"

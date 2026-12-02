@@ -180,6 +180,13 @@ fn recovery_quote(input: &Bound) -> Result<Value> {
     }))
 }
 
+pub(super) fn recovery_inventory_matches(input: &Bound, row: &Value) -> Result<bool> {
+    let recovery = recovery_quote(input)?;
+    let committed = input.sealed()?;
+    let observed = staged_args(row, &committed["terminal"]["archive"])?;
+    Ok(json!(observed) == recovery["staged_args"])
+}
+
 pub(super) fn check_recovery_predecessor(n: &mut Native) -> Result<()> {
     let data = sealed_member(Route::Recovery, "handoff.json")?.sealed()?;
     let observed = n.show_fields(
