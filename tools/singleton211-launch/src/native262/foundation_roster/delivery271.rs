@@ -378,6 +378,11 @@ pub(super) fn retained258_cycle_matches(command: &str) -> Result<bool> {
         "cycle-epoch266-115052244-v1.py",
         "/var/lib/jetstreamer/horizon266-window-115052244-extension-fleet-v1/acceptance.json",
         "foundation-epoch266-window-115052244-fleet-release-v1",
+    )? || cycle_matches(
+        command,
+        "cycle-epoch231-99811168-v1.py",
+        "/var/lib/jetstreamer/horizon231-hourly-99811168-fleet-release-v1/acceptance.json",
+        "foundation-epoch231-hourly-fleet-release-v1",
     )?)
 }
 
