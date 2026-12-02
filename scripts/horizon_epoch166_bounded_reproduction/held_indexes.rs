@@ -60,9 +60,11 @@ const FIXTURE_GROUP: &str = "0::/system.slice/horizon-169-from-73430871-held-ind
 const FIXTURE_GROUP: &str = "0::/system.slice/horizon-169-from-73272879-held-index-fixture.service";
 #[cfg(epoch169_from_73272879_retry)]
 const FIXTURE_GROUP: &str = "0::/system.slice/horizon-169-from-73272879-retry-held-index-fixture.service";
+#[cfg(epoch169_signed_final_tail)]
+const FIXTURE_GROUP: &str = "0::/system.slice/horizon-169-signed-tail-held-index-fixture.service";
 #[cfg(epoch169_from_73265924_third)]
 const FIXTURE_GROUP: &str = "0::/system.slice/horizon-169-third-held-index-fixture.service";
-#[cfg(any(epoch169_from_73265924_third, epoch169_from_73272879, epoch169_from_73279774, epoch169_from_73286733, epoch169_from_73293577, epoch169_from_73300335, epoch169_from_73307237, epoch169_from_73314141, epoch169_from_73320933, epoch169_from_73327837, epoch169_from_73334571, epoch169_from_73341365, epoch169_from_73348190, epoch169_from_73355110, epoch169_from_73361960, epoch169_from_73368852, epoch169_from_73375639, epoch169_from_73382400, epoch169_from_73389294, epoch169_from_73396174, epoch169_from_73403037, epoch169_from_73410088, epoch169_from_73417069, epoch169_from_73423877, epoch169_from_73430871))]
+#[cfg(any(epoch169_from_73265924_third, epoch169_from_73272879, epoch169_from_73279774, epoch169_from_73286733, epoch169_from_73293577, epoch169_from_73300335, epoch169_from_73307237, epoch169_from_73314141, epoch169_from_73320933, epoch169_from_73327837, epoch169_from_73334571, epoch169_from_73341365, epoch169_from_73348190, epoch169_from_73355110, epoch169_from_73361960, epoch169_from_73368852, epoch169_from_73375639, epoch169_from_73382400, epoch169_from_73389294, epoch169_from_73396174, epoch169_from_73403037, epoch169_from_73410088, epoch169_from_73417069, epoch169_from_73423877, epoch169_from_73430871, epoch169_signed_final_tail))]
 const INDEXES: [(&str, u64); 3] = [
     ("168/epoch-168-bafyreigrdukjoi2647fzy7dbzbxcqygm54vogb6pbhhjhi6lowooruvnxa-mainnet-slot-to-cid.index", 15_210_704),
     ("169/epoch-169-bafyreibnyugrtsptq5qsj6tdweurgpzl55f75t7ku5r7wpxtia6e7gojbm-mainnet-slot-to-cid.index", 15_250_890),
