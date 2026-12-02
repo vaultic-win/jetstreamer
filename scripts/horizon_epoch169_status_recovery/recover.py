@@ -93,7 +93,8 @@ def derive(revision, stopped, binding):
                  "        elif epoch == 169 and FAILED166_VERSION >= 194 and bridge169_status.applies(c.sampled_bridge169, old):\n"
                  "            after,extra=bridge169_status.forecast(c,c.bridge169,c.sampled_bridge169,original,old)\n"
                  "        elif epoch == 168:")
-    cycle = once(cycle, "    import transition_v194", "    import transition_v194\n    import bridge169_status")
+    import_line, = (line for line in cycle.splitlines() if line.strip() == "import transition_v194")
+    cycle = once(cycle, import_line, import_line + "\n" + import_line.replace("transition_v194", "bridge169_status"))
     mark, = (line for line in cycle.splitlines() if line.strip() == "modules.append(transition_v194)")
     cycle = once(cycle, mark, mark + "\n" + mark.replace("transition_v194", "bridge169_status"))
     add("status_cycle.py", cycle)
