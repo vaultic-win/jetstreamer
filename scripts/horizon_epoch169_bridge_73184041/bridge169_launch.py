@@ -28,6 +28,7 @@ MOUNT = Path("/run/horizon169_bridge73184041_mount/scratch")
 PROOFS = ("PREFIX_PROOF.json", "BOOTSTRAP_PROOF.json")
 SCRATCH = Path("/home/sol/.jetstreamer-private/epoch169-bridge-73184041-20261202-v1.scratch.ext4")
 GOAL = SCRATCH.with_name(SCRATCH.name.removesuffix(".scratch.ext4")) / "v158"
+PRIVATE_ROOT = GOAL.parent / ".jetstreamer-private"
 IMAGE_BYTES = 44 << 30
 
 
@@ -123,12 +124,47 @@ def project_argv(argv, view, mount_unit):
     at = result.index("--")
     result[at:at] = [f"--property=BindReadOnlyPaths={view}:{STATE.parent}:norbind",
                      f"--property=BindPaths={MOUNT}:{GOAL / 'scratch'}:norbind",
+                     f"--property=ReadWritePaths={PRIVATE_ROOT}",
                      f"--property=BindsTo={mount_unit}", f"--property=After={mount_unit}"]
     # The alias becomes executable after PID 1 installs its bind mount. Enter
     # the namespace before resolving it so the host's /run stays noexec.
     start = result.index("--") + 1
     result[start:start] = ["/usr/bin/env", "--"]
     return result
+
+
+def prepare_private_root():
+    try:
+        PRIVATE_ROOT.mkdir(mode=0o700)
+    except FileExistsError:
+        pass
+    else:
+        os.chown(PRIVATE_ROOT, 1001, 1003, follow_symlinks=False)
+    info = PRIVATE_ROOT.lstat()
+    need(PRIVATE_ROOT.resolve(strict=True) == PRIVATE_ROOT and stat.S_ISDIR(info.st_mode)
+         and (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) == (1001, 1003, 0o700)
+         and info.st_dev == GOAL.stat().st_dev and not any(PRIVATE_ROOT.iterdir()),
+         "bridge private root is not an empty replay-user directory on the charged tree")
+
+
+def preserve_attempt(directory, originals, messages, details):
+    directory.mkdir(mode=0o700)
+    copies = []
+    for pin in originals:
+        path = Path(pin["path"])
+        name = str(path.relative_to(STATE)).replace("/", "-")
+        copies.append(install(directory / name, stable(path, pin["sha256"])[1], 0o400))
+    install(directory / "producer.log", messages.encode(), 0o400)
+    receipt = save(directory / "RETAINED.json", dict(details, original=originals, archived=copies))
+    for pin in reversed(originals):
+        Path(pin["path"]).unlink()
+    for folder in (STATE, STATE / "barrier"):
+        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    return receipt
 
 
 def archive_startup_failure(digest):
@@ -162,21 +198,58 @@ def archive_startup_failure(digest):
              "the bridge pre-exec failure did not come from dispatch")
         messages = "No producer invocation was created. See the retained launch failure.\n"
     directory = STATE / ("unreleased-mount-" + (iid or intent["sha256"][:32]))
-    directory.mkdir(mode=0o700)
-    archived = [install(directory / path.name, stable(path, pin["sha256"])[1], 0o400)
-                for path, pin in zip(paths, (booking, intent, failure), strict=True)]
-    install(directory / "producer.log", messages.encode(), 0o400)
-    receipt = save(directory / "RETAINED.json", dict(invocation=iid, original=[booking, intent, failure],
-                   archived=archived, image=prior_launch["image"], released=False))
-    for path in reversed(paths):
-        path.unlink()
-    fd = os.open(STATE, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
+    receipt = preserve_attempt(directory, [booking, intent, failure], messages,
+                               dict(invocation=iid, image=prior_launch["image"], released=False))
     if manager["ActiveState"] == "failed":
         cmd("/usr/bin/systemctl", "reset-failed", UNIT)
+    return receipt
+
+
+def archive_released_failure(digest):
+    active = STATE / "GRANT.json"
+    if not os.path.lexists(active):
+        archived = [stable(path)[0] for path in STATE.glob("released-startup-*/RETAINED.json")]
+        matches = [pin for pin in archived if read(pin)["grant"]["sha256"] == digest]
+        need(len(matches) == 1 and read(matches[0])["image"] == scratch_identity()
+             and not cmd("/usr/sbin/losetup", "-j", SCRATCH).strip(), "different retained bridge grant")
+        return matches[0]
+    grant = stable(active, digest)[0]
+    released = read(grant)
+    iid, pid = released["iid"], released["pid"]
+    owner = systemd(UNIT, "ActiveState", "InvocationID", "MainPID", "ControlGroup", "Result", "ExecMainStatus")
+    need(owner == dict(ActiveState="failed", InvocationID=iid, MainPID="0", ControlGroup="",
+                       Result="exit-code", ExecMainStatus="1")
+         and all(systemd(unit, "ActiveState")["ActiveState"] == "inactive" for unit in (GUARD, TIMER))
+         and not cmd("/usr/sbin/losetup", "-j", SCRATCH).strip()
+         and not (STATE / "TERMINAL.json").exists(), "different released bridge startup failure or live owner")
+    native = json.loads(cmd(TOOL, "observe"))
+    need(native["phase"] == "awaiting-terminal" and native["booking"] == released["booking"],
+         "the released bridge has not drained")
+    intent = stable(STATE / "LAUNCH_INTENT.json")[0]
+    image = scratch_identity()
+    need(read(intent)["image"] == image and read(intent)["booking"] == released["booking"],
+         "the released attempt has a different scratch image or booking")
+    barrier, grant_bytes = stable(STATE / "barrier/GRANT.json", digest)
+    token, token_bytes = stable(STATE / "barrier/allow")
+    need(token_bytes == iid.encode() and json.loads(grant_bytes) == released,
+         "the released attempt does not bind its exact barrier")
+    logs = cmd("/usr/bin/journalctl", "--no-pager", "-o", "cat", f"_SYSTEMD_UNIT={UNIT}",
+               f"_SYSTEMD_INVOCATION_ID={iid}", f"_PID={pid}")
+    need(f"failed to create private run directory {PRIVATE_ROOT}: Read-only file system" in logs
+         and "progress slot " not in logs and not any(GOAL.glob("epoch-169-through-73238440.jet*")),
+         "the released producer did more than the exact private-directory startup failure")
+    exits = cmd("/usr/bin/journalctl", "--no-pager", "-o", "json", "_PID=1", "_UID=0", f"UNIT={UNIT}",
+                f"INVOCATION_ID={iid}", "MESSAGE_ID=98e322203f7a4ed290d09fe03c09fe15", "EXIT_STATUS=1")
+    events = [json.loads(line) for line in exits.splitlines()]
+    need(len(events) == 1 and events[0].get("__CURSOR"), "missing exact PID 1 startup exit")
+    first = stable(STATE / "FIRST_WORKERLESS_GUARD.json")[0]
+    need(read(first)["invocation"] == iid, "different first bridge guard")
+    pins = [released["booking"], intent, released["guard_plan"], released["postguard"], first, grant, barrier, token]
+    receipt = preserve_attempt(STATE / ("released-startup-" + iid), pins, logs,
+                               dict(invocation=iid, image=image, released=True, grant=grant,
+                                    producer=owner, pid1=events[0], last_guard=stable(released["first_guard"]["path"],
+                                    released["first_guard"]["sha256"])[0]))
+    cmd("/usr/bin/systemctl", "reset-failed", UNIT)
     return receipt
 
 
@@ -244,12 +317,17 @@ def guard_tools(seal_digest, revision):
     admission = stable(member(seal, TOOL.name), executable=True)[0]
     guard = stable(member(seal, "guard"), executable=True)[0]
     expected = {Path(pin["path"]).name: pin["sha256"] for pin in (admission, guard)}
-    need(build["source"] == revision and build["artifacts"] == expected,
+    repo = HERE.parents[1]
+    git(repo, "merge-base", "--is-ancestor", build["source"], revision)
+    git(repo, "diff", "--quiet", build["source"], revision, "--",
+        str(HERE.relative_to(repo) / "admission.rs"), str(HERE.relative_to(repo) / "scope.rs"),
+        "scripts/horizon_cold166_20261120_v1/guard")
+    need(build["artifacts"] == expected,
          "guard tooling does not match the published repair and qualified build")
     return admission["path"], guard
 
 
-def run(scope, revision, retry_failure, tools):
+def run(scope, revision, retry_failure, retry_released, tools):
     with LOCK.open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         fleet = enrollment.deployed.latest_fleet()
@@ -258,10 +336,15 @@ def run(scope, revision, retry_failure, tools):
         deadline = systemd(timer, "NextElapseUSecRealtime")["NextElapseUSecRealtime"]
         need(int(cmd("/usr/bin/date", "-d", deadline, "+%s")) - time.time() > 435,
              "not enough time for the two quotes before the existing observation")
-        retained = archive_startup_failure(retry_failure) if retry_failure else None
+        retained = None
+        if retry_failure:
+            retained = archive_startup_failure(retry_failure)
+        if retry_released:
+            retained = archive_released_failure(retry_released)
         need(not any(os.path.lexists(path) for path in (STATE / "BOOKING.json", STATE / "GRANT.json",
                  STATE / "barrier/allow")) and SCRATCH.exists() == bool(retained), "bridge already booked or staged")
         view = projection(read(scope))
+        prepare_private_root()
         mount_unit, mount = mount_fragment()
         terminal = install(Path("/run/systemd/system") / CLOSE, (HERE / CLOSE).read_bytes(), 0o644)
         cmd("/usr/bin/systemctl", "daemon-reload", timeout=45)
@@ -328,6 +411,7 @@ if __name__ == "__main__":
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--check-projection", action="store_true")
     modes.add_argument("--retry-failure", help="SHA-256 of the exact drained and unreleased startup failure")
+    modes.add_argument("--retry-released", help="SHA-256 of the drained release that failed at private state startup")
     parser.add_argument("--guard-tools-seal", help="SHA-256 of the qualified bridge guard deployment")
     args = parser.parse_args()
     need(os.geteuid() == 0, "use the owner of the protected bridge state")
@@ -338,4 +422,5 @@ if __name__ == "__main__":
         print(projection(read(scope)))
     else:
         need(args.guard_tools_seal is not None, "the exact bridge guard deployment is required")
-        run(scope, args.revision, args.retry_failure, guard_tools(args.guard_tools_seal, args.revision))
+        run(scope, args.revision, args.retry_failure, args.retry_released,
+            guard_tools(args.guard_tools_seal, args.revision))
