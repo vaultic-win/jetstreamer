@@ -26,20 +26,20 @@ def projection(path):
     return dict(source=str(path), identity=[info.st_dev, info.st_ino, info.st_size])
 
 
-def render(prior, source, snapshot, checkpoints):
-    alias = inputs.ALIAS
+def render(prior, source, snapshot, checkpoints, route=inputs):
+    alias = route.ALIAS
     former_root = prior["root"]
-    new_root = str(inputs.RUN)
+    new_root = str(route.RUN)
     argv = [arg.replace(former_root + "/", new_root + "/") for arg in prior["argv"]]
-    old_checkpoint = f"--qualification-end-slot={inputs.BOOT}"
+    old_checkpoint = f"--qualification-end-slot={route.BOOT}"
     old_snapshot, = (arg for arg in argv if arg.startswith("--snapshot-archive="))
     old_snapshot_path = old_snapshot.split("=", 1)[1]
     new_snapshot_path = str(alias / Path(snapshot["source"]).name)
     checkpoint_path = str(alias / "canonical-hashes.txt")
     need(argv[0] == str(alias / "jetstreamer-node") and argv[1] == str(source["epoch"])
          and argv.count(old_checkpoint) == argv.count(f"--epoch-hashes={checkpoint_path}") == 1
-         and prior["first"] < prior["last"] == inputs.BOOT
-         and prior["unit"] == inputs.UNIT and prior["archive_publication_authorized"] is False,
+         and prior["first"] < prior["last"] == route.BOOT
+         and prior["unit"] == route.UNIT and prior["archive_publication_authorized"] is False,
          "different predecessor command or interval")
     argv[argv.index(old_checkpoint)] = f"--qualification-end-slot={source['terminal']}"
     argv[argv.index(old_snapshot)] = f"--snapshot-archive={new_snapshot_path}"
@@ -50,25 +50,25 @@ def render(prior, source, snapshot, checkpoints):
     mounts.update({new_snapshot_path: snapshot, checkpoint_path: checkpoints})
     child_environment = {key: value.replace(former_root, new_root)
                          for key, value in prior["child_environment"].items()}
-    return dict(prior, unit=inputs.NEXT_UNIT, root=new_root, first=source["start"], last=source["terminal"],
+    return dict(prior, unit=route.NEXT_UNIT, root=new_root, first=source["start"], last=source["terminal"],
                 argv=argv, mounts=mounts, child_environment=child_environment)
 
 
-def profile():
-    source_ref = reference(inputs.BASE / "SOURCE.json")
+def profile_for(route, bootstrap_pin, checkpoints_pin, prefix_path, prefix_schema):
+    source_ref = reference(route.BASE / "SOURCE.json")
     source = read(source_ref)
-    bootstrap = read(BOOTSTRAP)
-    info = PREFIX.lstat()
+    bootstrap = read(bootstrap_pin)
+    info = prefix_path.lstat()
     need((info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) == (0, 0, 0o400),
          "independent prefix receipt is mutable or has a foreign owner")
-    prefix_ref = inputs.exact_file(PREFIX)
+    prefix_ref = route.exact_file(prefix_path)
     prefix = read(prefix_ref)
     terminal = read(prefix["terminal"])["terminal"]
     report = read(prefix["verification_report"])
-    need(prefix["schema"] == "horizon-147-first-hourly-independent-prefix-acceptance-v1"
+    need(prefix["schema"] == prefix_schema
          and prefix["epoch"] == source["epoch"] == 147
-         and prefix["terminal_slot"] == inputs.BOOT
-         and prefix["producer_invocation_id"] == source["predecessor_invocation"] == inputs.PREDECESSOR
+         and prefix["terminal_slot"] == route.BOOT
+         and prefix["producer_invocation_id"] == source["predecessor_invocation"] == route.PREDECESSOR
          and terminal["source"] == source and prefix["archive"] == terminal["archive"]
          and report["archive_sha256"] == prefix["archive"]["sha256"]
          and report["validation"] == "pass" and prefix["reader_drained"]
@@ -76,33 +76,38 @@ def profile():
          "different independent prefix acceptance")
     restored = read(bootstrap["restore"])
     metadata = read(source["bootstrap_source"])
-    path = inputs.PACKET / "intake" / Path(metadata["name"]).name
+    path = route.PACKET / "intake" / Path(metadata["name"]).name
     snapshot = projection(path)
     info = path.stat()
     saved = bootstrap["file"]
-    need(source["start"] == inputs.BOOT + 1 and source["terminal"] == inputs.LAST
-         and source["next_unit"] == inputs.NEXT_UNIT and source["previous_profile"] == inputs.PROFILE
+    need(source["start"] == route.BOOT + 1 and source["terminal"] == route.LAST
+         and source["next_unit"] == route.NEXT_UNIT and source["previous_profile"] == route.PROFILE
          and bootstrap["source"] == source_ref
-         and bootstrap["predecessor_invocation"] == inputs.PREDECESSOR
+         and bootstrap["predecessor_invocation"] == route.PREDECESSOR
          and restored["destination"] == str(path) and restored["file"] == saved
          and [saved[k] for k in ("device", "inode", "size")] == snapshot["identity"]
          and info.st_mtime_ns == saved["mtime_ns"] and metadata["size"] == saved["size"]
          and (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) == (1001, 1003, 0o600)
-         and inputs.exact_file(path)["sha256"] == saved["sha256"]
+         and route.exact_file(path)["sha256"] == saved["sha256"]
          and metadata["storage_url"] == restored["versioned_uri"]
          and bootstrap["replay_launch_authorized"] is False,
          "different accepted snapshot or successor scope")
-    hashes = Path(CHECKPOINTS["path"])
-    need(inputs.exact_file(hashes) == CHECKPOINTS
-         and sha256(source["native_hashes"].encode()).hexdigest() == CHECKPOINTS["sha256"],
+    hashes = Path(checkpoints_pin["path"])
+    need(route.exact_file(hashes) == checkpoints_pin
+         and sha256(source["native_hashes"].encode()).hexdigest() == checkpoints_pin["sha256"],
          "different epoch checkpoint file")
-    prior = read(inputs.PROFILE)
+    prior = read(route.PROFILE)
     for path, row in prior["mounts"].items():
-        if not path.startswith(str(inputs.ALIAS / "snapshot-")) and path != str(inputs.ALIAS / "canonical-hashes.txt"):
+        if not path.startswith(str(route.ALIAS / "snapshot-")) and path != str(route.ALIAS / "canonical-hashes.txt"):
             need(projection(Path(row["source"])) == row, "changed predecessor replay input " + path)
-    return dict(profile=render(prior, source, snapshot, projection(hashes)), source=source_ref,
-                predecessor_prefix=prefix_ref, bootstrap=BOOTSTRAP, checkpoints=CHECKPOINTS,
+    return dict(profile=render(prior, source, snapshot, projection(hashes), route), source=source_ref,
+                predecessor_prefix=prefix_ref, bootstrap=bootstrap_pin, checkpoints=checkpoints_pin,
                 replay_launch_authorized=False, publication_authorized=False)
+
+
+def profile():
+    return profile_for(inputs, BOOTSTRAP, CHECKPOINTS, PREFIX,
+                       "horizon-147-first-hourly-independent-prefix-acceptance-v1")
 
 
 if __name__ == "__main__":
