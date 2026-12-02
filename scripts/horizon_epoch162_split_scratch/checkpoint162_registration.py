@@ -228,9 +228,21 @@ def twentyfifth(interface_sha, index_sha):
                         dict(path=str(base / "HELD_INDEX_ACCESS.json"), sha256=index_sha), INTERFACE, interval)
 
 
+def twentysixth(interface_sha, index_sha):
+    from twentysixth162_inputs import INTERFACE, following_interval
+    from thirteenth162_operator import replay_root
+
+    interval = following_interval()
+    base = replay_root(interval)
+    return Registration("twentysixth", "twentyfifth", "twentyfourth",
+                        dict(path=str(base / "INTERFACE_54.json"), sha256=interface_sha),
+                        dict(path=str(base / "HELD_INDEX_ACCESS.json"), sha256=index_sha), INTERFACE, interval)
+
+
 REGISTRATIONS = {
     "thirteenth": thirteenth, "fourteenth": fourteenth, "fifteenth": fifteenth,
     "sixteenth": sixteenth, "seventeenth": seventeenth, "eighteenth": eighteenth, "nineteenth": nineteenth,
     "twentieth": twentieth, "twentyfirst": twentyfirst, "twentysecond": twentysecond,
     "twentythird": twentythird, "twentyfourth": twentyfourth, "twentyfifth": twentyfifth,
+    "twentysixth": twentysixth,
 }
