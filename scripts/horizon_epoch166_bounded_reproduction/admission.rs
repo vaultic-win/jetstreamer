@@ -51,7 +51,7 @@ const LOG_SHA: &str = env!("HORIZON166_CAPTURE_LOG_SHA256");
 #[cfg(not(epoch166_capture_repair))]
 const GUARD: &str = "epoch166-write-version-reproduction-guard-20261124-v1/GUARD_QUALIFIED.json";
 #[cfg(epoch166_capture_repair)]
-const GUARD: &str = "epoch166-write-capture-guard-20261202-v1/GUARD_QUALIFIED.json";
+const GUARD: &str = "epoch166-write-capture-guard-20261202-v2/GUARD_QUALIFIED.json";
 #[cfg(not(epoch166_capture_repair))]
 const GUARD_SHA: &str = "0dae43f20cdfe992fa26cc9141a3e395db7a68a82116a9c4e84577eb9d2fe5a5";
 #[cfg(epoch166_capture_repair)]
@@ -269,6 +269,15 @@ fn generation() -> Result<Value> {
     let unit = member(&seal, UNIT)?;
     let guard_ref = reference(&Path::new(RT).join(GUARD), GUARD_SHA);
     let guard = bound(&guard_ref)?;
+    #[cfg(epoch166_capture_repair)]
+    ensure!(
+        guard["schema"] == "horizon-166-capture-raw-guard-qualification-v1"
+            && guard["successor_root"] == root_ref
+            && guard["input_seal"] == seal_ref
+            && guard["resource_credit_bytes"] == 0
+            && guard.get("contract") == Some(&Value::Null),
+        "wrong raw-floor capture guard qualification"
+    );
     let log_ref = reference(&r.join("OBSERVER_LOG_PREPARED.json"), LOG_SHA);
     let log = bound(&log_ref)?;
     let log_path = dir.join("producer.log");

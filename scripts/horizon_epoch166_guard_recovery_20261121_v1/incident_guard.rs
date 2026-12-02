@@ -41,7 +41,7 @@ const IMAGE: &str = "/var/lib/jetstreamer/horizon_runtime_data/epoch166-write-ve
 const REPRODUCTION_RUN: &str =
     "epoch166-independent-cold-20261120-v1/bounded-write-version-20261124-v1";
 #[cfg(feature = "epoch166-write-capture-repair")]
-const IMAGE: &str = "/var/lib/jetstreamer/horizon_runtime_data/epoch166-write-capture-guard-20261202-v1/tools/guard";
+const IMAGE: &str = "/var/lib/jetstreamer/horizon_runtime_data/epoch166-write-capture-guard-20261202-v2/tools/guard";
 #[cfg(feature = "epoch166-write-capture-repair")]
 const REPRODUCTION_RUN: &str =
     "epoch166-independent-cold-20261120-v1/bounded-write-capture-20261202-v1";
@@ -234,7 +234,7 @@ pub(crate) fn validate(p: &Plan) -> Result<()> {
             && p.minimum_free_bytes >= MIN_FLOOR
             && p.maximum_root_physical_bytes == Some(lane.cap)
             && p.maximum_worker_vmas == 3_500_000
-            && p.data_fulfillment.is_some()
+            && p.data_fulfillment.is_none() == cfg!(feature = "epoch166-write-capture-repair")
             && p.bounded_canary.is_none()
             && p.bounded_measurement.is_none()
             && p.native_main.is_none(),
@@ -243,19 +243,22 @@ pub(crate) fn validate(p: &Plan) -> Result<()> {
     Ok(())
 }
 
-#[cfg(any(
-    feature = "epoch167-cold-v3",
-    feature = "epoch166-retry11",
-    feature = "epoch168-cold-v2",
-    feature = "epoch168-cold-v3",
-    feature = "epoch168-cold-v4",
-    feature = "epoch168-cold-v5",
-    feature = "epoch168-cold-v6",
-    feature = "epoch170-retry11",
-    feature = "epoch170-retry12",
-    feature = "epoch170-retry13",
-    feature = "epoch170-full-metered",
-    feature = "epoch166-write-version-reproduction"
+#[cfg(all(
+    not(feature = "epoch166-write-capture-repair"),
+    any(
+        feature = "epoch167-cold-v3",
+        feature = "epoch166-retry11",
+        feature = "epoch168-cold-v2",
+        feature = "epoch168-cold-v3",
+        feature = "epoch168-cold-v4",
+        feature = "epoch168-cold-v5",
+        feature = "epoch168-cold-v6",
+        feature = "epoch170-retry11",
+        feature = "epoch170-retry12",
+        feature = "epoch170-retry13",
+        feature = "epoch170-full-metered",
+        feature = "epoch166-write-version-reproduction"
+    )
 ))]
 pub(crate) fn validate_cold_contract(plan: &Plan, image_sha256: &str) -> Result<()> {
     let deployment = Path::new(IMAGE)
@@ -291,6 +294,7 @@ pub(crate) fn validate_cold_contract(plan: &Plan, image_sha256: &str) -> Result<
 
 // Check the hash-bound original namespace receipts and reopen the directories from / without symlinks.
 // Once replay is running the sizes and times of these private output directories legitimately change.
+#[cfg(not(feature = "epoch166-write-capture-repair"))]
 pub(crate) fn qualification_roots(image: &Path) -> Result<Value> {
     ensure!(image == Path::new(IMAGE), "use the sealed incident guard");
     let receipts = [
@@ -303,16 +307,6 @@ pub(crate) fn qualification_roots(image: &Path) -> Result<Value> {
         (
             "epoch166-write-version-gap-20261124-v1/sealed/deployment-seal-receipt.json",
             "003af2196b0eba330a05ed78dafe3508c598bcc1566caf9528c6818ff076df50",
-        ),
-        #[cfg(feature = "epoch166-write-capture-repair")]
-        (
-            "epoch166-write-capture-20261202-v1/SUCCESSOR_ROOT.json",
-            env!("HORIZON166_CAPTURE_ROOT_SHA256"),
-        ),
-        #[cfg(feature = "epoch166-write-capture-repair")]
-        (
-            "epoch166-write-capture-20261202-v1/sealed/deployment-seal-receipt.json",
-            env!("HORIZON166_CAPTURE_INPUT_SHA256"),
         ),
         #[cfg(feature = "epoch166-write-version-reproduction")]
         (
@@ -397,20 +391,7 @@ pub(crate) fn qualification_roots(image: &Path) -> Result<Value> {
                 == (64512, 93797556, 0, 0, 0o755),
             "epoch 166 reproduction directory changed"
         );
-        #[cfg(feature = "epoch166-write-capture-repair")]
-        {
-            let root_evidence = bound(&Bound {
-                path: Path::new(RUNTIME).join("epoch166-write-capture-20261202-v1/SUCCESSOR_ROOT.json"),
-                sha256: env!("HORIZON166_CAPTURE_ROOT_SHA256").to_owned(),
-            })?;
-            ensure!(
-                root_evidence["root"] == json!(root)
-                    && root_evidence["device"].as_u64() == Some(m.dev())
-                    && root_evidence["inode"].as_u64() == Some(m.ino())
-                    && (m.uid(), m.gid(), m.mode() & 0o7777) == (0, 0, 0o755),
-                "epoch 166 capture directory changed"
-            );
-        }
+
     }
     for (rel, ino) in [
         #[cfg(feature = "epoch170-retry11")]
@@ -610,6 +591,43 @@ pub(crate) fn qualification_roots(image: &Path) -> Result<Value> {
     Ok(json!({"schema":"horizon-incident-native-successor-roots-v1","receipts":refs}))
 }
 
+#[cfg(feature = "epoch166-write-capture-repair")]
+pub(crate) fn qualification_roots(image: &Path) -> Result<Value> {
+    ensure!(image == Path::new(IMAGE), "use the sealed capture guard");
+    let runtime = Path::new(RUNTIME).join(LANES[0].runtime);
+    let root_ref = Bound {
+        path: runtime.join("SUCCESSOR_ROOT.json"),
+        sha256: env!("HORIZON166_CAPTURE_ROOT_SHA256").to_owned(),
+    };
+    let input_ref = Bound {
+        path: runtime.join("sealed/deployment-seal-receipt.json"),
+        sha256: env!("HORIZON166_CAPTURE_INPUT_SHA256").to_owned(),
+    };
+    let evidence = bound(&root_ref)?;
+    let input = bound(&input_ref)?;
+    let terminal: Bound = serde_json::from_value(evidence["predecessor_terminal"].clone())?;
+    bound(&terminal)?;
+
+    let root = Path::new(HOME).join(REPRODUCTION_RUN);
+    let mut dir = root_directory()?;
+    for part in safe_components(&root)? {
+        dir = openat(&dir, part, true)?;
+    }
+    let m = dir.metadata()?;
+    ensure!(
+        evidence["root"] == json!(root)
+            && evidence["device"] == m.dev()
+            && evidence["inode"] == m.ino()
+            && evidence["input_deployment"] == json!(input_ref)
+            && input["destination"] == json!(runtime.join("sealed"))
+            && (m.uid(), m.gid(), m.mode() & 0o7777) == (0, 0, 0o755),
+        "epoch 166 capture root or input deployment changed"
+    );
+    Ok(json!({"schema":"horizon-incident-native-successor-roots-v1",
+              "receipts":[root_ref,input_ref,terminal]}))
+}
+
+#[cfg(not(feature = "epoch166-write-capture-repair"))]
 pub(super) fn observe(binding: &Value, scope: &Scope<'_>) -> Result<Observation> {
     let image = fs::read_link("/proc/self/exe")?;
     let roots = qualification_roots(&image)?;
@@ -644,6 +662,11 @@ pub(super) fn observe(binding: &Value, scope: &Scope<'_>) -> Result<Observation>
     result.evidence["enforced_raw_minimum_free_bytes"] = json!(scope.raw_floor);
     result.evidence["successor_roots"] = roots;
     Ok(result)
+}
+
+#[cfg(feature = "epoch166-write-capture-repair")]
+pub(super) fn observe(_binding: &Value, _scope: &Scope<'_>) -> Result<Observation> {
+    anyhow::bail!("the capture guard accepts only raw free space")
 }
 
 #[cfg(test)]
@@ -877,7 +900,9 @@ mod tests {
         } else {
             3
         };
-        let expected = if cfg!(feature = "epoch168-cold-v6") {
+        let expected = if cfg!(feature = "epoch166-write-capture-repair") {
+            3
+        } else if cfg!(feature = "epoch168-cold-v6") {
             6
         } else if cfg!(feature = "epoch166-write-version-reproduction") {
             7
@@ -902,7 +927,11 @@ mod tests {
                 "worker_root":Path::new(HOME).join(lane.tree), "maximum_worker_vmas":3500000,
                 "maximum_root_physical_bytes":lane.cap,
                 "receipt_directory":Path::new(RUNTIME).join(lane.runtime).join("guard-receipts"),
-                "data_fulfillment":{"contract":"placeholder"}})).unwrap();
+                "data_fulfillment":if cfg!(feature = "epoch166-write-capture-repair") {
+                    Value::Null
+                } else {
+                    json!({"contract":"placeholder"})
+                }})).unwrap();
             validate(&p).unwrap();
             p.minimum_free_bytes -= 1;
             assert!(validate(&p).is_err());
@@ -916,7 +945,7 @@ mod tests {
             p.receipt_directory.push("sibling");
             assert!(validate(&p).is_err());
             p.receipt_directory.pop();
-            p.data_fulfillment = None;
+            p.data_fulfillment = p.data_fulfillment.is_none().then(|| json!({"contract":"placeholder"}));
             assert!(validate(&p).is_err());
         }
     }

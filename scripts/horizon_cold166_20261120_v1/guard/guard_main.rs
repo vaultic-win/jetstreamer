@@ -2794,6 +2794,10 @@ fn run() -> Result<()> {
     ensure!(unsafe { libc::geteuid() } == 0, "guard requires root");
     let args: Vec<_> = env::args().collect();
     if args.get(1).is_some_and(|a| a == "--qualify-data-witness") {
+        ensure!(
+            !cfg!(feature = "epoch166-write-capture-repair"),
+            "capture guard has no DATA witness"
+        );
         return data_fulfillment::run_qualification(&args);
     }
     ensure!(
@@ -2820,21 +2824,27 @@ fn run() -> Result<()> {
     validate_plan(&plan)?;
     #[cfg(feature = "incident-recovery")]
     data_fulfillment::incident::validate(&plan)?;
-    #[cfg(any(
-        feature = "epoch167-cold-v3",
-        feature = "epoch166-retry11",
-        feature = "epoch168-cold-v2",
-        feature = "epoch168-cold-v3",
-        feature = "epoch168-cold-v4",
-        feature = "epoch168-cold-v5",
-        feature = "epoch168-cold-v6",
-        feature = "epoch170-retry11",
-        feature = "epoch170-retry12",
-        feature = "epoch170-retry13",
-        feature = "epoch170-full-metered",
-        feature = "epoch166-write-version-reproduction"
+    #[cfg(all(
+        not(feature = "epoch166-write-capture-repair"),
+        any(
+            feature = "epoch167-cold-v3",
+            feature = "epoch166-retry11",
+            feature = "epoch168-cold-v2",
+            feature = "epoch168-cold-v3",
+            feature = "epoch168-cold-v4",
+            feature = "epoch168-cold-v5",
+            feature = "epoch168-cold-v6",
+            feature = "epoch170-retry11",
+            feature = "epoch170-retry12",
+            feature = "epoch170-retry13",
+            feature = "epoch170-full-metered",
+            feature = "epoch166-write-version-reproduction"
+        )
     ))]
     data_fulfillment::incident::validate_cold_contract(&plan, &args[5])?;
+    #[cfg(feature = "epoch166-write-capture-repair")]
+    let capture_roots =
+        data_fulfillment::incident::qualification_roots(&fs::read_link("/proc/self/exe")?)?;
     #[cfg(any(
         feature = "epoch168-joint-reduced",
         feature = "epoch167-checkpoint-bounded",
@@ -3309,6 +3319,14 @@ fn run() -> Result<()> {
         "bounded_canary":plan.bounded_canary,"canary_target_stop_valid":valid_target,"canary_target_error":target_error,
         "target_handoff":handoff_evidence,"target_handoff_error":handoff_error,
         "native_main":plan.native_main,"remote_mutations":false,"r2_mutations":false,"scratch_deleted":false});
+    #[cfg(feature = "epoch166-write-capture-repair")]
+    {
+        evidence["raw_filesystem_floor"] = json!({
+            "required_free_bytes":plan.minimum_free_bytes,
+            "resource_credit_bytes":0,
+            "successor_roots":capture_roots,
+        });
+    }
     if plan.data_fulfillment.is_some() {
         evidence["DATA_fulfillment"] = observed_data
             .as_ref()
