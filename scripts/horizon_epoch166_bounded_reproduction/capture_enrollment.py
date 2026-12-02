@@ -332,8 +332,9 @@ def sys_availability():
     return fs.f_bavail * fs.f_frsize, ram
 
 
-def margins(whole, disk, cpu, charge, charged, *, available_home, available_ram, armed=None, precharged_ram=0):
-    reservation = disk["writes"].get(UNIT, 0)
+def margins(whole, disk, cpu, charge, charged, *, available_home, available_ram,
+            armed=None, precharged_ram=0, producer=UNIT):
+    reservation = disk["writes"].get(producer, 0)
     need(reservation == (charge["home"] if charged else 0), "capture physical booking counted twice or absent")
     other_floor = disk["required"] - reservation
     need(other_floor >= disk["live_floor"] > 0, "invalid sibling physical floor")
@@ -501,7 +502,7 @@ def quote(stage_name, operator=None, *, released=False, successor=None):
         home = min(home, actor["first_guard"]["available_bytes"])
     result, floor = margins(whole, disk, cpu, charge, already_booked, available_home=home, available_ram=ram,
                             armed=None if actor is None else actor["armed_floor"],
-                            precharged_ram=precharged_ram)
+                            precharged_ram=precharged_ram, producer=producer)
     if enrolled:
         need(actor == route.native(stage_name, fleet_ref), "capture owner or first guard changed during pricing")
     late_caps = stable_cpu_owners(native_limits(), periodic)

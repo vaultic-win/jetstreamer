@@ -173,6 +173,10 @@ class CaptureEnrollmentTests(unittest.TestCase):
         booked = dict(self.base, required_ram=self.base["required_ram"] + charge["ram"])
         counted = dict(disk, required=disk["required"] + charge["home"], writes={route.UNIT: charge["home"]})
         self.assertEqual(price.margins(booked, counted, cpu, charge, True, **free), (margins, floor))
+        successor = "horizon-qualify-166-from-72004310-20261202-v1.service"
+        successor_disk = dict(counted, writes={successor: charge["home"]})
+        self.assertEqual(price.margins(booked, successor_disk, cpu, charge, True, producer=successor, **free),
+                         (margins, floor))
         with self.assertRaisesRegex(ValueError, "counted twice"):
             price.margins(self.base, counted, cpu, charge, False, **free)
         with self.assertRaisesRegex(ValueError, "held guard floor"):
