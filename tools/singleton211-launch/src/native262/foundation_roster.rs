@@ -29,7 +29,7 @@ mod replay263;
 mod replay296;
 use focused::{
     BRIDGE_115002263, EXTENSION_115008107, EXTENSION_115013869, EXTENSION_115021104, EXTENSION_115028054, EXTENSION_115034707, EXTENSION_115040225, EXTENSION_115046201, EXTENSION_115052244,
-    ADJACENT_230, FEATURE_296, FIRST_7871_230, FOLLOWING_REPLAY_230, FOLLOWING_REPLAY_230_EXCLUSIVE, FOLLOWING_WINDOW_266, FOLLOWING_WINDOW_266_RETRY, GAP_230, HOURLY_230, LOADER_296, NEXT_V1627_230, OVERLAP_266,
+    ADJACENT_230, FEATURE_296, FIRST_7871_230, FOLLOWING_REPLAY_230, FOLLOWING_REPLAY_230_EXCLUSIVE, FOLLOWING_WINDOW_266, FOLLOWING_WINDOW_266_RETRY, GAP_230, HOURLY_230, HOURLY_231, HOURLY_231_ALL_CPUS, HOURLY_231_EXCLUSIVE, HOURLY_231_FLAG, LOADER_296, NEXT_V1627_230, OVERLAP_266,
     NEXT_HOURLY_266, NEXT_HOURLY_266_EXCLUSIVE, OVERLAP_266_EXCLUSIVE, PREDECESSOR_266, RESTORE_258, RESTORE_260, RETRY_NEXT_V1627_230, SCOPES, SECOND_HOURLY_230,
     SUCCESSOR_REPLAY_230, SUCCESSOR_WINDOW_266, WINDOW_266,
     TRACE_296, V1627_230, WINDOW_114961313, WINDOW_114966869, WINDOW_114971743, WINDOW_114977106, WINDOW_114982600, WINDOW_114988960, WINDOW_114995346,
@@ -2778,6 +2778,7 @@ fn measure(
         Some(Quote::Focused(spec, _)) => spec.epoch,
         _ => EPOCH,
     };
+    let hourly_231 = matches!(&quote, Some(Quote::Focused(scope, _)) if scope.unit == HOURLY_231.unit);
     let mut live_replays = BTreeMap::new();
     if before.contains(suffix226::UNIT) {
         ensure!(
@@ -3227,6 +3228,7 @@ fn measure(
             Some(Quote::Focused(spec, _)) => spec.cpus,
             _ => GAP_230.cpus,
         },
+        231 if hourly_231 => HOURLY_231_ALL_CPUS,
         256 => replay256::CPUS,
         258 if matches!(&quote, Some(Quote::FullReplay(_))) => replay258::CPUS,
         258 if delivery_258 => delivery258::CPUS,
@@ -3259,6 +3261,7 @@ fn measure(
     };
     let cpu_width = if census { 0 }
         else if copy_230 || verify_230 || next_266 || bootstrap_263 || tail_bootstrap_288 || verify_266_overlap { 1 } else if private_141.is_some() { 3 }
+        else if hourly_231 { 7 }
         else if checkpoint_227_candidate.is_some() { 10 }
         else if matches!(&quote, Some(Quote::Verify227(..))) { 2 }
         else if matches!(epoch, 227 | 229) { 9 }
@@ -3282,6 +3285,7 @@ fn measure(
     let holding_260_exclusive = units::parse_cpu_list(holding260::EXCLUSIVE)?;
     let overlap_exclusive = units::parse_cpu_list(OVERLAP_266_EXCLUSIVE)?;
     let next_hourly_266_exclusive = units::parse_cpu_list(NEXT_HOURLY_266_EXCLUSIVE)?;
+    let hourly_231_group = units::parse_cpu_list(HOURLY_231_EXCLUSIVE)?;
     let bridge_group = units::parse_cpu_list("48-55,112-119")?;
     let adjacent_copy_group = units::parse_cpu_list("48,112")?;
     let following_230_group = units::parse_cpu_list(FOLLOWING_230_EXCLUSIVE)?;
@@ -3384,6 +3388,10 @@ fn measure(
         Some(Quote::FollowingIntake230(_) | Quote::FollowingPoh230(_) | Quote::ClosedPoh230(_)) => {
             replay296::verify_cpu_group(FOLLOWING_230_CPU, &following_230_group)?;
             &following_230_group
+        }
+        Some(Quote::Focused(_, _)) if hourly_231 => {
+            replay296::verify_cpu_group(HOURLY_231_ALL_CPUS, &hourly_231_group)?;
+            &hourly_231_group
         }
         Some(Quote::Focused(spec, _)) if following_replay_230 => {
             replay296::verify_cpu_group(spec.cpus, &following_replay_group)?;
@@ -3598,6 +3606,11 @@ fn measure(
             ensure!(exclusive.is_disjoint(&demotion_229_exclusive),
                 "epoch {epoch} overlaps epoch 229 physical cores");
         }
+        if replay.unit == HOURLY_231.unit {
+            replay296::verify_cpu_group(HOURLY_231_ALL_CPUS, &hourly_231_group)?;
+            ensure!(exclusive.is_disjoint(&hourly_231_group),
+                "epoch {epoch} overlaps the epoch 231 hourly replay's physical cores");
+        }
         if replay.unit == FOLLOWING_REPLAY_230.unit {
             replay296::verify_cpu_group(FOLLOWING_REPLAY_230.cpus, &following_replay_group)?;
             ensure!(
@@ -3735,6 +3748,11 @@ fn measure(
         let route = demotion229::by_unit(replay.unit).context("unknown epoch 229 guard")?;
         guards.insert(229, guard_binding(n, 229, route.guard,
             &replay.guard_booking, &replay.owner, device)?);
+    }
+    if let Some(replay) = live_replays.get(&231) {
+        guards.insert(231, guard_binding(
+            n, 231, HOURLY_231.guard, &replay.guard_booking, &replay.owner, device,
+        )?);
     }
     let disk_floor = guards
         .values()
@@ -3970,6 +3988,7 @@ fn measure(
         || live_replays.get(&230).is_some_and(|replay| {
             replay.unit == FOLLOWING_REPLAY_230.unit || bridge_windows.contains(&replay.unit)
         })
+        || hourly_231 || live_replays.contains_key(&231)
         || live_replays.contains_key(&266) || live_replays.contains_key(&227);
     let suffix_quote = matches!(&quote, Some(Quote::Suffix226(_) | Quote::Suffix226Preview));
     let suffix_active = live_replays.get(&226).is_some_and(|lane| lane.unit == suffix226::UNIT);
@@ -4150,11 +4169,8 @@ fn measure(
         num(&delivery, "guard_memory_allowance")?,
         capacity::add(
             (live_replays.len() as u64) << 30,
-            if live_replays.contains_key(&230) {
-                CONTROLLER_MEMORY
-            } else {
-                0
-            },
+            u64::from(live_replays.contains_key(&230)) * CONTROLLER_MEMORY
+                + u64::from(live_replays.contains_key(&231)) * HOURLY_231.control_memory(),
         )?,
     )?;
     let periodic_reserve = capacity::add(
@@ -4322,6 +4338,7 @@ fn measure(
         271 if matches!(&quote, Some(Quote::VerificationTailReplay271 { .. })) =>
             "foundation-epoch271-v1814-tail-replay-roster-binding-v1",
         271 => capitalization271::ROSTER_SCHEMA,
+        231 if hourly_231 => "foundation-epoch231-hourly-roster-binding-v1",
         296 => "foundation-epoch296-replay-roster-binding-v1",
         _ => "foundation-epoch262-roster-binding-v1",
     };
@@ -4352,6 +4369,7 @@ fn measure(
         "active_diagnostic_271_registration":live_replays.get(&271).map(|replay| &replay.reference),
         "closed_diagnostics_271":closed_271,
         "active_diagnostic_230_registration":live_replays.get(&230).map(|replay| &replay.reference),
+        "active_hourly_231_registration":live_replays.get(&231).map(|replay| &replay.reference),
         "active_restore_258_registration":live_replays.get(&258).filter(|r| r.unit == RESTORE_258.unit).map(|r| &r.reference),
         "active_replay_258_registration":live_replays.get(&258).filter(|r| r.unit == replay258::UNIT).map(|r| &r.reference),
         "active_restore_260_registration":live_replays.get(&260).filter(|r| r.unit == RESTORE_260.unit).map(|r| &r.reference),
@@ -5234,6 +5252,7 @@ pub fn run() -> Result<()> {
                         | "--delivery258-retained-recovery-quote"
                         | "--replay296-quote"
                         | "--focused230-quote"
+                        | HOURLY_231_FLAG
                         | "--hourly230-quote"
                         | "--hourly230-second-quote"
                         | "--first7871-230-quote"
@@ -5659,6 +5678,7 @@ pub fn run() -> Result<()> {
                 flag.to_str(),
                 Some(
                     "--focused230-quote"
+                        | HOURLY_231_FLAG
                         | "--hourly230-quote"
                         | "--hourly230-second-quote"
                         | "--first7871-230-quote"
@@ -5701,6 +5721,7 @@ pub fn run() -> Result<()> {
         {
             let spec = match flag.to_str() {
                 Some("--focused230-quote") => &GAP_230,
+                Some(HOURLY_231_FLAG) => &HOURLY_231,
                 Some("--hourly230-quote") => &HOURLY_230,
                 Some("--hourly230-second-quote") => &SECOND_HOURLY_230,
                 Some("--first7871-230-quote") => &FIRST_7871_230,
