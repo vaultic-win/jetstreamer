@@ -293,11 +293,11 @@ def lane_status(lane):
     return state, advance, finding
 
 
-def lane_eta(lane, sample):
+def lane_eta(lane, sample, forecast=None):
     if lane.get("eta"):
         landing = stamp(lane["eta"])
         if landing > sample:
-            return landing, "Accepted estimate to verified archive landing"
+            return landing, lane.get("eta_basis") or "Accepted estimate to verified archive landing"
     phase_remaining = lane.get("estimated_remaining_seconds")
     if type(phase_remaining) is int and phase_remaining > 0:
         start = stamp(lane["phase_observed_at"]) if lane.get("phase_observed_at") else sample
@@ -307,6 +307,10 @@ def lane_eta(lane, sample):
                      if lane.get("work") == "R2 readback"
                      else "Estimated at the latest slot rate, with time added for verification")
             return landing, basis
+    if forecast and forecast.get("eta"):
+        landing = stamp(forecast["eta"])
+        if landing > sample:
+            return landing, forecast.get("eta_basis") or "Accepted estimate to verified archive landing"
     replay, _ = estimate_phase(lane, "replay")
     verification, _ = estimate_phase(lane, "verification")
     phases = measured_phases(lane)
@@ -624,13 +628,7 @@ def render(data):
     for lane in sorted(range_rows("lanes"), key=lambda row: row["epoch"]):
         epoch = lane["epoch"]
         forecast = forecasts.get(epoch, {})
-        accepted_lane_eta = lane.get("eta") and stamp(lane["eta"]) > sample
-        forecast_eta = stamp(forecast["eta"]) if forecast.get("eta") else None
-        if not accepted_lane_eta and forecast_eta is not None and forecast_eta > sample:
-            landing = forecast_eta
-            basis = forecast.get("eta_basis") or "Accepted estimate to verified archive landing"
-        else:
-            landing, basis = lane_eta(lane, sample)
+        landing, basis = lane_eta(lane, sample, forecast)
         forecasts[epoch] = forecast | {"epoch": epoch, "eta": landing.isoformat(), "eta_basis": basis}
         status = lane_status(lane)
         verifying = "verification_delta" in lane

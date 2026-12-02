@@ -103,6 +103,10 @@ from the same filesystem observation. Publish the document rendered from the ser
   Replace that assumption when input, repair, or handoff timing becomes available.
   Prefer a current accepted landing ETA, then a measured rate with allowances for the
   remaining phases, then a planning estimate based on recorded progress or a comparable run.
+  When the observed phase changes, replace the earlier phase's forecast with an estimate
+  for the remaining work using the new phase's start and available counters. For example,
+  after authenticated readback, use the observed public playback start and the playback
+  and publication allowance while the first playback counter is pending.
   Use the documented baseline when the lane has no usable rate or comparable run. Show the
   basis for the estimate. Use the same estimate for the lane card and forecast, with
   its basis on the card and arrival rail. When a tracked epoch's forecast is missing or
