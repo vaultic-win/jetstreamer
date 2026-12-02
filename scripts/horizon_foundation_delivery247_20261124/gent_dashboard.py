@@ -69,11 +69,15 @@ def write_atomic(path, raw):
         os.close(directory)
 
 
-def bound(ref):
+def bound_bytes(ref):
     raw = Path(ref["path"]).read_bytes()
     if sha(raw) != ref["sha256"]:
         raise ValueError(f"Cadence evidence changed at {ref['path']}")
-    return json.loads(raw)
+    return raw
+
+
+def bound(ref):
+    return json.loads(bound_bytes(ref))
 
 
 def accepted_sample():
@@ -905,6 +909,35 @@ def live_overlap(eta):
     return None
 
 
+def latest_replay_terminal(gate):
+    # The cadence can reappend an older terminal during reconciliation.
+    references = {(item["path"], item["sha256"]) for item in gate.get("gate_evidence", [])
+                  if Path(item["path"]).name == "terminal.json"}
+    latest = None
+    for path, digest in references:
+        reference = {"path": path, "sha256": digest}
+        try:
+            terminal = bound(reference)
+            if terminal.get("epoch") != gate["epoch"] or not terminal.get("pid1"):
+                continue
+            events = bound_bytes(terminal["pid1"]).splitlines()
+        except FileNotFoundError:
+            continue
+        exit_status = terminal.get("exit_status")
+        if type(exit_status) is not int:
+            continue
+        message_id = ("7ad2d189f7e94e70a38c781354912448" if exit_status == 0
+                      else "98e322203f7a4ed290d09fe03c09fe15")
+        for event in map(json.loads, events):
+            if (event.get("_PID") == "1" and event.get("_UID") == "0"
+                    and event.get("INVOCATION_ID") == terminal.get("invocation_id")
+                    and event.get("MESSAGE_ID") == message_id):
+                timestamp = int(event["__REALTIME_TIMESTAMP"])
+                if latest is None or timestamp > latest[0]:
+                    latest = timestamp, reference, terminal
+    return latest
+
+
 def repair_rows(fleet, sample, active_epochs):
     """Project operator-owned repair work tied to the accepted failed invocation."""
     try:
@@ -919,12 +952,8 @@ def repair_rows(fleet, sample, active_epochs):
         repair = records.get(str(epoch))
         if repair is None:
             continue
-        terminal = next((item for item in reversed(gate.get("gate_evidence", []))
-                         if Path(item["path"]).name == "terminal.json"), None)
-        if terminal is None or repair["terminal"] != terminal:
-            continue
-        terminal_evidence = bound(terminal)
-        if terminal_evidence["epoch"] != epoch or terminal_evidence["exit_status"] == 0:
+        latest = latest_replay_terminal(gate)
+        if latest is None or repair["terminal"] != latest[1] or latest[2]["exit_status"] == 0:
             continue
         observed = datetime.fromisoformat(repair["observed_at"])
         if observed > sample:
