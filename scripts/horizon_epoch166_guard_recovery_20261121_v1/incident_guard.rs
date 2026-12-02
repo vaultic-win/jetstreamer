@@ -35,11 +35,16 @@ const IMAGE: &str =
 #[cfg(feature = "epoch168-cold-v4")]
 const IMAGE: &str =
     "/var/lib/jetstreamer/horizon_runtime_data/epoch168-cold-guard-20261123-v4/tools/guard";
-#[cfg(feature = "epoch166-write-version-reproduction")]
+#[cfg(all(feature = "epoch166-write-version-reproduction", not(feature = "epoch166-write-capture-repair")))]
 const IMAGE: &str = "/var/lib/jetstreamer/horizon_runtime_data/epoch166-write-version-reproduction-guard-20261124-v1/tools/guard";
-#[cfg(feature = "epoch166-write-version-reproduction")]
+#[cfg(all(feature = "epoch166-write-version-reproduction", not(feature = "epoch166-write-capture-repair")))]
 const REPRODUCTION_RUN: &str =
     "epoch166-independent-cold-20261120-v1/bounded-write-version-20261124-v1";
+#[cfg(feature = "epoch166-write-capture-repair")]
+const IMAGE: &str = "/var/lib/jetstreamer/horizon_runtime_data/epoch166-write-capture-guard-20261202-v1/tools/guard";
+#[cfg(feature = "epoch166-write-capture-repair")]
+const REPRODUCTION_RUN: &str =
+    "epoch166-independent-cold-20261120-v1/bounded-write-capture-20261202-v1";
 #[cfg(feature = "epoch168-cold-v5")]
 const IMAGE: &str =
     "/var/lib/jetstreamer/horizon_runtime_data/epoch168-cold-guard-20261125-v5/tools/guard";
@@ -107,11 +112,18 @@ const LANES: &[Lane] = &[Lane {
     runtime: "epoch168-retry4-rebook-20261123-v1",
     cap: 288 << 30,
 }];
-#[cfg(feature = "epoch166-write-version-reproduction")]
+#[cfg(all(feature = "epoch166-write-version-reproduction", not(feature = "epoch166-write-capture-repair")))]
 const LANES: &[Lane] = &[Lane {
     unit: "horizon-qualify-166-write-version-reproduction-20261124-v1.service",
     tree: "epoch166-independent-cold-20261120-v1",
     runtime: "epoch166-write-version-gap-20261124-v1",
+    cap: 288 << 30,
+}];
+#[cfg(feature = "epoch166-write-capture-repair")]
+const LANES: &[Lane] = &[Lane {
+    unit: "horizon-qualify-166-write-capture-20261202-v1.service",
+    tree: "epoch166-independent-cold-20261120-v1",
+    runtime: "epoch166-write-capture-20261202-v1",
     cap: 288 << 30,
 }];
 #[cfg(feature = "epoch168-cold-v5")]
@@ -282,15 +294,25 @@ pub(crate) fn validate_cold_contract(plan: &Plan, image_sha256: &str) -> Result<
 pub(crate) fn qualification_roots(image: &Path) -> Result<Value> {
     ensure!(image == Path::new(IMAGE), "use the sealed incident guard");
     let receipts = [
-        #[cfg(feature = "epoch166-write-version-reproduction")]
+        #[cfg(all(feature = "epoch166-write-version-reproduction", not(feature = "epoch166-write-capture-repair")))]
         (
             "epoch166-write-version-gap-20261124-v1/SUCCESSOR_ROOT.json",
             "6330ad3f82a308d4d616c7ddcf610faad5a97b4accfc0254013532ec821bdd15",
         ),
-        #[cfg(feature = "epoch166-write-version-reproduction")]
+        #[cfg(all(feature = "epoch166-write-version-reproduction", not(feature = "epoch166-write-capture-repair")))]
         (
             "epoch166-write-version-gap-20261124-v1/sealed/deployment-seal-receipt.json",
             "003af2196b0eba330a05ed78dafe3508c598bcc1566caf9528c6818ff076df50",
+        ),
+        #[cfg(feature = "epoch166-write-capture-repair")]
+        (
+            "epoch166-write-capture-20261202-v1/SUCCESSOR_ROOT.json",
+            env!("HORIZON166_CAPTURE_ROOT_SHA256"),
+        ),
+        #[cfg(feature = "epoch166-write-capture-repair")]
+        (
+            "epoch166-write-capture-20261202-v1/sealed/deployment-seal-receipt.json",
+            env!("HORIZON166_CAPTURE_INPUT_SHA256"),
         ),
         #[cfg(feature = "epoch166-write-version-reproduction")]
         (
@@ -369,11 +391,26 @@ pub(crate) fn qualification_roots(image: &Path) -> Result<Value> {
             dir = openat(&dir, part, true)?;
         }
         let m = dir.metadata()?;
+        #[cfg(not(feature = "epoch166-write-capture-repair"))]
         ensure!(
             (m.dev(), m.ino(), m.uid(), m.gid(), m.mode() & 0o7777)
                 == (64512, 93797556, 0, 0, 0o755),
             "epoch 166 reproduction directory changed"
         );
+        #[cfg(feature = "epoch166-write-capture-repair")]
+        {
+            let root_evidence = bound(&Bound {
+                path: Path::new(RUNTIME).join("epoch166-write-capture-20261202-v1/SUCCESSOR_ROOT.json"),
+                sha256: env!("HORIZON166_CAPTURE_ROOT_SHA256").to_owned(),
+            })?;
+            ensure!(
+                root_evidence["root"] == json!(root)
+                    && root_evidence["device"].as_u64() == Some(m.dev())
+                    && root_evidence["inode"].as_u64() == Some(m.ino())
+                    && (m.uid(), m.gid(), m.mode() & 0o7777) == (0, 0, 0o755),
+                "epoch 166 capture directory changed"
+            );
+        }
     }
     for (rel, ino) in [
         #[cfg(feature = "epoch170-retry11")]
@@ -755,7 +792,7 @@ mod tests {
         ));
     }
 
-    #[cfg(feature = "epoch166-write-version-reproduction")]
+    #[cfg(all(feature = "epoch166-write-version-reproduction", not(feature = "epoch166-write-capture-repair")))]
     #[test]
     fn bounded_166_uses_the_whole_tree_booking_and_a_separate_guard() {
         assert_eq!(LANES.len(), 1);
@@ -767,6 +804,16 @@ mod tests {
         assert!(!is_route(
             "horizon-qualify-166-independent-retry11-20261122.service"
         ));
+    }
+
+    #[cfg(feature = "epoch166-write-capture-repair")]
+    #[test]
+    fn capture_166_guard_excludes_the_old_producer() {
+        assert_eq!(LANES.len(), 1);
+        assert_eq!(LANES[0].cap, 288 << 30);
+        assert_eq!(LANES[0].tree, "epoch166-independent-cold-20261120-v1");
+        assert!(is_route("horizon-qualify-166-write-capture-20261202-v1.service"));
+        assert!(!is_route("horizon-qualify-166-write-version-reproduction-20261124-v1.service"));
     }
 
     #[cfg(feature = "epoch170-full-metered")]

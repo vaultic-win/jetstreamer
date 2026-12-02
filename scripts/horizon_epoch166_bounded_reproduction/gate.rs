@@ -59,6 +59,7 @@ use std::{
     epoch162_twentyninth_hourly,
     epoch169_following_hourly
 )))]
+#[cfg(not(epoch166_capture_repair))]
 mod route {
     pub(super) const EPOCH: u64 = 166;
     pub(super) const UNIT: &str =
@@ -69,6 +70,21 @@ mod route {
         "snapshot-71998051-6GepGUiRjT1G4UpKJKDbCahrzyTeZLPqgZzw7g9td7jm.tar.zst";
     pub(super) const TERMINAL_SLOT: u64 = 72_004_310;
 }
+#[cfg(epoch166_capture_repair)]
+mod route {
+    pub(super) const EPOCH: u64 = 166;
+    pub(super) const UNIT: &str = "horizon-qualify-166-write-capture-20261202-v1.service";
+    pub(super) const ALIAS: &str = "/run/horizon-166-write-capture-v1";
+    pub(super) const RUN: &str =
+        "/home/sol/.jetstreamer-private/epoch166-independent-cold-20261120-v1/bounded-write-capture-20261202-v1";
+    pub(super) const SNAPSHOT: &str =
+        "snapshot-71998051-6GepGUiRjT1G4UpKJKDbCahrzyTeZLPqgZzw7g9td7jm.tar.zst";
+    pub(super) const TERMINAL_SLOT: u64 = 72_004_310;
+}
+
+#[cfg(epoch166_capture_repair)]
+mod capture_gate;
+
 #[cfg(any(all(any(epoch162_second_retry,epoch162_second_reserved), not(epoch162_second_hourly)), all(epoch162_second_retry,epoch162_second_reserved)))]
 compile_error!("the 162 second-interval retry requires its bounded hourly route");
 #[cfg(epoch162_second_hourly)]
@@ -1618,6 +1634,8 @@ fn main() -> io::Result<()> {
     // Keep the real producer's descriptors available to the independent guard-side check until exec.
     #[cfg(any(epoch169_from_73375639, epoch169_from_73382400, epoch169_from_73389294, epoch169_from_73396174, epoch169_from_73403037, epoch169_from_73410088, epoch169_from_73417069, epoch169_from_73423877, epoch169_from_73430871, epoch169_from_73368852, epoch169_from_73361960, epoch169_from_73355110, epoch169_from_73348190, epoch169_from_73341365, epoch169_from_73334571, epoch169_from_73327837, epoch169_from_73320933, epoch169_from_73314141, epoch169_from_73307237, epoch169_from_73300335, epoch169_from_73293577, epoch169_from_73286733, epoch169_from_73279774, epoch169_from_73272879, epoch169_from_73265924_third, epoch162_fifth_third, epoch162_sixth_hourly, epoch162_seventh_hourly, epoch162_eighth_hourly, epoch162_ninth_hourly, epoch162_tenth_hourly, epoch162_eleventh_hourly, epoch162_twelfth_hourly, epoch162_thirteenth_hourly, epoch162_fourteenth_hourly, epoch162_fifteenth_hourly, epoch162_sixteenth_hourly, epoch162_seventeenth_hourly, epoch162_eighteenth_hourly, epoch162_nineteenth_hourly, epoch162_twentieth_hourly, epoch162_twentyfirst_hourly, epoch162_twentysecond_hourly, epoch162_twentythird_hourly, epoch162_twentyfourth_hourly, epoch162_twentyfifth_hourly, epoch162_twentysixth_hourly, epoch162_twentyseventh_hourly, epoch162_twentyeighth_hourly, epoch162_twentyninth_hourly))]
     let _indexes = held_indexes::open(Path::new(RUN))?;
+    #[cfg(epoch166_capture_repair)]
+    capture_gate::verify_worker()?;
     let release = Path::new(ALIAS).join("barrier/allow");
     let started = Instant::now();
     let mut next_heartbeat = started + HEARTBEAT_INTERVAL;
@@ -1631,6 +1649,8 @@ fn main() -> io::Result<()> {
                 "epoch {EPOCH}: invocation {invocation} released after {} seconds through slot {TERMINAL_SLOT}",
                 started.elapsed().as_secs()
             );
+            #[cfg(epoch166_capture_repair)]
+            capture_gate::verify_worker()?;
             return Err(Command::new(executable).args(args).exec());
         }
         if Instant::now() >= next_heartbeat {
