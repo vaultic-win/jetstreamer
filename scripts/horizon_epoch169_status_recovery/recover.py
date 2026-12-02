@@ -91,6 +91,27 @@ def derive(revision, stopped, binding):
         transition = once(transition, name + " = None", name + " = " + repr(value))
     add("transition_v194.py", transition)
 
+    # Retire the descriptor together with the actor in the legacy view.
+    # The signed-tail reader can receive a fleet already filtered by the bridge transition.
+    adapter = "bridge169_cadence.py"
+    bridge_source = files[adapter][0].decode()
+    operator, = (line for line in bridge_source.splitlines() if line.startswith("OPERATOR = "))
+    fixed = once((HERE.parent / "horizon_epoch169_bridge_73184041" / adapter).read_text(),
+                 "OPERATOR = None", operator)
+    need(once(bridge_source,
+              "    return dict(fleet, actual_active_private_diagnostics=",
+              "    # Remove the bridge descriptor with its actor so older readers can reuse this view.\n"
+              "    legacy = {key: value for key, value in fleet.items() if key != FIELD}\n"
+              "    return dict(legacy, actual_active_private_diagnostics=") == fixed,
+         "unexpected changes to the epoch 169 bridge receiver")
+    add(adapter, fixed)
+    # The old authenticated assignment comparison must use the same bridge-free view.
+    assignment = "fifth162_third_route.py"
+    add(assignment, once(files[assignment][0].decode(),
+        "    return before_retry(legacy_fleet(earlier_fleet(checked(head))))",
+        "    from bridge169_cadence import prior_fleet as before_bridge\n"
+        "    return before_retry(legacy_fleet(earlier_fleet(before_bridge(checked(head)))))"))
+
     cutover = re.sub(r"(cutover|[vV])(192|193)(?!\d)", lambda match: match[1] + str(int(match[2]) + 1),
                      files["cutover193.py"][0].decode())
     prior = read(read(ready["old_owner"])["ready"])["package"]
@@ -147,7 +168,8 @@ if __name__ == "__main__":
     repo = HERE.parents[1]
     revision = git(repo, "rev-parse", "HEAD").decode().strip()
     git(repo, "merge-base", "--is-ancestor", revision, "origin/account-updates")
-    source = (Path(__file__), HERE / "transition.py.in")
+    source = (Path(__file__), HERE / "transition.py.in",
+              HERE.parent / "horizon_epoch169_bridge_73184041/bridge169_cadence.py")
     need(all(git(repo, "show", f"{revision}:{path.relative_to(repo)}") == path.read_bytes() for path in source),
          "different recovery source from account-updates")
 

@@ -81,6 +81,8 @@ def prior_fleet(fleet):
             or bridge["unit"] != row["native_unit"]
             or bridge["producer_invocation_id"] != row["invocation"]):
         raise ValueError("capacity and cadence disagree about the bridge producer")
-    return dict(fleet, actual_active_private_diagnostics=[actor for actor in active if actor != bridge],
+    # Remove the bridge descriptor with its actor so older readers can reuse this view.
+    legacy = {key: value for key, value in fleet.items() if key != FIELD}
+    return dict(legacy, actual_active_private_diagnostics=[actor for actor in active if actor != bridge],
                 active_private_diagnostic_count=fleet["active_private_diagnostic_count"] - 1,
                 active_producer_count=fleet["active_producer_count"] - 1)

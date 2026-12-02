@@ -1,12 +1,12 @@
 """Resume the saved observation after the bridge status events were registered."""
 
-from copy import deepcopy
 from pathlib import Path
 
 from evidence import bound, checked, need
 import bridge169_cadence as bridge
 from transition import clock
 from sixteenth162_clock import inherit
+import transition_v191 as before_bridge
 import transition_v193 as prior
 
 OWNER = None
@@ -21,7 +21,7 @@ assembly, adopt167_169, publisher172 = prior.assembly, prior.adopt167_169, prior
 def native_assignments(fleet):
     stopped = checked(RECOVERY)
     if checked(stopped["fleet"]) == fleet:
-        # This acceptance view is only for the exact previous fleet, which predates the bridge.
+        # The accepted predecessor has no live bridge row. Validate its peers first.
         old = fleet[bridge.FIELD]
         row = bridge.observe()
         event = checked(stopped["bridge_status"])
@@ -34,8 +34,11 @@ def native_assignments(fleet):
              and row["grant"] == witness["grant"] and witness["accepted_fleet"] == stopped["fleet"]
              and event["after_status"]["phase"] == "replay",
              "the previously unrecorded bridge does not match its authenticated event")
-        fleet = deepcopy(fleet)
-        bridge.install(fleet, row)
+        active, closed = before_bridge.native_assignments(fleet)
+        need(bridge.UNIT not in active and bridge.UNIT not in closed, "duplicate epoch 169 bridge assignment")
+        active[bridge.UNIT] = dict(unit=bridge.UNIT, iid=row["invocation"], pid=row["native_unit"]["MainPID"],
+                                   intent=row["booking"])
+        return active, closed
     return prior.native_assignments(fleet)
 
 
