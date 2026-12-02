@@ -184,6 +184,11 @@ def writer(files, old, target, number, owner, active, ready, revision, c):
         need(n == 1, "different writer cutover "+key)
     before = bind(bind(ready["old_owner"])["ready"])["package"]
     cut = one(cut, before["sha256"], ready["package"]["sha256"])
+    stopped_recovery = ('    need(not old_process(old), "recovery requires the original writer to have drained")\n'
+                        '    still_old = False')
+    if stopped_recovery in cut:
+        need(ready.get("bridge169_status_recovery"), "foreign stopped-writer cutover")
+        cut = one(cut, stopped_recovery, "    still_old = old_process(old)")
     if c.name == "twentysixth":
         prior = f'    dropin = directory / ("z" + predecessor.name.replace("-v{number}-", "-v{number+1}-"))'
         if prior in cut:
