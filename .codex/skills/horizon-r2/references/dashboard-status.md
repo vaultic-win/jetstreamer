@@ -89,12 +89,13 @@ from the same filesystem observation. Publish the document rendered from the ser
   and the worker binding after a handoff so a previous run's advance cannot carry the new phase.
   For an interval handoff, show the specific step the automatic controller is waiting on,
   such as archive verification, snapshot restore, a fresh capacity receipt, or guard admission.
-  **Archive ETA** measures time to a verified landing. For each tracked lane, supply the
-  best available estimate on every observation, including when work is stalled or repairing.
+  **Archive ETA** measures time to a verified landing. Give every tracked lane a labeled best
+  guess on every observation, even when no current counters are available. For stalled or
+  repairing work, include the estimated wait or repair time and the phases still to run.
   Prefer a current accepted landing ETA, then a measured rate with allowances for the
   remaining phases, then a planning estimate based on recorded progress or a comparable run.
-  Use the documented baseline when the lane has no usable rate or comparable run. Label the
-  estimate and show its basis. Use the same estimate for the lane card and forecast, with
+  Use the documented baseline when the lane has no usable rate or comparable run. Show the
+  basis for the estimate. Use the same estimate for the lane card and forecast, with
   its basis on the card and arrival rail. A missing or null forecast ETA for a tracked lane
   uses the lane's best available estimate.
   Keep the estimate separate from the evidence for the badge. When the current slot is missing
