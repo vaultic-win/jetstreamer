@@ -45,6 +45,8 @@ SUCCESSOR = 98_103_492
 SUCCESSOR_PROFILE_SHA256 = 'dc9cf4b3d5b8ed6d3eb0596a08f2fbb2dab94f18f681bf9741fd3449d34b1fe0'
 NEXT = 98_111_185
 NEXT_PROFILE_SHA256 = '83efce099c58b20661f10b763ae00bbcfeda31c8dc42738191cdf83e9e1e27c3'
+FOLLOWING = 98_118_328
+FOLLOWING_PROFILE_SHA256 = '4533ac11071e8457b61fc2d285927c5588c5cab48cfea649d9944d4c2256fee6'
 
 
 def select_successor(end=SUCCESSOR):
@@ -74,8 +76,19 @@ def select_next():
     HELPER_SHA256 = 'adea545b992af4fb07094f506a3c55789ee94d9b3a943293b2a79467d8e07511'
 
 
+def select_following():
+    global DURATION, HOME, ACCOUNTS, BLOCKHASH, HELPER_SHA256
+    select_successor(FOLLOWING)
+    # The previous 47,721-position replay took 6h 51m. This interval adds 7,143 positions.
+    DURATION = 10 * 3600
+    HOME = (20 << 30) + (80 << 20)
+    ACCOUNTS = '9XbkdN33j5DFHWZjLXw1uDQkh6fxHAgMdfsL3Mc7X6sh'
+    BLOCKHASH = '7LA8VSJbkSdM7UPNL4W2e8LovzXZxxmdeEahocwUsHjK'
+    HELPER_SHA256 = '99d783dce5f322152f554bce8cfc6e0af7336221b1ddd14395b0ca5098958a28'
+
+
 def helpers():
-    directory = BASE / 'horizon227-checkpoint-98111185-fixture-tools-v1' if END == NEXT else ASSETS
+    directory = BASE / f'horizon227-checkpoint-{END}-fixture-tools-v1' if END in (NEXT, FOLLOWING) else ASSETS
     path = directory / 'fixture_support.py'
     meta = path.lstat()
     assert path.resolve(strict=True) == path and stat.S_ISREG(meta.st_mode)
@@ -212,36 +225,45 @@ def prepare_successor():
 
 
 def prepare_next():
+    following = END == FOLLOWING
+    expected_profile = FOLLOWING_PROFILE_SHA256 if following else NEXT_PROFILE_SHA256
+    predecessor_end = NEXT if following else SUCCESSOR
+    predecessor_label = f'{NEXT}-private-verification-v2' if following else f'{SUCCESSOR}-repair-private-verification-v1'
+    predecessor_slug = str(NEXT) if following else f'{SUCCESSOR}-repair'
+    verifier = ('foundation-227-98111185-checkpoint-verification-v1.service' if following
+                else 'foundation-227-repair-checkpoint-verification-v1.service')
     path = ASSETS / 'prepared-profile.json'
     prepared = immutable(path)
-    assert prepared['sha256'] == NEXT_PROFILE_SHA256
+    assert prepared['sha256'] == expected_profile
     scope = check_ref(prepared)
     assert scope['unit'] == UNIT and scope['run_root'] == str(ROOT)
     assert scope['maximum_root_physical_bytes'] == HOME and scope['terminal_slot'] == END
     assert scope['producer_uid_capability_verified'] and not scope['launch_admitted']
     assert not scope['publication_authorized'] and not ROOT.exists()
-    proof = check_ref(immutable(BASE / 'horizon227-checkpoint-98103492-repair-private-verification-v1/verification.json'))
+    verification = BASE / f'horizon227-checkpoint-{predecessor_label}/verification.json'
+    assert verification.is_file(), f'Awaiting verified epoch 227 predecessor at {verification}'
+    proof = check_ref(immutable(verification))
     terminal = check_ref(proof['terminal'])
     assert terminal['launch'] == scope['predecessor_launch'] and terminal['terminal_checkpoint_verified']
     assert proof['archive'] == terminal['private_output'] and not proof['publication_authorized']
-    assert proof['positions'] == 39_493 and proof['overlap_positions'] == 31_760
+    assert proof['positions'] == predecessor_end - 98_064_000 + 1
+    assert proof['overlap_positions'] == (39_493 if following else 31_760)
     with LOCK.open('rb') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        for name in ('horizon-qualify-227-v1625-checkpoint-98103492-repair-v1.service',
-                     'qa-227-checkpoint-98103492-repair-controller-v1.service',
-                     'horizon-227-checkpoint-98103492-repair-protective-v1.service',
-                     'foundation-227-repair-checkpoint-verification-v1.service'):
+        guard = f'horizon-227-checkpoint-{predecessor_slug}-protective-v1'
+        for name in (f'horizon-qualify-227-v1625-checkpoint-{predecessor_slug}-v1.service',
+                     f'qa-227-checkpoint-{predecessor_slug}-controller-v1.service',
+                     guard + '.service', verifier):
             owner = shared.props(name, 'ActiveState,MainPID,ControlGroup,Job')
             assert owner == {'ActiveState':'inactive','MainPID':'0','ControlGroup':'','Job':''}, name
-        assert shared.props('horizon-227-checkpoint-98103492-repair-protective-v1.timer',
-                            'ActiveState,Job') == {'ActiveState': 'inactive', 'Job': ''}
+        assert shared.props(guard + '.timer', 'ActiveState,Job') == {'ActiveState': 'inactive', 'Job': ''}
         ready_path = STATE / 'profile.json'
         if ready_path.exists():
             result = immutable(ready_path)
         else:
             prepare_state()
             result = shared.publish(ready_path, path.read_bytes())
-        assert result['sha256'] == NEXT_PROFILE_SHA256
+        assert result['sha256'] == expected_profile
         return result
 
 
@@ -396,7 +418,7 @@ def launch(native):
         assert immutable(Path(profile[key]['path'])) == profile[key], key
     issuer = shared.load_issuer(profile)
     assert index_projections() == profile['inputs']
-    bootstrap = profile['bootstrap'] if END in (SUCCESSOR, NEXT) else check_ref(SOURCE)['bootstrap']
+    bootstrap = profile['bootstrap'] if END in (SUCCESSOR, NEXT, FOLLOWING) else check_ref(SOURCE)['bootstrap']
     assert stamp(Path(bootstrap['path'])) == profile['bootstrap_stamp']
     quote_dir = BASE / (f'horizon262-foundation-roster-227-{END}-launch-' + time.strftime('%Y%m%dT%H%M%SZ', time.gmtime()))
     shared.run(str(native), str(quote_dir), f'--checkpoint227-{END}-quote', profile_ref['path'], profile_ref['sha256'])
@@ -479,7 +501,9 @@ def launch(native):
 if __name__ == '__main__':
     assert os.geteuid() == 0 and __debug__
     os.umask(0o077)
-    if sys.argv[1:2] in (['--prepare-next'], ['--launch-next']):
+    if sys.argv[1:2] in (['--prepare-following'], ['--launch-following']):
+        select_following()
+    elif sys.argv[1:2] in (['--prepare-next'], ['--launch-next']):
         select_next()
     elif sys.argv[1:2] in (['--prepare-successor'], ['--launch-successor']):
         select_successor()
@@ -488,9 +512,9 @@ if __name__ == '__main__':
         print(json.dumps(prepare()))
     elif sys.argv[1:] == ['--prepare-successor']:
         print(json.dumps(prepare_successor()))
-    elif sys.argv[1:] == ['--prepare-next']:
+    elif sys.argv[1:] in (['--prepare-next'], ['--prepare-following']):
         print(json.dumps(prepare_next()))
-    elif len(sys.argv) == 3 and sys.argv[1] in ('--launch', '--launch-successor', '--launch-next'):
+    elif len(sys.argv) == 3 and sys.argv[1] in ('--launch', '--launch-successor', '--launch-next', '--launch-following'):
         launch(Path(sys.argv[2]))
     else:
-        raise SystemExit('usage: epoch227_checkpoint_launch.py --prepare[-successor] | --launch[-successor] NATIVE_ROSTER')
+        raise SystemExit('usage: epoch227_checkpoint_launch.py --prepare[-successor|-next|-following] | --launch[-successor|-next|-following] NATIVE_ROSTER')

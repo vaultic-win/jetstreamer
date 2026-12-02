@@ -86,9 +86,28 @@ pub const NEXT: Scope = Scope {
     blockhash: "6AWbGaBSDZngx78WNTxakdPvZyz66CJbt2CxtjkAGxNz",
 };
 
+pub const FOLLOWING: Scope = Scope {
+    unit: "horizon-qualify-227-v1625-checkpoint-98118328-v1.service",
+    run_root: "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98118328-v1",
+    state: "/var/lib/jetstreamer/horizon227-checkpoint-98118328-production-v1",
+    launch_schema: "foundation-epoch227-checkpoint-98118328-launch-v1",
+    roster_schema: "foundation-epoch227-checkpoint-98118328-roster-v1",
+    quote_flag: "--checkpoint227-98118328-quote",
+    guard: "horizon-227-checkpoint-98118328-protective-v1",
+    guard_service: "horizon-227-checkpoint-98118328-protective-v1.service",
+    guard_timer: "horizon-227-checkpoint-98118328-protective-v1.timer",
+    guard_binary: "/var/lib/jetstreamer/horizon227-checkpoint-98118328-native-build-v1/guard",
+    controller: "qa-227-checkpoint-98118328-controller-v1.service",
+    last: 98_118_328,
+    accounts_hash: "9XbkdN33j5DFHWZjLXw1uDQkh6fxHAgMdfsL3Mc7X6sh",
+    blockhash: "7LA8VSJbkSdM7UPNL4W2e8LovzXZxxmdeEahocwUsHjK",
+};
+
 impl Scope {
     fn home_bytes(&self) -> u64 {
-        if self.unit == NEXT.unit {
+        if self.unit == FOLLOWING.unit {
+            (20 << 30) + (80 << 20)
+        } else if self.unit == NEXT.unit {
             (16 << 30) + (80 << 20)
         } else {
             HOME_BYTES
@@ -100,7 +119,7 @@ impl Scope {
     }
 }
 
-pub const ROUTES: &[&Scope] = &[&PREDECESSOR, &SUCCESSOR, &REPAIR, &NEXT];
+pub const ROUTES: &[&Scope] = &[&PREDECESSOR, &SUCCESSOR, &REPAIR, &NEXT, &FOLLOWING];
 pub const FIRST: u64 = 98_063_465;
 pub(super) const QUOTE: &str = "epoch227_checkpoint_quote";
 
@@ -338,27 +357,33 @@ fn read_successor_profile(route: &Scope, reference: &Bound) -> Result<(Value, Bo
     Ok((profile, verification_ref))
 }
 
-fn read_next_profile(reference: &Bound) -> Result<(Value, Bound)> {
+fn read_later_profile(route: &Scope, reference: &Bound) -> Result<(Value, Bound)> {
+    let profile_sha = if route.unit == FOLLOWING.unit {
+        option_env!("JETSTREAMER_EPOCH227_98118328_PROFILE_SHA256")
+            .context("compile the roster with the sealed epoch 227 following profile")?
+    } else {
+        "83efce099c58b20661f10b763ae00bbcfeda31c8dc42738191cdf83e9e1e27c3"
+    };
     ensure!(
-        reference.path == Path::new(NEXT.state).join("profile.json")
-            && reference.sha256 == "83efce099c58b20661f10b763ae00bbcfeda31c8dc42738191cdf83e9e1e27c3",
+        reference.path == Path::new(route.state).join("profile.json")
+            && reference.sha256 == profile_sha,
         "epoch 227 next checkpoint profile differs from the qualified inputs"
     );
     let profile = reference.sealed()?;
     let capability = binding(&profile["capability"])?.sealed()?;
     let fixture = binding(&profile["startup_fixture"])?.sealed()?;
     ensure!(
-        profile["schema"] == "foundation-epoch227-checkpoint-98111185-prepared-profile-v1"
-            && profile["unit"] == NEXT.unit
-            && profile["run_root"] == NEXT.run_root
-            && profile["terminal_slot"] == NEXT.last
-            && profile["maximum_root_physical_bytes"] == NEXT.home_bytes()
+        profile["schema"] == format!("foundation-epoch227-checkpoint-{}-prepared-profile-v1", route.last)
+            && profile["unit"] == route.unit
+            && profile["run_root"] == route.run_root
+            && profile["terminal_slot"] == route.last
+            && profile["maximum_root_physical_bytes"] == route.home_bytes()
             && profile["tmpfs_bytes"] == TMPFS
             && profile["producer_uid_capability_verified"] == true
             && profile["publication_authorized"] == false
-            && capability["terminal_slot"] == NEXT.last
-            && capability["terminal_blockhash"] == NEXT.blockhash
-            && capability["terminal_accounts_hash"] == NEXT.accounts_hash
+            && capability["terminal_slot"] == route.last
+            && capability["terminal_blockhash"] == route.blockhash
+            && capability["terminal_accounts_hash"] == route.accounts_hash
             && capability["worker_sha256"] == profile["worker"]["sha256"]
             && fixture["guard"] == profile["guard"]
             && fixture["fixture_drained"] == true
@@ -369,7 +394,12 @@ fn read_next_profile(reference: &Bound) -> Result<(Value, Bound)> {
     for field in ["node", "worker", "guard", "checkpoint_names", "runner", "issuer", "genesis"] {
         binding(&profile[field])?.artifact()?;
     }
-    let predecessor = verification::completed_predecessor(&binding(&profile["predecessor_launch"])?)?;
+    let launch = binding(&profile["predecessor_launch"])?;
+    let predecessor = if route.unit == FOLLOWING.unit {
+        verification::next::completed_predecessor(&launch)?
+    } else {
+        verification::completed_predecessor(&launch)?
+    };
     Ok((profile, predecessor))
 }
 
@@ -377,8 +407,8 @@ pub(super) fn inputs(route: &Scope, profile: &Bound) -> Result<Value> {
     let (scope, predecessor) = if route.unit == PREDECESSOR.unit {
         (read_predecessor_profile(profile)?, None)
     } else {
-        let (scope, verification) = if route.unit == NEXT.unit {
-            read_next_profile(profile)?
+        let (scope, verification) = if route.unit == NEXT.unit || route.unit == FOLLOWING.unit {
+            read_later_profile(route, profile)?
         } else {
             read_successor_profile(route, profile)?
         };
