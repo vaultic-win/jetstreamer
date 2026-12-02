@@ -39,7 +39,7 @@ TRANSITION = '''"""Keep the latest accepted fleet and its already armed timer.""
 from pathlib import Path
 
 from evidence import bound, checked, need
-from sixteenth162_recovery_clock import inherit
+from sixteenth162_clock import inherit
 from transition import clock
 import transition_v185 as prior
 
@@ -89,7 +89,7 @@ STOPPED_RECOVERY = '''def recover_stopped(proposed, old, dropin, replacement):
     need(proof["owner"] == ref(OLD_ACTIVE) and proof["fleet"] == proposed["fleet"]
          and proof["config"] == proposed["config"] and timer == proposed["timer"]
          and proposed["completed_sample"] is None
-         and listed("timer", "active", "horizon-observer-root*") == [timer],
+         and listed("timer", "active", "horizon-observer-root*") == {timer},
          "the original armed observer changed")
     s = state(WRITER, *ACTOR_PROPS, "ExecStart", "ControlGroup")
     need(s["InvocationID"] == proof["failed"]["INVOCATION_ID"]
