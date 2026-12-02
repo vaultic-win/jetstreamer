@@ -598,9 +598,11 @@ def live_overlap(eta):
             continue
         replayed = bound(quote["current_drain"])["native_terminal"]
         slot = bound(replayed)["last_slot"]
-        return verification_lane(266, "Archive overlap verification", slot, done,
-                                 sum(item["identity"]["bytes"] for item in archives),
-                                 max(0, done - first), launch, datetime.now(UTC), eta)
+        row = verification_lane(266, "Archive overlap verification", slot, done,
+                                sum(item["identity"]["bytes"] for item in archives),
+                                max(0, done - first), launch, datetime.now(UTC), eta)
+        row["overlap_positions"] = quote["slot_count"]
+        return row
     return None
 
 

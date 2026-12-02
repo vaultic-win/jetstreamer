@@ -43,7 +43,9 @@ a UTC offset. For a lane, `through` is the terminal slot reported by the worker 
 renderer supplies labeled estimates for missing landing times and progress.
 Keep tracked lanes in the projection when their first counter is missing. Supply the admitted
 start and terminal when known so the renderer can estimate startup progress and landing time.
-For a byte-based phase, supply `completed_bytes` and `total_bytes`. Disk values are bytes
+For a byte-based phase, supply `completed_bytes` and `total_bytes`. For archive overlap verification,
+also supply the admitted `overlap_positions` so the renderer can estimate the phase's share of the
+epoch from its byte cursor. Display the cursor in bytes. Disk values are bytes
 from the same filesystem observation. Publish the document rendered from the server’s latest accepted sample.
 
 - **Landings.** Plot cumulative completed epochs from 30 days before the sample through 30 days

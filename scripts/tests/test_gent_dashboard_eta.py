@@ -145,6 +145,15 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.assertIn("Archive read cursor", html)
         self.assertIn("Verification estimated from checkpoint PoH slots", html)
 
+    def test_archive_overlap_estimates_verification_from_the_bounded_cursor(self):
+        lane = {"epoch": 266, "work": "Archive overlap verification", "state": "Progressing",
+                "slot": 115_040_225, "verification_delta": 5000, "executing_replay": False,
+                "completed_bytes": 10_000, "total_bytes": 20_000, "overlap_positions": 43_200}
+        html = RENDERER.lane_card(lane, self.sample)
+        self.assertIn("<span>Verification</span><span>≈5%</span>", html)
+        self.assertIn("10,000 of 20,000 bytes", html)
+        self.assertIn("Verification estimated from the archive read cursor", html)
+
     def test_delivery_estimates_keep_completed_checks_visible_between_counters(self):
         lane = {"epoch": 258, "work": "Local PoH verification", "state": "Progressing",
                 "slot": 111_887_999, "verification_delta": 100,

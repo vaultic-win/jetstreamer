@@ -174,6 +174,13 @@ def estimate_phase(lane, name):
             done = min(max(slot - first + 1, 0), 432_000)
             return Fraction(done, 432_000), basis
     if name == "verification":
+        if lane.get("work") == "Archive overlap verification":
+            done, total = lane.get("completed_bytes"), lane.get("total_bytes")
+            positions = lane.get("overlap_positions")
+            if (type(done) is int and type(total) is int and 0 <= done <= total and total > 0
+                    and type(positions) is int and 0 < positions <= 432_000):
+                return (Fraction(done * positions, total * 432_000),
+                        "Verification estimated from the archive read cursor and admitted overlap scope")
         if lane.get("work") in ("Checkpoint PoH verification", "Checkpoint overlap verification"):
             done = lane.get("checkpoint_poh_slots", lane.get("completed_slots"))
             if type(done) is int and 0 <= done <= 432_000:
@@ -208,8 +215,10 @@ def phase_progress_row(lane):
             return ""
         description, percent = f"{done:,} of {span:,} slots", progress_percent(done, span)
     elif "completed_bytes" in lane or "total_bytes" in lane:
-        label = {"Public playback": "Readback verified",
-                 "Checkpoint overlap verification": "Archive read cursor"}.get(lane["work"], "Byte progress")
+        if lane["work"] in ("Checkpoint overlap verification", "Archive overlap verification"):
+            label = "Archive read cursor"
+        else:
+            label = "Readback verified" if lane["work"] == "Public playback" else "Byte progress"
         done, span = lane.get("completed_bytes"), lane.get("total_bytes")
         if type(done) is int and type(span) is int and 0 <= done <= span and span > 0:
             description, percent = f"{done:,} of {span:,} bytes", progress_percent(done, span)
