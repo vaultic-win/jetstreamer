@@ -18,7 +18,7 @@ if __name__ == "__main__":
     need(os.geteuid() == 0 and __debug__, "run as the checkpoint operator")
     os.umask(0o077)
     if len(sys.argv) == 3 and sys.argv[1] == "inside":
-        fixture.inside(Path(sys.argv[2]), package=BASE / "operator-54-v1", unit=UNIT)
+        fixture.inside(Path(sys.argv[2]), package=BASE / "operator-54-v2", unit=UNIT)
     else:
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("--previous-index-sha256", required=True)
@@ -26,7 +26,7 @@ if __name__ == "__main__":
         args = parser.parse_args()
         interval = following_interval()
         need(replay_root(interval) == BASE, "different thirtysecond replay root")
-        interface = dict(path=str(BASE / "INTERFACE_54.json"), sha256=args.interface_sha256)
+        interface = dict(path=str(BASE / "INTERFACE_54_V2.json"), sha256=args.interface_sha256)
         result = qualify(interval, interface, source_revision(), previous_interface=INTERFACE,
-                         prior_index_sha=args.previous_index_sha256, program=Path(__file__).resolve(), cpu_quota=250_000)
+                         prior_index_sha=args.previous_index_sha256, program=Path(__file__).resolve(), cpu_quota=250_000, generation=2)
         print(json.dumps(result), flush=True)

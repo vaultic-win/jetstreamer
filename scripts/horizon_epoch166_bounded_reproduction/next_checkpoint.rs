@@ -1,0 +1,141 @@
+//! Bind the restored Bank and every qualified mount to the successor owner.
+use super::*;
+
+const FIRST_BANK: u64 = 72_004_310;
+const SNAPSHOT: &str = "snapshot-72004310-CSJ8EtuiTMeYbVcQDxvAcwo9Ni3w2i8jfj5x6nyUbW65.tar.zst";
+
+pub(super) fn generation(mut evidence: Value, guard: &Value) -> Result<Value> {
+    let pin = reference(
+        &runtime().join("ADMISSION_INPUTS.json"),
+        env!("HORIZON166_NEXT_ADMISSION_INPUTS_SHA256"),
+    );
+    let prepared = bound(&pin)?;
+    let namespace = bound(&prepared["namespace"])?;
+    let bootstrap = bound(&prepared["bootstrap"])?;
+    let snapshot = Path::new(LANE)
+        .join("bootstrap-from-72004310-20261202-v1")
+        .join(SNAPSHOT);
+    ensure!(
+        prepared["schema"] == "horizon-166-successor-admission-inputs-v1"
+            && prepared["root"] == evidence["successor_root"]
+            && prepared["inputs"] == evidence["input_seal"]
+            && prepared["guard"] == evidence["guard_qualification"]
+            && prepared["append_log"] == evidence["append_log"]
+            && prepared["unit"] == evidence["unit_file"]
+            && prepared["replay_launch_authorized"] == false
+            && namespace["root"] == prepared["root"]
+            && namespace["guard"] == prepared["guard"]
+            && namespace["bootstrap"] == prepared["bootstrap"]
+            && namespace["unit"] == prepared["unit"]
+            && namespace["replay_started"] == false
+            && guard["schema"] == "horizon-166-successor-guard-qualification-v1"
+            && guard["root"] == prepared["root"]
+            && guard["inputs"] == prepared["inputs"]
+            && guard["production_started"] == false
+            && guard["cases"]["exact"]["result"]["validated"] == true
+            && guard["cases"]["exact"]["result"]["unit"] == UNIT,
+        "different prepared successor admission scope"
+    );
+    let booking = bound(&bootstrap["booking"])?;
+    ensure!(
+        bootstrap["schema"] == "horizon-166-generation-bootstrap-restored-v1"
+            && bootstrap["epoch"] == 166
+            && bootstrap["slot"] == FIRST_BANK
+            && bootstrap["path"] == json!(snapshot)
+            && bootstrap["replay_admitted"] == false
+            && booking["source"] == namespace["source"]
+            && booking["archive"]["generation"] == "1634787353829241"
+            && booking["target"] == bootstrap["path"]
+            && token(text(&bootstrap, "invocation")?)
+            && token(text(&namespace["read_only_mounts"], "invocation")?),
+        "different restored successor generation"
+    );
+    let meta = snapshot.symlink_metadata()?;
+    ensure!(
+        snapshot.canonicalize()? == snapshot
+            && meta.is_file()
+            && meta.nlink() == 1
+            && meta.mode() & 0o7777 == 0o600
+            && meta.uid() == 1001
+            && meta.gid() == 1003
+            && snapshot_identity(&meta, &bootstrap["snapshot"]),
+        "restored successor snapshot changed"
+    );
+    evidence["successor_admission_inputs"] = pin;
+    evidence["namespace"] = prepared["namespace"].clone();
+    Ok(evidence)
+}
+
+fn snapshot_identity(meta: &fs::Metadata, snapshot: &Value) -> bool {
+    let mtime_ns = i128::from(meta.mtime()) * 1_000_000_000 + i128::from(meta.mtime_nsec());
+    snapshot["device"] == meta.dev()
+        && snapshot["inode"] == meta.ino()
+        && snapshot["size"] == meta.len()
+        && snapshot["uid"] == meta.uid()
+        && snapshot["mtime_ns"].as_i64().map(i128::from) == Some(mtime_ns)
+}
+
+pub(super) fn check_predecessor(fleet: &Value) -> Result<()> {
+    let old = &fleet["current_private166_write_capture"];
+    let prepared = bound(&reference(
+        &runtime().join("ADMISSION_INPUTS.json"),
+        env!("HORIZON166_NEXT_ADMISSION_INPUTS_SHA256"),
+    ))?;
+    let root = bound(&prepared["root"])?;
+    let terminal = bound(&root["predecessor_terminal"])?;
+    ensure!(
+        fleet["all_active_status_reports_authenticated_readback"] == true
+            && old["phase"] == "drained"
+            && old["actor"]["invocation_id"] == terminal["invocation"]
+            && old["terminal"] == terminal["terminal"]
+            && old["terminal"]["result"] == "7ad2d189f7e94e70a38c781354912448"
+            && old["terminal"]["status"] == "0",
+        "the exact preceding epoch 166 producer has not drained"
+    );
+    Ok(())
+}
+
+pub(super) fn verify_mounts(evidence: &Value, process_root: &Path, mountinfo: &str) -> Result<()> {
+    let namespace = bound(&evidence["namespace"])?;
+    let mounts = namespace["read_only_mounts"]["mounts"]
+        .as_object()
+        .context("missing qualified successor mount names")?;
+    let snapshot = Path::new(ALIAS).join(SNAPSHOT);
+    ensure!(
+        mounts.len() == 8 && mounts.contains_key(snapshot.to_str().context("snapshot path")?),
+        "different successor mount count"
+    );
+    for (target, expected) in mounts {
+        let target = Path::new(target);
+        let relative = target.strip_prefix("/")?;
+        let meta = process_root.join(relative).metadata()?;
+        let found = json!([
+            meta.dev(),
+            meta.ino(),
+            meta.len(),
+            meta.uid(),
+            meta.gid(),
+            meta.mode() & libc::S_IFMT
+        ]);
+        ensure!(
+            *expected == found
+                && mountinfo.lines().any(|line| {
+                    let mut fields = line.split_whitespace();
+                    fields.nth(4) == target.to_str()
+                        && fields
+                            .next()
+                            .is_some_and(|opts| opts.split(',').any(|v| v == "ro"))
+                }),
+            "held successor mount differs from preflight: {}",
+            target.display()
+        );
+    }
+    let prepared = bound(&evidence["successor_admission_inputs"])?;
+    let bootstrap = bound(&prepared["bootstrap"])?;
+    let held = process_root.join(snapshot.strip_prefix("/")?).metadata()?;
+    ensure!(
+        snapshot_identity(&held, &bootstrap["snapshot"]),
+        "held successor snapshot was modified after preflight"
+    );
+    Ok(())
+}

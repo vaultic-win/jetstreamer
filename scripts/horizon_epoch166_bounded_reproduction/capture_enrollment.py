@@ -391,8 +391,13 @@ def stable_cpu_owners(caps, periodic):
     return {unit: value for unit, value in caps.items() if unit not in periodic}
 
 
-def quote(stage_name, operator=None, *, released=False):
+def quote(stage_name, operator=None, *, released=False, successor=None):
     import capture_enrollment_runtime as route
+
+    if successor is not None:
+        need(not released, "the successor has its own retained capture predecessor")
+        route = successor
+    account, producer = route.ACCOUNT, route.UNIT
 
     pair = parents()
     provider, writer = pair
@@ -406,8 +411,14 @@ def quote(stage_name, operator=None, *, released=False):
     actor = evidence = None
     retry = None
     if enrolled:
-        route.OPERATOR = operator
-        if released:
+        if successor is None:
+            route.OPERATOR = operator
+        else:
+            need(route.OPERATOR == operator, "different sealed epoch 166 successor operator")
+        if successor is not None:
+            from next166_enrollment import admission_inputs
+            evidence = admission_inputs(pair, ready, fleet_ref, fleet, operator, route)
+        elif released:
             from released_capture_enrollment import admission_inputs
             retry, evidence = admission_inputs(pair, ready, fleet_ref, fleet, operator)
         else:
@@ -426,10 +437,10 @@ def quote(stage_name, operator=None, *, released=False):
                 vacant = recovery["vacancy"]
             need(ready["epoch166_capture_observer"] == writer_adapter
                  and writer_adapter["sha256"] == provider_adapter["sha256"] == sha256(adapter(operator)).hexdigest()
-                 and vacant and vacant["phase"] == "vacant" and vacant["unit"]["Id"] == UNIT
+                 and vacant and vacant["phase"] == "vacant" and vacant["unit"]["Id"] == producer
                  and vacant["evidence"] == evidence and not vacant["actor"],
                  "capture capacity and cadence have not jointly accepted the vacant route")
-        actor = native(stage_name, fleet_ref)
+        actor = route.native(stage_name, fleet_ref)
     else:
         need(not released, "released retirement is only applicable to an enrolled capture")
     whole, disk = census(pair)
@@ -437,16 +448,18 @@ def quote(stage_name, operator=None, *, released=False):
          "stale native capture roster")
     retained = route.closed170_replay_allocation(whole)
     precharged_ram = retained["previously_charged_ram"] if retained else 0
-    already_booked = ACCOUNT in whole
+    already_booked = account in whole
     if already_booked and not enrolled:
-        vacant = fleet[route.FIELD]
-        booked_owner = whole[ACCOUNT]["owner"]
+        vacant = fleet.get(route.FIELD)
+        if vacant is None and successor is not None:
+            vacant = route.observe(fleet_ref)
+        booked_owner = whole[account]["owner"]
         need(vacant["phase"] == booked_owner["phase"] == "vacant"
              and route.identity(vacant) == route.identity(booked_owner),
              "projection requires the same vacant capture owner in the roster and fleet")
         evidence = vacant["evidence"]
     if enrolled or already_booked:
-        booked = whole[ACCOUNT]
+        booked = whole[account]
         need(booked["owner"]["evidence"] == evidence and not booked["donor_transfer"]
              and booked["owner"]["phase"] == ("vacant" if actor is None else "held")
              and booked["owner"]["actor"] == (None if actor is None else {k: v for k, v in actor.items() if k != "first_guard"}),
@@ -455,18 +468,18 @@ def quote(stage_name, operator=None, *, released=False):
         need(booked["retained_170_replay"] == retained and booked["additional_ram"] == charge["ram"] - precharged_ram,
              "different prepaid capture RAM across providers")
         if actor:
-            _, intent = document(INTENT)
+            _, intent = document(route.INTENT)
             prestart = read(intent["prestart"])
             need((prestart["provider"], prestart["writer"], prestart["fleet"]) == (*pair, fleet_ref)
-                 and prestart["capture_operator"] == operator and prestart[ACCOUNT]["charge"] == charge
+                 and prestart["capture_operator"] == operator and prestart[account]["charge"] == charge
                  and prestart.get("released_retry") == retry
-                 and prestart[ACCOUNT]["retained_170_replay"] == retained
+                 and prestart[account]["retained_170_replay"] == retained
                  and intent["recorded_unix_seconds"] <= time.time() <= prestart["expires_unix_seconds"],
                  "capture crossed its provider, writer or reservation")
     else:
-        vacant = dict(phase="vacant", unit=dict(Id=UNIT), resource_credit_bytes=0)
-        check_population(whole, vacant)
-        charge = amounts(vacant)
+        vacant = dict(phase="vacant", unit=dict(Id=producer), resource_credit_bytes=0)
+        route.check_population(whole, vacant)
+        charge = route.amounts(vacant)
     cpu = cpu_headroom(whole, candidate_unit="capture166-booking", candidate_micros=charge["cpu"])
     periodic = periodic_guards(disk, route.GUARD, stage_name)
     stable_caps = stable_cpu_owners(cpu["native_caps"], periodic)
@@ -474,7 +487,7 @@ def quote(stage_name, operator=None, *, released=False):
         if unit != route.GUARD:
             cpu["guarded_and_prepared_micros"] += guard["quota"] - cpu["native_caps"].get(unit, (0, 0))[1]
     cpu["periodic_guard_bindings"] = periodic
-    observed_cpu = cpu["native_caps"].get(UNIT)
+    observed_cpu = cpu["native_caps"].get(producer)
     need((observed_cpu is not None) == bool(actor), "capture native CPU census disagrees with its gate")
     if observed_cpu:
         need(observed_cpu[1] == route.PRODUCER_CPU, "different capture producer CPU quota")
@@ -490,7 +503,7 @@ def quote(stage_name, operator=None, *, released=False):
                             armed=None if actor is None else actor["armed_floor"],
                             precharged_ram=precharged_ram)
     if enrolled:
-        need(actor == native(stage_name, fleet_ref), "capture owner or first guard changed during pricing")
+        need(actor == route.native(stage_name, fleet_ref), "capture owner or first guard changed during pricing")
     late_caps = stable_cpu_owners(native_limits(), periodic)
     changed = sorted(unit for unit in stable_caps.keys() | late_caps.keys() if stable_caps.get(unit) != late_caps.get(unit))
     need(parents() == pair and latest_fleet() == fleet_ref
@@ -504,8 +517,8 @@ def quote(stage_name, operator=None, *, released=False):
                 capture_operator=operator, phase=stage_name, candidate=actor, protected_raw_floor_bytes=floor,
                 margin=result, fits=min(result.values()) >= 0, resource_credit_bytes=0,
                 replay_launch_authorized=False, recorded_unix_seconds=now, expires_unix_seconds=now + valid_seconds,
-                bookings={"166": dict(run=str(RUN), cap_bytes=CAP, remaining_bytes=CAP, control_bytes=CONTROL)},
-                **{ACCOUNT: dict(evidence=evidence, charge=charge, donor=whole["donor"],
+                bookings={"166": dict(run=str(route.RUN), cap_bytes=CAP, remaining_bytes=CAP, control_bytes=CONTROL)},
+                **{account: dict(evidence=evidence, charge=charge, donor=whole["donor"],
                                  retained_170_replay=retained, additional_ram=charge["ram"] - precharged_ram,
                                  donor_transfer=False, native_162_compute_remains_charged=True)},
                 **({"released_retry": retry} if retry else {}),

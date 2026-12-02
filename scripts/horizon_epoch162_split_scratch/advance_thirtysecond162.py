@@ -16,4 +16,4 @@ if __name__ == "__main__":
     operator = [*PYTHON, str(HERE / "thirtysecond162_operator.py")]
     for action in ("stage-scope", "seal"):
         invoke([*operator, action])
-    advance(name="thirtysecond", base=BASE, previous=PREVIOUS)
+    advance(name="thirtysecond", base=BASE, previous=PREVIOUS, interface_name="INTERFACE_54_V2.json")

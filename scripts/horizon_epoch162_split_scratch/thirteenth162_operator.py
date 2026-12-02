@@ -117,14 +117,18 @@ def check_predecessor():
     return check_members(TWELFTH, INTERFACE, eleventh_interface, "tenth")
 
 
-def operator(interval, interface, sizes, ancestor, sources, action):
+def operator(interval, interface, sizes, ancestor, sources, action, *, generation=1):
     checked = qualify_inputs(interval, interface, sizes)
     prior, scope, proof, members = derive(interval, interface, ancestor, checked["pair"])
+    if generation == 2:
+        need(interval.name == "thirtysecond", "the live inventory operator is scoped to this checkpoint")
+        from live_inventory162 import update_members
+        members = update_members(members)
     if action == "seal":
         return prepare(prior, scope, proof, members, base=replay_root(interval),
                        prior_package=interval.predecessor / "operator-54-v1", interface=interface,
                        unit=scope["unit"], field=f"current_private162_{interval.name}_hourly",
-                       last=interval.last, extra_paths=sources)
+                       last=interval.last, extra_paths=sources, generation=generation)
     need(action == "derive", "unknown operator action")
     return {name: hashlib.sha256(body).hexdigest() for name, body in members.items()}
 

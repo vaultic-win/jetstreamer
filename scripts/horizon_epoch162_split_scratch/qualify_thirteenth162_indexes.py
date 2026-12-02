@@ -63,9 +63,9 @@ def source_revision():
 
 
 def qualify(interval, interface, revision, *, previous_interface=PREVIOUS_INTERFACE,
-            prior_index_sha=PRIOR_INDEX_SHA, program=Path(__file__).resolve(), cpu_quota=CPU):
+            prior_index_sha=PRIOR_INDEX_SHA, program=Path(__file__).resolve(), cpu_quota=CPU, generation=1):
     base = replay_root(interval)
-    package = base / "operator-54-v1"
+    package = base / f"operator-54-v{generation}"
     info = bind(interface)
     prior_pin = dict(path=str(interval.predecessor / "HELD_INDEX_ACCESS.json"), sha256=prior_index_sha)
     prior = bind(prior_pin)
@@ -80,7 +80,7 @@ def qualify(interval, interface, revision, *, previous_interface=PREVIOUS_INTERF
          and prior["interface"] == previous_interface, "different operator, predecessor or native gate")
     layout = SimpleNamespace(**runpy.run_path(str(package / "layout.py")))
     paths = (layout.DATA, layout.RUN, layout.ALLOW.parent)
-    receipt = base / "HELD_INDEX_ACCESS.json"
+    receipt = base / ("HELD_INDEX_ACCESS.json" if generation == 1 else "HELD_INDEX_ACCESS_V2.json")
     stage_api = runpy.run_path(str(COMMON))
     with LOCK.open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
