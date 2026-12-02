@@ -152,7 +152,13 @@ if __name__ == "__main__":
         fcntl.flock(lock, fcntl.LOCK_EX)
         STATE.mkdir(exist_ok=True, mode=0o700)
         stopped = failure()
-        binding = save(STATE / "RECOVERY.json", stopped)
+        recovery = STATE / "RECOVERY.json"
+        if recovery.exists():
+            binding = reference(recovery)
+            need(read(binding) == stopped, "the saved writer failure changed")
+        else:
+            binding = save(recovery, stopped)
+        qualification = STATE / f"QUALIFICATION_{revision}.json"
         old, new, files = derive(revision, stopped, binding)
         members_hash = sha256(json.dumps(member_values(files), sort_keys=True).encode()).hexdigest()
         if args.mode == "fixture":
@@ -161,10 +167,10 @@ if __name__ == "__main__":
             subprocess.run(["mount", "-t", "tmpfs", "-o", "size=96M,noswap,mode=0700", "tmpfs", "/tmp"], check=True)
             overlay(Path("/tmp"), ROOT)
             _, proposal = stage(old, new, files, Path("/tmp") / "staging", stopped)
-            result = save(STATE / "QUALIFICATION.json", dict(source=revision, recovery=binding,
+            result = save(qualification, dict(source=revision, recovery=binding,
                           members_sha256=members_hash, proposal=proposal, production_started=False))
         else:
-            qualified = read(reference(STATE / "QUALIFICATION.json"))
+            qualified = read(reference(qualification))
             need(qualified["source"] == revision and qualified["recovery"] == binding
                  and qualified["members_sha256"] == members_hash, "different isolated writer qualification")
             pin, proposal = stage(old, new, files, STATE / "staging", stopped)
