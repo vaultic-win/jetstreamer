@@ -159,11 +159,11 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         with patch.object(DASHBOARD, "checkpoint_227_verification",
                           side_effect=[{"slot": 98_111_185}]) as sample:
             self.assertEqual(DASHBOARD.live_checkpoint_227_verification(None), {"slot": 98_111_185})
-            sample.assert_called_once_with(DASHBOARD.VERIFY_227_NEXT_STATE, DASHBOARD.VERIFY_227_NEXT_UNIT,
+            sample.assert_called_once_with(DASHBOARD.VERIFY_227_RETRY_STATE, DASHBOARD.VERIFY_227_NEXT_UNIT,
                                            "foundation-epoch227-98111185-private-verifier-launch-v1",
                                            98_111_185, None)
         with patch.object(DASHBOARD, "checkpoint_227_verification",
-                          side_effect=[None, {"slot": 98_103_492}]):
+                          side_effect=[None, None, {"slot": 98_103_492}]):
             self.assertEqual(DASHBOARD.live_checkpoint_227_verification(None), {"slot": 98_103_492})
 
     def test_delivery_estimates_keep_completed_checks_visible_between_counters(self):

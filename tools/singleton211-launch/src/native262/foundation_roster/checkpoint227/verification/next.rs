@@ -11,12 +11,21 @@ pub(in super::super::super) const VERIFY: &str = "--verify227-98111185-run";
 pub(in super::super::super) const RAM: u64 = 8 << 30;
 pub(in super::super::super) const DISK: u64 = 128 << 20;
 
-const STATE: &str = "/var/lib/jetstreamer/horizon227-checkpoint-98111185-private-verification-v1";
-const IMAGE: &str = "/var/lib/jetstreamer/horizon227-98111185-verification-roster-v2/horizon-native262-foundation-roster";
-const PREPARATION: (&str, &str) = (
-    "/var/lib/jetstreamer/horizon227-checkpoint-98111185-private-overlap-tools-v1/preparation.json",
-    "ffd3ca5d314492049c7774e15aba914980c543af0d833e30b8acfbc07cb7feed",
-);
+const ORIGINAL_STATE: &str =
+    "/var/lib/jetstreamer/horizon227-checkpoint-98111185-private-verification-v1";
+const RETRY_PREPARATION_SHA: Option<&str> =
+    option_env!("JETSTREAMER_EPOCH227_98111185_RETRY_PREPARATION_SHA256");
+const STATE: &str = if RETRY_PREPARATION_SHA.is_some() {
+    "/var/lib/jetstreamer/horizon227-checkpoint-98111185-private-verification-v2"
+} else {
+    ORIGINAL_STATE
+};
+const IMAGE: &str = if RETRY_PREPARATION_SHA.is_some() {
+    "/var/lib/jetstreamer/horizon227-98111185-verification-roster-v3/horizon-native262-foundation-roster"
+} else {
+    "/var/lib/jetstreamer/horizon227-98111185-verification-roster-v2/horizon-native262-foundation-roster"
+};
+const FAILED_INVOCATION: &str = "4bcdf404c72a4398b4842364beef47cd";
 const LAUNCH: &str = "c509c23e22f09e1afd1e572600b2982abb36849306c49c115f3904857276ddfd";
 const REPLAY: &str = "6cb53bb58a0449b2812ada8709d25689";
 const POSITIONS: u64 = NEXT.last - FIRST_ARCHIVE + 1;
@@ -31,6 +40,59 @@ fn launch_ref() -> Bound {
 fn archive_identity(archive: &Bound) -> Result<Value> {
     let path = Path::new(NEXT.run_root).join("output/epoch-227-through-98111185.jet");
     archive_identity_in(archive, &path, 16 << 30)
+}
+
+fn retained_poh(n: &mut Native, terminal: &Bound, archive: &Bound, stamp: &Value) -> Result<Bound> {
+    let state = Path::new(ORIGINAL_STATE);
+    let plan = Bound::new(
+        state.join("admission.json"),
+        "02af096d2b7cbd8fa14e1ccc8678ead4f3274167544df274de4df9fda505da1d",
+    );
+    let launch = Bound::new(
+        state.join("launch.json"),
+        "3d003cb5ee1e3ea7c4492fdf65fb0d531f09db668fe9abd2e9fd30c4329cf5dd",
+    )
+    .sealed()?;
+    let fit = binding(&plan.sealed()?["roster"])?.sealed()?;
+    let original = &fit[QUOTE];
+    ensure!(
+        launch["admission"] == json!(plan)
+            && launch["owner"]["InvocationID"] == FAILED_INVOCATION
+            && launch["owner"]["Id"] == UNIT
+            && original["terminal"] == json!(terminal)
+            && original["archive"] == json!(archive)
+            && original["archive_identity"] == *stamp,
+        "epoch 227 retained PoH is outside the original admitted archive scope"
+    );
+    let exit = n.run(
+        "/usr/bin/journalctl",
+        &[
+            "-b",
+            "--no-pager",
+            "-o",
+            "json",
+            "_PID=1",
+            "_UID=0",
+            &format!("UNIT={UNIT}"),
+            &format!("INVOCATION_ID={FAILED_INVOCATION}"),
+            "MESSAGE_ID=98e322203f7a4ed290d09fe03c09fe15",
+        ],
+    )?;
+    let exit: Value =
+        serde_json::from_slice(&exit).context("epoch 227 overlap failure PID 1 exit")?;
+    ensure!(
+        exit["UNIT"] == UNIT
+            && exit["INVOCATION_ID"] == FAILED_INVOCATION
+            && exit["EXIT_CODE"] == "exited"
+            && exit["EXIT_STATUS"] == "1",
+        "epoch 227 retained overlap failure has a different PID 1 exit"
+    );
+    let poh = Bound::new(
+        state.join("full-poh.log"),
+        "2318cad5b456d2c92e2e17e80863f18c71c66a667cc5966b27d0b27cdf798c7a",
+    );
+    poh.artifact()?;
+    Ok(poh)
 }
 
 pub(in super::super::super) fn prepare(n: &mut Native) -> Result<Value> {
@@ -76,7 +138,16 @@ pub(in super::super::super) fn prepare(n: &mut Native) -> Result<Value> {
                 .any(|line| serde_json::from_slice::<Value>(line).is_ok_and(|row| row == event)),
         "epoch 227 next replay PID 1 evidence differs"
     );
-    let preparation = Bound::new(PREPARATION.0, PREPARATION.1);
+    let preparation = match RETRY_PREPARATION_SHA {
+        Some(sha) => Bound::new(
+            "/var/lib/jetstreamer/horizon227-checkpoint-98111185-private-overlap-tools-v2/preparation.json",
+            sha,
+        ),
+        None => Bound::new(
+            "/var/lib/jetstreamer/horizon227-checkpoint-98111185-private-overlap-tools-v1/preparation.json",
+            "ffd3ca5d314492049c7774e15aba914980c543af0d833e30b8acfbc07cb7feed",
+        ),
+    };
     let prepared = preparation.sealed()?;
     let predecessor = binding(&prepared["predecessor"])?;
     require_completed(n, &predecessor)?;
@@ -98,12 +169,23 @@ pub(in super::super::super) fn prepare(n: &mut Native) -> Result<Value> {
     reader.artifact()?;
     let archive = binding(&result["private_output"])?;
     let stamp = archive_identity(&archive)?;
-    Ok(json!({
+    let mut scope = json!({
         "unit":UNIT,"replay_launch":launch_ref(),"terminal":terminal,"archive":archive,
         "archive_identity":stamp,"reader":reader,"comparator":compare,"image":image,
         "preparation":preparation,"positions":POSITIONS,"shared_positions":SHARED,
         "archive_copy_bytes":0,"publication_authorized":false
-    }))
+    });
+    if RETRY_PREPARATION_SHA.is_some() {
+        let poh = retained_poh(n, &terminal, &archive, &stamp)?;
+        ensure!(
+            prepared["schema"]
+                == "foundation-epoch227-98111185-private-overlap-retry-preparation-v2"
+                && prepared["retained_full_poh"] == json!(poh),
+            "epoch 227 retry preparation differs from its retained PoH"
+        );
+        scope["retained_full_poh"] = json!(poh);
+    }
+    Ok(scope)
 }
 
 fn checked_admission(reference: &Bound) -> Result<Value> {
@@ -286,23 +368,32 @@ pub(in super::super::super) fn execute(sha: &str) -> Result<Value> {
         archive_identity(&archive)? == scope["archive_identity"],
         "epoch 227 archive changed"
     );
-    let full = step(
-        state,
-        "full-poh.log",
-        &binding(&scope["reader"])?,
-        &[
-            archive.path.to_str().context("archive path")?,
-            "--full",
-            "--anchor",
-            &(FIRST_ARCHIVE - 1).to_string(),
-            ANCHOR,
-            "--expected-terminal",
-            &NEXT.last.to_string(),
-            NEXT.blockhash,
-            "--threads",
-            "2",
-        ],
-    )?;
+    let full = if RETRY_PREPARATION_SHA.is_some() {
+        let full = binding(&scope["retained_full_poh"])?;
+        ensure!(
+            full.path == Path::new(ORIGINAL_STATE).join("full-poh.log"),
+            "foreign retained epoch 227 full PoH"
+        );
+        full
+    } else {
+        step(
+            state,
+            "full-poh.log",
+            &binding(&scope["reader"])?,
+            &[
+                archive.path.to_str().context("archive path")?,
+                "--full",
+                "--anchor",
+                &(FIRST_ARCHIVE - 1).to_string(),
+                ANCHOR,
+                "--expected-terminal",
+                &NEXT.last.to_string(),
+                NEXT.blockhash,
+                "--threads",
+                "2",
+            ],
+        )?
+    };
     let log = String::from_utf8(full.bytes(true)?)?;
     ensure!(
         log.lines()

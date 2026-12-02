@@ -32,9 +32,12 @@ SPLIT_227_SCOPE = Path("/var/lib/jetstreamer/horizon227-split-production-v1/appe
 VERIFY_227_STATE = Path("/var/lib/jetstreamer/horizon227-checkpoint-98103492-repair-private-verification-v1")
 VERIFY_227_UNIT = "foundation-227-repair-checkpoint-verification-v1.service"
 VERIFY_227_NEXT_STATE = Path("/var/lib/jetstreamer/horizon227-checkpoint-98111185-private-verification-v1")
+VERIFY_227_RETRY_STATE = Path("/var/lib/jetstreamer/horizon227-checkpoint-98111185-private-verification-v2")
 VERIFY_227_NEXT_UNIT = "foundation-227-98111185-checkpoint-verification-v1.service"
 DELIVERY_271_STATE = Path("/var/lib/jetstreamer/horizon271-current-reader-delivery-v1")
 DELIVERY_271_UNIT = "horizon-upload-271-current-reader-v1.service"
+EXTRACTION_271_STATE = Path("/var/lib/jetstreamer/horizon271-extraction-production-v1")
+EXTRACTION_271_UNIT = "foundation-271-private-prefix-extraction-v1.service"
 VERIFY_227_PRIOR = {
     "path": "/var/lib/jetstreamer/horizon227-checkpoint-98095759-private-verification-v1/verification.json",
     "sha256": "735776c546139c0d0dbd068cb89a11a0f1a232a27d5836e82fce7262564bd566",
@@ -401,6 +404,8 @@ def local_poh_progress(epoch, header, lines, bounds=None):
 
 def live_checkpoint_227_verification(eta):
     routes = (
+        (VERIFY_227_RETRY_STATE, VERIFY_227_NEXT_UNIT, "foundation-epoch227-98111185-private-verifier-launch-v1",
+         98_111_185),
         (VERIFY_227_NEXT_STATE, VERIFY_227_NEXT_UNIT, "foundation-epoch227-98111185-private-verifier-launch-v1",
          98_111_185),
         (VERIFY_227_STATE, VERIFY_227_UNIT, "foundation-epoch227-repair-verification-launch-v1", 98_103_492),
@@ -725,6 +730,52 @@ def live_271_delivery(eta):
     return live_readback(claim | {"expected_invocation_id": claim["invocation_id"], "live": True}, eta)
 
 
+def live_271_extraction():
+    path = EXTRACTION_271_STATE / "launch.json"
+    if not path.is_file():
+        return None
+    info = path.lstat()
+    if info.st_uid != 0 or info.st_mode & 0o222 or path.resolve() != path:
+        return None
+    launch = read(path)
+    if (launch.get("schema") != "foundation-epoch271-extraction-launch-v1"
+            or launch.get("publication_authorized") is not False
+            or launch["owner"]["Id"] != EXTRACTION_271_UNIT
+            or not (process := live_owner(launch))):
+        return None
+    roster = bound(launch["roster"])
+    scope = roster["epoch271_extraction_quote"]
+    if (scope["unit"] != EXTRACTION_271_UNIT or not roster["capacity"]["fits"]
+            or scope["publication_authorized"] is not False
+            or not Path(scope["extractor"]["path"]).samefile(process / "exe")):
+        return None
+    command = b"\0".join(os.fsencode(arg) for arg in scope["argv"]) + b"\0"
+    if (process / "cmdline").read_bytes() != command:
+        return None
+
+    def cpu_ticks():
+        fields = (process / "stat").read_text().rsplit(")", 1)[1].split()
+        return int(fields[11]) + int(fields[12])
+
+    start_ticks = cpu_ticks()
+    cursor = archive_cursor_progress(process, scope["archive"]["identity"])
+    if cursor is None:
+        time.sleep(1)
+    cpu_delta = max(0, cpu_ticks() - start_ticks)
+    if live_owner(launch) != process or (process / "cmdline").read_bytes() != command:
+        return None
+    done, total, advance = cursor or (None, None, 0)
+    row = verification_lane(271, "Archive extraction", scope["last_slot"], done, total,
+                            advance or cpu_delta, launch, datetime.now(UTC), None)
+    row["epoch_progress"] = {"replay": {"completed": 1, "total": 1}}
+    if advance:
+        row["attention"] = f"Sealed input read cursor advanced {advance:,} bytes."
+    elif cpu_delta:
+        seconds = cpu_delta / os.sysconf("SC_CLK_TCK")
+        row["attention"] = f"The extractor used {seconds:.2f} CPU seconds between checks."
+    return row
+
+
 def overlap_cursor(process, archives):
     for entry in (process / "fd").iterdir():
         try:
@@ -856,7 +907,7 @@ def lane_rows(fleet, observer, sample, forecasts):
             rows.append(lane)
     if not any(lane["epoch"] == 271 for lane in rows):
         try:
-            lane = live_271_delivery(etas.get(271))
+            lane = live_271_delivery(etas.get(271)) or live_271_extraction()
         except (OSError, subprocess.SubprocessError, ValueError, KeyError):
             lane = None
         if lane is not None:
