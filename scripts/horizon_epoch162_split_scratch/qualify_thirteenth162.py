@@ -73,8 +73,14 @@ def prices(model, issuer, incumbent169, c):
     def ready_pairs(rows):
         return [(row["epoch"],row["archive_length"],row["sidecar_sha256"])
                 for row in rows if row["state"] == "ready-pair"]
-    checks["exact_native_guard_floor"] = (native["guard"]["validated"] and
-        plan["minimum_free_bytes"] == price["guard_floor"] and ready_pairs(plan_rows) == ready_pairs(live_rows))
+    guard_check = dict(plan=native["guard_plan"], separate_native_fixture=True)
+    if c.package.name == "operator-54-v2":
+        from live_inventory162 import qualify_current_plan
+        guard_check = qualify_current_plan(c, price, model, native, plan)
+        checks["exact_native_guard_floor"] = True
+    else:
+        checks["exact_native_guard_floor"] = (native["guard"]["validated"] and
+            plan["minimum_free_bytes"] == price["guard_floor"] and ready_pairs(plan_rows) == ready_pairs(live_rows))
     folder = c.package
     launcher = runpy.run_path(str(folder / "launch.py"))
     confirm = runpy.run_path(str(folder / "fifth162_gate_census.py"))["current_release"]
@@ -82,7 +88,7 @@ def prices(model, issuer, incumbent169, c):
     checks["current_169_borrower"] = True
     failed = [name for name, passed in checks.items() if not passed]
     need(not failed, "incomplete checkpoint refusal or native checks: " + ", ".join(failed))
-    return price, price, dict(plan=native["guard_plan"], separate_native_fixture=True), checks
+    return price, price, guard_check, checks
 
 
 def publisher_account(directory, allocation, owner):

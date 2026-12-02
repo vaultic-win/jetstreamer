@@ -14,7 +14,7 @@ import thirtysecond162_inputs as inputs
 import thirtysecond162_native as native
 import thirtyfirst162_operator as predecessor
 
-SOURCES = (*predecessor.SOURCES, "thirtysecond162_read.py", "thirtysecond162_inputs.py",
+SOURCES = (*predecessor.SOURCES, "live_inventory162.py", "thirtysecond162_read.py", "thirtysecond162_inputs.py",
            "thirtysecond162_operator.py", "thirtysecond162_native.py")
 
 
@@ -33,7 +33,7 @@ def run(action):
         if action == "stage-scope":
             return stage_scope(qualified, interval, inputs.INTERFACE)
         return dict(pair=qualified["pair_pin"], inputs=qualified["inputs"], positions=qualified["pair"]["positions"])
-    return shared.operator(interval, inputs.INTERFACE, inputs.SIZES, "thirtieth", SOURCES, action)
+    return shared.operator(interval, inputs.INTERFACE, inputs.SIZES, "thirtieth", SOURCES, action, generation=2)
 
 
 if __name__ == "__main__":

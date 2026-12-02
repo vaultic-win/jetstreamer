@@ -11,11 +11,11 @@ from eleventh162_scope import replay_name
 
 
 class Registration:
-    def __init__(self, name, previous, ancestor, interface, indexes, prior, interval):
+    def __init__(self, name, previous, ancestor, interface, indexes, prior, interval, *, generation=1):
         self.name, self.previous, self.ancestor = name, previous, ancestor
         self.interface, self.indexes, self.prior_interface = interface, indexes, prior
         self.base = Path(interface["path"]).parent
-        self.package = self.base / "operator-54-v1"
+        self.package = self.base / f"operator-54-v{generation}"
         self.scope = reference(self.base / "SCOPE_54.json")
         self.info, self.old, projection = map(bind, (interface, prior, indexes))
         self.unit = self.info["unit"]
@@ -24,8 +24,9 @@ class Registration:
         self.boot = self.start - 1
         self.old_start, self.old_last = self.old["first_slot"], self.old["last_slot"]
         self.prior_root = Path(prior["path"]).parent
-        need(interface["path"] == str(self.base / "INTERFACE_54.json")
-             and indexes["path"] == str(self.base / "HELD_INDEX_ACCESS.json")
+        suffix = "" if generation == 1 else "_V2"
+        need(interface["path"] == str(self.base / f"INTERFACE_54{suffix}.json")
+             and indexes["path"] == str(self.base / f"HELD_INDEX_ACCESS{suffix}.json")
              and self.unit == f"horizon-qualify-{replay_name(name).removeprefix('epoch')}.service"
              and self.info["field"] == f"current_private162_{name}_hourly"
              and self.old["field"] == f"current_private162_{previous}_hourly"
@@ -302,8 +303,9 @@ def thirtysecond(interface_sha, index_sha):
     interval = following_interval()
     base = replay_root(interval)
     return Registration("thirtysecond", "thirtyfirst", "thirtieth",
-                        dict(path=str(base / "INTERFACE_54.json"), sha256=interface_sha),
-                        dict(path=str(base / "HELD_INDEX_ACCESS.json"), sha256=index_sha), INTERFACE, interval)
+                        dict(path=str(base / "INTERFACE_54_V2.json"), sha256=interface_sha),
+                        dict(path=str(base / "HELD_INDEX_ACCESS_V2.json"), sha256=index_sha),
+                        INTERFACE, interval, generation=2)
 
 
 REGISTRATIONS = {

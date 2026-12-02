@@ -107,13 +107,14 @@ def merged_source(extra_paths=()):
 
 
 def prepare(prior, scope, proof, members, *, base=BASE, prior_package=PRIOR_PACKAGE, interface=INTERFACE,
-            unit=UNIT, field=FIELD, last=LAST, extra_paths=()):
+            unit=UNIT, field=FIELD, last=LAST, extra_paths=(), generation=1):
     revision = merged_source(extra_paths)
-    pkg = base / "operator-54-v1"
+    need(generation in (1, 2), "unknown operator generation")
+    pkg = base / f"operator-54-v{generation}"
     scope_path = base / "SCOPE_54.json"
     static = base / "static-proof-v1/NATIVE_GUARD_VALIDATED.json"
     save = runpy.run_path(str(prior_package / "layout.py"))["save"]
-    stage = base / "operator-source-v1"
+    stage = base / f"operator-source-v{generation}"
     stage.mkdir(mode=0o700, exist_ok=True)
     for name, body in members.items():
         save(stage / name, body)
@@ -134,7 +135,8 @@ def prepare(prior, scope, proof, members, *, base=BASE, prior_package=PRIOR_PACK
          and status["FIELD"] == field and terminal["TARGET"] == last
          and terminal["WITNESS"] == Path(scope["terminal"]["terminal_witness"]["path"]),
          "different checkpoint producer, guard, observation or terminal route")
-    return save(base / "INTERFACE_54.json", dict(
+    interface_name = "INTERFACE_54.json" if generation == 1 else "INTERFACE_54_V2.json"
+    return save(base / interface_name, dict(
         operator_revision=revision, provider=deployed, scope=reference(scope_path), reader=reference(pkg / "status162.py"),
         unit=unit, field=field, first_slot=scope["first_slot"], last_slot=scope["last_slot"],
         previous=scope["previous"], previous_interface=interface, previous_held=scope["previous_held"],
