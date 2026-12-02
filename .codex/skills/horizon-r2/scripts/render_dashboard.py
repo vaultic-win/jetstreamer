@@ -194,10 +194,21 @@ def estimated_replay_position(lane, sample):
         return None
     terminal = lane.get("progress_last")
     if (lane.get("work") in ("Interval replay", "Full epoch replay")
-            and type(terminal) is int and terminal >= first
-            and (elapsed := timed_phase_fraction(lane, sample)) is not None):
-        slot = first - 1 + int(elapsed * (terminal - first + 1))
-        return slot, "Estimated within the admitted bounds from the observed replay start and planned duration"
+            and type(terminal) is int and terminal >= first):
+        positions = terminal - first + 1
+        if (elapsed := timed_phase_fraction(lane, sample)) is not None:
+            slot = first - 1 + int(elapsed * positions)
+            return slot, "Estimated within the admitted bounds from the observed replay start and planned duration"
+        if lane.get("started_at") and not lane.get("phase_expected_seconds"):
+            baseline = (lane.get("epoch_progress") or {}).get("typical_total_seconds")
+            comparable = type(baseline) is int and baseline > 0
+            if not comparable:
+                baseline = PLANNING_SECONDS_PER_EPOCH
+            cutoff = phase_cutoff(lane, sample)
+            seconds = max(0, int((cutoff - stamp(lane["started_at"])).total_seconds()))
+            done = min(99 * positions // 100, seconds * 432_000 * 10 // (9 * baseline))
+            source = "comparable epoch duration" if comparable else "72-hour epoch planning baseline"
+            return first - 1 + done, f"Estimated within the admitted bounds from run time and the {source}"
     return first - 1, "Estimated from the admitted replay start"
 
 
@@ -209,10 +220,16 @@ def estimate_phase(lane, name, sample):
     if name == "replay":
         slot = lane.get("slot")
         basis = "Replay estimated from the last recorded slot position in the epoch"
-        if type(slot) is not int and (estimate := estimated_replay_position(lane, sample)) is not None:
-            slot, source = estimate
-            basis = ("Replay estimated from the bootstrap position without measured slot advance"
-                     if slot == lane["progress_first"] - 1 else f"Replay {source.lower()}")
+        if type(slot) is not int:
+            estimate = estimated_replay_position(lane, sample)
+            retained = lane.get("retained_replay_slot")
+            if type(retained) is int and (estimate is None or retained > estimate[0]):
+                slot = retained
+                basis = "Replay estimated from the previously recorded slot position"
+            elif estimate is not None:
+                slot, source = estimate
+                basis = ("Replay estimated from the bootstrap position without measured slot advance"
+                         if source == "Estimated from the admitted replay start" else f"Replay {source.lower()}")
         if type(slot) is int:
             # Solana warmup was over before the ranges on these dashboards.
             first = lane["epoch"] * 432_000
@@ -695,6 +712,8 @@ def render(data):
             # Retained coverage can inform a new invocation's estimate while
             # its current counters are missing. Its runtime and badge are live.
             lane = lane | {"epoch_progress": forecast["epoch_progress"]}
+        if lane.get("slot") is None and type(forecast.get("slot")) is int:
+            lane = lane | {"retained_replay_slot": forecast["slot"]}
         landing, basis = lane_eta(lane, sample, forecast)
         forecasts[epoch] = lane | {"eta": landing.isoformat(), "eta_basis": basis}
         status = lane_status(lane)

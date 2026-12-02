@@ -1,6 +1,6 @@
 import importlib.util
 import json
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -116,6 +116,16 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.assertEqual((reading["work"], reading["state"], reading["verification_delta"]),
                          ("Local archive verification", "Progressing", 10))
         self.assertFalse(reading["executing_replay"])
+        late_eta = (self.sample + timedelta(days=30)).isoformat()
+        started = datetime.now(UTC) - timedelta(minutes=10)
+        with patch.object(DASHBOARD, "live_owner", return_value=self.root), \
+                patch.object(DASHBOARD, "run_start", return_value=started), \
+                patch.object(DASHBOARD, "local_archive_progress", return_value=(40, 100, 10)):
+            reading = DASHBOARD.live_readback(active, late_eta)
+        observed = datetime.fromisoformat(reading["phase_observed_at"])
+        remaining = datetime.fromisoformat(reading["eta"]) - observed
+        self.assertEqual(remaining, timedelta(hours=8, seconds=reading["phase_age_seconds"] * 60 // 40))
+        self.assertIn("local archive cursor", reading["eta_basis"])
 
     def test_local_poh_counter_requires_active_matching_epoch_log(self):
         header = b"full PoH verify: epoch=258 slot_start=111456000 slot_count=432000 buckets=3375 threads=8\n"
@@ -292,12 +302,13 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
             lane = DASHBOARD.live_readback(active, old_eta)
         self.assertEqual((lane["state"], lane["verification_delta"]), ("Stalled", 0))
         landing, basis = RENDERER.lane_eta(lane, self.sample, {"eta": old_eta})
-        self.assertEqual(landing.isoformat(), "2026-11-30T16:00:00.123000+00:00")
+        self.assertEqual(landing.isoformat(), "2026-11-30T16:55:11.123000+00:00")
         self.assertIn("Planning estimate from public playback start", basis)
-        html = RENDERER.lane_card(lane, self.sample)
-        self.assertIn("<span>Verification</span><span>≈82.2%</span>", html)
+        halfway = landing - timedelta(seconds=lane["phase_expected_seconds"] / 2)
+        html = RENDERER.lane_card(lane, halfway)
+        self.assertIn("<span>Verification</span><span>≈87.5%</span>", html)
         self.assertIn("Current check estimated from its observed start and planned duration", html)
-        later = self.sample + timedelta(hours=1)
+        later = landing + timedelta(seconds=1)
         html = RENDERER.lane_card(lane, later)
         self.assertIn("<span>Verification</span><span>≈99.8%</span>", html)
         self.assertIn('class="state stalled">Stalled', html)
@@ -679,6 +690,40 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.assertIn("<span>Epoch progress</span><span>≈45%</span>", html)
         self.assertIn("0 / 1", html)
         self.assertNotIn("Slots advanced this sample", html)
+
+    def test_successor_uses_retained_slot_for_coverage_without_crediting_advance(self):
+        first = 271 * 432_000
+        lane = {"epoch": 271, "work": "Interval replay", "state": "Stalled", "slot": None,
+                "progress_first": first + 108_000, "progress_last": first + 119_999,
+                "started_at": (self.sample - timedelta(minutes=5)).isoformat()}
+        fraction, basis = RENDERER.overall_progress(lane, self.sample)
+        self.assertGreater(fraction, 0.225)
+        self.assertIn("72-hour epoch planning baseline", basis)
+        self.assertLess(RENDERER.estimated_replay_position(lane, self.sample + timedelta(days=1))[0],
+                        lane["progress_last"])
+        html = RENDERER.render({
+            "host": "Example", "first_epoch": 271, "last_epoch": 271, "expected_lanes": 1,
+            "sampled_at": self.sample.isoformat(), "r2_pairs": [], "lanes": [lane],
+            "forecast_epochs": [{"epoch": 271, "eta": None, "slot": first + 215_999}],
+            "disk": {"used": 1, "available": 1, "reserved": 0},
+        })
+        self.assertIn("≈45% overall", html)
+        self.assertIn("<span>Epoch progress</span><span>≈45%</span>", html)
+        self.assertIn("0 / 1", html)
+        self.assertIn('class="state stalled">Stalled', html)
+        self.assertNotIn("Slots advanced this sample", html)
+
+    def test_projection_retains_only_slots_for_still_tracked_epochs(self):
+        first = 271 * 432_000
+        data = {"first_epoch": 270, "last_epoch": 272, "forecast_epochs": [],
+                "lanes": [{"epoch": 271, "slot": None}]}
+        previous = data | {
+            "forecast_epochs": [{"epoch": 271, "slot": first + 199}],
+            "lanes": [{"epoch": 270, "slot": first - 1}, {"epoch": 271, "slot": first + 99}],
+        }
+        DASHBOARD.retain_replay_estimates(data, previous)
+        self.assertEqual(data["forecast_epochs"], [{"epoch": 271, "eta": None, "slot": first + 199}])
+        self.assertIsNone(data["lanes"][0]["slot"])
 
     def test_forecast_between_invocations_gets_a_current_estimate(self):
         due = self.sample.isoformat()

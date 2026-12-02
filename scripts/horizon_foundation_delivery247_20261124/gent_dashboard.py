@@ -38,6 +38,8 @@ DELIVERY_271_STATE = Path("/var/lib/jetstreamer/horizon271-current-reader-delive
 DELIVERY_271_UNIT = "horizon-upload-271-current-reader-v1.service"
 EXTRACTION_271_STATE = Path("/var/lib/jetstreamer/horizon271-extraction-production-v1")
 EXTRACTION_271_UNIT = "foundation-271-private-prefix-extraction-v1.service"
+# The eight-thread epoch 258 playback, plus final publication allowance.
+PUBLIC_PLAYBACK_AND_PUBLICATION_SECONDS = 6_311 + 600
 VERIFY_227_PRIOR = {
     "path": "/var/lib/jetstreamer/horizon227-checkpoint-98095759-private-verification-v1/verification.json",
     "sha256": "735776c546139c0d0dbd068cb89a11a0f1a232a27d5836e82fce7262564bd566",
@@ -586,7 +588,8 @@ def playback_lane(epoch, label, replay_end, done, total, launch, process, start,
                             read_bytes or cpu_ticks, launch, now, eta)
     if started:
         row.update(phase_started_at=start.isoformat(),
-                   phase_expected_seconds=7200 if label == "Local archive playback" else 3600)
+                   phase_expected_seconds=(7200 if label == "Local archive playback"
+                                           else PUBLIC_PLAYBACK_AND_PUBLICATION_SECONDS))
         if read_bytes > 0:
             row["verification_delta_unit"] = "read_bytes"
             row["attention"] = f"Playback read {read_bytes:,} bytes between checks. Decoded coverage is estimated."
@@ -654,7 +657,7 @@ def live_readback(active, eta):
                 end_ms = uploads[-1].get("elapsed_millis")
                 if type(start_ms) is int and type(end_ms) is int and 0 <= start_ms < end_ms:
                     # Use the measured eight-thread epoch 258 readback and playback as a baseline.
-                    after_upload = total * 15_027 // 190_188_440_881 + 6_311 + 600
+                    after_upload = total * 15_027 // 190_188_440_881 + PUBLIC_PLAYBACK_AND_PUBLICATION_SECONDS
                     remaining = (total - done) * (end_ms - start_ms) // (1000 * delta)
                     row.update(eta=None, estimated_remaining_seconds=remaining + after_upload)
         elif poh:
@@ -670,6 +673,13 @@ def live_readback(active, eta):
             label = "Local archive verification" if progress else "Archive delivery"
             row = verification_lane(epoch, label, replay_end, *(progress or (None, None, 0)),
                                     launch, datetime.now(UTC), eta)
+            if progress and (age := row.get("phase_age_seconds", 0)) > 0:
+                done, total, delta = progress
+                if done > 0 and delta > 0:
+                    remaining = age * (total - done) // done + 8 * 3600
+                    observed = datetime.fromisoformat(row["phase_observed_at"])
+                    row.update(eta=(observed + timedelta(seconds=remaining)).isoformat(),
+                               eta_basis="Estimated from the local archive cursor and elapsed run time, plus eight hours for remaining verification and delivery")
         row["epoch_progress"] = {"replay": {"completed": 1, "total": 1}}
         return row if live_owner(launch) is not None else None
     current_at, current = marks[-1]
@@ -1041,6 +1051,24 @@ def publish(document, fleet_sha):
     return current
 
 
+def retain_replay_estimates(data, previous):
+    """Keep the last recorded slot available to estimates across a worker handoff."""
+    first, last = data["first_epoch"], data["last_epoch"]
+    if (previous["first_epoch"], previous["last_epoch"]) != (first, last):
+        return
+    slots = {}
+    for row in [*previous["forecast_epochs"], *previous["lanes"]]:
+        epoch = row["epoch"]
+        slot = row.get("slot")
+        if first <= epoch <= last and type(slot) is int and epoch * 432_000 - 1 <= slot < (epoch + 1) * 432_000:
+            slots[epoch] = max(slot, slots.get(epoch, slot))
+    forecasts = {row["epoch"]: row for row in data["forecast_epochs"]}
+    for epoch in forecasts.keys() | {row["epoch"] for row in data["lanes"]}:
+        if epoch in slots:
+            forecasts.setdefault(epoch, {"epoch": epoch, "eta": None})["slot"] = slots[epoch]
+    data["forecast_epochs"] = sorted(forecasts.values(), key=lambda row: row["epoch"])
+
+
 def publish_latest(*, refresh_render=False):
     with (PUBLISHER_STATE / "publish.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -1066,6 +1094,11 @@ def publish_latest(*, refresh_render=False):
                 data.update(lane_target(fleet))
             else:
                 data = project(fleet, observer, inventory, list_objects(), completion["statuses"])
+            previous = max((path for path in PUBLISHER_STATE.glob("20??????T??????Z")
+                            if path.name < destination.name and (path / "receipt.json").is_file()),
+                           default=None)
+            if previous is not None:
+                retain_replay_estimates(data, read(previous / "accepted-dashboard.json"))
             raw = json.dumps(data, indent=2).encode("utf-8")
             document = subprocess.check_output([sys.executable, "-B", str(RENDERER)], input=raw, timeout=15)
             write_atomic(destination / "accepted-dashboard.json", raw)

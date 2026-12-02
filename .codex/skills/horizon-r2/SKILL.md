@@ -292,8 +292,10 @@ Use red **Stalled** for a pending prerequisite or a check without evidence of ad
 yellow **Repairing** while development is underway to resume. Count only replay with measured
 slot advance toward Active lanes. Give every tracked epoch a refreshed, labeled best guess
 for progress and verified landing time at each sample, including during stalls and repairs.
-Use the latest counters, comparable run, or planning baseline. For a phase with a known
-start and no coverage counter, use its observed start and expected duration.
+Use the latest counters or retained coverage, then use comparable timing or the planning
+baseline to fill gaps. For a phase with a known start and no coverage counter, estimate
+from its elapsed time within the admitted scope. Keep the estimate current while
+investigating missing activity evidence.
 Display times in New York local time with AM/PM. The [publishing procedure](references/dashboard-status.md#per-server-gent-dashboard)
 covers the collector inputs, first publication, unattended updates, readback and Refresh.
 

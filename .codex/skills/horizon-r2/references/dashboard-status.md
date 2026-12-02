@@ -126,6 +126,8 @@ from the same filesystem observation. Publish the document rendered from the ser
   the new lane's progress until current coverage is available. The new lane's badge,
   slot advance and runtime still come from its own invocation. For a running singleton
   cohort with no marker yet, use its accepted command to identify the epoch bounds.
+  Carry the last accepted replay slot position forward in the forecast when that is the
+  only retained progress evidence. Use it to estimate epoch coverage between invocations.
   When a tracked epoch's forecast is missing
   or its estimated landing time has elapsed, recalculate from the best available
   evidence. Between invocations, use retained coverage and time accounting from its
@@ -133,8 +135,10 @@ from the same filesystem observation. Publish the document rendered from the ser
   to decide whether the estimate has elapsed and to date a replacement estimate.
   Keep the estimate separate from the evidence for the badge. When the current slot is missing,
   estimate the position within the admitted replay bounds from the observed phase start and
-  expected duration. Use the bootstrap position when phase timing is unavailable, and omit the
-  slot row when even the admitted start is unknown. Label the source of any approximate slot.
+  expected duration. With an observed producer start but no phase duration, use the comparable
+  epoch duration or the 72-hour baseline to estimate replay pace. Cap that estimate below
+  the admitted terminal. Use the bootstrap position when timing is unavailable. Omit the slot
+  row when the admitted start is unknown. Label the source of any approximate slot.
   Include running verification and
   readback with comparable counters and their observation time when it differs from the fleet
   sample. Estimate the range finish from the latest sample and remaining verified inventory.
