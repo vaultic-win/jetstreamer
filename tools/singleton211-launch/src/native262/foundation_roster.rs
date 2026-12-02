@@ -5231,6 +5231,7 @@ pub fn run() -> Result<()> {
                         | "--delivery258-quote"
                         | "--delivery258-recovery-quote"
                         | "--delivery258-current-recovery-quote"
+                        | "--delivery258-retained-recovery-quote"
                         | "--replay296-quote"
                         | "--focused230-quote"
                         | "--hourly230-quote"
@@ -5541,10 +5542,11 @@ pub fn run() -> Result<()> {
             .and_then(|scope| measure(&mut native, None, Some(Quote::Delivery263(scope)))),
         Some(flag) if flag == delivery271::FLAG => delivery271::prepare(&mut native)
             .and_then(|scope| measure(&mut native, None, Some(Quote::Delivery271(scope)))),
-        Some(flag) if matches!(flag.to_str(), Some("--delivery258-quote" | "--delivery258-recovery-quote" | "--delivery258-current-recovery-quote")) => {
+        Some(flag) if matches!(flag.to_str(), Some("--delivery258-quote" | "--delivery258-recovery-quote" | "--delivery258-current-recovery-quote" | "--delivery258-retained-recovery-quote")) => {
             let route = match flag.to_str() {
                 Some("--delivery258-recovery-quote") => delivery258::Route::Recovery,
                 Some("--delivery258-current-recovery-quote") => delivery258::Route::CurrentRecovery,
+                Some("--delivery258-retained-recovery-quote") => delivery258::Route::RetainedRecovery,
                 _ => delivery258::Route::Retry,
             };
             delivery258::input(&mut native)

@@ -38,6 +38,21 @@ const CURRENT_PLAN: (&str, &str) = (
     "/var/lib/jetstreamer/horizon258-current-reader-35844779b-qualification-v1/reader-plan.json",
     "cc205c41f9a8243473a51d3f551828b4fa4b916b12d6d20a3a2652bf7a0500b6",
 );
+const RETAINED_UNIT: &str = "horizon-upload-258-current-reader-v5.service";
+const RETAINED_STATE: &str = "/var/lib/jetstreamer/horizon258-current-reader-delivery-v5";
+const CURRENT_INVOCATION: &str = "8fb8d9af21904420b5c4ef3aa1bec950";
+const RETAINED_PLAN: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon258-retained-reader-v5-assets/reader-plan.json",
+    "480ee5c3902be65457ab79fefbddca8cab5a0a44995dbb2e2ad729745fb274c2",
+);
+const RETAINED_UPLOADER: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon258-retained-reader-v5-assets/jetstreamer-r2",
+    "15bfaf57370eadd367cf732009f107529a0daca741241cf06a65055e8d9e4a25",
+);
+const RETAINED_PLAYBACK: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon258-retained-public-playback-8fb8d9af-v1/retained-playback.json",
+    "d208b11b32af4ccbdd71a274861d63848d9b661c9c6b6542145bb4b14cfa844d",
+);
 const PID1_FAILURE: &str = "d9b373ed55a64feb8242e02dbe79a49c";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +61,7 @@ pub(super) enum Route {
     Retry,
     Recovery,
     CurrentRecovery,
+    RetainedRecovery,
 }
 
 impl Route {
@@ -55,6 +71,7 @@ impl Route {
             RETRY_UNIT => Some(Self::Retry),
             RECOVERY_UNIT => Some(Self::Recovery),
             CURRENT_UNIT => Some(Self::CurrentRecovery),
+            RETAINED_UNIT => Some(Self::RetainedRecovery),
             _ => None,
         }
     }
@@ -65,6 +82,7 @@ impl Route {
             Self::Retry => RETRY_UNIT,
             Self::Recovery => RECOVERY_UNIT,
             Self::CurrentRecovery => CURRENT_UNIT,
+            Self::RetainedRecovery => RETAINED_UNIT,
         }
     }
 
@@ -74,11 +92,12 @@ impl Route {
             Self::Retry => RETRY_STATE,
             Self::Recovery => RECOVERY_STATE,
             Self::CurrentRecovery => CURRENT_STATE,
+            Self::RetainedRecovery => RETAINED_STATE,
         }
     }
 
     pub(super) fn is_staged(self) -> bool {
-        matches!(self, Self::Recovery | Self::CurrentRecovery)
+        matches!(self, Self::Recovery | Self::CurrentRecovery | Self::RetainedRecovery)
     }
 
     fn predecessor(self) -> Result<(Self, &'static str, &'static str)> {
@@ -87,6 +106,8 @@ impl Route {
                 "foundation-epoch258-current-reader-recovery-handoff-v1")),
             Self::CurrentRecovery => Ok((Self::Recovery, RECOVERY_INVOCATION,
                 "foundation-epoch258-current-reader-recovery-handoff-v2")),
+            Self::RetainedRecovery => Ok((Self::CurrentRecovery, CURRENT_INVOCATION,
+                "foundation-epoch258-current-reader-recovery-handoff-v3")),
             _ => bail!("epoch 258 route has no staged predecessor"),
         }
     }
@@ -152,10 +173,10 @@ fn recovery_quote(input: &Bound, route: Route) -> Result<Value> {
     let launch_ref = sealed_member(prior, "launch.json")?;
     let launch = launch_ref.sealed()?;
     let preparation = Bound::new(PREPARATION.0, PREPARATION.1).sealed()?;
-    let original_plan = if prior == Route::Retry {
-        Bound::new(RETRY_PLAN.0, RETRY_PLAN.1).sealed()?
-    } else {
-        sealed_member(prior, "reader-plan.json")?.sealed()?
+    let original_plan = match prior {
+        Route::Retry => Bound::new(RETRY_PLAN.0, RETRY_PLAN.1).sealed()?,
+        Route::CurrentRecovery => Bound::new(CURRENT_PLAN.0, CURRENT_PLAN.1).sealed()?,
+        _ => sealed_member(prior, "reader-plan.json")?.sealed()?,
     };
     let terminal = &handoff["prior_terminal"];
     let pid1 = &handoff["prior_pid1"];
@@ -191,11 +212,13 @@ fn recovery_quote(input: &Bound, route: Route) -> Result<Value> {
             && plan["schema"] == "horizon-current-reader-plan-v1"
             && plan["threads"] == original_plan["threads"]
             && plan["pipeline"] == original_plan["pipeline"]
-            && (if route == Route::CurrentRecovery {
-                reader == Bound::new(CURRENT_PLAN.0, CURRENT_PLAN.1)
+            && (match route {
+                Route::CurrentRecovery => reader == Bound::new(CURRENT_PLAN.0, CURRENT_PLAN.1)
+                    && row[0]["state"] == "archive-only",
+                Route::RetainedRecovery => reader == Bound::new(RETAINED_PLAN.0, RETAINED_PLAN.1)
                     && row[0]["state"] == "archive-only"
-            } else {
-                plan["full_verifier"] == original_plan["full_verifier"]
+                    && plan["full_verifier"] == original_plan["full_verifier"],
+                _ => plan["full_verifier"] == original_plan["full_verifier"],
             })
             && plan["epoch_expectations"] == original_plan["epoch_expectations"]
             && plan["epoch_expectations"]["258"] == preparation["independent_boundary"]
@@ -206,13 +229,34 @@ fn recovery_quote(input: &Bound, route: Route) -> Result<Value> {
     );
     let committed = input.sealed()?;
     let args = staged_args(&row[0], &committed["terminal"]["archive"])?;
-    Ok(json!({
+    let mut quote = json!({
         "handoff": input, "recovery_handoff": recovery_ref,
         "producer_unit": route.unit(), "reader_plan": reader,
         "archive_copy_bytes": 0, "delivery_memory_max_bytes": MEMORY,
         "receipt_scratch_maximum_bytes": RECEIPTS,
         "authenticated_inventory": handoff["authenticated_inventory"], "staged_args": args,
-    }))
+    });
+    if route == Route::RetainedRecovery {
+        let proof = Bound::new(RETAINED_PLAYBACK.0, RETAINED_PLAYBACK.1);
+        let retained = proof.sealed()?;
+        ensure!(
+            retained["schema"] == "foundation-epoch258-retained-public-playback-v1"
+                && retained["epoch"] == 258
+                && retained["uploader_unit"] == prior.unit()
+                && retained["uploader_invocation"] == invocation
+                && retained["launch"] == json!(launch_ref)
+                && retained["booking"] == launch["booking"]
+                && retained["original_plan"] == json!(Bound::new(CURRENT_PLAN.0, CURRENT_PLAN.1))
+                && retained["pid1"] == *pid1
+                && retained["archive"] == row[0]
+                && retained["local_and_public_reports_equal"] == true
+                && retained["sidecar_present"] == false
+                && retained["publication_authorized"] == false,
+            "epoch 258 retained playback no longer matches the staged recovery handoff"
+        );
+        quote["retained_playback"] = json!(proof);
+    }
+    Ok(quote)
 }
 
 pub(super) fn recovery_inventory_matches(input: &Bound, row: &Value, route: Route) -> Result<bool> {
@@ -340,8 +384,13 @@ pub(super) fn booked(booking: &Value, fit: &Value, launch: &Value, route: Route)
         .as_array()
         .context("epoch 258 authenticated inventory rows")?;
     let uploader = binding(&booking["uploader"])?;
+    let (uploader_path, uploader_sha) = if route == Route::RetainedRecovery {
+        RETAINED_UPLOADER
+    } else {
+        UPLOADER
+    };
     ensure!(
-        uploader == Bound::new(UPLOADER.0, UPLOADER.1),
+        uploader == Bound::new(uploader_path, uploader_sha),
         "epoch 258 uploader differs"
     );
     uploader.artifact()?;
@@ -370,6 +419,11 @@ pub(super) fn booked(booking: &Value, fit: &Value, launch: &Value, route: Route)
                 .iter()
                 .cloned(),
         );
+    }
+    if route == Route::RetainedRecovery {
+        argv.as_array_mut()
+            .context("epoch 258 retained recovery argv")?
+            .push(json!("--recover-staged-258"));
     }
     Ok(terminal["epoch"] == 258
         && terminal["capacity_released"] == true
@@ -443,13 +497,15 @@ pub(super) fn drained_sample(n: &mut Native, fleet: &Value) -> Result<Option<Val
             && row["unit"]["SubState"] == "running",
         "epoch 258 sample did not observe an active publisher"
     );
-    let terminal = n.show_fields(unit, "ActiveState,MainPID,ControlGroup,Job,InvocationID,NRestarts,Result,ExecMainStatus")?;
+    let terminal = n.show_fields(unit, "LoadState,ActiveState,MainPID,ControlGroup,Job,InvocationID,NRestarts,Result,ExecMainStatus")?;
     let success = route != Route::Initial && terminal["ActiveState"] == "inactive" && terminal["Result"] == "success"
         && terminal["ExecMainStatus"] == "0";
     let failed = terminal["ActiveState"] == "failed" && terminal["Result"] == "exit-code"
         && terminal["ExecMainStatus"] != "0";
+    let collected_success = route == Route::RetainedRecovery && success
+        && terminal["LoadState"] == "not-found" && terminal["InvocationID"] == "";
     ensure!(
-        (success || failed) && terminal["InvocationID"] == invocation
+        ((success || failed) && terminal["InvocationID"] == invocation || collected_success)
             && terminal["MainPID"] == "0" && terminal["ControlGroup"] == "" && terminal["Job"] == ""
             && terminal["NRestarts"] == "0"
             && !Path::new("/sys/fs/cgroup/system.slice").join(unit).exists(),
@@ -469,7 +525,58 @@ pub(super) fn drained_sample(n: &mut Native, fleet: &Value) -> Result<Option<Val
         && events[0]["MESSAGE_ID"] == event_id,
         "missing exact PID 1 closure for the sampled epoch 258 delivery"
     );
-    Ok(Some(json!({"claim":claim_ref,"systemd":terminal,"pid1":events[0]})))
+    let mut evidence = json!({"claim":claim_ref,"systemd":terminal,"pid1":events[0]});
+    if collected_success {
+        // PID 1 can unload the transient service before the next roster sample.
+        // Keep the exact journal binding and require the retained route's durable receipt.
+        const STARTED: &str = "39f53479d3a045ac8e11786248231fbf";
+        let last_start = n.run("/usr/bin/journalctl", &[
+            "--boot", "--no-pager", "--output=json", "--lines=1", "_PID=1", "_UID=0",
+            &format!("UNIT={unit}"), &format!("MESSAGE_ID={STARTED}"),
+        ])?;
+        let last_start: Value = serde_json::from_slice(&last_start)?;
+        ensure!(last_start["INVOCATION_ID"] == invocation && last_start["UNIT"] == unit
+            && last_start["MESSAGE_ID"] == STARTED && last_start["_PID"] == "1"
+            && last_start["_UID"] == "0" && last_start["_BOOT_ID"] == events[0]["_BOOT_ID"]
+            && text(&last_start, "__MONOTONIC_TIMESTAMP")?.parse::<u64>()?
+                < text(&events[0], "__MONOTONIC_TIMESTAMP")?.parse::<u64>()?,
+            "epoch 258 retained delivery has a different last start");
+        let receipt_ref = sealed_member(route, "receipts/epoch-258.r2.json")?;
+        let receipt = receipt_ref.sealed()?;
+        let target = &booking["fresh_authenticated_inventory"];
+        let inventory = binding(target)?.sealed()?;
+        let rows = inventory["entries"].as_array().context("retained epoch 258 inventory entries")?;
+        ensure!(rows.len() == 1 && rows[0]["state"] == "archive-only" && rows[0]["epoch"] == 258,
+            "retained epoch 258 inventory differs from the sampled booking");
+        ensure!(receipt["schema"] == "jetstreamer-horizon-r2-receipt-v1"
+            && receipt["epoch"] == 258 && receipt["archive_key"] == "epoch-258.jet"
+            && receipt["checksum_key"] == "epoch-258.jet.sha256"
+            && receipt["archive_etag"] == rows[0]["archive_etag"]
+            && receipt["archive_length"] == rows[0]["archive_length"]
+            && receipt["archive_sha256"] == rows[0]["archive_metadata_sha256"]
+            && receipt["remote_sha256_readback"] == true,
+            "epoch 258 retained delivery receipt differs from the sampled booking");
+        let playback_ref = binding(&receipt["current_reader_playback"])?;
+        let playback = playback_ref.sealed()?;
+        ensure!(playback["epoch"] == 258 && playback["reader_plan"] == booking["reader_plan"]
+            && playback["local_playback"].is_object() && playback["remote_playback"].is_object(),
+            "epoch 258 retained delivery has no verified playback receipt");
+        let ready_ref = sealed_member(route, "final-authenticated-inventory.json")?;
+        let ready = ready_ref.sealed()?;
+        let rows = ready["entries"].as_array().context("retained epoch 258 ready inventory")?;
+        ensure!(ready["schema"] == "jetstreamer-horizon-r2-inventory-v1"
+            && ready["anomalies"] == 0 && rows.len() == 1 && rows[0]["epoch"] == 258
+            && rows[0]["state"] == "ready-pair" && rows[0]["archive_length"] == receipt["archive_length"]
+            && rows[0]["archive_etag"] == receipt["archive_etag"]
+            && rows[0]["archive_metadata_sha256"] == receipt["archive_sha256"]
+            && rows[0]["sidecar_sha256"] == receipt["archive_sha256"],
+            "epoch 258 retained delivery has no matching authenticated ready pair");
+        evidence["pid1_last_start"] = last_start;
+        evidence["ready_receipt"] = json!(receipt_ref);
+        evidence["playback_receipt"] = json!(playback_ref);
+        evidence["ready_inventory"] = json!(ready_ref);
+    }
+    Ok(Some(evidence))
 }
 
 
