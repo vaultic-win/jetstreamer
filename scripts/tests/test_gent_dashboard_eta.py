@@ -22,6 +22,7 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         directory = self.enterContext(TemporaryDirectory())
         self.root = Path(directory)
         self.enterContext(patch.object(DASHBOARD, "VERIFY_227_STATE", self.root / "verify227"))
+        self.enterContext(patch.object(DASHBOARD, "VERIFY_227_NEXT_STATE", self.root / "verify227-next"))
         timestamp = "2026-11-30T15:17:11Z"
         self.sample = DASHBOARD.datetime.fromisoformat(timestamp)
         self.producer = {"Id": "producer.service", "InvocationID": "a" * 32, "MainPID": "101",
@@ -153,6 +154,17 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.assertIn("<span>Verification</span><span>≈5%</span>", html)
         self.assertIn("10,000 of 20,000 bytes", html)
         self.assertIn("Verification estimated from the archive read cursor", html)
+
+    def test_checkpoint_verification_prefers_the_live_successor_scope(self):
+        with patch.object(DASHBOARD, "checkpoint_227_verification",
+                          side_effect=[{"slot": 98_111_185}]) as sample:
+            self.assertEqual(DASHBOARD.live_checkpoint_227_verification(None), {"slot": 98_111_185})
+            sample.assert_called_once_with(DASHBOARD.VERIFY_227_NEXT_STATE, DASHBOARD.VERIFY_227_NEXT_UNIT,
+                                           "foundation-epoch227-98111185-private-verifier-launch-v1",
+                                           98_111_185, None)
+        with patch.object(DASHBOARD, "checkpoint_227_verification",
+                          side_effect=[None, {"slot": 98_103_492}]):
+            self.assertEqual(DASHBOARD.live_checkpoint_227_verification(None), {"slot": 98_103_492})
 
     def test_delivery_estimates_keep_completed_checks_visible_between_counters(self):
         lane = {"epoch": 258, "work": "Local PoH verification", "state": "Progressing",

@@ -31,6 +31,8 @@ SPLIT_227_UNIT = "horizon-qualify-227-v1625-bounded-resource-split-v1.service"
 SPLIT_227_SCOPE = Path("/var/lib/jetstreamer/horizon227-split-production-v1/append-log-scope.json")
 VERIFY_227_STATE = Path("/var/lib/jetstreamer/horizon227-checkpoint-98103492-repair-private-verification-v1")
 VERIFY_227_UNIT = "foundation-227-repair-checkpoint-verification-v1.service"
+VERIFY_227_NEXT_STATE = Path("/var/lib/jetstreamer/horizon227-checkpoint-98111185-private-verification-v1")
+VERIFY_227_NEXT_UNIT = "foundation-227-98111185-checkpoint-verification-v1.service"
 DELIVERY_271_STATE = Path("/var/lib/jetstreamer/horizon271-current-reader-delivery-v1")
 DELIVERY_271_UNIT = "horizon-upload-271-current-reader-v1.service"
 VERIFY_227_PRIOR = {
@@ -398,24 +400,37 @@ def local_poh_progress(epoch, header, lines, bounds=None):
 
 
 def live_checkpoint_227_verification(eta):
-    path = VERIFY_227_STATE / "launch.json"
+    routes = (
+        (VERIFY_227_NEXT_STATE, VERIFY_227_NEXT_UNIT, "foundation-epoch227-98111185-private-verifier-launch-v1",
+         98_111_185),
+        (VERIFY_227_STATE, VERIFY_227_UNIT, "foundation-epoch227-repair-verification-launch-v1", 98_103_492),
+    )
+    for state, unit, schema, last in routes:
+        lane = checkpoint_227_verification(state, unit, schema, last, eta)
+        if lane is not None:
+            return lane
+    return None
+
+
+def checkpoint_227_verification(state, unit, schema, last, eta):
+    path = state / "launch.json"
     if not path.is_file():
         return None
     info = path.lstat()
     if info.st_uid != 0 or info.st_mode & 0o222 or path.resolve() != path:
         return None
     launch = read(path)
-    if (launch.get("schema") != "foundation-epoch227-repair-verification-launch-v1"
+    if (launch.get("schema") != schema
             or launch.get("publication_authorized") is not False
-            or launch["owner"]["Id"] != VERIFY_227_UNIT or not (process := live_owner(launch))):
+            or launch["owner"]["Id"] != unit or not (process := live_owner(launch))):
         return None
-    first, last = 98_064_000, 98_103_492
-    if (VERIFY_227_STATE / "overlap.json").is_file():
+    first = 98_064_000
+    if (state / "overlap.json").is_file():
         return live_checkpoint_227_overlap(launch, process, first, last, eta)
     invocation = launch["owner"]["InvocationID"]
     journal = subprocess.run(
         ["/usr/bin/journalctl", "--boot", "--no-pager", "--output=json", "--lines=12",
-         "--grep=^\\[verify\\]", f"_SYSTEMD_UNIT={VERIFY_227_UNIT}", f"_SYSTEMD_INVOCATION_ID={invocation}"],
+         "--grep=^\\[verify\\]", f"_SYSTEMD_UNIT={unit}", f"_SYSTEMD_INVOCATION_ID={invocation}"],
         capture_output=True, timeout=5,
     )
     now = datetime.now(UTC)
@@ -425,7 +440,7 @@ def live_checkpoint_227_verification(eta):
              and 0 <= now.timestamp() - int(row["__REALTIME_TIMESTAMP"]) / 1_000_000 <= 300]
     header = b""
     if lines:
-        with (VERIFY_227_STATE / "full-poh.log").open("rb") as stream:
+        with (state / "full-poh.log").open("rb") as stream:
             header = stream.read(8192)
     progress = local_poh_progress(227, header, lines, (first, last))
     if live_owner(launch) is None:
@@ -439,13 +454,24 @@ def live_checkpoint_227_verification(eta):
 
 def live_checkpoint_227_overlap(launch, process, first, last, eta):
     admission = bound(launch["admission"])
-    scope = bound(admission["roster"])["epoch227_repair_verification_quote"]
-    operation = ("compare-227-repair-boundary-overlap" if scope.get("retained_full_poh")
-                 else "compare-227-repair-retained-overlap")
-    args = [scope["comparator"]["path"], operation,
-            VERIFY_227_PRIOR["sha256"], scope["terminal"]["sha256"]]
+    roster = bound(admission["roster"])
+    if launch["owner"]["Id"] == VERIFY_227_NEXT_UNIT:
+        scope = roster["epoch227_98111185_verification_quote"]
+        prepared = bound(scope["preparation"])
+        if (scope["unit"], scope["positions"], scope["shared_positions"]) != (
+                VERIFY_227_NEXT_UNIT, last - first + 1, prepared["overlap_positions"]):
+            return None
+        predecessor = prepared["predecessor"]
+        args = [scope["comparator"]["path"], "compare-227-98111185-retained-overlap",
+                scope["terminal"]["sha256"]]
+    else:
+        scope = roster["epoch227_repair_verification_quote"]
+        operation = ("compare-227-repair-boundary-overlap" if scope.get("retained_full_poh")
+                     else "compare-227-repair-retained-overlap")
+        predecessor = VERIFY_227_PRIOR
+        args = [scope["comparator"]["path"], operation, predecessor["sha256"], scope["terminal"]["sha256"]]
     command = b"\0".join(os.fsencode(arg) for arg in args) + b"\0"
-    prior = bound(VERIFY_227_PRIOR)["archive"]
+    prior = bound(predecessor)["archive"]
     archives = []
     for reference in (prior, scope["archive"]):
         path = Path(reference["path"])
