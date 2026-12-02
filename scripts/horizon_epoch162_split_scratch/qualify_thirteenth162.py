@@ -203,7 +203,7 @@ def qualify(deploy, current):
         # This writer rechecks the enlarged inherited roster after its fixture restart.
         exercise_args["cutover_timeout"] = 120
         exercise_timeout = 180
-    elif c.name == "twentyseventh":
+    elif c.name in ("twentyseventh", "twentyeighth"):
         exercise_args["cutover_timeout"] = 150
         exercise_timeout = 220
     cycle = json.loads(subprocess.check_output(

@@ -7,6 +7,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "horizon_epoch169_hourly_retry")]
 from second_interval import bind, need, reference
 from sixth162_packages import header
+from eleventh162_scope import replay_name
 
 
 class Registration:
@@ -25,7 +26,7 @@ class Registration:
         self.prior_root = Path(prior["path"]).parent
         need(interface["path"] == str(self.base / "INTERFACE_54.json")
              and indexes["path"] == str(self.base / "HELD_INDEX_ACCESS.json")
-             and self.unit == f"horizon-qualify-162-{name}-replay-20261130-v1.service"
+             and self.unit == f"horizon-qualify-{replay_name(name).removeprefix('epoch')}.service"
              and self.info["field"] == f"current_private162_{name}_hourly"
              and self.old["field"] == f"current_private162_{previous}_hourly"
              and bind(self.old["previous_interface"])["field"] == f"current_private162_{ancestor}_hourly"
@@ -250,10 +251,21 @@ def twentyseventh(interface_sha, index_sha):
                         dict(path=str(base / "HELD_INDEX_ACCESS.json"), sha256=index_sha), INTERFACE, interval)
 
 
+def twentyeighth(interface_sha, index_sha):
+    from twentyeighth162_inputs import INTERFACE, following_interval
+    from thirteenth162_operator import replay_root
+
+    interval = following_interval()
+    base = replay_root(interval)
+    return Registration("twentyeighth", "twentyseventh", "twentysixth",
+                        dict(path=str(base / "INTERFACE_54.json"), sha256=interface_sha),
+                        dict(path=str(base / "HELD_INDEX_ACCESS.json"), sha256=index_sha), INTERFACE, interval)
+
+
 REGISTRATIONS = {
     "thirteenth": thirteenth, "fourteenth": fourteenth, "fifteenth": fifteenth,
     "sixteenth": sixteenth, "seventeenth": seventeenth, "eighteenth": eighteenth, "nineteenth": nineteenth,
     "twentieth": twentieth, "twentyfirst": twentyfirst, "twentysecond": twentysecond,
     "twentythird": twentythird, "twentyfourth": twentyfourth, "twentyfifth": twentyfifth,
-    "twentysixth": twentysixth, "twentyseventh": twentyseventh,
+    "twentysixth": twentysixth, "twentyseventh": twentyseventh, "twentyeighth": twentyeighth,
 }

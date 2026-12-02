@@ -6,6 +6,8 @@ from pathlib import Path
 import runpy
 import subprocess
 
+from eleventh162_scope import replay_name
+
 runtime = Path('/var/lib/jetstreamer/horizon_runtime_data')
 sealer = Path('/usr/local/lib/jetstreamer/horizon-deployment-sealer-umask-20261021-v1/jetstreamer-seal-deployment')
 
@@ -14,7 +16,7 @@ def qualify(interval, previous, expected_plan, *, input_root=None):
         input_root = runtime / f'epoch162-{interval}-input-20261130-v1'
     build = input_root / 'native-fixture-v1'
     out = build / 'out'
-    base = runtime / f'epoch162-{interval}-replay-20261130-v1'
+    base = runtime / replay_name(interval)
     evidence = base / 'static-proof-v1'
     destination = base / 'static-v1'
     worker = Path('/home/sol/.jetstreamer-private') / base.name
@@ -77,7 +79,7 @@ def qualify(interval, previous, expected_plan, *, input_root=None):
     assert read(seal)['plan_sha256'] == plan_pin['sha256']
     hold, guard = ref(destination / 'hold'), ref(destination / 'guard')
     assert (hold['sha256'], guard['sha256']) == (compiled['outputs']['hold'], compiled['outputs']['guard'])
-    unit = f'horizon-qualify-162-{interval}-replay-20261130-v1.service'
+    unit = f"horizon-qualify-{base.name.removeprefix('epoch')}.service"
     priced = quote['physical']['inventory']
     inventory = priced['inventory']
     fleet = read(read(quote['roster'])['fleet'])
@@ -92,7 +94,7 @@ def qualify(interval, previous, expected_plan, *, input_root=None):
                       filesystem='/home/sol', invocation_id='1' * 32, maximum_worker_vmas=3500000,
                       minimum_free_bytes=floor, maximum_root_physical_bytes=cap, archive_inventory=inventory)
     cases = [('exact', {}), ('foreign-unit', {'unit': unit.replace('v1', 'v9')}),
-             ('previous-unit', {'unit': f'horizon-qualify-162-{previous}-replay-20261130-v1.service'}),
+             ('previous-unit', {'unit': f"horizon-qualify-{replay_name(previous).removeprefix('epoch')}.service"}),
              ('other-root', {'worker_root': str(worker) + '-other'}),
              ('oversize', {'maximum_root_physical_bytes': cap + 1}),
              ('low-floor', {'minimum_free_bytes': floor - 1}), ('bad-inventory', {'archive_inventory':dict(inventory,sha256='0'*64)})]
@@ -103,6 +105,7 @@ def qualify(interval, previous, expected_plan, *, input_root=None):
                                    '--self-sha256', guard['sha256'], '--validate-plan-only'],
                                   capture_output=True, text=True)
         if label == 'exact':
+            assert observed.returncode == 0, observed.stderr.strip()
             decoded = json.loads(observed.stdout)
             assert observed.returncode == 0 and decoded['validated'] and decoded['resource_samples_taken'] == 0
         else:

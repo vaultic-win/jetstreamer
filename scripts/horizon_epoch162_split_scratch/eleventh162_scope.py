@@ -133,10 +133,15 @@ def qualify_inputs(interval=ELEVENTH, interface=INTERFACE, sizes=SIZES):
                 inputs=[boot_pin, terminal_pin])
 
 
+def replay_name(interval_name):
+    date = "20261202" if interval_name == "twentyeighth" else "20261130"
+    return f"epoch162-{interval_name}-replay-{date}-v1"
+
+
 def stage_scope(inputs, interval=ELEVENTH, interface=INTERFACE):
-    base = RT / f"epoch162-{interval.name}-replay-20261130-v1"
+    base = RT / replay_name(interval.name)
     prior_package = interval.predecessor / "operator-54-v1"
-    unit = f"horizon-qualify-162-{interval.name}-replay-20261130-v1.service"
+    unit = f"horizon-qualify-{base.name.removeprefix('epoch')}.service"
     alias = f"/run/horizon-162-{interval.name}-replay-v1"
     first = interval.boot + 1
     generations = (int(interval.bootstrap_generation), int(interval.terminal_generation))

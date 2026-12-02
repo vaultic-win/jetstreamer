@@ -9,7 +9,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from eleventh162_operator import derive_members, prepare
-from eleventh162_scope import qualify_inputs
+from eleventh162_scope import qualify_inputs, replay_name
 from second_interval import bind, exact, need, reference
 from thirteenth162_scope import INTERFACE, SIZES, following_interval
 from twelfth162_operator import EXTRA as PREVIOUS_SOURCES
@@ -19,11 +19,12 @@ EXTRA = (*PREVIOUS_SOURCES, "thirteenth162_operator.py", "thirteenth162_scope.py
 
 
 def replay_root(interval):
-    return interval.predecessor.with_name(f"epoch162-{interval.name}-replay-20261130-v1")
+    return interval.predecessor.with_name(replay_name(interval.name))
 
 
 def adapt(member, text, prior, scope, proof, *, interval, scope_pin, ancestor):
     previous, name = interval.previous, interval.name
+    text = text.replace(interval.predecessor.name.removeprefix("epoch"), replay_name(name).removeprefix("epoch"))
     text = text.replace(f"162-{previous}-replay", f"162-{name}-replay")
     text = text.replace(f"hold-162-{previous}", f"hold-162-{name}")
     first, boot, last = prior["first_slot"], interval.boot, interval.last
@@ -59,7 +60,7 @@ def adapt(member, text, prior, scope, proof, *, interval, scope_pin, ancestor):
             text = exact(text, "def current(fleet):\n    l = api()", "def current(fleet):\n    fleet = preceding_fleet(fleet)\n    l = api()")
         elif name in ("fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth",
                       "twentieth", "twentyfirst", "twentysecond", "twentythird", "twentyfourth", "twentyfifth", "twentysixth",
-                      "twentyseventh"):
+                      "twentyseventh", "twentyeighth"):
             before = f"return predecessor_fleet(fleet, {prior['previous_interface']!r}, {prior['previous']!r}, api())"
             after = f"return predecessor_fleet(fleet, {scope['previous_interface']!r}, {scope['previous']!r}, api())"
             text = exact(text, before, after)
@@ -85,7 +86,7 @@ def derive(interval, interface, ancestor, pair):
     scope = bind(scope_pin)
     static = reference(base / "static-proof-v1/NATIVE_GUARD_VALIDATED.json")
     proof = bind(static)
-    unit = f"horizon-qualify-162-{interval.name}-replay-20261130-v1.service"
+    unit = f"horizon-qualify-{base.name.removeprefix('epoch')}.service"
     need(prior["field"] == f"current_private162_{interval.previous}_hourly"
          and bind(prior["previous_interface"])["field"] == f"current_private162_{ancestor}_hourly"
          and (prior["first_slot"], prior["last_slot"]) == (interval.previous_first, interval.boot)

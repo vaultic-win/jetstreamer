@@ -71,7 +71,7 @@ def qualify(interval, interface, revision, *, previous_interface=PREVIOUS_INTERF
     prior = bind(prior_pin)
     closure = reference(interval.predecessor / "split-v1/TERMINAL.json")
     static = reference(base / "static-proof-v1/NATIVE_GUARD_VALIDATED.json")
-    unit = f"horizon-qualify-162-{interval.name}-replay-20261130-v1.service"
+    unit = f"horizon-qualify-{base.name.removeprefix('epoch')}.service"
     fixture_unit = f"horizon-162-{interval.name}-held-index-fixture.service"
     need(info["scope"] == reference(base / "SCOPE_54.json") and info["previous_interface"] == previous_interface
          and info["previous_held"] == interval.held and info["previous_grant"] == interval.grant
