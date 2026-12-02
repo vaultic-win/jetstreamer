@@ -487,7 +487,7 @@ def launch(kit, roster_ref, installation):
 
 
 def cadence_installation(ops, branch):
-    path = STATE / "cadence-installation.json"
+    path = STATE / "cadence-installation-current.json"
     installed = reference(path, ops.ref(path)["sha256"])
     receipt = ops.bound(installed)
     assert receipt["epoch"] == 296 and receipt["schema"] == "foundation-epoch296-full-retry-cadence-installation-v2"
@@ -496,6 +496,11 @@ def cadence_installation(ops, branch):
     cycle = CONTROL / "cycle.py"
     for name, path in (("adapter", adapter), ("registry", registry), ("cycle", cycle)):
         assert receipt[name] == reference(path, ops.ref(path)["sha256"])
+    effective = receipt["effective_cycle"]
+    effective_path = Path(effective["path"])
+    assert effective_path.parent == CONTROL and effective == reference(effective_path, effective["sha256"])
+    start = ops.props("foundation-publication-cadence-v222.service", ["ExecStart"])["ExecStart"]
+    assert f"argv[]=/usr/bin/python3 -B {effective_path} run ;" in start
     guard_helper = Path(__file__).resolve().with_name("epoch230_checkpoint_continuation_launch.py")
     for path in (Path(__file__).resolve(), adapter, guard_helper):
         assert path.read_bytes() == git("show", f"{branch}:{SOURCE / path.name}")
