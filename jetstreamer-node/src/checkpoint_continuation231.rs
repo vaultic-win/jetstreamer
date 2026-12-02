@@ -34,6 +34,15 @@ const START: u64 = 99_792_000;
 const RESTORE: u64 = 99_803_089;
 const END_231: u64 = 100_223_999;
 const ROOT: u64 = 100_655_540;
+const HOURLY: bool = cfg!(feature = "epoch231-hourly-checkpoint-diagnostic");
+const HOURLY_INTERMEDIATE: u64 = 99_803_306;
+const HOURLY_END: u64 = 99_811_168;
+const HOURLY_INTERMEDIATE_ACCOUNTS: &str = "3VmPB1Y3d319wAYVPGeZqsDdHDgcd4FtaVzkYz7A1zj1";
+const HOURLY_END_ACCOUNTS: &str = "DHnGhp95ba65rZ5i2bH27bpQEgot1nNGHdPUKULPchuF";
+const HOURLY_END_BLOCKHASH: &str = "8fF7pX77sV3GHtVQBs8V7HbtBu6co6i1iFUHhM3EfCFW";
+const HOURLY_SOURCE: &str = "5a9d232415856c1ee926ae2437e3435a9ef7ce6346ddbd44bc08867bbb15c042";
+const HOURLY_ROOT: &str = "checkpoint-continuation-231-99811168-v1";
+const HOURLY_SCRATCH_BYTES: u64 = 96 << 30;
 const END_232: u64 = 100_655_999;
 const RESTORE_ACCOUNTS: &str = "42P5KSaezAgfvTUMtuFUiEtjpsmagMA2UbWoWJPAKCqr";
 const ROOT_ACCOUNTS: &str = "A11g8aGUD2GCEGp7qcciMSW2Lf1StGPaUUZTLP1BHrRL";
@@ -58,6 +67,8 @@ const INDEX_PROJECTION: &str = "e412f2a7f4fb255558f09813e2079e0d7d52cd5202b14554
 const PRIVATE_ROOT: &str = "/home/ubuntu/.jetstreamer-private";
 const PLAN_SCHEMA: &str = "jetstreamer-private-epoch231-232-continuation-plan-v1";
 const ADMISSION_SCHEMA: &str = "jetstreamer-epoch231-232-continuation-admission-v1";
+const HOURLY_PLAN_SCHEMA: &str = "jetstreamer-private-epoch231-hourly-plan-v1";
+const HOURLY_ADMISSION_SCHEMA: &str = "jetstreamer-epoch231-hourly-admission-v1";
 const ASSEMBLY_PROFILE: &str = "jetstreamer-private/epoch231-explicit-worker-handoff-v1";
 const WORKER_ENV: &str = "JETSTREAMER_HISTORICAL_WORKER_EPOCH231_CONTINUATION";
 pub(super) const BACKEND: &str = "solana-v1.6.20-epoch231-checkpoint-continuation-candidate";
@@ -68,6 +79,10 @@ const SUFFIX: QualificationPlan = QualificationPlan {
     replay_start: RESTORE + 1,
     output_slot_start: RESTORE + 1,
     end_inclusive: END_231,
+};
+const HOURLY_SEGMENT: QualificationPlan = QualificationPlan {
+    end_inclusive: HOURLY_END,
+    ..SUFFIX
 };
 // Used only to write the exact epoch 232 segment manifest after the full
 // non-focused carried replay has completed.
@@ -108,6 +123,14 @@ const SUFFIX_SCOPE: ExecutionScope = ExecutionScope {
     private_mode: true,
 };
 
+const HOURLY_SCOPE: ExecutionScope = ExecutionScope {
+    end_inclusive: HOURLY_END,
+    verification_end_inclusive: Some(HOURLY_END),
+    qualification: Some(HOURLY_SEGMENT),
+    retain: false,
+    ..SUFFIX_SCOPE
+};
+
 const CARRIED_SCOPE: ExecutionScope = ExecutionScope {
     epoch: NEXT_EPOCH,
     bootstrap_slot: END_231,
@@ -139,9 +162,18 @@ fn descriptor() -> &'static compatibility::RuntimeDescriptor {
 pub(super) fn select_execution(
     scope: ExecutionScope,
 ) -> Result<compatibility::RuntimeSelection, String> {
+    let matches = if HOURLY {
+        scope == HOURLY_SCOPE
+    } else {
+        scope == SUFFIX_SCOPE || scope == CARRIED_SCOPE
+    };
     require(
-        scope == SUFFIX_SCOPE || scope == CARRIED_SCOPE,
-        "epoch 231–232 build allows only its exact restored suffix and carried epoch",
+        matches,
+        if HOURLY {
+            "epoch 231 hourly build requires its exact bounded replay scope"
+        } else {
+            "epoch 231–232 build allows only its exact restored suffix and carried epoch"
+        },
     )?;
     Ok(compatibility::RuntimeSelection {
         backend: compatibility::RuntimeBackend::SolanaV1_6_20,
@@ -169,8 +201,11 @@ pub(super) struct Invocation {
 }
 
 pub(super) fn parse(args: &[String]) -> Result<Invocation, String> {
+    let epoch_arg = if HOURLY { "231" } else { "231-232" };
     let [epoch, dest, verify, plan, digest] = args else {
-        return Err("usage: 231-232 DEST --verify --checkpoint-continuation-plan=PATH --checkpoint-continuation-plan-sha256=HEX".into());
+        return Err(format!(
+            "usage: {epoch_arg} DEST --verify --checkpoint-continuation-plan=PATH --checkpoint-continuation-plan-sha256=HEX"
+        ));
     };
     let path = plan
         .strip_prefix("--checkpoint-continuation-plan=")
@@ -179,7 +214,7 @@ pub(super) fn parse(args: &[String]) -> Result<Invocation, String> {
         .strip_prefix("--checkpoint-continuation-plan-sha256=")
         .ok_or("missing private plan digest")?;
     require(
-        epoch == "231-232"
+        epoch == epoch_arg
             && verify == "--verify"
             && Path::new(dest).is_absolute()
             && Path::new(path).is_absolute()
@@ -214,6 +249,8 @@ struct Plan {
     genesis: Evidence,
     cohort: Evidence,
     index_projection: Evidence,
+    #[serde(default)]
+    hourly_source: Option<Evidence>,
 }
 
 fn validate_plan(plan: &Plan, args: &Invocation) -> Result<(), String> {
@@ -222,10 +259,22 @@ fn validate_plan(plan: &Plan, args: &Invocation) -> Result<(), String> {
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("");
-    require(
+    let route_matches = if HOURLY {
+        plan.schema == HOURLY_PLAN_SCHEMA
+            && leaf == HOURLY_ROOT
+            && plan.hourly_source.as_ref().is_some_and(|source| {
+                source.sha256 == HOURLY_SOURCE
+                    && source.path.is_absolute()
+                    && !source.path.starts_with(&plan.run_root)
+            })
+    } else {
         plan.schema == PLAN_SCHEMA
-            && plan.run_root.parent() == Some(Path::new(PRIVATE_ROOT))
+            && plan.hourly_source.is_none()
             && leaf.starts_with("checkpoint-continuation-231-")
+    };
+    require(
+        route_matches
+            && plan.run_root.parent() == Some(Path::new(PRIVATE_ROOT))
             && leaf.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
             && plan.producer_unit == format!("horizon-qualify-{leaf}.service")
             && args.destination == plan.run_root.join("ledger")
@@ -274,9 +323,20 @@ fn admission(plan: &Plan) -> Result<(), String> {
             .as_secs()
             .checked_sub(at)
     });
-    require(
+    let route_matches = if HOURLY {
+        record["schema"] == HOURLY_ADMISSION_SCHEMA
+            && record["epochs"] == json!([EPOCH])
+            && record["first_slot"] == RESTORE + 1
+            && record["last_slot"] == HOURLY_END
+            && record["hourly_source_sha256"] == HOURLY_SOURCE
+            && record["scratch_mount_bytes"] == HOURLY_SCRATCH_BYTES
+    } else {
         record["schema"] == ADMISSION_SCHEMA
             && record["epochs"] == json!([EPOCH, NEXT_EPOCH])
+            && record["full_continuation_peak_qualified"] == true
+    };
+    require(
+        route_matches
             && record["node_sha256"] == plan.node_sha256
             && record["producer_unit"] == plan.producer_unit
             && record["run_root"] == plan.run_root.to_string_lossy().as_ref()
@@ -287,11 +347,14 @@ fn admission(plan: &Plan) -> Result<(), String> {
             && record["admitted"] == true
             && record["complete_fleet_and_century_floor_bound"] == true
             && record["actual_guard_and_owner_qualified"] == true
-            && record["full_continuation_peak_qualified"] == true
             && record["publication_authorized"] == false
             && age.is_some_and(|seconds| seconds <= 900)
             && available_bytes(&plan.run_root)? >= plan.minimum_free_bytes,
-        "epoch 231–232 continuation requires fresh guarded admission for replay and V3 assembly",
+        if HOURLY {
+            "epoch 231 hourly replay requires fresh admission for its guarded scope"
+        } else {
+            "epoch 231–232 continuation requires fresh guarded admission for replay and V3 assembly"
+        },
     )
 }
 
@@ -317,15 +380,23 @@ fn check_namespace(plan: &Plan, ledger: &Path) -> Result<(), String> {
                 && metadata.mode() & 0o077 == 0,
             "continuation namespace must be canonical and owner-only",
         )?;
-        let mut entries = fs::read_dir(path).map_err(|e| e.to_string())?;
+        let mut entries = fs::read_dir(path)
+            .map_err(|e| e.to_string())?
+            .map(|entry| entry.map(|entry| entry.file_name()))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        if HOURLY && path == plan.run_root {
+            let before = entries.len();
+            entries.retain(|name| name != "scratch");
+            require(
+                before == entries.len() + 1,
+                "missing protected scratch mount",
+            )?;
+            verify_hourly_scratch(&path.join("scratch"))?;
+        }
         require(
-            entries
-                .next()
-                .transpose()
-                .map_err(|e| e.to_string())?
-                .is_some_and(|entry| entry.file_name() == expected_child)
-                && entries.next().is_none(),
-            "continuation root must contain only the projected ledger indices",
+            entries.len() == 1 && entries[0] == expected_child,
+            "continuation root must contain only its projected inputs and scratch mount",
         )?;
     }
     let projection = json_evidence(&plan.index_projection)?;
@@ -343,7 +414,8 @@ fn check_namespace(plan: &Plan, ledger: &Path) -> Result<(), String> {
         bindings.iter().map(|b| b.role.as_str()).eq(roles),
         "compact index projection does not match the full 231–232 replay",
     )?;
-    for binding in bindings {
+    let len = if HOURLY { 3 } else { roles.len() };
+    for binding in bindings.into_iter().take(len) {
         let relative = binding.producer_path_relative_to_output;
         require(
             relative.starts_with("compact-indexes")
@@ -371,6 +443,46 @@ fn check_namespace(plan: &Plan, ledger: &Path) -> Result<(), String> {
         )?;
     }
     Ok(())
+}
+
+fn verify_hourly_scratch(path: &Path) -> Result<(), String> {
+    let metadata = fs::symlink_metadata(path).map_err(|error| error.to_string())?;
+    let mounts = fs::read_to_string("/proc/self/mountinfo").map_err(|error| error.to_string())?;
+    let path_str = path.to_str().ok_or("non-UTF-8 hourly scratch path")?;
+    let mut matching = mounts.lines().filter_map(|line| {
+        let (before, after) = line.split_once(" - ")?;
+        (before.split_whitespace().nth(4)? == path_str).then_some(after)
+    });
+    let mount = matching
+        .next()
+        .ok_or("hourly scratch must be its own mount")?;
+    let mut fields = mount.split_whitespace();
+    require(
+        matching.next().is_none()
+            && fields.next() == Some("tmpfs")
+            && fields
+                .nth(1)
+                .is_some_and(|options| options.split(',').any(|value| value == "noswap"))
+            && metadata.is_dir()
+            && metadata.uid() == 1000
+            && metadata.mode() & 0o077 == 0
+            && path.canonicalize().map_err(|error| error.to_string())? == path
+            && fs::read_dir(path)
+                .map_err(|error| error.to_string())?
+                .next()
+                .is_none(),
+        "epoch 231 hourly replay requires an empty UID-1000 no-swap tmpfs scratch mount",
+    )?;
+    let scratch = fs::File::open(path).map_err(|error| error.to_string())?;
+    let mut usage = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    if unsafe { libc::fstatvfs(scratch.as_raw_fd(), usage.as_mut_ptr()) } != 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    let usage = unsafe { usage.assume_init() };
+    require(
+        usage.f_frsize.checked_mul(usage.f_blocks) == Some(HOURLY_SCRATCH_BYTES),
+        "epoch 231 hourly scratch differs from the admitted capacity",
+    )
 }
 
 fn read_prefix(plan: &Plan) -> Result<HistoricalSegmentManifest, String> {
@@ -475,7 +587,12 @@ impl RestartProof for VerifiedRestart {
 
     fn restored_verification(&self) -> Result<historical_replay::RestoredCheckpointTrust, String> {
         // Honor the independent canonical root after the carried epoch begins.
-        Ok(historical_replay::RestoredCheckpointTrust::LocalBootstrapWithCanonicalTerminal(ROOT))
+        let terminal = if HOURLY { HOURLY_END } else { ROOT };
+        Ok(
+            historical_replay::RestoredCheckpointTrust::LocalBootstrapWithCanonicalTerminal(
+                terminal,
+            ),
+        )
     }
 
     fn covers_trusted_root(&self, _: u64, _: u64, _: u64, _: u64) -> bool {
@@ -494,10 +611,10 @@ impl RestartProof for VerifiedRestart {
         require(
             epoch == EPOCH
                 && bootstrap.snapshot_archive() == Some(self.snapshot.as_path())
-                && qualification == Some(SUFFIX)
+                && qualification == Some(if HOURLY { HOURLY_SEGMENT } else { SUFFIX })
                 && !carried
                 && !audited
-                && retain,
+                && retain != HOURLY,
             "verified restart proof is valid only for the exact epoch 231 suffix",
         )
     }
@@ -553,8 +670,18 @@ fn verify_live_checkpoint(
 }
 
 fn canonical_verifier(shutdown: Arc<AtomicBool>) -> Result<Arc<SnapshotVerifier>, String> {
-    let expected = [(RESTORE, RESTORE_ACCOUNTS), (ROOT, ROOT_ACCOUNTS)]
-        .into_iter()
+    let checkpoints: &[(u64, &str)] = if HOURLY {
+        &[
+            (RESTORE, RESTORE_ACCOUNTS),
+            (HOURLY_INTERMEDIATE, HOURLY_INTERMEDIATE_ACCOUNTS),
+            (HOURLY_END, HOURLY_END_ACCOUNTS),
+        ]
+    } else {
+        &[(RESTORE, RESTORE_ACCOUNTS), (ROOT, ROOT_ACCOUNTS)]
+    };
+    let expected = checkpoints
+        .iter()
+        .copied()
         .map(|(slot, hash)| {
             hash.parse::<Hash>()
                 .map(|hash| (slot, BankHashExpectation::LegacyAccountsHash(hash)))
@@ -793,7 +920,24 @@ pub(super) async fn run(
         "configured worker differs from the sealed continuation or shutdown requested",
     )?;
     admission(&plan)?;
-    for leaf in ["scratch", "output", "receipts"] {
+    if let Some(source) = &plan.hourly_source {
+        let proof = json_evidence(source)?;
+        require(
+            proof["schema"] == "foundation-epoch231-99811168-hourly-source-v1"
+                && proof["epoch"] == EPOCH
+                && proof["bootstrap_slot"] == RESTORE
+                && proof["first_slot"] == RESTORE + 1
+                && proof["last_slot"] == HOURLY_END
+                && proof["positions"] == HOURLY_END - RESTORE
+                && proof["terminal_finalized_rpc"]["blockhash"] == HOURLY_END_BLOCKHASH
+                && proof["publication_authorized"] == false,
+            "hourly source differs from the sealed replay scope",
+        )?;
+    }
+    if !HOURLY {
+        create_private_dir(&plan.run_root.join("scratch"))?;
+    }
+    for leaf in ["output", "receipts"] {
         create_private_dir(&plan.run_root.join(leaf))?;
     }
     write_new(&args.destination.join("genesis.tar.bz2"), &genesis)?;
@@ -801,7 +945,12 @@ pub(super) async fn run(
     let receipts = plan.run_root.join("receipts");
     let scratch = plan.run_root.join("scratch");
     let output = plan.run_root.join("output");
-    let suffix_path = output.join("epoch-231-suffix.jet");
+    let suffix = if HOURLY { HOURLY_SEGMENT } else { SUFFIX };
+    let suffix_path = if HOURLY {
+        output.join("epoch-231-slots-99803090-99811168.jet")
+    } else {
+        output.join("epoch-231-suffix.jet")
+    };
     let next_path = output.join("epoch-232-private.jet");
     let assembled = output.join("epoch-231-worker-handoff-v3.jet");
     let proof = VerifiedRestart {
@@ -823,19 +972,45 @@ pub(super) async fn run(
         tracker.clone(),
         Some(verifier.clone()),
         suffix_path.clone(),
-        Some(SUFFIX),
+        Some(suffix),
         None,
         None,
         None,
         None,
-        Some(END_232),
+        Some(if HOURLY { HOURLY_END } else { END_232 }),
         None,
-        true,
+        !HOURLY,
         Some(&proof),
         epoch223_qualification::TailMode::Disabled,
     )
     .await?
     .completed()?;
+    if HOURLY {
+        check_terminal(&first, HOURLY_END, HOURLY_END_BLOCKHASH)?;
+        verifier.finish()?;
+        require(
+            !shutdown.load(Ordering::SeqCst)
+                && proof.barrier_receipt.is_file()
+                && first.carried_state.is_none(),
+            "hourly replay did not record a complete independent restart and terminal",
+        )?;
+        let (manifest, evidence) = publish_recording(suffix, &suffix_path, &first)?;
+        return save(
+            &receipts.join("hourly-replay-complete.json"),
+            json!({
+                "schema": "jetstreamer-private-epoch231-hourly-replay-complete-v1",
+                "epoch": EPOCH,
+                "invocation_id": invocation,
+                "plan": args.plan,
+                "private_output": evidence,
+                "first_slot": suffix.output_slot_start,
+                "last_slot": manifest.terminal.slot,
+                "positions": manifest.output_slot_count,
+                "terminal": manifest.terminal,
+                "publication_authorized": false,
+            }),
+        );
+    }
     check_terminal(&first, END_231, END_231_POH)?;
     require(
         !shutdown.load(Ordering::SeqCst)
@@ -1009,8 +1184,13 @@ mod tests {
 
     #[test]
     fn entrypoint_rejects_other_plans_and_routes_before_dispatch() {
+        let (epoch, outside) = if HOURLY {
+            ("231", "231-232")
+        } else {
+            ("231-232", "231")
+        };
         let valid = [
-            "231-232",
+            epoch,
             "/private/ledger",
             "--verify",
             "--checkpoint-continuation-plan=/sealed/plan.json",
@@ -1019,7 +1199,7 @@ mod tests {
         .map(String::from);
         assert!(parse(&valid).is_ok());
         for (index, replacement) in [
-            (0, "231"),
+            (0, outside),
             (0, "--post-update-capacity-probe"),
             (1, "relative"),
             (2, "--no-verify"),
@@ -1035,6 +1215,7 @@ mod tests {
         assert!(parse(&extra).is_err());
     }
 
+    #[cfg(not(feature = "epoch231-hourly-checkpoint-diagnostic"))]
     #[test]
     fn dispatch_accepts_only_the_restored_suffix_and_exact_live_carry() {
         for scope in [SUFFIX_SCOPE, CARRIED_SCOPE] {
@@ -1088,6 +1269,7 @@ mod tests {
         assert!(worker_profile(&compatibility::SOLANA_V1_6_20_RUNTIME).is_err());
     }
 
+    #[cfg(not(feature = "epoch231-hourly-checkpoint-diagnostic"))]
     #[test]
     fn exact_bootstrap_leaves_the_later_root_pending() {
         let verifier = canonical_verifier(Arc::new(AtomicBool::new(false))).unwrap();
@@ -1096,6 +1278,55 @@ mod tests {
         assert_eq!(verifier.checkpoint_count_in_range(END_231 + 1, END_232), 1);
         assert!(verifier.finish().is_err());
         verifier.verify_legacy_accounts_hash(ROOT, ROOT_ACCOUNTS.parse().unwrap());
+        assert!(verifier.finish().is_ok());
+    }
+
+    #[cfg(feature = "epoch231-hourly-checkpoint-diagnostic")]
+    #[test]
+    fn hourly_checkpoint_requires_the_exact_finite_scope_and_both_roots() {
+        let selected = select_execution(HOURLY_SCOPE).unwrap();
+        assert_eq!(selected.admission, compatibility::AdmissionLevel::Candidate);
+        assert_eq!(selected.descriptor.identity.name, BACKEND);
+        assert_eq!(HOURLY_SEGMENT.slot_count(), 8_079);
+        for scope in [
+            SUFFIX_SCOPE,
+            CARRIED_SCOPE,
+            ExecutionScope {
+                end_inclusive: HOURLY_END + 1,
+                ..HOURLY_SCOPE
+            },
+            ExecutionScope {
+                verification_end_inclusive: None,
+                ..HOURLY_SCOPE
+            },
+            ExecutionScope {
+                retain: true,
+                ..HOURLY_SCOPE
+            },
+            ExecutionScope {
+                has_restart_proof: false,
+                ..HOURLY_SCOPE
+            },
+            ExecutionScope {
+                private_mode: false,
+                ..HOURLY_SCOPE
+            },
+        ] {
+            assert!(select_execution(scope).is_err(), "{scope:?}");
+        }
+        let verifier = canonical_verifier(Arc::new(AtomicBool::new(false))).unwrap();
+        assert_eq!(
+            verifier.checkpoint_count_in_range(RESTORE + 1, HOURLY_END),
+            2
+        );
+        assert_eq!(verifier.checkpoint_count_in_range(HOURLY_END + 1, ROOT), 0);
+        verifier.verify_legacy_accounts_hash(RESTORE, RESTORE_ACCOUNTS.parse().unwrap());
+        verifier.verify_legacy_accounts_hash(
+            HOURLY_INTERMEDIATE,
+            HOURLY_INTERMEDIATE_ACCOUNTS.parse().unwrap(),
+        );
+        assert!(verifier.finish().is_err());
+        verifier.verify_legacy_accounts_hash(HOURLY_END, HOURLY_END_ACCOUNTS.parse().unwrap());
         assert!(verifier.finish().is_ok());
     }
 
@@ -1162,6 +1393,7 @@ mod tests {
         assert!(check_live_carry(&first, &second).is_err());
     }
 
+    #[cfg(not(feature = "epoch231-hourly-checkpoint-diagnostic"))]
     #[test]
     fn assembly_retains_distinct_worker_ids_and_normalizes_only_write_versions() {
         let retained = retained_checkpoint();

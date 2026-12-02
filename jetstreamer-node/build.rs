@@ -53,6 +53,7 @@ fn hex_prefix(bytes: &[u8], take: usize) -> String {
 fn main() {
     const EPOCH229: &str = "CARGO_FEATURE_EPOCH229_CHECKPOINT_CONTINUATION_DIAGNOSTIC";
     const EPOCH231: &str = "CARGO_FEATURE_EPOCH231_CHECKPOINT_CONTINUATION_DIAGNOSTIC";
+    const EPOCH231_HOURLY: &str = "CARGO_FEATURE_EPOCH231_HOURLY_CHECKPOINT_DIAGNOSTIC";
     const EPOCH229_HOURLY: &str = "CARGO_FEATURE_EPOCH229_HOURLY_TRANSACTION_DEMOTION_QUALIFICATION";
     const EPOCH230_VOTE_BOUNDARY: &str =
         "CARGO_FEATURE_EPOCH230_VOTE_BOUNDARY_DEMOTION_QUALIFICATION";
@@ -77,6 +78,7 @@ fn main() {
                     !key.starts_with("CARGO_FEATURE_")
                         || key == feature
                         || key == "CARGO_FEATURE_DEFAULT"
+                        || (feature == EPOCH231 && key == EPOCH231_HOURLY)
                 }),
                 "{scope} requires an exclusive build"
             );
