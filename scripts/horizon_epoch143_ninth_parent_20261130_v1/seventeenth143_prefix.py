@@ -25,6 +25,7 @@ ARMED = dict(path=str(PARENT / "terminal-capture-v1/ARMED.json"),
 READER = prefix.Reader("sixteenth", BASE, 61_869_844, 61_877_090,
                        "03cf8bcd1ee24d39947348026fa3f5d3", runtime_seconds=360, cpu_micros=250_000)
 PLAN = BASE / "SIXTEENTH_PREFIX_READER_PLAN.json"
+GCS_ACCOUNT = "gce-ci@principal-lane-200702.iam.gserviceaccount.com"
 
 
 def plan():
@@ -57,7 +58,7 @@ def prepare(scope):
     accepted = prefix.verify(scope, READER, quote, wait_for_lock=True)
     return previous.restore(scope, accepted, reader=READER, preview_ref=PREVIEW,
                             next_name="seventeenth", quote_fn=quote, cpu_micros=READER.cpu_micros,
-                            runtime_seconds=360)
+                            runtime_seconds=360, gcloud_account=GCS_ACCOUNT)
 
 
 if __name__ == "__main__":

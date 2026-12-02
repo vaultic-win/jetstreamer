@@ -41,6 +41,7 @@ class Intake:
     predecessor: str
     cpu_micros: int = CAP_CPU
     runtime_seconds: int = 240
+    gcloud_account: str | None = None
 
     @property
     def destination(self):
@@ -188,6 +189,9 @@ def custody(api, pair, boot, intent, intake=SIXTH):
          and st.st_mode&0o777==0o600 and st.st_uid==1001 and st.st_gid==1003 and
          (st.st_dev,st.st_ino,st.st_size,st.st_mtime_ns)==tuple(file[k] for k in ('device','inode','size','mtime_ns')),
          'different locally restored generation or file')
+    if intake.gcloud_account is not None:
+        need(booking.get('gcloud_account') == body.get('gcloud_account') == intake.gcloud_account,
+             'bootstrap receipt used a different GCS identity')
     event=api['successful'](unit)
     need(event['MESSAGE_ID']=='7ad2d189f7e94e70a38c781354912448' and event['UNIT']==unit
          and not Path('/sys/fs/cgroup/system.slice',unit).exists(),'bootstrap unit still occupied')
@@ -236,11 +240,15 @@ def restore(api, pair, boot, q, roster, intake=SIXTH, *, predecessor_acceptance=
          and intake.destination.resolve()==intake.destination and not any(intake.destination.iterdir()),'occupied or foreign private intake')
     target=intake.destination/Path(boot['name']).name
     stamp=time.time_ns(); unit=f'horizon-143-{intake.name}-bootstrap-{stamp}.service'
-    intent=save(intake.base/f'BOOTSTRAP_INTENT_{stamp}.json',dict(q,**({"predecessor_acceptance":predecessor_acceptance} if predecessor_acceptance else {}),
-                source=intake.pair,restorer=reference(intake.restorer),unit=unit,
-        destination=str(target),roster=save(intake.base/f'BOOTSTRAP_ROSTER_{stamp}.json',roster),exclusive_lock_through_exit=True))
     route=api['fixed'](ROUTE,ROUTE_SHA)
+    if intake.gcloud_account is not None:
+        need(intake.gcloud_account == f"gce-ci@{route['billing_project']}.iam.gserviceaccount.com",
+             'bootstrap identity belongs to a different GCS project')
+        route = dict(route, gcloud_account=intake.gcloud_account)
     need(reference(Path(route['gcloud_bin']))['sha256']==route['gcloud_bin_sha256'],'different GCS client')
+    intent=save(intake.base/f'BOOTSTRAP_INTENT_{stamp}.json',dict(q,**({"predecessor_acceptance":predecessor_acceptance} if predecessor_acceptance else {}),
+                source=intake.pair,restorer=reference(intake.restorer),unit=unit,gcloud_account=route['gcloud_account'],
+        destination=str(target),roster=save(intake.base/f'BOOTSTRAP_ROSTER_{stamp}.json',roster),exclusive_lock_through_exit=True))
     with tempfile.TemporaryDirectory(prefix='auth-',dir=intake.packet) as name:
         private=Path(name); os.chown(private,1001,1003)
         config=private/'config'; config.mkdir(mode=0o700); os.chown(config,1001,1003)

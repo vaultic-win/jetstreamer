@@ -112,7 +112,7 @@ def verify(scope):
 
 
 def restore(scope, accepted, *, reader=READER, preview_ref=PREVIEW, next_name="eleventh", quote_fn=quote,
-            cpu_micros=shared.CAP_CPU, runtime_seconds=240):
+            cpu_micros=shared.CAP_CPU, runtime_seconds=240, gcloud_account=None):
     helper = HERE.parent / "restore_bound_gcs_snapshot.py"
     published_source(helper)
     preview = read(preview_ref)
@@ -130,7 +130,8 @@ def restore(scope, accepted, *, reader=READER, preview_ref=PREVIEW, next_name="e
     packet = PRIVATE / base.name
     check_directory(packet, 1001, 1003)
     pair_pin = save(base / "GENERATION_PINNED_PAIR.json", pair)
-    intake = shared.Intake(next_name, reader.last, base, packet, pair_pin, reader.invocation, cpu_micros, runtime_seconds)
+    intake = shared.Intake(next_name, reader.last, base, packet, pair_pin, reader.invocation,
+                           cpu_micros, runtime_seconds, gcloud_account=gcloud_account)
     need(reference(helper)["sha256"] == shared.RESTORE_SHA, "changed restoration helper")
     shared.seal(intake.restorer.parent, {helper.name: (helper, 0o444)}, base / "RESTORE_PLAN.json")
     api = shared.adapter()
