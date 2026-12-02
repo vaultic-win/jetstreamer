@@ -99,6 +99,21 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         active["expected_invocation_id"] = "b" * 32
         self.assertEqual(DASHBOARD.eta_rows(self.fleet, self.sample, receipt), [])
 
+    def test_live_delivery_has_an_estimate_before_remote_readback(self):
+        launch = self.seal("launch.json", {"owner": self.producer})
+        active = {"epoch": 258, "phase": "upload-readback", "live": True,
+                  "expected_invocation_id": self.producer["InvocationID"], "evidence": [launch]}
+        with patch.object(DASHBOARD, "live_owner", return_value=self.root), \
+                patch.object(DASHBOARD, "run_start", return_value=None), \
+                patch.object(DASHBOARD, "local_archive_progress", side_effect=[None, (40, 100, 10)]):
+            waiting = DASHBOARD.live_readback(active, None)
+            reading = DASHBOARD.live_readback(active, None)
+        self.assertEqual((waiting["work"], waiting["state"]), ("Archive delivery", "Stalled"))
+        self.assertGreater(RENDERER.lane_eta(waiting, self.sample)[0], self.sample)
+        self.assertEqual((reading["work"], reading["state"], reading["verification_delta"]),
+                         ("Local archive verification", "Progressing", 10))
+        self.assertFalse(reading["executing_replay"])
+
     def test_replaced_owner_stale_sample_and_unmatched_readback_do_not_supply_eta(self):
         for owner, etag, authenticated in (
                 (dict(self.producer, InvocationID="b" * 32), '"abc"', True),

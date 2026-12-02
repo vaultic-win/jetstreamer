@@ -320,6 +320,36 @@ def verification_lane(epoch, label, replay_slot, done, total, delta, launch, obs
     return row
 
 
+def local_archive_progress(launch, process):
+    if not launch.get("booking"):
+        return None
+    booking = bound(launch["booking"])
+    closed = booking.get("closed_producer")
+    archive = bound(closed).get("archive") if closed else None
+    if not archive or not archive.get("identity"):
+        return None
+    identity = archive["identity"]
+    fields = ("device", "inode", "length", "modified_seconds", "modified_nanoseconds",
+              "changed_seconds", "changed_nanoseconds")
+    if any(type(identity.get(key)) is not int for key in fields):
+        return None
+    unit = 1_000_000_000
+    exact = {
+        "device": identity["device"], "inode": identity["inode"], "bytes": identity["length"],
+        "mtime_ns": identity["modified_seconds"] * unit + identity["modified_nanoseconds"],
+        "ctime_ns": identity["changed_seconds"] * unit + identity["changed_nanoseconds"],
+    }
+    archives = [{"identity": exact}]
+    first = overlap_cursor(process, archives)
+    if first is None:
+        return None
+    time.sleep(1)
+    current = overlap_cursor(process, archives)
+    if current is None or current < first:
+        return None
+    return current, exact["bytes"], current - first
+
+
 def live_readback(active, eta):
     if active["phase"] != "upload-readback" or active.get("live") is not True:
         return None
@@ -331,16 +361,16 @@ def live_readback(active, eta):
     if launch["owner"]["InvocationID"] != active["expected_invocation_id"] or not (process := live_owner(launch)):
         return None
     log = Path(ref["path"]).with_name("operation.log")
-    if not log.samefile(process / "fd/2"):
-        return None
-    with log.open("rb") as handle:
-        stamp = os.fstat(handle.fileno())
-        offset = max(0, stamp.st_size - 256 * 1024)
-        handle.seek(offset)
-        lines = handle.read(stamp.st_size - offset).splitlines()
+    lines = []
+    if log.is_file() and (process / "fd/2").exists() and log.samefile(process / "fd/2"):
+        with log.open("rb") as handle:
+            stamp = os.fstat(handle.fileno())
+            offset = max(0, stamp.st_size - 256 * 1024)
+            handle.seek(offset)
+            lines = handle.read(stamp.st_size - offset).splitlines()[bool(offset):]
     key = f"epoch-{epoch}.jet"
     marks = []
-    for line in lines[bool(offset):]:
+    for line in lines:
         if not line.startswith(b"{"):
             continue
         try:
@@ -351,7 +381,17 @@ def live_readback(active, eta):
             if item["event"] == "r2-readback-start":
                 marks.clear()
             marks.append(item)
-    if not marks or live_owner(launch) is None:
+    replay_end = (epoch + 1) * 432_000 - 1
+    if not marks:
+        progress = local_archive_progress(launch, process)
+        if live_owner(launch) is None:
+            return None
+        label = "Local archive verification" if progress else "Archive delivery"
+        row = verification_lane(epoch, label, replay_end, *(progress or (None, None, 0)),
+                                launch, datetime.now(UTC), eta)
+        row["epoch_progress"] = {"replay": {"completed": 1, "total": 1}}
+        return row
+    if live_owner(launch) is None:
         return None
     current = marks[-1]
     done, total = current["hashed_bytes"], current["total_bytes"]
@@ -361,7 +401,6 @@ def live_readback(active, eta):
     fresh = 0 <= now.timestamp() - stamp.st_mtime <= 300
     previous = marks[-2] if len(marks) >= 2 else current
     delta = done - previous["hashed_bytes"] if fresh and previous["total_bytes"] == total else 0
-    replay_end = (epoch + 1) * 432_000 - 1
     if current["event"] == "r2-readback-verified":
         row = verification_lane(epoch, "Public playback", replay_end, done, total, 0, launch, now, eta)
         row["attention"] = "Readback complete. Awaiting a playback counter."
