@@ -31,7 +31,16 @@ import transition_v{version} as prior
 OWNER, PACKAGE, READY = {owner!r}, {package!r}, {ready!r}
 V{version}_SHA, V{version}_SEAL = OWNER["sha256"], PACKAGE["sha256"]
 assembly, adopt167_169, publisher172 = prior.assembly, prior.adopt167_169, prior.publisher172
-native_assignments = prior.native_assignments
+
+
+def native_assignments(fleet):
+    field = route.PROFILE.field
+    row = fleet.get(field)
+    if row and row["actor"]["producer_invocation_id"] == abort.ABORT_INVOCATION:
+        failed, archived = abort.accepted_abort(route.PROFILE)
+        abort.accepted_predecessor(row, failed, archived)
+        fleet = dict(fleet, **{{field: dict(row, held_owner=archived)}})
+    return prior.native_assignments(fleet)
 
 
 def ready(api, head, seal):
@@ -86,8 +95,12 @@ def derive(owner, revision):
     files["status_cycle.py"] = capture.lift(status.decode(), version, successor).encode(), mode
     reader, mode = source[READER]
     text = capture.once(reader.decode(), "import second_hourly143 as second",
-                        "import second_hourly143 as second\nfrom sixteenth143_abort_observer import observe_retry")
+                        "import second_hourly143 as second\nfrom sixteenth143_abort_observer import observe_retry, status_actor")
     text = capture.once(text, "    row = observe(context, PROFILE)", "    row = observe_retry(context, PROFILE)")
+    text = capture.once(text, "    actor = checked(row[ACTOR_FIELD])",
+                        "    actor = status_actor(row[ACTOR_FIELD], PROFILE, row.get(PROGRESS_FIELD))")
+    text = capture.once(text, "checked(row['held_owner'])==row['actor']",
+                        "status_actor(row['held_owner'], PROFILE, row.get('first_progress'))==row['actor']")
     files[READER] = text.encode(), mode
     files[OBSERVER] = (HERE / OBSERVER).read_bytes(), 0o444
     files[f"transition_v{successor}.py"] = transition(version, owner, package, active["ready"]).encode(), 0o444
