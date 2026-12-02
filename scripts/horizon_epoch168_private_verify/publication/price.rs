@@ -1,7 +1,10 @@
 use super::*;
 
+#[cfg(not(publication_epoch146))]
 const DRAIN: &str = "84f37a4cb4886968c932b624b47a7863fde5b115eff2bbd11a4255f4c5f4bee9";
+#[cfg(not(publication_epoch146))]
 const ASSEMBLY: &str = "76196db58c045a44b3b910823a60ae16db769302c4bff681ccd1598eb3b856e9";
+#[cfg(not(publication_epoch146))]
 const SHARES: [(&str, &str, u64, u64); 3] = [
     (
         "source_qualification",
@@ -27,6 +30,7 @@ fn signed(q: &Value, k: &str) -> Result<i64> {
     q[k].as_i64().with_context(|| format!("missing {k}"))
 }
 
+#[cfg(not(publication_epoch146))]
 fn funded(q: &Value) -> Result<(u64, u64, Value)> {
     let s = &q["closed_167_suballocations"];
     ensure!(
@@ -154,6 +158,7 @@ pub(super) fn account(q: Value, operator: &Bound) -> Result<Value> {
     apply(q, operator, owner)
 }
 
+#[cfg(not(publication_epoch146))]
 fn apply(mut q: Value, operator: &Bound, owner: Value) -> Result<Value> {
     let (ram, cpu, closed) = funded(&q)?;
     let mut reservation = json!({"operator":operator,"epoch":EPOCH,"unit":UNIT,"workspace_sha256":WORKSPACE,
@@ -188,7 +193,7 @@ fn apply(mut q: Value, operator: &Bound, owner: Value) -> Result<Value> {
         reservation["charged"] = json!(false);
         reservation["additional_home"] = json!(0);
     }
-    #[cfg(any(publication_epoch167, publication_epoch172))]
+    #[cfg(any(publication_epoch167, publication_epoch172, publication_epoch146))]
     {
         q["epoch143_protected_runway_required_home"] = json!(
             num(&q, "epoch143_protected_runway_required_home")?.max(num(&q, "required_home")?)
@@ -245,8 +250,10 @@ fn provider(ref_: &Bound) -> Result<Value> {
     fixed(&entry, string(member, "sha256")?).binary()?;
     #[cfg(publication_epoch167_resume)]
     let roster = "publication167_resume_roster";
-    #[cfg(not(publication_epoch167_resume))]
+    #[cfg(not(any(publication_epoch167_resume, publication_epoch146)))]
     let roster = "whole_roster";
+    #[cfg(publication_epoch146)]
+    let roster = "publication146_roster";
     let output = command(&[
         "/usr/bin/python3",
         "-IB",
@@ -269,25 +276,30 @@ fn provider(ref_: &Bound) -> Result<Value> {
         "changed provider or fleet"
     );
     let writer = super::lifecycle::root_snapshot(&reference(&w, "writer")?)?;
-    #[cfg(not(any(publication_epoch167, publication_epoch172)))]
+    #[cfg(not(any(publication_epoch167, publication_epoch172, publication_epoch146)))]
     let _ = writer;
-    #[cfg(any(publication_epoch167, publication_epoch172))]
+    #[cfg(any(publication_epoch167, publication_epoch172, publication_epoch146))]
     {
         let ready = reference(&writer, "ready")?.json()?;
         let registration = &ready[format!("publication{EPOCH}")];
         ensure!(
             registration["operator"] == serde_json::to_value(own_seal()?)?
                 && registration["verified_inputs"]
-                    == serde_json::to_value(fixed(
-                        root().join("VERIFIED_INPUTS_FOR_ADMISSION.json"),
-                        WORKSPACE
-                    ))?
+                    == serde_json::to_value(fixed(root().join(workspace_name()), WORKSPACE))?
                 && registration["verified_scan"]
                     == serde_json::to_value(fixed(Path::new(RT).join(RECON), RECONCILED))?,
             "active writer did not enroll this epoch {EPOCH} publisher"
         );
     }
     Ok(w)
+}
+
+#[cfg(any(publication_epoch167, publication_epoch172, publication_epoch146))]
+fn workspace_name() -> &'static str {
+    #[cfg(publication_epoch146)]
+    return "CURRENT_READER_PLAN.json";
+    #[cfg(not(publication_epoch146))]
+    "VERIFIED_INPUTS_FOR_ADMISSION.json"
 }
 
 pub(super) fn quote(provider_: &Bound) -> Result<Value> {
@@ -297,7 +309,7 @@ pub(super) fn quote(provider_: &Bound) -> Result<Value> {
         booking["charged"] == true
             && booking["memory_max"] == MEMORY
             && booking["cpu_micros_per_second"] == CPU
-            && booking["additional_ram"] == 0
+            && booking["additional_ram"] == additional_ram()
             && booking["additional_home"] == META,
         "publication allocation is closed or missing"
     );
@@ -306,16 +318,36 @@ pub(super) fn quote(provider_: &Bound) -> Result<Value> {
     let avail = free.min(num(&complete, "available_home")?);
     let available_ram = ram.min(num(&complete, "available_ram")?);
     let need_ram = num(&complete, "required_ram")?;
+    #[cfg(publication_epoch146)]
+    let (need_ram, booked) = {
+        let geometry = &complete[HOME_GEOMETRY];
+        let observed = num(geometry, "complete_cpu_micros")?;
+        let shared = num(geometry, "shared_memory_allowance_bytes")?;
+        ensure!(
+            (CPU..=64_000_000).contains(&observed) && shared == (3008 << 20),
+            "invalid independent publication resource envelope"
+        );
+        (
+            need_ram
+                .checked_add(shared)
+                .context("publication RAM overflow")?,
+            booked,
+        )
+    };
     Ok(
         json!({"schema":format!("horizon-{EPOCH}-native-publication-quote-v1"),"provider":provider_,"whole_roster":complete,
         "fits":booked && avail>=floor && available_ram>=need_ram,
         "home_available":avail,"minimum_free_bytes":floor,"home_margin":i128::from(avail)-i128::from(floor),
         "ram_available":available_ram,"required_ram":need_ram,"ram_margin":i128::from(available_ram)-i128::from(need_ram),
-        "resource_credit_bytes":0,"additional_ram":0,"additional_home":META,"boot":boot()?}),
+        "resource_credit_bytes":0,"additional_ram":additional_ram(),"additional_home":META,"boot":boot()?}),
     )
 }
 
-#[cfg(not(any(publication_epoch167_resume, publication_epoch172)))]
+#[cfg(not(any(
+    publication_epoch167_resume,
+    publication_epoch172,
+    publication_epoch146
+)))]
 fn home_budget(complete: &Value) -> Result<(u64, bool)> {
     let floor = num(complete, "required_home")?
         .max(num(complete, "guard_floor")?)
@@ -326,7 +358,11 @@ fn home_budget(complete: &Value) -> Result<(u64, bool)> {
     Ok((floor, complete["fits"] == true))
 }
 
-#[cfg(any(publication_epoch167_resume, publication_epoch172))]
+#[cfg(any(
+    publication_epoch167_resume,
+    publication_epoch172,
+    publication_epoch146
+))]
 fn home_budget(complete: &Value) -> Result<(u64, bool)> {
     let evidence = &complete[HOME_GEOMETRY];
     let model = &evidence["physical"];
@@ -362,7 +398,62 @@ const HOME_GEOMETRY: &str = "publication167_resume_geometry";
 #[cfg(publication_epoch172)]
 const HOME_GEOMETRY: &str = "publication172_geometry";
 
-#[cfg(test)]
+#[cfg(publication_epoch146)]
+const HOME_GEOMETRY: &str = "publication146_geometry";
+
+fn additional_ram() -> u64 {
+    if cfg!(publication_epoch146) {
+        MEMORY
+    } else {
+        0
+    }
+}
+
+#[cfg(publication_epoch146)]
+fn apply(mut q: Value, operator: &Bound, owner: Value) -> Result<Value> {
+    ensure!(
+        q.get(ALLOCATION).is_none()
+            && q["resource_credit_bytes"] == 0
+            && q["preparation_only"] == false
+            && q["fits"] == (signed(&q, "home_margin")? >= 0 && signed(&q, "ram_margin")? >= 0),
+        "duplicate or foreign independent epoch 146 funding"
+    );
+    let charged = owner["phase"] != "closed";
+    let (ram, home, cpu) = if charged {
+        (MEMORY, META, CPU)
+    } else {
+        (0, 0, 0)
+    };
+    for (required, margin, contribution) in [
+        ("required_home", "home_margin", home),
+        ("required_ram", "ram_margin", ram),
+    ] {
+        q[required] = json!(
+            num(&q, required)?
+                .checked_add(contribution)
+                .context("resource overflow")?
+        );
+        q[margin] = json!(
+            signed(&q, margin)?
+                .checked_sub(contribution as i64)
+                .context("resource underflow")?
+        );
+    }
+    q["guard_floor"] = json!(
+        num(&q, "guard_floor")?
+            .checked_add(home)
+            .context("floor overflow")?
+    );
+    q["fits"] = json!(signed(&q, "home_margin")? >= 0 && signed(&q, "ram_margin")? >= 0);
+    q[ALLOCATION] = json!({"operator":operator,"epoch":EPOCH,"unit":UNIT,"owner":owner,
+        "memory_max":MEMORY,"cpu_micros_per_second":CPU,"swap_max":0,"metadata_bytes":META,
+        "additional_ram":ram,"additional_cpu":cpu,"additional_home":home,"archive_scratch_bytes":0,
+        "charged":charged,"replay_lane":false,"resource_credit_bytes":0,
+        "canonical_writes_authorized_by_account":false});
+    Ok(q)
+}
+
+#[cfg(all(test, not(publication_epoch146)))]
 mod tests {
     use super::*;
 
@@ -509,7 +600,7 @@ mod tests {
         }
     }
 
-    #[cfg(not(any(publication_epoch167, publication_epoch172)))]
+    #[cfg(not(any(publication_epoch167, publication_epoch172, publication_epoch146)))]
     #[test]
     fn shares_while_167_runs() {
         let q = roster();
@@ -557,5 +648,76 @@ mod tests {
             json!({"phase":"closed","terminal":{"sha256":ASSEMBLY},"additional_home":0});
         v["closed_167_suballocations"]["unassigned"]["cpu_micros_per_second"] = json!(1250000);
         assert_eq!(funded(&v).unwrap().1, 1000000);
+    }
+}
+
+#[cfg(all(test, publication_epoch146))]
+mod epoch146_tests {
+    use super::*;
+
+    #[test]
+    fn publisher_debits_independent_resources_until_clean_close() -> Result<()> {
+        let operator = fixed("/tmp/unused-seal", "unused-fixture");
+        let roster = json!({
+            "required_home": 1000, "home_margin": 4 * META, "guard_floor": 2000,
+            "required_ram": 3000, "ram_margin": 2 * MEMORY,
+            "resource_credit_bytes": 0, "preparation_only": false, "fits": true,
+            "publication172_allocation": {"charged": true, "metadata_bytes": META},
+            "closed_167_suballocations": {"unassigned": {"ram_bytes": 0, "cpu_micros_per_second": 0}},
+            "current_private170_mixed_assembly": {"phase": "running", "remaining_home_bytes": 100}
+        });
+        for phase in [
+            "reserved",
+            "transition",
+            "starting",
+            "running",
+            "failed_drained",
+            "awaiting_verified_receipt",
+            "closed",
+        ] {
+            let charged = phase != "closed";
+            let result = apply(roster.clone(), &operator, json!({"phase":phase}))?;
+            assert_eq!(result[ALLOCATION]["charged"], charged);
+            assert_eq!(
+                result[ALLOCATION]["additional_cpu"],
+                if charged { CPU } else { 0 }
+            );
+            assert_eq!(
+                num(&result, "required_home")?,
+                1000 + if charged { META } else { 0 }
+            );
+            assert_eq!(
+                num(&result, "required_ram")?,
+                3000 + if charged { MEMORY } else { 0 }
+            );
+            for peer in [
+                "publication172_allocation",
+                "closed_167_suballocations",
+                "current_private170_mixed_assembly",
+            ] {
+                assert_eq!(result[peer], roster[peer]);
+            }
+            assert!(apply(result, &operator, json!({"phase":phase})).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn home_quote_charges_metadata_once_and_keeps_other_obligations() -> Result<()> {
+        let mut roster = json!({"package":"p","fleet":"f","writer":"w","fits":true,
+            "home_margin":2000,"ram_margin":100,
+            HOME_GEOMETRY: {"schema":"horizon-146-retained-physical-home-v1",
+                "package":"p","fleet":"f","writer":"w","charged_metadata_bytes":0,
+                "physical":{"required":3000,"live_floor":1000,"writes":{}},
+                "minimum_free_bytes":3000 + META}});
+        assert_eq!(home_budget(&roster)?, (3000 + META, true));
+        let model = &mut roster[HOME_GEOMETRY];
+        model["charged_metadata_bytes"] = json!(META);
+        model["physical"]["writes"][UNIT] = json!(META);
+        model["physical"]["required"] = json!(3000 + META);
+        assert_eq!(home_budget(&roster)?, (3000 + META, true));
+        roster[HOME_GEOMETRY]["writer"] = json!("foreign");
+        assert!(home_budget(&roster).is_err());
+        Ok(())
     }
 }

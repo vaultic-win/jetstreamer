@@ -111,7 +111,7 @@ def slot_progress(lane):
     return None
 
 
-def phase_bar(lane, name):
+def phase_bar(lane, name, sample):
     label = name.capitalize()
     aria = f'Epoch {lane["epoch"]} {name} progress'
     part = phase_record(lane, name)
@@ -124,7 +124,7 @@ def phase_bar(lane, name):
                  f'aria-label="Epoch {lane["epoch"]} replay interval progress" '
                  f'aria-valuetext="{percent} · {description}"')
     elif part is None:
-        fraction, basis = estimate_phase(lane, name)
+        fraction, basis = estimate_phase(lane, name, sample)
         value = rounded_tenths(fraction)
         percent = "≈" + progress_percent(value, 1000)
         attrs = (f'value="{value}" max="1000" title="{basis}" '
@@ -137,7 +137,7 @@ def phase_bar(lane, name):
             f'<progress {attrs}></progress></div>')
 
 
-def epoch_progress_track(lane):
+def epoch_progress_track(lane, sample):
     phases = measured_phases(lane)
     if phases:
         total_weight = sum(weight for _, _, weight in phases)
@@ -147,17 +147,24 @@ def epoch_progress_track(lane):
         if lane["epoch_progress"].get("checkpoint_based") is True:
             description += " · Includes private checkpoint slots. Full archive replay may repeat this work."
     else:
-        replay, replay_basis = estimate_phase(lane, "replay")
-        verification, verification_basis = estimate_phase(lane, "verification")
+        replay, replay_basis = estimate_phase(lane, "replay", sample)
+        verification, verification_basis = estimate_phase(lane, "verification", sample)
         scaled = rounded_tenths((9 * replay + verification) / 10)
         description = f"Rough estimate using 90% replay and 10% verification. {replay_basis}. {verification_basis}."
     # The verified landing count comes from the ready-pair inventory.
     percent = "≈" + progress_percent(min(scaled, 999), 1000)
     return (f'<div class="lane-track" title="{description}"><span>Epoch progress</span><span>{percent}</span></div>'
-            f'<div class="phase-meters">{phase_bar(lane, "replay")}{phase_bar(lane, "verification")}</div>')
+            f'<div class="phase-meters">{phase_bar(lane, "replay", sample)}{phase_bar(lane, "verification", sample)}</div>')
 
 
-def estimate_phase(lane, name):
+def phase_plan(lane):
+    started, duration = lane.get("phase_started_at"), lane.get("phase_expected_seconds")
+    if started and type(duration) is int and duration > 0:
+        return stamp(started), duration
+    return None
+
+
+def estimate_phase(lane, name, sample):
     part = phase_record(lane, name)
     if part:
         done, total, _ = part
@@ -197,10 +204,18 @@ def estimate_phase(lane, name):
         if stage := stages.get(lane.get("work")):
             prior, units = stage
             done, total = lane.get(f"completed_{units}"), lane.get(f"total_{units}")
-            current = (Fraction(done, total)
-                       if type(done) is int and type(total) is int and 0 <= done <= total and total > 0
-                       else Fraction(0))
-            return (prior + current) / 4, "Verification estimated from four equally weighted delivery checks"
+            basis = "Verification estimated from four equally weighted delivery checks"
+            if type(done) is int and type(total) is int and 0 <= done <= total and total > 0:
+                current = Fraction(done, total)
+            elif plan := phase_plan(lane):
+                started, duration = plan
+                elapsed = max(0, int((sample - started).total_seconds()))
+                # Leave room for the terminal measurement and acceptance.
+                current = min(Fraction(elapsed, duration), Fraction(99, 100))
+                basis += " · Current check estimated from its observed start and planned duration"
+            else:
+                current = Fraction(0)
+            return (prior + current) / 4, basis
     return Fraction(0), f"Zero credit assumed for {name} without coverage evidence"
 
 
@@ -307,12 +322,20 @@ def lane_eta(lane, sample, forecast=None):
                      if lane.get("work") == "R2 readback"
                      else "Estimated at the latest slot rate, with time added for verification")
             return landing, basis
+    if plan := phase_plan(lane):
+        started, duration = plan
+        landing = started + timedelta(seconds=duration)
+        work = lane["work"].lower()
+        if landing > sample:
+            return landing, f"Planning estimate from {work} start, with {relative_duration(duration)} for completion and publication"
+        return (sample + timedelta(seconds=PLANNING_WAIT_SECONDS),
+                f"Planning estimate after the {work} allowance elapsed · next check-in in 30 minutes")
     if forecast and forecast.get("eta"):
         landing = stamp(forecast["eta"])
         if landing > sample:
             return landing, forecast.get("eta_basis") or "Accepted estimate to verified archive landing"
-    replay, _ = estimate_phase(lane, "replay")
-    verification, _ = estimate_phase(lane, "verification")
+    replay, _ = estimate_phase(lane, "replay", sample)
+    verification, _ = estimate_phase(lane, "verification", sample)
     phases = measured_phases(lane)
     fraction = weighted_fraction(phases) if phases else (9 * replay + verification) / 10
     age = lane.get("lane_occupied_seconds")
@@ -372,7 +395,7 @@ def lane_card(lane, sample, status=None, estimate=None):
 <div><div class="lane-top"><h3>Epoch {epoch}</h3><span class="state {state.lower()}">{state}</span></div>
 <div class="lane-phase"><span class="phase">{escape(lane["work"])}</span>{timing}{age_detail}</div>
 {lane_time(lane)}
-{epoch_progress_track(lane)}
+{epoch_progress_track(lane, sample)}
 {phase_progress_row(lane)}{attention}</div>
 <dl>{slot_row}<dt>Archive ETA</dt><dd>{eta}</dd></dl></article>'''
 
@@ -654,7 +677,8 @@ def render(data):
     else:
         measured = bool(pace and pairs)
         if measured:
-            finish = stamp(pairs[-1]["landed_at"]) + timedelta(days=(total-ready)/pace)
+            # Price the remaining work from the current verified inventory.
+            finish = sample + timedelta(days=(total-ready)/pace)
         else:
             pace = 86400 * expected / PLANNING_SECONDS_PER_EPOCH
             finish = sample + timedelta(days=(total-ready)/pace)
@@ -663,8 +687,6 @@ def render(data):
         if not measured:
             eta = f'<span title="Planning estimate using 72 hours per epoch and the replay-lane target">≈ {eta}</span>'
         rate = f"{'' if measured else '≈ '}{pace:.2f} epochs/day · {total-ready} remaining"
-        if finish < sample:
-            rate += " · forecast elapsed"
     primary, separator, secondary = rate.partition(" · ")
     rate_html = escape(primary)
     if separator:

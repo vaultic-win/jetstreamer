@@ -60,12 +60,12 @@ struct Plan {
     // Malformed proof fields must trip the bound stop path, never escape during Plan decoding.
     #[serde(default)]
     data_fulfillment: Option<Value>,
-    #[cfg(any(feature = "epoch143-fifth-hourly", feature = "epoch143-sixth-hourly", feature = "epoch143-seventh-hourly", feature = "epoch143-eighth-hourly", feature = "epoch143-ninth-hourly", feature = "epoch143-tenth-hourly", feature = "epoch143-eleventh-hourly", feature = "epoch143-twelfth-hourly", feature = "epoch143-thirteenth-hourly", feature = "epoch143-fourteenth-hourly", feature = "epoch143-fifteenth-hourly", feature = "epoch162-eleventh-hourly", feature = "epoch162-twelfth-hourly", feature = "epoch162-thirteenth-hourly", feature = "epoch162-fourteenth-hourly", feature = "epoch162-fifteenth-hourly", feature = "epoch162-sixteenth-hourly", feature = "epoch162-seventeenth-hourly", feature = "epoch162-eighteenth-hourly", feature = "epoch162-nineteenth-hourly", feature = "epoch162-twentieth-hourly", feature = "epoch162-twentyfirst-hourly", feature = "epoch162-twentysecond-hourly", feature = "epoch162-twentythird-hourly", feature = "epoch162-twentyfourth-hourly", feature = "epoch162-twentyfifth-hourly", feature = "epoch162-twentysixth-hourly", feature = "epoch162-twentyseventh-hourly", feature = "epoch162-twentyeighth-hourly", feature = "epoch162-twentyninth-hourly", feature = "epoch169-from-73314141", feature = "epoch169-from-73320933", feature = "epoch169-from-73327837", feature = "epoch169-from-73334571", feature = "epoch169-from-73341365", feature = "epoch169-from-73348190", feature = "epoch169-from-73355110", feature = "epoch169-from-73361960", feature = "epoch169-from-73368852", feature = "epoch169-from-73375639", feature = "epoch169-from-73382400", feature = "epoch169-from-73389294", feature = "epoch169-from-73396174", feature = "epoch169-from-73403037", feature = "epoch169-from-73410088", feature = "epoch169-from-73417069", feature = "epoch169-from-73423877", feature = "epoch169-from-73430871", feature = "epoch169-signed-final-tail", feature = "epoch170-signed-final-tail", feature = "epoch170-from-73794079-physical"))]
+    #[cfg(any(feature = "epoch143-fifth-hourly", feature = "epoch143-sixth-hourly", feature = "epoch143-seventh-hourly", feature = "epoch143-eighth-hourly", feature = "epoch143-ninth-hourly", feature = "epoch143-tenth-hourly", feature = "epoch143-eleventh-hourly", feature = "epoch143-twelfth-hourly", feature = "epoch143-thirteenth-hourly", feature = "epoch143-fourteenth-hourly", feature = "epoch143-fifteenth-hourly", feature = "epoch143-sixteenth-hourly", feature = "epoch162-eleventh-hourly", feature = "epoch162-twelfth-hourly", feature = "epoch162-thirteenth-hourly", feature = "epoch162-fourteenth-hourly", feature = "epoch162-fifteenth-hourly", feature = "epoch162-sixteenth-hourly", feature = "epoch162-seventeenth-hourly", feature = "epoch162-eighteenth-hourly", feature = "epoch162-nineteenth-hourly", feature = "epoch162-twentieth-hourly", feature = "epoch162-twentyfirst-hourly", feature = "epoch162-twentysecond-hourly", feature = "epoch162-twentythird-hourly", feature = "epoch162-twentyfourth-hourly", feature = "epoch162-twentyfifth-hourly", feature = "epoch162-twentysixth-hourly", feature = "epoch162-twentyseventh-hourly", feature = "epoch162-twentyeighth-hourly", feature = "epoch162-twentyninth-hourly", feature = "epoch169-from-73314141", feature = "epoch169-from-73320933", feature = "epoch169-from-73327837", feature = "epoch169-from-73334571", feature = "epoch169-from-73341365", feature = "epoch169-from-73348190", feature = "epoch169-from-73355110", feature = "epoch169-from-73361960", feature = "epoch169-from-73368852", feature = "epoch169-from-73375639", feature = "epoch169-from-73382400", feature = "epoch169-from-73389294", feature = "epoch169-from-73396174", feature = "epoch169-from-73403037", feature = "epoch169-from-73410088", feature = "epoch169-from-73417069", feature = "epoch169-from-73423877", feature = "epoch169-from-73430871", feature = "epoch169-bridge", feature = "epoch169-signed-final-tail", feature = "epoch170-signed-final-tail", feature = "epoch170-from-73794079-physical"))]
     #[serde(default)]
     archive_inventory: Option<ArchiveInventoryPin>,
 }
 
-#[cfg(any(feature = "epoch143-fifth-hourly", feature = "epoch143-sixth-hourly", feature = "epoch143-seventh-hourly", feature = "epoch143-eighth-hourly", feature = "epoch143-ninth-hourly", feature = "epoch143-tenth-hourly", feature = "epoch143-eleventh-hourly", feature = "epoch143-twelfth-hourly", feature = "epoch143-thirteenth-hourly", feature = "epoch143-fourteenth-hourly", feature = "epoch143-fifteenth-hourly", feature = "epoch162-eleventh-hourly", feature = "epoch162-twelfth-hourly", feature = "epoch162-thirteenth-hourly", feature = "epoch162-fourteenth-hourly", feature = "epoch162-fifteenth-hourly", feature = "epoch162-sixteenth-hourly", feature = "epoch162-seventeenth-hourly", feature = "epoch162-eighteenth-hourly", feature = "epoch162-nineteenth-hourly", feature = "epoch162-twentieth-hourly", feature = "epoch162-twentyfirst-hourly", feature = "epoch162-twentysecond-hourly", feature = "epoch162-twentythird-hourly", feature = "epoch162-twentyfourth-hourly", feature = "epoch162-twentyfifth-hourly", feature = "epoch162-twentysixth-hourly", feature = "epoch162-twentyseventh-hourly", feature = "epoch162-twentyeighth-hourly", feature = "epoch162-twentyninth-hourly", feature = "epoch169-from-73314141", feature = "epoch169-from-73320933", feature = "epoch169-from-73327837", feature = "epoch169-from-73334571", feature = "epoch169-from-73341365", feature = "epoch169-from-73348190", feature = "epoch169-from-73355110", feature = "epoch169-from-73361960", feature = "epoch169-from-73368852", feature = "epoch169-from-73375639", feature = "epoch169-from-73382400", feature = "epoch169-from-73389294", feature = "epoch169-from-73396174", feature = "epoch169-from-73403037", feature = "epoch169-from-73410088", feature = "epoch169-from-73417069", feature = "epoch169-from-73423877", feature = "epoch169-from-73430871", feature = "epoch169-signed-final-tail", feature = "epoch170-signed-final-tail", feature = "epoch170-from-73794079-physical"))]
+#[cfg(any(feature = "epoch143-fifth-hourly", feature = "epoch143-sixth-hourly", feature = "epoch143-seventh-hourly", feature = "epoch143-eighth-hourly", feature = "epoch143-ninth-hourly", feature = "epoch143-tenth-hourly", feature = "epoch143-eleventh-hourly", feature = "epoch143-twelfth-hourly", feature = "epoch143-thirteenth-hourly", feature = "epoch143-fourteenth-hourly", feature = "epoch143-fifteenth-hourly", feature = "epoch143-sixteenth-hourly", feature = "epoch162-eleventh-hourly", feature = "epoch162-twelfth-hourly", feature = "epoch162-thirteenth-hourly", feature = "epoch162-fourteenth-hourly", feature = "epoch162-fifteenth-hourly", feature = "epoch162-sixteenth-hourly", feature = "epoch162-seventeenth-hourly", feature = "epoch162-eighteenth-hourly", feature = "epoch162-nineteenth-hourly", feature = "epoch162-twentieth-hourly", feature = "epoch162-twentyfirst-hourly", feature = "epoch162-twentysecond-hourly", feature = "epoch162-twentythird-hourly", feature = "epoch162-twentyfourth-hourly", feature = "epoch162-twentyfifth-hourly", feature = "epoch162-twentysixth-hourly", feature = "epoch162-twentyseventh-hourly", feature = "epoch162-twentyeighth-hourly", feature = "epoch162-twentyninth-hourly", feature = "epoch169-from-73314141", feature = "epoch169-from-73320933", feature = "epoch169-from-73327837", feature = "epoch169-from-73334571", feature = "epoch169-from-73341365", feature = "epoch169-from-73348190", feature = "epoch169-from-73355110", feature = "epoch169-from-73361960", feature = "epoch169-from-73368852", feature = "epoch169-from-73375639", feature = "epoch169-from-73382400", feature = "epoch169-from-73389294", feature = "epoch169-from-73396174", feature = "epoch169-from-73403037", feature = "epoch169-from-73410088", feature = "epoch169-from-73417069", feature = "epoch169-from-73423877", feature = "epoch169-from-73430871", feature = "epoch169-bridge", feature = "epoch169-signed-final-tail", feature = "epoch170-signed-final-tail", feature = "epoch170-from-73794079-physical"))]
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ArchiveInventoryPin {
@@ -73,7 +73,7 @@ struct ArchiveInventoryPin {
     sha256: String,
 }
 
-#[cfg(any(feature = "epoch143-fifth-hourly", feature = "epoch143-sixth-hourly", feature = "epoch143-seventh-hourly", feature = "epoch143-eighth-hourly", feature = "epoch143-ninth-hourly", feature = "epoch143-tenth-hourly", feature = "epoch143-eleventh-hourly", feature = "epoch143-twelfth-hourly", feature = "epoch143-thirteenth-hourly", feature = "epoch143-fourteenth-hourly", feature = "epoch143-fifteenth-hourly", feature = "epoch162-eleventh-hourly", feature = "epoch162-twelfth-hourly", feature = "epoch162-thirteenth-hourly", feature = "epoch162-fourteenth-hourly", feature = "epoch162-fifteenth-hourly", feature = "epoch162-sixteenth-hourly", feature = "epoch162-seventeenth-hourly", feature = "epoch162-eighteenth-hourly", feature = "epoch162-nineteenth-hourly", feature = "epoch162-twentieth-hourly", feature = "epoch162-twentyfirst-hourly", feature = "epoch162-twentysecond-hourly", feature = "epoch162-twentythird-hourly", feature = "epoch162-twentyfourth-hourly", feature = "epoch162-twentyfifth-hourly", feature = "epoch162-twentysixth-hourly", feature = "epoch162-twentyseventh-hourly", feature = "epoch162-twentyeighth-hourly", feature = "epoch162-twentyninth-hourly", feature = "epoch169-from-73314141", feature = "epoch169-from-73320933", feature = "epoch169-from-73327837", feature = "epoch169-from-73334571", feature = "epoch169-from-73341365", feature = "epoch169-from-73348190", feature = "epoch169-from-73355110", feature = "epoch169-from-73361960", feature = "epoch169-from-73368852", feature = "epoch169-from-73375639", feature = "epoch169-from-73382400", feature = "epoch169-from-73389294", feature = "epoch169-from-73396174", feature = "epoch169-from-73403037", feature = "epoch169-from-73410088", feature = "epoch169-from-73417069", feature = "epoch169-from-73423877", feature = "epoch169-from-73430871", feature = "epoch169-signed-final-tail", feature = "epoch170-signed-final-tail", feature = "epoch170-from-73794079-physical"))]
+#[cfg(any(feature = "epoch143-fifth-hourly", feature = "epoch143-sixth-hourly", feature = "epoch143-seventh-hourly", feature = "epoch143-eighth-hourly", feature = "epoch143-ninth-hourly", feature = "epoch143-tenth-hourly", feature = "epoch143-eleventh-hourly", feature = "epoch143-twelfth-hourly", feature = "epoch143-thirteenth-hourly", feature = "epoch143-fourteenth-hourly", feature = "epoch143-fifteenth-hourly", feature = "epoch143-sixteenth-hourly", feature = "epoch162-eleventh-hourly", feature = "epoch162-twelfth-hourly", feature = "epoch162-thirteenth-hourly", feature = "epoch162-fourteenth-hourly", feature = "epoch162-fifteenth-hourly", feature = "epoch162-sixteenth-hourly", feature = "epoch162-seventeenth-hourly", feature = "epoch162-eighteenth-hourly", feature = "epoch162-nineteenth-hourly", feature = "epoch162-twentieth-hourly", feature = "epoch162-twentyfirst-hourly", feature = "epoch162-twentysecond-hourly", feature = "epoch162-twentythird-hourly", feature = "epoch162-twentyfourth-hourly", feature = "epoch162-twentyfifth-hourly", feature = "epoch162-twentysixth-hourly", feature = "epoch162-twentyseventh-hourly", feature = "epoch162-twentyeighth-hourly", feature = "epoch162-twentyninth-hourly", feature = "epoch169-from-73314141", feature = "epoch169-from-73320933", feature = "epoch169-from-73327837", feature = "epoch169-from-73334571", feature = "epoch169-from-73341365", feature = "epoch169-from-73348190", feature = "epoch169-from-73355110", feature = "epoch169-from-73361960", feature = "epoch169-from-73368852", feature = "epoch169-from-73375639", feature = "epoch169-from-73382400", feature = "epoch169-from-73389294", feature = "epoch169-from-73396174", feature = "epoch169-from-73403037", feature = "epoch169-from-73410088", feature = "epoch169-from-73417069", feature = "epoch169-from-73423877", feature = "epoch169-from-73430871", feature = "epoch169-bridge", feature = "epoch169-signed-final-tail", feature = "epoch170-signed-final-tail", feature = "epoch170-from-73794079-physical"))]
 fn ready_archive_floor(inventory: &Value) -> Result<u64> {
     ensure!(
         inventory["schema"] == "jetstreamer-horizon-r2-inventory-v1"
@@ -104,7 +104,7 @@ fn ready_archive_floor(inventory: &Value) -> Result<u64> {
     u64::try_from((2 * bytes).div_ceil(u128::from(count))).context("archive reserve overflow")
 }
 
-#[cfg(all(test, any(feature = "epoch143-fifth-hourly", feature = "epoch143-sixth-hourly", feature = "epoch143-seventh-hourly", feature = "epoch143-eighth-hourly", feature = "epoch143-ninth-hourly", feature = "epoch143-tenth-hourly", feature = "epoch143-eleventh-hourly", feature = "epoch143-twelfth-hourly", feature = "epoch143-thirteenth-hourly", feature = "epoch143-fourteenth-hourly", feature = "epoch143-fifteenth-hourly", feature = "epoch162-eleventh-hourly", feature = "epoch162-twelfth-hourly", feature = "epoch162-thirteenth-hourly", feature = "epoch162-fourteenth-hourly", feature = "epoch162-fifteenth-hourly", feature = "epoch162-sixteenth-hourly", feature = "epoch162-seventeenth-hourly", feature = "epoch162-eighteenth-hourly", feature = "epoch162-nineteenth-hourly", feature = "epoch162-twentieth-hourly", feature = "epoch162-twentyfirst-hourly", feature = "epoch162-twentysecond-hourly", feature = "epoch162-twentythird-hourly", feature = "epoch162-twentyfourth-hourly", feature = "epoch162-twentyfifth-hourly", feature = "epoch162-twentysixth-hourly", feature = "epoch162-twentyseventh-hourly", feature = "epoch162-twentyeighth-hourly", feature = "epoch162-twentyninth-hourly", feature = "epoch169-from-73314141", feature = "epoch169-from-73320933", feature = "epoch169-from-73327837", feature = "epoch169-from-73334571", feature = "epoch169-from-73341365", feature = "epoch169-from-73348190", feature = "epoch169-from-73355110", feature = "epoch169-from-73361960", feature = "epoch169-from-73368852", feature = "epoch169-from-73375639", feature = "epoch169-from-73382400", feature = "epoch169-from-73389294", feature = "epoch169-from-73396174", feature = "epoch169-from-73403037", feature = "epoch169-from-73410088", feature = "epoch169-from-73417069", feature = "epoch169-from-73423877", feature = "epoch169-from-73430871", feature = "epoch169-signed-final-tail", feature = "epoch170-signed-final-tail", feature = "epoch170-from-73794079-physical")))]
+#[cfg(all(test, any(feature = "epoch143-fifth-hourly", feature = "epoch143-sixth-hourly", feature = "epoch143-seventh-hourly", feature = "epoch143-eighth-hourly", feature = "epoch143-ninth-hourly", feature = "epoch143-tenth-hourly", feature = "epoch143-eleventh-hourly", feature = "epoch143-twelfth-hourly", feature = "epoch143-thirteenth-hourly", feature = "epoch143-fourteenth-hourly", feature = "epoch143-fifteenth-hourly", feature = "epoch143-sixteenth-hourly", feature = "epoch162-eleventh-hourly", feature = "epoch162-twelfth-hourly", feature = "epoch162-thirteenth-hourly", feature = "epoch162-fourteenth-hourly", feature = "epoch162-fifteenth-hourly", feature = "epoch162-sixteenth-hourly", feature = "epoch162-seventeenth-hourly", feature = "epoch162-eighteenth-hourly", feature = "epoch162-nineteenth-hourly", feature = "epoch162-twentieth-hourly", feature = "epoch162-twentyfirst-hourly", feature = "epoch162-twentysecond-hourly", feature = "epoch162-twentythird-hourly", feature = "epoch162-twentyfourth-hourly", feature = "epoch162-twentyfifth-hourly", feature = "epoch162-twentysixth-hourly", feature = "epoch162-twentyseventh-hourly", feature = "epoch162-twentyeighth-hourly", feature = "epoch162-twentyninth-hourly", feature = "epoch169-from-73314141", feature = "epoch169-from-73320933", feature = "epoch169-from-73327837", feature = "epoch169-from-73334571", feature = "epoch169-from-73341365", feature = "epoch169-from-73348190", feature = "epoch169-from-73355110", feature = "epoch169-from-73361960", feature = "epoch169-from-73368852", feature = "epoch169-from-73375639", feature = "epoch169-from-73382400", feature = "epoch169-from-73389294", feature = "epoch169-from-73396174", feature = "epoch169-from-73403037", feature = "epoch169-from-73410088", feature = "epoch169-from-73417069", feature = "epoch169-from-73423877", feature = "epoch169-from-73430871", feature = "epoch169-bridge", feature = "epoch169-signed-final-tail", feature = "epoch170-signed-final-tail", feature = "epoch170-from-73794079-physical")))]
 #[test]
 fn century_reserve_counts_each_ready_pair_once() {
     let fingerprint = "a".repeat(64);
@@ -129,7 +129,7 @@ fn century_reserve_counts_each_ready_pair_once() {
     assert!(ready_archive_floor(&wrong_count).is_err());
 }
 
-#[cfg(any(feature = "epoch143-fifth-hourly", feature = "epoch143-sixth-hourly", feature = "epoch143-seventh-hourly", feature = "epoch143-eighth-hourly", feature = "epoch143-ninth-hourly", feature = "epoch143-tenth-hourly", feature = "epoch143-eleventh-hourly", feature = "epoch143-twelfth-hourly", feature = "epoch143-thirteenth-hourly", feature = "epoch143-fourteenth-hourly", feature = "epoch143-fifteenth-hourly", feature = "epoch162-eleventh-hourly", feature = "epoch162-twelfth-hourly", feature = "epoch162-thirteenth-hourly", feature = "epoch162-fourteenth-hourly", feature = "epoch162-fifteenth-hourly", feature = "epoch162-sixteenth-hourly", feature = "epoch162-seventeenth-hourly", feature = "epoch162-eighteenth-hourly", feature = "epoch162-nineteenth-hourly", feature = "epoch162-twentieth-hourly", feature = "epoch162-twentyfirst-hourly", feature = "epoch162-twentysecond-hourly", feature = "epoch162-twentythird-hourly", feature = "epoch162-twentyfourth-hourly", feature = "epoch162-twentyfifth-hourly", feature = "epoch162-twentysixth-hourly", feature = "epoch162-twentyseventh-hourly", feature = "epoch162-twentyeighth-hourly", feature = "epoch162-twentyninth-hourly", feature = "epoch169-from-73314141", feature = "epoch169-from-73320933", feature = "epoch169-from-73327837", feature = "epoch169-from-73334571", feature = "epoch169-from-73341365", feature = "epoch169-from-73348190", feature = "epoch169-from-73355110", feature = "epoch169-from-73361960", feature = "epoch169-from-73368852", feature = "epoch169-from-73375639", feature = "epoch169-from-73382400", feature = "epoch169-from-73389294", feature = "epoch169-from-73396174", feature = "epoch169-from-73403037", feature = "epoch169-from-73410088", feature = "epoch169-from-73417069", feature = "epoch169-from-73423877", feature = "epoch169-from-73430871", feature = "epoch169-signed-final-tail", feature = "epoch170-signed-final-tail", feature = "epoch170-from-73794079-physical"))]
+#[cfg(any(feature = "epoch143-fifth-hourly", feature = "epoch143-sixth-hourly", feature = "epoch143-seventh-hourly", feature = "epoch143-eighth-hourly", feature = "epoch143-ninth-hourly", feature = "epoch143-tenth-hourly", feature = "epoch143-eleventh-hourly", feature = "epoch143-twelfth-hourly", feature = "epoch143-thirteenth-hourly", feature = "epoch143-fourteenth-hourly", feature = "epoch143-fifteenth-hourly", feature = "epoch143-sixteenth-hourly", feature = "epoch162-eleventh-hourly", feature = "epoch162-twelfth-hourly", feature = "epoch162-thirteenth-hourly", feature = "epoch162-fourteenth-hourly", feature = "epoch162-fifteenth-hourly", feature = "epoch162-sixteenth-hourly", feature = "epoch162-seventeenth-hourly", feature = "epoch162-eighteenth-hourly", feature = "epoch162-nineteenth-hourly", feature = "epoch162-twentieth-hourly", feature = "epoch162-twentyfirst-hourly", feature = "epoch162-twentysecond-hourly", feature = "epoch162-twentythird-hourly", feature = "epoch162-twentyfourth-hourly", feature = "epoch162-twentyfifth-hourly", feature = "epoch162-twentysixth-hourly", feature = "epoch162-twentyseventh-hourly", feature = "epoch162-twentyeighth-hourly", feature = "epoch162-twentyninth-hourly", feature = "epoch169-from-73314141", feature = "epoch169-from-73320933", feature = "epoch169-from-73327837", feature = "epoch169-from-73334571", feature = "epoch169-from-73341365", feature = "epoch169-from-73348190", feature = "epoch169-from-73355110", feature = "epoch169-from-73361960", feature = "epoch169-from-73368852", feature = "epoch169-from-73375639", feature = "epoch169-from-73382400", feature = "epoch169-from-73389294", feature = "epoch169-from-73396174", feature = "epoch169-from-73403037", feature = "epoch169-from-73410088", feature = "epoch169-from-73417069", feature = "epoch169-from-73423877", feature = "epoch169-from-73430871", feature = "epoch169-bridge", feature = "epoch169-signed-final-tail", feature = "epoch170-signed-final-tail", feature = "epoch170-from-73794079-physical"))]
 fn accepted_inventory_floor(plan: &Plan, read_evidence: impl FnOnce(&Path) -> Result<Vec<u8>>) -> Result<u64> {
     let pin = plan.archive_inventory.as_ref().context("missing accepted archive inventory")?;
     let root = Path::new("/var/lib/jetstreamer/horizon_runtime_data");
@@ -675,6 +675,9 @@ const EPOCH169_SIGNED_TAIL_ROOT: &str =
 const EPOCH169_SIGNED_TAIL_RECEIPTS: &str =
     "/var/lib/jetstreamer/horizon_runtime_data/epoch169-signed-final-tail-20261202-v1/guard-receipts";
 
+#[path = "../../horizon_epoch169_bridge_73184041/scope.rs"]
+mod epoch169_bridge;
+
 const EPOCH170_SIGNED_TAIL: &str = "horizon-qualify-170-signed-final-tail-20261202-v1.service";
 const EPOCH170_SIGNED_TAIL_ROOT: &str =
     "/home/sol/.jetstreamer-private/epoch170-signed-final-tail-20261202-v1";
@@ -682,6 +685,23 @@ const EPOCH170_SIGNED_TAIL_RECEIPTS: &str =
     "/var/lib/jetstreamer/horizon_runtime_data/epoch170-signed-final-tail-20261202-v1/guard-receipts";
 
 fn supported_unit(plan: &Plan) -> bool {
+    use epoch169_bridge as bridge;
+    if plan.unit == bridge::UNIT
+        || plan.worker_root.starts_with(bridge::RUN)
+        || plan.receipt_directory.starts_with(bridge::STATE)
+    {
+        return cfg!(feature = "epoch169-bridge")
+            && plan.unit == bridge::UNIT
+            && plan.filesystem == Path::new("/home/sol")
+            && plan.worker_root == Path::new(bridge::RUN)
+            && plan.receipt_directory == Path::new(bridge::RECEIPTS)
+            && plan.maximum_worker_vmas == bridge::WORKER_VMAS
+            && plan.maximum_root_physical_bytes == Some(bridge::OUTPUT_CAP)
+            && plan.data_fulfillment.is_none()
+            && plan.native_main.is_none()
+            && plan.bounded_canary.is_none()
+            && plan.bounded_measurement.is_none();
+    }
     if plan.unit == EPOCH170_SIGNED_TAIL
         || plan.worker_root.starts_with(EPOCH170_SIGNED_TAIL_ROOT)
         || plan.receipt_directory == Path::new(EPOCH170_SIGNED_TAIL_RECEIPTS)
@@ -819,6 +839,9 @@ fn supported_unit(plan: &Plan) -> bool {
 
     if plan.unit == "horizon-qualify-143-fifteenth-hourly-20261202-v1.service" {
         return cfg!(feature = "epoch143-fifteenth-hourly");
+    }
+    if plan.unit == "horizon-qualify-143-sixteenth-hourly-20261202-v1.service" {
+        return cfg!(feature = "epoch143-sixteenth-hourly");
     }
     if plan.unit == "horizon-qualify-162-third-replay-20261128-v1.service" {
         return cfg!(feature = "epoch162-third-hourly");
@@ -1062,6 +1085,13 @@ fn validate_plan(plan: &Plan) -> Result<()> {
     if let Some(native) = &plan.native_main {
         native227::validate(plan, native)?;
     }
+    #[cfg(feature = "epoch169-bridge")]
+    if plan.unit == epoch169_bridge::UNIT {
+        ensure!(
+            plan.minimum_free_bytes == accepted_inventory_floor(plan, read_private)?,
+            "epoch 169 bridge floor differs from its accepted Anza inventory"
+        );
+    }
     #[cfg(feature = "epoch169-signed-final-tail")]
     if plan.unit == EPOCH169_SIGNED_TAIL {
         ensure!(
@@ -1102,6 +1132,7 @@ fn validate_plan(plan: &Plan) -> Result<()> {
     feature = "epoch143-thirteenth-hourly",
     feature = "epoch143-fourteenth-hourly",
     feature = "epoch143-fifteenth-hourly",
+    feature = "epoch143-sixteenth-hourly",
     feature = "epoch162-second-hourly",
     feature = "epoch162-second-retry",
     feature = "epoch162-second-reserved",
@@ -1827,6 +1858,10 @@ fn validate_checkpoint_scope(plan: &Plan) -> Result<()> {
         "horizon-qualify-143-fifteenth-hourly-20261202-v1.service" => {
             hourly_143_limits(plan, read_private)?
         }
+        #[cfg(feature = "epoch143-sixteenth-hourly")]
+        "horizon-qualify-143-sixteenth-hourly-20261202-v1.service" => {
+            hourly_143_limits(plan, read_private)?
+        }
         #[cfg(feature = "epoch143-second-hourly")]
         "horizon-qualify-143-second-hourly-20261128-v1.service"
         | "horizon-qualify-143-second-hourly-20261128-v2.service" => {
@@ -2183,7 +2218,7 @@ fn validate_checkpoint_scope(plan: &Plan) -> Result<()> {
     validate_checkpoint_limits(plan, worker_root, receipts, minimum_floor, maximum_tree_bytes)
 }
 
-#[cfg(any(feature = "epoch143-fifth-hourly", feature = "epoch143-sixth-hourly", feature = "epoch143-seventh-hourly", feature = "epoch143-eighth-hourly", feature = "epoch143-ninth-hourly", feature = "epoch143-tenth-hourly", feature = "epoch143-eleventh-hourly", feature = "epoch143-twelfth-hourly", feature = "epoch143-thirteenth-hourly", feature = "epoch143-fourteenth-hourly", feature = "epoch143-fifteenth-hourly"))]
+#[cfg(any(feature = "epoch143-fifth-hourly", feature = "epoch143-sixth-hourly", feature = "epoch143-seventh-hourly", feature = "epoch143-eighth-hourly", feature = "epoch143-ninth-hourly", feature = "epoch143-tenth-hourly", feature = "epoch143-eleventh-hourly", feature = "epoch143-twelfth-hourly", feature = "epoch143-thirteenth-hourly", feature = "epoch143-fourteenth-hourly", feature = "epoch143-fifteenth-hourly", feature = "epoch143-sixteenth-hourly"))]
 fn hourly_143_limits(
     plan: &Plan,
     read_evidence: impl FnOnce(&Path) -> Result<Vec<u8>>,
@@ -2249,6 +2284,11 @@ fn hourly_143_limits(
         "horizon-qualify-143-fifteenth-hourly-20261202-v1.service" => (
             "/home/sol/.jetstreamer-private/epoch143-fifteenth-hourly-20261202-v1",
             "/var/lib/jetstreamer/horizon_runtime_data/epoch143-fifteenth-hourly-20261202-v1/guard-receipts",
+        ),
+        #[cfg(feature = "epoch143-sixteenth-hourly")]
+        "horizon-qualify-143-sixteenth-hourly-20261202-v1.service" => (
+            "/home/sol/.jetstreamer-private/epoch143-sixteenth-hourly-20261202-v1",
+            "/var/lib/jetstreamer/horizon_runtime_data/epoch143-sixteenth-hourly-20261202-v1/guard-receipts",
         ),
         _ => anyhow::bail!("different epoch 143 hourly guard unit"),
     };
@@ -2415,8 +2455,13 @@ fn fourteenth_hourly_143_guard_requires_its_own_tree_and_receipts() {
 fn fifteenth_hourly_143_guard_requires_its_own_tree_and_receipts() {
     exercise_hourly_143_guard("fifteenth-hourly-20261202-v1");
 }
+#[cfg(all(test, feature = "epoch143-sixteenth-hourly"))]
+#[test]
+fn sixteenth_hourly_143_guard_requires_its_own_tree_and_receipts() {
+    exercise_hourly_143_guard("sixteenth-hourly-20261202-v1");
+}
 
-#[cfg(all(test, any(feature = "epoch143-fifth-hourly", feature = "epoch143-sixth-hourly", feature = "epoch143-seventh-hourly", feature = "epoch143-eighth-hourly", feature = "epoch143-ninth-hourly", feature = "epoch143-tenth-hourly", feature = "epoch143-eleventh-hourly", feature = "epoch143-twelfth-hourly", feature = "epoch143-thirteenth-hourly", feature = "epoch143-fourteenth-hourly", feature = "epoch143-fifteenth-hourly")))]
+#[cfg(all(test, any(feature = "epoch143-fifth-hourly", feature = "epoch143-sixth-hourly", feature = "epoch143-seventh-hourly", feature = "epoch143-eighth-hourly", feature = "epoch143-ninth-hourly", feature = "epoch143-tenth-hourly", feature = "epoch143-eleventh-hourly", feature = "epoch143-twelfth-hourly", feature = "epoch143-thirteenth-hourly", feature = "epoch143-fourteenth-hourly", feature = "epoch143-fifteenth-hourly", feature = "epoch143-sixteenth-hourly")))]
 fn exercise_hourly_143_guard(interval: &str) {
     let digest = "a".repeat(64);
     let entries: Vec<_> = (101..=200).map(|epoch| {
@@ -2794,6 +2839,10 @@ fn run() -> Result<()> {
     ensure!(unsafe { libc::geteuid() } == 0, "guard requires root");
     let args: Vec<_> = env::args().collect();
     if args.get(1).is_some_and(|a| a == "--qualify-data-witness") {
+        ensure!(
+            !cfg!(feature = "epoch166-write-capture-repair"),
+            "capture guard has no DATA witness"
+        );
         return data_fulfillment::run_qualification(&args);
     }
     ensure!(
@@ -2820,21 +2869,27 @@ fn run() -> Result<()> {
     validate_plan(&plan)?;
     #[cfg(feature = "incident-recovery")]
     data_fulfillment::incident::validate(&plan)?;
-    #[cfg(any(
-        feature = "epoch167-cold-v3",
-        feature = "epoch166-retry11",
-        feature = "epoch168-cold-v2",
-        feature = "epoch168-cold-v3",
-        feature = "epoch168-cold-v4",
-        feature = "epoch168-cold-v5",
-        feature = "epoch168-cold-v6",
-        feature = "epoch170-retry11",
-        feature = "epoch170-retry12",
-        feature = "epoch170-retry13",
-        feature = "epoch170-full-metered",
-        feature = "epoch166-write-version-reproduction"
+    #[cfg(all(
+        not(feature = "epoch166-write-capture-repair"),
+        any(
+            feature = "epoch167-cold-v3",
+            feature = "epoch166-retry11",
+            feature = "epoch168-cold-v2",
+            feature = "epoch168-cold-v3",
+            feature = "epoch168-cold-v4",
+            feature = "epoch168-cold-v5",
+            feature = "epoch168-cold-v6",
+            feature = "epoch170-retry11",
+            feature = "epoch170-retry12",
+            feature = "epoch170-retry13",
+            feature = "epoch170-full-metered",
+            feature = "epoch166-write-version-reproduction"
+        )
     ))]
     data_fulfillment::incident::validate_cold_contract(&plan, &args[5])?;
+    #[cfg(feature = "epoch166-write-capture-repair")]
+    let capture_roots =
+        data_fulfillment::incident::qualification_roots(&fs::read_link("/proc/self/exe")?)?;
     #[cfg(any(
         feature = "epoch168-joint-reduced",
         feature = "epoch167-checkpoint-bounded",
@@ -2858,6 +2913,7 @@ fn run() -> Result<()> {
     feature = "epoch143-thirteenth-hourly",
     feature = "epoch143-fourteenth-hourly",
     feature = "epoch143-fifteenth-hourly",
+    feature = "epoch143-sixteenth-hourly",
         feature = "epoch162-second-hourly",
         feature = "epoch162-second-retry",
         feature = "epoch162-second-reserved",
@@ -2966,6 +3022,7 @@ fn run() -> Result<()> {
     feature = "epoch143-thirteenth-hourly",
     feature = "epoch143-fourteenth-hourly",
     feature = "epoch143-fifteenth-hourly",
+    feature = "epoch143-sixteenth-hourly",
         feature = "epoch162-second-hourly",
         feature = "epoch162-second-retry",
         feature = "epoch162-second-reserved",
@@ -3030,6 +3087,7 @@ fn run() -> Result<()> {
         feature = "epoch169-from-73423877",
         feature = "epoch169-from-73430871",
         feature = "epoch169-signed-final-tail",
+        feature = "epoch169-bridge",
         feature = "epoch170-signed-final-tail"
     )))]
     ensure!(
@@ -3309,6 +3367,14 @@ fn run() -> Result<()> {
         "bounded_canary":plan.bounded_canary,"canary_target_stop_valid":valid_target,"canary_target_error":target_error,
         "target_handoff":handoff_evidence,"target_handoff_error":handoff_error,
         "native_main":plan.native_main,"remote_mutations":false,"r2_mutations":false,"scratch_deleted":false});
+    #[cfg(feature = "epoch166-write-capture-repair")]
+    {
+        evidence["raw_filesystem_floor"] = json!({
+            "required_free_bytes":plan.minimum_free_bytes,
+            "resource_credit_bytes":0,
+            "successor_roots":capture_roots,
+        });
+    }
     if plan.data_fulfillment.is_some() {
         evidence["DATA_fulfillment"] = observed_data
             .as_ref()
@@ -3437,6 +3503,31 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "epoch169-bridge")]
+    #[test]
+    fn exact_epoch169_bridge_guard_rejects_neighbor_scope_and_improper_caps() {
+        use epoch169_bridge as bridge;
+        let good = json!({"schema":"jetstreamer-horizon-standalone-guard-plan-v1",
+            "unit":bridge::UNIT,"invocation_id":"a".repeat(32),
+            "filesystem":"/home/sol","minimum_free_bytes":1,
+            "worker_root":bridge::RUN,"receipt_directory":bridge::RECEIPTS,
+            "maximum_worker_vmas":bridge::WORKER_VMAS,"maximum_root_physical_bytes":bridge::OUTPUT_CAP});
+        let supported = |value| supported_unit(&serde_json::from_value(value).unwrap());
+        assert!(supported(good.clone()));
+        for (key, different) in [
+            ("unit",json!(EPOCH169_SIGNED_TAIL)),
+            ("worker_root",json!(format!("{}/v158",bridge::RUN))),
+            ("filesystem",json!("/")),
+            ("receipt_directory",json!("/var/lib/jetstreamer/horizon_runtime_data/wrong")),
+            ("maximum_root_physical_bytes",json!(bridge::OUTPUT_CAP+1)),
+            ("maximum_worker_vmas",json!(bridge::WORKER_VMAS+1)),
+        ] {
+            let mut changed = good.clone();
+            changed[key] = different;
+            assert!(!supported(changed));
+        }
+    }
+
     #[test]
     fn root_capability_never_falls_through_to_the_producer_stop_path() {
         use std::cell::Cell;
@@ -3667,7 +3758,7 @@ mod tests {
             maximum_worker_vmas: 3_500_000,
             maximum_root_physical_bytes: None,
             native_main: None,
-            #[cfg(any(feature = "epoch143-fifth-hourly", feature = "epoch143-sixth-hourly", feature = "epoch143-seventh-hourly", feature = "epoch143-eighth-hourly", feature = "epoch143-ninth-hourly", feature = "epoch143-tenth-hourly", feature = "epoch143-eleventh-hourly", feature = "epoch143-twelfth-hourly", feature = "epoch143-thirteenth-hourly", feature = "epoch143-fourteenth-hourly", feature = "epoch143-fifteenth-hourly", feature = "epoch162-eleventh-hourly", feature = "epoch162-twelfth-hourly", feature = "epoch162-thirteenth-hourly", feature = "epoch162-fourteenth-hourly", feature = "epoch162-fifteenth-hourly", feature = "epoch162-sixteenth-hourly", feature = "epoch162-seventeenth-hourly", feature = "epoch162-eighteenth-hourly", feature = "epoch162-nineteenth-hourly", feature = "epoch162-twentieth-hourly", feature = "epoch162-twentyfirst-hourly", feature = "epoch162-twentysecond-hourly", feature = "epoch162-twentythird-hourly", feature = "epoch162-twentyfourth-hourly", feature = "epoch162-twentyfifth-hourly", feature = "epoch162-twentysixth-hourly", feature = "epoch162-twentyseventh-hourly", feature = "epoch162-twentyeighth-hourly", feature = "epoch162-twentyninth-hourly", feature = "epoch169-from-73314141", feature = "epoch169-from-73320933", feature = "epoch169-from-73327837", feature = "epoch169-from-73334571", feature = "epoch169-from-73341365", feature = "epoch169-from-73348190", feature = "epoch169-from-73355110", feature = "epoch169-from-73361960", feature = "epoch169-from-73368852", feature = "epoch169-from-73375639", feature = "epoch169-from-73382400", feature = "epoch169-from-73389294", feature = "epoch169-from-73396174", feature = "epoch169-from-73403037", feature = "epoch169-from-73410088", feature = "epoch169-from-73417069", feature = "epoch169-from-73423877", feature = "epoch169-from-73430871", feature = "epoch169-signed-final-tail", feature = "epoch170-signed-final-tail", feature = "epoch170-from-73794079-physical"))]
+            #[cfg(any(feature = "epoch143-fifth-hourly", feature = "epoch143-sixth-hourly", feature = "epoch143-seventh-hourly", feature = "epoch143-eighth-hourly", feature = "epoch143-ninth-hourly", feature = "epoch143-tenth-hourly", feature = "epoch143-eleventh-hourly", feature = "epoch143-twelfth-hourly", feature = "epoch143-thirteenth-hourly", feature = "epoch143-fourteenth-hourly", feature = "epoch143-fifteenth-hourly", feature = "epoch143-sixteenth-hourly", feature = "epoch162-eleventh-hourly", feature = "epoch162-twelfth-hourly", feature = "epoch162-thirteenth-hourly", feature = "epoch162-fourteenth-hourly", feature = "epoch162-fifteenth-hourly", feature = "epoch162-sixteenth-hourly", feature = "epoch162-seventeenth-hourly", feature = "epoch162-eighteenth-hourly", feature = "epoch162-nineteenth-hourly", feature = "epoch162-twentieth-hourly", feature = "epoch162-twentyfirst-hourly", feature = "epoch162-twentysecond-hourly", feature = "epoch162-twentythird-hourly", feature = "epoch162-twentyfourth-hourly", feature = "epoch162-twentyfifth-hourly", feature = "epoch162-twentysixth-hourly", feature = "epoch162-twentyseventh-hourly", feature = "epoch162-twentyeighth-hourly", feature = "epoch162-twentyninth-hourly", feature = "epoch169-from-73314141", feature = "epoch169-from-73320933", feature = "epoch169-from-73327837", feature = "epoch169-from-73334571", feature = "epoch169-from-73341365", feature = "epoch169-from-73348190", feature = "epoch169-from-73355110", feature = "epoch169-from-73361960", feature = "epoch169-from-73368852", feature = "epoch169-from-73375639", feature = "epoch169-from-73382400", feature = "epoch169-from-73389294", feature = "epoch169-from-73396174", feature = "epoch169-from-73403037", feature = "epoch169-from-73410088", feature = "epoch169-from-73417069", feature = "epoch169-from-73423877", feature = "epoch169-from-73430871", feature = "epoch169-bridge", feature = "epoch169-signed-final-tail", feature = "epoch170-signed-final-tail", feature = "epoch170-from-73794079-physical"))]
             archive_inventory: None,
             data_fulfillment: None,
             receipt_directory: "/sealed/receipts".into(),

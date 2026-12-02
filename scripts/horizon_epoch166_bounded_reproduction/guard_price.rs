@@ -55,6 +55,19 @@ pub(super) fn first_guard(actor: &Value, evidence: &Value) -> Result<Value> {
         lower = lower.min(bytes);
         upper = upper.max(bytes);
     }
+    #[cfg(epoch166_capture_repair)]
+    let floor_evidence_matches = expected["data_fulfillment"].is_null()
+        && sample.get("DATA_fulfillment").is_none()
+        && sample.get("DATA_fulfillment_observation_error").is_none()
+        && sample["raw_filesystem_floor"]["required_free_bytes"] == floor
+        && sample["raw_filesystem_floor"]["resource_credit_bytes"] == 0
+        && sample["raw_filesystem_floor"]["successor_roots"]["receipts"]
+            == json!([evidence["successor_root"], evidence["input_seal"], evidence["retry11_terminal"]]);
+    #[cfg(not(epoch166_capture_repair))]
+    let floor_evidence_matches = sample["DATA_fulfillment"]["qualified_native_witness"] == q["witness"]
+        && num(&sample["DATA_fulfillment"], "enforced_raw_minimum_free_bytes")? >= floor
+        && sample["DATA_fulfillment"]["resource_credit_bytes"] == 0
+        && sample.get("DATA_fulfillment_observation_error") == Some(&Value::Null);
     ensure!(
         sample["schema"] == "jetstreamer-horizon-standalone-guard-sample-v1"
             && age <= 120
@@ -74,16 +87,10 @@ pub(super) fn first_guard(actor: &Value, evidence: &Value) -> Result<Value> {
             && allocation["conservative_physical_bytes"] == upper
             && allocation["exceeds_budget"] == false
             && sample["maximum_worker_vmas"] == 3_500_000
-            && sample["DATA_fulfillment"]["qualified_native_witness"] == q["witness"]
-            && num(
-                &sample["DATA_fulfillment"],
-                "enforced_raw_minimum_free_bytes"
-            )? >= floor
+            && floor_evidence_matches
             && num(&sample, "available_bytes")? >= floor
-            && sample["DATA_fulfillment"]["resource_credit_bytes"] == 0
             && [
                 "trip_reason",
-                "DATA_fulfillment_observation_error",
                 "root_physical_observation_error",
                 "worker_observation_error",
                 "bounded_canary"

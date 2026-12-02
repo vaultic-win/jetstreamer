@@ -209,6 +209,10 @@ fn validate_anza_completion(
 
 fn validate_anza_archive_identity(epoch: u64, length: u64, sha256: &str) -> Result<()> {
     let expected = match epoch {
+        146 => (
+            107_023_410_712,
+            "022898966dabe337a78fc94e22a7080ff1398ffbf7128840b9c7a9a44fe6cd66",
+        ),
         167 => (
             118_648_483_090,
             "36794abc2e5d96ea751fee8fc0272ac2facddd0d93b8468bd0ea34c4f8c55460",
@@ -335,7 +339,7 @@ fn binding(plan: &Plan, plan_bound: &Bound) -> Result<(DeleteIntent, Receipt, Ve
     let anza = plan.schema == ANZA_PLAN_SCHEMA;
     let private_root = if anza {
         ensure!(
-            matches!(plan.epoch, 145 | 167 | 168 | 172 | 199)
+            matches!(plan.epoch, 145 | 146 | 167 | 168 | 172 | 199)
                 && plan.operator_intent.is_none()
                 && plan.operator_before.is_none(),
             "invalid Anza cadence status deletion plan"
@@ -684,7 +688,7 @@ mod tests {
             deletion_intent: "invalid-relative-path".into(),
             deletion_receipt: "invalid-relative-path".into(),
         };
-        for epoch in [145, 167, 168, 172, 199] {
+        for epoch in [145, 146, 167, 168, 172, 199] {
             plan.epoch = epoch;
             assert_eq!(
                 binding(&plan, &evidence).unwrap_err().to_string(),
@@ -702,6 +706,15 @@ mod tests {
             binding(&plan, &evidence).unwrap_err().to_string(),
             "invalid fallback ready deletion plan"
         );
+    }
+
+    #[test]
+    fn epoch_146_requires_the_verified_archive_identity() {
+        let length = 107_023_410_712;
+        let digest = "022898966dabe337a78fc94e22a7080ff1398ffbf7128840b9c7a9a44fe6cd66";
+        assert!(validate_anza_archive_identity(146, length, digest).is_ok());
+        assert!(validate_anza_archive_identity(146, length + 1, digest).is_err());
+        assert!(validate_anza_archive_identity(146, length, &"0".repeat(64)).is_err());
     }
 
     #[test]

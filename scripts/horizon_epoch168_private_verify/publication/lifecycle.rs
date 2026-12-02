@@ -151,7 +151,7 @@ pub(super) fn owner() -> Result<Value> {
         }
         let act = latest_actor.context("unbound native uploader")?;
         let m = act.json()?;
-        #[cfg(publication_epoch172_reader_gate)]
+        #[cfg(any(publication_epoch172_reader_gate, publication_epoch146))]
         let uploader = {
             let expected = replacement_uploader()?;
             ensure!(
@@ -160,7 +160,7 @@ pub(super) fn owner() -> Result<Value> {
             );
             expected.path
         };
-        #[cfg(not(publication_epoch172_reader_gate))]
+        #[cfg(not(any(publication_epoch172_reader_gate, publication_epoch146)))]
         let uploader =
             Path::new(RT).join("epoch168-current-anza-reader-20261127-v1/jetstreamer-r2");
         let expected = ad["arguments"]
@@ -367,7 +367,7 @@ fn uploader_argv(inputs: &Value, plan_ref: &Bound) -> Result<Vec<String>> {
     Ok(base)
 }
 
-#[cfg(any(publication_epoch167, publication_epoch172))]
+#[cfg(any(publication_epoch167, publication_epoch172, publication_epoch146))]
 fn validate_inventory_age(inv: &Bound, budget_seconds: u128) -> Result<()> {
     let stamp = inv
         .path
@@ -405,7 +405,7 @@ pub(super) fn admit(p: &Bound, inventory: &Bound, socket: &Path, reader: Option<
                 .is_some_and(|n| n.starts_with("R2_FRESH_")),
         "use root's singleton inventory"
     );
-    #[cfg(any(publication_epoch167, publication_epoch172))]
+    #[cfg(any(publication_epoch167, publication_epoch172, publication_epoch146))]
     {
         #[cfg(publication_epoch167)]
         ensure!(
@@ -527,9 +527,9 @@ pub(super) fn enter(a: &Bound) -> Result<Value> {
     reader_resume::staged(&mut template, &reference(&ad, "successor_reader")?, &inventory)?;
     ensure!(plan == template, "changed publication plan");
     let extra = inventory_arguments(&inventory)?;
-    #[cfg(not(any(publication_epoch167, publication_epoch172)))]
+    #[cfg(not(any(publication_epoch167, publication_epoch172, publication_epoch146)))]
     let _ = extra;
-    #[cfg(any(publication_epoch167, publication_epoch172))]
+    #[cfg(any(publication_epoch167, publication_epoch172, publication_epoch146))]
     {
         validate_inventory_age(&inv, 240)?;
         let provider = reference(&ad, "provider")?;
@@ -555,7 +555,7 @@ pub(super) fn enter(a: &Bound) -> Result<Value> {
         args.first() == Some(&u.path.to_str().unwrap()) && args.get(1) == Some(&"sync"),
         "wrong uploader"
     );
-    #[cfg(any(publication_epoch167, publication_epoch172))]
+    #[cfg(any(publication_epoch167, publication_epoch172, publication_epoch146))]
     {
         let mut expected = uploader_argv(&inputs, &reference(&ad, "plan")?)?;
         expected.extend(extra);
@@ -674,7 +674,7 @@ pub(super) fn finish() -> Result<Value> {
             && local["report"]["report"] == remote["playback"]["report"]["report"],
         "incomplete or different epoch {EPOCH} ready-pair proof"
     );
-    #[cfg(any(publication_epoch167, publication_epoch172))]
+    #[cfg(any(publication_epoch167, publication_epoch172, publication_epoch146))]
     ensure!(
         report["readiness_sidecar_committed"] == false
             && remote["playback"]["report"]["full_epoch_verified"] == true

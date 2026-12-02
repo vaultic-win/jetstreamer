@@ -51,7 +51,7 @@ const LOG_SHA: &str = env!("HORIZON166_CAPTURE_LOG_SHA256");
 #[cfg(not(epoch166_capture_repair))]
 const GUARD: &str = "epoch166-write-version-reproduction-guard-20261124-v1/GUARD_QUALIFIED.json";
 #[cfg(epoch166_capture_repair)]
-const GUARD: &str = "epoch166-write-capture-guard-20261202-v1/GUARD_QUALIFIED.json";
+const GUARD: &str = "epoch166-write-capture-guard-20261202-v2/GUARD_QUALIFIED.json";
 #[cfg(not(epoch166_capture_repair))]
 const GUARD_SHA: &str = "0dae43f20cdfe992fa26cc9141a3e395db7a68a82116a9c4e84577eb9d2fe5a5";
 #[cfg(epoch166_capture_repair)]
@@ -269,6 +269,15 @@ fn generation() -> Result<Value> {
     let unit = member(&seal, UNIT)?;
     let guard_ref = reference(&Path::new(RT).join(GUARD), GUARD_SHA);
     let guard = bound(&guard_ref)?;
+    #[cfg(epoch166_capture_repair)]
+    ensure!(
+        guard["schema"] == "horizon-166-capture-raw-guard-qualification-v1"
+            && guard["successor_root"] == root_ref
+            && guard["input_seal"] == seal_ref
+            && guard["resource_credit_bytes"] == 0
+            && guard.get("contract") == Some(&Value::Null),
+        "wrong raw-floor capture guard qualification"
+    );
     let log_ref = reference(&r.join("OBSERVER_LOG_PREPARED.json"), LOG_SHA);
     let log = bound(&log_ref)?;
     let log_path = dir.join("producer.log");
@@ -337,14 +346,18 @@ fn vacant() -> Result<()> {
     Ok(())
 }
 
-fn current_fleet(fleet: &Value) -> Result<Value> {
+fn accepted_fleet(fleet: &Value) -> Result<Value> {
     let p = Path::new(text(fleet, "path")?);
     ensure!(
         p.file_name().and_then(|v| v.to_str()) == Some("ROOT_COMPLETE_OPERATIONAL_FLEET.json")
             && p.parent().and_then(Path::parent) == Some(Path::new(RT)),
         "wrong fleet path"
     );
-    let f = bound(fleet)?;
+    bound(fleet)
+}
+
+fn current_fleet(fleet: &Value) -> Result<Value> {
+    let f = accepted_fleet(fleet)?;
     let timer = text(&f, "sole_next_timer")?;
     ensure!(
         timer.starts_with("horizon-observer-root")
@@ -546,12 +559,66 @@ fn live_document(p: &Path) -> Result<(Value, Value)> {
         reference(p, &digest(&bytes)),
     ))
 }
+#[cfg(not(epoch166_capture_repair))]
+fn verify_prestart_kind(price: &Value, evidence: &Value) -> Result<()> {
+    let row = &price["epoch166_write_version_reproduction"];
+    ensure!(
+        row["stage"] == "prestart"
+            && row["evidence"] == *evidence
+            && num(row, "zero_remaining_donor_floor_bytes")? > 0,
+        "different legacy reproduction booking"
+    );
+    Ok(())
+}
+
+#[cfg(epoch166_capture_repair)]
+fn verify_prestart_kind(price: &Value, evidence: &Value) -> Result<()> {
+    let row = &price["epoch166_write_capture_accounting"];
+    ensure!(
+        price["schema"] == "horizon-166-write-capture-current-native-price-v1"
+            && price["phase"] == "prestart"
+            && row["evidence"] == *evidence
+            && row["native_162_compute_remains_charged"] == true
+            && row["donor_transfer"] == false
+            && num(&row["charge"], "ram")? == 69 << 30
+            && num(&row["charge"], "cpu")? == 10_000_000
+            && num(&row["charge"], "home")? == CAP + (64 << 20),
+        "different capture booking"
+    );
+    let retained = &row["retained_170_replay"];
+    if retained.is_null() {
+        ensure!(num(row, "additional_ram")? == 69 << 30, "undercharged capture RAM");
+    } else {
+        let drain = bound(&retained["drain"])?;
+        let custody = bound(&retained["custody"])?;
+        let iid = "a9b731e0cd3a466f9a022e6f97e95d67";
+        ensure!(
+            retained["drain"]["sha256"]
+                == "7d5863020582f158bef425d5aa060553ee203a3497d47f3648957b801b31b7ab"
+                && retained["prior_invocation"] == iid
+                && drain["bindings"]["invocation"] == iid
+                && drain["custody"] == retained["custody"]
+                && drain["producer_drained"] == true
+                && drain["guard_drained"] == true
+                && custody["native_producer"]["producer"]["INVOCATION_ID"] == iid
+                && num(retained, "previously_charged_ram")? == 57 << 30
+                && num(row, "additional_ram")? == 12 << 30,
+            "wrong closed epoch 170 replay allocation"
+        );
+    }
+    for key in ["provider", "writer"] {
+        bound(&price[key])?;
+    }
+    Ok(())
+}
+
 fn held(fleet: &Value, evidence: &Value) -> Result<Value> {
     let dir = runtime();
     let lane_run = Path::new(LANE).join(RUN);
     let (intent, iref) = live_document(&dir.join("START_INTENT.json"))?;
     let price_ref = &intent["prestart"];
     let price = bound(price_ref)?;
+    verify_prestart_kind(&price, evidence)?;
     ensure!(
         intent["schema"] == "horizon-166-write-version-reproduction-start-intent-v1"
             && intent["epoch"] == 166
@@ -563,12 +630,6 @@ fn held(fleet: &Value, evidence: &Value) -> Result<Value> {
             && price["fits"] == true
             && price["resource_credit_bytes"] == 0
             && price["replay_launch_authorized"] == false
-            && price["epoch166_write_version_reproduction"]["stage"] == "prestart"
-            && price["epoch166_write_version_reproduction"]["evidence"] == *evidence
-            && num(
-                &price["epoch166_write_version_reproduction"],
-                "zero_remaining_donor_floor_bytes"
-            )? > 0
             && intent["armed_floor"] == price["protected_raw_floor_bytes"]
             && num(&intent, "armed_floor")? >= MIN_FLOOR
             && price["bookings"]["166"]["run"] == json!(lane_run)
@@ -1090,6 +1151,17 @@ fn dispatch() -> Result<Value> {
             current_fleet(&fleet)?;
             owner(mode, &fleet, &generation()?)
         }
+        #[cfg(epoch166_capture_repair)]
+        [op, mode, path, sha]
+            if op == "observe" && matches!(mode.as_str(), "prestart" | "held") =>
+        {
+            // The sole writer observes the previous accepted fleet while its
+            // scheduled observer is completing. Quote and release must still
+            // use the strict current-fleet owner command.
+            let fleet = reference(Path::new(path), sha);
+            accepted_fleet(&fleet)?;
+            owner(mode, &fleet, &generation()?)
+        }
         #[cfg(not(epoch166_capture_repair))]
         [op, mode, path, sha, provider, seal]
             if op == "quote" && matches!(mode.as_str(), "prestart" | "held" | "post-guard") =>
@@ -1098,7 +1170,7 @@ fn dispatch() -> Result<Value> {
         }
         #[cfg(epoch166_capture_repair)]
         _ => bail!(
-            "expected owner STAGE FLEET SHA; the capture route requires an enrolled native provider quote"
+            "expected owner or observe STAGE FLEET SHA; the capture route requires an enrolled native provider quote"
         ),
         #[cfg(not(epoch166_capture_repair))]
         _ => bail!("expected owner STAGE FLEET SHA, or quote STAGE FLEET SHA PROVIDER SEAL_SHA"),
