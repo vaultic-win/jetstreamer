@@ -112,6 +112,7 @@ struct Config {
     repair_orphaned_archive: bool,
     recover_staged247: bool,
     recover_staged172: bool,
+    recover_staged258: bool,
     staged_archive: Option<StagedArchivePin>,
     observer_receipt: Option<PathBuf>,
     observer_sha256: Option<String>,
@@ -273,7 +274,7 @@ fn usage() -> ! {
         "[--receipt-directory DIRECTORY] [--public-receipt-directory DIRECTORY] [--delete-local] [--part-size-mib N] ",
         "[--legacy-part-size-mib N] [--legacy-etag-only] [--overwrite-existing] ",
         "[--repair-orphaned-archive] [--recover-staged-247] ",
-        "[--staged-archive-etag ETAG --staged-archive-bytes N [--recover-staged-172]] ",
+        "[--staged-archive-etag ETAG --staged-archive-bytes N [--recover-staged-172 | --recover-staged-258]] ",
         "[--current-reader-plan FILE --current-reader-plan-sha256 HEX] ",
         "[--concurrency N] [--observer-receipt FILE] [--observer-sha256 HEX] ",
         "[--expected-controller-invocation-id ID] [--expected-producer-invocation-id ID] ",
@@ -314,6 +315,7 @@ fn parse_args() -> Result<Config> {
     let mut repair_orphaned_archive = false;
     let mut recover_staged247 = false;
     let mut recover_staged172 = false;
+    let mut recover_staged258 = false;
     let mut staged_archive_etag = None;
     let mut staged_archive_bytes = None;
     let mut observer_receipt = None;
@@ -353,6 +355,7 @@ fn parse_args() -> Result<Config> {
             "--current-reader-plan-sha256" => current_reader_plan_sha256 = Some(value()?),
             "--recover-staged-247" => recover_staged247 = true,
             "--recover-staged-172" => recover_staged172 = true,
+            "--recover-staged-258" => recover_staged258 = true,
             "--staged-archive-etag" => staged_archive_etag = Some(value()?),
             "--staged-archive-bytes" => {
                 staged_archive_bytes = Some(
@@ -624,6 +627,10 @@ fn parse_args() -> Result<Config> {
         "retained epoch 172 completion requires an explicit staged object pin"
     );
     ensure!(
+        !recover_staged258 || (command == Command::Sync && epochs == BTreeSet::from([258]) && staged_archive.is_some()),
+        "retained epoch 258 completion requires sync and an explicit staged object pin"
+    );
+    ensure!(
         !matches!(command, Command::StatusPublish | Command::StatusDelete) || epochs.len() == 1,
         "status-publish and status-delete require exactly one epoch"
     );
@@ -641,6 +648,7 @@ fn parse_args() -> Result<Config> {
         repair_orphaned_archive,
         recover_staged247,
         recover_staged172,
+        recover_staged258,
         staged_archive,
         observer_receipt,
         observer_sha256,
@@ -3332,8 +3340,9 @@ async fn sync_epoch(client: &Client, r2: &R2Config, config: &Config, epoch: u64)
     let checksum_key = format!("epoch-{epoch}.jet.sha256");
     let existing = head_archive(client, &r2.bucket, &archive_key).await?;
     let existing_sidecar = remote_sidecar(client, &r2.bucket, &checksum_key).await?;
+    let reuse_playback = config.recover_staged172 || config.recover_staged258;
     if let Some(pin) = &config.staged_archive {
-        let already_committed = config.recover_staged172
+        let already_committed = reuse_playback
             && existing_sidecar.as_deref() == Some(local.sidecar.as_slice());
         pin.authenticate(
             existing.as_ref(),
@@ -3406,7 +3415,7 @@ async fn sync_epoch(client: &Client, r2: &R2Config, config: &Config, epoch: u64)
     let reader_digest = local.sha256_hex.clone();
     let reader_length = local.length;
     let reader_retained = retained.clone();
-    let resume172 = if config.recover_staged172 {
+    let resume = if reuse_playback {
         let observed = existing
             .as_ref()
             .context("missing authenticated retained archive")?;
@@ -3424,8 +3433,12 @@ async fn sync_epoch(client: &Client, r2: &R2Config, config: &Config, epoch: u64)
         None
     };
     let mut reader_gate = tokio::task::spawn_blocking(move || {
-        if let Some((object, origin)) = resume172 {
-            current_reader::Gate::resume_staged172(reader_binding, &reader_archive, object, &origin)
+        if let Some((object, origin)) = resume {
+            if epoch == 258 {
+                current_reader::Gate::resume_staged258(reader_binding, &reader_archive, object, &origin)
+            } else {
+                current_reader::Gate::resume_staged172(reader_binding, &reader_archive, object, &origin)
+            }
         } else {
             current_reader::Gate::prepare(
                 reader_binding,
@@ -3521,7 +3534,7 @@ async fn sync_epoch(client: &Client, r2: &R2Config, config: &Config, epoch: u64)
         current_reader::staged247::object(&r2.bucket, &archive_key, Some(&remote))?;
     }
     let native_sha256_proven = remote.composite_sha256.is_some();
-    if !config.recover_staged172 {
+    if !reuse_playback {
         // Authenticate the entire object, including when native checksums are present.
         // The 247 recovery sink also compares the ordered stream against its pinned inode.
         let mut readback_file = reader_gate.create_readback()?;
@@ -3586,7 +3599,7 @@ async fn sync_epoch(client: &Client, r2: &R2Config, config: &Config, epoch: u64)
     // canonical sidecar as meaning that the corresponding archive was fully
     // uploaded and verified by this publisher.
     match remote_sidecar(client, &r2.bucket, &checksum_key).await? {
-        Some(bytes) if config.recover_staged172 && bytes == local.sidecar => (),
+        Some(bytes) if reuse_playback && bytes == local.sidecar => (),
         Some(_) if retained.is_some() || config.staged_archive.is_some() => {
             anyhow::bail!("staged sidecar appeared during recovery")
         }
