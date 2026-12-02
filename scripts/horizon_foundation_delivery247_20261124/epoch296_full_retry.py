@@ -288,6 +288,7 @@ def namespace_at_prestart(profile, pid):
     root = process / "root"
     stat_path = process / "stat"
     start_ticks = int(stat_path.read_text().rpartition(")")[2].split()[19])
+    assert prestart_hook_running(pid), "epoch 296 hold hook is not executing"
     assert start_ticks > 0 and (process / "cgroup").read_text().strip() == f"0::/system.slice/{UNIT}"
     assert (Path("/sys/fs/cgroup/system.slice") / UNIT / "cpuset.cpus.effective").read_text().strip() == CPUS
     assert os.sched_getaffinity(pid) == set(SELECTED_CPUS)
@@ -300,15 +301,29 @@ def namespace_at_prestart(profile, pid):
         destination = item["destination"]
         viewed = (root / destination.lstrip("/")).stat()
         assert (viewed.st_dev, viewed.st_ino, viewed.st_size) == tuple(
-            item[key] for key in ("device", "inode", "size"))
-        assert "ro" in mounts[destination]
+            item[key] for key in ("device", "inode", "size")), f"epoch 296 bound input changed: {destination}"
+        assert "ro" in mounts[destination], f"epoch 296 input mount is writable: {destination}"
     # ProtectSystem can make the token directory read-only through an ancestor mount.
     assert "ro" in effective_mount_options(mounts, TOKENS) and "rw" in mounts[str(ROOT / "work")]
     assert (root / str(TOKENS).lstrip("/")).samefile(TOKENS)
-    actual = (process / "cmdline").read_bytes().split(b"\0")
-    assert actual == [b"/usr/bin/bash", os.fsencode(HOOK["path"]), b"60", os.fsencode(TOKENS), b""]
-    assert int(stat_path.read_text().rpartition(")")[2].split()[19]) == start_ticks
+    assert prestart_hook_running(pid) and int(stat_path.read_text().rpartition(")")[2].split()[19]) == start_ticks
     return start_ticks
+
+
+def prestart_hook_running(pid):
+    actual = (Path("/proc") / str(pid) / "cmdline").read_bytes().split(b"\0")
+    return actual == [b"/usr/bin/bash", os.fsencode(HOOK["path"]), b"60", os.fsencode(TOKENS), b""]
+
+
+def wait_for_prestart(ops, owner):
+    pid = int(owner["ControlPID"])
+    deadline = time.monotonic() + 8
+    while True:
+        assert ops.props(UNIT, list(owner)) == owner, "epoch 296 pre-start owner changed"
+        if prestart_hook_running(pid):
+            return pid
+        assert time.monotonic() < deadline, "epoch 296 pre-start hook did not finish sandbox setup"
+        time.sleep(0.05)
 
 
 def effective_mount_options(mounts, path):
@@ -435,7 +450,7 @@ def launch(kit, roster_ref, installation):
     def capture(owner):
         nonlocal held, start_ticks
         held = owner
-        start_ticks = namespace_at_prestart(profile, int(owner["ControlPID"]))
+        start_ticks = namespace_at_prestart(profile, wait_for_prestart(ops, owner))
         ops.funds.put(STATE / "startup-owner.json", {
             "epoch": 296, "owner": owner, "process_start_ticks": start_ticks, "admission": admission,
         })
