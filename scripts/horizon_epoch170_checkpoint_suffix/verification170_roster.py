@@ -13,6 +13,8 @@ UNIT = "horizon-170-private-current-verification-20261202-v1.service"
 SLICE = Path("/sys/fs/cgroup/horizonaudit.slice")
 SERIAL = Path("/run/lock/horizon-epoch140-suffix-compiler.lock")
 FIELD = "private_verification170"
+ADMISSION = "horizon-170-private-current-verification-admission-v2"
+PROJECTION = "horizon-170-bounded-physical-verification-fit-v1"
 RAM = 2 << 30
 CPU = 1_000_000
 EVIDENCE = 16 << 20
@@ -109,7 +111,10 @@ def observer(core, limits):
     pid = state["MainPID"]
     proc = Path("/proc") / pid
     argv = [os.fsencode(program), b"run", os.fsencode(pin["path"]), pin["sha256"].encode(), b""]
-    need(admission["unit"] == UNIT and admission["scope"] == doc["scope"]
+    need(admission["schema"] == ADMISSION and admission["quote"]["schema"] == PROJECTION
+         and admission["quote"]["fits"] is True
+         and admission["quote"]["claim"] == reservation(doc, attempt, "booked")
+         and admission["unit"] == UNIT and admission["scope"] == doc["scope"]
          and admission["deployment"] == doc["deployment"] and admission["output"] == str(attempt)
          and admission["publication_authorized"] is False and admission["canonical_writes"] is False
          and (proc / "exe").samefile(program) and (proc / "cmdline").read_bytes().split(b"\0") == argv,
