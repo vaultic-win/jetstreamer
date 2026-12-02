@@ -15,7 +15,7 @@ from stage_adjacent_hourly170 import frozen
 from stage_next_hourly170_cadence import lift, read_package
 import signed_tail170_account as tail
 
-PRICE_MEMBERS = ("signed_tail170_account.py", "signed_tail170_launch.py")
+PRICE_MEMBERS = ("signed_tail170_account.py", "signed_tail170_launch.py", "closed_successor.py")
 WRITER_MEMBERS = ("signed_tail170_account.py", "signed_tail170_route.py")
 
 
