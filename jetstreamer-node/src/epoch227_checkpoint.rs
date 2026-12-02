@@ -11,7 +11,10 @@ const EXTENDED: bool = cfg!(feature = "epoch227-v1-6-25-checkpoint-98103492");
 const BOUND_REPAIR: bool = cfg!(feature = "epoch227-v1-6-25-checkpoint-98103492-repair");
 const NEXT_WINDOW: bool = cfg!(feature = "epoch227-v1-6-25-checkpoint-98111185");
 const FOLLOWING_WINDOW: bool = cfg!(feature = "epoch227-v1-6-25-checkpoint-98118328");
-pub(crate) const CAPABILITY_ARG: &str = if FOLLOWING_WINDOW {
+const WINDOW_98125998: bool = cfg!(feature = "epoch227-v1-6-25-checkpoint-98125998");
+pub(crate) const CAPABILITY_ARG: &str = if WINDOW_98125998 {
+    "--epoch227-98125998-capability"
+} else if FOLLOWING_WINDOW {
     "--epoch227-98118328-capability"
 } else if NEXT_WINDOW {
     "--epoch227-98111185-capability"
@@ -33,8 +36,13 @@ const REPAIR_BLOCKHASH: &str = "7EkyzSJACP2hz8ceXWJpKEnaKZqo9v8fBmPkVw55rpNT";
 const NEXT_END: u64 = 98_111_185;
 const NEXT_ACCOUNTS_HASH: &str = "9xe79aZqFEQHSMhPH6AGjxoPzmmCBvRPCmJ8vWUqKdhV";
 const NEXT_BLOCKHASH: &str = "6AWbGaBSDZngx78WNTxakdPvZyz66CJbt2CxtjkAGxNz";
-const END: u64 = if FOLLOWING_WINDOW {
-    98_118_328
+const FOLLOWING_END: u64 = 98_118_328;
+const FOLLOWING_ACCOUNTS_HASH: &str = "9XbkdN33j5DFHWZjLXw1uDQkh6fxHAgMdfsL3Mc7X6sh";
+const FOLLOWING_BLOCKHASH: &str = "7LA8VSJbkSdM7UPNL4W2e8LovzXZxxmdeEahocwUsHjK";
+const END: u64 = if WINDOW_98125998 {
+    98_125_998
+} else if FOLLOWING_WINDOW {
+    FOLLOWING_END
 } else if NEXT_WINDOW {
     NEXT_END
 } else if EXTENDED {
@@ -42,8 +50,10 @@ const END: u64 = if FOLLOWING_WINDOW {
 } else {
     PRIOR_END
 };
-const ACCOUNTS_HASH: &str = if FOLLOWING_WINDOW {
-    "9XbkdN33j5DFHWZjLXw1uDQkh6fxHAgMdfsL3Mc7X6sh"
+const ACCOUNTS_HASH: &str = if WINDOW_98125998 {
+    "3tts4nryVCV8MQbmVcJbgyGyJtGENeX4MtATaunDJG6q"
+} else if FOLLOWING_WINDOW {
+    FOLLOWING_ACCOUNTS_HASH
 } else if NEXT_WINDOW {
     NEXT_ACCOUNTS_HASH
 } else if EXTENDED {
@@ -51,8 +61,10 @@ const ACCOUNTS_HASH: &str = if FOLLOWING_WINDOW {
 } else {
     PRIOR_ACCOUNTS_HASH
 };
-const BLOCKHASH: &str = if FOLLOWING_WINDOW {
-    "7LA8VSJbkSdM7UPNL4W2e8LovzXZxxmdeEahocwUsHjK"
+const BLOCKHASH: &str = if WINDOW_98125998 {
+    "9CZypmwoMpuxQCM3z3bQHSnGparSs4dKBW1BHykcjxD3"
+} else if FOLLOWING_WINDOW {
+    FOLLOWING_BLOCKHASH
 } else if NEXT_WINDOW {
     NEXT_BLOCKHASH
 } else if EXTENDED {
@@ -60,7 +72,9 @@ const BLOCKHASH: &str = if FOLLOWING_WINDOW {
 } else {
     PRIOR_BLOCKHASH
 };
-const ROOT: &str = if FOLLOWING_WINDOW {
+const ROOT: &str = if WINDOW_98125998 {
+    "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98125998-v1"
+} else if FOLLOWING_WINDOW {
     "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98118328-v1"
 } else if NEXT_WINDOW {
     "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98111185-v1"
@@ -75,7 +89,9 @@ const SNAPSHOT: &str = concat!(
     "/var/lib/jetstreamer/horizon-stage227-bootstrap-dcaafc6-v1/",
     "snapshot-98063464-4TaJaC5esCEWtHp5Fay2aMS9XjA1o9bwQthcvBeSyYbR.tar.zst"
 );
-const CHECKPOINTS: &str = if FOLLOWING_WINDOW {
+const CHECKPOINTS: &str = if WINDOW_98125998 {
+    "/var/lib/jetstreamer/horizon227-checkpoint-98125998-runtime-inputs-v1/epoch-hashes.txt"
+} else if FOLLOWING_WINDOW {
     "/var/lib/jetstreamer/horizon227-checkpoint-98118328-runtime-inputs-v1/epoch-hashes.txt"
 } else if NEXT_WINDOW {
     "/var/lib/jetstreamer/horizon227-checkpoint-98111185-runtime-inputs-v1/epoch-hashes.txt"
@@ -94,6 +110,8 @@ const NEXT_CHECKPOINT_TAIL: &str =
     "snapshot-98111185-9xe79aZqFEQHSMhPH6AGjxoPzmmCBvRPCmJ8vWUqKdhV.tar.zst\n";
 const FOLLOWING_CHECKPOINT_TAIL: &str =
     "snapshot-98118328-9XbkdN33j5DFHWZjLXw1uDQkh6fxHAgMdfsL3Mc7X6sh.tar.zst\n";
+const CHECKPOINT_98125998: &str =
+    "snapshot-98125998-3tts4nryVCV8MQbmVcJbgyGyJtGENeX4MtATaunDJG6q.tar.zst\n";
 const EXPECTED_WORKER: Option<&str> = option_env!("JETSTREAMER_EPOCH227_CHECKPOINT_WORKER_SHA256");
 
 fn arguments() -> [String; 8] {
@@ -133,7 +151,16 @@ pub(crate) fn validate_launch(args: &[String]) -> Result<(), String> {
 fn verify_inputs() -> Result<(), String> {
     let snapshot = Path::new(SNAPSHOT);
     let checkpoints = Path::new(CHECKPOINTS);
-    let checkpoint_content = if FOLLOWING_WINDOW {
+    let checkpoint_content = if WINDOW_98125998 {
+        [
+            CHECKPOINT_CONTENT,
+            CHECKPOINT_TAIL,
+            NEXT_CHECKPOINT_TAIL,
+            FOLLOWING_CHECKPOINT_TAIL,
+            CHECKPOINT_98125998,
+        ]
+        .concat()
+    } else if FOLLOWING_WINDOW {
         [
             CHECKPOINT_CONTENT,
             CHECKPOINT_TAIL,
@@ -212,6 +239,8 @@ pub(crate) fn verify_worker(actual: [u8; 32]) -> Result<(), String> {
 fn expected_checkpoint(slot: u64) -> Option<(&'static str, &'static str)> {
     if slot == END {
         Some((ACCOUNTS_HASH, BLOCKHASH))
+    } else if WINDOW_98125998 && slot == FOLLOWING_END {
+        Some((FOLLOWING_ACCOUNTS_HASH, FOLLOWING_BLOCKHASH))
     } else if FOLLOWING_WINDOW && slot == NEXT_END {
         Some((NEXT_ACCOUNTS_HASH, NEXT_BLOCKHASH))
     } else if NEXT_WINDOW && slot == REPAIR_END {
@@ -257,6 +286,12 @@ mod tests {
             assert_eq!(
                 expected_checkpoint(REPAIR_END),
                 Some((REPAIR_ACCOUNTS_HASH, REPAIR_BLOCKHASH))
+            );
+        }
+        if WINDOW_98125998 {
+            assert_eq!(
+                expected_checkpoint(FOLLOWING_END),
+                Some((FOLLOWING_ACCOUNTS_HASH, FOLLOWING_BLOCKHASH))
             );
         }
         if FOLLOWING_WINDOW {
