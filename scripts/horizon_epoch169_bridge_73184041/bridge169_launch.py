@@ -124,10 +124,14 @@ def project_argv(argv, view, mount_unit):
     result[at:at] = [f"--property=BindReadOnlyPaths={view}:{STATE.parent}:norbind",
                      f"--property=BindPaths={MOUNT}:{GOAL / 'scratch'}:norbind",
                      f"--property=BindsTo={mount_unit}", f"--property=After={mount_unit}"]
+    # The alias becomes executable after PID 1 installs its bind mount. Enter
+    # the namespace before resolving it so the host's /run stays noexec.
+    start = result.index("--") + 1
+    result[start:start] = ["/usr/bin/env", "--"]
     return result
 
 
-def archive_mount_failure(digest):
+def archive_startup_failure(digest):
     paths = [STATE / name for name in ("BOOKING.json", "LAUNCH_INTENT.json", "LAUNCH_FAILURE.json")]
     if not any(os.path.lexists(path) for path in paths):
         retained = [stable(path)[0] for path in STATE.glob("unreleased-mount-*/RETAINED.json")]
@@ -142,17 +146,22 @@ def archive_mount_failure(digest):
     iid = manager["InvocationID"]
     need(failure["sha256"] == digest and previous["intent"] == intent and prior_launch["booking"] == booking
          and prior_launch["image"] == scratch_identity() and previous["producer"] == manager
-         and manager["ActiveState"] == "failed" and manager["MainPID"] == "0" and not manager["ControlGroup"]
-         and previous["guard"]["ActiveState"] == previous["timer"]["ActiveState"] == "inactive"
+         and manager["ActiveState"] in ("failed", "inactive") and manager["MainPID"] == "0" and not manager["ControlGroup"]
+         and all(systemd(unit, "ActiveState")["ActiveState"] == "inactive" for unit in (GUARD, TIMER))
          and not previous["release_marker_exists"], "the failed bridge booking is not the exact drained attempt")
     need(not any(os.path.lexists(STATE / path) for path in (
         "GRANT.json", "barrier/allow", "barrier/GRANT.json", "GUARD_PLAN.json", "POSTGUARD_QUOTE.json"))
         and not cmd("/usr/sbin/losetup", "-j", SCRATCH).strip(), "bridge has a release or live scratch")
-    messages = cmd("/usr/bin/journalctl", "--no-pager", "-o", "cat", f"_SYSTEMD_UNIT={UNIT}",
-                   f"_SYSTEMD_INVOCATION_ID={iid}")
-    need("Error: bridge requires disk-backed bounded exec scratch" in messages.splitlines(),
-         "the drained bridge did not fail the scratch source spelling check")
-    directory = STATE / ("unreleased-mount-" + iid)
+    owner = json.loads(cmd(TOOL, "observe"))
+    need(owner["phase"] == "booked" and owner["booking"] == booking, "the bridge is no longer unreleased")
+    if iid:
+        messages = cmd("/usr/bin/journalctl", "--no-pager", "-o", "cat", f"_SYSTEMD_UNIT={UNIT}",
+                       f"_SYSTEMD_INVOCATION_ID={iid}")
+    else:
+        need(manager["ActiveState"] == "inactive" and "systemd-run" in previous["error"],
+             "the bridge pre-exec failure did not come from dispatch")
+        messages = "No producer invocation was created. See the retained launch failure.\n"
+    directory = STATE / ("unreleased-mount-" + (iid or intent["sha256"][:32]))
     directory.mkdir(mode=0o700)
     archived = [install(directory / path.name, stable(path, pin["sha256"])[1], 0o400)
                 for path, pin in zip(paths, (booking, intent, failure), strict=True)]
@@ -166,7 +175,8 @@ def archive_mount_failure(digest):
         os.fsync(fd)
     finally:
         os.close(fd)
-    cmd("/usr/bin/systemctl", "reset-failed", UNIT)
+    if manager["ActiveState"] == "failed":
+        cmd("/usr/bin/systemctl", "reset-failed", UNIT)
     return receipt
 
 
@@ -236,7 +246,7 @@ def run(scope, revision, retry_failure):
         deadline = systemd(timer, "NextElapseUSecRealtime")["NextElapseUSecRealtime"]
         need(int(cmd("/usr/bin/date", "-d", deadline, "+%s")) - time.time() > 435,
              "not enough time for the two quotes before the existing observation")
-        retained = archive_mount_failure(retry_failure) if retry_failure else None
+        retained = archive_startup_failure(retry_failure) if retry_failure else None
         need(not any(os.path.lexists(path) for path in (STATE / "BOOKING.json", STATE / "GRANT.json",
                  STATE / "barrier/allow")) and SCRATCH.exists() == bool(retained), "bridge already booked or staged")
         view = projection(read(scope))
@@ -305,7 +315,7 @@ if __name__ == "__main__":
     parser.add_argument("revision")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--check-projection", action="store_true")
-    modes.add_argument("--retry-failure", help="SHA-256 of the exact drained scratch-mount failure")
+    modes.add_argument("--retry-failure", help="SHA-256 of the exact drained and unreleased startup failure")
     args = parser.parse_args()
     need(os.geteuid() == 0, "use the owner of the protected bridge state")
     os.umask(0o077)
