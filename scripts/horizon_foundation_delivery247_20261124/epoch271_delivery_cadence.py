@@ -10,12 +10,13 @@ PREVIOUS = CONTROL / "cycle-epoch258-current-recovery-measured-timing-v3.py"
 PREVIOUS_SHA = "66aaa97a07a1d5e1e02d3dbc321f892a951ff4c951d2f2a458b002604a336e8f"
 PREVIOUS_ADAPTER = CONTROL / "delivery261_258_current_recovery.py"
 PREVIOUS_ADAPTER_SHA = "f024111cea4661507c4f9c901f1d8a641bedee275ee9b30fac0c231a2e4c7357"
-PREVIOUS_BINDING = CONTROL / "native_binding_replays_260_demotion229_98944218_candidate_v1.py"
-PREVIOUS_BINDING_SHA = "5b6c5cac2f09cc959c5dc03c82f8868877af25f339091b49aeeff47f6c6f26f9"
-RELEASE = CONTROL.parent / "horizon271-ordinary-delivery-cadence-v1/acceptance.json"
-ADAPTER = "delivery261_271.py"
-CYCLE = "cycle-epoch271-ordinary-delivery-v1.py"
-BINDING = "native_binding_epoch271_ordinary_delivery_v1.py"
+PREVIOUS_BINDING = CONTROL / "native_binding_replays_260_checkpoint227_v1.py"
+PREVIOUS_BINDING_SHA = "456137fb0103584aecd8fdb78eeb9fc4f55e67081268d14a23e614496f5e7f6b"
+RELEASE = CONTROL.parent / "horizon271-ordinary-delivery-cadence-v2/acceptance.json"
+CONTROLLER = "epoch271_delivery_cadence_v2.py"
+ADAPTER = "delivery261_271_v2.py"
+CYCLE = "cycle-epoch271-ordinary-delivery-v2.py"
+BINDING = "native_binding_epoch271_ordinary_delivery_v2.py"
 
 
 def replace_once(code, original, replacement):
@@ -45,7 +46,7 @@ def render_cycle(raw):
         ("        if e in focused_foundation_status.REGISTRATIONS and e not in replays:\n",
          "        if e in focused_foundation_status.REGISTRATIONS and e not in replays and not (e == 271 and cfg.get(claim_key(e))):\n"),
         ('str(T / "epoch258_current_recovery_native_status_v2.py"),\n           "--run-native-binding",',
-         'str(T / "epoch271_delivery_cadence.py"),\n           "--run-native-binding",'),
+         f'str(T / "{CONTROLLER}"),\n           "--run-native-binding",'),
     ]
     for original, replacement in edits:
         code = replace_once(code, original, replacement)
@@ -63,7 +64,7 @@ def render_adapter(raw):
 STATE271 = V / "horizon271-current-reader-delivery-v1"
 PLAN271 = V / "horizon271-current-reader-plan-v1/reader-plan.json"
 UNIT271 = "horizon-upload-271-current-reader-v1.service"
-RELEASE271 = V / "horizon271-ordinary-delivery-cadence-v1"
+RELEASE271 = V / "horizon271-ordinary-delivery-cadence-v2"
 
 
 def scope(epoch):
@@ -120,7 +121,7 @@ def scope(epoch):
 def render_binding(raw):
     if hashlib.sha256(raw).hexdigest() != PREVIOUS_BINDING_SHA:
         raise ValueError("Foundation status binding predecessor changed")
-    code = replace_once(raw.decode(), "import delivery261\n", "import delivery261_271 as delivery261\n")
+    code = replace_once(raw.decode(), "import delivery261\n", f"import {ADAPTER.removesuffix('.py')} as delivery261\n")
     roster = "(226, 252, 258, 260, 261, 262)"
     if code.count(roster) != 3:
         raise ValueError("Foundation status binding roster changed")
