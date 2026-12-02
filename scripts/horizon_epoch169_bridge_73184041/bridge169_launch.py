@@ -237,7 +237,19 @@ def published(revision):
          "bridge launch files do not match their published source")
 
 
-def run(scope, revision, retry_failure):
+def guard_tools(seal_digest, revision):
+    seal = stable(STATE / "guard-tools-v3/deployment-seal-receipt.json", seal_digest)[0]
+    member = enrollment.deployed.sealed_member
+    build = read(stable(member(seal, "BUILD.json"))[0])
+    admission = stable(member(seal, TOOL.name), executable=True)[0]
+    guard = stable(member(seal, "guard"), executable=True)[0]
+    expected = {Path(pin["path"]).name: pin["sha256"] for pin in (admission, guard)}
+    need(build["source"] == revision and build["artifacts"] == expected,
+         "guard tooling does not match the published repair and qualified build")
+    return admission["path"], guard
+
+
+def run(scope, revision, retry_failure, tools):
     with LOCK.open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         fleet = enrollment.deployed.latest_fleet()
@@ -269,18 +281,18 @@ def run(scope, revision, retry_failure):
                       terminal_unit=terminal, mount_unit=mount, previous_attempt=retained,
                       source_revision=revision, canonical_publication_authorized=False))
         print(json.dumps(dict(launch_intent=intent)), flush=True)
-        start_and_release(argv, current["authenticated_inventory"], booking, scope, fleet, intent)
+        start_and_release(argv, current["authenticated_inventory"], booking, scope, fleet, intent, tools)
 
 
-def start_and_release(argv, inventory, booking, scope, fleet, intent):
+def start_and_release(argv, inventory, booking, scope, fleet, intent, tools):
+    admission, binary = tools
     iid = None
     try:
         cmd(*argv)
         iid, pid = wait_held()
         print(json.dumps(dict(held_invocation=iid, pid=pid)), flush=True)
         plan = save(STATE / "GUARD_PLAN.json", json.loads(cmd(
-            TOOL, "guard-plan", booking["sha256"], iid, value=json.dumps(inventory))))
-        binary = stable(STATE / "guard-tools-v2/guard", executable=True)[0]
+            admission, "guard-plan", booking["sha256"], iid, value=json.dumps(inventory))))
         guard_start(plan, binary)
         first, _ = capture_guard(38, iid, pid)
         save(STATE / "FIRST_WORKERLESS_GUARD.json", dict(invocation=iid, sample=first))
@@ -291,7 +303,7 @@ def start_and_release(argv, inventory, booking, scope, fleet, intent):
         fresh, sample = capture_guard(35, iid, pid)
         payload = dict(booking=booking, postguard=postguard, guard=binary, guard_plan=plan,
                        first_guard=fresh, invocation=iid, pid=pid, guard_floor=sample["minimum_free_bytes"])
-        grant = json.loads(cmd(TOOL, "grant", scope["sha256"], value=json.dumps(payload)))
+        grant = json.loads(cmd(admission, "grant", scope["sha256"], value=json.dumps(payload)))
         raw = (json.dumps(grant, sort_keys=True) + "\n").encode()
         proof = install(STATE / "GRANT.json", raw, 0o400)
         install(STATE / "barrier/GRANT.json", raw, 0o444)
@@ -316,6 +328,7 @@ if __name__ == "__main__":
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--check-projection", action="store_true")
     modes.add_argument("--retry-failure", help="SHA-256 of the exact drained and unreleased startup failure")
+    parser.add_argument("--guard-tools-seal", help="SHA-256 of the qualified bridge guard deployment")
     args = parser.parse_args()
     need(os.geteuid() == 0, "use the owner of the protected bridge state")
     os.umask(0o077)
@@ -324,4 +337,5 @@ if __name__ == "__main__":
     if args.check_projection:
         print(projection(read(scope)))
     else:
-        run(scope, args.revision, args.retry_failure)
+        need(args.guard_tools_seal is not None, "the exact bridge guard deployment is required")
+        run(scope, args.revision, args.retry_failure, guard_tools(args.guard_tools_seal, args.revision))

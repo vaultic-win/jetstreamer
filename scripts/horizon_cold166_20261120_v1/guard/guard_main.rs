@@ -450,6 +450,10 @@ fn read_private(path: &Path) -> Result<Vec<u8>> {
 }
 
 fn persist(path: &Path, value: &Value) -> Result<()> {
+    persist_mode(path, value, 0o600)
+}
+
+fn persist_mode(path: &Path, value: &Value, mode: u32) -> Result<()> {
     let parent = path.parent().context("receipt parent")?;
     let metadata = fs::symlink_metadata(parent)?;
     ensure!(
@@ -463,7 +467,7 @@ fn persist(path: &Path, value: &Value) -> Result<()> {
     let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
     temporary
         .as_file()
-        .set_permissions(fs::Permissions::from_mode(0o600))?;
+        .set_permissions(fs::Permissions::from_mode(mode))?;
     serde_json::to_writer_pretty(temporary.as_file_mut(), value)?;
     temporary.as_file_mut().write_all(b"\n")?;
     temporary.as_file().sync_all()?;
@@ -3414,11 +3418,16 @@ fn run() -> Result<()> {
     })? {
         return Ok(());
     }
-    persist(
+    #[cfg(feature = "epoch169-bridge")]
+    let sample_mode = if plan.unit == epoch169_bridge::UNIT { 0o400 } else { 0o600 };
+    #[cfg(not(feature = "epoch169-bridge"))]
+    let sample_mode = 0o600;
+    persist_mode(
         &plan
             .receipt_directory
             .join(format!("sample-{invocation}.json")),
         &evidence,
+        sample_mode,
     )?;
     if let Some(reason) = reason {
         if intent.is_none() {
