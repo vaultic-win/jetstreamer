@@ -212,6 +212,21 @@ def writer(files, old, target, number, owner, active, ready, revision, c):
                   '    recovery = proposed.get("sixteenth162_recovery_clock")\n'
                   '    if recovery and recovery["fleet"] == head and recovery["original"] == proposed["config"]:\n'
                   '        timer = recovery["timer"]')
+    if c.name == "thirtyfirst":
+        check = f'''    check = json.loads(
+        command(
+            "/usr/bin/python3",
+            "-IB",
+            NEW / "status_cycle.py",
+            "--check-v{number+1}-handoff",
+            head["path"],
+            head["sha256"],
+        )
+    )'''
+        replacement = check.replace("        command(", "        subprocess.check_output([", 1)
+        replacement = replacement.replace("        )\n", "        ], timeout=100)\n", 1)
+        cut = one(cut, "import sys\n", "import subprocess\nimport sys\n")
+        cut = one(cut, check, replacement)
     changes[f"cutover{number+1}.py"] = one(cut, ready["old_owner"]["sha256"], owner["sha256"])
     for member, n in (("full170_status.py", 1), ("cold170_status.py", 5), ("joint168_status.py", 3)):
         anchor = repr(old.name)+")"
