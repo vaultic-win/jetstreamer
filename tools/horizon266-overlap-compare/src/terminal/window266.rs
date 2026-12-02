@@ -395,6 +395,22 @@ fn next_successor_requires_the_previous_terminal_as_a_fifth_checkpoint() {
     assert!(!EXTENSION_115028054.checkpoints_match_result(&result));
 }
 
+#[test]
+fn extension_115046201_requires_the_full_eight_checkpoint_chain() {
+    let mut checkpoints = EXTENSION_115040225.intermediate_checkpoints().to_vec();
+    checkpoints.push(&EXTENSION_115040225);
+    let mut result = json!({
+        "verified_intermediate_accounts_checkpoints": checkpoints.iter().map(|scope|
+            json!({"slot": scope.last, "accounts_hash": scope.terminal_accounts})
+        ).collect::<Vec<_>>(),
+        "verified_finalized_terminal_blockhash": EXTENSION_115046201.finalized_blockhash(),
+    });
+    assert!(EXTENSION_115046201.checkpoints_match_result(&result));
+    let checkpoints = result["verified_intermediate_accounts_checkpoints"].as_array_mut().unwrap();
+    assert_eq!(checkpoints.remove(5)["slot"], 115_028_054);
+    assert!(!EXTENSION_115046201.checkpoints_match_result(&result));
+}
+
 impl Window {
     fn intermediate_checkpoints(&self) -> &'static [&'static Window] {
         match self.unit {
@@ -419,8 +435,8 @@ impl Window {
             ],
             unit if unit == EXTENSION_115046201.unit => &[
                 &WINDOW_114995346, &BRIDGE_115002263, &EXTENSION_115008107,
-                &EXTENSION_115013869, &EXTENSION_115021104, &EXTENSION_115034707,
-                &EXTENSION_115040225,
+                &EXTENSION_115013869, &EXTENSION_115021104, &EXTENSION_115028054,
+                &EXTENSION_115034707, &EXTENSION_115040225,
             ],
             _ => &[],
         }
