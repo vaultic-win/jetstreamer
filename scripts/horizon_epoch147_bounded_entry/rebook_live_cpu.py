@@ -1,13 +1,13 @@
 """Charge the live epoch 147 quota increase to measured host CPU capacity."""
 
 import argparse
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import fcntl
 import json
 import math
 import os
 from pathlib import Path
-import runpy
 import subprocess
 import sys
 import time
@@ -16,7 +16,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import qualify_enrollment as enrollment
 from following_prepare import git, need, read, reference, save
-from production_launch import DATA, LOCK, UNIT, active_observer
+from production_launch import DATA, LOCK, UNIT
 from production_quote import current
 from registration_provider import once, package, propagate_member_hashes
 
@@ -25,25 +25,44 @@ TARGET = 2_000_000
 INVOCATION = "89b66cce46fb48019916f1929ff32e1e"
 HELD = dict(path=str(DATA / "HELD_OWNER.json"),
             sha256="2a5a5497afcb049057a4bde4226f4c8e85659082ab0da4ab778d816e7f8595f7")
-CGROUP = Path("/sys/fs/cgroup/system.slice") / UNIT
+@dataclass(frozen=True)
+class Replay:
+    directory: Path
+    unit: str
+    invocation: str
+    held: dict
+
+    @property
+    def cgroup(self):
+        return Path("/sys/fs/cgroup/system.slice") / self.unit
+
+
+FIRST_HOURLY = Replay(DATA, UNIT, INVOCATION, HELD)
+SECOND_ROOT = Path("/home/sol/.jetstreamer-private/epoch147-second-hourly-20261202-v1-control-v1")
+SECOND_HOURLY = Replay(
+    SECOND_ROOT, "horizon-qualify-147-second-hourly-20261202-v1.service", "33cb672a758f47b9a175947aa0339420",
+    dict(path=str(SECOND_ROOT / "HELD_OWNER.json"),
+         sha256="df9b63c630166cf8d2f3db3602cb0bebe054fa02e68c060512febcd52bdd61fd"),
+)
 FIELDS = "Id,ActiveState,InvocationID,MainPID,ControlGroup,Job,CPUQuotaPerSecUSec,MemoryMax,MemorySwapMax"
 
 
-def manager():
-    result = subprocess.check_output(["systemctl", "show", UNIT, "-p", FIELDS], text=True, timeout=10)
+def manager(replay):
+    result = subprocess.check_output(["systemctl", "show", replay.unit, "-p", FIELDS], text=True, timeout=10)
     return dict(line.split("=", 1) for line in result.splitlines())
 
 
-def identity(state, owner):
-    metadata = CGROUP.stat()
-    need(state["Id"] == owner["unit"] == UNIT and state["InvocationID"] == owner["invocation_id"] == INVOCATION
-         and int(state["MainPID"]) == owner["pid"] and state["ControlGroup"] == "/system.slice/" + UNIT
-         and state["ActiveState"] == "active" and not state["Job"] and owner["held"] == HELD,
+def identity(state, owner, replay):
+    metadata = replay.cgroup.stat()
+    need(state["Id"] == owner["unit"] == replay.unit
+         and state["InvocationID"] == owner["invocation_id"] == replay.invocation
+         and int(state["MainPID"]) == owner["pid"] and state["ControlGroup"] == "/system.slice/" + replay.unit
+         and state["ActiveState"] == "active" and not state["Job"] and owner["held"] == replay.held,
          "the original guarded epoch 147 invocation is no longer active")
     return dict(device=metadata.st_dev, inode=metadata.st_ino)
 
 
-def measured_headroom():
+def measured_headroom(replay):
     now = datetime.now(timezone.utc)
     journal = f"/var/log/sysstat/sa{now:%d}"
     begin = (now - timedelta(hours=1)).strftime("%H:%M:%S")
@@ -58,17 +77,19 @@ def measured_headroom():
             cpu, = row["cpu-load"]
             need(cpu["cpu"] == "all", "expected system-wide CPU observations")
             samples.append(dict(time=date.isoformat(), idle=cpu["idle"]))
-    eligible = (CGROUP.parent / "cpuset.cpus.effective").read_text().strip()
-    effective = (CGROUP / "cpuset.cpus.effective").read_text().strip()
-    cpu_max = (CGROUP.parent / "cpu.max").read_text().split()
+    eligible = (replay.cgroup.parent / "cpuset.cpus.effective").read_text().strip()
+    effective = (replay.cgroup / "cpuset.cpus.effective").read_text().strip()
+    cpu_max = (replay.cgroup.parent / "cpu.max").read_text().split()
     cores = host["number-of-cpus"]
     need(samples and now - datetime.fromisoformat(samples[-1]["time"]) < timedelta(minutes=15)
          and eligible == effective == f"0-{cores-1}" and len(os.sched_getaffinity(0)) == cores
          and cpu_max[0] == "max", "stale host CPU data or a capped parent")
     idle = math.floor(min(sample["idle"] for sample in samples) / 100 * cores * 1_000_000)
-    # Fund both missing replay lanes even when those units were absent from these samples.
-    # Their admitted producer/guard quotas are 2+0.5 and 6+0.5 cores respectively.
+    # Reserve the planned producer and guard quotas even if those units were absent from the sample.
     reserves = dict(replay169=2_500_000, replay170=6_500_000, publisher172=2_000_000)
+    if replay == SECOND_HOURLY:
+        # The other funded turnovers can start while this invocation runs.
+        reserves.update(replay143=3_000_000, replay162=3_500_000)
     need(idle >= sum(reserves.values()) + TARGET - BASELINE, "host CPU cannot fund all planned workers")
     return dict(source=journal, samples=samples, logical_cpus=cores, effective=effective,
                 measured_idle_micros=idle, reserved_micros=reserves, supplemental_micros=TARGET-BASELINE)
@@ -83,22 +104,27 @@ def revision():
     return head
 
 
-def live_roster(provider, writer):
-    app = runpy.run_path(str(Path(provider["path"]).with_name("capacity.py")))
-    data = app["complete_roster"](False, active143_for_retry=True)
+def live_roster(provider, writer, replay):
+    member = Path(provider["path"]).with_name("capacity.py")
+    expected, = (row["sha256"] for row in read(provider)["members"] if row["name"] == member.name)
+    need(reference(member)["sha256"] == expected, "changed epoch 147 capacity entrypoint")
+    # Use only the provider's modules. The source checkout also includes the original route.
+    code = ('import json,runpy,sys; app=runpy.run_path(sys.argv[1]); '
+            'print(json.dumps(app["complete_roster"](False, active143_for_retry=True)))')
+    report = subprocess.check_output([sys.executable, "-IB", "-c", code, str(member)], text=True, timeout=180)
+    data = json.loads(report.strip().splitlines()[-1])
     need(data["package"] == provider and data["writer"] == writer and current() == (provider, writer)
          and not data["resource_credit_bytes"] and not data["preparation_only"], "different accepted provider or writer")
     owner = data["production147_accounting"]["owner"]
-    assignment = active_observer()
-    need(owner and assignment and assignment["producer_unit"] == UNIT
-         and assignment["expected_producer_invocation_id"] == owner["invocation_id"] == INVOCATION,
-         "different accepted epoch 147 owner")
+    need(owner and owner["unit"] == replay.unit and owner["invocation_id"] == replay.invocation
+         and owner["held"] == replay.held and owner["phase"] == "released", "different accepted epoch 147 owner")
     observed = [row for row in data["base_169"]["native"]["observed_actors"] if row["epoch"] == 147]
-    need(observed == [dict(epoch=147, unit=UNIT, invocation_id=INVOCATION)], "epoch 147 escaped the native census")
+    need(observed == [dict(epoch=147, unit=replay.unit, invocation_id=replay.invocation)],
+         "epoch 147 escaped the native census")
     return data, owner
 
 
-def derive(parent, pin, head):
+def derive(parent, pin, head, replay):
     root = Path(parent["path"]).parent
     version = int(root.name.removeprefix("issued-price-v"))
     destination = root.with_name(f"issued-price-v{version+1}")
@@ -107,8 +133,12 @@ def derive(parent, pin, head):
     result = {name: (data.replace(bytes(root), bytes(destination)) if name.endswith(".py") else data, mode)
               for name, (data, mode) in files.items() if name != "SHA256SUMS"}
     body, mode = result["successor_price.py"]
-    body = once(body.decode(), 'observed["CPUQuotaPerSecUSec"] == "500ms"',
-                'entry147["producer_cpu"](owner147, observed) in (500_000, 2_000_000)')
+    census = 'entry147["producer_cpu"](owner147, observed) in (500_000, 2_000_000)'
+    body = body.decode()
+    if replay == FIRST_HOURLY:
+        body = once(body, 'observed["CPUQuotaPerSecUSec"] == "500ms"', census)
+    else:
+        need(body.count(census) == 1, "different successor epoch 147 producer census")
     result["successor_price.py"] = body.encode(), mode
     body, mode = result["production_account.py"]
     helper = f'''\nCPU_BOOKING = {pin!r}\n\ndef producer_cpu(owner, observed=None):
@@ -128,10 +158,16 @@ def derive(parent, pin, head):
          and (observed is None or observed["CPUQuotaPerSecUSec"] == "2s"), "unbooked epoch 147 CPU quota")
     return 2_000_000
 \n'''
-    body = once(body.decode(), "\ndef allocation(whole, owner):", helper + "\ndef allocation(whole, owner):")
-    body = once(body, "producer_cpu=PRODUCER_CPU, guard_cpu=GUARD_CPU)",
-                "producer_cpu=producer_cpu(owner), guard_cpu=GUARD_CPU)\n"
-                "    if charge['producer_cpu'] > PRODUCER_CPU:\n"
+    body = body.decode()
+    if replay == SECOND_HOURLY:
+        old_quota, rest = body.split("\ndef producer_cpu(owner, observed=None):", 1)[1].split(
+            "\ndef allocation(whole, owner):", 1)
+        need("unbooked successor epoch 147 CPU quota" in old_quota, "different successor CPU enrollment")
+        body = body[:body.index("\ndef producer_cpu(owner, observed=None):")] + "\ndef allocation(whole, owner):" + rest
+    body = once(body, "\ndef allocation(whole, owner):", helper + "\ndef allocation(whole, owner):")
+    charge = "producer_cpu=producer_cpu(owner), guard_cpu=GUARD_CPU)"
+    body = once(body, "producer_cpu=PRODUCER_CPU, guard_cpu=GUARD_CPU)" if replay == FIRST_HOURLY else charge,
+                charge + "\n    if charge['producer_cpu'] > PRODUCER_CPU:\n"
                 "        charge['additional_host_cpu'] = CPU_BOOKING")
     result["production_account.py"] = body.encode(), mode
     propagate_member_hashes(original, result)
@@ -145,57 +181,59 @@ def derive(parent, pin, head):
     return destination, result
 
 
-def qualify():
+def qualify(replay):
     parent, writer = current()
-    roster, owner = live_roster(parent, writer)
-    observed = manager()
-    cgroup = identity(observed, owner)
-    need(observed["CPUQuotaPerSecUSec"] == "500ms" and (CGROUP / "cpu.max").read_text().strip() == "50000 100000"
+    roster, owner = live_roster(parent, writer, replay)
+    observed = manager(replay)
+    cgroup = identity(observed, owner, replay)
+    need(observed["CPUQuotaPerSecUSec"] == "500ms" and (replay.cgroup / "cpu.max").read_text().strip() == "50000 100000"
          and roster["production147_allocation"]["producer_cpu"] == BASELINE, "original quota has already changed")
-    capacity = measured_headroom()
+    capacity = measured_headroom(replay)
     return parent, writer, dict(owner=owner, cgroup=cgroup, boot=Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
                                fleet=roster["fleet"], parent=parent, writer=writer, capacity=capacity)
 
 
-def apply():
+def apply(replay):
     head = revision()
-    parent, writer, quote = qualify()
+    parent, writer, quote = qualify(replay)
     stamp = time.time_ns()
-    booking = save(DATA / f"CPU_REBOOK_{stamp}.json", quote)
-    destination, files = derive(parent, booking, head)
-    result = enrollment.materialize(destination, files, DATA / f"cpu-provider-{stamp}", inherited=Path(parent["path"]).parent)
-    baseline, owner = live_roster(result, writer)
-    state = manager()
-    need(baseline["fleet"] == quote["fleet"] and identity(state, owner) == quote["cgroup"]
+    booking = save(replay.directory / f"CPU_REBOOK_{stamp}.json", quote)
+    destination, files = derive(parent, booking, head, replay)
+    result = enrollment.materialize(destination, files, replay.directory / f"cpu-provider-{stamp}", inherited=Path(parent["path"]).parent)
+    baseline, owner = live_roster(result, writer, replay)
+    state = manager(replay)
+    need(baseline["fleet"] == quote["fleet"] and identity(state, owner, replay) == quote["cgroup"]
          and state["CPUQuotaPerSecUSec"] == "500ms", "owner or fleet changed before quota update")
     try:
-        subprocess.run(["systemctl", "set-property", "--runtime", UNIT, "CPUQuota=200%"], check=True, timeout=20)
-        final, owner = live_roster(result, writer)
-        after = manager()
-        need(identity(after, owner) == quote["cgroup"] and final["fleet"] == quote["fleet"]
+        subprocess.run(["systemctl", "set-property", "--runtime", replay.unit, "CPUQuota=200%"], check=True, timeout=20)
+        final, owner = live_roster(result, writer, replay)
+        after = manager(replay)
+        need(identity(after, owner, replay) == quote["cgroup"] and final["fleet"] == quote["fleet"]
              and final["production147_allocation"]["producer_cpu"] == TARGET
              and final["production147_allocation"]["additional_host_cpu"] == booking
              and all(after[key] == state[key] for key in state if key != "CPUQuotaPerSecUSec"),
              "epoch 147 quota was not charged to the same invocation")
     except Exception:
-        if identity(manager(), owner) == quote["cgroup"]:
-            subprocess.run(["systemctl", "set-property", "--runtime", UNIT, "CPUQuota=50%"], check=True, timeout=20)
+        if identity(manager(replay), owner, replay) == quote["cgroup"]:
+            subprocess.run(["systemctl", "set-property", "--runtime", replay.unit, "CPUQuota=50%"], check=True, timeout=20)
         raise
-    return save(DATA / f"CPU_REBOOK_ACTIVE_{stamp}.json", dict(booking=booking, provider=result, manager=after))
+    return save(replay.directory / f"CPU_REBOOK_ACTIVE_{stamp}.json", dict(booking=booking, provider=result, manager=after))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("check", "apply"))
+    parser.add_argument("--second-hourly", action="store_true")
     args = parser.parse_args()
+    replay = SECOND_HOURLY if args.second_hourly else FIRST_HOURLY
     need(os.geteuid() == 0 and __debug__, "use the booking owner")
     os.umask(0o077)
     if args.mode == "check":
-        parent, _, report = qualify()
-        destination, files = derive(parent, dict(path=str(DATA / "CPU_REBOOK_FIXTURE.json"), sha256="0" * 64), "fixture")
+        parent, _, report = qualify(replay)
+        destination, files = derive(parent, dict(path=str(replay.directory / "CPU_REBOOK_FIXTURE.json"), sha256="0" * 64), "fixture", replay)
         result = dict(report, proposed_provider=str(destination), members=len(files), quota_applied=False)
     else:
         with LOCK.open("rb") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            result = apply()
+            result = apply(replay)
     print(json.dumps(result, sort_keys=True), flush=True)
