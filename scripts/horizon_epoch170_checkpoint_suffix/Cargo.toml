@@ -13,6 +13,7 @@ path = "operator.rs"
 [dependencies]
 anyhow = "1"
 libc = "0.2"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 
@@ -39,3 +40,7 @@ path = "ram_third_gap_checkpoints.rs"
 [[bin]]
 name = "after-floor-hourly-checkpoints"
 path = "after_floor_hourly_checkpoints.rs"
+
+[[bin]]
+name = "verification170"
+path = "verification170.rs"
