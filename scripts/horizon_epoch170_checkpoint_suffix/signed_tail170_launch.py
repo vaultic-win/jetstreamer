@@ -157,12 +157,18 @@ def start():
     subprocess.run(("/usr/bin/systemd-run","--quiet","--service-type=exec", "--unit=" + tail.UNIT,
                     *["--property="+p for p in properties],
                     *[f"--setenv={k}={v}" for k,v in launch["environment"].items()],
-                    "--",*launch["gate"]), check=True, timeout=30)
+                    "--","/usr/bin/env",*launch["gate"]), check=True, timeout=30)
     manager = tail.manager(tail.UNIT)
     pid = int(manager["MainPID"])
     actor = dict(unit=tail.UNIT, interface=tail.INTERFACE, intent=intent,
                  boot_id=Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
                  producer_invocation_id=manager["InvocationID"], producer_pid=pid, start_ticks=tail.ticks(pid))
+    cmdline = Path("/proc") / str(pid) / "cmdline"
+    host_entry = list(map(os.fsencode, ["/usr/bin/env", *launch["gate"]]))
+    deadline = time.monotonic() + 10
+    while cmdline.read_bytes().rstrip(b"\0").split(b"\0") == host_entry:
+        need(time.monotonic() < deadline, "host entry did not exec the projected signed-tail gate")
+        time.sleep(0.05)
     need(tail.process(actor,launch,manager,verify_mounts=True) == launch["gate"], "held producer has already crossed gate")
     return save(tail.HELD,actor)
 
