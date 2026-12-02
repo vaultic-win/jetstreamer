@@ -336,12 +336,35 @@ pub(super) const BANK98957070: Scope = Scope {
     ..BANK98956025
 };
 
+pub(super) const RETAINED98970796_FLAG: &str = "--demotion229-window-98970796-retained-quote";
+pub(super) const RETAINED98970796: Scope = Scope {
+    schema: "foundation-epoch229-hourly-demotion-roster-v18",
+    unit: "horizon-qualify-229-hourly-98970796-retained-v1.service",
+    state: "/var/lib/jetstreamer/horizon229-98970796-retained-production-v1",
+    guard: "horizon-229-hourly-98970796-retained-protective-v1",
+    guard_service: "horizon-229-hourly-98970796-retained-protective-v1.service",
+    run_root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-98970796-retained-v1",
+    source: (
+        "/var/lib/jetstreamer/horizon229-98970796-retained-scope-v1/scope.json",
+        match option_env!("JETSTREAMER_EPOCH229_RETAINED98970796_SCOPE_SHA256") {
+            Some(sha) => sha,
+            None => "",
+        },
+    ),
+    last_slot: 98_970_796,
+    controller: Some("qa-229-hourly-98970796-retained-controller-v1.service"),
+    home: 170 << 30,
+    ..BANK98957070
+};
+
 pub(super) const SUPERVISED_DISK_ROUTES: &[Scope] = &[
     SCRATCH96, HOME_SCRATCH, BANK98949359, RETAINED98962939, BANK98956025, BANK98957070,
+    RETAINED98970796,
 ];
 
 pub(super) fn is_disk_backed(route: &Scope) -> bool {
-    [HOME_SCRATCH.unit, BANK98949359.unit, RETAINED98962939.unit, BANK98956025.unit, BANK98957070.unit]
+    [HOME_SCRATCH.unit, BANK98949359.unit, RETAINED98962939.unit, BANK98956025.unit, BANK98957070.unit,
+        RETAINED98970796.unit]
         .contains(&route.unit)
 }
 
@@ -361,6 +384,7 @@ pub(super) const SCOPES: &[Scope] = &[
     RETAINED98962939,
     BANK98956025,
     BANK98957070,
+    RETAINED98970796,
 ];
 
 pub(super) fn by_unit(unit: &str) -> Option<&'static Scope> {
@@ -498,6 +522,40 @@ pub(super) fn inputs(route: &Scope) -> Result<Value> {
     }))
 }
 
+fn require_retained98970796_predecessor(scope: &Value) -> Result<()> {
+    let source = Bound::new(
+        "/var/lib/jetstreamer/horizon229-98970796-retained-source-v1/source.json",
+        "1638791b47480cf271612873a46c9605e0b5336ac899c88f53d7a08d88a24ba5",
+    );
+    let packet = source.sealed()?;
+    ensure!(
+        scope["successor_source"] == json!(source)
+            && scope["predecessor_verification"] == packet["predecessor_verified"]
+            && packet["retained_bootstrap_slot"] == 98_939_266
+            && packet["first_new_slot"] == 98_962_940
+            && packet["last_slot"] == RETAINED98970796.last_slot
+            && packet["admission_issued"] == false
+            && packet["publication_authorized"] == false,
+        "epoch 229 successor scope differs from its retained source packet"
+    );
+    let terminal = binding(&packet["predecessor_terminal"])?.sealed()?;
+    let verified = binding(&packet["predecessor_verified"])?.sealed()?;
+    let ready = binding(&verified["terminal_ready"])?.sealed()?;
+    ensure!(
+        terminal["invocation_id"] == packet["actual_predecessor_invocation_id"]
+            && terminal["exit_status"] == 0 && terminal["guard_drained"] == true
+            && terminal["terminal_checkpoint_verified"] == true
+            && ready["terminal"] == packet["predecessor_terminal"]
+            && ready["replay_invocation"] == packet["actual_predecessor_invocation_id"]
+            && verified["slots"][1] == 98_962_939
+            && verified["positions"] == 23_673
+            && verified["overlap_positions"] == 15_849
+            && verified["publication_authorized"] == false,
+        "epoch 229 successor requires the fully verified and drained predecessor"
+    );
+    Ok(())
+}
+
 fn home_scratch_inputs(route: &Scope, source: Bound) -> Result<Value> {
     ensure!(hex(&source.sha256, 64), "build the epoch 229 roster with the sealed disk-backed scope");
     let scope = source.sealed()?;
@@ -515,9 +573,13 @@ fn home_scratch_inputs(route: &Scope, source: Bound) -> Result<Value> {
         artifact.artifact()?;
     }
     let repair = [BANK98956025.unit, BANK98957070.unit].contains(&route.unit);
-    let retained = route.unit == RETAINED98962939.unit || repair;
+    let following = route.unit == RETAINED98970796.unit;
+    let retained = route.unit == RETAINED98962939.unit || repair || following;
     let native_matches = if retained || route.unit == BANK98949359.unit {
-        let expected_schema = if retained {
+        let expected_schema = if following {
+            require_retained98970796_predecessor(&scope)?;
+            "foundation-epoch229-98970796-retained-native-v1"
+        } else if retained {
             let verified = binding(&scope["predecessor_verification"])?;
             ensure!(
                 verified.path == Path::new("/var/lib/jetstreamer/horizon229-98955115-signed-private-verification-v1/verification.json")
@@ -934,5 +996,9 @@ mod tests {
         assert_eq!(BANK98957070.memory(), BANK98956025.memory());
         assert_ne!(BANK98957070.run_root, BANK98956025.run_root);
         assert_eq!(by_unit(BANK98957070.unit).unwrap().last_slot, 98_962_939);
+        assert_eq!(RETAINED98970796.disk(), (170 << 30) + (256 << 20));
+        assert_eq!(RETAINED98970796.memory(), BANK98957070.memory());
+        assert_ne!(RETAINED98970796.run_root, BANK98957070.run_root);
+        assert_eq!(by_unit(RETAINED98970796.unit).unwrap().last_slot, 98_970_796);
     }
 }

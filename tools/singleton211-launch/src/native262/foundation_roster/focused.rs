@@ -19,6 +19,27 @@ pub(super) struct Focused {
     profile_sha: &'static str,
 }
 
+pub(super) const HOURLY_231: Focused = Focused {
+    epoch: 231,
+    unit: "horizon-qualify-checkpoint-continuation-231-99811168-v1.service",
+    guard: "horizon-231-hourly-99811168-protective-v1",
+    cpus: "48-53",
+    scratch_cap: 4 << 30,
+    receipt_disk: 256 << 20,
+    producer_memory: 100 << 30,
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99811168-v1",
+    first: 99_803_090,
+    last: 99_811_168,
+    kind: "epoch231-private-hourly-checkpoint",
+    preflight_schema: "foundation-epoch231-hourly-runtime-static-preflight-v1",
+    state: "/var/lib/jetstreamer/horizon231-hourly-99811168-runtime-v1",
+    preflight_sha: "45558de3f80de3bc328ae79bc624ab01547205a136555113fa981844d90a8e99",
+    profile_sha: "708d1c5bd78a51f33c768ef2a03e259e6a794d484f78adbf61f2f176989504e4",
+};
+pub(super) const HOURLY_231_ALL_CPUS: &str = "48-54";
+pub(super) const HOURLY_231_EXCLUSIVE: &str = "48-54,112-118";
+pub(super) const HOURLY_231_FLAG: &str = "--hourly231-99811168-quote";
+
 pub(super) const LOADER_296: Focused = Focused {
     epoch: 296,
     unit: "horizon-qualify-296-loader-upgrade-focused-v2.service",
@@ -683,7 +704,8 @@ pub(super) const FEATURE_296: Focused = Focused {
     profile_sha: "975056b8b99b13a3d43c5b118e9f2a2ba45b2f46f1bcb9f074f0509f28d8620d",
 };
 
-pub(super) const SCOPES: [&Focused; 38] = [
+pub(super) const SCOPES: [&Focused; 39] = [
+    &HOURLY_231,
     &GAP_230,
     &HOURLY_230,
     &SECOND_HOURLY_230,
@@ -1948,7 +1970,50 @@ impl Focused {
         let receipt = reference.sealed()?;
         let profile_ref = self.profile();
         let profile = profile_ref.sealed()?;
-        let proven_inputs = if self.is_window_266() {
+        let proven_inputs = if self.unit == HOURLY_231.unit {
+            let guard = binding(&receipt["static_guard_validation"])?.sealed()?;
+            let layout = binding(&receipt["layout"])?.sealed()?;
+            let namespace = binding(&receipt["namespace"])?.sealed()?;
+            let assets = binding(&receipt["assets"])?.sealed()?;
+            binding(&profile["node"])?.artifact()?;
+            binding(&profile["worker"])?.artifact()?;
+            let snapshot = Path::new(text(&layout["inputs"]["snapshot"], "path")?);
+            let metadata = fs::symlink_metadata(snapshot)?;
+            let retained = &layout["snapshot_identity"];
+            receipt["profile"] == json!(profile_ref)
+                && receipt["first_slot"] == self.first
+                && receipt["worker_execution"] == false
+                && receipt["production_admission"] == false
+                && assets["node"] == profile["node"]
+                && assets["worker"] == profile["worker"]
+                && assets["namespace"] == receipt["namespace"]
+                && assets["layout"] == receipt["layout"]
+                && guard["validated"] == true
+                && guard["unit"] == self.unit
+                && guard["plan_sha256"] == profile["static_guard_plan"]["sha256"]
+                && guard["self_sha256"] == profile["guard"]["sha256"]
+                && namespace["layout_sha256"] == receipt["layout"]["sha256"]
+                && namespace["effective_uid"] == 1000
+                && namespace["scratch_mount_bytes"] == profile["scratch_tmpfs_bytes"]
+                && namespace["swap_max_bytes"] == 0
+                && namespace["scratch_write_read_unlink_passed"] == true
+                && namespace["replay_started"] == false
+                && layout["inputs"] == profile["node_plan_inputs"]
+                && layout["indices"] == profile["readonly_bindings"]
+                && layout["run_root"] == self.root
+                && metadata.is_file()
+                && metadata.nlink() == 1
+                && metadata.mode() & 0o022 == 0
+                && metadata.uid() == 1000
+                && snapshot.canonicalize()? == snapshot
+                && metadata.dev() == num(retained, "device")?
+                && metadata.ino() == num(retained, "inode")?
+                && metadata.len() == num(retained, "bytes")?
+                && metadata.mtime() as i128 * 1_000_000_000 + metadata.mtime_nsec() as i128
+                    == num(retained, "mtime_ns")? as i128
+                && metadata.ctime() as i128 * 1_000_000_000 + metadata.ctime_nsec() as i128
+                    == num(retained, "ctime_ns")? as i128
+        } else if self.is_window_266() {
             self.window_266_custody()?;
             let guard = binding(&receipt["static_guard_validation"])?.sealed()?;
             let mount = binding(&receipt["mount_preflight"])?.sealed()?;
@@ -2279,6 +2344,8 @@ impl Focused {
                 && profile_ref == self.profile()
                 && admission["schema"] == if self.is_window_266() {
                     WINDOW_266_ADMISSION.to_owned()
+                } else if self.unit == HOURLY_231.unit {
+                    "jetstreamer-epoch231-hourly-admission-v1".to_owned()
                 } else {
                     format!("foundation-epoch{}-focused-admission-v1", self.epoch)
                 }
@@ -2305,6 +2372,39 @@ impl Focused {
             "epoch {} focused replay booking or invocation changed",
             self.epoch
         );
+        if self.unit == HOURLY_231.unit {
+            let node_plan_ref = binding(&launch["node_plan"])?;
+            let node_plan = node_plan_ref.sealed()?;
+            let released = binding(&launch["guard_release_fit"])?.sealed()?;
+            let mut expected = profile["node_plan_inputs"].clone();
+            expected["schema"] = json!("jetstreamer-private-epoch231-hourly-plan-v1");
+            expected["producer_unit"] = json!(self.unit);
+            expected["node_sha256"] = json!(node.sha256);
+            expected["admission"] = launch["admission"].clone();
+            expected["run_root"] = json!(self.root);
+            expected["minimum_free_bytes"] = json!(floor);
+            let expected_argv = format!(
+                "{}\0{}\0{}/ledger\0--verify\0--checkpoint-continuation-plan={}\0--checkpoint-continuation-plan-sha256={}\0",
+                node.path.display(), self.epoch, self.root, node_plan_ref.path.display(), node_plan_ref.sha256,
+            );
+            let scratch = format!("{}/scratch", self.root);
+            let mountinfo = fs::read_to_string(format!("/proc/{pid}/mountinfo"))?;
+            ensure!(
+                node_plan == expected
+                    && fs::read(format!("/proc/{pid}/cmdline"))? == expected_argv.as_bytes()
+                    && admission["minimum_free_bytes"] == floor
+                    && admission["first_slot"] == self.first
+                    && admission["last_slot"] == self.last
+                    && released["schema"] == "foundation-epoch231-hourly-guard-release-fit-v1"
+                    && released["invocation_id"] == invocation
+                    && released["node_plan"] == launch["node_plan"]
+                    && released["roster"] == admission["roster"]
+                    && released["guard_plan"] == launch["guard_plan"]
+                    && released["publication_authorized"] == false
+                    && overlap_private_tmpfs(&scratch, &mountinfo),
+                "epoch 231 hourly plan, guard release or private tmpfs changed"
+            );
+        }
         if self.unit == FOLLOWING_REPLAY_230.unit {
             let released = binding(&launch["guard_release_fit"])?.sealed()?;
             ensure!(
