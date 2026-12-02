@@ -228,6 +228,39 @@ fn same_file(a: &Path, b: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg(all(epoch166_capture_repair, epoch166_capture_private_state))]
+fn private_state_unit(
+    runtime: &Path,
+    input: &Value,
+    original: &Value,
+    guard: &Value,
+) -> Result<Value> {
+    let directory = runtime.join("sealed-private-state-fragment-v1");
+    let deployment = reference(
+        &directory.join("deployment-seal-receipt.json"),
+        "2e3ae2a3a08dfe990ab241a3898b8b88dc3a88da8d8f299820e4fdde99e75d0d",
+    );
+    let seal = bound(&deployment)?;
+    let source = bound(&member(&seal, "SOURCE.json")?)?;
+    let unit = member(&seal, UNIT)?;
+    let abort = bound(&source["released_startup_abort"])?;
+    ensure!(
+        seal["destination"] == json!(directory)
+            && seal["schema"] == "jetstreamer-sealed-deployment-receipt-v1"
+            && source["schema"] == "horizon-166-capture-private-state-fragment-v1"
+            && source["original_input"] == *input
+            && source["original_unit"] == *original
+            && source["guard_qualification"] == *guard
+            && source["unit"] == UNIT
+            && source["replay_launch_authorized"] == false
+            && abort["release_consumed"] == true
+            && abort["replay_progress_observed"] == false
+            && unit["sha256"] == "58428788726c420bc147aede9f5738c3da9e35ef2ab1e6635f6e3abbc9b3a09e",
+        "different qualified private-state fragment or preserved capture lineage"
+    );
+    Ok(unit)
+}
+
 fn generation() -> Result<Value> {
     let r = runtime();
     let root_ref = reference(&r.join("SUCCESSOR_ROOT.json"), ROOT_SHA);
@@ -278,6 +311,8 @@ fn generation() -> Result<Value> {
             && guard.get("contract") == Some(&Value::Null),
         "wrong raw-floor capture guard qualification"
     );
+    #[cfg(all(epoch166_capture_repair, epoch166_capture_private_state))]
+    let unit = private_state_unit(&r, &seal_ref, &unit, &guard_ref)?;
     let log_ref = reference(&r.join("OBSERVER_LOG_PREPARED.json"), LOG_SHA);
     let log = bound(&log_ref)?;
     let log_path = dir.join("producer.log");
