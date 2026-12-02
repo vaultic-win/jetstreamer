@@ -1,8 +1,9 @@
 use super::*;
 
-const UPLOADER_SHA: &str = "100f48c20af6c0486c91be1f27a67ab71ce2a671ba689c2fa91c5af84c2f6bb0";
-const BUILD_SHA: &str = "85b0bfdd8f28147806c24fa3158f1a559cf44aadb4d338e7c2da5246ee3d15f5";
-pub(super) const SOURCE: &str = "5d98683c3324a9c63be3f9db7d8e6931fea06592";
+const UPLOADER_SHA: &str = "effa15d04589b7bf6546648ccd94f28a6ff7317d540a13586db71cb3aafb0326";
+const BUILD_SHA: &str = "c296692c3b828ab19357864bfb5d9d434e106356f8507548c43e2e664071aa99";
+pub(super) const SOURCE: &str = "deb5a0af0e703e51447087b6110c68ce10fc42f3";
+pub(super) const STAGED_ETAG: &str = "e7cb2c8503992579251ac0b971eec4dc-1712";
 const SEALER: &str = "e0d565f4450b25b527ffd4455a52e1861568548b826e86a6894a1ae127e811f3";
 const INCUMBENT_IID: &str = "8f7c7aba64f84a588ca5f4832bc12982";
 const INCUMBENT_OPERATOR_SHA: &str =
@@ -13,7 +14,7 @@ const CLEAN_EXIT: &str = "7ad2d189f7e94e70a38c781354912448";
 
 fn uploader() -> Bound {
     fixed(
-        root().join("uploader-reader-gate-v2/jetstreamer-r2"),
+        root().join("uploader-staged-recovery-v1/jetstreamer-r2"),
         UPLOADER_SHA,
     )
 }
@@ -32,10 +33,10 @@ pub(super) fn replacement_uploader() -> Result<Bound> {
             && deployment["sealer_sha256"] == SEALER
             && deployment["publication_authorized"] == false
             && deployment["r2_mutations"] == false
-            && qualification["schema"] == "horizon-172-review-extension-uploader-isolated-build-v1"
+            && qualification["schema"] == "horizon-172-retained-staged-uploader-isolated-build-v1"
             && qualification["source"] == SOURCE
             && qualification["artifact"]["sha256"] == UPLOADER_SHA
-            && qualification["focused_reader_tests"] == 12
+            && qualification["focused_reader_tests"] == 13
             && qualification["native_exit"]["MESSAGE_ID"] == CLEAN_EXIT
             && qualification["new_archive_publication_authorized"] == false
             && members.len() == 2

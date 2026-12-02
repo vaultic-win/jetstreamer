@@ -249,6 +249,9 @@ fn inventory_arguments(inv: &Value) -> Result<Vec<String>> {
                 && e["archive_etag"].is_null()
                 && e["archive_length"].is_null() =>
         {
+            #[cfg(publication_epoch172_reader_gate_v4)]
+            bail!("epoch 172 retained publication requires its staged object");
+            #[cfg(not(publication_epoch172_reader_gate_v4))]
             Ok(vec![])
         }
         "archive-only"
@@ -270,12 +273,25 @@ fn inventory_arguments(inv: &Value) -> Result<Vec<String>> {
                     || e["archive_metadata_sha256"] == ARCHIVE_SHA,
                 "staged SHA differs"
             );
-            Ok(vec![
+            let args = vec![
                 "--staged-archive-etag".into(),
                 tag.into(),
                 "--staged-archive-bytes".into(),
                 LENGTH.to_string(),
-            ])
+            ];
+            #[cfg(publication_epoch172_reader_gate_v4)]
+            {
+                ensure!(
+                    tag == retry172::STAGED_ETAG,
+                    "epoch 172 staged ETag differs from retained playback"
+                );
+                return Ok(args
+                    .into_iter()
+                    .chain(["--recover-staged-172".into()])
+                    .collect());
+            }
+            #[cfg(not(publication_epoch172_reader_gate_v4))]
+            Ok(args)
         }
         _ => bail!("inventory cannot enter ordinary conditional publication"),
     }
@@ -386,7 +402,12 @@ fn validate_inventory_age(inv: &Bound, budget_seconds: u128) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn admit(p: &Bound, inventory: &Bound, socket: &Path, reader: Option<&Bound>) -> Result<Value> {
+pub(super) fn admit(
+    p: &Bound,
+    inventory: &Bound,
+    socket: &Path,
+    reader: Option<&Bound>,
+) -> Result<Value> {
     let _guard = lock()?;
     let inputs = scope(false)?;
     let seal = own_seal()?;
@@ -431,8 +452,15 @@ pub(super) fn admit(p: &Bound, inventory: &Bound, socket: &Path, reader: Option<
     ensure!(reader.is_none(), "unexpected reader recovery option");
     #[cfg(publication_epoch167_resume)]
     {
-        ensure!(owner["phase"] == "failed_drained", "original publisher must drain");
-        reader_resume::staged(&mut plan, reader.context("missing current reader qualification")?, &inventory.json()?)?;
+        ensure!(
+            owner["phase"] == "failed_drained",
+            "original publisher must drain"
+        );
+        reader_resume::staged(
+            &mut plan,
+            reader.context("missing current reader qualification")?,
+            &inventory.json()?,
+        )?;
     }
     let first = dir.join("plan.json");
     let plan_ref = if first.try_exists()? {
@@ -524,7 +552,11 @@ pub(super) fn enter(a: &Bound) -> Result<Value> {
     let inv = reference(&ad, "inventory")?;
     let inventory = inv.json()?;
     #[cfg(publication_epoch167_resume)]
-    reader_resume::staged(&mut template, &reference(&ad, "successor_reader")?, &inventory)?;
+    reader_resume::staged(
+        &mut template,
+        &reference(&ad, "successor_reader")?,
+        &inventory,
+    )?;
     ensure!(plan == template, "changed publication plan");
     let extra = inventory_arguments(&inventory)?;
     #[cfg(not(any(publication_epoch167, publication_epoch172, publication_epoch146)))]
@@ -735,16 +767,31 @@ mod tests {
             assert!(!can_admit(&json!(phase)));
         }
         assert!(can_admit(&json!("failed_drained")));
-        assert_eq!(can_admit(&json!("reserved")), !cfg!(publication_epoch172_reader_gate_v4));
+        assert_eq!(
+            can_admit(&json!("reserved")),
+            !cfg!(publication_epoch172_reader_gate_v4)
+        );
     }
 
     #[test]
     fn conditional_inventory() {
         let mut i = json!({"schema":"jetstreamer-horizon-r2-inventory-v1","first_epoch":EPOCH,"last_epoch":EPOCH,"requested_epochs":1,"ready_pairs":0,"archive_only":0,"missing":1,"anomalies":0,"entries":[{"epoch":EPOCH,"state":"missing"}]});
+        #[cfg(publication_epoch172_reader_gate_v4)]
+        assert!(inventory_arguments(&i).is_err());
+        #[cfg(not(publication_epoch172_reader_gate_v4))]
         assert!(inventory_arguments(&i).unwrap().is_empty());
         i["archive_only"] = json!(1);
         i["missing"] = json!(0);
         i["entries"][0] = json!({"epoch":EPOCH,"state":"archive-only","archive_etag":"abcd-1815","archive_length":LENGTH});
+        #[cfg(publication_epoch172_reader_gate_v4)]
+        {
+            assert!(inventory_arguments(&i).is_err());
+            i["entries"][0]["archive_etag"] = json!(retry172::STAGED_ETAG);
+            let arguments = inventory_arguments(&i).unwrap();
+            assert_eq!(arguments[1], retry172::STAGED_ETAG);
+            assert_eq!(arguments.last().unwrap(), "--recover-staged-172");
+        }
+        #[cfg(not(publication_epoch172_reader_gate_v4))]
         assert_eq!(inventory_arguments(&i).unwrap()[1], "abcd-1815");
         i["entries"][0]["archive_length"] = json!(LENGTH - 1);
         assert!(inventory_arguments(&i).is_err());
