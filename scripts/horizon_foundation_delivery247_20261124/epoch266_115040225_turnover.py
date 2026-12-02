@@ -47,11 +47,11 @@ def check_tools():
     return checked_inputs(WINDOW)
 
 
-def fit_after_drain():
+def fit_after_drain(roster):
     until = time.monotonic() + 120
     while True:
         target = BASE / f"horizon262-foundation-roster-266-115040225-overlap-{time.time_ns()}"
-        result = subprocess.run([ROSTER, target, "--verify266-115040225-overlap-quote"],
+        result = subprocess.run([roster, target, "--verify266-115040225-overlap-quote"],
                                 capture_output=True, text=True, timeout=60)
         if result.returncode == 0:
             reference = json.loads(result.stdout)
@@ -62,7 +62,7 @@ def fit_after_drain():
         time.sleep(2)
 
 
-def launch_after_drain():
+def launch_after_drain(roster):
     release = read_pinned(WINDOW.preparation)
     reference = binding(DRAIN)
     receipt = bound(reference)
@@ -77,7 +77,7 @@ def launch_after_drain():
         assert scope["current_drain"] == reference and launched["owner"]["Id"] == COMPARE.unit
         result = binding(recorded)
     else:
-        fit = fit_after_drain()
+        fit = fit_after_drain(roster)
         _, scope = scope_for(fit, COMPARE)
         assert scope["current_drain"] == reference
         result = launch(fit, COMPARE)
@@ -115,10 +115,15 @@ def finish_after_exit(prior, terminal):
     return {"comparison": comparison, "source": source}
 
 
-def main(action):
+def main(action, roster_path=None, roster_sha256=None):
     assert os.geteuid() == 0 and __debug__
     os.umask(0o077)
     prior, terminal = check_tools()
+    roster = ROSTER
+    if roster_path is not None:
+        assert action in ("--launch", "--check-pending")
+        roster = Path(roster_path)
+        assert binding(roster) == {"path": roster_path, "sha256": roster_sha256}
     if action == "--check-pending":
         assert not DRAIN.exists() and not COMPARE.state.exists() and not WINDOW.state.exists()
         owner = properties(WINDOW.replay_unit)
@@ -126,7 +131,7 @@ def main(action):
         result = {"wait_for": str(DRAIN), "overlap_positions": COMPARE.slot_count,
                   "next_slot": terminal["slot"], "replay_admission_issued": False}
     elif action == "--launch":
-        result = launch_after_drain()
+        result = launch_after_drain(roster)
     else:
         assert action == "--finish"
         result = finish_after_exit(prior, terminal)
