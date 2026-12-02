@@ -191,7 +191,11 @@ struct FullReplayQuote {
     producer_memory: u64,
 }
 
+const CENSUS_FLAG: &str = "--active-census";
+const CENSUS_SCHEMA: &str = "foundation-active-capacity-census-v1";
+
 enum Quote {
+    Census,
     FullReplay(FullReplayQuote),
     Interval141(u8),
     Suffix226(Bound),
@@ -2264,6 +2268,7 @@ fn measure(
     controller: Option<Controller<'_>>,
     quote: Option<Quote>,
 ) -> Result<Value> {
+    let census = matches!(&quote, Some(Quote::Census));
     let first_7871_candidate = matches!(&quote, Some(Quote::Focused(scope, _)) if scope.unit == FIRST_7871_230.unit);
     let successor_230_replay =
         matches!(&quote, Some(Quote::Focused(scope, _)) if scope.unit == SUCCESSOR_REPLAY_230.unit);
@@ -2702,6 +2707,7 @@ fn measure(
         }
     }
     let epoch = match &quote {
+        Some(Quote::Census) => 0,
         Some(Quote::Interval141(_)) => 141,
         Some(Quote::FullReplay(full)) => full.epoch,
         Some(Quote::Suffix226(_) | Quote::Suffix226Preview | Quote::Assembly226(_) | Quote::Verify226(_) | Quote::Delivery226(_) | Quote::Holding226(..)) => 226,
@@ -3009,7 +3015,7 @@ fn measure(
         &active_deliveries,
         &live_replays,
     )?;
-    if private_141.is_none() {
+    if !census && private_141.is_none() {
         let epoch_inventory: Vec<_> = fleet["inventory"]["entries"]
             .as_array()
             .context("Foundation inventory")?
@@ -3150,7 +3156,9 @@ fn measure(
     let copy_230 = adjacent_230 || matches!(&quote, Some(Quote::SuccessorIntake230(_) | Quote::FollowingIntake230(_)));
     let verify_230 = matches!(&quote, Some(Quote::FollowingPoh230(_) | Quote::ClosedPoh230(_)));
     let next_266 = matches!(&quote, Some(Quote::NextIntake266(_) | Quote::SuccessorIntake266(_) | Quote::FollowingIntake266(_) | Quote::HourlyIntake266(..)));
-    let selected = if let Some(candidate) = &private_141 {
+    let selected = if census {
+        BTreeSet::new()
+    } else if let Some(candidate) = &private_141 {
         candidate.cpus()
     } else {
         units::parse_cpu_list(match epoch {
@@ -3194,7 +3202,8 @@ fn measure(
         _ => "40-47",
         })?
     };
-    let cpu_width = if copy_230 || verify_230 || next_266 || bootstrap_263 || tail_bootstrap_288 || verify_266_overlap { 1 } else if private_141.is_some() { 3 }
+    let cpu_width = if census { 0 }
+        else if copy_230 || verify_230 || next_266 || bootstrap_263 || tail_bootstrap_288 || verify_266_overlap { 1 } else if private_141.is_some() { 3 }
         else if checkpoint_227_candidate.is_some() { 10 }
         else if matches!(&quote, Some(Quote::Verify227(_))) { 2 }
         else if matches!(epoch, 227 | 229) { 9 }
@@ -3913,6 +3922,7 @@ fn measure(
         )?)?,
     )?;
     let (candidate_disk, candidate) = match &quote {
+        Some(Quote::Census) => (0, 0),
         Some(Quote::Demotion229(route, _)) => (route.disk(), route.memory()),
         Some(Quote::Checkpoint227(..)) => (checkpoint227::DISK, checkpoint227::MEMORY),
         Some(Quote::Split227(_)) => (
@@ -4147,6 +4157,7 @@ fn measure(
         .collect();
     let private_schema = private_141.as_ref().map(interval141::Candidate::schema);
     let schema = match epoch {
+        0 if census => CENSUS_SCHEMA,
         141 => private_schema.as_deref().context("private 141 schema")?,
         226 if matches!(&quote, Some(Quote::Holding226(..))) => holding226::SCHEMA,
         226 if matches!(&quote, Some(Quote::Assembly226(_))) => assembly226::ROSTER_SCHEMA,
@@ -4226,7 +4237,7 @@ fn measure(
         296 => "foundation-epoch296-replay-roster-binding-v1",
         _ => "foundation-epoch262-roster-binding-v1",
     };
-    let mut evidence = json!({"schema":schema,"epoch":epoch,
+    let mut evidence = json!({"schema":schema,"epoch":(!census).then_some(epoch),
         "recorded_unix_seconds":now()?,"fleet":fleet_ref,"observer":observer_ref,
         "completion":completion,"booking":booking_ref,"filesystem_device":device,
         "owners":on_host_owners,"periodic_guards":guards,"local_allocation":allocation,"capacity":fit,
@@ -5023,7 +5034,7 @@ pub fn run() -> Result<()> {
     let controller_unit = match command.as_deref() {
         None => None,
         Some(flag) if flag.to_str().and_then(checkpoint227::by_flag).is_some() => None,
-        Some(flag) if flag == verification227::DISPATCH || flag == verification227::PENDING => None,
+        Some(flag) if flag == CENSUS_FLAG || flag == verification227::DISPATCH || flag == verification227::PENDING => None,
         Some(flag)
             if matches!(
                 flag.to_str(),
@@ -5287,6 +5298,7 @@ pub fn run() -> Result<()> {
         },
         Some(flag) if flag == "--split227-replay-quote" => split227::inputs()
             .and_then(|inputs| measure(&mut native, None, Some(Quote::Split227(inputs)))),
+        Some(flag) if flag == CENSUS_FLAG => measure(&mut native, None, Some(Quote::Census)),
         Some(flag) if flag == "--full-replay-quote" => full_replay_quote()
             .and_then(|quote| measure(&mut native, None, Some(Quote::FullReplay(quote)))),
         Some(flag) if flag == "--full256-quote" => replay256::quote()
