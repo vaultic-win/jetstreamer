@@ -12,6 +12,9 @@ from twentyninth162_native import need, run, stage_native
 
 REVISION = "d85541d8f8a973c3db7caf94f9ab27e42514aa99"
 TEMPLATE = "4269b5be6a9ef6ebf8bbff1ee6b223b91595541f44afd3329df60203faba7414"
+GENERATION = 2
+ADDED = {"scripts/horizon_epoch169_bridge_73184041/scope.rs":
+         "a21bf699e3a35ab85da570601292505d92281ccb9d2edfc9a4d1b88e1fe7a74c"}
 CHANGED = {
     "scripts/horizon_cold166_20261120_v1/guard/guard_main.rs":
         "d3ba6bafe3a147a190378805d51528166bb8130f7b11046ec082627f9417777a",
@@ -23,7 +26,8 @@ CHANGED = {
 
 
 def stage(interval):
-    return stage_native(interval, signed_terminal, __file__, TEMPLATE, CHANGED, REVISION)
+    return stage_native(interval, signed_terminal, __file__, TEMPLATE, CHANGED, REVISION,
+                        generation=GENERATION, added=ADDED)
 
 
 if __name__ == "__main__":
@@ -35,5 +39,5 @@ if __name__ == "__main__":
     interval = following_interval()
     receipt = stage(interval)
     if args.mode == "qualify":
-        receipt = run(interval, receipt["sha256"], cpu_quota=250_000, runtime_seconds=300)
+        receipt = run(interval, receipt["sha256"], cpu_quota=250_000, runtime_seconds=300, generation=GENERATION)
     print(json.dumps(receipt, sort_keys=True), flush=True)

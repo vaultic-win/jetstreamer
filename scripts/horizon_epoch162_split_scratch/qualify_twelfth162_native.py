@@ -63,9 +63,9 @@ def check_fixture():
          'fixed-size fully allocated ext4 fixture is unavailable')
 
 
-def run(interval=TWELFTH, expected_plan=TWELFTH_PLAN, *, cpu_quota=1_000_000, runtime_seconds=120):
+def run(interval=TWELFTH, expected_plan=TWELFTH_PLAN, *, cpu_quota=1_000_000, runtime_seconds=120, generation=1):
     os.umask(0o077)
-    base = RT / interval.packet.name / 'native-fixture-v1'
+    base = RT / interval.packet.name / f'native-fixture-v{generation}'
     plan = ref(base / 'NATIVE_SOURCE_PLAN.json')
     need(plan['sha256'] == expected_plan, 'different compiler source plan')
     source = read(plan)

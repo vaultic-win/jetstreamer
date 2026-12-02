@@ -37,7 +37,7 @@ def check_inputs(interval, base=BASE):
          "different verified bootstrap for the native fixture")
 
 
-def stage_native(interval, terminal, driver, template_sha, changed, revision=None):
+def stage_native(interval, terminal, driver, template_sha, changed, revision=None, *, generation=1, added=None):
     repo = HERE.parents[1]
     current = git(repo, "rev-parse", "HEAD").decode().strip()
     if revision is None:
@@ -51,8 +51,8 @@ def stage_native(interval, terminal, driver, template_sha, changed, revision=Non
              for path in (own, common)),
          "native driver is unpublished")
     base = RT / interval.packet.name
-    source = base / "native-source-v1"
-    fixture = base / "native-fixture-v1"
+    source = base / f"native-source-v{generation}"
+    fixture = base / f"native-fixture-v{generation}"
     previous_base = RT / base.name.replace(f"-{interval.name}-", f"-{interval.previous}-", 1)
     previous = previous_base / "native-fixture-v1"
     template = dict(path=str(previous / "build.py"), sha256=template_sha)
@@ -68,6 +68,10 @@ def stage_native(interval, terminal, driver, template_sha, changed, revision=Non
         digest = sha256(body).hexdigest()
         need(digest == changed.get(path, old) and (digest != old) == (path in changed),
              "unexpected native compiler input " + path)
+        inputs[path] = digest
+    for path, expected in (added or {}).items():
+        digest = sha256(git(repo, "show", f"{revision}:{path}")).hexdigest()
+        need(path not in inputs and digest == expected, "unexpected added native compiler input " + path)
         inputs[path] = digest
     if not source.exists():
         objects = Path(git(repo, "rev-parse", "--path-format=absolute", "--git-path", "objects").decode().strip())
@@ -91,6 +95,7 @@ def stage_native(interval, terminal, driver, template_sha, changed, revision=Non
     (fixture / "out").mkdir(mode=0o700, exist_ok=True)
     compiler = Path(template["path"]).read_text().replace(previous_base.name, base.name)
     compiler = compiler.replace(interval.previous, interval.name)
+    compiler = compiler.replace("native-source-v1", source.name)
     need(compiler.count("'cpu.max':'25000 100000'") == 1, "different native CPU limit template")
     compile(compiler, str(fixture / "build.py"), "exec")
     persist(fixture / "build.py", compiler.encode())
