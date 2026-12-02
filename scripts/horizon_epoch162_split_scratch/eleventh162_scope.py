@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from second_interval import bind, need, reference
 from third_inputs import local_bootstrap, validate_previous, validate_source
 from third_interval import successor_profile
-from eleventh162_source import BOOT, FIRST, INVOCATION as IID, LAST, PACKET, PREVIOUS as PRIOR, RT, ELEVENTH, bind_previous, identity, save as save_pair
+from eleventh162_source import BOOT, FIRST, INVOCATION as IID, LAST, PACKET, PREVIOUS as PRIOR, RT, ELEVENTH, bind_previous, identity, replay_name, save as save_pair
 
 BASE = RT / "epoch162-eleventh-replay-20261130-v1"
 STATE = RT / "epoch162-eleventh-input-20261130-v1"
@@ -131,11 +131,6 @@ def qualify_inputs(interval=ELEVENTH, interface=INTERFACE, sizes=SIZES):
                 coverage_source=coverage_source, names=names, bootstrap=bootstrap, terminal=terminal,
                 terminal_witness=terminal_ok["receipt"], snapshot=snapshot, custody=custody,
                 inputs=[boot_pin, terminal_pin])
-
-
-def replay_name(interval_name):
-    date = "20261202" if interval_name == "twentyeighth" else "20261130"
-    return f"epoch162-{interval_name}-replay-{date}-v1"
 
 
 def stage_scope(inputs, interval=ELEVENTH, interface=INTERFACE):

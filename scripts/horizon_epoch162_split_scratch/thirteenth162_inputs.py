@@ -6,7 +6,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import thirteenth162_read as reader
-from eleventh162_source import CheckpointInterval, RT
+from eleventh162_source import CheckpointInterval, RT, replay_name
 from second_interval import bind, need, reference
 from twelfth162_inputs import run_action
 
@@ -20,7 +20,7 @@ def successor_interval(previous_interface, previous_bounds, boot_read, terminal_
                        name, previous, bootstrap_generation, terminal_generation):
     interface = bind(previous_interface)
     origin = Path(previous_interface["path"]).parent
-    need(origin == RT / f"epoch162-{previous}-replay-20261130-v1" and
+    need(origin == RT / replay_name(previous) and
          Path(previous_interface["path"]) == origin / "INTERFACE_54.json", "different predecessor root")
     data = origin / "split-v1"
     held_pin, grant_pin = (reference(data / name) for name in ("HELD_OWNER.json", "GRANT.json"))

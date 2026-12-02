@@ -62,7 +62,12 @@ class CheckpointInterval:
 
     @property
     def unit(self):
-        return f"horizon-qualify-162-{self.previous}-replay-20261130-v1.service"
+        return f"horizon-qualify-{replay_name(self.previous).removeprefix('epoch')}.service"
+
+
+def replay_name(interval_name):
+    date = "20261202" if interval_name in ("twentyeighth", "twentyninth") else "20261130"
+    return f"epoch162-{interval_name}-replay-{date}-v1"
 
 
 ELEVENTH = CheckpointInterval("eleventh", "tenth", TENTH_FIRST, BOOT, LAST, INVOCATION,
