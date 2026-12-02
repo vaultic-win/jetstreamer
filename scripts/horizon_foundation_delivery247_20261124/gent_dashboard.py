@@ -730,6 +730,34 @@ def live_271_delivery(eta):
     return live_readback(claim | {"expected_invocation_id": claim["invocation_id"], "live": True}, eta)
 
 
+def projected_271_extraction_landing(process, scope, observed, done, total):
+    if type(done) is not int or type(total) is not int or not 0 < done <= total or done * 100 < total:
+        return None
+    directory = Path(scope["output_path"]).parent
+    for descriptor in (process / "fd").iterdir():
+        try:
+            target = descriptor.readlink()
+        except FileNotFoundError:
+            continue
+        if target.parent == directory and target.name.startswith(".tmp"):
+            break
+    else:
+        return None
+    with (EXTRACTION_271_STATE / "result.json").open("rb") as stream:
+        matches = re.findall(
+            rb"^operation=segment_source_validation epoch=271 phase=source_validation_completed timestamp_unix_millis=(\d+) ",
+            stream.read(16 << 10), re.MULTILINE,
+        )
+    if len(matches) != 1:
+        return None
+    validated = datetime.fromtimestamp(int(matches[0]) / 1000, UTC)
+    elapsed = (observed - validated).total_seconds()
+    if elapsed <= 0:
+        return None
+    remaining = round(elapsed * (total - done) / done) + 8 * 3600
+    return observed + timedelta(seconds=remaining)
+
+
 def live_271_extraction():
     path = EXTRACTION_271_STATE / "launch.json"
     if not path.is_file():
@@ -762,12 +790,16 @@ def live_271_extraction():
     if cursor is None:
         time.sleep(1)
     cpu_delta = max(0, cpu_ticks() - start_ticks)
+    done, total, advance = cursor or (None, None, 0)
+    observed = datetime.now(UTC)
+    landing = projected_271_extraction_landing(process, scope, observed, done, total)
     if live_owner(launch) != process or (process / "cmdline").read_bytes() != command:
         return None
-    done, total, advance = cursor or (None, None, 0)
     row = verification_lane(271, "Archive extraction", scope["last_slot"], done, total,
-                            advance or cpu_delta, launch, datetime.now(UTC), None)
+                            advance or cpu_delta, launch, observed, None)
     row["epoch_progress"] = {"replay": {"completed": 1, "total": 1}}
+    if landing:
+        row.update(eta=landing.isoformat(), eta_basis="Extrapolated from the current prefix pass, plus eight hours for verification and delivery")
     if advance:
         row["attention"] = f"Sealed input read cursor advanced {advance:,} bytes."
     elif cpu_delta:

@@ -166,6 +166,25 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
                           side_effect=[None, None, {"slot": 98_103_492}]):
             self.assertEqual(DASHBOARD.live_checkpoint_227_verification(None), {"slot": 98_103_492})
 
+    def test_epoch271_extraction_forecast_uses_prefix_pass_and_delivery_allowance(self):
+        proc = self.root / "proc"
+        fd = proc / "fd"
+        fd.mkdir(parents=True)
+        output = self.root / "output" / "epoch-271.jet"
+        started = self.sample - timedelta(minutes=10)
+        transcript = self.root / "result.json"
+        transcript.write_text(
+            "operation=segment_source_validation epoch=271 phase=source_validation_completed "
+            f"timestamp_unix_millis={int(started.timestamp() * 1000)} elapsed_millis=120000\n"
+        )
+        scope = {"output_path": str(output)}
+        estimate = DASHBOARD.projected_271_extraction_landing
+        with patch.object(DASHBOARD, "EXTRACTION_271_STATE", self.root):
+            self.assertIsNone(estimate(proc, scope, self.sample, 25, 100))
+            (fd / "6").symlink_to(output.parent / ".tmpFixture")
+            self.assertEqual(estimate(proc, scope, self.sample, 25, 100), self.sample + timedelta(hours=8, minutes=30))
+            self.assertIsNone(estimate(proc, scope, self.sample, 1, 200))
+
     def test_delivery_estimates_keep_completed_checks_visible_between_counters(self):
         lane = {"epoch": 258, "work": "Local PoH verification", "state": "Progressing",
                 "slot": 111_887_999, "verification_delta": 100,
