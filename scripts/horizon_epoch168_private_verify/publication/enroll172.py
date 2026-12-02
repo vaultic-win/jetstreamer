@@ -31,7 +31,7 @@ SIZE = 114_876_760_099
 DIGEST = "277695cb2f889e4345faa671827418d3e8e654a5b711c76c23bd2d47c034c240"
 
 
-def config():
+def config(reader_gate_retry=False):
     build = read(immutable(STATE / "NATIVE_PUBLISHER_PHYSICAL_BUILD.json"))
     proof = immutable(STATUS / "QUALIFICATION.json")
     ready = read(proof)
@@ -46,10 +46,32 @@ def config():
          and not (ready["archive_mutations"] or ready["status_mutations"] or ready["publication_authorized"])
          and immutable(STATUS / "jetstreamer-r2")["sha256"] == ready["native_binary"]["sha256"],
          "incomplete native delivery, reader or ready-status qualification")
-    return dict(operator=build["deployment"], operator_binary=build["artifact"],
-                verified_inputs=inputs, verified_scan=workspace["verified_scan"],
-                serial_predecessor=closure, status_tool=immutable(STATUS / "deployment-seal-receipt.json"),
-                status_qualification=proof)
+    original = dict(operator=build["deployment"], operator_binary=build["artifact"],
+                    verified_inputs=inputs, verified_scan=workspace["verified_scan"],
+                    serial_predecessor=closure, status_tool=immutable(STATUS / "deployment-seal-receipt.json"),
+                    status_qualification=proof)
+    if not reader_gate_retry:
+        return original
+    retry = immutable(STATE / "NATIVE_PUBLISHER_READER_GATE_BUILD.json")
+    evidence = read(retry)
+    operator = STATE / "admission-tools-v3"
+    seal = immutable(operator / "deployment-seal-receipt.json")
+    binary = immutable(operator / "publication")
+    artifact = read(evidence["build"])
+    historical = evidence["historical_owner"]
+    need(evidence["deployment"] == seal and evidence["artifact"] == binary
+         and artifact["source"] == "1870056fd3436aeddf8fb0130b6be8f1b44790f9"
+         and artifact["artifact"]["sha256"] == binary["sha256"] and not evidence["publisher_started"]
+         and historical["phase"] == "failed_drained"
+         and read(historical["actor"])["attempt"] == historical["attempt"]
+         and read(historical["attempt"])["operator"] == original["operator"],
+         "different qualified epoch 172 retry build or failed owner")
+    registration = original | dict(operator=seal, operator_binary=binary, retry_build=retry,
+                                   historical_owner=historical)
+    scope = native(registration, "check-scope")
+    scope.check_returncode()
+    need(json.loads(scope.stdout) == evidence["preflight"], "different native epoch 172 retry scope")
+    return registration
 
 
 def cadence_module():
@@ -108,6 +130,28 @@ def cycle(source, before):
         publication172.install(fleet, a['receipts'].get('172'), c.publication172)''')
 
 
+def retry_price(body, original, registration):
+    publication, seal = original["operator_binary"], original["operator"]
+    body = once(body, f"operator = Path({publication['path']!r})",
+                f"operator = Path({registration['operator_binary']['path']!r})")
+    body = once(body, f"immutable(operator, {publication['sha256']!r})",
+                f"immutable(operator, {registration['operator_binary']['sha256']!r})")
+    return once(body, f'immutable(operator.with_name("deployment-seal-receipt.json"), {seal["sha256"]!r})',
+                f'immutable(operator.with_name("deployment-seal-receipt.json"), {registration["operator"]["sha256"]!r})')
+
+
+def retry_cadence(body):
+    return once(body, '    need(actor["unit"] == attempt["unit"] == UNIT and attempt["operator"] == REGISTRATION["operator"]',
+                '''    historical = REGISTRATION["historical_owner"]
+    old_actor = ref == historical["actor"]
+    need((old_actor and owner == historical and attempt["operator"] == ORIGINAL["operator"])
+         or (not old_actor and attempt["operator"] == REGISTRATION["operator"]
+             and actor["attempt"] != historical["attempt"]
+             and actor["invocation"] != historical["event"]["invocation"]),
+         "different original or replacement epoch 172 attempt")
+    need(actor["unit"] == attempt["unit"] == UNIT''')
+
+
 def derive(current, revision, registration):
     pv, pdir, pseal, version, owner, active, inherited = current
     old = Path(inherited["package"]["path"]).parent
@@ -116,16 +160,26 @@ def derive(current, revision, registration):
     price = read_package(pdir, pseal["sha256"])
     writer = read_package(old, inherited["package"]["sha256"])
     history = json.loads(price["SOURCE.json"][0])
-    need(KEY not in history and KEY not in inherited
-         and history["publication167_current_reader"]["operator"] == inherited["publication167"]["operator"],
+    retry = "historical_owner" in registration
+    original = history.get(KEY)
+    if retry:
+        need(original == inherited.get(KEY) == config() and "publication172_original" not in history
+             and "publication172_original" not in inherited, "different incumbent epoch 172 registration")
+        history["publication172_original"] = original
+    else:
+        need(KEY not in history and KEY not in inherited, "epoch 172 already enrolled")
+    need(history["publication167_current_reader"]["operator"] == inherited["publication167"]["operator"],
          "serial publisher enrollment moved")
     prices = {name: (body.replace(bytes(pdir), bytes(pnew)) if name.endswith(".py") else body, mode)
               for name, (body, mode) in price.items() if name != "SHA256SUMS"}
     history.update(revision=revision, prior_shared_price=pseal, publication172=registration)
     member(prices, "SOURCE.json", json.dumps(history, sort_keys=True, indent=2) + "\n")
     body = prices["capacity.py"][0].decode()
-    line = '    return thirteenth_price["account"](priced, base["native"]["raw"]["thirteenth_hourly_143_owner"],\n                                        thirteenth_owner["native"](), thirteenth143, thirteenth_owner)'
-    body = once(body, line, line.replace("return ", "whole = ") + f'''
+    if retry:
+        body = retry_price(body, original, registration)
+    else:
+        line = '    return thirteenth_price["account"](priced, base["native"]["raw"]["thirteenth_hourly_143_owner"],\n                                        thirteenth_owner["native"](), thirteenth143, thirteenth_owner)'
+        body = once(body, line, line.replace("return ", "whole = ") + f'''
     operator = Path({registration["operator_binary"]["path"]!r})
     immutable(operator, {registration["operator_binary"]["sha256"]!r})
     immutable(operator.with_name("deployment-seal-receipt.json"), {registration["operator"]["sha256"]!r})
@@ -137,21 +191,28 @@ def derive(current, revision, registration):
         immutable(helper, {reference(HERE / "resume167_price.py")["sha256"]!r})
         whole["publication172_geometry"] = runpy.run_path(str(helper))["measure172"](whole, helper.parent)
     return whole''')
-    prices["resume167_price.py"] = (HERE / "resume167_price.py").read_bytes(), 0o444
-    # The earlier 167 method pins this same helper by digest.
-    old_digest = sha256(price["resume167_price.py"][0]).hexdigest()
-    new_digest = reference(HERE / "resume167_price.py")["sha256"]
-    if old_digest != new_digest:
-        body = once(body, old_digest, new_digest)
+        prices["resume167_price.py"] = (HERE / "resume167_price.py").read_bytes(), 0o444
+        # The earlier 167 method pins this same helper by digest.
+        old_digest = sha256(price["resume167_price.py"][0]).hexdigest()
+        new_digest = reference(HERE / "resume167_price.py")["sha256"]
+        if old_digest != new_digest:
+            body = once(body, old_digest, new_digest)
     member(prices, "capacity.py", body)
 
     writers = {name: item for name, item in writer.items() if name != "SHA256SUMS"}
-    member(writers, "status_cycle.py", cycle(writer["status_cycle.py"][0].decode(), version))
-    member(writers, "publication172.py", cadence_module())
+    cycle_body = writer["status_cycle.py"][0].decode()
+    member(writers, "status_cycle.py", lift(cycle_body, version, version+1) if retry else cycle(cycle_body, version))
+    cadence_body = cadence_module()
+    if retry:
+        cadence_body = retry_cadence(writer["publication172.py"][0].decode())
+        cadence_body = once(cadence_body, "from publication172_bindings import BINARY_SHA, OPERATOR, REGISTRATION",
+                            "from publication172_bindings import BINARY_SHA, OPERATOR, ORIGINAL, REGISTRATION")
+    member(writers, "publication172.py", cadence_body)
     member(writers, "publication172_bindings.py", "from pathlib import Path\n"
            f"OPERATOR = Path({registration['operator_binary']['path']!r})\n"
-           f"BINARY_SHA = {registration['operator_binary']['sha256']!r}\nREGISTRATION = {registration!r}\n")
-    transition = (HERE / "transition172.py").read_text()
+           f"BINARY_SHA = {registration['operator_binary']['sha256']!r}\nREGISTRATION = {registration!r}\n"
+           + (f"ORIGINAL = {original!r}\n" if retry else ""))
+    transition = (HERE / ("transition_retry172.py" if retry else "transition172.py")).read_text()
     transition = once(transition, "import transition_previous as prior", f"import transition_v{version} as prior")
     for name, value in (("OWNER", owner), ("PACKAGE", inherited["package"]), ("READY_SHA", active["ready"]["sha256"])):
         transition = once(transition, name + " = None", name + " = " + repr(value))
@@ -161,8 +222,9 @@ def derive(current, revision, registration):
                  lambda match: match[1] + str(int(match[2])+1), writer[f"cutover{version}.py"][0].decode())
     cut = once(cut, read(read(inherited["old_owner"])["ready"])["package"]["sha256"], inherited["package"]["sha256"])
     cut = once(cut, inherited["old_owner"]["sha256"], owner["sha256"])
-    publisher = f"publication167=transition_v{version+1}.adopt167_169.current(fleet)"
-    cut = once(cut, publisher, f"publication172=transition_v{version+1}.publisher172(), " + publisher)
+    if not retry:
+        publisher = f"publication167=transition_v{version+1}.adopt167_169.current(fleet)"
+        cut = once(cut, publisher, f"publication172=transition_v{version+1}.publisher172(), " + publisher)
     member(writers, f"cutover{version+1}.py", cut)
     for name, count in (("full170_status.py", 1), ("cold170_status.py", 5), ("joint168_status.py", 3)):
         content = writer[name][0].decode()
@@ -196,8 +258,15 @@ def qualify(current, revision, registration):
     whole = runpy.run_path(str(pnew / "capacity.py"))["whole_roster"]()
     quote = whole["publication172_allocation"]
     geometry = whole["publication172_geometry"]
+    historical = registration.get("historical_owner")
+    expected_endpoint = None
+    if historical:
+        actor = read(historical["actor"])
+        expected_endpoint = dict(actor=historical["actor"], invocation=actor["invocation"],
+                                 phase=historical["phase"], terminal=historical["event"])
     need(whole["package"] == staged_price and whole["writer"] == owner and whole["fleet"] == head == latest_fleet()
-         and not whole["resource_credit_bytes"] and quote["owner"]["phase"] == "reserved" and quote["charged"]
+         and not whole["resource_credit_bytes"] and quote["charged"]
+         and (quote["owner"] == historical if historical else quote["owner"]["phase"] == "reserved")
          and quote["operator"] == registration["operator"] and whole["ram_margin"] > 0
          and whole["available_home"] > geometry["minimum_free_bytes"], "qualified publisher lost its physical booking")
     refusal = native(registration, "quote", staged_price["path"], staged_price["sha256"])
@@ -206,14 +275,14 @@ def qualify(current, revision, registration):
          "successor quote accepted the incumbent writer")
     ready = proposal(wnew, version+1, head)
     need(ready["package"] == staged_writer and ready["old_owner"] == owner and ready["fleet"] == head
-         and ready[KEY] == registration and ready["protected_172_publisher"] is None,
+         and ready[KEY] == registration and ready["protected_172_publisher"] == expected_endpoint,
          "different qualified writer registration")
     inputs = dict(proposal=save(temp / "HANDOFF.json", ready), pre=active["new"],
                   old_dir=str(old), new_dir=str(wnew), operation_lock=str(shared.LOCK), head=head, cutover_timeout=150)
     fixture = json.loads(subprocess.check_output([sys.executable, "-IB", str(CUTOVER_FIXTURE), "exercise", str(temp)],
                                                   input=json.dumps(inputs), text=True, timeout=220))
     need(fixture["exact_cli_exit"] == 0 and fixture["fixture_lock_transferred"]
-         and not fixture["production_lock_transferred"] and fixture["endpoints"]["publication172"] is None,
+         and not fixture["production_lock_transferred"] and fixture["endpoints"]["publication172"] == expected_endpoint,
          "publication enrollment did not preserve the private roster and clock")
     work = STATE / f"registration-{time.time_ns()}"
     work.mkdir(mode=0o700)
@@ -346,7 +415,7 @@ def source():
     revision = git(REPO, "rev-parse", "HEAD").decode().strip()
     git(REPO, "merge-base", "--is-ancestor", revision, "origin/account-updates")
     for path in (Path(__file__).resolve(), *(HERE / name for name in
-                ("cadence167.py", "cadence.py", "transition172.py", "resume167_price.py"))):
+                ("cadence167.py", "cadence.py", "transition172.py", "transition_retry172.py", "resume167_price.py"))):
         need(git(REPO, "show", f"{revision}:{path.relative_to(REPO)}") == path.read_bytes(),
              "unpublished epoch 172 enrollment input " + path.name)
     return revision
@@ -357,11 +426,12 @@ if __name__ == "__main__":
     cli.add_argument("mode", choices=("check", "qualify", "issue", "dispatch", "advance"))
     cli.add_argument("proof", type=Path, nargs="?")
     cli.add_argument("--ssh-agent", type=Path)
+    cli.add_argument("--reader-gate-retry", action="store_true")
     args = cli.parse_args()
     need(os.geteuid() == 0 and __debug__, "run as the bound campaign owner")
     os.umask(0o077)
     revision = source()
-    registration = config()
+    registration = config(args.reader_gate_retry)
     if args.mode in ("dispatch", "advance"):
         need(args.ssh_agent is not None, "provide the repository owner's SSH agent")
         result = (dispatch(registration, args.ssh_agent) if args.mode == "dispatch"
