@@ -44,6 +44,12 @@ SECOND_HOURLY = Replay(
     dict(path=str(SECOND_ROOT / "HELD_OWNER.json"),
          sha256="df9b63c630166cf8d2f3db3602cb0bebe054fa02e68c060512febcd52bdd61fd"),
 )
+THIRD_ROOT = Path("/home/sol/.jetstreamer-private/epoch147-third-hourly-20261202-v1-control-v1")
+THIRD_HOURLY = Replay(
+    THIRD_ROOT, "horizon-qualify-147-third-hourly-20261202-v1.service", "5478f8d96b204de3a233217b84a00007",
+    dict(path=str(THIRD_ROOT / "HELD_OWNER.json"),
+         sha256="21035226b57467d3e713260766c28725f678615841ed1ea7e8fc619b9361991b"),
+)
 FIELDS = "Id,ActiveState,InvocationID,MainPID,ControlGroup,Job,CPUQuotaPerSecUSec,MemoryMax,MemorySwapMax"
 
 
@@ -87,7 +93,7 @@ def measured_headroom(replay):
     idle = math.floor(min(sample["idle"] for sample in samples) / 100 * cores * 1_000_000)
     # Reserve the planned producer and guard quotas even if those units were absent from the sample.
     reserves = dict(replay169=2_500_000, replay170=6_500_000, publisher172=2_000_000)
-    if replay == SECOND_HOURLY:
+    if replay != FIRST_HOURLY:
         # The other funded turnovers can start while this invocation runs.
         reserves.update(replay143=3_000_000, replay162=3_500_000)
     need(idle >= sum(reserves.values()) + TARGET - BASELINE, "host CPU cannot fund all planned workers")
@@ -159,10 +165,13 @@ def derive(parent, pin, head, replay):
     return 2_000_000
 \n'''
     body = body.decode()
-    if replay == SECOND_HOURLY:
+    if replay != FIRST_HOURLY:
         old_quota, rest = body.split("\ndef producer_cpu(owner, observed=None):", 1)[1].split(
             "\ndef allocation(whole, owner):", 1)
-        need("unbooked successor epoch 147 CPU quota" in old_quota, "different successor CPU enrollment")
+        expected = ("unbooked successor epoch 147 CPU quota" if replay == SECOND_HOURLY
+                    else "unbooked third-hourly epoch 147 CPU quota")
+        need(expected in old_quota and (replay != THIRD_HOURLY or "CPU_BOOKING" not in body),
+             "different successor CPU enrollment")
         body = body[:body.index("\ndef producer_cpu(owner, observed=None):")] + "\ndef allocation(whole, owner):" + rest
     body = once(body, "\ndef allocation(whole, owner):", helper + "\ndef allocation(whole, owner):")
     charge = "producer_cpu=producer_cpu(owner), guard_cpu=GUARD_CPU)"
@@ -223,9 +232,12 @@ def apply(replay):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("check", "apply"))
-    parser.add_argument("--second-hourly", action="store_true")
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--second-hourly", action="store_const", dest="replay", const=SECOND_HOURLY)
+    scope.add_argument("--third-hourly", action="store_const", dest="replay", const=THIRD_HOURLY)
+    parser.set_defaults(replay=FIRST_HOURLY)
     args = parser.parse_args()
-    replay = SECOND_HOURLY if args.second_hourly else FIRST_HOURLY
+    replay = args.replay
     need(os.geteuid() == 0 and __debug__, "use the booking owner")
     os.umask(0o077)
     if args.mode == "check":
