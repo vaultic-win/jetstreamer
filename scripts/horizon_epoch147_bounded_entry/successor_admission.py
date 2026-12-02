@@ -23,6 +23,7 @@ from following_prepare import git, need, read, reference, save
 
 CONTROL = inputs.RUN.with_name(inputs.RUN.name + "-control-v1")
 GUARD = "horizon-guard-147-second-hourly-20261202-v1"
+RECEIPT_WRITER = HERE.parent / "horizon_epoch170_checkpoint_suffix" / "closed_successor.py"
 NAMESPACE = inputs.pin(inputs.BASE / "SUCCESSOR_NAMESPACE_1796186985972066726.json",
                        "61b5d7a94f1a8d6ddd85f58d4a6a5c6510d4dc58bd544c09689e11ff9d65b049")
 PREFIX = inputs.pin(inputs.BASE / "PREFIX_ACCEPTED.json",
@@ -37,14 +38,14 @@ MEMBERS = ("successor_admission.py", "successor_profile.py", "successor_inputs.p
 def revision(*, require_published=True):
     repo = HERE.parents[1]
     commit = git(repo, "rev-parse", "HEAD").decode().strip()
-    for name in MEMBERS:
-        path = HERE / name
+    source_files = [*(HERE / name for name in MEMBERS), RECEIPT_WRITER]
+    for path in source_files:
         need(path.read_bytes() == git(repo, "show", f"{commit}:{path.relative_to(repo)}"),
-             "uncommitted successor invocation input " + name)
+             "uncommitted successor invocation input " + str(path))
     if require_published:
         git(repo, "merge-base", "--is-ancestor", commit, "origin/account-updates")
     return dict(repository=str(repo), commit=commit, entry=str(Path(__file__).resolve()),
-                members=[reference(HERE / name) for name in MEMBERS])
+                members=[reference(path) for path in source_files])
 
 
 def vacant(unit):
@@ -190,7 +191,8 @@ def route_files(files, scope):
         path = Path(member["path"])
         expected = git(repo, "show", f"{revision}:{path.relative_to(repo)}")
         need(reference(path) == member and path.read_bytes() == expected, "changed successor launch source")
-    for name in ("production_profile.py", "production_launch.py", "production_quote.py", "guarded_fixture.py"):
+    for name in ("production_profile.py", "production_launch.py", "production_quote.py", "guarded_fixture.py",
+                 "following_prepare.py", "closed_successor.py"):
         need((HERE / name).resolve() == Path(provider["path"]).with_name(name), "foreign successor operator")
         tool_pin, = (row for row in read(provider)["members"] if row["name"] == name)
         need(reference(HERE / name)["sha256"] == tool_pin["sha256"], "changed sealed successor operator")
@@ -232,6 +234,13 @@ def derive_price(parent, scope, source):
     need(ledger["production147_profile"] == first.PROFILE_REF and ledger["production147_guard_qa"] == first.GUARD_QA_REF,
          "different or already re-enrolled epoch 147 provider")
     files.update(route_files(files, scope))
+    if RECEIPT_WRITER.name not in files:
+        files[RECEIPT_WRITER.name] = (RECEIPT_WRITER.read_bytes(), 0o444)
+        raw, mode = files["capacity.py"]
+        files["capacity.py"] = (provider.once(raw.decode(), "'production_quote.py'} |",
+            "'production_quote.py', 'closed_successor.py'} |").encode(), mode)
+    else:
+        need(files[RECEIPT_WRITER.name][0] == RECEIPT_WRITER.read_bytes(), "different native receipt writer")
     provider.propagate_member_hashes({n: body for n, (body, _) in original.items() if n.endswith(".py")}, files)
     previous = ledger.pop("production147_cpu_booking", None)
     ledger.update(prior_shared_price=parent, revision=source["commit"], production147_profile=scope["profile"],
