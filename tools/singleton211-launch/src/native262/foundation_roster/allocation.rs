@@ -115,7 +115,7 @@ fn growing_archive(root: &Path, directory: &Path, name: &OsStr) -> bool {
 }
 
 // Every extent was checked for overflow and exclusive allocation at ingestion.
-fn common_ranges(a: &[(u64, u64)], mut b: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
+pub(super) fn common_ranges(a: &[(u64, u64)], mut b: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
     let mut a = a.to_vec();
     a.sort_unstable();
     b.sort_unstable();

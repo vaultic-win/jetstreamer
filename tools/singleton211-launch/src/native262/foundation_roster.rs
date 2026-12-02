@@ -3947,7 +3947,8 @@ fn measure(
     let holding_226_disk = active_holding_226.as_ref().map_or(0, |_| holding226::DISK);
     let holding_260_disk = active_holding_260.as_ref().map_or(0, |_| holding260::DISK);
     let holding_271_disk = active_holding_271.as_ref().map_or(0, |_| CUSTODY_271_DISK);
-    let extraction_271_disk = extraction_271.as_ref().map_or(0, |(_, bytes)| *bytes);
+    let (extraction_271_disk, extraction_271_output) = extraction_271.as_ref()
+        .map_or(Ok((0, None)), |(_, output)| output.reserve(&allocation["roots"]))?;
     let holding_288_disk = capacity::add(
         active_holding_288.as_ref().or(active_accounts_288.as_ref()).map_or(0, |_| holding288::RECEIPT_BYTES),
         active_stream_288.as_ref().map_or(0, |_| holding288::stream::DISK),
@@ -4358,6 +4359,7 @@ fn measure(
         "active_holding_260_launch":active_holding_260.as_ref().map(|holding| &holding.launch),
         "active_holding_271_launch":active_holding_271.as_ref().map(|holding| &holding.launch),
         "active_extraction_271_launch":extraction_271.as_ref().map(|(owner, _)| &owner.launch),
+        "active_extraction_271_output_allocation":extraction_271_output,
         "active_stream_288_launch":active_stream_288.as_ref().map(|holding| &holding.launch),
         "active_restore_266_launch":active_restore_266.as_ref().map(|restore| &restore.launch),
         "active_capture_266_producer":active_capture_266.as_ref().map(|capture| &capture.launch),

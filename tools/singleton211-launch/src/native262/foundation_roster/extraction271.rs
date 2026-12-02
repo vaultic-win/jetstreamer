@@ -346,7 +346,91 @@ pub(super) fn prepare(n: &mut Native, codec: bool) -> Result<Candidate> {
     })
 }
 
-pub(super) fn active(n: &mut Native, listed: bool) -> Result<Option<(AuxiliaryOwner, u64)>> {
+struct GrowingOutput {
+    path: PathBuf,
+    descriptor: PathBuf,
+    device: u64,
+    inode: u64,
+    ranges: Vec<(u64, u64)>,
+}
+
+impl GrowingOutput {
+    fn open(&self) -> Result<File> {
+        let file = OpenOptions::new().read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(&self.path)?;
+        let stamp = file.metadata()?;
+        let descriptor = fs::metadata(&self.descriptor)?;
+        ensure!(
+            fs::read_link(&self.descriptor)? == self.path
+                && self.path.canonicalize()? == self.path
+                && stamp.is_file() && stamp.nlink() == 1 && stamp.uid() == 1000
+                && (stamp.dev(), stamp.ino()) == (self.device, self.inode)
+                && (descriptor.dev(), descriptor.ino()) == (self.device, self.inode),
+            "epoch 271 extraction output changed"
+        );
+        Ok(file)
+    }
+
+    fn first(proc: &Path, directory: &Path, device: u64) -> Result<Option<Self>> {
+        let mut output = None;
+        for descriptor in fs::read_dir(proc.join("fd"))? {
+            let descriptor = descriptor?.path();
+            let Ok(path) = fs::read_link(&descriptor) else { continue };
+            if path.parent() != Some(directory)
+                || !path.file_name().is_some_and(|name| name.as_encoded_bytes().starts_with(b".tmp"))
+            {
+                continue;
+            }
+            ensure!(output.is_none(), "multiple epoch 271 extraction staging descriptors");
+            let stamp = fs::metadata(&descriptor)?;
+            let mut current = Self { path, descriptor, device, inode: stamp.ino(), ranges: Vec::new() };
+            current.ranges = native266_full::peer228_extents::stable_file_ranges(&current.open()?, true)?;
+            output = Some(current);
+        }
+        Ok(output)
+    }
+
+    fn recheck(&self, guard_roots: &Value, cap: u64) -> Result<Value> {
+        let guards = guard_roots.as_object().context("missing guard allocation roots")?;
+        for guard in guards.values() {
+            ensure!(
+                !self.path.starts_with(Path::new(text(guard, "root")?)),
+                "epoch 271 extraction overlaps an already credited guard root"
+            );
+        }
+        let ranges = native266_full::peer228_extents::stable_file_ranges(&self.open()?, true)?;
+        let retained = allocation::common_ranges(&self.ranges, ranges);
+        self.open()?;
+        let mut digest = Sha256::new();
+        let allocated = retained.into_iter().try_fold(0, |total, (start, length)| {
+            digest.update(start.to_le_bytes());
+            digest.update(length.to_le_bytes());
+            capacity::add(total, length)
+        })?;
+        ensure!(allocated <= cap, "epoch 271 extraction output exceeds its cap");
+        Ok(json!({
+            "path":self.path,"device":self.device,"inode":self.inode,
+            "allocated_data_bytes":allocated,"physical_ranges_sha256":format!("{:x}",digest.finalize()),
+        }))
+    }
+}
+
+pub(super) struct OutputAllocation {
+    cap: u64,
+    output: Option<GrowingOutput>,
+}
+
+impl OutputAllocation {
+    pub(super) fn reserve(&self, guard_roots: &Value) -> Result<(u64, Option<Value>)> {
+        // Missing or moving evidence keeps the full reservation.
+        let observed = self.output.as_ref().and_then(|row| row.recheck(guard_roots, self.cap).ok());
+        let allocated = observed.as_ref().map_or(Ok(0), |row| num(row, "allocated_data_bytes"))?;
+        Ok((capacity::add(self.cap - allocated, RECEIPTS)?, observed))
+    }
+}
+
+pub(super) fn active(n: &mut Native, listed: bool) -> Result<Option<(AuxiliaryOwner, OutputAllocation)>> {
     if !listed {
         let owner = n.show_fields(UNIT, "ActiveState,MainPID,ControlGroup,Job")?;
         ensure!(
@@ -409,7 +493,14 @@ pub(super) fn active(n: &mut Native, listed: bool) -> Result<Option<(AuxiliaryOw
         fs::read_to_string(cgroup.join("cpuset.cpus.effective"))?.trim() == CPUS,
         "epoch 271 extraction kernel cpuset changed"
     );
-    // Charge the whole output and evidence ceiling until the unit and cgroup drain.
+    // Sample the append-only sink before the capacity filesystem observations.
+    // The surviving physical ranges are already charged in filesystem usage.
+    let (output, _) = extraction_target(scope["argv"][1] == "--tail-v3");
+    let allocated = if scope["output_path"] == json!(output.join("epoch-271.jet")) {
+        GrowingOutput::first(&proc, output, fs::metadata(FILESYSTEM)?.dev()).ok().flatten()
+    } else {
+        None
+    };
     Ok(Some((
         AuxiliaryOwner {
             launch,
@@ -417,7 +508,7 @@ pub(super) fn active(n: &mut Native, listed: bool) -> Result<Option<(AuxiliaryOw
             memory,
             ticks,
         },
-        disk,
+        OutputAllocation { cap: output_cap, output: allocated },
     )))
 }
 
