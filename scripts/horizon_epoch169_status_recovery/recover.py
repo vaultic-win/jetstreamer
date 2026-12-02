@@ -99,7 +99,10 @@ def derive(revision, stopped, binding):
     cutover = once(cutover, '    still_old = old_process(old)',
                    '    need(not old_process(old), "recovery requires the original writer to have drained")\n'
                    '    still_old = False')
-    cutover = once(cutover, 'proposed["expired146_recovery"]', 'proposed["bridge169_status_recovery"]')
+    cutover = once(cutover,
+                   '    proof = doc(Path(proposed["expired146_recovery"]["path"]), proposed["expired146_recovery"]["sha256"])',
+                   '    recovery = proposed["bridge169_status_recovery"]\n'
+                   '    proof = doc(Path(recovery["path"]), recovery["sha256"])')
     cutover = once(cutover, '    old = doc(OLD_ACTIVE, OLD_OWNER)["new"]',
                    '    member(NEW, "cutover194.py")\n    old = doc(OLD_ACTIVE, OLD_OWNER)["new"]')
     add("cutover194.py", cutover)
