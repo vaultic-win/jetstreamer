@@ -207,6 +207,8 @@ def activate_guarded(kit, epoch, state, tokens, producer_unit, guard_unit, guard
 
     def running():
         row = ops.props(producer_unit, ['InvocationID', 'MainPID', 'ActiveState', 'SubState', 'NRestarts', 'LoadState', 'Result'])
+        if row['InvocationID'] == iid and row['ActiveState'] in ('inactive', 'failed'):
+            raise RuntimeError(f"{producer_unit} invocation {iid} exited before active guard verification: {row['Result']}")
         if (row['ActiveState'], row['SubState']) != ('active', 'running'):
             return None
         pid = int(row['MainPID'])
