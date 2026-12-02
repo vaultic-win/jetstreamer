@@ -25,7 +25,7 @@ const MAX_STORED_BUCKET_BYTES: u64 = 512 << 20;
 #[serde(deny_unknown_fields)]
 pub(crate) struct Request {
     epoch: u64,
-    first_slot: u64,
+    pub(crate) first_slot: u64,
     declared_slots: u64,
     retained_slots: u64,
     plaintext_bytes: u64,
@@ -77,6 +77,7 @@ struct Blocks<'a> {
     count: u64,
     consecutive_parents: bool,
     overlap: Option<&'a mut dyn SlotVisitor>,
+    visit_from: u64,
     emit_overlap: bool,
 }
 
@@ -86,7 +87,7 @@ impl SlotVisitor for Blocks<'_> {
     }
 
     fn on_slot_start(&mut self, slot: u64, kind: SlotKind) {
-        self.emit_overlap = slot > self.cut_slot;
+        self.emit_overlap = slot >= self.visit_from;
         if self.emit_overlap
             && let Some(visitor) = &mut self.overlap
         {
@@ -159,6 +160,16 @@ pub(crate) fn verify_with_overlap(
     request: &Request,
     overlap: Option<&mut dyn SlotVisitor>,
 ) -> Result<Value> {
+    let visit_from = request.cut.slot.checked_add(1).ok_or("invalid cut slot")?;
+    verify_with_visitor(input, request, overlap, visit_from)
+}
+
+pub(crate) fn verify_with_visitor(
+    input: impl Read,
+    request: &Request,
+    visitor: Option<&mut dyn SlotVisitor>,
+    visit_from: u64,
+) -> Result<Value> {
     let end = request
         .first_slot
         .checked_add(request.retained_slots)
@@ -206,7 +217,8 @@ pub(crate) fn verify_with_overlap(
         cut_hash: None,
         count: 0,
         consecutive_parents: true,
-        overlap,
+        overlap: visitor,
+        visit_from,
         emit_overlap: false,
     };
     decoder.verify_chain = true;
@@ -376,6 +388,34 @@ mod tests {
         bytes.pop();
         request.cut.blockhash = request.retained_end.blockhash.clone();
         assert!(verify(bytes.as_slice(), &request).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn full_visitor_receives_first_slot_and_overlap_still_starts_after_cut() -> Result<()> {
+        #[derive(Default)]
+        struct Slots(Vec<u64>);
+        impl SlotVisitor for Slots {
+            fn on_slot_start(&mut self, slot: u64, _kind: SlotKind) {
+                self.0.push(slot);
+            }
+        }
+        let (bytes, request) = fixture()?;
+        let mut full = Slots::default();
+        verify_with_visitor(
+            bytes.as_slice(),
+            &request,
+            Some(&mut full),
+            request.first_slot,
+        )?;
+        assert_eq!(
+            full.0,
+            (request.first_slot..request.first_slot + 4).collect::<Vec<_>>()
+        );
+
+        let mut overlap = Slots::default();
+        verify_with_overlap(bytes.as_slice(), &request, Some(&mut overlap))?;
+        assert_eq!(overlap.0, [request.retained_end.slot]);
         Ok(())
     }
 }
