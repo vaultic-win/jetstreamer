@@ -209,7 +209,7 @@ def qualify(deploy, current):
     elif c.name in ("twentyeighth", "twentyninth", "thirtieth"):
         exercise_args["cutover_timeout"] = 150
         exercise_timeout = 320
-    elif c.name == "thirtyfirst":
+    elif c.name in ("thirtyfirst", "thirtysecond"):
         exercise_args["cutover_timeout"] = 300
         exercise_timeout = 420
     cycle = json.loads(subprocess.check_output(
