@@ -1,0 +1,43 @@
+{
+  "rustc_version": "rustc 1.98.0 (88d9e12ae 2026-08-18)",
+  "schema": "horizon-169-bridge-cache-inputs-v1",
+  "sha256": {
+    "build/zstd-sys-962d2faea86c1c16/out/libzstd.a": "a622b9e6093bee1fb2bc953f57c1d93a8a03df6078c1459d97d6a6c56bf7767a",
+    "deps/libbs58-3a38ff44703fe89d.rlib": "0f6be51b80f134519a64edf4dc3a6fa690259f036d2080eddb5e65c9bdf9a7cf",
+    "deps/libjetstreamer_historical_protocol_current-7fc9eaeecc0a0b8c.rlib": "d4b941f27da38c18f1e0c116bd250f57af0d36549deadc3873ede2f878e5ba84",
+    "deps/libjetstreamer_horizon-6d51867ea52d7899.rlib": "c6c14397f04ccaea4cd2a3727fbbd5e491a61b703b7ed718e7a85a0eaa1c2b02",
+    "deps/liblencode-b1a1660fe17e54ed.rlib": "d1f592fe6bfd53189a72a7187e915136bafceab355b67e4fa51a3e4ec18511a5",
+    "deps/liblibc-0fef13f1b4a918cc.rlib": "16290e6aad77957316686e93e15236bb68d2d55a20cc392380518c5c3da1ff6e",
+    "deps/libserde_json-f236bec74b923862.rlib": "436c92ac9cee8709c29adb72b949baaf10482c75b5d3ce2dc0a6c29212bb4aae",
+    "deps/libsha2-6e7c844999ae3a4b.rlib": "9f64cddee079e81f2b683adc2687d7047a6c429b6a5b8ffd3273165072e5827a",
+    "deps/libxxhash_rust-754a5e5c4b6988d5.rlib": "eaab1cb23db25035b614dd3f2d7579d34fb08d89aa564e47953fd6f9c4056481",
+    "deps/libzstd-884ec5bb0303892c.rlib": "f73fa7adc2be215f992134d1201038ef9da6c2f6034b9df03a7454db28b22daf"
+  },
+  "source_commit": "6fe2c04c93d48bf6393fcd7a1ce5faa4759ec9da",
+  "targets": {
+    "probe_bridge_bank": {
+      "extern": {
+        "bs58": "deps/libbs58-3a38ff44703fe89d.rlib",
+        "jetstreamer_historical_protocol_current": "deps/libjetstreamer_historical_protocol_current-7fc9eaeecc0a0b8c.rlib",
+        "serde_json": "deps/libserde_json-f236bec74b923862.rlib",
+        "sha2": "deps/libsha2-6e7c844999ae3a4b.rlib"
+      },
+      "native": []
+    },
+    "verify_left_prefix": {
+      "extern": {
+        "bs58": "deps/libbs58-3a38ff44703fe89d.rlib",
+        "jetstreamer_horizon": "deps/libjetstreamer_horizon-6d51867ea52d7899.rlib",
+        "lencode": "deps/liblencode-b1a1660fe17e54ed.rlib",
+        "libc": "deps/liblibc-0fef13f1b4a918cc.rlib",
+        "serde_json": "deps/libserde_json-f236bec74b923862.rlib",
+        "sha2": "deps/libsha2-6e7c844999ae3a4b.rlib",
+        "xxhash_rust": "deps/libxxhash_rust-754a5e5c4b6988d5.rlib",
+        "zstd": "deps/libzstd-884ec5bb0303892c.rlib"
+      },
+      "native": [
+        "build/zstd-sys-962d2faea86c1c16/out/libzstd.a"
+      ]
+    }
+  }
+}
