@@ -83,8 +83,11 @@ def active_capture_pair():
         prior_owner = ready["old_owner"]
         if prior_owner != activation["active"]:
             paired = read(stable(route.STATE / "P184_V192_ACTIVE_CHECKED.json")[0])
-            need(paired["provider"] == provider and paired["writer"] == prior_owner
-                 and ready.get("expired146_recovery"), "different recovery of the paired capture writer")
+            paired_provider = (paired["provider"] == provider
+                               or (setup.get("bridge169_physical_pricing_parent") == paired["provider"]
+                                   and setup.get("bridge169_physical_pricing_revision")))
+            need(paired_provider and paired["writer"] == prior_owner and ready.get("expired146_recovery"),
+                 "different recovery of the paired capture writer")
             prior_owner = read(read(prior_owner)["ready"])["old_owner"]
         need(prior_owner == activation["active"] and setup.get("capture166_guard_lease_revision")
              and ready["epoch166_capture_observer"] == new_adapter

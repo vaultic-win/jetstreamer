@@ -83,7 +83,7 @@ def derive_provider(parent, destination, operator, revision):
         anchor = "actual == {v['Id'] for v in native.values()}"
         revise(result, "after_stop.py", anchor, "actual == bridge_units | {v['Id'] for v in native.values()}")
     anchor = '    runpy.run_path(str(Path(__file__).with_name("mixed_assembly170_cadence.py")))["physical"](auxiliaries)'
-    revise(result, "physical170_price.py", anchor, anchor + f'\n    auxiliaries = {helper}["physical"](auxiliaries)')
+    revise(result, "physical170_price.py", anchor, anchor + f'\n    auxiliaries.update({helper}["physical"](auxiliaries))')
     anchor = '    registered = [r for r in fleet["actual_active_private_diagnostics"] if r["epoch"] == 169]'
     revise(result, "signed_tail169_peer.py", anchor,
            f'    fleet = {helper}["prior_fleet"](fleet)\n' + anchor)
@@ -97,6 +97,25 @@ def derive_provider(parent, destination, operator, revision):
     result["SOURCE.json"] = (json.dumps(source, sort_keys=True, indent=2) + "\n").encode(), 0o444
     return result
 
+
+
+def repair_physical_provider(parent, destination, operator, revision):
+    origin = Path(parent["path"]).parent
+    need(origin.name == "issued-price-v184" and destination == origin.with_name("issued-price-v185"),
+         "different enrolled bridge provider")
+    files = package(parent)
+    setup = json.loads(files["SOURCE.json"][0])
+    need(ADAPTER in files and capture.ADAPTER in files and setup["epoch169_bridge_operator"] == operator,
+         "different admitted bridge or capture adapter")
+    original = {name: body for name, (body, _) in files.items() if name.endswith(".py")}
+    result = {name: (body.replace(bytes(origin), bytes(destination)) if name.endswith(".py") else body, mode)
+              for name, (body, mode) in files.items() if name != "SHA256SUMS"}
+    helper = f'runpy.run_path(str(Path(__file__).with_name("{ADAPTER}")))["physical"](auxiliaries)'
+    revise(result, "physical170_price.py", f"    auxiliaries = {helper}", f"    auxiliaries.update({helper})")
+    propagate_member_hashes(original, result)
+    setup.update(bridge169_physical_pricing_parent=parent, bridge169_physical_pricing_revision=revision)
+    result["SOURCE.json"] = (json.dumps(setup, sort_keys=True, indent=2) + "\n").encode(), 0o444
+    return result
 
 def derive_writer(owner, destination, operator, revision):
     active = read(owner)
@@ -270,7 +289,7 @@ def main():
     preview.add_argument("scope_sha256")
     preview.add_argument("--enrolled", action="store_true")
     preview.add_argument("--held", action="store_true")
-    for action in ("derive-provider", "derive-writer"):
+    for action in ("derive-provider", "derive-writer", "repair-physical-provider"):
         stage = sub.add_parser(action)
         stage.add_argument("parent", type=Path)
         stage.add_argument("target", type=Path)
@@ -283,7 +302,8 @@ def main():
         return
     need(args.output.resolve() == args.output and args.output.is_relative_to(deployed.PRIVATE)
          and not args.output.exists(), "stage to a new private campaign directory")
-    driver = derive_provider if args.action == "derive-provider" else derive_writer
+    driver = {"derive-provider": derive_provider, "derive-writer": derive_writer,
+              "repair-physical-provider": repair_physical_provider}[args.action]
     members = driver(reference(args.parent), args.target, reference(args.native), args.revision)
     for name, (body, _) in members.items():
         if name.endswith(".py"):
