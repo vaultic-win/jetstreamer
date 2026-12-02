@@ -29,7 +29,7 @@ The renderer accepts one UTF-8 JSON object on stdin and writes standalone UTF-8 
 | `host`, `first_epoch`, `last_epoch`, `expected_lanes` | Local display name, inclusive assignment bounds and configured replay-lane target. |
 | `sampled_at`, `epochs_per_day` | Accepted observation instant with UTC offset, and measured landing rate or `null`. |
 | `r2_pairs` | Records with integer `epoch` and verified `landed_at` instant. |
-| `forecast_epochs` | Records with integer `epoch` and estimated `eta` instant, including overdue arrivals. An optional `eta_basis` explains the estimate. |
+| `forecast_epochs` | Records with integer `epoch` and estimated `eta` instant, or `null` when unavailable. Include overdue arrivals so the renderer can recalculate them. An optional `eta_basis` explains the estimate. |
 | `lanes` | Each tracked epoch’s `epoch`, `state`, `work`, `executing_replay` (boolean), current `slot`, measured `slot_delta` or `verification_delta`, `through`, admitted `progress_first` and `progress_last`, `started_at`, and `eta`. Supply observed `epoch_age_seconds`, `lane_occupied_seconds`, and `lane_occupied_partial` for its time accounting. |
 | `lanes[].epoch_progress` | Separate `replay` and `verification` objects with `completed`, `total` and calibrated `weight_seconds`; use `typical_total_seconds` for pace comparisons. |
 | `disk` | Integer byte counts for `used`, `available` and filesystem `reserved`. |
@@ -61,8 +61,9 @@ from the same filesystem observation. Publish the document rendered from the ser
   explicit disclosure for the full list. Keep chart and lane content free of nested scroll areas.
   Base chart dimensions and responsive layout on width so an embedded host can resize
   the viewport to the document height without changing the document layout.
-  Keep overdue or due-now pending epochs visible on the rail. Include those in the forecast curve
-  once they have a future estimate. Multiple epochs at one timestamp each contribute one step.
+  Keep pending epochs visible on the rail. Reestimate overdue, due-now or missing ETAs from
+  the best available evidence, even between lane invocations. Use the revised arrival in the
+  forecast curve. Multiple epochs at one timestamp each contribute one step.
 - **Active lanes.** Show the count of executing replay lanes over this host’s expected maximum
   replay lanes. Keep the denominator visible during idle or capacity-constrained periods.
   If current target calculation fails, carry forward the last valid target from authenticated
@@ -102,8 +103,9 @@ from the same filesystem observation. Publish the document rendered from the ser
   remaining phases, then a planning estimate based on recorded progress or a comparable run.
   Use the documented baseline when the lane has no usable rate or comparable run. Show the
   basis for the estimate. Use the same estimate for the lane card and forecast, with
-  its basis on the card and arrival rail. When a tracked lane's forecast is missing or
-  its estimated landing time has elapsed, recalculate from the best available lane evidence.
+  its basis on the card and arrival rail. When a tracked epoch's forecast is missing or
+  its estimated landing time has elapsed, recalculate from the best available evidence.
+  Between invocations, use retained coverage and time accounting from its forecast record.
   Keep the estimate separate from the evidence for the badge. When the current slot is missing
   and the admitted replay start is known, show its bootstrap position as an approximate slot,
   with the source in its label. Otherwise omit the slot row. Include running verification and

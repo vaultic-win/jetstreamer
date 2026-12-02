@@ -421,7 +421,9 @@ def live_checkpoint_227_verification(eta):
 def live_checkpoint_227_overlap(launch, process, first, last, eta):
     admission = bound(launch["admission"])
     scope = bound(admission["roster"])["epoch227_repair_verification_quote"]
-    args = [scope["comparator"]["path"], "compare-227-repair-retained-overlap",
+    operation = ("compare-227-repair-boundary-overlap" if scope.get("retained_full_poh")
+                 else "compare-227-repair-retained-overlap")
+    args = [scope["comparator"]["path"], operation,
             VERIFY_227_PRIOR["sha256"], scope["terminal"]["sha256"]]
     command = b"\0".join(os.fsencode(arg) for arg in args) + b"\0"
     prior = bound(VERIFY_227_PRIOR)["archive"]

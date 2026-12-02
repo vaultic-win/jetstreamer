@@ -1,5 +1,6 @@
 import importlib.util
 import json
+from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -399,4 +400,21 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
                 html = RENDERER.render(data | {"forecast_epochs": [{"epoch": 271, "eta": supplied_eta}]})
                 self.assertGreaterEqual(html.count(f'datetime="{eta}"'), 2)
                 self.assertEqual(html.count(basis), 2)
+                self.assertIn("0 / 1", html)
+
+    def test_forecast_between_invocations_gets_a_current_estimate(self):
+        due = self.sample.isoformat()
+        land = self.sample + timedelta(hours=14)
+        forecast = {"epoch": 271, "estimated_wait_seconds": 7200,
+                    "epoch_progress": {"typical_total_seconds": 86_400,
+                                       "replay": {"completed": 1, "total": 2, "weight_seconds": 9},
+                                       "verification": {"completed": 1, "total": 2, "weight_seconds": 1}}}
+        data = {"host": "Example", "first_epoch": 270, "last_epoch": 272,
+                "expected_lanes": 1, "sampled_at": due, "r2_pairs": [], "lanes": [],
+                "disk": {"used": 1, "available": 1, "reserved": 0}}
+        for eta in (None, due, (self.sample - timedelta(hours=1)).isoformat()):
+            with self.subTest(eta=eta):
+                html = RENDERER.render(data | {"forecast_epochs": [forecast | {"eta": eta}]})
+                self.assertGreaterEqual(html.count(f'datetime="{land.isoformat()}"'), 2)
+                self.assertIn("includes 2 hr estimated wait", html)
                 self.assertIn("0 / 1", html)

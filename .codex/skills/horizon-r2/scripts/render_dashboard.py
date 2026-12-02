@@ -609,14 +609,14 @@ def render(data):
         raise ValueError("Verified landings must precede or coincide with the observation")
     ready = len(pairs)
     landed = {row["epoch"] for row in pairs}
-    forecasts = {row["epoch"]: row for row in range_rows("forecast_epochs") if row.get("eta")}
+    forecasts = {row["epoch"]: row for row in range_rows("forecast_epochs") if row["epoch"] not in landed}
     cards = []
     active_lanes = 0
     for lane in sorted(range_rows("lanes"), key=lambda row: row["epoch"]):
         epoch = lane["epoch"]
         forecast = forecasts.get(epoch, {})
         accepted_lane_eta = lane.get("eta") and stamp(lane["eta"]) > sample
-        forecast_eta = stamp(forecast["eta"]) if forecast else None
+        forecast_eta = stamp(forecast["eta"]) if forecast.get("eta") else None
         if not accepted_lane_eta and forecast_eta is not None and forecast_eta > sample:
             landing = forecast_eta
             basis = forecast.get("eta_basis") or "Accepted estimate to verified archive landing"
@@ -631,6 +631,12 @@ def render(data):
         if executing and status[0] == "Progressing":
             active_lanes += 1
         cards.append(lane_card(lane, sample, status, estimate=(landing, basis)))
+    for epoch, forecast in forecasts.items():
+        if epoch in landed or (forecast.get("eta") and stamp(forecast["eta"]) > sample):
+            continue
+        pending = {"state": "Stalled", "slot": None} | forecast
+        landing, basis = lane_eta(pending, sample)
+        forecasts[epoch] = forecast | {"eta": landing.isoformat(), "eta_basis": basis}
     estimates = sorted((row for row in forecasts.values() if row["epoch"] not in landed),
                        key=lambda row: (stamp(row["eta"]), row["epoch"]))
     pace = data.get("epochs_per_day")
