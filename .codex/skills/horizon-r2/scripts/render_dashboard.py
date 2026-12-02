@@ -257,6 +257,7 @@ def estimate_phase(lane, name, sample):
             "Local archive playback": (2, "slots"),
             "R2 readback": (2, "bytes"),
             "Public playback": (3, "slots"),
+            "Retained archive revalidation": (3, "bytes"),
         }
         if stage := stages.get(lane.get("work")):
             prior, units = stage

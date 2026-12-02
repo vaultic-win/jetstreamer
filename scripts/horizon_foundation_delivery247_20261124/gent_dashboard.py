@@ -627,6 +627,7 @@ def live_readback(active, eta):
             handle.seek(offset)
             lines = handle.read(stamp.st_size - offset).splitlines()[bool(offset):]
     key = f"epoch-{epoch}.jet"
+    retained_recovery = epoch == 258 and "--recover-staged-258" in launch.get("argv", [])
     marks = []
     uploads = []
     for index, line in enumerate(lines):
@@ -691,9 +692,22 @@ def live_readback(active, eta):
                            eta_basis="Estimated from the local playback start and comparable delivery timings")
         else:
             label = "Local archive verification" if progress else "Archive delivery"
+            if retained_recovery:
+                label = "Retained archive revalidation"
             row = verification_lane(epoch, label, replay_end, *(progress or (None, None, 0)),
                                     launch, datetime.now(UTC), eta)
-            if progress and (age := row.get("phase_age_seconds", 0)) > 0:
+            if retained_recovery:
+                observed = datetime.fromisoformat(row["phase_observed_at"])
+                age = row.get("phase_age_seconds", 0)
+                if progress and age > 0 and progress[0] > 0 and progress[2] > 0:
+                    done, total, _ = progress
+                    remaining = age * (total - done) // done + 120
+                    basis = "Estimated from the local revalidation cursor, plus two minutes for readiness"
+                else:
+                    remaining = max(120, 1500 - age)
+                    basis = "Planning estimate for local revalidation and readiness after retained playback"
+                row.update(eta=(observed + timedelta(seconds=remaining)).isoformat(), eta_basis=basis)
+            elif progress and (age := row.get("phase_age_seconds", 0)) > 0:
                 done, total, delta = progress
                 if done > 0 and delta > 0:
                     remaining = age * (total - done) // done + 8 * 3600

@@ -136,6 +136,24 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.assertIsNone(DASHBOARD.local_poh_progress(258, header, lines + [b"  slot frames visited: 432,000"]))
         self.assertEqual(DASHBOARD.local_poh_progress(258, header, lines[::-1]), (45_494, 432_000, 0))
 
+    def test_retained_recovery_estimates_revalidation_and_readiness(self):
+        launch = self.seal("launch.json", {"owner": self.producer, "argv": ["--recover-staged-258"]})
+        active = {"epoch": 258, "phase": "upload-readback", "live": True,
+                  "expected_invocation_id": self.producer["InvocationID"], "evidence": [launch]}
+        start = self.sample - timedelta(minutes=10)
+        with patch.object(DASHBOARD, "live_owner", return_value=self.root), \
+                patch.object(DASHBOARD, "run_start", return_value=start), \
+                patch.object(DASHBOARD, "local_archive_progress", return_value=(40, 100, 10)), \
+                patch.object(DASHBOARD, "datetime", wraps=DASHBOARD.datetime) as clock:
+            clock.now.return_value = self.sample
+            lane = DASHBOARD.live_readback(active, None)
+        self.assertEqual(lane["work"], "Retained archive revalidation")
+        self.assertFalse(lane["executing_replay"])
+        eta, basis = RENDERER.lane_eta(lane, self.sample)
+        self.assertEqual(eta, self.sample + timedelta(minutes=17))
+        self.assertIn("local revalidation cursor", basis)
+        self.assertIn("<span>Verification</span><span>≈85%</span>", RENDERER.lane_card(lane, self.sample))
+
     def test_fresh_local_poh_timing_replaces_the_replay_forecast(self):
         import os
 
