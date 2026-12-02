@@ -2,6 +2,13 @@
 #[allow(dead_code)]
 #[path = "../horizon_epoch168_private_verify/custody.rs"]
 mod custody;
+#[allow(dead_code)]
+#[path = "../horizon_epoch168_private_verify/scan.rs"]
+mod scan;
+#[allow(dead_code)]
+#[path = "../horizon_epoch168_private_verify/scope.rs"]
+mod scope;
+mod verification170_scan;
 
 use anyhow::{Context, Result, ensure};
 use custody::{Bound, Opened, reference};
@@ -187,7 +194,7 @@ fn check_successor(edge: &Value) -> Result<()> {
     Ok(())
 }
 
-fn scope() -> Result<Value> {
+fn inspect_scope() -> Result<Value> {
     let opened = archive()?;
     let prep = fixed(PREPARATION, PREPARATION_SHA);
     let prepared = prep.json()?;
@@ -235,8 +242,17 @@ fn scope() -> Result<Value> {
 
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    ensure!(args == ["scope"], "usage: verification170 scope");
-    println!("{}", serde_json::to_string_pretty(&scope()?)?);
+    let value = match args
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        ["scope"] => inspect_scope()?,
+        ["run", admission, sha] => verification170_scan::run(fixed(admission, sha))?,
+        _ => anyhow::bail!("usage: verification170 scope | run ADMISSION SHA256"),
+    };
+    println!("{}", serde_json::to_string_pretty(&value)?);
     Ok(())
 }
 
