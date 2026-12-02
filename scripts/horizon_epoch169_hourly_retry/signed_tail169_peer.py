@@ -104,3 +104,22 @@ def report(whole, bound):
                 held=owner["actor"], lease=owner["lease"], grant=owner["release"], guard_plan=owner["guard_plan"],
                 start_intent=owner["start_intent"], guard_floor=lane["observed_floor"],
                 remaining_home_and_control=lane["additional_home"], resident_bytes=0)
+
+
+def sibling_guard(core, whole):
+    """Use the exact native sample already charged by the complete roster."""
+    lane = whole[tail.ACCOUNT]
+    if lane["phase"] not in ("held", "bootstrap", "worker"):
+        return None
+    owner = lane["owner"]
+    plan = core.bound(owner["guard_plan"])
+    unit = owner["unit"]["Id"]
+    core.need(
+        lane["charged"] and lane["writer_enrolled"] and lane["enrollment"]
+        and owner["phase"] == lane["phase"] and owner["guard"]
+        and unit == plan["unit"] == tail.UNIT
+        and owner["unit"]["InvocationID"] == owner["invocation_id"] == plan["invocation_id"]
+        and plan["minimum_free_bytes"] == lane["observed_floor"] > 0,
+        "different protected signed-tail epoch 169 guard",
+    )
+    return plan
