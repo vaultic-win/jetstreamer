@@ -93,6 +93,9 @@ def advance(*, name=NAME, base=BASE, previous=PREVIOUS, interface_name="INTERFAC
         options = ["--qualification", proof["path"], proof["sha256"]]
         for mode in ("issue-price", "issue-writer"):
             invoke([*ENTRY, mode, *args, *options])
+        # Qualification can finish beside a scheduled sample. Let the incumbent
+        # finish that observation before binding the new writer to an armed clock.
+        wait_for_launch_window()
         ready = invoke([*ENTRY, "ready", *args, *options])
         writer = bind(ready)["package"]
         cutover = Path(writer["path"]).with_name(f"cutover{current[3] + 1}.py")
