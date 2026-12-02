@@ -100,6 +100,7 @@ epoch225-v1-6-25-qualification = []
 epoch227-v1-6-25-checkpoint-98095759 = []
 epoch227-v1-6-25-checkpoint-98103492 = ["epoch227-v1-6-25-checkpoint-98095759"]
 epoch227-v1-6-25-checkpoint-98103492-repair = ["epoch227-v1-6-25-checkpoint-98103492"]
+epoch227-v1-6-25-checkpoint-98111185 = ["epoch227-v1-6-25-checkpoint-98103492"]
 
 [[bin]]
 name = "jetstreamer-epoch228-demotion-cold-protocol"
