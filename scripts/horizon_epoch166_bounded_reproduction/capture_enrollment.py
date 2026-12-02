@@ -281,6 +281,10 @@ def stage(deriver, scratch, operator, revision):
     pair = parents()
     predecessor = pair[0] if deriver is derive_provider else pair[1]
     destination, files = deriver(predecessor, operator, revision)
+    return stage_files(pair, scratch, destination, files)
+
+
+def stage_files(pair, scratch, destination, files):
     for name, (raw, _) in files.items():
         if name.endswith(".py"):
             compile(raw, str(destination / name), "exec")
@@ -387,7 +391,7 @@ def stable_cpu_owners(caps, periodic):
     return {unit: value for unit, value in caps.items() if unit not in periodic}
 
 
-def quote(stage_name, operator=None):
+def quote(stage_name, operator=None, *, released=False):
     import capture_enrollment_runtime as route
 
     pair = parents()
@@ -400,27 +404,34 @@ def quote(stage_name, operator=None):
          "capture is outside authenticated missing inventory")
     enrolled = stage_name != "projection"
     actor = evidence = None
+    retry = None
     if enrolled:
         route.OPERATOR = operator
-        writer_adapter = selected(ready["package"], ADAPTER)
-        provider_adapter = selected(provider, ADAPTER)
-        evidence = generation()
-        vacant = fleet.get(route.FIELD)
-        if vacant is None and ready["fleet"] == fleet_ref:
-            vacant = ready.get("epoch166_capture_initial_vacancy")
-        if vacant and vacant["phase"] == "drained":
-            _, recovery = document(route.STATE / "RETRY_READY.json")
-            need(recovery["schema"] == "horizon-166-unreleased-capture-retry-v1"
-                 and recovery["fleet"] == fleet_ref and recovery["drained_projection"] == vacant
-                 and vacant["grant"] is None and recovery["unreleased_gate_only"],
-                 "different retired capture attempt")
-            vacant = recovery["vacancy"]
-        need(ready["epoch166_capture_observer"] == writer_adapter
-             and writer_adapter["sha256"] == provider_adapter["sha256"] == sha256(adapter(operator)).hexdigest()
-             and vacant and vacant["phase"] == "vacant" and vacant["unit"]["Id"] == UNIT
-             and vacant["evidence"] == evidence and not vacant["actor"],
-             "capture capacity and cadence have not jointly accepted the vacant route")
+        if released:
+            from released_capture_enrollment import admission_inputs
+            retry, evidence = admission_inputs(pair, ready, fleet_ref, fleet, operator)
+        else:
+            writer_adapter = selected(ready["package"], ADAPTER)
+            provider_adapter = selected(provider, ADAPTER)
+            evidence = generation()
+            vacant = fleet.get(route.FIELD)
+            if vacant is None and ready["fleet"] == fleet_ref:
+                vacant = ready.get("epoch166_capture_initial_vacancy")
+            if vacant and vacant["phase"] == "drained":
+                _, recovery = document(route.STATE / "RETRY_READY.json")
+                need(recovery["schema"] == "horizon-166-unreleased-capture-retry-v1"
+                     and recovery["fleet"] == fleet_ref and recovery["drained_projection"] == vacant
+                     and vacant["grant"] is None and recovery["unreleased_gate_only"],
+                     "different retired capture attempt")
+                vacant = recovery["vacancy"]
+            need(ready["epoch166_capture_observer"] == writer_adapter
+                 and writer_adapter["sha256"] == provider_adapter["sha256"] == sha256(adapter(operator)).hexdigest()
+                 and vacant and vacant["phase"] == "vacant" and vacant["unit"]["Id"] == UNIT
+                 and vacant["evidence"] == evidence and not vacant["actor"],
+                 "capture capacity and cadence have not jointly accepted the vacant route")
         actor = native(stage_name, fleet_ref)
+    else:
+        need(not released, "released retirement is only applicable to an enrolled capture")
     whole, disk = census(pair)
     need(whole["fleet"] == fleet_ref and 0 <= time.time() - whole["recorded_unix_seconds"] <= 90,
          "stale native capture roster")
@@ -440,6 +451,7 @@ def quote(stage_name, operator=None):
             prestart = read(intent["prestart"])
             need((prestart["provider"], prestart["writer"], prestart["fleet"]) == (*pair, fleet_ref)
                  and prestart["capture_operator"] == operator and prestart[ACCOUNT]["charge"] == charge
+                 and prestart.get("released_retry") == retry
                  and prestart[ACCOUNT]["retained_170_replay"] == retained
                  and intent["recorded_unix_seconds"] <= time.time() <= prestart["expires_unix_seconds"],
                  "capture crossed its provider, writer or reservation")
@@ -488,6 +500,7 @@ def quote(stage_name, operator=None):
                 **{ACCOUNT: dict(evidence=evidence, charge=charge, donor=whole["donor"],
                                  retained_170_replay=retained, additional_ram=charge["ram"] - precharged_ram,
                                  donor_transfer=False, native_162_compute_remains_charged=True)},
+                **({"released_retry": retry} if retry else {}),
                 observations=dict(disk=disk, cpu=cpu, roster_home_required=whole["required_home"],
                                   roster_ram_required=whole["required_ram"], candidate_ram=PRODUCER_RAM+GUARD_RAM,
                                   available_home=home, available_ram=ram))
@@ -504,6 +517,7 @@ def main():
     cmd = sub.add_parser("quote")
     cmd.add_argument("stage", choices=("projection", "prestart", "held", "post-guard"))
     cmd.add_argument("--operator", type=Path)
+    cmd.add_argument("--released-retry", action="store_true")
     args = parser.parse_args()
     need(os.geteuid() == 0, "run with read access to the sealed native receipts")
     operator = None
@@ -511,7 +525,7 @@ def main():
         operator, _ = stable(args.operator, executable=True)
     if args.cmd == "quote":
         need((operator is None) == (args.stage == "projection"), "enrolled quote requires exact native operator")
-        result = quote(args.stage, operator)
+        result = quote(args.stage, operator, released=args.released_retry)
     else:
         deriver = derive_provider if args.cmd == "derive-provider" else derive_writer
         result = stage(deriver, args.scratch, operator, args.revision)

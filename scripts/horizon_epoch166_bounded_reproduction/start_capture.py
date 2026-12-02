@@ -1,6 +1,6 @@
 """Fund a held epoch 166 capture and release its exact invocation."""
 
-import fcntl, json, os, subprocess, sys, time
+import argparse, fcntl, json, os, subprocess, sys, time
 from pathlib import Path
 here = Path(__file__).resolve().parent
 sys.path[:0] = [str(here), str(here.parent / "horizon_epoch170_checkpoint_suffix")]
@@ -13,17 +13,26 @@ os.umask(0o077)
 def cmd(*argv,**kwargs):
     return subprocess.check_output(list(map(str,argv)),text=True,**kwargs)
 
-owner=route.STATE/"owner-tools-v2/horizon-epoch166-reproduction-admission"
-native=cap.stable(owner,executable=True)[0]
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--released-retry", action="store_true")
+released = parser.parse_args().released_retry
+if released:
+    from private_state_receiver import receiver
+    native, _ = receiver()
+    enrolled_pair = cap.parents
+else:
+    native = cap.stable(route.STATE/"owner-tools-v2/horizon-epoch166-reproduction-admission", executable=True)[0]
+    enrolled_pair = cap.active_capture_pair
+owner = native["path"]
 with Path("/run/horizon-epoch171-to136-g1.operation.lock").open("rb") as lock:
     fcntl.flock(lock,fcntl.LOCK_EX)
     fleet_ref=cap.latest_fleet()
     fleet=cap.read(fleet_ref)
-    provider, writer = cap.active_capture_pair()
+    provider, writer = enrolled_pair()
     timer=fleet["sole_next_timer"]
     due=cmd("/usr/bin/systemctl","show",timer,"-pNextElapseUSecRealtime","--value").strip()
     assert int(cmd("/usr/bin/date","-d",due,"+%s"))-time.time()>345
-    p=cap.quote("prestart",native)
+    p=cap.quote("prestart",native,released=released)
     assert p["fits"] and p["fleet"]==fleet_ref and (p["provider"], p["writer"]) == (provider, writer)
     assert p[cap.ACCOUNT]["additional_ram"]==12<<30 and min(p["margin"].values())>0
     price=save(route.STATE/"PRESTART_QUOTE.json",p)
@@ -37,7 +46,7 @@ with Path("/run/horizon-epoch171-to136-g1.operation.lock").open("rb") as lock:
     held=save(route.STATE/"HELD_OWNER.json",actor)
     print(json.dumps(dict(held=held,iid=iid,pid=actor["producer_pid"])),flush=True)
 
-    evidence=route.generation()
+    evidence=p[cap.ACCOUNT]["evidence"]
     guard_qa=route.read(evidence["guard_qualification"])
     guard=guard_qa["guard"]
     plan=route.read(guard_qa["static_controls"]["positive"])
@@ -74,11 +83,11 @@ with Path("/run/horizon-epoch171-to136-g1.operation.lock").open("rb") as lock:
         if not published: time.sleep(.25)
     assert published, "first native raw-floor guard did not complete"
     print(json.dumps(dict(first_guard=published)),flush=True)
-    post=cap.quote("post-guard",native)
+    post=cap.quote("post-guard",native,released=released)
     assert post["fits"] and post["candidate"]["invocation_id"]==iid and post["fleet"]==fleet_ref
     assert post["epoch166_write_capture_accounting"]["retained_170_replay"]==p["epoch166_write_capture_accounting"]["retained_170_replay"]
     newest=cap.latest_fleet()
-    assert newest==fleet_ref and cap.active_capture_pair() == (provider, writer)
+    assert newest==fleet_ref and enrolled_pair() == (provider, writer)
     assert int(time.time())<=min(p["expires_unix_seconds"],post["expires_unix_seconds"])
     post_pin=save(route.STATE/"POST_GUARD_QUOTE.json",post)
     grant=save(route.ADMISSION,dict(schema="horizon-166-write-capture-native-release-v1",
