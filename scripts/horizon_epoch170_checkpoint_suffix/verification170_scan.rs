@@ -337,6 +337,93 @@ pub fn run(admission: Bound) -> Result<Value> {
     )?))
 }
 
+pub fn review(scan: Bound) -> Result<Value> {
+    let dir = scan.path.parent().context("closed verification attempt")?;
+    ensure!(
+        scan.path == dir.join("SCAN.json") && dir.parent() == Some(Path::new(RUNS)),
+        "different private verification result directory"
+    );
+    sealed_directory(Path::new(RUNS))?;
+    sealed_directory(dir)?;
+    let completed = scan.json()?;
+    let iid = crate::custody::string(&completed, "invocation")?;
+    let before = crate::scan::terminal(UNIT, iid)?;
+    let drained = Path::new("/sys/fs/cgroup").join(cgroup().trim_start_matches('/'));
+    ensure!(
+        !drained.try_exists()?,
+        "private verification cgroup still exists"
+    );
+    let admission = reference(&completed, "admission")?;
+    let started = reference(&completed, "started")?;
+    let digest = reference(&completed, "digest")?;
+    let plugin = reference(&completed, "plugin")?;
+    let scope = reference(&completed, "scope")?;
+    let accepted = admission.json()?;
+    let entered = started.json()?;
+    let hashed = digest.json()?;
+    let plan = scope.json()?;
+    let expected = super::inspect_scope()?;
+    ensure!(
+        completed["schema"] == "horizon-170-private-v5-local-scan-v1"
+            && completed["epoch"] == 170
+            && completed["archive_stamp"] == plan["archive_stamp"]
+            && plan["archive_stamp"] == expected["archive_stamp"]
+            && plan["assembly"] == expected["assembly"]
+            && completed["archive_sha256"] == ARCHIVE_SHA
+            && completed["exact_slot_positions"] == POSITIONS
+            && completed["publication_authorized"] == false
+            && completed["canonical_writes"] == false
+            && accepted["unit"] == UNIT
+            && accepted["scope"] == json!(scope)
+            && accepted["output"] == json!(dir)
+            && accepted["publication_authorized"] == false
+            && accepted["canonical_writes"] == false
+            && entered["unit"] == UNIT
+            && entered["scope"] == json!(scope)
+            && entered["admission"] == json!(admission)
+            && entered["invocation"] == iid
+            && entered["archive_stamp"] == completed["archive_stamp"]
+            && entered["exclusive_serial_lock"] == true
+            && hashed["started"] == json!(started)
+            && hashed["invocation"] == iid
+            && hashed["bytes"] == LENGTH
+            && hashed["sha256"] == ARCHIVE_SHA,
+        "different verification receipt chain"
+    );
+    let full = &completed["full"];
+    let playback = &completed["playback"];
+    let stdout = reference(full, "stdout")?;
+    let out = plugin.json()?;
+    ensure!(
+        full["program"] == expected["verifier"]
+            && playback["program"] == expected["pipeline"]
+            && full["exit"] == 0
+            && playback["exit"] == 0
+            && completed["counters"] == out["report"],
+        "different native verification outputs"
+    );
+    stdout.binary()?;
+    let argv = serde_json::from_value::<Vec<String>>(playback["argv"].clone())?;
+    validate(
+        &fs::read_to_string(&stdout.path)?,
+        &out,
+        &argv,
+        &reference(&expected, "pipeline")?.path,
+        &dir.join("view"),
+    )?;
+    ensure!(
+        crate::scan::terminal(UNIT, iid)? == before && !drained.try_exists()?,
+        "private verification terminal changed during review"
+    );
+    Ok(json!({
+        "schema":"horizon-170-private-v5-local-verification-closed-v1","epoch":170,
+        "scan":scan,"native_terminal":before,"cgroup_drained":true,
+        "archive_sha256":ARCHIVE_SHA,"full_verification_completed":true,
+        "reader_branch":expected["reader_branch"],"publication_authorized":false,
+        "canonical_writes":false,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

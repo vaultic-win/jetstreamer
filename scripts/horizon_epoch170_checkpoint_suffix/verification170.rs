@@ -250,7 +250,10 @@ fn main() -> Result<()> {
     {
         ["scope"] => inspect_scope()?,
         ["run", admission, sha] => verification170_scan::run(fixed(admission, sha))?,
-        _ => anyhow::bail!("usage: verification170 scope | run ADMISSION SHA256"),
+        ["review", scan, sha] => verification170_scan::review(fixed(scan, sha))?,
+        _ => anyhow::bail!(
+            "usage: verification170 scope | run ADMISSION SHA256 | review SCAN SHA256"
+        ),
     };
     println!("{}", serde_json::to_string_pretty(&value)?);
     Ok(())
