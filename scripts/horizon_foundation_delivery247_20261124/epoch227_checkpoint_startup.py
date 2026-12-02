@@ -16,6 +16,13 @@ issuer_spec = importlib.util.spec_from_file_location(
 split_startup = importlib.util.module_from_spec(issuer_spec)
 issuer_spec.loader.exec_module(split_startup)
 
+CHECKPOINT_STORAGE = {
+    "98095759": 12 << 30,
+    "98103492": 12 << 30,
+    "98103492-repair": 12 << 30,
+    "98111185": 16 << 30,
+}
+
 
 def record(path, document):
     # A completed readiness file has exactly one link.
@@ -39,7 +46,7 @@ def record(path, document):
         os.close(directory)
 
 
-def accept_sample(sample, ready, plan, now):
+def accept_sample(sample, ready, plan, now, home_bytes):
     stamp = sample["epoch227_startup"]
     producer = sample["producer"]
     start, deadline = stamp["exec_main_start_monotonic_usec"], stamp["deadline_monotonic_usec"]
@@ -57,7 +64,7 @@ def accept_sample(sample, ready, plan, now):
     assert sample["producer_stop_enabled"] is True and sample["workers"] == []
     assert sample["trip_reason"] is None and sample["epoch227_split_storage"]["error"] is None
     assert sample["minimum_free_bytes"] == plan["minimum_free_bytes"]
-    assert sample["maximum_root_physical_bytes"] == ((12 << 30) + (80 << 20))
+    assert sample["maximum_root_physical_bytes"] == home_bytes
     assert sample["root_physical_observation"]["exceeds_budget"] is False
     assert sample["available_bytes"] >= plan["minimum_free_bytes"]
     return deadline
@@ -65,10 +72,15 @@ def accept_sample(sample, ready, plan, now):
 
 def run(plan_path, plan_sha):
     reference, plan, _ = split_startup.read_document(plan_path, 0)
-    assert reference["sha256"] == plan_sha and plan["schema"] == "foundation-epoch227-checkpoint-98095759-startup-v1"
+    assert reference["sha256"] == plan_sha
     unit, invocation = plan["unit"], os.environ["INVOCATION_ID"]
-    assert unit == 'horizon-qualify-227-v1625-checkpoint-98095759-v1.service' and split_startup.HEX_INVOCATION.fullmatch(invocation)
-    run_root = Path("/home/ubuntu/.jetstreamer-private") / 'qualification-227-v1625-98095759-v1'
+    prefix, suffix = "horizon-qualify-227-v1625-checkpoint-", "-v1.service"
+    assert unit.startswith(prefix) and unit.endswith(suffix) and split_startup.HEX_INVOCATION.fullmatch(invocation)
+    checkpoint = unit.removeprefix(prefix).removesuffix(suffix)
+    assert checkpoint in CHECKPOINT_STORAGE
+    assert plan["schema"] == f"foundation-epoch227-checkpoint-{checkpoint}-startup-v1"
+    home_bytes = CHECKPOINT_STORAGE[checkpoint] + (80 << 20)
+    run_root = Path("/home/ubuntu/.jetstreamer-private") / f"qualification-227-v1625-{checkpoint}-v1"
     assert Path(plan["run_root"]) == run_root and 1 <= plan["startup_seconds"] <= 120
     assert Path("/proc/self/cgroup").read_text().strip() == f"0::/system.slice/{unit}"
     command = plan["argv"]
@@ -95,7 +107,7 @@ def run(plan_path, plan_sha):
         except FileNotFoundError:
             time.sleep(0.05)
             continue
-        deadline = accept_sample(sample, ready, plan, time.monotonic_ns() // 1000)
+        deadline = accept_sample(sample, ready, plan, time.monotonic_ns() // 1000, home_bytes)
         record(run_root / "receipts/startup-consumed.json", {"sample": sample_ref, "plan": reference})
         assert time.monotonic_ns() // 1000 < deadline, "guard startup sample expired before exec"
         os.execv(executable, command)
