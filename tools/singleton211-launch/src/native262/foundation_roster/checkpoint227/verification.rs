@@ -1,6 +1,6 @@
 //! Verify the complete repaired checkpoint and its retained prefix after drain.
 use super::*;
-use std::os::unix::fs::DirBuilderExt;
+use std::{io::Write, os::unix::fs::DirBuilderExt};
 
 pub(in super::super) const UNIT: &str = "foundation-227-repair-checkpoint-verification-v1.service";
 pub(in super::super) const CPUS: &str = "18-19";
@@ -16,9 +16,22 @@ pub(in super::super) const PENDING: &str = "--verify227-repair-check-pending";
 
 const STATE: &str =
     "/var/lib/jetstreamer/horizon227-checkpoint-98103492-repair-private-verification-v1";
-const IMAGE: &str = "/var/lib/jetstreamer/horizon227-repair-verification-tools-v1/horizon-native262-foundation-roster";
-const COMPARE: &str =
+const ORIGINAL_IMAGE: &str = "/var/lib/jetstreamer/horizon227-repair-verification-tools-v1/horizon-native262-foundation-roster";
+const ORIGINAL_COMPARE: &str =
     "/var/lib/jetstreamer/horizon227-repair-verification-tools-v1/horizon266-overlap-compare";
+const RETRY_COMPARE_SHA: Option<&str> = option_env!("JETSTREAMER_EPOCH227_BOUNDARY_COMPARE_SHA256");
+const IMAGE: &str = if RETRY_COMPARE_SHA.is_some() {
+    "/var/lib/jetstreamer/horizon227-repair-verification-retry-tools-v1/horizon-native262-foundation-roster"
+} else {
+    ORIGINAL_IMAGE
+};
+const RETRY_COMPARE: &str =
+    "/var/lib/jetstreamer/horizon227-98064000-overlap-compare-tools-v1/horizon266-overlap-compare";
+const FAILED_VERIFICATION: &str = "/var/lib/jetstreamer/horizon227-checkpoint-98103492-repair-private-verification-v1-overlap-failure-655024cd0ec84b579bef1de937bb0461";
+const FAILED_COMPARISON_SHA: &str =
+    "bf0774f3d042fdac7b8933a1468f78be3dae3e1c627b195320a74bbeff840210";
+const FIRST_SLOT_DIAGNOSTIC_SHA: &str =
+    "33bc6ac6730debce17abbbd17f0fb115fb6b1c1d23b275c7b2f363c100e45355";
 const TRIGGER: &str = "epoch227-98103492-repair-verification-after-drain-v1.path";
 const LAUNCH_SHA: &str = "ed93f2f3083cae50d0d4f5328f96189d393e17b3f9843f0ed3d0647bb95006c1";
 const REPLAY: &str = "488789e733f24e8483d59219a5a49d9a";
@@ -50,10 +63,13 @@ fn tools() -> Result<(Bound, Bound, Bound)> {
         std::env::current_exe()? == image.path,
         "foreign verifier image"
     );
-    let compare = Bound::new(
-        COMPARE,
-        "ed45a9f52e9e6e8ec6caabbbff96e84b854bd60da157e10896a43270aa2b1733",
-    );
+    let compare = match RETRY_COMPARE_SHA {
+        Some(sha) => Bound::new(RETRY_COMPARE, sha),
+        None => Bound::new(
+            ORIGINAL_COMPARE,
+            "ed45a9f52e9e6e8ec6caabbbff96e84b854bd60da157e10896a43270aa2b1733",
+        ),
+    };
     compare.artifact()?;
     let reader = Bound::new(READER.0, READER.1);
     reader.artifact()?;
@@ -66,6 +82,31 @@ fn tools() -> Result<(Bound, Bound, Bound)> {
         "epoch 227 prefix qualification differs"
     );
     Ok((image, reader, compare))
+}
+
+fn retained_poh() -> Result<Bound> {
+    let failed = Path::new(FAILED_VERIFICATION);
+    let receipt = Bound::new(
+        failed.join("normalized-mismatch.json"),
+        FAILED_COMPARISON_SHA,
+    )
+    .sealed()?;
+    ensure!(
+        receipt["schema"] == "foundation-epoch227-98103492-overlap-failure-v1"
+            && receipt["failed_slot"] == FIRST_ARCHIVE
+            && receipt["exited"] == true
+            && receipt["overlap_verified"] == false
+            && receipt["successor_launched"] == false,
+        "original epoch 227 verifier failure differs"
+    );
+    let original = binding(&receipt["full_poh"])?;
+    ensure!(
+        original.path == Path::new(STATE).join("full-poh.log"),
+        "foreign original PoH log"
+    );
+    let poh = Bound::new(failed.join("full-poh.log"), original.sha256);
+    poh.artifact()?;
+    Ok(poh)
 }
 
 pub(in super::super) fn check_pending(n: &mut Native) -> Result<Value> {
@@ -138,11 +179,15 @@ pub(in super::super) fn prepare(n: &mut Native) -> Result<Value> {
             .any(|line| serde_json::from_slice::<Value>(line).is_ok_and(|saved| saved == event)),
         "epoch 227 repair exit differs from preserved PID 1 evidence"
     );
-    Ok(json!({
+    let mut scope = json!({
         "unit":UNIT,"replay_launch":launch_ref,"terminal":terminal_ref,"archive":archive,
         "archive_identity":stamp,"reader":reader,"comparator":compare,"positions":POSITIONS,
         "shared_positions":SHARED,"archive_copy_bytes":0,"publication_authorized":false
-    }))
+    });
+    if RETRY_COMPARE_SHA.is_some() {
+        scope["retained_full_poh"] = json!(retained_poh()?);
+    }
+    Ok(scope)
 }
 
 fn archive_identity(archive: &Bound) -> Result<Value> {
@@ -315,12 +360,14 @@ pub(in super::super) fn dispatch(n: &mut Native, fit: &Bound) -> Result<Bound> {
         &prepare(n)? == &roster[QUOTE],
         "epoch 227 checkpoint changed after fit"
     );
-    let path = n.show_fields(TRIGGER, "ActiveState")?;
-    ensure!(
-        path["ActiveState"] == "active",
-        "epoch 227 verification trigger changed"
-    );
-    n.run("/usr/bin/systemctl", &["stop", TRIGGER])?;
+    if RETRY_COMPARE_SHA.is_none() {
+        let path = n.show_fields(TRIGGER, "ActiveState")?;
+        ensure!(
+            path["ActiveState"] == "active",
+            "epoch 227 verification trigger changed"
+        );
+        n.run("/usr/bin/systemctl", &["stop", TRIGGER])?;
+    }
     fs::DirBuilder::new().mode(0o700).create(state)?;
     let admission = save_json(
         state,
@@ -343,7 +390,11 @@ pub(in super::super) fn dispatch(n: &mut Native, fit: &Bound) -> Result<Bound> {
             "--property=AllowedCPUs=18-19",
             "--property=KillMode=control-group",
             "--property=Restart=no",
-            "--property=RuntimeMaxSec=6000",
+            if RETRY_COMPARE_SHA.is_some() {
+                "--property=RuntimeMaxSec=9000"
+            } else {
+                "--property=RuntimeMaxSec=6000"
+            },
             "--property=LimitFSIZE=16M",
             "--property=LimitCORE=0",
             "--property=ProtectSystem=strict",
@@ -446,24 +497,41 @@ pub(in super::super) fn execute(sha: &str) -> Result<Value> {
         archive_identity(&archive)? == scope["archive_identity"],
         "verified archive changed"
     );
-    let output = archive.path.to_str().context("archive path")?;
-    let poh = step(
-        state,
-        "full-poh.log",
-        &reader,
-        &[
-            output,
-            "--full",
-            "--anchor",
-            &(FIRST_ARCHIVE - 1).to_string(),
-            ANCHOR,
-            "--expected-terminal",
-            &REPAIR.last.to_string(),
-            REPAIR.blockhash,
-            "--threads",
-            "1",
-        ],
-    )?;
+    let poh = if RETRY_COMPARE_SHA.is_some() {
+        let prior = retained_poh()?;
+        ensure!(
+            scope["retained_full_poh"] == json!(prior),
+            "retained PoH proof changed"
+        );
+        let path = state.join("full-poh.log");
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)?;
+        file.write_all(&prior.bytes(true)?)?;
+        file.sync_all()?;
+        file.set_permissions(fs::Permissions::from_mode(0o400))?;
+        Bound::new(path, prior.sha256)
+    } else {
+        step(
+            state,
+            "full-poh.log",
+            &reader,
+            &[
+                archive.path.to_str().context("archive path")?,
+                "--full",
+                "--anchor",
+                &(FIRST_ARCHIVE - 1).to_string(),
+                ANCHOR,
+                "--expected-terminal",
+                &REPAIR.last.to_string(),
+                REPAIR.blockhash,
+                "--threads",
+                "1",
+            ],
+        )?
+    };
     let log = String::from_utf8(poh.bytes(true)?)?;
     ensure!(
         log.lines()
@@ -483,12 +551,28 @@ pub(in super::super) fn execute(sha: &str) -> Result<Value> {
         "overlap.json",
         &compare,
         &[
-            "compare-227-repair-retained-overlap",
+            if RETRY_COMPARE_SHA.is_some() {
+                "compare-227-repair-boundary-overlap"
+            } else {
+                "compare-227-repair-retained-overlap"
+            },
             PRIOR.1,
             &terminal.sha256,
         ],
     )?;
     let normalized = overlap.sealed()?;
+    if RETRY_COMPARE_SHA.is_some() {
+        let history = &normalized["boundary_account_histories"];
+        ensure!(
+            history["slot"] == FIRST_ARCHIVE
+                && history["diagnostic"]["sha256"] == FIRST_SLOT_DIAGNOSTIC_SHA
+                && history["retained_order_preserved_for_assembly"] == true
+                && history["sha256"]
+                    .as_str()
+                    .is_some_and(|value| hex(value, 64)),
+            "corrected epoch 227 overlap lacks its exact boundary proof"
+        );
+    }
     ensure!(
         normalized["schema"] == "foundation-epoch227-98103492-repair-retained-overlap-v1"
             && normalized["positions"] == SHARED
