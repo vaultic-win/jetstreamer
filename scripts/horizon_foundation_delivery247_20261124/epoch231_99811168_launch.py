@@ -75,7 +75,7 @@ def deploy_plan(ops, profile, quote, resources, remote):
     return admission, node_plan
 
 
-def launch(kit, roster_image):
+def launch(kit, quote, remote):
     ops = kit.ops
     profile = ops.bound(SCOPE.profile)
     preflight = ops.bound(SCOPE.preflight)
@@ -97,10 +97,6 @@ def launch(kit, roster_image):
     assert not any((STATE / leaf).exists() for leaf in ("cadence-registration.json", "admitted", "guard-plan.json"))
     assert {leaf.name for leaf in ROOT.iterdir()} == {"ledger", "scratch"}
     assert {leaf.name for leaf in (ROOT / "ledger").iterdir()} == {"compact-indexes"}
-    remote = inventory(kit, epoch=231, unit="foundation-231-hourly-99811168-inventory-v1")
-    quote_dir = BASE / f"horizon262-foundation-roster-231-99811168-admission-{time.time_ns()}"
-    subprocess.run([roster_image, quote_dir, "--hourly231-99811168-quote"], check=True, timeout=25)
-    quote = ops.ref(quote_dir / "roster.json")
     proof = ops.bound(quote)
     resources = proof["capacity"]
     assert resources["protected_226_suffix_state"] == "verified-closed"
@@ -213,6 +209,14 @@ def launch(kit, roster_image):
     return registration
 
 
+def running_owners():
+    listed = subprocess.check_output([
+        "systemctl", "list-units", "--type=service", "--state=running,activating", "--plain", "--no-legend", "--no-pager",
+    ], text=True, timeout=15)
+    return {line.split()[0] for line in listed.splitlines()
+            if line.startswith(("horizon-", "foundation-", "archive-", "jetstreamer-", "qa-", "epoch"))}
+
+
 if __name__ == "__main__":
     assert __debug__ and os.geteuid() == 0 and sys.argv[1:] == ["--run"]
     os.umask(0o077)
@@ -222,8 +226,19 @@ if __name__ == "__main__":
     installed = cadence.checked_release()
     assert f"argv[]=/usr/bin/python3 -B {installed['successor_cycle']['path']} run ;" in kit.ops.props(
         "foundation-publication-cadence-v222.service", ["ExecStart"])["ExecStart"]
-    with kit.partition.take(), (CONTROL / "cycle.lock").open("rb") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        assert kit.ops.props("foundation-publication-cadence-v222.service", ["ActiveState", "Job"]) == {
-            "ActiveState": "inactive", "Job": ""}
-        print(launch(kit, kit.ops.checked_image(installed["roster"])))
+    with kit.partition.take():
+        remote = inventory(kit, epoch=231, unit="foundation-231-hourly-99811168-inventory-v1")
+        roster_image = kit.ops.checked_image(installed["roster"])
+        quote_dir = BASE / f"horizon262-foundation-roster-231-99811168-admission-{time.time_ns()}"
+        before = running_owners()
+        # The native tool owns the cadence lock during measurement.
+        subprocess.run([roster_image, quote_dir, "--hourly231-99811168-quote"], check=True, timeout=25)
+        quote = kit.ops.ref(quote_dir / "roster.json")
+        measured = kit.ops.bound(quote)
+        guards = {row["unit"] for row in measured["periodic_guards"].values()}
+        with (CONTROL / "cycle.lock").open("rb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            assert kit.ops.props("foundation-publication-cadence-v222.service", ["ActiveState", "Job"]) == {
+                "ActiveState": "inactive", "Job": ""}
+            assert running_owners() - guards == before - guards, "active roster changed after the epoch 231 quote"
+            print(launch(kit, quote, remote))
