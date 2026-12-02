@@ -17,6 +17,8 @@ epoch136-actual-input-diagnostic = []
 epoch169-v1-5-8-diagnostic = []
 # Private final suffix bound to the retained epoch 169 cut and a finalized vote.
 epoch169-signed-final-tail = []
+# Private final suffix bound to the retained epoch 170 retry and a finalized vote.
+epoch170-signed-final-tail = []
 # Exact private first-output slot163 diagnostic; no canonical terminal claim.
 epoch163-first-output128-diagnostic = []
 # Exact private epoch 228 common-Message correction; never ordinary support.

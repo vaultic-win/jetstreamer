@@ -92,6 +92,8 @@ mod epoch140_suffix_recording;
 mod epoch143_hourly_continuation;
 #[cfg(feature = "epoch169-signed-final-tail")]
 mod epoch169_signed_tail;
+#[cfg(feature = "epoch170-signed-final-tail")]
+mod epoch170_signed_tail;
 // These two private replay profiles share the authoritative legacy wire and PoH modules.
 #[cfg(standalone_original_entries)]
 #[path = "../../jetstreamer-utils/src/horizon_legacy_bundle.rs"]
@@ -20337,6 +20339,18 @@ async fn main() {
         });
         if let Err(error) = epoch169_signed_tail::run(plan, shutdown, cursor, restart_tracker).await {
             eprintln!("private epoch 169 final suffix failed: {error}");
+            exit(1);
+        }
+        return;
+    }
+    #[cfg(feature = "epoch170-signed-final-tail")]
+    {
+        let plan = epoch170_signed_tail::parse(&probe_args).unwrap_or_else(|error| {
+            eprintln!("{error}");
+            exit(2);
+        });
+        if let Err(error) = epoch170_signed_tail::run(plan, shutdown, cursor, restart_tracker).await {
+            eprintln!("private epoch 170 final suffix failed: {error}");
             exit(1);
         }
         return;
