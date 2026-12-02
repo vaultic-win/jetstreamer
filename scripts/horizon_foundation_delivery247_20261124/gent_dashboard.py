@@ -29,6 +29,8 @@ BOARD = "d8fe5c0e-93d6-8cca-8f97-0804a224ca5c"
 RENDERER = Path(__file__).resolve().parents[2] / ".codex/skills/horizon-r2/scripts/render_dashboard.py"
 SPLIT_227_UNIT = "horizon-qualify-227-v1625-bounded-resource-split-v1.service"
 SPLIT_227_SCOPE = Path("/var/lib/jetstreamer/horizon227-split-production-v1/append-log-scope.json")
+VERIFY_227_STATE = Path("/var/lib/jetstreamer/horizon227-checkpoint-98103492-repair-private-verification-v1")
+VERIFY_227_UNIT = "foundation-227-repair-checkpoint-verification-v1.service"
 
 
 def sha(raw):
@@ -351,13 +353,14 @@ def local_archive_progress(launch, process):
     return current, exact["bytes"], current - first
 
 
-def local_poh_progress(epoch, header, lines):
-    total = 432_000
-    opening = f"full PoH verify: epoch={epoch} slot_start={epoch * total} slot_count={total} ".encode()
+def local_poh_progress(epoch, header, lines, bounds=None):
+    first, last = bounds or (epoch * 432_000, (epoch + 1) * 432_000 - 1)
+    total = last - first + 1
+    opening = f"full PoH verify: epoch={epoch} slot_start={first} slot_count={total} ".encode()
     if not any(line.startswith(opening) for line in header.splitlines()):
         return None
     counters = []
-    for line in lines[-2:]:
+    for line in lines[-12:]:
         match = re.fullmatch(rb"\[verify\] [0-9.]+% \| ([0-9,]+) / ([0-9,]+) slots \| .+", line)
         if match is None:
             counters.clear()
@@ -369,6 +372,44 @@ def local_poh_progress(epoch, header, lines):
     if not counters:
         return None
     return counters[-1], total, max(0, counters[-1] - counters[0])
+
+
+def live_checkpoint_227_verification(eta):
+    path = VERIFY_227_STATE / "launch.json"
+    if not path.is_file():
+        return None
+    info = path.lstat()
+    if info.st_uid != 0 or info.st_mode & 0o222 or path.resolve() != path:
+        return None
+    launch = read(path)
+    if (launch.get("schema") != "foundation-epoch227-repair-verification-launch-v1"
+            or launch.get("publication_authorized") is not False
+            or launch["owner"]["Id"] != VERIFY_227_UNIT or live_owner(launch) is None):
+        return None
+    first, last = 98_064_000, 98_103_492
+    invocation = launch["owner"]["InvocationID"]
+    journal = subprocess.run(
+        ["/usr/bin/journalctl", "--boot", "--no-pager", "--output=json", "--lines=12",
+         "--grep=^\\[verify\\]", f"_SYSTEMD_UNIT={VERIFY_227_UNIT}", f"_SYSTEMD_INVOCATION_ID={invocation}"],
+        capture_output=True, timeout=5,
+    )
+    now = datetime.now(UTC)
+    records = [json.loads(line) for line in journal.stdout.splitlines()] if journal.returncode == 0 else []
+    lines = [row["MESSAGE"].encode() for row in sorted(records, key=lambda row: int(row["__REALTIME_TIMESTAMP"]))
+             if row.get("_SYSTEMD_INVOCATION_ID") == invocation
+             and 0 <= now.timestamp() - int(row["__REALTIME_TIMESTAMP"]) / 1_000_000 <= 300]
+    header = b""
+    if lines:
+        with (VERIFY_227_STATE / "full-poh.log").open("rb") as stream:
+            header = stream.read(8192)
+    progress = local_poh_progress(227, header, lines, (first, last))
+    if live_owner(launch) is None:
+        return None
+    row = verification_lane(227, "Checkpoint PoH verification", last, None, None,
+                            progress[2] if progress else 0, launch, now, eta)
+    if progress:
+        row.update(completed_slots=progress[0], total_slots=progress[1])
+    return row
 
 
 def local_playback_started(epoch, lines):
@@ -579,6 +620,13 @@ def lane_rows(fleet, observer, sample, forecasts):
     if not any(lane["epoch"] == 266 for lane in rows):
         try:
             lane = live_overlap(etas.get(266))
+        except (OSError, subprocess.SubprocessError, ValueError):
+            lane = None
+        if lane is not None:
+            rows.append(lane)
+    if not any(lane["epoch"] == 227 for lane in rows):
+        try:
+            lane = live_checkpoint_227_verification(etas.get(227))
         except (OSError, subprocess.SubprocessError, ValueError):
             lane = None
         if lane is not None:

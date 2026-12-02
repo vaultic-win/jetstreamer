@@ -173,6 +173,10 @@ def estimate_phase(lane, name):
             done = min(max(slot - first + 1, 0), 432_000)
             return Fraction(done, 432_000), basis
     if name == "verification":
+        if lane.get("work") == "Checkpoint PoH verification":
+            done = lane.get("completed_slots")
+            if type(done) is int and 0 <= done <= 432_000:
+                return Fraction(done, 432_000), "Verification estimated from checkpoint PoH slots as a share of the epoch"
         # Approximate the delivery checks as four equal parts until calibrated
         # coverage is supplied. A completed readback does not measure playback.
         stages = {
@@ -196,7 +200,7 @@ def phase_progress_row(lane):
     if lane["work"] == "Full epoch replay" and phase_record(lane, "replay"):
         return ""
     label = {"Interval replay": "Interval progress", "Full epoch replay": "Replay progress"}.get(lane["work"], "Phase progress")
-    if lane.get("work") in ("Local PoH verification", "Public playback") and "completed_slots" in lane:
+    if lane.get("work") in ("Checkpoint PoH verification", "Local PoH verification", "Public playback") and "completed_slots" in lane:
         label = "Verified slots"
         done, span = lane.get("completed_slots"), lane.get("total_slots")
         if type(done) is not int or type(span) is not int or not 0 <= done <= span or span <= 0:

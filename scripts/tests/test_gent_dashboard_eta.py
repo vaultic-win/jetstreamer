@@ -20,6 +20,7 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.enterContext(patch.object(DASHBOARD, "live_overlap", return_value=None))
         directory = self.enterContext(TemporaryDirectory())
         self.root = Path(directory)
+        self.enterContext(patch.object(DASHBOARD, "VERIFY_227_STATE", self.root / "verify227"))
         timestamp = "2026-11-30T15:17:11Z"
         self.sample = DASHBOARD.datetime.fromisoformat(timestamp)
         self.producer = {"Id": "producer.service", "InvocationID": "a" * 32, "MainPID": "101",
@@ -122,6 +123,21 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.assertIsNone(DASHBOARD.local_poh_progress(257, header, lines))
         self.assertIsNone(DASHBOARD.local_poh_progress(258, header, lines + [b"  slot frames visited: 432,000"]))
         self.assertEqual(DASHBOARD.local_poh_progress(258, header, lines[::-1]), (45_494, 432_000, 0))
+
+    def test_checkpoint_poh_counters_use_the_admitted_window(self):
+        first, last = 98_064_000, 98_103_492
+        header = b"full PoH verify: epoch=227 slot_start=98064000 slot_count=39493 buckets=309 threads=1"
+        lines = [b"[verify] 34.2% | 13,500 / 39,493 slots | 30 slots/s | eta 00:14:00",
+                 b"[verify] 34.3% | 13,550 / 39,493 slots | 30 slots/s | eta 00:13:59"]
+        self.assertEqual(DASHBOARD.local_poh_progress(227, header, lines, (first, last)),
+                         (13_550, 39_493, 50))
+        self.assertIsNone(DASHBOARD.local_poh_progress(227, header, lines, (first, last + 1)))
+        lane = {"epoch": 227, "work": "Checkpoint PoH verification", "state": "Progressing",
+                "slot": last, "verification_delta": 50, "executing_replay": False,
+                "completed_slots": 13_550, "total_slots": 39_493}
+        html = RENDERER.lane_card(lane, self.sample)
+        self.assertIn("13,550 of 39,493 slots", html)
+        self.assertIn("Archive ETA", html)
 
     def test_delivery_estimates_keep_completed_checks_visible_between_counters(self):
         lane = {"epoch": 258, "work": "Local PoH verification", "state": "Progressing",
