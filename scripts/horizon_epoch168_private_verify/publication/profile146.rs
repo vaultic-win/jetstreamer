@@ -5,7 +5,7 @@ use std::os::unix::fs::OpenOptionsExt;
 pub(super) const EPOCH: u64 = 146;
 pub(super) const ALLOCATION: &str = "publication146_allocation";
 pub(super) const STATE: &str = "epoch146-exact-publication-20261202-v1";
-pub(super) const TOOLS: &str = "admission-tools-v1";
+pub(super) const TOOLS: &str = "admission-tools-v2";
 pub(super) const UNIT: &str = "horizon-retained-publish-146-20261202-v1.service";
 pub(super) const GROUP: &str = "/system.slice/horizon-retained-publish-146-20261202-v1.service";
 pub(super) const ARCHIVE: &str = "/home/sol/.jetstreamer-private/epoch146-standard-lane-20261122-v1/full-local-v1/ledger/epoch-146.jet";
@@ -21,17 +21,18 @@ pub(super) const RECONCILED: &str =
 const LOCAL: &str =
     "epoch146-full-local-admission-20261126-v1/current-reader-plugin-v1/LOCAL_PLUGIN_COMPLETE.json";
 const TERMINAL: &str = "epoch146-full-local-admission-20261126-v1/FULL146_STATUS_TERMINAL.json";
-const UPLOADER_SHA: &str = "649d1bcca2f22b7e9c0c78ccf184e3f322ee423dcb3201b21371eb4021fea29d";
-const UPLOADER_SEAL: &str = "2e19126561bd1d71f8d1c5abd2d6f26176815eac0493bf910d39556d63aeb135";
-const RESULT: &str = "e4c19c436a13bd30a7b12220fd3af353f932595d4939b2ee9c892f6d2a37ab44";
-const SOURCE: &str = "35844779b046c2287edc90c0f60a72b2704d1573";
+const UPLOADER_SHA: &str = "c844a964d82efa40032ddfe7cd0ab22b00a581c71c4dfaf804178ff6be88fcd7";
+const UPLOADER_SEAL: &str = "3b38b2d17d4dd52cad3ecd8952eaccf908c23dfaa4596267f84e95572b0a1a6a";
+const RESULT: &str = "3b7127c1353a125be959d88dd9ac8e31cdb6771fac36a1afd238e1b299cc42eb";
+const UPLOADER_SOURCE: &str = "138cd9789c190ae9f15a3852de63012d39acdd2c";
+const READER_SOURCE: &str = "35844779b046c2287edc90c0f60a72b2704d1573";
 
 fn success(v: &Value) -> bool {
     v["MESSAGE_ID"] == "7ad2d189f7e94e70a38c781354912448" && v["_PID"] == "1" && v["_UID"] == "0"
 }
 
 pub(super) fn replacement_uploader() -> Result<Bound> {
-    let directory = root().join("uploader-v1");
+    let directory = root().join("uploader-v2");
     let seal = fixed(
         directory.join("deployment-seal-receipt.json"),
         UPLOADER_SEAL,
@@ -40,7 +41,7 @@ pub(super) fn replacement_uploader() -> Result<Bound> {
     let qualified = fixed(directory.join("LINK_RESULT.json"), RESULT).json()?;
     let exit = fixed(
         directory.join("UPLOADER_RETRY_EXIT.json"),
-        "5ac2e62412498d15aa396ce7c340e26774bdf9698fca1186d55fa7e43bb4fab1",
+        "7baebdfd8e607d44904ad0347b98f906a48222b81e608e0e396bc8a937a7b324",
     )
     .json()?;
     let uploader = fixed(directory.join("jetstreamer-r2"), UPLOADER_SHA);
@@ -55,7 +56,7 @@ pub(super) fn replacement_uploader() -> Result<Bound> {
             && seal["publication_authorized"] == false
             && member["sha256"] == UPLOADER_SHA
             && member["mode"] == "0555"
-            && qualified["source"] == SOURCE
+            && qualified["source"] == UPLOADER_SOURCE
             && qualified["publication_authorized"] == false
             && qualified["results"]["jetstreamer-r2"]["sha256"] == UPLOADER_SHA
             && qualified["results"]["jetstreamer-r2"]["bytes"] == member["bytes"]
@@ -205,12 +206,12 @@ fn current_uploader_source(repo: &str) -> Result<String> {
     };
     let head = git(&["rev-parse", "refs/remotes/origin/account-updates"])?;
     let head = head.trim();
-    git(&["merge-base", "--is-ancestor", SOURCE, head])
+    git(&["merge-base", "--is-ancestor", UPLOADER_SOURCE, head])
         .context("qualified uploader source is missing from the comparison checkout")?;
     let changed = git(&[
         "diff",
         "--name-only",
-        SOURCE,
+        UPLOADER_SOURCE,
         head,
         "--",
         "jetstreamer-r2",
@@ -227,18 +228,10 @@ fn current_uploader_source(repo: &str) -> Result<String> {
         "rust-toolchain.toml",
     ])
     .context("could not compare compiled epoch 146 uploader sources")?;
-    let changed = changed.trim();
-    if !changed.is_empty() {
-        const RETIREMENT: &str = "jetstreamer-r2/src/status_fallback_ready.rs";
-        const RETIREMENT_BLOB: &str = "1ecee66155b6de4c68ec44d0d7568f0cea27a1a1";
-        // The separately qualified cadence helper adds the exact ready-status
-        // retirement scope. The existing sync image does not invoke that route.
-        ensure!(
-            changed == RETIREMENT
-                && git(&["rev-parse", &format!("{head}:{RETIREMENT}")])?.trim() == RETIREMENT_BLOB,
-            "compiled uploader source changed after epoch 146 qualification"
-        );
-    }
+    ensure!(
+        changed.trim().is_empty(),
+        "compiled uploader source changed after epoch 146 qualification"
+    );
     Ok(head.into())
 }
 
@@ -255,10 +248,10 @@ pub(super) fn scope(require_entry: bool) -> Result<Value> {
     let expectation = reference(&plan["epoch_expectations"], "146")?.json()?;
     ensure!(
         plan["schema"] == "horizon-current-reader-plan-v1"
-            && plan["reader_commit"] == SOURCE
+            && plan["reader_commit"] == READER_SOURCE
             && plan["full_verifier"] == qualification["full_verifier"]
             && plan["pipeline"] == qualification["pipeline"]
-            && qualification["reader_commit"] == SOURCE
+            && qualification["reader_commit"] == READER_SOURCE
             && qualification["minimum_thread_stack_bytes"] == 67108864
             && qualification["full_and_plugin_capabilities_accepted"] == true
             && qualification["source_artifact_correspondence_accepted"] == true
@@ -306,7 +299,7 @@ pub(super) fn scope(require_entry: bool) -> Result<Value> {
     }
     let uploader = replacement_uploader()?;
     Ok(
-        json!({"uploader":uploader,"uploader_source":SOURCE,"observed_branch":current,
+        json!({"uploader":uploader,"uploader_source":UPLOADER_SOURCE,"observed_branch":current,
         "archive":archive,"counters":counts,
         "plan_before_root_prices_minimum_free_bytes":plan,
         "canonical_first_upload_argv":[uploader.path,"sync",path.parent().unwrap(),"--epochs","146-146",
