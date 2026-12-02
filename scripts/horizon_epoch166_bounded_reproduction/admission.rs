@@ -14,18 +14,48 @@ use std::{
 };
 
 const RT: &str = "/var/lib/jetstreamer/horizon_runtime_data";
+#[cfg(not(epoch166_capture_repair))]
 const RUNTIME: &str = "epoch166-write-version-gap-20261124-v1";
+#[cfg(epoch166_capture_repair)]
+const RUNTIME: &str = "epoch166-write-capture-20261202-v1";
 const LANE: &str = "/home/sol/.jetstreamer-private/epoch166-independent-cold-20261120-v1";
+#[cfg(not(epoch166_capture_repair))]
 const RUN: &str = "bounded-write-version-20261124-v1";
+#[cfg(epoch166_capture_repair)]
+const RUN: &str = "bounded-write-capture-20261202-v1";
 const PRIOR: &str = "replacement-local3retry10-20261121-v1/cold-retry11-20261122";
+#[cfg(not(epoch166_capture_repair))]
 const UNIT: &str = "horizon-qualify-166-write-version-reproduction-20261124-v1.service";
+#[cfg(epoch166_capture_repair)]
+const UNIT: &str = "horizon-qualify-166-write-capture-20261202-v1.service";
+#[cfg(not(epoch166_capture_repair))]
 const TIMER: &str = "horizon-guard-166-write-version-reproduction-20261124-v1.timer";
+#[cfg(epoch166_capture_repair)]
+const TIMER: &str = "horizon-guard-166-write-capture-20261202-v1.timer";
+#[cfg(not(epoch166_capture_repair))]
 const ALIAS: &str = "/run/horizon-166-write-version-v1";
+#[cfg(epoch166_capture_repair)]
+const ALIAS: &str = "/run/horizon-166-write-capture-v1";
+#[cfg(not(epoch166_capture_repair))]
 const ROOT_SHA: &str = "6330ad3f82a308d4d616c7ddcf610faad5a97b4accfc0254013532ec821bdd15";
+#[cfg(epoch166_capture_repair)]
+const ROOT_SHA: &str = env!("HORIZON166_CAPTURE_ROOT_SHA256");
+#[cfg(not(epoch166_capture_repair))]
 const INPUT_SHA: &str = "003af2196b0eba330a05ed78dafe3508c598bcc1566caf9528c6818ff076df50";
+#[cfg(epoch166_capture_repair)]
+const INPUT_SHA: &str = env!("HORIZON166_CAPTURE_INPUT_SHA256");
+#[cfg(not(epoch166_capture_repair))]
 const LOG_SHA: &str = "1aaeb6c60a550f276f739d0a4bbf1dd192372f2d16794684e37735ceb058428b";
+#[cfg(epoch166_capture_repair)]
+const LOG_SHA: &str = env!("HORIZON166_CAPTURE_LOG_SHA256");
+#[cfg(not(epoch166_capture_repair))]
 const GUARD: &str = "epoch166-write-version-reproduction-guard-20261124-v1/GUARD_QUALIFIED.json";
+#[cfg(epoch166_capture_repair)]
+const GUARD: &str = "epoch166-write-capture-guard-20261202-v1/GUARD_QUALIFIED.json";
+#[cfg(not(epoch166_capture_repair))]
 const GUARD_SHA: &str = "0dae43f20cdfe992fa26cc9141a3e395db7a68a82116a9c4e84577eb9d2fe5a5";
+#[cfg(epoch166_capture_repair)]
+const GUARD_SHA: &str = env!("HORIZON166_CAPTURE_GUARD_SHA256");
 const V6_INVOCATION: &str = "a71285e56d674de3bf793692f93dfbb3";
 const V6_PROVIDER: &str = "incident-replay-fit-20261121-v1/tools-homefloor-145-post-v6-build-v1";
 const V6_PROVIDER_SHA: &str = "197ba4e755875f01097446ab1a8958c604478e8e183769d451d968b269d7f349";
@@ -225,6 +255,17 @@ fn generation() -> Result<Value> {
         "incorrect input seal destination"
     );
     let gate = member(&seal, "gate")?;
+    #[cfg(epoch166_capture_repair)]
+    let worker = {
+        let worker = member(&seal, "historical-worker-v1-5-6")?;
+        let expected = env!("HORIZON166_CAPTURE_WORKER_SHA256");
+        ensure!(
+            worker["sha256"] == expected
+                && expected != "cf5fa883df75b23de82af52dc0e90c013f8e83397b445027e510a1137decc819",
+            "foreign or legacy epoch 166 worker"
+        );
+        worker
+    };
     let unit = member(&seal, UNIT)?;
     let guard_ref = reference(&Path::new(RT).join(GUARD), GUARD_SHA);
     let guard = bound(&guard_ref)?;
@@ -246,10 +287,15 @@ fn generation() -> Result<Value> {
         "different append log"
     );
     bound(&root["predecessor_terminal"])?;
-    Ok(
-        json!({"successor_root":root_ref,"input_seal":seal_ref,"gate":gate,"unit_file":unit,"guard_qualification":guard_ref,
-        "guard":guard["guard"],"guard_contract":guard["contract"],"append_log":log_ref,"retry11_terminal":root["predecessor_terminal"]}),
-    )
+    let evidence = json!({"successor_root":root_ref,"input_seal":seal_ref,"gate":gate,"unit_file":unit,"guard_qualification":guard_ref,
+        "guard":guard["guard"],"guard_contract":guard["contract"],"append_log":log_ref,"retry11_terminal":root["predecessor_terminal"]});
+    #[cfg(epoch166_capture_repair)]
+    let evidence = {
+        let mut evidence = evidence;
+        evidence["worker"] = worker;
+        evidence
+    };
+    Ok(evidence)
 }
 
 fn vacant() -> Result<()> {
@@ -604,6 +650,12 @@ fn held(fleet: &Value, evidence: &Value) -> Result<Value> {
     let gate = Path::new(text(&evidence["gate"], "path")?);
     same_file(&proc.join("exe"), gate)?;
     same_file(&projected.join("gate"), gate)?;
+    #[cfg(epoch166_capture_repair)]
+    same_file(
+        &projected.join("historical-worker-v1-5-6"),
+        Path::new(text(&evidence["worker"], "path")?),
+    )?;
+
     same_file(&projected.join("barrier"), &dir.join("barrier"))?;
     same_file(&proc.join("fd/1"), &lane_run.join("producer.log"))?;
     same_file(&proc.join("fd/2"), &lane_run.join("producer.log"))?;
@@ -613,7 +665,11 @@ fn held(fleet: &Value, evidence: &Value) -> Result<Value> {
         "different gate argv"
     );
     let mounts = fs::read_to_string(proc.join("mountinfo"))?;
-    for name in ["gate", "barrier"] {
+    #[cfg(epoch166_capture_repair)]
+    let checked_mounts = ["gate", "barrier", "historical-worker-v1-5-6"];
+    #[cfg(not(epoch166_capture_repair))]
+    let checked_mounts = ["gate", "barrier"];
+    for name in checked_mounts {
         let target = alias.join(name);
         let present = mounts
             .lines()
@@ -1034,11 +1090,17 @@ fn dispatch() -> Result<Value> {
             current_fleet(&fleet)?;
             owner(mode, &fleet, &generation()?)
         }
+        #[cfg(not(epoch166_capture_repair))]
         [op, mode, path, sha, provider, seal]
             if op == "quote" && matches!(mode.as_str(), "prestart" | "held" | "post-guard") =>
         {
             price(mode, &reference(Path::new(path), sha), provider, seal)
         }
+        #[cfg(epoch166_capture_repair)]
+        _ => bail!(
+            "expected owner STAGE FLEET SHA; the capture route requires an enrolled native provider quote"
+        ),
+        #[cfg(not(epoch166_capture_repair))]
         _ => bail!("expected owner STAGE FLEET SHA, or quote STAGE FLEET SHA PROVIDER SEAL_SHA"),
     }
 }

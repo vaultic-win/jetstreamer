@@ -178,6 +178,32 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.assertFalse(DASHBOARD.local_playback_started(257, [terminal, start]))
         self.assertFalse(DASHBOARD.local_playback_started(258, [start, terminal]))
 
+    def test_public_playback_refreshes_the_archive_estimate_without_crediting_advance(self):
+        launch = self.seal("launch.json", {"owner": self.producer})
+        active = {"epoch": 258, "phase": "upload-readback", "live": True,
+                  "expected_invocation_id": self.producer["InvocationID"], "evidence": [launch]}
+        log = self.root / "operation.log"
+        fd = self.root / "fd"
+        fd.mkdir()
+        (fd / "2").symlink_to(log)
+        done = json.dumps({"key": "epoch-258.jet", "event": "r2-readback-verified",
+                           "hashed_bytes": 100, "total_bytes": 100, "whole_file_sha256_verified": True})
+        start = ("[2026-11-30T15:00:00.123Z INFO  horizon_pipeline] horizon pipeline: epoch 258 "
+                 "(slots 111456000..=111887999) with 8 threads")
+        old_eta = (self.sample + timedelta(hours=3)).isoformat()
+        with patch.object(DASHBOARD, "live_owner", return_value=self.root), \
+                patch.object(DASHBOARD, "run_start", return_value=None), \
+                patch.object(DASHBOARD, "datetime", wraps=DASHBOARD.datetime) as clock:
+            clock.now.return_value = self.sample
+            log.write_text(f"{start}\n{done}\n")
+            self.assertEqual(DASHBOARD.live_readback(active, old_eta)["eta"], old_eta)
+            log.write_text(f"{done}\n{start}\n")
+            lane = DASHBOARD.live_readback(active, old_eta)
+        self.assertEqual((lane["state"], lane["verification_delta"]), ("Stalled", 0))
+        landing, basis = RENDERER.lane_eta(lane, self.sample, {"eta": old_eta})
+        self.assertEqual(landing.isoformat(), "2026-11-30T16:00:00.123000+00:00")
+        self.assertIn("Planning estimate from public playback start", basis)
+
     def test_replaced_owner_stale_sample_and_unmatched_readback_do_not_supply_eta(self):
         for owner, etag, authenticated in (
                 (dict(self.producer, InvocationID="b" * 32), '"abc"', True),

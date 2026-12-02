@@ -504,7 +504,7 @@ def live_readback(active, eta):
             lines = handle.read(stamp.st_size - offset).splitlines()[bool(offset):]
     key = f"epoch-{epoch}.jet"
     marks = []
-    for line in lines:
+    for index, line in enumerate(lines):
         if not line.startswith(b"{"):
             continue
         try:
@@ -514,7 +514,7 @@ def live_readback(active, eta):
         if item.get("key") == key and item.get("event", "").startswith("r2-readback-"):
             if item["event"] == "r2-readback-start":
                 marks.clear()
-            marks.append(item)
+            marks.append((index, item))
     replay_end = (epoch + 1) * 432_000 - 1
     if not marks:
         now = datetime.now(UTC)
@@ -541,17 +541,32 @@ def live_readback(active, eta):
         return row
     if live_owner(launch) is None:
         return None
-    current = marks[-1]
+    current_at, current = marks[-1]
     done, total = current["hashed_bytes"], current["total_bytes"]
     if not 0 <= done <= total or total <= 0:
         return None
     now = datetime.now(UTC)
     fresh = 0 <= now.timestamp() - stamp.st_mtime <= 300
-    previous = marks[-2] if len(marks) >= 2 else current
+    previous = marks[-2][1] if len(marks) >= 2 else current
     delta = done - previous["hashed_bytes"] if fresh and previous["total_bytes"] == total else 0
-    if current["event"] == "r2-readback-verified":
+    if current["event"] == "r2-readback-verified" and current.get("whole_file_sha256_verified") is True and done == total:
         row = verification_lane(epoch, "Public playback", replay_end, done, total, 0, launch, now, eta)
         row["attention"] = "Readback complete. Awaiting a playback counter."
+        pipeline = (f" horizon pipeline: epoch {epoch} "
+                    f"(slots {epoch * 432_000}..={replay_end}) with ").encode()
+        # The same invocation also ran local playback before readback.
+        for line in lines[current_at + 1:]:
+            start = re.match(rb"^\[([0-9T:.\-]+Z) INFO +horizon_pipeline\]", line) if pipeline in line else None
+            if start:
+                playback_started = datetime.fromisoformat(start[1].decode())
+                if playback_started <= now:
+                    landing = playback_started + timedelta(hours=1)
+                    basis = "Planning estimate from public playback start, with one hour for playback and publication"
+                    if landing <= now:
+                        landing = now + timedelta(minutes=30)
+                        basis = "Planning estimate after the playback allowance elapsed, recheck in 30 minutes"
+                    row.update(eta=landing.isoformat(), eta_basis=basis)
+                break
     else:
         row = verification_lane(epoch, "R2 readback", replay_end, done, total, delta, launch, now, eta)
     row["epoch_progress"] = {"replay": {"completed": 1, "total": 1}}
@@ -613,7 +628,8 @@ def live_overlap(eta):
 
 def lane_rows(fleet, observer, sample, forecasts):
     rows = []
-    etas = {row["epoch"]: row["eta"] for row in forecasts}
+    etas = {row["epoch"]: row["eta"] for row in forecasts
+            if row.get("eta") and datetime.fromisoformat(row["eta"]) > sample}
     active_rows = list(fleet["active"])
     if not any(row["epoch"] == 227 for row in active_rows) and (split := split_227_active(fleet, observer)):
         active_rows.append(split)
