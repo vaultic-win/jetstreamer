@@ -80,7 +80,13 @@ def active_capture_pair():
         ready = read(read(writer)["ready"])
         old_package = read(read(activation["active"])["ready"])["package"]
         new_adapter = selected(ready["package"], ADAPTER)
-        need(ready["old_owner"] == activation["active"] and setup.get("capture166_guard_lease_revision")
+        prior_owner = ready["old_owner"]
+        if prior_owner != activation["active"]:
+            paired = read(stable(route.STATE / "P184_V192_ACTIVE_CHECKED.json")[0])
+            need(paired["provider"] == provider and paired["writer"] == prior_owner
+                 and ready.get("expired146_recovery"), "different recovery of the paired capture writer")
+            prior_owner = read(read(prior_owner)["ready"])["old_owner"]
+        need(prior_owner == activation["active"] and setup.get("capture166_guard_lease_revision")
              and ready["epoch166_capture_observer"] == new_adapter
              and selected(provider, ADAPTER)["sha256"] == new_adapter["sha256"]
              and selected(old_package, ADAPTER)["sha256"] != new_adapter["sha256"],
