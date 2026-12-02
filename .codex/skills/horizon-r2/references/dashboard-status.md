@@ -41,6 +41,8 @@ a UTC offset. For a lane, `through` is the terminal slot reported by the worker 
 `progress_last` is the admitted terminal slot. Use `work` values `Interval replay` and
 `Full epoch replay` for those two replay scopes. Use `null` for a missing source value. The
 renderer supplies labeled estimates for missing landing times and progress.
+Keep tracked lanes in the projection when their first counter is missing. Supply the admitted
+start and terminal when known so the renderer can estimate startup progress and landing time.
 For a byte-based phase, supply `completed_bytes` and `total_bytes`. Disk values are bytes
 from the same filesystem observation. Publish the document rendered from the server’s latest accepted sample.
 

@@ -323,6 +323,21 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
             producer["InvocationID"] = "b" * 32
             self.assertEqual(DASHBOARD.lane_rows(fleet, observer, self.sample, []), [])
 
+    def test_full_epoch_startup_without_a_slot_still_has_an_estimate(self):
+        first, last = 271 * 432_000, 272 * 432_000 - 1
+        producer = self.producer | {"ExecStart": "--root-checkpoint-cohort"}
+        fleet = {"active": [{"epoch": 271, "phase": "replay", "producer": producer}]}
+        with patch.object(DASHBOARD, "sample_work", return_value=({"terminal_slot": last}, None)), \
+                patch.object(DASHBOARD, "replay_bounds", return_value=None), \
+                patch.object(DASHBOARD, "run_start", return_value=None):
+            lane, = DASHBOARD.lane_rows(fleet, {}, self.sample, [])
+        self.assertEqual((lane["slot"], lane["progress_first"], lane["executing_replay"]),
+                         (None, first, False))
+        html = RENDERER.lane_card(lane, self.sample)
+        self.assertIn('class="state stalled">Stalled', html)
+        self.assertIn("Replay estimated from the bootstrap position", html)
+        self.assertIn("Planning estimate from a 72-hour baseline", html)
+
     def test_only_progressing_replay_counts_toward_active_lanes(self):
         replay = {"epoch": 270, "work": "Interval replay", "state": "Progressing",
                   "slot": 950, "slot_delta": 50, "executing_replay": True}

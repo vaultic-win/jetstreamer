@@ -555,9 +555,9 @@ def lane_rows(fleet, observer, sample, forecasts):
                         progress_first=bounded[0], progress_last=through)
         elif active["phase"] == "replay" and "--root-checkpoint-cohort" in argv and lane["through"] == last:
             lane.update(work="Full epoch replay", progress_first=first, progress_last=last)
-            if first - 1 <= lane["slot"] <= last:
+            if type(slot) is int and first - 1 <= slot <= last:
                 lane["epoch_progress"] = {
-                    "replay": {"completed": lane["slot"] - first + 1, "total": last - first + 1},
+                    "replay": {"completed": slot - first + 1, "total": last - first + 1},
                     "verification": {"completed": 0, "total": 1},
                 }
         elif scope := re.search(r"--qualification-end-slot=(\d+)\b", argv):
