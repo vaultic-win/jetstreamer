@@ -2,6 +2,7 @@
 use super::*;
 mod allocation;
 pub mod assembly226;
+mod boundary263;
 mod capture266;
 mod cohort_drain;
 mod delivery226;
@@ -5085,6 +5086,10 @@ pub fn run() -> Result<()> {
         args.next()
             .context("provide a new Foundation roster evidence directory")?,
     );
+    if root == Path::new(boundary263::EVENT) {
+        ensure!(args.next().is_none(), "unexpected epoch 263 boundary argument");
+        return boundary263::run();
+    }
     let event271 = root == Path::new(delivery271::EVENT);
     if root == Path::new(delivery271::CHECK_VIEW) {
         let sha = args.next().context("missing epoch 271 booking digest")?;
