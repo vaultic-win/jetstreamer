@@ -1,6 +1,8 @@
 //! Invocation-bound accounting for the private epoch 227 hourly checkpoint replay.
 use super::*;
 
+pub(super) mod verification;
+
 pub struct Scope {
     pub unit: &'static str,
     pub run_root: &'static str,
