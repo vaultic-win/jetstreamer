@@ -191,6 +191,14 @@ def writer(files, old, target, number, owner, active, ready, revision, c):
     if stopped_recovery in cut:
         need(ready.get("bridge169_status_recovery"), "foreign stopped-writer cutover")
         cut = one(cut, stopped_recovery, "    still_old = old_process(old)")
+    manager_recovery = ('    need(not old_process(old), "the failed writer must be drained before recovery")\n'
+                        '    still_old = False')
+    if manager_recovery in cut:
+        recovery = ready.get("manager_timeout_recovery")
+        need(recovery and bind(recovery)["owner"] == ready["old_owner"],
+             "different recovered writer predecessor")
+        cut = one(cut, manager_recovery, '    still_old = old_process(old)\n'
+                  '    need(still_old, "the recovered writer must be active for checkpoint handoff")')
     if c.name == "twentysixth":
         prior = f'    dropin = directory / ("z" + predecessor.name.replace("-v{number}-", "-v{number+1}-"))'
         if prior in cut:
