@@ -60,6 +60,11 @@ def checked_predecessor(fleet, roster, disk, terminal):
 
 def projection():
     source, terminal, bootstrap = checked_source()
+    return price(source, terminal, bootstrap, boot=BOOT, end=END, unit=NEXT_UNIT,
+                 check_predecessor=checked_predecessor)
+
+
+def price(source, terminal, bootstrap, *, boot, end, unit, check_predecessor):
     parents = capture.parents()
     provider, writer = parents
     fleet_pin = capture.latest_fleet()
@@ -70,7 +75,7 @@ def projection():
         and 0 <= time.time() - roster["recorded_unix_seconds"] <= 90,
         "stale successor capacity census",
     )
-    inventory = checked_predecessor(fleet, roster, disk, terminal)
+    inventory = check_predecessor(fleet, roster, disk, terminal)
     item, = (row for row in capture.read(inventory)["entries"] if row["epoch"] == 166)
     route.need(item["state"] == "missing", "epoch 166 is outside the authenticated missing inventory")
     retained = route.closed170_replay_allocation(roster)
@@ -79,20 +84,20 @@ def projection():
     charge = route.amounts(dict(phase="vacant"))
     restore = dict(home=((bootstrap["size"] + 4095) // 4096) * 4096 + 128 * MIB,
                    ram=1024 * MIB, cpu=500_000)
-    cpu = capture.cpu_headroom(roster, candidate_unit=NEXT_UNIT, candidate_micros=charge["cpu"])
-    next_guard = NEXT_UNIT.replace("-qualify-", "-guard-", 1)
+    cpu = capture.cpu_headroom(roster, candidate_unit=unit, candidate_micros=charge["cpu"])
+    next_guard = unit.replace("-qualify-", "-guard-", 1)
     guards = capture.periodic_guards(disk, next_guard, "projection")
     native_caps = capture.stable_cpu_owners(cpu["native_caps"], guards)
     route.need(next_guard not in cpu["native_caps"] and next_guard not in guards,
                "the successor guard is already active")
-    for unit, guard in guards.items():
-        cpu["guarded_and_prepared_micros"] += guard["quota"] - cpu["native_caps"].get(unit, (0, 0))[1]
+    for guard_unit, guard in guards.items():
+        cpu["guarded_and_prepared_micros"] += guard["quota"] - cpu["native_caps"].get(guard_unit, (0, 0))[1]
     home, ram = capture.sys_availability()
     limits = dict(available_home=home, available_ram=ram)
     replay_margin, floor = capture.margins(
-        roster, disk, cpu, charge, False, precharged_ram=precharged, **limits,
+        roster, disk, cpu, charge, False, precharged_ram=precharged, producer=unit, **limits,
     )
-    restore_margin, _ = capture.margins(roster, disk, cpu, restore, False, **limits)
+    restore_margin, _ = capture.margins(roster, disk, cpu, restore, False, producer=unit, **limits)
     route.need(
         capture.parents() == parents and capture.latest_fleet() == fleet_pin
         and capture.periodic_guards(disk, next_guard, "projection") == guards
@@ -100,7 +105,7 @@ def projection():
         "capacity owners changed during the epoch 166 quote",
     )
     return dict(
-        schema="horizon-166-capture-successor-capacity-v1", epoch=166, first=BOOT + 1, last=END,
+        schema="horizon-166-capture-successor-capacity-v1", epoch=166, first=boot + 1, last=end,
         source=source, fleet=fleet_pin, inventory=inventory, provider=provider, writer=writer,
         predecessor=terminal["invocation"], retained_170=retained,
         replay=dict(charge=charge, margin=replay_margin, fits=min(replay_margin.values()) >= 0),

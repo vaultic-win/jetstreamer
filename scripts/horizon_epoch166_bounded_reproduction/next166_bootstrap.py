@@ -1,6 +1,7 @@
-"""Restore epoch 166's generation-pinned 72,004,310 bootstrap under a fresh native quote."""
+"""Restore a generation-pinned epoch 166 bootstrap under a fresh native quote."""
 
 import argparse
+from dataclasses import dataclass
 import fcntl
 import grp
 import json
@@ -12,8 +13,10 @@ import subprocess
 import sys
 import tempfile
 import time
+from types import ModuleType
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import following166_capacity as following
 import next166_capacity as capacity
 from capture_enrollment_runtime import CGROUP, SUCCESS, document, latest_fleet, need, read, stable
 from following_prepare import git, reference, save
@@ -28,16 +31,34 @@ CLOUD_ROUTE = dict(
 RESTORER = Path("/usr/local/lib/jetstreamer/restore-bound-gcs-snapshot-20261011-v2.py")
 RESTORER_SHA = "38a2b4bf9d3e854694e114caaf04ca92599dc131ce2db4d407962c190d7c325a"
 LOCK = Path("/run/horizon-epoch171-to136-g1.operation.lock")
-CUSTODY = STAGING / "BOOTSTRAP_CUSTODY.json"
 COMPLETED = capacity.NEXT_INPUT / "BOOTSTRAP_RESTORED.json"
 PYTHON = "/usr/bin/python3"
 
 
-def checked_operator():
+@dataclass(frozen=True)
+class RestoreScope:
+    pricing: ModuleType
+    state: Path
+    staging: Path
+
+    @property
+    def custody(self):
+        return self.staging / "BOOTSTRAP_CUSTODY.json"
+
+
+SCOPES = {
+    capacity.BOOT: RestoreScope(capacity, capacity.NEXT_INPUT, STAGING),
+    following.BOOT: RestoreScope(following, following.STATE,
+                                  STAGING.with_name("bootstrap-from-72010490-20261202-v1")),
+}
+
+
+def checked_operator(scope):
     git_root = Path(__file__).resolve().parents[2]
     revision = git(git_root, "rev-parse", "HEAD").decode().strip()
     git(git_root, "merge-base", "--is-ancestor", revision, "origin/account-updates")
-    for member in (Path(__file__), Path(capacity.__file__)):
+    members = {Path(__file__), Path(capacity.__file__), Path(scope.pricing.__file__)}
+    for member in members:
         need(git(git_root, "show", f"{revision}:{member.relative_to(git_root)}") == member.read_bytes(),
              "epoch 166 bootstrap source differs from account-updates")
     tool = stable(RESTORER, RESTORER_SHA)[0]
@@ -65,20 +86,21 @@ def deadline(quote):
     return int(subprocess.check_output(["/usr/bin/date", "-u", "-d", due, "+%s"], timeout=10))
 
 
-def accepted(booking, unit, target, bootstrap, uid):
-    file_info = CUSTODY.lstat()
-    need(CUSTODY.resolve(strict=True) == CUSTODY and stat.S_ISREG(file_info.st_mode)
+def accepted(scope, booking, unit, target, bootstrap, uid):
+    custody = scope.custody
+    file_info = custody.lstat()
+    need(custody.resolve(strict=True) == custody and stat.S_ISREG(file_info.st_mode)
          and file_info.st_uid == uid and file_info.st_nlink == 1
          and stat.S_IMODE(file_info.st_mode) == 0o600 and file_info.st_size <= 65536,
          "different generation restore custody file")
-    result = json.loads(CUSTODY.read_bytes())
+    result = json.loads(custody.read_bytes())
     file = result["file"]
     meta = target.lstat()
     keys = (meta.st_dev, meta.st_ino, meta.st_size, meta.st_mtime_ns, meta.st_uid)
     need(target.resolve(strict=True) == target and stat.S_ISREG(meta.st_mode)
          and meta.st_nlink == 1 and meta.st_uid == uid and stat.S_IMODE(meta.st_mode) == 0o600
          and keys == tuple(file[key] for key in ("device", "inode", "size", "mtime_ns", "uid"))
-         and result["destination"] == str(target) and result["snapshot_slot"] == capacity.BOOT
+         and result["destination"] == str(target) and result["snapshot_slot"] == scope.pricing.BOOT
          and result["versioned_uri"] == bootstrap["storage_url"]
          and result["generation"] == int(bootstrap["generation"])
          and result["script_sha256"] == RESTORER_SHA and file["size"] == bootstrap["size"]
@@ -99,14 +121,14 @@ def accepted(booking, unit, target, bootstrap, uid):
          and event["UNIT"] == unit and len(event["INVOCATION_ID"]) == 32
          and not (CGROUP / unit).exists(),
          "restore service did not exit and drain successfully")
-    return dict(schema="horizon-166-generation-bootstrap-restored-v1", epoch=166, slot=capacity.BOOT,
+    return dict(schema="horizon-166-generation-bootstrap-restored-v1", epoch=166, slot=scope.pricing.BOOT,
                 booking=booking, unit=unit, invocation=event["INVOCATION_ID"],
                 exit_cursor=event["__CURSOR"], snapshot=result["file"], path=str(target),
-                custody=reference(CUSTODY), replay_admitted=False)
+                custody=reference(custody), replay_admitted=False)
 
 
-def fetch(bootstrap, cloud, quote, unit, target, uid, gid):
-    with tempfile.TemporaryDirectory(prefix="cloud-", dir=STAGING) as scratch:
+def fetch(scope, bootstrap, cloud, quote, unit, target, uid, gid):
+    with tempfile.TemporaryDirectory(prefix="cloud-", dir=scope.staging) as scratch:
         directory = Path(scratch)
         os.chown(directory, uid, gid)
         config = directory / "config"
@@ -130,7 +152,7 @@ def fetch(bootstrap, cloud, quote, unit, target, uid, gid):
             "User=sol", "Group=horizon", "MemoryMax=768M", "MemorySwapMax=0", "CPUQuota=50%",
             "TasksMax=128", "RuntimeMaxSec=240", "TimeoutStopSec=20", "ProtectSystem=strict",
             "ProtectHome=read-only", "NoNewPrivileges=yes", "PrivateTmp=yes", "PrivateDevices=yes",
-            "UMask=0077", f"LimitFSIZE={bootstrap['size']}", f"ReadWritePaths={STAGING}",
+            "UMask=0077", f"LimitFSIZE={bootstrap['size']}", f"ReadWritePaths={scope.staging}",
         )
         environment = dict(
             CLOUDSDK_CONFIG=str(config), CLOUDSDK_AUTH_ACCESS_TOKEN_FILE=str(token),
@@ -146,64 +168,73 @@ def fetch(bootstrap, cloud, quote, unit, target, uid, gid):
              "--gcloud-account", cloud["gcloud_account"], "--billing-project", cloud["billing_project"],
              "--versioned-uri", bootstrap["storage_url"], "--destination", str(target),
              "--expected-size", str(bootstrap["size"]), "--expected-crc32c", bootstrap["crc32c_hash"],
-             "--expected-md5", bootstrap["md5_hash"], "--receipt", str(CUSTODY),
+             "--expected-md5", bootstrap["md5_hash"], "--receipt", str(scope.custody),
              "--filesystem", str(HOME_FILESYSTEM), "--minimum-free-bytes",
              str(quote["protected_raw_floor_bytes"] + 128 * capacity.MIB)],
             check=True, timeout=275,
         )
 
 
-def restore(revision, tool, cloud, source, bootstrap):
+def restore(scope, revision, tool, cloud, source, bootstrap):
     uid, gid = pwd.getpwnam("sol").pw_uid, grp.getgrnam("horizon").gr_gid
-    target = STAGING / Path(bootstrap["name"]).name
+    target = scope.staging / Path(bootstrap["name"]).name
     with LOCK.open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        if CUSTODY.exists():
-            private_directory(STAGING, uid, gid)
-            booking_path = max(capacity.NEXT_INPUT.glob("BOOTSTRAP_BOOKING_*.json"))
+        if scope.custody.exists():
+            private_directory(scope.staging, uid, gid)
+            private_directory(scope.state, 0, 0)
+            booking_path = max(scope.state.glob("BOOTSTRAP_BOOKING_*.json"))
             pin, booking = document(booking_path)
             need(booking["source"] == source and booking["restorer"] == tool
                  and booking["archive"] == bootstrap and booking["target"] == str(target),
                  "unrelated epoch 166 bootstrap booking")
-            result = accepted(pin, booking["unit"], target, bootstrap, uid)
+            result = accepted(scope, pin, booking["unit"], target, bootstrap, uid)
         else:
-            quote = capacity.projection()
+            quote = scope.pricing.projection()
             remaining_time = deadline(quote) - time.time()
             print(json.dumps(dict(fleet=quote["fleet"], margins=quote["bootstrap"]["margin"],
                                   seconds_until_observer=remaining_time)), flush=True)
             need(quote["source"] == source and quote["bootstrap"]["fits"],
                  "epoch 166 bootstrap does not fit the live resources")
             need(remaining_time > 345, "epoch 166 bootstrap does not fit the live window")
-            if not STAGING.exists():
-                STAGING.mkdir(mode=0o700)
-                os.chown(STAGING, uid, gid)
-            private_directory(STAGING, uid, gid)
-            contents = set(STAGING.iterdir())
+            scope.state.mkdir(mode=0o700, exist_ok=True)
+            private_directory(scope.state, 0, 0)
+            if not scope.staging.exists():
+                scope.staging.mkdir(mode=0o700)
+                os.chown(scope.staging, uid, gid)
+            private_directory(scope.staging, uid, gid)
+            contents = set(scope.staging.iterdir())
             need(contents <= {target} and (not contents or target.is_file() and not target.is_symlink()),
                  "epoch 166 bootstrap staging has unrelated contents")
             stamp = time.time_ns()
             unit = f"horizon-166-generation-input-{stamp}.service"
-            booking = save(capacity.NEXT_INPUT / f"BOOTSTRAP_BOOKING_{stamp}.json", dict(
+            booking = save(scope.state / f"BOOTSTRAP_BOOKING_{stamp}.json", dict(
                 source=source, revision=revision, restorer=tool, cloud=CLOUD_ROUTE, unit=unit,
                 archive=bootstrap, target=str(target), quote=quote, exclusive_lock_through_exit=True,
             ))
             print(json.dumps(dict(booking=booking, margins=quote["bootstrap"]["margin"])), flush=True)
-            fetch(bootstrap, cloud, quote, unit, target, uid, gid)
-            result = accepted(booking, unit, target, bootstrap, uid)
-        return save(COMPLETED, result)
+            fetch(scope, bootstrap, cloud, quote, unit, target, uid, gid)
+            result = accepted(scope, booking, unit, target, bootstrap, uid)
+        return save(scope.state / "BOOTSTRAP_RESTORED.json", result)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("check", "restore"))
+    parser.add_argument("action", choices=("check", "quote", "restore"))
+    parser.add_argument("--bootstrap-slot", type=int, choices=SCOPES, default=capacity.BOOT)
     action = parser.parse_args().action
     need(os.geteuid() == 0 and __debug__, "use the epoch 166 checkpoint operator")
     os.umask(0o077)
-    revision, tool, cloud = checked_operator()
-    source, _, bootstrap = capacity.checked_source()
-    result = (restore(revision, tool, cloud, source, bootstrap) if action == "restore" else
-              dict(source=source, revision=revision, restorer=tool, generation=bootstrap["generation"],
-                   size=bootstrap["size"], staged_archive=str(STAGING / Path(bootstrap["name"]).name)))
+    scope = SCOPES[args.bootstrap_slot]
+    revision, tool, cloud = checked_operator(scope)
+    source, _, bootstrap = scope.pricing.checked_source()
+    if action == "restore":
+        result = restore(scope, revision, tool, cloud, source, bootstrap)
+    elif action == "quote":
+        result = scope.pricing.projection()
+    else:
+        result = dict(source=source, revision=revision, restorer=tool, generation=bootstrap["generation"],
+                      size=bootstrap["size"], staged_archive=str(scope.staging / Path(bootstrap["name"]).name))
     print(json.dumps(result, sort_keys=True), flush=True)
 
 
