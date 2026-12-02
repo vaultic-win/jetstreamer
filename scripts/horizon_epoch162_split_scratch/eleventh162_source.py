@@ -66,7 +66,7 @@ class CheckpointInterval:
 
 
 def replay_name(interval_name):
-    date = "20261202" if interval_name in ("twentyeighth", "twentyninth", "thirtieth") else "20261130"
+    date = "20261202" if interval_name in ("twentyeighth", "twentyninth", "thirtieth", "thirtyfirst") else "20261130"
     return f"epoch162-{interval_name}-replay-{date}-v1"
 
 
@@ -157,6 +157,11 @@ def verified_inputs(interval=ELEVENTH):
 
 def bind_previous(interval):
     pair = verified_inputs(interval)
+    completion = predecessor_closure(interval, read(pair["bootstrap_witness"]))
+    return dict(pair, **{f"{interval.previous}_closure": completion})
+
+
+def predecessor_closure(interval, bootstrap):
     completion = reference(interval.predecessor / "split-v1/TERMINAL.json")
     closed = read(completion)
     held = read(interval.held)
@@ -164,7 +169,6 @@ def bind_previous(interval):
     archive = closed["archive"]
     manifest = archive["typed_manifest"]
     terminal = manifest["terminal"]
-    bootstrap = read(pair["bootstrap_witness"])
     need(closed["private_checkpoint_matched"] and not closed["canonical_writes"]
          and not closed["complete_epoch"] and not closed["resource_credit_bytes"]
          and not closed["whole_archive_playback"] and not grant["canonical_publication_authorized"]
@@ -202,7 +206,7 @@ def bind_previous(interval):
              and not status["Job"] and not status.get("ControlGroup")
              and status.get("ControlPID","0") == status.get("MainPID","0") == "0"
              and not (Path("/sys/fs/cgroup/system.slice") / unit).exists(), "predecessor guard or worker still holds custody")
-    return dict(pair, **{f"{interval.previous}_closure": completion})
+    return completion
 
 
 def bind_tenth():
