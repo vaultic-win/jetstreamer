@@ -118,11 +118,13 @@ from the same filesystem observation. Publish the document rendered from the ser
   and publication allowance to estimate both progress and landing while playback counters
   are unavailable. Recompute at each check-in, keep estimated progress below completion,
   and reestimate any elapsed landing allowance. Use observed counters when they become available.
-  Use the documented baseline when the lane has no usable rate or comparable run. Show the
-  basis for the estimate. Use the same estimate for the lane card and forecast, with
-  its basis on the card and arrival rail. When a tracked epoch's forecast is missing or
-  its estimated landing time has elapsed, recalculate from the best available evidence.
-  Between invocations, use retained coverage and time accounting from its forecast record.
+  Use the documented baseline when the lane has no usable rate or comparable run.
+  Show the same estimated progress and landing time, with their bases, on the lane
+  card and arrival rail. Every arrival forecast shows a progress estimate, including
+  forecasts without calibrated coverage. When a tracked epoch's forecast is missing
+  or its estimated landing time has elapsed, recalculate from the best available
+  evidence. Between invocations, use retained coverage and time accounting from its
+  forecast record.
   Keep the estimate separate from the evidence for the badge. When the current slot is missing,
   estimate the position within the admitted replay bounds from the observed phase start and
   expected duration. Use the bootstrap position when phase timing is unavailable, and omit the

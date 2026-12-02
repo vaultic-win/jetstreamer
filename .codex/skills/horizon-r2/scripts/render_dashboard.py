@@ -137,23 +137,32 @@ def phase_bar(lane, name, sample):
             f'<progress {attrs}></progress></div>')
 
 
-def epoch_progress_track(lane, sample):
+def overall_progress(lane, sample):
     phases = measured_phases(lane)
     if phases:
         total_weight = sum(weight for _, _, weight in phases)
-        scaled = rounded_tenths(weighted_fraction(phases))
         replay_share, verification_share = (f"{weight / total_weight:.2%}" for _, _, weight in phases)
         description = f"Calibrated weights {replay_share} replay and {verification_share} verification"
-        if lane["epoch_progress"].get("checkpoint_based") is True:
-            description += " · Includes private checkpoint slots. Full archive replay may repeat this work."
+        fraction = weighted_fraction(phases)
     else:
         replay, replay_basis = estimate_phase(lane, "replay", sample)
         verification, verification_basis = estimate_phase(lane, "verification", sample)
-        scaled = rounded_tenths((9 * replay + verification) / 10)
+        fraction = (9 * replay + verification) / 10
         description = f"Rough estimate using 90% replay and 10% verification. {replay_basis}. {verification_basis}."
+    if (lane.get("epoch_progress") or {}).get("checkpoint_based") is True:
+        description += " · Includes private checkpoint slots. Full archive replay may repeat this work."
+    return fraction, description
+
+
+def overall_percent(fraction):
     # The verified landing count comes from the ready-pair inventory.
-    percent = "≈" + progress_percent(min(scaled, 999), 1000)
-    return (f'<div class="lane-track" title="{description}"><span>Epoch progress</span><span>{percent}</span></div>'
+    return "≈" + progress_percent(min(rounded_tenths(fraction), 999), 1000)
+
+
+def epoch_progress_track(lane, sample):
+    fraction, basis = overall_progress(lane, sample)
+    return (f'<div class="lane-track" title="{escape(basis)}">'
+            f'<span>Epoch progress</span><span>{overall_percent(fraction)}</span></div>'
             f'<div class="phase-meters">{phase_bar(lane, "replay", sample)}{phase_bar(lane, "verification", sample)}</div>')
 
 
@@ -365,10 +374,7 @@ def lane_eta(lane, sample, forecast=None):
         landing = stamp(forecast["eta"])
         if landing > sample:
             return landing, forecast.get("eta_basis") or "Accepted estimate to verified archive landing"
-    replay, _ = estimate_phase(lane, "replay", sample)
-    verification, _ = estimate_phase(lane, "verification", sample)
-    phases = measured_phases(lane)
-    fraction = weighted_fraction(phases) if phases else (9 * replay + verification) / 10
+    fraction, _ = overall_progress(lane, sample)
     age = lane.get("lane_occupied_seconds")
     baseline = (lane.get("epoch_progress") or {}).get("typical_total_seconds")
     if type(age) is int and age > 0 and fraction >= Fraction(1, 20):
@@ -481,19 +487,17 @@ def forecast_rail(records, sample):
 
     entries = [(rec["epoch"], stamp(rec["eta"])) for rec in records]
     bases = {rec["epoch"]: rec["eta_basis"] for rec in records if rec.get("eta_basis")}
-    notes = {}
+    progress = {}
     attention = []
     for rec in records:
-        phases = measured_phases(rec)
-        if phases:
-            percent = progress_percent(rounded_tenths(weighted_fraction(phases)), 1000)
-            epoch = rec["epoch"]
-            notes[epoch] = f"≈{percent} overall"
-            if rec["epoch_progress"].get("checkpoint_based") is True:
-                notes[epoch] += " (checkpoint estimate)"
-            warning = pace_warning(rec)
-            if warning:
-                attention.append(f'<p class="lane-attention">Epoch {epoch} · {notes[epoch]} · {escape(warning)}</p>')
+        epoch = rec["epoch"]
+        fraction, basis = overall_progress(rec, sample)
+        note = f"{overall_percent(fraction)} overall"
+        if (rec.get("epoch_progress") or {}).get("checkpoint_based") is True:
+            note += " (checkpoint estimate)"
+        progress[epoch] = f'<span class="point-total" title="{escape(basis)}">{note}</span>'
+        if warning := pace_warning(rec):
+            attention.append(f'<p class="lane-attention">Epoch {epoch} · {note} · {escape(warning)}</p>')
     days = plot_window((entries[-1][1] - sample).total_seconds())
     span = days * 86400
     ticks = []
@@ -518,7 +522,7 @@ def forecast_rail(records, sample):
                    if index + 1 < len(groups) else 100)
         labels = [f"Epoch {epoch}" for _, epoch, _, _ in group]
         rows = [f'<span class="point{tone}"><b>Epoch {epoch}</b><span>{detail}</span></span>'
-                + (f'<span class="point-total">{notes[epoch]}</span>' if epoch in notes else "")
+                + progress[epoch]
                 + (f'<span class="point-total">{escape(bases[epoch])}</span>' if epoch in bases else "")
                 for _, epoch, detail, tone in group]
         target, disclosure = chart_marker("tick-target", f"forecast-{index}", labels,
@@ -683,7 +687,7 @@ def render(data):
         epoch = lane["epoch"]
         forecast = forecasts.get(epoch, {})
         landing, basis = lane_eta(lane, sample, forecast)
-        forecasts[epoch] = forecast | {"epoch": epoch, "eta": landing.isoformat(), "eta_basis": basis}
+        forecasts[epoch] = lane | {"eta": landing.isoformat(), "eta_basis": basis}
         status = lane_status(lane)
         verifying = "verification_delta" in lane
         executing = lane.get("executing_replay", status[0] == "Progressing" and not verifying)
