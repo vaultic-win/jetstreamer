@@ -371,6 +371,19 @@ def local_poh_progress(epoch, header, lines):
     return counters[-1], total, max(0, counters[-1] - counters[0])
 
 
+def local_playback_started(epoch, lines):
+    start, end = epoch * 432_000, (epoch + 1) * 432_000 - 1
+    terminal = f"CANONICAL TERMINAL OK: expected slot={end} blockhash=".encode()
+    pipeline = f" horizon pipeline: epoch {epoch} (slots {start}..={end}) with ".encode()
+    terminal_verified = False
+    for line in lines:
+        if line.startswith(terminal):
+            terminal_verified = True
+        if terminal_verified and pipeline in line:
+            return True
+    return False
+
+
 def live_readback(active, eta):
     if active["phase"] != "upload-readback" or active.get("live") is not True:
         return None
@@ -408,7 +421,8 @@ def live_readback(active, eta):
     if not marks:
         now = datetime.now(UTC)
         poh = local_poh_progress(epoch, header, lines)
-        progress = None if poh else local_archive_progress(launch, process)
+        playback = not poh and local_playback_started(epoch, lines)
+        progress = None if poh or playback else local_archive_progress(launch, process)
         if live_owner(launch) is None:
             return None
         if poh:
@@ -417,6 +431,10 @@ def live_readback(active, eta):
             row = verification_lane(epoch, "Local PoH verification", replay_end,
                                     None, None, delta if fresh else 0, launch, now, eta)
             row.update(completed_slots=done, total_slots=total)
+        elif playback:
+            row = verification_lane(epoch, "Local archive playback", replay_end, None, None, 0,
+                                    launch, now, eta)
+            row["attention"] = "Local PoH complete. Awaiting a playback counter."
         else:
             label = "Local archive verification" if progress else "Archive delivery"
             row = verification_lane(epoch, label, replay_end, *(progress or (None, None, 0)),

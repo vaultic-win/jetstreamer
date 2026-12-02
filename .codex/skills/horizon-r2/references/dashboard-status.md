@@ -105,8 +105,9 @@ from the same filesystem observation. Publish the document rendered from the ser
   sample. When there is no measured range landing rate, estimate the range finish using the
   72-hour per-epoch baseline and the replay-lane target. Label the resulting planning rate.
   Show **Epoch progress** as a headline number. Under it, show two labeled progress bars,
-  **Replay** and **Verification**, each with its own measured percentage. Each bar uses
-  that phase’s own completed units and total. An evidenced unstarted phase reads 0%.
+  **Replay** and **Verification**. Each bar uses that phase’s own completed units and
+  total when available. Always show a labeled best estimate when a measured percentage
+  is unavailable. An evidenced unstarted phase reads 0%.
   When whole-epoch replay coverage is unavailable, show a measured bounded replay as
   **Replay interval**. Use its admitted slot bounds and sampled slot for the bar. Keep this
   interval fraction separate from the whole-epoch estimate. Display the measured bars even
@@ -120,8 +121,13 @@ from the same filesystem observation. Publish the document rendered from the ser
   approximation from the best phase counters, latest recorded slot or admitted replay start
   and a documented weighting assumption. A replay-start estimate uses the bootstrap position
   and does not establish that earlier slots have been replayed for the archive. With no usable
-  phase evidence, show a labeled zero-credit estimate. The shared renderer defaults to 90%
-  replay and 10% verification. Its rough ETA
+  phase evidence, show a labeled zero-credit estimate. Use current verification substage
+  counters and credit completed checks even during a handoff with no live counter.
+  The shared renderer defaults to 90% replay and 10% verification. For ordinary archive
+  delivery it gives equal provisional weight to the local archive byte check, local PoH
+  and decode checks, authenticated R2 readback, and public playback. Use that fallback
+  for a stage only when its prerequisites are evidenced in the delivery route.
+  Keep measured counters visible in their actual units. The renderer's rough ETA
   extrapolates recorded occupancy when enough progress is visible and otherwise uses a
   72-hour planning baseline. These defaults are estimates for the Gent display. Update them
   from comparable evidence when available and keep canonical landing and active replay counts

@@ -123,6 +123,30 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.assertIsNone(DASHBOARD.local_poh_progress(258, header, lines + [b"  slot frames visited: 432,000"]))
         self.assertEqual(DASHBOARD.local_poh_progress(258, header, lines[::-1]), (45_494, 432_000, 0))
 
+    def test_delivery_estimates_keep_completed_checks_visible_between_counters(self):
+        lane = {"epoch": 258, "work": "Local PoH verification", "state": "Progressing",
+                "slot": 111_887_999, "verification_delta": 100,
+                "completed_slots": 216_000, "total_slots": 432_000}
+        html = RENDERER.lane_card(lane, self.sample)
+        self.assertIn("<span>Verification</span><span>≈37.5%</span>", html)
+        self.assertIn("<span>Epoch progress</span><span>≈93.8%</span>", html)
+        self.assertIn("216,000 of 432,000 slots", html)
+        self.assertIn('class="state progressing">Progressing', html)
+
+        lane.update(work="Public playback", verification_delta=0,
+                    completed_slots=None, total_slots=None)
+        html = RENDERER.lane_card(lane, self.sample)
+        self.assertIn("<span>Verification</span><span>≈75%</span>", html)
+        self.assertIn('class="state stalled">Stalled', html)
+        self.assertGreater(RENDERER.lane_eta(lane, self.sample)[0], self.sample)
+
+    def test_local_playback_requires_the_epoch_and_prior_terminal_proof(self):
+        terminal = b"CANONICAL TERMINAL OK: expected slot=111887999 blockhash=abc"
+        start = b"[UTC INFO horizon_pipeline] horizon pipeline: epoch 258 (slots 111456000..=111887999) with 8 threads"
+        self.assertTrue(DASHBOARD.local_playback_started(258, [terminal, start]))
+        self.assertFalse(DASHBOARD.local_playback_started(257, [terminal, start]))
+        self.assertFalse(DASHBOARD.local_playback_started(258, [start, terminal]))
+
     def test_replaced_owner_stale_sample_and_unmatched_readback_do_not_supply_eta(self):
         for owner, etag, authenticated in (
                 (dict(self.producer, InvocationID="b" * 32), '"abc"', True),

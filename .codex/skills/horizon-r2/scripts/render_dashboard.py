@@ -172,10 +172,23 @@ def estimate_phase(lane, name):
             first = lane["epoch"] * 432_000
             done = min(max(slot - first + 1, 0), 432_000)
             return Fraction(done, 432_000), basis
-    if name == "verification" and lane.get("work") in ("R2 readback", "Public playback"):
-        done, total = lane.get("completed_bytes"), lane.get("total_bytes")
-        if type(done) is int and type(total) is int and 0 <= done <= total and total > 0:
-            return Fraction(done, 2 * total), "Current byte check estimated as half of verification"
+    if name == "verification":
+        # Approximate the delivery checks as four equal parts until calibrated
+        # coverage is supplied. A completed readback does not measure playback.
+        stages = {
+            "Local archive verification": (0, "bytes"),
+            "Local PoH verification": (1, "slots"),
+            "Local archive playback": (2, "slots"),
+            "R2 readback": (2, "bytes"),
+            "Public playback": (3, "slots"),
+        }
+        if stage := stages.get(lane.get("work")):
+            prior, units = stage
+            done, total = lane.get(f"completed_{units}"), lane.get(f"total_{units}")
+            current = (Fraction(done, total)
+                       if type(done) is int and type(total) is int and 0 <= done <= total and total > 0
+                       else Fraction(0))
+            return (prior + current) / 4, "Verification estimated from four equally weighted delivery checks"
     return Fraction(0), f"Zero credit assumed for {name} without coverage evidence"
 
 
@@ -183,14 +196,14 @@ def phase_progress_row(lane):
     if lane["work"] == "Full epoch replay" and phase_record(lane, "replay"):
         return ""
     label = {"Interval replay": "Interval progress", "Full epoch replay": "Replay progress"}.get(lane["work"], "Phase progress")
-    if lane.get("work") == "Local PoH verification":
+    if lane.get("work") in ("Local PoH verification", "Public playback") and "completed_slots" in lane:
         label = "Verified slots"
         done, span = lane.get("completed_slots"), lane.get("total_slots")
         if type(done) is not int or type(span) is not int or not 0 <= done <= span or span <= 0:
             return ""
         description, percent = f"{done:,} of {span:,} slots", progress_percent(done, span)
     elif "completed_bytes" in lane or "total_bytes" in lane:
-        label = "Byte progress"
+        label = "Readback verified" if lane.get("work") == "Public playback" else "Byte progress"
         done, span = lane.get("completed_bytes"), lane.get("total_bytes")
         if type(done) is int and type(span) is int and 0 <= done <= span and span > 0:
             description, percent = f"{done:,} of {span:,} bytes", progress_percent(done, span)
