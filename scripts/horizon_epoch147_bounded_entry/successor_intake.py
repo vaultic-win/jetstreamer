@@ -84,6 +84,22 @@ def quote(packet, boot, api):
                         owner_check=require_owner, intake=intake)
 
 
+def prefix_quote(packet):
+    published()
+
+    def require_closed(roster, _):
+        need(roster["production147_accounting"]["owner"] is None
+             and not any(row["epoch"] == 147 for row in roster["base_169"]["native"]["observed_actors"]),
+             "epoch 147 still has a live roster owner")
+
+    intake = shared.Intake("second-hourly-prefix", inputs.BOOT, inputs.PREVIEW, PACKET,
+                           reference(SOURCE), packet["predecessor_invocation"],
+                           cpu_micros=CPU, runtime_seconds=SECONDS)
+    booking, roster = shared.quote(shared.adapter(), 80 * MIB, 512 * MIB, CPU,
+                                   time_needed=SECONDS + 60, owner_check=require_closed, intake=intake)
+    return dict(quote=booking, roster=roster)
+
+
 def manager_exit(unit):
     raw = subprocess.check_output(["/usr/bin/journalctl", "-q", "--no-pager", "-o", "json", "_PID=1", "_UID=0",
                                    f"UNIT={unit}", f"MESSAGE_ID={inputs.DONE}"], text=True, timeout=15)
@@ -190,6 +206,9 @@ def main(action):
     packet = inputs.source()
     if action == "stage":
         return stage(packet)
+    if action == "prefix-quote":
+        # The native terminal controller owns the operation lock through reader exit.
+        return prefix_quote(packet)
     boot = read(packet["bootstrap_source"])
     api = shared.adapter()
     with api["LOCK"].open("rb") as lock:
@@ -205,7 +224,7 @@ def main(action):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("stage", "quote", "restore"))
+    parser.add_argument("action", choices=("stage", "quote", "restore", "prefix-quote"))
     args = parser.parse_args()
     need(os.geteuid() == 0 and __debug__, "use the exact intake owner")
     os.umask(0o022 if args.action == "stage" else 0o077)
