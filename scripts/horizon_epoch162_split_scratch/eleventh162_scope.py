@@ -68,8 +68,13 @@ def input_completion(api, action, source, phase, interval=ELEVENTH):
     return pin, done
 
 
+def predecessor_package(interval, interface):
+    version = 2 if Path(interface["path"]).name == "INTERFACE_54_V2.json" else 1
+    return interval.predecessor / f"operator-54-v{version}"
+
+
 def qualify_inputs(interval=ELEVENTH, interface=INTERFACE, sizes=SIZES):
-    prior_package = interval.predecessor / "operator-54-v1"
+    prior_package = predecessor_package(interval, interface)
     generations = (int(interval.bootstrap_generation), int(interval.terminal_generation))
     first = interval.boot + 1
     pair_pin = save_pair(interval.packet / "CHECKPOINT_PAIR_METADATA.json", bind_previous(interval))
@@ -135,7 +140,7 @@ def qualify_inputs(interval=ELEVENTH, interface=INTERFACE, sizes=SIZES):
 
 def stage_scope(inputs, interval=ELEVENTH, interface=INTERFACE):
     base = RT / replay_name(interval.name)
-    prior_package = interval.predecessor / "operator-54-v1"
+    prior_package = predecessor_package(interval, interface)
     unit = f"horizon-qualify-{base.name.removeprefix('epoch')}.service"
     alias = f"/run/horizon-162-{interval.name}-replay-v1"
     first = interval.boot + 1
