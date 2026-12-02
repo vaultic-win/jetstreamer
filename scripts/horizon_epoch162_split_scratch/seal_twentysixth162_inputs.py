@@ -38,21 +38,22 @@ def sources():
     return revision, interval
 
 
-def install(target, inherited, added, provenance):
+def install(target, inherited, added, provenance, *, state=STATE, previous="twentyfifth"):
     directory = Path(inherited["path"]).parent
     names = derive(directory, inherited["sha256"], {})
+    retired = {"SOURCE.json", f"{previous.upper()}_INPUT_SOURCE.json",
+               f"{previous}162_inputs.py", f"{previous}162_read.py"}
     members = {name: (directory / name, mode) for name, (_, mode) in names.items()
-               if name not in ("SOURCE.json", "TWENTYFIFTH_INPUT_SOURCE.json",
-                               "twentyfifth162_inputs.py", "twentyfifth162_read.py") and name not in added}
+               if name not in retired and name not in added}
     members.update({name: (path, 0o444) for name, path in added.items()})
-    stage = STATE / (target + "-source")
+    stage = state / (target + "-source")
     stage.mkdir(mode=0o700, exist_ok=True)
     need(stage.resolve() == stage and stage.stat().st_uid == 0 and not stage.stat().st_mode & 0o077,
          "unsafe input operator staging")
     metadata = stage / "SOURCE.json"
     persist(metadata, (json.dumps(dict(provenance, quarter_core_parent=inherited), sort_keys=True) + "\n").encode())
     members["SOURCE.json"] = metadata, 0o444
-    return seal(STATE / target, members, stage / "PLAN.json")
+    return seal(state / target, members, stage / "PLAN.json")
 
 
 def main():
