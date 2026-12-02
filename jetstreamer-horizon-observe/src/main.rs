@@ -155,6 +155,8 @@ struct Config {
     #[serde(default)]
     delivery265_claim: Option<delivery247_resource::DeliveryClaim>,
     #[serde(default)]
+    delivery271_claim: Option<delivery247_resource::DeliveryClaim>,
+    #[serde(default)]
     singleton_finalization_epochs: Vec<u64>,
 }
 
@@ -387,6 +389,7 @@ fn load_config(path: &Path) -> Result<(Config, String)> {
             || config.delivery258_claim.is_some()
             || config.delivery262_claim.is_some()
             || config.delivery265_claim.is_some()
+            || config.delivery271_claim.is_some()
             || config.delivery247_resource_only
             || config.singleton247_finalization
             || !config.singleton_finalization_epochs.is_empty(),
@@ -448,6 +451,7 @@ fn dispatch(path: &Path, check_config: bool) -> Result<Option<Value>> {
             "delivery258_claim":config.delivery258_claim,
             "delivery262_claim":config.delivery262_claim,
             "delivery265_claim":config.delivery265_claim,
+            "delivery271_claim":config.delivery271_claim,
             "singleton_finalization_epochs":singleton247_finalization::epochs(&config)?,
             "configuration_validated": true,
             "resource_observation_performed": false,
@@ -2077,6 +2081,7 @@ fn run(config: Config) -> Result<()> {
         (Current260, &config.delivery260_claim),
         (Current262, &config.delivery262_claim),
         (Epoch265, &config.delivery265_claim),
+        (Current271, &config.delivery271_claim),
     ] {
         if let Some(claim) = claim {
             delivery_resources.push(delivery247_resource::sample_ordinary(
@@ -2622,6 +2627,7 @@ mod tests {
             delivery258_claim: None,
             delivery262_claim: None,
             delivery265_claim: None,
+            delivery271_claim: None,
             singleton_finalization_epochs: vec![],
             epoch203_ram_auxiliary: Some(RamAuxiliaryConfig {
                 replay,

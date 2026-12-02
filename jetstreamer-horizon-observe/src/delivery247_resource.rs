@@ -27,6 +27,10 @@ const RECOVERY_UNIT258: &str = "horizon-upload-258-current-reader-v3.service";
 const RECOVERY_STATE258: &str = "/var/lib/jetstreamer/horizon258-current-reader-delivery-v3";
 const RECOVERY_PLAN258: &str = "/var/lib/jetstreamer/horizon258-current-reader-delivery-v3/reader-plan.json";
 const RECOVERY_PLAN_SHA258: &str = "6ddc53595219a8ccc3d9b965eae60085e5ecff173d27ed9ee7002d4ea7536486";
+const CURRENT_RECOVERY_UNIT258: &str = "horizon-upload-258-current-reader-v4.service";
+const CURRENT_RECOVERY_STATE258: &str = "/var/lib/jetstreamer/horizon258-current-reader-delivery-v4";
+const CURRENT_RECOVERY_PLAN258: &str = "/var/lib/jetstreamer/horizon258-current-reader-35844779b-qualification-v1/reader-plan.json";
+const CURRENT_RECOVERY_PLAN_SHA258: &str = "cc205c41f9a8243473a51d3f551828b4fa4b916b12d6d20a3a2652bf7a0500b6";
 const RECOVERY_ETAG258: &str = "1467fcde078a2fa23a59b5b362132adf-2835";
 const RECOVERY_BYTES258: &str = "190188440881";
 const UNIT260: &str = "horizon-upload-260-current-reader-v1.service";
@@ -37,6 +41,11 @@ const UNIT262: &str = "horizon-upload-262-current-reader-v1.service";
 const RETRY_UNIT262: &str = "horizon-upload-262-current-reader-v2.service";
 const RETRY_STATE262: &str = "/var/lib/jetstreamer/horizon262-current-reader-delivery-v2";
 const STATE262: &str = "/var/lib/jetstreamer/horizon262-current-reader-delivery-v1";
+const UNIT271: &str = "horizon-upload-271-current-reader-v1.service";
+const STATE271: &str = "/var/lib/jetstreamer/horizon271-current-reader-delivery-v1";
+const PLAN271: &str = "/var/lib/jetstreamer/horizon271-current-reader-plan-v1/reader-plan.json";
+const HANDOFF271: &str = "/var/lib/jetstreamer/horizon271-current-reader-plan-v1/preparation.json";
+const ARCHIVE271: &str = "/home/ubuntu/.jetstreamer-private/qualification-271-v1814-tail-v3/output/epoch-271.jet";
 
 const IID: &str = "69218e2e0924497ea595a1227a6c31db";
 const PID: u32 = 1439838;
@@ -63,11 +72,12 @@ impl Owner<'_> {
             UNIT251 => "251-251",
             staged::CURRENT252_UNIT => "252-252",
             staged::CURRENT257_UNIT | staged::RETRY257_UNIT => "257-257",
-            UNIT258 | RETRY_UNIT258 | RECOVERY_UNIT258 => "258-258",
+            UNIT258 | RETRY_UNIT258 | RECOVERY_UNIT258 | CURRENT_RECOVERY_UNIT258 => "258-258",
             staged::CURRENT261_UNIT => "261-261",
             UNIT260 => "260-260",
             UNIT262 | RETRY_UNIT262 => "262-262",
             UNIT265 | RETRY265 | STAGED265 => "265-265",
+            UNIT271 => "271-271",
             _ => "247-247",
         }
     }
@@ -184,6 +194,7 @@ pub(super) fn validate(c: &Config) -> Result<()> {
         (Current260, &c.delivery260_claim),
         (Current262, &c.delivery262_claim),
         (Epoch265, &c.delivery265_claim),
+        (Current271, &c.delivery271_claim),
     ] {
         let Some(claim) = claim else { continue };
         let unit = epoch.select(claim)?.unit();
@@ -549,6 +560,7 @@ pub(super) enum OrdinaryEpoch {
     Current258,
     Retry258,
     Recovery258,
+    CurrentRecovery258,
     Current261,
     Current260,
     Current262,
@@ -556,6 +568,7 @@ pub(super) enum OrdinaryEpoch {
     Epoch265,
     Retry265,
     Staged265,
+    Current271,
 }
 impl OrdinaryEpoch {
     fn number(self) -> u64 {
@@ -569,11 +582,12 @@ impl OrdinaryEpoch {
             Self::Epoch251 => 251,
             Self::Current252 => 252,
             Self::Current257 | Self::Retry257 => 257,
-            Self::Current258 | Self::Retry258 | Self::Recovery258 => 258,
+            Self::Current258 | Self::Retry258 | Self::Recovery258 | Self::CurrentRecovery258 => 258,
             Self::Current260 => 260,
             Self::Current261 => 261,
             Self::Current262 | Self::Retry262 => 262,
             Self::Epoch265 | Self::Retry265 | Self::Staged265 => 265,
+            Self::Current271 => 271,
         }
     }
     fn unit(self) -> &'static str {
@@ -596,6 +610,7 @@ impl OrdinaryEpoch {
             Self::Current258 => UNIT258,
             Self::Retry258 => RETRY_UNIT258,
             Self::Recovery258 => RECOVERY_UNIT258,
+            Self::CurrentRecovery258 => CURRENT_RECOVERY_UNIT258,
             Self::Current261 => staged::CURRENT261_UNIT,
             Self::Current260 => UNIT260,
             Self::Current262 => UNIT262,
@@ -603,12 +618,14 @@ impl OrdinaryEpoch {
             Self::Epoch265 => UNIT265,
             Self::Retry265 => RETRY265,
             Self::Staged265 => STAGED265,
+            Self::Current271 => UNIT271,
         }
     }
     fn image(self) -> (&'static str, &'static str) {
         match self {
-            Self::Current226 | Self::Staged226 | Self::Current258 | Self::Retry258 | Self::Recovery258 | Self::Current260
-            | Self::Current262 | Self::Retry262 => (IMAGE226, SHA226),
+            Self::Current226 | Self::Staged226 | Self::Current258 | Self::Retry258
+            | Self::Recovery258 | Self::CurrentRecovery258 | Self::Current260
+            | Self::Current262 | Self::Retry262 | Self::Current271 => (IMAGE226, SHA226),
             Self::Current252 => (staged::CURRENT252_IMAGE, staged::CURRENT252_IMAGE_SHA),
             Self::Current257 | Self::Retry257 | Self::Current261 => {
                 (staged::CURRENT257_IMAGE, staged::CURRENT257_IMAGE_SHA)
@@ -624,7 +641,7 @@ impl OrdinaryEpoch {
     }
     fn fixed_digest(self) -> Option<&'static str> {
         Some(match self {
-            Self::Current226 | Self::Staged226 => return None,
+            Self::Current226 | Self::Staged226 | Self::Current271 => return None,
             Self::Epoch211 => "ce03172902f1108c996e0ac9e9ac90df9180ef8ba49440a3c428d177a7945da2",
             Self::Staged211 => "d8217282aa7e280568082309a6881fb0a22040156f17524637e2737cf0e9245c",
             Self::Staged211Retry => PUBLISHED211_PLAN_SHA,
@@ -640,6 +657,7 @@ impl OrdinaryEpoch {
             Self::Current258 => PLAN_SHA258,
             Self::Retry258 => RETRY_PLAN_SHA258,
             Self::Recovery258 => RECOVERY_PLAN_SHA258,
+            Self::CurrentRecovery258 => CURRENT_RECOVERY_PLAN_SHA258,
             Self::Current261 => "e0b08c8ffdd57dba7d3e24cb4bb24990aae95d88d9ec2e577a4962899c5736f1",
             Self::Current260 => PLAN_SHA260,
             Self::Current262 | Self::Retry262 => "a8718fb62b04f6d2f13b3bbccfb99be7b48fe607c0d273cb8014fbbdc0ce4efe",
@@ -661,6 +679,7 @@ impl OrdinaryEpoch {
             (Self::Current257, Some(staged::RETRY257_UNIT)) => Ok(Self::Retry257),
             (Self::Current258, Some(RETRY_UNIT258)) => Ok(Self::Retry258),
             (Self::Current258, Some(RECOVERY_UNIT258)) => Ok(Self::Recovery258),
+            (Self::Current258, Some(CURRENT_RECOVERY_UNIT258)) => Ok(Self::CurrentRecovery258),
             (Self::Current262, Some(RETRY_UNIT262)) => Ok(Self::Retry262),
             (Self::Epoch265, Some(RETRY265)) => Ok(Self::Retry265),
             (Self::Epoch265, Some(STAGED265)) => Ok(Self::Staged265),
@@ -677,10 +696,12 @@ impl OrdinaryEpoch {
             Self::Current258 => Path::new(STATE258).join("pipeline-claim.json"),
             Self::Retry258 => Path::new(RETRY_STATE258).join("pipeline-claim.json"),
             Self::Recovery258 => Path::new(RECOVERY_STATE258).join("pipeline-claim.json"),
+            Self::CurrentRecovery258 => Path::new(CURRENT_RECOVERY_STATE258).join("pipeline-claim.json"),
             Self::Current261 => Path::new(staged::CURRENT261_DIRECTORY).join("pipeline-claim.json"),
             Self::Current260 => Path::new(STATE260).join("pipeline-claim.json"),
             Self::Current262 => Path::new(STATE262).join("pipeline-claim.json"),
             Self::Retry262 => Path::new(RETRY_STATE262).join("pipeline-claim.json"),
+            Self::Current271 => Path::new(STATE271).join("pipeline-claim.json"),
             _ => Path::new("/home/ubuntu/.codex/diagnostics")
                 .join(self.unit().trim_end_matches(".service"))
                 .join("pipeline-claim.json"),
@@ -689,6 +710,13 @@ impl OrdinaryEpoch {
     fn argv_for_plan(self, plan_sha: &str) -> Vec<String> {
         let epoch = self.number();
         let (source, receipts, plan) = match self {
+            Self::Current271 => {
+                return [
+                    IMAGE226, "sync", &format!("{STATE271}/view"), "--epochs", "271-271",
+                    "--concurrency", "1", "--receipt-directory", &format!("{STATE271}/receipts"),
+                    "--current-reader-plan", PLAN271, "--current-reader-plan-sha256", plan_sha,
+                ].map(str::to_owned).to_vec();
+            }
             Self::Staged226 => return staged226::arguments(IMAGE226, plan_sha),
             Self::Current226 => {
                 return [
@@ -711,7 +739,8 @@ impl OrdinaryEpoch {
                 .collect();
             }
             Self::Current252 | Self::Current257 | Self::Retry257 | Self::Current261
-            | Self::Current258 | Self::Retry258 | Self::Recovery258 | Self::Current260 | Self::Current262 | Self::Retry262 => {
+            | Self::Current258 | Self::Retry258 | Self::Recovery258 | Self::CurrentRecovery258
+            | Self::Current260 | Self::Current262 | Self::Retry262 => {
                 let (source, receipts, plan) = match self {
                     Self::Current252 => (
                         "/home/ubuntu/.jetstreamer-private/qualification-252-regional-singleton-v1/output",
@@ -742,6 +771,11 @@ impl OrdinaryEpoch {
                         "/home/ubuntu/.jetstreamer-private/qualification-258-singleton-v1/output",
                         "/var/lib/jetstreamer/horizon258-current-reader-delivery-v3/receipts",
                         RECOVERY_PLAN258,
+                    ),
+                    Self::CurrentRecovery258 => (
+                        "/home/ubuntu/.jetstreamer-private/qualification-258-singleton-v1/output",
+                        concat!("/var/lib/jetstreamer/horizon258-current-reader-delivery-v4", "/receipts"),
+                        CURRENT_RECOVERY_PLAN258,
                     ),
                     Self::Current262 => (
                         "/home/ubuntu/.jetstreamer-private/qualification-262-singleton-v1/output",
@@ -783,7 +817,7 @@ impl OrdinaryEpoch {
                 .into_iter()
                 .map(str::to_owned)
                 .collect();
-                if matches!(self, Self::Recovery258) {
+                if matches!(self, Self::Recovery258 | Self::CurrentRecovery258) {
                     args.extend([
                         "--staged-archive-etag",
                         RECOVERY_ETAG258,
@@ -940,10 +974,12 @@ impl DeliveryClaim {
                         | OrdinaryEpoch::Current258
                         | OrdinaryEpoch::Retry258
                         | OrdinaryEpoch::Recovery258
+                        | OrdinaryEpoch::CurrentRecovery258
                         | OrdinaryEpoch::Current261
                         | OrdinaryEpoch::Current260
                         | OrdinaryEpoch::Current262
                         | OrdinaryEpoch::Retry262
+                        | OrdinaryEpoch::Current271
                         | OrdinaryEpoch::Staged265
                 ) || (command.ends_with(" }") && command.matches("{ path=").count() == 1)),
             "ordinary delivery unexpected uploader command"
@@ -975,6 +1011,9 @@ impl DeliveryClaim {
         let claim: Value = serde_json::from_slice(&bytes)?;
         let actual = fs::read(format!("/proc/{}/cmdline", self.pid))?;
         let command = self.checked_process_command(epoch, &claim, &actual)?;
+        if matches!(epoch, OrdinaryEpoch::Current271) {
+            check_archive271(self.pid, &claim)?;
+        }
         let current = Command::new("/usr/bin/systemctl")
             .args(["show", epoch.unit(), "--property=ExecStart", "--value"])
             .output()?;
@@ -995,7 +1034,11 @@ impl DeliveryClaim {
         let plan_sha = match epoch.fixed_digest() {
             Some(digest) => digest.to_owned(),
             None => {
-                let plan = epoch.claim_path().with_file_name("reader-plan.json");
+                let plan = if matches!(epoch, OrdinaryEpoch::Current271) {
+                    PathBuf::from(PLAN271)
+                } else {
+                    epoch.claim_path().with_file_name("reader-plan.json")
+                };
                 let metadata = plan.symlink_metadata()?;
                 ensure!(
                     plan.canonicalize()? == plan
@@ -1004,9 +1047,9 @@ impl DeliveryClaim {
                         && metadata.gid() == 0
                         && metadata.nlink() == 1
                         && metadata.mode() & 0o222 == 0,
-                    "epoch 226 reader plan custody"
+                    "ordinary reader plan custody"
                 );
-                sha256(&read_bounded(&plan, 1 << 20, "epoch 226 reader plan")?)
+                sha256(&read_bounded(&plan, 1 << 20, "ordinary reader plan")?)
             }
         };
         let mut args = epoch.argv_for_plan(&plan_sha);
@@ -1024,6 +1067,38 @@ impl DeliveryClaim {
     }
 }
 
+fn check_archive271(pid: u32, claim: &Value) -> Result<()> {
+    let state = Path::new(STATE271);
+    let booking = fourth::read(&claim["evidence"][0], &state.join("booking.json"))?;
+    ensure!(
+        booking["schema"] == "foundation-epoch271-delivery-booking-v1"
+            && booking["epoch"] == 271 && booking["unit"] == UNIT271
+            && booking["staging_copy_required"] == false,
+        "epoch 271 archive delivery booking changed"
+    );
+    let plan = &booking["reader_plan"];
+    fourth::read(plan, Path::new(PLAN271))?;
+    let handoff = fourth::read(&booking["handoff"], Path::new(HANDOFF271))?;
+    let artifact = &handoff["candidate"];
+    let view = state.join("view/epoch-271.jet");
+    let process = PathBuf::from(format!("/proc/{pid}"));
+    let info = fs::symlink_metadata(process.join("root").join(view.strip_prefix("/")?))?;
+    let ctime_ns = i128::from(info.ctime()) * 1_000_000_000 + i128::from(info.ctime_nsec());
+    ensure!(
+        artifact["path"] == ARCHIVE271 && info.is_file() && info.nlink() == 1
+            && artifact["device"] == info.dev() && artifact["inode"] == info.ino()
+            && artifact["bytes"] == info.len()
+            && artifact["ctime_ns"].as_i64().map(i128::from) == Some(ctime_ns)
+            && fs::read_to_string(process.join("mountinfo"))?.lines().any(|line| {
+                let mut fields = line.split_whitespace().skip(4);
+                fields.next() == view.to_str()
+                    && fields.next().is_some_and(|flags| flags.split(',').any(|flag| flag == "ro"))
+            }),
+        "epoch 271 read-only archive observation changed"
+    );
+    Ok(())
+}
+
 pub(super) fn sample_ordinary(epoch: OrdinaryEpoch, claim: &DeliveryClaim, clock: u64) -> Value {
     let (image, sha) = epoch.image();
     let owner = Owner {
@@ -1039,8 +1114,9 @@ pub(super) fn sample_ordinary(epoch: OrdinaryEpoch, claim: &DeliveryClaim, clock
             OrdinaryEpoch::Current257 => staged::CURRENT257_MEMORY_CAP,
             OrdinaryEpoch::Retry257 => staged::RETRY257_MEMORY_CAP,
             OrdinaryEpoch::Current261 => staged::CURRENT261_MEMORY_CAP,
-            OrdinaryEpoch::Current258 | OrdinaryEpoch::Retry258 | OrdinaryEpoch::Recovery258 | OrdinaryEpoch::Current260 | OrdinaryEpoch::Current262
-            | OrdinaryEpoch::Retry262 => 64 << 30,
+            OrdinaryEpoch::Current258 | OrdinaryEpoch::Retry258 | OrdinaryEpoch::Recovery258
+            | OrdinaryEpoch::CurrentRecovery258 | OrdinaryEpoch::Current260 | OrdinaryEpoch::Current262
+            | OrdinaryEpoch::Retry262 | OrdinaryEpoch::Current271 => 64 << 30,
             _ => 10 << 30,
         },
     };
@@ -1096,6 +1172,30 @@ mod tests {
         assert!(claim.claim_command(epoch, &args, &payload).is_ok());
         let wrong_plan = epoch.argv_for_plan(&"d".repeat(64));
         assert!(claim.claim_command(epoch, &wrong_plan, &payload).is_err());
+    }
+
+    #[test]
+    fn epoch_271_delivery_binds_its_view_and_current_plan_without_a_staged_pin() {
+        let epoch = OrdinaryEpoch::Current271;
+        let plan = "a".repeat(64);
+        let args = epoch.argv_for_plan(&plan);
+        let claim = DeliveryClaim {
+            retry_unit: None,
+            invocation_id: "b".repeat(32),
+            pid: 17,
+            claim_sha256: "c".repeat(64),
+        };
+        let payload = json!({"epoch":271,"phase":"upload-readback","unit":UNIT271,
+            "invocation_id":claim.invocation_id,"evidence":[{},{}],
+            "expected_exec_start":format!("{{ path={IMAGE226} ; argv[]={0} ; ignore_errors=no ; start_time=test }}",args.join(" "))});
+        assert_eq!(Owner { unit: UNIT271, ..ORIGINAL }.range(), "271-271");
+        assert_eq!(args[2], format!("{STATE271}/view"));
+        assert_eq!(args[10], PLAN271);
+        assert!(claim.claim_command(epoch, &args, &payload).is_ok());
+        let mut wrong_view = args.clone();
+        wrong_view[2] = "/other/view".into();
+        assert!(claim.claim_command(epoch, &wrong_view, &payload).is_err());
+        assert!(claim.claim_command(epoch, &epoch.argv_for_plan(&"d".repeat(64)), &payload).is_err());
     }
 
     #[test]
@@ -1211,6 +1311,7 @@ mod tests {
             (OrdinaryEpoch::Current258, "258-258", STATE258),
             (OrdinaryEpoch::Retry258, "258-258", RETRY_STATE258),
             (OrdinaryEpoch::Recovery258, "258-258", RECOVERY_STATE258),
+            (OrdinaryEpoch::CurrentRecovery258, "258-258", CURRENT_RECOVERY_STATE258),
             (OrdinaryEpoch::Current261, "261-261", staged::CURRENT261_DIRECTORY),
             (OrdinaryEpoch::Current260, "260-260", STATE260),
             (OrdinaryEpoch::Current262, "262-262", STATE262),
@@ -1222,8 +1323,13 @@ mod tests {
             match epoch {
                 OrdinaryEpoch::Current258 => assert_eq!(args[10], PLAN258),
                 OrdinaryEpoch::Retry258 => assert_eq!(args[10], RETRY_PLAN258),
-                OrdinaryEpoch::Recovery258 => {
-                    assert_eq!(args[10], RECOVERY_PLAN258);
+                OrdinaryEpoch::Recovery258 | OrdinaryEpoch::CurrentRecovery258 => {
+                    let plan = if matches!(epoch, OrdinaryEpoch::CurrentRecovery258) {
+                        CURRENT_RECOVERY_PLAN258
+                    } else {
+                        RECOVERY_PLAN258
+                    };
+                    assert_eq!(args[10], plan);
                     assert_eq!(args[13..], ["--staged-archive-etag", RECOVERY_ETAG258,
                         "--staged-archive-bytes", RECOVERY_BYTES258]);
                 }
