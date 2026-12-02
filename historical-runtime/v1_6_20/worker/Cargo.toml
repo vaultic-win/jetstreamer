@@ -48,6 +48,7 @@ epoch229-hourly-window-98947808-capped = ["epoch229-hourly-window-98947808-trace
 # Extend the same retained-bootstrap replay to the next pinned hourly checkpoint.
 epoch229-hourly-window-98955115-retained = ["epoch229-hourly-window-98947808-capped"]
 epoch229-hourly-window-98962939-retained = ["epoch229-hourly-window-98955115-retained"]
+epoch229-hourly-window-98970796-retained = ["epoch229-hourly-window-98962939-retained"]
 # Private epoch 230 replay through its independently verified hourly root.
 epoch230-called-program-demotion = ["solana-program/epoch230-called-program-demotion"]
 # Repeat the later vote-boundary failure with the same activation-gated rule.
