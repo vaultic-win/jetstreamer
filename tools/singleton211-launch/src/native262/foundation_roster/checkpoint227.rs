@@ -69,7 +69,38 @@ pub const REPAIR: Scope = Scope {
     ..SUCCESSOR
 };
 
-pub const ROUTES: &[&Scope] = &[&PREDECESSOR, &SUCCESSOR, &REPAIR];
+pub const NEXT: Scope = Scope {
+    unit: "horizon-qualify-227-v1625-checkpoint-98111185-v1.service",
+    run_root: "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98111185-v1",
+    state: "/var/lib/jetstreamer/horizon227-checkpoint-98111185-production-v1",
+    launch_schema: "foundation-epoch227-checkpoint-98111185-launch-v1",
+    roster_schema: "foundation-epoch227-checkpoint-98111185-roster-v1",
+    quote_flag: "--checkpoint227-98111185-quote",
+    guard: "horizon-227-checkpoint-98111185-protective-v1",
+    guard_service: "horizon-227-checkpoint-98111185-protective-v1.service",
+    guard_timer: "horizon-227-checkpoint-98111185-protective-v1.timer",
+    guard_binary: "/var/lib/jetstreamer/horizon227-checkpoint-98111185-native-build-v1/guard",
+    controller: "qa-227-checkpoint-98111185-controller-v1.service",
+    last: 98_111_185,
+    accounts_hash: "9xe79aZqFEQHSMhPH6AGjxoPzmmCBvRPCmJ8vWUqKdhV",
+    blockhash: "6AWbGaBSDZngx78WNTxakdPvZyz66CJbt2CxtjkAGxNz",
+};
+
+impl Scope {
+    fn home_bytes(&self) -> u64 {
+        if self.unit == NEXT.unit {
+            (16 << 30) + (80 << 20)
+        } else {
+            HOME_BYTES
+        }
+    }
+
+    pub(super) fn disk(&self) -> u64 {
+        self.home_bytes() + EVIDENCE_BYTES
+    }
+}
+
+pub const ROUTES: &[&Scope] = &[&PREDECESSOR, &SUCCESSOR, &REPAIR, &NEXT];
 pub const FIRST: u64 = 98_063_465;
 pub(super) const QUOTE: &str = "epoch227_checkpoint_quote";
 
@@ -97,7 +128,6 @@ pub(super) const MEMORY: u64 = PRODUCER_MEMORY + GUARD_MEMORY + CONTROLLER_MEMOR
 const TMPFS: u64 = 112 << 30;
 const HOME_BYTES: u64 = (12 << 30) + (80 << 20);
 const EVIDENCE_BYTES: u64 = 16 << 20;
-pub(super) const DISK: u64 = HOME_BYTES + EVIDENCE_BYTES;
 const MINIMUM_FREE: u64 = 3_770_104_987_645;
 const BOOTSTRAP: u64 = FIRST - 1;
 const FIRST_ARCHIVE: u64 = 98_064_000;
@@ -308,11 +338,50 @@ fn read_successor_profile(route: &Scope, reference: &Bound) -> Result<(Value, Bo
     Ok((profile, verification_ref))
 }
 
+fn read_next_profile(reference: &Bound) -> Result<(Value, Bound)> {
+    ensure!(
+        reference.path == Path::new(NEXT.state).join("profile.json")
+            && reference.sha256 == "83efce099c58b20661f10b763ae00bbcfeda31c8dc42738191cdf83e9e1e27c3",
+        "epoch 227 next checkpoint profile differs from the qualified inputs"
+    );
+    let profile = reference.sealed()?;
+    let capability = binding(&profile["capability"])?.sealed()?;
+    let fixture = binding(&profile["startup_fixture"])?.sealed()?;
+    ensure!(
+        profile["schema"] == "foundation-epoch227-checkpoint-98111185-prepared-profile-v1"
+            && profile["unit"] == NEXT.unit
+            && profile["run_root"] == NEXT.run_root
+            && profile["terminal_slot"] == NEXT.last
+            && profile["maximum_root_physical_bytes"] == NEXT.home_bytes()
+            && profile["tmpfs_bytes"] == TMPFS
+            && profile["producer_uid_capability_verified"] == true
+            && profile["publication_authorized"] == false
+            && capability["terminal_slot"] == NEXT.last
+            && capability["terminal_blockhash"] == NEXT.blockhash
+            && capability["terminal_accounts_hash"] == NEXT.accounts_hash
+            && capability["worker_sha256"] == profile["worker"]["sha256"]
+            && fixture["guard"] == profile["guard"]
+            && fixture["fixture_drained"] == true
+            && fixture["readonly_input_count"] == 3
+            && fixture["actual_historical_worker_started"] == false,
+        "epoch 227 next checkpoint capability or qualified mount scope changed"
+    );
+    for field in ["node", "worker", "guard", "checkpoint_names", "runner", "issuer", "genesis"] {
+        binding(&profile[field])?.artifact()?;
+    }
+    let predecessor = verification::completed_predecessor(&binding(&profile["predecessor_launch"])?)?;
+    Ok((profile, predecessor))
+}
+
 pub(super) fn inputs(route: &Scope, profile: &Bound) -> Result<Value> {
     let (scope, predecessor) = if route.unit == PREDECESSOR.unit {
         (read_predecessor_profile(profile)?, None)
     } else {
-        let (scope, verification) = read_successor_profile(route, profile)?;
+        let (scope, verification) = if route.unit == NEXT.unit {
+            read_next_profile(profile)?
+        } else {
+            read_successor_profile(route, profile)?
+        };
         (scope, Some(verification))
     };
     let mut evidence = json!({
@@ -343,7 +412,7 @@ fn quote_evidence(route: &Scope, prepared: &Value, floor: u64) -> Result<Value> 
         "controller_cpu":CONTROLLER_CPU, "exclusive_online_cpus":units::parse_cpu_list(EXCLUSIVE)?,
         "producer_memory_bytes":PRODUCER_MEMORY, "guard_memory_bytes":GUARD_MEMORY,
         "controller_memory_bytes":CONTROLLER_MEMORY, "tmpfs_bytes_inside_producer_cgroup":TMPFS,
-        "maximum_swap_bytes":0, "home_tree_bytes":HOME_BYTES, "external_evidence_bytes":EVIDENCE_BYTES,
+        "maximum_swap_bytes":0, "home_tree_bytes":route.home_bytes(), "external_evidence_bytes":EVIDENCE_BYTES,
         "minimum_free_bytes":floor, "natural_completion":true, "publication_authorized":false,
         "entry_replay_authorized":false,
     }))
@@ -422,7 +491,7 @@ fn registration(route: &Scope, reference: &Bound) -> Result<Value> {
             && roster["admission_issued"] == false
             && roster["candidate_held"] == false
             && roster["capacity"]["fits"] == true
-            && roster["capacity"]["candidate_disk_bytes"] == DISK
+            && roster["capacity"]["candidate_disk_bytes"] == route.disk()
             && roster["capacity"]["candidate_total_memory_bytes"] == MEMORY
             && roster["capacity"]["guard_floor_bytes"] == floor
             && floor >= MINIMUM_FREE
@@ -432,7 +501,7 @@ fn registration(route: &Scope, reference: &Bound) -> Result<Value> {
             && plan["invocation_id"] == invocation
             && plan["worker_root"] == route.run_root
             && plan["minimum_free_bytes"] == floor
-            && plan["maximum_root_physical_bytes"] == HOME_BYTES
+            && plan["maximum_root_physical_bytes"] == route.home_bytes()
             && plan["receipt_directory"] == json!(state.join("guard-receipts"))
             && plan["bounded_canary"].is_null()
             && plan["bounded_measurement"].is_null()
@@ -562,7 +631,7 @@ pub(super) fn live(n: &mut Native, route: &'static Scope) -> Result<LiveReplay> 
         memory,
         ticks: num(&launch, "process_start_ticks")?,
         guard_booking: json!({
-            "sample":launch["active_guard"], "floor_bytes":plan["minimum_free_bytes"], "cap_bytes":HOME_BYTES,
+            "sample":launch["active_guard"], "floor_bytes":plan["minimum_free_bytes"], "cap_bytes":route.home_bytes(),
         }),
         receipt_disk: EVIDENCE_BYTES,
     })

@@ -3924,7 +3924,7 @@ fn measure(
     let (candidate_disk, candidate) = match &quote {
         Some(Quote::Census) => (0, 0),
         Some(Quote::Demotion229(route, _)) => (route.disk(), route.memory()),
-        Some(Quote::Checkpoint227(..)) => (checkpoint227::DISK, checkpoint227::MEMORY),
+        Some(Quote::Checkpoint227(route, _)) => (route.disk(), checkpoint227::MEMORY),
         Some(Quote::Split227(_)) => (
             capacity::add(split227::HOME_BYTES, split227::EXTERNAL_EVIDENCE)?,
             capacity::add(split227::PRODUCER_MEMORY, split227::GUARD_MEMORY)?,
@@ -5294,6 +5294,12 @@ pub fn run() -> Result<()> {
         Some(flag) if flag.to_str().and_then(checkpoint227::by_flag).is_some() => {
             let route = checkpoint_227_route.context("missing epoch 227 checkpoint route")?;
             checkpoint227::inputs(route, &checkpoint_227_profile.context("missing epoch 227 checkpoint profile")?)
+                .and_then(|inputs| {
+                    if route.unit == checkpoint227::NEXT.unit {
+                        verification227::require_completed(&mut native, &binding(&inputs["predecessor_full_poh"])?)?;
+                    }
+                    Ok(inputs)
+                })
                 .and_then(|inputs| measure(&mut native, None, Some(Quote::Checkpoint227(route, inputs))))
         },
         Some(flag) if flag == "--split227-replay-quote" => split227::inputs()

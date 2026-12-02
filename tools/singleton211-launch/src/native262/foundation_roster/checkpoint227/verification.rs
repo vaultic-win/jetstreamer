@@ -166,6 +166,74 @@ fn archive_identity(archive: &Bound) -> Result<Value> {
               "mtime":info.6,"mtime_ns":info.7,"ctime":info.8,"ctime_ns":info.9}))
 }
 
+pub(super) fn completed_predecessor(expected_replay: &Bound) -> Result<Bound> {
+    ensure!(*expected_replay == launch_ref(), "epoch 227 predecessor invocation changed");
+    let terminal_ref = state_binding(&REPAIR, "terminal.json")?;
+    let terminal = terminal_ref.sealed()?;
+    let replay = registration(&REPAIR, expected_replay)?;
+    ensure!(
+        check_terminal(&REPAIR, &terminal, &replay, expected_replay)? == 0
+            && terminal["terminal_checkpoint_verified"] == true,
+        "epoch 227 predecessor did not reach the verified checkpoint"
+    );
+    let state = Path::new(STATE);
+    let path = state.join("verification.json");
+    let reference = Bound::new(&path, hash(&path)?);
+    let proof = reference.sealed()?;
+    let launched_ref = binding(&proof["launch"])?;
+    ensure!(launched_ref.path == state.join("launch.json"), "foreign epoch 227 verifier launch");
+    let launched = launched_ref.sealed()?;
+    let scope = checked_admission(&binding(&launched["admission"])?)?;
+    let archive = binding(&terminal["private_output"])?;
+    ensure!(
+        proof["schema"] == "foundation-epoch227-98103492-repair-private-full-and-overlap-v1"
+            && proof["replay_invocation"] == REPLAY
+            && proof["verification_invocation"] == launched["owner"]["InvocationID"]
+            && launched["owner"]["Id"] == UNIT
+            && proof["positions"] == POSITIONS
+            && proof["overlap_positions"] == SHARED
+            && proof["slots"] == json!([FIRST_ARCHIVE, REPAIR.last])
+            && proof["terminal"] == json!(terminal_ref)
+            && proof["archive"] == json!(archive)
+            && proof["terminal_blockhash"] == REPAIR.blockhash
+            && proof["publication_authorized"] == false
+            && scope["terminal"] == json!(terminal_ref)
+            && scope["archive"] == json!(archive)
+            && scope["archive_identity"] == archive_identity(&archive)?,
+        "epoch 227 full PoH and overlap proof does not match the retained predecessor"
+    );
+    let poh = binding(&proof["full_poh"])?;
+    let overlap = binding(&proof["normalized_overlap"])?;
+    ensure!(poh.path == state.join("full-poh.log") && overlap.path == state.join("overlap.json"),
+        "foreign epoch 227 verification transcripts");
+    poh.artifact()?;
+    overlap.artifact()?;
+    Ok(reference)
+}
+
+pub(in super::super) fn require_completed(n: &mut Native, reference: &Bound) -> Result<()> {
+    ensure!(*reference == completed_predecessor(&launch_ref())?, "epoch 227 verification changed");
+    let verified = reference.sealed()?;
+    let iid = text(&verified, "verification_invocation")?;
+    ensure!(hex(iid, 32), "invalid epoch 227 verification invocation");
+    require_guard_drained(n, &REPAIR)?;
+    for unit in [UNIT, REPAIR.unit, REPAIR.controller] {
+        let owner = n.show_fields(unit, "Id,ActiveState,InvocationID,MainPID,ControlGroup,Job")?;
+        ensure!(drained(&owner, unit), "epoch 227 predecessor still owns {unit}");
+    }
+    let journal = n.run(
+        "/usr/bin/journalctl",
+        &[
+            "-b", "--no-pager", "-o", "json", "_PID=1", "_UID=0",
+            &format!("UNIT={UNIT}"), &format!("INVOCATION_ID={iid}"),
+            "MESSAGE_ID=7ad2d189f7e94e70a38c781354912448",
+        ],
+    )?;
+    let event: Value = serde_json::from_slice(&journal).context("epoch 227 verifier PID 1 success")?;
+    ensure!(event["INVOCATION_ID"] == iid && event["UNIT"] == UNIT, "foreign epoch 227 verifier terminal");
+    Ok(())
+}
+
 fn checked_admission(reference: &Bound) -> Result<Value> {
     ensure!(
         reference.path == Path::new(STATE).join("admission.json"),
