@@ -29,7 +29,7 @@ PREFIX = inputs.pin(inputs.BASE / "PREFIX_ACCEPTED.json",
                     "84416498654e9789dfb799686d0f8ebdfa389ebe5cb17a1d7ff6230ce659c64d")
 TERMINAL = inputs.pin(inputs.BASE / "PREFIX_TERMINAL.json",
                       "b8fbfeed67b2e1be8253fae82d60d453cc0fefa0ae4f7bb1d3d6f58a485216b0")
-MEMBERS = ("successor_admission.py", "successor_profile.py", "successor_inputs.py", "production_profile.py",
+MEMBERS = ("successor_admission.py", "successor_profile.py", "successor_inputs.py", "aggregate_entry.py", "production_profile.py",
            "production_launch.py", "production_quote.py", "guarded_fixture.py", "registration_provider.py",
            "registration_writer.py")
 
@@ -156,7 +156,8 @@ def route_files(files, scope):
     old_unit = first.UNIT
     run = read(scope["profile"])["root"]
     control = str(Path(scope["profile"]["path"]).parent)
-    body = get("production_profile.py")
+    # The currently sealed provider predates the successful TasksMax and CAR recovery.
+    body = (HERE / "production_profile.py").read_text()
     body = provider.once(body, f'DATA = Path("{old_data}")', f"DATA = Path({control!r})\nRUN = Path({run!r})")
     body = provider.once(body, f'UNIT = "{old_unit}"', f"UNIT = {inputs.NEXT_UNIT!r}")
     body = body.replace('DATA / "run-v1"', 'RUN')
@@ -174,7 +175,7 @@ def route_files(files, scope):
 
 ''')
     profile = body
-    launch = get("production_launch.py").replace('DATA / "run-v1"', 'profile.RUN')
+    launch = (HERE / "production_launch.py").read_text().replace('DATA / "run-v1"', 'profile.RUN')
     launch = provider.once(launch, f'GUARD = "{first.GUARD}"', f"GUARD = {GUARD!r}")
     launch = provider.once(launch, "def launch(*, car_transport=False):", "def launch(*, car_transport=True):\n"
         "    need(car_transport, 'successor epoch 147 requires the qualified CAR transport')")
