@@ -1,0 +1,10 @@
+[Unit]
+Description=Sample the guarded epoch 169 bridge invocation
+BindsTo=horizon-qualify-169-bridge-73184041-20261202-v1.service
+After=horizon-qualify-169-bridge-73184041-20261202-v1.service
+
+[Timer]
+OnActiveSec=1s
+OnUnitInactiveSec=30s
+AccuracySec=1s
+Unit=horizon-guard-169-bridge-73184041-20261202-v1.service

@@ -95,6 +95,7 @@ epoch169-from-73417069=["root-budget-fd"]
 epoch169-from-73423877=["root-budget-fd"]
 epoch169-from-73430871=["root-budget-fd"]
 epoch169-signed-final-tail=["root-budget-fd"]
+epoch169-bridge=["root-budget-fd"]
 epoch170-signed-final-tail=["root-budget-fd"]
 epoch170-384=["incident-recovery"]
 epoch167-cold-v3=["incident-recovery"]
@@ -138,6 +139,10 @@ epoch228-native-main-guard=[]
 [[bin]]
 name="guard"
 path="guard_main.rs"
+[[bin]]
+name="epoch169-bridge-admission"
+path="../../horizon_epoch169_bridge_73184041/admission.rs"
+required-features=["epoch169-bridge"]
 [dependencies]
 anyhow="1"
 serde={version="1",features=["derive"]}

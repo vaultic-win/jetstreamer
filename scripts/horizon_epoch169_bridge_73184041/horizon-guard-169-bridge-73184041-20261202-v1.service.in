@@ -1,0 +1,18 @@
+[Unit]
+Description=Enforce the epoch 169 bridge invocation's physical reserve, root budget, and VMA ceiling
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+CPUQuota=100%
+MemoryMax=1G
+MemorySwapMax=0
+TasksMax=64
+TimeoutStartSec=60s
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/jetstreamer/horizon_runtime_data/epoch169-bridge-73184041-20261202-v1/guard-receipts
+ExecStart=/var/lib/jetstreamer/horizon_runtime_data/epoch169-bridge-73184041-20261202-v1/guard-tools-v1/guard /var/lib/jetstreamer/horizon_runtime_data/epoch169-bridge-73184041-20261202-v1/GUARD_PLAN.json --plan-sha256 @PLAN_SHA256@ --self-sha256 @GUARD_SHA256@
