@@ -359,12 +359,17 @@ pub(super) fn cycle_matches(command: &str, cycle: &str, release: &str, schema: &
 }
 
 pub(super) fn retained229_cycle_matches(command: &str) -> Result<bool> {
-    cycle_matches(
+    Ok(cycle_matches(
         command,
         "cycle-epoch229-98970796-retained-v1.py",
         "/var/lib/jetstreamer/horizon229-98970796-retained-fleet-v1/acceptance.json",
         "foundation-epoch229-retained98970796-fleet-release-v1",
-    )
+    )? || cycle_matches(
+        command,
+        "cycle-epoch229-98965860-repair-v1.py",
+        "/var/lib/jetstreamer/horizon229-98965860-repair-fleet-v1/acceptance.json",
+        "foundation-epoch229-bank98965860-fleet-release-v1",
+    )?)
 }
 
 pub(super) fn retained258_cycle_matches(command: &str) -> Result<bool> {
@@ -383,7 +388,23 @@ pub(super) fn retained258_cycle_matches(command: &str) -> Result<bool> {
         "cycle-epoch231-99811168-v1.py",
         "/var/lib/jetstreamer/horizon231-hourly-99811168-fleet-release-v1/acceptance.json",
         "foundation-epoch231-hourly-fleet-release-v1",
-    )?)
+    )? || corrected231_cycle_matches(command)?)
+}
+
+fn corrected231_cycle_matches(command: &str) -> Result<bool> {
+    let directory = Path::new("/var/lib/jetstreamer/horizon-seven-publication-controller-v222");
+    let cycle = directory.join("cycle-epoch231-99811168-native-status-v1.py");
+    if !command.contains(&format!(" {} run ;", cycle.display())) {
+        return Ok(false);
+    }
+    let installation = Bound::new(
+        directory.join("epoch231-native-status-v633-installation.json"),
+        "03e56610cd921cffd6e98d9e59738ea9df61f764ee7ec2b7af5485e48c792318",
+    ).sealed()?;
+    let digest = text(&installation, "cycle_sha256")?;
+    Bound::new(&cycle, digest).bytes(true)?;
+    Ok(installation["cycle"] == json!(cycle)
+        && installation["cadence"] == "foundation-publication-cadence-v222.service")
 }
 
 pub(super) fn git_write_paths(n: &mut Native, plan: &Bound) -> Result<BTreeSet<String>> {

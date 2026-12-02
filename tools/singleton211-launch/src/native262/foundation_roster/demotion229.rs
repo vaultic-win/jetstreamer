@@ -357,14 +357,33 @@ pub(super) const RETAINED98970796: Scope = Scope {
     ..BANK98957070
 };
 
+pub(super) const BANK98965860_FLAG: &str = "--demotion229-window-98970796-bank98965860-quote";
+pub(super) const BANK98965860: Scope = Scope {
+    schema: "foundation-epoch229-hourly-demotion-roster-v19",
+    unit: "horizon-qualify-229-hourly-98970796-bank98965860-v1.service",
+    state: "/var/lib/jetstreamer/horizon229-98965860-repair-production-v1",
+    guard: "horizon-229-hourly-98970796-bank98965860-protective-v1",
+    guard_service: "horizon-229-hourly-98970796-bank98965860-protective-v1.service",
+    run_root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-98970796-bank98965860-v1",
+    source: (
+        "/var/lib/jetstreamer/horizon229-98965860-repair-scope-v1/scope.json",
+        match option_env!("JETSTREAMER_EPOCH229_BANK98965860_SCOPE_SHA256") {
+            Some(sha) => sha,
+            None => "",
+        },
+    ),
+    controller: Some("qa-229-hourly-98970796-bank98965860-controller-v1.service"),
+    ..RETAINED98970796
+};
+
 pub(super) const SUPERVISED_DISK_ROUTES: &[Scope] = &[
     SCRATCH96, HOME_SCRATCH, BANK98949359, RETAINED98962939, BANK98956025, BANK98957070,
-    RETAINED98970796,
+    RETAINED98970796, BANK98965860,
 ];
 
 pub(super) fn is_disk_backed(route: &Scope) -> bool {
     [HOME_SCRATCH.unit, BANK98949359.unit, RETAINED98962939.unit, BANK98956025.unit, BANK98957070.unit,
-        RETAINED98970796.unit]
+        RETAINED98970796.unit, BANK98965860.unit]
         .contains(&route.unit)
 }
 
@@ -385,6 +404,7 @@ pub(super) const SCOPES: &[Scope] = &[
     BANK98956025,
     BANK98957070,
     RETAINED98970796,
+    BANK98965860,
 ];
 
 pub(super) fn by_unit(unit: &str) -> Option<&'static Scope> {
@@ -556,6 +576,53 @@ fn require_retained98970796_predecessor(scope: &Value) -> Result<()> {
     Ok(())
 }
 
+fn require_bank98965860_repair(scope: &Value) -> Result<()> {
+    let source = Bound::new(
+        "/var/lib/jetstreamer/horizon229-98965860-repair-source-v1/source.json",
+        "dfdc005869117fad9a31ff2eeb23b3343f9b5a7ab6c4ea2e3652f9598de99a22",
+    );
+    let packet = source.sealed()?;
+    ensure!(
+        scope["successor_source"] == json!(source)
+            && scope["failed_predecessor"] == packet["failed_invocation"]
+            && scope["signed_vote_witness"] == packet["linked_finalized_vote_witness"]
+            && scope["predecessor_verification"] == packet["verified_predecessor"]
+            && scope["inputs"] == packet["retained_inputs"]
+            && packet["run_root"] == BANK98965860.run_root
+            && packet["replay_bounds"] == json!([98_939_267_u64, BANK98965860.last_slot])
+            && packet["admission_issued"] == false,
+        "epoch 229 repair scope differs from its signed source packet"
+    );
+    require_retained98970796_predecessor(&json!({
+        "successor_source": packet["archived_checkpoint_source"],
+        "predecessor_verification": packet["verified_predecessor"],
+    }))?;
+    let failed = binding(&packet["failed_invocation"])?.sealed()?;
+    let witness = binding(&packet["linked_finalized_vote_witness"])?.sealed()?;
+    let startup = binding(&scope["production_runner_scope_qualification"])?.sealed()?;
+    ensure!(
+        failed["invocation_id"] == "571ca4e457cd4be7a71018e1e0ce072b"
+            && failed["exit_status"] == 1
+            && failed["guard_drained"] == true
+            && failed["terminal_checkpoint_verified"] == false
+            && witness["mismatch"]["block_slot"] == 98_965_861
+            && witness["mismatch"]["voted_slot"] == 98_965_860
+            && witness["mismatch"]["source_status"].is_null()
+            && startup["schema"] == "foundation-epoch229-98965860-repair-production-runner-scope-v1"
+            && startup["unit"] == BANK98965860.unit
+            && startup["run_root"] == BANK98965860.run_root
+            && startup["runner"] == scope["runner"]
+            && startup["node"] == scope["node"]
+            && startup["argv"] == scope["exact_cli"]
+            && startup["guard"] == scope["guard"]
+            && startup["inert_fixture"] == scope["startup_fixture"]
+            && startup["scope_validated"] == true
+            && startup["replay_started"] == false,
+        "epoch 229 repair lacks its drained failure, signed vote or startup qualification"
+    );
+    Ok(())
+}
+
 fn home_scratch_inputs(route: &Scope, source: Bound) -> Result<Value> {
     ensure!(hex(&source.sha256, 64), "build the epoch 229 roster with the sealed disk-backed scope");
     let scope = source.sealed()?;
@@ -574,9 +641,13 @@ fn home_scratch_inputs(route: &Scope, source: Bound) -> Result<Value> {
     }
     let repair = [BANK98956025.unit, BANK98957070.unit].contains(&route.unit);
     let following = route.unit == RETAINED98970796.unit;
-    let retained = route.unit == RETAINED98962939.unit || repair || following;
+    let bank98965860 = route.unit == BANK98965860.unit;
+    let retained = route.unit == RETAINED98962939.unit || repair || following || bank98965860;
     let native_matches = if retained || route.unit == BANK98949359.unit {
-        let expected_schema = if following {
+        let expected_schema = if bank98965860 {
+            require_bank98965860_repair(&scope)?;
+            "foundation-epoch229-98965860-repair-native-v1"
+        } else if following {
             require_retained98970796_predecessor(&scope)?;
             "foundation-epoch229-98970796-retained-native-v1"
         } else if retained {
@@ -1000,5 +1071,9 @@ mod tests {
         assert_eq!(RETAINED98970796.memory(), BANK98957070.memory());
         assert_ne!(RETAINED98970796.run_root, BANK98957070.run_root);
         assert_eq!(by_unit(RETAINED98970796.unit).unwrap().last_slot, 98_970_796);
+        assert_eq!(BANK98965860.disk(), RETAINED98970796.disk());
+        assert_eq!(BANK98965860.memory(), RETAINED98970796.memory());
+        assert_ne!(BANK98965860.run_root, RETAINED98970796.run_root);
+        assert!(is_disk_backed(&BANK98965860) && has_bank_capture(&BANK98965860));
     }
 }

@@ -20,6 +20,7 @@ const RETAINED98962939_SCHEMA: &str = "foundation-epoch229-hourly-demotion-roste
 const BANK98956025_SCHEMA: &str = "foundation-epoch229-hourly-demotion-roster-v16";
 const BANK98957070_SCHEMA: &str = "foundation-epoch229-hourly-demotion-roster-v17";
 const RETAINED98970796_SCHEMA: &str = "foundation-epoch229-hourly-demotion-roster-v18";
+const BANK98965860_SCHEMA: &str = "foundation-epoch229-hourly-demotion-roster-v19";
 const HOME_SCRATCH_TREE: u64 = 216 << 30;
 const HOME_SCRATCH_EVIDENCE: u64 = 256 << 20;
 const SCOPES: &[Scope] = &[
@@ -247,6 +248,25 @@ const SCOPES: &[Scope] = &[
         roster_schema: RETAINED98970796_SCHEMA,
         last_slot: 98_970_796,
     },
+    Scope {
+        unit: "horizon-qualify-229-hourly-98970796-bank98965860-v1.service",
+        state: "/var/lib/jetstreamer/horizon229-98965860-repair-production-v1",
+        root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-98970796-bank98965860-v1",
+        node_sha: match option_env!("JETSTREAMER_EPOCH229_BANK98965860_NODE_SHA256") {
+            Some(sha) => sha,
+            None => "",
+        },
+        worker_sha: match option_env!("JETSTREAMER_EPOCH229_BANK98965860_WORKER_SHA256") {
+            Some(sha) => sha,
+            None => "",
+        },
+        source_sha: match option_env!("JETSTREAMER_EPOCH229_BANK98965860_SCOPE_SHA256") {
+            Some(sha) => sha,
+            None => "",
+        },
+        roster_schema: BANK98965860_SCHEMA,
+        last_slot: 98_970_796,
+    },
 ];
 const KIND: &str = "epoch229-private-hourly-transaction-demotion";
 const PRIOR_WORKER_SHA: &str = "3132a364e2c83c7afec341a9a162d36a18d4668837d4d7156db0d79198fbd691";
@@ -309,7 +329,7 @@ pub(super) fn validate(claim: &DiagnosticClaim, receipt: &Value) -> Result<()> {
         | "foundation-epoch229-hourly-demotion-roster-v9"
         | "foundation-epoch229-hourly-demotion-roster-v10" | SCRATCH96_SCHEMA | BOUNDARY_SCHEMA
         | HOME_SCRATCH_SCHEMA | BANK98949359_SCHEMA | RETAINED98962939_SCHEMA
-        | BANK98956025_SCHEMA | BANK98957070_SCHEMA | RETAINED98970796_SCHEMA);
+        | BANK98956025_SCHEMA | BANK98957070_SCHEMA | RETAINED98970796_SCHEMA | BANK98965860_SCHEMA);
     let frozen_trace = bank_capture || scope.roster_schema == "foundation-epoch229-hourly-demotion-roster-v4";
     if matches!(scope.roster_schema, SCRATCH96_SCHEMA | BOUNDARY_SCHEMA) {
         let quote = &roster["epoch229_hourly_demotion_quote"];
@@ -333,13 +353,14 @@ pub(super) fn validate(claim: &DiagnosticClaim, receipt: &Value) -> Result<()> {
         );
     }
     let root_bytes = if matches!(scope.roster_schema, HOME_SCRATCH_SCHEMA | BANK98949359_SCHEMA
-        | RETAINED98962939_SCHEMA | BANK98956025_SCHEMA | BANK98957070_SCHEMA | RETAINED98970796_SCHEMA) {
+        | RETAINED98962939_SCHEMA | BANK98956025_SCHEMA | BANK98957070_SCHEMA | RETAINED98970796_SCHEMA
+        | BANK98965860_SCHEMA) {
         let quote = &roster["epoch229_hourly_demotion_quote"];
         let layout = evidence(&source, "execution_layout")?;
         let fixture = evidence(&source, "startup_fixture")?;
         let tree_bytes = match scope.roster_schema {
             BANK98956025_SCHEMA | BANK98957070_SCHEMA => 160u64 << 30,
-            RETAINED98970796_SCHEMA => 170u64 << 30,
+            RETAINED98970796_SCHEMA | BANK98965860_SCHEMA => 170u64 << 30,
             _ => HOME_SCRATCH_TREE,
         };
         ensure!(
