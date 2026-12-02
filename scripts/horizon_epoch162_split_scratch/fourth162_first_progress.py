@@ -102,6 +102,10 @@ def event_reader(compact=False, *, interval="fourth"):
     if interval == "sixth":
         text = exact(text,'ROOT/"INTERFACE_54.json"','ROOT/"INTERFACE_54_v3.json"')
     if interval in REGISTRATIONS:
+        interface = Path(c.interface["path"]).relative_to(root).as_posix()
+        status = Path(c.info["reader"]["path"]).relative_to(root).as_posix()
+        text = exact(text, 'ROOT/"INTERFACE_54.json"', f'ROOT/{interface!r}')
+        text = exact(text, 'ROOT/"operator-54-v1/status162.py"', f'ROOT/{status!r}')
         # A stopped reader can leave journalctl blocked writing a full pipe. Close
         # our read end before reaping this child so a saved receipt can return.
         before = "        proc.terminate()\n        proc.wait(timeout=10)\n        proc.stdout.close()"
