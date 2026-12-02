@@ -24,7 +24,7 @@ TIMER = GUARD.removesuffix(".service") + ".timer"
 CLOSE = "horizon-bridge-terminal-73184041-20261202-v1.service"
 LOCK = Path("/run/horizon-epoch171-to136-g1.operation.lock")
 PROJECTION = Path("/run/horizon-169-bridge-proof-custody-20261202-v1")
-MOUNT = PROJECTION / "scratch"
+MOUNT = Path("/run/horizon169_bridge73184041_mount/scratch")
 PROOFS = ("PREFIX_PROOF.json", "BOOTSTRAP_PROOF.json")
 SCRATCH = Path("/home/sol/.jetstreamer-private/epoch169-bridge-73184041-20261202-v1.scratch.ext4")
 GOAL = SCRATCH.with_name(SCRATCH.name.removesuffix(".scratch.ext4")) / "v158"
@@ -100,6 +100,10 @@ def scratch_identity():
 
 
 def mount_fragment():
+    MOUNT.parent.mkdir(mode=0o700, exist_ok=True)
+    info = MOUNT.parent.lstat()
+    need(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and stat.S_IMODE(info.st_mode) == 0o700,
+         "unexpected bridge mount parent")
     MOUNT.mkdir(mode=0o700, exist_ok=True)
     info = MOUNT.lstat()
     need(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not os.path.ismount(MOUNT),
