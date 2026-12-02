@@ -14,7 +14,7 @@ pub(crate) fn directory(slot: Slot) -> Option<PathBuf> {
         }
         LAST_MATCHED_VOTE_SLOT | MISMATCH_VOTE_PARENT | FOLLOWUP_PRIOR | FOLLOWUP_PARENT
         | FOURTH_PRIOR | FOURTH_PARENT | FIFTH_PRIOR | FIFTH_PARENT
-        | SIXTH_PRIOR | SIXTH_PARENT if trace_following_vote() =>
+        | SIXTH_PRIOR | SIXTH_PARENT | SEVENTH_PRIOR | SEVENTH_PARENT if trace_following_vote() =>
         {
             env::var_os("JETSTREAMER_EPOCH229_BANK_TRACE_DIR").map(PathBuf::from)
         }
@@ -37,6 +37,9 @@ const FIFTH_VOTE: Slot = 98_947_169;
 const SIXTH_PRIOR: Slot = 98_949_358;
 const SIXTH_PARENT: Slot = 98_949_359;
 const SIXTH_VOTE: Slot = 98_949_360;
+const SEVENTH_PRIOR: Slot = 98_956_024;
+const SEVENTH_PARENT: Slot = 98_956_025;
+const SEVENTH_VOTE: Slot = 98_956_026;
 
 fn trace_following_vote() -> bool {
     env::var_os("JETSTREAMER_EPOCH229_FROZEN_BANK_TRACE").as_deref()
@@ -50,6 +53,7 @@ pub(crate) fn bank_hash_enabled(slot: Slot) -> bool {
             LAST_MATCHED_VOTE_SLOT | MISMATCH_VOTE_PARENT | FOLLOWUP_PRIOR | FOLLOWUP_PARENT
                 | FOURTH_PRIOR | FOURTH_PARENT | FIFTH_PRIOR | FIFTH_PARENT
                 | SIXTH_PRIOR | SIXTH_PARENT
+                | SEVENTH_PRIOR | SEVENTH_PARENT
         ) && trace_following_vote())
 }
 
@@ -60,6 +64,7 @@ pub(crate) fn record_slot_hashes(slot: Slot, slot_hashes: &SlotHashes) {
         FOURTH_VOTE => (FOURTH_PRIOR, FOURTH_PARENT),
         FIFTH_VOTE => (FIFTH_PRIOR, FIFTH_PARENT),
         SIXTH_VOTE => (SIXTH_PRIOR, SIXTH_PARENT),
+        SEVENTH_VOTE => (SEVENTH_PRIOR, SEVENTH_PARENT),
         _ => return,
     };
     if trace_following_vote() {

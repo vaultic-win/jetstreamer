@@ -31,6 +31,10 @@ SPLIT_227_UNIT = "horizon-qualify-227-v1625-bounded-resource-split-v1.service"
 SPLIT_227_SCOPE = Path("/var/lib/jetstreamer/horizon227-split-production-v1/append-log-scope.json")
 VERIFY_227_STATE = Path("/var/lib/jetstreamer/horizon227-checkpoint-98103492-repair-private-verification-v1")
 VERIFY_227_UNIT = "foundation-227-repair-checkpoint-verification-v1.service"
+VERIFY_227_PRIOR = {
+    "path": "/var/lib/jetstreamer/horizon227-checkpoint-98095759-private-verification-v1/verification.json",
+    "sha256": "735776c546139c0d0dbd068cb89a11a0f1a232a27d5836e82fce7262564bd566",
+}
 
 
 def sha(raw):
@@ -384,9 +388,11 @@ def live_checkpoint_227_verification(eta):
     launch = read(path)
     if (launch.get("schema") != "foundation-epoch227-repair-verification-launch-v1"
             or launch.get("publication_authorized") is not False
-            or launch["owner"]["Id"] != VERIFY_227_UNIT or live_owner(launch) is None):
+            or launch["owner"]["Id"] != VERIFY_227_UNIT or not (process := live_owner(launch))):
         return None
     first, last = 98_064_000, 98_103_492
+    if (VERIFY_227_STATE / "overlap.json").is_file():
+        return live_checkpoint_227_overlap(launch, process, first, last, eta)
     invocation = launch["owner"]["InvocationID"]
     journal = subprocess.run(
         ["/usr/bin/journalctl", "--boot", "--no-pager", "--output=json", "--lines=12",
@@ -409,6 +415,50 @@ def live_checkpoint_227_verification(eta):
                             progress[2] if progress else 0, launch, now, eta)
     if progress:
         row.update(completed_slots=progress[0], total_slots=progress[1])
+    return row
+
+
+def live_checkpoint_227_overlap(launch, process, first, last, eta):
+    admission = bound(launch["admission"])
+    scope = bound(admission["roster"])["epoch227_repair_verification_quote"]
+    args = [scope["comparator"]["path"], "compare-227-repair-retained-overlap",
+            VERIFY_227_PRIOR["sha256"], scope["terminal"]["sha256"]]
+    command = b"\0".join(os.fsencode(arg) for arg in args) + b"\0"
+    prior = bound(VERIFY_227_PRIOR)["archive"]
+    archives = []
+    for reference in (prior, scope["archive"]):
+        path = Path(reference["path"])
+        info = path.lstat()
+        if path.resolve() != path or not path.is_file() or info.st_uid != 0 or info.st_mode & 0o222:
+            return None
+        archives.append({"identity": {"device": info.st_dev, "inode": info.st_ino, "bytes": info.st_size,
+                                      "mtime_ns": info.st_mtime_ns, "ctime_ns": info.st_ctime_ns}})
+    done = None
+    delta = 0
+    for pid in (process / "task" / process.name / "children").read_text().split():
+        child = process.parent / pid
+        try:
+            if (child / "cmdline").read_bytes() != command or not (child / "exe").samefile(args[0]):
+                continue
+            previous = overlap_cursor(child, archives)
+            if previous is None:
+                continue
+            for _ in range(3):
+                time.sleep(4)
+                done = overlap_cursor(child, archives)
+                if done != previous:
+                    break
+            if done is not None and (child / "cmdline").read_bytes() == command:
+                delta = max(0, done - previous)
+                break
+        except FileNotFoundError:
+            continue
+    if live_owner(launch) is None:
+        return None
+    row = verification_lane(227, "Checkpoint overlap verification", last, done,
+                            sum(item["identity"]["bytes"] for item in archives),
+                            delta, launch, datetime.now(UTC), eta)
+    row["checkpoint_poh_slots"] = last - first + 1
     return row
 
 

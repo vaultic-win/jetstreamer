@@ -21,13 +21,17 @@ pub const FIFTH_WIRE: &[u8; 415] = include_bytes!("../../../../fixtures/epoch229
 pub const SIXTH_SLOT: u64 = 98_949_359;
 pub const SIXTH_WIRE: &[u8; 415] = include_bytes!("../../../../fixtures/epoch229-98949359-tx23.bin");
 
-pub const SIGNED_MESSAGES: [(u64, &[u8; 415]); 6] = [
+pub const SEVENTH_SLOT: u64 = 98_956_025;
+pub const SEVENTH_WIRE: &[u8; 415] = include_bytes!("../../../../fixtures/epoch229-98956025-tx2692.bin");
+
+pub const SIGNED_MESSAGES: [(u64, &[u8; 415]); 7] = [
     (SLOT, WIRE),
     (LATER_SLOT, LATER_WIRE),
     (THIRD_SLOT, THIRD_WIRE),
     (FOURTH_SLOT, FOURTH_WIRE),
     (FIFTH_SLOT, FIFTH_WIRE),
     (SIXTH_SLOT, SIXTH_WIRE),
+    (SEVENTH_SLOT, SEVENTH_WIRE),
 ];
 const TOKEN_INDEX: usize = 3;
 

@@ -138,6 +138,11 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         html = RENDERER.lane_card(lane, self.sample)
         self.assertIn("13,550 of 39,493 slots", html)
         self.assertIn("Archive ETA", html)
+        overlap = lane | {"work": "Checkpoint overlap verification", "checkpoint_poh_slots": 39_493,
+                          "completed_bytes": 10_000, "total_bytes": 20_000}
+        html = RENDERER.lane_card(overlap, self.sample)
+        self.assertIn("Archive read cursor", html)
+        self.assertIn("Verification estimated from checkpoint PoH slots", html)
 
     def test_delivery_estimates_keep_completed_checks_visible_between_counters(self):
         lane = {"epoch": 258, "work": "Local PoH verification", "state": "Progressing",
