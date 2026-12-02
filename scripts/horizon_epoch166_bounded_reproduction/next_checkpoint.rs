@@ -1,8 +1,18 @@
 //! Bind the restored Bank and every qualified mount to the successor owner.
 use super::*;
 
+#[cfg(not(epoch166_following_checkpoint))]
 const FIRST_BANK: u64 = 72_004_310;
+#[cfg(epoch166_following_checkpoint)]
+const FIRST_BANK: u64 = 72_010_490;
+#[cfg(not(epoch166_following_checkpoint))]
 const SNAPSHOT: &str = "snapshot-72004310-CSJ8EtuiTMeYbVcQDxvAcwo9Ni3w2i8jfj5x6nyUbW65.tar.zst";
+#[cfg(epoch166_following_checkpoint)]
+const SNAPSHOT: &str = "snapshot-72010490-37rXMaXQX4yCKSPma35kNZouGMkum7p5wXLqBhFZJYF7.tar.zst";
+#[cfg(not(epoch166_following_checkpoint))]
+const GENERATION: &str = "1634787353829241";
+#[cfg(epoch166_following_checkpoint)]
+const GENERATION: &str = "1634787355557210";
 
 pub(super) fn generation(mut evidence: Value, guard: &Value) -> Result<Value> {
     let pin = reference(
@@ -13,7 +23,7 @@ pub(super) fn generation(mut evidence: Value, guard: &Value) -> Result<Value> {
     let namespace = bound(&prepared["namespace"])?;
     let bootstrap = bound(&prepared["bootstrap"])?;
     let snapshot = Path::new(LANE)
-        .join("bootstrap-from-72004310-20261202-v1")
+        .join(format!("bootstrap-from-{FIRST_BANK}-20261202-v1"))
         .join(SNAPSHOT);
     ensure!(
         prepared["schema"] == "horizon-166-successor-admission-inputs-v1"
@@ -44,12 +54,14 @@ pub(super) fn generation(mut evidence: Value, guard: &Value) -> Result<Value> {
             && bootstrap["path"] == json!(snapshot)
             && bootstrap["replay_admitted"] == false
             && booking["source"] == namespace["source"]
-            && booking["archive"]["generation"] == "1634787353829241"
+            && booking["archive"]["generation"] == GENERATION
             && booking["target"] == bootstrap["path"]
             && token(text(&bootstrap, "invocation")?)
             && token(text(&namespace["read_only_mounts"], "invocation")?),
         "different restored successor generation"
     );
+    #[cfg(epoch166_following_checkpoint)]
+    check_verified_input(&booking, &bound(&prepared["root"])?)?;
     let meta = snapshot.symlink_metadata()?;
     ensure!(
         snapshot.canonicalize()? == snapshot
@@ -76,21 +88,54 @@ fn snapshot_identity(meta: &fs::Metadata, snapshot: &Value) -> bool {
 }
 
 pub(super) fn check_predecessor(fleet: &Value) -> Result<()> {
+    #[cfg(not(epoch166_following_checkpoint))]
     let old = &fleet["current_private166_write_capture"];
+    #[cfg(epoch166_following_checkpoint)]
+    let old = &fleet["current_private166_from_72004310"];
     let prepared = bound(&reference(
         &runtime().join("ADMISSION_INPUTS.json"),
         env!("HORIZON166_NEXT_ADMISSION_INPUTS_SHA256"),
     ))?;
     let root = bound(&prepared["root"])?;
     let terminal = bound(&root["predecessor_terminal"])?;
+    #[cfg(not(epoch166_following_checkpoint))]
+    let (iid, exit) = (&terminal["invocation"], &terminal["terminal"]);
+    #[cfg(epoch166_following_checkpoint)]
+    let (iid, exit) = (
+        &terminal["owner"]["actor"]["invocation_id"],
+        &terminal["owner"]["terminal"],
+    );
     ensure!(
         fleet["all_active_status_reports_authenticated_readback"] == true
             && old["phase"] == "drained"
-            && old["actor"]["invocation_id"] == terminal["invocation"]
-            && old["terminal"] == terminal["terminal"]
+            && old["actor"]["invocation_id"] == *iid
+            && old["terminal"] == *exit
             && old["terminal"]["result"] == "7ad2d189f7e94e70a38c781354912448"
             && old["terminal"]["status"] == "0",
         "the exact preceding epoch 166 producer has not drained"
+    );
+    Ok(())
+}
+
+#[cfg(epoch166_following_checkpoint)]
+fn check_verified_input(booking: &Value, root: &Value) -> Result<()> {
+    let source = bound(&booking["source"])?;
+    let verified = bound(&source["accepted_predecessor"])?;
+    ensure!(
+        source["schema"] == "anza-166-following-input-bound-v1"
+            && source["epoch"] == 166
+            && source["first_slot"] == FIRST_BANK + 1
+            && source["last_slot"] == 72_016_542
+            && source["predecessor_closed_and_verified"] == true
+            && source["producer_terminal"] == root["predecessor_terminal"]
+            && source["bootstrap_object"] == booking["archive"]
+            && verified["producer_terminal"] == root["predecessor_terminal"]
+            && verified["first_slot"] == 72_004_311
+            && verified["last_slot"] == FIRST_BANK
+            && verified["slots"] == 6_180
+            && verified["mismatches"] == 0
+            && verified["publication_authorized"] == false,
+        "following epoch 166 input lacks exact verified predecessor custody"
     );
     Ok(())
 }

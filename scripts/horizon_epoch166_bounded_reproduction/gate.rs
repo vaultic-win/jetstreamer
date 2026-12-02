@@ -91,7 +91,10 @@ mod route {
 #[cfg(all(epoch166_next_checkpoint, not(epoch166_capture_repair)))]
 compile_error!("the next epoch 166 checkpoint requires the verified capture worker");
 
-#[cfg(all(epoch166_capture_repair, epoch166_next_checkpoint))]
+#[cfg(all(epoch166_following_checkpoint, not(epoch166_next_checkpoint)))]
+compile_error!("the following epoch 166 checkpoint requires the existing private checkpoint route");
+
+#[cfg(all(epoch166_capture_repair, epoch166_next_checkpoint, not(epoch166_following_checkpoint)))]
 mod route {
     pub(super) const EPOCH: u64 = 166;
     pub(super) const UNIT: &str = "horizon-qualify-166-from-72004310-20261202-v1.service";
@@ -101,6 +104,18 @@ mod route {
     pub(super) const SNAPSHOT: &str =
         "snapshot-72004310-CSJ8EtuiTMeYbVcQDxvAcwo9Ni3w2i8jfj5x6nyUbW65.tar.zst";
     pub(super) const TERMINAL_SLOT: u64 = 72_010_490;
+}
+
+#[cfg(all(epoch166_capture_repair, epoch166_following_checkpoint))]
+mod route {
+    pub(super) const EPOCH: u64 = 166;
+    pub(super) const UNIT: &str = "horizon-qualify-166-from-72010490-20261202-v1.service";
+    pub(super) const ALIAS: &str = "/run/horizon-166-from-72010490-v1";
+    pub(super) const RUN: &str =
+        "/home/sol/.jetstreamer-private/epoch166-independent-cold-20261120-v1/bounded-from-72010490-20261202-v1";
+    pub(super) const SNAPSHOT: &str =
+        "snapshot-72010490-37rXMaXQX4yCKSPma35kNZouGMkum7p5wXLqBhFZJYF7.tar.zst";
+    pub(super) const TERMINAL_SLOT: u64 = 72_016_542;
 }
 
 #[cfg(epoch166_capture_repair)]
@@ -2481,7 +2496,7 @@ mod tests {
             (EPOCH, args[7].as_str()),
             (166, "--qualification-end-slot=72004310")
         );
-        #[cfg(epoch166_next_checkpoint)]
+        #[cfg(all(epoch166_next_checkpoint, not(epoch166_following_checkpoint)))]
         {
             assert_eq!(EPOCH, 166);
             assert_eq!(UNIT, "horizon-qualify-166-from-72004310-20261202-v1.service");
@@ -2491,6 +2506,17 @@ mod tests {
             );
             assert_eq!(args[4], "--epoch-hashes=/run/horizon-166-from-72004310-v1/canonical-hashes.txt");
             assert_eq!(args[7], "--qualification-end-slot=72010490");
+        }
+        #[cfg(epoch166_following_checkpoint)]
+        {
+            assert_eq!(EPOCH, 166);
+            assert_eq!(UNIT, "horizon-qualify-166-from-72010490-20261202-v1.service");
+            assert_eq!(
+                args[3],
+                "--snapshot-archive=/run/horizon-166-from-72010490-v1/snapshot-72010490-37rXMaXQX4yCKSPma35kNZouGMkum7p5wXLqBhFZJYF7.tar.zst"
+            );
+            assert_eq!(args[4], "--epoch-hashes=/run/horizon-166-from-72010490-v1/canonical-hashes.txt");
+            assert_eq!(args[7], "--qualification-end-slot=72016542");
         }
         #[cfg(all(epoch170_suffix, not(epoch170_bridge)))]
         assert_eq!(
