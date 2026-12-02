@@ -274,16 +274,20 @@ def lane_eta(lane, sample):
     phases = measured_phases(lane)
     fraction = weighted_fraction(phases) if phases else (9 * replay + verification) / 10
     age = lane.get("lane_occupied_seconds")
+    baseline = (lane.get("epoch_progress") or {}).get("typical_total_seconds")
     if type(age) is int and age > 0 and fraction >= Fraction(1, 20):
         remaining = age * (1 - fraction) / fraction
         basis = "Extrapolated from recorded lane time and estimated epoch progress"
+    elif type(baseline) is int and baseline > 0:
+        remaining = baseline * (1 - fraction)
+        basis = "Estimated from comparable runs and estimated epoch progress"
     else:
         remaining = PLANNING_SECONDS_PER_EPOCH * (1 - fraction)
         basis = "Planning estimate from a 72-hour baseline and estimated epoch progress"
     return sample + timedelta(seconds=max(3600, int(remaining))), basis + " · minimum one hour"
 
 
-def lane_card(lane, sample, status=None):
+def lane_card(lane, sample, status=None, estimate=None):
     epoch = int(lane["epoch"])
     state, advance, finding = status or lane_status(lane)
     slot_number = lane["slot"]
@@ -294,10 +298,9 @@ def lane_card(lane, sample, status=None):
         bootstrap = lane["progress_first"] - 1
         slot = f'<span title="Estimated from the admitted replay start">≈ {bootstrap:,}</span>'
     slot_row = f"<dt>Slot</dt><dd>{slot}</dd>" if slot else ""
-    landing, basis = lane_eta(lane, sample)
+    landing, basis = estimate or lane_eta(lane, sample)
     eta = when(landing)
-    if basis:
-        eta = f'<span title="{basis}">≈ {eta}</span>'
+    eta = f'<span title="{escape(basis)}">≈ {eta}</span>'
     epoch_age = lane.get("epoch_age_seconds")
     age_detail = ""
     if epoch_age is not None:
@@ -372,6 +375,7 @@ def forecast_rail(records, sample):
         return f'<section class="plot"><h3>{label}</h3><p class="empty">No current estimates.</p></section>'
 
     entries = [(rec["epoch"], stamp(rec["eta"])) for rec in records]
+    bases = {rec["epoch"]: rec["eta_basis"] for rec in records if rec.get("eta_basis")}
     notes = {}
     attention = []
     for rec in records:
@@ -410,6 +414,7 @@ def forecast_rail(records, sample):
         labels = [f"Epoch {epoch}" for _, epoch, _, _ in group]
         rows = [f'<span class="point{tone}"><b>Epoch {epoch}</b><span>{detail}</span></span>'
                 + (f'<span class="point-total">{notes[epoch]}</span>' if epoch in notes else "")
+                + (f'<span class="point-total">{escape(bases[epoch])}</span>' if epoch in bases else "")
                 for _, epoch, detail, tone in group]
         target, disclosure = chart_marker("tick-target", f"forecast-{index}", labels,
                                           f"--left:{low:.3f}%;--hit:{high-low:.3f}%", pos, rows)
@@ -566,25 +571,28 @@ def render(data):
         raise ValueError("Verified landings must precede or coincide with the observation")
     ready = len(pairs)
     landed = {row["epoch"] for row in pairs}
-    forecasts = {row["epoch"]: row for row in range_rows("forecast_epochs")}
-    lanes = range_rows("lanes")
-    for lane in lanes:
-        if lane["epoch"] not in forecasts:
-            landing, _ = lane_eta(lane, sample)
-            forecasts[lane["epoch"]] = {"epoch": lane["epoch"], "eta": landing.isoformat()}
-    estimates = sorted((row for row in forecasts.values() if row["epoch"] not in landed),
-                       key=lambda row: (stamp(row["eta"]), row["epoch"]))
+    forecasts = {row["epoch"]: row for row in range_rows("forecast_epochs") if row.get("eta")}
     cards = []
     active_lanes = 0
-    for row in sorted(lanes, key=lambda row: row["epoch"]):
-        status = lane_status(row)
-        verifying = "verification_delta" in row
-        executing = row.get("executing_replay", status[0] == "Progressing" and not verifying)
+    for lane in sorted(range_rows("lanes"), key=lambda row: row["epoch"]):
+        epoch = lane["epoch"]
+        forecast = forecasts.get(epoch, {})
+        if not lane.get("eta") and forecast:
+            landing = stamp(forecast["eta"])
+            basis = forecast.get("eta_basis") or "Accepted estimate to verified archive landing"
+        else:
+            landing, basis = lane_eta(lane, sample)
+        forecasts[epoch] = forecast | {"epoch": epoch, "eta": landing.isoformat(), "eta_basis": basis}
+        status = lane_status(lane)
+        verifying = "verification_delta" in lane
+        executing = lane.get("executing_replay", status[0] == "Progressing" and not verifying)
         if type(executing) is not bool or (executing and verifying):
-            raise ValueError(f"Invalid executing replay status for epoch {row['epoch']}")
+            raise ValueError(f"Invalid executing replay status for epoch {epoch}")
         if executing and status[0] == "Progressing":
             active_lanes += 1
-        cards.append(lane_card(row, sample, status))
+        cards.append(lane_card(lane, sample, status, estimate=(landing, basis)))
+    estimates = sorted((row for row in forecasts.values() if row["epoch"] not in landed),
+                       key=lambda row: (stamp(row["eta"]), row["epoch"]))
     pace = data.get("epochs_per_day")
     if pace is not None and (type(pace) not in (int, float) or not math.isfinite(pace) or pace < 0):
         raise ValueError("Invalid range landing rate")

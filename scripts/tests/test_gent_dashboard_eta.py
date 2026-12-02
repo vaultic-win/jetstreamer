@@ -277,3 +277,18 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.assertIn("Repairing a replay regression", html)
         self.assertIn("Planning estimate using 72 hours per epoch and the replay-lane target", html)
         self.assertNotIn("Runtime unmeasured", html)
+
+    def test_arrival_rail_and_lane_card_agree_on_estimate_and_basis(self):
+        eta = "2026-12-01T15:17:11+00:00"
+        lane = {"epoch": 271, "work": "Replay", "state": "Stalled", "slot": None,
+                "epoch_progress": {"typical_total_seconds": 86_400}}
+        data = {"host": "Example", "first_epoch": 270, "last_epoch": 272,
+                "expected_lanes": 1, "sampled_at": self.sample.isoformat(), "r2_pairs": [],
+                "lanes": [lane], "disk": {"used": 1, "available": 1, "reserved": 0}}
+        for supplied_eta, basis in ((None, "Estimated from comparable runs"),
+                                    (eta, "Accepted estimate to verified archive landing")):
+            with self.subTest(supplied_eta=supplied_eta):
+                html = RENDERER.render(data | {"forecast_epochs": [{"epoch": 271, "eta": supplied_eta}]})
+                self.assertGreaterEqual(html.count(f'datetime="{eta}"'), 2)
+                self.assertEqual(html.count(basis), 2)
+                self.assertIn("0 / 1", html)

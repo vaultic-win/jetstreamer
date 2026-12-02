@@ -29,7 +29,7 @@ The renderer accepts one UTF-8 JSON object on stdin and writes standalone UTF-8 
 | `host`, `first_epoch`, `last_epoch`, `expected_lanes` | Local display name, inclusive assignment bounds and configured replay-lane target. |
 | `sampled_at`, `epochs_per_day` | Accepted observation instant with UTC offset, and measured landing rate or `null`. |
 | `r2_pairs` | Records with integer `epoch` and verified `landed_at` instant. |
-| `forecast_epochs` | Records with integer `epoch` and estimated `eta` instant, including overdue arrivals. |
+| `forecast_epochs` | Records with integer `epoch` and estimated `eta` instant, including overdue arrivals. An optional `eta_basis` explains the estimate. |
 | `lanes` | Each tracked epoch’s `epoch`, `state`, `work`, `executing_replay` (boolean), current `slot`, measured `slot_delta` or `verification_delta`, `through`, admitted `progress_first` and `progress_last`, `started_at`, and `eta`. Supply observed `epoch_age_seconds`, `lane_occupied_seconds`, and `lane_occupied_partial` for its time accounting. |
 | `lanes[].epoch_progress` | Separate `replay` and `verification` objects with `completed`, `total` and calibrated `weight_seconds`; use `typical_total_seconds` for pace comparisons. |
 | `disk` | Integer byte counts for `used`, `available` and filesystem `reserved`. |
@@ -94,7 +94,9 @@ from the same filesystem observation. Publish the document rendered from the ser
   Prefer a current accepted landing ETA, then a measured rate with allowances for the
   remaining phases, then a planning estimate based on recorded progress or a comparable run.
   Use the documented baseline when the lane has no usable rate or comparable run. Label the
-  estimate and show its basis. Apply the same fallback to the forecast for tracked lanes.
+  estimate and show its basis. Use the same estimate for the lane card and forecast, with
+  its basis on the card and arrival rail. A missing or null forecast ETA for a tracked lane
+  uses the lane's best available estimate.
   Keep the estimate separate from the evidence for the badge. When the current slot is missing
   and the admitted replay start is known, show its bootstrap position as an approximate slot,
   with the source in its label. Otherwise omit the slot row. Include running verification and
