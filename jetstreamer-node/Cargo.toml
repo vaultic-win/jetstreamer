@@ -15,6 +15,8 @@ default = []
 epoch136-actual-input-diagnostic = []
 # Source-status differential only. Ordinary epoch 169 remains on v1.5.6.
 epoch169-v1-5-8-diagnostic = []
+# Private final suffix bound to the retained epoch 169 cut and a finalized vote.
+epoch169-signed-final-tail = []
 # Exact private first-output slot163 diagnostic; no canonical terminal claim.
 epoch163-first-output128-diagnostic = []
 # Exact private epoch 228 common-Message correction; never ordinary support.
