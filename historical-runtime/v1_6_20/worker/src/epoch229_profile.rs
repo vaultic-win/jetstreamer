@@ -16,7 +16,9 @@ pub(crate) const BOOTSTRAP_SLOT: u64 = 98_939_266;
 ))]
 pub(crate) const END_EXCLUSIVE: u64 = 98_940_236;
 #[cfg(feature = "epoch229-hourly-window-98947808")]
-pub(crate) const END_EXCLUSIVE: u64 = if cfg!(feature = "epoch229-hourly-window-98970796-retained") {
+pub(crate) const END_EXCLUSIVE: u64 = if cfg!(feature = "epoch229-hourly-window-98978468-retained") {
+    98_978_469
+} else if cfg!(feature = "epoch229-hourly-window-98970796-retained") {
     98_970_797
 } else if cfg!(feature = "epoch229-hourly-window-98962939-retained") {
     98_962_940
