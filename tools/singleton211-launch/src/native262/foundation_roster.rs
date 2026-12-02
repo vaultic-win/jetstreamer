@@ -1631,7 +1631,7 @@ fn fleet_roster<'a>(
     let mut observed_replays = BTreeSet::new();
     for row in rows {
         let epoch = num(row, "epoch")?;
-        if matches!(epoch, 226 | 252 | 258 | 260 | 261 | 262 | 271) && row["phase"] == "upload-readback" {
+        if matches!(epoch, 226 | 252 | 258 | 260 | 261 | 262 | 263 | 271) && row["phase"] == "upload-readback" {
             let (_, owner, _, _) = deliveries
                 .get(&epoch)
                 .with_context(|| format!("unbooked epoch {epoch} delivery in fleet"))?;
@@ -1886,31 +1886,33 @@ mod roster_tests {
         assert!(fleet_roster(&before, &booking, &none, &deliveries, &live_replays).is_ok());
         assert!(fleet_roster(&before, &booking, &both, &deliveries, &live_replays).is_ok());
 
-        let delivery260 = json!({
-            "Id": delivery260::UNIT,
-            "LoadState": "loaded",
-            "InvocationID": "delivery-260-invocation",
-            "MainPID": "260",
-            "ActiveState": "active",
-            "SubState": "running",
-            "NRestarts": "0",
-            "Result": "success",
-            "ControlGroup": "/test/delivery-260",
-            "ExecStart": "{ path=/uploader ; argv[]=/uploader 260 ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=260 ; code=(null) ; status=0/0 }",
-        });
-        let mut delivery_sample = before.clone();
-        delivery_sample["active"].as_array_mut().unwrap().push(json!({
-            "epoch": 260, "phase": "upload-readback", "unit": delivery260,
-        }));
-        let booked_delivery = BTreeMap::from([(
-            260,
-            (Bound::new("/test/delivery-260.json", "test"), delivery260, 0, 0),
-        )]);
-        assert!(fleet_roster(&delivery_sample, &booking, &none, &booked_delivery, &live_replays).is_ok());
-        assert!(fleet_roster(&delivery_sample, &booking, &none, &deliveries, &live_replays).is_err());
-        delivery_sample["active"].as_array_mut().unwrap().last_mut().unwrap()["unit"]["InvocationID"] =
-            json!("changed-invocation");
-        assert!(fleet_roster(&delivery_sample, &booking, &none, &booked_delivery, &live_replays).is_err());
+        for (epoch, unit) in [(260, delivery260::UNIT), (263, delivery263::UNIT)] {
+            let delivery = json!({
+                "Id": unit,
+                "LoadState": "loaded",
+                "InvocationID": format!("delivery-{epoch}-invocation"),
+                "MainPID": epoch.to_string(),
+                "ActiveState": "active",
+                "SubState": "running",
+                "NRestarts": "0",
+                "Result": "success",
+                "ControlGroup": format!("/test/delivery-{epoch}"),
+                "ExecStart": format!("{{ path=/uploader ; argv[]=/uploader {epoch} ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid={epoch} ; code=(null) ; status=0/0 }}"),
+            });
+            let mut delivery_sample = before.clone();
+            delivery_sample["active"].as_array_mut().unwrap().push(json!({
+                "epoch": epoch, "phase": "upload-readback", "unit": delivery,
+            }));
+            let booked_delivery = BTreeMap::from([(
+                epoch,
+                (Bound::new(format!("/test/delivery-{epoch}.json"), "test"), delivery, 0, 0),
+            )]);
+            assert!(fleet_roster(&delivery_sample, &booking, &none, &booked_delivery, &live_replays).is_ok());
+            assert!(fleet_roster(&delivery_sample, &booking, &none, &deliveries, &live_replays).is_err());
+            delivery_sample["active"].as_array_mut().unwrap().last_mut().unwrap()["unit"]["InvocationID"] =
+                json!("changed-invocation");
+            assert!(fleet_roster(&delivery_sample, &booking, &none, &booked_delivery, &live_replays).is_err());
+        }
 
         rows.retain(|row| row["epoch"] != 261);
         let after = json!({"active":rows});

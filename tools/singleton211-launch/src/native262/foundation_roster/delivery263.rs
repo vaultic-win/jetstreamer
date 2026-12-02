@@ -56,6 +56,7 @@ fn candidate() -> Result<Value> {
     let plan = binding(&data["reader_plan"])?;
     let read_plan = plan.sealed()?;
     let prior_plan = binding(&local["read_plan"])?.sealed()?;
+    let expectation = binding(&read_plan["epoch_expectations"]["263"])?.sealed()?;
     let terminal = &completion["terminal"];
     let archive = &local["archive"];
     let checksum = &local["checksum"];
@@ -88,7 +89,7 @@ fn candidate() -> Result<Value> {
             && read_plan["epoch_expectations"]
                 .as_object()
                 .is_some_and(|rows| rows.len() == 1)
-            && !read_plan["epoch_expectations"]["263"].is_null()
+            && expectation["epoch"] == 263
             && read_plan["epoch_expectations"] == prior_plan["epoch_expectations"]
             && read_plan["pipeline"] == prior_plan["pipeline"]
             && read_plan["full_verifier"] == prior_plan["full_verifier"],
