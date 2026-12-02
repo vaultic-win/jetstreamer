@@ -6,7 +6,9 @@ pub(super) const FIRST: u64 = BOOTSTRAP + 1;
 #[cfg(not(feature = "epoch229-hourly-window-98947808-qualification"))]
 pub(super) const END: u64 = 98_940_235;
 #[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
-pub(super) const END: u64 = if cfg!(feature = "epoch229-hourly-window-98955115-retained-qualification") {
+pub(super) const END: u64 = if cfg!(feature = "epoch229-hourly-window-98962939-retained-qualification") {
+    98_962_939
+} else if cfg!(feature = "epoch229-hourly-window-98955115-retained-qualification") {
     98_955_115
 } else {
     98_947_808
@@ -36,7 +38,9 @@ pub(super) const BOOT_WRITE_VERSION: u64 = 114_679_923_454;
 #[cfg(not(feature = "epoch229-hourly-window-98947808-qualification"))]
 pub(super) const TERMINAL_ACCOUNTS: &str = "8DCd6h35NwJKhbAMuXSWAHMNHRPEcgLo2LSoUtECS6oT";
 #[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
-pub(super) const RUN_ROOT: &str = if cfg!(feature = "epoch229-hourly-window-98955115-bank98949359-qualification") {
+pub(super) const RUN_ROOT: &str = if cfg!(feature = "epoch229-hourly-window-98962939-retained-qualification") {
+    "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-98962939-retained-v1"
+} else if cfg!(feature = "epoch229-hourly-window-98955115-bank98949359-qualification") {
     "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-98955115-bank98949359-v1"
 } else if cfg!(feature = "epoch229-hourly-window-98955115-retained-qualification") {
     "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-98955115-home-scratch-v1"
@@ -46,19 +50,25 @@ pub(super) const RUN_ROOT: &str = if cfg!(feature = "epoch229-hourly-window-9895
     "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-compact-transaction-demotion-98944218-candidate-v1"
 };
 #[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
-pub(super) const OUTPUT: &str = if cfg!(feature = "epoch229-hourly-window-98955115-retained-qualification") {
+pub(super) const OUTPUT: &str = if cfg!(feature = "epoch229-hourly-window-98962939-retained-qualification") {
+    "epoch-229-98939267-98962939.jet"
+} else if cfg!(feature = "epoch229-hourly-window-98955115-retained-qualification") {
     "epoch-229-98939267-98955115.jet"
 } else {
     "epoch-229-98939267-98947808.jet"
 };
 #[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
-pub(super) const TERMINAL_ACCOUNTS: &str = if cfg!(feature = "epoch229-hourly-window-98955115-retained-qualification") {
+pub(super) const TERMINAL_ACCOUNTS: &str = if cfg!(feature = "epoch229-hourly-window-98962939-retained-qualification") {
+    "8WpvrLN237ng5bWix13JhL26xdrsUEFh8PFqx1uY6Ktn"
+} else if cfg!(feature = "epoch229-hourly-window-98955115-retained-qualification") {
     "Hae7ewNEj2ZAacYmnSD9C22S9xjGVBM5s2mqznqJnN55"
 } else {
     "2Y6zpTZYqn8to4jgksRY7uXkqQpSAJh5nFo5xR8i5XgF"
 };
 #[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
-pub(super) const TERMINAL_POH: &str = if cfg!(feature = "epoch229-hourly-window-98955115-retained-qualification") {
+pub(super) const TERMINAL_POH: &str = if cfg!(feature = "epoch229-hourly-window-98962939-retained-qualification") {
+    "6B3uiHHWqRRomCtCWGNgnt7fEZ6rz3mCsfyciMvNVtCY"
+} else if cfg!(feature = "epoch229-hourly-window-98955115-retained-qualification") {
     "6ikk6nmUKUqMqDYrx6bCMk5bCudns8BZXTgpj38FaFWg"
 } else {
     "GGfmpTrySUKhTh5H6cqwvGg8TQDddFMBPPi2cKrHM6Hd"
@@ -71,6 +81,22 @@ pub(super) const PREDECESSOR_ACCOUNTS: &str = "2Y6zpTZYqn8to4jgksRY7uXkqQpSAJh5n
 pub(super) const PREDECESSOR_BANK: &str = "72PuV8PwFsK15TvB4gSE2my77H4WUgoLvfr2CVQjpQdk";
 #[cfg(feature = "epoch229-hourly-window-98955115-retained-qualification")]
 pub(super) const PREDECESSOR_POH: &str = "GGfmpTrySUKhTh5H6cqwvGg8TQDddFMBPPi2cKrHM6Hd";
+#[cfg(feature = "epoch229-hourly-window-98962939-retained-qualification")]
+pub(super) const SECOND_PREDECESSOR_SLOT: u64 = 98_955_115;
+#[cfg(feature = "epoch229-hourly-window-98962939-retained-qualification")]
+pub(super) const SECOND_PREDECESSOR_ACCOUNTS: &str = "Hae7ewNEj2ZAacYmnSD9C22S9xjGVBM5s2mqznqJnN55";
+#[cfg(feature = "epoch229-hourly-window-98962939-retained-qualification")]
+pub(super) const SECOND_PREDECESSOR_BANK: &str = "EBLBwcdeUy7PCgpokDeydFrHaAxXX8yommvENnXzMnw5";
+#[cfg(feature = "epoch229-hourly-window-98962939-retained-qualification")]
+pub(super) const SECOND_PREDECESSOR_POH: &str = "6ikk6nmUKUqMqDYrx6bCMk5bCudns8BZXTgpj38FaFWg";
+#[cfg(feature = "epoch229-hourly-window-98962939-retained-qualification")]
+pub(super) const SECOND_PREDECESSOR_CAPITALIZATION: u64 = 505_326_677_442_514_608;
+#[cfg(feature = "epoch229-hourly-window-98962939-retained-qualification")]
+pub(super) const SECOND_PREDECESSOR_TRANSACTIONS: u64 = 30_427_080_067;
+#[cfg(feature = "epoch229-hourly-window-98962939-retained-qualification")]
+pub(super) const SECOND_PREDECESSOR_TICK_HEIGHT: u64 = 6_333_127_424;
+#[cfg(feature = "epoch229-hourly-window-98962939-retained-qualification")]
+pub(super) const SECOND_PREDECESSOR_WRITE_VERSION: u64 = 114_731_751_483;
 #[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
 pub(super) const OVERLAP_SLOT: u64 = 98_940_235;
 #[cfg(feature = "epoch229-hourly-window-98947808-qualification")]

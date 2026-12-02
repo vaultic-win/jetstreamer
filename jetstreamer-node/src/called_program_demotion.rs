@@ -68,7 +68,9 @@ const BEFORE_OVERLAP: u8 = AFTER_DIVERGENT_BANK + HOURLY_229 as u8;
 const AFTER_OVERLAP: u8 =
     BEFORE_OVERLAP + cfg!(feature = "epoch229-hourly-window-98947808-qualification") as u8;
 const RETAINED_229: bool = cfg!(feature = "epoch229-hourly-window-98955115-retained-qualification");
-const BEFORE_TERMINAL: u8 = AFTER_OVERLAP + RETAINED_229 as u8;
+const EXTENDED_229: bool = cfg!(feature = "epoch229-hourly-window-98962939-retained-qualification");
+const AFTER_PREDECESSOR: u8 = AFTER_OVERLAP + RETAINED_229 as u8;
+const BEFORE_TERMINAL: u8 = AFTER_PREDECESSOR + EXTENDED_229 as u8;
 
 fn ledger_dir(root: &Path) -> std::path::PathBuf {
     root.join(if HOURLY_229 { "ledger" } else { "output" })
@@ -392,7 +394,16 @@ pub(crate) fn expectations(
             return Err("epoch 229 requires its verified predecessor checkpoint".into());
         }
     }
-    let root_count = root_count + usize::from(RETAINED_229);
+    #[cfg(feature = "epoch229-hourly-window-98962939-retained-qualification")]
+    {
+        let predecessor = BankHashExpectation::LegacyAccountsHash(
+            SECOND_PREDECESSOR_ACCOUNTS.parse().map_err(|error| format!("{error}"))?,
+        );
+        if expected.get(&SECOND_PREDECESSOR_SLOT) != Some(&predecessor) {
+            return Err("epoch 229 requires its second verified predecessor checkpoint".into());
+        }
+    }
+    let root_count = root_count + usize::from(RETAINED_229) + usize::from(EXTENDED_229);
     if (plan.bootstrap_slot, plan.end_inclusive) != (BOOTSTRAP, END)
         || crate::snapshot_path_expectation(snapshot, bootstrap)? != (BOOTSTRAP, boot)
         || expected.len() != root_count
@@ -574,7 +585,22 @@ impl Verification {
                 {
                     return Err("epoch 229 retained replay differs from its verified predecessor".into());
                 }
-                self.advance(AFTER_OVERLAP, BEFORE_TERMINAL)?;
+                self.advance(AFTER_OVERLAP, AFTER_PREDECESSOR)?;
+            }
+            #[cfg(feature = "epoch229-hourly-window-98962939-retained-qualification")]
+            SECOND_PREDECESSOR_SLOT => {
+                if !checkpoint.slot_complete
+                    || bank.to_string() != SECOND_PREDECESSOR_BANK
+                    || accounts.to_string() != SECOND_PREDECESSOR_ACCOUNTS
+                    || Hash::new_from_array(checkpoint.last_blockhash).to_string() != SECOND_PREDECESSOR_POH
+                    || checkpoint.capitalization != SECOND_PREDECESSOR_CAPITALIZATION
+                    || checkpoint.transaction_count != SECOND_PREDECESSOR_TRANSACTIONS
+                    || checkpoint.tick_height != SECOND_PREDECESSOR_TICK_HEIGHT
+                    || checkpoint.next_write_version != SECOND_PREDECESSOR_WRITE_VERSION
+                {
+                    return Err("epoch 229 retained replay differs from its second verified predecessor".into());
+                }
+                self.advance(AFTER_PREDECESSOR, BEFORE_TERMINAL)?;
             }
             END => {
                 #[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
@@ -742,6 +768,8 @@ mod tests {
             (OVERLAP_SLOT, OVERLAP_ACCOUNTS),
             #[cfg(feature = "epoch229-hourly-window-98955115-retained-qualification")]
             (PREDECESSOR_SLOT, PREDECESSOR_ACCOUNTS),
+            #[cfg(feature = "epoch229-hourly-window-98962939-retained-qualification")]
+            (SECOND_PREDECESSOR_SLOT, SECOND_PREDECESSOR_ACCOUNTS),
             (END, TERMINAL_ACCOUNTS),
         ]
         .into_iter()
@@ -758,6 +786,12 @@ mod tests {
         {
             let mut missing = roots.clone();
             missing.remove(&PREDECESSOR_SLOT);
+            assert!(expectations(missing, plan, Path::new(&snapshot), bootstrap).is_err());
+        }
+        #[cfg(feature = "epoch229-hourly-window-98962939-retained-qualification")]
+        {
+            let mut missing = roots.clone();
+            missing.remove(&SECOND_PREDECESSOR_SLOT);
             assert!(expectations(missing, plan, Path::new(&snapshot), bootstrap).is_err());
         }
         let mut wrong = roots;
@@ -883,6 +917,20 @@ mod tests {
             checkpoint.transaction_count = 30_419_491_007;
             checkpoint.tick_height = 6_332_659_776;
             checkpoint.next_write_version = 114_707_838_428;
+            gate.checkpoint(&checkpoint).unwrap();
+            checkpoint.last_blockhash = raw(TERMINAL_POH);
+        }
+        #[cfg(feature = "epoch229-hourly-window-98962939-retained-qualification")]
+        {
+            checkpoint.slot = SECOND_PREDECESSOR_SLOT;
+            assert!(gate.checkpoint(&checkpoint).is_err());
+            checkpoint.accounts_hash = raw(SECOND_PREDECESSOR_ACCOUNTS);
+            checkpoint.bank_hash = raw(SECOND_PREDECESSOR_BANK);
+            checkpoint.last_blockhash = raw(SECOND_PREDECESSOR_POH);
+            checkpoint.capitalization = SECOND_PREDECESSOR_CAPITALIZATION;
+            checkpoint.transaction_count = SECOND_PREDECESSOR_TRANSACTIONS;
+            checkpoint.tick_height = SECOND_PREDECESSOR_TICK_HEIGHT;
+            checkpoint.next_write_version = SECOND_PREDECESSOR_WRITE_VERSION;
             gate.checkpoint(&checkpoint).unwrap();
             checkpoint.last_blockhash = raw(TERMINAL_POH);
         }
