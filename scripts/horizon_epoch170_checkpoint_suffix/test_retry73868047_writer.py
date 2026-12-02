@@ -1,9 +1,10 @@
 """Exercise V178 same-unit accounting without a native replay, writer, or shared lock."""
-import ast
+import runpy
+import sys
 from pathlib import Path
 from types import SimpleNamespace as NS
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parent
 SOURCE = HERE / "retry73868047_transition.py"
@@ -37,11 +38,11 @@ class SameUnitCensus(unittest.TestCase):
         self.route = NS(UNIT=self.unit, FIELD="current", FAILED_FIELD="original", INTERFACE="retry",
                         contract=contract, gap=self.node, interface=Mock(return_value={}))
         self.upstream = Mock(side_effect=lambda fleet: ({"peer.service": self.peer}, self.original.copy()))
-        definitions = ast.parse(SOURCE.read_bytes())
-        definitions.body = [n for n in definitions.body if isinstance(n, ast.FunctionDef) and n.name == "native_assignments"]
-        env = {"prior": NS(native_assignments=self.upstream), "route": self.route, "need": need}
-        exec(compile(definitions, str(SOURCE), "exec"), env)
-        self.assign = env["native_assignments"]
+        parent = NS(native_assignments=self.upstream, assembly=Mock(), adopt167_169=Mock(), publisher172=Mock())
+        evidence = NS(BASE=Path("/fixture"), bound=Mock(), checked=Mock(), need=need)
+        with patch.dict(sys.modules, {"evidence": evidence, "transition": NS(clock=Mock()),
+                                     "transition_v177": parent, "retry73868047_status": self.route}):
+            self.assign = runpy.run_path(str(SOURCE))["native_assignments"]
 
     def require_original(self, row):
         need(row == self.old, "wrong retained owner")

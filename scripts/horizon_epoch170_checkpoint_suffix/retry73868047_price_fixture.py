@@ -4,10 +4,12 @@ from copy import deepcopy
 from hashlib import sha256
 import json
 import os
+import sys
 from pathlib import Path
 import time
 from types import SimpleNamespace
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from following_prepare import need, read, reference
 from stage_next_hourly170_cadence import read_package
 import retry73868047_price as p

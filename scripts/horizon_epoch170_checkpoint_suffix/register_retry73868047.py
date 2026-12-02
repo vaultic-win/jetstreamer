@@ -15,7 +15,7 @@ import retry73868047_issuer as issuer
 import retry73868047_price as price
 import retry73868047_receiver as receiver
 import retry73868047_writer as writer
-from following_prepare import git, need, read, reference, seal
+from following_prepare import git, need, read, reference, save, seal
 from qualify_adjacent_hourly170 import overlay
 from stage_adjacent_hourly170 import LOCK, PRICES, WRITERS, frozen, persist_members, recent
 from stage_next_hourly170_cadence import read_package
@@ -27,7 +27,8 @@ DESTINATIONS = {"receiver":receiver.DESTINATION, "price":PRICES/"issued-price-v1
                 "writer":writer.DESTINATION, "operator":CONTROL/"operator-v1"}
 TRACKED = ("register_retry73868047.py", "retry73868047_contract.py", "retry73868047_receiver.py",
            "retry73868047_transition.py", "retry73868047_writer.py", "retry73868047_price.py",
-           "retry73868047_issuer.py", "retry73794079_status.py", "fixture_retry73868047.py")
+           "retry73868047_issuer.py", "retry73794079_status.py", "fixture_retry73868047.py",
+           "retry73868047_price_fixture.py", "test_retry73868047_writer.py", "fixture_writer_cutover.py")
 
 
 def package(pin):
@@ -111,8 +112,9 @@ def stage(part,revision,expected=None):
     return result,checksum
 
 
-def focused(path, *args):
-    result=subprocess.run([sys.executable,"-IB",str(path),*map(str,args)],text=True,check=True,stdout=subprocess.PIPE)
+def focused(path, *args, input_document=None):
+    result=subprocess.run([sys.executable,"-IB",str(path),*map(str,args)],text=True,check=True,stdout=subprocess.PIPE,
+                          input=json.dumps(input_document) if input_document is not None else None)
     return json.loads(result.stdout)
 
 
@@ -146,9 +148,19 @@ def qualify(revision):
          and quote["scope"]==receiver.SCOPE and quote["retained170_booking"]==read(receiver.DRAIN)["owner"]
          and quote["prior_drain"]==receiver.DRAIN and quote["fits"] and not quote["writer_ready"]
          and quote["preliminary"] and quote["resource_credit_bytes"]==0,"incorrect before-cutover retry fit")
+    held=focused(HERE/"retry73868047_price_fixture.py")
+    need(held["held_full_cap_bytes"] == 8 << 30 and not held["native_operations"],"unqualified held gate")
+    subprocess.run([sys.executable,"-IB",str(HERE/"test_retry73868047_writer.py")],check=True)
+    plan=save(Path("/tmp/PROPOSED.json"),handoff)
+    cutover=focused(HERE/"fixture_writer_cutover.py","exercise","/tmp",input_document=dict(
+        proposal=plan,pre=read(writer.OWNER)["new"],old_dir=str(writer.PARENT),new_dir=str(writer.DESTINATION),
+        operation_lock=str(LOCK),head=head,cutover_timeout=150))
+    need(cutover["exact_cli_exit"]==0 and cutover["fixture_lock_transferred"] and not cutover["production_lock_transferred"],
+         "isolated writer handoff refused")
     return dict(schema="horizon-170-73868047-retry-registration-v1",revision=revision,scope=pin,drain=receiver.DRAIN,
                 price_parent=PRICE,writer_parent=writer.OWNER,manifests=checks,observer=observed,fleet=head,
-                original_invocation=receiver.IID,writer_handoff=True,isolated_start_fit=True,
+                original_invocation=receiver.IID,writer_handoff=True,isolated_start_fit=True,held_full_cap=held["held_full_cap_bytes"],
+                cutover=dict(cli_exit=cutover["exact_cli_exit"],private_lock_transferred=cutover["fixture_lock_transferred"]),
                 ram_margin=quote["ram_margin"],home_margin=quote["home_margin"],released=False)
 
 
@@ -171,7 +183,8 @@ def main():
         need(qa["schema"]=="horizon-170-73868047-retry-registration-v1" and qa["revision"]==revision
              and qa["price_parent"]==PRICE and qa["writer_parent"]==writer.OWNER
              and qa["scope"]==receiver.SCOPE and qa["drain"]==receiver.DRAIN and qa["isolated_start_fit"]
-             and qa["writer_handoff"] and qa["observer"]["retained_terminal"] and not qa["released"],
+             and qa["writer_handoff"] and qa["observer"]["retained_terminal"] and not qa["released"]
+             and qa["held_full_cap"]==8<<30 and qa["cutover"]==dict(cli_exit=0,private_lock_transferred=True),
              "use the matching isolated retry qualification")
         with LOCK.open("rb") as lock:
             fcntl.flock(lock,fcntl.LOCK_EX)
