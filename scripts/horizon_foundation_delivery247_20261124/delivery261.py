@@ -25,6 +25,11 @@ RETRY_PLAN258 = {
     "path": str(V / "horizon258-reader-manifest-equivalence-30748f809-v1/reader-plan.json"),
     "sha256": "22dd69e9c136e95ef76ac45b2a2806c33adad4e1238b7e4eb6895a2d31e1cbdd",
 }
+RECOVERY258 = V / "horizon258-current-reader-delivery-v3"
+RECOVERY_UNIT258 = "horizon-upload-258-current-reader-v3.service"
+RECOVERY_RELEASE258 = V / "horizon258-recovery-cadence-v1"
+RECOVERY_HANDOFF_SHA258 = "f015e33db2ad06cf57bb17e452747c75fed10115ea8bbf523f82d2342869ca2d"
+RECOVERY_PLAN_SHA258 = "6ddc53595219a8ccc3d9b965eae60085e5ecff173d27ed9ee7002d4ea7536486"
 PLAN258 = {
     "path": str(V / "horizon258-263-cohort-terminal-v1/epoch-258/reader-plan.json"),
     "sha256": "1c95b5070cf1c603681db1572870c51bdc572ab6f5d9f7bfc622aca26d1d9a8c",
@@ -61,6 +66,9 @@ def scope(epoch):
     if epoch == 261:
         return STATE, PREPARATION, UNIT, PLAN
     if epoch == 258:
+        if (RECOVERY258 / "pipeline-claim.json").is_file():
+            return (RECOVERY258, RECOVERY258, RECOVERY_UNIT258,
+                    {"path": str(RECOVERY258 / "reader-plan.json"), "sha256": RECOVERY_PLAN_SHA258})
         if (RETRY258 / "pipeline-claim.json").is_file():
             return RETRY258, RETRY258, RETRY_UNIT258, RETRY_PLAN258
         return STATE258, STATE258, UNIT258, PLAN258
@@ -135,6 +143,21 @@ def registered(epoch=261):
             assert predecessor["failed_launch"] == ref(STATE258 / "launch.json")
             fields = list(predecessor["failed_terminal"])
             assert props(UNIT258, fields) == predecessor["failed_terminal"]
+        if unit == RECOVERY_UNIT258:
+            recovery_ref = ref(RECOVERY258 / "handoff.json")
+            assert recovery_ref["sha256"] == RECOVERY_HANDOFF_SHA258
+            assert booking["recovery_handoff"] == recovery_ref
+            recovery = bound(recovery_ref)
+            assert recovery["schema"] == "foundation-epoch258-current-reader-recovery-handoff-v1"
+            assert recovery["closed_replay"] == booking["handoff"] and recovery["reader_plan"] == reader
+            assert recovery["prior_claim"] == ref(RETRY258 / "pipeline-claim.json")
+            assert recovery["prior_launch"] == ref(RETRY258 / "launch.json")
+            assert props(RETRY_UNIT258, list(recovery["prior_terminal"])) == recovery["prior_terminal"]
+            assert recovery["authenticated_inventory"] == booking["authenticated_inventory"]
+            entry, = bound(recovery["authenticated_inventory"])["entries"]
+            assert entry["epoch"] == 258 and entry["state"] == "archive-only" and entry["sidecar_sha256"] is None
+            assert launch["argv"][-4:] == ["--staged-archive-etag", entry["archive_etag"],
+                                           "--staged-archive-bytes", str(entry["archive_length"])]
     assert booking["reader_plan"] == reader and launch["booking"] == booking_ref
     assert launch["owner"]["InvocationID"] == claim["invocation_id"]
     assert launch["owner"]["Id"] == unit and launch["owner"]["ExecStart"] == claim["expected_exec_start"]
@@ -155,7 +178,7 @@ def configuration(registration, epoch=261):
     assert current["MainPID"] == launch["owner"]["MainPID"] and int(current["MainPID"]) > 1
     result = dict(invocation_id=current["InvocationID"], pid=int(current["MainPID"]),
                   claim_sha256=reference["sha256"])
-    if unit in (RETRY_UNIT258, RETRY_UNIT262, STAGED_UNIT226):
+    if unit in (RETRY_UNIT258, RECOVERY_UNIT258, RETRY_UNIT262, STAGED_UNIT226):
         result["retry_unit"] = unit
     return result
 
@@ -186,6 +209,14 @@ def refresh(previous, sample, cycle, registration, epoch=261):
 
 def image(kind, name, epoch=261):
     _, _, unit, reader = scope(epoch)
+    if unit == RECOVERY_UNIT258:
+        release = bound(ref(RECOVERY_RELEASE258 / "acceptance.json"))
+        assert release["schema"] == "foundation-epoch258-recovery-cadence-v1"
+        assert release["reader_plan"] == reader and release["unit"] == unit
+        assert release["recovery_handoff"]["sha256"] == RECOVERY_HANDOFF_SHA258
+        assert release["publication_authorized"] is False
+        assert release[kind]["path"] == str(RECOVERY_RELEASE258 / name)
+        return publication_handoff.checked_image(release[kind])
     if unit == STAGED_UNIT226:
         release = staged_release226()
         assert release["reader_plan"] == reader
