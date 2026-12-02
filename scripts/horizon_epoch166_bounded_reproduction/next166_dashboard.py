@@ -1,6 +1,6 @@
 """Join the guarded epoch 166 replay and its append log to the Anza cadence."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import os
 import stat
@@ -61,3 +61,33 @@ def admitted_progress(fleet, sample, read_receipt, read_log, markers):
         return owner, progress
     except (KeyError, OSError, TypeError, ValueError):
         return None
+
+
+def add_lane(projection, details, fleet, telemetry):
+    if any(row["epoch"] == 166 for row in details):
+        return projection, details
+    sample = datetime.fromisoformat(fleet["sampled_at_utc"])
+    result = admitted_progress(fleet, sample, telemetry.evidence, telemetry.append_log_tail,
+                               telemetry.progress_markers)
+    if result is None:
+        return projection, details
+    owner, progress = result
+    forecast = next((row for row in projection["forecast_epochs"] if row["epoch"] == 166), {})
+    lane = dict(epoch=166, state="Progressing", work="Interval replay",
+                slot=progress["slot"], through=LAST,
+                eta=None if forecast.get("overdue") else forecast.get("eta"))
+    started = telemetry.lane_started(owner)
+    if started is not None and started <= sample.timestamp():
+        started_at = datetime.fromtimestamp(started, timezone.utc).isoformat()
+        duration = int(sample.timestamp() - started)
+    else:
+        started_at = duration = None
+    detail = dict(lane, invocation_id=owner["unit"]["InvocationID"],
+                  started_at=started_at, elapsed_seconds=duration,
+                  progress_first=FIRST, progress_last=LAST, slot_delta=progress["slot_delta"],
+                  executing_replay=True)
+    lanes = sorted([*projection["lanes"], lane], key=lambda row: row["epoch"])
+    widgets = [dict(widget, value=len(lanes)) if widget["id"] == "active_lanes" else widget
+               for widget in projection["board"]["widgets"]]
+    board = dict(projection["board"], widgets=widgets)
+    return dict(projection, lanes=lanes, board=board), sorted([*details, detail], key=lambda row: row["epoch"])
