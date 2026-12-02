@@ -173,10 +173,70 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
 
     def test_local_playback_requires_the_epoch_and_prior_terminal_proof(self):
         terminal = b"CANONICAL TERMINAL OK: expected slot=111887999 blockhash=abc"
-        start = b"[UTC INFO horizon_pipeline] horizon pipeline: epoch 258 (slots 111456000..=111887999) with 8 threads"
-        self.assertTrue(DASHBOARD.local_playback_started(258, [terminal, start]))
-        self.assertFalse(DASHBOARD.local_playback_started(257, [terminal, start]))
-        self.assertFalse(DASHBOARD.local_playback_started(258, [start, terminal]))
+        start = (b"[2026-11-30T15:00:00Z INFO horizon_pipeline] horizon pipeline: epoch 258 "
+                 b"(slots 111456000..=111887999) with 8 threads")
+        for epoch, lines, expected in (
+                (258, [terminal, start], "2026-11-30T15:00:00+00:00"),
+                (258, [terminal], None),
+                (257, [terminal, start], None),
+                (258, [start, terminal], None)):
+            with self.subTest(epoch=epoch, lines=lines):
+                observed = DASHBOARD.playback_started(epoch, lines, after_local_poh=True)
+                self.assertEqual(observed.isoformat() if observed else None, expected)
+
+    def test_playback_activity_requires_same_child_identity_and_positive_reads(self):
+        executable = self.root / "horizon_pipeline"
+        executable.touch()
+        plan = self.seal("reader-plan.json", {"pipeline": {"path": str(executable)}})
+        launch = {"argv": ["--current-reader-plan", plan["path"],
+                           "--current-reader-plan-sha256", plan["sha256"]]}
+        parent = self.root / "101"
+        task = parent / "task/104"
+        task.mkdir(parents=True)
+        (task / "children").write_text("102 103")
+        for pid, epoch in (("102", 258), ("103", 257)):
+            child = self.root / pid
+            child.mkdir()
+            (child / "exe").symlink_to(executable)
+            (child / "cmdline").write_bytes(f"pipeline\0{epoch}\0--verify-only\0".encode())
+            (child / "stat").write_text("0 (worker) " + " ".join(["S", "101"] + ["0"] * 18))
+            (child / "io").write_text("rchar: 10\n")
+        reader = self.root / "102"
+        with patch.object(DASHBOARD.time, "sleep", side_effect=lambda _: (reader / "io").write_text("rchar: 40\n")):
+            self.assertEqual(DASHBOARD.playback_activity(launch, parent, 258), (30, 0))
+            self.assertEqual(DASHBOARD.playback_activity(launch, parent, 258), (0, 0))
+
+        def use_cpu(_):
+            stat = ["S", "101"] + ["0"] * 18
+            stat[11] = "100"
+            (reader / "stat").write_text("0 (worker) " + " ".join(stat))
+
+        with patch.object(DASHBOARD.time, "sleep", side_effect=use_cpu):
+            self.assertEqual(DASHBOARD.playback_activity(launch, parent, 258), (0, 100))
+
+        def replace_child(_):
+            (reader / "stat").write_text("0 (worker) " + " ".join(["S", "101"] + ["1"] * 18))
+            (reader / "io").write_text("rchar: 70\n")
+
+        with patch.object(DASHBOARD.time, "sleep", side_effect=replace_child):
+            self.assertEqual(DASHBOARD.playback_activity(launch, parent, 258), (0, 0))
+
+    def test_local_playback_activity_displays_an_estimate_with_calibrated_landing(self):
+        landing = self.sample + timedelta(hours=6)
+        with patch.object(DASHBOARD, "run_start", return_value=None), \
+                patch.object(DASHBOARD, "playback_activity", return_value=(1234, 0)), \
+                patch.object(DASHBOARD, "datetime", wraps=DASHBOARD.datetime) as clock:
+            clock.now.return_value = self.sample
+            lane = DASHBOARD.playback_lane(
+                258, "Local archive playback", 111_887_999, None, None,
+                {"owner": self.producer}, self.root,
+                self.sample - timedelta(hours=1), landing.isoformat())
+        self.assertFalse(lane["executing_replay"])
+        self.assertEqual(RENDERER.lane_eta(lane, self.sample)[0], landing)
+        html = RENDERER.lane_card(lane, self.sample)
+        self.assertIn('class="state progressing">Progressing', html)
+        self.assertIn("Playback read 1,234 bytes between checks. Decoded coverage is estimated.", html)
+        self.assertIn("<span>Verification</span><span>≈62.5%</span>", html)
 
     def test_public_playback_refreshes_the_archive_estimate_without_crediting_advance(self):
         launch = self.seal("launch.json", {"owner": self.producer})

@@ -32,7 +32,7 @@ The renderer accepts one UTF-8 JSON object on stdin and writes standalone UTF-8 
 | `forecast_epochs` | Records with integer `epoch` and estimated `eta` instant, or `null` when unavailable. Include overdue arrivals so the renderer can recalculate them. An optional `eta_basis` explains the estimate. |
 | `lanes` | Each tracked epoch’s `epoch`, `state`, `work`, `executing_replay` (boolean), current `slot`, measured `slot_delta` or `verification_delta`, `through`, admitted `progress_first` and `progress_last`, `started_at`, and `eta`. Supply observed `epoch_age_seconds`, `lane_occupied_seconds`, and `lane_occupied_partial` for its time accounting. |
 | `lanes[].epoch_progress` | Separate `replay` and `verification` objects with `completed`, `total` and calibrated `weight_seconds`; use `typical_total_seconds` for pace comparisons. |
-| `lanes[].phase_started_at`, `lanes[].phase_expected_seconds` | Observed start and planned duration of the current verification check when its counter is unavailable. The duration should include the remaining publication step when used as its landing allowance. |
+| `lanes[].phase_started_at`, `lanes[].phase_expected_seconds` | Observed start and planned duration of the current verification check when its coverage counter is unavailable. During public playback this duration also serves as the fallback landing allowance and includes final publication. |
 | `disk` | Integer byte counts for `used`, `available` and filesystem `reserved`. |
 
 Supply all verified pairs, including those before the visible window. Each array contains
@@ -79,8 +79,11 @@ from the same filesystem observation. Publish the document rendered from the ser
     accepted sampling interval, with the last within five minutes of the cutoff. Check
     that the measured slot delta equals the difference between the sampled slots. Use
     the slot counter to assess replay when transaction or account counters reset. Display
-    the slot delta with the current slot. Set `executing_replay` to true for productive
-    generation or replay and false for verification.
+    the slot delta with the current slot. If playback emits decoded coverage only at
+    completion, use two fresh readings from the exact live playback child to assess
+    activity. Show the read-byte delta, or CPU time used while the reader processes buffered
+    data, and separately estimate decoded coverage. Set `executing_replay` to true for
+    productive generation or replay and false for verification.
   - **Stalled** (red) means work is waiting on a prerequisite such as disk space, input,
     admission, or a handoff. Name the blocker in `attention`. When an executing worker
     lacks recent measured progress, identify missing evidence or zero advance and investigate
@@ -96,7 +99,9 @@ from the same filesystem observation. Publish the document rendered from the ser
   For an interval handoff, show the specific step the automatic controller is waiting on,
   such as archive verification, snapshot restore, a fresh capacity receipt, or guard admission.
   **Archive ETA** measures time to a verified landing. Give every tracked lane a labeled best
-  guess on every observation, even when no current counters are available. For stalled or
+  guess for progress and landing on every observation, even when no current counters are
+  available. Use the current phase, the latest evidence, and comparable timing or the
+  planning baseline to fill gaps in the measurement. For stalled or
   repairing work, include the estimated wait or repair time and the phases still to run. Supply
   `estimated_wait_seconds` if the lane has no accepted landing ETA and the plan supports an
   estimate of the delay before work resumes. With no such estimate, the renderer adds one

@@ -209,7 +209,9 @@ def estimate_phase(lane, name, sample):
                 current = Fraction(done, total)
             elif plan := phase_plan(lane):
                 started, duration = plan
-                elapsed = max(0, int((sample - started).total_seconds()))
+                observed = lane.get("phase_observed_at")
+                cutoff = max(sample, stamp(observed)) if observed else sample
+                elapsed = max(0, int((cutoff - started).total_seconds()))
                 # Leave room for the terminal measurement and acceptance.
                 current = min(Fraction(elapsed, duration), Fraction(99, 100))
                 basis += " · Current check estimated from its observed start and planned duration"
@@ -322,7 +324,7 @@ def lane_eta(lane, sample, forecast=None):
                      if lane.get("work") == "R2 readback"
                      else "Estimated at the latest slot rate, with time added for verification")
             return landing, basis
-    if plan := phase_plan(lane):
+    if lane.get("work") == "Public playback" and (plan := phase_plan(lane)):
         started, duration = plan
         landing = started + timedelta(seconds=duration)
         work = lane["work"].lower()

@@ -469,17 +469,91 @@ def live_checkpoint_227_overlap(launch, process, first, last, eta):
     return row
 
 
-def local_playback_started(epoch, lines):
+def playback_started(epoch, lines, *, after_local_poh=False):
     start, end = epoch * 432_000, (epoch + 1) * 432_000 - 1
     terminal = f"CANONICAL TERMINAL OK: expected slot={end} blockhash=".encode()
     pipeline = f" horizon pipeline: epoch {epoch} (slots {start}..={end}) with ".encode()
-    terminal_verified = False
+    if after_local_poh:
+        index = next((index for index, line in enumerate(lines) if line.startswith(terminal)), None)
+        if index is None:
+            return None
+        lines = lines[index + 1:]
     for line in lines:
-        if line.startswith(terminal):
-            terminal_verified = True
-        if terminal_verified and pipeline in line:
-            return True
-    return False
+        if pipeline in line:
+            match = re.match(rb"^\[([0-9T:.\-]+Z) INFO +horizon_pipeline\]", line)
+            if match:
+                return datetime.fromisoformat(match[1].decode())
+    return None
+
+
+def playback_activity(launch, process, epoch):
+    # Compare work by the exact playback child. Read bytes and CPU ticks
+    # establish activity between coverage reports.
+    argv = launch.get("argv", [])
+    if "--current-reader-plan" not in argv or "--current-reader-plan-sha256" not in argv:
+        return 0, 0
+    plan = bound({
+        "path": argv[argv.index("--current-reader-plan") + 1],
+        "sha256": argv[argv.index("--current-reader-plan-sha256") + 1],
+    })
+    executable = Path(plan["pipeline"]["path"])
+
+    def counters():
+        readings = {}
+        children = set()
+        for thread in (process / "task").iterdir():
+            try:
+                children.update((thread / "children").read_text().split())
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+        for pid in children:
+            child = process.parent / pid
+            try:
+                stat = (child / "stat").read_text().rsplit(")", 1)[1].split()
+                args = (child / "cmdline").read_bytes().split(b"\0")
+                if (stat[1] != process.name or args[1:2] != [str(epoch).encode()]
+                        or b"--verify-only" not in args or not executable.samefile(child / "exe")):
+                    continue
+                read_bytes = int((child / "io").read_text().splitlines()[0].removeprefix("rchar: "))
+                readings[pid, stat[19]] = read_bytes, int(stat[11]) + int(stat[12])
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+        return readings
+
+    first = counters()
+    if not first:
+        return 0, 0
+    time.sleep(3)
+    last = counters()
+    delta_bytes = delta_ticks = 0
+    for child in first.keys() & last.keys():
+        delta_bytes += max(0, last[child][0] - first[child][0])
+        delta_ticks += max(0, last[child][1] - first[child][1])
+    return delta_bytes, delta_ticks
+
+
+def playback_lane(epoch, label, replay_end, done, total, launch, process, start, eta):
+    now = datetime.now(UTC)
+    started = start is not None and start <= now
+    read_bytes, cpu_ticks = playback_activity(launch, process, epoch) if started else (0, 0)
+    now = datetime.now(UTC)
+    row = verification_lane(epoch, label, replay_end, done, total,
+                            read_bytes or cpu_ticks, launch, now, eta)
+    if started:
+        row.update(phase_started_at=start.isoformat(),
+                   phase_expected_seconds=7200 if label == "Local archive playback" else 3600)
+        if read_bytes > 0:
+            row["verification_delta_unit"] = "read_bytes"
+            row["attention"] = f"Playback read {read_bytes:,} bytes between checks. Decoded coverage is estimated."
+        elif cpu_ticks > 0:
+            row["verification_delta_unit"] = "cpu_ticks"
+            cpu_seconds = cpu_ticks / os.sysconf("SC_CLK_TCK")
+            row["attention"] = f"Playback used {cpu_seconds:.2f} CPU seconds between checks. Decoded coverage is estimated."
+        else:
+            row["attention"] = "Playback started. No fresh activity in this check. Decoded coverage is estimated."
+    else:
+        row["attention"] = "Awaiting playback start."
+    return row
 
 
 def live_readback(active, eta):
@@ -519,10 +593,8 @@ def live_readback(active, eta):
     if not marks:
         now = datetime.now(UTC)
         poh = local_poh_progress(epoch, header, lines)
-        playback = not poh and local_playback_started(epoch, lines)
+        playback = not poh and playback_started(epoch, lines, after_local_poh=True)
         progress = None if poh or playback else local_archive_progress(launch, process)
-        if live_owner(launch) is None:
-            return None
         if poh:
             done, total, delta = poh
             fresh = 0 <= now.timestamp() - stamp.st_mtime <= 300
@@ -530,17 +602,14 @@ def live_readback(active, eta):
                                     None, None, delta if fresh else 0, launch, now, eta)
             row.update(completed_slots=done, total_slots=total)
         elif playback:
-            row = verification_lane(epoch, "Local archive playback", replay_end, None, None, 0,
-                                    launch, now, eta)
-            row["attention"] = "Local PoH complete. Awaiting a playback counter."
+            row = playback_lane(epoch, "Local archive playback", replay_end,
+                                None, None, launch, process, playback, eta)
         else:
             label = "Local archive verification" if progress else "Archive delivery"
             row = verification_lane(epoch, label, replay_end, *(progress or (None, None, 0)),
                                     launch, datetime.now(UTC), eta)
         row["epoch_progress"] = {"replay": {"completed": 1, "total": 1}}
-        return row
-    if live_owner(launch) is None:
-        return None
+        return row if live_owner(launch) is not None else None
     current_at, current = marks[-1]
     done, total = current["hashed_bytes"], current["total_bytes"]
     if not 0 <= done <= total or total <= 0:
@@ -550,20 +619,10 @@ def live_readback(active, eta):
     previous = marks[-2][1] if len(marks) >= 2 else current
     delta = done - previous["hashed_bytes"] if fresh and previous["total_bytes"] == total else 0
     if current["event"] == "r2-readback-verified" and current.get("whole_file_sha256_verified") is True and done == total:
-        row = verification_lane(epoch, "Public playback", replay_end, done, total, 0, launch, now, eta)
-        row["attention"] = "Readback complete. Awaiting a playback counter."
-        pipeline = (f" horizon pipeline: epoch {epoch} "
-                    f"(slots {epoch * 432_000}..={replay_end}) with ").encode()
         # The same invocation also ran local playback before readback.
-        for line in lines[current_at + 1:]:
-            start = re.match(rb"^\[([0-9T:.\-]+Z) INFO +horizon_pipeline\]", line) if pipeline in line else None
-            if start:
-                playback_started = datetime.fromisoformat(start[1].decode())
-                if playback_started <= now:
-                    row.update(eta=None, phase_started_at=playback_started.isoformat(),
-                               phase_expected_seconds=3600)
-                    row["attention"] = "Public playback started. Decoded slot progress is estimated."
-                break
+        start = playback_started(epoch, lines[current_at + 1:])
+        row = playback_lane(epoch, "Public playback", replay_end, done, total,
+                            launch, process, start, None if start and start <= now else eta)
     else:
         row = verification_lane(epoch, "R2 readback", replay_end, done, total, delta, launch, now, eta)
     row["epoch_progress"] = {"replay": {"completed": 1, "total": 1}}
@@ -571,7 +630,7 @@ def live_readback(active, eta):
         elapsed = current["elapsed_millis"] - previous["elapsed_millis"]
         if elapsed > 0:
             row["estimated_remaining_seconds"] = max(3600, (total - done) * elapsed // (1000 * delta) + 3600)
-    return row
+    return row if live_owner(launch) is not None else None
 
 
 def overlap_cursor(process, archives):

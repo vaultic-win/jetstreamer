@@ -286,13 +286,14 @@ lane count. Landing dots and arrival ticks show floating tooltips on hover or ke
 Opening or closing a tooltip leaves the dashboard height and surrounding content in place.
 Each card shows total lane time, current run duration and phase, calibrated epoch
 progress, and separate replay and verification bars. Use green **Progressing** for measured,
-recent generation or verification on the same live invocation, red **Stalled** when advance
-is zero or unmeasured or a prerequisite is pending, and yellow **Repairing** while development
-is underway to resume. Count only replay with measured advance toward Active lanes. Refresh
-every field at the sample time. Always give every tracked epoch a labeled best guess for
-progress and verified landing time, including during stalls and repairs. Use the latest
-counters, a comparable run, or a planning baseline. When a phase has started and its counter
-is missing, use its observed start and expected duration to update the estimate at every check-in.
+recent generation or verification on the same live invocation. During verification, use
+recent comparable activity from the exact worker when its coverage counter is unavailable.
+Use red **Stalled** for a pending prerequisite or a check without evidence of advance, and
+yellow **Repairing** while development is underway to resume. Count only replay with measured
+slot advance toward Active lanes. Give every tracked epoch a refreshed, labeled best guess
+for progress and verified landing time at each sample, including during stalls and repairs.
+Use the latest counters, comparable run, or planning baseline. For a phase with a known
+start and no coverage counter, use its observed start and expected duration.
 Display times in New York local time with AM/PM. The [publishing procedure](references/dashboard-status.md#per-server-gent-dashboard)
 covers the collector inputs, first publication, unattended updates, readback and Refresh.
 
