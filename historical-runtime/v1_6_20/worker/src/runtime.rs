@@ -1799,7 +1799,10 @@ mod tests {
         assert!(validate_candidate_entry_slot(entry_end).is_err());
         assert_eq!(
             entry_end,
-            if cfg!(feature = "epoch229-hourly-window-98955115-retained") {
+            if cfg!(feature = "epoch229-hourly-window-98962939-retained") {
+                assert!(validate_candidate_entry_slot(98_955_116).is_ok());
+                98_962_940
+            } else if cfg!(feature = "epoch229-hourly-window-98955115-retained") {
                 assert!(validate_candidate_entry_slot(98_947_809).is_ok());
                 98_955_116
             } else if cfg!(feature = "epoch229-hourly-window-98947808") {
