@@ -68,8 +68,18 @@ def publication146_roster():
     if anchor in source:
         source = once(source, anchor, anchor.replace("return ", "whole = ", 1) + "\n" + account)
     else:
-        prior_geometry = '        whole["publication172_geometry"] = runpy.run_path(str(helper))["measure172"](whole, helper.parent)\n'
-        source = once(source, prior_geometry + "    return whole", prior_geometry + account)
+        prior_geometry = (
+            '        whole["publication172_geometry"] = runpy.run_path(str(helper))["measure172"](whole, helper.parent)\n'
+        )
+        settlement = (
+            '    if not prep143:\n'
+            '        return runpy.run_path(str(STOPPED.parent / "closed167_serial_return.py"))["settle"](whole, core.bound)\n'
+        )
+        if settlement in source:
+            source = once(source, prior_geometry + settlement + "    return whole",
+                          prior_geometry + settlement.replace("return ", "whole = ", 1) + account)
+        else:
+            source = once(source, prior_geometry + "    return whole", prior_geometry + account)
     member(output, "capacity.py", source, mode)
     member(output, CAPACITY, capacity_helper(registration))
     shared.propagate_member_hashes(original, output)
