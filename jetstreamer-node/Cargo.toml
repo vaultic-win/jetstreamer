@@ -17,6 +17,7 @@ epoch136-actual-input-diagnostic = []
 epoch169-v1-5-8-diagnostic = []
 epoch169-v1-5-8-bridge-73184041 = ["epoch169-v1-5-8-diagnostic"]
 epoch169-v1-5-8-repair-73231504 = ["epoch169-v1-5-8-bridge-73184041"]
+epoch169-v1-5-8-repair-73231504-retry = ["epoch169-v1-5-8-repair-73231504"]
 # Private final suffix bound to the retained epoch 169 cut and a finalized vote.
 epoch169-signed-final-tail = []
 # Private final suffix bound to the retained epoch 170 retry and a finalized vote.

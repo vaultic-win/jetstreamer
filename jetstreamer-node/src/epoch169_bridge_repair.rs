@@ -1,10 +1,20 @@
 use super::{BootstrapProof, proof_bytes, require};
 use serde_json::Value;
 
+#[cfg(not(feature = "epoch169-v1-5-8-repair-73231504-retry"))]
 pub(super) const UNIT: &str = "horizon-qualify-169-repair-73231504-20261203-v1.service";
+#[cfg(feature = "epoch169-v1-5-8-repair-73231504-retry")]
+pub(super) const UNIT: &str = "horizon-qualify-169-repair-73231504-20261203-v2.service";
+#[cfg(not(feature = "epoch169-v1-5-8-repair-73231504-retry"))]
 pub(super) const DEST: &str =
     "/home/sol/.jetstreamer-private/epoch169-repair-73231504-replay-20261203-v1/v158";
+#[cfg(feature = "epoch169-v1-5-8-repair-73231504-retry")]
+pub(super) const DEST: &str =
+    "/home/sol/.jetstreamer-private/epoch169-repair-73231504-replay-20261203-v2/v158";
+#[cfg(not(feature = "epoch169-v1-5-8-repair-73231504-retry"))]
 pub(super) const PROOFS: &str = "/run/horizon-169-repair-73231504-v1";
+#[cfg(feature = "epoch169-v1-5-8-repair-73231504-retry")]
+pub(super) const PROOFS: &str = "/run/horizon-169-repair-73231504-v2";
 pub(super) const SNAPSHOT: &str = "/home/sol/.jetstreamer-private/epoch169-repair-73231504-intake-20261203-v1/snapshot/snapshot-73231504-4jiNtCChrz5ebNwEtFN1v3aqJLjKeFb51kYw6BXm97is.tar.zst";
 pub(super) const SNAPSHOT_SHA: &str =
     "ed23f0ff43a0926ac9ca305025fbb7080c7cf17797c06ba48a78deedc491e95a";
