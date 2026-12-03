@@ -61,7 +61,7 @@ def adapt(member, text, prior, scope, proof, *, interval, scope_pin, ancestor):
         elif name in ("fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth",
                       "twentieth", "twentyfirst", "twentysecond", "twentythird", "twentyfourth", "twentyfifth", "twentysixth",
                       "twentyseventh", "twentyeighth", "twentyninth", "thirtieth", "thirtyfirst", "thirtysecond", "thirtythird",
-                      "thirtyfourth", "thirtyfifth", "thirtysixth", "thirtyseventh"):
+                      "thirtyfourth", "thirtyfifth", "thirtysixth", "thirtyseventh", "thirtyeighth"):
             before = f"return predecessor_fleet(fleet, {prior['previous_interface']!r}, {prior['previous']!r}, api())"
             after = f"return predecessor_fleet(fleet, {scope['previous_interface']!r}, {scope['previous']!r}, api())"
             text = exact(text, before, after)
@@ -81,7 +81,7 @@ def adapt(member, text, prior, scope, proof, *, interval, scope_pin, ancestor):
 
 def predecessor_package(interval):
     live_predecessors = {"thirtythird": "thirtysecond", "thirtyfourth": "thirtythird", "thirtyfifth": "thirtyfourth",
-                         "thirtysixth": "thirtyfifth", "thirtyseventh": "thirtysixth"}
+                         "thirtysixth": "thirtyfifth", "thirtyseventh": "thirtysixth", "thirtyeighth": "thirtyseventh"}
     if interval.name in live_predecessors:
         need(interval.previous == live_predecessors[interval.name], "different live-inventory predecessor")
         return interval.predecessor / "operator-54-v2"
@@ -130,7 +130,7 @@ def check_predecessor():
 def operator(interval, interface, sizes, ancestor, sources, action, *, generation=1):
     checked = qualify_inputs(interval, interface, sizes)
     prior, scope, proof, members = derive(interval, interface, ancestor, checked["pair"])
-    if interval.name in ("thirtythird", "thirtyfourth", "thirtyfifth", "thirtysixth", "thirtyseventh"):
+    if interval.name in ("thirtythird", "thirtyfourth", "thirtyfifth", "thirtysixth", "thirtyseventh", "thirtyeighth"):
         need(generation == 2 and predecessor_package(interval).name == "operator-54-v2",
              "the successor must preserve live inventory qualification")
     elif generation == 2:

@@ -22,6 +22,10 @@ CHANGED = {
 }
 
 
+def stage(interval):
+    return stage_native(interval, signed_terminal, __file__, TEMPLATE, CHANGED, REVISION)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("stage", "qualify"))
@@ -29,7 +33,7 @@ if __name__ == "__main__":
     need(os.geteuid() == 0 and __debug__, "use the exact epoch 162 compiler controller")
     os.umask(0o077)
     interval = following_interval()
-    receipt = stage_native(interval, signed_terminal, __file__, TEMPLATE, CHANGED, REVISION)
+    receipt = stage(interval)
     if action == "qualify":
         receipt = run(interval, receipt["sha256"], cpu_quota=250_000, runtime_seconds=300)
     print(json.dumps(receipt, sort_keys=True), flush=True)
