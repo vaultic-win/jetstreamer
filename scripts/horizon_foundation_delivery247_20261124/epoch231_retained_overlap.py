@@ -14,7 +14,10 @@ from epoch266_extension_overlap import BASE, LOCK, binding, bound, properties, r
 
 STATE = BASE / "horizon231-hourly-99819190-overlap-production-v1"
 UNIT = "foundation-231-99819190-private-overlap-v1.service"
+FINISH = "qa-231-99819190-private-overlap-finish-v1.service"
 IMAGE = BASE / "horizon231-hourly-99819190-overlap-build-v2/output/horizon266-overlap-compare"
+ROSTER = BASE / "horizon231-hourly-99819190-overlap-roster-build-v2/horizon-native262-foundation-roster"
+ROSTER_SHA256 = "c5d6542841507cd0ae34bec89d04eb4d23ec3c6bc344673837a87a7ffa4d7d40"
 TERMINAL = BASE / "horizon231-hourly-99819190-runtime-v1/terminal.json"
 SOURCE = BASE / "horizon231-hourly-99819190-overlap-source-v2/source-qualification.json"
 SITE = Path("/home/ubuntu")
@@ -101,6 +104,7 @@ def launch(reference):
                 "ProtectHome=read-only", "PrivateNetwork=yes", "PrivateTmp=yes",
                 "CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_FOWNER", f"ReadWritePaths={STATE}",
                 f"StandardOutput=append:{STATE / 'result.json'}",
+                f"OnSuccess={FINISH}",
             ]
             for assets in (prior, current):
                 settings.extend(f"BindReadOnlyPaths={assets[key]['path']}" for key in ("archive", "manifest"))
@@ -128,6 +132,32 @@ def launch(reference):
             admission=binding(STATE / "admission.json"), process_start_ticks=started,
             publication_authorized=False,
         ))
+
+
+def dispatch():
+    assert binding(ROSTER)["sha256"] == ROSTER_SHA256
+    deadline = time.monotonic() + 90
+    while True:
+        if STATE.exists():
+            admission = bound(binding(STATE / "admission.json"))
+            return launch(admission["roster"])
+        destination = BASE / f"horizon262-foundation-roster-231-99819190-overlap-{time.time_ns()}"
+        result = subprocess.run(
+            [ROSTER, destination, "--verify231-99819190-overlap-quote"],
+            capture_output=True, text=True, timeout=55,
+        )
+        if result.returncode == 0:
+            quote = json.loads(result.stdout)
+            assert quote == binding(destination / "roster.json")
+            try:
+                return launch(quote)
+            except BlockingIOError:
+                pass
+        elif "Foundation cadence lock is busy" not in result.stderr:
+            raise RuntimeError(f"Epoch 231 overlap admission blocked at {destination}: {result.stderr.strip()}")
+        if time.monotonic() >= deadline:
+            raise RuntimeError("Epoch 231 overlap could not acquire the Foundation cadence lock")
+        time.sleep(2)
 
 
 def finish():
@@ -169,6 +199,8 @@ if __name__ == "__main__":
     os.umask(0o077)
     if sys.argv[1:] == ["--finish"]:
         outcome = finish()
+    elif sys.argv[1:] == ["--dispatch"]:
+        outcome = dispatch()
     else:
         path, sha256 = sys.argv[1:]
         assert Path(path).parent.parent == BASE and Path(path).name == "roster.json"

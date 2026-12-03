@@ -1,0 +1,15 @@
+[Unit]
+Description=Admit the epoch 231 private overlap after replay closure
+After=epoch231-hourly-99819190-terminal-v1.service foundation-publication-cadence-v222.service
+ConditionPathExists=/var/lib/jetstreamer/horizon231-hourly-99819190-runtime-v1/terminal.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon231-hourly-99819190-overlap-production-v1/launch.json
+
+[Service]
+Type=oneshot
+AllowedCPUs=13
+MemoryMax=256M
+MemorySwapMax=0
+TimeoutStartSec=150s
+PrivateNetwork=yes
+NoNewPrivileges=yes
+ExecStart=/usr/bin/python3 -EsB /var/lib/jetstreamer/horizon231-hourly-99819190-overlap-control-v1/epoch231_retained_overlap.py --dispatch

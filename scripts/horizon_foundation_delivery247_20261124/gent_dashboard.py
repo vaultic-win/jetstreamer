@@ -36,6 +36,9 @@ VERIFY_227_RETRY_STATE = Path("/var/lib/jetstreamer/horizon227-checkpoint-981111
 VERIFY_227_NEXT_UNIT = "foundation-227-98111185-checkpoint-verification-v1.service"
 VERIFY_227_FOLLOWING_STATE = Path("/var/lib/jetstreamer/horizon227-checkpoint-98118328-private-verification-v1")
 VERIFY_227_FOLLOWING_UNIT = "foundation-227-98118328-checkpoint-verification-v1.service"
+VERIFY_231_STATE = Path("/var/lib/jetstreamer/horizon231-hourly-99819190-overlap-production-v1")
+VERIFY_231_TERMINAL = Path("/var/lib/jetstreamer/horizon231-hourly-99819190-runtime-v1/terminal.json")
+VERIFY_231_UNIT = "foundation-231-99819190-private-overlap-v1.service"
 DELIVERY_271_STATE = Path("/var/lib/jetstreamer/horizon271-current-reader-delivery-v1")
 DELIVERY_271_UNIT = "horizon-upload-271-current-reader-v1.service"
 EXTRACTION_271_STATE = Path("/var/lib/jetstreamer/horizon271-extraction-production-v1")
@@ -338,6 +341,11 @@ def live_owner(launch):
     process = Path("/proc") / owner["MainPID"]
     ticks = int((process / "stat").read_text().rsplit(")", 1)[1].split()[19])
     return process if ticks == launch["process_start_ticks"] else None
+
+
+def process_cpu_ticks(process):
+    fields = (process / "stat").read_text().rsplit(")", 1)[1].split()
+    return int(fields[11]) + int(fields[12])
 
 
 def verification_lane(epoch, label, replay_slot, done, total, delta, launch, observed, eta):
@@ -888,17 +896,13 @@ def live_271_extraction():
     if (process / "cmdline").read_bytes() != command:
         return None
 
-    def cpu_ticks():
-        fields = (process / "stat").read_text().rsplit(")", 1)[1].split()
-        return int(fields[11]) + int(fields[12])
-
-    start_ticks = cpu_ticks()
+    start_ticks = process_cpu_ticks(process)
     cursor = archive_cursor_progress(process, scope["archive"]["identity"])
     if cursor is None:
         time.sleep(1)
     done, total, advance = cursor or (None, None, 0)
     candidate = extraction_candidate_progress(process, scope["output_path"]) if not advance else None
-    cpu_delta = max(0, cpu_ticks() - start_ticks)
+    cpu_delta = max(0, process_cpu_ticks(process) - start_ticks)
     observed = datetime.now(UTC)
     if live_owner(launch) != process or (process / "cmdline").read_bytes() != command:
         return None
@@ -975,6 +979,91 @@ def live_overlap(eta):
         row["overlap_positions"] = quote["slot_count"]
         return row
     return None
+
+
+def overlap_231_progress(launch, process, argv, archives):
+    command = b"\0".join(map(os.fsencode, argv)) + b"\0"
+    if (process / "cmdline").read_bytes() != command or not Path(argv[0]).samefile(process / "exe"):
+        return None
+    positions = tuple(overlap_cursor(process, (archive,)) for archive in archives)
+    cpu_start = process_cpu_ticks(process)
+    time.sleep(2)
+    current = tuple(overlap_cursor(process, (archive,)) for archive in archives)
+    cpu_delta = max(0, process_cpu_ticks(process) - cpu_start)
+    if live_owner(launch) != process or (process / "cmdline").read_bytes() != command:
+        return None
+    total = sum(archive["identity"]["bytes"] for archive in archives)
+    done = sum(current) if all(value is not None for value in current) else None
+    advance = sum(max(0, end - start) for start, end in zip(positions, current)
+                  if start is not None and end is not None)
+    return done, total, advance, cpu_delta
+
+
+def checkpoint_231_verification(eta):
+    terminal_path = VERIFY_231_TERMINAL
+    if not terminal_path.is_file():
+        return None
+    raw = terminal_path.read_bytes()
+    terminal = json.loads(raw)
+    replay_slot = 99_819_190
+    if (terminal.get("schema") != "foundation-epoch231-hourly-terminal-v1"
+            or terminal.get("epoch") != 231 or terminal.get("failure") is not None
+            or terminal.get("guard_drained") is not True or terminal.get("publication_authorized") is not False
+            or terminal["private_output"]["terminal_checkpoint"]["slot"] != replay_slot):
+        return None
+    work = "Archive overlap verification"
+    pending = {"epoch": 231, "state": "Stalled", "work": work, "executing_replay": False, "slot": replay_slot,
+               "attention": "Awaiting the guarded overlap admission", "eta": eta, "overlap_positions": 8079}
+    launch_path = VERIFY_231_STATE / "launch.json"
+    if not launch_path.is_file():
+        return pending
+    launch = read(launch_path)
+    if (launch.get("schema") != "foundation-epoch231-99819190-overlap-launch-v1"
+            or launch.get("publication_authorized") is not False or launch["owner"]["Id"] != VERIFY_231_UNIT):
+        return pending
+    try:
+        process = live_owner(launch)
+    except FileNotFoundError:
+        process = None
+    if not process:
+        completion_path = VERIFY_231_STATE / "completion.json"
+        completion = read(completion_path) if completion_path.is_file() else {}
+        if (completion.get("schema") == "foundation-epoch231-99819190-overlap-completion-v1"
+                and completion.get("compared_slots") == 8079
+                and completion.get("invocation_id") == launch["owner"]["InvocationID"]
+                and completion.get("launch") == {"path": str(launch_path), "sha256": sha(launch_path.read_bytes())}):
+            pending.update(work="Checkpoint handoff", attention="Awaiting the next bootstrap and replay admission")
+        else:
+            pending["attention"] = "Awaiting the overlap exit and completion receipt"
+        return pending
+    admission = bound(launch["admission"])
+    quote = bound(admission["roster"])
+    scope = quote["epoch231_overlap_quote"]
+    if (quote["schema"] != "foundation-epoch231-99819190-overlap-roster-v1"
+            or quote["capacity"]["fits"] is not True or scope["unit"] != VERIFY_231_UNIT
+            or scope["terminal"] != {"path": str(terminal_path), "sha256": sha(raw)}
+            or scope["positions"] != 8079 or scope["publication_authorized"] is not False):
+        return pending
+    source = bound(scope["source_qualification"])["result"]
+    archives = (source["archive"], terminal["private_output"]["archive"])
+    try:
+        progress = overlap_231_progress(launch, process, scope["argv"], archives)
+    except FileNotFoundError:
+        progress = None
+    if progress is None:
+        return pending
+    done, total, advance, cpu_delta = progress
+    row = verification_lane(231, work, replay_slot, done, total, advance or cpu_delta,
+                            launch, datetime.now(UTC), eta)
+    row.update(overlap_positions=scope["positions"], phase_started_at=row.get("started_at"),
+               phase_expected_seconds=900)
+    if advance:
+        row.update(verification_delta_unit="read_bytes", attention=f"Archive read cursors advanced {advance:,} bytes.")
+    elif cpu_delta:
+        seconds = cpu_delta / os.sysconf("SC_CLK_TCK")
+        row.update(verification_delta_unit="cpu_ticks",
+                   attention=f"The overlap verifier used {seconds:.2f} CPU seconds. Coverage is estimated.")
+    return row
 
 
 def latest_replay_terminal(gate):
@@ -1123,6 +1212,13 @@ def lane_rows(fleet, observer, sample, forecasts):
         try:
             lane = live_checkpoint_227_verification(etas.get(227))
         except (OSError, subprocess.SubprocessError, ValueError):
+            lane = None
+        if lane is not None:
+            rows.append(lane)
+    if not any(lane["epoch"] == 231 for lane in rows):
+        try:
+            lane = checkpoint_231_verification(etas.get(231))
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError):
             lane = None
         if lane is not None:
             rows.append(lane)

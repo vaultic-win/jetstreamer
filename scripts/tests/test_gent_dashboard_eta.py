@@ -213,6 +213,71 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.assertIn("10,000 of 20,000 bytes", html)
         self.assertIn("Verification estimated from the archive read cursor", html)
 
+    def test_epoch231_overlap_requires_the_drained_terminal_and_exact_active_comparison(self):
+        archive = {"identity": {"bytes": 20_000}}
+        terminal = self.seal("terminal231.json", {
+            "schema": "foundation-epoch231-hourly-terminal-v1", "epoch": 231, "failure": None,
+            "guard_drained": True, "publication_authorized": False,
+            "private_output": {"archive": archive, "terminal_checkpoint": {"slot": 99_819_190}},
+        })
+        source = self.seal("prior231.json", {"result": {"archive": archive}})
+        scope = {"unit": DASHBOARD.VERIFY_231_UNIT, "terminal": terminal, "source_qualification": source,
+                 "positions": 8079, "publication_authorized": False, "argv": ["/bin/verifier", "overlap"]}
+        roster = self.seal("census231.json", {
+            "schema": "foundation-epoch231-99819190-overlap-roster-v1",
+            "capacity": {"fits": True}, "epoch231_overlap_quote": scope,
+        })
+        admission = self.seal("admit231.json", {"roster": roster})
+        launch = {"schema": "foundation-epoch231-99819190-overlap-launch-v1",
+                  "owner": self.producer | {"Id": DASHBOARD.VERIFY_231_UNIT},
+                  "admission": admission, "publication_authorized": False}
+        with patch.object(DASHBOARD, "VERIFY_231_STATE", self.root), \
+                patch.object(DASHBOARD, "VERIFY_231_TERMINAL", Path(terminal["path"])):
+            pending = DASHBOARD.checkpoint_231_verification(None)
+            self.assertEqual(pending["state"], "Stalled")
+            self.assertIn("Archive ETA", RENDERER.lane_card(pending, self.sample))
+            self.seal("launch.json", launch)
+            with patch.object(DASHBOARD, "live_owner", return_value=self.root), \
+                    patch.object(DASHBOARD, "run_start", return_value=self.sample), \
+                    patch.object(DASHBOARD, "overlap_231_progress", return_value=(20_000, 40_000, 1_000, 0)):
+                active = DASHBOARD.checkpoint_231_verification(None)
+            self.assertEqual(active["verification_delta"], 1_000)
+            self.assertEqual(active["state"], "Progressing")
+            self.assertFalse(active["executing_replay"])
+            self.assertIn("20,000 of 40,000 bytes", RENDERER.lane_card(active, self.sample))
+            with patch.object(DASHBOARD, "live_owner", return_value=None):
+                self.assertEqual(DASHBOARD.checkpoint_231_verification(None)["state"], "Stalled")
+
+    def test_epoch231_overlap_sums_two_current_cursors_and_refuses_a_replaced_process(self):
+        process = self.root / "process231"
+        (process / "fd").mkdir(parents=True)
+        (process / "fdinfo").mkdir()
+        image = self.root / "verifier"
+        image.touch()
+        argv = [str(image), "compare-hourly231-retained-overlap"]
+        (process / "exe").symlink_to(image)
+        (process / "cmdline").write_bytes("\0".join(argv).encode() + b"\0")
+        archives = []
+        for fd, position in ((4, 100), (5, 200)):
+            archive = self.root / f"archive-{fd}.jet"
+            archive.write_bytes(b"x" * 1000)
+            identity = archive.stat()
+            (process / "fd" / str(fd)).symlink_to(archive)
+            (process / "fdinfo" / str(fd)).write_text(f"pos:\t{position}\n")
+            archives.append({"identity": dict(device=identity.st_dev, inode=identity.st_ino,
+                                               bytes=identity.st_size, mtime_ns=identity.st_mtime_ns,
+                                               ctime_ns=identity.st_ctime_ns)})
+
+        def advance(_):
+            (process / "fdinfo/4").write_text("pos:\t175\n")
+            (process / "fdinfo/5").write_text("pos:\t400\n")
+
+        with patch.object(DASHBOARD, "process_cpu_ticks", side_effect=[0, 8, 8, 16]), \
+                patch.object(DASHBOARD.time, "sleep", side_effect=advance), \
+                patch.object(DASHBOARD, "live_owner", side_effect=[process, None]):
+            self.assertEqual(DASHBOARD.overlap_231_progress({}, process, argv, archives), (575, 2000, 275, 8))
+            self.assertIsNone(DASHBOARD.overlap_231_progress({}, process, argv, archives))
+
     def test_checkpoint_verification_prefers_the_live_successor_scope(self):
         with patch.object(DASHBOARD, "checkpoint_227_verification",
                           side_effect=[{"slot": 98_111_185}]) as sample:

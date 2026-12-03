@@ -1,0 +1,15 @@
+[Unit]
+Description=Seal the private epoch 231 overlap after successful exit
+After=foundation-231-99819190-private-overlap-v1.service
+ConditionPathExists=/var/lib/jetstreamer/horizon231-hourly-99819190-overlap-production-v1/launch.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon231-hourly-99819190-overlap-production-v1/completion.json
+
+[Service]
+Type=oneshot
+AllowedCPUs=13
+MemoryMax=128M
+MemorySwapMax=0
+TimeoutStartSec=40s
+PrivateNetwork=yes
+NoNewPrivileges=yes
+ExecStart=/usr/bin/python3 -EsB /var/lib/jetstreamer/horizon231-hourly-99819190-overlap-control-v1/epoch231_retained_overlap.py --finish
