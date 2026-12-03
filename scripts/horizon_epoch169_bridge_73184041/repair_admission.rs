@@ -120,7 +120,36 @@ pub(super) fn check_scope(scope: &Scope) -> Result<Value> {
             && failed["terminal_manifest_exists"] == false,
         "short repair cannot succeed the differently bound failed bridge"
     );
+    #[cfg(feature = "epoch169-short-repair-retry")]
+    require_drained_short_repair()?;
     Ok(restore["checkpoint"].clone())
+}
+
+#[cfg(feature = "epoch169-short-repair-retry")]
+fn require_drained_short_repair() -> Result<()> {
+    const FAILED_UNIT: &str = "horizon-qualify-169-repair-73231504-20261203-v1.service";
+    const FAILED_INVOCATION: &str = "0587ddd8c209471fb47aba655e6ba015";
+    let failed = loaded(&parse_pin(
+        "/var/lib/jetstreamer/horizon_runtime_data/epoch169-repair-73231504-20261203-v1/TERMINAL_BANK_MISMATCH_CUSTODY.json",
+        "4f09ca45dc2c86815473ac5239abe9d7d0792646f4b09653e17fe1506adcf239",
+    ))?;
+    let producer = &failed["producer"];
+    let exit = &failed["pid1"];
+    ensure!(
+        failed["schema"] == "horizon-169-short-repair-failed-terminal-custody-v1"
+            && producer["Id"] == FAILED_UNIT
+            && producer["InvocationID"] == FAILED_INVOCATION
+            && producer["MainPID"] == "0"
+            && producer["ControlGroup"] == ""
+            && exit["_PID"] == "1"
+            && exit["UNIT"] == FAILED_UNIT
+            && exit["INVOCATION_ID"] == FAILED_INVOCATION
+            && exit["EXIT_STATUS"] == "1"
+            && failed["resource_credit_bytes"] == 0
+            && failed["publication_authorized"] == false,
+        "short repair retry requires the exact failed producer and drained guard custody"
+    );
+    Ok(())
 }
 
 pub(super) fn create_scope() -> Result<Scope> {

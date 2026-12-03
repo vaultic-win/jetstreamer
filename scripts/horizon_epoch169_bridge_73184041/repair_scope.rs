@@ -40,7 +40,11 @@ pub const PARENT_SEAL: &str = "91ff6fbd484450b1700c076d6fc6ad029a3aaeefb32c3701e
 pub const PARENT_SEAL: &str = env!("HORIZON169_RETRY_PARENT_SEAL");
 pub const WORKER_SEAL: &str = "ecedcb00781d0e42ef5f30d4fae991d811bd4a8d68eefaf93f8aca88d8530188";
 pub const PARENT_DIR: &str = "short-parent-tools-v1";
+#[cfg(not(feature = "epoch169-short-repair-retry"))]
 pub const WORKER_DIR: &str = "native-tools-v1";
+#[cfg(feature = "epoch169-short-repair-retry")]
+pub const WORKER_DIR: &str =
+    "/var/lib/jetstreamer/horizon_runtime_data/epoch169-repair-73231504-20261203-v1/native-tools-v1";
 pub const BOOT_BANK: &str = "9CRbjUN24sn6bfzxRQmfwcLA3c4J2Gn7uff7W21cAfnH";
 pub const BOOT_ACCOUNTS: &str = "4jiNtCChrz5ebNwEtFN1v3aqJLjKeFb51kYw6BXm97is";
 pub const BOOT_POH: &str = "HSvQHXmWMcawS1qrHNYqGLkU2Ukx7JzJFAJ9T1LB55HW";
