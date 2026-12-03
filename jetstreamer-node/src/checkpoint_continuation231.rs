@@ -38,6 +38,7 @@ const HOURLY: bool = cfg!(feature = "epoch231-hourly-checkpoint-diagnostic");
 const HOURLY_EXTENSION: bool = cfg!(feature = "epoch231-hourly-extension-diagnostic");
 const HOURLY_FOLLOWING: bool = cfg!(feature = "epoch231-hourly-following-diagnostic");
 const HOURLY_99834333: bool = cfg!(feature = "epoch231-hourly-99834333-diagnostic");
+const HOURLY_99841973: bool = cfg!(feature = "epoch231-hourly-99841973-diagnostic");
 const HOURLY_INTERMEDIATE: u64 = 99_803_306;
 const PREVIOUS_HOURLY_END: u64 = 99_811_168;
 const HOURLY_INTERMEDIATE_ACCOUNTS: &str = "3VmPB1Y3d319wAYVPGeZqsDdHDgcd4FtaVzkYz7A1zj1";
@@ -57,7 +58,23 @@ const FOLLOWING_BLOCKHASH: &str = "So51YN2QH5nLF4JrpHzkp71mqeGRoPf8nWCXHYvjF2H";
 const FOLLOWING_TERMINAL: &str =
     "d60db7b090fc115124ce8cfc545417459616b0d2e08c63e9df28b5a55feec2a1";
 
-const FOLLOWING_SOURCE: (&str, u64, &str, &str, &str) = if HOURLY_99834333 {
+const THROUGH_END: u64 = 99_834_333;
+const THROUGH_ACCOUNTS: &str = "DGrh9ykrYmxi3TRjxQGduJ88paL5VWEpEs1yNm81Nhaf";
+const THROUGH_BLOCKHASH: &str = "9dGTjuzzxutm5MzNCniX3SQ968ea3XWFV1b5PDV6oVED";
+const THROUGH_TERMINAL: &str = match option_env!("JETSTREAMER_EPOCH231_99834333_TERMINAL_SHA256") {
+    Some(digest) => digest,
+    None => "",
+};
+
+const FOLLOWING_SOURCE: (&str, u64, &str, &str, &str) = if HOURLY_99841973 {
+    (
+        "foundation-epoch231-99841973-hourly-source-v1",
+        THROUGH_END,
+        THROUGH_ACCOUNTS,
+        THROUGH_BLOCKHASH,
+        THROUGH_TERMINAL,
+    )
+} else if HOURLY_99834333 {
     (
         "foundation-epoch231-99834333-hourly-source-v1",
         FOLLOWING_END,
@@ -83,11 +100,22 @@ struct HourlyCheckpoint {
     root: &'static str,
 }
 
-const HOURLY_CHECKPOINT: HourlyCheckpoint = if HOURLY_99834333 {
+const HOURLY_CHECKPOINT: HourlyCheckpoint = if HOURLY_99841973 {
     HourlyCheckpoint {
-        end: 99_834_333,
-        accounts: "DGrh9ykrYmxi3TRjxQGduJ88paL5VWEpEs1yNm81Nhaf",
-        blockhash: "9dGTjuzzxutm5MzNCniX3SQ968ea3XWFV1b5PDV6oVED",
+        end: 99_841_973,
+        accounts: "kH5152L1DRogSe1eLrstDHduDELoVGfJ7bJC7bZrjxg",
+        blockhash: "AF5MYwSA5siAYCqYtWsNDUBWq6Wt6PPrbmJihRrbxrnY",
+        source: match option_env!("JETSTREAMER_EPOCH231_99841973_SOURCE_SHA256") {
+            Some(digest) => digest,
+            None => "",
+        },
+        root: "checkpoint-continuation-231-99841973-v1",
+    }
+} else if HOURLY_99834333 {
+    HourlyCheckpoint {
+        end: THROUGH_END,
+        accounts: THROUGH_ACCOUNTS,
+        blockhash: THROUGH_BLOCKHASH,
         source: match option_env!("JETSTREAMER_EPOCH231_99834333_SOURCE_SHA256") {
             Some(digest) => digest,
             None => "",
@@ -753,7 +781,17 @@ fn verify_live_checkpoint(
 
 fn canonical_verifier(shutdown: Arc<AtomicBool>) -> Result<Arc<SnapshotVerifier>, String> {
     let checkpoints: &[(u64, &str)] = if HOURLY {
-        if HOURLY_99834333 {
+        if HOURLY_99841973 {
+            &[
+                (RESTORE, RESTORE_ACCOUNTS),
+                (HOURLY_INTERMEDIATE, HOURLY_INTERMEDIATE_ACCOUNTS),
+                (PREVIOUS_HOURLY_END, PREVIOUS_HOURLY_ACCOUNTS),
+                (EXTENSION_END, EXTENSION_ACCOUNTS),
+                (FOLLOWING_END, FOLLOWING_ACCOUNTS),
+                (THROUGH_END, THROUGH_ACCOUNTS),
+                (HOURLY_END, HOURLY_CHECKPOINT.accounts),
+            ]
+        } else if HOURLY_99834333 {
             &[
                 (RESTORE, RESTORE_ACCOUNTS),
                 (HOURLY_INTERMEDIATE, HOURLY_INTERMEDIATE_ACCOUNTS),
@@ -1011,6 +1049,7 @@ fn hourly_source_matches(proof: &Value) -> bool {
         let chain = &proof["finalized_rpc"]["evidence"];
         let (schema, end, accounts, blockhash, terminal) = FOLLOWING_SOURCE;
         proof["schema"] == schema
+            && sha(terminal).is_ok()
             && proof["predecessor_terminal"]["sha256"] == terminal
             && proof["predecessor_overlap"]["sha256"].as_str().is_some_and(|digest| sha(digest).is_ok())
             && proof["archive_overlap_slots_to_recheck"] == end - RESTORE
@@ -1438,7 +1477,17 @@ mod tests {
         assert_eq!(selected.descriptor.identity.name, BACKEND);
         assert_eq!(
             HOURLY_SEGMENT.slot_count(),
-            if HOURLY_99834333 { 31_244 } else if HOURLY_FOLLOWING { 23_496 } else if HOURLY_EXTENSION { 16_101 } else { 8_079 }
+            if HOURLY_99841973 {
+                38_884
+            } else if HOURLY_99834333 {
+                31_244
+            } else if HOURLY_FOLLOWING {
+                23_496
+            } else if HOURLY_EXTENSION {
+                16_101
+            } else {
+                8_079
+            }
         );
         for scope in [
             SUFFIX_SCOPE,
@@ -1469,7 +1518,17 @@ mod tests {
         let verifier = canonical_verifier(Arc::new(AtomicBool::new(false))).unwrap();
         assert_eq!(
             verifier.checkpoint_count_in_range(RESTORE + 1, HOURLY_END),
-            if HOURLY_99834333 { 5 } else if HOURLY_FOLLOWING { 4 } else if HOURLY_EXTENSION { 3 } else { 2 }
+            if HOURLY_99841973 {
+                6
+            } else if HOURLY_99834333 {
+                5
+            } else if HOURLY_FOLLOWING {
+                4
+            } else if HOURLY_EXTENSION {
+                3
+            } else {
+                2
+            }
         );
         assert_eq!(verifier.checkpoint_count_in_range(HOURLY_END + 1, ROOT), 0);
         verifier.verify_legacy_accounts_hash(RESTORE, RESTORE_ACCOUNTS.parse().unwrap());
@@ -1494,6 +1553,10 @@ mod tests {
         if HOURLY_99834333 {
             assert!(verifier.finish().is_err());
             verifier.verify_legacy_accounts_hash(FOLLOWING_END, FOLLOWING_ACCOUNTS.parse().unwrap());
+        }
+        if HOURLY_99841973 {
+            assert!(verifier.finish().is_err());
+            verifier.verify_legacy_accounts_hash(THROUGH_END, THROUGH_ACCOUNTS.parse().unwrap());
         }
         assert!(verifier.finish().is_ok());
     }
@@ -1547,7 +1610,7 @@ mod tests {
                 "terminal": {"result": {"blockhash": HOURLY_CHECKPOINT.blockhash}}
             }},
         });
-        assert!(hourly_source_matches(&source));
+        assert_eq!(hourly_source_matches(&source), sha(terminal).is_ok());
         source["predecessor_overlap"]["sha256"] = Value::Null;
         assert!(!hourly_source_matches(&source));
     }
