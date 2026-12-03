@@ -38,6 +38,8 @@ PRIOR_BUILDS = {
     "owner": ("owner/OWNER_BUILD.json", "70774ceffea31e76f207035fb818c6e1888e17cdb1237728e2214309be5b4839"),
 }
 REPRICE_SHA = "3a016e9455f6d01c7cb92f5b2b18ca3d58c2280060403df348ebe4dbe0b25639"
+CURRENT_GUARD_MAIN = Path("scripts/horizon_cold166_20261120_v1/guard/guard_main.rs")
+CURRENT_GUARD_MAIN_SHA = "3e3b8aaa5a84c82cb1627b27ac9ca8bff3fdd0f0b20119f3c975d558feff6d43"
 REPRICED_SOURCES = {
     Path("scripts/horizon_epoch166_bounded_reproduction/admission.rs"),
     Path("scripts/horizon_epoch166_bounded_reproduction/next_checkpoint.rs"),
@@ -136,7 +138,9 @@ def repriced_plan(plan):
         for path, old, new in zip(paths, previous["sources"], pins, strict=True):
             need(git(WORKSPACE, "show", f"{revision}:{path}") == Path(new["path"]).read_bytes(),
                  "different published compiled input " + str(path))
-            if old["sha256"] != new["sha256"]:
+            if path == CURRENT_GUARD_MAIN:
+                need(new["sha256"] == CURRENT_GUARD_MAIN_SHA, "different shared guard entry point")
+            elif old["sha256"] != new["sha256"]:
                 changed.add(path)
 
         def remap(token):
@@ -161,7 +165,7 @@ def repriced_plan(plan):
     for name, case in plan["guard_fixture_cases"].items():
         path = new_build / "guard-qualification" / Path(case["path"]).name
         argv = [str(new_guard / "tools/guard"), str(path), *case["argv"][2:]]
-        cap = REPRICED_CAP + (name == "over-cap")
+        cap = REPRICED_CAP + 1 if name == "over-cap" else REPRICED_CAP
         fixtures[name] = dict(case, path=str(path), argv=argv,
                               plan=dict(case["plan"], maximum_root_physical_bytes=cap))
     legacy = new_build / "guard-qualification/STATIC_legacy-cap.json"
