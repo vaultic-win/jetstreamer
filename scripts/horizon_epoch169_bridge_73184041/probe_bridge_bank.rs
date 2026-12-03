@@ -23,6 +23,44 @@ const BANK: &str = "DrW7vcEKy19m4ymD5F7MnexqbKz4q4t3jLpqAApZ6v1E";
 const ACCOUNTS: &str = "jTxf3pF1kACoTMCiL9UjZ97vmAa5RftohvVL6djGVbJ";
 const POH: &str = "3jgK2ovFPPDYgH6x4QhfnF4SKNPqSqm5n5xTpSACWTYz";
 
+struct Scope {
+    slot: u64,
+    snapshot: &'static str,
+    snapshot_sha: &'static str,
+    custody: &'static str,
+    custody_sha: &'static str,
+    bank: Option<&'static str>,
+    accounts: &'static str,
+    poh: &'static str,
+    schema: &'static str,
+}
+
+const ORIGINAL: Scope = Scope {
+    slot: BOOTSTRAP,
+    snapshot: SNAPSHOT,
+    snapshot_sha: SNAPSHOT_SHA,
+    custody: "/home/sol/.jetstreamer-private/epoch169-overlap-73184041-intake-20261202-v1/BOOTSTRAP_CUSTODY.json",
+    custody_sha: CUSTODY_SHA,
+    bank: Some(BANK),
+    accounts: ACCOUNTS,
+    poh: POH,
+    schema: "horizon-169-bridge-native-bootstrap-v1",
+};
+
+const REPAIR: Scope = Scope {
+    slot: 73_231_504,
+    snapshot: "/home/sol/.jetstreamer-private/epoch169-repair-73231504-intake-20261203-v1/snapshot/snapshot-73231504-4jiNtCChrz5ebNwEtFN1v3aqJLjKeFb51kYw6BXm97is.tar.zst",
+    snapshot_sha: "ed23f0ff43a0926ac9ca305025fbb7080c7cf17797c06ba48a78deedc491e95a",
+    custody: "/home/sol/.jetstreamer-private/anza-169-retained-poh-run-20261203-v1/VERIFIED_REPAIR_SNAPSHOT.json",
+    custody_sha: "fca3d5212f3e04aad0645531ebb46cc9a4a09d25b55d94139a1bbf3d457b8767",
+    // The worker verifies the Bank loaded from the pinned snapshot. Record
+    // that Bank hash for the replay parent to check on its own restore.
+    bank: None,
+    accounts: "4jiNtCChrz5ebNwEtFN1v3aqJLjKeFb51kYw6BXm97is",
+    poh: "HSvQHXmWMcawS1qrHNYqGLkU2Ukx7JzJFAJ9T1LB55HW",
+    schema: "horizon-169-repair-native-bootstrap-v1",
+};
+
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 type Identity = (u64, u64, u64, i64, i64, i64, i64);
 
@@ -76,7 +114,7 @@ fn hash_text(bytes: &[u8]) -> Result<String> {
     Ok(bs58::encode(bytes).into_string())
 }
 
-fn probe(worker: &Path, ledger: &str, scratch: &str) -> Result<Value> {
+fn probe(scope: &Scope, worker: &Path, ledger: &str, scratch: &str) -> Result<Value> {
     let mut child = Command::new(worker)
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
@@ -128,7 +166,7 @@ fn probe(worker: &Path, ledger: &str, scratch: &str) -> Result<Value> {
             RequestBody::Initialize {
                 ledger_path: ledger.into(),
                 initial_state: InitialState::SnapshotArchive {
-                    archive_path: SNAPSHOT.into(),
+                    archive_path: scope.snapshot.into(),
                 },
                 scratch_root: Some(scratch.into()),
             },
@@ -144,25 +182,27 @@ fn probe(worker: &Path, ledger: &str, scratch: &str) -> Result<Value> {
             return Err("worker opened another state source".into());
         };
         require(
-            archive_path == SNAPSHOT
-                && hash_text(&expected_accounts_hash)? == ACCOUNTS
+            archive_path == scope.snapshot
+                && hash_text(&expected_accounts_hash)? == scope.accounts
                 && initialized.genesis_hash == MAINNET_GENESIS_HASH
-                && initialized.slot == BOOTSTRAP
+                && initialized.slot == scope.slot
                 && initialized.ticks_per_slot == 64
-                && hash_text(&initialized.last_blockhash)? == POH,
+                && hash_text(&initialized.last_blockhash)? == scope.poh,
             "initialized Bank does not match the archive and left seam",
         )?;
         let ResponseBody::Checkpoint(checkpoint) =
-            exchange(3, RequestBody::FreezeCheckpoint { slot: BOOTSTRAP })?
+            exchange(3, RequestBody::FreezeCheckpoint { slot: scope.slot })?
         else {
             return Err("unexpected worker checkpoint response".into());
         };
+        let bank_hash = hash_text(&checkpoint.bank_hash)?;
         require(
-            checkpoint.slot == BOOTSTRAP
-                && hash_text(&checkpoint.bank_hash)? == BANK
-                && hash_text(&checkpoint.accounts_hash)? == ACCOUNTS
-                && hash_text(&checkpoint.last_blockhash)? == POH
-                && checkpoint.tick_height == (BOOTSTRAP + 1) * initialized.ticks_per_slot
+            checkpoint.slot == scope.slot
+                && checkpoint.bank_hash.iter().any(|&byte| byte != 0)
+                && scope.bank.is_none_or(|expected| bank_hash == expected)
+                && hash_text(&checkpoint.accounts_hash)? == scope.accounts
+                && hash_text(&checkpoint.last_blockhash)? == scope.poh
+                && checkpoint.tick_height == (scope.slot + 1) * initialized.ticks_per_slot
                 && checkpoint.slot_complete
                 && checkpoint.writes.is_empty()
                 && checkpoint.next_write_version == initialized.next_write_version
@@ -179,9 +219,9 @@ fn probe(worker: &Path, ledger: &str, scratch: &str) -> Result<Value> {
         )?;
         Ok(json!({
             "slot": checkpoint.slot,
-            "bank_hash": BANK,
-            "accounts_hash": ACCOUNTS,
-            "last_blockhash": POH,
+            "bank_hash": bank_hash,
+            "accounts_hash": scope.accounts,
+            "last_blockhash": scope.poh,
             "capitalization": checkpoint.capitalization,
             "transaction_count": checkpoint.transaction_count,
             "tick_height": checkpoint.tick_height,
@@ -201,8 +241,15 @@ fn probe(worker: &Path, ledger: &str, scratch: &str) -> Result<Value> {
 
 fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
-    let [worker, worker_sha, ledger, scratch] = args.as_slice() else {
-        return Err("usage: probe-bridge-bank WORKER WORKER_SHA256 LEDGER EMPTY_SCRATCH".into());
+    let (scope, worker, worker_sha, ledger, scratch) = match args.as_slice() {
+        [worker, worker_sha, ledger, scratch] => (&ORIGINAL, worker, worker_sha, ledger, scratch),
+        [mode, worker, worker_sha, ledger, scratch] if mode == "repair-73231504" => {
+            (&REPAIR, worker, worker_sha, ledger, scratch)
+        }
+        _ => return Err(
+            "usage: probe-bridge-bank [repair-73231504] WORKER WORKER_SHA256 LEDGER EMPTY_SCRATCH"
+                .into(),
+        ),
     };
     let worker = Path::new(worker);
     let ledger = Path::new(ledger);
@@ -222,11 +269,10 @@ fn main() -> Result<()> {
             && scratch_path.read_dir()?.next().is_none(),
         "scratch must be canonical and empty",
     )?;
-    let custody = Path::new(SNAPSHOT).with_file_name("BOOTSTRAP_CUSTODY.json");
     let sources = [
         (worker, worker_sha.as_str()),
-        (Path::new(SNAPSHOT), SNAPSHOT_SHA),
-        (custody.as_path(), CUSTODY_SHA),
+        (Path::new(scope.snapshot), scope.snapshot_sha),
+        (Path::new(scope.custody), scope.custody_sha),
         (genesis.as_path(), GENESIS_SHA),
     ];
     let opened = sources
@@ -234,6 +280,7 @@ fn main() -> Result<()> {
         .map(|(path, sha)| open_bound(path, sha))
         .collect::<Result<Vec<_>>>()?;
     let checkpoint = probe(
+        scope,
         worker,
         ledger.to_str().ok_or("non-UTF-8 ledger path")?,
         scratch,
@@ -251,9 +298,9 @@ fn main() -> Result<()> {
     println!(
         "{}",
         json!({
-            "schema": "horizon-169-bridge-native-bootstrap-v1",
-            "snapshot_sha256": SNAPSHOT_SHA,
-            "custody_sha256": CUSTODY_SHA,
+            "schema": scope.schema,
+            "snapshot_sha256": scope.snapshot_sha,
+            "custody_sha256": scope.custody_sha,
             "genesis_sha256": GENESIS_SHA,
             "worker_sha256": worker_sha,
             "entry_requests_sent": 0,

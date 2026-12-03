@@ -31,6 +31,10 @@ CACHE_SOURCE_PATHS = (
     "jetstreamer-horizon",
     "historical-runtime/protocol-current",
     "historical-runtime/protocol-schema",
+    # The verifier example is a separate binary. The retained PoH target
+    # binds its included PoH source directly in source_binding.
+    ":(exclude)jetstreamer-horizon/examples/verify_archive.rs",
+    ":(exclude)jetstreamer-horizon/examples/verify_archive/poh.rs",
 )
 
 
@@ -89,13 +93,8 @@ def build(args):
     source = source_binding(commit, args.target)
     lock = json.loads((ROOT / HERE / "cache_inputs.json").read_bytes())
     require(lock["schema"] == "horizon-169-bridge-cache-inputs-v1", "unexpected cache lock")
-    cache_scope = CACHE_SOURCE_PATHS
-    if args.target in ("inspect_retained_bridge", "verify_retained_poh"):
-        # The two example sources are standalone binary inputs and are not linked by this inspector.
-        cache_scope += (":(exclude)jetstreamer-horizon/examples/verify_archive.rs",
-                        ":(exclude)jetstreamer-horizon/examples/verify_archive/poh.rs")
     subprocess.run(["git", "diff", "--quiet", lock["source_commit"], commit,
-                    "--", *cache_scope], cwd=ROOT, check=True)
+                    "--", *CACHE_SOURCE_PATHS], cwd=ROOT, check=True)
 
     cache = args.release_cache
     require(cache.is_absolute() and cache.resolve(strict=True) == cache,
