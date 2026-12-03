@@ -1,13 +1,17 @@
 """Resume the qualified epoch 166 turnover with its full rehearsal window."""
 
 import json
+import os
 from pathlib import Path
 import stat
 import subprocess
 import sys
 import time
 
-repo = Path('/home/sol/.jetstreamer-private/anza-epoch200-singleton-source.hHE1OdJf/source')
+if len(sys.argv) > 2:
+    raise SystemExit('usage: dispatch_72057246.py [published-checkout]')
+default_repo = '/home/sol/.jetstreamer-private/anza-epoch200-singleton-source.hHE1OdJf/source'
+repo = Path(sys.argv[1] if len(sys.argv) == 2 else default_repo).resolve(strict=True)
 source = repo / "scripts/horizon_epoch166_bounded_reproduction"
 sys.path[:0] = [str(source), str(repo / "scripts/horizon_epoch170_checkpoint_suffix")]
 import capture_enrollment as capture

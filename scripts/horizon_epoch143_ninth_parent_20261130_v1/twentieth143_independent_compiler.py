@@ -216,7 +216,7 @@ def main(mode, args):
         return qualify(parent, writer, scope, inputs, revision)
     if mode == "workspace":
         return shared.workspace.provision(base=ROOT, dest=OPERATOR, source=compiler.SOURCE,
-            image=STAGE / "compiler.ext4", operator=scope["operator"], ordinal="twentieth-independent")
+            image=STAGE / "compiler.ext4", operator=scope["operator"], ordinal="twentieth-independent", isolated_quote=True)
     pin = dict(zip(("path", "sha256"), args, strict=True))
     path = Path(pin["path"])
     need(path.parent == ROOT and re.fullmatch(r"PROVIDER_QUALIFICATION_[0-9]+\.json", path.name)

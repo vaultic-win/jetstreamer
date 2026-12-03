@@ -28,7 +28,8 @@ def terminal(unit):
     return event
 
 
-def provision(*, base=BASE, dest=DEST, source=SOURCE, image=IMAGE, operator=OPERATOR, ordinal="sixth"):
+def provision(*, base=BASE, dest=DEST, source=SOURCE, image=IMAGE, operator=OPERATOR, ordinal="sixth",
+              isolated_quote=False):
     repo = HERE.parents[1]
     revision = git(repo,"rev-parse","HEAD").decode().strip()
     git(repo,"merge-base","--is-ancestor",revision,"origin/account-updates")
@@ -49,7 +50,14 @@ def provision(*, base=BASE, dest=DEST, source=SOURCE, image=IMAGE, operator=OPER
             need(data["operator"]==operator and data["identity"]==book["image_identity"](image)
                  and data["intent"]==reference(intent_path), "different accepted build filesystem")
             return rec
-        price = book["funding"](api,7200)
+        if isolated_quote:
+            # The sealed provider needs its own module search path.
+            reply = subprocess.check_output(
+                [sys.executable, "-IB", str(dest / "book.py"), "quote", str(source)], timeout=300,
+            )
+            price = json.loads(reply)
+        else:
+            price = book["funding"](api, 7200)
         need(price["room"]["preceding_drained"] and price["fits"], "compiler does not fit")
         stage = image.parent
         stage.mkdir(mode=0o700,exist_ok=True)
