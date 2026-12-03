@@ -193,6 +193,7 @@ def issue(plan_ref, guard, runner, runner_plan, timer, release_root):
             'horizon-qualify-227-v1625-checkpoint-98118328-v1.service',
             'horizon-qualify-227-v1625-checkpoint-98125998-v1.service',
             'horizon-qualify-227-v1625-checkpoint-98133478-v1.service',
+            'horizon-qualify-227-v1625-checkpoint-98140845-v1.service',
         )
     ready_uid = 1000 if canary is None else canary["expected_uid"]
     ready_ref, ready, _ = read_document(ready_path, ready_uid)
