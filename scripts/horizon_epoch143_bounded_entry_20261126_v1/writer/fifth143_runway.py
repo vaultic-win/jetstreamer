@@ -98,5 +98,7 @@ def physical_admission(whole,phase,later,remaining,seconds):
     available = fs.f_bavail * fs.f_frsize
     ram_kib, = (int(line.split()[1]) for line in Path("/proc/meminfo").read_text().splitlines()
                 if line.startswith("MemAvailable:"))
-    priced = physical["evaluate"](budget,whole,available,ram_kib*1024,later["floor"] if later else None,phase)
+    available_ram = min(ram_kib * 1024, whole["available_ram"])
+    priced = physical["evaluate"](budget, whole, available, available_ram, later["floor"] if later else None, phase)
+    priced["available_ram"] = available_ram
     return budget, priced
