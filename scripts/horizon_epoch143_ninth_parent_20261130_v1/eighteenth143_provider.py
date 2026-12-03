@@ -75,6 +75,14 @@ def templates(census, room, scope, inputs):
         '["seventeenth143_compiler"]': '["eighteenth143_compiler"]',
     }
     room = re.sub("|".join(map(re.escape, replacements)), lambda match: replacements[match[0]], room)
+    mark = '    writes = c["named_writes"](whole)\n'
+    room = one(room, mark, mark + '''    verification = whole.get("private_verification170")
+    if verification is not None:
+        need("private_verification170" not in writes and verification["evidence_bytes"] == 16 << 20
+             and verification["archive_growth_bytes"] == verification["resource_credit_bytes"] == 0,
+             "different epoch 170 physical evidence booking")
+        writes["private_verification170"] = verification["evidence_bytes"]
+''')
     return census.encode(), room.encode()
 
 
