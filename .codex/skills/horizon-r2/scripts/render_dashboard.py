@@ -746,10 +746,11 @@ def render(data):
         if epoch in landed:
             continue
         forecast = forecasts.get(epoch, {})
-        if lane.get("slot") is None and not lane.get("epoch_progress") and forecast.get("epoch_progress"):
+        if lane.get("slot") is None and forecast.get("epoch_progress"):
             # Retained coverage can inform a new invocation's estimate while
             # its current counters are missing. Its runtime and badge are live.
-            lane = lane | {"epoch_progress": forecast["epoch_progress"]}
+            progress = forecast["epoch_progress"] | (lane.get("epoch_progress") or {})
+            lane = lane | {"epoch_progress": progress}
         if lane.get("slot") is None and type(forecast.get("slot")) is int:
             lane = lane | {"retained_replay_slot": forecast["slot"]}
         landing, basis = lane_eta(lane, sample, forecast)

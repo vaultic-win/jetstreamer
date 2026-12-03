@@ -131,8 +131,9 @@ from the same filesystem observation. Publish the document rendered from the ser
   card and arrival rail. Every arrival forecast shows a progress estimate, including
   forecasts without calibrated coverage. Keep accepted whole-epoch coverage in the
   forecast when a successor starts without counters. Use that coverage to estimate
-  the new lane's progress until current coverage is available. The new lane's badge,
-  slot advance and runtime still come from its own invocation. For a running singleton
+  the new lane's progress until current coverage is available. Fill missing phase coverage
+  from retained evidence when the new sample has only partial coverage or calibration.
+  The new lane's badge, slot advance and runtime still come from its own invocation. For a running singleton
   cohort with no marker yet, use its accepted command to identify the epoch bounds.
   Carry the last accepted replay slot position forward in the forecast when that is the
   only retained progress evidence. Use it to estimate epoch coverage between invocations.

@@ -1063,20 +1063,22 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.assertIn("0 / 1", html)
 
     def test_new_invocation_without_counters_uses_retained_coverage_in_both_views(self):
-        forecast = {"epoch": 271, "eta": None, "slot": 271 * 432_000 + 215_999,
+        forecast = {"epoch": 271, "eta": None,
                     "slot_delta": 100, "state": "Progressing",
                     "epoch_progress": {"replay": {"completed": 1, "total": 2},
                                        "verification": {"completed": 0, "total": 1},
                                        "checkpoint_based": True}}
-        lane = {"epoch": 271, "work": "Interval replay", "state": "Stalled", "slot": None}
+        lane = {"epoch": 271, "work": "Interval replay", "state": "Stalled", "slot": None,
+                "epoch_progress": {"typical_total_seconds": 86_400,
+                                   "verification": {"completed": 1, "total": 2}}}
         html = RENDERER.render({
             "host": "Example", "first_epoch": 270, "last_epoch": 272,
             "expected_lanes": 1, "sampled_at": self.sample.isoformat(),
             "r2_pairs": [], "lanes": [lane], "forecast_epochs": [forecast],
             "disk": {"used": 1, "available": 1, "reserved": 0},
         })
-        self.assertIn("≈45% overall (checkpoint estimate)", html)
-        self.assertIn("<span>Epoch progress</span><span>≈45%</span>", html)
+        self.assertIn("≈50% overall (checkpoint estimate)", html)
+        self.assertIn("<span>Epoch progress</span><span>≈50%</span>", html)
         self.assertIn("0 / 1", html)
         self.assertNotIn("Slots advanced this sample", html)
 
