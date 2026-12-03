@@ -132,13 +132,13 @@ def build(args):
     for name, relative in sorted(target["extern"].items()):
         command.extend(["--extern", f"{name}={cache / relative}"])
     root = RETAINED if args.target == "verify_retained_poh" else HERE
-    source_path = root / f"{args.target}.rs"
-    subprocess.run([*command, source_path, "-o", artifact], cwd=ROOT, check=True)
+    source_path = ROOT / root / f"{args.target}.rs"
+    subprocess.run([*command, source_path, "-o", artifact], cwd=out, check=True)
     artifacts = {artifact.name: digest(artifact)}
     if args.fixture:
         fixtures = out / f"{artifact.name}-tests"
         subprocess.run([*command, "--test", source_path, "-o", fixtures],
-                       cwd=ROOT, check=True)
+                       cwd=out, check=True)
         fixture_env = dict(os.environ, RUST_MIN_STACK=str(64 << 20))
         subprocess.run([fixtures, "--test-threads=1"], cwd=ROOT, env=fixture_env, check=True)
         artifacts[fixtures.name] = digest(fixtures)
