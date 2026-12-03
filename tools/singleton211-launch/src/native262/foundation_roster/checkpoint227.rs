@@ -396,7 +396,7 @@ fn read_later_profile(route: &Scope, reference: &Bound) -> Result<(Value, Bound)
     }
     let launch = binding(&profile["predecessor_launch"])?;
     let predecessor = if route.unit == FOLLOWING.unit {
-        verification::next::completed_predecessor(&launch)?
+        verification::next::completed_predecessor(&verification::next::NEXT_VERIFICATION, &launch)?
     } else {
         verification::completed_predecessor(&launch)?
     };

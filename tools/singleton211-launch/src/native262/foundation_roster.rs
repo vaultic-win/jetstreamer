@@ -205,7 +205,7 @@ enum Quote {
     Suffix226Preview,
     Assembly226(Bound),
     Verify226(Bound),
-    Verify227(Value, bool),
+    Verify227(Value, Option<&'static verification227::next::Route>),
     Holding226(Bound, bool),
     Checkpoint227(&'static checkpoint227::Scope, Value),
     Split227(Value),
@@ -2644,13 +2644,17 @@ fn measure(
             || !matches!(&quote, Some(Quote::Suffix226(_) | Quote::Suffix226Preview | Quote::Assembly226(_) | Quote::Verify226(_) | Quote::Delivery226(_))),
         "epoch 226 verification is already running"
     );
-    let verify_227_next_live = before.contains(verification227::next::UNIT);
+    let mut retained_verifiers = verification227::next::ROUTES
+        .iter()
+        .filter(|route| before.contains(route.unit));
+    let retained_verifier = retained_verifiers.next();
     ensure!(
-        !verify_227_next_live || !before.contains(verification227::UNIT),
+        retained_verifiers.next().is_none()
+            && (retained_verifier.is_none() || !before.contains(verification227::UNIT)),
         "epoch 227 verifier stages overlap"
     );
-    let (verify_227_unit, active_verifier_227, verify_227_disk) = if verify_227_next_live {
-        (verification227::next::UNIT, Some(verification227::next::active(n)?), verification227::next::DISK)
+    let (verify_227_unit, active_verifier_227, verify_227_disk) = if let Some(route) = retained_verifier {
+        (route.unit, Some(verification227::next::active(route, n)?), verification227::next::DISK)
     } else {
         (verification227::UNIT,
          before.contains(verification227::UNIT).then(|| verification227::active(n)).transpose()?,
@@ -4043,8 +4047,8 @@ fn measure(
             capacity::add(assembly226::MEMORY, capacity::add(CONTROLLER_MEMORY, 1 << 30)?)?,
         ),
         Some(Quote::Verify226(_)) => (assembly226::RECEIPTS, assembly226::VERIFY_MEMORY),
-        Some(Quote::Verify227(_, true)) => (verification227::next::DISK, verification227::next::RAM),
-        Some(Quote::Verify227(_, false)) => (verification227::DISK, verification227::RAM),
+        Some(Quote::Verify227(_, Some(_))) => (verification227::next::DISK, verification227::next::RAM),
+        Some(Quote::Verify227(_, None)) => (verification227::DISK, verification227::RAM),
         Some(Quote::Delivery226(_)) => (delivery226::RECEIPTS, delivery226::MEMORY),
         Some(Quote::Holding226(..)) => (holding226::DISK, holding226::MEMORY),
         Some(Quote::Holding288(_) | Quote::Accounts288(_)) => (holding288::RECEIPT_BYTES, holding288::MEMORY_BYTES),
@@ -4265,8 +4269,12 @@ fn measure(
         226 if matches!(&quote, Some(Quote::Verify226(_))) => assembly226::VERIFY_SCHEMA,
         226 if matches!(&quote, Some(Quote::Delivery226(_))) => delivery226::schema(staged_226_candidate),
         226 => "foundation-epoch226-suffix-roster-binding-v1",
-        227 if matches!(&quote, Some(Quote::Verify227(_, true))) => verification227::next::SCHEMA,
-        227 if matches!(&quote, Some(Quote::Verify227(_, false))) => verification227::SCHEMA,
+        227 if matches!(&quote, Some(Quote::Verify227(..))) => {
+            match &quote {
+                Some(Quote::Verify227(_, Some(route))) => route.schema,
+                _ => verification227::SCHEMA,
+            }
+        },
         227 if checkpoint_227_candidate.is_some() => checkpoint_227_candidate.unwrap().roster_schema,
         227 => split227::SCHEMA,
         229 => match &quote {
@@ -4489,9 +4497,9 @@ fn measure(
             "candidate_cpus":selected,"exclusive_online_cpus":assembly_exclusive,
         });
     }
-    if let Some(Quote::Verify227(verification, next)) = &quote {
-        let (scope, key) = if *next {
-            (verification227::next::prepare(n)?, verification227::next::QUOTE)
+    if let Some(Quote::Verify227(verification, route)) = &quote {
+        let (scope, key) = if let Some(route) = route {
+            (verification227::next::prepare(route, n)?, route.quote)
         } else {
             (verification227::prepare(n)?, verification227::QUOTE)
         };
@@ -5180,12 +5188,15 @@ pub fn run() -> Result<()> {
             "invalid epoch 271 prestart arguments");
         return delivery271::check_view(sha.to_str().context("invalid booking digest")?);
     }
-    if root == Path::new(verification227::VERIFY) || root == Path::new(verification227::next::VERIFY) {
+    let retained_verifier = verification227::next::ROUTES
+        .iter()
+        .find(|route| root == Path::new(route.verify));
+    if root == Path::new(verification227::VERIFY) || retained_verifier.is_some() {
         let sha = args.next().context("missing epoch 227 verification plan digest")?;
         ensure!(args.next().is_none(), "unexpected epoch 227 verification argument");
         let sha = sha.to_str().context("invalid plan digest")?;
-        let receipt = if root == Path::new(verification227::next::VERIFY) {
-            verification227::next::execute(sha)?
+        let receipt = if let Some(route) = retained_verifier {
+            verification227::next::execute(route, sha)?
         } else {
             verification227::execute(sha)?
         };
@@ -5203,6 +5214,9 @@ pub fn run() -> Result<()> {
     } else {
         (root, args.next())
     };
+    let retained_verification = verification227::next::ROUTES
+        .iter()
+        .find(|route| command.as_deref().is_some_and(|flag| flag == route.dispatch));
     let qualify_restore263 = command.as_deref().is_some_and(|flag| flag == "--restore263-qualify-guards");
     let restore263_fit = if qualify_restore263 {
         let path = args.next().context("provide the epoch 263 mounted-fit receipt")?;
@@ -5218,7 +5232,7 @@ pub fn run() -> Result<()> {
         Some(flag) if flag == delivery263::QUOTE || flag == delivery263::START => None,
         Some(flag) if flag == delivery271::FLAG || flag == delivery271::START => None,
         Some(flag) if flag.to_str().and_then(checkpoint227::by_flag).is_some() => None,
-        Some(flag) if flag == CENSUS_FLAG || flag == verification227::DISPATCH || flag == verification227::next::DISPATCH || flag == verification227::PENDING => None,
+        Some(flag) if flag == CENSUS_FLAG || flag == verification227::DISPATCH || retained_verification.is_some() || flag == verification227::PENDING => None,
         Some(flag)
             if matches!(
                 flag.to_str(),
@@ -5405,7 +5419,7 @@ pub fn run() -> Result<()> {
     // The terminal collector can emit the receipt while holding this lock.
     // The systemd-bounded handoff waits for it to release the lock.
     let _lock = take_cadence_lock(
-        command.as_deref().is_some_and(|flag| flag == "--extraction271-codec-event" || flag == verification227::DISPATCH || flag == verification227::next::DISPATCH),
+        command.as_deref().is_some_and(|flag| flag == "--extraction271-codec-event" || flag == verification227::DISPATCH || retained_verification.is_some()),
     )?;
     fs::DirBuilder::new().mode(0o700).create(&root)?;
     let mut native = Native {
@@ -5531,7 +5545,8 @@ pub fn run() -> Result<()> {
             checkpoint227::inputs(route, &checkpoint_227_profile.context("missing epoch 227 checkpoint profile")?)
                 .and_then(|inputs| {
                     if route.unit == checkpoint227::FOLLOWING.unit {
-                        verification227::next::require_completed(&mut native, &binding(&inputs["predecessor_full_poh"])?)?;
+                        verification227::next::require_completed(&verification227::next::NEXT_VERIFICATION,
+                            &mut native, &binding(&inputs["predecessor_full_poh"])?)?;
                     } else if route.unit == checkpoint227::NEXT.unit {
                         verification227::require_completed(&mut native, &binding(&inputs["predecessor_full_poh"])?)?;
                     }
@@ -5776,9 +5791,12 @@ pub fn run() -> Result<()> {
         Some(flag) if matches!(flag.to_str(), Some("--delivery226-quote" | "--staged-delivery226-quote")) => delivery226::preparation(&mut native, flag == "--staged-delivery226-quote")
             .and_then(|proof| measure(&mut native, None, Some(Quote::Delivery226(proof)))),
         Some(flag) if flag == verification227::DISPATCH => verification227::prepare(&mut native)
-            .and_then(|scope| measure(&mut native, None, Some(Quote::Verify227(scope, false)))),
-        Some(flag) if flag == verification227::next::DISPATCH => verification227::next::prepare(&mut native)
-            .and_then(|scope| measure(&mut native, None, Some(Quote::Verify227(scope, true)))),
+            .and_then(|scope| measure(&mut native, None, Some(Quote::Verify227(scope, None)))),
+        Some(_) if retained_verification.is_some() => {
+            let route = retained_verification.context("missing retained epoch 227 verification route")?;
+            verification227::next::prepare(route, &mut native)
+                .and_then(|scope| measure(&mut native, None, Some(Quote::Verify227(scope, Some(route)))))
+        },
         Some(flag) if flag == "--verify226-quote" => assembly226::closed(&mut native)
             .and_then(|proof| measure(&mut native, None, Some(Quote::Verify226(proof)))),
         Some(flag) if matches!(flag.to_str(), Some("--runtime-comparison271-quote" | "--runtime-streaming271-quote")) => {
@@ -5808,8 +5826,8 @@ pub fn run() -> Result<()> {
     match result {
         Ok(evidence) => {
             let fit = save_json(&native.root, "roster.json", &evidence)?;
-            if command.as_deref().is_some_and(|cmd| cmd == verification227::next::DISPATCH) {
-                println!("{}", serde_json::to_string(&verification227::next::dispatch(&mut native, &fit)?)?);
+            if let Some(route) = retained_verification {
+                println!("{}", serde_json::to_string(&verification227::next::dispatch(route, &mut native, &fit)?)?);
             } else if command.as_deref().is_some_and(|cmd| cmd == verification227::DISPATCH) {
                 println!("{}", serde_json::to_string(&verification227::dispatch(&mut native, &fit)?)?);
             } else if command.as_deref().is_some_and(|cmd| cmd == "--as-controller") {

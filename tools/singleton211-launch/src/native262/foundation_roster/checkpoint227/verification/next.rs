@@ -1,13 +1,6 @@
 //! Admit and account for epoch 227 verification through the next checkpoint.
 use super::*;
 
-pub(in super::super::super) const UNIT: &str =
-    "foundation-227-98111185-checkpoint-verification-v1.service";
-pub(in super::super::super) const SCHEMA: &str =
-    "foundation-epoch227-98111185-checkpoint-verification-roster-v1";
-pub(in super::super::super) const QUOTE: &str = "epoch227_98111185_verification_quote";
-pub(in super::super::super) const DISPATCH: &str = "--verify227-98111185-event";
-pub(in super::super::super) const VERIFY: &str = "--verify227-98111185-run";
 pub(in super::super::super) const RAM: u64 = 8 << 30;
 pub(in super::super::super) const DISK: u64 = 128 << 20;
 
@@ -15,31 +8,127 @@ const ORIGINAL_STATE: &str =
     "/var/lib/jetstreamer/horizon227-checkpoint-98111185-private-verification-v1";
 const RETRY_PREPARATION_SHA: Option<&str> =
     option_env!("JETSTREAMER_EPOCH227_98111185_RETRY_PREPARATION_SHA256");
-const STATE: &str = if RETRY_PREPARATION_SHA.is_some() {
-    "/var/lib/jetstreamer/horizon227-checkpoint-98111185-private-verification-v2"
-} else {
-    ORIGINAL_STATE
-};
-const IMAGE: &str = if RETRY_PREPARATION_SHA.is_some() {
-    "/var/lib/jetstreamer/horizon227-98111185-verification-roster-v3/horizon-native262-foundation-roster"
-} else {
-    "/var/lib/jetstreamer/horizon227-98111185-verification-roster-v2/horizon-native262-foundation-roster"
-};
 const FAILED_INVOCATION: &str = "4bcdf404c72a4398b4842364beef47cd";
-const LAUNCH: &str = "c509c23e22f09e1afd1e572600b2982abb36849306c49c115f3904857276ddfd";
-const REPLAY: &str = "6cb53bb58a0449b2812ada8709d25689";
-const POSITIONS: u64 = NEXT.last - FIRST_ARCHIVE + 1;
-const SHARED: u64 = REPAIR.last - FIRST_ARCHIVE + 1;
-const ADMISSION_SCHEMA: &str = "foundation-epoch227-98111185-private-verifier-admission-v1";
-const LAUNCH_SCHEMA: &str = "foundation-epoch227-98111185-private-verifier-launch-v1";
+const READER: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon258-current-reader-35844779b-qualification-v1/verify_archive",
+    "9a6fe12fb2ead69d913d2d56ae247b51e8cc5224e54e7afeb2792a038a8b8995",
+);
 
-fn launch_ref() -> Bound {
-    Bound::new(Path::new(NEXT.state).join("launch.json"), LAUNCH)
+pub(in super::super::super) struct Route {
+    pub(in super::super::super) unit: &'static str,
+    pub(in super::super::super) schema: &'static str,
+    pub(in super::super::super) quote: &'static str,
+    pub(in super::super::super) dispatch: &'static str,
+    pub(in super::super::super) verify: &'static str,
+    state: &'static str,
+    image: &'static str,
+    replay: &'static Scope,
+    replay_invocation: &'static str,
+    launch_sha: &'static str,
+    preparation: (&'static str, &'static str),
+    prior_last: u64,
+    archive_cap: u64,
+    overlap_command: &'static str,
+    retained_poh: bool,
 }
 
-fn archive_identity(archive: &Bound) -> Result<Value> {
-    let path = Path::new(NEXT.run_root).join("output/epoch-227-through-98111185.jet");
-    archive_identity_in(archive, &path, 16 << 30)
+pub(in super::super::super) const NEXT_VERIFICATION: Route = Route {
+    unit: "foundation-227-98111185-checkpoint-verification-v1.service",
+    schema: "foundation-epoch227-98111185-checkpoint-verification-roster-v1",
+    quote: "epoch227_98111185_verification_quote",
+    dispatch: "--verify227-98111185-event",
+    verify: "--verify227-98111185-run",
+    state: if RETRY_PREPARATION_SHA.is_some() {
+        "/var/lib/jetstreamer/horizon227-checkpoint-98111185-private-verification-v2"
+    } else {
+        ORIGINAL_STATE
+    },
+    image: if RETRY_PREPARATION_SHA.is_some() {
+        "/var/lib/jetstreamer/horizon227-98111185-verification-roster-v3/horizon-native262-foundation-roster"
+    } else {
+        "/var/lib/jetstreamer/horizon227-98111185-verification-roster-v2/horizon-native262-foundation-roster"
+    },
+    replay: &NEXT,
+    replay_invocation: "6cb53bb58a0449b2812ada8709d25689",
+    launch_sha: "c509c23e22f09e1afd1e572600b2982abb36849306c49c115f3904857276ddfd",
+    preparation: match RETRY_PREPARATION_SHA {
+        Some(sha) => (
+            "/var/lib/jetstreamer/horizon227-checkpoint-98111185-private-overlap-tools-v2/preparation.json",
+            sha,
+        ),
+        None => (
+            "/var/lib/jetstreamer/horizon227-checkpoint-98111185-private-overlap-tools-v1/preparation.json",
+            "ffd3ca5d314492049c7774e15aba914980c543af0d833e30b8acfbc07cb7feed",
+        ),
+    },
+    prior_last: REPAIR.last,
+    archive_cap: 16 << 30,
+    overlap_command: "compare-227-98111185-retained-overlap",
+    retained_poh: RETRY_PREPARATION_SHA.is_some(),
+};
+
+pub(in super::super::super) const FOLLOWING_VERIFICATION: Route = Route {
+    unit: "foundation-227-98118328-checkpoint-verification-v1.service",
+    schema: "foundation-epoch227-98118328-checkpoint-verification-roster-v1",
+    quote: "epoch227_98118328_verification_quote",
+    dispatch: "--verify227-98118328-event",
+    verify: "--verify227-98118328-run",
+    state: "/var/lib/jetstreamer/horizon227-checkpoint-98118328-private-verification-v1",
+    image: "/var/lib/jetstreamer/horizon227-98118328-verification-roster-v1/horizon-native262-foundation-roster",
+    replay: &FOLLOWING,
+    replay_invocation: "f8987a38156a4d6d9401e47e88b8759c",
+    launch_sha: "b4588c5995712d08ef1308e6582253c4cc7e9e1c26a0576770b9f995df2f4137",
+    preparation: (
+        "/var/lib/jetstreamer/horizon227-checkpoint-98118328-overlap-tools-v1/verification-preparation.json",
+        "89147358c87c634b310f5647133fc42e532b458c5ed1e2831740286cbbaf6273",
+    ),
+    prior_last: NEXT.last,
+    archive_cap: 20 << 30,
+    overlap_command: "compare-227-98118328-retained-overlap",
+    retained_poh: false,
+};
+
+pub(in super::super::super) const ROUTES: &[Route] = &[NEXT_VERIFICATION, FOLLOWING_VERIFICATION];
+
+impl Route {
+    fn launch_ref(&self) -> Bound {
+        Bound::new(
+            Path::new(self.replay.state).join("launch.json"),
+            self.launch_sha,
+        )
+    }
+
+    fn archive_identity(&self, archive: &Bound) -> Result<Value> {
+        let path = Path::new(self.replay.run_root)
+            .join(format!("output/epoch-227-through-{}.jet", self.replay.last));
+        archive_identity_in(archive, &path, self.archive_cap)
+    }
+
+    fn positions(&self) -> u64 {
+        self.replay.last - FIRST_ARCHIVE + 1
+    }
+
+    fn shared(&self) -> u64 {
+        self.prior_last - FIRST_ARCHIVE + 1
+    }
+
+    fn full_poh_matches(&self, log: &str) -> bool {
+        log.lines().any(|line| {
+            line.trim()
+                .strip_prefix("slot frames visited: ")
+                .and_then(|count| count.replace(',', "").parse::<u64>().ok())
+                == Some(self.positions())
+        }) && log.lines().any(|line| {
+            line.trim().starts_with("PoH recompute: ") && line.ends_with(" OK, 0 mismatched")
+        }) && log.contains(&format!(
+            "CANONICAL TERMINAL OK: expected slot={} blockhash={}",
+            self.replay.last, self.replay.blockhash
+        ))
+    }
+
+    fn schema_for(&self, phase: &str) -> String {
+        format!("foundation-epoch227-{}-{phase}-v1", self.replay.last)
+    }
 }
 
 fn retained_poh(n: &mut Native, terminal: &Bound, archive: &Bound, stamp: &Value) -> Result<Bound> {
@@ -54,11 +143,11 @@ fn retained_poh(n: &mut Native, terminal: &Bound, archive: &Bound, stamp: &Value
     )
     .sealed()?;
     let fit = binding(&plan.sealed()?["roster"])?.sealed()?;
-    let original = &fit[QUOTE];
+    let original = &fit[NEXT_VERIFICATION.quote];
     ensure!(
         launch["admission"] == json!(plan)
             && launch["owner"]["InvocationID"] == FAILED_INVOCATION
-            && launch["owner"]["Id"] == UNIT
+            && launch["owner"]["Id"] == NEXT_VERIFICATION.unit
             && original["terminal"] == json!(terminal)
             && original["archive"] == json!(archive)
             && original["archive_identity"] == *stamp,
@@ -73,7 +162,7 @@ fn retained_poh(n: &mut Native, terminal: &Bound, archive: &Bound, stamp: &Value
             "json",
             "_PID=1",
             "_UID=0",
-            &format!("UNIT={UNIT}"),
+            &format!("UNIT={}", NEXT_VERIFICATION.unit),
             &format!("INVOCATION_ID={FAILED_INVOCATION}"),
             "MESSAGE_ID=98e322203f7a4ed290d09fe03c09fe15",
         ],
@@ -81,7 +170,7 @@ fn retained_poh(n: &mut Native, terminal: &Bound, archive: &Bound, stamp: &Value
     let exit: Value =
         serde_json::from_slice(&exit).context("epoch 227 overlap failure PID 1 exit")?;
     ensure!(
-        exit["UNIT"] == UNIT
+        exit["UNIT"] == NEXT_VERIFICATION.unit
             && exit["INVOCATION_ID"] == FAILED_INVOCATION
             && exit["EXIT_CODE"] == "exited"
             && exit["EXIT_STATUS"] == "1",
@@ -95,18 +184,22 @@ fn retained_poh(n: &mut Native, terminal: &Bound, archive: &Bound, stamp: &Value
     Ok(poh)
 }
 
-pub(in super::super::super) fn prepare(n: &mut Native) -> Result<Value> {
-    let terminal = state_binding(&NEXT, "terminal.json")?;
+pub(in super::super::super) fn prepare(route: &Route, n: &mut Native) -> Result<Value> {
+    let terminal = state_binding(route.replay, "terminal.json")?;
     let result = terminal.sealed()?;
-    let replay = registration(&NEXT, &launch_ref())?;
+    let replay = registration(route.replay, &route.launch_ref())?;
     ensure!(
-        replay["invocation_id"] == REPLAY
-            && check_terminal(&NEXT, &result, &replay, &launch_ref())? == 0
+        replay["invocation_id"] == route.replay_invocation
+            && check_terminal(route.replay, &result, &replay, &route.launch_ref())? == 0
             && result["terminal_checkpoint_verified"] == true,
-        "epoch 227 needs its exact verified 98,111,185 checkpoint"
+        "epoch 227 needs its exact verified checkpoint at {}",
+        route.replay.last
     );
-    require_guard_drained(n, &NEXT)?;
-    for unit in [NEXT.unit, NEXT.controller, super::UNIT, UNIT] {
+    require_guard_drained(n, route.replay)?;
+    for unit in [route.replay.unit, route.replay.controller, super::UNIT]
+        .into_iter()
+        .chain(ROUTES.iter().map(|stage| stage.unit))
+    {
         let owner = n.show_fields(unit, "Id,ActiveState,InvocationID,ControlGroup,MainPID,Job")?;
         ensure!(
             drained(&owner, unit),
@@ -123,59 +216,60 @@ pub(in super::super::super) fn prepare(n: &mut Native) -> Result<Value> {
             "json",
             "_PID=1",
             "_UID=0",
-            &format!("UNIT={}", NEXT.unit),
-            &format!("INVOCATION_ID={REPLAY}"),
+            &format!("UNIT={}", route.replay.unit),
+            &format!("INVOCATION_ID={}", route.replay_invocation),
             "MESSAGE_ID=7ad2d189f7e94e70a38c781354912448",
         ],
     )?;
     let event: Value =
         serde_json::from_slice(&events).context("epoch 227 next replay PID 1 exit")?;
     ensure!(
-        pid1.path == Path::new(NEXT.state).join("pid1.jsonl")
+        pid1.path == Path::new(route.replay.state).join("pid1.jsonl")
             && pid1
                 .bytes(true)?
                 .split(|byte| *byte == b'\n')
                 .any(|line| serde_json::from_slice::<Value>(line).is_ok_and(|row| row == event)),
         "epoch 227 next replay PID 1 evidence differs"
     );
-    let preparation = match RETRY_PREPARATION_SHA {
-        Some(sha) => Bound::new(
-            "/var/lib/jetstreamer/horizon227-checkpoint-98111185-private-overlap-tools-v2/preparation.json",
-            sha,
-        ),
-        None => Bound::new(
-            "/var/lib/jetstreamer/horizon227-checkpoint-98111185-private-overlap-tools-v1/preparation.json",
-            "ffd3ca5d314492049c7774e15aba914980c543af0d833e30b8acfbc07cb7feed",
-        ),
-    };
+    let preparation = Bound::new(route.preparation.0, route.preparation.1);
     let prepared = preparation.sealed()?;
     let predecessor = binding(&prepared["predecessor"])?;
-    require_completed(n, &predecessor)?;
-    let image = installed(IMAGE)?;
+    if route.replay.last == FOLLOWING.last {
+        require_completed(&NEXT_VERIFICATION, n, &predecessor)?;
+    } else {
+        super::require_completed(n, &predecessor)?;
+    }
+    let image = installed(route.image)?;
     ensure!(
         std::env::current_exe()? == image.path
-            && prepared["launch"] == json!(launch_ref())
-            && prepared["full_poh_positions"] == POSITIONS
-            && prepared["overlap_positions"] == SHARED
+            && prepared["launch"] == json!(route.launch_ref())
+            && prepared["full_poh_positions"] == route.positions()
+            && prepared["overlap_positions"] == route.shared()
             && prepared["publication_authorized"] == false,
         "epoch 227 next verification preparation differs"
     );
     let compare = binding(&prepared["image"])?;
-    let reader = Bound::new(
-        "/var/lib/jetstreamer/horizon258-current-reader-35844779b-qualification-v1/verify_archive",
-        "9a6fe12fb2ead69d913d2d56ae247b51e8cc5224e54e7afeb2792a038a8b8995",
-    );
+    let reader = Bound::new(READER.0, READER.1);
+    if route.replay.last == FOLLOWING.last {
+        ensure!(
+            prepared["schema"] == route.schema_for("verification-preparation")
+                && prepared["reader"] == json!(reader)
+                && prepared["overlap_command"] == route.overlap_command
+                && prepared["replay_invocation"] == route.replay_invocation,
+            "epoch 227 following verification preparation differs"
+        );
+    }
     compare.artifact()?;
     reader.artifact()?;
     let archive = binding(&result["private_output"])?;
-    let stamp = archive_identity(&archive)?;
+    let stamp = route.archive_identity(&archive)?;
     let mut scope = json!({
-        "unit":UNIT,"replay_launch":launch_ref(),"terminal":terminal,"archive":archive,
+        "unit":route.unit,"replay_launch":route.launch_ref(),"terminal":terminal,"archive":archive,
         "archive_identity":stamp,"reader":reader,"comparator":compare,"image":image,
-        "preparation":preparation,"positions":POSITIONS,"shared_positions":SHARED,
+        "preparation":preparation,"positions":route.positions(),"shared_positions":route.shared(),
         "archive_copy_bytes":0,"publication_authorized":false
     });
-    if RETRY_PREPARATION_SHA.is_some() {
+    if route.retained_poh {
         let poh = retained_poh(n, &terminal, &archive, &stamp)?;
         ensure!(
             prepared["schema"]
@@ -188,20 +282,23 @@ pub(in super::super::super) fn prepare(n: &mut Native) -> Result<Value> {
     Ok(scope)
 }
 
-pub(in super::super) fn completed_predecessor(expected_replay: &Bound) -> Result<Bound> {
+pub(in super::super) fn completed_predecessor(
+    route: &Route,
+    expected_replay: &Bound,
+) -> Result<Bound> {
     ensure!(
-        *expected_replay == launch_ref(),
+        *expected_replay == route.launch_ref(),
         "epoch 227 predecessor invocation changed"
     );
-    let terminal_ref = state_binding(&NEXT, "terminal.json")?;
+    let terminal_ref = state_binding(route.replay, "terminal.json")?;
     let terminal = terminal_ref.sealed()?;
-    let replay = registration(&NEXT, expected_replay)?;
+    let replay = registration(route.replay, expected_replay)?;
     ensure!(
-        check_terminal(&NEXT, &terminal, &replay, expected_replay)? == 0
+        check_terminal(route.replay, &terminal, &replay, expected_replay)? == 0
             && terminal["terminal_checkpoint_verified"] == true,
         "epoch 227 predecessor did not reach the verified checkpoint"
     );
-    let state = Path::new(STATE);
+    let state = Path::new(route.state);
     let path = state.join("verification.json");
     let reference = Bound::new(&path, hash(&path)?);
     let proof = reference.sealed()?;
@@ -211,28 +308,28 @@ pub(in super::super) fn completed_predecessor(expected_replay: &Bound) -> Result
         "foreign epoch 227 verifier launch"
     );
     let launched = launched_ref.sealed()?;
-    let scope = checked_admission(&binding(&launched["admission"])?)?;
+    let scope = checked_admission(route, &binding(&launched["admission"])?)?;
     let archive = binding(&terminal["private_output"])?;
     ensure!(
-        proof["schema"] == "foundation-epoch227-98111185-private-full-and-overlap-v1"
-            && proof["replay_invocation"] == REPLAY
+        proof["schema"] == route.schema_for("private-full-and-overlap")
+            && proof["replay_invocation"] == route.replay_invocation
             && proof["verification_invocation"] == launched["owner"]["InvocationID"]
-            && launched["owner"]["Id"] == UNIT
-            && proof["positions"] == POSITIONS
-            && proof["overlap_positions"] == SHARED
-            && proof["slots"] == json!([FIRST_ARCHIVE, NEXT.last])
+            && launched["owner"]["Id"] == route.unit
+            && proof["positions"] == route.positions()
+            && proof["overlap_positions"] == route.shared()
+            && proof["slots"] == json!([FIRST_ARCHIVE, route.replay.last])
             && proof["terminal"] == json!(terminal_ref)
             && proof["archive"] == json!(archive)
-            && proof["terminal_blockhash"] == NEXT.blockhash
+            && proof["terminal_blockhash"] == route.replay.blockhash
             && proof["publication_authorized"] == false
             && scope["terminal"] == json!(terminal_ref)
             && scope["archive"] == json!(archive)
-            && scope["archive_identity"] == archive_identity(&archive)?,
+            && scope["archive_identity"] == route.archive_identity(&archive)?,
         "epoch 227 full PoH and overlap proof does not match the retained predecessor"
     );
     let poh = binding(&proof["full_poh"])?;
     let overlap = binding(&proof["normalized_overlap"])?;
-    let retained_poh_matches = if RETRY_PREPARATION_SHA.is_some() {
+    let retained_poh_matches = if route.retained_poh {
         poh.path == Path::new(ORIGINAL_STATE).join("full-poh.log")
             && scope["retained_full_poh"] == json!(poh)
     } else {
@@ -247,16 +344,20 @@ pub(in super::super) fn completed_predecessor(expected_replay: &Bound) -> Result
     Ok(reference)
 }
 
-pub(in super::super::super) fn require_completed(n: &mut Native, reference: &Bound) -> Result<()> {
+pub(in super::super::super) fn require_completed(
+    route: &Route,
+    n: &mut Native,
+    reference: &Bound,
+) -> Result<()> {
     ensure!(
-        *reference == completed_predecessor(&launch_ref())?,
+        *reference == completed_predecessor(route, &route.launch_ref())?,
         "epoch 227 verification changed"
     );
     let verified = reference.sealed()?;
     let iid = text(&verified, "verification_invocation")?;
     ensure!(hex(iid, 32), "invalid epoch 227 verification invocation");
-    require_guard_drained(n, &NEXT)?;
-    for unit in [UNIT, NEXT.unit, NEXT.controller] {
+    require_guard_drained(n, route.replay)?;
+    for unit in [route.unit, route.replay.unit, route.replay.controller] {
         let owner = n.show_fields(unit, "Id,ActiveState,InvocationID,MainPID,ControlGroup,Job")?;
         ensure!(
             drained(&owner, unit),
@@ -272,7 +373,7 @@ pub(in super::super::super) fn require_completed(n: &mut Native, reference: &Bou
             "json",
             "_PID=1",
             "_UID=0",
-            &format!("UNIT={UNIT}"),
+            &format!("UNIT={}", route.unit),
             &format!("INVOCATION_ID={iid}"),
             "MESSAGE_ID=7ad2d189f7e94e70a38c781354912448",
         ],
@@ -280,48 +381,48 @@ pub(in super::super::super) fn require_completed(n: &mut Native, reference: &Bou
     let event: Value =
         serde_json::from_slice(&journal).context("epoch 227 verifier PID 1 success")?;
     ensure!(
-        event["INVOCATION_ID"] == iid && event["UNIT"] == UNIT,
+        event["INVOCATION_ID"] == iid && event["UNIT"] == route.unit,
         "foreign epoch 227 verifier terminal"
     );
     Ok(())
 }
 
-fn checked_admission(reference: &Bound) -> Result<Value> {
+fn checked_admission(route: &Route, reference: &Bound) -> Result<Value> {
     ensure!(
-        reference.path == Path::new(STATE).join("admission.json"),
+        reference.path == Path::new(route.state).join("admission.json"),
         "foreign epoch 227 plan"
     );
     let admission = reference.sealed()?;
     let fit = binding(&admission["roster"])?.sealed()?;
-    let scope = &fit[QUOTE];
+    let scope = &fit[route.quote];
     ensure!(
-        admission["schema"] == ADMISSION_SCHEMA
+        admission["schema"] == route.schema_for("private-verifier-admission")
             && admission["publication_authorized"] == false
-            && fit["schema"] == SCHEMA
+            && fit["schema"] == route.schema
             && fit["capacity"]["fits"] == true
             && fit["capacity"]["cpus"] == "18 19"
             && fit["capacity"]["candidate_total_memory_bytes"] == RAM
             && fit["capacity"]["candidate_disk_bytes"] == DISK
-            && scope["unit"] == UNIT
-            && scope["replay_launch"] == json!(launch_ref())
+            && scope["unit"] == route.unit
+            && scope["replay_launch"] == json!(route.launch_ref())
             && scope["publication_authorized"] == false
-            && scope["positions"] == POSITIONS
-            && scope["shared_positions"] == SHARED,
+            && scope["positions"] == route.positions()
+            && scope["shared_positions"] == route.shared(),
         "epoch 227 next verifier exceeds its admitted scope"
     );
     Ok(scope.clone())
 }
 
-fn owner_for(n: &mut Native, admission: &Bound) -> Result<AuxiliaryOwner> {
-    let owner = n.show_fields(UNIT, OWNER_FIELDS)?;
-    let memory = live::finite_owner(&owner, UNIT, text(&owner, "InvocationID")?, RAM)?;
+fn owner_for(route: &Route, n: &mut Native, admission: &Bound) -> Result<AuxiliaryOwner> {
+    let owner = n.show_fields(route.unit, OWNER_FIELDS)?;
+    let memory = live::finite_owner(&owner, route.unit, text(&owner, "InvocationID")?, RAM)?;
     let pid: u64 = text(&owner, "MainPID")?.parse()?;
     let ticks = process_ticks(pid)?;
     let proc = PathBuf::from(format!("/proc/{pid}"));
-    let command = [IMAGE, VERIFY, &admission.sha256].join("\0") + "\0";
+    let command = [route.image, route.verify, &admission.sha256].join("\0") + "\0";
     ensure!(
         owner["AllowedCPUs"] == CPUS
-            && fs::read_link(proc.join("exe"))? == Path::new(IMAGE)
+            && fs::read_link(proc.join("exe"))? == Path::new(route.image)
             && fs::read(proc.join("cmdline"))? == command.as_bytes()
             && process_ticks(pid)? == ticks,
         "epoch 227 next verifier invocation or process changed"
@@ -334,18 +435,18 @@ fn owner_for(n: &mut Native, admission: &Bound) -> Result<AuxiliaryOwner> {
     })
 }
 
-pub(in super::super::super) fn active(n: &mut Native) -> Result<AuxiliaryOwner> {
-    let state = Path::new(STATE);
+pub(in super::super::super) fn active(route: &Route, n: &mut Native) -> Result<AuxiliaryOwner> {
+    let state = Path::new(route.state);
     let admission = Bound::new(
         state.join("admission.json"),
         hash(&state.join("admission.json"))?,
     );
-    checked_admission(&admission)?;
+    checked_admission(route, &admission)?;
     let launch = Bound::new(state.join("launch.json"), hash(&state.join("launch.json"))?);
     let proof = launch.sealed()?;
-    let mut active = owner_for(n, &admission)?;
+    let mut active = owner_for(route, n, &admission)?;
     ensure!(
-        proof["schema"] == LAUNCH_SCHEMA
+        proof["schema"] == route.schema_for("private-verifier-launch")
             && proof["admission"] == json!(admission)
             && proof["process_start_ticks"] == active.ticks,
         "epoch 227 next verifier launch binding changed"
@@ -355,32 +456,36 @@ pub(in super::super::super) fn active(n: &mut Native) -> Result<AuxiliaryOwner> 
     Ok(active)
 }
 
-pub(in super::super::super) fn dispatch(n: &mut Native, fit: &Bound) -> Result<Bound> {
+pub(in super::super::super) fn dispatch(
+    route: &Route,
+    n: &mut Native,
+    fit: &Bound,
+) -> Result<Bound> {
     let measured = fit.sealed()?;
     ensure!(
-        measured["schema"] == SCHEMA
+        measured["schema"] == route.schema
             && measured["capacity"]["fits"] == true
             && latest_completion()? == binding(&measured["completion"])?
-            && prepare(n)? == measured[QUOTE],
+            && prepare(route, n)? == measured[route.quote],
         "epoch 227 next verification requires a fresh complete fit"
     );
-    let state = Path::new(STATE);
+    let state = Path::new(route.state);
     fs::DirBuilder::new().mode(0o700).create(state)?;
     let admission = save_json(
         state,
         "admission.json",
         &json!({
-            "schema":ADMISSION_SCHEMA,"roster":fit,"publication_authorized":false
+            "schema":route.schema_for("private-verifier-admission"),"roster":fit,"publication_authorized":false
         }),
     )?;
-    checked_admission(&admission)?;
+    checked_admission(route, &admission)?;
     n.run(
         "/usr/bin/systemd-run",
         &[
             "--quiet",
             "--no-block",
             "--service-type=exec",
-            &format!("--unit={UNIT}"),
+            &format!("--unit={}", route.unit),
             "--property=MemoryMax=8G",
             "--property=MemorySwapMax=0",
             "--property=AllowedCPUs=18-19",
@@ -395,25 +500,25 @@ pub(in super::super::super) fn dispatch(n: &mut Native, fit: &Bound) -> Result<B
             "--property=NoNewPrivileges=yes",
             "--property=PrivateNetwork=yes",
             "--property=UMask=0077",
-            &format!("--property=ReadWritePaths={STATE}"),
+            &format!("--property=ReadWritePaths={}", route.state),
             "--setenv=RUST_MIN_STACK=67108864",
             "--",
-            IMAGE,
-            VERIFY,
+            route.image,
+            route.verify,
             &admission.sha256,
         ],
     )?;
     for _ in 0..50 {
-        let owner = n.show_fields(UNIT, "Id,ActiveState,InvocationID,MainPID")?;
+        let owner = n.show_fields(route.unit, "Id,ActiveState,InvocationID,MainPID")?;
         if owner["ActiveState"] == "active"
             && owner["MainPID"].as_str().is_some_and(|pid| pid != "0")
         {
-            let actual = owner_for(n, &admission)?;
+            let actual = owner_for(route, n, &admission)?;
             return save_json(
                 state,
                 "launch.json",
                 &json!({
-                    "schema":LAUNCH_SCHEMA,"admission":admission,"owner":actual.owner,
+                    "schema":route.schema_for("private-verifier-launch"),"admission":admission,"owner":actual.owner,
                     "process_start_ticks":actual.ticks,"publication_authorized":false
                 }),
             );
@@ -427,19 +532,19 @@ pub(in super::super::super) fn dispatch(n: &mut Native, fit: &Bound) -> Result<B
     bail!("epoch 227 verifier did not return a live invocation");
 }
 
-pub(in super::super::super) fn execute(sha: &str) -> Result<Value> {
+pub(in super::super::super) fn execute(route: &Route, sha: &str) -> Result<Value> {
     ensure!(
-        unsafe { libc::geteuid() } == 0 && std::env::current_exe()? == Path::new(IMAGE),
+        unsafe { libc::geteuid() } == 0 && std::env::current_exe()? == Path::new(route.image),
         "foreign epoch 227 next verifier image"
     );
-    let state = Path::new(STATE);
+    let state = Path::new(route.state);
     let admission = Bound::new(state.join("admission.json"), sha);
-    let scope = checked_admission(&admission)?;
+    let scope = checked_admission(route, &admission)?;
     let invocation = std::env::var("INVOCATION_ID")?;
     ensure!(
         hex(&invocation, 32)
             && fs::read_to_string("/proc/self/cgroup")?.trim()
-                == format!("0::/system.slice/{UNIT}"),
+                == format!("0::/system.slice/{}", route.unit),
         "epoch 227 next verification is outside its admitted cgroup"
     );
     let launch_file = state.join("launch.json");
@@ -454,7 +559,7 @@ pub(in super::super::super) fn execute(sha: &str) -> Result<Value> {
     let launch = Bound::new(&launch_file, hash(&launch_file)?);
     let owner = launch.sealed()?;
     ensure!(
-        owner["schema"] == LAUNCH_SCHEMA
+        owner["schema"] == route.schema_for("private-verifier-launch")
             && owner["admission"] == json!(admission)
             && owner["owner"]["InvocationID"] == invocation
             && owner["owner"]["MainPID"] == std::process::id().to_string(),
@@ -463,10 +568,10 @@ pub(in super::super::super) fn execute(sha: &str) -> Result<Value> {
     let archive = binding(&scope["archive"])?;
     let terminal = binding(&scope["terminal"])?;
     ensure!(
-        archive_identity(&archive)? == scope["archive_identity"],
+        route.archive_identity(&archive)? == scope["archive_identity"],
         "epoch 227 archive changed"
     );
-    let full = if RETRY_PREPARATION_SHA.is_some() {
+    let full = if route.retained_poh {
         let full = binding(&scope["retained_full_poh"])?;
         ensure!(
             full.path == Path::new(ORIGINAL_STATE).join("full-poh.log"),
@@ -485,8 +590,8 @@ pub(in super::super::super) fn execute(sha: &str) -> Result<Value> {
                 &(FIRST_ARCHIVE - 1).to_string(),
                 ANCHOR,
                 "--expected-terminal",
-                &NEXT.last.to_string(),
-                NEXT.blockhash,
+                &route.replay.last.to_string(),
+                route.replay.blockhash,
                 "--threads",
                 "2",
             ],
@@ -494,33 +599,25 @@ pub(in super::super::super) fn execute(sha: &str) -> Result<Value> {
     };
     let log = String::from_utf8(full.bytes(true)?)?;
     ensure!(
-        log.lines()
-            .any(|line| line.trim() == "slot frames visited: 47,186")
-            && log
-                .lines()
-                .any(|line| line.trim().starts_with("PoH recompute: ")
-                    && line.ends_with(" OK, 0 mismatched"))
-            && log.contains(&format!(
-                "CANONICAL TERMINAL OK: expected slot={} blockhash={}",
-                NEXT.last, NEXT.blockhash
-            )),
-        "epoch 227 full PoH did not certify all slots through 98,111,185"
+        route.full_poh_matches(&log),
+        "epoch 227 full PoH did not certify all slots through {}",
+        route.replay.last
     );
     let overlap = step(
         state,
         "overlap.json",
         &binding(&scope["comparator"])?,
-        &["compare-227-98111185-retained-overlap", &terminal.sha256],
+        &[route.overlap_command, &terminal.sha256],
     )?;
     let result = overlap.sealed()?;
     ensure!(
-        result["schema"] == "foundation-epoch227-98111185-retained-overlap-v1"
-            && result["positions"] == SHARED
+        result["schema"] == route.schema_for("retained-overlap")
+            && result["positions"] == route.shared()
             && result["successor_terminal"] == json!(terminal)
             && result["successor_archive"] == json!(archive)
-            && result["successor_invocation"] == REPLAY
+            && result["successor_invocation"] == route.replay_invocation
             && result["publication_authorized"] == false
-            && archive_identity(&archive)? == scope["archive_identity"],
+            && route.archive_identity(&archive)? == scope["archive_identity"],
         "epoch 227 normalized overlap does not bind the admitted checkpoint"
     );
     terminal.sealed()?;
@@ -528,11 +625,30 @@ pub(in super::super::super) fn execute(sha: &str) -> Result<Value> {
         state,
         "verification.json",
         &json!({
-            "schema":"foundation-epoch227-98111185-private-full-and-overlap-v1",
-            "epoch":227,"verification_invocation":invocation,"replay_invocation":REPLAY,
-            "launch":launch,"terminal":terminal,"archive":archive,"slots":[FIRST_ARCHIVE,NEXT.last],
-            "positions":POSITIONS,"overlap_positions":SHARED,"full_poh":full,"normalized_overlap":overlap,
-            "terminal_blockhash":NEXT.blockhash,"publication_authorized":false
+            "schema":route.schema_for("private-full-and-overlap"),
+            "epoch":227,"verification_invocation":invocation,"replay_invocation":route.replay_invocation,
+            "launch":launch,"terminal":terminal,"archive":archive,"slots":[FIRST_ARCHIVE,route.replay.last],
+            "positions":route.positions(),"overlap_positions":route.shared(),"full_poh":full,"normalized_overlap":overlap,
+            "terminal_blockhash":route.replay.blockhash,"publication_authorized":false
         })
     )?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn full_poh_is_bound_to_the_routes_coverage_and_terminal() {
+        let log = |positions, route: &Route| {
+            format!(
+                "slot frames visited: {positions}\nPoH recompute: 228 OK, 0 mismatched\nCANONICAL TERMINAL OK: expected slot={} blockhash={}\n",
+                route.replay.last, route.replay.blockhash
+            )
+        };
+        assert!(NEXT_VERIFICATION.full_poh_matches(&log("47,186", &NEXT_VERIFICATION)));
+        assert!(FOLLOWING_VERIFICATION.full_poh_matches(&log("54,329", &FOLLOWING_VERIFICATION)));
+        assert!(!FOLLOWING_VERIFICATION.full_poh_matches(&log("47,186", &FOLLOWING_VERIFICATION)));
+        assert!(!FOLLOWING_VERIFICATION.full_poh_matches(&log("54,329", &NEXT_VERIFICATION)));
+    }
 }
