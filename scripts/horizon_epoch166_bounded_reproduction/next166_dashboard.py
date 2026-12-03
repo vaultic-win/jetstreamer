@@ -93,7 +93,9 @@ def add_lane(projection, details, fleet, telemetry):
                   progress_first=first, progress_last=last, slot_delta=progress["slot_delta"],
                   executing_replay=True)
     lanes = sorted([*projection["lanes"], lane], key=lambda row: row["epoch"])
-    widgets = [dict(widget, value=len(lanes)) if widget["id"] == "active_lanes" else widget
+    details = sorted([*details, detail], key=lambda row: row["epoch"])
+    advancing = sum(row.get("executing_replay") is True for row in details)
+    widgets = [dict(widget, value=advancing) if widget["id"] == "active_lanes" else widget
                for widget in projection["board"]["widgets"]]
     board = dict(projection["board"], widgets=widgets)
-    return dict(projection, lanes=lanes, board=board), sorted([*details, detail], key=lambda row: row["epoch"])
+    return dict(projection, lanes=lanes, board=board), details
