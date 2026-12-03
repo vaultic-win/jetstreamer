@@ -11,6 +11,8 @@ build = "build.rs"
 epoch169-v1-5-8-diagnostic = []
 epoch169-v1-5-8-bridge-73184041 = []
 epoch169-v1-5-8-bridge-73231504 = []
+epoch169-v1-5-8-predecessor-73177185 = []
+epoch169-v1-5-8-predecessor-73224757 = []
 # Test-only escape hatch used to exercise sha2 0.9.9's portable backend on
 # SHA-NI hosts. Production builds leave this disabled and runtime-dispatch.
 poh-force-soft = ["sha2-fast/force-soft"]
