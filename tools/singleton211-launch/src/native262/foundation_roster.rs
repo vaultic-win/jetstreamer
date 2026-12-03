@@ -2913,8 +2913,13 @@ fn measure(
     }
     for spec in SCOPES {
         if before.contains(spec.unit) {
+            let closed_266_custody = spec.epoch == 266
+                && holding266::WINDOW_115046201
+                && matches!(&quote, Some(Quote::Holding266(_)));
             ensure!(
-                quote.is_some() && epoch != spec.epoch && !live_replays.contains_key(&spec.epoch),
+                quote.is_some()
+                    && (epoch != spec.epoch || closed_266_custody)
+                    && !live_replays.contains_key(&spec.epoch),
                 "epoch {} already has a live replay or diagnostic",
                 spec.epoch
             );
