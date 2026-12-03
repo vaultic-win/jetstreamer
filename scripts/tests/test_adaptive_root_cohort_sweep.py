@@ -998,6 +998,27 @@ class CommandTests(unittest.TestCase):
             sweep.RELOAD_STABLE_RESTRICT_NAMESPACES,
         )
 
+    def test_epoch200_producer_uses_singleton_with_qualified_indexes(self) -> None:
+        command = sweep.build_producer_command(
+            cohort=sweep.Cohort(200, 200, "solana-v1.6.15"),
+            lane=self.lane,
+            deploy=self.deploy,
+            manifest=self.manifest,
+            fingerprint=self.fingerprint,
+            unit="epoch200-test.service",
+            epoch199200_index=True,
+        )
+
+        node = str(self.deploy / "jetstreamer-node")
+        node_index = command.index(node)
+        self.assertEqual(
+            command[node_index : node_index + 3], [node, "200", str(self.lane.output)]
+        )
+        worker = self.deploy / "jetstreamer-historical-worker-v1-6-15"
+        manifest = sweep.EPOCH199200_INDEX_MOUNT / "manifest.json"
+        self.assertIn(f"--setenv=JETSTREAMER_HISTORICAL_WORKER_V1_6_15={worker}", command)
+        self.assertIn(f"--setenv=JETSTREAMER_SLOT_RANGES_OVERRIDE_MANIFEST={manifest}", command)
+
     def test_producer_passes_manifest_bound_bootstrap_from_sealed_deployment(self) -> None:
         bootstrap = self.deploy / "snapshot-123-Hash.tar.zst"
         command = sweep.build_producer_command(
@@ -1387,8 +1408,15 @@ class AdoptionHardeningTests(unittest.TestCase):
         normal = self.hardened_properties(epoch199200_index=True)
         self.assertNotIn("SLOT_RANGES_OVERRIDE", normal["Environment"])
         self.assertNotIn(str(sweep.EPOCH199200_INDEX_MOUNT), normal["BindReadOnlyPaths"])
-        self.cohort = sweep.Cohort(199, 200, "solana-v1.6.15")
-        self.process = dataclasses.replace(self.process, cohort=self.cohort)
+        for first_epoch in (199, 200):
+            with self.subTest(first_epoch=first_epoch):
+                self._check_qualified_index_adoption(
+                    sweep.Cohort(first_epoch, 200, "solana-v1.6.15")
+                )
+
+    def _check_qualified_index_adoption(self, cohort: sweep.Cohort) -> None:
+        self.cohort = cohort
+        self.process = dataclasses.replace(self.process, cohort=cohort)
         self.assertNotIn("SLOT_RANGES_OVERRIDE", self.hardened_properties()["Environment"])
         bootstrap = Path("/sealed/snapshots/snapshot-85967282-Hash.tar.zst")
         profile = dict(cohort_bootstrap=bootstrap, epoch199200_index=True)
@@ -1452,19 +1480,35 @@ class AdoptionHardeningTests(unittest.TestCase):
             isolated = root / "isolated"
             watched.mkdir()
             isolated.mkdir()
-            qualified = [sweep.Cohort(199, 200, "solana-v1.6.15")]
+            qualified = (
+                sweep.Cohort(199, 200, "solana-v1.6.15"),
+                sweep.Cohort(200, 200, "solana-v1.6.15"),
+            )
             with (
                 mock.patch.object(sweep, "LEGACY_UPLOADER_DIRECTORY", watched),
                 mock.patch.object(sweep, "verify_epoch199200_index") as verify,
             ):
-                for path in (watched, watched / "child", root):
-                    with self.assertRaisesRegex(sweep.SweepError, "legacy uploader"):
-                        sweep.verify_epoch199200_plan(qualified, path)
-                with self.assertRaisesRegex(sweep.SweepError, "exact"):
-                    sweep.verify_epoch199200_plan([self.cohort], isolated)
+                for foreign in (
+                    self.cohort,
+                    sweep.Cohort(199, 199, "solana-v1.6.15"),
+                    sweep.Cohort(200, 200, "solana-v1.6.20"),
+                    sweep.Cohort(200, 201, "solana-v1.6.15"),
+                ):
+                    with self.subTest(foreign=foreign), self.assertRaisesRegex(
+                        sweep.SweepError, "exact"
+                    ):
+                        sweep.verify_epoch199200_plan([foreign], isolated)
                 verify.assert_not_called()
-                sweep.verify_epoch199200_plan(qualified, isolated)
-                verify.assert_called_once_with()
+                for cohort in qualified:
+                    verify.reset_mock()
+                    for path in (watched, watched / "child", root):
+                        with self.subTest(cohort=cohort, path=path), self.assertRaisesRegex(
+                            sweep.SweepError, "legacy uploader"
+                        ):
+                            sweep.verify_epoch199200_plan([cohort], path)
+                    verify.assert_not_called()
+                    sweep.verify_epoch199200_plan([cohort], isolated)
+                    verify.assert_called_once_with()
 
     def test_adoption_checks_the_exact_external_bootstrap_mount(self) -> None:
         snapshot = Path("/sealed/bootstrap-source/snapshot-123-Hash.tar.zst")

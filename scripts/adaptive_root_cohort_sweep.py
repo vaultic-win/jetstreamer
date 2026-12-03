@@ -978,7 +978,10 @@ def runtime_worker_environment(cohort: Cohort, deploy: Path) -> tuple[str, ...]:
 
 
 def uses_epoch199200_index(cohort: Cohort, enabled: bool) -> bool:
-    return enabled and cohort == Cohort(199, 200, "solana-v1.6.15")
+    return enabled and cohort in (
+        Cohort(199, 200, "solana-v1.6.15"),
+        Cohort(200, 200, "solana-v1.6.15"),
+    )
 
 
 def producer_environment(
@@ -2722,7 +2725,10 @@ def verify_sealed_deployment_member(
 
 def verify_epoch199200_plan(cohorts: Sequence[Cohort], public_dir: Path) -> None:
     if not any(uses_epoch199200_index(cohort, True) for cohort in cohorts):
-        raise SweepError("--epoch199200-qualified-index requires the exact 199–200 cohort")
+        raise SweepError(
+            "--epoch199200-qualified-index requires the exact 199–200 cohort "
+            "or epoch 200 singleton with solana-v1.6.15"
+        )
     watched = LEGACY_UPLOADER_DIRECTORY
     if (
         watched == public_dir
@@ -4581,7 +4587,10 @@ def build_argument_parser() -> argparse.ArgumentParser:
         "--epoch199200-qualified-index",
         dest="epoch199200_index",
         action="store_true",
-        help="use the sealed 199–200 source indexes for that exact managed cohort",
+        help=(
+            "use the sealed 199–200 source indexes for the exact 199–200 cohort "
+            "or epoch 200 singleton with solana-v1.6.15"
+        ),
     )
     parser.add_argument("--gcloud-account", default=DEFAULT_ACCOUNT)
     parser.add_argument("--gcloud-project", default=DEFAULT_PROJECT)
