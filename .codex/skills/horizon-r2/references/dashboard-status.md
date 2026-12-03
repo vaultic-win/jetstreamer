@@ -108,6 +108,8 @@ from the same filesystem observation. Publish the document rendered from the ser
   **Archive ETA** measures time to a verified landing. On every observation, give each
   tracked lane and forecast a labeled best estimate for progress and landing. Use the current
   phase, the latest evidence, and comparable timing or the planning baseline to fill gaps.
+  Render these estimates even when a partial handoff or failure record omits the slot field.
+  Give a forecast-only arrival a landing basis even when its accepted ETA is still current.
   When a phase starts before its first counter, estimate from that phase's start and scope.
   Between phases, carry forward verified coverage and estimate the wait and remaining work.
   A projected percentage or landing time supplies no evidence of current advance. For stalled or

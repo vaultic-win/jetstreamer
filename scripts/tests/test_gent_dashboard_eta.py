@@ -1148,6 +1148,25 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.assertIn("Planning estimate from a 72-hour baseline", html)
         self.assertIn("0 / 1", html)
 
+    def test_partial_failure_record_keeps_estimates_on_the_board(self):
+        eta = self.sample + timedelta(hours=5)
+        html = RENDERER.render({
+            "host": "Example", "first_epoch": 230, "last_epoch": 232,
+            "expected_lanes": 1, "sampled_at": self.sample.isoformat(), "r2_pairs": [],
+            "lanes": [{"epoch": 231, "work": "Replay repair", "state": "Stalled",
+                       "attention": "Awaiting a recovery plan"}],
+            "forecast_epochs": [{"epoch": 230, "eta": eta.isoformat()},
+                                {"epoch": 231, "slot": 231 * 432_000 + 215_999}],
+            "disk": {"used": 1, "available": 1, "reserved": 0},
+        })
+        self.assertIn("Awaiting a recovery plan", html)
+        self.assertIn("<span>Epoch progress</span><span>≈45%</span>", html)
+        self.assertIn("≈45% overall", html)
+        self.assertIn("Planning estimate from a 72-hour baseline", html)
+        self.assertIn(f'datetime="{eta.isoformat()}"', html)
+        self.assertIn("Accepted estimate to verified archive landing", html)
+        self.assertIn("0 / 1", html)
+
     def test_new_invocation_without_counters_uses_retained_coverage_in_both_views(self):
         forecast = {"epoch": 271, "eta": None,
                     "slot_delta": 100, "state": "Progressing",

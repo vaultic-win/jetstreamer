@@ -395,7 +395,7 @@ def lane_status(lane):
     state = LANE_STATES.get(reported_state)
     if state is None:
         raise ValueError(f"Unsupported lane state for epoch {lane['epoch']}: {reported_state!r}")
-    advance, slot = lane.get("slot_delta"), lane["slot"]
+    advance, slot = lane.get("slot_delta"), lane.get("slot")
     if type(advance) is not int or type(slot) is not int or not 0 <= advance <= slot:
         advance = None
     finding = None
@@ -469,7 +469,7 @@ def lane_eta(lane, sample, forecast=None):
 def lane_card(lane, sample, status=None, estimate=None):
     epoch = int(lane["epoch"])
     state, advance, finding = status or lane_status(lane)
-    slot_number = lane["slot"]
+    slot_number = lane.get("slot")
     slot = f"{slot_number:,}" if type(slot_number) is int else ""
     if advance is not None:
         slot += f' <span title="Slots advanced this sample">· +{advance:,}</span>'
@@ -777,7 +777,8 @@ def render(data):
             active_lanes += 1
         cards.append(lane_card(lane, sample, status, estimate=(landing, basis)))
     for epoch, forecast in forecasts.items():
-        if epoch in landed or (forecast.get("eta") and stamp(forecast["eta"]) > phase_cutoff(forecast, sample)):
+        if (forecast.get("eta_basis") and forecast.get("eta")
+                and stamp(forecast["eta"]) > phase_cutoff(forecast, sample)):
             continue
         pending = {"state": "Stalled", "slot": None} | forecast
         landing, basis = lane_eta(pending, sample)
