@@ -224,6 +224,15 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
                           side_effect=[None, None, {"slot": 98_103_492}]):
             self.assertEqual(DASHBOARD.live_checkpoint_227_verification(None), {"slot": 98_103_492})
 
+    def test_following_checkpoint_verification_uses_its_admitted_slot_range(self):
+        with patch.object(DASHBOARD, "checkpoint_227_verification",
+                          side_effect=[None, None, None, {"slot": 98_118_328}]) as sample:
+            self.assertEqual(DASHBOARD.live_checkpoint_227_verification(None), {"slot": 98_118_328})
+            sample.assert_called_with(DASHBOARD.VERIFY_227_FOLLOWING_STATE,
+                                      DASHBOARD.VERIFY_227_FOLLOWING_UNIT,
+                                      "foundation-epoch227-98118328-private-verifier-launch-v1",
+                                      98_118_328, None)
+
     def test_epoch271_extraction_forecast_uses_prefix_pass_and_delivery_allowance(self):
         proc = self.root / "proc"
         fd = proc / "fd"

@@ -34,6 +34,8 @@ VERIFY_227_UNIT = "foundation-227-repair-checkpoint-verification-v1.service"
 VERIFY_227_NEXT_STATE = Path("/var/lib/jetstreamer/horizon227-checkpoint-98111185-private-verification-v1")
 VERIFY_227_RETRY_STATE = Path("/var/lib/jetstreamer/horizon227-checkpoint-98111185-private-verification-v2")
 VERIFY_227_NEXT_UNIT = "foundation-227-98111185-checkpoint-verification-v1.service"
+VERIFY_227_FOLLOWING_STATE = Path("/var/lib/jetstreamer/horizon227-checkpoint-98118328-private-verification-v1")
+VERIFY_227_FOLLOWING_UNIT = "foundation-227-98118328-checkpoint-verification-v1.service"
 DELIVERY_271_STATE = Path("/var/lib/jetstreamer/horizon271-current-reader-delivery-v1")
 DELIVERY_271_UNIT = "horizon-upload-271-current-reader-v1.service"
 EXTRACTION_271_STATE = Path("/var/lib/jetstreamer/horizon271-extraction-production-v1")
@@ -421,6 +423,8 @@ def live_checkpoint_227_verification(eta):
         (VERIFY_227_NEXT_STATE, VERIFY_227_NEXT_UNIT, "foundation-epoch227-98111185-private-verifier-launch-v1",
          98_111_185),
         (VERIFY_227_STATE, VERIFY_227_UNIT, "foundation-epoch227-repair-verification-launch-v1", 98_103_492),
+        (VERIFY_227_FOLLOWING_STATE, VERIFY_227_FOLLOWING_UNIT,
+         "foundation-epoch227-98118328-private-verifier-launch-v1", 98_118_328),
     )
     for state, unit, schema, last in routes:
         lane = checkpoint_227_verification(state, unit, schema, last, eta)
@@ -472,14 +476,15 @@ def checkpoint_227_verification(state, unit, schema, last, eta):
 def live_checkpoint_227_overlap(launch, process, first, last, eta):
     admission = bound(launch["admission"])
     roster = bound(admission["roster"])
-    if launch["owner"]["Id"] == VERIFY_227_NEXT_UNIT:
-        scope = roster["epoch227_98111185_verification_quote"]
+    unit = launch["owner"]["Id"]
+    if unit in (VERIFY_227_NEXT_UNIT, VERIFY_227_FOLLOWING_UNIT):
+        scope = roster[f"epoch227_{last}_verification_quote"]
         prepared = bound(scope["preparation"])
         if (scope["unit"], scope["positions"], scope["shared_positions"]) != (
-                VERIFY_227_NEXT_UNIT, last - first + 1, prepared["overlap_positions"]):
+                unit, last - first + 1, prepared["overlap_positions"]):
             return None
         predecessor = prepared["predecessor"]
-        args = [scope["comparator"]["path"], "compare-227-98111185-retained-overlap",
+        args = [scope["comparator"]["path"], f"compare-227-{last}-retained-overlap",
                 scope["terminal"]["sha256"]]
     else:
         scope = roster["epoch227_repair_verification_quote"]
