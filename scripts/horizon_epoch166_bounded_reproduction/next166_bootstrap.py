@@ -117,7 +117,7 @@ def deadline(quote):
     return int(subprocess.check_output(["/usr/bin/date", "-u", "-d", due, "+%s"], timeout=10))
 
 
-def accepted(scope, booking, unit, target, bootstrap, uid):
+def accepted(scope, booking, unit, target, bootstrap, uid, *, epoch=166):
     custody = scope.custody
     file_info = custody.lstat()
     need(custody.resolve(strict=True) == custody and stat.S_ISREG(file_info.st_mode)
@@ -152,7 +152,7 @@ def accepted(scope, booking, unit, target, bootstrap, uid):
          and event["UNIT"] == unit and len(event["INVOCATION_ID"]) == 32
          and not (CGROUP / unit).exists(),
          "restore service did not exit and drain successfully")
-    return dict(schema="horizon-166-generation-bootstrap-restored-v1", epoch=166, slot=scope.pricing.BOOT,
+    return dict(schema=f"horizon-{epoch}-generation-bootstrap-restored-v1", epoch=epoch, slot=scope.pricing.BOOT,
                 booking=booking, unit=unit, invocation=event["INVOCATION_ID"],
                 exit_cursor=event["__CURSOR"], snapshot=result["file"], path=str(target),
                 custody=reference(custody), replay_admitted=False)
