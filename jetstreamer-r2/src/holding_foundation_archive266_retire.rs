@@ -163,11 +163,19 @@ fn verify_replacement(candidate: &Value) -> Result<()> {
             .as_str()
             .context("missing replacement archive")?,
     );
-    ensure!(
-        path == Path::new(concat!(
+    let expected = if WINDOW_115046201 {
+        concat!(
+            "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115052244-extension-v1/",
+            "output/epoch-266-slots-114988961-115052244.jet"
+        )
+    } else {
+        concat!(
             "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115046201-extension-v1/",
             "output/epoch-266-slots-114988961-115046201.jet"
-        )) && path.canonicalize()? == path,
+        )
+    };
+    ensure!(
+        path == Path::new(expected) && path.canonicalize()? == path,
         "unexpected retained epoch 266 replacement path"
     );
     let metadata = path.symlink_metadata()?;
@@ -474,6 +482,12 @@ pub(super) async fn run(action: &str, value: Value) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires Foundation's sealed overlapping epoch 266 archives"]
+    fn verifies_the_sealed_replacement_archive() -> Result<()> {
+        verify_replacement(&saved(&preparation())?)
+    }
 
     #[test]
     fn retirement_rejects_unrestored_ciphertext_and_changed_archive_scope() -> Result<()> {
