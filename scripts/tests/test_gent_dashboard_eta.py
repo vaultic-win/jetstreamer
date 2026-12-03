@@ -798,6 +798,17 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.assertIn("assuming an epoch-wide check", html)
         self.assertIn('class="state stalled">Stalled', html)
 
+    def test_unscoped_checkpoint_verification_uses_the_epoch_wide_rate(self):
+        lane = {"epoch": 229, "work": "Archive overlap verification", "state": "Progressing",
+                "slot": None, "verification_delta": None,
+                "phase_started_at": (self.sample - timedelta(seconds=1296)).isoformat(),
+                "phase_expected_seconds": 2592}
+        html = RENDERER.lane_card(lane, self.sample)
+        self.assertIn("<span>Verification</span><span>≈5%</span>", html)
+        self.assertIn("72-hour epoch planning baseline", html)
+        self.assertIn('class="state stalled">Stalled', html)
+        self.assertGreater(RENDERER.lane_eta(lane, self.sample)[0], self.sample)
+
     def test_phase_start_without_timing_plan_estimates_replay_progress(self):
         first = 229 * 432_000
         lane = {"epoch": 229, "work": "Interval replay", "slot": None,

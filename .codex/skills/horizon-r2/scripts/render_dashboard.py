@@ -281,16 +281,19 @@ def estimate_phase(lane, name, sample):
             return (prior + current) / 4, basis
         if lane.get("work") in ("Verification", "Checkpoint PoH verification",
                                 "Checkpoint overlap verification", "Archive overlap verification"):
-            positions = lane.get("overlap_positions", lane.get("total_slots"))
+            positions = lane.get("overlap_positions") or lane.get("total_slots")
             known_scope = type(positions) is int and 0 < positions <= 432_000
-            if known_scope or lane["work"] == "Verification":
-                scope = Fraction(positions, 432_000) if known_scope else Fraction(1)
-                fallback_duration = max(1, math.ceil(baseline * scope / 10))
-                if (elapsed := timed_phase_fraction(lane, sample, fallback_duration)) is not None:
-                    duration_basis = "planned duration" if phase_plan(lane) else timing_basis
-                    scope_basis = "within the admitted scope" if known_scope else "assuming an epoch-wide check"
-                    return (elapsed * scope,
-                            f"Verification estimated {scope_basis} from its observed start and {duration_basis}")
+            scope = Fraction(positions, 432_000) if known_scope else Fraction(1)
+            fallback_duration = max(1, math.ceil(baseline * scope / 10))
+            # A short check's planned duration does not imply whole-epoch coverage.
+            # When the scope is missing, translate elapsed time at the epoch-wide rate.
+            use_plan = known_scope or lane["work"] == "Verification"
+            timing = lane if use_plan else lane | {"phase_expected_seconds": None}
+            if (elapsed := timed_phase_fraction(timing, sample, fallback_duration)) is not None:
+                duration_basis = "planned duration" if phase_plan(timing) else timing_basis
+                scope_basis = "within the admitted scope" if known_scope else "assuming an epoch-wide check"
+                return (elapsed * scope,
+                        f"Verification estimated {scope_basis} from its observed start and {duration_basis}")
     return Fraction(0), f"Zero credit assumed for {name} without coverage evidence"
 
 

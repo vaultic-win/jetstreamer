@@ -294,8 +294,9 @@ slot advance toward Active lanes. Give every tracked epoch a refreshed, labeled 
 for progress and verified landing time at each sample, including during stalls and repairs.
 Use the latest counters or retained coverage, then use comparable timing or the planning
 baseline to fill gaps. If a phase has started, estimate coverage within its admitted scope
-even when both the coverage counter and a phase-specific duration are missing. For generic
-verification with unknown scope, label the assumed scope. For work awaiting startup, use
+even when both the coverage counter and a phase-specific duration are missing. For
+verification with unknown scope, give a labeled estimate from the observed start and
+comparable timing or the planning baseline. For work awaiting startup, use
 retained coverage or the admitted start and include the estimated wait in the landing forecast.
 Update both estimates while investigating missing activity evidence.
 Display times in New York local time with AM/PM. The [publishing procedure](references/dashboard-status.md#per-server-gent-dashboard)

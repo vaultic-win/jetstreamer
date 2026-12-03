@@ -174,8 +174,10 @@ from the same filesystem observation. Publish the document rendered from the ser
   start, use the planned duration or estimate it from comparable runs or the 72-hour epoch
   baseline. The default allocates 10% of that duration to verification, apportioned by admitted
   slots for a bounded check or by the four ordinary delivery checks for a full archive.
-  For a generic verification phase with an observed start and unknown scope, use an
-  epoch-wide timing estimate and label that scope assumption.
+  For a verification phase with an observed start and unknown scope, estimate from
+  epoch-wide timing and label the assumption. For a checkpoint or overlap check with
+  missing bounds, use the comparable or baseline epoch-wide verification rate. Apply
+  the check's own planned duration once its scope is known.
   Use current verification substage counters
   and credit completed checks even during a handoff with no live counter. Limit time-based
   estimates to less than completion within the measured or admitted scope.
