@@ -38,6 +38,8 @@ VERIFY_227_FOLLOWING_STATE = Path("/var/lib/jetstreamer/horizon227-checkpoint-98
 VERIFY_227_FOLLOWING_UNIT = "foundation-227-98118328-checkpoint-verification-v1.service"
 VERIFY_227_EXTENSION_STATE = Path("/var/lib/jetstreamer/horizon227-checkpoint-98125998-private-verification-v1")
 VERIFY_227_EXTENSION_UNIT = "foundation-227-98125998-checkpoint-verification-v1.service"
+VERIFY_227_98133478_STATE = Path("/var/lib/jetstreamer/horizon227-checkpoint-98133478-private-verification-v1")
+VERIFY_227_98133478_UNIT = "foundation-227-98133478-checkpoint-verification-v1.service"
 VERIFY_229_STATE = Path("/var/lib/jetstreamer/horizon229-98970796-fourth-repair-private-verification-v1")
 VERIFY_229_UNIT = "epoch229-98970796-fourth-repair-overlap-v1.service"
 VERIFY_229_PRIOR = {
@@ -597,6 +599,8 @@ def live_checkpoint_227_verification(eta):
          "foundation-epoch227-98118328-private-verifier-launch-v1", 98_118_328),
         (VERIFY_227_EXTENSION_STATE, VERIFY_227_EXTENSION_UNIT,
          "foundation-epoch227-98125998-private-verifier-launch-v1", 98_125_998),
+        (VERIFY_227_98133478_STATE, VERIFY_227_98133478_UNIT,
+         "foundation-epoch227-98133478-private-verifier-launch-v1", 98_133_478),
     )
     for state, unit, schema, last in routes:
         lane = checkpoint_227_verification(state, unit, schema, last, eta)
@@ -650,7 +654,8 @@ def live_checkpoint_227_overlap(launch, process, first, last, eta):
     admission = bound(launch["admission"])
     roster = bound(admission["roster"])
     unit = launch["owner"]["Id"]
-    if unit in (VERIFY_227_NEXT_UNIT, VERIFY_227_FOLLOWING_UNIT, VERIFY_227_EXTENSION_UNIT):
+    if unit in (VERIFY_227_NEXT_UNIT, VERIFY_227_FOLLOWING_UNIT,
+                VERIFY_227_EXTENSION_UNIT, VERIFY_227_98133478_UNIT):
         scope = roster[f"epoch227_{last}_verification_quote"]
         prepared = bound(scope["preparation"])
         if (scope["unit"], scope["positions"], scope["shared_positions"]) != (
