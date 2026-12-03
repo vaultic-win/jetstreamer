@@ -29,7 +29,7 @@ ATTEMPT_FILES = (
 EXPIRED = b'Error: Custom { kind: Other, error: "epoch 166 guard and capacity release expired" }\n'
 
 
-def retire(fleet_path, invocation, *, check_only, successor=None):
+def retire(fleet_path, invocation, *, check_only, successor=None, owner_seal=None):
     with Path("/run/horizon-epoch171-to136-g1.operation.lock").open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         head = capture.latest_fleet()
@@ -46,7 +46,8 @@ def retire(fleet_path, invocation, *, check_only, successor=None):
             need(ready[successor.ready_key + "_observer"] == writer_member
                  and member["sha256"] == writer_member["sha256"], "different enrolled successor adapters")
             route = SimpleNamespace(**runpy.run_path(member["path"]))
-            need((route.STATE, route.UNIT, route.OPERATOR) == (successor.state, successor.unit, operator(successor)),
+            need((route.STATE, route.UNIT, route.OPERATOR) ==
+                 (successor.state, successor.unit, operator(successor, owner_seal)),
                  "different successor owner")
         else:
             route = legacy
@@ -139,12 +140,16 @@ if __name__ == "__main__":
     routes = parser.add_mutually_exclusive_group()
     routes.add_argument("--next-checkpoint", action="store_true")
     routes.add_argument("--after-72022913", action="store_true")
+    routes.add_argument("--after-72029823", action="store_true")
+    parser.add_argument("--owner-seal-sha256")
     args = parser.parse_args()
     need(os.geteuid() == 0 and re.fullmatch(r"[0-9a-f]{32}", args.invocation), "use the exact capture owner")
+    need(args.owner_seal_sha256 is None or args.after_72029823, "unexpected checkpoint owner seal")
     os.umask(0o077)
     successor = None
-    if args.next_checkpoint or args.after_72022913:
-        from next166_enrollment import AFTER_VERIFIED, FIRST
-        successor = AFTER_VERIFIED if args.after_72022913 else FIRST
+    if args.next_checkpoint or args.after_72022913 or args.after_72029823:
+        from next166_enrollment import AFTER_72029823, AFTER_VERIFIED, FIRST
+        successor = (AFTER_72029823 if args.after_72029823 else
+                     AFTER_VERIFIED if args.after_72022913 else FIRST)
     print(json.dumps(retire(args.fleet, args.invocation, check_only=args.check_only,
-                            successor=successor)), flush=True)
+                            successor=successor, owner_seal=args.owner_seal_sha256)), flush=True)
