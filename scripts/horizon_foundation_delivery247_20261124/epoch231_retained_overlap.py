@@ -242,7 +242,7 @@ def finish(route=EXTENSION):
     assert owner["InvocationID"] in ("", invocation)
     exit_receipt = json.loads(subprocess.check_output(
         ["/usr/bin/journalctl", "-b", "--no-pager", "-o", "json", "_PID=1", "_UID=0",
-         f"unit={unit}", f"INVOCATION_ID={invocation}", f"MESSAGE_ID={SUCCESS_MESSAGE}"], timeout=12,
+         f"UNIT={unit}", f"INVOCATION_ID={invocation}", f"MESSAGE_ID={SUCCESS_MESSAGE}"], timeout=12,
     ))
     assert exit_receipt["MESSAGE"] == f"{unit}: Deactivated successfully."
     result_path = state / "result.json"
