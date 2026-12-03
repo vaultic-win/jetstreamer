@@ -1,6 +1,7 @@
 """Verify the drained epoch 166 checkpoint using the qualified independent PoH reader."""
 
 import argparse
+from dataclasses import dataclass
 import fcntl
 from hashlib import file_digest
 import json
@@ -17,9 +18,9 @@ sys.path[:0] = [str(HERE), str(HERE.parent / "horizon_epoch170_checkpoint_suffix
 import capture_enrollment as capture
 from following_prepare import git, need, read, reference, save
 from mixed_assembly170_enrollment import cpu_headroom
-from next166_terminal_event import FOLLOWING, checked_route
+from next166_terminal_event import FOLLOWING, checked_route, verified_route
 
-STATE, PRODUCER, PRODUCER_ID, _, _ = FOLLOWING
+STATE = FOLLOWING[0]
 BOOT, LAST = 72_010_490, 72_016_542
 UNIT = "horizon-control-166-following-prefix-scan-20261203-v1.service"
 SERIAL = Path("/run/lock/horizon-epoch140-suffix-compiler.lock")
@@ -29,6 +30,26 @@ READER = dict(path=str(STATE.parent / "anza-current-reader-poh-20261202-v1/accep
 SUCCESS = "7ad2d189f7e94e70a38c781354912448"
 RAM = 2 << 30
 EVIDENCE = 16 << 20
+
+
+@dataclass(frozen=True)
+class Prefix:
+    producer: tuple
+    boot: int
+    last: int
+    unit: str
+
+    @property
+    def state(self):
+        return self.producer[0]
+
+
+FOLLOWING_PREFIX = Prefix(FOLLOWING, BOOT, LAST, UNIT)
+
+
+def current_prefix():
+    return Prefix(verified_route(), 72_016_542, 72_022_913,
+                  "horizon-control-166-next-prefix-scan-20261203-v1.service")
 
 
 def qualified_reader():
@@ -70,16 +91,17 @@ def sealed_archive(path, digest):
     return dict(path=str(path), sha256=digest, **before)
 
 
-def scope():
-    adapter, grant, route, actor = checked_route(*FOLLOWING)
-    terminal = reference(STATE / "CHECKPOINT_TERMINAL.json")
+def scope(prefix=FOLLOWING_PREFIX):
+    adapter, grant, route, actor = checked_route(*prefix.producer)
+    _, producer, invocation, _, _ = prefix.producer
+    terminal = reference(prefix.state / "CHECKPOINT_TERMINAL.json")
     event = read(terminal)
     owner = route["observe"]()
     need(event["schema"] == "horizon-166-checkpoint-terminal-event-v1" and event["clean_exit"]
          and event["adapter"] == adapter and event["owner"] == owner and owner["actor"] == actor
          and owner["phase"] == "drained" and owner["grant"] == grant
          and (event["pid1"]["UNIT"], event["pid1"]["INVOCATION_ID"], event["pid1"]["MESSAGE_ID"])
-             == (PRODUCER, PRODUCER_ID, SUCCESS)
+             == (producer, invocation, SUCCESS)
          and not event["publication_authorized"], "different or undrained producer terminal")
     root = read(actor["root"])
     pair_pin = capture.selected(root["input_deployment"], "SIGNED_SOURCE_PAIR.json")
@@ -87,10 +109,10 @@ def scope():
     path = Path(root["root"]) / "ledger/epoch-166.diagnostic.jet"
     segment = reference(path.with_suffix(".jet.segment.json"))
     manifest = read(segment)
-    need(pair["epoch"] == manifest["epoch"] == 166 and pair["first_slot"] == manifest["output_slot_start"] == BOOT + 1
-         and pair["last_slot"] == LAST and pair["positions"] == manifest["output_slot_count"] == LAST - BOOT
+    need(pair["epoch"] == manifest["epoch"] == 166 and pair["first_slot"] == manifest["output_slot_start"] == prefix.boot + 1
+         and pair["last_slot"] == prefix.last and pair["positions"] == manifest["output_slot_count"] == prefix.last - prefix.boot
          and len(pair["checkpoints"]) == 2 and not pair["publication_authorized"], "different retained interval")
-    for phase, slot, checkpoint, name in zip(("bootstrap", "terminal"), (BOOT, LAST), pair["checkpoints"],
+    for phase, slot, checkpoint, name in zip(("bootstrap", "terminal"), (prefix.boot, prefix.last), pair["checkpoints"],
                                              ("bootstrap_object", "terminal_object")):
         bank = manifest[phase]
         accounts = Path(pair[name]["name"]).name.removesuffix(".tar.zst").split("-", 2)[2]
@@ -102,7 +124,7 @@ def scope():
                 endpoint=manifest["terminal"]["last_blockhash"])
 
 
-def fit():
+def fit(prefix=FOLLOWING_PREFIX):
     parent = capture.parents()
     whole, disk = capture.census(parent)
     fleet = read(whole["fleet"])
@@ -112,7 +134,7 @@ def fit():
          and prepaid["build_cpu_quota_micros"] == 1_000_000 and prepaid["build_outside_allowance_bytes"] == EVIDENCE
          and not whole["resource_credit_bytes"] and not {166, 170} & {row["epoch"] for row in actors},
          "different serial qualification reserve or replay census")
-    cpu = cpu_headroom(whole, candidate_unit=UNIT, candidate_live=True)
+    cpu = cpu_headroom(whole, candidate_unit=prefix.unit, candidate_live=True)
     available_home, available_ram = capture.sys_availability()
     margins = dict(home=min(available_home, whole["available_home"]) - disk["required"] - EVIDENCE,
                    ram=min(available_ram, whole["available_ram"]) - whole["required_ram"] - RAM,
@@ -138,27 +160,27 @@ def verify_output(output, anchor, endpoint, boot=BOOT, last=LAST):
     return dict(slots=total, blocks=blocks, skipped=skipped, mismatches=0)
 
 
-def scan(attempt):
+def scan(attempt, prefix=FOLLOWING_PREFIX):
     group = Path("/proc/self/cgroup").read_text().strip()
-    cgroup = Path("/sys/fs/cgroup/system.slice") / UNIT
-    need(group == "0::/system.slice/" + UNIT and re.fullmatch(r"[0-9a-f]{32}", os.environ.get("INVOCATION_ID", ""))
+    cgroup = Path("/sys/fs/cgroup/system.slice") / prefix.unit
+    need(group == "0::/system.slice/" + prefix.unit and re.fullmatch(r"[0-9a-f]{32}", os.environ.get("INVOCATION_ID", ""))
          and (cgroup / "cpu.max").read_text().split() == ["100000", "100000"]
          and (cgroup / "memory.max").read_text().strip() == str(RAM)
          and (cgroup / "memory.swap.max").read_text().strip() == "0"
-         and attempt.parent == STATE and attempt.resolve() == attempt, "different native verification unit or attempt")
+         and attempt.parent == prefix.state and attempt.resolve() == attempt, "different native verification unit or attempt")
     with SERIAL.open("rb") as serial, OPERATION.open("rb") as operation:
         fcntl.flock(serial, fcntl.LOCK_EX | fcntl.LOCK_NB)
         fcntl.flock(operation, fcntl.LOCK_EX)
-        booking = fit()
-        proof = scope()
+        booking = fit(prefix)
+        proof = scope(prefix)
         reader, revision = qualified_reader()
         archive = sealed_archive(proof.pop("path"), proof.pop("archive_sha256"))
         verifier = reader["full_verifier"]["path"]
         env = dict(os.environ, RUST_MIN_STACK=str(reader["minimum_thread_stack_bytes"]))
         header = subprocess.check_output([verifier, archive["path"], "0"], text=True, env=env, timeout=30)
         provenance, = re.findall(r"^archive provenance V2: structurally valid; sha256=([0-9a-f]{64}) ", header, re.M)
-        invoke = [verifier, archive["path"], "--full", "--threads", "1", "--anchor", str(BOOT), proof["anchor"],
-                  "--expected-terminal", str(LAST), proof["endpoint"], "--expected-provenance-sha256", provenance]
+        invoke = [verifier, archive["path"], "--full", "--threads", "1", "--anchor", str(prefix.boot), proof["anchor"],
+                  "--expected-terminal", str(prefix.last), proof["endpoint"], "--expected-provenance-sha256", provenance]
         admission = save(attempt / "ADMISSION.json", dict(proof, archive=archive, reader=READER, revision=revision,
             invocation=os.environ["INVOCATION_ID"], booking=booking, argv=invoke, publication_authorized=False))
         fcntl.flock(operation, fcntl.LOCK_UN)
@@ -168,16 +190,16 @@ def scan(attempt):
                 stream.flush()
                 os.fsync(stream.fileno())
         output = reference(attempt / "VERIFY.stdout")
-        result = verify_output(Path(output["path"]).read_text(), proof["anchor"], proof["endpoint"])
+        result = verify_output(Path(output["path"]).read_text(), proof["anchor"], proof["endpoint"], prefix.boot, prefix.last)
         latest = identity(Path(archive["path"]).lstat())
         need(all(archive[key] == value for key, value in latest.items()), "archive changed during verification")
         save(attempt / "VERIFIED.json", dict(result, admission=admission, stdout=output,
                                             stderr=reference(attempt / "VERIFY.stderr")))
 
 
-def accept(attempt):
+def accept(attempt, prefix=FOLLOWING_PREFIX):
     info = attempt.lstat()
-    need(attempt.parent == STATE and attempt.resolve(strict=True) == attempt
+    need(attempt.parent == prefix.state and attempt.resolve(strict=True) == attempt
          and stat.S_ISDIR(info.st_mode) and (info.st_uid, stat.S_IMODE(info.st_mode)) == (0, 0o700),
          "different native verification attempt")
     result = read(reference(attempt / "VERIFIED.json"))
@@ -185,48 +207,52 @@ def accept(attempt):
          and result["stdout"] == reference(attempt / "VERIFY.stdout")
          and result["stderr"] == reference(attempt / "VERIFY.stderr"), "verification receipts left their attempt")
     admission = read(result["admission"])
-    counts = verify_output((attempt / "VERIFY.stdout").read_text(), admission["anchor"], admission["endpoint"])
+    counts = verify_output((attempt / "VERIFY.stdout").read_text(), admission["anchor"], admission["endpoint"],
+                           prefix.boot, prefix.last)
     current = identity(Path(admission["archive"]["path"]).lstat())
     need(all(result[key] == value for key, value in counts.items())
          and all(admission["archive"][key] == value for key, value in current.items()),
          "retained archive or verification counts changed before acceptance")
     invocation = admission["invocation"]
     matches = subprocess.check_output(["/usr/bin/journalctl", "--no-pager", "-q", "-o", "json", "_PID=1", "_UID=0",
-        f"UNIT={UNIT}", f"INVOCATION_ID={invocation}", f"MESSAGE_ID={SUCCESS}"], text=True, timeout=25)
+        f"UNIT={prefix.unit}", f"INVOCATION_ID={invocation}", f"MESSAGE_ID={SUCCESS}"], text=True, timeout=25)
     event, = map(json.loads, matches.splitlines())
-    need((event["UNIT"], event["INVOCATION_ID"], event["MESSAGE_ID"]) == (UNIT, invocation, SUCCESS)
-         and not (Path("/sys/fs/cgroup/system.slice") / UNIT).exists(), "unconfirmed verifier exit and drain")
-    return save(STATE / "FULL_POH_ACCEPTED.json", dict(result, schema="anza-166-independent-prefix-acceptance-v1",
-        archive=admission["archive"], epoch=166, first_slot=BOOT + 1, last_slot=LAST, invocation=invocation,
+    need((event["UNIT"], event["INVOCATION_ID"], event["MESSAGE_ID"]) == (prefix.unit, invocation, SUCCESS)
+         and not (Path("/sys/fs/cgroup/system.slice") / prefix.unit).exists(), "unconfirmed verifier exit and drain")
+    return save(prefix.state / "FULL_POH_ACCEPTED.json", dict(result, schema="anza-166-independent-prefix-acceptance-v1",
+        archive=admission["archive"], epoch=166, first_slot=prefix.boot + 1, last_slot=prefix.last, invocation=invocation,
         producer_terminal=admission["terminal"], pid1=event, complete_epoch=False, publication_authorized=False))
 
 
-def launch():
+def launch(prefix=FOLLOWING_PREFIX):
     qualified_reader()
-    scope()
-    attempt = Path(tempfile.mkdtemp(prefix="verify-following-prefix-", dir=STATE))
-    subprocess.run(["/usr/bin/systemd-run", "--service-type=exec", "--wait", "--unit=" + UNIT,
+    scope(prefix)
+    attempt = Path(tempfile.mkdtemp(prefix="verify-following-prefix-", dir=prefix.state))
+    route = ["--verified-checkpoint"] if prefix != FOLLOWING_PREFIX else []
+    subprocess.run(["/usr/bin/systemd-run", "--service-type=exec", "--wait", "--unit=" + prefix.unit,
         "--property=CPUQuota=100%", "--property=MemoryMax=2G", "--property=MemorySwapMax=0", "--property=TasksMax=96",
         "--property=RuntimeMaxSec=15min", "--property=LimitFSIZE=6M", "--property=PrivateNetwork=yes",
         "--property=ProtectHome=read-only",
         "--property=ProtectSystem=strict", "--property=ReadWritePaths=" + str(attempt),
-        "--", "/usr/bin/python3", "-IB", __file__, "scan", str(attempt)], check=True, timeout=930)
-    return accept(attempt)
+        "--", "/usr/bin/python3", "-IB", __file__, *route, "scan", str(attempt)], check=True, timeout=930)
+    return accept(attempt, prefix)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--verified-checkpoint", action="store_true")
     parser.add_argument("mode", choices=("check", "launch", "scan", "accept"))
     parser.add_argument("attempt", type=Path, nargs="?")
     args = parser.parse_args()
     need(os.geteuid() == 0 and __debug__, "use the native verification owner")
     os.umask(0o077)
+    prefix = current_prefix() if args.verified_checkpoint and args.mode != "check" else FOLLOWING_PREFIX
     if args.mode == "scan":
-        scan(args.attempt)
+        scan(args.attempt, prefix)
     elif args.mode == "accept":
-        print(json.dumps(accept(args.attempt), sort_keys=True), flush=True)
+        print(json.dumps(accept(args.attempt, prefix), sort_keys=True), flush=True)
     elif args.mode == "launch":
-        print(json.dumps(launch(), sort_keys=True), flush=True)
+        print(json.dumps(launch(prefix), sort_keys=True), flush=True)
     else:
         qualifier, revision = qualified_reader()
         print(json.dumps(dict(reader=qualifier["full_verifier"], revision=revision)), flush=True)

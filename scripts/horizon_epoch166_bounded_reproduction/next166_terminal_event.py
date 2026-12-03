@@ -31,6 +31,20 @@ FOLLOWING = (
 )
 
 
+def verified_route():
+    from next166_enrollment import VERIFIED
+
+    _, grant = sealed.document(VERIFIED.state / "ACTUAL_ADMISSION_AND_PROTECTION.json")
+    postguard = sealed.read(grant["postguard"])
+    actor = postguard["candidate"]
+    sealed.need(postguard["phase"] == "post-guard" and postguard["fits"]
+                and actor["unit"] == VERIFIED.unit and grant["start_intent"] == actor["start_intent"]
+                and grant["resource_credit_bytes"] == 0
+                and actor["producer_invocation_id"] == actor["invocation_id"],
+                "different guarded epoch 166 checkpoint")
+    return VERIFIED.state, VERIFIED.unit, actor["invocation_id"], postguard["provider"], VERIFIED.member
+
+
 def checked_route(state, unit, invocation, provider, member):
     source = Path(__file__).resolve()
     repo = HERE.parents[1]
@@ -91,9 +105,12 @@ def collect(state, unit, invocation, provider, member):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--following-checkpoint", action="store_true")
+    routes = parser.add_mutually_exclusive_group()
+    routes.add_argument("--following-checkpoint", action="store_true")
+    routes.add_argument("--verified-checkpoint", action="store_true")
     args = parser.parse_args()
     sealed.need(os.geteuid() == 0 and __debug__, "use the exact terminal evidence owner")
     os.umask(0o077)
-    scope = FOLLOWING if args.following_checkpoint else (STATE, UNIT, INVOCATION, PROVIDER, "next166_runtime.py")
+    scope = (verified_route() if args.verified_checkpoint else FOLLOWING if args.following_checkpoint
+             else (STATE, UNIT, INVOCATION, PROVIDER, "next166_runtime.py"))
     print(json.dumps(collect(*scope), sort_keys=True), flush=True)
