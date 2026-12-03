@@ -424,13 +424,16 @@ pub(super) fn git_write_paths(n: &mut Native, plan: &Bound) -> Result<BTreeSet<S
         Path::new(repository).starts_with(home),
         "foreign reader repository"
     );
+    let directory = Path::new(repository);
+    ensure!(
+        directory.canonicalize()? == directory && fs::metadata(directory)?.uid() == 1000,
+        "reader repository is outside operator custody"
+    );
     let paths = n.run(
-        "/usr/sbin/runuser",
+        "/usr/bin/git",
         &[
-            "-u",
-            "ubuntu",
-            "--",
-            "/usr/bin/git",
+            "-c",
+            &format!("safe.directory={repository}"),
             "-C",
             repository,
             "rev-parse",
