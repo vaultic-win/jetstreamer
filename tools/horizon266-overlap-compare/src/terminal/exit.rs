@@ -234,18 +234,18 @@ pub(super) fn capture(launch_sha: &str, destination: &Path) -> Result<Value> {
     )
 }
 
-pub(super) fn capture_hourly231(launch_sha: &str, destination: &Path) -> Result<Value> {
+pub(super) fn capture_hourly231(window: &hourly231::Window, launch_sha: &str, destination: &Path) -> Result<Value> {
     let parent = destination_parent(destination)?;
-    let (reference, launch, pid) = hourly231::launch(launch_sha)?;
+    let (reference, launch, pid) = hourly231::launch(window, launch_sha)?;
     let invocation = string(&launch, "invocation_id")?;
     let boot_id = fs::read_to_string("/proc/sys/kernel/random/boot_id")?.trim().replace('-', "");
     let producer = Producer {
-        unit: hourly231::UNIT,
+        unit: window.unit,
         invocation,
         pid,
-        node: Path::new(hourly231::NODE),
+        node: Path::new(window.node),
     };
-    let (_held, properties) = capture_properties(&producer, 10_920_000)?;
+    let (_held, properties) = capture_properties(&producer, window.capture_ms)?;
     ensure!(reference.read()? == launch, "epoch 231 launch changed during exit capture");
     persist_capture(parent, destination, &Capture {
         schema: hourly231::EXIT_SCHEMA.into(),
@@ -258,7 +258,7 @@ pub(super) fn capture_hourly231(launch_sha: &str, destination: &Path) -> Result<
 }
 
 pub(super) fn read_hourly231(
-    reference: &Reference, launch: &Reference, invocation: &str, pid: u32, boot: &str,
+    window: &hourly231::Window, reference: &Reference, launch: &Reference, invocation: &str, pid: u32, boot: &str,
 ) -> Result<UnitState> {
     let capture: Capture = serde_json::from_value(reference.read()?)?;
     ensure!(
@@ -267,7 +267,7 @@ pub(super) fn read_hourly231(
         "foreign epoch 231 PID1 exit"
     );
     ensure_unit(&capture.properties, &Producer {
-        unit: hourly231::UNIT, invocation, pid, node: Path::new(hourly231::NODE),
+        unit: window.unit, invocation, pid, node: Path::new(window.node),
     })?;
     Ok(capture.properties)
 }

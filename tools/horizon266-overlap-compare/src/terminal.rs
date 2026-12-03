@@ -810,7 +810,11 @@ fn persist_package(staging: tempfile::TempDir, destination: &Path, parent: &Path
 }
 
 pub(super) fn monitor_hourly231(launch_sha: &str) -> Result<Value> {
-    hourly231::monitor(launch_sha)
+    hourly231::monitor(&hourly231::FIRST_HOURLY, launch_sha)
+}
+
+pub(super) fn monitor_hourly231_extension(launch_sha: &str) -> Result<Value> {
+    hourly231::monitor(&hourly231::EXTENSION, launch_sha)
 }
 
 pub(super) fn capture_exit(launch_sha: &str, destination: &Path) -> Result<Value> {
