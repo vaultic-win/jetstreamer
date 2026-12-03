@@ -16,6 +16,31 @@ ACCOUNT = "closed167_serial_return.py"
 FIELD = "returned_closed167_serial_ram"
 
 
+def register(files, ledger):
+    if ACCOUNT in files:
+        shared.need(ledger.get(FIELD) == 10 << 30, "different closed 167 RAM return lineage")
+        return
+    shared.need(FIELD not in ledger and "post_assembly_167_ram_return" in ledger
+                and "publication167_current_reader" in ledger and "publication172" in ledger,
+                "missing original epoch 167 serial reservation")
+    raw, mode = files["capacity.py"]
+    body = shared.once(raw.decode(), "'verification170_roster.py'",
+                       f"'verification170_roster.py', '{ACCOUNT}'")
+    complete, = (node for node in ast.parse(body).body
+                 if isinstance(node, ast.FunctionDef) and node.name == "complete_roster")
+    end = complete.body[-1]
+    shared.need(isinstance(end, ast.Return) and isinstance(end.value, ast.Name) and end.value.id == "whole",
+                "different complete roster structure")
+    lines = body.splitlines(keepends=True)
+    lines[end.lineno - 1:end.lineno - 1] = [
+        "    if not prep143:\n",
+        f'        return runpy.run_path(str(STOPPED.parent / "{ACCOUNT}"))["settle"](whole, core.bound)\n',
+    ]
+    member(files, "capacity.py", "".join(lines), mode)
+    member(files, ACCOUNT, (HERE / ACCOUNT).read_text())
+    ledger[FIELD] = 10 << 30
+
+
 def derive(parent, revision):
     current = Path(parent["path"]).parent
     version = int(current.name.removeprefix("issued-price-v"))
@@ -30,23 +55,9 @@ def derive(parent, revision):
         name: (body.replace(bytes(current), bytes(target)) if name.endswith(".py") else body, mode)
         for name, (body, mode) in files.items() if name != "SHA256SUMS"
     }
-    raw, mode = outputs["capacity.py"]
-    body = shared.once(raw.decode(), "'verification170_roster.py'",
-                       f"'verification170_roster.py', '{ACCOUNT}'")
-    complete, = (node for node in ast.parse(body).body
-                 if isinstance(node, ast.FunctionDef) and node.name == "complete_roster")
-    end = complete.body[-1]
-    shared.need(isinstance(end, ast.Return) and isinstance(end.value, ast.Name) and end.value.id == "whole",
-                "different complete roster structure")
-    lines = body.splitlines(keepends=True)
-    lines[end.lineno - 1:end.lineno - 1] = [
-        "    if not prep143:\n",
-        f'        return runpy.run_path(str(STOPPED.parent / "{ACCOUNT}"))["settle"](whole, core.bound)\n',
-    ]
-    member(outputs, "capacity.py", "".join(lines), mode)
-    member(outputs, ACCOUNT, (HERE / ACCOUNT).read_text())
+    register(outputs, ledger)
     shared.propagate_member_hashes(originals, outputs)
-    ledger.update(revision=revision, prior_shared_price=parent, returned_closed167_serial_ram=10 << 30)
+    ledger.update(revision=revision, prior_shared_price=parent)
     member(outputs, "SOURCE.json", json.dumps(ledger, sort_keys=True, indent=2) + "\n")
     return target, outputs
 

@@ -6,8 +6,10 @@ import re
 import sys
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "horizon_epoch166_bounded_reproduction"))
+sys.path[:0] = [str(HERE.parent / "horizon_epoch166_bounded_reproduction"),
+                str(HERE.parent / "horizon_epoch168_private_verify/publication")]
 import capture_enrollment as shared
+import derive_closed167_serial_return as closed_serial
 from following_prepare import read
 from stage_next_hourly170_cadence import require_live_incumbent
 
@@ -75,8 +77,9 @@ def derive_provider(parent, pin, revision):
     marker = f'    fleet = {bridge}["prior_fleet"](fleet)'
     replace(files, "signed_tail169_peer.py", marker, marker + f'\n    fleet = {repair}["prior_fleet"](fleet)')
     files[ADAPTER] = runtime(pin), 0o444
-    shared.propagate_member_hashes(original, files)
     prepared = json.loads(files["SOURCE.json"][0])
+    closed_serial.register(files, prepared)
+    shared.propagate_member_hashes(original, files)
     prepared.update(revision=revision, prior_shared_price=parent, epoch169_short_repair_operator=pin)
     ledger(files, **prepared)
     return target, files

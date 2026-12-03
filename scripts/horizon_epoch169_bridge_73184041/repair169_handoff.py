@@ -19,7 +19,9 @@ from next166_handoff import CUTOVER_FIXTURE, overlay, persist_members, signature
 
 def source_revision():
     revision = launch.require_published()
-    for path in (Path(__file__).resolve(), Path(enrollment.__file__)):
+    serial = Path(enrollment.closed_serial.__file__)
+    for path in (Path(__file__).resolve(), Path(enrollment.__file__),
+                 serial, serial.with_name(enrollment.closed_serial.ACCOUNT)):
         need(git(launch.REPO, "show", f"{revision}:{path.relative_to(launch.REPO)}") == path.read_bytes(),
              "unpublished short repair enrollment input " + path.name)
     return revision
