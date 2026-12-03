@@ -17,7 +17,8 @@ pub(super) const END: u64 = 73_238_440;
 const EXPECTED: Summary<'static> = Summary {
     slot: END,
     complete: true,
-    bank_hash: "GMgP3JRAEbSDCS6You6XKvBK3wwwQu4VCZLvNrGXSA9",
+    // Independent finalized Vote in slot 73,238,441.
+    bank_hash: "GMgP3JRAEbSDCS6You6XKvBK3wwwQu4VCFZLvNrGXSA9",
     accounts_hash: "GDXFwepRMYKGWDv947uUN9cfoMpunPFDLJHn4cgJx5A5",
     last_blockhash: "8YjG7mYyW8jrDt566potF63gYupcckkcQ71dzL1GmfCu",
     capitalization: 492_831_400_788_665_367,
@@ -51,7 +52,7 @@ mod tests {
                 ..EXPECTED.clone()
             },
             Summary {
-                bank_hash: "different-bank",
+                bank_hash: "GMgP3JRAEbSDCS6You6XKvBK3wwwQu4VCZLvNrGXSA9",
                 ..EXPECTED.clone()
             },
             Summary {

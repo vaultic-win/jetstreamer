@@ -205,7 +205,7 @@ fn validate_manifest(manifest: &HistoricalSegmentManifest, probe: &Value) -> Res
     ensure!(
         right.slot == LAST
             && right.slot_complete
-            && right.bank_hash == "GMgP3JRAEbSDCS6You6XKvBK3wwwQu4VCZLvNrGXSA9"
+            && right.bank_hash == "GMgP3JRAEbSDCS6You6XKvBK3wwwQu4VCFZLvNrGXSA9"
             && right.accounts_hash == "GDXFwepRMYKGWDv947uUN9cfoMpunPFDLJHn4cgJx5A5"
             && right.last_blockhash == RIGHT_BLOCKHASH
             && right.capitalization == 492_831_400_788_665_367

@@ -282,7 +282,7 @@ fn native_restore_and_right_bank_bind_the_exact_manifest() -> Result<()> {
         "worker_executable_sha256":"11".repeat(32),"archive_sha256":"22".repeat(32),
         "bootstrap_archive_sha256":SNAPSHOT_SHA,"bootstrap":bootstrap,
         "terminal":{
-            "slot":LAST,"slot_complete":true,"bank_hash":"GMgP3JRAEbSDCS6You6XKvBK3wwwQu4VCZLvNrGXSA9",
+            "slot":LAST,"slot_complete":true,"bank_hash":"GMgP3JRAEbSDCS6You6XKvBK3wwwQu4VCFZLvNrGXSA9",
             "accounts_hash":"GDXFwepRMYKGWDv947uUN9cfoMpunPFDLJHn4cgJx5A5","last_blockhash":RIGHT_BLOCKHASH,
             "capitalization":492831400788665367_u64,"transaction_count":15190102167_u64,
             "tick_height":4687260224_u64,"write_count":100,"next_write_version":1000,

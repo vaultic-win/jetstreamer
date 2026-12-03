@@ -988,7 +988,7 @@ fn validate_manifest(manifest: &Value, bootstrap: &Value) -> Result<()> {
             && manifest["bootstrap_archive_sha256"] == SNAPSHOT_SHA
             && manifest["bootstrap"] == *bootstrap
             && terminal["slot"] == LAST
-            && terminal["bank_hash"] == "GMgP3JRAEbSDCS6You6XKvBK3wwwQu4VCZLvNrGXSA9"
+            && terminal["bank_hash"] == "GMgP3JRAEbSDCS6You6XKvBK3wwwQu4VCFZLvNrGXSA9"
             && terminal["accounts_hash"] == "GDXFwepRMYKGWDv947uUN9cfoMpunPFDLJHn4cgJx5A5"
             && terminal["last_blockhash"] == "8YjG7mYyW8jrDt566potF63gYupcckkcQ71dzL1GmfCu"
             && terminal["capitalization"] == 492_831_400_788_665_367u64
@@ -1869,7 +1869,7 @@ mod tests {
         let mut manifest = json!({"schema_version":1,"epoch":169,"output_slot_start":FIRST,"output_slot_count":SLOTS,
             "archive_sha256":"a".repeat(64),"worker_executable_sha256":WORKER_SHA,
             "bootstrap_archive_sha256":SNAPSHOT_SHA,"bootstrap":bootstrap,"terminal":{
-                "slot":LAST, "bank_hash":"GMgP3JRAEbSDCS6You6XKvBK3wwwQu4VCZLvNrGXSA9",
+                "slot":LAST, "bank_hash":"GMgP3JRAEbSDCS6You6XKvBK3wwwQu4VCFZLvNrGXSA9",
                 "accounts_hash":"GDXFwepRMYKGWDv947uUN9cfoMpunPFDLJHn4cgJx5A5",
                 "last_blockhash":"8YjG7mYyW8jrDt566potF63gYupcckkcQ71dzL1GmfCu","slot_complete":true,
                 "capitalization":492_831_400_788_665_367u64,"transaction_count":15_190_102_167u64,
