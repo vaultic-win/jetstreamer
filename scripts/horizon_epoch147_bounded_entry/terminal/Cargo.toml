@@ -10,6 +10,7 @@ publish = false
 second-hourly = []
 third-hourly = []
 fourth-hourly = []
+fifth-hourly = []
 
 [dependencies]
 anyhow = "1"
