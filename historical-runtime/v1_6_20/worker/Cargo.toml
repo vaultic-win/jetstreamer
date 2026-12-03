@@ -52,7 +52,7 @@ epoch229-hourly-window-98970796-retained = ["epoch229-hourly-window-98962939-ret
 epoch229-hourly-window-98970796-bank98965860 = ["epoch229-hourly-window-98970796-retained", "solana-program/epoch229-bank-98965860"]
 epoch229-hourly-window-98970796-bank98966282 = ["epoch229-hourly-window-98970796-bank98965860", "solana-program/epoch229-bank-98966282"]
 # The successor crosses the same signed Bank boundary from the retained bootstrap.
-epoch229-hourly-window-98978468-retained = ["epoch229-hourly-window-98970796-bank98965860"]
+epoch229-hourly-window-98978468-retained = ["epoch229-hourly-window-98970796-bank98966282"]
 # Private epoch 230 replay through its independently verified hourly root.
 epoch230-called-program-demotion = ["solana-program/epoch230-called-program-demotion"]
 # Repeat the later vote-boundary failure with the same activation-gated rule.
