@@ -1,7 +1,69 @@
 //! Exact single-file local retirement after authenticated cold-private custody.
 //! Canonical archives/sidecars, directories and remote objects are never removed.
 use super::*;
-use std::{ffi::CString, os::fd::AsRawFd};
+use std::{ffi::CString, os::fd::AsRawFd, process::Command};
+
+const CYCLE_LOCK: &str =
+    "/var/lib/jetstreamer/horizon-seven-publication-controller-v222/cycle.lock";
+const LOCAL_LOCK: &str = "/home/ubuntu/.jetstreamer-private/r2-receipts/local-mutation.lock";
+const SCANNER: &str =
+    "/home/ubuntu/.codex/diagnostics/horizon248-retirement-preflight-v233-a1/scheduled-readers.py";
+const SCANNER_SHA: &str = "37658a5146f2e09bd50927cb5d07cb75cdbb129a237513d5fdec2901c524ef64";
+
+fn lock(path: &str, uid: u32) -> Result<File> {
+    let path = Path::new(path);
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)?;
+    let stat = file.metadata()?;
+    ensure!(
+        path.canonicalize()? == path
+            && stat.is_file()
+            && stat.uid() == uid
+            && stat.nlink() == 1
+            && stat.mode() & 0o077 == 0
+            && unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0,
+        "Foundation retirement lock is unsafe or busy: {}",
+        path.display()
+    );
+    Ok(file)
+}
+
+pub(super) fn retirement_locks() -> Result<(File, File)> {
+    Ok((lock(CYCLE_LOCK, 0)?, lock(LOCAL_LOCK, 1000)?))
+}
+
+pub(super) fn require_no_scheduled_readers(run: &Path, source: &Path) -> Result<()> {
+    let script = r#"import hashlib,json,sys
+from pathlib import Path
+path=Path(sys.argv[1]); raw=path.read_bytes()
+assert hashlib.sha256(raw).hexdigest()==sys.argv[2]
+old=b'roots=[p.parents[1] for p in targets]'; assert raw.count(old)==1
+ns={'EXACT_RUN_ROOT':Path(sys.argv[3]),'__name__':'scheduled_census'}
+exec(compile(raw.replace(old,b'roots=[EXACT_RUN_ROOT for p in targets]'),str(path),'exec'),ns)
+ns['TARGETS']=[sys.argv[4]]
+print(json.dumps(ns['scan']()))"#;
+    let output = Command::new("/usr/bin/python3")
+        .args(["-B", "-c", script, SCANNER, SCANNER_SHA])
+        .arg(run)
+        .arg(source)
+        .output()?;
+    ensure!(
+        output.status.success(),
+        "cannot inspect scheduled private holding references"
+    );
+    let census: Value = serde_json::from_slice(&output.stdout)?;
+    ensure!(
+        census["remaining"] == json!([])
+            && census["unresolved"] == json!([])
+            && census["inspected_command_sources"]
+                .as_u64()
+                .is_some_and(|n| n > 0),
+        "scheduled work could still reference the private retirement source"
+    );
+    Ok(())
+}
 
 pub(super) fn absent(p: &Path) -> Result<bool> {
     match fs::symlink_metadata(p) {

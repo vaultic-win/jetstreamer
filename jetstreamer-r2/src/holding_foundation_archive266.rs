@@ -7,6 +7,9 @@ use horizon_singleton211_launch::native262::foundation_roster::holding266::{
 };
 use std::os::unix::fs::DirBuilderExt;
 
+#[path = "holding_foundation_archive266_retire.rs"]
+mod retire;
+
 const CHECK: &str = "holding-foundation-266-115040225-check";
 const TMPFS: &str = "/tmp/foundation-266-115040225-custody";
 const OVERHEAD: u64 = 32 << 20;
@@ -29,7 +32,7 @@ struct Plan {
 }
 
 pub(super) fn command(action: &str) -> bool {
-    matches!(action, CHECK | PARK)
+    matches!(action, CHECK | PARK) || retire::command(action)
 }
 
 fn preparation() -> Bound {
@@ -37,6 +40,29 @@ fn preparation() -> Bound {
         path: PREPARATION.0.into(),
         sha256: PREPARATION.1.into(),
     }
+}
+
+fn object_key() -> String {
+    format!("{SUBPREFIX}encrypted-archive266/{CLEAR_SHA}.blob")
+}
+
+fn wire_intent(sha: &str, length: u64) -> (String, Value) {
+    (
+        format!("archive266-115040225-intent-{sha}.json"),
+        json!({"schema":"foundation-epoch266-encrypted-retained-archive-intent-v1",
+            "source":preparation(),"object_key":object_key(),
+            "ciphertext_sha256":sha,"ciphertext_length":length}),
+    )
+}
+
+fn wire_intent_binding(sha: &str, length: u64) -> Result<Bound> {
+    let (name, value) = wire_intent(sha, length);
+    let mut bytes = serde_json::to_vec_pretty(&value)?;
+    bytes.push(b'\n');
+    Ok(Bound {
+        path: Path::new(STATE).join("receipts").join(name),
+        sha256: hex_lower(&Sha256::digest(bytes)),
+    })
 }
 
 fn source(archive: &Value) -> Result<Stamp> {
@@ -60,7 +86,7 @@ fn source(archive: &Value) -> Result<Stamp> {
     Ok(stamp)
 }
 
-fn check_closed(candidate: &Value) -> Result<()> {
+fn verify_predecessor(candidate: &Value) -> Result<()> {
     let terminal_ref: Bound = serde_json::from_value(candidate["closed_terminal"].clone())?;
     let terminal = saved(&terminal_ref)?;
     let native_ref: Bound = serde_json::from_value(terminal["native_terminal"].clone())?;
@@ -95,6 +121,11 @@ fn check_closed(candidate: &Value) -> Result<()> {
                 .try_exists()?,
         "the epoch 266 holding source has a live producer"
     );
+    Ok(())
+}
+
+fn check_closed(candidate: &Value) -> Result<()> {
+    verify_predecessor(candidate)?;
     no_references(Path::new(SOURCE))?;
     Ok(())
 }
@@ -166,6 +197,9 @@ fn park_floors(admission: &Bound, before: &Stamp) -> Result<(u64, u64)> {
 }
 
 pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> {
+    if retire::command(action) {
+        return retire::run(action, value).await;
+    }
     let plan: Plan = serde_json::from_value(value)?;
     ensure!(plan.schema == PLAN_SCHEMA, "foreign epoch 266 custody plan");
     mapping(&plan.mapping)?;
@@ -208,14 +242,7 @@ pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> 
     let config = r2_config_from_env()?;
     ensure!(config.bucket == BUCKET, "foreign epoch 266 holding bucket");
     let client = s3_client(&config);
-    let key = format!("{SUBPREFIX}encrypted-archive266/{CLEAR_SHA}.blob");
-    let intent = |sha: &str, length: u64| {
-        (
-            format!("archive266-115040225-intent-{sha}.json"),
-            json!({"schema":"foundation-epoch266-encrypted-retained-archive-intent-v1",
-            "source":preparation(),"object_key":key,"ciphertext_sha256":sha,"ciphertext_length":length}),
-        )
-    };
+    let key = object_key();
     let (remote, wire_sha) = openpgp::park(
         &client,
         openpgp::Park {
@@ -231,19 +258,11 @@ pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> 
         },
         &home,
         |sha, length| {
-            let (name, value) = intent(sha, length);
+            let (name, value) = wire_intent(sha, length);
             receipt(&name, &value)?;
             Ok(())
         },
-        |sha, length| {
-            let (name, value) = intent(sha, length);
-            let mut bytes = serde_json::to_vec_pretty(&value)?;
-            bytes.push(b'\n');
-            Ok(Bound {
-                path: Path::new(STATE).join("receipts").join(name),
-                sha256: hex_lower(&Sha256::digest(bytes)),
-            })
-        },
+        wire_intent_binding,
         || source(&candidate["archive"]),
     )
     .await?;

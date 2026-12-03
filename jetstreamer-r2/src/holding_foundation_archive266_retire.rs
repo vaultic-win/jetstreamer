@@ -1,0 +1,491 @@
+use super::super::{retirement, runner};
+use super::*;
+
+const CHECK: &str = "holding-foundation-266-115040225-check-retire";
+const APPLY: &str = "holding-foundation-266-115040225-retire";
+const PARK_IID: &str = "df12bd7241a946148ab9fa03d92f245c";
+const LAUNCH_SHA: &str = "56049399ee6502338856a395ecdd229ee40d63c3b50d8a61d596383fa3fdb30c";
+const KEY_PROOF_SHA: &str = "2eff2231dce9acb0aa518ddd5db1f0e1c610c2ffc20725f27ef63d2bb6c1a3f4";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Plan {
+    schema: String,
+    mapping: Bound,
+    custody: Bound,
+    local_private_retirement_authorized: bool,
+}
+
+pub(super) fn command(action: &str) -> bool {
+    matches!(action, CHECK | APPLY)
+}
+
+fn park_record(name: &str, digest: &str) -> Bound {
+    Bound {
+        path: Path::new(ROOT).join(name),
+        sha256: digest.into(),
+    }
+}
+
+fn verify_key(launch_ref: &Bound, launch: &Value, key_ref: &Bound) -> Result<()> {
+    let proof = saved(key_ref)?;
+    let path = openpgp::key_file(Path::new(ROOT), KEY_NAME, false)?;
+    let stamp = Stamp::of(&path.symlink_metadata()?);
+    let bytes = read_stable_bounded(&path, 65, "retained epoch 266 custody key")?;
+    ensure!(
+        proof["schema"] == "foundation-epoch266-115040225-park-key-identity-v1"
+            && proof["launch"] == json!(launch_ref)
+            && proof["owner"] == launch["actual"]
+            && proof["key"]["path"] == json!(path)
+            && proof["key"]["sha256"] == hex_lower(&Sha256::digest(bytes))
+            && proof["identity"]
+                == json!({
+                    "device":stamp.device, "inode":stamp.inode, "length":stamp.length,
+                    "mode":stamp.mode, "mtime_ns":stamp.mtime_ns, "ctime_ns":stamp.ctime_ns,
+                })
+            && Stamp::of(&path.symlink_metadata()?) == stamp,
+        "epoch 266 retained custody key changed"
+    );
+    Ok(())
+}
+
+fn park_terminal() -> Result<Value> {
+    closure::successful_drained_service(UNIT, PARK_IID)
+}
+
+fn manifest_scope(custody: &Value, launch: &Value, expected: &Stamp) -> Result<()> {
+    let manifest = &custody["manifest"];
+    ensure!(
+        custody["schema"] == "foundation-epoch266-encrypted-retained-archive-custody-v1"
+            && custody["plan"] == launch["plan"]
+            && custody["admission"] == launch["admission"]
+            && custody["invocation_id"] == PARK_IID
+            && custody["source_identity"] == json!(expected)
+            && custody["remote_authenticated_decryption_verified"] == true
+            && custody["restored_plaintext_reread_verified"] == true
+            && custody["local_source_revalidated"] == true
+            && custody["retirement_authorized"] == false
+            && custody["publication_authorized"] == false
+            && manifest["schema"] == "foundation-epoch266-encrypted-retained-archive-manifest-v1"
+            && manifest["epoch"] == 266
+            && manifest["first_slot"] == 114_988_961
+            && manifest["last_slot"] == 115_040_225
+            && manifest["object_key"] == object_key()
+            && manifest["format"] == FORMAT
+            && manifest["plaintext_length"] == CLEAR_BYTES
+            && manifest["plaintext_sha256"] == CLEAR_SHA
+            && manifest["source"] == json!(preparation())
+            && manifest["canonical_archive"] == false,
+        "epoch 266 custody lacks exact encrypted restoration evidence"
+    );
+    Ok(())
+}
+
+async fn authenticate(client: &Client, custody: &Value) -> Result<()> {
+    let manifest = &custody["manifest"];
+    let wire_sha = manifest["ciphertext_sha256"]
+        .as_str()
+        .filter(|sha| digest(sha))
+        .context("invalid ciphertext SHA-256")?;
+    let length = manifest["ciphertext_length"]
+        .as_u64()
+        .filter(|n| (CLEAR_BYTES..=CLEAR_BYTES + OVERHEAD).contains(n))
+        .context("invalid ciphertext length")?;
+    let etag = manifest["object_etag"]
+        .as_str()
+        .context("missing ciphertext ETag")?;
+    let (body, parts) = etag
+        .split_once('-')
+        .context("invalid ciphertext multipart ETag")?;
+    ensure!(
+        is_lower_hex(body, 32) && parts == length.div_ceil(DEFAULT_PART_SIZE).to_string(),
+        "unexpected epoch 266 ciphertext multipart identity"
+    );
+    saved(&wire_intent_binding(wire_sha, length)?)?;
+    openpgp::authenticated_head(client, custody, &object_key(), length, wire_sha, etag).await?;
+    Ok(())
+}
+
+fn expected_identity(candidate: &Value) -> Result<Stamp> {
+    let archive = &candidate["archive"];
+    let identity = &archive["identity"];
+    ensure!(
+        archive["path"] == SOURCE
+            && archive["sha256"] == CLEAR_SHA
+            && identity["bytes"] == CLEAR_BYTES,
+        "invalid epoch 266 source identity"
+    );
+    Ok(serde_json::from_value(json!({
+        "device":identity["device"], "inode":identity["inode"], "length":CLEAR_BYTES,
+        "mtime_ns":identity["mtime_ns"], "ctime_ns":identity["ctime_ns"],
+        "uid":1000, "gid":1000, "mode":0o644, "links":1,
+    }))?)
+}
+
+fn verify_replacement(candidate: &Value) -> Result<()> {
+    let comparison: Bound = serde_json::from_value(candidate["comparison_result"].clone())?;
+    let comparison = saved(&comparison)?;
+    let archive = &comparison["current_archive"];
+    let path = Path::new(
+        archive["path"]
+            .as_str()
+            .context("missing replacement archive")?,
+    );
+    ensure!(
+        path == Path::new(concat!(
+            "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115046201-extension-v1/",
+            "output/epoch-266-slots-114988961-115046201.jet"
+        )) && path.canonicalize()? == path,
+        "unexpected retained epoch 266 replacement path"
+    );
+    let metadata = path.symlink_metadata()?;
+    let stamp = Stamp::of(&metadata);
+    ensure!(
+        metadata.is_file()
+            && archive["identity"]
+                == json!({
+                    "device":stamp.device, "inode":stamp.inode, "bytes":stamp.length,
+                    "mtime_ns":stamp.mtime_ns, "ctime_ns":stamp.ctime_ns,
+                }),
+        "retained overlapping epoch 266 archive changed"
+    );
+    Ok(())
+}
+
+struct Native {
+    client: Client,
+    custody: Value,
+    launch_ref: Bound,
+    launch: Value,
+    key_ref: Bound,
+    candidate: Value,
+    quarantine: PathBuf,
+    expected: Stamp,
+    stamp: Option<Stamp>,
+    operation: Value,
+}
+
+impl Native {
+    fn phase_name(phase: &str) -> String {
+        format!("archive266-115040225-retire-{phase}.json")
+    }
+
+    fn phase_path(phase: &str) -> PathBuf {
+        Path::new(STATE)
+            .join("receipts")
+            .join(Self::phase_name(phase))
+    }
+
+    fn phase(&self, phase: &str) -> Result<Value> {
+        retirement::record_at(&Self::phase_path(phase), &self.operation, 0)
+    }
+
+    fn save(&self, phase: &str, body: Value) -> Result<()> {
+        let mut fields = body
+            .as_object()
+            .context("retirement receipt shape")?
+            .clone();
+        fields.insert("operation".into(), self.operation.clone());
+        fields.insert("recorded_unix_seconds".into(), json!(clock()?));
+        receipt(&Self::phase_name(phase), &Value::Object(fields))?;
+        Ok(())
+    }
+
+    fn inspect(&self) -> Result<()> {
+        verify_predecessor(&self.candidate)?;
+        verify_replacement(&self.candidate)?;
+        park_terminal()?;
+        verify_key(&self.launch_ref, &self.launch, &self.key_ref)?;
+        let source = Path::new(SOURCE);
+        ensure!(
+            retirement::absent(&source.with_extension("jet.sha256"))?,
+            "epoch 266 private window now has a checksum sidecar"
+        );
+        let run = source
+            .parent()
+            .and_then(Path::parent)
+            .context("missing original run root")?;
+        retirement::require_no_scheduled_readers(run, source)?;
+        for path in [source, &self.quarantine] {
+            if !retirement::absent(path)? {
+                no_references(path)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn verify_chain(&self) -> Result<()> {
+        self.phase("intent")?;
+        retirement::validate_chain(
+            &self.expected,
+            &self.phase("quarantine-verified")?,
+            &self.phase("unlink-intent")?,
+        )?;
+        ensure!(
+            retirement::absent(Path::new(SOURCE))?,
+            "original path reappeared"
+        );
+        Ok(())
+    }
+
+    fn stamp(&self) -> Result<&Stamp> {
+        self.stamp
+            .as_ref()
+            .context("missing freshly verified epoch 266 inode")
+    }
+
+    fn directory(path: &Path) -> Result<File> {
+        let parent = path.parent().context("missing archive parent")?;
+        ensure!(parent.canonicalize()? == parent, "archive directory alias");
+        Ok(OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(parent)?)
+    }
+}
+
+impl runner::RetireOperations for Native {
+    fn state(&self) -> Result<runner::RetireState> {
+        let exists = |phase| Ok::<_, anyhow::Error>(!retirement::absent(&Self::phase_path(phase))?);
+        Ok(runner::RetireState {
+            source: !retirement::absent(Path::new(SOURCE))?,
+            quarantine: !retirement::absent(&self.quarantine)?,
+            intent: exists("intent")?,
+            verified: exists("quarantine-verified")?,
+            unlink: exists("unlink-intent")?,
+            complete: exists("completion")?,
+        })
+    }
+
+    async fn step(&mut self, step: runner::RetireStep) -> Result<()> {
+        use runner::RetireStep::*;
+        let source = Path::new(SOURCE);
+        match step {
+            Inspect => self.inspect()?,
+            HashOriginal | HashQuarantine => {
+                let original = step == HashOriginal;
+                let path = if original { source } else { &self.quarantine };
+                self.stamp = Some(retirement::body_at(
+                    path,
+                    &self.expected,
+                    CLEAR_SHA,
+                    original,
+                )?);
+            }
+            CheckOnly => println!(
+                "{}",
+                json!({
+                    "epoch":266, "status":"retirement-check-passed", "operation":self.operation,
+                    "source_sha256_verified_this_check":self.stamp.is_some(),
+                    "mutation_performed":false, "disk_credit_bytes":0
+                })
+            ),
+            Intent => self.save("intent", json!({"source_stamp":self.stamp()?}))?,
+            ReconcileIntent => ensure!(
+                self.phase("intent")?["source_stamp"] == json!(self.expected),
+                "epoch 266 intent inode differs"
+            ),
+            BeforeRename | BeforeUnlink => {
+                authenticate(&self.client, &self.custody).await?;
+                self.inspect()?;
+            }
+            Rename => {
+                let from = Self::directory(source)?;
+                let to = Self::directory(&self.quarantine)?;
+                ensure!(
+                    from.metadata()?.dev() == to.metadata()?.dev()
+                        && super::source(&self.candidate["archive"])? == self.expected,
+                    "epoch 266 rename crosses a filesystem or source identity changed"
+                );
+                retirement::rename_child(
+                    &from,
+                    source.file_name().unwrap(),
+                    &to,
+                    self.quarantine.file_name().unwrap(),
+                )?;
+                ensure!(
+                    retirement::absent(source)?,
+                    "original path remains after quarantine"
+                );
+            }
+            QuarantineProof => {
+                let stamp = self.stamp()?;
+                if retirement::absent(&Self::phase_path("quarantine-verified"))? {
+                    self.save(
+                        "quarantine-verified",
+                        json!({
+                            "source_body_identity":self.expected, "quarantine_stamp":stamp,
+                            "complete_local_sha256_verified":true
+                        }),
+                    )?;
+                } else {
+                    ensure!(
+                        self.phase("quarantine-verified")?["quarantine_stamp"] == json!(stamp),
+                        "epoch 266 quarantine inode changed"
+                    );
+                }
+            }
+            UnlinkIntent => {
+                if retirement::absent(&Self::phase_path("unlink-intent"))? {
+                    self.save(
+                        "unlink-intent",
+                        json!({"quarantine_verification":self.stamp()?}),
+                    )?;
+                }
+                self.verify_chain()?;
+            }
+            Unlink => {
+                self.verify_chain()?;
+                let dir = Self::directory(&self.quarantine)?;
+                ensure!(
+                    Stamp::of(&self.quarantine.symlink_metadata()?) == *self.stamp()?,
+                    "epoch 266 quarantine changed before unlink"
+                );
+                retirement::unlink_child(&dir, self.quarantine.file_name().unwrap())?;
+            }
+            VerifyChain => self.verify_chain()?,
+            VerifyComplete | Complete => {
+                self.verify_chain()?;
+                ensure!(
+                    retirement::absent(&self.quarantine)?,
+                    "epoch 266 quarantine remains"
+                );
+                if step == Complete {
+                    self.save("completion", json!({
+                        "source_and_quarantine_absent":true, "requires_fresh_capacity_observation":true,
+                        "publication_authorized":false, "remote_mutations":false
+                    }))?;
+                }
+                ensure!(
+                    self.phase("completion")?["source_and_quarantine_absent"] == true,
+                    "epoch 266 completion differs"
+                );
+                println!("{}", Self::phase_path("completion").display());
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(super) async fn run(action: &str, value: Value) -> Result<()> {
+    let plan: Plan = serde_json::from_value(value)?;
+    let check = action == CHECK;
+    ensure!(
+        command(action)
+            && plan.schema == "foundation-epoch266-encrypted-retained-archive-retirement-plan-v1"
+            && (check || plan.local_private_retirement_authorized),
+        "epoch 266 retirement requires the exact local plan"
+    );
+    let launch_ref = park_record("launch.json", LAUNCH_SHA);
+    let key_ref = park_record("live-key-identity.json", KEY_PROOF_SHA);
+    let launch = saved(&launch_ref)?;
+    let park_plan: Bound = serde_json::from_value(launch["plan"].clone())?;
+    let parked: super::Plan = serde_json::from_value(saved(&park_plan)?)?;
+    ensure!(
+        launch["schema"] == "foundation-epoch266-115040225-archive-custody-launch-v1"
+            && launch["actual"]["Id"] == UNIT
+            && launch["actual"]["InvocationID"] == PARK_IID
+            && launch["local_retirement_authorized"] == false
+            && parked.schema == PLAN_SCHEMA
+            && json!(parked.mapping) == json!(plan.mapping)
+            && json!(parked.admission) == launch["admission"]
+            && plan.custody.path
+                == Path::new(STATE).join("receipts").join(format!(
+                    "archive266-115040225-custody-{}.json",
+                    park_plan.sha256
+                )),
+        "foreign epoch 266 custody receipt or plan"
+    );
+    let candidate = saved(&preparation())?;
+    let expected = expected_identity(&candidate)?;
+    let custody = saved(&plan.custody)?;
+    manifest_scope(&custody, &launch, &expected)?;
+    ensure!(
+        custody["qualification"] == json!(parked.qualification),
+        "foreign park qualification"
+    );
+    let terminal = park_terminal()?;
+    verify_key(&launch_ref, &launch, &key_ref)?;
+    let config = r2_config_from_env()?;
+    ensure!(config.bucket == BUCKET, "foreign epoch 266 holding bucket");
+    let client = s3_client(&config);
+    authenticate(&client, &custody).await?;
+    let quarantine = Path::new(STATE)
+        .join("quarantine")
+        .join(format!("archive266-115040225-{CLEAR_SHA}.blob"));
+    let operation = json!({
+        "schema":"foundation-epoch266-retained-archive-retirement-operation-v1", "epoch":266,
+        "source":SOURCE, "source_identity":expected, "source_proof":preparation(),
+        "sha256":CLEAR_SHA, "source_allocated_bytes":candidate["allocated_bytes"],
+        "quarantine":quarantine, "custody":plan.custody, "park_launch":launch_ref,
+        "park_key":key_ref, "park_pid1_exit":terminal["__CURSOR"], "canonical_archive":false
+    });
+    let _locks = retirement::retirement_locks()?;
+    runner::retire(
+        &mut Native {
+            client,
+            custody,
+            launch_ref,
+            launch,
+            key_ref,
+            candidate,
+            quarantine,
+            expected,
+            stamp: None,
+            operation,
+        },
+        check,
+    )
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retirement_rejects_unrestored_ciphertext_and_changed_archive_scope() -> Result<()> {
+        let expected = Stamp {
+            device: 1,
+            inode: 2,
+            length: CLEAR_BYTES,
+            uid: 1000,
+            gid: 1000,
+            mode: 0o644,
+            links: 1,
+            mtime_ns: 3,
+            ctime_ns: 4,
+        };
+        let launch =
+            json!({"plan":{"sha256":"a".repeat(64)}, "admission":{"sha256":"b".repeat(64)}});
+        let custody = json!({
+            "schema":"foundation-epoch266-encrypted-retained-archive-custody-v1",
+            "plan":launch["plan"], "admission":launch["admission"], "invocation_id":PARK_IID,
+            "source_identity":expected, "remote_authenticated_decryption_verified":true,
+            "restored_plaintext_reread_verified":true, "local_source_revalidated":true,
+            "retirement_authorized":false, "publication_authorized":false,
+            "manifest":{
+                "schema":"foundation-epoch266-encrypted-retained-archive-manifest-v1",
+                "epoch":266, "first_slot":114_988_961, "last_slot":115_040_225,
+                "object_key":object_key(), "format":FORMAT, "plaintext_length":CLEAR_BYTES,
+                "plaintext_sha256":CLEAR_SHA, "source":preparation(), "canonical_archive":false
+            }
+        });
+        manifest_scope(&custody, &launch, &expected)?;
+        for (field, wrong) in [
+            ("/restored_plaintext_reread_verified", json!(false)),
+            ("/invocation_id", json!("a".repeat(32))),
+            ("/manifest/canonical_archive", json!(true)),
+            ("/manifest/last_slot", json!(115_046_201)),
+            ("/source_identity/inode", json!(5)),
+        ] {
+            let mut invalid = custody.clone();
+            *invalid.pointer_mut(field).unwrap() = wrong;
+            assert!(
+                manifest_scope(&invalid, &launch, &expected).is_err(),
+                "{field}"
+            );
+        }
+        Ok(())
+    }
+}

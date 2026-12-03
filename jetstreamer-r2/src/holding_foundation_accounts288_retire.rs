@@ -1,6 +1,5 @@
 //! Retire the exact restored shard while preserving its root and the other shards.
 use super::*;
-use std::os::fd::AsRawFd;
 
 #[path = "../../scripts/horizon_standard_backfill_scratch_retirement_20261110_v1/source/stopped_tree.rs"]
 mod stopped_tree;
@@ -8,13 +7,6 @@ mod stopped_tree;
 const CHECK: &str = "holding-foundation-288-accounts-check-retire";
 const APPLY: &str = "holding-foundation-288-accounts-retire";
 const LEDGER_LIMIT: u64 = 64 << 20;
-const CYCLE_LOCK: &str =
-    "/var/lib/jetstreamer/horizon-seven-publication-controller-v222/cycle.lock";
-const LOCAL_LOCK: &str = "/home/ubuntu/.jetstreamer-private/r2-receipts/local-mutation.lock";
-const SCANNER: &str =
-    "/home/ubuntu/.codex/diagnostics/horizon248-retirement-preflight-v233-a1/scheduled-readers.py";
-const SCANNER_SHA: &str = "37658a5146f2e09bd50927cb5d07cb75cdbb129a237513d5fdec2901c524ef64";
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Plan {
@@ -27,25 +19,6 @@ struct Plan {
 
 pub(in super::super) fn command(action: &str) -> bool {
     matches!(action, CHECK | APPLY)
-}
-
-fn lock(path: &str, uid: u32) -> Result<File> {
-    let path = Path::new(path);
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(path)?;
-    let stat = file.metadata()?;
-    ensure!(
-        path.canonicalize()? == path
-            && stat.is_file()
-            && stat.uid() == uid
-            && stat.nlink() == 1
-            && stat.mode() & 0o077 == 0
-            && unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0,
-        "epoch 288 retirement lock is unsafe or busy"
-    );
-    Ok(file)
 }
 
 fn journal(filters: &[String]) -> Result<Value> {
@@ -227,34 +200,7 @@ fn require_closed(shard: &Shard) -> Result<()> {
             })
         })
         .context("missing exact stopped 288 run root")?;
-    let script = r#"import hashlib,json,sys
-from pathlib import Path
-path=Path(sys.argv[1]); raw=path.read_bytes()
-assert hashlib.sha256(raw).hexdigest()==sys.argv[2]
-old=b'roots=[p.parents[1] for p in targets]'; assert raw.count(old)==1
-ns={'EXACT_RUN_ROOT':Path(sys.argv[3]),'__name__':'scheduled_census'}
-exec(compile(raw.replace(old,b'roots=[EXACT_RUN_ROOT for p in targets]'),str(path),'exec'),ns)
-ns['TARGETS']=[sys.argv[4]]
-print(json.dumps(ns['scan']()))"#;
-    let output = Command::new("/usr/bin/python3")
-        .args(["-B", "-c", script, SCANNER, SCANNER_SHA])
-        .arg(run)
-        .arg(&shard.source)
-        .output()?;
-    ensure!(
-        output.status.success(),
-        "cannot inspect scheduled epoch 288 shard references"
-    );
-    let census: Value = serde_json::from_slice(&output.stdout)?;
-    ensure!(
-        census["remaining"] == json!([])
-            && census["unresolved"] == json!([])
-            && census["inspected_command_sources"]
-                .as_u64()
-                .is_some_and(|n| n > 0),
-        "scheduled work still references the proposed epoch 288 retirement shard"
-    );
-    Ok(())
+    retirement::require_no_scheduled_readers(run, &shard.source)
 }
 
 fn bound(path: &Path, limit: u64) -> Result<Bound> {
@@ -328,8 +274,7 @@ pub(in super::super) async fn run(action: &str, input: Value, spec: &Bound) -> R
 
     let state = accounts_run_root(plan.shard);
     private(&state)?;
-    let _cadence = lock(CYCLE_LOCK, 0)?;
-    let _local = lock(LOCAL_LOCK, 1000)?;
+    let _locks = retirement::retirement_locks()?;
     require_closed(&shard)?;
     ensure!(
         key_identity(plan.shard, &report)? == key,
