@@ -31,7 +31,8 @@ GUARD_TEST = "thirteenth_hourly_143_guard_requires_its_own_tree_and_receipts"
 
 
 def compiler_plan(source, *, revision=REVISION, previous=PREVIOUS, previous_build=PREVIOUS_BUILD,
-                  previous_revision=prior.REVISION, names=("twelfth", "thirteenth")):
+                  previous_revision=prior.REVISION, names=("twelfth", "thirteenth"),
+                  changed_dependencies=None, added_dependencies=None):
     before, after = names
     need(source.resolve(strict=True) == source and shared.git(source, "rev-parse", "HEAD").decode().strip() == revision,
          f"use the exact qualified-source candidate for the {after} gate and guard")
@@ -40,7 +41,9 @@ def compiler_plan(source, *, revision=REVISION, previous=PREVIOUS, previous_buil
     member, = [member for member in seal["members"] if member["name"] == "BUILD.json"]
     booking = read(build["booking"])
     plan = booking["plan"]
-    changed = {GATE, GUARD}
+    changed_dependencies = changed_dependencies or {}
+    added_dependencies = added_dependencies or {}
+    changed = {GATE, GUARD, *changed_dependencies}
     need(member["sha256"] == previous_build["sha256"] and build["source"] == plan["revision"] == previous_revision
          and booking["quote"]["fits"] and not build["producer_started"]
          and changed.issubset(build["compiled_inputs"])
@@ -53,6 +56,13 @@ def compiler_plan(source, *, revision=REVISION, previous=PREVIOUS, previous_buil
         hashes[name] = sha256(raw).hexdigest()
     need(all((hashes[name] != digest) == (name in changed) for name, digest in build["compiled_inputs"].items()),
          f"different {after} native compiler dependency scope")
+    need(all(hashes[name] == digest for name, digest in changed_dependencies.items()),
+         f"different {after} dependency content")
+    for name, digest in added_dependencies.items():
+        raw = (source / name).read_bytes()
+        need(name not in hashes and sha256(raw).hexdigest() == digest
+             and raw == shared.git(source, "show", f"{revision}:{name}"), "different new native input " + name)
+        hashes[name] = digest
     selectors = {f"epoch143_{before}_hourly": f"epoch143_{after}_hourly",
                  f'feature="epoch143-{before}-hourly"': f'feature="epoch143-{after}-hourly"'}
     commands = [[selectors.get(arg, arg).replace(plan["source"], str(source)) for arg in command]
@@ -62,7 +72,8 @@ def compiler_plan(source, *, revision=REVISION, previous=PREVIOUS, previous_buil
     for name, digest in plan["externs"].items():
         need(reference(Path(name))["sha256"] == digest, "different native compiler library " + name)
     return dict(source=str(source), revision=revision, previous=previous, previous_build=previous_build,
-                inputs=hashes, compiled_members=sorted(build["compiled_inputs"]), commands=commands,
+                inputs=hashes, compiled_members=sorted(build["compiled_inputs"].keys() | added_dependencies.keys()),
+                commands=commands,
                 compiler=plan["compiler"], externs=plan["externs"])
 
 
