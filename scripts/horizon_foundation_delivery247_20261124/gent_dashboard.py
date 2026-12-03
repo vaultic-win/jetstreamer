@@ -52,6 +52,9 @@ VERIFY_231_FOLLOWING_TERMINAL = Path("/var/lib/jetstreamer/horizon231-hourly-998
 VERIFY_231_FOLLOWING_STATE = Path("/var/lib/jetstreamer/horizon231-hourly-99826585-overlap-production-v1")
 RETAINED_263_STATE = Path("/var/lib/jetstreamer/horizon263-retained-reader-recovery-v3")
 RETAINED_263_UNIT = "horizon-upload-263-retained-reader-v3.service"
+RETAINED_271_LAUNCH = Path("/run/horizon-foundation-271-266-recovery-build-v2/publication-launch.json")
+RETAINED_271_ADMISSION = Path("/var/lib/jetstreamer/horizon271-retained-public-playback-preparation-v1/publication-admission.json")
+RETAINED_271_UNIT = "qa-foundation-271-retained-sidecar-v1.service"
 DELIVERY_271_STATE = Path("/var/lib/jetstreamer/horizon271-current-reader-delivery-v1")
 DELIVERY_271_UNIT = "horizon-upload-271-current-reader-v1.service"
 EXTRACTION_271_STATE = Path("/var/lib/jetstreamer/horizon271-extraction-production-v1")
@@ -463,8 +466,12 @@ def live_retained_263():
         uploader.name not in pids.read_text().splitlines() or (uploader / "cmdline").read_bytes() != command
     ):
         progress = None
+    return retained_verification_lane(263, launch, progress)
+
+
+def retained_verification_lane(epoch, launch, progress):
     observed = datetime.now(UTC)
-    row = verification_lane(263, "Retained archive revalidation", 114_047_999,
+    row = verification_lane(epoch, "Retained archive revalidation", (epoch + 1) * 432_000 - 1,
                             *(progress or (None, None, 0)), launch, observed, None)
     row["epoch_progress"] = {"replay": {"completed": 1, "total": 1}}
     age = row.get("phase_age_seconds", 0)
@@ -479,6 +486,34 @@ def live_retained_263():
         row.update(phase_started_at=row["started_at"], phase_expected_seconds=age + seconds)
     row.update(eta=(observed + timedelta(seconds=seconds)).isoformat(), eta_basis=basis)
     return row
+
+
+def live_retained_271():
+    for path in (RETAINED_271_LAUNCH, RETAINED_271_ADMISSION):
+        info = path.lstat()
+        if info.st_uid != 0 or info.st_mode & 0o222 or path.resolve() != path:
+            return None
+    admission, started = read(RETAINED_271_ADMISSION), read(RETAINED_271_LAUNCH)
+    if (started != admission | {"state": started["state"]} or admission["phase"] != "publish"
+            or not admission["publication_authorized"] or admission["archive_overwrite_authorized"]
+            or not admission["zero_archive_copy"] or "--recover-staged-271" not in started["argv"]):
+        return None
+    retained = bound(started["retained"])
+    if retained["epoch"] != 271 or retained["replacement_plan"] != started["plan"]:
+        return None
+    owner = {"Id": RETAINED_271_UNIT, "SubState": "running", **started["state"]}
+    process = Path("/proc") / owner["MainPID"]
+    launch = {"owner": owner, "booking": retained["booking"],
+              "process_start_ticks": int((process / "stat").read_text().rsplit(")", 1)[1].split()[19])}
+    argv = started["argv"]
+    command = b"\0".join(map(os.fsencode, argv)) + b"\0"
+    if (live_owner(launch) != process or (process / "exe").readlink() != Path(argv[0])
+            or (process / "cmdline").read_bytes() != command):
+        return None
+    progress = local_archive_progress(launch, process)
+    if live_owner(launch) != process or (process / "cmdline").read_bytes() != command:
+        return None
+    return retained_verification_lane(271, launch, progress)
 
 
 def local_poh_progress(epoch, header, lines, bounds=None):
@@ -1406,6 +1441,12 @@ def lane_rows(fleet, observer, sample, forecasts):
         retained_263 = None
     if retained_263 is not None:
         rows.append(retained_263)
+    try:
+        retained_271 = live_retained_271()
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+        retained_271 = None
+    if retained_271 is not None:
+        rows.append(retained_271)
     replay_266 = next((row.get("producer") for row in active_rows if row["epoch"] == 266), None)
     try:
         overlap_266 = live_overlap(etas.get(266), replay_266)
@@ -1425,6 +1466,8 @@ def lane_rows(fleet, observer, sample, forecasts):
     for active in active_rows:
         epoch = active["epoch"]
         if epoch == 263 and retained_263 is not None:
+            continue
+        if epoch == 271 and retained_271 is not None:
             continue
         if epoch == 266 and overlap_266 is not None:
             continue
