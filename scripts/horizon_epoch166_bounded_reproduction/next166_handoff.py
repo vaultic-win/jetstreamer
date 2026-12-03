@@ -99,18 +99,22 @@ def qualify(current, pin, revision, scope):
     head = capture.latest_fleet()
     adapter = capture.selected(packages["provider"], scope.member)
     route = SimpleNamespace(**runpy.run_path(adapter["path"]))
+    print("Checking the successor's native capacity", file=sys.stderr, flush=True)
     fit = capture.quote("projection", successor=route)
     need(fit["provider"] == packages["provider"] and fit["writer"] == current[1] and fit["fleet"] == head
          and fit[scope.account]["native_162_compute_remains_charged"]
          and not fit[scope.account]["donor_transfer"], "different successor capacity census")
+    print("Checking the observed writer and replay vacancy", file=sys.stderr, flush=True)
     version, ready = proposal(current, packages["writer"], head, scope)
     active = current[2]["new"]
+    cutover_seconds = 420 if scope is next166.AFTER_72050466 else 300
     command = dict(proposal=save(scratch / "HANDOFF.json", ready), pre=active,
                    old_dir=str(Path(active["program"]).parent), new_dir=str(Path(packages["writer"]["path"]).parent),
-                   operation_lock=str(LOCK), head=head, cutover_timeout=300)
+                   operation_lock=str(LOCK), head=head, cutover_timeout=cutover_seconds)
+    print("Exercising the private writer handoff", file=sys.stderr, flush=True)
     cycle = json.loads(subprocess.check_output(
         [sys.executable, "-IB", str(CUTOVER_FIXTURE), "exercise", str(scratch)],
-        input=json.dumps(command), text=True, timeout=420))
+        input=json.dumps(command), text=True, timeout=cutover_seconds + 120))
     need(cycle["fixture_lock_transferred"] and not cycle["production_lock_transferred"]
          and cycle["exact_cli_exit"] == 0, "the private writer handoff did not qualify")
     result = save(scope.state / f"SUCCESSOR_ENROLLMENT_QA_{time.time_ns()}.json",
