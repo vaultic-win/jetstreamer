@@ -152,7 +152,7 @@ fn main() -> Result<()> {
     }
     let mut file = OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_NOATIME)
         .open(path)?;
     let opening = stamp(file.metadata()?)?;
     if opening != stamp(path.symlink_metadata()?)? {

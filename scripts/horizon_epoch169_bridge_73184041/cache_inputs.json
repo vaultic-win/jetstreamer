@@ -11,7 +11,6 @@
     "deps/librayon-a5a23f3d87346e7f.rlib": "3c3486b93a3ef2c5339bd51c6493c113bd0e0c552c96b8d06e8fc3db7f678a3a",
     "deps/libserde-936b4bef66279d00.rlib": "a4e564deeb5bb723d3aa58eeb9fdfefeef9c59605c2b5bdaa579c02b154e36e9",
     "deps/libserde_json-f236bec74b923862.rlib": "436c92ac9cee8709c29adb72b949baaf10482c75b5d3ce2dc0a6c29212bb4aae",
-    "deps/libsha2-57f27505ce8ac37b.rlib": "a9e932de89fab9e2d446f92c6d350615a4c8eca7f5e6476f5b3dc95c76a85d9d",
     "deps/libsha2-6e7c844999ae3a4b.rlib": "9f64cddee079e81f2b683adc2687d7047a6c429b6a5b8ffd3273165072e5827a",
     "deps/libsolana_entry-657c42531d33a828.rlib": "3a7618c5dd432d8c815938e9a19233961abde0850c486cd85df4ab579027867d",
     "deps/libsolana_hash-d5b0d4a022fa5206.rlib": "5bcb887723ede2a1537a97c20b3edee8f3a116500c7ac01ee7a5da8e725e9a84",
@@ -67,7 +66,6 @@
         "serde": "deps/libserde-936b4bef66279d00.rlib",
         "serde_json": "deps/libserde_json-f236bec74b923862.rlib",
         "sha2": "deps/libsha2-6e7c844999ae3a4b.rlib",
-        "sha2_fast": "deps/libsha2-57f27505ce8ac37b.rlib",
         "solana_entry": "deps/libsolana_entry-657c42531d33a828.rlib",
         "solana_hash": "deps/libsolana_hash-d5b0d4a022fa5206.rlib",
         "solana_message": "deps/libsolana_message-865ba21d0eae6455.rlib",
@@ -76,7 +74,14 @@
       },
       "native": [
         "build/zstd-sys-962d2faea86c1c16/out/libzstd.a"
-      ]
+      ],
+      "poh_cache": {
+        "sha256": {
+          ".fingerprint/sha2-3c503ac51006430f/lib-sha2.json": "e6b5e8d60c6d42196f677410d75a8bd22a183b16fb489c038b2164b2e6a6f06a",
+          "deps/libsha2-3c503ac51006430f.rlib": "4a91bffbf7b34bbd75e46d6b6342e508e8f0728f2c73a983555184a72f3856a2"
+        },
+        "sha2_fast": "deps/libsha2-3c503ac51006430f.rlib"
+      }
     }
   }
 }

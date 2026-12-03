@@ -106,6 +106,14 @@ def build(args):
     target = lock["targets"][args.target]
     cache_paths = set(target["extern"].values()) | set(target["native"])
     cached = cache_binding(cache, cache_paths, lock)
+    extra = args.poh_cache
+    extra_inputs = target.get("poh_cache", {})
+    require(bool(extra) == bool(extra_inputs), "only retained PoH requires --poh-cache")
+    if extra_inputs:
+        require(extra.is_absolute() and extra.resolve(strict=True) == extra,
+                "give an absolute canonical PoH cache")
+        extra_lock = {"sha256": extra_inputs["sha256"]}
+        extra_cached = cache_binding(extra, extra_lock["sha256"], extra_lock)
     rustc = ["rustup", "run", TOOLCHAIN, "rustc"]
     version = subprocess.check_output([*rustc, "--version"], cwd=ROOT, text=True).strip()
     require(version == lock["rustc_version"], "unexpected Rust compiler")
@@ -117,6 +125,9 @@ def build(args):
         "--remap-path-prefix", f"{ROOT}=/source/jetstreamer",
         "-L", f"dependency={cache / 'deps'}",
     ]
+    if extra_inputs:
+        command.extend(["-L", f"dependency={extra / 'deps'}", "-l", "stdc++",
+                        "--extern", f"sha2_fast={extra / extra_inputs['sha2_fast']}"])
     for native in sorted({(cache / name).parent for name in target["native"]}):
         command.extend(["-L", f"native={native}"])
     for name, relative in sorted(target["extern"].items()):
@@ -136,6 +147,9 @@ def build(args):
     require(source_binding(commit, args.target) == source, "source changed during compilation")
     require(cache_binding(cache, cache_paths, lock) == cached,
             "cached artifacts changed during compilation")
+    if extra_inputs:
+        require(cache_binding(extra, extra_lock["sha256"], extra_lock) == extra_cached,
+                "PoH cache inputs changed during compilation")
     receipt = {
         "schema": "horizon-169-bridge-verifier-build-v1",
         "source_commit": commit,
@@ -149,6 +163,8 @@ def build(args):
         "artifacts": artifacts,
         "build_argv": [*command, str(source_path), "-o", str(artifact)],
     }
+    if extra_inputs:
+        receipt["poh_cache"] = {"path": str(extra), "sha256": extra_cached}
     with (out / "BUILD.json").open("x") as fd:
         json.dump(receipt, fd, indent=2, sort_keys=True)
         fd.write("\n")
@@ -160,6 +176,8 @@ def main():
     parser.add_argument("source_commit")
     parser.add_argument("release_cache", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--poh-cache", type=Path,
+                        help="release cache containing the locked SHA-2 compress build")
     parser.add_argument("--fixture", action="store_true",
                         help="run local fixture tests without declaring the build published")
     args = parser.parse_args()
