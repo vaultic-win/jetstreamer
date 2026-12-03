@@ -15,7 +15,8 @@ JOINT = Path("scripts/horizon_epoch168_joint_capacity_20261126_v1/joint-source-c
 BRANCH = "refs/remotes/origin/account-updates"
 TOOLCHAIN = "1.98.0"
 RETAINED = Path("tools/horizon266-dense-prefix/src/bin")
-TARGETS = ("verify_left_prefix", "probe_bridge_bank", "inspect_retained_bridge", "verify_retained_poh")
+TARGETS = ("verify_left_prefix", "probe_bridge_bank", "inspect_retained_bridge", "verify_retained_poh",
+           "verify_repair_prefix")
 SOURCE_FILES = (
     HERE / "build_cached.py",
     HERE / "cache_inputs.json",
@@ -55,6 +56,8 @@ def digest(path):
 def source_binding(commit, target):
     binding = {}
     sources = SOURCE_FILES
+    if target == "verify_repair_prefix":
+        sources += (HERE / "verify_repair_prefix.rs",)
     if target == "verify_retained_poh":
         sources += (RETAINED / "verify_retained_poh.rs", RETAINED / "verify_retained_buckets.rs",
                     Path("jetstreamer-horizon/examples/verify_archive/poh.rs"),
@@ -102,7 +105,8 @@ def build(args):
     out = args.output
     require(out.is_absolute() and out.parent.resolve(strict=True) == out.parent,
             "give a fresh absolute output path under an existing canonical directory")
-    target = lock["targets"][args.target]
+    recipe = "verify_left_prefix" if args.target == "verify_repair_prefix" else args.target
+    target = lock["targets"][recipe]
     cache_paths = set(target["extern"].values()) | set(target["native"])
     cached = cache_binding(cache, cache_paths, lock)
     extra = args.poh_cache
