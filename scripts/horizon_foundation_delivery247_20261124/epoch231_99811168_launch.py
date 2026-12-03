@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 import fcntl
 from hashlib import file_digest
 import os
+import stat
 from pathlib import Path
 import subprocess
 import sys
@@ -216,6 +217,16 @@ def launch(kit, quote, remote, route=FIRST):
         directory = root / leaf
         assert directory.resolve() == directory and not any(directory.iterdir())
     assert {leaf.name for leaf in (root / "ledger").iterdir()} == {"compact-indexes"}
+    if route.precreated_layout:
+        for directory in (root, root / "ledger"):
+            identity = directory.lstat()
+            assert directory.resolve() == directory and stat.S_ISDIR(identity.st_mode)
+            assert identity.st_uid == 1000 and stat.S_IMODE(identity.st_mode) & 0o077 == 0, directory
+        receipts = state / "guard-receipts"
+        receipts.mkdir(mode=0o700, exist_ok=True)
+        identity = receipts.lstat()
+        assert receipts.resolve() == receipts and stat.S_ISDIR(identity.st_mode)
+        assert identity.st_uid == 0 and stat.S_IMODE(identity.st_mode) == 0o700, receipts
     proof = ops.bound(quote)
     resources = proof["capacity"]
     assert resources["protected_226_suffix_state"] == "verified-closed"
