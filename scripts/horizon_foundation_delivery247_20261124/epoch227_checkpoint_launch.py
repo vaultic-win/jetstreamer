@@ -47,6 +47,8 @@ NEXT = 98_111_185
 NEXT_PROFILE_SHA256 = '83efce099c58b20661f10b763ae00bbcfeda31c8dc42738191cdf83e9e1e27c3'
 FOLLOWING = 98_118_328
 FOLLOWING_PROFILE_SHA256 = '4533ac11071e8457b61fc2d285927c5588c5cab48cfea649d9944d4c2256fee6'
+EXTENSION = 98_125_998
+EXTENSION_PROFILE_SHA256 = 'dbbcc9bc521bfcd1f52221a153dc74217762c68f275c6c70b1c2dc196259e959'
 
 
 def select_successor(end=SUCCESSOR):
@@ -87,8 +89,18 @@ def select_following():
     HELPER_SHA256 = '99d783dce5f322152f554bce8cfc6e0af7336221b1ddd14395b0ca5098958a28'
 
 
+def select_extension():
+    global DURATION, HOME, ACCOUNTS, BLOCKHASH, HELPER_SHA256
+    select_successor(EXTENSION)
+    DURATION = 11 * 3600
+    HOME = (24 << 30) + (80 << 20)
+    ACCOUNTS = '3tts4nryVCV8MQbmVcJbgyGyJtGENeX4MtATaunDJG6q'
+    BLOCKHASH = '9CZypmwoMpuxQCM3z3bQHSnGparSs4dKBW1BHykcjxD3'
+    HELPER_SHA256 = '1dd6b5d34d22c5fa6a34ed178b70716b05d002718448a81ac9cfe12a5ad842da'
+
+
 def helpers():
-    directory = BASE / f'horizon227-checkpoint-{END}-fixture-tools-v1' if END in (NEXT, FOLLOWING) else ASSETS
+    directory = BASE / f'horizon227-checkpoint-{END}-fixture-tools-v1' if END in (NEXT, FOLLOWING, EXTENSION) else ASSETS
     path = directory / 'fixture_support.py'
     meta = path.lstat()
     assert path.resolve(strict=True) == path and stat.S_ISREG(meta.st_mode)
@@ -225,13 +237,15 @@ def prepare_successor():
 
 
 def prepare_next():
-    following = END == FOLLOWING
-    expected_profile = FOLLOWING_PROFILE_SHA256 if following else NEXT_PROFILE_SHA256
-    predecessor_end = NEXT if following else SUCCESSOR
-    predecessor_label = f'{NEXT}-private-verification-v2' if following else f'{SUCCESSOR}-repair-private-verification-v1'
-    predecessor_slug = str(NEXT) if following else f'{SUCCESSOR}-repair'
-    verifier = ('foundation-227-98111185-checkpoint-verification-v1.service' if following
-                else 'foundation-227-repair-checkpoint-verification-v1.service')
+    predecessors = {
+        NEXT: (NEXT_PROFILE_SHA256, f'{SUCCESSOR}-repair', f'{SUCCESSOR}-repair-private-verification-v1',
+               'foundation-227-repair-checkpoint-verification-v1.service', SUCCESSOR, 31_760),
+        FOLLOWING: (FOLLOWING_PROFILE_SHA256, str(NEXT), f'{NEXT}-private-verification-v2',
+                    f'foundation-227-{NEXT}-checkpoint-verification-v1.service', NEXT, 39_493),
+        EXTENSION: (EXTENSION_PROFILE_SHA256, str(FOLLOWING), f'{FOLLOWING}-private-verification-v1',
+                    f'foundation-227-{FOLLOWING}-checkpoint-verification-v1.service', FOLLOWING, 47_186),
+    }
+    expected_profile, predecessor_slug, predecessor_label, verifier, predecessor_end, overlap = predecessors[END]
     path = ASSETS / 'prepared-profile.json'
     prepared = immutable(path)
     assert prepared['sha256'] == expected_profile
@@ -247,7 +261,7 @@ def prepare_next():
     assert terminal['launch'] == scope['predecessor_launch'] and terminal['terminal_checkpoint_verified']
     assert proof['archive'] == terminal['private_output'] and not proof['publication_authorized']
     assert proof['positions'] == predecessor_end - 98_064_000 + 1
-    assert proof['overlap_positions'] == (39_493 if following else 31_760)
+    assert proof['overlap_positions'] == overlap
     with LOCK.open('rb') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         guard = f'horizon-227-checkpoint-{predecessor_slug}-protective-v1'
@@ -418,7 +432,7 @@ def launch(native):
         assert immutable(Path(profile[key]['path'])) == profile[key], key
     issuer = shared.load_issuer(profile)
     assert index_projections() == profile['inputs']
-    bootstrap = profile['bootstrap'] if END in (SUCCESSOR, NEXT, FOLLOWING) else check_ref(SOURCE)['bootstrap']
+    bootstrap = profile['bootstrap'] if END in (SUCCESSOR, NEXT, FOLLOWING, EXTENSION) else check_ref(SOURCE)['bootstrap']
     assert stamp(Path(bootstrap['path'])) == profile['bootstrap_stamp']
     quote_dir = BASE / (f'horizon262-foundation-roster-227-{END}-launch-' + time.strftime('%Y%m%dT%H%M%SZ', time.gmtime()))
     shared.run(str(native), str(quote_dir), f'--checkpoint227-{END}-quote', profile_ref['path'], profile_ref['sha256'])
@@ -501,7 +515,9 @@ def launch(native):
 if __name__ == '__main__':
     assert os.geteuid() == 0 and __debug__
     os.umask(0o077)
-    if sys.argv[1:2] in (['--prepare-following'], ['--launch-following']):
+    if sys.argv[1:2] in (['--prepare-extension'], ['--launch-extension']):
+        select_extension()
+    elif sys.argv[1:2] in (['--prepare-following'], ['--launch-following']):
         select_following()
     elif sys.argv[1:2] in (['--prepare-next'], ['--launch-next']):
         select_next()
@@ -512,9 +528,9 @@ if __name__ == '__main__':
         print(json.dumps(prepare()))
     elif sys.argv[1:] == ['--prepare-successor']:
         print(json.dumps(prepare_successor()))
-    elif sys.argv[1:] in (['--prepare-next'], ['--prepare-following']):
+    elif sys.argv[1:] in (['--prepare-next'], ['--prepare-following'], ['--prepare-extension']):
         print(json.dumps(prepare_next()))
-    elif len(sys.argv) == 3 and sys.argv[1] in ('--launch', '--launch-successor', '--launch-next', '--launch-following'):
+    elif len(sys.argv) == 3 and sys.argv[1] in ('--launch', '--launch-successor', '--launch-next', '--launch-following', '--launch-extension'):
         launch(Path(sys.argv[2]))
     else:
-        raise SystemExit('usage: epoch227_checkpoint_launch.py --prepare[-successor|-next|-following] | --launch[-successor|-next|-following] NATIVE_ROSTER')
+        raise SystemExit('usage: epoch227_checkpoint_launch.py --prepare[-successor|-next|-following|-extension] | --launch[-successor|-next|-following|-extension] NATIVE_ROSTER')
