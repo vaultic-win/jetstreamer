@@ -46,6 +46,8 @@ RELEASE_DIGESTS = {
          "529a6d7966b5bcaac49ae10b6a56a8c4085b158cc966b11e9652faea24961716"),
     12: ("998a94f95e17e6b37d7d2288523d1f7b8b3e85d33e3d6399a04f051d2541bf33",
          "8810b1847845c17418f46e54e6f0f63cbf1a49a62528f4affbf9a8d9f99a5854"),
+    13: ("55c4a2535e9d5fef1d688bad2657e7e54706a5c7225f74be77442d0d251f7d14",
+         "324ebc07d1a4817194785e7665fc5c4f70846d053ba61890dfc17ba164272257"),
 }
 
 
@@ -108,8 +110,9 @@ def branch_check(plan):
 
 def read_plan():
     plan = checked(PLAN, uid=1001)
+    memory = (6 if VERSION == 13 else 8) << 30
     need(plan["schema"] == "horizon-146-uploader-relink-resume-v1" and plan["unit"] == UNIT
-         and plan["revision"] == SOURCE and plan["memory_bytes"] == 8 << 30
+         and plan["revision"] == SOURCE and plan["memory_bytes"] == memory
          and plan["cpu_cgroup"] == "100000 100000" and plan["runtime_seconds"] == 720
          and plan["check_filters"] == list(TEST_FILTERS) and plan["publication_authorized"] is False,
          "different registered epoch 146 relink plan")
@@ -186,7 +189,7 @@ def close_relink(booking_path, invocation, out):
     need(booking_path.parent == STATE and booking_path.name.startswith("UPLOADER_CURRENT_BOOKING_")
          and booked["unit"] == UNIT and booked["plan"] == PLAN and booked["driver"] == DRIVER
          and booked["fits"] is True and booked["publication_authorized"] is False
-         and booked["resource_credit_bytes"] == 0 and booked["caps"]["ram"] == 8 << 30
+         and booked["resource_credit_bytes"] == 0 and booked["caps"]["ram"] == plan["memory_bytes"]
          and booked["caps"]["cpu_micros"] == 1_000_000 and booked["caps"]["runtime"] == 720
          and (VERSION < 8 or booked["caps"]["home"] == 1 << 30)
          and booking_path.stat().st_mtime_ns // 1000 <= int(started["__REALTIME_TIMESTAMP"]),

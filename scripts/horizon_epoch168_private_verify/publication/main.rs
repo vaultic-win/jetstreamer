@@ -67,7 +67,8 @@ use profile::*;
         publication_epoch146_relink_v9,
         publication_epoch146_relink_v10,
         publication_epoch146_relink_v11,
-        publication_epoch146_relink_v12
+        publication_epoch146_relink_v12,
+        publication_epoch146_relink_v13
     ),
     not(publication_epoch146)
 ))]
@@ -87,7 +88,13 @@ compile_error!("the epoch 146 relink requires the exact epoch 146 profile");
     all(publication_epoch146_relink_v8, publication_epoch146_relink_v12),
     all(publication_epoch146_relink_v9, publication_epoch146_relink_v12),
     all(publication_epoch146_relink_v10, publication_epoch146_relink_v12),
-    all(publication_epoch146_relink_v11, publication_epoch146_relink_v12)
+    all(publication_epoch146_relink_v11, publication_epoch146_relink_v12),
+    all(publication_epoch146_relink_v7, publication_epoch146_relink_v13),
+    all(publication_epoch146_relink_v8, publication_epoch146_relink_v13),
+    all(publication_epoch146_relink_v9, publication_epoch146_relink_v13),
+    all(publication_epoch146_relink_v10, publication_epoch146_relink_v13),
+    all(publication_epoch146_relink_v11, publication_epoch146_relink_v13),
+    all(publication_epoch146_relink_v12, publication_epoch146_relink_v13)
 ))]
 compile_error!("select one epoch 146 relink generation");
 
