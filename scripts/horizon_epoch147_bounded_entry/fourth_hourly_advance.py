@@ -121,6 +121,7 @@ if __name__ == "__main__":
     hourly = parser.add_mutually_exclusive_group()
     hourly.add_argument("--fifth-hourly", action="store_const", const=enrollment.FIFTH, dest="window")
     hourly.add_argument("--sixth-hourly", action="store_const", const=enrollment.SIXTH, dest="window")
+    hourly.add_argument("--seventh-hourly", action="store_const", const=enrollment.SEVENTH, dest="window")
     parser.add_argument("proof_path", nargs="?")
     parser.add_argument("proof_sha", nargs="?")
     args = parser.parse_args()

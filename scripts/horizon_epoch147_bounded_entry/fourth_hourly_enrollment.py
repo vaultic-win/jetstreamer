@@ -17,6 +17,7 @@ sys.path.append(str(HERE.parent / "horizon_epoch170_checkpoint_suffix"))
 import fourth_hourly_inputs as inputs
 import fifth_hourly_inputs as fifth_inputs
 import sixth_hourly_inputs as sixth_inputs
+import seventh_hourly_inputs as seventh_inputs
 import fourth_hourly_profile as candidate
 import fourth_hourly_stage as stage
 import third_hourly_enrollment as third
@@ -80,6 +81,19 @@ SIXTH = Window(
     sixth_inputs.pin(sixth_inputs.PRIOR_CONTROL / "PRODUCTION_GUARD_QA_V1.json",
                      "f3d40b20271ffcb05c72b25dc78e8d9481f18d7e5fcb53482c303d0037d1674e"),
     OBSERVER, "production147_fifth_hourly_observer", "production147_sixth_hourly_observer", 212, "fifth",
+)
+
+
+SEVENTH = Window(
+    seventh_inputs, stage.seventh_profile,
+    seventh_inputs.pin(sixth_inputs.BASE / "PREFIX_ACCEPTED.json",
+                       "1c8fe5d27844f8da9c9781ad267f2a349fd79befd3101c66eabbb02fb72a5018"),
+    seventh_inputs.pin(sixth_inputs.BASE / "SIXTH_HOURLY_NAMESPACE.json",
+                       "2196fb746af1465c57c41e9f015fa391f9b7edc5984d96b62ad84da182884fed"),
+    seventh_inputs.pin(seventh_inputs.PRIOR_CONTROL / "PRODUCTION_GUARD_QA_V1.json",
+                       "34a5aae71c7ab2e425251960042fb0b507f7670813302009a7699b935dc49148"),
+    "production147_fifth_hourly_observer", "production147_sixth_hourly_observer",
+    "production147_seventh_hourly_observer", 221, "sixth",
 )
 
 
@@ -273,7 +287,7 @@ def derive_writer(owner, bound, source, window=FOURTH):
 
     transition = get(f"transition_v{window.transition}")
     earlier_version = window.transition - 1
-    earlier_ordinal = {"third": "second", "fourth": "third", "fifth": "fourth"}[window.previous_ordinal]
+    earlier_ordinal = {"third": "second", "fourth": "third", "fifth": "fourth", "sixth": "fifth"}[window.previous_ordinal]
     for before, after in (
         (f"{earlier_ordinal} 147 guard drain", f"{window.previous_ordinal} 147 guard drain"),
         (f"import transition_v{earlier_version} as prior", f"import transition_v{number} as prior"),
@@ -403,6 +417,7 @@ if __name__ == "__main__":
     hourly = parser.add_mutually_exclusive_group()
     hourly.add_argument("--fifth-hourly", action="store_const", const=FIFTH, dest="window")
     hourly.add_argument("--sixth-hourly", action="store_const", const=SIXTH, dest="window")
+    hourly.add_argument("--seventh-hourly", action="store_const", const=SEVENTH, dest="window")
     args = parser.parse_args()
     need(os.geteuid() == 0 and __debug__, "use the exact epoch 147 evidence owner")
     window = args.window or FOURTH

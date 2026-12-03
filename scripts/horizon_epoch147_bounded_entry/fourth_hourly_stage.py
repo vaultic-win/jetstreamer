@@ -131,11 +131,23 @@ def sixth_profile():
     return candidate.profile_for_window(sixth, checkpoints, "horizon-147-fifth-hourly-independent-prefix-acceptance-v1")
 
 
+def seventh_profile():
+    import seventh_hourly_inputs as seventh
+
+    source = seventh.pin(seventh.BASE / "SOURCE.json",
+                         "1ec461be4f13f4d8bd8abcaf992ab9ec88866139fca1e74946bc38a6232c7985")
+    need(seventh.exact_file(source["path"]) == source, "different sealed seventh-hourly source")
+    checkpoints = seventh.pin(seventh.BASE / "qualification-checkpoints.txt",
+                               "2f939a552b7fdd031bd65eb8f6a028cf2015a65f2f77a7bf1c920b39e7aea957")
+    return candidate.profile_for_window(seventh, checkpoints, "horizon-147-sixth-hourly-independent-prefix-acceptance-v1")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     window = parser.add_mutually_exclusive_group()
     window.add_argument("--fifth-hourly", action="store_true")
     window.add_argument("--sixth-hourly", action="store_true")
+    window.add_argument("--seventh-hourly", action="store_true")
     args = parser.parse_args()
     need(os.geteuid() == 0 and __debug__, "use the exact replay evidence owner")
     os.umask(0o077)
@@ -149,6 +161,10 @@ if __name__ == "__main__":
             import sixth_hourly_inputs
 
             result = stage(sixth_hourly_inputs, sixth_profile)
+        elif args.seventh_hourly:
+            import seventh_hourly_inputs
+
+            result = stage(seventh_hourly_inputs, seventh_profile)
         else:
             result = stage()
         print(json.dumps(result, sort_keys=True), flush=True)
