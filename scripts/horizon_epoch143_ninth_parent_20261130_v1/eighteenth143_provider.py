@@ -27,6 +27,13 @@ REPLAY_ACCOUNT = '''    whole = seventeenth_price["account"](whole, base["native
 COMPILER_ACCOUNT = '''    compiler = runpy.run_path(str(Path(__file__).with_name("eighteenth143_compiler_census.py")))["current"]()
     room = runpy.run_path(str(Path(__file__).with_name("eighteenth143_room.py")))
     whole = room["account"](whole, compiler, third143 or fourth143 or fifth143 or sixth143 or seventh143 or eighth143 or ninth143 or tenth143 or eleventh143 or twelfth143 or thirteenth143 or fourteenth143 or fifteenth143 or sixteenth143 or seventeenth143)'''
+VERIFICATION_WRITES = '''    verification = whole.get("private_verification170")
+    if verification is not None:
+        need("private_verification170" not in writes and verification["evidence_bytes"] == 16 << 20
+             and verification["archive_growth_bytes"] == verification["resource_credit_bytes"] == 0,
+             "different epoch 170 physical evidence booking")
+        writes["private_verification170"] = verification["evidence_bytes"]
+'''
 
 
 def descriptor():
@@ -76,13 +83,7 @@ def templates(census, room, scope, inputs):
     }
     room = re.sub("|".join(map(re.escape, replacements)), lambda match: replacements[match[0]], room)
     mark = '    writes = c["named_writes"](whole)\n'
-    room = one(room, mark, mark + '''    verification = whole.get("private_verification170")
-    if verification is not None:
-        need("private_verification170" not in writes and verification["evidence_bytes"] == 16 << 20
-             and verification["archive_growth_bytes"] == verification["resource_credit_bytes"] == 0,
-             "different epoch 170 physical evidence booking")
-        writes["private_verification170"] = verification["evidence_bytes"]
-''')
+    room = one(room, mark, mark + VERIFICATION_WRITES)
     return census.encode(), room.encode()
 
 
