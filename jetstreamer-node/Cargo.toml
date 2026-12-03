@@ -80,6 +80,7 @@ epoch229-checkpoint-continuation-diagnostic = []
 # Private two-epoch continuation from the verified epoch 231 hourly root.
 epoch231-checkpoint-continuation-diagnostic = []
 epoch231-hourly-checkpoint-diagnostic = ["epoch231-checkpoint-continuation-diagnostic"]
+epoch231-hourly-extension-diagnostic = ["epoch231-hourly-checkpoint-diagnostic"]
 # Private epoch 266 hourly window after the verified retained seam.
 epoch266-checkpoint-continuation-diagnostic = []
 # Private epoch 271 comparison against the snapshot producer's runtime version.

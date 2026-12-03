@@ -35,13 +35,41 @@ const RESTORE: u64 = 99_803_089;
 const END_231: u64 = 100_223_999;
 const ROOT: u64 = 100_655_540;
 const HOURLY: bool = cfg!(feature = "epoch231-hourly-checkpoint-diagnostic");
+const HOURLY_EXTENSION: bool = cfg!(feature = "epoch231-hourly-extension-diagnostic");
 const HOURLY_INTERMEDIATE: u64 = 99_803_306;
-const HOURLY_END: u64 = 99_811_168;
+const PREVIOUS_HOURLY_END: u64 = 99_811_168;
 const HOURLY_INTERMEDIATE_ACCOUNTS: &str = "3VmPB1Y3d319wAYVPGeZqsDdHDgcd4FtaVzkYz7A1zj1";
-const HOURLY_END_ACCOUNTS: &str = "DHnGhp95ba65rZ5i2bH27bpQEgot1nNGHdPUKULPchuF";
-const HOURLY_END_BLOCKHASH: &str = "8fF7pX77sV3GHtVQBs8V7HbtBu6co6i1iFUHhM3EfCFW";
-const HOURLY_SOURCE: &str = "5a9d232415856c1ee926ae2437e3435a9ef7ce6346ddbd44bc08867bbb15c042";
-const HOURLY_ROOT: &str = "checkpoint-continuation-231-99811168-v1";
+const PREVIOUS_HOURLY_ACCOUNTS: &str = "DHnGhp95ba65rZ5i2bH27bpQEgot1nNGHdPUKULPchuF";
+const PREVIOUS_HOURLY_BLOCKHASH: &str = "8fF7pX77sV3GHtVQBs8V7HbtBu6co6i1iFUHhM3EfCFW";
+const PREVIOUS_HOURLY_TERMINAL: &str =
+    "7ff84b77c97919551d9c5c5470acdad648dfbe0fa72495cd65e1962dade34e31";
+
+struct HourlyCheckpoint {
+    end: u64,
+    accounts: &'static str,
+    blockhash: &'static str,
+    source: &'static str,
+    root: &'static str,
+}
+
+const HOURLY_CHECKPOINT: HourlyCheckpoint = if HOURLY_EXTENSION {
+    HourlyCheckpoint {
+        end: 99_819_190,
+        accounts: "HmMpm2TNCpLUJBD2gxLMtV3mqpVmxz6cxUiXGBMbX8kN",
+        blockhash: "CntvUHEeZxcCPaWVgx2zj6WjNjnVyzBRkC1evfpFcmwQ",
+        source: "c844ac9ccf088b2e8f3cac26317c7de238ba1940db9f1f12687f364cd51f6b33",
+        root: "checkpoint-continuation-231-99819190-v1",
+    }
+} else {
+    HourlyCheckpoint {
+        end: PREVIOUS_HOURLY_END,
+        accounts: PREVIOUS_HOURLY_ACCOUNTS,
+        blockhash: PREVIOUS_HOURLY_BLOCKHASH,
+        source: "5a9d232415856c1ee926ae2437e3435a9ef7ce6346ddbd44bc08867bbb15c042",
+        root: "checkpoint-continuation-231-99811168-v1",
+    }
+};
+const HOURLY_END: u64 = HOURLY_CHECKPOINT.end;
 const HOURLY_SCRATCH_BYTES: u64 = 96 << 30;
 const END_232: u64 = 100_655_999;
 const RESTORE_ACCOUNTS: &str = "42P5KSaezAgfvTUMtuFUiEtjpsmagMA2UbWoWJPAKCqr";
@@ -261,9 +289,9 @@ fn validate_plan(plan: &Plan, args: &Invocation) -> Result<(), String> {
         .unwrap_or("");
     let route_matches = if HOURLY {
         plan.schema == HOURLY_PLAN_SCHEMA
-            && leaf == HOURLY_ROOT
+            && leaf == HOURLY_CHECKPOINT.root
             && plan.hourly_source.as_ref().is_some_and(|source| {
-                source.sha256 == HOURLY_SOURCE
+                source.sha256 == HOURLY_CHECKPOINT.source
                     && source.path.is_absolute()
                     && !source.path.starts_with(&plan.run_root)
             })
@@ -328,7 +356,7 @@ fn admission(plan: &Plan) -> Result<(), String> {
             && record["epochs"] == json!([EPOCH])
             && record["first_slot"] == RESTORE + 1
             && record["last_slot"] == HOURLY_END
-            && record["hourly_source_sha256"] == HOURLY_SOURCE
+            && record["hourly_source_sha256"] == HOURLY_CHECKPOINT.source
             && record["scratch_mount_bytes"] == HOURLY_SCRATCH_BYTES
     } else {
         record["schema"] == ADMISSION_SCHEMA
@@ -671,11 +699,20 @@ fn verify_live_checkpoint(
 
 fn canonical_verifier(shutdown: Arc<AtomicBool>) -> Result<Arc<SnapshotVerifier>, String> {
     let checkpoints: &[(u64, &str)] = if HOURLY {
-        &[
-            (RESTORE, RESTORE_ACCOUNTS),
-            (HOURLY_INTERMEDIATE, HOURLY_INTERMEDIATE_ACCOUNTS),
-            (HOURLY_END, HOURLY_END_ACCOUNTS),
-        ]
+        if HOURLY_EXTENSION {
+            &[
+                (RESTORE, RESTORE_ACCOUNTS),
+                (HOURLY_INTERMEDIATE, HOURLY_INTERMEDIATE_ACCOUNTS),
+                (PREVIOUS_HOURLY_END, PREVIOUS_HOURLY_ACCOUNTS),
+                (HOURLY_END, HOURLY_CHECKPOINT.accounts),
+            ]
+        } else {
+            &[
+                (RESTORE, RESTORE_ACCOUNTS),
+                (HOURLY_INTERMEDIATE, HOURLY_INTERMEDIATE_ACCOUNTS),
+                (HOURLY_END, HOURLY_CHECKPOINT.accounts),
+            ]
+        }
     } else {
         &[(RESTORE, RESTORE_ACCOUNTS), (ROOT, ROOT_ACCOUNTS)]
     };
@@ -891,6 +928,37 @@ fn assemble(
     Ok(validated.sha256)
 }
 
+fn hourly_source_matches(proof: &Value) -> bool {
+    if proof["epoch"] != EPOCH
+        || proof["last_slot"] != HOURLY_END
+        || proof["publication_authorized"] != false
+    {
+        return false;
+    }
+    if HOURLY_EXTENSION {
+        let checkpoints = &proof["checkpoint_metadata"];
+        let chain = &proof["finalized_rpc"]["evidence"];
+        proof["schema"] == "foundation-epoch231-99819190-hourly-source-v1"
+            && proof["predecessor_terminal"]["sha256"] == PREVIOUS_HOURLY_TERMINAL
+            && proof["first_slot"] == PREVIOUS_HOURLY_END + 1
+            && proof["positions"] == HOURLY_END - PREVIOUS_HOURLY_END
+            && proof["first_produced_slot"] == PREVIOUS_HOURLY_END + 1
+            && checkpoints[0]["slot"] == PREVIOUS_HOURLY_END
+            && checkpoints[0]["accounts_hash"] == PREVIOUS_HOURLY_ACCOUNTS
+            && checkpoints[1]["slot"] == HOURLY_END
+            && checkpoints[1]["accounts_hash"] == HOURLY_CHECKPOINT.accounts
+            && chain["child"]["result"]["parentSlot"] == PREVIOUS_HOURLY_END
+            && chain["child"]["result"]["previousBlockhash"] == PREVIOUS_HOURLY_BLOCKHASH
+            && chain["terminal"]["result"]["blockhash"] == HOURLY_CHECKPOINT.blockhash
+    } else {
+        proof["schema"] == "foundation-epoch231-99811168-hourly-source-v1"
+            && proof["bootstrap_slot"] == RESTORE
+            && proof["first_slot"] == RESTORE + 1
+            && proof["positions"] == HOURLY_END - RESTORE
+            && proof["terminal_finalized_rpc"]["blockhash"] == HOURLY_CHECKPOINT.blockhash
+    }
+}
+
 pub(super) async fn run(
     args: Invocation,
     shutdown: Arc<AtomicBool>,
@@ -921,16 +989,8 @@ pub(super) async fn run(
     )?;
     admission(&plan)?;
     if let Some(source) = &plan.hourly_source {
-        let proof = json_evidence(source)?;
         require(
-            proof["schema"] == "foundation-epoch231-99811168-hourly-source-v1"
-                && proof["epoch"] == EPOCH
-                && proof["bootstrap_slot"] == RESTORE
-                && proof["first_slot"] == RESTORE + 1
-                && proof["last_slot"] == HOURLY_END
-                && proof["positions"] == HOURLY_END - RESTORE
-                && proof["terminal_finalized_rpc"]["blockhash"] == HOURLY_END_BLOCKHASH
-                && proof["publication_authorized"] == false,
+            hourly_source_matches(&json_evidence(source)?),
             "hourly source differs from the sealed replay scope",
         )?;
     }
@@ -947,7 +1007,7 @@ pub(super) async fn run(
     let output = plan.run_root.join("output");
     let suffix = if HOURLY { HOURLY_SEGMENT } else { SUFFIX };
     let suffix_path = if HOURLY {
-        output.join("epoch-231-slots-99803090-99811168.jet")
+        output.join(format!("epoch-231-slots-{}-{HOURLY_END}.jet", RESTORE + 1))
     } else {
         output.join("epoch-231-suffix.jet")
     };
@@ -986,7 +1046,7 @@ pub(super) async fn run(
     .await?
     .completed()?;
     if HOURLY {
-        check_terminal(&first, HOURLY_END, HOURLY_END_BLOCKHASH)?;
+        check_terminal(&first, HOURLY_END, HOURLY_CHECKPOINT.blockhash)?;
         verifier.finish()?;
         require(
             !shutdown.load(Ordering::SeqCst)
@@ -1283,11 +1343,14 @@ mod tests {
 
     #[cfg(feature = "epoch231-hourly-checkpoint-diagnostic")]
     #[test]
-    fn hourly_checkpoint_requires_the_exact_finite_scope_and_both_roots() {
+    fn hourly_checkpoint_requires_the_exact_finite_scope_and_all_roots() {
         let selected = select_execution(HOURLY_SCOPE).unwrap();
         assert_eq!(selected.admission, compatibility::AdmissionLevel::Candidate);
         assert_eq!(selected.descriptor.identity.name, BACKEND);
-        assert_eq!(HOURLY_SEGMENT.slot_count(), 8_079);
+        assert_eq!(
+            HOURLY_SEGMENT.slot_count(),
+            if HOURLY_EXTENSION { 16_101 } else { 8_079 }
+        );
         for scope in [
             SUFFIX_SCOPE,
             CARRIED_SCOPE,
@@ -1317,7 +1380,7 @@ mod tests {
         let verifier = canonical_verifier(Arc::new(AtomicBool::new(false))).unwrap();
         assert_eq!(
             verifier.checkpoint_count_in_range(RESTORE + 1, HOURLY_END),
-            2
+            if HOURLY_EXTENSION { 3 } else { 2 }
         );
         assert_eq!(verifier.checkpoint_count_in_range(HOURLY_END + 1, ROOT), 0);
         verifier.verify_legacy_accounts_hash(RESTORE, RESTORE_ACCOUNTS.parse().unwrap());
@@ -1326,8 +1389,43 @@ mod tests {
             HOURLY_INTERMEDIATE_ACCOUNTS.parse().unwrap(),
         );
         assert!(verifier.finish().is_err());
-        verifier.verify_legacy_accounts_hash(HOURLY_END, HOURLY_END_ACCOUNTS.parse().unwrap());
+        verifier
+            .verify_legacy_accounts_hash(HOURLY_END, HOURLY_CHECKPOINT.accounts.parse().unwrap());
+        if HOURLY_EXTENSION {
+            assert!(verifier.finish().is_err());
+            verifier.verify_legacy_accounts_hash(
+                PREVIOUS_HOURLY_END,
+                PREVIOUS_HOURLY_ACCOUNTS.parse().unwrap(),
+            );
+        }
         assert!(verifier.finish().is_ok());
+    }
+
+    #[cfg(feature = "epoch231-hourly-extension-diagnostic")]
+    #[test]
+    fn hourly_extension_requires_the_verified_predecessor_and_finalized_child() {
+        let mut source = json!({
+            "schema": "foundation-epoch231-99819190-hourly-source-v1",
+            "epoch": 231, "first_slot": 99811169, "last_slot": 99819190,
+            "positions": 8022, "first_produced_slot": 99811169,
+            "publication_authorized": false,
+            "predecessor_terminal": {"sha256": PREVIOUS_HOURLY_TERMINAL},
+            "checkpoint_metadata": [
+                {"slot": 99811168, "accounts_hash": PREVIOUS_HOURLY_ACCOUNTS},
+                {"slot": 99819190, "accounts_hash": HOURLY_CHECKPOINT.accounts},
+            ],
+            "finalized_rpc": {"evidence": {
+                "child": {"result": {"parentSlot": 99811168,
+                    "previousBlockhash": PREVIOUS_HOURLY_BLOCKHASH}},
+                "terminal": {"result": {"blockhash": HOURLY_CHECKPOINT.blockhash}}
+            }},
+        });
+        assert!(hourly_source_matches(&source));
+        source["predecessor_terminal"]["sha256"] = json!("unrelated terminal");
+        assert!(!hourly_source_matches(&source));
+        source["predecessor_terminal"]["sha256"] = json!(PREVIOUS_HOURLY_TERMINAL);
+        source["finalized_rpc"]["evidence"]["child"]["result"]["parentSlot"] = json!(99811167);
+        assert!(!hourly_source_matches(&source));
     }
 
     #[test]
