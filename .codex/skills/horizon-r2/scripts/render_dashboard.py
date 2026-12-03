@@ -178,8 +178,10 @@ def phase_cutoff(lane, sample):
     return max(sample, stamp(observed)) if observed else sample
 
 
-def timed_phase_fraction(lane, sample):
+def timed_phase_fraction(lane, sample, fallback_duration=None):
     plan = phase_plan(lane)
+    if plan is None and fallback_duration and lane.get("phase_started_at"):
+        plan = stamp(lane["phase_started_at"]), fallback_duration
     if plan is None:
         return None
     started, duration = plan
@@ -249,6 +251,11 @@ def estimate_phase(lane, name, sample):
             done = lane.get("checkpoint_poh_slots", lane.get("completed_slots"))
             if type(done) is int and 0 <= done <= 432_000:
                 return Fraction(done, 432_000), "Verification estimated from checkpoint PoH slots as a share of the epoch"
+        baseline = (lane.get("epoch_progress") or {}).get("typical_total_seconds")
+        comparable = type(baseline) is int and baseline > 0
+        if not comparable:
+            baseline = PLANNING_SECONDS_PER_EPOCH
+        timing_basis = "comparable epoch duration" if comparable else "72-hour epoch planning baseline"
         # Approximate the delivery checks as four equal parts until calibrated
         # coverage is supplied. A completed readback does not measure playback.
         stages = {
@@ -265,22 +272,26 @@ def estimate_phase(lane, name, sample):
             basis = "Verification estimated from four equally weighted delivery checks"
             if type(done) is int and type(total) is int and 0 <= done <= total and total > 0:
                 current = Fraction(done, total)
-            elif (current := timed_phase_fraction(lane, sample)) is not None:
-                basis += " · Current check estimated from its observed start and planned duration"
+            elif (current := timed_phase_fraction(lane, sample, max(1, baseline // 40))) is not None:
+                duration_basis = "planned duration" if phase_plan(lane) else timing_basis
+                basis += f" · Current check estimated from its observed start and {duration_basis}"
             else:
                 current = Fraction(0)
             return (prior + current) / 4, basis
         if lane.get("work") in ("Verification", "Checkpoint PoH verification",
                                 "Checkpoint overlap verification", "Archive overlap verification"):
             positions = lane.get("overlap_positions", lane.get("total_slots"))
-            if (type(positions) is int and 0 < positions <= 432_000
-                    and (elapsed := timed_phase_fraction(lane, sample)) is not None):
-                return (elapsed * Fraction(positions, 432_000),
-                        "Verification estimated within the admitted scope from its observed start and planned duration")
+            if type(positions) is int and 0 < positions <= 432_000:
+                scope = Fraction(positions, 432_000)
+                fallback_duration = max(1, math.ceil(baseline * scope / 10))
+                if (elapsed := timed_phase_fraction(lane, sample, fallback_duration)) is not None:
+                    duration_basis = "planned duration" if phase_plan(lane) else timing_basis
+                    return (elapsed * scope,
+                            f"Verification estimated within the admitted scope from its observed start and {duration_basis}")
     return Fraction(0), f"Zero credit assumed for {name} without coverage evidence"
 
 
-def phase_progress_row(lane):
+def phase_progress_row(lane, sample):
     if lane["work"] == "Full epoch replay" and phase_record(lane, "replay"):
         return ""
     label = {"Interval replay": "Interval progress", "Full epoch replay": "Replay progress"}.get(lane["work"], "Phase progress")
@@ -305,9 +316,15 @@ def phase_progress_row(lane):
             return ""
         done, span, description = progress
         percent = progress_percent(done, span)
+    elif (lane["work"] == "Interval replay" and lane.get("slot") is None
+          and (position := estimated_replay_position(lane, sample)) is not None
+          and (progress := slot_progress(lane | {"slot": position[0]})) is not None):
+        done, span, description = progress
+        percent = "≈" + progress_percent(done, span)
+        description = f"{position[1]} · {description}"
     else:
         return ""
-    return (f'<p class="lane-phase-progress" title="{description}"><span>{label}</span>'
+    return (f'<p class="lane-phase-progress" title="{escape(description)}"><span>{label}</span>'
             f'<span>{percent}<span class="progress-details"> · {description}</span></span></p>')
 
 
@@ -456,7 +473,7 @@ def lane_card(lane, sample, status=None, estimate=None):
 <div class="lane-phase"><span class="phase">{escape(lane["work"])}</span>{timing}{age_detail}</div>
 {lane_time(lane)}
 {epoch_progress_track(lane, sample)}
-{phase_progress_row(lane)}{attention}</div>
+{phase_progress_row(lane, sample)}{attention}</div>
 <dl>{slot_row}<dt>Archive ETA</dt><dd>{eta}</dd></dl></article>'''
 
 

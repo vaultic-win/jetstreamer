@@ -680,6 +680,7 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         html = RENDERER.lane_card(lane, self.sample)
         self.assertIn(f"≈ {first + 237_599:,}", html)
         self.assertIn("<span>Replay</span><span>≈55%</span>", html)
+        self.assertIn("<span>Interval progress</span><span>≈50%", html)
         self.assertIn('class="state stalled">Stalled', html)
         self.assertNotIn("Slots advanced this sample", html)
         measured = RENDERER.lane_card(lane | {"slot": first + 226_799, "slot_delta": 100}, self.sample)
@@ -699,6 +700,19 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.assertIn("<span>Verification</span><span>≈9.9%</span>", later)
         measured = RENDERER.lane_card(lane | {"completed_slots": 8_640}, self.sample)
         self.assertIn("<span>Verification</span><span>≈2%</span>", measured)
+
+    def test_running_verification_estimates_coverage_without_a_planned_duration(self):
+        lane = {"epoch": 229, "work": "Checkpoint PoH verification", "state": "Progressing",
+                "slot": None, "total_slots": 43_200, "verification_delta": None,
+                "phase_started_at": (self.sample - timedelta(seconds=1296)).isoformat()}
+        html = RENDERER.lane_card(lane, self.sample)
+        self.assertIn("<span>Verification</span><span>≈5%</span>", html)
+        self.assertIn("72-hour epoch planning baseline", html)
+        self.assertIn('class="state stalled">Stalled', html)
+        self.assertIn("Awaiting verification evidence", html)
+        self.assertGreater(RENDERER.lane_eta(lane, self.sample)[0], self.sample)
+        no_start = RENDERER.lane_card(lane | {"phase_started_at": None}, self.sample)
+        self.assertIn("<span>Verification</span><span>≈0%</span>", no_start)
 
     def test_pending_lane_replaces_elapsed_estimates_in_card_and_forecast(self):
         expired = "2026-11-30T14:00:00Z"

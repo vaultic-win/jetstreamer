@@ -32,7 +32,7 @@ The renderer accepts one UTF-8 JSON object on stdin and writes standalone UTF-8 
 | `forecast_epochs` | Records with integer `epoch` and estimated `eta` instant, or `null` when unavailable. Include overdue arrivals so the renderer can recalculate them. An optional `eta_basis` explains the estimate. |
 | `lanes` | Each tracked epoch’s `epoch`, `state`, `work`, `executing_replay` (boolean), current `slot`, measured `slot_delta` or `verification_delta`, `through`, admitted `progress_first` and `progress_last`, `started_at`, and `eta`. Supply observed `epoch_age_seconds`, `lane_occupied_seconds`, and `lane_occupied_partial` for its time accounting. |
 | `lanes[].epoch_progress` | Separate `replay` and `verification` objects with `completed`, `total` and calibrated `weight_seconds`; use `typical_total_seconds` for pace comparisons. |
-| `lanes[].phase_started_at`, `lanes[].phase_expected_seconds` | Observed start and planned duration of the current verification check when its coverage counter is unavailable. During public playback this duration also serves as the fallback landing allowance and includes final publication. |
+| `lanes[].phase_started_at`, `lanes[].phase_expected_seconds` | Observed start and optional planned duration of the current replay or verification check when its coverage counter is unavailable. During public playback this duration also serves as the fallback landing allowance and includes final publication. |
 | `disk` | Integer byte counts for `used`, `available` and filesystem `reserved`. |
 
 Supply all verified pairs, including those before the visible window. Each array contains
@@ -165,9 +165,12 @@ from the same filesystem observation. Publish the document rendered from the ser
   approximation from the best phase counters, latest recorded slot or admitted replay start
   and a documented weighting assumption. A replay-start estimate uses the bootstrap position
   and does not establish that earlier slots have been replayed for the archive. With no usable
-  phase evidence, show a labeled zero-credit estimate. For a bounded verification with an
-  observed start and expected duration, estimate the phase's share of the epoch from its
-  admitted slot scope until coverage counters arrive. Use current verification substage counters
+  phase evidence, show a labeled zero-credit estimate. Show an estimated interval percentage
+  when an interval has admitted bounds and no measured slot. For verification with an observed
+  start, use the planned duration or estimate it from comparable runs or the 72-hour epoch
+  baseline. The default allocates 10% of that duration to verification, apportioned by admitted
+  slots for a bounded check or by the four ordinary delivery checks for a full archive.
+  Use current verification substage counters
   and credit completed checks even during a handoff with no live counter. Limit time-based
   estimates to less than completion within the measured or admitted scope.
   The shared renderer defaults to 90% replay and 10% verification. For ordinary archive
