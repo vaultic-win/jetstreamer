@@ -195,6 +195,11 @@ def writer(files, old, target, number, owner, active, ready, revision, c):
         cut = one(cut, stopped_recovery, "    still_old = old_process(old)")
     manager_recovery = ('    need(not old_process(old), "the failed writer must be drained before recovery")\n'
                         '    still_old = False')
+    if number >= 209 and "sys.setrecursionlimit(" not in cut:
+        anchor = "sys.path.insert(0, str(Path(__file__).resolve().parent))"
+        cut = one(cut, anchor, anchor +
+                  "\n# The sealed cutovers import their retained predecessors."
+                  "\nsys.setrecursionlimit(max(sys.getrecursionlimit(), 3000))")
     if manager_recovery in cut:
         recovery = ready.get("manager_timeout_recovery")
         need(recovery and bind(recovery)["owner"] == ready["old_owner"],
