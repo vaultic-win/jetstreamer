@@ -16,7 +16,6 @@ import time
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent/'horizon_epoch170_checkpoint_suffix'), str(HERE.parent/'horizon_epoch162_split_scratch')]
 from following_prepare import git, need, read, reference, save, seal
-from installed_physical import compiler_disk
 from tenth162_terminal_operator import PRICER, PRICER_SHA, ROUTE, RT
 from twelfth162_read import ROUTE_SHA
 
@@ -153,15 +152,35 @@ def preparation_deadline(head, fleet, writer):
     return int(api["utc"](due).timestamp()), receipt
 
 
+def provider_snapshot(directory):
+    """Load the sealed provider without reusing the intake process's imports."""
+    command = """
+import json, runpy, sys
+from pathlib import Path
+
+directory, support = map(Path, sys.argv[1:])
+sys.path[:0] = [str(directory), str(support)]
+from following_prepare import need, read, reference
+from installed_physical import compiler_disk
+
+roster = runpy.run_path(str(directory / "capacity.py"))["complete_roster"](False, active143_for_retry=True)
+physical = compiler_disk({"read": read, "ref": reference, "need": need}, directory, roster)
+print(json.dumps((roster, physical)))
+"""
+    support = HERE.parent / "horizon_epoch170_checkpoint_suffix"
+    output = subprocess.check_output(
+        ["/usr/bin/python3", "-IB", "-c", command, str(directory), str(support)], text=True, timeout=280)
+    return json.loads(output.strip().splitlines()[-1])
+
+
 def quote(api, disk, ram, cpu, *, time_needed, closed_prefix=None, owner_check=require_owner, intake=SIXTH):
     (pv,directory),(wv,writer)=api['current']()
-    roster=runpy.run_path(str(directory/'capacity.py'))['complete_roster'](False,active143_for_retry=True)
+    roster, physical = provider_snapshot(directory)
     latest=max(RT.glob('root*/ROOT_COMPLETE_OPERATIONAL_FLEET.json'),key=lambda p:p.stat().st_mtime_ns)
     need(roster['fleet']==reference(latest) and roster['package']==api['package'](directory) and
          roster['writer']==api['ref'](writer) and not roster['resource_credit_bytes'] and
          not roster['preparation_only'] and read(roster['fleet'])['owner']=='/root','superseded or incomplete native census')
     owner_check(roster, closed_prefix)
-    physical=compiler_disk(api,directory,roster)
     fs=os.statvfs(intake.base); available=min(roster['available_home'],fs.f_bavail*fs.f_frsize)
     memory=next(int(line.split()[1])*1024 for line in Path('/proc/meminfo').read_text().splitlines() if line.startswith('MemAvailable:'))
     margins=dict(home=available-physical['required']-82*MIB-disk,
