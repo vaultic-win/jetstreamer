@@ -41,8 +41,8 @@ def render_cycle(raw):
     await_close = "                    or (second_repair_before is None and fourth_repair229.await_closed_reference())\n"
     binding = 'str(T / "epoch227_98133478_cadence.py"),\n           "--run-native-binding"'
     for before, after in (
-        (enrollment, enrollment + "import epoch229_98978468_cadence as checkpoint229_98978468\n"
-         "import epoch229_98978468_registration as retained_next229\n"),
+        (enrollment, enrollment + "import epoch229_98978468_cadence_v2 as checkpoint229_98978468\n"
+         "import epoch229_98978468_registration_v2 as retained_next229\n"),
         (observer, observer + "cfg['diagnostic_replays'] += retained_next229.configuration()\n"),
         (reconcile, '''    retained_next_release = checkpoint229_98978468.checked_release()
     assert publication_handoff.checked_image(retained_next_release["previous_fleet"]) == str(fleet_image)
@@ -55,7 +55,7 @@ def render_cycle(raw):
         (owners, "and not fourth_repair229.owns(r) and not retained_next229.owns(r)\n"),
         (before_close, before_close + "            retained_next_before = retained_next229.closed_reference()\n"),
         (await_close, await_close + "                    or (retained_next_before is None and retained_next229.await_closed_reference())\n"),
-        (binding, 'str(T / "epoch229_98978468_cadence.py"),\n           "--run-native-binding"'),
+        (binding, 'str(T / "epoch229_98978468_cadence_v2.py"),\n           "--run-native-binding"'),
     ):
         assert source.count(before) == 1, before
         source = source.replace(before, after)
@@ -66,7 +66,7 @@ def render_cycle(raw):
 def run_native_binding(previous, version):
     import epoch227_98133478_cadence as prior
     import epoch229_retained98970796_registration as retained
-    import epoch229_98978468_registration as successor
+    import epoch229_98978468_registration_v2 as successor
 
     checked_release()
     original = retained.owns
