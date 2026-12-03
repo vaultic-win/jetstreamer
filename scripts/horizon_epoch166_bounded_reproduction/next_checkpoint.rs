@@ -13,8 +13,10 @@ const FIRST_BANK: u64 = 72_022_913;
 const FIRST_BANK: u64 = 72_029_823;
 #[cfg(all(epoch166_after_72036831, not(epoch166_after_72043593)))]
 const FIRST_BANK: u64 = 72_036_831;
-#[cfg(epoch166_after_72043593)]
+#[cfg(all(epoch166_after_72043593, not(epoch166_after_72050466)))]
 const FIRST_BANK: u64 = 72_043_593;
+#[cfg(epoch166_after_72050466)]
+const FIRST_BANK: u64 = 72_050_466;
 #[cfg(not(epoch166_following_checkpoint))]
 const SNAPSHOT: &str = "snapshot-72004310-CSJ8EtuiTMeYbVcQDxvAcwo9Ni3w2i8jfj5x6nyUbW65.tar.zst";
 #[cfg(all(epoch166_following_checkpoint, not(epoch166_after_72016542)))]
@@ -27,8 +29,10 @@ const SNAPSHOT: &str = "snapshot-72022913-94DFE8QKBWEYBkbXBRZ3NsJ2Gsoxjbn4TnpyDD
 const SNAPSHOT: &str = "snapshot-72029823-2TPSu5vDiBzr6q5XC7edJiEpdkNKBN8jznDnLYQ91KHd.tar.zst";
 #[cfg(all(epoch166_after_72036831, not(epoch166_after_72043593)))]
 const SNAPSHOT: &str = "snapshot-72036831-eFydCdHVDf8NZtfpndqjXri48jJfMzc3dpVw85YzTpa.tar.zst";
-#[cfg(epoch166_after_72043593)]
+#[cfg(all(epoch166_after_72043593, not(epoch166_after_72050466)))]
 const SNAPSHOT: &str = "snapshot-72043593-sjRcCrWRSpjnP6Q2PBaxt8UvJkBfFWV4VZPEvtgEu2V.tar.zst";
+#[cfg(epoch166_after_72050466)]
+const SNAPSHOT: &str = "snapshot-72050466-98YtnJmBsY51zZ4ii3UzvqztR88fdiEMJ15jY9kXCZtb.tar.zst";
 #[cfg(not(epoch166_following_checkpoint))]
 const GENERATION: &str = "1634787353829241";
 #[cfg(all(epoch166_following_checkpoint, not(epoch166_after_72016542)))]
@@ -41,8 +45,10 @@ const GENERATION: &str = "1634787349362862";
 const GENERATION: &str = "1634787349444870";
 #[cfg(all(epoch166_after_72036831, not(epoch166_after_72043593)))]
 const GENERATION: &str = "1634787354460601";
-#[cfg(epoch166_after_72043593)]
+#[cfg(all(epoch166_after_72043593, not(epoch166_after_72050466)))]
 const GENERATION: &str = "1634787353234207";
+#[cfg(epoch166_after_72050466)]
+const GENERATION: &str = "1634787354231372";
 
 #[cfg(not(epoch166_after_72016542))]
 const STAGING_DATE: &str = "20261202";
@@ -135,8 +141,10 @@ pub(super) fn check_predecessor(fleet: &Value) -> Result<()> {
     let old = &fleet["current_private166_from_72022913"];
     #[cfg(all(epoch166_after_72036831, not(epoch166_after_72043593)))]
     let old = &fleet["current_private166_from_72029823"];
-    #[cfg(epoch166_after_72043593)]
+    #[cfg(all(epoch166_after_72043593, not(epoch166_after_72050466)))]
     let old = &fleet["current_private166_from_72036831"];
+    #[cfg(epoch166_after_72050466)]
+    let old = &fleet["current_private166_from_72043593"];
     let prepared = bound(&reference(
         &runtime().join("ADMISSION_INPUTS.json"),
         env!("HORIZON166_NEXT_ADMISSION_INPUTS_SHA256"),
@@ -181,8 +189,10 @@ fn check_verified_scope(booking: &Value, root: &Value, source: &Value, verified:
     let (previous_first, end) = (72_022_914_u64, 72_036_831_u64);
     #[cfg(all(epoch166_after_72036831, not(epoch166_after_72043593)))]
     let (previous_first, end) = (72_029_824_u64, 72_043_593_u64);
-    #[cfg(epoch166_after_72043593)]
+    #[cfg(all(epoch166_after_72043593, not(epoch166_after_72050466)))]
     let (previous_first, end) = (72_036_832_u64, 72_050_466_u64);
+    #[cfg(epoch166_after_72050466)]
+    let (previous_first, end) = (72_043_594_u64, 72_057_246_u64);
     ensure!(
         source["schema"] == "anza-166-following-input-bound-v1"
             && source["epoch"] == 166
@@ -302,10 +312,15 @@ mod tests {
             "snapshot-72036831-eFydCdHVDf8NZtfpndqjXri48jJfMzc3dpVw85YzTpa.tar.zst",
             "1634787354460601", 72_029_824_u64, 72_036_831_u64, 72_043_593_u64,
         );
-        #[cfg(epoch166_after_72043593)]
+        #[cfg(all(epoch166_after_72043593, not(epoch166_after_72050466)))]
         let (snapshot, generation, previous_first, previous_last, end) = (
             "snapshot-72043593-sjRcCrWRSpjnP6Q2PBaxt8UvJkBfFWV4VZPEvtgEu2V.tar.zst",
             "1634787353234207", 72_036_832_u64, 72_043_593_u64, 72_050_466_u64,
+        );
+        #[cfg(epoch166_after_72050466)]
+        let (snapshot, generation, previous_first, previous_last, end) = (
+            "snapshot-72050466-98YtnJmBsY51zZ4ii3UzvqztR88fdiEMJ15jY9kXCZtb.tar.zst",
+            "1634787354231372", 72_043_594_u64, 72_050_466_u64, 72_057_246_u64,
         );
         let slots = previous_last - previous_first + 1;
         let archive = json!({"name": snapshot, "generation": generation});

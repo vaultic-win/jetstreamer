@@ -23,6 +23,7 @@ import next_checkpoint166_inputs as verified_successor
 import next_checkpoint166_72029823_inputs as after_72029823
 import next_checkpoint166_72036831_inputs as after_72036831
 import next_checkpoint166_72043593_inputs as after_72043593
+import next_checkpoint166_72050466_inputs as after_72050466
 from capture_enrollment_runtime import CGROUP, SUCCESS, document, latest_fleet, need, read, stable
 from following_prepare import git, reference, save
 
@@ -65,6 +66,8 @@ SCOPES = {
                                      STAGING.with_name("bootstrap-from-72036831-20261203-v1")),
     after_72043593.BOOT: RestoreScope(after_72043593, after_72043593.STATE,
                                      STAGING.with_name("bootstrap-from-72043593-20261203-v1")),
+    after_72050466.BOOT: RestoreScope(after_72050466, after_72050466.STATE,
+                                     STAGING.with_name("bootstrap-from-72050466-20261203-v1")),
 }
 
 
@@ -73,12 +76,19 @@ def checked_operator(scope):
     revision = git(git_root, "rev-parse", "HEAD").decode().strip()
     git(git_root, "merge-base", "--is-ancestor", revision, "origin/account-updates")
     members = {Path(__file__), Path(capacity.__file__), Path(scope.pricing.__file__)}
-    if scope.pricing in (verified_successor, after_72029823, after_72036831, after_72043593):
+    if scope.pricing in (verified_successor, after_72029823, after_72036831, after_72043593, after_72050466):
         members.add(Path(successor.__file__))
-    if scope.pricing in (after_72029823, after_72036831, after_72043593):
+    if scope.pricing in (after_72029823, after_72036831, after_72043593, after_72050466):
         members.add(Path(verified_successor.__file__))
-    if scope.pricing in (after_72036831, after_72043593):
+    if scope.pricing in (after_72036831, after_72043593, after_72050466):
         members.add(Path(after_72029823.__file__))
+    if scope.pricing is after_72050466:
+        import following166_verify
+        import next166_enrollment
+        import next166_terminal_event
+
+        members.update(Path(module.__file__) for module in
+                       (following166_verify, next166_enrollment, next166_terminal_event))
     for member in members:
         need(git(git_root, "show", f"{revision}:{member.relative_to(git_root)}") == member.read_bytes(),
              "epoch 166 bootstrap source differs from account-updates")
@@ -249,7 +259,8 @@ def main():
     scope = SCOPES[args.bootstrap_slot]
     revision, tool, cloud = checked_operator(scope)
     if args.action == "bind":
-        need(scope.pricing in (successor, verified_successor, after_72029823, after_72036831, after_72043593),
+        need(scope.pricing in (successor, verified_successor, after_72029823, after_72036831,
+                               after_72043593, after_72050466),
              "the requested slot already has a bound source")
         print(json.dumps(scope.pricing.bind(), sort_keys=True), flush=True)
         return

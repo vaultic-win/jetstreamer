@@ -115,6 +115,9 @@ compile_error!("the epoch 166 continuation from 72036831 requires the 72029823 r
 #[cfg(all(epoch166_after_72043593, not(epoch166_after_72036831)))]
 compile_error!("the epoch 166 continuation from 72043593 requires the 72036831 route");
 
+#[cfg(all(epoch166_after_72050466, not(epoch166_after_72043593)))]
+compile_error!("the epoch 166 continuation from 72050466 requires the 72043593 route");
+
 #[cfg(all(epoch166_capture_repair, epoch166_next_checkpoint, not(epoch166_following_checkpoint)))]
 mod route {
     pub(super) const EPOCH: u64 = 166;
@@ -187,7 +190,7 @@ mod route {
     pub(super) const TERMINAL_SLOT: u64 = 72_043_593;
 }
 
-#[cfg(all(epoch166_capture_repair, epoch166_after_72043593))]
+#[cfg(all(epoch166_capture_repair, epoch166_after_72043593, not(epoch166_after_72050466)))]
 mod route {
     pub(super) const EPOCH: u64 = 166;
     pub(super) const UNIT: &str = "horizon-qualify-166-from-72043593-20261203-v1.service";
@@ -197,6 +200,18 @@ mod route {
     pub(super) const SNAPSHOT: &str =
         "snapshot-72043593-sjRcCrWRSpjnP6Q2PBaxt8UvJkBfFWV4VZPEvtgEu2V.tar.zst";
     pub(super) const TERMINAL_SLOT: u64 = 72_050_466;
+}
+
+#[cfg(all(epoch166_capture_repair, epoch166_after_72050466))]
+mod route {
+    pub(super) const EPOCH: u64 = 166;
+    pub(super) const UNIT: &str = "horizon-qualify-166-from-72050466-20261203-v1.service";
+    pub(super) const ALIAS: &str = "/run/horizon-166-from-72050466-v1";
+    pub(super) const RUN: &str =
+        "/home/sol/.jetstreamer-private/epoch166-independent-cold-20261120-v1/bounded-from-72050466-20261203-v1";
+    pub(super) const SNAPSHOT: &str =
+        "snapshot-72050466-98YtnJmBsY51zZ4ii3UzvqztR88fdiEMJ15jY9kXCZtb.tar.zst";
+    pub(super) const TERMINAL_SLOT: u64 = 72_057_246;
 }
 
 #[cfg(epoch166_capture_repair)]
@@ -2764,7 +2779,7 @@ mod tests {
             assert_eq!(args[4], "--epoch-hashes=/run/horizon-166-from-72036831-v1/canonical-hashes.txt");
             assert_eq!(args[7], "--qualification-end-slot=72043593");
         }
-        #[cfg(epoch166_after_72043593)]
+        #[cfg(all(epoch166_after_72043593, not(epoch166_after_72050466)))]
         {
             assert_eq!(EPOCH, 166);
             assert_eq!(UNIT, "horizon-qualify-166-from-72043593-20261203-v1.service");
@@ -2774,6 +2789,17 @@ mod tests {
             );
             assert_eq!(args[4], "--epoch-hashes=/run/horizon-166-from-72043593-v1/canonical-hashes.txt");
             assert_eq!(args[7], "--qualification-end-slot=72050466");
+        }
+        #[cfg(epoch166_after_72050466)]
+        {
+            assert_eq!(EPOCH, 166);
+            assert_eq!(UNIT, "horizon-qualify-166-from-72050466-20261203-v1.service");
+            assert_eq!(
+                args[3],
+                "--snapshot-archive=/run/horizon-166-from-72050466-v1/snapshot-72050466-98YtnJmBsY51zZ4ii3UzvqztR88fdiEMJ15jY9kXCZtb.tar.zst"
+            );
+            assert_eq!(args[4], "--epoch-hashes=/run/horizon-166-from-72050466-v1/canonical-hashes.txt");
+            assert_eq!(args[7], "--qualification-end-slot=72057246");
         }
         #[cfg(all(epoch170_suffix, not(epoch170_bridge)))]
         assert_eq!(
