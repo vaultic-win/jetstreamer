@@ -126,6 +126,68 @@ pub(super) fn prepare(n: &mut Native) -> Result<Value> {
     }))
 }
 
+fn check_sample_lineage(row: &Value, terminal: &Value, exit: &Value) -> Result<()> {
+    let owner = &row["producer"];
+    let unit = text(terminal, "unit")?;
+    ensure!(
+        row["epoch"] == 231
+            && row["phase"] == "diagnostic-qualification"
+            && row["ordinary_replay_claim"] == false
+            && owner["Id"] == unit
+            && owner["ControlGroup"] == format!("/system.slice/{unit}")
+            && owner["InvocationID"] == terminal["invocation_id"]
+            && terminal["producer"] == exit["properties"]
+            && terminal["launch"] == exit["launch"]
+            && exit["producer_invocation"] == owner["InvocationID"]
+            && exit["properties"]["InvocationID"] == owner["InvocationID"]
+            && exit["properties"]["Id"] == unit
+            && text(owner, "MainPID")?.parse::<u64>()? == num(exit, "producer_pid")?
+            && exit["properties"]["ExecMainPID"] == owner["MainPID"]
+            && exit["properties"]["Result"] == "success"
+            && exit["properties"]["ExecMainStatus"] == "0",
+        "epoch 231 terminal does not bind the sampled private producer"
+    );
+    Ok(())
+}
+
+pub(super) fn drained_sample(n: &mut Native, row: &Value) -> Result<Value> {
+    let prepared = prepare(n)?;
+    let terminal = binding(&prepared["terminal"])?.sealed()?;
+    let exit = binding(&terminal["pid1_exit"])?.sealed()?;
+    check_sample_lineage(row, &terminal, &exit)?;
+    Ok(json!({"terminal":prepared["terminal"],"pid1_exit":terminal["pid1_exit"],
+              "sampled_owner":row["producer"]}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sampled_drain_requires_the_exact_private_producer_and_exit() {
+        let properties = json!({
+            "Id": RETRY.producer, "InvocationID": RETRY.invocation, "ExecMainPID": "104",
+            "Result": "success", "ExecMainStatus": "0",
+        });
+        let launch = json!({"path": "/sealed/launch.json"});
+        let terminal = json!({"unit": RETRY.producer, "invocation_id": RETRY.invocation,
+                              "producer": properties, "launch": launch});
+        let exit = json!({"producer_invocation": RETRY.invocation, "producer_pid": 104,
+                          "properties": properties, "launch": launch});
+        let mut row = json!({
+            "epoch": 231, "phase": "diagnostic-qualification", "ordinary_replay_claim": false,
+            "producer": {"Id": RETRY.producer, "InvocationID": RETRY.invocation, "MainPID": "104",
+                         "ControlGroup": format!("/system.slice/{}", RETRY.producer)}
+        });
+        assert!(check_sample_lineage(&row, &terminal, &exit).is_ok());
+        row["producer"]["MainPID"] = json!("105");
+        assert!(check_sample_lineage(&row, &terminal, &exit).is_err());
+        row["producer"]["MainPID"] = json!("104");
+        row["producer"]["InvocationID"] = json!("another-invocation");
+        assert!(check_sample_lineage(&row, &terminal, &exit).is_err());
+    }
+}
+
 pub(super) fn active(n: &mut Native) -> Result<AuxiliaryOwner> {
     let owner = n.show_fields(UNIT, &format!("{OWNER_FIELDS},LimitFSIZE,PrivateNetwork"))?;
     let iid = text(&owner, "InvocationID")?;
