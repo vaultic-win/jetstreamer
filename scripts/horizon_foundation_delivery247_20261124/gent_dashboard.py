@@ -839,21 +839,30 @@ def extraction_candidate_cursor(process, output_path):
 
 def extraction_candidate_progress(process, output_path):
     first = extraction_candidate_cursor(process, output_path)
-    if first is None:
+    if first is None or first[0][3] <= 0:
         return None
-    started = time.monotonic()
+    current = first
     for _ in range(4):
         time.sleep(1)
         current = extraction_candidate_cursor(process, output_path)
-        if current is None or current[0] != first[0] or current[1] < first[1]:
+        if current is None or current[0] != first[0]:
             return None
-        if current[1] > first[1]:
+        if current[1] != first[1]:
             break
+    done = current[1]
+    _, _, _, total, modified_ns, _ = current[0]
+    return done, total, max(0, done - first[1]), modified_ns
+
+
+def projected_candidate_reread_landing(observed, done, total, modified_ns):
+    since_write = observed.timestamp() - modified_ns / 1_000_000_000
+    if since_write > 0 and done > 0 and done * 100 >= total:
+        remaining = round(since_write * (total - done) / done)
+        basis = "Estimated from the candidate read cursor and time since its last write"
     else:
-        return None
-    done, total = current[1], current[0][3]
-    delta = done - first[1]
-    return done, total, delta, (time.monotonic() - started) * (total - done) / delta
+        remaining = 3 * 3600
+        basis = "Planning estimate for candidate verification"
+    return observed + timedelta(seconds=remaining, hours=8), basis + ", plus eight hours for remaining checks and delivery"
 
 
 def live_271_extraction():
@@ -894,13 +903,16 @@ def live_271_extraction():
     if live_owner(launch) != process or (process / "cmdline").read_bytes() != command:
         return None
     if candidate:
-        done, total, advance, remaining = candidate
-        landing = observed + timedelta(seconds=round(remaining), hours=8)
+        done, total, advance, modified_ns = candidate
+        landing, basis = projected_candidate_reread_landing(observed, done, total, modified_ns)
         row = verification_lane(271, "Local archive verification", scope["last_slot"],
-                                done, total, advance, launch, observed, landing.isoformat())
-        row.update(epoch_progress={"replay": {"completed": 1, "total": 1}},
-                   eta_basis="Extrapolated from the current candidate reread, plus eight hours for remaining checks and delivery",
-                   attention=f"Candidate reread advanced {advance:,} bytes.")
+                                done, total, advance or cpu_delta, launch, observed, landing.isoformat())
+        row.update(epoch_progress={"replay": {"completed": 1, "total": 1}}, eta_basis=basis)
+        if advance:
+            row["attention"] = f"Candidate reread advanced {advance:,} bytes."
+        elif cpu_delta:
+            seconds = cpu_delta / os.sysconf("SC_CLK_TCK")
+            row["attention"] = f"Candidate verifier used {seconds:.2f} CPU seconds between checks."
         return row
     landing = projected_271_extraction_landing(process, scope, observed, done, total)
     row = verification_lane(271, "Archive extraction", scope["last_slot"], done, total,

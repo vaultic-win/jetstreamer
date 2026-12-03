@@ -268,10 +268,18 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
             for fd in ("6", "7"):
                 (info / fd).write_text("pos: 40\n")
 
-        with patch.object(DASHBOARD.time, "sleep", side_effect=advance), patch.object(
-                DASHBOARD.time, "monotonic", side_effect=[100, 102]):
+        changed = candidate.stat().st_mtime_ns
+        with patch.object(DASHBOARD.time, "sleep", side_effect=advance):
             self.assertEqual(DASHBOARD.extraction_candidate_progress(process, self.root / "epoch-271.jet"),
-                             (40, 100, 20, 6))
+                             (40, 100, 20, changed))
+        with patch.object(DASHBOARD.time, "sleep"):
+            self.assertEqual(DASHBOARD.extraction_candidate_progress(process, self.root / "epoch-271.jet"),
+                             (40, 100, 0, changed))
+        started = self.sample - timedelta(hours=1)
+        point = int(started.timestamp() * 1_000_000_000)
+        eta, basis = DASHBOARD.projected_candidate_reread_landing(self.sample, 40, 100, point)
+        self.assertEqual(eta, self.sample + timedelta(hours=9, minutes=30))
+        self.assertIn("since its last write", basis)
 
         (descriptors / "7").unlink()
         self.assertIsNone(DASHBOARD.extraction_candidate_cursor(process, self.root / "epoch-271.jet"))
