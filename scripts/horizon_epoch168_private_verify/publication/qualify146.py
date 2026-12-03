@@ -26,6 +26,7 @@ REGISTRATION_SHA = "f1a81bde52082b372eb4675452ac331735e4fffedd0cd3078b805a063408
 V8_REGISTRATION = SHARED.PRIVATE / "anza-146-v8-registration/REGISTRATION.json"
 V9_REGISTRATION = SHARED.PRIVATE / "anza-146-v9-registration/REGISTRATION.json"
 V10_REGISTRATION = SHARED.PRIVATE / "anza-146-v10-registration/REGISTRATION.json"
+V11_REGISTRATION = SHARED.PRIVATE / "anza-146-v11-registration/REGISTRATION.json"
 SCHEMA = "horizon-epoch146-live-enrollment-qualification-v1"
 OLD_WRITER_REFUSAL = "Error: active writer did not enroll this epoch 146 publisher"
 META = 16 << 20
@@ -51,7 +52,7 @@ def revision(*, published=False):
 def registration(expected=None):
     expected = expected or dict(path=str(REGISTRATION), sha256=REGISTRATION_SHA)
     path = Path(expected["path"])
-    paths = {REGISTRATION: 7, V8_REGISTRATION: 8, V9_REGISTRATION: 9, V10_REGISTRATION: 10}
+    paths = {REGISTRATION: 7, V8_REGISTRATION: 8, V9_REGISTRATION: 9, V10_REGISTRATION: 10, V11_REGISTRATION: 11}
     need(path in paths and (path != REGISTRATION or expected["sha256"] == REGISTRATION_SHA),
          "unknown epoch 146 registration")
     pin = immutable(path)
@@ -177,12 +178,14 @@ def quote(config, provider, *, timeout=150):
     return native(config, "quote", provider["path"], provider["sha256"], timeout=timeout)
 
 
-def qualify(work, v8_registration_sha=None, v9_registration_sha=None, v10_registration_sha=None):
+def qualify(work, v8_registration_sha=None, v9_registration_sha=None,
+            v10_registration_sha=None, v11_registration_sha=None):
     fixture_limit()
     os.umask(0o077)
     choices = [(number, path, digest) for number, path, digest in (
         (8, V8_REGISTRATION, v8_registration_sha), (9, V9_REGISTRATION, v9_registration_sha),
         (10, V10_REGISTRATION, v10_registration_sha),
+        (11, V11_REGISTRATION, v11_registration_sha),
     ) if digest is not None]
     need(len(choices) <= 1, "select one epoch 146 registration")
     version, path, digest = choices[0] if choices else (7, REGISTRATION, REGISTRATION_SHA)
@@ -273,8 +276,10 @@ def main():
     releases.add_argument("--v8-registration-sha256")
     releases.add_argument("--v9-registration-sha256")
     releases.add_argument("--v10-registration-sha256")
+    releases.add_argument("--v11-registration-sha256")
     args = cli.parse_args()
-    qualify(args.work, args.v8_registration_sha256, args.v9_registration_sha256, args.v10_registration_sha256)
+    qualify(args.work, args.v8_registration_sha256, args.v9_registration_sha256,
+            args.v10_registration_sha256, args.v11_registration_sha256)
 
 
 if __name__ == "__main__":
