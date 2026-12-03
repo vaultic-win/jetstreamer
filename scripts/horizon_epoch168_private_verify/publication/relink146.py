@@ -54,6 +54,8 @@ RELEASE_DIGESTS = {
          "d497640781bf4c82adbf17677df274c9c80f4b8d5582fb04e5dd150c9786e2a8"),
     16: ("c1989746f91d9f8a5022cc5fb091b22e5e8ca665fb7723e3d582c50705a5a06a",
          "239401b0c3eb80904457a7e79b7e986ead1cb1e4582eeb0b2d15f0a16a68488d"),
+    17: ("e6304fe905c392fb608fde2bcbb6777b41cc51c93f7dac9efb7cf80962f5e9b5",
+         "15f44d8a6b03a92a87368bc4cd736f941bbd6dcbe010507702a31c6b35ef9f68"),
 }
 
 
@@ -61,7 +63,13 @@ def select_release(version):
     global RECIPE, OUTPUT, UNIT, SOURCE, PLAN, DRIVER, TEST_FILTERS, VERSION
     plan_sha, driver_sha = RELEASE_DIGESTS[version]
     VERSION = version
-    if version == 16:
+    if version == 17:
+        RECIPE = PRIVATE / "anza-146-uploader-current-relink-v17-20261203"
+        OUTPUT = RECIPE / "output"
+        UNIT = "horizon-control-archive146-relink-20261203-v17.service"
+        SOURCE = "b999ead85624b6a660eb8f3f46f71751a2a76fd2"
+        TEST_FILTERS = ("current_reader::tests::", "fleet::focused_foundation::tests::")
+    elif version == 16:
         RECIPE = PRIVATE / "anza-146-uploader-current-relink-v16-20261203"
         OUTPUT = RECIPE / "output"
         UNIT = "horizon-control-archive146-relink-20261203-v16.service"
@@ -129,7 +137,7 @@ def branch_check(plan):
 
 def read_plan():
     plan = checked(PLAN, uid=1001)
-    memory = (6 if VERSION in (13, 14, 15, 16) else 8) << 30
+    memory = (6 if VERSION in (13, 14, 15, 16, 17) else 8) << 30
     need(plan["schema"] == "horizon-146-uploader-relink-resume-v1" and plan["unit"] == UNIT
          and plan["revision"] == SOURCE and plan["memory_bytes"] == memory
          and plan["cpu_cgroup"] == "100000 100000" and plan["runtime_seconds"] == 720
