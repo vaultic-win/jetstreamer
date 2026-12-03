@@ -146,8 +146,28 @@ def main(action):
     return result
 
 
-def advance():
-    qualified = main("seal")
+def sealed_inputs(stream_sha, operator_sha):
+    checked = main("check")
+    git(HERE.parents[1], "merge-base", "--is-ancestor", checked["revision"], "origin/account-updates")
+    pins = {}
+    for name, folder, digest, parent in (
+        ("stream", "stream-v2", stream_sha, STREAM),
+        ("operator", "input-operator-v3", operator_sha, OPERATOR),
+    ):
+        directory = STATE / folder
+        files = derive(directory, digest, {})
+        provenance = json.loads(files["SOURCE.json"][0])
+        need(provenance["quarter_core_parent"] == parent
+             and all(provenance[key] == value for key, value in checked.items() if key != "revision"),
+             "sealed checkpoint stage differs from the qualified input pair")
+        git(HERE.parents[1], "merge-base", "--is-ancestor", provenance["revision"], "origin/account-updates")
+        pins[name] = dict(path=str(directory / "deployment-seal-receipt.json"), sha256=digest)
+    need(provenance["stream"]["sha256"] == pins["stream"]["sha256"]
+         and provenance["stream"]["path"] == pins["stream"]["path"], "different sealed stream pairing")
+    return pins
+
+
+def advance(qualified):
     operator = Path(qualified["operator"]["path"]).with_name("thirtyeighth162_inputs.py")
     entry = ["/usr/bin/python3", "-IB", str(operator)]
     deadline = time.monotonic() + 9_000
@@ -155,17 +175,32 @@ def advance():
     def fleet():
         return max(RT.glob("root*/ROOT_COMPLETE_OPERATIONAL_FLEET.json"), key=lambda path: path.stat().st_mtime_ns)
 
+    def invoke(argv, timeout):
+        result = subprocess.run([*entry, *argv], capture_output=True, text=True, timeout=timeout)
+        print(result.stdout, end="", flush=True)
+        print(result.stderr, end="", file=sys.stderr, flush=True)
+        return result
+
+    def operation_lock_busy(result):
+        return bool(result.returncode and result.stderr.rstrip().endswith(
+            "BlockingIOError: [Errno 11] Resource temporarily unavailable"))
+
     def fitted(quote, *action):
         while time.monotonic() < deadline:
             previous = fleet()
-            fit = subprocess.run([*entry, quote], capture_output=True, text=True, timeout=290)
-            print(fit.stdout, end="", flush=True)
-            print(fit.stderr, end="", file=sys.stderr, flush=True)
+            fit = invoke((quote,), 290)
+            if operation_lock_busy(fit):
+                time.sleep(4)
+                continue
             if fit.returncode:
                 if "cadence needs its current accepted fleet" not in fit.stderr and fleet() == previous:
                     fit.check_returncode()
             elif json.loads(fit.stdout.strip().splitlines()[-1])["fits"]:
-                subprocess.run([*entry, *action], check=True, timeout=460)
+                result = invoke(action, 460)
+                if operation_lock_busy(result):
+                    time.sleep(4)
+                    continue
+                result.check_returncode()
                 return
             while time.monotonic() < deadline and fleet() == previous:
                 time.sleep(4)
@@ -179,11 +214,20 @@ def advance():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("preview", "prepare", "check", "seal", "advance"))
+    parser.add_argument("action", choices=("preview", "prepare", "check", "seal", "advance", "resume", "check-sealed"))
+    parser.add_argument("--stream-sha256")
+    parser.add_argument("--operator-sha256")
     args = parser.parse_args()
     need(os.geteuid() == 0 and __debug__, "use the checkpoint evidence owner")
     os.umask(0o077)
-    if args.action == "advance":
-        advance()
+    if args.action in ("resume", "check-sealed"):
+        need(args.stream_sha256 and args.operator_sha256, "use both exact existing deployment digests")
+        qualified = sealed_inputs(args.stream_sha256, args.operator_sha256)
+        if args.action == "resume":
+            advance(qualified)
+        else:
+            print(json.dumps(qualified, sort_keys=True), flush=True)
+    elif args.action == "advance":
+        advance(main("seal"))
     else:
         print(json.dumps(main(args.action), sort_keys=True), flush=True)
