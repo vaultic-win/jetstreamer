@@ -14,13 +14,17 @@ CHECKPOINTS = inputs.pin(inputs.BASE / "qualification-checkpoints.txt",
                          "ecdeba2bdf880297e1a9acef1dd3bc517353caba4fafdc4643611db2d31a442e")
 
 
-def profile():
-    bootstrap = inputs.BASE / "BOOTSTRAP_ACCEPTED.json"
+def profile_for_window(route, checkpoints, prefix_schema):
+    bootstrap = route.BASE / "BOOTSTRAP_ACCEPTED.json"
     info = bootstrap.lstat()
-    inputs.need((info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) == (0, 0, 0o400),
+    route.need((info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) == (0, 0, 0o400),
                 "different epoch 147 bootstrap receipt custody")
-    return profile_for(inputs, inputs.exact_file(bootstrap), CHECKPOINTS, inputs.BASE / "PREFIX_ACCEPTED.json",
-                       "horizon-147-third-hourly-independent-prefix-acceptance-v1")
+    return profile_for(route, route.exact_file(bootstrap), checkpoints, route.BASE / "PREFIX_ACCEPTED.json",
+                       prefix_schema)
+
+
+def profile():
+    return profile_for_window(inputs, CHECKPOINTS, "horizon-147-third-hourly-independent-prefix-acceptance-v1")
 
 
 if __name__ == "__main__":
