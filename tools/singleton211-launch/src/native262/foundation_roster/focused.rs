@@ -766,7 +766,7 @@ pub(super) const FEATURE_296: Focused = Focused {
     profile_sha: "975056b8b99b13a3d43c5b118e9f2a2ba45b2f46f1bcb9f074f0509f28d8620d",
 };
 
-pub(super) const SCOPES: [&Focused; 43] = [
+pub(super) const SCOPES: [&Focused; 44] = [
     &HOURLY_231,
     &EXTENSION_231,
     &RETRY_EXTENSION_231,
