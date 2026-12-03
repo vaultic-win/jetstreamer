@@ -80,6 +80,16 @@ def after_72029823_prefix(independent):
                   "23cd864cff84ca33c556e595f4a61c19afb85fdfad40e77d44317a0f1534d699")
 
 
+def after_72036831_prefix(independent):
+    from next166_enrollment import AFTER_72036831
+
+    need(independent, "the checkpoint after slot 72036831 requires the independent verifier")
+    return Prefix(verified_route(AFTER_72036831), AFTER_72036831.boot, AFTER_72036831.end,
+                  "horizon-control-166-72043593-prefix-independent-20261203-v1.service",
+                  independent, "--after-72036831",
+                  "4466896821333ce6c6e120aac021791baf87b4147e6635aae9690fe1d84b2c94")
+
+
 def qualified_reader():
     qualifier = read(READER)
     compiled = read(qualifier["source_build_evidence"][0])
@@ -294,17 +304,21 @@ if __name__ == "__main__":
     routes.add_argument("--verified-checkpoint", action="store_true")
     routes.add_argument("--after-verified-checkpoint", action="store_true")
     routes.add_argument("--after-72029823", action="store_true")
+    routes.add_argument("--after-72036831", action="store_true")
     parser.add_argument("--independent", action="store_true")
     parser.add_argument("mode", choices=("check", "launch", "scan", "accept"))
     parser.add_argument("attempt", type=Path, nargs="?")
     args = parser.parse_args()
     need(os.geteuid() == 0 and __debug__, "use the native verification owner")
-    need(not args.independent or args.verified_checkpoint or args.after_verified_checkpoint or args.after_72029823,
+    need(not args.independent or any((args.verified_checkpoint, args.after_verified_checkpoint,
+                                      args.after_72029823, args.after_72036831)),
          "independent verifier requires the bound checkpoint")
     os.umask(0o077)
     prefix = FOLLOWING_PREFIX
     if args.mode != "check":
-        if args.after_72029823:
+        if args.after_72036831:
+            prefix = after_72036831_prefix(args.independent)
+        elif args.after_72029823:
             prefix = after_72029823_prefix(args.independent)
         elif args.after_verified_checkpoint:
             prefix = after_verified_prefix(args.independent)
