@@ -83,8 +83,11 @@ def quote(scope_sha, held=False):
     """Read a fresh native fit from the active paired provider and writer."""
     _, admission, _ = exact_tools()
     provider, owner = deployed.current()
-    head = deployed.latest_fleet()
     enrolled(provider, owner, admission)
+    return native_price(scope_sha, provider, owner, deployed.latest_fleet(), held)
+
+
+def native_price(scope_sha, provider, owner, head, held=False):
     native = deployed.native_quote(provider)
     whole, disk = native["whole"], native["disk"]
     need(whole["package"] == provider and whole["writer"] == owner and whole["fleet"] == head,

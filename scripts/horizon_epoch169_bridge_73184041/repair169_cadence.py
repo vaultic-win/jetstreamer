@@ -93,3 +93,28 @@ def prior_fleet(fleet):
     return dict(view, actual_active_private_diagnostics=[actor for actor in active if actor != repair],
                 active_private_diagnostic_count=fleet["active_private_diagnostic_count"] - 1,
                 active_producer_count=fleet["active_producer_count"] - 1)
+
+
+def forecast(context, live, sample, prior):
+    from evidence import need, utc
+
+    previous = prior["after_status"]
+    age = round((context.now - utc(previous["sampled_at_utc"])).total_seconds() * 1000)
+    need(prior["authenticated_readback"] and previous["epoch"] == 169 and age >= 0
+         and sample["unit"] == UNIT and identity(sample) == identity(live),
+         "different short repair status owner or sample")
+    progress = sample.get("progress") if sample["transaction_replay_claimed"] else None
+    remaining = previous["estimated_remaining_millis"] - age
+    model = "Carry the current whole-epoch planning estimate through this repair phase."
+    if progress:
+        seconds = (73_439_999 - progress["slot"]) / 1.17 + 7_200
+        remaining = round(seconds * 1000)
+        model = "Observed repair slot, 1.17 slots per second planning baseline and two hours for verification and delivery."
+    elif remaining <= 0:
+        remaining = round(((73_439_999 - RANGE[0]) / 1.17 + 14_400) * 1000)
+        model = "Resume from the admitted repair start with a planning baseline and four hours for repair and delivery."
+    return dict(previous, sampled_at_utc=context.stamp,
+                elapsed_execution_millis=previous["elapsed_execution_millis"] + age,
+                phase="replay" if progress else "verification", estimated_remaining_millis=remaining), dict(
+        short_repair169_sample=sample, producer_invocation_id=sample.get("invocation"),
+        measured_canonical_progress=False, current_repair_owner="/root", estimate_model=model)
