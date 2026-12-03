@@ -184,7 +184,8 @@ def cadence_source(source, version):
     return source
 
 
-def derive_writer(owner, registration, revision):
+def derive_writer(owner, registration, revision, *, price_parent=None):
+    price_parent = price_parent or shared.current()[0]
     old = read(owner)
     inherited = read(old["ready"])
     parent = inherited["package"]
@@ -217,6 +218,13 @@ def derive_writer(owner, registration, revision):
         cut = once(cut, module_path, module_path +
                    "\n# The sealed cutovers import their retained predecessors."
                    "\nsys.setrecursionlimit(max(sys.getrecursionlimit(), 3000))")
+    audit, = (node for node in ast.parse(cut).body if isinstance(node, ast.Assign)
+              and any(isinstance(target, ast.Name) and target.id == "AUDIT_PROVIDER" for target in node.targets))
+    cut = once(cut, ast.get_source_segment(cut, audit), f"AUDIT_PROVIDER = {price_parent!r}")
+    price_files = {item["name"] for item in read(price_parent)["members"]}
+    if "verification170_roster.py" in price_files and '"verification170_roster.py"' not in cut:
+        marker = '"fifth162_capture_account.py")'
+        cut = once(cut, marker, '"fifth162_capture_account.py", "verification170_roster.py")')
     former = read(inherited["old_owner"])
     cut = once(cut, read(former["ready"])["package"]["sha256"], parent["sha256"])
     cut = once(cut, inherited["old_owner"]["sha256"], owner["sha256"])
@@ -228,7 +236,8 @@ def derive_writer(owner, registration, revision):
         anchor = repr(root.name) + ")"
         need(anchor in body.decode(), "missing incumbent writer ancestry in " + name)
         result[name] = body.replace(anchor.encode(), (repr(root.name) + ", " + repr(destination.name) + ")").encode()), mode
-    ledger = dict(source_commit=revision, preceding_writer=owner, preceding_package=parent, publication146=registration)
+    ledger = dict(source_commit=revision, preceding_writer=owner, preceding_package=parent,
+                  prior_shared_price=price_parent, publication146=registration)
     member(result, "SOURCE.json", json.dumps(ledger, sort_keys=True, indent=2) + "\n")
     return destination, result
 
@@ -247,7 +256,7 @@ def main():
         destination, files = derive_provider(parent, registration, args.revision)
     else:
         parent = providers[1]
-        destination, files = derive_writer(parent, registration, args.revision)
+        destination, files = derive_writer(parent, registration, args.revision, price_parent=providers[0])
     need(shared.current() == providers, "incumbent provider or writer moved during derivation")
     need(args.scratch.resolve() == args.scratch and args.scratch.is_relative_to(shared.PRIVATE)
          and not args.scratch.exists(), "use a new isolated HOME source directory")
