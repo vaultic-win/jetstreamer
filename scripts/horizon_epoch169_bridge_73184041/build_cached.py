@@ -31,6 +31,10 @@ CACHE_SOURCE_PATHS = (
     "jetstreamer-horizon",
     "historical-runtime/protocol-current",
     "historical-runtime/protocol-schema",
+    # The verifier example is a separate binary. The retained PoH target
+    # binds its included PoH source directly in source_binding.
+    ":(exclude)jetstreamer-horizon/examples/verify_archive.rs",
+    ":(exclude)jetstreamer-horizon/examples/verify_archive/poh.rs",
 )
 
 
@@ -89,13 +93,8 @@ def build(args):
     source = source_binding(commit, args.target)
     lock = json.loads((ROOT / HERE / "cache_inputs.json").read_bytes())
     require(lock["schema"] == "horizon-169-bridge-cache-inputs-v1", "unexpected cache lock")
-    cache_scope = CACHE_SOURCE_PATHS
-    if args.target in ("inspect_retained_bridge", "verify_retained_poh"):
-        # The two example sources are standalone binary inputs and are not linked by this inspector.
-        cache_scope += (":(exclude)jetstreamer-horizon/examples/verify_archive.rs",
-                        ":(exclude)jetstreamer-horizon/examples/verify_archive/poh.rs")
     subprocess.run(["git", "diff", "--quiet", lock["source_commit"], commit,
-                    "--", *cache_scope], cwd=ROOT, check=True)
+                    "--", *CACHE_SOURCE_PATHS], cwd=ROOT, check=True)
 
     cache = args.release_cache
     require(cache.is_absolute() and cache.resolve(strict=True) == cache,
@@ -133,13 +132,13 @@ def build(args):
     for name, relative in sorted(target["extern"].items()):
         command.extend(["--extern", f"{name}={cache / relative}"])
     root = RETAINED if args.target == "verify_retained_poh" else HERE
-    source_path = root / f"{args.target}.rs"
-    subprocess.run([*command, source_path, "-o", artifact], cwd=ROOT, check=True)
+    source_path = ROOT / root / f"{args.target}.rs"
+    subprocess.run([*command, source_path, "-o", artifact], cwd=out, check=True)
     artifacts = {artifact.name: digest(artifact)}
     if args.fixture:
         fixtures = out / f"{artifact.name}-tests"
         subprocess.run([*command, "--test", source_path, "-o", fixtures],
-                       cwd=ROOT, check=True)
+                       cwd=out, check=True)
         fixture_env = dict(os.environ, RUST_MIN_STACK=str(64 << 20))
         subprocess.run([fixtures, "--test-threads=1"], cwd=ROOT, env=fixture_env, check=True)
         artifacts[fixtures.name] = digest(fixtures)

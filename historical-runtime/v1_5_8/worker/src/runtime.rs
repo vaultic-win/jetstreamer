@@ -42,14 +42,24 @@ const MAX_AGE_CORRECTION_EPOCH: u64 = 14;
 // The separately compiled epoch-169 diagnostic replaces this ordinary
 // envelope with the original root or its registered hourly Bank, both ending
 // at the same trusted terminal checkpoint.
-#[cfg(all(
-    feature = "epoch169-v1-5-8-diagnostic",
-    feature = "epoch169-v1-5-8-bridge-73184041"
+#[cfg(any(
+    all(
+        feature = "epoch169-v1-5-8-diagnostic",
+        any(
+            feature = "epoch169-v1-5-8-bridge-73184041",
+            feature = "epoch169-v1-5-8-bridge-73231504"
+        )
+    ),
+    all(
+        feature = "epoch169-v1-5-8-bridge-73184041",
+        feature = "epoch169-v1-5-8-bridge-73231504"
+    )
 ))]
 compile_error!("epoch 169 bridge worker requires its own private build");
 #[cfg(not(any(
     feature = "epoch169-v1-5-8-diagnostic",
-    feature = "epoch169-v1-5-8-bridge-73184041"
+    feature = "epoch169-v1-5-8-bridge-73184041",
+    feature = "epoch169-v1-5-8-bridge-73231504"
 )))]
 const MIN_SUPPORTED_SNAPSHOT_SLOT: u64 = 66_527_778;
 #[cfg(feature = "epoch169-v1-5-8-diagnostic")]
@@ -62,15 +72,23 @@ const EPOCH169_HOURLY_ACCOUNTS_HASH: &str = "GDXFwepRMYKGWDv947uUN9cfoMpunPFDLJH
 const MIN_SUPPORTED_SNAPSHOT_SLOT: u64 = 73_184_041;
 #[cfg(feature = "epoch169-v1-5-8-bridge-73184041")]
 const EPOCH169_BRIDGE_ACCOUNTS_HASH: &str = "jTxf3pF1kACoTMCiL9UjZ97vmAa5RftohvVL6djGVbJ";
+#[cfg(feature = "epoch169-v1-5-8-bridge-73231504")]
+const MIN_SUPPORTED_SNAPSHOT_SLOT: u64 = 73_231_504;
+#[cfg(feature = "epoch169-v1-5-8-bridge-73231504")]
+const EPOCH169_BRIDGE_ACCOUNTS_HASH: &str = "4jiNtCChrz5ebNwEtFN1v3aqJLjKeFb51kYw6BXm97is";
 const MIN_SUPPORTED_ENTRY_SLOT: u64 = MIN_SUPPORTED_SNAPSHOT_SLOT + 1;
 #[cfg(not(any(
     feature = "epoch169-v1-5-8-diagnostic",
-    feature = "epoch169-v1-5-8-bridge-73184041"
+    feature = "epoch169-v1-5-8-bridge-73184041",
+    feature = "epoch169-v1-5-8-bridge-73231504"
 )))]
 const MAX_SUPPORTED_SLOT_EXCLUSIVE: u64 = 68_256_000;
 #[cfg(feature = "epoch169-v1-5-8-diagnostic")]
 const MAX_SUPPORTED_SLOT_EXCLUSIVE: u64 = 73_245_219;
-#[cfg(feature = "epoch169-v1-5-8-bridge-73184041")]
+#[cfg(any(
+    feature = "epoch169-v1-5-8-bridge-73184041",
+    feature = "epoch169-v1-5-8-bridge-73231504"
+))]
 const MAX_SUPPORTED_SLOT_EXCLUSIVE: u64 = 73_238_441;
 const POH_THREADS_ENV: &str = "JETSTREAMER_HISTORICAL_POH_THREADS";
 const ABSOLUTE_MAX_POH_THREADS: usize = 256;
@@ -132,7 +150,10 @@ impl RuntimeState {
                 validate_candidate_snapshot_slot(identity.0)?;
                 #[cfg(feature = "epoch169-v1-5-8-diagnostic")]
                 validate_epoch169_hourly_snapshot_hash(identity.0, &identity.1)?;
-                #[cfg(feature = "epoch169-v1-5-8-bridge-73184041")]
+                #[cfg(any(
+                    feature = "epoch169-v1-5-8-bridge-73184041",
+                    feature = "epoch169-v1-5-8-bridge-73231504"
+                ))]
                 validate_epoch169_bridge_snapshot_hash(&identity.1)?;
                 let loaded = snapshot::load_archive(
                     archive_path_ref,
@@ -735,7 +756,10 @@ fn validate_epoch169_hourly_snapshot_hash(slot: u64, hash: &Hash) -> Result<(), 
     Ok(())
 }
 
-#[cfg(feature = "epoch169-v1-5-8-bridge-73184041")]
+#[cfg(any(
+    feature = "epoch169-v1-5-8-bridge-73184041",
+    feature = "epoch169-v1-5-8-bridge-73231504"
+))]
 fn validate_epoch169_bridge_snapshot_hash(hash: &Hash) -> Result<(), String> {
     if hash.to_string() != EPOCH169_BRIDGE_ACCOUNTS_HASH {
         return Err("epoch 169 bridge requires its exact authenticated accounts hash".into());
@@ -751,7 +775,10 @@ fn validate_candidate_snapshot_slot(slot: u64) -> Result<(), String> {
             MIN_SUPPORTED_SNAPSHOT_SLOT, EPOCH169_HOURLY_BOOTSTRAP, slot
         ));
     }
-    #[cfg(feature = "epoch169-v1-5-8-bridge-73184041")]
+    #[cfg(any(
+        feature = "epoch169-v1-5-8-bridge-73184041",
+        feature = "epoch169-v1-5-8-bridge-73231504"
+    ))]
     if slot != MIN_SUPPORTED_SNAPSHOT_SLOT {
         return Err(format!(
             "epoch 169 bridge requires exact snapshot slot {}, got {}",
@@ -760,7 +787,8 @@ fn validate_candidate_snapshot_slot(slot: u64) -> Result<(), String> {
     }
     #[cfg(not(any(
         feature = "epoch169-v1-5-8-diagnostic",
-        feature = "epoch169-v1-5-8-bridge-73184041"
+        feature = "epoch169-v1-5-8-bridge-73184041",
+        feature = "epoch169-v1-5-8-bridge-73231504"
     )))]
     if slot < MIN_SUPPORTED_SNAPSHOT_SLOT || slot >= MAX_SUPPORTED_SLOT_EXCLUSIVE {
         return Err(format!(
@@ -1278,7 +1306,8 @@ mod tests {
     #[test]
     #[cfg(not(any(
         feature = "epoch169-v1-5-8-diagnostic",
-        feature = "epoch169-v1-5-8-bridge-73184041"
+        feature = "epoch169-v1-5-8-bridge-73184041",
+        feature = "epoch169-v1-5-8-bridge-73231504"
     )))]
     fn candidate_range_is_closed_at_both_ends() {
         assert!(validate_candidate_snapshot_slot(MIN_SUPPORTED_SNAPSHOT_SLOT).is_ok());
@@ -1326,6 +1355,23 @@ mod tests {
         assert!(validate_epoch169_bridge_snapshot_hash(&Hash::default()).is_err());
         assert!(validate_candidate_entry_slot(73_184_041).is_err());
         assert!(validate_candidate_entry_slot(73_184_042).is_ok());
+        assert!(validate_candidate_entry_slot(73_238_440).is_ok());
+        assert!(validate_candidate_entry_slot(73_238_441).is_err());
+    }
+
+    #[test]
+    #[cfg(feature = "epoch169-v1-5-8-bridge-73231504")]
+    fn epoch169_repair_bridge_is_bound_to_its_snapshot_and_exact_interval() {
+        assert!(validate_candidate_snapshot_slot(73_231_504).is_ok());
+        for &slot in &[73_184_041, 73_231_503, 73_231_505, 73_238_440] {
+            assert!(validate_candidate_snapshot_slot(slot).is_err());
+        }
+        let hash = EPOCH169_BRIDGE_ACCOUNTS_HASH.parse().unwrap();
+        assert!(validate_epoch169_bridge_snapshot_hash(&hash).is_ok());
+        let prior_hash = "jTxf3pF1kACoTMCiL9UjZ97vmAa5RftohvVL6djGVbJ".parse().unwrap();
+        assert!(validate_epoch169_bridge_snapshot_hash(&prior_hash).is_err());
+        assert!(validate_candidate_entry_slot(73_231_504).is_err());
+        assert!(validate_candidate_entry_slot(73_231_505).is_ok());
         assert!(validate_candidate_entry_slot(73_238_440).is_ok());
         assert!(validate_candidate_entry_slot(73_238_441).is_err());
     }
