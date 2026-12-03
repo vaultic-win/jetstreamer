@@ -106,6 +106,16 @@ def through_99834333_route(adapter):
     )
 
 
+def through_99841973_route(adapter):
+    return HourlyRoute(
+        replace(RETRY.scope, state=adapter.STATE, unit=adapter.UNIT, guard=adapter.GUARD,
+                profile_sha=adapter.PROFILE_SHA, preflight_sha=adapter.PREFLIGHT_SHA, cap=20 << 30),
+        adapter.ROOT, "--hourly231-99841973-quote", "epoch231-hourly-99841973-terminal-v1.service",
+        adapter.TERMINAL, adapter.TERMINAL_ACCEPTANCE, "monitor-hourly231-99841973-terminal", 66,
+        precreated_layout=True,
+    )
+
+
 def assert_hourly_drained(ops, route):
     scope = route.scope
     timer = scope.guard.removesuffix(".service") + ".timer"
@@ -163,7 +173,10 @@ def launch(kit, quote, remote, route=FIRST):
     test = ops.bound(FIXTURE)
     monitor = ops.checked_image(route.terminal)
     terminal_qualification = ops.bound(route.terminal_acceptance)
-    assert terminal_qualification["binary_sha256"] == route.terminal["sha256"]
+    if "binary" in terminal_qualification:
+        assert terminal_qualification["binary"] == route.terminal
+    else:
+        assert terminal_qualification["binary_sha256"] == route.terminal["sha256"]
     assert terminal_qualification["absent_launch_refused"] and terminal_qualification["tests_passed"] == route.terminal_tests
     assert test["guard_drained"] and test["fixture_replay"] is False
     assert preflight["profile"] == scope.profile and preflight["production_admission"] is False
@@ -346,6 +359,10 @@ if __name__ == "__main__":
     elif sys.argv[1] == "--run-through-99834333":
         import epoch231_99834333_cadence as through
         routes["--run-through-99834333"] = through_99834333_route(through)
+    elif sys.argv[1] == "--run-through-99841973":
+        sys.path.insert(0, str(CONTROL))
+        import epoch231_99841973_cadence as next231
+        routes["--run-through-99841973"] = through_99841973_route(next231)
     route = routes[sys.argv[1]]
     os.umask(0o077)
     kit = load_existing()
@@ -365,6 +382,15 @@ if __name__ == "__main__":
         installed = through.checked_release()
         assert_hourly_drained(kit.ops, following_route(prior))
         assert kit.ops.props(through.COMPARATOR, ["ActiveState", "Job", "MainPID", "ControlGroup"]) == {
+            "ActiveState": "inactive", "Job": "", "MainPID": "0", "ControlGroup": "",
+        }
+    elif sys.argv[1] == "--run-through-99841973":
+        import epoch231_99834333_cadence as predecessor
+        assert Path(next231.__file__).read_bytes() == git("show", f"origin/account-updates:{SOURCE / Path(next231.__file__).name}")
+        installed = next231.checked_release()
+        assert_hourly_drained(kit.ops, through_99834333_route(predecessor))
+        assert kit.ops.props("foundation-231-99834333-private-overlap-v1.service",
+                             ["ActiveState", "Job", "MainPID", "ControlGroup"]) == {
             "ActiveState": "inactive", "Job": "", "MainPID": "0", "ControlGroup": "",
         }
     elif route is TAIL:
