@@ -311,6 +311,11 @@ def derive_writer(owner, pin, revision, scope=FIRST):
     raw, mode = files[f"cutover{version}.py"]
     cutoff = re.sub(rf"(cutover|[vV])({version - 1}|{version})(?!\d)",
                     lambda match: match[1] + str(int(match[2]) + 1), raw.decode())
+    if scope == VERIFIED:
+        anchor = "sys.path.insert(0, str(Path(__file__).resolve().parent))"
+        cutoff = once(cutoff, anchor, anchor +
+                      "\n# The sealed cutovers import their retained predecessors."
+                      "\nsys.setrecursionlimit(max(sys.getrecursionlimit(), 3000))")
     former = prior.read(ready["old_owner"])
     cutoff = once(cutoff, prior.read(former["ready"])["package"]["sha256"], parent["sha256"])
     cutoff = once(cutoff, ready["old_owner"]["sha256"], owner["sha256"])
