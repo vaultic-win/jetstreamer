@@ -31,7 +31,8 @@ pub(super) const STATE: &str = "epoch146-exact-publication-20261202-v1";
     publication_epoch146_relink_v29,
     publication_epoch146_relink_v30,
     publication_epoch146_relink_v31,
-    publication_epoch146_relink_v32
+    publication_epoch146_relink_v32,
+    publication_epoch146_relink_v33
 )))]
 pub(super) const TOOLS: &str = "admission-tools-v6";
 #[cfg(publication_epoch146_relink_v7)]
@@ -89,6 +90,8 @@ pub(super) const TOOLS: &str = "admission-tools-v30";
 pub(super) const TOOLS: &str = "admission-tools-v31";
 #[cfg(publication_epoch146_relink_v32)]
 pub(super) const TOOLS: &str = "admission-tools-v32";
+#[cfg(publication_epoch146_relink_v33)]
+pub(super) const TOOLS: &str = "admission-tools-v33";
 
 #[cfg(any(
     publication_epoch146_relink_v7,
@@ -116,7 +119,8 @@ pub(super) const TOOLS: &str = "admission-tools-v32";
     publication_epoch146_relink_v29,
     publication_epoch146_relink_v30,
     publication_epoch146_relink_v31,
-    publication_epoch146_relink_v32
+    publication_epoch146_relink_v32,
+    publication_epoch146_relink_v33
 ))]
 #[path = "relink146.rs"]
 mod relink;
@@ -146,7 +150,8 @@ mod relink;
     publication_epoch146_relink_v29,
     publication_epoch146_relink_v30,
     publication_epoch146_relink_v31,
-    publication_epoch146_relink_v32
+    publication_epoch146_relink_v32,
+    publication_epoch146_relink_v33
 ))]
 use relink::UPLOADER_SOURCE;
 #[cfg(any(
@@ -175,7 +180,8 @@ use relink::UPLOADER_SOURCE;
     publication_epoch146_relink_v29,
     publication_epoch146_relink_v30,
     publication_epoch146_relink_v31,
-    publication_epoch146_relink_v32
+    publication_epoch146_relink_v32,
+    publication_epoch146_relink_v33
 ))]
 pub(super) use relink::replacement_uploader;
 pub(super) const UNIT: &str = "horizon-retained-publish-146-20261202-v1.service";
@@ -219,7 +225,8 @@ const TERMINAL: &str = "epoch146-full-local-admission-20261126-v1/FULL146_STATUS
     publication_epoch146_relink_v29,
     publication_epoch146_relink_v30,
     publication_epoch146_relink_v31,
-    publication_epoch146_relink_v32
+    publication_epoch146_relink_v32,
+    publication_epoch146_relink_v33
 )))]
 const UPLOADER_SHA: &str = "ab1a5a8736a207f273a3fe4274fdb185b4ef4e65aa22212b0a1ab8cfc31a6518";
 #[cfg(not(any(
@@ -248,7 +255,8 @@ const UPLOADER_SHA: &str = "ab1a5a8736a207f273a3fe4274fdb185b4ef4e65aa22212b0a1a
     publication_epoch146_relink_v29,
     publication_epoch146_relink_v30,
     publication_epoch146_relink_v31,
-    publication_epoch146_relink_v32
+    publication_epoch146_relink_v32,
+    publication_epoch146_relink_v33
 )))]
 const UPLOADER_SEAL: &str = "75590297f9afc56be122cb42930994807b5ffd3f7bfabd09f10cb3e5cdd551b1";
 #[cfg(not(any(
@@ -277,7 +285,8 @@ const UPLOADER_SEAL: &str = "75590297f9afc56be122cb42930994807b5ffd3f7bfabd09f10
     publication_epoch146_relink_v29,
     publication_epoch146_relink_v30,
     publication_epoch146_relink_v31,
-    publication_epoch146_relink_v32
+    publication_epoch146_relink_v32,
+    publication_epoch146_relink_v33
 )))]
 const RESULT: &str = "7cffd6bcf90e5f748805555be603f527d47827f3440ea9381abd5797127f27c4";
 #[cfg(not(any(
@@ -306,7 +315,8 @@ const RESULT: &str = "7cffd6bcf90e5f748805555be603f527d47827f3440ea9381abd579712
     publication_epoch146_relink_v29,
     publication_epoch146_relink_v30,
     publication_epoch146_relink_v31,
-    publication_epoch146_relink_v32
+    publication_epoch146_relink_v32,
+    publication_epoch146_relink_v33
 )))]
 const UPLOADER_SOURCE: &str = "b6f0be7994a93c49606cecb3ac63fafa536d488d";
 const READER_SOURCE: &str = "35844779b046c2287edc90c0f60a72b2704d1573";
@@ -341,7 +351,8 @@ fn success(v: &Value) -> bool {
     publication_epoch146_relink_v29,
     publication_epoch146_relink_v30,
     publication_epoch146_relink_v31,
-    publication_epoch146_relink_v32
+    publication_epoch146_relink_v32,
+    publication_epoch146_relink_v33
 )))]
 pub(super) fn replacement_uploader() -> Result<Bound> {
     let directory = root().join("uploader-v6");
