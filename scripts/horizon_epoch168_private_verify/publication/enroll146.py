@@ -212,6 +212,11 @@ def derive_writer(owner, registration, revision):
     cut, mode = files[f"cutover{version}.py"]
     cut = re.sub(rf"(cutover|[vV])({version-1}|{version})(?!\d)",
                  lambda match: match[1] + str(int(match[2])+1), cut.decode())
+    if "sys.setrecursionlimit(" not in cut:
+        module_path = "sys.path.insert(0, str(Path(__file__).resolve().parent))"
+        cut = once(cut, module_path, module_path +
+                   "\n# The sealed cutovers import their retained predecessors."
+                   "\nsys.setrecursionlimit(max(sys.getrecursionlimit(), 3000))")
     former = read(inherited["old_owner"])
     cut = once(cut, read(former["ready"])["package"]["sha256"], parent["sha256"])
     cut = once(cut, inherited["old_owner"]["sha256"], owner["sha256"])
