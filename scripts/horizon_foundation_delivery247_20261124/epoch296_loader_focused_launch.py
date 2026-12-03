@@ -662,7 +662,10 @@ def current_fit(kit, roster, root, scope, *, held=False):
     assert 0 <= time.time() - roster["recorded_unix_seconds"] <= 90
     assert roster[f"focused_{scope.epoch}_quote"]["preflight"] == scope.preflight and fit["fits"]
     assert fit["candidate_disk_bytes"] == scope.cap + scope.receipts
-    control_ram = epoch266_overlap.CONTROL_RAM if scope.epoch == 266 else (256 << 20)
+    if scope.epoch == 231:
+        control_ram = ops.bound(scope.profile)["control_memory_bytes"]
+    else:
+        control_ram = epoch266_overlap.CONTROL_RAM if scope.epoch == 266 else (256 << 20)
     assert fit["candidate_total_memory_bytes"] == scope.ram + (1 << 30) + control_ram
     if scope.epoch == 266:
         suffix = fit["protected_226_suffix_state"]

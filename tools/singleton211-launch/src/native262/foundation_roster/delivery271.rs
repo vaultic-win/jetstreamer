@@ -309,7 +309,10 @@ pub(super) fn preflight(n: &mut Native) -> Result<Bound> {
                     "/var/lib/jetstreamer/horizon263-ordinary-delivery-cadence-v1/acceptance.json",
                     "foundation-epoch263-ordinary-delivery-cadence-v1")?
                 || retained229_cycle_matches(command)?
-                || retained258_cycle_matches(command)?),
+                || retained258_cycle_matches(command)?
+                || cycle_matches(command, "cycle-epoch231-99819190-v1.py",
+                    "/var/lib/jetstreamer/horizon231-hourly-99819190-fleet-release-v1/acceptance.json",
+                    "foundation-epoch231-99819190-fleet-release-v1")?),
         "epoch 271 delivery needs its installed fleet observer cadence"
     );
     ssh_agent(n)?;
