@@ -41,6 +41,30 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
                                   "producer": self.producer}]}
         self.expected = [{"epoch": 271, "eta": "2026-11-30T15:19:11+00:00"}]
 
+    def test_epoch_229_keeps_its_estimate_between_verifier_and_replay(self):
+        full = self.seal("full-poh.json", {
+            "schema": "foundation-epoch229-fourth-repair-private-full-poh-v1",
+            "epoch": 229, "positions": 31_530, "publication_authorized": False,
+        })
+        with patch.object(DASHBOARD, "VERIFY_229_STATE", self.root), \
+                patch.object(DASHBOARD.subprocess, "check_output", return_value=(
+                    f"Id={DASHBOARD.VERIFY_229_UNIT}\nInvocationID=\nMainPID=0\n"
+                    "ActiveState=inactive\nSubState=dead\nExecStart=\n")):
+            waiting = DASHBOARD.checkpoint_229_verification(None)
+            self.assertEqual(waiting["work"], "Checkpoint overlap verification")
+            self.assertEqual(waiting["state"], "Stalled")
+            self.seal("verification.json", {
+                "full_poh": full, "overlap_positions": 23_673, "publication_authorized": False,
+            })
+            finished = DASHBOARD.checkpoint_229_verification(None)
+            self.assertEqual(finished["work"], "Checkpoint handoff")
+            self.assertFalse(finished["executing_replay"])
+            for row in (waiting, finished):
+                html = RENDERER.lane_card(row, self.sample)
+                self.assertIn("Archive ETA", html)
+                self.assertIn("≈", html)
+                self.assertNotIn("Unmeasured", html)
+
     def seal(self, name, data):
         raw = json.dumps(data).encode()
         path = self.root / name

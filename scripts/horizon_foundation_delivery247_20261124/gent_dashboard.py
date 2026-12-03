@@ -38,6 +38,12 @@ VERIFY_227_FOLLOWING_STATE = Path("/var/lib/jetstreamer/horizon227-checkpoint-98
 VERIFY_227_FOLLOWING_UNIT = "foundation-227-98118328-checkpoint-verification-v1.service"
 VERIFY_227_EXTENSION_STATE = Path("/var/lib/jetstreamer/horizon227-checkpoint-98125998-private-verification-v1")
 VERIFY_227_EXTENSION_UNIT = "foundation-227-98125998-checkpoint-verification-v1.service"
+VERIFY_229_STATE = Path("/var/lib/jetstreamer/horizon229-98970796-fourth-repair-private-verification-v1")
+VERIFY_229_UNIT = "epoch229-98970796-fourth-repair-overlap-v1.service"
+VERIFY_229_PRIOR = {
+    "path": "/var/lib/jetstreamer/horizon229-98962939-second-repair-private-verification-v1/verification.json",
+    "sha256": "592690ffb8f8f7bd010339b3455da3958c48fc8cad2f0417ff573eeaf0a05d86",
+}
 VERIFY_231_STATE = Path("/var/lib/jetstreamer/horizon231-hourly-99819190-overlap-production-v1")
 VERIFY_231_TERMINAL = Path("/var/lib/jetstreamer/horizon231-hourly-99819190-runtime-v1/terminal.json")
 VERIFY_231_RETRY_TERMINAL = Path("/var/lib/jetstreamer/horizon231-hourly-99819190-runtime-v2/terminal.json")
@@ -1092,6 +1098,116 @@ def pending_overlap_handoff(fleet):
     return None
 
 
+def checkpoint_229_verification(eta):
+    full_path = VERIFY_229_STATE / "full-poh.json"
+    if not full_path.is_file():
+        return None
+    full_raw = full_path.read_bytes()
+    full = json.loads(full_raw)
+    first, last = 98_939_267, 98_970_796
+    if (full.get("schema"), full.get("epoch"), full.get("positions"), full.get("publication_authorized")) != (
+            "foundation-epoch229-fourth-repair-private-full-poh-v1", 229, last - first + 1, False):
+        return None
+    pending = {"epoch": 229, "work": "Checkpoint overlap verification", "state": "Stalled",
+               "slot": last, "executing_replay": False, "eta": eta, "checkpoint_poh_slots": full["positions"],
+               "overlap_positions": 23_673, "attention": "Awaiting a live retained-overlap counter",
+               "epoch_progress": {"checkpoint_based": True}}
+    completion_path = VERIFY_229_STATE / "verification.json"
+    if completion_path.is_file():
+        completion = read(completion_path)
+        if (completion.get("full_poh") == {"path": str(full_path), "sha256": sha(full_raw)}
+                and completion.get("overlap_positions") == pending["overlap_positions"]
+                and completion.get("publication_authorized") is False):
+            pending.update(work="Checkpoint handoff",
+                           attention="All 23,673 overlap positions verified. Awaiting the next guarded replay.")
+            pending["epoch_progress"]["verification"] = {"completed": full["positions"], "total": 432_000}
+            return pending
+
+    def current_owner():
+        keys = "Id,InvocationID,MainPID,ActiveState,SubState,ExecStart"
+        raw = subprocess.check_output(["/usr/bin/systemctl", "show", VERIFY_229_UNIT, "-p", keys],
+                                      text=True, timeout=5)
+        return dict(line.split("=", 1) for line in raw.splitlines())
+
+    owner = current_owner()
+    invocation = owner["InvocationID"]
+    if ((owner["Id"], owner["ActiveState"], owner["SubState"]) != (VERIFY_229_UNIT, "activating", "start")
+            or not re.fullmatch(r"[0-9a-f]{32}", invocation) or int(owner["MainPID"]) <= 0):
+        return pending
+    admission_path = VERIFY_229_STATE / invocation / "admission.json"
+    if not admission_path.is_file():
+        return pending
+    admission = read(admission_path)
+    ready = full["ready"]
+    if (admission.get("schema") != "foundation-epoch229-fourth-repair-verification-admission-v1"
+            or admission.get("invocation_id") != invocation or admission.get("stage") != "overlap"
+            or admission.get("ready") != ready or admission.get("publication_authorized") is not False):
+        return pending
+    argv = [admission["reader"]["path"], "compare-229-98970796-fourth-repair-overlap",
+            ready["terminal"]["sha256"], ready["boundary"]["sha256"]]
+    command = b"\0".join(map(os.fsencode, argv)) + b"\0"
+    prior = bound(VERIFY_229_PRIOR)
+    archives = []
+    for archive in (ready["archive"], prior["archive"]):
+        path = Path(archive["path"])
+        info = path.lstat()
+        if path.resolve() != path or not path.is_file() or info.st_uid != 0 or info.st_mode & 0o222:
+            return pending
+        archives.append({"identity": {"device": info.st_dev, "inode": info.st_ino, "bytes": info.st_size,
+                                      "mtime_ns": info.st_mtime_ns, "ctime_ns": info.st_ctime_ns}})
+    if tuple(archives[0]["identity"][key] for key in ("device", "inode", "bytes", "ctime_ns")) != tuple(
+            ready[key] for key in ("archive_device", "archive_inode", "archive_bytes", "archive_ctime_ns")):
+        return pending
+    process = Path("/proc") / owner["MainPID"]
+
+    def child_sample():
+        sample = {}
+        for pid in (process / "task" / process.name / "children").read_text().split():
+            child = process.parent / pid
+            try:
+                fields = (child / "stat").read_text().rsplit(")", 1)[1].split()
+                if (fields[1] == process.name and (child / "cmdline").read_bytes() == command
+                        and Path(argv[0]).samefile(child / "exe")):
+                    cursors = tuple(overlap_cursor(child, (archive,)) for archive in archives)
+                    sample[(pid, fields[19])] = cursors, int(fields[11]) + int(fields[12])
+            except FileNotFoundError:
+                continue
+        return sample
+
+    started = run_start(owner)
+    total = sum(archive["identity"]["bytes"] for archive in archives)
+    if started is not None:
+        pending.update(started_at=started.isoformat(), phase_started_at=started.isoformat(),
+                       phase_expected_seconds=1440, total_bytes=total)
+    before = child_sample()
+    if not before:
+        return pending
+    time.sleep(2)
+    after = child_sample()
+    common = before.keys() & after.keys()
+    if len(common) != 1 or current_owner() != owner:
+        return pending
+    key, = common
+    old_cursors, old_cpu = before[key]
+    cursors, cpu = after[key]
+    done = sum(cursors) if None not in cursors else None
+    advanced = sum(max(0, now - old) for old, now in zip(old_cursors, cursors)
+                   if old is not None and now is not None)
+    cpu_delta = max(0, cpu - old_cpu)
+    row = verification_lane(229, pending["work"], last, done, total, advanced or cpu_delta,
+                            {"owner": owner}, datetime.now(UTC), eta)
+    for name in ("phase_started_at", "phase_expected_seconds", "checkpoint_poh_slots", "overlap_positions", "epoch_progress"):
+        if name in pending:
+            row[name] = pending[name]
+    if advanced:
+        row.update(verification_delta_unit="read_bytes", attention=f"Archive read cursors advanced {advanced:,} bytes.")
+    elif cpu_delta:
+        seconds = cpu_delta / os.sysconf("SC_CLK_TCK")
+        row.update(verification_delta_unit="cpu_ticks",
+                   attention=f"The overlap verifier used {seconds:.2f} CPU seconds. Coverage is estimated.")
+    return row
+
+
 def overlap_231_progress(launch, process, argv, archives):
     command = b"\0".join(map(os.fsencode, argv)) + b"\0"
     if (process / "cmdline").read_bytes() != command or not Path(argv[0]).samefile(process / "exe"):
@@ -1361,6 +1477,13 @@ def lane_rows(fleet, observer, sample, forecasts):
         try:
             lane = live_checkpoint_227_verification(etas.get(227))
         except (OSError, subprocess.SubprocessError, ValueError):
+            lane = None
+        if lane is not None:
+            rows.append(lane)
+    if not any(lane["epoch"] == 229 for lane in rows):
+        try:
+            lane = checkpoint_229_verification(etas.get(229))
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError):
             lane = None
         if lane is not None:
             rows.append(lane)
