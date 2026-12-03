@@ -34,14 +34,15 @@ class Checkpoint:
     account: str
     owner_seal: str
     enrollment: str
+    date: str = "20261202"
 
     @property
     def state(self):
-        return prior.RUNTIME / f"epoch166-from-{self.boot}-20261202-v1"
+        return prior.RUNTIME / f"epoch166-from-{self.boot}-{self.date}-v1"
 
     @property
     def unit(self):
-        return f"horizon-qualify-166-from-{self.boot}-20261202-v1.service"
+        return f"horizon-qualify-166-from-{self.boot}-{self.date}-v1.service"
 
     @property
     def field(self):
@@ -55,6 +56,8 @@ class Checkpoint:
 FIRST = Checkpoint(72_004_310, 72_010_490, MEMBER, ACCOUNT, OWNER_SEAL, "successor")
 FOLLOWING = Checkpoint(72_010_490, 72_016_542, "following166_runtime.py", "epoch166_following_accounting",
                        "99e0f420c35ab92294053566d8efb1c85a723006bf42b0c6fa9dffa9ec093707", "following")
+VERIFIED = Checkpoint(72_016_542, 72_022_913, "verified166_runtime.py", "epoch166_next_checkpoint_accounting",
+                      "179571ea44cba5266493da9103e5d50f3f16423c1810046676212d64d008d146", "verified", "20261203")
 
 
 def operator(scope=FIRST):
@@ -81,7 +84,7 @@ def runtime(pin, scope=FIRST):
         (prior.ACCOUNT, scope.account),
         (prior.UNIT, scope.unit),
         (prior.GUARD, scope.unit.replace("-qualify-", "-guard-")),
-        (prior.RUN.name, f"bounded-from-{scope.boot}-20261202-v1"),
+        (prior.RUN.name, f"bounded-from-{scope.boot}-{scope.date}-v1"),
         (str(prior.ALIAS), f"/run/horizon-166-from-{scope.boot}-v1"),
         ("--qualification-end-slot=72004310", f"--qualification-end-slot={scope.end}"),
         ("Run the private write-capture replay through slot 72,004,310.",
@@ -92,10 +95,11 @@ def runtime(pin, scope=FIRST):
         source = once(source, old, new)
     source = once(source, "OLD_UNITS = (", f"OLD_UNITS = (\n    {prior.UNIT!r},\n"
                   f"    {prior.GUARD!r},\n    {prior.TIMER!r},")
-    if scope == FOLLOWING:
-        guard = FIRST.unit.replace("-qualify-", "-guard-")
+    predecessors = (FIRST, FOLLOWING) if scope == VERIFIED else (FIRST,) if scope == FOLLOWING else ()
+    for predecessor in predecessors:
+        guard = predecessor.unit.replace("-qualify-", "-guard-")
         timer = guard.removesuffix(".service") + ".timer"
-        source = once(source, "OLD_UNITS = (", f"OLD_UNITS = (\n    {FIRST.unit!r},\n    {guard!r},\n    {timer!r},")
+        source = once(source, "OLD_UNITS = (", f"OLD_UNITS = (\n    {predecessor.unit!r},\n    {guard!r},\n    {timer!r},")
     for name in ("ROOT_PIN", "INPUT_PIN", "RETRY11_PIN", "WORKER_SHA"):
         line = next(line for line in source.splitlines(keepends=True)
                     if line.startswith(name + " = "))
@@ -111,7 +115,11 @@ def derive_provider(parent, pin, revision, scope=FIRST):
     target = root.with_name(f"issued-price-v{version + 1}")
     source = capture.package(parent)
     original = {name: raw for name, (raw, _) in source.items() if name.endswith(".py")}
-    previous = FIRST.member if scope == FOLLOWING else capture.ADAPTER
+    previous, before, after = {
+        FIRST: (capture.ADAPTER, "capture_before", "successor166_before"),
+        FOLLOWING: (FIRST.member, "successor166_before", "following166_before"),
+        VERIFIED: (FOLLOWING.member, "following166_before", "verified166_before"),
+    }[scope]
     need(previous in original and scope.member not in original, "different checkpoint capacity parent")
     files = {name: (raw.replace(bytes(root), bytes(target)) if name.endswith(".py") else raw, mode)
              for name, (raw, mode) in source.items() if name != "SHA256SUMS"}
@@ -125,14 +133,24 @@ def derive_provider(parent, pin, revision, scope=FIRST):
     raw, mode = files["capacity.py"]
     files["capacity.py"] = once(raw.decode(), repr(previous) + ",", repr(previous) +
                                ", " + repr(scope.member) + ",").encode(), mode
-    before, after = (("successor166_before", "following166_before") if scope == FOLLOWING
-                     else ("capture_before", "successor166_before"))
     extend("capacity.py", f'    {before} = {old}["observe"]()', f'    {after} = {new}["observe"]()')
     extend("capacity.py", f'    whole = {old}["account"](whole, {before})',
            f'    whole = {new}["account"](whole, {after})')
     extend("physical170_price.py", f'    {old}["physical"](auxiliaries, lanes)',
            f'    {new}["physical"](auxiliaries, lanes)')
-    if scope == FOLLOWING:
+    if scope == VERIFIED:
+        extend("successor_price.py", '        expected.add(next_owner166["unit"]["Id"])', f'''    verified166 = {new}
+    verified_owner = verified166["observe"]()
+    if verified166["live"](verified_owner):
+        need(not following166["live"](next_owner166) and not successor166["live"](owner166)
+             and verified_owner["unit"]["Id"] not in expected, "duplicate epoch 166 checkpoint")
+        expected.add(verified_owner["unit"]["Id"])''')
+        extend("after_stop.py", '        capture_units = {next_owner166["unit"]["Id"]}', f'''    verified166 = {new}
+    verified_owner = verified166["observe"]()
+    if verified166["live"](verified_owner):
+        core.need(not capture_units, "multiple epoch 166 checkpoints are running")
+        capture_units = {{verified_owner["unit"]["Id"]}}''')
+    elif scope == FOLLOWING:
         extend("successor_price.py", '        expected.add(owner166["unit"]["Id"])', f'''    following166 = {new}
     next_owner166 = following166["observe"]()
     if following166["live"](next_owner166):
@@ -243,7 +261,22 @@ def derive_writer(owner, pin, revision, scope=FIRST):
         nonlocal cycle
         cycle = once(cycle, marker, marker + f"\n    if FAILED166_VERSION >= {successor}:\n" + extra)
 
-    if scope == FOLLOWING:
+    if scope == VERIFIED:
+        anchor = "    import following166_runtime as following166"
+        cycle = once(cycle, anchor, anchor + f"\nif FAILED166_VERSION >= {successor}:\n    import verified166_runtime as verified166")
+        add("            native_owners = dict(native_owners, following166=c.following166)", '''        c.verified166 = verified166.observe(head)
+        if verified166.live(c.verified166):
+            need(166 not in c.new_rows and not capture166.live(c.capture166) and not next166.live(c.next166)
+                 and not following166.live(c.following166)
+                 and not any(row["unit"]["Id"] == verified166.UNIT for row in native_owners.values()),
+                 "duplicate epoch 166 checkpoint")
+            native_owners = dict(native_owners, verified166=c.verified166)''')
+        add('             "private epoch 166 continuation changed during observation")',
+            '''        need(verified166.identity(c.verified166) == verified166.identity(verified166.observe(c.fleet_ref)),
+             "private epoch 166 verified checkpoint changed during observation")''')
+        add("        cap[following166.FIELD] = c.following166", "        cap[verified166.FIELD] = c.verified166")
+        add("        following166.install(fleet, c.following166)", "        verified166.install(fleet, c.verified166)")
+    elif scope == FOLLOWING:
         anchor = "    import next166_runtime as next166"
         cycle = once(cycle, anchor, anchor + f"\nif FAILED166_VERSION >= {successor}:\n    import following166_runtime as following166")
         add("            native_owners = dict(native_owners, next166=c.next166)", '''        c.following166 = following166.observe(head)
@@ -303,8 +336,8 @@ def derive_writer(owner, pin, revision, scope=FIRST):
 
 
 def admission_inputs(pair, ready, head, fleet, pin, route):
-    scope = FOLLOWING if route.UNIT == FOLLOWING.unit else FIRST
-    need(route.UNIT == scope.unit, "unexpected epoch 166 admission route")
+    scope = next((candidate for candidate in (FIRST, FOLLOWING, VERIFIED) if route.UNIT == candidate.unit), None)
+    need(scope is not None, "unexpected epoch 166 admission route")
     provider, _ = pair
     writer_member = prior.selected(ready["package"], scope.member)
     provider_member = prior.selected(provider, scope.member)
