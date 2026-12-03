@@ -170,6 +170,8 @@ from the same filesystem observation. Publish the document rendered from the ser
   start, use the planned duration or estimate it from comparable runs or the 72-hour epoch
   baseline. The default allocates 10% of that duration to verification, apportioned by admitted
   slots for a bounded check or by the four ordinary delivery checks for a full archive.
+  For a generic verification phase with an observed start and unknown scope, use an
+  epoch-wide timing estimate and label that scope assumption.
   Use current verification substage counters
   and credit completed checks even during a handoff with no live counter. Limit time-based
   estimates to less than completion within the measured or admitted scope.
@@ -177,9 +179,11 @@ from the same filesystem observation. Publish the document rendered from the ser
   delivery it gives equal provisional weight to the local archive byte check, local PoH
   and decode checks, authenticated R2 readback, and public playback. Use that fallback
   for a stage only when its prerequisites are evidenced in the delivery route.
-  Keep measured counters visible in their actual units. The renderer's rough ETA
-  extrapolates recorded occupancy when enough progress is visible and otherwise uses a
-  72-hour planning baseline. These defaults are estimates for the Gent display. Update them
+  Keep measured counters visible in their actual units. Extrapolate from occupancy only
+  when it covers the full lane history and epoch progress is calibrated. A recent interval's
+  runtime can account for only a small part of the visible epoch progress. Use a comparable
+  full-epoch duration or the 72-hour planning baseline when that history is incomplete.
+  These defaults are estimates for the Gent display. Update them
   from comparable evidence when available and keep canonical landing and active replay counts
   based on verified records.
   Calibrate on comparable completed epochs. For each one, measure successful generation/replay

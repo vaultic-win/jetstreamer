@@ -714,6 +714,36 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         no_start = RENDERER.lane_card(lane | {"phase_started_at": None}, self.sample)
         self.assertIn("<span>Verification</span><span>≈0%</span>", no_start)
 
+    def test_generic_verification_estimates_progress_even_without_scope(self):
+        lane = {"epoch": 229, "work": "Verification", "state": "Progressing",
+                "slot": None, "verification_delta": None,
+                "phase_started_at": (self.sample - timedelta(minutes=30)).isoformat(),
+                "phase_expected_seconds": 3600}
+        html = RENDERER.lane_card(lane, self.sample)
+        self.assertIn("<span>Verification</span><span>≈50%</span>", html)
+        self.assertIn("assuming an epoch-wide check", html)
+        self.assertIn('class="state stalled">Stalled', html)
+
+    def test_phase_start_without_timing_plan_estimates_replay_progress(self):
+        first = 229 * 432_000
+        lane = {"epoch": 229, "work": "Interval replay", "slot": None,
+                "progress_first": first + 216_000, "progress_last": first + 259_199,
+                "started_at": (self.sample - timedelta(hours=12)).isoformat(),
+                "phase_started_at": (self.sample - timedelta(hours=1)).isoformat()}
+        slot, basis = RENDERER.estimated_replay_position(lane, self.sample)
+        self.assertEqual(slot, first + 216_000 - 1 + 6_666)
+        self.assertIn("72-hour epoch planning baseline", basis)
+
+    def test_partial_lane_time_cannot_price_progress_from_earlier_intervals(self):
+        first = 229 * 432_000
+        lane = {"epoch": 229, "work": "Interval replay", "state": "Progressing",
+                "slot": first + 215_999, "slot_delta": 50,
+                "lane_occupied_seconds": 1200, "lane_occupied_partial": True,
+                "epoch_progress": {"typical_total_seconds": 86_400}}
+        landing, basis = RENDERER.lane_eta(lane, self.sample)
+        self.assertEqual(landing, self.sample + timedelta(seconds=47_520))
+        self.assertIn("Estimated from comparable runs", basis)
+
     def test_pending_lane_replaces_elapsed_estimates_in_card_and_forecast(self):
         expired = "2026-11-30T14:00:00Z"
         lane = {"epoch": 229, "work": "Checkpoint handoff", "state": "Stalled",

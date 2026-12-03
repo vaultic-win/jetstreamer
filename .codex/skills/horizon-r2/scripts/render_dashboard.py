@@ -201,13 +201,14 @@ def estimated_replay_position(lane, sample):
         if (elapsed := timed_phase_fraction(lane, sample)) is not None:
             slot = first - 1 + int(elapsed * positions)
             return slot, "Estimated within the admitted bounds from the observed replay start and planned duration"
-        if lane.get("started_at") and not lane.get("phase_expected_seconds"):
+        started = lane.get("phase_started_at") or lane.get("started_at")
+        if started:
             baseline = (lane.get("epoch_progress") or {}).get("typical_total_seconds")
             comparable = type(baseline) is int and baseline > 0
             if not comparable:
                 baseline = PLANNING_SECONDS_PER_EPOCH
             cutoff = phase_cutoff(lane, sample)
-            seconds = max(0, int((cutoff - stamp(lane["started_at"])).total_seconds()))
+            seconds = max(0, int((cutoff - stamp(started)).total_seconds()))
             done = min(99 * positions // 100, seconds * 432_000 * 10 // (9 * baseline))
             source = "comparable epoch duration" if comparable else "72-hour epoch planning baseline"
             return first - 1 + done, f"Estimated within the admitted bounds from run time and the {source}"
@@ -281,13 +282,15 @@ def estimate_phase(lane, name, sample):
         if lane.get("work") in ("Verification", "Checkpoint PoH verification",
                                 "Checkpoint overlap verification", "Archive overlap verification"):
             positions = lane.get("overlap_positions", lane.get("total_slots"))
-            if type(positions) is int and 0 < positions <= 432_000:
-                scope = Fraction(positions, 432_000)
+            known_scope = type(positions) is int and 0 < positions <= 432_000
+            if known_scope or lane["work"] == "Verification":
+                scope = Fraction(positions, 432_000) if known_scope else Fraction(1)
                 fallback_duration = max(1, math.ceil(baseline * scope / 10))
                 if (elapsed := timed_phase_fraction(lane, sample, fallback_duration)) is not None:
                     duration_basis = "planned duration" if phase_plan(lane) else timing_basis
+                    scope_basis = "within the admitted scope" if known_scope else "assuming an epoch-wide check"
                     return (elapsed * scope,
-                            f"Verification estimated within the admitted scope from its observed start and {duration_basis}")
+                            f"Verification estimated {scope_basis} from its observed start and {duration_basis}")
     return Fraction(0), f"Zero credit assumed for {name} without coverage evidence"
 
 
@@ -417,9 +420,10 @@ def lane_eta(lane, sample, forecast=None):
     fraction, _ = overall_progress(lane, sample)
     age = lane.get("lane_occupied_seconds")
     baseline = (lane.get("epoch_progress") or {}).get("typical_total_seconds")
-    if type(age) is int and age > 0 and fraction >= Fraction(1, 20):
+    if (lane.get("lane_occupied_partial") is False and measured_phases(lane)
+            and type(age) is int and age > 0 and fraction >= Fraction(1, 20)):
         remaining = age * (1 - fraction) / fraction
-        basis = "Extrapolated from recorded lane time and estimated epoch progress"
+        basis = "Extrapolated from complete lane time and calibrated epoch progress"
     elif type(baseline) is int and baseline > 0:
         remaining = baseline * (1 - fraction)
         basis = "Estimated from comparable runs and estimated epoch progress"
