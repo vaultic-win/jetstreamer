@@ -109,7 +109,8 @@ def manager(root,argv):
         write(Path(cfg['active']),dict(schema=cfg['schema'],old=old,new=actor,producer_mutations=False,
               ready={'path':str(ready),'sha256':hashlib.sha256(ready.read_bytes()).hexdigest()}))
         return
-    need(len(argv)>=2 and argv[:2]==['show',UNIT],'unexpected private management call')
+    need(len(argv)>=2 and argv[0]=='show' and UNIT in (argv[1],argv[-1]),
+         'unexpected private management call')
     real=subprocess.check_output([str(root/'real-systemctl'),*argv],text=True)
     if (root/'reload').exists():
         real=real.replace(old['program'],program)
@@ -134,7 +135,8 @@ def scanner_evidence(audits):
     return scanner, accepted
 
 
-def exercise(staging,proposal,pre,old_dir,new_dir,operation_lock,head,*,cutover_timeout=75):
+def exercise(staging,proposal,pre,old_dir,new_dir,operation_lock,head,*,cutover_timeout=75,
+             after_cutover=None):
     need(type(cutover_timeout) is int and 75 <= cutover_timeout <= 300,
          'invalid isolated cutover timeout')
     need(not os.path.samefile('/proc/self/ns/mnt','/proc/1/ns/mnt'),'fixture needs private mounts')
@@ -165,7 +167,11 @@ def exercise(staging,proposal,pre,old_dir,new_dir,operation_lock,head,*,cutover_
     raw_name=shlex.quote(str(raw))
     control=' '.join(map(shlex.quote,[sys.executable,'-IB',str(THIS),'manager',str(root)]))
     stub=root/'systemctl'
-    stub.write_text('#!/bin/sh\ncase "$1:$2" in\n'
+    stub.write_text('#!/bin/sh\n'
+                    +'if [ "$1" = show ]; then\n'
+                    +'  for last do :; done\n'
+                    +'  if [ "$last" = '+shlex.quote(UNIT)+' ]; then exec '+control+' "$@"; fi\n'
+                    +'fi\ncase "$1:$2" in\n'
                     +'  daemon-reload:|restart:'+UNIT+'|show:'+UNIT+') exec '+control+' "$@" ;;\n'
                     +'  show:*|list-units:*|list-timers:*|is-active:*|list-jobs:*|cat:*|status:*) exec '+raw_name+' "$@" ;;\n'
                     +'  *) exit 83 ;;\nesac\n')
@@ -217,6 +223,8 @@ def exercise(staging,proposal,pre,old_dir,new_dir,operation_lock,head,*,cutover_
                     simulated_manager_actions=['daemon-reload','restart'],production_lock_transferred=False)
         if accepted_scan:
             result['accepted_167_scan'] = accepted_scan
+        if after_cutover is not None:
+            result['after_cutover'] = after_cutover(result)
     finally:
         for label in ('old-pid','new-pid'):
             p=root/label
