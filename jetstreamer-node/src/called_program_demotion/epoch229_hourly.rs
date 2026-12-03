@@ -43,7 +43,9 @@ pub(super) const BOOT_WRITE_VERSION: u64 = 114_679_923_454;
 pub(super) const TERMINAL_ACCOUNTS: &str = "8DCd6h35NwJKhbAMuXSWAHMNHRPEcgLo2LSoUtECS6oT";
 #[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
 pub(super) const RUN_ROOT: &str = if cfg!(feature = "epoch229-hourly-window-98978468-retained-qualification") {
-    if cfg!(feature = "epoch229-hourly-window-98978468-bank98971814-qualification") {
+    if cfg!(feature = "epoch229-hourly-window-98978468-bank98972164-qualification") {
+        "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-98978468-bank98972164-v1"
+    } else if cfg!(feature = "epoch229-hourly-window-98978468-bank98971814-qualification") {
         "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-98978468-bank98971814-v1"
     } else {
         "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-98978468-retained-v1"
@@ -230,6 +232,21 @@ pub(super) const THIRD_REPAIR_VOTE_WIRE: &[u8] =
 pub(super) const THIRD_REPAIR_VOTE_ENTRY: usize = 181;
 #[cfg(feature = "epoch229-hourly-window-98978468-bank98971814-qualification")]
 pub(super) const THIRD_REPAIR_VOTE_INDEX: usize = 225;
+#[cfg(feature = "epoch229-hourly-window-98978468-bank98972164-qualification")]
+pub(crate) const FOURTH_REPAIR_PARENT_SLOT: u64 = 98_972_164;
+#[cfg(feature = "epoch229-hourly-window-98978468-bank98972164-qualification")]
+pub(super) const FOURTH_REPAIR_PRIOR_BANK: &str = "3Nns9uyuqJVkkfWR6xYVmq4kkMFwGzGofdqjZ5kYoHrm";
+#[cfg(feature = "epoch229-hourly-window-98978468-bank98972164-qualification")]
+pub(super) const FOURTH_REPAIR_PARENT_BANK: &str = "8SpdvE8QJqkHhq89NR4muJNUdetV9nFdX795QKhwVP19";
+#[cfg(feature = "epoch229-hourly-window-98978468-bank98972164-qualification")]
+pub(super) const FOURTH_REPAIR_PARENT_POH: &str = "Gg3rs95WUgaMf6bYMVYcsx1BgQ91oijCSdCvhfKvZnVH";
+#[cfg(feature = "epoch229-hourly-window-98978468-bank98972164-qualification")]
+pub(super) const FOURTH_REPAIR_VOTE_WIRE: &[u8] =
+    include_bytes!("../../../historical-runtime/fixtures/epoch229-98972165-tx133.bin");
+#[cfg(feature = "epoch229-hourly-window-98978468-bank98972164-qualification")]
+pub(super) const FOURTH_REPAIR_VOTE_ENTRY: usize = 101;
+#[cfg(feature = "epoch229-hourly-window-98978468-bank98972164-qualification")]
+pub(super) const FOURTH_REPAIR_VOTE_INDEX: usize = 133;
 pub(super) const EPOCH_ARGS: [&str; 2] = ["229", "229-229"];
 pub(crate) const CAPABILITY_ARG: &str = "--epoch229-hourly-transaction-demotion-capability";
 pub(super) const CAPABILITY_SCHEMA: &str =
