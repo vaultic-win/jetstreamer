@@ -1,0 +1,180 @@
+//! Select only the sealed output of epoch 146's exact, independently booked relink.
+use super::*;
+
+pub(crate) const UPLOADER_SOURCE: &str = "a066c5f204534410ab3ac9d4ce702e8a4ca2bf1a";
+const RECIPE: &str =
+    "/home/sol/.jetstreamer-private/anza-146-uploader-current-relink-20261203-v10.1MpnMqUb";
+const PLAN_SHA: &str = "44603b2dcb30ba4c738dd45f866ceb7de7e04460dff24ba6ed4ac7e22b6192a6";
+const LINK_UNIT: &str = "horizon-control-archive146-relink-20261203-v6.service";
+const TESTS: [&str; 2] = [
+    "current_reader::tests::",
+    "fleet::focused_foundation::tests::",
+];
+
+fn hex_id(value: &str, length: usize) -> bool {
+    value.len() == length
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn result_pin(qualified: &Value) -> Result<Bound> {
+    let output = Path::new(RECIPE).join("output");
+    let uploader = &qualified["results"]["jetstreamer-r2"];
+    let original = fixed(output.join("jetstreamer-r2"), string(uploader, "sha256")?);
+    ensure!(
+        qualified["schema"] == "horizon-146-uploader-relink-result-v1"
+            && qualified["source"] == UPLOADER_SOURCE
+            && qualified["plan"]["path"] == json!(Path::new(RECIPE).join("RESUME_PLAN.json"))
+            && qualified["plan"]["sha256"] == PLAN_SHA
+            && qualified["production_started"] == false
+            && qualified["publication_authorized"] == false
+            && qualified["recorded_unix_seconds"]
+                .as_u64()
+                .is_some_and(|v| v > 0)
+            && uploader["path"] == json!(original.path)
+            && custody::is_digest(&original.sha256)
+            && num(uploader, "bytes")? > 0
+            && qualified["focused_tests"]
+                .as_object()
+                .is_some_and(|fields| fields.len() == TESTS.len())
+            && TESTS
+                .iter()
+                .all(|key| qualified["focused_tests"][*key]
+                    .as_str()
+                    .is_some_and(|log| log.lines().any(|line| {
+                        line.starts_with("test result: ok. ")
+                            && line.contains(" passed; 0 failed")
+                            && !line.starts_with("test result: ok. 0 passed")
+                    }))),
+        "different exact epoch 146 relink result"
+    );
+    Ok(original)
+}
+
+fn successful_relink(exit: &Value, result_sha: &str, qualified: &Value) -> Result<()> {
+    let event = &exit["pid1"];
+    let started = &exit["pid1_start"];
+    let invocation = string(exit, "invocation")?;
+    let boot = string(exit, "boot")?;
+    let micros = |row: &Value| -> Result<u64> { Ok(string(row, "__REALTIME_TIMESTAMP")?.parse()?) };
+    let began = micros(started)?;
+    let ended = micros(event)?;
+    let result_second = num(qualified, "recorded_unix_seconds")?;
+    ensure!(
+        exit["schema"] == "horizon-146-uploader-relink-terminal-v1"
+            && exit["unit"] == LINK_UNIT
+            && exit["exit"] == 0
+            && exit["producer_drained"] == true
+            && exit["publication_authorized"] == false
+            && hex_id(invocation, 32)
+            && hex_id(boot, 32)
+            && exit["plan"] == qualified["plan"]
+            && exit["result"]["path"] == json!(Path::new(RECIPE).join("output/LINK_RESULT.json"))
+            && exit["result"]["sha256"] == result_sha
+            && began < ended
+            && began / 1_000_000 <= result_second
+            && result_second <= ended / 1_000_000
+            && started["MESSAGE_ID"] == "39f53479d3a045ac8e11786248231fbf"
+            && event["MESSAGE_ID"] == "7ad2d189f7e94e70a38c781354912448"
+            && [started, event].iter().all(|row| row["UNIT"] == LINK_UNIT
+                && row["_PID"] == "1"
+                && row["_UID"] == "0"
+                && row["_BOOT_ID"] == boot
+                && row["INVOCATION_ID"] == invocation
+                && row["__CURSOR"]
+                    .as_str()
+                    .is_some_and(|value| !value.is_empty())),
+        "epoch 146 requires its exact successful relink and drained invocation"
+    );
+    Ok(())
+}
+
+fn sealed_member(seal: &Value, directory: &Path, name: &str, mode: &str) -> Result<Bound> {
+    let mut matching = seal["members"]
+        .as_array()
+        .context("missing uploader package members")?
+        .iter()
+        .filter(|row| row["name"] == name);
+    let member = matching
+        .next()
+        .with_context(|| format!("missing uploader member {name}"))?;
+    ensure!(
+        matching.next().is_none() && member["mode"] == mode,
+        "different uploader member {name}"
+    );
+    let path = directory.join(name);
+    let pin = bound(&path)?;
+    ensure!(
+        pin.sha256 == string(member, "sha256")?
+            && fs::metadata(path)?.len() == num(member, "bytes")?,
+        "uploader member does not match its seal: {name}"
+    );
+    Ok(pin)
+}
+
+pub(crate) fn replacement_uploader() -> Result<Bound> {
+    let directory = root().join("uploader-v7");
+    let seal = bound(&directory.join("deployment-seal-receipt.json"))?.json()?;
+    ensure!(
+        seal["destination"] == json!(directory) && seal["publication_authorized"] == false,
+        "different uploader v7 deployment"
+    );
+    let plan = sealed_member(&seal, &directory, "RESUME_PLAN.json", "0444")?;
+    ensure!(plan.sha256 == PLAN_SHA, "different sealed relink plan");
+    let result = sealed_member(&seal, &directory, "LINK_RESULT.json", "0444")?;
+    let exit = sealed_member(&seal, &directory, "UPLOADER_RETRY_EXIT.json", "0444")?;
+    let qualified = result.json()?;
+    let original = result_pin(&qualified)?;
+    successful_relink(&exit.json()?, &result.sha256, &qualified)?;
+    let uploader = sealed_member(&seal, &directory, "jetstreamer-r2", "0555")?;
+    ensure!(
+        uploader.sha256 == original.sha256
+            && fs::metadata(&uploader.path)?.len()
+                == num(&qualified["results"]["jetstreamer-r2"], "bytes")?,
+        "sealed executable differs from the terminal relink result"
+    );
+    uploader.binary()?;
+    Ok(uploader)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exact_link_unit_and_result_are_required() -> Result<()> {
+        let recipe = Path::new(RECIPE);
+        let plan = json!({"path":recipe.join("RESUME_PLAN.json"),"sha256":PLAN_SHA});
+        let invocation = "a".repeat(32);
+        let boot = "b".repeat(32);
+        let result_sha = "c".repeat(64);
+        let event = |message, micros| {
+            json!({
+                "MESSAGE_ID":message,"_PID":"1","_UID":"0","_BOOT_ID":boot,
+                "INVOCATION_ID":invocation,"UNIT":LINK_UNIT,"__CURSOR":"cursor",
+                "__REALTIME_TIMESTAMP":micros
+            })
+        };
+        let mut qualified = json!({
+            "schema":"horizon-146-uploader-relink-result-v1","source":UPLOADER_SOURCE,"plan":plan,
+            "publication_authorized":false,"production_started":false,"recorded_unix_seconds":100,
+            "results":{"jetstreamer-r2":{"path":recipe.join("output/jetstreamer-r2"),"sha256":"d".repeat(64),"bytes":512}},
+            "focused_tests":{(TESTS[0]):"test result: ok. 1 passed; 0 failed",(TESTS[1]):"test result: ok. 1 passed; 0 failed"},
+        });
+        let mut terminal = json!({
+            "schema":"horizon-146-uploader-relink-terminal-v1","unit":LINK_UNIT,"exit":0,
+            "producer_drained":true,"publication_authorized":false,"invocation":invocation,"boot":boot,
+            "pid1":event("7ad2d189f7e94e70a38c781354912448","102000000"),
+            "pid1_start":event("39f53479d3a045ac8e11786248231fbf","99000000"),
+            "plan":plan, "result":{"path":recipe.join("output/LINK_RESULT.json"),"sha256":result_sha}
+        });
+        result_pin(&qualified)?;
+        successful_relink(&terminal, &result_sha, &qualified)?;
+        terminal["pid1"]["INVOCATION_ID"] = json!("f".repeat(32));
+        assert!(successful_relink(&terminal, &result_sha, &qualified).is_err());
+        qualified["plan"]["sha256"] = json!("f".repeat(64));
+        assert!(result_pin(&qualified).is_err());
+        Ok(())
+    }
+}
