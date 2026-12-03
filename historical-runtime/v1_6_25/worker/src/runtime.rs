@@ -96,6 +96,7 @@ const EPOCH227_EXTENSION_END_EXCLUSIVE: u64 = 98_103_493;
 const EPOCH227_NEXT_END_EXCLUSIVE: u64 = 98_111_186;
 const EPOCH227_FOLLOWING_END_EXCLUSIVE: u64 = 98_118_329;
 const EPOCH227_98125998_END_EXCLUSIVE: u64 = 98_125_999;
+const EPOCH227_98133478_END_EXCLUSIVE: u64 = 98_133_479;
 const EPOCH227_QUALIFICATION_END_EXCLUSIVE: u64 = 98_496_000;
 #[cfg(any(
     all(
@@ -124,6 +125,16 @@ const EPOCH227_QUALIFICATION_END_EXCLUSIVE: u64 = 98_496_000;
             feature = "epoch227-v1-6-25-checkpoint-98103492",
             feature = "epoch227-v1-6-25-checkpoint-98111185",
             feature = "epoch227-v1-6-25-checkpoint-98118328"
+        )
+    ),
+    all(
+        feature = "epoch227-v1-6-25-checkpoint-98133478",
+        any(
+            feature = "epoch227-v1-6-25-checkpoint-98095759",
+            feature = "epoch227-v1-6-25-checkpoint-98103492",
+            feature = "epoch227-v1-6-25-checkpoint-98111185",
+            feature = "epoch227-v1-6-25-checkpoint-98118328",
+            feature = "epoch227-v1-6-25-checkpoint-98125998"
         )
     )
 ))]
@@ -1157,6 +1168,8 @@ fn effective_max_supported_entry_slot_exclusive() -> u64 {
         EPOCH227_FOLLOWING_END_EXCLUSIVE
     } else if cfg!(feature = "epoch227-v1-6-25-checkpoint-98125998") {
         EPOCH227_98125998_END_EXCLUSIVE
+    } else if cfg!(feature = "epoch227-v1-6-25-checkpoint-98133478") {
+        EPOCH227_98133478_END_EXCLUSIVE
     } else if cfg!(feature = "epoch227-v1-6-25-qualification") {
         EPOCH227_QUALIFICATION_END_EXCLUSIVE
     } else if cfg!(feature = "epoch223-fee-load-warmup-diagnostic") {
@@ -2224,6 +2237,8 @@ mod tests {
                 98_118_329
             } else if cfg!(feature = "epoch227-v1-6-25-checkpoint-98125998") {
                 98_125_999
+            } else if cfg!(feature = "epoch227-v1-6-25-checkpoint-98133478") {
+                98_133_479
             } else if cfg!(feature = "epoch227-v1-6-25-qualification") {
                 EPOCH227_QUALIFICATION_END_EXCLUSIVE
             } else if cfg!(feature = "epoch223-fee-load-warmup-diagnostic") {
@@ -2277,6 +2292,14 @@ mod tests {
         assert!(validate_candidate_entry_slot(98_118_329).is_ok());
         assert!(validate_candidate_entry_slot(98_125_998).is_ok());
         assert!(validate_candidate_entry_slot(98_125_999).is_err());
+    }
+
+    #[cfg(feature = "epoch227-v1-6-25-checkpoint-98133478")]
+    #[test]
+    fn epoch227_98133478_window_accepts_only_through_its_pinned_end() {
+        assert!(validate_candidate_entry_slot(98_125_999).is_ok());
+        assert!(validate_candidate_entry_slot(98_133_478).is_ok());
+        assert!(validate_candidate_entry_slot(98_133_479).is_err());
     }
 
     #[cfg(any(
