@@ -842,14 +842,18 @@ def extraction_candidate_progress(process, output_path):
     if first is None:
         return None
     started = time.monotonic()
-    time.sleep(1)
-    current = extraction_candidate_cursor(process, output_path)
-    elapsed = time.monotonic() - started
-    if current is None or current[0] != first[0] or current[1] <= first[1]:
+    for _ in range(4):
+        time.sleep(1)
+        current = extraction_candidate_cursor(process, output_path)
+        if current is None or current[0] != first[0] or current[1] < first[1]:
+            return None
+        if current[1] > first[1]:
+            break
+    else:
         return None
     done, total = current[1], current[0][3]
     delta = done - first[1]
-    return done, total, delta, elapsed * (total - done) / delta
+    return done, total, delta, (time.monotonic() - started) * (total - done) / delta
 
 
 def live_271_extraction():
