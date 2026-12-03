@@ -41,6 +41,16 @@ pub(super) const EXTENSION: Window = Window {
     capture_ms: 18_120_000,
 };
 
+pub(super) const EXTENSION_RETRY: Window = Window {
+    state: "/var/lib/jetstreamer/horizon231-hourly-99819190-runtime-v2",
+    unit: "horizon-qualify-checkpoint-continuation-231-99819190-v2.service",
+    node: "/var/lib/jetstreamer/horizon231-hourly-99819190-runtime-assets-v2/jetstreamer-node",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99819190-v2",
+    guard: "horizon-231-hourly-99819190-protective-v2.service",
+    timer: "horizon-231-hourly-99819190-protective-v2.timer",
+    ..EXTENSION
+};
+
 pub(super) const EXIT_SCHEMA: &str = "foundation-epoch231-hourly-pid1-exit-v1";
 const FIRST: u64 = 99_803_090;
 const BOOTSTRAP_HASH: &str = "42P5KSaezAgfvTUMtuFUiEtjpsmagMA2UbWoWJPAKCqr";

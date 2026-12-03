@@ -562,6 +562,10 @@ fn main() -> Result<()> {
             terminal::monitor_hourly231_extension(digest)?
         }
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
+        [command, digest] if command == "monitor-hourly231-extension-retry-terminal" => {
+            terminal::monitor_hourly231_extension_retry(digest)?
+        }
+        #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command] if command == "qualify-hourly231-overlap-source" => {
             terminal::qualify_hourly231_overlap_source()?
         }

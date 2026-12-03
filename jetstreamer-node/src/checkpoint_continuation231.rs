@@ -58,7 +58,11 @@ const HOURLY_CHECKPOINT: HourlyCheckpoint = if HOURLY_EXTENSION {
         accounts: "HmMpm2TNCpLUJBD2gxLMtV3mqpVmxz6cxUiXGBMbX8kN",
         blockhash: "CntvUHEeZxcCPaWVgx2zj6WjNjnVyzBRkC1evfpFcmwQ",
         source: "c844ac9ccf088b2e8f3cac26317c7de238ba1940db9f1f12687f364cd51f6b33",
-        root: "checkpoint-continuation-231-99819190-v1",
+        root: if cfg!(feature = "epoch231-hourly-extension-retry") {
+            "checkpoint-continuation-231-99819190-v2"
+        } else {
+            "checkpoint-continuation-231-99819190-v1"
+        },
     }
 } else {
     HourlyCheckpoint {

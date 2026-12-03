@@ -817,6 +817,10 @@ pub(super) fn monitor_hourly231_extension(launch_sha: &str) -> Result<Value> {
     hourly231::monitor(&hourly231::EXTENSION, launch_sha)
 }
 
+pub(super) fn monitor_hourly231_extension_retry(launch_sha: &str) -> Result<Value> {
+    hourly231::monitor(&hourly231::EXTENSION_RETRY, launch_sha)
+}
+
 pub(super) fn qualify_hourly231_overlap_source() -> Result<Value> {
     hourly231::qualify_overlap_source()
 }
