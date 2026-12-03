@@ -123,8 +123,8 @@ def derive(parent, scope, seed):
     anchor, = re.finditer(r"^OPERATOR = dict\([^\n]+\n[^\n]+\)$", room, re.M)
     room = one(room, anchor[0], f"OPERATOR = {operator!r}")
     line = '    writes = c["named_writes"](whole)\n'
-    if enrollment.VERIFICATION_WRITES not in room:
-        room = one(room, line, line + enrollment.VERIFICATION_WRITES)
+    if enrollment.previous.VERIFICATION_WRITES not in room:
+        room = one(room, line, line + enrollment.previous.VERIFICATION_WRITES)
     room = one(room, "    return dict(fits=free", f'''    seed = c["read"]({seed!r})
     need(seed["revision"] == {cargo.REVISION!r} and seed["lock_sha256"] == {cargo.LOCK_SHA!r}
          and 0 < seed["seed"]["physical_bytes"] <= {cargo.CAP}, "unpriced independent Cargo seed")
