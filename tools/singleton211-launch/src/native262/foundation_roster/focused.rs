@@ -9,7 +9,7 @@ pub(super) struct Focused {
     pub scratch_cap: u64,
     pub receipt_disk: u64,
     pub producer_memory: u64,
-    root: &'static str,
+    pub(super) root: &'static str,
     first: u64,
     pub(super) last: u64,
     kind: &'static str,

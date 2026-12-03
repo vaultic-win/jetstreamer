@@ -103,9 +103,17 @@ fn growing_archive(root: &Path, directory: &Path, name: &OsStr) -> bool {
         || root == Path::new(capitalization271::CODEC_RETRY_ROOT))
         && directory == Path::new("./output")
         && name == OsStr::new("epoch-271-with-verification-tail.jet");
+    // These bounded replays write their sealed output paths in place. Retain
+    // only the exclusive physical ranges present across the allocation scans.
+    let checkpoint = directory == Path::new("./output")
+        && ((root == Path::new(checkpoint227::EXTENSION.run_root)
+            && name == OsStr::new("epoch-227-through-98125998.jet"))
+            || (root == Path::new(FOLLOWING_231.root)
+                && name == OsStr::new("epoch-231-slots-99803090-99826585.jet")));
     layered_prefix
         || assembled
         || tail_retry
+        || checkpoint
         || (directory.file_name() == Some(OsStr::new("archives"))
             && name
                 .to_str()
@@ -395,7 +403,10 @@ pub(super) fn measure(n: &Native, guards: &BTreeMap<u64, Value>, device: u64) ->
 
 #[cfg(test)]
 mod tests {
-    use super::{EXTRACT_226_ROOT, assembly226, capitalization271, common_ranges, growing_archive};
+    use super::{
+        EXTRACT_226_ROOT, FOLLOWING_231, assembly226, capitalization271, checkpoint227, common_ranges,
+        growing_archive,
+    };
     use std::{ffi::OsStr, path::Path};
 
     #[test]
@@ -404,6 +415,22 @@ mod tests {
             common_ranges(&[(64, 16), (0, 32)], vec![(32, 16), (56, 16), (8, 8)]),
             vec![(8, 8), (64, 8)]
         );
+    }
+
+    #[test]
+    fn recognizes_only_the_enrolled_checkpoint_output_paths() {
+        for (root, archive) in [
+            (checkpoint227::EXTENSION.run_root, "epoch-227-through-98125998.jet"),
+            (FOLLOWING_231.root, "epoch-231-slots-99803090-99826585.jet"),
+        ] {
+            let root = Path::new(root);
+            let output = Path::new("./output");
+            let name = OsStr::new(archive);
+            assert!(growing_archive(root, output, name));
+            assert!(!growing_archive(Path::new("/tmp"), output, name));
+            assert!(!growing_archive(root, Path::new("./other/output"), name));
+            assert!(!growing_archive(root, output, OsStr::new("epoch-227.jet")));
+        }
     }
 
     #[test]
