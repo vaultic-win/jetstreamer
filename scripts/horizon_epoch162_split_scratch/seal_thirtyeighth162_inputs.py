@@ -181,34 +181,33 @@ def advance(qualified):
         print(result.stderr, end="", file=sys.stderr, flush=True)
         return result
 
-    def operation_lock_busy(result):
-        return bool(result.returncode and result.stderr.rstrip().endswith(
-            "BlockingIOError: [Errno 11] Resource temporarily unavailable"))
-
-    def fitted(quote, *action):
+    def funded_action(*action):
+        deferred = {
+            "ValueError: the funded terminal read would overbook the fleet or cross its next sample",
+            "ValueError: bootstrap restore does not fit the current fleet",
+            "ValueError: terminal run lost its cadence window",
+            "ValueError: bootstrap lost its cadence window",
+        }
         while time.monotonic() < deadline:
             previous = fleet()
-            fit = invoke((quote,), 290)
-            if operation_lock_busy(fit):
+            result = invoke(action, 460)
+            if result.returncode == 0:
+                return
+            lines = result.stderr.rstrip().splitlines()
+            last_line = lines[-1] if lines else ""
+            if last_line == "BlockingIOError: [Errno 11] Resource temporarily unavailable":
                 time.sleep(4)
                 continue
-            if fit.returncode:
-                if "cadence needs its current accepted fleet" not in fit.stderr and fleet() == previous:
-                    fit.check_returncode()
-            elif json.loads(fit.stdout.strip().splitlines()[-1])["fits"]:
-                result = invoke(action, 460)
-                if operation_lock_busy(result):
-                    time.sleep(4)
-                    continue
+            if last_line not in deferred and "cadence needs its current accepted fleet" not in last_line:
                 result.check_returncode()
-                return
             while time.monotonic() < deadline and fleet() == previous:
                 time.sleep(4)
         raise TimeoutError("no accepted fleet window for epoch 162 " + action[0])
 
-    fitted("quote-terminal", "stream", "--stream-seal", qualified["stream"]["sha256"])
+    # Each funded action computes and consumes its own fresh quote under one lock.
+    funded_action("stream", "--stream-seal", qualified["stream"]["sha256"])
     subprocess.run([*entry, "verify"], check=True)
-    fitted("quote-bootstrap", "restore")
+    funded_action("restore")
     subprocess.run([*entry, "bind"], check=True)
 
 
