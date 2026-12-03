@@ -85,8 +85,11 @@ const AFTER_FIRST_REPAIR: u8 = AFTER_THIRD_PREDECESSOR
 const BEFORE_SECOND_REPAIR_PARENT: u8 = AFTER_FIRST_REPAIR + 1;
 #[cfg(feature = "epoch229-hourly-window-98970796-bank98966282-qualification")]
 const BEFORE_SECOND_REPAIR_VOTE: u8 = BEFORE_SECOND_REPAIR_PARENT + 1;
-const BEFORE_TERMINAL: u8 = AFTER_FIRST_REPAIR
+const AFTER_REPAIRS: u8 = AFTER_FIRST_REPAIR
     + 3 * cfg!(feature = "epoch229-hourly-window-98970796-bank98966282-qualification") as u8;
+
+const NEXT_229: bool = cfg!(feature = "epoch229-hourly-window-98978468-retained-qualification");
+const BEFORE_TERMINAL: u8 = AFTER_REPAIRS + NEXT_229 as u8;
 
 fn ledger_dir(root: &Path) -> std::path::PathBuf {
     root.join(if HOURLY_229 { "ledger" } else { "output" })
@@ -428,8 +431,17 @@ pub(crate) fn expectations(
             return Err("epoch 229 requires its third verified predecessor checkpoint".into());
         }
     }
+    #[cfg(feature = "epoch229-hourly-window-98978468-retained-qualification")]
+    {
+        let predecessor = BankHashExpectation::LegacyAccountsHash(
+            FOURTH_PREDECESSOR_ACCOUNTS.parse().map_err(|error| format!("{error}"))?,
+        );
+        if expected.get(&FOURTH_PREDECESSOR_SLOT) != Some(&predecessor) {
+            return Err("epoch 229 requires its fourth verified predecessor checkpoint".into());
+        }
+    }
     let root_count = root_count + usize::from(RETAINED_229) + usize::from(EXTENDED_229)
-        + usize::from(FOLLOWING_229);
+        + usize::from(FOLLOWING_229) + usize::from(NEXT_229);
     if (plan.bootstrap_slot, plan.end_inclusive) != (BOOTSTRAP, END)
         || crate::snapshot_path_expectation(snapshot, bootstrap)? != (BOOTSTRAP, boot)
         || expected.len() != root_count
@@ -686,6 +698,21 @@ impl Verification {
                     ));
                 }
                 self.advance(BEFORE_SECOND_REPAIR_PARENT, BEFORE_SECOND_REPAIR_VOTE)?;
+            }
+            #[cfg(feature = "epoch229-hourly-window-98978468-retained-qualification")]
+            FOURTH_PREDECESSOR_SLOT => {
+                if !checkpoint.slot_complete
+                    || bank.to_string() != FOURTH_PREDECESSOR_BANK
+                    || accounts.to_string() != FOURTH_PREDECESSOR_ACCOUNTS
+                    || Hash::new_from_array(checkpoint.last_blockhash).to_string() != FOURTH_PREDECESSOR_POH
+                    || checkpoint.capitalization != FOURTH_PREDECESSOR_CAPITALIZATION
+                    || checkpoint.transaction_count != FOURTH_PREDECESSOR_TRANSACTIONS
+                    || checkpoint.tick_height != FOURTH_PREDECESSOR_TICK_HEIGHT
+                    || checkpoint.next_write_version != FOURTH_PREDECESSOR_WRITE_VERSION
+                {
+                    return Err("epoch 229 retained replay differs from its fourth verified predecessor".into());
+                }
+                self.advance(AFTER_REPAIRS, BEFORE_TERMINAL)?;
             }
             END => {
                 #[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
@@ -1090,6 +1117,20 @@ mod tests {
             assert!(gate.checkpoint(&checkpoint).is_err());
             gate.outcomes(&entry, &signed_vote).unwrap();
             checkpoint.accounts_hash = raw(THIRD_PREDECESSOR_ACCOUNTS);
+        }
+        #[cfg(feature = "epoch229-hourly-window-98978468-retained-qualification")]
+        {
+            checkpoint.slot = FOURTH_PREDECESSOR_SLOT;
+            assert!(gate.checkpoint(&checkpoint).is_err());
+            checkpoint.accounts_hash = raw(FOURTH_PREDECESSOR_ACCOUNTS);
+            checkpoint.bank_hash = raw(FOURTH_PREDECESSOR_BANK);
+            checkpoint.last_blockhash = raw(FOURTH_PREDECESSOR_POH);
+            checkpoint.capitalization = FOURTH_PREDECESSOR_CAPITALIZATION;
+            checkpoint.transaction_count = FOURTH_PREDECESSOR_TRANSACTIONS;
+            checkpoint.tick_height = FOURTH_PREDECESSOR_TICK_HEIGHT;
+            checkpoint.next_write_version = FOURTH_PREDECESSOR_WRITE_VERSION;
+            gate.checkpoint(&checkpoint).unwrap();
+            checkpoint.last_blockhash = raw(TERMINAL_POH);
         }
         checkpoint.slot = END;
         assert!(gate.checkpoint(&checkpoint).is_err());
