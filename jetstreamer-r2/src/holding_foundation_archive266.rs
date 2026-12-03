@@ -1,0 +1,276 @@
+//! Encrypted holding for the closed 115040225 epoch 266 private archive.
+use super::*;
+use horizon_singleton211_launch::native262::foundation_roster::holding266::{
+    ADMISSION_SCHEMA, CPUS, DISK, MEMORY as RAM, PARK, PLAN_SCHEMA, PREPARATION, ROOT, SCHEMA,
+    SOURCE_BYTES as CLEAR_BYTES, SOURCE_PATH as SOURCE, SOURCE_SHA as CLEAR_SHA,
+    TMPFS_BYTES as SCRATCH, UNIT,
+};
+use std::os::unix::fs::DirBuilderExt;
+
+const CHECK: &str = "holding-foundation-266-115040225-check";
+const TMPFS: &str = "/tmp/foundation-266-115040225-custody";
+const OVERHEAD: u64 = 32 << 20;
+const KEY_NAME: &str = "archive-custody.key";
+const FORMAT: &str = "openpgp-aes256-epoch266-window-115040225";
+const PRODUCER: &str =
+    "horizon-qualify-checkpoint-continuation-266-window-115040225-extension-v1.service";
+const PRODUCER_ID: &str = "1bea57bb91ee4756a0d32eb34f4d48c8";
+const FIXTURE: &str =
+    "/var/lib/jetstreamer/horizon266-115040225-openpgp-fixture-v2/qualification.json";
+const FIXTURE_SHA: &str = "2ba4e36a9f34705b813c44716d25aab24297b949fef613dd73b64099672ff436";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Plan {
+    schema: String,
+    mapping: Bound,
+    qualification: Bound,
+    admission: Option<Bound>,
+}
+
+pub(super) fn command(action: &str) -> bool {
+    matches!(action, CHECK | PARK)
+}
+
+fn preparation() -> Bound {
+    Bound {
+        path: PREPARATION.0.into(),
+        sha256: PREPARATION.1.into(),
+    }
+}
+
+fn source(archive: &Value) -> Result<Stamp> {
+    let path = Path::new(SOURCE);
+    let metadata = path.symlink_metadata()?;
+    let stamp = Stamp::of(&metadata);
+    ensure!(
+        path.canonicalize()? == path
+            && metadata.is_file()
+            && (stamp.uid, stamp.gid, stamp.mode, stamp.links) == (1000, 1000, 0o644, 1)
+            && archive["path"] == SOURCE
+            && archive["sha256"] == CLEAR_SHA
+            && stamp.length == CLEAR_BYTES
+            && archive["identity"]
+                == json!({
+                    "device":stamp.device,"inode":stamp.inode,"bytes":stamp.length,
+                    "mtime_ns":stamp.mtime_ns,"ctime_ns":stamp.ctime_ns,
+                }),
+        "epoch 266 archive inode differs from the verified private window"
+    );
+    Ok(stamp)
+}
+
+fn check_closed(candidate: &Value) -> Result<()> {
+    let terminal_ref: Bound = serde_json::from_value(candidate["closed_terminal"].clone())?;
+    let terminal = saved(&terminal_ref)?;
+    let native_ref: Bound = serde_json::from_value(terminal["native_terminal"].clone())?;
+    let native = saved(&native_ref)?;
+    let overlap_ref: Bound = serde_json::from_value(candidate["successor_overlap"].clone())?;
+    let overlap = saved(&overlap_ref)?;
+    let result_ref: Bound = serde_json::from_value(overlap["result"].clone())?;
+    let result = saved(&result_ref)?;
+    ensure!(
+        candidate["schema"] == "foundation-epoch266-retained-overlap-holding-preparation-v1"
+            && candidate["custody_confirmed"] == false
+            && candidate["retirement_authorized"] == false
+            && terminal["unit"] == PRODUCER
+            && terminal["invocation_id"] == PRODUCER_ID
+            && terminal["state"] == "local-segment-committed"
+            && terminal["guard_drained"] == true
+            && native["last_slot"] == 115_040_225
+            && native["archive"] == candidate["archive"]
+            && overlap["compared_slots"] == 51_265
+            && candidate["comparison_result"] == json!(result_ref)
+            && result["previous_drain"] == json!(terminal_ref)
+            && result["previous_archive"] == candidate["archive"]
+            && result["last_slot"] == 115_040_225
+            && result["publication_authorized"] == false,
+        "epoch 266 custody source is not the drained, superseded window"
+    );
+    let owner = closure::properties(PRODUCER, PRODUCER_ID, true)?;
+    ensure!(
+        owner["ActiveState"] == "inactive"
+            && !Path::new("/sys/fs/cgroup/system.slice")
+                .join(PRODUCER)
+                .try_exists()?,
+        "the epoch 266 holding source has a live producer"
+    );
+    no_references(Path::new(SOURCE))?;
+    Ok(())
+}
+
+fn scratch_qualified(qualification: &Bound) -> Result<()> {
+    ensure!(
+        qualification.path == Path::new(FIXTURE) && qualification.sha256 == FIXTURE_SHA,
+        "foreign epoch 266 holding fixture"
+    );
+    let proof = saved(qualification)?;
+    let fixture = &proof["roundtrip"];
+    let ciphertext = fixture["ciphertext_bytes"]
+        .as_u64()
+        .context("missing ciphertext size")?;
+    ensure!(
+        proof["schema"] == "foundation-epoch266-local-openpgp-qualification-v1"
+            && proof["candidate"] == json!(preparation())
+            && proof["cgroup_drained"] == true
+            && fixture["plaintext_sha256"] == CLEAR_SHA
+            && fixture["plaintext_bytes"] == CLEAR_BYTES
+            && (CLEAR_BYTES..=CLEAR_BYTES + OVERHEAD).contains(&ciphertext)
+            && fixture["staged_ciphertext_verified"] == true
+            && fixture["truncated_ciphertext_rejected"] == true
+            && fixture["source_unchanged"] == true
+            && proof["gpg_sha256"] == hex_lower(&Sha256::digest(fs::read("/usr/bin/gpg")?)),
+        "epoch 266 exact local crypto fixture differs"
+    );
+    Ok(())
+}
+
+fn park_floors(admission: &Bound, before: &Stamp) -> Result<(u64, u64)> {
+    ensure!(
+        admission.path == Path::new(ROOT).join("admission.json"),
+        "foreign archive admission"
+    );
+    let admission = saved(admission)?;
+    let quote: Bound = serde_json::from_value(admission["roster"].clone())?;
+    let fit = saved(&quote)?;
+    let capacity = &fit["capacity"];
+    let scope = &fit["epoch266_retained_archive_custody_quote"];
+    let measured = fit["recorded_unix_seconds"]
+        .as_u64()
+        .context("missing roster clock")?;
+    ensure!(
+        admission["schema"] == ADMISSION_SCHEMA
+            && admission["unit"] == UNIT
+            && admission["source"] == json!(preparation())
+            && admission["retirement_authorized"] == false
+            && fit["schema"] == SCHEMA
+            && scope["unit"] == UNIT
+            && scope["source"] == json!(preparation())
+            && scope["tmpfs_bytes"] == SCRATCH
+            && fit["filesystem_device"] == before.device
+            && clock()?.checked_sub(measured).is_some_and(|age| age <= 90)
+            && capacity["fits"] == true
+            && capacity["candidate_disk_bytes"] == DISK
+            && capacity["candidate_total_memory_bytes"] == RAM,
+        "epoch 266 park requires a fresh full-roster fit"
+    );
+    let physical_floor = capacity["guard_floor_bytes"]
+        .as_u64()
+        .filter(|v| *v > 0)
+        .context("missing epoch 266 physical disk floor")?;
+    let protected_at_start = capacity["protected_existing_disk_bytes"]
+        .as_u64()
+        .filter(|v| *v >= physical_floor)
+        .context("missing epoch 266 protected disk budget")?;
+    Ok((protected_at_start, physical_floor))
+}
+
+pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> {
+    let plan: Plan = serde_json::from_value(value)?;
+    ensure!(plan.schema == PLAN_SCHEMA, "foreign epoch 266 custody plan");
+    mapping(&plan.mapping)?;
+    let candidate = saved(&preparation())?;
+    scratch_qualified(&plan.qualification)?;
+    let before = source(&candidate["archive"])?;
+    check_closed(&candidate)?;
+    if action == CHECK {
+        println!(
+            "{}",
+            json!({"epoch":266,"source":preparation(),"identity":before,
+            "tmpfs_bytes":SCRATCH,"ram_bytes":RAM,"retirement_authorized":false,
+            "remote_mutations":false})
+        );
+        return Ok(());
+    }
+    ensure!(action == PARK, "unknown epoch 266 archive custody action");
+    let admission = plan.admission.context("epoch 266 park admission missing")?;
+    let (protected_at_start, physical_floor) = park_floors(&admission, &before)?;
+    accounts229::admitted_scope(UNIT, RAM)?;
+    let process = fs::read_to_string("/proc/self/status")?;
+    ensure!(
+        process.lines().any(|line| line
+            .strip_prefix("Cpus_allowed_list:")
+            .is_some_and(|list| list.trim() == CPUS)),
+        "epoch 266 park escaped its admitted CPUs"
+    );
+    let tmpfs = Path::new(TMPFS);
+    accounts229::tmpfs_scope(tmpfs, SCRATCH, CLEAR_BYTES + OVERHEAD)?;
+    let path = Path::new(SOURCE);
+    ensure!(
+        available(path)?
+            >= protected_at_start
+                .checked_add(DISK)
+                .context("custody budget overflow")?,
+        "epoch 266 park would cross the protected disk budget"
+    );
+    let home = tmpfs.join("gpg");
+    fs::DirBuilder::new().mode(0o700).create(&home)?;
+    let config = r2_config_from_env()?;
+    ensure!(config.bucket == BUCKET, "foreign epoch 266 holding bucket");
+    let client = s3_client(&config);
+    let key = format!("{SUBPREFIX}encrypted-archive266/{CLEAR_SHA}.blob");
+    let intent = |sha: &str, length: u64| {
+        (
+            format!("archive266-115040225-intent-{sha}.json"),
+            json!({"schema":"foundation-epoch266-encrypted-retained-archive-intent-v1",
+            "source":preparation(),"object_key":key,"ciphertext_sha256":sha,"ciphertext_length":length}),
+        )
+    };
+    let (remote, wire_sha) = openpgp::park(
+        &client,
+        openpgp::Park {
+            object_key: &key,
+            source_path: path,
+            before: &before,
+            clear_sha: CLEAR_SHA,
+            cipher_overhead: OVERHEAD,
+            key_root: Path::new(ROOT),
+            key_name: KEY_NAME,
+            tmpfs,
+            format: FORMAT,
+        },
+        &home,
+        |sha, length| {
+            let (name, value) = intent(sha, length);
+            receipt(&name, &value)?;
+            Ok(())
+        },
+        |sha, length| {
+            let (name, value) = intent(sha, length);
+            let mut bytes = serde_json::to_vec_pretty(&value)?;
+            bytes.push(b'\n');
+            Ok(Bound {
+                path: Path::new(STATE).join("receipts").join(name),
+                sha256: hex_lower(&Sha256::digest(bytes)),
+            })
+        },
+        || source(&candidate["archive"]),
+    )
+    .await?;
+    ensure!(
+        source(&candidate["archive"])? == before && available(path)? >= physical_floor,
+        "epoch 266 source or protected capacity changed during custody"
+    );
+    check_closed(&candidate)?;
+    let manifest = json!({"schema":"foundation-epoch266-encrypted-retained-archive-manifest-v1",
+        "epoch":266,"first_slot":114_988_961,"last_slot":115_040_225,
+        "object_key":key,"object_etag":remote.etag,"ciphertext_length":remote.length,
+        "ciphertext_sha256":wire_sha,"format":FORMAT,"plaintext_length":CLEAR_BYTES,
+        "plaintext_sha256":CLEAR_SHA,"source":preparation(),"canonical_archive":false});
+    let manifest_bytes = serde_json::to_vec(&manifest)?;
+    let manifest_sha = hex_lower(&Sha256::digest(&manifest_bytes));
+    let marker = manifest_key(&manifest_sha)?;
+    small_create(&client, &marker, &manifest_bytes).await?;
+    let result = receipt(
+        &format!("archive266-115040225-custody-{}.json", spec.sha256),
+        &json!({
+        "schema":"foundation-epoch266-encrypted-retained-archive-custody-v1",
+        "plan":spec,"admission":admission,"qualification":plan.qualification,"source_identity":before,
+        "manifest":manifest,"manifest_key":marker,"manifest_sha256":manifest_sha,
+        "invocation_id":env::var("INVOCATION_ID")?,"remote_authenticated_decryption_verified":true,
+        "restored_plaintext_reread_verified":true,"local_source_revalidated":true,
+        "retirement_authorized":false,"publication_authorized":false}),
+    )?;
+    println!("{}", result.display());
+    Ok(())
+}

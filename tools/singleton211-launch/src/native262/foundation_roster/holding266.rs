@@ -1,0 +1,131 @@
+//! Capacity accounting for custody of the closed private epoch 266 window.
+use super::*;
+
+pub const UNIT: &str = "foundation-266-115040225-archive-custody-v1.service";
+pub const ROOT: &str = "/var/lib/jetstreamer/horizon266-115040225-archive-custody-v1";
+pub const PARK: &str = "holding-foundation-266-115040225-park";
+pub const CPUS: &str = "56-57";
+pub(super) const EXCLUSIVE: &str = "56-57,120-121";
+pub const MEMORY: u64 = 28 << 30;
+pub const TMPFS_BYTES: u64 = 25 << 30;
+pub const DISK: u64 = 64 << 20;
+pub const SCHEMA: &str = "foundation-epoch266-115040225-archive-custody-roster-v1";
+pub const ADMISSION_SCHEMA: &str = "foundation-epoch266-115040225-archive-custody-admission-v1";
+pub const PLAN_SCHEMA: &str = "foundation-epoch266-115040225-archive-custody-plan-v1";
+pub const LAUNCH_SCHEMA: &str = "foundation-epoch266-115040225-archive-custody-launch-v1";
+pub const SOURCE_PATH: &str = "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115040225-extension-v1/output/epoch-266-slots-114988961-115040225.jet";
+pub const SOURCE_BYTES: u64 = 24_027_649_018;
+pub const SOURCE_SHA: &str = "493d25fe6d487ad63aef9a1b1b64136b276357fbb2921a0ef2e974f9c902eda6";
+pub const PREPARATION: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon266-115040225-archive-holding-preparation-v1/preparation.json",
+    "00326e54210b9496f9f5b473f43c5a4626b417d934245afa7567da4e09b89f7f",
+);
+
+fn preparation() -> Bound {
+    Bound::new(PREPARATION.0, PREPARATION.1)
+}
+
+pub(super) fn source() -> Result<Bound> {
+    let reference = preparation();
+    let proof = reference.sealed()?;
+    let archive = &proof["archive"];
+    let path = Path::new(SOURCE_PATH);
+    let (device, inode, bytes, uid, mode, links, mtime, mtime_ns, ctime, ctime_ns) =
+        identity(path)?;
+    ensure!(
+        proof["schema"] == "foundation-epoch266-retained-overlap-holding-preparation-v1"
+            && proof["retirement_authorized"] == false
+            && archive["path"] == SOURCE_PATH
+            && archive["sha256"] == SOURCE_SHA
+            && path.canonicalize()? == path
+            && (bytes, uid, mode, links) == (SOURCE_BYTES, 1000, 0o100644, 1)
+            && archive["identity"]
+                == json!({
+                    "device":device,"inode":inode,"bytes":bytes,
+                    "mtime_ns":i128::from(mtime) * 1_000_000_000 + i128::from(mtime_ns),
+                    "ctime_ns":i128::from(ctime) * 1_000_000_000 + i128::from(ctime_ns),
+                }),
+        "epoch 266 custody requires the exact closed private archive"
+    );
+    Ok(reference)
+}
+
+pub(super) fn active(n: &mut Native) -> Result<AuxiliaryOwner> {
+    let root = Path::new(ROOT);
+    let owner = n.show_fields(UNIT, OWNER_FIELDS)?;
+    let iid = text(&owner, "InvocationID")?;
+    let memory = live::finite_owner(&owner, UNIT, iid, MEMORY)?;
+    let launch_path = root.join("launch.json");
+    let launch = Bound::new(&launch_path, hash(&launch_path)?);
+    let record = launch.sealed()?;
+    let admission = binding(&record["admission"])?;
+    let admitted = admission.sealed()?;
+    let plan = binding(&record["plan"])?;
+    let body = plan.sealed()?;
+    let quote = binding(&admitted["roster"])?.sealed()?;
+    let image = binding(&admitted["binary"])?;
+    ensure!(
+        record["schema"] == LAUNCH_SCHEMA
+            && owner["AllowedCPUs"] == CPUS
+            && admission.path == root.join("admission.json")
+            && plan.path == root.join("park.json")
+            && admitted["schema"] == ADMISSION_SCHEMA
+            && admitted["unit"] == UNIT
+            && admitted["source"] == json!(source()?)
+            && admitted["retirement_authorized"] == false
+            && body["schema"] == PLAN_SCHEMA
+            && body["admission"] == json!(admission)
+            && quote["schema"] == SCHEMA
+            && quote["epoch266_retained_archive_custody_quote"]["unit"] == UNIT
+            && quote["capacity"]["fits"] == true
+            && quote["capacity"]["candidate_disk_bytes"] == DISK
+            && quote["capacity"]["candidate_total_memory_bytes"] == MEMORY,
+        "epoch 266 archive custody does not match its admission"
+    );
+    for field in [
+        "Id",
+        "InvocationID",
+        "MainPID",
+        "AllowedCPUs",
+        "MemoryMax",
+        "MemorySwapMax",
+    ] {
+        ensure!(
+            !owner[field].is_null() && record["actual"][field] == owner[field],
+            "epoch 266 archive custody changed {field}"
+        );
+    }
+    image.artifact()?;
+    let pid = text(&owner, "MainPID")?.parse()?;
+    let ticks = process_ticks(pid)?;
+    let proc = PathBuf::from(format!("/proc/{pid}"));
+    let expected = [
+        image
+            .path
+            .to_str()
+            .context("invalid epoch 266 custody image")?,
+        PARK,
+        plan.path
+            .to_str()
+            .context("invalid epoch 266 custody plan")?,
+        "--spec-sha256",
+        &plan.sha256,
+        "--self-sha256",
+        &image.sha256,
+    ]
+    .join("\0")
+        + "\0";
+    ensure!(
+        fs::read_link(proc.join("exe"))? == image.path
+            && metadata_identity(&fs::metadata(proc.join("exe"))?) == identity(&image.path)?
+            && fs::read(proc.join("cmdline"))? == expected.as_bytes()
+            && process_ticks(pid)? == ticks,
+        "epoch 266 archive custody executable or command changed"
+    );
+    Ok(AuxiliaryOwner {
+        launch,
+        owner,
+        memory,
+        ticks,
+    })
+}
