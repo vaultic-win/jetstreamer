@@ -1,0 +1,20 @@
+[Unit]
+Description=Collect the drained short epoch 169 repair terminal
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+CPUQuota=25%
+MemoryMax=256M
+MemorySwapMax=0
+TasksMax=32
+TimeoutStartSec=90s
+UMask=0077
+PrivateNetwork=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/jetstreamer/horizon_runtime_data/epoch169-repair-73231504-20261203-v1
+ExecStart=/var/lib/jetstreamer/horizon_runtime_data/epoch169-repair-73231504-20261203-v1/guard-tools-v3/epoch169-bridge-admission close

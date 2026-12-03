@@ -690,10 +690,15 @@ const EPOCH170_SIGNED_TAIL_RECEIPTS: &str =
 
 fn supported_unit(plan: &Plan) -> bool {
     use epoch169_bridge as bridge;
-    if plan.unit == bridge::UNIT
-        || plan.worker_root.starts_with(bridge::RUN)
-        || plan.receipt_directory.starts_with(bridge::STATE)
-    {
+    if [
+        (bridge::original::UNIT, bridge::original::RUN, bridge::original::STATE),
+        (bridge::repair::UNIT, bridge::repair::RUN, bridge::repair::STATE),
+    ]
+    .into_iter()
+    .any(|(unit, root, state)| {
+        plan.unit == unit || plan.worker_root.starts_with(root)
+            || plan.receipt_directory.starts_with(state)
+    }) {
         return cfg!(feature = "epoch169-bridge")
             && plan.unit == bridge::UNIT
             && plan.filesystem == Path::new("/home/sol")

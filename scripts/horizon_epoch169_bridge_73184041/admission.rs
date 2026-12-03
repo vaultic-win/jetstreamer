@@ -20,34 +20,54 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+#[cfg(not(feature = "epoch169-short-repair"))]
 const FIRST: u64 = 73_184_042;
 const LAST: u64 = 73_238_440;
 const SLOTS: u64 = LAST - FIRST + 1;
+#[cfg(not(feature = "epoch169-short-repair"))]
 const ALIAS: &str = "/run/horizon-169-bridge-73184041";
+#[cfg(not(feature = "epoch169-short-repair"))]
 const SNAPSHOT: &str = "/home/sol/.jetstreamer-private/epoch169-overlap-73184041-intake-20261202-v1/snapshot-73184041-jTxf3pF1kACoTMCiL9UjZ97vmAa5RftohvVL6djGVbJ.tar.zst";
+#[cfg(not(feature = "epoch169-short-repair"))]
 const SNAPSHOT_SHA: &str = "2c2addcfa16d757ab6a885656e1a7e4da5ce1da6c39aa4d9de348cb348b03990";
+#[cfg(not(feature = "epoch169-short-repair"))]
 const CUSTODY_SHA: &str = "8a121f4c8d1f503193c8f4ecb08fa276535ca06b4b331cf164efcf3e1d2d60d3";
 const GENESIS_SHA: &str = "133f7eaefcd59466f3b291aadd1b0d3522432072cf5b539445218c6c125ea945";
+#[cfg(not(feature = "epoch169-short-repair"))]
 const PARENT_SHA: &str = "19f790e65be2247f4e5854e43823a4bbefb60e763dfd9cc8d03739c5b32ed278";
+#[cfg(not(feature = "epoch169-short-repair"))]
 const WORKER_SHA: &str = "f3b1b884640a57a18c9c4ddeb068f7ae8798d3f5e63c10ab8715197af1b7f987";
+#[cfg(not(feature = "epoch169-short-repair"))]
 const PARENT_SEAL: &str = "ea79e8561052f77f90f657a194a042795938a4c54ccbbc6c6f47c1afba61578d";
+#[cfg(not(feature = "epoch169-short-repair"))]
 const WORKER_SEAL: &str = "049883fbb33bf2c9ba2a4febef9b6454ae72f502c2e393414281c28c244cc482";
+#[cfg(not(feature = "epoch169-short-repair"))]
 const PREFIX_SOURCE: &str = "af9f54f33da5d4fed061ab696495a9067c42c76933ebcbad01b72942389a77e4";
+#[cfg(not(feature = "epoch169-short-repair"))]
 const BOOT_BANK: &str = "DrW7vcEKy19m4ymD5F7MnexqbKz4q4t3jLpqAApZ6v1E";
+#[cfg(not(feature = "epoch169-short-repair"))]
 const BOOT_ACCOUNTS: &str = "jTxf3pF1kACoTMCiL9UjZ97vmAa5RftohvVL6djGVbJ";
+#[cfg(not(feature = "epoch169-short-repair"))]
 const BOOT_POH: &str = "3jgK2ovFPPDYgH6x4QhfnF4SKNPqSqm5n5xTpSACWTYz";
 const OUT_NAME: &str = "epoch-169-through-73238440.jet";
+#[cfg(not(feature = "epoch169-short-repair"))]
 const GUARD: &str = "horizon-guard-169-bridge-73184041-20261202-v1.service";
+#[cfg(not(feature = "epoch169-short-repair"))]
 const TERMINAL_UNIT: &str = "horizon-bridge-terminal-73184041-20261202-v1.service";
+#[cfg(not(feature = "epoch169-short-repair"))]
 const GUARD_TIMER: &str = "horizon-guard-169-bridge-73184041-20261202-v1.timer";
 const DONE: &str = "7ad2d189f7e94e70a38c781354912448";
+#[cfg(not(feature = "epoch169-short-repair"))]
 const STARTED: &str = "39f53479d3a045ac8e11786248231fbf";
 const OUTPUT_CONTROL: u64 = 64 << 20;
 const SCRATCH: u64 = 44 << 30;
 const PRODUCER_RAM: u64 = 56 << 30;
 const GUARD_RAM: u64 = 1 << 30;
 const PRECHARGED_PRODUCER_RAM: u64 = 48 << 30;
+#[cfg(not(feature = "epoch169-short-repair"))]
 const PRECHARGED_RAM: u64 = PRECHARGED_PRODUCER_RAM + GUARD_RAM;
+#[cfg(feature = "epoch169-short-repair")]
+const PRECHARGED_RAM: u64 = PRODUCER_RAM + GUARD_RAM;
 const BRIDGE_EXTRA_RAM: u64 = PRODUCER_RAM + GUARD_RAM - PRECHARGED_RAM;
 const TAIL_UNIT: &str = "horizon-qualify-169-signed-final-tail-20261202-v1.service";
 const TAIL_IID: &str = "cf8d31163712480f90f368774ead7d51";
@@ -56,14 +76,31 @@ const TAIL_TERMINAL_SHA: &str = "ef048ce91ce4368399059a4b0a96eaf4fe711092d834e4b
 const PROTECTED_RAM: u64 = (8 + 7) << 30;
 const PRODUCER_CPU: u64 = 2_000_000;
 const GUARD_CPU: u64 = 1_000_000;
+#[cfg(not(feature = "epoch169-short-repair"))]
 const RUNTIME: u64 = 16 * 3600;
+#[cfg(not(feature = "epoch169-short-repair"))]
 const ACCOUNT: &str = "epoch169_bridge_accounting";
+#[cfg(not(feature = "epoch169-short-repair"))]
 const SCRATCH_IMAGE: &str =
     "/home/sol/.jetstreamer-private/epoch169-bridge-73184041-20261202-v1.scratch.ext4";
+#[cfg(not(feature = "epoch169-short-repair"))]
 const EPOCH_HASHES: &str = concat!(
     "snapshot-73184041-jTxf3pF1kACoTMCiL9UjZ97vmAa5RftohvVL6djGVbJ.tar.zst\n",
     "snapshot-73238440-GDXFwepRMYKGWDv947uUN9cfoMpunPFDLJHn4cgJx5A5.tar.zst\n",
 );
+#[cfg(feature = "epoch169-short-repair")]
+use scope::*;
+#[cfg(not(feature = "epoch169-short-repair"))]
+const SNAPSHOT_BYTES: u64 = 2_069_409_395;
+#[cfg(not(feature = "epoch169-short-repair"))]
+const BOOT_SCHEMA: &str = "horizon-169-bridge-native-bootstrap-v1";
+#[cfg(not(feature = "epoch169-short-repair"))]
+const PARENT_DIR: &str = "parent-v1";
+#[cfg(not(feature = "epoch169-short-repair"))]
+const WORKER_DIR: &str = "worker-v1";
+#[cfg(not(feature = "epoch169-short-repair"))]
+const ADMISSION_DIR: &str = "guard-tools-v2";
+
 const INDEXES: [(&str, u64); 3] = [
     (
         "168/epoch-168-bafyreigrdukjoi2647fzy7dbzbxcqygm54vogb6pbhhjhi6lowooruvnxa-mainnet-slot-to-cid.index",
@@ -96,6 +133,7 @@ struct Scope {
     bootstrap_exit: Pin,
 }
 
+#[cfg(not(feature = "epoch169-short-repair"))]
 struct Proof {
     unit: &'static str,
     file: &'static str,
@@ -103,12 +141,14 @@ struct Proof {
     booking: &'static str,
 }
 
+#[cfg(not(feature = "epoch169-short-repair"))]
 const PREFIX: Proof = Proof {
     unit: "horizon-169-bridge-prefix-check-20261202-v1.service",
     file: "PREFIX_PROOF.json",
     exit: "PREFIX_PROOF_PID1.json",
     booking: "PREFIX_VERIFICATION_BOOKING.json",
 };
+#[cfg(not(feature = "epoch169-short-repair"))]
 const BOOTSTRAP: Proof = Proof {
     unit: "horizon-169-bridge-bank-probe-disk-20261202-v3.service",
     file: "BOOTSTRAP_PROOF.json",
@@ -239,7 +279,7 @@ fn is_bootstrap(value: &Value) -> bool {
 }
 
 fn bootstrap_invariant(boot: &Value) -> bool {
-    boot["schema"] == "horizon-169-bridge-native-bootstrap-v1"
+    boot["schema"] == BOOT_SCHEMA
         && boot["worker_sha256"] == WORKER_SHA
         && boot["snapshot_sha256"] == SNAPSHOT_SHA
         && boot["custody_sha256"] == CUSTODY_SHA
@@ -247,8 +287,10 @@ fn bootstrap_invariant(boot: &Value) -> bool {
         && boot["entry_requests_sent"] == 0
         && boot["natural_worker_exit"] == true
         && is_bootstrap(&boot["checkpoint"])
+        && exact_boot_counters(&boot["checkpoint"])
 }
 
+#[cfg(not(feature = "epoch169-short-repair"))]
 fn prefix_invariant(prefix: &Value) -> bool {
     prefix["schema"] == "horizon-epoch169-private-selected-prefix-evidence-v1"
         && prefix["source_archive_sha256"] == PREFIX_SOURCE
@@ -266,6 +308,7 @@ fn prefix_invariant(prefix: &Value) -> bool {
             .all(|key| field(prefix, key).is_ok_and(|s| hex(s, 64)))
 }
 
+#[cfg(not(feature = "epoch169-short-repair"))]
 fn closure(proof: &Proof, pin: &Pin, exit: &Pin) -> Result<()> {
     ensure!(
         exit.path == state(proof.exit) && pin.path == state(proof.file),
@@ -321,6 +364,7 @@ fn closure(proof: &Proof, pin: &Pin, exit: &Pin) -> Result<()> {
     Ok(())
 }
 
+#[cfg(not(feature = "epoch169-short-repair"))]
 fn validate_proofs(scope: &Scope) -> Result<Value> {
     ensure!(
         scope.schema == "horizon-169-archive-bridge-scope-v1"
@@ -341,6 +385,7 @@ fn validate_proofs(scope: &Scope) -> Result<Value> {
     Ok(boot["checkpoint"].clone())
 }
 
+#[cfg(not(feature = "epoch169-short-repair"))]
 fn check_scope(scope: &Scope) -> Result<Value> {
     let bootstrap = validate_proofs(scope)?;
     closure(&PREFIX, &scope.prefix, &scope.prefix_exit)?;
@@ -348,6 +393,7 @@ fn check_scope(scope: &Scope) -> Result<Value> {
     Ok(bootstrap)
 }
 
+#[cfg(not(feature = "epoch169-short-repair"))]
 fn create_scope() -> Result<Scope> {
     let scope = Scope {
         schema: "horizon-169-archive-bridge-scope-v1".into(),
@@ -358,16 +404,33 @@ fn create_scope() -> Result<Scope> {
     };
     check_scope(&scope)?;
     fixed(
-        state("parent-v1/deployment-seal-receipt.json"),
+        state(&format!("{PARENT_DIR}/deployment-seal-receipt.json")),
         PARENT_SEAL,
         32 << 10,
     )?;
     fixed(
-        state("worker-v1/deployment-seal-receipt.json"),
+        state(&format!("{WORKER_DIR}/deployment-seal-receipt.json")),
         WORKER_SEAL,
         32 << 10,
     )?;
     Ok(scope)
+}
+
+#[cfg(feature = "epoch169-short-repair")]
+#[path = "repair_admission.rs"]
+mod repair;
+
+#[cfg(feature = "epoch169-short-repair")]
+use repair::{check_scope, create_scope, exact_boot_counters, validate_projected_proofs};
+
+#[cfg(not(feature = "epoch169-short-repair"))]
+fn exact_boot_counters(_checkpoint: &Value) -> bool {
+    true
+}
+
+#[cfg(not(feature = "epoch169-short-repair"))]
+fn validate_projected_proofs(scope: &Scope) -> Result<Value> {
+    validate_proofs(scope)
 }
 
 fn read_scope(hash: &str, path: PathBuf) -> Result<Scope> {
@@ -413,7 +476,7 @@ fn hold(hash: &str) -> Result<()> {
     let invocation = exact_service()?;
     let alias = Path::new(ALIAS);
     let scope = read_scope(hash, alias.join("scope.json"))?;
-    validate_proofs(&scope)?;
+    validate_projected_proofs(&scope)?;
     let cgroup = Path::new("/sys/fs/cgroup/system.slice").join(UNIT);
     for (property, value) in [
         ("cpu.max", "200000 100000".into()),
@@ -434,7 +497,7 @@ fn hold(hash: &str) -> Result<()> {
     let goal = dest();
     let snapshot = Path::new(SNAPSHOT);
     ensure!(
-        snapshot.symlink_metadata()?.is_file() && snapshot.metadata()?.len() == 2_069_409_395,
+        snapshot.symlink_metadata()?.is_file() && snapshot.metadata()?.len() == SNAPSHOT_BYTES,
         "different bridge snapshot"
     );
     check_scratch_mount(&goal)?;
@@ -472,7 +535,7 @@ fn hold(hash: &str) -> Result<()> {
                     && grant["resource_credit_bytes"] == 0,
                 "release does not bind the exact held producer and bridge scope"
             );
-            validate_proofs(&scope)?;
+            validate_projected_proofs(&scope)?;
             return Err(Command::new(node)
                 .args(node_args())
                 .env_clear()
@@ -652,6 +715,8 @@ fn retained_replay_allocation(roster: &Value) -> Result<()> {
             && cap["resource_credit_bytes"] == 0,
         "epoch 169's prepaid replay allocation is not vacant and fully charged"
     );
+    #[cfg(feature = "epoch169-short-repair")]
+    repair::require_charged_original(roster)?;
     Ok(())
 }
 
@@ -1089,6 +1154,8 @@ fn main() -> Result<()> {
     let value = match (action.as_str(), &args[1..]) {
         ("profile", []) => profile(),
         ("scope", []) => serde_json::to_value(create_scope()?)?,
+        #[cfg(feature = "epoch169-short-repair")]
+        ("static-plan", []) => repair::static_plan()?,
         ("hold", [hash]) => return hold(hash),
         ("quote" | "quote-held", [hash]) => {
             let scope = read_scope(hash, state("SCOPE.json"))?;
@@ -1522,12 +1589,20 @@ fn guard_plan(hash: &str, iid: &str, inventory: &Value) -> Result<Value> {
 
 fn guard_inventory(booking: &Value) -> Result<(Pin, u64)> {
     let fleet_pin = record_pin(booking, "fleet")?;
-    let runtime = Path::new(STATE).parent().context("missing bridge runtime")?;
+    let runtime = Path::new(STATE)
+        .parent()
+        .context("missing bridge runtime")?;
     let directory = fleet_pin.path.parent().context("missing fleet directory")?;
     ensure!(
         directory.parent() == Some(runtime)
-            && directory.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with("root"))
-            && fleet_pin.path.file_name().is_some_and(|name| name == "ROOT_COMPLETE_OPERATIONAL_FLEET.json"),
+            && directory
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("root"))
+            && fleet_pin
+                .path
+                .file_name()
+                .is_some_and(|name| name == "ROOT_COMPLETE_OPERATIONAL_FLEET.json"),
         "guard needs the exact operational fleet receipt"
     );
     let fleet = observed(&fleet_pin, 32 << 20)?;
@@ -1588,6 +1663,13 @@ fn launch_plan(sha: &str) -> Result<Value> {
         drained(unit, &manager(unit)?)?;
     }
     provisioned()?;
+    Ok(json!({"schema":"horizon-169-archive-bridge-launch-plan-v1",
+        "argv":launch_argv(&record_pin(&booking, "scope")?.sha256),"profile":profile(),
+        "fleet":booking["fleet"],"provider":booking["provider"],"writer":booking["writer"],
+        "publication_authorized":false,"resource_credit_bytes":0}))
+}
+
+fn launch_argv(scope_sha: &str) -> Vec<String> {
     let alias = Path::new(ALIAS);
     let target = dest();
     let policy = Path::new("/home/sol/.jetstreamer-private");
@@ -1595,18 +1677,19 @@ fn launch_plan(sha: &str) -> Result<Value> {
     let standard = policy.join("epoch169-standard-lane-20261109-v1/output");
     let mut binds = vec![
         (
-            state("guard-tools-v2/epoch169-bridge-admission"),
+            state(&format!("{ADMISSION_DIR}/epoch169-bridge-admission")),
             alias.join("admission"),
         ),
         (
-            state("parent-v1/jetstreamer-node"),
+            state(&format!("{PARENT_DIR}/jetstreamer-node")),
             alias.join("jetstreamer-node"),
         ),
-        (state("worker-v1/v158-worker"), alias.join("v158-worker")),
+        (
+            state(&format!("{WORKER_DIR}/v158-worker")),
+            alias.join("v158-worker"),
+        ),
         (state("SCOPE.json"), alias.join("scope.json")),
         (state("barrier"), alias.join("barrier")),
-        (state(PREFIX.file), state(PREFIX.file)),
-        (state(BOOTSTRAP.file), state(BOOTSTRAP.file)),
         (
             state("epoch-hashes-169-bridge.txt"),
             target.join("epoch-hashes-169-bridge.txt"),
@@ -1626,6 +1709,22 @@ fn launch_plan(sha: &str) -> Result<Value> {
         let partial = Path::new("compact-indexes").join(index);
         binds.push((root.join(&partial), target.join(partial)));
     }
+    #[cfg(not(feature = "epoch169-short-repair"))]
+    binds.extend([
+        (state(PREFIX.file), state(PREFIX.file)),
+        (state(BOOTSTRAP.file), state(BOOTSTRAP.file)),
+    ]);
+    #[cfg(feature = "epoch169-short-repair")]
+    binds.extend([
+        (
+            state("projection/RETAINED_FULL_POH.json"),
+            alias.join("RETAINED_FULL_POH.json"),
+        ),
+        (
+            state("projection/BOOTSTRAP_PROOF.json"),
+            alias.join("BOOTSTRAP_PROOF.json"),
+        ),
+    ]);
     let scratch = target.join("scratch");
     let mut properties = vec![
         "User=sol".to_owned(),
@@ -1643,10 +1742,10 @@ fn launch_plan(sha: &str) -> Result<Value> {
         "MemoryMax=56G".into(),
         "MemorySwapMax=0".into(),
         "TasksMax=1024".into(),
-        "RuntimeMaxSec=16h".into(),
+        format!("RuntimeMaxSec={RUNTIME}s"),
         "LimitSTACK=64M".into(),
         "LimitCORE=0".into(),
-        "LimitFSIZE=32G".into(),
+        format!("LimitFSIZE={OUTPUT_CAP}"),
         "UMask=0077".into(),
         format!("ReadWritePaths={}", target.display()),
         format!(
@@ -1654,6 +1753,8 @@ fn launch_plan(sha: &str) -> Result<Value> {
             scratch.display()
         ),
     ];
+    #[cfg(feature = "epoch169-short-repair")]
+    properties.push(format!("ReadWritePaths={RUN}/.jetstreamer-private"));
     // The proof paths are read-only projections under the state directory.
     // The service needs traversal to these named proofs.
     for (src, dst) in binds {
@@ -1675,16 +1776,12 @@ fn launch_plan(sha: &str) -> Result<Value> {
         "--".to_owned(),
         format!("{ALIAS}/admission"),
         "hold".into(),
-        record_pin(&booking, "scope")?.sha256,
+        scope_sha.into(),
     ]);
-    Ok(
-        json!({"schema":"horizon-169-archive-bridge-launch-plan-v1","argv":argv,"profile":profile(),
-        "fleet":booking["fleet"],"provider":booking["provider"],"writer":booking["writer"],
-        "publication_authorized":false,"resource_credit_bytes":0}),
-    )
+    argv
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "epoch169-short-repair")))]
 mod tests {
     use super::*;
 
