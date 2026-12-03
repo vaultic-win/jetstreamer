@@ -5468,7 +5468,7 @@ pub fn run() -> Result<()> {
                         | demotion229::BANK98957070_FLAG
                         | demotion229::RETAINED98970796_FLAG
                         | demotion229::BANK98965860_FLAG
-                        | demotion229::BANK98966282_FLAG | demotion229::RETAINED98978468_FLAG | demotion229::REPAIR98971814_FLAG
+                        | demotion229::BANK98966282_FLAG | demotion229::RETAINED98978468_FLAG | demotion229::REPAIR98971814_FLAG | demotion229::REPAIR98972164_FLAG
                         | "--full-replay-quote"
                         | "--full256-quote"
                         | "--full258-quote"
@@ -5753,7 +5753,7 @@ pub fn run() -> Result<()> {
             | demotion229::RETAINED98962939_FLAG | demotion229::BANK98956025_FLAG
             | demotion229::BANK98957070_FLAG | demotion229::RETAINED98970796_FLAG
             | demotion229::BANK98965860_FLAG
-            | demotion229::BANK98966282_FLAG | demotion229::RETAINED98978468_FLAG | demotion229::REPAIR98971814_FLAG)) => {
+            | demotion229::BANK98966282_FLAG | demotion229::RETAINED98978468_FLAG | demotion229::REPAIR98971814_FLAG | demotion229::REPAIR98972164_FLAG)) => {
             let route = match flag.to_str() {
                 Some("--demotion229-replay-quote") => &demotion229::PRIOR,
                 Some("--demotion229-window-98947808-quote") => &demotion229::WINDOW_98947808,
@@ -5774,6 +5774,7 @@ pub fn run() -> Result<()> {
                 Some(demotion229::BANK98966282_FLAG) => &demotion229::BANK98966282,
                 Some(demotion229::RETAINED98978468_FLAG) => &demotion229::RETAINED98978468,
                 Some(demotion229::REPAIR98971814_FLAG) => &demotion229::REPAIR98971814,
+                Some(demotion229::REPAIR98972164_FLAG) => &demotion229::REPAIR98972164,
                 _ => &demotion229::REPLACEMENT_98947808,
             };
             demotion229::inputs(route)

@@ -435,15 +435,34 @@ pub(super) const REPAIR98971814: Scope = Scope {
     ..RETAINED98978468
 };
 
+pub(super) const REPAIR98972164_FLAG: &str = "--demotion229-window-98978468-bank98972164-quote";
+pub(super) const REPAIR98972164: Scope = Scope {
+    schema: "foundation-epoch229-hourly-demotion-roster-v23",
+    unit: "horizon-qualify-229-hourly-98978468-bank98972164-v1.service",
+    state: "/var/lib/jetstreamer/horizon229-98972164-repair-production-v1",
+    guard: "horizon-229-hourly-98978468-bank98972164-protective-v1",
+    guard_service: "horizon-229-hourly-98978468-bank98972164-protective-v1.service",
+    run_root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-98978468-bank98972164-v1",
+    source: (
+        "/var/lib/jetstreamer/horizon229-98972164-repair-scope-v1/scope.json",
+        match option_env!("JETSTREAMER_EPOCH229_BANK98972164_SCOPE_SHA256") {
+            Some(sha) => sha,
+            None => "",
+        },
+    ),
+    controller: Some("qa-229-hourly-98978468-bank98972164-controller-v1.service"),
+    ..RETAINED98978468
+};
+
 pub(super) const SUPERVISED_DISK_ROUTES: &[Scope] = &[
     SCRATCH96, HOME_SCRATCH, BANK98949359, RETAINED98962939, BANK98956025, BANK98957070,
-    RETAINED98970796, BANK98965860, BANK98966282, RETAINED98978468, REPAIR98971814,
+    RETAINED98970796, BANK98965860, BANK98966282, RETAINED98978468, REPAIR98971814, REPAIR98972164,
 ];
 
 pub(super) fn is_disk_backed(route: &Scope) -> bool {
     [HOME_SCRATCH.unit, BANK98949359.unit, RETAINED98962939.unit, BANK98956025.unit, BANK98957070.unit,
         RETAINED98970796.unit, BANK98965860.unit, BANK98966282.unit, RETAINED98978468.unit,
-        REPAIR98971814.unit]
+        REPAIR98971814.unit, REPAIR98972164.unit]
         .contains(&route.unit)
 }
 
@@ -468,6 +487,7 @@ pub(super) const SCOPES: &[Scope] = &[
     BANK98966282,
     RETAINED98978468,
     REPAIR98971814,
+    REPAIR98972164,
 ];
 
 pub(super) fn by_unit(unit: &str) -> Option<&'static Scope> {
@@ -723,7 +743,9 @@ fn require_retained98978468_predecessor(scope: &Value, route: &Scope) -> Result<
     let source = binding(&scope["successor_source"])?.sealed()?;
     let layout = binding(&scope["input_layout"])?;
     let layout = if route.unit == REPAIR98971814.unit {
-        sealed_98971814_receipt(&layout, "runtime-inputs.json")?
+        sealed_repair_receipt(&layout, 98_971_814, "runtime-inputs.json")?
+    } else if route.unit == REPAIR98972164.unit {
+        sealed_repair_receipt(&layout, 98_972_164, "runtime-inputs.json")?
     } else {
         layout.sealed()?
     };
@@ -733,6 +755,9 @@ fn require_retained98978468_predecessor(scope: &Value, route: &Scope) -> Result<
     let startup_schema = if route.unit == REPAIR98971814.unit {
         require_98971814_repair(scope)?;
         "foundation-epoch229-98971814-repair-production-runner-scope-v1"
+    } else if route.unit == REPAIR98972164.unit {
+        require_98972164_repair(scope)?;
+        "foundation-epoch229-98972164-repair-production-runner-scope-v1"
     } else {
         "foundation-epoch229-98978468-retained-production-runner-scope-v1"
     };
@@ -791,9 +816,9 @@ fn require_retained98978468_predecessor(scope: &Value, route: &Scope) -> Result<
     Ok(())
 }
 
-fn sealed_98971814_receipt(reference: &Bound, name: &str) -> Result<Value> {
-    let path = Path::new("/var/lib/jetstreamer/horizon229-98971814-repair-sealed-inputs-v1")
-        .join(name);
+fn sealed_repair_receipt(reference: &Bound, slot: u64, name: &str) -> Result<Value> {
+    let directory = format!("/var/lib/jetstreamer/horizon229-{slot}-repair-sealed-inputs-v1");
+    let path = Path::new(&directory).join(name);
     Bound::new(path, &reference.sha256).sealed()
 }
 
@@ -809,7 +834,7 @@ fn require_98971814_repair(scope: &Value) -> Result<()> {
         "epoch 229 retry lacks the exact failed invocation or signed candidate"
     );
     let terminal = failed.sealed()?;
-    let witness = sealed_98971814_receipt(&candidate, "token-candidate.json")?;
+    let witness = sealed_repair_receipt(&candidate, 98_971_814, "token-candidate.json")?;
     ensure!(
         terminal["invocation_id"] == "623d48d41c2048a48062020ae428c3b4"
             && terminal["exit_status"] == 1
@@ -820,6 +845,34 @@ fn require_98971814_repair(scope: &Value) -> Result<()> {
             && witness["slot"] == 98_971_814_u64
             && witness["candidate"]["transaction"] == 174
             && witness["signed_parent_bank"] == "6j53tc24FZpKbvvHJWawFBcrTFtPLASAbnx3NftSmqXi",
+        "epoch 229 drained failure or signed parent Bank evidence changed"
+    );
+    Ok(())
+}
+
+fn require_98972164_repair(scope: &Value) -> Result<()> {
+    let failed = Bound::new(
+        Path::new(REPAIR98971814.state).join("terminal.json"),
+        "f7d8fdc6c82c2efae31aa874030f58a5beec4ba2da5d90e4926dc76090b545b8",
+    );
+    let candidate = binding(&scope["signed_candidate"])?;
+    ensure!(
+        scope["failed_predecessor"] == json!(failed)
+            && candidate.sha256 == "7fc6189f745b20e3411ef4cfed5cd729ff9bc04e48c1e3375a55211e79238bd2",
+        "epoch 229 retry lacks the exact failed invocation or signed candidate"
+    );
+    let terminal = failed.sealed()?;
+    let witness = sealed_repair_receipt(&candidate, 98_972_164, "token-candidate.json")?;
+    ensure!(
+        terminal["invocation_id"] == "5bcf46e87f4846109ac447c0014d9208"
+            && terminal["exit_status"] == 1
+            && terminal["guard_drained"] == true
+            && terminal["terminal_checkpoint_verified"] == false
+            && terminal["publication_authorized"] == false
+            && witness["schema"] == "foundation-epoch229-98972164-token-candidate-v1"
+            && witness["slot"] == 98_972_164_u64
+            && witness["candidate"]["transaction"] == 108
+            && witness["signed_parent_bank"] == "8SpdvE8QJqkHhq89NR4muJNUdetV9nFdX795QKhwVP19",
         "epoch 229 drained failure or signed parent Bank evidence changed"
     );
     Ok(())
@@ -843,7 +896,7 @@ fn home_scratch_inputs(route: &Scope, source: Bound) -> Result<Value> {
     }
     let repair = [BANK98956025.unit, BANK98957070.unit].contains(&route.unit);
     let following = route.unit == RETAINED98970796.unit;
-    let retry = route.unit == REPAIR98971814.unit;
+    let retry = [REPAIR98971814.unit, REPAIR98972164.unit].contains(&route.unit);
     let next = route.unit == RETAINED98978468.unit || retry;
     if next {
         ensure!(
@@ -864,7 +917,9 @@ fn home_scratch_inputs(route: &Scope, source: Bound) -> Result<Value> {
             }
         } else if next {
             require_retained98978468_predecessor(&scope, route)?;
-            if retry {
+            if route.unit == REPAIR98972164.unit {
+                "foundation-epoch229-98972164-retained-native-v1"
+            } else if retry {
                 "foundation-epoch229-98971814-retained-native-v1"
             } else {
                 "foundation-epoch229-98978468-retained-native-v1"
@@ -968,7 +1023,9 @@ fn home_scratch_inputs(route: &Scope, source: Bound) -> Result<Value> {
             && native["compiler_drained"]["Result"] == "success"
             && native["tests_passed"] == 3
     };
-    let scope_schema = if retry {
+    let scope_schema = if route.unit == REPAIR98972164.unit {
+        "foundation-epoch229-98972164-repair-scope-v1"
+    } else if retry {
         "foundation-epoch229-98971814-repair-scope-v1"
     } else if next {
         "foundation-epoch229-98978468-retained-scope-v1"
