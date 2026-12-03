@@ -96,7 +96,10 @@ def accepted_sample():
     latest = max(completions, key=lambda path: int(path.parent.name.removeprefix(CADENCE)))
     completion = read(latest)
     fleet, observer = bound(completion["fleet"]), bound(completion["observer"])
-    audit = read(latest.parent / "status-audit.json")
+    audit_path = latest.parent / "status-audit.json"
+    with audit_path.open("rb") as stream:
+        audit = json.load(stream)
+        audit_info = os.fstat(stream.fileno())
     if (fleet["first_epoch"], fleet["last_epoch"]) != (FIRST, LAST):
         raise ValueError("Fleet assignment differs from Foundation")
     if (audit["fleet"] != completion["fleet"] or audit["observer"] != completion["observer"]
@@ -104,7 +107,10 @@ def accepted_sample():
             or fleet["observer_sha256"] != completion["observer"]["sha256"]
             or observer["recorded_at_utc"] != fleet["sampled_at_utc"]):
         raise ValueError("The fleet, inventory and observer are from different cadences")
-    return completion, fleet, observer, audit["inventory"]
+    if audit_info.st_uid != 0 or audit_info.st_mode & 0o222:
+        raise ValueError("The accepted inventory must be root-sealed")
+    inventory_at = datetime.fromtimestamp(audit_info.st_mtime, UTC)
+    return completion, fleet, observer, audit["inventory"], inventory_at
 
 
 def list_objects():
@@ -123,7 +129,7 @@ def list_objects():
     ], env=env, timeout=30))
 
 
-def landing_rows(inventory, listing, sample):
+def landing_rows(inventory, listing, inventory_at):
     if inventory["anomalies"] or [entry["epoch"] for entry in inventory["entries"]] != list(range(FIRST, LAST + 1)):
         raise ValueError("Expected an anomaly-free authenticated range inventory")
     objects = {item["Key"]: item for item in listing["Contents"]}
@@ -137,8 +143,8 @@ def landing_rows(inventory, listing, sample):
         if archive["ETag"].strip('"') != item["archive_etag"].strip('"') or archive["Size"] != item["archive_length"]:
             raise ValueError(f"Epoch {epoch} archive changed after the accepted sample")
         landed = max(datetime.fromisoformat(obj["LastModified"]) for obj in (archive, marker))
-        if landed > sample:
-            raise ValueError(f"Epoch {epoch} listing is newer than the accepted sample")
+        if landed > inventory_at:
+            raise ValueError(f"Epoch {epoch} listing is newer than the accepted inventory")
         rows.append({"epoch": epoch, "landed_at": landed.isoformat()})
     if len(rows) != inventory["ready_pairs"]:
         raise ValueError("Ready-pair census does not match the authenticated inventory")
@@ -1349,16 +1355,16 @@ def lane_target(fleet):
     return projection
 
 
-def project(fleet, observer, inventory, listing, receipts):
+def project(fleet, observer, inventory, listing, receipts, inventory_at):
     sample = datetime.fromisoformat(fleet["sampled_at_utc"])
-    pairs = landing_rows(inventory, listing, sample)
+    pairs = landing_rows(inventory, listing, inventory_at)
     forecasts = eta_rows(fleet, sample, receipts)
     lanes = lane_rows(fleet, observer, sample, forecasts)
     fs = Path(observer["filesystem"]["path"])
     if fs.stat().st_dev != WORKSPACE.stat().st_dev:
         raise ValueError("The cadence filesystem differs from Foundation replay storage")
     stats = os.statvfs(fs)
-    return {
+    projection = {
         "host": "Foundation", "first_epoch": FIRST, "last_epoch": LAST, "sampled_at": sample.isoformat(),
         **lane_target(fleet),
         "epochs_per_day": sum(datetime.fromisoformat(row["landed_at"]) > sample - timedelta(days=30)
@@ -1368,6 +1374,9 @@ def project(fleet, observer, inventory, listing, receipts):
                  "available": stats.f_bavail * stats.f_frsize,
                  "reserved": (stats.f_bfree - stats.f_bavail) * stats.f_frsize},
     }
+    if any(datetime.fromisoformat(row["landed_at"]) > sample for row in pairs):
+        projection["inventory_accepted_at"] = inventory_at.isoformat()
+    return projection
 
 
 def gent(action, extra=()):
@@ -1440,7 +1449,7 @@ def retain_replay_estimates(data, previous):
 def publish_latest(*, refresh_render=False):
     with (PUBLISHER_STATE / "publish.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        completion, fleet, observer, inventory = accepted_sample()
+        completion, fleet, observer, inventory, inventory_at = accepted_sample()
         sample = datetime.fromisoformat(fleet["sampled_at_utc"])
         destination = PUBLISHER_STATE / sample.strftime("%Y%m%dT%H%M%SZ")
         destination.mkdir(exist_ok=True)
@@ -1461,7 +1470,7 @@ def publish_latest(*, refresh_render=False):
                 data["lanes"] = lane_rows(fleet, observer, sample, data["forecast_epochs"])
                 data.update(lane_target(fleet))
             else:
-                data = project(fleet, observer, inventory, list_objects(), completion["statuses"])
+                data = project(fleet, observer, inventory, list_objects(), completion["statuses"], inventory_at)
             previous = max((path for path in PUBLISHER_STATE.glob("20??????T??????Z")
                             if path.name < destination.name and (path / "receipt.json").is_file()),
                            default=None)
@@ -1493,9 +1502,9 @@ def main():
     if args.publish:
         publish_latest(refresh_render=args.refresh_render)
         return
-    completion, fleet, observer, inventory = accepted_sample()
+    completion, fleet, observer, inventory, inventory_at = accepted_sample()
     listing = read(args.listing) if args.listing else list_objects()
-    json.dump(project(fleet, observer, inventory, listing, completion["statuses"]), sys.stdout, indent=2)
+    json.dump(project(fleet, observer, inventory, listing, completion["statuses"], inventory_at), sys.stdout, indent=2)
     print()
 
 

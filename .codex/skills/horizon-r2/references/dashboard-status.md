@@ -28,6 +28,7 @@ The renderer accepts one UTF-8 JSON object on stdin and writes standalone UTF-8 
 | --- | --- |
 | `host`, `first_epoch`, `last_epoch`, `expected_lanes` | Local display name, inclusive assignment bounds and configured replay-lane target. |
 | `sampled_at`, `epochs_per_day` | Accepted observation instant with UTC offset, and measured landing rate or `null`. |
+| `inventory_accepted_at` | Optional cutoff from the sealed authenticated inventory when recovery incorporates a verified landing after the replay observation. Preserve the original `sampled_at` and the object's actual landing time. |
 | `r2_pairs` | Records with integer `epoch` and verified `landed_at` instant. |
 | `forecast_epochs` | Records with integer `epoch` and estimated `eta` instant, or `null` when unavailable. Include overdue arrivals so the renderer can recalculate them. An optional `eta_basis` explains the estimate. |
 | `lanes` | Each tracked epoch’s `epoch`, `state`, `work`, `executing_replay` (boolean), current `slot`, measured `slot_delta` or `verification_delta`, `through`, admitted `progress_first` and `progress_last`, `started_at`, and `eta`. Supply observed `epoch_age_seconds`, `lane_occupied_seconds`, and `lane_occupied_partial` for its time accounting. |

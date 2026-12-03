@@ -266,6 +266,20 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.assertEqual(rows, [hashing])
         previous.assert_not_called()
 
+    def test_verified_landing_between_replay_cutoff_and_recovered_inventory(self):
+        landed = self.sample + timedelta(minutes=7)
+        data = {"host": "Foundation", "first_epoch": 263, "last_epoch": 264,
+                "sampled_at": self.sample.isoformat(), "expected_lanes": 1,
+                "r2_pairs": [{"epoch": 263, "landed_at": landed.isoformat()}],
+                "forecast_epochs": [], "lanes": [],
+                "disk": {"used": 2, "available": 3, "reserved": 4}}
+        with self.assertRaisesRegex(ValueError, "accepted inventory"):
+            RENDERER.render(data)
+        html = RENDERER.render(data | {"inventory_accepted_at": (landed + timedelta(seconds=1)).isoformat()})
+        self.assertIn("Epoch 263", html)
+        self.assertIn(landed.isoformat(), html)
+        self.assertIn(self.sample.isoformat(), html)
+
     def test_epoch231_overlap_requires_the_drained_terminal_and_exact_active_comparison(self):
         archive = {"identity": {"bytes": 20_000}}
         terminal = self.seal("terminal231.json", {
