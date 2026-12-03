@@ -50,6 +50,12 @@ THIRD_HOURLY = Replay(
     dict(path=str(THIRD_ROOT / "HELD_OWNER.json"),
          sha256="21035226b57467d3e713260766c28725f678615841ed1ea7e8fc619b9361991b"),
 )
+FOURTH_ROOT = Path("/home/sol/.jetstreamer-private/epoch147-fourth-hourly-20261202-v1-control-v1")
+FOURTH_HOURLY = Replay(
+    FOURTH_ROOT, "horizon-qualify-147-fourth-hourly-20261202-v1.service", "18369f9e6dd74706acdf65d9052b9a4d",
+    dict(path=str(FOURTH_ROOT / "HELD_OWNER.json"),
+         sha256="6aa78bf2df410a69c4d0920390167269defb149eeb8b823e720fc1656858b5e6"),
+)
 FIELDS = "Id,ActiveState,InvocationID,MainPID,ControlGroup,Job,CPUQuotaPerSecUSec,MemoryMax,MemorySwapMax"
 
 
@@ -71,8 +77,9 @@ def identity(state, owner, replay):
 def measured_headroom(replay):
     now = datetime.now(timezone.utc)
     journal = f"/var/log/sysstat/sa{now:%d}"
-    begin = (now - timedelta(hours=1)).strftime("%H:%M:%S")
-    usage = json.loads(subprocess.check_output(["sadf", "-j", journal, "--", "-u", "-s", begin], timeout=10))
+    begin = max(now - timedelta(hours=1), now.replace(hour=0, minute=0, second=0, microsecond=0))
+    usage = json.loads(subprocess.check_output(
+        ["sadf", "-j", journal, "--", "-u", "-s", begin.strftime("%H:%M:%S")], timeout=10))
     host, = usage["sysstat"]["hosts"]
     rows = host["statistics"]
     samples = []
@@ -96,6 +103,8 @@ def measured_headroom(replay):
     if replay != FIRST_HOURLY:
         # The other funded turnovers can start while this invocation runs.
         reserves.update(replay143=3_000_000, replay162=3_500_000)
+    if replay == FOURTH_HOURLY:
+        reserves["replay166_and_guard"] = 10_000_000
     need(idle >= sum(reserves.values()) + TARGET - BASELINE, "host CPU cannot fund all planned workers")
     return dict(source=journal, samples=samples, logical_cpus=cores, effective=effective,
                 measured_idle_micros=idle, reserved_micros=reserves, supplemental_micros=TARGET-BASELINE)
@@ -168,9 +177,12 @@ def derive(parent, pin, head, replay):
     if replay != FIRST_HOURLY:
         old_quota, rest = body.split("\ndef producer_cpu(owner, observed=None):", 1)[1].split(
             "\ndef allocation(whole, owner):", 1)
-        expected = ("unbooked successor epoch 147 CPU quota" if replay == SECOND_HOURLY
-                    else "unbooked third-hourly epoch 147 CPU quota")
-        need(expected in old_quota and (replay != THIRD_HOURLY or "CPU_BOOKING" not in body),
+        expected = {
+            SECOND_HOURLY.unit: "unbooked successor epoch 147 CPU quota",
+            THIRD_HOURLY.unit: "unbooked third-hourly epoch 147 CPU quota",
+            FOURTH_HOURLY.unit: "unbooked fourth-hourly epoch 147 CPU quota",
+        }[replay.unit]
+        need(expected in old_quota and (replay == SECOND_HOURLY or "CPU_BOOKING" not in body),
              "different successor CPU enrollment")
         body = body[:body.index("\ndef producer_cpu(owner, observed=None):")] + "\ndef allocation(whole, owner):" + rest
     body = once(body, "\ndef allocation(whole, owner):", helper + "\ndef allocation(whole, owner):")
@@ -235,6 +247,7 @@ if __name__ == "__main__":
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument("--second-hourly", action="store_const", dest="replay", const=SECOND_HOURLY)
     scope.add_argument("--third-hourly", action="store_const", dest="replay", const=THIRD_HOURLY)
+    scope.add_argument("--fourth-hourly", action="store_const", dest="replay", const=FOURTH_HOURLY)
     parser.set_defaults(replay=FIRST_HOURLY)
     args = parser.parse_args()
     replay = args.replay
