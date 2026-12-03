@@ -55,6 +55,7 @@ RETAINED_263_UNIT = "horizon-upload-263-retained-reader-v3.service"
 RETAINED_271_LAUNCH = Path("/run/horizon-foundation-271-266-recovery-build-v2/publication-launch.json")
 RETAINED_271_ADMISSION = Path("/var/lib/jetstreamer/horizon271-retained-public-playback-preparation-v1/publication-admission.json")
 RETAINED_271_UNIT = "qa-foundation-271-retained-sidecar-v1.service"
+RETAINED_271_READY = RETAINED_271_ADMISSION.parent / "publication/ready-pair.json"
 DELIVERY_271_STATE = Path("/var/lib/jetstreamer/horizon271-current-reader-delivery-v1")
 DELIVERY_271_UNIT = "horizon-upload-271-current-reader-v1.service"
 EXTRACTION_271_STATE = Path("/var/lib/jetstreamer/horizon271-extraction-production-v1")
@@ -123,7 +124,41 @@ def accepted_sample():
     if audit_info.st_uid != 0 or audit_info.st_mode & 0o222:
         raise ValueError("The accepted inventory must be root-sealed")
     inventory_at = datetime.fromtimestamp(audit_info.st_mtime, UTC)
-    return completion, fleet, observer, audit["inventory"], inventory_at
+    inventory, inventory_at = recovered_271_inventory(audit["inventory"], inventory_at)
+    return completion, fleet, observer, inventory, inventory_at
+
+
+def recovered_271_inventory(inventory, inventory_at):
+    try:
+        with RETAINED_271_READY.open("rb") as stream:
+            proof = json.load(stream)
+            info = os.fstat(stream.fileno())
+    except FileNotFoundError:
+        return inventory, inventory_at
+    if info.st_uid != 0 or info.st_mode & 0o222 or RETAINED_271_READY.resolve() != RETAINED_271_READY:
+        raise ValueError("The recovered inventory must be root-sealed")
+    cutoff = datetime.fromtimestamp(info.st_mtime, UTC)
+    if cutoff <= inventory_at:
+        return inventory, inventory_at
+    current, = (row for row in inventory["entries"] if row["epoch"] == 271)
+    if current["state"] == "ready-pair":
+        return inventory, inventory_at
+    if proof["schema"] != "foundation-epoch271-recovered-ready-pair-v1" or proof["inventory"]["anomalies"]:
+        raise ValueError("Invalid recovered epoch 271 inventory")
+    recovered, = proof["inventory"]["entries"]
+    receipt = bound(proof["receipt"])
+    if (current["state"] != "archive-only" or recovered != current | {
+            "state": "ready-pair", "sidecar_sha256": current["archive_metadata_sha256"]}
+            or receipt["epoch"] != 271 or receipt["remote_sha256_readback"] is not True
+            or receipt["archive_sha256"] != recovered["sidecar_sha256"]
+            or receipt["archive_etag"] != recovered["archive_etag"]
+            or receipt["archive_length"] != recovered["archive_length"]):
+        raise ValueError("The recovered epoch 271 receipt differs from the accepted archive")
+    return inventory | {
+        "entries": [recovered if row["epoch"] == 271 else row for row in inventory["entries"]],
+        "ready_pairs": inventory["ready_pairs"] + 1,
+        "archive_only": inventory["archive_only"] - 1,
+    }, cutoff
 
 
 def list_objects():
@@ -1686,14 +1721,16 @@ def publish_latest(*, refresh_render=False):
         fleet_sha = completion["fleet"]["sha256"]
         saved = destination / "render.json"
         cached = saved.exists()
+        inventory_updated = False
         if cached:
             render = read(saved)
             document = (destination / "dashboard.html").read_bytes()
             if render["fleet_sha256"] != fleet_sha or render["html_sha256"] != sha(document):
                 raise ValueError("Previously rendered sample no longer matches the accepted fleet")
-        if not cached or refresh_render:
-            if cached:
-                data = read(destination / "accepted-dashboard.json")
+            data = read(destination / "accepted-dashboard.json")
+            inventory_updated = len(data["r2_pairs"]) != inventory["ready_pairs"]
+        if not cached or refresh_render or inventory_updated:
+            if cached and not inventory_updated:
                 if datetime.fromisoformat(data["sampled_at"]) != sample:
                     raise ValueError("Cached projection observation differs from the accepted fleet")
                 data["forecast_epochs"] = eta_rows(fleet, sample, completion["statuses"])
