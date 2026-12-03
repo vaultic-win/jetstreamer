@@ -179,8 +179,9 @@ from the same filesystem observation. Publish the document rendered from the ser
   and does not establish that earlier slots have been replayed for the archive. With no usable
   phase evidence, show a labeled zero-credit estimate. For a live replay with a verified start
   time and missing slot bounds, use the epoch start or end for the missing bound and label the
-  assumption. Show an estimated interval percentage
-  when an interval has admitted bounds and no measured slot. For verification with an observed
+  assumption. Show an estimated interval percentage from the admitted bounds while the worker's
+  slot or terminal marker is missing. Prefer a reported slot when available and keep the estimate
+  below 100%. For verification with an observed
   start, use the planned duration or estimate it from comparable runs or the 72-hour epoch
   baseline. The default allocates 10% of that duration to verification, apportioned by admitted
   slots for a bounded check or by the four ordinary delivery checks for a full archive.

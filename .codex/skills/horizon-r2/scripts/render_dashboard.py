@@ -102,10 +102,15 @@ def pace_warning(lane):
     return None
 
 
-def slot_progress(lane):
+def slot_progress(lane, *, estimated_slot=None):
     first, last, slot = lane.get("progress_first"), lane.get("progress_last"), lane.get("slot")
+    through = lane.get("through")
+    if estimated_slot is not None:
+        slot = estimated_slot
+        if through is None:
+            through = last
     if (type(first) is int and type(last) is int and type(slot) is int
-            and lane.get("through") == last and first <= last and first - 1 <= slot <= last):
+            and through == last and first <= last and first - 1 <= slot <= last):
         done, total = slot - first + 1, last - first + 1
         return done, total, f"{done:,} of {total:,} slots · {first:,}–{last:,}"
     return None
@@ -355,11 +360,16 @@ def phase_progress_row(lane, sample):
             return ""
         done, span, description = progress
         percent = progress_percent(done, span)
-    elif (lane["work"] == "Interval replay" and lane.get("slot") is None
-          and (position := estimated_replay_position(lane, sample)) is not None
-          and (progress := slot_progress(lane | {"slot": position[0]})) is not None):
+    elif lane["work"] == "Interval replay":
+        slot = lane.get("slot")
+        if type(slot) is int:
+            position = slot, "Estimated from the reported slot and admitted interval"
+        else:
+            position = estimated_replay_position(lane, sample)
+        if position is None or (progress := slot_progress(lane, estimated_slot=position[0])) is None:
+            return ""
         done, span, description = progress
-        percent = "≈" + progress_percent(done, span)
+        percent = "≈" + progress_percent(min(999, 1000 * done // span), 1000)
         description = f"{position[1]} · {description}"
     else:
         return ""

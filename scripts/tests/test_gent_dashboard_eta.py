@@ -888,6 +888,16 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.assertIn("<span>Replay interval</span><span>25%</span>", measured)
         self.assertIn('class="state progressing">Progressing', measured)
 
+        pending = RENDERER.lane_card(lane | {"through": None}, self.sample)
+        self.assertIn("<span>Interval progress</span><span>≈50%", pending)
+        self.assertIn('class="state stalled">Stalled', pending)
+        partial = RENDERER.lane_card(lane | {"through": None, "slot": first + 226_799}, self.sample)
+        self.assertIn("<span>Interval progress</span><span>≈25%", partial)
+        endpoint = RENDERER.lane_card(lane | {"through": None, "slot": lane["progress_last"]}, self.sample)
+        self.assertIn("<span>Interval progress</span><span>≈99.9%", endpoint)
+        conflicting = RENDERER.lane_card(lane | {"through": lane["progress_last"] + 1}, self.sample)
+        self.assertNotIn("<span>Interval progress</span>", conflicting)
+
     def test_timed_verification_estimate_is_limited_to_admitted_positions(self):
         lane = {"epoch": 229, "work": "Checkpoint PoH verification", "state": "Progressing",
                 "slot": None, "verification_delta": 1, "total_slots": 43_200,
