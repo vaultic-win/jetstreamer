@@ -11,8 +11,10 @@ const FIRST_BANK: u64 = 72_016_542;
 const FIRST_BANK: u64 = 72_022_913;
 #[cfg(all(epoch166_after_72029823, not(epoch166_after_72036831)))]
 const FIRST_BANK: u64 = 72_029_823;
-#[cfg(epoch166_after_72036831)]
+#[cfg(all(epoch166_after_72036831, not(epoch166_after_72043593)))]
 const FIRST_BANK: u64 = 72_036_831;
+#[cfg(epoch166_after_72043593)]
+const FIRST_BANK: u64 = 72_043_593;
 #[cfg(not(epoch166_following_checkpoint))]
 const SNAPSHOT: &str = "snapshot-72004310-CSJ8EtuiTMeYbVcQDxvAcwo9Ni3w2i8jfj5x6nyUbW65.tar.zst";
 #[cfg(all(epoch166_following_checkpoint, not(epoch166_after_72016542)))]
@@ -23,8 +25,10 @@ const SNAPSHOT: &str = "snapshot-72016542-5w6dSf2pE7857uDnC6S2j4itqeEnStzYCAAtZy
 const SNAPSHOT: &str = "snapshot-72022913-94DFE8QKBWEYBkbXBRZ3NsJ2Gsoxjbn4TnpyDDAtR3BZ.tar.zst";
 #[cfg(all(epoch166_after_72029823, not(epoch166_after_72036831)))]
 const SNAPSHOT: &str = "snapshot-72029823-2TPSu5vDiBzr6q5XC7edJiEpdkNKBN8jznDnLYQ91KHd.tar.zst";
-#[cfg(epoch166_after_72036831)]
+#[cfg(all(epoch166_after_72036831, not(epoch166_after_72043593)))]
 const SNAPSHOT: &str = "snapshot-72036831-eFydCdHVDf8NZtfpndqjXri48jJfMzc3dpVw85YzTpa.tar.zst";
+#[cfg(epoch166_after_72043593)]
+const SNAPSHOT: &str = "snapshot-72043593-sjRcCrWRSpjnP6Q2PBaxt8UvJkBfFWV4VZPEvtgEu2V.tar.zst";
 #[cfg(not(epoch166_following_checkpoint))]
 const GENERATION: &str = "1634787353829241";
 #[cfg(all(epoch166_following_checkpoint, not(epoch166_after_72016542)))]
@@ -35,8 +39,10 @@ const GENERATION: &str = "1634787354605354";
 const GENERATION: &str = "1634787349362862";
 #[cfg(all(epoch166_after_72029823, not(epoch166_after_72036831)))]
 const GENERATION: &str = "1634787349444870";
-#[cfg(epoch166_after_72036831)]
+#[cfg(all(epoch166_after_72036831, not(epoch166_after_72043593)))]
 const GENERATION: &str = "1634787354460601";
+#[cfg(epoch166_after_72043593)]
+const GENERATION: &str = "1634787353234207";
 
 #[cfg(not(epoch166_after_72016542))]
 const STAGING_DATE: &str = "20261202";
@@ -127,8 +133,10 @@ pub(super) fn check_predecessor(fleet: &Value) -> Result<()> {
     let old = &fleet["current_private166_from_72016542"];
     #[cfg(all(epoch166_after_72029823, not(epoch166_after_72036831)))]
     let old = &fleet["current_private166_from_72022913"];
-    #[cfg(epoch166_after_72036831)]
+    #[cfg(all(epoch166_after_72036831, not(epoch166_after_72043593)))]
     let old = &fleet["current_private166_from_72029823"];
+    #[cfg(epoch166_after_72043593)]
+    let old = &fleet["current_private166_from_72036831"];
     let prepared = bound(&reference(
         &runtime().join("ADMISSION_INPUTS.json"),
         env!("HORIZON166_NEXT_ADMISSION_INPUTS_SHA256"),
@@ -171,8 +179,10 @@ fn check_verified_scope(booking: &Value, root: &Value, source: &Value, verified:
     let (previous_first, end) = (72_016_543_u64, 72_029_823_u64);
     #[cfg(all(epoch166_after_72029823, not(epoch166_after_72036831)))]
     let (previous_first, end) = (72_022_914_u64, 72_036_831_u64);
-    #[cfg(epoch166_after_72036831)]
+    #[cfg(all(epoch166_after_72036831, not(epoch166_after_72043593)))]
     let (previous_first, end) = (72_029_824_u64, 72_043_593_u64);
+    #[cfg(epoch166_after_72043593)]
+    let (previous_first, end) = (72_036_832_u64, 72_050_466_u64);
     ensure!(
         source["schema"] == "anza-166-following-input-bound-v1"
             && source["epoch"] == 166
@@ -287,10 +297,18 @@ mod tests {
     #[test]
     fn successor_preserves_exact_terminal_and_full_poh_custody() {
         let terminal = json!({"path": "/fixture/terminal.json", "sha256": "terminal"});
-        let archive = json!({
-            "name": "snapshot-72036831-eFydCdHVDf8NZtfpndqjXri48jJfMzc3dpVw85YzTpa.tar.zst",
-            "generation": "1634787354460601",
-        });
+        #[cfg(not(epoch166_after_72043593))]
+        let (snapshot, generation, previous_first, previous_last, end) = (
+            "snapshot-72036831-eFydCdHVDf8NZtfpndqjXri48jJfMzc3dpVw85YzTpa.tar.zst",
+            "1634787354460601", 72_029_824_u64, 72_036_831_u64, 72_043_593_u64,
+        );
+        #[cfg(epoch166_after_72043593)]
+        let (snapshot, generation, previous_first, previous_last, end) = (
+            "snapshot-72043593-sjRcCrWRSpjnP6Q2PBaxt8UvJkBfFWV4VZPEvtgEu2V.tar.zst",
+            "1634787353234207", 72_036_832_u64, 72_043_593_u64, 72_050_466_u64,
+        );
+        let slots = previous_last - previous_first + 1;
+        let archive = json!({"name": snapshot, "generation": generation});
         assert_eq!(archive["name"], SNAPSHOT);
         assert_eq!(archive["generation"], GENERATION);
         let booking = json!({"archive": archive});
@@ -298,25 +316,25 @@ mod tests {
         let source = json!({
             "schema": "anza-166-following-input-bound-v1",
             "epoch": 166,
-            "first_slot": 72_036_832,
-            "last_slot": 72_043_593,
+            "first_slot": previous_last + 1,
+            "last_slot": end,
             "predecessor_closed_and_verified": true,
             "producer_terminal": terminal,
             "bootstrap_object": archive,
         });
         let verified = json!({
-            "first_slot": 72_029_824,
-            "last_slot": 72_036_831,
-            "slots": 7_008,
+            "first_slot": previous_first,
+            "last_slot": previous_last,
+            "slots": slots,
             "producer_terminal": terminal,
             "mismatches": 0,
             "publication_authorized": false,
         });
         check_verified_scope(&booking, &root, &source, &verified).unwrap();
         for (key, value) in [
-            ("first_slot", json!(72_029_823)),
-            ("last_slot", json!(72_036_830)),
-            ("slots", json!(7_007)),
+            ("first_slot", json!(previous_first - 1)),
+            ("last_slot", json!(previous_last - 1)),
+            ("slots", json!(slots - 1)),
             ("mismatches", json!(1)),
             ("publication_authorized", json!(true)),
             ("producer_terminal", json!({"path": "/fixture/foreign.json", "sha256": "foreign"})),
@@ -326,8 +344,8 @@ mod tests {
             assert!(check_verified_scope(&booking, &root, &source, &wrong).is_err(), "{key}");
         }
         for (key, value) in [
-            ("first_slot", json!(72_036_831)),
-            ("last_slot", json!(72_043_592)),
+            ("first_slot", json!(previous_last)),
+            ("last_slot", json!(end - 1)),
             ("predecessor_closed_and_verified", json!(false)),
             ("bootstrap_object", json!({"name": SNAPSHOT, "generation": "other"})),
             ("producer_terminal", json!({"path": "/fixture/terminal.json", "sha256": "foreign"})),
