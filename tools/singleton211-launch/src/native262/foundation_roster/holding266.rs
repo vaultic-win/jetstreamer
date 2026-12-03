@@ -1,25 +1,89 @@
 //! Capacity accounting for custody of the closed private epoch 266 window.
 use super::*;
 
-pub const UNIT: &str = "foundation-266-115040225-archive-custody-v1.service";
-pub const ROOT: &str = "/var/lib/jetstreamer/horizon266-115040225-archive-custody-v1";
-pub const PARK: &str = "holding-foundation-266-115040225-park";
-pub const CPUS: &str = "56-57";
-pub(super) const EXCLUSIVE: &str = "56-57,120-121";
-pub const MEMORY: u64 = 28 << 30;
-pub const TMPFS_BYTES: u64 = 25 << 30;
+pub const WINDOW_115046201_FIXTURE: Option<&str> =
+    option_env!("JETSTREAMER_EPOCH266_115046201_CUSTODY_FIXTURE_SHA256");
+pub const WINDOW_115046201: bool = WINDOW_115046201_FIXTURE.is_some();
+pub const LAST_SLOT: u64 = if WINDOW_115046201 {
+    115_046_201
+} else {
+    115_040_225
+};
+pub(super) const FLAG: &str = if WINDOW_115046201 {
+    "--archive266-115046201-custody-quote"
+} else {
+    "--archive266-115040225-custody-quote"
+};
+pub const UNIT: &str = if WINDOW_115046201 {
+    "foundation-266-115046201-archive-custody-v1.service"
+} else {
+    "foundation-266-115040225-archive-custody-v1.service"
+};
+pub const ROOT: &str = if WINDOW_115046201 {
+    "/var/lib/jetstreamer/horizon266-115046201-archive-custody-v1"
+} else {
+    "/var/lib/jetstreamer/horizon266-115040225-archive-custody-v1"
+};
+pub const PARK: &str = if WINDOW_115046201 {
+    "holding-foundation-266-115046201-park"
+} else {
+    "holding-foundation-266-115040225-park"
+};
+pub const CPUS: &str = if WINDOW_115046201 { "20-21" } else { "56-57" };
+pub(super) const EXCLUSIVE: &str = if WINDOW_115046201 {
+    "20-21,84-85"
+} else {
+    "56-57,120-121"
+};
+pub const MEMORY: u64 = if WINDOW_115046201 { 30 << 30 } else { 28 << 30 };
+pub const TMPFS_BYTES: u64 = if WINDOW_115046201 { 27 << 30 } else { 25 << 30 };
 pub const DISK: u64 = 64 << 20;
-pub const SCHEMA: &str = "foundation-epoch266-115040225-archive-custody-roster-v1";
-pub const ADMISSION_SCHEMA: &str = "foundation-epoch266-115040225-archive-custody-admission-v1";
-pub const PLAN_SCHEMA: &str = "foundation-epoch266-115040225-archive-custody-plan-v1";
-pub const LAUNCH_SCHEMA: &str = "foundation-epoch266-115040225-archive-custody-launch-v1";
-pub const SOURCE_PATH: &str = "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115040225-extension-v1/output/epoch-266-slots-114988961-115040225.jet";
-pub const SOURCE_BYTES: u64 = 24_027_649_018;
-pub const SOURCE_SHA: &str = "493d25fe6d487ad63aef9a1b1b64136b276357fbb2921a0ef2e974f9c902eda6";
-pub const PREPARATION: (&str, &str) = (
-    "/var/lib/jetstreamer/horizon266-115040225-archive-holding-preparation-v1/preparation.json",
-    "00326e54210b9496f9f5b473f43c5a4626b417d934245afa7567da4e09b89f7f",
-);
+pub const SCHEMA: &str = if WINDOW_115046201 {
+    "foundation-epoch266-115046201-archive-custody-roster-v1"
+} else {
+    "foundation-epoch266-115040225-archive-custody-roster-v1"
+};
+pub const ADMISSION_SCHEMA: &str = if WINDOW_115046201 {
+    "foundation-epoch266-115046201-archive-custody-admission-v1"
+} else {
+    "foundation-epoch266-115040225-archive-custody-admission-v1"
+};
+pub const PLAN_SCHEMA: &str = if WINDOW_115046201 {
+    "foundation-epoch266-115046201-archive-custody-plan-v1"
+} else {
+    "foundation-epoch266-115040225-archive-custody-plan-v1"
+};
+pub const LAUNCH_SCHEMA: &str = if WINDOW_115046201 {
+    "foundation-epoch266-115046201-archive-custody-launch-v1"
+} else {
+    "foundation-epoch266-115040225-archive-custody-launch-v1"
+};
+pub const SOURCE_PATH: &str = if WINDOW_115046201 {
+    "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115046201-extension-v1/output/epoch-266-slots-114988961-115046201.jet"
+} else {
+    "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115040225-extension-v1/output/epoch-266-slots-114988961-115040225.jet"
+};
+pub const SOURCE_BYTES: u64 = if WINDOW_115046201 {
+    26_789_409_643
+} else {
+    24_027_649_018
+};
+pub const SOURCE_SHA: &str = if WINDOW_115046201 {
+    "1f113f7ef862556ab522392ac5261ecb1b055d9b1f4e2ddefdb57d43cc45b09b"
+} else {
+    "493d25fe6d487ad63aef9a1b1b64136b276357fbb2921a0ef2e974f9c902eda6"
+};
+pub const PREPARATION: (&str, &str) = if WINDOW_115046201 {
+    (
+        "/var/lib/jetstreamer/horizon266-115046201-archive-holding-preparation-v1/preparation.json",
+        "8863a3ed1474941ef5051237e9ae0b38acbc763703161fead99c0cc8d66eb19f",
+    )
+} else {
+    (
+        "/var/lib/jetstreamer/horizon266-115040225-archive-holding-preparation-v1/preparation.json",
+        "00326e54210b9496f9f5b473f43c5a4626b417d934245afa7567da4e09b89f7f",
+    )
+};
 
 fn preparation() -> Bound {
     Bound::new(PREPARATION.0, PREPARATION.1)

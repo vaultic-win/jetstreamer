@@ -1,26 +1,51 @@
-//! Encrypted holding for the closed 115040225 epoch 266 private archive.
+//! Encrypted holding for a build-bound closed epoch 266 private archive.
 use super::*;
 use horizon_singleton211_launch::native262::foundation_roster::holding266::{
-    ADMISSION_SCHEMA, CPUS, DISK, MEMORY as RAM, PARK, PLAN_SCHEMA, PREPARATION, ROOT, SCHEMA,
-    SOURCE_BYTES as CLEAR_BYTES, SOURCE_PATH as SOURCE, SOURCE_SHA as CLEAR_SHA,
-    TMPFS_BYTES as SCRATCH, UNIT,
+    ADMISSION_SCHEMA, CPUS, DISK, LAST_SLOT, MEMORY as RAM, PARK, PLAN_SCHEMA, PREPARATION, ROOT,
+    SCHEMA, SOURCE_BYTES as CLEAR_BYTES, SOURCE_PATH as SOURCE, SOURCE_SHA as CLEAR_SHA,
+    TMPFS_BYTES as SCRATCH, UNIT, WINDOW_115046201, WINDOW_115046201_FIXTURE,
 };
 use std::os::unix::fs::DirBuilderExt;
 
 #[path = "holding_foundation_archive266_retire.rs"]
 mod retire;
 
-const CHECK: &str = "holding-foundation-266-115040225-check";
-const TMPFS: &str = "/tmp/foundation-266-115040225-custody";
+const CHECK: &str = if WINDOW_115046201 {
+    "holding-foundation-266-115046201-check"
+} else {
+    "holding-foundation-266-115040225-check"
+};
+const TMPFS: &str = if WINDOW_115046201 {
+    "/tmp/foundation-266-115046201-custody"
+} else {
+    "/tmp/foundation-266-115040225-custody"
+};
 const OVERHEAD: u64 = 32 << 20;
 const KEY_NAME: &str = "archive-custody.key";
-const FORMAT: &str = "openpgp-aes256-epoch266-window-115040225";
-const PRODUCER: &str =
-    "horizon-qualify-checkpoint-continuation-266-window-115040225-extension-v1.service";
-const PRODUCER_ID: &str = "1bea57bb91ee4756a0d32eb34f4d48c8";
-const FIXTURE: &str =
-    "/var/lib/jetstreamer/horizon266-115040225-openpgp-fixture-v2/qualification.json";
-const FIXTURE_SHA: &str = "2ba4e36a9f34705b813c44716d25aab24297b949fef613dd73b64099672ff436";
+const FORMAT: &str = if WINDOW_115046201 {
+    "openpgp-aes256-epoch266-window-115046201"
+} else {
+    "openpgp-aes256-epoch266-window-115040225"
+};
+const PRODUCER: &str = if WINDOW_115046201 {
+    "horizon-qualify-checkpoint-continuation-266-window-115046201-extension-v1.service"
+} else {
+    "horizon-qualify-checkpoint-continuation-266-window-115040225-extension-v1.service"
+};
+const PRODUCER_ID: &str = if WINDOW_115046201 {
+    "78f17cb0f3824b11b5320e8dd23504fa"
+} else {
+    "1bea57bb91ee4756a0d32eb34f4d48c8"
+};
+const FIXTURE: &str = if WINDOW_115046201 {
+    "/var/lib/jetstreamer/horizon266-115046201-openpgp-fixture-v1/qualification.json"
+} else {
+    "/var/lib/jetstreamer/horizon266-115040225-openpgp-fixture-v2/qualification.json"
+};
+const FIXTURE_SHA: &str = match WINDOW_115046201_FIXTURE {
+    Some(sha) => sha,
+    None => "2ba4e36a9f34705b813c44716d25aab24297b949fef613dd73b64099672ff436",
+};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -32,7 +57,7 @@ struct Plan {
 }
 
 pub(super) fn command(action: &str) -> bool {
-    matches!(action, CHECK | PARK) || retire::command(action)
+    matches!(action, CHECK | PARK) || (!WINDOW_115046201 && retire::command(action))
 }
 
 fn preparation() -> Bound {
@@ -48,7 +73,7 @@ fn object_key() -> String {
 
 fn wire_intent(sha: &str, length: u64) -> (String, Value) {
     (
-        format!("archive266-115040225-intent-{sha}.json"),
+        format!("archive266-{LAST_SLOT}-intent-{sha}.json"),
         json!({"schema":"foundation-epoch266-encrypted-retained-archive-intent-v1",
             "source":preparation(),"object_key":object_key(),
             "ciphertext_sha256":sha,"ciphertext_length":length}),
@@ -103,13 +128,13 @@ fn verify_predecessor(candidate: &Value) -> Result<()> {
             && terminal["invocation_id"] == PRODUCER_ID
             && terminal["state"] == "local-segment-committed"
             && terminal["guard_drained"] == true
-            && native["last_slot"] == 115_040_225
+            && native["last_slot"] == LAST_SLOT
             && native["archive"] == candidate["archive"]
-            && overlap["compared_slots"] == 51_265
+            && overlap["compared_slots"] == LAST_SLOT - 114_988_961 + 1
             && candidate["comparison_result"] == json!(result_ref)
             && result["previous_drain"] == json!(terminal_ref)
             && result["previous_archive"] == candidate["archive"]
-            && result["last_slot"] == 115_040_225
+            && result["last_slot"] == LAST_SLOT
             && result["publication_authorized"] == false,
         "epoch 266 custody source is not the drained, superseded window"
     );
@@ -272,7 +297,7 @@ pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> 
     );
     check_closed(&candidate)?;
     let manifest = json!({"schema":"foundation-epoch266-encrypted-retained-archive-manifest-v1",
-        "epoch":266,"first_slot":114_988_961,"last_slot":115_040_225,
+        "epoch":266,"first_slot":114_988_961,"last_slot":LAST_SLOT,
         "object_key":key,"object_etag":remote.etag,"ciphertext_length":remote.length,
         "ciphertext_sha256":wire_sha,"format":FORMAT,"plaintext_length":CLEAR_BYTES,
         "plaintext_sha256":CLEAR_SHA,"source":preparation(),"canonical_archive":false});
@@ -281,7 +306,7 @@ pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> 
     let marker = manifest_key(&manifest_sha)?;
     small_create(&client, &marker, &manifest_bytes).await?;
     let result = receipt(
-        &format!("archive266-115040225-custody-{}.json", spec.sha256),
+        &format!("archive266-{LAST_SLOT}-custody-{}.json", spec.sha256),
         &json!({
         "schema":"foundation-epoch266-encrypted-retained-archive-custody-v1",
         "plan":spec,"admission":admission,"qualification":plan.qualification,"source_identity":before,

@@ -5355,6 +5355,7 @@ pub fn run() -> Result<()> {
         None => None,
         Some(flag) if flag == delivery263::QUOTE || flag == delivery263::START => None,
         Some(flag) if flag == delivery271::FLAG || flag == delivery271::START => None,
+        Some(flag) if flag == holding266::FLAG => None,
         Some(flag) if flag.to_str().and_then(checkpoint227::by_flag).is_some() => None,
         Some(flag) if flag == CENSUS_FLAG || flag == overlap231::FLAG || flag == overlap231::FOLLOWING_FLAG || flag == verification227::DISPATCH || retained_verification.is_some() || flag == verification227::PENDING => None,
         Some(flag)
@@ -5462,7 +5463,6 @@ pub fn run() -> Result<()> {
                         | "--tail271-partial-custody-quote"
                         | "--bootstrap260-custody-quote"
                         | "--bootstrap260-custody-retry-quote"
-                        | "--archive266-115040225-custody-quote"
                         | "--tail271-replay-quote"
                         | "--tail271-codec-retry-quote"
                         | "--extraction271-quote"
@@ -5803,7 +5803,7 @@ pub fn run() -> Result<()> {
             };
             holding260::source().and_then(|source| measure(&mut native, None, Some(Quote::Holding260(source, unit))))
         }
-        Some(flag) if flag == "--archive266-115040225-custody-quote" => holding266::source()
+        Some(flag) if flag == holding266::FLAG => holding266::source()
             .and_then(|source| measure(&mut native, None, Some(Quote::Holding266(source)))),
         Some(flag) if flag == "--extraction271-event" || flag == "--extraction271-codec-event" => {
             let codec = flag == "--extraction271-codec-event";
