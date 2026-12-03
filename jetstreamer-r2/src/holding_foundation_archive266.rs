@@ -1,9 +1,10 @@
 //! Encrypted holding for a build-bound closed epoch 266 private archive.
 use super::*;
 use horizon_singleton211_launch::native262::foundation_roster::holding266::{
-    ADMISSION_SCHEMA, CPUS, DISK, LAST_SLOT, MEMORY as RAM, PARK, PLAN_SCHEMA, PREPARATION, ROOT,
-    SCHEMA, SOURCE_BYTES as CLEAR_BYTES, SOURCE_PATH as SOURCE, SOURCE_SHA as CLEAR_SHA,
-    TMPFS_BYTES as SCRATCH, UNIT, WINDOW_115046201, WINDOW_115046201_FIXTURE,
+    ADMISSION_SCHEMA, CPUS, DISK, LAST_SLOT, LAUNCH_SCHEMA, MEMORY as RAM, PARK, PLAN_SCHEMA,
+    PREPARATION, ROOT, SCHEMA, SOURCE_BYTES as CLEAR_BYTES, SOURCE_PATH as SOURCE,
+    SOURCE_SHA as CLEAR_SHA, TMPFS_BYTES as SCRATCH, UNIT, WINDOW_115046201,
+    WINDOW_115046201_FIXTURE,
 };
 use std::os::unix::fs::DirBuilderExt;
 
@@ -57,7 +58,7 @@ struct Plan {
 }
 
 pub(super) fn command(action: &str) -> bool {
-    matches!(action, CHECK | PARK) || (!WINDOW_115046201 && retire::command(action))
+    matches!(action, CHECK | PARK) || retire::command(action)
 }
 
 fn preparation() -> Bound {
