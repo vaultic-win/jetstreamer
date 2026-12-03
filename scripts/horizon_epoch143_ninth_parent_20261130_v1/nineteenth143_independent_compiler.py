@@ -45,12 +45,17 @@ def operator_files(seed):
     need(old["path"] == str(OLD / "deployment-seal-receipt.json") and proof["source_revision"] == enrollment.compiler.recipe.REVISION,
          "different qualified nineteenth compiler")
 
-    def inherit(name):
-        return enrollment.member(old, name).decode()
+    files = independent_files(old, seed, UNIT, INDEPENDENT_UNIT, OPERATOR, STAGE, LOCK, BOOKING, INDEPENDENT_BOOKING)
+    return old, files
 
-    script = one(inherit("build.sh"), UNIT, INDEPENDENT_UNIT)
-    script = one(script, "exec 8<" + SERIAL, "exec 8<" + shlex.quote(str(LOCK)))
-    helper = OPERATOR / "eighteenth143_cargo_seed.py"
+
+def independent_files(parent, seed, standard_unit, independent_unit, operator, stage, lock, booking, independent_booking):
+    def inherit(name):
+        return enrollment.member(parent, name).decode()
+
+    script = one(inherit("build.sh"), standard_unit, independent_unit)
+    script = one(script, "exec 8<" + SERIAL, "exec 8<" + shlex.quote(str(lock)))
+    helper = operator / "eighteenth143_cargo_seed.py"
     authentication = shlex.join(["/usr/bin/python3", "-IB", str(helper), "verify", seed["path"], seed["sha256"]])
     lower = SEED.parent / "cargo"
     script = one(script, 'mount -t overlay overlay -o "lowerdir=/home/sol/.cargo,',
@@ -63,20 +68,20 @@ def operator_files(seed):
                  f'[[ $(sha256sum "$checkout/Cargo.lock" | cut -d\' \' -f1) == {cargo.LOCK_SHA} ]]\n')
     subprocess.run(["/bin/bash", "-n"], input=script, text=True, check=True)
 
-    book = inherit("book.py").replace(UNIT, INDEPENDENT_UNIT)
-    book = one(book, "OP = SCOPE / 'parent-operator-v1'", f"OP = Path({str(OPERATOR)!r})")
-    book = one(book, "STAGE = SCOPE / 'parent-build-v1'", f"STAGE = Path({str(STAGE)!r})")
-    book = one(book, SERIAL, str(LOCK))
+    book = inherit("book.py").replace(standard_unit, independent_unit)
+    book = one(book, "OP = SCOPE / 'parent-operator-v1'", f"OP = Path({str(operator)!r})")
+    book = one(book, "STAGE = SCOPE / 'parent-build-v1'", f"STAGE = Path({str(stage)!r})")
+    book = one(book, SERIAL, str(lock))
     funding = inherit("compiler_funding.py")
-    need(funding.count(BOOKING) == 2, "different legacy compiler booking entry")
-    funding = funding.replace(BOOKING, INDEPENDENT_BOOKING)
+    need(funding.count(booking) == 2, "different legacy compiler booking entry")
+    funding = funding.replace(booking, independent_booking)
     files = {"build.sh": (script.encode(), 0o555), "book.py": (book.encode(), 0o444),
              "compiler_funding.py": (funding.encode(), 0o444),
              helper.name: (Path(cargo.__file__).read_bytes(), 0o444)}
     for name, (body, _) in files.items():
         if name.endswith(".py"):
             compile(body, name, "exec")
-    return old, files
+    return files
 
 
 def derive(parent, scope, seed):
