@@ -7,24 +7,30 @@ const FIRST_BANK: u64 = 72_004_310;
 const FIRST_BANK: u64 = 72_010_490;
 #[cfg(all(epoch166_after_72016542, not(epoch166_after_72022913)))]
 const FIRST_BANK: u64 = 72_016_542;
-#[cfg(epoch166_after_72022913)]
+#[cfg(all(epoch166_after_72022913, not(epoch166_after_72029823)))]
 const FIRST_BANK: u64 = 72_022_913;
+#[cfg(epoch166_after_72029823)]
+const FIRST_BANK: u64 = 72_029_823;
 #[cfg(not(epoch166_following_checkpoint))]
 const SNAPSHOT: &str = "snapshot-72004310-CSJ8EtuiTMeYbVcQDxvAcwo9Ni3w2i8jfj5x6nyUbW65.tar.zst";
 #[cfg(all(epoch166_following_checkpoint, not(epoch166_after_72016542)))]
 const SNAPSHOT: &str = "snapshot-72010490-37rXMaXQX4yCKSPma35kNZouGMkum7p5wXLqBhFZJYF7.tar.zst";
 #[cfg(all(epoch166_after_72016542, not(epoch166_after_72022913)))]
 const SNAPSHOT: &str = "snapshot-72016542-5w6dSf2pE7857uDnC6S2j4itqeEnStzYCAAtZyXP3UvX.tar.zst";
-#[cfg(epoch166_after_72022913)]
+#[cfg(all(epoch166_after_72022913, not(epoch166_after_72029823)))]
 const SNAPSHOT: &str = "snapshot-72022913-94DFE8QKBWEYBkbXBRZ3NsJ2Gsoxjbn4TnpyDDAtR3BZ.tar.zst";
+#[cfg(epoch166_after_72029823)]
+const SNAPSHOT: &str = "snapshot-72029823-2TPSu5vDiBzr6q5XC7edJiEpdkNKBN8jznDnLYQ91KHd.tar.zst";
 #[cfg(not(epoch166_following_checkpoint))]
 const GENERATION: &str = "1634787353829241";
 #[cfg(all(epoch166_following_checkpoint, not(epoch166_after_72016542)))]
 const GENERATION: &str = "1634787355557210";
 #[cfg(all(epoch166_after_72016542, not(epoch166_after_72022913)))]
 const GENERATION: &str = "1634787354605354";
-#[cfg(epoch166_after_72022913)]
+#[cfg(all(epoch166_after_72022913, not(epoch166_after_72029823)))]
 const GENERATION: &str = "1634787349362862";
+#[cfg(epoch166_after_72029823)]
+const GENERATION: &str = "1634787349444870";
 
 #[cfg(not(epoch166_after_72016542))]
 const STAGING_DATE: &str = "20261202";
@@ -111,8 +117,10 @@ pub(super) fn check_predecessor(fleet: &Value) -> Result<()> {
     let old = &fleet["current_private166_from_72004310"];
     #[cfg(all(epoch166_after_72016542, not(epoch166_after_72022913)))]
     let old = &fleet["current_private166_from_72010490"];
-    #[cfg(epoch166_after_72022913)]
+    #[cfg(all(epoch166_after_72022913, not(epoch166_after_72029823)))]
     let old = &fleet["current_private166_from_72016542"];
+    #[cfg(epoch166_after_72029823)]
+    let old = &fleet["current_private166_from_72022913"];
     let prepared = bound(&reference(
         &runtime().join("ADMISSION_INPUTS.json"),
         env!("HORIZON166_NEXT_ADMISSION_INPUTS_SHA256"),
@@ -151,8 +159,10 @@ fn check_verified_scope(booking: &Value, root: &Value, source: &Value, verified:
     let (previous_first, end) = (72_004_311_u64, 72_016_542_u64);
     #[cfg(all(epoch166_after_72016542, not(epoch166_after_72022913)))]
     let (previous_first, end) = (72_010_491_u64, 72_022_913_u64);
-    #[cfg(epoch166_after_72022913)]
+    #[cfg(all(epoch166_after_72022913, not(epoch166_after_72029823)))]
     let (previous_first, end) = (72_016_543_u64, 72_029_823_u64);
+    #[cfg(epoch166_after_72029823)]
+    let (previous_first, end) = (72_022_914_u64, 72_036_831_u64);
     ensure!(
         source["schema"] == "anza-166-following-input-bound-v1"
             && source["epoch"] == 166
@@ -172,7 +182,7 @@ fn check_verified_scope(booking: &Value, root: &Value, source: &Value, verified:
     Ok(())
 }
 
-#[cfg(all(test, epoch166_after_72022913))]
+#[cfg(all(test, epoch166_after_72022913, not(epoch166_after_72029823)))]
 mod tests {
     use super::*;
 
@@ -198,6 +208,65 @@ mod tests {
         verified["first_slot"] = json!(72_016_543);
         source["last_slot"] = json!(72_022_913);
         assert!(check_verified_scope(&booking, &root, &source, &verified).is_err());
+    }
+}
+
+#[cfg(all(test, epoch166_after_72029823))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn successor_preserves_exact_terminal_and_full_poh_custody() {
+        let terminal = json!({"path": "/fixture/terminal.json", "sha256": "terminal"});
+        let archive = json!({
+            "name": "snapshot-72029823-2TPSu5vDiBzr6q5XC7edJiEpdkNKBN8jznDnLYQ91KHd.tar.zst",
+            "generation": "1634787349444870",
+        });
+        assert_eq!(archive["name"], SNAPSHOT);
+        assert_eq!(archive["generation"], GENERATION);
+        let booking = json!({"archive": archive});
+        let root = json!({"predecessor_terminal": terminal});
+        let source = json!({
+            "schema": "anza-166-following-input-bound-v1",
+            "epoch": 166,
+            "first_slot": 72_029_824,
+            "last_slot": 72_036_831,
+            "predecessor_closed_and_verified": true,
+            "producer_terminal": terminal,
+            "bootstrap_object": archive,
+        });
+        let verified = json!({
+            "first_slot": 72_022_914,
+            "last_slot": 72_029_823,
+            "slots": 6_910,
+            "producer_terminal": terminal,
+            "mismatches": 0,
+            "publication_authorized": false,
+        });
+        check_verified_scope(&booking, &root, &source, &verified).unwrap();
+        for (key, value) in [
+            ("first_slot", json!(72_022_913)),
+            ("last_slot", json!(72_029_822)),
+            ("slots", json!(6_909)),
+            ("mismatches", json!(1)),
+            ("publication_authorized", json!(true)),
+            ("producer_terminal", json!({"path": "/fixture/foreign.json", "sha256": "foreign"})),
+        ] {
+            let mut wrong = verified.clone();
+            wrong[key] = value;
+            assert!(check_verified_scope(&booking, &root, &source, &wrong).is_err(), "{key}");
+        }
+        for (key, value) in [
+            ("first_slot", json!(72_029_823)),
+            ("last_slot", json!(72_036_830)),
+            ("predecessor_closed_and_verified", json!(false)),
+            ("bootstrap_object", json!({"name": SNAPSHOT, "generation": "other"})),
+            ("producer_terminal", json!({"path": "/fixture/terminal.json", "sha256": "foreign"})),
+        ] {
+            let mut wrong = source.clone();
+            wrong[key] = value;
+            assert!(check_verified_scope(&booking, &root, &wrong, &verified).is_err(), "{key}");
+        }
     }
 }
 
