@@ -81,6 +81,20 @@ class ExtensionOverlapTest(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 OVERLAP.scope_for({}, OVERLAP.WINDOW_115013869)
 
+    def test_115057217_scope_requires_all_63284_positions_and_its_completion_hook(self):
+        window = OVERLAP.WINDOW_115057217
+        roster, scope = self.fixture(window)
+        self.assertEqual((window.last_slot, window.slot_count), (115_052_244, 63_284))
+        self.assertEqual(window.finish_unit, "qa-266-115057217-overlap-finish-v1.service")
+        with patch.object(OVERLAP, "bound", return_value=roster), patch.object(
+            OVERLAP, "binding", return_value=scope["image"],
+        ):
+            self.assertEqual(OVERLAP.scope_for({}, window), (roster, scope))
+            for key, value in (("slot_count", 57_241), ("memory_max_bytes", 5 << 30),
+                               ("unit", OVERLAP.WINDOW_115046201.unit)):
+                with patch.dict(scope, {key: value}), self.assertRaises(AssertionError):
+                    OVERLAP.scope_for({}, window)
+
     def test_completion_rejects_the_wrong_drain_and_publication_authority(self):
         window = OVERLAP.WINDOW_115013869
         _, scope = self.fixture(window)

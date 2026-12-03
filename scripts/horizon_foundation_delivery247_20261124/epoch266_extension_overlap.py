@@ -32,6 +32,7 @@ class Comparison:
     completion_schema: str
     memory_bytes: int = MEMORY
     runtime_seconds: int = 5400
+    finish_unit: str | None = None
 
     @property
     def slot_count(self):
@@ -132,6 +133,23 @@ WINDOW_115046201 = Comparison(
     completion_schema="foundation-epoch266-retained-bootstrap-115046201-overlap-completion-v1",
     memory_bytes=5 << 30,
     runtime_seconds=9000,
+)
+
+
+WINDOW_115057217 = Comparison(
+    state=BASE / "horizon266-window-115057217-overlap-production-v1",
+    unit="foundation-266-115057217-overlap-v1.service",
+    image=BASE / "horizon229-98978468-overlap-build-v1/output/horizon266-overlap-compare",
+    command="compare-266-115057217-overlap",
+    last_slot=115_052_244,
+    drain_keys=WINDOW_115046201.drain_keys,
+    archive_keys=WINDOW_115046201.archive_keys,
+    manifest_keys=WINDOW_115046201.manifest_keys,
+    result_schema="foundation-epoch266-retained-bootstrap-115057217-overlap-v1",
+    completion_schema="foundation-epoch266-retained-bootstrap-115057217-overlap-completion-v1",
+    memory_bytes=8 << 30,
+    runtime_seconds=10_800,
+    finish_unit="qa-266-115057217-overlap-finish-v1.service",
 )
 
 
@@ -248,6 +266,8 @@ def launch(reference, comparison):
                 "PrivateTmp=yes", "CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_FOWNER",
                 f"ReadWritePaths={state}", f"StandardOutput=append:{state / 'result.json'}",
             ]
+            if comparison.finish_unit:
+                settings.append(f"OnSuccess={comparison.finish_unit}")
             for key in (*comparison.archive_keys, *comparison.manifest_keys):
                 settings.append(f"BindReadOnlyPaths={scope[key]['path']}")
             subprocess.run(
@@ -316,6 +336,27 @@ def finish(comparison):
     ))
 
 
+def dispatch_115057217():
+    comparison = WINDOW_115057217
+    if (comparison.state / "launch.json").is_file():
+        return binding(comparison.state / "launch.json")
+    admission_path = comparison.state / "admission.json"
+    if admission_path.is_file():
+        return launch(bound(binding(admission_path))["roster"], comparison)
+    tools = BASE / "horizon266-window-115057217-overlap-tools-v1"
+    release = bound(binding(tools / "acceptance.json"))
+    assert release["schema"] == "foundation-epoch266-115057217-overlap-tool-qualification-v1"
+    assert release["image"] == binding(comparison.image)
+    assert release["shared_positions"] == comparison.slot_count and release["publication_authorized"] is False
+    roster = tools / "horizon-native262-foundation-roster"
+    assert release["roster"] == binding(roster)
+    root = BASE / f"horizon262-foundation-roster-266-115057217-overlap-{time.time_ns()}"
+    raw = subprocess.check_output([str(roster), str(root), "--verify266-115057217-overlap-quote"], timeout=90)
+    quote = json.loads(raw)
+    assert quote == binding(root / "roster.json")
+    return launch(quote, comparison)
+
+
 if __name__ == "__main__":
     assert __debug__ and os.geteuid() == 0
     os.umask(0o077)
@@ -327,10 +368,13 @@ if __name__ == "__main__":
         "--window-115028054": WINDOW_115028054,
         "--window-115034707": WINDOW_115034707,
         "--window-115040225": WINDOW_115040225,
+        "--window-115057217": WINDOW_115057217,
     }
     if args and args[0] in windows:
         comparison = windows[args.pop(0)]
-    if args == ["--finish"]:
+    if args == ["--dispatch"] and comparison is WINDOW_115057217:
+        print(json.dumps(dispatch_115057217()))
+    elif args == ["--finish"]:
         print(json.dumps(finish(comparison)))
     else:
         path, sha = args
