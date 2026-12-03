@@ -38,7 +38,7 @@ def check_inputs(interval, base=BASE):
 
 
 def stage_native(interval, terminal, driver, template_sha, changed, revision=None, *,
-                 generation=1, added=None, previous_generation=1):
+                 generation=1, added=None, previous_generation=1, previous_base=None):
     repo = HERE.parents[1]
     current = git(repo, "rev-parse", "HEAD").decode().strip()
     if revision is None:
@@ -54,7 +54,8 @@ def stage_native(interval, terminal, driver, template_sha, changed, revision=Non
     base = RT / interval.packet.name
     source = base / f"native-source-v{generation}"
     fixture = base / f"native-fixture-v{generation}"
-    previous_base = RT / base.name.replace(f"-{interval.name}-", f"-{interval.previous}-", 1)
+    if previous_base is None:
+        previous_base = RT / base.name.replace(f"-{interval.name}-", f"-{interval.previous}-", 1)
     previous = previous_base / f"native-fixture-v{previous_generation}"
     template = dict(path=str(previous / "build.py"), sha256=template_sha)
     recipe = read(reference(previous / "NATIVE_SOURCE_PLAN.json"))

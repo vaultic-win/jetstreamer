@@ -68,6 +68,8 @@ epoch162-thirtieth-hourly=["root-budget-fd"]
 epoch162-thirtyfirst-hourly=["root-budget-fd"]
 epoch162-thirtysecond-hourly=["root-budget-fd"]
 epoch162-thirtythird-hourly=["root-budget-fd"]
+
+epoch162-thirtyfourth-hourly=["root-budget-fd"]
 epoch169-following-hourly=["root-budget-fd"]
 epoch169-from-73252243=["root-budget-fd"]
 epoch169-from-73259077=["root-budget-fd"]
