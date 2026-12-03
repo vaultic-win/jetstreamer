@@ -29,7 +29,7 @@ mod replay263;
 mod replay296;
 use focused::{
     BRIDGE_115002263, EXTENSION_115008107, EXTENSION_115013869, EXTENSION_115021104, EXTENSION_115028054, EXTENSION_115034707, EXTENSION_115040225, EXTENSION_115046201, EXTENSION_115052244,
-    ADJACENT_230, FEATURE_296, FIRST_7871_230, FOLLOWING_REPLAY_230, FOLLOWING_REPLAY_230_EXCLUSIVE, FOLLOWING_WINDOW_266, FOLLOWING_WINDOW_266_RETRY, GAP_230, HOURLY_230, HOURLY_231, HOURLY_231_ALL_CPUS, HOURLY_231_EXCLUSIVE, HOURLY_231_FLAG, LOADER_296, NEXT_V1627_230, OVERLAP_266,
+    ADJACENT_230, EXTENSION_231, EXTENSION_231_FLAG, FEATURE_296, FIRST_7871_230, FOLLOWING_REPLAY_230, FOLLOWING_REPLAY_230_EXCLUSIVE, FOLLOWING_WINDOW_266, FOLLOWING_WINDOW_266_RETRY, GAP_230, HOURLY_230, HOURLY_231, HOURLY_231_ALL_CPUS, HOURLY_231_EXCLUSIVE, HOURLY_231_FLAG, LOADER_296, NEXT_V1627_230, OVERLAP_266,
     NEXT_HOURLY_266, NEXT_HOURLY_266_EXCLUSIVE, OVERLAP_266_EXCLUSIVE, PREDECESSOR_266, RESTORE_258, RESTORE_260, RETRY_NEXT_V1627_230, SCOPES, SECOND_HOURLY_230,
     SUCCESSOR_REPLAY_230, SUCCESSOR_WINDOW_266, WINDOW_266,
     TRACE_296, V1627_230, WINDOW_114961313, WINDOW_114966869, WINDOW_114971743, WINDOW_114977106, WINDOW_114982600, WINDOW_114988960, WINDOW_114995346,
@@ -2782,7 +2782,7 @@ fn measure(
         Some(Quote::Focused(spec, _)) => spec.epoch,
         _ => EPOCH,
     };
-    let hourly_231 = matches!(&quote, Some(Quote::Focused(scope, _)) if scope.unit == HOURLY_231.unit);
+    let hourly_231 = matches!(&quote, Some(Quote::Focused(scope, _)) if scope.is_hourly_231());
     let mut live_replays = BTreeMap::new();
     if before.contains(suffix226::UNIT) {
         ensure!(
@@ -3622,7 +3622,7 @@ fn measure(
             ensure!(exclusive.is_disjoint(&demotion_229_exclusive),
                 "epoch {epoch} overlaps epoch 229 physical cores");
         }
-        if replay.unit == HOURLY_231.unit {
+        if focused::by_unit(replay.unit).is_some_and(focused::Focused::is_hourly_231) {
             replay296::verify_cpu_group(HOURLY_231_ALL_CPUS, &hourly_231_group)?;
             ensure!(exclusive.is_disjoint(&hourly_231_group),
                 "epoch {epoch} overlaps the epoch 231 hourly replay's physical cores");
@@ -3767,7 +3767,8 @@ fn measure(
     }
     if let Some(replay) = live_replays.get(&231) {
         guards.insert(231, guard_binding(
-            n, 231, HOURLY_231.guard, &replay.guard_booking, &replay.owner, device,
+            n, 231, focused::by_unit(replay.unit).context("missing epoch 231 scope")?.guard,
+            &replay.guard_booking, &replay.owner, device,
         )?);
     }
     let disk_floor = guards
@@ -4186,7 +4187,8 @@ fn measure(
         capacity::add(
             (live_replays.len() as u64) << 30,
             u64::from(live_replays.contains_key(&230)) * CONTROLLER_MEMORY
-                + u64::from(live_replays.contains_key(&231)) * HOURLY_231.control_memory(),
+                + live_replays.get(&231).and_then(|replay| focused::by_unit(replay.unit))
+                    .map_or(0, focused::Focused::control_memory),
         )?,
     )?;
     let periodic_reserve = capacity::add(
@@ -5280,7 +5282,7 @@ pub fn run() -> Result<()> {
                         | "--delivery258-retained-recovery-quote"
                         | "--replay296-quote"
                         | "--focused230-quote"
-                        | HOURLY_231_FLAG
+                        | HOURLY_231_FLAG | EXTENSION_231_FLAG
                         | "--hourly230-quote"
                         | "--hourly230-second-quote"
                         | "--first7871-230-quote"
@@ -5710,7 +5712,7 @@ pub fn run() -> Result<()> {
                 flag.to_str(),
                 Some(
                     "--focused230-quote"
-                        | HOURLY_231_FLAG
+                        | HOURLY_231_FLAG | EXTENSION_231_FLAG
                         | "--hourly230-quote"
                         | "--hourly230-second-quote"
                         | "--first7871-230-quote"
@@ -5754,6 +5756,7 @@ pub fn run() -> Result<()> {
             let spec = match flag.to_str() {
                 Some("--focused230-quote") => &GAP_230,
                 Some(HOURLY_231_FLAG) => &HOURLY_231,
+                Some(EXTENSION_231_FLAG) => &EXTENSION_231,
                 Some("--hourly230-quote") => &HOURLY_230,
                 Some("--hourly230-second-quote") => &SECOND_HOURLY_230,
                 Some("--first7871-230-quote") => &FIRST_7871_230,

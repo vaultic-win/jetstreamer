@@ -36,9 +36,25 @@ pub(super) const HOURLY_231: Focused = Focused {
     preflight_sha: "45558de3f80de3bc328ae79bc624ab01547205a136555113fa981844d90a8e99",
     profile_sha: "708d1c5bd78a51f33c768ef2a03e259e6a794d484f78adbf61f2f176989504e4",
 };
+pub(super) const EXTENSION_231: Focused = Focused {
+    unit: "horizon-qualify-checkpoint-continuation-231-99819190-v1.service",
+    guard: "horizon-231-hourly-99819190-protective-v1",
+    scratch_cap: 8 << 30,
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99819190-v1",
+    last: 99_819_190,
+    state: "/var/lib/jetstreamer/horizon231-hourly-99819190-runtime-v1",
+    preflight_sha: "382912a1593ab46c0e7b71556534a036f0c15ac8300d86bae9bc1a29880d2a6a",
+    profile_sha: "7923171b4e49eed152e0397b01b5bdb9d6555888526d73c2e1a8567597dff22c",
+    ..HOURLY_231
+};
+pub(super) const EXTENSION_231_FLAG: &str = "--hourly231-99819190-quote";
 pub(super) const HOURLY_231_ALL_CPUS: &str = "48-54";
 pub(super) const HOURLY_231_EXCLUSIVE: &str = "48-54,112-118";
 pub(super) const HOURLY_231_FLAG: &str = "--hourly231-99811168-quote";
+
+pub(super) fn by_unit(unit: &str) -> Option<&'static Focused> {
+    SCOPES.iter().copied().find(|scope| scope.unit == unit)
+}
 
 pub(super) const LOADER_296: Focused = Focused {
     epoch: 296,
@@ -704,8 +720,9 @@ pub(super) const FEATURE_296: Focused = Focused {
     profile_sha: "975056b8b99b13a3d43c5b118e9f2a2ba45b2f46f1bcb9f074f0509f28d8620d",
 };
 
-pub(super) const SCOPES: [&Focused; 39] = [
+pub(super) const SCOPES: [&Focused; 40] = [
     &HOURLY_231,
+    &EXTENSION_231,
     &GAP_230,
     &HOURLY_230,
     &SECOND_HOURLY_230,
@@ -1699,8 +1716,14 @@ impl Focused {
         [FOLLOWING_WINDOW_266.unit, FOLLOWING_WINDOW_266_RETRY.unit].contains(&self.unit)
     }
 
+    pub(super) fn is_hourly_231(&self) -> bool {
+        self.unit == HOURLY_231.unit || self.unit == EXTENSION_231.unit
+    }
+
     pub(super) fn control_memory(&self) -> u64 {
-        if self.epoch == 266 {
+        if self.unit == EXTENSION_231.unit {
+            2 << 30
+        } else if self.epoch == 266 {
             1 << 30
         } else {
             CONTROLLER_MEMORY
@@ -1970,7 +1993,7 @@ impl Focused {
         let receipt = reference.sealed()?;
         let profile_ref = self.profile();
         let profile = profile_ref.sealed()?;
-        let proven_inputs = if self.unit == HOURLY_231.unit {
+        let proven_inputs = if self.is_hourly_231() {
             let guard = binding(&receipt["static_guard_validation"])?.sealed()?;
             let layout = binding(&receipt["layout"])?.sealed()?;
             let namespace = binding(&receipt["namespace"])?.sealed()?;
@@ -2344,7 +2367,7 @@ impl Focused {
                 && profile_ref == self.profile()
                 && admission["schema"] == if self.is_window_266() {
                     WINDOW_266_ADMISSION.to_owned()
-                } else if self.unit == HOURLY_231.unit {
+                } else if self.is_hourly_231() {
                     "jetstreamer-epoch231-hourly-admission-v1".to_owned()
                 } else {
                     format!("foundation-epoch{}-focused-admission-v1", self.epoch)
@@ -2372,7 +2395,7 @@ impl Focused {
             "epoch {} focused replay booking or invocation changed",
             self.epoch
         );
-        if self.unit == HOURLY_231.unit {
+        if self.is_hourly_231() {
             let node_plan_ref = binding(&launch["node_plan"])?;
             let node_plan = node_plan_ref.sealed()?;
             let released = binding(&launch["guard_release_fit"])?.sealed()?;

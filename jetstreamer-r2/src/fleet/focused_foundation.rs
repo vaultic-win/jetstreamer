@@ -326,20 +326,52 @@ const FOLLOWING_230_PROFILE_SHA: &str =
 const FOLLOWING_230_PREFLIGHT_SHA: &str =
     "71c1218c2a81e272396f86ca9d91423b40e4ccdd0b122a387e8653d9b81a7c2b";
 
-const HOURLY_231_UNIT: &str = "horizon-qualify-checkpoint-continuation-231-99811168-v1.service";
-const HOURLY_231_ROOT: &str = "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99811168-v1";
-const HOURLY_231_STATE: &str = "/var/lib/jetstreamer/horizon231-hourly-99811168-runtime-v1";
-const HOURLY_231_PROFILE_SHA: &str =
-    "708d1c5bd78a51f33c768ef2a03e259e6a794d484f78adbf61f2f176989504e4";
-const HOURLY_231_PREFLIGHT_SHA: &str =
-    "45558de3f80de3bc328ae79bc624ab01547205a136555113fa981844d90a8e99";
+struct Hourly231 {
+    unit: &'static str,
+    root: &'static str,
+    state: &'static str,
+    profile_sha: &'static str,
+    preflight_sha: &'static str,
+    last_slot: u64,
+    cap: u64,
+}
+
+const HOURLY_231: Hourly231 = Hourly231 {
+    unit: "horizon-qualify-checkpoint-continuation-231-99811168-v1.service",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99811168-v1",
+    state: "/var/lib/jetstreamer/horizon231-hourly-99811168-runtime-v1",
+    profile_sha: "708d1c5bd78a51f33c768ef2a03e259e6a794d484f78adbf61f2f176989504e4",
+    preflight_sha: "45558de3f80de3bc328ae79bc624ab01547205a136555113fa981844d90a8e99",
+    last_slot: 99_811_168,
+    cap: 4 << 30,
+};
+const EXTENSION_231: Hourly231 = Hourly231 {
+    unit: "horizon-qualify-checkpoint-continuation-231-99819190-v1.service",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99819190-v1",
+    state: "/var/lib/jetstreamer/horizon231-hourly-99819190-runtime-v1",
+    profile_sha: "7923171b4e49eed152e0397b01b5bdb9d6555888526d73c2e1a8567597dff22c",
+    preflight_sha: "382912a1593ab46c0e7b71556534a036f0c15ac8300d86bae9bc1a29880d2a6a",
+    last_slot: 99_819_190,
+    cap: 8 << 30,
+};
+
+fn hourly231_scope(unit: &str) -> Option<&'static Hourly231> {
+    [&HOURLY_231, &EXTENSION_231].into_iter().find(|scope| scope.unit == unit)
+}
 
 const SCOPES: &[Scope] = &[
     Scope {
         epoch: 231,
-        unit: HOURLY_231_UNIT,
+        unit: HOURLY_231.unit,
         attempt: "hourly-99811168-v1",
         state: "horizon231-hourly-99811168-runtime-v1",
+        kind: "epoch231-private-hourly-checkpoint",
+    },
+    Scope {
+        epoch: 231,
+        unit: EXTENSION_231.unit,
+        attempt: "hourly-99819190-v1",
+        state: "horizon231-hourly-99819190-runtime-v1",
         kind: "epoch231-private-hourly-checkpoint",
     },
     Scope {
@@ -621,8 +653,8 @@ pub(crate) fn resource_only(unit: &str) -> bool {
 }
 
 fn run_root(scope: &Scope) -> String {
-    if scope.unit == HOURLY_231_UNIT {
-        HOURLY_231_ROOT.into()
+    if let Some(hourly) = hourly231_scope(scope.unit) {
+        hourly.root.into()
     } else if let Some(window) = window_scope(scope.unit) {
         window.root.into()
     } else {
@@ -665,15 +697,16 @@ fn predecessor_profile(bound: &BoundFile) -> bool {
 fn evidence(registration: &Value, key: &str) -> Result<Value> {
     let bound: BoundFile = serde_json::from_value(registration[key].clone())?;
     let meta = fs::symlink_metadata(&bound.path)?;
-    let hourly_231_evidence = registration["unit"] == HOURLY_231_UNIT
-        && meta.mode() & 0o777 == 0o444
-        && match key {
-            "profile" => bound.path == Path::new(&format!("{HOURLY_231_STATE}/profile.json"))
-                && bound.sha256 == HOURLY_231_PROFILE_SHA,
-            "admission" | "node_plan" =>
-                bound.path == Path::new(&format!("{HOURLY_231_STATE}/admitted/{key}.json")),
-            _ => false,
-        };
+    let hourly_231_evidence = registration["unit"].as_str().and_then(hourly231_scope).is_some_and(|scope| {
+        meta.mode() & 0o777 == 0o444
+            && match key {
+                "profile" => bound.path == Path::new(&format!("{}/profile.json", scope.state))
+                    && bound.sha256 == scope.profile_sha,
+                "admission" | "node_plan" =>
+                    bound.path == Path::new(&format!("{}/admitted/{key}.json", scope.state)),
+                _ => false,
+            }
+    });
     let window_evidence = registration["unit"].as_str().and_then(window_scope).is_some_and(|scope| {
         meta.mode() & 0o777 == 0o444
             && ((matches!(key, "node_plan" | "admission")
@@ -734,27 +767,27 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
             && guard["trip_reason"].is_null(),
         "focused Foundation launch and admission bindings differ"
     );
-    if claim.unit == HOURLY_231_UNIT {
+    if let Some(hourly) = hourly231_scope(&claim.unit) {
         let node_plan = evidence(launch, "node_plan")?;
         let release = evidence(launch, "guard_release_fit")?;
         let mut expected_plan = profile["node_plan_inputs"].clone();
         expected_plan["schema"] = serde_json::json!("jetstreamer-private-epoch231-hourly-plan-v1");
-        expected_plan["producer_unit"] = serde_json::json!(HOURLY_231_UNIT);
+        expected_plan["producer_unit"] = serde_json::json!(hourly.unit);
         expected_plan["node_sha256"] = profile["node"]["sha256"].clone();
         expected_plan["admission"] = launch["admission"].clone();
-        expected_plan["run_root"] = serde_json::json!(HOURLY_231_ROOT);
+        expected_plan["run_root"] = serde_json::json!(hourly.root);
         expected_plan["minimum_free_bytes"] = plan["minimum_free_bytes"].clone();
         ensure!(
-            launch["profile"]["path"] == format!("{HOURLY_231_STATE}/profile.json")
-                && launch["profile"]["sha256"] == HOURLY_231_PROFILE_SHA
+            launch["profile"]["path"] == format!("{}/profile.json", hourly.state)
+                && launch["profile"]["sha256"] == hourly.profile_sha
                 && profile["schema"] == "foundation-epoch231-hourly-runtime-profile-v1"
                 && profile["first_slot"] == 99_803_090
-                && profile["last_slot"] == 99_811_168
-                && plan["maximum_root_physical_bytes"] == (4_u64 << 30)
-                && plan["receipt_directory"] == format!("{HOURLY_231_STATE}/guard-receipts")
+                && profile["last_slot"] == hourly.last_slot
+                && plan["maximum_root_physical_bytes"] == hourly.cap
+                && plan["receipt_directory"] == format!("{}/guard-receipts", hourly.state)
                 && admission["schema"] == "jetstreamer-epoch231-hourly-admission-v1"
-                && admission["preflight"]["path"] == format!("{HOURLY_231_STATE}/preflight.json")
-                && admission["preflight"]["sha256"] == HOURLY_231_PREFLIGHT_SHA
+                && admission["preflight"]["path"] == format!("{}/preflight.json", hourly.state)
+                && admission["preflight"]["sha256"] == hourly.preflight_sha
                 && node_plan == expected_plan
                 && release["schema"] == "foundation-epoch231-hourly-guard-release-fit-v1"
                 && release["invocation_id"] == launch["invocation_id"]
@@ -956,11 +989,11 @@ pub(super) fn check_live(claim: &DiagnosticClaim, current: &Value) -> Result<()>
     let node = launch["node_path"]
         .as_str()
         .context("focused Foundation node")?;
-    let argv = if claim.unit == HOURLY_231_UNIT {
+    let argv = if let Some(hourly) = hourly231_scope(&claim.unit) {
         let plan: BoundFile = serde_json::from_value(launch["node_plan"].clone())?;
         format!(
-            "{node} 231 {HOURLY_231_ROOT}/ledger --verify --checkpoint-continuation-plan={} --checkpoint-continuation-plan-sha256={}",
-            plan.path.display(), plan.sha256
+            "{node} 231 {}/ledger --verify --checkpoint-continuation-plan={} --checkpoint-continuation-plan-sha256={}",
+            hourly.root, plan.path.display(), plan.sha256
         )
     } else if let Some(scope) = window_scope(&claim.unit) {
         let plan: BoundFile = serde_json::from_value(launch["node_plan"].clone())?;
