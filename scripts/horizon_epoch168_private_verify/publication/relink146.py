@@ -48,6 +48,8 @@ RELEASE_DIGESTS = {
          "8810b1847845c17418f46e54e6f0f63cbf1a49a62528f4affbf9a8d9f99a5854"),
     13: ("55c4a2535e9d5fef1d688bad2657e7e54706a5c7225f74be77442d0d251f7d14",
          "324ebc07d1a4817194785e7665fc5c4f70846d053ba61890dfc17ba164272257"),
+    14: ("9f68d659be51c5fed59dec16175f69d9da9c088dcf864c0103174a8ff892de9a",
+         "aff4e29914f02f28f9f51467b06c69e6bcc2dd646f6b6f946adda98e6e54cbb4"),
 }
 
 
@@ -110,7 +112,7 @@ def branch_check(plan):
 
 def read_plan():
     plan = checked(PLAN, uid=1001)
-    memory = (6 if VERSION == 13 else 8) << 30
+    memory = (6 if VERSION in (13, 14) else 8) << 30
     need(plan["schema"] == "horizon-146-uploader-relink-resume-v1" and plan["unit"] == UNIT
          and plan["revision"] == SOURCE and plan["memory_bytes"] == memory
          and plan["cpu_cgroup"] == "100000 100000" and plan["runtime_seconds"] == 720
