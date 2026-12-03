@@ -107,7 +107,7 @@ def qualify(current, pin, revision, scope):
     print("Checking the observed writer and replay vacancy", file=sys.stderr, flush=True)
     version, ready = proposal(current, packages["writer"], head, scope)
     active = current[2]["new"]
-    cutover_seconds = 420 if scope is next166.AFTER_72050466 else 300
+    cutover_seconds = 300
     command = dict(proposal=save(scratch / "HANDOFF.json", ready), pre=active,
                    old_dir=str(Path(active["program"]).parent), new_dir=str(Path(packages["writer"]["path"]).parent),
                    operation_lock=str(LOCK), head=head, cutover_timeout=cutover_seconds)
