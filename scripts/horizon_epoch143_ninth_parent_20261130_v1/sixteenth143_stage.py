@@ -48,6 +48,8 @@ def programs(previous, guard, scope=SIXTEENTH):
         name = pattern.format(scope.previous)
         source = Path(sealed_member(previous, name)["path"]).read_text()
         source = source.replace(scope.previous, scope.name).replace(scope.previous.upper(), scope.name.upper())
+        for old, new in getattr(scope, "path_replacements", ()):
+            source = source.replace(old, new)
         if name.startswith("capture_"):
             first, last = scope.prior_span
             source = once(source, f"START = {first:_}\nEND = {last:_}",
@@ -101,13 +103,15 @@ def candidate(scope=SIXTEENTH):
     return pair, packet, prefix, old, native_seal, built, gate, guard, programs(old["operator"], guard["sha256"], scope)
 
 
-def stage(parent_path, scope=SIXTEENTH, sources=()):
+def stage(parent_path, scope=SIXTEENTH, sources=(), *, parent_layout=None):
     pair, packet, prefix, old, native_seal, built, gate, guard, files = candidate(scope)
     parent = reference(parent_path)
     inputs = dict(bootstrap=packet["source_restore"], predecessor=packet["predecessor_acceptance"],
                   worker=packet["worker"])
-    node = staging.verify_parent(parent, scope.intake.BASE / "parent-build-v1", f"horizon-143-{scope.name}-parent-",
-                                 inputs, scope.compiler.recipe.REVISION)
+    if parent_layout is None:
+        parent_layout = scope.intake.BASE / "parent-build-v1", f"horizon-143-{scope.name}-parent-"
+    compiler_root, unit_prefix = parent_layout
+    node = staging.verify_parent(parent, compiler_root, unit_prefix, inputs, scope.compiler.recipe.REVISION)
     scope.intake.check_directory(scope.base, 0, 0)
     accepted = save(scope.base / f"{scope.name.upper()}_VERIFIED_INPUTS.json", packet)
     route = SimpleNamespace(BASE=scope.base, RUN=scope.run, UNIT=scope.unit, GUARD=scope.guard,
