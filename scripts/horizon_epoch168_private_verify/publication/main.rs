@@ -49,6 +49,9 @@ mod profile;
 mod profile;
 use profile::*;
 
+#[cfg(all(publication_epoch146_relink_v7, not(publication_epoch146)))]
+compile_error!("the epoch 146 relink requires the exact epoch 146 profile");
+
 #[cfg(all(publication_epoch146, any(publication_epoch167, publication_epoch172)))]
 compile_error!("select one exact epoch publication profile");
 

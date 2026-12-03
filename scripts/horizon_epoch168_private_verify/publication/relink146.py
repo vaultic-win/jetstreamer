@@ -1,0 +1,358 @@
+"""Collect the exact epoch 146 relink and stage its delivery inputs privately."""
+import argparse
+from hashlib import file_digest, sha256
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
+sys.path.insert(0, str(HERE))
+import enroll146 as enrollment
+from following_prepare import git, need, save
+
+PRIVATE = Path("/home/sol/.jetstreamer-private")
+RUNTIME = Path("/var/lib/jetstreamer/horizon_runtime_data")
+STATE = RUNTIME / "epoch146-exact-publication-20261202-v1"
+RECIPE = PRIVATE / "anza-146-uploader-current-relink-20261203-v10.1MpnMqUb"
+OUTPUT = RECIPE / "output"
+UNIT = "horizon-control-archive146-relink-20261203-v6.service"
+SOURCE = "a066c5f204534410ab3ac9d4ce702e8a4ca2bf1a"
+PLAN = {"path": str(RECIPE / "RESUME_PLAN.json"),
+        "sha256": "44603b2dcb30ba4c738dd45f866ceb7de7e04460dff24ba6ed4ac7e22b6192a6"}
+DRIVER = {"path": str(RECIPE / "resume-link.py"),
+          "sha256": "8712a2aac1aa002f8e02f1e63a5dc43fac7d88c2f539cfa7af238a547256f260"}
+TOOLCHAIN = {"path": str(STATE / "native-build-v6/command.json"),
+             "sha256": "3066aea7d60bd3d9dedfa57428fb54b20dbf2886191c423898a415445c2953f4"}
+LINK_MEMBERS = ("horizon_singleton211_launch.d", "jetstreamer-r2", "jetstreamer-r2.d",
+                "libhorizon_singleton211_launch.rlib", "reader-tests", "reader-tests.d")
+TEST_FILTERS = ("current_reader::tests::", "fleet::focused_foundation::tests::")
+SUCCESS = "7ad2d189f7e94e70a38c781354912448"
+STARTED = "39f53479d3a045ac8e11786248231fbf"
+
+
+def command(*argv, timeout=35):
+    return subprocess.check_output([str(arg) for arg in argv], text=True, timeout=timeout)
+
+
+def identity(meta):
+    return meta.st_dev, meta.st_ino, meta.st_size, meta.st_mode, meta.st_uid, meta.st_mtime_ns, meta.st_ctime_ns
+
+
+def reference(path, *, uid=None, source=False):
+    path = Path(path)
+    meta = path.lstat()
+    need(path.resolve(strict=True) == path and stat.S_ISREG(meta.st_mode) and meta.st_nlink == 1
+         and not meta.st_mode & (0o002 if source else 0o022)
+         and (uid is None or meta.st_uid == uid),
+         "foreign file or custody " + str(path))
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        need(identity(os.fstat(stream.fileno())) == identity(meta), "different opened file " + str(path))
+        digest = file_digest(stream, "sha256").hexdigest()
+        need(identity(os.fstat(stream.fileno())) == identity(meta) == identity(path.lstat()),
+             "file changed while reading " + str(path))
+    return dict(path=str(path), sha256=digest)
+
+
+def checked(pin, *, uid=None):
+    path = Path(pin["path"])
+    need(reference(path, uid=uid) == {k: pin[k] for k in ("path", "sha256")}, "changed binding " + str(path))
+    before = identity(path.lstat())
+    doc = json.loads(path.read_bytes())
+    need(before == identity(path.lstat()), "changed receipt " + str(path))
+    return doc
+
+
+def new_directory(path):
+    need(path.is_relative_to(PRIVATE) and path.parent.resolve(strict=True) == path.parent,
+         "use a fresh isolated directory on the campaign filesystem")
+    path.mkdir(mode=0o700)
+    return path
+
+
+def branch_check(plan):
+    head = git(REPO, "rev-parse", "origin/account-updates").decode().strip()
+    git(REPO, "merge-base", "--is-ancestor", SOURCE, head)
+    git(REPO, "diff", "--quiet", SOURCE, head, "--", *plan["source_scope"])
+    return head
+
+
+def read_plan():
+    plan = checked(PLAN, uid=1001)
+    need(plan["schema"] == "horizon-146-uploader-relink-resume-v1" and plan["unit"] == UNIT
+         and plan["revision"] == SOURCE and plan["memory_bytes"] == 8 << 30
+         and plan["cpu_cgroup"] == "100000 100000" and plan["runtime_seconds"] == 720
+         and plan["check_filters"] == list(TEST_FILTERS) and plan["publication_authorized"] is False,
+         "different registered epoch 146 relink plan")
+    need(reference(DRIVER["path"], uid=1001) == DRIVER, "different relink driver")
+    return plan
+
+
+def qualified_log(text):
+    return re.search(r"(?m)^test result: ok\. [1-9][0-9]* passed; 0 failed", text) is not None
+
+
+def validate_result(result, plan):
+    need(result["schema"] == "horizon-146-uploader-relink-result-v1" and result["source"] == SOURCE
+         and {key: result["plan"][key] for key in PLAN} == PLAN
+         and result["publication_authorized"] is False and result["production_started"] is False
+         and set(result["results"]) == set(LINK_MEMBERS)
+         and set(result["focused_tests"]) == set(TEST_FILTERS)
+         and all(qualified_log(log) for log in result["focused_tests"].values()),
+         "different relink output or incomplete tests")
+    for scope in ("origin_before", "origin_after"):
+        seen = result[scope]
+        need(re.fullmatch("[0-9a-f]{40}", seen), "foreign recorded branch")
+        git(REPO, "merge-base", "--is-ancestor", SOURCE, seen)
+        git(REPO, "diff", "--quiet", SOURCE, seen, "--", *plan["source_scope"])
+    members = {}
+    for name in LINK_MEMBERS:
+        path = OUTPUT / name
+        entry = result["results"][name]
+        members[name] = reference(path, uid=1001)
+        need(members[name] == {k: entry[k] for k in ("path", "sha256")}
+             and path.stat().st_size == entry["bytes"] and entry["bytes"] > 0,
+             "relink output changed: " + name)
+    return members
+
+
+def manager():
+    properties = "Id,LoadState,ActiveState,SubState,MainPID,ControlPID,InvocationID,ControlGroup,Job,Result,ExecMainStatus"
+    raw = command("/usr/bin/systemctl", "show", "--all", UNIT, "-p", properties)
+    return dict(line.split("=", 1) for line in raw.splitlines())
+
+
+def pid1_event(invocation, boot, message_id):
+    rows = command("/usr/bin/journalctl", "--no-pager", "-o", "json", "_PID=1", "_UID=0",
+                   "_BOOT_ID=" + boot, "UNIT=" + UNIT, "INVOCATION_ID=" + invocation,
+                   "MESSAGE_ID=" + message_id)
+    row, = map(json.loads, rows.splitlines())
+    need(row["__CURSOR"] and row["INVOCATION_ID"] == invocation and row["_BOOT_ID"] == boot,
+         "foreign native event")
+    return row
+
+
+def close_relink(booking_path, invocation, out):
+    need(re.fullmatch("[0-9a-f]{32}", invocation), "exact linker invocation required")
+    plan = read_plan()
+    current = branch_check(plan)
+    manager_before = manager()
+    need(manager_before["Id"] == UNIT and manager_before["ActiveState"] in ("inactive", "active")
+         and (manager_before["ActiveState"] != "active" or manager_before["SubState"] == "exited")
+         and manager_before.get("MainPID", "0") == manager_before.get("ControlPID", "0") == "0"
+         and not manager_before.get("ControlGroup") and not manager_before.get("Job")
+         and manager_before.get("InvocationID", "") in ("", invocation)
+         and manager_before.get("ExecMainStatus", "0") == "0"
+         and manager_before.get("Result", "success") == "success"
+         and not Path("/sys/fs/cgroup/system.slice", UNIT).exists(),
+         "exact epoch 146 linker has yet to exit and drain")
+    boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip().replace("-", "")
+    started = pid1_event(invocation, boot, STARTED)
+    terminal = pid1_event(invocation, boot, SUCCESS)
+    booking = reference(booking_path, uid=0)
+    booked = checked(booking, uid=0)
+    need(booking_path.parent == STATE and booking_path.name.startswith("UPLOADER_CURRENT_BOOKING_")
+         and booked["unit"] == UNIT and booked["plan"] == PLAN and booked["driver"] == DRIVER
+         and booked["fits"] is True and booked["publication_authorized"] is False
+         and booked["resource_credit_bytes"] == 0 and booked["caps"]["ram"] == 8 << 30
+         and booked["caps"]["cpu_micros"] == 1_000_000 and booked["caps"]["runtime"] == 720
+         and booking_path.stat().st_mtime_ns // 1000 <= int(started["__REALTIME_TIMESTAMP"]),
+         "different bounded production linker booking")
+    result = reference(OUTPUT / "LINK_RESULT.json", uid=1001)
+    qualified = checked(result, uid=1001)
+    members = validate_result(qualified, plan)
+    need(int(started["__REALTIME_TIMESTAMP"]) < int(terminal["__REALTIME_TIMESTAMP"])
+         and int(started["__REALTIME_TIMESTAMP"]) // 1_000_000 <= qualified["recorded_unix_seconds"]
+         <= int(terminal["__REALTIME_TIMESTAMP"]) // 1_000_000,
+         "link output is outside the exact native invocation")
+    # This filter exercises the existing status gate without touching R2.
+    test = str(members["reader-tests"]["path"])
+    log = command("/usr/sbin/runuser", "-u", "sol", "--", test,
+                  "status_fallback_ready::tests::", "--test-threads=1", timeout=45)
+    need(qualified_log(log) and "epoch_146_requires_the_verified_archive_identity ... ok" in log
+         and reference(test, uid=1001) == members["reader-tests"]
+         and reference(result["path"], uid=1001) == result
+         and reference(members["jetstreamer-r2"]["path"], uid=1001) == members["jetstreamer-r2"]
+         and manager() == manager_before and branch_check(plan) == current,
+         "qualified outputs, linker owner or branch changed")
+    new_directory(out)
+    exit_pin = save(out / "UPLOADER_RETRY_EXIT.json", dict(
+        schema="horizon-146-uploader-relink-terminal-v1", unit=UNIT, invocation=invocation, boot=boot,
+        booking=booking, plan=PLAN, result=result, pid1_start=started, pid1=terminal,
+        manager=manager_before, observed_origin=current, exit=0, producer_drained=True,
+        publication_authorized=False,
+    ))
+    status = save(out / "STATUS_TOOL_QA.json", dict(
+        epoch=146, build=result, revision=SOURCE, native_binary=members["jetstreamer-r2"],
+        test=members["reader-tests"], tests=log,
+        status_mutations=False, archive_mutations=False, publication_authorized=False,
+    ))
+    uploader_plan = deployment_plan(out / "UPLOADER_DEPLOYMENT_PLAN_V7.json", STATE / "uploader-v7", [
+        ("jetstreamer-r2", members["jetstreamer-r2"], 0o555),
+        ("RESUME_PLAN.json", PLAN, 0o444), ("LINK_RESULT.json", result, 0o444),
+        ("UPLOADER_RETRY_EXIT.json", exit_pin, 0o444), ("STATUS_TOOL_QA.json", status, 0o444),
+    ])
+    return {"terminal": exit_pin, "status_test": status, "uploader_plan": uploader_plan}
+
+
+def deployment_plan(path, destination, members):
+    return save(path, dict(schema="jetstreamer-sealed-deployment-plan-v1",
+        destination=str(destination), members=[
+            {"name": name, "source": ref["path"], "sha256": ref["sha256"], "mode": mode}
+            for name, ref, mode in members
+        ]))
+
+
+def build_operator(out):
+    previous = checked(TOOLCHAIN, uid=0)
+    plan = read_plan()
+    certified = {entry["path"]: entry["sha256"] for entry in plan["cached_members"] + plan["tool_inputs"]}
+    inputs = [previous[0], *(entry.split("=", 1)[1] for entry in previous if entry.endswith(".rlib"))]
+    pins = [reference(path) for path in inputs]
+    need(all(pin["sha256"] == certified.get(pin["path"]) for pin in pins),
+         "native admission toolchain inputs differ from retained audited cache")
+    source = git(REPO, "rev-parse", "HEAD").decode().strip()
+    linked = (HERE.parent / "custody.rs", *(HERE / name for name in
+              ("main.rs", "lifecycle.rs", "price.rs", "profile146.rs", "relink146.rs")))
+    sources = [reference(path, source=True) for path in linked]
+    for path, pin in zip(linked, sources, strict=True):
+        need(sha256(git(REPO, "show", f"{source}:{path.relative_to(REPO)}")).hexdigest() == pin["sha256"],
+             "uncommitted native admission source " + str(path))
+    new_directory(out)
+    base = previous[:-4] + ["--cfg", "publication_epoch146_relink_v7", str(HERE / "main.rs")]
+    release = [*base, f"--emit=dep-info={out / 'publication.d'},link", "-o", str(out / "publication")]
+    fixture = [*base, "--test", "-o", str(out / "publication-tests")]
+    command(*release, timeout=90)
+    command(*fixture, timeout=90)
+    tests = command(out / "publication-tests", "--test-threads=1", timeout=90)
+    need(sources == [reference(path, source=True) for path in linked]
+         and pins == [reference(path) for path in inputs]
+         and git(REPO, "rev-parse", "HEAD").decode().strip() == source,
+         "native operator build sources or cached inputs changed")
+    need(qualified_log(tests) and "exact_link_unit_and_result_are_required ... ok" in tests,
+         "epoch 146 v7 native release fixture did not pass")
+    op = reference(out / "publication")
+    evidence = save(out / "BUILD.json", dict(source=source, inputs=pins, sources=sources,
+         commands={"release":release,"tests":fixture}, binary=op,
+         depfile=reference(out / "publication.d"), tests=tests, publication_authorized=False))
+    proposed = deployment_plan(out / "ADMISSION_DEPLOYMENT_PLAN_V7.json", STATE / "admission-tools-v7",
+                               [("publication", op, 0o555), ("BUILD.json", evidence, 0o444)])
+    return {"build": evidence, "operator_plan": proposed}
+
+
+def registration(out):
+    branch_check(read_plan())
+    operator = reference(STATE / "admission-tools-v7/deployment-seal-receipt.json", uid=0)
+    binary = reference(enrollment.shared.sealed_member(operator, "publication"), uid=0)
+    uploader = reference(STATE / "uploader-v7/deployment-seal-receipt.json", uid=0)
+    status = reference(enrollment.shared.sealed_member(uploader, "STATUS_TOOL_QA.json"), uid=0)
+    test = checked(status, uid=0)
+    tool = reference(enrollment.shared.sealed_member(uploader, "jetstreamer-r2"), uid=0)
+    need(test["epoch"] == 146 and test["revision"] == SOURCE
+         and test["native_binary"]["sha256"] == tool["sha256"]
+         and test["archive_mutations"] is False and test["status_mutations"] is False
+         and test["publication_authorized"] is False, "sealed status mapper lacks exact read-only QA")
+    layout = json.loads(command(binary["path"], "check-layout", timeout=90))
+    owner = json.loads(command(binary["path"], "inspect-owner"))
+    need(layout["archive"]["bytes"] == enrollment.ARCHIVE_SIZE
+         and layout["archive"]["sha256"] == enrollment.ARCHIVE_SHA and layout["uploader_argv"][0] == tool["path"]
+         and layout["publication_authorized"] is False
+         and owner["operator"] == operator and owner["owner"]["phase"] == "reserved",
+         "different verified archive, publisher or sealed operator")
+    new_directory(out)
+    layout_pin = save(out / "NATIVE_LAYOUT.json", layout)
+    reg = save(out / "REGISTRATION.json", dict(
+        operator=operator, operator_binary=binary,
+        verified_inputs=reference(STATE / "CURRENT_READER_PLAN.json", uid=0),
+        verified_scan=reference(RUNTIME / ("epoch146-full-local-admission-20261126-v1/"
+                                         "current-reader-verification-v2/FULL_POH_COMPLETE.json"), uid=0),
+        status_tool=uploader, status_qualification=status,
+    ))
+    return {"registration": reg, "layout": layout_pin}
+
+
+def check_enrollment(registration_path, out):
+    registration_pin = reference(registration_path, uid=0)
+    reg = checked(registration_pin, uid=0)
+    for name in ("operator", "operator_binary", "verified_inputs", "verified_scan", "status_tool",
+                 "status_qualification"):
+        need(reference(reg[name]["path"], uid=0) == reg[name], "changed registration member " + name)
+    version = Path(reg["operator"]["path"]).parent.name
+    need(version in ("admission-tools-v6", "admission-tools-v7"), "foreign epoch 146 operator")
+    if version == "admission-tools-v7":
+        native = json.loads(command(reg["operator_binary"]["path"], "check-layout", timeout=90))
+        need(native["archive"]["bytes"] == enrollment.ARCHIVE_SIZE
+             and native["archive"]["sha256"] == enrollment.ARCHIVE_SHA,
+             "v7 native layout switched the verified epoch 146 archive")
+    parent, owner = enrollment.shared.current()
+    head = enrollment.shared.latest_fleet()
+    fleet = checked(head, uid=0)
+    epoch, = (item for item in fleet["epochs"] if item["epoch"] == 146)
+    need(epoch["inventory_state"] == "missing" and epoch["no_live_producer_claimed"],
+         "local archive or authenticated missing inventory no longer matches")
+    revision = git(REPO, "rev-parse", "HEAD").decode().strip()
+    pnew, prices = enrollment.derive_provider(parent, reg, revision)
+    wnew, writers = enrollment.derive_writer(owner, reg, revision, price_parent=parent)
+    for destination, files in ((pnew, prices), (wnew, writers)):
+        need(not destination.exists(), "candidate version is already issued")
+        for name, (raw, _) in files.items():
+            if name.endswith(".py"):
+                compile(raw, str(destination / name), "exec")
+    need(json.loads(prices["SOURCE.json"][0])["publication146"] == reg
+         and json.loads(writers["SOURCE.json"][0])["publication146"] == reg
+         and enrollment.shared.current() == (parent, owner)
+         and enrollment.shared.latest_fleet() == head,
+         "provider, writer, or fleet changed during enrollment derivation")
+    new_directory(out)
+    document = {
+        "registration":registration_pin, "phase":"last-known-v6-derivation" if version.endswith("v6") else "v7-derivation",
+        "revision":revision, "fleet":head, "provider":parent, "writer":owner,
+        "production_started":False, "publication_authorized":False,
+    }
+    for label, destination, files in (("provider", pnew, prices), ("writer", wnew, writers)):
+        directory = out / label
+        directory.mkdir(mode=0o700)
+        members = []
+        for name, (raw, mode) in sorted(files.items()):
+            (directory / name).write_bytes(raw)
+            members.append(dict(name=name, sha256=sha256(raw).hexdigest(), mode=oct(mode)))
+        document[label + "_candidate"] = dict(path=str(directory), destination=str(destination), members=members)
+    return {"enrollment_check": save(out / "DERIVATION.json", document)}
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description=__doc__)
+    actions = parser.add_subparsers(dest="action", required=True)
+    actions.add_parser("check")
+    collect = actions.add_parser("collect")
+    collect.add_argument("booking", type=Path)
+    collect.add_argument("invocation")
+    collect.add_argument("output", type=Path)
+    for name in ("build-operator", "registration"):
+        actions.add_parser(name).add_argument("output", type=Path)
+    enrollment_check = actions.add_parser("enrollment-check")
+    enrollment_check.add_argument("registration", type=Path)
+    enrollment_check.add_argument("output", type=Path)
+    args = parser.parse_args()
+    if args.action == "check":
+        plan = read_plan()
+        value = dict(plan=PLAN, source=SOURCE, current=branch_check(plan), unit=UNIT,
+                     result_available=(OUTPUT / "LINK_RESULT.json").is_file(), publication_authorized=False)
+    elif args.action == "collect":
+        value = close_relink(args.booking, args.invocation, args.output)
+    elif args.action == "build-operator":
+        value = build_operator(args.output)
+    elif args.action == "registration":
+        value = registration(args.output)
+    else:
+        value = check_enrollment(args.registration, args.output)
+    print(json.dumps(value, indent=2))
+
+
+if __name__ == "__main__":
+    main()

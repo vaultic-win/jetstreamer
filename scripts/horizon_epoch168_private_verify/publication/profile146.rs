@@ -5,7 +5,18 @@ use std::os::unix::fs::OpenOptionsExt;
 pub(super) const EPOCH: u64 = 146;
 pub(super) const ALLOCATION: &str = "publication146_allocation";
 pub(super) const STATE: &str = "epoch146-exact-publication-20261202-v1";
+#[cfg(not(publication_epoch146_relink_v7))]
 pub(super) const TOOLS: &str = "admission-tools-v6";
+#[cfg(publication_epoch146_relink_v7)]
+pub(super) const TOOLS: &str = "admission-tools-v7";
+
+#[cfg(publication_epoch146_relink_v7)]
+#[path = "relink146.rs"]
+mod relink;
+#[cfg(publication_epoch146_relink_v7)]
+use relink::UPLOADER_SOURCE;
+#[cfg(publication_epoch146_relink_v7)]
+pub(super) use relink::replacement_uploader;
 pub(super) const UNIT: &str = "horizon-retained-publish-146-20261202-v1.service";
 pub(super) const GROUP: &str = "/system.slice/horizon-retained-publish-146-20261202-v1.service";
 pub(super) const ARCHIVE: &str = "/home/sol/.jetstreamer-private/epoch146-standard-lane-20261122-v1/full-local-v1/ledger/epoch-146.jet";
@@ -21,9 +32,13 @@ pub(super) const RECONCILED: &str =
 const LOCAL: &str =
     "epoch146-full-local-admission-20261126-v1/current-reader-plugin-v1/LOCAL_PLUGIN_COMPLETE.json";
 const TERMINAL: &str = "epoch146-full-local-admission-20261126-v1/FULL146_STATUS_TERMINAL.json";
+#[cfg(not(publication_epoch146_relink_v7))]
 const UPLOADER_SHA: &str = "ab1a5a8736a207f273a3fe4274fdb185b4ef4e65aa22212b0a1ab8cfc31a6518";
+#[cfg(not(publication_epoch146_relink_v7))]
 const UPLOADER_SEAL: &str = "75590297f9afc56be122cb42930994807b5ffd3f7bfabd09f10cb3e5cdd551b1";
+#[cfg(not(publication_epoch146_relink_v7))]
 const RESULT: &str = "7cffd6bcf90e5f748805555be603f527d47827f3440ea9381abd5797127f27c4";
+#[cfg(not(publication_epoch146_relink_v7))]
 const UPLOADER_SOURCE: &str = "b6f0be7994a93c49606cecb3ac63fafa536d488d";
 const READER_SOURCE: &str = "35844779b046c2287edc90c0f60a72b2704d1573";
 
@@ -31,6 +46,7 @@ fn success(v: &Value) -> bool {
     v["MESSAGE_ID"] == "7ad2d189f7e94e70a38c781354912448" && v["_PID"] == "1" && v["_UID"] == "0"
 }
 
+#[cfg(not(publication_epoch146_relink_v7))]
 pub(super) fn replacement_uploader() -> Result<Bound> {
     let directory = root().join("uploader-v6");
     let seal = fixed(
