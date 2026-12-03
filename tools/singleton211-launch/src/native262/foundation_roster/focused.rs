@@ -47,6 +47,17 @@ pub(super) const EXTENSION_231: Focused = Focused {
     profile_sha: "7923171b4e49eed152e0397b01b5bdb9d6555888526d73c2e1a8567597dff22c",
     ..HOURLY_231
 };
+pub(super) const RETRY_EXTENSION_231: Focused = Focused {
+    unit: "horizon-qualify-checkpoint-continuation-231-99819190-v2.service",
+    guard: "horizon-231-hourly-99819190-protective-v2",
+    producer_memory: 144 << 30,
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99819190-v2",
+    state: "/var/lib/jetstreamer/horizon231-hourly-99819190-runtime-v2",
+    preflight_sha: "ae06023f799b97e28b331e2dea17c1660a0e8a3116ce1770ba8e4ac361230712",
+    profile_sha: "b9d4f0d3a63faabcc56b15139938ae92ddac738f20e203a9f3ea82dde7b34e0f",
+    ..EXTENSION_231
+};
+pub(super) const RETRY_EXTENSION_231_FLAG: &str = "--hourly231-99819190-retry-quote";
 pub(super) const EXTENSION_231_FLAG: &str = "--hourly231-99819190-quote";
 pub(super) const HOURLY_231_ALL_CPUS: &str = "48-54";
 pub(super) const HOURLY_231_EXCLUSIVE: &str = "48-54,112-118";
@@ -723,6 +734,7 @@ pub(super) const FEATURE_296: Focused = Focused {
 pub(super) const SCOPES: [&Focused; 40] = [
     &HOURLY_231,
     &EXTENSION_231,
+    &RETRY_EXTENSION_231,
     &GAP_230,
     &HOURLY_230,
     &SECOND_HOURLY_230,
@@ -1717,11 +1729,11 @@ impl Focused {
     }
 
     pub(super) fn is_hourly_231(&self) -> bool {
-        self.unit == HOURLY_231.unit || self.unit == EXTENSION_231.unit
+        [HOURLY_231.unit, EXTENSION_231.unit, RETRY_EXTENSION_231.unit].contains(&self.unit)
     }
 
     pub(super) fn control_memory(&self) -> u64 {
-        if self.unit == EXTENSION_231.unit {
+        if [EXTENSION_231.unit, RETRY_EXTENSION_231.unit].contains(&self.unit) {
             2 << 30
         } else if self.epoch == 266 {
             1 << 30
