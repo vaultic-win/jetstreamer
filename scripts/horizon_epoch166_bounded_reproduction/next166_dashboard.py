@@ -5,9 +5,7 @@ from pathlib import Path
 import os
 import stat
 
-FIELD = "current_private166_from_72004310"
-UNIT = "horizon-qualify-166-from-72004310-20261202-v1.service"
-FIRST, LAST = 72_004_311, 72_010_490
+INTERVALS = ((72_004_310, 72_010_490), (72_010_490, 72_016_542))
 
 
 def stdout_binding(actor, log):
@@ -22,15 +20,19 @@ def stdout_binding(actor, log):
         and (path.stat().st_dev, path.stat().st_ino) == (info.st_dev, info.st_ino) == (log["device"], log["inode"])
         and stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1 and not info.st_mode & 0o077
         and int(flags["flags"], 8) & os.O_APPEND and ticks == actor["start_ticks"]
-        and (proc / "cgroup").read_text().strip() == f"0::/system.slice/{UNIT}"
+        and (proc / "cgroup").read_text().strip() == f"0::/system.slice/{actor['unit']}"
     )
 
 
 def admitted_progress(fleet, sample, read_receipt, read_log, markers):
     """Return active slot evidence for this exact replay in an accepted fleet."""
-    owner = fleet.get(FIELD)
-    if not owner or owner["phase"] != "running":
+    running = [(owner, boot, last) for boot, last in INTERVALS
+               if (owner := fleet.get(f"current_private166_from_{boot}"))
+               and owner.get("phase") == "running"]
+    if len(running) != 1:
         return None
+    owner, boot, last = running[0]
+    expected_unit = f"horizon-qualify-166-from-{boot}-20261202-v1.service"
     try:
         actor = owner["actor"]
         unit = owner["unit"]
@@ -38,7 +40,7 @@ def admitted_progress(fleet, sample, read_receipt, read_log, markers):
         post = read_receipt(grant["postguard"])
         log = read_receipt(owner["evidence"]["append_log"])
         if not (
-            owner["epoch"] == 166 and unit["Id"] == actor["unit"] == UNIT
+            owner["epoch"] == 166 and unit["Id"] == actor["unit"] == expected_unit
             and actor["invocation_id"] == actor["producer_invocation_id"] == unit["InvocationID"]
             and str(actor["producer_pid"]) == unit["MainPID"] and unit["ActiveState"] == "active"
             and post["candidate"] == actor and grant["start_intent"] == actor["start_intent"]
@@ -55,10 +57,10 @@ def admitted_progress(fleet, sample, read_receipt, read_log, markers):
         if not data or not stdout_binding(actor, log):
             return None
         progress = markers(data, 166, sample - timedelta(minutes=3), sample)
-        if (not progress or progress["terminal_slot"] != LAST
-                or not FIRST <= progress["slot"] < LAST):
+        if (not progress or progress["terminal_slot"] != last
+                or not boot < progress["slot"] < last or progress["slot_delta"] <= 0):
             return None
-        return owner, progress
+        return owner, progress, boot + 1, last
     except (KeyError, OSError, TypeError, ValueError):
         return None
 
@@ -71,10 +73,10 @@ def add_lane(projection, details, fleet, telemetry):
                                telemetry.progress_markers)
     if result is None:
         return projection, details
-    owner, progress = result
+    owner, progress, first, last = result
     forecast = next((row for row in projection["forecast_epochs"] if row["epoch"] == 166), {})
     lane = dict(epoch=166, state="Progressing", work="Interval replay",
-                slot=progress["slot"], through=LAST,
+                slot=progress["slot"], through=last,
                 eta=None if forecast.get("overdue") else forecast.get("eta"))
     started = telemetry.lane_started(owner)
     if started is not None and started <= sample.timestamp():
@@ -84,7 +86,7 @@ def add_lane(projection, details, fleet, telemetry):
         started_at = duration = None
     detail = dict(lane, invocation_id=owner["unit"]["InvocationID"],
                   started_at=started_at, elapsed_seconds=duration,
-                  progress_first=FIRST, progress_last=LAST, slot_delta=progress["slot_delta"],
+                  progress_first=first, progress_last=last, slot_delta=progress["slot_delta"],
                   executing_replay=True)
     lanes = sorted([*projection["lanes"], lane], key=lambda row: row["epoch"])
     widgets = [dict(widget, value=len(lanes)) if widget["id"] == "active_lanes" else widget
