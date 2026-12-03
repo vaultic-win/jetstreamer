@@ -79,38 +79,38 @@ def projection(scope):
     return view
 
 
-def provisioning():
-    fd = os.open(SCRATCH, os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_WRONLY, 0o600)
+def provisioning(*, image=SCRATCH, goal=GOAL, image_bytes=IMAGE_BYTES):
+    fd = os.open(image, os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_WRONLY, 0o600)
     try:
-        os.posix_fallocate(fd, 0, IMAGE_BYTES)
+        os.posix_fallocate(fd, 0, image_bytes)
         os.fsync(fd)
     finally:
         os.close(fd)
     cmd("/usr/sbin/mkfs.ext4", "-q", "-F", "-m", "0", "-N", "600000", "-E",
-        "nodiscard,lazy_itable_init=0,lazy_journal_init=0,root_owner=1001:1003", SCRATCH, timeout=90)
-    return scratch_identity()
+        "nodiscard,lazy_itable_init=0,lazy_journal_init=0,root_owner=1001:1003", image, timeout=90)
+    return scratch_identity(image=image, goal=goal, image_bytes=image_bytes)
 
 
-def scratch_identity():
-    info = SCRATCH.lstat()
+def scratch_identity(*, image=SCRATCH, goal=GOAL, image_bytes=IMAGE_BYTES):
+    info = image.lstat()
     need(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1
-         and stat.S_IMODE(info.st_mode) == 0o600 and info.st_dev == GOAL.stat().st_dev
-         and info.st_size == IMAGE_BYTES and info.st_blocks * 512 >= IMAGE_BYTES,
+         and stat.S_IMODE(info.st_mode) == 0o600 and info.st_dev == goal.stat().st_dev
+         and info.st_size == image_bytes and info.st_blocks * 512 >= image_bytes,
          "bridge scratch allocation is sparse or not exclusively owned")
-    return dict(path=str(SCRATCH), inode=info.st_ino, device=info.st_dev, bytes=info.st_size)
+    return dict(path=str(image), inode=info.st_ino, device=info.st_dev, bytes=info.st_size)
 
 
-def mount_fragment():
-    MOUNT.parent.mkdir(mode=0o700, exist_ok=True)
-    info = MOUNT.parent.lstat()
+def mount_fragment(*, mount=MOUNT, image=SCRATCH):
+    mount.parent.mkdir(mode=0o700, exist_ok=True)
+    info = mount.parent.lstat()
     need(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and stat.S_IMODE(info.st_mode) == 0o700,
          "unexpected bridge mount parent")
-    MOUNT.mkdir(mode=0o700, exist_ok=True)
-    info = MOUNT.lstat()
-    need(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not os.path.ismount(MOUNT),
+    mount.mkdir(mode=0o700, exist_ok=True)
+    info = mount.lstat()
+    need(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not os.path.ismount(mount),
          "unexpected occupied bridge mountpoint")
-    unit = cmd("/usr/bin/systemd-escape", "--path", "--suffix=mount", MOUNT).strip()
-    body = (f"[Unit]\nStopWhenUnneeded=yes\n\n[Mount]\nWhat={SCRATCH}\nWhere={MOUNT}\n"
+    unit = cmd("/usr/bin/systemd-escape", "--path", "--suffix=mount", mount).strip()
+    body = (f"[Unit]\nStopWhenUnneeded=yes\n\n[Mount]\nWhat={image}\nWhere={mount}\n"
             "Type=ext4\nOptions=loop,rw,nosuid,nodev,exec\n").encode()
     return unit, install(Path("/run/systemd/system") / unit, body, 0o644)
 
@@ -133,17 +133,17 @@ def project_argv(argv, view, mount_unit):
     return result
 
 
-def prepare_private_root():
+def prepare_private_root(*, private_root=PRIVATE_ROOT, goal=GOAL):
     try:
-        PRIVATE_ROOT.mkdir(mode=0o700)
+        private_root.mkdir(mode=0o700)
     except FileExistsError:
         pass
     else:
-        os.chown(PRIVATE_ROOT, 1001, 1003, follow_symlinks=False)
-    info = PRIVATE_ROOT.lstat()
-    need(PRIVATE_ROOT.resolve(strict=True) == PRIVATE_ROOT and stat.S_ISDIR(info.st_mode)
+        os.chown(private_root, 1001, 1003, follow_symlinks=False)
+    info = private_root.lstat()
+    need(private_root.resolve(strict=True) == private_root and stat.S_ISDIR(info.st_mode)
          and (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) == (1001, 1003, 0o700)
-         and info.st_dev == GOAL.stat().st_dev and not any(PRIVATE_ROOT.iterdir()),
+         and info.st_dev == goal.stat().st_dev and not any(private_root.iterdir()),
          "bridge private root is not an empty replay-user directory on the charged tree")
 
 
@@ -253,10 +253,10 @@ def archive_released_failure(digest):
     return receipt
 
 
-def capture_guard(start_timeout, iid, pid):
+def capture_guard(start_timeout, iid, pid, *, state=STATE, guard_unit=GUARD):
     deadline = time.monotonic() + start_timeout
     while time.monotonic() < deadline:
-        paths = sorted((STATE / "guard-receipts").glob("sample-*.json"), key=lambda path: path.stat().st_mtime_ns)
+        paths = sorted((state / "guard-receipts").glob("sample-*.json"), key=lambda path: path.stat().st_mtime_ns)
         for path in reversed(paths):
             pin, raw = stable(path)
             row = json.loads(raw)
@@ -265,7 +265,7 @@ def capture_guard(start_timeout, iid, pid):
                     or not 0 <= time.time() - row["recorded_unix_seconds"] <= 80):
                 continue
             command = ["/usr/bin/journalctl", "--no-pager", "-o", "json", "_PID=1", "_UID=0",
-                       f"UNIT={GUARD}", f"INVOCATION_ID={row['guard_invocation_id']}",
+                       f"UNIT={guard_unit}", f"INVOCATION_ID={row['guard_invocation_id']}",
                        "MESSAGE_ID=7ad2d189f7e94e70a38c781354912448"]
             if len(cmd(*command, timeout=12).splitlines()) == 1:
                 return pin, row
@@ -273,27 +273,27 @@ def capture_guard(start_timeout, iid, pid):
     raise ValueError("missing successful workerless bridge guard")
 
 
-def guard_start(plan, binary):
+def guard_start(plan, binary, *, unit=UNIT, guard_unit=GUARD, state=STATE):
     args = [binary["path"], plan["path"], "--plan-sha256", plan["sha256"], "--self-sha256", binary["sha256"]]
     checked = json.loads(cmd(*args, "--validate-plan-only"))
-    need(checked["validated"] and checked["unit"] == UNIT, "different native bridge guard")
-    cmd("/usr/bin/systemd-run", "--quiet", "--unit=" + GUARD.removesuffix(".service"),
+    need(checked["validated"] and checked["unit"] == unit, "different native bridge guard")
+    cmd("/usr/bin/systemd-run", "--quiet", "--unit=" + guard_unit.removesuffix(".service"),
         "--on-active=1s", "--on-unit-inactive=30s", "--timer-property=AccuracySec=1s",
-        "--timer-property=BindsTo=" + UNIT, "--timer-property=After=" + UNIT,
+        "--timer-property=BindsTo=" + unit, "--timer-property=After=" + unit,
         "--timer-property=RemainAfterElapse=no", "--property=CPUQuota=100%", "--property=MemoryMax=1G",
         "--property=MemorySwapMax=0", "--property=TasksMax=64", "--property=TimeoutStartSec=60s",
         "--property=NoNewPrivileges=yes", "--property=ProtectSystem=strict", "--property=ProtectHome=read-only",
-        "--property=ReadWritePaths=" + str(STATE / "guard-receipts"), "--", *args)
+        "--property=ReadWritePaths=" + str(state / "guard-receipts"), "--", *args)
 
 
-def wait_held():
+def wait_held(*, unit=UNIT):
     deadline = time.monotonic() + 25
     while time.monotonic() < deadline:
-        row = systemd(UNIT, "ActiveState", "Result", "InvocationID", "MainPID")
+        row = systemd(unit, "ActiveState", "Result", "InvocationID", "MainPID")
         need(row["ActiveState"] != "failed", f"bridge held gate exited: {row['Result']}")
         if row["ActiveState"] == "active":
             iid, pid = row["InvocationID"], int(row["MainPID"])
-            messages = cmd("/usr/bin/journalctl", "--no-pager", "-o", "cat", f"_SYSTEMD_UNIT={UNIT}",
+            messages = cmd("/usr/bin/journalctl", "--no-pager", "-o", "cat", f"_SYSTEMD_UNIT={unit}",
                            f"_SYSTEMD_INVOCATION_ID={iid}", timeout=12)
             if f"exact first guard and postguard grant: {iid}" in messages:
                 return iid, pid
@@ -367,40 +367,44 @@ def run(scope, revision, retry_failure, retry_released, tools):
         start_and_release(argv, current["authenticated_inventory"], booking, scope, fleet, intent, tools)
 
 
-def start_and_release(argv, inventory, booking, scope, fleet, intent, tools):
+def start_and_release(argv, inventory, booking, scope, fleet, intent, tools, *,
+                      state=STATE, unit=UNIT, quote_held=None):
     admission, binary = tools
+    guard_unit = unit.replace("horizon-qualify-", "horizon-guard-", 1)
+    timer_unit = guard_unit.removesuffix(".service") + ".timer"
     iid = None
     try:
         cmd(*argv)
-        iid, pid = wait_held()
+        iid, pid = wait_held(unit=unit)
         print(json.dumps(dict(held_invocation=iid, pid=pid)), flush=True)
-        plan = save(STATE / "GUARD_PLAN.json", json.loads(cmd(
+        plan = save(state / "GUARD_PLAN.json", json.loads(cmd(
             admission, "guard-plan", booking["sha256"], iid, value=json.dumps(inventory))))
-        guard_start(plan, binary)
-        first, _ = capture_guard(38, iid, pid)
-        save(STATE / "FIRST_WORKERLESS_GUARD.json", dict(invocation=iid, sample=first))
-        post = enrollment.quote(TOOL, scope["sha256"], True, True)
+        guard_start(plan, binary, unit=unit, guard_unit=guard_unit, state=state)
+        first, _ = capture_guard(38, iid, pid, state=state, guard_unit=guard_unit)
+        save(state / "FIRST_WORKERLESS_GUARD.json", dict(invocation=iid, sample=first))
+        post = (quote_held() if quote_held is not None
+                else enrollment.quote(TOOL, scope["sha256"], True, True))
         need(post["fits"] and post["fleet"] == fleet and post["held_invocation"] == iid,
              "the postguard fit did not bind this held bridge")
-        postguard = save(STATE / "POSTGUARD_QUOTE.json", post)
-        fresh, sample = capture_guard(35, iid, pid)
+        postguard = save(state / "POSTGUARD_QUOTE.json", post)
+        fresh, sample = capture_guard(35, iid, pid, state=state, guard_unit=guard_unit)
         payload = dict(booking=booking, postguard=postguard, guard=binary, guard_plan=plan,
                        first_guard=fresh, invocation=iid, pid=pid, guard_floor=sample["minimum_free_bytes"])
         grant = json.loads(cmd(admission, "grant", scope["sha256"], value=json.dumps(payload)))
         raw = (json.dumps(grant, sort_keys=True) + "\n").encode()
-        proof = install(STATE / "GRANT.json", raw, 0o400)
-        install(STATE / "barrier/GRANT.json", raw, 0o444)
-        install(STATE / "barrier/allow", iid.encode(), 0o444)
+        proof = install(state / "GRANT.json", raw, 0o400)
+        install(state / "barrier/GRANT.json", raw, 0o444)
+        install(state / "barrier/allow", iid.encode(), 0o444)
         print(json.dumps(dict(grant=proof, invocation=iid, pid=pid)), flush=True)
     except (OSError, ValueError, subprocess.SubprocessError) as failure:
-        before = systemd(UNIT, "ActiveState", "InvocationID", "MainPID", "Result")
-        released = os.path.lexists(STATE / "barrier/allow")
+        before = systemd(unit, "ActiveState", "InvocationID", "MainPID", "Result")
+        released = os.path.lexists(state / "barrier/allow")
         if not released and iid and before["InvocationID"] == iid and before["ActiveState"] == "active":
-            cmd("/usr/bin/systemctl", "stop", UNIT, timeout=70)
-        after = systemd(UNIT, "ActiveState", "InvocationID", "MainPID", "Result", "ControlGroup")
-        guard = systemd(GUARD, "ActiveState", "MainPID", "Result", "ControlGroup")
-        timer = systemd(TIMER, "ActiveState", "InvocationID")
-        save(STATE / "LAUNCH_FAILURE.json", dict(intent=intent, error=str(failure),
+            cmd("/usr/bin/systemctl", "stop", unit, timeout=70)
+        after = systemd(unit, "ActiveState", "InvocationID", "MainPID", "Result", "ControlGroup")
+        guard = systemd(guard_unit, "ActiveState", "MainPID", "Result", "ControlGroup")
+        timer = systemd(timer_unit, "ActiveState", "InvocationID")
+        save(state / "LAUNCH_FAILURE.json", dict(intent=intent, error=str(failure),
              before=before, producer=after, guard=guard, timer=timer, release_marker_exists=released))
         raise
 
