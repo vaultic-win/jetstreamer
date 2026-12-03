@@ -6,7 +6,7 @@ use std::{
     ffi::{c_char, c_int, c_void},
     os::fd::{AsRawFd, FromRawFd, OwnedFd},
     ptr, thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const SCHEMA: &str = "foundation-epoch266-private-overlap-pid1-exit-v1";
@@ -180,7 +180,9 @@ fn capture_properties(
         exited(&fd, timeout_ms)?,
         "producer exceeded the exit capture window"
     );
-    for _ in 0..100 {
+    // A dead main PID can precede PID1 finishing cgroup cleanup after OOMKill.
+    let settle_by = Instant::now() + Duration::from_secs(30);
+    loop {
         let properties = unit_state(producer.unit)?;
         ensure_unit(&properties, producer)?;
         ensure!(
@@ -201,9 +203,12 @@ fn capture_properties(
             );
             return Ok((held, properties));
         }
+        ensure!(
+            Instant::now() < settle_by,
+            "PID1 did not settle after the admitted producer exited"
+        );
         thread::sleep(Duration::from_millis(100));
     }
-    bail!("PID1 did not settle after the admitted producer exited")
 }
 
 fn persist_capture(parent: &Path, destination: &Path, receipt: &Capture) -> Result<Value> {
