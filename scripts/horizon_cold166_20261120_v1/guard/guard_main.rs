@@ -688,7 +688,33 @@ const EPOCH170_SIGNED_TAIL_ROOT: &str =
 const EPOCH170_SIGNED_TAIL_RECEIPTS: &str =
     "/var/lib/jetstreamer/horizon_runtime_data/epoch170-signed-final-tail-20261202-v1/guard-receipts";
 
+const EPOCH173_COMPARATOR_HOME: &str =
+    "/home/sol/.jetstreamer-private/epoch173-comparator-gate-20261203-v1";
+const EPOCH173_COMPARATOR_STATE: &str =
+    "/var/lib/jetstreamer/horizon_runtime_data/epoch173-comparator-gate-20261203-v1";
+
 fn supported_unit(plan: &Plan) -> bool {
+    if plan.unit.starts_with("horizon-epoch173-comparator-")
+        || plan.worker_root.starts_with(EPOCH173_COMPARATOR_HOME)
+        || plan.receipt_directory.starts_with(EPOCH173_COMPARATOR_STATE)
+    {
+        let variant = match plan.unit.as_str() {
+            "horizon-epoch173-comparator-stock.service" => "stock",
+            "horizon-epoch173-comparator-comparator.service" => "comparator",
+            _ => return false,
+        };
+        return cfg!(all(feature = "epoch173-comparator", feature = "root-budget-fd"))
+            && plan.filesystem == Path::new("/home/sol")
+            && plan.worker_root == Path::new(EPOCH173_COMPARATOR_HOME).join(variant).join("scratch")
+            && plan.receipt_directory
+                == Path::new(EPOCH173_COMPARATOR_STATE).join(variant).join("guard-receipts")
+            && plan.maximum_worker_vmas == 3_500_000
+            && plan.maximum_root_physical_bytes == Some(64_u64 << 30)
+            && plan.data_fulfillment.is_none()
+            && plan.native_main.is_none()
+            && plan.bounded_canary.is_none()
+            && plan.bounded_measurement.is_none();
+    }
     use epoch169_bridge as bridge;
     if [
         (bridge::original::UNIT, bridge::original::RUN, bridge::original::STATE),
@@ -3267,7 +3293,8 @@ fn run() -> Result<()> {
         feature = "epoch169-from-73430871",
         feature = "epoch169-signed-final-tail",
         feature = "epoch169-bridge",
-        feature = "epoch170-signed-final-tail"
+        feature = "epoch170-signed-final-tail",
+        feature = "epoch173-comparator"
     )))]
     ensure!(
         plan.unit == data_fulfillment::COLD_UNIT
@@ -3687,6 +3714,36 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "epoch173-comparator")]
+    #[test]
+    fn epoch173_comparator_guard_binds_the_exact_variant_and_budget() {
+        for variant in ["stock", "comparator"] {
+            let value = json!({
+                "schema":"jetstreamer-horizon-standalone-guard-plan-v1",
+                "unit":format!("horizon-epoch173-comparator-{variant}.service"),
+                "invocation_id":"a".repeat(32), "filesystem":"/home/sol", "minimum_free_bytes":1,
+                "worker_root":Path::new(EPOCH173_COMPARATOR_HOME).join(variant).join("scratch"),
+                "receipt_directory":Path::new(EPOCH173_COMPARATOR_STATE).join(variant).join("guard-receipts"),
+                "maximum_worker_vmas":3_500_000,"maximum_root_physical_bytes":64_u64<<30,
+            });
+            assert!(validate_plan(&serde_json::from_value(value.clone()).unwrap()).is_ok());
+            for (field, bad) in [
+                ("unit", json!("horizon-qualify-173-unrelated.service")),
+                ("unit", json!("horizon-epoch173-comparator-foreign.service")),
+                ("filesystem", json!("/")),
+                ("minimum_free_bytes", json!(0)),
+                ("worker_root", json!(EPOCH173_COMPARATOR_HOME)),
+                ("receipt_directory", json!(EPOCH173_COMPARATOR_STATE)),
+                ("maximum_worker_vmas", json!(3_500_001)),
+                ("maximum_root_physical_bytes", json!(65_u64<<30)),
+            ] {
+                let mut foreign = value.clone();
+                foreign[field] = bad;
+                assert!(validate_plan(&serde_json::from_value(foreign).unwrap()).is_err(), "{field}");
+            }
+        }
+    }
+
     #[cfg(feature = "epoch169-bridge")]
     #[test]
     fn exact_epoch169_bridge_guard_rejects_neighbor_scope_and_improper_caps() {
