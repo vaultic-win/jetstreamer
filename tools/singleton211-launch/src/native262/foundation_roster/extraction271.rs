@@ -373,7 +373,7 @@ impl GrowingOutput {
     }
 
     fn first(proc: &Path, directory: &Path, device: u64) -> Result<Option<Self>> {
-        let mut output = None;
+        let mut output: Option<Self> = None;
         for descriptor in fs::read_dir(proc.join("fd"))? {
             let descriptor = descriptor?.path();
             let Ok(path) = fs::read_link(&descriptor) else { continue };
@@ -382,8 +382,16 @@ impl GrowingOutput {
             {
                 continue;
             }
-            ensure!(output.is_none(), "multiple epoch 271 extraction staging descriptors");
             let stamp = fs::metadata(&descriptor)?;
+            if let Some(existing) = &output {
+                // The finalizer shares the staging file between its reader and writer.
+                ensure!(
+                    existing.path == path
+                        && (stamp.dev(), stamp.ino()) == (existing.device, existing.inode),
+                    "multiple epoch 271 extraction staging files"
+                );
+                continue;
+            }
             let mut current = Self { path, descriptor, device, inode: stamp.ino(), ranges: Vec::new() };
             current.ranges = native266_full::peer228_extents::stable_file_ranges(&current.open()?, true)?;
             output = Some(current);

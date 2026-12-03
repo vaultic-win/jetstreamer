@@ -74,7 +74,7 @@ pub(in super::super::super) const FOLLOWING_VERIFICATION: Route = Route {
     dispatch: "--verify227-98118328-event",
     verify: "--verify227-98118328-run",
     state: "/var/lib/jetstreamer/horizon227-checkpoint-98118328-private-verification-v1",
-    image: "/var/lib/jetstreamer/horizon227-98118328-verification-roster-v1/horizon-native262-foundation-roster",
+    image: "/var/lib/jetstreamer/horizon227-98118328-verification-roster-v2/horizon-native262-foundation-roster",
     replay: &FOLLOWING,
     replay_invocation: "f8987a38156a4d6d9401e47e88b8759c",
     launch_sha: "b4588c5995712d08ef1308e6582253c4cc7e9e1c26a0576770b9f995df2f4137",
