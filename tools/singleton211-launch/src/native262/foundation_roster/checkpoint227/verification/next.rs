@@ -313,7 +313,9 @@ pub(in super::super::super) fn prepare(route: &Route, n: &mut Native) -> Result<
             "/var/lib/jetstreamer/horizon227-98133478-current-dispatch-build-v1/output/horizon-native262-foundation-roster";
         const COLD_DISPATCH_98133478: &str =
             "/var/lib/jetstreamer/horizon227-cold-verifier-dispatch-build-v1/output/horizon-native262-foundation-roster";
-        let dispatcher = [DISPATCH_98133478, COLD_DISPATCH_98133478]
+        const LIVE_231_DISPATCH_98133478: &str =
+            "/var/lib/jetstreamer/horizon227-cold-verifier-live-231-build-v1/output/horizon-native262-foundation-roster";
+        let dispatcher = [DISPATCH_98133478, COLD_DISPATCH_98133478, LIVE_231_DISPATCH_98133478]
             .into_iter()
             .find(|path| current == Path::new(path))
             .context("foreign epoch 227 verification dispatcher")?;
