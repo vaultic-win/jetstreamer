@@ -19,6 +19,13 @@ IMAGE = BASE / "horizon231-hourly-99819190-overlap-build-v2/output/horizon266-ov
 ROSTER = BASE / "horizon231-hourly-99819190-overlap-roster-build-v2/horizon-native262-foundation-roster"
 ROSTER_SHA256 = "c5d6542841507cd0ae34bec89d04eb4d23ec3c6bc344673837a87a7ffa4d7d40"
 TERMINAL = BASE / "horizon231-hourly-99819190-runtime-v1/terminal.json"
+RETRY_STATE = BASE / "horizon231-hourly-99819190-runtime-v2"
+RETRY_IMAGE = BASE / "horizon231-99819190-retry-overlap-build-v1/output/horizon266-overlap-compare"
+RETRY_LAUNCH = {
+    "path": str(RETRY_STATE / "cadence-registration.json"),
+    "sha256": "ea3cf5a639d3b4bfddff362859e536d4d51855055d4e8b2a131210997c10483f",
+}
+RETRY_ROSTER = BASE / "horizon231-99819190-retry-overlap-roster-v1/horizon-native262-foundation-roster"
 SOURCE = BASE / "horizon231-hourly-99819190-overlap-source-v2/source-qualification.json"
 SITE = Path("/home/ubuntu")
 MEMORY = 4 << 30
@@ -41,15 +48,27 @@ def checked_scope(reference):
     assert scope["cpus"] == CPUS and scope["exclusive_cpus"] == "48-49,112-113" and scope["unit"] == UNIT
     assert scope["publication_authorized"] is False
     assert (scope["first_slot"], scope["last_slot"], scope["positions"]) == (99_803_090, 99_811_168, 8079)
-    assert scope["binary"] == binding(IMAGE) and scope["terminal"] == binding(TERMINAL)
     assert scope["source_qualification"] == binding(SOURCE)
-    assert scope["argv"] == [str(IMAGE), "compare-hourly231-retained-overlap", scope["terminal"]["sha256"]]
+    terminal_sha = scope["terminal"]["sha256"]
+    retry = scope["terminal"]["path"] == str(RETRY_STATE / "terminal.json")
+    if retry:
+        terminal = RETRY_STATE / "terminal.json"
+        image = RETRY_IMAGE
+        invocation = bound(RETRY_LAUNCH)["invocation_id"]
+        argv = [str(image), "compare-hourly231-retry-overlap", terminal_sha, RETRY_LAUNCH["sha256"]]
+    else:
+        terminal, image, invocation = TERMINAL, IMAGE, INVOCATION
+        argv = [str(image), "compare-hourly231-retained-overlap", terminal_sha]
+    assert scope["binary"] == binding(image) and scope["terminal"] == binding(terminal)
+    assert scope["argv"] == argv
     source = bound(scope["source_qualification"])["result"]
     predecessor = bound(source["terminal"])["private_output"]
     successor = bound(scope["terminal"])
     assert source["archive"] == predecessor["archive"]
-    assert successor["invocation_id"] == INVOCATION and successor["guard_drained"] is True
+    assert successor["invocation_id"] == invocation and successor["guard_drained"] is True
     assert successor["failure"] is None and successor["publication_authorized"] is False
+    if retry:
+        assert successor["launch"] == RETRY_LAUNCH
     return fit, scope, source["terminal"], predecessor, successor["private_output"]
 
 
@@ -118,7 +137,7 @@ def launch(reference):
             owner = properties(UNIT)
             pid = owner["MainPID"]
             proc = Path("/proc") / pid
-            if owner["ActiveState"] == "active" and (proc / "exe").resolve() == IMAGE:
+            if owner["ActiveState"] == "active" and (proc / "exe").resolve() == Path(scope["binary"]["path"]):
                 break
             assert time.monotonic() < deadline, "Epoch 231 overlap process identity was not observed"
             time.sleep(0.2)
@@ -134,8 +153,8 @@ def launch(reference):
         ))
 
 
-def dispatch():
-    assert binding(ROSTER)["sha256"] == ROSTER_SHA256
+def dispatch(roster=ROSTER, sha256=ROSTER_SHA256):
+    assert binding(roster)["sha256"] == sha256
     deadline = time.monotonic() + 90
     while True:
         if STATE.exists():
@@ -143,7 +162,7 @@ def dispatch():
             return launch(admission["roster"])
         destination = BASE / f"horizon262-foundation-roster-231-99819190-overlap-{time.time_ns()}"
         result = subprocess.run(
-            [ROSTER, destination, "--verify231-99819190-overlap-quote"],
+            [roster, destination, "--verify231-99819190-overlap-quote"],
             capture_output=True, text=True, timeout=55,
         )
         if result.returncode == 0:
@@ -181,7 +200,8 @@ def finish():
     assert result["predecessor"] == predecessor and result["successor"] == scope["terminal"]
     assert result["predecessor_archive"] == prior["archive"] and result["successor_archive"] == current["archive"]
     assert (result["first"], result["last"], result["positions"]) == (99_803_090, 99_811_168, 8079)
-    assert result["successor_invocation"] == INVOCATION and result["publication_authorized"] is False
+    assert result["successor_invocation"] == bound(scope["terminal"])["invocation_id"]
+    assert result["publication_authorized"] is False
     assert re.fullmatch("[0-9a-f]{64}", result["normalized_sha256"])
     with result_path.open("rb") as stream:
         os.fchmod(stream.fileno(), 0o400)
@@ -201,6 +221,10 @@ if __name__ == "__main__":
         outcome = finish()
     elif sys.argv[1:] == ["--dispatch"]:
         outcome = dispatch()
+    elif len(sys.argv) == 3 and sys.argv[1] == "--dispatch-retry":
+        roster_sha256 = sys.argv[2]
+        assert re.fullmatch("[0-9a-f]{64}", roster_sha256)
+        outcome = dispatch(RETRY_ROSTER, roster_sha256)
     else:
         path, sha256 = sys.argv[1:]
         assert Path(path).parent.parent == BASE and Path(path).name == "roster.json"
