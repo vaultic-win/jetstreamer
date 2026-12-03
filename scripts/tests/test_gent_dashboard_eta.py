@@ -91,7 +91,7 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
             attempt.mkdir()
             ready = {"terminal": terminal, "archive": archive, "replay_invocation": closed["invocation_id"]}
             admission = self.seal(str(attempt / "admission.json"), {
-                "schema": "foundation-epoch229-98978468-private-full-poh-admission-v1",
+                "schema": "foundation-epoch229-98971814-repair-private-full-poh-admission-v1",
                 "stage": "full-poh", "invocation_id": invocation, "ready": ready, "publication_authorized": False,
             })
             self.seal(str(full_state / "full-poh-started.json"),
@@ -123,7 +123,7 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
                 self.assertFalse(live["executing_replay"])
 
             full = self.seal(str(full_state / "full-poh.json"), {
-                "schema": "foundation-epoch229-98978468-private-full-poh-v1", "epoch": 229,
+                "schema": "foundation-epoch229-98971814-repair-private-full-poh-v1", "epoch": 229,
                 "positions": 39_202, "ready": ready, "publication_authorized": False,
             })
             waiting = DASHBOARD.checkpoint_229_retained_verification(None)
@@ -131,15 +131,15 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
             self.assertEqual(waiting["epoch_progress"]["verification"]["completed"], 39_202)
             unit = DASHBOARD.VERIFY_229_RETAINED_OVERLAP_UNIT
             admission = self.seal(str(overlap_state / "admission.json"), {
-                "schema": "foundation-epoch229-98978468-overlap-admission-v1",
+                "schema": "foundation-epoch229-98971814-repair-overlap-admission-v1",
                 "unit": unit, "terminal": terminal, "full_poh": full, "publication_authorized": False,
             })
             launch = self.seal(str(overlap_state / "launch.json"), {
-                "schema": "foundation-epoch229-98978468-overlap-launch-v1",
+                "schema": "foundation-epoch229-98971814-repair-overlap-launch-v1",
                 "owner": {"Id": unit, "InvocationID": invocation},
                 "admission": admission, "publication_authorized": False,
             })
-            receipt = {"schema": "foundation-epoch229-98978468-private-full-and-overlap-v1",
+            receipt = {"schema": "foundation-epoch229-98971814-repair-private-full-and-overlap-v1",
                        "launch": launch, "verifier_invocation": invocation, "positions": 39_202,
                        "overlap_positions": 31_530, "terminal": terminal, "full_poh": full,
                        "publication_authorized": False, "pid1_success_cursor": "cursor"}
