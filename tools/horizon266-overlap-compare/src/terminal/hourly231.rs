@@ -254,11 +254,21 @@ pub(super) fn qualify_overlap_source() -> Result<Value> {
 
 pub(super) fn compare_retained_overlap(terminal_sha: &str) -> Result<Value> {
     require_root()?;
-    let (current, terminal, successor, bootstrap) =
-        capture_overlap(&EXTENSION, terminal_sha, EXTENSION_LAUNCH_SHA)?;
-    let (previous, prior, predecessor, old_bootstrap) =
-        capture_overlap(&FIRST_HOURLY, PRIOR_TERMINAL_SHA, PRIOR_LAUNCH_SHA)?;
-    ensure!(bootstrap == old_bootstrap, "epoch 231 bootstrap checkpoint fields differ");
+    let (previous, current) = std::thread::scope(|scope| -> Result<_> {
+        let prior =
+            scope.spawn(|| capture_overlap(&FIRST_HOURLY, PRIOR_TERMINAL_SHA, PRIOR_LAUNCH_SHA));
+        let current = capture_overlap(&EXTENSION, terminal_sha, EXTENSION_LAUNCH_SHA);
+        let previous = prior
+            .join()
+            .map_err(|_| anyhow::anyhow!("epoch 231 predecessor reader panicked"))??;
+        Ok((previous, current?))
+    })?;
+    let (previous, prior, predecessor, old_bootstrap) = previous;
+    let (current, terminal, successor, bootstrap) = current;
+    ensure!(
+        bootstrap == old_bootstrap,
+        "epoch 231 bootstrap checkpoint fields differ"
+    );
     let semantic = normalized::compare("epoch 231 retained checkpoint", &previous, &current)?;
     Ok(json!({
         "schema": "foundation-epoch231-99819190-private-overlap-v1", "epoch": 231,
