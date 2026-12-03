@@ -721,7 +721,12 @@ fn require_retained98978468_predecessor(scope: &Value, route: &Scope) -> Result<
     let admission = binding(&proof["admission"])?.sealed()?;
     let full_poh = binding(&proof["full_poh"])?.sealed()?;
     let source = binding(&scope["successor_source"])?.sealed()?;
-    let layout = binding(&scope["input_layout"])?.sealed()?;
+    let layout = binding(&scope["input_layout"])?;
+    let layout = if route.unit == REPAIR98971814.unit {
+        sealed_98971814_receipt(&layout, "runtime-inputs.json")?
+    } else {
+        layout.sealed()?
+    };
     let startup = binding(&scope["production_runner_scope_qualification"])?.sealed()?;
     let boundary = binding(&scope["current_signed_repair_boundary"])?;
     let signed = boundary.sealed()?;
@@ -786,6 +791,12 @@ fn require_retained98978468_predecessor(scope: &Value, route: &Scope) -> Result<
     Ok(())
 }
 
+fn sealed_98971814_receipt(reference: &Bound, name: &str) -> Result<Value> {
+    let path = Path::new("/var/lib/jetstreamer/horizon229-98971814-repair-sealed-inputs-v1")
+        .join(name);
+    Bound::new(path, &reference.sha256).sealed()
+}
+
 fn require_98971814_repair(scope: &Value) -> Result<()> {
     let failed = Bound::new(
         Path::new(RETAINED98978468.state).join("terminal.json"),
@@ -798,7 +809,7 @@ fn require_98971814_repair(scope: &Value) -> Result<()> {
         "epoch 229 retry lacks the exact failed invocation or signed candidate"
     );
     let terminal = failed.sealed()?;
-    let witness = candidate.sealed()?;
+    let witness = sealed_98971814_receipt(&candidate, "token-candidate.json")?;
     ensure!(
         terminal["invocation_id"] == "623d48d41c2048a48062020ae428c3b4"
             && terminal["exit_status"] == 1
