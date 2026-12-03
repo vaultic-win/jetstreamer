@@ -42,6 +42,7 @@ V23_REGISTRATION = SHARED.PRIVATE / "anza-146-v23-registration/REGISTRATION.json
 V24_REGISTRATION = SHARED.PRIVATE / "anza-146-v24-registration/REGISTRATION.json"
 V25_REGISTRATION = SHARED.PRIVATE / "anza-146-v25-registration/REGISTRATION.json"
 V26_REGISTRATION = SHARED.PRIVATE / "anza-146-v26-registration/REGISTRATION.json"
+V27_REGISTRATION = SHARED.PRIVATE / "anza-146-v27-registration/REGISTRATION.json"
 SCHEMA = "horizon-epoch146-live-enrollment-qualification-v1"
 OLD_WRITER_REFUSAL = "Error: active writer did not enroll this epoch 146 publisher"
 META = 16 << 20
@@ -204,7 +205,7 @@ def qualify(work, v8_registration_sha=None, v9_registration_sha=None,
             v14_registration_sha=None, v15_registration_sha=None, v16_registration_sha=None,
             v17_registration_sha=None, v18_registration_sha=None, v19_registration_sha=None, v20_registration_sha=None,
             v21_registration_sha=None, v22_registration_sha=None, v23_registration_sha=None, v24_registration_sha=None,
-            v25_registration_sha=None, v26_registration_sha=None):
+            v25_registration_sha=None, v26_registration_sha=None, v27_registration_sha=None):
     fixture_limit()
     os.umask(0o077)
     choices = [(number, path, digest) for number, path, digest in (
@@ -226,6 +227,7 @@ def qualify(work, v8_registration_sha=None, v9_registration_sha=None,
         (24, V24_REGISTRATION, v24_registration_sha),
         (25, V25_REGISTRATION, v25_registration_sha),
         (26, V26_REGISTRATION, v26_registration_sha),
+        (27, V27_REGISTRATION, v27_registration_sha),
     ) if digest is not None]
     need(len(choices) <= 1, "select one epoch 146 registration")
     version, path, digest = choices[0] if choices else (7, REGISTRATION, REGISTRATION_SHA)
@@ -339,6 +341,7 @@ def main():
     releases.add_argument("--v24-registration-sha256")
     releases.add_argument("--v25-registration-sha256")
     releases.add_argument("--v26-registration-sha256")
+    releases.add_argument("--v27-registration-sha256")
     args = cli.parse_args()
     qualify(args.work, args.v8_registration_sha256, args.v9_registration_sha256,
             args.v10_registration_sha256, args.v11_registration_sha256, args.v12_registration_sha256,
@@ -346,7 +349,7 @@ def main():
             args.v15_registration_sha256, args.v16_registration_sha256, args.v17_registration_sha256, args.v18_registration_sha256,
             args.v19_registration_sha256, args.v20_registration_sha256, args.v21_registration_sha256, args.v22_registration_sha256,
             args.v23_registration_sha256, args.v24_registration_sha256, args.v25_registration_sha256,
-            args.v26_registration_sha256)
+            args.v26_registration_sha256, args.v27_registration_sha256)
 
 
 if __name__ == "__main__":

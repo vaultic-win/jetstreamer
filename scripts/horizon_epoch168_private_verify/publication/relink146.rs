@@ -30,7 +30,8 @@ const UPLOADER_DIR: &str = "uploader-v7";
     publication_epoch146_relink_v23,
     publication_epoch146_relink_v24,
     publication_epoch146_relink_v25,
-    publication_epoch146_relink_v26
+    publication_epoch146_relink_v26,
+    publication_epoch146_relink_v27
 ))]
 const TESTS: &[&str] = &[
     "current_reader::tests::",
@@ -246,6 +247,17 @@ const PLAN_SHA: &str = "eb3fa58cbb5b4efbe4afe6eefd77cb97e48cfda4bde86f10a64908c1
 const LINK_UNIT: &str = "horizon-control-archive146-relink-20261203-v26.service";
 #[cfg(publication_epoch146_relink_v26)]
 const UPLOADER_DIR: &str = "uploader-v26";
+
+#[cfg(publication_epoch146_relink_v27)]
+pub(crate) const UPLOADER_SOURCE: &str = "ec3c3cfb6fc05ff5fa66442c3735c1a1382ce924";
+#[cfg(publication_epoch146_relink_v27)]
+const RECIPE: &str = "/home/sol/.jetstreamer-private/anza-146-uploader-current-relink-v27-20261203";
+#[cfg(publication_epoch146_relink_v27)]
+const PLAN_SHA: &str = "0587f4bc0ded030f9af18c98d2e4abd74ccffd2b394e5d78c879d13f759ce295";
+#[cfg(publication_epoch146_relink_v27)]
+const LINK_UNIT: &str = "horizon-control-archive146-relink-20261203-v27.service";
+#[cfg(publication_epoch146_relink_v27)]
+const UPLOADER_DIR: &str = "uploader-v27";
 
 #[cfg(any(publication_epoch146_relink_v8, publication_epoch146_relink_v9))]
 const TESTS: &[&str] = &[
