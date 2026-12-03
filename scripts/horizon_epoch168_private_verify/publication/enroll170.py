@@ -85,9 +85,19 @@ def derive_provider(parent, enrollment, revision):
     finish = roster.body[-1]
     need(isinstance(finish, ast.Return) and isinstance(finish.value, ast.Name) and finish.value.id == "whole",
          "unexpected complete roster terminal")
+    settle = (
+        '    if not prep143:\n'
+        '        return runpy.run_path(str(STOPPED.parent / "closed167_serial_return.py"))["settle"](whole, core.bound)\n'
+    )
     lines = source.splitlines(keepends=True)
-    lines[finish.lineno - 1:finish.lineno] = [
-        "    if not prep143:\n",
+    start = finish.lineno - 1
+    if "".join(lines[start - 2:start]) == settle:
+        start -= 2
+        settlement = settle.replace("return ", "whole = ", 1)
+    else:
+        settlement = "    if not prep143:\n"
+    lines[start:finish.lineno] = [
+        settlement,
         '        whole = runpy.run_path(str(Path(__file__).with_name("capacity170.py")))["account"](whole, immutable)\n',
         "    return whole\n",
     ]
