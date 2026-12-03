@@ -34,9 +34,13 @@ PREVIOUS_CYCLE = CONTROL / "cycle-epoch229-98978468-v2.py"
 PREVIOUS_CYCLE_SHA = "7eacf10d3abf388606ef584702835b9d744886d486e20fd629e552e64c452314"
 PREVIOUS_BINDING = CONTROL / "epoch229_98978468_cadence_v2.py"
 PREVIOUS_BINDING_SHA = "1210b0decfdf2c2717579ce31777c6b37987ce9e6e82770969a28b84a2aee838"
-CYCLE = CONTROL / "cycle-epoch231-99834333-v1.py"
-BINDING = CONTROL / "epoch231_99834333_cadence.py"
-RELEASE = BASE / "horizon231-99834333-fleet-release-v1/acceptance.json"
+CYCLE = CONTROL / "cycle-epoch231-99834333-v2.py"
+BINDING = CONTROL / "epoch231_99834333_cadence_v2.py"
+RELEASE = BASE / "horizon231-99834333-fleet-release-v1/acceptance-v2.json"
+READY_271 = {
+    "path": str(BASE / "horizon271-retained-public-playback-preparation-v1/publication/completion.json"),
+    "sha256": "2a9a87c6ef8c18f3a549eb2f3086680b80ce25d5a92168b184f91fcd98c5ee1f",
+}
 
 
 def install_meter(meter):
@@ -81,15 +85,31 @@ def checked_release():
     return record
 
 
+def recovered_publication_271(statuses):
+    from ordinary249.delivery248 import bound
+
+    completion = bound(READY_271)
+    deletion = bound(completion["deletion"])
+    receipt = bound(completion["archive"])
+    assert completion["ready"] and deletion["authenticated_status_absent_after"]
+    assert deletion["authenticated_ready_pair_after"] and deletion["binding"]["epoch"] == receipt["epoch"] == 271
+    assert deletion["binding"]["archive_receipt"] == completion["archive"] and receipt["remote_sha256_readback"]
+    if 271 in statuses:
+        assert bound(statuses[271])["readback"] == deletion["binding"]["raw_status"]
+    return READY_271
+
+
 def render_cycle(raw):
     assert sha256(raw).hexdigest() == PREVIOUS_CYCLE_SHA
     source = raw.decode()
     enrollment = "import epoch229_98978468_registration_v2 as retained_next229\n"
     reconcile = "    cohort = hashlib.sha256(cohort.encode()).hexdigest()\n"
     native = 'str(T / "epoch229_98978468_cadence_v2.py"),\n           "--run-native-binding"'
+    close = "    for e in closed:\n        roster.pop(e, None)\n        statuses.pop(e, None)\n"
     for before, after in (
-        (enrollment, enrollment + "import epoch231_99834333_cadence as through231\n"
+        (enrollment, enrollment + "import epoch231_99834333_cadence_v2 as through231\n"
          "through231.install_meter(diagnostic296_meter)\n"),
+        (close, "    closed[271] = through231.recovered_publication_271(statuses)\n" + close),
         (reconcile, '''    through = through231.checked_release()
     assert publication_handoff.checked_image(through["previous_fleet"]) == str(fleet_image)
     fleet_image = Path(publication_handoff.checked_image(through["fleet"]))
@@ -97,7 +117,7 @@ def render_cycle(raw):
     add(plan["gates"]["231"], sealed_226_file(through231.RELEASE), through["preflight"], through["overlap"])
     cohort += "-23199834333"
 ''' + reconcile),
-        (native, 'str(T / "epoch231_99834333_cadence.py"),\n           "--run-native-binding"'),
+        (native, 'str(T / "epoch231_99834333_cadence_v2.py"),\n           "--run-native-binding"'),
     ):
         assert source.count(before) == 1, before
         source = source.replace(before, after)
