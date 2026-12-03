@@ -1,4 +1,7 @@
 //! Independently restore and freeze the authenticated epoch 169 bridge Bank.
+#[path = "probe_predecessor.rs"]
+mod predecessor;
+
 use jetstreamer_historical_protocol_current::{
     InitialState, InitializedSource, MAINNET_GENESIS_HASH, PROTOCOL_VERSION, Request, RequestBody,
     Response, ResponseBody, read_frame, write_frame,
@@ -23,22 +26,24 @@ const BANK: &str = "DrW7vcEKy19m4ymD5F7MnexqbKz4q4t3jLpqAApZ6v1E";
 const ACCOUNTS: &str = "jTxf3pF1kACoTMCiL9UjZ97vmAa5RftohvVL6djGVbJ";
 const POH: &str = "3jgK2ovFPPDYgH6x4QhfnF4SKNPqSqm5n5xTpSACWTYz";
 
-struct Scope {
+struct Scope<'a> {
     slot: u64,
-    snapshot: &'static str,
-    snapshot_sha: &'static str,
-    custody: &'static str,
-    custody_sha: &'static str,
+    snapshot: &'a str,
+    snapshot_sha: &'a str,
+    snapshot_identity: Option<Identity>,
+    custody: &'a str,
+    custody_sha: &'a str,
     bank: Option<&'static str>,
     accounts: &'static str,
     poh: &'static str,
     schema: &'static str,
 }
 
-const ORIGINAL: Scope = Scope {
+const ORIGINAL: Scope<'static> = Scope {
     slot: BOOTSTRAP,
     snapshot: SNAPSHOT,
     snapshot_sha: SNAPSHOT_SHA,
+    snapshot_identity: None,
     custody: "/home/sol/.jetstreamer-private/epoch169-overlap-73184041-intake-20261202-v1/BOOTSTRAP_CUSTODY.json",
     custody_sha: CUSTODY_SHA,
     bank: Some(BANK),
@@ -47,10 +52,11 @@ const ORIGINAL: Scope = Scope {
     schema: "horizon-169-bridge-native-bootstrap-v1",
 };
 
-const REPAIR: Scope = Scope {
+const REPAIR: Scope<'static> = Scope {
     slot: 73_231_504,
     snapshot: "/home/sol/.jetstreamer-private/epoch169-repair-73231504-intake-20261203-v1/snapshot/snapshot-73231504-4jiNtCChrz5ebNwEtFN1v3aqJLjKeFb51kYw6BXm97is.tar.zst",
     snapshot_sha: "ed23f0ff43a0926ac9ca305025fbb7080c7cf17797c06ba48a78deedc491e95a",
+    snapshot_identity: None,
     custody: "/home/sol/.jetstreamer-private/anza-169-retained-poh-run-20261203-v1/VERIFIED_REPAIR_SNAPSHOT.json",
     custody_sha: "fca3d5212f3e04aad0645531ebb46cc9a4a09d25b55d94139a1bbf3d457b8767",
     // The worker verifies the Bank loaded from the pinned snapshot. Record
@@ -114,7 +120,7 @@ fn hash_text(bytes: &[u8]) -> Result<String> {
     Ok(bs58::encode(bytes).into_string())
 }
 
-fn probe(scope: &Scope, worker: &Path, ledger: &str, scratch: &str) -> Result<Value> {
+fn probe(scope: &Scope<'_>, worker: &Path, ledger: &str, scratch: &str) -> Result<Value> {
     let mut child = Command::new(worker)
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
@@ -239,18 +245,13 @@ fn probe(scope: &Scope, worker: &Path, ledger: &str, scratch: &str) -> Result<Va
     Ok(checkpoint)
 }
 
-fn main() -> Result<()> {
-    let args: Vec<_> = env::args().skip(1).collect();
-    let (scope, worker, worker_sha, ledger, scratch) = match args.as_slice() {
-        [worker, worker_sha, ledger, scratch] => (&ORIGINAL, worker, worker_sha, ledger, scratch),
-        [mode, worker, worker_sha, ledger, scratch] if mode == "repair-73231504" => {
-            (&REPAIR, worker, worker_sha, ledger, scratch)
-        }
-        _ => return Err(
-            "usage: probe-bridge-bank [repair-73231504] WORKER WORKER_SHA256 LEDGER EMPTY_SCRATCH"
-                .into(),
-        ),
-    };
+fn run_probe(
+    scope: &Scope<'_>,
+    worker: &str,
+    worker_sha: &str,
+    ledger: &str,
+    scratch: &str,
+) -> Result<Value> {
     let worker = Path::new(worker);
     let ledger = Path::new(ledger);
     require(
@@ -270,7 +271,7 @@ fn main() -> Result<()> {
         "scratch must be canonical and empty",
     )?;
     let sources = [
-        (worker, worker_sha.as_str()),
+        (worker, worker_sha),
         (Path::new(scope.snapshot), scope.snapshot_sha),
         (Path::new(scope.custody), scope.custody_sha),
         (genesis.as_path(), GENESIS_SHA),
@@ -279,6 +280,12 @@ fn main() -> Result<()> {
         .iter()
         .map(|(path, sha)| open_bound(path, sha))
         .collect::<Result<Vec<_>>>()?;
+    require(
+        scope
+            .snapshot_identity
+            .is_none_or(|expected| opened[1].1 == expected),
+        "opened snapshot differs from the generation restore identity",
+    )?;
     let checkpoint = probe(
         scope,
         worker,
@@ -295,18 +302,40 @@ fn main() -> Result<()> {
         scratch_path.read_dir()?.next().is_none(),
         "worker scratch did not drain",
     )?;
-    println!(
-        "{}",
-        json!({
-            "schema": scope.schema,
-            "snapshot_sha256": scope.snapshot_sha,
-            "custody_sha256": scope.custody_sha,
-            "genesis_sha256": GENESIS_SHA,
-            "worker_sha256": worker_sha,
-            "entry_requests_sent": 0,
-            "natural_worker_exit": true,
-            "checkpoint": checkpoint
-        })
-    );
+    Ok(json!({
+        "schema": scope.schema,
+        "snapshot_sha256": scope.snapshot_sha,
+        "custody_sha256": scope.custody_sha,
+        "genesis_sha256": GENESIS_SHA,
+        "worker_sha256": worker_sha,
+        "entry_requests_sent": 0,
+        "natural_worker_exit": true,
+        "checkpoint": checkpoint
+    }))
+}
+
+fn main() -> Result<()> {
+    let args: Vec<_> = env::args().skip(1).collect();
+    let result = match args.as_slice() {
+        [check, mode, restore, worker] if check == "check-predecessor" => {
+            predecessor::check(mode, restore, worker)?
+        }
+        [worker, worker_sha, ledger, scratch] => {
+            run_probe(&ORIGINAL, worker, worker_sha, ledger, scratch)?
+        }
+        [mode, worker, worker_sha, ledger, scratch] if mode == "repair-73231504" => {
+            run_probe(&REPAIR, worker, worker_sha, ledger, scratch)?
+        }
+        [mode, restore, worker, ledger, scratch] => {
+            predecessor::run(mode, restore, worker, ledger, scratch)?
+        }
+        _ => return Err(concat!(
+            "usage: probe-bridge-bank [repair-73231504] WORKER WORKER_SHA256 LEDGER EMPTY_SCRATCH\n",
+            "       probe-bridge-bank predecessor-SLOT RESTORE_SHA256 WORKER_SEAL_SHA256 LEDGER EMPTY_SCRATCH\n",
+            "       probe-bridge-bank check-predecessor predecessor-SLOT RESTORE_SHA256 WORKER_SEAL_SHA256",
+        )
+        .into()),
+    };
+    println!("{result}");
     Ok(())
 }

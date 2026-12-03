@@ -56,6 +56,8 @@ def digest(path):
 def source_binding(commit, target):
     binding = {}
     sources = SOURCE_FILES
+    if target == "probe_bridge_bank":
+        sources += (HERE / "probe_predecessor.rs",)
     if target == "verify_repair_prefix":
         sources += (HERE / "verify_repair_prefix.rs",)
     if target == "verify_retained_poh":
