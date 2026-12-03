@@ -38,18 +38,24 @@ class Prefix:
     boot: int
     last: int
     unit: str
+    independent: bool = False
 
     @property
     def state(self):
         return self.producer[0]
 
+    @property
+    def lock(self):
+        return self.state / "independent-prefix.lock" if self.independent else SERIAL
+
 
 FOLLOWING_PREFIX = Prefix(FOLLOWING, BOOT, LAST, UNIT)
 
 
-def current_prefix():
-    return Prefix(verified_route(), 72_016_542, 72_022_913,
-                  "horizon-control-166-next-prefix-scan-20261203-v1.service")
+def current_prefix(independent=False):
+    unit = ("horizon-control-166-next-prefix-independent-20261203-v1.service" if independent
+            else "horizon-control-166-next-prefix-scan-20261203-v1.service")
+    return Prefix(verified_route(), 72_016_542, 72_022_913, unit, independent)
 
 
 def qualified_reader():
@@ -130,10 +136,18 @@ def fit(prefix=FOLLOWING_PREFIX):
     fleet = read(whole["fleet"])
     prepaid = fleet["retry9_auxiliary_commitments"]
     actors = whole["base_169"]["native"]["observed_actors"]
-    need(prepaid["build_and_native_qualification_serial"] and prepaid["build_memory_bytes"] == RAM
-         and prepaid["build_cpu_quota_micros"] == 1_000_000 and prepaid["build_outside_allowance_bytes"] == EVIDENCE
-         and not whole["resource_credit_bytes"] and not {166, 170} & {row["epoch"] for row in actors},
-         "different serial qualification reserve or replay census")
+    need(not whole["resource_credit_bytes"] and not {166, 170} & {row["epoch"] for row in actors},
+         "different prefix verification replay census")
+    if prefix.independent:
+        verification = whole.get("private_verification170")
+        if verification is not None:
+            need(verification["evidence_bytes"] == EVIDENCE and verification["resource_credit_bytes"] == 0
+                 and verification["archive_growth_bytes"] == 0,
+                 "different retained epoch 170 verifier reservation")
+    else:
+        need(prepaid["build_and_native_qualification_serial"] and prepaid["build_memory_bytes"] == RAM
+             and prepaid["build_cpu_quota_micros"] == 1_000_000 and prepaid["build_outside_allowance_bytes"] == EVIDENCE,
+             "different serial verification reserve")
     cpu = cpu_headroom(whole, candidate_unit=prefix.unit, candidate_live=True)
     available_home, available_ram = capture.sys_availability()
     margins = dict(home=min(available_home, whole["available_home"]) - disk["required"] - EVIDENCE,
@@ -141,7 +155,8 @@ def fit(prefix=FOLLOWING_PREFIX):
                    cpu=cpu["logical_cpus"] * 1_000_000 - cpu["worst_busy_micros"] - cpu["guarded_and_prepared_micros"])
     need(min(margins.values()) >= 0 and parent == capture.parents() and whole["fleet"] == capture.latest_fleet(),
          f"fresh verifier admission refused: {margins}")
-    return dict(fleet=whole["fleet"], provider=parent[0], writer=parent[1], margins=margins)
+    return dict(fleet=whole["fleet"], provider=parent[0], writer=parent[1], margins=margins,
+                independent=prefix.independent, lock=str(prefix.lock))
 
 
 def verify_output(output, anchor, endpoint, boot=BOOT, last=LAST):
@@ -168,7 +183,7 @@ def scan(attempt, prefix=FOLLOWING_PREFIX):
          and (cgroup / "memory.max").read_text().strip() == str(RAM)
          and (cgroup / "memory.swap.max").read_text().strip() == "0"
          and attempt.parent == prefix.state and attempt.resolve() == attempt, "different native verification unit or attempt")
-    with SERIAL.open("rb") as serial, OPERATION.open("rb") as operation:
+    with prefix.lock.open("rb") as serial, OPERATION.open("rb") as operation:
         fcntl.flock(serial, fcntl.LOCK_EX | fcntl.LOCK_NB)
         fcntl.flock(operation, fcntl.LOCK_EX)
         booking = fit(prefix)
@@ -229,6 +244,15 @@ def launch(prefix=FOLLOWING_PREFIX):
     scope(prefix)
     attempt = Path(tempfile.mkdtemp(prefix="verify-following-prefix-", dir=prefix.state))
     route = ["--verified-checkpoint"] if prefix != FOLLOWING_PREFIX else []
+    if prefix.independent:
+        fd = os.open(prefix.lock, os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        try:
+            identity = os.fstat(fd)
+            need(stat.S_ISREG(identity.st_mode) and identity.st_uid == 0 and identity.st_nlink == 1
+                 and stat.S_IMODE(identity.st_mode) == 0o600, "foreign independent verifier lock")
+        finally:
+            os.close(fd)
+        route.append("--independent")
     subprocess.run(["/usr/bin/systemd-run", "--service-type=exec", "--wait", "--unit=" + prefix.unit,
         "--property=CPUQuota=100%", "--property=MemoryMax=2G", "--property=MemorySwapMax=0", "--property=TasksMax=96",
         "--property=RuntimeMaxSec=15min", "--property=LimitFSIZE=6M", "--property=PrivateNetwork=yes",
@@ -241,12 +265,14 @@ def launch(prefix=FOLLOWING_PREFIX):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verified-checkpoint", action="store_true")
+    parser.add_argument("--independent", action="store_true")
     parser.add_argument("mode", choices=("check", "launch", "scan", "accept"))
     parser.add_argument("attempt", type=Path, nargs="?")
     args = parser.parse_args()
     need(os.geteuid() == 0 and __debug__, "use the native verification owner")
+    need(not args.independent or args.verified_checkpoint, "independent verifier requires the bound checkpoint")
     os.umask(0o077)
-    prefix = current_prefix() if args.verified_checkpoint and args.mode != "check" else FOLLOWING_PREFIX
+    prefix = current_prefix(args.independent) if args.verified_checkpoint and args.mode != "check" else FOLLOWING_PREFIX
     if args.mode == "scan":
         scan(args.attempt, prefix)
     elif args.mode == "accept":
