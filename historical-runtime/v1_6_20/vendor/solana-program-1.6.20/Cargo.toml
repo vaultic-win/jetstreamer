@@ -17,6 +17,7 @@ epoch228-called-program-demotion = []
 epoch230-called-program-demotion = []
 epoch229-hourly-transaction-demotion = []
 epoch229-bank-98965860 = ["epoch229-hourly-transaction-demotion"]
+epoch229-bank-98966282 = ["epoch229-bank-98965860"]
 
 [dependencies]
 bincode = "1.3.1"

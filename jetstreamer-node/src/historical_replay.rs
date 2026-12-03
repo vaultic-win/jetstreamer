@@ -331,6 +331,11 @@ impl HistoricalReplay {
             slots.insert(crate::called_program_demotion::DIVERGENT_SLOT - 1);
             #[cfg(feature = "epoch229-hourly-window-98970796-bank98965860-qualification")]
             slots.insert(crate::called_program_demotion::REPAIR_PARENT_SLOT);
+            #[cfg(feature = "epoch229-hourly-window-98970796-bank98966282-qualification")]
+            {
+                let parent = crate::called_program_demotion::SECOND_REPAIR_PARENT_SLOT;
+                slots.extend([parent - 1, parent]);
+            }
             slots
         };
         let diagnostic_warmup_target = bounded_epoch223_warmup_target(
