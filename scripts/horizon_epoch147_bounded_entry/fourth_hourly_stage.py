@@ -24,7 +24,9 @@ need = inputs.need
 def published_source(route):
     identity = shared.revision()
     repo = Path(identity["repository"])
-    files = (Path(__file__).resolve(), Path(route.__file__), Path(candidate.__file__))
+    files = [Path(__file__).resolve(), Path(route.__file__), Path(candidate.__file__)]
+    if route.NAME == "eighth-hourly":
+        files.append(HERE / "seventh_hourly_inputs.py")
     for path in files:
         need(path.read_bytes() == shared.git(repo, "show", f"{identity['commit']}:{path.relative_to(repo)}"),
              "unpublished epoch 147 stage input " + path.name)
@@ -142,12 +144,22 @@ def seventh_profile():
     return candidate.profile_for_window(seventh, checkpoints, "horizon-147-sixth-hourly-independent-prefix-acceptance-v1")
 
 
+def eighth_profile():
+    import eighth_hourly_inputs as eighth
+
+    source = eighth.root_pin(eighth.BASE / "SOURCE.json")
+    need(eighth.read(source) == eighth.source(), "different sealed eighth-hourly source")
+    checkpoints = eighth.root_pin(eighth.BASE / "qualification-checkpoints.txt", 0o444)
+    return candidate.profile_for_window(eighth, checkpoints, "horizon-147-seventh-hourly-independent-prefix-acceptance-v1")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     window = parser.add_mutually_exclusive_group()
     window.add_argument("--fifth-hourly", action="store_true")
     window.add_argument("--sixth-hourly", action="store_true")
     window.add_argument("--seventh-hourly", action="store_true")
+    window.add_argument("--eighth-hourly", action="store_true")
     args = parser.parse_args()
     need(os.geteuid() == 0 and __debug__, "use the exact replay evidence owner")
     os.umask(0o077)
@@ -165,6 +177,10 @@ if __name__ == "__main__":
             import seventh_hourly_inputs
 
             result = stage(seventh_hourly_inputs, seventh_profile)
+        elif args.eighth_hourly:
+            import eighth_hourly_inputs
+
+            result = stage(eighth_hourly_inputs, eighth_profile)
         else:
             result = stage()
         print(json.dumps(result, sort_keys=True), flush=True)

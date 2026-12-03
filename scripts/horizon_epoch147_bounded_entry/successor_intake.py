@@ -80,6 +80,8 @@ def published(intake):
     git(repo, "merge-base", "--is-ancestor", revision, "origin/account-updates")
     paths = {Path(__file__), Path(inputs.__file__), Path(intake.inputs.__file__), Path(shared.__file__),
              HERE.parent / "restore_bound_gcs_snapshot.py"}
+    if intake.name == "eighth-hourly":
+        paths.add(HERE / "seventh_hourly_inputs.py")
     for path in sorted(paths):
         need(git(repo, "show", f"{revision}:{path.relative_to(repo)}") == path.read_bytes(),
              f"unpublished intake source {path.name}")
@@ -268,6 +270,7 @@ if __name__ == "__main__":
     window.add_argument("--fifth-hourly", action="store_true")
     window.add_argument("--sixth-hourly", action="store_true")
     window.add_argument("--seventh-hourly", action="store_true")
+    window.add_argument("--eighth-hourly", action="store_true")
     args = parser.parse_args()
     need(os.geteuid() == 0 and __debug__, "use the exact intake owner")
     os.umask(0o022 if args.action == "stage" else 0o077)
@@ -287,4 +290,7 @@ if __name__ == "__main__":
     elif args.seventh_hourly:
         import seventh_hourly_inputs
         intake = Intake(seventh_hourly_inputs.NAME, seventh_hourly_inputs)
+    elif args.eighth_hourly:
+        import eighth_hourly_inputs
+        intake = Intake(eighth_hourly_inputs.NAME, eighth_hourly_inputs)
     print(json.dumps(main(args.action, intake), sort_keys=True), flush=True)

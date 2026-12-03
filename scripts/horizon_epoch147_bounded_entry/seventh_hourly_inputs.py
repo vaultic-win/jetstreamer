@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import stat
 import sys
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -128,9 +129,17 @@ def source():
                 admission_authorized=False, publication_authorized=False)
 
 
-def drain():
+TERMINAL_SCOPE = SimpleNamespace(
+    WINDOW="sixth-hourly", **{name: globals()[name] for name in (
+        "UNIT", "PREDECESSOR", "TIMER", "TIMER_INVOCATION", "GUARD", "PRIOR_BOOTSTRAP", "FIRST",
+        "BOOT_ID", "PID", "BOOT", "BOOT_ACCOUNT", "PRIOR_RUN", "PROFILE", "ACTOR", "PERMIT",
+        "GUARD_PLAN", "GUARD_SAMPLE",
+    )},
+)
+
+def drain(scope=TERMINAL_SCOPE):
     states = {}
-    for unit, invocation in ((UNIT, PREDECESSOR), (TIMER, TIMER_INVOCATION), (GUARD, None)):
+    for unit, invocation in ((scope.UNIT, scope.PREDECESSOR), (scope.TIMER, scope.TIMER_INVOCATION), (scope.GUARD, None)):
         fields = "Id,InvocationID,ActiveState,Job,MainPID,ControlPID,ControlGroup"
         result = subprocess.run(["/usr/bin/systemctl", "show", "--all", "-p", fields, unit],
                                 capture_output=True, text=True, timeout=15)
@@ -146,16 +155,16 @@ def drain():
     return states
 
 
-def bootstrap_digest(contents, profile):
-    prior = read(PRIOR_BOOTSTRAP)
+def bootstrap_digest(contents, profile, scope=TERMINAL_SCOPE):
+    prior = read(scope.PRIOR_BOOTSTRAP)
     file = prior["file"]
     recorded = contents["bootstrap_archive_sha256"]
     if recorded is not None:
-        need(recorded == file["sha256"], "different bootstrap digest in the sixth-hourly archive")
+        need(recorded == file["sha256"], f"different bootstrap digest in the {scope.WINDOW} archive")
         return dict(source="manifest", sha256=recorded)
 
     # The retained v1.4.25 writer can omit this optional manifest field. Recheck
-    # the exact accepted file projected into the already-bound producer's argv.
+    # the exact accepted file projected into the bound producer's argv.
     receipt = read(prior["restore"])
     snapshot = Path(receipt["destination"])
     mounted = str(ALIAS / snapshot.name)
@@ -164,40 +173,40 @@ def bootstrap_digest(contents, profile):
     expected = [file[key] for key in ("device", "inode", "size")]
     need(profile["argv"].count("--snapshot-archive=" + mounted) == 1
          and profile["mounts"][mounted] == dict(source=str(snapshot), identity=expected)
-         and receipt["snapshot_slot"] == FIRST - 1 and receipt["file"] == file
+         and receipt["snapshot_slot"] == scope.FIRST - 1 and receipt["file"] == file
          and list(identity(before)[:3]) == expected and before.st_mtime_ns == file["mtime_ns"]
          and exact_file(snapshot) == pin and identity(snapshot.lstat()) == identity(before),
-         "the sixth-hourly snapshot does not match the accepted guarded mount")
-    return dict(source="guarded-bootstrap-custody", snapshot=pin, receipt=PRIOR_BOOTSTRAP)
+         f"the {scope.WINDOW} snapshot does not match the accepted guarded mount")
+    return dict(source="guarded-bootstrap-custody", snapshot=pin, receipt=scope.PRIOR_BOOTSTRAP)
 
 
-def predecessor_terminal(packet):
-    need(packet["predecessor"] == ACTOR and packet["predecessor_invocation"] == PREDECESSOR
-         and packet["previous_profile"] == PROFILE and packet["previous_permit"] == PERMIT
-         and packet["guard_plan"] == GUARD_PLAN and packet["guard_sample"] == GUARD_SAMPLE,
-         "foreign sixth-hourly predecessor")
-    states = drain()
+def predecessor_terminal(packet, scope=TERMINAL_SCOPE):
+    need(packet["predecessor"] == scope.ACTOR and packet["predecessor_invocation"] == scope.PREDECESSOR
+         and packet["previous_profile"] == scope.PROFILE and packet["previous_permit"] == scope.PERMIT
+         and packet["guard_plan"] == scope.GUARD_PLAN and packet["guard_sample"] == scope.GUARD_SAMPLE,
+         f"foreign {scope.WINDOW} predecessor")
+    states = drain(scope)
     output = subprocess.check_output(["/usr/bin/journalctl", "-q", "--no-pager", "-o", "json", "_PID=1", "_UID=0",
-                                      f"_BOOT_ID={BOOT_ID}", f"UNIT={UNIT}", f"INVOCATION_ID={PREDECESSOR}",
+                                      f"_BOOT_ID={scope.BOOT_ID}", f"UNIT={scope.UNIT}", f"INVOCATION_ID={scope.PREDECESSOR}",
                                       f"MESSAGE_ID={DONE}"], text=True, timeout=20)
     event, = (json.loads(line) for line in output.splitlines())
-    need(event["UNIT"] == UNIT and event["INVOCATION_ID"] == PREDECESSOR and event["_BOOT_ID"] == BOOT_ID
+    need(event["UNIT"] == scope.UNIT and event["INVOCATION_ID"] == scope.PREDECESSOR and event["_BOOT_ID"] == scope.BOOT_ID
          and event["MESSAGE_ID"] == DONE and event["_PID"] == "1" and event["_UID"] == "0"
-         and event["__CURSOR"], "different sixth-hourly PID 1 exit")
+         and event["__CURSOR"], f"different {scope.WINDOW} PID 1 exit")
     boot, _ = packet["checks"]
-    need(boot["slot"] == BOOT and boot["accounts"] == BOOT_ACCOUNT, "different sixth-hourly boundary")
+    need(boot["slot"] == scope.BOOT and boot["accounts"] == scope.BOOT_ACCOUNT, f"different {scope.WINDOW} boundary")
     checkpoint = subprocess.check_output(["/usr/bin/journalctl", "-q", "--no-pager", "-o", "cat",
-                                          f"_SYSTEMD_UNIT={UNIT}", f"_SYSTEMD_INVOCATION_ID={PREDECESSOR}",
-                                          f"_BOOT_ID={BOOT_ID}", f"_PID={PID}",
-                                          f"--grep=historical checkpoint slot={BOOT} "], text=True, timeout=30)
-    exact = (f"historical checkpoint slot={BOOT} bank_hash={boot['bank']} accounts_hash={BOOT_ACCOUNT} "
+                                          f"_SYSTEMD_UNIT={scope.UNIT}", f"_SYSTEMD_INVOCATION_ID={scope.PREDECESSOR}",
+                                          f"_BOOT_ID={scope.BOOT_ID}", f"_PID={scope.PID}",
+                                          f"--grep=historical checkpoint slot={scope.BOOT} "], text=True, timeout=30)
+    exact = (f"historical checkpoint slot={scope.BOOT} bank_hash={boot['bank']} accounts_hash={scope.BOOT_ACCOUNT} "
              f"last_blockhash={boot['last_blockhash']} ")
     checkpoints = checkpoint.splitlines()
     need(checkpoints and all(exact in line and " complete=true " in line for line in checkpoints),
          "missing invocation-bound terminal Bank")
-    path = PRIOR_RUN / "output/epoch-147.diagnostic.jet"
+    path = scope.PRIOR_RUN / "output/epoch-147.diagnostic.jet"
     manifest_path = path.with_suffix(".jet.segment.json")
-    profile = read(PROFILE)
+    profile = read(scope.PROFILE)
     need(profile["argv"].count(f"--horizon-output={path}") == 1, "different retained archive path")
     paths = (path, manifest_path)
     before = [member.lstat() for member in paths]
@@ -206,18 +215,18 @@ def predecessor_terminal(packet):
     archive, manifest = map(exact_file, paths)
     contents = read(manifest)
     terminal = contents["terminal"]
-    need(contents["epoch"] == 147 and contents["schema_version"] == 1 and contents["bootstrap"]["slot"] == FIRST - 1
-         and contents["output_slot_start"] == FIRST and contents["output_slot_count"] == BOOT - FIRST + 1
+    need(contents["epoch"] == 147 and contents["schema_version"] == 1 and contents["bootstrap"]["slot"] == scope.FIRST - 1
+         and contents["output_slot_start"] == scope.FIRST and contents["output_slot_count"] == scope.BOOT - scope.FIRST + 1
          and contents["runtime"]["runtime_profile"] == "solana-v1.4.25"
          and contents["archive_sha256"] == archive["sha256"] and contents["worker_executable_sha256"] == WORKER_SHA
-         and terminal["slot"] == BOOT and terminal["bank_hash"] == boot["bank"]
-         and terminal["accounts_hash"] == BOOT_ACCOUNT and terminal["last_blockhash"] == boot["last_blockhash"]
+         and terminal["slot"] == scope.BOOT and terminal["bank_hash"] == boot["bank"]
+         and terminal["accounts_hash"] == scope.BOOT_ACCOUNT and terminal["last_blockhash"] == boot["last_blockhash"]
          and terminal["slot_complete"] is True
          and [identity(member.lstat()) for member in paths] == [identity(info) for info in before]
-         and drain() == states, "sixth-hourly archive differs from the signed terminal")
-    bootstrap = bootstrap_digest(contents, profile)
+         and drain(scope) == states, f"{scope.WINDOW} archive differs from the signed terminal")
+    bootstrap = bootstrap_digest(contents, profile, scope)
     need([identity(member.lstat()) for member in paths] == [identity(info) for info in before]
-         and drain() == states, "sixth-hourly terminal changed during bootstrap readback")
+         and drain(scope) == states, f"{scope.WINDOW} terminal changed during bootstrap readback")
     return dict(source=packet, pid1=event, checkpoint=checkpoints[-1], archive=archive, manifest=manifest, drained=states,
                 bootstrap_digest_evidence=bootstrap, independent_reader_required=True,
                 admission_authorized=False, publication_authorized=False)

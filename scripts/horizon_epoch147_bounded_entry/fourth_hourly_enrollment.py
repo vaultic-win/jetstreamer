@@ -44,7 +44,7 @@ class Window:
     ancestor_observer: str
     old_observer: str
     observer: str
-    transition: int
+    transition: int | None
     previous_ordinal: str
 
     @property
@@ -97,11 +97,26 @@ SEVENTH = Window(
 )
 
 
+def eighth_window():
+    import eighth_hourly_inputs as eighth
+
+    return Window(
+        eighth, stage.eighth_profile,
+        eighth.root_pin(seventh_inputs.BASE / "PREFIX_ACCEPTED.json"),
+        eighth.root_pin(seventh_inputs.BASE / "SEVENTH_HOURLY_NAMESPACE.json"),
+        eighth.root_pin(eighth.PRIOR_CONTROL / "PRODUCTION_GUARD_QA_V1.json"),
+        "production147_sixth_hourly_observer", "production147_seventh_hourly_observer",
+        "production147_eighth_hourly_observer", None, "seventh",
+    )
+
+
 def revision(*, require_published=True, window=FOURTH):
     source = third.revision(require_published=require_published)
     repo = Path(source["repository"])
     members = (Path(__file__).resolve(), *(Path(module.__file__).resolve()
                                            for module in (window.inputs, candidate, stage, shared_cadence)))
+    if window.previous_ordinal == "seventh":
+        members += (Path(seventh_inputs.__file__),)
     for path in members:
         need(path.read_bytes() == third.previous.git(repo, "show", f"{source['commit']}:{path.relative_to(repo)}"),
              "uncommitted epoch 147 enrollment input " + str(path))
@@ -204,20 +219,8 @@ def derive_price(parent, bound, source, window=FOURTH):
     put("production_launch.py", launch)
 
     account = get("production_account.py")
-    booking = ledger.pop("production147_cpu_booking")
-    supplement = read(booking)
-    held = read(inputs.ACTOR)
-    actor = held["actor"]
-    owner = dict(unit=inputs.UNIT, invocation_id=inputs.PREDECESSOR, pid=inputs.PID, phase="released",
-                 held=inputs.ACTOR, guard_plan=held["guard_plan"])
-    need(Path(booking["path"]).parent == inputs.PRIOR_CONTROL
-         and f"CPU_BOOKING = {booking!r}" in account and supplement["owner"] == owner
-         and actor["invocation"] == inputs.PREDECESSOR and actor["pid"] == inputs.PID
-         and supplement["boot"].replace("-", "") == inputs.BOOT_ID
-         and supplement["capacity"]["supplemental_micros"] == 1_500_000,
-         "different epoch 147 supplemental CPU lease")
-    inputs.drain()
-    account = third.previous.replace_region(account, "CPU_BOOKING =", "def allocation(", '''def producer_cpu(owner, observed=None):
+    booking = ledger.pop("production147_cpu_booking", None)
+    baseline_cpu = '''def producer_cpu(owner, observed=None):
     if owner is not None:
         quota = (Path("/sys/fs/cgroup/system.slice") / UNIT / "cpu.max").read_text().strip()
         need(quota == "50000 100000" and (observed is None or observed["CPUQuotaPerSecUSec"] == "500ms"),
@@ -225,11 +228,31 @@ def derive_price(parent, bound, source, window=FOURTH):
     return PRODUCER_CPU
 
 
-''')
-    account = provider.once(account, "    if charge['producer_cpu'] > PRODUCER_CPU:\n"
-                                      "        charge['additional_host_cpu'] = CPU_BOOKING\n", "")
-    ledger[f"production147_closed_{window.previous_ordinal}_hourly_cpu_booking"] = booking
-    put("production_account.py", account)
+'''
+    if booking is None:
+        need(window.previous_ordinal == "seventh"
+             and account.count(baseline_cpu) == 1 and "CPU_BOOKING" not in account
+             and "additional_host_cpu" not in account,
+             "the predecessor price is missing its supplemental CPU lease or native half-core policy")
+        inputs.drain()
+    else:
+        supplement = read(booking)
+        held = read(inputs.ACTOR)
+        actor = held["actor"]
+        owner = dict(unit=inputs.UNIT, invocation_id=inputs.PREDECESSOR, pid=inputs.PID, phase="released",
+                     held=inputs.ACTOR, guard_plan=held["guard_plan"])
+        need(Path(booking["path"]).parent == inputs.PRIOR_CONTROL
+             and f"CPU_BOOKING = {booking!r}" in account and supplement["owner"] == owner
+             and actor["invocation"] == inputs.PREDECESSOR and actor["pid"] == inputs.PID
+             and supplement["boot"].replace("-", "") == inputs.BOOT_ID
+             and supplement["capacity"]["supplemental_micros"] == 1_500_000,
+             "different epoch 147 supplemental CPU lease")
+        inputs.drain()
+        account = third.previous.replace_region(account, "CPU_BOOKING =", "def allocation(", baseline_cpu)
+        account = provider.once(account, "    if charge['producer_cpu'] > PRODUCER_CPU:\n"
+                                          "        charge['additional_host_cpu'] = CPU_BOOKING\n", "")
+        ledger[f"production147_closed_{window.previous_ordinal}_hourly_cpu_booking"] = booking
+        put("production_account.py", account)
 
     provider.propagate_member_hashes({name: body for name, (body, _) in original.items()
                                     if name.endswith(".py")}, files)
@@ -280,14 +303,16 @@ def derive_writer(owner, bound, source, window=FOURTH):
     cycle = lift(get("status_cycle"), number, number + 1)
     marker, = re.finditer(r"^if FAILED166_VERSION >= (\d+):\n"
                            rf"    import {old_observer} as production147_observer$", cycle, re.M)
-    need(window.transition <= int(marker[1]) <= number, "different epoch 147 predecessor writer enrollment")
+    transition_version = int(marker[1]) if window.transition is None else window.transition
+    need(transition_version <= int(marker[1]) <= number, "different epoch 147 predecessor writer enrollment")
     cycle = writer.replace_one(cycle, marker[0], marker[0] + f"\nif FAILED166_VERSION >= {number + 1}:\n"
                                                             f"    import {next_observer} as production147_observer")
     put("status_cycle", cycle)
 
-    transition = get(f"transition_v{window.transition}")
-    earlier_version = window.transition - 1
-    earlier_ordinal = {"third": "second", "fourth": "third", "fifth": "fourth", "sixth": "fifth"}[window.previous_ordinal]
+    transition = get(f"transition_v{transition_version}")
+    earlier_version = transition_version - 1
+    earlier_ordinal = {"third": "second", "fourth": "third", "fifth": "fourth", "sixth": "fifth",
+                       "seventh": "sixth"}[window.previous_ordinal]
     for before, after in (
         (f"{earlier_ordinal} 147 guard drain", f"{window.previous_ordinal} 147 guard drain"),
         (f"import transition_v{earlier_version} as prior", f"import transition_v{number} as prior"),
@@ -418,8 +443,9 @@ if __name__ == "__main__":
     hourly.add_argument("--fifth-hourly", action="store_const", const=FIFTH, dest="window")
     hourly.add_argument("--sixth-hourly", action="store_const", const=SIXTH, dest="window")
     hourly.add_argument("--seventh-hourly", action="store_const", const=SEVENTH, dest="window")
+    hourly.add_argument("--eighth-hourly", action="store_true")
     args = parser.parse_args()
     need(os.geteuid() == 0 and __debug__, "use the exact epoch 147 evidence owner")
-    window = args.window or FOURTH
+    window = eighth_window() if args.eighth_hourly else args.window or FOURTH
     result = rehearse(window) if args.action == "rehearse" else check(window)
     print(json.dumps(result, sort_keys=True), flush=True)

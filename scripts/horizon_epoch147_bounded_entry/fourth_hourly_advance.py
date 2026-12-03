@@ -122,6 +122,7 @@ if __name__ == "__main__":
     hourly.add_argument("--fifth-hourly", action="store_const", const=enrollment.FIFTH, dest="window")
     hourly.add_argument("--sixth-hourly", action="store_const", const=enrollment.SIXTH, dest="window")
     hourly.add_argument("--seventh-hourly", action="store_const", const=enrollment.SEVENTH, dest="window")
+    hourly.add_argument("--eighth-hourly", action="store_true")
     parser.add_argument("proof_path", nargs="?")
     parser.add_argument("proof_sha", nargs="?")
     args = parser.parse_args()
@@ -129,5 +130,5 @@ if __name__ == "__main__":
          "run as the evidence owner with an optional exact qualification path and SHA-256")
     os.umask(0o077)
     proof_pin = dict(path=args.proof_path, sha256=args.proof_sha) if args.proof_path else None
-    window = args.window or enrollment.FOURTH
+    window = enrollment.eighth_window() if args.eighth_hourly else args.window or enrollment.FOURTH
     print(json.dumps(advance(proof_pin, window), sort_keys=True), flush=True)

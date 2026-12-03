@@ -19,7 +19,8 @@ use std::{
     feature = "third-hourly",
     feature = "fourth-hourly",
     feature = "fifth-hourly",
-    feature = "sixth-hourly"
+    feature = "sixth-hourly",
+    feature = "seventh-hourly"
 )))]
 #[path = "first_hourly.rs"]
 mod scope;
@@ -29,7 +30,8 @@ mod scope;
         feature = "third-hourly",
         feature = "fourth-hourly",
         feature = "fifth-hourly",
-        feature = "sixth-hourly"
+        feature = "sixth-hourly",
+        feature = "seventh-hourly"
     ))
 ))]
 #[path = "second_hourly.rs"]
@@ -39,25 +41,37 @@ mod scope;
     not(any(
         feature = "fourth-hourly",
         feature = "fifth-hourly",
-        feature = "sixth-hourly"
+        feature = "sixth-hourly",
+        feature = "seventh-hourly"
     ))
 ))]
 #[path = "third_hourly.rs"]
 mod scope;
 #[cfg(all(
     feature = "fourth-hourly",
-    not(any(feature = "fifth-hourly", feature = "sixth-hourly"))
+    not(any(
+        feature = "fifth-hourly",
+        feature = "sixth-hourly",
+        feature = "seventh-hourly"
+    ))
 ))]
 #[path = "fourth_hourly.rs"]
 mod scope;
-#[cfg(all(feature = "fifth-hourly", not(feature = "sixth-hourly")))]
+#[cfg(all(
+    feature = "fifth-hourly",
+    not(any(feature = "sixth-hourly", feature = "seventh-hourly"))
+))]
 #[path = "fifth_hourly.rs"]
 mod scope;
-#[cfg(feature = "sixth-hourly")]
+#[cfg(all(feature = "sixth-hourly", not(feature = "seventh-hourly")))]
 #[path = "sixth_hourly.rs"]
+mod scope;
+#[cfg(feature = "seventh-hourly")]
+#[path = "seventh_hourly.rs"]
 mod scope;
 use scope::*;
 
+#[cfg(not(feature = "seventh-hourly"))]
 const BOOT_ID: &str = "763ea84ca81f4dddad364b1ea2ba36dd";
 const SUCCESS: &str = "7ad2d189f7e94e70a38c781354912448";
 const FAILURE: &str = "98e322203f7a4ed290d09fe03c09fe15";
@@ -175,7 +189,7 @@ fn stamp() -> Result<u128> {
     Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos())
 }
 
-fn journal(unit: &str, invocation: Option<&str>, follow: bool) -> Command {
+fn journal(boot_id: &str, unit: &str, invocation: Option<&str>, follow: bool) -> Command {
     let mut command = Command::new("/usr/bin/journalctl");
     command.args(["-q", "--no-pager", "-o", "json"]);
     if follow {
@@ -184,7 +198,7 @@ fn journal(unit: &str, invocation: Option<&str>, follow: bool) -> Command {
     command.args([
         "_PID=1",
         "_UID=0",
-        &format!("_BOOT_ID={BOOT_ID}"),
+        &format!("_BOOT_ID={boot_id}"),
         &format!("UNIT={unit}"),
         &format!("MESSAGE_ID={SUCCESS}"),
     ]);
@@ -204,9 +218,9 @@ fn parse_events(bytes: &[u8]) -> Result<Vec<Value>> {
         .collect()
 }
 
-fn validate_event(event: &Value, unit: &str, invocation: &str) -> Result<()> {
+fn validate_event(event: &Value, boot_id: &str, unit: &str, invocation: &str) -> Result<()> {
     ensure!(
-        event["_BOOT_ID"] == BOOT_ID
+        event["_BOOT_ID"] == boot_id
             && event["_PID"] == "1"
             && event["_UID"] == "0"
             && event["UNIT"] == unit
@@ -226,10 +240,15 @@ fn validate_event(event: &Value, unit: &str, invocation: &str) -> Result<()> {
     Ok(())
 }
 
-fn producer_event(wait: bool) -> Result<Value> {
-    let mut events = parse_events(&output(&mut journal(PRODUCER, Some(INVOCATION), false))?)?;
+fn producer_event(owner: &ProducerIdentity, wait: bool) -> Result<Value> {
+    let mut events = parse_events(&output(&mut journal(
+        &owner.boot_id,
+        PRODUCER,
+        Some(&owner.invocation),
+        false,
+    ))?)?;
     if events.is_empty() && wait {
-        let mut child = journal(PRODUCER, Some(INVOCATION), true)
+        let mut child = journal(&owner.boot_id, PRODUCER, Some(&owner.invocation), true)
             .stdout(Stdio::piped())
             .spawn()?;
         let mut line = String::new();
@@ -241,14 +260,19 @@ fn producer_event(wait: bool) -> Result<Value> {
             result? > 0,
             "journal stream ended before epoch 147's terminal event"
         );
-        events = parse_events(&output(&mut journal(PRODUCER, Some(INVOCATION), false))?)?;
+        events = parse_events(&output(&mut journal(
+            &owner.boot_id,
+            PRODUCER,
+            Some(&owner.invocation),
+            false,
+        ))?)?;
         let streamed: Value = serde_json::from_str(&line)?;
         ensure!(events == [streamed], "ambiguous epoch 147 terminal event");
     }
     let [event] = events.as_slice() else {
         bail!("epoch 147 has no unique terminal event for the original invocation");
     };
-    validate_event(event, PRODUCER, INVOCATION)?;
+    validate_event(event, &owner.boot_id, PRODUCER, &owner.invocation)?;
     Ok(event.clone())
 }
 
@@ -279,20 +303,32 @@ fn show(unit: &str) -> Result<String> {
     Ok(state)
 }
 
-fn check_live() -> Result<()> {
+fn check_live(owner: &ProducerIdentity) -> Result<()> {
     let producer = show(PRODUCER)?;
     ensure!(
-        property(&producer, "InvocationID")? == INVOCATION
-            && property(&producer, "MainPID")? == PRODUCER_PID
+        property(&producer, "InvocationID")? == owner.invocation
+            && property(&producer, "MainPID")? == owner.pid
             && property(&producer, "ActiveState")? == "active"
             && property(&producer, "Job")?.is_empty()
             && property(&producer, "NRestarts")? == "0"
             && property(&producer, "Restart")? == "no",
         "epoch 147 has a different live owner"
     );
+    if let Some(ticks) = owner.start_ticks {
+        let stat = fs::read_to_string(format!("/proc/{}/stat", owner.pid))?;
+        ensure!(
+            property(&producer, "ControlGroup")? == format!("/system.slice/{PRODUCER}")
+                && stat
+                    .rsplit_once(')')
+                    .and_then(|(_, fields)| fields.split_whitespace().nth(19))
+                    .and_then(|value| value.parse().ok())
+                    == Some(ticks),
+            "different producer process start"
+        );
+    }
     let native_timer = show(TIMER)?;
     ensure!(
-        property(&native_timer, "InvocationID")? == TIMER_INVOCATION
+        property(&native_timer, "InvocationID")? == owner.timer_invocation
             && property(&native_timer, "BindsTo")? == PRODUCER
             && property(&native_timer, "Triggers")? == GUARD
             && property(&native_timer, "ActiveState")? == "active"
@@ -302,7 +338,12 @@ fn check_live() -> Result<()> {
     Ok(())
 }
 
-fn unit_drained(unit: &str, expected_id: Option<&str>, slice: &str) -> Result<bool> {
+fn unit_drained(
+    owner: &ProducerIdentity,
+    unit: &str,
+    expected_id: Option<&str>,
+    slice: &str,
+) -> Result<bool> {
     let state = show(unit)?;
     let id = property(&state, "InvocationID")?;
     ensure!(
@@ -320,7 +361,7 @@ fn unit_drained(unit: &str, expected_id: Option<&str>, slice: &str) -> Result<bo
             && !Path::new("/sys/fs/cgroup").join(slice).join(unit).exists();
     } else if !drained {
         ensure!(
-            id == TIMER_INVOCATION
+            id == owner.timer_invocation
                 && property(&state, "BindsTo")? == PRODUCER
                 && property(&state, "Triggers")? == GUARD,
             "unexpected active guard timer"
@@ -329,12 +370,12 @@ fn unit_drained(unit: &str, expected_id: Option<&str>, slice: &str) -> Result<bo
     Ok(drained)
 }
 
-fn await_drain() -> Result<()> {
+fn await_drain(owner: &ProducerIdentity) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
-        if unit_drained(PRODUCER, Some(INVOCATION), "system.slice")?
-            && unit_drained(TIMER, Some(TIMER_INVOCATION), "system.slice")?
-            && unit_drained(GUARD, None, "system.slice")?
+        if unit_drained(owner, PRODUCER, Some(&owner.invocation), "system.slice")?
+            && unit_drained(owner, TIMER, Some(&owner.timer_invocation), "system.slice")?
+            && unit_drained(owner, GUARD, None, "system.slice")?
         {
             return Ok(());
         }
@@ -373,7 +414,7 @@ fn repository(repo: &Path, revision: &str) -> Result<()> {
         revision,
         "origin/account-updates",
     ])?;
-    for path in [
+    let mut paths = vec![
         format!("{SUBDIR}/successor_inputs.py"),
         format!("{SUBDIR}/{INPUTS}"),
         format!("{SUBDIR}/terminal/{SCOPE}"),
@@ -384,7 +425,11 @@ fn repository(repo: &Path, revision: &str) -> Result<()> {
         "scripts/horizon_epoch143_sixth_parent_20261130_v1/sixth143_inputs.py".into(),
         "scripts/horizon_epoch170_checkpoint_suffix/following_prepare.py".into(),
         "scripts/horizon_epoch170_checkpoint_suffix/closed_successor.py".into(),
-    ] {
+    ];
+    if cfg!(feature = "seventh-hourly") {
+        paths.push(format!("{SUBDIR}/seventh_hourly_inputs.py"));
+    }
+    for path in paths {
         ensure!(
             invoke(&["show", &format!("{revision}:{path}")])? == fs::read(repo.join(&path))?,
             "changed published controller input {path}"
@@ -400,6 +445,99 @@ fn producer_inputs(repo: &Path, mode: &str) -> Result<Value> {
             .arg(repo.join(SUBDIR).join(INPUTS))
             .arg(mode),
     )
+}
+
+struct ProducerIdentity {
+    boot_id: String,
+    invocation: String,
+    pid: String,
+    start_ticks: Option<u64>,
+    timer_invocation: String,
+}
+
+#[cfg(not(feature = "seventh-hourly"))]
+fn producer_identity(_repo: &Path, base: &Path) -> Result<ProducerIdentity> {
+    pinned(&base.join("SOURCE.json"), SOURCE_SHA)?;
+    pinned(
+        &Path::new(BOOTSTRAP_BASE).join("BOOTSTRAP_ACCEPTED.json"),
+        BOOTSTRAP_SHA,
+    )?;
+    Ok(ProducerIdentity {
+        boot_id: BOOT_ID.to_owned(),
+        invocation: INVOCATION.to_owned(),
+        pid: PRODUCER_PID.to_owned(),
+        start_ticks: None,
+        timer_invocation: TIMER_INVOCATION.to_owned(),
+    })
+}
+
+#[cfg(feature = "seventh-hourly")]
+fn parse_identity(packet: &Value) -> Result<ProducerIdentity> {
+    let parse_id = |key: &str| -> Result<String> {
+        let value = packet[key]
+            .as_str()
+            .with_context(|| format!("missing {key}"))?;
+        ensure!(
+            value.len() == 32
+                && value.bytes().any(|b| b != b'0')
+                && value
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+            "invalid {key}"
+        );
+        Ok(value.to_owned())
+    };
+    let invocation = parse_id("predecessor_invocation")?;
+    let timer_invocation = parse_id("guard_timer_invocation")?;
+    let pid = packet["predecessor_pid"]
+        .as_u64()
+        .context("missing producer PID")?;
+    let ticks = packet["predecessor_start_ticks"]
+        .as_u64()
+        .context("missing producer start ticks")?;
+    ensure!(
+        packet["schema"] == "horizon-147-eighth-hourly-authenticated-sources-v1"
+            && packet["predecessor_unit"] == PRODUCER
+            && packet["admission_authorized"] == false
+            && packet["publication_authorized"] == false
+            && pid > 1
+            && pid <= i32::MAX as u64
+            && ticks > 0
+            && invocation != timer_invocation,
+        "invalid seventh guarded producer"
+    );
+    Ok(ProducerIdentity {
+        boot_id: parse_id("predecessor_boot_id")?,
+        invocation,
+        pid: pid.to_string(),
+        start_ticks: Some(ticks),
+        timer_invocation,
+    })
+}
+
+#[cfg(feature = "seventh-hourly")]
+fn producer_identity(repo: &Path, base: &Path) -> Result<ProducerIdentity> {
+    let source_path = base.join("SOURCE.json");
+    let meta = source_path.symlink_metadata()?;
+    ensure!(
+        meta.mode() & 0o7777 == 0o400 && meta.gid() == 0,
+        "mutable eighth source"
+    );
+    let staged = read_root_json(&source_path)?;
+    let packet = producer_inputs(repo, "check")?;
+    ensure!(
+        packet == staged,
+        "seventh grant differs from the staged eighth source"
+    );
+    let bootstrap = Path::new(BOOTSTRAP_BASE).join("BOOTSTRAP_ACCEPTED.json");
+    let sha = packet["previous_bootstrap"]["sha256"]
+        .as_str()
+        .context("missing seventh bootstrap digest")?;
+    ensure!(
+        pinned(&bootstrap, sha)? == packet["previous_bootstrap"],
+        "foreign seventh bootstrap"
+    );
+    parse_identity(&packet)
 }
 
 fn artifact_identity(path: &Path) -> Result<Value> {
@@ -431,7 +569,8 @@ fn terminal_path(base: &Path) -> PathBuf {
             feature = "third-hourly",
             feature = "fourth-hourly",
             feature = "fifth-hourly",
-            feature = "sixth-hourly"
+            feature = "sixth-hourly",
+            feature = "seventh-hourly"
         )) {
             "NATIVE_PREFIX_TERMINAL.json"
         } else {
@@ -452,7 +591,8 @@ fn terminal(repo: &Path, base: &Path, event: &Value) -> Result<Value> {
             feature = "third-hourly",
             feature = "fourth-hourly",
             feature = "fifth-hourly",
-            feature = "sixth-hourly"
+            feature = "sixth-hourly",
+            feature = "seventh-hourly"
         )) && collected.is_file()
         {
             let record = read_root_json(&collected)?;
@@ -468,6 +608,12 @@ fn terminal(repo: &Path, base: &Path, event: &Value) -> Result<Value> {
         json!({"terminal":record,"archive_identity":identity,"manifest_identity":manifest})
     };
     let record = &packet["terminal"];
+    if cfg!(feature = "seventh-hourly") {
+        ensure!(
+            record["source"] == read_root_json(&base.join("SOURCE.json"))?,
+            "terminal receipts do not bind the staged eighth source"
+        );
+    }
     ensure!(
         record["pid1"] == *event
             && record["archive"]["path"] == ARCHIVE
@@ -539,7 +685,13 @@ fn report(root: &Path) -> PathBuf {
     root.join(format!("epoch-147-through-{LAST}.validation.json"))
 }
 
-fn accept(base: &Path, terminal: &Value, root: &Path, verifier: &Value) -> Result<Value> {
+fn accept(
+    owner: &ProducerIdentity,
+    base: &Path,
+    terminal: &Value,
+    root: &Path,
+    verifier: &Value,
+) -> Result<Value> {
     let intent_path = root.join("INTENT.json");
     let intent = read_root_json(&intent_path)?;
     let unit = intent["unit"]
@@ -557,7 +709,7 @@ fn accept(base: &Path, terminal: &Value, root: &Path, verifier: &Value) -> Resul
             && intent["quote"]["fits"] == true,
         "foreign independent reader intent"
     );
-    let events = parse_events(&output(&mut journal(unit, None, false))?)?;
+    let events = parse_events(&output(&mut journal(&owner.boot_id, unit, None, false))?)?;
     let [event] = events.as_slice() else {
         bail!("no unique successful reader exit");
     };
@@ -566,11 +718,11 @@ fn accept(base: &Path, terminal: &Value, root: &Path, verifier: &Value) -> Resul
         .context("missing reader invocation")?;
     ensure!(
         iid.len() == 32
-            && iid != INVOCATION
-            && unit_drained(unit, Some(iid), "horizonaudit.slice")?,
+            && iid != owner.invocation
+            && unit_drained(owner, unit, Some(iid), "horizonaudit.slice")?,
         "independent reader is not drained"
     );
-    validate_event(event, unit, iid)?;
+    validate_event(event, &owner.boot_id, unit, iid)?;
     let closure = read_root_json(&terminal_path(base))?;
     let path = report(root);
     let validation = read_root_json(&path)?;
@@ -602,7 +754,7 @@ fn accept(base: &Path, terminal: &Value, root: &Path, verifier: &Value) -> Resul
         &base.join("PREFIX_ACCEPTED.json"),
         &json!({
             "schema":format!("horizon-147-{WINDOW}-independent-prefix-acceptance-v1"), "epoch":147,
-            "producer_invocation_id":INVOCATION, "terminal_slot":LAST,
+            "producer_invocation_id":owner.invocation, "terminal_slot":LAST,
             "terminal":terminal, "archive":closure["terminal"]["archive"], "segment_manifest":closure["terminal"]["manifest"],
             "reader":verifier, "reader_exit":event, "reader_drained":true,
             "verification_intent":reference(&intent_path)?, "verification_report":reference(&path)?,
@@ -611,7 +763,13 @@ fn accept(base: &Path, terminal: &Value, root: &Path, verifier: &Value) -> Resul
     )
 }
 
-fn read_prefix(repo: &Path, base: &Path, event: &Value, verifier: &Value) -> Result<Value> {
+fn read_prefix(
+    owner: &ProducerIdentity,
+    repo: &Path,
+    base: &Path,
+    event: &Value,
+    verifier: &Value,
+) -> Result<Value> {
     let lock = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
@@ -626,7 +784,7 @@ fn read_prefix(repo: &Path, base: &Path, event: &Value, verifier: &Value) -> Res
         unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) } == 0,
         "cannot acquire operation lock"
     );
-    await_drain()?;
+    await_drain(owner)?;
     let closure = terminal(repo, base, event)?;
     let attempts = base.join("prefix-reader");
     private_dir(&attempts)?;
@@ -634,7 +792,7 @@ fn read_prefix(repo: &Path, base: &Path, event: &Value, verifier: &Value) -> Res
         let directory = entry?.path();
         if report(&directory).is_file() {
             private_dir(&directory)?;
-            return accept(base, &closure, &directory, verifier);
+            return accept(owner, base, &closure, &directory, verifier);
         }
     }
     let mut command = Command::new("/usr/bin/python3");
@@ -642,7 +800,9 @@ fn read_prefix(repo: &Path, base: &Path, event: &Value, verifier: &Value) -> Res
         .arg("-IB")
         .arg(repo.join(SUBDIR).join("successor_intake.py"))
         .arg("prefix-quote");
-    if cfg!(feature = "sixth-hourly") {
+    if cfg!(feature = "seventh-hourly") {
+        command.arg("--eighth-hourly");
+    } else if cfg!(feature = "sixth-hourly") {
         command.arg("--seventh-hourly");
     } else if cfg!(feature = "fifth-hourly") {
         command.arg("--sixth-hourly");
@@ -687,8 +847,8 @@ fn read_prefix(repo: &Path, base: &Path, event: &Value, verifier: &Value) -> Res
         }),
     )?;
     output(Command::new(&argv[0]).args(&argv[1..]))?;
-    await_drain()?;
-    accept(base, &closure, &root, verifier)
+    await_drain(owner)?;
+    accept(owner, base, &closure, &root, verifier)
 }
 
 fn main() -> Result<()> {
@@ -704,13 +864,6 @@ fn main() -> Result<()> {
         unsafe { libc::geteuid() } == 0,
         "use the protected evidence owner"
     );
-    ensure!(
-        fs::read_to_string("/proc/sys/kernel/random/boot_id")?
-            .trim()
-            .replace('-', "")
-            == BOOT_ID,
-        "different producer boot"
-    );
     let repo = Path::new(repo);
     repository(repo, revision)?;
     let base = Path::new(BASE);
@@ -723,38 +876,57 @@ fn main() -> Result<()> {
             && directory.dev() == fs::metadata("/home/sol")?.dev(),
         "unexpected campaign state root"
     );
-    pinned(&base.join("SOURCE.json"), SOURCE_SHA)?;
-    pinned(
-        &Path::new(BOOTSTRAP_BASE).join("BOOTSTRAP_ACCEPTED.json"),
-        BOOTSTRAP_SHA,
-    )?;
+    let identity = producer_identity(repo, base)?;
+    let owner = &identity;
+    ensure!(
+        fs::read_to_string("/proc/sys/kernel/random/boot_id")?
+            .trim()
+            .replace('-', "")
+            == owner.boot_id,
+        "different producer boot"
+    );
     let verifier = pinned(Path::new(VERIFIER), VERIFIER_SHA)?;
     pinned(
         &Path::new(VERIFIER).with_file_name("deployment-seal-receipt.json"),
         VERIFIER_SEAL_SHA,
     )?;
     if mode == "check" {
-        check_live()?;
+        check_live(owner)?;
         ensure!(
-            parse_events(&output(&mut journal(PRODUCER, Some(INVOCATION), false))?)?.is_empty(),
+            parse_events(&output(&mut journal(
+                &owner.boot_id,
+                PRODUCER,
+                Some(&owner.invocation),
+                false
+            ))?)?
+            .is_empty(),
             "predecessor already exited"
         );
         println!(
             "{}",
-            json!({"producer":PRODUCER,"invocation":INVOCATION,"guard_timer":TIMER,
+            json!({"producer":PRODUCER,"invocation":owner.invocation,"guard_timer":TIMER,
                               "guard_binds_to_producer":true,"verifier":verifier,"preterminal":true})
         );
         return Ok(());
     }
     if mode == "watch"
-        && parse_events(&output(&mut journal(PRODUCER, Some(INVOCATION), false))?)?.is_empty()
+        && parse_events(&output(&mut journal(
+            &owner.boot_id,
+            PRODUCER,
+            Some(&owner.invocation),
+            false,
+        ))?)?
+        .is_empty()
     {
-        check_live()?;
-        println!("waiting for the original epoch 147 invocation {INVOCATION}");
+        check_live(owner)?;
+        println!(
+            "waiting for the original epoch 147 invocation {}",
+            owner.invocation
+        );
     }
-    let event = producer_event(mode == "watch")?;
-    await_drain()?;
-    println!("{}", read_prefix(repo, base, &event, &verifier)?);
+    let event = producer_event(owner, mode == "watch")?;
+    await_drain(owner)?;
+    println!("{}", read_prefix(owner, repo, base, &event, &verifier)?);
     Ok(())
 }
 
@@ -762,11 +934,14 @@ fn main() -> Result<()> {
 mod tests {
     use super::*;
 
+    const TEST_BOOT: &str = "00100000000000000000000000000001";
+    const TEST_INVOCATION: &str = "00100000000000000000000000000002";
+
     #[test]
     fn successful_terminal_requires_exact_native_identity() {
-        let event = json!({"_BOOT_ID":BOOT_ID,"_PID":"1","_UID":"0","UNIT":PRODUCER,
-                          "INVOCATION_ID":INVOCATION,"MESSAGE_ID":SUCCESS,"__CURSOR":"s=cursor"});
-        validate_event(&event, PRODUCER, INVOCATION).unwrap();
+        let event = json!({"_BOOT_ID":TEST_BOOT,"_PID":"1","_UID":"0","UNIT":PRODUCER,
+                          "INVOCATION_ID":TEST_INVOCATION,"MESSAGE_ID":SUCCESS,"__CURSOR":"s=cursor"});
+        validate_event(&event, TEST_BOOT, PRODUCER, TEST_INVOCATION).unwrap();
         for (field, value) in [
             ("_BOOT_ID", "foreign"),
             ("_PID", "2"),
@@ -778,7 +953,42 @@ mod tests {
         ] {
             let mut changed = event.clone();
             changed[field] = json!(value);
-            assert!(validate_event(&changed, PRODUCER, INVOCATION).is_err());
+            assert!(validate_event(&changed, TEST_BOOT, PRODUCER, TEST_INVOCATION).is_err());
+        }
+    }
+
+    #[cfg(feature = "seventh-hourly")]
+    #[test]
+    fn seventh_identity_requires_a_complete_guarded_packet() {
+        assert!(parse_identity(&Value::Null).is_err());
+        let packet = json!({
+            "schema": "horizon-147-eighth-hourly-authenticated-sources-v1",
+            "predecessor_unit": PRODUCER,
+            "predecessor_invocation": TEST_INVOCATION,
+            "guard_timer_invocation": "00100000000000000000000000000003",
+            "predecessor_boot_id": TEST_BOOT,
+            "predecessor_pid": 42,
+            "predecessor_start_ticks": 108,
+            "admission_authorized": false,
+            "publication_authorized": false,
+        });
+        let actor = parse_identity(&packet).unwrap();
+        assert_eq!(actor.invocation, TEST_INVOCATION);
+        assert_eq!(actor.start_ticks, Some(108));
+        for (field, value) in [
+            ("predecessor_unit", json!(GUARD)),
+            ("predecessor_pid", json!(1)),
+            ("predecessor_start_ticks", json!(0)),
+            ("guard_timer_invocation", json!(TEST_INVOCATION)),
+            (
+                "predecessor_boot_id",
+                json!("00000000000000000000000000000000"),
+            ),
+            ("publication_authorized", json!(true)),
+        ] {
+            let mut changed = packet.clone();
+            changed[field] = value;
+            assert!(parse_identity(&changed).is_err(), "accepted {field}");
         }
     }
 
@@ -797,8 +1007,13 @@ mod tests {
     #[test]
     #[ignore = "read-only check on the host with the original invocation still live"]
     fn live_predecessor_is_accepted_for_watching_and_refused_for_capture() {
-        check_live().unwrap();
-        let error = producer_event(false).unwrap_err().to_string();
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(3)
+            .unwrap();
+        let owner = producer_identity(repo, Path::new(BASE)).unwrap();
+        check_live(&owner).unwrap();
+        let error = producer_event(&owner, false).unwrap_err().to_string();
         assert!(error.contains("no unique terminal event"));
     }
 }
