@@ -309,7 +309,7 @@ const EXTENSION_115063169: WindowScope = WindowScope {
     state: "horizon266-window-114988961-115063169-extension-runtime-v1",
     admitted: "horizon266-window-115063169-extension-admitted-v1",
     profile_sha: "e9f52ebf9b07089da39a85d062b3445f2503adc5dbaf4edf98cf90ef748ca22a",
-    preflight_sha: "7855bf2bbd299480dd7b4d2b705eaec2b967ccf55428e1d07cf519b12897255a",
+    preflight_sha: "112250afa51f6f921f2f071f505774fe929632c716cd22069d09078f8ef2e741",
     last: 115_063_169,
     ..EXTENSION_115057217
 };

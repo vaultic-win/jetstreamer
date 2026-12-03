@@ -472,7 +472,7 @@ EXTENSION_115063169 = replace(
     unit="horizon-qualify-checkpoint-continuation-266-window-115063169-extension-v1.service",
     guard="horizon-266-window-115063169-extension-protective-v1.service",
     profile_sha="e9f52ebf9b07089da39a85d062b3445f2503adc5dbaf4edf98cf90ef748ca22a",
-    preflight_sha="7855bf2bbd299480dd7b4d2b705eaec2b967ccf55428e1d07cf519b12897255a",
+    preflight_sha="112250afa51f6f921f2f071f505774fe929632c716cd22069d09078f8ef2e741",
     cap=40 << 30,
 )
 EXTENSION_115034707_RELEASE = V / "horizon266-window-115034707-extension-fleet-v1/acceptance.json"
