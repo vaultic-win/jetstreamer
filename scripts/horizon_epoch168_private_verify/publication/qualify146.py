@@ -40,6 +40,7 @@ V21_REGISTRATION = SHARED.PRIVATE / "anza-146-v21-registration/REGISTRATION.json
 V22_REGISTRATION = SHARED.PRIVATE / "anza-146-v22-registration/REGISTRATION.json"
 V23_REGISTRATION = SHARED.PRIVATE / "anza-146-v23-registration/REGISTRATION.json"
 V24_REGISTRATION = SHARED.PRIVATE / "anza-146-v24-registration/REGISTRATION.json"
+V25_REGISTRATION = SHARED.PRIVATE / "anza-146-v25-registration/REGISTRATION.json"
 SCHEMA = "horizon-epoch146-live-enrollment-qualification-v1"
 OLD_WRITER_REFUSAL = "Error: active writer did not enroll this epoch 146 publisher"
 META = 16 << 20
@@ -67,7 +68,8 @@ def registration(expected=None):
     path = Path(expected["path"])
     paths = {REGISTRATION: 7, V8_REGISTRATION: 8, V9_REGISTRATION: 9, V10_REGISTRATION: 10, V11_REGISTRATION: 11, V12_REGISTRATION: 12, V13_REGISTRATION: 13,
              V14_REGISTRATION: 14, V15_REGISTRATION: 15, V16_REGISTRATION: 16, V17_REGISTRATION: 17,
-             V18_REGISTRATION: 18, V19_REGISTRATION: 19, V20_REGISTRATION: 20, V21_REGISTRATION: 21, V22_REGISTRATION: 22, V23_REGISTRATION: 23, V24_REGISTRATION: 24}
+             V18_REGISTRATION: 18, V19_REGISTRATION: 19, V20_REGISTRATION: 20, V21_REGISTRATION: 21, V22_REGISTRATION: 22, V23_REGISTRATION: 23,
+             V24_REGISTRATION: 24, V25_REGISTRATION: 25}
     need(path in paths and (path != REGISTRATION or expected["sha256"] == REGISTRATION_SHA),
          "unknown epoch 146 registration")
     pin = immutable(path)
@@ -200,7 +202,8 @@ def qualify(work, v8_registration_sha=None, v9_registration_sha=None,
             v10_registration_sha=None, v11_registration_sha=None, v12_registration_sha=None, v13_registration_sha=None,
             v14_registration_sha=None, v15_registration_sha=None, v16_registration_sha=None,
             v17_registration_sha=None, v18_registration_sha=None, v19_registration_sha=None, v20_registration_sha=None,
-            v21_registration_sha=None, v22_registration_sha=None, v23_registration_sha=None, v24_registration_sha=None):
+            v21_registration_sha=None, v22_registration_sha=None, v23_registration_sha=None, v24_registration_sha=None,
+            v25_registration_sha=None):
     fixture_limit()
     os.umask(0o077)
     choices = [(number, path, digest) for number, path, digest in (
@@ -220,6 +223,7 @@ def qualify(work, v8_registration_sha=None, v9_registration_sha=None,
         (22, V22_REGISTRATION, v22_registration_sha),
         (23, V23_REGISTRATION, v23_registration_sha),
         (24, V24_REGISTRATION, v24_registration_sha),
+        (25, V25_REGISTRATION, v25_registration_sha),
     ) if digest is not None]
     need(len(choices) <= 1, "select one epoch 146 registration")
     version, path, digest = choices[0] if choices else (7, REGISTRATION, REGISTRATION_SHA)
@@ -331,13 +335,14 @@ def main():
     releases.add_argument("--v22-registration-sha256")
     releases.add_argument("--v23-registration-sha256")
     releases.add_argument("--v24-registration-sha256")
+    releases.add_argument("--v25-registration-sha256")
     args = cli.parse_args()
     qualify(args.work, args.v8_registration_sha256, args.v9_registration_sha256,
             args.v10_registration_sha256, args.v11_registration_sha256, args.v12_registration_sha256,
             args.v13_registration_sha256, args.v14_registration_sha256,
             args.v15_registration_sha256, args.v16_registration_sha256, args.v17_registration_sha256, args.v18_registration_sha256,
             args.v19_registration_sha256, args.v20_registration_sha256, args.v21_registration_sha256, args.v22_registration_sha256,
-            args.v23_registration_sha256, args.v24_registration_sha256)
+            args.v23_registration_sha256, args.v24_registration_sha256, args.v25_registration_sha256)
 
 
 if __name__ == "__main__":
