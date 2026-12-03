@@ -23,6 +23,7 @@ MEMBER = "next166_runtime.py"
 FIELD = "current_private166_from_72004310"
 ACCOUNT = "epoch166_successor_accounting"
 OWNER_SEAL = "a9a654d8892e67fff1e7a464ea2424c2f9972a6413b115f0f03b324a9428a176"
+BRIDGE_EXIT = HERE.parent / "horizon_epoch169_bridge_73184041/bridge169_failed_exit.py"
 
 need, once = capture.need, capture.once
 
@@ -184,7 +185,7 @@ def derive_provider(parent, pin, revision, scope=FIRST):
 
 
 def transition(version, owner, active_ready, package, scope=FIRST):
-    return f'''"""Inherit the sole cadence with the exact next epoch 166 replay scope."""
+    source = f'''"""Inherit the sole cadence with the exact next epoch 166 replay scope."""
 from pathlib import Path
 
 from evidence import bound, checked, need
@@ -241,6 +242,12 @@ def validate(api, proposed, seal):
     need(current == proposed or proposed["completed_sample"] is None and current["completed_sample"] is not None
          and dict(current, completed_sample=None) == proposed, "epoch 166 vacancy or writer clock changed")
 '''
+    if scope == VERIFIED:
+        source = once(source, "from evidence import bound, checked, need",
+                      "from bridge169_failed_exit import reconcile\nfrom evidence import bound, checked, need")
+        prior = "    active, closed = prior.native_assignments(fleet)"
+        source = once(source, prior, prior + "\n    reconcile(fleet, active, closed)")
+    return source
 
 
 def derive_writer(owner, pin, revision, scope=FIRST):
@@ -307,6 +314,8 @@ def derive_writer(owner, pin, revision, scope=FIRST):
         add("        capture166.install(fleet, c.capture166)", "        next166.install(fleet, c.next166)")
     files["status_cycle.py"] = cycle.encode(), mode
     files[scope.member] = runtime(pin, scope), 0o444
+    if scope == VERIFIED:
+        files[BRIDGE_EXIT.name] = BRIDGE_EXIT.read_bytes(), 0o444
     files[f"transition_v{successor}.py"] = transition(version, owner, active["ready"], parent, scope).encode(), 0o444
 
     raw, mode = files[f"cutover{version}.py"]

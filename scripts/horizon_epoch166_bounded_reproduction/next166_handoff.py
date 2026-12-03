@@ -31,6 +31,7 @@ def source_revision():
     paths = {path.resolve() for item in tuple(sys.modules.values())
              if (name := getattr(item, "__file__", None)) and (path := Path(name)).is_relative_to(repo)}
     paths.add(HERE / "start_capture.py")
+    paths.add(next166.BRIDGE_EXIT)
     for path in paths:
         need(git(repo, "show", f"{revision}:{path.relative_to(repo)}") == path.read_bytes(),
              "unpublished enrollment source " + path.name)
