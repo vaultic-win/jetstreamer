@@ -41,6 +41,7 @@ epoch229-hourly-window-98970796-retained-qualification = ["epoch229-hourly-windo
 epoch229-hourly-window-98970796-bank98965860-qualification = ["epoch229-hourly-window-98970796-retained-qualification"]
 epoch229-hourly-window-98970796-bank98966282-qualification = ["epoch229-hourly-window-98970796-bank98965860-qualification"]
 epoch229-hourly-window-98978468-retained-qualification = ["epoch229-hourly-window-98970796-bank98966282-qualification"]
+epoch229-hourly-window-98978468-bank98971814-qualification = ["epoch229-hourly-window-98978468-retained-qualification"]
 epoch229-called-program-demotion-retry = ["epoch229-called-program-demotion-qualification"]
 epoch230-called-program-demotion-qualification = []
 # Private epoch 230 later vote boundary through its independently pinned hourly root.

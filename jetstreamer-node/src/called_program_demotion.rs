@@ -62,6 +62,8 @@ pub(crate) use profile::{BACKEND, BOOTSTRAP, CAPABILITY_ARG, DIVERGENT_SLOT, EPO
 pub(crate) use profile::REPAIR_PARENT_SLOT;
 #[cfg(feature = "epoch229-hourly-window-98970796-bank98966282-qualification")]
 pub(crate) use profile::SECOND_REPAIR_PARENT_SLOT;
+#[cfg(feature = "epoch229-hourly-window-98978468-bank98971814-qualification")]
+pub(crate) use profile::THIRD_REPAIR_PARENT_SLOT;
 
 const VOTE_BOUNDARY: bool = cfg!(feature = "epoch230-vote-boundary-demotion-qualification");
 const HOURLY_229: bool = cfg!(feature = "epoch229-hourly-transaction-demotion-qualification");
@@ -89,7 +91,13 @@ const AFTER_REPAIRS: u8 = AFTER_FIRST_REPAIR
     + 3 * cfg!(feature = "epoch229-hourly-window-98970796-bank98966282-qualification") as u8;
 
 const NEXT_229: bool = cfg!(feature = "epoch229-hourly-window-98978468-retained-qualification");
-const BEFORE_TERMINAL: u8 = AFTER_REPAIRS + NEXT_229 as u8;
+const AFTER_FOURTH_PREDECESSOR: u8 = AFTER_REPAIRS + NEXT_229 as u8;
+#[cfg(feature = "epoch229-hourly-window-98978468-bank98971814-qualification")]
+const BEFORE_THIRD_REPAIR_PARENT: u8 = AFTER_FOURTH_PREDECESSOR + 1;
+#[cfg(feature = "epoch229-hourly-window-98978468-bank98971814-qualification")]
+const BEFORE_THIRD_REPAIR_VOTE: u8 = BEFORE_THIRD_REPAIR_PARENT + 1;
+const BEFORE_TERMINAL: u8 = AFTER_FOURTH_PREDECESSOR
+    + 3 * cfg!(feature = "epoch229-hourly-window-98978468-bank98971814-qualification") as u8;
 
 fn ledger_dir(root: &Path) -> std::path::PathBuf {
     root.join(if HOURLY_229 { "ledger" } else { "output" })
@@ -530,6 +538,15 @@ impl Verification {
                     BEFORE_SECOND_REPAIR_VOTE,
                 ))
         });
+        #[cfg(feature = "epoch229-hourly-window-98978468-bank98971814-qualification")]
+        let vote = vote.or_else(|| {
+            (entry.slot == THIRD_REPAIR_PARENT_SLOT + 1 && entry.entry_index == THIRD_REPAIR_VOTE_ENTRY)
+                .then_some((
+                    THIRD_REPAIR_VOTE_INDEX,
+                    THIRD_REPAIR_VOTE_WIRE,
+                    BEFORE_THIRD_REPAIR_VOTE,
+                ))
+        });
         let Some((index, wire, stage)) = vote.or_else(|| {
             (entry.slot == DIVERGENT_SLOT).then_some((
                 TRANSACTION_INDEX,
@@ -712,7 +729,28 @@ impl Verification {
                 {
                     return Err("epoch 229 retained replay differs from its fourth verified predecessor".into());
                 }
-                self.advance(AFTER_REPAIRS, BEFORE_TERMINAL)?;
+                self.advance(AFTER_REPAIRS, AFTER_FOURTH_PREDECESSOR)?;
+            }
+            #[cfg(feature = "epoch229-hourly-window-98978468-bank98971814-qualification")]
+            slot if slot == THIRD_REPAIR_PARENT_SLOT - 1 => {
+                if !checkpoint.slot_complete || bank.to_string() != THIRD_REPAIR_PRIOR_BANK {
+                    return Err(format!(
+                        "epoch 229 Bank before the third repair at {slot} is {bank}, expected {THIRD_REPAIR_PRIOR_BANK}"
+                    ));
+                }
+                self.advance(AFTER_FOURTH_PREDECESSOR, BEFORE_THIRD_REPAIR_PARENT)?;
+            }
+            #[cfg(feature = "epoch229-hourly-window-98978468-bank98971814-qualification")]
+            THIRD_REPAIR_PARENT_SLOT => {
+                if !checkpoint.slot_complete
+                    || bank.to_string() != THIRD_REPAIR_PARENT_BANK
+                    || Hash::new_from_array(checkpoint.last_blockhash).to_string() != THIRD_REPAIR_PARENT_POH
+                {
+                    return Err(format!(
+                        "epoch 229 third repair checkpoint at {THIRD_REPAIR_PARENT_SLOT} does not match its signed Bank and finalized PoH, Bank {bank}"
+                    ));
+                }
+                self.advance(BEFORE_THIRD_REPAIR_PARENT, BEFORE_THIRD_REPAIR_VOTE)?;
             }
             END => {
                 #[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
@@ -1139,6 +1177,35 @@ mod tests {
             checkpoint.next_write_version = FOURTH_PREDECESSOR_WRITE_VERSION;
             gate.checkpoint(&checkpoint).unwrap();
             checkpoint.last_blockhash = raw(TERMINAL_POH);
+        }
+        #[cfg(feature = "epoch229-hourly-window-98978468-bank98971814-qualification")]
+        {
+            checkpoint.slot = THIRD_REPAIR_PARENT_SLOT - 1;
+            assert!(gate.checkpoint(&checkpoint).is_err());
+            checkpoint.bank_hash = raw(THIRD_REPAIR_PRIOR_BANK);
+            gate.checkpoint(&checkpoint).unwrap();
+
+            checkpoint.slot = THIRD_REPAIR_PARENT_SLOT;
+            checkpoint.bank_hash = raw(THIRD_REPAIR_PARENT_BANK);
+            assert!(gate.checkpoint(&checkpoint).is_err());
+            checkpoint.last_blockhash = raw(THIRD_REPAIR_PARENT_POH);
+            gate.checkpoint(&checkpoint).unwrap();
+
+            entry.slot = THIRD_REPAIR_PARENT_SLOT + 1;
+            entry.entry_index = THIRD_REPAIR_VOTE_ENTRY;
+            entry.start_index = THIRD_REPAIR_VOTE_INDEX;
+            entry.txs[0].tx = bincode::deserialize(THIRD_REPAIR_VOTE_WIRE).unwrap();
+            assert!(gate.outcomes(&entry, &actual).is_err());
+            let signed_vote = [h::HistoricalTransactionOutcome {
+                signature: Some(*entry.txs[0].tx.signatures[0].as_array()),
+                ..actual[0].clone()
+            }];
+            checkpoint.slot = END;
+            checkpoint.last_blockhash = raw(TERMINAL_POH);
+            checkpoint.accounts_hash = raw(TERMINAL_ACCOUNTS);
+            assert!(gate.checkpoint(&checkpoint).is_err());
+            gate.outcomes(&entry, &signed_vote).unwrap();
+            checkpoint.accounts_hash = raw(FOURTH_PREDECESSOR_ACCOUNTS);
         }
         checkpoint.slot = END;
         assert!(gate.checkpoint(&checkpoint).is_err());
