@@ -480,7 +480,7 @@ EXTENSION_115040225_RELEASE = V / "horizon266-window-115040225-extension-fleet-v
 EXTENSION_115046201_RELEASE = V / "horizon266-window-115046201-extension-fleet-v1/acceptance.json"
 EXTENSION_115052244_RELEASE = V / "horizon266-window-115052244-extension-fleet-v1/acceptance.json"
 EXTENSION_115057217_RELEASE = V / "horizon266-window-115057217-extension-fleet-v1/acceptance.json"
-EXTENSION_115063169_RELEASE = V / "horizon266-window-115063169-extension-fleet-v1/acceptance.json"
+EXTENSION_115063169_RELEASE = V / "horizon266-window-115063169-extension-fleet-v2/acceptance.json"
 EXTENSION_115028054_RELEASE = V / "horizon266-window-115028054-extension-fleet-v1/acceptance.json"
 EXTENSION_115028054_CADENCE_SUCCESSOR = {
     "path": str(V / "horizon229-hourly-demotion-fleet-v1/acceptance.json"),

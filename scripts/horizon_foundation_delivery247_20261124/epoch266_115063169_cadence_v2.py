@@ -17,10 +17,10 @@ PREVIOUS_CYCLE = CONTROL / "cycle-epoch231-99841973-v1.py"
 PREVIOUS_CYCLE_SHA = "1d9ef694bcfc110bff9cb9664ac34caccf4ba78e77c923dd289c6d477e0b01e4"
 PREVIOUS_BINDING = CONTROL / "epoch231_99841973_cadence.py"
 PREVIOUS_BINDING_SHA = "f3ecbd73adb1d6242b28ac2ec33ea910d3d5e57f07c4552b0feee6a16903f447"
-CYCLE = CONTROL / "cycle-epoch266-115063169-v1.py"
-BINDING = CONTROL / "epoch266_115063169_cadence.py"
-RELEASE = BASE / "horizon266-window-115063169-extension-fleet-v1/acceptance.json"
-QUALIFICATION = BASE / "horizon266-115063169-controls-qualification-v1/qualification.json"
+CYCLE = CONTROL / "cycle-epoch266-115063169-v2.py"
+BINDING = CONTROL / "epoch266_115063169_cadence_v2.py"
+RELEASE = BASE / "horizon266-window-115063169-extension-fleet-v2/acceptance.json"
+QUALIFICATION = BASE / "horizon266-115063169-controls-qualification-v2/qualification.json"
 DRAIN = BASE / "horizon266-window-114988961-115057217-extension-runtime-v1/terminal.json"
 DRAIN_SHA = "fa7b85f44a42bdbb9c9a1363f79764f40d4e82cbfc0d75f39bb9d95fb4818c6d"
 OVERLAP = BASE / "horizon266-window-115057217-overlap-production-v1/completion.json"
@@ -74,17 +74,17 @@ def render_cycle(raw):
     reconcile = "    cohort = hashlib.sha256(cohort.encode()).hexdigest()\n"
     native = 'str(T / "epoch231_99841973_cadence.py"),\n           "--run-native-binding"'
     for before, after in (
-        (enrollment, enrollment + "import epoch266_115063169_cadence as successor266\n"
-         "successor266.install_meter(diagnostic296_meter)\n"),
-        (reconcile, '''    successor = successor266.checked_release()
+        (enrollment, enrollment + "import epoch266_115063169_cadence_v2 as checkpoint266_115063169\n"
+         "checkpoint266_115063169.install_meter(diagnostic296_meter)\n"),
+        (reconcile, '''    successor = checkpoint266_115063169.checked_release()
     assert publication_handoff.checked_image(successor["previous_fleet"]) == str(fleet_image)
     fleet_image = Path(publication_handoff.checked_image(successor["fleet"]))
-    diagnostic296_meter.register_attempt(plan, successor266.VERSION, ordinary_replay=False, include_focused=True)
-    add(plan["gates"]["266"], sealed_226_file(successor266.RELEASE), successor["preflight"],
+    diagnostic296_meter.register_attempt(plan, checkpoint266_115063169.VERSION, ordinary_replay=False, include_focused=True)
+    add(plan["gates"]["266"], sealed_226_file(checkpoint266_115063169.RELEASE), successor["preflight"],
         successor["prestart_token_probe"], successor["overlap"])
     cohort += "-266115063169"
 ''' + reconcile),
-        (native, 'str(T / "epoch266_115063169_cadence.py"),\n           "--run-native-binding"'),
+        (native, 'str(T / "epoch266_115063169_cadence_v2.py"),\n           "--run-native-binding"'),
     ):
         assert source.count(before) == 1, before
         source = source.replace(before, after)
