@@ -14,12 +14,13 @@ HERE = Path(__file__).resolve().parent.relative_to(ROOT)
 JOINT = Path("scripts/horizon_epoch168_joint_capacity_20261126_v1/joint-source-compare")
 BRANCH = "refs/remotes/origin/account-updates"
 TOOLCHAIN = "1.98.0"
-TARGETS = ("verify_left_prefix", "probe_bridge_bank")
+TARGETS = ("verify_left_prefix", "probe_bridge_bank", "inspect_retained_bridge")
 SOURCE_FILES = (
     HERE / "build_cached.py",
     HERE / "cache_inputs.json",
     HERE / "verify_left_prefix.rs",
     HERE / "probe_bridge_bank.rs",
+    HERE / "inspect_retained_bridge.rs",
     JOINT / "prefix_view.rs",
     JOINT / "selected_prefix.rs",
 )
@@ -82,8 +83,13 @@ def build(args):
     source = source_binding(commit)
     lock = json.loads((ROOT / HERE / "cache_inputs.json").read_bytes())
     require(lock["schema"] == "horizon-169-bridge-cache-inputs-v1", "unexpected cache lock")
+    cache_scope = CACHE_SOURCE_PATHS
+    if args.target == "inspect_retained_bridge":
+        # The two example sources are standalone binary inputs and are not linked by this inspector.
+        cache_scope += (":(exclude)jetstreamer-horizon/examples/verify_archive.rs",
+                        ":(exclude)jetstreamer-horizon/examples/verify_archive/poh.rs")
     subprocess.run(["git", "diff", "--quiet", lock["source_commit"], commit,
-                    "--", *CACHE_SOURCE_PATHS], cwd=ROOT, check=True)
+                    "--", *cache_scope], cwd=ROOT, check=True)
 
     cache = args.release_cache
     require(cache.is_absolute() and cache.resolve(strict=True) == cache,

@@ -15,6 +15,18 @@
   },
   "source_commit": "6fe2c04c93d48bf6393fcd7a1ce5faa4759ec9da",
   "targets": {
+    "inspect_retained_bridge": {
+      "extern": {
+        "jetstreamer_horizon": "deps/libjetstreamer_horizon-6d51867ea52d7899.rlib",
+        "lencode": "deps/liblencode-b1a1660fe17e54ed.rlib",
+        "libc": "deps/liblibc-0fef13f1b4a918cc.rlib",
+        "serde_json": "deps/libserde_json-f236bec74b923862.rlib",
+        "sha2": "deps/libsha2-6e7c844999ae3a4b.rlib"
+      },
+      "native": [
+        "build/zstd-sys-962d2faea86c1c16/out/libzstd.a"
+      ]
+    },
     "probe_bridge_bank": {
       "extern": {
         "bs58": "deps/libbs58-3a38ff44703fe89d.rlib",
