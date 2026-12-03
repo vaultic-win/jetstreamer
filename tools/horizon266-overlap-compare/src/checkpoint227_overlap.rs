@@ -139,6 +139,32 @@ pub(super) fn compare_98118328(terminal_sha: &str) -> Result<Value> {
     compare_retained(&RETAINED_98118328, terminal_sha)
 }
 
+const RETAINED_98125998: RetainedCheckpoint = RetainedCheckpoint {
+    last: 98_125_998,
+    unit: "horizon-qualify-227-v1625-checkpoint-98125998-v1.service",
+    invocation: "19c5b5ddc16541c1b3fc8da1696b880b",
+    archive: "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98125998-v1/output/epoch-227-through-98125998.jet",
+    state: "/var/lib/jetstreamer/horizon227-checkpoint-98125998-production-v1",
+    launch_sha: "e59aa6ec6c34901bfb5cc236d03d4aca7bd1c524775cb7ed8bbcca8d7c5c7b4d",
+    accounts: "3tts4nryVCV8MQbmVcJbgyGyJtGENeX4MtATaunDJG6q",
+    blockhash: "9CZypmwoMpuxQCM3z3bQHSnGparSs4dKBW1BHykcjxD3",
+    archive_cap: 24 << 30,
+    prior_last: RETAINED_98118328.last,
+    prior_blockhash: RETAINED_98118328.blockhash,
+    prior_archive: RETAINED_98118328.archive,
+    prior_schema: "foundation-epoch227-98118328-private-full-and-overlap-v1",
+    prior_invocation: RETAINED_98118328.invocation,
+    prior_verification: (
+        "/var/lib/jetstreamer/horizon227-checkpoint-98118328-private-verification-v1/verification.json",
+        "d767c9a99b7d60f48334666abb2f45d7a4175031d6f5772b8fd4a62945236250",
+    ),
+    comparison_label: "epoch 227 retained checkpoint through 98118328",
+};
+
+pub(super) fn compare_98125998(terminal_sha: &str) -> Result<Value> {
+    compare_retained(&RETAINED_98125998, terminal_sha)
+}
+
 fn compare_retained(checkpoint: &RetainedCheckpoint, terminal_sha: &str) -> Result<Value> {
     let terminal_path = format!("{}/terminal.json", checkpoint.state);
     let launch_path = format!("{}/launch.json", checkpoint.state);
