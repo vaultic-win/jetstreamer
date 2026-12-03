@@ -192,26 +192,34 @@ def timed_phase_fraction(lane, sample, fallback_duration=None):
 
 def estimated_replay_position(lane, sample):
     first = lane.get("progress_first")
-    if type(first) is not int:
+    work = lane.get("work")
+    started = lane.get("phase_started_at") or lane.get("started_at")
+    known_start = type(first) is int
+    if not known_start and (work not in ("Replay", "Full epoch replay", "Interval replay") or not started):
         return None
     terminal = lane.get("progress_last")
-    if (lane.get("work") in ("Interval replay", "Full epoch replay")
-            and type(terminal) is int and terminal >= first):
-        positions = terminal - first + 1
-        if (elapsed := timed_phase_fraction(lane, sample)) is not None:
+    if work in ("Replay", "Full epoch replay", "Interval replay") and started:
+        epoch_first = lane["epoch"] * 432_000
+        if not known_start:
+            first = epoch_first
+        known_bounds = known_start and type(terminal) is int and terminal >= first
+        if not known_bounds:
+            reported_end = lane.get("through")
+            epoch_last = epoch_first + 432_000 - 1
+            terminal = reported_end if type(reported_end) is int and first <= reported_end <= epoch_last else epoch_last
+        positions = max(0, terminal - first + 1)
+        if known_bounds and (elapsed := timed_phase_fraction(lane, sample)) is not None:
             slot = first - 1 + int(elapsed * positions)
             return slot, "Estimated within the admitted bounds from the observed replay start and planned duration"
-        started = lane.get("phase_started_at") or lane.get("started_at")
-        if started:
-            baseline = (lane.get("epoch_progress") or {}).get("typical_total_seconds")
-            comparable = type(baseline) is int and baseline > 0
-            if not comparable:
-                baseline = PLANNING_SECONDS_PER_EPOCH
-            cutoff = phase_cutoff(lane, sample)
-            seconds = max(0, int((cutoff - stamp(started)).total_seconds()))
-            done = min(99 * positions // 100, seconds * 432_000 * 10 // (9 * baseline))
-            source = "comparable epoch duration" if comparable else "72-hour epoch planning baseline"
-            return first - 1 + done, f"Estimated within the admitted bounds from run time and the {source}"
+        baseline = (lane.get("epoch_progress") or {}).get("typical_total_seconds")
+        comparable = type(baseline) is int and baseline > 0
+        if not comparable:
+            baseline = PLANNING_SECONDS_PER_EPOCH
+        seconds = max(0, int((phase_cutoff(lane, sample) - stamp(started)).total_seconds()))
+        done = min(99 * positions // 100, seconds * 432_000 * 10 // (9 * baseline))
+        timing = "comparable epoch duration" if comparable else "72-hour epoch planning baseline"
+        scope = "" if known_bounds else " · uses the epoch start or end where replay bounds are missing"
+        return first - 1 + done, f"Estimated from run time and the {timing}{scope}"
     return first - 1, "Estimated from the admitted replay start"
 
 
