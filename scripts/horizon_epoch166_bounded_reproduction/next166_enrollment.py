@@ -366,14 +366,8 @@ def derive_writer(owner, pin, revision, scope=FIRST):
     former = prior.read(ready["old_owner"])
     cutoff = once(cutoff, prior.read(former["ready"])["package"]["sha256"], parent["sha256"])
     cutoff = once(cutoff, ready["old_owner"]["sha256"], owner["sha256"])
-    recovery_check = ('    need(not old_process(old), "the failed writer must be drained before recovery")\n'
-                      '    still_old = False')
-    if recovery_check in cutoff:
-        recovery = ready.get("manager_timeout_recovery")
-        need(recovery and prior.read(recovery)["owner"] == ready["old_owner"],
-             "different recovered writer predecessor")
-        cutoff = once(cutoff, recovery_check, '    still_old = old_process(old)\n'
-                      '    need(still_old, "the recovered writer must be active for checkpoint handoff")')
+    from stage_next_hourly170_cadence import require_live_incumbent
+    cutoff = require_live_incumbent(cutoff, ready)
     files[f"cutover{successor}.py"] = cutoff.encode(), mode
     for name in ("full170_status.py", "cold170_status.py", "joint168_status.py"):
         raw, mode = files[name]

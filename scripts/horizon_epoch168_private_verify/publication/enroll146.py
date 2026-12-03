@@ -11,6 +11,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "horizon_epoch170_checkpoint_suffix"))
 import mixed_assembly170_enrollment as shared
+from stage_next_hourly170_cadence import require_live_incumbent
 
 need, read, reference, once = shared.need, shared.read, shared.reference, shared.once
 CAPACITY = "capacity146.py"
@@ -228,6 +229,7 @@ def derive_writer(owner, registration, revision, *, price_parent=None):
     former = read(inherited["old_owner"])
     cut = once(cut, read(former["ready"])["package"]["sha256"], parent["sha256"])
     cut = once(cut, inherited["old_owner"]["sha256"], owner["sha256"])
+    cut = require_live_incumbent(cut, inherited)
     marker = f"        publication172=transition_v{successor}.publisher172(),"
     cut = once(cut, marker, f"        publication146=transition_v{successor}.publisher146(),\n" + marker)
     member(result, f"cutover{successor}.py", cut, mode)

@@ -194,8 +194,6 @@ def writer(files, old, target, number, owner, active, ready, revision, c):
     if stopped_recovery in cut:
         need(ready.get("bridge169_status_recovery"), "foreign stopped-writer cutover")
         cut = one(cut, stopped_recovery, "    still_old = old_process(old)")
-    manager_recovery = ('    need(not old_process(old), "the failed writer must be drained before recovery")\n'
-                        '    still_old = False')
     if number >= 209 and "sys.setrecursionlimit(" not in cut:
         anchor = "sys.path.insert(0, str(Path(__file__).resolve().parent))"
         cut = one(cut, anchor, anchor +
@@ -204,12 +202,8 @@ def writer(files, old, target, number, owner, active, ready, revision, c):
     if number >= 209:
         from verification170_writer import bind_live_audits
         cut = bind_live_audits(cut)
-    if manager_recovery in cut:
-        recovery = ready.get("manager_timeout_recovery")
-        need(recovery and bind(recovery)["owner"] == ready["old_owner"],
-             "different recovered writer predecessor")
-        cut = one(cut, manager_recovery, '    still_old = old_process(old)\n'
-                  '    need(still_old, "the recovered writer must be active for checkpoint handoff")')
+    from stage_next_hourly170_cadence import require_live_incumbent
+    cut = require_live_incumbent(cut, ready)
     if c.name == "twentysixth":
         prior = f'    dropin = directory / ("z" + predecessor.name.replace("-v{number}-", "-v{number+1}-"))'
         if prior in cut:
