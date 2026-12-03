@@ -2707,9 +2707,12 @@ fn measure(
         .contains(overlap_266_unit)
         .then(|| window266_next::active_extension_overlap(n, overlap_266_unit))
         .transpose()?;
-    let active_overlap_231 = before
-        .contains(overlap231::UNIT)
-        .then(|| overlap231::active(n))
+    let old_overlap_231 = before.contains(overlap231::UNIT);
+    let new_overlap_231 = before.contains(overlap231::FOLLOWING_UNIT);
+    ensure!(!(old_overlap_231 && new_overlap_231), "epoch 231 comparisons overlap");
+    let overlap_231_unit = if new_overlap_231 { overlap231::FOLLOWING_UNIT } else { overlap231::UNIT };
+    let active_overlap_231 = (old_overlap_231 || new_overlap_231)
+        .then(|| overlap231::active(n, overlap_231_unit))
         .transpose()?;
     let extraction_271 = extraction271::active(n, before.contains(extraction271::UNIT))?;
     let auxiliary = [
@@ -2724,7 +2727,7 @@ fn measure(
         (holding288::stream::UNIT, active_stream_288.as_ref()),
         (assembly226::VERIFY_UNIT, active_verifier_226.as_ref()),
         (verify_227_unit, active_verifier_227.as_ref()),
-        (overlap231::UNIT, active_overlap_231.as_ref()),
+        (overlap_231_unit, active_overlap_231.as_ref()),
         (restore266::UNIT, active_restore_266.as_ref()),
         (capture266::UNIT, active_capture_266.as_ref()),
         (overlap_266_unit, active_overlap_266.as_ref()),
@@ -4348,7 +4351,10 @@ fn measure(
     let private_schema = private_141.as_ref().map(interval141::Candidate::schema);
     let schema = match epoch {
         0 if census => CENSUS_SCHEMA,
-        231 if verify_231_overlap => overlap231::SCHEMA,
+        231 if verify_231_overlap => match &quote {
+            Some(Quote::Verify231(scope)) => text(scope, "roster_schema")?,
+            _ => unreachable!("a verification quote is present"),
+        },
         141 => private_schema.as_deref().context("private 141 schema")?,
         226 if matches!(&quote, Some(Quote::Holding226(..))) => holding226::SCHEMA,
         226 if matches!(&quote, Some(Quote::Assembly226(_))) => assembly226::ROSTER_SCHEMA,
@@ -4878,7 +4884,7 @@ fn measure(
         evidence["epoch266_bridge_overlap_quote"] = window266_next::bridge_overlap_evidence(n, bridge)?;
     }
     if let Some(Quote::Verify231(scope)) = &quote {
-        ensure!(&overlap231::prepare(n)? == scope, "epoch 231 overlap scope changed during fit");
+        ensure!(&overlap231::prepare(n, text(scope, "unit")?)? == scope, "epoch 231 overlap scope changed during fit");
         evidence["epoch231_overlap_quote"] = scope.clone();
     }
     if let Some(Quote::VerifyExtension266(extension)) = &quote {
@@ -5350,7 +5356,7 @@ pub fn run() -> Result<()> {
         Some(flag) if flag == delivery263::QUOTE || flag == delivery263::START => None,
         Some(flag) if flag == delivery271::FLAG || flag == delivery271::START => None,
         Some(flag) if flag.to_str().and_then(checkpoint227::by_flag).is_some() => None,
-        Some(flag) if flag == CENSUS_FLAG || flag == overlap231::FLAG || flag == verification227::DISPATCH || retained_verification.is_some() || flag == verification227::PENDING => None,
+        Some(flag) if flag == CENSUS_FLAG || flag == overlap231::FLAG || flag == overlap231::FOLLOWING_FLAG || flag == verification227::DISPATCH || retained_verification.is_some() || flag == verification227::PENDING => None,
         Some(flag)
             if matches!(
                 flag.to_str(),
@@ -5688,7 +5694,9 @@ pub fn run() -> Result<()> {
         Some(flag) if flag == "--split227-replay-quote" => split227::inputs()
             .and_then(|inputs| measure(&mut native, None, Some(Quote::Split227(inputs)))),
         Some(flag) if flag == CENSUS_FLAG => measure(&mut native, None, Some(Quote::Census)),
-        Some(flag) if flag == overlap231::FLAG => overlap231::prepare(&mut native)
+        Some(flag) if flag == overlap231::FLAG => overlap231::prepare(&mut native, overlap231::UNIT)
+            .and_then(|scope| measure(&mut native, None, Some(Quote::Verify231(scope)))),
+        Some(flag) if flag == overlap231::FOLLOWING_FLAG => overlap231::prepare(&mut native, overlap231::FOLLOWING_UNIT)
             .and_then(|scope| measure(&mut native, None, Some(Quote::Verify231(scope)))),
         Some(flag) if flag == "--full-replay-quote" => full_replay_quote()
             .and_then(|quote| measure(&mut native, None, Some(Quote::FullReplay(quote)))),
