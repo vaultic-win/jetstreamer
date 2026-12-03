@@ -51,6 +51,19 @@ pub(super) const EXTENSION_RETRY: Window = Window {
     ..EXTENSION
 };
 
+pub(super) const FOLLOWING: Window = Window {
+    state: "/var/lib/jetstreamer/horizon231-hourly-99826585-runtime-v1",
+    unit: "horizon-qualify-checkpoint-continuation-231-99826585-v1.service",
+    node: "/var/lib/jetstreamer/horizon231-hourly-99826585-runtime-assets-v1/jetstreamer-node",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99826585-v1",
+    guard: "horizon-231-hourly-99826585-protective-v1.service",
+    timer: "horizon-231-hourly-99826585-protective-v1.timer",
+    last: 99_826_585,
+    terminal_hash: "6DSjCNXndnVUfwERDMmL2ShJ1o2k8CwjQGtxexpXTmJ6",
+    terminal_blockhash: "So51YN2QH5nLF4JrpHzkp71mqeGRoPf8nWCXHYvjF2H",
+    capture_ms: 25_320_000,
+};
+
 pub(super) const EXIT_SCHEMA: &str = "foundation-epoch231-hourly-pid1-exit-v1";
 const FIRST: u64 = 99_803_090;
 const BOOTSTRAP_HASH: &str = "42P5KSaezAgfvTUMtuFUiEtjpsmagMA2UbWoWJPAKCqr";
@@ -172,6 +185,7 @@ fn capture_overlap(
     window: &Window,
     terminal_sha: &str,
     launch_sha: &str,
+    through: &Window,
 ) -> Result<(Overlap, Value, Reference, SegmentCheckpointSummary)> {
     let state = Path::new(window.state);
     let terminal_ref = Reference::new(state.join("terminal.json"), terminal_sha);
@@ -229,7 +243,7 @@ fn capture_overlap(
             && manifest.bootstrap.last_blockhash == BOOTSTRAP_BLOCKHASH,
         "epoch 231 overlap archive identity or bootstrap anchor changed"
     );
-    let range = FIRST..FIRST_HOURLY.last + 1;
+    let range = FIRST..through.last + 1;
     let mut overlap = Overlap::new(
         231,
         range.clone(),
@@ -242,7 +256,7 @@ fn capture_overlap(
     let visited = reader.read_slots(range.start, range.end - range.start, &mut overlap)?;
     overlap.validate(visited, true)?;
     ensure!(
-        overlap.parent_hash == FIRST_HOURLY.terminal_blockhash,
+        overlap.parent_hash == through.terminal_blockhash,
         "epoch 231 retained overlap terminal blockhash differs"
     );
     unchanged(archive_path, &archive, identity)?;
@@ -253,7 +267,7 @@ fn capture_overlap(
 pub(super) fn qualify_overlap_source() -> Result<Value> {
     require_root()?;
     let (_, terminal, receipt, bootstrap) =
-        capture_overlap(&FIRST_HOURLY, PRIOR_TERMINAL_SHA, PRIOR_LAUNCH_SHA)?;
+        capture_overlap(&FIRST_HOURLY, PRIOR_TERMINAL_SHA, PRIOR_LAUNCH_SHA, &FIRST_HOURLY)?;
     Ok(json!({
         "schema": "foundation-epoch231-99811168-overlap-source-v1",
         "terminal": receipt, "archive": terminal["private_output"]["archive"], "bootstrap": bootstrap,
@@ -271,11 +285,39 @@ pub(super) fn compare_extension_overlap(
     terminal_sha: &str,
     launch_sha: &str,
 ) -> Result<Value> {
+    compare_overlap(
+        (&FIRST_HOURLY, PRIOR_TERMINAL_SHA, PRIOR_LAUNCH_SHA),
+        (window, terminal_sha, launch_sha),
+        "foundation-epoch231-99819190-private-overlap-v1",
+    )
+}
+
+pub(super) fn compare_following_overlap(terminal_sha: &str, launch_sha: &str) -> Result<Value> {
+    compare_overlap(
+        (
+            &EXTENSION_RETRY,
+            "60fbbfeffbf718b66eb856cdffff8fe5cee40b347c0cc09e82c35972e70b81e2",
+            "ea3cf5a639d3b4bfddff362859e536d4d51855055d4e8b2a131210997c10483f",
+        ),
+        (&FOLLOWING, terminal_sha, launch_sha),
+        "foundation-epoch231-99826585-private-overlap-v1",
+    )
+}
+
+fn compare_overlap(
+    (predecessor_window, predecessor_terminal, predecessor_launch): (&Window, &str, &str),
+    (window, terminal_sha, launch_sha): (&Window, &str, &str),
+    schema: &str,
+) -> Result<Value> {
     require_root()?;
     let (previous, current) = std::thread::scope(|scope| -> Result<_> {
-        let prior =
-            scope.spawn(|| capture_overlap(&FIRST_HOURLY, PRIOR_TERMINAL_SHA, PRIOR_LAUNCH_SHA));
-        let current = capture_overlap(window, terminal_sha, launch_sha);
+        let prior = scope.spawn(|| capture_overlap(
+            predecessor_window,
+            predecessor_terminal,
+            predecessor_launch,
+            predecessor_window,
+        ));
+        let current = capture_overlap(window, terminal_sha, launch_sha, predecessor_window);
         let previous = prior
             .join()
             .map_err(|_| anyhow::anyhow!("epoch 231 predecessor reader panicked"))??;
@@ -289,13 +331,13 @@ pub(super) fn compare_extension_overlap(
     );
     let semantic = normalized::compare("epoch 231 retained checkpoint", &previous, &current)?;
     Ok(json!({
-        "schema": "foundation-epoch231-99819190-private-overlap-v1", "epoch": 231,
+        "schema": schema, "epoch": 231,
         "predecessor": predecessor, "successor": successor,
         "predecessor_archive": prior["private_output"]["archive"],
         "successor_archive": terminal["private_output"]["archive"],
         "successor_invocation": terminal["invocation_id"],
-        "first": FIRST, "last": FIRST_HOURLY.last, "positions": FIRST_HOURLY.last - FIRST + 1,
-        "terminal_overlap_blockhash": FIRST_HOURLY.terminal_blockhash,
+        "first": FIRST, "last": predecessor_window.last, "positions": predecessor_window.last - FIRST + 1,
+        "terminal_overlap_blockhash": predecessor_window.terminal_blockhash,
         "normalized_sha256": sha256_hex_string(&semantic), "publication_authorized": false,
     }))
 }

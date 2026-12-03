@@ -57,6 +57,18 @@ pub(super) const RETRY_EXTENSION_231: Focused = Focused {
     profile_sha: "b9d4f0d3a63faabcc56b15139938ae92ddac738f20e203a9f3ea82dde7b34e0f",
     ..EXTENSION_231
 };
+pub(super) const FOLLOWING_231: Focused = Focused {
+    unit: "horizon-qualify-checkpoint-continuation-231-99826585-v1.service",
+    guard: "horizon-231-hourly-99826585-protective-v1",
+    scratch_cap: 12 << 30,
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99826585-v1",
+    last: 99_826_585,
+    state: "/var/lib/jetstreamer/horizon231-hourly-99826585-runtime-v1",
+    preflight_sha: "fa5c959f41cfcdf2e10be19920468c7f6909b6181945960153ad6024edfca85b",
+    profile_sha: "cb2d3a61a993b3b490f180e74f34c0e720a33bf95e32a025461d2351a6c353c8",
+    ..RETRY_EXTENSION_231
+};
+pub(super) const FOLLOWING_231_FLAG: &str = "--hourly231-99826585-quote";
 pub(super) const RETRY_EXTENSION_231_FLAG: &str = "--hourly231-99819190-retry-quote";
 pub(super) const EXTENSION_231_FLAG: &str = "--hourly231-99819190-quote";
 pub(super) const HOURLY_231_ALL_CPUS: &str = "48-54";
@@ -731,10 +743,11 @@ pub(super) const FEATURE_296: Focused = Focused {
     profile_sha: "975056b8b99b13a3d43c5b118e9f2a2ba45b2f46f1bcb9f074f0509f28d8620d",
 };
 
-pub(super) const SCOPES: [&Focused; 41] = [
+pub(super) const SCOPES: [&Focused; 42] = [
     &HOURLY_231,
     &EXTENSION_231,
     &RETRY_EXTENSION_231,
+    &FOLLOWING_231,
     &GAP_230,
     &HOURLY_230,
     &SECOND_HOURLY_230,
@@ -910,6 +923,16 @@ mod tests {
         assert_eq!(retry.producer_memory, 144 << 30);
         assert_eq!(retry.control_memory(), 2 << 30);
         assert_eq!(retry.scratch_cap + retry.receipt_disk, 33 << 28);
+    }
+
+    #[test]
+    fn hourly_231_following_charges_full_workspace_and_watcher() {
+        let scope = by_unit(FOLLOWING_231.unit).unwrap();
+        assert!(scope.is_hourly_231());
+        assert_eq!((scope.first, scope.last), (99_803_090, 99_826_585));
+        assert_eq!(scope.producer_memory, 144 << 30);
+        assert_eq!(scope.control_memory(), 2 << 30);
+        assert_eq!(scope.scratch_cap + scope.receipt_disk, (12 << 30) + (256 << 20));
     }
 
     #[test]
@@ -1742,11 +1765,12 @@ impl Focused {
     }
 
     pub(super) fn is_hourly_231(&self) -> bool {
-        [HOURLY_231.unit, EXTENSION_231.unit, RETRY_EXTENSION_231.unit].contains(&self.unit)
+        [HOURLY_231.unit, EXTENSION_231.unit, RETRY_EXTENSION_231.unit, FOLLOWING_231.unit]
+            .contains(&self.unit)
     }
 
     pub(super) fn control_memory(&self) -> u64 {
-        if [EXTENSION_231.unit, RETRY_EXTENSION_231.unit].contains(&self.unit) {
+        if [EXTENSION_231.unit, RETRY_EXTENSION_231.unit, FOLLOWING_231.unit].contains(&self.unit) {
             2 << 30
         } else if self.epoch == 266 {
             1 << 30
