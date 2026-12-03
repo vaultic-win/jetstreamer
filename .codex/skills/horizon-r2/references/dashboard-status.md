@@ -115,7 +115,9 @@ from the same filesystem observation. Publish the document rendered from the ser
   When the observed phase changes, replace the earlier phase's forecast with an estimate
   for the remaining work using the new phase's start and available counters. If the
   invocation reports time remaining for its current check, add an allowance for the
-  downstream checks and date the estimate from that report. For example,
+  downstream checks and date the estimate from that report. A cursor can stop at a
+  phase transition while work continues on another file. When possible, bind the new
+  cursor to the same invocation and use its pace for the estimate. For example,
   after authenticated readback, use the observed public playback start and the playback
   and publication allowance to estimate both progress and landing while playback counters
   are unavailable. Recompute at each check-in, keep estimated progress below completion,

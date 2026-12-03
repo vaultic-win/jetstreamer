@@ -815,6 +815,43 @@ def projected_271_extraction_landing(process, scope, observed, done, total):
     return observed + timedelta(seconds=remaining)
 
 
+def extraction_candidate_cursor(process, output_path):
+    directory = Path(output_path).parent
+    candidates = []
+    for descriptor in (process / "fd").iterdir():
+        try:
+            target = descriptor.readlink()
+            if target.parent != directory or not target.name.startswith(".tmp"):
+                continue
+            opened = descriptor.stat()
+            info = (process / "fdinfo" / descriptor.name).read_text()
+            position = int(re.search(r"^pos:\s*(\d+)", info, re.MULTILINE)[1])
+            identity = (target, opened.st_dev, opened.st_ino, opened.st_size,
+                        opened.st_mtime_ns, opened.st_ctime_ns)
+            if 0 <= position <= opened.st_size and descriptor.stat() == opened:
+                candidates.append((identity, position))
+        except FileNotFoundError:
+            continue
+    if len(candidates) >= 2 and len({identity for identity, _ in candidates}) == 1:
+        return candidates[0][0], max(position for _, position in candidates)
+    return None
+
+
+def extraction_candidate_progress(process, output_path):
+    first = extraction_candidate_cursor(process, output_path)
+    if first is None:
+        return None
+    started = time.monotonic()
+    time.sleep(1)
+    current = extraction_candidate_cursor(process, output_path)
+    elapsed = time.monotonic() - started
+    if current is None or current[0] != first[0] or current[1] <= first[1]:
+        return None
+    done, total = current[1], current[0][3]
+    delta = done - first[1]
+    return done, total, delta, elapsed * (total - done) / delta
+
+
 def live_271_extraction():
     path = EXTRACTION_271_STATE / "launch.json"
     if not path.is_file():
@@ -846,12 +883,22 @@ def live_271_extraction():
     cursor = archive_cursor_progress(process, scope["archive"]["identity"])
     if cursor is None:
         time.sleep(1)
-    cpu_delta = max(0, cpu_ticks() - start_ticks)
     done, total, advance = cursor or (None, None, 0)
+    candidate = extraction_candidate_progress(process, scope["output_path"]) if not advance else None
+    cpu_delta = max(0, cpu_ticks() - start_ticks)
     observed = datetime.now(UTC)
-    landing = projected_271_extraction_landing(process, scope, observed, done, total)
     if live_owner(launch) != process or (process / "cmdline").read_bytes() != command:
         return None
+    if candidate:
+        done, total, advance, remaining = candidate
+        landing = observed + timedelta(seconds=round(remaining), hours=8)
+        row = verification_lane(271, "Local archive verification", scope["last_slot"],
+                                done, total, advance, launch, observed, landing.isoformat())
+        row.update(epoch_progress={"replay": {"completed": 1, "total": 1}},
+                   eta_basis="Extrapolated from the current candidate reread, plus eight hours for remaining checks and delivery",
+                   attention=f"Candidate reread advanced {advance:,} bytes.")
+        return row
+    landing = projected_271_extraction_landing(process, scope, observed, done, total)
     row = verification_lane(271, "Archive extraction", scope["last_slot"], done, total,
                             advance or cpu_delta, launch, observed, None)
     row["epoch_progress"] = {"replay": {"completed": 1, "total": 1}}

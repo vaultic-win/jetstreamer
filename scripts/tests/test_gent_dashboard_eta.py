@@ -252,6 +252,30 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
             self.assertEqual(estimate(proc, scope, self.sample, 25, 100), self.sample + timedelta(hours=8, minutes=30))
             self.assertIsNone(estimate(proc, scope, self.sample, 1, 200))
 
+    def test_extraction_readback_counts_shared_candidate_once(self):
+        process = self.root / "proc"
+        descriptors = process / "fd"
+        info = process / "fdinfo"
+        descriptors.mkdir(parents=True)
+        info.mkdir()
+        candidate = self.root / ".tmpCandidate"
+        candidate.write_bytes(bytes(100))
+        for fd in ("6", "7"):
+            (descriptors / fd).symlink_to(candidate)
+            (info / fd).write_text("pos: 20\n")
+
+        def advance(_):
+            for fd in ("6", "7"):
+                (info / fd).write_text("pos: 40\n")
+
+        with patch.object(DASHBOARD.time, "sleep", side_effect=advance), patch.object(
+                DASHBOARD.time, "monotonic", side_effect=[100, 102]):
+            self.assertEqual(DASHBOARD.extraction_candidate_progress(process, self.root / "epoch-271.jet"),
+                             (40, 100, 20, 6))
+
+        (descriptors / "7").unlink()
+        self.assertIsNone(DASHBOARD.extraction_candidate_cursor(process, self.root / "epoch-271.jet"))
+
     def test_delivery_estimates_keep_completed_checks_visible_between_counters(self):
         lane = {"epoch": 258, "work": "Local PoH verification", "state": "Progressing",
                 "slot": 111_887_999, "verification_delta": 100,
