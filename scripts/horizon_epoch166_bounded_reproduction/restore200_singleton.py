@@ -8,9 +8,11 @@ import os
 from pathlib import Path
 import pwd
 import stat
+import sys
 import time
 from types import SimpleNamespace
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from restore169_predecessor import REPO, RUNTIME, git, need, quote, read, reference, restore_tool, save
 
 
