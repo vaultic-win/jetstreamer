@@ -1,6 +1,6 @@
 """Fund a held epoch 166 capture and release its exact invocation."""
 
-import argparse, fcntl, json, os, runpy, subprocess, sys, time
+import argparse, fcntl, json, os, runpy, stat, subprocess, sys, time
 from pathlib import Path
 from types import SimpleNamespace
 here = Path(__file__).resolve().parent
@@ -54,6 +54,11 @@ with Path("/run/horizon-epoch171-to136-g1.operation.lock").open("rb") as lock:
         sealed = cap.selected(provider, scope.member)
         route = SimpleNamespace(**runpy.run_path(sealed["path"]))
         evidence = route.generation()
+        if args.after_72029823:
+            scratch = (route.RUN / "scratch").lstat()
+            cap.need(stat.S_ISDIR(scratch.st_mode)
+                     and (scratch.st_uid, scratch.st_gid, stat.S_IMODE(scratch.st_mode)) == (1001, 1003, 0o700),
+                     "epoch 166 worker scratch must be created before startup")
         unit = route.manager(route.UNIT)
         if not unit["FragmentPath"]:
             assert route.drained(route.UNIT, unit)

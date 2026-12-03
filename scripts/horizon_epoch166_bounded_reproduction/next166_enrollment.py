@@ -444,10 +444,18 @@ def admission_inputs(pair, ready, head, fleet, pin, route):
     if vacancy and vacancy["phase"] == "drained":
         _, retry = prior.document(route.STATE / "RETRY_READY.json")
         archived = prior.read(retry["retired"])
-        need(retry["schema"] == "horizon-166-unreleased-capture-retry-v1"
+        unreleased = (retry["schema"] == "horizon-166-unreleased-capture-retry-v1"
+                      and retry["unreleased_gate_only"] and not archived["release_existed"]
+                      and vacancy["grant"] is None)
+        scratch_failure = (scope == AFTER_72029823
+                           and retry["schema"] == "horizon-166-released-scratch-start-retry-v1"
+                           and not retry["unreleased_gate_only"] and archived["release_existed"]
+                           and archived["barrier"] and vacancy["grant"] is not None
+                           and archived["receipts"][route.ADMISSION.name] == vacancy["grant"]
+                           and vacancy["terminal"]["code"] == "1" and vacancy["terminal"]["status"] == "1")
+        need((unreleased or scratch_failure)
              and retry["fleet"] == head and route.identity(retry["drained_projection"]) == route.identity(vacancy)
-             and retry["unreleased_gate_only"] and not archived["release_existed"]
-             and route.identity(archived["actor"]) == route.identity(vacancy) and vacancy["grant"] is None,
+             and route.identity(archived["actor"]) == route.identity(vacancy),
              "different retired successor attempt")
         vacancy = retry["vacancy"]
     unit = route.manager(route.UNIT)
