@@ -41,6 +41,11 @@ pub const ELEVENTH_SLOT: u64 = 98_971_814;
 #[cfg(feature = "epoch229-bank-98971814")]
 pub const ELEVENTH_WIRE: &[u8; 415] = include_bytes!("../../../../fixtures/epoch229-98971814-tx174.bin");
 
+#[cfg(feature = "epoch229-bank-98972164")]
+pub const TWELFTH_SLOT: u64 = 98_972_164;
+#[cfg(feature = "epoch229-bank-98972164")]
+pub const TWELFTH_WIRE: &[u8; 415] = include_bytes!("../../../../fixtures/epoch229-98972164-tx108.bin");
+
 pub const SIGNED_MESSAGES: &[(u64, &[u8], usize)] = &[
     (SLOT, WIRE, 3),
     (LATER_SLOT, LATER_WIRE, 3),
@@ -56,6 +61,8 @@ pub const SIGNED_MESSAGES: &[(u64, &[u8], usize)] = &[
     (TENTH_SLOT, TENTH_WIRE, 3),
     #[cfg(feature = "epoch229-bank-98971814")]
     (ELEVENTH_SLOT, ELEVENTH_WIRE, 3),
+    #[cfg(feature = "epoch229-bank-98972164")]
+    (TWELFTH_SLOT, TWELFTH_WIRE, 3),
 ];
 
 mod token {
