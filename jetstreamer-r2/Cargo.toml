@@ -14,6 +14,8 @@ keywords.workspace = true
 epoch185-offline-metadata-plan = []
 # Private executable limited to the exact lane-k retirement.
 epoch185-lanek-retirement = []
+# Private executable limited to epoch 170 status retirement and inspection.
+epoch170-status-retirement = []
 
 [[bin]]
 name = "jetstreamer-epoch185-offline-metadata-plan"

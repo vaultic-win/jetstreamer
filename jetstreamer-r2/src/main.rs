@@ -3707,6 +3707,12 @@ async fn sync_epoch(client: &Client, r2: &R2Config, config: &Config, epoch: u64)
     Ok(())
 }
 
+#[cfg(all(
+    feature = "epoch185-lanek-retirement",
+    feature = "epoch170-status-retirement"
+))]
+compile_error!("select only one private retirement executable");
+
 #[cfg(feature = "epoch185-lanek-retirement")]
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
@@ -3716,6 +3722,9 @@ async fn main() -> Result<()> {
 #[cfg(not(feature = "epoch185-lanek-retirement"))]
 #[tokio::main]
 async fn main() -> Result<()> {
+    #[cfg(feature = "epoch170-status-retirement")]
+    status_fallback_ready::check_epoch170_status_args(&env::args().skip(1).collect::<Vec<_>>())?;
+
     if env::args().nth(1).as_deref() == Some("recover-reader205-finalization") {
         return recover_reader205::run().await;
     }
