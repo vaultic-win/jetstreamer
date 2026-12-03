@@ -4,11 +4,14 @@ use super::*;
 pub(super) const UNIT: &str = "foundation-231-99819190-private-overlap-v1.service";
 pub(super) const CPUS: &str = "48-49";
 pub(super) const EXCLUSIVE: &str = "48-49,112-113";
-pub(super) const MEMORY: u64 = 4 << 30;
+const MEMORY: u64 = 4 << 30;
 pub(super) const DISK: u64 = 16 << 20;
 pub(super) const FLAG: &str = "--verify231-99819190-overlap-quote";
 pub(super) const FOLLOWING_FLAG: &str = "--verify231-99826585-overlap-quote";
 pub(super) const FOLLOWING_UNIT: &str = "foundation-231-99826585-private-overlap-v1.service";
+pub(super) const THROUGH_FLAG: &str = "--verify231-99834333-overlap-quote";
+pub(super) const THROUGH_UNIT: &str = "foundation-231-99834333-private-overlap-v1.service";
+const THROUGH_STATE: &str = "/var/lib/jetstreamer/horizon231-hourly-99834333-overlap-production-v1";
 const STATE: &str = "/var/lib/jetstreamer/horizon231-hourly-99819190-overlap-production-v1";
 const FOLLOWING_STATE: &str =
     "/var/lib/jetstreamer/horizon231-hourly-99826585-overlap-production-v1";
@@ -77,6 +80,24 @@ const FOLLOWING: Producer = Producer {
     )),
     last: 99_826_585,
 };
+const THROUGH: Producer = Producer {
+    terminal: "/var/lib/jetstreamer/horizon231-hourly-99834333-runtime-v1/terminal.json",
+    producer: "horizon-qualify-checkpoint-continuation-231-99834333-v1.service",
+    invocation: "2261468b005e43d7919b5e48ea77e317",
+    watcher: "epoch231-hourly-99834333-terminal-v1.service",
+    guard: "horizon-231-hourly-99834333-protective-v1.service",
+    timer: "horizon-231-hourly-99834333-protective-v1.timer",
+    command: "compare-hourly231-99834333-overlap",
+    image: (
+        "/var/lib/jetstreamer/horizon231-99834333-overlap-build-v2/output/horizon266-overlap-compare",
+        "00c34e9e7f9c4920e593ecf52fc2966bdf6fbd5e8a5b7ae4473a24de7f4fe821",
+    ),
+    launch: Some((
+        "/var/lib/jetstreamer/horizon231-hourly-99834333-runtime-v1/cadence-registration.json",
+        "7b93e05c6844cf7ececb362b4cb547659757f18f1b8503c49e2daa1543176886",
+    )),
+    last: 99_834_333,
+};
 const SOURCE_QUALIFICATION: (&str, &str) = (
     "/var/lib/jetstreamer/horizon231-hourly-99819190-overlap-source-v2/source-qualification.json",
     "cbc08097d42e2c464dd3d44cb5590cded3ae7f00fe19e297a9a0301ea671c963",
@@ -86,11 +107,17 @@ const FOLLOWING_SOURCE: (&str, &str) = (
     "5ca9e7021704afe03d62a6d768ea5b6c7f7a125311e73ef376052a54e6cd519e",
 );
 
+const THROUGH_SOURCE: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon231-hourly-99826585-overlap-production-v1/completion.json",
+    "ebe4998e0977bba769ca79c44291cc210a0013f8173c2272a245daae16e493f3",
+);
+
 struct Comparison {
     unit: &'static str,
     state: &'static str,
     checkpoint: &'static str,
     overlap_last: u64,
+    memory: u64,
     source: (&'static str, &'static str),
 }
 
@@ -107,6 +134,7 @@ fn comparison(unit: &str) -> Result<Comparison> {
             state: STATE,
             checkpoint: "99819190",
             overlap_last: 99_811_168,
+            memory: MEMORY,
             source: SOURCE_QUALIFICATION,
         }),
         FOLLOWING_UNIT => Ok(Comparison {
@@ -114,14 +142,23 @@ fn comparison(unit: &str) -> Result<Comparison> {
             state: FOLLOWING_STATE,
             checkpoint: "99826585",
             overlap_last: 99_819_190,
+            memory: MEMORY,
             source: FOLLOWING_SOURCE,
+        }),
+        THROUGH_UNIT => Ok(Comparison {
+            unit: THROUGH_UNIT,
+            state: THROUGH_STATE,
+            checkpoint: "99834333",
+            overlap_last: FOLLOWING.last,
+            memory: 8 << 30,
+            source: THROUGH_SOURCE,
         }),
         _ => bail!("unknown epoch 231 overlap unit {unit}"),
     }
 }
 
 fn producer_for_terminal(path: &Path) -> Result<&'static Producer> {
-    [&ORIGINAL, &RETRY, &FOLLOWING]
+    [&ORIGINAL, &RETRY, &FOLLOWING, &THROUGH]
         .into_iter()
         .find(|route| path == Path::new(route.terminal))
         .context("foreign epoch 231 terminal")
@@ -182,12 +219,11 @@ fn drained(n: &mut Native, route: &Producer) -> Result<Bound> {
 
 pub(super) fn prepare(n: &mut Native, unit: &str) -> Result<Value> {
     let comparison = comparison(unit)?;
-    let route = if unit == FOLLOWING_UNIT {
-        &FOLLOWING
-    } else if Path::new(RETRY_LAUNCH.0).try_exists()? {
-        &RETRY
-    } else {
-        &ORIGINAL
+    let route = match unit {
+        THROUGH_UNIT => &THROUGH,
+        FOLLOWING_UNIT => &FOLLOWING,
+        _ if Path::new(RETRY_LAUNCH.0).try_exists()? => &RETRY,
+        _ => &ORIGINAL,
     };
     let terminal = drained(n, route)?;
     let argv = checked_argv(route, &terminal)?;
@@ -200,7 +236,7 @@ pub(super) fn prepare(n: &mut Native, unit: &str) -> Result<Value> {
         "unit": unit, "binary": image, "terminal": terminal, "source_qualification": source,
         "roster_schema": comparison.schema("roster"),
         "argv": argv,
-        "cpus": CPUS, "exclusive_cpus": EXCLUSIVE, "memory_bytes": MEMORY, "disk_bytes": DISK,
+        "cpus": CPUS, "exclusive_cpus": EXCLUSIVE, "memory_bytes": comparison.memory, "disk_bytes": DISK,
         "first_slot": first, "last_slot": comparison.overlap_last, "positions": comparison.overlap_last - first + 1,
         "publication_authorized": false,
     }))
@@ -232,7 +268,7 @@ fn check_sample_lineage(row: &Value, terminal: &Value, exit: &Value) -> Result<(
 
 pub(super) fn drained_sample(n: &mut Native, row: &Value) -> Result<Value> {
     let unit = text(&row["producer"], "Id")?;
-    let route = [&ORIGINAL, &RETRY, &FOLLOWING]
+    let route = [&ORIGINAL, &RETRY, &FOLLOWING, &THROUGH]
         .into_iter()
         .find(|route| route.producer == unit)
         .context("foreign sampled epoch 231 producer")?;
@@ -275,6 +311,18 @@ mod tests {
     }
 
     #[test]
+    fn through_comparison_binds_the_admitted_successor_and_prior_coverage() {
+        let overlap = comparison(THROUGH_UNIT).unwrap();
+        let route = producer_for_terminal(Path::new(THROUGH.terminal)).unwrap();
+        assert_eq!(route.last, overlap.checkpoint.parse::<u64>().unwrap());
+        assert_eq!(overlap.overlap_last, FOLLOWING.last);
+        assert_eq!(overlap.overlap_last - 99_803_090 + 1, 23_496);
+        assert_eq!(overlap.memory, 8 << 30);
+        assert_eq!(comparison(FOLLOWING_UNIT).unwrap().memory, 4 << 30);
+        assert_eq!(overlap.source, THROUGH_SOURCE);
+    }
+
+    #[test]
     fn following_comparison_extends_through_the_previous_terminal() {
         let comparison = comparison(FOLLOWING_UNIT).unwrap();
         assert_eq!(comparison.overlap_last, RETRY.last);
@@ -290,7 +338,7 @@ pub(super) fn active(n: &mut Native, unit: &str) -> Result<AuxiliaryOwner> {
     let comparison = comparison(unit)?;
     let owner = n.show_fields(unit, &format!("{OWNER_FIELDS},LimitFSIZE,PrivateNetwork"))?;
     let iid = text(&owner, "InvocationID")?;
-    let memory = live::finite_owner(&owner, unit, iid, MEMORY)?;
+    let memory = live::finite_owner(&owner, unit, iid, comparison.memory)?;
     let root = Path::new(comparison.state);
     let launch_path = root.join("launch.json");
     trusted_parents(&launch_path)?;
@@ -308,7 +356,7 @@ pub(super) fn active(n: &mut Native, unit: &str) -> Result<AuxiliaryOwner> {
     let route = producer_for_terminal(&terminal.path)?;
     let argv = checked_argv(route, &terminal)?;
     ensure!(
-        (route.producer == FOLLOWING.producer) == (unit == FOLLOWING_UNIT)
+        comparison.checkpoint.parse::<u64>()? == route.last
             && image == Bound::new(route.image.0, route.image.1)
             && source == Bound::new(comparison.source.0, comparison.source.1),
         "foreign epoch 231 overlap executable, terminal, or source qualification"
@@ -322,12 +370,12 @@ pub(super) fn active(n: &mut Native, unit: &str) -> Result<AuxiliaryOwner> {
             && registration["publication_authorized"] == false
             && admitted["schema"] == comparison.schema("admission")
             && admitted["unit"] == unit
-            && admitted["memory_bytes"] == MEMORY
+            && admitted["memory_bytes"] == comparison.memory
             && admitted["disk_bytes"] == DISK
             && admitted["publication_authorized"] == false
             && fit["schema"] == comparison.schema("roster")
             && capacity["fits"] == true
-            && capacity["candidate_total_memory_bytes"] == MEMORY
+            && capacity["candidate_total_memory_bytes"] == comparison.memory
             && capacity["candidate_disk_bytes"] == DISK
             && scope["unit"] == comparison.unit
             && scope["cpus"] == CPUS

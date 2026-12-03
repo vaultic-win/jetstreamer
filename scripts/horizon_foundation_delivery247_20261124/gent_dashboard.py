@@ -62,6 +62,8 @@ VERIFY_231_RETRY_TERMINAL = Path("/var/lib/jetstreamer/horizon231-hourly-9981919
 VERIFY_231_UNIT = "foundation-231-99819190-private-overlap-v1.service"
 VERIFY_231_FOLLOWING_TERMINAL = Path("/var/lib/jetstreamer/horizon231-hourly-99826585-runtime-v1/terminal.json")
 VERIFY_231_FOLLOWING_STATE = Path("/var/lib/jetstreamer/horizon231-hourly-99826585-overlap-production-v1")
+VERIFY_231_THROUGH_TERMINAL = Path("/var/lib/jetstreamer/horizon231-hourly-99834333-runtime-v1/terminal.json")
+VERIFY_231_THROUGH_STATE = Path("/var/lib/jetstreamer/horizon231-hourly-99834333-overlap-production-v1")
 RETAINED_263_STATE = Path("/var/lib/jetstreamer/horizon263-retained-reader-recovery-v3")
 RETAINED_263_UNIT = "horizon-upload-263-retained-reader-v3.service"
 RETAINED_271_LAUNCH = Path("/run/horizon-foundation-271-266-recovery-build-v2/publication-launch.json")
@@ -1483,16 +1485,21 @@ def direct_overlap_progress(launch, process, argv, archives):
 
 
 def checkpoint_231_verification(eta, replay_owner=None):
-    following = VERIFY_231_FOLLOWING_TERMINAL.is_file()
-    if following:
+    retained = True
+    if VERIFY_231_THROUGH_TERMINAL.is_file():
+        terminal_path, state = VERIFY_231_THROUGH_TERMINAL, VERIFY_231_THROUGH_STATE
+        replay_slot, positions, expected_seconds = 99_834_333, 23_496, 1350
+        unit = "foundation-231-99834333-private-overlap-v1.service"
+    elif VERIFY_231_FOLLOWING_TERMINAL.is_file():
         terminal_path = VERIFY_231_FOLLOWING_TERMINAL
         state = VERIFY_231_FOLLOWING_STATE
-        replay_slot, positions = 99_826_585, 16_101
+        replay_slot, positions, expected_seconds = 99_826_585, 16_101, 1800
         unit = "foundation-231-99826585-private-overlap-v1.service"
     else:
         terminal_path = VERIFY_231_RETRY_TERMINAL if VERIFY_231_RETRY_TERMINAL.is_file() else VERIFY_231_TERMINAL
         state = VERIFY_231_STATE
-        replay_slot, positions = 99_819_190, 8_079
+        replay_slot, positions, expected_seconds = 99_819_190, 8_079, 900
+        retained = False
         unit = VERIFY_231_UNIT
     if not terminal_path.is_file():
         return None
@@ -1553,12 +1560,12 @@ def checkpoint_231_verification(eta, replay_owner=None):
             or scope["positions"] != positions or scope["publication_authorized"] is not False):
         return pending
     source = bound(scope["source_qualification"])["result"]
-    previous_archive = bound(source)["successor_archive"] if following else source["archive"]
+    previous_archive = bound(source)["successor_archive"] if retained else source["archive"]
     archives = (previous_archive, terminal["private_output"]["archive"])
     started = run_start(launch["owner"])
     if started is not None:
         pending.update(phase_started_at=started.isoformat(),
-                       phase_expected_seconds=1800 if following else 900)
+                       phase_expected_seconds=expected_seconds)
     try:
         progress = direct_overlap_progress(launch, process, scope["argv"], archives)
     except FileNotFoundError:
@@ -1569,7 +1576,7 @@ def checkpoint_231_verification(eta, replay_owner=None):
     row = verification_lane(231, work, replay_slot, done, total, advance or cpu_delta,
                             launch, datetime.now(UTC), eta)
     row.update(overlap_positions=scope["positions"], phase_started_at=row.get("started_at"),
-               phase_expected_seconds=1800 if following else 900)
+               phase_expected_seconds=expected_seconds)
     if advance:
         row.update(verification_delta_unit="read_bytes", attention=f"Archive read cursors advanced {advance:,} bytes.")
     elif cpu_delta:

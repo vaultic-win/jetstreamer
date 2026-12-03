@@ -39,6 +39,8 @@ class Overlap:
     checkpoint: int
     last_shared: int
     source: Path
+    memory: int = MEMORY
+    runtime_seconds: int = 1800
 
     @property
     def state(self):
@@ -67,6 +69,19 @@ FOLLOWING_LAUNCH = {
 }
 
 
+THROUGH = Overlap(99_834_333, 99_826_585, FOLLOWING.state / "completion.json", 8 << 30, 3000)
+THROUGH_RUNTIME = BASE / "horizon231-hourly-99834333-runtime-v1"
+THROUGH_IMAGE = BASE / "horizon231-99834333-overlap-build-v2/output/horizon266-overlap-compare"
+THROUGH_LAUNCH = {
+    "path": str(THROUGH_RUNTIME / "cadence-registration.json"),
+    "sha256": "7b93e05c6844cf7ececb362b4cb547659757f18f1b8503c49e2daa1543176886",
+}
+RETAINED_WINDOWS = {
+    FOLLOWING: (EXTENSION, FOLLOWING_RUNTIME, FOLLOWING_IMAGE, FOLLOWING_LAUNCH, "compare-hourly231-following-overlap"),
+    THROUGH: (FOLLOWING, THROUGH_RUNTIME, THROUGH_IMAGE, THROUGH_LAUNCH, "compare-hourly231-99834333-overlap"),
+}
+
+
 def checked_scope(reference, route=EXTENSION):
     fit = bound(reference)
     scope = fit[SCOPE]
@@ -74,7 +89,7 @@ def checked_scope(reference, route=EXTENSION):
     assert fit["schema"] == route.schema("roster") and fit["epoch"] == 231
     assert fit["admission_issued"] is False and fit["publication_authorized"] is False
     assert capacity["fits"] is True and capacity["cpus"] == "48 49"
-    assert capacity["candidate_total_memory_bytes"] == scope["memory_bytes"] == MEMORY
+    assert capacity["candidate_total_memory_bytes"] == scope["memory_bytes"] == route.memory
     assert capacity["candidate_disk_bytes"] == scope["disk_bytes"] == DISK
     assert scope["cpus"] == CPUS and scope["exclusive_cpus"] == "48-49,112-113" and scope["unit"] == route.unit
     assert scope["publication_authorized"] is False
@@ -83,11 +98,11 @@ def checked_scope(reference, route=EXTENSION):
     terminal_sha = scope["terminal"]["sha256"]
     retry = scope["terminal"]["path"] == str(RETRY_STATE / "terminal.json")
     launch = None
-    if route == FOLLOWING:
-        terminal = FOLLOWING_RUNTIME / "terminal.json"
-        image = FOLLOWING_IMAGE
-        launch = FOLLOWING_LAUNCH
-        argv = [str(image), "compare-hourly231-following-overlap", terminal_sha, launch["sha256"]]
+    retained = RETAINED_WINDOWS.get(route)
+    if retained:
+        _, runtime, image, launch, command = retained
+        terminal = runtime / "terminal.json"
+        argv = [str(image), command, terminal_sha, launch["sha256"]]
     elif retry:
         launch = RETRY_LAUNCH
         terminal = RETRY_STATE / "terminal.json"
@@ -99,12 +114,13 @@ def checked_scope(reference, route=EXTENSION):
     assert scope["binary"] == binding(image) and scope["terminal"] == binding(terminal)
     assert scope["argv"] == argv
     source = bound(scope["source_qualification"])
-    if route == FOLLOWING:
-        assert source["schema"] == EXTENSION.schema("completion") and source["compared_slots"] == EXTENSION.span[2]
+    if retained:
+        earlier = retained[0]
+        assert source["schema"] == earlier.schema("completion") and source["compared_slots"] == earlier.span[2]
         assert source["publication_authorized"] is False
         result = bound(source["result"])
         prior_terminal = result["successor"]
-        assert result["last"] == EXTENSION.last_shared and result["publication_authorized"] is False
+        assert result["last"] == earlier.last_shared and result["publication_authorized"] is False
         prior_archive = result["successor_archive"]
     else:
         prior_terminal = source["result"]["terminal"]
@@ -151,7 +167,7 @@ def launch(reference, route=EXTENSION):
         fit, scope, _, prior, current = checked_scope(reference, route)
         admission = dict(
             schema=route.schema("admission"), roster=reference,
-            unit=unit, memory_bytes=MEMORY, disk_bytes=DISK, binary=scope["binary"],
+            unit=unit, memory_bytes=route.memory, disk_bytes=DISK, binary=scope["binary"],
             terminal=scope["terminal"], source_qualification=scope["source_qualification"],
             publication_authorized=False,
         )
@@ -167,12 +183,12 @@ def launch(reference, route=EXTENSION):
             record(state, "admission.json", admission)
             settings = [
                 "Type=exec", "User=root", "UMask=0077", "Restart=no", "KillMode=control-group",
-                f"MemoryMax={MEMORY}", "MemorySwapMax=0", f"AllowedCPUs={CPUS}", f"CPUAffinity={CPUS}",
-                "CPUQuota=200%", "TasksMax=64", "LimitFSIZE=8M", "RuntimeMaxSec=1800", "TimeoutStopSec=30",
+                f"MemoryMax={route.memory}", "MemorySwapMax=0", f"AllowedCPUs={CPUS}", f"CPUAffinity={CPUS}",
+                "CPUQuota=200%", "TasksMax=64", "LimitFSIZE=8M", f"RuntimeMaxSec={route.runtime_seconds}", "TimeoutStopSec=30",
                 "NoNewPrivileges=yes", "ProtectControlGroups=yes", "ProtectSystem=strict",
                 "ProtectHome=read-only", "PrivateNetwork=yes", "PrivateTmp=yes",
                 "CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_FOWNER", f"ReadWritePaths={state}",
-                f"StandardOutput=append:{state / ('compare.log' if route == FOLLOWING else 'result.json')}",
+                f"StandardOutput=append:{state / ('compare.log' if route in RETAINED_WINDOWS else 'result.json')}",
                 f"OnSuccess={finish_unit}",
             ]
             for assets in (prior, current):
@@ -191,7 +207,7 @@ def launch(reference, route=EXTENSION):
                 break
             assert time.monotonic() < deadline, "Epoch 231 overlap process identity was not observed"
             time.sleep(0.2)
-        assert owner["AllowedCPUs"] == CPUS and owner["MemoryMax"] == str(MEMORY) and owner["MemorySwapMax"] == "0"
+        assert owner["AllowedCPUs"] == CPUS and owner["MemoryMax"] == str(route.memory) and owner["MemorySwapMax"] == "0"
         assert re.fullmatch("[0-9a-f]{32}", owner["InvocationID"])
         started = ticks(pid)
         assert (proc / "cmdline").read_bytes() == b"\0".join(map(os.fsencode, scope["argv"])) + b"\0"
@@ -246,7 +262,7 @@ def finish(route=EXTENSION):
     ))
     assert exit_receipt["MESSAGE"] == f"{unit}: Deactivated successfully."
     result_path = state / "result.json"
-    if route == FOLLOWING:
+    if route in RETAINED_WINDOWS:
         stdout = (state / "compare.log").read_text()
         start = stdout.rfind("\n{")
         result = json.loads(stdout[start + 1:])
@@ -259,7 +275,7 @@ def finish(route=EXTENSION):
     assert result["successor_invocation"] == bound(scope["terminal"])["invocation_id"]
     assert result["publication_authorized"] is False
     assert re.fullmatch("[0-9a-f]{64}", result["normalized_sha256"])
-    if route == FOLLOWING:
+    if route in RETAINED_WINDOWS:
         result_ref = record(state, "result.json", result)
     else:
         with result_path.open("rb") as stream:
@@ -281,11 +297,14 @@ if __name__ == "__main__":
         outcome = finish()
     elif sys.argv[1:] == ["--finish-following"]:
         outcome = finish(FOLLOWING)
-    elif len(sys.argv) == 4 and sys.argv[1] == "--dispatch-following":
+    elif sys.argv[1:] == ["--finish-through"]:
+        outcome = finish(THROUGH)
+    elif len(sys.argv) == 4 and sys.argv[1] in ("--dispatch-following", "--dispatch-through"):
         image, digest = sys.argv[2:]
         assert Path(image).resolve(strict=True) == Path(image)
         assert re.fullmatch("[0-9a-f]{64}", digest)
-        outcome = dispatch(Path(image), digest, FOLLOWING)
+        route = THROUGH if sys.argv[1] == "--dispatch-through" else FOLLOWING
+        outcome = dispatch(Path(image), digest, route)
     elif sys.argv[1:] == ["--dispatch"]:
         outcome = dispatch()
     elif len(sys.argv) == 3 and sys.argv[1] == "--dispatch-retry":

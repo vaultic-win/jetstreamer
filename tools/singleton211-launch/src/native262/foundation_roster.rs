@@ -2710,11 +2710,11 @@ fn measure(
         .contains(overlap_266_unit)
         .then(|| window266_next::active_extension_overlap(n, overlap_266_unit))
         .transpose()?;
-    let old_overlap_231 = before.contains(overlap231::UNIT);
-    let new_overlap_231 = before.contains(overlap231::FOLLOWING_UNIT);
-    ensure!(!(old_overlap_231 && new_overlap_231), "epoch 231 comparisons overlap");
-    let overlap_231_unit = if new_overlap_231 { overlap231::FOLLOWING_UNIT } else { overlap231::UNIT };
-    let active_overlap_231 = (old_overlap_231 || new_overlap_231)
+    let mut overlap_231_units = [overlap231::UNIT, overlap231::FOLLOWING_UNIT, overlap231::THROUGH_UNIT]
+        .into_iter().filter(|unit| before.contains(*unit));
+    let overlap_231_unit = overlap_231_units.next().unwrap_or(overlap231::UNIT);
+    ensure!(overlap_231_units.next().is_none(), "epoch 231 comparisons overlap");
+    let active_overlap_231 = before.contains(overlap_231_unit)
         .then(|| overlap231::active(n, overlap_231_unit))
         .transpose()?;
     let active_overlap_229 = before
@@ -4127,7 +4127,7 @@ fn measure(
     )?;
     let (candidate_disk, candidate) = match &quote {
         Some(Quote::Census) => (0, 0),
-        Some(Quote::Verify231(_)) => (overlap231::DISK, overlap231::MEMORY),
+        Some(Quote::Verify231(scope)) => (overlap231::DISK, num(scope, "memory_bytes")?),
         Some(Quote::Demotion229(route, _)) => (route.disk(), route.memory()),
         Some(Quote::Checkpoint227(route, _)) => (route.disk(), checkpoint227::MEMORY),
         Some(Quote::Split227(_)) => (
@@ -5390,7 +5390,7 @@ pub fn run() -> Result<()> {
         Some(flag) if flag == delivery271::FLAG || flag == delivery271::START => None,
         Some(flag) if flag == holding266::FLAG => None,
         Some(flag) if flag.to_str().and_then(checkpoint227::by_flag).is_some() => None,
-        Some(flag) if flag == CENSUS_FLAG || flag == overlap229::DISPATCH || flag == overlap229::FINISH || flag == overlap231::FLAG || flag == overlap231::FOLLOWING_FLAG || flag == verification227::DISPATCH || retained_verification.is_some() || flag == verification227::PENDING => None,
+        Some(flag) if flag == CENSUS_FLAG || flag == overlap229::DISPATCH || flag == overlap229::FINISH || flag == overlap231::FLAG || flag == overlap231::FOLLOWING_FLAG || flag == overlap231::THROUGH_FLAG || flag == verification227::DISPATCH || retained_verification.is_some() || flag == verification227::PENDING => None,
         Some(flag)
             if matches!(
                 flag.to_str(),
@@ -5746,6 +5746,8 @@ pub fn run() -> Result<()> {
         Some(flag) if flag == overlap231::FLAG => overlap231::prepare(&mut native, overlap231::UNIT)
             .and_then(|scope| measure(&mut native, None, Some(Quote::Verify231(scope)))),
         Some(flag) if flag == overlap231::FOLLOWING_FLAG => overlap231::prepare(&mut native, overlap231::FOLLOWING_UNIT)
+            .and_then(|scope| measure(&mut native, None, Some(Quote::Verify231(scope)))),
+        Some(flag) if flag == overlap231::THROUGH_FLAG => overlap231::prepare(&mut native, overlap231::THROUGH_UNIT)
             .and_then(|scope| measure(&mut native, None, Some(Quote::Verify231(scope)))),
         Some(flag) if flag == "--full-replay-quote" => full_replay_quote()
             .and_then(|quote| measure(&mut native, None, Some(Quote::FullReplay(quote)))),

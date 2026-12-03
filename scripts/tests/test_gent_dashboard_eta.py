@@ -27,6 +27,7 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.enterContext(patch.object(DASHBOARD, "VERIFY_227_NEXT_STATE", self.root / "verify227-next"))
         self.enterContext(patch.object(DASHBOARD, "VERIFY_231_RETRY_TERMINAL", self.root / "missing-retry-terminal.json"))
         self.enterContext(patch.object(DASHBOARD, "VERIFY_231_FOLLOWING_TERMINAL", self.root / "missing-following-terminal.json"))
+        self.enterContext(patch.object(DASHBOARD, "VERIFY_231_THROUGH_TERMINAL", self.root / "missing-through-terminal.json"))
         self.enterContext(patch.object(DASHBOARD, "VERIFY_229_RETAINED_TERMINAL", self.root / "retained-terminal.json"))
         timestamp = "2026-11-30T15:17:11Z"
         self.sample = DASHBOARD.datetime.fromisoformat(timestamp)
@@ -430,18 +431,20 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
             with patch.object(DASHBOARD, "live_owner", return_value=None):
                 self.assertEqual(DASHBOARD.checkpoint_231_verification(None)["state"], "Stalled")
 
-    def test_epoch231_following_terminal_keeps_the_new_overlap_estimate(self):
-        terminal = self.seal("following.json", {
-            "schema": "foundation-epoch231-hourly-terminal-v1", "epoch": 231,
-            "guard_drained": True, "publication_authorized": False, "failure": None,
-            "private_output": {"terminal_checkpoint": {"slot": 99_826_585}},
-        })
-        with (patch.object(DASHBOARD, "VERIFY_231_FOLLOWING_TERMINAL", Path(terminal["path"])),
-              patch.object(DASHBOARD, "VERIFY_231_FOLLOWING_STATE", self.root / "following")):
-            row = DASHBOARD.checkpoint_231_verification(None)
-        self.assertEqual((row["slot"], row["overlap_positions"]), (99_826_585, 16_101))
-        self.assertFalse(row["executing_replay"])
-        self.assertGreater(RENDERER.lane_eta(row, self.sample)[0], self.sample)
+    def test_epoch231_latest_terminal_keeps_the_new_overlap_estimate(self):
+        for route, slot, positions in (("FOLLOWING", 99_826_585, 16_101), ("THROUGH", 99_834_333, 23_496)):
+            with self.subTest(route=route):
+                terminal = self.seal(f"{route}.json", {
+                    "schema": "foundation-epoch231-hourly-terminal-v1", "epoch": 231,
+                    "guard_drained": True, "publication_authorized": False, "failure": None,
+                    "private_output": {"terminal_checkpoint": {"slot": slot}},
+                })
+                with (patch.object(DASHBOARD, f"VERIFY_231_{route}_TERMINAL", Path(terminal["path"])),
+                      patch.object(DASHBOARD, f"VERIFY_231_{route}_STATE", self.root / route)):
+                    row = DASHBOARD.checkpoint_231_verification(None)
+                self.assertEqual((row["slot"], row["overlap_positions"]), (slot, positions))
+                self.assertFalse(row["executing_replay"])
+                self.assertGreater(RENDERER.lane_eta(row, self.sample)[0], self.sample)
 
     def test_epoch231_overlap_sums_two_current_cursors_and_refuses_a_replaced_process(self):
         process = self.root / "process231"
