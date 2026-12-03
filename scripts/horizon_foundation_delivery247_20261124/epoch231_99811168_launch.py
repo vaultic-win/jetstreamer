@@ -1,6 +1,6 @@
 """Adapt the existing guarded startup to Foundation's sealed epoch 231 scope."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import fcntl
 from hashlib import file_digest
 import os
@@ -19,6 +19,7 @@ from epoch230_checkpoint_continuation_launch import activate_guarded, git, inven
 from epoch288_shrink_debt_comparison import load_existing
 import epoch231_99811168_cadence as cadence
 import epoch231_99819190_cadence as extension
+import epoch231_99819190_retry_cadence as retry
 
 STATE, UNIT, ROOT = cadence.STATE, cadence.UNIT, cadence.ROOT
 GUARD = "horizon-231-hourly-99811168-protective-v1.service"
@@ -56,6 +57,7 @@ class HourlyRoute:
     terminal: dict
     terminal_acceptance: dict
     terminal_command: str
+    terminal_tests: int = 56
 
 
 FIRST = HourlyRoute(SCOPE, ROOT, "--hourly231-99811168-quote", WATCHER,
@@ -70,6 +72,17 @@ TAIL = HourlyRoute(
     {"path": str(BASE / "horizon231-hourly-99819190-terminal-assets-v1/acceptance.json"),
      "sha256": "4efc5d053539f0dbef6db9169c9feb688ce49d671510cffedeea17710d066fd9"},
     "monitor-hourly231-extension-terminal",
+)
+
+RETRY = HourlyRoute(
+    replace(TAIL.scope, state=retry.STATE, unit=retry.UNIT, guard=retry.GUARD,
+            profile_sha=retry.PROFILE_SHA, preflight_sha=retry.PREFLIGHT_SHA, ram=144 << 30),
+    retry.ROOT, "--hourly231-99819190-retry-quote", "epoch231-hourly-99819190-terminal-v2.service",
+    {"path": str(BASE / "horizon231-99819190-retry-terminal-build-v1/output/horizon266-overlap-compare"),
+     "sha256": "3f265273583ab138212b67978d6ec0b2528c253eebccca7915b17f8d049f2195"},
+    {"path": str(retry.STATE / "terminal-qualification.json"),
+     "sha256": "b6cf2a8af820f60539f4cbad8c3bee58a6d87140ae5d7d307011e06eab81fc36"},
+    "monitor-hourly231-extension-retry-terminal", 57,
 )
 
 
@@ -121,7 +134,7 @@ def launch(kit, quote, remote, route=FIRST):
     monitor = ops.checked_image(route.terminal)
     terminal_qualification = ops.bound(route.terminal_acceptance)
     assert terminal_qualification["binary_sha256"] == route.terminal["sha256"]
-    assert terminal_qualification["absent_launch_refused"] and terminal_qualification["tests_passed"] == 56
+    assert terminal_qualification["absent_launch_refused"] and terminal_qualification["tests_passed"] == route.terminal_tests
     assert test["guard_drained"] and test["fixture_replay"] is False
     assert preflight["profile"] == scope.profile and preflight["production_admission"] is False
     node = ops.checked_image(profile["node"])
@@ -272,15 +285,24 @@ def running_owners():
 
 
 if __name__ == "__main__":
-    assert __debug__ and os.geteuid() == 0 and sys.argv[1:] in (["--run"], ["--run-extension"])
-    route = TAIL if sys.argv[1] == "--run-extension" else FIRST
+    routes = {"--run": FIRST, "--run-extension": TAIL, "--run-retry": RETRY}
+    assert __debug__ and os.geteuid() == 0 and len(sys.argv) == 2 and sys.argv[1] in routes
+    route = routes[sys.argv[1]]
     os.umask(0o077)
     kit = load_existing()
     assert os.environ["CODEX_THREAD_ID"] == kit.replay.THREAD
     for source in (Path(__file__), Path(current_fit.__code__.co_filename), Path(activate_guarded.__code__.co_filename)):
         assert source.read_bytes() == git("show", f"origin/account-updates:{SOURCE / source.name}")
-    installed = extension.checked_release() if route is TAIL else cadence.checked_release()
-    cycle = installed["cycle"] if route is TAIL else installed["successor_cycle"]
+    if route is RETRY:
+        installed = retry.checked_release()
+        old_timer = TAIL.scope.guard.removesuffix(".service") + ".timer"
+        for unit in (TAIL.scope.unit, TAIL.scope.guard, TAIL.watcher, old_timer):
+            assert kit.ops.props(unit, ["ActiveState", "Job"]) == {"ActiveState": "inactive", "Job": ""}
+    elif route is TAIL:
+        installed = extension.checked_release()
+    else:
+        installed = cadence.checked_release()
+    cycle = installed["successor_cycle" if route is FIRST else "cycle"]
     assert f"argv[]=/usr/bin/python3 -B {cycle['path']} run ;" in kit.ops.props(
         "foundation-publication-cadence-v222.service", ["ExecStart"])["ExecStart"]
     with kit.partition.take():
