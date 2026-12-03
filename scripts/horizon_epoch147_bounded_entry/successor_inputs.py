@@ -76,7 +76,7 @@ def decode_base58(encoded):
     return bytes(zeroes) + value.to_bytes((value.bit_length() + 7) // 8, "big")
 
 
-def signed_vote(reference, slot):
+def signed_vote(reference, slot, *, signers=1):
     ref = read(reference)
     block, tx, prior = (read(ref[key]) for key in ("block", "finalized_transaction", "native_decode"))
     encoded, encoding = tx["transaction"]
@@ -89,14 +89,16 @@ def signed_vote(reference, slot):
                                                 "--output", "json"], text=True, timeout=10))
     tx = native["transaction"]
     msg = tx["message"]
-    need(native == prior and native["sigverifyStatus"] == ["pass"]
-         and tx["signatures"] == [ref["vote_signature"]] and msg["header"]["numRequiredSignatures"] == 1
+    need(native == prior and native["sigverifyStatus"] == ["pass"] * signers
+         and len(tx["signatures"]) == msg["header"]["numRequiredSignatures"] == signers
+         and tx["signatures"][:1] == [ref["vote_signature"]]
          and msg["recentBlockhash"] == ref["last_blockhash"], f"different signed vote envelope at {slot}")
     instruction, = msg["instructions"]
     data = decode_base58(instruction["data"])
     tag, count = struct.unpack_from("<IQ", data)
     need(tag == 2 and 0 < count <= 32 and len(data) >= 44 + 8 * count
-         and instruction["accounts"][-1] == 0 and msg["accountKeys"][instruction["programIdIndex"]] == VOTE_PROGRAM,
+         and instruction["accounts"][-1] == signers - 1
+         and msg["accountKeys"][instruction["programIdIndex"]] == VOTE_PROGRAM,
          f"different signed Vote instruction at {slot}")
     end = 12 + 8 * count
     last_vote, = struct.unpack_from("<Q", data, end - 8)

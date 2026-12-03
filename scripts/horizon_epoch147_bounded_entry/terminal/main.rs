@@ -17,21 +17,32 @@ use std::{
 #[cfg(not(any(
     feature = "second-hourly",
     feature = "third-hourly",
-    feature = "fourth-hourly"
+    feature = "fourth-hourly",
+    feature = "fifth-hourly"
 )))]
 #[path = "first_hourly.rs"]
 mod scope;
 #[cfg(all(
     feature = "second-hourly",
-    not(any(feature = "third-hourly", feature = "fourth-hourly"))
+    not(any(
+        feature = "third-hourly",
+        feature = "fourth-hourly",
+        feature = "fifth-hourly"
+    ))
 ))]
 #[path = "second_hourly.rs"]
 mod scope;
-#[cfg(all(feature = "third-hourly", not(feature = "fourth-hourly")))]
+#[cfg(all(
+    feature = "third-hourly",
+    not(any(feature = "fourth-hourly", feature = "fifth-hourly"))
+))]
 #[path = "third_hourly.rs"]
 mod scope;
-#[cfg(feature = "fourth-hourly")]
+#[cfg(all(feature = "fourth-hourly", not(feature = "fifth-hourly")))]
 #[path = "fourth_hourly.rs"]
+mod scope;
+#[cfg(feature = "fifth-hourly")]
+#[path = "fifth_hourly.rs"]
 mod scope;
 use scope::*;
 
@@ -404,7 +415,11 @@ fn manifest_path() -> PathBuf {
 
 fn terminal_path(base: &Path) -> PathBuf {
     base.join(
-        if cfg!(any(feature = "third-hourly", feature = "fourth-hourly")) {
+        if cfg!(any(
+            feature = "third-hourly",
+            feature = "fourth-hourly",
+            feature = "fifth-hourly"
+        )) {
             "NATIVE_PREFIX_TERMINAL.json"
         } else {
             "PREFIX_TERMINAL.json"
@@ -420,8 +435,11 @@ fn terminal(repo: &Path, base: &Path, event: &Value) -> Result<Value> {
         read_root_json(&path)?
     } else {
         let collected = base.join("PREFIX_TERMINAL.json");
-        let record = if cfg!(any(feature = "third-hourly", feature = "fourth-hourly"))
-            && collected.is_file()
+        let record = if cfg!(any(
+            feature = "third-hourly",
+            feature = "fourth-hourly",
+            feature = "fifth-hourly"
+        )) && collected.is_file()
         {
             let record = read_root_json(&collected)?;
             ensure!(
@@ -610,7 +628,9 @@ fn read_prefix(repo: &Path, base: &Path, event: &Value, verifier: &Value) -> Res
         .arg("-IB")
         .arg(repo.join(SUBDIR).join("successor_intake.py"))
         .arg("prefix-quote");
-    if cfg!(feature = "fourth-hourly") {
+    if cfg!(feature = "fifth-hourly") {
+        command.arg("--sixth-hourly");
+    } else if cfg!(feature = "fourth-hourly") {
         command.arg("--fifth-hourly");
     } else if cfg!(feature = "third-hourly") {
         command.arg("--fourth-hourly");
