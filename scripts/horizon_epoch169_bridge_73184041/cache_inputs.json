@@ -8,8 +8,16 @@
     "deps/libjetstreamer_horizon-6d51867ea52d7899.rlib": "c6c14397f04ccaea4cd2a3727fbbd5e491a61b703b7ed718e7a85a0eaa1c2b02",
     "deps/liblencode-b1a1660fe17e54ed.rlib": "d1f592fe6bfd53189a72a7187e915136bafceab355b67e4fa51a3e4ec18511a5",
     "deps/liblibc-0fef13f1b4a918cc.rlib": "16290e6aad77957316686e93e15236bb68d2d55a20cc392380518c5c3da1ff6e",
+    "deps/librayon-a5a23f3d87346e7f.rlib": "3c3486b93a3ef2c5339bd51c6493c113bd0e0c552c96b8d06e8fc3db7f678a3a",
+    "deps/libserde-936b4bef66279d00.rlib": "a4e564deeb5bb723d3aa58eeb9fdfefeef9c59605c2b5bdaa579c02b154e36e9",
     "deps/libserde_json-f236bec74b923862.rlib": "436c92ac9cee8709c29adb72b949baaf10482c75b5d3ce2dc0a6c29212bb4aae",
+    "deps/libsha2-57f27505ce8ac37b.rlib": "a9e932de89fab9e2d446f92c6d350615a4c8eca7f5e6476f5b3dc95c76a85d9d",
     "deps/libsha2-6e7c844999ae3a4b.rlib": "9f64cddee079e81f2b683adc2687d7047a6c429b6a5b8ffd3273165072e5827a",
+    "deps/libsolana_entry-657c42531d33a828.rlib": "3a7618c5dd432d8c815938e9a19233961abde0850c486cd85df4ab579027867d",
+    "deps/libsolana_hash-d5b0d4a022fa5206.rlib": "5bcb887723ede2a1537a97c20b3edee8f3a116500c7ac01ee7a5da8e725e9a84",
+    "deps/libsolana_message-865ba21d0eae6455.rlib": "d99fe00e9172751b9b87f3671b392e7a59e4b344e77fb9dbc1c616d02ba5f97c",
+    "deps/libsolana_signature-3b67ae37d3d3a888.rlib": "1b218349cc07e2b1323740da1dbf364bc2ba9383b3ab4aa939ff8934f06cff1f",
+    "deps/libsolana_transaction-4c8f99938872633c.rlib": "7fa0b2d04dad815c955daf9a7078fecf226f08c317685d9f721586d3b1963371",
     "deps/libxxhash_rust-754a5e5c4b6988d5.rlib": "eaab1cb23db25035b614dd3f2d7579d34fb08d89aa564e47953fd6f9c4056481",
     "deps/libzstd-884ec5bb0303892c.rlib": "f73fa7adc2be215f992134d1201038ef9da6c2f6034b9df03a7454db28b22daf"
   },
@@ -46,6 +54,25 @@
         "sha2": "deps/libsha2-6e7c844999ae3a4b.rlib",
         "xxhash_rust": "deps/libxxhash_rust-754a5e5c4b6988d5.rlib",
         "zstd": "deps/libzstd-884ec5bb0303892c.rlib"
+      },
+      "native": [
+        "build/zstd-sys-962d2faea86c1c16/out/libzstd.a"
+      ]
+    },
+    "verify_retained_poh": {
+      "extern": {
+        "jetstreamer_horizon": "deps/libjetstreamer_horizon-6d51867ea52d7899.rlib",
+        "lencode": "deps/liblencode-b1a1660fe17e54ed.rlib",
+        "rayon": "deps/librayon-a5a23f3d87346e7f.rlib",
+        "serde": "deps/libserde-936b4bef66279d00.rlib",
+        "serde_json": "deps/libserde_json-f236bec74b923862.rlib",
+        "sha2": "deps/libsha2-6e7c844999ae3a4b.rlib",
+        "sha2_fast": "deps/libsha2-57f27505ce8ac37b.rlib",
+        "solana_entry": "deps/libsolana_entry-657c42531d33a828.rlib",
+        "solana_hash": "deps/libsolana_hash-d5b0d4a022fa5206.rlib",
+        "solana_message": "deps/libsolana_message-865ba21d0eae6455.rlib",
+        "solana_signature": "deps/libsolana_signature-3b67ae37d3d3a888.rlib",
+        "solana_transaction": "deps/libsolana_transaction-4c8f99938872633c.rlib"
       },
       "native": [
         "build/zstd-sys-962d2faea86c1c16/out/libzstd.a"

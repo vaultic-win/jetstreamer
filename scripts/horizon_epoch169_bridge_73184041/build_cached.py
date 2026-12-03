@@ -14,7 +14,8 @@ HERE = Path(__file__).resolve().parent.relative_to(ROOT)
 JOINT = Path("scripts/horizon_epoch168_joint_capacity_20261126_v1/joint-source-compare")
 BRANCH = "refs/remotes/origin/account-updates"
 TOOLCHAIN = "1.98.0"
-TARGETS = ("verify_left_prefix", "probe_bridge_bank", "inspect_retained_bridge")
+RETAINED = Path("tools/horizon266-dense-prefix/src/bin")
+TARGETS = ("verify_left_prefix", "probe_bridge_bank", "inspect_retained_bridge", "verify_retained_poh")
 SOURCE_FILES = (
     HERE / "build_cached.py",
     HERE / "cache_inputs.json",
@@ -47,9 +48,14 @@ def digest(path):
         return hashlib.file_digest(fd, "sha256").hexdigest()
 
 
-def source_binding(commit):
+def source_binding(commit, target):
     binding = {}
-    for path in SOURCE_FILES:
+    sources = SOURCE_FILES
+    if target == "verify_retained_poh":
+        sources += (RETAINED / "verify_retained_poh.rs", RETAINED / "verify_retained_buckets.rs",
+                    Path("jetstreamer-horizon/examples/verify_archive/poh.rs"),
+                    Path("historical-runtime/v1_0_8/worker/src/poh_backend.rs"))
+    for path in sources:
         command = ["git", "show", f"{commit}:{path}"]
         tracked = subprocess.check_output(command, cwd=ROOT)
         local = ROOT / path
@@ -80,11 +86,11 @@ def build(args):
     if not args.fixture:
         subprocess.run(["git", "merge-base", "--is-ancestor", commit, upstream],
                        cwd=ROOT, check=True)
-    source = source_binding(commit)
+    source = source_binding(commit, args.target)
     lock = json.loads((ROOT / HERE / "cache_inputs.json").read_bytes())
     require(lock["schema"] == "horizon-169-bridge-cache-inputs-v1", "unexpected cache lock")
     cache_scope = CACHE_SOURCE_PATHS
-    if args.target == "inspect_retained_bridge":
+    if args.target in ("inspect_retained_bridge", "verify_retained_poh"):
         # The two example sources are standalone binary inputs and are not linked by this inspector.
         cache_scope += (":(exclude)jetstreamer-horizon/examples/verify_archive.rs",
                         ":(exclude)jetstreamer-horizon/examples/verify_archive/poh.rs")
@@ -115,7 +121,8 @@ def build(args):
         command.extend(["-L", f"native={native}"])
     for name, relative in sorted(target["extern"].items()):
         command.extend(["--extern", f"{name}={cache / relative}"])
-    source_path = HERE / f"{args.target}.rs"
+    root = RETAINED if args.target == "verify_retained_poh" else HERE
+    source_path = root / f"{args.target}.rs"
     subprocess.run([*command, source_path, "-o", artifact], cwd=ROOT, check=True)
     artifacts = {artifact.name: digest(artifact)}
     if args.fixture:
@@ -126,7 +133,7 @@ def build(args):
         subprocess.run([fixtures, "--test-threads=1"], cwd=ROOT, env=fixture_env, check=True)
         artifacts[fixtures.name] = digest(fixtures)
 
-    require(source_binding(commit) == source, "source changed during compilation")
+    require(source_binding(commit, args.target) == source, "source changed during compilation")
     require(cache_binding(cache, cache_paths, lock) == cached,
             "cached artifacts changed during compilation")
     receipt = {
