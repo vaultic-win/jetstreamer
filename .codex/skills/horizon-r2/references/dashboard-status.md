@@ -111,6 +111,9 @@ from the same filesystem observation. Publish the document rendered from the ser
   Render these estimates even when a partial handoff or failure record omits the slot field.
   Give a forecast-only arrival a landing basis even when its accepted ETA is still current.
   When a phase starts before its first counter, estimate from that phase's start and scope.
+  For sequential archive comparison, use the current archive's identity-bound cursor and its
+  position in the ordered passes to estimate progress. Count comparable reads or measured
+  worker activity when assigning the badge. The read position estimates decoded coverage.
   Between phases, carry forward verified coverage and estimate the wait and remaining work.
   A projected percentage or landing time supplies no evidence of current advance. For stalled or
   repairing work, include the estimated wait or repair time and the phases still to run. Supply

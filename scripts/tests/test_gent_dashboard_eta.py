@@ -479,6 +479,29 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
             self.assertEqual(DASHBOARD.direct_overlap_progress({}, process, argv, archives), (575, 2000, 275, 8))
             self.assertIsNone(DASHBOARD.direct_overlap_progress({}, process, argv, archives))
 
+    def test_epoch266_second_archive_cursor_estimates_progress_without_crediting_a_jump(self):
+        process = self.root / "process266"
+        process.mkdir()
+        image = self.root / "verifier"
+        image.touch()
+        argv = [str(image), "compare-266-overlap"]
+        (process / "exe").symlink_to(image)
+        (process / "cmdline").write_bytes("\0".join(argv).encode() + b"\0")
+        archives = [{"identity": {"bytes": 1000}}, {"identity": {"bytes": 2000}}]
+        with patch.object(DASHBOARD, "process_cpu_ticks", side_effect=[0, 8, 8, 16]), \
+                patch.object(DASHBOARD.time, "sleep"), \
+                patch.object(DASHBOARD, "live_owner", return_value=process), \
+                patch.object(DASHBOARD, "overlap_cursor",
+                             side_effect=[500, None, None, 100, None, 100, None, 150]):
+            self.assertEqual(
+                DASHBOARD.direct_overlap_progress({}, process, argv, archives, sequential=True),
+                (1100, 3000, 0, 8),
+            )
+            self.assertEqual(
+                DASHBOARD.direct_overlap_progress({}, process, argv, archives, sequential=True),
+                (1150, 3000, 50, 8),
+            )
+
     def test_epoch231_failed_terminal_keeps_its_verified_checkpoint_and_repair_estimate(self):
         terminal = self.seal("terminal231.json", {
             "schema": "foundation-epoch231-hourly-terminal-v1", "epoch": 231, "failure": "oom-kill",

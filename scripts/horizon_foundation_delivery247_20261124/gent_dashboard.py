@@ -1136,7 +1136,7 @@ def live_overlap(eta, replay_owner=None):
             continue
         archives = (quote["current_archive"], quote["previous_archive"])
         try:
-            progress = direct_overlap_progress(launch, process, quote["argv"], archives)
+            progress = direct_overlap_progress(launch, process, quote["argv"], archives, sequential=True)
         except FileNotFoundError:
             progress = None
         if progress is None:
@@ -1151,7 +1151,7 @@ def live_overlap(eta, replay_owner=None):
         elif cpu_delta:
             seconds = cpu_delta / os.sysconf("SC_CLK_TCK")
             row.update(verification_delta_unit="cpu_ticks",
-                       attention=f"The overlap verifier used {seconds:.2f} CPU seconds. Coverage is estimated.")
+                       attention=f"The overlap verifier used {seconds:.2f} CPU seconds. Decoded coverage is estimated.")
         return row
     return None
 
@@ -1469,7 +1469,7 @@ def checkpoint_229_retained_verification(eta, replay_owner=None):
         return pending | {"attention": "The current verification binding could not be read. Check the phase receipts."}
 
 
-def direct_overlap_progress(launch, process, argv, archives):
+def direct_overlap_progress(launch, process, argv, archives, *, sequential=False):
     command = b"\0".join(map(os.fsencode, argv)) + b"\0"
     if (process / "cmdline").read_bytes() != command or not Path(argv[0]).samefile(process / "exe"):
         return None
@@ -1481,10 +1481,25 @@ def direct_overlap_progress(launch, process, argv, archives):
     if live_owner(launch) != process or (process / "cmdline").read_bytes() != command:
         return None
     total = sum(archive["identity"]["bytes"] for archive in archives)
-    done = sum(current) if all(value is not None for value in current) else None
+    if sequential:
+        # The comparator closes each archive before opening the next. Only
+        # comparable cursor readings below contribute to measured activity.
+        done = overlap_pass_position(archives, current)
+    else:
+        done = sum(current) if all(value is not None for value in current) else None
     advance = sum(max(0, end - start) for start, end in zip(positions, current)
                   if start is not None and end is not None)
     return done, total, advance, cpu_delta
+
+
+def overlap_pass_position(archives, positions):
+    offset = 0
+    done = None
+    for archive, position in zip(archives, positions):
+        if position is not None:
+            done = offset + position
+        offset += archive["identity"]["bytes"]
+    return done
 
 
 def checkpoint_231_verification(eta, replay_owner=None):
