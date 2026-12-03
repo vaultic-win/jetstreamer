@@ -158,7 +158,8 @@ def accepted(scope, booking, unit, target, bootstrap, uid, *, epoch=166):
                 custody=reference(custody), replay_admitted=False)
 
 
-def fetch(scope, bootstrap, cloud, quote, unit, target, uid, gid):
+def fetch(scope, bootstrap, cloud, quote, unit, target, uid, gid, *, expected_sha256=None,
+          runtime_seconds=240):
     with tempfile.TemporaryDirectory(prefix="cloud-", dir=scope.staging) as scratch:
         directory = Path(scratch)
         os.chown(directory, uid, gid)
@@ -177,11 +178,11 @@ def fetch(scope, bootstrap, cloud, quote, unit, target, uid, gid):
             need(stream.tell() > 20, "configured snapshot account returned no access token")
         token.chmod(0o400)
         os.chown(token, uid, gid)
-        need(quote["fleet"] == latest_fleet() and deadline(quote) - time.time() > 285,
+        need(quote["fleet"] == latest_fleet() and deadline(quote) - time.time() > runtime_seconds + 45,
              "the fleet changed or restore would cross the next scheduled observation")
         properties = (
             "User=sol", "Group=horizon", "MemoryMax=768M", "MemorySwapMax=0", "CPUQuota=50%",
-            "TasksMax=128", "RuntimeMaxSec=240", "TimeoutStopSec=20", "ProtectSystem=strict",
+            "TasksMax=128", f"RuntimeMaxSec={runtime_seconds}", "TimeoutStopSec=20", "ProtectSystem=strict",
             "ProtectHome=read-only", "NoNewPrivileges=yes", "PrivateTmp=yes", "PrivateDevices=yes",
             "UMask=0077", f"LimitFSIZE={bootstrap['size']}", f"ReadWritePaths={scope.staging}",
         )
@@ -191,6 +192,7 @@ def fetch(scope, bootstrap, cloud, quote, unit, target, uid, gid):
             CLOUDSDK_STORAGE_PROCESS_COUNT="1", CLOUDSDK_STORAGE_THREAD_COUNT="1",
             CLOUDSDK_STORAGE_SLICED_OBJECT_DOWNLOAD_THRESHOLD="0",
         )
+        expected_digest = () if expected_sha256 is None else ("--expected-sha256", expected_sha256)
         subprocess.run(
             ["/usr/bin/systemd-run", "--quiet", "--wait", "--service-type=exec", "--unit=" + unit,
              *("--property=" + value for value in properties),
@@ -199,10 +201,10 @@ def fetch(scope, bootstrap, cloud, quote, unit, target, uid, gid):
              "--gcloud-account", cloud["gcloud_account"], "--billing-project", cloud["billing_project"],
              "--versioned-uri", bootstrap["storage_url"], "--destination", str(target),
              "--expected-size", str(bootstrap["size"]), "--expected-crc32c", bootstrap["crc32c_hash"],
-             "--expected-md5", bootstrap["md5_hash"], "--receipt", str(scope.custody),
+             "--expected-md5", bootstrap["md5_hash"], *expected_digest, "--receipt", str(scope.custody),
              "--filesystem", str(HOME_FILESYSTEM), "--minimum-free-bytes",
              str(quote["protected_raw_floor_bytes"] + 128 * capacity.MIB)],
-            check=True, timeout=275,
+            check=True, timeout=runtime_seconds + 35,
         )
 
 

@@ -57,13 +57,13 @@ def inputs(slot):
     return interval, data, filename, charge
 
 
-def quote(unit, charge):
+def quote(unit, charge, *, epoch=169):
     parents, fleet = capture.parents(), capture.latest_fleet()
     current = read(fleet)
     inventory = current["authenticated_inventory"]
-    entry, = (row for row in read(inventory)["entries"] if row["epoch"] == 169)
+    entry, = (row for row in read(inventory)["entries"] if row["epoch"] == epoch)
     need(current["all_active_status_reports_authenticated_readback"] and entry["state"] == "missing",
-         "epoch 169 is outside the authenticated missing inventory")
+         f"epoch {epoch} is outside the authenticated missing inventory")
     roster, disk = capture.census(parents)
     guards = capture.periodic_guards(disk, None, "projection")
     cpu = capture.cpu_headroom(roster, candidate_unit=unit, candidate_micros=charge["cpu"])
@@ -78,7 +78,7 @@ def quote(unit, charge):
          and not roster["resource_credit_bytes"]
          and capture.periodic_guards(disk, None, "projection") == guards
          and capture.stable_cpu_owners(capture.native_limits(), guards) == limits,
-         "the guarded roster changed during the epoch 169 restore quote")
+         f"the guarded roster changed during the epoch {epoch} restore quote")
     return dict(fleet=fleet, inventory=inventory, provider=parents[0], writer=parents[1],
                 margins=margins, protected_raw_floor_bytes=floor, charge=charge, guards=guards,
                 fits=min(margins.values()) >= 0, resource_credit_bytes=0)
