@@ -39,6 +39,8 @@ class Prefix:
     last: int
     unit: str
     independent: bool = False
+    option: str | None = None
+    source_sha256: str | None = None
 
     @property
     def state(self):
@@ -55,7 +57,17 @@ FOLLOWING_PREFIX = Prefix(FOLLOWING, BOOT, LAST, UNIT)
 def current_prefix(independent=False):
     unit = ("horizon-control-166-next-prefix-independent-20261203-v1.service" if independent
             else "horizon-control-166-next-prefix-scan-20261203-v1.service")
-    return Prefix(verified_route(), 72_016_542, 72_022_913, unit, independent)
+    return Prefix(verified_route(), 72_016_542, 72_022_913, unit, independent, "--verified-checkpoint")
+
+
+def after_verified_prefix(independent):
+    from next166_enrollment import AFTER_VERIFIED
+
+    need(independent, "the checkpoint after slot 72022913 requires the independent verifier")
+    return Prefix(verified_route(AFTER_VERIFIED), AFTER_VERIFIED.boot, AFTER_VERIFIED.end,
+                  "horizon-control-166-72029823-prefix-independent-20261203-v1.service",
+                  independent, "--after-verified-checkpoint",
+                  "99124798d6746e10ad9d8188e7ec693485064eeb22b2b7842d12cf03b860c8ba")
 
 
 def qualified_reader():
@@ -111,6 +123,10 @@ def scope(prefix=FOLLOWING_PREFIX):
          and not event["publication_authorized"], "different or undrained producer terminal")
     root = read(actor["root"])
     pair_pin = capture.selected(root["input_deployment"], "SIGNED_SOURCE_PAIR.json")
+    if prefix.source_sha256 is not None:
+        need(pair_pin["sha256"] == prefix.source_sha256
+             and Path(pair_pin["path"]) == prefix.state / "sealed/SIGNED_SOURCE_PAIR.json",
+             "different sealed checkpoint source pair")
     pair = read(pair_pin)
     path = Path(root["root"]) / "ledger/epoch-166.diagnostic.jet"
     segment = reference(path.with_suffix(".jet.segment.json"))
@@ -243,7 +259,7 @@ def launch(prefix=FOLLOWING_PREFIX):
     qualified_reader()
     scope(prefix)
     attempt = Path(tempfile.mkdtemp(prefix="verify-following-prefix-", dir=prefix.state))
-    route = ["--verified-checkpoint"] if prefix != FOLLOWING_PREFIX else []
+    route = [prefix.option] if prefix.option else []
     if prefix.independent:
         fd = os.open(prefix.lock, os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         try:
@@ -264,15 +280,23 @@ def launch(prefix=FOLLOWING_PREFIX):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--verified-checkpoint", action="store_true")
+    routes = parser.add_mutually_exclusive_group()
+    routes.add_argument("--verified-checkpoint", action="store_true")
+    routes.add_argument("--after-verified-checkpoint", action="store_true")
     parser.add_argument("--independent", action="store_true")
     parser.add_argument("mode", choices=("check", "launch", "scan", "accept"))
     parser.add_argument("attempt", type=Path, nargs="?")
     args = parser.parse_args()
     need(os.geteuid() == 0 and __debug__, "use the native verification owner")
-    need(not args.independent or args.verified_checkpoint, "independent verifier requires the bound checkpoint")
+    need(not args.independent or args.verified_checkpoint or args.after_verified_checkpoint,
+         "independent verifier requires the bound checkpoint")
     os.umask(0o077)
-    prefix = current_prefix(args.independent) if args.verified_checkpoint and args.mode != "check" else FOLLOWING_PREFIX
+    prefix = FOLLOWING_PREFIX
+    if args.mode != "check":
+        if args.after_verified_checkpoint:
+            prefix = after_verified_prefix(args.independent)
+        elif args.verified_checkpoint:
+            prefix = current_prefix(args.independent)
     if args.mode == "scan":
         scan(args.attempt, prefix)
     elif args.mode == "accept":

@@ -31,18 +31,20 @@ FOLLOWING = (
 )
 
 
-def verified_route():
-    from next166_enrollment import VERIFIED
+def verified_route(checkpoint=None):
+    if checkpoint is None:
+        from next166_enrollment import VERIFIED
+        checkpoint = VERIFIED
 
-    _, grant = sealed.document(VERIFIED.state / "ACTUAL_ADMISSION_AND_PROTECTION.json")
+    _, grant = sealed.document(checkpoint.state / "ACTUAL_ADMISSION_AND_PROTECTION.json")
     postguard = sealed.read(grant["postguard"])
     actor = postguard["candidate"]
     sealed.need(postguard["phase"] == "post-guard" and postguard["fits"]
-                and actor["unit"] == VERIFIED.unit and grant["start_intent"] == actor["start_intent"]
+                and actor["unit"] == checkpoint.unit and grant["start_intent"] == actor["start_intent"]
                 and grant["resource_credit_bytes"] == 0
                 and actor["producer_invocation_id"] == actor["invocation_id"],
                 "different guarded epoch 166 checkpoint")
-    return VERIFIED.state, VERIFIED.unit, actor["invocation_id"], postguard["provider"], VERIFIED.member
+    return checkpoint.state, checkpoint.unit, actor["invocation_id"], postguard["provider"], checkpoint.member
 
 
 def checked_route(state, unit, invocation, provider, member):
