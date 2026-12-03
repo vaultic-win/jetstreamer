@@ -1,14 +1,38 @@
 //! Select only the sealed output of epoch 146's exact, independently booked relink.
 use super::*;
 
+#[cfg(publication_epoch146_relink_v7)]
 pub(crate) const UPLOADER_SOURCE: &str = "a066c5f204534410ab3ac9d4ce702e8a4ca2bf1a";
+#[cfg(publication_epoch146_relink_v7)]
 const RECIPE: &str =
     "/home/sol/.jetstreamer-private/anza-146-uploader-current-relink-20261203-v10.1MpnMqUb";
+#[cfg(publication_epoch146_relink_v7)]
 const PLAN_SHA: &str = "44603b2dcb30ba4c738dd45f866ceb7de7e04460dff24ba6ed4ac7e22b6192a6";
+#[cfg(publication_epoch146_relink_v7)]
 const LINK_UNIT: &str = "horizon-control-archive146-relink-20261203-v6.service";
-const TESTS: [&str; 2] = [
+#[cfg(publication_epoch146_relink_v7)]
+const UPLOADER_DIR: &str = "uploader-v7";
+#[cfg(publication_epoch146_relink_v7)]
+const TESTS: &[&str] = &[
     "current_reader::tests::",
     "fleet::focused_foundation::tests::",
+];
+
+#[cfg(publication_epoch146_relink_v8)]
+pub(crate) const UPLOADER_SOURCE: &str = "06fef8fefaaad67e243ea16d5c16788b3287c799";
+#[cfg(publication_epoch146_relink_v8)]
+const RECIPE: &str = "/home/sol/.jetstreamer-private/anza-146-uploader-current-relink-v8-20261203";
+#[cfg(publication_epoch146_relink_v8)]
+const PLAN_SHA: &str = "ebe0a2acdba841e8624eceedde0f86efb44d420b228bae08c09f4cb2b41df1ea";
+#[cfg(publication_epoch146_relink_v8)]
+const LINK_UNIT: &str = "horizon-control-archive146-relink-20261203-v8.service";
+#[cfg(publication_epoch146_relink_v8)]
+const UPLOADER_DIR: &str = "uploader-v8";
+#[cfg(publication_epoch146_relink_v8)]
+const TESTS: &[&str] = &[
+    "current_reader::tests::",
+    "fleet::focused_foundation::tests::",
+    "current_reader::staged263::tests::",
 ];
 
 fn hex_id(value: &str, length: usize) -> bool {
@@ -114,11 +138,11 @@ fn sealed_member(seal: &Value, directory: &Path, name: &str, mode: &str) -> Resu
 }
 
 pub(crate) fn replacement_uploader() -> Result<Bound> {
-    let directory = root().join("uploader-v7");
+    let directory = root().join(UPLOADER_DIR);
     let seal = bound(&directory.join("deployment-seal-receipt.json"))?.json()?;
     ensure!(
         seal["destination"] == json!(directory) && seal["publication_authorized"] == false,
-        "different uploader v7 deployment"
+        "different {UPLOADER_DIR} deployment"
     );
     let plan = sealed_member(&seal, &directory, "RESUME_PLAN.json", "0444")?;
     ensure!(plan.sha256 == PLAN_SHA, "different sealed relink plan");
@@ -156,11 +180,20 @@ mod tests {
                 "__REALTIME_TIMESTAMP":micros
             })
         };
+        let tests: serde_json::Map<String, Value> = TESTS
+            .iter()
+            .map(|name| {
+                (
+                    name.to_string(),
+                    json!("test result: ok. 1 passed; 0 failed"),
+                )
+            })
+            .collect();
         let mut qualified = json!({
             "schema":"horizon-146-uploader-relink-result-v1","source":UPLOADER_SOURCE,"plan":plan,
             "publication_authorized":false,"production_started":false,"recorded_unix_seconds":100,
             "results":{"jetstreamer-r2":{"path":recipe.join("output/jetstreamer-r2"),"sha256":"d".repeat(64),"bytes":512}},
-            "focused_tests":{(TESTS[0]):"test result: ok. 1 passed; 0 failed",(TESTS[1]):"test result: ok. 1 passed; 0 failed"},
+            "focused_tests":tests,
         });
         let mut terminal = json!({
             "schema":"horizon-146-uploader-relink-terminal-v1","unit":LINK_UNIT,"exit":0,
