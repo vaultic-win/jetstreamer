@@ -6,6 +6,7 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 
 const PLAN_SCHEMA: &str = "jetstreamer-r2-fallback-ready-status-plan-v1";
 const ANZA_PLAN_SCHEMA: &str = "jetstreamer-r2-anza-cadence-ready-status-plan-v1";
+const EPOCH170_CADENCE_BYTES: u64 = 128 * 1024;
 const COMPLETION_SCHEMA: &str = "horizon-status-only-correction-completion-v1";
 const INTENT_SCHEMA: &str = "jetstreamer-r2-fallback-ready-status-delete-intent-v1";
 const DELETION_SCHEMA: &str = "jetstreamer-r2-fallback-ready-status-deletion-v1";
@@ -166,6 +167,35 @@ fn bound_bytes(bound: &Bound, limit: u64, label: &str) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+fn completion_bytes(plan: &Plan) -> Result<Vec<u8>> {
+    let completion = &plan.fallback_completion;
+    if plan.schema != ANZA_PLAN_SCHEMA || plan.epoch != 170 {
+        return bound_bytes(completion, MAX_STATUS_BYTES, "fallback completion");
+    }
+
+    let custody = |m: &fs::Metadata| {
+        m.is_file() && m.uid() == 0 && m.gid() == 0 && m.nlink() == 1 && m.mode() & 0o022 == 0
+    };
+    let before = fs::symlink_metadata(&completion.path)?;
+    ensure!(
+        custody(&before),
+        "epoch 170 cadence completion lacks root custody"
+    );
+    let bytes = bound_bytes(
+        completion,
+        EPOCH170_CADENCE_BYTES,
+        "epoch 170 cadence completion",
+    )?;
+    let after = fs::symlink_metadata(&completion.path)?;
+    ensure!(
+        custody(&after)
+            && identity(&before) == identity(&after)
+            && (before.ctime(), before.ctime_nsec()) == (after.ctime(), after.ctime_nsec()),
+        "epoch 170 cadence completion custody changed"
+    );
+    Ok(bytes)
+}
+
 fn destination(path: &Path, epoch: u64, kind: &str, private_root: &Path) -> Result<()> {
     let expected = format!("epoch-{epoch}.fallback-ready-status-{kind}.json");
     ensure!(
@@ -216,6 +246,10 @@ fn validate_anza_archive_identity(epoch: u64, length: u64, sha256: &str) -> Resu
         167 => (
             118_648_483_090,
             "36794abc2e5d96ea751fee8fc0272ac2facddd0d93b8468bd0ea34c4f8c55460",
+        ),
+        170 => (
+            118_963_571_025,
+            "122fc18c2b31949bbeb3e814de1e57fe5e23aa71745b24ebac652ad5e74afd9c",
         ),
         172 => (
             114_876_760_099,
@@ -339,7 +373,8 @@ fn binding(plan: &Plan, plan_bound: &Bound) -> Result<(DeleteIntent, Receipt, Ve
     let anza = plan.schema == ANZA_PLAN_SCHEMA;
     let private_root = if anza {
         ensure!(
-            matches!(plan.epoch, 145 | 146 | 167 | 168 | 172 | 199)
+            (matches!(plan.epoch, 145 | 146 | 167 | 168 | 172 | 199)
+                || (cfg!(feature = "epoch170-status-retirement") && plan.epoch == 170))
                 && plan.operator_intent.is_none()
                 && plan.operator_before.is_none(),
             "invalid Anza cadence status deletion plan"
@@ -367,11 +402,7 @@ fn binding(plan: &Plan, plan_bound: &Bound) -> Result<(DeleteIntent, Receipt, Ve
         plan.deletion_intent.parent() == plan.deletion_receipt.parent(),
         "fallback deletion evidence must share a private parent"
     );
-    let completion_raw = bound_bytes(
-        &plan.fallback_completion,
-        MAX_STATUS_BYTES,
-        "fallback completion",
-    )?;
+    let completion_raw = completion_bytes(plan)?;
     let raw_status = bound_bytes(&plan.raw_status, MAX_STATUS_BYTES, "raw fallback status")?;
     let status: EpochStatus = serde_json::from_slice(&raw_status)?;
     let object_etag = if anza {
@@ -486,6 +517,21 @@ fn matching_status(current: &MutableRemoteObject, intent: &DeleteIntent, raw: &[
     Ok(())
 }
 
+#[cfg(feature = "epoch170-status-retirement")]
+pub(super) fn check_epoch170_status_args(args: &[String]) -> Result<()> {
+    let args = args.iter().map(String::as_str).collect::<Vec<_>>();
+    ensure!(
+        matches!(
+            args.as_slice(),
+            ["status-delete-fallback-ready", ..]
+                | ["status-inspect", "170"]
+                | ["inventory", _, "--epochs", "170-170"]
+        ),
+        "epoch 170 status executable requires the exact fallback retirement, status inspection or singleton inventory"
+    );
+    Ok(())
+}
+
 pub(super) async fn run() -> Result<()> {
     let args: Vec<String> = env::args().collect();
     ensure!(
@@ -518,6 +564,11 @@ pub(super) async fn run() -> Result<()> {
     };
     let plan_raw = bound_bytes(&plan_bound, MAX_STATUS_BYTES, "fallback deletion plan")?;
     let plan: Plan = serde_json::from_slice(&plan_raw)?;
+    #[cfg(feature = "epoch170-status-retirement")]
+    ensure!(
+        plan.schema == ANZA_PLAN_SCHEMA && plan.epoch == 170,
+        "epoch 170 status executable requires the exact Anza cadence plan"
+    );
     let (intent, archive, raw_status) = binding(&plan, &plan_bound)?;
     let r2 = r2_config_from_env()?;
     ensure!(
@@ -695,6 +746,15 @@ mod tests {
                 "invalid fallback deletion evidence filename"
             );
         }
+        plan.epoch = 170;
+        assert_eq!(
+            binding(&plan, &evidence).unwrap_err().to_string(),
+            if cfg!(feature = "epoch170-status-retirement") {
+                "invalid fallback deletion evidence filename"
+            } else {
+                "invalid Anza cadence status deletion plan"
+            }
+        );
         plan.epoch = 166;
         assert_eq!(
             binding(&plan, &evidence).unwrap_err().to_string(),
@@ -715,6 +775,15 @@ mod tests {
         assert!(validate_anza_archive_identity(146, length, digest).is_ok());
         assert!(validate_anza_archive_identity(146, length + 1, digest).is_err());
         assert!(validate_anza_archive_identity(146, length, &"0".repeat(64)).is_err());
+    }
+
+    #[test]
+    fn epoch_170_requires_the_verified_archive_identity() {
+        let length = 118_963_571_025;
+        let digest = "122fc18c2b31949bbeb3e814de1e57fe5e23aa71745b24ebac652ad5e74afd9c";
+        assert!(validate_anza_archive_identity(170, length, digest).is_ok());
+        assert!(validate_anza_archive_identity(170, length + 1, digest).is_err());
+        assert!(validate_anza_archive_identity(170, length, &"0".repeat(64)).is_err());
     }
 
     #[test]
