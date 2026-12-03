@@ -1,0 +1,61 @@
+"""Rejoin the native writer on the retained 11:48 observation."""
+from pathlib import Path
+
+from evidence import BASE, bound, checked, need
+import repair169_retry_cadence as retry169
+import transition_v222 as prior
+
+OWNER = None
+PACKAGE = None
+READY = None
+RECOVERY = None
+V222_SHA = OWNER["sha256"]
+V222_SEAL = PACKAGE["sha256"]
+assembly, adopt167_169, publisher172 = prior.assembly, prior.adopt167_169, prior.publisher172
+
+
+def native_assignments(fleet):
+    if retry169.FIELD in fleet:
+        return prior.native_assignments(fleet)
+    stopped = checked(RECOVERY)
+    need(checked(stopped["fleet"]) == fleet, "different pre-retry fleet")
+    active, closed = prior.prior.native_assignments(fleet)
+    row = retry169.observe()
+    need(row["phase"] == "replaying" and row["invocation"] == "0a9bf61285da4f0a84876e12dc6650d1"
+         and row["pid"] == 2707934 and row["grant"]["sha256"] ==
+             "2da325504bb04371f574f90044e2dd36a63aefaefd203aed3cf539bbca4b7800"
+         and row["unit"] not in active and row["unit"] not in closed,
+         "different protected short repair invocation")
+    active[row["unit"]] = dict(unit=row["unit"], iid=row["invocation"],
+                               pid=row["native_unit"]["MainPID"], intent=row["booking"])
+    return active, closed
+
+
+def ready(api, head, seal):
+    owner, previous, stopped, fleet = map(checked, (OWNER, READY, RECOVERY, head))
+    old, current = Path(PACKAGE["path"]).parent, api["CURRENT"].parent
+    latest = max(BASE.glob("root*/ROOT_COMPLETE_OPERATIONAL_FLEET.json"), key=lambda path: path.stat().st_mtime_ns)
+    need(head == bound(latest) == stopped["fleet"] and owner["ready"] == READY
+         and previous["package"] == PACKAGE and stopped["owner"] == OWNER
+         and not owner["producer_mutations"] and owner["new"]["program"] == str(old / "status_cycle.py"),
+         "different failed writer or accepted fleet")
+    config, timer = fleet["sole_next_observer"], fleet["sole_next_timer"]
+    due = api["sealed"](config)
+    sample = stopped["sample"]
+    need(not api["timer_names"]() and str(Path(due["output"])) == sample["path"]
+         and bound(Path(sample["path"])) == sample, "different completed sample or active timer")
+    api["check_sample"](fleet, checked(sample), due)
+    active, closed = native_assignments(fleet)
+    local = {key: bound(current / Path(value["path"]).name) for key, value in previous.items()
+             if key != "package" and isinstance(value, dict) and "path" in value
+             and Path(value["path"]).parent == old}
+    return previous | local | dict(
+        package=seal, old_owner=OWNER, fleet=head, config=config, timer=timer, completed_sample=sample,
+        sixteenth162_recovery_clock=None, manager_timeout_recovery=RECOVERY,
+        protected_private_assignments=active, terminal_private_invocations=closed,
+        epoch167_assembly_owner=assembly.owner_binding(), protected_167_publisher=adopt167_169.current(fleet),
+        protected_172_publisher=publisher172())
+
+
+def validate(api, proposed, seal):
+    need(ready(api, proposed["fleet"], seal) == proposed, "the saved observation or protected roster changed")

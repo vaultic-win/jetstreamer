@@ -267,6 +267,7 @@ if __name__ == "__main__":
     window.add_argument("--fourth-hourly", action="store_true")
     window.add_argument("--fifth-hourly", action="store_true")
     window.add_argument("--sixth-hourly", action="store_true")
+    window.add_argument("--seventh-hourly", action="store_true")
     args = parser.parse_args()
     need(os.geteuid() == 0 and __debug__, "use the exact intake owner")
     os.umask(0o022 if args.action == "stage" else 0o077)
@@ -283,4 +284,7 @@ if __name__ == "__main__":
     elif args.sixth_hourly:
         import sixth_hourly_inputs
         intake = Intake(sixth_hourly_inputs.NAME, sixth_hourly_inputs)
+    elif args.seventh_hourly:
+        import seventh_hourly_inputs
+        intake = Intake(seventh_hourly_inputs.NAME, seventh_hourly_inputs)
     print(json.dumps(main(args.action, intake), sort_keys=True), flush=True)

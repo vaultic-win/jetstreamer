@@ -11,6 +11,7 @@ second-hourly = []
 third-hourly = []
 fourth-hourly = []
 fifth-hourly = []
+sixth-hourly = []
 
 [dependencies]
 anyhow = "1"
