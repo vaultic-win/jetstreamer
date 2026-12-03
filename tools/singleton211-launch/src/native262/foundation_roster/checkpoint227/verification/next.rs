@@ -315,10 +315,17 @@ pub(in super::super::super) fn prepare(route: &Route, n: &mut Native) -> Result<
             "/var/lib/jetstreamer/horizon227-cold-verifier-dispatch-build-v1/output/horizon-native262-foundation-roster";
         const LIVE_231_DISPATCH_98133478: &str =
             "/var/lib/jetstreamer/horizon227-cold-verifier-live-231-build-v1/output/horizon-native262-foundation-roster";
-        let dispatcher = [DISPATCH_98133478, COLD_DISPATCH_98133478, LIVE_231_DISPATCH_98133478]
-            .into_iter()
-            .find(|path| current == Path::new(path))
-            .context("foreign epoch 227 verification dispatcher")?;
+        const LIVE_266_CUSTODY_DISPATCH_98133478: &str =
+            "/var/lib/jetstreamer/horizon227-cold-verifier-live-231-and-266-holding-build-v1/output/horizon-native262-foundation-roster";
+        let dispatcher = [
+            DISPATCH_98133478,
+            COLD_DISPATCH_98133478,
+            LIVE_231_DISPATCH_98133478,
+            LIVE_266_CUSTODY_DISPATCH_98133478,
+        ]
+        .into_iter()
+        .find(|path| current == Path::new(path))
+        .context("foreign epoch 227 verification dispatcher")?;
         ensure!(route.replay.last == CHECKPOINT_98133478.last, "foreign epoch 227 verification route");
         installed(dispatcher)?;
     }
