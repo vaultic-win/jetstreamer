@@ -233,14 +233,14 @@ def estimate_phase(lane, name, sample):
         basis = "Replay estimated from the last recorded slot position in the epoch"
         if type(slot) is not int:
             estimate = estimated_replay_position(lane, sample)
-            retained = lane.get("retained_replay_slot")
-            if type(retained) is int and (estimate is None or retained > estimate[0]):
-                slot = retained
-                basis = "Replay estimated from the previously recorded slot position"
-            elif estimate is not None:
+            if estimate is not None:
                 slot, source = estimate
                 basis = ("Replay estimated from the bootstrap position without measured slot advance"
                          if source == "Estimated from the admitted replay start" else f"Replay {source.lower()}")
+        retained = lane.get("retained_replay_slot")
+        if type(retained) is int and (type(slot) is not int or retained > slot):
+            slot = retained
+            basis = "Replay estimated from the previously recorded slot position"
         if type(slot) is int:
             # Solana warmup was over before the ranges on these dashboards.
             first = lane["epoch"] * 432_000
@@ -751,7 +751,7 @@ def render(data):
             # its current counters are missing. Its runtime and badge are live.
             progress = forecast["epoch_progress"] | (lane.get("epoch_progress") or {})
             lane = lane | {"epoch_progress": progress}
-        if lane.get("slot") is None and type(forecast.get("slot")) is int:
+        if lane.get("retained_replay_slot") is None and type(forecast.get("slot")) is int:
             lane = lane | {"retained_replay_slot": forecast["slot"]}
         landing, basis = lane_eta(lane, sample, forecast)
         forecasts[epoch] = lane | {"eta": landing.isoformat(), "eta_basis": basis}

@@ -1104,6 +1104,31 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.assertIn('class="state stalled">Stalled', html)
         self.assertNotIn("Slots advanced this sample", html)
 
+    def test_overlapping_successor_uses_its_own_slot_but_retains_epoch_coverage(self):
+        first = 271 * 432_000
+        lane = {"epoch": 271, "work": "Interval replay", "state": "Progressing",
+                "executing_replay": True, "slot": first + 107_999, "slot_delta": 500,
+                "progress_first": first + 100_000, "progress_last": first + 299_999,
+                "through": first + 299_999}
+        data = {
+            "host": "Example", "first_epoch": 271, "last_epoch": 271, "expected_lanes": 1,
+            "sampled_at": self.sample.isoformat(), "r2_pairs": [],
+            "forecast_epochs": [{"epoch": 271, "eta": None, "slot": first + 215_999}],
+            "disk": {"used": 1, "available": 1, "reserved": 0},
+        }
+        html = RENDERER.render(data | {"lanes": [lane]})
+        self.assertIn("<span>Epoch progress</span><span>≈45%</span>", html)
+        self.assertIn("≈45% overall", html)
+        self.assertIn("Replay estimated from the previously recorded slot position", html)
+        self.assertIn("<span>Replay interval</span><span>4%</span>", html)
+        self.assertIn(f'<dt>Slot</dt><dd>{lane["slot"]:,}', html)
+        self.assertIn("1 / 1", html)
+
+        html = RENDERER.render(data | {"lanes": [lane | {"slot": first + 259_199}]})
+        self.assertIn("<span>Epoch progress</span><span>≈54%</span>", html)
+        self.assertIn("≈54% overall", html)
+        self.assertNotIn("Replay estimated from the previously recorded slot position", html)
+
     def test_completed_overlap_remains_on_the_board_while_replay_waits(self):
         stage = self.root / "horizon266-window-115052244-overlap-production-v1"
         stage.mkdir()

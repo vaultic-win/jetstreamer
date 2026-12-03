@@ -135,8 +135,11 @@ from the same filesystem observation. Publish the document rendered from the ser
   from retained evidence when the new sample has only partial coverage or calibration.
   The new lane's badge, slot advance and runtime still come from its own invocation. For a running singleton
   cohort with no marker yet, use its accepted command to identify the epoch bounds.
-  Carry the last accepted replay slot position forward in the forecast when that is the
-  only retained progress evidence. Use it to estimate epoch coverage between invocations.
+  Carry the last accepted replay slot position forward when it is the only retained progress
+  evidence. Use it to estimate epoch coverage between invocations and while a successor
+  replays overlapping slots. Use the successor's own slot and delta for its slot display
+  and its admitted interval. Replace the retained position with newer coverage when the
+  successor passes it. Drop invalidated coverage from the projection.
   When a tracked epoch's forecast is missing
   or its estimated landing time has elapsed, recalculate from the best available
   evidence. Between invocations, use retained coverage and time accounting from its
