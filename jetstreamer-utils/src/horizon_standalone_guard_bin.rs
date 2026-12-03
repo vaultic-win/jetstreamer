@@ -2652,6 +2652,8 @@ mod tests {
     }
     #[test]
     fn nested_cgroup_census_recognizes_the_actual_copied_worker_and_maps() {
+        use std::os::unix::process::CommandExt;
+
         struct Owned(std::process::Child);
         impl Drop for Owned {
             fn drop(&mut self) {
@@ -2665,7 +2667,8 @@ mod tests {
         let exe = root.join("historical-worker");
         fs::copy("/bin/sleep", &exe).unwrap();
         fs::set_permissions(&exe, fs::Permissions::from_mode(0o555)).unwrap();
-        let mut child = Owned(Command::new(&exe).arg("20").spawn().unwrap());
+        // Coreutils multicall builds select the sleep applet from argv[0].
+        let mut child = Owned(Command::new(&exe).arg0("sleep").arg("20").spawn().unwrap());
         // spawn() synchronizes exec error reporting, not this fixture's /proc
         // executable/map observations. Establish those prerequisites separately;
         // do not retry the guard under test or relax its zero-worker behavior.
