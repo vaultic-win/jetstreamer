@@ -884,6 +884,8 @@ mod tests {
             (SECOND_PREDECESSOR_SLOT, SECOND_PREDECESSOR_ACCOUNTS),
             #[cfg(feature = "epoch229-hourly-window-98970796-retained-qualification")]
             (THIRD_PREDECESSOR_SLOT, THIRD_PREDECESSOR_ACCOUNTS),
+            #[cfg(feature = "epoch229-hourly-window-98978468-retained-qualification")]
+            (FOURTH_PREDECESSOR_SLOT, FOURTH_PREDECESSOR_ACCOUNTS),
             (END, TERMINAL_ACCOUNTS),
         ]
         .into_iter()
@@ -912,6 +914,12 @@ mod tests {
         {
             let mut missing = roots.clone();
             missing.remove(&THIRD_PREDECESSOR_SLOT);
+            assert!(expectations(missing, plan, Path::new(&snapshot), bootstrap).is_err());
+        }
+        #[cfg(feature = "epoch229-hourly-window-98978468-retained-qualification")]
+        {
+            let mut missing = roots.clone();
+            missing.remove(&FOURTH_PREDECESSOR_SLOT);
             assert!(expectations(missing, plan, Path::new(&snapshot), bootstrap).is_err());
         }
         let mut wrong = roots;
