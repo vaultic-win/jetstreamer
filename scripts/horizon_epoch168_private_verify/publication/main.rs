@@ -85,7 +85,8 @@ use profile::*;
         publication_epoch146_relink_v27,
         publication_epoch146_relink_v28,
         publication_epoch146_relink_v29,
-        publication_epoch146_relink_v30
+        publication_epoch146_relink_v30,
+        publication_epoch146_relink_v31
     ),
     not(publication_epoch146)
 ))]
@@ -410,6 +411,35 @@ compile_error!("the epoch 146 relink requires the exact epoch 146 profile");
             publication_epoch146_relink_v27,
             publication_epoch146_relink_v28,
             publication_epoch146_relink_v29
+        )
+    ),
+    all(
+        publication_epoch146_relink_v31,
+        any(
+            publication_epoch146_relink_v7,
+            publication_epoch146_relink_v8,
+            publication_epoch146_relink_v9,
+            publication_epoch146_relink_v10,
+            publication_epoch146_relink_v11,
+            publication_epoch146_relink_v12,
+            publication_epoch146_relink_v13,
+            publication_epoch146_relink_v14,
+            publication_epoch146_relink_v15,
+            publication_epoch146_relink_v16,
+            publication_epoch146_relink_v17,
+            publication_epoch146_relink_v18,
+            publication_epoch146_relink_v19,
+            publication_epoch146_relink_v20,
+            publication_epoch146_relink_v21,
+            publication_epoch146_relink_v22,
+            publication_epoch146_relink_v23,
+            publication_epoch146_relink_v24,
+            publication_epoch146_relink_v25,
+            publication_epoch146_relink_v26,
+            publication_epoch146_relink_v27,
+            publication_epoch146_relink_v28,
+            publication_epoch146_relink_v29,
+            publication_epoch146_relink_v30
         )
     )
 ))]
