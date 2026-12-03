@@ -365,6 +365,21 @@ pub(super) const EXTENSION_115057217: Window = Window {
     ..EXTENSION_115052244
 };
 
+pub(super) const EXTENSION_115063169: Window = Window {
+    state: "/var/lib/jetstreamer/horizon266-window-114988961-115063169-extension-runtime-v1",
+    unit: "horizon-qualify-checkpoint-continuation-266-window-115063169-extension-v1.service",
+    node: "/var/lib/jetstreamer/horizon266-window-115063169-extension-node-a512f8235-v1/jetstreamer-node",
+    profile_sha: "e9f52ebf9b07089da39a85d062b3445f2503adc5dbaf4edf98cf90ef748ca22a",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115063169-extension-v1",
+    pid1_exit: "/var/lib/jetstreamer/horizon266-window-115063169-extension-pid1-exit-v1/evidence/pid1-exit.json",
+    terminal: "/var/lib/jetstreamer/horizon266-window-115063169-extension-terminal-v1/evidence/terminal-evidence.json",
+    guard: "horizon-266-window-115063169-extension-protective-v1.service",
+    timer: "horizon-266-window-115063169-extension-protective-v1.timer",
+    last: 115_063_169,
+    terminal_accounts: "6VJt67hSp1TgfuqSSHriXqsx484zVRW1gaEygACScBUP",
+    ..EXTENSION_115057217
+};
+
 #[test]
 fn extension_115057217_requires_the_last_verified_checkpoint() {
     let scope = &EXTENSION_115057217;
@@ -381,6 +396,28 @@ fn extension_115057217_requires_the_last_verified_checkpoint() {
     });
     assert!(scope.checkpoints_match_result(&result));
     result["verified_finalized_terminal_blockhash"] = json!(EXTENSION_115052244.finalized_blockhash());
+    assert!(!scope.checkpoints_match_result(&result));
+    result["verified_finalized_terminal_blockhash"] = json!(scope.finalized_blockhash());
+    result["verified_intermediate_accounts_checkpoints"].as_array_mut().unwrap().pop();
+    assert!(!scope.checkpoints_match_result(&result));
+}
+
+#[test]
+fn extension_115063169_requires_the_last_verified_checkpoint() {
+    let scope = &EXTENSION_115063169;
+    let checkpoints = scope.intermediate_checkpoints();
+    assert_eq!(checkpoints.len(), 11);
+    assert_eq!(checkpoints.last().unwrap().last, 115_057_217);
+    let verified: Vec<_> = checkpoints
+        .iter()
+        .map(|checkpoint| json!({"slot": checkpoint.last, "accounts_hash": checkpoint.terminal_accounts}))
+        .collect();
+    let mut result = json!({
+        "verified_intermediate_accounts_checkpoints": verified,
+        "verified_finalized_terminal_blockhash": "7i9mkA1yZ4HgjUW3u6N146R1idp7pEztNkicJsoFPHQ8",
+    });
+    assert!(scope.checkpoints_match_result(&result));
+    result["verified_finalized_terminal_blockhash"] = json!(EXTENSION_115057217.finalized_blockhash());
     assert!(!scope.checkpoints_match_result(&result));
     result["verified_finalized_terminal_blockhash"] = json!(scope.finalized_blockhash());
     result["verified_intermediate_accounts_checkpoints"].as_array_mut().unwrap().pop();
@@ -502,6 +539,12 @@ impl Window {
                 &EXTENSION_115034707, &EXTENSION_115040225,
                 &EXTENSION_115046201, &EXTENSION_115052244,
             ],
+            unit if unit == EXTENSION_115063169.unit => &[
+                &WINDOW_114995346, &BRIDGE_115002263, &EXTENSION_115008107,
+                &EXTENSION_115013869, &EXTENSION_115021104, &EXTENSION_115028054,
+                &EXTENSION_115034707, &EXTENSION_115040225,
+                &EXTENSION_115046201, &EXTENSION_115052244, &EXTENSION_115057217,
+            ],
             _ => &[],
         }
     }
@@ -511,7 +554,9 @@ impl Window {
     }
 
     pub(super) fn exit_capture_timeout_ms(&self) -> i32 {
-        if [EXTENSION_115052244.unit, EXTENSION_115057217.unit].contains(&self.unit) {
+        if self.unit == EXTENSION_115063169.unit {
+            57_700_000
+        } else if [EXTENSION_115052244.unit, EXTENSION_115057217.unit].contains(&self.unit) {
             50_500_000
         } else if self.unit == EXTENSION_115046201.unit {
             43_300_000
@@ -551,6 +596,8 @@ impl Window {
                 Some("ETXoDW3q2GwH9JYijaFzC3kwy13GDnmjjZegTFt2bHuA"),
             unit if unit == EXTENSION_115057217.unit =>
                 Some("5gXCnKR5XZg8UFTgxjLibeff43TQE95EyfATCGDGh1rH"),
+            unit if unit == EXTENSION_115063169.unit =>
+                Some("7i9mkA1yZ4HgjUW3u6N146R1idp7pEztNkicJsoFPHQ8"),
             _ => None,
         }
     }
