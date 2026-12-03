@@ -952,13 +952,18 @@ def overlap_cursor(process, archives):
     return None
 
 
-def live_overlap(eta):
+def live_overlap(eta, replay_owner=None):
     for path in sorted(PUBLISHER_STATE.parent.glob("horizon266-window-*-overlap-production-v1/launch.json"), reverse=True):
         launch = read(path)
         if launch.get("schema") != "foundation-epoch266-extension-overlap-launch-v1" or not (process := live_owner(launch)):
             continue
         quote = bound(launch["roster"])["epoch266_extension_overlap_quote"]
         if quote["unit"] != launch["owner"]["Id"]:
+            continue
+        drain = bound(quote["current_drain"])
+        if (drain["state"] != "local-segment-committed" or drain["guard_drained"] is not True
+                or (replay_owner is not None and (drain["unit"], drain["invocation_id"]) !=
+                    (replay_owner["Id"], replay_owner["InvocationID"]))):
             continue
         archives = [quote["current_archive"], quote["previous_archive"]]
         first = overlap_cursor(process, archives)
@@ -972,7 +977,7 @@ def live_overlap(eta):
                 break
         if done is None or live_owner(launch) is None:
             continue
-        replayed = bound(quote["current_drain"])["native_terminal"]
+        replayed = drain["native_terminal"]
         slot = bound(replayed)["last_slot"]
         row = verification_lane(266, "Archive overlap verification", slot, done,
                                 sum(item["identity"]["bytes"] for item in archives),
@@ -1151,10 +1156,19 @@ def lane_rows(fleet, observer, sample, forecasts):
     etas = {row["epoch"]: row["eta"] for row in forecasts
             if row.get("eta") and datetime.fromisoformat(row["eta"]) > sample}
     active_rows = list(fleet["active"])
+    replay_266 = next((row.get("producer") for row in active_rows if row["epoch"] == 266), None)
+    try:
+        overlap_266 = live_overlap(etas.get(266), replay_266)
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+        overlap_266 = None
+    if overlap_266 is not None:
+        rows.append(overlap_266)
     if not any(row["epoch"] == 227 for row in active_rows) and (split := split_227_active(fleet, observer)):
         active_rows.append(split)
     for active in active_rows:
         epoch = active["epoch"]
+        if epoch == 266 and overlap_266 is not None:
+            continue
         producer = active.get("producer")
         if producer is None:
             try:
@@ -1216,13 +1230,6 @@ def lane_rows(fleet, observer, sample, forecasts):
         if at_endpoint:
             lane.update(work="Replay finalization", attention="Replay endpoint reached. Awaiting verification evidence.")
         rows.append(lane)
-    if not any(lane["epoch"] == 266 for lane in rows):
-        try:
-            lane = live_overlap(etas.get(266))
-        except (OSError, subprocess.SubprocessError, ValueError):
-            lane = None
-        if lane is not None:
-            rows.append(lane)
     if not any(lane["epoch"] == 227 for lane in rows):
         try:
             lane = live_checkpoint_227_verification(etas.get(227))

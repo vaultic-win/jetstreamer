@@ -18,6 +18,7 @@ RENDERER_SPEC.loader.exec_module(RENDERER)
 
 class DiagnosticReplayEtaTest(unittest.TestCase):
     def setUp(self):
+        self.live_overlap = DASHBOARD.live_overlap
         self.enterContext(patch.object(DASHBOARD, "live_overlap", return_value=None))
         directory = self.enterContext(TemporaryDirectory())
         self.root = Path(directory)
@@ -212,6 +213,37 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.assertIn("<span>Verification</span><span>≈5%</span>", html)
         self.assertIn("10,000 of 20,000 bytes", html)
         self.assertIn("Verification estimated from the archive read cursor", html)
+
+    def test_live_266_overlap_supersedes_its_drained_replay_at_the_same_fleet_cutoff(self):
+        self.fleet["active"][0]["epoch"] = 266
+        archive = {"identity": {"bytes": 2000}}
+        terminal = self.seal("terminal266.json", {"last_slot": 115_052_244})
+        drain = self.seal("drain266.json", {
+            "state": "local-segment-committed", "guard_drained": True, "unit": self.producer["Id"],
+            "invocation_id": self.producer["InvocationID"], "native_terminal": terminal,
+        })
+        unit = "overlap266.service"
+        roster = self.seal("roster266.json", {"epoch266_extension_overlap_quote": {
+            "unit": unit, "current_drain": drain, "current_archive": archive,
+            "previous_archive": archive, "slot_count": 57_241,
+        }})
+        stage = self.root / "horizon266-window-115052244-overlap-production-v1"
+        stage.mkdir()
+        self.seal(f"{stage.name}/launch.json", {
+            "schema": "foundation-epoch266-extension-overlap-launch-v1",
+            "owner": {"Id": unit}, "roster": roster,
+        })
+        with patch.object(DASHBOARD, "PUBLISHER_STATE", self.root / "board"), \
+                patch.object(DASHBOARD, "live_overlap", self.live_overlap), \
+                patch.object(DASHBOARD, "live_owner", return_value=self.root), \
+                patch.object(DASHBOARD.time, "sleep"), \
+                patch.object(DASHBOARD, "overlap_cursor", side_effect=[100, 320]), \
+                patch.object(DASHBOARD, "run_start", return_value=self.sample):
+            row, = DASHBOARD.lane_rows(self.fleet, {}, self.sample, [])
+            self.assertEqual((row["work"], row["slot"], row["verification_delta"]),
+                             ("Archive overlap verification", 115_052_244, 220))
+            self.assertFalse(row["executing_replay"])
+            self.assertIsNone(self.live_overlap(None, self.producer | {"InvocationID": "b" * 32}))
 
     def test_epoch231_overlap_requires_the_drained_terminal_and_exact_active_comparison(self):
         archive = {"identity": {"bytes": 20_000}}
