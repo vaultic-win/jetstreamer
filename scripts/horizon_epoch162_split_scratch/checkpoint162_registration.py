@@ -332,6 +332,18 @@ def thirtyfourth(interface_sha, index_sha):
                         INTERFACE, interval, generation=2)
 
 
+def thirtyfifth(interface_sha, index_sha):
+    from thirtyfifth162_inputs import INTERFACE, following_interval
+    from thirteenth162_operator import replay_root
+
+    interval = following_interval()
+    base = replay_root(interval)
+    return Registration("thirtyfifth", "thirtyfourth", "thirtythird",
+                        dict(path=str(base / "INTERFACE_54_V2.json"), sha256=interface_sha),
+                        dict(path=str(base / "HELD_INDEX_ACCESS_V2.json"), sha256=index_sha),
+                        INTERFACE, interval, generation=2)
+
+
 REGISTRATIONS = {
     "thirteenth": thirteenth, "fourteenth": fourteenth, "fifteenth": fifteenth,
     "sixteenth": sixteenth, "seventeenth": seventeenth, "eighteenth": eighteenth, "nineteenth": nineteenth,
@@ -339,5 +351,5 @@ REGISTRATIONS = {
     "twentythird": twentythird, "twentyfourth": twentyfourth, "twentyfifth": twentyfifth,
     "twentysixth": twentysixth, "twentyseventh": twentyseventh, "twentyeighth": twentyeighth,
     "twentyninth": twentyninth, "thirtieth": thirtieth, "thirtyfirst": thirtyfirst, "thirtysecond": thirtysecond,
-    "thirtythird": thirtythird, "thirtyfourth": thirtyfourth,
+    "thirtythird": thirtythird, "thirtyfourth": thirtyfourth, "thirtyfifth": thirtyfifth,
 }
