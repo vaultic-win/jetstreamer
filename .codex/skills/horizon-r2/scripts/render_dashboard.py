@@ -289,33 +289,43 @@ def estimate_phase(lane, name, sample):
             return (prior + current) / 4, basis
         if lane.get("work") in ("Verification", "Checkpoint PoH verification",
                                 "Checkpoint overlap verification", "Archive overlap verification"):
-            positions = lane.get("overlap_positions") or lane.get("total_slots")
-            known_scope = type(positions) is int and 0 < positions <= 432_000
-            scope = Fraction(positions, 432_000) if known_scope else Fraction(1)
-            fallback_duration = max(1, math.ceil(baseline * scope / 10))
-            # A short check's planned duration does not imply whole-epoch coverage.
-            # When the scope is missing, translate elapsed time at the epoch-wide rate.
-            use_plan = known_scope or lane["work"] == "Verification"
-            timing = lane if use_plan else lane | {"phase_expected_seconds": None}
-            if (elapsed := timed_phase_fraction(timing, sample, fallback_duration)) is not None:
-                duration_basis = "planned duration" if phase_plan(timing) else timing_basis
-                scope_basis = "within the admitted scope" if known_scope else "assuming an epoch-wide check"
-                return (elapsed * scope,
-                        f"Verification estimated {scope_basis} from its observed start and {duration_basis}")
+            if estimate := timed_verification_progress(lane, sample):
+                elapsed, scope, basis = estimate
+                return elapsed * scope, basis
     return Fraction(0), f"Zero credit assumed for {name} without coverage evidence"
+
+
+def timed_verification_progress(lane, sample):
+    positions = lane.get("overlap_positions") or lane.get("total_slots")
+    known_scope = type(positions) is int and 0 < positions <= 432_000
+    scope = Fraction(positions, 432_000) if known_scope else Fraction(1)
+    baseline = (lane.get("epoch_progress") or {}).get("typical_total_seconds")
+    comparable = type(baseline) is int and baseline > 0
+    if not comparable:
+        baseline = PLANNING_SECONDS_PER_EPOCH
+    timing = lane if known_scope or lane["work"] == "Verification" else lane | {"phase_expected_seconds": None}
+    elapsed = timed_phase_fraction(timing, sample, max(1, math.ceil(baseline * scope / 10)))
+    if elapsed is None:
+        return None
+    duration_basis = ("planned duration" if phase_plan(timing) else
+                      "comparable epoch duration" if comparable else "72-hour epoch planning baseline")
+    scope_basis = "within the admitted scope" if known_scope else "assuming an epoch-wide check"
+    return elapsed, scope, f"Verification estimated {scope_basis} from its observed start and {duration_basis}"
 
 
 def phase_progress_row(lane, sample):
     if lane["work"] == "Full epoch replay" and phase_record(lane, "replay"):
         return ""
     label = {"Interval replay": "Interval progress", "Full epoch replay": "Replay progress"}.get(lane["work"], "Phase progress")
-    if lane.get("work") in ("Checkpoint PoH verification", "Local PoH verification", "Public playback") and "completed_slots" in lane:
+    checkpoint = lane["work"] in ("Checkpoint PoH verification", "Checkpoint overlap verification",
+                                  "Archive overlap verification")
+    if lane["work"] in ("Checkpoint PoH verification", "Local PoH verification", "Public playback") and type(lane.get("completed_slots")) is int:
         label = "Verified slots"
         done, span = lane.get("completed_slots"), lane.get("total_slots")
         if type(done) is not int or type(span) is not int or not 0 <= done <= span or span <= 0:
             return ""
         description, percent = f"{done:,} of {span:,} slots", progress_percent(done, span)
-    elif "completed_bytes" in lane or "total_bytes" in lane:
+    elif type(lane.get("completed_bytes")) is int or not checkpoint and ("completed_bytes" in lane or "total_bytes" in lane):
         if lane["work"] in ("Checkpoint overlap verification", "Archive overlap verification"):
             label = "Archive read cursor"
         else:
@@ -325,6 +335,9 @@ def phase_progress_row(lane, sample):
             description, percent = f"{done:,} of {span:,} bytes", progress_percent(done, span)
         else:
             return ""
+    elif checkpoint and (estimate := timed_verification_progress(lane, sample)):
+        fraction, _, description = estimate
+        percent = "≈" + progress_percent(rounded_tenths(fraction), 1000)
     elif (progress := slot_progress(lane)) is not None:
         if lane["work"] == "Interval replay" and phase_record(lane, "replay") is None:
             return ""

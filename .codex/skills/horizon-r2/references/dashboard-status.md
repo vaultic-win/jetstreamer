@@ -105,10 +105,12 @@ from the same filesystem observation. Publish the document rendered from the ser
   Keep the card and its forecast visible after the preceding worker or verifier exits if the
   successor remains in the execution plan. Carry forward the last verified coverage and use the
   available wait estimate for the next admission.
-  **Archive ETA** measures time to a verified landing. Give every tracked lane a labeled best
-  guess for progress and landing on every observation, even when no current counters are
-  available. Use the current phase, the latest evidence, and comparable timing or the
-  planning baseline to fill gaps in the measurement. For stalled or
+  **Archive ETA** measures time to a verified landing. On every observation, give each
+  tracked lane and forecast a labeled best estimate for progress and landing. Use the current
+  phase, the latest evidence, and comparable timing or the planning baseline to fill gaps.
+  When a phase starts before its first counter, estimate from that phase's start and scope.
+  Between phases, carry forward verified coverage and estimate the wait and remaining work.
+  A projected percentage or landing time supplies no evidence of current advance. For stalled or
   repairing work, include the estimated wait or repair time and the phases still to run. Supply
   `estimated_wait_seconds` if the lane has no accepted landing ETA and the plan supports an
   estimate of the delay before work resumes. With no such estimate, the renderer adds one

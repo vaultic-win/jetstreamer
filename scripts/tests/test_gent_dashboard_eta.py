@@ -27,6 +27,7 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.enterContext(patch.object(DASHBOARD, "VERIFY_227_NEXT_STATE", self.root / "verify227-next"))
         self.enterContext(patch.object(DASHBOARD, "VERIFY_231_RETRY_TERMINAL", self.root / "missing-retry-terminal.json"))
         self.enterContext(patch.object(DASHBOARD, "VERIFY_231_FOLLOWING_TERMINAL", self.root / "missing-following-terminal.json"))
+        self.enterContext(patch.object(DASHBOARD, "VERIFY_229_RETAINED_TERMINAL", self.root / "retained-terminal.json"))
         timestamp = "2026-11-30T15:17:11Z"
         self.sample = DASHBOARD.datetime.fromisoformat(timestamp)
         self.producer = {"Id": "producer.service", "InvocationID": "a" * 32, "MainPID": "101",
@@ -65,6 +66,88 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
                 self.assertIn("Archive ETA", html)
                 self.assertIn("≈", html)
                 self.assertNotIn("Unmeasured", html)
+
+    def test_retained_229_projects_the_current_poh_estimate_and_exact_overlap_completion(self):
+        terminal_path = DASHBOARD.VERIFY_229_RETAINED_TERMINAL
+        archive = {"path": "/retained.jar", "sha256": "c" * 64}
+        closed = {"schema": "foundation-epoch229-hourly-demotion-terminal-v1",
+                  "epoch": 229, "invocation_id": DASHBOARD.VERIFY_229_RETAINED_INVOCATION,
+                  "publication_authorized": False, "exit_status": 0, "guard_drained": True,
+                  "terminal_checkpoint_verified": True, "private_output": archive}
+        terminal = self.seal(terminal_path.name, closed)
+        full_state = self.root / "full"
+        full_state.mkdir()
+        overlap_state = self.root / "overlap"
+        overlap_state.mkdir()
+        with patch.object(DASHBOARD, "VERIFY_229_RETAINED_STATE", full_state), \
+                patch.object(DASHBOARD, "VERIFY_229_RETAINED_OVERLAP", overlap_state):
+            before = DASHBOARD.checkpoint_229_retained_verification(None)
+            self.assertEqual((before["work"], before["state"], before["total_slots"]),
+                             ("Checkpoint PoH verification", "Stalled", 39_202))
+            self.assertIsNone(DASHBOARD.checkpoint_229_retained_verification(None, self.producer))
+            invocation = "b" * 32
+            attempt = full_state / invocation
+            attempt.mkdir()
+            ready = {"terminal": terminal, "archive": archive, "replay_invocation": closed["invocation_id"]}
+            admission = self.seal(str(attempt / "admission.json"), {
+                "schema": "foundation-epoch229-98978468-private-full-poh-admission-v1",
+                "stage": "full-poh", "invocation_id": invocation, "ready": ready, "publication_authorized": False,
+            })
+            self.seal(str(full_state / "full-poh-started.json"),
+                      {"invocation_id": invocation, "admission": admission, "archive": archive})
+            unit = DASHBOARD.VERIFY_229_RETAINED_FULL_UNIT
+            owner = (f"Id={unit}\nInvocationID={invocation}\nMainPID=101\n"
+                     "ActiveState=activating\nSubState=start\nExecStart=\n")
+            started = self.sample - timedelta(minutes=5)
+            log = attempt / "full-poh.log"
+            log.write_bytes(b"full PoH verify: epoch=229 slot_start=98939267 slot_count=39202 archive\n"
+                            b"[verify] 0.2% | 100 / 39,202 slots | working\n")
+
+            def advance(_):
+                with log.open("ab") as output:
+                    output.write(b"[verify] 0.5% | 200 / 39,202 slots | working\n")
+
+            with patch.object(DASHBOARD, "run_start", return_value=started), \
+                    patch.object(DASHBOARD.subprocess, "check_output", return_value=owner), \
+                    patch.object(DASHBOARD.time, "sleep"):
+                stalled = DASHBOARD.checkpoint_229_retained_verification(None)
+                self.assertEqual((stalled["state"], stalled["verification_delta"]), ("Stalled", 0))
+                html = RENDERER.lane_card(stalled | {"completed_slots": None,
+                                                    "phase_observed_at": None}, self.sample)
+                self.assertIn("<span>Phase progress</span><span>≈33.3%", html)
+                with patch.object(DASHBOARD.time, "sleep", side_effect=advance):
+                    live = DASHBOARD.checkpoint_229_retained_verification(None)
+                self.assertEqual((live["state"], live["verification_delta"], live["completed_slots"]),
+                                 ("Progressing", 100, 200))
+                self.assertFalse(live["executing_replay"])
+
+            full = self.seal(str(full_state / "full-poh.json"), {
+                "schema": "foundation-epoch229-98978468-private-full-poh-v1", "epoch": 229,
+                "positions": 39_202, "ready": ready, "publication_authorized": False,
+            })
+            waiting = DASHBOARD.checkpoint_229_retained_verification(None)
+            self.assertEqual(waiting["work"], "Archive overlap verification")
+            self.assertEqual(waiting["epoch_progress"]["verification"]["completed"], 39_202)
+            unit = DASHBOARD.VERIFY_229_RETAINED_OVERLAP_UNIT
+            admission = self.seal(str(overlap_state / "admission.json"), {
+                "schema": "foundation-epoch229-98978468-overlap-admission-v1",
+                "unit": unit, "terminal": terminal, "full_poh": full, "publication_authorized": False,
+            })
+            launch = self.seal(str(overlap_state / "launch.json"), {
+                "schema": "foundation-epoch229-98978468-overlap-launch-v1",
+                "owner": {"Id": unit, "InvocationID": invocation},
+                "admission": admission, "publication_authorized": False,
+            })
+            receipt = {"schema": "foundation-epoch229-98978468-private-full-and-overlap-v1",
+                       "launch": launch, "verifier_invocation": invocation, "positions": 39_202,
+                       "overlap_positions": 31_530, "terminal": terminal, "full_poh": full,
+                       "publication_authorized": False, "pid1_success_cursor": "cursor"}
+            self.seal(str(overlap_state / "completion.json"), receipt | {"verifier_invocation": "a" * 32})
+            self.assertEqual(DASHBOARD.checkpoint_229_retained_verification(None)["work"], waiting["work"])
+            self.seal(str(overlap_state / "completion.json"), receipt)
+            finished = DASHBOARD.checkpoint_229_retained_verification(None)
+            self.assertEqual((finished["work"], finished["state"]), ("Checkpoint handoff", "Stalled"))
+            self.assertFalse(finished["executing_replay"])
 
     def seal(self, name, data):
         raw = json.dumps(data).encode()
@@ -338,7 +421,7 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
             self.seal("launch.json", launch)
             with patch.object(DASHBOARD, "live_owner", return_value=self.root), \
                     patch.object(DASHBOARD, "run_start", return_value=self.sample), \
-                    patch.object(DASHBOARD, "overlap_231_progress", return_value=(20_000, 40_000, 1_000, 0)):
+                    patch.object(DASHBOARD, "direct_overlap_progress", return_value=(20_000, 40_000, 1_000, 0)):
                 active = DASHBOARD.checkpoint_231_verification(None)
             self.assertEqual(active["verification_delta"], 1_000)
             self.assertEqual(active["state"], "Progressing")
@@ -387,8 +470,8 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         with patch.object(DASHBOARD, "process_cpu_ticks", side_effect=[0, 8, 8, 16]), \
                 patch.object(DASHBOARD.time, "sleep", side_effect=advance), \
                 patch.object(DASHBOARD, "live_owner", side_effect=[process, None]):
-            self.assertEqual(DASHBOARD.overlap_231_progress({}, process, argv, archives), (575, 2000, 275, 8))
-            self.assertIsNone(DASHBOARD.overlap_231_progress({}, process, argv, archives))
+            self.assertEqual(DASHBOARD.direct_overlap_progress({}, process, argv, archives), (575, 2000, 275, 8))
+            self.assertIsNone(DASHBOARD.direct_overlap_progress({}, process, argv, archives))
 
     def test_epoch231_failed_terminal_keeps_its_verified_checkpoint_and_repair_estimate(self):
         terminal = self.seal("terminal231.json", {

@@ -44,6 +44,18 @@ VERIFY_229_PRIOR = {
     "path": "/var/lib/jetstreamer/horizon229-98962939-second-repair-private-verification-v1/verification.json",
     "sha256": "592690ffb8f8f7bd010339b3455da3958c48fc8cad2f0417ff573eeaf0a05d86",
 }
+VERIFY_229_RETAINED_ROOT = Path("/var/lib/jetstreamer")
+VERIFY_229_RETAINED_TERMINAL = VERIFY_229_RETAINED_ROOT / "horizon229-98978468-retained-production-v1/terminal.json"
+VERIFY_229_RETAINED_STATE = VERIFY_229_RETAINED_ROOT / "horizon229-98978468-private-verification-v1"
+VERIFY_229_RETAINED_OVERLAP = VERIFY_229_RETAINED_ROOT / "horizon229-98978468-overlap-production-v1"
+VERIFY_229_RETAINED_PRIOR = {
+    "path": str(VERIFY_229_STATE / "verification.json"),
+    "sha256": "f3d4af84faa200b03f90e52c46f3eb5157e038dcc6ad9d9768b088889d037adf",
+}
+VERIFY_229_RETAINED_INVOCATION = "623d48d41c2048a48062020ae428c3b4"
+VERIFY_229_RETAINED_BOUNDS = (98_939_267, 98_978_468)
+VERIFY_229_RETAINED_FULL_UNIT = "epoch229-98978468-retained-full-poh-v1.service"
+VERIFY_229_RETAINED_OVERLAP_UNIT = "foundation-229-98978468-private-overlap-v1.service"
 VERIFY_231_STATE = Path("/var/lib/jetstreamer/horizon231-hourly-99819190-overlap-production-v1")
 VERIFY_231_TERMINAL = Path("/var/lib/jetstreamer/horizon231-hourly-99819190-runtime-v1/terminal.json")
 VERIFY_231_RETRY_TERMINAL = Path("/var/lib/jetstreamer/horizon231-hourly-99819190-runtime-v2/terminal.json")
@@ -1281,7 +1293,178 @@ def checkpoint_229_verification(eta):
     return row
 
 
-def overlap_231_progress(launch, process, argv, archives):
+def retained_229_full_poh(pending, terminal, archive):
+    started_path = VERIFY_229_RETAINED_STATE / "full-poh-started.json"
+    if not started_path.is_file():
+        return pending
+    started = read(started_path)
+    invocation = started["invocation_id"]
+    if not re.fullmatch(r"[0-9a-f]{32}", invocation):
+        return pending
+    attempt = VERIFY_229_RETAINED_STATE / invocation
+    if started["admission"]["path"] != str(attempt / "admission.json"):
+        return pending
+    admission = bound(started["admission"])
+    if (admission.get("schema") != "foundation-epoch229-98978468-private-full-poh-admission-v1"
+            or admission.get("stage") != "full-poh" or admission.get("invocation_id") != invocation
+            or admission.get("publication_authorized") is not False
+            or admission["ready"]["terminal"] != terminal
+            or admission["ready"]["archive"] != archive or started["archive"] != archive):
+        return pending
+
+    def current_owner():
+        keys = "Id,InvocationID,MainPID,ActiveState,SubState,ExecStart"
+        raw = subprocess.check_output(["/usr/bin/systemctl", "show", VERIFY_229_RETAINED_FULL_UNIT, "-p", keys],
+                                      text=True, timeout=5)
+        return dict(line.split("=", 1) for line in raw.splitlines())
+
+    owner = current_owner()
+    if (owner["Id"], owner["InvocationID"], owner["ActiveState"], owner["SubState"]) != (
+            VERIFY_229_RETAINED_FULL_UNIT, invocation, "activating", "start") or int(owner["MainPID"]) <= 0:
+        return pending | {"attention": "Full PoH invocation exited without a completion receipt. Check the private log."}
+    pending = pending | {"attention": "Awaiting two fresh full PoH slot counters"}
+    if observed_start := run_start(owner):
+        pending.update(phase_started_at=observed_start.isoformat(), phase_expected_seconds=900)
+    log = attempt / "full-poh.log"
+    try:
+        with log.open("rb") as stream:
+            header = stream.read(4096)
+
+            def counter():
+                stream.seek(max(0, os.fstat(stream.fileno()).st_size - 8192))
+                lines = stream.read().splitlines()
+                return local_poh_progress(229, header, lines, VERIFY_229_RETAINED_BOUNDS)
+
+            before = counter()
+            if before is None:
+                return pending
+            time.sleep(2)
+            after = counter()
+            if after is None or not os.path.samestat(os.fstat(stream.fileno()), log.stat()):
+                return pending
+    except FileNotFoundError:
+        return pending
+    if current_owner() != owner:
+        return pending
+    done, total, _ = after
+    delta = max(0, done - before[0])
+    row = verification_lane(229, pending["work"], pending["slot"], None, None, delta,
+                            {"owner": owner}, datetime.now(UTC), pending["eta"])
+    row.pop("completed_bytes")
+    row.pop("total_bytes")
+    row.update(completed_slots=done, total_slots=total, verification_delta_unit="slots")
+    return pending | row | {"attention": f"Full PoH advanced {delta:,} slots." if delta else pending["attention"]}
+
+
+def retained_229_overlap(pending, terminal, full_ref, full):
+    state = VERIFY_229_RETAINED_OVERLAP
+    launch_path = state / "launch.json"
+    if not launch_path.is_file():
+        return pending
+    raw = launch_path.read_bytes()
+    launch = json.loads(raw)
+    if (launch.get("schema") != "foundation-epoch229-98978468-overlap-launch-v1"
+            or launch.get("publication_authorized") is not False
+            or launch["owner"]["Id"] != VERIFY_229_RETAINED_OVERLAP_UNIT):
+        return pending
+    admission = bound(launch["admission"])
+    if (admission.get("schema") != "foundation-epoch229-98978468-overlap-admission-v1"
+            or admission.get("publication_authorized") is not False
+            or admission.get("unit") != VERIFY_229_RETAINED_OVERLAP_UNIT
+            or admission.get("terminal") != terminal or admission.get("full_poh") != full_ref):
+        return pending
+    completed = state / "completion.json"
+    if completed.is_file():
+        receipt = read(completed)
+        if (receipt.get("schema") == "foundation-epoch229-98978468-private-full-and-overlap-v1"
+                and receipt.get("launch") == {"path": str(launch_path), "sha256": sha(raw)}
+                and receipt.get("verifier_invocation") == launch["owner"]["InvocationID"]
+                and receipt.get("positions") == full["positions"]
+                and receipt.get("overlap_positions") == pending["overlap_positions"]
+                and receipt.get("full_poh") == full_ref and receipt.get("terminal") == terminal
+                and receipt.get("publication_authorized") is False and receipt.get("pid1_success_cursor")):
+            return pending | {"work": "Checkpoint handoff",
+                              "attention": "Verified 31,530 overlap positions. Awaiting the next guarded replay."}
+        return pending
+    process = live_owner(launch)
+    if not process:
+        return pending | {"attention": "Awaiting the overlap verifier exit and completion receipt"}
+    pending = pending | {"attention": "Awaiting a fresh overlap verifier counter"}
+    if started := run_start(launch["owner"]):
+        pending.update(phase_started_at=started.isoformat(), phase_expected_seconds=1800)
+    archives = []
+    for ready in (full["ready"], bound(VERIFY_229_RETAINED_PRIOR)["ready"]):
+        archive = Path(ready["archive"]["path"])
+        info = archive.lstat()
+        if (archive.resolve() != archive or not archive.is_file() or info.st_uid != 0 or info.st_mode & 0o222
+                or (info.st_dev, info.st_ino, info.st_size, info.st_ctime_ns) != (
+                    ready["archive_device"], ready["archive_inode"], ready["archive_bytes"], ready["archive_ctime_ns"])):
+            return pending
+        archives.append({"identity": {"device": info.st_dev, "inode": info.st_ino, "bytes": info.st_size,
+                                      "mtime_ns": info.st_mtime_ns, "ctime_ns": info.st_ctime_ns}})
+    argv = [admission["binary"]["path"], "compare-229-98978468-retained-overlap", terminal["sha256"]]
+    if (progress := direct_overlap_progress(launch, process, argv, archives)) is None:
+        return pending
+    done, total, advance, cpu_delta = progress
+    row = verification_lane(229, pending["work"], pending["slot"], done, total, advance or cpu_delta,
+                            launch, datetime.now(UTC), pending["eta"])
+    if advance:
+        row.update(verification_delta_unit="read_bytes", attention=f"Archive read cursors advanced {advance:,} bytes.")
+    elif cpu_delta:
+        seconds = cpu_delta / os.sysconf("SC_CLK_TCK")
+        row.update(verification_delta_unit="cpu_ticks",
+                   attention=f"The overlap verifier used {seconds:.2f} CPU seconds. Coverage is estimated.")
+    return pending | row
+
+
+def checkpoint_229_retained_verification(eta, replay_owner=None):
+    path = VERIFY_229_RETAINED_TERMINAL
+    if not path.is_file():
+        return None
+    raw = path.read_bytes()
+    closed = json.loads(raw)
+    if (closed.get("schema") != "foundation-epoch229-hourly-demotion-terminal-v1"
+            or closed.get("epoch") != 229 or closed.get("publication_authorized") is not False
+            or closed.get("invocation_id") != VERIFY_229_RETAINED_INVOCATION
+            or replay_owner is not None and replay_owner["InvocationID"] != closed["invocation_id"]):
+        return None
+    if (closed.get("exit_status") != 0 or closed.get("guard_drained") is not True
+            or closed.get("terminal_checkpoint_verified") is not True or closed.get("protective_stop") is not None):
+        repair_path = PUBLISHER_STATE / "repair-estimates.json"
+        repair = read(repair_path).get("229") if repair_path.is_file() else None
+        if repair and repair["terminal"] == {"path": str(path), "sha256": sha(raw)}:
+            return estimated_repair_lane(229, datetime.now(UTC), repair)
+        return {"epoch": 229, "work": "Replay repair", "state": "Stalled", "executing_replay": False,
+                "attention": "The retained replay has no clean, guarded checkpoint. Check its terminal receipt."}
+
+    first, last = VERIFY_229_RETAINED_BOUNDS
+    terminal = {"path": str(path), "sha256": sha(raw)}
+    pending = {"epoch": 229, "work": "Checkpoint PoH verification", "state": "Stalled", "eta": eta,
+               "slot": last, "total_slots": last - first + 1, "executing_replay": False,
+               "attention": "Awaiting full PoH verification admission",
+               "epoch_progress": {"checkpoint_based": True}}
+    full_path = VERIFY_229_RETAINED_STATE / "full-poh.json"
+    try:
+        if not full_path.is_file():
+            return retained_229_full_poh(pending, terminal, closed["private_output"])
+        full_raw = full_path.read_bytes()
+        full = json.loads(full_raw)
+        if (full.get("schema") != "foundation-epoch229-98978468-private-full-poh-v1"
+                or full.get("epoch") != 229 or full.get("positions") != pending["total_slots"]
+                or full.get("publication_authorized") is not False
+                or full["ready"]["terminal"] != terminal or full["ready"]["archive"] != closed["private_output"]
+                or full["ready"]["replay_invocation"] != closed["invocation_id"]):
+            return pending | {"attention": "The full PoH receipt does not bind the retained replay."}
+        full_ref = {"path": str(full_path), "sha256": sha(full_raw)}
+        pending.update(work="Archive overlap verification", overlap_positions=31_530,
+                       checkpoint_poh_slots=full["positions"], attention="Awaiting the guarded overlap admission")
+        pending["epoch_progress"]["verification"] = {"completed": full["positions"], "total": 432_000}
+        return retained_229_overlap(pending, terminal, full_ref, full)
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+        return pending | {"attention": "The current verification binding could not be read. Check the phase receipts."}
+
+
+def direct_overlap_progress(launch, process, argv, archives):
     command = b"\0".join(map(os.fsencode, argv)) + b"\0"
     if (process / "cmdline").read_bytes() != command or not Path(argv[0]).samefile(process / "exe"):
         return None
@@ -1377,7 +1560,7 @@ def checkpoint_231_verification(eta, replay_owner=None):
         pending.update(phase_started_at=started.isoformat(),
                        phase_expected_seconds=1800 if following else 900)
     try:
-        progress = overlap_231_progress(launch, process, scope["argv"], archives)
+        progress = direct_overlap_progress(launch, process, scope["argv"], archives)
     except FileNotFoundError:
         progress = None
     if progress is None:
@@ -1496,6 +1679,13 @@ def lane_rows(fleet, observer, sample, forecasts):
         overlap_231 = None
     if overlap_231 is not None:
         rows.append(overlap_231)
+    replay_229 = next((row["producer"] for row in active_rows if row["epoch"] == 229 and row.get("producer")), None)
+    try:
+        retained_229 = checkpoint_229_retained_verification(etas.get(229), replay_229)
+    except (OSError, ValueError, KeyError):
+        retained_229 = None
+    if retained_229 is not None:
+        rows.append(retained_229)
     if not any(row["epoch"] == 227 for row in active_rows) and (split := split_227_active(fleet, observer)):
         active_rows.append(split)
     for active in active_rows:
@@ -1507,6 +1697,8 @@ def lane_rows(fleet, observer, sample, forecasts):
         if epoch == 266 and overlap_266 is not None:
             continue
         if epoch == 231 and overlap_231 is not None:
+            continue
+        if epoch == 229 and retained_229 is not None:
             continue
         producer = active.get("producer")
         if producer is None:
