@@ -609,6 +609,40 @@ def live_checkpoint_227_verification(eta):
     return None
 
 
+def pending_checkpoint_227_handoff(fleet, eta):
+    gate = next((row for row in fleet.get("epochs", []) if row["epoch"] == 227), None)
+    if gate is None or gate.get("state") == "remote-ready":
+        return None
+    verification = VERIFY_227_98133478_STATE / "verification.json"
+    profile = PUBLISHER_STATE.parent / "horizon227-checkpoint-98140845-production-v1/profile.json"
+    if not verification.is_file() or not profile.is_file():
+        return None
+    proof = read(verification)
+    successor = read(profile)
+    if (proof.get("schema") != "foundation-epoch227-98133478-private-full-and-overlap-v1"
+            or proof.get("publication_authorized") is not False
+            or proof.get("slots") != [98_064_000, 98_133_478]
+            or (proof.get("positions"), proof.get("overlap_positions")) != (69_479, 61_999)
+            or proof.get("terminal") not in gate.get("gate_evidence", [])
+            or successor.get("schema") != "foundation-epoch227-checkpoint-98140845-prepared-profile-v1"
+            or successor.get("terminal_slot") != 98_140_845
+            or successor.get("publication_authorized") is not False):
+        return None
+    terminal = bound(proof["terminal"])
+    if (terminal.get("launch") != successor.get("predecessor_launch")
+            or terminal.get("invocation_id") != proof.get("replay_invocation")
+            or not all(terminal.get(key) is True for key in
+                       ("terminal_checkpoint_verified", "producer_drained", "guard_drained"))):
+        return None
+    coverage = {"completed": proof["positions"], "total": 432_000}
+    return {
+        "epoch": 227, "work": "Checkpoint handoff", "state": "Stalled", "executing_replay": False,
+        "eta": eta, "retained_replay_slot": proof["slots"][1],
+        "epoch_progress": {"replay": coverage, "verification": coverage},
+        "attention": "Verified through slot 98,133,478. Awaiting guarded replay progress through 98,140,845.",
+    }
+
+
 def checkpoint_227_verification(state, unit, schema, last, eta):
     path = state / "launch.json"
     if not path.is_file():
@@ -1788,7 +1822,8 @@ def lane_rows(fleet, observer, sample, forecasts):
         rows.append(lane)
     if not any(lane["epoch"] == 227 for lane in rows):
         try:
-            lane = live_checkpoint_227_verification(etas.get(227))
+            eta = etas.get(227)
+            lane = live_checkpoint_227_verification(eta) or pending_checkpoint_227_handoff(fleet, eta)
         except (OSError, subprocess.SubprocessError, ValueError):
             lane = None
         if lane is not None:

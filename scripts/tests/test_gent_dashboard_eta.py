@@ -44,6 +44,38 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
                                   "producer": self.producer}]}
         self.expected = [{"epoch": 271, "eta": "2026-11-30T15:19:11+00:00"}]
 
+    def test_epoch_227_keeps_verified_coverage_during_a_guarded_turnover(self):
+        state = self.root / "verifier"
+        state.mkdir()
+        successor = self.root / "horizon227-checkpoint-98140845-production-v1"
+        successor.mkdir()
+        launch = {"path": "/sealed/launch.json", "sha256": "b" * 64}
+        terminal = self.seal("terminal.json", {
+            "launch": launch, "invocation_id": "a" * 32,
+            "terminal_checkpoint_verified": True, "producer_drained": True, "guard_drained": True,
+        })
+        self.seal("verifier/verification.json", {
+            "schema": "foundation-epoch227-98133478-private-full-and-overlap-v1",
+            "positions": 69_479, "overlap_positions": 61_999, "slots": [98_064_000, 98_133_478],
+            "terminal": terminal, "replay_invocation": "a" * 32, "publication_authorized": False,
+        })
+        self.seal(successor.name + "/profile.json", {
+            "schema": "foundation-epoch227-checkpoint-98140845-prepared-profile-v1",
+            "terminal_slot": 98_140_845, "predecessor_launch": launch, "publication_authorized": False,
+        })
+        fleet = {"epochs": [{"epoch": 227, "state": "failed-needs-repair", "gate_evidence": [terminal]}]}
+        with patch.object(DASHBOARD, "VERIFY_227_98133478_STATE", state), \
+                patch.object(DASHBOARD, "PUBLISHER_STATE", self.root / "publisher"):
+            lane = DASHBOARD.pending_checkpoint_227_handoff(fleet, None)
+            self.assertEqual(lane["state"], "Stalled")
+            self.assertFalse(lane["executing_replay"])
+            self.assertEqual(lane["retained_replay_slot"], 98_133_478)
+            html = RENDERER.lane_card(lane, self.sample)
+            self.assertIn("Archive ETA", html)
+            self.assertIn("Epoch progress", html)
+            fleet["epochs"][0]["gate_evidence"] = []
+            self.assertIsNone(DASHBOARD.pending_checkpoint_227_handoff(fleet, None))
+
     def test_epoch_229_keeps_its_estimate_between_verifier_and_replay(self):
         full = self.seal("full-poh.json", {
             "schema": "foundation-epoch229-fourth-repair-private-full-poh-v1",
