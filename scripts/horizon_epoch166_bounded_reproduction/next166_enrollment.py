@@ -34,7 +34,7 @@ class Checkpoint:
     end: int
     member: str
     account: str
-    owner_seal: str
+    owner_seal: str | None
     enrollment: str
     date: str = "20261202"
 
@@ -64,12 +64,26 @@ AFTER_VERIFIED = Checkpoint(72_022_913, 72_029_823, "after_verified166_runtime.p
                             "epoch166_after_72022913_accounting",
                             "18d289078d26ff626b6ef5ede41df37779e7c94610a326a4a515a50e53de7b8a",
                             "after_verified", "20261203")
-CHECKPOINTS = (FIRST, FOLLOWING, VERIFIED, AFTER_VERIFIED)
+AFTER_72029823 = Checkpoint(72_029_823, 72_036_831, "after_72029823_runtime.py",
+                            "epoch166_after_72029823_accounting", None, "after_72029823", "20261203")
+CHECKPOINTS = (FIRST, FOLLOWING, VERIFIED, AFTER_VERIFIED, AFTER_72029823)
 
 
-def operator(scope=FIRST):
-    seal, _ = prior.document(scope.state / "owner-tools-v1/deployment-seal-receipt.json", scope.owner_seal)
-    return prior.selected(seal, "horizon-epoch166-reproduction-admission")
+def operator(scope=FIRST, expected_seal=None):
+    need(expected_seal is None or scope.owner_seal is None, "existing checkpoint operator seal is already pinned")
+    digest = scope.owner_seal or expected_seal
+    need(digest is not None and re.fullmatch(r"[0-9a-f]{64}", digest), "exact checkpoint owner seal is required")
+    seal, _ = prior.document(scope.state / "owner-tools-v1/deployment-seal-receipt.json", digest)
+    pin = prior.selected(seal, "horizon-epoch166-reproduction-admission")
+    if scope == AFTER_72029823:
+        evidence = prior.read(prior.selected(seal, "OWNER_BUILD.json"))
+        inputs, _ = prior.document(scope.state / "ADMISSION_INPUTS.json")
+        need(evidence["schema"] == "horizon-166-successor-owner-build-v1" and evidence["inputs"] == inputs
+             and evidence["launched"] is False and evidence["pid1"]["MESSAGE_ID"] == prior.SUCCESS
+             and evidence["pid1"]["INVOCATION_ID"] == evidence["invocation"]
+             and evidence["commands"] and all("epoch166_after_72029823" in argv for argv in evidence["commands"]),
+             "different prepared checkpoint owner build")
+    return pin
 
 
 def runtime(pin, scope=FIRST):
@@ -127,6 +141,7 @@ def derive_provider(parent, pin, revision, scope=FIRST):
         FOLLOWING: (FIRST.member, "successor166_before", "following166_before"),
         VERIFIED: (FOLLOWING.member, "following166_before", "verified166_before"),
         AFTER_VERIFIED: (VERIFIED.member, "verified166_before", "after_verified166_before"),
+        AFTER_72029823: (AFTER_VERIFIED.member, "after_verified166_before", "after_72029823_before"),
     }[scope]
     need(previous in original and scope.member not in original, "different checkpoint capacity parent")
     files = {name: (raw.replace(bytes(root), bytes(target)) if name.endswith(".py") else raw, mode)
@@ -146,7 +161,21 @@ def derive_provider(parent, pin, revision, scope=FIRST):
            f'    whole = {new}["account"](whole, {after})')
     extend("physical170_price.py", f'    {old}["physical"](auxiliaries, lanes)',
            f'    {new}["physical"](auxiliaries, lanes)')
-    if scope == AFTER_VERIFIED:
+    if scope == AFTER_72029823:
+        extend("successor_price.py", '        expected.add(after_verified_owner["unit"]["Id"])', f'''    after_72029823 = {new}
+    new_owner = after_72029823["observe"]()
+    if after_72029823["live"](new_owner):
+        need(not after_verified166["live"](after_verified_owner) and not verified166["live"](verified_owner)
+             and not following166["live"](next_owner166) and not successor166["live"](owner166)
+             and not capture["live"](capture_owner) and new_owner["unit"]["Id"] not in expected,
+             "duplicate epoch 166 checkpoint")
+        expected.add(new_owner["unit"]["Id"])''')
+        extend("after_stop.py", '        capture_units = {after_verified_owner["unit"]["Id"]}', f'''    after_72029823 = {new}
+    new_owner = after_72029823["observe"]()
+    if after_72029823["live"](new_owner):
+        core.need(not capture_units, "multiple epoch 166 checkpoints are running")
+        capture_units = {{new_owner["unit"]["Id"]}}''')
+    elif scope == AFTER_VERIFIED:
         extend("successor_price.py", '        expected.add(verified_owner["unit"]["Id"])', f'''    after_verified166 = {new}
     after_verified_owner = after_verified166["observe"]()
     if after_verified166["live"](after_verified_owner):
@@ -288,7 +317,24 @@ def derive_writer(owner, pin, revision, scope=FIRST):
         nonlocal cycle
         cycle = once(cycle, marker, marker + f"\n    if FAILED166_VERSION >= {successor}:\n" + extra)
 
-    if scope == AFTER_VERIFIED:
+    if scope == AFTER_72029823:
+        anchor = "    import after_verified166_runtime as after_verified166"
+        cycle = once(cycle, anchor, anchor + f"\nif FAILED166_VERSION >= {successor}:"
+                     "\n    import after_72029823_runtime as after_72029823")
+        add("            native_owners = dict(native_owners, after_verified166=c.after_verified166)", '''        c.after_72029823 = after_72029823.observe(head)
+        if after_72029823.live(c.after_72029823):
+            need(166 not in c.new_rows and not capture166.live(c.capture166) and not next166.live(c.next166)
+                 and not following166.live(c.following166) and not verified166.live(c.verified166)
+                 and not after_verified166.live(c.after_verified166)
+                 and not any(row["unit"]["Id"] == after_72029823.UNIT for row in native_owners.values()),
+                 "duplicate epoch 166 checkpoint")
+            native_owners = dict(native_owners, after_72029823=c.after_72029823)''')
+        add('             "private epoch 166 checkpoint after 72022913 changed during observation")',
+            '''        need(after_72029823.identity(c.after_72029823) == after_72029823.identity(after_72029823.observe(c.fleet_ref)),
+             "private epoch 166 checkpoint after 72029823 changed during observation")''')
+        add("        cap[after_verified166.FIELD] = c.after_verified166", "        cap[after_72029823.FIELD] = c.after_72029823")
+        add("        after_verified166.install(fleet, c.after_verified166)", "        after_72029823.install(fleet, c.after_72029823)")
+    elif scope == AFTER_VERIFIED:
         anchor = "    import verified166_runtime as verified166"
         cycle = once(cycle, anchor, anchor + f"\nif FAILED166_VERSION >= {successor}:"
                      "\n    import after_verified166_runtime as after_verified166")

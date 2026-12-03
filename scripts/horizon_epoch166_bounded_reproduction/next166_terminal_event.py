@@ -110,9 +110,15 @@ if __name__ == "__main__":
     routes = parser.add_mutually_exclusive_group()
     routes.add_argument("--following-checkpoint", action="store_true")
     routes.add_argument("--verified-checkpoint", action="store_true")
+    routes.add_argument("--after-72022913", action="store_true")
+    routes.add_argument("--after-72029823", action="store_true")
     args = parser.parse_args()
     sealed.need(os.geteuid() == 0 and __debug__, "use the exact terminal evidence owner")
     os.umask(0o077)
-    scope = (verified_route() if args.verified_checkpoint else FOLLOWING if args.following_checkpoint
-             else (STATE, UNIT, INVOCATION, PROVIDER, "next166_runtime.py"))
+    if args.after_72022913 or args.after_72029823:
+        from next166_enrollment import AFTER_72029823, AFTER_VERIFIED
+        scope = verified_route(AFTER_72029823 if args.after_72029823 else AFTER_VERIFIED)
+    else:
+        scope = (verified_route() if args.verified_checkpoint else FOLLOWING if args.following_checkpoint
+                 else (STATE, UNIT, INVOCATION, PROVIDER, "next166_runtime.py"))
     print(json.dumps(collect(*scope), sort_keys=True), flush=True)

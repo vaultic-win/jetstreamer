@@ -50,18 +50,14 @@ def snapshot(slot, metadata, prefix, vote):
                 bank_hash=signed["bank_hash"], last_blockhash=signed["last_blockhash"]), obj
 
 
-def binding():
-    preview, accepted = map(runtime.read, (PREVIEW, ACCEPTED))
-    prefix = current_prefix(independent=True)
+def checked_independent_predecessor(prefix, accepted_pin):
+    accepted = runtime.read(accepted_pin)
     proof = scope(prefix)
     plan = runtime.read(accepted["admission"])
     archive = accepted["archive"]
-    need(preview["epoch"] == 166 and (preview["first_slot"], preview["last_slot"], preview["positions"])
-         == (BOOT + 1, END, END - BOOT) and not preview["restore_qualified"] and not preview["publication_authorized"]
-         and accepted["schema"] == "anza-166-independent-prefix-acceptance-v1"
-         and (accepted["epoch"], accepted["first_slot"], accepted["last_slot"]) == (166, prefix.boot + 1, BOOT)
-         and prefix.state == PREVIOUS and prefix.last == BOOT
-         and preview["predecessor_terminal"] == accepted["producer_terminal"] == plan["terminal"] == proof["terminal"]
+    need(prefix.independent and accepted["schema"] == "anza-166-independent-prefix-acceptance-v1"
+         and (accepted["epoch"], accepted["first_slot"], accepted["last_slot"]) == (166, prefix.boot + 1, prefix.last)
+         and accepted["producer_terminal"] == plan["terminal"] == proof["terminal"]
          and plan["source_pair"] == proof["source_pair"] and plan["segment"] == proof["segment"]
          and (plan["anchor"], plan["endpoint"]) == (proof["anchor"], proof["endpoint"])
          and plan["archive"] == archive and archive["path"] == str(proof["path"])
@@ -74,8 +70,20 @@ def binding():
          and not plan["publication_authorized"], "different independently verified epoch 166 predecessor")
     stdout = runtime.stable(accepted["stdout"]["path"], accepted["stdout"]["sha256"])[1].decode()
     runtime.stable(accepted["stderr"]["path"], accepted["stderr"]["sha256"])
-    counts = verify_output(stdout, proof["anchor"], proof["endpoint"], prefix.boot, BOOT)
+    counts = verify_output(stdout, proof["anchor"], proof["endpoint"], prefix.boot, prefix.last)
     need(all(accepted[key] == value for key, value in counts.items()), "different accepted PoH coverage")
+    return proof
+
+
+def binding():
+    preview = runtime.read(PREVIEW)
+    prefix = current_prefix(independent=True)
+    proof = checked_independent_predecessor(prefix, ACCEPTED)
+    need(preview["epoch"] == 166 and (preview["first_slot"], preview["last_slot"], preview["positions"])
+         == (BOOT + 1, END, END - BOOT) and not preview["restore_qualified"] and not preview["publication_authorized"]
+         and prefix.state == PREVIOUS and prefix.last == BOOT
+         and preview["predecessor_terminal"] == proof["terminal"],
+         "different signed preview or prior terminal")
     need(exact_file(DECODER["path"]) == DECODER, "different finalized Vote decoder")
     prior = runtime.read(proof["source_pair"])
     prior_end = prior["checkpoints"][-1]
@@ -117,7 +125,7 @@ def projection():
                  check_predecessor=checked_verified_predecessor)
 
 
-def bind():
+def save_bound_source(state, build_binding):
     repo = HERE.parents[1]
     revision = git(repo, "rev-parse", "HEAD").decode().strip()
     git(repo, "merge-base", "--is-ancestor", revision, "origin/account-updates")
@@ -126,13 +134,17 @@ def bind():
                    if (path := getattr(module, "__file__", None)) and Path(path).is_relative_to(repo))
     need(all(git(repo, "show", f"{revision}:{path.relative_to(repo)}") == path.read_bytes() for path in sources),
          "different published signed-input operator source")
-    data = binding()
-    STATE.mkdir(mode=0o700, exist_ok=True)
-    info = STATE.lstat()
-    need(STATE.resolve() == STATE and stat.S_ISDIR(info.st_mode) and info.st_uid == 0
+    data = build_binding()
+    state.mkdir(mode=0o700, exist_ok=True)
+    info = state.lstat()
+    need(state.resolve() == state and stat.S_ISDIR(info.st_mode) and info.st_uid == 0
          and stat.S_IMODE(info.st_mode) == 0o700 and info.st_dev == Path("/home/sol").stat().st_dev,
          "different private epoch 166 input directory")
-    return save(STATE / "SIGNED_SOURCE_PAIR.json", data)
+    return save(state / "SIGNED_SOURCE_PAIR.json", data)
+
+
+def bind():
+    return save_bound_source(STATE, binding)
 
 
 if __name__ == "__main__":
