@@ -1,0 +1,18 @@
+[Unit]
+Description=Seal the retained epoch 231 replay source through 99834333 after verified overlap
+After=qa-231-99826585-private-overlap-finish-v1.service
+ConditionPathExists=/var/lib/jetstreamer/horizon231-hourly-99826585-overlap-production-v1/completion.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon231-hourly-99834333-source-v1/hourly-source.json
+
+[Service]
+Type=oneshot
+AllowedCPUs=13
+MemoryMax=128M
+MemorySwapMax=0
+TimeoutStartSec=40s
+PrivateNetwork=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/jetstreamer/horizon231-hourly-99834333-source-v1
+ExecStart=/usr/bin/python3 -EsB /var/lib/jetstreamer/horizon231-hourly-99834333-source-v1/epoch231_99834333_source.py
