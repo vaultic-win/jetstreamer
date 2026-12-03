@@ -278,6 +278,27 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
             self.assertEqual(DASHBOARD.overlap_231_progress({}, process, argv, archives), (575, 2000, 275, 8))
             self.assertIsNone(DASHBOARD.overlap_231_progress({}, process, argv, archives))
 
+    def test_epoch231_failed_terminal_keeps_its_verified_checkpoint_and_repair_estimate(self):
+        terminal = self.seal("terminal231.json", {
+            "schema": "foundation-epoch231-hourly-terminal-v1", "epoch": 231, "failure": "oom-kill",
+            "guard_drained": True, "publication_authorized": False, "private_output": None,
+        })
+        with patch.object(DASHBOARD, "VERIFY_231_TERMINAL", Path(terminal["path"])), \
+                patch.object(DASHBOARD, "datetime", wraps=DASHBOARD.datetime) as clock:
+            clock.now.return_value = self.sample
+            pending = DASHBOARD.checkpoint_231_verification(None)
+            self.assertEqual(pending["state"], "Stalled")
+            self.seal("repair-estimates.json", {"231": {
+                "terminal": terminal, "observed_at": self.sample.isoformat(),
+                "review_at": (self.sample + timedelta(hours=2)).isoformat(), "estimated_wait_seconds": 3600,
+                "verified_replay_slot": 99_811_168, "attention": "Qualifying more RAM", "blocker": "Waiting for RAM",
+            }})
+            recovering = DASHBOARD.checkpoint_231_verification(None)
+            self.assertEqual(recovering["state"], "Repairing")
+            self.assertEqual(recovering["retained_replay_slot"], 99_811_168)
+            self.assertEqual(recovering["estimated_wait_seconds"], 3600)
+            self.assertFalse(recovering["executing_replay"])
+
     def test_checkpoint_verification_prefers_the_live_successor_scope(self):
         with patch.object(DASHBOARD, "checkpoint_227_verification",
                           side_effect=[{"slot": 98_111_185}]) as sample:

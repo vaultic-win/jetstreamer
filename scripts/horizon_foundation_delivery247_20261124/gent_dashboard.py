@@ -1007,9 +1007,19 @@ def checkpoint_231_verification(eta):
     terminal = json.loads(raw)
     replay_slot = 99_819_190
     if (terminal.get("schema") != "foundation-epoch231-hourly-terminal-v1"
-            or terminal.get("epoch") != 231 or terminal.get("failure") is not None
-            or terminal.get("guard_drained") is not True or terminal.get("publication_authorized") is not False
-            or terminal["private_output"]["terminal_checkpoint"]["slot"] != replay_slot):
+            or terminal.get("epoch") != 231 or terminal.get("guard_drained") is not True
+            or terminal.get("publication_authorized") is not False):
+        return None
+    if terminal.get("failure") is not None:
+        try:
+            repair = read(PUBLISHER_STATE / "repair-estimates.json").get("231")
+        except FileNotFoundError:
+            repair = None
+        if repair and repair["terminal"] == {"path": str(terminal_path), "sha256": sha(raw)}:
+            return estimated_repair_lane(231, datetime.now(UTC), repair)
+        return {"epoch": 231, "work": "Replay repair", "state": "Stalled", "executing_replay": False,
+                "attention": "The guarded replay stopped. Awaiting a qualified recovery plan."}
+    if terminal["private_output"]["terminal_checkpoint"]["slot"] != replay_slot:
         return None
     work = "Archive overlap verification"
     pending = {"epoch": 231, "state": "Stalled", "work": work, "executing_replay": False, "slot": replay_slot,
@@ -1095,6 +1105,24 @@ def latest_replay_terminal(gate):
     return latest
 
 
+def estimated_repair_lane(epoch, sample, repair):
+    observed = datetime.fromisoformat(repair["observed_at"])
+    if observed > sample:
+        return None
+    estimate = repair["estimated_wait_seconds"]
+    slot = repair["verified_replay_slot"]
+    review = datetime.fromisoformat(repair["review_at"])
+    if (type(estimate) is not int or estimate <= 0 or review <= observed
+            or type(slot) is not int or not epoch * 432_000 - 1 <= slot < (epoch + 1) * 432_000):
+        raise ValueError(f"Invalid repair estimate for epoch {epoch}")
+    fresh = sample < review
+    return {"epoch": epoch, "state": "Repairing" if fresh else "Stalled",
+            "work": "Replay repair", "executing_replay": False, "slot": None,
+            "retained_replay_slot": slot,
+            "estimated_wait_seconds": max(0, estimate - int((sample - observed).total_seconds())) if fresh else None,
+            "attention": repair["attention"] if fresh else repair["blocker"]}
+
+
 def repair_rows(fleet, sample, active_epochs):
     """Project operator-owned repair work tied to the accepted failed invocation."""
     try:
@@ -1112,22 +1140,8 @@ def repair_rows(fleet, sample, active_epochs):
         latest = latest_replay_terminal(gate)
         if latest is None or repair["terminal"] != latest[1] or latest[2]["exit_status"] == 0:
             continue
-        observed = datetime.fromisoformat(repair["observed_at"])
-        if observed > sample:
-            continue
-        estimate = repair["estimated_wait_seconds"]
-        slot = repair["verified_replay_slot"]
-        review = datetime.fromisoformat(repair["review_at"])
-        if (type(estimate) is not int or estimate <= 0 or review <= observed
-                or type(slot) is not int or not epoch * 432_000 - 1 <= slot < (epoch + 1) * 432_000):
-            raise ValueError(f"Invalid repair estimate for epoch {epoch}")
-        fresh = sample < review
-        repairs.append({"epoch": epoch, "state": "Repairing" if fresh else "Stalled",
-                        "work": "Replay repair", "executing_replay": False, "slot": None,
-                        "retained_replay_slot": slot,
-                        "estimated_wait_seconds": max(0, estimate - int((sample - observed).total_seconds()))
-                        if fresh else None,
-                        "attention": repair["attention"] if fresh else repair["blocker"]})
+        if lane := estimated_repair_lane(epoch, sample, repair):
+            repairs.append(lane)
     return repairs
 
 
