@@ -192,18 +192,23 @@ def launch(kit, quote, remote, route=FIRST):
         assert fixture["scratch_mount_bytes"] == profile["scratch_tmpfs_bytes"]
         assert fixture["swap_max_bytes"] == 0 and not fixture["replay_started"]
         assert len(fixture["read_only_indices"]) == len(profile["readonly_bindings"])
-        root_members.update(("output", "receipts"))
-        assert all(not any((root / leaf).iterdir()) for leaf in ("output", "receipts"))
         tokens = state / "tokens"
         assert tokens.resolve() == tokens and tokens.stat().st_uid == 0
         assert {leaf.name for leaf in tokens.iterdir()} == {"qualification"}
         assert not any((tokens / "qualification").iterdir())
-    assert {leaf.name for leaf in root.iterdir()} == root_members
+    optional = {"output", "receipts"} if route.precreated_layout else set()
+    existing = {leaf.name for leaf in root.iterdir()}
+    assert root_members <= existing <= root_members | optional
+    for leaf in existing & optional:
+        directory = root / leaf
+        assert directory.resolve() == directory and not any(directory.iterdir())
     assert {leaf.name for leaf in (root / "ledger").iterdir()} == {"compact-indexes"}
     proof = ops.bound(quote)
     resources = proof["capacity"]
     assert resources["protected_226_suffix_state"] == "verified-closed"
     current_fit(kit, proof, root, scope)
+    for leaf in existing & optional:
+        (root / leaf).rmdir()
     dest = state / "admitted"
     if route.precreated_layout and dest.exists():
         assert dest.resolve() == dest and dest.stat().st_uid == 0
