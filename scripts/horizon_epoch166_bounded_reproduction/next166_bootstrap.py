@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import following166_capacity as following
 import next166_capacity as capacity
 import next_checkpoint166_capacity as successor
+import next_checkpoint166_inputs as verified_successor
 from capture_enrollment_runtime import CGROUP, SUCCESS, document, latest_fleet, need, read, stable
 from following_prepare import git, reference, save
 
@@ -53,6 +54,8 @@ SCOPES = {
                                   STAGING.with_name("bootstrap-from-72010490-20261202-v1")),
     successor.BOOT: RestoreScope(successor, successor.STATE,
                                  STAGING.with_name("bootstrap-from-72016542-20261203-v1")),
+    verified_successor.BOOT: RestoreScope(verified_successor, verified_successor.STATE,
+                                          STAGING.with_name("bootstrap-from-72022913-20261203-v1")),
 }
 
 
@@ -61,6 +64,8 @@ def checked_operator(scope):
     revision = git(git_root, "rev-parse", "HEAD").decode().strip()
     git(git_root, "merge-base", "--is-ancestor", revision, "origin/account-updates")
     members = {Path(__file__), Path(capacity.__file__), Path(scope.pricing.__file__)}
+    if scope.pricing is verified_successor:
+        members.add(Path(successor.__file__))
     for member in members:
         need(git(git_root, "show", f"{revision}:{member.relative_to(git_root)}") == member.read_bytes(),
              "epoch 166 bootstrap source differs from account-updates")
@@ -231,8 +236,8 @@ def main():
     scope = SCOPES[args.bootstrap_slot]
     revision, tool, cloud = checked_operator(scope)
     if args.action == "bind":
-        need(scope.pricing is successor, "the requested slot already has a bound source")
-        print(json.dumps(successor.bind(), sort_keys=True), flush=True)
+        need(scope.pricing in (successor, verified_successor), "the requested slot already has a bound source")
+        print(json.dumps(scope.pricing.bind(), sort_keys=True), flush=True)
         return
     source, _, bootstrap = scope.pricing.checked_source()
     if args.action == "restore":
