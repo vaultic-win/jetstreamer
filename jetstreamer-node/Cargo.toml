@@ -87,6 +87,7 @@ epoch231-hourly-checkpoint-diagnostic = ["epoch231-checkpoint-continuation-diagn
 epoch231-hourly-extension-diagnostic = ["epoch231-hourly-checkpoint-diagnostic"]
 epoch231-hourly-extension-retry = ["epoch231-hourly-extension-diagnostic"]
 epoch231-hourly-following-diagnostic = ["epoch231-hourly-extension-retry"]
+epoch231-hourly-99834333-diagnostic = ["epoch231-hourly-following-diagnostic"]
 # Private epoch 266 hourly window after the verified retained seam.
 epoch266-checkpoint-continuation-diagnostic = []
 # Private epoch 271 comparison against the snapshot producer's runtime version.
