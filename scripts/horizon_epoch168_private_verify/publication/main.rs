@@ -241,6 +241,8 @@ compile_error!("select one exact epoch publication profile");
 
 #[cfg(all(publication_epoch170, any(publication_epoch167, publication_epoch172)))]
 compile_error!("select one exact epoch publication profile");
+#[cfg(all(publication_epoch170_workspace_v2, not(publication_epoch170)))]
+compile_error!("the epoch 170 workspace requires the exact epoch 170 publication profile");
 
 const THREADS: u64 = if cfg!(publication_epoch170) { 1 } else { 2 };
 const RT: &str = "/var/lib/jetstreamer/horizon_runtime_data";

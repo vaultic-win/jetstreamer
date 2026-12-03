@@ -4,7 +4,10 @@ use std::os::unix::fs::OpenOptionsExt;
 
 pub(super) const EPOCH: u64 = 170;
 pub(super) const ALLOCATION: &str = "publication170_allocation";
+#[cfg(not(publication_epoch170_workspace_v2))]
 pub(super) const STATE: &str = "epoch170-exact-publication-20261203-v1";
+#[cfg(publication_epoch170_workspace_v2)]
+pub(super) const STATE: &str = "epoch170-exact-publication-20261203-v2";
 pub(super) const TOOLS: &str = "admission-tools-v1";
 pub(super) const UNIT: &str = "horizon-retained-publish-170-20261203-v1.service";
 pub(super) const GROUP: &str = "/system.slice/horizon-retained-publish-170-20261203-v1.service";

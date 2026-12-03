@@ -22,6 +22,7 @@ LENGTH = 118_963_571_025
 SHA = "122fc18c2b31949bbeb3e814de1e57fe5e23aa71745b24ebac652ad5e74afd9c"
 HOME = Path("/home/sol")
 STATE = ROOT / "epoch170-exact-publication-20261203-v1"
+STATE_V2 = ROOT / "epoch170-exact-publication-20261203-v2"
 ARCHIVE = HOME / ".jetstreamer-private/epoch170-private-mixed-assembly-20261202-v1/output/epoch-170.private-v5.jet"
 ATTEMPT = HOME / ".jetstreamer-private/epoch170-private-current-verification-20261202-v1/attempt-1796261781946322855"
 CLOSURE = ATTEMPT / "VERIFICATION_CLOSED.json"
@@ -185,7 +186,8 @@ def sync_directory(path):
         os.close(fd)
 
 
-def build(out, *, fixture_only):
+def build(out, *, fixture_only, state=STATE):
+    need(state in (STATE, STATE_V2), "different epoch 170 publication workspace")
     previous = checked(TOOLCHAIN, uid=0)
     legacy = read_plan()
     certified = {entry["path"]: entry["sha256"] for entry in legacy["cached_members"] + legacy["tool_inputs"]}
@@ -195,6 +197,8 @@ def build(out, *, fixture_only):
     prefix = previous[:-4]
     need(prefix[2:4] == ["--cfg", "publication_epoch146"], "different native compiler command")
     prefix[3] = "publication_epoch170"
+    if state == STATE_V2:
+        prefix.extend(("--cfg", "publication_epoch170_workspace_v2"))
     sources = [HERE.parent / "custody.rs", *(HERE / name for name in ("main.rs", "lifecycle.rs", "price.rs", "profile170.rs"))]
     source_pins = [reference(path, source=True) for path in sources]
     rev = git(REPO, "rev-parse", "HEAD")
@@ -209,7 +213,7 @@ def build(out, *, fixture_only):
     need(qualified_log(logs), "epoch 170 native fixtures failed")
     if fixture_only:
         return {"tests": logs, "publication_authorized": False}
-    workspace = pin(STATE / "VERIFIED_INPUTS_FOR_ADMISSION.json")
+    workspace = pin(state / "VERIFIED_INPUTS_FOR_ADMISSION.json")
     data = checked(workspace, uid=0)
     close = data["verified_scan"]
     need(close == pin(CLOSURE), "verification closure changed")
@@ -226,7 +230,7 @@ def build(out, *, fixture_only):
         source=rev, sources=source_pins, inputs=pins, release=release, tests=logs,
         bits=owner, workspace=workspace, verified_scan=close,
         depfile=reference(out / "publication.d"), publication_authorized=False))
-    proposed = deployment_plan(out / "ADMISSION_DEPLOYMENT_PLAN.json", STATE / "admission-tools-v1",
+    proposed = deployment_plan(out / "ADMISSION_DEPLOYMENT_PLAN.json", state / "admission-tools-v1",
                                [("publication", owner, 0o555), ("BUILD.json", report, 0o444)])
     need(pin(SEALER, SEALER_SHA)["sha256"] == SEALER_SHA, "different native deployment sealer")
     return dict(build=report, operator_plan=proposed, operator_seal_argv=[
@@ -237,7 +241,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action", required=True)
     for verb in ("test", "build"):
-        actions.add_parser(verb).add_argument("out", type=Path)
+        stage = actions.add_parser(verb)
+        stage.add_argument("out", type=Path)
+        stage.add_argument("--workspace-v2", action="store_true")
     prepare_cmd = actions.add_parser("prepare")
     prepare_cmd.add_argument("--repository", required=True, type=Path)
     prepare_cmd.add_argument("--uploader-source", required=True)
@@ -247,7 +253,9 @@ def main():
     args = parser.parse_args()
     need(os.geteuid() == 0, "native fixtures and evidence require root custody")
     os.umask(0o077)
-    result = prepare(args) if args.action == "prepare" else build(args.out, fixture_only=args.action == "test")
+    result = prepare(args) if args.action == "prepare" else build(
+        args.out, fixture_only=args.action == "test", state=STATE_V2 if args.workspace_v2 else STATE,
+    )
     print(json.dumps(result))
 
 

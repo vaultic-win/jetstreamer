@@ -98,10 +98,11 @@ def native_document(config, *args, timeout=25):
     return json.loads(observed.stdout)
 
 
-def publisher(config, *, layout=False, epoch=146, length=route.ARCHIVE_SIZE, sha256=route.ARCHIVE_SHA):
+def publisher(config, *, layout=False, epoch=146, length=route.ARCHIVE_SIZE, sha256=route.ARCHIVE_SHA,
+              uploader=None):
     if layout:
         checked = native_document(config, "check-layout", timeout=90)
-        uploader = SHARED.sealed_member(config["status_tool"], "jetstreamer-r2")
+        uploader = uploader or SHARED.sealed_member(config["status_tool"], "jetstreamer-r2")
         need(checked["archive"]["bytes"] == length
              and checked["archive"]["sha256"] == sha256
              and checked["uploader_argv"][0] == str(uploader)

@@ -11,7 +11,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from enroll146 import capacity_helper, member, shared
-from prepare170 import CLOSURE, EPOCH, LENGTH, SEALER, SEALER_SHA, SHA, STATE
+from prepare170 import CLOSURE, EPOCH, LENGTH, SEALER, SEALER_SHA, SHA, STATE, STATE_V2
 from prepare170 import checked, deployment_plan, pin, save, sealed_member
 
 need, once = shared.need, shared.once
@@ -20,11 +20,12 @@ UNIT = "horizon-retained-publish-170-20261203-v1.service"
 WORKSPACE = STATE / "VERIFIED_INPUTS_FOR_ADMISSION.json"
 
 
-def registration(status_seal, status_sha, status_qa, qa_sha):
-    operator = pin(STATE / "admission-tools-v1/deployment-seal-receipt.json")
+def registration(status_seal, status_sha, status_qa, qa_sha, *, state=STATE):
+    need(state in (STATE, STATE_V2), "different epoch 170 publication workspace")
+    operator = pin(state / "admission-tools-v1/deployment-seal-receipt.json")
     build = checked(sealed_member(operator, "BUILD.json"), uid=0)
     binary = sealed_member(operator, "publication")
-    workspace = pin(WORKSPACE)
+    workspace = pin(state / WORKSPACE.name)
     closure = pin(CLOSURE)
     need(build["workspace"] == workspace and build["verified_scan"] == closure
          and build["bits"]["sha256"] == binary["sha256"] and build["publication_authorized"] is False,
@@ -38,6 +39,12 @@ def registration(status_seal, status_sha, status_qa, qa_sha):
     need(qa["epoch"] == EPOCH and qa["native_binary"]["sha256"] == status_exe["sha256"]
          and not any(qa[field] for field in ("archive_mutations", "status_mutations", "publication_authorized")),
          "status tool lacks epoch 170 qualification")
+    if state == STATE_V2:
+        need(Path(status_tool["path"]) == state / "fallback-ready-tools-v1/deployment-seal-receipt.json"
+             and q == sealed_member(status_tool, "STATUS_TOOL_QA.json")
+             and qa["native_binary"]["sha256"] == "56232d70cc8648dbcf117aba154197c445de50ca68364caf572e3e869c724066"
+             and workspace_doc["uploader"] == sealed_member(workspace_doc["uploader_seal"], "jetstreamer-r2"),
+             "different v2 publisher or independently qualified epoch 170 status retirement tool")
     return dict(operator=operator, operator_binary=binary, verified_inputs=workspace,
                 verified_scan=closure, status_tool=status_tool, status_qualification=q)
 
@@ -103,9 +110,9 @@ def publication170_roster():
     return destination, output
 
 
-def cadence_module():
+def cadence_module(state=STATE):
     body = (HERE / "cadence167.py").read_text().replace("167", "170")
-    body = once(body, '"epoch170-exact-publication-v1"', repr(STATE.name))
+    body = once(body, '"epoch170-exact-publication-v1"', repr(state.name))
     body = once(body, '"horizon-retained-publish-170-20261129-v1.service"', repr(UNIT))
     body = once(body, "118_648_483_090", f"{LENGTH:_}")
     body = once(body, "36794abc2e5d96ea751fee8fc0272ac2facddd0d93b8468bd0ea34c4f8c55460", SHA)
@@ -199,7 +206,9 @@ def derive_writer(owner, enrollment, revision, *, price_parent):
     output = {name: item for name, item in files.items() if name not in ("SHA256SUMS", "SOURCE.json")}
     member(output, "status_cycle.py", cadence_source(files["status_cycle.py"][0].decode(), version),
            files["status_cycle.py"][1])
-    member(output, f"{ROUTE}.py", cadence_module())
+    state = Path(enrollment["verified_inputs"]["path"]).parent
+    need(state in (STATE, STATE_V2), "different epoch 170 cadence workspace")
+    member(output, f"{ROUTE}.py", cadence_module(state))
     member(output, f"{ROUTE}_bindings.py", "from pathlib import Path\n"
            f"OPERATOR = Path({enrollment['operator_binary']['path']!r})\n"
            f"BINARY_SHA = {enrollment['operator_binary']['sha256']!r}\nREGISTRATION = {enrollment!r}\n")
@@ -243,6 +252,7 @@ def main():
     actions = parser.add_subparsers(dest="action", required=True)
     register = actions.add_parser("registration")
     register.add_argument("out", type=Path)
+    register.add_argument("--workspace-v2", action="store_true")
     for option in ("status-seal", "status-qa"):
         register.add_argument("--" + option, type=Path, required=True)
         register.add_argument("--" + option + "-sha", required=True)
@@ -255,7 +265,8 @@ def main():
     args = parser.parse_args()
     need(os.geteuid() == 0, "native enrollment reads sealed root evidence")
     if args.action == "registration":
-        enrollment = registration(args.status_seal, args.status_seal_sha, args.status_qa, args.status_qa_sha)
+        state = STATE_V2 if args.workspace_v2 else STATE
+        enrollment = registration(args.status_seal, args.status_seal_sha, args.status_qa, args.status_qa_sha, state=state)
         print(json.dumps(save(args.out, enrollment)))
         return
     enrollment = checked(pin(args.registration, args.registration_sha), uid=0)
