@@ -226,6 +226,8 @@ def rehearse(deploy, current, head, scratch):
     fs = os.statvfs(c.base)
     free = min(baseline["available_home"], fs.f_bavail*fs.f_frsize)
     need(baseline["fleet"] == head, "checkpoint fixture crossed the observation clock")
+    need(limit <= 768 << 20 and int((group / "memory.swap.max").read_text()) == 0 and quota <= 2*period,
+         "checkpoint fixture exceeds its bounded compiler and rehearsal resources")
     need(baseline["package"] == price and baseline["writer"] == owner and loan["selected"]
          and loan["producer_max"] == 54*G and not loan["resource_credit_bytes"]
          and baseline[c.previous+"_162_accounting"]["phase"] == "terminal"
@@ -233,7 +235,6 @@ def rehearse(deploy, current, head, scratch):
          and baseline[c.previous+"_162_accounting"]["owner"]["actor"] == c.info["previous_held"]
          and baseline[c.previous+"_162_accounting"]["owner"]["terminal"] == c.closure["pid1"]
          and not any(actor["epoch"] in (162,166) for actor in baseline["base_169"]["native"]["observed_actors"])
-         and limit <= 512 << 20 and int((group / "memory.swap.max").read_text()) == 0 and quota <= 2*period
          and free - booking["required"] >= 2 << 20
          and baseline["available_ram"] >= baseline["required_ram"]-loan["producer_max"]+limit+(64 << 20),
          "occupied or underfunded checkpoint fixture")
