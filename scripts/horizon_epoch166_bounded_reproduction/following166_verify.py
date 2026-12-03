@@ -99,6 +99,17 @@ def after_72043593_prefix(independent):
                   independent, "--after-72043593",
                   "1a957a87db5414ec4403118413efd81a4db075816b4324be4257abfefcb81bfe")
 
+def after_72050466_prefix(independent):
+    from next166_enrollment import AFTER_72050466
+    from next_checkpoint166_72050466_inputs import checked_source
+
+    need(independent, "the checkpoint after slot 72050466 requires the independent verifier")
+    source, _, _ = checked_source()
+    return Prefix(verified_route(AFTER_72050466), AFTER_72050466.boot, AFTER_72050466.end,
+                  "horizon-control-166-72057246-prefix-independent-20261203-v1.service",
+                  independent, "--after-72050466", source["sha256"])
+
+
 def qualified_reader():
     qualifier = read(READER)
     compiled = read(qualifier["source_build_evidence"][0])
@@ -315,18 +326,22 @@ if __name__ == "__main__":
     routes.add_argument("--after-72029823", action="store_true")
     routes.add_argument("--after-72036831", action="store_true")
     routes.add_argument("--after-72043593", action="store_true")
+    routes.add_argument("--after-72050466", action="store_true")
     parser.add_argument("--independent", action="store_true")
     parser.add_argument("mode", choices=("check", "launch", "scan", "accept"))
     parser.add_argument("attempt", type=Path, nargs="?")
     args = parser.parse_args()
     need(os.geteuid() == 0 and __debug__, "use the native verification owner")
     need(not args.independent or any((args.verified_checkpoint, args.after_verified_checkpoint,
-                                      args.after_72029823, args.after_72036831, args.after_72043593)),
+                                      args.after_72029823, args.after_72036831, args.after_72043593,
+                                      args.after_72050466)),
          "independent verifier requires the bound checkpoint")
     os.umask(0o077)
     prefix = FOLLOWING_PREFIX
     if args.mode != "check":
-        if args.after_72043593:
+        if args.after_72050466:
+            prefix = after_72050466_prefix(args.independent)
+        elif args.after_72043593:
             prefix = after_72043593_prefix(args.independent)
         elif args.after_72036831:
             prefix = after_72036831_prefix(args.independent)

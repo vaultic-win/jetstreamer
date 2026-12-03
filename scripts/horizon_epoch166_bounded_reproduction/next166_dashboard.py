@@ -14,6 +14,7 @@ INTERVALS = (
     (72_029_823, 72_036_831, "20261203", "horizon-166-observer-log-prepared-v1"),
     (72_036_831, 72_043_593, "20261203", "horizon-166-observer-log-prepared-v1"),
     (72_043_593, 72_050_466, "20261203", "horizon-166-observer-log-prepared-v1"),
+    (72_050_466, 72_057_246, "20261203", "horizon-166-observer-log-prepared-v1"),
 )
 
 

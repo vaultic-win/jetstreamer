@@ -10,10 +10,11 @@ TERMINAL = 72_050_466
 EPOCH_END = 72_143_999
 
 
-def measured(context, row):
+def measured(context, row, scope=(route.UNIT, FIRST, TERMINAL)):
+    unit, first_slot, terminal = scope
     actor = row["actor"]
     records = [event for event in context.sample["diagnostic_replays"]
-               if event["producer_unit"] == route.UNIT]
+               if event["producer_unit"] == unit]
     if not records:
         return None
     event, = records
@@ -29,8 +30,8 @@ def measured(context, row):
     need(event["status"] == "observed" and observation["invocation_binding_stable"]
          and work["journal_invocation_id"] == actor["invocation_id"]
          and append["stdout_append_binding_verified"] and append["producer_main_pid"] == actor["producer_pid"]
-         and FIRST <= first["slot"] < last["slot"] <= TERMINAL
-         and first["terminal_slot"] == last["terminal_slot"] == TERMINAL
+         and first_slot <= first["slot"] < last["slot"] <= terminal
+         and first["terminal_slot"] == last["terminal_slot"] == terminal
          and last["realtime_microseconds"] <= int(context.now.timestamp()) * 1_000_000
          and work["slot_delta"] > 0 and work["transaction_delta"] > 0
          and math.isfinite(rate) and rate > 0,
@@ -44,14 +45,14 @@ def owns(row, old):
     )
 
 
-def forecast(context, row, prior, old):
+def forecast(context, row, prior, old, *, scope=(route.UNIT, FIRST, TERMINAL)):
     actor = row["actor"]
     iid = actor["invocation_id"]
     same = old.get("producer_invocation_id") == iid and old.get("current_guarded_admission") == row["grant"]
     need(prior["epoch"] == 166 and prior["phase"] in ("replay", "verification")
          and (prior["phase"] != "replay" or same)
          and not row["resource_credit_bytes"], "different epoch 166 status owner")
-    work = measured(context, row)
+    work = measured(context, row, scope)
     selection = row["phase"]
     age = round((context.now - utc(prior["sampled_at_utc"])).total_seconds() * 1000)
     need(age >= 0, "future epoch 166 status")
