@@ -420,6 +420,38 @@ const EIGHTEENTH: HourlyScope = HourlyScope {
     digest_argument: "--epoch143-eighteenth-hourly-plan-sha256=",
     output_archive: "epoch-143-through-61891315.jet",
 };
+const NINETEENTH: HourlyScope = HourlyScope {
+    bootstrap_slot: EIGHTEENTH.terminal_slot,
+    terminal_slot: 61_898_774,
+    bootstrap_hash: EIGHTEENTH.terminal_hash,
+    terminal_hash: "3jXL6aoqMtZeG1DuDe6FLCjHrVDhJFmDqwWjZHsL4QCF",
+    snapshot: "snapshot-61891315-GWyaC5zTJ1CdkBddtg87pEHHzG3gTMErDgdbNx2wfoaR.tar.zst",
+    snapshot_bytes: 3_216_406_939,
+    snapshot_generation: 1_634_786_674_955_808,
+    snapshot_crc32c: "DliClQ==",
+    snapshot_md5: "OfuhmeqBHFnxhFM8HzcHjw==",
+    prefix_schema: "horizon-143-private-eighteenth-hourly-independent-acceptance-v1",
+    prefix_invocation: "9378e9d5ef9647fe9e3f6f346377f4d3",
+    prefix_archive: "/home/sol/.jetstreamer-private/epoch143-eighteenth-hourly-20261203-v1/epoch-143-through-61891315.jet",
+    prefix_start: EIGHTEENTH.bootstrap_slot + 1,
+    run: "/home/sol/.jetstreamer-private/epoch143-nineteenth-hourly-20261203-v1",
+    unit: "horizon-qualify-143-nineteenth-hourly-20261203-v1.service",
+    plan_schema: "horizon-143-private-nineteenth-hourly-native-plan-v1",
+    plan_argument: "--epoch143-nineteenth-hourly-plan=",
+    digest_argument: "--epoch143-nineteenth-hourly-plan-sha256=",
+    output_archive: "epoch-143-through-61898774.jet",
+};
+
+const NINETEENTH_BOOTSTRAP: (u64, &str, &str) = (
+    NINETEENTH.bootstrap_slot,
+    "Ei5XT7W5Cx6eJ3gWSB5XcUab8ZKhS7hMXUTCihceQEpn",
+    "G9r11vCpLzDX6cnjrjWBTwzA14Ls4smHAukhQsR3Bt3g",
+);
+const NINETEENTH_TERMINAL: (u64, &str, &str) = (
+    NINETEENTH.terminal_slot,
+    "8Nw4gMAxbqa1nvU5XTAFTBF8cBtp6eQUaPCTSiDDBk6j",
+    "3AiKmwH1yPYst4T9fqdZGWKUYzs4ckn8DqVaivXC4QvT",
+);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -480,6 +512,7 @@ pub(super) fn parse(args: &[String]) -> Result<(&'static HourlyScope, Evidence),
         &SIXTEENTH,
         &SEVENTEENTH,
         &EIGHTEENTH,
+        &NINETEENTH,
     ]
     .into_iter()
     .find(|scope| root == scope.run)
@@ -577,6 +610,18 @@ impl RestartProof for Restart {
     }
 }
 
+fn verify_signed_endpoint(
+    checkpoint: &SegmentCheckpointSummary,
+    (slot, bank_hash, last_blockhash): (u64, &str, &str),
+) -> Result<(), String> {
+    require(
+        checkpoint.slot == slot
+            && checkpoint.bank_hash == bank_hash
+            && checkpoint.last_blockhash == last_blockhash,
+        "epoch 143 checkpoint differs from the signed Bank or finalized blockhash",
+    )
+}
+
 fn validated_prefix(
     scope: &HourlyScope,
     accepted: Acceptance,
@@ -623,6 +668,9 @@ fn validated_prefix(
             && verified.runtime.genesis_hash == compatibility::MAINNET_GENESIS_HASH,
         "independently reread epoch 143 prefix differs",
     )?;
+    if scope.plan_schema == NINETEENTH.plan_schema {
+        verify_signed_endpoint(&verified.terminal, NINETEENTH_BOOTSTRAP)?;
+    }
     Ok(verified.terminal)
 }
 
@@ -745,6 +793,16 @@ pub(super) async fn run(
             && result.historical_worker_executable_sha256 == Some(sha(WORKER_SHA)?),
         "interrupted epoch 143 continuation or different native worker",
     )?;
+    if scope.plan_schema == NINETEENTH.plan_schema {
+        let evidence = result
+            .historical_evidence
+            .as_ref()
+            .ok_or("epoch 143 signed terminal has no native checkpoint evidence")?;
+        verify_signed_endpoint(
+            &segment_checkpoint_summary(&evidence.terminal),
+            NINETEENTH_TERMINAL,
+        )?;
+    }
     publish_historical_segment_manifest(143, qualification, &output, &result)?;
     require_no_checksum(&output)?;
     info!(
@@ -1235,5 +1293,58 @@ mod tests {
         args[4] = format!("{}{digest}", EIGHTEENTH.digest_argument);
         args[1] = SEVENTEENTH.run.into();
         assert!(parse(&args).is_err());
+    }
+
+    #[test]
+    fn nineteenth_interval_binds_its_own_plan_and_signed_endpoints() {
+        let digest = "d".repeat(64);
+        let mut args = [
+            "143".to_string(),
+            NINETEENTH.run.into(),
+            "--verify".into(),
+            format!("{}{}", NINETEENTH.plan_argument, "/run/epoch143/plan.json"),
+            format!("{}{digest}", NINETEENTH.digest_argument),
+        ];
+        let (scope, _) = parse(&args).unwrap();
+        let plan = scope.qualification();
+        assert_eq!(plan.replay_start, 61_891_316);
+        assert_eq!(plan.output_slot_start, plan.replay_start);
+        assert_eq!(plan.end_inclusive, 61_898_774);
+        assert_eq!(scope.bootstrap_hash, EIGHTEENTH.terminal_hash);
+        assert_eq!(scope.snapshot_generation, 1_634_786_674_955_808);
+        assert_eq!(
+            Path::new(scope.prefix_archive),
+            Path::new(EIGHTEENTH.run).join(EIGHTEENTH.output_archive)
+        );
+        args[3] = format!("{}{}", EIGHTEENTH.plan_argument, "/run/epoch143/plan.json");
+        assert!(parse(&args).is_err());
+        args[3] = format!("{}{}", NINETEENTH.plan_argument, "/run/epoch143/plan.json");
+        args[4] = format!("{}{digest}", EIGHTEENTH.digest_argument);
+        assert!(parse(&args).is_err());
+        args[4] = format!("{}{digest}", NINETEENTH.digest_argument);
+        args[1] = EIGHTEENTH.run.into();
+        assert!(parse(&args).is_err());
+
+        let (slot, bank_hash, last_blockhash) = NINETEENTH_TERMINAL;
+        let terminal = SegmentCheckpointSummary {
+            slot,
+            bank_hash: bank_hash.into(),
+            accounts_hash: scope.terminal_hash.into(),
+            last_blockhash: last_blockhash.into(),
+            capitalization: 0,
+            transaction_count: 0,
+            tick_height: 0,
+            slot_complete: true,
+            write_count: 0,
+            next_write_version: 0,
+        };
+        assert!(verify_signed_endpoint(&terminal, NINETEENTH_TERMINAL).is_ok());
+        assert!(verify_signed_endpoint(&terminal, NINETEENTH_BOOTSTRAP).is_err());
+        let mut different = terminal;
+        different.bank_hash = scope.terminal_hash.into();
+        assert!(verify_signed_endpoint(&different, NINETEENTH_TERMINAL).is_err());
+        different.bank_hash = bank_hash.into();
+        different.last_blockhash = bank_hash.into();
+        assert!(verify_signed_endpoint(&different, NINETEENTH_TERMINAL).is_err());
     }
 }
