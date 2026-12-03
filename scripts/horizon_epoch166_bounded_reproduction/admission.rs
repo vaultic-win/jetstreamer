@@ -8,6 +8,9 @@ compile_error!("the next epoch 166 checkpoint requires the guarded capture route
 #[cfg(all(epoch166_following_checkpoint, not(epoch166_next_checkpoint)))]
 compile_error!("the following epoch 166 checkpoint requires the existing private checkpoint route");
 
+#[cfg(all(epoch166_after_72016542, not(epoch166_following_checkpoint)))]
+compile_error!("the epoch 166 continuation from 72016542 requires the following checkpoint route");
+
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -28,8 +31,10 @@ const RUNTIME: &str = "epoch166-write-version-gap-20261124-v1";
 const RUNTIME: &str = "epoch166-write-capture-20261202-v1";
 #[cfg(all(epoch166_next_checkpoint, not(epoch166_following_checkpoint)))]
 const RUNTIME: &str = "epoch166-from-72004310-20261202-v1";
-#[cfg(epoch166_following_checkpoint)]
+#[cfg(all(epoch166_following_checkpoint, not(epoch166_after_72016542)))]
 const RUNTIME: &str = "epoch166-from-72010490-20261202-v1";
+#[cfg(epoch166_after_72016542)]
+const RUNTIME: &str = "epoch166-from-72016542-20261203-v1";
 const LANE: &str = "/home/sol/.jetstreamer-private/epoch166-independent-cold-20261120-v1";
 #[cfg(not(epoch166_capture_repair))]
 const RUN: &str = "bounded-write-version-20261124-v1";
@@ -37,8 +42,10 @@ const RUN: &str = "bounded-write-version-20261124-v1";
 const RUN: &str = "bounded-write-capture-20261202-v1";
 #[cfg(all(epoch166_next_checkpoint, not(epoch166_following_checkpoint)))]
 const RUN: &str = "bounded-from-72004310-20261202-v1";
-#[cfg(epoch166_following_checkpoint)]
+#[cfg(all(epoch166_following_checkpoint, not(epoch166_after_72016542)))]
 const RUN: &str = "bounded-from-72010490-20261202-v1";
+#[cfg(epoch166_after_72016542)]
+const RUN: &str = "bounded-from-72016542-20261203-v1";
 const PRIOR: &str = "replacement-local3retry10-20261121-v1/cold-retry11-20261122";
 #[cfg(not(epoch166_capture_repair))]
 const UNIT: &str = "horizon-qualify-166-write-version-reproduction-20261124-v1.service";
@@ -46,24 +53,30 @@ const UNIT: &str = "horizon-qualify-166-write-version-reproduction-20261124-v1.s
 const UNIT: &str = "horizon-qualify-166-write-capture-20261202-v1.service";
 #[cfg(all(epoch166_next_checkpoint, not(epoch166_following_checkpoint)))]
 const UNIT: &str = "horizon-qualify-166-from-72004310-20261202-v1.service";
-#[cfg(epoch166_following_checkpoint)]
+#[cfg(all(epoch166_following_checkpoint, not(epoch166_after_72016542)))]
 const UNIT: &str = "horizon-qualify-166-from-72010490-20261202-v1.service";
+#[cfg(epoch166_after_72016542)]
+const UNIT: &str = "horizon-qualify-166-from-72016542-20261203-v1.service";
 #[cfg(not(epoch166_capture_repair))]
 const TIMER: &str = "horizon-guard-166-write-version-reproduction-20261124-v1.timer";
 #[cfg(all(epoch166_capture_repair, not(epoch166_next_checkpoint)))]
 const TIMER: &str = "horizon-guard-166-write-capture-20261202-v1.timer";
 #[cfg(all(epoch166_next_checkpoint, not(epoch166_following_checkpoint)))]
 const TIMER: &str = "horizon-guard-166-from-72004310-20261202-v1.timer";
-#[cfg(epoch166_following_checkpoint)]
+#[cfg(all(epoch166_following_checkpoint, not(epoch166_after_72016542)))]
 const TIMER: &str = "horizon-guard-166-from-72010490-20261202-v1.timer";
+#[cfg(epoch166_after_72016542)]
+const TIMER: &str = "horizon-guard-166-from-72016542-20261203-v1.timer";
 #[cfg(not(epoch166_capture_repair))]
 const ALIAS: &str = "/run/horizon-166-write-version-v1";
 #[cfg(all(epoch166_capture_repair, not(epoch166_next_checkpoint)))]
 const ALIAS: &str = "/run/horizon-166-write-capture-v1";
 #[cfg(all(epoch166_next_checkpoint, not(epoch166_following_checkpoint)))]
 const ALIAS: &str = "/run/horizon-166-from-72004310-v1";
-#[cfg(epoch166_following_checkpoint)]
+#[cfg(all(epoch166_following_checkpoint, not(epoch166_after_72016542)))]
 const ALIAS: &str = "/run/horizon-166-from-72010490-v1";
+#[cfg(epoch166_after_72016542)]
+const ALIAS: &str = "/run/horizon-166-from-72016542-v1";
 #[cfg(not(epoch166_capture_repair))]
 const ROOT_SHA: &str = "6330ad3f82a308d4d616c7ddcf610faad5a97b4accfc0254013532ec821bdd15";
 #[cfg(epoch166_capture_repair)]
@@ -82,8 +95,10 @@ const GUARD: &str = "epoch166-write-version-reproduction-guard-20261124-v1/GUARD
 const GUARD: &str = "epoch166-write-capture-guard-20261202-v2/GUARD_QUALIFIED.json";
 #[cfg(all(epoch166_next_checkpoint, not(epoch166_following_checkpoint)))]
 const GUARD: &str = "epoch166-from-72004310-guard-20261202-v1/GUARD_QUALIFIED.json";
-#[cfg(epoch166_following_checkpoint)]
+#[cfg(all(epoch166_following_checkpoint, not(epoch166_after_72016542)))]
 const GUARD: &str = "epoch166-from-72010490-guard-20261202-v1/GUARD_QUALIFIED.json";
+#[cfg(epoch166_after_72016542)]
+const GUARD: &str = "epoch166-from-72016542-guard-20261203-v1/GUARD_QUALIFIED.json";
 #[cfg(not(epoch166_capture_repair))]
 const GUARD_SHA: &str = "0dae43f20cdfe992fa26cc9141a3e395db7a68a82116a9c4e84577eb9d2fe5a5";
 #[cfg(epoch166_capture_repair)]
@@ -140,8 +155,10 @@ const MIN_FLOOR: u64 = 8_297_502_499_408;
 const CAPTURE_ACCOUNT: &str = "epoch166_write_capture_accounting";
 #[cfg(all(epoch166_next_checkpoint, not(epoch166_following_checkpoint)))]
 const CAPTURE_ACCOUNT: &str = "epoch166_successor_accounting";
-#[cfg(epoch166_following_checkpoint)]
+#[cfg(all(epoch166_following_checkpoint, not(epoch166_after_72016542)))]
 const CAPTURE_ACCOUNT: &str = "epoch166_following_accounting";
+#[cfg(epoch166_after_72016542)]
+const CAPTURE_ACCOUNT: &str = "epoch166_next_checkpoint_accounting";
 
 fn runtime() -> PathBuf {
     Path::new(RT).join(RUNTIME)
