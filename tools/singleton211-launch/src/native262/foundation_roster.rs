@@ -247,6 +247,7 @@ enum Quote {
     VerifyOverlap115034707(Bound),
     VerifyOverlap115040225(Bound),
     VerifyOverlap115046201(Bound),
+    VerifyOverlap115052244(Bound),
     RuntimeComparison271(&'static capitalization271::Scope, Bound),
     VerificationTailBuild271(Bound),
     VerificationTailCustody271(Bound),
@@ -2683,6 +2684,7 @@ fn measure(
         window266_next::OVERLAP_115034707_UNIT,
         window266_next::OVERLAP_115040225_UNIT,
         window266_next::OVERLAP_115046201_UNIT,
+        window266_next::OVERLAP_115052244_UNIT,
     ].into_iter().filter(|unit| before.contains(*unit));
     let overlap_266_unit = overlap_units.next().unwrap_or(window266_next::EXTENSION_OVERLAP_UNIT);
     ensure!(overlap_units.next().is_none(), "epoch 266 extension comparisons overlap");
@@ -2784,7 +2786,7 @@ fn measure(
         Some(Quote::Delivery271(_)) => 271,
         Some(Quote::Bootstrap263(_) | Quote::Restore263(_) | Quote::Delivery263(_)) => 263,
         Some(Quote::AdjacentIntake230(_) | Quote::SuccessorIntake230(_) | Quote::FollowingIntake230(_) | Quote::FollowingPoh230(_) | Quote::ClosedPoh230(_)) => 230,
-        Some(Quote::NextIntake266(_) | Quote::SuccessorIntake266(_) | Quote::FollowingIntake266(_) | Quote::HourlyIntake266(..) | Quote::NextWindow266Preview(_) | Quote::Extension266Preview(_) | Quote::VerifyBridge266(_) | Quote::VerifyExtension266(_) | Quote::VerifyNextExtension266(_) | Quote::VerifySuccessorOverlap266(_) | Quote::VerifyOverlap115028054(_) | Quote::VerifyOverlap115034707(_) | Quote::VerifyOverlap115040225(_) | Quote::VerifyOverlap115046201(_)) => 266,
+        Some(Quote::NextIntake266(_) | Quote::SuccessorIntake266(_) | Quote::FollowingIntake266(_) | Quote::HourlyIntake266(..) | Quote::NextWindow266Preview(_) | Quote::Extension266Preview(_) | Quote::VerifyBridge266(_) | Quote::VerifyExtension266(_) | Quote::VerifyNextExtension266(_) | Quote::VerifySuccessorOverlap266(_) | Quote::VerifyOverlap115028054(_) | Quote::VerifyOverlap115034707(_) | Quote::VerifyOverlap115040225(_) | Quote::VerifyOverlap115046201(_) | Quote::VerifyOverlap115052244(_)) => 266,
         Some(Quote::Replay296(_)) => 296,
         Some(Quote::RuntimeComparison271(..) | Quote::VerificationTailBuild271(_) | Quote::VerificationTailCustody271(_) | Quote::VerificationTailReplay271 { .. } | Quote::Extraction271(_)) => 271,
         Some(Quote::Focused(spec, _)) => spec.epoch,
@@ -3225,7 +3227,7 @@ fn measure(
     let bootstrap_263 = matches!(&quote, Some(Quote::Bootstrap263(_)));
     let tail_bootstrap_288 = matches!(&quote, Some(Quote::TailBootstrap288(_)));
     let tail_replay_288 = matches!(&quote, Some(Quote::TailReplay288(_)));
-    let verify_266_overlap = matches!(&quote, Some(Quote::VerifyBridge266(_) | Quote::VerifyExtension266(_) | Quote::VerifyNextExtension266(_) | Quote::VerifySuccessorOverlap266(_) | Quote::VerifyOverlap115028054(_) | Quote::VerifyOverlap115034707(_) | Quote::VerifyOverlap115040225(_) | Quote::VerifyOverlap115046201(_)));
+    let verify_266_overlap = matches!(&quote, Some(Quote::VerifyBridge266(_) | Quote::VerifyExtension266(_) | Quote::VerifyNextExtension266(_) | Quote::VerifySuccessorOverlap266(_) | Quote::VerifyOverlap115028054(_) | Quote::VerifyOverlap115034707(_) | Quote::VerifyOverlap115040225(_) | Quote::VerifyOverlap115046201(_) | Quote::VerifyOverlap115052244(_)));
     let verify_231_overlap = matches!(&quote, Some(Quote::Verify231(_)));
     let adjacent_230 = matches!(&quote, Some(Quote::AdjacentIntake230(_)));
     let copy_230 = adjacent_230 || matches!(&quote, Some(Quote::SuccessorIntake230(_) | Quote::FollowingIntake230(_)));
@@ -3440,7 +3442,7 @@ fn measure(
             replay296::verify_cpu_group(spec.cpus, &bridge_group)?;
             &bridge_group
         }
-        Some(Quote::VerifyBridge266(_) | Quote::VerifyExtension266(_) | Quote::VerifyNextExtension266(_) | Quote::VerifySuccessorOverlap266(_) | Quote::VerifyOverlap115028054(_) | Quote::VerifyOverlap115034707(_) | Quote::VerifyOverlap115040225(_) | Quote::VerifyOverlap115046201(_)) => {
+        Some(Quote::VerifyBridge266(_) | Quote::VerifyExtension266(_) | Quote::VerifyNextExtension266(_) | Quote::VerifySuccessorOverlap266(_) | Quote::VerifyOverlap115028054(_) | Quote::VerifyOverlap115034707(_) | Quote::VerifyOverlap115040225(_) | Quote::VerifyOverlap115046201(_) | Quote::VerifyOverlap115052244(_)) => {
             replay296::verify_cpu_group(window266_next::OVERLAP_CPU, &bridge_overlap_group)?;
             &bridge_overlap_group
         }
@@ -4148,6 +4150,8 @@ fn measure(
             (window266_next::OVERLAP_RECEIPTS, window266_next::OVERLAP_115040225_MEMORY),
         Some(Quote::VerifyOverlap115046201(_)) =>
             (window266_next::OVERLAP_RECEIPTS, window266_next::OVERLAP_115046201_MEMORY),
+        Some(Quote::VerifyOverlap115052244(_)) =>
+            (window266_next::OVERLAP_RECEIPTS, window266_next::OVERLAP_115052244_MEMORY),
         Some(Quote::Restore263(_)) => (
             restore263::RECEIPT_DISK,
             capacity::add(
@@ -4378,7 +4382,7 @@ fn measure(
         266 if matches!(&quote, Some(Quote::HourlyIntake266(..))) =>
             "foundation-epoch266-hourly-bootstrap-intake-roster-binding-v1",
         266 if next_266 => "foundation-epoch266-next-bootstrap-intake-roster-binding-v1",
-        266 if matches!(&quote, Some(Quote::VerifyExtension266(_) | Quote::VerifyNextExtension266(_) | Quote::VerifySuccessorOverlap266(_) | Quote::VerifyOverlap115028054(_) | Quote::VerifyOverlap115034707(_) | Quote::VerifyOverlap115040225(_) | Quote::VerifyOverlap115046201(_))) =>
+        266 if matches!(&quote, Some(Quote::VerifyExtension266(_) | Quote::VerifyNextExtension266(_) | Quote::VerifySuccessorOverlap266(_) | Quote::VerifyOverlap115028054(_) | Quote::VerifyOverlap115034707(_) | Quote::VerifyOverlap115040225(_) | Quote::VerifyOverlap115046201(_) | Quote::VerifyOverlap115052244(_))) =>
             "foundation-epoch266-extension-overlap-roster-v1",
         266 if matches!(&quote, Some(Quote::Extension266Preview(_))) =>
             "foundation-epoch266-retained-extension-turnover-preview-v1",
@@ -4852,6 +4856,9 @@ fn measure(
     }
     if let Some(Quote::VerifyOverlap115046201(current)) = &quote {
         evidence["epoch266_extension_overlap_quote"] = window266_next::overlap_115046201_evidence(n, current)?;
+    }
+    if let Some(Quote::VerifyOverlap115052244(current)) = &quote {
+        evidence["epoch266_extension_overlap_quote"] = window266_next::overlap_115052244_evidence(n, current)?;
     }
     if let Some(Quote::Extraction271(candidate)) = &quote {
         ensure!(
@@ -5364,6 +5371,7 @@ pub fn run() -> Result<()> {
                         | "--verify266-115034707-overlap-quote"
                         | "--verify266-115040225-overlap-quote"
                         | "--verify266-115046201-overlap-quote"
+                        | "--verify266-115052244-overlap-quote"
                         | "--window-115002263-preview"
                         | "--window-115002263-local-preview"
                         | "--window-115013869-local-preview"
@@ -5687,6 +5695,8 @@ pub fn run() -> Result<()> {
             .and_then(|proof| measure(&mut native, None, Some(Quote::VerifyOverlap115040225(proof)))),
         Some(flag) if flag == "--verify266-115046201-overlap-quote" => window266_next::overlap_115046201_input(&mut native)
             .and_then(|proof| measure(&mut native, None, Some(Quote::VerifyOverlap115046201(proof)))),
+        Some(flag) if flag == "--verify266-115052244-overlap-quote" => window266_next::overlap_115052244_input(&mut native)
+            .and_then(|proof| measure(&mut native, None, Some(Quote::VerifyOverlap115052244(proof)))),
         Some(flag) if flag == "--verify266-bridge-overlap-quote" => window266_next::bridge_overlap_input(&mut native)
             .and_then(|proof| measure(&mut native, None, Some(Quote::VerifyBridge266(proof)))),
         Some(flag) if flag == "--window-115002263-preview" => window266_next::source()
