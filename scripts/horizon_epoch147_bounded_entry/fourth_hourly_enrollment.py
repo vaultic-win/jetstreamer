@@ -1,16 +1,20 @@
-"""Derive epoch 147's fourth guarded reservation and writer from the live parents."""
+"""Derive epoch 147's guarded reservation and writer from the live parents."""
 
 import argparse
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+from types import ModuleType
+from typing import Callable
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import fourth_hourly_inputs as inputs
+import fifth_hourly_inputs as fifth_inputs
 import fourth_hourly_profile as candidate
 import fourth_hourly_stage as stage
 import third_hourly_enrollment as third
@@ -26,22 +30,63 @@ OLD_OBSERVER = "production147_third_hourly_observer"
 OBSERVER = "production147_fourth_hourly_observer"
 
 
-def revision(*, require_published=True):
+@dataclass(frozen=True)
+class Window:
+    inputs: ModuleType
+    profile: Callable
+    previous_prefix: dict
+    previous_namespace: dict
+    previous_guard: dict
+    ancestor_observer: str
+    old_observer: str
+    observer: str
+    transition: int
+    previous_ordinal: str
+
+    @property
+    def control(self):
+        return self.inputs.RUN.with_name(self.inputs.RUN.name + "-control-v1")
+
+    @property
+    def guard(self):
+        return self.inputs.NEXT_UNIT.replace("-qualify-", "-guard-", 1).removesuffix(".service")
+
+    @property
+    def ordinal(self):
+        return self.inputs.NAME.removesuffix("-hourly")
+
+
+FOURTH = Window(inputs, candidate.profile, prior_profile.PREFIX, third.admission.NAMESPACE, third.GUARD_QA,
+                "production147_successor_observer", OLD_OBSERVER, OBSERVER, 198, "third")
+FIFTH = Window(
+    fifth_inputs, stage.fifth_profile,
+    fifth_inputs.pin(inputs.BASE / "PREFIX_ACCEPTED.json",
+                    "d48f3468306cf6d63e75e4ea9225301f14c9e0f4f751c29ef08636c6de77e063"),
+    fifth_inputs.pin(inputs.BASE / "FOURTH_HOURLY_NAMESPACE.json",
+                    "30489c0822d10771fae91d2d61e2b15b510abbfa199826cb3dab8b6d6fbcbb7b"),
+    fifth_inputs.pin(CONTROL / "PRODUCTION_GUARD_QA_V1.json",
+                    "1c366ea3544711284428188006db11295a3bbca5d7f125e8b098103a1308638e"),
+    OLD_OBSERVER, OBSERVER, "production147_fifth_hourly_observer", 207, "fourth",
+)
+
+
+def revision(*, require_published=True, window=FOURTH):
     source = third.revision(require_published=require_published)
     repo = Path(source["repository"])
     members = (Path(__file__).resolve(), *(Path(module.__file__).resolve()
-                                           for module in (inputs, candidate, stage)))
+                                           for module in (window.inputs, candidate, stage)))
     for path in members:
         need(path.read_bytes() == third.previous.git(repo, "show", f"{source['commit']}:{path.relative_to(repo)}"),
-             "uncommitted fourth-hourly enrollment input " + str(path))
+             "uncommitted epoch 147 enrollment input " + str(path))
     return dict(source, entry=str(Path(__file__).resolve()), members=source["members"] + list(map(reference, members)))
 
 
-def scope():
-    profile = inputs.exact_file(CONTROL / "PRODUCTION_PROFILE_V1.json")
-    guard_qa = inputs.exact_file(CONTROL / "PRODUCTION_GUARD_QA_V1.json")
-    namespace = inputs.exact_file(inputs.BASE / "FOURTH_HOURLY_NAMESPACE.json")
-    accepted = candidate.profile()
+def scope(window=FOURTH):
+    inputs = window.inputs
+    profile = inputs.exact_file(window.control / "PRODUCTION_PROFILE_V1.json")
+    guard_qa = inputs.exact_file(window.control / "PRODUCTION_GUARD_QA_V1.json")
+    namespace = inputs.exact_file(inputs.BASE / (inputs.NAME.upper().replace("-", "_") + "_NAMESPACE.json"))
+    accepted = window.profile()
     predecessor = accepted["predecessor_prefix"]
     prefix, static, probe = map(read, (predecessor, guard_qa, namespace))
     terminal = prefix["terminal"]
@@ -60,11 +105,11 @@ def scope():
          and event["MESSAGE_ID"] == inputs.DONE and drained.keys() == current.keys()
          and all(saved["Id"] == unit and saved["ActiveState"] == "inactive" and not saved["Job"]
                  for unit, saved in drained.items()),
-         "different independently verified fourth-hourly predecessor or staged profile")
+         "different independently verified epoch 147 predecessor or staged profile")
     fixture = probe["fixture_profile"]
     fixture_plan = read(fixture)
     need(fixture_plan == dict(plan, unit=fixture_plan["unit"])
-         and fixture_plan["unit"].startswith("horizon-147-fourth-namespace-")
+         and fixture_plan["unit"].startswith(f"horizon-147-{window.ordinal}-namespace-")
          and report["profile_sha256"] == probe["fixture_sha256"] == fixture["sha256"]
          and not report["producer_executed"] and report["runtime_scope"] == [inputs.BOOT + 1, inputs.LAST]
          and report["projected_inputs"] == len(plan["mounts"]) == 7
@@ -74,15 +119,16 @@ def scope():
          and validation["validated"] and validation["plan_sha256"] == static["guard_plan"]["sha256"]
          and plan["unit"] == guard["unit"] == validation["unit"] == inputs.NEXT_UNIT
          and guard["worker_root"] == plan["root"] == str(inputs.RUN)
-         and guard["receipt_directory"] == str(CONTROL / "guard-receipts")
+         and guard["receipt_directory"] == str(window.control / "guard-receipts")
          and guard["maximum_root_physical_bytes"] == plan["scratch_with_output_bytes"]
          and not validation["producer_signaled"] and not validation["replay_launch_authorized"],
-         "different fourth-hourly guard or native namespace")
+         "different epoch 147 guard or native namespace")
     stage.shared.vacant(inputs.NEXT_UNIT)
     return dict(profile=profile, guard_qa=guard_qa, predecessor=predecessor, namespace=namespace, terminal=terminal)
 
 
-def derive_price(parent, bound, source):
+def derive_price(parent, bound, source, window=FOURTH):
+    inputs = window.inputs
     old = Path(parent["path"]).parent
     number = int(old.name.removeprefix("issued-price-v"))
     target = old.with_name(f"issued-price-v{number + 1}")
@@ -92,10 +138,10 @@ def derive_price(parent, bound, source):
     ledger = json.loads(files["SOURCE.json"][0])
     old_guard = ledger["production147_guard_qa"]
     need(ledger["production147_profile"] == inputs.PROFILE
-         and ledger["production147_predecessor"] == prior_profile.PREFIX
-         and ledger["production147_namespace"] == third.admission.NAMESPACE
-         and old_guard == third.GUARD_QA and read(old_guard)["profile"] == inputs.PROFILE,
-         "current price does not fund the drained third-hourly enrollment")
+         and ledger["production147_predecessor"] == window.previous_prefix
+         and ledger["production147_namespace"] == window.previous_namespace
+         and old_guard == window.previous_guard and read(old_guard)["profile"] == inputs.PROFILE,
+         "current price does not fund the drained epoch 147 predecessor")
 
     def get(name):
         return files[name][0].decode()
@@ -104,7 +150,7 @@ def derive_price(parent, bound, source):
         files[name] = (body.encode(), files[name][1])
 
     profile = get("production_profile.py")
-    for before, after in ((str(inputs.PRIOR_CONTROL), str(CONTROL)),
+    for before, after in ((str(inputs.PRIOR_CONTROL), str(window.control)),
                           (str(inputs.PRIOR_RUN), str(inputs.RUN)), (inputs.UNIT, inputs.NEXT_UNIT),
                           (inputs.PROFILE["sha256"], bound["profile"]["sha256"]),
                           (f'and plan["first"] == {inputs.FIRST} and plan["last"] == {inputs.BOOT}',
@@ -119,11 +165,15 @@ def derive_price(parent, bound, source):
         quote = provider.once(quote, before, after)
     put("production_quote.py", quote)
 
-    launch = provider.once(get("production_launch.py"), inputs.TIMER.removesuffix(".timer"), GUARD)
-    launch = provider.once(launch, repr(prior_profile.PREFIX), repr(bound["predecessor"]))
-    launch = provider.once(launch, repr(third.admission.NAMESPACE), repr(bound["namespace"]))
-    launch = provider.once(launch, 'and ready.get("production147_namespace") ==',
-                           'and source.get("production147_namespace") == ready.get("production147_namespace") ==')
+    launch = provider.once(get("production_launch.py"), inputs.TIMER.removesuffix(".timer"), window.guard)
+    launch = provider.once(launch, repr(window.previous_prefix), repr(bound["predecessor"]))
+    launch = provider.once(launch, repr(window.previous_namespace), repr(bound["namespace"]))
+    if window is FOURTH:
+        launch = provider.once(launch, 'and ready.get("production147_namespace") ==',
+                               'and source.get("production147_namespace") == ready.get("production147_namespace") ==')
+    else:
+        need('and source.get("production147_namespace") == ready.get("production147_namespace") ==' in launch,
+             "the predecessor launch does not cross-check the namespace binding")
     put("production_launch.py", launch)
 
     account = get("production_account.py")
@@ -138,20 +188,20 @@ def derive_price(parent, bound, source):
          and actor["invocation"] == inputs.PREDECESSOR and actor["pid"] == inputs.PID
          and supplement["boot"].replace("-", "") == inputs.BOOT_ID
          and supplement["capacity"]["supplemental_micros"] == 1_500_000,
-         "different third-hourly supplemental CPU lease")
+         "different epoch 147 supplemental CPU lease")
     inputs.drain()
     account = third.previous.replace_region(account, "CPU_BOOKING =", "def allocation(", '''def producer_cpu(owner, observed=None):
     if owner is not None:
         quota = (Path("/sys/fs/cgroup/system.slice") / UNIT / "cpu.max").read_text().strip()
         need(quota == "50000 100000" and (observed is None or observed["CPUQuotaPerSecUSec"] == "500ms"),
-             "unbooked fourth-hourly epoch 147 CPU quota")
+             "unbooked epoch 147 CPU quota")
     return PRODUCER_CPU
 
 
 ''')
     account = provider.once(account, "    if charge['producer_cpu'] > PRODUCER_CPU:\n"
                                       "        charge['additional_host_cpu'] = CPU_BOOKING\n", "")
-    ledger["production147_closed_third_hourly_cpu_booking"] = booking
+    ledger[f"production147_closed_{window.previous_ordinal}_hourly_cpu_booking"] = booking
     put("production_account.py", account)
 
     provider.propagate_member_hashes({name: body for name, (body, _) in original.items()
@@ -164,22 +214,24 @@ def derive_price(parent, bound, source):
     return target, files
 
 
-def derive_writer(owner, bound, source):
+def derive_writer(owner, bound, source, window=FOURTH):
+    inputs = window.inputs
+    old_observer, next_observer = window.old_observer, window.observer
     active = read(owner)
     ready = read(active["ready"])
     package = ready["package"]
     number = writer.version(package)
     old = Path(package["path"]).parent
     target = old.with_name(f"tools-cold168-retry5-failed166-v{number + 1}-entry146")
-    need(ready["production147_profile"] == inputs.PROFILE and ready["production147_predecessor"] == prior_profile.PREFIX
-         and ready["production147_namespace"] == third.admission.NAMESPACE
-         and ready["production147_guard_qa"] == third.GUARD_QA
-         and ready["production147_observer"] == reference(old / (OLD_OBSERVER + ".py"))
+    need(ready["production147_profile"] == inputs.PROFILE and ready["production147_predecessor"] == window.previous_prefix
+         and ready["production147_namespace"] == window.previous_namespace
+         and ready["production147_guard_qa"] == window.previous_guard
+         and ready["production147_observer"] == reference(old / (old_observer + ".py"))
          and active["new"]["program"] == str(old / "status_cycle.py") and not active["producer_mutations"],
-         "current writer does not observe the independently drained third-hourly enrollment")
+         "current writer does not observe the independently drained epoch 147 predecessor")
     files = provider.package(package)
     out = {name: member for name, member in files.items() if name != "SHA256SUMS"}
-    need(OBSERVER + ".py" not in files, "fourth-hourly observer is already present")
+    need(next_observer + ".py" not in files, "epoch 147 successor observer is already present")
 
     def get(name):
         return files[name + ".py"][0].decode()
@@ -188,33 +240,35 @@ def derive_writer(owner, bound, source):
         name += ".py"
         out[name] = body.encode(), files.get(name, (None, 0o444))[1]
 
-    observer = get(OLD_OBSERVER)
-    for before, after in ((str(inputs.PRIOR_CONTROL), str(CONTROL)),
+    observer = get(old_observer)
+    for before, after in ((str(inputs.PRIOR_CONTROL), str(window.control)),
                           (str(inputs.PRIOR_RUN), str(inputs.RUN)), (inputs.UNIT, inputs.NEXT_UNIT),
-                          (inputs.TIMER.removesuffix(".timer"), GUARD),
+                          (inputs.TIMER.removesuffix(".timer"), window.guard),
                           (inputs.PROFILE["sha256"], bound["profile"]["sha256"]),
-                          ("import production147_successor_observer as predecessor", f"import {OLD_OBSERVER} as predecessor")):
+                          (f"import {window.ancestor_observer} as predecessor", f"import {old_observer} as predecessor")):
         observer = writer.replace_one(observer, before, after)
-    put(OBSERVER, observer)
+    put(next_observer, observer)
 
     from stage_next_hourly170_cadence import lift
     cycle = lift(get("status_cycle"), number, number + 1)
     marker, = re.finditer(r"^if FAILED166_VERSION >= (\d+):\n"
-                           rf"    import {OLD_OBSERVER} as production147_observer$", cycle, re.M)
-    need(198 <= int(marker[1]) <= number, "different third-hourly writer enrollment")
+                           rf"    import {old_observer} as production147_observer$", cycle, re.M)
+    need(window.transition <= int(marker[1]) <= number, "different epoch 147 predecessor writer enrollment")
     cycle = writer.replace_one(cycle, marker[0], marker[0] + f"\nif FAILED166_VERSION >= {number + 1}:\n"
-                                                            f"    import {OBSERVER} as production147_observer")
+                                                            f"    import {next_observer} as production147_observer")
     put("status_cycle", cycle)
 
-    transition = get("transition_v198")
+    transition = get(f"transition_v{window.transition}")
+    earlier_version = window.transition - 1
+    earlier_ordinal = "second" if window is FOURTH else "third"
     for before, after in (
-        ("second 147 guard drain", "third 147 guard drain"),
-        ("import transition_v197 as prior", f"import transition_v{number} as prior"),
-        (f"import {OLD_OBSERVER} as route", f"import {OBSERVER} as route"),
-        ("V197_SHA", f"V{number}_SHA"),
-        ("V197_SEAL", f"V{number}_SEAL"),
-        (f"bound(current/'{OLD_OBSERVER}.py')", f"bound(current/'{OBSERVER}.py')"),
-        (repr(third.GUARD_QA), repr(bound["guard_qa"])),
+        (f"{earlier_ordinal} 147 guard drain", f"{window.previous_ordinal} 147 guard drain"),
+        (f"import transition_v{earlier_version} as prior", f"import transition_v{number} as prior"),
+        (f"import {old_observer} as route", f"import {next_observer} as route"),
+        (f"V{earlier_version}_SHA", f"V{number}_SHA"),
+        (f"V{earlier_version}_SEAL", f"V{number}_SEAL"),
+        (f"bound(current/'{old_observer}.py')", f"bound(current/'{next_observer}.py')"),
+        (repr(window.previous_guard), repr(bound["guard_qa"])),
     ):
         transition = writer.replace_one(transition, before, after)
     for key, value in dict(OWNER=owner, PACKAGE=package, READY=active["ready"]["sha256"],
@@ -245,31 +299,32 @@ def derive_writer(owner, bound, source):
     return target, out
 
 
-def derive(bound, source):
+def derive(bound, source, window=FOURTH):
     parent, owner = third.previous.price.current()
-    price, prices = derive_price(parent, bound, source)
-    writer_path, writers = derive_writer(owner, bound, source)
+    price, prices = derive_price(parent, bound, source, window)
+    writer_path, writers = derive_writer(owner, bound, source, window)
     need(third.previous.price.current() == (parent, owner), "parent provider or writer changed during derivation")
     return parent, owner, price, prices, writer_path, writers
 
 
-def check():
-    bound = scope()
-    source = revision(require_published=False)
-    parent, owner, price, prices, writer_path, writers = derive(bound, source)
+def check(window=FOURTH):
+    bound = scope(window)
+    source = revision(require_published=False, window=window)
+    parent, owner, price, prices, writer_path, writers = derive(bound, source, window)
     return dict(scope=bound, source=source, parent=parent, owner=owner,
                 price_path=str(price), price_members=signature(prices),
                 writer_path=str(writer_path), writer_members=signature(writers),
                 producer_started=False, publication_authorized=False)
 
 
-def rehearse():
+def rehearse(window=FOURTH):
+    inputs = window.inputs
     for namespace in ("mnt", "net"):
         need(not os.path.samefile(f"/proc/self/ns/{namespace}", f"/proc/1/ns/{namespace}"),
-             "use private mount and network namespaces for the fourth-hourly rehearsal")
-    bound = scope()
-    source = revision(require_published=False)
-    parent, owner, pdir, prices, wdir, writers = derive(bound, source)
+             "use private mount and network namespaces for the epoch 147 rehearsal")
+    bound = scope(window)
+    source = revision(require_published=False, window=window)
+    parent, owner, pdir, prices, wdir, writers = derive(bound, source, window)
     package = read(read(owner)["ready"])["package"]
     head = reference(max(inputs.RT.glob("root*/ROOT_COMPLETE_OPERATIONAL_FLEET.json"),
                          key=lambda path: path.stat().st_mtime_ns))
@@ -290,7 +345,7 @@ def rehearse():
          and proposal["production147_namespace"] == bound["namespace"]
          and proposal["terminal_private_invocations"][inputs.UNIT] == inputs.PREDECESSOR
          and inputs.NEXT_UNIT not in proposal["protected_private_assignments"],
-         "different private fourth-hourly writer proposal")
+         "different private epoch 147 writer proposal")
     pseal = materialize(pdir, prices, scratch / "price-source", Path(parent["path"]).parent)
     proposal_ref = third.previous.save(scratch / "READY_FOR_DRY_QUOTE.json", proposal)
     # A subprocess gives the sealed packages their own module resolution and
@@ -321,7 +376,7 @@ print(json.dumps(dict(quote=fit, allocation=charged["production147_allocation"],
          and allocation["profile"] == bound["profile"] and allocation["guard_qa"] == bound["guard_qa"]
          and allocation["producer_cpu"] == allocation["guard_cpu"] == 500_000
          and result["ram_debit"] == allocation["producer_ram"] + allocation["guard_ram"],
-         "different native fourth-hourly admission quote or double-counted reservation")
+         "different native epoch 147 admission quote or double-counted reservation")
     return dict(result, scope=bound, source=source, parent=parent, owner=owner, fleet=head,
                 provider=pseal, provider_members=signature(prices), writer_package=wseal,
                 writer_members=signature(writers), proposal=proposal, private_mounts=True,
@@ -331,7 +386,9 @@ print(json.dumps(dict(quote=fit, allocation=charged["production147_allocation"],
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("check", "rehearse"))
+    parser.add_argument("--fifth-hourly", action="store_true")
     args = parser.parse_args()
     need(os.geteuid() == 0 and __debug__, "use the exact epoch 147 evidence owner")
-    result = rehearse() if args.action == "rehearse" else check()
+    window = FIFTH if args.fifth_hourly else FOURTH
+    result = rehearse(window) if args.action == "rehearse" else check(window)
     print(json.dumps(result, sort_keys=True), flush=True)
