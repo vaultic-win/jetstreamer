@@ -25,6 +25,7 @@ REGISTRATION = SHARED.PRIVATE / "anza-146-v7-registration/REGISTRATION.json"
 REGISTRATION_SHA = "f1a81bde52082b372eb4675452ac331735e4fffedd0cd3078b805a0634086ccf"
 V8_REGISTRATION = SHARED.PRIVATE / "anza-146-v8-registration/REGISTRATION.json"
 V9_REGISTRATION = SHARED.PRIVATE / "anza-146-v9-registration/REGISTRATION.json"
+V10_REGISTRATION = SHARED.PRIVATE / "anza-146-v10-registration/REGISTRATION.json"
 SCHEMA = "horizon-epoch146-live-enrollment-qualification-v1"
 OLD_WRITER_REFUSAL = "Error: active writer did not enroll this epoch 146 publisher"
 META = 16 << 20
@@ -50,7 +51,8 @@ def revision(*, published=False):
 def registration(expected=None):
     expected = expected or dict(path=str(REGISTRATION), sha256=REGISTRATION_SHA)
     path = Path(expected["path"])
-    need(path in (V8_REGISTRATION, V9_REGISTRATION) or path == REGISTRATION and expected["sha256"] == REGISTRATION_SHA,
+    paths = {REGISTRATION: 7, V8_REGISTRATION: 8, V9_REGISTRATION: 9, V10_REGISTRATION: 10}
+    need(path in paths and (path != REGISTRATION or expected["sha256"] == REGISTRATION_SHA),
          "unknown epoch 146 registration")
     pin = immutable(path)
     need(pin == expected, "different epoch 146 registration")
@@ -62,7 +64,7 @@ def registration(expected=None):
                                ("status_tool", "STATUS_TOOL_QA.json", "status_qualification")):
         need(immutable(SHARED.sealed_member(config[seal], name)) == config[member],
              f"different sealed registration member {name}")
-    version = {REGISTRATION: 7, V8_REGISTRATION: 8, V9_REGISTRATION: 9}[path]
+    version = paths[path]
     state = SHARED.RT / "epoch146-exact-publication-20261202-v1"
     for seal, folder in (("operator", "admission-tools"), ("status_tool", "uploader")):
         need(config[seal]["path"] == str(state / f"{folder}-v{version}/deployment-seal-receipt.json"),
@@ -175,17 +177,19 @@ def quote(config, provider, *, timeout=150):
     return native(config, "quote", provider["path"], provider["sha256"], timeout=timeout)
 
 
-def qualify(work, v8_registration_sha=None, v9_registration_sha=None):
+def qualify(work, v8_registration_sha=None, v9_registration_sha=None, v10_registration_sha=None):
     fixture_limit()
     os.umask(0o077)
-    version = 9 if v9_registration_sha else 8 if v8_registration_sha else 7
+    choices = [(number, path, digest) for number, path, digest in (
+        (8, V8_REGISTRATION, v8_registration_sha), (9, V9_REGISTRATION, v9_registration_sha),
+        (10, V10_REGISTRATION, v10_registration_sha),
+    ) if digest is not None]
+    need(len(choices) <= 1, "select one epoch 146 registration")
+    version, path, digest = choices[0] if choices else (7, REGISTRATION, REGISTRATION_SHA)
     need(work.parent == SHARED.PRIVATE and work.name.startswith(f"anza-146-v{version}-fixture-")
          and work.resolve() == work, "use a new epoch 146 fixture directory on the campaign filesystem")
     work.mkdir(mode=0o700)
-    latest_sha = v9_registration_sha or v8_registration_sha
-    path = V9_REGISTRATION if v9_registration_sha else V8_REGISTRATION
-    expected = dict(path=str(path), sha256=latest_sha) if latest_sha else None
-    reg, config = registration(expected)
+    reg, config = registration(dict(path=str(path), sha256=digest))
     source = revision()
     binding, price, prices, writer, writers, version, active, inherited = prepare(source, reg, config)
     derivation = save(work / "CANDIDATE_SOURCES.json", binding)
@@ -268,8 +272,9 @@ def main():
     releases = cli.add_mutually_exclusive_group()
     releases.add_argument("--v8-registration-sha256")
     releases.add_argument("--v9-registration-sha256")
+    releases.add_argument("--v10-registration-sha256")
     args = cli.parse_args()
-    qualify(args.work, args.v8_registration_sha256, args.v9_registration_sha256)
+    qualify(args.work, args.v8_registration_sha256, args.v9_registration_sha256, args.v10_registration_sha256)
 
 
 if __name__ == "__main__":

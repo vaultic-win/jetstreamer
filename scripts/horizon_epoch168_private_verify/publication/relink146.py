@@ -1,6 +1,7 @@
 """Collect the exact epoch 146 relink and stage its delivery inputs privately."""
 import argparse
 from hashlib import file_digest, sha256
+from importlib import import_module
 import json
 import os
 from pathlib import Path
@@ -34,18 +35,20 @@ TEST_FILTERS = ("current_reader::tests::", "fleet::focused_foundation::tests::")
 VERSION = 7
 SUCCESS = "7ad2d189f7e94e70a38c781354912448"
 STARTED = "39f53479d3a045ac8e11786248231fbf"
+RELEASE_DIGESTS = {
+    8: ("ebe0a2acdba841e8624eceedde0f86efb44d420b228bae08c09f4cb2b41df1ea",
+        "ccebb84a6f0ca84bd30b8345e1b9fc82b1d2354efc301fbd95c177fff10e3923"),
+    9: ("d900d66aba35867339fd31d7e962dbffd91e2e4c03a829103ffcf065e708c49e",
+        "15348bfb5feeb6b81a245a3f9a10d4c189d9bc0c42c29d839241b366ccf5f93f"),
+    10: ("581b43b39ce38f3e4c9413b086022236dd033c432888eb797e19786f8ef6187d",
+         "858cc0ea640024ec4ef2e3c8121a0d19c9e0b4e4a90db19a8e9f7543a5b866ee"),
+}
 
 
 def select_release(version):
     global RECIPE, OUTPUT, UNIT, SOURCE, PLAN, DRIVER, TEST_FILTERS, VERSION
-    if version == 8:
-        import resume146v8 as release
-        plan_sha = "ebe0a2acdba841e8624eceedde0f86efb44d420b228bae08c09f4cb2b41df1ea"
-        driver_sha = "ccebb84a6f0ca84bd30b8345e1b9fc82b1d2354efc301fbd95c177fff10e3923"
-    else:
-        import resume146v9 as release
-        plan_sha = "d900d66aba35867339fd31d7e962dbffd91e2e4c03a829103ffcf065e708c49e"
-        driver_sha = "15348bfb5feeb6b81a245a3f9a10d4c189d9bc0c42c29d839241b366ccf5f93f"
+    plan_sha, driver_sha = RELEASE_DIGESTS[version]
+    release = import_module(f"resume146v{version}")
     VERSION = version
     RECIPE, OUTPUT, UNIT, SOURCE = release.ROOT, release.OUTPUT, release.UNIT, release.REVISION
     PLAN = dict(path=str(RECIPE / "RESUME_PLAN.json"), sha256=plan_sha)
@@ -350,8 +353,8 @@ def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     releases = parser.add_mutually_exclusive_group()
-    releases.add_argument("--v8", action="store_const", const=8, dest="release")
-    releases.add_argument("--v9", action="store_const", const=9, dest="release")
+    for version in RELEASE_DIGESTS:
+        releases.add_argument(f"--v{version}", action="store_const", const=version, dest="release")
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("check")
     collect = actions.add_parser("collect")

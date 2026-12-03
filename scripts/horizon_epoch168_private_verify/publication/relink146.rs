@@ -12,7 +12,7 @@ const PLAN_SHA: &str = "44603b2dcb30ba4c738dd45f866ceb7de7e04460dff24ba6ed4ac7e2
 const LINK_UNIT: &str = "horizon-control-archive146-relink-20261203-v6.service";
 #[cfg(publication_epoch146_relink_v7)]
 const UPLOADER_DIR: &str = "uploader-v7";
-#[cfg(publication_epoch146_relink_v7)]
+#[cfg(any(publication_epoch146_relink_v7, publication_epoch146_relink_v10))]
 const TESTS: &[&str] = &[
     "current_reader::tests::",
     "fleet::focused_foundation::tests::",
@@ -39,6 +39,17 @@ const PLAN_SHA: &str = "d900d66aba35867339fd31d7e962dbffd91e2e4c03a829103ffcf065
 const LINK_UNIT: &str = "horizon-control-archive146-relink-20261203-v9.service";
 #[cfg(publication_epoch146_relink_v9)]
 const UPLOADER_DIR: &str = "uploader-v9";
+
+#[cfg(publication_epoch146_relink_v10)]
+pub(crate) const UPLOADER_SOURCE: &str = "0991789eb92fd0d84160ee6711a82c848a486b8d";
+#[cfg(publication_epoch146_relink_v10)]
+const RECIPE: &str = "/home/sol/.jetstreamer-private/anza-146-uploader-current-relink-v10-20261203";
+#[cfg(publication_epoch146_relink_v10)]
+const PLAN_SHA: &str = "581b43b39ce38f3e4c9413b086022236dd033c432888eb797e19786f8ef6187d";
+#[cfg(publication_epoch146_relink_v10)]
+const LINK_UNIT: &str = "horizon-control-archive146-relink-20261203-v10.service";
+#[cfg(publication_epoch146_relink_v10)]
+const UPLOADER_DIR: &str = "uploader-v10";
 
 #[cfg(any(publication_epoch146_relink_v8, publication_epoch146_relink_v9))]
 const TESTS: &[&str] = &[
@@ -216,6 +227,13 @@ mod tests {
         });
         result_pin(&qualified)?;
         successful_relink(&terminal, &result_sha, &qualified)?;
+        let mut failed = terminal.clone();
+        failed["exit"] = json!(1);
+        assert!(successful_relink(&failed, &result_sha, &qualified).is_err());
+        let mut ignored = qualified.clone();
+        ignored["focused_tests"][TESTS[0]] =
+            json!("test result: ok. 0 passed; 0 failed; 1 ignored");
+        assert!(result_pin(&ignored).is_err());
         terminal["pid1"]["INVOCATION_ID"] = json!("f".repeat(32));
         assert!(successful_relink(&terminal, &result_sha, &qualified).is_err());
         qualified["plan"]["sha256"] = json!("f".repeat(64));
