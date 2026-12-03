@@ -394,8 +394,18 @@ const HOURLY_99834333_231: Hourly231 = Hourly231 {
     cap: 16 << 30,
 };
 
+const HOURLY_99841973_231: Hourly231 = Hourly231 {
+    unit: "horizon-qualify-checkpoint-continuation-231-99841973-v1.service",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99841973-v1",
+    state: "/var/lib/jetstreamer/horizon231-hourly-99841973-runtime-v1",
+    profile_sha: "c50e8b999eeb33537509d2fab6c69061858a0d61d519ecb5b0a02b8210213dc8",
+    preflight_sha: "2b1753aa0f9a3d86c1c33e8360d0fb6be2a50d2a8a58b2974c0c1fb406c18302",
+    last_slot: 99_841_973,
+    cap: 20 << 30,
+};
+
 fn hourly231_scope(unit: &str) -> Option<&'static Hourly231> {
-    [&HOURLY_231, &EXTENSION_231, &RETRY_EXTENSION_231, &FOLLOWING_231, &HOURLY_99834333_231]
+    [&HOURLY_231, &EXTENSION_231, &RETRY_EXTENSION_231, &FOLLOWING_231, &HOURLY_99834333_231, &HOURLY_99841973_231]
         .into_iter()
         .find(|scope| scope.unit == unit)
 }
@@ -434,6 +444,13 @@ const SCOPES: &[Scope] = &[
         unit: HOURLY_99834333_231.unit,
         attempt: "hourly-99834333-v1",
         state: "horizon231-hourly-99834333-runtime-v1",
+        kind: "epoch231-private-hourly-checkpoint",
+    },
+    Scope {
+        epoch: 231,
+        unit: HOURLY_99841973_231.unit,
+        attempt: "hourly-99841973-v1",
+        state: "horizon231-hourly-99841973-runtime-v1",
         kind: "epoch231-private-hourly-checkpoint",
     },
     Scope {

@@ -76,6 +76,19 @@ pub(super) const THROUGH_99834333: Window = Window {
     ..FOLLOWING
 };
 
+pub(super) const THROUGH_99841973: Window = Window {
+    state: "/var/lib/jetstreamer/horizon231-hourly-99841973-runtime-v1",
+    unit: "horizon-qualify-checkpoint-continuation-231-99841973-v1.service",
+    node: "/var/lib/jetstreamer/horizon231-hourly-99841973-runtime-assets-v1/jetstreamer-node",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99841973-v1",
+    guard: "horizon-231-hourly-99841973-protective-v1.service",
+    timer: "horizon-231-hourly-99841973-protective-v1.timer",
+    last: 99_841_973,
+    terminal_hash: "kH5152L1DRogSe1eLrstDHduDELoVGfJ7bJC7bZrjxg",
+    terminal_blockhash: "AF5MYwSA5siAYCqYtWsNDUBWq6Wt6PPrbmJihRrbxrnY",
+    capture_ms: 32_700_000,
+};
+
 pub(super) const EXIT_SCHEMA: &str = "foundation-epoch231-hourly-pid1-exit-v1";
 const FIRST: u64 = 99_803_090;
 const BOOTSTRAP_HASH: &str = "42P5KSaezAgfvTUMtuFUiEtjpsmagMA2UbWoWJPAKCqr";
@@ -330,6 +343,22 @@ pub(super) fn compare_99834333_overlap(terminal_sha: &str, launch_sha: &str) -> 
         ),
         (&THROUGH_99834333, terminal_sha, launch_sha),
         "foundation-epoch231-99834333-private-overlap-v1",
+    )
+}
+
+pub(super) fn compare_99841973_overlap(terminal_sha: &str, launch_sha: &str) -> Result<Value> {
+    require_root()?;
+    Reference::new(Path::new(THROUGH_99841973.state).join("terminal.json"), terminal_sha)
+        .read()
+        .context("epoch 231 comparison needs the verified 99841973 terminal")?;
+    compare_overlap(
+        (
+            &THROUGH_99834333,
+            "d913d72fea9f8b9132ec9f6cf54fcc912161aebb6791d832476c1a29a56fc6c2",
+            "7b93e05c6844cf7ececb362b4cb547659757f18f1b8503c49e2daa1543176886",
+        ),
+        (&THROUGH_99841973, terminal_sha, launch_sha),
+        "foundation-epoch231-99841973-private-overlap-v1",
     )
 }
 
