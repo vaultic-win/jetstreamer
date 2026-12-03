@@ -26,8 +26,7 @@ import verification170_roster as roster
 
 RT = PRICES.parent
 LOCK = Path("/run/horizon-epoch171-to136-g1.operation.lock")
-SEAL = RT / "epoch170-private-mixed-assembly-20261202-v1/verification-tools-v1/deployment-seal-receipt.json"
-SEAL_SHA = "0ffb3b7de77628cb93e7edc9617fcceb10c34af380b0f7f2578e14cd4406030b"
+SEAL = RT / "epoch170-private-mixed-assembly-20261202-v1/verification-tools-v2/deployment-seal-receipt.json"
 ARCHIVE = PRIVATE / "epoch170-private-mixed-assembly-20261202-v1/output/epoch-170.private-v5.jet"
 REPOSITORY = "/home/sol/workspace/jetstreamer"
 SOURCE_TREE = HERE.parent.parent
@@ -75,11 +74,14 @@ def member(seal, name, *, document=True):
 
 
 def deployment():
-    seal = dict(path=str(SEAL), sha256=SEAL_SHA)
+    seal, _ = roster.reference(SEAL)
     exe, _ = member(seal, "verification170", document=False)
     module, _ = member(seal, "verification170_roster.py", document=False)
-    need(sha256(Path(roster.__file__).read_bytes()).hexdigest() == module["sha256"],
-         "registration source differs from the already qualified scanner package")
+    _, source = member(seal, "SOURCE.json")
+    need(sha256(Path(roster.__file__).read_bytes()).hexdigest() == module["sha256"]
+         and source["physical_projection_admission"] == roster.ADMISSION
+         and source["binary"]["sha256"] == exe["sha256"],
+         "registration, executable or admission differs from the qualified scanner package")
     return seal, exe
 
 
@@ -229,6 +231,21 @@ def launch_argv(attempt, admission, exe):
             "--", exe["path"], "run", admission["path"], admission["sha256"]]
 
 
+def physical_fit(whole, disk, cpu, available_home):
+    legacy = dict(fits=whole["fits"], home_margin=whole["home_margin"], ram_margin=whole["ram_margin"])
+    need(legacy["fits"] is (legacy["home_margin"] >= 0 and legacy["ram_margin"] >= 0),
+         "native roster has an additional admission constraint")
+    cpu_fields = ("logical_cpus", "worst_busy_micros", "guarded_and_prepared_micros", "candidate_micros")
+    cpu = {name: cpu[name] for name in cpu_fields}
+    need(cpu["candidate_micros"] == roster.CPU, "wrong verification CPU reservation")
+    margin = dict(home=min(whole["available_home"], available_home) - disk["required"],
+                  ram=legacy["ram_margin"],
+                  cpu=cpu["logical_cpus"]*1_000_000 - cpu["worst_busy_micros"]
+                  - cpu["guarded_and_prepared_micros"] - cpu["candidate_micros"])
+    return dict(schema=roster.PROJECTION, fits=min(margin.values()) >= 0, margin=margin,
+                legacy=legacy, observed_home=available_home, disk=disk, cpu=cpu)
+
+
 def quote_booking(provider, writer, attempt, booking):
     predecessor = latest_fleet()
     native = native_quote(provider)
@@ -240,18 +257,14 @@ def quote_booking(provider, writer, attempt, booking):
          "native roster omitted the exact verification reservation")
     cpu = cpu_headroom(whole, candidate_unit=roster.UNIT, candidate_micros=roster.CPU)
     available = os.statvfs(HOME)
-    margin = dict(
-        home=min(whole["available_home"], available.f_bavail * available.f_frsize) - disk["required"],
-        ram=whole["ram_margin"],
-        cpu=cpu["logical_cpus"]*1_000_000 - cpu["worst_busy_micros"]
-        - cpu["guarded_and_prepared_micros"] - cpu["candidate_micros"],
-    )
+    fit = physical_fit(whole, disk, cpu, available.f_bavail * available.f_frsize)
+    compiler, _ = member(provider, "compiler_funding_146.py", document=False)
     need(current() == (provider, writer) and latest_fleet() == predecessor
          and native_limits() == cpu["native_caps"] and roster.vacant(manager())
          and booking["issued_at"] <= time.time() <= booking["valid_until"],
          "provider, writer, fleet, owners or booking changed before epoch 170 admission")
-    return whole, dict(fits=whole["fits"] and min(margin.values()) >= 0, margin=margin, fleet=predecessor,
-                       provider=provider, writer=writer, claim=expected)
+    return whole, dict(fit, fleet=predecessor, provider=provider, writer=writer,
+                       physical_compiler=compiler, claim=expected)
 
 
 def admit(attempt, booking, whole, quote):
@@ -262,7 +275,7 @@ def admit(attempt, booking, whole, quote):
     persist(path, data)
     pin, _ = roster.reference(path)
     return save(attempt / "ADMISSION.json", dict(
-        schema="horizon-170-private-current-verification-admission-v1",
+        schema=roster.ADMISSION,
         unit=roster.UNIT, output=str(attempt), scope=booking["scope"], deployment=booking["deployment"],
         issued_at=booking["issued_at"], valid_until=booking["valid_until"], whole_roster=pin,
         canonical_writes=False, publication_authorized=False, quote=quote,

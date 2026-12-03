@@ -1,5 +1,7 @@
 //! Guarded, zero-copy full verification for the exact epoch 170 V5 archive.
 use super::{ARCHIVE_SHA, FIRST, LAST, LENGTH, PARENT, PROVENANCE, TERMINAL, THREAD_STACK};
+#[path = "verification170_fit.rs"]
+mod fit;
 use crate::custody::{Bound, Opened, bound, num, reference, save};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -104,17 +106,18 @@ fn control(dir: &Path, admission: &Bound, plan: &Value) -> Result<Bound> {
         issued <= now
             && now <= until
             && until - issued <= 180
-            && doc["schema"] == "horizon-170-private-current-verification-admission-v1"
+            && doc["schema"] == fit::ADMISSION
             && doc["unit"] == UNIT
             && doc["output"] == json!(dir)
             && doc["canonical_writes"] == false
             && doc["publication_authorized"] == false
             && doc["deployment"] == json!(executable)
             && scope.json()? == *plan
-            && roster["fits"] == true
             && roster[RESERVATION] == exact,
         "missing, mismatched, or expired native epoch 170 verification booking"
     );
+    fit::validate(&roster, &doc["quote"], &exact, fit::available_home(dir)?)?;
+    fit::compiler(&doc["quote"])?;
     Ok(scope)
 }
 
@@ -373,6 +376,7 @@ pub fn review(scan: Bound) -> Result<Value> {
             && completed["exact_slot_positions"] == POSITIONS
             && completed["publication_authorized"] == false
             && completed["canonical_writes"] == false
+            && accepted["schema"] == fit::ADMISSION
             && accepted["unit"] == UNIT
             && accepted["scope"] == json!(scope)
             && accepted["output"] == json!(dir)

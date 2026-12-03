@@ -50,7 +50,17 @@ def lane_price(inherited, c):
         c.previous+"_162_predecessor": c.name+"_162_predecessor", c.ancestor+"_terminal": c.previous+"_terminal",
         c.previous+"162=": c.name+"162=", c.previous+" registration": c.name+" registration",
         c.previous+" gate": c.name+" gate", c.previous+" output": c.name+" output"})
-    return preamble + header(c.bindings()) + "\n" + geometry + "\n" + quote + "\n"
+    return price_layout(preamble + header(c.bindings()) + "\n" + geometry + "\n" + quote + "\n", c.package)
+
+
+def price_layout(source, package):
+    versions = ("operator-54-v1", "operator-54-v2")
+    need(package.name in versions, "different sealed lane operator")
+    paths = [f'ROOT / "{version}/layout.py"' for version in versions]
+    found = [path for path in paths if path in source]
+    need(len(found) == 1, "different lane price layout binding")
+    new = f'ROOT / "{package.name}/layout.py"'
+    return one(source, found[0], new)
 
 
 def latest_lane(text, variable, count, c):
