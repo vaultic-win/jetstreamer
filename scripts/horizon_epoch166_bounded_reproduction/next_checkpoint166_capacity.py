@@ -6,7 +6,7 @@ from pathlib import Path
 import capture_enrollment_runtime as route
 import next166_capacity as admission
 from following_prepare import read, reference, save
-from next166_terminal_event import FOLLOWING, checked_route
+from next166_terminal_event import FOLLOWING, checked_route, verified_route
 
 BOOT = 72_016_542
 END = 72_022_913
@@ -81,11 +81,12 @@ def checked_source():
     return pin, dict(event, invocation=INVOCATION), source["bootstrap_object"]
 
 
-def checked_predecessor(fleet, roster, disk, terminal):
-    _, _, live, _ = checked_route(*FOLLOWING)
+def check_drained_predecessor(fleet, roster, disk, terminal, *, scope, field, account_name):
+    _, unit, _, _, _ = scope
+    _, _, live, _ = checked_route(*scope)
     recorded = terminal["owner"]
-    sampled = fleet[PREVIOUS_FIELD]
-    account = roster[PREVIOUS_ACCOUNT]
+    sampled = fleet[field]
+    account = roster[account_name]
     same = live["identity"](sampled) == live["identity"](recorded)
     if sampled["phase"] == "running":
         sampled_us = int(datetime.fromisoformat(fleet["sampled_at_utc"]).timestamp() * 1_000_000)
@@ -94,11 +95,23 @@ def checked_predecessor(fleet, roster, disk, terminal):
     route.need(same and live["identity"](recorded) == live["identity"](account["owner"])
         and recorded["phase"] == "drained" and recorded["terminal"]["result"] == route.SUCCESS
         and recorded["terminal"]["status"] == "0" and account["charge"] == dict(home=0, ram=0, cpu=0)
-        and disk["writes"].get(PREVIOUS_UNIT, 0) == 0
+        and disk["writes"].get(unit, 0) == 0
         and fleet["resource_credit_bytes"] == roster["resource_credit_bytes"] == 0
         and not any(actor["epoch"] == 166 for actor in roster["base_169"]["native"]["observed_actors"]),
         "the exact epoch 166 predecessor reservation has not drained")
     return fleet["authenticated_inventory"]
+
+
+def checked_predecessor(fleet, roster, disk, terminal):
+    return check_drained_predecessor(fleet, roster, disk, terminal, scope=FOLLOWING,
+                                     field=PREVIOUS_FIELD, account_name=PREVIOUS_ACCOUNT)
+
+
+def checked_verified_predecessor(fleet, roster, disk, terminal):
+    return check_drained_predecessor(
+        fleet, roster, disk, terminal, scope=verified_route(),
+        field="current_private166_from_72016542", account_name="epoch166_next_checkpoint_accounting",
+    )
 
 
 def projection():

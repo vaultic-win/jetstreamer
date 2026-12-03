@@ -109,6 +109,14 @@ def checked_source():
     return pin, dict(event, invocation=event["pid1"]["INVOCATION_ID"]), source["bootstrap_object"]
 
 
+def projection():
+    from next166_capacity import price
+    from next_checkpoint166_capacity import checked_verified_predecessor
+
+    return price(*checked_source(), boot=BOOT, end=END, unit=UNIT,
+                 check_predecessor=checked_verified_predecessor)
+
+
 def bind():
     repo = HERE.parents[1]
     revision = git(repo, "rev-parse", "HEAD").decode().strip()
