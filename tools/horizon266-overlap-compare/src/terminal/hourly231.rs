@@ -12,7 +12,7 @@ pub(super) struct Window {
     last: u64,
     terminal_hash: &'static str,
     terminal_blockhash: &'static str,
-    pub(super) capture_ms: u64,
+    pub(super) capture_ms: i32,
 }
 
 pub(super) const FIRST_HOURLY: Window = Window {
