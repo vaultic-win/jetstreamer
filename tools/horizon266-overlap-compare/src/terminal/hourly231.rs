@@ -45,6 +45,11 @@ pub(super) const EXIT_SCHEMA: &str = "foundation-epoch231-hourly-pid1-exit-v1";
 const FIRST: u64 = 99_803_090;
 const BOOTSTRAP_HASH: &str = "42P5KSaezAgfvTUMtuFUiEtjpsmagMA2UbWoWJPAKCqr";
 const WORKER_SHA: &str = "8f3e721a5ec255ffb7fd6fa848d2127740897476672eb2e8640f8bd449652859";
+const BOOTSTRAP_BLOCKHASH: &str = "ARTcvsXz3UYnyhQ9dCdUZVXm8FhmNghkfAst1mvsgwiF";
+const PRIOR_TERMINAL_SHA: &str = "7ff84b77c97919551d9c5c5470acdad648dfbe0fa72495cd65e1962dade34e31";
+const PRIOR_LAUNCH_SHA: &str = "01d483080dc74ce735bdae5f58c4c322c950fc7cc69a40069c88198c18172cc9";
+const EXTENSION_LAUNCH_SHA: &str =
+    "feb706223a16927ad0decd4fc3578f3424de3fd6d462c15ece4ba46cdf38d920";
 
 pub(super) fn launch(window: &Window, launch_sha: &str) -> Result<(Reference, Value, u32)> {
     let state = Path::new(window.state);
@@ -150,6 +155,120 @@ fn output(window: &Window, launch: &Value) -> Result<Value> {
         "manifest": {"path": manifest_path, "sha256": manifest_sha, "identity": manifest_id},
         "node_completion": {"path": result_path, "sha256": digest(&result_bytes), "identity": result_identity},
         "terminal_checkpoint": manifest.terminal,
+    }))
+}
+
+fn capture_overlap(
+    window: &Window,
+    terminal_sha: &str,
+    launch_sha: &str,
+) -> Result<(Overlap, Value, Reference, SegmentCheckpointSummary)> {
+    let state = Path::new(window.state);
+    let terminal_ref = Reference::new(state.join("terminal.json"), terminal_sha);
+    let terminal = terminal_ref.read()?;
+    let (launch_ref, launch, pid) = launch(window, launch_sha)?;
+    let invocation = string(&launch, "invocation_id")?;
+    ensure!(
+        terminal["schema"] == "foundation-epoch231-hourly-terminal-v1"
+            && terminal["epoch"] == 231
+            && terminal["unit"] == window.unit
+            && terminal["invocation_id"] == invocation
+            && terminal["launch"] == json!(launch_ref)
+            && terminal.get("failure").is_some_and(Value::is_null)
+            && terminal["guard_drained"] == true
+            && terminal["guard"]["Id"] == window.guard
+            && terminal["timer"]["Id"] == window.timer
+            && terminal["timer"]["ActiveState"] == "inactive"
+            && terminal["publication_authorized"] == false,
+        "epoch 231 overlap requires the exact drained private checkpoint"
+    );
+    let exit_ref: Reference = serde_json::from_value(terminal["pid1_exit"].clone())?;
+    ensure!(
+        exit_ref.path == state.join("exit/pid1-exit.json"),
+        "foreign epoch 231 PID1 capture path"
+    );
+    let capture = exit_ref.read()?;
+    let producer: UnitState = serde_json::from_value(terminal["producer"].clone())?;
+    let status = exit::read_hourly231(
+        window,
+        &exit_ref,
+        &launch_ref,
+        invocation,
+        pid,
+        string(&capture, "boot_id")?,
+    )?;
+    clean_exit(&producer, Some(&status), window.unit, invocation, pid, true)?;
+    let private = output(window, &launch)?;
+    ensure!(
+        private == terminal["private_output"],
+        "epoch 231 checkpoint archive or manifest no longer matches its terminal receipt"
+    );
+    let manifest_path = Path::new(string(&private["manifest"], "path")?);
+    let (manifest_file, manifest_identity) = open_source(manifest_path)?;
+    let manifest_bytes = read_small(&manifest_file, manifest_identity)?;
+    ensure!(
+        serde_json::to_value(manifest_identity)? == private["manifest"]["identity"]
+            && digest(&manifest_bytes) == string(&private["manifest"], "sha256")?,
+        "epoch 231 overlap manifest changed after validation"
+    );
+    let manifest: HistoricalSegmentManifest = serde_json::from_slice(&manifest_bytes)?;
+    let archive_path = Path::new(string(&private["archive"], "path")?);
+    let (archive, identity) = open_source(archive_path)?;
+    ensure!(
+        serde_json::to_value(identity)? == private["archive"]["identity"]
+            && manifest.bootstrap.last_blockhash == BOOTSTRAP_BLOCKHASH,
+        "epoch 231 overlap archive identity or bootstrap anchor changed"
+    );
+    let range = FIRST..FIRST_HOURLY.last + 1;
+    let mut overlap = Overlap::new(
+        231,
+        range.clone(),
+        BOOTSTRAP_BLOCKHASH,
+        Some(FIRST..window.last + 1),
+    );
+    let mut reader = ArchiveReader::open(BufReader::new(&archive))?;
+    validate_provenance(&mut reader, &manifest)?;
+    reader.verify_chain = true;
+    let visited = reader.read_slots(range.start, range.end - range.start, &mut overlap)?;
+    overlap.validate(visited, true)?;
+    ensure!(
+        overlap.parent_hash == FIRST_HOURLY.terminal_blockhash,
+        "epoch 231 retained overlap terminal blockhash differs"
+    );
+    unchanged(archive_path, &archive, identity)?;
+    unchanged(manifest_path, &manifest_file, manifest_identity)?;
+    Ok((overlap, terminal, terminal_ref, manifest.bootstrap))
+}
+
+pub(super) fn qualify_overlap_source() -> Result<Value> {
+    require_root()?;
+    let (_, terminal, receipt, bootstrap) =
+        capture_overlap(&FIRST_HOURLY, PRIOR_TERMINAL_SHA, PRIOR_LAUNCH_SHA)?;
+    Ok(json!({
+        "schema": "foundation-epoch231-99811168-overlap-source-v1",
+        "terminal": receipt, "archive": terminal["private_output"]["archive"], "bootstrap": bootstrap,
+        "first": FIRST, "last": FIRST_HOURLY.last, "positions": FIRST_HOURLY.last - FIRST + 1,
+        "publication_authorized": false,
+    }))
+}
+
+pub(super) fn compare_retained_overlap(terminal_sha: &str) -> Result<Value> {
+    require_root()?;
+    let (current, terminal, successor, bootstrap) =
+        capture_overlap(&EXTENSION, terminal_sha, EXTENSION_LAUNCH_SHA)?;
+    let (previous, prior, predecessor, old_bootstrap) =
+        capture_overlap(&FIRST_HOURLY, PRIOR_TERMINAL_SHA, PRIOR_LAUNCH_SHA)?;
+    ensure!(bootstrap == old_bootstrap, "epoch 231 bootstrap checkpoint fields differ");
+    let semantic = normalized::compare("epoch 231 retained checkpoint", &previous, &current)?;
+    Ok(json!({
+        "schema": "foundation-epoch231-99819190-private-overlap-v1", "epoch": 231,
+        "predecessor": predecessor, "successor": successor,
+        "predecessor_archive": prior["private_output"]["archive"],
+        "successor_archive": terminal["private_output"]["archive"],
+        "successor_invocation": terminal["invocation_id"],
+        "first": FIRST, "last": FIRST_HOURLY.last, "positions": FIRST_HOURLY.last - FIRST + 1,
+        "terminal_overlap_blockhash": FIRST_HOURLY.terminal_blockhash,
+        "normalized_sha256": sha256_hex_string(&semantic), "publication_authorized": false,
     }))
 }
 

@@ -817,6 +817,14 @@ pub(super) fn monitor_hourly231_extension(launch_sha: &str) -> Result<Value> {
     hourly231::monitor(&hourly231::EXTENSION, launch_sha)
 }
 
+pub(super) fn qualify_hourly231_overlap_source() -> Result<Value> {
+    hourly231::qualify_overlap_source()
+}
+
+pub(super) fn compare_hourly231_retained_overlap(terminal_sha: &str) -> Result<Value> {
+    hourly231::compare_retained_overlap(terminal_sha)
+}
+
 pub(super) fn capture_exit(launch_sha: &str, destination: &Path) -> Result<Value> {
     exit::capture(launch_sha, destination)
 }
