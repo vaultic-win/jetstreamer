@@ -1,17 +1,26 @@
 use super::super::{retirement, runner};
 use super::*;
 
-const CHECK: &str = if WINDOW_115046201 {
+const CHECK: &str = if WINDOW_115034707 {
+    "holding-foundation-266-115034707-check-retire"
+} else if WINDOW_115046201 {
     "holding-foundation-266-115046201-check-retire"
 } else {
     "holding-foundation-266-115040225-check-retire"
 };
-const APPLY: &str = if WINDOW_115046201 {
+const APPLY: &str = if WINDOW_115034707 {
+    "holding-foundation-266-115034707-retire"
+} else if WINDOW_115046201 {
     "holding-foundation-266-115046201-retire"
 } else {
     "holding-foundation-266-115040225-retire"
 };
-const PARK_IID: &str = if WINDOW_115046201 {
+const PARK_IID: &str = if WINDOW_115034707 {
+    match option_env!("JETSTREAMER_EPOCH266_115034707_PARK_INVOCATION") {
+        Some(value) => value,
+        None => "",
+    }
+} else if WINDOW_115046201 {
     match option_env!("JETSTREAMER_EPOCH266_115046201_PARK_INVOCATION") {
         Some(value) => value,
         None => "",
@@ -19,7 +28,12 @@ const PARK_IID: &str = if WINDOW_115046201 {
 } else {
     "df12bd7241a946148ab9fa03d92f245c"
 };
-const LAUNCH_SHA: &str = if WINDOW_115046201 {
+const LAUNCH_SHA: &str = if WINDOW_115034707 {
+    match option_env!("JETSTREAMER_EPOCH266_115034707_PARK_LAUNCH_SHA256") {
+        Some(value) => value,
+        None => "",
+    }
+} else if WINDOW_115046201 {
     match option_env!("JETSTREAMER_EPOCH266_115046201_PARK_LAUNCH_SHA256") {
         Some(value) => value,
         None => "",
@@ -27,7 +41,12 @@ const LAUNCH_SHA: &str = if WINDOW_115046201 {
 } else {
     "56049399ee6502338856a395ecdd229ee40d63c3b50d8a61d596383fa3fdb30c"
 };
-const KEY_PROOF_SHA: &str = if WINDOW_115046201 {
+const KEY_PROOF_SHA: &str = if WINDOW_115034707 {
+    match option_env!("JETSTREAMER_EPOCH266_115034707_PARK_KEY_PROOF_SHA256") {
+        Some(value) => value,
+        None => "",
+    }
+} else if WINDOW_115046201 {
     match option_env!("JETSTREAMER_EPOCH266_115046201_PARK_KEY_PROOF_SHA256") {
         Some(value) => value,
         None => "",
@@ -154,16 +173,61 @@ fn expected_identity(candidate: &Value) -> Result<Stamp> {
     }))?)
 }
 
+fn retained_replacement(candidate: &Value) -> Result<Value> {
+    let chain = candidate["verified_successor_chain"]
+        .as_array()
+        .context("missing epoch 266 successor overlap chain")?;
+    let mut archive = candidate["archive"].clone();
+    let mut drain = candidate["closed_terminal"].clone();
+    let expected_last_slots = [115_034_707, 115_040_225, 115_046_201];
+    ensure!(chain.len() == expected_last_slots.len(), "incomplete epoch 266 overlap chain");
+    for (entry, last_slot) in chain.iter().zip(expected_last_slots) {
+        let completion_ref: Bound = serde_json::from_value(entry["completion"].clone())?;
+        let completion = saved(&completion_ref)?;
+        let result_ref: Bound = serde_json::from_value(entry["result"].clone())?;
+        let result = saved(&result_ref)?;
+        ensure!(
+            completion["result"] == json!(result_ref)
+                && completion["compared_slots"] == last_slot - 114_988_960
+                && completion["publication_authorized"] == false
+                && result["last_slot"] == last_slot
+                && result["publication_authorized"] == false
+                && result["previous_archive"] == archive
+                && result["previous_drain"] == drain,
+            "epoch 266 overlap chain changes archive identity or scope"
+        );
+        archive = result["current_archive"].clone();
+        drain = result["current_drain"].clone();
+        let terminal_ref: Bound = serde_json::from_value(drain.clone())?;
+        let terminal = saved(&terminal_ref)?;
+        let native_ref: Bound = serde_json::from_value(terminal["native_terminal"].clone())?;
+        let native = saved(&native_ref)?;
+        ensure!(
+            terminal["guard_drained"] == true && native["archive"] == archive,
+            "epoch 266 overlap successor differs from its committed archive"
+        );
+    }
+    ensure!(
+        archive == candidate["retained_replacement"] && drain == candidate["retained_replacement_drain"],
+        "epoch 266 overlap chain does not reach the retained replacement"
+    );
+    Ok(archive)
+}
+
 fn verify_replacement(candidate: &Value) -> Result<()> {
     let comparison: Bound = serde_json::from_value(candidate["comparison_result"].clone())?;
     let comparison = saved(&comparison)?;
-    let archive = &comparison["current_archive"];
+    let archive = if WINDOW_115034707 {
+        retained_replacement(candidate)?
+    } else {
+        comparison["current_archive"].clone()
+    };
     let path = Path::new(
         archive["path"]
             .as_str()
             .context("missing replacement archive")?,
     );
-    let expected = if WINDOW_115046201 {
+    let expected = if WINDOW_115034707 || WINDOW_115046201 {
         concat!(
             "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115052244-extension-v1/",
             "output/epoch-266-slots-114988961-115052244.jet"
@@ -486,7 +550,18 @@ mod tests {
     #[test]
     #[ignore = "requires Foundation's sealed overlapping epoch 266 archives"]
     fn verifies_the_sealed_replacement_archive() -> Result<()> {
-        verify_replacement(&saved(&preparation())?)
+        let candidate = saved(&preparation())?;
+        verify_replacement(&candidate)?;
+        if WINDOW_115034707 {
+            let mut reordered = candidate.clone();
+            reordered["verified_successor_chain"].as_array_mut().unwrap().swap(1, 2);
+            assert!(verify_replacement(&reordered).is_err());
+
+            let mut wrong_replacement = candidate.clone();
+            wrong_replacement["retained_replacement"] = candidate["archive"].clone();
+            assert!(verify_replacement(&wrong_replacement).is_err());
+        }
+        Ok(())
     }
 
     #[test]
