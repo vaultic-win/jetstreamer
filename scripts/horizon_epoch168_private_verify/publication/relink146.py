@@ -36,17 +36,21 @@ SUCCESS = "7ad2d189f7e94e70a38c781354912448"
 STARTED = "39f53479d3a045ac8e11786248231fbf"
 
 
-def select_v8():
+def select_release(version):
     global RECIPE, OUTPUT, UNIT, SOURCE, PLAN, DRIVER, TEST_FILTERS, VERSION
-    import resume146v8 as v8
-
-    VERSION = 8
-    RECIPE, OUTPUT, UNIT, SOURCE = v8.ROOT, v8.OUTPUT, v8.UNIT, v8.REVISION
-    PLAN = dict(path=str(RECIPE / "RESUME_PLAN.json"),
-                sha256="ebe0a2acdba841e8624eceedde0f86efb44d420b228bae08c09f4cb2b41df1ea")
-    DRIVER = dict(path=str(RECIPE / "resume-link.py"),
-                  sha256="ccebb84a6f0ca84bd30b8345e1b9fc82b1d2354efc301fbd95c177fff10e3923")
-    TEST_FILTERS = v8.FILTERS
+    if version == 8:
+        import resume146v8 as release
+        plan_sha = "ebe0a2acdba841e8624eceedde0f86efb44d420b228bae08c09f4cb2b41df1ea"
+        driver_sha = "ccebb84a6f0ca84bd30b8345e1b9fc82b1d2354efc301fbd95c177fff10e3923"
+    else:
+        import resume146v9 as release
+        plan_sha = "d900d66aba35867339fd31d7e962dbffd91e2e4c03a829103ffcf065e708c49e"
+        driver_sha = "15348bfb5feeb6b81a245a3f9a10d4c189d9bc0c42c29d839241b366ccf5f93f"
+    VERSION = version
+    RECIPE, OUTPUT, UNIT, SOURCE = release.ROOT, release.OUTPUT, release.UNIT, release.REVISION
+    PLAN = dict(path=str(RECIPE / "RESUME_PLAN.json"), sha256=plan_sha)
+    DRIVER = dict(path=str(RECIPE / "resume-link.py"), sha256=driver_sha)
+    TEST_FILTERS = release.FILTERS
 
 
 def command(*argv, timeout=35):
@@ -177,7 +181,7 @@ def close_relink(booking_path, invocation, out):
          and booked["fits"] is True and booked["publication_authorized"] is False
          and booked["resource_credit_bytes"] == 0 and booked["caps"]["ram"] == 8 << 30
          and booked["caps"]["cpu_micros"] == 1_000_000 and booked["caps"]["runtime"] == 720
-         and (VERSION != 8 or booked["caps"]["home"] == 1 << 30)
+         and (VERSION < 8 or booked["caps"]["home"] == 1 << 30)
          and booking_path.stat().st_mtime_ns // 1000 <= int(started["__REALTIME_TIMESTAMP"]),
          "different bounded production linker booking")
     result = reference(OUTPUT / "LINK_RESULT.json", uid=1001)
@@ -345,7 +349,9 @@ def check_enrollment(registration_path, out):
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--v8", action="store_true", help="bind the independent v8 recipe and tools")
+    releases = parser.add_mutually_exclusive_group()
+    releases.add_argument("--v8", action="store_const", const=8, dest="release")
+    releases.add_argument("--v9", action="store_const", const=9, dest="release")
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("check")
     collect = actions.add_parser("collect")
@@ -358,8 +364,8 @@ def main():
     enrollment_check.add_argument("registration", type=Path)
     enrollment_check.add_argument("output", type=Path)
     args = parser.parse_args()
-    if args.v8:
-        select_v8()
+    if args.release:
+        select_release(args.release)
     if args.action == "check":
         plan = read_plan()
         value = dict(plan=PLAN, source=SOURCE, current=branch_check(plan), unit=UNIT,
