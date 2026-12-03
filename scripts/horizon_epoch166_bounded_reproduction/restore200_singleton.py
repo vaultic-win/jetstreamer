@@ -8,12 +8,14 @@ import os
 from pathlib import Path
 import pwd
 import stat
+import subprocess
 import sys
 import time
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from restore169_predecessor import REPO, RUNTIME, git, need, quote, read, reference, restore_tool, save
+from following_prepare import SEALER, SEALER_SHA
 
 
 EPOCH = 200
@@ -23,7 +25,11 @@ STAGING = restore_tool.HOME_FILESYSTEM / ".jetstreamer-private" / STATE.name
 PLAN = dict(path=str(STATE / "RESTORE_PLAN.json"),
             sha256="3fe2244df295a19849be66b89580eabd38816a9b4cb4087ce86e743e89067db1")
 RESULT = STATE / "BOOTSTRAP_RESTORED.json"
+SNAPSHOT_SEAL = dict(path=str(STATE / "SNAPSHOT_DEPLOYMENT_PLAN.json"),
+                     sha256="a34181a906edd32d5571453d4d77f07972638f6e66b67efa8e7c5a87720107fc")
+SNAPSHOT_DEPLOYMENT = STATE / "singleton-snapshot-v1"
 RUNTIME_SECONDS = 480
+SEAL_SECONDS = 240
 
 
 def inputs():
@@ -55,6 +61,48 @@ def inputs():
     return plan, archive, target
 
 
+def seal_snapshot(restored, target, charge):
+    acceptance = read(restored)
+    size = acceptance["snapshot"]["size"]
+    expected = dict(name=target.name, source=str(target), sha256=acceptance["snapshot"]["sha256"])
+    plan = read(SNAPSHOT_SEAL)
+    need(plan == dict(schema="jetstreamer-sealed-deployment-plan-v1",
+                      destination=str(SNAPSHOT_DEPLOYMENT), members=[dict(expected, mode=0o444)]),
+         "different singleton snapshot deployment plan")
+    if not SNAPSHOT_DEPLOYMENT.exists():
+        stamp = time.time_ns()
+        unit = f"horizon-200-singleton-seal-{stamp}.service"
+        fit = quote(unit, charge, epoch=EPOCH)
+        print(json.dumps(fit, sort_keys=True), flush=True)
+        need(fit["fits"] and restore_tool.deadline(fit) - time.time() > SEAL_SECONDS + 60,
+             "the exact epoch 200 snapshot copy does not fit this fleet window")
+        need(reference(SEALER)["sha256"] == SEALER_SHA, "different native deployment sealer")
+        save(STATE / f"SNAPSHOT_SEAL_BOOKING_{stamp}.json", dict(
+            restore=restored, plan=SNAPSHOT_SEAL, quote=fit, unit=unit,
+            exclusive_lock_through_exit=True, replay_admitted=False, publication_authorized=False))
+        subprocess.run([
+            "/usr/bin/systemd-run", "--quiet", "--wait", "--service-type=exec", f"--unit={unit}",
+            "--property=UMask=0022", f"--property=RuntimeMaxSec={SEAL_SECONDS}",
+            "--property=MemoryMax=1G", "--property=MemorySwapMax=0", "--property=CPUQuota=50%",
+            "--property=ProtectSystem=strict", "--property=ProtectHome=read-only",
+            "--property=PrivateNetwork=yes", "--property=NoNewPrivileges=yes",
+            f"--property=ReadWritePaths={STATE}", "--", str(SEALER), SNAPSHOT_SEAL["path"],
+            "--plan-sha256", SNAPSHOT_SEAL["sha256"], "--self-sha256", SEALER_SHA,
+        ], check=True, timeout=SEAL_SECONDS + 35)
+    receipt, contents = restore_tool.stable(SNAPSHOT_DEPLOYMENT / "deployment-seal-receipt.json")
+    sealed = json.loads(contents)
+    member = SNAPSHOT_DEPLOYMENT / target.name
+    info = member.lstat()
+    need(sealed["destination"] == str(SNAPSHOT_DEPLOYMENT) and sealed["plan_sha256"] == SNAPSHOT_SEAL["sha256"]
+         and sealed["sealer_sha256"] == SEALER_SHA
+         and sealed["members"] == [dict(expected, bytes=size, mode="0444")]
+         and not any(sealed[key] for key in ("replay_launch_authorized", "publication_authorized",
+                                           "remote_mutations", "r2_mutations"))
+         and stat.S_ISREG(info.st_mode) and (info.st_uid, stat.S_IMODE(info.st_mode), info.st_nlink, info.st_size)
+         == (0, 0o444, 1, size), "different sealed snapshot readback")
+    return dict(restore=restored, deployment=receipt, snapshot=str(member), replay_admitted=False)
+
+
 def run(action, plan, archive, target):
     revision, restorer, cloud = restore_tool.checked_operator(restore_tool.SCOPES[72_050_466])
     for source in (Path(__file__), Path(__file__).with_name("restore169_predecessor.py")):
@@ -84,6 +132,7 @@ def run(action, plan, archive, target):
             return dict(plan=PLAN, quote=fit, seconds_remaining=restore_tool.deadline(fit) - time.time())
 
         prior = reference(RESULT) if RESULT.is_file() else None
+        need(action != "seal" or prior, "restore the exact singleton snapshot before sealing it")
         if prior or scope.custody.is_file():
             booking = (read(prior)["booking"] if prior else
                        reference(max(STATE.glob("BOOTSTRAP_BOOKING_*.json"))))
@@ -113,13 +162,13 @@ def run(action, plan, archive, target):
         result = dict(accepted, plan=PLAN, generation=plan["generation_metadata"], publication_authorized=False)
         if prior:
             need(read(prior) == result, "different prior singleton acceptance")
-            return prior
+            return seal_snapshot(prior, target, charge) if action == "seal" else prior
         return save(RESULT, result)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("check", "quote", "restore"))
+    parser.add_argument("action", choices=("check", "quote", "restore", "seal"))
     args = parser.parse_args()
     need(os.geteuid() == 0 and __debug__, "use the exact campaign operator")
     os.umask(0o077)
