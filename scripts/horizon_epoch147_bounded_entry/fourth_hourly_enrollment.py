@@ -13,6 +13,7 @@ from typing import Callable
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+sys.path.append(str(HERE.parent / "horizon_epoch170_checkpoint_suffix"))
 import fourth_hourly_inputs as inputs
 import fifth_hourly_inputs as fifth_inputs
 import sixth_hourly_inputs as sixth_inputs
@@ -22,6 +23,7 @@ import third_hourly_enrollment as third
 import third_hourly_profile as prior_profile
 from qualify_enrollment import materialize, overlay, signature
 from third_hourly_enrollment import assignment, check_modules, json_command, source_document
+import stage_next_hourly170_cadence as shared_cadence
 
 provider, writer = third.provider, third.writer
 need, read, reference = third.need, third.read, third.reference
@@ -85,7 +87,7 @@ def revision(*, require_published=True, window=FOURTH):
     source = third.revision(require_published=require_published)
     repo = Path(source["repository"])
     members = (Path(__file__).resolve(), *(Path(module.__file__).resolve()
-                                           for module in (window.inputs, candidate, stage)))
+                                           for module in (window.inputs, candidate, stage, shared_cadence)))
     for path in members:
         need(path.read_bytes() == third.previous.git(repo, "show", f"{source['commit']}:{path.relative_to(repo)}"),
              "uncommitted epoch 147 enrollment input " + str(path))
@@ -293,6 +295,7 @@ def derive_writer(owner, bound, source, window=FOURTH):
                     lambda match: match[1] + str(int(match[2]) + 1), get(f"cutover{number}"))
     cutover = writer.replace_one(cutover, read(read(ready["old_owner"])["ready"])["package"]["sha256"], package["sha256"])
     cutover = writer.replace_one(cutover, ready["old_owner"]["sha256"], owner["sha256"])
+    cutover = shared_cadence.require_live_incumbent(cutover, ready)
     put(f"cutover{number + 1}", cutover)
 
     for name, count in (("full170_status", 1), ("cold170_status", 5), ("joint168_status", 3)):
