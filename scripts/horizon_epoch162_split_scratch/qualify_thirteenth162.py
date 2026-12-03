@@ -1,6 +1,7 @@
 """Exercise a checkpoint roster and sole-writer handoff in a disposable mount namespace."""
 
 from copy import deepcopy
+from contextlib import ExitStack, contextmanager
 import datetime as dt
 import json
 import os
@@ -21,6 +22,81 @@ from qualify_adjacent_hourly170 import overlay
 from qualify_fifth162_retry import compare_assignments, refusal
 
 G = 1 << 30
+
+
+def mount(*args):
+    subprocess.run(["/usr/bin/mount", *map(str, args)], check=True)
+
+
+def unmount(*args):
+    subprocess.run(["/usr/bin/umount", *map(str, args)], check=True)
+
+
+def require_shadow(path, private):
+    live = Path("/proc/1/root") / path.relative_to("/")
+    need(path.samefile(private) and not path.samefile(live), "checkpoint fixture lacks its private operation lock")
+
+
+@contextmanager
+def rehearsal_mounts(operation_lock):
+    need(not os.path.samefile("/proc/self/ns/mnt", "/proc/1/ns/mnt"), "use a private checkpoint registration mount namespace")
+    mount("--make-rprivate", "/")
+    scratch = Path("/tmp")
+    with ExitStack() as cleanup:
+        mount("-t", "tmpfs", "-o", "size=96M,noswap,mode=0700", "tmpfs", scratch)
+        cleanup.callback(unmount, "--recursive", scratch)
+        private = scratch / "operation.lock"
+        private.touch(mode=0o600, exist_ok=False)
+        mount("--bind", private, operation_lock)
+        cleanup.callback(unmount, operation_lock)
+        require_shadow(operation_lock, private)
+        yield scratch
+        require_shadow(operation_lock, private)
+
+
+def manager(unit, fields):
+    output = subprocess.check_output(
+        ["/usr/bin/systemctl", "show", "--all", "-p", ",".join(fields), "--", unit],
+        text=True, timeout=10, env=dict(os.environ, LC_ALL="C", TZ="UTC"),
+    )
+    return dict(line.split("=", 1) for line in output.splitlines())
+
+
+def incumbent_writer(actor):
+    unit = fixture_writer_cutover.UNIT
+    actual = manager(unit, ("Id", "InvocationID", "MainPID", "ActiveState", "SubState", "Job"))
+    need(actual == dict(Id=unit, InvocationID=actor["invocation_id"], MainPID=str(actor["pid"]),
+                        ActiveState="active", SubState="running", Job=""),
+         "incumbent checkpoint writer changed")
+    proc = Path("/proc") / str(actor["pid"])
+    lock = actor["lock"]
+    held = (proc / "fd" / str(lock["fd"])).stat()
+    need(fixture_writer_cutover.ticks(actor["pid"]) == actor["start_ticks"]
+         and (held.st_dev, held.st_ino) == (lock["device"], lock["inode"])
+         and os.fsencode(actor["program"]) in (proc / "cmdline").read_bytes().split(b"\0"),
+         "incumbent checkpoint writer lost its process or lock identity")
+
+
+def observer_timer(head, ready):
+    fleet = read(head)
+    recovery = ready.get("sixteenth162_recovery_clock")
+    if recovery and recovery["fleet"] == head and recovery["original"] == fleet["sole_next_observer"]:
+        need(read(recovery["registration"])["config"] == recovery["config"] and read(recovery["config"]),
+             "different checkpoint fixture recovery clock")
+        return recovery["timer"]
+    return fleet["sole_next_timer"]
+
+
+def observer_clock(timer):
+    need(timer.startswith("horizon-observer-") and timer.endswith(".timer") and "/" not in timer,
+         "different checkpoint fixture timer")
+    actual = manager(timer, ("Id", "InvocationID", "ActiveState", "SubState", "NextElapseUSecRealtime"))
+    due = actual["NextElapseUSecRealtime"]
+    need(actual["Id"] == timer and actual["ActiveState"] == "active" and actual["SubState"] == "waiting"
+         and actual["InvocationID"] and due and due != "n/a", "checkpoint fixture clock is no longer armed")
+    deadline = int(subprocess.check_output(["/usr/bin/date", "-u", "-d", due, "+%s"], timeout=5))
+    need(time.time() < deadline, "checkpoint fixture crossed the observation clock")
+    return actual
 
 
 def wire_turnover(directory, head, scratch, c):
@@ -110,10 +186,35 @@ print(json.dumps(accounting(allocation, owner, checked, need)))
 
 
 def qualify(deploy, current):
-    c, revision = deploy.c, deploy.revision
-    pv, directory, price, wv, owner, active, ready = current
-    need(not os.path.samefile("/proc/self/ns/mnt", "/proc/1/ns/mnt")
-         and not os.path.lexists(c.base/"split-v1"), "use a private checkpoint registration fixture")
+    c = deploy.c
+    need(not os.path.lexists(c.base/"split-v1"), "checkpoint already has a producer")
+    actor, ready = current[5]["new"], current[6]
+    with rehearsal_mounts(shared.LOCK) as scratch:
+        head = latest_fleet()
+        incumbent_writer(actor)
+        timer = observer_timer(head, ready)
+        clock = observer_clock(timer)
+        report = rehearse(deploy, current, head, scratch)
+    # The overlays can hide a concurrent package with the same version. Check
+    # the real parents after removing them, alongside the accepted fleet and clock.
+    need(shared.current() == current, "checkpoint fixture parents advanced")
+    need(latest_fleet() == head and observer_clock(timer) == clock
+         and report["cutover"]["source_clock"] == clock == report["cutover"]["end_clock"],
+         "checkpoint fixture crossed the observation clock")
+    incumbent_writer(actor)
+    need(not os.path.lexists(c.base/"split-v1"), "checkpoint acquired a live producer during rehearsal")
+    report["clock"] = clock
+    receipt = save(c.base / f"{c.name.upper()}162_REGISTRATION_QA_{time.time_ns()}.json", report)
+    deploy.validate(receipt)
+    physical = report["physical_price"]
+    return dict(qualification=receipt, price_parent=current[2], writer_parent=current[4],
+                price_version=current[0]+1, writer_version=current[3]+1,
+                **{key:physical[key] for key in ("fits", "home_margin", "ram_margin", "guard_floor")})
+
+
+def rehearse(deploy, current, head, scratch):
+    c = deploy.c
+    _, directory, price, _, owner, _, _ = current
     baseline = runpy.run_path(str(directory / "capacity.py"))["complete_roster"](False, active143_for_retry=True)
     group = Path("/sys/fs/cgroup") / Path(Path("/proc/self/cgroup").read_text().strip().removeprefix("0::/"))
     limit = int((group / "memory.max").read_text())
@@ -124,6 +225,7 @@ def qualify(deploy, current):
     booking = physical_floor(runpy.run_path(str(COMMON)), directory, baseline)
     fs = os.statvfs(c.base)
     free = min(baseline["available_home"], fs.f_bavail*fs.f_frsize)
+    need(baseline["fleet"] == head, "checkpoint fixture crossed the observation clock")
     need(baseline["package"] == price and baseline["writer"] == owner and loan["selected"]
          and loan["producer_max"] == 54*G and not loan["resource_credit_bytes"]
          and baseline[c.previous+"_162_accounting"]["phase"] == "terminal"
@@ -135,16 +237,21 @@ def qualify(deploy, current):
          and free - booking["required"] >= 2 << 20
          and baseline["available_ram"] >= baseline["required_ram"]-loan["producer_max"]+limit+(64 << 20),
          "occupied or underfunded checkpoint fixture")
-    subprocess.run(["/usr/bin/mount", "-t", "tmpfs", "-o", "size=96M,noswap,mode=0700", "tmpfs", "/tmp"], check=True)
-    scratch = Path("/tmp")
-    for parent in (shared.price.PRICE_ROOT, shared.price.WRITER_ROOT):
-        overlay(scratch, parent)
+    with ExitStack() as cleanup:
+        for parent in (shared.price.PRICE_ROOT, shared.price.WRITER_ROOT):
+            overlay(scratch, parent)
+            cleanup.callback(unmount, "--recursive", parent)
+        return rehearsal_cutover(deploy, current, head, scratch)
+
+
+def rehearsal_cutover(deploy, current, head, scratch):
+    c, revision = deploy.c, deploy.revision
+    _, directory, price, wv, owner, active, ready = current
     proposed_price = deploy.stage("price", current, scratch)
     proposed_writer = deploy.stage("writer", current, scratch)
     pd, wd = (Path(pin["path"]).parent for pin in (proposed_price, proposed_writer))
     model = runpy.run_path(str(pd / "capacity.py"))["complete_roster"](False, active143_for_retry=True, **{c.name+"162": True})
     lane = model[c.name+"_162_accounting"]
-    head = model["fleet"]
     retained_keys = [
         "closed_fifth_162_accounting", "fifth_162_retry_accounting", "fifth_162_third_accounting",
         "sixth_162_accounting", "seventh_162_accounting", "eighth_162_accounting", "ninth_162_accounting",
@@ -155,7 +262,8 @@ def qualify(deploy, current):
             break
         retained_keys.append(earlier + "_162_accounting")
     retained = [model[key] for key in retained_keys]
-    need(model["package"] == proposed_price and model["writer"] == owner and head == latest_fleet()
+    need(model["fleet"] == head == latest_fleet(), "checkpoint fixture crossed the observation clock")
+    need(model["package"] == proposed_price and model["writer"] == owner
          and lane["charged"] and lane["phase"] == "precharged" and not lane["owner"] and not lane["writer_enrolled"]
          and lane["remaining_output"] == 3*G == model["fifth162_simultaneous_runways"]["epoch162"]
          and all(row["charged"] and row["additional_home"] == 3*G+(64 << 20) and row["phase"] == "terminal"
@@ -225,14 +333,10 @@ def qualify(deploy, current):
     if "publication172" in ready:
         need(cycle["endpoints"]["publication172"] == handoff["protected_172_publisher"],
              "172 publisher changed during checkpoint cutover")
-    report = dict(revision=revision, interface=c.interface, indexes=c.indexes, fleet=head, private_mounts=True,
+    return dict(revision=revision, interface=c.interface, indexes=c.indexes, fleet=head, private_mounts=True,
                   price_parent=price, writer_parent=owner, writer_parent_package=ready["package"],
                   price_members=sealed_values(proposed_price), writer_members=sealed_values(proposed_writer),
                   handoff=handoff, peer_169=incumbent169, checked_siblings=siblings,
                   runways=model["fifth162_simultaneous_runways"], lane=lane, physical_price=physical,
                   funded_prestart=pre, funded_postguard=post, checks=checks, cutover=cycle, wire_turnover=wire,
                   production_started=False)
-    receipt = save(c.base / f"{c.name.upper()}162_REGISTRATION_QA_{time.time_ns()}.json", report)
-    deploy.validate(receipt)
-    return dict(qualification=receipt, price_parent=price, writer_parent=owner, price_version=pv+1, writer_version=wv+1,
-                **{key:physical[key] for key in ("fits", "home_margin", "ram_margin", "guard_floor")})

@@ -43,7 +43,7 @@ def registration_proof(current, interface, indexes, args):
         "/usr/bin/systemd-run", "--quiet", "--collect", "--wait", "--pipe", "--service-type=exec",
         f"--unit=horizon-epoch162-twentyfirst-registration-{time.time_ns()}.service",
         "--property=CPUQuota=200%", "--property=MemoryMax=512M", "--property=MemorySwapMax=0",
-        # The service may queue behind checkpoint preparation on the shared operation lock.
+        # The rehearsal projects its own operation lock inside this mount namespace.
         "--property=TasksMax=96", "--property=PrivateMounts=yes", "--property=RuntimeMaxSec=20min",
         "--", *ENTRY, "fixture", *args,
     ])

@@ -1074,7 +1074,7 @@ def overlap_231_progress(launch, process, argv, archives):
     return done, total, advance, cpu_delta
 
 
-def checkpoint_231_verification(eta):
+def checkpoint_231_verification(eta, replay_owner=None):
     terminal_path = VERIFY_231_RETRY_TERMINAL if VERIFY_231_RETRY_TERMINAL.is_file() else VERIFY_231_TERMINAL
     if not terminal_path.is_file():
         return None
@@ -1085,6 +1085,11 @@ def checkpoint_231_verification(eta):
             or terminal.get("epoch") != 231 or terminal.get("guard_drained") is not True
             or terminal.get("publication_authorized") is not False):
         return None
+    if replay_owner is not None:
+        producer = terminal["producer"]
+        if (terminal["unit"], terminal["invocation_id"], producer["ExecMainPID"]) != (
+                replay_owner["Id"], replay_owner["InvocationID"], replay_owner["MainPID"]):
+            return None
     if terminal.get("failure") is not None:
         try:
             repair = read(PUBLISHER_STATE / "repair-estimates.json").get("231")
@@ -1238,6 +1243,13 @@ def lane_rows(fleet, observer, sample, forecasts):
         overlap_266 = None
     if overlap_266 is not None:
         rows.append(overlap_266)
+    replay_231 = next((row.get("producer") for row in active_rows if row["epoch"] == 231), None)
+    try:
+        overlap_231 = checkpoint_231_verification(etas.get(231), replay_231)
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+        overlap_231 = None
+    if overlap_231 is not None:
+        rows.append(overlap_231)
     if not any(row["epoch"] == 227 for row in active_rows) and (split := split_227_active(fleet, observer)):
         active_rows.append(split)
     for active in active_rows:
@@ -1245,6 +1257,8 @@ def lane_rows(fleet, observer, sample, forecasts):
         if epoch == 263 and retained_263 is not None:
             continue
         if epoch == 266 and overlap_266 is not None:
+            continue
+        if epoch == 231 and overlap_231 is not None:
             continue
         producer = active.get("producer")
         if producer is None:
@@ -1311,13 +1325,6 @@ def lane_rows(fleet, observer, sample, forecasts):
         try:
             lane = live_checkpoint_227_verification(etas.get(227))
         except (OSError, subprocess.SubprocessError, ValueError):
-            lane = None
-        if lane is not None:
-            rows.append(lane)
-    if not any(lane["epoch"] == 231 for lane in rows):
-        try:
-            lane = checkpoint_231_verification(etas.get(231))
-        except (OSError, subprocess.SubprocessError, ValueError, KeyError):
             lane = None
         if lane is not None:
             rows.append(lane)

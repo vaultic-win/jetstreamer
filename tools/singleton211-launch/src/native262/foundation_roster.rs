@@ -2914,6 +2914,14 @@ fn measure(
     let mut closed_predecessor_266 = None;
     let mut closed_window_266 = None;
     let rows = admission_fleet["active"].as_array_mut().context("Foundation active roster")?;
+    let closed_window_231 = if !live_replays.contains_key(&231)
+        && let Some(index) = rows.iter().position(|row| row["epoch"] == 231 && row["producer"]["Id"].is_string())
+    {
+        let proof = overlap231::drained_sample(n, &rows[index])?;
+        Some((rows.remove(index), proof))
+    } else {
+        None
+    };
     let mut closed_cohorts = Vec::new();
     if quote.is_some() {
         for scope in &cohort_drain::SCOPES {
@@ -3909,6 +3917,10 @@ fn measure(
             "epoch 266 checkpoint window terminal changed during roster binding"
         );
     }
+    if let Some((row, proof)) = &closed_window_231 {
+        ensure!(&overlap231::drained_sample(n, row)? == proof,
+            "epoch 231 checkpoint terminal changed during roster binding");
+    }
     if let Some(proof) = &extraction_drain {
         terminal_extract_226(n, &booking, proof)?;
     }
@@ -4404,6 +4416,7 @@ fn measure(
         "closed_overlap_266_replay":closed_overlap_266.map(|(_, proof)| proof),
         "closed_predecessor_266_replay":closed_predecessor_266.map(|(_, proof)| proof),
         "closed_window_266_replay":closed_window_266.map(|(_, _, proof)| proof),
+        "closed_window_231_replay":closed_window_231.map(|(_, proof)| proof),
         "closed_extraction_226":extraction_drain,
         "active_suffix_226_registration":live_replays.get(&226).filter(|r| r.unit == suffix226::UNIT).map(|r| &r.reference),
         "active_verification_226_launch":active_verifier_226.as_ref().map(|r| &r.launch),
