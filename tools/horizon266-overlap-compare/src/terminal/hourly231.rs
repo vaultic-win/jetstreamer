@@ -263,11 +263,19 @@ pub(super) fn qualify_overlap_source() -> Result<Value> {
 }
 
 pub(super) fn compare_retained_overlap(terminal_sha: &str) -> Result<Value> {
+    compare_extension_overlap(&EXTENSION, terminal_sha, EXTENSION_LAUNCH_SHA)
+}
+
+pub(super) fn compare_extension_overlap(
+    window: &Window,
+    terminal_sha: &str,
+    launch_sha: &str,
+) -> Result<Value> {
     require_root()?;
     let (previous, current) = std::thread::scope(|scope| -> Result<_> {
         let prior =
             scope.spawn(|| capture_overlap(&FIRST_HOURLY, PRIOR_TERMINAL_SHA, PRIOR_LAUNCH_SHA));
-        let current = capture_overlap(&EXTENSION, terminal_sha, EXTENSION_LAUNCH_SHA);
+        let current = capture_overlap(window, terminal_sha, launch_sha);
         let previous = prior
             .join()
             .map_err(|_| anyhow::anyhow!("epoch 231 predecessor reader panicked"))??;

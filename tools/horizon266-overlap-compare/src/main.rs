@@ -573,6 +573,10 @@ fn main() -> Result<()> {
         [command, digest] if command == "compare-hourly231-retained-overlap" => {
             terminal::compare_hourly231_retained_overlap(digest)?
         }
+        #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
+        [command, terminal, launch] if command == "compare-hourly231-retry-overlap" => {
+            terminal::compare_hourly231_retry_overlap(terminal, launch)?
+        }
         [command, digest, destination] if command == "capture-exit" => {
             terminal::capture_exit(digest, Path::new(destination))?
         }

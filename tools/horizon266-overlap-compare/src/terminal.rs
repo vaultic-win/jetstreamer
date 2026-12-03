@@ -829,6 +829,10 @@ pub(super) fn compare_hourly231_retained_overlap(terminal_sha: &str) -> Result<V
     hourly231::compare_retained_overlap(terminal_sha)
 }
 
+pub(super) fn compare_hourly231_retry_overlap(terminal_sha: &str, launch_sha: &str) -> Result<Value> {
+    hourly231::compare_extension_overlap(&hourly231::EXTENSION_RETRY, terminal_sha, launch_sha)
+}
+
 pub(super) fn capture_exit(launch_sha: &str, destination: &Path) -> Result<Value> {
     exit::capture(launch_sha, destination)
 }
