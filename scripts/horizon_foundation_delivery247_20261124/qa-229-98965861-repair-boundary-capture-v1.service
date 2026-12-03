@@ -1,0 +1,17 @@
+[Unit]
+Description=Capture the guarded epoch 229 signed Bank boundary
+After=foundation-publication-cadence-v222.service
+ConditionPathExists=/var/lib/jetstreamer/horizon229-98965860-repair-production-v1/cadence-registration.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon229-98965860-repair-production-v1/signed-bank-through-98965861.json
+
+[Service]
+Type=oneshot
+AllowedCPUs=13
+MemoryMax=128M
+MemorySwapMax=0
+TimeoutStartSec=35s
+PrivateNetwork=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/jetstreamer/horizon229-98965860-repair-production-v1
+ExecStart=/usr/bin/python3 -EsB /var/lib/jetstreamer/horizon229-98965861-boundary-control-v1/epoch229_repair_boundary.py --collect
