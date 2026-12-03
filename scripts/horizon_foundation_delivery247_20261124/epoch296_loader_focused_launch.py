@@ -466,11 +466,21 @@ EXTENSION_115057217 = replace(
     profile_sha="112dd91732cd6a85fe35a96e75646e794e519bd930e977da0a5f9abccfd6898b",
     preflight_sha="8ba64cac9657a0881aa0cd61bd3ad94ff129c82a818a6424f38adca6643b1936",
 )
+EXTENSION_115063169 = replace(
+    EXTENSION_115057217,
+    state=V / "horizon266-window-114988961-115063169-extension-runtime-v1",
+    unit="horizon-qualify-checkpoint-continuation-266-window-115063169-extension-v1.service",
+    guard="horizon-266-window-115063169-extension-protective-v1.service",
+    profile_sha="e9f52ebf9b07089da39a85d062b3445f2503adc5dbaf4edf98cf90ef748ca22a",
+    preflight_sha="7855bf2bbd299480dd7b4d2b705eaec2b967ccf55428e1d07cf519b12897255a",
+    cap=40 << 30,
+)
 EXTENSION_115034707_RELEASE = V / "horizon266-window-115034707-extension-fleet-v1/acceptance.json"
 EXTENSION_115040225_RELEASE = V / "horizon266-window-115040225-extension-fleet-v1/acceptance.json"
 EXTENSION_115046201_RELEASE = V / "horizon266-window-115046201-extension-fleet-v1/acceptance.json"
 EXTENSION_115052244_RELEASE = V / "horizon266-window-115052244-extension-fleet-v1/acceptance.json"
 EXTENSION_115057217_RELEASE = V / "horizon266-window-115057217-extension-fleet-v1/acceptance.json"
+EXTENSION_115063169_RELEASE = V / "horizon266-window-115063169-extension-fleet-v1/acceptance.json"
 EXTENSION_115028054_RELEASE = V / "horizon266-window-115028054-extension-fleet-v1/acceptance.json"
 EXTENSION_115028054_CADENCE_SUCCESSOR = {
     "path": str(V / "horizon229-hourly-demotion-fleet-v1/acceptance.json"),
@@ -489,6 +499,7 @@ RETAINED_BOOTSTRAP_WINDOWS_266 = {
     EXTENSION_115046201.unit: "window-115046201-extension",
     EXTENSION_115052244.unit: "window-115052244-extension",
     EXTENSION_115057217.unit: "window-115057217-extension",
+    EXTENSION_115063169.unit: "window-115063169-extension",
 }
 SIBLING_GUARD_WINDOWS_266 = {
     EXTENSION_115057217.unit: (
@@ -497,6 +508,14 @@ SIBLING_GUARD_WINDOWS_266 = {
         EXTENSION_115052244, {
             "path": str(EXTENSION_115052244.state / "terminal.json"),
             "sha256": "79f3947781819aa381dd5d4d64c29d2e16fa2d130f168a4b701a98a7bff42785",
+        },
+    ),
+    EXTENSION_115063169.unit: (
+        EXTENSION_115063169_RELEASE, V / "horizon266-window-115063169-extension-admitted-v1",
+        "foundation-epoch266-window-115063169-fleet-release-v1",
+        EXTENSION_115057217, {
+            "path": str(EXTENSION_115057217.state / "terminal.json"),
+            "sha256": "fa7b85f44a42bdbb9c9a1363f79764f40d4e82cbfc0d75f39bb9d95fb4818c6d",
         },
     ),
     EXTENSION_115040225.unit: (
@@ -627,6 +646,7 @@ SCOPED_ARGS = {
     "--window-115046201-extension": EXTENSION_115046201,
     "--window-115052244-extension": EXTENSION_115052244,
     "--window-115057217-extension": EXTENSION_115057217,
+    "--window-115063169-extension": EXTENSION_115063169,
     "--epoch230": GAP_230, "--epoch258": RESTORE_258, "--epoch260": RESTORE_260,
     "--hourly230": HOURLY_230, "--hourly230-second": SECOND_HOURLY_230,
     "--overlap266": OVERLAP_266,
@@ -963,17 +983,17 @@ def launch_window_266(kit, roster_ref, scope):
     ops.checked_image(acceptance["fleet"])
     # The dispatcher binds the live successor in `cycle`. This launcher also
     # checks the inherited controller, which the successor extends.
-    cycle_key = "inherited_cycle" if scope in (EXTENSION_115052244, EXTENSION_115057217) else "cycle"
+    cycle_key = "inherited_cycle" if scope in (EXTENSION_115052244, EXTENSION_115057217, EXTENSION_115063169) else "cycle"
     for name, filename in (("adapter", ADAPTER), (cycle_key, "cycle.py")):
         saved = acceptance[name]
         assert ops.ref(Path(saved["path"])) == saved
         assert (CONTROL / filename).read_bytes() == Path(saved["path"]).read_bytes()
-    if scope in (EXTENSION_115052244, EXTENSION_115057217):
+    if scope in (EXTENSION_115052244, EXTENSION_115057217, EXTENSION_115063169):
         assert acceptance["cycle"] == acceptance["successor_cycle"]
     if scope.unit in RETAINED_BOOTSTRAP_WINDOWS_266 and scope is not BRIDGE_115002263:
         require_window_cadence(ops, scope, fleet, acceptance)
     if scope in (EXTENSION_115028054, EXTENSION_115034707, EXTENSION_115040225, EXTENSION_115046201,
-                 EXTENSION_115052244, EXTENSION_115057217):
+                 EXTENSION_115052244, EXTENSION_115057217, EXTENSION_115063169):
         proof = roster["focused_266_quote"]
         assert proof["retained_source_window"] == profile["node_plan_inputs"]["source_window"]
         assert proof["producer_unit"] == profile["unit"] == scope.unit
@@ -1079,6 +1099,7 @@ def launch_window_266(kit, roster_ref, scope):
         EXTENSION_115046201.unit: "foundation-266-window-115046201-extension-inventory-v1",
         EXTENSION_115052244.unit: "foundation-266-window-115052244-extension-inventory-v1",
         EXTENSION_115057217.unit: "foundation-266-window-115057217-extension-inventory-v1",
+        EXTENSION_115063169.unit: "foundation-266-window-115063169-extension-inventory-v1",
         FOLLOWING_266_RETRY.unit: "foundation-266-following-window-retry-inventory-v2",
         FOLLOWING_266.unit: "foundation-266-following-window-inventory-v1",
         SUCCESSOR_266.unit: "foundation-266-successor-window-inventory-v1",
