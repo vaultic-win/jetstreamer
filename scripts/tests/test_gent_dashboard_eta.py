@@ -335,7 +335,7 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         unit = "overlap266.service"
         roster = self.seal("roster266.json", {"epoch266_extension_overlap_quote": {
             "unit": unit, "current_drain": drain, "current_archive": archive,
-            "previous_archive": archive, "slot_count": 57_241,
+            "previous_archive": archive, "slot_count": 57_241, "argv": ["/comparator"],
         }})
         stage = self.root / "horizon266-window-115052244-overlap-production-v1"
         stage.mkdir()
@@ -346,8 +346,7 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         with patch.object(DASHBOARD, "PUBLISHER_STATE", self.root / "board"), \
                 patch.object(DASHBOARD, "live_overlap", self.live_overlap), \
                 patch.object(DASHBOARD, "live_owner", return_value=self.root), \
-                patch.object(DASHBOARD.time, "sleep"), \
-                patch.object(DASHBOARD, "overlap_cursor", side_effect=[100, 320]), \
+                patch.object(DASHBOARD, "direct_overlap_progress", return_value=(320, 4000, 220, 0)) as progress, \
                 patch.object(DASHBOARD, "run_start", return_value=self.sample):
             row, = DASHBOARD.lane_rows(self.fleet, {}, self.sample, [])
             self.assertEqual((row["work"], row["slot"], row["verification_delta"]),
@@ -355,15 +354,19 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
             self.assertFalse(row["executing_replay"])
             self.assertIsNone(self.live_overlap(None, self.producer | {"InvocationID": "b" * 32}))
 
-            with patch.object(DASHBOARD, "overlap_cursor", return_value=None), \
-                    patch.object(DASHBOARD, "datetime", wraps=datetime) as clock:
+            progress.return_value = (None, 4000, 0, 200)
+            with patch.object(DASHBOARD, "datetime", wraps=datetime) as clock:
                 clock.now.return_value = self.sample + timedelta(minutes=10)
                 row, = DASHBOARD.lane_rows(self.fleet, {}, self.sample, [])
             self.assertEqual(row["work"], "Archive overlap verification")
             self.assertIsNone(row["completed_bytes"])
             html = RENDERER.lane_card(row, self.sample)
             self.assertIn("Verification estimated within the admitted scope", html)
-            self.assertIn('class="state stalled">Stalled', html)
+            self.assertIn('class="state progressing">Progressing', html)
+            self.assertEqual(row["verification_delta_unit"], "cpu_ticks")
+            self.assertEqual(row["verification_delta"], 200)
+            progress.return_value = None
+            self.assertIsNone(self.live_overlap(None, self.producer))
             self.assertFalse(row["executing_replay"])
 
     def test_retained_263_hashing_replaces_previous_delivery_at_the_same_cutoff(self):

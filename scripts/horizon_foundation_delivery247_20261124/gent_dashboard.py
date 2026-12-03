@@ -1134,26 +1134,24 @@ def live_overlap(eta, replay_owner=None):
                 or (replay_owner is not None and (drain["unit"], drain["invocation_id"]) !=
                     (replay_owner["Id"], replay_owner["InvocationID"]))):
             continue
-        archives = [quote["current_archive"], quote["previous_archive"]]
-        first = overlap_cursor(process, archives)
-        done = first
-        if first is not None:
-            for _ in range(3):
-                time.sleep(4)
-                done = overlap_cursor(process, archives)
-                if done != first:
-                    break
-        if live_owner(launch) != process:
+        archives = (quote["current_archive"], quote["previous_archive"])
+        try:
+            progress = direct_overlap_progress(launch, process, quote["argv"], archives)
+        except FileNotFoundError:
+            progress = None
+        if progress is None:
             continue
-        replayed = drain["native_terminal"]
-        slot = bound(replayed)["last_slot"]
-        advance = max(0, done - first) if first is not None and done is not None else 0
-        row = verification_lane(266, "Archive overlap verification", slot, done,
-                                sum(item["identity"]["bytes"] for item in archives),
-                                advance, launch, datetime.now(UTC), eta)
-        row["overlap_positions"] = quote["slot_count"]
-        if started := row.get("started_at"):
-            row["phase_started_at"] = started
+        done, total, advance, cpu_delta = progress
+        slot = bound(drain["native_terminal"])["last_slot"]
+        row = verification_lane(266, "Archive overlap verification", slot, done, total,
+                                advance or cpu_delta, launch, datetime.now(UTC), eta)
+        row.update(overlap_positions=quote["slot_count"], phase_started_at=row.get("started_at"))
+        if advance:
+            row.update(verification_delta_unit="read_bytes", attention=f"Archive read cursors advanced {advance:,} bytes.")
+        elif cpu_delta:
+            seconds = cpu_delta / os.sysconf("SC_CLK_TCK")
+            row.update(verification_delta_unit="cpu_ticks",
+                       attention=f"The overlap verifier used {seconds:.2f} CPU seconds. Coverage is estimated.")
         return row
     return None
 
