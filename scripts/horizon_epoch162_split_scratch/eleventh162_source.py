@@ -66,7 +66,12 @@ class CheckpointInterval:
 
 
 def replay_name(interval_name):
-    date = "20261202" if interval_name in ("twentyeighth", "twentyninth", "thirtieth", "thirtyfirst", "thirtysecond", "thirtythird") else "20261130"
+    if interval_name == "thirtyfourth":
+        date = "20261203"
+    elif interval_name in ("twentyeighth", "twentyninth", "thirtieth", "thirtyfirst", "thirtysecond", "thirtythird"):
+        date = "20261202"
+    else:
+        date = "20261130"
     return f"epoch162-{interval_name}-replay-{date}-v1"
 
 
