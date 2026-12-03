@@ -318,7 +318,10 @@ pub(super) fn preflight(n: &mut Native) -> Result<Bound> {
                     "foundation-epoch227-98125998-cadence-v1")?
                 || cycle_matches(command, "cycle-epoch231-99819190-v2.py",
                     "/var/lib/jetstreamer/horizon231-99819190-retry-fleet-release-v1/acceptance.json",
-                    "foundation-epoch231-99819190-retry-fleet-release-v1")?),
+                    "foundation-epoch231-99819190-retry-fleet-release-v1")?
+                || cycle_matches(command, "cycle-epoch231-99819190-epoch271-phase-status-v1.py",
+                    "/var/lib/jetstreamer/horizon271-local-playback-status-v1/cadence-release.json",
+                    "foundation-epoch271-live-projection-status-release-v1")?),
         "epoch 271 delivery needs its installed fleet observer cadence"
     );
     ssh_agent(n)?;
