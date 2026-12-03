@@ -17,6 +17,7 @@ mod focused;
 mod holding296;
 pub mod holding226;
 pub mod holding260;
+pub mod holding227;
 pub mod holding266;
 pub mod holding288;
 mod restore263;
@@ -215,6 +216,7 @@ enum Quote {
     Split227(Value),
     Demotion229(&'static demotion229::Scope, Value),
     Holding260(Bound, &'static str),
+    Holding227(&'static holding227::Route, Value),
     Holding266(Bound),
     Holding288(Bound),
     Accounts288(Bound),
@@ -2622,6 +2624,15 @@ fn measure(
         active_holding_260.is_none() || !matches!(&quote, Some(Quote::Holding260(..))),
         "epoch 260 bootstrap custody is already running"
     );
+    let holding_227_candidate = match &quote {
+        Some(Quote::Holding227(route, _)) => Some(*route),
+        _ => None,
+    };
+    let mut active_227_custody = holding227::ROUTES.iter().filter(|route| before.contains(route.unit));
+    let holding_227_route = active_227_custody.next();
+    ensure!(active_227_custody.next().is_none(), "epoch 227 checkpoint custody must be serial");
+    ensure!(holding_227_route.is_none() || holding_227_candidate.is_none(), "epoch 227 checkpoint custody already owns the lane");
+    let active_holding_227 = holding_227_route.map(|route| route.active(n)).transpose()?;
     let active_holding_266 = before
         .contains(holding266::UNIT)
         .then(|| holding266::active(n))
@@ -2726,6 +2737,7 @@ fn measure(
         (extraction271::UNIT, extraction_271.as_ref().map(|(owner, _)| owner)),
         (holding_226_unit, active_holding_226.as_ref()),
         (holding_260_unit, active_holding_260.as_ref()),
+        (holding_227_route.map_or("", |route| route.unit), active_holding_227.as_ref()),
         (holding266::UNIT, active_holding_266.as_ref()),
         (CUSTODY_271_UNIT, active_holding_271.as_ref()),
         (holding296::UNIT, active_holding_296.as_ref()),
@@ -2801,7 +2813,7 @@ fn measure(
         Some(Quote::Interval141(_)) => 141,
         Some(Quote::FullReplay(full)) => full.epoch,
         Some(Quote::Suffix226(_) | Quote::Suffix226Preview | Quote::Assembly226(_) | Quote::Verify226(_) | Quote::Delivery226(_) | Quote::Holding226(..)) => 226,
-        Some(Quote::Checkpoint227(..) | Quote::Split227(_) | Quote::Verify227(..)) => 227,
+        Some(Quote::Checkpoint227(..) | Quote::Split227(_) | Quote::Verify227(..) | Quote::Holding227(..)) => 227,
         Some(Quote::Demotion229(..)) => 229,
         Some(Quote::Verify231(_)) => 231,
         Some(Quote::Holding288(_) | Quote::Accounts288(_) | Quote::Stream288(_) | Quote::TailBootstrap288(_) | Quote::TailReplay288(_)) => 288,
@@ -2865,7 +2877,7 @@ fn measure(
         live_replays.insert(230, vote_boundary::live(n)?);
     }
     if before.contains(split227::UNIT) {
-        ensure!(epoch != 227, "epoch 227 split producer already owns the lane");
+        ensure!(epoch != 227 || holding_227_candidate.is_some(), "epoch 227 split producer already owns the lane");
         live_replays.insert(227, split227::live(n)?);
     } else if Path::new(split227::STATE).exists() {
         split227::require_guard_drained(n)?;
@@ -2883,7 +2895,7 @@ fn measure(
             checkpoint_227_controllers.push((route, live, candidate, controller));
         }
         if live {
-            ensure!(epoch != 227 && !live_replays.contains_key(&227),
+            ensure!((epoch != 227 || holding_227_candidate.is_some()) && !live_replays.contains_key(&227),
                 "epoch 227 checkpoint already owns the same replay lane");
             live_replays.insert(227, checkpoint227::live(n, route)?);
         } else if Path::new(route.state).join("guard-plan.json").exists() {
@@ -3279,6 +3291,7 @@ fn measure(
         units::parse_cpu_list(match epoch {
         226 if matches!(&quote, Some(Quote::Holding226(..))) => holding226::CPUS,
         226 => "16-23",
+        227 if holding_227_candidate.is_some() => holding227::CPUS,
         227 if matches!(&quote, Some(Quote::Checkpoint227(..))) => checkpoint227::CPUS,
         227 if matches!(&quote, Some(Quote::Verify227(..))) => verify_227_cpus,
         227 => split227::CPUS,
@@ -3327,6 +3340,7 @@ fn measure(
         else if hourly_231 { 7 }
         else if checkpoint_227_candidate.is_some() { 10 }
         else if verify_231_overlap || matches!(&quote, Some(Quote::Verify227(..))) { 2 }
+        else if holding_227_candidate.is_some() { 2 }
         else if matches!(epoch, 227 | 229) { 9 }
         else if tail_build_271 || tail_custody_271 || matches!(&quote, Some(Quote::Holding226(..) | Quote::Holding260(..) | Quote::Holding266(_) | Quote::Holding288(_) | Quote::Accounts288(_) | Quote::Stream288(_))) { 2 } else { 8 };
     let cpus = units::affinity_width(&json!({"cpu_affinity":selected}), cpu_width)?;
@@ -3349,6 +3363,7 @@ fn measure(
     let stream_288_exclusive = units::parse_cpu_list(holding288::stream::EXCLUSIVE)?;
     let holding_226_exclusive = units::parse_cpu_list(holding226::EXCLUSIVE)?;
     let holding_260_exclusive = units::parse_cpu_list(holding260::EXCLUSIVE)?;
+    let holding_227_exclusive = units::parse_cpu_list(holding227::EXCLUSIVE)?;
     let holding_266_exclusive = units::parse_cpu_list(holding266::EXCLUSIVE)?;
     let overlap_exclusive = units::parse_cpu_list(OVERLAP_266_EXCLUSIVE)?;
     let next_hourly_266_exclusive = units::parse_cpu_list(NEXT_HOURLY_266_EXCLUSIVE)?;
@@ -3423,6 +3438,10 @@ fn measure(
         Some(Quote::Holding260(..)) => {
             replay296::verify_cpu_group(holding260::CPUS, &holding_260_exclusive)?;
             &holding_260_exclusive
+        }
+        Some(Quote::Holding227(..)) => {
+            replay296::verify_cpu_group(holding227::CPUS, &holding_227_exclusive)?;
+            &holding_227_exclusive
         }
         Some(Quote::Holding266(_)) => {
             replay296::verify_cpu_group(holding266::CPUS, &holding_266_exclusive)?;
@@ -3553,6 +3572,11 @@ fn measure(
         replay296::verify_cpu_group(holding260::CPUS, &holding_260_exclusive)?;
         ensure!(exclusive.is_disjoint(&holding_260_exclusive),
             "epoch {epoch} overlaps the epoch 260 bootstrap custody physical cores");
+    }
+    if active_holding_227.is_some() {
+        replay296::verify_cpu_group(holding227::CPUS, &holding_227_exclusive)?;
+        ensure!(exclusive.is_disjoint(&holding_227_exclusive),
+            "epoch {epoch} overlaps the epoch 227 archive custody physical cores");
     }
     if active_holding_266.is_some() {
         replay296::verify_cpu_group(holding266::CPUS, &holding_266_exclusive)?;
@@ -4069,6 +4093,7 @@ fn measure(
     // turnover. The staging inode disappears before readback grows its own.
     let holding_226_disk = active_holding_226.as_ref().map_or(0, |_| holding226::DISK);
     let holding_260_disk = active_holding_260.as_ref().map_or(0, |_| holding260::DISK);
+    let holding_227_disk = active_holding_227.as_ref().map_or(0, |_| holding227::DISK);
     let holding_266_disk = active_holding_266.as_ref().map_or(0, |_| holding266::DISK);
     let holding_271_disk = active_holding_271.as_ref().map_or(0, |_| CUSTODY_271_DISK);
     let (extraction_271_disk, extraction_271_output) = extraction_271.as_ref()
@@ -4122,7 +4147,7 @@ fn measure(
         capacity::add(capacity::add(growth, pending_suffix_disk)?, capacity::add(
             capacity::add(capacity::add(holding_226_disk, holding_271_disk)?, extraction_271_disk)?,
             capacity::add(capacity::add(holding_288_disk, capacity::add(verification_226_disk, verification_227_disk)?)?,
-                capacity::add(holding_260_disk, holding_266_disk)?)?,
+                capacity::add(holding_227_disk, capacity::add(holding_260_disk, holding_266_disk)?)?)?,
         )?)?,
     )?;
     let (candidate_disk, candidate) = match &quote {
@@ -4251,6 +4276,7 @@ fn measure(
         Some(Quote::VerificationTailBuild271(_)) => (BUILD_271_DISK, BUILD_271_MEMORY),
         Some(Quote::VerificationTailCustody271(_)) => (CUSTODY_271_DISK, CUSTODY_271_MEMORY),
         Some(Quote::Holding260(..)) => (holding260::DISK, holding260::MEMORY),
+        Some(Quote::Holding227(route, _)) => (holding227::DISK, route.memory()),
         Some(Quote::Holding266(_)) => (holding266::DISK, holding266::MEMORY),
         Some(Quote::Extraction271(candidate)) => {
             let (bytes, memory) = candidate.resources()?;
@@ -4337,6 +4363,7 @@ fn measure(
         "active_delivery_271_disk_bytes":delivery_271_disk,
         "active_holding_226_disk_bytes":holding_226_disk,
         "active_holding_260_disk_bytes":holding_260_disk,
+        "active_holding_227_disk_bytes":holding_227_disk,
         "active_holding_266_disk_bytes":holding_266_disk,
         "active_holding_271_disk_bytes":holding_271_disk,
         "active_extraction_271_disk_bytes":extraction_271_disk,
@@ -4394,6 +4421,7 @@ fn measure(
                 _ => verification227::SCHEMA,
             }
         },
+        227 if holding_227_candidate.is_some() => holding227::SCHEMA,
         227 if checkpoint_227_candidate.is_some() => checkpoint_227_candidate.unwrap().roster_schema,
         227 => split227::SCHEMA,
         229 => match &quote {
@@ -4898,6 +4926,19 @@ fn measure(
             "local_retirement_authorized":false,"publication_authorized":false
         });
     }
+    if let Some(Quote::Holding227(route, source)) = &quote {
+        ensure!(&route.source()? == source, "epoch 227 custody source changed during fit");
+        evidence[holding227::QUOTE] = json!({
+            "candidate":source,"unit":route.unit,"first_slot":holding227::FIRST_SLOT,
+            "last_slot":route.last,"tmpfs_bytes":route.tmpfs_bytes,
+            "candidate_disk_bytes":candidate_disk,"candidate_memory_bytes":candidate,
+            "candidate_cpus":selected,"exclusive_online_cpus":holding_227_exclusive,
+            "local_retirement_authorized":false,"publication_authorized":false
+        });
+    }
+    if let Some(holding) = &active_holding_227 {
+        evidence["active_holding_227_launch"] = json!(holding.launch);
+    }
     if let Some(Quote::Holding266(source)) = &quote {
         ensure!(&holding266::source()? == source, "epoch 266 custody source changed during fit");
         evidence["epoch266_retained_archive_custody_quote"] = json!({
@@ -5388,6 +5429,7 @@ pub fn run() -> Result<()> {
         None => None,
         Some(flag) if flag == delivery263::QUOTE || flag == delivery263::START => None,
         Some(flag) if flag == delivery271::FLAG || flag == delivery271::START => None,
+        Some(flag) if flag.to_str().and_then(holding227::by_flag).is_some() => None,
         Some(flag) if flag == holding266::FLAG => None,
         Some(flag) if flag.to_str().and_then(checkpoint227::by_flag).is_some() => None,
         Some(flag) if flag == CENSUS_FLAG || flag == overlap229::DISPATCH || flag == overlap229::FINISH || flag == overlap231::FLAG || flag == overlap231::FOLLOWING_FLAG || flag == overlap231::THROUGH_FLAG || flag == verification227::DISPATCH || retained_verification.is_some() || flag == verification227::PENDING => None,
@@ -5859,6 +5901,10 @@ pub fn run() -> Result<()> {
                 holding260::UNIT
             };
             holding260::source().and_then(|source| measure(&mut native, None, Some(Quote::Holding260(source, unit))))
+        }
+        Some(flag) if flag.to_str().and_then(holding227::by_flag).is_some() => {
+            let route = flag.to_str().and_then(holding227::by_flag).context("epoch 227 custody route")?;
+            route.source().and_then(|source| measure(&mut native, None, Some(Quote::Holding227(route, source))))
         }
         Some(flag) if flag == holding266::FLAG => holding266::source()
             .and_then(|source| measure(&mut native, None, Some(Quote::Holding266(source)))),

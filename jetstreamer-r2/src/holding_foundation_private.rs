@@ -31,6 +31,8 @@ mod old237;
 mod partial223;
 #[path = "holding_foundation_prefix226.rs"]
 mod prefix226;
+#[path = "holding_foundation_archive227.rs"]
+mod archive227;
 #[path = "holding_foundation_archive266.rs"]
 mod archive266;
 #[path = "holding_foundation_bootstrap260.rs"]
@@ -1035,6 +1037,7 @@ pub(super) fn launch_288_accounts() -> Result<()> {
 
 pub(super) fn command(s: &str) -> bool {
     if bootstrap260::command(s)
+        || archive227::command(s)
         || archive266::command(s)
         || partial271::command(s)
         || partial288::command(s)
@@ -1104,6 +1107,9 @@ pub(super) async fn run(action: &str, v: Value, spec: &Bound) -> Result<()> {
     }
     if archive266::command(action) {
         return archive266::run(action, v, spec).await;
+    }
+    if archive227::command(action) {
+        return archive227::run(action, v, spec).await;
     }
     if bootstrap260::command(action) {
         return bootstrap260::run(action, v, spec).await;
