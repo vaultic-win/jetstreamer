@@ -51,18 +51,24 @@ const IMAGE: &str =
 #[cfg(all(feature = "epoch166-following-checkpoint", not(feature = "epoch166-after-72016542")))]
 const IMAGE: &str =
     "/var/lib/jetstreamer/horizon_runtime_data/epoch166-from-72010490-guard-20261202-v1/tools/guard";
-#[cfg(feature = "epoch166-after-72016542")]
+#[cfg(all(feature = "epoch166-after-72016542", not(feature = "epoch166-after-72022913")))]
 const IMAGE: &str =
     "/var/lib/jetstreamer/horizon_runtime_data/epoch166-from-72016542-guard-20261203-v1/tools/guard";
+#[cfg(feature = "epoch166-after-72022913")]
+const IMAGE: &str =
+    "/var/lib/jetstreamer/horizon_runtime_data/epoch166-from-72022913-guard-20261203-v1/tools/guard";
 #[cfg(all(feature = "epoch166-next-checkpoint", not(feature = "epoch166-following-checkpoint")))]
 const REPRODUCTION_RUN: &str =
     "epoch166-independent-cold-20261120-v1/bounded-from-72004310-20261202-v1";
 #[cfg(all(feature = "epoch166-following-checkpoint", not(feature = "epoch166-after-72016542")))]
 const REPRODUCTION_RUN: &str =
     "epoch166-independent-cold-20261120-v1/bounded-from-72010490-20261202-v1";
-#[cfg(feature = "epoch166-after-72016542")]
+#[cfg(all(feature = "epoch166-after-72016542", not(feature = "epoch166-after-72022913")))]
 const REPRODUCTION_RUN: &str =
     "epoch166-independent-cold-20261120-v1/bounded-from-72016542-20261203-v1";
+#[cfg(feature = "epoch166-after-72022913")]
+const REPRODUCTION_RUN: &str =
+    "epoch166-independent-cold-20261120-v1/bounded-from-72022913-20261203-v1";
 #[cfg(feature = "epoch168-cold-v5")]
 const IMAGE: &str =
     "/var/lib/jetstreamer/horizon_runtime_data/epoch168-cold-guard-20261125-v5/tools/guard";
@@ -158,11 +164,18 @@ const LANES: &[Lane] = &[Lane {
     runtime: "epoch166-from-72010490-20261202-v1",
     cap: 288 << 30,
 }];
-#[cfg(feature = "epoch166-after-72016542")]
+#[cfg(all(feature = "epoch166-after-72016542", not(feature = "epoch166-after-72022913")))]
 const LANES: &[Lane] = &[Lane {
     unit: "horizon-qualify-166-from-72016542-20261203-v1.service",
     tree: "epoch166-independent-cold-20261120-v1",
     runtime: "epoch166-from-72016542-20261203-v1",
+    cap: 288 << 30,
+}];
+#[cfg(feature = "epoch166-after-72022913")]
+const LANES: &[Lane] = &[Lane {
+    unit: "horizon-qualify-166-from-72022913-20261203-v1.service",
+    tree: "epoch166-independent-cold-20261120-v1",
+    runtime: "epoch166-from-72022913-20261203-v1",
     cap: 288 << 30,
 }];
 #[cfg(feature = "epoch168-cold-v5")]
@@ -896,13 +909,23 @@ mod tests {
         assert!(is_route("horizon-qualify-166-from-72010490-20261202-v1.service"));
         assert!(!is_route("horizon-qualify-166-write-capture-20261202-v1.service"));
     }
-    #[cfg(feature = "epoch166-after-72016542")]
+    #[cfg(all(feature = "epoch166-after-72016542", not(feature = "epoch166-after-72022913")))]
     #[test]
     fn capture_166_successor_uses_the_same_whole_tree_cap() {
         assert_eq!(LANES.len(), 1);
         assert_eq!(LANES[0].cap, 288 << 30);
         assert_eq!(LANES[0].tree, "epoch166-independent-cold-20261120-v1");
         assert!(is_route("horizon-qualify-166-from-72016542-20261203-v1.service"));
+        assert!(!is_route("horizon-qualify-166-write-capture-20261202-v1.service"));
+    }
+    #[cfg(feature = "epoch166-after-72022913")]
+    #[test]
+    fn capture_166_successor_uses_the_same_whole_tree_cap() {
+        assert_eq!(LANES.len(), 1);
+        assert_eq!(LANES[0].cap, 288 << 30);
+        assert_eq!(LANES[0].tree, "epoch166-independent-cold-20261120-v1");
+        assert!(is_route("horizon-qualify-166-from-72022913-20261203-v1.service"));
+        assert!(!is_route("horizon-qualify-166-from-72016542-20261203-v1.service"));
         assert!(!is_route("horizon-qualify-166-write-capture-20261202-v1.service"));
     }
 

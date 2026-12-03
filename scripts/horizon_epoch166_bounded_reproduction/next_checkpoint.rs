@@ -5,20 +5,26 @@ use super::*;
 const FIRST_BANK: u64 = 72_004_310;
 #[cfg(all(epoch166_following_checkpoint, not(epoch166_after_72016542)))]
 const FIRST_BANK: u64 = 72_010_490;
-#[cfg(epoch166_after_72016542)]
+#[cfg(all(epoch166_after_72016542, not(epoch166_after_72022913)))]
 const FIRST_BANK: u64 = 72_016_542;
+#[cfg(epoch166_after_72022913)]
+const FIRST_BANK: u64 = 72_022_913;
 #[cfg(not(epoch166_following_checkpoint))]
 const SNAPSHOT: &str = "snapshot-72004310-CSJ8EtuiTMeYbVcQDxvAcwo9Ni3w2i8jfj5x6nyUbW65.tar.zst";
 #[cfg(all(epoch166_following_checkpoint, not(epoch166_after_72016542)))]
 const SNAPSHOT: &str = "snapshot-72010490-37rXMaXQX4yCKSPma35kNZouGMkum7p5wXLqBhFZJYF7.tar.zst";
-#[cfg(epoch166_after_72016542)]
+#[cfg(all(epoch166_after_72016542, not(epoch166_after_72022913)))]
 const SNAPSHOT: &str = "snapshot-72016542-5w6dSf2pE7857uDnC6S2j4itqeEnStzYCAAtZyXP3UvX.tar.zst";
+#[cfg(epoch166_after_72022913)]
+const SNAPSHOT: &str = "snapshot-72022913-94DFE8QKBWEYBkbXBRZ3NsJ2Gsoxjbn4TnpyDDAtR3BZ.tar.zst";
 #[cfg(not(epoch166_following_checkpoint))]
 const GENERATION: &str = "1634787353829241";
 #[cfg(all(epoch166_following_checkpoint, not(epoch166_after_72016542)))]
 const GENERATION: &str = "1634787355557210";
-#[cfg(epoch166_after_72016542)]
+#[cfg(all(epoch166_after_72016542, not(epoch166_after_72022913)))]
 const GENERATION: &str = "1634787354605354";
+#[cfg(epoch166_after_72022913)]
+const GENERATION: &str = "1634787349362862";
 
 #[cfg(not(epoch166_after_72016542))]
 const STAGING_DATE: &str = "20261202";
@@ -103,8 +109,10 @@ pub(super) fn check_predecessor(fleet: &Value) -> Result<()> {
     let old = &fleet["current_private166_write_capture"];
     #[cfg(all(epoch166_following_checkpoint, not(epoch166_after_72016542)))]
     let old = &fleet["current_private166_from_72004310"];
-    #[cfg(epoch166_after_72016542)]
+    #[cfg(all(epoch166_after_72016542, not(epoch166_after_72022913)))]
     let old = &fleet["current_private166_from_72010490"];
+    #[cfg(epoch166_after_72022913)]
+    let old = &fleet["current_private166_from_72016542"];
     let prepared = bound(&reference(
         &runtime().join("ADMISSION_INPUTS.json"),
         env!("HORIZON166_NEXT_ADMISSION_INPUTS_SHA256"),
@@ -134,10 +142,17 @@ pub(super) fn check_predecessor(fleet: &Value) -> Result<()> {
 fn check_verified_input(booking: &Value, root: &Value) -> Result<()> {
     let source = bound(&booking["source"])?;
     let verified = bound(&source["accepted_predecessor"])?;
+    check_verified_scope(booking, root, &source, &verified)
+}
+
+#[cfg(epoch166_following_checkpoint)]
+fn check_verified_scope(booking: &Value, root: &Value, source: &Value, verified: &Value) -> Result<()> {
     #[cfg(not(epoch166_after_72016542))]
     let (previous_first, end) = (72_004_311_u64, 72_016_542_u64);
-    #[cfg(epoch166_after_72016542)]
+    #[cfg(all(epoch166_after_72016542, not(epoch166_after_72022913)))]
     let (previous_first, end) = (72_010_491_u64, 72_022_913_u64);
+    #[cfg(epoch166_after_72022913)]
+    let (previous_first, end) = (72_016_543_u64, 72_029_823_u64);
     ensure!(
         source["schema"] == "anza-166-following-input-bound-v1"
             && source["epoch"] == 166
@@ -155,6 +170,35 @@ fn check_verified_input(booking: &Value, root: &Value) -> Result<()> {
         "following epoch 166 input lacks exact verified predecessor custody"
     );
     Ok(())
+}
+
+#[cfg(all(test, epoch166_after_72022913))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exact_predecessor_and_new_window_are_both_required() {
+        let terminal = json!({"path": "/fixture/terminal.json", "sha256": "terminal"});
+        let archive = json!({"name": SNAPSHOT, "generation": GENERATION});
+        let booking = json!({"archive": archive});
+        let root = json!({"predecessor_terminal": terminal});
+        let mut source = json!({
+            "schema": "anza-166-following-input-bound-v1",
+            "epoch": 166, "first_slot": 72_022_914, "last_slot": 72_029_823,
+            "predecessor_closed_and_verified": true,
+            "producer_terminal": terminal, "bootstrap_object": archive,
+        });
+        let mut verified = json!({
+            "first_slot": 72_016_543, "last_slot": 72_022_913, "slots": 6_371,
+            "producer_terminal": terminal, "mismatches": 0, "publication_authorized": false,
+        });
+        check_verified_scope(&booking, &root, &source, &verified).unwrap();
+        verified["first_slot"] = json!(72_010_491);
+        assert!(check_verified_scope(&booking, &root, &source, &verified).is_err());
+        verified["first_slot"] = json!(72_016_543);
+        source["last_slot"] = json!(72_022_913);
+        assert!(check_verified_scope(&booking, &root, &source, &verified).is_err());
+    }
 }
 
 pub(super) fn verify_mounts(evidence: &Value, process_root: &Path, mountinfo: &str) -> Result<()> {
