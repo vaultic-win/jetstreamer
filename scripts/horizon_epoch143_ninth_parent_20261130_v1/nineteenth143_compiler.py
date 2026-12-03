@@ -23,16 +23,19 @@ PRIOR_INPUTS = dict(path=str(previous.BASE / "PARENT_COMPILER_OPERATOR.json"),
 PROVIDER_API = "nineteenth143_compiler_roster"
 
 
+def controls():
+    recipe_pin = intake.reference(BASE / "parent-build-recipe-v1/deployment-seal-receipt.json")
+    return controls_for(sys.modules[__name__], previous, SOURCE, recipe_pin)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("check", "stage"))
     args = parser.parse_args()
     os.umask(0o077)
     intake.need(os.geteuid() == 0 and __debug__, "use the compiler receipt owner")
-    module = sys.modules[__name__]
-    recipe_pin = intake.reference(BASE / "parent-build-recipe-v1/deployment-seal-receipt.json")
-    files, details = controls_for(module, previous, SOURCE, recipe_pin)
-    result = stage_for(module, files, details) if args.mode == "stage" else details
+    files, details = controls()
+    result = stage_for(sys.modules[__name__], files, details) if args.mode == "stage" else details
     print(json.dumps(result, sort_keys=True), flush=True)
 
 
