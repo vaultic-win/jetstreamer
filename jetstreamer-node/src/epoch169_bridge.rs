@@ -14,6 +14,9 @@ use std::{
     sync::OnceLock,
 };
 
+#[path = "epoch169_bridge_terminal.rs"]
+mod terminal;
+
 const UNIT: &str = "horizon-qualify-169-bridge-73184041-20261202-v1.service";
 const DEST: &str = "/home/sol/.jetstreamer-private/epoch169-bridge-73184041-20261202-v1/v158";
 const PROOFS: &str =
@@ -25,13 +28,10 @@ const CUSTODY_SHA: &str = "8a121f4c8d1f503193c8f4ecb08fa276535ca06b4b331cf164efc
 const GENESIS_SHA: &str = "133f7eaefcd59466f3b291aadd1b0d3522432072cf5b539445218c6c125ea945";
 const PREFIX_SHA: &str = "af9f54f33da5d4fed061ab696495a9067c42c76933ebcbad01b72942389a77e4";
 const BOOT: u64 = 73_184_041;
-const END: u64 = 73_238_440;
+const END: u64 = terminal::END;
 const BOOT_BANK: &str = "DrW7vcEKy19m4ymD5F7MnexqbKz4q4t3jLpqAApZ6v1E";
 const BOOT_ACCOUNTS: &str = "jTxf3pF1kACoTMCiL9UjZ97vmAa5RftohvVL6djGVbJ";
 const BOOT_POH: &str = "3jgK2ovFPPDYgH6x4QhfnF4SKNPqSqm5n5xTpSACWTYz";
-const END_BANK: &str = "GMgP3JRAEbSDCS6You6XKvBK3wwwQu4VCZLvNrGXSA9";
-const END_ACCOUNTS: &str = "GDXFwepRMYKGWDv947uUN9cfoMpunPFDLJHn4cgJx5A5";
-const END_POH: &str = "8YjG7mYyW8jrDt566potF63gYupcckkcQ71dzL1GmfCu";
 
 const QUALIFICATION: QualificationPlan = QualificationPlan {
     epoch: 169,
@@ -221,15 +221,14 @@ pub(super) fn verify_checkpoint(checkpoint: &HistoricalCheckpoint) -> Result<(),
             "fresh epoch 169 bootstrap differs from the independently frozen Bank",
         );
     }
-    require(
-        checkpoint.slot == END
-            && checkpoint.slot_complete
-            && bank == END_BANK
-            && accounts == END_ACCOUNTS
-            && poh == END_POH
-            && checkpoint.capitalization == 492_831_400_788_665_367
-            && checkpoint.transaction_count == 15_190_102_167
-            && checkpoint.tick_height == 4_687_260_224,
-        "epoch 169 bridge terminal differs from the retained right-hand Bank",
-    )
+    terminal::verify(&terminal::Summary {
+        slot: checkpoint.slot,
+        complete: checkpoint.slot_complete,
+        bank_hash: &bank,
+        accounts_hash: &accounts,
+        last_blockhash: &poh,
+        capitalization: checkpoint.capitalization,
+        transaction_count: checkpoint.transaction_count,
+        tick_height: checkpoint.tick_height,
+    })
 }
