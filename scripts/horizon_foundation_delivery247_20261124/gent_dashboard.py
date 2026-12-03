@@ -38,6 +38,7 @@ VERIFY_227_FOLLOWING_STATE = Path("/var/lib/jetstreamer/horizon227-checkpoint-98
 VERIFY_227_FOLLOWING_UNIT = "foundation-227-98118328-checkpoint-verification-v1.service"
 VERIFY_231_STATE = Path("/var/lib/jetstreamer/horizon231-hourly-99819190-overlap-production-v1")
 VERIFY_231_TERMINAL = Path("/var/lib/jetstreamer/horizon231-hourly-99819190-runtime-v1/terminal.json")
+VERIFY_231_RETRY_TERMINAL = Path("/var/lib/jetstreamer/horizon231-hourly-99819190-runtime-v2/terminal.json")
 VERIFY_231_UNIT = "foundation-231-99819190-private-overlap-v1.service"
 DELIVERY_271_STATE = Path("/var/lib/jetstreamer/horizon271-current-reader-delivery-v1")
 DELIVERY_271_UNIT = "horizon-upload-271-current-reader-v1.service"
@@ -1000,7 +1001,7 @@ def overlap_231_progress(launch, process, argv, archives):
 
 
 def checkpoint_231_verification(eta):
-    terminal_path = VERIFY_231_TERMINAL
+    terminal_path = VERIFY_231_RETRY_TERMINAL if VERIFY_231_RETRY_TERMINAL.is_file() else VERIFY_231_TERMINAL
     if not terminal_path.is_file():
         return None
     raw = terminal_path.read_bytes()
