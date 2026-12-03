@@ -169,7 +169,9 @@ from the same filesystem observation. Publish the document rendered from the ser
   approximation from the best phase counters, latest recorded slot or admitted replay start
   and a documented weighting assumption. A replay-start estimate uses the bootstrap position
   and does not establish that earlier slots have been replayed for the archive. With no usable
-  phase evidence, show a labeled zero-credit estimate. Show an estimated interval percentage
+  phase evidence, show a labeled zero-credit estimate. For a live replay with a verified start
+  time and missing slot bounds, use the epoch start or end for the missing bound and label the
+  assumption. Show an estimated interval percentage
   when an interval has admitted bounds and no measured slot. For verification with an observed
   start, use the planned duration or estimate it from comparable runs or the 72-hour epoch
   baseline. The default allocates 10% of that duration to verification, apportioned by admitted

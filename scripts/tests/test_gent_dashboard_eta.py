@@ -843,6 +843,21 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.assertEqual(slot, first + 216_000 - 1 + 6_666)
         self.assertIn("72-hour epoch planning baseline", basis)
 
+    def test_live_replay_without_bounds_uses_a_labeled_epoch_rate(self):
+        first = 229 * 432_000
+        lane = {"epoch": 229, "work": "Replay", "state": "Progressing", "slot": None,
+                "through": first + 9_999, "started_at": (self.sample - timedelta(hours=1)).isoformat()}
+        self.assertIsNone(RENDERER.estimated_replay_position(lane | {"started_at": None}, self.sample))
+        slot, basis = RENDERER.estimated_replay_position(lane, self.sample)
+        self.assertEqual(slot, first + 6_665)
+        self.assertIn("where replay bounds are missing", basis)
+        self.assertEqual(RENDERER.estimated_replay_position(lane, self.sample + timedelta(hours=2))[0],
+                         first + 9_899)
+        html = RENDERER.lane_card(lane, self.sample)
+        self.assertIn(f"≈ {slot:,}", html)
+        self.assertIn('class="state stalled">Stalled', html)
+        self.assertNotIn("Slots advanced this sample", html)
+
     def test_partial_lane_time_cannot_price_progress_from_earlier_intervals(self):
         first = 229 * 432_000
         lane = {"epoch": 229, "work": "Interval replay", "state": "Progressing",

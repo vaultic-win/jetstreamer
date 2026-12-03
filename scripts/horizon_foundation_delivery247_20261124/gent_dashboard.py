@@ -554,8 +554,9 @@ def checkpoint_227_verification(state, unit, schema, last, eta):
         return None
     row = verification_lane(227, "Checkpoint PoH verification", last, None, None,
                             progress[2] if progress else 0, launch, now, eta)
+    row.update(total_slots=last - first + 1, phase_started_at=row.get("started_at"))
     if progress:
-        row.update(completed_slots=progress[0], total_slots=progress[1])
+        row["completed_slots"] = progress[0]
     return row
 
 
