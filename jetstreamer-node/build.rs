@@ -56,6 +56,7 @@ fn main() {
     const EPOCH231_HOURLY: &str = "CARGO_FEATURE_EPOCH231_HOURLY_CHECKPOINT_DIAGNOSTIC";
     const EPOCH231_HOURLY_EXTENSION: &str = "CARGO_FEATURE_EPOCH231_HOURLY_EXTENSION_DIAGNOSTIC";
     const EPOCH231_HOURLY_RETRY: &str = "CARGO_FEATURE_EPOCH231_HOURLY_EXTENSION_RETRY";
+    const EPOCH231_HOURLY_FOLLOWING: &str = "CARGO_FEATURE_EPOCH231_HOURLY_FOLLOWING_DIAGNOSTIC";
     const EPOCH229_HOURLY: &str = "CARGO_FEATURE_EPOCH229_HOURLY_TRANSACTION_DEMOTION_QUALIFICATION";
     const EPOCH230_VOTE_BOUNDARY: &str =
         "CARGO_FEATURE_EPOCH230_VOTE_BOUNDARY_DEMOTION_QUALIFICATION";
@@ -88,6 +89,11 @@ fn main() {
                             && key == EPOCH231_HOURLY_RETRY
                             && env::var_os(EPOCH231_HOURLY).is_some()
                             && env::var_os(EPOCH231_HOURLY_EXTENSION).is_some())
+                        || (feature == EPOCH231
+                            && key == EPOCH231_HOURLY_FOLLOWING
+                            && env::var_os(EPOCH231_HOURLY).is_some()
+                            && env::var_os(EPOCH231_HOURLY_EXTENSION).is_some()
+                            && env::var_os(EPOCH231_HOURLY_RETRY).is_some())
                 }),
                 "{scope} requires an exclusive build"
             );

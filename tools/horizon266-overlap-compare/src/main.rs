@@ -501,6 +501,9 @@ fn main() -> Result<()> {
         [command, digest] if command == "compare-266-115046201-overlap" => {
             bridge266_overlap::compare_115046201_extension(digest)?
         }
+        [command, digest] if command == "compare-266-115052244-overlap" => {
+            bridge266_overlap::compare_115052244_extension(digest)?
+        }
         [command, plan, digest] if command == "compare-169-73231504-repair-overlap" => {
             epoch169_overlap::compare(Path::new(plan), digest)?
         }
@@ -532,6 +535,9 @@ fn main() -> Result<()> {
         }
         [command, terminal, boundary] if command == "compare-229-98970796-third-repair-overlap" => {
             epoch229_signed_overlap::compare_current_repair(terminal, boundary)?
+        }
+        [command, terminal, boundary] if command == "compare-229-98970796-fourth-repair-overlap" => {
+            epoch229_signed_overlap::compare_fourth_repair(terminal, boundary)?
         }
         [command] if command == "retained" => {
             let old = retained()?;
@@ -568,6 +574,14 @@ fn main() -> Result<()> {
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command, digest] if command == "monitor-hourly231-extension-retry-terminal" => {
             terminal::monitor_hourly231_extension_retry(digest)?
+        }
+        #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
+        [command, digest] if command == "monitor-hourly231-following-terminal" => {
+            terminal::monitor_hourly231_following(digest)?
+        }
+        #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
+        [command, terminal, launch] if command == "compare-hourly231-following-overlap" => {
+            terminal::compare_hourly231_following_overlap(terminal, launch)?
         }
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command] if command == "qualify-hourly231-overlap-source" => {

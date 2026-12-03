@@ -2,7 +2,7 @@
 use super::*;
 use retained_prefix::{Prefix, require_pid1_success};
 mod current;
-pub(super) use current::compare_current_repair;
+pub(super) use current::{compare_current_repair, compare_fourth_repair};
 
 const EPOCH: u64 = 229;
 const FIRST: u64 = 98_939_267;
