@@ -11,8 +11,9 @@ import sys
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from enroll146 import capacity_helper, member, shared
-from prepare170 import CLOSURE, EPOCH, LENGTH, SEALER, SEALER_SHA, SHA, STATE, STATE_V2
-from prepare170 import checked, deployment_plan, pin, save, sealed_member
+from prepare170 import CLOSURE, EPOCH, LENGTH, REPO, SEALER, SEALER_SHA, SHA, STATE
+from prepare170 import checked, deployment_plan, git, pin, qualified_log, save, sealed_member
+from prepare170 import workspace_options, workspace_state, workspace_version
 
 need, once = shared.need, shared.once
 ROUTE = "publication170"
@@ -21,7 +22,11 @@ WORKSPACE = STATE / "VERIFIED_INPUTS_FOR_ADMISSION.json"
 
 
 def registration(status_seal, status_sha, status_qa, qa_sha, *, state=STATE):
-    need(state in (STATE, STATE_V2), "different epoch 170 publication workspace")
+    version = workspace_version(state)
+    if version >= 3:
+        from refresh170 import verify_workspace
+
+        refreshed = verify_workspace(state)
     operator = pin(state / "admission-tools-v1/deployment-seal-receipt.json")
     build = checked(sealed_member(operator, "BUILD.json"), uid=0)
     binary = sealed_member(operator, "publication")
@@ -30,6 +35,12 @@ def registration(status_seal, status_sha, status_qa, qa_sha, *, state=STATE):
     need(build["workspace"] == workspace and build["verified_scan"] == closure
          and build["bits"]["sha256"] == binary["sha256"] and build["publication_authorized"] is False,
          "different native publication build")
+    if version >= 3:
+        need(workspace == refreshed and build["workspace_state"] == state.name
+             and build["workspace_version"] == version and qualified_log(build["tests"])
+             and "publication_epoch170_versioned_workspace" in build["release"],
+             "different fresh versioned epoch 170 build")
+        git(REPO, "merge-base", "--is-ancestor", build["source"], "origin/account-updates")
     workspace_doc = checked(workspace, uid=0)
     pin(workspace_doc["uploader_qualification"]["path"], workspace_doc["uploader_qualification"]["sha256"])
     status_tool = pin(status_seal, status_sha)
@@ -39,12 +50,16 @@ def registration(status_seal, status_sha, status_qa, qa_sha, *, state=STATE):
     need(qa["epoch"] == EPOCH and qa["native_binary"]["sha256"] == status_exe["sha256"]
          and not any(qa[field] for field in ("archive_mutations", "status_mutations", "publication_authorized")),
          "status tool lacks epoch 170 qualification")
-    if state == STATE_V2:
+    if version >= 2:
         need(Path(status_tool["path"]) == state / "fallback-ready-tools-v1/deployment-seal-receipt.json"
              and q == sealed_member(status_tool, "STATUS_TOOL_QA.json")
              and qa["native_binary"]["sha256"] == "56232d70cc8648dbcf117aba154197c445de50ca68364caf572e3e869c724066"
              and workspace_doc["uploader"] == sealed_member(workspace_doc["uploader_seal"], "jetstreamer-r2"),
-             "different v2 publisher or independently qualified epoch 170 status retirement tool")
+             "different versioned publisher or independently qualified epoch 170 status retirement tool")
+    if version >= 3:
+        from refresh170 import STATUS_QA_SHA
+
+        need(q["sha256"] == STATUS_QA_SHA, "different versioned status qualification")
     return dict(operator=operator, operator_binary=binary, verified_inputs=workspace,
                 verified_scan=closure, status_tool=status_tool, status_qualification=q)
 
@@ -207,7 +222,7 @@ def derive_writer(owner, enrollment, revision, *, price_parent):
     member(output, "status_cycle.py", cadence_source(files["status_cycle.py"][0].decode(), version),
            files["status_cycle.py"][1])
     state = Path(enrollment["verified_inputs"]["path"]).parent
-    need(state in (STATE, STATE_V2), "different epoch 170 cadence workspace")
+    workspace_version(state)
     member(output, f"{ROUTE}.py", cadence_module(state))
     member(output, f"{ROUTE}_bindings.py", "from pathlib import Path\n"
            f"OPERATOR = Path({enrollment['operator_binary']['path']!r})\n"
@@ -252,7 +267,7 @@ def main():
     actions = parser.add_subparsers(dest="action", required=True)
     register = actions.add_parser("registration")
     register.add_argument("out", type=Path)
-    register.add_argument("--workspace-v2", action="store_true")
+    workspace_options(register)
     for option in ("status-seal", "status-qa"):
         register.add_argument("--" + option, type=Path, required=True)
         register.add_argument("--" + option + "-sha", required=True)
@@ -265,8 +280,10 @@ def main():
     args = parser.parse_args()
     need(os.geteuid() == 0, "native enrollment reads sealed root evidence")
     if args.action == "registration":
-        state = STATE_V2 if args.workspace_v2 else STATE
+        state = workspace_state(args.workspace_version)
         enrollment = registration(args.status_seal, args.status_seal_sha, args.status_qa, args.status_qa_sha, state=state)
+        if args.workspace_version >= 3:
+            need(args.out == state / "REGISTRATION.json", "use the exact versioned registration path")
         print(json.dumps(save(args.out, enrollment)))
         return
     enrollment = checked(pin(args.registration, args.registration_sha), uid=0)

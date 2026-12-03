@@ -4,6 +4,7 @@ import argparse
 from hashlib import sha256
 import json
 import os
+import re
 from pathlib import Path
 import stat
 import subprocess
@@ -21,8 +22,9 @@ EPOCH = 170
 LENGTH = 118_963_571_025
 SHA = "122fc18c2b31949bbeb3e814de1e57fe5e23aa71745b24ebac652ad5e74afd9c"
 HOME = Path("/home/sol")
-STATE = ROOT / "epoch170-exact-publication-20261203-v1"
-STATE_V2 = ROOT / "epoch170-exact-publication-20261203-v2"
+WORKSPACE_PREFIX = "epoch170-exact-publication-20261203-v"
+STATE = ROOT / (WORKSPACE_PREFIX + "1")
+STATE_V2 = ROOT / (WORKSPACE_PREFIX + "2")
 ARCHIVE = HOME / ".jetstreamer-private/epoch170-private-mixed-assembly-20261202-v1/output/epoch-170.private-v5.jet"
 ATTEMPT = HOME / ".jetstreamer-private/epoch170-private-current-verification-20261202-v1/attempt-1796261781946322855"
 CLOSURE = ATTEMPT / "VERIFICATION_CLOSED.json"
@@ -34,6 +36,26 @@ RPC = {
     "RIGHT_BOUNDARY_RPC.json": "8899afcad79697a412897ccb3ee4d81fdd1b0fa2546e3f3f8aa8d4eec50c07c8",
 }
 ORIGIN = "git@github-matt-vaultic:vaultic-win/jetstreamer.git"
+
+
+def workspace_state(version):
+    need(type(version) is int and 1 <= version <= 2**31 - 1,
+         "use a positive epoch 170 workspace version")
+    return ROOT / (WORKSPACE_PREFIX + str(version))
+
+
+def workspace_version(state):
+    version = state.name.removeprefix(WORKSPACE_PREFIX)
+    need(re.fullmatch("[1-9][0-9]{0,9}", version) and state == workspace_state(int(version)),
+         "different epoch 170 publication workspace")
+    return int(version)
+
+
+def workspace_options(parser):
+    choice = parser.add_mutually_exclusive_group()
+    choice.add_argument("--workspace-v2", action="store_const", dest="workspace_version", const=2)
+    choice.add_argument("--workspace-version", type=int)
+    parser.set_defaults(workspace_version=1)
 
 
 def pin(path, digest=None, *, uid=0):
@@ -187,9 +209,13 @@ def sync_directory(path):
 
 
 def build(out, *, fixture_only, state=STATE):
-    need(state in (STATE, STATE_V2), "different epoch 170 publication workspace")
+    version = workspace_version(state)
     previous = checked(TOOLCHAIN, uid=0)
     legacy = read_plan()
+    if version >= 3 and not fixture_only:
+        from refresh170 import verify_workspace
+
+        workspace = verify_workspace(state)
     certified = {entry["path"]: entry["sha256"] for entry in legacy["cached_members"] + legacy["tool_inputs"]}
     dependencies = [previous[0], *(entry.split("=", 1)[1] for entry in previous if entry.endswith(".rlib"))]
     pins = [reference(path) for path in dependencies]
@@ -197,39 +223,52 @@ def build(out, *, fixture_only, state=STATE):
     prefix = previous[:-4]
     need(prefix[2:4] == ["--cfg", "publication_epoch146"], "different native compiler command")
     prefix[3] = "publication_epoch170"
-    if state == STATE_V2:
+    env = os.environ.copy()
+    if version == 2:
         prefix.extend(("--cfg", "publication_epoch170_workspace_v2"))
+    elif version >= 3:
+        prefix.extend(("--cfg", "publication_epoch170_versioned_workspace"))
+        env["HORIZON_PUBLICATION170_STATE"] = state.name
     sources = [HERE.parent / "custody.rs", *(HERE / name for name in ("main.rs", "lifecycle.rs", "price.rs", "profile170.rs"))]
     source_pins = [reference(path, source=True) for path in sources]
     rev = git(REPO, "rev-parse", "HEAD")
     if not fixture_only:
+        if version >= 3:
+            git(REPO, "merge-base", "--is-ancestor", rev, "origin/account-updates")
         for path in sources:
             need(git(REPO, "hash-object", str(path)) == git(REPO, "rev-parse", f"{rev}:{path.relative_to(REPO)}"),
                  "uncommitted native source " + str(path))
     new_directory(out)
     test = [*prefix, str(HERE / "main.rs"), "--test", "-o", str(out / "publication-tests")]
-    command(*test, timeout=90)
+    subprocess.run(test, env=env, check=True, timeout=90)
     logs = command(out / "publication-tests", "--test-threads=1", timeout=90)
     need(qualified_log(logs), "epoch 170 native fixtures failed")
     if fixture_only:
         return {"tests": logs, "publication_authorized": False}
-    workspace = pin(state / "VERIFIED_INPUTS_FOR_ADMISSION.json")
+    current = pin(state / "VERIFIED_INPUTS_FOR_ADMISSION.json")
+    if version >= 3:
+        need(current == workspace, "new epoch 170 workspace changed during build")
+    workspace = current
     data = checked(workspace, uid=0)
     close = data["verified_scan"]
     need(close == pin(CLOSURE), "verification closure changed")
-    env = {**os.environ, "HORIZON_PUBLICATION170_WORKSPACE_SHA256": workspace["sha256"],
-           "HORIZON_PUBLICATION170_VERIFICATION_SHA256": close["sha256"]}
+    env.update(HORIZON_PUBLICATION170_WORKSPACE_SHA256=workspace["sha256"],
+               HORIZON_PUBLICATION170_VERIFICATION_SHA256=close["sha256"])
     release = [*prefix, str(HERE / "main.rs"), f"--emit=dep-info={out / 'publication.d'},link",
                "-o", str(out / "publication")]
     subprocess.run(release, env=env, check=True, timeout=90)
     need(source_pins == [reference(path, source=True) for path in sources]
          and pins == [reference(path) for path in dependencies]
          and git(REPO, "rev-parse", "HEAD") == rev, "native tool build inputs moved")
+    if version >= 3:
+        need(verify_workspace(state) == workspace, "new epoch 170 workspace no longer accepts this build")
     owner = reference(out / "publication")
+    workspace_binding = (dict(workspace_state=state.name, workspace_version=version)
+                         if version >= 3 else {})
     report = save(out / "BUILD.json", dict(
         source=rev, sources=source_pins, inputs=pins, release=release, tests=logs,
         bits=owner, workspace=workspace, verified_scan=close,
-        depfile=reference(out / "publication.d"), publication_authorized=False))
+        depfile=reference(out / "publication.d"), publication_authorized=False, **workspace_binding))
     proposed = deployment_plan(out / "ADMISSION_DEPLOYMENT_PLAN.json", state / "admission-tools-v1",
                                [("publication", owner, 0o555), ("BUILD.json", report, 0o444)])
     need(pin(SEALER, SEALER_SHA)["sha256"] == SEALER_SHA, "different native deployment sealer")
@@ -243,7 +282,7 @@ def main():
     for verb in ("test", "build"):
         stage = actions.add_parser(verb)
         stage.add_argument("out", type=Path)
-        stage.add_argument("--workspace-v2", action="store_true")
+        workspace_options(stage)
     prepare_cmd = actions.add_parser("prepare")
     prepare_cmd.add_argument("--repository", required=True, type=Path)
     prepare_cmd.add_argument("--uploader-source", required=True)
@@ -254,7 +293,7 @@ def main():
     need(os.geteuid() == 0, "native fixtures and evidence require root custody")
     os.umask(0o077)
     result = prepare(args) if args.action == "prepare" else build(
-        args.out, fixture_only=args.action == "test", state=STATE_V2 if args.workspace_v2 else STATE,
+        args.out, fixture_only=args.action == "test", state=workspace_state(args.workspace_version),
     )
     print(json.dumps(result))
 

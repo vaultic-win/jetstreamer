@@ -1,4 +1,4 @@
-"""Sequence the V2 epoch 170 qualification and live handoff."""
+"""Sequence a versioned epoch 170 qualification and live handoff."""
 
 import argparse
 import json
@@ -14,7 +14,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import publication170_enrollment as gate
 import relink146 as release
-from prepare170 import ARCHIVE, HOME, ORIGIN, STATE_V2, command, sealed_member
+from prepare170 import ARCHIVE, HOME, ORIGIN, command, sealed_member, workspace_state
 from qualify146 import before_cutoff, immutable, manager, save
 
 PYTHON = (sys.executable, "-IB")
@@ -99,13 +99,15 @@ def refresh_reader(repository, socket):
 
 def publish(args):
     proof = wait_for_qualification(args.work / "QUALIFICATION.json", args.qualifier)
-    registration, config = gate.registration(args.registration_sha256)
+    registration, config = gate.registration_document(args.registration_sha256, args.workspace_version)
     qualified = gate.read(proof)
     NEED(qualified["binding"]["registration"] == registration and qualified["fits"] is True,
-         "epoch 170 did not qualify against the exact V2 registration")
+         "epoch 170 did not qualify against the exact workspace registration")
     workspace = gate.read(config["verified_inputs"])
     reader = gate.read(workspace["reader_plan"])
     branch = refresh_reader(Path(reader["repository"]), args.ssh_agent_socket)
+    NEED(gate.registration(args.registration_sha256, version=args.workspace_version) == (registration, config),
+         "epoch 170 registration changed during the source refresh")
     version = workspace["uploader_release"]
     NEED(type(version) is int and version >= 22 and version in release.RELEASE_DIGESTS
          and workspace["uploader_seal"]["path"] == str(release.STATE / f"uploader-v{version}/deployment-seal-receipt.json"),
@@ -120,7 +122,8 @@ def publish(args):
     NEED(checked["scope"] is True and checked["native"] == uploader and checked["archive"] == str(ARCHIVE),
          "native epoch 170 scope changed")
     issued = gate.read(exact_json([*PYTHON, str(ENROLLMENT), "issue", proof["path"], proof["sha256"],
-                                   "--v2-registration-sha256", args.registration_sha256],
+                                   "--workspace-version", str(args.workspace_version),
+                                   "--registration-sha256", args.registration_sha256],
                                   300, lock_retry=True))
     handoff = gate.read(issued["proposal"])
     version = int(re.fullmatch(r"FAILED166_CADENCE_V(\d+)_ACTIVE.json", Path(handoff["old_owner"]["path"]).name)[1]) + 1
@@ -138,7 +141,8 @@ def publish(args):
     NEED(document["schema"] == "jetstreamer-horizon-r2-inventory-v1" and document["anomalies"] == 0
          and (document["first_epoch"], document["last_epoch"], row["epoch"]) == (170, 170, 170)
          and row["state"] == "missing", "the canonical epoch 170 inventory changed")
-    inventory = save(STATE_V2 / f"R2_FRESH_{time.time_ns()}.json", document)
+    state = workspace_state(args.workspace_version)
+    inventory = save(state / f"R2_FRESH_{time.time_ns()}.json", document)
     admitted = exact_json([native, "admit", provider["path"], provider["sha256"],
                            inventory["path"], inventory["sha256"], str(args.ssh_agent_socket)], 180)
     attempt, argv, unit = admitted["attempt"], admitted["root_dispatch_argv"], gate.route.UNIT
@@ -162,19 +166,22 @@ def main():
         action.add_argument("work", type=Path)
         action.add_argument("--source", required=True)
         action.add_argument("--registration-sha256", required=True)
+        action.add_argument("--workspace-version", type=int, default=2)
     args = cli.parse_args()
     NEED(os.geteuid() == 0 and gate.fixture_directory(args.work)
-         and re.fullmatch(r"[0-9a-f]{64}", args.registration_sha256), "use the exact V2 qualification")
+         and args.workspace_version >= 2 and re.fullmatch(r"[0-9a-f]{64}", args.registration_sha256),
+         "use the exact versioned epoch 170 qualification")
     os.umask(0o077)
-    NEED(gate.revision(published=True) == args.source, "different published V2 controller source")
+    workspace_state(args.workspace_version)
+    NEED(gate.revision(published=True) == args.source, "different published epoch 170 controller source")
     if args.action == "qualify":
         NEED(all(re.fullmatch(r"[a-zA-Z0-9_.@:-]+\.service", unit) for unit in args.after),
              "different peer service name")
         gate.fixture_limit()
-        gate.registration(args.registration_sha256)
+        gate.registration(args.registration_sha256, version=args.workspace_version)
         wait_for_window(args.after)
         subprocess.run(["/usr/bin/mount", "--make-rprivate", "/"], check=True, timeout=25)
-        gate.qualify(args.work, args.registration_sha256)
+        gate.qualify(args.work, args.registration_sha256, version=args.workspace_version)
     else:
         publish(args)
 
