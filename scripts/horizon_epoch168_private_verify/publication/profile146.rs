@@ -205,55 +205,6 @@ pub(super) fn private_counters() -> Result<Value> {
     Ok(verified()?.1)
 }
 
-fn current_uploader_source(repo: &str) -> Result<String> {
-    let git = |args: &[&str]| {
-        let mut cmd = vec![
-            "/usr/sbin/runuser",
-            "-u",
-            "sol",
-            "--",
-            "/usr/bin/git",
-            "--no-optional-locks",
-            "-C",
-            repo,
-        ];
-        cmd.extend(args);
-        command(&cmd)
-    };
-    let head = git(&["rev-parse", "refs/remotes/origin/account-updates"])?;
-    let head = head.trim();
-    git(&["merge-base", "--is-ancestor", UPLOADER_SOURCE, head])
-        .context("qualified uploader source is missing from the comparison checkout")?;
-    let changed = git(&[
-        "diff",
-        "--name-only",
-        UPLOADER_SOURCE,
-        head,
-        "--",
-        "jetstreamer-r2",
-        "jetstreamer-horizon-observe",
-        "tools/singleton211-launch",
-        "tools/horizon247_recovery_delivery.rs",
-        "tools/horizon266_entry_registration.rs",
-        "scripts/horizon_epoch167_ancestor_accounts_20261122_v1/profiles166.json",
-        "scripts/horizon_epoch167_ancestor_accounts_20261122_v1/profiles168.json",
-        "scripts/horizon_standard_backfill_scratch_retirement_20261110_v1/source/stopped_tree.rs",
-        ".cargo",
-        "Cargo.toml",
-        "Cargo.lock",
-        "rust-toolchain.toml",
-        // The linked observer library excludes the standalone binary and its delivery sampler.
-        ":(exclude)jetstreamer-horizon-observe/src/main.rs",
-        ":(exclude)jetstreamer-horizon-observe/src/delivery247_resource.rs",
-    ])
-    .context("could not compare compiled epoch 146 uploader sources")?;
-    ensure!(
-        changed.trim().is_empty(),
-        "compiled uploader source changed after epoch 146 qualification"
-    );
-    Ok(head.into())
-}
-
 pub(super) fn scope(require_entry: bool) -> Result<Value> {
     private_directory(&root())?;
     if require_entry {
@@ -308,9 +259,10 @@ pub(super) fn scope(require_entry: bool) -> Result<Value> {
             && side == stamp(checksum.symlink_metadata()?)?,
         "archive or canonical local checksum changed"
     );
-    let current = current_uploader_source("/home/sol/workspace/jetstreamer")?;
+    let current = current_uploader_source("/home/sol/workspace/jetstreamer", UPLOADER_SOURCE)?;
     if require_entry {
-        let reader_checkout = current_uploader_source(string(&plan, "repository")?)?;
+        let reader_checkout =
+            current_uploader_source(string(&plan, "repository")?, UPLOADER_SOURCE)?;
         ensure!(
             reader_checkout == current,
             "refresh the reader checkout to the compared branch before entry"

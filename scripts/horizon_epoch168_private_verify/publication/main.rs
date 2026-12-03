@@ -12,7 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[allow(dead_code)]
 #[path = "../custody.rs"]
 mod custody;
-#[cfg(not(any(publication_epoch172, publication_epoch146)))]
+#[cfg(not(any(publication_epoch172, publication_epoch146, publication_epoch170)))]
 use custody::Opened;
 use custody::{Bound, bound, num, reference, string};
 mod lifecycle;
@@ -29,7 +29,10 @@ compile_error!("the staged reader resume requires the epoch 167 profile");
 ))]
 compile_error!("the replacement uploader requires the exact epoch 172 current-reader profile");
 
-#[cfg(all(publication_epoch172_reader_gate_v4, not(publication_epoch172_reader_gate)))]
+#[cfg(all(
+    publication_epoch172_reader_gate_v4,
+    not(publication_epoch172_reader_gate)
+))]
 compile_error!("the v4 replacement requires the qualified epoch 172 reader-gate operator");
 
 #[cfg(publication_epoch172_reader_gate_v4)]
@@ -38,7 +41,12 @@ mod retry172;
 #[cfg(publication_epoch167)]
 #[path = "profile167.rs"]
 mod profile;
-#[cfg(not(any(publication_epoch167, publication_epoch172, publication_epoch146)))]
+#[cfg(not(any(
+    publication_epoch167,
+    publication_epoch172,
+    publication_epoch146,
+    publication_epoch170
+)))]
 #[path = "profile168.rs"]
 mod profile;
 #[cfg(publication_epoch172)]
@@ -47,14 +55,24 @@ mod profile;
 #[cfg(publication_epoch146)]
 #[path = "profile146.rs"]
 mod profile;
+#[cfg(publication_epoch170)]
+#[path = "profile170.rs"]
+mod profile;
 use profile::*;
 
 #[cfg(all(publication_epoch146_relink_v7, not(publication_epoch146)))]
 compile_error!("the epoch 146 relink requires the exact epoch 146 profile");
 
-#[cfg(all(publication_epoch146, any(publication_epoch167, publication_epoch172)))]
+#[cfg(all(
+    publication_epoch146,
+    any(publication_epoch167, publication_epoch172, publication_epoch170)
+))]
 compile_error!("select one exact epoch publication profile");
 
+#[cfg(all(publication_epoch170, any(publication_epoch167, publication_epoch172)))]
+compile_error!("select one exact epoch publication profile");
+
+const THREADS: u64 = if cfg!(publication_epoch170) { 1 } else { 2 };
 const RT: &str = "/var/lib/jetstreamer/horizon_runtime_data";
 const BINARY: &str = "publication";
 const LOCK: &str = "/run/horizon-epoch171-to136-g1.operation.lock";
@@ -154,6 +172,56 @@ fn command(argv: &[&str]) -> Result<String> {
     );
     Ok(String::from_utf8(output.stdout)?)
 }
+#[cfg(any(publication_epoch146, publication_epoch170))]
+fn current_uploader_source(repo: &str, source: &str) -> Result<String> {
+    let git = |args: &[&str]| {
+        let mut cmd = vec![
+            "/usr/sbin/runuser",
+            "-u",
+            "sol",
+            "--",
+            "/usr/bin/git",
+            "--no-optional-locks",
+            "-C",
+            repo,
+        ];
+        cmd.extend(args);
+        command(&cmd)
+    };
+    let head = git(&["rev-parse", "refs/remotes/origin/account-updates"])?;
+    let head = head.trim();
+    git(&["merge-base", "--is-ancestor", source, head])
+        .context("qualified uploader source is missing from the comparison checkout")?;
+    let changed = git(&[
+        "diff",
+        "--name-only",
+        source,
+        head,
+        "--",
+        "jetstreamer-r2",
+        "jetstreamer-horizon-observe",
+        "tools/singleton211-launch",
+        "tools/horizon247_recovery_delivery.rs",
+        "tools/horizon266_entry_registration.rs",
+        "scripts/horizon_epoch167_ancestor_accounts_20261122_v1/profiles166.json",
+        "scripts/horizon_epoch167_ancestor_accounts_20261122_v1/profiles168.json",
+        "scripts/horizon_standard_backfill_scratch_retirement_20261110_v1/source/stopped_tree.rs",
+        ".cargo",
+        "Cargo.toml",
+        "Cargo.lock",
+        "rust-toolchain.toml",
+        // The linked observer library excludes the standalone binary and its delivery sampler.
+        ":(exclude)jetstreamer-horizon-observe/src/main.rs",
+        ":(exclude)jetstreamer-horizon-observe/src/delivery247_resource.rs",
+    ])
+    .with_context(|| format!("could not compare compiled epoch {EPOCH} uploader sources"))?;
+    ensure!(
+        changed.trim().is_empty(),
+        "compiled uploader source changed after epoch {EPOCH} qualification"
+    );
+    Ok(head.into())
+}
+
 fn actual() -> Result<(u64, u64)> {
     let mut st = std::mem::MaybeUninit::<libc::statvfs>::uninit();
     ensure!(
@@ -193,16 +261,24 @@ fn main() -> Result<()> {
         }
         #[cfg(publication_epoch167_resume)]
         ["admit", p, h, i, s, sock, q, digest] => lifecycle::admit(
-            &fixed(*p, h), &fixed(*i, s), Path::new(sock), Some(&fixed(*q, digest)),
+            &fixed(*p, h),
+            &fixed(*i, s),
+            Path::new(sock),
+            Some(&fixed(*q, digest)),
         )?,
         ["enter", p, h] => lifecycle::enter(&fixed(*p, h))?,
         ["finish"] => lifecycle::finish()?,
-        #[cfg(any(publication_epoch167, publication_epoch172, publication_epoch146))]
+        #[cfg(any(
+            publication_epoch167,
+            publication_epoch172,
+            publication_epoch146,
+            publication_epoch170
+        ))]
         ["inspect-owner"] => {
             let operator = own_seal()?;
             json!({"operator":operator,"epoch":EPOCH,"unit":UNIT,"owner":lifecycle::owner()?})
         }
-        #[cfg(publication_epoch146)]
+        #[cfg(any(publication_epoch146, publication_epoch170))]
         ["check-layout"] => {
             let s = scope(false)?;
             json!({"unit":UNIT,"uploader_argv":s["canonical_first_upload_argv"],
@@ -213,7 +289,7 @@ fn main() -> Result<()> {
         }
         ["check-scope"] => {
             let s = scope(false)?;
-            json!({"scope":true,"archive":ARCHIVE,"native":s["uploader"],"threads":2})
+            json!({"scope":true,"archive":ARCHIVE,"native":s["uploader"],"threads":THREADS})
         }
         _ => bail!(
             "usage: publication account|quote PROVIDER SHA|admit PROVIDER SHA INVENTORY SHA SSH_AGENT_SOCKET|enter ATTEMPT SHA|finish|check-scope"

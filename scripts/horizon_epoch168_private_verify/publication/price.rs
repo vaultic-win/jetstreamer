@@ -1,10 +1,10 @@
 use super::*;
 
-#[cfg(not(publication_epoch146))]
+#[cfg(not(any(publication_epoch146, publication_epoch170)))]
 const DRAIN: &str = "84f37a4cb4886968c932b624b47a7863fde5b115eff2bbd11a4255f4c5f4bee9";
-#[cfg(not(publication_epoch146))]
+#[cfg(not(any(publication_epoch146, publication_epoch170)))]
 const ASSEMBLY: &str = "76196db58c045a44b3b910823a60ae16db769302c4bff681ccd1598eb3b856e9";
-#[cfg(not(publication_epoch146))]
+#[cfg(not(any(publication_epoch146, publication_epoch170)))]
 const SHARES: [(&str, &str, u64, u64); 3] = [
     (
         "source_qualification",
@@ -30,7 +30,7 @@ fn signed(q: &Value, k: &str) -> Result<i64> {
     q[k].as_i64().with_context(|| format!("missing {k}"))
 }
 
-#[cfg(not(publication_epoch146))]
+#[cfg(not(any(publication_epoch146, publication_epoch170)))]
 fn funded(q: &Value) -> Result<(u64, u64, Value)> {
     let s = &q["closed_167_suballocations"];
     ensure!(
@@ -158,7 +158,7 @@ pub(super) fn account(q: Value, operator: &Bound) -> Result<Value> {
     apply(q, operator, owner)
 }
 
-#[cfg(not(publication_epoch146))]
+#[cfg(not(any(publication_epoch146, publication_epoch170)))]
 fn apply(mut q: Value, operator: &Bound, owner: Value) -> Result<Value> {
     let (ram, cpu, closed) = funded(&q)?;
     let mut reservation = json!({"operator":operator,"epoch":EPOCH,"unit":UNIT,"workspace_sha256":WORKSPACE,
@@ -193,7 +193,12 @@ fn apply(mut q: Value, operator: &Bound, owner: Value) -> Result<Value> {
         reservation["charged"] = json!(false);
         reservation["additional_home"] = json!(0);
     }
-    #[cfg(any(publication_epoch167, publication_epoch172, publication_epoch146))]
+    #[cfg(any(
+        publication_epoch167,
+        publication_epoch172,
+        publication_epoch146,
+        publication_epoch170
+    ))]
     {
         q["epoch143_protected_runway_required_home"] = json!(
             num(&q, "epoch143_protected_runway_required_home")?.max(num(&q, "required_home")?)
@@ -250,10 +255,16 @@ fn provider(ref_: &Bound) -> Result<Value> {
     fixed(&entry, string(member, "sha256")?).binary()?;
     #[cfg(publication_epoch167_resume)]
     let roster = "publication167_resume_roster";
-    #[cfg(not(any(publication_epoch167_resume, publication_epoch146)))]
+    #[cfg(not(any(
+        publication_epoch167_resume,
+        publication_epoch146,
+        publication_epoch170
+    )))]
     let roster = "whole_roster";
     #[cfg(publication_epoch146)]
     let roster = "publication146_roster";
+    #[cfg(publication_epoch170)]
+    let roster = "publication170_roster";
     let output = command(&[
         "/usr/bin/python3",
         "-IB",
@@ -276,9 +287,19 @@ fn provider(ref_: &Bound) -> Result<Value> {
         "changed provider or fleet"
     );
     let writer = super::lifecycle::root_snapshot(&reference(&w, "writer")?)?;
-    #[cfg(not(any(publication_epoch167, publication_epoch172, publication_epoch146)))]
+    #[cfg(not(any(
+        publication_epoch167,
+        publication_epoch172,
+        publication_epoch146,
+        publication_epoch170
+    )))]
     let _ = writer;
-    #[cfg(any(publication_epoch167, publication_epoch172, publication_epoch146))]
+    #[cfg(any(
+        publication_epoch167,
+        publication_epoch172,
+        publication_epoch146,
+        publication_epoch170
+    ))]
     {
         let ready = reference(&writer, "ready")?.json()?;
         let registration = &ready[format!("publication{EPOCH}")];
@@ -294,11 +315,18 @@ fn provider(ref_: &Bound) -> Result<Value> {
     Ok(w)
 }
 
-#[cfg(any(publication_epoch167, publication_epoch172, publication_epoch146))]
+#[cfg(any(
+    publication_epoch167,
+    publication_epoch172,
+    publication_epoch146,
+    publication_epoch170
+))]
 fn workspace_name() -> &'static str {
     #[cfg(publication_epoch146)]
     return "CURRENT_READER_PLAN.json";
-    #[cfg(not(publication_epoch146))]
+    #[cfg(publication_epoch170)]
+    return "VERIFIED_INPUTS_FOR_ADMISSION.json";
+    #[cfg(not(any(publication_epoch146, publication_epoch170)))]
     "VERIFIED_INPUTS_FOR_ADMISSION.json"
 }
 
@@ -318,7 +346,7 @@ pub(super) fn quote(provider_: &Bound) -> Result<Value> {
     let avail = free.min(num(&complete, "available_home")?);
     let available_ram = ram.min(num(&complete, "available_ram")?);
     let need_ram = num(&complete, "required_ram")?;
-    #[cfg(publication_epoch146)]
+    #[cfg(any(publication_epoch146, publication_epoch170))]
     let (need_ram, booked) = {
         let geometry = &complete[HOME_GEOMETRY];
         let observed = num(geometry, "complete_cpu_micros")?;
@@ -346,7 +374,8 @@ pub(super) fn quote(provider_: &Bound) -> Result<Value> {
 #[cfg(not(any(
     publication_epoch167_resume,
     publication_epoch172,
-    publication_epoch146
+    publication_epoch146,
+    publication_epoch170
 )))]
 fn home_budget(complete: &Value) -> Result<(u64, bool)> {
     let floor = num(complete, "required_home")?
@@ -361,7 +390,8 @@ fn home_budget(complete: &Value) -> Result<(u64, bool)> {
 #[cfg(any(
     publication_epoch167_resume,
     publication_epoch172,
-    publication_epoch146
+    publication_epoch146,
+    publication_epoch170
 ))]
 fn home_budget(complete: &Value) -> Result<(u64, bool)> {
     let evidence = &complete[HOME_GEOMETRY];
@@ -400,23 +430,25 @@ const HOME_GEOMETRY: &str = "publication172_geometry";
 
 #[cfg(publication_epoch146)]
 const HOME_GEOMETRY: &str = "publication146_geometry";
+#[cfg(publication_epoch170)]
+const HOME_GEOMETRY: &str = "publication170_geometry";
 
 fn additional_ram() -> u64 {
-    if cfg!(publication_epoch146) {
+    if cfg!(any(publication_epoch146, publication_epoch170)) {
         MEMORY
     } else {
         0
     }
 }
 
-#[cfg(publication_epoch146)]
+#[cfg(any(publication_epoch146, publication_epoch170))]
 fn apply(mut q: Value, operator: &Bound, owner: Value) -> Result<Value> {
     ensure!(
         q.get(ALLOCATION).is_none()
             && q["resource_credit_bytes"] == 0
             && q["preparation_only"] == false
             && q["fits"] == (signed(&q, "home_margin")? >= 0 && signed(&q, "ram_margin")? >= 0),
-        "duplicate or foreign independent epoch 146 funding"
+        "duplicate or foreign independent epoch {EPOCH} funding"
     );
     let charged = owner["phase"] != "closed";
     let (ram, home, cpu) = if charged {
@@ -453,7 +485,7 @@ fn apply(mut q: Value, operator: &Bound, owner: Value) -> Result<Value> {
     Ok(q)
 }
 
-#[cfg(all(test, not(publication_epoch146)))]
+#[cfg(all(test, not(any(publication_epoch146, publication_epoch170))))]
 mod tests {
     use super::*;
 
@@ -600,7 +632,12 @@ mod tests {
         }
     }
 
-    #[cfg(not(any(publication_epoch167, publication_epoch172, publication_epoch146)))]
+    #[cfg(not(any(
+        publication_epoch167,
+        publication_epoch172,
+        publication_epoch146,
+        publication_epoch170
+    )))]
     #[test]
     fn shares_while_167_runs() {
         let q = roster();
@@ -651,8 +688,8 @@ mod tests {
     }
 }
 
-#[cfg(all(test, publication_epoch146))]
-mod epoch146_tests {
+#[cfg(all(test, any(publication_epoch146, publication_epoch170)))]
+mod independent_tests {
     use super::*;
 
     #[test]
@@ -706,7 +743,7 @@ mod epoch146_tests {
     fn home_quote_charges_metadata_once_and_keeps_other_obligations() -> Result<()> {
         let mut roster = json!({"package":"p","fleet":"f","writer":"w","fits":true,
             "home_margin":2000,"ram_margin":100,
-            HOME_GEOMETRY: {"schema":"horizon-146-retained-physical-home-v1",
+            HOME_GEOMETRY: {"schema":format!("horizon-{EPOCH}-retained-physical-home-v1"),
                 "package":"p","fleet":"f","writer":"w","charged_metadata_bytes":0,
                 "physical":{"required":3000,"live_floor":1000,"writes":{}},
                 "minimum_free_bytes":3000 + META}});

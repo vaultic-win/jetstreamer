@@ -151,7 +151,11 @@ pub(super) fn owner() -> Result<Value> {
         }
         let act = latest_actor.context("unbound native uploader")?;
         let m = act.json()?;
-        #[cfg(any(publication_epoch172_reader_gate, publication_epoch146))]
+        #[cfg(any(
+            publication_epoch172_reader_gate,
+            publication_epoch146,
+            publication_epoch170
+        ))]
         let uploader = {
             let expected = replacement_uploader()?;
             ensure!(
@@ -160,7 +164,11 @@ pub(super) fn owner() -> Result<Value> {
             );
             expected.path
         };
-        #[cfg(not(any(publication_epoch172_reader_gate, publication_epoch146)))]
+        #[cfg(not(any(
+            publication_epoch172_reader_gate,
+            publication_epoch146,
+            publication_epoch170
+        )))]
         let uploader =
             Path::new(RT).join("epoch168-current-anza-reader-20261127-v1/jetstreamer-r2");
         let expected = ad["arguments"]
@@ -350,10 +358,15 @@ fn systemd_args(attempt: &Bound, sock: &Path, repo: &str) -> Vec<String> {
         ad.display(),
         repo
     ));
+    #[cfg(publication_epoch170)]
+    v.push(format!(
+        "--property=BindReadOnlyPaths={ARCHIVE}:{}",
+        projected_archive().display()
+    ));
     v.extend([
         format!("--setenv=SSH_AUTH_SOCK={}", sock.display()),
-        "--setenv=RAYON_NUM_THREADS=2".into(),
-        "--setenv=TOKIO_WORKER_THREADS=2".into(),
+        format!("--setenv=RAYON_NUM_THREADS={THREADS}"),
+        format!("--setenv=TOKIO_WORKER_THREADS={THREADS}"),
         "--setenv=RUST_MIN_STACK=67108864".into(),
         "--".into(),
         bin.display().to_string(),
@@ -383,7 +396,12 @@ fn uploader_argv(inputs: &Value, plan_ref: &Bound) -> Result<Vec<String>> {
     Ok(base)
 }
 
-#[cfg(any(publication_epoch167, publication_epoch172, publication_epoch146))]
+#[cfg(any(
+    publication_epoch167,
+    publication_epoch172,
+    publication_epoch146,
+    publication_epoch170
+))]
 fn validate_inventory_age(inv: &Bound, budget_seconds: u128) -> Result<()> {
     let stamp = inv
         .path
@@ -426,7 +444,12 @@ pub(super) fn admit(
                 .is_some_and(|n| n.starts_with("R2_FRESH_")),
         "use root's singleton inventory"
     );
-    #[cfg(any(publication_epoch167, publication_epoch172, publication_epoch146))]
+    #[cfg(any(
+        publication_epoch167,
+        publication_epoch172,
+        publication_epoch146,
+        publication_epoch170
+    ))]
     {
         #[cfg(publication_epoch167)]
         ensure!(
@@ -559,9 +582,19 @@ pub(super) fn enter(a: &Bound) -> Result<Value> {
     )?;
     ensure!(plan == template, "changed publication plan");
     let extra = inventory_arguments(&inventory)?;
-    #[cfg(not(any(publication_epoch167, publication_epoch172, publication_epoch146)))]
+    #[cfg(not(any(
+        publication_epoch167,
+        publication_epoch172,
+        publication_epoch146,
+        publication_epoch170
+    )))]
     let _ = extra;
-    #[cfg(any(publication_epoch167, publication_epoch172, publication_epoch146))]
+    #[cfg(any(
+        publication_epoch167,
+        publication_epoch172,
+        publication_epoch146,
+        publication_epoch170
+    ))]
     {
         validate_inventory_age(&inv, 240)?;
         let provider = reference(&ad, "provider")?;
@@ -587,7 +620,12 @@ pub(super) fn enter(a: &Bound) -> Result<Value> {
         args.first() == Some(&u.path.to_str().unwrap()) && args.get(1) == Some(&"sync"),
         "wrong uploader"
     );
-    #[cfg(any(publication_epoch167, publication_epoch172, publication_epoch146))]
+    #[cfg(any(
+        publication_epoch167,
+        publication_epoch172,
+        publication_epoch146,
+        publication_epoch170
+    ))]
     {
         let mut expected = uploader_argv(&inputs, &reference(&ad, "plan")?)?;
         expected.extend(extra);
@@ -706,7 +744,12 @@ pub(super) fn finish() -> Result<Value> {
             && local["report"]["report"] == remote["playback"]["report"]["report"],
         "incomplete or different epoch {EPOCH} ready-pair proof"
     );
-    #[cfg(any(publication_epoch167, publication_epoch172, publication_epoch146))]
+    #[cfg(any(
+        publication_epoch167,
+        publication_epoch172,
+        publication_epoch146,
+        publication_epoch170
+    ))]
     ensure!(
         report["readiness_sidecar_committed"] == false
             && remote["playback"]["report"]["full_epoch_verified"] == true
