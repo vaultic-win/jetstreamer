@@ -178,27 +178,38 @@ def phase_cutoff(lane, sample):
     return max(sample, stamp(observed)) if observed else sample
 
 
-def timed_phase_fraction(lane, sample, fallback_duration=None):
-    plan = phase_plan(lane)
-    if plan is None and fallback_duration and lane.get("phase_started_at"):
-        plan = stamp(lane["phase_started_at"]), fallback_duration
-    if plan is None:
-        return None
-    started, duration = plan
-    cutoff = phase_cutoff(lane, sample)
-    elapsed = max(0, int((cutoff - started).total_seconds()))
-    return min(Fraction(elapsed, duration), Fraction(99, 100))
+def phase_elapsed(lane, sample, *, use_run_timing=False):
+    started = lane.get("phase_started_at")
+    if use_run_timing and not started:
+        started = lane.get("started_at")
+        if not started:
+            elapsed = lane.get("elapsed_seconds")
+            return elapsed if type(elapsed) is int and elapsed >= 0 else None
+    if started:
+        return max(0, int((phase_cutoff(lane, sample) - stamp(started)).total_seconds()))
+    return None
+
+
+def timed_phase_fraction(lane, sample, fallback_duration=None, *, use_run_timing=False):
+    duration = lane.get("phase_expected_seconds")
+    if type(duration) is not int or duration <= 0:
+        duration = fallback_duration
+    elapsed = phase_elapsed(lane, sample, use_run_timing=use_run_timing)
+    if duration and elapsed is not None:
+        return min(Fraction(elapsed, duration), Fraction(99, 100))
+    return None
 
 
 def estimated_replay_position(lane, sample):
     first = lane.get("progress_first")
     work = lane.get("work")
-    started = lane.get("phase_started_at") or lane.get("started_at")
+    replay = work in ("Replay", "Full epoch replay", "Interval replay")
+    seconds = phase_elapsed(lane, sample, use_run_timing=True) if replay else None
     known_start = type(first) is int
-    if not known_start and (work not in ("Replay", "Full epoch replay", "Interval replay") or not started):
+    if not known_start and seconds is None:
         return None
     terminal = lane.get("progress_last")
-    if work in ("Replay", "Full epoch replay", "Interval replay") and started:
+    if seconds is not None:
         epoch_first = lane["epoch"] * 432_000
         if not known_start:
             first = epoch_first
@@ -208,14 +219,13 @@ def estimated_replay_position(lane, sample):
             epoch_last = epoch_first + 432_000 - 1
             terminal = reported_end if type(reported_end) is int and first <= reported_end <= epoch_last else epoch_last
         positions = max(0, terminal - first + 1)
-        if known_bounds and (elapsed := timed_phase_fraction(lane, sample)) is not None:
+        if known_bounds and (elapsed := timed_phase_fraction(lane, sample, use_run_timing=True)) is not None:
             slot = first - 1 + int(elapsed * positions)
-            return slot, "Estimated within the admitted bounds from the observed replay start and planned duration"
+            return slot, "Estimated within the admitted bounds from replay runtime and planned duration"
         baseline = (lane.get("epoch_progress") or {}).get("typical_total_seconds")
         comparable = type(baseline) is int and baseline > 0
         if not comparable:
             baseline = PLANNING_SECONDS_PER_EPOCH
-        seconds = max(0, int((phase_cutoff(lane, sample) - stamp(started)).total_seconds()))
         done = min(99 * positions // 100, seconds * 432_000 * 10 // (9 * baseline))
         timing = "comparable epoch duration" if comparable else "72-hour epoch planning baseline"
         scope = "" if known_bounds else " · uses the epoch start or end where replay bounds are missing"
@@ -304,13 +314,15 @@ def timed_verification_progress(lane, sample):
     if not comparable:
         baseline = PLANNING_SECONDS_PER_EPOCH
     timing = lane if known_scope or lane["work"] == "Verification" else lane | {"phase_expected_seconds": None}
-    elapsed = timed_phase_fraction(timing, sample, max(1, math.ceil(baseline * scope / 10)))
+    elapsed = timed_phase_fraction(timing, sample, max(1, math.ceil(baseline * scope / 10)),
+                                   use_run_timing=True)
     if elapsed is None:
         return None
-    duration_basis = ("planned duration" if phase_plan(timing) else
+    planned = timing.get("phase_expected_seconds")
+    duration_basis = ("planned duration" if type(planned) is int and planned > 0 else
                       "comparable epoch duration" if comparable else "72-hour epoch planning baseline")
     scope_basis = "within the admitted scope" if known_scope else "assuming an epoch-wide check"
-    return elapsed, scope, f"Verification estimated {scope_basis} from its observed start and {duration_basis}"
+    return elapsed, scope, f"Verification estimated {scope_basis} from verification runtime and {duration_basis}"
 
 
 def phase_progress_row(lane, sample):

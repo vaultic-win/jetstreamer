@@ -912,6 +912,11 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         no_start = RENDERER.lane_card(lane | {"phase_started_at": None}, self.sample)
         self.assertIn("<span>Verification</span><span>≈0%</span>", no_start)
 
+        sampled_runtime = lane | {"phase_started_at": None, "elapsed_seconds": 1296}
+        with_runtime = RENDERER.lane_card(sampled_runtime, self.sample)
+        self.assertIn("<span>Verification</span><span>≈5%</span>", with_runtime)
+        self.assertIn('class="state stalled">Stalled', with_runtime)
+
     def test_generic_verification_estimates_progress_even_without_scope(self):
         lane = {"epoch": 229, "work": "Verification", "state": "Progressing",
                 "slot": None, "verification_delta": None,
@@ -942,6 +947,8 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         slot, basis = RENDERER.estimated_replay_position(lane, self.sample)
         self.assertEqual(slot, first + 216_000 - 1 + 6_666)
         self.assertIn("72-hour epoch planning baseline", basis)
+        sampled_runtime = lane | {"phase_started_at": None, "started_at": None, "elapsed_seconds": 3600}
+        self.assertEqual(RENDERER.estimated_replay_position(sampled_runtime, self.sample)[0], slot)
 
     def test_live_replay_without_bounds_uses_a_labeled_epoch_rate(self):
         first = 229 * 432_000
