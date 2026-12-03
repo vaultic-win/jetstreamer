@@ -316,6 +316,23 @@ pub(super) fn compare_following_overlap(terminal_sha: &str, launch_sha: &str) ->
     )
 }
 
+pub(super) fn compare_99834333_overlap(terminal_sha: &str, launch_sha: &str) -> Result<Value> {
+    require_root()?;
+    // Check the current receipt before opening either archive.
+    Reference::new(Path::new(THROUGH_99834333.state).join("terminal.json"), terminal_sha)
+        .read()
+        .context("epoch 231 comparison needs the verified 99834333 terminal")?;
+    compare_overlap(
+        (
+            &FOLLOWING,
+            "d60db7b090fc115124ce8cfc545417459616b0d2e08c63e9df28b5a55feec2a1",
+            "7e421e886650d5da55357023550e0e8c83a09ddad1cd4d23cea7a38b92b30064",
+        ),
+        (&THROUGH_99834333, terminal_sha, launch_sha),
+        "foundation-epoch231-99834333-private-overlap-v1",
+    )
+}
+
 fn compare_overlap(
     (predecessor_window, predecessor_terminal, predecessor_launch): (&Window, &str, &str),
     (window, terminal_sha, launch_sha): (&Window, &str, &str),

@@ -828,6 +828,13 @@ pub(super) fn monitor_hourly231_99834333(launch_sha: &str) -> Result<Value> {
     hourly231::monitor(&hourly231::THROUGH_99834333, launch_sha)
 }
 
+pub(super) fn compare_hourly231_99834333_overlap(
+    terminal_sha: &str,
+    launch_sha: &str,
+) -> Result<Value> {
+    hourly231::compare_99834333_overlap(terminal_sha, launch_sha)
+}
+
 pub(super) fn compare_hourly231_following_overlap(terminal_sha: &str, launch_sha: &str) -> Result<Value> {
     hourly231::compare_following_overlap(terminal_sha, launch_sha)
 }
