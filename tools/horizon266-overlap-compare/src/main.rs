@@ -6,6 +6,7 @@ mod archive_checksum;
 mod boundary;
 mod bridge266_overlap;
 mod checkpoint227_overlap;
+mod epoch169_overlap;
 mod epoch229_signed_overlap;
 mod epoch288_overlap;
 mod normalized {
@@ -499,6 +500,9 @@ fn main() -> Result<()> {
         }
         [command, digest] if command == "compare-266-115046201-overlap" => {
             bridge266_overlap::compare_115046201_extension(digest)?
+        }
+        [command, plan, digest] if command == "compare-169-73231504-repair-overlap" => {
+            epoch169_overlap::compare(Path::new(plan), digest)?
         }
         [command, tail] if command == "compare-288-retained-overlap" => {
             epoch288_overlap::compare(Path::new(tail))?

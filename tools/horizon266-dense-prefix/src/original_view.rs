@@ -47,6 +47,7 @@ pub(super) fn rehash(file: &File, trailer: &[u8]) -> Result<String> {
     let mut src = View {
         file: file.try_clone()?,
         tail: &[],
+        physical_bytes: RETAINED_BYTES,
         pos: 0,
     };
     let mut hash = Sha256::new();
@@ -70,17 +71,18 @@ pub(super) fn rehash(file: &File, trailer: &[u8]) -> Result<String> {
 struct View<'a> {
     file: File,
     tail: &'a [u8],
+    physical_bytes: u64,
     pos: u64,
 }
 
 impl Read for View<'_> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        let n = if self.pos < RETAINED_BYTES {
-            let maximum = buffer.len().min((RETAINED_BYTES - self.pos) as usize);
+        let n = if self.pos < self.physical_bytes {
+            let maximum = buffer.len().min((self.physical_bytes - self.pos) as usize);
             self.file.read_at(&mut buffer[..maximum], self.pos)?
         } else {
             self.tail
-                .get((self.pos - RETAINED_BYTES) as usize..)
+                .get((self.pos - self.physical_bytes) as usize..)
                 .unwrap_or_default()
                 .read(buffer)?
         };
@@ -91,7 +93,7 @@ impl Read for View<'_> {
 
 impl Seek for View<'_> {
     fn seek(&mut self, how: SeekFrom) -> io::Result<u64> {
-        let limit = RETAINED_BYTES + self.tail.len() as u64;
+        let limit = self.physical_bytes + self.tail.len() as u64;
         let destination = match how {
             SeekFrom::Start(value) => i128::from(value),
             SeekFrom::Current(delta) => i128::from(self.pos) + i128::from(delta),
@@ -108,16 +110,37 @@ impl Seek for View<'_> {
     }
 }
 
-fn derive(file: &File) -> Result<Vec<u8>> {
+pub(super) struct RetainedExtent {
+    pub(super) epoch: u64,
+    pub(super) first: u64,
+    pub(super) declared: u64,
+    pub(super) width: u64,
+    pub(super) buckets: u64,
+    pub(super) bytes: u64,
+}
+
+const ORIGINAL: RetainedExtent = RetainedExtent {
+    epoch: 266,
+    first: FIRST,
+    declared: 432_000,
+    width: WIDTH,
+    buckets: RETAINED_BUCKETS,
+    bytes: RETAINED_BYTES,
+};
+
+pub(super) fn derive_for(file: &File, extent: &RetainedExtent) -> Result<Vec<u8>> {
     let mut header_bytes = [0; 4096];
-    file.read_exact_at(&mut header_bytes, 0)?;
-    let (header, length) = parse_file_header(&header_bytes)?;
+    let header_size = extent.bytes.min(header_bytes.len() as u64) as usize;
+    let header_bytes = &mut header_bytes[..header_size];
+    file.read_exact_at(header_bytes, 0)?;
+    let (header, length) = parse_file_header(header_bytes)?;
     ensure(
-        header.epoch == 266
+        header.epoch == extent.epoch
             && header.format_version == 2
-            && header.slot_start == FIRST
-            && header.slot_count == 432_000
-            && u64::from(header.bucket_slots) == WIDTH,
+            && header.slot_start == extent.first
+            && header.slot_count == extent.declared
+            && u64::from(header.bucket_slots) == extent.width
+            && file.metadata()?.len() == extent.bytes,
         "file range changed",
     )?;
     ensure(
@@ -129,16 +152,18 @@ fn derive(file: &File) -> Result<Vec<u8>> {
     )?;
     let mut index = Vec::new();
     let mut offset = length as u64;
-    for ordinal in 0..RETAINED_BUCKETS {
+    for ordinal in 0..extent.buckets {
         let mut prefix = [0; 128];
-        file.read_exact_at(&mut prefix, offset)?;
-        let mut cursor = lencode::io::Cursor::new(&prefix);
+        let prefix_size = (extent.bytes - offset).min(prefix.len() as u64) as usize;
+        let prefix = &mut prefix[..prefix_size];
+        file.read_exact_at(prefix, offset)?;
+        let mut cursor = lencode::io::Cursor::new(prefix);
         let bucket = BucketHeader::decode_ext(&mut cursor, None)
             .map_err(|_| "retained bucket header invalid")?;
-        let first_slot = FIRST + ordinal * WIDTH;
+        let first_slot = extent.first + ordinal * extent.width;
         ensure(
             bucket.first_slot == first_slot
-                && u64::from(bucket.slot_count) == WIDTH
+                && u64::from(bucket.slot_count) == extent.width
                 && bucket.stored_len > 0
                 && bucket.stored_len <= 384 << 20
                 && bucket.uncompressed_len > 0
@@ -147,10 +172,7 @@ fn derive(file: &File) -> Result<Vec<u8>> {
         )?;
         let len = bucket.stored_len + cursor.position() as u64;
         let end = offset.checked_add(len).ok_or("bucket extent overflow")?;
-        ensure(
-            end <= RETAINED_BYTES,
-            "retained bucket crosses physical EOF",
-        )?;
+        ensure(end <= extent.bytes, "retained bucket crosses physical EOF")?;
         index.push(BucketIndexEntry {
             first_slot,
             offset,
@@ -159,7 +181,7 @@ fn derive(file: &File) -> Result<Vec<u8>> {
         offset = end;
     }
     ensure(
-        offset == RETAINED_BYTES,
+        offset == extent.bytes,
         "unexpected bytes after last retained bucket",
     )?;
     let mut tail = Vec::new();
@@ -171,17 +193,13 @@ fn derive(file: &File) -> Result<Vec<u8>> {
             .map_err(|_| "index entry encoding")?;
     }
     let footer = Footer {
-        index_offset: RETAINED_BYTES,
+        index_offset: extent.bytes,
         index_len: tail.len() as u64,
         bucket_count: index.len() as u64,
         index_xxh64: xxh64(&tail, 0),
     };
     tail.extend_from_slice(&footer.to_bytes());
-    let mut accepted = ArchiveReader::open(View {
-        file: file.try_clone()?,
-        tail: &tail,
-        pos: 0,
-    })?;
+    let mut accepted = ArchiveReader::open(open_for(file, &tail, extent.bytes)?)?;
     ensure(
         accepted.bucket_index().len() == index.len(),
         "native indexed view bucket count changed",
@@ -196,20 +214,30 @@ fn derive(file: &File) -> Result<Vec<u8>> {
         !accepted.has_complete_slot_coverage()?,
         "prefix unexpectedly satisfies full epoch coverage",
     )?;
+    drop(accepted);
     Ok(tail)
 }
 
 pub(super) fn open<'a>(file: &File, tail: &'a [u8]) -> Result<impl Read + Seek + 'a> {
+    open_for(file, tail, RETAINED_BYTES)
+}
+
+pub(super) fn open_for<'a>(
+    file: &File,
+    tail: &'a [u8],
+    physical_bytes: u64,
+) -> Result<impl Read + Seek + 'a> {
     Ok(View {
         file: file.try_clone()?,
         tail,
+        physical_bytes,
         pos: 0,
     })
 }
 
 pub(super) fn verify_trailer(file: &File, tail: &[u8]) -> Result<()> {
     ensure(
-        tail == derive(file)?,
+        tail == derive_for(file, &ORIGINAL)?,
         "stored trailer differs from native index reconstruction",
     )
 }

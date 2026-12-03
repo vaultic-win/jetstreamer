@@ -91,6 +91,44 @@ and kind, last blockhash, capitalization, transaction count, tick height,
 complete-slot state and the predecessor-local write cursor. Full-prefix PoH
 and the original cohort root at 115,343,448 remain separate gates.
 
+## Epoch 169 short repair overlap
+
+Run the comparator after the guarded repair producer exits successfully and
+drains. Use its closed archive and completed native segment manifest.
+
+```sh
+horizon266-overlap-compare compare-169-73231504-repair-overlap PLAN.json PLAN_SHA256
+```
+
+The sealed plan records the exact accepted invocation.
+
+| Plan field | Value |
+| --- | --- |
+| `schema` | `horizon-169-short-repair-overlap-plan-v1` |
+| `repair_archive` and `repair_identity` | Canonical private archive path and exact integer `device`, `inode`, `bytes`, `mtime_ns`, `ctime_ns` descriptor identity |
+| `repair_manifest` | Path and SHA-256 of the candidate's adjacent native `.jet.segment.json` |
+| `restore_probe` | Path and SHA-256 of the private restore-only worker checkpoint output |
+| `producer_exit` | Path and SHA-256 of the exact successful PID 1 journal event |
+| `producer_unit` and `producer_invocation` | Exact service name and systemd invocation ID |
+| `producer_drained` | `true` from the drained invocation proof |
+| `publication_authorized` | `false` |
+
+Each receipt pin uses `{"path":"…","sha256":"…"}`. The plan, restore output
+and producer exit event must be root-owned and nonwritable. The verifier
+matches the manifest's bootstrap tuple to the independent restore and checks
+the original right-hand Bank tuple through slot 73,238,440. It reads every
+position in the repair and matches its final 127 positions against finalized
+RPC slot inventory.
+
+The older archive's sealed PoH receipt binds its inode and digest. Build the
+retained bucket index in memory from its short headers, then seek to the
+6,809-position overlap. The comparison preserves skipped positions, block
+and transaction metadata, account payloads, write phases, transaction
+association, and each account's own wire and raw write order. The two
+validator-local raw cursors must each remain contiguous. Across different
+accounts, write interleaving within a slot may differ. The result is private
+overlap evidence for assembling the recovered segment.
+
 ## Epoch 288 retained-stream overlap
 
 Run `horizon266-overlap-compare compare-288-retained-overlap TAIL.jet` with
