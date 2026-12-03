@@ -536,7 +536,7 @@ def stage_repriced(original, check_only):
          "different retained epoch 166 stage or predecessor")
     for name in (UNIT, plan["guard_service"], plan["guard_timer"]):
         row = unit_state(name)
-        need(row["ActiveState"] == "inactive" and not row["Job"] and not row["ControlGroup"]
+        need(row["ActiveState"] == "inactive" and not row["Job"] and not row.get("ControlGroup")
              and row.get("MainPID", "0") in ("", "0") and row.get("ControlPID", "0") in ("", "0"),
              "epoch 166 successor unit is occupied: " + name)
     need(not any((state / name).exists() for name in (
