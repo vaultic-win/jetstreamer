@@ -16,6 +16,11 @@ assembly, adopt167_169, publisher172 = prior.assembly, prior.adopt167_169, prior
 native_assignments = prior.native_assignments
 
 
+def publisher146():
+    import publication146
+    return publication146.sample(datetime.now(timezone.utc))
+
+
 def publisher170():
     return publication170.sample(datetime.now(timezone.utc))
 

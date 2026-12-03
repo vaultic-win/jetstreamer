@@ -95,18 +95,18 @@ def native_document(config, *args, timeout=25):
     return json.loads(observed.stdout)
 
 
-def publisher(config, *, layout=False):
+def publisher(config, *, layout=False, epoch=146, length=route.ARCHIVE_SIZE, sha256=route.ARCHIVE_SHA):
     if layout:
         checked = native_document(config, "check-layout", timeout=90)
         uploader = SHARED.sealed_member(config["status_tool"], "jetstreamer-r2")
-        need(checked["archive"]["bytes"] == route.ARCHIVE_SIZE
-             and checked["archive"]["sha256"] == route.ARCHIVE_SHA
+        need(checked["archive"]["bytes"] == length
+             and checked["archive"]["sha256"] == sha256
              and checked["uploader_argv"][0] == str(uploader)
              and checked["memory_max"] == MEMORY and checked["additional_home"] == META
              and checked["publication_authorized"] is False, "different native archive layout")
     owner = native_document(config, "inspect-owner")
-    need(owner["operator"] == config["operator"] and owner["epoch"] == 146
-         and owner["owner"]["phase"] == "reserved", "the epoch 146 publisher is no longer reserved")
+    need(owner["operator"] == config["operator"] and owner["epoch"] == epoch
+         and owner["owner"]["phase"] == "reserved", f"the epoch {epoch} publisher is no longer reserved")
     return owner
 
 
@@ -145,18 +145,18 @@ def before_cutoff(timer, minimum):
     return due
 
 
-def prepare(source, reg, config):
+def prepare(source, reg, config, *, epoch=146, enrollment_route=route):
     parent, owner = SHARED.current()
     head = SHARED.latest_fleet()
     fleet = read(head)
-    epoch, = (row for row in fleet["epochs"] if row["epoch"] == 146)
-    need(epoch["inventory_state"] == "missing" and epoch["no_live_producer_claimed"],
-         "fleet no longer binds epoch 146 as missing with no live producer")
+    epoch_row, = (row for row in fleet["epochs"] if row["epoch"] == epoch)
+    need(epoch_row["inventory_state"] == "missing" and epoch_row["no_live_producer_claimed"],
+         f"fleet no longer binds epoch {epoch} as missing with no live producer")
     active = read(owner)
     inherited = read(active["ready"])
     version = int(re.fullmatch(r"FAILED166_CADENCE_V([0-9]+)_ACTIVE.json", Path(owner["path"]).name)[1]) + 1
-    price, prices = route.derive_provider(parent, config, source)
-    writer, writers = route.derive_writer(owner, config, source, price_parent=parent)
+    price, prices = enrollment_route.derive_provider(parent, config, source)
+    writer, writers = enrollment_route.derive_writer(owner, config, source, price_parent=parent)
     for destination, files in ((price, prices), (writer, writers)):
         for name, (body, _) in files.items():
             if name.endswith(".py"):
@@ -167,13 +167,15 @@ def prepare(source, reg, config):
     return binding, price, prices, writer, writers, version, active, inherited
 
 
-def checked_proposal(writer, version, staged, binding, config, inherited):
+def checked_proposal(writer, version, staged, binding, config, inherited, *, epoch=146):
     head = binding["fleet"]
     checked = proposal(writer, version, head)
+    route_key = f"publication{epoch}"
+    protected = {"publication167", "publication168", "publication172", "production147_profile"}
+    protected.update(key for key in ("publication146", "publication170") if key in inherited and key != route_key)
     need(checked["package"] == staged and checked["old_owner"] == binding["writer_parent"]
-         and checked["fleet"] == SHARED.latest_fleet() == head and checked["publication146"] == config
-         and all(checked[k] == inherited[k] for k in (
-             "publication167", "publication168", "publication172", "production147_profile"))
+         and checked["fleet"] == SHARED.latest_fleet() == head and checked[route_key] == config
+         and all(checked[k] == inherited[k] for k in protected)
          and checked["epoch170_assembly_observer"]["sha256"] ==
          inherited["epoch170_assembly_observer"]["sha256"], "handoff changed an existing enrollment")
     return checked
@@ -217,8 +219,15 @@ def qualify(work, v8_registration_sha=None, v9_registration_sha=None,
          and work.resolve() == work, "use a new epoch 146 fixture directory on the campaign filesystem")
     work.mkdir(mode=0o700)
     reg, config = registration(dict(path=str(path), sha256=digest))
-    source = revision()
-    binding, price, prices, writer, writers, version, active, inherited = prepare(source, reg, config)
+    return qualify_registered(work, reg, config, revision(), epoch=146, enrollment_route=route,
+                              check_publisher=publisher)
+
+
+def qualify_registered(work, reg, config, source, *, epoch, enrollment_route, check_publisher):
+    binding, price, prices, writer, writers, version, active, inherited = prepare(
+        source, reg, config, epoch=epoch, enrollment_route=enrollment_route)
+    schema = f"horizon-epoch{epoch}-live-enrollment-qualification-v1"
+    incumbent_refusal = f"Error: active writer did not enroll this epoch {epoch} publisher"
     derivation = save(work / "CANDIDATE_SOURCES.json", binding)
     check_live(binding, active)
     need(not price.exists() and not writer.exists(), "candidate package path is occupied")
@@ -227,7 +236,7 @@ def qualify(work, v8_registration_sha=None, v9_registration_sha=None,
     timer = timer_for(dict(timer=fleet["sole_next_timer"], config=fleet["sole_next_observer"],
                            sixteenth162_recovery_clock=inherited.get("sixteenth162_recovery_clock")), head)
     before_cutoff(timer, 660)
-    owner = publisher(config, layout=True)
+    owner = check_publisher(config, layout=True)
     save(work / "PUBLISHER_OWNER.json", owner)
     subprocess.run(["/usr/bin/mount", "-t", "tmpfs", "-o", "size=192M,noswap,mode=0700",
                     "tmpfs", "/tmp"], check=True)
@@ -244,9 +253,9 @@ def qualify(work, v8_registration_sha=None, v9_registration_sha=None,
     refusal = save(work / "INCUMBENT_WRITER_REFUSAL.json",
                    dict(exit=refused.returncode, error=refused.stderr.strip(), provider=staged_price,
                         writer=binding["writer_parent"], fleet=head))
-    need(refused.returncode != 0 and not refused.stdout and refused.stderr.strip() == OLD_WRITER_REFUSAL,
+    need(refused.returncode != 0 and not refused.stdout and refused.stderr.strip() == incumbent_refusal,
          f"incumbent quote did not reach the enrollment gate: {refused.stderr.strip()}")
-    handoff = checked_proposal(writer, version, staged_writer, binding, config, inherited)
+    handoff = checked_proposal(writer, version, staged_writer, binding, config, inherited, epoch=epoch)
     handoff_pin = save(work / "ISOLATED_HANDOFF.json", handoff)
     before_cutoff(timer_for(handoff, head), CUTOVER_TIMEOUT + 130)
 
@@ -259,10 +268,10 @@ def qualify(work, v8_registration_sha=None, v9_registration_sha=None,
         document = json.loads(result.stdout)
         native_pin = save(work / "NATIVE_QUOTE.json", document)
         whole = document["whole_roster"]
-        allocation = whole["publication146_allocation"]
-        geometry = whole["publication146_geometry"]
+        allocation = whole[f"publication{epoch}_allocation"]
+        geometry = whole[f"publication{epoch}_geometry"]
         private_writer = immutable(writer.parent / f"FAILED166_CADENCE_V{version}_ACTIVE.json")
-        need(document["schema"] == "horizon-146-native-publication-quote-v1"
+        need(document["schema"] == f"horizon-{epoch}-native-publication-quote-v1"
              and document["provider"] == staged_price and whole["writer"] == private_writer
              and read(private_writer)["new"] == transfer["fixture_writer"] and whole["fleet"] == head
              and allocation["operator"] == config["operator"] and allocation["owner"] == owner["owner"]
@@ -280,11 +289,11 @@ def qualify(work, v8_registration_sha=None, v9_registration_sha=None,
     for family in (writer.parent, price.parent):
         subprocess.run(["/usr/bin/umount", "--recursive", str(family)], check=True)
     check_live(binding, active)
-    need(not price.exists() and not writer.exists() and publisher(config) == owner,
+    need(not price.exists() and not writer.exists() and check_publisher(config) == owner,
          "fixture changed the live publisher or shared package paths")
     document = read(cutover["after_cutover"])
     result = save(work / "QUALIFICATION.json", dict(
-        schema=SCHEMA, binding=binding, derivation=derivation, provider=staged_price,
+        schema=schema, binding=binding, derivation=derivation, provider=staged_price,
         writer=staged_writer, handoff=handoff_pin, incumbent_refusal=refusal, cutover=cutover,
         publisher=owner, fits=document["fits"], publisher_started=False, r2_mutations=False,
     ))

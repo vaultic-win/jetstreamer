@@ -10,8 +10,8 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from qualify146 import (
-    LOCK, OLD_WRITER_REFUSAL, SCHEMA, SHARED, before_cutoff, check_live, checked_proposal,
-    immutable, need, prepare, publisher, read, registration, revision, save, stage, timer_for,
+    LOCK, SHARED, before_cutoff, check_live, checked_proposal,
+    immutable, need, prepare, publisher, read, registration, revision, route, save, stage, timer_for,
 )
 
 
@@ -19,28 +19,36 @@ def issue(proof_pin):
     proof = read(proof_pin)
     source = revision(published=True)
     reg, config = registration(proof["binding"]["registration"])
-    binding, price, prices, writer, writers, version, active, inherited = prepare(source, reg, config)
+    return issue_registered(proof_pin, proof, reg, config, source, epoch=146, enrollment_route=route,
+                            check_publisher=publisher)
+
+
+def issue_registered(proof_pin, proof, reg, config, source, *, epoch, enrollment_route, check_publisher):
+    binding, price, prices, writer, writers, version, active, inherited = prepare(
+        source, reg, config, epoch=epoch, enrollment_route=enrollment_route)
+    schema = f"horizon-epoch{epoch}-live-enrollment-qualification-v1"
+    incumbent_refusal = f"Error: active writer did not enroll this epoch {epoch} publisher"
     cutover = proof["cutover"]
     refusal = read(proof["incumbent_refusal"])
     quote = read(cutover["after_cutover"])
     qualified = read(proof["handoff"])
-    need(proof["schema"] == SCHEMA and proof["binding"] == binding and read(proof["derivation"]) == binding
+    need(proof["schema"] == schema and proof["binding"] == binding and read(proof["derivation"]) == binding
          and proof["fits"] is True and quote["fits"] is True
          and quote["provider"] == proof["provider"] and quote["whole_roster"]["fleet"] == binding["fleet"]
-         and qualified["publication146"] == config and qualified["package"] == proof["writer"]
-         and refusal["exit"] != 0 and refusal["error"] == OLD_WRITER_REFUSAL
+         and qualified[f"publication{epoch}"] == config and qualified["package"] == proof["writer"]
+         and refusal["exit"] != 0 and refusal["error"] == incumbent_refusal
          and refusal["writer"] == binding["writer_parent"] and refusal["provider"] == proof["provider"]
          and refusal["fleet"] == binding["fleet"] and cutover["exact_cli_exit"] == 0
          and cutover["source_writer"] == active["new"] and cutover["fixture_lock_transferred"] is True
          and cutover["production_lock_transferred"] is False and proof["publisher_started"] is False
-         and proof["r2_mutations"] is False, "different or unfit isolated epoch 146 qualification")
+         and proof["r2_mutations"] is False, f"different or unfit isolated epoch {epoch} qualification")
     check_live(binding, active)
-    need(not price.exists() and publisher(config, layout=True) == proof["publisher"],
+    need(not price.exists() and check_publisher(config, layout=True) == proof["publisher"],
          "publisher condition or issued provider changed after qualification")
     before_cutoff(timer_for(qualified, binding["fleet"]), 260)
     work = Path(tempfile.mkdtemp(prefix="issue-", dir=Path(proof_pin["path"]).parent))
     staged_writer = stage(work / "writer", writer, Path(inherited["package"]["path"]).parent, writers)
-    handoff = checked_proposal(writer, version, staged_writer, binding, config, inherited)
+    handoff = checked_proposal(writer, version, staged_writer, binding, config, inherited, epoch=epoch)
     check_live(binding, active)
     due = before_cutoff(timer_for(handoff, binding["fleet"]), 135)
     pending = save(work / "HANDOFF.json", handoff)

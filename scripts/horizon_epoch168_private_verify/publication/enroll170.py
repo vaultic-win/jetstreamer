@@ -154,8 +154,11 @@ def cadence_source(source, version):
             continue
 ''' + marker)
     marker = "        c.completed_deliveries = ready_delivery.reconcile("
-    source = once(source, marker, f'''        snapshot = store.inventory()
-        if {gate}:
+    if "            c, store, store.inventory(), refs, publishers," in source:
+        source = once(source, "            c, store, store.inventory(), refs, publishers,",
+                      "            c, store, snapshot, refs, publishers,")
+        source = once(source, marker, "        snapshot = store.inventory()\n" + marker)
+    source = once(source, marker, f'''        if {gate}:
             publishers = publication170.publishers(c.publication170, publishers)
             receipts[170] = publication170.RECEIPTS
             terminal_before170 = terminal
@@ -172,8 +175,7 @@ def cadence_source(source, version):
                     refs['170'] = one170['170']
                     snapshot = store.inventory()
 ''' + marker)
-    return once(source, "            c, store, store.inventory(), refs, publishers,",
-                "            c, store, snapshot, refs, publishers,")
+    return source
 
 
 def bound_assignment(source, symbol, value):
@@ -222,8 +224,8 @@ def derive_writer(owner, enrollment, revision, *, price_parent):
     for label, value in (("AUDIT_PROVIDER", price_parent), ("ORIGINAL_SEAL", parent["sha256"]),
                          ("OLD_OWNER", owner["sha256"])):
         cut = bound_assignment(cut, label, value)
-    marker = f"publication172=transition_v{successor}.publisher172(),"
-    cut = once(cut, marker, f"publication170=transition_v{successor}.publisher170(), " + marker)
+    marker = f"        publication172=transition_v{successor}.publisher172(),"
+    cut = once(cut, marker, f"        publication170=transition_v{successor}.publisher170(),\n" + marker)
     member(output, f"cutover{successor}.py", cut, mode)
     for name in ("full170_status.py", "cold170_status.py", "joint168_status.py"):
         body, mode = output[name]
