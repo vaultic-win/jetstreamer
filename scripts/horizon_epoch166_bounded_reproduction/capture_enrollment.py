@@ -15,7 +15,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from capture_enrollment_runtime import (
-    ACCOUNT, CAP, CONTROL, GUARD_RAM, INTENT, MIN_FLOOR, PRODUCER_RAM, RUN, RUNTIME, UNIT,
+    ACCOUNT, GUARD_RAM, INTENT, MIN_FLOOR, PRODUCER_RAM, RUN, RUNTIME, UNIT,
     amounts, check_population, document, generation, latest_fleet, native, need, observe, read, selected, stable,
 )
 
@@ -528,7 +528,8 @@ def quote(stage_name, operator=None, *, released=False, successor=None, bind_gua
                 capture_operator=operator, phase=stage_name, candidate=actor, protected_raw_floor_bytes=floor,
                 margin=result, fits=min(result.values()) >= 0, resource_credit_bytes=0,
                 replay_launch_authorized=False, recorded_unix_seconds=now, expires_unix_seconds=now + valid_seconds,
-                bookings={"166": dict(run=str(route.RUN), cap_bytes=CAP, remaining_bytes=CAP, control_bytes=CONTROL)},
+                bookings={"166": dict(run=str(route.RUN), cap_bytes=route.CAP, remaining_bytes=route.CAP,
+                                      control_bytes=route.CONTROL)},
                 **{account: dict(evidence=evidence, charge=charge, donor=whole["donor"],
                                  retained_170_replay=retained, additional_ram=charge["ram"] - precharged_ram,
                                  donor_transfer=False, native_162_compute_remains_charged=True)},

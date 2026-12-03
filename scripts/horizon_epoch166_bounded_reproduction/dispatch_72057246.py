@@ -22,8 +22,8 @@ priors = ("horizon-control-thirtyseventh-live-turnover-20261203-v2.service",
           "horizon-control-147-seventh-after-verified-prefix-20261203-v3.service",
           "horizon-control-archive146-v26-after-replay-20261203-v4.service",
           "horizon-control-archive170-v4-after-corrected-146-20261203-v4.service")
-build = "horizon-control-native-stage-next-checkpoint-72057246-20261203-v1.service"
-seal = AFTER_72050466.state / "owner-tools-v1/deployment-seal-receipt.json"
+build = "horizon-control-native-stage-next-checkpoint-72057246-236g-20261203-v1.service"
+seal = AFTER_72050466.state / AFTER_72050466.owner_tools / "deployment-seal-receipt.json"
 python = [sys.executable, "-IB"]
 lock = "/run/horizon-epoch171-to136-g1.operation.lock"
 deadline = time.monotonic() + 5400
@@ -101,7 +101,7 @@ digest = reference(seal)["sha256"]
 operator(AFTER_72050466, digest)
 flags = ["--after-72050466", "--owner-seal-sha256", digest]
 handoff = [*python, str(source / "next166_handoff.py"), *flags]
-inert_lock = AFTER_72050466.state / "enrollment-fixture-v2.lock"
+inert_lock = AFTER_72050466.state / "enrollment-fixture-236g-v1.lock"
 with os.fdopen(os.open(inert_lock, os.O_RDONLY | os.O_NOFOLLOW | os.O_CREAT | os.O_CLOEXEC, 0o600), "rb") as file:
     info = os.fstat(file.fileno())
     need(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1,

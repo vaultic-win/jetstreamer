@@ -39,6 +39,14 @@ class Checkpoint:
     date: str = "20261202"
 
     @property
+    def owner_tools(self):
+        return "owner-tools-236g-v1" if self.boot == 72_050_466 else "owner-tools-v1"
+
+    @property
+    def admission_inputs(self):
+        return "ADMISSION_INPUTS_236G.json" if self.boot == 72_050_466 else "ADMISSION_INPUTS.json"
+
+    @property
     def state(self):
         return prior.RUNTIME / f"epoch166-from-{self.boot}-{self.date}-v1"
 
@@ -81,11 +89,11 @@ def operator(scope=FIRST, expected_seal=None):
     need(expected_seal is None or scope.owner_seal is None, "existing checkpoint operator seal is already pinned")
     digest = scope.owner_seal or expected_seal
     need(digest is not None and re.fullmatch(r"[0-9a-f]{64}", digest), "exact checkpoint owner seal is required")
-    seal, _ = prior.document(scope.state / "owner-tools-v1/deployment-seal-receipt.json", digest)
+    seal, _ = prior.document(scope.state / scope.owner_tools / "deployment-seal-receipt.json", digest)
     pin = prior.selected(seal, "horizon-epoch166-reproduction-admission")
     if scope in (AFTER_72029823, AFTER_72036831, AFTER_72043593, AFTER_72050466):
         evidence = prior.read(prior.selected(seal, "OWNER_BUILD.json"))
-        inputs, _ = prior.document(scope.state / "ADMISSION_INPUTS.json")
+        inputs, _ = prior.document(scope.state / scope.admission_inputs)
         need(evidence["schema"] == "horizon-166-successor-owner-build-v1" and evidence["inputs"] == inputs
              and evidence["launched"] is False and evidence["pid1"]["MESSAGE_ID"] == prior.SUCCESS
              and evidence["pid1"]["INVOCATION_ID"] == evidence["invocation"]
@@ -124,6 +132,8 @@ def runtime(pin, scope=FIRST):
         source = once(source, old, new)
     source = once(source, "OLD_UNITS = (", f"OLD_UNITS = (\n    {prior.UNIT!r},\n"
                   f"    {prior.GUARD!r},\n    {prior.TIMER!r},")
+    if scope == AFTER_72050466:
+        source = once(source, "CAP = 288 << 30", "CAP = 236 << 30")
     predecessors = CHECKPOINTS[:CHECKPOINTS.index(scope)]
     for predecessor in predecessors:
         guard = predecessor.unit.replace("-qualify-", "-guard-")

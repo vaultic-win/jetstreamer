@@ -131,7 +131,7 @@ if __name__ == "__main__":
     if slot == after_72050466.BOOT:
         scope = SCOPES[slot]
         state = RUNTIME / "epoch166-from-72050466-20261203-v1"
-        guard = RUNTIME / "epoch166-from-72050466-guard-20261203-v1/GUARD_QUALIFIED.json"
+        guard = RUNTIME / "epoch166-from-72050466-guard-20261203-236g-v1/GUARD_QUALIFIED.json"
         result = preflight(state=state, guard_path=guard, completed=scope.state / "BOOTSTRAP_RESTORED.json",
                            staging=scope.staging, source_reader=scope.pricing.checked_source,
                            unit_name=scope.pricing.UNIT)

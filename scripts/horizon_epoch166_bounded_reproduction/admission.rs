@@ -173,7 +173,7 @@ const GUARD: &str = "epoch166-from-72036831-guard-20261203-v1/GUARD_QUALIFIED.js
 #[cfg(all(epoch166_after_72043593, not(epoch166_after_72050466)))]
 const GUARD: &str = "epoch166-from-72043593-guard-20261203-v1/GUARD_QUALIFIED.json";
 #[cfg(epoch166_after_72050466)]
-const GUARD: &str = "epoch166-from-72050466-guard-20261203-v1/GUARD_QUALIFIED.json";
+const GUARD: &str = "epoch166-from-72050466-guard-20261203-236g-v1/GUARD_QUALIFIED.json";
 #[cfg(not(epoch166_capture_repair))]
 const GUARD_SHA: &str = "0dae43f20cdfe992fa26cc9141a3e395db7a68a82116a9c4e84577eb9d2fe5a5";
 #[cfg(epoch166_capture_repair)]
@@ -224,7 +224,15 @@ const V12_PACKAGE: &str =
 const V12_SEAL_SHA: &str = "6899ee7708ca74e9bf2a04cb932ce2fc75dff18e16866149b1dbeea3887496ac";
 const V12_UNIT: &str = "horizon-archive-status-cadence-after172-20261120-v1.service";
 const SEALER_SHA: &str = "e0d565f4450b25b527ffd4455a52e1861568548b826e86a6894a1ae127e811f3";
-const CAP: u64 = 288 << 30;
+const LEGACY_CAP: u64 = 288 << 30;
+#[cfg(not(epoch166_after_72050466))]
+const CAP: u64 = LEGACY_CAP;
+#[cfg(epoch166_after_72050466)]
+const CAP: u64 = 236 << 30;
+#[cfg(not(epoch166_after_72050466))]
+const LOG_PREPARED: &str = "OBSERVER_LOG_PREPARED.json";
+#[cfg(epoch166_after_72050466)]
+const LOG_PREPARED: &str = "OBSERVER_LOG_PREPARED_236G.json";
 const MIN_FLOOR: u64 = 8_297_502_499_408;
 #[cfg(all(epoch166_capture_repair, not(epoch166_next_checkpoint)))]
 const CAPTURE_ACCOUNT: &str = "epoch166_write_capture_accounting";
@@ -453,7 +461,7 @@ fn generation() -> Result<Value> {
     );
     #[cfg(all(epoch166_capture_repair, epoch166_capture_private_state))]
     let unit = private_state_unit(&r, &seal_ref, &unit, &guard_ref)?;
-    let log_ref = reference(&r.join("OBSERVER_LOG_PREPARED.json"), LOG_SHA);
+    let log_ref = reference(&r.join(LOG_PREPARED), LOG_SHA);
     let log = bound(&log_ref)?;
     let log_path = dir.join("producer.log");
     let m = log_path.symlink_metadata()?;
@@ -651,8 +659,8 @@ fn prestart_price(
             && n["replacements"].get("166").is_none()
             && book["root"] == LANE
             && book["run"] == json!(Path::new(LANE).join(PRIOR))
-            && num(book, "cap_bytes")? == CAP
-            && used.checked_add(remaining) == Some(CAP)
+            && num(book, "cap_bytes")? == LEGACY_CAP
+            && used.checked_add(remaining) == Some(LEGACY_CAP)
             && remaining > 0
             && book["measurement"] == "two complete stopped-tree walks"
             && donor["fleet"] == *fleet_ref
@@ -980,7 +988,7 @@ fn reprice_held(
     } else {
         physical.min(num(first, "physical_bytes")?)
     };
-    let remaining = CAP
+    let remaining = LEGACY_CAP
         .checked_sub(physical)
         .context("actual tree exceeds reservation")?;
     let extra = num(book, "physical_bytes")? - physical;
@@ -1423,8 +1431,8 @@ mod tests {
             "replay_launch_authorized":false,"resource_credit_bytes":0,
             "complete_cpu_quota_micros":64_000_000,"complete_memory_plus_reserve_bytes":810_658_050_048u64,
             "failed_cold166":{"terminal":"spent","reservation_ending_bytes":0},
-            "bookings":{"166":{"root":LANE,"run":Path::new(LANE).join(PRIOR),"cap_bytes":CAP,
-                "physical_bytes":CAP-2000,"remaining_bytes":2000,"measurement":"two complete stopped-tree walks"}},
+            "bookings":{"166":{"root":LANE,"run":Path::new(LANE).join(PRIOR),"cap_bytes":LEGACY_CAP,
+                "physical_bytes":LEGACY_CAP-2000,"remaining_bytes":2000,"measurement":"two complete stopped-tree walks"}},
             "epoch159_donor_cover":{"fleet":fleet_ref,"native_recorded_unix_seconds":100,"schema":"horizon-145-drained-159-donor-cover-v1",
                 "native_home_required":MIN_FLOOR+10_000,"remaining_home_bytes":4000},
             "full166_zero_remaining_native_HOME_bytes":MIN_FLOOR+4000,
@@ -1470,7 +1478,7 @@ mod tests {
         let mut held = prior.clone();
         reprice_held(&mut held, &n, &actor, &prior, &f, true).unwrap();
         assert_eq!(held["complete_required_HOME_bytes"], current);
-        actor["first_guard"] = json!({"physical_bytes":CAP-2100, "available_bytes":current+150});
+        actor["first_guard"] = json!({"physical_bytes":LEGACY_CAP-2100, "available_bytes":current+150});
         let mut guarded = prior.clone();
         reprice_held(&mut guarded, &n, &actor, &prior, &f, true).unwrap();
         assert_eq!(guarded["complete_required_HOME_bytes"], current + 100);
@@ -1589,7 +1597,7 @@ mod tests {
         let prior = prestart_price(&n, &r, &f, &e, 101, false).unwrap();
         n["population"] = json!({(UNIT):[[17,45]]});
         let mut actor = json!({"producer_pid":17,"start_ticks":45,"armed_floor":MIN_FLOOR+8000,
-            "first_guard":{"physical_bytes":CAP-2100,"available_bytes":MIN_FLOOR+14000}});
+            "first_guard":{"physical_bytes":LEGACY_CAP-2100,"available_bytes":MIN_FLOOR+14000}});
         let mut q = prior.clone();
         reprice_held(&mut q, &n, &actor, &prior, &f, false).unwrap();
         assert_eq!(q["bookings"]["166"]["remaining_bytes"], 2100);

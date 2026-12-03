@@ -55,9 +55,14 @@ const STAGING_DATE: &str = "20261202";
 #[cfg(epoch166_after_72016542)]
 const STAGING_DATE: &str = "20261203";
 
+#[cfg(not(epoch166_after_72050466))]
+const ADMISSION_INPUTS: &str = "ADMISSION_INPUTS.json";
+#[cfg(epoch166_after_72050466)]
+const ADMISSION_INPUTS: &str = "ADMISSION_INPUTS_236G.json";
+
 pub(super) fn generation(mut evidence: Value, guard: &Value) -> Result<Value> {
     let pin = reference(
-        &runtime().join("ADMISSION_INPUTS.json"),
+        &runtime().join(ADMISSION_INPUTS),
         env!("HORIZON166_NEXT_ADMISSION_INPUTS_SHA256"),
     );
     let prepared = bound(&pin)?;
@@ -87,6 +92,23 @@ pub(super) fn generation(mut evidence: Value, guard: &Value) -> Result<Value> {
             && guard["cases"]["exact"]["result"]["unit"] == UNIT,
         "different prepared successor admission scope"
     );
+    #[cfg(epoch166_after_72050466)]
+    {
+        let reprice = bound(&prepared["physical_cap_evidence"])?;
+        let template = bound(&guard["cases"]["exact"]["plan"])?;
+        ensure!(
+            prepared["physical_cap_evidence"] == guard["physical_cap_evidence"]
+                && reprice["schema"] == "horizon-epoch166-physical-cap-reprice-preview-v1"
+                && reprice["terminal"] == evidence["retry11_terminal"]
+                && reprice["proposed_worker_cap_bytes"] == CAP
+                && num(&reprice, "peak_sample_bytes")?
+                    .checked_add(num(&reprice, "margin_above_previous_peak")?) == Some(CAP)
+                && reprice["resource_credit_bytes"] == 0
+                && reprice["replay_authorized"] == false
+                && template["maximum_root_physical_bytes"] == CAP,
+            "different epoch 166 physical-cap evidence or guard template"
+        );
+    }
     let booking = bound(&bootstrap["booking"])?;
     ensure!(
         bootstrap["schema"] == "horizon-166-generation-bootstrap-restored-v1"
@@ -146,7 +168,7 @@ pub(super) fn check_predecessor(fleet: &Value) -> Result<()> {
     #[cfg(epoch166_after_72050466)]
     let old = &fleet["current_private166_from_72043593"];
     let prepared = bound(&reference(
-        &runtime().join("ADMISSION_INPUTS.json"),
+        &runtime().join(ADMISSION_INPUTS),
         env!("HORIZON166_NEXT_ADMISSION_INPUTS_SHA256"),
     ))?;
     let root = bound(&prepared["root"])?;

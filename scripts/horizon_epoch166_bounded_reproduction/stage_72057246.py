@@ -13,13 +13,14 @@ import time
 PRIVATE = Path("/home/sol/.jetstreamer-private")
 REPO = PRIVATE / "anza-166-native-to-72057246-20261203"
 WORKSPACE = Path(__file__).resolve().parents[2]
-SCRIPTS = REPO / "scripts/horizon_epoch166_bounded_reproduction"
-sys.path[:0] = [str(SCRIPTS), str(REPO / "scripts/horizon_epoch170_checkpoint_suffix")]
+SCRIPTS = Path(__file__).resolve().parent
+sys.path[:0] = [str(SCRIPTS), str(WORKSPACE / "scripts/horizon_epoch170_checkpoint_suffix")]
 
 import capture_enrollment as cap
 from following_prepare import git, need, read, reference, save, seal
 from mixed_assembly170_enrollment import cpu_headroom, native_limits
 from next166_bootstrap import SCOPES
+from next166_enrollment import AFTER_72050466
 from next166_preflight import preflight
 from next_checkpoint166_72050466_inputs import BOOT, END, PREVIEW, UNIT, checked_source
 
@@ -30,6 +31,18 @@ PLAN = {
 NATIVE_REVISION = "f924324efdcac55cbd1f9989d1ef51a5e77ccbcc"
 LOCK = Path("/run/horizon-epoch171-to136-g1.operation.lock")
 SUCCESS = "7ad2d189f7e94e70a38c781354912448"
+REPRICED_CAP = 236 << 30
+REPRICE_SUFFIX = "-236g-v1"
+PRIOR_BUILDS = {
+    "guard": ("guard-retry-v2/GUARD_BUILD.json", "def9032763d7b5ddcbabd37cc52861df346742c5c5914e722e0b229693e157f8"),
+    "owner": ("owner/OWNER_BUILD.json", "70774ceffea31e76f207035fb818c6e1888e17cdb1237728e2214309be5b4839"),
+}
+REPRICE_SHA = "3a016e9455f6d01c7cb92f5b2b18ca3d58c2280060403df348ebe4dbe0b25639"
+REPRICED_SOURCES = {
+    Path("scripts/horizon_epoch166_bounded_reproduction/admission.rs"),
+    Path("scripts/horizon_epoch166_bounded_reproduction/next_checkpoint.rs"),
+    Path("scripts/horizon_epoch166_guard_recovery_20261121_v1/incident_guard.rs"),
+}
 ROLE_CFG = {
     "gate": "epoch166_after_72050466",
     "guard": 'feature="epoch166-after-72050466"',
@@ -77,6 +90,87 @@ def require_published_operator():
     need(Path(__file__).read_bytes() == git(WORKSPACE, "show", f"{revision}:{relative}"),
          "unstaged epoch 166 operator source")
     return revision
+
+
+def repriced_plan(plan):
+    revision = require_published_operator()
+    state = Path(plan["root"])
+    old_build = Path(plan["roles"]["owner"]["output"]).parent
+    new_build = old_build.with_name(old_build.name + REPRICE_SUFFIX)
+    old_guard = Path(plan["guard_runtime"])
+    new_guard = old_guard.with_name(old_guard.name.removesuffix("-v1") + REPRICE_SUFFIX)
+    evidence = dict(path=str(state / "PHYSICAL_CAP_REPRICE_PREVIEW.json"), sha256=REPRICE_SHA)
+    preview = read(evidence)
+    before = read(preview["previous_guard"])
+    sample = read(preview["peak_sample"])
+    terminal = read(preview["terminal"])
+    fit = read(preview["private_enrollment"])
+    peak = preview["peak_sample_bytes"]
+    need(preview["schema"] == "horizon-epoch166-physical-cap-reprice-preview-v1"
+         and preview["proposed_worker_cap_bytes"] == REPRICED_CAP
+         and before["maximum_root_physical_bytes"] == 288 << 30
+         and sample["plan_sha256"] == preview["previous_guard"]["sha256"]
+         and sample["producer_invocation_id"] == before["invocation_id"] == terminal["owner"]["actor"]["invocation_id"]
+         and sample["trip_reason"] is None
+         and sample["root_physical_observation"]["conservative_physical_bytes"] == peak
+         and REPRICED_CAP - peak == preview["margin_above_previous_peak"] >= 32 << 30
+         and preview["unchanged_metadata_charge"] == 64 << 20
+         and preview["current_native_profile_unchanged"]
+         and not preview["replay_authorized"] and not preview["resource_credit_bytes"]
+         and not fit["production_started"], "different predecessor peak or physical-cap evidence")
+    roles = {}
+    changed = set()
+    for role, (member, digest) in PRIOR_BUILDS.items():
+        prior_ref = dict(path=str(old_build / member), sha256=digest)
+        prior = read(prior_ref)
+        previous = guard_retry_plan(plan)["roles"]["guard"] if role == "guard" else plan["roles"][role]
+        old_output = Path(previous["output"])
+        output = new_build / role
+        need(prior["commands"] == previous["commands"] and prior["source"] == NATIVE_REVISION
+             and prior["pid1"]["UNIT"] == previous["unit"] and prior["pid1"]["MESSAGE_ID"] == SUCCESS
+             and prior["pid1"]["INVOCATION_ID"] == prior["invocation"]
+             and prior["product"] == reference(prior["product"]["path"]),
+             "different qualified predecessor compiler for " + role)
+        paths = [Path(pin["path"]).relative_to(REPO) for pin in previous["sources"]]
+        pins = [reference(WORKSPACE / path) for path in paths]
+        for path, old, new in zip(paths, previous["sources"], pins, strict=True):
+            need(git(WORKSPACE, "show", f"{revision}:{path}") == Path(new["path"]).read_bytes(),
+                 "different published compiled input " + str(path))
+            if old["sha256"] != new["sha256"]:
+                changed.add(path)
+
+        def remap(token):
+            return token.replace(str(old_output) + "/", str(output) + "/").replace(str(REPO) + "/", str(WORKSPACE) + "/")
+
+        dynamic = dict(previous["required_fresh_digest_files"])
+        if role == "owner":
+            dynamic.update(
+                HORIZON166_CAPTURE_GUARD_SHA256=str(new_guard / "GUARD_QUALIFIED.json"),
+                HORIZON166_CAPTURE_LOG_SHA256=str(state / "OBSERVER_LOG_PREPARED_236G.json"),
+                HORIZON166_NEXT_ADMISSION_INPUTS_SHA256=str(state / AFTER_72050466.admission_inputs))
+        roles[role] = dict(
+            previous, sources=pins, output=str(output),
+            unit=previous["unit"][:-len("-v2.service" if role == "guard" else "-v1.service")] + REPRICE_SUFFIX + ".service",
+            commands=[[remap(arg) for arg in argv] for argv in previous["commands"]],
+            test_command=[remap(arg) for arg in previous["test_command"]],
+            required_fresh_digest_files=dynamic,
+            environment=dict(previous["environment"], TMPDIR=str(output / "tmp")),
+            qualified_compiler=prior_ref)
+    need(changed == REPRICED_SOURCES, "unexpected compiled source change for epoch 166 repricing")
+    fixtures = {}
+    for name, case in plan["guard_fixture_cases"].items():
+        path = new_build / "guard-qualification" / Path(case["path"]).name
+        argv = [str(new_guard / "tools/guard"), str(path), *case["argv"][2:]]
+        cap = REPRICED_CAP + (name == "over-cap")
+        fixtures[name] = dict(case, path=str(path), argv=argv,
+                              plan=dict(case["plan"], maximum_root_physical_bytes=cap))
+    legacy = new_build / "guard-qualification/STATIC_legacy-cap.json"
+    exact = fixtures["exact"]
+    fixtures["legacy-cap"] = dict(
+        exact, path=str(legacy), expected_exit=1, argv=[exact["argv"][0], str(legacy), *exact["argv"][2:]],
+        plan=dict(exact["plan"], maximum_root_physical_bytes=288 << 30))
+    return dict(plan, source=revision, roles=roles, guard_runtime=str(new_guard), guard_fixture_cases=fixtures,
+                physical_cap_evidence=evidence)
 
 
 def checked_restore(plan):
@@ -144,13 +238,16 @@ def compile_role(role, plan):
         dynamic = {key: reference(path) for key, path in entry["required_fresh_digest_files"].items()}
         booking = save(output / "NATIVE_FIT.json", dict(
             fleet=fleet, provider=pair[0], writer=pair[1], unit=unit, margin=margin, role=role,
-            plan=PLAN, dynamic=dynamic, concurrent_relink_ram=reserved, compilation_only=True))
+            plan=PLAN, dynamic=dynamic, concurrent_relink_ram=reserved, compilation_only=True,
+            physical_cap_evidence=plan.get("physical_cap_evidence"), compiled_revision=plan["source"]))
         properties = [
             "CPUQuota=100%", "CPUQuotaPeriodSec=100ms", "MemoryMax=2G", "MemorySwapMax=0",
             "RuntimeMaxSec=240", "TasksMax=96", "PrivateNetwork=yes", "NoNewPrivileges=yes",
             "ProtectSystem=strict", "ProtectHome=read-only", f"ReadWritePaths={output}",
         ]
         retry = ["--retry-guard"] if role == "guard" and plan.get("guard_retry") else []
+        if plan.get("physical_cap_evidence"):
+            retry = ["--reprice"]
         subprocess.run(["/usr/bin/systemd-run", "--quiet", "--service-type=exec", "--unit=" + unit,
                         *("--property=" + value for value in properties), "--", sys.executable, "-IB",
                         __file__, "child", role, booking["sha256"], *retry], check=True, timeout=35)
@@ -172,7 +269,7 @@ def compile_role(role, plan):
     event, = map(json.loads, raw.splitlines())
     need(completion["booking"] == booking and event["UNIT"] == unit and event["INVOCATION_ID"] == iid
          and completion["product"] == reference(output / entry["product"]), "different native build completion")
-    return dict(completion, source=NATIVE_REVISION, pid1=event, commands=entry["commands"],
+    return dict(completion, source=plan["source"], pid1=event, commands=entry["commands"],
                 worker=entry["worker"], replay_started=False)
 
 
@@ -234,10 +331,14 @@ def retained_gate(plan, source, signed, restored, names, tree):
     return root, deployment
 
 
-def child(role, digest, retry_guard):
+def child(role, digest, retry_guard, reprice):
     plan = read(PLAN)
     need(not retry_guard or role == "guard", "only the exact failed guard build may use the retry output")
-    entry = (guard_retry_plan(plan) if retry_guard else plan)["roles"][role]
+    if reprice:
+        plan = repriced_plan(plan)
+    elif retry_guard:
+        plan = guard_retry_plan(plan)
+    entry = plan["roles"][role]
     output = Path(entry["output"])
     booking = {"path": str(output / "NATIVE_FIT.json"), "sha256": digest}
     proof = read(booking)
@@ -245,6 +346,8 @@ def child(role, digest, retry_guard):
     group = Path("/sys/fs/cgroup/system.slice") / unit
     iid = os.environ["INVOCATION_ID"]
     need(proof["plan"] == PLAN and proof["role"] == role and proof["unit"] == unit
+         and proof["compiled_revision"] == plan["source"]
+         and proof["physical_cap_evidence"] == plan.get("physical_cap_evidence")
          and proof["compilation_only"] and min(proof["margin"].values()) >= 0
          and Path("/proc/self/cgroup").read_text().strip() == f"0::/system.slice/{unit}"
          and (group / "memory.max").read_text().strip() == str(2 << 30)
@@ -349,7 +452,8 @@ def qualify_guard(plan, root, deployment):
         cases[name] = dict(plan=pin, result=witness)
     return save(state / "GUARD_QUALIFIED.json", dict(
         schema="horizon-166-successor-guard-qualification-v1", build=build_ref, guard=guard, tools=tools,
-        inputs=deployment, root=root, cases=cases, production_started=False))
+        inputs=deployment, root=root, cases=cases, production_started=False,
+        physical_cap_evidence=plan.get("physical_cap_evidence")))
 
 
 def prepare_owner(plan, source, restored, root, deployment, tree, guard):
@@ -362,24 +466,89 @@ def prepare_owner(plan, source, restored, root, deployment, tree, guard):
          and namespace["bootstrap"] == restored and not namespace["replay_started"]
          and Path(namespace["unit"]["path"]).name == UNIT, "different native namespace qualification")
     log_path = tree / "producer.log"
-    with log_path.open("xb") as stream:
-        os.fsync(stream.fileno())
-    info = log_path.stat()
-    log = save(state / "OBSERVER_LOG_PREPARED.json", dict(
+    reprice = plan.get("physical_cap_evidence")
+    log_name = "OBSERVER_LOG_PREPARED.json"
+    admission_name = "ADMISSION_INPUTS.json"
+    tools_name = "owner-tools-v1"
+    plan_name = "owner-tools-plan.json"
+    if reprice:
+        old = read(dict(path=str(state / log_name),
+                        sha256="8b7669a0b0ab37dc95796a2050a14eda5bbe8ad9f09d16155d1bc9437f2b6368"))
+        info = log_path.lstat()
+        need(old["path"] == str(log_path) and old["successor_root"] == root
+             and (info.st_dev, info.st_ino, info.st_size) == (old["device"], old["inode"], 0)
+             and stat.S_ISREG(info.st_mode) and (info.st_uid, info.st_gid, info.st_nlink) == (0, 0, 1)
+             and stat.S_IMODE(info.st_mode) == 0o600 and old["initial_size"] == 0,
+             "retained producer append inode changed")
+        log_name = "OBSERVER_LOG_PREPARED_236G.json"
+        admission_name = AFTER_72050466.admission_inputs
+        tools_name = AFTER_72050466.owner_tools
+        plan_name = "owner-tools-236g-plan.json"
+    else:
+        with log_path.open("xb") as stream:
+            os.fsync(stream.fileno())
+        info = log_path.stat()
+    log = save(state / log_name, dict(
         schema="horizon-166-observer-log-prepared-v1", path=str(log_path), device=info.st_dev,
         inode=info.st_ino, initial_size=info.st_size, guard_qualification=guard, successor_root=root))
-    admission = save(state / "ADMISSION_INPUTS.json", dict(
+    admission = save(state / admission_name, dict(
         schema="horizon-166-successor-admission-inputs-v1", root=root, inputs=deployment, guard=guard,
-        namespace=ns, bootstrap=restored, append_log=log, unit=namespace["unit"], replay_launch_authorized=False))
+        namespace=ns, bootstrap=restored, append_log=log, unit=namespace["unit"], replay_launch_authorized=False,
+        physical_cap_evidence=reprice))
     owner = compile_role("owner", plan)
     build = save(Path(plan["roles"]["owner"]["output"]) / "OWNER_BUILD.json", dict(
-        owner, schema="horizon-166-successor-owner-build-v1", revision=NATIVE_REVISION, inputs=admission,
+        owner, schema="horizon-166-successor-owner-build-v1", revision=plan["source"], inputs=admission,
         config=owner["booking"], launched=False, sources=plan["roles"]["owner"]["sources"]))
-    destination = seal(state / "owner-tools-v1", {
+    destination = seal(state / tools_name, {
         "horizon-epoch166-reproduction-admission": (Path(owner["product"]["path"]), 0o555),
         "OWNER_BUILD.json": (Path(build["path"]), 0o444),
-    }, state / "owner-tools-plan.json")
+    }, state / plan_name)
+    if reprice:
+        binary = state / tools_name / "horizon-epoch166-reproduction-admission"
+        actual = json.loads(subprocess.check_output([binary, "scope"], text=True, timeout=20))
+        need(actual["successor_admission_inputs"] == admission and actual["guard_qualification"] == guard
+             and actual["append_log"] == log, "different native scope after repricing")
     return dict(owner=build, deployment=destination, guard=guard, namespace=ns, admission=admission)
+
+
+def stage_repriced(original, check_only):
+    plan = repriced_plan(original)
+    state = Path(plan["root"])
+    source, signed, restored, _ = checked_restore(plan)
+    old_admission = read(dict(path=str(state / "ADMISSION_INPUTS.json"),
+                              sha256="007f17a5dacbee0863bb9b4cbe378c5562274b0db13e166a00c93bc79d1dac8b"))
+    root = old_admission["root"]
+    tree = Path(read(root)["root"])
+    deployment = old_admission["inputs"]
+    root_data = read(root)
+    info = tree.lstat()
+    need(old_admission["bootstrap"] == restored and old_admission["replay_launch_authorized"] is False
+         and root_data["predecessor_terminal"] == signed["producer_terminal"]
+         and root_data["predecessor_terminal"] == read(plan["physical_cap_evidence"])["terminal"]
+         and root_data["input_deployment"] == deployment
+         and (root_data["device"], root_data["inode"]) == (info.st_dev, info.st_ino)
+         and tree == PRIVATE / "epoch166-independent-cold-20261120-v1/bounded-from-72050466-20261203-v1"
+         and read(deployment)["destination"] == str(state / "sealed") and not root_data["replay_started"],
+         "different retained epoch 166 stage or predecessor")
+    for name in (UNIT, plan["guard_service"], plan["guard_timer"]):
+        row = unit_state(name)
+        need(row["ActiveState"] == "inactive" and not row["Job"] and not row["ControlGroup"]
+             and row.get("MainPID", "0") in ("", "0") and row.get("ControlPID", "0") in ("", "0"),
+             "epoch 166 successor unit is occupied: " + name)
+    need(not any((state / name).exists() for name in (
+        "START_INTENT.json", "barrier/allow", "ACTUAL_GUARD_PLAN.json", "FIRST_GUARD.json",
+        "ACTUAL_ADMISSION_AND_PROTECTION.json", "FIRST_PROTECTED_WORKER.json",
+        AFTER_72050466.admission_inputs, AFTER_72050466.owner_tools)),
+        "epoch 166 replay or repriced stage already has an owner")
+    result = dict(root=root, deployment=deployment, source=plan["source"], predecessor=signed["producer_terminal"],
+                  physical_cap_evidence=plan["physical_cap_evidence"], replay_started=False)
+    if check_only:
+        return result
+    Path(plan["guard_runtime"]).mkdir(mode=0o700)
+    guard = qualify_guard(plan, root, deployment)
+    result["inputs"] = result.pop("deployment")
+    result.update(prepare_owner(plan, source, restored, root, deployment, tree, guard))
+    return result
 
 
 def main():
@@ -389,18 +558,24 @@ def main():
     sub.add_parser("stage")
     sub.add_parser("check-guard-retry")
     sub.add_parser("retry-guard")
+    sub.add_parser("check-repriced")
+    sub.add_parser("stage-repriced")
     native = sub.add_parser("child")
     native.add_argument("role", choices=ROLE_CFG)
     native.add_argument("booking_digest")
-    native.add_argument("--retry-guard", action="store_true")
+    variants = native.add_mutually_exclusive_group()
+    variants.add_argument("--retry-guard", action="store_true")
+    variants.add_argument("--reprice", action="store_true")
     args = parser.parse_args()
     need(os.geteuid() == 0 and __debug__, "use the exact epoch 166 campaign identity")
     os.umask(0o077)
     if args.action == "child":
-        child(args.role, args.booking_digest, args.retry_guard)
+        child(args.role, args.booking_digest, args.retry_guard, args.reprice)
         return
     plan = checked_plan()
-    if args.action == "check":
+    if args.action in ("check-repriced", "stage-repriced"):
+        result = stage_repriced(plan, args.action == "check-repriced")
+    elif args.action == "check":
         result = dict(source=NATIVE_REVISION, plan=PLAN, producer=UNIT, roles=list(plan["roles"]),
                       guard_cases=list(plan["guard_fixture_cases"]), staged=False)
     else:
