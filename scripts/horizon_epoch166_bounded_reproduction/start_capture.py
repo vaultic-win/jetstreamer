@@ -98,7 +98,7 @@ with Path("/run/horizon-epoch171-to136-g1.operation.lock").open("rb") as lock:
                 sample = route.read(pin)
                 stamp = sample["recorded_unix_seconds"]
                 if (sample["producer_invocation_id"] == iid and sample["trip_reason"] is None
-                        and 0 <= int(time.time()) - stamp <= 30):
+                        and 0 <= int(time.time()) - stamp <= 120):
                     candidates.append((stamp, sample["guard_invocation_id"], pin))
             for _, guard_iid, pin in sorted(candidates, key=lambda item: item[:2], reverse=True):
                 events = cmd("/usr/bin/journalctl", "--no-pager", "-o", "json", "_PID=1",
