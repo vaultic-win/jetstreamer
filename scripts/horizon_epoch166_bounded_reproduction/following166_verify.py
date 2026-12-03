@@ -70,6 +70,16 @@ def after_verified_prefix(independent):
                   "99124798d6746e10ad9d8188e7ec693485064eeb22b2b7842d12cf03b860c8ba")
 
 
+def after_72029823_prefix(independent):
+    from next166_enrollment import AFTER_72029823
+
+    need(independent, "the checkpoint after slot 72029823 requires the independent verifier")
+    return Prefix(verified_route(AFTER_72029823), AFTER_72029823.boot, AFTER_72029823.end,
+                  "horizon-control-166-72036831-prefix-independent-20261203-v1.service",
+                  independent, "--after-72029823",
+                  "23cd864cff84ca33c556e595f4a61c19afb85fdfad40e77d44317a0f1534d699")
+
+
 def qualified_reader():
     qualifier = read(READER)
     compiled = read(qualifier["source_build_evidence"][0])
@@ -283,17 +293,20 @@ if __name__ == "__main__":
     routes = parser.add_mutually_exclusive_group()
     routes.add_argument("--verified-checkpoint", action="store_true")
     routes.add_argument("--after-verified-checkpoint", action="store_true")
+    routes.add_argument("--after-72029823", action="store_true")
     parser.add_argument("--independent", action="store_true")
     parser.add_argument("mode", choices=("check", "launch", "scan", "accept"))
     parser.add_argument("attempt", type=Path, nargs="?")
     args = parser.parse_args()
     need(os.geteuid() == 0 and __debug__, "use the native verification owner")
-    need(not args.independent or args.verified_checkpoint or args.after_verified_checkpoint,
+    need(not args.independent or args.verified_checkpoint or args.after_verified_checkpoint or args.after_72029823,
          "independent verifier requires the bound checkpoint")
     os.umask(0o077)
     prefix = FOLLOWING_PREFIX
     if args.mode != "check":
-        if args.after_verified_checkpoint:
+        if args.after_72029823:
+            prefix = after_72029823_prefix(args.independent)
+        elif args.after_verified_checkpoint:
             prefix = after_verified_prefix(args.independent)
         elif args.verified_checkpoint:
             prefix = current_prefix(args.independent)
