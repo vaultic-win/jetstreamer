@@ -29,24 +29,25 @@ ATTEMPT_FILES = (
 EXPIRED = b'Error: Custom { kind: Other, error: "epoch 166 guard and capacity release expired" }\n'
 
 
-def retire(fleet_path, invocation, *, check_only, successor=False):
+def retire(fleet_path, invocation, *, check_only, successor=None):
     with Path("/run/horizon-epoch171-to136-g1.operation.lock").open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         head = capture.latest_fleet()
         need(head["path"] == str(fleet_path), "the retry fleet is not current")
         fleet = capture.read(head)
         need(fleet["all_active_status_reports_authenticated_readback"], "unauthenticated retirement fleet")
-        if successor:
-            from next166_enrollment import MEMBER, operator
+        if successor is not None:
+            from next166_enrollment import operator
             parents = capture.parents()
             provider, writer = parents
             ready = capture.read(capture.read(writer)["ready"])
-            member = capture.selected(provider, MEMBER)
-            writer_member = capture.selected(ready["package"], MEMBER)
-            need(ready["epoch166_successor_observer"] == writer_member
+            member = capture.selected(provider, successor.member)
+            writer_member = capture.selected(ready["package"], successor.member)
+            need(ready[successor.ready_key + "_observer"] == writer_member
                  and member["sha256"] == writer_member["sha256"], "different enrolled successor adapters")
             route = SimpleNamespace(**runpy.run_path(member["path"]))
-            need(route.OPERATOR == operator(), "different successor owner")
+            need((route.STATE, route.UNIT, route.OPERATOR) == (successor.state, successor.unit, operator(successor)),
+                 "different successor owner")
         else:
             route = legacy
             parents = capture.active_capture_pair()
@@ -57,7 +58,7 @@ def retire(fleet_path, invocation, *, check_only, successor=False):
         need(observed["phase"] == "drained" and observed["grant"] is None
              and observed["actor"]["invocation_id"] == invocation, "the exact unreleased drain is missing")
         if successor and (saved is None or saved["phase"] == "vacant"):
-            vacancy = saved or ready["epoch166_successor_initial_vacancy"]
+            vacancy = saved or ready[successor.ready_key + "_initial_vacancy"]
             need((saved is not None or ready["fleet"] == head)
                  and vacancy["phase"] == "vacant" and vacancy["actor"] is None
                  and vacancy["evidence"] == observed["evidence"]
@@ -135,9 +136,15 @@ if __name__ == "__main__":
     parser.add_argument("fleet", type=Path)
     parser.add_argument("invocation")
     parser.add_argument("--check-only", action="store_true")
-    parser.add_argument("--next-checkpoint", action="store_true")
+    routes = parser.add_mutually_exclusive_group()
+    routes.add_argument("--next-checkpoint", action="store_true")
+    routes.add_argument("--after-72022913", action="store_true")
     args = parser.parse_args()
     need(os.geteuid() == 0 and re.fullmatch(r"[0-9a-f]{32}", args.invocation), "use the exact capture owner")
     os.umask(0o077)
+    successor = None
+    if args.next_checkpoint or args.after_72022913:
+        from next166_enrollment import AFTER_VERIFIED, FIRST
+        successor = AFTER_VERIFIED if args.after_72022913 else FIRST
     print(json.dumps(retire(args.fleet, args.invocation, check_only=args.check_only,
-                            successor=args.next_checkpoint)), flush=True)
+                            successor=successor)), flush=True)

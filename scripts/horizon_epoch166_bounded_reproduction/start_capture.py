@@ -89,27 +89,36 @@ with Path("/run/horizon-epoch171-to136-g1.operation.lock").open("rb") as lock:
         "--property=MemorySwapMax=0","--property=TasksMax=64","--property=Restart=no",
         "--property=ProtectHome=read-only","--property=ProtectSystem=strict","--property=PrivateNetwork=yes",
         "--property=ReadWritePaths="+str(guard_receipts),"--",*guard_cmd,timeout=20)
-    until=time.monotonic()+35
-    published=None
-    while not published and time.monotonic()<until:
-        for sample_path in sorted(guard_receipts.glob("sample-*.json")):
-            pin=cap.stable(sample_path)[0]
-            s=route.read(pin)
-            guard_iid=s["guard_invocation_id"]
-            if s["producer_invocation_id"]!=iid or s["trip_reason"] is not None:
-                continue
-            events=cmd("/usr/bin/journalctl","--no-pager","-o","json","_PID=1",
-                "UNIT="+route.GUARD,"INVOCATION_ID="+guard_iid,
-                "MESSAGE_ID=7ad2d189f7e94e70a38c781354912448",timeout=10).splitlines()
-            if len(events)==1:
-                timer_state=route.manager(route.TIMER)
-                assert timer_state["ActiveState"]=="active" and timer_state["Triggers"]==route.GUARD
-                published=save(route.STATE/"FIRST_GUARD.json",dict(guard_invocation=guard_iid,receipt=pin,timer=timer_state))
-                break
-        if not published: time.sleep(.25)
-    assert published, "first native raw-floor guard did not complete"
-    print(json.dumps(dict(first_guard=published)),flush=True)
-    post=cap.quote("post-guard",native,**route_options)
+    def bind_guard():
+        deadline = time.monotonic() + 35
+        while time.monotonic() < deadline:
+            candidates = []
+            for sample_path in guard_receipts.glob("sample-*.json"):
+                pin = cap.stable(sample_path)[0]
+                sample = route.read(pin)
+                stamp = sample["recorded_unix_seconds"]
+                if (sample["producer_invocation_id"] == iid and sample["trip_reason"] is None
+                        and 0 <= int(time.time()) - stamp <= 30):
+                    candidates.append((stamp, sample["guard_invocation_id"], pin))
+            for _, guard_iid, pin in sorted(candidates, key=lambda item: item[:2], reverse=True):
+                events = cmd("/usr/bin/journalctl", "--no-pager", "-o", "json", "_PID=1",
+                             "UNIT="+route.GUARD, "INVOCATION_ID="+guard_iid,
+                             "MESSAGE_ID=7ad2d189f7e94e70a38c781354912448", timeout=10).splitlines()
+                if len(events) == 1:
+                    timer_state = route.manager(route.TIMER)
+                    assert timer_state["ActiveState"] == "active" and timer_state["Triggers"] == route.GUARD
+                    published = save(route.STATE / "FIRST_GUARD.json",
+                                     dict(guard_invocation=guard_iid, receipt=pin, timer=timer_state))
+                    print(json.dumps(dict(first_guard=published)), flush=True)
+                    return
+            time.sleep(.25)
+        raise RuntimeError("no recent successful native raw-floor guard for the held capture")
+
+    if args.after_72022913:
+        post = cap.quote("post-guard", native, bind_guard=bind_guard, **route_options)
+    else:
+        bind_guard()
+        post = cap.quote("post-guard", native, **route_options)
     assert post["fits"] and post["candidate"]["invocation_id"]==iid and post["fleet"]==fleet_ref
     assert post[route.ACCOUNT]["retained_170_replay"] == p[route.ACCOUNT]["retained_170_replay"]
     newest=cap.latest_fleet()

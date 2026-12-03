@@ -392,7 +392,9 @@ def stable_cpu_owners(caps, periodic):
     return {unit: value for unit, value in caps.items() if unit not in periodic}
 
 
-def quote(stage_name, operator=None, *, released=False, successor=None):
+def quote(stage_name, operator=None, *, released=False, successor=None, bind_guard=None):
+    need(bind_guard is None or successor is not None and stage_name == "post-guard",
+         "late guard binding is restricted to a held successor")
     import capture_enrollment_runtime as route
 
     if successor is not None:
@@ -441,7 +443,7 @@ def quote(stage_name, operator=None, *, released=False, successor=None):
                  and vacant and vacant["phase"] == "vacant" and vacant["unit"]["Id"] == producer
                  and vacant["evidence"] == evidence and not vacant["actor"],
                  "capture capacity and cadence have not jointly accepted the vacant route")
-        actor = route.native(stage_name, fleet_ref)
+        actor = route.native("held" if bind_guard else stage_name, fleet_ref)
     else:
         need(not released, "released retirement is only applicable to an enrolled capture")
     whole, disk = census(pair)
@@ -497,6 +499,14 @@ def quote(stage_name, operator=None, *, released=False, successor=None):
     if guard_cpu:
         need(actor and guard_cpu[1] == route.GUARD_CPU, "different capture guard CPU quota")
         cpu["guarded_and_prepared_micros"] -= guard_cpu[1]
+    if bind_guard is not None:
+        # Bind a recent periodic guard after the full roster scan. The actor was
+        # held and charged throughout the scan, and the native gate checks it again.
+        bind_guard()
+        guarded = route.native(stage_name, fleet_ref)
+        need(actor == {key: value for key, value in guarded.items() if key != "first_guard"},
+             "held capture changed before its guard was bound")
+        actor = guarded
     home, ram = sys_availability()
     if stage_name == "post-guard":
         home = min(home, actor["first_guard"]["available_bytes"])
