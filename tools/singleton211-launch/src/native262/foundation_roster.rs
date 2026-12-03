@@ -3214,6 +3214,11 @@ fn measure(
     let copy_230 = adjacent_230 || matches!(&quote, Some(Quote::SuccessorIntake230(_) | Quote::FollowingIntake230(_)));
     let verify_230 = matches!(&quote, Some(Quote::FollowingPoh230(_) | Quote::ClosedPoh230(_)));
     let next_266 = matches!(&quote, Some(Quote::NextIntake266(_) | Quote::SuccessorIntake266(_) | Quote::FollowingIntake266(_) | Quote::HourlyIntake266(..)));
+    let verify_227_route = match &quote {
+        Some(Quote::Verify227(_, route)) => *route,
+        _ => None,
+    };
+    let verify_227_cpus = verify_227_route.map_or(verification227::CPUS, |route| route.cpus);
     let selected = if census {
         BTreeSet::new()
     } else if let Some(candidate) = &private_141 {
@@ -3223,7 +3228,7 @@ fn measure(
         226 if matches!(&quote, Some(Quote::Holding226(..))) => holding226::CPUS,
         226 => "16-23",
         227 if matches!(&quote, Some(Quote::Checkpoint227(..))) => checkpoint227::CPUS,
-        227 if matches!(&quote, Some(Quote::Verify227(..))) => verification227::CPUS,
+        227 if matches!(&quote, Some(Quote::Verify227(..))) => verify_227_cpus,
         227 => split227::CPUS,
         229 => demotion229::CPUS,
         230 => match &quote {
@@ -3274,7 +3279,9 @@ fn measure(
     let private_exclusive = private_141.as_ref().map(interval141::Candidate::exclusive).transpose()?;
     let assembly_exclusive = units::parse_cpu_list(assembly226::EXCLUSIVE)?;
     let checkpoint_227_exclusive = units::parse_cpu_list(checkpoint227::EXCLUSIVE)?;
-    let verify_227_exclusive = units::parse_cpu_list(verification227::EXCLUSIVE)?;
+    let verify_227_exclusive = units::parse_cpu_list(
+        verify_227_route.map_or(verification227::EXCLUSIVE, |route| route.exclusive_cpus),
+    )?;
     let split_227_exclusive = units::parse_cpu_list(split227::EXCLUSIVE)?;
     let demotion_229_exclusive = units::parse_cpu_list(demotion229::EXCLUSIVE)?;
     let delivery_226_exclusive = units::parse_cpu_list(delivery226::EXCLUSIVE)?;
@@ -3318,7 +3325,7 @@ fn measure(
             &split_227_exclusive
         }
         Some(Quote::Verify227(..)) => {
-            replay296::verify_cpu_group(verification227::CPUS, &verify_227_exclusive)?;
+            replay296::verify_cpu_group(verify_227_cpus, &verify_227_exclusive)?;
             &verify_227_exclusive
         }
         Some(Quote::Assembly226(_) | Quote::Verify226(_)) => {
@@ -3516,8 +3523,13 @@ fn measure(
         );
     }
     if active_verifier_227.is_some() {
-        replay296::verify_cpu_group(verification227::CPUS, &verify_227_exclusive)?;
-        ensure!(exclusive.is_disjoint(&verify_227_exclusive), "epoch {epoch} overlaps epoch 227 verification physical cores");
+        let (cpus, siblings) = retained_verifier.map_or(
+            (verification227::CPUS, verification227::EXCLUSIVE),
+            |route| (route.cpus, route.exclusive_cpus),
+        );
+        let online = units::parse_cpu_list(siblings)?;
+        replay296::verify_cpu_group(cpus, &online)?;
+        ensure!(exclusive.is_disjoint(&online), "epoch {epoch} overlaps epoch 227 verification physical cores");
     }
     if active_restore_266.is_some() {
         ensure!(exclusive.is_disjoint(&units::parse_cpu_list("32-39,96-103")?),

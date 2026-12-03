@@ -20,6 +20,9 @@ pub(in super::super::super) struct Route {
     pub(in super::super::super) quote: &'static str,
     pub(in super::super::super) dispatch: &'static str,
     pub(in super::super::super) verify: &'static str,
+    pub(in super::super::super) cpus: &'static str,
+    pub(in super::super::super) exclusive_cpus: &'static str,
+    selected_cpus: &'static str,
     state: &'static str,
     image: &'static str,
     replay: &'static Scope,
@@ -38,6 +41,9 @@ pub(in super::super::super) const NEXT_VERIFICATION: Route = Route {
     quote: "epoch227_98111185_verification_quote",
     dispatch: "--verify227-98111185-event",
     verify: "--verify227-98111185-run",
+    cpus: CPUS,
+    exclusive_cpus: EXCLUSIVE,
+    selected_cpus: "18 19",
     state: if RETRY_PREPARATION_SHA.is_some() {
         "/var/lib/jetstreamer/horizon227-checkpoint-98111185-private-verification-v2"
     } else {
@@ -73,8 +79,11 @@ pub(in super::super::super) const FOLLOWING_VERIFICATION: Route = Route {
     quote: "epoch227_98118328_verification_quote",
     dispatch: "--verify227-98118328-event",
     verify: "--verify227-98118328-run",
+    cpus: "24-25",
+    exclusive_cpus: "24-25,88-89",
+    selected_cpus: "24 25",
     state: "/var/lib/jetstreamer/horizon227-checkpoint-98118328-private-verification-v1",
-    image: "/var/lib/jetstreamer/horizon227-98118328-verification-roster-v2/horizon-native262-foundation-roster",
+    image: "/var/lib/jetstreamer/horizon227-98118328-verification-roster-v3/horizon-native262-foundation-roster",
     replay: &FOLLOWING,
     replay_invocation: "f8987a38156a4d6d9401e47e88b8759c",
     launch_sha: "b4588c5995712d08ef1308e6582253c4cc7e9e1c26a0576770b9f995df2f4137",
@@ -400,7 +409,7 @@ fn checked_admission(route: &Route, reference: &Bound) -> Result<Value> {
             && admission["publication_authorized"] == false
             && fit["schema"] == route.schema
             && fit["capacity"]["fits"] == true
-            && fit["capacity"]["cpus"] == "18 19"
+            && fit["capacity"]["cpus"] == route.selected_cpus
             && fit["capacity"]["candidate_total_memory_bytes"] == RAM
             && fit["capacity"]["candidate_disk_bytes"] == DISK
             && scope["unit"] == route.unit
@@ -421,7 +430,7 @@ fn owner_for(route: &Route, n: &mut Native, admission: &Bound) -> Result<Auxilia
     let proc = PathBuf::from(format!("/proc/{pid}"));
     let command = [route.image, route.verify, &admission.sha256].join("\0") + "\0";
     ensure!(
-        owner["AllowedCPUs"] == CPUS
+        owner["AllowedCPUs"] == route.cpus
             && fs::read_link(proc.join("exe"))? == Path::new(route.image)
             && fs::read(proc.join("cmdline"))? == command.as_bytes()
             && process_ticks(pid)? == ticks,
@@ -488,7 +497,7 @@ pub(in super::super::super) fn dispatch(
             &format!("--unit={}", route.unit),
             "--property=MemoryMax=8G",
             "--property=MemorySwapMax=0",
-            "--property=AllowedCPUs=18-19",
+            &format!("--property=AllowedCPUs={}", route.cpus),
             "--property=KillMode=control-group",
             "--property=Restart=no",
             "--property=RuntimeMaxSec=9000",
