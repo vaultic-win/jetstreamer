@@ -9,6 +9,7 @@ publish = false
 [features]
 second-hourly = []
 third-hourly = []
+fourth-hourly = []
 
 [dependencies]
 anyhow = "1"

@@ -14,14 +14,24 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-#[cfg(not(any(feature = "second-hourly", feature = "third-hourly")))]
+#[cfg(not(any(
+    feature = "second-hourly",
+    feature = "third-hourly",
+    feature = "fourth-hourly"
+)))]
 #[path = "first_hourly.rs"]
 mod scope;
-#[cfg(all(feature = "second-hourly", not(feature = "third-hourly")))]
+#[cfg(all(
+    feature = "second-hourly",
+    not(any(feature = "third-hourly", feature = "fourth-hourly"))
+))]
 #[path = "second_hourly.rs"]
 mod scope;
-#[cfg(feature = "third-hourly")]
+#[cfg(all(feature = "third-hourly", not(feature = "fourth-hourly")))]
 #[path = "third_hourly.rs"]
+mod scope;
+#[cfg(feature = "fourth-hourly")]
+#[path = "fourth_hourly.rs"]
 mod scope;
 use scope::*;
 
@@ -393,11 +403,13 @@ fn manifest_path() -> PathBuf {
 }
 
 fn terminal_path(base: &Path) -> PathBuf {
-    base.join(if cfg!(feature = "third-hourly") {
-        "NATIVE_PREFIX_TERMINAL.json"
-    } else {
-        "PREFIX_TERMINAL.json"
-    })
+    base.join(
+        if cfg!(any(feature = "third-hourly", feature = "fourth-hourly")) {
+            "NATIVE_PREFIX_TERMINAL.json"
+        } else {
+            "PREFIX_TERMINAL.json"
+        },
+    )
 }
 
 fn terminal(repo: &Path, base: &Path, event: &Value) -> Result<Value> {
@@ -408,7 +420,9 @@ fn terminal(repo: &Path, base: &Path, event: &Value) -> Result<Value> {
         read_root_json(&path)?
     } else {
         let collected = base.join("PREFIX_TERMINAL.json");
-        let record = if cfg!(feature = "third-hourly") && collected.is_file() {
+        let record = if cfg!(any(feature = "third-hourly", feature = "fourth-hourly"))
+            && collected.is_file()
+        {
             let record = read_root_json(&collected)?;
             ensure!(
                 record["source"] == read_root_json(&base.join("SOURCE.json"))?
@@ -596,7 +610,9 @@ fn read_prefix(repo: &Path, base: &Path, event: &Value, verifier: &Value) -> Res
         .arg("-IB")
         .arg(repo.join(SUBDIR).join("successor_intake.py"))
         .arg("prefix-quote");
-    if cfg!(feature = "third-hourly") {
+    if cfg!(feature = "fourth-hourly") {
+        command.arg("--fifth-hourly");
+    } else if cfg!(feature = "third-hourly") {
         command.arg("--fourth-hourly");
     } else if cfg!(feature = "second-hourly") {
         command.arg("--third-hourly");
