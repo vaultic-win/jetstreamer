@@ -32,8 +32,10 @@ def packages(parents, pin, revision, scratch, expected=None):
     provider, owner = parents
     writer = read(read(owner)["ready"])["package"]
     for kind, derive, parent, copied in (
-        ("provider", enrollment.derive_provider, provider, provider),
-        ("writer", enrollment.derive_writer, owner, writer),
+        ("provider", enrollment.derive_retry_provider if launch.ADAPTER != enrollment.ADAPTER else enrollment.derive_provider,
+         provider, provider),
+        ("writer", enrollment.derive_retry_writer if launch.ADAPTER != enrollment.ADAPTER else enrollment.derive_writer,
+         owner, writer),
     ):
         destination, files = derive(parent, pin, revision)
         folder = scratch / kind
@@ -56,8 +58,8 @@ def proposal(owner, writer, head):
     ))
     need(ready["package"] == writer and ready["old_owner"] == owner and ready["fleet"] == head
          and head == launch.deployed.latest_fleet()
-         and ready["epoch169_short_repair_initial_vacancy"]["phase"] == "vacant"
-         and ready[enrollment.KEY] == launch.capture.selected(writer, enrollment.ADAPTER),
+         and ready[launch.KEY.removesuffix("_observer") + "_initial_vacancy"]["phase"] == "vacant"
+         and ready[launch.KEY] == launch.capture.selected(writer, launch.ADAPTER),
          "different prepared short repair handoff")
     return version, ready
 
@@ -74,7 +76,7 @@ def qualify(parents, pin, revision, scope):
     head = launch.deployed.latest_fleet()
     fit = launch.native_price(scope["sha256"], planned["provider"], parents[1], head)
     if not fit["fits"]:
-        receipt = save(enrollment.STATE / f"ENROLLMENT_REFUSED_{time.time_ns()}.json",
+        receipt = save(launch.STATE / f"ENROLLMENT_REFUSED_{time.time_ns()}.json",
                        dict(revision=revision, fleet=head, fit=fit, production_started=False))
         return dict(fits=False, receipt=receipt)
     _, ready = proposal(parents[1], planned["writer"], head)
@@ -88,7 +90,7 @@ def qualify(parents, pin, revision, scope):
     ))
     need(exercise["fixture_lock_transferred"] and not exercise["production_lock_transferred"]
          and exercise["exact_cli_exit"] == 0, "isolated short repair writer refused its handoff")
-    receipt = save(enrollment.STATE / f"ENROLLMENT_QUALIFIED_{time.time_ns()}.json",
+    receipt = save(launch.STATE / f"ENROLLMENT_QUALIFIED_{time.time_ns()}.json",
                    dict(revision=revision, parents=list(parents), operator=pin, scope=scope, fleet=head,
                         fit=fit, exercise=exercise, members={kind: signature(value) for kind, value in planned.items()},
                         production_started=False))
@@ -97,13 +99,13 @@ def qualify(parents, pin, revision, scope):
 
 def issue(parents, pin, revision, scope, proof):
     document = read(proof)
-    need(Path(proof["path"]).parent == enrollment.STATE and document["revision"] == revision
+    need(Path(proof["path"]).parent == launch.STATE and document["revision"] == revision
          and document["parents"] == list(parents) and document["operator"] == pin and document["scope"] == scope
          and document["fit"]["fits"] and document["exercise"]["fixture_lock_transferred"]
          and document["exercise"]["exact_cli_exit"] == 0 and not document["production_started"],
          "different issued short repair scope or rehearsal")
     head = launch.deployed.latest_fleet()
-    folder = enrollment.STATE / f"enrollment-{time.time_ns()}"
+    folder = launch.STATE / f"enrollment-{time.time_ns()}"
     folder.mkdir(mode=0o700)
     deployed = packages(parents, pin, revision, folder, document["members"])
     version, ready = proposal(parents[1], deployed["writer"], head)
@@ -113,6 +115,7 @@ def issue(parents, pin, revision, scope, proof):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--retry", action="store_true")
     modes = parser.add_subparsers(dest="mode", required=True)
     modes.add_parser("stage-scope")
     modes.add_parser("qualify")
@@ -122,9 +125,11 @@ def main():
     args = parser.parse_args()
     need(os.geteuid() == 0 and __debug__, "use the protected short repair operator")
     os.umask(0o077)
+    if args.retry:
+        launch.select_retry()
     revision = source_revision()
     native, raw, checked = launch.check()
-    scope_path = enrollment.STATE / "SCOPE.json"
+    scope_path = launch.STATE / "SCOPE.json"
     if args.mode == "stage-scope":
         answer = launch.bridge.install(scope_path, raw, 0o444)
         need(answer["sha256"] == native["scope_sha256"], "staged scope differs from the native repair")
