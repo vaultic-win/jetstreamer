@@ -6,8 +6,9 @@ import os
 import stat
 
 INTERVALS = (
-    (72_004_310, 72_010_490, "horizon-166-successor-append-log-v1"),
-    (72_010_490, 72_016_542, "horizon-166-observer-log-prepared-v1"),
+    (72_004_310, 72_010_490, "20261202", "horizon-166-successor-append-log-v1"),
+    (72_010_490, 72_016_542, "20261202", "horizon-166-observer-log-prepared-v1"),
+    (72_016_542, 72_022_913, "20261203", "horizon-166-observer-log-prepared-v1"),
 )
 
 
@@ -29,13 +30,13 @@ def stdout_binding(actor, log):
 
 def admitted_progress(fleet, sample, read_receipt, read_log, markers):
     """Return active slot evidence for this exact replay in an accepted fleet."""
-    running = [(owner, boot, last, schema) for boot, last, schema in INTERVALS
+    running = [(owner, boot, last, date, schema) for boot, last, date, schema in INTERVALS
                if (owner := fleet.get(f"current_private166_from_{boot}"))
                and owner.get("phase") == "running"]
     if len(running) != 1:
         return None
-    owner, boot, last, schema = running[0]
-    expected_unit = f"horizon-qualify-166-from-{boot}-20261202-v1.service"
+    owner, boot, last, date, schema = running[0]
+    expected_unit = f"horizon-qualify-166-from-{boot}-{date}-v1.service"
     try:
         actor = owner["actor"]
         unit = owner["unit"]

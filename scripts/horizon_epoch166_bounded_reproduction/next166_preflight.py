@@ -12,6 +12,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from next166_bootstrap import COMPLETED, SCOPES, STAGING
 import following166_capacity as following
+import next_checkpoint166_capacity as successor
 from next166_capacity import NEXT_UNIT, checked_source
 from capture_enrollment_runtime import RUNTIME, document, need, read, selected
 from following_prepare import git, save
@@ -125,7 +126,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bootstrap-slot", type=int, choices=SCOPES, default=72_004_310)
     slot = parser.parse_args().bootstrap_slot
-    if slot == following.BOOT:
+    if slot == successor.BOOT:
+        scope = SCOPES[slot]
+        state = RUNTIME / "epoch166-from-72016542-20261203-v1"
+        guard = RUNTIME / "epoch166-from-72016542-guard-20261203-v1/GUARD_QUALIFIED.json"
+        result = preflight(state=state, guard_path=guard, completed=scope.state / "BOOTSTRAP_RESTORED.json",
+                           staging=scope.staging, source_reader=successor.checked_source, unit_name=successor.UNIT)
+    elif slot == following.BOOT:
         scope = SCOPES[slot]
         state = RUNTIME / "epoch166-from-72010490-20261202-v1"
         guard = RUNTIME / "epoch166-from-72010490-guard-20261202-v1/GUARD_QUALIFIED.json"
