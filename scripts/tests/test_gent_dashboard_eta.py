@@ -26,6 +26,7 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.enterContext(patch.object(DASHBOARD, "VERIFY_227_STATE", self.root / "verify227"))
         self.enterContext(patch.object(DASHBOARD, "VERIFY_227_NEXT_STATE", self.root / "verify227-next"))
         self.enterContext(patch.object(DASHBOARD, "VERIFY_231_RETRY_TERMINAL", self.root / "missing-retry-terminal.json"))
+        self.enterContext(patch.object(DASHBOARD, "VERIFY_231_FOLLOWING_TERMINAL", self.root / "missing-following-terminal.json"))
         timestamp = "2026-11-30T15:17:11Z"
         self.sample = DASHBOARD.datetime.fromisoformat(timestamp)
         self.producer = {"Id": "producer.service", "InvocationID": "a" * 32, "MainPID": "101",
@@ -345,6 +346,19 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
             self.assertIn("20,000 of 40,000 bytes", RENDERER.lane_card(active, self.sample))
             with patch.object(DASHBOARD, "live_owner", return_value=None):
                 self.assertEqual(DASHBOARD.checkpoint_231_verification(None)["state"], "Stalled")
+
+    def test_epoch231_following_terminal_keeps_the_new_overlap_estimate(self):
+        terminal = self.seal("following.json", {
+            "schema": "foundation-epoch231-hourly-terminal-v1", "epoch": 231,
+            "guard_drained": True, "publication_authorized": False, "failure": None,
+            "private_output": {"terminal_checkpoint": {"slot": 99_826_585}},
+        })
+        with (patch.object(DASHBOARD, "VERIFY_231_FOLLOWING_TERMINAL", Path(terminal["path"])),
+              patch.object(DASHBOARD, "VERIFY_231_FOLLOWING_STATE", self.root / "following")):
+            row = DASHBOARD.checkpoint_231_verification(None)
+        self.assertEqual((row["slot"], row["overlap_positions"]), (99_826_585, 16_101))
+        self.assertFalse(row["executing_replay"])
+        self.assertGreater(RENDERER.lane_eta(row, self.sample)[0], self.sample)
 
     def test_epoch231_overlap_sums_two_current_cursors_and_refuses_a_replaced_process(self):
         process = self.root / "process231"

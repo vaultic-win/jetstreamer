@@ -48,6 +48,8 @@ VERIFY_231_STATE = Path("/var/lib/jetstreamer/horizon231-hourly-99819190-overlap
 VERIFY_231_TERMINAL = Path("/var/lib/jetstreamer/horizon231-hourly-99819190-runtime-v1/terminal.json")
 VERIFY_231_RETRY_TERMINAL = Path("/var/lib/jetstreamer/horizon231-hourly-99819190-runtime-v2/terminal.json")
 VERIFY_231_UNIT = "foundation-231-99819190-private-overlap-v1.service"
+VERIFY_231_FOLLOWING_TERMINAL = Path("/var/lib/jetstreamer/horizon231-hourly-99826585-runtime-v1/terminal.json")
+VERIFY_231_FOLLOWING_STATE = Path("/var/lib/jetstreamer/horizon231-hourly-99826585-overlap-production-v1")
 RETAINED_263_STATE = Path("/var/lib/jetstreamer/horizon263-retained-reader-recovery-v3")
 RETAINED_263_UNIT = "horizon-upload-263-retained-reader-v3.service"
 DELIVERY_271_STATE = Path("/var/lib/jetstreamer/horizon271-current-reader-delivery-v1")
@@ -1228,12 +1230,21 @@ def overlap_231_progress(launch, process, argv, archives):
 
 
 def checkpoint_231_verification(eta, replay_owner=None):
-    terminal_path = VERIFY_231_RETRY_TERMINAL if VERIFY_231_RETRY_TERMINAL.is_file() else VERIFY_231_TERMINAL
+    following = VERIFY_231_FOLLOWING_TERMINAL.is_file()
+    if following:
+        terminal_path = VERIFY_231_FOLLOWING_TERMINAL
+        state = VERIFY_231_FOLLOWING_STATE
+        replay_slot, positions = 99_826_585, 16_101
+        unit = "foundation-231-99826585-private-overlap-v1.service"
+    else:
+        terminal_path = VERIFY_231_RETRY_TERMINAL if VERIFY_231_RETRY_TERMINAL.is_file() else VERIFY_231_TERMINAL
+        state = VERIFY_231_STATE
+        replay_slot, positions = 99_819_190, 8_079
+        unit = VERIFY_231_UNIT
     if not terminal_path.is_file():
         return None
     raw = terminal_path.read_bytes()
     terminal = json.loads(raw)
-    replay_slot = 99_819_190
     if (terminal.get("schema") != "foundation-epoch231-hourly-terminal-v1"
             or terminal.get("epoch") != 231 or terminal.get("guard_drained") is not True
             or terminal.get("publication_authorized") is not False):
@@ -1256,23 +1267,24 @@ def checkpoint_231_verification(eta, replay_owner=None):
         return None
     work = "Archive overlap verification"
     pending = {"epoch": 231, "state": "Stalled", "work": work, "executing_replay": False, "slot": replay_slot,
-               "attention": "Awaiting the guarded overlap admission", "eta": eta, "overlap_positions": 8079}
-    launch_path = VERIFY_231_STATE / "launch.json"
+               "attention": "Awaiting the guarded overlap admission", "eta": eta, "overlap_positions": positions}
+    schema = f"foundation-epoch231-{replay_slot}-overlap"
+    launch_path = state / "launch.json"
     if not launch_path.is_file():
         return pending
     launch = read(launch_path)
-    if (launch.get("schema") != "foundation-epoch231-99819190-overlap-launch-v1"
-            or launch.get("publication_authorized") is not False or launch["owner"]["Id"] != VERIFY_231_UNIT):
+    if (launch.get("schema") != f"{schema}-launch-v1"
+            or launch.get("publication_authorized") is not False or launch["owner"]["Id"] != unit):
         return pending
     try:
         process = live_owner(launch)
     except FileNotFoundError:
         process = None
     if not process:
-        completion_path = VERIFY_231_STATE / "completion.json"
+        completion_path = state / "completion.json"
         completion = read(completion_path) if completion_path.is_file() else {}
-        if (completion.get("schema") == "foundation-epoch231-99819190-overlap-completion-v1"
-                and completion.get("compared_slots") == 8079
+        if (completion.get("schema") == f"{schema}-completion-v1"
+                and completion.get("compared_slots") == positions
                 and completion.get("invocation_id") == launch["owner"]["InvocationID"]
                 and completion.get("launch") == {"path": str(launch_path), "sha256": sha(launch_path.read_bytes())}):
             pending.update(work="Checkpoint handoff", attention="Awaiting the next bootstrap and replay admission")
@@ -1282,13 +1294,18 @@ def checkpoint_231_verification(eta, replay_owner=None):
     admission = bound(launch["admission"])
     quote = bound(admission["roster"])
     scope = quote["epoch231_overlap_quote"]
-    if (quote["schema"] != "foundation-epoch231-99819190-overlap-roster-v1"
-            or quote["capacity"]["fits"] is not True or scope["unit"] != VERIFY_231_UNIT
+    if (quote["schema"] != f"{schema}-roster-v1"
+            or quote["capacity"]["fits"] is not True or scope["unit"] != unit
             or scope["terminal"] != {"path": str(terminal_path), "sha256": sha(raw)}
-            or scope["positions"] != 8079 or scope["publication_authorized"] is not False):
+            or scope["positions"] != positions or scope["publication_authorized"] is not False):
         return pending
     source = bound(scope["source_qualification"])["result"]
-    archives = (source["archive"], terminal["private_output"]["archive"])
+    previous_archive = bound(source)["successor_archive"] if following else source["archive"]
+    archives = (previous_archive, terminal["private_output"]["archive"])
+    started = run_start(launch["owner"])
+    if started is not None:
+        pending.update(phase_started_at=started.isoformat(),
+                       phase_expected_seconds=1800 if following else 900)
     try:
         progress = overlap_231_progress(launch, process, scope["argv"], archives)
     except FileNotFoundError:
@@ -1299,7 +1316,7 @@ def checkpoint_231_verification(eta, replay_owner=None):
     row = verification_lane(231, work, replay_slot, done, total, advance or cpu_delta,
                             launch, datetime.now(UTC), eta)
     row.update(overlap_positions=scope["positions"], phase_started_at=row.get("started_at"),
-               phase_expected_seconds=900)
+               phase_expected_seconds=1800 if following else 900)
     if advance:
         row.update(verification_delta_unit="read_bytes", attention=f"Archive read cursors advanced {advance:,} bytes.")
     elif cpu_delta:
