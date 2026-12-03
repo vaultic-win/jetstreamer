@@ -5,7 +5,10 @@ from pathlib import Path
 import os
 import stat
 
-INTERVALS = ((72_004_310, 72_010_490), (72_010_490, 72_016_542))
+INTERVALS = (
+    (72_004_310, 72_010_490, "horizon-166-successor-append-log-v1"),
+    (72_010_490, 72_016_542, "horizon-166-observer-log-prepared-v1"),
+)
 
 
 def stdout_binding(actor, log):
@@ -26,12 +29,12 @@ def stdout_binding(actor, log):
 
 def admitted_progress(fleet, sample, read_receipt, read_log, markers):
     """Return active slot evidence for this exact replay in an accepted fleet."""
-    running = [(owner, boot, last) for boot, last in INTERVALS
+    running = [(owner, boot, last, schema) for boot, last, schema in INTERVALS
                if (owner := fleet.get(f"current_private166_from_{boot}"))
                and owner.get("phase") == "running"]
     if len(running) != 1:
         return None
-    owner, boot, last = running[0]
+    owner, boot, last, schema = running[0]
     expected_unit = f"horizon-qualify-166-from-{boot}-20261202-v1.service"
     try:
         actor = owner["actor"]
@@ -46,7 +49,7 @@ def admitted_progress(fleet, sample, read_receipt, read_log, markers):
             and post["candidate"] == actor and grant["start_intent"] == actor["start_intent"]
             and post["phase"] == "post-guard" and post["fits"] is True
             and owner["resource_credit_bytes"] == grant["resource_credit_bytes"] == 0
-            and log["schema"] == "horizon-166-successor-append-log-v1" and log["initial_size"] == 0
+            and log["schema"] == schema and log["initial_size"] == 0
             and log["successor_root"] == actor["root"] == owner["evidence"]["successor_root"]
             and log["guard_qualification"] == owner["evidence"]["guard_qualification"]
             and 0 < grant["recorded_unix_seconds"] < sample.timestamp()
