@@ -30,6 +30,7 @@ V11_REGISTRATION = SHARED.PRIVATE / "anza-146-v11-registration/REGISTRATION.json
 V12_REGISTRATION = SHARED.PRIVATE / "anza-146-v12-registration/REGISTRATION.json"
 V13_REGISTRATION = SHARED.PRIVATE / "anza-146-v13-registration/REGISTRATION.json"
 V14_REGISTRATION = SHARED.PRIVATE / "anza-146-v14-registration/REGISTRATION.json"
+V15_REGISTRATION = SHARED.PRIVATE / "anza-146-v15-registration/REGISTRATION.json"
 SCHEMA = "horizon-epoch146-live-enrollment-qualification-v1"
 OLD_WRITER_REFUSAL = "Error: active writer did not enroll this epoch 146 publisher"
 META = 16 << 20
@@ -55,7 +56,8 @@ def revision(*, published=False):
 def registration(expected=None):
     expected = expected or dict(path=str(REGISTRATION), sha256=REGISTRATION_SHA)
     path = Path(expected["path"])
-    paths = {REGISTRATION: 7, V8_REGISTRATION: 8, V9_REGISTRATION: 9, V10_REGISTRATION: 10, V11_REGISTRATION: 11, V12_REGISTRATION: 12, V13_REGISTRATION: 13, V14_REGISTRATION: 14}
+    paths = {REGISTRATION: 7, V8_REGISTRATION: 8, V9_REGISTRATION: 9, V10_REGISTRATION: 10, V11_REGISTRATION: 11, V12_REGISTRATION: 12, V13_REGISTRATION: 13,
+             V14_REGISTRATION: 14, V15_REGISTRATION: 15}
     need(path in paths and (path != REGISTRATION or expected["sha256"] == REGISTRATION_SHA),
          "unknown epoch 146 registration")
     pin = immutable(path)
@@ -182,7 +184,8 @@ def quote(config, provider, *, timeout=150):
 
 
 def qualify(work, v8_registration_sha=None, v9_registration_sha=None,
-            v10_registration_sha=None, v11_registration_sha=None, v12_registration_sha=None, v13_registration_sha=None, v14_registration_sha=None):
+            v10_registration_sha=None, v11_registration_sha=None, v12_registration_sha=None, v13_registration_sha=None,
+            v14_registration_sha=None, v15_registration_sha=None):
     fixture_limit()
     os.umask(0o077)
     choices = [(number, path, digest) for number, path, digest in (
@@ -192,6 +195,7 @@ def qualify(work, v8_registration_sha=None, v9_registration_sha=None,
         (12, V12_REGISTRATION, v12_registration_sha),
         (13, V13_REGISTRATION, v13_registration_sha),
         (14, V14_REGISTRATION, v14_registration_sha),
+        (15, V15_REGISTRATION, v15_registration_sha),
     ) if digest is not None]
     need(len(choices) <= 1, "select one epoch 146 registration")
     version, path, digest = choices[0] if choices else (7, REGISTRATION, REGISTRATION_SHA)
@@ -286,10 +290,11 @@ def main():
     releases.add_argument("--v12-registration-sha256")
     releases.add_argument("--v13-registration-sha256")
     releases.add_argument("--v14-registration-sha256")
+    releases.add_argument("--v15-registration-sha256")
     args = cli.parse_args()
     qualify(args.work, args.v8_registration_sha256, args.v9_registration_sha256,
             args.v10_registration_sha256, args.v11_registration_sha256, args.v12_registration_sha256,
-            args.v13_registration_sha256, args.v14_registration_sha256)
+            args.v13_registration_sha256, args.v14_registration_sha256, args.v15_registration_sha256)
 
 
 if __name__ == "__main__":

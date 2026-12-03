@@ -38,6 +38,29 @@ PRIVATE_ROOT = RUN / ".jetstreamer-private"
 SCRATCH = RUN.with_suffix(".scratch.ext4")
 MOUNT = Path("/run/horizon169_repair73231504_mount/scratch")
 IMAGE_BYTES = 44 << 30
+FEATURE = "epoch169-short-repair"
+
+
+def select_retry():
+    global STATE, TOOLS, TOOL, SEAL_SHA, UNIT, GUARD, TIMER, CLOSE, ADAPTER, KEY
+    global ALIAS, RUN, GOAL, PRIVATE_ROOT, SCRATCH, MOUNT, FEATURE
+    STATE = STATE.with_name("epoch169-repair-73231504-20261203-v2")
+    TOOLS = STATE / "guard-tools-v3"
+    TOOL = TOOLS / "epoch169-bridge-admission"
+    SEAL_SHA = "d5085596fb8b50b63e029737c1662cde85a6bae58c2115dccbf339c19461d42f"
+    UNIT = "horizon-qualify-169-repair-73231504-20261203-v2.service"
+    GUARD = UNIT.replace("-qualify-", "-guard-", 1)
+    TIMER = GUARD.removesuffix(".service") + ".timer"
+    CLOSE = "horizon-bridge-terminal-169-repair-73231504-20261203-v2.service"
+    ADAPTER = "repair169_retry_cadence.py"
+    KEY = "epoch169_short_repair_retry_observer"
+    ALIAS = Path("/run/horizon-169-repair-73231504-v2")
+    RUN = RUN.with_name("epoch169-repair-73231504-replay-20261203-v2")
+    GOAL = RUN / "v158"
+    PRIVATE_ROOT = RUN / ".jetstreamer-private"
+    SCRATCH = RUN.with_suffix(".scratch.ext4")
+    MOUNT = Path("/run/horizon169_repair73231504_v2_mount/scratch")
+    FEATURE = "epoch169-short-repair-retry"
 
 
 def exact_tools():
@@ -46,7 +69,7 @@ def exact_tools():
     guard, _ = stable(deployed.sealed_member(seal, "guard"), executable=True)
     build = read(stable(deployed.sealed_member(seal, "BUILD.json"))[0])
     need(admission["path"] == str(TOOL) and guard["path"] == str(TOOLS / "guard")
-         and build["feature"] == "epoch169-short-repair"
+         and build["feature"] == FEATURE
          and build["artifacts"] == {TOOL.name: admission["sha256"], "guard": guard["sha256"]},
          "short repair build does not bind both sealed binaries")
     git(REPO, "merge-base", "--is-ancestor", build["source"], "origin/account-updates")
@@ -270,11 +293,14 @@ def main():
     need(os.geteuid() == 0, "use the operator of the protected short repair state")
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--retry", action="store_true")
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--check", action="store_true")
     action.add_argument("--quote", action="store_true")
     action.add_argument("--launch", action="store_true")
     options = parser.parse_args()
+    if options.retry:
+        select_retry()
     if options.launch:
         run()
     elif options.quote:
