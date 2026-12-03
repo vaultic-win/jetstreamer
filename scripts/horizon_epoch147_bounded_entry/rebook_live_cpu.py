@@ -62,6 +62,12 @@ FIFTH_HOURLY = Replay(
     dict(path=str(FIFTH_ROOT / "HELD_OWNER.json"),
          sha256="ea783eab3dd789b2c2b5e1ea08652a54abc7a39efa22898ad3b010bdb86ea78c"),
 )
+SIXTH_ROOT = Path("/home/sol/.jetstreamer-private/epoch147-sixth-hourly-20261203-v1-control-v1")
+SIXTH_HOURLY = Replay(
+    SIXTH_ROOT, "horizon-qualify-147-sixth-hourly-20261203-v1.service", "754171f5b2534689b509c7cd00b90cdd",
+    dict(path=str(SIXTH_ROOT / "HELD_OWNER.json"),
+         sha256="9dad6aaa3418721aa31ad40e26a1b4cfc59e3bebcea34eef1ac10eaa9604898c"),
+)
 FIELDS = "Id,ActiveState,InvocationID,MainPID,ControlGroup,Job,CPUQuotaPerSecUSec,MemoryMax,MemorySwapMax"
 
 
@@ -109,7 +115,7 @@ def measured_headroom(replay):
     if replay != FIRST_HOURLY:
         # The other funded turnovers can start while this invocation runs.
         reserves.update(replay143=3_000_000, replay162=3_500_000)
-    if replay in (FOURTH_HOURLY, FIFTH_HOURLY):
+    if replay in (FOURTH_HOURLY, FIFTH_HOURLY, SIXTH_HOURLY):
         reserves["replay166_and_guard"] = 10_000_000
     need(idle >= sum(reserves.values()) + TARGET - BASELINE, "host CPU cannot fund all planned workers")
     return dict(source=journal, samples=samples, logical_cpus=cores, effective=effective,
@@ -188,6 +194,7 @@ def derive(parent, pin, head, replay):
             THIRD_HOURLY.unit: "unbooked third-hourly epoch 147 CPU quota",
             FOURTH_HOURLY.unit: "unbooked fourth-hourly epoch 147 CPU quota",
             FIFTH_HOURLY.unit: "unbooked epoch 147 CPU quota",
+            SIXTH_HOURLY.unit: "unbooked epoch 147 CPU quota",
         }[replay.unit]
         need(expected in old_quota and (replay == SECOND_HOURLY or "CPU_BOOKING" not in body),
              "different successor CPU enrollment")
@@ -256,6 +263,7 @@ if __name__ == "__main__":
     scope.add_argument("--third-hourly", action="store_const", dest="replay", const=THIRD_HOURLY)
     scope.add_argument("--fourth-hourly", action="store_const", dest="replay", const=FOURTH_HOURLY)
     scope.add_argument("--fifth-hourly", action="store_const", dest="replay", const=FIFTH_HOURLY)
+    scope.add_argument("--sixth-hourly", action="store_const", dest="replay", const=SIXTH_HOURLY)
     parser.set_defaults(replay=FIRST_HOURLY)
     args = parser.parse_args()
     replay = args.replay
