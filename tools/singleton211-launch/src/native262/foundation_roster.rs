@@ -45,6 +45,7 @@ mod vote_boundary;
 mod capitalization271;
 mod extraction271;
 mod poh230;
+mod overlap229;
 mod overlap231;
 mod window266_next;
 
@@ -2714,6 +2715,10 @@ fn measure(
     let active_overlap_231 = (old_overlap_231 || new_overlap_231)
         .then(|| overlap231::active(n, overlap_231_unit))
         .transpose()?;
+    let active_overlap_229 = before
+        .contains(overlap229::UNIT)
+        .then(|| overlap229::active(n))
+        .transpose()?;
     let extraction_271 = extraction271::active(n, before.contains(extraction271::UNIT))?;
     let auxiliary = [
         (extraction271::UNIT, extraction_271.as_ref().map(|(owner, _)| owner)),
@@ -2727,6 +2732,7 @@ fn measure(
         (holding288::stream::UNIT, active_stream_288.as_ref()),
         (assembly226::VERIFY_UNIT, active_verifier_226.as_ref()),
         (verify_227_unit, active_verifier_227.as_ref()),
+        (overlap229::UNIT, active_overlap_229.as_ref()),
         (overlap_231_unit, active_overlap_231.as_ref()),
         (restore266::UNIT, active_restore_266.as_ref()),
         (capture266::UNIT, active_capture_266.as_ref()),
@@ -3597,6 +3603,11 @@ fn measure(
         replay296::verify_cpu_group(overlap231::CPUS, &cores)?;
         ensure!(exclusive.is_disjoint(&cores), "epoch {epoch} overlaps epoch 231 comparison physical cores");
     }
+    if active_overlap_229.is_some() {
+        let cores = units::parse_cpu_list(overlap229::EXCLUSIVE)?;
+        replay296::verify_cpu_group(overlap229::CPUS, &cores)?;
+        ensure!(exclusive.is_disjoint(&cores), "epoch {epoch} overlaps epoch 229 comparison physical cores");
+    }
     if active_restore_266.is_some() {
         ensure!(exclusive.is_disjoint(&units::parse_cpu_list("32-39,96-103")?),
             "epoch {epoch} overlaps the epoch 266 checkpoint's physical cores");
@@ -4066,6 +4077,7 @@ fn measure(
     )?;
     let verification_226_disk = active_verifier_226.as_ref().map_or(0, |_| assembly226::RECEIPTS);
     let verification_227_disk = active_verifier_227.as_ref().map_or(0, |_| verify_227_disk);
+    let verification_229_disk = active_overlap_229.as_ref().map_or(0, |_| overlap229::DISK);
     let verification_231_disk = active_overlap_231.as_ref().map_or(0, |_| overlap231::DISK);
     let restore_266_disk = active_restore_266.as_ref().map_or(0, |_| restore266::RECEIPT_DISK);
     let overlap_266_disk = active_overlap_266.as_ref().map_or(0, |_| window266_next::OVERLAP_RECEIPTS);
@@ -4098,7 +4110,10 @@ fn measure(
                 )?,
                 capacity::add(
                     capacity::add(capacity::add(replay_disk, restore_266_disk)?, overlap_266_disk)?,
-                    capacity::add(capacity::add(holding_296_disk, interval_141_disk)?, verification_231_disk)?,
+                    capacity::add(
+                        capacity::add(holding_296_disk, interval_141_disk)?,
+                        capacity::add(verification_229_disk, verification_231_disk)?,
+                    )?,
                 )?,
             )?,
         )?,
@@ -4309,7 +4324,7 @@ fn measure(
         },
     )?;
     let available_memory = resources_before.1.min(resources_after.1);
-    let fit = json!({"guard_floor_bytes":disk_floor,"inherited_non_guard_disk_bytes":non_guard_disk,
+    let mut fit = json!({"guard_floor_bytes":disk_floor,"inherited_non_guard_disk_bytes":non_guard_disk,
         "active_delivery_226_disk_bytes":delivery_226_disk,
         "active_delivery_252_disk_bytes":delivery_252_disk,"active_delivery_261_disk_bytes":delivery_261_disk,
         "active_delivery_260_disk_bytes":delivery_260_disk,
@@ -4344,6 +4359,9 @@ fn measure(
         "memory_shortfall_bytes":hard.saturating_sub(resources_before.0).max(growth_memory.saturating_sub(available_memory)),
         "fits":required<=free && hard<=resources_before.0 && growth_memory<=available_memory,
         "cpus":cpus,"candidate_mount":mount,"delivery_booking":delivery_ref});
+    if verification_229_disk > 0 {
+        fit["active_verification_229_receipt_bytes"] = json!(verification_229_disk);
+    }
     let on_host_owners: BTreeMap<_, _> = recorded
         .into_iter()
         .map(|(unit, (owner, memory, ticks))| {
@@ -4522,6 +4540,9 @@ fn measure(
         "active_delivery_263_claim":active_deliveries.get(&263).map(|(claim, _, _, _)| claim),
         "active_replay_262_registration":live_replays.get(&262).map(|replay| &replay.reference),
         "active_replay_296_registration":live_replays.get(&296).map(|replay| &replay.reference)});
+    if let Some(overlap) = active_overlap_229 {
+        evidence["active_verification_229_launch"] = json!(overlap.launch);
+    }
     if let Some(replay) = live_replays.get(&227) {
         evidence["active_diagnostic_227_registration"] = json!(replay.reference);
     }
