@@ -24,6 +24,8 @@ def require_live_incumbent(source, ready):
         '    need(not old_process(old), "the failed writer must be drained before recovery")\n'
         '    still_old = False',
         '    still_old = old_process(old)\n'
+        '    need(not still_old, "the failed writer must be drained before recovery")',
+        '    still_old = old_process(old)\n'
         '    need(not still_old, "the failed writer must have drained for recovery")',
         '    still_old = old_process(old)\n'
         '    need(not still_old, "the failed writer must drain before recovery")',
