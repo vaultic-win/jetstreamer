@@ -60,6 +60,11 @@ FOLLOWING = Checkpoint(72_010_490, 72_016_542, "following166_runtime.py", "epoch
                        "99e0f420c35ab92294053566d8efb1c85a723006bf42b0c6fa9dffa9ec093707", "following")
 VERIFIED = Checkpoint(72_016_542, 72_022_913, "verified166_runtime.py", "epoch166_next_checkpoint_accounting",
                       "179571ea44cba5266493da9103e5d50f3f16423c1810046676212d64d008d146", "verified", "20261203")
+AFTER_VERIFIED = Checkpoint(72_022_913, 72_029_823, "after_verified166_runtime.py",
+                            "epoch166_after_72022913_accounting",
+                            "18d289078d26ff626b6ef5ede41df37779e7c94610a326a4a515a50e53de7b8a",
+                            "after_verified", "20261203")
+CHECKPOINTS = (FIRST, FOLLOWING, VERIFIED, AFTER_VERIFIED)
 
 
 def operator(scope=FIRST):
@@ -97,7 +102,7 @@ def runtime(pin, scope=FIRST):
         source = once(source, old, new)
     source = once(source, "OLD_UNITS = (", f"OLD_UNITS = (\n    {prior.UNIT!r},\n"
                   f"    {prior.GUARD!r},\n    {prior.TIMER!r},")
-    predecessors = (FIRST, FOLLOWING) if scope == VERIFIED else (FIRST,) if scope == FOLLOWING else ()
+    predecessors = CHECKPOINTS[:CHECKPOINTS.index(scope)]
     for predecessor in predecessors:
         guard = predecessor.unit.replace("-qualify-", "-guard-")
         timer = guard.removesuffix(".service") + ".timer"
@@ -121,6 +126,7 @@ def derive_provider(parent, pin, revision, scope=FIRST):
         FIRST: (capture.ADAPTER, "capture_before", "successor166_before"),
         FOLLOWING: (FIRST.member, "successor166_before", "following166_before"),
         VERIFIED: (FOLLOWING.member, "following166_before", "verified166_before"),
+        AFTER_VERIFIED: (VERIFIED.member, "verified166_before", "after_verified166_before"),
     }[scope]
     need(previous in original and scope.member not in original, "different checkpoint capacity parent")
     files = {name: (raw.replace(bytes(root), bytes(target)) if name.endswith(".py") else raw, mode)
@@ -140,7 +146,20 @@ def derive_provider(parent, pin, revision, scope=FIRST):
            f'    whole = {new}["account"](whole, {after})')
     extend("physical170_price.py", f'    {old}["physical"](auxiliaries, lanes)',
            f'    {new}["physical"](auxiliaries, lanes)')
-    if scope == VERIFIED:
+    if scope == AFTER_VERIFIED:
+        extend("successor_price.py", '        expected.add(verified_owner["unit"]["Id"])', f'''    after_verified166 = {new}
+    after_verified_owner = after_verified166["observe"]()
+    if after_verified166["live"](after_verified_owner):
+        need(not verified166["live"](verified_owner) and not following166["live"](next_owner166)
+             and not successor166["live"](owner166) and not capture["live"](capture_owner)
+             and after_verified_owner["unit"]["Id"] not in expected, "duplicate epoch 166 checkpoint")
+        expected.add(after_verified_owner["unit"]["Id"])''')
+        extend("after_stop.py", '        capture_units = {verified_owner["unit"]["Id"]}', f'''    after_verified166 = {new}
+    after_verified_owner = after_verified166["observe"]()
+    if after_verified166["live"](after_verified_owner):
+        core.need(not capture_units, "multiple epoch 166 checkpoints are running")
+        capture_units = {{after_verified_owner["unit"]["Id"]}}''')
+    elif scope == VERIFIED:
         extend("successor_price.py", '        expected.add(next_owner166["unit"]["Id"])', f'''    verified166 = {new}
     verified_owner = verified166["observe"]()
     if verified166["live"](verified_owner):
@@ -269,7 +288,23 @@ def derive_writer(owner, pin, revision, scope=FIRST):
         nonlocal cycle
         cycle = once(cycle, marker, marker + f"\n    if FAILED166_VERSION >= {successor}:\n" + extra)
 
-    if scope == VERIFIED:
+    if scope == AFTER_VERIFIED:
+        anchor = "    import verified166_runtime as verified166"
+        cycle = once(cycle, anchor, anchor + f"\nif FAILED166_VERSION >= {successor}:"
+                     "\n    import after_verified166_runtime as after_verified166")
+        add("            native_owners = dict(native_owners, verified166=c.verified166)", '''        c.after_verified166 = after_verified166.observe(head)
+        if after_verified166.live(c.after_verified166):
+            need(166 not in c.new_rows and not capture166.live(c.capture166) and not next166.live(c.next166)
+                 and not following166.live(c.following166) and not verified166.live(c.verified166)
+                 and not any(row["unit"]["Id"] == after_verified166.UNIT for row in native_owners.values()),
+                 "duplicate epoch 166 checkpoint")
+            native_owners = dict(native_owners, after_verified166=c.after_verified166)''')
+        add('             "private epoch 166 verified checkpoint changed during observation")',
+            '''        need(after_verified166.identity(c.after_verified166) == after_verified166.identity(after_verified166.observe(c.fleet_ref)),
+             "private epoch 166 checkpoint after 72022913 changed during observation")''')
+        add("        cap[verified166.FIELD] = c.verified166", "        cap[after_verified166.FIELD] = c.after_verified166")
+        add("        verified166.install(fleet, c.verified166)", "        after_verified166.install(fleet, c.after_verified166)")
+    elif scope == VERIFIED:
         anchor = "    import following166_runtime as following166"
         cycle = once(cycle, anchor, anchor + f"\nif FAILED166_VERSION >= {successor}:\n    import verified166_runtime as verified166")
         add("            native_owners = dict(native_owners, following166=c.following166)", '''        c.verified166 = verified166.observe(head)
@@ -353,7 +388,7 @@ def derive_writer(owner, pin, revision, scope=FIRST):
 
 
 def admission_inputs(pair, ready, head, fleet, pin, route):
-    scope = next((candidate for candidate in (FIRST, FOLLOWING, VERIFIED) if route.UNIT == candidate.unit), None)
+    scope = next((candidate for candidate in CHECKPOINTS if route.UNIT == candidate.unit), None)
     need(scope is not None, "unexpected epoch 166 admission route")
     provider, _ = pair
     writer_member = prior.selected(ready["package"], scope.member)

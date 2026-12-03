@@ -140,6 +140,7 @@ def main():
     routes = parser.add_mutually_exclusive_group()
     routes.add_argument("--following-checkpoint", action="store_true")
     routes.add_argument("--verified-checkpoint", action="store_true")
+    routes.add_argument("--after-72022913", action="store_true")
     commands = parser.add_subparsers(dest="mode", required=True)
     commands.add_parser("qualify")
     issue_parser = commands.add_parser("issue")
@@ -149,7 +150,8 @@ def main():
     need(os.geteuid() == 0 and __debug__, "use the bound checkpoint operator")
     os.umask(0o077)
     revision = source_revision()
-    scope = (next166.VERIFIED if args.verified_checkpoint else
+    scope = (next166.AFTER_VERIFIED if args.after_72022913 else
+             next166.VERIFIED if args.verified_checkpoint else
              next166.FOLLOWING if args.following_checkpoint else next166.FIRST)
     pin = next166.operator(scope)
     with LOCK.open("rb") as lock:

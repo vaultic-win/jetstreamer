@@ -20,12 +20,14 @@ routes.add_argument("--released-retry", action="store_true")
 routes.add_argument("--next-checkpoint", action="store_true")
 routes.add_argument("--following-checkpoint", action="store_true")
 routes.add_argument("--verified-checkpoint", action="store_true")
+routes.add_argument("--after-72022913", action="store_true")
 args = parser.parse_args()
 released = args.released_retry
-successor = args.next_checkpoint or args.following_checkpoint or args.verified_checkpoint
+successor = args.next_checkpoint or args.following_checkpoint or args.verified_checkpoint or args.after_72022913
 if successor:
-    from next166_enrollment import FIRST, FOLLOWING, VERIFIED, operator
-    scope = VERIFIED if args.verified_checkpoint else FOLLOWING if args.following_checkpoint else FIRST
+    from next166_enrollment import AFTER_VERIFIED, FIRST, FOLLOWING, VERIFIED, operator
+    scope = (AFTER_VERIFIED if args.after_72022913 else VERIFIED if args.verified_checkpoint else
+             FOLLOWING if args.following_checkpoint else FIRST)
     native = operator(scope)
     enrolled_pair = cap.parents
 elif released:
