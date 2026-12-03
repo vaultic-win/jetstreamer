@@ -442,6 +442,28 @@ const NINETEENTH: HourlyScope = HourlyScope {
     output_archive: "epoch-143-through-61898774.jet",
 };
 
+const TWENTIETH: HourlyScope = HourlyScope {
+    bootstrap_slot: NINETEENTH.terminal_slot,
+    terminal_slot: 61_906_103,
+    bootstrap_hash: NINETEENTH.terminal_hash,
+    terminal_hash: "7aBzXSJMi4VT9fEqNS1pgDC72yoJGidnZLFZU8CCaQ4S",
+    snapshot: "snapshot-61898774-3jXL6aoqMtZeG1DuDe6FLCjHrVDhJFmDqwWjZHsL4QCF.tar.zst",
+    snapshot_bytes: 3_477_456_358,
+    snapshot_generation: 1_634_786_681_657_202,
+    snapshot_crc32c: "M5e2Og==",
+    snapshot_md5: "HPU5Gkm+YheR6yT6X6v+MA==",
+    prefix_schema: "horizon-143-private-nineteenth-hourly-independent-acceptance-v1",
+    prefix_invocation: "8274fb939f2f440daf0df7b84400c1b4",
+    prefix_archive: "/home/sol/.jetstreamer-private/epoch143-nineteenth-hourly-20261203-v1/epoch-143-through-61898774.jet",
+    prefix_start: NINETEENTH.bootstrap_slot + 1,
+    run: "/home/sol/.jetstreamer-private/epoch143-twentieth-hourly-20261203-v1",
+    unit: "horizon-qualify-143-twentieth-hourly-20261203-v1.service",
+    plan_schema: "horizon-143-private-twentieth-hourly-native-plan-v1",
+    plan_argument: "--epoch143-twentieth-hourly-plan=",
+    digest_argument: "--epoch143-twentieth-hourly-plan-sha256=",
+    output_archive: "epoch-143-through-61906103.jet",
+};
+
 const NINETEENTH_BOOTSTRAP: (u64, &str, &str) = (
     NINETEENTH.bootstrap_slot,
     "Ei5XT7W5Cx6eJ3gWSB5XcUab8ZKhS7hMXUTCihceQEpn",
@@ -452,6 +474,24 @@ const NINETEENTH_TERMINAL: (u64, &str, &str) = (
     "8Nw4gMAxbqa1nvU5XTAFTBF8cBtp6eQUaPCTSiDDBk6j",
     "3AiKmwH1yPYst4T9fqdZGWKUYzs4ckn8DqVaivXC4QvT",
 );
+
+const TWENTIETH_TERMINAL: SignedEndpoint = (
+    TWENTIETH.terminal_slot,
+    "EjjvseQoFh4aVXfwTe7dkroXkwJuoZQExv5vP9idUWRT",
+    "3tMdExhVzjUjRS4nn7CJDPfBWgg8NA2kcYr9ivSaDfzm",
+);
+
+type SignedEndpoint = (u64, &'static str, &'static str);
+
+fn signed_endpoints(scope: &HourlyScope) -> Option<(SignedEndpoint, SignedEndpoint)> {
+    if scope.plan_schema == NINETEENTH.plan_schema {
+        Some((NINETEENTH_BOOTSTRAP, NINETEENTH_TERMINAL))
+    } else if scope.plan_schema == TWENTIETH.plan_schema {
+        Some((NINETEENTH_TERMINAL, TWENTIETH_TERMINAL))
+    } else {
+        None
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -513,6 +553,7 @@ pub(super) fn parse(args: &[String]) -> Result<(&'static HourlyScope, Evidence),
         &SEVENTEENTH,
         &EIGHTEENTH,
         &NINETEENTH,
+        &TWENTIETH,
     ]
     .into_iter()
     .find(|scope| root == scope.run)
@@ -668,8 +709,8 @@ fn validated_prefix(
             && verified.runtime.genesis_hash == compatibility::MAINNET_GENESIS_HASH,
         "independently reread epoch 143 prefix differs",
     )?;
-    if scope.plan_schema == NINETEENTH.plan_schema {
-        verify_signed_endpoint(&verified.terminal, NINETEENTH_BOOTSTRAP)?;
+    if let Some((bootstrap, _)) = signed_endpoints(scope) {
+        verify_signed_endpoint(&verified.terminal, bootstrap)?;
     }
     Ok(verified.terminal)
 }
@@ -793,15 +834,12 @@ pub(super) async fn run(
             && result.historical_worker_executable_sha256 == Some(sha(WORKER_SHA)?),
         "interrupted epoch 143 continuation or different native worker",
     )?;
-    if scope.plan_schema == NINETEENTH.plan_schema {
+    if let Some((_, terminal)) = signed_endpoints(scope) {
         let evidence = result
             .historical_evidence
             .as_ref()
             .ok_or("epoch 143 signed terminal has no native checkpoint evidence")?;
-        verify_signed_endpoint(
-            &segment_checkpoint_summary(&evidence.terminal),
-            NINETEENTH_TERMINAL,
-        )?;
+        verify_signed_endpoint(&segment_checkpoint_summary(&evidence.terminal), terminal)?;
     }
     publish_historical_segment_manifest(143, qualification, &output, &result)?;
     require_no_checksum(&output)?;
@@ -1346,5 +1384,34 @@ mod tests {
         different.bank_hash = bank_hash.into();
         different.last_blockhash = bank_hash.into();
         assert!(verify_signed_endpoint(&different, NINETEENTH_TERMINAL).is_err());
+    }
+
+    #[test]
+    fn twentieth_interval_binds_the_released_predecessor_and_signed_endpoint() {
+        let digest = "d".repeat(64);
+        let mut args = [
+            "143".to_string(),
+            TWENTIETH.run.into(),
+            "--verify".into(),
+            format!("{}{}", TWENTIETH.plan_argument, "/run/epoch143/plan.json"),
+            format!("{}{digest}", TWENTIETH.digest_argument),
+        ];
+        let (scope, _) = parse(&args).unwrap();
+        let plan = scope.qualification();
+        assert_eq!(plan.replay_start, 61_898_775);
+        assert_eq!(plan.end_inclusive, 61_906_103);
+        assert_eq!(scope.bootstrap_hash, NINETEENTH.terminal_hash);
+        assert_eq!(scope.snapshot_generation, 1_634_786_681_657_202);
+        assert_eq!(scope.prefix_invocation, "8274fb939f2f440daf0df7b84400c1b4");
+        assert_eq!(
+            Path::new(scope.prefix_archive),
+            Path::new(NINETEENTH.run).join(NINETEENTH.output_archive)
+        );
+        assert_eq!(
+            signed_endpoints(scope),
+            Some((NINETEENTH_TERMINAL, TWENTIETH_TERMINAL))
+        );
+        args[4] = format!("{}{digest}", NINETEENTH.digest_argument);
+        assert!(parse(&args).is_err());
     }
 }
