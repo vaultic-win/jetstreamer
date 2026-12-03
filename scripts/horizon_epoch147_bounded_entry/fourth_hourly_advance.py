@@ -90,8 +90,8 @@ def qualify(window=enrollment.FOURTH):
         fcntl.flock(lock, fcntl.LOCK_EX)
         args = ("/usr/bin/unshare", "--mount", "--net", "--fork", "--propagation", "private",
                 *PYTHON, str(Path(enrollment.__file__).resolve()), "rehearse")
-        if window is enrollment.FIFTH:
-            args += ("--fifth-hourly",)
+        if window is not enrollment.FOURTH:
+            args += (f"--{window.inputs.NAME}",)
         lines = subprocess.check_output(args, text=True, timeout=420).splitlines()
         proof = json.loads(lines[-1])
         need(proof["quote"]["fits"] and proof["fleet"] == current_fleet(),
@@ -118,7 +118,9 @@ def advance(proof_pin=None, window=enrollment.FOURTH):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--fifth-hourly", action="store_true")
+    hourly = parser.add_mutually_exclusive_group()
+    hourly.add_argument("--fifth-hourly", action="store_const", const=enrollment.FIFTH, dest="window")
+    hourly.add_argument("--sixth-hourly", action="store_const", const=enrollment.SIXTH, dest="window")
     parser.add_argument("proof_path", nargs="?")
     parser.add_argument("proof_sha", nargs="?")
     args = parser.parse_args()
@@ -126,5 +128,5 @@ if __name__ == "__main__":
          "run as the evidence owner with an optional exact qualification path and SHA-256")
     os.umask(0o077)
     proof_pin = dict(path=args.proof_path, sha256=args.proof_sha) if args.proof_path else None
-    window = enrollment.FIFTH if args.fifth_hourly else enrollment.FOURTH
+    window = args.window or enrollment.FOURTH
     print(json.dumps(advance(proof_pin, window), sort_keys=True), flush=True)

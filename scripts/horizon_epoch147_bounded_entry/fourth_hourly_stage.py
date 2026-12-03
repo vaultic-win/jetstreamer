@@ -63,6 +63,19 @@ def namespace(plan, route, control):
     return fixture_pin, report
 
 
+def guard_plan(route, control, profile):
+    held = route.read(route.ACTOR)
+    template = route.read(held["guard_plan"])
+    need(template["unit"] == route.UNIT and template["invocation_id"] == route.PREDECESSOR
+         and template["worker_root"] == str(route.PRIOR_RUN)
+         and template["receipt_directory"] == str(route.PRIOR_CONTROL / "guard-receipts")
+         and template["maximum_root_physical_bytes"] == profile["scratch_with_output_bytes"]
+         and profile["unit"] == route.NEXT_UNIT and profile["root"] == str(route.RUN),
+         "different predecessor guard or successor guard scope")
+    return dict(template, unit=route.NEXT_UNIT, invocation_id="a" * 32,
+                worker_root=str(route.RUN), receipt_directory=str(control / "guard-receipts"))
+
+
 def stage(route=inputs, profile=candidate.profile):
     revision = published_source(route)
     control = route.RUN.with_name(route.RUN.name + "-control-v1")
@@ -87,11 +100,7 @@ def stage(route=inputs, profile=candidate.profile):
                                fixture_sha256=fixture["sha256"], report=report)
     ns = shared.immutable(namespace_path, namespace_proof)
     profile_pin = shared.immutable(control / "PRODUCTION_PROFILE_V1.json", plan, exposed=True)
-    held = route.read(route.ACTOR)
-    template = route.read(held["guard_plan"])
-    static = dict(template, unit=route.NEXT_UNIT, invocation_id="a" * 32,
-                  worker_root=str(route.RUN), receipt_directory=str(control / "guard-receipts"))
-    guard = shared.immutable(control / "GUARD_STATIC_V1.json", static)
+    guard = shared.immutable(control / "GUARD_STATIC_V1.json", guard_plan(route, control, plan))
     validation = json.loads(shared.first.command(
         *map(str, shared.first.guard_command(Path(guard["path"]))), "--validate-plan-only"))
     need(validation["validated"] and validation["plan_sha256"] == guard["sha256"]
@@ -111,9 +120,22 @@ def fifth_profile():
     return candidate.profile_for_window(fifth, checkpoints, "horizon-147-fourth-hourly-independent-prefix-acceptance-v1")
 
 
+def sixth_profile():
+    import sixth_hourly_inputs as sixth
+
+    source = sixth.pin(sixth.BASE / "SOURCE.json",
+                       "5ff2ac82b26584a2fd882039f99978aba0b233893cfdda83629fef3b9ce025db")
+    need(sixth.exact_file(source["path"]) == source, "different sealed sixth-hourly source")
+    checkpoints = sixth.pin(sixth.BASE / "qualification-checkpoints.txt",
+                            "ea2ec30b965b125918d6594f4aa8e9549cc075abf954bc8b681d161dbdc3977f")
+    return candidate.profile_for_window(sixth, checkpoints, "horizon-147-fifth-hourly-independent-prefix-acceptance-v1")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--fifth-hourly", action="store_true")
+    window = parser.add_mutually_exclusive_group()
+    window.add_argument("--fifth-hourly", action="store_true")
+    window.add_argument("--sixth-hourly", action="store_true")
     args = parser.parse_args()
     need(os.geteuid() == 0 and __debug__, "use the exact replay evidence owner")
     os.umask(0o077)
@@ -123,6 +145,10 @@ if __name__ == "__main__":
             import fifth_hourly_inputs
 
             result = stage(fifth_hourly_inputs, fifth_profile)
+        elif args.sixth_hourly:
+            import sixth_hourly_inputs
+
+            result = stage(sixth_hourly_inputs, sixth_profile)
         else:
             result = stage()
         print(json.dumps(result, sort_keys=True), flush=True)
