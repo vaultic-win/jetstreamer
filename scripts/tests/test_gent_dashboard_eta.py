@@ -245,6 +245,17 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
             self.assertFalse(row["executing_replay"])
             self.assertIsNone(self.live_overlap(None, self.producer | {"InvocationID": "b" * 32}))
 
+            with patch.object(DASHBOARD, "overlap_cursor", return_value=None), \
+                    patch.object(DASHBOARD, "datetime", wraps=datetime) as clock:
+                clock.now.return_value = self.sample + timedelta(minutes=10)
+                row, = DASHBOARD.lane_rows(self.fleet, {}, self.sample, [])
+            self.assertEqual(row["work"], "Archive overlap verification")
+            self.assertIsNone(row["completed_bytes"])
+            html = RENDERER.lane_card(row, self.sample)
+            self.assertIn("Verification estimated within the admitted scope", html)
+            self.assertIn('class="state stalled">Stalled', html)
+            self.assertFalse(row["executing_replay"])
+
     def test_epoch231_overlap_requires_the_drained_terminal_and_exact_active_comparison(self):
         archive = {"identity": {"bytes": 20_000}}
         terminal = self.seal("terminal231.json", {

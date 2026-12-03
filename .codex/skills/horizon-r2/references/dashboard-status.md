@@ -175,6 +175,9 @@ from the same filesystem observation. Publish the document rendered from the ser
   Use current verification substage counters
   and credit completed checks even during a handoff with no live counter. Limit time-based
   estimates to less than completion within the measured or admitted scope.
+  Keep a verified live phase visible when its progress counter is temporarily unavailable.
+  Use its invocation-bound start and admitted scope to estimate progress. A missing counter
+  with no other evidence of recent advance gives the phase a Stalled badge.
   The shared renderer defaults to 90% replay and 10% verification. For ordinary archive
   delivery it gives equal provisional weight to the local archive byte check, local PoH
   and decode checks, authenticated R2 readback, and public playback. Use that fallback

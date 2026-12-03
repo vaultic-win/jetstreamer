@@ -967,22 +967,24 @@ def live_overlap(eta, replay_owner=None):
             continue
         archives = [quote["current_archive"], quote["previous_archive"]]
         first = overlap_cursor(process, archives)
-        if first is None:
-            continue
         done = first
-        for _ in range(3):
-            time.sleep(4)
-            done = overlap_cursor(process, archives)
-            if done != first:
-                break
-        if done is None or live_owner(launch) is None:
+        if first is not None:
+            for _ in range(3):
+                time.sleep(4)
+                done = overlap_cursor(process, archives)
+                if done != first:
+                    break
+        if live_owner(launch) != process:
             continue
         replayed = drain["native_terminal"]
         slot = bound(replayed)["last_slot"]
+        advance = max(0, done - first) if first is not None and done is not None else 0
         row = verification_lane(266, "Archive overlap verification", slot, done,
                                 sum(item["identity"]["bytes"] for item in archives),
-                                max(0, done - first), launch, datetime.now(UTC), eta)
+                                advance, launch, datetime.now(UTC), eta)
         row["overlap_positions"] = quote["slot_count"]
+        if started := row.get("started_at"):
+            row["phase_started_at"] = started
         return row
     return None
 
