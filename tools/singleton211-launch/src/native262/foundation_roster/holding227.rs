@@ -71,7 +71,7 @@ impl Route {
         ))
     }
 
-    pub fn source(&self) -> Result<Value> {
+    pub fn candidate(&self) -> Result<Value> {
         let preparation = Bound::new(PREPARATION.0, PREPARATION.1);
         let proof = preparation.sealed()?;
         ensure!(
@@ -94,29 +94,12 @@ impl Route {
         let superseding = binding(&candidate["superseding_verification"])?.sealed()?;
         let overlap = binding(&candidate["superseding_overlap"])?.sealed()?;
         let superseding_archive = binding(&superseding["archive"])?;
-        let (device, inode, bytes, uid, mode, links, mtime, mtime_ns, ctime, ctime_ns) =
-            identity(&archive.path)?;
-        let newer = identity(&superseding_archive.path)?;
         ensure!(
             candidate["custody_confirmed"] == false
                 && candidate["retirement_authorized"] == false
                 && archive.path == Self::source_path(self.last)
                 && hex(&archive.sha256, 64)
                 && superseding_archive.path == Self::source_path(self.successor)
-                && newer.0 == device
-                && newer.2 > bytes
-                && newer.3 == 0
-                && newer.4 == 0o100400
-                && (uid, mode, links) == (0, 0o100400, 1)
-                && candidate["identity"]["device"] == device
-                && candidate["identity"]["inode"] == inode
-                && candidate["identity"]["bytes"] == bytes
-                && candidate["identity"]["mtime_ns"]
-                    == json!(i128::from(mtime) * 1_000_000_000 + i128::from(mtime_ns))
-                && candidate["identity"]["ctime_ns"]
-                    == json!(i128::from(ctime) * 1_000_000_000 + i128::from(ctime_ns))
-                && candidate["identity"]["allocated_bytes"]
-                    == fs::metadata(&archive.path)?.blocks() * 512
                 && terminal["private_output"] == candidate["artifact"]
                 && terminal["exit_status"] == 0
                 && terminal["guard_drained"] == true
@@ -140,6 +123,53 @@ impl Route {
             "epoch 227 archive or superseding verification differs from the closed custody source"
         );
         Ok(candidate.clone())
+    }
+
+    pub fn retained_successor(&self, candidate: &Value) -> Result<()> {
+        let successor = binding(&candidate["superseding_verification"])?.sealed()?;
+        let archive = binding(&successor["archive"])?;
+        let launch = binding(&successor["launch"])?.sealed()?;
+        let admission = binding(&launch["admission"])?.sealed()?;
+        let roster = binding(&admission["roster"])?.sealed()?;
+        let quote = &roster[format!("epoch227_{}_verification_quote", self.successor)];
+        let (device, inode, length, uid, mode, _, mtime, mtime_ns, ctime, ctime_ns) =
+            identity(&archive.path)?;
+        ensure!(
+            quote["archive"] == json!(archive)
+                && archive.path == Self::source_path(self.successor)
+                && (uid, mode) == (0, 0o100400)
+                && device == num(&candidate["identity"], "device")?
+                && length > num(&candidate["identity"], "bytes")?
+                && quote["archive_identity"]
+                    == json!({
+                        "device":device,"inode":inode,"length":length,
+                        "mtime":mtime,"mtime_ns":mtime_ns,"ctime":ctime,"ctime_ns":ctime_ns,
+                    }),
+            "epoch 227 custody requires the exact newer retained archive"
+        );
+        Ok(())
+    }
+
+    pub fn source(&self) -> Result<Value> {
+        let candidate = self.candidate()?;
+        self.retained_successor(&candidate)?;
+        let archive = binding(&candidate["artifact"])?;
+        let (device, inode, bytes, uid, mode, links, mtime, mtime_ns, ctime, ctime_ns) =
+            identity(&archive.path)?;
+        ensure!(
+            (uid, mode, links) == (0, 0o100400, 1)
+                && candidate["identity"]["device"] == device
+                && candidate["identity"]["inode"] == inode
+                && candidate["identity"]["bytes"] == bytes
+                && candidate["identity"]["mtime_ns"]
+                    == json!(i128::from(mtime) * 1_000_000_000 + i128::from(mtime_ns))
+                && candidate["identity"]["ctime_ns"]
+                    == json!(i128::from(ctime) * 1_000_000_000 + i128::from(ctime_ns))
+                && candidate["identity"]["allocated_bytes"]
+                    == fs::metadata(&archive.path)?.blocks() * 512,
+            "epoch 227 custody source inode changed"
+        );
+        Ok(candidate)
     }
 
     pub(super) fn active(&self, n: &mut Native) -> Result<AuxiliaryOwner> {
@@ -220,4 +250,127 @@ impl Route {
 
 pub(super) fn by_flag(flag: &str) -> Option<&'static Route> {
     ROUTES.iter().find(|route| route.flag == flag)
+}
+
+pub(super) fn retired_archive(
+    last: u64,
+    archive: &Bound,
+    verified: &Bound,
+    historical_identity: &Value,
+) -> Result<()> {
+    let route = ROUTES
+        .iter()
+        .find(|route| route.last == last)
+        .context("no enrolled archive custody route for the missing epoch 227 checkpoint")?;
+    let candidate = route.candidate()?;
+    let root = Path::new("/var/lib/jetstreamer/horizon-foundation-closed-private-holding-v1");
+    let read_phase = |phase: &str| -> Result<Value> {
+        let path = root
+            .join("receipts")
+            .join(format!("archive227-{last}-retire-{phase}.json"));
+        Bound::new(&path, hash(&path)?).sealed()
+    };
+    let completed = read_phase("completion")?;
+    let intent = read_phase("intent")?;
+    let quarantine = read_phase("quarantine-verified")?;
+    let unlink = read_phase("unlink-intent")?;
+    let operation = &completed["operation"];
+    let source = &operation["source_identity"];
+    let expected = &candidate["identity"];
+    let custody_ref = binding(&operation["custody"])?;
+    let custody = custody_ref.sealed()?;
+    let park_ref = binding(&operation["park_launch"])?;
+    let park = park_ref.sealed()?;
+    let plan = binding(&park["plan"])?;
+    let restore = &custody["manifest"];
+    let quarantined = &quarantine["quarantine_stamp"];
+    let quarantine_path = root
+        .join("quarantine")
+        .join(format!("archive227-{last}-{}.blob", archive.sha256));
+    let key_ref = binding(&operation["park_key"])?;
+    let key = key_ref.sealed()?;
+    let original_absent = |path: &Path| {
+        fs::symlink_metadata(path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    };
+    ensure!(
+        candidate["artifact"] == json!(archive)
+            && candidate["verification"] == json!(verified)
+            && operation["schema"]
+                == "foundation-epoch227-retained-archive-retirement-operation-v1"
+            && operation["epoch"] == 227
+            && operation["last_slot"] == last
+            && operation["source"] == json!(archive.path)
+            && operation["sha256"] == archive.sha256
+            && operation["source_proof"] == json!(Bound::new(PREPARATION.0, PREPARATION.1))
+            && operation["quarantine"] == json!(quarantine_path)
+            && operation["canonical_archive"] == false
+            && source["device"] == expected["device"]
+            && source["inode"] == expected["inode"]
+            && source["length"] == expected["bytes"]
+            && source["mtime_ns"] == expected["mtime_ns"]
+            && source["ctime_ns"] == expected["ctime_ns"]
+            && source["uid"] == 0
+            && source["gid"] == 0
+            && source["mode"] == 0o400
+            && source["links"] == 1
+            && historical_identity["device"] == source["device"]
+            && historical_identity["inode"] == source["inode"]
+            && historical_identity["length"] == source["length"]
+            && json!(
+                i128::from(num(historical_identity, "mtime")?) * 1_000_000_000
+                    + i128::from(num(historical_identity, "mtime_ns")?)
+            ) == source["mtime_ns"]
+            && json!(
+                i128::from(num(historical_identity, "ctime")?) * 1_000_000_000
+                    + i128::from(num(historical_identity, "ctime_ns")?)
+            ) == source["ctime_ns"]
+            && park_ref.path == route.root().join("launch.json")
+            && park["schema"] == LAUNCH_SCHEMA
+            && park["actual"]["Id"] == route.unit
+            && hex(text(&park["actual"], "InvocationID")?, 32)
+            && custody_ref.path
+                == root
+                    .join("receipts")
+                    .join(format!("archive227-{last}-custody-{}.json", plan.sha256))
+            && custody["schema"] == "foundation-epoch227-encrypted-retained-archive-custody-v1"
+            && custody["plan"] == json!(plan)
+            && custody["admission"] == park["admission"]
+            && custody["invocation_id"] == park["actual"]["InvocationID"]
+            && custody["source_identity"] == *source
+            && custody["remote_authenticated_decryption_verified"] == true
+            && custody["restored_plaintext_reread_verified"] == true
+            && custody["local_source_revalidated"] == true
+            && custody["publication_authorized"] == false
+            && custody["retirement_authorized"] == false
+            && restore["epoch"] == 227
+            && restore["last_slot"] == last
+            && restore["archive"] == json!(archive)
+            && restore["plaintext_sha256"] == archive.sha256
+            && restore["plaintext_length"] == source["length"]
+            && restore["canonical_archive"] == false
+            && key_ref.path == route.root().join("live-key-identity.json")
+            && key["launch"] == json!(park_ref)
+            && key["owner"] == park["actual"]
+            && !text(operation, "park_pid1_exit")?.is_empty()
+            && intent["operation"] == *operation
+            && intent["source_stamp"] == *source
+            && quarantine["operation"] == *operation
+            && quarantine["source_body_identity"] == *source
+            && [
+                "device", "inode", "length", "mtime_ns", "uid", "gid", "mode", "links"
+            ]
+            .iter()
+            .all(|field| quarantined[*field] == source[*field])
+            && quarantine["complete_local_sha256_verified"] == true
+            && unlink["operation"] == *operation
+            && unlink["quarantine_verification"] == *quarantined
+            && completed["source_and_quarantine_absent"] == true
+            && completed["requires_fresh_capacity_observation"] == true
+            && completed["remote_mutations"] == false
+            && completed["publication_authorized"] == false
+            && original_absent(&archive.path)
+            && original_absent(&quarantine_path),
+        "missing epoch 227 checkpoint lacks exact authenticated custody and retirement evidence"
+    );
+    Ok(())
 }

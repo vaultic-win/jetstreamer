@@ -6,6 +6,36 @@ use std::os::unix::fs::DirBuilderExt;
 const OVERHEAD: u64 = 32 << 20;
 const KEY_NAME: &str = "archive-custody.key";
 
+#[path = "holding_foundation_archive227_retire.rs"]
+mod retire;
+
+fn object_key(archive: &Bound) -> String {
+    format!("{SUBPREFIX}encrypted-archive227/{}.blob", archive.sha256)
+}
+
+fn format_name(route: &Route) -> String {
+    format!("openpgp-aes256-epoch227-checkpoint-{}", route.last)
+}
+
+fn wire_intent(route: &Route, archive: &Bound, sha: &str, length: u64) -> (String, Value) {
+    (
+        format!("archive227-{}-intent-{sha}.json", route.last),
+        json!({"schema":"foundation-epoch227-encrypted-retained-archive-intent-v1",
+            "archive":archive,"object_key":object_key(archive),
+            "ciphertext_sha256":sha,"ciphertext_length":length}),
+    )
+}
+
+fn wire_intent_binding(route: &Route, archive: &Bound, sha: &str, length: u64) -> Result<Bound> {
+    let (name, value) = wire_intent(route, archive, sha, length);
+    let mut bytes = serde_json::to_vec_pretty(&value)?;
+    bytes.push(b'\n');
+    Ok(Bound {
+        path: Path::new(STATE).join("receipts").join(name),
+        sha256: hex_lower(&Sha256::digest(bytes)),
+    })
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Plan {
@@ -22,7 +52,7 @@ fn route(action: &str) -> Option<&'static Route> {
 }
 
 pub(super) fn command(action: &str) -> bool {
-    route(action).is_some()
+    route(action).is_some() || retire::route(action).is_some()
 }
 
 fn qualified(
@@ -139,6 +169,9 @@ fn park_floors(
 }
 
 pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> {
+    if let Some((route, check)) = retire::route(action) {
+        return retire::run(route, check, value).await;
+    }
     let route = route(action).context("unknown epoch 227 custody action")?;
     let plan: Plan = serde_json::from_value(value)?;
     ensure!(
@@ -190,15 +223,8 @@ pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> 
     let config = r2_config_from_env()?;
     ensure!(config.bucket == BUCKET, "foreign epoch 227 holding bucket");
     let store = s3_client(&config);
-    let key = format!("{SUBPREFIX}encrypted-archive227/{}.blob", archive.sha256);
-    let format = format!("openpgp-aes256-epoch227-checkpoint-{}", route.last);
-    let intent = |sha: &str, length| {
-        (
-            format!("archive227-{}-intent-{sha}.json", route.last),
-            json!({"schema":"foundation-epoch227-encrypted-retained-archive-intent-v1",
-            "archive":archive,"object_key":key,"ciphertext_sha256":sha,"ciphertext_length":length}),
-        )
-    };
+    let key = object_key(&archive);
+    let format = format_name(route);
     let (remote, encrypted_sha) = openpgp::park(
         &store,
         openpgp::Park {
@@ -214,19 +240,11 @@ pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> 
         },
         &home,
         |sha, length| {
-            let (name, value) = intent(sha, length);
+            let (name, value) = wire_intent(route, &archive, sha, length);
             receipt(&name, &value)?;
             Ok(())
         },
-        |sha, length| {
-            let (name, value) = intent(sha, length);
-            let mut bytes = serde_json::to_vec_pretty(&value)?;
-            bytes.push(b'\n');
-            Ok(Bound {
-                path: Path::new(STATE).join("receipts").join(name),
-                sha256: hex_lower(&Sha256::digest(bytes)),
-            })
-        },
+        |sha, length| wire_intent_binding(route, &archive, sha, length),
         || current_source(route, &candidate, source),
     )
     .await?;
