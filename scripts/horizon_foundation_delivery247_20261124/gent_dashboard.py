@@ -36,6 +36,8 @@ VERIFY_227_RETRY_STATE = Path("/var/lib/jetstreamer/horizon227-checkpoint-981111
 VERIFY_227_NEXT_UNIT = "foundation-227-98111185-checkpoint-verification-v1.service"
 VERIFY_227_FOLLOWING_STATE = Path("/var/lib/jetstreamer/horizon227-checkpoint-98118328-private-verification-v1")
 VERIFY_227_FOLLOWING_UNIT = "foundation-227-98118328-checkpoint-verification-v1.service"
+VERIFY_227_EXTENSION_STATE = Path("/var/lib/jetstreamer/horizon227-checkpoint-98125998-private-verification-v1")
+VERIFY_227_EXTENSION_UNIT = "foundation-227-98125998-checkpoint-verification-v1.service"
 VERIFY_231_STATE = Path("/var/lib/jetstreamer/horizon231-hourly-99819190-overlap-production-v1")
 VERIFY_231_TERMINAL = Path("/var/lib/jetstreamer/horizon231-hourly-99819190-runtime-v1/terminal.json")
 VERIFY_231_RETRY_TERMINAL = Path("/var/lib/jetstreamer/horizon231-hourly-99819190-runtime-v2/terminal.json")
@@ -501,6 +503,8 @@ def live_checkpoint_227_verification(eta):
         (VERIFY_227_STATE, VERIFY_227_UNIT, "foundation-epoch227-repair-verification-launch-v1", 98_103_492),
         (VERIFY_227_FOLLOWING_STATE, VERIFY_227_FOLLOWING_UNIT,
          "foundation-epoch227-98118328-private-verifier-launch-v1", 98_118_328),
+        (VERIFY_227_EXTENSION_STATE, VERIFY_227_EXTENSION_UNIT,
+         "foundation-epoch227-98125998-private-verifier-launch-v1", 98_125_998),
     )
     for state, unit, schema, last in routes:
         lane = checkpoint_227_verification(state, unit, schema, last, eta)
@@ -553,7 +557,7 @@ def live_checkpoint_227_overlap(launch, process, first, last, eta):
     admission = bound(launch["admission"])
     roster = bound(admission["roster"])
     unit = launch["owner"]["Id"]
-    if unit in (VERIFY_227_NEXT_UNIT, VERIFY_227_FOLLOWING_UNIT):
+    if unit in (VERIFY_227_NEXT_UNIT, VERIFY_227_FOLLOWING_UNIT, VERIFY_227_EXTENSION_UNIT):
         scope = roster[f"epoch227_{last}_verification_quote"]
         prepared = bound(scope["preparation"])
         if (scope["unit"], scope["positions"], scope["shared_positions"]) != (

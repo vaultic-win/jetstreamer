@@ -97,7 +97,35 @@ pub(in super::super::super) const FOLLOWING_VERIFICATION: Route = Route {
     retained_poh: false,
 };
 
-pub(in super::super::super) const ROUTES: &[Route] = &[NEXT_VERIFICATION, FOLLOWING_VERIFICATION];
+const EXTENSION_VERIFICATION: Route = Route {
+    unit: "foundation-227-98125998-checkpoint-verification-v1.service",
+    schema: "foundation-epoch227-98125998-checkpoint-verification-roster-v1",
+    quote: "epoch227_98125998_verification_quote",
+    dispatch: "--verify227-98125998-event",
+    verify: "--verify227-98125998-run",
+    cpus: "24-25",
+    exclusive_cpus: "24-25,88-89",
+    selected_cpus: "24 25",
+    state: "/var/lib/jetstreamer/horizon227-checkpoint-98125998-private-verification-v1",
+    image: "/var/lib/jetstreamer/horizon227-98125998-verification-roster-v1/horizon-native262-foundation-roster",
+    replay: &EXTENSION,
+    replay_invocation: "19c5b5ddc16541c1b3fc8da1696b880b",
+    launch_sha: "e59aa6ec6c34901bfb5cc236d03d4aca7bd1c524775cb7ed8bbcca8d7c5c7b4d",
+    preparation: (
+        "/var/lib/jetstreamer/horizon227-checkpoint-98125998-overlap-tools-v1/verification-preparation.json",
+        "1c6f5eb3925bf2703a103faa2c50874b595dfa8c33d45a562098029580465541",
+    ),
+    prior_last: FOLLOWING.last,
+    archive_cap: 24 << 30,
+    overlap_command: "compare-227-98125998-retained-overlap",
+    retained_poh: false,
+};
+
+pub(in super::super::super) const ROUTES: &[Route] = &[
+    NEXT_VERIFICATION,
+    FOLLOWING_VERIFICATION,
+    EXTENSION_VERIFICATION,
+];
 
 impl Route {
     fn launch_ref(&self) -> Bound {
@@ -243,7 +271,9 @@ pub(in super::super::super) fn prepare(route: &Route, n: &mut Native) -> Result<
     let preparation = Bound::new(route.preparation.0, route.preparation.1);
     let prepared = preparation.sealed()?;
     let predecessor = binding(&prepared["predecessor"])?;
-    if route.replay.last == FOLLOWING.last {
+    if route.replay.last == EXTENSION.last {
+        require_completed(&FOLLOWING_VERIFICATION, n, &predecessor)?;
+    } else if route.replay.last == FOLLOWING.last {
         require_completed(&NEXT_VERIFICATION, n, &predecessor)?;
     } else {
         super::require_completed(n, &predecessor)?;
@@ -259,13 +289,19 @@ pub(in super::super::super) fn prepare(route: &Route, n: &mut Native) -> Result<
     );
     let compare = binding(&prepared["image"])?;
     let reader = Bound::new(READER.0, READER.1);
-    if route.replay.last == FOLLOWING.last {
+    if route.replay.last == FOLLOWING.last || route.replay.last == EXTENSION.last {
         ensure!(
             prepared["schema"] == route.schema_for("verification-preparation")
                 && prepared["reader"] == json!(reader)
                 && prepared["overlap_command"] == route.overlap_command
                 && prepared["replay_invocation"] == route.replay_invocation,
             "epoch 227 following verification preparation differs"
+        );
+    }
+    if route.replay.last == EXTENSION.last {
+        ensure!(
+            prepared["terminal"] == json!(terminal),
+            "epoch 227 extension verification terminal changed after preparation"
         );
     }
     compare.artifact()?;
@@ -657,6 +693,8 @@ mod tests {
         };
         assert!(NEXT_VERIFICATION.full_poh_matches(&log("47,186", &NEXT_VERIFICATION)));
         assert!(FOLLOWING_VERIFICATION.full_poh_matches(&log("54,329", &FOLLOWING_VERIFICATION)));
+        assert!(EXTENSION_VERIFICATION.full_poh_matches(&log("61,999", &EXTENSION_VERIFICATION)));
+        assert!(!EXTENSION_VERIFICATION.full_poh_matches(&log("54,329", &EXTENSION_VERIFICATION)));
         assert!(!FOLLOWING_VERIFICATION.full_poh_matches(&log("47,186", &FOLLOWING_VERIFICATION)));
         assert!(!FOLLOWING_VERIFICATION.full_poh_matches(&log("54,329", &NEXT_VERIFICATION)));
     }
