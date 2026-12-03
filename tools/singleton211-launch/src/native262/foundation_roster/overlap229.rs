@@ -1,24 +1,24 @@
 //! Book the independent epoch 229 overlap verifier while cadence runs.
 use super::*;
 
-pub(super) const UNIT: &str = "foundation-229-98978468-private-overlap-v1.service";
+pub(super) const UNIT: &str = "foundation-229-98971814-repair-private-overlap-v1.service";
 pub(super) const CPUS: &str = "4-5";
 pub(super) const EXCLUSIVE: &str = "4-5,68-69";
-pub(super) const DISPATCH: &str = "--dispatch-229-98978468-overlap";
-pub(super) const FINISH: &str = "--finish-229-98978468-overlap";
+pub(super) const DISPATCH: &str = "--dispatch-229-98971814-overlap";
+pub(super) const FINISH: &str = "--finish-229-98971814-overlap";
 const MEMORY: u64 = 12 << 30;
 pub(super) const DISK: u64 = 64 << 20;
-const STATE: &str = "/var/lib/jetstreamer/horizon229-98978468-overlap-production-v1";
+const STATE: &str = "/var/lib/jetstreamer/horizon229-98971814-repair-overlap-production-v1";
 const FULL_POH: &str =
-    "/var/lib/jetstreamer/horizon229-98978468-private-verification-v1/full-poh.json";
+    "/var/lib/jetstreamer/horizon229-98971814-repair-private-verification-v1/full-poh.json";
 const TERMINAL: &str =
-    "/var/lib/jetstreamer/horizon229-98978468-retained-production-v1/terminal.json";
-const PRODUCER_INVOCATION: &str = "623d48d41c2048a48062020ae428c3b4";
-const ARCHIVE: &str = "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-98978468-retained-v1/output/epoch-229-98939267-98978468.jet";
+    "/var/lib/jetstreamer/horizon229-98971814-repair-production-v1/terminal.json";
+const PRODUCER_INVOCATION: &str = "5bcf46e87f4846109ac447c0014d9208";
+const ARCHIVE: &str = "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-98978468-bank98971814-v1/output/epoch-229-98939267-98978468.jet";
 const BLOCKHASH: &str = "Adgo4RsPymVJnqGyRhZZXTrgE2gqt3AkpVjo66XizrGZ";
-const FULL_UNIT: &str = "epoch229-98978468-retained-full-poh-v1.service";
-const FINISH_UNIT: &str = "qa-229-98978468-overlap-finish-v1.service";
-const DISPATCH_UNIT: &str = "qa-229-98978468-overlap-dispatch-v1.service";
+const FULL_UNIT: &str = "epoch229-98971814-repair-full-poh-v1.service";
+const FINISH_UNIT: &str = "qa-229-98971814-overlap-finish-v1.service";
+const DISPATCH_UNIT: &str = "qa-229-98971814-overlap-dispatch-v1.service";
 const PREDECESSOR: (&str, &str) = (
     "/var/lib/jetstreamer/horizon229-98970796-fourth-repair-private-verification-v1/verification.json",
     "f3d4af84faa200b03f90e52c46f3eb5157e038dcc6ad9d9768b088889d037adf",
@@ -39,13 +39,16 @@ const SUPPORT: [(&str, &str); 3] = [
     ),
 ];
 const IMAGE: (&str, &str) = (
-    "/var/lib/jetstreamer/horizon229-98978468-overlap-build-v1/output/horizon266-overlap-compare",
-    "7b6608f98fd4bd7bf04687630cfb35a9747d878868459cc6943ab82d1ee23785",
+    "/var/lib/jetstreamer/horizon229-98971814-repair-overlap-build-v2/output/horizon266-overlap-compare",
+    match option_env!("JETSTREAMER_EPOCH229_BANK98971814_COMPARATOR_SHA256") {
+        Some(digest) => digest,
+        None => "",
+    },
 );
 
 fn check_full_proof(full: &Value, closed: &Value, terminal: &Bound) -> Result<()> {
     ensure!(
-        full["schema"] == "foundation-epoch229-98978468-private-full-poh-v1"
+        full["schema"] == "foundation-epoch229-98971814-repair-private-full-poh-v1"
             && full["epoch"] == 229
             && full["positions"] == 39_202
             && full["terminal_blockhash"] == BLOCKHASH
@@ -89,7 +92,7 @@ fn verify_idle(n: &mut Native, unit: &str) -> Result<()> {
 fn comparator_argv(terminal: &Bound) -> [&str; 3] {
     [
         IMAGE.0,
-        "compare-229-98978468-retained-overlap",
+        "compare-229-98971814-retained-overlap",
         terminal.sha256.as_str(),
     ]
 }
@@ -250,15 +253,15 @@ pub(super) fn dispatch(n: &mut Native) -> Result<Bound> {
     check_full_proof(&full.sealed()?, &terminal.sealed()?, &terminal)?;
     for unit in [
         FULL_UNIT,
-        "horizon-qualify-229-hourly-98978468-retained-v1.service",
-        "qa-229-hourly-98978468-retained-controller-v1.service",
-        "horizon-229-hourly-98978468-retained-protective-v1.service",
+        "horizon-qualify-229-hourly-98978468-bank98971814-v1.service",
+        "qa-229-hourly-98978468-bank98971814-controller-v1.service",
+        "horizon-229-hourly-98978468-bank98971814-protective-v1.service",
         UNIT,
     ] {
         verify_idle(n, unit)?;
     }
     let guard = n.show_fields(
-        "horizon-229-hourly-98978468-retained-protective-v1.timer",
+        "horizon-229-hourly-98978468-bank98971814-protective-v1.timer",
         "ActiveState,Job",
     )?;
     ensure!(
@@ -271,7 +274,7 @@ pub(super) fn dispatch(n: &mut Native) -> Result<Bound> {
     let support = admits(n, &roster)?;
     let roster = save_json(&n.root, "roster.json", &roster)?;
     let admission = json!({
-        "schema":"foundation-epoch229-98978468-overlap-admission-v1", "unit":UNIT,
+        "schema":"foundation-epoch229-98971814-repair-overlap-admission-v1", "unit":UNIT,
         "roster":roster,"terminal":terminal,"full_poh":full,"binary":image,"supplemental_owners":support,
         "memory_bytes":MEMORY,"disk_bytes":DISK,"publication_authorized":false,
     });
@@ -318,7 +321,7 @@ pub(super) fn dispatch(n: &mut Native) -> Result<Bound> {
         root,
         "launch.json",
         &json!({
-            "schema":"foundation-epoch229-98978468-overlap-launch-v1","admission":admission,
+            "schema":"foundation-epoch229-98971814-repair-overlap-launch-v1","admission":admission,
             "owner":owner,"process_start_ticks":ticks,"publication_authorized":false,
         }),
     )
@@ -392,7 +395,7 @@ pub(super) fn finish(n: &mut Native) -> Result<Bound> {
         root,
         "completion.json",
         &json!({
-            "schema":"foundation-epoch229-98978468-private-full-and-overlap-v1",
+            "schema":"foundation-epoch229-98971814-repair-private-full-and-overlap-v1",
             "launch":launch,"result":result,"full_poh":full,"terminal":terminal,
             "pid1_success_cursor":exit["__CURSOR"],"verifier_invocation":invocation,
             "positions":39_202,"overlap_positions":31_530,"normalized_sha256":verified["normalized_sha256"],
@@ -409,7 +412,7 @@ fn check_result(
     archive: &Value,
 ) -> Result<()> {
     ensure!(
-        result["schema"] == "foundation-epoch229-98978468-private-retained-overlap-v1"
+        result["schema"] == "foundation-epoch229-98971814-private-retained-overlap-v1"
             && result["epoch"] == 229
             && result["first_slot"] == 98_939_267
             && result["last_slot"] == 98_970_796
@@ -455,9 +458,9 @@ pub(super) fn active(n: &mut Native) -> Result<AuxiliaryOwner> {
     let roster = binding(&admitted["roster"])?.sealed()?;
     let fit = &roster["capacity"];
     ensure!(
-        registration["schema"] == "foundation-epoch229-98978468-overlap-launch-v1"
+        registration["schema"] == "foundation-epoch229-98971814-repair-overlap-launch-v1"
             && registration["publication_authorized"] == false
-            && admitted["schema"] == "foundation-epoch229-98978468-overlap-admission-v1"
+            && admitted["schema"] == "foundation-epoch229-98971814-repair-overlap-admission-v1"
             && admitted["unit"] == UNIT
             && admitted["memory_bytes"] == MEMORY
             && admitted["disk_bytes"] == DISK
@@ -505,7 +508,7 @@ mod tests {
             "guard_drained":true,"publication_authorized":false,"protective_stop":null,"private_output":archive
         });
         let mut full = json!({
-            "schema":"foundation-epoch229-98978468-private-full-poh-v1", "epoch":229,
+            "schema":"foundation-epoch229-98971814-repair-private-full-poh-v1", "epoch":229,
             "positions":39_202,"terminal_blockhash":BLOCKHASH,"publication_authorized":false,
             "ready":{"terminal":terminal,"archive":archive,"replay_invocation":PRODUCER_INVOCATION}
         });
@@ -524,7 +527,7 @@ mod tests {
         let archive = json!({"path": ARCHIVE, "sha256": "b".repeat(64)});
         let prior = json!({"path": PREDECESSOR_ARCHIVE, "sha256": "c".repeat(64)});
         let mut report = json!({
-            "schema":"foundation-epoch229-98978468-private-retained-overlap-v1",
+            "schema":"foundation-epoch229-98971814-private-retained-overlap-v1",
             "epoch":229,"first_slot":98_939_267,"last_slot":98_970_796,"positions":31_530,
             "normalized_sha256":"d".repeat(64),"predecessor_verification":previous,
             "predecessor_archive":prior,"successor_terminal":terminal,"successor_archive":archive,
