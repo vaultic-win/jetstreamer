@@ -28,6 +28,10 @@ def reader(body, contract):
     source = advance(body.decode())
     old_contract = read(intake.ACTOR)["contract"]
     for before, after in (
+        ("from twentieth143_abort_observer import observe_retry, status_actor\n", ""),
+        ("observe_retry(context, PROFILE)", "observe(context, PROFILE)"),
+        ("status_actor(row[ACTOR_FIELD], PROFILE, row.get(PROGRESS_FIELD))", "checked(row[ACTOR_FIELD])"),
+        ("status_actor(row['held_owner'], PROFILE, row.get('first_progress'))", "checked(row['held_owner'])"),
         ("Bank 61,891,315", f"Bank {FIRST - 1:,}"),
         ("bootstrap=61_891_315, terminal=61_898_774", f"bootstrap={FIRST - 1:_}, terminal={LAST:_}"),
         (old_contract["sha256"], contract["sha256"]),
