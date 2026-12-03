@@ -150,9 +150,10 @@ def compile_role(role, plan):
             "RuntimeMaxSec=240", "TasksMax=96", "PrivateNetwork=yes", "NoNewPrivileges=yes",
             "ProtectSystem=strict", "ProtectHome=read-only", f"ReadWritePaths={output}",
         ]
+        retry = ["--retry-guard"] if role == "guard" and plan.get("guard_retry") else []
         subprocess.run(["/usr/bin/systemd-run", "--quiet", "--service-type=exec", "--unit=" + unit,
                         *("--property=" + value for value in properties), "--", sys.executable, "-IB",
-                        __file__, "child", role, booking["sha256"]], check=True, timeout=35)
+                        __file__, "child", role, booking["sha256"], *retry], check=True, timeout=35)
     deadline = time.monotonic() + 260
     while True:
         status = unit_state(unit)
@@ -175,8 +176,68 @@ def compile_role(role, plan):
                 worker=entry["worker"], replay_started=False)
 
 
-def child(role, digest):
-    entry = read(PLAN)["roles"][role]
+def compiled_sources(depfile):
+    names = depfile.read_text().splitlines()[0].split(": ", 1)[1].split()
+    return {str(Path(name).resolve(strict=True)) for name in names}
+
+
+def guard_retry_plan(plan):
+    guard = plan["roles"]["guard"]
+    original = guard["output"]
+    output = original + "-retry-v2"
+    unit = guard["unit"].removesuffix("-v1.service") + "-v2.service"
+    commands = [[arg.replace(original + "/", output + "/") for arg in command]
+                for command in guard["commands"]]
+    retry = dict(guard, output=output, unit=unit, commands=commands,
+                 environment=dict(guard["environment"], TMPDIR=output + "/tmp"),
+                 test_command=[arg.replace(original + "/", output + "/") for arg in guard["test_command"]])
+    return dict(plan, roles=dict(plan["roles"], guard=retry), guard_retry=True)
+
+
+def retained_gate(plan, source, signed, restored, names, tree):
+    state = Path(plan["root"])
+    original = plan["roles"]["guard"]
+    old_output = Path(original["output"])
+    original_pins = {
+        old_output / "NATIVE_FIT.json": "0febdbd95c120c849f1372994b0542d3bbc70635f7bc6ff47ae63cf84c599eca",
+        old_output / "guard.d": "4d0ad4cfceecb9a5322586ce7db401731b006648f748e09ca84f78c9d81c37a5",
+        Path(plan["roles"]["gate"]["output"]) / "GATE_BUILD.json":
+            "07a2202d1ed90135f9aa24302910ff92609ef3a9fb9a1b605c2f913ca51903cd",
+        state / "SUCCESSOR_ROOT.json": "0ef934b9ccf695255cfbf55127bac7533a70e0537f4549791b89070ac1acacba",
+        state / "sealed/deployment-seal-receipt.json":
+            "923745b7f63fd75588b04a64c2cd1646b1591c3df4f7b2d094abac4a56ec9598",
+    }
+    for member, digest in original_pins.items():
+        need(reference(member)["sha256"] == digest, "changed epoch 166 guard retry evidence " + str(member))
+    status = unit_state(original["unit"])
+    cgroup = Path("/sys/fs/cgroup/system.slice") / original["unit"]
+    need(status["ActiveState"] == "failed" and status["Result"] == "exit-code"
+         and status["MainPID"] == status["ControlPID"] == "0" and not status["Job"]
+         and not status["ControlGroup"] and not cgroup.exists() and not (old_output / "NATIVE_RESULT.json").exists()
+         and compiled_sources(old_output / "guard.d") == {pin["path"] for pin in original["sources"]},
+         "original guard is live or failed outside the confirmed source-name mismatch")
+    root = reference(state / "SUCCESSOR_ROOT.json")
+    recorded = read(root)
+    deployment = reference(state / "sealed/deployment-seal-receipt.json")
+    gate = read(reference(Path(plan["roles"]["gate"]["output"]) / "GATE_BUILD.json"))
+    info = tree.stat()
+    need(recorded["root"] == str(tree) and (recorded["device"], recorded["inode"]) == (info.st_dev, info.st_ino)
+         and recorded["input_deployment"] == deployment and not recorded["replay_started"]
+         and recorded["predecessor_terminal"] == signed["producer_terminal"]
+         and gate["signed_source"] == source and gate["bootstrap"] == restored and gate["source"] == NATIVE_REVISION
+         and gate["pid1"]["MESSAGE_ID"] == SUCCESS and gate["pid1"]["UNIT"] == plan["roles"]["gate"]["unit"]
+         and gate["product"] == reference(gate["product"]["path"])
+         and (state / "canonical-hashes.txt").read_text().splitlines() == names
+         and not (Path(plan["guard_runtime"]) / "GUARD_QUALIFIED.json").exists()
+         and not (state / "ADMISSION_INPUTS.json").exists(),
+         "different gate, sealed root, or already staged successor")
+    return root, deployment
+
+
+def child(role, digest, retry_guard):
+    plan = read(PLAN)
+    need(not retry_guard or role == "guard", "only the exact failed guard build may use the retry output")
+    entry = (guard_retry_plan(plan) if retry_guard else plan)["roles"][role]
     output = Path(entry["output"])
     booking = {"path": str(output / "NATIVE_FIT.json"), "sha256": digest}
     proof = read(booking)
@@ -199,8 +260,8 @@ def child(role, digest):
     env = dict(entry["environment"], **{key: pin["sha256"] for key, pin in dynamic.items()})
     for command in entry["commands"]:
         subprocess.run(command, cwd=output, env=env, check=True, timeout=120)
-    depfile = (output / f"{role}.d").read_text().splitlines()[0].split(": ", 1)[1].split()
-    need(set(depfile) == {pin["path"] for pin in entry["sources"]}, "compiled source scope differs")
+    need(compiled_sources(output / f"{role}.d") == {pin["path"] for pin in entry["sources"]},
+         "compiled source scope differs")
     tests = subprocess.check_output(entry["test_command"], cwd=output, env=env, text=True, timeout=45)
     need(f"{entry['expected_passes']} passed; 0 failed" in tests, "epoch 166 focused native tests failed")
     save(output / "NATIVE_RESULT.json", dict(
@@ -326,21 +387,24 @@ def main():
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("check")
     sub.add_parser("stage")
+    sub.add_parser("check-guard-retry")
+    sub.add_parser("retry-guard")
     native = sub.add_parser("child")
     native.add_argument("role", choices=ROLE_CFG)
     native.add_argument("booking_digest")
+    native.add_argument("--retry-guard", action="store_true")
     args = parser.parse_args()
     need(os.geteuid() == 0 and __debug__, "use the exact epoch 166 campaign identity")
     os.umask(0o077)
     if args.action == "child":
-        child(args.role, args.booking_digest)
+        child(args.role, args.booking_digest, args.retry_guard)
         return
     plan = checked_plan()
     if args.action == "check":
         result = dict(source=NATIVE_REVISION, plan=PLAN, producer=UNIT, roles=list(plan["roles"]),
                       guard_cases=list(plan["guard_fixture_cases"]), staged=False)
     else:
-        revision = require_published_operator()
+        revision = None if args.action == "check-guard-retry" else require_published_operator()
         source, signed, restored, names = checked_restore(plan)
         for unit in (UNIT, plan["guard_service"], plan["guard_timer"]):
             status = unit_state(unit)
@@ -349,15 +413,23 @@ def main():
                  and not status.get("ControlGroup"),
                  "epoch 166 successor unit is occupied: " + unit)
         tree = PRIVATE / "epoch166-independent-cold-20261120-v1/bounded-from-72050466-20261203-v1"
-        base = Path(plan["roles"]["gate"]["output"]).parent
-        need(not any(path.exists() for path in (base, Path(plan["root"]), Path(plan["guard_runtime"]), tree)),
-             "epoch 166 staging output already exists")
-        gate = compile_role("gate", plan)
-        need(checked_restore(plan) == (source, signed, restored, names), "bootstrap changed during gate build")
-        root, deployment, tree = stage_root(plan, signed, source, restored, names, gate)
-        guard = qualify_guard(plan, root, deployment)
-        result = dict(prepare_owner(plan, source, restored, root, deployment, tree, guard),
-                      operator_revision=revision, replay_started=False)
+        if args.action in ("check-guard-retry", "retry-guard"):
+            root, deployment = retained_gate(plan, source, signed, restored, names, tree)
+            plan = guard_retry_plan(plan)
+        else:
+            base = Path(plan["roles"]["gate"]["output"]).parent
+            need(not any(path.exists() for path in (base, Path(plan["root"]), Path(plan["guard_runtime"]), tree)),
+                 "epoch 166 staging output already exists")
+            gate = compile_role("gate", plan)
+            need(checked_restore(plan) == (source, signed, restored, names), "bootstrap changed during gate build")
+            root, deployment, tree = stage_root(plan, signed, source, restored, names, gate)
+        if args.action == "check-guard-retry":
+            result = dict(root=root, deployment=deployment, guard_output=plan["roles"]["guard"]["output"],
+                          replay_started=False)
+        else:
+            guard = qualify_guard(plan, root, deployment)
+            result = dict(prepare_owner(plan, source, restored, root, deployment, tree, guard),
+                          operator_revision=revision, replay_started=False)
     print(json.dumps(result, sort_keys=True), flush=True)
 
 
