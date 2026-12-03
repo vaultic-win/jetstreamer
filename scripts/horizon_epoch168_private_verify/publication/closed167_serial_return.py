@@ -1,6 +1,10 @@
 """Return the original epoch 167 serial scanner and publisher RAM after final delivery."""
 
+from hashlib import sha256
+import json
+import os
 from pathlib import Path
+from stat import S_ISREG
 import subprocess
 
 GIB = 1 << 30
@@ -19,6 +23,7 @@ SCAN = {
 SCAN_UNIT = "horizon-167-private-archive-verify-1795884116084473335.service"
 RECEIVER = "horizon-167-private-verification-events-20261128-v1.service"
 EPOCHS = (167, 168, 172)
+COMPLETED = Path("/home/sol/.jetstreamer-private/horizon-completed-deliveries-20261126-v1")
 
 
 def need(condition, detail):
@@ -41,6 +46,26 @@ def native(unit, slice_):
     return state
 
 
+def completion_record(epoch, pin):
+    path = COMPLETED / str(epoch) / "completion.json"
+    need(pin["path"] == str(path) and path.resolve(strict=True) == path,
+         f"foreign epoch {epoch} completion path")
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as source:
+        before = os.fstat(source.fileno())
+        need(S_ISREG(before.st_mode) and before.st_uid == before.st_gid == 0
+             and before.st_nlink == 1 and before.st_mode & 0o777 == 0o600
+             and 0 < before.st_size <= 1 << 20, f"foreign epoch {epoch} completion custody")
+        body = source.read(before.st_size + 1)
+        after = os.fstat(source.fileno())
+        visible = path.lstat()
+        identity = lambda row: (row.st_dev, row.st_ino, row.st_mode, row.st_uid, row.st_gid,
+                                row.st_nlink, row.st_size, row.st_mtime_ns, row.st_ctime_ns)
+        need(identity(before) == identity(after) == identity(visible)
+             and len(body) == before.st_size and sha256(body).hexdigest() == pin["sha256"],
+             f"changed epoch {epoch} completion")
+    return json.loads(body)
+
+
 def publisher_proof(whole, fleet, inventory, epoch, read, snapshot):
     booking = whole[f"publication{epoch}_allocation"]
     owner = booking["owner"]
@@ -55,7 +80,7 @@ def publisher_proof(whole, fleet, inventory, epoch, read, snapshot):
          and epoch_row["publication_completion"] == completed
          and epoch_row["no_live_producer_claimed"] and epoch_row.get("status_publication") is None,
          f"epoch {epoch} is missing an accepted ready pair")
-    completion = read(completed)
+    completion = completion_record(epoch, completed)
     closure = read(owner["closure"])
     event = closure["event"]
     receipt = read(closure["native_receipt"])
