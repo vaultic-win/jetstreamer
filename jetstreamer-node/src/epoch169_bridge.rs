@@ -17,21 +17,19 @@ use std::{
 #[path = "epoch169_bridge_terminal.rs"]
 mod terminal;
 
-const UNIT: &str = "horizon-qualify-169-bridge-73184041-20261202-v1.service";
-const DEST: &str = "/home/sol/.jetstreamer-private/epoch169-bridge-73184041-20261202-v1/v158";
-const PROOFS: &str =
-    "/var/lib/jetstreamer/horizon_runtime_data/epoch169-bridge-73184041-20261202-v1";
-const SNAPSHOT: &str = "/home/sol/.jetstreamer-private/epoch169-overlap-73184041-intake-20261202-v1/snapshot-73184041-jTxf3pF1kACoTMCiL9UjZ97vmAa5RftohvVL6djGVbJ.tar.zst";
-const SNAPSHOT_SHA: &str = "2c2addcfa16d757ab6a885656e1a7e4da5ce1da6c39aa4d9de348cb348b03990";
-const SNAPSHOT_BYTES: u64 = 2_069_409_395;
-const CUSTODY_SHA: &str = "8a121f4c8d1f503193c8f4ecb08fa276535ca06b4b331cf164efcf3e1d2d60d3";
+#[cfg(not(feature = "epoch169-v1-5-8-repair-73231504"))]
+#[path = "epoch169_bridge_original.rs"]
+mod scope;
+#[cfg(feature = "epoch169-v1-5-8-repair-73231504")]
+#[path = "epoch169_bridge_repair.rs"]
+mod scope;
+use scope::{
+    BOOT, BOOT_ACCOUNTS, BOOT_BANK, BOOT_POH, CUSTODY_SHA, DEST, PROOFS, SNAPSHOT, SNAPSHOT_BYTES,
+    SNAPSHOT_SHA, UNIT, verify_bootstrap_witness, verify_retained_proof,
+};
+
 const GENESIS_SHA: &str = "133f7eaefcd59466f3b291aadd1b0d3522432072cf5b539445218c6c125ea945";
-const PREFIX_SHA: &str = "af9f54f33da5d4fed061ab696495a9067c42c76933ebcbad01b72942389a77e4";
-const BOOT: u64 = 73_184_041;
 const END: u64 = terminal::END;
-const BOOT_BANK: &str = "DrW7vcEKy19m4ymD5F7MnexqbKz4q4t3jLpqAApZ6v1E";
-const BOOT_ACCOUNTS: &str = "jTxf3pF1kACoTMCiL9UjZ97vmAa5RftohvVL6djGVbJ";
-const BOOT_POH: &str = "3jgK2ovFPPDYgH6x4QhfnF4SKNPqSqm5n5xTpSACWTYz";
 
 const QUALIFICATION: QualificationPlan = QualificationPlan {
     epoch: 169,
@@ -54,21 +52,6 @@ struct BootstrapProof {
     checkpoint: SegmentCheckpointSummary,
 }
 
-#[derive(Deserialize)]
-struct PrefixProof {
-    schema: String,
-    source_archive_sha256: String,
-    selected_archive_sha256: String,
-    selected_semantic_sha256: String,
-    selected_archive_bytes: u64,
-    first_slot: u64,
-    last_slot: u64,
-    terminal_blockhash: String,
-    raw_end_exclusive: u64,
-    independently_decoded: bool,
-    physical_archive_bytes_written: u64,
-}
-
 static PROOF: OnceLock<BootstrapProof> = OnceLock::new();
 
 fn proof_bytes(name: &str, digest_env: &str) -> Result<Vec<u8>, String> {
@@ -80,8 +63,7 @@ fn proof_bytes(name: &str, digest_env: &str) -> Result<Vec<u8>, String> {
 fn verify_bootstrap_proof(proof: &BootstrapProof) -> Result<(), String> {
     let checkpoint = &proof.checkpoint;
     require(
-        proof.schema == "horizon-169-bridge-native-bootstrap-v1"
-            && proof.snapshot_sha256 == SNAPSHOT_SHA
+        proof.snapshot_sha256 == SNAPSHOT_SHA
             && proof.custody_sha256 == CUSTODY_SHA
             && proof.genesis_sha256 == GENESIS_SHA
             && sha(&proof.worker_sha256)? != [0; 32]
@@ -97,7 +79,8 @@ fn verify_bootstrap_proof(proof: &BootstrapProof) -> Result<(), String> {
             && checkpoint.slot_complete
             && checkpoint.write_count == 0,
         "unexpected independent epoch 169 bridge bootstrap proof",
-    )
+    )?;
+    verify_bootstrap_witness(proof)
 }
 
 pub(super) fn validate_launch(
@@ -140,26 +123,7 @@ pub(super) fn validate_launch(
             }
         }
     }
-    let prefix: PrefixProof = serde_json::from_slice(&proof_bytes(
-        "PREFIX_PROOF.json",
-        "HORIZON169_BRIDGE_PREFIX_PROOF_SHA256",
-    )?)
-    .map_err(|e| e.to_string())?;
-    require(
-        prefix.schema == "horizon-epoch169-private-selected-prefix-evidence-v1"
-            && prefix.source_archive_sha256 == PREFIX_SHA
-            && sha(&prefix.selected_archive_sha256)? != [0; 32]
-            && sha(&prefix.selected_semantic_sha256)? != [0; 32]
-            && prefix.selected_archive_bytes > 0
-            && prefix.selected_archive_bytes < 50_432_191_681
-            && prefix.first_slot == 73_008_000
-            && prefix.last_slot == BOOT
-            && prefix.terminal_blockhash == BOOT_POH
-            && prefix.raw_end_exclusive == 53_841_982_802
-            && prefix.independently_decoded
-            && prefix.physical_archive_bytes_written == 0,
-        "unexpected independent epoch 169 selected prefix proof",
-    )?;
+    verify_retained_proof()?;
     let proof: BootstrapProof = serde_json::from_slice(&proof_bytes(
         "BOOTSTRAP_PROOF.json",
         "HORIZON169_BRIDGE_BOOTSTRAP_PROOF_SHA256",
@@ -217,6 +181,8 @@ pub(super) fn verify_checkpoint(checkpoint: &HistoricalCheckpoint) -> Result<(),
                 && poh == expected.last_blockhash
                 && checkpoint.capitalization == expected.capitalization
                 && checkpoint.transaction_count == expected.transaction_count
+                && (!cfg!(feature = "epoch169-v1-5-8-repair-73231504")
+                    || checkpoint.next_write_version == expected.next_write_version)
                 && checkpoint.tick_height == expected.tick_height,
             "fresh epoch 169 bootstrap differs from the independently frozen Bank",
         );
