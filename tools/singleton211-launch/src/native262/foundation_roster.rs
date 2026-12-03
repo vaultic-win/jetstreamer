@@ -5383,7 +5383,7 @@ pub fn run() -> Result<()> {
         Some(flag) if flag == delivery271::FLAG || flag == delivery271::START => None,
         Some(flag) if flag == holding266::FLAG => None,
         Some(flag) if flag.to_str().and_then(checkpoint227::by_flag).is_some() => None,
-        Some(flag) if flag == CENSUS_FLAG || flag == overlap231::FLAG || flag == overlap231::FOLLOWING_FLAG || flag == verification227::DISPATCH || retained_verification.is_some() || flag == verification227::PENDING => None,
+        Some(flag) if flag == CENSUS_FLAG || flag == overlap229::DISPATCH || flag == overlap229::FINISH || flag == overlap231::FLAG || flag == overlap231::FOLLOWING_FLAG || flag == verification227::DISPATCH || retained_verification.is_some() || flag == verification227::PENDING => None,
         Some(flag)
             if matches!(
                 flag.to_str(),
@@ -5581,6 +5581,21 @@ pub fn run() -> Result<()> {
         counter: 0,
         deadline: Some(capacity::add(mono()?, if qualify_restore263 { 90_000_000 } else { 60_000_000 })?),
     };
+    if command.as_deref().is_some_and(|flag| flag == overlap229::DISPATCH || flag == overlap229::FINISH) {
+        let result = if command.as_deref().is_some_and(|flag| flag == overlap229::DISPATCH) {
+            overlap229::dispatch(&mut native)
+        } else {
+            overlap229::finish(&mut native)
+        };
+        match result {
+            Ok(receipt) => println!("{}", serde_json::to_string(&receipt)?),
+            Err(error) => {
+                save_json(&native.root, "verification-failure.json", &json!({"error":format!("{error:#}")}))?;
+                return Err(error);
+            }
+        }
+        return Ok(());
+    }
     if delivery263_start {
         let attempt = (|| {
             let scope = delivery263::prepare(&mut native)?;
