@@ -398,6 +398,9 @@ def derive_writer(owner, pin, revision, scope=FIRST):
     if scope == VERIFIED:
         files[BRIDGE_EXIT.name] = BRIDGE_EXIT.read_bytes(), 0o444
     files[f"transition_v{successor}.py"] = transition(version, owner, active["ready"], parent, scope).encode(), 0o444
+    if scope == AFTER_72029823 and "next166_dashboard.py" not in files:
+        from next166_dashboard_enrollment import project_members
+        files.update(project_members(files, successor))
 
     raw, mode = files[f"cutover{version}.py"]
     cutoff = re.sub(rf"(cutover|[vV])({version - 1}|{version})(?!\d)",
