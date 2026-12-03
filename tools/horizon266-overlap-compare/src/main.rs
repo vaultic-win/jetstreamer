@@ -551,6 +551,9 @@ fn main() -> Result<()> {
         [command, terminal] if command == "compare-229-98978468-retained-overlap" => {
             epoch229_signed_overlap::compare_98978468(terminal)?
         }
+        [command, terminal] if command == "compare-229-98971814-retained-overlap" => {
+            epoch229_signed_overlap::compare_98971814(terminal)?
+        }
         [command] if command == "retained" => {
             let old = retained()?;
             json!({
@@ -592,6 +595,12 @@ fn main() -> Result<()> {
             terminal::monitor_hourly231_following(digest)?
         }
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
+        [command, digest] if command == "monitor-hourly231-99841973-terminal" => {
+            terminal::monitor_hourly231_99841973(digest)?
+        }
+        [command, terminal, launch] if command == "compare-hourly231-99841973-overlap" => {
+            terminal::compare_hourly231_99841973_overlap(terminal, launch)?
+        }
         [command, digest] if command == "monitor-hourly231-99834333-terminal" => {
             terminal::monitor_hourly231_99834333(digest)?
         }

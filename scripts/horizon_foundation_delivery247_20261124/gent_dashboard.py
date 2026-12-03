@@ -47,17 +47,17 @@ VERIFY_229_PRIOR = {
     "sha256": "592690ffb8f8f7bd010339b3455da3958c48fc8cad2f0417ff573eeaf0a05d86",
 }
 VERIFY_229_RETAINED_ROOT = Path("/var/lib/jetstreamer")
-VERIFY_229_RETAINED_TERMINAL = VERIFY_229_RETAINED_ROOT / "horizon229-98978468-retained-production-v1/terminal.json"
-VERIFY_229_RETAINED_STATE = VERIFY_229_RETAINED_ROOT / "horizon229-98978468-private-verification-v1"
-VERIFY_229_RETAINED_OVERLAP = VERIFY_229_RETAINED_ROOT / "horizon229-98978468-overlap-production-v1"
+VERIFY_229_RETAINED_TERMINAL = VERIFY_229_RETAINED_ROOT / "horizon229-98971814-repair-production-v1/terminal.json"
+VERIFY_229_RETAINED_STATE = VERIFY_229_RETAINED_ROOT / "horizon229-98971814-repair-private-verification-v1"
+VERIFY_229_RETAINED_OVERLAP = VERIFY_229_RETAINED_ROOT / "horizon229-98971814-repair-overlap-production-v1"
 VERIFY_229_RETAINED_PRIOR = {
     "path": str(VERIFY_229_STATE / "verification.json"),
     "sha256": "f3d4af84faa200b03f90e52c46f3eb5157e038dcc6ad9d9768b088889d037adf",
 }
-VERIFY_229_RETAINED_INVOCATION = "623d48d41c2048a48062020ae428c3b4"
+VERIFY_229_RETAINED_INVOCATION = "5bcf46e87f4846109ac447c0014d9208"
 VERIFY_229_RETAINED_BOUNDS = (98_939_267, 98_978_468)
-VERIFY_229_RETAINED_FULL_UNIT = "epoch229-98978468-retained-full-poh-v1.service"
-VERIFY_229_RETAINED_OVERLAP_UNIT = "foundation-229-98978468-private-overlap-v1.service"
+VERIFY_229_RETAINED_FULL_UNIT = "epoch229-98971814-repair-full-poh-v1.service"
+VERIFY_229_RETAINED_OVERLAP_UNIT = "foundation-229-98971814-repair-private-overlap-v1.service"
 VERIFY_231_STATE = Path("/var/lib/jetstreamer/horizon231-hourly-99819190-overlap-production-v1")
 VERIFY_231_TERMINAL = Path("/var/lib/jetstreamer/horizon231-hourly-99819190-runtime-v1/terminal.json")
 VERIFY_231_RETRY_TERMINAL = Path("/var/lib/jetstreamer/horizon231-hourly-99819190-runtime-v2/terminal.json")
@@ -1312,7 +1312,7 @@ def retained_229_full_poh(pending, terminal, archive):
     if started["admission"]["path"] != str(attempt / "admission.json"):
         return pending
     admission = bound(started["admission"])
-    if (admission.get("schema") != "foundation-epoch229-98978468-private-full-poh-admission-v1"
+    if (admission.get("schema") != "foundation-epoch229-98971814-repair-private-full-poh-admission-v1"
             or admission.get("stage") != "full-poh" or admission.get("invocation_id") != invocation
             or admission.get("publication_authorized") is not False
             or admission["ready"]["terminal"] != terminal
@@ -1370,12 +1370,12 @@ def retained_229_overlap(pending, terminal, full_ref, full):
         return pending
     raw = launch_path.read_bytes()
     launch = json.loads(raw)
-    if (launch.get("schema") != "foundation-epoch229-98978468-overlap-launch-v1"
+    if (launch.get("schema") != "foundation-epoch229-98971814-repair-overlap-launch-v1"
             or launch.get("publication_authorized") is not False
             or launch["owner"]["Id"] != VERIFY_229_RETAINED_OVERLAP_UNIT):
         return pending
     admission = bound(launch["admission"])
-    if (admission.get("schema") != "foundation-epoch229-98978468-overlap-admission-v1"
+    if (admission.get("schema") != "foundation-epoch229-98971814-repair-overlap-admission-v1"
             or admission.get("publication_authorized") is not False
             or admission.get("unit") != VERIFY_229_RETAINED_OVERLAP_UNIT
             or admission.get("terminal") != terminal or admission.get("full_poh") != full_ref):
@@ -1383,7 +1383,7 @@ def retained_229_overlap(pending, terminal, full_ref, full):
     completed = state / "completion.json"
     if completed.is_file():
         receipt = read(completed)
-        if (receipt.get("schema") == "foundation-epoch229-98978468-private-full-and-overlap-v1"
+        if (receipt.get("schema") == "foundation-epoch229-98971814-repair-private-full-and-overlap-v1"
                 and receipt.get("launch") == {"path": str(launch_path), "sha256": sha(raw)}
                 and receipt.get("verifier_invocation") == launch["owner"]["InvocationID"]
                 and receipt.get("positions") == full["positions"]
@@ -1409,7 +1409,7 @@ def retained_229_overlap(pending, terminal, full_ref, full):
             return pending
         archives.append({"identity": {"device": info.st_dev, "inode": info.st_ino, "bytes": info.st_size,
                                       "mtime_ns": info.st_mtime_ns, "ctime_ns": info.st_ctime_ns}})
-    argv = [admission["binary"]["path"], "compare-229-98978468-retained-overlap", terminal["sha256"]]
+    argv = [admission["binary"]["path"], "compare-229-98971814-retained-overlap", terminal["sha256"]]
     if (progress := direct_overlap_progress(launch, process, argv, archives)) is None:
         return pending
     done, total, advance, cpu_delta = progress
@@ -1456,7 +1456,7 @@ def checkpoint_229_retained_verification(eta, replay_owner=None):
             return retained_229_full_poh(pending, terminal, closed["private_output"])
         full_raw = full_path.read_bytes()
         full = json.loads(full_raw)
-        if (full.get("schema") != "foundation-epoch229-98978468-private-full-poh-v1"
+        if (full.get("schema") != "foundation-epoch229-98971814-repair-private-full-poh-v1"
                 or full.get("epoch") != 229 or full.get("positions") != pending["total_slots"]
                 or full.get("publication_authorized") is not False
                 or full["ready"]["terminal"] != terminal or full["ready"]["archive"] != closed["private_output"]

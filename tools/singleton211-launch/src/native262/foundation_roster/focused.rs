@@ -81,6 +81,18 @@ pub(super) const HOURLY_99834333_231: Focused = Focused {
     ..FOLLOWING_231
 };
 pub(super) const HOURLY_99834333_231_FLAG: &str = "--hourly231-99834333-quote";
+pub(super) const HOURLY_99841973_231: Focused = Focused {
+    unit: "horizon-qualify-checkpoint-continuation-231-99841973-v1.service",
+    guard: "horizon-231-hourly-99841973-protective-v1",
+    scratch_cap: 20 << 30,
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99841973-v1",
+    last: 99_841_973,
+    state: "/var/lib/jetstreamer/horizon231-hourly-99841973-runtime-v1",
+    preflight_sha: "2b1753aa0f9a3d86c1c33e8360d0fb6be2a50d2a8a58b2974c0c1fb406c18302",
+    profile_sha: "c50e8b999eeb33537509d2fab6c69061858a0d61d519ecb5b0a02b8210213dc8",
+    ..HOURLY_99834333_231
+};
+pub(super) const HOURLY_99841973_231_FLAG: &str = "--hourly231-99841973-quote";
 pub(super) const RETRY_EXTENSION_231_FLAG: &str = "--hourly231-99819190-retry-quote";
 pub(super) const EXTENSION_231_FLAG: &str = "--hourly231-99819190-quote";
 pub(super) const HOURLY_231_ALL_CPUS: &str = "48-54";
@@ -766,12 +778,13 @@ pub(super) const FEATURE_296: Focused = Focused {
     profile_sha: "975056b8b99b13a3d43c5b118e9f2a2ba45b2f46f1bcb9f074f0509f28d8620d",
 };
 
-pub(super) const SCOPES: [&Focused; 44] = [
+pub(super) const SCOPES: [&Focused; 45] = [
     &HOURLY_231,
     &EXTENSION_231,
     &RETRY_EXTENSION_231,
     &FOLLOWING_231,
     &HOURLY_99834333_231,
+    &HOURLY_99841973_231,
     &GAP_230,
     &HOURLY_230,
     &SECOND_HOURLY_230,
@@ -1799,12 +1812,12 @@ impl Focused {
     }
 
     pub(super) fn is_hourly_231(&self) -> bool {
-        [HOURLY_231.unit, EXTENSION_231.unit, RETRY_EXTENSION_231.unit, FOLLOWING_231.unit, HOURLY_99834333_231.unit]
+        [HOURLY_231.unit, EXTENSION_231.unit, RETRY_EXTENSION_231.unit, FOLLOWING_231.unit, HOURLY_99834333_231.unit, HOURLY_99841973_231.unit]
             .contains(&self.unit)
     }
 
     pub(super) fn control_memory(&self) -> u64 {
-        if [EXTENSION_231.unit, RETRY_EXTENSION_231.unit, FOLLOWING_231.unit, HOURLY_99834333_231.unit].contains(&self.unit) {
+        if [EXTENSION_231.unit, RETRY_EXTENSION_231.unit, FOLLOWING_231.unit, HOURLY_99834333_231.unit, HOURLY_99841973_231.unit].contains(&self.unit) {
             2 << 30
         } else if self.epoch == 266 {
             1 << 30

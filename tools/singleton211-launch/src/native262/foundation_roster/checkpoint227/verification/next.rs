@@ -305,9 +305,21 @@ pub(in super::super::super) fn prepare(route: &Route, n: &mut Native) -> Result<
         super::require_completed(n, &predecessor)?;
     }
     let image = installed(route.image)?;
+    let current = std::env::current_exe()?;
+    if current != image.path {
+        // The current fleet needs a new dispatch image while the already
+        // qualified verifier remains bound to its original executable.
+        const DISPATCH_98133478: &str =
+            "/var/lib/jetstreamer/horizon227-98133478-current-dispatch-build-v1/output/horizon-native262-foundation-roster";
+        ensure!(
+            route.replay.last == CHECKPOINT_98133478.last
+                && current == Path::new(DISPATCH_98133478),
+            "foreign epoch 227 verification dispatcher"
+        );
+        installed(DISPATCH_98133478)?;
+    }
     ensure!(
-        std::env::current_exe()? == image.path
-            && prepared["launch"] == json!(route.launch_ref())
+        prepared["launch"] == json!(route.launch_ref())
             && prepared["full_poh_positions"] == route.positions()
             && prepared["overlap_positions"] == route.shared()
             && prepared["publication_authorized"] == false,
@@ -394,10 +406,16 @@ pub(in super::super) fn completed_predecessor(
             && proof["terminal_blockhash"] == route.replay.blockhash
             && proof["publication_authorized"] == false
             && scope["terminal"] == json!(terminal_ref)
-            && scope["archive"] == json!(archive)
-            && scope["archive_identity"] == route.archive_identity(&archive)?,
+            && scope["archive"] == json!(archive),
         "epoch 227 full PoH and overlap proof does not match the retained predecessor"
     );
+    match fs::symlink_metadata(&archive.path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            holding227::retired_archive(route.replay.last, &archive, &reference, &scope["archive_identity"])?;
+        }
+        _ => ensure!(scope["archive_identity"] == route.archive_identity(&archive)?,
+            "epoch 227 retained predecessor archive identity changed"),
+    }
     let poh = binding(&proof["full_poh"])?;
     let overlap = binding(&proof["normalized_overlap"])?;
     let retained_poh_matches = if route.retained_poh {
@@ -425,6 +443,9 @@ pub(in super::super::super) fn require_completed(
         "epoch 227 verification changed"
     );
     let verified = reference.sealed()?;
+    // A historical receipt can revalidate ancestry. A fresh comparison still
+    // needs its immediate predecessor's bytes on the replay filesystem.
+    route.archive_identity(&binding(&verified["archive"])?)?;
     let iid = text(&verified, "verification_invocation")?;
     ensure!(hex(iid, 32), "invalid epoch 227 verification invocation");
     require_guard_drained(n, route.replay)?;

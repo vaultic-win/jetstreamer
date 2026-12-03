@@ -111,7 +111,11 @@ fn growing_archive(root: &Path, directory: &Path, name: &OsStr) -> bool {
             || (root == Path::new(FOLLOWING_231.root)
                 && name == OsStr::new("epoch-231-slots-99803090-99826585.jet"))
             || (root == Path::new(HOURLY_99834333_231.root)
-                && name == OsStr::new("epoch-231-slots-99803090-99834333.jet")));
+                && name == OsStr::new("epoch-231-slots-99803090-99834333.jet"))
+            || (root == Path::new(HOURLY_99841973_231.root)
+                && name == OsStr::new("epoch-231-slots-99803090-99841973.jet"))
+            || (root == Path::new(EXTENSION_115057217.root)
+                && name == OsStr::new("epoch-266-slots-114988961-115057217.jet")));
     layered_prefix
         || assembled
         || tail_retry
@@ -406,7 +410,7 @@ pub(super) fn measure(n: &Native, guards: &BTreeMap<u64, Value>, device: u64) ->
 #[cfg(test)]
 mod tests {
     use super::{
-        EXTRACT_226_ROOT, FOLLOWING_231, HOURLY_99834333_231, assembly226, capitalization271,
+        EXTENSION_115057217, EXTRACT_226_ROOT, FOLLOWING_231, HOURLY_99834333_231, HOURLY_99841973_231, assembly226, capitalization271,
         checkpoint227, common_ranges, growing_archive,
     };
     use std::{ffi::OsStr, path::Path};
@@ -425,6 +429,11 @@ mod tests {
             (checkpoint227::EXTENSION.run_root, "epoch-227-through-98125998.jet"),
             (FOLLOWING_231.root, "epoch-231-slots-99803090-99826585.jet"),
             (HOURLY_99834333_231.root, "epoch-231-slots-99803090-99834333.jet"),
+            (HOURLY_99841973_231.root, "epoch-231-slots-99803090-99841973.jet"),
+            (
+                EXTENSION_115057217.root,
+                "epoch-266-slots-114988961-115057217.jet",
+            ),
         ] {
             let root = Path::new(root);
             let output = Path::new("./output");
