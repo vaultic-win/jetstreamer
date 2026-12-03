@@ -297,7 +297,10 @@ if __name__ == "__main__":
         installed = retry.checked_release()
         old_timer = TAIL.scope.guard.removesuffix(".service") + ".timer"
         for unit in (TAIL.scope.unit, TAIL.scope.guard, TAIL.watcher, old_timer):
-            assert kit.ops.props(unit, ["ActiveState", "Job"]) == {"ActiveState": "inactive", "Job": ""}
+            status = kit.ops.props(unit, ["ActiveState", "Job", "MainPID", "ControlGroup"])
+            assert status["ActiveState"] in ("inactive", "failed") and status["Job"] == "", unit
+            if unit != old_timer:
+                assert status["MainPID"] == "0" and status["ControlGroup"] == "", unit
     elif route is TAIL:
         installed = extension.checked_release()
     else:
