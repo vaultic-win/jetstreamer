@@ -305,9 +305,21 @@ pub(in super::super::super) fn prepare(route: &Route, n: &mut Native) -> Result<
         super::require_completed(n, &predecessor)?;
     }
     let image = installed(route.image)?;
+    let current = std::env::current_exe()?;
+    if current != image.path {
+        // The current fleet needs a new dispatch image while the already
+        // qualified verifier remains bound to its original executable.
+        const DISPATCH_98133478: &str =
+            "/var/lib/jetstreamer/horizon227-98133478-current-dispatch-build-v1/output/horizon-native262-foundation-roster";
+        ensure!(
+            route.replay.last == CHECKPOINT_98133478.last
+                && current == Path::new(DISPATCH_98133478),
+            "foreign epoch 227 verification dispatcher"
+        );
+        installed(DISPATCH_98133478)?;
+    }
     ensure!(
-        std::env::current_exe()? == image.path
-            && prepared["launch"] == json!(route.launch_ref())
+        prepared["launch"] == json!(route.launch_ref())
             && prepared["full_poh_positions"] == route.positions()
             && prepared["overlap_positions"] == route.shared()
             && prepared["publication_authorized"] == false,
