@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 
@@ -68,7 +69,7 @@ def main():
     os.umask(0o077)
     path = args.qualification
     need(path.parent.parent == SHARED.PRIVATE
-         and path.parent.name.startswith(tuple(f"anza-146-v{version}-fixture-" for version in range(7, 23)))
+         and re.fullmatch(r"anza-146-v[1-9][0-9]*-fixture-.+", path.parent.name)
          and path.name == "QUALIFICATION.json", "use the exact isolated epoch 146 qualification")
     proof = immutable(path)
     need(proof["sha256"] == args.qualification_sha256, "qualification digest changed")
