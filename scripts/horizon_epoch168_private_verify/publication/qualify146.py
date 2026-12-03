@@ -1,4 +1,4 @@
-"""Exercise the sealed epoch 146 v7 enrollment in private mount and network namespaces."""
+"""Exercise sealed epoch 146 enrollment in private mount and network namespaces."""
 
 import argparse
 import json
@@ -23,7 +23,8 @@ SHARED = route.shared
 need, read = route.need, route.read
 REGISTRATION = SHARED.PRIVATE / "anza-146-v7-registration/REGISTRATION.json"
 REGISTRATION_SHA = "f1a81bde52082b372eb4675452ac331735e4fffedd0cd3078b805a0634086ccf"
-SCHEMA = "horizon-epoch146-v7-live-enrollment-qualification-v1"
+V8_REGISTRATION = SHARED.PRIVATE / "anza-146-v8-registration/REGISTRATION.json"
+SCHEMA = "horizon-epoch146-live-enrollment-qualification-v1"
 OLD_WRITER_REFUSAL = "Error: active writer did not enroll this epoch 146 publisher"
 META = 16 << 20
 MEMORY = 8 << 30
@@ -45,9 +46,13 @@ def revision(*, published=False):
     return source
 
 
-def registration():
-    pin = immutable(REGISTRATION)
-    need(pin["sha256"] == REGISTRATION_SHA, "different epoch 146 v7 registration")
+def registration(expected=None):
+    expected = expected or dict(path=str(REGISTRATION), sha256=REGISTRATION_SHA)
+    path = Path(expected["path"])
+    need(path == V8_REGISTRATION or path == REGISTRATION and expected["sha256"] == REGISTRATION_SHA,
+         "unknown epoch 146 registration")
+    pin = immutable(path)
+    need(pin == expected, "different epoch 146 registration")
     config = read(pin)
     for name in ("operator", "operator_binary", "verified_inputs", "verified_scan",
                  "status_tool", "status_qualification"):
@@ -56,6 +61,11 @@ def registration():
                                ("status_tool", "STATUS_TOOL_QA.json", "status_qualification")):
         need(immutable(SHARED.sealed_member(config[seal], name)) == config[member],
              f"different sealed registration member {name}")
+    version = 8 if path == V8_REGISTRATION else 7
+    state = SHARED.RT / "epoch146-exact-publication-20261202-v1"
+    for seal, folder in (("operator", "admission-tools"), ("status_tool", "uploader")):
+        need(config[seal]["path"] == str(state / f"{folder}-v{version}/deployment-seal-receipt.json"),
+             f"different epoch 146 v{version} registration member {seal}")
     return pin, config
 
 
@@ -78,7 +88,7 @@ def publisher(config, *, layout=False):
              and checked["archive"]["sha256"] == route.ARCHIVE_SHA
              and checked["uploader_argv"][0] == str(uploader)
              and checked["memory_max"] == MEMORY and checked["additional_home"] == META
-             and checked["publication_authorized"] is False, "different v7 native archive layout")
+             and checked["publication_authorized"] is False, "different native archive layout")
     owner = native_document(config, "inspect-owner")
     need(owner["operator"] == config["operator"] and owner["epoch"] == 146
          and owner["owner"]["phase"] == "reserved", "the epoch 146 publisher is no longer reserved")
@@ -164,13 +174,15 @@ def quote(config, provider, *, timeout=150):
     return native(config, "quote", provider["path"], provider["sha256"], timeout=timeout)
 
 
-def qualify(work):
+def qualify(work, v8_registration_sha=None):
     fixture_limit()
     os.umask(0o077)
-    need(work.parent == SHARED.PRIVATE and work.name.startswith("anza-146-v7-fixture-")
+    version = 8 if v8_registration_sha else 7
+    need(work.parent == SHARED.PRIVATE and work.name.startswith(f"anza-146-v{version}-fixture-")
          and work.resolve() == work, "use a new epoch 146 fixture directory on the campaign filesystem")
     work.mkdir(mode=0o700)
-    reg, config = registration()
+    expected = dict(path=str(V8_REGISTRATION), sha256=v8_registration_sha) if v8_registration_sha else None
+    reg, config = registration(expected)
     source = revision()
     binding, price, prices, writer, writers, version, active, inherited = prepare(source, reg, config)
     derivation = save(work / "CANDIDATE_SOURCES.json", binding)
@@ -250,7 +262,9 @@ def qualify(work):
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("work", type=Path)
-    qualify(cli.parse_args().work)
+    cli.add_argument("--v8-registration-sha256")
+    args = cli.parse_args()
+    qualify(args.work, args.v8_registration_sha256)
 
 
 if __name__ == "__main__":

@@ -31,8 +31,22 @@ TOOLCHAIN = {"path": str(STATE / "native-build-v6/command.json"),
 LINK_MEMBERS = ("horizon_singleton211_launch.d", "jetstreamer-r2", "jetstreamer-r2.d",
                 "libhorizon_singleton211_launch.rlib", "reader-tests", "reader-tests.d")
 TEST_FILTERS = ("current_reader::tests::", "fleet::focused_foundation::tests::")
+VERSION = 7
 SUCCESS = "7ad2d189f7e94e70a38c781354912448"
 STARTED = "39f53479d3a045ac8e11786248231fbf"
+
+
+def select_v8():
+    global RECIPE, OUTPUT, UNIT, SOURCE, PLAN, DRIVER, TEST_FILTERS, VERSION
+    import resume146v8 as v8
+
+    VERSION = 8
+    RECIPE, OUTPUT, UNIT, SOURCE = v8.ROOT, v8.OUTPUT, v8.UNIT, v8.REVISION
+    PLAN = dict(path=str(RECIPE / "RESUME_PLAN.json"),
+                sha256="ebe0a2acdba841e8624eceedde0f86efb44d420b228bae08c09f4cb2b41df1ea")
+    DRIVER = dict(path=str(RECIPE / "resume-link.py"),
+                  sha256="ccebb84a6f0ca84bd30b8345e1b9fc82b1d2354efc301fbd95c177fff10e3923")
+    TEST_FILTERS = v8.FILTERS
 
 
 def command(*argv, timeout=35):
@@ -110,9 +124,12 @@ def validate_result(result, plan):
         git(REPO, "merge-base", "--is-ancestor", SOURCE, seen)
         git(REPO, "diff", "--quiet", SOURCE, seen, "--", *plan["source_scope"])
     members = {}
+    retained = plan.get("retained_library", {})
     for name in LINK_MEMBERS:
-        path = OUTPUT / name
         entry = result["results"][name]
+        if name in retained:
+            need(entry == retained[name], "relink substituted the retained singleton member " + name)
+        path = Path(retained[name]["path"]) if name in retained else OUTPUT / name
         members[name] = reference(path, uid=1001)
         need(members[name] == {k: entry[k] for k in ("path", "sha256")}
              and path.stat().st_size == entry["bytes"] and entry["bytes"] > 0,
@@ -160,6 +177,7 @@ def close_relink(booking_path, invocation, out):
          and booked["fits"] is True and booked["publication_authorized"] is False
          and booked["resource_credit_bytes"] == 0 and booked["caps"]["ram"] == 8 << 30
          and booked["caps"]["cpu_micros"] == 1_000_000 and booked["caps"]["runtime"] == 720
+         and (VERSION != 8 or booked["caps"]["home"] == 1 << 30)
          and booking_path.stat().st_mtime_ns // 1000 <= int(started["__REALTIME_TIMESTAMP"]),
          "different bounded production linker booking")
     result = reference(OUTPUT / "LINK_RESULT.json", uid=1001)
@@ -191,7 +209,7 @@ def close_relink(booking_path, invocation, out):
         test=members["reader-tests"], tests=log,
         status_mutations=False, archive_mutations=False, publication_authorized=False,
     ))
-    uploader_plan = deployment_plan(out / "UPLOADER_DEPLOYMENT_PLAN_V7.json", STATE / "uploader-v7", [
+    uploader_plan = deployment_plan(out / f"UPLOADER_DEPLOYMENT_PLAN_V{VERSION}.json", STATE / f"uploader-v{VERSION}", [
         ("jetstreamer-r2", members["jetstreamer-r2"], 0o555),
         ("RESUME_PLAN.json", PLAN, 0o444), ("LINK_RESULT.json", result, 0o444),
         ("UPLOADER_RETRY_EXIT.json", exit_pin, 0o444), ("STATUS_TOOL_QA.json", status, 0o444),
@@ -223,7 +241,7 @@ def build_operator(out):
         need(sha256(git(REPO, "show", f"{source}:{path.relative_to(REPO)}")).hexdigest() == pin["sha256"],
              "uncommitted native admission source " + str(path))
     new_directory(out)
-    base = previous[:-4] + ["--cfg", "publication_epoch146_relink_v7", str(HERE / "main.rs")]
+    base = previous[:-4] + ["--cfg", f"publication_epoch146_relink_v{VERSION}", str(HERE / "main.rs")]
     release = [*base, f"--emit=dep-info={out / 'publication.d'},link", "-o", str(out / "publication")]
     fixture = [*base, "--test", "-o", str(out / "publication-tests")]
     command(*release, timeout=90)
@@ -234,21 +252,21 @@ def build_operator(out):
          and git(REPO, "rev-parse", "HEAD").decode().strip() == source,
          "native operator build sources or cached inputs changed")
     need(qualified_log(tests) and "exact_link_unit_and_result_are_required ... ok" in tests,
-         "epoch 146 v7 native release fixture did not pass")
+         f"epoch 146 v{VERSION} native release fixture did not pass")
     op = reference(out / "publication")
     evidence = save(out / "BUILD.json", dict(source=source, inputs=pins, sources=sources,
          commands={"release":release,"tests":fixture}, binary=op,
          depfile=reference(out / "publication.d"), tests=tests, publication_authorized=False))
-    proposed = deployment_plan(out / "ADMISSION_DEPLOYMENT_PLAN_V7.json", STATE / "admission-tools-v7",
+    proposed = deployment_plan(out / f"ADMISSION_DEPLOYMENT_PLAN_V{VERSION}.json", STATE / f"admission-tools-v{VERSION}",
                                [("publication", op, 0o555), ("BUILD.json", evidence, 0o444)])
     return {"build": evidence, "operator_plan": proposed}
 
 
 def registration(out):
     branch_check(read_plan())
-    operator = reference(STATE / "admission-tools-v7/deployment-seal-receipt.json", uid=0)
+    operator = reference(STATE / f"admission-tools-v{VERSION}/deployment-seal-receipt.json", uid=0)
     binary = reference(enrollment.shared.sealed_member(operator, "publication"), uid=0)
-    uploader = reference(STATE / "uploader-v7/deployment-seal-receipt.json", uid=0)
+    uploader = reference(STATE / f"uploader-v{VERSION}/deployment-seal-receipt.json", uid=0)
     status = reference(enrollment.shared.sealed_member(uploader, "STATUS_TOOL_QA.json"), uid=0)
     test = checked(status, uid=0)
     tool = reference(enrollment.shared.sealed_member(uploader, "jetstreamer-r2"), uid=0)
@@ -282,12 +300,12 @@ def check_enrollment(registration_path, out):
                  "status_qualification"):
         need(reference(reg[name]["path"], uid=0) == reg[name], "changed registration member " + name)
     version = Path(reg["operator"]["path"]).parent.name
-    need(version in ("admission-tools-v6", "admission-tools-v7"), "foreign epoch 146 operator")
-    if version == "admission-tools-v7":
+    need(version in ("admission-tools-v6", f"admission-tools-v{VERSION}"), "foreign epoch 146 operator")
+    if not version.endswith("v6"):
         native = json.loads(command(reg["operator_binary"]["path"], "check-layout", timeout=90))
         need(native["archive"]["bytes"] == enrollment.ARCHIVE_SIZE
              and native["archive"]["sha256"] == enrollment.ARCHIVE_SHA,
-             "v7 native layout switched the verified epoch 146 archive")
+             "native layout switched the verified epoch 146 archive")
     parent, owner = enrollment.shared.current()
     head = enrollment.shared.latest_fleet()
     fleet = checked(head, uid=0)
@@ -309,7 +327,7 @@ def check_enrollment(registration_path, out):
          "provider, writer, or fleet changed during enrollment derivation")
     new_directory(out)
     document = {
-        "registration":registration_pin, "phase":"last-known-v6-derivation" if version.endswith("v6") else "v7-derivation",
+        "registration":registration_pin, "phase":"last-known-v6-derivation" if version.endswith("v6") else f"v{VERSION}-derivation",
         "revision":revision, "fleet":head, "provider":parent, "writer":owner,
         "production_started":False, "publication_authorized":False,
     }
@@ -327,6 +345,7 @@ def check_enrollment(registration_path, out):
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--v8", action="store_true", help="bind the independent v8 recipe and tools")
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("check")
     collect = actions.add_parser("collect")
@@ -339,6 +358,8 @@ def main():
     enrollment_check.add_argument("registration", type=Path)
     enrollment_check.add_argument("output", type=Path)
     args = parser.parse_args()
+    if args.v8:
+        select_v8()
     if args.action == "check":
         plan = read_plan()
         value = dict(plan=PLAN, source=SOURCE, current=branch_check(plan), unit=UNIT,

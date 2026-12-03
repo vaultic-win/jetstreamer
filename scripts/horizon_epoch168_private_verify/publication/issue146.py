@@ -1,4 +1,4 @@
-"""Issue epoch 146's qualified v7 provider and writer packages and save a handoff."""
+"""Issue epoch 146's qualified provider and writer packages and save a handoff."""
 
 import argparse
 import fcntl
@@ -18,7 +18,7 @@ from qualify146 import (
 def issue(proof_pin):
     proof = read(proof_pin)
     source = revision(published=True)
-    reg, config = registration()
+    reg, config = registration(proof["binding"]["registration"])
     binding, price, prices, writer, writers, version, active, inherited = prepare(source, reg, config)
     cutover = proof["cutover"]
     refusal = read(proof["incumbent_refusal"])
@@ -59,7 +59,8 @@ def main():
          "use the production host namespaces for epoch 146 issuance")
     os.umask(0o077)
     path = args.qualification
-    need(path.parent.parent == SHARED.PRIVATE and path.parent.name.startswith("anza-146-v7-fixture-")
+    need(path.parent.parent == SHARED.PRIVATE
+         and path.parent.name.startswith(("anza-146-v7-fixture-", "anza-146-v8-fixture-"))
          and path.name == "QUALIFICATION.json", "use the exact isolated epoch 146 qualification")
     proof = immutable(path)
     need(proof["sha256"] == args.qualification_sha256, "qualification digest changed")
