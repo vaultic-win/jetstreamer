@@ -120,9 +120,28 @@ pub const EXTENSION: Scope = Scope {
     blockhash: "9CZypmwoMpuxQCM3z3bQHSnGparSs4dKBW1BHykcjxD3",
 };
 
+pub const CHECKPOINT_98133478: Scope = Scope {
+    unit: "horizon-qualify-227-v1625-checkpoint-98133478-v1.service",
+    run_root: "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98133478-v1",
+    state: "/var/lib/jetstreamer/horizon227-checkpoint-98133478-production-v1",
+    launch_schema: "foundation-epoch227-checkpoint-98133478-launch-v1",
+    roster_schema: "foundation-epoch227-checkpoint-98133478-roster-v1",
+    quote_flag: "--checkpoint227-98133478-quote",
+    guard: "horizon-227-checkpoint-98133478-protective-v1",
+    guard_service: "horizon-227-checkpoint-98133478-protective-v1.service",
+    guard_timer: "horizon-227-checkpoint-98133478-protective-v1.timer",
+    guard_binary: "/var/lib/jetstreamer/horizon227-checkpoint-98133478-native-build-v1/guard",
+    controller: "qa-227-checkpoint-98133478-controller-v1.service",
+    last: 98_133_478,
+    accounts_hash: "3dKNe3J9L62WvNP5n99p1iUF4XYusHX14iNEkg7SMEKw",
+    blockhash: "8CdRdVgEThoGb1krwjumGrKbBCu6N9MnK2DrWCju4F6E",
+};
+
 impl Scope {
     fn home_bytes(&self) -> u64 {
-        if self.unit == EXTENSION.unit {
+        if self.unit == CHECKPOINT_98133478.unit {
+            (28 << 30) + (80 << 20)
+        } else if self.unit == EXTENSION.unit {
             (24 << 30) + (80 << 20)
         } else if self.unit == FOLLOWING.unit {
             (20 << 30) + (80 << 20)
@@ -138,7 +157,9 @@ impl Scope {
     }
 }
 
-pub const ROUTES: &[&Scope] = &[&PREDECESSOR, &SUCCESSOR, &REPAIR, &NEXT, &FOLLOWING, &EXTENSION];
+pub const ROUTES: &[&Scope] = &[
+    &PREDECESSOR, &SUCCESSOR, &REPAIR, &NEXT, &FOLLOWING, &EXTENSION, &CHECKPOINT_98133478,
+];
 pub const FIRST: u64 = 98_063_465;
 pub(super) const QUOTE: &str = "epoch227_checkpoint_quote";
 
@@ -377,7 +398,10 @@ fn read_successor_profile(route: &Scope, reference: &Bound) -> Result<(Value, Bo
 }
 
 fn read_later_profile(route: &Scope, reference: &Bound) -> Result<(Value, Bound)> {
-    let profile_sha = if route.unit == EXTENSION.unit {
+    let profile_sha = if route.unit == CHECKPOINT_98133478.unit {
+        option_env!("JETSTREAMER_EPOCH227_98133478_PROFILE_SHA256")
+            .context("compile the roster with the sealed epoch 227 98133478 profile")?
+    } else if route.unit == EXTENSION.unit {
         option_env!("JETSTREAMER_EPOCH227_98125998_PROFILE_SHA256")
             .context("compile the roster with the sealed epoch 227 extension profile")?
     } else if route.unit == FOLLOWING.unit {
@@ -417,7 +441,9 @@ fn read_later_profile(route: &Scope, reference: &Bound) -> Result<(Value, Bound)
         binding(&profile[field])?.artifact()?;
     }
     let launch = binding(&profile["predecessor_launch"])?;
-    let predecessor = if route.unit == EXTENSION.unit {
+    let predecessor = if route.unit == CHECKPOINT_98133478.unit {
+        verification::next::completed_predecessor(&verification::next::EXTENSION_VERIFICATION, &launch)?
+    } else if route.unit == EXTENSION.unit {
         verification::next::completed_predecessor(&verification::next::FOLLOWING_VERIFICATION, &launch)?
     } else if route.unit == FOLLOWING.unit {
         verification::next::completed_predecessor(&verification::next::NEXT_VERIFICATION, &launch)?
@@ -431,7 +457,7 @@ pub(super) fn inputs(route: &Scope, profile: &Bound) -> Result<Value> {
     let (scope, predecessor) = if route.unit == PREDECESSOR.unit {
         (read_predecessor_profile(profile)?, None)
     } else {
-        let (scope, verification) = if matches!(route.last, 98_111_185 | 98_118_328 | 98_125_998) {
+        let (scope, verification) = if matches!(route.last, 98_111_185 | 98_118_328 | 98_125_998 | 98_133_478) {
             read_later_profile(route, profile)?
         } else {
             read_successor_profile(route, profile)?

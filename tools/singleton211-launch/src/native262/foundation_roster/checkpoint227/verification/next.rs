@@ -97,7 +97,7 @@ pub(in super::super::super) const FOLLOWING_VERIFICATION: Route = Route {
     retained_poh: false,
 };
 
-const EXTENSION_VERIFICATION: Route = Route {
+pub(in super::super::super) const EXTENSION_VERIFICATION: Route = Route {
     unit: "foundation-227-98125998-checkpoint-verification-v1.service",
     schema: "foundation-epoch227-98125998-checkpoint-verification-roster-v1",
     quote: "epoch227_98125998_verification_quote",
