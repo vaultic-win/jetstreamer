@@ -27,9 +27,9 @@ GENERATIONS = ("1634787349444870", "1634787354460601")
 need = runtime.need
 
 
-def proposal():
-    preview = runtime.read(PREVIEW)
-    expected = (166, BOOT + 1, END, END - BOOT)
+def checked_proposal(pin, boot, end, generations):
+    preview = runtime.read(pin)
+    expected = (166, boot + 1, end, end - boot)
     need(preview["schema"] == "horizon-166-following-checkpoint-preview-v1"
          and tuple(preview[key] for key in ("epoch", "start", "last", "positions")) == expected
          and all(preview[key] is False for key in
@@ -38,10 +38,10 @@ def proposal():
          "different signed epoch 166 preview or native Vote decoder")
     points = [preview["bootstrap"], preview["terminal"]]
     checked = [snapshot(slot, point["metadata"], point["prefix"], point["vote"])
-               for slot, point in zip((BOOT, END), points, strict=True)]
+               for slot, point in zip((boot, end), points, strict=True)]
     objects = [obj for _, obj in checked]
     need([point for point, _ in checked] == points
-         and tuple(obj["generation"] for obj in objects) == GENERATIONS,
+         and tuple(obj["generation"] for obj in objects) == generations,
          "different signed epoch 166 snapshots")
     catalog = preview["catalog"]
     raw = Path(catalog["path"]).read_bytes()
@@ -55,9 +55,12 @@ def proposal():
     return preview, objects
 
 
-def binding():
-    preview, (bootstrap, terminal) = proposal()
-    prefix = after_verified_prefix(independent=True)
+def proposal():
+    return checked_proposal(PREVIEW, BOOT, END, GENERATIONS)
+
+
+def checked_binding(preview, objects, pin, prefix, previous_boot, boot, end):
+    bootstrap, terminal = objects
     accepted, _ = runtime.document(prefix.state / "FULL_POH_ACCEPTED.json")
     proof = checked_independent_predecessor(prefix, accepted)
     prior = runtime.read(proof["source_pair"])
@@ -65,17 +68,23 @@ def binding():
     previous = prior["checkpoints"][-1]
     runtime.stable(previous["prefix"]["path"], previous["prefix"]["sha256"])
     need(proof["source_pair"] == preview["prior_source"]
-         and (prefix.boot, prefix.last) == (AFTER_VERIFIED.boot, BOOT)
+         and (prefix.boot, prefix.last) == (previous_boot, boot)
          and prior["terminal_object"] == bootstrap
          and all(left[key] == previous[key] for key in ("object", "bank_hash", "last_blockhash"))
          and left["prefix"]["sha256"] == previous["prefix"]["sha256"]
          and left["last_blockhash"] == proof["endpoint"],
          "the signed epoch 166 bootstrap differs from the exact verified predecessor")
-    return dict(schema="anza-166-following-input-bound-v1", epoch=166, first_slot=BOOT + 1, last_slot=END,
-                positions=END - BOOT, signed_preview=PREVIEW, accepted_predecessor=accepted,
+    return dict(schema="anza-166-following-input-bound-v1", epoch=166, first_slot=boot + 1, last_slot=end,
+                positions=end - boot, signed_preview=pin, accepted_predecessor=accepted,
                 producer_terminal=proof["terminal"], bootstrap_object=bootstrap, terminal_object=terminal,
                 checkpoints=[left, preview["terminal"]], predecessor_closed_and_verified=True,
                 bootstrap_restored=False, replay_admitted=False, publication_authorized=False)
+
+
+def binding():
+    preview, objects = proposal()
+    return checked_binding(preview, objects, PREVIEW, after_verified_prefix(independent=True),
+                           AFTER_VERIFIED.boot, BOOT, END)
 
 
 def checked_source():
