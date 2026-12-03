@@ -51,11 +51,10 @@ def derive_provider(parent, registration, revision):
     output = {name: (body.replace(bytes(root), bytes(destination)) if name.endswith(".py") else body, mode)
               for name, (body, mode) in files.items() if name != "SHA256SUMS"}
     body, mode = output["capacity.py"]
-    source = once(body.decode(), "'mixed_assembly170_cadence.py'}",
-                  "'mixed_assembly170_cadence.py', 'capacity146.py'}")
+    source = once(body.decode(), "'mixed_assembly170_cadence.py'",
+                  "'mixed_assembly170_cadence.py', 'capacity146.py'")
     anchor = '    return runpy.run_path(str(Path(__file__).with_name("mixed_assembly170_cadence.py")))["account"](whole)'
-    source = once(source, anchor, '''    whole = runpy.run_path(str(Path(__file__).with_name("mixed_assembly170_cadence.py")))["account"](whole)
-    if not prep143:
+    account = '''    if not prep143:
         return runpy.run_path(str(Path(__file__).with_name("capacity146.py")))["account"](whole, immutable)
     return whole
 
@@ -64,7 +63,12 @@ def publication146_roster():
     whole = complete_roster(False, active143_for_retry=True)
     helper = runpy.run_path(str(Path(__file__).with_name("capacity146.py")))
     whole["publication146_geometry"] = helper["geometry"](whole)
-    return whole''')
+    return whole'''
+    if anchor in source:
+        source = once(source, anchor, anchor.replace("return ", "whole = ", 1) + "\n" + account)
+    else:
+        prior_geometry = '        whole["publication172_geometry"] = runpy.run_path(str(helper))["measure172"](whole, helper.parent)\n'
+        source = once(source, prior_geometry + "    return whole", prior_geometry + account)
     member(output, "capacity.py", source, mode)
     member(output, CAPACITY, capacity_helper(registration))
     shared.propagate_member_hashes(original, output)
