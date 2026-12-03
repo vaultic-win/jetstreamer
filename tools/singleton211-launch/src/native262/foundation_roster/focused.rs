@@ -900,6 +900,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn hourly_231_retry_charges_its_full_envelope() {
+        let retry = by_unit(RETRY_EXTENSION_231.unit).unwrap();
+        assert!(retry.is_hourly_231());
+        assert_ne!(retry.root, EXTENSION_231.root);
+        assert_ne!(retry.state, EXTENSION_231.state);
+        assert_ne!(retry.guard, EXTENSION_231.guard);
+        assert_eq!((retry.first, retry.last), (EXTENSION_231.first, EXTENSION_231.last));
+        assert_eq!(retry.producer_memory, 144 << 30);
+        assert_eq!(retry.control_memory(), 2 << 30);
+        assert_eq!(retry.scratch_cap + retry.receipt_disk, 33 << 28);
+    }
+
+    #[test]
     fn focused_guard_stems_allow_service_and_timer_lookup() {
         for scope in SCOPES {
             assert!(
