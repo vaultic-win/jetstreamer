@@ -25,7 +25,8 @@ const UPLOADER_DIR: &str = "uploader-v7";
     publication_epoch146_relink_v18,
     publication_epoch146_relink_v19,
     publication_epoch146_relink_v20,
-    publication_epoch146_relink_v21
+    publication_epoch146_relink_v21,
+    publication_epoch146_relink_v22
 ))]
 const TESTS: &[&str] = &[
     "current_reader::tests::",
@@ -178,13 +179,25 @@ const UPLOADER_DIR: &str = "uploader-v20";
 #[cfg(publication_epoch146_relink_v21)]
 pub(crate) const UPLOADER_SOURCE: &str = "17bf12ba4ae95bd60e0fb18386aa0110b4f47101";
 #[cfg(publication_epoch146_relink_v21)]
-const RECIPE: &str = "/home/sol/.jetstreamer-private/anza-146-uploader-current-relink-v21-current-20261203";
+const RECIPE: &str =
+    "/home/sol/.jetstreamer-private/anza-146-uploader-current-relink-v21-current-20261203";
 #[cfg(publication_epoch146_relink_v21)]
 const PLAN_SHA: &str = "2a62b15c2de4f483351f1f829f7c028c75cf0c9b1d3d9c42fe9ba4bfdbb1f3c4";
 #[cfg(publication_epoch146_relink_v21)]
 const LINK_UNIT: &str = "horizon-control-archive146-relink-20261203-v21.service";
 #[cfg(publication_epoch146_relink_v21)]
 const UPLOADER_DIR: &str = "uploader-v21";
+
+#[cfg(publication_epoch146_relink_v22)]
+pub(crate) const UPLOADER_SOURCE: &str = "1dd3b96aa7104f00614d093f0b30bc36a5138b47";
+#[cfg(publication_epoch146_relink_v22)]
+const RECIPE: &str = "/home/sol/.jetstreamer-private/anza-146-uploader-current-relink-v22-20261203";
+#[cfg(publication_epoch146_relink_v22)]
+const PLAN_SHA: &str = "5f53d6a8e9f479fa99966a656d50e822894f47897553406255539fde1f036eb1";
+#[cfg(publication_epoch146_relink_v22)]
+const LINK_UNIT: &str = "horizon-control-archive146-relink-20261203-v22.service";
+#[cfg(publication_epoch146_relink_v22)]
+const UPLOADER_DIR: &str = "uploader-v22";
 
 #[cfg(any(publication_epoch146_relink_v8, publication_epoch146_relink_v9))]
 const TESTS: &[&str] = &[
