@@ -40,6 +40,8 @@ VERIFY_231_STATE = Path("/var/lib/jetstreamer/horizon231-hourly-99819190-overlap
 VERIFY_231_TERMINAL = Path("/var/lib/jetstreamer/horizon231-hourly-99819190-runtime-v1/terminal.json")
 VERIFY_231_RETRY_TERMINAL = Path("/var/lib/jetstreamer/horizon231-hourly-99819190-runtime-v2/terminal.json")
 VERIFY_231_UNIT = "foundation-231-99819190-private-overlap-v1.service"
+RETAINED_263_STATE = Path("/var/lib/jetstreamer/horizon263-retained-reader-recovery-v3")
+RETAINED_263_UNIT = "horizon-upload-263-retained-reader-v3.service"
 DELIVERY_271_STATE = Path("/var/lib/jetstreamer/horizon271-current-reader-delivery-v1")
 DELIVERY_271_UNIT = "horizon-upload-271-current-reader-v1.service"
 EXTRACTION_271_STATE = Path("/var/lib/jetstreamer/horizon271-extraction-production-v1")
@@ -402,6 +404,65 @@ def archive_cursor_progress(process, identity):
     if current is None or current < first:
         return None
     return current, identity["bytes"], current - first
+
+
+def live_retained_263():
+    started_path = RETAINED_263_STATE / "started.json"
+    if not started_path.is_file() or (RETAINED_263_STATE / "completion.json").exists():
+        return None
+    started = read(started_path)
+    admission = read(RETAINED_263_STATE / "admission.json")
+    argv = started["argv"]
+    retained = bound(admission["retained"])
+    if (started["retained"] != admission["retained"] or started["plan"] != admission["plan"]
+            or admission["phase"] != "retained-publication" or retained["epoch"] != 263
+            or "--recover-staged-263" not in argv):
+        return None
+    fields = "Id,InvocationID,MainPID,ActiveState,SubState,ControlGroup"
+    raw = subprocess.check_output(["/usr/bin/systemctl", "show", RETAINED_263_UNIT, "-p", fields],
+                                  text=True, timeout=5)
+    owner = dict(line.split("=", 1) for line in raw.splitlines())
+    group = f"/system.slice/{RETAINED_263_UNIT}"
+    if (owner["Id"], owner["InvocationID"], owner["ActiveState"], owner["SubState"], owner["ControlGroup"]) != (
+            RETAINED_263_UNIT, started["invocation"], "active", "running", group):
+        return None
+    process = Path("/proc") / owner["MainPID"]
+    launch = {"owner": owner, "booking": retained["booking"],
+              "process_start_ticks": int((process / "stat").read_text().rsplit(")", 1)[1].split()[19])}
+    command = b"\0".join(map(os.fsencode, argv)) + b"\0"
+    pids = (Path("/sys/fs/cgroup") / group.lstrip("/") / "cgroup.procs")
+    uploader = None
+    for pid in pids.read_text().splitlines():
+        child = Path("/proc") / pid
+        try:
+            if (child / "cmdline").read_bytes() == command and (child / "exe").readlink() == Path(argv[0]):
+                uploader = child
+                break
+        except FileNotFoundError:
+            continue
+    progress = local_archive_progress(launch, uploader) if uploader else None
+    if live_owner(launch) != process:
+        return None
+    if uploader and (
+        uploader.name not in pids.read_text().splitlines() or (uploader / "cmdline").read_bytes() != command
+    ):
+        progress = None
+    observed = datetime.now(UTC)
+    row = verification_lane(263, "Retained archive revalidation", 114_047_999,
+                            *(progress or (None, None, 0)), launch, observed, None)
+    row["epoch_progress"] = {"replay": {"completed": 1, "total": 1}}
+    age = row.get("phase_age_seconds", 0)
+    if progress and age > 0 and progress[0] > 0:
+        done, total, _ = progress
+        seconds = age * (total - done) // done + 120
+        basis = "Estimated from the retained archive rehash cursor, plus two minutes for readiness"
+    else:
+        seconds = max(120, 1500 - age)
+        basis = "Planning estimate for local revalidation and readiness after retained playback"
+    if "started_at" in row:
+        row.update(phase_started_at=row["started_at"], phase_expected_seconds=age + seconds)
+    row.update(eta=(observed + timedelta(seconds=seconds)).isoformat(), eta_basis=basis)
+    return row
 
 
 def local_poh_progress(epoch, header, lines, bounds=None):
@@ -1158,6 +1219,12 @@ def lane_rows(fleet, observer, sample, forecasts):
     etas = {row["epoch"]: row["eta"] for row in forecasts
             if row.get("eta") and datetime.fromisoformat(row["eta"]) > sample}
     active_rows = list(fleet["active"])
+    try:
+        retained_263 = live_retained_263()
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+        retained_263 = None
+    if retained_263 is not None:
+        rows.append(retained_263)
     replay_266 = next((row.get("producer") for row in active_rows if row["epoch"] == 266), None)
     try:
         overlap_266 = live_overlap(etas.get(266), replay_266)
@@ -1169,6 +1236,8 @@ def lane_rows(fleet, observer, sample, forecasts):
         active_rows.append(split)
     for active in active_rows:
         epoch = active["epoch"]
+        if epoch == 263 and retained_263 is not None:
+            continue
         if epoch == 266 and overlap_266 is not None:
             continue
         producer = active.get("producer")

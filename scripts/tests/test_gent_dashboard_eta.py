@@ -256,6 +256,16 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
             self.assertIn('class="state stalled">Stalled', html)
             self.assertFalse(row["executing_replay"])
 
+    def test_retained_263_hashing_replaces_previous_delivery_at_the_same_cutoff(self):
+        replay = {"epoch": 263, "phase": "upload-readback", "unit": self.producer}
+        hashing = {"epoch": 263, "work": "Retained archive revalidation",
+                   "state": "Progressing", "verification_delta": 50, "executing_replay": False}
+        with patch.object(DASHBOARD, "live_retained_263", return_value=hashing), \
+                patch.object(DASHBOARD, "live_readback") as previous:
+            rows = DASHBOARD.lane_rows({"active": [replay]}, {}, self.sample, [])
+        self.assertEqual(rows, [hashing])
+        previous.assert_not_called()
+
     def test_epoch231_overlap_requires_the_drained_terminal_and_exact_active_comparison(self):
         archive = {"identity": {"bytes": 20_000}}
         terminal = self.seal("terminal231.json", {
