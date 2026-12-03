@@ -9,6 +9,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "horizon_epoch166_bounded_reproduction"))
 import capture_enrollment as shared
 from following_prepare import read
+from stage_next_hourly170_cadence import require_live_incumbent
 
 ADAPTER = "repair169_cadence.py"
 KEY = "epoch169_short_repair_observer"
@@ -196,6 +197,7 @@ def derive_writer(owner, pin, revision):
     predecessor = read(old_ready["old_owner"])
     cutover = once(cutover, read(predecessor["ready"])["package"]["sha256"], parent["sha256"])
     cutover = once(cutover, old_ready["old_owner"]["sha256"], owner["sha256"])
+    cutover = require_live_incumbent(cutover, old_ready)
     marker = "    import bridge169_cadence as bridge_route"
     cutover = once(cutover, marker, marker + "\n    import repair169_cadence as repair_route")
     marker = "        bridge169=bridge_route.identity(bridge_route.observe()),"

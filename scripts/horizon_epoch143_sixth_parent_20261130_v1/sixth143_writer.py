@@ -7,7 +7,7 @@ import re
 from sixth143_launch_members import BASE, read, need, once
 from sixth143_inputs import IID
 from fifth143_writer import after
-from stage_next_hourly170_cadence import lift
+from stage_next_hourly170_cadence import lift, require_live_incumbent
 
 FIFTH_READER = "3f746d73e28ddc347d0f41d364273485e47c2bde2b137d72997f773f8ec2bb28"
 FIFTH_CONTRACT = "0c4e99f231bae690f737d662a5b2eea45f4ead7a40e72f667d8249145577012d"
@@ -103,6 +103,7 @@ def derive_next(files,owner,active,ready,static,revision,guard,*,preceding,upcom
     older = read(read(ready["old_owner"])["ready"])["package"]
     cut = once(cut, older["sha256"], package["sha256"])
     cut = once(cut, ready["old_owner"]["sha256"], owner["sha256"])
+    cut = require_live_incumbent(cut, ready)
     if "publication172" in ready and f"publication172=transition_v{new}.publisher172()" not in cut:
         marker = f"publication167=transition_v{new}.adopt167_169.current(fleet)"
         cut = once(cut, marker, f"publication172=transition_v{new}.publisher172(), " + marker)

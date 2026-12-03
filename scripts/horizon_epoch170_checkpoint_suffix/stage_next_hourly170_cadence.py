@@ -19,6 +19,23 @@ OLD = WRITER/"tools-cold168-retry5-failed166-v75-entry146"
 NEW = OLD.with_name("tools-cold168-retry5-failed166-v76-entry146-r2")
 
 
+def require_live_incumbent(source, ready):
+    guards = (
+        '    need(not old_process(old), "the failed writer must be drained before recovery")\n'
+        '    still_old = False',
+        '    still_old = old_process(old)\n'
+        '    need(not still_old, "the failed writer must have drained for recovery")',
+    )
+    for guard in guards:
+        if guard in source:
+            recovery = ready.get("manager_timeout_recovery")
+            need(recovery and read(recovery)["owner"] == ready["old_owner"],
+                 "different recovered writer predecessor")
+            return once(source, guard, '    still_old = old_process(old)\n'
+                        '    need(still_old, "the recovered writer must be active for checkpoint handoff")')
+    return source
+
+
 def lift(source, before=75, after=76):
     normal,commands = source.split("def main():",1)
     versions = f", {before-1}, {before})"
