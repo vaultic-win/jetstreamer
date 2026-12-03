@@ -1056,6 +1056,38 @@ def live_overlap(eta, replay_owner=None):
     return None
 
 
+def pending_overlap_handoff(fleet):
+    gate = next((row for row in fleet.get("epochs", []) if row["epoch"] == 266), None)
+    if gate is None or gate.get("state") != "blocked-qualification":
+        return None
+    terminals = [ref for ref in gate.get("gate_evidence", [])
+                 if Path(ref["path"]).name == "terminal.json"]
+    for path in sorted(PUBLISHER_STATE.parent.glob("horizon266-window-*-overlap-production-v1/completion.json"),
+                       reverse=True):
+        try:
+            completion = read(path)
+            launch = bound(completion["launch"])
+            result = bound(completion["result"])
+            drain_ref = result["current_drain"]
+            if (launch["schema"] != "foundation-epoch266-extension-overlap-launch-v1"
+                    or completion["invocation_id"] != launch["owner"]["InvocationID"]
+                    or result["epoch"] != 266 or drain_ref not in terminals
+                    or result["original_epoch_root_still_required"] is not True
+                    or result["slot_count"] != completion["compared_slots"]
+                    or result["normalized_sha256"] != completion["normalized_sha256"]):
+                continue
+            drain = bound(drain_ref)
+            if drain["state"] != "local-segment-committed" or drain["guard_drained"] is not True:
+                continue
+            terminal = bound(drain["native_terminal"])["last_slot"]
+        except (OSError, ValueError, KeyError):
+            continue
+        return {"epoch": 266, "state": "Stalled", "work": "Checkpoint handoff", "executing_replay": False, "slot": None,
+                "retained_replay_slot": terminal,
+                "attention": "Overlap verified. Awaiting workspace and fresh replay admission."}
+    return None
+
+
 def overlap_231_progress(launch, process, argv, archives):
     command = b"\0".join(map(os.fsencode, argv)) + b"\0"
     if (process / "cmdline").read_bytes() != command or not Path(argv[0]).samefile(process / "exe"):
@@ -1335,7 +1367,10 @@ def lane_rows(fleet, observer, sample, forecasts):
             lane = None
         if lane is not None:
             rows.append(lane)
-    rows.extend(repair_rows(fleet, sample, {row["epoch"] for row in rows + active_rows}))
+    tracked = {row["epoch"] for row in rows + active_rows}
+    if 266 not in tracked and (handoff := pending_overlap_handoff(fleet)):
+        rows.append(handoff)
+    rows.extend(repair_rows(fleet, sample, tracked))
     return rows
 
 

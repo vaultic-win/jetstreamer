@@ -102,6 +102,9 @@ from the same filesystem observation. Publish the document rendered from the ser
   and the worker binding after a handoff so a previous run's advance cannot carry the new phase.
   For an interval handoff, show the specific step the automatic controller is waiting on,
   such as archive verification, snapshot restore, a fresh capacity receipt, or guard admission.
+  Keep the card and its forecast visible after the preceding worker or verifier exits if the
+  successor remains in the execution plan. Carry forward the last verified coverage and use the
+  available wait estimate for the next admission.
   **Archive ETA** measures time to a verified landing. Give every tracked lane a labeled best
   guess for progress and landing on every observation, even when no current counters are
   available. Use the current phase, the latest evidence, and comparable timing or the

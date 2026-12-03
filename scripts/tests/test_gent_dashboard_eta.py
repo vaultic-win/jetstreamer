@@ -1038,6 +1038,35 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.assertIn('class="state stalled">Stalled', html)
         self.assertNotIn("Slots advanced this sample", html)
 
+    def test_completed_overlap_remains_on_the_board_while_replay_waits(self):
+        stage = self.root / "horizon266-window-115052244-overlap-production-v1"
+        stage.mkdir()
+        terminal = self.seal("native-terminal.json", {"last_slot": 115_052_244})
+        drain = self.seal("terminal.json", {"state": "local-segment-committed",
+                                            "guard_drained": True, "native_terminal": terminal})
+        launch = self.seal("overlap-launch.json", {"schema": "foundation-epoch266-extension-overlap-launch-v1",
+                                                   "owner": self.producer})
+        result = self.seal("overlap-result.json", {"epoch": 266, "current_drain": drain,
+                                                   "original_epoch_root_still_required": True,
+                                                   "slot_count": 57_241, "normalized_sha256": "b" * 64})
+        self.seal(f"{stage.name}/completion.json", {"invocation_id": self.producer["InvocationID"],
+                                                    "launch": launch, "result": result,
+                                                    "compared_slots": 57_241, "normalized_sha256": "b" * 64})
+        gate = {"epoch": 266, "state": "blocked-qualification", "gate_evidence": [drain]}
+        fleet = {"epochs": [gate], "active": []}
+        with patch.object(DASHBOARD, "PUBLISHER_STATE", self.root / "dashboard"):
+            row, = DASHBOARD.lane_rows(fleet, {}, self.sample, [])
+            self.assertEqual(row["state"], "Stalled")
+            self.assertFalse(row["executing_replay"])
+            self.assertEqual(row["retained_replay_slot"], 115_052_244)
+            html = RENDERER.lane_card(row, self.sample)
+            self.assertIn("Epoch progress", html)
+            self.assertIn("Archive ETA", html)
+            self.assertIn("Replay estimated from the previously recorded slot position", html)
+            self.assertIn("Planning estimate", html)
+            gate["gate_evidence"] = []
+            self.assertIsNone(DASHBOARD.pending_overlap_handoff(fleet))
+
     def test_repair_estimate_requires_the_latest_failed_invocation(self):
         epoch = 229
         slot = 98_962_939
