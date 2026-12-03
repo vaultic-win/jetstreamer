@@ -19,6 +19,7 @@ SCOPE = SimpleNamespace(
     first=window.first, last=window.last, iid=intake.READER.invocation,
     static=window.base / "TWENTIETH_STATIC.json", intake=intake, price=price, writer=writer,
     fixture_cutover_timeout=300,
+    qualification_holds_operation_lock=False,
     sources=(__file__, intake.__file__, price.__file__, staging.__file__, writer.__file__,
              shared.__file__, writer.previous.__file__, writer.shared_writer.__file__),
 )

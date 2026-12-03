@@ -54,7 +54,7 @@ def qualification(current, revision, scope=registration.SCOPE, entry=ENTRY):
         "/usr/bin/systemd-run", "--quiet", "--collect", "--wait", "--pipe", "--service-type=exec",
         f"--unit=horizon-epoch143-{scope.name}-registration-{time.time_ns()}.service",
         "--property=CPUQuota=175%", "--property=MemoryMax=512M", "--property=MemorySwapMax=0",
-        # The fixture first acquires the shared operation lock, then runs its bounded rehearsal.
+        # The checkpoint scope controls locking during the private rehearsal.
         "--property=TasksMax=96", "--property=PrivateMounts=yes", "--property=RuntimeMaxSec=16min",
         "--", *PYTHON, entry, "qualify",
     ], last_line=True)
