@@ -15,6 +15,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import fourth_hourly_inputs as inputs
 import fifth_hourly_inputs as fifth_inputs
+import sixth_hourly_inputs as sixth_inputs
 import fourth_hourly_profile as candidate
 import fourth_hourly_stage as stage
 import third_hourly_enrollment as third
@@ -67,6 +68,16 @@ FIFTH = Window(
     fifth_inputs.pin(CONTROL / "PRODUCTION_GUARD_QA_V1.json",
                     "1c366ea3544711284428188006db11295a3bbca5d7f125e8b098103a1308638e"),
     OLD_OBSERVER, OBSERVER, "production147_fifth_hourly_observer", 207, "fourth",
+)
+SIXTH = Window(
+    sixth_inputs, stage.sixth_profile,
+    sixth_inputs.pin(fifth_inputs.BASE / "PREFIX_ACCEPTED.json",
+                     "473d7df56eda1d33140159c01997916c61f42c892a8148c5aabbe2c34aebe5e5"),
+    sixth_inputs.pin(fifth_inputs.BASE / "FIFTH_HOURLY_NAMESPACE.json",
+                     "eefd3dbd19bcb181bca2d3d3238257b9aa253d7a121ad60633ea215c967a5d20"),
+    sixth_inputs.pin(sixth_inputs.PRIOR_CONTROL / "PRODUCTION_GUARD_QA_V1.json",
+                     "f3d40b20271ffcb05c72b25dc78e8d9481f18d7e5fcb53482c303d0037d1674e"),
+    OBSERVER, "production147_fifth_hourly_observer", "production147_sixth_hourly_observer", 212, "fifth",
 )
 
 
@@ -260,7 +271,7 @@ def derive_writer(owner, bound, source, window=FOURTH):
 
     transition = get(f"transition_v{window.transition}")
     earlier_version = window.transition - 1
-    earlier_ordinal = "second" if window is FOURTH else "third"
+    earlier_ordinal = {"third": "second", "fourth": "third", "fifth": "fourth"}[window.previous_ordinal]
     for before, after in (
         (f"{earlier_ordinal} 147 guard drain", f"{window.previous_ordinal} 147 guard drain"),
         (f"import transition_v{earlier_version} as prior", f"import transition_v{number} as prior"),
@@ -386,9 +397,11 @@ print(json.dumps(dict(quote=fit, allocation=charged["production147_allocation"],
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("check", "rehearse"))
-    parser.add_argument("--fifth-hourly", action="store_true")
+    hourly = parser.add_mutually_exclusive_group()
+    hourly.add_argument("--fifth-hourly", action="store_const", const=FIFTH, dest="window")
+    hourly.add_argument("--sixth-hourly", action="store_const", const=SIXTH, dest="window")
     args = parser.parse_args()
     need(os.geteuid() == 0 and __debug__, "use the exact epoch 147 evidence owner")
-    window = FIFTH if args.fifth_hourly else FOURTH
+    window = args.window or FOURTH
     result = rehearse(window) if args.action == "rehearse" else check(window)
     print(json.dumps(result, sort_keys=True), flush=True)
