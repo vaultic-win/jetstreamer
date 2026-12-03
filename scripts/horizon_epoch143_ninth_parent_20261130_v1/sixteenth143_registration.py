@@ -228,6 +228,9 @@ def main(scope=SCOPE):
         pv, _, price, wv, owner, _, _ = shared.current()
         return dict(price_version=pv, price=price, writer_version=wv, writer=owner)
     rev = revision(scope)
+    if args.mode == "qualify" and not getattr(scope, "qualification_holds_operation_lock", True):
+        # qualify() requires private mounts. Issuance still validates the live parents under LOCK.
+        return qualify(shared.current(), rev, scope)
     with LOCK.open("rb") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
         if args.mode == "qualify":
