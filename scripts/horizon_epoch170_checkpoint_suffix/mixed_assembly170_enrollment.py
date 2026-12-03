@@ -83,7 +83,7 @@ def native_limits():
 def cpu_headroom(whole, *, candidate_unit=UNIT, candidate_micros=1_000_000, candidate_live=False):
     now = datetime.now(timezone.utc)
     path = f"/var/log/sysstat/sa{now:%d}"
-    since = max(now - timedelta(hours=1), now.replace(hour=0, minute=0, second=0))
+    since = max(now - timedelta(hours=1), now.replace(hour=0, minute=0, second=0, microsecond=0))
     raw = subprocess.check_output(
         ["/usr/bin/sadf", "-j", path, "--", "-u", "-s", since.strftime("%H:%M:%S")], timeout=10)
     host, = json.loads(raw)["sysstat"]["hosts"]

@@ -18,11 +18,14 @@ parser = argparse.ArgumentParser(description=__doc__)
 routes = parser.add_mutually_exclusive_group()
 routes.add_argument("--released-retry", action="store_true")
 routes.add_argument("--next-checkpoint", action="store_true")
+routes.add_argument("--following-checkpoint", action="store_true")
 args = parser.parse_args()
-released, successor = args.released_retry, args.next_checkpoint
+released = args.released_retry
+successor = args.next_checkpoint or args.following_checkpoint
 if successor:
-    from next166_enrollment import MEMBER, operator
-    native = operator()
+    from next166_enrollment import FIRST, FOLLOWING, operator
+    scope = FOLLOWING if args.following_checkpoint else FIRST
+    native = operator(scope)
     enrolled_pair = cap.parents
 elif released:
     from private_state_receiver import receiver
@@ -41,7 +44,7 @@ with Path("/run/horizon-epoch171-to136-g1.operation.lock").open("rb") as lock:
     due=cmd("/usr/bin/systemctl","show",timer,"-pNextElapseUSecRealtime","--value").strip()
     assert int(cmd("/usr/bin/date","-d",due,"+%s"))-time.time()>345
     if successor:
-        sealed = cap.selected(provider, MEMBER)
+        sealed = cap.selected(provider, scope.member)
         route = SimpleNamespace(**runpy.run_path(sealed["path"]))
         evidence = route.generation()
         unit = route.manager(route.UNIT)

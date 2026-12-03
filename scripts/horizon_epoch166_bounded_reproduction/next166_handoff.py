@@ -46,19 +46,20 @@ def pair():
     active = read(owner)
     ready = read(active["ready"])
     ledger = read(capture.selected(price, "SOURCE.json"))
-    need(ledger.get("thirtysecond162_interface") == ready.get("thirtysecond162_interface"),
-         "epoch 162 provider and writer are still changing over")
+    current = ("thirtysecond162_interface", "thirtythird162_interface", "production147_profile")
+    need(all(ledger.get(key) == ready.get(key) for key in current),
+         "epoch 147 or 162 provider and writer are still changing over")
     return price, owner, active, ready
 
 
-def deploy(current, pin, revision, scratch, proposed=None):
+def deploy(current, pin, revision, scratch, scope, proposed=None):
     price, owner, _, ready = current
     packages = {}
     for kind, derive, parent, inherited in (
         ("writer", next166.derive_writer, owner, ready["package"]),
         ("provider", next166.derive_provider, price, price),
     ):
-        target, files = derive(parent, pin, revision)
+        target, files = derive(parent, pin, revision, scope)
         expected = {name: [capture.sha256(raw).hexdigest(), mode] for name, (raw, mode) in files.items()}
         need(proposed is None or expected == proposed[kind], "deployment differs from the isolated fixture")
         stage = scratch / kind
@@ -69,22 +70,22 @@ def deploy(current, pin, revision, scratch, proposed=None):
     return packages
 
 
-def proposal(current, package, head):
+def proposal(current, package, head, scope):
     path = Path(package["path"]).parent
     version = path.name.split("-v")[-1].split("-")[0]
     command = [sys.executable, "-IB", str(path / "status_cycle.py"), f"--check-v{version}-handoff",
                head["path"], head["sha256"]]
     ready = json.loads(subprocess.check_output(command, timeout=180))
-    row = ready["epoch166_successor_initial_vacancy"]
+    row = ready[scope.ready_key + "_initial_vacancy"]
     need(ready["package"] == package and ready["old_owner"] == current[1] and ready["fleet"] == head
-         and head == capture.latest_fleet() and row["phase"] == "vacant" and row["unit"]["Id"] == next166.NEXT_UNIT
+         and head == capture.latest_fleet() and row["phase"] == "vacant" and row["unit"]["Id"] == scope.unit
          and ready["config"] == read(head)["sole_next_observer"]
-         and ready["epoch166_successor_observer"] == capture.selected(package, next166.MEMBER),
+         and ready[scope.ready_key + "_observer"] == capture.selected(package, scope.member),
          "different protected writer, observer or vacancy")
     return version, ready
 
 
-def qualify(current, pin, revision):
+def qualify(current, pin, revision, scope):
     need(not os.path.samefile("/proc/self/ns/mnt", "/proc/1/ns/mnt"), "use a private mount qualification")
     subprocess.run(["/usr/bin/mount", "--make-rprivate", "/"], check=True)
     scratch = Path("/tmp")
@@ -92,15 +93,15 @@ def qualify(current, pin, revision):
                     "tmpfs", str(scratch)], check=True)
     for family in (capture.PRICE_ROOT, capture.WRITER_ROOT):
         overlay(scratch, family)
-    packages = deploy(current, pin, revision, scratch)
+    packages = deploy(current, pin, revision, scratch, scope)
     head = capture.latest_fleet()
-    adapter = capture.selected(packages["provider"], next166.MEMBER)
+    adapter = capture.selected(packages["provider"], scope.member)
     route = SimpleNamespace(**runpy.run_path(adapter["path"]))
     fit = capture.quote("projection", successor=route)
     need(fit["provider"] == packages["provider"] and fit["writer"] == current[1] and fit["fleet"] == head
-         and fit[next166.ACCOUNT]["native_162_compute_remains_charged"]
-         and not fit[next166.ACCOUNT]["donor_transfer"], "different successor capacity census")
-    version, ready = proposal(current, packages["writer"], head)
+         and fit[scope.account]["native_162_compute_remains_charged"]
+         and not fit[scope.account]["donor_transfer"], "different successor capacity census")
+    version, ready = proposal(current, packages["writer"], head, scope)
     active = current[2]["new"]
     command = dict(proposal=save(scratch / "HANDOFF.json", ready), pre=active,
                    old_dir=str(Path(active["program"]).parent), new_dir=str(Path(packages["writer"]["path"]).parent),
@@ -110,31 +111,32 @@ def qualify(current, pin, revision):
         input=json.dumps(command), text=True, timeout=420))
     need(cycle["fixture_lock_transferred"] and not cycle["production_lock_transferred"]
          and cycle["exact_cli_exit"] == 0, "the private writer handoff did not qualify")
-    result = save(next166.STATE / f"SUCCESSOR_ENROLLMENT_QA_{time.time_ns()}.json",
+    result = save(scope.state / f"SUCCESSOR_ENROLLMENT_QA_{time.time_ns()}.json",
                   dict(revision=revision, parents=list(current[:2]), pin=pin, fleet=head, fit=fit, cutover=cycle,
                        members={kind: signature(package) for kind, package in packages.items()},
                        writer_version=version, production_started=False))
     return dict(qualification=result, fits=fit["fits"], margin=fit["margin"])
 
 
-def issue(current, pin, revision, proof):
+def issue(current, pin, revision, scope, proof):
     document = read(proof)
-    need(Path(proof["path"]).parent == next166.STATE and document["revision"] == revision
+    need(Path(proof["path"]).parent == scope.state and document["revision"] == revision
          and document["parents"] == list(current[:2]) and document["pin"] == pin
          and document["fit"]["fits"] and not document["production_started"]
          and document["cutover"]["fixture_lock_transferred"] and document["cutover"]["exact_cli_exit"] == 0,
          "different or underfunded successor enrollment fixture")
     head = capture.latest_fleet()
-    stage = next166.STATE / f"enrollment-{time.time_ns()}"
+    stage = scope.state / f"enrollment-{time.time_ns()}"
     stage.mkdir(mode=0o700)
-    packages = deploy(current, pin, revision, stage, document["members"])
-    version, ready = proposal(current, packages["writer"], head)
+    packages = deploy(current, pin, revision, stage, scope, document["members"])
+    version, ready = proposal(current, packages["writer"], head, scope)
     cutover = capture.selected(packages["writer"], f"cutover{version}.py")
     return dict(ready=save(stage / "HANDOFF.json", ready), cutover=cutover, packages=packages)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--following-checkpoint", action="store_true")
     commands = parser.add_subparsers(dest="mode", required=True)
     commands.add_parser("qualify")
     issue_parser = commands.add_parser("issue")
@@ -144,12 +146,13 @@ def main():
     need(os.geteuid() == 0 and __debug__, "use the bound checkpoint operator")
     os.umask(0o077)
     revision = source_revision()
-    pin = next166.operator()
+    scope = next166.FOLLOWING if args.following_checkpoint else next166.FIRST
+    pin = next166.operator(scope)
     with LOCK.open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         current = pair()
-        result = (qualify(current, pin, revision) if args.mode == "qualify" else
-                  issue(current, pin, revision, dict(path=args.path, sha256=args.sha256)))
+        result = (qualify(current, pin, revision, scope) if args.mode == "qualify" else
+                  issue(current, pin, revision, scope, dict(path=args.path, sha256=args.sha256)))
         print(json.dumps(result, sort_keys=True), flush=True)
 
 

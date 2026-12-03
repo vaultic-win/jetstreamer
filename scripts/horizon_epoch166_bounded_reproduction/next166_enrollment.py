@@ -2,6 +2,7 @@
 
 import argparse
 import ast
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
@@ -25,12 +26,43 @@ OWNER_SEAL = "a9a654d8892e67fff1e7a464ea2424c2f9972a6413b115f0f03b324a9428a176"
 need, once = capture.need, capture.once
 
 
-def operator():
-    seal, _ = prior.document(STATE / "owner-tools-v1/deployment-seal-receipt.json", OWNER_SEAL)
+@dataclass(frozen=True)
+class Checkpoint:
+    boot: int
+    end: int
+    member: str
+    account: str
+    owner_seal: str
+    enrollment: str
+
+    @property
+    def state(self):
+        return prior.RUNTIME / f"epoch166-from-{self.boot}-20261202-v1"
+
+    @property
+    def unit(self):
+        return f"horizon-qualify-166-from-{self.boot}-20261202-v1.service"
+
+    @property
+    def field(self):
+        return f"current_private166_from_{self.boot}"
+
+    @property
+    def ready_key(self):
+        return f"epoch166_{self.enrollment}"
+
+
+FIRST = Checkpoint(72_004_310, 72_010_490, MEMBER, ACCOUNT, OWNER_SEAL, "successor")
+FOLLOWING = Checkpoint(72_010_490, 72_016_542, "following166_runtime.py", "epoch166_following_accounting",
+                       "99e0f420c35ab92294053566d8efb1c85a723006bf42b0c6fa9dffa9ec093707", "following")
+
+
+def operator(scope=FIRST):
+    seal, _ = prior.document(scope.state / "owner-tools-v1/deployment-seal-receipt.json", scope.owner_seal)
     return prior.selected(seal, "horizon-epoch166-reproduction-admission")
 
 
-def runtime(pin):
+def runtime(pin, scope=FIRST):
     # Derive a separately sealed copy of the common lifecycle. The existing
     # adapter still reads the actual capture invocation and terminal receipts.
     source = capture.adapter(pin).decode()
@@ -44,22 +76,26 @@ def runtime(pin):
 ''']
     source = "".join(lines)
     for old, new in (
-        (str(prior.STATE.name), STATE.name),
-        (prior.FIELD, FIELD),
-        (prior.ACCOUNT, ACCOUNT),
-        (prior.UNIT, NEXT_UNIT),
-        (prior.GUARD, NEXT_UNIT.replace("-qualify-", "-guard-")),
-        (prior.RUN.name, "bounded-from-72004310-20261202-v1"),
-        (str(prior.ALIAS), "/run/horizon-166-from-72004310-v1"),
-        ("--qualification-end-slot=72004310", "--qualification-end-slot=72010490"),
+        (str(prior.STATE.name), scope.state.name),
+        (prior.FIELD, scope.field),
+        (prior.ACCOUNT, scope.account),
+        (prior.UNIT, scope.unit),
+        (prior.GUARD, scope.unit.replace("-qualify-", "-guard-")),
+        (prior.RUN.name, f"bounded-from-{scope.boot}-20261202-v1"),
+        (str(prior.ALIAS), f"/run/horizon-166-from-{scope.boot}-v1"),
+        ("--qualification-end-slot=72004310", f"--qualification-end-slot={scope.end}"),
         ("Run the private write-capture replay through slot 72,004,310.",
-         "Run the private checkpoint replay through slot 72,010,490."),
+         f"Run the private checkpoint replay through slot {scope.end:,}."),
         ("Check the capture terminal and compare its output before any archive work.",
          "Verify the checkpoint terminal and compare the retained overlap."),
     ):
         source = once(source, old, new)
     source = once(source, "OLD_UNITS = (", f"OLD_UNITS = (\n    {prior.UNIT!r},\n"
                   f"    {prior.GUARD!r},\n    {prior.TIMER!r},")
+    if scope == FOLLOWING:
+        guard = FIRST.unit.replace("-qualify-", "-guard-")
+        timer = guard.removesuffix(".service") + ".timer"
+        source = once(source, "OLD_UNITS = (", f"OLD_UNITS = (\n    {FIRST.unit!r},\n    {guard!r},\n    {timer!r},")
     for name in ("ROOT_PIN", "INPUT_PIN", "RETRY11_PIN", "WORKER_SHA"):
         line = next(line for line in source.splitlines(keepends=True)
                     if line.startswith(name + " = "))
@@ -69,58 +105,73 @@ def runtime(pin):
     return source.encode()
 
 
-def derive_provider(parent, pin, revision):
+def derive_provider(parent, pin, revision, scope=FIRST):
     root = Path(parent["path"]).parent
     version = int(root.name.removeprefix("issued-price-v"))
     target = root.with_name(f"issued-price-v{version + 1}")
     source = capture.package(parent)
     original = {name: raw for name, (raw, _) in source.items() if name.endswith(".py")}
-    need(capture.ADAPTER in original and MEMBER not in original, "different checkpoint capacity parent")
+    previous = FIRST.member if scope == FOLLOWING else capture.ADAPTER
+    need(previous in original and scope.member not in original, "different checkpoint capacity parent")
     files = {name: (raw.replace(bytes(root), bytes(target)) if name.endswith(".py") else raw, mode)
              for name, (raw, mode) in source.items() if name != "SHA256SUMS"}
-    old = f'runpy.run_path(str(Path(__file__).with_name("{capture.ADAPTER}")))'
-    new = f'runpy.run_path(str(Path(__file__).with_name("{MEMBER}")))'
+    old = f'runpy.run_path(str(Path(__file__).with_name("{previous}")))'
+    new = f'runpy.run_path(str(Path(__file__).with_name("{scope.member}")))'
 
     def extend(name, line, extra):
         raw, mode = files[name]
         files[name] = once(raw.decode(), line, line + "\n" + extra).encode(), mode
 
     raw, mode = files["capacity.py"]
-    files["capacity.py"] = once(raw.decode(), repr(capture.ADAPTER) + ",", repr(capture.ADAPTER) +
-                               ", " + repr(MEMBER) + ",").encode(), mode
-    extend("capacity.py", f'    capture_before = {old}["observe"]()',
-           f'    successor166_before = {new}["observe"]()')
-    extend("capacity.py", f'    whole = {old}["account"](whole, capture_before)',
-           f'    whole = {new}["account"](whole, successor166_before)')
+    files["capacity.py"] = once(raw.decode(), repr(previous) + ",", repr(previous) +
+                               ", " + repr(scope.member) + ",").encode(), mode
+    before, after = (("successor166_before", "following166_before") if scope == FOLLOWING
+                     else ("capture_before", "successor166_before"))
+    extend("capacity.py", f'    {before} = {old}["observe"]()', f'    {after} = {new}["observe"]()')
+    extend("capacity.py", f'    whole = {old}["account"](whole, {before})',
+           f'    whole = {new}["account"](whole, {after})')
     extend("physical170_price.py", f'    {old}["physical"](auxiliaries, lanes)',
            f'    {new}["physical"](auxiliaries, lanes)')
-    extend("successor_price.py", '        expected.add(capture_owner["unit"]["Id"])', f'''    successor166 = {new}
+    if scope == FOLLOWING:
+        extend("successor_price.py", '        expected.add(owner166["unit"]["Id"])', f'''    following166 = {new}
+    next_owner166 = following166["observe"]()
+    if following166["live"](next_owner166):
+        need(not successor166["live"](owner166) and next_owner166["unit"]["Id"] not in expected,
+             "duplicate epoch 166 checkpoint")
+        expected.add(next_owner166["unit"]["Id"])''')
+        extend("after_stop.py", '        capture_units = {owner166["unit"]["Id"]}', f'''    following166 = {new}
+    next_owner166 = following166["observe"]()
+    if following166["live"](next_owner166):
+        core.need(not capture_units, "multiple epoch 166 checkpoints are running")
+        capture_units = {{next_owner166["unit"]["Id"]}}''')
+    else:
+        extend("successor_price.py", '        expected.add(capture_owner["unit"]["Id"])', f'''    successor166 = {new}
     owner166 = successor166["observe"]()
     if successor166["live"](owner166):
         need(owner166["unit"]["Id"] not in expected, "duplicate epoch 166 successor")
         expected.add(owner166["unit"]["Id"])''')
-    extend("after_stop.py", '    capture_units = {capture_owner["unit"]["Id"]} if capture["live"](capture_owner) else set()',
+        extend("after_stop.py", '    capture_units = {capture_owner["unit"]["Id"]} if capture["live"](capture_owner) else set()',
            f'''    successor166 = {new}
     owner166 = successor166["observe"]()
     if successor166["live"](owner166):
         core.need(not capture_units, "both epoch 166 checkpoints are running")
         capture_units = {{owner166["unit"]["Id"]}}''')
-    files[MEMBER] = runtime(pin), 0o444
+    files[scope.member] = runtime(pin, scope), 0o444
     capture.propagate_member_hashes(original, files)
     ledger = json.loads(files["SOURCE.json"][0])
-    ledger.update(revision=revision, prior_shared_price=parent, epoch166_successor_operator=pin)
+    ledger.update(revision=revision, prior_shared_price=parent, **{scope.ready_key + "_operator": pin})
     files["SOURCE.json"] = (json.dumps(ledger, indent=2, sort_keys=True) + "\n").encode(), 0o444
     return target, files
 
 
-def transition(version, owner, active_ready, package):
+def transition(version, owner, active_ready, package, scope=FIRST):
     return f'''"""Inherit the sole cadence with the exact next epoch 166 replay scope."""
 from pathlib import Path
 
 from evidence import bound, checked, need
 from transition import clock
 from sixteenth162_clock import inherit
-import next166_runtime as next166
+import {scope.member.removesuffix(".py")} as next166
 import transition_v{version} as prior
 
 OWNER, READY, PACKAGE = {owner!r}, {active_ready!r}, {package!r}
@@ -160,7 +211,7 @@ def ready(api, head, seal):
               and Path(value["path"]).parent == old}}
     return previous | copies | dict(package=seal, old_owner=OWNER, fleet=head, config=config, timer=timer,
         completed_sample=sample, sixteenth162_recovery_clock=recovery,
-        epoch166_successor_observer=bound(current / "{MEMBER}"), epoch166_successor_initial_vacancy=vacancy,
+        {scope.ready_key}_observer=bound(current / "{scope.member}"), {scope.ready_key}_initial_vacancy=vacancy,
         protected_private_assignments=active, terminal_private_invocations=closed,
         epoch167_assembly_owner=assembly.owner_binding(), protected_167_publisher=adopt167_169.current(fleet),
         protected_172_publisher=publisher172())
@@ -173,7 +224,7 @@ def validate(api, proposed, seal):
 '''
 
 
-def derive_writer(owner, pin, revision):
+def derive_writer(owner, pin, revision, scope=FIRST):
     active = prior.read(owner)
     ready = prior.read(active["ready"])
     parent = ready["package"]
@@ -183,7 +234,7 @@ def derive_writer(owner, pin, revision):
     target = root.with_name(f"tools-cold168-retry5-failed166-v{successor}-entry146")
     source = capture.package(parent)
     need(active["new"]["program"] == str(root / "status_cycle.py")
-         and not active["producer_mutations"] and MEMBER not in source, "different checkpoint writer parent")
+         and not active["producer_mutations"] and scope.member not in source, "different checkpoint writer parent")
     files = {name: item for name, item in source.items() if name not in ("SHA256SUMS", "SOURCE.json")}
     raw, mode = files["status_cycle.py"]
     cycle = capture.lift(raw.decode(), version, successor)
@@ -192,22 +243,37 @@ def derive_writer(owner, pin, revision):
         nonlocal cycle
         cycle = once(cycle, marker, marker + f"\n    if FAILED166_VERSION >= {successor}:\n" + extra)
 
-    anchor = "    import capture_enrollment_runtime as capture166"
-    cycle = once(cycle, anchor, anchor + f"\nif FAILED166_VERSION >= {successor}:\n    import next166_runtime as next166")
-    add("            native_owners = dict(native_owners, capture166=c.capture166)", '''        c.next166 = next166.observe(head)
+    if scope == FOLLOWING:
+        anchor = "    import next166_runtime as next166"
+        cycle = once(cycle, anchor, anchor + f"\nif FAILED166_VERSION >= {successor}:\n    import following166_runtime as following166")
+        add("            native_owners = dict(native_owners, next166=c.next166)", '''        c.following166 = following166.observe(head)
+        if following166.live(c.following166):
+            need(166 not in c.new_rows and not capture166.live(c.capture166) and not next166.live(c.next166)
+                 and not any(row["unit"]["Id"] == following166.UNIT for row in native_owners.values()),
+                 "duplicate epoch 166 continuation")
+            native_owners = dict(native_owners, following166=c.following166)''')
+        add('             "private epoch 166 successor changed during observation")',
+            '''        need(following166.identity(c.following166) == following166.identity(following166.observe(c.fleet_ref)),
+             "private epoch 166 continuation changed during observation")''')
+        add("        cap[next166.FIELD] = c.next166", "        cap[following166.FIELD] = c.following166")
+        add("        next166.install(fleet, c.next166)", "        following166.install(fleet, c.following166)")
+    else:
+        anchor = "    import capture_enrollment_runtime as capture166"
+        cycle = once(cycle, anchor, anchor + f"\nif FAILED166_VERSION >= {successor}:\n    import next166_runtime as next166")
+        add("            native_owners = dict(native_owners, capture166=c.capture166)", '''        c.next166 = next166.observe(head)
         if next166.live(c.next166):
             need(166 not in c.new_rows and not capture166.live(c.capture166)
                  and not any(row["unit"]["Id"] == next166.UNIT for row in native_owners.values()),
                  "duplicate epoch 166 successor")
             native_owners = dict(native_owners, next166=c.next166)''')
-    add("             'private epoch 166 capture changed during observation')",
+        add("             'private epoch 166 capture changed during observation')",
         '''        need(next166.identity(c.next166) == next166.identity(next166.observe(c.fleet_ref)),
              "private epoch 166 successor changed during observation")''')
-    add("        cap[capture166.FIELD] = c.capture166", "        cap[next166.FIELD] = c.next166")
-    add("        capture166.install(fleet, c.capture166)", "        next166.install(fleet, c.next166)")
+        add("        cap[capture166.FIELD] = c.capture166", "        cap[next166.FIELD] = c.next166")
+        add("        capture166.install(fleet, c.capture166)", "        next166.install(fleet, c.next166)")
     files["status_cycle.py"] = cycle.encode(), mode
-    files[MEMBER] = runtime(pin), 0o444
-    files[f"transition_v{successor}.py"] = transition(version, owner, active["ready"], parent).encode(), 0o444
+    files[scope.member] = runtime(pin, scope), 0o444
+    files[f"transition_v{successor}.py"] = transition(version, owner, active["ready"], parent, scope).encode(), 0o444
 
     raw, mode = files[f"cutover{version}.py"]
     cutoff = re.sub(rf"(cutover|[vV])({version - 1}|{version})(?!\d)",
@@ -231,20 +297,22 @@ def derive_writer(owner, pin, revision):
         need(marker in body, "missing predecessor in the writer allowlist for " + name)
         files[name] = body.replace(marker, repr(root.name) + ", " + repr(target.name) + ")").encode(), mode
     ledger = dict(source_commit=revision, preceding_writer=owner, preceding_package=parent,
-                  epoch166_successor_operator=pin)
+                  **{scope.ready_key + "_operator": pin})
     files["SOURCE.json"] = (json.dumps(ledger, sort_keys=True, indent=2) + "\n").encode(), 0o444
     return target, files
 
 
 def admission_inputs(pair, ready, head, fleet, pin, route):
+    scope = FOLLOWING if route.UNIT == FOLLOWING.unit else FIRST
+    need(route.UNIT == scope.unit, "unexpected epoch 166 admission route")
     provider, _ = pair
-    writer_member = prior.selected(ready["package"], MEMBER)
-    provider_member = prior.selected(provider, MEMBER)
+    writer_member = prior.selected(ready["package"], scope.member)
+    provider_member = prior.selected(provider, scope.member)
     ledger = prior.read(prior.selected(provider, "SOURCE.json"))
     evidence = route.generation()
-    vacancy = fleet.get(FIELD)
+    vacancy = fleet.get(scope.field)
     if vacancy is None and ready["fleet"] == head:
-        vacancy = ready["epoch166_successor_initial_vacancy"]
+        vacancy = ready[scope.ready_key + "_initial_vacancy"]
     if vacancy and vacancy["phase"] == "drained":
         _, retry = prior.document(route.STATE / "RETRY_READY.json")
         archived = prior.read(retry["retired"])
@@ -255,9 +323,9 @@ def admission_inputs(pair, ready, head, fleet, pin, route):
              "different retired successor attempt")
         vacancy = retry["vacancy"]
     unit = route.manager(route.UNIT)
-    need(ledger["epoch166_successor_operator"] == pin
-         and ready["epoch166_successor_observer"] == writer_member
-         and writer_member["sha256"] == provider_member["sha256"] == capture.sha256(runtime(pin)).hexdigest()
+    need(ledger[scope.ready_key + "_operator"] == pin
+         and ready[scope.ready_key + "_observer"] == writer_member
+         and writer_member["sha256"] == provider_member["sha256"] == capture.sha256(runtime(pin, scope)).hexdigest()
          and vacancy and vacancy["phase"] == "vacant" and vacancy["actor"] is None
          and vacancy["evidence"] == evidence and head == prior.latest_fleet()
          and not unit["DropInPaths"] and Path(unit["FragmentPath"]).resolve(strict=True) == Path(evidence["unit_file"]["path"]),
