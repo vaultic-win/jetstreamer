@@ -58,6 +58,7 @@ class HourlyRoute:
     terminal_acceptance: dict
     terminal_command: str
     terminal_tests: int = 56
+    precreated_layout: bool = False
 
 
 FIRST = HourlyRoute(SCOPE, ROOT, "--hourly231-99811168-quote", WATCHER,
@@ -92,6 +93,16 @@ def following_route(adapter):
                 profile_sha=adapter.PROFILE_SHA, preflight_sha=adapter.PREFLIGHT_SHA, cap=12 << 30),
         adapter.ROOT, "--hourly231-99826585-quote", "epoch231-hourly-99826585-terminal-v1.service",
         adapter.TERMINAL, adapter.TERMINAL_ACCEPTANCE, "monitor-hourly231-following-terminal", 63,
+    )
+
+
+def through_99834333_route(adapter):
+    return HourlyRoute(
+        replace(RETRY.scope, state=adapter.STATE, unit=adapter.UNIT, guard=adapter.GUARD,
+                profile_sha=adapter.PROFILE_SHA, preflight_sha=adapter.PREFLIGHT_SHA, cap=16 << 30),
+        adapter.ROOT, "--hourly231-99834333-quote", "epoch231-hourly-99834333-terminal-v1.service",
+        adapter.TERMINAL, adapter.TERMINAL_ACCEPTANCE, "monitor-hourly231-99834333-terminal", 65,
+        precreated_layout=True,
     )
 
 
@@ -173,16 +184,34 @@ def launch(kit, quote, remote, route=FIRST):
     assert profile["producer_cpus"] == "48-53" and profile["guard_cpu"] == 54
     assert all(ops.props(member, ["ActiveState", "Job"]) == {"ActiveState": "inactive", "Job": ""}
                for member in (unit, guard, timer, route.watcher))
-    assert not any((state / leaf).exists() for leaf in ("cadence-registration.json", "admitted", "guard-plan.json"))
-    assert {leaf.name for leaf in root.iterdir()} == {"ledger", "scratch"}
+    assert not any((state / leaf).exists() for leaf in ("cadence-registration.json", "guard-plan.json"))
+    root_members = {"ledger", "scratch"}
+    if route.precreated_layout:
+        fixture = ops.bound(preflight["namespace"])
+        assert fixture["effective_uid"] == 1000 and fixture["scratch_write_read_unlink_passed"]
+        assert fixture["scratch_mount_bytes"] == profile["scratch_tmpfs_bytes"]
+        assert fixture["swap_max_bytes"] == 0 and not fixture["replay_started"]
+        assert len(fixture["read_only_indices"]) == len(profile["readonly_bindings"])
+        root_members.update(("output", "receipts"))
+        assert all(not any((root / leaf).iterdir()) for leaf in ("output", "receipts"))
+        tokens = state / "tokens"
+        assert tokens.resolve() == tokens and tokens.stat().st_uid == 0
+        assert {leaf.name for leaf in tokens.iterdir()} == {"qualification"}
+        assert not any((tokens / "qualification").iterdir())
+    assert {leaf.name for leaf in root.iterdir()} == root_members
     assert {leaf.name for leaf in (root / "ledger").iterdir()} == {"compact-indexes"}
     proof = ops.bound(quote)
     resources = proof["capacity"]
     assert resources["protected_226_suffix_state"] == "verified-closed"
     current_fit(kit, proof, root, scope)
+    dest = state / "admitted"
+    if route.precreated_layout and dest.exists():
+        assert dest.resolve() == dest and dest.stat().st_uid == 0
+        dest.rmdir()
+    assert not dest.exists()
     admission, node_plan = deploy_plan(ops, route, profile, quote, resources, remote)
     tokens = state / "tokens"
-    tokens.mkdir(mode=0o755)
+    tokens.mkdir(mode=0o755, exist_ok=route.precreated_layout)
     tokens.chmod(0o755)
     scratch = root / "scratch"
     bindings = [f"{row['source']}:{row['target']}" for row in profile["readonly_bindings"]]
@@ -309,6 +338,9 @@ if __name__ == "__main__":
     if sys.argv[1] == "--run-following":
         import epoch231_99826585_cadence as following
         routes["--run-following"] = following_route(following)
+    elif sys.argv[1] == "--run-through-99834333":
+        import epoch231_99834333_cadence as through
+        routes["--run-through-99834333"] = through_99834333_route(through)
     route = routes[sys.argv[1]]
     os.umask(0o077)
     kit = load_existing()
@@ -322,6 +354,14 @@ if __name__ == "__main__":
         assert Path(following.__file__).read_bytes() == git("show", f"origin/account-updates:{SOURCE / Path(following.__file__).name}")
         installed = following.checked_release()
         assert_hourly_drained(kit.ops, RETRY)
+    elif sys.argv[1] == "--run-through-99834333":
+        import epoch231_99826585_cadence as prior
+        assert Path(through.__file__).read_bytes() == git("show", f"origin/account-updates:{SOURCE / Path(through.__file__).name}")
+        installed = through.checked_release()
+        assert_hourly_drained(kit.ops, following_route(prior))
+        assert kit.ops.props(through.COMPARATOR, ["ActiveState", "Job", "MainPID", "ControlGroup"]) == {
+            "ActiveState": "inactive", "Job": "", "MainPID": "0", "ControlGroup": "",
+        }
     elif route is TAIL:
         installed = extension.checked_release()
     else:

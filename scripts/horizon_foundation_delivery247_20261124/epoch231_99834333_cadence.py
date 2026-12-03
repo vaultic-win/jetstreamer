@@ -1,0 +1,120 @@
+"""Enroll the sealed epoch 231 successor after verified overlap."""
+
+from hashlib import sha256
+from pathlib import Path
+import sys
+
+BASE = Path("/var/lib/jetstreamer")
+CONTROL = BASE / "horizon-seven-publication-controller-v222"
+STATE = BASE / "horizon231-hourly-99834333-runtime-v1"
+ROOT = Path("/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99834333-v1")
+UNIT = "horizon-qualify-checkpoint-continuation-231-99834333-v1.service"
+GUARD = "horizon-231-hourly-99834333-protective-v1.service"
+COMPARATOR = "foundation-231-99826585-private-overlap-v1.service"
+VERSION = "hourly-99834333-v1"
+PROFILE_SHA = "b3ec44a2e6ffcb4e0aa40c5744ba8522d232c4aa6f5700ab85481725f5735087"
+PREFLIGHT_SHA = "5c62631815447fd02dbb56bfe1a9ff075d248c6aec906a75840db98f8a014e90"
+TERMINAL = {
+    "path": str(BASE / "horizon231-99834333-terminal-build-v1/output/horizon266-overlap-compare"),
+    "sha256": "0e5b5e3487aa3cc0a0a2598ded42df50d1a663df1dad48ae715821a46a1a11f2",
+}
+TERMINAL_ACCEPTANCE = {
+    "path": str(STATE / "terminal-qualification.json"),
+    "sha256": "9c62f27b72510d304d4c85a714011e4e237702c79bea3d23db6023bfe8c0138a",
+}
+PREDECESSOR = {
+    "path": str(BASE / "horizon231-hourly-99826585-runtime-v1/terminal.json"),
+    "sha256": "d60db7b090fc115124ce8cfc545417459616b0d2e08c63e9df28b5a55feec2a1",
+}
+OVERLAP = {
+    "path": str(BASE / "horizon231-hourly-99826585-overlap-production-v1/completion.json"),
+    "sha256": "ebe4998e0977bba769ca79c44291cc210a0013f8173c2272a245daae16e493f3",
+}
+PREVIOUS_CYCLE = CONTROL / "cycle-epoch229-98978468-v2.py"
+PREVIOUS_CYCLE_SHA = "7eacf10d3abf388606ef584702835b9d744886d486e20fd629e552e64c452314"
+PREVIOUS_BINDING = CONTROL / "epoch229_98978468_cadence_v2.py"
+PREVIOUS_BINDING_SHA = "1210b0decfdf2c2717579ce31777c6b37987ce9e6e82770969a28b84a2aee838"
+CYCLE = CONTROL / "cycle-epoch231-99834333-v1.py"
+BINDING = CONTROL / "epoch231_99834333_cadence.py"
+RELEASE = BASE / "horizon231-99834333-fleet-release-v1/acceptance.json"
+
+
+def install_meter(meter):
+    assert VERSION not in meter.FOCUSED and VERSION not in meter.ATTEMPTS
+    previous = meter.attempt_paths
+
+    def attempt_paths(version):
+        return (UNIT, STATE, ROOT) if version == VERSION else previous(version)
+
+    meter.attempt_paths = attempt_paths
+    meter.FOCUSED[VERSION] = (231, STATE.name, "epoch231-private-hourly-checkpoint")
+    meter.ATTEMPTS += (VERSION,)
+
+
+def checked_release():
+    from ordinary249.delivery248 import bound
+    from epoch258_retry_cadence import sealed
+    import epoch229_98978468_cadence_v2 as prior
+
+    record = bound(sealed(RELEASE))
+    predecessor = prior.checked_release()
+    assert record["schema"] == "foundation-epoch231-99834333-fleet-release-v1"
+    assert record["previous_cycle"] == predecessor["cycle"] == sealed(PREVIOUS_CYCLE, PREVIOUS_CYCLE_SHA)
+    assert record["previous_binding"] == sealed(PREVIOUS_BINDING, PREVIOUS_BINDING_SHA)
+    assert record["previous_fleet"] == predecessor["fleet"]
+    assert record["cycle"] == sealed(CYCLE) and record["adapter"] == sealed(BINDING)
+    assert record["profile"] == sealed(STATE / "profile.json", PROFILE_SHA)
+    assert record["preflight"] == sealed(STATE / "preflight.json", PREFLIGHT_SHA)
+    assert record["terminal_acceptance"] == sealed(Path(TERMINAL_ACCEPTANCE["path"]), TERMINAL_ACCEPTANCE["sha256"])
+    assert record["predecessor"] == PREDECESSOR and record["overlap"] == OVERLAP
+    terminal, overlap = bound(PREDECESSOR), bound(OVERLAP)
+    compared = bound(overlap["result"])
+    assert terminal["guard_drained"] and terminal["failure"] is None and not terminal["publication_authorized"]
+    assert terminal["private_output"]["terminal_checkpoint"]["slot"] == 99_826_585
+    assert overlap["compared_slots"] == compared["positions"] == 16_101
+    assert compared["successor"] == PREDECESSOR and compared["successor_invocation"] == terminal["invocation_id"]
+    assert overlap["pid1_success_cursor"] and not overlap["publication_authorized"]
+    shadow = bound(record["shadow"])
+    assert shadow["same_cutoff_equivalent"] and not shadow["admission_issued"]
+    assert all(record[name] == shadow[name] for name in ("fleet", "roster", "previous_fleet"))
+    assert not record["publication_authorized"]
+    return record
+
+
+def render_cycle(raw):
+    assert sha256(raw).hexdigest() == PREVIOUS_CYCLE_SHA
+    source = raw.decode()
+    enrollment = "import epoch229_98978468_registration_v2 as retained_next229\n"
+    reconcile = "    cohort = hashlib.sha256(cohort.encode()).hexdigest()\n"
+    native = 'str(T / "epoch229_98978468_cadence_v2.py"),\n           "--run-native-binding"'
+    for before, after in (
+        (enrollment, enrollment + "import epoch231_99834333_cadence as through231\n"
+         "through231.install_meter(diagnostic296_meter)\n"),
+        (reconcile, '''    through = through231.checked_release()
+    assert publication_handoff.checked_image(through["previous_fleet"]) == str(fleet_image)
+    fleet_image = Path(publication_handoff.checked_image(through["fleet"]))
+    diagnostic296_meter.register_attempt(plan, through231.VERSION, ordinary_replay=False, include_focused=True)
+    add(plan["gates"]["231"], sealed_226_file(through231.RELEASE), through["preflight"], through["overlap"])
+    cohort += "-23199834333"
+''' + reconcile),
+        (native, 'str(T / "epoch231_99834333_cadence.py"),\n           "--run-native-binding"'),
+    ):
+        assert source.count(before) == 1, before
+        source = source.replace(before, after)
+    compile(source, str(CYCLE), "exec")
+    return source.encode()
+
+
+def run_native_binding(previous, version):
+    import diagnostic296_meter
+    import epoch229_98978468_cadence_v2 as prior
+
+    checked_release()
+    install_meter(diagnostic296_meter)
+    prior.run_native_binding(previous, version)
+
+
+if __name__ == "__main__":
+    assert __debug__ and len(sys.argv) == 4 and sys.argv[1] == "--run-native-binding"
+    sys.path.insert(0, str(BASE / "horizon249-delivery-v214-tools"))
+    run_native_binding(*sys.argv[2:])
