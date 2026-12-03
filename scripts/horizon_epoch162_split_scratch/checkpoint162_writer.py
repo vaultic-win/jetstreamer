@@ -200,6 +200,9 @@ def writer(files, old, target, number, owner, active, ready, revision, c):
         cut = one(cut, anchor, anchor +
                   "\n# The sealed cutovers import their retained predecessors."
                   "\nsys.setrecursionlimit(max(sys.getrecursionlimit(), 3000))")
+    if number >= 209:
+        from verification170_writer import bind_live_audits
+        cut = bind_live_audits(cut)
     if manager_recovery in cut:
         recovery = ready.get("manager_timeout_recovery")
         need(recovery and bind(recovery)["owner"] == ready["old_owner"],

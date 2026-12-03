@@ -16,6 +16,7 @@ import capture_enrollment as capture
 import capture_enrollment_runtime as prior
 from next166_capacity import NEXT_UNIT
 from following_prepare import git
+from verification170_writer import bind_live_audits
 
 STATE = prior.RUNTIME / "epoch166-from-72004310-20261202-v1"
 MEMBER = "next166_runtime.py"
@@ -313,9 +314,11 @@ def derive_writer(owner, pin, revision, scope=FIRST):
                     lambda match: match[1] + str(int(match[2]) + 1), raw.decode())
     if scope == VERIFIED:
         anchor = "sys.path.insert(0, str(Path(__file__).resolve().parent))"
-        cutoff = once(cutoff, anchor, anchor +
-                      "\n# The sealed cutovers import their retained predecessors."
-                      "\nsys.setrecursionlimit(max(sys.getrecursionlimit(), 3000))")
+        if "sys.setrecursionlimit(" not in cutoff:
+            cutoff = once(cutoff, anchor, anchor +
+                          "\n# The sealed cutovers import their retained predecessors."
+                          "\nsys.setrecursionlimit(max(sys.getrecursionlimit(), 3000))")
+        cutoff = bind_live_audits(cutoff)
     former = prior.read(ready["old_owner"])
     cutoff = once(cutoff, prior.read(former["ready"])["package"]["sha256"], parent["sha256"])
     cutoff = once(cutoff, ready["old_owner"]["sha256"], owner["sha256"])
