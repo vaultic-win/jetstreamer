@@ -23,14 +23,17 @@ routes.add_argument("--verified-checkpoint", action="store_true")
 routes.add_argument("--after-72022913", action="store_true")
 routes.add_argument("--after-72029823", action="store_true")
 routes.add_argument("--after-72036831", action="store_true")
+routes.add_argument("--after-72043593", action="store_true")
 parser.add_argument("--owner-seal-sha256")
 args = parser.parse_args()
 released = args.released_retry
-successor = args.next_checkpoint or args.following_checkpoint or args.verified_checkpoint or args.after_72022913 or args.after_72029823 or args.after_72036831
-assert args.owner_seal_sha256 is None or args.after_72029823 or args.after_72036831
+exact_owner = args.after_72029823 or args.after_72036831 or args.after_72043593
+successor = args.next_checkpoint or args.following_checkpoint or args.verified_checkpoint or args.after_72022913 or exact_owner
+assert args.owner_seal_sha256 is None or exact_owner
 if successor:
-    from next166_enrollment import AFTER_72029823, AFTER_72036831, AFTER_VERIFIED, FIRST, FOLLOWING, VERIFIED, operator
-    scope = (AFTER_72036831 if args.after_72036831 else
+    from next166_enrollment import AFTER_72029823, AFTER_72036831, AFTER_72043593, AFTER_VERIFIED, FIRST, FOLLOWING, VERIFIED, operator
+    scope = (AFTER_72043593 if args.after_72043593 else
+             AFTER_72036831 if args.after_72036831 else
              AFTER_72029823 if args.after_72029823 else
              AFTER_VERIFIED if args.after_72022913 else VERIFIED if args.verified_checkpoint else
              FOLLOWING if args.following_checkpoint else FIRST)
@@ -56,7 +59,7 @@ with Path("/run/horizon-epoch171-to136-g1.operation.lock").open("rb") as lock:
         sealed = cap.selected(provider, scope.member)
         route = SimpleNamespace(**runpy.run_path(sealed["path"]))
         evidence = route.generation()
-        if args.after_72029823 or args.after_72036831:
+        if exact_owner:
             scratch = (route.RUN / "scratch").lstat()
             cap.need(stat.S_ISDIR(scratch.st_mode)
                      and (scratch.st_uid, scratch.st_gid, stat.S_IMODE(scratch.st_mode)) == (1001, 1003, 0o700),
@@ -125,7 +128,7 @@ with Path("/run/horizon-epoch171-to136-g1.operation.lock").open("rb") as lock:
             time.sleep(.25)
         raise RuntimeError("no recent successful native raw-floor guard for the held capture")
 
-    if args.after_72022913 or args.after_72029823 or args.after_72036831:
+    if args.after_72022913 or exact_owner:
         post = cap.quote("post-guard", native, bind_guard=bind_guard, **route_options)
     else:
         bind_guard()
