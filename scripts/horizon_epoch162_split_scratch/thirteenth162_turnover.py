@@ -1,9 +1,11 @@
 """Register the next bounded epoch 162 replay against the current capacity provider and sole writer."""
 import argparse
+from contextlib import contextmanager
 import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import subprocess
 import sys
@@ -38,6 +40,31 @@ def source_revision():
     for path in relative:
         need(git(repo, "show", revision+":"+path) == (repo/path).read_bytes(), "unmerged registration source "+path)
     return revision
+
+
+@contextmanager
+def production_lock():
+    path = shared.LOCK
+    native = Path("/proc/1/root") / path.relative_to("/")
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as lock:
+        opened = os.fstat(lock.fileno())
+        need(os.path.samestat(opened, native.stat()), "use the production operation lock")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        need(os.path.samestat(opened, path.stat()) and os.path.samestat(opened, native.stat()),
+             "production operation lock changed during acquisition")
+        yield
+
+
+def installed_revision(current, contract, revision):
+    ledger = bind(reference(current[1] / "SOURCE.json"))
+    key = contract.name + "162"
+    if ledger.get(key + "_interface") != contract.interface:
+        return revision
+    need(ledger[key + "_indexes"] == contract.indexes, "different installed checkpoint indexes")
+    installed = ledger[key + "_revision"]
+    need(re.fullmatch(r"[0-9a-f]{40}", installed), "different installed checkpoint revision")
+    git(HERE.parents[1], "merge-base", "--is-ancestor", installed, "origin/account-updates")
+    return installed
 
 
 def siblings(ledger, ready):
@@ -222,17 +249,18 @@ def main():
     from qualify_thirteenth162 import qualify
     registration = REGISTRATIONS[args.interval]
     c = registration(args.interface_sha256,args.indexes_sha256)
-    deploy = Turnover(c, source_revision())
-    with shared.LOCK.open("rb") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        current = shared.current()
-        if args.mode == "fixture":
-            result = qualify(deploy, current)
-        elif args.mode in ("issue-price","issue-writer","ready"):
-            need(args.qualification, "supply the exact completed private fixture")
-            result = deploy.issue(args.mode, current, deploy.validate(dict(zip(("path","sha256"),args.qualification,strict=True))))
-        else:
-            result = deploy.dispatch(args.mode, current)
+    revision = source_revision()
+    if args.mode == "fixture":
+        result = qualify(Turnover(c, revision), shared.current())
+    else:
+        with production_lock():
+            current = shared.current()
+            deploy = Turnover(c, installed_revision(current, c, revision))
+            if args.mode in ("issue-price","issue-writer","ready"):
+                need(args.qualification, "supply the exact completed private fixture")
+                result = deploy.issue(args.mode, current, deploy.validate(dict(zip(("path","sha256"),args.qualification,strict=True))))
+            else:
+                result = deploy.dispatch(args.mode, current)
     print(json.dumps(result, sort_keys=True), flush=True)
 
 
