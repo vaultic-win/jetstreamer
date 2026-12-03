@@ -60,7 +60,7 @@ def main():
     os.umask(0o077)
     path = args.qualification
     need(path.parent.parent == SHARED.PRIVATE
-         and path.parent.name.startswith(("anza-146-v7-fixture-", "anza-146-v8-fixture-"))
+         and path.parent.name.startswith(("anza-146-v7-fixture-", "anza-146-v8-fixture-", "anza-146-v9-fixture-"))
          and path.name == "QUALIFICATION.json", "use the exact isolated epoch 146 qualification")
     proof = immutable(path)
     need(proof["sha256"] == args.qualification_sha256, "qualification digest changed")
