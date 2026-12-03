@@ -404,7 +404,7 @@ pub(super) const RETAINED98978468: Scope = Scope {
     guard_service: "horizon-229-hourly-98978468-retained-protective-v1.service",
     run_root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-98978468-retained-v1",
     source: (
-        "/var/lib/jetstreamer/horizon229-98978468-retained-scope-v1/scope.json",
+        "/var/lib/jetstreamer/horizon229-98978468-retained-scope-v2/scope.json",
         match option_env!("JETSTREAMER_EPOCH229_RETAINED98978468_SCOPE_SHA256") {
             Some(sha) => sha,
             None => "",
@@ -778,6 +778,13 @@ fn home_scratch_inputs(route: &Scope, source: Bound) -> Result<Value> {
     let repair = [BANK98956025.unit, BANK98957070.unit].contains(&route.unit);
     let following = route.unit == RETAINED98970796.unit;
     let next = route.unit == RETAINED98978468.unit;
+    if next {
+        ensure!(
+            scope["supervisor"].as_str() == route.controller
+                && scope["guard_timer"] == format!("{}.timer", route.guard),
+            "epoch 229 successor supervisor or guard timer differs from the sealed scope"
+        );
+    }
     let signed_repair = [BANK98965860.unit, BANK98966282.unit].contains(&route.unit);
     let retained = route.unit == RETAINED98962939.unit || repair || following || signed_repair || next;
     let native_matches = if retained || route.unit == BANK98949359.unit {

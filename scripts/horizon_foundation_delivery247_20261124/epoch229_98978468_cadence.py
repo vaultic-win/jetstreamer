@@ -8,8 +8,8 @@ BASE = Path("/var/lib/jetstreamer")
 CONTROL = BASE / "horizon-seven-publication-controller-v222"
 PREVIOUS = CONTROL / "cycle-epoch227-98133478-v1.py"
 PREVIOUS_SHA = "19e5c52c8860a58f11402c365b988fa89e1cd36254c4589a6c1cf7b4de381f82"
-CYCLE = CONTROL / "cycle-epoch229-98978468-v1.py"
-RELEASE = BASE / "horizon229-98978468-retained-fleet-v1/acceptance.json"
+CYCLE = CONTROL / "cycle-epoch229-98978468-v2.py"
+RELEASE = BASE / "horizon229-98978468-retained-fleet-v2/acceptance.json"
 
 
 def checked_release():

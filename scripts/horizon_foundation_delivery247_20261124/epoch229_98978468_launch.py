@@ -14,18 +14,18 @@ import time
 
 BASE = Path("/var/lib/jetstreamer")
 STATE = BASE / "horizon229-98978468-retained-production-v1"
-RELEASE = BASE / "horizon229-98978468-retained-fleet-v1/acceptance.json"
+RELEASE = BASE / "horizon229-98978468-retained-fleet-v2/acceptance.json"
 SCOPE = {
-    "path": str(BASE / "horizon229-98978468-retained-scope-v1/scope.json"),
-    "sha256": "3b1723c950eecc2b9939466b2f34c50956592a22e08ce17bf592a4898418fde0",
+    "path": str(BASE / "horizon229-98978468-retained-scope-v2/scope.json"),
+    "sha256": "e2c571b092736936ad719fc9929ee1524317b43279ebc4a20ef9551d9cf406b4",
 }
 PREVIOUS = BASE / "horizon229-98966282-repair-production-v1"
 PRIOR_LAUNCHER = BASE / "horizon229-98947168-scratch96-runtime-v1/epoch229_demotion_launch.py"
 PRIOR_LAUNCHER_SHA = "0f45346208adeceab50a258a5498d0e00dea4c11ec9d6a2933166636918cde9c"
 ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-229-hourly-98978468-retained-v1")
 UNIT = "horizon-qualify-229-hourly-98978468-retained-v1.service"
-GUARD = "horizon-229-hourly-98970796-bank98966282-protective-v1"
-SUPERVISOR = "qa-229-hourly-98970796-bank98966282-controller-v1.service"
+GUARD = "horizon-229-hourly-98978468-retained-protective-v1"
+SUPERVISOR = "qa-229-hourly-98978468-retained-controller-v1.service"
 CYCLE = "foundation-publication-cadence-v222"
 LOCK = BASE / "horizon-seven-publication-controller-v222/cycle.lock"
 BOOTSTRAP, FIRST, LAST = 98_939_266, 98_939_267, 98_978_468
@@ -126,6 +126,10 @@ def validate_scope():
         assert shared.ref(Path(source[key]["path"])) == source[key], key
     for path in source["runner_dependencies"].values():
         assert shared.ref(Path(path["path"])) == path
+    runner = module(Path(source["runner"]["path"]))
+    assert (runner.UNIT, runner.ROOT, runner.STATE) == (UNIT, ROOT, STATE)
+    assert runner.GUARD_TIMER == source["guard_timer"] == GUARD + ".timer"
+    assert source["supervisor"] == SUPERVISOR and runner.HOME_CAP == HOME
     fixture = shared.read(source["startup_fixture"])
     assert fixture["runner"]["sha256"] == source["runner"]["sha256"] and fixture["drained"]
     assert fixture["guard"] == source["guard"] and fixture["historical_worker_started"] is False

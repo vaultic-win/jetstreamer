@@ -7,7 +7,7 @@ from pathlib import Path
 STATE = Path("/var/lib/jetstreamer/horizon229-98978468-retained-production-v1")
 UNIT = "horizon-qualify-229-hourly-98978468-retained-v1.service"
 ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-229-hourly-98978468-retained-v1")
-RELEASE = Path("/var/lib/jetstreamer/horizon229-98978468-retained-fleet-v1/acceptance.json")
+RELEASE = Path("/var/lib/jetstreamer/horizon229-98978468-retained-fleet-v2/acceptance.json")
 
 
 def registration():
