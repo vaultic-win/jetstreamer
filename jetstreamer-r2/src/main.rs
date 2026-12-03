@@ -114,6 +114,7 @@ struct Config {
     recover_staged172: bool,
     recover_staged258: bool,
     recover_staged263: bool,
+    recover_staged271: bool,
     staged_archive: Option<StagedArchivePin>,
     observer_receipt: Option<PathBuf>,
     observer_sha256: Option<String>,
@@ -275,7 +276,7 @@ fn usage() -> ! {
         "[--receipt-directory DIRECTORY] [--public-receipt-directory DIRECTORY] [--delete-local] [--part-size-mib N] ",
         "[--legacy-part-size-mib N] [--legacy-etag-only] [--overwrite-existing] ",
         "[--repair-orphaned-archive] [--recover-staged-247] ",
-        "[--staged-archive-etag ETAG --staged-archive-bytes N [--recover-staged-172 | --recover-staged-258 | --recover-staged-263]] ",
+        "[--staged-archive-etag ETAG --staged-archive-bytes N [--recover-staged-172 | --recover-staged-258 | --recover-staged-263 | --recover-staged-271]] ",
         "[--current-reader-plan FILE --current-reader-plan-sha256 HEX] ",
         "[--concurrency N] [--observer-receipt FILE] [--observer-sha256 HEX] ",
         "[--expected-controller-invocation-id ID] [--expected-producer-invocation-id ID] ",
@@ -318,6 +319,7 @@ fn parse_args() -> Result<Config> {
     let mut recover_staged172 = false;
     let mut recover_staged258 = false;
     let mut recover_staged263 = false;
+    let mut recover_staged271 = false;
     let mut staged_archive_etag = None;
     let mut staged_archive_bytes = None;
     let mut observer_receipt = None;
@@ -359,6 +361,7 @@ fn parse_args() -> Result<Config> {
             "--recover-staged-172" => recover_staged172 = true,
             "--recover-staged-258" => recover_staged258 = true,
             "--recover-staged-263" => recover_staged263 = true,
+            "--recover-staged-271" => recover_staged271 = true,
             "--staged-archive-etag" => staged_archive_etag = Some(value()?),
             "--staged-archive-bytes" => {
                 staged_archive_bytes = Some(
@@ -638,6 +641,10 @@ fn parse_args() -> Result<Config> {
         "retained epoch 263 completion requires sync and an explicit staged object pin"
     );
     ensure!(
+        !recover_staged271 || (command == Command::Sync && epochs == BTreeSet::from([271]) && staged_archive.is_some()),
+        "retained epoch 271 completion requires sync and an explicit staged object pin"
+    );
+    ensure!(
         !matches!(command, Command::StatusPublish | Command::StatusDelete) || epochs.len() == 1,
         "status-publish and status-delete require exactly one epoch"
     );
@@ -657,6 +664,7 @@ fn parse_args() -> Result<Config> {
         recover_staged172,
         recover_staged258,
         recover_staged263,
+        recover_staged271,
         staged_archive,
         observer_receipt,
         observer_sha256,
@@ -3348,7 +3356,8 @@ async fn sync_epoch(client: &Client, r2: &R2Config, config: &Config, epoch: u64)
     let checksum_key = format!("epoch-{epoch}.jet.sha256");
     let existing = head_archive(client, &r2.bucket, &archive_key).await?;
     let existing_sidecar = remote_sidecar(client, &r2.bucket, &checksum_key).await?;
-    let reuse_playback = config.recover_staged172 || config.recover_staged258 || config.recover_staged263;
+    let reuse_playback = config.recover_staged172 || config.recover_staged258
+        || config.recover_staged263 || config.recover_staged271;
     if let Some(pin) = &config.staged_archive {
         let already_committed = reuse_playback
             && existing_sidecar.as_deref() == Some(local.sidecar.as_slice());
@@ -3445,6 +3454,7 @@ async fn sync_epoch(client: &Client, r2: &R2Config, config: &Config, epoch: u64)
             match epoch {
                 258 => current_reader::Gate::resume_staged258(reader_binding, &reader_archive, object, &origin),
                 263 => current_reader::Gate::resume_staged263(reader_binding, &reader_archive, object, &origin),
+                271 => current_reader::Gate::resume_staged271(reader_binding, &reader_archive, object, &origin),
                 _ => current_reader::Gate::resume_staged172(reader_binding, &reader_archive, object, &origin),
             }
         } else {

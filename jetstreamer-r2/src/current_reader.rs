@@ -27,6 +27,7 @@ mod staged172;
 #[path = "current_reader/staged258.rs"]
 mod staged258;
 mod staged263;
+mod staged271;
 
 // Conservative closure: changes to any reader crate, workspace resolution,
 // vendored dependency, build input or compiler configuration require qualification.

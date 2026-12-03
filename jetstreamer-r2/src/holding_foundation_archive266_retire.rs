@@ -1,11 +1,40 @@
 use super::super::{retirement, runner};
 use super::*;
 
-const CHECK: &str = "holding-foundation-266-115040225-check-retire";
-const APPLY: &str = "holding-foundation-266-115040225-retire";
-const PARK_IID: &str = "df12bd7241a946148ab9fa03d92f245c";
-const LAUNCH_SHA: &str = "56049399ee6502338856a395ecdd229ee40d63c3b50d8a61d596383fa3fdb30c";
-const KEY_PROOF_SHA: &str = "2eff2231dce9acb0aa518ddd5db1f0e1c610c2ffc20725f27ef63d2bb6c1a3f4";
+const CHECK: &str = if WINDOW_115046201 {
+    "holding-foundation-266-115046201-check-retire"
+} else {
+    "holding-foundation-266-115040225-check-retire"
+};
+const APPLY: &str = if WINDOW_115046201 {
+    "holding-foundation-266-115046201-retire"
+} else {
+    "holding-foundation-266-115040225-retire"
+};
+const PARK_IID: &str = if WINDOW_115046201 {
+    match option_env!("JETSTREAMER_EPOCH266_115046201_PARK_INVOCATION") {
+        Some(value) => value,
+        None => "",
+    }
+} else {
+    "df12bd7241a946148ab9fa03d92f245c"
+};
+const LAUNCH_SHA: &str = if WINDOW_115046201 {
+    match option_env!("JETSTREAMER_EPOCH266_115046201_PARK_LAUNCH_SHA256") {
+        Some(value) => value,
+        None => "",
+    }
+} else {
+    "56049399ee6502338856a395ecdd229ee40d63c3b50d8a61d596383fa3fdb30c"
+};
+const KEY_PROOF_SHA: &str = if WINDOW_115046201 {
+    match option_env!("JETSTREAMER_EPOCH266_115046201_PARK_KEY_PROOF_SHA256") {
+        Some(value) => value,
+        None => "",
+    }
+} else {
+    "2eff2231dce9acb0aa518ddd5db1f0e1c610c2ffc20725f27ef63d2bb6c1a3f4"
+};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -18,6 +47,9 @@ struct Plan {
 
 pub(super) fn command(action: &str) -> bool {
     matches!(action, CHECK | APPLY)
+        && is_lower_hex(PARK_IID, 32)
+        && digest(LAUNCH_SHA)
+        && digest(KEY_PROOF_SHA)
 }
 
 fn park_record(name: &str, digest: &str) -> Bound {
@@ -33,7 +65,7 @@ fn verify_key(launch_ref: &Bound, launch: &Value, key_ref: &Bound) -> Result<()>
     let stamp = Stamp::of(&path.symlink_metadata()?);
     let bytes = read_stable_bounded(&path, 65, "retained epoch 266 custody key")?;
     ensure!(
-        proof["schema"] == "foundation-epoch266-115040225-park-key-identity-v1"
+        proof["schema"] == format!("foundation-epoch266-{LAST_SLOT}-park-key-identity-v1")
             && proof["launch"] == json!(launch_ref)
             && proof["owner"] == launch["actual"]
             && proof["key"]["path"] == json!(path)
@@ -69,7 +101,7 @@ fn manifest_scope(custody: &Value, launch: &Value, expected: &Stamp) -> Result<(
             && manifest["schema"] == "foundation-epoch266-encrypted-retained-archive-manifest-v1"
             && manifest["epoch"] == 266
             && manifest["first_slot"] == 114_988_961
-            && manifest["last_slot"] == 115_040_225
+            && manifest["last_slot"] == LAST_SLOT
             && manifest["object_key"] == object_key()
             && manifest["format"] == FORMAT
             && manifest["plaintext_length"] == CLEAR_BYTES
@@ -167,7 +199,7 @@ struct Native {
 
 impl Native {
     fn phase_name(phase: &str) -> String {
-        format!("archive266-115040225-retire-{phase}.json")
+        format!("archive266-{LAST_SLOT}-retire-{phase}.json")
     }
 
     fn phase_path(phase: &str) -> PathBuf {
@@ -382,7 +414,7 @@ pub(super) async fn run(action: &str, value: Value) -> Result<()> {
     let park_plan: Bound = serde_json::from_value(launch["plan"].clone())?;
     let parked: super::Plan = serde_json::from_value(saved(&park_plan)?)?;
     ensure!(
-        launch["schema"] == "foundation-epoch266-115040225-archive-custody-launch-v1"
+        launch["schema"] == LAUNCH_SCHEMA
             && launch["actual"]["Id"] == UNIT
             && launch["actual"]["InvocationID"] == PARK_IID
             && launch["local_retirement_authorized"] == false
@@ -391,7 +423,7 @@ pub(super) async fn run(action: &str, value: Value) -> Result<()> {
             && json!(parked.admission) == launch["admission"]
             && plan.custody.path
                 == Path::new(STATE).join("receipts").join(format!(
-                    "archive266-115040225-custody-{}.json",
+                    "archive266-{LAST_SLOT}-custody-{}.json",
                     park_plan.sha256
                 )),
         "foreign epoch 266 custody receipt or plan"
@@ -412,7 +444,7 @@ pub(super) async fn run(action: &str, value: Value) -> Result<()> {
     authenticate(&client, &custody).await?;
     let quarantine = Path::new(STATE)
         .join("quarantine")
-        .join(format!("archive266-115040225-{CLEAR_SHA}.blob"));
+        .join(format!("archive266-{LAST_SLOT}-{CLEAR_SHA}.blob"));
     let operation = json!({
         "schema":"foundation-epoch266-retained-archive-retirement-operation-v1", "epoch":266,
         "source":SOURCE, "source_identity":expected, "source_proof":preparation(),
@@ -466,7 +498,7 @@ mod tests {
             "retirement_authorized":false, "publication_authorized":false,
             "manifest":{
                 "schema":"foundation-epoch266-encrypted-retained-archive-manifest-v1",
-                "epoch":266, "first_slot":114_988_961, "last_slot":115_040_225,
+                "epoch":266, "first_slot":114_988_961, "last_slot":LAST_SLOT,
                 "object_key":object_key(), "format":FORMAT, "plaintext_length":CLEAR_BYTES,
                 "plaintext_sha256":CLEAR_SHA, "source":preparation(), "canonical_archive":false
             }
@@ -476,7 +508,7 @@ mod tests {
             ("/restored_plaintext_reread_verified", json!(false)),
             ("/invocation_id", json!("a".repeat(32))),
             ("/manifest/canonical_archive", json!(true)),
-            ("/manifest/last_slot", json!(115_046_201)),
+            ("/manifest/last_slot", json!(LAST_SLOT - 1)),
             ("/source_identity/inode", json!(5)),
         ] {
             let mut invalid = custody.clone();
