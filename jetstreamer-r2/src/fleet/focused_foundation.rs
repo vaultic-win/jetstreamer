@@ -292,8 +292,19 @@ const EXTENSION_115052244: WindowScope = WindowScope {
     ..EXTENSION_115046201
 };
 
+const EXTENSION_115057217: WindowScope = WindowScope {
+    unit: "horizon-qualify-checkpoint-continuation-266-window-115057217-extension-v1.service",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115057217-extension-v1",
+    state: "horizon266-window-114988961-115057217-extension-runtime-v1",
+    admitted: "horizon266-window-115057217-extension-admitted-v1",
+    profile_sha: "112dd91732cd6a85fe35a96e75646e794e519bd930e977da0a5f9abccfd6898b",
+    preflight_sha: "8ba64cac9657a0881aa0cd61bd3ad94ff129c82a818a6424f38adca6643b1936",
+    last: 115_057_217,
+    ..EXTENSION_115052244
+};
+
 fn window_scope(unit: &str) -> Option<&'static WindowScope> {
-    [&WINDOW_266, &SUCCESSOR_266, &FOLLOWING_266, &FOLLOWING_266_RETRY, &NEXT_HOURLY_266, &WINDOW_114961313, &WINDOW_114966869, &WINDOW_114971743, &WINDOW_114977106, &WINDOW_114982600, &WINDOW_114988960, &WINDOW_114995346, &BRIDGE_115002263, &EXTENSION_115008107, &EXTENSION_115013869, &EXTENSION_115021104, &EXTENSION_115028054, &EXTENSION_115034707, &EXTENSION_115040225, &EXTENSION_115046201, &EXTENSION_115052244]
+    [&WINDOW_266, &SUCCESSOR_266, &FOLLOWING_266, &FOLLOWING_266_RETRY, &NEXT_HOURLY_266, &WINDOW_114961313, &WINDOW_114966869, &WINDOW_114971743, &WINDOW_114977106, &WINDOW_114982600, &WINDOW_114988960, &WINDOW_114995346, &BRIDGE_115002263, &EXTENSION_115008107, &EXTENSION_115013869, &EXTENSION_115021104, &EXTENSION_115028054, &EXTENSION_115034707, &EXTENSION_115040225, &EXTENSION_115046201, &EXTENSION_115052244, &EXTENSION_115057217]
         .into_iter()
         .find(|scope| scope.unit == unit)
 }
@@ -652,6 +663,13 @@ const SCOPES: &[Scope] = &[
         unit: EXTENSION_115052244.unit,
         attempt: "window-115052244-extension-v1",
         state: EXTENSION_115052244.state,
+        kind: "epoch266-private-hourly-window",
+    },
+    Scope {
+        epoch: 266,
+        unit: EXTENSION_115057217.unit,
+        attempt: "window-115057217-extension-v1",
+        state: EXTENSION_115057217.state,
         kind: "epoch266-private-hourly-window",
     },
     Scope {

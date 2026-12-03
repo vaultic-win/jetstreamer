@@ -350,6 +350,35 @@ pub(super) const EXTENSION_115052244: Window = Window {
     ..EXTENSION_115046201
 };
 
+pub(super) const EXTENSION_115057217: Window = Window {
+    state: "/var/lib/jetstreamer/horizon266-window-114988961-115057217-extension-runtime-v1",
+    unit: "horizon-qualify-checkpoint-continuation-266-window-115057217-extension-v1.service",
+    node: "/var/lib/jetstreamer/horizon266-window-115057217-extension-node-2d22176ff-v1/jetstreamer-node",
+    profile_sha: "112dd91732cd6a85fe35a96e75646e794e519bd930e977da0a5f9abccfd6898b",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115057217-extension-v1",
+    pid1_exit: "/var/lib/jetstreamer/horizon266-window-115057217-extension-pid1-exit-v1/evidence/pid1-exit.json",
+    terminal: "/var/lib/jetstreamer/horizon266-window-115057217-extension-terminal-v1/evidence/terminal-evidence.json",
+    guard: "horizon-266-window-115057217-extension-protective-v1.service",
+    timer: "horizon-266-window-115057217-extension-protective-v1.timer",
+    last: 115_057_217,
+    terminal_accounts: "AAsk2zpcxJvoXpFj1gZFZqYbAyEDKTBcZuZCqtwg2YyQ",
+    ..EXTENSION_115052244
+};
+
+#[test]
+fn extension_115057217_requires_the_last_verified_checkpoint() {
+    let scope = &EXTENSION_115057217;
+    let checkpoints = scope.intermediate_checkpoints();
+    assert_eq!(checkpoints.len(), 10);
+    assert_eq!(checkpoints.last().unwrap().last, 115_052_244);
+    let mut verified: Vec<_> = checkpoints.iter().map(|checkpoint| {
+        json!({"slot": checkpoint.last, "accounts_hash": checkpoint.terminal_accounts})
+    }).collect();
+    assert!(scope.checkpoints_match_result(&json!({"verified_intermediate_accounts_checkpoints": &verified})));
+    verified.pop();
+    assert!(!scope.checkpoints_match_result(&json!({"verified_intermediate_accounts_checkpoints": verified})));
+}
+
 #[test]
 fn retained_bootstrap_extension_requires_both_verified_intermediate_accounts_hashes() {
     let mut result = json!({
@@ -459,6 +488,12 @@ impl Window {
                 &EXTENSION_115034707, &EXTENSION_115040225,
                 &EXTENSION_115046201,
             ],
+            unit if unit == EXTENSION_115057217.unit => &[
+                &WINDOW_114995346, &BRIDGE_115002263, &EXTENSION_115008107,
+                &EXTENSION_115013869, &EXTENSION_115021104, &EXTENSION_115028054,
+                &EXTENSION_115034707, &EXTENSION_115040225,
+                &EXTENSION_115046201, &EXTENSION_115052244,
+            ],
             _ => &[],
         }
     }
@@ -468,7 +503,7 @@ impl Window {
     }
 
     pub(super) fn exit_capture_timeout_ms(&self) -> i32 {
-        if self.unit == EXTENSION_115052244.unit {
+        if [EXTENSION_115052244.unit, EXTENSION_115057217.unit].contains(&self.unit) {
             50_500_000
         } else if self.unit == EXTENSION_115046201.unit {
             43_300_000
@@ -506,6 +541,8 @@ impl Window {
                 Some("G6gANYCNbyjJALjQT8x2NqDhYcAghvECATZwwS66GULw"),
             unit if unit == EXTENSION_115052244.unit =>
                 Some("ETXoDW3q2GwH9JYijaFzC3kwy13GDnmjjZegTFt2bHuA"),
+            unit if unit == EXTENSION_115057217.unit =>
+                Some("5gXCnKR5XZg8UFTgxjLibeff43TQE95EyfATCGDGh1rH"),
             _ => None,
         }
     }
