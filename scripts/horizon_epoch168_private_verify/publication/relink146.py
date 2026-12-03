@@ -50,18 +50,27 @@ RELEASE_DIGESTS = {
          "324ebc07d1a4817194785e7665fc5c4f70846d053ba61890dfc17ba164272257"),
     14: ("9f68d659be51c5fed59dec16175f69d9da9c088dcf864c0103174a8ff892de9a",
          "aff4e29914f02f28f9f51467b06c69e6bcc2dd646f6b6f946adda98e6e54cbb4"),
+    15: ("610f987933038ba228e9f0294c038dc3143ce95e3e0afeb12b4471ace66814a7",
+         "d497640781bf4c82adbf17677df274c9c80f4b8d5582fb04e5dd150c9786e2a8"),
 }
 
 
 def select_release(version):
     global RECIPE, OUTPUT, UNIT, SOURCE, PLAN, DRIVER, TEST_FILTERS, VERSION
     plan_sha, driver_sha = RELEASE_DIGESTS[version]
-    release = import_module(f"resume146v{version}")
     VERSION = version
-    RECIPE, OUTPUT, UNIT, SOURCE = release.ROOT, release.OUTPUT, release.UNIT, release.REVISION
+    if version == 15:
+        RECIPE = PRIVATE / "anza-146-uploader-current-relink-v15-20261203"
+        OUTPUT = RECIPE / "output"
+        UNIT = "horizon-control-archive146-relink-20261203-v15.service"
+        SOURCE = "fc6e49699704d1ff37b898f61a97376cd74a71eb"
+        TEST_FILTERS = ("current_reader::tests::", "fleet::focused_foundation::tests::")
+    else:
+        release = import_module(f"resume146v{version}")
+        RECIPE, OUTPUT, UNIT, SOURCE = release.ROOT, release.OUTPUT, release.UNIT, release.REVISION
+        TEST_FILTERS = release.FILTERS
     PLAN = dict(path=str(RECIPE / "RESUME_PLAN.json"), sha256=plan_sha)
     DRIVER = dict(path=str(RECIPE / "resume-link.py"), sha256=driver_sha)
-    TEST_FILTERS = release.FILTERS
 
 
 def command(*argv, timeout=35):
@@ -112,7 +121,7 @@ def branch_check(plan):
 
 def read_plan():
     plan = checked(PLAN, uid=1001)
-    memory = (6 if VERSION in (13, 14) else 8) << 30
+    memory = (6 if VERSION in (13, 14, 15) else 8) << 30
     need(plan["schema"] == "horizon-146-uploader-relink-resume-v1" and plan["unit"] == UNIT
          and plan["revision"] == SOURCE and plan["memory_bytes"] == memory
          and plan["cpu_cgroup"] == "100000 100000" and plan["runtime_seconds"] == 720
