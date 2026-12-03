@@ -3,16 +3,27 @@ use super::*;
 
 #[cfg(not(epoch166_following_checkpoint))]
 const FIRST_BANK: u64 = 72_004_310;
-#[cfg(epoch166_following_checkpoint)]
+#[cfg(all(epoch166_following_checkpoint, not(epoch166_after_72016542)))]
 const FIRST_BANK: u64 = 72_010_490;
+#[cfg(epoch166_after_72016542)]
+const FIRST_BANK: u64 = 72_016_542;
 #[cfg(not(epoch166_following_checkpoint))]
 const SNAPSHOT: &str = "snapshot-72004310-CSJ8EtuiTMeYbVcQDxvAcwo9Ni3w2i8jfj5x6nyUbW65.tar.zst";
-#[cfg(epoch166_following_checkpoint)]
+#[cfg(all(epoch166_following_checkpoint, not(epoch166_after_72016542)))]
 const SNAPSHOT: &str = "snapshot-72010490-37rXMaXQX4yCKSPma35kNZouGMkum7p5wXLqBhFZJYF7.tar.zst";
+#[cfg(epoch166_after_72016542)]
+const SNAPSHOT: &str = "snapshot-72016542-5w6dSf2pE7857uDnC6S2j4itqeEnStzYCAAtZyXP3UvX.tar.zst";
 #[cfg(not(epoch166_following_checkpoint))]
 const GENERATION: &str = "1634787353829241";
-#[cfg(epoch166_following_checkpoint)]
+#[cfg(all(epoch166_following_checkpoint, not(epoch166_after_72016542)))]
 const GENERATION: &str = "1634787355557210";
+#[cfg(epoch166_after_72016542)]
+const GENERATION: &str = "1634787354605354";
+
+#[cfg(not(epoch166_after_72016542))]
+const STAGING_DATE: &str = "20261202";
+#[cfg(epoch166_after_72016542)]
+const STAGING_DATE: &str = "20261203";
 
 pub(super) fn generation(mut evidence: Value, guard: &Value) -> Result<Value> {
     let pin = reference(
@@ -23,7 +34,7 @@ pub(super) fn generation(mut evidence: Value, guard: &Value) -> Result<Value> {
     let namespace = bound(&prepared["namespace"])?;
     let bootstrap = bound(&prepared["bootstrap"])?;
     let snapshot = Path::new(LANE)
-        .join(format!("bootstrap-from-{FIRST_BANK}-20261202-v1"))
+        .join(format!("bootstrap-from-{FIRST_BANK}-{STAGING_DATE}-v1"))
         .join(SNAPSHOT);
     ensure!(
         prepared["schema"] == "horizon-166-successor-admission-inputs-v1"
@@ -90,8 +101,10 @@ fn snapshot_identity(meta: &fs::Metadata, snapshot: &Value) -> bool {
 pub(super) fn check_predecessor(fleet: &Value) -> Result<()> {
     #[cfg(not(epoch166_following_checkpoint))]
     let old = &fleet["current_private166_write_capture"];
-    #[cfg(epoch166_following_checkpoint)]
+    #[cfg(all(epoch166_following_checkpoint, not(epoch166_after_72016542)))]
     let old = &fleet["current_private166_from_72004310"];
+    #[cfg(epoch166_after_72016542)]
+    let old = &fleet["current_private166_from_72010490"];
     let prepared = bound(&reference(
         &runtime().join("ADMISSION_INPUTS.json"),
         env!("HORIZON166_NEXT_ADMISSION_INPUTS_SHA256"),
@@ -121,18 +134,22 @@ pub(super) fn check_predecessor(fleet: &Value) -> Result<()> {
 fn check_verified_input(booking: &Value, root: &Value) -> Result<()> {
     let source = bound(&booking["source"])?;
     let verified = bound(&source["accepted_predecessor"])?;
+    #[cfg(not(epoch166_after_72016542))]
+    let (previous_first, end) = (72_004_311_u64, 72_016_542_u64);
+    #[cfg(epoch166_after_72016542)]
+    let (previous_first, end) = (72_010_491_u64, 72_022_913_u64);
     ensure!(
         source["schema"] == "anza-166-following-input-bound-v1"
             && source["epoch"] == 166
             && source["first_slot"] == FIRST_BANK + 1
-            && source["last_slot"] == 72_016_542
+            && source["last_slot"] == end
             && source["predecessor_closed_and_verified"] == true
             && source["producer_terminal"] == root["predecessor_terminal"]
             && source["bootstrap_object"] == booking["archive"]
             && verified["producer_terminal"] == root["predecessor_terminal"]
-            && verified["first_slot"] == 72_004_311
+            && verified["first_slot"] == previous_first
             && verified["last_slot"] == FIRST_BANK
-            && verified["slots"] == 6_180
+            && verified["slots"] == FIRST_BANK - previous_first + 1
             && verified["mismatches"] == 0
             && verified["publication_authorized"] == false,
         "following epoch 166 input lacks exact verified predecessor custody"
