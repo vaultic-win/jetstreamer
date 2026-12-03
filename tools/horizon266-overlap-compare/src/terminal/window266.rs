@@ -371,12 +371,20 @@ fn extension_115057217_requires_the_last_verified_checkpoint() {
     let checkpoints = scope.intermediate_checkpoints();
     assert_eq!(checkpoints.len(), 10);
     assert_eq!(checkpoints.last().unwrap().last, 115_052_244);
-    let mut verified: Vec<_> = checkpoints.iter().map(|checkpoint| {
-        json!({"slot": checkpoint.last, "accounts_hash": checkpoint.terminal_accounts})
-    }).collect();
-    assert!(scope.checkpoints_match_result(&json!({"verified_intermediate_accounts_checkpoints": &verified})));
-    verified.pop();
-    assert!(!scope.checkpoints_match_result(&json!({"verified_intermediate_accounts_checkpoints": verified})));
+    let verified: Vec<_> = checkpoints
+        .iter()
+        .map(|checkpoint| json!({"slot": checkpoint.last, "accounts_hash": checkpoint.terminal_accounts}))
+        .collect();
+    let mut result = json!({
+        "verified_intermediate_accounts_checkpoints": verified,
+        "verified_finalized_terminal_blockhash": "5gXCnKR5XZg8UFTgxjLibeff43TQE95EyfATCGDGh1rH",
+    });
+    assert!(scope.checkpoints_match_result(&result));
+    result["verified_finalized_terminal_blockhash"] = json!(EXTENSION_115052244.finalized_blockhash());
+    assert!(!scope.checkpoints_match_result(&result));
+    result["verified_finalized_terminal_blockhash"] = json!(scope.finalized_blockhash());
+    result["verified_intermediate_accounts_checkpoints"].as_array_mut().unwrap().pop();
+    assert!(!scope.checkpoints_match_result(&result));
 }
 
 #[test]
