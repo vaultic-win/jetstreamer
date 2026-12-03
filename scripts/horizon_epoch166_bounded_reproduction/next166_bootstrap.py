@@ -18,6 +18,7 @@ from types import ModuleType
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import following166_capacity as following
 import next166_capacity as capacity
+import next_checkpoint166_capacity as successor
 from capture_enrollment_runtime import CGROUP, SUCCESS, document, latest_fleet, need, read, stable
 from following_prepare import git, reference, save
 
@@ -50,6 +51,8 @@ SCOPES = {
     capacity.BOOT: RestoreScope(capacity, capacity.NEXT_INPUT, STAGING),
     following.BOOT: RestoreScope(following, following.STATE,
                                   STAGING.with_name("bootstrap-from-72010490-20261202-v1")),
+    successor.BOOT: RestoreScope(successor, successor.STATE,
+                                 STAGING.with_name("bootstrap-from-72016542-20261203-v1")),
 }
 
 
@@ -220,13 +223,17 @@ def restore(scope, revision, tool, cloud, source, bootstrap):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("check", "quote", "restore"))
+    parser.add_argument("action", choices=("check", "quote", "restore", "bind"))
     parser.add_argument("--bootstrap-slot", type=int, choices=SCOPES, default=capacity.BOOT)
     args = parser.parse_args()
     need(os.geteuid() == 0 and __debug__, "use the epoch 166 checkpoint operator")
     os.umask(0o077)
     scope = SCOPES[args.bootstrap_slot]
     revision, tool, cloud = checked_operator(scope)
+    if args.action == "bind":
+        need(scope.pricing is successor, "the requested slot already has a bound source")
+        print(json.dumps(successor.bind(), sort_keys=True), flush=True)
+        return
     source, _, bootstrap = scope.pricing.checked_source()
     if args.action == "restore":
         result = restore(scope, revision, tool, cloud, source, bootstrap)
