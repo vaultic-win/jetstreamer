@@ -706,6 +706,9 @@ def render(data):
         raise ValueError("The expected replay lane count must be positive")
     total = last - first + 1
     sample = stamp(data["sampled_at"])
+    inventory_at = stamp(data.get("inventory_accepted_at", data["sampled_at"]))
+    if inventory_at < sample:
+        raise ValueError("Accepted inventory precedes the fleet observation")
 
     def range_rows(key):
         rows = data[key]
@@ -720,8 +723,8 @@ def render(data):
         return rows
 
     pairs = sorted(range_rows("r2_pairs"), key=lambda row: (stamp(row["landed_at"]), row["epoch"]))
-    if any(stamp(row["landed_at"]) > sample for row in pairs):
-        raise ValueError("Verified landings must precede or coincide with the observation")
+    if any(stamp(row["landed_at"]) > inventory_at for row in pairs):
+        raise ValueError("Verified landings must precede or coincide with the accepted inventory")
     ready = len(pairs)
     landed = {row["epoch"] for row in pairs}
     forecasts = {row["epoch"]: row for row in range_rows("forecast_epochs") if row["epoch"] not in landed}
@@ -729,6 +732,8 @@ def render(data):
     active_lanes = 0
     for lane in sorted(range_rows("lanes"), key=lambda row: row["epoch"]):
         epoch = lane["epoch"]
+        if epoch in landed:
+            continue
         forecast = forecasts.get(epoch, {})
         if lane.get("slot") is None and not lane.get("epoch_progress") and forecast.get("epoch_progress"):
             # Retained coverage can inform a new invocation's estimate while
@@ -763,10 +768,10 @@ def render(data):
         measured = bool(pace and pairs)
         if measured:
             # Price the remaining work from the current verified inventory.
-            finish = sample + timedelta(days=(total-ready)/pace)
+            finish = inventory_at + timedelta(days=(total-ready)/pace)
         else:
             pace = 86400 * expected / PLANNING_SECONDS_PER_EPOCH
-            finish = sample + timedelta(days=(total-ready)/pace)
+            finish = inventory_at + timedelta(days=(total-ready)/pace)
         local = finish.astimezone(NEW_YORK)
         eta = when(finish, day(local)) + f' <span>{clock(local)}</span>'
         if not measured:
@@ -786,7 +791,7 @@ def render(data):
         observation=when(sample),
         percent=f"{ready*100/total:.0f}", ready=ready, total=total,
         range_eta=eta, pace=rate_html, disk=disk_chart(disk),
-        curve=arrival_chart(pairs, estimates, sample, total), arrivals=forecast_rail(estimates, sample),
+        curve=arrival_chart(pairs, estimates, inventory_at, total), arrivals=forecast_rail(estimates, sample),
         lane_usage=lane_usage(active_lanes, host, expected,
                              data.get("lane_target_sampled_at"), data.get("lane_target_gate")),
         lane_count=len(cards),
