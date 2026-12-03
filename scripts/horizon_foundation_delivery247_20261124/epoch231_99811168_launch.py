@@ -86,6 +86,25 @@ RETRY = HourlyRoute(
 )
 
 
+def following_route(adapter):
+    return HourlyRoute(
+        replace(RETRY.scope, state=adapter.STATE, unit=adapter.UNIT, guard=adapter.GUARD,
+                profile_sha=adapter.PROFILE_SHA, preflight_sha=adapter.PREFLIGHT_SHA, cap=12 << 30),
+        adapter.ROOT, "--hourly231-99826585-quote", "epoch231-hourly-99826585-terminal-v1.service",
+        adapter.TERMINAL, adapter.TERMINAL_ACCEPTANCE, "monitor-hourly231-following-terminal", 63,
+    )
+
+
+def assert_hourly_drained(ops, route):
+    scope = route.scope
+    timer = scope.guard.removesuffix(".service") + ".timer"
+    for unit in (scope.unit, scope.guard, route.watcher, timer):
+        status = ops.props(unit, ["ActiveState", "Job", "MainPID", "ControlGroup"])
+        assert status["ActiveState"] in ("inactive", "failed") and status["Job"] == "", unit
+        if unit != timer:
+            assert status["MainPID"] == "0" and status["ControlGroup"] == "", unit
+
+
 def deploy_plan(ops, route, profile, quote, resources, remote):
     scope = route.scope
     dest = scope.state / "admitted"
@@ -286,7 +305,10 @@ def running_owners():
 
 if __name__ == "__main__":
     routes = {"--run": FIRST, "--run-extension": TAIL, "--run-retry": RETRY}
-    assert __debug__ and os.geteuid() == 0 and len(sys.argv) == 2 and sys.argv[1] in routes
+    assert __debug__ and os.geteuid() == 0 and len(sys.argv) == 2
+    if sys.argv[1] == "--run-following":
+        import epoch231_99826585_cadence as following
+        routes["--run-following"] = following_route(following)
     route = routes[sys.argv[1]]
     os.umask(0o077)
     kit = load_existing()
@@ -295,12 +317,11 @@ if __name__ == "__main__":
         assert source.read_bytes() == git("show", f"origin/account-updates:{SOURCE / source.name}")
     if route is RETRY:
         installed = retry.checked_release()
-        old_timer = TAIL.scope.guard.removesuffix(".service") + ".timer"
-        for unit in (TAIL.scope.unit, TAIL.scope.guard, TAIL.watcher, old_timer):
-            status = kit.ops.props(unit, ["ActiveState", "Job", "MainPID", "ControlGroup"])
-            assert status["ActiveState"] in ("inactive", "failed") and status["Job"] == "", unit
-            if unit != old_timer:
-                assert status["MainPID"] == "0" and status["ControlGroup"] == "", unit
+        assert_hourly_drained(kit.ops, TAIL)
+    elif sys.argv[1] == "--run-following":
+        assert Path(following.__file__).read_bytes() == git("show", f"origin/account-updates:{SOURCE / Path(following.__file__).name}")
+        installed = following.checked_release()
+        assert_hourly_drained(kit.ops, RETRY)
     elif route is TAIL:
         installed = extension.checked_release()
     else:
