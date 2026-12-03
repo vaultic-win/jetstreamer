@@ -61,11 +61,19 @@ mod profile;
 use profile::*;
 
 #[cfg(all(
-    any(publication_epoch146_relink_v7, publication_epoch146_relink_v8),
+    any(
+        publication_epoch146_relink_v7,
+        publication_epoch146_relink_v8,
+        publication_epoch146_relink_v9
+    ),
     not(publication_epoch146)
 ))]
 compile_error!("the epoch 146 relink requires the exact epoch 146 profile");
-#[cfg(all(publication_epoch146_relink_v7, publication_epoch146_relink_v8))]
+#[cfg(any(
+    all(publication_epoch146_relink_v7, publication_epoch146_relink_v8),
+    all(publication_epoch146_relink_v7, publication_epoch146_relink_v9),
+    all(publication_epoch146_relink_v8, publication_epoch146_relink_v9)
+))]
 compile_error!("select one epoch 146 relink generation");
 
 #[cfg(all(

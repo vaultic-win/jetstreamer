@@ -25,6 +25,7 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         self.enterContext(patch.object(DASHBOARD, "PUBLISHER_STATE", self.root))
         self.enterContext(patch.object(DASHBOARD, "VERIFY_227_STATE", self.root / "verify227"))
         self.enterContext(patch.object(DASHBOARD, "VERIFY_227_NEXT_STATE", self.root / "verify227-next"))
+        self.enterContext(patch.object(DASHBOARD, "VERIFY_231_RETRY_TERMINAL", self.root / "missing-retry-terminal.json"))
         timestamp = "2026-11-30T15:17:11Z"
         self.sample = DASHBOARD.datetime.fromisoformat(timestamp)
         self.producer = {"Id": "producer.service", "InvocationID": "a" * 32, "MainPID": "101",
@@ -285,6 +286,8 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         terminal = self.seal("terminal231.json", {
             "schema": "foundation-epoch231-hourly-terminal-v1", "epoch": 231, "failure": None,
             "guard_drained": True, "publication_authorized": False,
+            "unit": self.producer["Id"], "invocation_id": self.producer["InvocationID"],
+            "producer": {"ExecMainPID": self.producer["MainPID"]},
             "private_output": {"archive": archive, "terminal_checkpoint": {"slot": 99_819_190}},
         })
         source = self.seal("prior231.json", {"result": {"archive": archive}})
@@ -300,8 +303,12 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
                   "admission": admission, "publication_authorized": False}
         with patch.object(DASHBOARD, "VERIFY_231_STATE", self.root), \
                 patch.object(DASHBOARD, "VERIFY_231_TERMINAL", Path(terminal["path"])):
-            pending = DASHBOARD.checkpoint_231_verification(None)
+            saved = {"active": [{"epoch": 231, "phase": "diagnostic-qualification", "producer": self.producer}]}
+            pending, = DASHBOARD.lane_rows(saved, {}, self.sample, [])
             self.assertEqual(pending["state"], "Stalled")
+            self.assertFalse(pending["executing_replay"])
+            self.assertIsNone(DASHBOARD.checkpoint_231_verification(
+                None, self.producer | {"InvocationID": "b" * 32}))
             self.assertIn("Archive ETA", RENDERER.lane_card(pending, self.sample))
             self.seal("launch.json", launch)
             with patch.object(DASHBOARD, "live_owner", return_value=self.root), \

@@ -28,7 +28,19 @@ const PLAN_SHA: &str = "ebe0a2acdba841e8624eceedde0f86efb44d420b228bae08c09f4cb2
 const LINK_UNIT: &str = "horizon-control-archive146-relink-20261203-v8.service";
 #[cfg(publication_epoch146_relink_v8)]
 const UPLOADER_DIR: &str = "uploader-v8";
-#[cfg(publication_epoch146_relink_v8)]
+
+#[cfg(publication_epoch146_relink_v9)]
+pub(crate) const UPLOADER_SOURCE: &str = "dd76d331b7aa7ae5a2465522f7104d3247f8c69d";
+#[cfg(publication_epoch146_relink_v9)]
+const RECIPE: &str = "/home/sol/.jetstreamer-private/anza-146-uploader-current-relink-v9-20261203";
+#[cfg(publication_epoch146_relink_v9)]
+const PLAN_SHA: &str = "d900d66aba35867339fd31d7e962dbffd91e2e4c03a829103ffcf065e708c49e";
+#[cfg(publication_epoch146_relink_v9)]
+const LINK_UNIT: &str = "horizon-control-archive146-relink-20261203-v9.service";
+#[cfg(publication_epoch146_relink_v9)]
+const UPLOADER_DIR: &str = "uploader-v9";
+
+#[cfg(any(publication_epoch146_relink_v8, publication_epoch146_relink_v9))]
 const TESTS: &[&str] = &[
     "current_reader::tests::",
     "fleet::focused_foundation::tests::",
