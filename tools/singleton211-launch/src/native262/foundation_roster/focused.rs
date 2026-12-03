@@ -69,6 +69,18 @@ pub(super) const FOLLOWING_231: Focused = Focused {
     ..RETRY_EXTENSION_231
 };
 pub(super) const FOLLOWING_231_FLAG: &str = "--hourly231-99826585-quote";
+pub(super) const HOURLY_99834333_231: Focused = Focused {
+    unit: "horizon-qualify-checkpoint-continuation-231-99834333-v1.service",
+    guard: "horizon-231-hourly-99834333-protective-v1",
+    scratch_cap: 16 << 30,
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99834333-v1",
+    last: 99_834_333,
+    state: "/var/lib/jetstreamer/horizon231-hourly-99834333-runtime-v1",
+    preflight_sha: "5c62631815447fd02dbb56bfe1a9ff075d248c6aec906a75840db98f8a014e90",
+    profile_sha: "b3ec44a2e6ffcb4e0aa40c5744ba8522d232c4aa6f5700ab85481725f5735087",
+    ..FOLLOWING_231
+};
+pub(super) const HOURLY_99834333_231_FLAG: &str = "--hourly231-99834333-quote";
 pub(super) const RETRY_EXTENSION_231_FLAG: &str = "--hourly231-99819190-retry-quote";
 pub(super) const EXTENSION_231_FLAG: &str = "--hourly231-99819190-quote";
 pub(super) const HOURLY_231_ALL_CPUS: &str = "48-54";
@@ -759,6 +771,7 @@ pub(super) const SCOPES: [&Focused; 43] = [
     &EXTENSION_231,
     &RETRY_EXTENSION_231,
     &FOLLOWING_231,
+    &HOURLY_99834333_231,
     &GAP_230,
     &HOURLY_230,
     &SECOND_HOURLY_230,
@@ -945,6 +958,10 @@ mod tests {
         assert_eq!(scope.producer_memory, 144 << 30);
         assert_eq!(scope.control_memory(), 2 << 30);
         assert_eq!(scope.scratch_cap + scope.receipt_disk, (12 << 30) + (256 << 20));
+        let next = by_unit(HOURLY_99834333_231.unit).unwrap();
+        assert!(next.is_hourly_231());
+        assert_eq!((next.first, next.last), (99_803_090, 99_834_333));
+        assert_eq!(next.scratch_cap + next.receipt_disk, (16 << 30) + (256 << 20));
     }
 
     #[test]
@@ -1782,12 +1799,12 @@ impl Focused {
     }
 
     pub(super) fn is_hourly_231(&self) -> bool {
-        [HOURLY_231.unit, EXTENSION_231.unit, RETRY_EXTENSION_231.unit, FOLLOWING_231.unit]
+        [HOURLY_231.unit, EXTENSION_231.unit, RETRY_EXTENSION_231.unit, FOLLOWING_231.unit, HOURLY_99834333_231.unit]
             .contains(&self.unit)
     }
 
     pub(super) fn control_memory(&self) -> u64 {
-        if [EXTENSION_231.unit, RETRY_EXTENSION_231.unit, FOLLOWING_231.unit].contains(&self.unit) {
+        if [EXTENSION_231.unit, RETRY_EXTENSION_231.unit, FOLLOWING_231.unit, HOURLY_99834333_231.unit].contains(&self.unit) {
             2 << 30
         } else if self.epoch == 266 {
             1 << 30

@@ -63,6 +63,18 @@ pub(super) const FOLLOWING: Window = Window {
     terminal_blockhash: "So51YN2QH5nLF4JrpHzkp71mqeGRoPf8nWCXHYvjF2H",
     capture_ms: 25_320_000,
 };
+pub(super) const THROUGH_99834333: Window = Window {
+    state: "/var/lib/jetstreamer/horizon231-hourly-99834333-runtime-v1",
+    unit: "horizon-qualify-checkpoint-continuation-231-99834333-v1.service",
+    node: "/var/lib/jetstreamer/horizon231-hourly-99834333-runtime-assets-v1/jetstreamer-node",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99834333-v1",
+    guard: "horizon-231-hourly-99834333-protective-v1.service",
+    timer: "horizon-231-hourly-99834333-protective-v1.timer",
+    last: 99_834_333,
+    terminal_hash: "DGrh9ykrYmxi3TRjxQGduJ88paL5VWEpEs1yNm81Nhaf",
+    terminal_blockhash: "9dGTjuzzxutm5MzNCniX3SQ968ea3XWFV1b5PDV6oVED",
+    ..FOLLOWING
+};
 
 pub(super) const EXIT_SCHEMA: &str = "foundation-epoch231-hourly-pid1-exit-v1";
 const FIRST: u64 = 99_803_090;

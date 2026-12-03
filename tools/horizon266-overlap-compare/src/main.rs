@@ -586,6 +586,10 @@ fn main() -> Result<()> {
             terminal::monitor_hourly231_following(digest)?
         }
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
+        [command, digest] if command == "monitor-hourly231-99834333-terminal" => {
+            terminal::monitor_hourly231_99834333(digest)?
+        }
+        #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command, terminal, launch] if command == "compare-hourly231-following-overlap" => {
             terminal::compare_hourly231_following_overlap(terminal, launch)?
         }
