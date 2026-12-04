@@ -3,8 +3,8 @@ use super::*;
 
 const BOOTSTRAP: u64 = 99_841_973;
 const END: u64 = 99_849_803;
-const ROOT: &str = "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99849803-v1";
-const UNIT: &str = "horizon-qualify-checkpoint-continuation-231-99849803-v1.service";
+const ROOT: &str = "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99849803-v2";
+const UNIT: &str = "horizon-qualify-checkpoint-continuation-231-99849803-v2.service";
 const PREDECESSOR: &str = "b2d953092a7a4866a05316974373e7d5";
 const PREDECESSOR_TERMINAL: &str =
     "/var/lib/jetstreamer/horizon231-hourly-99841973-runtime-v1/terminal.json";
@@ -191,6 +191,10 @@ impl RestartProof for AdjacentRestart {
         SNAPSHOT_BYTES
     }
 
+    fn restored_verification(&self) -> Result<historical_replay::RestoredCheckpointTrust, String> {
+        Ok(historical_replay::RestoredCheckpointTrust::LocalBootstrapWithCanonicalTerminal(END))
+    }
+
     fn covers_trusted_root(&self, _: u64, _: u64, _: u64, _: u64) -> bool {
         false
     }
@@ -361,6 +365,31 @@ pub(super) async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adjacent_restart_keeps_the_terminal_checkpoint_pending_until_replay() {
+        let restart = AdjacentRestart {
+            expected: SegmentCheckpointSummary {
+                slot: BOOTSTRAP,
+                bank_hash: String::new(),
+                accounts_hash: BOOTSTRAP_ACCOUNTS.into(),
+                last_blockhash: BOOTSTRAP_BLOCK.into(),
+                capitalization: 0,
+                transaction_count: 0,
+                tick_height: 0,
+                slot_complete: true,
+                write_count: 0,
+                next_write_version: 0,
+            },
+            snapshot: PathBuf::from(SNAPSHOT_NAME),
+            invocation: String::new(),
+            receipt: PathBuf::new(),
+        };
+        assert!(matches!(
+            restart.restored_verification().unwrap(),
+            historical_replay::RestoredCheckpointTrust::LocalBootstrapWithCanonicalTerminal(END)
+        ));
+    }
 
     #[test]
     fn adjacent_dispatch_requires_exact_scope() {
