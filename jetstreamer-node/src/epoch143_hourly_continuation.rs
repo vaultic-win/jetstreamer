@@ -464,6 +464,28 @@ const TWENTIETH: HourlyScope = HourlyScope {
     output_archive: "epoch-143-through-61906103.jet",
 };
 
+const TWENTYFIRST: HourlyScope = HourlyScope {
+    bootstrap_slot: TWENTIETH.terminal_slot,
+    terminal_slot: 61_913_346,
+    bootstrap_hash: TWENTIETH.terminal_hash,
+    terminal_hash: "Fwe3VnuTyJgAX1EVmisheHCkWSA27tkgh4bK7NcBJWog",
+    snapshot: "snapshot-61906103-7aBzXSJMi4VT9fEqNS1pgDC72yoJGidnZLFZU8CCaQ4S.tar.zst",
+    snapshot_bytes: 3_483_932_251,
+    snapshot_generation: 1_634_786_715_111_023,
+    snapshot_crc32c: "dS1CYQ==",
+    snapshot_md5: "/Wb67JMuvHf23e4Rm/dwKg==",
+    prefix_schema: "horizon-143-private-twentieth-hourly-independent-acceptance-v1",
+    prefix_invocation: "b1b3781d84c645489aa5d99af687c67d",
+    prefix_archive: "/home/sol/.jetstreamer-private/epoch143-twentieth-hourly-20261203-v1/epoch-143-through-61906103.jet",
+    prefix_start: TWENTIETH.bootstrap_slot + 1,
+    run: "/home/sol/.jetstreamer-private/epoch143-twentyfirst-hourly-20261204-v1",
+    unit: "horizon-qualify-143-twentyfirst-hourly-20261204-v1.service",
+    plan_schema: "horizon-143-private-twentyfirst-hourly-native-plan-v1",
+    plan_argument: "--epoch143-twentyfirst-hourly-plan=",
+    digest_argument: "--epoch143-twentyfirst-hourly-plan-sha256=",
+    output_archive: "epoch-143-through-61913346.jet",
+};
+
 const NINETEENTH_BOOTSTRAP: (u64, &str, &str) = (
     NINETEENTH.bootstrap_slot,
     "Ei5XT7W5Cx6eJ3gWSB5XcUab8ZKhS7hMXUTCihceQEpn",
@@ -481,6 +503,12 @@ const TWENTIETH_TERMINAL: SignedEndpoint = (
     "3tMdExhVzjUjRS4nn7CJDPfBWgg8NA2kcYr9ivSaDfzm",
 );
 
+const TWENTYFIRST_TERMINAL: SignedEndpoint = (
+    TWENTYFIRST.terminal_slot,
+    "3cBX5ggb7i2eqcMr64knsU7gF3ntxLvLt8ZYugU5ucWv",
+    "HgbpYcCBNoM5SEQsJ7Y94nhQdtNn8o7U7inbPQbN78V4",
+);
+
 type SignedEndpoint = (u64, &'static str, &'static str);
 
 fn signed_endpoints(scope: &HourlyScope) -> Option<(SignedEndpoint, SignedEndpoint)> {
@@ -488,6 +516,8 @@ fn signed_endpoints(scope: &HourlyScope) -> Option<(SignedEndpoint, SignedEndpoi
         Some((NINETEENTH_BOOTSTRAP, NINETEENTH_TERMINAL))
     } else if scope.plan_schema == TWENTIETH.plan_schema {
         Some((NINETEENTH_TERMINAL, TWENTIETH_TERMINAL))
+    } else if scope.plan_schema == TWENTYFIRST.plan_schema {
+        Some((TWENTIETH_TERMINAL, TWENTYFIRST_TERMINAL))
     } else {
         None
     }
@@ -554,6 +584,7 @@ pub(super) fn parse(args: &[String]) -> Result<(&'static HourlyScope, Evidence),
         &EIGHTEENTH,
         &NINETEENTH,
         &TWENTIETH,
+        &TWENTYFIRST,
     ]
     .into_iter()
     .find(|scope| root == scope.run)
@@ -1412,6 +1443,35 @@ mod tests {
             Some((NINETEENTH_TERMINAL, TWENTIETH_TERMINAL))
         );
         args[4] = format!("{}{digest}", NINETEENTH.digest_argument);
+        assert!(parse(&args).is_err());
+    }
+
+    #[test]
+    fn twentyfirst_interval_binds_the_released_predecessor_and_signed_endpoint() {
+        let digest = "d".repeat(64);
+        let mut args = [
+            "143".to_string(),
+            TWENTYFIRST.run.into(),
+            "--verify".into(),
+            format!("{}{}", TWENTYFIRST.plan_argument, "/run/epoch143/plan.json"),
+            format!("{}{digest}", TWENTYFIRST.digest_argument),
+        ];
+        let (scope, _) = parse(&args).unwrap();
+        let plan = scope.qualification();
+        assert_eq!(plan.replay_start, 61_906_104);
+        assert_eq!(plan.end_inclusive, 61_913_346);
+        assert_eq!(scope.bootstrap_hash, TWENTIETH.terminal_hash);
+        assert_eq!(scope.snapshot_generation, 1_634_786_715_111_023);
+        assert_eq!(scope.prefix_invocation, "b1b3781d84c645489aa5d99af687c67d");
+        assert_eq!(
+            Path::new(scope.prefix_archive),
+            Path::new(TWENTIETH.run).join(TWENTIETH.output_archive)
+        );
+        assert_eq!(
+            signed_endpoints(scope),
+            Some((TWENTIETH_TERMINAL, TWENTYFIRST_TERMINAL))
+        );
+        args[4] = format!("{}{digest}", TWENTIETH.digest_argument);
         assert!(parse(&args).is_err());
     }
 }
