@@ -69,6 +69,7 @@ epoch231-checkpoint-continuation = ["epoch231-called-program-demotion"]
 epoch231-checkpoint-99849803 = ["epoch231-checkpoint-continuation"]
 epoch231-checkpoint-99857650 = ["epoch231-checkpoint-continuation"]
 epoch231-checkpoint-99865367 = ["epoch231-checkpoint-continuation"]
+epoch231-checkpoint-99873490 = ["epoch231-checkpoint-continuation"]
 
 [[example]]
 name = "snapshot_hard_forks"
