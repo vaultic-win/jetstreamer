@@ -2726,7 +2726,7 @@ fn measure(
         .contains(overlap_266_unit)
         .then(|| window266_next::active_extension_overlap(n, overlap_266_unit))
         .transpose()?;
-    let mut overlap_231_units = [overlap231::UNIT, overlap231::FOLLOWING_UNIT, overlap231::THROUGH_UNIT]
+    let mut overlap_231_units = [overlap231::UNIT, overlap231::FOLLOWING_UNIT, overlap231::THROUGH_UNIT, overlap231::WINDOW_99841973_UNIT]
         .into_iter().filter(|unit| before.contains(*unit));
     let overlap_231_unit = overlap_231_units.next().unwrap_or(overlap231::UNIT);
     ensure!(overlap_231_units.next().is_none(), "epoch 231 comparisons overlap");
@@ -2970,6 +2970,16 @@ fn measure(
         && let Some(index) = rows.iter().position(|row| row["epoch"] == 231 && row["producer"]["Id"].is_string())
     {
         let proof = overlap231::drained_sample(n, &rows[index])?;
+        Some((rows.remove(index), proof))
+    } else {
+        None
+    };
+    let closed_codec_window_296 = if !live_replays.contains_key(&296)
+        && let Some(index) = rows.iter().position(|row| {
+            row["epoch"] == 296 && row["producer"]["Id"] == CODEC_WINDOW_296.unit
+        })
+    {
+        let proof = focused::codec_window_296_drained_sample(n, &rows[index])?;
         Some((rows.remove(index), proof))
     } else {
         None
@@ -4007,6 +4017,10 @@ fn measure(
         ensure!(&overlap231::drained_sample(n, row)? == proof,
             "epoch 231 checkpoint terminal changed during roster binding");
     }
+    if let Some((row, proof)) = &closed_codec_window_296 {
+        ensure!(&focused::codec_window_296_drained_sample(n, row)? == proof,
+            "epoch 296 codec terminal changed during roster binding");
+    }
     if let Some(proof) = &extraction_drain {
         terminal_extract_226(n, &booking, proof)?;
     }
@@ -4583,6 +4597,9 @@ fn measure(
         "active_delivery_263_claim":active_deliveries.get(&263).map(|(claim, _, _, _)| claim),
         "active_replay_262_registration":live_replays.get(&262).map(|replay| &replay.reference),
         "active_replay_296_registration":live_replays.get(&296).map(|replay| &replay.reference)});
+    if let Some((_, proof)) = closed_codec_window_296 {
+        evidence["closed_codec_window_296_replay"] = proof;
+    }
     if let Some(overlap) = active_overlap_229 {
         evidence["active_verification_229_launch"] = json!(overlap.launch);
     }
@@ -5457,7 +5474,7 @@ pub fn run() -> Result<()> {
         Some(flag) if flag.to_str().and_then(holding227::by_flag).is_some() => None,
         Some(flag) if flag == holding266::FLAG => None,
         Some(flag) if flag.to_str().and_then(checkpoint227::by_flag).is_some() => None,
-        Some(flag) if flag == CENSUS_FLAG || flag == overlap229::DISPATCH || flag == overlap229::FINISH || flag == overlap231::FLAG || flag == overlap231::FOLLOWING_FLAG || flag == overlap231::THROUGH_FLAG || flag == verification227::DISPATCH || retained_verification.is_some() || flag == verification227::PENDING => None,
+        Some(flag) if flag == CENSUS_FLAG || flag == overlap229::DISPATCH || flag == overlap229::FINISH || flag == overlap231::FLAG || flag == overlap231::FOLLOWING_FLAG || flag == overlap231::THROUGH_FLAG || flag == overlap231::WINDOW_99841973_FLAG || flag == verification227::DISPATCH || retained_verification.is_some() || flag == verification227::PENDING => None,
         Some(flag)
             if matches!(
                 flag.to_str(),
@@ -5822,6 +5839,8 @@ pub fn run() -> Result<()> {
         Some(flag) if flag == overlap231::FOLLOWING_FLAG => overlap231::prepare(&mut native, overlap231::FOLLOWING_UNIT)
             .and_then(|scope| measure(&mut native, None, Some(Quote::Verify231(scope)))),
         Some(flag) if flag == overlap231::THROUGH_FLAG => overlap231::prepare(&mut native, overlap231::THROUGH_UNIT)
+            .and_then(|scope| measure(&mut native, None, Some(Quote::Verify231(scope)))),
+        Some(flag) if flag == overlap231::WINDOW_99841973_FLAG => overlap231::prepare(&mut native, overlap231::WINDOW_99841973_UNIT)
             .and_then(|scope| measure(&mut native, None, Some(Quote::Verify231(scope)))),
         Some(flag) if flag == "--full-replay-quote" => full_replay_quote()
             .and_then(|quote| measure(&mut native, None, Some(Quote::FullReplay(quote)))),

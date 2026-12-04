@@ -860,6 +860,54 @@ pub(super) const SCOPES: [&Focused; 47] = [
     &CODEC_WINDOW_296,
 ];
 
+pub(super) fn codec_window_296_drained_sample(n: &mut Native, row: &Value) -> Result<Value> {
+    let scope = &CODEC_WINDOW_296;
+    let state = Path::new(scope.state);
+    let terminal_path = state.join("terminal.json");
+    let terminal_ref = Bound::new(&terminal_path, hash(&terminal_path)?);
+    let terminal = terminal_ref.sealed()?;
+    let launch = binding(&terminal["launch"])?;
+    let profile_ref = Bound::new(state.join("profile.json"), scope.profile_sha);
+    let profile = profile_ref.sealed()?;
+    ensure!(
+        launch.path == state.join("cadence-registration.json"),
+        "epoch 296 codec terminal points outside the admitted scope"
+    );
+    let registration = launch.sealed()?;
+    let observed = &row["producer"];
+    let invocation = text(observed, "InvocationID")?;
+    let success = &terminal["manager_success"];
+    ensure!(
+        row["epoch"] == scope.epoch
+            && row["phase"] == "diagnostic-qualification"
+            && row["ordinary_replay_claim"] == false
+            && observed["Id"] == scope.unit
+            && observed["ControlGroup"] == format!("/system.slice/{}", scope.unit)
+            && registration["unit"] == scope.unit
+            && registration["kind"] == scope.kind
+            && registration["profile"] == json!(profile_ref)
+            && registration["invocation_id"] == invocation
+            && registration["main_pid"] == text(observed, "MainPID")?.parse::<u64>()?
+            && terminal["schema"] == "foundation-epoch296-codec-window-terminal-v1"
+            && terminal["state"] == "checkpoint-verified"
+            && terminal["epoch"] == scope.epoch
+            && terminal["checkpoint"] == profile["terminal_checkpoint"]
+            && terminal["checkpoint"]["slot"] == scope.last
+            && terminal["worker"] == registration["worker"]
+            && terminal["invocation_id"] == invocation
+            && terminal["guard_drained"] == true
+            && terminal["canonical_epoch_publication_authorized"] == false
+            && success["_PID"] == "1"
+            && success["_UID"] == "0"
+            && success["UNIT"] == scope.unit
+            && success["INVOCATION_ID"] == invocation
+            && success["MESSAGE_ID"] == "7ad2d189f7e94e70a38c781354912448",
+        "epoch 296 codec window terminal does not match the sampled private producer"
+    );
+    drained(n, scope.unit, scope.guard, invocation)?;
+    Ok(json!({"terminal":terminal_ref, "launch":launch, "sampled_owner":observed}))
+}
+
 pub(super) fn feature_296_terminal(n: &mut Native) -> Result<(Bound, Bound)> {
     let scope = &FEATURE_296;
     let state = Path::new(scope.state);

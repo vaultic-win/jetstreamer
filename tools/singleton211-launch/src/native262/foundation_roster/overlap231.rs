@@ -11,6 +11,9 @@ pub(super) const FOLLOWING_FLAG: &str = "--verify231-99826585-overlap-quote";
 pub(super) const FOLLOWING_UNIT: &str = "foundation-231-99826585-private-overlap-v1.service";
 pub(super) const THROUGH_FLAG: &str = "--verify231-99834333-overlap-quote";
 pub(super) const THROUGH_UNIT: &str = "foundation-231-99834333-private-overlap-v1.service";
+pub(super) const WINDOW_99841973_FLAG: &str = "--verify231-99841973-overlap-quote";
+pub(super) const WINDOW_99841973_UNIT: &str = "foundation-231-99841973-private-overlap-v1.service";
+const WINDOW_99841973_STATE: &str = "/var/lib/jetstreamer/horizon231-hourly-99841973-overlap-production-v1";
 const THROUGH_STATE: &str = "/var/lib/jetstreamer/horizon231-hourly-99834333-overlap-production-v1";
 const STATE: &str = "/var/lib/jetstreamer/horizon231-hourly-99819190-overlap-production-v1";
 const FOLLOWING_STATE: &str =
@@ -98,6 +101,29 @@ const THROUGH: Producer = Producer {
     )),
     last: 99_834_333,
 };
+const WINDOW_99841973: Producer = Producer {
+    terminal: "/var/lib/jetstreamer/horizon231-hourly-99841973-runtime-v1/terminal.json",
+    producer: "horizon-qualify-checkpoint-continuation-231-99841973-v1.service",
+    invocation: "b2d953092a7a4866a05316974373e7d5",
+    watcher: "epoch231-hourly-99841973-terminal-v1.service",
+    guard: "horizon-231-hourly-99841973-protective-v1.service",
+    timer: "horizon-231-hourly-99841973-protective-v1.timer",
+    command: "compare-hourly231-99841973-overlap",
+    image: (
+        "/var/lib/jetstreamer/horizon231-99841973-terminal-build-v1/output/horizon266-overlap-compare",
+        "b3297894b49a6d0da261e216522fbacb264324c52f270676404f6a5bc2d3f2b1",
+    ),
+    launch: Some((
+        "/var/lib/jetstreamer/horizon231-hourly-99841973-runtime-v1/cadence-registration.json",
+        "32fe2e67e94b6e2473072da2ef0c10ba1b23ec3cf8fe4f1554f57b4ff32ef788",
+    )),
+    last: 99_841_973,
+};
+const WINDOW_99841973_SOURCE: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon231-hourly-99834333-overlap-production-v1/completion.json",
+    "3cb52015ab89c9af09b8443989467d24770cfac4c6b4b2505cbb6cf1c17f58cb",
+);
+const PRODUCERS: [&Producer; 5] = [&ORIGINAL, &RETRY, &FOLLOWING, &THROUGH, &WINDOW_99841973];
 const SOURCE_QUALIFICATION: (&str, &str) = (
     "/var/lib/jetstreamer/horizon231-hourly-99819190-overlap-source-v2/source-qualification.json",
     "cbc08097d42e2c464dd3d44cb5590cded3ae7f00fe19e297a9a0301ea671c963",
@@ -153,12 +179,20 @@ fn comparison(unit: &str) -> Result<Comparison> {
             memory: 8 << 30,
             source: THROUGH_SOURCE,
         }),
+        WINDOW_99841973_UNIT => Ok(Comparison {
+            unit: WINDOW_99841973_UNIT,
+            state: WINDOW_99841973_STATE,
+            checkpoint: "99841973",
+            overlap_last: THROUGH.last,
+            memory: 8 << 30,
+            source: WINDOW_99841973_SOURCE,
+        }),
         _ => bail!("unknown epoch 231 overlap unit {unit}"),
     }
 }
 
 fn producer_for_terminal(path: &Path) -> Result<&'static Producer> {
-    [&ORIGINAL, &RETRY, &FOLLOWING, &THROUGH]
+    PRODUCERS
         .into_iter()
         .find(|route| path == Path::new(route.terminal))
         .context("foreign epoch 231 terminal")
@@ -220,6 +254,7 @@ fn drained(n: &mut Native, route: &Producer) -> Result<Bound> {
 pub(super) fn prepare(n: &mut Native, unit: &str) -> Result<Value> {
     let comparison = comparison(unit)?;
     let route = match unit {
+        WINDOW_99841973_UNIT => &WINDOW_99841973,
         THROUGH_UNIT => &THROUGH,
         FOLLOWING_UNIT => &FOLLOWING,
         _ if Path::new(RETRY_LAUNCH.0).try_exists()? => &RETRY,
@@ -268,7 +303,7 @@ fn check_sample_lineage(row: &Value, terminal: &Value, exit: &Value) -> Result<(
 
 pub(super) fn drained_sample(n: &mut Native, row: &Value) -> Result<Value> {
     let unit = text(&row["producer"], "Id")?;
-    let route = [&ORIGINAL, &RETRY, &FOLLOWING, &THROUGH]
+    let route = PRODUCERS
         .into_iter()
         .find(|route| route.producer == unit)
         .context("foreign sampled epoch 231 producer")?;
@@ -320,6 +355,17 @@ mod tests {
         assert_eq!(overlap.memory, 8 << 30);
         assert_eq!(comparison(FOLLOWING_UNIT).unwrap().memory, 4 << 30);
         assert_eq!(overlap.source, THROUGH_SOURCE);
+    }
+
+    #[test]
+    fn window_99841973_compares_all_retained_predecessor_positions() {
+        let overlap = comparison(WINDOW_99841973_UNIT).unwrap();
+        let route = producer_for_terminal(Path::new(WINDOW_99841973.terminal)).unwrap();
+        assert_eq!(route.command, "compare-hourly231-99841973-overlap");
+        assert_eq!(route.last, 99_841_973);
+        assert_eq!(overlap.overlap_last - 99_803_090 + 1, 31_244);
+        assert_eq!(overlap.memory, 8 << 30);
+        assert_eq!(overlap.source, WINDOW_99841973_SOURCE);
     }
 
     #[test]

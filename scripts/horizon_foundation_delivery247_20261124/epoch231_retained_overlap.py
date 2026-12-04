@@ -76,7 +76,18 @@ THROUGH_LAUNCH = {
     "path": str(THROUGH_RUNTIME / "cadence-registration.json"),
     "sha256": "7b93e05c6844cf7ececb362b4cb547659757f18f1b8503c49e2daa1543176886",
 }
+WINDOW_99841973 = Overlap(99_841_973, 99_834_333, THROUGH.state / "completion.json", 8 << 30, 4200)
+WINDOW_99841973_RUNTIME = BASE / "horizon231-hourly-99841973-runtime-v1"
+WINDOW_99841973_IMAGE = BASE / "horizon231-99841973-terminal-build-v1/output/horizon266-overlap-compare"
+WINDOW_99841973_LAUNCH = {
+    "path": str(WINDOW_99841973_RUNTIME / "cadence-registration.json"),
+    "sha256": "32fe2e67e94b6e2473072da2ef0c10ba1b23ec3cf8fe4f1554f57b4ff32ef788",
+}
 RETAINED_WINDOWS = {
+    WINDOW_99841973: (
+        THROUGH, WINDOW_99841973_RUNTIME, WINDOW_99841973_IMAGE,
+        WINDOW_99841973_LAUNCH, "compare-hourly231-99841973-overlap",
+    ),
     FOLLOWING: (EXTENSION, FOLLOWING_RUNTIME, FOLLOWING_IMAGE, FOLLOWING_LAUNCH, "compare-hourly231-following-overlap"),
     THROUGH: (FOLLOWING, THROUGH_RUNTIME, THROUGH_IMAGE, THROUGH_LAUNCH, "compare-hourly231-99834333-overlap"),
 }
@@ -299,11 +310,19 @@ if __name__ == "__main__":
         outcome = finish(FOLLOWING)
     elif sys.argv[1:] == ["--finish-through"]:
         outcome = finish(THROUGH)
-    elif len(sys.argv) == 4 and sys.argv[1] in ("--dispatch-following", "--dispatch-through"):
+    elif sys.argv[1:] == ["--finish-window-99841973"]:
+        outcome = finish(WINDOW_99841973)
+    elif len(sys.argv) == 4 and sys.argv[1] in (
+        "--dispatch-following", "--dispatch-through", "--dispatch-window-99841973",
+    ):
         image, digest = sys.argv[2:]
         assert Path(image).resolve(strict=True) == Path(image)
         assert re.fullmatch("[0-9a-f]{64}", digest)
-        route = THROUGH if sys.argv[1] == "--dispatch-through" else FOLLOWING
+        route = {
+            "--dispatch-following": FOLLOWING,
+            "--dispatch-through": THROUGH,
+            "--dispatch-window-99841973": WINDOW_99841973,
+        }[sys.argv[1]]
         outcome = dispatch(Path(image), digest, route)
     elif sys.argv[1:] == ["--dispatch"]:
         outcome = dispatch()
