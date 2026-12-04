@@ -94,9 +94,13 @@ const EPOCH227_ADJACENT_SNAPSHOT_SLOT: u64 = 98_140_845;
 const EPOCH227_ADJACENT_END_EXCLUSIVE: u64 = 98_148_167;
 const EPOCH227_98155903_SNAPSHOT_SLOT: u64 = 98_148_166;
 const EPOCH227_98155903_END_EXCLUSIVE: u64 = 98_155_904;
+const EPOCH227_98163407_SNAPSHOT_SLOT: u64 = 98_155_903;
+const EPOCH227_98163407_END_EXCLUSIVE: u64 = 98_163_408;
 
 fn epoch227_snapshot_slot() -> u64 {
-    if cfg!(feature = "epoch227-v1-6-25-adjacent-98155903") {
+    if cfg!(feature = "epoch227-v1-6-25-adjacent-98163407") {
+        EPOCH227_98163407_SNAPSHOT_SLOT
+    } else if cfg!(feature = "epoch227-v1-6-25-adjacent-98155903") {
         EPOCH227_98155903_SNAPSHOT_SLOT
     } else if cfg!(feature = "epoch227-v1-6-25-adjacent-98148166") {
         EPOCH227_ADJACENT_SNAPSHOT_SLOT
@@ -166,7 +170,7 @@ const EPOCH227_QUALIFICATION_END_EXCLUSIVE: u64 = 98_496_000;
 ))]
 compile_error!("select only one bounded epoch 227 checkpoint");
 #[cfg(all(
-    any(feature = "epoch227-v1-6-25-adjacent-98148166", feature = "epoch227-v1-6-25-adjacent-98155903"),
+    any(feature = "epoch227-v1-6-25-adjacent-98148166", feature = "epoch227-v1-6-25-adjacent-98155903", feature = "epoch227-v1-6-25-adjacent-98163407"),
     any(
         feature = "epoch227-v1-6-25-diagnostic",
         feature = "epoch227-v1-6-25-checkpoint-98095759",
@@ -180,6 +184,15 @@ compile_error!("select only one bounded epoch 227 checkpoint");
 ))]
 compile_error!("the adjacent epoch 227 route cannot combine earlier windows");
 #[cfg(all(feature = "epoch227-v1-6-25-adjacent-98148166", feature = "epoch227-v1-6-25-adjacent-98155903"))]
+compile_error!("select only one adjacent epoch 227 checkpoint");
+#[cfg(all(
+    feature = "epoch227-v1-6-25-adjacent-98163407",
+    any(
+        feature = "epoch227-v1-6-25-adjacent-98148166",
+        feature = "epoch227-v1-6-25-adjacent-98155903",
+        feature = "epoch227-v1-6-25-qualification"
+    )
+))]
 compile_error!("select only one adjacent epoch 227 checkpoint");
 #[cfg(all(
     any(
@@ -1214,6 +1227,8 @@ fn effective_max_supported_entry_slot_exclusive() -> u64 {
         EPOCH227_98133478_END_EXCLUSIVE
     } else if cfg!(feature = "epoch227-v1-6-25-checkpoint-98140845") {
         EPOCH227_98140845_END_EXCLUSIVE
+    } else if cfg!(feature = "epoch227-v1-6-25-adjacent-98163407") {
+        EPOCH227_98163407_END_EXCLUSIVE
     } else if cfg!(feature = "epoch227-v1-6-25-adjacent-98155903") {
         EPOCH227_98155903_END_EXCLUSIVE
     } else if cfg!(feature = "epoch227-v1-6-25-adjacent-98148166") {
@@ -2290,6 +2305,8 @@ mod tests {
                 98_133_479
             } else if cfg!(feature = "epoch227-v1-6-25-checkpoint-98140845") {
                 98_140_846
+            } else if cfg!(feature = "epoch227-v1-6-25-adjacent-98163407") {
+                98_163_408
             } else if cfg!(feature = "epoch227-v1-6-25-adjacent-98155903") {
                 98_155_904
             } else if cfg!(feature = "epoch227-v1-6-25-adjacent-98148166") {
@@ -3426,7 +3443,7 @@ mod tests {
     #[test]
     #[ignore]
     #[cfg(all(
-        not(any(feature = "epoch227-v1-6-25-adjacent-98148166", feature = "epoch227-v1-6-25-adjacent-98155903")),
+        not(any(feature = "epoch227-v1-6-25-adjacent-98148166", feature = "epoch227-v1-6-25-adjacent-98155903", feature = "epoch227-v1-6-25-adjacent-98163407")),
         any(
             feature = "epoch227-v1-6-25-diagnostic",
             feature = "epoch227-v1-6-25-qualification"
