@@ -606,6 +606,9 @@ fn main() -> Result<()> {
         [command, digest] if command == "monitor-adjacent231-99849803-retry-terminal" => {
             terminal::monitor_adjacent231_99849803_retry(digest)?
         }
+        [command, digest] if command == "monitor-adjacent231-99857650-terminal" => {
+            terminal::monitor_adjacent231_99857650(digest)?
+        }
         [command, terminal, launch] if command == "compare-hourly231-99841973-overlap" => {
             terminal::compare_hourly231_99841973_overlap(terminal, launch)?
         }

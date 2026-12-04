@@ -112,9 +112,18 @@ pub(super) const ADJACENT_99849803_RETRY: Window = Window {
     ..ADJACENT_99849803
 };
 
-fn is_adjacent(window: &Window) -> bool {
-    [ADJACENT_99849803.unit, ADJACENT_99849803_RETRY.unit].contains(&window.unit)
-}
+pub(super) const ADJACENT_99857650: Window = Window {
+    state: "/var/lib/jetstreamer/horizon231-adjacent-99857650-runtime-v1",
+    unit: "horizon-qualify-checkpoint-continuation-231-99857650-v1.service",
+    node: "/var/lib/jetstreamer/horizon231-99857650-static-inputs-v1/jetstreamer-node",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99857650-v1",
+    guard: "horizon-231-adjacent-99857650-protective-v1.service",
+    timer: "horizon-231-adjacent-99857650-protective-v1.timer",
+    last: 99_857_650,
+    terminal_hash: "4T5G1zFhYP9dub6dQbLmhEVeaMB6y4iE5rQnpz7fYw4f",
+    terminal_blockhash: "BugHMTAJtiCmAqKSLLnGgDnfedqsLraJTW1GFDnDDMic",
+    ..ADJACENT_99849803
+};
 
 pub(super) const EXIT_SCHEMA: &str = "foundation-epoch231-hourly-pid1-exit-v1";
 const FIRST: u64 = 99_803_090;
@@ -126,15 +135,27 @@ const PRIOR_LAUNCH_SHA: &str = "01d483080dc74ce735bdae5f58c4c322c950fc7cc69a4006
 const EXTENSION_LAUNCH_SHA: &str =
     "feb706223a16927ad0decd4fc3578f3424de3fd6d462c15ece4ba46cdf38d920";
 
-fn replay_start(window: &Window) -> u64 {
-    if is_adjacent(window) { 99_841_974 } else { FIRST }
+fn bootstrap(window: &Window) -> (u64, &'static str) {
+    match window.unit {
+        unit if unit == ADJACENT_99857650.unit => {
+            (ADJACENT_99849803.last, ADJACENT_99849803.terminal_hash)
+        }
+        unit if [ADJACENT_99849803.unit, ADJACENT_99849803_RETRY.unit].contains(&unit) => {
+            (THROUGH_99841973.last, THROUGH_99841973.terminal_hash)
+        }
+        _ => (FIRST - 1, BOOTSTRAP_HASH),
+    }
 }
 
 fn worker_sha(window: &Window) -> &'static str {
-    if is_adjacent(window) {
-        "cdeccad9eb39d0a45b2108d01ae23371c7d6e44adb4ec461227c26d7b1e1f831"
-    } else {
-        WORKER_SHA
+    match window.unit {
+        unit if unit == ADJACENT_99857650.unit => {
+            "da5f7b46c36dcbfa55684d6a9e282bc8ffe731ef24a965aaf97940e51080e55e"
+        }
+        unit if [ADJACENT_99849803.unit, ADJACENT_99849803_RETRY.unit].contains(&unit) => {
+            "cdeccad9eb39d0a45b2108d01ae23371c7d6e44adb4ec461227c26d7b1e1f831"
+        }
+        _ => WORKER_SHA,
     }
 }
 
@@ -176,12 +197,8 @@ pub(super) fn launch(window: &Window, launch_sha: &str) -> Result<(Reference, Va
 
 fn output(window: &Window, launch: &Value) -> Result<Value> {
     let root = Path::new(window.root);
-    let first = replay_start(window);
-    let bootstrap_hash = if is_adjacent(window) {
-        THROUGH_99841973.terminal_hash
-    } else {
-        BOOTSTRAP_HASH
-    };
+    let (bootstrap_slot, bootstrap_hash) = bootstrap(window);
+    let first = bootstrap_slot + 1;
     let result_path = root.join("receipts/hourly-replay-complete.json");
     let archive_path = root.join(format!(
         "output/epoch-231-slots-{first}-{}.jet",
@@ -219,9 +236,11 @@ fn output(window: &Window, launch: &Value) -> Result<Value> {
         manifest.epoch == 231
             && manifest.output_slot_start == first
             && manifest.output_slot_count == window.last - first + 1
-            && manifest.bootstrap.slot == first - 1
+            && manifest.bootstrap.slot == bootstrap_slot
             && manifest.bootstrap.slot_complete
             && manifest.bootstrap.accounts_hash == bootstrap_hash
+            && (window.unit != ADJACENT_99857650.unit
+                || manifest.bootstrap.last_blockhash == ADJACENT_99849803.terminal_blockhash)
             && manifest.terminal.slot == window.last
             && manifest.terminal.slot_complete
             && manifest.terminal.accounts_hash == window.terminal_hash
@@ -564,4 +583,19 @@ pub(super) fn monitor(window: &Window, launch_sha: &str) -> Result<Value> {
         }),
     )?;
     Ok(json!({"terminal": terminal}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adjacent_99857650_starts_from_the_completed_predecessor() {
+        let (slot, accounts_hash) = bootstrap(&ADJACENT_99857650);
+        assert_eq!(slot + 1, 99_849_804);
+        assert_eq!(ADJACENT_99857650.last - slot, 7_847);
+        assert_eq!(accounts_hash, ADJACENT_99849803_RETRY.terminal_hash);
+        assert_eq!(bootstrap(&ADJACENT_99849803_RETRY).0, 99_841_973);
+        assert_eq!(bootstrap(&THROUGH_99841973).0, 99_803_089);
+    }
 }
