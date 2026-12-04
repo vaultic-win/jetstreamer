@@ -67,7 +67,7 @@ mod route {
     pub(super) const VERIFIED_BLOCKS: u64 = 7_300;
 }
 
-#[cfg(feature = "epoch231-adjacent-99865367-diagnostic")]
+#[cfg(all(feature = "epoch231-adjacent-99865367-diagnostic", not(feature = "epoch231-adjacent-99873490-diagnostic")))]
 mod route {
     pub(super) const BOOTSTRAP: u64 = 99_857_650;
     pub(super) const END: u64 = 99_865_367;
@@ -100,6 +100,41 @@ mod route {
         "c89a67cf76191ab07fd68b7a5c7930a26a697a8101c85707b01a5eee276b8748";
     pub(super) const VERIFIED_POSITIONS: u64 = 7_847;
     pub(super) const VERIFIED_BLOCKS: u64 = 7_400;
+}
+
+#[cfg(feature = "epoch231-adjacent-99873490-diagnostic")]
+mod route {
+    pub(super) const BOOTSTRAP: u64 = 99_865_367;
+    pub(super) const END: u64 = 99_873_490;
+    pub(super) const RUN_ROOT: &str =
+        "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99873490-v1";
+    pub(super) const UNIT: &str = "horizon-qualify-checkpoint-continuation-231-99873490-v1.service";
+    pub(super) const PREDECESSOR: &str = "9d817ccab315430f87b0d94e179c4547";
+    pub(super) const PREDECESSOR_TERMINAL: &str =
+        "/var/lib/jetstreamer/horizon231-adjacent-99865367-runtime-v1/terminal.json";
+    pub(super) const PREDECESSOR_LAUNCH_SHA: &str =
+        "e0bb88406f6bb178d6cae8ed555770e1bd121262b994051c770dfc384e24bd02";
+    pub(super) const SNAPSHOT_SHA: &str =
+        "3d5f1339f002d3f0a2ea96071561c8dddfa19dbfef1a6d1c7a367b7e87b4f107";
+    pub(super) const SNAPSHOT_BYTES: u64 = 10_074_750_822;
+    pub(super) const SNAPSHOT_NAME: &str =
+        "snapshot-99865367-H2bWXSzPL8uM7i1S95Ea3v48qRkqq19nFb2fu7ZKcze5.tar.zst";
+    pub(super) const SOURCE_SHA: &str =
+        "1db57fcf26628e895e3dcc60c5cb39a81103e9ea8bed4980177c123b71df4371";
+    pub(super) const BOOTSTRAP_ACCOUNTS: &str = "H2bWXSzPL8uM7i1S95Ea3v48qRkqq19nFb2fu7ZKcze5";
+    pub(super) const BOOTSTRAP_BLOCK: &str = "A5nnVtgs1Vc8gj8HbYToCkzPZ1BszSweErPgwrZDcajH";
+    pub(super) const END_ACCOUNTS: &str = "BL1WaHZQveZZBqBoVhmSQDSupEsaz6ZKNXb2vipJ18ZU";
+    pub(super) const END_BLOCK: &str = "FVh4Az97VYjvKmqSNn1iLgcug11iVCofZQWK42hMtBuK";
+    pub(super) const WORKER_SHA: &str =
+        match option_env!("JETSTREAMER_EPOCH231_99873490_WORKER_SHA256") {
+            Some(digest) => digest,
+            None => "",
+        };
+    pub(super) const PREDECESSOR_PROOF_FIELD: &str = "predecessor_verification";
+    pub(super) const PREDECESSOR_VERIFICATION_SHA: &str =
+        "e882318a343480abf4519a6221565887d1536e4b3d37850dfc41c6dda7167781";
+    pub(super) const VERIFIED_POSITIONS: u64 = 7_717;
+    pub(super) const VERIFIED_BLOCKS: u64 = 7_200;
 }
 
 use route::*;
@@ -592,7 +627,9 @@ mod tests {
         );
         assert_eq!(
             SEGMENT.slot_count(),
-            if cfg!(feature = "epoch231-adjacent-99865367-diagnostic") {
+            if cfg!(feature = "epoch231-adjacent-99873490-diagnostic") {
+                8_123
+            } else if cfg!(feature = "epoch231-adjacent-99865367-diagnostic") {
                 7_717
             } else if cfg!(feature = "epoch231-adjacent-99857650-diagnostic") {
                 7_847

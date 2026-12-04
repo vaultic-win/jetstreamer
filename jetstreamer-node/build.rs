@@ -140,6 +140,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH231_99849803_WORKER_SHA256");
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH231_99857650_WORKER_SHA256");
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH231_99865367_WORKER_SHA256");
+    println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH231_99873490_WORKER_SHA256");
     let standalone_entries = env::var_os("CARGO_FEATURE_EPOCH140_SUFFIX_RECORDING").is_some()
         || env::var_os("CARGO_FEATURE_EPOCH141_HOURLY_ORIGINAL_QUALIFICATION").is_some();
     println!("cargo:rustc-check-cfg=cfg(standalone_original_entries)");
