@@ -342,6 +342,7 @@ pub(super) const FOLLOWING_99556007_230: Focused = Focused {
     last: 99_563_895,
     kind: "epoch230-private-following-99556007-window",
     state: "/var/lib/jetstreamer/horizon230-following-99556007-runtime-v1",
+    preflight_schema: "foundation-epoch230-following-replay-preflight-v1",
     preflight_sha: "37a6096f018cd538e250e82bc2340196b17fb44fa91ff0cd5e328ed09be83200",
     profile_sha: "bf18700890a394602a31bf7c77ca6a7a7de3601085906192355267f2a8ae712a",
     ..FOLLOWING_99532078_230
