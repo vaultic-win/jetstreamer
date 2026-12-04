@@ -90,6 +90,16 @@ const EPOCH225_DIAGNOSTIC_SNAPSHOT_SLOT: u64 = 97_199_617;
 const EPOCH225_DIAGNOSTIC_END_EXCLUSIVE: u64 = 97_202_600;
 const EPOCH225_QUALIFICATION_END_EXCLUSIVE: u64 = 98_063_465;
 const EPOCH227_SNAPSHOT_SLOT: u64 = 98_063_464;
+const EPOCH227_ADJACENT_SNAPSHOT_SLOT: u64 = 98_140_845;
+const EPOCH227_ADJACENT_END_EXCLUSIVE: u64 = 98_148_167;
+
+fn epoch227_snapshot_slot() -> u64 {
+    if cfg!(feature = "epoch227-v1-6-25-adjacent-98148166") {
+        EPOCH227_ADJACENT_SNAPSHOT_SLOT
+    } else {
+        EPOCH227_SNAPSHOT_SLOT
+    }
+}
 const EPOCH227_DIAGNOSTIC_END_EXCLUSIVE: u64 = 98_091_123;
 const EPOCH227_CHECKPOINT_END_EXCLUSIVE: u64 = 98_095_760;
 const EPOCH227_EXTENSION_END_EXCLUSIVE: u64 = 98_103_493;
@@ -151,6 +161,20 @@ const EPOCH227_QUALIFICATION_END_EXCLUSIVE: u64 = 98_496_000;
     )
 ))]
 compile_error!("select only one bounded epoch 227 checkpoint");
+#[cfg(all(
+    feature = "epoch227-v1-6-25-adjacent-98148166",
+    any(
+        feature = "epoch227-v1-6-25-diagnostic",
+        feature = "epoch227-v1-6-25-checkpoint-98095759",
+        feature = "epoch227-v1-6-25-checkpoint-98103492",
+        feature = "epoch227-v1-6-25-checkpoint-98111185",
+        feature = "epoch227-v1-6-25-checkpoint-98118328",
+        feature = "epoch227-v1-6-25-checkpoint-98125998",
+        feature = "epoch227-v1-6-25-checkpoint-98133478",
+        feature = "epoch227-v1-6-25-checkpoint-98140845"
+    )
+))]
+compile_error!("the adjacent epoch 227 route cannot combine earlier windows");
 #[cfg(all(
     any(
         feature = "epoch227-v1-6-25-diagnostic",
@@ -1040,11 +1064,11 @@ fn validate_candidate_snapshot_slot(slot: u64) -> Result<(), String> {
     if cfg!(any(
         feature = "epoch227-v1-6-25-diagnostic",
         feature = "epoch227-v1-6-25-qualification"
-    )) && slot != EPOCH227_SNAPSHOT_SLOT
+    )) && slot != epoch227_snapshot_slot()
     {
         return Err(format!(
             "epoch 227 requires exact snapshot {}",
-            EPOCH227_SNAPSHOT_SLOT
+            epoch227_snapshot_slot()
         ));
     }
     if cfg!(feature = "epoch223-fee-load-warmup-diagnostic") && slot != EPOCH223_COLD_SNAPSHOT_SLOT
@@ -1094,7 +1118,7 @@ pub(crate) fn boundary_snapshot_test_slot() -> u64 {
         feature = "epoch227-v1-6-25-diagnostic",
         feature = "epoch227-v1-6-25-qualification"
     )) {
-        EPOCH227_SNAPSHOT_SLOT
+        epoch227_snapshot_slot()
     } else if cfg!(feature = "epoch223-v1-6-25-qualification") {
         epoch223_snapshot_test_anchor(
             env::var("JETSTREAMER_V1_6_25_EPOCH223_TEST_ANCHOR")
@@ -1152,7 +1176,7 @@ fn effective_min_supported_entry_slot() -> u64 {
         feature = "epoch227-v1-6-25-diagnostic",
         feature = "epoch227-v1-6-25-qualification"
     )) {
-        EPOCH227_SNAPSHOT_SLOT + 1
+        epoch227_snapshot_slot() + 1
     } else if cfg!(feature = "epoch223-v1-6-25-qualification") {
         EPOCH223_COLD_SNAPSHOT_SLOT + 1
     } else if cfg!(any(
@@ -1184,6 +1208,8 @@ fn effective_max_supported_entry_slot_exclusive() -> u64 {
         EPOCH227_98133478_END_EXCLUSIVE
     } else if cfg!(feature = "epoch227-v1-6-25-checkpoint-98140845") {
         EPOCH227_98140845_END_EXCLUSIVE
+    } else if cfg!(feature = "epoch227-v1-6-25-adjacent-98148166") {
+        EPOCH227_ADJACENT_END_EXCLUSIVE
     } else if cfg!(feature = "epoch227-v1-6-25-qualification") {
         EPOCH227_QUALIFICATION_END_EXCLUSIVE
     } else if cfg!(feature = "epoch223-fee-load-warmup-diagnostic") {
@@ -2184,9 +2210,10 @@ mod tests {
             feature = "epoch227-v1-6-25-diagnostic",
             feature = "epoch227-v1-6-25-qualification"
         )) {
-            assert!(validate_candidate_snapshot_slot(EPOCH227_SNAPSHOT_SLOT).is_ok());
-            assert!(validate_candidate_snapshot_slot(EPOCH227_SNAPSHOT_SLOT - 1).is_err());
-            assert!(validate_candidate_snapshot_slot(EPOCH227_SNAPSHOT_SLOT + 1).is_err());
+            let snapshot = epoch227_snapshot_slot();
+            assert!(validate_candidate_snapshot_slot(snapshot).is_ok());
+            assert!(validate_candidate_snapshot_slot(snapshot - 1).is_err());
+            assert!(validate_candidate_snapshot_slot(snapshot + 1).is_err());
         } else if cfg!(feature = "epoch223-fee-load-warmup-diagnostic") {
             assert!(validate_candidate_snapshot_slot(EPOCH223_COLD_SNAPSHOT_SLOT).is_ok());
             assert!(validate_candidate_snapshot_slot(EPOCH223_TAIL_SNAPSHOT_SLOT).is_err());
@@ -2255,6 +2282,8 @@ mod tests {
                 98_133_479
             } else if cfg!(feature = "epoch227-v1-6-25-checkpoint-98140845") {
                 98_140_846
+            } else if cfg!(feature = "epoch227-v1-6-25-adjacent-98148166") {
+                98_148_167
             } else if cfg!(feature = "epoch227-v1-6-25-qualification") {
                 EPOCH227_QUALIFICATION_END_EXCLUSIVE
             } else if cfg!(feature = "epoch223-fee-load-warmup-diagnostic") {
@@ -2338,7 +2367,7 @@ mod tests {
         let ticks = state.bank.tick_height();
         let slot = state.bank.slot();
         for rejected in &[
-            EPOCH227_SNAPSHOT_SLOT,
+            epoch227_snapshot_slot(),
             effective_max_supported_entry_slot_exclusive(),
         ] {
             let mut request = request_for(&state, *rejected, 0, 1, &[]);
@@ -3386,9 +3415,12 @@ mod tests {
 
     #[test]
     #[ignore]
-    #[cfg(any(
-        feature = "epoch227-v1-6-25-diagnostic",
-        feature = "epoch227-v1-6-25-qualification"
+    #[cfg(all(
+        not(feature = "epoch227-v1-6-25-adjacent-98148166"),
+        any(
+            feature = "epoch227-v1-6-25-diagnostic",
+            feature = "epoch227-v1-6-25-qualification"
+        )
     ))]
     fn native_epoch227_v1625_cold_input_matches_canonical_accounts_commitment() {
         use sha2::{Digest, Sha256};
@@ -3551,7 +3583,7 @@ mod tests {
             feature = "epoch227-v1-6-25-diagnostic",
             feature = "epoch227-v1-6-25-qualification"
         )) {
-            assert_eq!(slot, EPOCH227_SNAPSHOT_SLOT);
+            assert_eq!(slot, epoch227_snapshot_slot());
         } else if cfg!(feature = "epoch223-v1-6-25-qualification") {
             assert_eq!(slot, 96_335_538);
         } else if cfg!(any(
