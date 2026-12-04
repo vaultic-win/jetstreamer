@@ -64,6 +64,8 @@ epoch230-vote-boundary-demotion = ["epoch230-called-program-demotion"]
 epoch231-called-program-demotion = ["capped-shrink-candidate", "solana-program/epoch230-called-program-demotion"]
 # Continue the separately verified prefix from its exact hourly snapshot.
 epoch231-checkpoint-continuation = ["epoch231-called-program-demotion"]
+# Restrict the same continuation semantics to the independently rooted next hour.
+epoch231-checkpoint-99849803 = ["epoch231-checkpoint-continuation"]
 
 [[example]]
 name = "snapshot_hard_forks"
