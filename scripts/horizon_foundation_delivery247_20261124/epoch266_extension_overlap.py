@@ -153,6 +153,22 @@ WINDOW_115057217 = Comparison(
 )
 
 
+WINDOW_115063169 = Comparison(
+    state=BASE / "horizon266-window-115063169-overlap-production-v1",
+    unit="foundation-266-115063169-overlap-v1.service",
+    image=BASE / "horizon266-window-115063169-overlap-tools-v1/horizon266-overlap-compare",
+    command="compare-266-115063169-overlap",
+    last_slot=115_057_217,
+    drain_keys=WINDOW_115046201.drain_keys,
+    archive_keys=WINDOW_115046201.archive_keys,
+    manifest_keys=WINDOW_115046201.manifest_keys,
+    result_schema="foundation-epoch266-retained-bootstrap-115063169-overlap-v1",
+    completion_schema="foundation-epoch266-retained-bootstrap-115063169-overlap-completion-v1",
+    memory_bytes=8 << 30,
+    runtime_seconds=10_800,
+    finish_unit="qa-266-115063169-overlap-finish-v1.service",
+)
+
 def digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
@@ -336,22 +352,22 @@ def finish(comparison):
     ))
 
 
-def dispatch_115057217():
-    comparison = WINDOW_115057217
+def dispatch(comparison):
+    slot = 115057217 if comparison is WINDOW_115057217 else 115063169
     if (comparison.state / "launch.json").is_file():
         return binding(comparison.state / "launch.json")
     admission_path = comparison.state / "admission.json"
     if admission_path.is_file():
         return launch(bound(binding(admission_path))["roster"], comparison)
-    tools = BASE / "horizon266-window-115057217-overlap-tools-v1"
+    tools = BASE / f"horizon266-window-{slot}-overlap-tools-v1"
     release = bound(binding(tools / "acceptance.json"))
-    assert release["schema"] == "foundation-epoch266-115057217-overlap-tool-qualification-v1"
+    assert release["schema"] == f"foundation-epoch266-{slot}-overlap-tool-qualification-v1"
     assert release["image"] == binding(comparison.image)
     assert release["shared_positions"] == comparison.slot_count and release["publication_authorized"] is False
     roster = tools / "horizon-native262-foundation-roster"
     assert release["roster"] == binding(roster)
-    root = BASE / f"horizon262-foundation-roster-266-115057217-overlap-{time.time_ns()}"
-    raw = subprocess.check_output([str(roster), str(root), "--verify266-115057217-overlap-quote"], timeout=90)
+    root = BASE / f"horizon262-foundation-roster-266-{slot}-overlap-{time.time_ns()}"
+    raw = subprocess.check_output([str(roster), str(root), f"--verify266-{slot}-overlap-quote"], timeout=90)
     quote = json.loads(raw)
     assert quote == binding(root / "roster.json")
     return launch(quote, comparison)
@@ -369,11 +385,12 @@ if __name__ == "__main__":
         "--window-115034707": WINDOW_115034707,
         "--window-115040225": WINDOW_115040225,
         "--window-115057217": WINDOW_115057217,
+        "--window-115063169": WINDOW_115063169,
     }
     if args and args[0] in windows:
         comparison = windows[args.pop(0)]
-    if args == ["--dispatch"] and comparison is WINDOW_115057217:
-        print(json.dumps(dispatch_115057217()))
+    if args == ["--dispatch"] and comparison in (WINDOW_115057217, WINDOW_115063169):
+        print(json.dumps(dispatch(comparison)))
     elif args == ["--finish"]:
         print(json.dumps(finish(comparison)))
     else:
