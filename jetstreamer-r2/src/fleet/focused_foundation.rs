@@ -425,8 +425,17 @@ const ADJACENT_99849803_231: Hourly231 = Hourly231 {
     cap: 20 << 30,
 };
 
+const ADJACENT_RETRY_231: Hourly231 = Hourly231 {
+    unit: "horizon-qualify-checkpoint-continuation-231-99849803-v2.service",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99849803-v2",
+    state: "/var/lib/jetstreamer/horizon231-adjacent-99849803-runtime-v2",
+    profile_sha: "53f4e4fde6e34981c4f969ec144918c427992f6dd30ce98bff9c023d906ef0ba",
+    preflight_sha: "45a7a928aab174d242296685447a049ae5ae56c97ad154760d42008edb24f5e1",
+    ..ADJACENT_99849803_231
+};
+
 fn hourly231_scope(unit: &str) -> Option<&'static Hourly231> {
-    [&HOURLY_231, &EXTENSION_231, &RETRY_EXTENSION_231, &FOLLOWING_231, &HOURLY_99834333_231, &HOURLY_99841973_231, &ADJACENT_99849803_231]
+    [&HOURLY_231, &EXTENSION_231, &RETRY_EXTENSION_231, &FOLLOWING_231, &HOURLY_99834333_231, &HOURLY_99841973_231, &ADJACENT_99849803_231, &ADJACENT_RETRY_231]
         .into_iter()
         .find(|scope| scope.unit == unit)
 }
@@ -479,6 +488,13 @@ const SCOPES: &[Scope] = &[
         unit: ADJACENT_99849803_231.unit,
         attempt: "adjacent-99849803-v1",
         state: "horizon231-adjacent-99849803-runtime-v1",
+        kind: "epoch231-private-hourly-checkpoint",
+    },
+    Scope {
+        epoch: 231,
+        unit: ADJACENT_RETRY_231.unit,
+        attempt: "adjacent-99849803-v2",
+        state: "horizon231-adjacent-99849803-runtime-v2",
         kind: "epoch231-private-hourly-checkpoint",
     },
     Scope {
@@ -906,7 +922,7 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
         let node_plan = evidence(launch, "node_plan")?;
         let release = evidence(launch, "guard_release_fit")?;
         let mut expected_plan = profile["node_plan_inputs"].clone();
-        let adjacent = hourly.unit == ADJACENT_99849803_231.unit;
+        let adjacent = [ADJACENT_99849803_231.unit, ADJACENT_RETRY_231.unit].contains(&hourly.unit);
         let (plan_schema, profile_schema, admission_schema, first_slot) = if adjacent {
             ("jetstreamer-private-epoch231-adjacent-plan-v1", "foundation-epoch231-adjacent-runtime-profile-v1",
              "jetstreamer-epoch231-adjacent-admission-v1", 99_841_974)

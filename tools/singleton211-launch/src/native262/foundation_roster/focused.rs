@@ -108,6 +108,17 @@ pub(super) const ADJACENT_99849803_231: Focused = Focused {
 };
 pub(super) const ADJACENT_99849803_231_FLAG: &str = "--adjacent231-99849803-quote";
 
+pub(super) const ADJACENT_RETRY_231: Focused = Focused {
+    unit: "horizon-qualify-checkpoint-continuation-231-99849803-v2.service",
+    guard: "horizon-231-adjacent-99849803-protective-v2",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99849803-v2",
+    state: "/var/lib/jetstreamer/horizon231-adjacent-99849803-runtime-v2",
+    preflight_sha: "45a7a928aab174d242296685447a049ae5ae56c97ad154760d42008edb24f5e1",
+    profile_sha: "53f4e4fde6e34981c4f969ec144918c427992f6dd30ce98bff9c023d906ef0ba",
+    ..ADJACENT_99849803_231
+};
+pub(super) const ADJACENT_RETRY_231_FLAG: &str = "--adjacent231-99849803-retry-quote";
+
 pub(super) const RETRY_EXTENSION_231_FLAG: &str = "--hourly231-99819190-retry-quote";
 pub(super) const EXTENSION_231_FLAG: &str = "--hourly231-99819190-quote";
 pub(super) const HOURLY_231_ALL_CPUS: &str = "48-54";
@@ -839,7 +850,7 @@ pub(super) const ADJACENT_CODEC_296: Focused = Focused {
     ..CODEC_WINDOW_296
 };
 
-pub(super) const SCOPES: [&Focused; 49] = [
+pub(super) const SCOPES: [&Focused; 50] = [
     &HOURLY_231,
     &EXTENSION_231,
     &RETRY_EXTENSION_231,
@@ -847,6 +858,7 @@ pub(super) const SCOPES: [&Focused; 49] = [
     &HOURLY_99834333_231,
     &HOURLY_99841973_231,
     &ADJACENT_99849803_231,
+    &ADJACENT_RETRY_231,
     &GAP_230,
     &HOURLY_230,
     &SECOND_HOURLY_230,
@@ -1953,13 +1965,17 @@ impl Focused {
         [FOLLOWING_WINDOW_266.unit, FOLLOWING_WINDOW_266_RETRY.unit].contains(&self.unit)
     }
 
+    fn is_adjacent_231(&self) -> bool {
+        [ADJACENT_99849803_231.unit, ADJACENT_RETRY_231.unit].contains(&self.unit)
+    }
+
     pub(super) fn is_hourly_231(&self) -> bool {
-        [HOURLY_231.unit, EXTENSION_231.unit, RETRY_EXTENSION_231.unit, FOLLOWING_231.unit, HOURLY_99834333_231.unit, HOURLY_99841973_231.unit, ADJACENT_99849803_231.unit]
+        [HOURLY_231.unit, EXTENSION_231.unit, RETRY_EXTENSION_231.unit, FOLLOWING_231.unit, HOURLY_99834333_231.unit, HOURLY_99841973_231.unit, ADJACENT_99849803_231.unit, ADJACENT_RETRY_231.unit]
             .contains(&self.unit)
     }
 
     pub(super) fn control_memory(&self) -> u64 {
-        if [EXTENSION_231.unit, RETRY_EXTENSION_231.unit, FOLLOWING_231.unit, HOURLY_99834333_231.unit, HOURLY_99841973_231.unit, ADJACENT_99849803_231.unit].contains(&self.unit) {
+        if [EXTENSION_231.unit, RETRY_EXTENSION_231.unit, FOLLOWING_231.unit, HOURLY_99834333_231.unit, HOURLY_99841973_231.unit, ADJACENT_99849803_231.unit, ADJACENT_RETRY_231.unit].contains(&self.unit) {
             2 << 30
         } else if self.epoch == 266 {
             1 << 30
@@ -2265,7 +2281,7 @@ impl Focused {
             let snapshot = Path::new(text(&layout["inputs"]["snapshot"], "path")?);
             let metadata = fs::symlink_metadata(snapshot)?;
             let retained = &layout["snapshot_identity"];
-            let adjacent = self.unit == ADJACENT_99849803_231.unit;
+            let adjacent = self.is_adjacent_231();
             let namespace_proven = if adjacent {
                 let parent = binding(&assets["parent_acceptance"])?.sealed()?;
                 let completed = binding(&receipt["predecessor_verification"])?.sealed()?;
@@ -2646,7 +2662,7 @@ impl Focused {
                 && profile_ref == self.profile()
                 && admission["schema"] == if self.is_window_266() {
                     WINDOW_266_ADMISSION.to_owned()
-                } else if self.unit == ADJACENT_99849803_231.unit {
+                } else if self.is_adjacent_231() {
                     "jetstreamer-epoch231-adjacent-admission-v1".to_owned()
                 } else if self.is_hourly_231() {
                     "jetstreamer-epoch231-hourly-admission-v1".to_owned()
@@ -2681,7 +2697,7 @@ impl Focused {
             let node_plan = node_plan_ref.sealed()?;
             let released = binding(&launch["guard_release_fit"])?.sealed()?;
             let mut expected = profile["node_plan_inputs"].clone();
-            expected["schema"] = json!(if self.unit == ADJACENT_99849803_231.unit {
+            expected["schema"] = json!(if self.is_adjacent_231() {
                 "jetstreamer-private-epoch231-adjacent-plan-v1"
             } else {
                 "jetstreamer-private-epoch231-hourly-plan-v1"
