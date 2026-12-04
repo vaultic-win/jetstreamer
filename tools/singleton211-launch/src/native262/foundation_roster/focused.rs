@@ -872,7 +872,7 @@ pub(super) const CODEC_128129775_296: Focused = Focused {
     root: "/home/ubuntu/.jetstreamer-private/qualification-296-codec-window-128129775-v1",
     first: 128_122_397,
     last: 128_129_775,
-    preflight_schema: "foundation-epoch296-128129775-adjacent-preflight-v1",
+    preflight_schema: "foundation-epoch296-128129775-preflight-v1",
     state: "/var/lib/jetstreamer/horizon296-codec-window-128129775-v1",
     preflight_sha: "73c50a736d1e65df050d7e18a755e1a7e6d4a2db71f71f51d21ccca0be4a8096",
     profile_sha: "080d51f111314e9dad058e6727476e57e8359a2ed3c548ba1e5c17c93172c539",
