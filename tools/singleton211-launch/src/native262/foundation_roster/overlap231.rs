@@ -303,8 +303,14 @@ fn check_sample_lineage(row: &Value, terminal: &Value, exit: &Value) -> Result<(
 
 pub(super) fn drained_sample(n: &mut Native, row: &Value) -> Result<Value> {
     let unit = text(&row["producer"], "Id")?;
-    let reference = if unit == ADJACENT_RETRY_231.unit {
-        let route = &ADJACENT_RETRY_231;
+    let adjacent = if unit == ADJACENT_RETRY_231.unit {
+        Some((&ADJACENT_RETRY_231, "epoch231-adjacent-99849803-terminal-v2.service"))
+    } else if unit == ADJACENT_99857650_231.unit {
+        Some((&ADJACENT_99857650_231, "epoch231-adjacent-99857650-terminal-v1.service"))
+    } else {
+        None
+    };
+    let reference = if let Some((route, watcher)) = adjacent {
         let profile = route.profile();
         let state = profile.path.parent().context("epoch 231 adjacent state directory missing")?;
         let path = state.join("terminal.json");
@@ -334,7 +340,6 @@ pub(super) fn drained_sample(n: &mut Native, row: &Value) -> Result<Value> {
             "epoch 231 adjacent replay did not reach its admitted private checkpoint"
         );
         focused::drained(n, route.unit, route.guard, invocation)?;
-        let watcher = "epoch231-adjacent-99849803-terminal-v2.service";
         let owner = n.show_fields(watcher, "ActiveState,MainPID,ControlGroup,Job")?;
         ensure!(
             owner["ActiveState"] == "inactive" && owner["MainPID"] == "0"

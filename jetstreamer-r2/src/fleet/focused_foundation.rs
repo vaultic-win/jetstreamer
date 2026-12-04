@@ -434,8 +434,18 @@ const ADJACENT_RETRY_231: Hourly231 = Hourly231 {
     ..ADJACENT_99849803_231
 };
 
+const ADJACENT_99857650_231: Hourly231 = Hourly231 {
+    unit: "horizon-qualify-checkpoint-continuation-231-99857650-v1.service",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99857650-v1",
+    state: "/var/lib/jetstreamer/horizon231-adjacent-99857650-runtime-v1",
+    profile_sha: "4a62dcd013d04c51e32c9d508a892d89469a5b32b3555215491626401f7fd7a1",
+    preflight_sha: "207b2ea3b2f31c616e3950c0d0367bdca0ab7f7560d3921c304ebb67bc6a5e63",
+    last_slot: 99_857_650,
+    ..ADJACENT_99849803_231
+};
+
 fn hourly231_scope(unit: &str) -> Option<&'static Hourly231> {
-    [&HOURLY_231, &EXTENSION_231, &RETRY_EXTENSION_231, &FOLLOWING_231, &HOURLY_99834333_231, &HOURLY_99841973_231, &ADJACENT_99849803_231, &ADJACENT_RETRY_231]
+    [&HOURLY_231, &EXTENSION_231, &RETRY_EXTENSION_231, &FOLLOWING_231, &HOURLY_99834333_231, &HOURLY_99841973_231, &ADJACENT_99849803_231, &ADJACENT_RETRY_231, &ADJACENT_99857650_231]
         .into_iter()
         .find(|scope| scope.unit == unit)
 }
@@ -495,6 +505,13 @@ const SCOPES: &[Scope] = &[
         unit: ADJACENT_RETRY_231.unit,
         attempt: "adjacent-99849803-v2",
         state: "horizon231-adjacent-99849803-runtime-v2",
+        kind: "epoch231-private-hourly-checkpoint",
+    },
+    Scope {
+        epoch: 231,
+        unit: ADJACENT_99857650_231.unit,
+        attempt: "adjacent-99857650-v1",
+        state: "horizon231-adjacent-99857650-runtime-v1",
         kind: "epoch231-private-hourly-checkpoint",
     },
     Scope {
@@ -936,10 +953,14 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
         let node_plan = evidence(launch, "node_plan")?;
         let release = evidence(launch, "guard_release_fit")?;
         let mut expected_plan = profile["node_plan_inputs"].clone();
-        let adjacent = [ADJACENT_99849803_231.unit, ADJACENT_RETRY_231.unit].contains(&hourly.unit);
-        let (plan_schema, profile_schema, admission_schema, first_slot) = if adjacent {
+        let adjacent_start = match hourly.unit {
+            unit if unit == ADJACENT_99857650_231.unit => Some(99_849_804),
+            unit if [ADJACENT_99849803_231.unit, ADJACENT_RETRY_231.unit].contains(&unit) => Some(99_841_974),
+            _ => None,
+        };
+        let (plan_schema, profile_schema, admission_schema, first_slot) = if let Some(first_slot) = adjacent_start {
             ("jetstreamer-private-epoch231-adjacent-plan-v1", "foundation-epoch231-adjacent-runtime-profile-v1",
-             "jetstreamer-epoch231-adjacent-admission-v1", 99_841_974)
+             "jetstreamer-epoch231-adjacent-admission-v1", first_slot)
         } else {
             ("jetstreamer-private-epoch231-hourly-plan-v1", "foundation-epoch231-hourly-runtime-profile-v1",
              "jetstreamer-epoch231-hourly-admission-v1", 99_803_090)
