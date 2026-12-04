@@ -557,7 +557,12 @@ def launch(native):
     issuer = shared.load_issuer(profile)
     assert index_projections() == profile['inputs']
     bootstrap = profile['bootstrap'] if END in (SUCCESSOR, NEXT, FOLLOWING, EXTENSION, CHECKPOINT_98133478, CHECKPOINT_98140845, CHECKPOINT_98148166, CHECKPOINT_98155903) else check_ref(SOURCE)['bootstrap']
-    assert stamp(Path(bootstrap['path'])) == profile['bootstrap_stamp']
+    expected_stamp = profile['bootstrap_stamp']
+    if END == CHECKPOINT_98155903:
+        # This sealed profile records the intake stamp in mtime, ctime order.
+        device, inode, length, mtime, ctime = expected_stamp
+        expected_stamp = [device, inode, length, ctime, mtime]
+    assert stamp(Path(bootstrap['path'])) == expected_stamp
     quote_dir = BASE / (f'horizon262-foundation-roster-227-{END}-launch-' + time.strftime('%Y%m%dT%H%M%SZ', time.gmtime()))
     shared.run(str(native), str(quote_dir), f'--checkpoint227-{END}-quote', profile_ref['path'], profile_ref['sha256'])
     roster_ref = immutable(quote_dir / 'roster.json')
