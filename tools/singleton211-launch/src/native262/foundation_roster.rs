@@ -4004,10 +4004,10 @@ fn measure(
         guards.insert(229, guard_binding(n, 229, route.guard,
             &replay.guard_booking, &replay.owner, device)?);
     }
-    for scope in FIRST_HOURLY {
-        if let Some(replay) = live_replays.get(&scope.replay.epoch) {
-            guards.insert(scope.replay.epoch, guard_binding(
-                n, scope.replay.epoch, scope.replay.guard, &replay.guard_booking, &replay.owner, device,
+    for (epoch, replay) in &live_replays {
+        if let Some(scope) = focused::first_hourly(replay.unit) {
+            guards.insert(*epoch, guard_binding(
+                n, *epoch, scope.replay.guard, &replay.guard_booking, &replay.owner, device,
             )?);
         }
     }
