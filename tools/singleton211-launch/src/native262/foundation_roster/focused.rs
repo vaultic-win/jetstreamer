@@ -93,6 +93,21 @@ pub(super) const HOURLY_99841973_231: Focused = Focused {
     ..HOURLY_99834333_231
 };
 pub(super) const HOURLY_99841973_231_FLAG: &str = "--hourly231-99841973-quote";
+
+pub(super) const ADJACENT_99849803_231: Focused = Focused {
+    unit: "horizon-qualify-checkpoint-continuation-231-99849803-v1.service",
+    guard: "horizon-231-adjacent-99849803-protective-v1",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99849803-v1",
+    first: 99_841_974,
+    last: 99_849_803,
+    preflight_schema: "foundation-epoch231-adjacent-runtime-static-preflight-v1",
+    state: "/var/lib/jetstreamer/horizon231-adjacent-99849803-runtime-v1",
+    preflight_sha: "ac1b4674c9ec9c69d57fa7457a2dcd4ca1a74d8b25ace2b0e52519d5448e31e7",
+    profile_sha: "8ead144b3edd311f189427427b69c781c6b977d7bbd1ac7b292787d430738327",
+    ..HOURLY_99841973_231
+};
+pub(super) const ADJACENT_99849803_231_FLAG: &str = "--adjacent231-99849803-quote";
+
 pub(super) const RETRY_EXTENSION_231_FLAG: &str = "--hourly231-99819190-retry-quote";
 pub(super) const EXTENSION_231_FLAG: &str = "--hourly231-99819190-quote";
 pub(super) const HOURLY_231_ALL_CPUS: &str = "48-54";
@@ -824,13 +839,14 @@ pub(super) const ADJACENT_CODEC_296: Focused = Focused {
     ..CODEC_WINDOW_296
 };
 
-pub(super) const SCOPES: [&Focused; 48] = [
+pub(super) const SCOPES: [&Focused; 49] = [
     &HOURLY_231,
     &EXTENSION_231,
     &RETRY_EXTENSION_231,
     &FOLLOWING_231,
     &HOURLY_99834333_231,
     &HOURLY_99841973_231,
+    &ADJACENT_99849803_231,
     &GAP_230,
     &HOURLY_230,
     &SECOND_HOURLY_230,
@@ -1918,12 +1934,12 @@ impl Focused {
     }
 
     pub(super) fn is_hourly_231(&self) -> bool {
-        [HOURLY_231.unit, EXTENSION_231.unit, RETRY_EXTENSION_231.unit, FOLLOWING_231.unit, HOURLY_99834333_231.unit, HOURLY_99841973_231.unit]
+        [HOURLY_231.unit, EXTENSION_231.unit, RETRY_EXTENSION_231.unit, FOLLOWING_231.unit, HOURLY_99834333_231.unit, HOURLY_99841973_231.unit, ADJACENT_99849803_231.unit]
             .contains(&self.unit)
     }
 
     pub(super) fn control_memory(&self) -> u64 {
-        if [EXTENSION_231.unit, RETRY_EXTENSION_231.unit, FOLLOWING_231.unit, HOURLY_99834333_231.unit, HOURLY_99841973_231.unit].contains(&self.unit) {
+        if [EXTENSION_231.unit, RETRY_EXTENSION_231.unit, FOLLOWING_231.unit, HOURLY_99834333_231.unit, HOURLY_99841973_231.unit, ADJACENT_99849803_231.unit].contains(&self.unit) {
             2 << 30
         } else if self.epoch == 266 {
             1 << 30
@@ -2229,6 +2245,27 @@ impl Focused {
             let snapshot = Path::new(text(&layout["inputs"]["snapshot"], "path")?);
             let metadata = fs::symlink_metadata(snapshot)?;
             let retained = &layout["snapshot_identity"];
+            let adjacent = self.unit == ADJACENT_99849803_231.unit;
+            let namespace_proven = if adjacent {
+                let parent = binding(&assets["parent_acceptance"])?.sealed()?;
+                let completed = binding(&receipt["predecessor_verification"])?.sealed()?;
+                completed["schema"] == "foundation-epoch231-99841973-overlap-completion-v1"
+                    && completed["compared_slots"] == 31_244
+                    && completed["publication_authorized"] == false
+                    && profile["predecessor_verification"] == receipt["predecessor_verification"]
+                    && layout["inputs"]["predecessor_overlap"] == completed["result"]
+                    && namespace["sealed_input_sha256"] == parent["input_preparation"]["sha256"]
+                    && namespace["node_sha256"] == profile["node"]["sha256"]
+                    && namespace["uid"] == 1000
+                    && namespace["scratch_no_swap_bytes"] == profile["scratch_tmpfs_bytes"]
+            } else {
+                namespace["layout_sha256"] == receipt["layout"]["sha256"]
+                    && namespace["effective_uid"] == 1000
+                    && namespace["scratch_mount_bytes"] == profile["scratch_tmpfs_bytes"]
+                    && namespace["swap_max_bytes"] == 0
+                    && namespace["scratch_write_read_unlink_passed"] == true
+            };
+            let footprint = if adjacent { "length" } else { "bytes" };
             receipt["profile"] == json!(profile_ref)
                 && receipt["first_slot"] == self.first
                 && receipt["worker_execution"] == false
@@ -2241,11 +2278,7 @@ impl Focused {
                 && guard["unit"] == self.unit
                 && guard["plan_sha256"] == profile["static_guard_plan"]["sha256"]
                 && guard["self_sha256"] == profile["guard"]["sha256"]
-                && namespace["layout_sha256"] == receipt["layout"]["sha256"]
-                && namespace["effective_uid"] == 1000
-                && namespace["scratch_mount_bytes"] == profile["scratch_tmpfs_bytes"]
-                && namespace["swap_max_bytes"] == 0
-                && namespace["scratch_write_read_unlink_passed"] == true
+                && namespace_proven
                 && namespace["replay_started"] == false
                 && layout["inputs"] == profile["node_plan_inputs"]
                 && layout["indices"] == profile["readonly_bindings"]
@@ -2253,11 +2286,11 @@ impl Focused {
                 && metadata.is_file()
                 && metadata.nlink() == 1
                 && metadata.mode() & 0o022 == 0
-                && metadata.uid() == 1000
+                && metadata.uid() == if adjacent { 0 } else { 1000 }
                 && snapshot.canonicalize()? == snapshot
                 && metadata.dev() == num(retained, "device")?
                 && metadata.ino() == num(retained, "inode")?
-                && metadata.len() == num(retained, "bytes")?
+                && metadata.len() == num(retained, footprint)?
                 && metadata.mtime() as i128 * 1_000_000_000 + metadata.mtime_nsec() as i128
                     == num(retained, "mtime_ns")? as i128
                 && metadata.ctime() as i128 * 1_000_000_000 + metadata.ctime_nsec() as i128
@@ -2593,6 +2626,8 @@ impl Focused {
                 && profile_ref == self.profile()
                 && admission["schema"] == if self.is_window_266() {
                     WINDOW_266_ADMISSION.to_owned()
+                } else if self.unit == ADJACENT_99849803_231.unit {
+                    "jetstreamer-epoch231-adjacent-admission-v1".to_owned()
                 } else if self.is_hourly_231() {
                     "jetstreamer-epoch231-hourly-admission-v1".to_owned()
                 } else {
@@ -2626,7 +2661,11 @@ impl Focused {
             let node_plan = node_plan_ref.sealed()?;
             let released = binding(&launch["guard_release_fit"])?.sealed()?;
             let mut expected = profile["node_plan_inputs"].clone();
-            expected["schema"] = json!("jetstreamer-private-epoch231-hourly-plan-v1");
+            expected["schema"] = json!(if self.unit == ADJACENT_99849803_231.unit {
+                "jetstreamer-private-epoch231-adjacent-plan-v1"
+            } else {
+                "jetstreamer-private-epoch231-hourly-plan-v1"
+            });
             expected["producer_unit"] = json!(self.unit);
             expected["node_sha256"] = json!(node.sha256);
             expected["admission"] = launch["admission"].clone();

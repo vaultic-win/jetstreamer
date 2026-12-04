@@ -415,8 +415,18 @@ const HOURLY_99841973_231: Hourly231 = Hourly231 {
     cap: 20 << 30,
 };
 
+const ADJACENT_99849803_231: Hourly231 = Hourly231 {
+    unit: "horizon-qualify-checkpoint-continuation-231-99849803-v1.service",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99849803-v1",
+    state: "/var/lib/jetstreamer/horizon231-adjacent-99849803-runtime-v1",
+    profile_sha: "8ead144b3edd311f189427427b69c781c6b977d7bbd1ac7b292787d430738327",
+    preflight_sha: "ac1b4674c9ec9c69d57fa7457a2dcd4ca1a74d8b25ace2b0e52519d5448e31e7",
+    last_slot: 99_849_803,
+    cap: 20 << 30,
+};
+
 fn hourly231_scope(unit: &str) -> Option<&'static Hourly231> {
-    [&HOURLY_231, &EXTENSION_231, &RETRY_EXTENSION_231, &FOLLOWING_231, &HOURLY_99834333_231, &HOURLY_99841973_231]
+    [&HOURLY_231, &EXTENSION_231, &RETRY_EXTENSION_231, &FOLLOWING_231, &HOURLY_99834333_231, &HOURLY_99841973_231, &ADJACENT_99849803_231]
         .into_iter()
         .find(|scope| scope.unit == unit)
 }
@@ -462,6 +472,13 @@ const SCOPES: &[Scope] = &[
         unit: HOURLY_99841973_231.unit,
         attempt: "hourly-99841973-v1",
         state: "horizon231-hourly-99841973-runtime-v1",
+        kind: "epoch231-private-hourly-checkpoint",
+    },
+    Scope {
+        epoch: 231,
+        unit: ADJACENT_99849803_231.unit,
+        attempt: "adjacent-99849803-v1",
+        state: "horizon231-adjacent-99849803-runtime-v1",
         kind: "epoch231-private-hourly-checkpoint",
     },
     Scope {
@@ -889,7 +906,15 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
         let node_plan = evidence(launch, "node_plan")?;
         let release = evidence(launch, "guard_release_fit")?;
         let mut expected_plan = profile["node_plan_inputs"].clone();
-        expected_plan["schema"] = serde_json::json!("jetstreamer-private-epoch231-hourly-plan-v1");
+        let adjacent = hourly.unit == ADJACENT_99849803_231.unit;
+        let (plan_schema, profile_schema, admission_schema, first_slot) = if adjacent {
+            ("jetstreamer-private-epoch231-adjacent-plan-v1", "foundation-epoch231-adjacent-runtime-profile-v1",
+             "jetstreamer-epoch231-adjacent-admission-v1", 99_841_974)
+        } else {
+            ("jetstreamer-private-epoch231-hourly-plan-v1", "foundation-epoch231-hourly-runtime-profile-v1",
+             "jetstreamer-epoch231-hourly-admission-v1", 99_803_090)
+        };
+        expected_plan["schema"] = serde_json::json!(plan_schema);
         expected_plan["producer_unit"] = serde_json::json!(hourly.unit);
         expected_plan["node_sha256"] = profile["node"]["sha256"].clone();
         expected_plan["admission"] = launch["admission"].clone();
@@ -898,12 +923,12 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
         ensure!(
             launch["profile"]["path"] == format!("{}/profile.json", hourly.state)
                 && launch["profile"]["sha256"] == hourly.profile_sha
-                && profile["schema"] == "foundation-epoch231-hourly-runtime-profile-v1"
-                && profile["first_slot"] == 99_803_090
+                && profile["schema"] == profile_schema
+                && profile["first_slot"] == first_slot
                 && profile["last_slot"] == hourly.last_slot
                 && plan["maximum_root_physical_bytes"] == hourly.cap
                 && plan["receipt_directory"] == format!("{}/guard-receipts", hourly.state)
-                && admission["schema"] == "jetstreamer-epoch231-hourly-admission-v1"
+                && admission["schema"] == admission_schema
                 && admission["preflight"]["path"] == format!("{}/preflight.json", hourly.state)
                 && admission["preflight"]["sha256"] == hourly.preflight_sha
                 && node_plan == expected_plan
