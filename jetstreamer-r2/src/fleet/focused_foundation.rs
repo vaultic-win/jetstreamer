@@ -314,8 +314,21 @@ const EXTENSION_115063169: WindowScope = WindowScope {
     ..EXTENSION_115057217
 };
 
+const ADJACENT_115069270: WindowScope = WindowScope {
+    unit: "horizon-qualify-checkpoint-continuation-266-window-115069270-adjacent-v1.service",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115069270-adjacent-v1",
+    state: "horizon266-window-115063170-115069270-adjacent-runtime-v1",
+    admitted: "horizon266-window-115069270-adjacent-admitted-v1",
+    profile_sha: "2563cf32e1dfe2f9aa2e1f4f592d1e2596034014193a1d46a9b0795118d6e5ce",
+    preflight_sha: "3b392f89a986b5e993974677a73e1f4bc3cef157a4097fddd06775474fcc6dd3",
+    custody_sha: "b6fb8b6223e90bf498a8d00574a4ee551459ef79edfa4a613995642f5803ed11",
+    readonly_custody: Some("/var/lib/jetstreamer/horizon266-window-115063170-115069270-static-inputs-v1/bootstrap-custody.json"),
+    first: 115_063_170,
+    last: 115_069_270,
+};
+
 fn window_scope(unit: &str) -> Option<&'static WindowScope> {
-    [&WINDOW_266, &SUCCESSOR_266, &FOLLOWING_266, &FOLLOWING_266_RETRY, &NEXT_HOURLY_266, &WINDOW_114961313, &WINDOW_114966869, &WINDOW_114971743, &WINDOW_114977106, &WINDOW_114982600, &WINDOW_114988960, &WINDOW_114995346, &BRIDGE_115002263, &EXTENSION_115008107, &EXTENSION_115013869, &EXTENSION_115021104, &EXTENSION_115028054, &EXTENSION_115034707, &EXTENSION_115040225, &EXTENSION_115046201, &EXTENSION_115052244, &EXTENSION_115057217, &EXTENSION_115063169]
+    [&WINDOW_266, &SUCCESSOR_266, &FOLLOWING_266, &FOLLOWING_266_RETRY, &NEXT_HOURLY_266, &WINDOW_114961313, &WINDOW_114966869, &WINDOW_114971743, &WINDOW_114977106, &WINDOW_114982600, &WINDOW_114988960, &WINDOW_114995346, &BRIDGE_115002263, &EXTENSION_115008107, &EXTENSION_115013869, &EXTENSION_115021104, &EXTENSION_115028054, &EXTENSION_115034707, &EXTENSION_115040225, &EXTENSION_115046201, &EXTENSION_115052244, &EXTENSION_115057217, &EXTENSION_115063169, &ADJACENT_115069270]
         .into_iter()
         .find(|scope| scope.unit == unit)
 }
@@ -841,6 +854,13 @@ const SCOPES: &[Scope] = &[
     },
     Scope {
         epoch: 266,
+        unit: ADJACENT_115069270.unit,
+        attempt: "window-115069270-adjacent-v1",
+        state: ADJACENT_115069270.state,
+        kind: "epoch266-private-window-qualification",
+    },
+    Scope {
+        epoch: 266,
         unit: EXTENSION_115063169.unit,
         attempt: "window-115063169-extension-v1",
         state: EXTENSION_115063169.state,
@@ -1251,7 +1271,12 @@ fn check_window_scope(
             && launch["bootstrap_custody"]["sha256"] == scope.custody_sha
             && custody["copy_drained"] == true
             && custody["bootstrap_slot"] == scope.first - 1
-            && custody["whole_file_sha256_rechecked"] == true
+            && if scope.unit == ADJACENT_115069270.unit {
+                custody["whole_file_sha256_verified_by_restore"] == true
+                    && custody["replay_admitted"] == false
+            } else {
+                custody["whole_file_sha256_rechecked"] == true
+            }
             && custody["input"]["sha256"] == native_plan["snapshot"]["sha256"]
             && admission["schema"] == "foundation-epoch266-private-window-admission-v1"
             && admission["preflight"]["path"] == format!("{state}/preflight.json")

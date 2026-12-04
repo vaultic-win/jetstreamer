@@ -380,6 +380,37 @@ pub(super) const EXTENSION_115063169: Window = Window {
     ..EXTENSION_115057217
 };
 
+pub(super) const ADJACENT_115069270: Window = Window {
+    state: "/var/lib/jetstreamer/horizon266-window-115063170-115069270-adjacent-runtime-v1",
+    unit: "horizon-qualify-checkpoint-continuation-266-window-115069270-adjacent-v1.service",
+    node: "/var/lib/jetstreamer/horizon266-window-115069270-adjacent-node-v1/jetstreamer-node",
+    profile_sha: "2563cf32e1dfe2f9aa2e1f4f592d1e2596034014193a1d46a9b0795118d6e5ce",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115069270-adjacent-v1",
+    pid1_exit: "/var/lib/jetstreamer/horizon266-window-115069270-adjacent-pid1-exit-v1/evidence/pid1-exit.json",
+    terminal: "/var/lib/jetstreamer/horizon266-window-115069270-adjacent-terminal-v1/evidence/terminal-evidence.json",
+    guard: "horizon-266-window-115069270-adjacent-protective-v1.service",
+    timer: "horizon-266-window-115069270-adjacent-protective-v1.timer",
+    bootstrap: 115_063_169,
+    last: 115_069_270,
+    bootstrap_accounts: EXTENSION_115063169.terminal_accounts,
+    terminal_accounts: "9mTEB3aJ8iY92cyEHXHBBBza5dzRPAM2wz133aSZqA2L",
+    snapshot_sha: "4d7aa42bc208c5668ccf36c90ce737a0065e6d966c16091548e056cd73566acd",
+};
+
+#[test]
+fn adjacent_115069270_requires_its_finalized_blockhash_without_intermediate_checkpoints() {
+    let scope = &ADJACENT_115069270;
+    assert_eq!(scope.bootstrap, EXTENSION_115063169.last);
+    assert!(scope.intermediate_checkpoints().is_empty());
+    assert!(!scope.checkpoints_match_result(&json!({})));
+    assert!(!scope.checkpoints_match_result(&json!({
+        "verified_finalized_terminal_blockhash": EXTENSION_115063169.finalized_blockhash()
+    })));
+    assert!(scope.checkpoints_match_result(&json!({
+        "verified_finalized_terminal_blockhash": "GtrfqDK6S37KTu9kPeRt3eqbnVgXSC4w1a57LFGFVCuM"
+    })));
+}
+
 #[test]
 fn extension_115057217_requires_the_last_verified_checkpoint() {
     let scope = &EXTENSION_115057217;
@@ -554,7 +585,9 @@ impl Window {
     }
 
     pub(super) fn exit_capture_timeout_ms(&self) -> i32 {
-        if self.unit == EXTENSION_115063169.unit {
+        if self.unit == ADJACENT_115069270.unit {
+            14_500_000
+        } else if self.unit == EXTENSION_115063169.unit {
             57_700_000
         } else if [EXTENSION_115052244.unit, EXTENSION_115057217.unit].contains(&self.unit) {
             50_500_000
@@ -598,6 +631,8 @@ impl Window {
                 Some("5gXCnKR5XZg8UFTgxjLibeff43TQE95EyfATCGDGh1rH"),
             unit if unit == EXTENSION_115063169.unit =>
                 Some("7i9mkA1yZ4HgjUW3u6N146R1idp7pEztNkicJsoFPHQ8"),
+            unit if unit == ADJACENT_115069270.unit =>
+                Some("GtrfqDK6S37KTu9kPeRt3eqbnVgXSC4w1a57LFGFVCuM"),
             _ => None,
         }
     }
@@ -607,7 +642,8 @@ impl Window {
             json!({"slot":scope.last, "accounts_hash":scope.terminal_accounts})
         };
         match self.intermediate_checkpoints() {
-            [] => true,
+            [] => self.finalized_blockhash().is_none_or(|hash|
+                result["verified_finalized_terminal_blockhash"] == hash),
             [one] => result["verified_intermediate_accounts_checkpoint"] == checkpoint(one),
             checkpoints => {
                 result["verified_intermediate_accounts_checkpoints"]

@@ -1181,6 +1181,46 @@ pub(super) fn extension_115057217_source() -> Bound {
     )
 }
 
+pub(super) fn adjacent_115069270_source() -> Bound {
+    Bound::new(
+        "/var/lib/jetstreamer/horizon266-window-115063170-115069270-static-inputs-v1/source-window.json",
+        "49e60c8e9c800353f353418dec7b43de563030eb2ebdd53c7ba6ca32cd3c6935",
+    )
+}
+
+pub(super) fn adjacent_115069270_predecessor(n: &mut Native) -> Result<Bound> {
+    require_overlap_idle(n, OVERLAP_115063169_UNIT)?;
+    let drain = overlap_115063169_input(n)?;
+    let packet = adjacent_115069270_source().sealed()?;
+    let terminal_ref = binding(&drain.sealed()?["native_terminal"])?;
+    let terminal = terminal_ref.sealed()?;
+    let overlap_ref = binding(&packet["predecessor_overlap"])?;
+    let overlap = overlap_ref.sealed()?;
+    let compared = binding(&overlap["result"])?.sealed()?;
+    let checkpoint = &terminal["terminal_checkpoint"];
+    ensure!(
+        packet["schema"] == "foundation-epoch266-adjacent-115069270-source-v1"
+            && packet["epoch"] == 266 && packet["bootstrap_slot"] == EXTENSION_115063169_LAST
+            && packet["first_slot"] == EXTENSION_115063169_LAST + 1 && packet["last_slot"] == 115_069_270
+            && packet["original_epoch_root_still_required"] == true
+            && packet["predecessor_drain"] == json!(drain)
+            && packet["predecessor_terminal"]["sha256"] == terminal_ref.sha256
+            && packet["predecessor_manifest"]["sha256"] == terminal["segment_manifest"]["sha256"]
+            && packet["predecessor"]["sha256"] == terminal["archive"]["sha256"]
+            && packet["bootstrap_checkpoint"]["accounts_hash"] == checkpoint["accounts_hash"]
+            && packet["bootstrap_checkpoint"]["blockhash"] == checkpoint["last_blockhash"]
+            && overlap["schema"] == "foundation-epoch266-retained-bootstrap-115063169-overlap-completion-v1"
+            && overlap["compared_slots"] == 68_257 && overlap["publication_authorized"] == false
+            && overlap["original_epoch_root_still_required"] == true
+            && compared["current_drain"] == json!(drain)
+            && compared["current_archive"] == terminal["archive"]
+            && compared["slot_count"] == overlap["compared_slots"]
+            && compared["normalized_sha256"] == overlap["normalized_sha256"],
+        "epoch 266 adjacent candidate lost its verified checkpoint and overlap"
+    );
+    Ok(drain)
+}
+
 pub(super) fn extension_115063169_source() -> Bound {
     Bound::new(
         "/var/lib/jetstreamer/horizon266-window-114988961-115063169-static-inputs-v1/source-window.json",
