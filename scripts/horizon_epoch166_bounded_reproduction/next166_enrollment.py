@@ -80,8 +80,10 @@ AFTER_72043593 = Checkpoint(72_043_593, 72_050_466, "after_72043593_runtime.py",
                             "epoch166_after_72043593_accounting", None, "after_72043593", "20261203")
 AFTER_72050466 = Checkpoint(72_050_466, 72_057_246, "after_72050466_runtime.py",
                             "epoch166_after_72050466_accounting", None, "after_72050466", "20261203")
+AFTER_72057246 = Checkpoint(72_057_246, 72_064_215, "after_72057246_runtime.py",
+                            "epoch166_after_72057246_accounting", None, "after_72057246", "20261204")
 CHECKPOINTS = (FIRST, FOLLOWING, VERIFIED, AFTER_VERIFIED, AFTER_72029823, AFTER_72036831,
-               AFTER_72043593, AFTER_72050466)
+               AFTER_72043593, AFTER_72050466, AFTER_72057246)
 PRIVATE166_STATUS = HERE.parent / "horizon_epoch169_status_recovery/private166_status.py"
 
 
@@ -91,7 +93,7 @@ def operator(scope=FIRST, expected_seal=None):
     need(digest is not None and re.fullmatch(r"[0-9a-f]{64}", digest), "exact checkpoint owner seal is required")
     seal, _ = prior.document(scope.state / scope.owner_tools / "deployment-seal-receipt.json", digest)
     pin = prior.selected(seal, "horizon-epoch166-reproduction-admission")
-    if scope in (AFTER_72029823, AFTER_72036831, AFTER_72043593, AFTER_72050466):
+    if scope in (AFTER_72029823, AFTER_72036831, AFTER_72043593, AFTER_72050466, AFTER_72057246):
         evidence = prior.read(prior.selected(seal, "OWNER_BUILD.json"))
         inputs, _ = prior.document(scope.state / scope.admission_inputs)
         need(evidence["schema"] == "horizon-166-successor-owner-build-v1" and evidence["inputs"] == inputs
@@ -132,7 +134,7 @@ def runtime(pin, scope=FIRST):
         source = once(source, old, new)
     source = once(source, "OLD_UNITS = (", f"OLD_UNITS = (\n    {prior.UNIT!r},\n"
                   f"    {prior.GUARD!r},\n    {prior.TIMER!r},")
-    if scope == AFTER_72050466:
+    if scope in (AFTER_72050466, AFTER_72057246):
         source = once(source, "CAP = 288 << 30", "CAP = 236 << 30")
     predecessors = CHECKPOINTS[:CHECKPOINTS.index(scope)]
     for predecessor in predecessors:
@@ -163,6 +165,7 @@ def derive_provider(parent, pin, revision, scope=FIRST):
         AFTER_72036831: (AFTER_72029823.member, "after_72029823_before", "after_72036831_before"),
         AFTER_72043593: (AFTER_72036831.member, "after_72036831_before", "after_72043593_before"),
         AFTER_72050466: (AFTER_72043593.member, "after_72043593_before", "after_72050466_before"),
+        AFTER_72057246: (AFTER_72050466.member, "after_72050466_before", "after_72057246_before"),
     }[scope]
     need(previous in original and scope.member not in original, "different checkpoint capacity parent")
     files = {name: (raw.replace(bytes(root), bytes(target)) if name.endswith(".py") else raw, mode)
@@ -182,7 +185,23 @@ def derive_provider(parent, pin, revision, scope=FIRST):
            f'    whole = {new}["account"](whole, {after})')
     extend("physical170_price.py", f'    {old}["physical"](auxiliaries, lanes)',
            f'    {new}["physical"](auxiliaries, lanes)')
-    if scope == AFTER_72050466:
+    if scope == AFTER_72057246:
+        extend("successor_price.py", '        expected.add(successor_checkpoint_owner["unit"]["Id"])', f'''    after_72057246 = {new}
+    next_checkpoint_owner = after_72057246["observe"]()
+    if after_72057246["live"](next_checkpoint_owner):
+        need(not after_72050466["live"](successor_checkpoint_owner) and not after_72043593["live"](checkpoint_owner)
+             and not after_72036831["live"](following_owner) and not after_72029823["live"](new_owner)
+             and not after_verified166["live"](after_verified_owner) and not verified166["live"](verified_owner)
+             and not following166["live"](next_owner166) and not successor166["live"](owner166)
+             and not capture["live"](capture_owner) and next_checkpoint_owner["unit"]["Id"] not in expected,
+             "duplicate epoch 166 checkpoint")
+        expected.add(next_checkpoint_owner["unit"]["Id"])''')
+        extend("after_stop.py", '        capture_units = {successor_checkpoint_owner["unit"]["Id"]}', f'''    after_72057246 = {new}
+    next_checkpoint_owner = after_72057246["observe"]()
+    if after_72057246["live"](next_checkpoint_owner):
+        core.need(not capture_units, "multiple epoch 166 checkpoints are running")
+        capture_units = {{next_checkpoint_owner["unit"]["Id"]}}''')
+    elif scope == AFTER_72050466:
         extend("successor_price.py", '        expected.add(checkpoint_owner["unit"]["Id"])', f'''    after_72050466 = {new}
     successor_checkpoint_owner = after_72050466["observe"]()
     if after_72050466["live"](successor_checkpoint_owner):
@@ -382,7 +401,34 @@ def derive_writer(owner, pin, revision, scope=FIRST):
         nonlocal cycle
         cycle = once(cycle, marker, marker + f"\n    if FAILED166_VERSION >= {successor}:\n" + extra)
 
-    if scope == AFTER_72050466:
+    if scope == AFTER_72057246:
+        anchor = "    import after_72050466_runtime as after_72050466"
+        cycle = once(cycle, anchor, anchor + f"\nif FAILED166_VERSION >= {successor}:"
+                     "\n    import after_72057246_runtime as after_72057246")
+        add("            native_owners = dict(native_owners, after_72050466=c.after_72050466)", '''        c.after_72057246 = after_72057246.observe(head)
+        if after_72057246.live(c.after_72057246):
+            need(166 not in c.new_rows and not capture166.live(c.capture166) and not next166.live(c.next166)
+                 and not following166.live(c.following166) and not verified166.live(c.verified166)
+                 and not after_verified166.live(c.after_verified166) and not after_72029823.live(c.after_72029823)
+                 and not after_72036831.live(c.after_72036831) and not after_72043593.live(c.after_72043593)
+                 and not after_72050466.live(c.after_72050466), "duplicate epoch 166 checkpoint")
+            native_owners = dict(native_owners, after_72057246=c.after_72057246)''')
+        add('             "private epoch 166 checkpoint after 72050466 changed during observation")',
+            '''        need(after_72057246.identity(c.after_72057246) == after_72057246.identity(after_72057246.observe(c.fleet_ref)),
+             "private epoch 166 checkpoint after 72057246 changed during observation")''')
+        add("        cap[after_72050466.FIELD] = c.after_72050466", "        cap[after_72057246.FIELD] = c.after_72057246")
+        add("        after_72050466.install(fleet, c.after_72050466)", "        after_72057246.install(fleet, c.after_72057246)")
+        anchor = "            private166.append(after_72050466.observe())"
+        cycle = once(cycle, anchor, anchor + f"\n        if FAILED166_VERSION >= {successor}:"
+                     "\n            private166.append(after_72057246.observe())")
+        anchor, = re.findall(r"^        elif epoch == 166 and FAILED166_VERSION >= \d+ and "
+                             r"private166_status\.owns\(c\.after_72050466, old\):$", cycle, re.M)
+        status = f'''        elif epoch == 166 and FAILED166_VERSION >= {successor} and private166_status.owns(c.after_72057246, old):
+            after, extra = private166_status.forecast(c, c.after_72057246, prior, old,
+                                                     scope=(after_72057246.UNIT, {scope.boot + 1}, {scope.end}))
+'''
+        cycle = once(cycle, anchor, status + anchor)
+    elif scope == AFTER_72050466:
         anchor = "    import after_72043593_runtime as after_72043593"
         cycle = once(cycle, anchor, anchor + f"\nif FAILED166_VERSION >= {successor}:"
                      "\n    import after_72050466_runtime as after_72050466")
@@ -532,7 +578,7 @@ def derive_writer(owner, pin, revision, scope=FIRST):
     if scope == AFTER_72029823 and "next166_dashboard.py" not in files:
         from next166_dashboard_enrollment import project_members
         files.update(project_members(files, successor))
-    if scope in (AFTER_72043593, AFTER_72050466):
+    if scope in (AFTER_72043593, AFTER_72050466, AFTER_72057246):
         name = "next166_dashboard.py"
         _, mode = files[name]
         files[name] = (HERE / name).read_bytes(), mode

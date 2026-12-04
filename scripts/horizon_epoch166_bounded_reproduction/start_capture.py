@@ -25,16 +25,19 @@ routes.add_argument("--after-72029823", action="store_true")
 routes.add_argument("--after-72036831", action="store_true")
 routes.add_argument("--after-72043593", action="store_true")
 routes.add_argument("--after-72050466", action="store_true")
+routes.add_argument("--after-72057246", action="store_true")
 parser.add_argument("--owner-seal-sha256")
 args = parser.parse_args()
 released = args.released_retry
-exact_owner = args.after_72029823 or args.after_72036831 or args.after_72043593 or args.after_72050466
+exact_owner = any((args.after_72029823, args.after_72036831, args.after_72043593,
+                   args.after_72050466, args.after_72057246))
 successor = args.next_checkpoint or args.following_checkpoint or args.verified_checkpoint or args.after_72022913 or exact_owner
 assert args.owner_seal_sha256 is None or exact_owner
 if successor:
-    from next166_enrollment import (AFTER_72029823, AFTER_72036831, AFTER_72043593, AFTER_72050466,
+    from next166_enrollment import (AFTER_72029823, AFTER_72036831, AFTER_72043593, AFTER_72050466, AFTER_72057246,
                                     AFTER_VERIFIED, FIRST, FOLLOWING, VERIFIED, operator)
-    scope = (AFTER_72050466 if args.after_72050466 else
+    scope = (AFTER_72057246 if args.after_72057246 else
+             AFTER_72050466 if args.after_72050466 else
              AFTER_72043593 if args.after_72043593 else
              AFTER_72036831 if args.after_72036831 else
              AFTER_72029823 if args.after_72029823 else
