@@ -1,5 +1,6 @@
 use super::*;
 mod exit;
+mod hourly212;
 mod hourly231;
 mod hourly271;
 mod predecessor;
@@ -807,6 +808,10 @@ fn persist_package(staging: tempfile::TempDir, destination: &Path, parent: &Path
     drop(staging);
     File::open(parent)?.sync_all()?;
     Ok(())
+}
+
+pub(super) fn monitor_hourly212_91593602(launch_sha: &str) -> Result<Value> {
+    hourly212::monitor(launch_sha)
 }
 
 pub(super) fn monitor_hourly231(launch_sha: &str) -> Result<Value> {

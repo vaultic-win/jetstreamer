@@ -110,11 +110,11 @@ pub(super) struct Capture {
     properties: UnitState,
 }
 
-struct Producer<'a> {
-    unit: &'a str,
-    invocation: &'a str,
-    pid: u32,
-    node: &'a Path,
+pub(super) struct Producer<'a> {
+    pub(super) unit: &'a str,
+    pub(super) invocation: &'a str,
+    pub(super) pid: u32,
+    pub(super) node: &'a Path,
 }
 
 impl<'a> From<&'a Launch> for Producer<'a> {
@@ -237,6 +237,55 @@ pub(super) fn capture(launch_sha: &str, destination: &Path) -> Result<Value> {
             properties,
         },
     )
+}
+
+/// Capture the exact PID1 process exit before the transient unit is collected.
+pub(super) fn capture_registered(
+    producer: &Producer<'_>,
+    launch: &Reference,
+    launch_row: &Value,
+    schema: &str,
+    capture_ms: i32,
+    destination: &Path,
+) -> Result<Value> {
+    let parent = destination_parent(destination)?;
+    let boot_id = fs::read_to_string("/proc/sys/kernel/random/boot_id")?
+        .trim()
+        .replace('-', "");
+    let (_held, properties) = capture_properties(producer, capture_ms)?;
+    ensure!(launch.read()? == *launch_row, "launch changed during exit capture");
+    persist_capture(
+        parent,
+        destination,
+        &Capture {
+            schema: schema.to_owned(),
+            launch: Reference::new(&launch.path, &launch.sha256),
+            boot_id,
+            producer_invocation: producer.invocation.to_owned(),
+            producer_pid: producer.pid,
+            properties,
+        },
+    )
+}
+
+pub(super) fn read_registered(
+    reference: &Reference,
+    launch: &Reference,
+    producer: &Producer<'_>,
+    schema: &str,
+    boot: &str,
+) -> Result<UnitState> {
+    let capture: Capture = serde_json::from_value(reference.read()?)?;
+    ensure!(
+        capture.schema == schema
+            && &capture.launch == launch
+            && capture.boot_id == boot
+            && capture.producer_invocation == producer.invocation
+            && capture.producer_pid == producer.pid,
+        "PID1 exit receipt belongs to another launch"
+    );
+    ensure_unit(&capture.properties, producer)?;
+    Ok(capture.properties)
 }
 
 pub(super) fn capture_hourly231(window: &hourly231::Window, launch_sha: &str, destination: &Path) -> Result<Value> {
