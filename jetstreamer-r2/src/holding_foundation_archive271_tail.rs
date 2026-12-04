@@ -109,6 +109,13 @@ fn verify_closed(body: &Value) -> Result<()> {
     Ok(())
 }
 
+fn matches_quote_scope(scope: &Value) -> bool {
+    scope["unit"] == UNIT
+        && scope["source"] == json!(proof())
+        && scope["candidate_cpus"] == json!(CPU_IDS)
+        && scope["tmpfs_bytes"] == TMPFS_BYTES
+}
+
 fn admissible(admission: &Bound, before: &Stamp) -> Result<(u64, u64)> {
     let root = Path::new(ROOT);
     ensure!(
@@ -129,10 +136,7 @@ fn admissible(admission: &Bound, before: &Stamp) -> Result<(u64, u64)> {
             && admitted["source"] == json!(proof())
             && admitted["retirement_authorized"] == false
             && fit["schema"] == SCHEMA
-            && scope["unit"] == UNIT
-            && scope["source"] == json!(proof())
-            && scope["candidate_cpus"] == json!(CPU_IDS)
-            && scope["tmpfs_bytes"] == TMPFS_BYTES
+            && matches_quote_scope(scope)
             && fit["filesystem_device"] == before.device
             && clock()?.checked_sub(measured).is_some_and(|age| age <= 90)
             && capacity["fits"] == true
@@ -284,4 +288,31 @@ pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> 
     )?;
     println!("{}", result.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_native_cpu_array_and_rejects_changed_scope() {
+        let quote = json!({
+            "unit": UNIT,
+            "source": proof(),
+            "candidate_cpus": [20, 21],
+            "tmpfs_bytes": TMPFS_BYTES
+        });
+        assert!(matches_quote_scope(&quote));
+
+        for (field, value) in [
+            ("candidate_cpus", json!("20-21")),
+            ("candidate_cpus", json!([20, 22])),
+            ("tmpfs_bytes", json!(TMPFS_BYTES - 1)),
+            ("source", json!(null)),
+        ] {
+            let mut changed = quote.clone();
+            changed[field] = value;
+            assert!(!matches_quote_scope(&changed), "{field}");
+        }
+    }
 }
