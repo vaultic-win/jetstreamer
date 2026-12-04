@@ -69,7 +69,7 @@ def checked_release():
     assert release["preflight"] == sealed(STATE / "preflight.json", PREFLIGHT_SHA)
     assert release["launcher224"] == sealed(RELEASE.parent / "epoch224_96788114_launch.py")
     qualification = bound(release["qualification"])
-    assert qualification["schema"] == "foundation-epoch224-96788114-fleet-shadow-v1"
+    assert qualification["schema"] == "foundation-epoch224-96788114-retained-controls-fleet-shadow-v1"
     assert qualification["admission_issued"] is qualification["publication_authorized"] is False
     for name in ("previous_fleet", "fleet", "roster", "terminal_collector"):
         assert release[name] == qualification[name] == sealed(Path(release[name]["path"]))
