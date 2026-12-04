@@ -450,6 +450,8 @@ fn current_branch(plan: &Plan) -> Result<(String, Value)> {
             example_reader_equivalence(plan, &head, &changed)
         } else if plan.reader_commit == ANZA_QUALIFIED_READER {
             anza_guard_equivalence(plan, &head, &changed)
+        } else if plan.reader_commit == ANZA_POH_READER {
+            anza_poh_guard_equivalence(plan, &head, &changed)
         } else {
             operator_equivalence205::validate(plan, &head, &changed)
                 .map(|()| operator_equivalence205::record(&changed))
@@ -567,6 +569,72 @@ fn anza_guard_equivalence(plan: &Plan, head: &str, changed: &str) -> Result<Valu
         "reviewed_commit": reviewed_commit,
         "exact_poh_helper_move": moved_poh_helper,
         "changed_paths": changed.lines().collect::<Vec<_>>(),
+    }))
+}
+
+const ANZA_POH_READER: &str = "35844779b046c2287edc90c0f60a72b2704d1573";
+const ANZA_POH_ACCEPTANCE: &str =
+    "6c907a85ed86ac43f8818e0bf35c78c95eef5f85feef03f18ae673d41e241f32";
+const ANZA_POH_INPUTS: &str = "3a716ebafc3082b400d048e381677d40a98c34b1e11f7ce9ee7ab7ff67bbd5b0";
+
+fn anza_poh_guard_delta(changed: &str) -> bool {
+    !changed.is_empty()
+        && changed.lines().all(|path| {
+            ANZA_GUARD_EXTENSION_PATHS
+                .lines()
+                .any(|guard| path == guard)
+        })
+}
+
+fn anza_poh_guard_equivalence(plan: &Plan, head: &str, changed: &str) -> Result<Value> {
+    ensure!(
+        plan.reader_commit == ANZA_POH_READER
+            && plan.qualification.sha256 == ANZA_POH_ACCEPTANCE
+            && anza_poh_guard_delta(changed),
+        "unreviewed change for the sealed Anza PoH reader"
+    );
+    let qualification: Qualification = serde_json::from_value(bound_json(&plan.qualification)?)?;
+    validate_qualification(plan, &qualification)?;
+    let proof = qualification
+        .source_build_evidence
+        .iter()
+        .find(|binding| binding.sha256 == ANZA_POH_INPUTS)
+        .context("missing sealed Anza PoH reader compiled inputs")?;
+    let evidence = bound_json(proof)?;
+    let paths = evidence["compiled_inputs"]
+        .as_object()
+        .context("missing compiled reader paths")?;
+    ensure!(
+        evidence["schema"] == "horizon-167-local-compiled-reader-evidence-v1"
+            && evidence["commit"] == plan.reader_commit
+            && paths.len() == 176,
+        "different Anza PoH reader build evidence"
+    );
+    let mut args = vec![
+        "diff",
+        "--name-only",
+        "--no-renames",
+        &plan.reader_commit,
+        head,
+        "--",
+        ".cargo",
+        "Cargo.lock",
+        "Cargo.toml",
+        "build.rs",
+        "rust-toolchain",
+        "rust-toolchain.toml",
+        "vendor",
+    ];
+    args.extend(paths.keys().map(String::as_str));
+    ensure!(
+        git(plan, &args)?.is_empty(),
+        "sealed Anza PoH reader compiled inputs changed"
+    );
+    Ok(json!({
+        "schema": "horizon-reader-anza-poh-compiled-equivalence-v1",
+        "compiled_input_evidence": proof,
+        "compiled_input_count": paths.len(),
+        "changed_guard_paths": changed.lines().collect::<Vec<_>>(),
     }))
 }
 
@@ -1320,6 +1388,22 @@ mod tests {
             ),
         ] {
             assert!(check_example_transition(&changed, before, &after).is_err());
+        }
+    }
+
+    #[test]
+    fn anza_poh_reader_exception_applies_only_to_reviewed_guard_sources() {
+        assert!(anza_poh_guard_delta(ANZA_GUARD_EXTENSION_PATHS));
+        assert!(anza_poh_guard_delta(
+            ANZA_GUARD_EXTENSION_PATHS.lines().next().unwrap()
+        ));
+        assert!(!anza_poh_guard_delta(""));
+        for changed in [
+            format!("{ANZA_GUARD_EXTENSION_PATHS}\nCargo.lock"),
+            format!("{ANZA_GUARD_EXTENSION_PATHS}\njetstreamer-horizon/src/lib.rs"),
+            "jetstreamer-utils/src/horizon_standalone_guard_native227.rs".into(),
+        ] {
+            assert!(!anza_poh_guard_delta(&changed));
         }
     }
 
