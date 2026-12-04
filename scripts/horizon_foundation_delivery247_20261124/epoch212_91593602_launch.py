@@ -62,7 +62,7 @@ def current_fit(kit, roster, *, held=False):
     for cpu in CPUS | {14, 15}:
         siblings = Path(f"/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list")
         assert parse(siblings.read_text().replace(",", " ")) == {cpu, cpu + 64}
-    assert parse(quote["candidate_cpus"]) == parse(fit["cpus"]) == CPUS
+    assert quote["candidate_cpus"] == sorted(CPUS) and parse(fit["cpus"]) == CPUS
     sample_fields = [*OWNER_FIELDS, "MemoryCurrent"]
     remaining = fit["required_remaining_memory_bytes"]
     for name, row in roster["owners"].items():
