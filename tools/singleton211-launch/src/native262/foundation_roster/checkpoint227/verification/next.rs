@@ -145,11 +145,36 @@ pub(in super::super::super) const CHECKPOINT_98133478_VERIFICATION: Route = Rout
     retained_poh: false,
 };
 
+pub(in super::super::super) const CHECKPOINT_98140845_VERIFICATION: Route = Route {
+    unit: "foundation-227-98140845-checkpoint-verification-v1.service",
+    schema: "foundation-epoch227-98140845-checkpoint-verification-roster-v1",
+    quote: "epoch227_98140845_verification_quote",
+    dispatch: "--verify227-98140845-event",
+    verify: "--verify227-98140845-run",
+    cpus: "24-25",
+    exclusive_cpus: "24-25,88-89",
+    selected_cpus: "24 25",
+    state: "/var/lib/jetstreamer/horizon227-checkpoint-98140845-private-verification-v1",
+    image: "/var/lib/jetstreamer/horizon227-98140845-verification-roster-v1/horizon-native262-foundation-roster",
+    replay: &CHECKPOINT_98140845,
+    replay_invocation: "ce27572689594238b42b47d2cc5cef69",
+    launch_sha: "c1313fe6a426af1076a49da7a053446c46fd23ed51b6359a9594e6342ab6d123",
+    preparation: (
+        "/var/lib/jetstreamer/horizon227-checkpoint-98140845-overlap-tools-v1/verification-preparation.json",
+        "e4c6b7cac33e815818ccaf6ed3c8e1cd637139b9414f15c085d886b8060f4fa5",
+    ),
+    prior_last: CHECKPOINT_98133478.last,
+    archive_cap: 32 << 30,
+    overlap_command: "compare-227-98140845-retained-overlap",
+    retained_poh: false,
+};
+
 pub(in super::super::super) const ROUTES: &[Route] = &[
     NEXT_VERIFICATION,
     FOLLOWING_VERIFICATION,
     EXTENSION_VERIFICATION,
     CHECKPOINT_98133478_VERIFICATION,
+    CHECKPOINT_98140845_VERIFICATION,
 ];
 
 impl Route {
@@ -756,6 +781,10 @@ mod tests {
         assert!(checkpoint.full_poh_matches(&log("69,479", checkpoint)));
         assert!(!checkpoint.full_poh_matches(&log("61,999", checkpoint)));
         assert_eq!(checkpoint.shared(), EXTENSION_VERIFICATION.positions());
+        let next = &CHECKPOINT_98140845_VERIFICATION;
+        assert!(next.full_poh_matches(&log("76,846", next)));
+        assert!(!next.full_poh_matches(&log("69,479", next)));
+        assert_eq!(next.shared(), checkpoint.positions());
         assert!(!EXTENSION_VERIFICATION.full_poh_matches(&log("54,329", &EXTENSION_VERIFICATION)));
         assert!(!FOLLOWING_VERIFICATION.full_poh_matches(&log("47,186", &FOLLOWING_VERIFICATION)));
         assert!(!FOLLOWING_VERIFICATION.full_poh_matches(&log("54,329", &NEXT_VERIFICATION)));
