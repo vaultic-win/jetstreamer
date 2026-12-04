@@ -668,15 +668,27 @@ CODEC_128136138_296 = Scope(
     "33d85b368570da017d00cc69d37b6c3ebe0aa45c33b64bbbba2988ad998154c3",
     173_207_977_984, 128 << 30, 64 << 20, "40-47",
 )
-CODEC_ROUTES_296 = (CODEC_WINDOW_296, ADJACENT_CODEC_296, NEXT_CODEC_296, CODEC_128129775_296, CODEC_128136138_296)
+
+CODEC_128143444_296 = Scope(
+    296, V / "horizon296-codec-window-128143444-v1",
+    "horizon-qualify-296-codec-window-128143444-v1.service",
+    "horizon-296-codec-window-128143444-protective-v1.service",
+    "epoch296-private-codec-window-qualification", "foundation-epoch296-replay-roster-binding-v1",
+    "2ad0ab7bc9e85367c1a765b0d91e1237c6c5096084db009e0e70d8049d8dc9b6",
+    "af75e18f0f4600594aa9a8d3feee8a142e065359e367a3b69c816ac41c4c88d4",
+    173_207_977_984, 128 << 30, 64 << 20, "40-47",
+)
+CODEC_ROUTES_296 = (CODEC_WINDOW_296, ADJACENT_CODEC_296, NEXT_CODEC_296, CODEC_128129775_296,
+                    CODEC_128136138_296, CODEC_128143444_296)
 CODEC_WINDOW_GUARD_CPU = {
     CODEC_WINDOW_296: "96", ADJACENT_CODEC_296: "96", NEXT_CODEC_296: "104", CODEC_128129775_296: "104",
-    CODEC_128136138_296: "104",
+    CODEC_128136138_296: "104", CODEC_128143444_296: "104",
 }
 CODEC_ADJACENT_PREDECESSORS_296 = {
     NEXT_CODEC_296: (128115710, 128122396, 6300, "b7216c3ac08f49a985b215e41fe556dc"),
     CODEC_128129775_296: (128122396, 128129775, 6686, "569a3b66ab9643cea49e4f12e25fda57"),
     CODEC_128136138_296: (128129775, 128136138, 7379, "700a5a1127a8407e87b49709048cb1bd"),
+    CODEC_128143444_296: (128136138, 128143444, 6363, "7add686068344ad095b4aa0a8db54b5a"),
 }
 SCOPED_ARGS = {
     "--codec-window296": CODEC_WINDOW_296,
@@ -684,6 +696,7 @@ SCOPED_ARGS = {
     "--codec-window296-128122396": NEXT_CODEC_296,
     "--codec-window296-128129775": CODEC_128129775_296,
     "--codec-window296-128136138": CODEC_128136138_296,
+    "--codec-window296-128143444": CODEC_128143444_296,
     "--window266": WINDOW_266,
     "--successor266": SUCCESSOR_266,
     "--following266": FOLLOWING_266,
@@ -1468,7 +1481,7 @@ def launch(kit, roster_ref, scope, *, retry_codec_window=False):
         assert tested["schema"] == f"foundation-epoch296-{end_slot}-namespace-v1"
         recheck = ops.bound(profile["bootstrap_recheck"])
         assert recheck["pid1_success_cursor"]
-        if scope is CODEC_128136138_296:
+        if scope in (CODEC_128136138_296, CODEC_128143444_296):
             assert recheck["schema"] == f"foundation-epoch296-{bootstrap_slot}-bootstrap-footprint-v1"
             assert recheck["bootstrap"] == profile["bootstrap"] and recheck["snapshot_extracted"] is False
             snapshot = recheck["independently_rehashed_snapshot"]
@@ -1481,9 +1494,19 @@ def launch(kit, roster_ref, scope, *, retry_codec_window=False):
         assert all(profile["readonly_bindings"][0][key] == value for key, value in snapshot.items())
         custody = ops.bound(profile["bootstrap"])
         bootstrap = snapshot.copy()
-        assert all(bootstrap[key] == custody["snapshot"][key] for key in
-                   ("path", "sha256", "size", "device", "inode", "mtime_ns", "ctime_ns"))
-        assert custody["publication_authorized"] is False and custody["worker_started"] is False
+        assert custody["publication_authorized"] is False
+        if scope is CODEC_128143444_296:
+            assert custody["schema"] == "foundation-epoch296-adjacent-bootstrap-custody-v1"
+            assert custody["copy_drained"] and custody["whole_file_sha256_verified_by_restore"]
+            assert custody["bootstrap_slot"] == bootstrap_slot and custody["replay_admitted"] is False
+            held = custody["input"]
+            assert bootstrap["size"] == held["bytes"]
+        else:
+            assert custody["worker_started"] is False
+            held = custody["snapshot"]
+            assert bootstrap["size"] == held["size"]
+        assert all(bootstrap[key] == held[key] for key in
+                   ("path", "sha256", "device", "inode", "mtime_ns", "ctime_ns"))
         qualified = ops.bound(profile["source"])
         assert qualified["predecessor_verification"] == profile["predecessor_verification"]
         assert qualified["independent_bootstrap_rehash"] == profile["bootstrap_recheck"]
