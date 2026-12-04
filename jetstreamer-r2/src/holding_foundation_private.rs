@@ -37,6 +37,8 @@ mod prefix226;
 mod archive227;
 #[path = "holding_foundation_archive266.rs"]
 mod archive266;
+#[path = "holding_foundation_archive271_tail.rs"]
+mod archive271_tail;
 #[path = "holding_foundation_bootstrap260.rs"]
 mod bootstrap260;
 #[path = "holding_foundation_partial271.rs"]
@@ -1041,6 +1043,7 @@ pub(super) fn command(s: &str) -> bool {
     if bootstrap260::command(s)
         || archive227::command(s)
         || archive266::command(s)
+        || archive271_tail::command(s)
         || failed296_codec::command(s)
         || partial271::command(s)
         || partial288::command(s)
@@ -1110,6 +1113,9 @@ pub(super) async fn run(action: &str, v: Value, spec: &Bound) -> Result<()> {
     }
     if partial271::command(action) {
         return partial271::run(action, v, spec).await;
+    }
+    if archive271_tail::command(action) {
+        return archive271_tail::run(action, v, spec).await;
     }
     if archive266::command(action) {
         return archive266::run(action, v, spec).await;
