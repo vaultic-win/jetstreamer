@@ -181,6 +181,12 @@ const HOURLY_99547701_SOURCE: (&str, &str) = (
     "031efe20715c2d9b2022746b5b3e7cfe3ac6404f57a6a7d3a52c7677eb985f78",
 );
 
+const HOURLY_99556007_BOOTSTRAP: u64 = 99_547_701;
+const HOURLY_99556007_SOURCE: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon230-99556007-static-preparation-v1/source-finalized.json",
+    "249ed5e2aff344da47dda7b4a6d0fc0686eb96c6cef9769f8a092bae8c6b8b85",
+);
+
 pub(super) fn hourly_99540161<'a>(launch_sha: &'a str, invocation: &'a str) -> Result<Window<'a>> {
     Ok(Window {
         state: "/var/lib/jetstreamer/horizon230-following-99532078-runtime-v1",
@@ -215,6 +221,25 @@ pub(super) fn hourly_99547701<'a>(launch_sha: &'a str, invocation: &'a str) -> R
         terminal_accounts: "7SqmLDj5EvRAPSkPmWfhhfaQ5GtVKajnghLoa8f9PyZj",
         terminal_block: "BFBBpzAnijmpsxbhQiZCgdgWgmBVhc8WvN36gnNX1v6c",
         profile_sha: Some("a9e9804de6d5b9a2b6259d168e3c16a375caad97d75c2e6ed0e36120179756e5"),
+        ..following(launch_sha, invocation)?
+    })
+}
+
+pub(super) fn hourly_99556007<'a>(launch_sha: &'a str, invocation: &'a str) -> Result<Window<'a>> {
+    Ok(Window {
+        state: "/var/lib/jetstreamer/horizon230-following-99547701-runtime-v1",
+        unit: "horizon-qualify-230-following-99547701-v1.service",
+        exit_schema: "foundation-epoch230-following-99547701-pid1-exit-v1",
+        kind: "epoch230-private-following-99547701-window",
+        exit_path: "/var/lib/jetstreamer/horizon230-following-99547701-exit-v1/evidence/pid1-exit.json",
+        receipt_schema: "foundation-epoch230-following-99547701-terminal-evidence-v1",
+        bootstrap: HOURLY_99556007_BOOTSTRAP,
+        last: 99_556_007,
+        archive: "/home/ubuntu/.jetstreamer-private/qualification-230-following-99547701-v1/work/output/epoch-230-slots-99547702-99556007.jet",
+        bootstrap_accounts: "7SqmLDj5EvRAPSkPmWfhhfaQ5GtVKajnghLoa8f9PyZj",
+        terminal_accounts: "Gd6BbS8v8UG2c2HUG3fu5rk9D6JrEqE5C9oKfTSNBU7E",
+        terminal_block: "2n7QKBWpfEmC5hNzDWdvDEco5ehJBiegu9iqRzzCVj6E",
+        profile_sha: Some("5dc2f2943b126055a20552238c7c436d82521cef089a218eb662759068a16ad2"),
         ..following(launch_sha, invocation)?
     })
 }
@@ -512,8 +537,9 @@ pub(super) fn collect(
             Some(json!({"preceding":preceding,"finalized_edges":edges,
                         "bootstrap_consensus_fields_match":true,"terminal_blockhash_matches":true}))
         }
-        FOLLOWING_BOOTSTRAP | HOURLY_99540161_BOOTSTRAP | HOURLY_99547701_BOOTSTRAP => {
+        FOLLOWING_BOOTSTRAP | HOURLY_99540161_BOOTSTRAP | HOURLY_99547701_BOOTSTRAP | HOURLY_99556007_BOOTSTRAP => {
             let ((path, digest), schema) = match window.bootstrap {
+                HOURLY_99556007_BOOTSTRAP => (HOURLY_99556007_SOURCE, "foundation-epoch230-99556007-finalized-window-v1"),
                 HOURLY_99547701_BOOTSTRAP => (HOURLY_99547701_SOURCE, "foundation-epoch230-99547701-finalized-window-v1"),
                 HOURLY_99540161_BOOTSTRAP => (HOURLY_99540161_SOURCE, "foundation-epoch230-99540161-finalized-window-v1"),
                 _ => (FOLLOWING_SOURCE, "foundation-epoch230-next-hourly-source-metadata-v1"),
@@ -525,20 +551,28 @@ pub(super) fn collect(
             let drained = predecessor.read()?;
             let terminal: Reference = serde_json::from_value(drained["native_terminal"].clone())?;
             let previous = terminal.read()?;
+            let successor = window.bootstrap == HOURLY_99556007_BOOTSTRAP;
+            let (predecessor_key, bootstrap_blockhash, terminal_blockhash) = if successor {
+                ("predecessor_native_terminal", &scope["first_finalized"]["block"]["previousBlockhash"],
+                 &scope["terminal_finalized"]["block"]["blockhash"])
+            } else {
+                ("predecessor_terminal", &scope["bootstrap"]["finalized_blockhash"],
+                 &scope["terminal"]["finalized_blockhash"])
+            };
             ensure!(
                 scope["schema"] == schema
                     && scope["epoch"] == 230
                     && scope["first_slot"] == window.bootstrap + 1
                     && scope["last_slot"] == window.last
-                    && scope["predecessor_terminal"] == json!(terminal)
+                    && scope[predecessor_key] == json!(terminal)
                     && drained["state"] == "local-segment-committed"
                     && drained["guard_drained"] == true
                     && drained["invocation_id"] == previous["invocation_id"]
                     && previous["native_manifest_complete_verified"] == true
                     && previous["last_slot"] == window.bootstrap
                     && same_checkpoint(&previous["terminal_checkpoint"], &json!(manifest.bootstrap))
-                    && scope["bootstrap"]["finalized_blockhash"] == manifest.bootstrap.last_blockhash
-                    && scope["terminal"]["finalized_blockhash"] == manifest.terminal.last_blockhash,
+                    && bootstrap_blockhash == &json!(manifest.bootstrap.last_blockhash)
+                    && terminal_blockhash == &json!(manifest.terminal.last_blockhash),
                 "epoch 230 following replay differs from its retained checkpoint or finalized endpoint"
             );
             Some(json!({
@@ -595,6 +629,14 @@ pub(super) fn finish_window(window: &Window<'_>) -> Result<Value> {
                 "foundation-epoch230-successor-drain-intent-v1",
                 "foundation-epoch230-successor-drain-v1",
             )
+        } else if window.bootstrap == HOURLY_99556007_BOOTSTRAP {
+            (
+                "horizon-230-following-99547701-protective-v1.service",
+                "horizon-230-following-99547701-protective-v1.timer",
+                "/var/lib/jetstreamer/horizon230-following-99547701-terminal-collector-v1/evidence/terminal-evidence.json",
+                "foundation-epoch230-following-99547701-drain-intent-v1",
+                "foundation-epoch230-following-99547701-drain-v1",
+            )
         } else if window.bootstrap == HOURLY_99547701_BOOTSTRAP {
             (
                 "horizon-230-following-99540161-protective-v1.service",
@@ -644,7 +686,7 @@ pub(super) fn finish_window(window: &Window<'_>) -> Result<Value> {
             && terminal["producer_exit_status"] == 0
             && terminal["producer_drained"] == true
             && terminal["native_manifest_complete_verified"] == true
-            && if matches!(window.bootstrap, SUCCESSOR_BOOTSTRAP | FOLLOWING_BOOTSTRAP | HOURLY_99540161_BOOTSTRAP | HOURLY_99547701_BOOTSTRAP) {
+            && if matches!(window.bootstrap, SUCCESSOR_BOOTSTRAP | FOLLOWING_BOOTSTRAP | HOURLY_99540161_BOOTSTRAP | HOURLY_99547701_BOOTSTRAP | HOURLY_99556007_BOOTSTRAP) {
                 terminal["adjacent_checkpoints"]["bootstrap_consensus_fields_match"] == true
                     && terminal["adjacent_checkpoints"]["terminal_blockhash_matches"] == true
             } else {

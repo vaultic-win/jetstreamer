@@ -139,7 +139,16 @@ FOLLOWING_99540161_230 = replace(
     profile_sha="a9e9804de6d5b9a2b6259d168e3c16a375caad97d75c2e6ed0e36120179756e5",
     preflight_sha="eea7d0a0c167f5533dcd6472d4c1932c2afa73897a02620d7f434e9124bec159",
 )
-PINNED_FOLLOWING_230_SCOPES = (FOLLOWING_99532078_230, FOLLOWING_99540161_230)
+FOLLOWING_99547701_230 = replace(
+    FOLLOWING_99532078_230,
+    state=V / "horizon230-following-99547701-runtime-v1",
+    unit="horizon-qualify-230-following-99547701-v1.service",
+    guard="horizon-230-following-99547701-protective-v1.service",
+    kind="epoch230-private-following-99547701-window",
+    profile_sha="5dc2f2943b126055a20552238c7c436d82521cef089a218eb662759068a16ad2",
+    preflight_sha="db8fd6d1531e829ab7d64d3d0497d9873d4c568c324b140d34e2ec5e026f9e31",
+)
+PINNED_FOLLOWING_230_SCOPES = (FOLLOWING_99532078_230, FOLLOWING_99540161_230, FOLLOWING_99547701_230)
 FOLLOWING_230_SCOPES = (FOLLOWING_REPLAY_230, *PINNED_FOLLOWING_230_SCOPES)
 FOLLOWING_230_GUARD_CPU = "120"
 V1627_230 = Scope(
@@ -718,11 +727,20 @@ CODEC_128164853_296 = Scope(
     "fe7b3ad34412ea3556c927727fd18d65df722bc34a9b999ec4769d353dfee161",
     173_207_977_984, 128 << 30, 64 << 20, "40-47",
 )
+CODEC_128179866_296 = Scope(
+    296, V / "horizon296-codec-window-128179866-v1",
+    "horizon-qualify-296-codec-window-128179866-v1.service",
+    "horizon-296-codec-window-128179866-protective-v1.service",
+    "epoch296-private-codec-window-qualification", "foundation-epoch296-replay-roster-binding-v1",
+    "b443ff65a46acc8b923e5d3bf9dba791546d758669edee31e048db0825f1bc8e",
+    "1ed986bef8cb31458540b59394a7dbf850245d3a33d3c84d5f7ba5d4bdb614c3",
+    173_207_977_984, 128 << 30, 64 << 20, "40-47",
+)
 CODEC_ROUTES_296 = (CODEC_WINDOW_296, ADJACENT_CODEC_296, NEXT_CODEC_296, CODEC_128129775_296,
-                    CODEC_128136138_296, CODEC_128143444_296, CODEC_128157157_296, CODEC_128164853_296)
+                    CODEC_128136138_296, CODEC_128143444_296, CODEC_128157157_296, CODEC_128164853_296, CODEC_128179866_296)
 CODEC_WINDOW_GUARD_CPU = {
     CODEC_WINDOW_296: "96", ADJACENT_CODEC_296: "96", NEXT_CODEC_296: "104", CODEC_128129775_296: "104",
-    CODEC_128136138_296: "104", CODEC_128143444_296: "104", CODEC_128157157_296: "104", CODEC_128164853_296: "104",
+    CODEC_128136138_296: "104", CODEC_128143444_296: "104", CODEC_128157157_296: "104", CODEC_128164853_296: "104", CODEC_128179866_296: "104",
 }
 CODEC_ADJACENT_PREDECESSORS_296 = {
     NEXT_CODEC_296: (128115710, 128122396, 6300, "b7216c3ac08f49a985b215e41fe556dc"),
@@ -731,6 +749,7 @@ CODEC_ADJACENT_PREDECESSORS_296 = {
     CODEC_128143444_296: (128136138, 128143444, 6363, "7add686068344ad095b4aa0a8db54b5a"),
     CODEC_128157157_296: (128143444, 128157157, 7306, "98ff9155d882471ba25aac066152bb3c"),
     CODEC_128164853_296: (128157157, 128164853, 13713, "31095b765a36440bb7d17583563ceab8"),
+    CODEC_128179866_296: (128164853, 128179866, 7696, "4d301ce9c5ad4dd080ab95d845231121"),
 }
 SCOPED_ARGS = {
     "--codec-window296": CODEC_WINDOW_296,
@@ -741,6 +760,7 @@ SCOPED_ARGS = {
     "--codec-window296-128143444": CODEC_128143444_296,
     "--codec-window296-128157157": CODEC_128157157_296,
     "--codec-window296-128164853": CODEC_128164853_296,
+    "--codec-window296-128179866": CODEC_128179866_296,
     "--window266": WINDOW_266,
     "--successor266": SUCCESSOR_266,
     "--following266": FOLLOWING_266,
@@ -775,6 +795,7 @@ SCOPED_ARGS = {
     "--following-replay-230": FOLLOWING_REPLAY_230,
     "--following-99532078-replay-230": FOLLOWING_99532078_230,
     "--following-99540161-replay-230": FOLLOWING_99540161_230,
+    "--following-99547701-replay-230": FOLLOWING_99547701_230,
     "--first7871-230": FIRST_7871_230, "--v1627-230": V1627_230, "--trace296": TRACE_296, "--feature296": FEATURE_296,
 }
 
@@ -876,7 +897,12 @@ def current_fit(kit, roster, root, scope, *, held=False):
         assert sorted(protected_cpus) == proof["exclusive_online_cpus"] == [*range(56, 64), *range(120, 128)]
         assert proof["guard_cpu"] == int(FOLLOWING_230_GUARD_CPU)
         protected_226_fit(fit)
-        if scope is FOLLOWING_99540161_230:
+        if scope is FOLLOWING_99547701_230:
+            require_230_drained(ops, proof["predecessor_terminal"], FOLLOWING_99540161_230, {
+                "path": str(FOLLOWING_99540161_230.state / "terminal.json"),
+                "sha256": "ac3add18f8b661c4124e801c8c2cb3228124889b8b9abe2ca28c87a0c6799899",
+            }, "6e70e87395954ad0aada29d306a2b91d", 99_547_701)
+        elif scope is FOLLOWING_99540161_230:
             require_230_drained(ops, proof["predecessor_terminal"], FOLLOWING_99532078_230, {
                 "path": str(FOLLOWING_99532078_230.state / "terminal.json"),
                 "sha256": "6f764b2cf60ac71d51a606eae2ad491d80cbb7f90b25a46bdea1ad1682e4e176",
@@ -1457,7 +1483,9 @@ def launch(kit, roster_ref, scope, *, retry_codec_window=False):
     assert profile["guarded_whole_tree_cap_bytes"] == scope.cap
     if scope in PINNED_FOLLOWING_230_SCOPES:
         sys.path.insert(0, str(CONTROL))
-        if scope is FOLLOWING_99540161_230:
+        if scope is FOLLOWING_99547701_230:
+            import epoch230_296_successor_cadence as cadence230
+        elif scope is FOLLOWING_99540161_230:
             import epoch230_99547701_cadence as cadence230
         else:
             import epoch230_99540161_cadence as cadence230
@@ -1518,7 +1546,7 @@ def launch(kit, roster_ref, scope, *, retry_codec_window=False):
         assert custody["copy_drained"]
         if scope in PINNED_FOLLOWING_230_SCOPES:
             source = ops.bound(profile["source_window"])
-            source_preparation = (source["source_identities"] if scope is FOLLOWING_99540161_230
+            source_preparation = (source["source_identities"] if scope in (FOLLOWING_99540161_230, FOLLOWING_99547701_230)
                                   else ops.bound(source["static_source"])["source"])
             assert source["bootstrap_custody"] == profile["bootstrap_custody"]
             assert custody["source_preparation"] == source_preparation
@@ -1565,7 +1593,7 @@ def launch(kit, roster_ref, scope, *, retry_codec_window=False):
         assert tested["schema"] == f"foundation-epoch296-{end_slot}-namespace-v1"
         recheck = ops.bound(profile["bootstrap_recheck"])
         assert recheck["pid1_success_cursor"]
-        if scope in (CODEC_128136138_296, CODEC_128143444_296, CODEC_128157157_296, CODEC_128164853_296):
+        if scope in (CODEC_128136138_296, CODEC_128143444_296, CODEC_128157157_296, CODEC_128164853_296, CODEC_128179866_296):
             assert recheck["schema"] == f"foundation-epoch296-{bootstrap_slot}-bootstrap-footprint-v1"
             assert recheck["bootstrap"] == profile["bootstrap"] and recheck["snapshot_extracted"] is False
             snapshot = recheck["independently_rehashed_snapshot"]
@@ -1579,7 +1607,7 @@ def launch(kit, roster_ref, scope, *, retry_codec_window=False):
         custody = ops.bound(profile["bootstrap"])
         bootstrap = snapshot.copy()
         assert custody["publication_authorized"] is False
-        if scope in (CODEC_128143444_296, CODEC_128157157_296, CODEC_128164853_296):
+        if scope in (CODEC_128143444_296, CODEC_128157157_296, CODEC_128164853_296, CODEC_128179866_296):
             assert custody["schema"] == "foundation-epoch296-adjacent-bootstrap-custody-v1"
             assert custody["copy_drained"] and custody["whole_file_sha256_verified_by_restore"]
             assert custody["bootstrap_slot"] == bootstrap_slot and custody["replay_admitted"] is False
@@ -1593,10 +1621,12 @@ def launch(kit, roster_ref, scope, *, retry_codec_window=False):
                    ("path", "sha256", "device", "inode", "mtime_ns", "ctime_ns"))
         qualified = ops.bound(profile["source"])
         assert qualified["predecessor_verification"] == profile["predecessor_verification"]
-        rehash = "bootstrap_footprint" if scope is CODEC_128164853_296 else "independent_bootstrap_rehash"
+        rehash = ("bootstrap_footprint" if scope in (CODEC_128164853_296, CODEC_128179866_296)
+                  else "independent_bootstrap_rehash")
         assert qualified[rehash] == profile["bootstrap_recheck"]
         assert (qualified["first_slot"], qualified["last_slot"], qualified["positions"]) == (bootstrap_slot + 1, end_slot, end_slot - bootstrap_slot)
-        assert qualified["publication_authorized"] is qualified["worker_admission_issued"] is False
+        admission_key = "producer_admitted" if scope is CODEC_128179866_296 else "worker_admission_issued"
+        assert qualified["publication_authorized"] is qualified[admission_key] is False
         predecessor = ops.bound(profile["predecessor_verification"])
         terminal = ops.bound(qualified["predecessor_terminal"])
         assert predecessor["terminal"] == qualified["predecessor_terminal"]
@@ -1611,7 +1641,7 @@ def launch(kit, roster_ref, scope, *, retry_codec_window=False):
             f"{bootstrap['device']}:{bootstrap['inode']}:{bootstrap['size']}:"
             f"{bootstrap['mtime_ns'] // 1_000_000_000}:{bootstrap['ctime_ns'] // 1_000_000_000}")
         mounted = tested["bound_read_only_inputs"]
-        if scope in (CODEC_128157157_296, CODEC_128164853_296):
+        if scope in (CODEC_128157157_296, CODEC_128164853_296, CODEC_128179866_296):
             # The fixture also mounts the same genesis under its isolated output directory.
             readonly = profile["readonly_bindings"]
             assert len(mounted) == len(readonly) + 1

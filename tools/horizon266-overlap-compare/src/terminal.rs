@@ -950,6 +950,22 @@ pub(super) fn finish_hourly_99547701_230_terminal(launch_sha: &str, invocation: 
     window230::finish_window(&window230::hourly_99547701(launch_sha, invocation)?)
 }
 
+pub(super) fn capture_hourly_99556007_230_exit(
+    launch_sha: &str, invocation: &str, destination: &Path,
+) -> Result<Value> {
+    exit::capture_window230(&window230::hourly_99556007(launch_sha, invocation)?, launch_sha, destination)
+}
+
+pub(super) fn collect_hourly_99556007_230_terminal(
+    launch_sha: &str, invocation: &str, exit: &Path, digest: &str, destination: &Path,
+) -> Result<Value> {
+    window230::collect(&window230::hourly_99556007(launch_sha, invocation)?, exit, digest, destination)
+}
+
+pub(super) fn finish_hourly_99556007_230_terminal(launch_sha: &str, invocation: &str) -> Result<Value> {
+    window230::finish_window(&window230::hourly_99556007(launch_sha, invocation)?)
+}
+
 pub(super) fn capture_adjacent230_exit(launch_sha: &str, destination: &Path) -> Result<Value> {
     exit::capture_adjacent230(launch_sha, destination)
 }
