@@ -791,7 +791,26 @@ pub(super) const FEATURE_296: Focused = Focused {
     profile_sha: "975056b8b99b13a3d43c5b118e9f2a2ba45b2f46f1bcb9f074f0509f28d8620d",
 };
 
-pub(super) const SCOPES: [&Focused; 46] = [
+pub(super) const CODEC_WINDOW_296_FLAG: &str = "--codec-window296-quote";
+pub(super) const CODEC_WINDOW_296: Focused = Focused {
+    epoch: 296,
+    unit: "horizon-qualify-296-codec-window-128109410-v1.service",
+    guard: "horizon-296-codec-window-128109410-protective-v1",
+    cpus: "32-39",
+    scratch_cap: 128 << 30,
+    receipt_disk: 64 << 20,
+    producer_memory: 173_207_977_984,
+    root: "/home/ubuntu/.jetstreamer-private/qualification-296-codec-window-128109410-v1",
+    first: 128_102_034,
+    last: 128_109_410,
+    kind: "epoch296-private-codec-window-qualification",
+    preflight_schema: "foundation-epoch296-codec-window-preflight-v1",
+    state: "/var/lib/jetstreamer/horizon296-codec-window-128109410-v1",
+    preflight_sha: "24f62b4d604d379510aa86a5dee386c33cd12b8ed96934acab2efc2d7cec38c5",
+    profile_sha: "a7158391a21404063ab226430eaddd45a8e8cb0f6b7ee1305fe1e4d8e3ac1b64",
+};
+
+pub(super) const SCOPES: [&Focused; 47] = [
     &HOURLY_231,
     &EXTENSION_231,
     &RETRY_EXTENSION_231,
@@ -838,6 +857,7 @@ pub(super) const SCOPES: [&Focused; 46] = [
     &LOADER_296,
     &TRACE_296,
     &FEATURE_296,
+    &CODEC_WINDOW_296,
 ];
 
 pub(super) fn feature_296_terminal(n: &mut Native) -> Result<(Bound, Bound)> {

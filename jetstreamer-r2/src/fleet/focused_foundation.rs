@@ -744,6 +744,13 @@ const SCOPES: &[Scope] = &[
         state: "horizon296-feature-account-v4",
         kind: "epoch296-private-feature-account-qualification",
     },
+    Scope {
+        epoch: 296,
+        unit: "horizon-qualify-296-codec-window-128109410-v1.service",
+        attempt: "codec-window-128109410-v1",
+        state: "horizon296-codec-window-128109410-v1",
+        kind: "epoch296-private-codec-window-qualification",
+    },
 ];
 
 pub(super) fn contains(unit: &str) -> bool {

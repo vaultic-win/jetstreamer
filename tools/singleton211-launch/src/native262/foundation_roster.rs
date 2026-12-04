@@ -31,7 +31,7 @@ mod replay263;
 mod replay296;
 use focused::{
     BRIDGE_115002263, EXTENSION_115008107, EXTENSION_115013869, EXTENSION_115021104, EXTENSION_115028054, EXTENSION_115034707, EXTENSION_115040225, EXTENSION_115046201, EXTENSION_115052244, EXTENSION_115057217, EXTENSION_115063169,
-    ADJACENT_230, EXTENSION_231, EXTENSION_231_FLAG, RETRY_EXTENSION_231, RETRY_EXTENSION_231_FLAG, FOLLOWING_231, FOLLOWING_231_FLAG, HOURLY_99834333_231, HOURLY_99834333_231_FLAG, HOURLY_99841973_231, HOURLY_99841973_231_FLAG, FEATURE_296, FIRST_7871_230, FOLLOWING_REPLAY_230, FOLLOWING_REPLAY_230_EXCLUSIVE, FOLLOWING_WINDOW_266, FOLLOWING_WINDOW_266_RETRY, GAP_230, HOURLY_230, HOURLY_231, HOURLY_231_ALL_CPUS, HOURLY_231_EXCLUSIVE, HOURLY_231_FLAG, LOADER_296, NEXT_V1627_230, OVERLAP_266,
+    ADJACENT_230, EXTENSION_231, EXTENSION_231_FLAG, RETRY_EXTENSION_231, RETRY_EXTENSION_231_FLAG, FOLLOWING_231, FOLLOWING_231_FLAG, HOURLY_99834333_231, HOURLY_99834333_231_FLAG, HOURLY_99841973_231, HOURLY_99841973_231_FLAG, FEATURE_296, CODEC_WINDOW_296, CODEC_WINDOW_296_FLAG, FIRST_7871_230, FOLLOWING_REPLAY_230, FOLLOWING_REPLAY_230_EXCLUSIVE, FOLLOWING_WINDOW_266, FOLLOWING_WINDOW_266_RETRY, GAP_230, HOURLY_230, HOURLY_231, HOURLY_231_ALL_CPUS, HOURLY_231_EXCLUSIVE, HOURLY_231_FLAG, LOADER_296, NEXT_V1627_230, OVERLAP_266,
     NEXT_HOURLY_266, NEXT_HOURLY_266_EXCLUSIVE, OVERLAP_266_EXCLUSIVE, PREDECESSOR_266, RESTORE_258, RESTORE_260, RETRY_NEXT_V1627_230, SCOPES, SECOND_HOURLY_230,
     SUCCESSOR_REPLAY_230, SUCCESSOR_WINDOW_266, WINDOW_266,
     TRACE_296, V1627_230, WINDOW_114961313, WINDOW_114966869, WINDOW_114971743, WINDOW_114977106, WINDOW_114982600, WINDOW_114988960, WINDOW_114995346,
@@ -3336,6 +3336,7 @@ fn measure(
         252 | 261 => "24-31",
         262 if matches!(&quote, Some(Quote::Delivery262(_))) => delivery262::CPUS,
         296 if matches!(&quote, Some(Quote::Replay296(_))) => replay296::CPUS,
+        296 if matches!(&quote, Some(Quote::Focused(spec, _)) if spec.unit == CODEC_WINDOW_296.unit) => CODEC_WINDOW_296.cpus,
         296 => "56-63",
         _ => "40-47",
         })?
@@ -3387,6 +3388,7 @@ fn measure(
     let runtime_comparison_271_exclusive = matches!(&quote, Some(Quote::RuntimeComparison271(..) | Quote::VerificationTailReplay271 { .. } | Quote::Extraction271(_)))
         .then(capitalization271::exclusive)
         .transpose()?;
+    let codec_window_296_group = units::parse_cpu_list("32-39,96-103")?;
     let exclusive = match &quote {
         Some(Quote::Demotion229(..)) => {
             replay296::verify_cpu_group(demotion229::CPUS, &demotion_229_exclusive)?;
@@ -3524,6 +3526,10 @@ fn measure(
         Some(Quote::Focused(spec, _)) if spec.epoch == 266 => {
             replay296::verify_cpu_group("30,32-39", &overlap_exclusive)?;
             &overlap_exclusive
+        }
+        Some(Quote::Focused(spec, _)) if spec.unit == CODEC_WINDOW_296.unit => {
+            replay296::verify_cpu_group(spec.cpus, &codec_window_296_group)?;
+            &codec_window_296_group
         }
         Some(Quote::Replay296(replay)) => &replay.placement.exclusive_cpus,
         Some(Quote::RuntimeComparison271(..) | Quote::VerificationTailReplay271 { .. } | Quote::Extraction271(_)) =>
@@ -4767,6 +4773,10 @@ fn measure(
             "preflight":preflight,"candidate_disk_bytes":candidate_disk,
             "candidate_memory_bytes":candidate,"candidate_cpus":selected,
         });
+        if spec.unit == CODEC_WINDOW_296.unit {
+            evidence[spec.quote_key()]["exclusive_online_cpus"] = json!(codec_window_296_group);
+            evidence[spec.quote_key()]["guard_cpu"] = json!(96);
+        }
     }
     if let Some(Quote::NextIntake266(seam)) = &quote {
         evidence["next_266_intake_quote"] = json!({
@@ -5567,6 +5577,7 @@ pub fn run() -> Result<()> {
                         | "--focused296-quote"
                         | "--trace296-quote"
                         | "--feature296-quote"
+                        | CODEC_WINDOW_296_FLAG
                         | "--suffix226-preview"
                         | "--assembly226-quote"
                         | "--verify226-quote"
@@ -5596,7 +5607,7 @@ pub fn run() -> Result<()> {
                 .map_err(|_| anyhow::anyhow!("invalid controller name"))?,
         ),
         Some(_) => bail!(
-            "use --as-controller UNIT, --full-replay-quote, --full256-quote, --full258-quote, --full260-quote, --delivery226-quote, --staged-delivery226-quote, --delivery252-quote, --delivery261-quote, --replay296-quote, --focused230-quote, --hourly230-quote, --hourly230-second-quote, --first7871-230-quote, --v1627-230-quote, --next-v1627-230-quote, --retry-next-v1627-230-quote, --focused258-quote, --focused260-quote, --overlap266-quote, --focused296-quote, --trace296-quote, --feature296-quote, --suffix226-preview, --interval141-third-quote, --interval141-fourth-quote, --interval141-fifth-quote, --interval141-sixth-quote or --interval141-seventh-quote"
+            "use --as-controller UNIT, --full-replay-quote, --full256-quote, --full258-quote, --full260-quote, --delivery226-quote, --staged-delivery226-quote, --delivery252-quote, --delivery261-quote, --replay296-quote, --focused230-quote, --hourly230-quote, --hourly230-second-quote, --first7871-230-quote, --v1627-230-quote, --next-v1627-230-quote, --retry-next-v1627-230-quote, --focused258-quote, --focused260-quote, --overlap266-quote, --focused296-quote, --trace296-quote, --feature296-quote, --codec-window296-quote, --suffix226-preview, --interval141-third-quote, --interval141-fourth-quote, --interval141-fifth-quote, --interval141-sixth-quote or --interval141-seventh-quote"
         ),
     };
     let checkpoint_227_route = command.as_deref().and_then(|flag| flag.to_str()).and_then(checkpoint227::by_flag);
@@ -6003,6 +6014,7 @@ pub fn run() -> Result<()> {
                         | "--focused296-quote"
                         | "--trace296-quote"
                         | "--feature296-quote"
+                        | CODEC_WINDOW_296_FLAG
                 )
             ) =>
         {
@@ -6052,6 +6064,7 @@ pub fn run() -> Result<()> {
                 Some("--predecessor266-quote") => &PREDECESSOR_266,
                 Some("--trace296-quote") => &TRACE_296,
                 Some("--feature296-quote") => &FEATURE_296,
+                Some(CODEC_WINDOW_296_FLAG) => &CODEC_WINDOW_296,
                 _ => &LOADER_296,
             };
             spec.preflight()

@@ -623,7 +623,18 @@ FEATURE_296 = Scope(
     "76227fad5187badf638fff0220a12499f7133de851400e7b770fba712fdf05f7",
     173_207_977_984, 112 << 30, 64 << 20, "56-63",
 )
+CODEC_WINDOW_296 = Scope(
+    296, V / "horizon296-codec-window-128109410-v1",
+    "horizon-qualify-296-codec-window-128109410-v1.service",
+    "horizon-296-codec-window-128109410-protective-v1.service",
+    "epoch296-private-codec-window-qualification", "foundation-epoch296-replay-roster-binding-v1",
+    "a7158391a21404063ab226430eaddd45a8e8cb0f6b7ee1305fe1e4d8e3ac1b64",
+    "24f62b4d604d379510aa86a5dee386c33cd12b8ed96934acab2efc2d7cec38c5",
+    173_207_977_984, 128 << 30, 64 << 20, "32-39",
+)
+CODEC_WINDOW_GUARD_CPU = "96"
 SCOPED_ARGS = {
+    "--codec-window296": CODEC_WINDOW_296,
     "--window266": WINDOW_266,
     "--successor266": SUCCESSOR_266,
     "--following266": FOLLOWING_266,
@@ -720,6 +731,15 @@ def current_fit(kit, roster, root, scope, *, held=False):
             f"/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list"
         ).read_text().replace(",", " ")) for cpu in selected))
         assert selected <= protected_cpus
+    if scope is CODEC_WINDOW_296:
+        protected_226_fit(fit)
+        protected_cpus = selected | {cpu + 64 for cpu in selected}
+        proof = roster["focused_296_quote"]
+        assert sorted(protected_cpus) == proof["exclusive_online_cpus"]
+        assert int(CODEC_WINDOW_GUARD_CPU) == proof["guard_cpu"]
+        for cpu in selected:
+            siblings = Path(f"/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list")
+            assert cpus(siblings.read_text().replace(",", " ")) == {cpu, cpu + 64}
     if scope in BRIDGE_230:
         proof = roster["focused_230_quote"]
         assert sorted(protected_cpus) == proof["exclusive_online_cpus"] == [*range(48, 56), *range(112, 120)]
@@ -784,7 +804,7 @@ def current_fit(kit, roster, root, scope, *, held=False):
     guards = {row["unit"] for row in roster["periodic_guards"].values()}
     expected = set(roster["owners"])
     if held:
-        assert (scope.epoch in (231, 266) or scope is FOLLOWING_REPLAY_230) and scope.unit in live
+        assert (scope.epoch in (231, 266) or scope in (FOLLOWING_REPLAY_230, CODEC_WINDOW_296)) and scope.unit in live
         guards.update((scope.unit, scope.guard))
     exposed = live - guards
     assert exposed == expected, {"unbooked": sorted(exposed - expected),
@@ -1419,7 +1439,7 @@ def launch(kit, roster_ref, scope):
         assert source.resolve() == source and destination.resolve() == destination
         assert destination.is_relative_to(root) and destination.stat().st_size == 0
         assert f"{info.st_dev}:{info.st_ino}:{info.st_size}" == measured
-        if scope in SIBLING_GUARD_230:
+        if scope in (*SIBLING_GUARD_230, CODEC_WINDOW_296):
             assert (info.st_mtime_ns, info.st_ctime_ns) == (binding["mtime_ns"], binding["ctime_ns"])
             assert info.st_nlink == 1 and not source.is_symlink()
         bindings.append(f"{source}:{destination}")
@@ -1488,7 +1508,10 @@ def launch(kit, roster_ref, scope):
         "inventory": remote, "admitted": True, "publication_authorized": False,
         **({"failed_prestart": failed_start} if failed_start is not None else {}),
     })
-    guard_cpu = FOLLOWING_230_GUARD_CPU if scope is FOLLOWING_REPLAY_230 else "30"
+    guard_cpu = {
+        FOLLOWING_REPLAY_230: FOLLOWING_230_GUARD_CPU,
+        CODEC_WINDOW_296: CODEC_WINDOW_GUARD_CPU,
+    }.get(scope, "30")
 
     def confirm_release(held, guard_plan, sample, clock, next_tick):
         assert sample["producer_invocation_id"] == held["InvocationID"]
@@ -1496,8 +1519,17 @@ def launch(kit, roster_ref, scope):
         assert clock["ActiveState"] == "active" and next_tick > time.monotonic_ns() // 1000
         assert ops.props(scope.guard, ["AllowedCPUs", "MemoryMax"]) == {
             "AllowedCPUs": guard_cpu, "MemoryMax": str(epoch266_overlap.GUARD_RAM)}
+        if scope is CODEC_WINDOW_296:
+            held_root = Path("/proc") / held["ControlPID"] / "root"
+            for view in profile["readonly_bindings"]:
+                path = held_root / Path(view["destination"]).relative_to("/")
+                info = path.stat()
+                assert os.statvfs(path).f_flag & os.ST_RDONLY
+                assert (info.st_dev, info.st_ino, info.st_size, info.st_ctime_ns) == tuple(
+                    view[key] for key in ("device", "inode", "size", "ctime_ns"))
         confirmation = current_fit(kit, roster, root, scope, held=True)
         release_schemas = {
+            CODEC_WINDOW_296: "foundation-epoch296-codec-window-guard-release-fit-v1",
             PREDECESSOR_266: "foundation-epoch266-original-predecessor-guard-release-fit-v1",
             OVERLAP_266: "foundation-epoch266-hourly-overlap-guard-release-fit-v1",
             FOLLOWING_REPLAY_230: "foundation-epoch230-following-guard-release-fit-v1",
@@ -1512,7 +1544,7 @@ def launch(kit, roster_ref, scope):
         kit, scope.epoch, attempt, tokens, scope.unit, scope.guard, profile["guard"], template, admission,
         props, f"ExecStartPre=/usr/bin/bash {hook} 60 {tokens}", profile["argv"],
         **({"guard_cpuset": guard_cpu, "before_release": confirm_release}
-           if scope.epoch == 266 or scope is FOLLOWING_REPLAY_230 else {}))
+           if scope.epoch == 266 or scope in (FOLLOWING_REPLAY_230, CODEC_WINDOW_296) else {}))
     registration = ops.funds.put(state / "cadence-registration.json", {
         "schema": "jetstreamer-historical-performance-launch-receipt-v1",
         "kind": scope.kind, "epoch": scope.epoch, "unit": scope.unit,
@@ -1531,6 +1563,8 @@ def launch(kit, roster_ref, scope):
         **({"bootstrap_custody": profile["bootstrap_custody"],
             "guard_release_fit": ops.ref(attempt / "guard-release-fit.json")}
            if scope is FOLLOWING_REPLAY_230 else {}),
+        **({"guard_release_fit": ops.ref(attempt / "guard-release-fit.json")}
+           if scope is CODEC_WINDOW_296 else {}),
     })
     if scope is FOLLOWING_REPLAY_230:
         subprocess.run([
@@ -1556,9 +1590,16 @@ if __name__ == "__main__":
     os.umask(0o077)
     remote = git("rev-parse", "origin/account-updates").decode().strip()
     scripts = [Path(__file__), CONTROL / ADAPTER]
+    if scope is CODEC_WINDOW_296:
+        sys.path.insert(0, str(CONTROL))
+        import epoch296_codec_window_cadence
+
+        released = epoch296_codec_window_cadence.checked_release()
+        assert kit.ops.ref(Path(__file__).resolve()) == released["launcher"]
+        scripts.extend((Path(epoch296_codec_window_cadence.__file__), Path(released["collector"]["path"])))
     if scope.epoch == 266:
         scripts.append(Path(epoch266_overlap.__file__))
-    if scope.epoch == 266 or scope is FOLLOWING_REPLAY_230:
+    if scope.epoch == 266 or scope in (FOLLOWING_REPLAY_230, CODEC_WINDOW_296):
         scripts.append(Path(activate_guarded.__code__.co_filename))
     for path in scripts:
         assert path.read_bytes() == git("show", f"{remote}:{SOURCE / path.name}")
