@@ -2,8 +2,8 @@
 use super::*;
 
 pub(super) const FLAG: &str = "--archive271-tail-custody-quote";
-pub const UNIT: &str = "foundation-271-verification-tail-custody-v1.service";
-pub const ROOT: &str = "/var/lib/jetstreamer/horizon271-verification-tail-custody-v1";
+pub const UNIT: &str = "foundation-271-verification-tail-custody-v2.service";
+pub const ROOT: &str = "/var/lib/jetstreamer/horizon271-verification-tail-custody-v2";
 pub const SOURCE: &str = "/home/ubuntu/.jetstreamer-private/qualification-271-v1814-tail-v3/output/epoch-271-with-verification-tail.jet";
 pub const SOURCE_BYTES: u64 = 195_918_413_191;
 pub const SOURCE_SHA: &str = "3bc8e47a2d794e4aaedff804c00ae263394ad72d893a5009a35020dc0e88166c";

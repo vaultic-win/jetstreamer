@@ -307,7 +307,10 @@ pub(super) async fn park(
         let identity = regular_identity(file.path())?;
         ensure!(
             (clear_bytes..=clear_bytes + cipher_overhead).contains(&identity.length),
-            "encrypted custody unexpected ciphertext length"
+            "encrypted custody ciphertext has {} bytes outside the admitted {}–{} byte range",
+            identity.length,
+            clear_bytes,
+            clear_bytes + cipher_overhead
         );
         let proof = hash_and_etag(file.path(), identity, DEFAULT_PART_SIZE)?;
         let sha = &proof.sha256_hex;

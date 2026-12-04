@@ -9,7 +9,10 @@ use std::os::unix::fs::DirBuilderExt;
 
 const CHECK: &str = "holding-foundation-271-verification-tail-check";
 const TMPFS: &str = "/tmp/foundation-271-verification-tail-custody";
-const OVERHEAD: u64 = 32 << 20;
+// Packet overhead scales with the 195.9 GB source. This allowance still
+// leaves more than 4 GiB inside the mounted scratch limit.
+const OVERHEAD: u64 = 1 << 30;
+const _: () = assert!(SOURCE_BYTES + OVERHEAD + (4 << 30) < TMPFS_BYTES);
 const KEY_NAME: &str = "verification-tail-custody.key";
 const FORMAT: &str = "openpgp-aes256-epoch271-verification-tail-v3";
 const PRODUCER: &str = "horizon-perf-epoch271-v1814@tail-v3.service";
