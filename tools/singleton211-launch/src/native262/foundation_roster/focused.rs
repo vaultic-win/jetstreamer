@@ -2033,7 +2033,7 @@ impl Focused {
         format!("focused_{}_quote", self.epoch)
     }
 
-    fn profile(&self) -> Bound {
+    pub(super) fn profile(&self) -> Bound {
         let path = if self.unit == PREDECESSOR_266.unit {
             PathBuf::from(PREDECESSOR_PROFILE)
         } else {

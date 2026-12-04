@@ -303,11 +303,51 @@ fn check_sample_lineage(row: &Value, terminal: &Value, exit: &Value) -> Result<(
 
 pub(super) fn drained_sample(n: &mut Native, row: &Value) -> Result<Value> {
     let unit = text(&row["producer"], "Id")?;
-    let route = PRODUCERS
-        .into_iter()
-        .find(|route| route.producer == unit)
-        .context("foreign sampled epoch 231 producer")?;
-    let reference = drained(n, route)?;
+    let reference = if unit == ADJACENT_RETRY_231.unit {
+        let route = &ADJACENT_RETRY_231;
+        let state = Path::new(route.state);
+        let path = state.join("terminal.json");
+        trusted_parents(&path)?;
+        let reference = Bound::new(&path, hash(&path)?);
+        let terminal = reference.sealed()?;
+        let launch_ref = binding(&terminal["launch"])?;
+        ensure!(
+            launch_ref.path == state.join("cadence-registration.json"),
+            "epoch 231 adjacent terminal refers to a different launch"
+        );
+        let launch = launch_ref.sealed()?;
+        let invocation = text(&row["producer"], "InvocationID")?;
+        ensure!(
+            terminal["schema"] == "foundation-epoch231-hourly-terminal-v1"
+                && terminal["unit"] == route.unit
+                && terminal["invocation_id"] == invocation
+                && terminal["epoch"] == route.epoch
+                && terminal["guard_drained"] == true
+                && terminal["publication_authorized"] == false
+                && terminal.get("failure").is_some_and(Value::is_null)
+                && terminal["private_output"]["terminal_checkpoint"]["slot"] == route.last
+                && terminal["private_output"]["terminal_checkpoint"]["slot_complete"] == true
+                && launch["unit"] == route.unit
+                && launch["invocation_id"] == invocation
+                && launch["profile"] == json!(route.profile()),
+            "epoch 231 adjacent replay did not reach its admitted private checkpoint"
+        );
+        focused::drained(n, route.unit, route.guard, invocation)?;
+        let watcher = "epoch231-adjacent-99849803-terminal-v2.service";
+        let owner = n.show_fields(watcher, "ActiveState,MainPID,ControlGroup,Job")?;
+        ensure!(
+            owner["ActiveState"] == "inactive" && owner["MainPID"] == "0"
+                && owner["ControlGroup"] == "" && owner["Job"] == "",
+            "epoch 231 adjacent terminal watcher has not drained"
+        );
+        reference
+    } else {
+        let route = PRODUCERS
+            .into_iter()
+            .find(|route| route.producer == unit)
+            .context("foreign sampled epoch 231 producer")?;
+        drained(n, route)?
+    };
     let terminal = reference.sealed()?;
     let exit = binding(&terminal["pid1_exit"])?.sealed()?;
     check_sample_lineage(row, &terminal, &exit)?;
