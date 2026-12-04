@@ -650,12 +650,28 @@ NEXT_CODEC_296 = Scope(
     "f04c08918471bb3963cd4c96cb7d25cf2501b69756a6d86b9982de6338ad2950",
     173_207_977_984, 128 << 30, 64 << 20, "40-47",
 )
-CODEC_ROUTES_296 = (CODEC_WINDOW_296, ADJACENT_CODEC_296, NEXT_CODEC_296)
-CODEC_WINDOW_GUARD_CPU = {CODEC_WINDOW_296: "96", ADJACENT_CODEC_296: "96", NEXT_CODEC_296: "104"}
+CODEC_128129775_296 = Scope(
+    296, V / "horizon296-codec-window-128129775-v1",
+    "horizon-qualify-296-codec-window-128129775-v1.service",
+    "horizon-296-codec-window-128129775-protective-v1.service",
+    "epoch296-private-codec-window-qualification", "foundation-epoch296-replay-roster-binding-v1",
+    "080d51f111314e9dad058e6727476e57e8359a2ed3c548ba1e5c17c93172c539",
+    "73c50a736d1e65df050d7e18a755e1a7e6d4a2db71f71f51d21ccca0be4a8096",
+    173_207_977_984, 128 << 30, 64 << 20, "40-47",
+)
+CODEC_ROUTES_296 = (CODEC_WINDOW_296, ADJACENT_CODEC_296, NEXT_CODEC_296, CODEC_128129775_296)
+CODEC_WINDOW_GUARD_CPU = {
+    CODEC_WINDOW_296: "96", ADJACENT_CODEC_296: "96", NEXT_CODEC_296: "104", CODEC_128129775_296: "104",
+}
+CODEC_ADJACENT_PREDECESSORS_296 = {
+    NEXT_CODEC_296: (128115710, 128122396, 6300, "b7216c3ac08f49a985b215e41fe556dc"),
+    CODEC_128129775_296: (128122396, 128129775, 6686, "569a3b66ab9643cea49e4f12e25fda57"),
+}
 SCOPED_ARGS = {
     "--codec-window296": CODEC_WINDOW_296,
     "--codec-window296-128115710": ADJACENT_CODEC_296,
     "--codec-window296-128122396": NEXT_CODEC_296,
+    "--codec-window296-128129775": CODEC_128129775_296,
     "--window266": WINDOW_266,
     "--successor266": SUCCESSOR_266,
     "--following266": FOLLOWING_266,
@@ -1286,8 +1302,8 @@ def launch(kit, roster_ref, scope, *, retry_codec_window=False):
     failed_start = None
     if scope is ADJACENT_CODEC_296:
         tokens = V / "horizon296-codec-window-128115710-tokens-v1"
-    if scope is NEXT_CODEC_296:
-        tokens = V / "horizon296-codec-window-128122396-tokens-v1"
+    if scope in CODEC_ADJACENT_PREDECESSORS_296:
+        tokens = V / f"horizon296-codec-window-{CODEC_ADJACENT_PREDECESSORS_296[scope][1]}-tokens-v1"
     if scope is CODEC_WINDOW_296:
         tokens = V / "horizon296-codec-window-128109410-tokens-v1"
         if retry_codec_window:
@@ -1430,15 +1446,16 @@ def launch(kit, roster_ref, scope, *, retry_codec_window=False):
             f"{bootstrap['device']}:{bootstrap['inode']}:{bootstrap['size']}:"
             f"{bootstrap['mtime_ns'] // 1_000_000_000}:{bootstrap['ctime_ns'] // 1_000_000_000}")
         namespace = {"mounted_device_inode_size": tested["bound_read_only_inputs"]}
-    elif scope is NEXT_CODEC_296:
+    elif scope in CODEC_ADJACENT_PREDECESSORS_296:
+        bootstrap_slot, end_slot, predecessor_positions, predecessor_invocation = CODEC_ADJACENT_PREDECESSORS_296[scope]
         assert preflight["profile"] == scope.profile and preflight["replay_launched"] is False
         assert preflight["snapshot_sha256_rechecked"] and preflight["private_namespace_validated"]
         assert preflight["writable_private_state_validated"] and preflight["static_guard_validated"]
         tested = ops.bound(ops.ref(state / "namespace.json"))
         assert tested["worker_started"] is False and tested["publication_authorized"] is False
-        assert tested["schema"] == "foundation-epoch296-128122396-namespace-v1"
+        assert tested["schema"] == f"foundation-epoch296-{end_slot}-namespace-v1"
         recheck = ops.bound(profile["bootstrap_recheck"])
-        assert recheck["schema"] == "foundation-epoch296-128115710-bootstrap-rehash-v1"
+        assert recheck["schema"] == f"foundation-epoch296-{bootstrap_slot}-bootstrap-rehash-v1"
         assert recheck["custody"] == profile["bootstrap"] and recheck["pid1_success_cursor"]
         assert all(profile["readonly_bindings"][0][key] == value for key, value in recheck["snapshot"].items())
         custody = ops.bound(profile["bootstrap"])
@@ -1449,15 +1466,15 @@ def launch(kit, roster_ref, scope, *, retry_codec_window=False):
         qualified = ops.bound(profile["source"])
         assert qualified["predecessor_verification"] == profile["predecessor_verification"]
         assert qualified["independent_bootstrap_rehash"] == profile["bootstrap_recheck"]
-        assert (qualified["first_slot"], qualified["last_slot"], qualified["positions"]) == (128115711, 128122396, 6686)
+        assert (qualified["first_slot"], qualified["last_slot"], qualified["positions"]) == (bootstrap_slot + 1, end_slot, end_slot - bootstrap_slot)
         assert qualified["publication_authorized"] is qualified["worker_admission_issued"] is False
         predecessor = ops.bound(profile["predecessor_verification"])
         terminal = ops.bound(qualified["predecessor_terminal"])
         assert predecessor["terminal"] == qualified["predecessor_terminal"]
         assert predecessor["publication_authorized"] is False
         assert terminal["state"] == "checkpoint-verified" and terminal["guard_drained"]
-        assert terminal["checkpoint"]["slot"] == 128115710 and predecessor["positions"] == 6300
-        assert predecessor["producer_invocation"] == terminal["invocation_id"] == "b7216c3ac08f49a985b215e41fe556dc"
+        assert terminal["checkpoint"]["slot"] == bootstrap_slot and predecessor["positions"] == predecessor_positions
+        assert predecessor["producer_invocation"] == terminal["invocation_id"] == predecessor_invocation
         observed = Path(bootstrap["path"]).stat()
         assert observed.st_uid == 0 and not observed.st_mode & 0o222
         assert observed.st_ctime_ns == bootstrap["ctime_ns"] and observed.st_mtime_ns == bootstrap["mtime_ns"]
@@ -1571,8 +1588,9 @@ def launch(kit, roster_ref, scope, *, retry_codec_window=False):
                       else "foundation-230-hourly-token-probe-v1")
         if scope is ADJACENT_CODEC_296:
             probe_unit = "foundation-296-128115710-token-probe-v1"
-        elif scope is NEXT_CODEC_296:
-            probe_unit = "foundation-296-128122396-token-probe-v1"
+        elif scope in CODEC_ADJACENT_PREDECESSORS_296:
+            end_slot = CODEC_ADJACENT_PREDECESSORS_296[scope][1]
+            probe_unit = f"foundation-296-{end_slot}-token-probe-v1"
         elif scope is CODEC_WINDOW_296:
             probe_unit = "foundation-296-codec-window-token-probe-v1"
         elif scope is FIRST_7871_230:
@@ -1632,7 +1650,8 @@ def launch(kit, roster_ref, scope, *, retry_codec_window=False):
         confirmation = current_fit(kit, roster, root, scope, held=True)
         release_schemas = {
             ADJACENT_CODEC_296: "foundation-epoch296-codec-window-guard-release-fit-v1",
-            NEXT_CODEC_296: "foundation-epoch296-codec-window-guard-release-fit-v1",
+            **dict.fromkeys(CODEC_ADJACENT_PREDECESSORS_296,
+                            "foundation-epoch296-codec-window-guard-release-fit-v1"),
             CODEC_WINDOW_296: "foundation-epoch296-codec-window-guard-release-fit-v1",
             PREDECESSOR_266: "foundation-epoch266-original-predecessor-guard-release-fit-v1",
             OVERLAP_266: "foundation-epoch266-hourly-overlap-guard-release-fit-v1",
@@ -1709,14 +1728,16 @@ if __name__ == "__main__":
         scripts.extend((Path(epoch266_overlap.__file__), Path(epoch231_296_adjacent_cadence.__file__),
                         Path(released["collector296"]["path"])))
         launcher_source = "epoch296_loader_focused_launch.py"
-    if scope is NEXT_CODEC_296:
+    if scope in CODEC_ADJACENT_PREDECESSORS_296:
         sys.path.insert(0, str(CONTROL))
-        import epoch296_128122396_cadence
+        from importlib import import_module
 
-        released = epoch296_128122396_cadence.checked_release()
+        end_slot = CODEC_ADJACENT_PREDECESSORS_296[scope][1]
+        cadence = import_module(f"epoch296_{end_slot}_cadence")
+        released = cadence.checked_release()
         assert released["preflight"] == scope.preflight
         assert kit.ops.ref(launcher.resolve()) == released["launcher296"]
-        scripts.extend((Path(epoch266_overlap.__file__), Path(epoch296_128122396_cadence.__file__)))
+        scripts.extend((Path(epoch266_overlap.__file__), Path(cadence.__file__)))
         collector = Path(released["collector296"]["path"])
         assert collector.read_bytes() == git("show", f"{remote}:{SOURCE / 'epoch296_feature_terminal.py'}")
         launcher_source = "epoch296_loader_focused_launch.py"
