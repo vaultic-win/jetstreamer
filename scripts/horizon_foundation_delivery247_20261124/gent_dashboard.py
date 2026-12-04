@@ -1712,6 +1712,52 @@ def repair_rows(fleet, sample, active_epochs):
     return repairs
 
 
+def checkpoint_296_handoff(sample, eta, state_root=Path("/var/lib/jetstreamer")):
+    candidates = []
+    for state in state_root.glob("horizon296-codec-window-*-v1"):
+        match = re.fullmatch(r"horizon296-codec-window-(\d+)-v1", state.name)
+        if match:
+            candidates.append((int(match[1]), state))
+    for slot, state in sorted(candidates, reverse=True):
+        try:
+            receipt = state / "verification-run-v1/completion.json"
+            finished = read(receipt)
+            if (finished["schema"] != "foundation-epoch296-adjacent-private-verification-completion-v1"
+                    or finished["verified"] is not True or finished["publication_authorized"] is not False
+                    or datetime.fromisoformat(finished["completed_at"]) > sample
+                    or finished["terminal"]["path"] != str(state / "terminal.json")):
+                continue
+            closed = bound(finished["terminal"])
+            if (closed["state"] != "checkpoint-verified" or closed["guard_drained"] is not True
+                    or closed["epoch"] != 296 or closed["checkpoint"]["slot"] != slot
+                    or closed["invocation_id"] != finished["producer_invocation"]):
+                continue
+            attention = "Checkpoint verified. The next interval needs a qualified bootstrap and guarded admission."
+            for next_slot, successor in sorted(candidates):
+                update = successor / "preflight.json"
+                if next_slot <= slot or not update.is_file() or update.stat().st_mtime > sample.timestamp():
+                    continue
+                try:
+                    preflight = read(update)
+                    if (preflight["epoch"] != 296 or preflight["first_slot"] != slot + 1
+                            or preflight["last_slot"] != next_slot or preflight["replay_launched"] is not False
+                            or preflight["publication_authorized"] is not False
+                            or preflight["private_namespace_validated"] is not True
+                            or preflight["snapshot_sha256_rechecked"] is not True):
+                        continue
+                    profile = bound(preflight["profile"])
+                except (OSError, KeyError, TypeError, ValueError):
+                    continue
+                if profile["predecessor_verification"] == {"path": str(receipt), "sha256": sha(receipt.read_bytes())}:
+                    attention = f"Bootstrap and preflight verified through slot {next_slot:,}. Guarded admission is pending."
+                    break
+            return {"epoch": 296, "state": "Stalled", "work": "Checkpoint handoff",
+                    "executing_replay": False, "slot": slot, "eta": eta, "attention": attention}
+        except (OSError, KeyError, TypeError, ValueError):
+            continue
+    return None
+
+
 def lane_rows(fleet, observer, sample, forecasts):
     rows = []
     etas = {row["epoch"]: row["eta"] for row in forecasts
@@ -1743,6 +1789,9 @@ def lane_rows(fleet, observer, sample, forecasts):
         overlap_231 = None
     if overlap_231 is not None:
         rows.append(overlap_231)
+    if not any(row["epoch"] == 296 for row in active_rows):
+        if handoff := checkpoint_296_handoff(sample, etas.get(296)):
+            rows.append(handoff)
     replay_229 = next((row["producer"] for row in active_rows if row["epoch"] == 229 and row.get("producer")), None)
     try:
         retained_229 = checkpoint_229_retained_verification(etas.get(229), replay_229)
