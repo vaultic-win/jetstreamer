@@ -2948,9 +2948,19 @@ impl Focused {
         let namespace = binding(&receipt["namespace"])?.sealed()?;
         let token = binding(&receipt["token_access"])?.sealed()?;
         let custody = binding(&receipt["bootstrap_custody"])?.sealed()?;
-        for key in ["node", "worker", "guard"] {
+        for key in ["node", "guard"] {
             binding(&profile[key])?.artifact()?;
         }
+        let worker = &profile["worker"];
+        let worker_artifact = Bound::new(text(worker, "path")?, text(worker, "sha256")?);
+        worker_artifact.artifact()?;
+        let metadata = fs::symlink_metadata(&worker_artifact.path)?;
+        ensure!(
+            metadata.dev() == num(worker, "device")?
+                && metadata.ino() == num(worker, "inode")?
+                && metadata.len() == num(worker, "size")?,
+            "epoch 224 historical worker identity changed"
+        );
         let inputs = profile["readonly_bindings"].as_array().context("epoch 224 inputs")?;
         let mut names = BTreeSet::new();
         for input in inputs {
