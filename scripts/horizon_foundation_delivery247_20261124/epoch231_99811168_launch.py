@@ -213,7 +213,33 @@ ADJACENT_99865367 = replace(
 )
 
 
+ADJACENT_99873490_PRESTART = {
+    "path": str(BASE / "horizon231-adjacent-99873490-runtime-v1/adjacent-prestart-qualification.json"),
+    "sha256": "60d72644a0f9b70529eb97ad61e258b38a196131be1d2af9b2d6f37d6a20d0d0",
+}
+ADJACENT_99873490 = replace(
+    ADJACENT_RETRY,
+    scope=replace(ADJACENT_RETRY.scope,
+        state=BASE / "horizon231-adjacent-99873490-runtime-v1",
+        unit="horizon-qualify-checkpoint-continuation-231-99873490-v1.service",
+        guard="horizon-231-adjacent-99873490-protective-v1.service",
+        profile_sha="88336076e1b06181c884a42d0d3003769c4dc5061e24a9c946b132945dbbd743",
+        preflight_sha="9bc591bae0d72e23ab8e5823c0504d0b2ac7166949c73098ea6b031f3a8fc9e6"),
+    root=Path("/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99873490-v1"),
+    flag="--adjacent231-99873490-quote",
+    watcher="epoch231-adjacent-99873490-terminal-v1.service",
+    terminal={"path": str(BASE / "horizon231-99873490-terminal-build-v1/output/horizon266-overlap-compare"),
+              "sha256": "2f17112423f2d884667d0f7797c008971333b52bdfd71df962646d20c316895f"},
+    terminal_acceptance={"path": str(BASE / "horizon231-99873490-terminal-build-v1/runtime-qualification.json"),
+                         "sha256": "584eb13201b6a0ad5362458bc6a5071783e7689b8330629a967ce1d7280d7a0d"},
+    terminal_command="monitor-adjacent231-99873490-terminal",
+    terminal_tests=70,
+)
+
+
 def adjacent_prestart(route):
+    if route is ADJACENT_99873490:
+        return ADJACENT_99873490_PRESTART
     if route is ADJACENT_99865367:
         return ADJACENT_99865367_PRESTART
     if route is ADJACENT_NEXT:
@@ -222,7 +248,7 @@ def adjacent_prestart(route):
 
 
 def adjacent_proof_field(route):
-    return "predecessor_verification" if route in (ADJACENT_NEXT, ADJACENT_99865367) else "predecessor_overlap"
+    return "predecessor_verification" if route in (ADJACENT_NEXT, ADJACENT_99865367, ADJACENT_99873490) else "predecessor_overlap"
 
 
 def adjacent_inputs(ops, profile, preflight, route):
@@ -256,11 +282,14 @@ def adjacent_inputs(ops, profile, preflight, route):
     assert ops.ref(terminal_view) == layout["predecessor_terminal_projection"]
     proof = inputs[adjacent_proof_field(route)]
     target = Path(proof["path"])
-    if route in (ADJACENT_NEXT, ADJACENT_99865367):
+    if route in (ADJACENT_NEXT, ADJACENT_99865367, ADJACENT_99873490):
         assert prestart["previous_verification"] == proof == preflight["predecessor_verification"]
         assert prestart["read_only_namespace"]["predecessor_verification_readonly"]
         assert verification["schema"] == "foundation-epoch231-adjacent-private-verification-completion-v1"
-        positions, blocks = (7_847, 7_400) if route is ADJACENT_99865367 else (7_830, 7_300)
+        positions, blocks = {
+            ADJACENT_99865367.scope.unit: (7_847, 7_400),
+            ADJACENT_99873490.scope.unit: (7_717, 7_200),
+        }.get(route.scope.unit, (7_830, 7_300))
         assert verification["positions"] == positions and verification["blocks"] == blocks
         assert verification["epoch"] == 231 and verification["verified"] is True
         assert verification["terminal"] == inputs["predecessor_terminal"]
@@ -550,7 +579,8 @@ def running_owners():
 
 if __name__ == "__main__":
     routes = {"--run": FIRST, "--run-extension": TAIL, "--run-retry": RETRY, "--run-adjacent-99849803": ADJACENT, "--run-adjacent-99849803-retry": ADJACENT_RETRY,
-              "--run-adjacent-99857650": ADJACENT_NEXT, "--run-adjacent-99865367": ADJACENT_99865367}
+              "--run-adjacent-99857650": ADJACENT_NEXT, "--run-adjacent-99865367": ADJACENT_99865367,
+              "--run-adjacent-99873490": ADJACENT_99873490}
     assert __debug__ and os.geteuid() == 0 and len(sys.argv) == 2
     if sys.argv[1] == "--run-following":
         import epoch231_99826585_cadence as following
@@ -568,7 +598,12 @@ if __name__ == "__main__":
     assert os.environ["CODEX_THREAD_ID"] == kit.replay.THREAD
     for source in (Path(__file__), Path(current_fit.__code__.co_filename), Path(activate_guarded.__code__.co_filename)):
         assert source.read_bytes() == git("show", f"origin/account-updates:{SOURCE / source.name}")
-    if route is ADJACENT_99865367:
+    if route is ADJACENT_99873490:
+        import epoch231_99873490_cadence
+        installed = epoch231_99873490_cadence.checked_release()
+        assert installed["preflight"] == route.scope.preflight
+        assert_hourly_drained(kit.ops, ADJACENT_99865367)
+    elif route is ADJACENT_99865367:
         import epoch231_99865367_cadence
         installed = epoch231_99865367_cadence.checked_release()
         assert installed["preflight"] == route.scope.preflight
