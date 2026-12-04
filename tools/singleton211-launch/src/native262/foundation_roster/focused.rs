@@ -289,11 +289,34 @@ pub(super) const FOLLOWING_99532078_230: Focused = Focused {
 };
 
 pub(super) const FOLLOWING_99532078_230_FLAG: &str = "--following230-99540161-replay-quote";
+pub(super) const FOLLOWING_99540161_230_FLAG: &str = "--following230-99547701-replay-quote";
+
+pub(super) const FOLLOWING_99540161_230: Focused = Focused {
+    unit: "horizon-qualify-230-following-99540161-v1.service",
+    guard: "horizon-230-following-99540161-protective-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-230-following-99540161-v1",
+    first: 99_540_162,
+    last: 99_547_701,
+    kind: "epoch230-private-following-99540161-window",
+    state: "/var/lib/jetstreamer/horizon230-following-99540161-runtime-v1",
+    preflight_sha: "eea7d0a0c167f5533dcd6472d4c1932c2afa73897a02620d7f434e9124bec159",
+    profile_sha: "a9e9804de6d5b9a2b6259d168e3c16a375caad97d75c2e6ed0e36120179756e5",
+    ..FOLLOWING_99532078_230
+};
 
 pub(super) fn following_99532078_230_source() -> Result<Bound> {
     let source = Bound::new(
         "/var/lib/jetstreamer/horizon230-99540161-static-preparation-v1/source-finalized.json",
         "9e2aa3130d7b54f334fd39ff27f58b5d82024cacbfbca73df5458fcd2399bfb2",
+    );
+    source.sealed()?;
+    Ok(source)
+}
+
+pub(super) fn following_99540161_230_source() -> Result<Bound> {
+    let source = Bound::new(
+        "/var/lib/jetstreamer/horizon230-99547701-static-preparation-v1/source-finalized.json",
+        "031efe20715c2d9b2022746b5b3e7cfe3ac6404f57a6a7d3a52c7677eb985f78",
     );
     source.sealed()?;
     Ok(source)
@@ -990,6 +1013,7 @@ pub(super) const SCOPES: [&Focused; 58] = [
     &SUCCESSOR_REPLAY_230,
     &FOLLOWING_REPLAY_230,
     &FOLLOWING_99532078_230,
+    &FOLLOWING_99540161_230,
     &V1627_230,
     &ADJACENT_230,
     &NEXT_V1627_230,
@@ -1455,6 +1479,14 @@ pub(super) fn window_230_drained(n: &mut Native, row: &Value) -> Result<Option<B
                 "foundation-epoch230-following-99532078-drain-v1",
                 "foundation-epoch230-following-99532078-terminal-evidence-v1",
             ),
+            unit if unit == FOLLOWING_99540161_230.unit => (
+                &FOLLOWING_99540161_230,
+                text(&row["producer"], "InvocationID")?,
+                text(row, "launch_receipt_sha256")?,
+                "/var/lib/jetstreamer/horizon230-following-99540161-terminal-collector-v1/evidence/terminal-evidence.json",
+                "foundation-epoch230-following-99540161-drain-v1",
+                "foundation-epoch230-following-99540161-terminal-evidence-v1",
+            ),
             unit if unit == RETRY_NEXT_V1627_230.unit => (
                 &RETRY_NEXT_V1627_230,
                 "a90c6797427a495894f69eb5b496767f",
@@ -1527,7 +1559,14 @@ pub(super) fn window_230_drained(n: &mut Native, row: &Value) -> Result<Option<B
 
 pub(super) fn following_230_predecessor(n: &mut Native, source: &Value) -> Result<Bound> {
     let (spec, drain_schema, terminal_path, terminal_schema) =
-        if source["schema"] == "foundation-epoch230-99540161-finalized-window-v1" {
+        if source["schema"] == "foundation-epoch230-99547701-finalized-window-v1" {
+            (
+                &FOLLOWING_99532078_230,
+                "foundation-epoch230-following-99532078-drain-v1",
+                "/var/lib/jetstreamer/horizon230-following-99532078-terminal-collector-v1/evidence/terminal-evidence.json",
+                "foundation-epoch230-following-99532078-terminal-evidence-v1",
+            )
+        } else if source["schema"] == "foundation-epoch230-99540161-finalized-window-v1" {
             (
                 &FOLLOWING_REPLAY_230,
                 "foundation-epoch230-following-drain-v1",
@@ -2126,7 +2165,8 @@ pub(super) fn predecessor_266_drained(n: &mut Native, row: &Value) -> Result<Opt
 
 impl Focused {
     pub(super) fn is_following_230(&self) -> bool {
-        [FOLLOWING_REPLAY_230.unit, FOLLOWING_99532078_230.unit].contains(&self.unit)
+        [FOLLOWING_REPLAY_230.unit, FOLLOWING_99532078_230.unit, FOLLOWING_99540161_230.unit]
+            .contains(&self.unit)
     }
 
     pub(super) fn is_codec_window_296(&self) -> bool {
@@ -2702,8 +2742,11 @@ impl Focused {
                 && metadata.ino() == num(bootstrap, "inode")?
                 && metadata.len() == num(bootstrap, "size")?
         } else if self.is_following_230() {
-            let next = self.unit == FOLLOWING_99532078_230.unit;
-            let source_ref = if next {
+            let adjacent = self.unit == FOLLOWING_99540161_230.unit;
+            let next = self.unit == FOLLOWING_99532078_230.unit || adjacent;
+            let source_ref = if adjacent {
+                following_99540161_230_source()?
+            } else if next {
                 following_99532078_230_source()?
             } else {
                 following_230_intake()?
@@ -2727,9 +2770,13 @@ impl Focused {
             binding(&profile["worker"])?.artifact()?;
             binding(&profile["epoch_hashes"])?.artifact()?;
             let custody_matches = if next {
-                let static_source = binding(&source["static_source"])?.sealed()?;
+                let source_preparation = if adjacent {
+                    source["source_identities"].clone()
+                } else {
+                    binding(&source["static_source"])?.sealed()?["source"].clone()
+                };
                 source["bootstrap_custody"] == json!(custody_ref)
-                    && custody["source_preparation"] == static_source["source"]
+                    && custody["source_preparation"] == source_preparation
                     && custody["schema"] == "foundation-epoch230-adjacent-bootstrap-custody-v1"
                     && custody["whole_file_sha256_verified_by_restore"] == true
                     && custody["replay_admitted"] == false
@@ -2743,6 +2790,24 @@ impl Focused {
                     && custody["whole_file_sha256_rechecked"] == true
                     && custody["copy_count"] == 1
                     && bootstrap["bytes"] == source["bootstrap"]["size"]
+            };
+            let playback_verified = if adjacent {
+                let start = binding(&playback["start"])?.sealed()?;
+                playback["schema"] == "foundation-epoch230-99540161-full-poh-v1"
+                    && playback["positions"] == predecessor["slot_count"]
+                    && playback["poh_blocks"] == 7_600
+                    && playback["archive"] == predecessor["archive"]
+                    && playback["native_terminal"] == source["predecessor_terminal"]
+                    && start["invocation_id"] == playback["invocation_id"]
+                    && start["archive"] == playback["archive"]
+                    && start["native_terminal"] == playback["native_terminal"]
+                    && predecessor["terminal_checkpoint"]["last_blockhash"]
+                        == source["bootstrap"]["finalized_blockhash"]
+            } else {
+                playback["all_positions_read"] == true
+                    && playback["full_poh_verified"] == true
+                    && playback["archive_sha256"] == predecessor["archive"]["sha256"]
+                    && playback["terminal_blockhash"] == source["bootstrap"]["finalized_blockhash"]
             };
             receipt["profile"] == json!(profile_ref)
                 && receipt["first_slot"] == self.first
@@ -2771,11 +2836,8 @@ impl Focused {
                 && profile["epoch_hashes"] == source["checkpoint_names"]
                 && profile["prior_terminal"] == source["predecessor_drain"]
                 && receipt["prior_playback"] == profile["prior_playback"]
-                && playback["all_positions_read"] == true
-                && playback["full_poh_verified"] == true
+                && playback_verified
                 && playback["last_slot"] == self.first - 1
-                && playback["archive_sha256"] == predecessor["archive"]["sha256"]
-                && playback["terminal_blockhash"] == source["bootstrap"]["finalized_blockhash"]
                 && metadata.is_file()
                 && metadata.nlink() == 1
                 && metadata.uid() == 0

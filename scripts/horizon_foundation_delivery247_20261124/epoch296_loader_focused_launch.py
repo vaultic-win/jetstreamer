@@ -130,7 +130,17 @@ FOLLOWING_99532078_230 = replace(
     profile_sha="10e4f6c3aba2b939dbf4f14d7f2ceae27f66b459c20a3355c7f2fdca9f83f638",
     preflight_sha="be697f6b1ff0850a750f55aa64f39348c9dbd43693c5cd802acc25ebf3e0b2ce",
 )
-FOLLOWING_230_SCOPES = (FOLLOWING_REPLAY_230, FOLLOWING_99532078_230)
+FOLLOWING_99540161_230 = replace(
+    FOLLOWING_99532078_230,
+    state=V / "horizon230-following-99540161-runtime-v1",
+    unit="horizon-qualify-230-following-99540161-v1.service",
+    guard="horizon-230-following-99540161-protective-v1.service",
+    kind="epoch230-private-following-99540161-window",
+    profile_sha="a9e9804de6d5b9a2b6259d168e3c16a375caad97d75c2e6ed0e36120179756e5",
+    preflight_sha="eea7d0a0c167f5533dcd6472d4c1932c2afa73897a02620d7f434e9124bec159",
+)
+PINNED_FOLLOWING_230_SCOPES = (FOLLOWING_99532078_230, FOLLOWING_99540161_230)
+FOLLOWING_230_SCOPES = (FOLLOWING_REPLAY_230, *PINNED_FOLLOWING_230_SCOPES)
 FOLLOWING_230_GUARD_CPU = "120"
 V1627_230 = Scope(
     230, V / "horizon230-v1627-replay-runtime-v1",
@@ -752,6 +762,7 @@ SCOPED_ARGS = {
     "--successor-replay-230": SUCCESSOR_REPLAY_230,
     "--following-replay-230": FOLLOWING_REPLAY_230,
     "--following-99532078-replay-230": FOLLOWING_99532078_230,
+    "--following-99540161-replay-230": FOLLOWING_99540161_230,
     "--first7871-230": FIRST_7871_230, "--v1627-230": V1627_230, "--trace296": TRACE_296, "--feature296": FEATURE_296,
 }
 
@@ -853,7 +864,12 @@ def current_fit(kit, roster, root, scope, *, held=False):
         assert sorted(protected_cpus) == proof["exclusive_online_cpus"] == [*range(56, 64), *range(120, 128)]
         assert proof["guard_cpu"] == int(FOLLOWING_230_GUARD_CPU)
         protected_226_fit(fit)
-        if scope is FOLLOWING_99532078_230:
+        if scope is FOLLOWING_99540161_230:
+            require_230_drained(ops, proof["predecessor_terminal"], FOLLOWING_99532078_230, {
+                "path": str(FOLLOWING_99532078_230.state / "terminal.json"),
+                "sha256": "6f764b2cf60ac71d51a606eae2ad491d80cbb7f90b25a46bdea1ad1682e4e176",
+            }, "0ce8455e3eed4579840dfc2ff5d832d3", 99_540_161)
+        elif scope is FOLLOWING_99532078_230:
             require_230_drained(ops, proof["predecessor_terminal"], FOLLOWING_REPLAY_230, {
                 "path": str(FOLLOWING_REPLAY_230.state / "terminal.json"),
                 "sha256": "3c62214494c97a80882901e62b2a0728ed9de6d0d7b2486159aa725801ac89e6",
@@ -1427,17 +1443,20 @@ def launch(kit, roster_ref, scope, *, retry_codec_window=False):
     assert profile["unit"] == scope.unit and profile["properties"]["AllowedCPUs"] == scope.cpus
     assert int(profile["properties"]["MemoryMax"]) == scope.ram
     assert profile["guarded_whole_tree_cap_bytes"] == scope.cap
-    if scope is FOLLOWING_99532078_230:
+    if scope in PINNED_FOLLOWING_230_SCOPES:
         sys.path.insert(0, str(CONTROL))
-        import epoch230_99540161_cadence
-
-        lifecycle = epoch230_99540161_cadence.checked_release()
+        if scope is FOLLOWING_99540161_230:
+            import epoch230_99547701_cadence as cadence230
+        else:
+            import epoch230_99540161_cadence as cadence230
+        lifecycle = cadence230.checked_release()
         assert lifecycle["profile"] == scope.profile and lifecycle["preflight"] == scope.preflight
         assert lifecycle["launcher230"] == ops.ref(Path(__file__))
         collector = ops.checked_image(lifecycle["terminal_collector"])
         chain = ops.checked_image(lifecycle["terminal_chain"])
-        exit_parent = V / "horizon230-following-99532078-exit-v1"
-        terminal_parent = V / "horizon230-following-99532078-terminal-collector-v1"
+        window = scope.state.name.removesuffix("-runtime-v1")
+        exit_parent = V / f"{window}-exit-v1"
+        terminal_parent = V / f"{window}-terminal-collector-v1"
         for parent in (exit_parent, terminal_parent):
             meta = parent.lstat()
             assert parent.resolve() == parent and stat.S_ISDIR(meta.st_mode) and meta.st_uid == 0
@@ -1485,11 +1504,12 @@ def launch(kit, roster_ref, scope, *, retry_codec_window=False):
             f'{view["device"]}:{view["inode"]}:{view["bytes"]}' for view in mount["bindings"]]}
         custody = ops.bound(profile["bootstrap_custody"])
         assert custody["copy_drained"]
-        if scope is FOLLOWING_99532078_230:
+        if scope in PINNED_FOLLOWING_230_SCOPES:
             source = ops.bound(profile["source_window"])
-            static_source = ops.bound(source["static_source"])
+            source_preparation = (source["source_identities"] if scope is FOLLOWING_99540161_230
+                                  else ops.bound(source["static_source"])["source"])
             assert source["bootstrap_custody"] == profile["bootstrap_custody"]
-            assert custody["source_preparation"] == static_source["source"]
+            assert custody["source_preparation"] == source_preparation
             assert custody["whole_file_sha256_verified_by_restore"] and custody["replay_admitted"] is False
         else:
             assert custody["whole_file_sha256_rechecked"] and custody["copy_count"] == 1
@@ -1796,8 +1816,10 @@ def launch(kit, roster_ref, scope, *, retry_codec_window=False):
            if scope in CODEC_ROUTES_296 else {}),
     })
     if scope in FOLLOWING_230_SCOPES:
-        chain_unit = ("epoch230-following-99532078-terminal-chain-v1" if scope is FOLLOWING_99532078_230
-                      else "epoch230-following-terminal-chain-v1")
+        if scope in PINNED_FOLLOWING_230_SCOPES:
+            chain_unit = scope.state.name.replace("horizon230-", "epoch230-").replace("-runtime-", "-terminal-chain-")
+        else:
+            chain_unit = "epoch230-following-terminal-chain-v1"
         subprocess.run([
             "/usr/bin/systemd-run", "--quiet", "--no-block",
             f"--unit={chain_unit}", "--property=Type=exec",

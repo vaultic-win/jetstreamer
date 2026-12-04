@@ -353,6 +353,12 @@ const FOLLOWING_99532078_230_PROFILE_SHA: &str =
     "10e4f6c3aba2b939dbf4f14d7f2ceae27f66b459c20a3355c7f2fdca9f83f638";
 const FOLLOWING_99532078_230_PREFLIGHT_SHA: &str =
     "be697f6b1ff0850a750f55aa64f39348c9dbd43693c5cd802acc25ebf3e0b2ce";
+const FOLLOWING_99540161_230_UNIT: &str = "horizon-qualify-230-following-99540161-v1.service";
+const FOLLOWING_99540161_230_STATE: &str = "horizon230-following-99540161-runtime-v1";
+const FOLLOWING_99540161_230_PROFILE_SHA: &str =
+    "a9e9804de6d5b9a2b6259d168e3c16a375caad97d75c2e6ed0e36120179756e5";
+const FOLLOWING_99540161_230_PREFLIGHT_SHA: &str =
+    "eea7d0a0c167f5533dcd6472d4c1932c2afa73897a02620d7f434e9124bec159";
 
 struct Hourly231 {
     unit: &'static str,
@@ -550,6 +556,13 @@ const SCOPES: &[Scope] = &[
         attempt: "following-99532078-v1",
         state: FOLLOWING_99532078_230_STATE,
         kind: "epoch230-private-following-99532078-window",
+    },
+    Scope {
+        epoch: 230,
+        unit: FOLLOWING_99540161_230_UNIT,
+        attempt: "following-99540161-v1",
+        state: FOLLOWING_99540161_230_STATE,
+        kind: "epoch230-private-following-99540161-window",
     },
     Scope {
         epoch: 230,
@@ -1059,9 +1072,14 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
             "epoch 230 successor continuation bindings differ"
         );
     }
-    if [FOLLOWING_230_UNIT, FOLLOWING_99532078_230_UNIT].contains(&claim.unit.as_str()) {
+    if [FOLLOWING_230_UNIT, FOLLOWING_99532078_230_UNIT, FOLLOWING_99540161_230_UNIT]
+        .contains(&claim.unit.as_str())
+    {
         let (directory, profile_sha, preflight_sha, bounds) =
-            if claim.unit == FOLLOWING_99532078_230_UNIT {
+            if claim.unit == FOLLOWING_99540161_230_UNIT {
+                (FOLLOWING_99540161_230_STATE, FOLLOWING_99540161_230_PROFILE_SHA,
+                 FOLLOWING_99540161_230_PREFLIGHT_SHA, [99_540_162, 99_547_701])
+            } else if claim.unit == FOLLOWING_99532078_230_UNIT {
                 (FOLLOWING_99532078_230_STATE, FOLLOWING_99532078_230_PROFILE_SHA,
                  FOLLOWING_99532078_230_PREFLIGHT_SHA, [99_532_079, 99_540_161])
             } else {
