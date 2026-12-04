@@ -857,7 +857,7 @@ const SCOPES: &[Scope] = &[
         unit: ADJACENT_115069270.unit,
         attempt: "window-115069270-adjacent-v1",
         state: ADJACENT_115069270.state,
-        kind: "epoch266-private-window-qualification",
+        kind: "epoch266-private-hourly-window",
     },
     Scope {
         epoch: 266,
