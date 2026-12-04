@@ -76,8 +76,8 @@ fn qualified(
         .as_u64()
         .context("fixture ciphertext length")?;
     ensure!(
-        prepared.path == Path::new(holding227::PREPARATION.0)
-            && prepared.sha256 == holding227::PREPARATION.1
+        prepared.path == Path::new(route.preparation.0)
+            && prepared.sha256 == route.preparation.1
             && proof["schema"] == "foundation-epoch227-local-openpgp-qualification-v1"
             && proof["cgroup_drained"] == true
             && fixture["plaintext_sha256"] == archive.sha256

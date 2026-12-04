@@ -413,7 +413,7 @@ pub(super) async fn run(route: &'static Route, check: bool, value: Value) -> Res
         .join(format!("archive227-{}-{}.blob", route.last, archive.sha256));
     let operation = json!({"schema":"foundation-epoch227-retained-archive-retirement-operation-v1",
         "epoch":227,"last_slot":route.last,"source":archive.path,"sha256":archive.sha256,
-        "source_identity":stamp,"source_proof":{"path":holding227::PREPARATION.0,"sha256":holding227::PREPARATION.1},
+        "source_identity":stamp,"source_proof":{"path":route.preparation.0,"sha256":route.preparation.1},
         "source_allocated_bytes":candidate["identity"]["allocated_bytes"],"quarantine":quarantine,
         "custody":plan.custody,"park_launch":plan.park_launch,"park_key":plan.park_key,
         "park_pid1_exit":terminal["__CURSOR"],"canonical_archive":false});

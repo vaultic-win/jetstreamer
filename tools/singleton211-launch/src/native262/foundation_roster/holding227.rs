@@ -1,8 +1,8 @@
-//! Admission for encrypted custody of two closed epoch 227 checkpoints.
+//! Admission for encrypted custody of closed epoch 227 checkpoints.
 use super::*;
 use std::os::unix::fs::MetadataExt;
 
-pub const PREPARATION: (&str, &str) = (
+const PREPARATION: (&str, &str) = (
     "/var/lib/jetstreamer/horizon227-closed-checkpoint-archive-holding-preparation-v1/preparation.json",
     "4c56a6e61b16336d9b937ae4fb90af8152b37e1a2e3c8391287c84f90d1c3d0f",
 );
@@ -23,6 +23,8 @@ pub struct Route {
     pub check: &'static str,
     pub park: &'static str,
     pub tmpfs_bytes: u64,
+    pub preparation: (&'static str, &'static str),
+    protected_retained_checkpoint: u64,
     pub qualification: (&'static str, &'static str),
     pub(super) flag: &'static str,
 }
@@ -35,6 +37,8 @@ pub const ROUTES: &[Route] = &[
         check: "holding-foundation-227-98111185-check",
         park: "holding-foundation-227-98111185-park",
         tmpfs_bytes: 16 << 30,
+        preparation: PREPARATION,
+        protected_retained_checkpoint: 98_125_998,
         qualification: (
             "/var/lib/jetstreamer/horizon227-98111185-openpgp-fixture-v1/qualification.json",
             "5445bfc430e00895d2ddb434d2924eec90b847e2080b847787e3e08f5519b7c5",
@@ -48,11 +52,34 @@ pub const ROUTES: &[Route] = &[
         check: "holding-foundation-227-98118328-check",
         park: "holding-foundation-227-98118328-park",
         tmpfs_bytes: 18 << 30,
+        preparation: PREPARATION,
+        protected_retained_checkpoint: 98_125_998,
         qualification: (
             "/var/lib/jetstreamer/horizon227-98118328-openpgp-fixture-v1/qualification.json",
             "8719fc93163a8c9b55a3da92755ac11c0684c55c2b64c993a83de6d96714bfa8",
         ),
         flag: "--archive227-98118328-custody-quote",
+    },
+    Route {
+        last: 98_125_998,
+        successor: 98_133_478,
+        unit: "foundation-227-98125998-archive-custody-v1.service",
+        check: "holding-foundation-227-98125998-check",
+        park: "holding-foundation-227-98125998-park",
+        tmpfs_bytes: 20 << 30,
+        preparation: (
+            "/var/lib/jetstreamer/horizon227-98125998-archive-holding-preparation-v1/preparation.json",
+            "c49b028ca2355b927d3f6b8857142d3abf74996d03a359cc3d7a44c7820d5352",
+        ),
+        protected_retained_checkpoint: 98_133_478,
+        qualification: (
+            "/var/lib/jetstreamer/horizon227-98125998-openpgp-fixture-v1/qualification.json",
+            match option_env!("JETSTREAMER_EPOCH227_98125998_CUSTODY_QUALIFICATION_SHA256") {
+                Some(digest) => digest,
+                None => "",
+            },
+        ),
+        flag: "--archive227-98125998-custody-quote",
     },
 ];
 
@@ -72,13 +99,13 @@ impl Route {
     }
 
     pub fn candidate(&self) -> Result<Value> {
-        let preparation = Bound::new(PREPARATION.0, PREPARATION.1);
+        let preparation = Bound::new(self.preparation.0, self.preparation.1);
         let proof = preparation.sealed()?;
         ensure!(
             proof["schema"]
                 == "foundation-epoch227-closed-checkpoint-archive-holding-preparation-v1"
                 && proof["epoch"] == 227
-                && proof["protected_retained_checkpoint"] == 98_125_998
+                && proof["protected_retained_checkpoint"] == self.protected_retained_checkpoint
                 && proof["remote_mutations"] == false,
             "foreign epoch 227 holding preparation"
         );
@@ -301,7 +328,7 @@ pub(super) fn retired_archive(
             && operation["last_slot"] == last
             && operation["source"] == json!(archive.path)
             && operation["sha256"] == archive.sha256
-            && operation["source_proof"] == json!(Bound::new(PREPARATION.0, PREPARATION.1))
+            && operation["source_proof"] == json!(Bound::new(route.preparation.0, route.preparation.1))
             && operation["quarantine"] == json!(quarantine_path)
             && operation["canonical_archive"] == false
             && source["device"] == expected["device"]
