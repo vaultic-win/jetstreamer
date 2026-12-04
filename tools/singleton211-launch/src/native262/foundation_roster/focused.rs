@@ -36,17 +36,61 @@ pub(super) const HOURLY_212: Focused = Focused {
     preflight_sha: "bcc388845d6ff09bca487c0b4a82144d5cc09ca09edb9063184bb4959beaf356",
     profile_sha: "cfaa978e86faf4e5b2336a559246e38768e556fa553b1d4e9e70e17008609b56",
 };
+pub(super) const HOURLY_224: Focused = Focused {
+    epoch: 224,
+    unit: "horizon-qualify-224-hourly-96779826-v1.service",
+    guard: "horizon-224-hourly-96779826-protective-v1",
+    cpus: "56-63",
+    scratch_cap: 78 << 30,
+    receipt_disk: 256 << 20,
+    producer_memory: 132 << 30,
+    root: "/home/ubuntu/.jetstreamer-private/qualification-224-hourly-96779826-v1",
+    first: 96_767_523,
+    last: 96_779_826,
+    kind: "epoch224-private-first-hourly-checkpoint",
+    preflight_schema: "foundation-epoch224-hourly-runtime-preflight-v1",
+    state: "/var/lib/jetstreamer/horizon224-hourly-96779826-runtime-v1",
+    preflight_sha: "1e068a8f81e5f732d13f482889148238470af53bed6ed80efff2a7909f502b61",
+    profile_sha: "30b0c21de87c0079ab3901d795db3e2182511b33d7bf493111d5ffb4a7bf3f2a",
+};
+
 pub(super) const HOURLY_212_FLAG: &str = "--hourly212-91593602-quote";
-pub(super) const HOURLY_212_ALL_CPUS: &str = "14-15,40-47";
-pub(super) const HOURLY_212_EXCLUSIVE: &str = "14-15,40-47,78-79,104-111";
-pub(super) const HOURLY_212_GUARD_CPU: u64 = 14;
-pub(super) const HOURLY_212_TERMINAL_CPU: u64 = 15;
-pub(super) const HOURLY_212_TERMINAL_UNIT: &str = "epoch212-hourly-91593602-terminal-v1.service";
-pub(super) const HOURLY_212_FIRST_RECORDED: u64 = 91_584_000;
-pub(super) const HOURLY_212_ROSTER_SCHEMA: &str =
-    "foundation-epoch212-hourly-replay-roster-binding-v1";
-const HOURLY_212_GUARD_RELEASE_SCHEMA: &str =
-    "foundation-epoch212-hourly-guard-release-fit-v1";
+pub(super) const HOURLY_224_FLAG: &str = "--hourly224-96779826-quote";
+
+pub(super) struct FirstHourly {
+    pub replay: &'static Focused,
+    pub all_cpus: &'static str,
+    pub exclusive: &'static str,
+    pub guard_cpu: u64,
+    pub terminal_cpu: u64,
+    pub terminal_cores: &'static str,
+    pub terminal_unit: &'static str,
+    pub first_recorded: u64,
+    pub roster_schema: &'static str,
+    monitor_command: &'static str,
+    custody_field: &'static str,
+}
+
+pub(super) static FIRST_HOURLY: &[FirstHourly] = &[
+    FirstHourly {
+        replay: &HOURLY_212, all_cpus: "14-15,40-47", exclusive: "14-15,40-47,78-79,104-111",
+        guard_cpu: 14, terminal_cpu: 15, terminal_cores: "15,79", first_recorded: 91_584_000,
+        terminal_unit: "epoch212-hourly-91593602-terminal-v1.service",
+        roster_schema: "foundation-epoch212-hourly-replay-roster-binding-v1",
+        monitor_command: "monitor-hourly212-91593602-terminal", custody_field: "source",
+    },
+    FirstHourly {
+        replay: &HOURLY_224, all_cpus: "16-17,56-63", exclusive: "16-17,56-63,80-81,120-127",
+        guard_cpu: 16, terminal_cpu: 17, terminal_cores: "17,81", first_recorded: 96_768_000,
+        terminal_unit: "epoch224-hourly-96779826-terminal-v1.service",
+        roster_schema: "foundation-epoch224-hourly-replay-roster-binding-v1",
+        monitor_command: "monitor-hourly224-96779826-terminal", custody_field: "bootstrap_custody",
+    },
+];
+
+pub(super) fn first_hourly(unit: &str) -> Option<&'static FirstHourly> {
+    FIRST_HOURLY.iter().find(|scope| scope.replay.unit == unit)
+}
 
 pub(super) const HOURLY_231: Focused = Focused {
     epoch: 231,
@@ -1146,6 +1190,7 @@ pub(super) const CODEC_128179866_296: Focused = Focused {
 
 pub(super) const SCOPES: &[&Focused] = &[
     &HOURLY_212,
+    &HOURLY_224,
     &HOURLY_231,
     &EXTENSION_231,
     &RETRY_EXTENSION_231,
@@ -1414,11 +1459,11 @@ pub(super) fn drained(n: &mut Native, producer: &str, guard: &str, invocation: &
     Ok(())
 }
 
-pub(super) fn hourly_212_live_control(n: &mut Native) -> Result<(Value, u64, u64)> {
-    let owner = n.show_fields(HOURLY_212_TERMINAL_UNIT, OWNER_FIELDS)?;
+pub(super) fn first_hourly_live_control(n: &mut Native, hourly: &FirstHourly) -> Result<(Value, u64, u64)> {
+    let owner = n.show_fields(hourly.terminal_unit, OWNER_FIELDS)?;
     let pid = text(&owner, "MainPID")?.parse::<u64>()?;
     let ticks = process_ticks(pid)?;
-    let state = Path::new(HOURLY_212.state);
+    let state = Path::new(hourly.replay.state);
     let path = state.join("terminal-watcher.json");
     let proof = Bound::new(&path, hash(&path)?).sealed()?;
     let launch = binding(&proof["registration"])?;
@@ -1428,32 +1473,32 @@ pub(super) fn hourly_212_live_control(n: &mut Native) -> Result<(Value, u64, u64
     let image = fs::metadata(&artifact.path)?;
     let running = fs::metadata(format!("/proc/{pid}/exe"))?;
     let argv = format!(
-        "{}\0monitor-hourly212-91593602-terminal\0{}\0",
-        artifact.path.display(), launch.sha256
+        "{}\0{}\0{}\0",
+        artifact.path.display(), hourly.monitor_command, launch.sha256
     );
     ensure!(
-        proof["schema"] == "foundation-epoch212-hourly-terminal-watcher-v1"
-            && proof["unit"] == HOURLY_212_TERMINAL_UNIT
+        proof["schema"] == format!("foundation-epoch{}-hourly-terminal-watcher-v1", hourly.replay.epoch)
+            && proof["unit"] == hourly.terminal_unit
             && proof["publication_authorized"] == false
             && proof["watcher"]["InvocationID"] == owner["InvocationID"]
             && proof["watcher"]["MainPID"] == owner["MainPID"]
             && launch.path == state.join("cadence-registration.json")
             && registration["schema"] == "jetstreamer-historical-performance-launch-receipt-v1"
-            && registration["unit"] == HOURLY_212.unit
-            && registration["profile"] == json!(HOURLY_212.profile())
-            && owner["AllowedCPUs"] == HOURLY_212_TERMINAL_CPU.to_string()
+            && registration["unit"] == hourly.replay.unit
+            && registration["profile"] == json!(hourly.replay.profile())
+            && owner["AllowedCPUs"] == hourly.terminal_cpu.to_string()
             && (running.dev(), running.ino()) == (image.dev(), image.ino())
             && fs::read(format!("/proc/{pid}/cmdline"))? == argv.as_bytes(),
-        "epoch 212 terminal watcher command, booking or producer registration changed"
+        "first-hourly replay terminal watcher command, booking or producer registration changed"
     );
     let memory = live::finite_owner(
-        &owner, HOURLY_212_TERMINAL_UNIT, text(&owner, "InvocationID")?, HOURLY_212.control_memory(),
+        &owner, hourly.terminal_unit, text(&owner, "InvocationID")?, hourly.replay.control_memory(),
     )?;
     Ok((owner, memory, ticks))
 }
 
-pub(super) fn hourly_212_drained(n: &mut Native, row: &Value) -> Result<Bound> {
-    let scope = &HOURLY_212;
+pub(super) fn first_hourly_drained(n: &mut Native, hourly: &FirstHourly, row: &Value) -> Result<Bound> {
+    let scope = hourly.replay;
     let state = Path::new(scope.state);
     let path = state.join("terminal.json");
     let terminal_ref = Bound::new(&path, hash(&path)?);
@@ -1491,7 +1536,7 @@ pub(super) fn hourly_212_drained(n: &mut Native, row: &Value) -> Result<Bound> {
             && launch["main_pid"] == pid
             && launch["canonical_epoch_publication_authorized"] == false
             && exit_ref.path == state.join("exit/pid1-exit.json")
-            && exit["schema"] == "foundation-epoch212-hourly-pid1-exit-v1"
+            && exit["schema"] == format!("foundation-epoch{}-hourly-pid1-exit-v1", hourly.replay.epoch)
             && exit["boot_id"] == boot
             && exit["launch"] == terminal["launch"]
             && exit["producer_invocation"] == invocation
@@ -1499,26 +1544,26 @@ pub(super) fn hourly_212_drained(n: &mut Native, row: &Value) -> Result<Bound> {
             && exit["properties"]["Id"] == scope.unit
             && exit["properties"]["InvocationID"] == invocation
             && exit["properties"]["ExecMainPID"] == sampled["MainPID"]
-            && terminal["schema"] == "foundation-epoch212-hourly-terminal-v1"
+            && terminal["schema"] == format!("foundation-epoch{}-hourly-terminal-v1", hourly.replay.epoch)
             && terminal["epoch"] == scope.epoch
             && terminal["unit"] == scope.unit
             && terminal["invocation_id"] == invocation
             && terminal["producer"] == exit["properties"]
             && terminal["first_slot"] == scope.first
-            && terminal["first_recorded_slot"] == HOURLY_212_FIRST_RECORDED
+            && terminal["first_recorded_slot"] == hourly.first_recorded
             && terminal["last_slot"] == scope.last
             && terminal["guard_drained"] == true
             && terminal["publication_authorized"] == false
             && closed,
-        "epoch 212 terminal does not close the sampled private replay"
+        "first-hourly replay terminal does not close the sampled private replay"
     );
     let timer = n.show_fields(&format!("{}.timer", scope.guard), "ActiveState,Job")?;
     ensure!(
         timer["ActiveState"] == "inactive" && timer["Job"] == "",
-        "epoch 212 guard timer has not drained"
+        "first-hourly replay guard timer has not drained"
     );
     let guard_unit = format!("{}.service", scope.guard);
-    for unit in [scope.unit, guard_unit.as_str(), HOURLY_212_TERMINAL_UNIT] {
+    for unit in [scope.unit, guard_unit.as_str(), hourly.terminal_unit] {
         let status = n.show_fields(unit, "ActiveState,InvocationID,MainPID,ControlPID,ControlGroup,Job")?;
         ensure!(
             matches!(status["ActiveState"].as_str(), Some("inactive" | "failed"))
@@ -1528,7 +1573,7 @@ pub(super) fn hourly_212_drained(n: &mut Native, row: &Value) -> Result<Bound> {
                 && status["Job"] == ""
                 && !Path::new("/sys/fs/cgroup/system.slice").join(unit).exists()
                 && (unit != scope.unit || status["InvocationID"] == "" || status["InvocationID"] == invocation),
-            "epoch 212 unit {unit} has not drained"
+            "first-hourly replay unit {unit} has not drained"
         );
     }
     Ok(terminal_ref)
@@ -2534,7 +2579,7 @@ impl Focused {
     pub(super) fn control_memory(&self) -> u64 {
         if self.is_adjacent_231() || [EXTENSION_231.unit, RETRY_EXTENSION_231.unit, FOLLOWING_231.unit, HOURLY_99834333_231.unit, HOURLY_99841973_231.unit].contains(&self.unit) {
             2 << 30
-        } else if self.epoch == 266 || self.unit == HOURLY_212.unit {
+        } else if self.epoch == 266 || first_hourly(self.unit).is_some() {
             1 << 30
         } else {
             CONTROLLER_MEMORY
@@ -2877,7 +2922,7 @@ impl Focused {
             && receipt["bootstrap_custody"] == profile["source"]
             && receipt["storage_charges"] == profile["resource_proposal"]
             && receipt["first_slot"] == self.first
-            && receipt["first_recorded_slot"] == HOURLY_212_FIRST_RECORDED
+            && receipt["first_recorded_slot"] == 91_584_000
             && receipt["worker_execution"] == false
             && receipt["guard_validation"] == profile["static_guard_validation"]
             && guard["validated"] == true
@@ -2892,10 +2937,86 @@ impl Focused {
             && namespace["publication_authorized"] == false
             && profile["schema"] == "foundation-epoch212-hourly-runtime-profile-v1"
             && profile["first_slot"] == self.first
-            && profile["first_recorded_slot"] == HOURLY_212_FIRST_RECORDED
+            && profile["first_recorded_slot"] == 91_584_000
             && profile["last_slot"] == self.last
-            && profile["guard_cpu"] == HOURLY_212_GUARD_CPU
-            && profile["terminal_cpu"] == HOURLY_212_TERMINAL_CPU)
+            && profile["guard_cpu"] == 14
+            && profile["terminal_cpu"] == 15)
+    }
+
+    fn hourly_224_preflight(&self, receipt: &Value, profile: &Value) -> Result<bool> {
+        let guard = binding(&receipt["guard_validation"])?.sealed()?;
+        let namespace = binding(&receipt["namespace"])?.sealed()?;
+        let token = binding(&receipt["token_access"])?.sealed()?;
+        let custody = binding(&receipt["bootstrap_custody"])?.sealed()?;
+        for key in ["node", "worker", "guard"] {
+            binding(&profile[key])?.artifact()?;
+        }
+        let inputs = profile["readonly_bindings"].as_array().context("epoch 224 inputs")?;
+        let mut names = BTreeSet::new();
+        for input in inputs {
+            let name = text(input, "name")?;
+            ensure!(names.insert(name), "duplicate epoch 224 projected input");
+            let path = Path::new(text(input, "source")?);
+            let target = Path::new(text(input, "target")?);
+            let meta = fs::symlink_metadata(path)?;
+            let placeholder = fs::symlink_metadata(target)?;
+            let legacy_index = matches!(name, "compact_223" | "compact_224" | "cid_offsets_223");
+            if !legacy_index {
+                trusted_parents(path)?;
+            }
+            ensure!(
+                path.canonicalize()? == path
+                    && meta.is_file() && meta.nlink() == 1
+                    && if legacy_index { meta.uid() == 1000 && meta.mode() & 0o022 == 0 }
+                        else { meta.uid() == 0 && meta.mode() & 0o222 == 0 },
+                "epoch 224 projected source custody changed: {}", path.display()
+            );
+            ensure!(
+                target.starts_with(self.root) && target.canonicalize()? == target
+                    && placeholder.is_file() && placeholder.uid() == 0 && placeholder.len() == 0
+                    && meta.dev() == num(input, "device")?
+                    && meta.ino() == num(input, "inode")?
+                    && meta.len() == num(input, "bytes")?
+                    && meta.mtime() as i128 * 1_000_000_000 + meta.mtime_nsec() as i128 == num(input, "mtime_ns")? as i128
+                    && meta.ctime() as i128 * 1_000_000_000 + meta.ctime_nsec() as i128 == num(input, "ctime_ns")? as i128,
+                "epoch 224 projected input identity changed: {}", path.display()
+            );
+            let opened = &namespace["opened_assets"][name];
+            if name == "checkpoints" {
+                ensure!(namespace["checkpoint_sha256"] == input["sha256"], "epoch 224 checkpoints changed");
+            } else {
+                ensure!(opened["read_only"] == true && opened["inode"] == input["inode"]
+                    && opened["device"] == input["device"] && opened["size"] == input["bytes"],
+                    "epoch 224 observed mount differs: {name}");
+            }
+            if name == "bootstrap" {
+                let retained = &custody["retained"];
+                ensure!(retained["path"] == input["source"] && retained["sha256"] == input["sha256"]
+                    && retained["inode"] == input["inode"] && retained["length"] == input["bytes"]
+                    && retained["generation"] == 1_632_093_412_056_045_u64,
+                    "epoch 224 bootstrap custody changed");
+            }
+        }
+        Ok(names == BTreeSet::from(["bootstrap", "checkpoints", "genesis", "compact_223", "compact_224", "cid_offsets_223"])
+            && receipt["profile"] == json!(self.profile())
+            && receipt["source"] == profile["source"]
+            && receipt["bootstrap_custody"] == profile["bootstrap_custody"]
+            && receipt["guard_validation"] == profile["static_guard_validation"]
+            && receipt["namespace"] == profile["namespace"]
+            && receipt["inert_cli"] == profile["inert_cli"]
+            && receipt["first_slot"] == self.first && receipt["first_recorded_slot"] == 96_768_000
+            && receipt["worker_execution"] == false
+            && guard["validated"] == true && guard["unit"] == self.unit
+            && guard["plan_sha256"] == profile["static_guard_plan"]["sha256"]
+            && guard["self_sha256"] == profile["guard"]["sha256"]
+            && namespace["uid"] == 1000 && namespace["writable_scratch"] == true
+            && namespace["worker_started"] == false
+            && namespace["publication_authorized"] == false
+            && token["worker_execution"] == false && token["same_hook_reached_projected_token"] == true
+            && profile["schema"] == "foundation-epoch224-hourly-runtime-profile-v1"
+            && profile["first_slot"] == self.first && profile["first_recorded_slot"] == 96_768_000
+            && profile["last_slot"] == self.last
+            && profile["guard_cpu"] == 16 && profile["terminal_cpu"] == 17)
     }
 
     pub(super) fn preflight(&self) -> Result<Bound> {
@@ -2906,6 +3027,8 @@ impl Focused {
         let profile = profile_ref.sealed()?;
         let proven_inputs = if self.unit == HOURLY_212.unit {
             self.hourly_212_preflight(&receipt, &profile)?
+        } else if self.unit == HOURLY_224.unit {
+            self.hourly_224_preflight(&receipt, &profile)?
         } else if self.is_hourly_231() {
             let guard = binding(&receipt["static_guard_validation"])?.sealed()?;
             let layout = binding(&receipt["layout"])?.sealed()?;
@@ -3451,25 +3574,25 @@ impl Focused {
             "epoch {} focused replay booking or invocation changed",
             self.epoch
         );
-        if self.unit == HOURLY_212.unit {
+        if let Some(hourly) = first_hourly(self.unit) {
             let released = binding(&launch["guard_release_fit"])?.sealed()?;
             let token = binding(&launch["launch_token"])?.sealed()?;
             let timer = n.show_fields(&format!("{}.timer", self.guard), "InvocationID")?;
             let mut argv = Vec::new();
-            for value in profile["argv"].as_array().context("epoch 212 argv")? {
-                argv.extend_from_slice(value.as_str().context("epoch 212 argument")?.as_bytes());
+            for value in profile["argv"].as_array().context("first-hourly replay argv")? {
+                argv.extend_from_slice(value.as_str().context("first-hourly replay argument")?.as_bytes());
                 argv.push(0);
             }
             ensure!(
                 fs::read(format!("/proc/{pid}/cmdline"))? == argv
-                    && launch["bootstrap_custody"] == profile["source"]
+                    && launch["bootstrap_custody"] == profile[hourly.custody_field]
                     && admission["bootstrap_custody"] == launch["bootstrap_custody"]
                     && admission["preflight"] == json!(preflight)
                     && admission["first_slot"] == self.first
-                    && admission["first_recorded_slot"] == HOURLY_212_FIRST_RECORDED
+                    && admission["first_recorded_slot"] == hourly.first_recorded
                     && admission["last_slot"] == self.last
                     && admission["minimum_free_bytes"] == floor
-                    && quote["schema"] == HOURLY_212_ROSTER_SCHEMA
+                    && quote["schema"] == hourly.roster_schema
                     && body["receipt_directory"] == format!("{}/guard-receipts", self.state)
                     && body["maximum_worker_vmas"] == 3_500_000
                     && token["unit"] == self.unit
@@ -3478,12 +3601,12 @@ impl Focused {
                     && token["admission"] == launch["admission"]
                     && token["guard_timer_invocation"] == timer["InvocationID"]
                     && token["publication_authorized"] == false
-                    && released["schema"] == HOURLY_212_GUARD_RELEASE_SCHEMA
+                    && released["schema"] == format!("foundation-epoch{}-hourly-guard-release-fit-v1", self.epoch)
                     && released["invocation_id"] == invocation
                     && released["roster"] == admission["roster"]
                     && released["guard_plan"] == launch["guard_plan"]
                     && released["publication_authorized"] == false,
-                "epoch 212 hourly command, guard release or replay bounds changed"
+                "first-hourly replay hourly command, guard release or replay bounds changed"
             );
         }
         if self.is_hourly_231() {

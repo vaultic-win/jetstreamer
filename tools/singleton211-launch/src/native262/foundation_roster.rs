@@ -31,9 +31,7 @@ mod replay260;
 mod replay263;
 mod replay296;
 use focused::{
-    HOURLY_212, HOURLY_212_ALL_CPUS, HOURLY_212_EXCLUSIVE, HOURLY_212_FIRST_RECORDED, HOURLY_212_FLAG,
-    HOURLY_212_GUARD_CPU,
-    HOURLY_212_ROSTER_SCHEMA, HOURLY_212_TERMINAL_CPU, HOURLY_212_TERMINAL_UNIT,
+    FIRST_HOURLY, HOURLY_212, HOURLY_212_FLAG, HOURLY_224, HOURLY_224_FLAG,
     BRIDGE_115002263, EXTENSION_115008107, EXTENSION_115013869, EXTENSION_115021104, EXTENSION_115028054, EXTENSION_115034707, EXTENSION_115040225, EXTENSION_115046201, EXTENSION_115052244, EXTENSION_115057217, EXTENSION_115063169, ADJACENT_115069270, ADJACENT_115069270_GUARD, ADJACENT_115069270_EXCLUSIVE,
     ADJACENT_230, EXTENSION_231, EXTENSION_231_FLAG, RETRY_EXTENSION_231, RETRY_EXTENSION_231_FLAG, FOLLOWING_231, FOLLOWING_231_FLAG, HOURLY_99834333_231, HOURLY_99834333_231_FLAG, HOURLY_99841973_231, HOURLY_99841973_231_FLAG, ADJACENT_99849803_231, ADJACENT_99849803_231_FLAG, ADJACENT_RETRY_231, ADJACENT_RETRY_231_FLAG, ADJACENT_99857650_231, ADJACENT_99857650_231_FLAG, ADJACENT_99865367_231, ADJACENT_99865367_231_FLAG, ADJACENT_99873490_231, ADJACENT_99873490_231_FLAG, ADJACENT_99881173_231, ADJACENT_99881173_231_FLAG, FEATURE_296, CODEC_WINDOW_296, CODEC_WINDOW_296_FLAG, ADJACENT_CODEC_296, ADJACENT_CODEC_296_FLAG, NEXT_CODEC_296, NEXT_CODEC_296_FLAG, CODEC_128129775_296, CODEC_128129775_296_FLAG, CODEC_128136138_296, CODEC_128136138_296_FLAG, CODEC_128143444_296, CODEC_128143444_296_FLAG, CODEC_128157157_296, CODEC_128157157_296_FLAG, CODEC_128164853_296, CODEC_128164853_296_FLAG, CODEC_128179866_296, CODEC_128179866_296_FLAG, FIRST_7871_230, FOLLOWING_REPLAY_230, FOLLOWING_REPLAY_230_EXCLUSIVE, FOLLOWING_99532078_230, FOLLOWING_99532078_230_FLAG, FOLLOWING_99540161_230, FOLLOWING_99540161_230_FLAG, FOLLOWING_99547701_230, FOLLOWING_99547701_230_FLAG, FOLLOWING_99556007_230, FOLLOWING_99556007_230_FLAG, FOLLOWING_WINDOW_266, FOLLOWING_WINDOW_266_RETRY, GAP_230, HOURLY_230, HOURLY_231, HOURLY_231_ALL_CPUS, HOURLY_231_EXCLUSIVE, HOURLY_231_FLAG, LOADER_296, NEXT_V1627_230, OVERLAP_266,
     NEXT_HOURLY_266, NEXT_HOURLY_266_EXCLUSIVE, OVERLAP_266_EXCLUSIVE, PREDECESSOR_266, RESTORE_258, RESTORE_260, RETRY_NEXT_V1627_230, SCOPES, SECOND_HOURLY_230,
@@ -1687,7 +1685,7 @@ fn fleet_roster<'a>(
             };
             ensure!(
                 row["phase"] == phase
-                    && (replay.unit != HOURLY_212.unit || row["ordinary_replay_claim"] == false)
+                    && (focused::first_hourly(replay.unit).is_none() || row["ordinary_replay_claim"] == false)
                     && observed_replays.insert(epoch),
                 "unexpected or duplicate epoch {epoch} phase in fleet"
             );
@@ -2058,7 +2056,7 @@ fn listed_owners(n: &mut Native) -> Result<BTreeSet<String>> {
         .lines()
         .filter_map(|line| {
             let unit = line.split_whitespace().next()?;
-            let scoped = unit == HOURLY_212_TERMINAL_UNIT
+            let scoped = FIRST_HOURLY.iter().any(|scope| scope.terminal_unit == unit)
                 || ["horizon-", "foundation-", "archive-", "jetstreamer-"]
                     .iter()
                     .any(|prefix| unit.starts_with(prefix));
@@ -2121,11 +2119,11 @@ fn guard_binding(
     let guard_unit = format!("{guard}.service");
     let timer_unit = format!("{guard}.timer");
     let service = n.show_fields(&guard_unit, GUARD_FIELDS)?;
-    if guard == HOURLY_212.guard {
+    if let Some(hourly) = FIRST_HOURLY.iter().find(|scope| scope.replay.guard == guard) {
         let limits = n.show_fields(&guard_unit, "AllowedCPUs,MemorySwapMax")?;
-        ensure!(limits["AllowedCPUs"] == HOURLY_212_GUARD_CPU.to_string()
+        ensure!(limits["AllowedCPUs"] == hourly.guard_cpu.to_string()
                 && limits["MemorySwapMax"] == "0",
-            "epoch 212 hourly guard CPU or swap limit changed");
+            "first-hourly guard CPU or swap limit changed");
     }
     if checkpoint227::ROUTES.iter().any(|route| route.guard == guard) {
         let limits = n.show_fields(&guard_unit, "AllowedCPUs,MemorySwapMax")?;
@@ -2865,15 +2863,19 @@ fn measure(
         Some(Quote::Focused(spec, _)) => spec.epoch,
         _ => EPOCH,
     };
-    let hourly_212 = matches!(&quote, Some(Quote::Focused(scope, _)) if scope.unit == HOURLY_212.unit);
+    let first_hourly_quote = match &quote {
+        Some(Quote::Focused(scope, _)) => focused::first_hourly(scope.unit),
+        _ => None,
+    };
     let hourly_231 = matches!(&quote, Some(Quote::Focused(scope, _)) if scope.is_hourly_231());
     let mut live_replays = BTreeMap::new();
-    let hourly_212_control = if before.contains(HOURLY_212_TERMINAL_UNIT) {
-        ensure!(!hourly_212, "epoch 212 terminal watcher placement is occupied");
-        Some(focused::hourly_212_live_control(n)?)
-    } else {
-        None
-    };
+    let mut hourly_controls = BTreeMap::new();
+    for scope in FIRST_HOURLY {
+        if before.contains(scope.terminal_unit) {
+            ensure!(scope.replay.epoch != epoch, "first-hourly terminal watcher placement is occupied");
+            hourly_controls.insert(scope.replay.epoch, focused::first_hourly_live_control(n, scope)?);
+        }
+    }
     if before.contains(suffix226::UNIT) {
         ensure!(
             extraction_drain.is_some() && epoch != 226,
@@ -3001,16 +3003,17 @@ fn measure(
     let mut closed_predecessor_266 = None;
     let mut closed_window_266 = None;
     let rows = admission_fleet["active"].as_array_mut().context("Foundation active roster")?;
-    let closed_hourly_212 = if !live_replays.contains_key(&212)
-        && let Some(index) = rows.iter().position(|row| {
-            row["epoch"] == 212 && row["producer"]["Id"] == HOURLY_212.unit
-        })
-    {
-        let proof = focused::hourly_212_drained(n, &rows[index])?;
-        Some((rows.remove(index), proof))
-    } else {
-        None
-    };
+    let mut closed_hourlies = Vec::new();
+    for scope in FIRST_HOURLY {
+        if !live_replays.contains_key(&scope.replay.epoch)
+            && let Some(index) = rows.iter().position(|row| {
+                row["epoch"] == scope.replay.epoch && row["producer"]["Id"] == scope.replay.unit
+            })
+        {
+            let proof = focused::first_hourly_drained(n, scope, &rows[index])?;
+            closed_hourlies.push((scope, rows.remove(index), proof));
+        }
+    }
     let closed_window_231 = if !live_replays.contains_key(&231)
         && let Some(index) = rows.iter().position(|row| row["epoch"] == 231 && row["producer"]["Id"].is_string())
     {
@@ -3296,9 +3299,11 @@ fn measure(
             "delivery {unit} booked twice"
         );
     }
-    if hourly_212_control.is_some() {
-        ensure!(expected.insert(HOURLY_212_TERMINAL_UNIT.to_owned()),
-            "epoch 212 terminal watcher booked twice");
+    for scope in FIRST_HOURLY {
+        if hourly_controls.contains_key(&scope.replay.epoch) {
+            ensure!(expected.insert(scope.terminal_unit.to_owned()),
+                "first-hourly terminal watcher booked twice");
+        }
     }
     for replay in live_replays.values() {
         ensure!(
@@ -3366,7 +3371,7 @@ fn measure(
         candidate.cpus()
     } else {
         units::parse_cpu_list(match epoch {
-        212 if hourly_212 => HOURLY_212.cpus,
+        212 | 224 if first_hourly_quote.is_some() => first_hourly_quote.unwrap().replay.cpus,
         226 if matches!(&quote, Some(Quote::Holding226(..))) => holding226::CPUS,
         226 => "16-23",
         227 if holding_227_candidate.is_some() => holding227::CPUS,
@@ -3450,7 +3455,8 @@ fn measure(
     let overlap_exclusive = units::parse_cpu_list(OVERLAP_266_EXCLUSIVE)?;
     let adjacent_266_group = units::parse_cpu_list(ADJACENT_115069270_EXCLUSIVE)?;
     let next_hourly_266_exclusive = units::parse_cpu_list(NEXT_HOURLY_266_EXCLUSIVE)?;
-    let hourly_212_group = units::parse_cpu_list(HOURLY_212_EXCLUSIVE)?;
+    let first_hourly_quote_group = first_hourly_quote
+        .map(|scope| units::parse_cpu_list(scope.exclusive)).transpose()?;
     let hourly_231_group = units::parse_cpu_list(HOURLY_231_EXCLUSIVE)?;
     let bridge_group = units::parse_cpu_list("48-55,112-119")?;
     let adjacent_copy_group = units::parse_cpu_list("48,112")?;
@@ -3573,11 +3579,12 @@ fn measure(
             replay296::verify_cpu_group(FOLLOWING_230_CPU, &following_230_group)?;
             &following_230_group
         }
-        Some(Quote::Focused(_, _)) if hourly_212 => {
-            let placement = units::parse_cpu_list(HOURLY_212_ALL_CPUS)?;
+        Some(Quote::Focused(_, _)) if let Some(scope) = first_hourly_quote => {
+            let placement = units::parse_cpu_list(scope.all_cpus)?;
             units::affinity_width(&json!({"cpu_affinity":placement}), 10)?;
-            replay296::verify_cpu_group(HOURLY_212_ALL_CPUS, &hourly_212_group)?;
-            &hourly_212_group
+            let group = first_hourly_quote_group.as_ref().context("first-hourly physical cores")?;
+            replay296::verify_cpu_group(scope.all_cpus, group)?;
+            group
         }
         Some(Quote::Focused(_, _)) if hourly_231 => {
             replay296::verify_cpu_group(HOURLY_231_ALL_CPUS, &hourly_231_group)?;
@@ -3634,14 +3641,14 @@ fn measure(
         _ => private_exclusive.as_ref().unwrap_or(&selected),
     };
     let mut recorded = BTreeMap::new();
-    if let Some(control) = &hourly_212_control {
-        let group = units::parse_cpu_list("15,79")?;
-        replay296::verify_cpu_group("15", &group)?;
-        ensure!(
-            exclusive.is_disjoint(&group),
-            "epoch {epoch} overlaps the epoch 212 terminal watcher physical core"
-        );
-        recorded.insert(HOURLY_212_TERMINAL_UNIT.to_owned(), control.clone());
+    for scope in FIRST_HOURLY {
+        if let Some(control) = hourly_controls.get(&scope.replay.epoch) {
+            let group = units::parse_cpu_list(scope.terminal_cores)?;
+            replay296::verify_cpu_group(&scope.terminal_cpu.to_string(), &group)?;
+            ensure!(exclusive.is_disjoint(&group),
+                "epoch {epoch} overlaps the epoch {} terminal watcher physical core", scope.replay.epoch);
+            recorded.insert(scope.terminal_unit.to_owned(), control.clone());
+        }
     }
     for unit in booked
         .iter()
@@ -3838,10 +3845,11 @@ fn measure(
             ensure!(exclusive.is_disjoint(&demotion_229_exclusive),
                 "epoch {epoch} overlaps epoch 229 physical cores");
         }
-        if replay.unit == HOURLY_212.unit {
-            replay296::verify_cpu_group(HOURLY_212_ALL_CPUS, &hourly_212_group)?;
-            ensure!(exclusive.is_disjoint(&hourly_212_group),
-                "epoch {epoch} overlaps the epoch 212 hourly replay physical cores");
+        if let Some(scope) = focused::first_hourly(replay.unit) {
+            let group = units::parse_cpu_list(scope.exclusive)?;
+            replay296::verify_cpu_group(scope.all_cpus, &group)?;
+            ensure!(exclusive.is_disjoint(&group),
+                "epoch {epoch} overlaps the epoch {} hourly replay physical cores", scope.replay.epoch);
         }
         if focused::by_unit(replay.unit).is_some_and(focused::Focused::is_hourly_231) {
             replay296::verify_cpu_group(HOURLY_231_ALL_CPUS, &hourly_231_group)?;
@@ -3993,10 +4001,12 @@ fn measure(
         guards.insert(229, guard_binding(n, 229, route.guard,
             &replay.guard_booking, &replay.owner, device)?);
     }
-    if let Some(replay) = live_replays.get(&212) {
-        guards.insert(212, guard_binding(
-            n, 212, HOURLY_212.guard, &replay.guard_booking, &replay.owner, device,
-        )?);
+    for scope in FIRST_HOURLY {
+        if let Some(replay) = live_replays.get(&scope.replay.epoch) {
+            guards.insert(scope.replay.epoch, guard_binding(
+                n, scope.replay.epoch, scope.replay.guard, &replay.guard_booking, &replay.owner, device,
+            )?);
+        }
     }
     if let Some(replay) = live_replays.get(&231) {
         guards.insert(231, guard_binding(
@@ -4004,14 +4014,14 @@ fn measure(
             &replay.guard_booking, &replay.owner, device,
         )?);
     }
-    if hourly_212 {
+    if let Some(group) = &first_hourly_quote_group {
         for guard in guards.values() {
             let unit = text(guard, "unit")?;
             let limits = n.show_fields(unit, "AllowedCPUs")?;
             let assigned = units::parse_cpu_list(text(&limits, "AllowedCPUs")?)?;
             ensure!(
-                !assigned.is_empty() && hourly_212_group.is_disjoint(&assigned),
-                "epoch 212 hourly replay overlaps the incumbent guard {unit}"
+                !assigned.is_empty() && group.is_disjoint(&assigned),
+                "first-hourly replay overlaps the incumbent guard {unit}"
             );
         }
     }
@@ -4095,11 +4105,9 @@ fn measure(
             "epoch 288 stop changed during roster binding"
         );
     }
-    if let Some((row, proof)) = &closed_hourly_212 {
-        ensure!(
-            focused::hourly_212_drained(n, row)? == *proof,
-            "epoch 212 terminal changed during roster binding"
-        );
+    for (scope, row, proof) in &closed_hourlies {
+        ensure!(focused::first_hourly_drained(n, scope, row)? == *proof,
+            "epoch {} terminal changed during roster binding", scope.replay.epoch);
     }
     if let Some((row, proof)) = &closed_v1627_230 {
         ensure!(
@@ -4237,12 +4245,10 @@ fn measure(
     let delivery_262_disk = active_deliveries.get(&262).map_or(0, |_| delivery262::RECEIPTS);
     let delivery_263_disk = active_deliveries.get(&263).map_or(0, |_| delivery263::RECEIPTS);
     let delivery_271_disk = active_deliveries.get(&271).map_or(0, |_| delivery271::RECEIPTS);
-    let terminal_212_disk = if hourly_212_control.is_some() && !live_replays.contains_key(&212) {
-        HOURLY_212.receipt_disk
-    } else {
-        0
-    };
-    let replay_disk = live_replays.values().try_fold(terminal_212_disk, |total, replay| {
+    let terminal_disk = FIRST_HOURLY.iter()
+        .filter(|scope| hourly_controls.contains_key(&scope.replay.epoch) && !live_replays.contains_key(&scope.replay.epoch))
+        .try_fold(0, |total, scope| capacity::add(total, scope.replay.receipt_disk))?;
+    let replay_disk = live_replays.values().try_fold(terminal_disk, |total, replay| {
         capacity::add(total, replay.receipt_disk)
     })?;
     let holding_296_disk = active_holding_296.as_ref().map_or(0, |_| holding_296_reserve);
@@ -4273,7 +4279,7 @@ fn measure(
         || live_replays.get(&230).is_some_and(|replay| {
             [FOLLOWING_REPLAY_230.unit, FOLLOWING_99532078_230.unit, FOLLOWING_99540161_230.unit, FOLLOWING_99547701_230.unit, FOLLOWING_99556007_230.unit].contains(&replay.unit) || bridge_windows.contains(&replay.unit)
         })
-        || hourly_212 || live_replays.contains_key(&212)
+        || first_hourly_quote.is_some() || FIRST_HOURLY.iter().any(|scope| live_replays.contains_key(&scope.replay.epoch))
         || hourly_231 || live_replays.contains_key(&231)
         || live_replays.contains_key(&266) || live_replays.contains_key(&227)
         || live_replays.get(&296).is_some_and(|replay| {
@@ -4471,8 +4477,9 @@ fn measure(
         num(&delivery, "guard_memory_allowance")?,
         capacity::add(
             (live_replays.len() as u64) << 30,
-            u64::from(live_replays.contains_key(&212) && hourly_212_control.is_none())
-                * HOURLY_212.control_memory()
+            FIRST_HOURLY.iter()
+                .filter(|scope| live_replays.contains_key(&scope.replay.epoch) && !hourly_controls.contains_key(&scope.replay.epoch))
+                .map(|scope| scope.replay.control_memory()).sum::<u64>()
                 + u64::from(live_replays.contains_key(&230)) * CONTROLLER_MEMORY
                 + live_replays.get(&231).and_then(|replay| focused::by_unit(replay.unit))
                     .map_or(0, focused::Focused::control_memory),
@@ -4575,7 +4582,7 @@ fn measure(
             _ => unreachable!("a verification quote is present"),
         },
         141 => private_schema.as_deref().context("private 141 schema")?,
-        212 if hourly_212 => HOURLY_212_ROSTER_SCHEMA,
+        212 | 224 if first_hourly_quote.is_some() => first_hourly_quote.unwrap().roster_schema,
         226 if matches!(&quote, Some(Quote::Holding226(..))) => holding226::SCHEMA,
         226 if matches!(&quote, Some(Quote::Assembly226(_))) => assembly226::ROSTER_SCHEMA,
         226 if matches!(&quote, Some(Quote::Verify226(_))) => assembly226::VERIFY_SCHEMA,
@@ -4738,9 +4745,13 @@ fn measure(
         "active_delivery_263_claim":active_deliveries.get(&263).map(|(claim, _, _, _)| claim),
         "active_replay_262_registration":live_replays.get(&262).map(|replay| &replay.reference),
         "active_replay_296_registration":live_replays.get(&296).map(|replay| &replay.reference)});
-    evidence["active_hourly_212_registration"] =
-        json!(live_replays.get(&212).map(|replay| &replay.reference));
-    evidence["closed_hourly_212_terminal"] = json!(closed_hourly_212.map(|(_, proof)| proof));
+    for scope in FIRST_HOURLY {
+        let epoch = scope.replay.epoch;
+        evidence[format!("active_hourly_{epoch}_registration")] =
+            json!(live_replays.get(&epoch).map(|replay| &replay.reference));
+        evidence[format!("closed_hourly_{epoch}_terminal")] =
+            json!(closed_hourlies.iter().find(|(closed, _, _)| closed.replay.epoch == epoch).map(|(_, _, proof)| proof));
+    }
     if let Some((_, proof)) = closed_codec_window_296 {
         evidence["closed_codec_window_296_replay"] = proof;
     }
@@ -4934,13 +4945,13 @@ fn measure(
             "preflight":preflight,"candidate_disk_bytes":candidate_disk,
             "candidate_memory_bytes":candidate,"candidate_cpus":selected,
         });
-        if hourly_212 {
+        if let Some(scope) = first_hourly_quote {
             let binding = &mut evidence[spec.quote_key()];
-            binding["exclusive_online_cpus"] = json!(hourly_212_group);
-            binding["guard_cpu"] = json!(HOURLY_212_GUARD_CPU);
-            binding["control_cpu"] = json!(HOURLY_212_TERMINAL_CPU);
+            binding["exclusive_online_cpus"] = json!(first_hourly_quote_group);
+            binding["guard_cpu"] = json!(scope.guard_cpu);
+            binding["control_cpu"] = json!(scope.terminal_cpu);
             binding["first_slot"] = json!(spec.first);
-            binding["first_recorded_slot"] = json!(HOURLY_212_FIRST_RECORDED);
+            binding["first_recorded_slot"] = json!(scope.first_recorded);
             binding["last_slot"] = json!(spec.last);
         }
         if spec.is_codec_window_296() {
@@ -5677,7 +5688,7 @@ pub fn run() -> Result<()> {
                         | "--delivery258-retained-recovery-quote"
                         | "--replay296-quote"
                         | replay296::CODEC_QUOTE
-                        | HOURLY_212_FLAG
+                        | HOURLY_212_FLAG | HOURLY_224_FLAG
                         | "--focused230-quote"
                         | HOURLY_231_FLAG | EXTENSION_231_FLAG | RETRY_EXTENSION_231_FLAG | FOLLOWING_231_FLAG | HOURLY_99834333_231_FLAG | HOURLY_99841973_231_FLAG | ADJACENT_99849803_231_FLAG | ADJACENT_RETRY_231_FLAG | ADJACENT_99857650_231_FLAG | ADJACENT_99865367_231_FLAG | ADJACENT_99873490_231_FLAG | ADJACENT_99881173_231_FLAG
                         | "--hourly230-quote"
@@ -5794,7 +5805,7 @@ pub fn run() -> Result<()> {
                 .map_err(|_| anyhow::anyhow!("invalid controller name"))?,
         ),
         Some(_) => bail!(
-            "use --as-controller UNIT, --full-replay-quote, --full256-quote, --full258-quote, --full260-quote, --delivery226-quote, --staged-delivery226-quote, --delivery252-quote, --delivery261-quote, --replay296-quote, --replay296-codec-quote, --hourly212-91593602-quote, --focused230-quote, --hourly230-quote, --hourly230-second-quote, --first7871-230-quote, --v1627-230-quote, --next-v1627-230-quote, --retry-next-v1627-230-quote, --focused258-quote, --focused260-quote, --overlap266-quote, --focused296-quote, --trace296-quote, --feature296-quote, --codec-window296-quote, --suffix226-preview, --interval141-third-quote, --interval141-fourth-quote, --interval141-fifth-quote, --interval141-sixth-quote or --interval141-seventh-quote"
+            "use --as-controller UNIT, --full-replay-quote, --full256-quote, --full258-quote, --full260-quote, --delivery226-quote, --staged-delivery226-quote, --delivery252-quote, --delivery261-quote, --replay296-quote, --replay296-codec-quote, --hourly212-91593602-quote, --hourly224-96779826-quote, --focused230-quote, --hourly230-quote, --hourly230-second-quote, --first7871-230-quote, --v1627-230-quote, --next-v1627-230-quote, --retry-next-v1627-230-quote, --focused258-quote, --focused260-quote, --overlap266-quote, --focused296-quote, --trace296-quote, --feature296-quote, --codec-window296-quote, --suffix226-preview, --interval141-third-quote, --interval141-fourth-quote, --interval141-fifth-quote, --interval141-sixth-quote or --interval141-seventh-quote"
         ),
     };
     let checkpoint_227_route = command.as_deref().and_then(|flag| flag.to_str()).and_then(checkpoint227::by_flag);
@@ -6171,7 +6182,7 @@ pub fn run() -> Result<()> {
             if matches!(
                 flag.to_str(),
                 Some(
-                    HOURLY_212_FLAG
+                    HOURLY_212_FLAG | HOURLY_224_FLAG
                         | "--focused230-quote"
                         | HOURLY_231_FLAG | EXTENSION_231_FLAG | RETRY_EXTENSION_231_FLAG | FOLLOWING_231_FLAG | HOURLY_99834333_231_FLAG | HOURLY_99841973_231_FLAG | ADJACENT_99849803_231_FLAG | ADJACENT_RETRY_231_FLAG | ADJACENT_99857650_231_FLAG | ADJACENT_99865367_231_FLAG | ADJACENT_99873490_231_FLAG | ADJACENT_99881173_231_FLAG
                         | "--hourly230-quote"
@@ -6220,6 +6231,7 @@ pub fn run() -> Result<()> {
         {
             let spec = match flag.to_str() {
                 Some(HOURLY_212_FLAG) => &HOURLY_212,
+                Some(HOURLY_224_FLAG) => &HOURLY_224,
                 Some("--focused230-quote") => &GAP_230,
                 Some(HOURLY_231_FLAG) => &HOURLY_231,
                 Some(EXTENSION_231_FLAG) => &EXTENSION_231,
