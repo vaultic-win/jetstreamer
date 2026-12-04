@@ -189,8 +189,7 @@ compile_error!("select only one adjacent epoch 227 checkpoint");
     feature = "epoch227-v1-6-25-adjacent-98163407",
     any(
         feature = "epoch227-v1-6-25-adjacent-98148166",
-        feature = "epoch227-v1-6-25-adjacent-98155903",
-        feature = "epoch227-v1-6-25-qualification"
+        feature = "epoch227-v1-6-25-adjacent-98155903"
     )
 ))]
 compile_error!("select only one adjacent epoch 227 checkpoint");
