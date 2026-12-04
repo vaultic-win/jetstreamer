@@ -61,6 +61,7 @@ fn main() {
     const EPOCH231_HOURLY_99841973: &str = "CARGO_FEATURE_EPOCH231_HOURLY_99841973_DIAGNOSTIC";
     const EPOCH231_ADJACENT: &str = "CARGO_FEATURE_EPOCH231_ADJACENT_99849803_DIAGNOSTIC";
     const EPOCH231_ADJACENT_FOLLOWING: &str = "CARGO_FEATURE_EPOCH231_ADJACENT_99857650_DIAGNOSTIC";
+    const EPOCH231_ADJACENT_99865367: &str = "CARGO_FEATURE_EPOCH231_ADJACENT_99865367_DIAGNOSTIC";
     const EPOCH229_HOURLY: &str = "CARGO_FEATURE_EPOCH229_HOURLY_TRANSACTION_DEMOTION_QUALIFICATION";
     const EPOCH230_VOTE_BOUNDARY: &str =
         "CARGO_FEATURE_EPOCH230_VOTE_BOUNDARY_DEMOTION_QUALIFICATION";
@@ -84,8 +85,15 @@ fn main() {
                     env::vars_os().all(|(key, _)| {
                         let key = key.to_string_lossy();
                         !key.starts_with("CARGO_FEATURE_")
-                            || [EPOCH231, EPOCH231_HOURLY, EPOCH231_ADJACENT, EPOCH231_ADJACENT_FOLLOWING, "CARGO_FEATURE_DEFAULT"]
-                                .contains(&key.as_ref())
+                            || [
+                                EPOCH231,
+                                EPOCH231_HOURLY,
+                                EPOCH231_ADJACENT,
+                                EPOCH231_ADJACENT_FOLLOWING,
+                                EPOCH231_ADJACENT_99865367,
+                                "CARGO_FEATURE_DEFAULT",
+                            ]
+                            .contains(&key.as_ref())
                     }),
                     "epoch 231 adjacent continuation requires an exclusive build"
                 );
