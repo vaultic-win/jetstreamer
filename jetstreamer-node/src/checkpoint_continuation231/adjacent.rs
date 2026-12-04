@@ -550,13 +550,13 @@ mod tests {
             &terminal,
             &verification
         ));
-        verification["blocks"] = json!(7_299);
+        verification["blocks"] = json!(VERIFIED_BLOCKS - 1);
         assert!(!predecessor_verification_matches(
             &plan,
             &terminal,
             &verification
         ));
-        verification["blocks"] = json!(7_300);
+        verification["blocks"] = json!(VERIFIED_BLOCKS);
         plan.predecessor_verification.sha256 = "3".repeat(64);
         assert!(!predecessor_verification_matches(
             &plan,
@@ -592,7 +592,9 @@ mod tests {
         );
         assert_eq!(
             SEGMENT.slot_count(),
-            if cfg!(feature = "epoch231-adjacent-99857650-diagnostic") {
+            if cfg!(feature = "epoch231-adjacent-99865367-diagnostic") {
+                7_717
+            } else if cfg!(feature = "epoch231-adjacent-99857650-diagnostic") {
                 7_847
             } else {
                 7_830
