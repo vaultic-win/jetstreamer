@@ -1255,7 +1255,7 @@ def launch_window_266(kit, roster_ref, scope):
     return registered
 
 
-def launch(kit, roster_ref, scope):
+def launch(kit, roster_ref, scope, *, retry_codec_window=False):
     if scope in (WINDOW_266, SUCCESSOR_266, FOLLOWING_266, FOLLOWING_266_RETRY) or scope.unit in SIBLING_GUARD_WINDOWS_266:
         return launch_window_266(kit, roster_ref, scope)
     ops = kit.ops
@@ -1263,6 +1263,20 @@ def launch(kit, roster_ref, scope):
     attempt = state
     tokens = state / "tokens"
     failed_start = None
+    if scope is CODEC_WINDOW_296:
+        tokens = V / "horizon296-codec-window-128109410-tokens-v1"
+        if retry_codec_window:
+            failed_start = {
+                "path": str(state / "prestart-failure-6f37403a.json"),
+                "sha256": "e78eadd2cd8e180a45d9ddce16233c754d42f4c49c6db26deaff857e85208899",
+            }
+            failure = ops.bound(failed_start)
+            assert failure["schema"] == "foundation-epoch296-codec-window-prestart-failure-v1"
+            assert failure["producer"]["Id"] == scope.unit
+            assert failure["producer"]["ExecMainStartTimestampMonotonic"] == "0"
+            assert failure["worker_started"] is failure["prestart_uid_can_reach_token"] is False
+            assert failure["guard_token_exists"] and failure["timer_after"]["ActiveState"] == "inactive"
+            attempt = state / "retry-v1"
     if scope is HOURLY_230:
         failed_start = {
             "path": str(state / "prestart-failure-881df10b.json"),
@@ -1297,7 +1311,7 @@ def launch(kit, roster_ref, scope):
         tokens = epoch266_overlap.TOKENS
     if scope is PREDECESSOR_266:
         tokens = V / "horizon266-original-predecessor-tokens-v1"
-    qualify_tokens = failed_start is not None or scope in (SECOND_HOURLY_230, *SIBLING_GUARD_230,
+    qualify_tokens = failed_start is not None or scope in (CODEC_WINDOW_296, SECOND_HOURLY_230, *SIBLING_GUARD_230,
                                                            OVERLAP_266, PREDECESSOR_266)
     assert qualify_tokens or not tokens.exists()
     roster = ops.bound(roster_ref)
@@ -1473,7 +1487,9 @@ def launch(kit, roster_ref, scope):
     if qualify_tokens:
         probe_unit = ("foundation-230-hourly-second-token-probe-v1" if scope is SECOND_HOURLY_230
                       else "foundation-230-hourly-token-probe-v1")
-        if scope is FIRST_7871_230:
+        if scope is CODEC_WINDOW_296:
+            probe_unit = "foundation-296-codec-window-token-probe-v1"
+        elif scope is FIRST_7871_230:
             probe_unit = "foundation-230-first-7871-token-probe-v1"
         elif scope is SUCCESSOR_REPLAY_230:
             probe_unit = "foundation-230-successor-99516304-token-probe-v1"
@@ -1583,6 +1599,9 @@ def launch(kit, roster_ref, scope):
 if __name__ == "__main__":
     assert __debug__ and os.geteuid() == 0
     args = sys.argv[1:]
+    retry_codec_window = args[:1] == ["--codec-window296-retry"]
+    if retry_codec_window:
+        args[0] = "--codec-window296"
     scope = SCOPED_ARGS[args.pop(0)] if args and args[0] in SCOPED_ARGS else LOADER_296
     roster_path, roster_sha = args
     kit = load_existing()
@@ -1597,7 +1616,9 @@ if __name__ == "__main__":
         import epoch296_codec_window_cadence
 
         released = epoch296_codec_window_cadence.checked_release()
-        assert kit.ops.ref(launcher.resolve()) == released["launcher"]
+        if not retry_codec_window:
+            assert kit.ops.ref(launcher.resolve()) == released["launcher"]
+        scripts.append(Path(epoch266_overlap.__file__))
         launcher_source = "epoch296_loader_focused_launch.py"
         scripts.extend((Path(epoch296_codec_window_cadence.__file__), Path(released["collector"]["path"])))
     if scope.epoch == 266:
@@ -1614,4 +1635,5 @@ if __name__ == "__main__":
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         assert kit.ops.props("foundation-publication-cadence-v222.service", ["ActiveState", "Job"]) == {
             "ActiveState": "inactive", "Job": ""}
-        print(json.dumps(launch(kit, {"path": str(path), "sha256": roster_sha}, scope), indent=2))
+        print(json.dumps(launch(kit, {"path": str(path), "sha256": roster_sha}, scope,
+                                retry_codec_window=retry_codec_window), indent=2))
