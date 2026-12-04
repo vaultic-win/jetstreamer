@@ -632,9 +632,20 @@ CODEC_WINDOW_296 = Scope(
     "24f62b4d604d379510aa86a5dee386c33cd12b8ed96934acab2efc2d7cec38c5",
     173_207_977_984, 128 << 30, 64 << 20, "32-39",
 )
+ADJACENT_CODEC_296 = Scope(
+    296, V / "horizon296-codec-window-128115710-v1",
+    "horizon-qualify-296-codec-window-128115710-v1.service",
+    "horizon-296-codec-window-128115710-protective-v1.service",
+    "epoch296-private-codec-window-qualification", "foundation-epoch296-replay-roster-binding-v1",
+    "7801d15ae68faf5fb15ec4b2d12e352f19e0ece972a5c5996cbfd405ecb6913b",
+    "ab035917edcd8e4e11fde1d7ebca3e87cd15f211dd87e0bea5b44d20f74a333a",
+    173_207_977_984, 128 << 30, 64 << 20, "32-39",
+)
+CODEC_ROUTES_296 = (CODEC_WINDOW_296, ADJACENT_CODEC_296)
 CODEC_WINDOW_GUARD_CPU = "96"
 SCOPED_ARGS = {
     "--codec-window296": CODEC_WINDOW_296,
+    "--codec-window296-128115710": ADJACENT_CODEC_296,
     "--window266": WINDOW_266,
     "--successor266": SUCCESSOR_266,
     "--following266": FOLLOWING_266,
@@ -731,7 +742,7 @@ def current_fit(kit, roster, root, scope, *, held=False):
             f"/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list"
         ).read_text().replace(",", " ")) for cpu in selected))
         assert selected <= protected_cpus
-    if scope is CODEC_WINDOW_296:
+    if scope in CODEC_ROUTES_296:
         protected_226_fit(fit)
         protected_cpus = selected | {cpu + 64 for cpu in selected}
         proof = roster["focused_296_quote"]
@@ -804,7 +815,7 @@ def current_fit(kit, roster, root, scope, *, held=False):
     guards = {row["unit"] for row in roster["periodic_guards"].values()}
     expected = set(roster["owners"])
     if held:
-        assert (scope.epoch in (231, 266) or scope in (FOLLOWING_REPLAY_230, CODEC_WINDOW_296)) and scope.unit in live
+        assert (scope.epoch in (231, 266) or scope in (FOLLOWING_REPLAY_230, *CODEC_ROUTES_296)) and scope.unit in live
         guards.update((scope.unit, scope.guard))
     exposed = live - guards
     assert exposed == expected, {"unbooked": sorted(exposed - expected),
@@ -1263,6 +1274,8 @@ def launch(kit, roster_ref, scope, *, retry_codec_window=False):
     attempt = state
     tokens = state / "tokens"
     failed_start = None
+    if scope is ADJACENT_CODEC_296:
+        tokens = V / "horizon296-codec-window-128115710-tokens-v1"
     if scope is CODEC_WINDOW_296:
         tokens = V / "horizon296-codec-window-128109410-tokens-v1"
         if retry_codec_window:
@@ -1311,7 +1324,7 @@ def launch(kit, roster_ref, scope, *, retry_codec_window=False):
         tokens = epoch266_overlap.TOKENS
     if scope is PREDECESSOR_266:
         tokens = V / "horizon266-original-predecessor-tokens-v1"
-    qualify_tokens = failed_start is not None or scope in (CODEC_WINDOW_296, SECOND_HOURLY_230, *SIBLING_GUARD_230,
+    qualify_tokens = failed_start is not None or scope in (*CODEC_ROUTES_296, SECOND_HOURLY_230, *SIBLING_GUARD_230,
                                                            OVERLAP_266, PREDECESSOR_266)
     assert qualify_tokens or not tokens.exists()
     roster = ops.bound(roster_ref)
@@ -1383,6 +1396,28 @@ def launch(kit, roster_ref, scope, *, retry_codec_window=False):
         bootstrap["identity"] = (
             f"{bootstrap['device']}:{bootstrap['inode']}:{bootstrap['bytes']}:"
             f"{bootstrap['mtime_ns'] // 1_000_000_000}:{bootstrap['ctime_ns'] // 1_000_000_000}")
+    elif scope is ADJACENT_CODEC_296:
+        assert preflight["profile"] == scope.profile and preflight["replay_launched"] is False
+        assert preflight["snapshot_sha256_rechecked"] and preflight["private_namespace_validated"]
+        assert preflight["writable_private_state_validated"] and preflight["static_guard_validated"]
+        tested = ops.bound(ops.ref(state / "namespace.json"))
+        assert tested["worker_started"] is False and tested["publication_authorized"] is False
+        assert tested["schema"] == "foundation-epoch296-128115710-namespace-v1"
+        recheck = ops.bound(ops.ref(state / "bootstrap-recheck.json"))
+        assert recheck["verified"] and recheck["snapshot"] == profile["readonly_bindings"][0]
+        custody = ops.bound(profile["bootstrap"])
+        bootstrap = recheck["snapshot"].copy()
+        assert all(bootstrap[key] == custody["snapshot"][key] for key in
+                   ("path", "sha256", "size", "device", "inode", "mtime_ns", "ctime_ns"))
+        assert custody["publication_authorized"] is False and custody["worker_started"] is False
+        assert ops.bound(profile["predecessor_verification"])["producer_invocation"] == "35f121b60ddf4936b76170d8ee82b49b"
+        observed = Path(bootstrap["path"]).stat()
+        assert observed.st_uid == 0 and not observed.st_mode & 0o222
+        assert observed.st_ctime_ns == bootstrap["ctime_ns"] and observed.st_mtime_ns == bootstrap["mtime_ns"]
+        bootstrap["identity"] = (
+            f"{bootstrap['device']}:{bootstrap['inode']}:{bootstrap['size']}:"
+            f"{bootstrap['mtime_ns'] // 1_000_000_000}:{bootstrap['ctime_ns'] // 1_000_000_000}")
+        namespace = {"mounted_device_inode_size": tested["bound_read_only_inputs"]}
     elif scope in NEXT_V1627_SCOPES:
         assert preflight["profile"] == scope.profile and preflight["worker_execution"] is False
         assert preflight["bootstrap_custody"] == profile["bootstrap_custody"]
@@ -1453,7 +1488,7 @@ def launch(kit, roster_ref, scope, *, retry_codec_window=False):
         assert source.resolve() == source and destination.resolve() == destination
         assert destination.is_relative_to(root) and destination.stat().st_size == 0
         assert f"{info.st_dev}:{info.st_ino}:{info.st_size}" == measured
-        if scope in (*SIBLING_GUARD_230, CODEC_WINDOW_296):
+        if scope in (*SIBLING_GUARD_230, *CODEC_ROUTES_296):
             assert (info.st_mtime_ns, info.st_ctime_ns) == (binding["mtime_ns"], binding["ctime_ns"])
             assert info.st_nlink == 1 and not source.is_symlink()
         bindings.append(f"{source}:{destination}")
@@ -1487,7 +1522,9 @@ def launch(kit, roster_ref, scope, *, retry_codec_window=False):
     if qualify_tokens:
         probe_unit = ("foundation-230-hourly-second-token-probe-v1" if scope is SECOND_HOURLY_230
                       else "foundation-230-hourly-token-probe-v1")
-        if scope is CODEC_WINDOW_296:
+        if scope is ADJACENT_CODEC_296:
+            probe_unit = "foundation-296-128115710-token-probe-v1"
+        elif scope is CODEC_WINDOW_296:
             probe_unit = "foundation-296-codec-window-token-probe-v1"
         elif scope is FIRST_7871_230:
             probe_unit = "foundation-230-first-7871-token-probe-v1"
@@ -1526,6 +1563,7 @@ def launch(kit, roster_ref, scope, *, retry_codec_window=False):
     })
     guard_cpu = {
         FOLLOWING_REPLAY_230: FOLLOWING_230_GUARD_CPU,
+        ADJACENT_CODEC_296: CODEC_WINDOW_GUARD_CPU,
         CODEC_WINDOW_296: CODEC_WINDOW_GUARD_CPU,
     }.get(scope, "30")
 
@@ -1535,7 +1573,7 @@ def launch(kit, roster_ref, scope, *, retry_codec_window=False):
         assert clock["ActiveState"] == "active" and next_tick > time.monotonic_ns() // 1000
         assert ops.props(scope.guard, ["AllowedCPUs", "MemoryMax"]) == {
             "AllowedCPUs": guard_cpu, "MemoryMax": str(epoch266_overlap.GUARD_RAM)}
-        if scope is CODEC_WINDOW_296:
+        if scope in CODEC_ROUTES_296:
             held_root = Path("/proc") / held["ControlPID"] / "root"
             for view in profile["readonly_bindings"]:
                 path = held_root / Path(view["destination"]).relative_to("/")
@@ -1545,6 +1583,7 @@ def launch(kit, roster_ref, scope, *, retry_codec_window=False):
                     view[key] for key in ("device", "inode", "size", "ctime_ns"))
         confirmation = current_fit(kit, roster, root, scope, held=True)
         release_schemas = {
+            ADJACENT_CODEC_296: "foundation-epoch296-codec-window-guard-release-fit-v1",
             CODEC_WINDOW_296: "foundation-epoch296-codec-window-guard-release-fit-v1",
             PREDECESSOR_266: "foundation-epoch266-original-predecessor-guard-release-fit-v1",
             OVERLAP_266: "foundation-epoch266-hourly-overlap-guard-release-fit-v1",
@@ -1560,7 +1599,7 @@ def launch(kit, roster_ref, scope, *, retry_codec_window=False):
         kit, scope.epoch, attempt, tokens, scope.unit, scope.guard, profile["guard"], template, admission,
         props, f"ExecStartPre=/usr/bin/bash {hook} 60 {tokens}", profile["argv"],
         **({"guard_cpuset": guard_cpu, "before_release": confirm_release}
-           if scope.epoch == 266 or scope in (FOLLOWING_REPLAY_230, CODEC_WINDOW_296) else {}))
+           if scope.epoch == 266 or scope in (FOLLOWING_REPLAY_230, *CODEC_ROUTES_296) else {}))
     registration = ops.funds.put(state / "cadence-registration.json", {
         "schema": "jetstreamer-historical-performance-launch-receipt-v1",
         "kind": scope.kind, "epoch": scope.epoch, "unit": scope.unit,
@@ -1580,7 +1619,7 @@ def launch(kit, roster_ref, scope, *, retry_codec_window=False):
             "guard_release_fit": ops.ref(attempt / "guard-release-fit.json")}
            if scope is FOLLOWING_REPLAY_230 else {}),
         **({"guard_release_fit": ops.ref(attempt / "guard-release-fit.json")}
-           if scope is CODEC_WINDOW_296 else {}),
+           if scope in CODEC_ROUTES_296 else {}),
     })
     if scope is FOLLOWING_REPLAY_230:
         subprocess.run([
@@ -1611,6 +1650,16 @@ if __name__ == "__main__":
     launcher = Path(__file__)
     scripts = [CONTROL / ADAPTER]
     launcher_source = launcher.name
+    if scope is ADJACENT_CODEC_296:
+        sys.path.insert(0, str(CONTROL))
+        import epoch231_296_adjacent_cadence
+
+        released = epoch231_296_adjacent_cadence.checked_release()
+        assert released["preflights"]["codec-window-128115710-v1"] == scope.preflight
+        assert kit.ops.ref(launcher.resolve()) == released["launcher296"]
+        scripts.extend((Path(epoch266_overlap.__file__), Path(epoch231_296_adjacent_cadence.__file__),
+                        Path(released["collector296"]["path"])))
+        launcher_source = "epoch296_loader_focused_launch.py"
     if scope is CODEC_WINDOW_296:
         sys.path.insert(0, str(CONTROL))
         import epoch296_codec_window_cadence
@@ -1623,7 +1672,7 @@ if __name__ == "__main__":
         scripts.extend((Path(epoch296_codec_window_cadence.__file__), Path(released["collector"]["path"])))
     if scope.epoch == 266:
         scripts.append(Path(epoch266_overlap.__file__))
-    if scope.epoch == 266 or scope in (FOLLOWING_REPLAY_230, CODEC_WINDOW_296):
+    if scope.epoch == 266 or scope in (FOLLOWING_REPLAY_230, *CODEC_ROUTES_296):
         scripts.append(Path(activate_guarded.__code__.co_filename))
     assert launcher.read_bytes() == git("show", f"{remote}:{SOURCE / launcher_source}")
     for path in scripts:
