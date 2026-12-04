@@ -827,6 +827,14 @@ fn persist_package(staging: tempfile::TempDir, destination: &Path, parent: &Path
 pub(super) fn monitor_hourly212_91593602(launch_sha: &str) -> Result<Value> {
     hourly::monitor(&hourly::EPOCH212, launch_sha)
 }
+pub(super) fn qualify_epoch212_overlap_source() -> Result<Value> {
+    hourly::qualify_epoch212_overlap_source()
+}
+
+pub(super) fn compare_epoch212_overlap(terminal_sha: &str, verification_sha: &str) -> Result<Value> {
+    hourly::compare_epoch212_overlap(terminal_sha, verification_sha)
+}
+
 pub(super) fn monitor_hourly212_91600651(launch_sha: &str) -> Result<Value> {
     hourly::monitor(&hourly::EPOCH212_OVERLAP, launch_sha)
 }
