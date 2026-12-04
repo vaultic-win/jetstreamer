@@ -7,14 +7,20 @@ use solana_hash::Hash;
 
 use crate::{compatibility, historical, historical::HistoricalCheckpoint};
 
+#[cfg(feature = "epoch227-v1-6-25-adjacent-98148166")]
+pub(crate) mod adjacent;
+
 const EXTENDED: bool = cfg!(feature = "epoch227-v1-6-25-checkpoint-98103492");
 const BOUND_REPAIR: bool = cfg!(feature = "epoch227-v1-6-25-checkpoint-98103492-repair");
 const NEXT_WINDOW: bool = cfg!(feature = "epoch227-v1-6-25-checkpoint-98111185");
 const FOLLOWING_WINDOW: bool = cfg!(feature = "epoch227-v1-6-25-checkpoint-98118328");
 const WINDOW_98125998: bool = cfg!(feature = "epoch227-v1-6-25-checkpoint-98125998");
 const WINDOW_98133478: bool = cfg!(feature = "epoch227-v1-6-25-checkpoint-98133478");
+const ADJACENT: bool = cfg!(feature = "epoch227-v1-6-25-adjacent-98148166");
 const WINDOW_98140845: bool = cfg!(feature = "epoch227-v1-6-25-checkpoint-98140845");
-pub(crate) const CAPABILITY_ARG: &str = if WINDOW_98140845 {
+pub(crate) const CAPABILITY_ARG: &str = if ADJACENT {
+    "--epoch227-98148166-capability"
+} else if WINDOW_98140845 {
     "--epoch227-98140845-capability"
 } else if WINDOW_98133478 {
     "--epoch227-98133478-capability"
@@ -31,8 +37,8 @@ pub(crate) const CAPABILITY_ARG: &str = if WINDOW_98140845 {
 } else {
     "--epoch227-98095759-capability"
 };
-const BOOTSTRAP: u64 = 98_063_464;
-const FIRST_ARCHIVE_SLOT: u64 = 98_064_000;
+const BOOTSTRAP: u64 = if ADJACENT { 98_140_845 } else { 98_063_464 };
+const FIRST_ARCHIVE_SLOT: u64 = if ADJACENT { BOOTSTRAP + 1 } else { 98_064_000 };
 const PRIOR_END: u64 = 98_095_759;
 const PRIOR_ACCOUNTS_HASH: &str = "4R7SEkHXa1ZZxmureWFc6cTYUwY8fD7m1cMvWfU7zwyg";
 const PRIOR_BLOCKHASH: &str = "AdAcNtC3uKsXqCi4DR9wwtmJoFEewsV5nXGVoBGPpdKZ";
@@ -51,7 +57,9 @@ const PREVIOUS_BLOCKHASH: &str = "9CZypmwoMpuxQCM3z3bQHSnGparSs4dKBW1BHykcjxD3";
 const WINDOW_98133478_END: u64 = 98_133_478;
 const WINDOW_98133478_ACCOUNTS_HASH: &str = "3dKNe3J9L62WvNP5n99p1iUF4XYusHX14iNEkg7SMEKw";
 const WINDOW_98133478_BLOCKHASH: &str = "8CdRdVgEThoGb1krwjumGrKbBCu6N9MnK2DrWCju4F6E";
-const END: u64 = if WINDOW_98140845 {
+const END: u64 = if ADJACENT {
+    98_148_166
+} else if WINDOW_98140845 {
     98_140_845
 } else if WINDOW_98133478 {
     WINDOW_98133478_END
@@ -66,7 +74,9 @@ const END: u64 = if WINDOW_98140845 {
 } else {
     PRIOR_END
 };
-const ACCOUNTS_HASH: &str = if WINDOW_98140845 {
+const ACCOUNTS_HASH: &str = if ADJACENT {
+    "EeYVqCcspTsunPFJ2MbfH5RhNkdL8Vu3sPtMCMLt53MH"
+} else if WINDOW_98140845 {
     "5YZx69PzFfGUv6CsiXTsVThvWCUUFvoP39hVXyqGTbQH"
 } else if WINDOW_98133478 {
     WINDOW_98133478_ACCOUNTS_HASH
@@ -81,7 +91,9 @@ const ACCOUNTS_HASH: &str = if WINDOW_98140845 {
 } else {
     PRIOR_ACCOUNTS_HASH
 };
-const BLOCKHASH: &str = if WINDOW_98140845 {
+const BLOCKHASH: &str = if ADJACENT {
+    "8QQPKgUTmoeFHspPQCMH81K7bnS17enPH8bzs9oqA1vV"
+} else if WINDOW_98140845 {
     "7bvf5y6jqGRc2XPpUA2CjcLjuZpw9TzzByxoZTh3Ghdi"
 } else if WINDOW_98133478 {
     WINDOW_98133478_BLOCKHASH
@@ -96,7 +108,9 @@ const BLOCKHASH: &str = if WINDOW_98140845 {
 } else {
     PRIOR_BLOCKHASH
 };
-const ROOT: &str = if WINDOW_98140845 {
+const ROOT: &str = if ADJACENT {
+    "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98148166-v1"
+} else if WINDOW_98140845 {
     "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98140845-v1"
 } else if WINDOW_98133478 {
     "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98133478-v1"
@@ -113,11 +127,21 @@ const ROOT: &str = if WINDOW_98140845 {
 } else {
     "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98095759-v1"
 };
-const SNAPSHOT: &str = concat!(
-    "/var/lib/jetstreamer/horizon-stage227-bootstrap-dcaafc6-v1/",
-    "snapshot-98063464-4TaJaC5esCEWtHp5Fay2aMS9XjA1o9bwQthcvBeSyYbR.tar.zst"
-);
-const CHECKPOINTS: &str = if WINDOW_98140845 {
+const SNAPSHOT: &str = if ADJACENT {
+    concat!(
+        "/home/ubuntu/.jetstreamer-private/foundation-227-266-successor-source.mb2z2zhf/227-intake/",
+        "snapshot-98140845-5YZx69PzFfGUv6CsiXTsVThvWCUUFvoP39hVXyqGTbQH.tar.zst"
+    )
+} else {
+    concat!(
+        "/var/lib/jetstreamer/horizon-stage227-bootstrap-dcaafc6-v1/",
+        "snapshot-98063464-4TaJaC5esCEWtHp5Fay2aMS9XjA1o9bwQthcvBeSyYbR.tar.zst"
+    )
+};
+const SNAPSHOT_BYTES: u64 = if ADJACENT { 9_983_573_234 } else { 10_261_480_487 };
+const CHECKPOINTS: &str = if ADJACENT {
+    "/var/lib/jetstreamer/horizon227-checkpoint-98148166-runtime-inputs-v1/epoch-hashes.txt"
+} else if WINDOW_98140845 {
     "/var/lib/jetstreamer/horizon227-checkpoint-98140845-runtime-inputs-v1/epoch-hashes.txt"
 } else if WINDOW_98133478 {
     "/var/lib/jetstreamer/horizon227-checkpoint-98133478-runtime-inputs-v1/epoch-hashes.txt"
@@ -181,13 +205,20 @@ pub(crate) fn validate_launch(args: &[String]) -> Result<(), String> {
         return Err("epoch 227 checkpoint requires the private candidate archive path".into());
     }
     verify_inputs()?;
+    #[cfg(feature = "epoch227-v1-6-25-adjacent-98148166")]
+    adjacent::predecessor_checkpoint()?;
     crate::epoch225_qualification::validate_filesystem(&Path::new(ROOT).join("ledger"))
 }
 
 fn verify_inputs() -> Result<(), String> {
     let snapshot = Path::new(SNAPSHOT);
     let checkpoints = Path::new(CHECKPOINTS);
-    let mut checkpoint_content = if WINDOW_98125998 {
+    let mut checkpoint_content = if ADJACENT {
+        concat!(
+            "snapshot-98140845-5YZx69PzFfGUv6CsiXTsVThvWCUUFvoP39hVXyqGTbQH.tar.zst\n",
+            "snapshot-98148166-EeYVqCcspTsunPFJ2MbfH5RhNkdL8Vu3sPtMCMLt53MH.tar.zst\n"
+        ).to_owned()
+    } else if WINDOW_98125998 {
         [
             CHECKPOINT_CONTENT,
             CHECKPOINT_TAIL,
@@ -218,7 +249,7 @@ fn verify_inputs() -> Result<(), String> {
         checkpoint_content.push_str(CHECKPOINT_98140845);
     }
     for (path, length) in [
-        (snapshot, 10_261_480_487),
+        (snapshot, SNAPSHOT_BYTES),
         (checkpoints, checkpoint_content.len() as u64),
     ] {
         let metadata = fs::symlink_metadata(path).map_err(|error| error.to_string())?;
@@ -302,6 +333,14 @@ fn expected_checkpoint(slot: u64) -> Option<(&'static str, &'static str)> {
 }
 
 pub(crate) fn verify_checkpoint(checkpoint: &HistoricalCheckpoint) -> Result<(), String> {
+    #[cfg(feature = "epoch227-v1-6-25-adjacent-98148166")]
+    if checkpoint.slot == BOOTSTRAP {
+        let expected = adjacent::predecessor_checkpoint()?;
+        let actual = crate::segment_checkpoint_summary(
+            &crate::historical_replay::HistoricalCheckpointSummary::try_from(checkpoint)?,
+        );
+        crate::checkpoint_continuation::checkpoint_matches(&expected, &actual)?;
+    }
     let Some((accounts, block)) = expected_checkpoint(checkpoint.slot) else {
         return Ok(());
     };

@@ -126,6 +126,7 @@ epoch227-v1-6-25-checkpoint-98118328 = ["epoch227-v1-6-25-checkpoint-98111185"]
 epoch227-v1-6-25-checkpoint-98125998 = ["epoch227-v1-6-25-checkpoint-98118328"]
 epoch227-v1-6-25-checkpoint-98133478 = ["epoch227-v1-6-25-checkpoint-98125998"]
 epoch227-v1-6-25-checkpoint-98140845 = ["epoch227-v1-6-25-checkpoint-98133478"]
+epoch227-v1-6-25-adjacent-98148166 = ["epoch227-v1-6-25-checkpoint-98095759"]
 
 [[bin]]
 name = "jetstreamer-epoch228-demotion-cold-protocol"
