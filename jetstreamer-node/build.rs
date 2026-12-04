@@ -51,6 +51,8 @@ fn hex_prefix(bytes: &[u8], take: usize) -> String {
 }
 
 fn main() {
+    const EPOCH227: &str = "CARGO_FEATURE_EPOCH227_V1_6_25_CHECKPOINT_98095759";
+    const EPOCH227_ADJACENT: &str = "CARGO_FEATURE_EPOCH227_V1_6_25_ADJACENT_98155903";
     const EPOCH229: &str = "CARGO_FEATURE_EPOCH229_CHECKPOINT_CONTINUATION_DIAGNOSTIC";
     const EPOCH231: &str = "CARGO_FEATURE_EPOCH231_CHECKPOINT_CONTINUATION_DIAGNOSTIC";
     const EPOCH231_HOURLY: &str = "CARGO_FEATURE_EPOCH231_HOURLY_CHECKPOINT_DIAGNOSTIC";
@@ -62,6 +64,7 @@ fn main() {
     const EPOCH231_ADJACENT: &str = "CARGO_FEATURE_EPOCH231_ADJACENT_99849803_DIAGNOSTIC";
     const EPOCH231_ADJACENT_FOLLOWING: &str = "CARGO_FEATURE_EPOCH231_ADJACENT_99857650_DIAGNOSTIC";
     const EPOCH231_ADJACENT_99865367: &str = "CARGO_FEATURE_EPOCH231_ADJACENT_99865367_DIAGNOSTIC";
+    const EPOCH231_ADJACENT_99873490: &str = "CARGO_FEATURE_EPOCH231_ADJACENT_99873490_DIAGNOSTIC";
     const EPOCH229_HOURLY: &str = "CARGO_FEATURE_EPOCH229_HOURLY_TRANSACTION_DEMOTION_QUALIFICATION";
     const EPOCH230_VOTE_BOUNDARY: &str =
         "CARGO_FEATURE_EPOCH230_VOTE_BOUNDARY_DEMOTION_QUALIFICATION";
@@ -74,10 +77,7 @@ fn main() {
         (EPOCH229_HOURLY, "epoch 229 hourly transaction demotion"),
         (EPOCH231, "epoch 231–232 continuation"),
         (EPOCH230_VOTE_BOUNDARY, "epoch 230 vote boundary"),
-        (
-            "CARGO_FEATURE_EPOCH227_V1_6_25_CHECKPOINT_98095759",
-            "epoch 227 hourly checkpoint",
-        ),
+        (EPOCH227, "epoch 227 hourly checkpoint"),
     ] {
         if env::var_os(feature).is_some() {
             if feature == EPOCH231 && env::var_os(EPOCH231_ADJACENT).is_some() {
@@ -91,6 +91,7 @@ fn main() {
                                 EPOCH231_ADJACENT,
                                 EPOCH231_ADJACENT_FOLLOWING,
                                 EPOCH231_ADJACENT_99865367,
+                                EPOCH231_ADJACENT_99873490,
                                 "CARGO_FEATURE_DEFAULT",
                             ]
                             .contains(&key.as_ref())
@@ -105,6 +106,7 @@ fn main() {
                     !key.starts_with("CARGO_FEATURE_")
                         || key == feature
                         || key == "CARGO_FEATURE_DEFAULT"
+                        || (feature == EPOCH227 && key == EPOCH227_ADJACENT)
                         || (feature == EPOCH231 && key == EPOCH231_HOURLY)
                         || (feature == EPOCH231
                             && key == EPOCH231_HOURLY_EXTENSION
@@ -140,6 +142,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH231_99849803_WORKER_SHA256");
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH231_99857650_WORKER_SHA256");
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH231_99865367_WORKER_SHA256");
+    println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH231_99873490_WORKER_SHA256");
     let standalone_entries = env::var_os("CARGO_FEATURE_EPOCH140_SUFFIX_RECORDING").is_some()
         || env::var_os("CARGO_FEATURE_EPOCH141_HOURLY_ORIGINAL_QUALIFICATION").is_some();
     println!("cargo:rustc-check-cfg=cfg(standalone_original_entries)");

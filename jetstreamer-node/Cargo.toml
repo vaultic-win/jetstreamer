@@ -95,6 +95,7 @@ epoch231-hourly-99841973-diagnostic = ["epoch231-hourly-99834333-diagnostic"]
 epoch231-adjacent-99849803-diagnostic = ["epoch231-hourly-checkpoint-diagnostic"]
 epoch231-adjacent-99857650-diagnostic = ["epoch231-adjacent-99849803-diagnostic"]
 epoch231-adjacent-99865367-diagnostic = ["epoch231-adjacent-99857650-diagnostic"]
+epoch231-adjacent-99873490-diagnostic = ["epoch231-adjacent-99865367-diagnostic"]
 # Private epoch 266 hourly window after the verified retained seam.
 epoch266-checkpoint-continuation-diagnostic = []
 # Private epoch 271 comparison against the snapshot producer's runtime version.
@@ -129,6 +130,7 @@ epoch227-v1-6-25-checkpoint-98125998 = ["epoch227-v1-6-25-checkpoint-98118328"]
 epoch227-v1-6-25-checkpoint-98133478 = ["epoch227-v1-6-25-checkpoint-98125998"]
 epoch227-v1-6-25-checkpoint-98140845 = ["epoch227-v1-6-25-checkpoint-98133478"]
 epoch227-v1-6-25-adjacent-98148166 = ["epoch227-v1-6-25-checkpoint-98095759"]
+epoch227-v1-6-25-adjacent-98155903 = ["epoch227-v1-6-25-checkpoint-98095759"]
 
 [[bin]]
 name = "jetstreamer-epoch228-demotion-cold-protocol"

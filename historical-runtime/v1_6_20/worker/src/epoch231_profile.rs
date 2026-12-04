@@ -11,7 +11,8 @@ pub(crate) const BACKEND_ID: &str = "solana-v1.6.20-epoch231-called-program-demo
     not(any(
         feature = "epoch231-checkpoint-99849803",
         feature = "epoch231-checkpoint-99857650",
-        feature = "epoch231-checkpoint-99865367"
+        feature = "epoch231-checkpoint-99865367",
+        feature = "epoch231-checkpoint-99873490"
     ))
 ))]
 pub(crate) const BOOTSTRAP_SLOT: u64 = 99_803_089;
@@ -21,7 +22,8 @@ pub(crate) const BOOTSTRAP_SLOT: u64 = 99_803_089;
     not(any(
         feature = "epoch231-checkpoint-99849803",
         feature = "epoch231-checkpoint-99857650",
-        feature = "epoch231-checkpoint-99865367"
+        feature = "epoch231-checkpoint-99865367",
+        feature = "epoch231-checkpoint-99873490"
     ))
 ))]
 pub(crate) const END_EXCLUSIVE: u64 = 100_656_000;
@@ -39,6 +41,10 @@ pub(crate) const END_EXCLUSIVE: u64 = 99_857_651;
 pub(crate) const BOOTSTRAP_SLOT: u64 = 99_857_650;
 #[cfg(feature = "epoch231-checkpoint-99865367")]
 pub(crate) const END_EXCLUSIVE: u64 = 99_865_368;
+#[cfg(feature = "epoch231-checkpoint-99873490")]
+pub(crate) const BOOTSTRAP_SLOT: u64 = 99_865_367;
+#[cfg(feature = "epoch231-checkpoint-99873490")]
+pub(crate) const END_EXCLUSIVE: u64 = 99_873_491;
 #[cfg(feature = "epoch231-checkpoint-continuation")]
 pub(crate) const BACKEND_ID: &str = "solana-v1.6.20-epoch231-checkpoint-continuation-candidate";
 
