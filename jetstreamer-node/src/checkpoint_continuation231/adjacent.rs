@@ -304,7 +304,7 @@ pub(super) async fn run(
         true,
         &args.destination,
         &plan.run_root.join("scratch"),
-        &ReplayBootstrap::SnapshotArchive(plan.snapshot),
+        &ReplayBootstrap::SnapshotArchive(plan.snapshot.path),
         shutdown.clone(),
         cursor,
         tracker,
