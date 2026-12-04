@@ -131,17 +131,17 @@ def render_cycle(raw):
     anchor = '        cohort += "-22798148166-" + adjacent_227["sha256"]\n'
     native = 'str(T / "epoch227_98148166_cadence.py"),\n           "--run-native-binding"'
     for before, after in (
-        (meter, meter + "import epoch230_99547701_cadence as next230Window\n"
-         "next230Window.install_meter(diagnostic296_meter)\n"
-         "next230Window.install_status(focused_foundation_status, diagnostic296_meter)\n"
+        (meter, meter + "import epoch230_99547701_cadence as following230Window\n"
+         "following230Window.install_meter(diagnostic296_meter)\n"
+         "following230Window.install_status(focused_foundation_status, diagnostic296_meter)\n"
          "import epoch230_99540161_closed_status as closed230Window\n"
          "import seven_status\n"
          "closed230Window.install(seven_status)\n"),
-        (anchor, anchor + """    next_230_release = next230Window.checked_release()
+        (anchor, anchor + """    next_230_release = following230Window.checked_release()
     assert publication_handoff.checked_image(next_230_release["previous_fleet"]) == str(fleet_image)
     fleet_image = Path(publication_handoff.checked_image(next_230_release["fleet"]))
-    if diagnostic296_meter.registration(next230Window.VERSION) is not None:
-        diagnostic296_meter.register_attempt(plan, next230Window.VERSION, ordinary_replay=False, include_focused=True)
+    if diagnostic296_meter.registration(following230Window.VERSION) is not None:
+        diagnostic296_meter.register_attempt(plan, following230Window.VERSION, ordinary_replay=False, include_focused=True)
     cohort += "-230following99547701"
 """),
         (native, 'str(T / "epoch230_99547701_cadence.py"),\n           "--run-native-binding"'),
