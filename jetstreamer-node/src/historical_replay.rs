@@ -336,6 +336,21 @@ impl HistoricalReplay {
                 let parent = crate::called_program_demotion::SECOND_REPAIR_PARENT_SLOT;
                 slots.extend([parent - 1, parent]);
             }
+            #[cfg(feature = "epoch229-hourly-window-98978468-bank98971814-qualification")]
+            {
+                let parent = crate::called_program_demotion::THIRD_REPAIR_PARENT_SLOT;
+                slots.extend([parent - 1, parent]);
+            }
+            #[cfg(feature = "epoch229-hourly-window-98978468-bank98972164-qualification")]
+            {
+                let parent = crate::called_program_demotion::FOURTH_REPAIR_PARENT_SLOT;
+                slots.extend([parent - 1, parent]);
+            }
+            #[cfg(feature = "epoch229-hourly-window-98978468-bank98975264-qualification")]
+            {
+                let parent = crate::called_program_demotion::FIFTH_REPAIR_PARENT_SLOT;
+                slots.extend([parent - 1, parent]);
+            }
             slots
         };
         let diagnostic_warmup_target = bounded_epoch223_warmup_target(
