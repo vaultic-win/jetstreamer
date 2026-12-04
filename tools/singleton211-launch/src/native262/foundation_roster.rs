@@ -2976,7 +2976,11 @@ fn measure(
     };
     let closed_codec_window_296 = if !live_replays.contains_key(&296)
         && let Some(index) = rows.iter().position(|row| {
-            row["epoch"] == 296 && row["producer"]["Id"] == CODEC_WINDOW_296.unit
+            row["epoch"] == 296
+                && row["producer"]["Id"]
+                    .as_str()
+                    .and_then(focused::by_unit)
+                    .is_some_and(|scope| scope.is_codec_window_296())
         })
     {
         let proof = focused::codec_window_296_drained_sample(n, &rows[index])?;

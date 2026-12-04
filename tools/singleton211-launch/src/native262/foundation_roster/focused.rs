@@ -892,7 +892,18 @@ pub(super) const SCOPES: [&Focused; 49] = [
 ];
 
 pub(super) fn codec_window_296_drained_sample(n: &mut Native, row: &Value) -> Result<Value> {
-    let scope = &CODEC_WINDOW_296;
+    let observed = &row["producer"];
+    let (scope, schema) = match text(observed, "Id")? {
+        unit if unit == CODEC_WINDOW_296.unit => (
+            &CODEC_WINDOW_296,
+            "foundation-epoch296-codec-window-terminal-v1",
+        ),
+        unit if unit == ADJACENT_CODEC_296.unit => (
+            &ADJACENT_CODEC_296,
+            "foundation-epoch296-128115710-adjacent-terminal-v1",
+        ),
+        _ => anyhow::bail!("unexpected Foundation epoch 296 codec producer"),
+    };
     let state = Path::new(scope.state);
     let terminal_path = state.join("terminal.json");
     let terminal_ref = Bound::new(&terminal_path, hash(&terminal_path)?);
@@ -905,7 +916,16 @@ pub(super) fn codec_window_296_drained_sample(n: &mut Native, row: &Value) -> Re
         "epoch 296 codec terminal points outside the admitted scope"
     );
     let registration = launch.sealed()?;
-    let observed = &row["producer"];
+    if scope.unit == ADJACENT_CODEC_296.unit {
+        let predecessor = binding(&profile["predecessor_verification"])?;
+        let verified = predecessor.sealed()?;
+        ensure!(
+            terminal["predecessor_verification"] == json!(predecessor)
+                && verified["schema"] == "foundation-epoch296-codec-window-verification-completion-v1"
+                && verified["publication_authorized"] == false,
+            "epoch 296 adjacent replay lost its qualified predecessor"
+        );
+    }
     let invocation = text(observed, "InvocationID")?;
     let success = &terminal["manager_success"];
     ensure!(
@@ -919,7 +939,7 @@ pub(super) fn codec_window_296_drained_sample(n: &mut Native, row: &Value) -> Re
             && registration["profile"] == json!(profile_ref)
             && registration["invocation_id"] == invocation
             && registration["main_pid"] == text(observed, "MainPID")?.parse::<u64>()?
-            && terminal["schema"] == "foundation-epoch296-codec-window-terminal-v1"
+            && terminal["schema"] == schema
             && terminal["state"] == "checkpoint-verified"
             && terminal["epoch"] == scope.epoch
             && terminal["checkpoint"] == profile["terminal_checkpoint"]

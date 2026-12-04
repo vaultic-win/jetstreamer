@@ -60,6 +60,7 @@ class HourlyRoute:
     terminal_command: str
     terminal_tests: int = 56
     precreated_layout: bool = False
+    adjacent: bool = False
 
 
 FIRST = HourlyRoute(SCOPE, ROOT, "--hourly231-99811168-quote", WATCHER,
@@ -117,6 +118,69 @@ def through_99841973_route(adapter):
     )
 
 
+ADJACENT_PRESTART = {
+    "path": str(BASE / "horizon231-adjacent-99849803-runtime-v1/adjacent-prestart-qualification.json"),
+    "sha256": "3e1542dcf630f203253d1c0bb2e46a574cb457dcb445def34fc4b8066eeb4309",
+}
+ADJACENT = HourlyRoute(
+    replace(RETRY.scope,
+            state=BASE / "horizon231-adjacent-99849803-runtime-v1",
+            unit="horizon-qualify-checkpoint-continuation-231-99849803-v1.service",
+            guard="horizon-231-adjacent-99849803-protective-v1.service",
+            profile_sha="8ead144b3edd311f189427427b69c781c6b977d7bbd1ac7b292787d430738327",
+            preflight_sha="ac1b4674c9ec9c69d57fa7457a2dcd4ca1a74d8b25ace2b0e52519d5448e31e7",
+            cap=20 << 30),
+    Path("/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99849803-v1"),
+    "--adjacent231-99849803-quote", "epoch231-adjacent-99849803-terminal-v1.service",
+    {"path": str(BASE / "horizon231-99849803-terminal-build-v1/output/horizon266-overlap-compare"),
+     "sha256": "398bb2f53adb66e433d0958c6c8439b56e418f78bdd178cea2ca6cac8a55b1c0"},
+    {"path": str(BASE / "horizon231-adjacent-99849803-runtime-v1/terminal-qualification.json"),
+     "sha256": "b0762f0606ff6aa9fff747eded5be0e2caa0a3b57611327b7c3aa8ec09c8fe27"},
+    "monitor-adjacent231-99849803-terminal", 67, precreated_layout=True, adjacent=True,
+)
+
+
+def adjacent_inputs(ops, profile, preflight):
+    inputs = profile["node_plan_inputs"]
+    layout = ops.bound(preflight["layout"])
+    fixture = ops.bound(preflight["namespace"])
+    prestart = ops.bound(ADJACENT_PRESTART)
+    assert prestart["layout"] == preflight["layout"] and prestart["token_hook"] == HOOK
+    assert prestart["previous_terminal"] == inputs["predecessor_terminal"]
+    assert prestart["previous_overlap"] == inputs["predecessor_overlap"]
+    assert prestart["production_admission"] is prestart["publication_authorized"] is False
+    assert prestart["pid1_success_cursor"] and prestart["read_only_namespace"]["uid"] == 1000
+    assert prestart["read_only_namespace"]["terminal_readonly"] and prestart["read_only_namespace"]["overlap_readonly"]
+    tokens = Path(prestart["token_root"])
+    assert tokens == ADJACENT.scope.state / "tokens"
+    assert tokens.resolve() == tokens and tokens.stat().st_uid == 0
+    assert {leaf.name for leaf in tokens.iterdir()} == {"qualification"}
+    verification = ops.bound(preflight["predecessor_verification"])
+    terminal = ops.bound(inputs["predecessor_terminal"])
+    overlap = ops.bound(inputs["predecessor_overlap"])
+    assert layout["inputs"] == inputs and layout["run_root"] == profile["run_root"]
+    assert layout["namespace"] == preflight["namespace"]
+    assert profile["predecessor_verification"] == preflight["predecessor_verification"]
+    assert verification["result"] == inputs["predecessor_overlap"]
+    assert verification["compared_slots"] == 31_244 and verification["publication_authorized"] is False
+    assert overlap["successor"] == inputs["predecessor_terminal"]
+    assert terminal["private_output"]["terminal_checkpoint"]["slot"] == profile["first_slot"] - 1
+    assert terminal["guard_drained"] is True and terminal["failure"] is None and terminal["publication_authorized"] is False
+    assert fixture["uid"] == 1000 and fixture["cpus"] == [54]
+    assert fixture["scratch_no_swap_bytes"] == profile["scratch_tmpfs_bytes"]
+    assert fixture["node_sha256"] == profile["node"]["sha256"]
+    assert fixture["replay_started"] is fixture["production_admission"] is False
+    assert [row["path"] for row in fixture["bound_inputs"]] == [row["target"] for row in profile["readonly_bindings"]]
+    terminal_view = Path(layout["predecessor_terminal_projection"]["path"])
+    overlap_view = terminal_view.parent / "overlap-view"
+    overlap_target = Path(inputs["predecessor_overlap"]["path"])
+    assert ops.ref(terminal_view) == layout["predecessor_terminal_projection"]
+    assert ops.ref(overlap_view / overlap_target.name)["sha256"] == inputs["predecessor_overlap"]["sha256"]
+    assert {path.name for path in overlap_view.iterdir()} == {overlap_target.name}
+    return layout, [f"{terminal_view}:{inputs['predecessor_terminal']['path']}",
+                    f"{overlap_view}:{overlap_target.parent}"]
+
+
 def assert_hourly_drained(ops, route):
     scope = route.scope
     timer = scope.guard.removesuffix(".service") + ".timer"
@@ -134,8 +198,15 @@ def deploy_plan(ops, route, profile, quote, resources, remote):
     inputs = profile["node_plan_inputs"]
     with tempfile.TemporaryDirectory(dir=scope.state) as staging:
         temporary = Path(staging)
+        adjacent_evidence = {}
+        if route.adjacent:
+            adjacent_evidence = {name: inputs[name] for name in ("predecessor_terminal", "predecessor_overlap")}
+            adjacent_evidence["adjacent_prestart_qualification"] = ADJACENT_PRESTART
         fit = ops.funds.put(temporary / "admission.json", {
-            "schema": "jetstreamer-epoch231-hourly-admission-v1", "epochs": [231], "first_slot": profile["first_slot"],
+            **adjacent_evidence,
+            "schema": ("jetstreamer-epoch231-adjacent-admission-v1" if route.adjacent else
+                       "jetstreamer-epoch231-hourly-admission-v1"),
+            "epochs": [231], "first_slot": profile["first_slot"],
             "last_slot": profile["last_slot"], "recorded_unix_seconds": int(time.time()), "producer_unit": scope.unit,
             "run_root": str(route.root), "node_sha256": profile["node"]["sha256"], "minimum_free_bytes": floor,
             "hourly_source_sha256": inputs["hourly_source"]["sha256"],
@@ -148,7 +219,10 @@ def deploy_plan(ops, route, profile, quote, resources, remote):
         })
         admission = dict(fit, path=str(dest / "admission.json"))
         draft = ops.funds.put(temporary / "node_plan.json", {
-            **inputs, "schema": "jetstreamer-private-epoch231-hourly-plan-v1", "producer_unit": scope.unit,
+            **inputs,
+            "schema": ("jetstreamer-private-epoch231-adjacent-plan-v1" if route.adjacent else
+                       "jetstreamer-private-epoch231-hourly-plan-v1"),
+            "producer_unit": scope.unit,
             "node_sha256": profile["node"]["sha256"], "admission": admission, "run_root": str(route.root),
             "minimum_free_bytes": floor,
         })
@@ -200,7 +274,9 @@ def launch(kit, quote, remote, route=FIRST):
                for member in (unit, guard, timer, route.watcher))
     assert not any((state / leaf).exists() for leaf in ("cadence-registration.json", "guard-plan.json"))
     root_members = {"ledger", "scratch"}
-    if route.precreated_layout:
+    if route.adjacent:
+        adjacent_layout, adjacent_bindings = adjacent_inputs(ops, profile, preflight)
+    elif route.precreated_layout:
         fixture = ops.bound(preflight["namespace"])
         assert fixture["effective_uid"] == 1000 and fixture["scratch_write_read_unlink_passed"]
         assert fixture["scratch_mount_bytes"] == profile["scratch_tmpfs_bytes"]
@@ -245,6 +321,8 @@ def launch(kit, quote, remote, route=FIRST):
     scratch = root / "scratch"
     bindings = [f"{row['source']}:{row['target']}" for row in profile["readonly_bindings"]]
     bindings.append(f"{packaged_projection}:{projection_view.parent}")
+    if route.adjacent:
+        bindings.extend(adjacent_bindings)
     properties = {
         "Type": "exec", "User": "ubuntu", "Group": "ubuntu", "UMask": "0077",
         "Restart": "no", "KillMode": "control-group", "Delegate": "no", "TimeoutStartSec": "180",
@@ -254,6 +332,8 @@ def launch(kit, quote, remote, route=FIRST):
         "UnsetEnvironment": "HORIZON_S3_ENDPOINT HORIZON_ACCESS_KEY_ID HORIZON_SECRET_ACCESS_KEY HORIZON_PUBLIC_BASE_URL",
         **profile["properties"],
     }
+    if route.adjacent:
+        properties["ReadOnlyPaths"] = str(tokens)
     environment = {
         "JETSTREAMER_HISTORICAL_WORKER_EPOCH231_CONTINUATION": worker,
         "JETSTREAMER_ALLOW_CANDIDATE_RUNTIME": "1", "TMPDIR": str(scratch),
@@ -286,8 +366,19 @@ def launch(kit, quote, remote, route=FIRST):
         with viewed_projection.open("rb") as stream:
             assert file_digest(stream, "sha256").hexdigest() == projection_sha
             assert os.fstat(stream.fileno()).st_mode & 0o777 == 0o444
-        for name in ("snapshot", "prefix_archive"):
-            payload = namespace / Path(profile["node_plan_inputs"][name]["path"]).relative_to("/")
+        inputs = profile["node_plan_inputs"]
+        snapshot = namespace / Path(inputs["snapshot"]["path"]).relative_to("/")
+        assert os.statvfs(snapshot).f_flag & os.ST_RDONLY
+        if route.adjacent:
+            snap = snapshot.stat()
+            assert (snap.st_dev, snap.st_ino, snap.st_size, snap.st_mtime_ns, snap.st_ctime_ns) == tuple(
+                adjacent_layout["snapshot_identity"][key] for key in ("device", "inode", "length", "mtime_ns", "ctime_ns"))
+            for name in ("predecessor_terminal", "predecessor_overlap"):
+                payload = namespace / Path(inputs[name]["path"]).relative_to("/")
+                assert os.statvfs(payload).f_flag & os.ST_RDONLY
+                assert ops.ref(payload)["sha256"] == inputs[name]["sha256"]
+        else:
+            payload = namespace / Path(inputs["prefix_archive"]["path"]).relative_to("/")
             assert os.statvfs(payload).f_flag & os.ST_RDONLY
         view = namespace / scratch.relative_to("/")
         mounted, = (line.split(" - ", 1)[1].split() for line in (names / "mountinfo").read_text().splitlines()
@@ -362,7 +453,7 @@ def running_owners():
 
 
 if __name__ == "__main__":
-    routes = {"--run": FIRST, "--run-extension": TAIL, "--run-retry": RETRY}
+    routes = {"--run": FIRST, "--run-extension": TAIL, "--run-retry": RETRY, "--run-adjacent-99849803": ADJACENT}
     assert __debug__ and os.geteuid() == 0 and len(sys.argv) == 2
     if sys.argv[1] == "--run-following":
         import epoch231_99826585_cadence as following
@@ -380,7 +471,17 @@ if __name__ == "__main__":
     assert os.environ["CODEX_THREAD_ID"] == kit.replay.THREAD
     for source in (Path(__file__), Path(current_fit.__code__.co_filename), Path(activate_guarded.__code__.co_filename)):
         assert source.read_bytes() == git("show", f"origin/account-updates:{SOURCE / source.name}")
-    if route is RETRY:
+    if route.adjacent:
+        import epoch231_296_adjacent_cadence
+        installed = epoch231_296_adjacent_cadence.checked_release()
+        assert installed["preflights"]["adjacent-99849803-v1"] == route.scope.preflight
+        import epoch231_99841973_cadence as predecessor
+        assert_hourly_drained(kit.ops, through_99841973_route(predecessor))
+        assert kit.ops.props("foundation-231-99841973-private-overlap-v1.service",
+                             ["ActiveState", "Job", "MainPID", "ControlGroup"]) == {
+            "ActiveState": "inactive", "Job": "", "MainPID": "0", "ControlGroup": "",
+        }
+    elif route is RETRY:
         installed = retry.checked_release()
         assert_hourly_drained(kit.ops, TAIL)
     elif sys.argv[1] == "--run-following":
