@@ -305,7 +305,8 @@ pub(super) fn drained_sample(n: &mut Native, row: &Value) -> Result<Value> {
     let unit = text(&row["producer"], "Id")?;
     let reference = if unit == ADJACENT_RETRY_231.unit {
         let route = &ADJACENT_RETRY_231;
-        let state = Path::new(route.state);
+        let profile = route.profile();
+        let state = profile.path.parent().context("epoch 231 adjacent state directory missing")?;
         let path = state.join("terminal.json");
         trusted_parents(&path)?;
         let reference = Bound::new(&path, hash(&path)?);
