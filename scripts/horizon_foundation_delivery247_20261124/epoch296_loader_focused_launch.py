@@ -1589,18 +1589,22 @@ if __name__ == "__main__":
     assert os.environ["CODEX_THREAD_ID"] == kit.replay.THREAD
     os.umask(0o077)
     remote = git("rev-parse", "origin/account-updates").decode().strip()
-    scripts = [Path(__file__), CONTROL / ADAPTER]
+    launcher = Path(__file__)
+    scripts = [CONTROL / ADAPTER]
+    launcher_source = launcher.name
     if scope is CODEC_WINDOW_296:
         sys.path.insert(0, str(CONTROL))
         import epoch296_codec_window_cadence
 
         released = epoch296_codec_window_cadence.checked_release()
-        assert kit.ops.ref(Path(__file__).resolve()) == released["launcher"]
+        assert kit.ops.ref(launcher.resolve()) == released["launcher"]
+        launcher_source = "epoch296_loader_focused_launch.py"
         scripts.extend((Path(epoch296_codec_window_cadence.__file__), Path(released["collector"]["path"])))
     if scope.epoch == 266:
         scripts.append(Path(epoch266_overlap.__file__))
     if scope.epoch == 266 or scope in (FOLLOWING_REPLAY_230, CODEC_WINDOW_296):
         scripts.append(Path(activate_guarded.__code__.co_filename))
+    assert launcher.read_bytes() == git("show", f"{remote}:{SOURCE / launcher_source}")
     for path in scripts:
         assert path.read_bytes() == git("show", f"{remote}:{SOURCE / path.name}")
     path = Path(roster_path)
