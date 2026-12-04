@@ -105,9 +105,16 @@ if __name__ == "__main__":
     assert __debug__ and len(sys.argv) == 4 and sys.argv[1] == "--run-native-binding"
     sys.path.insert(0, str(BASE / "horizon249-delivery-v214-tools"))
     import diagnostic296_meter
+    import epoch229_98975264_registration as signed_bank229
 
     checked_release()
     install_meter(diagnostic296_meter)
+    previous_owns = diagnostic296_meter.owns
+
+    def owns(row):
+        return previous_owns(row) or signed_bank229.owns(row)
+
+    diagnostic296_meter.owns = owns
     prior = CONTROL / "epoch229_98975264_cadence.py"
     sys.argv[0] = str(prior)
     runpy.run_path(str(prior), run_name="__main__")
