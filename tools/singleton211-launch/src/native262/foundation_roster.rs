@@ -32,7 +32,7 @@ mod replay263;
 mod replay296;
 use focused::{
     BRIDGE_115002263, EXTENSION_115008107, EXTENSION_115013869, EXTENSION_115021104, EXTENSION_115028054, EXTENSION_115034707, EXTENSION_115040225, EXTENSION_115046201, EXTENSION_115052244, EXTENSION_115057217, EXTENSION_115063169,
-    ADJACENT_230, EXTENSION_231, EXTENSION_231_FLAG, RETRY_EXTENSION_231, RETRY_EXTENSION_231_FLAG, FOLLOWING_231, FOLLOWING_231_FLAG, HOURLY_99834333_231, HOURLY_99834333_231_FLAG, HOURLY_99841973_231, HOURLY_99841973_231_FLAG, ADJACENT_99849803_231, ADJACENT_99849803_231_FLAG, ADJACENT_RETRY_231, ADJACENT_RETRY_231_FLAG, ADJACENT_99857650_231, ADJACENT_99857650_231_FLAG, FEATURE_296, CODEC_WINDOW_296, CODEC_WINDOW_296_FLAG, ADJACENT_CODEC_296, ADJACENT_CODEC_296_FLAG, NEXT_CODEC_296, NEXT_CODEC_296_FLAG, CODEC_128129775_296, CODEC_128129775_296_FLAG, CODEC_128136138_296, CODEC_128136138_296_FLAG, CODEC_128143444_296, CODEC_128143444_296_FLAG, FIRST_7871_230, FOLLOWING_REPLAY_230, FOLLOWING_REPLAY_230_EXCLUSIVE, FOLLOWING_WINDOW_266, FOLLOWING_WINDOW_266_RETRY, GAP_230, HOURLY_230, HOURLY_231, HOURLY_231_ALL_CPUS, HOURLY_231_EXCLUSIVE, HOURLY_231_FLAG, LOADER_296, NEXT_V1627_230, OVERLAP_266,
+    ADJACENT_230, EXTENSION_231, EXTENSION_231_FLAG, RETRY_EXTENSION_231, RETRY_EXTENSION_231_FLAG, FOLLOWING_231, FOLLOWING_231_FLAG, HOURLY_99834333_231, HOURLY_99834333_231_FLAG, HOURLY_99841973_231, HOURLY_99841973_231_FLAG, ADJACENT_99849803_231, ADJACENT_99849803_231_FLAG, ADJACENT_RETRY_231, ADJACENT_RETRY_231_FLAG, ADJACENT_99857650_231, ADJACENT_99857650_231_FLAG, FEATURE_296, CODEC_WINDOW_296, CODEC_WINDOW_296_FLAG, ADJACENT_CODEC_296, ADJACENT_CODEC_296_FLAG, NEXT_CODEC_296, NEXT_CODEC_296_FLAG, CODEC_128129775_296, CODEC_128129775_296_FLAG, CODEC_128136138_296, CODEC_128136138_296_FLAG, CODEC_128143444_296, CODEC_128143444_296_FLAG, FIRST_7871_230, FOLLOWING_REPLAY_230, FOLLOWING_REPLAY_230_EXCLUSIVE, FOLLOWING_99532078_230, FOLLOWING_99532078_230_FLAG, FOLLOWING_WINDOW_266, FOLLOWING_WINDOW_266_RETRY, GAP_230, HOURLY_230, HOURLY_231, HOURLY_231_ALL_CPUS, HOURLY_231_EXCLUSIVE, HOURLY_231_FLAG, LOADER_296, NEXT_V1627_230, OVERLAP_266,
     NEXT_HOURLY_266, NEXT_HOURLY_266_EXCLUSIVE, OVERLAP_266_EXCLUSIVE, PREDECESSOR_266, RESTORE_258, RESTORE_260, RETRY_NEXT_V1627_230, SCOPES, SECOND_HOURLY_230,
     SUCCESSOR_REPLAY_230, SUCCESSOR_WINDOW_266, WINDOW_266,
     TRACE_296, V1627_230, WINDOW_114961313, WINDOW_114966869, WINDOW_114971743, WINDOW_114977106, WINDOW_114982600, WINDOW_114988960, WINDOW_114995346,
@@ -2310,7 +2310,7 @@ fn measure(
     let successor_230_replay =
         matches!(&quote, Some(Quote::Focused(scope, _)) if scope.unit == SUCCESSOR_REPLAY_230.unit);
     let following_replay_230 =
-        matches!(&quote, Some(Quote::Focused(scope, _)) if scope.unit == FOLLOWING_REPLAY_230.unit);
+        matches!(&quote, Some(Quote::Focused(scope, _)) if scope.is_following_230());
     let v1627_candidate = matches!(&quote, Some(Quote::Focused(scope, _)) if scope.unit == V1627_230.unit);
     let adjacent_replay_candidate = matches!(&quote, Some(Quote::Focused(scope, _)) if scope.unit == ADJACENT_230.unit);
     let retry_next_v1627 = matches!(&quote, Some(Quote::Focused(scope, _)) if scope.unit == RETRY_NEXT_V1627_230.unit);
@@ -3112,7 +3112,8 @@ fn measure(
     }
     if quote.is_some() && !live_replays.contains_key(&230)
         && let Some(index) = rows.iter().position(|row| {
-            row["epoch"] == 230 && row["producer"]["Id"] == FOLLOWING_REPLAY_230.unit
+            row["epoch"] == 230 && [FOLLOWING_REPLAY_230.unit, FOLLOWING_99532078_230.unit]
+                .iter().any(|unit| row["producer"]["Id"] == *unit)
         })
         && let Some(proof) = focused::window_230_drained(n, &rows[index])?
     {
@@ -3291,6 +3292,8 @@ fn measure(
     };
     let following_230_source = match &quote {
         Some(Quote::FollowingIntake230(source) | Quote::FollowingPoh230(source)) => Some(source.clone()),
+        Some(Quote::Focused(spec, _)) if spec.unit == FOLLOWING_99532078_230.unit =>
+            Some(focused::following_99532078_230_source()?),
         _ if following_replay_230 => Some(following_230_intake()?),
         _ => None,
     };
@@ -3773,7 +3776,7 @@ fn measure(
             ensure!(exclusive.is_disjoint(&hourly_231_group),
                 "epoch {epoch} overlaps the epoch 231 hourly replay's physical cores");
         }
-        if replay.unit == FOLLOWING_REPLAY_230.unit {
+        if [FOLLOWING_REPLAY_230.unit, FOLLOWING_99532078_230.unit].contains(&replay.unit) {
             replay296::verify_cpu_group(FOLLOWING_REPLAY_230.cpus, &following_replay_group)?;
             ensure!(
                 exclusive.is_disjoint(&following_replay_group),
@@ -4159,9 +4162,9 @@ fn measure(
     let shares_suffix = copy_230 || verify_230 || following_replay_230 || next_266 || tail_bootstrap_288 || tail_replay_288
         || matches!(&quote, Some(Quote::Split227(_) | Quote::Checkpoint227(..) | Quote::Demotion229(..) | Quote::Restore263(_) | Quote::Extension266Preview(_) | Quote::FullReplay(FullReplayQuote {epoch: 263, ..})))
         || matches!(&quote, Some(Quote::Focused(scope, _))
-            if bridge_windows.contains(&scope.unit) || scope.epoch == 266 || scope.is_codec_window_296())
+            if bridge_windows.contains(&scope.unit) || scope.epoch == 266 || scope.is_codec_window_296() || scope.is_following_230())
         || live_replays.get(&230).is_some_and(|replay| {
-            replay.unit == FOLLOWING_REPLAY_230.unit || bridge_windows.contains(&replay.unit)
+            [FOLLOWING_REPLAY_230.unit, FOLLOWING_99532078_230.unit].contains(&replay.unit) || bridge_windows.contains(&replay.unit)
         })
         || hourly_231 || live_replays.contains_key(&231)
         || live_replays.contains_key(&266) || live_replays.contains_key(&227)
@@ -5622,7 +5625,7 @@ pub fn run() -> Result<()> {
                         | "--runtime-streaming271-quote"
                         | "--adjacent230-replay-quote"
                         | "--successor230-replay-quote"
-                        | "--following230-replay-quote"
+                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG
                         | "--focused296-quote"
                         | "--trace296-quote"
                         | "--feature296-quote"
@@ -6038,7 +6041,7 @@ pub fn run() -> Result<()> {
                         | "--retry-next-v1627-230-quote"
                         | "--adjacent230-replay-quote"
                         | "--successor230-replay-quote"
-                        | "--following230-replay-quote"
+                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG
                         | "--focused258-quote"
                         | "--focused260-quote"
                         | "--overlap266-quote"
@@ -6093,6 +6096,7 @@ pub fn run() -> Result<()> {
                 Some("--adjacent230-replay-quote") => &ADJACENT_230,
                 Some("--successor230-replay-quote") => &SUCCESSOR_REPLAY_230,
                 Some("--following230-replay-quote") => &FOLLOWING_REPLAY_230,
+                Some(FOLLOWING_99532078_230_FLAG) => &FOLLOWING_99532078_230,
                 Some("--focused258-quote") => &RESTORE_258,
                 Some("--focused260-quote") => &RESTORE_260,
                 Some("--overlap266-quote") => &OVERLAP_266,

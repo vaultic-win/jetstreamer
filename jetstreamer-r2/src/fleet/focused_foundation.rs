@@ -347,6 +347,12 @@ const FOLLOWING_230_PROFILE_SHA: &str =
     "a2c08987ff645aefaff152f9e03a7e2f512c23ef2f2c5d3ea46fc6e11a586fe1";
 const FOLLOWING_230_PREFLIGHT_SHA: &str =
     "71c1218c2a81e272396f86ca9d91423b40e4ccdd0b122a387e8653d9b81a7c2b";
+const FOLLOWING_99532078_230_UNIT: &str = "horizon-qualify-230-following-99532078-v1.service";
+const FOLLOWING_99532078_230_STATE: &str = "horizon230-following-99532078-runtime-v1";
+const FOLLOWING_99532078_230_PROFILE_SHA: &str =
+    "10e4f6c3aba2b939dbf4f14d7f2ceae27f66b459c20a3355c7f2fdca9f83f638";
+const FOLLOWING_99532078_230_PREFLIGHT_SHA: &str =
+    "be697f6b1ff0850a750f55aa64f39348c9dbd43693c5cd802acc25ebf3e0b2ce";
 
 struct Hourly231 {
     unit: &'static str,
@@ -520,6 +526,13 @@ const SCOPES: &[Scope] = &[
         attempt: "following-99524336-v1",
         state: FOLLOWING_230_STATE,
         kind: "epoch230-private-following-99524336-window",
+    },
+    Scope {
+        epoch: 230,
+        unit: FOLLOWING_99532078_230_UNIT,
+        attempt: "following-99532078-v1",
+        state: FOLLOWING_99532078_230_STATE,
+        kind: "epoch230-private-following-99532078-window",
     },
     Scope {
         epoch: 230,
@@ -1021,20 +1034,28 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
             "epoch 230 successor continuation bindings differ"
         );
     }
-    if claim.unit == FOLLOWING_230_UNIT {
-        let state = format!("/var/lib/jetstreamer/{FOLLOWING_230_STATE}");
+    if [FOLLOWING_230_UNIT, FOLLOWING_99532078_230_UNIT].contains(&claim.unit.as_str()) {
+        let (directory, profile_sha, preflight_sha, bounds) =
+            if claim.unit == FOLLOWING_99532078_230_UNIT {
+                (FOLLOWING_99532078_230_STATE, FOLLOWING_99532078_230_PROFILE_SHA,
+                 FOLLOWING_99532078_230_PREFLIGHT_SHA, [99_532_079, 99_540_161])
+            } else {
+                (FOLLOWING_230_STATE, FOLLOWING_230_PROFILE_SHA,
+                 FOLLOWING_230_PREFLIGHT_SHA, [99_524_337, 99_532_078])
+            };
+        let state = format!("/var/lib/jetstreamer/{directory}");
         let release = evidence(launch, "guard_release_fit")?;
         ensure!(
             launch["profile"]["path"] == format!("{state}/profile.json")
-                && launch["profile"]["sha256"] == FOLLOWING_230_PROFILE_SHA
+                && launch["profile"]["sha256"] == profile_sha
                 && profile["schema"] == "foundation-epoch230-following-runtime-profile-v1"
-                && profile["range"] == serde_json::json!([99_524_337, 99_532_078])
+                && profile["range"] == serde_json::json!(bounds)
                 && profile["guarded_whole_tree_cap_bytes"] == (90_u64 << 30)
                 && profile["guard_cpu"] == 120
                 && launch["bootstrap_custody"] == profile["bootstrap_custody"]
                 && admission["schema"] == "foundation-epoch230-focused-admission-v1"
                 && admission["preflight"]["path"] == format!("{state}/preflight.json")
-                && admission["preflight"]["sha256"] == FOLLOWING_230_PREFLIGHT_SHA
+                && admission["preflight"]["sha256"] == preflight_sha
                 && plan["receipt_directory"] == format!("{state}/guard-receipts")
                 && release["schema"] == "foundation-epoch230-following-guard-release-fit-v1"
                 && release["invocation_id"] == launch["invocation_id"]
