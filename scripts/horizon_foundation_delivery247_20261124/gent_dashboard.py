@@ -1669,20 +1669,25 @@ def latest_replay_terminal(gate):
 
 def estimated_repair_lane(epoch, sample, repair):
     observed = datetime.fromisoformat(repair["observed_at"])
+    stalled = repair.get("state") == "Stalled"
     if observed > sample:
-        return None
+        if not stalled or observed > datetime.now(UTC) or "assessment" not in repair:
+            return None
+        bound(repair["assessment"])
     estimate = repair["estimated_wait_seconds"]
     slot = repair["verified_replay_slot"]
     review = datetime.fromisoformat(repair["review_at"])
     if (type(estimate) is not int or estimate <= 0 or review <= observed
             or type(slot) is not int or not epoch * 432_000 - 1 <= slot < (epoch + 1) * 432_000):
         raise ValueError(f"Invalid repair estimate for epoch {epoch}")
-    fresh = sample < review
-    return {"epoch": epoch, "state": "Repairing" if fresh else "Stalled",
+    cutoff = max(sample, observed)
+    fresh = cutoff < review
+    waiting = stalled or not fresh
+    return {"epoch": epoch, "state": "Stalled" if waiting else "Repairing",
             "work": "Replay repair", "executing_replay": False, "slot": None,
-            "retained_replay_slot": slot,
-            "estimated_wait_seconds": max(0, estimate - int((sample - observed).total_seconds())) if fresh else None,
-            "attention": repair["attention"] if fresh else repair["blocker"]}
+            "retained_replay_slot": slot, "phase_observed_at": observed.isoformat(),
+            "estimated_wait_seconds": max(0, estimate - int((cutoff - observed).total_seconds())) if fresh else None,
+            "attention": repair["blocker"] if waiting else repair["attention"]}
 
 
 def repair_rows(fleet, sample, active_epochs):

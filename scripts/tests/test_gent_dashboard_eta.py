@@ -1384,6 +1384,24 @@ class DiagnosticReplayEtaTest(unittest.TestCase):
         DASHBOARD.retain_replay_estimates(data, previous)
         self.assertEqual(data["forecast_epochs"][0]["slot"], slot)
 
+    def test_stalled_repair_uses_a_verified_capacity_update_after_the_sample(self):
+        observed = self.sample + timedelta(minutes=5)
+        capacity = self.seal("capacity.json", {"shortfall_bytes": 30_771_156_989})
+        repair = {
+            "state": "Stalled", "verified_replay_slot": 98_970_796, "assessment": capacity,
+            "observed_at": observed.isoformat(), "review_at": (observed + timedelta(hours=1)).isoformat(),
+            "estimated_wait_seconds": 4 * 3600, "attention": "Replay controls qualified",
+            "blocker": "Waiting for protected disk capacity",
+        }
+        row = DASHBOARD.estimated_repair_lane(229, self.sample, repair)
+        self.assertEqual(row["state"], "Stalled")
+        self.assertEqual(row["attention"], repair["blocker"])
+        self.assertFalse(row["executing_replay"])
+        self.assertEqual(row["phase_observed_at"], observed.isoformat())
+        self.assertEqual(row["estimated_wait_seconds"], 4 * 3600)
+        self.assertIn("includes 4 hr estimated wait", RENDERER.lane_card(row, self.sample))
+        self.assertIsNone(DASHBOARD.estimated_repair_lane(229, self.sample, repair | {"state": "Repairing"}))
+
     def test_projection_retains_only_slots_for_still_tracked_epochs(self):
         first = 271 * 432_000
         data = {"first_epoch": 270, "last_epoch": 272, "forecast_epochs": [],
