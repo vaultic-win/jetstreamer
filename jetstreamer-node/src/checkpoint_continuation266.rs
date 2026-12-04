@@ -557,6 +557,42 @@ const EXTENSION_115063169: WindowSpec = WindowSpec {
 };
 const EXTENSION_115063169_BLOCKHASH: &str = "7i9mkA1yZ4HgjUW3u6N146R1idp7pEztNkicJsoFPHQ8";
 
+const RETAINED_115063169: RetainedSegment = RetainedSegment {
+    first: 114_988_961,
+    last: 115_063_169,
+    accounts_hash: EXTENSION_115063169.terminal_accounts,
+    bytes: 34_576_650_598,
+    archive_digest: "9c364c4b8b87cca079b0ba2423d6d03b599631a57a54c461b693f62a29f429ff",
+    manifest_digest: "a0fb02206e0ed70a2710a9590f51bed7fb913ec7fe8e11a64ab1f15ad89e424c",
+    terminal_digest: "059f0e6a7ad0826b9336ad0df6e8b9f8004cab892f8b90912ed641f0502aced8",
+};
+
+const ADJACENT_115069270: WindowSpec = WindowSpec {
+    bounds: QualificationPlan {
+        epoch: EPOCH,
+        bootstrap_slot: RETAINED_115063169.last,
+        replay_start: RETAINED_115063169.last + 1,
+        output_slot_start: RETAINED_115063169.last + 1,
+        end_inclusive: 115_069_270,
+    },
+    source_digest: "49e60c8e9c800353f353418dec7b43de563030eb2ebdd53c7ba6ca32cd3c6935",
+    bootstrap_accounts: RETAINED_115063169.accounts_hash,
+    terminal_accounts: "9mTEB3aJ8iY92cyEHXHBBBza5dzRPAM2wz133aSZqA2L",
+    snapshot_name: "snapshot-115063169-6VJt67hSp1TgfuqSSHriXqsx484zVRW1gaEygACScBUP.tar.zst",
+    snapshot_bytes: 16_176_477_435,
+    predecessor: &RETAINED_115063169,
+    custody: Some(SnapshotCustody {
+        path: "/var/lib/jetstreamer/horizon266-window-115063170-115069270-static-inputs-v1/bootstrap-custody.json",
+        schema: "foundation-epoch266-adjacent-bootstrap-custody-v1",
+        generation: "1641767226621553",
+    }),
+};
+const ADJACENT_115069270_BLOCKHASH: &str = "GtrfqDK6S37KTu9kPeRt3eqbnVgXSC4w1a57LFGFVCuM";
+const ADJACENT_115069270_CUSTODY_SHA: &str =
+    "b6fb8b6223e90bf498a8d00574a4ee551459ef79edfa4a613995642f5803ed11";
+const ADJACENT_115069270_SOURCE_PREPARATION_SHA: &str =
+    "6b7148c44c9cc9423a2ee88ad842218f4894526ce52334e85b1da40bd87e4838";
+
 impl WindowSpec {
     fn custody_source_digest(&self) -> &'static str {
         match self.source_digest {
@@ -665,6 +701,7 @@ impl WindowSpec {
             digest if digest == EXTENSION_115052244.source_digest => EXTENSION_115052244_BLOCKHASH,
             digest if digest == EXTENSION_115057217.source_digest => EXTENSION_115057217_BLOCKHASH,
             digest if digest == EXTENSION_115063169.source_digest => EXTENSION_115063169_BLOCKHASH,
+            digest if digest == ADJACENT_115069270.source_digest => ADJACENT_115069270_BLOCKHASH,
             _ => return Ok(()),
         };
         require(
@@ -757,6 +794,7 @@ fn window_for(source_digest: &str) -> Result<&'static WindowSpec, String> {
         &EXTENSION_115052244,
         &EXTENSION_115057217,
         &EXTENSION_115063169,
+        &ADJACENT_115069270,
     ]
     .into_iter()
     .find(|spec| spec.source_digest == source_digest)
@@ -944,13 +982,21 @@ fn validate_snapshot(plan: &Plan, spec: &WindowSpec) -> Result<[u8; 32], String>
         let input = &custody["input"];
         let metadata = snapshot.metadata().map_err(|err| err.to_string())?;
         let nanos = |sec, frac| i128::from(sec) * 1_000_000_000 + i128::from(frac);
+        let custody_matches = if spec.source_digest == ADJACENT_115069270.source_digest {
+            custody_ref.sha256 == ADJACENT_115069270_CUSTODY_SHA
+                && custody["source_preparation"]["sha256"] == ADJACENT_115069270_SOURCE_PREPARATION_SHA
+                && custody["whole_file_sha256_verified_by_restore"] == true
+                && custody["replay_admitted"] == false
+        } else {
+            custody["source_window"]["sha256"] == spec.custody_source_digest()
+                && custody["whole_file_sha256_rechecked"] == true
+        };
         require(
             custody["schema"] == expected.schema
                 && custody["epoch"] == EPOCH
                 && custody["bootstrap_slot"] == spec.bounds.bootstrap_slot
-                && custody["source_window"]["sha256"] == spec.custody_source_digest()
+                && custody_matches
                 && custody["copy_drained"] == true
-                && custody["whole_file_sha256_rechecked"] == true
                 && custody["publication_authorized"] == false
                 && input["sha256"] == plan.snapshot.sha256
                 && input["generation"] == expected.generation
@@ -1371,6 +1417,8 @@ pub(crate) async fn run(
                 .map(|(slot, accounts_hash)| json!({"slot":slot,"accounts_hash":accounts_hash}))
                 .collect::<Vec<_>>()
         );
+    }
+    if intermediate.len() > 1 || spec.source_digest == ADJACENT_115069270.source_digest {
         receipt["verified_finalized_terminal_blockhash"] = json!(segment.terminal.last_blockhash);
     }
     write_new(
@@ -1627,6 +1675,21 @@ mod tests {
             spec.verify_finalized_blockhash(EXTENSION_115057217_BLOCKHASH)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn adjacent_266_window_starts_from_verified_115063169_and_requires_115069270() {
+        let spec = window_for(ADJACENT_115069270.source_digest).unwrap();
+        assert_eq!(spec.bounds.bootstrap_slot, 115_063_169);
+        assert_eq!(spec.bounds.replay_start, 115_063_170);
+        assert_eq!(spec.bounds.output_slot_start, 115_063_170);
+        assert_eq!(spec.bounds.end_inclusive, 115_069_270);
+        assert_eq!(spec.predecessor.last, spec.bounds.bootstrap_slot);
+        assert_eq!(spec.predecessor.accounts_hash, spec.bootstrap_accounts);
+        assert_eq!(spec.custody.as_ref().unwrap().generation, "1641767226621553");
+        assert!(spec.intermediate_accounts().is_empty());
+        assert!(spec.verify_finalized_blockhash(ADJACENT_115069270_BLOCKHASH).is_ok());
+        assert!(spec.verify_finalized_blockhash(EXTENSION_115063169_BLOCKHASH).is_err());
     }
 
     #[test]
