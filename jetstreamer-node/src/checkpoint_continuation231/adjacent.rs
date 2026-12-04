@@ -32,7 +32,7 @@ mod route {
     pub(super) const PREDECESSOR_PROOF_FIELD: &str = "predecessor_overlap";
 }
 
-#[cfg(feature = "epoch231-adjacent-99857650-diagnostic")]
+#[cfg(all(feature = "epoch231-adjacent-99857650-diagnostic", not(feature = "epoch231-adjacent-99865367-diagnostic")))]
 mod route {
     pub(super) const BOOTSTRAP: u64 = 99_849_803;
     pub(super) const END: u64 = 99_857_650;
@@ -63,6 +63,43 @@ mod route {
     pub(super) const PREDECESSOR_PROOF_FIELD: &str = "predecessor_verification";
     pub(super) const PREDECESSOR_VERIFICATION_SHA: &str =
         "fa6c52396288b85352ac9ebe4851be076a6bcab7b80ef7352b8accbd8581909e";
+    pub(super) const VERIFIED_POSITIONS: u64 = 7_830;
+    pub(super) const VERIFIED_BLOCKS: u64 = 7_300;
+}
+
+#[cfg(feature = "epoch231-adjacent-99865367-diagnostic")]
+mod route {
+    pub(super) const BOOTSTRAP: u64 = 99_857_650;
+    pub(super) const END: u64 = 99_865_367;
+    pub(super) const RUN_ROOT: &str =
+        "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99865367-v1";
+    pub(super) const UNIT: &str = "horizon-qualify-checkpoint-continuation-231-99865367-v1.service";
+    pub(super) const PREDECESSOR: &str = "a7e049544006448f80f72bf1c3c31adf";
+    pub(super) const PREDECESSOR_TERMINAL: &str =
+        "/var/lib/jetstreamer/horizon231-adjacent-99857650-runtime-v1/terminal.json";
+    pub(super) const PREDECESSOR_LAUNCH_SHA: &str =
+        "9f3554d5fbc827b3614b8164d22cf78a1e09021b020e9319a29374078fd6ab5a";
+    pub(super) const SNAPSHOT_SHA: &str =
+        "1c3567d70c11309d1314a91a737f9297ed15360d246b7c2863c72c29565492bd";
+    pub(super) const SNAPSHOT_BYTES: u64 = 10_058_437_330;
+    pub(super) const SNAPSHOT_NAME: &str =
+        "snapshot-99857650-4T5G1zFhYP9dub6dQbLmhEVeaMB6y4iE5rQnpz7fYw4f.tar.zst";
+    pub(super) const SOURCE_SHA: &str =
+        "60a05a2ba8b6941860654acfdbe77f2270ae6d5b62cfd0ee36678cc5e313cebb";
+    pub(super) const BOOTSTRAP_ACCOUNTS: &str = "4T5G1zFhYP9dub6dQbLmhEVeaMB6y4iE5rQnpz7fYw4f";
+    pub(super) const BOOTSTRAP_BLOCK: &str = "BugHMTAJtiCmAqKSLLnGgDnfedqsLraJTW1GFDnDDMic";
+    pub(super) const END_ACCOUNTS: &str = "H2bWXSzPL8uM7i1S95Ea3v48qRkqq19nFb2fu7ZKcze5";
+    pub(super) const END_BLOCK: &str = "A5nnVtgs1Vc8gj8HbYToCkzPZ1BszSweErPgwrZDcajH";
+    pub(super) const WORKER_SHA: &str =
+        match option_env!("JETSTREAMER_EPOCH231_99865367_WORKER_SHA256") {
+            Some(digest) => digest,
+            None => "",
+        };
+    pub(super) const PREDECESSOR_PROOF_FIELD: &str = "predecessor_verification";
+    pub(super) const PREDECESSOR_VERIFICATION_SHA: &str =
+        "c89a67cf76191ab07fd68b7a5c7930a26a697a8101c85707b01a5eee276b8748";
+    pub(super) const VERIFIED_POSITIONS: u64 = 7_847;
+    pub(super) const VERIFIED_BLOCKS: u64 = 7_400;
 }
 
 use route::*;
@@ -247,8 +284,8 @@ fn predecessor_verification_matches(
         && verification["archive"] == terminal["private_output"]["archive"]
         && verification["manifest"]["path"] == terminal["private_output"]["manifest"]["path"]
         && verification["manifest"]["sha256"] == terminal["private_output"]["manifest"]["sha256"]
-        && verification["positions"] == 7_830
-        && verification["blocks"] == 7_300
+        && verification["positions"] == VERIFIED_POSITIONS
+        && verification["blocks"] == VERIFIED_BLOCKS
         && verification["verified"] == true
         && verification["publication_authorized"] == false
 }
@@ -506,7 +543,7 @@ mod tests {
             "terminal":plan.predecessor_terminal,
             "archive":terminal["private_output"]["archive"],
             "manifest":terminal["private_output"]["manifest"],
-            "positions":7_830,"blocks":7_300,"verified":true,"publication_authorized":false
+            "positions":VERIFIED_POSITIONS,"blocks":VERIFIED_BLOCKS,"verified":true,"publication_authorized":false
         });
         assert!(predecessor_verification_matches(
             &plan,
