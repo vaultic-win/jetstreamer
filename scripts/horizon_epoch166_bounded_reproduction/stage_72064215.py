@@ -1,6 +1,7 @@
 """Stage the private epoch 166 gate, guard and owner through slot 72,064,215."""
 
 import argparse
+from dataclasses import dataclass
 from functools import partial
 import json
 import os
@@ -52,25 +53,34 @@ DIGEST_PATHS = {
 }
 
 
-def checked_role(role, template, revision, names, changed):
-    path, digest = BUILDS[role]
-    evidence = dict(path=str(path), sha256=digest)
-    build = read(evidence)
+@dataclass(frozen=True)
+class CompilerPredecessor:
+    evidence: dict
+    plan: dict
+    revision: str | None
+    template_source: Path
+    compiled_source: Path
+    cfg: str
+
+
+def rebind_role(role, template, predecessor, revision, names, changed, *, boot, base, digest_paths,
+                allowed_changes=CHANGED):
+    build = read(predecessor.evidence)
     booking = read(build["booking"])
-    old_output, output = path.parent, BASE / role
-    old_source = prior.REPO if role == "gate" else prior.PRIVATE / "anza-166-72057246-236g-source-20261203"
-    member = Path(template["entry"]["path"]).relative_to(prior.REPO)
+    old_output, output = Path(predecessor.evidence["path"]).parent, base / role
+    old_source = predecessor.compiled_source
+    member = Path(template["entry"]["path"]).relative_to(predecessor.template_source)
     old_entry, entry = old_source / member, WORKSPACE / member
-    old_cfg = prior.ROLE_CFG[role]
-    cfg = old_cfg.replace("72050466", str(BOOT))
-    expected_inputs = {str(Path(pin["path"]).relative_to(prior.REPO)) for pin in template["sources"]}
+    old_cfg = predecessor.cfg
+    cfg = f'feature="epoch166-after-{boot}"' if role == "guard" else f"epoch166_after_{boot}"
+    expected_inputs = {str(Path(pin["path"]).relative_to(predecessor.template_source)) for pin in template["sources"]}
     prior_inputs = {str(Path(name).relative_to(old_source))
                     for name in prior.compiled_sources(old_output / (role + ".d"))}
     need(prior_inputs == expected_inputs, "different retained " + role + " compiler depfile")
-    prior_revision = prior.NATIVE_REVISION if role == "gate" else booking["compiled_revision"]
+    prior_revision = predecessor.revision or booking["compiled_revision"]
     need(build["pid1"]["MESSAGE_ID"] == prior.SUCCESS and build["pid1"]["INVOCATION_ID"] == build["invocation"]
          and build["pid1"]["UNIT"] == booking["unit"] and prior_revision == build["source"]
-         and booking["plan"] == prior.PLAN and booking["role"] == role and booking["compilation_only"]
+         and booking["plan"] == predecessor.plan and booking["role"] == role and booking["compilation_only"]
          and not build["replay_started"] and build["product"] == reference(build["product"]["path"])
          and build["worker"] == template["worker"] == reference(template["worker"]["path"])
          and f"{template['expected_passes']} passed; 0 failed" in build["tests"],
@@ -85,7 +95,7 @@ def checked_role(role, template, revision, names, changed):
             need(new_bytes == git(WORKSPACE, "show", f"{revision}:{name}"),
                  "different published compiler input " + name)
         if old_bytes != new_bytes:
-            need(name in CHANGED, "unreviewed compiled source change " + name)
+            need(name in allowed_changes, "unreviewed compiled source change " + name)
             changed.add(name)
         sources.append(reference(new))
 
@@ -108,39 +118,54 @@ def checked_role(role, template, revision, names, changed):
                     for value in template["test_command"]]
     return dict(
         commands=commands, sources=sources, output=str(output), test_command=test_command,
-        unit=f"horizon-control-native-checkpoint-{role}-72057246-20261204-v1.service",
-        qualified_compiler=evidence, worker=build["worker"], native_inputs=template["native_inputs"],
+        unit=f"horizon-control-native-checkpoint-{role}-{boot}-20261204-v1.service",
+        qualified_compiler=predecessor.evidence, worker=build["worker"], native_inputs=template["native_inputs"],
         product=template["product"], expected_passes=template["expected_passes"],
         canonical_snapshot_names=names, environment=dict(template["environment"], TMPDIR=str(output / "tmp")),
-        required_fresh_digest_files={key: str(DIGEST_PATHS[key]) for key in booking["dynamic"]},
+        required_fresh_digest_files={key: str(digest_paths[key]) for key in booking["dynamic"]},
     )
 
 
-def guard_fixtures():
-    old = read(dict(path=str(PREVIOUS_GUARD), sha256=PREVIOUS_GUARD_SHA))
+def checked_role(role, template, revision, names, changed):
+    path, digest = BUILDS[role]
+    source = prior.REPO if role == "gate" else prior.PRIVATE / "anza-166-72057246-236g-source-20261203"
+    predecessor = CompilerPredecessor(dict(path=str(path), sha256=digest), prior.PLAN,
+                                      prior.NATIVE_REVISION if role == "gate" else None,
+                                      prior.REPO, source, prior.ROLE_CFG[role])
+    return rebind_role(role, template, predecessor, revision, names, changed,
+                       boot=BOOT, base=BASE, digest_paths=DIGEST_PATHS)
+
+
+def scoped_guard_fixtures(predecessor, preceding_unit, unit, state, guard_state, base, worker_cap):
+    old = read(predecessor)
     accepted = old["cases"]["exact"]
     template = read(accepted["plan"])
-    need(accepted["result"]["validated"] and accepted["result"]["unit"] == PREVIOUS_UNIT
-         and template["unit"] == PREVIOUS_UNIT and template["maximum_root_physical_bytes"] == WORKER_CAP,
+    need(accepted["result"]["validated"] and accepted["result"]["unit"] == preceding_unit
+         and template["unit"] == preceding_unit and template["maximum_root_physical_bytes"] == worker_cap,
          "different qualified predecessor guard cap or scope")
-    exact = dict(template, unit=UNIT, receipt_directory=str(STATE / "guard-receipts"))
+    exact = dict(template, unit=unit, receipt_directory=str(state / "guard-receipts"))
     alternatives = {
         "exact": {},
-        "prior-unit": {"unit": PREVIOUS_UNIT},
-        "wrong-receipt-root": {"receipt_directory": str(STATE / "invalid-receipts")},
+        "prior-unit": {"unit": preceding_unit},
+        "wrong-receipt-root": {"receipt_directory": str(state / "invalid-receipts")},
         "below-raw-floor": {"minimum_free_bytes": template["minimum_free_bytes"] - 1},
-        "over-cap": {"maximum_root_physical_bytes": WORKER_CAP + 1},
+        "over-cap": {"maximum_root_physical_bytes": worker_cap + 1},
         "legacy-cap": {"maximum_root_physical_bytes": 288 << 30},
     }
     result = {}
     for name, overrides in alternatives.items():
-        path = BASE / "guard-qualification" / f"STATIC_{name}.json"
+        path = base / "guard-qualification" / f"STATIC_{name}.json"
         result[name] = dict(
             expected_exit=int(name != "exact"), plan=exact | overrides, path=str(path),
-            argv=[str(GUARD_STATE / "tools/guard"), str(path), "--plan-sha256", "{plan_sha256}",
+            argv=[str(guard_state / "tools/guard"), str(path), "--plan-sha256", "{plan_sha256}",
                   "--self-sha256", "{guard_sha256}", "--validate-plan-only"],
         )
     return result
+
+
+def guard_fixtures():
+    return scoped_guard_fixtures(dict(path=str(PREVIOUS_GUARD), sha256=PREVIOUS_GUARD_SHA), PREVIOUS_UNIT,
+                                 UNIT, STATE, GUARD_STATE, BASE, WORKER_CAP)
 
 
 def native_plan(revision=None):
@@ -185,35 +210,40 @@ def published_operator():
 
 def stage():
     revision = published_operator()
-    scope = SCOPES[BOOT]
-    plan = native_plan(revision)
-    source, signed, restored, names = prior.check_scoped_restore(plan, scope, END, PREVIEW)
-    for unit in (UNIT, plan["guard_service"], plan["guard_timer"]):
-        status = prior.unit_state(unit)
+    return stage_plan(native_plan(revision), SCOPES[BOOT], END, PREVIEW, BASE, TREE, __file__)
+
+
+def stage_plan(plan, scope, end, preview, base, tree, child_script):
+    unit = plan["producer"]
+    state = Path(plan["root"])
+    guard_state = Path(plan["guard_runtime"])
+    source, signed, restored, names = prior.check_scoped_restore(plan, scope, end, preview)
+    for target in (unit, plan["guard_service"], plan["guard_timer"]):
+        status = prior.unit_state(target)
         need(status["ActiveState"] == "inactive" and not status["Job"] and not status.get("ControlGroup")
              and status.get("MainPID", "0") in ("", "0") and status.get("ControlPID", "0") in ("", "0"),
-             "epoch 166 successor unit is occupied: " + unit)
-    need(not any(path.exists() for path in (BASE, STATE, GUARD_STATE, TREE)),
+             "epoch 166 successor unit is occupied: " + target)
+    need(not any(path.exists() for path in (base, state, guard_state, tree)),
          "epoch 166 successor stage already exists")
-    BASE.mkdir(mode=0o700)
-    plan_ref = save(PLAN_PATH, plan)
-    build_role = partial(prior.compile_role, plan_ref=plan_ref, child_script=__file__)
+    base.mkdir(mode=0o700)
+    plan_ref = save(base / "NATIVE_PLAN.json", plan)
+    build_role = partial(prior.compile_role, plan_ref=plan_ref, child_script=child_script)
     gate = build_role("gate", plan)
-    need(prior.check_scoped_restore(plan, scope, END, PREVIEW) == (source, signed, restored, names),
+    need(prior.check_scoped_restore(plan, scope, end, preview) == (source, signed, restored, names),
          "bootstrap changed during gate qualification")
     need(gate["worker"] == reference(gate["worker"]["path"])
          and plan["producer_member"] == reference(plan["producer_member"]["path"]),
          "the qualified stage member changed during the gate build")
-    root, deployment, tree = prior.stage_root(plan, signed, source, restored, names, gate, tree=TREE)
+    root, deployment, tree = prior.stage_root(plan, signed, source, restored, names, gate, tree=tree)
     guard = prior.qualify_guard(plan, root, deployment, build_role=build_role)
     result = prior.prepare_owner(plan, source, restored, root, deployment, tree, guard,
                                  scope=scope, build_role=build_role)
-    owner = STATE / "owner-tools-v1/horizon-epoch166-reproduction-admission"
+    owner = state / "owner-tools-v1/horizon-epoch166-reproduction-admission"
     actual = json.loads(subprocess.check_output([owner, "scope"], text=True, timeout=20))
     need(actual["successor_admission_inputs"] == result["admission"]
          and actual["guard_qualification"] == guard and actual["successor_root"] == root,
          "different native successor owner scope")
-    return dict(result, plan=plan_ref, operator_revision=revision, replay_started=False)
+    return dict(result, plan=plan_ref, operator_revision=plan["source"], replay_started=False)
 
 
 def main():
