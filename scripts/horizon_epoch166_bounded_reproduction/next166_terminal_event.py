@@ -113,12 +113,13 @@ if __name__ == "__main__":
     routes.add_argument("--after-72022913", action="store_true")
     routes.add_argument("--after-72029823", action="store_true")
     routes.add_argument("--after-72050466", action="store_true")
+    routes.add_argument("--after-72057246", action="store_true")
     args = parser.parse_args()
     sealed.need(os.geteuid() == 0 and __debug__, "use the exact terminal evidence owner")
     os.umask(0o077)
-    if args.after_72050466:
-        from next166_enrollment import AFTER_72050466
-        scope = verified_route(AFTER_72050466)
+    if args.after_72050466 or args.after_72057246:
+        from next166_enrollment import AFTER_72050466, AFTER_72057246
+        scope = verified_route(AFTER_72057246 if args.after_72057246 else AFTER_72050466)
     elif args.after_72022913 or args.after_72029823:
         from next166_enrollment import AFTER_72029823, AFTER_VERIFIED
         scope = verified_route(AFTER_72029823 if args.after_72029823 else AFTER_VERIFIED)
