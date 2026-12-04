@@ -1613,6 +1613,8 @@ pub(super) fn following_230_predecessor(n: &mut Native, source: &Value) -> Resul
             && edge["slot_complete"] == true
             && if spec.unit == FOLLOWING_REPLAY_230.unit {
                 edge["accounts_hash"] == "8nNV7U6BVy4XyiwETZ4AAwqniFM7HsSb3e8uBt2s81Sf"
+            } else if spec.unit == FOLLOWING_99532078_230.unit {
+                edge == &source["native_bootstrap_consensus"]
             } else {
                 edge["accounts_hash"] == bootstrap["accounts_hash"]
             }
