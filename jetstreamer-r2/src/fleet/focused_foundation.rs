@@ -18,6 +18,8 @@ const HOURLY_212_OVERLAP_UNIT: &str = "horizon-qualify-212-hourly-91600651-v1.se
 const HOURLY_212_OVERLAP_STATE: &str = "horizon212-hourly-91600651-runtime-v1";
 const HOURLY_224_UNIT: &str = "horizon-qualify-224-hourly-96779826-v1.service";
 const HOURLY_224_STATE: &str = "horizon224-hourly-96779826-runtime-v1";
+const HOURLY_224_OVERLAP_UNIT: &str = "horizon-qualify-224-hourly-96788114-v1.service";
+const HOURLY_224_OVERLAP_STATE: &str = "horizon224-hourly-96788114-runtime-v1";
 
 struct FirstHourly {
     unit: &'static str,
@@ -63,6 +65,21 @@ const FIRST_HOURLY: &[FirstHourly] = &[
         first: 96_767_523, recorded: 96_768_000, last: 96_779_826, cap: 78 << 30,
         guard_cpu: 16, terminal_cpu: 17, custody_field: "bootstrap_custody",
         roster_schema: "foundation-epoch224-hourly-replay-roster-binding-v1",
+    },
+    FirstHourly {
+        unit: HOURLY_224_OVERLAP_UNIT, epoch: 224, state: HOURLY_224_OVERLAP_STATE,
+        root: "/home/ubuntu/.jetstreamer-private/qualification-224-hourly-96788114-v1",
+        profile_sha: match option_env!("JETSTREAMER_EPOCH224_96788114_PROFILE_SHA256") {
+        Some(sha) => sha,
+        None => "",
+    },
+        preflight_sha: match option_env!("JETSTREAMER_EPOCH224_96788114_PREFLIGHT_SHA256") {
+        Some(sha) => sha,
+        None => "",
+    },
+        first: 96_767_523, recorded: 96_768_000, last: 96_788_114, cap: 78 << 30,
+        guard_cpu: 16, terminal_cpu: 17, custody_field: "bootstrap_custody",
+        roster_schema: "foundation-epoch224-96788114-hourly-replay-roster-binding-v1",
     },
 ];
 
@@ -596,6 +613,13 @@ const SCOPES: &[Scope] = &[
         attempt: "hourly-224-96779826-v1",
         state: HOURLY_224_STATE,
         kind: "epoch224-private-first-hourly-checkpoint",
+    },
+    Scope {
+        epoch: 224,
+        unit: HOURLY_224_OVERLAP_UNIT,
+        attempt: "hourly-224-96788114-v1",
+        state: HOURLY_224_OVERLAP_STATE,
+        kind: "epoch224-private-retained-hourly-overlap",
     },
     Scope {
         epoch: 231,

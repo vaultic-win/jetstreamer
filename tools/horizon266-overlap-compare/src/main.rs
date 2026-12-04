@@ -502,6 +502,12 @@ fn main() -> Result<()> {
         [command, digest] if command == "monitor-hourly224-96779826-terminal" => {
             terminal::monitor_hourly224_96779826(digest)?
         }
+        [command, terminal_sha, verification_sha] if command == "compare-hourly224-96788114-overlap" => {
+            terminal::compare_epoch224_overlap(terminal_sha, verification_sha)?
+        }
+        [command, digest] if command == "monitor-hourly224-96788114-terminal" => {
+            terminal::monitor_hourly224_96788114(digest)?
+        }
         [command, digest] if command == "compare-266-bridge-overlap" => {
             bridge266_overlap::compare(digest)?
         }

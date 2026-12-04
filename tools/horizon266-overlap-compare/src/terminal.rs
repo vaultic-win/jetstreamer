@@ -843,6 +843,14 @@ pub(super) fn monitor_hourly224_96779826(launch_sha: &str) -> Result<Value> {
     hourly::monitor(&hourly::EPOCH224, launch_sha)
 }
 
+pub(super) fn compare_epoch224_overlap(terminal_sha: &str, verification_sha: &str) -> Result<Value> {
+    hourly::compare_epoch224_overlap(terminal_sha, verification_sha)
+}
+
+pub(super) fn monitor_hourly224_96788114(launch_sha: &str) -> Result<Value> {
+    hourly::monitor(&hourly::EPOCH224_OVERLAP, launch_sha)
+}
+
 pub(super) fn monitor_hourly231(launch_sha: &str) -> Result<Value> {
     hourly231::monitor(&hourly231::FIRST_HOURLY, launch_sha)
 }

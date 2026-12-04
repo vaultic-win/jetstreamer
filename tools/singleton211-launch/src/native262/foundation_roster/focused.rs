@@ -66,9 +66,28 @@ pub(super) const HOURLY_224: Focused = Focused {
     profile_sha: "30b0c21de87c0079ab3901d795db3e2182511b33d7bf493111d5ffb4a7bf3f2a",
 };
 
+pub(super) const HOURLY_224_OVERLAP: Focused = Focused {
+    unit: "horizon-qualify-224-hourly-96788114-v1.service",
+    guard: "horizon-224-hourly-96788114-protective-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-224-hourly-96788114-v1",
+    last: 96_788_114,
+    kind: "epoch224-private-retained-hourly-overlap",
+    state: "/var/lib/jetstreamer/horizon224-hourly-96788114-runtime-v1",
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH224_96788114_PREFLIGHT_SHA256") {
+        Some(sha) => sha,
+        None => "",
+    },
+    profile_sha: match option_env!("JETSTREAMER_EPOCH224_96788114_PROFILE_SHA256") {
+        Some(sha) => sha,
+        None => "",
+    },
+    ..HOURLY_224
+};
+
 pub(super) const HOURLY_212_FLAG: &str = "--hourly212-91593602-quote";
 pub(super) const HOURLY_212_OVERLAP_FLAG: &str = "--hourly212-91600651-quote";
 pub(super) const HOURLY_224_FLAG: &str = "--hourly224-96779826-quote";
+pub(super) const HOURLY_224_OVERLAP_FLAG: &str = "--hourly224-96788114-quote";
 
 pub(super) struct FirstHourly {
     pub replay: &'static Focused,
@@ -105,6 +124,13 @@ pub(super) static FIRST_HOURLY: &[FirstHourly] = &[
         terminal_unit: "epoch224-hourly-96779826-terminal-v1.service",
         roster_schema: "foundation-epoch224-hourly-replay-roster-binding-v1",
         monitor_command: "monitor-hourly224-96779826-terminal", custody_field: "bootstrap_custody",
+    },
+    FirstHourly {
+        replay: &HOURLY_224_OVERLAP, all_cpus: "16-17,56-63", exclusive: "16-17,56-63,80-81,120-127",
+        guard_cpu: 16, terminal_cpu: 17, terminal_cores: "17,81", first_recorded: 96_768_000,
+        terminal_unit: "epoch224-hourly-96788114-terminal-v1.service",
+        roster_schema: "foundation-epoch224-96788114-hourly-replay-roster-binding-v1",
+        monitor_command: "monitor-hourly224-96788114-terminal", custody_field: "bootstrap_custody",
     },
 ];
 
@@ -1212,6 +1238,7 @@ pub(super) const SCOPES: &[&Focused] = &[
     &HOURLY_212,
     &HOURLY_212_OVERLAP,
     &HOURLY_224,
+    &HOURLY_224_OVERLAP,
     &HOURLY_231,
     &EXTENSION_231,
     &RETRY_EXTENSION_231,
@@ -1551,6 +1578,31 @@ fn verify_epoch212_overlap_predecessor(receipt: &Value, profile: &Value) -> Resu
         && verified["publication_authorized"] == false
         && verified["positions"] == 9_603
         && verified["blocks"] == 8_274
+        && verified["archive"] == terminal["private_output"]["archive"])
+}
+
+fn verify_epoch224_overlap_source(receipt: &Value) -> Result<bool> {
+    let expected = Bound::new(
+        "/var/lib/jetstreamer/horizon224-hourly-96788114-retained-source-v1/preparation.json",
+        "babe69d6c54250de52d4aed07ef504c15fbee83d7bef37f89ad5843746f9e3b8",
+    );
+    let hold = expected.sealed()?;
+    let terminal = binding(&hold["previous_terminal"])?.sealed()?;
+    let verified = binding(&hold["previous_verification"])?.sealed()?;
+    Ok(receipt["source"] == json!(expected)
+        && hold["schema"] == "foundation-epoch224-96788114-retained-source-v1"
+        && hold["previous_verifier_drain"]["ActiveState"] == "inactive"
+        && hold["previous_verifier_drain"]["ControlGroup"] == ""
+        && hold["required_overlap_positions"] == 11_827
+        && terminal["state"] == "checkpoint-verified"
+        && terminal["last_slot"] == 96_779_826
+        && terminal["guard_drained"] == true
+        && terminal["producer_drained"] == true
+        && verified["terminal"] == hold["previous_terminal"]
+        && verified["full_poh_verified"] == true
+        && verified["publication_authorized"] == false
+        && verified["positions"] == 11_827
+        && verified["blocks"] == 11_343
         && verified["archive"] == terminal["private_output"]["archive"])
 }
 
@@ -3097,6 +3149,9 @@ impl Focused {
                 && verify_epoch212_overlap_predecessor(&receipt, &profile)?
         } else if self.unit == HOURLY_212.unit {
             self.hourly_212_preflight(&receipt, &profile)?
+        } else if self.unit == HOURLY_224_OVERLAP.unit {
+            self.hourly_224_preflight(&receipt, &profile)?
+                && verify_epoch224_overlap_source(&receipt)?
         } else if self.unit == HOURLY_224.unit {
             self.hourly_224_preflight(&receipt, &profile)?
         } else if self.is_hourly_231() {
