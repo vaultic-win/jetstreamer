@@ -22,7 +22,7 @@ from mixed_assembly170_enrollment import cpu_headroom, native_limits
 from next166_bootstrap import SCOPES
 from next166_enrollment import AFTER_72050466
 from next166_preflight import preflight
-from next_checkpoint166_72050466_inputs import BOOT, END, PREVIEW, UNIT, checked_source
+from next_checkpoint166_72050466_inputs import BOOT, END, PREVIEW, UNIT
 
 PLAN = {
     "path": str(PRIVATE / "anza-epoch166-72057246-native-plan-published-v1/NATIVE_PLAN.json"),
@@ -178,11 +178,16 @@ def repriced_plan(plan):
 
 
 def checked_restore(plan):
-    source, _, archive = checked_source()
+    return check_scoped_restore(plan, SCOPES[BOOT], END, PREVIEW)
+
+
+def check_scoped_restore(plan, scope, end, preview):
+    boot = scope.pricing.BOOT
+    source, _, archive = scope.pricing.checked_source()
     signed = read(source)
     names = [Path(signed[key]["name"]).name for key in ("bootstrap_object", "terminal_object")]
-    need(signed["signed_preview"] == PREVIEW and signed["predecessor_closed_and_verified"]
-         and (signed["first_slot"], signed["last_slot"]) == (BOOT + 1, END)
+    need(signed["signed_preview"] == preview and signed["predecessor_closed_and_verified"]
+         and (signed["first_slot"], signed["last_slot"]) == (boot + 1, end)
          and all(data["canonical_snapshot_names"] == names for data in plan["roles"].values()),
          "different signed interval or snapshot pair")
     restored = reference(Path(plan["intake"]) / "BOOTSTRAP_RESTORED.json")
@@ -193,8 +198,8 @@ def checked_restore(plan):
     info = path.lstat()
     snapshot = accepted["snapshot"]
     need(accepted["schema"] == "horizon-166-generation-bootstrap-restored-v1"
-         and accepted["slot"] == BOOT and accepted["replay_admitted"] is False
-         and path == SCOPES[BOOT].staging / names[0] and booking["target"] == str(path)
+         and accepted["slot"] == boot and accepted["replay_admitted"] is False
+         and path == scope.staging / names[0] and booking["target"] == str(path)
          and booking["source"] == source and booking["archive"] == archive
          and snapshot["crc32c_base64"] == archive["crc32c_hash"]
          and snapshot["md5_base64"] == archive["md5_hash"]
@@ -212,7 +217,7 @@ def unit_state(unit):
     return dict(line.split("=", 1) for line in output.splitlines())
 
 
-def compile_role(role, plan):
+def compile_role(role, plan, *, plan_ref=PLAN, child_script=__file__):
     entry = plan["roles"][role]
     unit = entry["unit"]
     output = Path(entry["output"])
@@ -242,7 +247,7 @@ def compile_role(role, plan):
         dynamic = {key: reference(path) for key, path in entry["required_fresh_digest_files"].items()}
         booking = save(output / "NATIVE_FIT.json", dict(
             fleet=fleet, provider=pair[0], writer=pair[1], unit=unit, margin=margin, role=role,
-            plan=PLAN, dynamic=dynamic, concurrent_relink_ram=reserved, compilation_only=True,
+            plan=plan_ref, dynamic=dynamic, concurrent_relink_ram=reserved, compilation_only=True,
             physical_cap_evidence=plan.get("physical_cap_evidence"), compiled_revision=plan["source"]))
         properties = [
             "CPUQuota=100%", "CPUQuotaPeriodSec=100ms", "MemoryMax=2G", "MemorySwapMax=0",
@@ -254,7 +259,7 @@ def compile_role(role, plan):
             retry = ["--reprice"]
         subprocess.run(["/usr/bin/systemd-run", "--quiet", "--service-type=exec", "--unit=" + unit,
                         *("--property=" + value for value in properties), "--", sys.executable, "-IB",
-                        __file__, "child", role, booking["sha256"], *retry], check=True, timeout=35)
+                        child_script, "child", role, booking["sha256"], *retry], check=True, timeout=35)
     deadline = time.monotonic() + 260
     while True:
         status = unit_state(unit)
@@ -342,6 +347,10 @@ def child(role, digest, retry_guard, reprice):
         plan = repriced_plan(plan)
     elif retry_guard:
         plan = guard_retry_plan(plan)
+    run_booked_child(role, digest, plan, PLAN)
+
+
+def run_booked_child(role, digest, plan, plan_ref):
     entry = plan["roles"][role]
     output = Path(entry["output"])
     booking = {"path": str(output / "NATIVE_FIT.json"), "sha256": digest}
@@ -349,7 +358,7 @@ def child(role, digest, retry_guard, reprice):
     unit = entry["unit"]
     group = Path("/sys/fs/cgroup/system.slice") / unit
     iid = os.environ["INVOCATION_ID"]
-    need(proof["plan"] == PLAN and proof["role"] == role and proof["unit"] == unit
+    need(proof["plan"] == plan_ref and proof["role"] == role and proof["unit"] == unit
          and proof["compiled_revision"] == plan["source"]
          and proof["physical_cap_evidence"] == plan.get("physical_cap_evidence")
          and proof["compilation_only"] and min(proof["margin"].values()) >= 0
@@ -375,10 +384,11 @@ def child(role, digest, retry_guard, reprice):
         invocation=iid, booking=booking, tests=tests, product=reference(output / entry["product"])))
 
 
-def stage_root(plan, signed, source, restored, names, gate):
+def stage_root(plan, signed, source, restored, names, gate, *, tree=None):
     state = Path(plan["root"])
     guard_state = Path(plan["guard_runtime"])
-    tree = PRIVATE / "epoch166-independent-cold-20261120-v1/bounded-from-72050466-20261203-v1"
+    if tree is None:
+        tree = PRIVATE / "epoch166-independent-cold-20261120-v1/bounded-from-72050466-20261203-v1"
     state.mkdir(mode=0o755)
     guard_state.mkdir(mode=0o700)
     (state / "barrier").mkdir(mode=0o755)
@@ -402,7 +412,7 @@ def stage_root(plan, signed, source, restored, names, gate):
     gate_ref = save(Path(plan["roles"]["gate"]["output"]) / "GATE_BUILD.json",
                     dict(gate, signed_source=source, bootstrap=restored))
     deployment = seal(state / "sealed", {
-        UNIT: (Path(plan["producer_member"]["path"]), 0o444),
+        plan["producer"]: (Path(plan["producer_member"]["path"]), 0o444),
         "gate": (Path(gate["product"]["path"]), 0o555),
         "historical-worker-v1-5-6": (Path(gate["worker"]["path"]), 0o555),
         "canonical-hashes.txt": (manifest, 0o444),
@@ -416,9 +426,9 @@ def stage_root(plan, signed, source, restored, names, gate):
     return root, deployment, tree
 
 
-def qualify_guard(plan, root, deployment):
+def qualify_guard(plan, root, deployment, *, build_role=compile_role):
     state = Path(plan["guard_runtime"])
-    build = compile_role("guard", plan)
+    build = build_role("guard", plan)
     build_ref = save(Path(plan["roles"]["guard"]["output"]) / "GUARD_BUILD.json",
                      dict(build, dispatch=build["booking"], inputs=deployment, root=root))
     tools = seal(state / "tools", {
@@ -442,7 +452,7 @@ def qualify_guard(plan, root, deployment):
              f"guard fixture {name} exit {result.returncode}: {result.stderr}")
         if name == "exact":
             witness = json.loads(result.stdout)
-            need(witness["unit"] == UNIT and witness["plan_sha256"] == pin["sha256"]
+            need(witness["unit"] == plan["producer"] and witness["plan_sha256"] == pin["sha256"]
                  and witness["self_sha256"] == guard["sha256"] and witness["validated"] is True
                  and witness["resource_samples_taken"] == 0
                  and all(witness[key] is False for key in ("replay_launch_authorized", "protective_guard_proven",
@@ -460,15 +470,16 @@ def qualify_guard(plan, root, deployment):
         physical_cap_evidence=plan.get("physical_cap_evidence")))
 
 
-def prepare_owner(plan, source, restored, root, deployment, tree, guard):
+def prepare_owner(plan, source, restored, root, deployment, tree, guard, *,
+                  scope=SCOPES[BOOT], build_role=compile_role):
     state = Path(plan["root"])
-    scope = SCOPES[BOOT]
+    unit = plan["producer"]
     ns = preflight(state=state, guard_path=Path(guard["path"]), completed=Path(restored["path"]),
-                   staging=scope.staging, source_reader=scope.pricing.checked_source, unit_name=UNIT)
+                   staging=scope.staging, source_reader=scope.pricing.checked_source, unit_name=unit)
     namespace = read(ns)
     need(namespace["root"] == root and namespace["guard"] == guard and namespace["source"] == source
          and namespace["bootstrap"] == restored and not namespace["replay_started"]
-         and Path(namespace["unit"]["path"]).name == UNIT, "different native namespace qualification")
+         and Path(namespace["unit"]["path"]).name == unit, "different native namespace qualification")
     log_path = tree / "producer.log"
     reprice = plan.get("physical_cap_evidence")
     log_name = "OBSERVER_LOG_PREPARED.json"
@@ -499,7 +510,7 @@ def prepare_owner(plan, source, restored, root, deployment, tree, guard):
         schema="horizon-166-successor-admission-inputs-v1", root=root, inputs=deployment, guard=guard,
         namespace=ns, bootstrap=restored, append_log=log, unit=namespace["unit"], replay_launch_authorized=False,
         physical_cap_evidence=reprice))
-    owner = compile_role("owner", plan)
+    owner = build_role("owner", plan)
     build = save(Path(plan["roles"]["owner"]["output"]) / "OWNER_BUILD.json", dict(
         owner, schema="horizon-166-successor-owner-build-v1", revision=plan["source"], inputs=admission,
         config=owner["booking"], launched=False, sources=plan["roles"]["owner"]["sources"]))
