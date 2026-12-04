@@ -850,7 +850,22 @@ pub(super) const ADJACENT_CODEC_296: Focused = Focused {
     ..CODEC_WINDOW_296
 };
 
-pub(super) const SCOPES: [&Focused; 50] = [
+pub(super) const NEXT_CODEC_296_FLAG: &str = "--codec-window296-128122396-quote";
+pub(super) const NEXT_CODEC_296: Focused = Focused {
+    unit: "horizon-qualify-296-codec-window-128122396-v1.service",
+    guard: "horizon-296-codec-window-128122396-protective-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-296-codec-window-128122396-v1",
+    first: 128_115_711,
+    last: 128_122_396,
+    preflight_schema: "foundation-epoch296-128122396-adjacent-preflight-v1",
+    state: "/var/lib/jetstreamer/horizon296-codec-window-128122396-v1",
+    preflight_sha: "f04c08918471bb3963cd4c96cb7d25cf2501b69756a6d86b9982de6338ad2950",
+    profile_sha: "521d345e8db87df05d9aa312f71357daaeaa139da49031bdcb90ad14a3e8174b",
+    cpus: "40-47",
+    ..CODEC_WINDOW_296
+};
+
+pub(super) const SCOPES: [&Focused; 51] = [
     &HOURLY_231,
     &EXTENSION_231,
     &RETRY_EXTENSION_231,
@@ -901,6 +916,7 @@ pub(super) const SCOPES: [&Focused; 50] = [
     &FEATURE_296,
     &CODEC_WINDOW_296,
     &ADJACENT_CODEC_296,
+    &NEXT_CODEC_296,
 ];
 
 pub(super) fn codec_window_296_drained_sample(n: &mut Native, row: &Value) -> Result<Value> {
@@ -913,6 +929,10 @@ pub(super) fn codec_window_296_drained_sample(n: &mut Native, row: &Value) -> Re
         unit if unit == ADJACENT_CODEC_296.unit => (
             &ADJACENT_CODEC_296,
             "foundation-epoch296-128115710-adjacent-terminal-v1",
+        ),
+        unit if unit == NEXT_CODEC_296.unit => (
+            &NEXT_CODEC_296,
+            "foundation-epoch296-128122396-adjacent-terminal-v1",
         ),
         _ => anyhow::bail!("unexpected Foundation epoch 296 codec producer"),
     };
@@ -928,12 +948,17 @@ pub(super) fn codec_window_296_drained_sample(n: &mut Native, row: &Value) -> Re
         "epoch 296 codec terminal points outside the admitted scope"
     );
     let registration = launch.sealed()?;
-    if scope.unit == ADJACENT_CODEC_296.unit {
+    if [ADJACENT_CODEC_296.unit, NEXT_CODEC_296.unit].contains(&scope.unit) {
+        let predecessor_schema = if scope.unit == NEXT_CODEC_296.unit {
+            "foundation-epoch296-adjacent-private-verification-completion-v1"
+        } else {
+            "foundation-epoch296-codec-window-verification-completion-v1"
+        };
         let predecessor = binding(&profile["predecessor_verification"])?;
         let verified = predecessor.sealed()?;
         ensure!(
             terminal["predecessor_verification"] == json!(predecessor)
-                && verified["schema"] == "foundation-epoch296-codec-window-verification-completion-v1"
+                && verified["schema"] == predecessor_schema
                 && verified["publication_authorized"] == false,
             "epoch 296 adjacent replay lost its qualified predecessor"
         );
@@ -1944,7 +1969,7 @@ pub(super) fn predecessor_266_drained(n: &mut Native, row: &Value) -> Result<Opt
 
 impl Focused {
     pub(super) fn is_codec_window_296(&self) -> bool {
-        [CODEC_WINDOW_296.unit, ADJACENT_CODEC_296.unit].contains(&self.unit)
+        [CODEC_WINDOW_296.unit, ADJACENT_CODEC_296.unit, NEXT_CODEC_296.unit].contains(&self.unit)
     }
 
     pub(super) fn is_window_266(&self) -> bool {
