@@ -3948,7 +3948,8 @@ fn measure(
         .collect::<Result<Vec<_>>>()?
         .into_iter()
         .max()
-        .context("missing Foundation guard floor")?;
+        // Keep the established Foundation floor when the last replay guard has drained.
+        .unwrap_or(checkpoint227::MINIMUM_FREE);
     let allocation = allocation::measure(n, &guards, device)?;
     if let Some(diagnostic) = live_replays
         .get(&230)
