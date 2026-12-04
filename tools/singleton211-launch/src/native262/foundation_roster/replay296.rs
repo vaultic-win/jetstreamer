@@ -32,6 +32,33 @@ const PROFILE: (&str, &str) = (
     "c9287ddad9c6bba36fda7bedb7c76cf42ca57576b76c3b6a648ce1b7f473d0f0",
 );
 
+pub(super) const CODEC_UNIT: &str = "horizon-qualify-296-codec-full-retry-v3.service";
+pub(super) const CODEC_GUARD: &str = "horizon-296-codec-full-retry-protective-v3";
+pub(super) const CODEC_GUARD_SERVICE: &str = "horizon-296-codec-full-retry-protective-v3.service";
+pub(super) const CODEC_REGISTRATION: ReplayRegistration = ReplayRegistration {
+    epoch: 296,
+    unit: CODEC_UNIT,
+    receipt: (
+        "/var/lib/jetstreamer/horizon296-codec-full-retry-v3/cadence-registration.json",
+        "",
+    ),
+    schema: "foundation-epoch296-full-retry-cadence-registration-v3",
+    node_key: "node",
+    receipt_disk: 64 << 20,
+};
+const CODEC_PROFILE: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon296-codec-full-retry-preparation-v3/profile.json",
+    "13a3d322867e6c9991db09401c0c0412a905978580d2394345121eebe722eb1f",
+);
+const CODEC_PLACEMENT: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon296-codec-full-retry-preparation-v3/placement.json",
+    "700463d004803db2f1c4e468872e2c183dcc720e9aa06ad6775f41540ad9fced",
+);
+const CODEC_NAMESPACE: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon296-codec-full-retry-preparation-v3/namespace-v3b-qualified.json",
+    "4a73e4271a9d3dbd35297fe80ded5d52e17706db899d2470a3d834c30926fd62",
+);
+
 pub(super) struct Placement {
     pub reference: Bound,
     pub exclusive_cpus: BTreeSet<u64>,
@@ -65,6 +92,58 @@ pub(super) fn placement() -> Result<Placement> {
     let proposal = reference.sealed()?;
     let profile = Bound::new(PROFILE.0, PROFILE.1).sealed()?;
     let exclusive_cpus = validate_placement(&proposal, &profile)?;
+    Ok(Placement {
+        reference,
+        exclusive_cpus,
+    })
+}
+
+pub(super) fn codec_placement() -> Result<Placement> {
+    let profile_ref = Bound::new(CODEC_PROFILE.0, CODEC_PROFILE.1);
+    let profile = profile_ref.sealed()?;
+    let namespace_ref = Bound::new(CODEC_NAMESPACE.0, CODEC_NAMESPACE.1);
+    let namespace = namespace_ref.sealed()?;
+    let reference = Bound::new(CODEC_PLACEMENT.0, CODEC_PLACEMENT.1);
+    let proposal = reference.sealed()?;
+    let exclusive_cpus = units::parse_cpu_list("32-39,96-103")?;
+    let selected = units::parse_cpu_list(CPUS)?;
+    let inputs = profile["readonly_bindings"]
+        .as_array()
+        .context("epoch 296 codec inputs")?;
+    let mounted = namespace["proof"]["readonly_bindings"]
+        .as_array()
+        .context("epoch 296 codec mount evidence")?;
+    ensure!(
+        proposal["schema"] == "foundation-epoch296-codec-full-retry-placement-v3"
+            && proposal["epoch"] == 296
+            && proposal["unit"] == CODEC_UNIT
+            && proposal["profile"] == json!(profile_ref)
+            && proposal["namespace"] == json!(namespace_ref)
+            && proposal["allowed_cpus"] == CPUS
+            && proposal["online_cpus_on_same_physical_cores"] == json!(exclusive_cpus)
+            && proposal["fresh_complete_fit_for_this_profile"] == false
+            && proposal["capacity_reserved"] == false
+            && proposal["replay_launched"] == false
+            && proposal["publication_authorized"] == false
+            && profile["properties"]["AllowedCPUs"] == CPUS
+            && namespace["schema"] == "foundation-epoch296-codec-full-retry-namespace-v3"
+            && namespace["profile"] == json!(profile_ref)
+            && namespace["producer_unit"] == CODEC_UNIT
+            && namespace["proof"]["selected_cpus"] == json!(selected)
+            && namespace["proof"]["private_work_writable"] == true
+            && namespace["proof"]["token_mount_read_only"] == true
+            && namespace["proof"]["worker_started"] == false
+            && namespace["proof"]["replay_launched"] == false
+            && namespace["proof"]["publication_authorized"] == false
+            && inputs.len() == 5
+            && mounted.len() == inputs.len()
+            && inputs.iter().zip(mounted).all(|(input, mount)| {
+                ["path", "destination", "device", "inode", "size"]
+                    .iter()
+                    .all(|field| input[*field] == mount[*field])
+            }),
+        "epoch 296 codec replay placement differs from the sealed namespace"
+    );
     Ok(Placement {
         reference,
         exclusive_cpus,
@@ -132,28 +211,53 @@ pub(super) fn check_live_binding(
 ) -> Result<()> {
     let (worker, checkpoint) = focused::feature_296_terminal(n)?;
     let quote = &fit["replay_296_quote"];
-    let placement = placement()?;
-    verify_topology(&placement)?;
+    let codec = registration["unit"] == CODEC_UNIT;
     let namespace_ref = binding(&registration["effective_namespace"])?;
-    ensure!(
-        namespace_ref.path == Path::new(EFFECTIVE_NAMESPACE),
-        "epoch 296 effective namespace custody changed"
-    );
-    validate_namespace(&namespace_ref.sealed()?, profile_ref, &placement)?;
+    let (placement, expected_profile, unit, guard, profile_schema, prepared_cpus) = if codec {
+        ensure!(
+            namespace_ref.path == Path::new(CODEC_NAMESPACE.0)
+                && namespace_ref.sha256 == CODEC_NAMESPACE.1,
+            "epoch 296 codec namespace binding changed"
+        );
+        (
+            codec_placement()?,
+            CODEC_PROFILE,
+            CODEC_UNIT,
+            CODEC_GUARD_SERVICE,
+            "foundation-epoch296-codec-full-replay-preparation-v3",
+            CPUS,
+        )
+    } else {
+        let placement = placement()?;
+        ensure!(
+            namespace_ref.path == Path::new(EFFECTIVE_NAMESPACE),
+            "epoch 296 effective namespace custody changed"
+        );
+        validate_namespace(&namespace_ref.sealed()?, profile_ref, &placement)?;
+        (
+            placement,
+            PROFILE,
+            UNIT,
+            GUARD_SERVICE,
+            "foundation-epoch296-corrected-full-replay-preparation-v2",
+            ORIGINAL_CPUS,
+        )
+    };
+    verify_topology(&placement)?;
     let selected = units::parse_cpu_list(CPUS)?;
     let quoted_cpus: BTreeSet<u64> = text(&fit["capacity"], "cpus")?
         .split_whitespace()
         .map(str::parse)
         .collect::<std::result::Result<_, _>>()?;
     ensure!(
-        profile_ref.path == Path::new(PROFILE.0)
-            && profile_ref.sha256 == PROFILE.1
+        profile_ref.path == Path::new(expected_profile.0)
+            && profile_ref.sha256 == expected_profile.1
             && profile["epoch"] == 296
-            && profile["schema"] == "foundation-epoch296-corrected-full-replay-preparation-v2"
-            && profile["unit"] == UNIT
-            && profile["guard_unit"] == GUARD_SERVICE
+            && profile["schema"] == profile_schema
+            && profile["unit"] == unit
+            && profile["guard_unit"] == guard
             && profile["guard"]["path"] == STANDARD_GUARD
-            && profile["properties"]["AllowedCPUs"] == ORIGINAL_CPUS
+            && profile["properties"]["AllowedCPUs"] == prepared_cpus
             && profile["terminal_checkpoint"]["slot"] == 128_303_325
             && profile["worker"] == json!(worker)
             && profile["checkpoint_qualification_path"] == json!(checkpoint.path)

@@ -158,11 +158,12 @@ const CLAIM_261: (&str, &str) = (
 );
 const UPLOAD_261_MEMORY: u64 = 64 << 30;
 const UPLOAD_261_DISK: u64 = 1 << 30;
-const REGISTERED_REPLAYS: [ReplayRegistration; 6] = [
+const REGISTERED_REPLAYS: [ReplayRegistration; 7] = [
     replay258::REGISTRATION,
     replay260::REGISTRATION,
     replay263::REGISTRATION,
     replay296::REGISTRATION,
+    replay296::CODEC_REGISTRATION,
     ReplayRegistration {
         epoch: 262,
         unit: "horizon-qualify-262-singleton-v1.service",
@@ -943,8 +944,12 @@ fn full_replay_quote() -> Result<FullReplayQuote> {
     })
 }
 
-fn replay_296_quote(n: &mut Native) -> Result<Replay296Quote> {
-    let placement = replay296::placement()?;
+fn replay_296_quote(n: &mut Native, codec: bool) -> Result<Replay296Quote> {
+    let placement = if codec {
+        replay296::codec_placement()?
+    } else {
+        replay296::placement()?
+    };
     replay296::verify_topology(&placement)?;
     let (worker, checkpoint) = focused::feature_296_terminal(n)?;
     let prior_fit = Bound::new(RECOVERY_296.0, RECOVERY_296.1);
@@ -1189,7 +1194,7 @@ fn live_replay(n: &mut Native, spec: &ReplayRegistration) -> Result<LiveReplay> 
     let admission = binding(&registered["admission"])?.sealed()?;
     let handoff = binding(&registered["handoff"])?.sealed()?;
     let admitted_fit = binding(&admission["roster"])?.sealed()?;
-    let (node, root, cap, memory_cap, cpus) = if unit == replay296::UNIT {
+    let (node, root, cap, memory_cap, cpus) = if matches!(unit, replay296::UNIT | replay296::CODEC_UNIT) {
         replay296::check_live_binding(
             n,
             &registered,
@@ -1256,7 +1261,7 @@ fn live_replay(n: &mut Native, spec: &ReplayRegistration) -> Result<LiveReplay> 
     let sample = sample_ref.json()?;
     let guard_plan_ref = Bound::new(text(&sample, "plan")?, text(&sample, "plan_sha256")?);
     let guard_plan = guard_plan_ref.sealed()?;
-    if matches!(unit, replay263::UNIT | replay296::UNIT) {
+    if matches!(unit, replay263::UNIT | replay296::UNIT | replay296::CODEC_UNIT) {
         let cg = Path::new("/sys/fs/cgroup/system.slice").join(unit);
         ensure!(
             units::parse_cpu_list(&fs::read_to_string(cg.join("cpuset.cpus.effective"))?)?
@@ -2059,7 +2064,7 @@ fn listed_owners(n: &mut Native) -> Result<BTreeSet<String>> {
                 && !capitalization271::SCOPES.iter().any(|scope| scope.guard_service == unit)
                 && unit != suffix226::GUARD_SERVICE
                 && unit != assembly226::GUARD_SERVICE
-                && unit != replay296::GUARD_SERVICE
+                && !matches!(unit, replay296::GUARD_SERVICE | replay296::CODEC_GUARD_SERVICE)
                 && !interval141::is_guard(unit)
                 && !SCOPES
                     .iter()
@@ -2154,7 +2159,8 @@ fn guard_binding(
             "HORIZON262_GUARD_PLAN_SHA256",
             "${HORIZON262_GUARD_PLAN_SHA256}",
         )),
-        296 if guard != replay296::GUARD && !SCOPES.iter().any(|scope| guard == scope.guard) => {
+        296 if !matches!(guard, replay296::GUARD | replay296::CODEC_GUARD)
+            && !SCOPES.iter().any(|scope| guard == scope.guard) => {
             Some((
                 GUARD_ENV_296,
                 "HORIZON296_GUARD_PLAN_SHA256",
@@ -5883,7 +5889,8 @@ pub fn run() -> Result<()> {
             delivery258::input(&mut native)
                 .and_then(|proof| measure(&mut native, None, Some(Quote::Delivery258(proof, route))))
         }
-        Some(flag) if flag == "--replay296-quote" => replay_296_quote(&mut native)
+        Some(flag) if flag == "--replay296-quote" || flag == "--replay296-codec-quote" =>
+            replay_296_quote(&mut native, flag == "--replay296-codec-quote")
             .and_then(|quote| measure(&mut native, None, Some(Quote::Replay296(quote)))),
         Some(flag) if flag == "--restore263-quote" => restore263::preparation()
             .and_then(|proof| measure(&mut native, None, Some(Quote::Restore263(proof)))),

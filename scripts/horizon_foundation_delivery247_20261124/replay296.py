@@ -26,7 +26,21 @@ RETRY_TERMINAL_SHA = "a719218adcf7b7401dec16096426cc9b4f0e28061f0bcdc6036d12a9d6
 CHECKPOINT = V / "horizon296-feature-account-v4/terminal.json"
 CHECKPOINT_SHA = "89fb50edf452aca9205c8022670e8dd6863cc131090c95383c6a3f352e20ea05"
 FLEET_FIELDS = ["ActiveState", "SubState", "InvocationID", "MainPID", "ControlGroup", "NRestarts"]
-if (CORRECTED_STATE / "cadence-registration.json").is_file():
+CODEC_STATE = V / "horizon296-codec-full-retry-v3"
+CODEC_PREPARATION = V / "horizon296-codec-full-retry-preparation-v3"
+CODEC_TERMINAL = V / "horizon296-full-retry-v2/terminal.json"
+CODEC_TERMINAL_SHA = "09b6539ac6bdc157dbb42c7159be99df5515093011774b260ffa331c3966c243"
+CODEC_RETRY = (CODEC_STATE / "cadence-registration.json").is_file()
+if CODEC_RETRY:
+    CORRECTED_STATE = CODEC_STATE
+    CORRECTED_UNIT = "horizon-qualify-296-codec-full-retry-v3.service"
+    CORRECTED_PROFILE = CODEC_PREPARATION / "profile.json"
+    CORRECTED_PROFILE_SHA = "13a3d322867e6c9991db09401c0c0412a905978580d2394345121eebe722eb1f"
+    CORRECTED_PLACEMENT = CODEC_PREPARATION / "placement.json"
+    CORRECTED_PLACEMENT_SHA = "700463d004803db2f1c4e468872e2c183dcc720e9aa06ad6775f41540ad9fced"
+    EFFECTIVE_NAMESPACE = CODEC_PREPARATION / "namespace-v3b-qualified.json"
+    STATE, UNIT, ROOT_NAME = CORRECTED_STATE, CORRECTED_UNIT, "qualification-296-codec-full-retry-v3"
+elif (CORRECTED_STATE / "cadence-registration.json").is_file():
     STATE, UNIT, ROOT_NAME = CORRECTED_STATE, CORRECTED_UNIT, "qualification-296-full-retry-v2"
 elif (RETRY_STATE / "cadence-registration.json").is_file():
     STATE, UNIT, ROOT_NAME = RETRY_STATE, RETRY_UNIT, "qualification-296-full-retry-v1"
@@ -58,24 +72,38 @@ def corrected(row):
     drained("horizon-qualify-296-feature-account-v4.service", checkpoint)
     profile_ref = sealed(CORRECTED_PROFILE, CORRECTED_PROFILE_SHA)
     profile = bound(profile_ref)
-    assert row["schema"] == "foundation-epoch296-full-retry-cadence-registration-v2"
+    generation = "v3" if CODEC_RETRY else "v2"
+    assert row["schema"] == f"foundation-epoch296-full-retry-cadence-registration-{generation}"
     assert row["profile"] == profile_ref and row["checkpoint_qualification"] == checkpoint_ref
     assert profile["unit"] == UNIT and profile["run_root"] == str(ROOT)
     assert profile["terminal_checkpoint"]["slot"] == 128_303_325
     assert profile["worker"] == row["worker"] == checkpoint["worker"] and row["node"] == profile["node"]
     placement_ref = sealed(CORRECTED_PLACEMENT, CORRECTED_PLACEMENT_SHA)
     placement = bound(placement_ref)
-    assert row["placement"] == placement_ref and placement["original_profile"] == profile_ref
-    assert placement["allowed_cpus"] == CORRECTED_CPUS and profile["properties"]["AllowedCPUs"] == "56-63"
+    assert row["placement"] == placement_ref and placement["allowed_cpus"] == CORRECTED_CPUS
     namespace_ref = sealed(EFFECTIVE_NAMESPACE, row["effective_namespace"]["sha256"])
     namespace = bound(namespace_ref)
     assert row["effective_namespace"] == namespace_ref
-    assert namespace["schema"] == "foundation-epoch296-full-retry-effective-namespace-v2"
-    assert (namespace["epoch"], namespace["producer_unit"], namespace["profile"], namespace["placement"]) == (
-        296, UNIT, profile_ref, placement_ref)
-    assert namespace["properties"]["AllowedCPUs"] == CORRECTED_CPUS
-    assert namespace["cpuset_effective"] == namespace["process_affinity"] == CORRECTED_AFFINITY
-    assert namespace["worker_started"] is namespace["replay_launched"] is namespace["publication_authorized"] is False
+    if CODEC_RETRY:
+        closed = sealed(CODEC_TERMINAL, CODEC_TERMINAL_SHA)
+        assert profile["closed_codec_failure"] == closed
+        assert bound(closed)["failure"]["slot"] == 128_108_698
+        assert placement["profile"] == profile_ref and placement["namespace"] == namespace_ref
+        assert profile["properties"]["AllowedCPUs"] == CORRECTED_CPUS
+        assert namespace["schema"] == "foundation-epoch296-codec-full-retry-namespace-v3"
+        assert namespace["profile"] == profile_ref and namespace["producer_unit"] == UNIT
+        proof = namespace["proof"]
+        assert proof["selected_cpus"] == CORRECTED_AFFINITY
+        assert proof["private_work_writable"] and proof["token_mount_read_only"]
+    else:
+        assert placement["original_profile"] == profile_ref and profile["properties"]["AllowedCPUs"] == "56-63"
+        assert namespace["schema"] == "foundation-epoch296-full-retry-effective-namespace-v2"
+        assert (namespace["epoch"], namespace["producer_unit"], namespace["profile"], namespace["placement"]) == (
+            296, UNIT, profile_ref, placement_ref)
+        assert namespace["properties"]["AllowedCPUs"] == CORRECTED_CPUS
+        assert namespace["cpuset_effective"] == namespace["process_affinity"] == CORRECTED_AFFINITY
+        proof = namespace
+    assert proof["worker_started"] is proof["replay_launched"] is proof["publication_authorized"] is False
     admission = bound(sealed(row["admission"]["path"], row["admission"]["sha256"]))
     fit = bound(sealed(admission["roster"]["path"], admission["roster"]["sha256"]))
     assert admission["schema"] == "foundation-epoch296-full-replay-admission-v1"
@@ -197,6 +225,8 @@ def gate(plan, configured):
     if UNIT == CORRECTED_UNIT:
         references.extend((row["profile"], row["checkpoint_qualification"], row["prior_terminal"],
                            row["placement"], row["effective_namespace"]))
+        if CODEC_RETRY:
+            references.append(sealed(CODEC_TERMINAL, CODEC_TERMINAL_SHA))
     elif UNIT == RETRY_UNIT:
         references.extend((row["profile"], row["original_terminal"]))
     for evidence in references:

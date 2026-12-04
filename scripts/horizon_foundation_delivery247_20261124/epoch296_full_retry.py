@@ -35,6 +35,34 @@ SELECTED_CPUS = list(range(32, 40))
 EXCLUSIVE_CPUS = SELECTED_CPUS + list(range(96, 104))
 TEMPLATE = (STATE / "static-guard-plan.json", "cc9d0ab895a73c6ef8b2f6c8e297a1faf3d929f49685da977c24fe88ad12dcf5")
 VALIDATION = (STATE / "static-guard-validation.json", "ca3686dc0641ed42852c4caaaf487c15d9be4ce3e833447494d42032aa692870")
+CODEC_RETRY = sys.argv[1:2] == ["--codec-retry"]
+PROFILE_SCHEMA = "foundation-epoch296-corrected-full-replay-preparation-v2"
+REGISTRATION_SCHEMA = "foundation-epoch296-full-retry-cadence-registration-v2"
+CODEC_CLOSED = (V / "horizon296-full-retry-v2/terminal.json",
+                "09b6539ac6bdc157dbb42c7159be99df5515093011774b260ffa331c3966c243")
+CODEC_PREDECESSOR_UNIT = UNIT
+CODEC_PREDECESSOR_GUARD = GUARD
+if CODEC_RETRY:
+    PREPARATION = V / "horizon296-codec-full-retry-preparation-v3"
+    STATE = V / "horizon296-codec-full-retry-v3"
+    TOKENS = V / "horizon296-codec-full-retry-tokens-v3"
+    RECEIPTS = STATE / "guard-receipts"
+    UNIT = "horizon-qualify-296-codec-full-retry-v3.service"
+    GUARD = "horizon-296-codec-full-retry-protective-v3.service"
+    TIMER = GUARD.replace(".service", ".timer")
+    ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-296-codec-full-retry-v3")
+    PROFILE = (PREPARATION / "profile.json",
+               "13a3d322867e6c9991db09401c0c0412a905978580d2394345121eebe722eb1f")
+    NAMESPACE = (PREPARATION / "namespace-v3b-qualified.json",
+                 "4a73e4271a9d3dbd35297fe80ded5d52e17706db899d2470a3d834c30926fd62")
+    PLACEMENT = (PREPARATION / "placement.json",
+                 "700463d004803db2f1c4e468872e2c183dcc720e9aa06ad6775f41540ad9fced")
+    TEMPLATE = (PREPARATION / "static-guard-plan.json",
+                "983cb7efd3a2ff0b3a3ede65e72ef1bb7a2692df4b3d446eeebb7357ffc5d731")
+    VALIDATION = (PREPARATION / "static-guard-validation.json",
+                  "dc3bd4fa2120871ddac5bd8f4774bffb09de95ce4de5c98a6fff40030c10cab2")
+    PROFILE_SCHEMA = "foundation-epoch296-codec-full-replay-preparation-v3"
+    REGISTRATION_SCHEMA = "foundation-epoch296-full-retry-cadence-registration-v3"
 CHECKPOINT = (V / "horizon296-feature-account-v4/terminal.json",
               "89fb50edf452aca9205c8022670e8dd6863cc131090c95383c6a3f352e20ea05")
 FEATURE_UNIT = "horizon-qualify-296-feature-account-v4.service"
@@ -76,7 +104,7 @@ def static_inputs(ops, rehash_payloads):
     prior_ref = reference(*PRIOR)
     prior = ops.bound(prior_ref)
 
-    assert profile["schema"] == "foundation-epoch296-corrected-full-replay-preparation-v2"
+    assert profile["schema"] == PROFILE_SCHEMA
     assert (profile["epoch"], profile["unit"], profile["guard_unit"], profile["guard_timer"],
             profile["run_root"]) == (296, UNIT, GUARD, TIMER, str(ROOT))
     assert profile["replay_started"] is profile["publication_authorized"] is False
@@ -92,11 +120,22 @@ def static_inputs(ops, rehash_payloads):
         launch = ops.bound(evidence["launch"])
         assert launch["unit"] == unit and launch["invocation_id"] == evidence["invocation_id"]
 
-    assert namespace["schema"] == "foundation-epoch296-corrected-full-replay-namespace-v2"
-    assert namespace["profile"] == profile_ref and namespace["host_placeholders_empty"]
-    assert namespace["working_scratch_empty"] and not namespace["replay_launched"]
-    assert namespace["proof"] == {"read_only_identities": 5, "writable_work_verified": True,
-                                  "root": str(ROOT), "worker_started": False}
+    if CODEC_RETRY:
+        assert profile["planned_token_directory"] == str(TOKENS)
+        assert profile["closed_codec_failure"] == reference(*CODEC_CLOSED)
+        assert namespace["schema"] == "foundation-epoch296-codec-full-retry-namespace-v3"
+        assert namespace["profile"] == profile_ref and namespace["producer_unit"] == UNIT
+        assert codec_failure_drained(ops)["failure"]["slot"] == 128_108_698
+        build = ops.bound(profile["codec_build"])
+        assert build["node"]["sha256"] == profile["node"]["sha256"]
+        assert build["source_revision"] == profile["source_commit"] and not build["replay_started"]
+        reference(Path(build["verification"]["path"]), build["verification"]["sha256"])
+    else:
+        assert namespace["schema"] == "foundation-epoch296-corrected-full-replay-namespace-v2"
+        assert namespace["profile"] == profile_ref and namespace["host_placeholders_empty"]
+        assert namespace["working_scratch_empty"] and not namespace["replay_launched"]
+        assert namespace["proof"] == {"read_only_identities": 5, "writable_work_verified": True,
+                                      "root": str(ROOT), "worker_started": False}
     assert validation["validated"] and not validation["producer_signaled"]
     assert validation["unit"] == UNIT and validation["plan_sha256"] == TEMPLATE[1]
     assert validation["self_sha256"] == profile["guard"]["sha256"]
@@ -160,6 +199,22 @@ def static_inputs(ops, rehash_payloads):
     return profile_ref, profile, template, checkpoint_ref, prior_ref
 
 
+def codec_failure_drained(ops):
+    terminal = ops.bound(reference(*CODEC_CLOSED))
+    assert terminal["schema"] == "foundation-epoch296-full-retry-terminal-v2"
+    assert terminal["unit"] == CODEC_PREDECESSOR_UNIT and terminal["guard_drained"]
+    assert terminal["state"] == "failed-needs-repair" and not terminal["publication_authorized"]
+    assert terminal["failure"]["slot"] == 128_108_698
+    for unit in (CODEC_PREDECESSOR_UNIT, CODEC_PREDECESSOR_GUARD):
+        row = ops.props(unit, ["ActiveState", "MainPID", "ControlGroup", "Job"])
+        assert row["ActiveState"] in ("inactive", "failed") and row["MainPID"] == "0"
+        assert not row["ControlGroup"] and not row["Job"]
+        assert not (Path("/sys/fs/cgroup/system.slice") / unit).exists()
+    assert ops.props(CODEC_PREDECESSOR_GUARD.replace(".service", ".timer"),
+                     ["ActiveState", "Job"]) == {"ActiveState": "inactive", "Job": ""}
+    return terminal
+
+
 def check_predecessors(ops, checkpoint_ref, prior_ref):
     for evidence, producer, guard in ((ops.bound(checkpoint_ref), FEATURE_UNIT, FEATURE_GUARD),
                                       (ops.bound(prior_ref), PRIOR_UNIT, PRIOR_GUARD)):
@@ -180,6 +235,15 @@ def check_predecessors(ops, checkpoint_ref, prior_ref):
 def placement_inputs(ops, profile_ref, profile):
     pinned = reference(*PLACEMENT)
     proposal = ops.bound(pinned)
+    if CODEC_RETRY:
+        assert proposal["schema"] == "foundation-epoch296-codec-full-retry-placement-v3"
+        assert (proposal["epoch"], proposal["unit"], proposal["profile"]) == (296, UNIT, profile_ref)
+        assert proposal["namespace"] == reference(*NAMESPACE)
+        assert proposal["allowed_cpus"] == profile["properties"]["AllowedCPUs"] == CPUS
+        assert proposal["online_cpus_on_same_physical_cores"] == EXCLUSIVE_CPUS
+        assert all(proposal[key] is False for key in ("fresh_complete_fit_for_this_profile",
+                   "capacity_reserved", "replay_launched", "publication_authorized"))
+        return pinned
     assert proposal["schema"] == "foundation-epoch296-full-retry-placement-v2"
     assert (proposal["epoch"], proposal["unit"], proposal["original_profile"]) == (296, UNIT, profile_ref)
     assert proposal["previous_allowed_cpus"] == profile["properties"]["AllowedCPUs"] == "56-63"
@@ -193,6 +257,17 @@ def placement_inputs(ops, profile_ref, profile):
 
 
 def effective_namespace(ops, profile_ref, profile, placement):
+    if CODEC_RETRY:
+        qualified = reference(*NAMESPACE)
+        fixture = ops.bound(qualified)["proof"]
+        assert ops.bound(placement)["namespace"] == qualified
+        assert fixture["selected_cpus"] == SELECTED_CPUS
+        identity = ("path", "destination", "device", "inode", "size")
+        assert fixture["readonly_bindings"] == [
+            {field: item[field] for field in identity} for item in profile["readonly_bindings"]]
+        assert fixture["private_work_writable"] is True and fixture["token_mount_read_only"] is True
+        assert fixture["worker_started"] is fixture["replay_launched"] is fixture["publication_authorized"] is False
+        return qualified
     qualified = reference(EFFECTIVE_NAMESPACE, ops.ref(EFFECTIVE_NAMESPACE)["sha256"])
     proof = ops.bound(qualified)
     assert proof["schema"] == "foundation-epoch296-full-retry-effective-namespace-v2"
@@ -344,7 +419,7 @@ def assert_dormant(ops):
 
 
 def producer_properties(profile):
-    assert profile["properties"]["AllowedCPUs"] == "56-63"
+    assert profile["properties"]["AllowedCPUs"] == (CPUS if CODEC_RETRY else "56-63")
     return dict(profile["properties"], AllowedCPUs=CPUS, ReadOnlyPaths=str(TOKENS), Delegate="no",
                 ProtectControlGroups="yes",
                 UnsetEnvironment=("HORIZON_S3_ENDPOINT HORIZON_ACCESS_KEY_ID "
@@ -430,7 +505,8 @@ def launch(kit, roster_ref, installation):
     capacity_contract(roster, profile, template, checkpoint, placement)
     assert_dormant(ops)
     check_predecessors(ops, checkpoint, prior)
-    remote = inventory(kit, epoch=296, unit="foundation-296-full-retry-v2-inventory")
+    generation = "v3" if CODEC_RETRY else "v2"
+    remote = inventory(kit, epoch=296, unit=f"foundation-296-full-retry-{generation}-inventory")
     capacity = check_fit(kit, roster, profile, template, checkpoint, placement)
     properties, prestart = prepare_properties(profile)
     TOKENS.mkdir(mode=0o755)
@@ -488,7 +564,7 @@ def launch(kit, roster_ref, installation):
             "launch_token": token, "admission": admission, "ready": False,
         })
         return ops.funds.put(STATE / "cadence-registration.json", {
-            "schema": "foundation-epoch296-full-retry-cadence-registration-v2", "epoch": 296,
+            "schema": REGISTRATION_SCHEMA, "epoch": 296,
             "unit": UNIT, "invocation_id": iid, "main_pid": owner["main_pid"], "run_root": str(ROOT),
             "profile": profile_ref, "admission": admission, "handoff": handoff,
             "placement": placement, "effective_namespace": namespace,
@@ -505,7 +581,8 @@ def cadence_installation(ops, branch):
     path = STATE / "cadence-installation-current.json"
     installed = reference(path, ops.ref(path)["sha256"])
     receipt = ops.bound(installed)
-    assert receipt["epoch"] == 296 and receipt["schema"] == "foundation-epoch296-full-retry-cadence-installation-v2"
+    generation = "v3" if CODEC_RETRY else "v2"
+    assert receipt["epoch"] == 296 and receipt["schema"] == f"foundation-epoch296-full-retry-cadence-installation-{generation}"
     adapter = CONTROL / "replay296.py"
     registry = CONTROL / "guarded_replays.py"
     cycle = CONTROL / "cycle.py"
@@ -532,13 +609,14 @@ def main():
     kit = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(kit)
     assert os.environ["CODEX_THREAD_ID"] == kit.replay.THREAD
-    if sys.argv[1:] == ["--verify-inputs"]:
+    args = sys.argv[2:] if CODEC_RETRY else sys.argv[1:]
+    if args == ["--verify-inputs"]:
         profile_ref, profile, _, checkpoint, _ = static_inputs(kit.ops, rehash_payloads=True)
         placement = placement_inputs(kit.ops, profile_ref, profile)
         print(json.dumps({"epoch": 296, "profile": profile_ref, "checkpoint": checkpoint,
                           "placement": placement, "authenticated_aliases": 5, "replay_launched": False}))
         return
-    path, digest = sys.argv[1:]
+    path, digest = args
     roster = Path(path)
     assert roster.name == "roster.json" and roster.parent.parent == V
     assert roster.parent.name.startswith("horizon262-foundation-roster-") and re.fullmatch("[a-f0-9]{64}", digest)
