@@ -3,7 +3,7 @@ Description=Seal the verified private epoch 231 overlap through 99841973
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon231-99841973-overlap-tools-v1/epoch231_retained_overlap.py --finish-window-99841973
+ExecStart=/usr/bin/python3 -EsB /var/lib/jetstreamer/horizon231-99841973-overlap-tools-v1/epoch231_retained_overlap.py --finish-window-99841973
 User=root
 UMask=0077
 TimeoutStartSec=90
