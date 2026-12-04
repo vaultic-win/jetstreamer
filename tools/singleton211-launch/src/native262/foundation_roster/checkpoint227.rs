@@ -154,9 +154,28 @@ pub const CHECKPOINT_98140845: Scope = Scope {
     blockhash: "7bvf5y6jqGRc2XPpUA2CjcLjuZpw9TzzByxoZTh3Ghdi",
 };
 
+pub const CHECKPOINT_98148166: Scope = Scope {
+    unit: "horizon-qualify-227-v1625-checkpoint-98148166-v1.service",
+    run_root: "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98148166-v1",
+    state: "/var/lib/jetstreamer/horizon227-checkpoint-98148166-production-v1",
+    launch_schema: "foundation-epoch227-checkpoint-98148166-launch-v1",
+    roster_schema: "foundation-epoch227-checkpoint-98148166-roster-v1",
+    quote_flag: "--checkpoint227-98148166-quote",
+    guard: "horizon-227-checkpoint-98148166-protective-v1",
+    guard_service: "horizon-227-checkpoint-98148166-protective-v1.service",
+    guard_timer: "horizon-227-checkpoint-98148166-protective-v1.timer",
+    guard_binary: "/var/lib/jetstreamer/horizon227-checkpoint-98148166-guard-build-v1/output/guard",
+    controller: "qa-227-checkpoint-98148166-controller-v1.service",
+    last: 98_148_166,
+    accounts_hash: "EeYVqCcspTsunPFJ2MbfH5RhNkdL8Vu3sPtMCMLt53MH",
+    blockhash: "8QQPKgUTmoeFHspPQCMH81K7bnS17enPH8bzs9oqA1vV",
+};
+
 impl Scope {
     fn home_bytes(&self) -> u64 {
-        if self.unit == CHECKPOINT_98140845.unit {
+        if self.unit == CHECKPOINT_98148166.unit {
+            (6 << 30) + (80 << 20)
+        } else if self.unit == CHECKPOINT_98140845.unit {
             (32 << 30) + (80 << 20)
         } else if self.unit == CHECKPOINT_98133478.unit {
             (28 << 30) + (80 << 20)
@@ -174,11 +193,20 @@ impl Scope {
     pub(super) fn disk(&self) -> u64 {
         self.home_bytes() + EVIDENCE_BYTES
     }
+
+    fn checkpoint_start(&self) -> (u64, u64, u64) {
+        if self.unit == CHECKPOINT_98148166.unit {
+            let bootstrap = CHECKPOINT_98140845.last;
+            (bootstrap, bootstrap + 1, bootstrap + 1)
+        } else {
+            (BOOTSTRAP, FIRST, FIRST_ARCHIVE)
+        }
+    }
 }
 
 pub const ROUTES: &[&Scope] = &[
     &PREDECESSOR, &SUCCESSOR, &REPAIR, &NEXT, &FOLLOWING, &EXTENSION, &CHECKPOINT_98133478,
-    &CHECKPOINT_98140845,
+    &CHECKPOINT_98140845, &CHECKPOINT_98148166,
 ];
 pub const FIRST: u64 = 98_063_465;
 pub(super) const QUOTE: &str = "epoch227_checkpoint_quote";
@@ -418,7 +446,10 @@ fn read_successor_profile(route: &Scope, reference: &Bound) -> Result<(Value, Bo
 }
 
 fn read_later_profile(route: &Scope, reference: &Bound) -> Result<(Value, Bound)> {
-    let profile_sha = if route.unit == CHECKPOINT_98140845.unit {
+    let profile_sha = if route.unit == CHECKPOINT_98148166.unit {
+        option_env!("JETSTREAMER_EPOCH227_98148166_PROFILE_SHA256")
+            .context("compile the roster with the sealed epoch 227 98148166 profile")?
+    } else if route.unit == CHECKPOINT_98140845.unit {
         option_env!("JETSTREAMER_EPOCH227_98140845_PROFILE_SHA256")
             .context("compile the roster with the sealed epoch 227 98140845 profile")?
     } else if route.unit == CHECKPOINT_98133478.unit {
@@ -464,7 +495,21 @@ fn read_later_profile(route: &Scope, reference: &Bound) -> Result<(Value, Bound)
         binding(&profile[field])?.artifact()?;
     }
     let launch = binding(&profile["predecessor_launch"])?;
-    let predecessor = if route.unit == CHECKPOINT_98140845.unit {
+    let predecessor = if route.unit == CHECKPOINT_98148166.unit {
+        let (bootstrap, first_replay, first_archive) = route.checkpoint_start();
+        ensure!(
+            profile["bootstrap_slot"] == bootstrap
+                && profile["first_replay_slot"] == first_replay
+                && profile["first_archive_slot"] == first_archive
+                && capability["bootstrap_slot"] == bootstrap
+                && capability["first_archive_slot"] == first_archive
+                && binding(&profile["predecessor_manifest"])?.path
+                    == Path::new("/var/lib/jetstreamer/horizon227-checkpoint-98148166-runtime-inputs-v1/predecessor-segment.json"),
+            "epoch 227 adjacent checkpoint input scope changed"
+        );
+        binding(&profile["predecessor_manifest"])?.artifact()?;
+        verification::next::completed_predecessor(&verification::next::CHECKPOINT_98140845_VERIFICATION, &launch)?
+    } else if route.unit == CHECKPOINT_98140845.unit {
         verification::next::completed_predecessor(&verification::next::CHECKPOINT_98133478_VERIFICATION, &launch)?
     } else if route.unit == CHECKPOINT_98133478.unit {
         verification::next::completed_predecessor(&verification::next::EXTENSION_VERIFICATION, &launch)?
@@ -482,7 +527,7 @@ pub(super) fn inputs(route: &Scope, profile: &Bound) -> Result<Value> {
     let (scope, predecessor) = if route.unit == PREDECESSOR.unit {
         (read_predecessor_profile(profile)?, None)
     } else {
-        let (scope, verification) = if matches!(route.last, 98_111_185 | 98_118_328 | 98_125_998 | 98_133_478 | 98_140_845) {
+        let (scope, verification) = if matches!(route.last, 98_111_185 | 98_118_328 | 98_125_998 | 98_133_478 | 98_140_845 | 98_148_166) {
             read_later_profile(route, profile)?
         } else {
             read_successor_profile(route, profile)?
@@ -509,9 +554,10 @@ pub(super) fn quote(route: &Scope, prepared: &Value, floor: u64) -> Result<Value
 }
 
 fn quote_evidence(route: &Scope, prepared: &Value, floor: u64) -> Result<Value> {
+    let (bootstrap, first_replay, first_archive) = route.checkpoint_start();
     Ok(json!({
-        "inputs":prepared, "unit":route.unit, "run_root":route.run_root, "bootstrap_slot":BOOTSTRAP,
-        "first_replay_slot":FIRST, "first_archive_slot":FIRST_ARCHIVE, "terminal_slot":route.last,
+        "inputs":prepared, "unit":route.unit, "run_root":route.run_root, "bootstrap_slot":bootstrap,
+        "first_replay_slot":first_replay, "first_archive_slot":first_archive, "terminal_slot":route.last,
         "terminal_accounts_hash":route.accounts_hash, "terminal_blockhash":route.blockhash,
         "producer_cpus":units::parse_cpu_list(PRODUCER_CPUS)?, "guard_cpu":GUARD_CPU,
         "controller_cpu":CONTROLLER_CPU, "exclusive_online_cpus":units::parse_cpu_list(EXCLUSIVE)?,
@@ -967,3 +1013,17 @@ mod tests {
         );
     }
 }
+    #[test]
+    fn adjacent_checkpoint_quote_uses_its_own_bootstrap_and_disk_cap() {
+        let route = &CHECKPOINT_98148166;
+        let quote = quote_evidence(route, &json!({}), MINIMUM_FREE).unwrap();
+        assert_eq!(quote["bootstrap_slot"], 98_140_845);
+        assert_eq!(quote["first_replay_slot"], 98_140_846);
+        assert_eq!(quote["first_archive_slot"], 98_140_846);
+        assert_eq!(quote["terminal_slot"], 98_148_166);
+        assert_eq!(quote["home_tree_bytes"], (6_u64 << 30) + (80_u64 << 20));
+        assert_eq!(
+            CHECKPOINT_98140845.checkpoint_start(),
+            (BOOTSTRAP, FIRST, FIRST_ARCHIVE)
+        );
+    }
