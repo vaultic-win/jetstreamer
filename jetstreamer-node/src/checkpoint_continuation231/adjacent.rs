@@ -1,0 +1,392 @@
+//! Restore the independently rooted checkpoint after the previous 231 interval.
+use super::*;
+
+const BOOTSTRAP: u64 = 99_841_973;
+const END: u64 = 99_849_803;
+const ROOT: &str = "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99849803-v1";
+const UNIT: &str = "horizon-qualify-checkpoint-continuation-231-99849803-v1.service";
+const PREDECESSOR: &str = "b2d953092a7a4866a05316974373e7d5";
+const PREDECESSOR_TERMINAL: &str =
+    "/var/lib/jetstreamer/horizon231-hourly-99841973-runtime-v1/terminal.json";
+const PREDECESSOR_LAUNCH_SHA: &str =
+    "32fe2e67e94b6e2473072da2ef0c10ba1b23ec3cf8fe4f1554f57b4ff32ef788";
+const SNAPSHOT_SHA: &str = "0555d680a9b36fdafb9353cc682d3b87b81c1193c62ede315af2d380e902148b";
+const SNAPSHOT_BYTES: u64 = 10_027_485_774;
+const SNAPSHOT_NAME: &str = "snapshot-99841973-kH5152L1DRogSe1eLrstDHduDELoVGfJ7bJC7bZrjxg.tar.zst";
+const SOURCE_SHA: &str = "8ef650e620a5e8c1ba793a57fbff1dae90427debb276c28ef49c65d2d36e04c1";
+const BOOTSTRAP_ACCOUNTS: &str = "kH5152L1DRogSe1eLrstDHduDELoVGfJ7bJC7bZrjxg";
+const BOOTSTRAP_BLOCK: &str = "AF5MYwSA5siAYCqYtWsNDUBWq6Wt6PPrbmJihRrbxrnY";
+const END_ACCOUNTS: &str = "H6KhKj1SsePc8xJDiAxE7RvXdXVSZVjQXBr5dpJFe6Gf";
+const END_BLOCK: &str = "GxHc1MDzyQayE3ssvGbp4MUpcH8DBgk5T8E96PLFYpPo";
+const WORKER_SHA: &str = match option_env!("JETSTREAMER_EPOCH231_99849803_WORKER_SHA256") {
+    Some(digest) => digest,
+    None => "",
+};
+
+const SEGMENT: QualificationPlan = QualificationPlan {
+    epoch: EPOCH,
+    bootstrap_slot: BOOTSTRAP,
+    replay_start: BOOTSTRAP + 1,
+    output_slot_start: BOOTSTRAP + 1,
+    end_inclusive: END,
+};
+
+pub(super) const SCOPE: ExecutionScope = ExecutionScope {
+    bootstrap_slot: BOOTSTRAP,
+    replay_start: BOOTSTRAP + 1,
+    output_slot_start: BOOTSTRAP + 1,
+    end_inclusive: END,
+    verification_end_inclusive: Some(END),
+    qualification: Some(SEGMENT),
+    ..HOURLY_SCOPE
+};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AdjacentPlan {
+    schema: String,
+    producer_unit: String,
+    node_sha256: String,
+    admission: Evidence,
+    run_root: PathBuf,
+    minimum_free_bytes: u64,
+    predecessor_terminal: Evidence,
+    predecessor_overlap: Evidence,
+    snapshot: Evidence,
+    worker: Evidence,
+    genesis: Evidence,
+    index_projection: Evidence,
+    hourly_source: Evidence,
+}
+
+fn validate_plan(plan: &AdjacentPlan, args: &Invocation) -> Result<(), String> {
+    require(
+        plan.schema == "jetstreamer-private-epoch231-adjacent-plan-v1"
+            && plan.run_root == Path::new(ROOT)
+            && args.destination == plan.run_root.join("ledger")
+            && !args.plan.path.starts_with(&plan.run_root)
+            && plan.producer_unit == UNIT
+            && plan.minimum_free_bytes > 0
+            && sha(&plan.node_sha256)? != [0; 32]
+            && plan.predecessor_terminal.path == Path::new(PREDECESSOR_TERMINAL)
+            && plan.snapshot.path.file_name() == Some(OsStr::new(SNAPSHOT_NAME)),
+        "wrong epoch 231 adjacent invocation, owner or bootstrap",
+    )?;
+    for (input, expected) in [
+        (&plan.admission, plan.admission.sha256.as_str()),
+        (
+            &plan.predecessor_terminal,
+            plan.predecessor_terminal.sha256.as_str(),
+        ),
+        (
+            &plan.predecessor_overlap,
+            plan.predecessor_overlap.sha256.as_str(),
+        ),
+        (&plan.snapshot, SNAPSHOT_SHA),
+        (&plan.worker, WORKER_SHA),
+        (&plan.genesis, GENESIS),
+        (&plan.index_projection, INDEX_PROJECTION),
+        (&plan.hourly_source, SOURCE_SHA),
+    ] {
+        require(
+            input.sha256 == expected
+                && sha(expected)? != [0; 32]
+                && input.path.is_absolute()
+                && !input.path.starts_with(&plan.run_root),
+            "epoch 231 adjacent input differs from its pinned path scope or digest",
+        )?;
+    }
+    Ok(())
+}
+
+fn validate_admission(plan: &AdjacentPlan) -> Result<(), String> {
+    let record = json_evidence(&plan.admission)?;
+    let age = record["recorded_unix_seconds"].as_u64().and_then(|at| {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()?
+            .as_secs()
+            .checked_sub(at)
+    });
+    require(
+        record["schema"] == "jetstreamer-epoch231-adjacent-admission-v1"
+            && record["epochs"] == json!([EPOCH])
+            && record["first_slot"] == BOOTSTRAP + 1
+            && record["last_slot"] == END
+            && record["hourly_source_sha256"] == SOURCE_SHA
+            && record["snapshot_sha256"] == SNAPSHOT_SHA
+            && record["worker_sha256"] == WORKER_SHA
+            && record["index_projection_sha256"] == INDEX_PROJECTION
+            && record["predecessor_terminal"] == json!(&plan.predecessor_terminal)
+            && record["predecessor_overlap"] == json!(&plan.predecessor_overlap)
+            && record["scratch_mount_bytes"] == HOURLY_SCRATCH_BYTES
+            && record["node_sha256"] == plan.node_sha256
+            && record["producer_unit"] == UNIT
+            && record["run_root"] == ROOT
+            && record["minimum_free_bytes"] == plan.minimum_free_bytes
+            && record["admitted"] == true
+            && record["complete_fleet_and_century_floor_bound"] == true
+            && record["actual_guard_and_owner_qualified"] == true
+            && record["publication_authorized"] == false
+            && age.is_some_and(|seconds| seconds <= 900)
+            && available_bytes(&plan.run_root)? >= plan.minimum_free_bytes,
+        "epoch 231 adjacent replay requires fresh admission binding the predecessor and guarded scope",
+    )
+}
+
+fn predecessor_checkpoint(plan: &AdjacentPlan) -> Result<SegmentCheckpointSummary, String> {
+    let terminal = json_evidence(&plan.predecessor_terminal)?;
+    let overlap = json_evidence(&plan.predecessor_overlap)?;
+    require(
+        terminal["schema"] == "foundation-epoch231-hourly-terminal-v1"
+            && terminal["epoch"] == EPOCH
+            && terminal["invocation_id"] == PREDECESSOR
+            && terminal["launch"]["sha256"] == PREDECESSOR_LAUNCH_SHA
+            && terminal.get("failure").is_some_and(Value::is_null)
+            && terminal["producer"]["ExecMainStatus"] == "0"
+            && terminal["guard_drained"] == true
+            && terminal["timer"]["ActiveState"] == "inactive"
+            && terminal["publication_authorized"] == false
+            && overlap["schema"] == "foundation-epoch231-99841973-private-overlap-v1"
+            && overlap["epoch"] == EPOCH
+            && overlap["successor_invocation"] == PREDECESSOR
+            && overlap["successor"] == json!(&plan.predecessor_terminal)
+            && overlap["successor_archive"] == terminal["private_output"]["archive"]
+            && overlap["first"] == 99_803_090
+            && overlap["last"] == 99_834_333
+            && overlap["positions"] == 31_244
+            && overlap["terminal_overlap_blockhash"] == THROUGH_BLOCKHASH
+            && overlap["normalized_sha256"]
+                .as_str()
+                .is_some_and(|value| sha(value).is_ok())
+            && overlap["publication_authorized"] == false,
+        "previous epoch 231 replay must have closed, drained and passed its exact private overlap",
+    )?;
+    let checkpoint: SegmentCheckpointSummary =
+        serde_json::from_value(terminal["private_output"]["terminal_checkpoint"].clone())
+            .map_err(|error| error.to_string())?;
+    require(
+        checkpoint.slot == BOOTSTRAP
+            && checkpoint.slot_complete
+            && checkpoint.accounts_hash == BOOTSTRAP_ACCOUNTS
+            && checkpoint.last_blockhash == BOOTSTRAP_BLOCK,
+        "previous epoch 231 checkpoint differs from the independently pinned bootstrap",
+    )?;
+    Ok(checkpoint)
+}
+
+struct AdjacentRestart {
+    expected: SegmentCheckpointSummary,
+    snapshot: PathBuf,
+    invocation: String,
+    receipt: PathBuf,
+}
+
+impl RestartProof for AdjacentRestart {
+    fn snapshot_sha256(&self) -> [u8; 32] {
+        sha(SNAPSHOT_SHA).expect("fixed adjacent snapshot digest")
+    }
+
+    fn snapshot_size(&self) -> u64 {
+        SNAPSHOT_BYTES
+    }
+
+    fn covers_trusted_root(&self, _: u64, _: u64, _: u64, _: u64) -> bool {
+        false
+    }
+
+    fn validate_invocation(
+        &self,
+        epoch: u64,
+        bootstrap: &ReplayBootstrap,
+        qualification: Option<QualificationPlan>,
+        carried: bool,
+        audited: bool,
+        retain: bool,
+    ) -> Result<(), String> {
+        require(
+            epoch == EPOCH
+                && bootstrap.snapshot_archive() == Some(self.snapshot.as_path())
+                && qualification == Some(SEGMENT)
+                && !carried
+                && !audited
+                && !retain,
+            "adjacent restart proof applies only to the pinned hour and snapshot",
+        )
+    }
+
+    fn verify_native_checkpoint(
+        &self,
+        checkpoint: &historical::HistoricalCheckpoint,
+        worker: [u8; 32],
+        initialized_cursor: u64,
+        ticks_per_slot: u64,
+    ) -> Result<(), String> {
+        let actual = segment_checkpoint_summary(
+            &historical_replay::HistoricalCheckpointSummary::try_from(checkpoint)?,
+        );
+        require(
+            worker == sha(WORKER_SHA)?
+                && ticks_per_slot == 64
+                && actual.next_write_version == initialized_cursor,
+            "adjacent worker digest, tick unit or initialized cursor differs",
+        )?;
+        checkpoint_matches(&self.expected, &actual)?;
+        save(
+            &self.receipt,
+            json!({
+                "schema": "jetstreamer-private-epoch231-adjacent-restart-v1",
+                "invocation_id": self.invocation,
+                "worker_sha256": WORKER_SHA,
+                "snapshot_sha256": SNAPSHOT_SHA,
+                "expected_predecessor": self.expected,
+                "actual_native_bootstrap": actual,
+                "replay_entries_sent": 0,
+                "publication_authorized": false,
+            }),
+        )
+    }
+}
+
+pub(super) async fn run(
+    args: Invocation,
+    shutdown: Arc<AtomicBool>,
+    cursor: Arc<ReplayCursor>,
+    tracker: Arc<RestartTracker>,
+) -> Result<(), String> {
+    let plan: AdjacentPlan = serde_json::from_slice(&sealed_bytes(&args.plan, 1 << 20)?)
+        .map_err(|error| error.to_string())?;
+    validate_plan(&plan, &args)?;
+    require(
+        unsafe { libc::geteuid() } == 1000,
+        "epoch 231 adjacent replay requires isolated UID 1000",
+    )?;
+    let invocation = authenticate_service(UNIT)?;
+    verify_node(&plan.node_sha256)?;
+    validate_admission(&plan)?;
+    check_namespace(&plan.run_root, &args.destination, &plan.index_projection)?;
+    let expected = predecessor_checkpoint(&plan)?;
+    json_evidence(&plan.hourly_source)?;
+    require_retained_input(&plan.snapshot.path, SNAPSHOT_BYTES)?;
+    sealed_bytes(&plan.worker, 32 << 20)?;
+    let genesis = sealed_bytes(&plan.genesis, 1 << 20)?;
+    require(
+        configured_historical_worker_executable(descriptor())? == plan.worker.path
+            && !shutdown.load(Ordering::SeqCst),
+        "configured worker differs from the exact adjacent build or shutdown requested",
+    )?;
+    validate_admission(&plan)?;
+    for leaf in ["output", "receipts"] {
+        create_private_dir(&plan.run_root.join(leaf))?;
+    }
+    write_new(&args.destination.join("genesis.tar.bz2"), &genesis)?;
+    let receipts = plan.run_root.join("receipts");
+    let proof = AdjacentRestart {
+        expected,
+        snapshot: plan.snapshot.path.clone(),
+        invocation: invocation.clone(),
+        receipt: receipts.join("live-restart.json"),
+    };
+    let checkpoints = [(BOOTSTRAP, BOOTSTRAP_ACCOUNTS), (END, END_ACCOUNTS)]
+        .into_iter()
+        .map(|(slot, hash)| {
+            hash.parse::<Hash>()
+                .map(|hash| (slot, BankHashExpectation::LegacyAccountsHash(hash)))
+                .map_err(|error| error.to_string())
+        })
+        .collect::<Result<BTreeMap<_, _>, _>>()?;
+    let verifier = Arc::new(SnapshotVerifier::new(checkpoints, Some(shutdown.clone())));
+    let output = plan
+        .run_root
+        .join("output/epoch-231-slots-99841974-99849803.jet");
+    let result = run_geyser_replay(
+        EPOCH,
+        true,
+        &args.destination,
+        &plan.run_root.join("scratch"),
+        &ReplayBootstrap::SnapshotArchive(plan.snapshot),
+        shutdown.clone(),
+        cursor,
+        tracker,
+        Some(verifier.clone()),
+        output.clone(),
+        Some(SEGMENT),
+        None,
+        None,
+        None,
+        None,
+        Some(END),
+        None,
+        false,
+        Some(&proof),
+        epoch223_qualification::TailMode::Disabled,
+    )
+    .await?
+    .completed()?;
+    let state = result
+        .historical_evidence
+        .as_ref()
+        .ok_or("adjacent replay lacks native terminal evidence")?;
+    require(
+        std::ptr::eq(result.execution.descriptor, descriptor())
+            && result.historical_worker_executable_sha256 == Some(sha(WORKER_SHA)?)
+            && state.terminal.slot == END
+            && state.terminal.slot_complete
+            && Hash::new_from_array(state.terminal.last_blockhash).to_string() == END_BLOCK
+            && !state.emitted_write_versions.is_empty()
+            && result.carried_state.is_none()
+            && proof.receipt.is_file()
+            && !shutdown.load(Ordering::SeqCst),
+        "adjacent replay did not reach its exact native checkpoint",
+    )?;
+    verifier.finish()?;
+    let (manifest, evidence) = publish_recording(SEGMENT, &output, &result)?;
+    save(
+        &receipts.join("hourly-replay-complete.json"),
+        json!({
+            "schema": "jetstreamer-private-epoch231-hourly-replay-complete-v1",
+            "epoch": EPOCH,
+            "invocation_id": invocation,
+            "plan": args.plan,
+            "private_output": evidence,
+            "first_slot": BOOTSTRAP + 1,
+            "last_slot": END,
+            "positions": manifest.output_slot_count,
+            "terminal": manifest.terminal,
+            "publication_authorized": false,
+        }),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adjacent_dispatch_requires_exact_scope() {
+        assert!(select_execution(SCOPE).is_ok());
+        assert!(select_execution(HOURLY_SCOPE).is_err());
+        assert!(
+            select_execution(ExecutionScope {
+                bootstrap_slot: BOOTSTRAP - 1,
+                ..SCOPE
+            })
+            .is_err()
+        );
+        assert!(
+            select_execution(ExecutionScope {
+                end_inclusive: END + 1,
+                ..SCOPE
+            })
+            .is_err()
+        );
+        assert!(
+            select_execution(ExecutionScope {
+                has_restart_proof: false,
+                ..SCOPE
+            })
+            .is_err()
+        );
+        assert_eq!(SEGMENT.slot_count(), 7_830);
+    }
+}

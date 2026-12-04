@@ -28,6 +28,9 @@ use std::{
     sync::OnceLock,
 };
 
+#[cfg(feature = "epoch231-adjacent-99849803-diagnostic")]
+mod adjacent;
+
 const EPOCH: u64 = 231;
 const NEXT_EPOCH: u64 = 232;
 const START: u64 = 99_792_000;
@@ -272,6 +275,9 @@ fn descriptor() -> &'static compatibility::RuntimeDescriptor {
 pub(super) fn select_execution(
     scope: ExecutionScope,
 ) -> Result<compatibility::RuntimeSelection, String> {
+    #[cfg(feature = "epoch231-adjacent-99849803-diagnostic")]
+    let matches = scope == adjacent::SCOPE;
+    #[cfg(not(feature = "epoch231-adjacent-99849803-diagnostic"))]
     let matches = if HOURLY {
         scope == HOURLY_SCOPE
     } else {
@@ -477,9 +483,13 @@ struct IndexBinding {
     role: String,
 }
 
-fn check_namespace(plan: &Plan, ledger: &Path) -> Result<(), String> {
+fn check_namespace(
+    run_root: &Path,
+    ledger: &Path,
+    index_projection: &Evidence,
+) -> Result<(), String> {
     for (path, expected_child) in [
-        (plan.run_root.as_path(), "ledger"),
+        (run_root, "ledger"),
         (ledger, "compact-indexes"),
     ] {
         let metadata = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
@@ -495,7 +505,7 @@ fn check_namespace(plan: &Plan, ledger: &Path) -> Result<(), String> {
             .map(|entry| entry.map(|entry| entry.file_name()))
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?;
-        if HOURLY && path == plan.run_root {
+        if HOURLY && path == run_root {
             let before = entries.len();
             entries.retain(|name| name != "scratch");
             require(
@@ -509,7 +519,7 @@ fn check_namespace(plan: &Plan, ledger: &Path) -> Result<(), String> {
             "continuation root must contain only its projected inputs and scratch mount",
         )?;
     }
-    let projection = json_evidence(&plan.index_projection)?;
+    let projection = json_evidence(index_projection)?;
     let bindings: Vec<IndexBinding> =
         serde_json::from_value(projection["proposed_mappings"].clone())
             .map_err(|e| e.to_string())?;
@@ -1093,6 +1103,10 @@ pub(super) async fn run(
     cursor: Arc<ReplayCursor>,
     tracker: Arc<RestartTracker>,
 ) -> Result<(), String> {
+    #[cfg(feature = "epoch231-adjacent-99849803-diagnostic")]
+    if cfg!(feature = "epoch231-adjacent-99849803-diagnostic") {
+        return adjacent::run(args, shutdown, cursor, tracker).await;
+    }
     let plan: Plan =
         serde_json::from_slice(&sealed_bytes(&args.plan, 1 << 20)?).map_err(|e| e.to_string())?;
     validate_plan(&plan, &args)?;
@@ -1104,7 +1118,7 @@ pub(super) async fn run(
     // A dev image may exceed the older probes' 256 MiB ceiling.
     verify_node(&plan.node_sha256)?;
     admission(&plan)?;
-    check_namespace(&plan, &args.destination)?;
+    check_namespace(&plan.run_root, &args.destination, &plan.index_projection)?;
     let prefix = read_prefix(&plan)?;
     validate_restore_and_root(&plan, &prefix)?;
     require_retained_input(&plan.snapshot.path, RESTORE_SNAPSHOT_BYTES)?;
@@ -1469,7 +1483,10 @@ mod tests {
         assert!(verifier.finish().is_ok());
     }
 
-    #[cfg(feature = "epoch231-hourly-checkpoint-diagnostic")]
+    #[cfg(all(
+        feature = "epoch231-hourly-checkpoint-diagnostic",
+        not(feature = "epoch231-adjacent-99849803-diagnostic"),
+    ))]
     #[test]
     fn hourly_checkpoint_requires_the_exact_finite_scope_and_all_roots() {
         let selected = select_execution(HOURLY_SCOPE).unwrap();

@@ -59,6 +59,7 @@ fn main() {
     const EPOCH231_HOURLY_FOLLOWING: &str = "CARGO_FEATURE_EPOCH231_HOURLY_FOLLOWING_DIAGNOSTIC";
     const EPOCH231_HOURLY_99834333: &str = "CARGO_FEATURE_EPOCH231_HOURLY_99834333_DIAGNOSTIC";
     const EPOCH231_HOURLY_99841973: &str = "CARGO_FEATURE_EPOCH231_HOURLY_99841973_DIAGNOSTIC";
+    const EPOCH231_ADJACENT: &str = "CARGO_FEATURE_EPOCH231_ADJACENT_99849803_DIAGNOSTIC";
     const EPOCH229_HOURLY: &str = "CARGO_FEATURE_EPOCH229_HOURLY_TRANSACTION_DEMOTION_QUALIFICATION";
     const EPOCH230_VOTE_BOUNDARY: &str =
         "CARGO_FEATURE_EPOCH230_VOTE_BOUNDARY_DEMOTION_QUALIFICATION";
@@ -77,6 +78,18 @@ fn main() {
         ),
     ] {
         if env::var_os(feature).is_some() {
+            if feature == EPOCH231 && env::var_os(EPOCH231_ADJACENT).is_some() {
+                assert!(
+                    env::vars_os().all(|(key, _)| {
+                        let key = key.to_string_lossy();
+                        !key.starts_with("CARGO_FEATURE_")
+                            || [EPOCH231, EPOCH231_HOURLY, EPOCH231_ADJACENT, "CARGO_FEATURE_DEFAULT"]
+                                .contains(&key.as_ref())
+                    }),
+                    "epoch 231 adjacent continuation requires an exclusive build"
+                );
+                continue;
+            }
             assert!(
                 env::vars_os().all(|(key, _)| {
                     let key = key.to_string_lossy();
@@ -115,6 +128,7 @@ fn main() {
         }
     }
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH227_CHECKPOINT_WORKER_SHA256");
+    println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH231_99849803_WORKER_SHA256");
     let standalone_entries = env::var_os("CARGO_FEATURE_EPOCH140_SUFFIX_RECORDING").is_some()
         || env::var_os("CARGO_FEATURE_EPOCH141_HOURLY_ORIGINAL_QUALIFICATION").is_some();
     println!("cargo:rustc-check-cfg=cfg(standalone_original_entries)");
