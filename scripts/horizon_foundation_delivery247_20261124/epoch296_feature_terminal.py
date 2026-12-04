@@ -53,6 +53,13 @@ ADJACENT = Scope(
     "epoch296-private-codec-window-qualification",
     128_115_710, "A137L7zVS67sEdEWiFQEwp3ULGxBczeVB8zGtgqBCudu", None,
 )
+NEXT_ADJACENT = Scope(
+    Path("/var/lib/jetstreamer/horizon296-codec-window-128122396-v1"),
+    "horizon-qualify-296-codec-window-128122396-v1.service",
+    "horizon-296-codec-window-128122396-protective-v1.service",
+    "epoch296-private-codec-window-qualification",
+    128_122_396, "BkWude5vAcBSAphqCizg3Ucyc5xL1TNRBLuQEi8TvzHQ", None,
+)
 WORKER_SHA = "f548675bc4d9a35f21c54c6acfeb67f9ea3c5d8cce76cf1b6abb9d6d92357523"
 SUCCESS = "7ad2d189f7e94e70a38c781354912448"
 SERVICE_FIELDS = ["Id", "InvocationID", "ActiveState", "MainPID", "ControlPID", "Job",
@@ -125,21 +132,31 @@ def read_result(scope):
         route_evidence = {"previous_failure_slot": scope.failure_slot, "crossing_event": crossing_event}
         schema = "foundation-epoch296-codec-window-terminal-v1"
     else:
-        assert scope is ADJACENT
-        assert launch["profile"]["sha256"] == "7801d15ae68faf5fb15ec4b2d12e352f19e0ece972a5c5996cbfd405ecb6913b"
+        first_slot, profile_hash, predecessor_hash, predecessor_schema = {
+            ADJACENT: (
+                128_109_411, "7801d15ae68faf5fb15ec4b2d12e352f19e0ece972a5c5996cbfd405ecb6913b",
+                "15f9e5c1d68f217d1b2f6c47757e6676c75695928b506fa2c3cd6ef32214e334",
+                "foundation-epoch296-codec-window-verification-completion-v1",
+            ),
+            NEXT_ADJACENT: (
+                128_115_711, "521d345e8db87df05d9aa312f71357daaeaa139da49031bdcb90ad14a3e8174b",
+                "eb36bebd6596846b2a5193bfc6d8d136b145aedd4ce6bdf5e0593d17600cca1b",
+                "foundation-epoch296-adjacent-private-verification-completion-v1",
+            ),
+        }[scope]
+        assert launch["profile"]["sha256"] == profile_hash
         predecessor = profile["predecessor_verification"]
-        assert predecessor["sha256"] == "15f9e5c1d68f217d1b2f6c47757e6676c75695928b506fa2c3cd6ef32214e334"
+        assert predecessor["sha256"] == predecessor_hash
         accepted = bound(predecessor)
-        assert accepted["schema"] == "foundation-epoch296-codec-window-verification-completion-v1"
-        assert accepted["publication_authorized"] is False
+        assert accepted["schema"] == predecessor_schema and accepted["publication_authorized"] is False
         crossing_event = next(
             row for row in journal(f"_PID={launch['main_pid']}", f"_SYSTEMD_UNIT={scope.unit}",
                 f"_SYSTEMD_INVOCATION_ID={invocation}", f"_EXE={launch['node_path']}",
                 "--grep=jetstreamer_node_geyser] block slot 1281")
-            if 128_109_411 <= int(re.search(r"block slot (\d+) ", row["MESSAGE"])[1]) <= scope.end_slot
+            if first_slot <= int(re.search(r"block slot (\d+) ", row["MESSAGE"])[1]) <= scope.end_slot
         )
         route_evidence = {"first_observed_emitted_block": crossing_event, "predecessor_verification": predecessor}
-        schema = "foundation-epoch296-128115710-adjacent-terminal-v1"
+        schema = f"foundation-epoch296-{scope.end_slot}-adjacent-terminal-v1"
     checkpoints = [row for row in events if f"historical checkpoint slot={scope.end_slot} " in row["MESSAGE"]]
     assert checkpoints and all(f" accounts_hash={scope.accounts_hash} " in row["MESSAGE"]
                                and " complete=true " in row["MESSAGE"] for row in checkpoints)
@@ -200,7 +217,8 @@ def collect(apply, scope):
 
 if __name__ == "__main__":
     args = sys.argv[1:]
-    routes = {"--codec-window": CODEC_WINDOW, "--adjacent-128115710": ADJACENT}
+    routes = {"--codec-window": CODEC_WINDOW, "--adjacent-128115710": ADJACENT,
+              "--adjacent-128122396": NEXT_ADJACENT}
     scope = routes.get(args[0], FEATURE) if args else FEATURE
     if scope is not FEATURE:
         args = args[1:]
