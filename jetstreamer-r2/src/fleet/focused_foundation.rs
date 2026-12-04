@@ -12,6 +12,16 @@ struct Scope {
     kind: &'static str,
 }
 
+const HOURLY_212_UNIT: &str = "horizon-qualify-212-hourly-91593602-v1.service";
+const HOURLY_212_STATE: &str = "horizon212-hourly-91593602-runtime-v1";
+const HOURLY_212_ROOT: &str =
+    "/home/ubuntu/.jetstreamer-private/qualification-212-hourly-91593602-v1";
+const HOURLY_212_PROFILE_SHA: &str =
+    "cfaa978e86faf4e5b2336a559246e38768e556fa553b1d4e9e70e17008609b56";
+const HOURLY_212_PREFLIGHT_SHA: &str =
+    "bcc388845d6ff09bca487c0b4a82144d5cc09ca09edb9063184bb4959beaf356";
+const HOURLY_212_CAP: u64 = 72 << 30;
+
 const PREDECESSOR_266_UNIT: &str = "horizon-qualify-266-original-predecessor-v1.service";
 const PREDECESSOR_266_PROFILE: &str =
     "/var/lib/jetstreamer/horizon266-original-predecessor-static-v1/profile.json";
@@ -519,6 +529,13 @@ fn hourly231_scope(unit: &str) -> Option<&'static Hourly231> {
 
 const SCOPES: &[Scope] = &[
     Scope {
+        epoch: 212,
+        unit: HOURLY_212_UNIT,
+        attempt: "hourly-212-91593602-v1",
+        state: HOURLY_212_STATE,
+        kind: "epoch212-private-first-hourly-checkpoint",
+    },
+    Scope {
         epoch: 231,
         unit: HOURLY_231.unit,
         attempt: "hourly-99811168-v1",
@@ -993,7 +1010,9 @@ pub(crate) fn resource_only(unit: &str) -> bool {
 }
 
 fn run_root(scope: &Scope) -> String {
-    if let Some(hourly) = hourly231_scope(scope.unit) {
+    if scope.unit == HOURLY_212_UNIT {
+        HOURLY_212_ROOT.into()
+    } else if let Some(hourly) = hourly231_scope(scope.unit) {
         hourly.root.into()
     } else if let Some(window) = window_scope(scope.unit) {
         window.root.into()
@@ -1028,6 +1047,17 @@ pub(super) fn launch_matches(claim: &DiagnosticClaim, launch: &Value) -> Option<
             && launch["invocation_id"] == claim.invocation_id
             && launch["canonical_epoch_publication_authorized"] == false,
     )
+}
+
+pub(super) fn hourly_212_guard_matches(unit: &str, plan: &Value) -> Option<bool> {
+    (unit == HOURLY_212_UNIT).then(|| {
+        plan["filesystem"] == "/"
+            && plan["receipt_directory"] == format!("/var/lib/jetstreamer/{HOURLY_212_STATE}/guard-receipts")
+            && plan["maximum_root_physical_bytes"] == HOURLY_212_CAP
+            && plan["minimum_free_bytes"].as_u64().is_some_and(|floor| floor >= 3_770_104_987_645)
+            && plan["bounded_measurement"].is_null()
+            && plan["bounded_canary"].is_null()
+    })
 }
 
 fn predecessor_profile(bound: &BoundFile) -> bool {
@@ -1109,6 +1139,50 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
             && guard["trip_reason"].is_null(),
         "focused Foundation launch and admission bindings differ"
     );
+    if claim.unit == HOURLY_212_UNIT {
+        let state = format!("/var/lib/jetstreamer/{HOURLY_212_STATE}");
+        let release = evidence(launch, "guard_release_fit")?;
+        let roster = evidence(&admission, "roster")?;
+        let token = evidence(launch, "launch_token")?;
+        ensure!(
+            launch["profile"]["path"] == format!("{state}/profile.json")
+                && launch["profile"]["sha256"] == HOURLY_212_PROFILE_SHA
+                && profile["schema"] == "foundation-epoch212-hourly-runtime-profile-v1"
+                && profile["first_slot"] == 91_583_513
+                && profile["first_recorded_slot"] == 91_584_000
+                && profile["last_slot"] == 91_593_602
+                && profile["guarded_whole_tree_cap_bytes"] == HOURLY_212_CAP
+                && profile["guard_cpu"] == 14
+                && profile["terminal_cpu"] == 15
+                && admission["schema"] == "foundation-epoch212-focused-admission-v1"
+                && admission["preflight"]["path"] == format!("{state}/preflight.json")
+                && admission["preflight"]["sha256"] == HOURLY_212_PREFLIGHT_SHA
+                && admission["first_slot"] == profile["first_slot"]
+                && admission["first_recorded_slot"] == profile["first_recorded_slot"]
+                && admission["last_slot"] == profile["last_slot"]
+                && admission["bootstrap_custody"] == profile["source"]
+                && admission["bootstrap_custody"] == launch["bootstrap_custody"]
+                && admission["minimum_free_bytes"] == plan["minimum_free_bytes"]
+                && hourly_212_guard_matches(&claim.unit, &plan) == Some(true)
+                && roster["schema"] == "foundation-epoch212-hourly-replay-roster-binding-v1"
+                && roster["focused_212_quote"]["preflight"] == admission["preflight"]
+                && roster["capacity"]["fits"] == true
+                && roster["capacity"]["candidate_disk_bytes"] == HOURLY_212_CAP + (256 << 20)
+                && roster["capacity"]["candidate_total_memory_bytes"] == (134_u64 << 30)
+                && roster["capacity"]["guard_floor_bytes"] == admission["minimum_free_bytes"]
+                && token["unit"] == claim.unit
+                && token["invocation_id"] == launch["invocation_id"]
+                && token["guard_plan"] == launch["guard_plan"]
+                && token["admission"] == launch["admission"]
+                && token["publication_authorized"] == false
+                && release["schema"] == "foundation-epoch212-hourly-guard-release-fit-v1"
+                && release["invocation_id"] == launch["invocation_id"]
+                && release["roster"] == admission["roster"]
+                && release["guard_plan"] == launch["guard_plan"]
+                && release["publication_authorized"] == false,
+            "epoch 212 hourly replay, admission and guard release bindings differ"
+        );
+    }
     if let Some(hourly) = hourly231_scope(&claim.unit) {
         let node_plan = evidence(launch, "node_plan")?;
         let release = evidence(launch, "guard_release_fit")?;

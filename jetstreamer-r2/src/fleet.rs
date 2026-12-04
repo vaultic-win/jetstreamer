@@ -1484,6 +1484,9 @@ const EPOCH230_MIDDLE_WORKER_SHA: &str =
     "f39140b9a9659e7c6e8207076a2d0c560a6b69df42cc92e19a421cf46c2b761c";
 
 fn diagnostic_guard_profile_matches(claim: &DiagnosticClaim, plan: &Value) -> bool {
+    if let Some(matches) = focused_foundation::hourly_212_guard_matches(&claim.unit, plan) {
+        return matches;
+    }
     if epoch136::namespace(claim) {
         return bound_json(&claim.launch_receipt)
             .is_ok_and(|r| epoch136::guard_matches(claim, &r, plan));
