@@ -15,6 +15,7 @@ mod delivery263;
 mod delivery271;
 mod focused;
 mod holding296;
+pub mod holding296_codec;
 pub mod holding226;
 pub mod holding260;
 pub mod holding227;
@@ -2586,10 +2587,12 @@ fn measure(
     if closed_288.is_some() {
         released_replays.insert(288, REPLAY_288);
     }
-    let active_holding_296 = before
-        .contains(holding296::UNIT)
-        .then(|| holding296::active(n))
-        .transpose()?;
+    let (holding_296_unit, active_holding_296, holding_296_reserve) = if before.contains(holding296_codec::UNIT) {
+        ensure!(!before.contains(holding296::UNIT), "epoch 296 custody stages overlap");
+        (holding296_codec::UNIT, Some(holding296_codec::active(n)?), holding296_codec::DISK)
+    } else {
+        (holding296::UNIT, before.contains(holding296::UNIT).then(|| holding296::active(n)).transpose()?, holding296::RECEIPT_DISK)
+    };
     let holding_226_unit = if before.contains(holding226::RESTORE_UNIT) {
         ensure!(!before.contains(holding226::UNIT), "epoch 226 park and restore overlap");
         holding226::RESTORE_UNIT
@@ -2745,7 +2748,7 @@ fn measure(
         (holding_227_route.map_or("", |route| route.unit), active_holding_227.as_ref()),
         (holding266::UNIT, active_holding_266.as_ref()),
         (CUSTODY_271_UNIT, active_holding_271.as_ref()),
-        (holding296::UNIT, active_holding_296.as_ref()),
+        (holding_296_unit, active_holding_296.as_ref()),
         (holding288::UNIT, active_holding_288.as_ref()),
         (holding288::ACCOUNTS_UNIT, active_accounts_288.as_ref()),
         (holding288::stream::UNIT, active_stream_288.as_ref()),
@@ -4117,7 +4120,7 @@ fn measure(
     let replay_disk = live_replays
         .values()
         .try_fold(0, |total, replay| capacity::add(total, replay.receipt_disk))?;
-    let holding_296_disk = active_holding_296.as_ref().map_or(0, |_| holding296::RECEIPT_DISK);
+    let holding_296_disk = active_holding_296.as_ref().map_or(0, |_| holding_296_reserve);
     // Keep the complete phase reserve through the ciphertext-to-readback
     // turnover. The staging inode disappears before readback grows its own.
     let holding_226_disk = active_holding_226.as_ref().map_or(0, |_| holding226::DISK);

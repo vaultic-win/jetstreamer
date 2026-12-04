@@ -25,6 +25,8 @@ mod closure;
 mod failed234;
 #[path = "holding_foundation_failed296.rs"]
 mod failed296;
+#[path = "holding_foundation_failed296_codec.rs"]
+mod failed296_codec;
 #[path = "holding_foundation_private_old237.rs"]
 mod old237;
 #[path = "holding_foundation_private_partial223.rs"]
@@ -1039,6 +1041,7 @@ pub(super) fn command(s: &str) -> bool {
     if bootstrap260::command(s)
         || archive227::command(s)
         || archive266::command(s)
+        || failed296_codec::command(s)
         || partial271::command(s)
         || partial288::command(s)
         || accounts288::command(s)
@@ -1065,6 +1068,9 @@ pub(super) async fn run(action: &str, v: Value, spec: &Bound) -> Result<()> {
     mapping(&supplied_mapping)?;
     if action == accounts288::CHECK {
         return accounts288::check(v);
+    }
+    if action == failed296_codec::CHECK {
+        return failed296_codec::run(action, v, spec).await;
     }
     if action == appendvec292::CHECK_TREE {
         return appendvec292::check_tree(v, spec);
@@ -1107,6 +1113,9 @@ pub(super) async fn run(action: &str, v: Value, spec: &Bound) -> Result<()> {
     }
     if archive266::command(action) {
         return archive266::run(action, v, spec).await;
+    }
+    if failed296_codec::command(action) {
+        return failed296_codec::run(action, v, spec).await;
     }
     if archive227::command(action) {
         return archive227::run(action, v, spec).await;
