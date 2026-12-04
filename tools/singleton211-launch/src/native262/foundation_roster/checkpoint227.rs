@@ -171,9 +171,26 @@ pub const CHECKPOINT_98148166: Scope = Scope {
     blockhash: "8QQPKgUTmoeFHspPQCMH81K7bnS17enPH8bzs9oqA1vV",
 };
 
+pub const CHECKPOINT_98155903: Scope = Scope {
+    unit: "horizon-qualify-227-v1625-checkpoint-98155903-v1.service",
+    run_root: "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98155903-v1",
+    state: "/var/lib/jetstreamer/horizon227-checkpoint-98155903-production-v1",
+    launch_schema: "foundation-epoch227-checkpoint-98155903-launch-v1",
+    roster_schema: "foundation-epoch227-checkpoint-98155903-roster-v1",
+    quote_flag: "--checkpoint227-98155903-quote",
+    guard: "horizon-227-checkpoint-98155903-protective-v1",
+    guard_service: "horizon-227-checkpoint-98155903-protective-v1.service",
+    guard_timer: "horizon-227-checkpoint-98155903-protective-v1.timer",
+    guard_binary: "/var/lib/jetstreamer/horizon227-checkpoint-98155903-guard-build-v1/output/guard",
+    controller: "qa-227-checkpoint-98155903-controller-v1.service",
+    last: 98_155_903,
+    accounts_hash: "DpzMP8bCaUC4SshjszgXMKDRry76GNbrEwd3vVoYBv5D",
+    blockhash: "CxG5PttMyQBJHUMsPDuqAFPZMDt8i7g7EHtHFZ1StrEQ",
+};
+
 impl Scope {
     fn home_bytes(&self) -> u64 {
-        if self.unit == CHECKPOINT_98148166.unit {
+        if [CHECKPOINT_98148166.unit, CHECKPOINT_98155903.unit].contains(&self.unit) {
             (6 << 30) + (80 << 20)
         } else if self.unit == CHECKPOINT_98140845.unit {
             (32 << 30) + (80 << 20)
@@ -195,7 +212,10 @@ impl Scope {
     }
 
     pub fn checkpoint_start(&self) -> (u64, u64, u64) {
-        if self.unit == CHECKPOINT_98148166.unit {
+        if self.unit == CHECKPOINT_98155903.unit {
+            let bootstrap = CHECKPOINT_98148166.last;
+            (bootstrap, bootstrap + 1, bootstrap + 1)
+        } else if self.unit == CHECKPOINT_98148166.unit {
             let bootstrap = CHECKPOINT_98140845.last;
             (bootstrap, bootstrap + 1, bootstrap + 1)
         } else {
@@ -206,7 +226,7 @@ impl Scope {
 
 pub const ROUTES: &[&Scope] = &[
     &PREDECESSOR, &SUCCESSOR, &REPAIR, &NEXT, &FOLLOWING, &EXTENSION, &CHECKPOINT_98133478,
-    &CHECKPOINT_98140845, &CHECKPOINT_98148166,
+    &CHECKPOINT_98140845, &CHECKPOINT_98148166, &CHECKPOINT_98155903,
 ];
 pub const FIRST: u64 = 98_063_465;
 pub(super) const QUOTE: &str = "epoch227_checkpoint_quote";
@@ -445,8 +465,90 @@ fn read_successor_profile(route: &Scope, reference: &Bound) -> Result<(Value, Bo
     Ok((profile, verification_ref))
 }
 
+const ADJACENT_PREDECESSOR_VERIFIER: &str =
+    "qa-foundation-227-98148166-private-verification-v1.service";
+
+fn check_disjoint_predecessor(proof: &Bound, launch: &Bound) -> Result<Value> {
+    let route = &CHECKPOINT_98148166;
+    ensure!(
+        proof.path == Path::new(route.state).join("verification-run-v1/completion.json")
+            && proof.sha256 == "b9e5b6a714eda5d8462273374ec8643ed13b4540de80d54e5a4d99b276317105",
+        "epoch 227 adjacent predecessor verification changed"
+    );
+    let verified = proof.sealed()?;
+    let terminal_ref = binding(&verified["terminal"])?;
+    let terminal = terminal_ref.sealed()?;
+    let prior = registration(route, launch)?;
+    ensure!(
+        terminal_ref.path == Path::new(route.state).join("terminal.json")
+            && check_terminal(route, &terminal, &prior, launch)? == 0
+            && terminal["terminal_checkpoint_verified"] == true
+            && verified["schema"] == "foundation-epoch227-adjacent-private-verification-completion-v1"
+            && verified["verified"] == true
+            && verified["publication_authorized"] == false
+            && verified["positions"] == route.last - route.checkpoint_start().1 + 1
+            && verified["blocks"] == 6600
+            && verified["producer_invocation"] == prior["invocation_id"]
+            && verified["archive"]["path"] == terminal["private_output"]["path"]
+            && verified["archive"]["sha256"] == terminal["private_output"]["sha256"],
+        "epoch 227 disjoint predecessor verification differs from its terminal"
+    );
+    let archive = binding(&terminal["private_output"])?;
+    let metadata = fs::symlink_metadata(&archive.path)?;
+    let recorded = &verified["archive"]["identity"];
+    let ns = |sec: i64, nano: i64| i128::from(sec) * 1_000_000_000 + i128::from(nano);
+    ensure!(
+        archive.path.canonicalize()? == archive.path
+            && metadata.is_file()
+            && metadata.uid() == 0
+            && metadata.nlink() == 1
+            && metadata.mode() & 0o222 == 0
+            && metadata.len() == num(recorded, "bytes")?
+            && metadata.dev() == num(recorded, "device")?
+            && metadata.ino() == num(recorded, "inode")?
+            && ns(metadata.mtime(), metadata.mtime_nsec()) == i128::from(num(recorded, "mtime_ns")?)
+            && ns(metadata.ctime(), metadata.ctime_nsec()) == i128::from(num(recorded, "ctime_ns")?),
+        "epoch 227 disjoint predecessor archive changed after verification"
+    );
+    let manifest = Bound::new(
+        "/var/lib/jetstreamer/horizon227-checkpoint-98155903-runtime-inputs-v1/predecessor-segment.json",
+        text(&verified["manifest"], "sha256")?,
+    );
+    manifest.artifact()?;
+    Ok(verified)
+}
+
+pub(super) fn require_disjoint_predecessor(n: &mut Native, proof: &Bound) -> Result<()> {
+    let route = &CHECKPOINT_98148166;
+    let verified = check_disjoint_predecessor(proof, &state_binding(route, "launch.json")?)?;
+    require_guard_drained(n, route)?;
+    for unit in [ADJACENT_PREDECESSOR_VERIFIER, route.unit, route.controller] {
+        let owner = n.show_fields(unit, "Id,ActiveState,MainPID,ControlGroup,Job")?;
+        ensure!(drained(&owner, unit), "epoch 227 predecessor still owns {unit}");
+    }
+    let iid = text(&verified, "verifier_invocation")?;
+    ensure!(hex(iid, 32), "invalid epoch 227 disjoint verification invocation");
+    let journal = n.run(
+        "/usr/bin/journalctl",
+        &[
+            "-b", "--no-pager", "-o", "json", "_PID=1", "_UID=0",
+            &format!("UNIT={ADJACENT_PREDECESSOR_VERIFIER}"), &format!("INVOCATION_ID={iid}"),
+            "MESSAGE_ID=7ad2d189f7e94e70a38c781354912448",
+        ],
+    )?;
+    let event: Value = serde_json::from_slice(&journal).context("epoch 227 disjoint verifier PID 1 success")?;
+    ensure!(
+        event["INVOCATION_ID"] == iid && event["UNIT"] == ADJACENT_PREDECESSOR_VERIFIER,
+        "foreign epoch 227 disjoint verifier terminal"
+    );
+    Ok(())
+}
+
 fn read_later_profile(route: &Scope, reference: &Bound) -> Result<(Value, Bound)> {
-    let profile_sha = if route.unit == CHECKPOINT_98148166.unit {
+    let profile_sha = if route.unit == CHECKPOINT_98155903.unit {
+        option_env!("JETSTREAMER_EPOCH227_98155903_PROFILE_SHA256")
+            .context("compile the roster with the sealed epoch 227 98155903 profile")?
+    } else if route.unit == CHECKPOINT_98148166.unit {
         option_env!("JETSTREAMER_EPOCH227_98148166_PROFILE_SHA256")
             .context("compile the roster with the sealed epoch 227 98148166 profile")?
     } else if route.unit == CHECKPOINT_98140845.unit {
@@ -495,7 +597,7 @@ fn read_later_profile(route: &Scope, reference: &Bound) -> Result<(Value, Bound)
         binding(&profile[field])?.artifact()?;
     }
     let launch = binding(&profile["predecessor_launch"])?;
-    let predecessor = if route.unit == CHECKPOINT_98148166.unit {
+    let predecessor = if [CHECKPOINT_98148166.unit, CHECKPOINT_98155903.unit].contains(&route.unit) {
         let (bootstrap, first_replay, first_archive) = route.checkpoint_start();
         ensure!(
             profile["bootstrap_slot"] == bootstrap
@@ -504,11 +606,17 @@ fn read_later_profile(route: &Scope, reference: &Bound) -> Result<(Value, Bound)
                 && capability["bootstrap_slot"] == bootstrap
                 && capability["first_archive_slot"] == first_archive
                 && binding(&profile["predecessor_manifest"])?.path
-                    == Path::new("/var/lib/jetstreamer/horizon227-checkpoint-98148166-runtime-inputs-v1/predecessor-segment.json"),
+                    == PathBuf::from(format!("/var/lib/jetstreamer/horizon227-checkpoint-{}-runtime-inputs-v1/predecessor-segment.json", route.last)),
             "epoch 227 adjacent checkpoint input scope changed"
         );
         binding(&profile["predecessor_manifest"])?.artifact()?;
-        verification::next::completed_predecessor(&verification::next::CHECKPOINT_98140845_VERIFICATION, &launch)?
+        if route.unit == CHECKPOINT_98155903.unit {
+            let proof = binding(&profile["predecessor_verification"])?;
+            check_disjoint_predecessor(&proof, &launch)?;
+            proof
+        } else {
+            verification::next::completed_predecessor(&verification::next::CHECKPOINT_98140845_VERIFICATION, &launch)?
+        }
     } else if route.unit == CHECKPOINT_98140845.unit {
         verification::next::completed_predecessor(&verification::next::CHECKPOINT_98133478_VERIFICATION, &launch)?
     } else if route.unit == CHECKPOINT_98133478.unit {
@@ -527,7 +635,7 @@ pub(super) fn inputs(route: &Scope, profile: &Bound) -> Result<Value> {
     let (scope, predecessor) = if route.unit == PREDECESSOR.unit {
         (read_predecessor_profile(profile)?, None)
     } else {
-        let (scope, verification) = if matches!(route.last, 98_111_185 | 98_118_328 | 98_125_998 | 98_133_478 | 98_140_845 | 98_148_166) {
+        let (scope, verification) = if matches!(route.last, 98_111_185 | 98_118_328 | 98_125_998 | 98_133_478 | 98_140_845 | 98_148_166 | 98_155_903) {
             read_later_profile(route, profile)?
         } else {
             read_successor_profile(route, profile)?
@@ -1022,6 +1130,12 @@ mod tests {
         assert_eq!(quote["first_archive_slot"], 98_140_846);
         assert_eq!(quote["terminal_slot"], 98_148_166);
         assert_eq!(quote["home_tree_bytes"], (6_u64 << 30) + (80_u64 << 20));
+        let successor = quote_evidence(&CHECKPOINT_98155903, &json!({}), MINIMUM_FREE).unwrap();
+        assert_eq!(successor["bootstrap_slot"], 98_148_166);
+        assert_eq!(successor["first_replay_slot"], 98_148_167);
+        assert_eq!(successor["first_archive_slot"], 98_148_167);
+        assert_eq!(successor["terminal_slot"], 98_155_903);
+        assert_eq!(successor["home_tree_bytes"], quote["home_tree_bytes"]);
         assert_eq!(
             CHECKPOINT_98140845.checkpoint_start(),
             (BOOTSTRAP, FIRST, FIRST_ARCHIVE)
