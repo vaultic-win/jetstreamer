@@ -613,6 +613,31 @@ def pending_checkpoint_227_handoff(fleet, eta):
     gate = next((row for row in fleet.get("epochs", []) if row["epoch"] == 227), None)
     if gate is None or gate.get("state") == "remote-ready":
         return None
+    latest = PUBLISHER_STATE.parent / (
+        "horizon227-checkpoint-98163407-production-v1/verification-run-v1/completion.json"
+    )
+    if latest.is_file() and fleet.get("sampled_at_utc"):
+        proof = read(latest)
+        if (proof.get("schema") == "foundation-epoch227-adjacent-private-verification-completion-v1"
+                and proof.get("epoch") == 227 and proof.get("full_poh_verified") is True
+                and proof.get("verified") is True and proof.get("publication_authorized") is False
+                and proof.get("terminal") in gate.get("gate_evidence", [])
+                and (proof.get("positions"), proof.get("blocks")) == (7_504, 6_900)
+                and datetime.fromisoformat(proof["completed_at"]) <= datetime.fromisoformat(fleet["sampled_at_utc"])):
+            terminal = bound(proof["terminal"])
+            archive = proof["archive"]
+            if (terminal.get("schema") == "foundation-epoch227-checkpoint-98163407-terminal-v1"
+                    and terminal.get("invocation_id") == proof["producer_invocation"]
+                    and terminal.get("exit_status") == 0 and terminal.get("publication_authorized") is False
+                    and all(terminal.get(key) is True for key in
+                            ("terminal_checkpoint_verified", "producer_drained", "guard_drained"))
+                    and terminal.get("terminal_blockhash") == proof["terminal_blockhash"]
+                    and terminal.get("private_output") == {key: archive[key] for key in ("path", "sha256")}):
+                return {
+                    "epoch": 227, "work": "Checkpoint handoff", "state": "Stalled", "executing_replay": False,
+                    "eta": eta, "retained_replay_slot": 98_163_407,
+                    "attention": "Verified through slot 98,163,407. The next replay needs verified bootstrap custody.",
+                }
     verification = VERIFY_227_98133478_STATE / "verification.json"
     profile = PUBLISHER_STATE.parent / "horizon227-checkpoint-98140845-production-v1/profile.json"
     if not verification.is_file() or not profile.is_file():
