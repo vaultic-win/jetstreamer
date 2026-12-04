@@ -89,6 +89,19 @@ pub(super) const THROUGH_99841973: Window = Window {
     capture_ms: 32_700_000,
 };
 
+pub(super) const ADJACENT_99849803: Window = Window {
+    state: "/var/lib/jetstreamer/horizon231-adjacent-99849803-runtime-v1",
+    unit: "horizon-qualify-checkpoint-continuation-231-99849803-v1.service",
+    node: "/var/lib/jetstreamer/horizon231-99849803-static-inputs-v1/jetstreamer-node",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99849803-v1",
+    guard: "horizon-231-adjacent-99849803-protective-v1.service",
+    timer: "horizon-231-adjacent-99849803-protective-v1.timer",
+    last: 99_849_803,
+    terminal_hash: "H6KhKj1SsePc8xJDiAxE7RvXdXVSZVjQXBr5dpJFe6Gf",
+    terminal_blockhash: "GxHc1MDzyQayE3ssvGbp4MUpcH8DBgk5T8E96PLFYpPo",
+    ..THROUGH_99841973
+};
+
 pub(super) const EXIT_SCHEMA: &str = "foundation-epoch231-hourly-pid1-exit-v1";
 const FIRST: u64 = 99_803_090;
 const BOOTSTRAP_HASH: &str = "42P5KSaezAgfvTUMtuFUiEtjpsmagMA2UbWoWJPAKCqr";
@@ -98,6 +111,18 @@ const PRIOR_TERMINAL_SHA: &str = "7ff84b77c97919551d9c5c5470acdad648dfbe0fa72495
 const PRIOR_LAUNCH_SHA: &str = "01d483080dc74ce735bdae5f58c4c322c950fc7cc69a40069c88198c18172cc9";
 const EXTENSION_LAUNCH_SHA: &str =
     "feb706223a16927ad0decd4fc3578f3424de3fd6d462c15ece4ba46cdf38d920";
+
+fn replay_start(window: &Window) -> u64 {
+    if window.unit == ADJACENT_99849803.unit { 99_841_974 } else { FIRST }
+}
+
+fn worker_sha(window: &Window) -> &'static str {
+    if window.unit == ADJACENT_99849803.unit {
+        "cdeccad9eb39d0a45b2108d01ae23371c7d6e44adb4ec461227c26d7b1e1f831"
+    } else {
+        WORKER_SHA
+    }
+}
 
 pub(super) fn launch(window: &Window, launch_sha: &str) -> Result<(Reference, Value, u32)> {
     let state = Path::new(window.state);
@@ -118,7 +143,7 @@ pub(super) fn launch(window: &Window, launch_sha: &str) -> Result<(Reference, Va
             && launch["run_root"] == window.root
             && launch["launched"] == true
             && launch["canonical_epoch_publication_authorized"] == false
-            && launch["worker"]["sha256"] == WORKER_SHA
+            && launch["worker"]["sha256"] == worker_sha(window)
             && hex(invocation, 32)
             && pid > 1
             && guard.path == state.join("guard-plan.json")
@@ -137,9 +162,15 @@ pub(super) fn launch(window: &Window, launch_sha: &str) -> Result<(Reference, Va
 
 fn output(window: &Window, launch: &Value) -> Result<Value> {
     let root = Path::new(window.root);
+    let first = replay_start(window);
+    let bootstrap_hash = if window.unit == ADJACENT_99849803.unit {
+        THROUGH_99841973.terminal_hash
+    } else {
+        BOOTSTRAP_HASH
+    };
     let result_path = root.join("receipts/hourly-replay-complete.json");
     let archive_path = root.join(format!(
-        "output/epoch-231-slots-{FIRST}-{}.jet",
+        "output/epoch-231-slots-{first}-{}.jet",
         window.last
     ));
     let manifest_path = archive_path.with_extension("jet.segment.json");
@@ -151,9 +182,9 @@ fn output(window: &Window, launch: &Value) -> Result<Value> {
             && result["epoch"] == 231
             && result["invocation_id"] == launch["invocation_id"]
             && result["plan"] == launch["node_plan"]
-            && result["first_slot"] == FIRST
+            && result["first_slot"] == first
             && result["last_slot"] == window.last
-            && result["positions"] == window.last - FIRST + 1
+            && result["positions"] == window.last - first + 1
             && result["publication_authorized"] == false
             && !archive_path.with_extension("jet.sha256").try_exists()?,
         "epoch 231 node completion scope differs"
@@ -172,16 +203,16 @@ fn output(window: &Window, launch: &Value) -> Result<Value> {
     let archive_sha = sha256_hex_string(&manifest.archive_sha256);
     ensure!(
         manifest.epoch == 231
-            && manifest.output_slot_start == FIRST
-            && manifest.output_slot_count == window.last - FIRST + 1
-            && manifest.bootstrap.slot == FIRST - 1
+            && manifest.output_slot_start == first
+            && manifest.output_slot_count == window.last - first + 1
+            && manifest.bootstrap.slot == first - 1
             && manifest.bootstrap.slot_complete
-            && manifest.bootstrap.accounts_hash == BOOTSTRAP_HASH
+            && manifest.bootstrap.accounts_hash == bootstrap_hash
             && manifest.terminal.slot == window.last
             && manifest.terminal.slot_complete
             && manifest.terminal.accounts_hash == window.terminal_hash
             && manifest.terminal.last_blockhash == window.terminal_blockhash
-            && sha256_hex_string(&manifest.worker_executable_sha256) == WORKER_SHA
+            && sha256_hex_string(&manifest.worker_executable_sha256) == worker_sha(window)
             && result["terminal"] == json!(manifest.terminal)
             && result["private_output"]
                 == json!({
