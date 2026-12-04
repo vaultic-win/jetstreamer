@@ -1906,11 +1906,16 @@ if __name__ == "__main__":
         from importlib import import_module
 
         end_slot = CODEC_ADJACENT_PREDECESSORS_296[scope][1]
-        module = ("epoch296_128157157_launch_release" if scope is CODEC_128157157_296
-                  else f"epoch296_{end_slot}_cadence")
+        if scope is CODEC_128179866_296:
+            module = "epoch230_296_successor_cadence"
+        elif scope is CODEC_128157157_296:
+            module = "epoch296_128157157_launch_release"
+        else:
+            module = f"epoch296_{end_slot}_cadence"
         cadence = import_module(module)
         released = cadence.checked_release()
-        assert released["preflight"] == scope.preflight
+        preflight_key = "preflight296" if scope is CODEC_128179866_296 else "preflight"
+        assert released[preflight_key] == scope.preflight
         assert kit.ops.ref(launcher.resolve()) == released["launcher296"]
         scripts.extend((Path(epoch266_overlap.__file__), Path(cadence.__file__)))
         collector = Path(released["collector296"]["path"])
@@ -1938,7 +1943,16 @@ if __name__ == "__main__":
     assert path.parent.name.startswith("horizon262-foundation-roster-")
     with kit.partition.take(), (CONTROL / "cycle.lock").open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        assert kit.ops.props("foundation-publication-cadence-v222.service", ["ActiveState", "Job"]) == {
-            "ActiveState": "inactive", "Job": ""}
+        cadence_unit = "foundation-publication-cadence-v222.service"
+        state = kit.ops.props(cadence_unit, ["ActiveState", "Job"])
+        if scope in (FOLLOWING_99547701_230, CODEC_128179866_296):
+            sys.path.insert(0, str(CONTROL))
+            import epoch230_296_successor_cadence as successor
+            cycle = successor.checked_release()["cycle"]
+            command = kit.ops.props(cadence_unit, ["ExecStart"])["ExecStart"]
+            assert f"argv[]=/usr/bin/python3 -B {cycle['path']} run ;" in command
+            assert state["ActiveState"] in ("inactive", "failed") and not state["Job"]
+        else:
+            assert state == {"ActiveState": "inactive", "Job": ""}
         print(json.dumps(launch(kit, {"path": str(path), "sha256": roster_sha}, scope,
                                 retry_codec_window=retry_codec_window), indent=2))
