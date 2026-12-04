@@ -1,27 +1,71 @@
 //! Restore the independently rooted checkpoint after the previous 231 interval.
 use super::*;
 
-const BOOTSTRAP: u64 = 99_841_973;
-const END: u64 = 99_849_803;
-const ROOT: &str = "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99849803-v2";
-const UNIT: &str = "horizon-qualify-checkpoint-continuation-231-99849803-v2.service";
-const PREDECESSOR: &str = "b2d953092a7a4866a05316974373e7d5";
-const PREDECESSOR_TERMINAL: &str =
-    "/var/lib/jetstreamer/horizon231-hourly-99841973-runtime-v1/terminal.json";
-const PREDECESSOR_LAUNCH_SHA: &str =
-    "32fe2e67e94b6e2473072da2ef0c10ba1b23ec3cf8fe4f1554f57b4ff32ef788";
-const SNAPSHOT_SHA: &str = "0555d680a9b36fdafb9353cc682d3b87b81c1193c62ede315af2d380e902148b";
-const SNAPSHOT_BYTES: u64 = 10_027_485_774;
-const SNAPSHOT_NAME: &str = "snapshot-99841973-kH5152L1DRogSe1eLrstDHduDELoVGfJ7bJC7bZrjxg.tar.zst";
-const SOURCE_SHA: &str = "8ef650e620a5e8c1ba793a57fbff1dae90427debb276c28ef49c65d2d36e04c1";
-const BOOTSTRAP_ACCOUNTS: &str = "kH5152L1DRogSe1eLrstDHduDELoVGfJ7bJC7bZrjxg";
-const BOOTSTRAP_BLOCK: &str = "AF5MYwSA5siAYCqYtWsNDUBWq6Wt6PPrbmJihRrbxrnY";
-const END_ACCOUNTS: &str = "H6KhKj1SsePc8xJDiAxE7RvXdXVSZVjQXBr5dpJFe6Gf";
-const END_BLOCK: &str = "GxHc1MDzyQayE3ssvGbp4MUpcH8DBgk5T8E96PLFYpPo";
-const WORKER_SHA: &str = match option_env!("JETSTREAMER_EPOCH231_99849803_WORKER_SHA256") {
-    Some(digest) => digest,
-    None => "",
-};
+#[cfg(not(feature = "epoch231-adjacent-99857650-diagnostic"))]
+mod route {
+    pub(super) const BOOTSTRAP: u64 = 99_841_973;
+    pub(super) const END: u64 = 99_849_803;
+    pub(super) const ROOT: &str =
+        "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99849803-v2";
+    pub(super) const UNIT: &str = "horizon-qualify-checkpoint-continuation-231-99849803-v2.service";
+    pub(super) const PREDECESSOR: &str = "b2d953092a7a4866a05316974373e7d5";
+    pub(super) const PREDECESSOR_TERMINAL: &str =
+        "/var/lib/jetstreamer/horizon231-hourly-99841973-runtime-v1/terminal.json";
+    pub(super) const PREDECESSOR_LAUNCH_SHA: &str =
+        "32fe2e67e94b6e2473072da2ef0c10ba1b23ec3cf8fe4f1554f57b4ff32ef788";
+    pub(super) const SNAPSHOT_SHA: &str =
+        "0555d680a9b36fdafb9353cc682d3b87b81c1193c62ede315af2d380e902148b";
+    pub(super) const SNAPSHOT_BYTES: u64 = 10_027_485_774;
+    pub(super) const SNAPSHOT_NAME: &str =
+        "snapshot-99841973-kH5152L1DRogSe1eLrstDHduDELoVGfJ7bJC7bZrjxg.tar.zst";
+    pub(super) const SOURCE_SHA: &str =
+        "8ef650e620a5e8c1ba793a57fbff1dae90427debb276c28ef49c65d2d36e04c1";
+    pub(super) const BOOTSTRAP_ACCOUNTS: &str = "kH5152L1DRogSe1eLrstDHduDELoVGfJ7bJC7bZrjxg";
+    pub(super) const BOOTSTRAP_BLOCK: &str = "AF5MYwSA5siAYCqYtWsNDUBWq6Wt6PPrbmJihRrbxrnY";
+    pub(super) const END_ACCOUNTS: &str = "H6KhKj1SsePc8xJDiAxE7RvXdXVSZVjQXBr5dpJFe6Gf";
+    pub(super) const END_BLOCK: &str = "GxHc1MDzyQayE3ssvGbp4MUpcH8DBgk5T8E96PLFYpPo";
+    pub(super) const WORKER_SHA: &str =
+        match option_env!("JETSTREAMER_EPOCH231_99849803_WORKER_SHA256") {
+            Some(digest) => digest,
+            None => "",
+        };
+    pub(super) const PREDECESSOR_PROOF_FIELD: &str = "predecessor_overlap";
+}
+
+#[cfg(feature = "epoch231-adjacent-99857650-diagnostic")]
+mod route {
+    pub(super) const BOOTSTRAP: u64 = 99_849_803;
+    pub(super) const END: u64 = 99_857_650;
+    pub(super) const ROOT: &str =
+        "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99857650-v1";
+    pub(super) const UNIT: &str = "horizon-qualify-checkpoint-continuation-231-99857650-v1.service";
+    pub(super) const PREDECESSOR: &str = "445a23b1572e4217aa46029ef66d0d5b";
+    pub(super) const PREDECESSOR_TERMINAL: &str =
+        "/var/lib/jetstreamer/horizon231-adjacent-99849803-runtime-v2/terminal.json";
+    pub(super) const PREDECESSOR_LAUNCH_SHA: &str =
+        "40d5191afdecee2d7135ce0dc41e9f598a7d13e02e17798418c5765bb1a3bba1";
+    pub(super) const SNAPSHOT_SHA: &str =
+        "c00d70d17e5fb8262be670fdc21882fe9bc9af148d903cc369128ef863b3b844";
+    pub(super) const SNAPSHOT_BYTES: u64 = 10_045_935_618;
+    pub(super) const SNAPSHOT_NAME: &str =
+        "snapshot-99849803-H6KhKj1SsePc8xJDiAxE7RvXdXVSZVjQXBr5dpJFe6Gf.tar.zst";
+    pub(super) const SOURCE_SHA: &str =
+        "3be10335e80c86a700e0a7dfcd835b4b61bf5404e7e02cc4ca555f2ee273fc3d";
+    pub(super) const BOOTSTRAP_ACCOUNTS: &str = "H6KhKj1SsePc8xJDiAxE7RvXdXVSZVjQXBr5dpJFe6Gf";
+    pub(super) const BOOTSTRAP_BLOCK: &str = "GxHc1MDzyQayE3ssvGbp4MUpcH8DBgk5T8E96PLFYpPo";
+    pub(super) const END_ACCOUNTS: &str = "4T5G1zFhYP9dub6dQbLmhEVeaMB6y4iE5rQnpz7fYw4f";
+    pub(super) const END_BLOCK: &str = "BugHMTAJtiCmAqKSLLnGgDnfedqsLraJTW1GFDnDDMic";
+    pub(super) const WORKER_SHA: &str =
+        match option_env!("JETSTREAMER_EPOCH231_99857650_WORKER_SHA256") {
+            Some(digest) => digest,
+            None => "",
+        };
+    pub(super) const PREDECESSOR_PROOF_FIELD: &str = "predecessor_verification";
+    pub(super) const PREDECESSOR_VERIFICATION_SHA: &str =
+        "fa6c52396288b85352ac9ebe4851be076a6bcab7b80ef7352b8accbd8581909e";
+}
+
+use route::*;
 
 const SEGMENT: QualificationPlan = QualificationPlan {
     epoch: EPOCH,
@@ -51,7 +95,11 @@ struct AdjacentPlan {
     run_root: PathBuf,
     minimum_free_bytes: u64,
     predecessor_terminal: Evidence,
-    predecessor_overlap: Evidence,
+    #[cfg_attr(
+        not(feature = "epoch231-adjacent-99857650-diagnostic"),
+        serde(rename = "predecessor_overlap")
+    )]
+    predecessor_verification: Evidence,
     snapshot: Evidence,
     worker: Evidence,
     genesis: Evidence,
@@ -79,8 +127,8 @@ fn validate_plan(plan: &AdjacentPlan, args: &Invocation) -> Result<(), String> {
             plan.predecessor_terminal.sha256.as_str(),
         ),
         (
-            &plan.predecessor_overlap,
-            plan.predecessor_overlap.sha256.as_str(),
+            &plan.predecessor_verification,
+            plan.predecessor_verification.sha256.as_str(),
         ),
         (&plan.snapshot, SNAPSHOT_SHA),
         (&plan.worker, WORKER_SHA),
@@ -118,7 +166,7 @@ fn validate_admission(plan: &AdjacentPlan) -> Result<(), String> {
             && record["worker_sha256"] == WORKER_SHA
             && record["index_projection_sha256"] == INDEX_PROJECTION
             && record["predecessor_terminal"] == json!(&plan.predecessor_terminal)
-            && record["predecessor_overlap"] == json!(&plan.predecessor_overlap)
+            && record[PREDECESSOR_PROOF_FIELD] == json!(&plan.predecessor_verification)
             && record["scratch_mount_bytes"] == HOURLY_SCRATCH_BYTES
             && record["node_sha256"] == plan.node_sha256
             && record["producer_unit"] == UNIT
@@ -136,7 +184,7 @@ fn validate_admission(plan: &AdjacentPlan) -> Result<(), String> {
 
 fn predecessor_checkpoint(plan: &AdjacentPlan) -> Result<SegmentCheckpointSummary, String> {
     let terminal = json_evidence(&plan.predecessor_terminal)?;
-    let overlap = json_evidence(&plan.predecessor_overlap)?;
+    let verification = json_evidence(&plan.predecessor_verification)?;
     require(
         terminal["schema"] == "foundation-epoch231-hourly-terminal-v1"
             && terminal["epoch"] == EPOCH
@@ -147,20 +195,8 @@ fn predecessor_checkpoint(plan: &AdjacentPlan) -> Result<SegmentCheckpointSummar
             && terminal["guard_drained"] == true
             && terminal["timer"]["ActiveState"] == "inactive"
             && terminal["publication_authorized"] == false
-            && overlap["schema"] == "foundation-epoch231-99841973-private-overlap-v1"
-            && overlap["epoch"] == EPOCH
-            && overlap["successor_invocation"] == PREDECESSOR
-            && overlap["successor"] == json!(&plan.predecessor_terminal)
-            && overlap["successor_archive"] == terminal["private_output"]["archive"]
-            && overlap["first"] == 99_803_090
-            && overlap["last"] == 99_834_333
-            && overlap["positions"] == 31_244
-            && overlap["terminal_overlap_blockhash"] == THROUGH_BLOCKHASH
-            && overlap["normalized_sha256"]
-                .as_str()
-                .is_some_and(|value| sha(value).is_ok())
-            && overlap["publication_authorized"] == false,
-        "previous epoch 231 replay must have closed, drained and passed its exact private overlap",
+            && predecessor_verification_matches(plan, &terminal, &verification),
+        "previous epoch 231 replay must have closed, drained and passed its exact private verification",
     )?;
     let checkpoint: SegmentCheckpointSummary =
         serde_json::from_value(terminal["private_output"]["terminal_checkpoint"].clone())
@@ -173,6 +209,48 @@ fn predecessor_checkpoint(plan: &AdjacentPlan) -> Result<SegmentCheckpointSummar
         "previous epoch 231 checkpoint differs from the independently pinned bootstrap",
     )?;
     Ok(checkpoint)
+}
+
+#[cfg(not(feature = "epoch231-adjacent-99857650-diagnostic"))]
+fn predecessor_verification_matches(
+    plan: &AdjacentPlan,
+    terminal: &Value,
+    overlap: &Value,
+) -> bool {
+    overlap["schema"] == "foundation-epoch231-99841973-private-overlap-v1"
+        && overlap["epoch"] == EPOCH
+        && overlap["successor_invocation"] == PREDECESSOR
+        && overlap["successor"] == json!(&plan.predecessor_terminal)
+        && overlap["successor_archive"] == terminal["private_output"]["archive"]
+        && overlap["first"] == 99_803_090
+        && overlap["last"] == 99_834_333
+        && overlap["positions"] == 31_244
+        && overlap["terminal_overlap_blockhash"] == THROUGH_BLOCKHASH
+        && overlap["normalized_sha256"]
+            .as_str()
+            .is_some_and(|value| sha(value).is_ok())
+        && overlap["publication_authorized"] == false
+}
+
+#[cfg(feature = "epoch231-adjacent-99857650-diagnostic")]
+fn predecessor_verification_matches(
+    plan: &AdjacentPlan,
+    terminal: &Value,
+    verification: &Value,
+) -> bool {
+    plan.predecessor_verification.sha256 == PREDECESSOR_VERIFICATION_SHA
+        && verification["schema"]
+            == "foundation-epoch231-adjacent-private-verification-completion-v1"
+        && verification["epoch"] == EPOCH
+        && verification["producer_invocation"] == PREDECESSOR
+        && verification["terminal"] == json!(&plan.predecessor_terminal)
+        && verification["archive"] == terminal["private_output"]["archive"]
+        && verification["manifest"]["path"] == terminal["private_output"]["manifest"]["path"]
+        && verification["manifest"]["sha256"] == terminal["private_output"]["manifest"]["sha256"]
+        && verification["positions"] == 7_830
+        && verification["blocks"] == 7_300
+        && verification["verified"] == true
+        && verification["publication_authorized"] == false
 }
 
 struct AdjacentRestart {
@@ -300,9 +378,10 @@ pub(super) async fn run(
         })
         .collect::<Result<BTreeMap<_, _>, _>>()?;
     let verifier = Arc::new(SnapshotVerifier::new(checkpoints, Some(shutdown.clone())));
-    let output = plan
-        .run_root
-        .join("output/epoch-231-slots-99841974-99849803.jet");
+    let output = plan.run_root.join(format!(
+        "output/epoch-{EPOCH}-slots-{}-{END}.jet",
+        BOOTSTRAP + 1
+    ));
     let result = run_geyser_replay(
         EPOCH,
         true,
@@ -391,6 +470,64 @@ mod tests {
         ));
     }
 
+    #[cfg(feature = "epoch231-adjacent-99857650-diagnostic")]
+    #[test]
+    fn adjacent_dispatch_binds_the_verified_predecessor() {
+        let evidence = Evidence {
+            path: PathBuf::from("/sealed/input"),
+            sha256: "1".repeat(64),
+        };
+        let mut plan = AdjacentPlan {
+            schema: "jetstreamer-private-epoch231-adjacent-plan-v1".into(),
+            producer_unit: UNIT.into(),
+            node_sha256: "2".repeat(64),
+            admission: evidence.clone(),
+            run_root: PathBuf::from(ROOT),
+            minimum_free_bytes: 1,
+            predecessor_terminal: evidence.clone(),
+            predecessor_verification: Evidence {
+                path: PathBuf::from("/sealed/verification.json"),
+                sha256: PREDECESSOR_VERIFICATION_SHA.into(),
+            },
+            snapshot: evidence.clone(),
+            worker: evidence.clone(),
+            genesis: evidence.clone(),
+            index_projection: evidence.clone(),
+            hourly_source: evidence,
+        };
+        let terminal = json!({"private_output": {
+            "archive": {"path":"/archive", "sha256":"content"},
+            "manifest": {"path":"/manifest", "sha256":"contents"}
+        }});
+        let mut verification = json!({
+            "schema":"foundation-epoch231-adjacent-private-verification-completion-v1",
+            "epoch":EPOCH,
+            "producer_invocation":PREDECESSOR,
+            "terminal":plan.predecessor_terminal,
+            "archive":terminal["private_output"]["archive"],
+            "manifest":terminal["private_output"]["manifest"],
+            "positions":7_830,"blocks":7_300,"verified":true,"publication_authorized":false
+        });
+        assert!(predecessor_verification_matches(
+            &plan,
+            &terminal,
+            &verification
+        ));
+        verification["blocks"] = json!(7_299);
+        assert!(!predecessor_verification_matches(
+            &plan,
+            &terminal,
+            &verification
+        ));
+        verification["blocks"] = json!(7_300);
+        plan.predecessor_verification.sha256 = "3".repeat(64);
+        assert!(!predecessor_verification_matches(
+            &plan,
+            &terminal,
+            &verification
+        ));
+    }
+
     #[test]
     fn adjacent_dispatch_requires_exact_scope() {
         assert!(select_execution(SCOPE).is_ok());
@@ -416,6 +553,13 @@ mod tests {
             })
             .is_err()
         );
-        assert_eq!(SEGMENT.slot_count(), 7_830);
+        assert_eq!(
+            SEGMENT.slot_count(),
+            if cfg!(feature = "epoch231-adjacent-99857650-diagnostic") {
+                7_847
+            } else {
+                7_830
+            }
+        );
     }
 }
