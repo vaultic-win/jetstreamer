@@ -102,7 +102,10 @@ mod route {
     pub(super) const VERIFIED_BLOCKS: u64 = 7_400;
 }
 
-#[cfg(feature = "epoch231-adjacent-99873490-diagnostic")]
+#[cfg(all(
+    feature = "epoch231-adjacent-99873490-diagnostic",
+    not(feature = "epoch231-adjacent-99881173-diagnostic")
+))]
 mod route {
     pub(super) const BOOTSTRAP: u64 = 99_865_367;
     pub(super) const END: u64 = 99_873_490;
@@ -135,6 +138,41 @@ mod route {
         "e882318a343480abf4519a6221565887d1536e4b3d37850dfc41c6dda7167781";
     pub(super) const VERIFIED_POSITIONS: u64 = 7_717;
     pub(super) const VERIFIED_BLOCKS: u64 = 7_200;
+}
+
+#[cfg(feature = "epoch231-adjacent-99881173-diagnostic")]
+mod route {
+    pub(super) const BOOTSTRAP: u64 = 99_873_490;
+    pub(super) const END: u64 = 99_881_173;
+    pub(super) const RUN_ROOT: &str =
+        "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99881173-v1";
+    pub(super) const UNIT: &str = "horizon-qualify-checkpoint-continuation-231-99881173-v1.service";
+    pub(super) const PREDECESSOR: &str = "f254a59fc0b146eda27741823db6107e";
+    pub(super) const PREDECESSOR_TERMINAL: &str =
+        "/var/lib/jetstreamer/horizon231-adjacent-99873490-runtime-v1/terminal.json";
+    pub(super) const PREDECESSOR_LAUNCH_SHA: &str =
+        "fed14d476d82118e30499bb981ca86a341d58c66a8ed64c3031270097af4fe33";
+    pub(super) const SNAPSHOT_SHA: &str =
+        "4c64f0a5ac22627682f970f227252d6c9478f244664bcccd8cb97f466e71c04c";
+    pub(super) const SNAPSHOT_BYTES: u64 = 10_090_595_532;
+    pub(super) const SNAPSHOT_NAME: &str =
+        "snapshot-99873490-BL1WaHZQveZZBqBoVhmSQDSupEsaz6ZKNXb2vipJ18ZU.tar.zst";
+    pub(super) const SOURCE_SHA: &str =
+        "ef3cfd7f6564876c751c1b931c1895853d094f03f78abc69e593961001e93ce6";
+    pub(super) const BOOTSTRAP_ACCOUNTS: &str = "BL1WaHZQveZZBqBoVhmSQDSupEsaz6ZKNXb2vipJ18ZU";
+    pub(super) const BOOTSTRAP_BLOCK: &str = "FVh4Az97VYjvKmqSNn1iLgcug11iVCofZQWK42hMtBuK";
+    pub(super) const END_ACCOUNTS: &str = "HB5SzHYoA9XvqpFXhV8XvHJZZQ5NF8rhiaDcpqqSW5zp";
+    pub(super) const END_BLOCK: &str = "GSWJJh5E1K5jEFZ2XVrvhjeq6MJbhGtGu8yAFQ3eEp9k";
+    pub(super) const WORKER_SHA: &str =
+        match option_env!("JETSTREAMER_EPOCH231_99881173_WORKER_SHA256") {
+            Some(digest) => digest,
+            None => "",
+        };
+    pub(super) const PREDECESSOR_PROOF_FIELD: &str = "predecessor_verification";
+    pub(super) const PREDECESSOR_VERIFICATION_SHA: &str =
+        "5afb2491d3240fd27594e16db5d50873044255ce5a42a6fa53c04d5ae97a0174";
+    pub(super) const VERIFIED_POSITIONS: u64 = 8_123;
+    pub(super) const VERIFIED_BLOCKS: u64 = 7_700;
 }
 
 use route::*;
@@ -627,7 +665,9 @@ mod tests {
         );
         assert_eq!(
             SEGMENT.slot_count(),
-            if cfg!(feature = "epoch231-adjacent-99873490-diagnostic") {
+            if cfg!(feature = "epoch231-adjacent-99881173-diagnostic") {
+                7_683
+            } else if cfg!(feature = "epoch231-adjacent-99873490-diagnostic") {
                 8_123
             } else if cfg!(feature = "epoch231-adjacent-99865367-diagnostic") {
                 7_717
