@@ -32,6 +32,7 @@ struct FirstHourly {
     cap: u64,
     guard_cpu: u64,
     terminal_cpu: u64,
+    roster_schema: &'static str,
     custody_field: &'static str,
 }
 
@@ -43,6 +44,7 @@ const FIRST_HOURLY: &[FirstHourly] = &[
         preflight_sha: "bcc388845d6ff09bca487c0b4a82144d5cc09ca09edb9063184bb4959beaf356",
         first: 91_583_513, recorded: 91_584_000, last: 91_593_602, cap: 72 << 30,
         guard_cpu: 14, terminal_cpu: 15, custody_field: "source",
+        roster_schema: "foundation-epoch212-hourly-replay-roster-binding-v1",
     },
     FirstHourly {
         unit: HOURLY_212_OVERLAP_UNIT, epoch: 212, state: HOURLY_212_OVERLAP_STATE,
@@ -51,6 +53,7 @@ const FIRST_HOURLY: &[FirstHourly] = &[
         preflight_sha: "722b53e1eb8a4b9e85353db73151aa48a5950ac9ea7d934da3ab35d676daf015",
         first: 91_583_513, recorded: 91_584_000, last: 91_600_651, cap: 82 << 30,
         guard_cpu: 14, terminal_cpu: 15, custody_field: "source",
+        roster_schema: "foundation-epoch212-91600651-hourly-replay-roster-binding-v1",
     },
     FirstHourly {
         unit: HOURLY_224_UNIT, epoch: 224, state: HOURLY_224_STATE,
@@ -59,6 +62,7 @@ const FIRST_HOURLY: &[FirstHourly] = &[
         preflight_sha: "1e068a8f81e5f732d13f482889148238470af53bed6ed80efff2a7909f502b61",
         first: 96_767_523, recorded: 96_768_000, last: 96_779_826, cap: 78 << 30,
         guard_cpu: 16, terminal_cpu: 17, custody_field: "bootstrap_custody",
+        roster_schema: "foundation-epoch224-hourly-replay-roster-binding-v1",
     },
 ];
 
@@ -1222,7 +1226,7 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
                 && admission["bootstrap_custody"] == launch["bootstrap_custody"]
                 && admission["minimum_free_bytes"] == plan["minimum_free_bytes"]
                 && first_hourly_guard_matches(&claim.unit, &plan) == Some(true)
-                && roster["schema"] == format!("foundation-epoch{}-hourly-replay-roster-binding-v1", scope.epoch)
+                && roster["schema"] == scope.roster_schema
                 && roster[format!("focused_{}_quote", scope.epoch)]["preflight"] == admission["preflight"]
                 && roster["capacity"]["fits"] == true
                 && roster["capacity"]["candidate_disk_bytes"] == scope.cap + (256 << 20)
