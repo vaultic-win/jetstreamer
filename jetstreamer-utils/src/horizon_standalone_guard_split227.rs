@@ -576,7 +576,10 @@ impl Binding {
         if let Some(startup) = &self.startup {
             startup.deadline()?;
         }
-        let home_cap = if matches!(self.scope.unit.as_str(), super::EPOCH227_98148166_UNIT | super::EPOCH227_98155903_UNIT) {
+        let home_cap = if matches!(
+            self.scope.unit.as_str(),
+            super::EPOCH227_98148166_UNIT | super::EPOCH227_98155903_UNIT | super::EPOCH227_98163407_UNIT
+        ) {
             Some(EPOCH227_ADJACENT_HOME_BYTES)
         } else if self.scope.unit == super::EPOCH227_98133478_UNIT {
             Some(EPOCH227_98133478_HOME_BYTES)
@@ -1089,6 +1092,18 @@ mod tests {
         check_natural_split_budget(
             super::super::EPOCH227_98155903_UNIT,
             "qualification-227-v1625-98155903-v1",
+            EPOCH227_CHECKPOINT_SCRATCH_BYTES,
+            EPOCH227_CHECKPOINT_SCRATCH_BYTES - (64 << 20),
+            EPOCH227_ADJACENT_HOME_BYTES,
+        );
+    }
+
+    #[cfg(feature = "epoch227-split-periodic-guard")]
+    #[test]
+    fn epoch227_98163407_checkpoint_uses_the_adjacent_archive_budget() {
+        check_natural_split_budget(
+            super::super::EPOCH227_98163407_UNIT,
+            "qualification-227-v1625-98163407-v1",
             EPOCH227_CHECKPOINT_SCRATCH_BYTES,
             EPOCH227_CHECKPOINT_SCRATCH_BYTES - (64 << 20),
             EPOCH227_ADJACENT_HOME_BYTES,
