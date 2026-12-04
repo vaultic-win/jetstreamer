@@ -131,6 +131,18 @@ pub(super) const ADJACENT_99857650_231: Focused = Focused {
     ..ADJACENT_99849803_231
 };
 pub(super) const ADJACENT_99857650_231_FLAG: &str = "--adjacent231-99857650-quote";
+pub(super) const ADJACENT_99865367_231: Focused = Focused {
+    unit: "horizon-qualify-checkpoint-continuation-231-99865367-v1.service",
+    guard: "horizon-231-adjacent-99865367-protective-v1",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99865367-v1",
+    first: 99_857_651,
+    last: 99_865_367,
+    state: "/var/lib/jetstreamer/horizon231-adjacent-99865367-runtime-v1",
+    preflight_sha: "6d7977527e4368c495ab645006a52cf0d281c95185470347d17c3973d085ddd1",
+    profile_sha: "ff2a0d554907ed92931f6487919dedf9410a1677d2dd79ef7556136c338368c3",
+    ..ADJACENT_99849803_231
+};
+pub(super) const ADJACENT_99865367_231_FLAG: &str = "--adjacent231-99865367-quote";
 
 pub(super) const RETRY_EXTENSION_231_FLAG: &str = "--hourly231-99819190-retry-quote";
 pub(super) const EXTENSION_231_FLAG: &str = "--hourly231-99819190-quote";
@@ -960,7 +972,7 @@ pub(super) const CODEC_128157157_296: Focused = Focused {
     ..CODEC_128129775_296
 };
 
-pub(super) const SCOPES: [&Focused; 57] = [
+pub(super) const SCOPES: [&Focused; 58] = [
     &HOURLY_231,
     &EXTENSION_231,
     &RETRY_EXTENSION_231,
@@ -970,6 +982,7 @@ pub(super) const SCOPES: [&Focused; 57] = [
     &ADJACENT_99849803_231,
     &ADJACENT_RETRY_231,
     &ADJACENT_99857650_231,
+    &ADJACENT_99865367_231,
     &GAP_230,
     &HOURLY_230,
     &SECOND_HOURLY_230,
@@ -2140,7 +2153,7 @@ impl Focused {
     }
 
     fn is_adjacent_231(&self) -> bool {
-        [ADJACENT_99849803_231.unit, ADJACENT_RETRY_231.unit, ADJACENT_99857650_231.unit]
+        [ADJACENT_99849803_231.unit, ADJACENT_RETRY_231.unit, ADJACENT_99857650_231.unit, ADJACENT_99865367_231.unit]
             .contains(&self.unit)
     }
 
@@ -2461,15 +2474,23 @@ impl Focused {
                 let parent = binding(&assets["parent_acceptance"])?.sealed()?;
                 let verification = binding(&receipt["predecessor_verification"])?;
                 let completed = verification.sealed()?;
-                let history_verified = if self.unit == ADJACENT_99857650_231.unit {
+                let history_verified = if [ADJACENT_99857650_231.unit, ADJACENT_99865367_231.unit]
+                    .contains(&self.unit)
+                {
+                    let (expected_proof, expected_positions, expected_blocks) =
+                        if self.unit == ADJACENT_99865367_231.unit {
+                            ("c89a67cf76191ab07fd68b7a5c7930a26a697a8101c85707b01a5eee276b8748", 7_847, 7_400)
+                        } else {
+                            ("fa6c52396288b85352ac9ebe4851be076a6bcab7b80ef7352b8accbd8581909e", 7_830, 7_300)
+                        };
                     let terminal = binding(&layout["inputs"]["predecessor_terminal"])?.sealed()?;
                     completed["schema"] == "foundation-epoch231-adjacent-private-verification-completion-v1"
-                        && verification.sha256 == "fa6c52396288b85352ac9ebe4851be076a6bcab7b80ef7352b8accbd8581909e"
+                        && verification.sha256 == expected_proof
                         && layout["inputs"]["predecessor_verification"] == json!(verification)
                         && completed["epoch"] == 231
                         && completed["verified"] == true
-                        && completed["positions"] == 7_830
-                        && completed["blocks"] == 7_300
+                        && completed["positions"] == expected_positions
+                        && completed["blocks"] == expected_blocks
                         && completed["terminal"] == layout["inputs"]["predecessor_terminal"]
                         && completed["producer_invocation"] == terminal["invocation_id"]
                         && completed["archive"] == terminal["private_output"]["archive"]
@@ -2487,7 +2508,12 @@ impl Focused {
                 history_verified
                     && completed["publication_authorized"] == false
                     && profile["predecessor_verification"] == receipt["predecessor_verification"]
-                    && namespace["sealed_input_sha256"] == parent["input_preparation"]["sha256"]
+                    && if self.unit == ADJACENT_99865367_231.unit {
+                        namespace["sealed_input_sha256"] == "cb10f9810d5b5b4f9ffb07c57edefdf95050397a41a9330a7aa8f26208655833"
+                            && parent["input_preparation"] == layout["inputs"]["hourly_source"]
+                    } else {
+                        namespace["sealed_input_sha256"] == parent["input_preparation"]["sha256"]
+                    }
                     && namespace["node_sha256"] == profile["node"]["sha256"]
                     && namespace["uid"] == 1000
                     && namespace["scratch_no_swap_bytes"] == profile["scratch_tmpfs_bytes"]

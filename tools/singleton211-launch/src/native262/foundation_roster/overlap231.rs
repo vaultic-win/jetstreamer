@@ -307,6 +307,8 @@ pub(super) fn drained_sample(n: &mut Native, row: &Value) -> Result<Value> {
         Some((&ADJACENT_RETRY_231, "epoch231-adjacent-99849803-terminal-v2.service"))
     } else if unit == ADJACENT_99857650_231.unit {
         Some((&ADJACENT_99857650_231, "epoch231-adjacent-99857650-terminal-v1.service"))
+    } else if unit == ADJACENT_99865367_231.unit {
+        Some((&ADJACENT_99865367_231, "epoch231-adjacent-99865367-terminal-v1.service"))
     } else {
         None
     };

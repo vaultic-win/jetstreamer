@@ -450,8 +450,18 @@ const ADJACENT_99857650_231: Hourly231 = Hourly231 {
     ..ADJACENT_99849803_231
 };
 
+const ADJACENT_99865367_231: Hourly231 = Hourly231 {
+    unit: "horizon-qualify-checkpoint-continuation-231-99865367-v1.service",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99865367-v1",
+    state: "/var/lib/jetstreamer/horizon231-adjacent-99865367-runtime-v1",
+    profile_sha: "ff2a0d554907ed92931f6487919dedf9410a1677d2dd79ef7556136c338368c3",
+    preflight_sha: "6d7977527e4368c495ab645006a52cf0d281c95185470347d17c3973d085ddd1",
+    last_slot: 99_865_367,
+    ..ADJACENT_99849803_231
+};
+
 fn hourly231_scope(unit: &str) -> Option<&'static Hourly231> {
-    [&HOURLY_231, &EXTENSION_231, &RETRY_EXTENSION_231, &FOLLOWING_231, &HOURLY_99834333_231, &HOURLY_99841973_231, &ADJACENT_99849803_231, &ADJACENT_RETRY_231, &ADJACENT_99857650_231]
+    [&HOURLY_231, &EXTENSION_231, &RETRY_EXTENSION_231, &FOLLOWING_231, &HOURLY_99834333_231, &HOURLY_99841973_231, &ADJACENT_99849803_231, &ADJACENT_RETRY_231, &ADJACENT_99857650_231, &ADJACENT_99865367_231]
         .into_iter()
         .find(|scope| scope.unit == unit)
 }
@@ -518,6 +528,13 @@ const SCOPES: &[Scope] = &[
         unit: ADJACENT_99857650_231.unit,
         attempt: "adjacent-99857650-v1",
         state: "horizon231-adjacent-99857650-runtime-v1",
+        kind: "epoch231-private-hourly-checkpoint",
+    },
+    Scope {
+        epoch: 231,
+        unit: ADJACENT_99865367_231.unit,
+        attempt: "adjacent-99865367-v1",
+        state: "horizon231-adjacent-99865367-runtime-v1",
         kind: "epoch231-private-hourly-checkpoint",
     },
     Scope {
@@ -989,6 +1006,7 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
         let mut expected_plan = profile["node_plan_inputs"].clone();
         let adjacent_start = match hourly.unit {
             unit if unit == ADJACENT_99857650_231.unit => Some(99_849_804),
+            unit if unit == ADJACENT_99865367_231.unit => Some(99_857_651),
             unit if [ADJACENT_99849803_231.unit, ADJACENT_RETRY_231.unit].contains(&unit) => Some(99_841_974),
             _ => None,
         };
