@@ -145,7 +145,8 @@ def start(cap, kit, producer, guard, template, inputs, fit, remote_inventory, de
 
 
 def activate_guarded(kit, epoch, state, tokens, producer_unit, guard_unit, guard, template, launch,
-                     props, prestart, argv, *, on_held=None, before_release=None, guard_cpuset=None):
+                     props, prestart, argv, *, on_held=None, before_release=None, guard_cpuset=None,
+                     active_sample=None, active_timeout=105):
     ops, runner, startup = kit.ops, kit.replay, kit.startup
     receipts = state / 'guard-receipts'
     timer_unit = guard_unit.replace('.service', '.timer')
@@ -222,10 +223,11 @@ def activate_guarded(kit, epoch, state, tokens, producer_unit, guard_unit, guard
             if sample['producer']['active'] == 'active':
                 assert sample['producer']['pid'] == pid and sample['worker_observation_error'] is None
                 assert sample['root_physical_observation_error'] is None
-                return row, pid, reference
+                if active_sample is None or active_sample(sample):
+                    return row, pid, reference
         return None
 
-    row, pid, active_guard = startup.until(running, 105)
+    row, pid, active_guard = startup.until(running, active_timeout)
     assert startup.until(runner.timer_ready, 10)[0]['InvocationID'] == clock['InvocationID']
     unit = dict(unit=producer_unit, invocation_id=iid, main_pid=pid, active_state=row['ActiveState'], sub_state=row['SubState'],
                 load_state=row['LoadState'], result=row['Result'], restarts=0)
