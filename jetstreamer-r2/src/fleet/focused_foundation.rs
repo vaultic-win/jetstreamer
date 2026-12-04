@@ -14,6 +14,8 @@ struct Scope {
 
 const HOURLY_212_UNIT: &str = "horizon-qualify-212-hourly-91593602-v1.service";
 const HOURLY_212_STATE: &str = "horizon212-hourly-91593602-runtime-v1";
+const HOURLY_212_OVERLAP_UNIT: &str = "horizon-qualify-212-hourly-91600651-v1.service";
+const HOURLY_212_OVERLAP_STATE: &str = "horizon212-hourly-91600651-runtime-v1";
 const HOURLY_224_UNIT: &str = "horizon-qualify-224-hourly-96779826-v1.service";
 const HOURLY_224_STATE: &str = "horizon224-hourly-96779826-runtime-v1";
 
@@ -40,6 +42,14 @@ const FIRST_HOURLY: &[FirstHourly] = &[
         profile_sha: "cfaa978e86faf4e5b2336a559246e38768e556fa553b1d4e9e70e17008609b56",
         preflight_sha: "bcc388845d6ff09bca487c0b4a82144d5cc09ca09edb9063184bb4959beaf356",
         first: 91_583_513, recorded: 91_584_000, last: 91_593_602, cap: 72 << 30,
+        guard_cpu: 14, terminal_cpu: 15, custody_field: "source",
+    },
+    FirstHourly {
+        unit: HOURLY_212_OVERLAP_UNIT, epoch: 212, state: HOURLY_212_OVERLAP_STATE,
+        root: "/home/ubuntu/.jetstreamer-private/qualification-212-hourly-91600651-v1",
+        profile_sha: "4fb8c47a3dbba5ca57a95d65e8d27041416db95d6e53c6daaf651d98493df71c",
+        preflight_sha: "722b53e1eb8a4b9e85353db73151aa48a5950ac9ea7d934da3ab35d676daf015",
+        first: 91_583_513, recorded: 91_584_000, last: 91_600_651, cap: 82 << 30,
         guard_cpu: 14, terminal_cpu: 15, custody_field: "source",
     },
     FirstHourly {
@@ -568,6 +578,13 @@ const SCOPES: &[Scope] = &[
         attempt: "hourly-212-91593602-v1",
         state: HOURLY_212_STATE,
         kind: "epoch212-private-first-hourly-checkpoint",
+    },
+    Scope {
+        epoch: 212,
+        unit: HOURLY_212_OVERLAP_UNIT,
+        attempt: "hourly-212-91600651-v1",
+        state: HOURLY_212_OVERLAP_STATE,
+        kind: "epoch212-private-retained-hourly-overlap",
     },
     Scope {
         epoch: 224,

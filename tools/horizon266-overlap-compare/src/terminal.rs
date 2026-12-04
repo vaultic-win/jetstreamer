@@ -530,12 +530,26 @@ fn native_events(launch: &Launch) -> Result<Vec<Value>> {
 }
 
 fn producer_events(unit: &str, invocation: &str, bootstrap: u64, last: u64) -> Result<Vec<Value>> {
+    producer_events_with_intermediate(unit, invocation, bootstrap, None, last)
+}
+
+fn producer_events_with_intermediate(
+    unit: &str,
+    invocation: &str,
+    bootstrap: u64,
+    intermediate: Option<u64>,
+    last: u64,
+) -> Result<Vec<Value>> {
+    let slots = intermediate.map_or_else(
+        || format!("{bootstrap}|{last}"),
+        |slot| format!("{bootstrap}|{slot}|{last}"),
+    );
     // UID 1000 may log to the user's journal. Keep both exact source matches.
     journal_rows(&[
-        "--lines=5",
+        if intermediate.is_some() { "--lines=6" } else { "--lines=5" },
         "--output-fields=MESSAGE,_SYSTEMD_INVOCATION_ID,_SYSTEMD_UNIT,_SYSTEMD_CGROUP,_PID,_UID,_EXE,_BOOT_ID",
         &format!(
-            "--grep=historical checkpoint slot=({bootstrap}|{last}) |snapshot verification complete|published verified historical segment evidence ",
+            "--grep=historical checkpoint slot=({slots}) |snapshot verification complete|published verified historical segment evidence ",
         ),
         &format!("_SYSTEMD_UNIT={unit}"),
         &format!("_SYSTEMD_INVOCATION_ID={invocation}"),
@@ -813,6 +827,10 @@ fn persist_package(staging: tempfile::TempDir, destination: &Path, parent: &Path
 pub(super) fn monitor_hourly212_91593602(launch_sha: &str) -> Result<Value> {
     hourly::monitor(&hourly::EPOCH212, launch_sha)
 }
+pub(super) fn monitor_hourly212_91600651(launch_sha: &str) -> Result<Value> {
+    hourly::monitor(&hourly::EPOCH212_OVERLAP, launch_sha)
+}
+
 pub(super) fn monitor_hourly224_96779826(launch_sha: &str) -> Result<Value> {
     hourly::monitor(&hourly::EPOCH224, launch_sha)
 }

@@ -21,6 +21,7 @@ pub(super) struct Hourly {
     last: u64,
     bootstrap_accounts: &'static str,
     bootstrap_block: &'static str,
+    intermediate: Option<(u64, &'static str)>,
     terminal_accounts: &'static str,
     terminal_block: &'static str,
     revision: &'static str,
@@ -52,6 +53,7 @@ pub(super) const EPOCH212: Hourly = Hourly {
     last: 91_593_602,
     bootstrap_accounts: "548ThATYndZ7kSzuEgkRx9eVd4MD4hbLgU9ydtjZbbKV",
     bootstrap_block: "CYucBrvCbrXDUztH94De58FiRCDKXLgBV3kDPNKKXVpM",
+    intermediate: None,
     terminal_accounts: "F7fkXZognMMDL73R5Ai92eqc7yMZCSRnyxwUbWc3feS1",
     terminal_block: "6bsMXbDc6Vzs55PFwaGiTW777WhiPtVJ5ATHuND5Y2Dy",
     revision: "86c26f843276581509c3434acc2efbf4202c44e0",
@@ -65,6 +67,29 @@ pub(super) const EPOCH212: Hourly = Hourly {
     archive: "output/epoch-212-through-91593602.jet",
     custody_field: "source",
     cap: 72 << 30,
+};
+
+pub(super) const EPOCH212_OVERLAP: Hourly = Hourly {
+    state: "/var/lib/jetstreamer/horizon212-hourly-91600651-runtime-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-212-hourly-91600651-v1",
+    unit: "horizon-qualify-212-hourly-91600651-v1.service",
+    guard: "horizon-212-hourly-91600651-protective-v1.service",
+    timer: "horizon-212-hourly-91600651-protective-v1.timer",
+    profile_sha: "4fb8c47a3dbba5ca57a95d65e8d27041416db95d6e53c6daaf651d98493df71c",
+    preflight_sha: "722b53e1eb8a4b9e85353db73151aa48a5950ac9ea7d934da3ab35d676daf015",
+    last: 91_600_651,
+    intermediate: Some((91_593_602, concat!(
+        "historical checkpoint slot=91593602 bank_hash=H2pqVNCRJLCKEisjxyz99WUWPJ1WMC6yTQfGku6ySmGb ",
+        "accounts_hash=F7fkXZognMMDL73R5Ai92eqc7yMZCSRnyxwUbWc3feS1 last_blockhash=6bsMXbDc6Vzs55PFwaGiTW777WhiPtVJ5ATHuND5Y2Dy ",
+        "capitalization=501828526723145470 transactions=23957996855 tick_height=5861990592 ",
+        "complete=true writes=179 next_write_version=91908809210",
+    ))),
+    terminal_accounts: "5jtFmoqzNwBqzVjdJ7G9MvKCtmSZ96RGqVmDKDCXYgeJ",
+    terminal_block: "3B2e232VAmBqeXCzyk3Q7oWMs1oCbP7SkBYCcYdjXbiV",
+    kind: "epoch212-private-retained-hourly-overlap",
+    archive: "output/epoch-212-through-91600651.jet",
+    cap: 82 << 30,
+    ..EPOCH212
 };
 
 pub(super) const EPOCH224: Hourly = Hourly {
@@ -83,6 +108,7 @@ pub(super) const EPOCH224: Hourly = Hourly {
     last: 96_779_826,
     bootstrap_accounts: "3SdyhqCuei4esVf8imz8A2rPB1z83sAK3KHbtKefJDS7",
     bootstrap_block: "GQt4KimbvHnCHhz8qm98dJo91BwNeBakuKCEHYpRvXNM",
+    intermediate: None,
     terminal_accounts: "7PjK3mYMxgozyjXtZvBj3MUn2ESZCk7h7x5tsLqaDJTi",
     terminal_block: "4kVAenVS19VDtuwBNtv5mkmnEVCXwZV2WiEC6zq2UqKK",
     revision: "7de8a55b54d3e11058b82f9483bb405d143b455c",
@@ -227,14 +253,14 @@ fn check_native_events(
     manifest_path: &Path,
 ) -> Result<()> {
     ensure!(
-        rows.len() == 4,
-        "expected four hourly replay checkpoint and archive markers"
+        rows.len() == 4 + usize::from(scope.intermediate.is_some()),
+        "unexpected count of hourly replay checkpoint and archive markers"
     );
     let pid = producer.pid.to_string();
     let group = format!("/system.slice/{}", scope.unit);
     let mut previous = state_timestamp(captured, "ExecMainStartTimestampMonotonic")?;
     let exit = state_timestamp(captured, "ExecMainExitTimestampMonotonic")?;
-    let markers = [
+    let mut markers = vec![
         (
             "jetstreamer_node::historical_replay",
             checkpoint_message(&manifest.bootstrap),
@@ -255,6 +281,9 @@ fn check_native_events(
             ),
         ),
     ];
+    if let Some((_, expected)) = scope.intermediate {
+        markers.insert(1, ("jetstreamer_node::historical_replay", expected.to_owned()));
+    }
     for (row, (module, message)) in rows.iter().zip(markers) {
         let stamp = timestamp(row)?;
         let (prefix, body) = string(row, "MESSAGE")?
@@ -297,7 +326,13 @@ fn output(
     let manifest_bytes = read_small(&manifest_file, manifest_id)?;
     let manifest: HistoricalSegmentManifest = serde_json::from_slice(&manifest_bytes)?;
     authorize_manifest(scope, &manifest)?;
-    let events = producer_events(scope.unit, producer.invocation, scope.bootstrap, scope.last)?;
+    let events = producer_events_with_intermediate(
+        scope.unit,
+        producer.invocation,
+        scope.bootstrap,
+        scope.intermediate.map(|(slot, _)| slot),
+        scope.last,
+    )?;
     check_native_events(
         scope,
         &events,

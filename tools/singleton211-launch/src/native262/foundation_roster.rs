@@ -31,7 +31,8 @@ mod replay260;
 mod replay263;
 mod replay296;
 use focused::{
-    FIRST_HOURLY, HOURLY_212, HOURLY_212_FLAG, HOURLY_224, HOURLY_224_FLAG,
+    FIRST_HOURLY, HOURLY_212, HOURLY_212_FLAG, HOURLY_212_OVERLAP, HOURLY_212_OVERLAP_FLAG,
+    HOURLY_224, HOURLY_224_FLAG,
     BRIDGE_115002263, EXTENSION_115008107, EXTENSION_115013869, EXTENSION_115021104, EXTENSION_115028054, EXTENSION_115034707, EXTENSION_115040225, EXTENSION_115046201, EXTENSION_115052244, EXTENSION_115057217, EXTENSION_115063169, ADJACENT_115069270, ADJACENT_115069270_GUARD, ADJACENT_115069270_EXCLUSIVE,
     ADJACENT_230, EXTENSION_231, EXTENSION_231_FLAG, RETRY_EXTENSION_231, RETRY_EXTENSION_231_FLAG, FOLLOWING_231, FOLLOWING_231_FLAG, HOURLY_99834333_231, HOURLY_99834333_231_FLAG, HOURLY_99841973_231, HOURLY_99841973_231_FLAG, ADJACENT_99849803_231, ADJACENT_99849803_231_FLAG, ADJACENT_RETRY_231, ADJACENT_RETRY_231_FLAG, ADJACENT_99857650_231, ADJACENT_99857650_231_FLAG, ADJACENT_99865367_231, ADJACENT_99865367_231_FLAG, ADJACENT_99873490_231, ADJACENT_99873490_231_FLAG, ADJACENT_99881173_231, ADJACENT_99881173_231_FLAG, FEATURE_296, CODEC_WINDOW_296, CODEC_WINDOW_296_FLAG, ADJACENT_CODEC_296, ADJACENT_CODEC_296_FLAG, NEXT_CODEC_296, NEXT_CODEC_296_FLAG, CODEC_128129775_296, CODEC_128129775_296_FLAG, CODEC_128136138_296, CODEC_128136138_296_FLAG, CODEC_128143444_296, CODEC_128143444_296_FLAG, CODEC_128157157_296, CODEC_128157157_296_FLAG, CODEC_128164853_296, CODEC_128164853_296_FLAG, CODEC_128179866_296, CODEC_128179866_296_FLAG, FIRST_7871_230, FOLLOWING_REPLAY_230, FOLLOWING_REPLAY_230_EXCLUSIVE, FOLLOWING_99532078_230, FOLLOWING_99532078_230_FLAG, FOLLOWING_99540161_230, FOLLOWING_99540161_230_FLAG, FOLLOWING_99547701_230, FOLLOWING_99547701_230_FLAG, FOLLOWING_99556007_230, FOLLOWING_99556007_230_FLAG, FOLLOWING_WINDOW_266, FOLLOWING_WINDOW_266_RETRY, GAP_230, HOURLY_230, HOURLY_231, HOURLY_231_ALL_CPUS, HOURLY_231_EXCLUSIVE, HOURLY_231_FLAG, LOADER_296, NEXT_V1627_230, OVERLAP_266,
     NEXT_HOURLY_266, NEXT_HOURLY_266_EXCLUSIVE, OVERLAP_266_EXCLUSIVE, PREDECESSOR_266, RESTORE_258, RESTORE_260, RETRY_NEXT_V1627_230, SCOPES, SECOND_HOURLY_230,
@@ -2870,10 +2871,12 @@ fn measure(
     let hourly_231 = matches!(&quote, Some(Quote::Focused(scope, _)) if scope.is_hourly_231());
     let mut live_replays = BTreeMap::new();
     let mut hourly_controls = BTreeMap::new();
+    let mut monitored_epochs = BTreeSet::new();
     for scope in FIRST_HOURLY {
         if before.contains(scope.terminal_unit) {
             ensure!(scope.replay.epoch != epoch, "first-hourly terminal watcher placement is occupied");
-            hourly_controls.insert(scope.replay.epoch, focused::first_hourly_live_control(n, scope)?);
+            ensure!(monitored_epochs.insert(scope.replay.epoch), "duplicate hourly terminal watchers");
+            hourly_controls.insert(scope.terminal_unit, focused::first_hourly_live_control(n, scope)?);
         }
     }
     if before.contains(suffix226::UNIT) {
@@ -3300,7 +3303,7 @@ fn measure(
         );
     }
     for scope in FIRST_HOURLY {
-        if hourly_controls.contains_key(&scope.replay.epoch) {
+        if hourly_controls.contains_key(scope.terminal_unit) {
             ensure!(expected.insert(scope.terminal_unit.to_owned()),
                 "first-hourly terminal watcher booked twice");
         }
@@ -3642,7 +3645,7 @@ fn measure(
     };
     let mut recorded = BTreeMap::new();
     for scope in FIRST_HOURLY {
-        if let Some(control) = hourly_controls.get(&scope.replay.epoch) {
+        if let Some(control) = hourly_controls.get(scope.terminal_unit) {
             let group = units::parse_cpu_list(scope.terminal_cores)?;
             replay296::verify_cpu_group(&scope.terminal_cpu.to_string(), &group)?;
             ensure!(exclusive.is_disjoint(&group),
@@ -4246,7 +4249,10 @@ fn measure(
     let delivery_263_disk = active_deliveries.get(&263).map_or(0, |_| delivery263::RECEIPTS);
     let delivery_271_disk = active_deliveries.get(&271).map_or(0, |_| delivery271::RECEIPTS);
     let terminal_disk = FIRST_HOURLY.iter()
-        .filter(|scope| hourly_controls.contains_key(&scope.replay.epoch) && !live_replays.contains_key(&scope.replay.epoch))
+        .filter(|scope| {
+            hourly_controls.contains_key(scope.terminal_unit)
+                && !live_replays.get(&scope.replay.epoch).is_some_and(|replay| replay.unit == scope.replay.unit)
+        })
         .try_fold(0, |total, scope| capacity::add(total, scope.replay.receipt_disk))?;
     let replay_disk = live_replays.values().try_fold(terminal_disk, |total, replay| {
         capacity::add(total, replay.receipt_disk)
@@ -4478,7 +4484,10 @@ fn measure(
         capacity::add(
             (live_replays.len() as u64) << 30,
             FIRST_HOURLY.iter()
-                .filter(|scope| live_replays.contains_key(&scope.replay.epoch) && !hourly_controls.contains_key(&scope.replay.epoch))
+                .filter(|scope| {
+                    live_replays.get(&scope.replay.epoch).is_some_and(|replay| replay.unit == scope.replay.unit)
+                        && !hourly_controls.contains_key(scope.terminal_unit)
+                })
                 .map(|scope| scope.replay.control_memory()).sum::<u64>()
                 + u64::from(live_replays.contains_key(&230)) * CONTROLLER_MEMORY
                 + live_replays.get(&231).and_then(|replay| focused::by_unit(replay.unit))
@@ -5688,7 +5697,7 @@ pub fn run() -> Result<()> {
                         | "--delivery258-retained-recovery-quote"
                         | "--replay296-quote"
                         | replay296::CODEC_QUOTE
-                        | HOURLY_212_FLAG | HOURLY_224_FLAG
+                        | HOURLY_212_FLAG | HOURLY_212_OVERLAP_FLAG | HOURLY_224_FLAG
                         | "--focused230-quote"
                         | HOURLY_231_FLAG | EXTENSION_231_FLAG | RETRY_EXTENSION_231_FLAG | FOLLOWING_231_FLAG | HOURLY_99834333_231_FLAG | HOURLY_99841973_231_FLAG | ADJACENT_99849803_231_FLAG | ADJACENT_RETRY_231_FLAG | ADJACENT_99857650_231_FLAG | ADJACENT_99865367_231_FLAG | ADJACENT_99873490_231_FLAG | ADJACENT_99881173_231_FLAG
                         | "--hourly230-quote"
@@ -6182,7 +6191,7 @@ pub fn run() -> Result<()> {
             if matches!(
                 flag.to_str(),
                 Some(
-                    HOURLY_212_FLAG | HOURLY_224_FLAG
+                    HOURLY_212_FLAG | HOURLY_212_OVERLAP_FLAG | HOURLY_224_FLAG
                         | "--focused230-quote"
                         | HOURLY_231_FLAG | EXTENSION_231_FLAG | RETRY_EXTENSION_231_FLAG | FOLLOWING_231_FLAG | HOURLY_99834333_231_FLAG | HOURLY_99841973_231_FLAG | ADJACENT_99849803_231_FLAG | ADJACENT_RETRY_231_FLAG | ADJACENT_99857650_231_FLAG | ADJACENT_99865367_231_FLAG | ADJACENT_99873490_231_FLAG | ADJACENT_99881173_231_FLAG
                         | "--hourly230-quote"
@@ -6231,6 +6240,7 @@ pub fn run() -> Result<()> {
         {
             let spec = match flag.to_str() {
                 Some(HOURLY_212_FLAG) => &HOURLY_212,
+                Some(HOURLY_212_OVERLAP_FLAG) => &HOURLY_212_OVERLAP,
                 Some(HOURLY_224_FLAG) => &HOURLY_224,
                 Some("--focused230-quote") => &GAP_230,
                 Some(HOURLY_231_FLAG) => &HOURLY_231,

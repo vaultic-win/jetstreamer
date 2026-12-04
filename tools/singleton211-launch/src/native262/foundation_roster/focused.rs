@@ -36,6 +36,18 @@ pub(super) const HOURLY_212: Focused = Focused {
     preflight_sha: "bcc388845d6ff09bca487c0b4a82144d5cc09ca09edb9063184bb4959beaf356",
     profile_sha: "cfaa978e86faf4e5b2336a559246e38768e556fa553b1d4e9e70e17008609b56",
 };
+pub(super) const HOURLY_212_OVERLAP: Focused = Focused {
+    unit: "horizon-qualify-212-hourly-91600651-v1.service",
+    guard: "horizon-212-hourly-91600651-protective-v1",
+    scratch_cap: 82 << 30,
+    root: "/home/ubuntu/.jetstreamer-private/qualification-212-hourly-91600651-v1",
+    last: 91_600_651,
+    kind: "epoch212-private-retained-hourly-overlap",
+    state: "/var/lib/jetstreamer/horizon212-hourly-91600651-runtime-v1",
+    preflight_sha: "722b53e1eb8a4b9e85353db73151aa48a5950ac9ea7d934da3ab35d676daf015",
+    profile_sha: "4fb8c47a3dbba5ca57a95d65e8d27041416db95d6e53c6daaf651d98493df71c",
+    ..HOURLY_212
+};
 pub(super) const HOURLY_224: Focused = Focused {
     epoch: 224,
     unit: "horizon-qualify-224-hourly-96779826-v1.service",
@@ -55,6 +67,7 @@ pub(super) const HOURLY_224: Focused = Focused {
 };
 
 pub(super) const HOURLY_212_FLAG: &str = "--hourly212-91593602-quote";
+pub(super) const HOURLY_212_OVERLAP_FLAG: &str = "--hourly212-91600651-quote";
 pub(super) const HOURLY_224_FLAG: &str = "--hourly224-96779826-quote";
 
 pub(super) struct FirstHourly {
@@ -78,6 +91,13 @@ pub(super) static FIRST_HOURLY: &[FirstHourly] = &[
         terminal_unit: "epoch212-hourly-91593602-terminal-v1.service",
         roster_schema: "foundation-epoch212-hourly-replay-roster-binding-v1",
         monitor_command: "monitor-hourly212-91593602-terminal", custody_field: "source",
+    },
+    FirstHourly {
+        replay: &HOURLY_212_OVERLAP, all_cpus: "14-15,40-47", exclusive: "14-15,40-47,78-79,104-111",
+        guard_cpu: 14, terminal_cpu: 15, terminal_cores: "15,79", first_recorded: 91_584_000,
+        terminal_unit: "epoch212-hourly-91600651-terminal-v1.service",
+        roster_schema: "foundation-epoch212-91600651-hourly-replay-roster-binding-v1",
+        monitor_command: "monitor-hourly212-91600651-terminal", custody_field: "source",
     },
     FirstHourly {
         replay: &HOURLY_224, all_cpus: "16-17,56-63", exclusive: "16-17,56-63,80-81,120-127",
@@ -1190,6 +1210,7 @@ pub(super) const CODEC_128179866_296: Focused = Focused {
 
 pub(super) const SCOPES: &[&Focused] = &[
     &HOURLY_212,
+    &HOURLY_212_OVERLAP,
     &HOURLY_224,
     &HOURLY_231,
     &EXTENSION_231,
@@ -1495,6 +1516,42 @@ pub(super) fn first_hourly_live_control(n: &mut Native, hourly: &FirstHourly) ->
         &owner, hourly.terminal_unit, text(&owner, "InvocationID")?, hourly.replay.control_memory(),
     )?;
     Ok((owner, memory, ticks))
+}
+
+fn verify_epoch212_overlap_predecessor(receipt: &Value, profile: &Value) -> Result<bool> {
+    let prior = Bound::new(
+        "/var/lib/jetstreamer/horizon212-hourly-91593602-runtime-v1/terminal.json",
+        "a516e0171c710c4de1bf7f5720fcdb68618e8c48e295f04d69452d953ed1b01f",
+    );
+    let drain = Bound::new(
+        "/var/lib/jetstreamer/horizon212-hourly-91593602-runtime-v1/verification-run-v1/drain.json",
+        "c2ed2efdf1b29c87959b52c56644a8837eb11e1ef2bab33638c7e40aef9cff61",
+    );
+    let source = binding(&receipt["successor_source"])?;
+    let token = binding(&receipt["token_access"])?.sealed()?;
+    let terminal = prior.sealed()?;
+    let closed = drain.sealed()?;
+    let verified = binding(&closed["completion"])?.sealed()?;
+    Ok(receipt["predecessor_terminal"] == json!(prior)
+        && receipt["predecessor_terminal"] == profile["predecessor_terminal"]
+        && receipt["predecessor_verification_drain"] == json!(drain)
+        && receipt["predecessor_verification_drain"] == profile["predecessor_verification_drain"]
+        && receipt["successor_source"] == profile["successor_source"]
+        && source.sha256 == "616e7a6630484029ebad1d7b0fd8daefda9f590c91fa7b97ac84c1b8996e40d9"
+        && token["same_hook_reached_projected_token"] == true
+        && token["worker_execution"] == false
+        && closed["terminal"] == json!(prior)
+        && closed["physically_drained"] == true
+        && terminal["state"] == "checkpoint-verified"
+        && terminal["last_slot"] == 91_593_602
+        && terminal["producer_drained"] == true
+        && terminal["guard_drained"] == true
+        && verified["terminal"] == json!(prior)
+        && verified["full_poh_verified"] == true
+        && verified["publication_authorized"] == false
+        && verified["positions"] == 9_603
+        && verified["blocks"] == 8_274
+        && verified["archive"] == terminal["private_output"]["archive"])
 }
 
 pub(super) fn first_hourly_drained(n: &mut Native, hourly: &FirstHourly, row: &Value) -> Result<Bound> {
@@ -3035,7 +3092,10 @@ impl Focused {
         let receipt = reference.sealed()?;
         let profile_ref = self.profile();
         let profile = profile_ref.sealed()?;
-        let proven_inputs = if self.unit == HOURLY_212.unit {
+        let proven_inputs = if self.unit == HOURLY_212_OVERLAP.unit {
+            self.hourly_212_preflight(&receipt, &profile)?
+                && verify_epoch212_overlap_predecessor(&receipt, &profile)?
+        } else if self.unit == HOURLY_212.unit {
             self.hourly_212_preflight(&receipt, &profile)?
         } else if self.unit == HOURLY_224.unit {
             self.hourly_224_preflight(&receipt, &profile)?
