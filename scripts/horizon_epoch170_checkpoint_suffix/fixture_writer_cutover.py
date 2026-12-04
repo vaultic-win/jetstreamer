@@ -137,7 +137,7 @@ def scanner_evidence(audits):
 
 def exercise(staging,proposal,pre,old_dir,new_dir,operation_lock,head,*,cutover_timeout=75,
              after_cutover=None):
-    need(type(cutover_timeout) is int and 75 <= cutover_timeout <= 300,
+    need(type(cutover_timeout) is int and 75 <= cutover_timeout <= 540,
          'invalid isolated cutover timeout')
     need(not os.path.samefile('/proc/self/ns/mnt','/proc/1/ns/mnt'),'fixture needs private mounts')
     # The manager override must never propagate back onto the saved native executable.

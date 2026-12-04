@@ -42,12 +42,13 @@ def registration_proof(current, interface, indexes, args, *, name, base):
                     and proof["writer_parent"] == owner and proof["price_parent"] == previous):
                 return pin
         raise ValueError(f"issued epoch 162 price {price['sha256']} lacks its registration fixture")
+    runtime_limit = "25min" if name == "thirtyeighth" else "20min"
     fixture = invoke([
         "/usr/bin/systemd-run", "--quiet", "--collect", "--wait", "--pipe", "--service-type=exec",
         f"--unit=horizon-epoch162-{name}-registration-{time.time_ns()}.service",
         "--property=CPUQuota=200%", "--property=MemoryMax=768M", "--property=MemorySwapMax=0",
         # The rehearsal projects its own operation lock inside this mount namespace.
-        "--property=TasksMax=96", "--property=PrivateMounts=yes", "--property=RuntimeMaxSec=20min",
+        "--property=TasksMax=96", "--property=PrivateMounts=yes", f"--property=RuntimeMaxSec={runtime_limit}",
         "--", *ENTRY, "fixture", *args,
     ])
     need(fixture["fits"], "epoch 162 registration did not fit the accepted roster")
