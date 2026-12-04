@@ -7,32 +7,48 @@ use crate::{
 use jetstreamer_node::segment_manifest::{HistoricalSegmentManifest, SegmentCheckpointSummary};
 use std::{env, path::PathBuf};
 
-const SNAPSHOT_SHA: &str = if super::ADJACENT_98155903 {
+const SNAPSHOT_SHA: &str = if super::ADJACENT_98163407 {
+    "cb8dda20931e98cca67ee1a75478733da9ae9827e8ad10346a73e6d36e70632c"
+} else if super::ADJACENT_98155903 {
     "59df055710eda49e6a9f2da5471c7afcf0be57e611d6c3a871dc06a875eb38c8"
 } else {
     "5a1bcd9387ee96d4bc82abde90eb154966446ddf6f0961cf681fe2d3e5571e8c"
 };
-const PREDECESSOR_WORKER_SHA: &str = if super::ADJACENT_98155903 {
+const PREDECESSOR_WORKER_SHA: &str = if super::ADJACENT_98163407 {
+    "9b09ee7973d3d85c3056f8a9b37db5c8b7d8ab8636766cdd99716d5913334910"
+} else if super::ADJACENT_98155903 {
     "fbc2cbcf9bcce8bdba5c0714ee6cb076707c61696237547ceb7e08ad285255c5"
 } else {
     "ed6365d9fe1f010dc681b71b76e531f05e1d4d15318adcfa127e564ab6dde719"
 };
-const PREDECESSOR_MANIFEST: &str = if super::ADJACENT_98155903 {
+const PREDECESSOR_MANIFEST: &str = if super::ADJACENT_98163407 {
+    "/var/lib/jetstreamer/horizon227-checkpoint-98163407-runtime-inputs-v1/predecessor-segment.json"
+} else if super::ADJACENT_98155903 {
     "/var/lib/jetstreamer/horizon227-checkpoint-98155903-runtime-inputs-v1/predecessor-segment.json"
 } else {
     "/var/lib/jetstreamer/horizon227-checkpoint-98148166-runtime-inputs-v1/predecessor-segment.json"
 };
-const PREDECESSOR_ACCOUNTS: &str = if super::ADJACENT_98155903 {
+const PREDECESSOR_ACCOUNTS: &str = if super::ADJACENT_98163407 {
+    "DpzMP8bCaUC4SshjszgXMKDRry76GNbrEwd3vVoYBv5D"
+} else if super::ADJACENT_98155903 {
     "EeYVqCcspTsunPFJ2MbfH5RhNkdL8Vu3sPtMCMLt53MH"
 } else {
     "5YZx69PzFfGUv6CsiXTsVThvWCUUFvoP39hVXyqGTbQH"
 };
-const PREDECESSOR_BLOCK: &str = if super::ADJACENT_98155903 {
+const PREDECESSOR_BLOCK: &str = if super::ADJACENT_98163407 {
+    "CxG5PttMyQBJHUMsPDuqAFPZMDt8i7g7EHtHFZ1StrEQ"
+} else if super::ADJACENT_98155903 {
     "8QQPKgUTmoeFHspPQCMH81K7bnS17enPH8bzs9oqA1vV"
 } else {
     "7bvf5y6jqGRc2XPpUA2CjcLjuZpw9TzzByxoZTh3Ghdi"
 };
-const PREDECESSOR_FIRST: u64 = if super::ADJACENT_98155903 { 98_140_846 } else { 98_064_000 };
+const PREDECESSOR_FIRST: u64 = if super::ADJACENT_98163407 {
+    98_148_167
+} else if super::ADJACENT_98155903 {
+    98_140_846
+} else {
+    98_064_000
+};
 
 pub(super) fn predecessor_checkpoint() -> Result<SegmentCheckpointSummary, String> {
     let evidence = Evidence {
