@@ -810,7 +810,21 @@ pub(super) const CODEC_WINDOW_296: Focused = Focused {
     profile_sha: "a7158391a21404063ab226430eaddd45a8e8cb0f6b7ee1305fe1e4d8e3ac1b64",
 };
 
-pub(super) const SCOPES: [&Focused; 47] = [
+pub(super) const ADJACENT_CODEC_296_FLAG: &str = "--codec-window296-128115710-quote";
+pub(super) const ADJACENT_CODEC_296: Focused = Focused {
+    unit: "horizon-qualify-296-codec-window-128115710-v1.service",
+    guard: "horizon-296-codec-window-128115710-protective-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-296-codec-window-128115710-v1",
+    first: 128_109_411,
+    last: 128_115_710,
+    preflight_schema: "foundation-epoch296-128115710-adjacent-preflight-v1",
+    state: "/var/lib/jetstreamer/horizon296-codec-window-128115710-v1",
+    preflight_sha: "ab035917edcd8e4e11fde1d7ebca3e87cd15f211dd87e0bea5b44d20f74a333a",
+    profile_sha: "7801d15ae68faf5fb15ec4b2d12e352f19e0ece972a5c5996cbfd405ecb6913b",
+    ..CODEC_WINDOW_296
+};
+
+pub(super) const SCOPES: [&Focused; 48] = [
     &HOURLY_231,
     &EXTENSION_231,
     &RETRY_EXTENSION_231,
@@ -858,6 +872,7 @@ pub(super) const SCOPES: [&Focused; 47] = [
     &TRACE_296,
     &FEATURE_296,
     &CODEC_WINDOW_296,
+    &ADJACENT_CODEC_296,
 ];
 
 pub(super) fn codec_window_296_drained_sample(n: &mut Native, row: &Value) -> Result<Value> {
@@ -1880,6 +1895,10 @@ pub(super) fn predecessor_266_drained(n: &mut Native, row: &Value) -> Result<Opt
 }
 
 impl Focused {
+    pub(super) fn is_codec_window_296(&self) -> bool {
+        [CODEC_WINDOW_296.unit, ADJACENT_CODEC_296.unit].contains(&self.unit)
+    }
+
     pub(super) fn is_window_266(&self) -> bool {
         [WINDOW_266.unit, SUCCESSOR_WINDOW_266.unit].contains(&self.unit)
             || self.is_following_window_266()
