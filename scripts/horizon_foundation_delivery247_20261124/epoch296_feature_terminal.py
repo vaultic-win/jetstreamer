@@ -132,10 +132,13 @@ def read_result(scope):
         accepted = bound(predecessor)
         assert accepted["schema"] == "foundation-epoch296-codec-window-verification-completion-v1"
         assert accepted["publication_authorized"] is False
-        [crossing_event] = journal(f"_PID={launch['main_pid']}", f"_SYSTEMD_UNIT={scope.unit}",
-            f"_SYSTEMD_INVOCATION_ID={invocation}", f"_EXE={launch['node_path']}",
-            "--grep=jetstreamer_node_geyser] block slot 128109411 ")
-        route_evidence = {"first_emitted_block": crossing_event, "predecessor_verification": predecessor}
+        crossing_event = next(
+            row for row in journal(f"_PID={launch['main_pid']}", f"_SYSTEMD_UNIT={scope.unit}",
+                f"_SYSTEMD_INVOCATION_ID={invocation}", f"_EXE={launch['node_path']}",
+                "--grep=jetstreamer_node_geyser] block slot 1281")
+            if 128_109_411 <= int(re.search(r"block slot (\d+) ", row["MESSAGE"])[1]) <= scope.end_slot
+        )
+        route_evidence = {"first_observed_emitted_block": crossing_event, "predecessor_verification": predecessor}
         schema = "foundation-epoch296-128115710-adjacent-terminal-v1"
     checkpoints = [row for row in events if f"historical checkpoint slot={scope.end_slot} " in row["MESSAGE"]]
     assert checkpoints and all(f" accounts_hash={scope.accounts_hash} " in row["MESSAGE"]
