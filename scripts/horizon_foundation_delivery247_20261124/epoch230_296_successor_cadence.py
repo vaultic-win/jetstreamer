@@ -162,6 +162,7 @@ def render_cycle(raw):
         (opening, opening + "import epoch230_296_successor_cadence as successors230296\n"
          "successors230296.install_meter(diagnostic296_meter)\n"
          "successors230296.install_status(focused_foundation_status, diagnostic296_meter)\n"
+         "import seven_status\n"
          "import epoch230_99547701_closed_status as closed230FollowingWindow\n"
          "closed230FollowingWindow.install(seven_status)\n"),
         (anchor, anchor + """    successor_windows_release = successors230296.checked_release()
