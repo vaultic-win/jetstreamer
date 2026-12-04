@@ -5881,8 +5881,8 @@ pub fn run() -> Result<()> {
             let route = checkpoint_227_route.context("missing epoch 227 checkpoint route")?;
             checkpoint227::inputs(route, &checkpoint_227_profile.context("missing epoch 227 checkpoint profile")?)
                 .and_then(|inputs| {
-                    if route.unit == checkpoint227::CHECKPOINT_98155903.unit {
-                        checkpoint227::require_disjoint_predecessor(&mut native, &binding(&inputs["predecessor_full_poh"])?)?;
+                    if [checkpoint227::CHECKPOINT_98155903.unit, checkpoint227::CHECKPOINT_98163407.unit].contains(&route.unit) {
+                        checkpoint227::require_disjoint_predecessor(&mut native, route, &binding(&inputs["predecessor_full_poh"])?)?;
                     } else if route.unit == checkpoint227::CHECKPOINT_98148166.unit {
                         verification227::next::require_completed(&verification227::next::CHECKPOINT_98140845_VERIFICATION,
                             &mut native, &binding(&inputs["predecessor_full_poh"])?)?;
