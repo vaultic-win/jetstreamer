@@ -538,6 +538,9 @@ fn main() -> Result<()> {
         [command, terminal] if command == "compare-227-98133478-retained-overlap" => {
             checkpoint227_overlap::compare_98133478(terminal)?
         }
+        [command, terminal] if command == "compare-227-98140845-retained-overlap" => {
+            checkpoint227_overlap::compare_98140845(terminal)?
+        }
         [command, digest] if command == "compare-229-signed-retained-overlap" => {
             epoch229_signed_overlap::compare(digest)?
         }
