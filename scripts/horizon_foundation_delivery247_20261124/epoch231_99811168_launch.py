@@ -122,6 +122,10 @@ ADJACENT_PRESTART = {
     "path": str(BASE / "horizon231-adjacent-99849803-runtime-v1/adjacent-prestart-qualification.json"),
     "sha256": "3e1542dcf630f203253d1c0bb2e46a574cb457dcb445def34fc4b8066eeb4309",
 }
+ADJACENT_DRAIN_ROSTER = {
+    "path": str(BASE / "horizon296-adjacent-drain-roster-build-v2/qualification.json"),
+    "sha256": "a64fffa69e35d5e255f8f56671c70e2decb591f2a8abe8b224bbdfc6046c1155",
+}
 ADJACENT = HourlyRoute(
     replace(RETRY.scope,
             state=BASE / "horizon231-adjacent-99849803-runtime-v1",
@@ -515,7 +519,14 @@ if __name__ == "__main__":
     with kit.partition.take():
         last = kit.ops.bound(route.scope.profile)["last_slot"]
         remote = inventory(kit, epoch=231, unit=f"foundation-231-hourly-{last}-inventory-v1")
-        roster_image = kit.ops.checked_image(installed["roster"])
+        roster = installed["roster"]
+        if route.adjacent:
+            qualification = kit.ops.bound(ADJACENT_DRAIN_ROSTER)
+            assert qualification["schema"] == "foundation-epoch296-adjacent-drain-roster-qualification-v1"
+            assert qualification["pid1_success_cursor"]
+            assert qualification["admission_issued"] is qualification["publication_authorized"] is False
+            roster = qualification["image"]
+        roster_image = kit.ops.checked_image(roster)
         quote_dir = BASE / f"horizon262-foundation-roster-231-{last}-admission-{time.time_ns()}"
         before = running_owners()
         # The native tool owns the cadence lock during measurement.
