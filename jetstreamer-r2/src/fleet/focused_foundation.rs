@@ -378,6 +378,12 @@ const FOLLOWING_99547701_230_PROFILE_SHA: &str =
     "5dc2f2943b126055a20552238c7c436d82521cef089a218eb662759068a16ad2";
 const FOLLOWING_99547701_230_PREFLIGHT_SHA: &str =
     "db8fd6d1531e829ab7d64d3d0497d9873d4c568c324b140d34e2ec5e026f9e31";
+const FOLLOWING_99556007_230_UNIT: &str = "horizon-qualify-230-following-99556007-v1.service";
+const FOLLOWING_99556007_230_STATE: &str = "horizon230-following-99556007-runtime-v1";
+const FOLLOWING_99556007_230_PROFILE_SHA: &str =
+    "bf18700890a394602a31bf7c77ca6a7a7de3601085906192355267f2a8ae712a";
+const FOLLOWING_99556007_230_PREFLIGHT_SHA: &str =
+    "37a6096f018cd538e250e82bc2340196b17fb44fa91ff0cd5e328ed09be83200";
 
 struct Hourly231 {
     unit: &'static str,
@@ -606,6 +612,13 @@ const SCOPES: &[Scope] = &[
         attempt: "following-99547701-v1",
         state: FOLLOWING_99547701_230_STATE,
         kind: "epoch230-private-following-99547701-window",
+    },
+    Scope {
+        epoch: 230,
+        unit: FOLLOWING_99556007_230_UNIT,
+        attempt: "following-99556007-v1",
+        state: FOLLOWING_99556007_230_STATE,
+        kind: "epoch230-private-following-99556007-window",
     },
     Scope {
         epoch: 230,
@@ -1139,11 +1152,14 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
             "epoch 230 successor continuation bindings differ"
         );
     }
-    if [FOLLOWING_230_UNIT, FOLLOWING_99532078_230_UNIT, FOLLOWING_99540161_230_UNIT, FOLLOWING_99547701_230_UNIT]
+    if [FOLLOWING_230_UNIT, FOLLOWING_99532078_230_UNIT, FOLLOWING_99540161_230_UNIT, FOLLOWING_99547701_230_UNIT, FOLLOWING_99556007_230_UNIT]
         .contains(&claim.unit.as_str())
     {
         let (directory, profile_sha, preflight_sha, bounds) =
-            if claim.unit == FOLLOWING_99547701_230_UNIT {
+            if claim.unit == FOLLOWING_99556007_230_UNIT {
+                (FOLLOWING_99556007_230_STATE, FOLLOWING_99556007_230_PROFILE_SHA,
+                 FOLLOWING_99556007_230_PREFLIGHT_SHA, [99_556_008, 99_563_895])
+            } else if claim.unit == FOLLOWING_99547701_230_UNIT {
                 (FOLLOWING_99547701_230_STATE, FOLLOWING_99547701_230_PROFILE_SHA,
                  FOLLOWING_99547701_230_PREFLIGHT_SHA, [99_547_702, 99_556_007])
             } else if claim.unit == FOLLOWING_99540161_230_UNIT {
