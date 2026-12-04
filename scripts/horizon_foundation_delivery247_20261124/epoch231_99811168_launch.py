@@ -144,11 +144,38 @@ ADJACENT = HourlyRoute(
 )
 
 
-def adjacent_inputs(ops, profile, preflight):
+ADJACENT_RETRY_PRESTART = {
+    "path": str(BASE / "horizon231-adjacent-99849803-runtime-v2/adjacent-prestart-qualification.json"),
+    "sha256": "b0ba9b9bc3db37ee15a5d5b923409fcd60b1e770df68f7f3729d902a719f8bc2",
+}
+ADJACENT_RETRY = replace(
+    ADJACENT,
+    scope=replace(ADJACENT.scope,
+        state=BASE / "horizon231-adjacent-99849803-runtime-v2",
+        unit="horizon-qualify-checkpoint-continuation-231-99849803-v2.service",
+        guard="horizon-231-adjacent-99849803-protective-v2.service",
+        profile_sha="53f4e4fde6e34981c4f969ec144918c427992f6dd30ce98bff9c023d906ef0ba",
+        preflight_sha="45a7a928aab174d242296685447a049ae5ae56c97ad154760d42008edb24f5e1"),
+    root=Path("/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99849803-v2"),
+    flag="--adjacent231-99849803-retry-quote",
+    watcher="epoch231-adjacent-99849803-terminal-v2.service",
+    terminal={"path": str(BASE / "horizon231-99849803-terminal-build-v2/output/horizon266-overlap-compare"),
+              "sha256": "9fac4f3ecf1490373250537808332bdf52b293d56a8ae9b74ccf952d68847dfd"},
+    terminal_acceptance={"path": str(BASE / "horizon231-adjacent-99849803-runtime-v2/terminal-qualification.json"),
+                         "sha256": "c17ca1b8f6b5c0f220efd499b51f704b187b96f602bb608c0e03107f949fb5fb"},
+    terminal_command="monitor-adjacent231-99849803-retry-terminal",
+)
+
+
+def adjacent_prestart(route):
+    return ADJACENT_RETRY_PRESTART if route is ADJACENT_RETRY else ADJACENT_PRESTART
+
+
+def adjacent_inputs(ops, profile, preflight, route):
     inputs = profile["node_plan_inputs"]
     layout = ops.bound(preflight["layout"])
     fixture = ops.bound(preflight["namespace"])
-    prestart = ops.bound(ADJACENT_PRESTART)
+    prestart = ops.bound(adjacent_prestart(route))
     assert prestart["layout"] == preflight["layout"] and prestart["token_hook"] == HOOK
     assert prestart["previous_terminal"] == inputs["predecessor_terminal"]
     assert prestart["previous_overlap"] == inputs["predecessor_overlap"]
@@ -156,7 +183,7 @@ def adjacent_inputs(ops, profile, preflight):
     assert prestart["pid1_success_cursor"] and prestart["read_only_namespace"]["uid"] == 1000
     assert prestart["read_only_namespace"]["terminal_readonly"] and prestart["read_only_namespace"]["overlap_readonly"]
     tokens = Path(prestart["token_root"])
-    assert tokens == ADJACENT.scope.state / "tokens"
+    assert tokens == route.scope.state / "tokens"
     assert tokens.resolve() == tokens and tokens.stat().st_uid == 0
     assert {leaf.name for leaf in tokens.iterdir()} == {"qualification"}
     verification = ops.bound(preflight["predecessor_verification"])
@@ -205,7 +232,7 @@ def deploy_plan(ops, route, profile, quote, resources, remote):
         adjacent_evidence = {}
         if route.adjacent:
             adjacent_evidence = {name: inputs[name] for name in ("predecessor_terminal", "predecessor_overlap")}
-            adjacent_evidence["adjacent_prestart_qualification"] = ADJACENT_PRESTART
+            adjacent_evidence["adjacent_prestart_qualification"] = adjacent_prestart(route)
         fit = ops.funds.put(temporary / "admission.json", {
             **adjacent_evidence,
             "schema": ("jetstreamer-epoch231-adjacent-admission-v1" if route.adjacent else
@@ -279,7 +306,7 @@ def launch(kit, quote, remote, route=FIRST):
     assert not any((state / leaf).exists() for leaf in ("cadence-registration.json", "guard-plan.json"))
     root_members = {"ledger", "scratch"}
     if route.adjacent:
-        adjacent_layout, adjacent_bindings = adjacent_inputs(ops, profile, preflight)
+        adjacent_layout, adjacent_bindings = adjacent_inputs(ops, profile, preflight, route)
     elif route.precreated_layout:
         fixture = ops.bound(preflight["namespace"])
         assert fixture["effective_uid"] == 1000 and fixture["scratch_write_read_unlink_passed"]
@@ -457,7 +484,7 @@ def running_owners():
 
 
 if __name__ == "__main__":
-    routes = {"--run": FIRST, "--run-extension": TAIL, "--run-retry": RETRY, "--run-adjacent-99849803": ADJACENT}
+    routes = {"--run": FIRST, "--run-extension": TAIL, "--run-retry": RETRY, "--run-adjacent-99849803": ADJACENT, "--run-adjacent-99849803-retry": ADJACENT_RETRY}
     assert __debug__ and os.geteuid() == 0 and len(sys.argv) == 2
     if sys.argv[1] == "--run-following":
         import epoch231_99826585_cadence as following
@@ -476,9 +503,20 @@ if __name__ == "__main__":
     for source in (Path(__file__), Path(current_fit.__code__.co_filename), Path(activate_guarded.__code__.co_filename)):
         assert source.read_bytes() == git("show", f"origin/account-updates:{SOURCE / source.name}")
     if route.adjacent:
-        import epoch231_296_adjacent_cadence
-        installed = epoch231_296_adjacent_cadence.checked_release()
-        assert installed["preflights"]["adjacent-99849803-v1"] == route.scope.preflight
+        if route is ADJACENT_RETRY:
+            import epoch231_adjacent_retry_cadence
+            installed = epoch231_adjacent_retry_cadence.checked_release()
+            assert installed["preflight"] == route.scope.preflight
+            assert_hourly_drained(kit.ops, ADJACENT)
+            failed = kit.ops.bound({
+                "path": str(ADJACENT.scope.state / "terminal.json"),
+                "sha256": "703076ebcafef9faf9dbdc0b416e399ab70d2ebbfc666742e9fb8af014ed5bbe",
+            })
+            assert failed["failure"] and failed["guard_drained"]
+        else:
+            import epoch231_296_adjacent_cadence
+            installed = epoch231_296_adjacent_cadence.checked_release()
+            assert installed["preflights"]["adjacent-99849803-v1"] == route.scope.preflight
         import epoch231_99841973_cadence as predecessor
         assert_hourly_drained(kit.ops, through_99841973_route(predecessor))
         assert kit.ops.props("foundation-231-99841973-private-overlap-v1.service",
@@ -520,7 +558,7 @@ if __name__ == "__main__":
         last = kit.ops.bound(route.scope.profile)["last_slot"]
         remote = inventory(kit, epoch=231, unit=f"foundation-231-hourly-{last}-inventory-v1")
         roster = installed["roster"]
-        if route.adjacent:
+        if route is ADJACENT:
             qualification = kit.ops.bound(ADJACENT_DRAIN_ROSTER)
             assert qualification["schema"] == "foundation-epoch296-adjacent-drain-roster-qualification-v1"
             assert qualification["pid1_success_cursor"]
