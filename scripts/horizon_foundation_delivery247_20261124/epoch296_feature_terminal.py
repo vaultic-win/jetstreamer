@@ -82,6 +82,14 @@ ADJACENT_128143444 = Scope(
     "epoch296-private-codec-window-qualification",
     128_143_444, "AXLsu2ZeS19BTcYnpo6GHmXzJZ56bJtkUgjS46TGgTF5", None,
 )
+
+ADJACENT_128157157 = Scope(
+    Path("/var/lib/jetstreamer/horizon296-codec-window-128157157-v1"),
+    "horizon-qualify-296-codec-window-128157157-v1.service",
+    "horizon-296-codec-window-128157157-protective-v1.service",
+    "epoch296-private-codec-window-qualification",
+    128_157_157, "GqYXkPe1DMx5UZC8YzvqNjC1vEHAW8eUBvfdHqHrHwQp", None,
+)
 WORKER_SHA = "f548675bc4d9a35f21c54c6acfeb67f9ea3c5d8cce76cf1b6abb9d6d92357523"
 SUCCESS = "7ad2d189f7e94e70a38c781354912448"
 SERVICE_FIELDS = ["Id", "InvocationID", "ActiveState", "MainPID", "ControlPID", "Job",
@@ -180,6 +188,11 @@ def read_result(scope):
                 "78668657ad7387733d1e3f1b8939c97fcd5f832be962d2f37d985bee201a0b8a",
                 "foundation-epoch296-adjacent-private-verification-completion-v1",
             ),
+            ADJACENT_128157157: (
+                128_143_445, "fa86c90da48b6b4d9a439f28ba8fc53f93c3e24b6cfe65908d0f331bbec3577d",
+                "d0917a775cb7e45600a64a907f144576a06c1a5abb1d74208aa4c9bf8defb8f1",
+                "foundation-epoch296-adjacent-private-verification-completion-v1",
+            ),
         }[scope]
         assert launch["profile"]["sha256"] == profile_hash
         predecessor = profile["predecessor_verification"]
@@ -258,7 +271,8 @@ if __name__ == "__main__":
               "--adjacent-128122396": NEXT_ADJACENT,
               "--adjacent-128129775": ADJACENT_128129775,
               "--adjacent-128136138": ADJACENT_128136138,
-              "--adjacent-128143444": ADJACENT_128143444}
+              "--adjacent-128143444": ADJACENT_128143444,
+              "--adjacent-128157157": ADJACENT_128157157}
     scope = routes.get(args[0], FEATURE) if args else FEATURE
     if scope is not FEATURE:
         args = args[1:]

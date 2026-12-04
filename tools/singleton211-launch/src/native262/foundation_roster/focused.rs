@@ -946,7 +946,21 @@ pub(super) const CODEC_128143444_296: Focused = Focused {
     ..CODEC_128129775_296
 };
 
-pub(super) const SCOPES: [&Focused; 56] = [
+pub(super) const CODEC_128157157_296_FLAG: &str = "--codec-window296-128157157-quote";
+pub(super) const CODEC_128157157_296: Focused = Focused {
+    unit: "horizon-qualify-296-codec-window-128157157-v1.service",
+    guard: "horizon-296-codec-window-128157157-protective-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-296-codec-window-128157157-v1",
+    first: 128_143_445,
+    last: 128_157_157,
+    preflight_schema: "foundation-epoch296-128157157-preflight-v1",
+    state: "/var/lib/jetstreamer/horizon296-codec-window-128157157-v1",
+    preflight_sha: "7a05dd96051849bad6957f421766ddd610e2adf227b0f8e7e13b745abd6b0788",
+    profile_sha: "fa86c90da48b6b4d9a439f28ba8fc53f93c3e24b6cfe65908d0f331bbec3577d",
+    ..CODEC_128129775_296
+};
+
+pub(super) const SCOPES: [&Focused; 57] = [
     &HOURLY_231,
     &EXTENSION_231,
     &RETRY_EXTENSION_231,
@@ -1003,6 +1017,7 @@ pub(super) const SCOPES: [&Focused; 56] = [
     &CODEC_128129775_296,
     &CODEC_128136138_296,
     &CODEC_128143444_296,
+    &CODEC_128157157_296,
 ];
 
 pub(super) fn codec_window_296_drained_sample(n: &mut Native, row: &Value) -> Result<Value> {
@@ -1031,6 +1046,10 @@ pub(super) fn codec_window_296_drained_sample(n: &mut Native, row: &Value) -> Re
         unit if unit == CODEC_128143444_296.unit => (
             &CODEC_128143444_296,
             "foundation-epoch296-128143444-adjacent-terminal-v1",
+        ),
+        unit if unit == CODEC_128157157_296.unit => (
+            &CODEC_128157157_296,
+            "foundation-epoch296-128157157-adjacent-terminal-v1",
         ),
         _ => anyhow::bail!("unexpected Foundation epoch 296 codec producer"),
     };
@@ -2099,7 +2118,7 @@ impl Focused {
 
     pub(super) fn is_codec_window_296(&self) -> bool {
         [CODEC_WINDOW_296.unit, ADJACENT_CODEC_296.unit, NEXT_CODEC_296.unit, CODEC_128129775_296.unit,
-            CODEC_128136138_296.unit, CODEC_128143444_296.unit].contains(&self.unit)
+            CODEC_128136138_296.unit, CODEC_128143444_296.unit, CODEC_128157157_296.unit].contains(&self.unit)
     }
 
     pub(super) fn is_window_266(&self) -> bool {
