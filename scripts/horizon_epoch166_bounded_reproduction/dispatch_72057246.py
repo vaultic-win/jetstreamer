@@ -12,10 +12,12 @@ import time
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("checkout", nargs="?", type=Path)
-parser.add_argument("--after-72057246", action="store_true")
+checkpoints = parser.add_mutually_exclusive_group()
+checkpoints.add_argument("--after-72057246", action="store_true")
+checkpoints.add_argument("--after-72064215", action="store_true")
 parser.add_argument("--wait-for", action="append", default=[], metavar="HORIZON_SERVICE")
 args = parser.parse_args()
-default_checkout = (Path(__file__).resolve().parents[2] if args.after_72057246 else
+default_checkout = (Path(__file__).resolve().parents[2] if args.after_72057246 or args.after_72064215 else
                     Path("/home/sol/.jetstreamer-private/anza-epoch200-singleton-source.hHE1OdJf/source"))
 repo = (args.checkout or default_checkout).resolve(strict=True)
 source = repo / "scripts/horizon_epoch166_bounded_reproduction"
@@ -26,7 +28,11 @@ import next166_enrollment as enrollment
 
 need(all(re.fullmatch(r"horizon-[A-Za-z0-9_.@-]+\.service", unit) for unit in args.wait_for),
      "priority dependency must name an exact Horizon service")
-if args.after_72057246:
+if args.after_72064215:
+    scope = enrollment.AFTER_72064215
+    priors = tuple(args.wait_for)
+    build = "horizon-control-stage-signed-successor-20261204-v1.service"
+elif args.after_72057246:
     scope = enrollment.AFTER_72057246
     priors = tuple(args.wait_for)
     build = "horizon-control-166-72064215-restore-and-stage-20261204-v1.service"
@@ -41,7 +47,7 @@ else:
 seal = scope.state / scope.owner_tools / "deployment-seal-receipt.json"
 python = [sys.executable, "-IB"]
 lock = "/run/horizon-epoch171-to136-g1.operation.lock"
-deadline = time.monotonic() + 5400
+deadline = time.monotonic() + (21600 if args.after_72064215 else 5400)
 # The native roster, proposal and private cutover each have their own timeout.
 QUALIFICATION_SECONDS = 1080
 
@@ -173,6 +179,20 @@ while True:
         print(outcome.stderr, file=sys.stderr, end="", flush=True)
         outcome.check_returncode()
     time.sleep(3)
-wait_for(lambda: time_before_observation() > 345, "no live epoch 166 guarded release window")
-result = execute([*python, str(source / "start_capture.py"), *flags], timeout=650)
-need("grant" in result and len(result["iid"]) == 32, "epoch 166 launch exited without a grant")
+for attempt in range(2):
+    wait_for(lambda: time_before_observation() > 345, "no live epoch 166 guarded release window")
+    launch_fleet = capture.latest_fleet()
+    outcome = subprocess.run([*python, str(source / "start_capture.py"), *flags],
+                             capture_output=True, text=True, timeout=650)
+    print(outcome.stdout, end="", flush=True)
+    print(outcome.stderr, end="", file=sys.stderr, flush=True)
+    if outcome.returncode == 0:
+        result = json.loads(outcome.stdout.strip().splitlines()[-1])
+        need("grant" in result and len(result["iid"]) == 32, "epoch 166 launch exited without a grant")
+        break
+    prestart = scope.state / "PRESTART_QUOTE.json"
+    if (attempt == 0 and not prestart.exists() and outcome.stderr.rstrip().endswith(
+            "ValueError: epoch 166 release reached the observation cutoff before prestart")):
+        wait_for(lambda: capture.latest_fleet() != launch_fleet, "no accepted fleet after the release cutoff")
+    else:
+        outcome.check_returncode()

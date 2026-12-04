@@ -26,17 +26,19 @@ routes.add_argument("--after-72036831", action="store_true")
 routes.add_argument("--after-72043593", action="store_true")
 routes.add_argument("--after-72050466", action="store_true")
 routes.add_argument("--after-72057246", action="store_true")
+routes.add_argument("--after-72064215", action="store_true")
 parser.add_argument("--owner-seal-sha256")
 args = parser.parse_args()
 released = args.released_retry
 exact_owner = any((args.after_72029823, args.after_72036831, args.after_72043593,
-                   args.after_72050466, args.after_72057246))
+                   args.after_72050466, args.after_72057246, args.after_72064215))
 successor = args.next_checkpoint or args.following_checkpoint or args.verified_checkpoint or args.after_72022913 or exact_owner
 assert args.owner_seal_sha256 is None or exact_owner
 if successor:
-    from next166_enrollment import (AFTER_72029823, AFTER_72036831, AFTER_72043593, AFTER_72050466, AFTER_72057246,
+    from next166_enrollment import (AFTER_72029823, AFTER_72036831, AFTER_72043593, AFTER_72050466, AFTER_72057246, AFTER_72064215,
                                     AFTER_VERIFIED, FIRST, FOLLOWING, VERIFIED, operator)
-    scope = (AFTER_72057246 if args.after_72057246 else
+    scope = (AFTER_72064215 if args.after_72064215 else
+             AFTER_72057246 if args.after_72057246 else
              AFTER_72050466 if args.after_72050466 else
              AFTER_72043593 if args.after_72043593 else
              AFTER_72036831 if args.after_72036831 else
@@ -60,7 +62,8 @@ with Path("/run/horizon-epoch171-to136-g1.operation.lock").open("rb") as lock:
     provider, writer = enrolled_pair()
     timer=fleet["sole_next_timer"]
     due=cmd("/usr/bin/systemctl","show",timer,"-pNextElapseUSecRealtime","--value").strip()
-    assert int(cmd("/usr/bin/date","-d",due,"+%s"))-time.time()>345
+    seconds = int(cmd("/usr/bin/date", "-d", due, "+%s")) - time.time() if due not in ("", "n/a", "0") else 0
+    cap.need(seconds > 345, "epoch 166 release reached the observation cutoff before prestart")
     if successor:
         sealed = cap.selected(provider, scope.member)
         route = SimpleNamespace(**runpy.run_path(sealed["path"]))

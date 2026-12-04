@@ -151,6 +151,7 @@ def main():
     routes.add_argument("--after-72043593", action="store_true")
     routes.add_argument("--after-72050466", action="store_true")
     routes.add_argument("--after-72057246", action="store_true")
+    routes.add_argument("--after-72064215", action="store_true")
     parser.add_argument("--owner-seal-sha256")
     commands = parser.add_subparsers(dest="mode", required=True)
     commands.add_parser("qualify")
@@ -161,7 +162,8 @@ def main():
     need(os.geteuid() == 0 and __debug__, "use the bound checkpoint operator")
     os.umask(0o077)
     revision = source_revision()
-    scope = (next166.AFTER_72057246 if args.after_72057246 else
+    scope = (next166.AFTER_72064215 if args.after_72064215 else
+             next166.AFTER_72057246 if args.after_72057246 else
              next166.AFTER_72050466 if args.after_72050466 else
              next166.AFTER_72043593 if args.after_72043593 else
              next166.AFTER_72036831 if args.after_72036831 else
