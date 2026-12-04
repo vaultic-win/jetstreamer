@@ -82,22 +82,29 @@ def native_limits():
 
 def cpu_headroom(whole, *, candidate_unit=UNIT, candidate_micros=1_000_000, candidate_live=False):
     now = datetime.now(timezone.utc)
-    path = f"/var/log/sysstat/sa{now:%d}"
-    since = max(now - timedelta(hours=1), now.replace(hour=0, minute=0, second=0, microsecond=0))
-    raw = subprocess.check_output(
-        ["/usr/bin/sadf", "-j", path, "--", "-u", "-s", since.strftime("%H:%M:%S")], timeout=10)
-    host, = json.loads(raw)["sysstat"]["hosts"]
-    cpus = host["number-of-cpus"]
+    since = now - timedelta(hours=1)
+    cpus = len(os.sched_getaffinity(0))
     samples = []
-    for row in host["statistics"]:
-        when = row["timestamp"]
-        stamp = datetime.fromisoformat(when["date"] + "T" + when["time"]).replace(tzinfo=timezone.utc)
-        if when["utc"] == 1 and since <= stamp <= now:
-            item, = row["cpu-load"]
-            need(item["cpu"] == "all" and 0 <= item["idle"] <= 100, "different host CPU observation")
-            samples.append((stamp, item["idle"]))
+    sources = []
+    for day in sorted({since.date(), now.date()}):
+        path = Path(f"/var/log/sysstat/sa{day:%d}")
+        if not path.is_file():
+            continue
+        start = since if day == since.date() else now.replace(hour=0, minute=0, second=0, microsecond=0)
+        raw = subprocess.check_output(
+            ["/usr/bin/sadf", "-j", str(path), "--", "-u", "-s", start.strftime("%H:%M:%S")], timeout=10)
+        host, = json.loads(raw)["sysstat"]["hosts"]
+        need(host["number-of-cpus"] == cpus, "different host CPU archive")
+        for row in host["statistics"]:
+            when = row["timestamp"]
+            stamp = datetime.fromisoformat(when["date"] + "T" + when["time"]).replace(tzinfo=timezone.utc)
+            if when["utc"] == 1 and stamp.date() == day and since <= stamp <= now:
+                item, = row["cpu-load"]
+                need(item["cpu"] == "all" and 0 <= item["idle"] <= 100, "different host CPU observation")
+                samples.append((stamp, item["idle"]))
+        sources.append(str(path))
     need(samples and now - max(stamp for stamp, _ in samples) < timedelta(minutes=15)
-         and cpus == len(os.sched_getaffinity(0)) == 64
+         and cpus == 64
          and (SCOPE / "cpuset.cpus.effective").read_text().strip() == f"0-{cpus - 1}"
          and (SCOPE / "cpu.max").read_text().split()[0] == "max", "stale or capped host CPU envelope")
     caps = native_limits()
@@ -116,7 +123,7 @@ def cpu_headroom(whole, *, candidate_unit=UNIT, candidate_micros=1_000_000, cand
     checksum = whole["closed_167_suballocations"]["checksum_read"]["cpu_micros_per_second"]
     need(checksum == 250_000, "different protected source-verification CPU allowance")
     prepared["audit_and_checksum"] = 500_000 + checksum
-    return dict(source=path, samples=[(stamp.isoformat(), idle) for stamp, idle in samples],
+    return dict(source=sources[-1], sources=sources, samples=[(stamp.isoformat(), idle) for stamp, idle in samples],
                 logical_cpus=cpus, worst_busy_micros=math.ceil((100-min(idle for _, idle in samples))*cpus*10_000),
                 guarded_and_prepared_micros=sum(prepared.values()) + sum(cap for _, cap in caps.values()),
                 native_caps=caps, prepared=prepared, candidate_micros=0 if candidate_live else candidate_micros)
