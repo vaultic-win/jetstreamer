@@ -2939,7 +2939,7 @@ fn measure(
     for spec in SCOPES {
         if before.contains(spec.unit) {
             let closed_266_custody = spec.epoch == 266
-                && holding266::WINDOW_115046201
+                && (holding266::WINDOW_115046201 || holding266::WINDOW_115052244)
                 && matches!(&quote, Some(Quote::Holding266(_)));
             ensure!(
                 quote.is_some()
