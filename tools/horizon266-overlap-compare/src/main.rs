@@ -9,6 +9,7 @@ mod checkpoint227_overlap;
 mod epoch169_overlap;
 mod epoch229_signed_overlap;
 mod epoch288_overlap;
+mod epoch296_codec_overlap;
 mod normalized {
     include!(concat!(env!("OUT_DIR"), "/normalized.rs"));
 }
@@ -545,7 +546,9 @@ fn main() -> Result<()> {
         [command, terminal, boundary] if command == "compare-229-98970796-third-repair-overlap" => {
             epoch229_signed_overlap::compare_current_repair(terminal, boundary)?
         }
-        [command, terminal, boundary] if command == "compare-229-98970796-fourth-repair-overlap" => {
+        [command, terminal, boundary]
+            if command == "compare-229-98970796-fourth-repair-overlap" =>
+        {
             epoch229_signed_overlap::compare_fourth_repair(terminal, boundary)?
         }
         [command, terminal] if command == "compare-229-98978468-retained-overlap" => {
@@ -633,32 +636,92 @@ fn main() -> Result<()> {
         }
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command, digest, destination]
-            if matches!(command.as_str(), "capture-271-streaming-exit" | "capture-271-tail-exit" | "capture-271-tail-retry-exit" | "capture-271-tail-codec-exit") =>
+            if matches!(
+                command.as_str(),
+                "capture-271-streaming-exit"
+                    | "capture-271-tail-exit"
+                    | "capture-271-tail-retry-exit"
+                    | "capture-271-tail-codec-exit"
+            ) =>
         {
             terminal::capture_271_exit(digest, Path::new(destination), command)?
         }
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command, digest]
-            if matches!(command.as_str(), "finish-271-streaming" | "finish-271-tail" | "finish-271-tail-retry" | "finish-271-tail-codec") =>
+            if matches!(
+                command.as_str(),
+                "finish-271-streaming"
+                    | "finish-271-tail"
+                    | "finish-271-tail-retry"
+                    | "finish-271-tail-codec"
+            ) =>
         {
             terminal::finish_271(digest, command)?
         }
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command, digest, destination]
-            if matches!(command.as_str(), "capture-window266-exit" | "capture-successor266-exit" | "capture-following266-exit" | "capture-following266-retry-exit" | "capture-next-hourly266-exit" | "capture-window114961313-exit" | "capture-window114966869-exit" | "capture-window114971743-exit" | "capture-window114977106-exit" | "capture-window114982600-exit" | "capture-window114988960-exit" | "capture-window114995346-exit" | "capture-window115002263-bridge-exit" | "capture-window115008107-extension-exit" | "capture-window115013869-extension-exit" | "capture-window115021104-extension-exit" | "capture-window115028054-extension-exit" | "capture-window115034707-extension-exit" | "capture-window115040225-extension-exit" | "capture-window115046201-extension-exit" | "capture-window115052244-extension-exit" | "capture-window115057217-extension-exit" | "capture-window115063169-extension-exit") =>
+            if matches!(
+                command.as_str(),
+                "capture-window266-exit"
+                    | "capture-successor266-exit"
+                    | "capture-following266-exit"
+                    | "capture-following266-retry-exit"
+                    | "capture-next-hourly266-exit"
+                    | "capture-window114961313-exit"
+                    | "capture-window114966869-exit"
+                    | "capture-window114971743-exit"
+                    | "capture-window114977106-exit"
+                    | "capture-window114982600-exit"
+                    | "capture-window114988960-exit"
+                    | "capture-window114995346-exit"
+                    | "capture-window115002263-bridge-exit"
+                    | "capture-window115008107-extension-exit"
+                    | "capture-window115013869-extension-exit"
+                    | "capture-window115021104-extension-exit"
+                    | "capture-window115028054-extension-exit"
+                    | "capture-window115034707-extension-exit"
+                    | "capture-window115040225-extension-exit"
+                    | "capture-window115046201-extension-exit"
+                    | "capture-window115052244-extension-exit"
+                    | "capture-window115057217-extension-exit"
+                    | "capture-window115063169-extension-exit"
+            ) =>
         {
             terminal::capture_window266_exit(digest, Path::new(destination), command)?
         }
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command, launch, exit, destination]
-            if matches!(command.as_str(), "collect-window266-terminal" | "collect-successor266-terminal" | "collect-following266-terminal" | "collect-following266-retry-terminal" | "collect-next-hourly266-terminal" | "collect-window114961313-terminal" | "collect-window114966869-terminal" | "collect-window114971743-terminal" | "collect-window114977106-terminal" | "collect-window114982600-terminal" | "collect-window114988960-terminal" | "collect-window114995346-terminal" | "collect-window115002263-bridge-terminal" | "collect-window115008107-extension-terminal" | "collect-window115013869-extension-terminal" | "collect-window115021104-extension-terminal" | "collect-window115028054-extension-terminal" | "collect-window115034707-extension-terminal" | "collect-window115040225-extension-terminal" | "collect-window115046201-extension-terminal" | "collect-window115052244-extension-terminal" | "collect-window115057217-extension-terminal" | "collect-window115063169-extension-terminal") =>
+            if matches!(
+                command.as_str(),
+                "collect-window266-terminal"
+                    | "collect-successor266-terminal"
+                    | "collect-following266-terminal"
+                    | "collect-following266-retry-terminal"
+                    | "collect-next-hourly266-terminal"
+                    | "collect-window114961313-terminal"
+                    | "collect-window114966869-terminal"
+                    | "collect-window114971743-terminal"
+                    | "collect-window114977106-terminal"
+                    | "collect-window114982600-terminal"
+                    | "collect-window114988960-terminal"
+                    | "collect-window114995346-terminal"
+                    | "collect-window115002263-bridge-terminal"
+                    | "collect-window115008107-extension-terminal"
+                    | "collect-window115013869-extension-terminal"
+                    | "collect-window115021104-extension-terminal"
+                    | "collect-window115028054-extension-terminal"
+                    | "collect-window115034707-extension-terminal"
+                    | "collect-window115040225-extension-terminal"
+                    | "collect-window115046201-extension-terminal"
+                    | "collect-window115052244-extension-terminal"
+                    | "collect-window115057217-extension-terminal"
+                    | "collect-window115063169-extension-terminal"
+            ) =>
         {
             terminal::collect_window266_terminal(launch, exit, Path::new(destination), command)?
         }
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
-        [command, launch]
-            if command == "close-window115002263-bridge" =>
-        {
+        [command, launch] if command == "close-window115002263-bridge" => {
             terminal::close_bridge266(launch)?
         }
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
@@ -697,7 +760,32 @@ fn main() -> Result<()> {
         }
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command, launch]
-            if matches!(command.as_str(), "finish-window266-terminal" | "finish-successor266-terminal" | "finish-following266-terminal" | "finish-following266-retry-terminal" | "finish-next-hourly266-terminal" | "finish-window114961313-terminal" | "finish-window114966869-terminal" | "finish-window114971743-terminal" | "finish-window114977106-terminal" | "finish-window114982600-terminal" | "finish-window114988960-terminal" | "finish-window114995346-terminal" | "finish-window115002263-bridge-terminal" | "finish-window115008107-extension-terminal" | "finish-window115013869-extension-terminal" | "finish-window115021104-extension-terminal" | "finish-window115028054-extension-terminal" | "finish-window115034707-extension-terminal" | "finish-window115040225-extension-terminal" | "finish-window115046201-extension-terminal" | "finish-window115052244-extension-terminal" | "finish-window115057217-extension-terminal" | "finish-window115063169-extension-terminal") =>
+            if matches!(
+                command.as_str(),
+                "finish-window266-terminal"
+                    | "finish-successor266-terminal"
+                    | "finish-following266-terminal"
+                    | "finish-following266-retry-terminal"
+                    | "finish-next-hourly266-terminal"
+                    | "finish-window114961313-terminal"
+                    | "finish-window114966869-terminal"
+                    | "finish-window114971743-terminal"
+                    | "finish-window114977106-terminal"
+                    | "finish-window114982600-terminal"
+                    | "finish-window114988960-terminal"
+                    | "finish-window114995346-terminal"
+                    | "finish-window115002263-bridge-terminal"
+                    | "finish-window115008107-extension-terminal"
+                    | "finish-window115013869-extension-terminal"
+                    | "finish-window115021104-extension-terminal"
+                    | "finish-window115028054-extension-terminal"
+                    | "finish-window115034707-extension-terminal"
+                    | "finish-window115040225-extension-terminal"
+                    | "finish-window115046201-extension-terminal"
+                    | "finish-window115052244-extension-terminal"
+                    | "finish-window115057217-extension-terminal"
+                    | "finish-window115063169-extension-terminal"
+            ) =>
         {
             terminal::finish_window266_terminal(launch, command)?
         }
@@ -714,18 +802,34 @@ fn main() -> Result<()> {
             terminal::finish_retry_next_v1627_terminal(launch, invocation)?
         }
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
-        [command, launch, invocation, exit, digest, destination] if command == "collect-next-v1627-terminal" => {
-            terminal::collect_next_v1627_terminal(launch, invocation, Path::new(exit), digest, Path::new(destination))?
+        [command, launch, invocation, exit, digest, destination]
+            if command == "collect-next-v1627-terminal" =>
+        {
+            terminal::collect_next_v1627_terminal(
+                launch,
+                invocation,
+                Path::new(exit),
+                digest,
+                Path::new(destination),
+            )?
         }
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
-        [command, launch, invocation, destination] if command == "capture-retry-next-v1627-exit" => {
+        [command, launch, invocation, destination]
+            if command == "capture-retry-next-v1627-exit" =>
+        {
             terminal::capture_retry_next_v1627_exit(launch, invocation, Path::new(destination))?
         }
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command, launch, invocation, exit, digest, destination]
             if command == "collect-retry-next-v1627-terminal" =>
         {
-            terminal::collect_retry_next_v1627_terminal(launch, invocation, Path::new(exit), digest, Path::new(destination))?
+            terminal::collect_retry_next_v1627_terminal(
+                launch,
+                invocation,
+                Path::new(exit),
+                digest,
+                Path::new(destination),
+            )?
         }
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command, launch, invocation, destination] if command == "capture-successor230-exit" => {
@@ -736,7 +840,11 @@ fn main() -> Result<()> {
             if command == "collect-successor230-terminal" =>
         {
             terminal::collect_successor230_terminal(
-                launch, invocation, Path::new(exit), digest, Path::new(destination),
+                launch,
+                invocation,
+                Path::new(exit),
+                digest,
+                Path::new(destination),
             )?
         }
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
@@ -752,7 +860,11 @@ fn main() -> Result<()> {
             if command == "collect-following230-terminal" =>
         {
             terminal::collect_following230_terminal(
-                launch, invocation, Path::new(exit), digest, Path::new(destination),
+                launch,
+                invocation,
+                Path::new(exit),
+                digest,
+                Path::new(destination),
             )?
         }
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
@@ -764,7 +876,9 @@ fn main() -> Result<()> {
             terminal::capture_predecessor_exit(digest, Path::new(destination))?
         }
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
-        [command, launch, exit, destination] if command == "collect-predecessor-account-histories" => {
+        [command, launch, exit, destination]
+            if command == "collect-predecessor-account-histories" =>
+        {
             terminal::collect_predecessor_account_histories(launch, exit, Path::new(destination))?
         }
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
@@ -787,9 +901,12 @@ fn main() -> Result<()> {
         [command, exit, digest, destination] if command == "collect-v1627-terminal" => {
             terminal::collect_v1627_terminal(Path::new(exit), digest, Path::new(destination))?
         }
+        [command, plan, digest] if command == "compare-296-codec-window-overlap" => {
+            epoch296_codec_overlap::compare(Path::new(plan), digest)?
+        }
         [command, plan, digest] if command == "compare" => compare(Path::new(plan), digest)?,
         _ => anyhow::bail!(
-            "usage: horizon266-overlap-compare retained | capture-exit LAUNCH_SHA256 NEW_EXIT_DIRECTORY | capture-271-streaming-exit LAUNCH_SHA256 NEW_EXIT_DIRECTORY | capture-v1627-exit LAUNCH_SHA256 NEW_EXIT_DIRECTORY | capture-next-v1627-exit LAUNCH_SHA256 INVOCATION NEW_EXIT_DIRECTORY | collect-next-v1627-terminal LAUNCH_SHA256 INVOCATION EXIT_RECEIPT EXIT_SHA256 NEW_OUTPUT_DIRECTORY | capture-retry-next-v1627-exit LAUNCH_SHA256 INVOCATION NEW_EXIT_DIRECTORY | collect-retry-next-v1627-terminal LAUNCH_SHA256 INVOCATION EXIT_RECEIPT EXIT_SHA256 NEW_OUTPUT_DIRECTORY | finish-retry-next-v1627-terminal LAUNCH_SHA256 INVOCATION | capture-adjacent230-exit LAUNCH_SHA256 NEW_EXIT_DIRECTORY | capture-window266-exit LAUNCH_SHA256 NEW_EXIT_DIRECTORY | collect-window266-terminal LAUNCH_SHA256 EXIT_SHA256 NEW_OUTPUT_DIRECTORY | finish-window266-terminal LAUNCH_SHA256 | capture-successor266-exit LAUNCH_SHA256 NEW_EXIT_DIRECTORY | collect-successor266-terminal LAUNCH_SHA256 EXIT_SHA256 NEW_OUTPUT_DIRECTORY | finish-successor266-terminal LAUNCH_SHA256 | capture-predecessor-exit LAUNCH_SHA256 NEW_EXIT_DIRECTORY | collect-predecessor-terminal LAUNCH_SHA256 EXIT_SHA256 NEW_OUTPUT_DIRECTORY | collect-predecessor-account-histories LAUNCH_SHA256 EXIT_SHA256 NEW_OUTPUT_DIRECTORY | finish-predecessor-terminal LAUNCH_SHA256 | drain-failed-predecessor-terminal LAUNCH_SHA256 | collect-v1627-terminal EXIT_RECEIPT EXIT_SHA256 NEW_OUTPUT_DIRECTORY | collect-adjacent230-terminal EXIT_RECEIPT EXIT_SHA256 NEW_OUTPUT_DIRECTORY | collect-terminal LAUNCH_SHA256 NEW_OUTPUT_DIRECTORY [EXIT_RECEIPT EXIT_SHA256] | compare PLAN PLAN_SHA256"
+            "usage: horizon266-overlap-compare retained | capture-exit LAUNCH_SHA256 NEW_EXIT_DIRECTORY | capture-271-streaming-exit LAUNCH_SHA256 NEW_EXIT_DIRECTORY | capture-v1627-exit LAUNCH_SHA256 NEW_EXIT_DIRECTORY | capture-next-v1627-exit LAUNCH_SHA256 INVOCATION NEW_EXIT_DIRECTORY | collect-next-v1627-terminal LAUNCH_SHA256 INVOCATION EXIT_RECEIPT EXIT_SHA256 NEW_OUTPUT_DIRECTORY | capture-retry-next-v1627-exit LAUNCH_SHA256 INVOCATION NEW_EXIT_DIRECTORY | collect-retry-next-v1627-terminal LAUNCH_SHA256 INVOCATION EXIT_RECEIPT EXIT_SHA256 NEW_OUTPUT_DIRECTORY | finish-retry-next-v1627-terminal LAUNCH_SHA256 INVOCATION | capture-adjacent230-exit LAUNCH_SHA256 NEW_EXIT_DIRECTORY | capture-window266-exit LAUNCH_SHA256 NEW_EXIT_DIRECTORY | collect-window266-terminal LAUNCH_SHA256 EXIT_SHA256 NEW_OUTPUT_DIRECTORY | finish-window266-terminal LAUNCH_SHA256 | capture-successor266-exit LAUNCH_SHA256 NEW_EXIT_DIRECTORY | collect-successor266-terminal LAUNCH_SHA256 EXIT_SHA256 NEW_OUTPUT_DIRECTORY | finish-successor266-terminal LAUNCH_SHA256 | capture-predecessor-exit LAUNCH_SHA256 NEW_EXIT_DIRECTORY | collect-predecessor-terminal LAUNCH_SHA256 EXIT_SHA256 NEW_OUTPUT_DIRECTORY | collect-predecessor-account-histories LAUNCH_SHA256 EXIT_SHA256 NEW_OUTPUT_DIRECTORY | finish-predecessor-terminal LAUNCH_SHA256 | drain-failed-predecessor-terminal LAUNCH_SHA256 | collect-v1627-terminal EXIT_RECEIPT EXIT_SHA256 NEW_OUTPUT_DIRECTORY | collect-adjacent230-terminal EXIT_RECEIPT EXIT_SHA256 NEW_OUTPUT_DIRECTORY | collect-terminal LAUNCH_SHA256 NEW_OUTPUT_DIRECTORY [EXIT_RECEIPT EXIT_SHA256] | compare-296-codec-window-overlap PLAN PLAN_SHA256 | compare PLAN PLAN_SHA256"
         ),
     };
     println!("{}", serde_json::to_string_pretty(&output)?);
