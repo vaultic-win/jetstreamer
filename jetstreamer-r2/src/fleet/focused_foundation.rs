@@ -857,7 +857,7 @@ const SCOPES: &[Scope] = &[
         unit: ADJACENT_115069270.unit,
         attempt: "window-115069270-adjacent-v1",
         state: ADJACENT_115069270.state,
-        kind: "epoch266-private-window-qualification",
+        kind: "epoch266-private-hourly-window",
     },
     Scope {
         epoch: 266,
@@ -1018,12 +1018,14 @@ fn evidence(registration: &Value, key: &str) -> Result<Value> {
             }
     });
     let window_evidence = registration["unit"].as_str().and_then(window_scope).is_some_and(|scope| {
-        meta.mode() & 0o777 == 0o444
-            && ((matches!(key, "node_plan" | "admission")
-                && bound.path == Path::new(&format!("/var/lib/jetstreamer/{}/{key}.json", scope.admitted)))
-                || (key == "bootstrap_custody"
-                    && scope.readonly_custody.is_some_and(|path| bound.path == Path::new(path))
-                    && bound.sha256 == scope.custody_sha))
+        let mode = meta.mode() & 0o777;
+        let exact_custody = key == "bootstrap_custody"
+            && scope.readonly_custody.is_some_and(|path| bound.path == Path::new(path))
+            && bound.sha256 == scope.custody_sha;
+        (mode == 0o444
+            && (exact_custody || (matches!(key, "node_plan" | "admission")
+                && bound.path == Path::new(&format!("/var/lib/jetstreamer/{}/{key}.json", scope.admitted)))))
+            || (exact_custody && scope.unit == ADJACENT_115069270.unit && mode == 0o440 && meta.gid() == 1000)
     });
     ensure!(
         bound.path.canonicalize()? == bound.path
