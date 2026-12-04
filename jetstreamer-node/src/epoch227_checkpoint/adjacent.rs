@@ -7,12 +7,32 @@ use crate::{
 use jetstreamer_node::segment_manifest::{HistoricalSegmentManifest, SegmentCheckpointSummary};
 use std::{env, path::PathBuf};
 
-const SNAPSHOT_SHA: &str = "5a1bcd9387ee96d4bc82abde90eb154966446ddf6f0961cf681fe2d3e5571e8c";
-const PREDECESSOR_WORKER_SHA: &str =
-    "ed6365d9fe1f010dc681b71b76e531f05e1d4d15318adcfa127e564ab6dde719";
-const PREDECESSOR_MANIFEST: &str = "/var/lib/jetstreamer/horizon227-checkpoint-98148166-runtime-inputs-v1/predecessor-segment.json";
-const PREDECESSOR_ACCOUNTS: &str = "5YZx69PzFfGUv6CsiXTsVThvWCUUFvoP39hVXyqGTbQH";
-const PREDECESSOR_BLOCK: &str = "7bvf5y6jqGRc2XPpUA2CjcLjuZpw9TzzByxoZTh3Ghdi";
+const SNAPSHOT_SHA: &str = if super::ADJACENT_98155903 {
+    "59df055710eda49e6a9f2da5471c7afcf0be57e611d6c3a871dc06a875eb38c8"
+} else {
+    "5a1bcd9387ee96d4bc82abde90eb154966446ddf6f0961cf681fe2d3e5571e8c"
+};
+const PREDECESSOR_WORKER_SHA: &str = if super::ADJACENT_98155903 {
+    "fbc2cbcf9bcce8bdba5c0714ee6cb076707c61696237547ceb7e08ad285255c5"
+} else {
+    "ed6365d9fe1f010dc681b71b76e531f05e1d4d15318adcfa127e564ab6dde719"
+};
+const PREDECESSOR_MANIFEST: &str = if super::ADJACENT_98155903 {
+    "/var/lib/jetstreamer/horizon227-checkpoint-98155903-runtime-inputs-v1/predecessor-segment.json"
+} else {
+    "/var/lib/jetstreamer/horizon227-checkpoint-98148166-runtime-inputs-v1/predecessor-segment.json"
+};
+const PREDECESSOR_ACCOUNTS: &str = if super::ADJACENT_98155903 {
+    "EeYVqCcspTsunPFJ2MbfH5RhNkdL8Vu3sPtMCMLt53MH"
+} else {
+    "5YZx69PzFfGUv6CsiXTsVThvWCUUFvoP39hVXyqGTbQH"
+};
+const PREDECESSOR_BLOCK: &str = if super::ADJACENT_98155903 {
+    "8QQPKgUTmoeFHspPQCMH81K7bnS17enPH8bzs9oqA1vV"
+} else {
+    "7bvf5y6jqGRc2XPpUA2CjcLjuZpw9TzzByxoZTh3Ghdi"
+};
+const PREDECESSOR_FIRST: u64 = if super::ADJACENT_98155903 { 98_140_846 } else { 98_064_000 };
 
 pub(super) fn predecessor_checkpoint() -> Result<SegmentCheckpointSummary, String> {
     let evidence = Evidence {
@@ -25,8 +45,8 @@ pub(super) fn predecessor_checkpoint() -> Result<SegmentCheckpointSummary, Strin
             .map_err(|error| error.to_string())?;
     require(
         manifest.epoch == 227
-            && manifest.output_slot_start == 98_064_000
-            && manifest.output_slot_count == super::BOOTSTRAP - 98_064_000 + 1
+            && manifest.output_slot_start == PREDECESSOR_FIRST
+            && manifest.output_slot_count == super::BOOTSTRAP - PREDECESSOR_FIRST + 1
             && manifest.worker_executable_sha256 == sha(PREDECESSOR_WORKER_SHA)?
             && manifest.terminal.slot == super::BOOTSTRAP
             && manifest.terminal.slot_complete
