@@ -1577,7 +1577,16 @@ def launch(kit, roster_ref, scope, *, retry_codec_window=False):
         bootstrap["identity"] = (
             f"{bootstrap['device']}:{bootstrap['inode']}:{bootstrap['size']}:"
             f"{bootstrap['mtime_ns'] // 1_000_000_000}:{bootstrap['ctime_ns'] // 1_000_000_000}")
-        namespace = {"mounted_device_inode_size": tested["bound_read_only_inputs"]}
+        mounted = tested["bound_read_only_inputs"]
+        if scope is CODEC_128157157_296:
+            # The fixture also mounts the same genesis under its isolated output directory.
+            readonly = profile["readonly_bindings"]
+            assert len(mounted) == len(readonly) + 1
+            genesis = readonly[1]
+            assert Path(genesis["destination"]).name == "genesis.tar.bz2"
+            assert mounted[-1] == f"{genesis['device']}:{genesis['inode']}:{genesis['size']}"
+            mounted = mounted[:-1]
+        namespace = {"mounted_device_inode_size": mounted}
     elif scope in NEXT_V1627_SCOPES:
         assert preflight["profile"] == scope.profile and preflight["worker_execution"] is False
         assert preflight["bootstrap_custody"] == profile["bootstrap_custody"]
@@ -1832,7 +1841,9 @@ if __name__ == "__main__":
         from importlib import import_module
 
         end_slot = CODEC_ADJACENT_PREDECESSORS_296[scope][1]
-        cadence = import_module(f"epoch296_{end_slot}_cadence")
+        module = ("epoch296_128157157_launch_release" if scope is CODEC_128157157_296
+                  else f"epoch296_{end_slot}_cadence")
+        cadence = import_module(module)
         released = cadence.checked_release()
         assert released["preflight"] == scope.preflight
         assert kit.ops.ref(launcher.resolve()) == released["launcher296"]
