@@ -1,4 +1,7 @@
-use super::{BOOTSTRAP_SLOT, OUTPUT_END_SLOT, verify_checkpoints, verify_rooted_tables};
+use super::{
+    BOOTSTRAP_SLOT, FIRST_HOURLY_END_SLOT, OUTPUT_END_SLOT, verify_checkpoints,
+    verify_rooted_tables,
+};
 use crate::{BankHashExpectation, SlotPresenceState, build_slot_presence_map};
 use jetstreamer_firehose::{
     epochs::fetch_epoch_stream,
@@ -33,17 +36,50 @@ fn all_three_accounts_roots_are_required() {
             BankHashExpectation::LegacyAccountsHash(hash.parse().unwrap()),
         );
     }
-    verify_checkpoints(&expected).unwrap();
+    verify_checkpoints(&expected, OUTPUT_END_SLOT).unwrap();
     for slot in [BOOTSTRAP_SLOT, 97_199_617, OUTPUT_END_SLOT] {
         let mut changed = expected.clone();
         changed.remove(&slot);
-        assert!(verify_checkpoints(&changed).is_err());
+        assert!(verify_checkpoints(&changed, OUTPUT_END_SLOT).is_err());
         changed.insert(
             slot,
             BankHashExpectation::LegacyAccountsHash(Default::default()),
         );
-        assert!(verify_checkpoints(&changed).is_err());
+        assert!(verify_checkpoints(&changed, OUTPUT_END_SLOT).is_err());
     }
+}
+
+#[test]
+fn hourly_window_requires_its_exact_accounts_checkpoint() {
+    let mut expected = BTreeMap::from([
+        (
+            BOOTSTRAP_SLOT,
+            BankHashExpectation::LegacyAccountsHash(
+                "3SdyhqCuei4esVf8imz8A2rPB1z83sAK3KHbtKefJDS7"
+                    .parse()
+                    .unwrap(),
+            ),
+        ),
+        (
+            FIRST_HOURLY_END_SLOT,
+            BankHashExpectation::LegacyAccountsHash(
+                "7PjK3mYMxgozyjXtZvBj3MUn2ESZCk7h7x5tsLqaDJTi"
+                    .parse()
+                    .unwrap(),
+            ),
+        ),
+    ]);
+    verify_checkpoints(&expected, FIRST_HOURLY_END_SLOT).unwrap();
+    assert!(verify_checkpoints(&expected, OUTPUT_END_SLOT).is_err());
+    assert!(verify_checkpoints(&expected, FIRST_HOURLY_END_SLOT + 1).is_err());
+    let bootstrap = expected.remove(&BOOTSTRAP_SLOT).unwrap();
+    assert!(verify_checkpoints(&expected, FIRST_HOURLY_END_SLOT).is_err());
+    expected.insert(BOOTSTRAP_SLOT, bootstrap);
+    expected.insert(
+        FIRST_HOURLY_END_SLOT,
+        BankHashExpectation::LegacyAccountsHash(Default::default()),
+    );
+    assert!(verify_checkpoints(&expected, FIRST_HOURLY_END_SLOT).is_err());
 }
 
 /// The mirror serves the authentic CAR headers and the bounded gap bodies in the

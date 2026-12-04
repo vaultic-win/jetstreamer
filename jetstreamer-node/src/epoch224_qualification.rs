@@ -4,6 +4,7 @@
 mod rooted_tests;
 
 pub(crate) const BOOTSTRAP_SLOT: u64 = 96_767_522;
+pub(crate) const FIRST_HOURLY_END_SLOT: u64 = 96_779_826;
 // The last epoch-224 root precedes its canonical end by 382 slots. Use the
 // first retained compatible later root, and keep the epoch-225 suffix private.
 pub(crate) const OUTPUT_END_SLOT: u64 = 97_631_459;
@@ -55,32 +56,45 @@ pub(super) fn verify_warmup_compact(bytes: &[u8]) -> Result<(), String> {
 #[cfg(feature = "epoch224-v1-6-25-qualification")]
 pub(super) fn verify_checkpoints(
     expected: &std::collections::BTreeMap<u64, super::BankHashExpectation>,
+    terminal_slot: u64,
 ) -> Result<(), String> {
-    for (slot, accounts) in [
-        (
-            BOOTSTRAP_SLOT,
-            "3SdyhqCuei4esVf8imz8A2rPB1z83sAK3KHbtKefJDS7",
-        ),
-        (97_199_617, "HE57JmgvEeZjBKN8cfTLrmyCbUnptJ9PWjUdTzgxSSdi"),
-        (
-            OUTPUT_END_SLOT,
-            "EXCmpk8xjtzsow8EH56CQJzQncMgiF6D1s9DJ3pw9q8d",
-        ),
-    ] {
+    const BOOTSTRAP: (u64, &str) = (
+        BOOTSTRAP_SLOT,
+        "3SdyhqCuei4esVf8imz8A2rPB1z83sAK3KHbtKefJDS7",
+    );
+    let required: &[(u64, &str)] = match terminal_slot {
+        FIRST_HOURLY_END_SLOT => &[
+            BOOTSTRAP,
+            (
+                FIRST_HOURLY_END_SLOT,
+                "7PjK3mYMxgozyjXtZvBj3MUn2ESZCk7h7x5tsLqaDJTi",
+            ),
+        ],
+        OUTPUT_END_SLOT => &[
+            BOOTSTRAP,
+            (97_199_617, "HE57JmgvEeZjBKN8cfTLrmyCbUnptJ9PWjUdTzgxSSdi"),
+            (
+                OUTPUT_END_SLOT,
+                "EXCmpk8xjtzsow8EH56CQJzQncMgiF6D1s9DJ3pw9q8d",
+            ),
+        ],
+        slot => return Err(format!("unregistered epoch 224 terminal slot {slot}")),
+    };
+    for &(slot, accounts) in required {
         let hash = accounts
             .parse()
             .map_err(|_| "invalid registered epoch 224 accounts hash")?;
         if expected.get(&slot) != Some(&super::BankHashExpectation::LegacyAccountsHash(hash)) {
             return Err(format!(
-                "epoch 224 complete-span replay requires the registered accounts hash at {slot}"
+                "epoch 224 private replay requires the registered accounts hash at {slot}"
             ));
         }
     }
     Ok(())
 }
 
-/// This build can produce only a focused, complete epoch-224 diagnostic plus
-/// its bounded private verification suffix through the first later root.
+/// This build supports the first rooted hourly window and the complete
+/// epoch with its private verification suffix through the first later root.
 /// The ordinary focused path independently requires explicit verification,
 /// snapshot/checkpoint files, and an output path, and writes no canonical sidecar.
 pub(crate) fn validate_launch(
@@ -92,13 +106,16 @@ pub(crate) fn validate_launch(
 ) -> Result<(), String> {
     if first_epoch != 224
         || last_epoch != 224
-        || qualification != Some((BOOTSTRAP_SLOT, OUTPUT_END_SLOT))
+        || !matches!(
+            qualification,
+            Some((BOOTSTRAP_SLOT, FIRST_HOURLY_END_SLOT | OUTPUT_END_SLOT))
+        )
         || root_checkpoint_cohort
         || recovery_requested
     {
         return Err(format!(
             "the epoch224-v1-6-25-qualification build requires private focused epoch 224 \
-             from snapshot {BOOTSTRAP_SLOT} through {OUTPUT_END_SLOT}; \
+             from snapshot {BOOTSTRAP_SLOT} through {FIRST_HOURLY_END_SLOT} or {OUTPUT_END_SLOT}; \
              ordinary replay, root cohorts, recovery, and publication are unavailable"
         ));
     }
@@ -110,17 +127,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn admits_only_the_exact_complete_focused_span() {
-        assert!(
-            validate_launch(
-                224,
-                224,
-                Some((BOOTSTRAP_SLOT, OUTPUT_END_SLOT)),
-                false,
-                false
-            )
-            .is_ok()
-        );
+    fn admits_the_exact_registered_focused_spans() {
+        for end in [FIRST_HOURLY_END_SLOT, OUTPUT_END_SLOT] {
+            assert!(validate_launch(224, 224, Some((BOOTSTRAP_SLOT, end)), false, false).is_ok());
+            assert!(
+                validate_launch(224, 224, Some((BOOTSTRAP_SLOT, end - 1)), false, false).is_err()
+            );
+            assert!(
+                validate_launch(224, 224, Some((BOOTSTRAP_SLOT, end + 1)), false, false).is_err()
+            );
+        }
         for (first, last) in [(223, 224), (224, 225), (223, 223), (225, 225)] {
             assert!(
                 validate_launch(

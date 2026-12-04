@@ -15407,7 +15407,7 @@ fn qualification_expectations(
     }
     #[cfg(feature = "epoch224-v1-6-25-qualification")]
     if plan.epoch == 224 {
-        epoch224_qualification::verify_checkpoints(&expected)?;
+        epoch224_qualification::verify_checkpoints(&expected, plan.end_inclusive)?;
     }
     epoch141_suffix::recheck_roots(&expected)?;
     #[cfg(feature = "epoch230-v1-6-27-diagnostic")]
