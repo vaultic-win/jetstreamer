@@ -154,8 +154,21 @@ pub(super) const ADJACENT_99873490_231: Focused = Focused {
     profile_sha: "88336076e1b06181c884a42d0d3003769c4dc5061e24a9c946b132945dbbd743",
     ..ADJACENT_99849803_231
 };
+
+pub(super) const ADJACENT_99881173_231: Focused = Focused {
+    unit: "horizon-qualify-checkpoint-continuation-231-99881173-v1.service",
+    guard: "horizon-231-adjacent-99881173-protective-v1",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99881173-v1",
+    first: 99_873_491,
+    last: 99_881_173,
+    state: "/var/lib/jetstreamer/horizon231-adjacent-99881173-runtime-v1",
+    preflight_sha: "afeaf4a86d4ffc3fdcc0ac2883da61ad4dfacf8dfa8ac507259d578b08a91a89",
+    profile_sha: "b9598953155a979dde26df1037b7ae9109392d4aa7fce72c6a3dd009a500fb19",
+    ..ADJACENT_99849803_231
+};
 pub(super) const ADJACENT_99865367_231_FLAG: &str = "--adjacent231-99865367-quote";
 pub(super) const ADJACENT_99873490_231_FLAG: &str = "--adjacent231-99873490-quote";
+pub(super) const ADJACENT_99881173_231_FLAG: &str = "--adjacent231-99881173-quote";
 
 pub(super) const RETRY_EXTENSION_231_FLAG: &str = "--hourly231-99819190-retry-quote";
 pub(super) const EXTENSION_231_FLAG: &str = "--hourly231-99819190-quote";
@@ -1114,6 +1127,7 @@ pub(super) const SCOPES: &[&Focused] = &[
     &ADJACENT_99857650_231,
     &ADJACENT_99865367_231,
     &ADJACENT_99873490_231,
+    &ADJACENT_99881173_231,
     &GAP_230,
     &HOURLY_230,
     &SECOND_HOURLY_230,
@@ -2358,7 +2372,7 @@ impl Focused {
     }
 
     fn is_adjacent_231(&self) -> bool {
-        [ADJACENT_99849803_231.unit, ADJACENT_RETRY_231.unit, ADJACENT_99857650_231.unit, ADJACENT_99865367_231.unit, ADJACENT_99873490_231.unit]
+        [ADJACENT_99849803_231.unit, ADJACENT_RETRY_231.unit, ADJACENT_99857650_231.unit, ADJACENT_99865367_231.unit, ADJACENT_99873490_231.unit, ADJACENT_99881173_231.unit]
             .contains(&self.unit)
     }
 
@@ -2700,11 +2714,13 @@ impl Focused {
                 let parent = binding(&assets["parent_acceptance"])?.sealed()?;
                 let verification = binding(&receipt["predecessor_verification"])?;
                 let completed = verification.sealed()?;
-                let history_verified = if [ADJACENT_99857650_231.unit, ADJACENT_99865367_231.unit, ADJACENT_99873490_231.unit]
+                let history_verified = if [ADJACENT_99857650_231.unit, ADJACENT_99865367_231.unit, ADJACENT_99873490_231.unit, ADJACENT_99881173_231.unit]
                     .contains(&self.unit)
                 {
                     let (expected_proof, expected_positions, expected_blocks) =
-                        if self.unit == ADJACENT_99873490_231.unit {
+                        if self.unit == ADJACENT_99881173_231.unit {
+                            ("5afb2491d3240fd27594e16db5d50873044255ce5a42a6fa53c04d5ae97a0174", 8_123, 7_700)
+                        } else if self.unit == ADJACENT_99873490_231.unit {
                             ("e882318a343480abf4519a6221565887d1536e4b3d37850dfc41c6dda7167781", 7_717, 7_200)
                         } else if self.unit == ADJACENT_99865367_231.unit {
                             ("c89a67cf76191ab07fd68b7a5c7930a26a697a8101c85707b01a5eee276b8748", 7_847, 7_400)
@@ -2736,7 +2752,10 @@ impl Focused {
                 history_verified
                     && completed["publication_authorized"] == false
                     && profile["predecessor_verification"] == receipt["predecessor_verification"]
-                    && if self.unit == ADJACENT_99873490_231.unit {
+                    && if self.unit == ADJACENT_99881173_231.unit {
+                        namespace["sealed_input_sha256"] == "6a9e15890bb9a2d9d65e06de647378f0ee4356f3bff385c16370cfac606f9ac1"
+                            && parent["input_preparation"] == layout["inputs"]["hourly_source"]
+                    } else if self.unit == ADJACENT_99873490_231.unit {
                         namespace["sealed_input_sha256"] == "9c3c5f250d011850da0af1a62b6276e6f56d3c998d272d62880ac99475248e20"
                             && parent["input_preparation"] == layout["inputs"]["hourly_source"]
                     } else if self.unit == ADJACENT_99865367_231.unit {

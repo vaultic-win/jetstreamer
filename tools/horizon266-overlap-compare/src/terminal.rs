@@ -852,6 +852,10 @@ pub(super) fn monitor_adjacent231_99873490(launch_sha: &str) -> Result<Value> {
     hourly231::monitor(&hourly231::ADJACENT_99873490, launch_sha)
 }
 
+pub(super) fn monitor_adjacent231_99881173(launch_sha: &str) -> Result<Value> {
+    hourly231::monitor(&hourly231::ADJACENT_99881173, launch_sha)
+}
+
 pub(super) fn compare_hourly231_99841973_overlap(
     terminal_sha: &str,
     launch_sha: &str,
