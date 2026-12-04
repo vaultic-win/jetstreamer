@@ -125,6 +125,19 @@ pub(super) const ADJACENT_99857650: Window = Window {
     ..ADJACENT_99849803
 };
 
+pub(super) const ADJACENT_99865367: Window = Window {
+    state: "/var/lib/jetstreamer/horizon231-adjacent-99865367-runtime-v1",
+    unit: "horizon-qualify-checkpoint-continuation-231-99865367-v1.service",
+    node: "/var/lib/jetstreamer/horizon231-99865367-static-inputs-v1/jetstreamer-node",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99865367-v1",
+    guard: "horizon-231-adjacent-99865367-protective-v1.service",
+    timer: "horizon-231-adjacent-99865367-protective-v1.timer",
+    last: 99_865_367,
+    terminal_hash: "H2bWXSzPL8uM7i1S95Ea3v48qRkqq19nFb2fu7ZKcze5",
+    terminal_blockhash: "A5nnVtgs1Vc8gj8HbYToCkzPZ1BszSweErPgwrZDcajH",
+    ..ADJACENT_99849803
+};
+
 pub(super) const EXIT_SCHEMA: &str = "foundation-epoch231-hourly-pid1-exit-v1";
 const FIRST: u64 = 99_803_090;
 const BOOTSTRAP_HASH: &str = "42P5KSaezAgfvTUMtuFUiEtjpsmagMA2UbWoWJPAKCqr";
@@ -140,6 +153,9 @@ fn bootstrap(window: &Window) -> (u64, &'static str) {
         unit if unit == ADJACENT_99857650.unit => {
             (ADJACENT_99849803.last, ADJACENT_99849803.terminal_hash)
         }
+        unit if unit == ADJACENT_99865367.unit => {
+            (ADJACENT_99857650.last, ADJACENT_99857650.terminal_hash)
+        }
         unit if [ADJACENT_99849803.unit, ADJACENT_99849803_RETRY.unit].contains(&unit) => {
             (THROUGH_99841973.last, THROUGH_99841973.terminal_hash)
         }
@@ -151,6 +167,9 @@ fn worker_sha(window: &Window) -> &'static str {
     match window.unit {
         unit if unit == ADJACENT_99857650.unit => {
             "da5f7b46c36dcbfa55684d6a9e282bc8ffe731ef24a965aaf97940e51080e55e"
+        }
+        unit if unit == ADJACENT_99865367.unit => {
+            "481a78e1a16563fe2af3412324d3e43c6b09e0cd92665eb2fb12dc687320109b"
         }
         unit if [ADJACENT_99849803.unit, ADJACENT_99849803_RETRY.unit].contains(&unit) => {
             "cdeccad9eb39d0a45b2108d01ae23371c7d6e44adb4ec461227c26d7b1e1f831"
@@ -241,6 +260,8 @@ fn output(window: &Window, launch: &Value) -> Result<Value> {
             && manifest.bootstrap.accounts_hash == bootstrap_hash
             && (window.unit != ADJACENT_99857650.unit
                 || manifest.bootstrap.last_blockhash == ADJACENT_99849803.terminal_blockhash)
+            && (window.unit != ADJACENT_99865367.unit
+                || manifest.bootstrap.last_blockhash == ADJACENT_99857650.terminal_blockhash)
             && manifest.terminal.slot == window.last
             && manifest.terminal.slot_complete
             && manifest.terminal.accounts_hash == window.terminal_hash
@@ -588,6 +609,14 @@ pub(super) fn monitor(window: &Window, launch_sha: &str) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adjacent_99865367_starts_from_the_completed_predecessor() {
+        let (slot, accounts_hash) = bootstrap(&ADJACENT_99865367);
+        assert_eq!(slot + 1, 99_857_651);
+        assert_eq!(ADJACENT_99865367.last - slot, 7_717);
+        assert_eq!(accounts_hash, ADJACENT_99857650.terminal_hash);
+    }
 
     #[test]
     fn adjacent_99857650_starts_from_the_completed_predecessor() {
