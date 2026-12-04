@@ -332,6 +332,21 @@ pub(super) const FOLLOWING_99547701_230: Focused = Focused {
     ..FOLLOWING_99532078_230
 };
 
+pub(super) const FOLLOWING_99556007_230_FLAG: &str = "--following230-99563895-replay-quote";
+
+pub(super) const FOLLOWING_99556007_230: Focused = Focused {
+    unit: "horizon-qualify-230-following-99556007-v1.service",
+    guard: "horizon-230-following-99556007-protective-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-230-following-99556007-v1",
+    first: 99_556_008,
+    last: 99_563_895,
+    kind: "epoch230-private-following-99556007-window",
+    state: "/var/lib/jetstreamer/horizon230-following-99556007-runtime-v1",
+    preflight_sha: "37a6096f018cd538e250e82bc2340196b17fb44fa91ff0cd5e328ed09be83200",
+    profile_sha: "bf18700890a394602a31bf7c77ca6a7a7de3601085906192355267f2a8ae712a",
+    ..FOLLOWING_99532078_230
+};
+
 pub(super) fn following_99532078_230_source() -> Result<Bound> {
     let source = Bound::new(
         "/var/lib/jetstreamer/horizon230-99540161-static-preparation-v1/source-finalized.json",
@@ -354,6 +369,15 @@ pub(super) fn following_99547701_230_source() -> Result<Bound> {
     let source = Bound::new(
         "/var/lib/jetstreamer/horizon230-99556007-static-preparation-v1/source-finalized.json",
         "249ed5e2aff344da47dda7b4a6d0fc0686eb96c6cef9769f8a092bae8c6b8b85",
+    );
+    source.sealed()?;
+    Ok(source)
+}
+
+pub(super) fn following_99556007_230_source() -> Result<Bound> {
+    let source = Bound::new(
+        "/var/lib/jetstreamer/horizon230-99563895-static-preparation-v1/source-finalized.json",
+        "b32b739b5a626f75d350e69d8ca467234b3f7d3b42401bc41a5e30e2bdd9a04e",
     );
     source.sealed()?;
     Ok(source)
@@ -1077,7 +1101,7 @@ pub(super) const CODEC_128179866_296: Focused = Focused {
     ..CODEC_128129775_296
 };
 
-pub(super) const SCOPES: [&Focused; 64] = [
+pub(super) const SCOPES: &[&Focused] = &[
     &HOURLY_231,
     &EXTENSION_231,
     &RETRY_EXTENSION_231,
@@ -1098,6 +1122,7 @@ pub(super) const SCOPES: [&Focused; 64] = [
     &FOLLOWING_99532078_230,
     &FOLLOWING_99540161_230,
     &FOLLOWING_99547701_230,
+    &FOLLOWING_99556007_230,
     &V1627_230,
     &ADJACENT_230,
     &NEXT_V1627_230,
@@ -1590,6 +1615,14 @@ pub(super) fn window_230_drained(n: &mut Native, row: &Value) -> Result<Option<B
                 "foundation-epoch230-following-99547701-drain-v1",
                 "foundation-epoch230-following-99547701-terminal-evidence-v1",
             ),
+            unit if unit == FOLLOWING_99556007_230.unit => (
+                &FOLLOWING_99556007_230,
+                text(&row["producer"], "InvocationID")?,
+                text(row, "launch_receipt_sha256")?,
+                "/var/lib/jetstreamer/horizon230-following-99556007-terminal-collector-v1/evidence/terminal-evidence.json",
+                "foundation-epoch230-following-99556007-drain-v1",
+                "foundation-epoch230-following-99556007-terminal-evidence-v1",
+            ),
             unit if unit == RETRY_NEXT_V1627_230.unit => (
                 &RETRY_NEXT_V1627_230,
                 "a90c6797427a495894f69eb5b496767f",
@@ -1662,7 +1695,14 @@ pub(super) fn window_230_drained(n: &mut Native, row: &Value) -> Result<Option<B
 
 pub(super) fn following_230_predecessor(n: &mut Native, source: &Value) -> Result<Bound> {
     let (spec, drain_schema, terminal_path, terminal_schema) =
-        if source["schema"] == "foundation-epoch230-99556007-finalized-window-v1" {
+        if source["schema"] == "foundation-epoch230-99563895-finalized-window-v1" {
+            (
+                &FOLLOWING_99547701_230,
+                "foundation-epoch230-following-99547701-drain-v1",
+                "/var/lib/jetstreamer/horizon230-following-99547701-terminal-collector-v1/evidence/terminal-evidence.json",
+                "foundation-epoch230-following-99547701-terminal-evidence-v1",
+            )
+        } else if source["schema"] == "foundation-epoch230-99556007-finalized-window-v1" {
             (
                 &FOLLOWING_99540161_230,
                 "foundation-epoch230-following-99540161-drain-v1",
@@ -1699,7 +1739,7 @@ pub(super) fn following_230_predecessor(n: &mut Native, source: &Value) -> Resul
     let invocation = text(&receipt, "invocation_id")?;
     let edge = &terminal["terminal_checkpoint"];
     let bootstrap = &source["bootstrap"];
-    let successor = spec.unit == FOLLOWING_99540161_230.unit;
+    let successor = [FOLLOWING_99540161_230.unit, FOLLOWING_99547701_230.unit].contains(&spec.unit);
     let bootstrap_slot = if successor { &source["native_bootstrap_consensus"]["slot"] } else { &bootstrap["slot"] };
     let finalized_blockhash = if successor {
         &source["first_finalized"]["block"]["previousBlockhash"]
@@ -2289,7 +2329,7 @@ pub(super) fn predecessor_266_drained(n: &mut Native, row: &Value) -> Result<Opt
 
 impl Focused {
     pub(super) fn is_following_230(&self) -> bool {
-        [FOLLOWING_REPLAY_230.unit, FOLLOWING_99532078_230.unit, FOLLOWING_99540161_230.unit, FOLLOWING_99547701_230.unit]
+        [FOLLOWING_REPLAY_230.unit, FOLLOWING_99532078_230.unit, FOLLOWING_99540161_230.unit, FOLLOWING_99547701_230.unit, FOLLOWING_99556007_230.unit]
             .contains(&self.unit)
     }
 
@@ -2910,10 +2950,13 @@ impl Focused {
                 && metadata.ino() == num(bootstrap, "inode")?
                 && metadata.len() == num(bootstrap, "size")?
         } else if self.is_following_230() {
-            let successor = self.unit == FOLLOWING_99547701_230.unit;
+            let latest = self.unit == FOLLOWING_99556007_230.unit;
+            let successor = self.unit == FOLLOWING_99547701_230.unit || latest;
             let adjacent = self.unit == FOLLOWING_99540161_230.unit || successor;
             let next = self.unit == FOLLOWING_99532078_230.unit || adjacent;
-            let source_ref = if successor {
+            let source_ref = if latest {
+                following_99556007_230_source()?
+            } else if successor {
                 following_99547701_230_source()?
             } else if adjacent {
                 following_99540161_230_source()?
@@ -2969,7 +3012,10 @@ impl Focused {
             };
             let playback_verified = if adjacent {
                 let start = binding(&playback["start"])?.sealed()?;
-                let (schema, blocks, finalized_blockhash) = if successor {
+                let (schema, blocks, finalized_blockhash) = if latest {
+                    ("foundation-epoch230-99556007-full-poh-v1", 7_800,
+                     &source["first_finalized"]["block"]["previousBlockhash"])
+                } else if successor {
                     ("foundation-epoch230-99547701-full-poh-v1", 7_000,
                      &source["first_finalized"]["block"]["previousBlockhash"])
                 } else {

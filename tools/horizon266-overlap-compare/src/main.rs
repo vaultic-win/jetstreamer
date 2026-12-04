@@ -830,6 +830,21 @@ fn main() -> Result<()> {
         [command, launch, invocation] if command == "finish-hourly230-99556007-terminal" => {
             terminal::finish_hourly_99556007_230_terminal(launch, invocation)?
         }
+        [command, launch, invocation, destination] if command == "capture-hourly230-99563895-exit" => {
+            terminal::capture_hourly_99563895_230_exit(launch, invocation, Path::new(destination))?
+        }
+        #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
+        [command, launch, invocation, exit, digest, destination]
+            if command == "collect-hourly230-99563895-terminal" =>
+        {
+            terminal::collect_hourly_99563895_230_terminal(
+                launch, invocation, Path::new(exit), digest, Path::new(destination),
+            )?
+        }
+        #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
+        [command, launch, invocation] if command == "finish-hourly230-99563895-terminal" => {
+            terminal::finish_hourly_99563895_230_terminal(launch, invocation)?
+        }
         #[cfg(feature = "epoch226-checkpoint-continuation-diagnostic")]
         [command, digest, destination] if command == "capture-predecessor-exit" => {
             terminal::capture_predecessor_exit(digest, Path::new(destination))?
