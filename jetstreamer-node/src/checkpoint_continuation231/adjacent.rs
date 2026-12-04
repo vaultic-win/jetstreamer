@@ -5,7 +5,7 @@ use super::*;
 mod route {
     pub(super) const BOOTSTRAP: u64 = 99_841_973;
     pub(super) const END: u64 = 99_849_803;
-    pub(super) const ROOT: &str =
+    pub(super) const RUN_ROOT: &str =
         "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99849803-v2";
     pub(super) const UNIT: &str = "horizon-qualify-checkpoint-continuation-231-99849803-v2.service";
     pub(super) const PREDECESSOR: &str = "b2d953092a7a4866a05316974373e7d5";
@@ -36,7 +36,7 @@ mod route {
 mod route {
     pub(super) const BOOTSTRAP: u64 = 99_849_803;
     pub(super) const END: u64 = 99_857_650;
-    pub(super) const ROOT: &str =
+    pub(super) const RUN_ROOT: &str =
         "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99857650-v1";
     pub(super) const UNIT: &str = "horizon-qualify-checkpoint-continuation-231-99857650-v1.service";
     pub(super) const PREDECESSOR: &str = "445a23b1572e4217aa46029ef66d0d5b";
@@ -110,7 +110,7 @@ struct AdjacentPlan {
 fn validate_plan(plan: &AdjacentPlan, args: &Invocation) -> Result<(), String> {
     require(
         plan.schema == "jetstreamer-private-epoch231-adjacent-plan-v1"
-            && plan.run_root == Path::new(ROOT)
+            && plan.run_root == Path::new(RUN_ROOT)
             && args.destination == plan.run_root.join("ledger")
             && !args.plan.path.starts_with(&plan.run_root)
             && plan.producer_unit == UNIT
@@ -170,7 +170,7 @@ fn validate_admission(plan: &AdjacentPlan) -> Result<(), String> {
             && record["scratch_mount_bytes"] == HOURLY_SCRATCH_BYTES
             && record["node_sha256"] == plan.node_sha256
             && record["producer_unit"] == UNIT
-            && record["run_root"] == ROOT
+            && record["run_root"] == RUN_ROOT
             && record["minimum_free_bytes"] == plan.minimum_free_bytes
             && record["admitted"] == true
             && record["complete_fleet_and_century_floor_bound"] == true
@@ -482,7 +482,7 @@ mod tests {
             producer_unit: UNIT.into(),
             node_sha256: "2".repeat(64),
             admission: evidence.clone(),
-            run_root: PathBuf::from(ROOT),
+            run_root: PathBuf::from(RUN_ROOT),
             minimum_free_bytes: 1,
             predecessor_terminal: evidence.clone(),
             predecessor_verification: Evidence {
