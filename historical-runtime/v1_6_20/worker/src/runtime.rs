@@ -1763,6 +1763,12 @@ mod tests {
             assert!(validate_candidate_snapshot_slot(99_359_376).is_ok());
             assert!(validate_candidate_snapshot_slot(99_359_375).is_err());
             assert!(validate_candidate_snapshot_slot(99_359_377).is_err());
+        } else if cfg!(feature = "epoch231-checkpoint-99857650") {
+            assert!(validate_candidate_snapshot_slot(99_849_803).is_ok());
+            assert!(validate_candidate_snapshot_slot(99_841_973).is_err());
+            assert!(validate_candidate_snapshot_slot(99_849_802).is_err());
+            assert!(validate_candidate_snapshot_slot(99_849_804).is_err());
+            assert_eq!(effective_min_supported_entry_slot(), 99_849_804);
         } else if cfg!(feature = "epoch231-checkpoint-99849803") {
             assert!(validate_candidate_snapshot_slot(99_841_973).is_ok());
             assert!(validate_candidate_snapshot_slot(99_803_089).is_err());
@@ -1831,6 +1837,8 @@ mod tests {
                 99_437_434
             } else if cfg!(feature = "epoch230-called-program-demotion") {
                 99_375_856
+            } else if cfg!(feature = "epoch231-checkpoint-99857650") {
+                99_857_651
             } else if cfg!(feature = "epoch231-checkpoint-99849803") {
                 99_849_804
             } else if cfg!(feature = "epoch231-checkpoint-continuation") {

@@ -67,6 +67,7 @@ epoch231-called-program-demotion = ["capped-shrink-candidate", "solana-program/e
 epoch231-checkpoint-continuation = ["epoch231-called-program-demotion"]
 # Restrict the same continuation semantics to the independently rooted next hour.
 epoch231-checkpoint-99849803 = ["epoch231-checkpoint-continuation"]
+epoch231-checkpoint-99857650 = ["epoch231-checkpoint-continuation"]
 
 [[example]]
 name = "snapshot_hard_forks"
