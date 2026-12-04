@@ -194,7 +194,7 @@ impl Scope {
         self.home_bytes() + EVIDENCE_BYTES
     }
 
-    fn checkpoint_start(&self) -> (u64, u64, u64) {
+    pub fn checkpoint_start(&self) -> (u64, u64, u64) {
         if self.unit == CHECKPOINT_98148166.unit {
             let bootstrap = CHECKPOINT_98140845.last;
             (bootstrap, bootstrap + 1, bootstrap + 1)

@@ -2,8 +2,6 @@
 use super::*;
 use horizon_singleton211_launch::native262::foundation_roster::checkpoint227 as scope;
 
-pub(super) use scope::FIRST;
-
 pub(super) fn matches_schema(value: &Value) -> bool {
     scope::ROUTES
         .iter()
@@ -11,7 +9,7 @@ pub(super) fn matches_schema(value: &Value) -> bool {
 }
 
 pub(super) fn bounds(unit: &str) -> Option<[u64; 2]> {
-    scope::by_unit(unit).map(|route| [FIRST, route.last])
+    scope::by_unit(unit).map(|route| [route.checkpoint_start().1, route.last])
 }
 
 pub(crate) fn matches(unit: &str) -> bool {
@@ -32,7 +30,7 @@ pub(super) fn validate(claim: &DiagnosticClaim, launch: &Value) -> Result<()> {
     Ok(())
 }
 
-fn bounded_work(work: &Value, launch: &Value, last_slot: u64) -> bool {
+fn bounded_work(work: &Value, launch: &Value, [first_slot, last_slot]: [u64; 2]) -> bool {
     let append = &work["append_log_evidence"];
     let expected = &launch["append_log"];
     work["journal_invocation_id"] == launch["invocation_id"]
@@ -44,7 +42,7 @@ fn bounded_work(work: &Value, launch: &Value, last_slot: u64) -> bool {
         && work["first"]["slot"]
             .as_u64()
             .zip(work["last"]["slot"].as_u64())
-            .is_some_and(|(first, last)| FIRST <= first && first <= last && last <= last_slot)
+            .is_some_and(|(first, last)| first_slot <= first && first <= last && last <= last_slot)
 }
 
 pub(super) fn observe(
@@ -82,7 +80,7 @@ pub(super) fn observe(
         "epoch 227 checkpoint resource sample changed owners"
     );
     let work = &sample["useful_work"];
-    Ok(bounded_work(work, &launch, route.last).then(|| work.clone()))
+    Ok(bounded_work(work, &launch, [route.checkpoint_start().1, route.last]).then(|| work.clone()))
 }
 
 #[cfg(test)]
@@ -91,15 +89,17 @@ mod tests {
 
     #[test]
     fn checkpoint_progress_requires_append_identity_and_bounded_slots() {
-        let last = scope::PREDECESSOR.last;
+        let route = &scope::CHECKPOINT_98148166;
+        let [first, last] = bounds(route.unit).unwrap();
+        assert_eq!([first, last], [98_140_846, 98_148_166]);
         let launch = json!({"invocation_id":"current","main_pid":17,
             "append_log":{"path":"/log","device":4,"inode":5}});
-        let work = json!({"journal_invocation_id":"current","first":{"slot":FIRST},"last":{"slot":last},
+        let work = json!({"journal_invocation_id":"current","first":{"slot":first},"last":{"slot":last},
             "append_log_evidence":{"path":"/log","device":4,"inode":5,"producer_main_pid":17,
                 "stdout_append_binding_verified":true}});
-        assert!(bounded_work(&work, &launch, last));
+        assert!(bounded_work(&work, &launch, [first, last]));
         for (field, value) in [
-            ("/first/slot", json!(FIRST - 1)),
+            ("/first/slot", json!(first - 1)),
             ("/last/slot", json!(last + 1)),
             ("/journal_invocation_id", json!("previous")),
             ("/append_log_evidence/inode", json!(6)),
@@ -111,7 +111,7 @@ mod tests {
         ] {
             let mut changed = work.clone();
             *changed.pointer_mut(field).unwrap() = value;
-            assert!(!bounded_work(&changed, &launch, last), "accepted {field}");
+            assert!(!bounded_work(&changed, &launch, [first, last]), "accepted {field}");
         }
     }
 }
