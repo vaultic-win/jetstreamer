@@ -15,6 +15,7 @@ pub const TMPFS_BYTES: u64 = 188 << 30;
 pub const MEMORY: u64 = 200 << 30;
 pub const DISK: u64 = 64 << 20;
 pub const CPUS: &str = "20-21";
+pub const CPU_IDS: [u32; 2] = [20, 21];
 pub(super) const EXCLUSIVE: &str = "20-21,84-85";
 pub const SCHEMA: &str = "foundation-epoch271-verification-tail-custody-roster-v1";
 pub const ADMISSION_SCHEMA: &str = "foundation-epoch271-verification-tail-custody-admission-v1";

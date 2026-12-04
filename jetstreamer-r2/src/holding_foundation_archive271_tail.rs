@@ -1,9 +1,9 @@
 //! Encrypted byte custody for epoch 271's complete archive and unique epoch 272 tail.
 use super::*;
 use horizon_singleton211_launch::native262::foundation_roster::holding271_tail::{
-    ADMISSION_SCHEMA, CPUS, DISK, FIRST_TAIL_SLOT, LAST_TAIL_SLOT, MEMORY, PARK, PLAN_SCHEMA,
-    PROOF_SHA, QUOTE_KEY, ROOT, SCHEMA, SOURCE, SOURCE_BYTES, SOURCE_SHA, TAIL_POSITIONS,
-    TMPFS_BYTES, UNIT,
+    ADMISSION_SCHEMA, CPU_IDS, CPUS, DISK, FIRST_TAIL_SLOT, LAST_TAIL_SLOT, MEMORY, PARK,
+    PLAN_SCHEMA, PROOF_SHA, QUOTE_KEY, ROOT, SCHEMA, SOURCE, SOURCE_BYTES, SOURCE_SHA,
+    TAIL_POSITIONS, TMPFS_BYTES, UNIT,
 };
 use std::os::unix::fs::DirBuilderExt;
 
@@ -131,7 +131,7 @@ fn admissible(admission: &Bound, before: &Stamp) -> Result<(u64, u64)> {
             && fit["schema"] == SCHEMA
             && scope["unit"] == UNIT
             && scope["source"] == json!(proof())
-            && scope["candidate_cpus"] == CPUS
+            && scope["candidate_cpus"] == json!(CPU_IDS)
             && scope["tmpfs_bytes"] == TMPFS_BYTES
             && fit["filesystem_device"] == before.device
             && clock()?.checked_sub(measured).is_some_and(|age| age <= 90)
