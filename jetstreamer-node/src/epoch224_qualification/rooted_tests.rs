@@ -1,6 +1,6 @@
 use super::{
-    BOOTSTRAP_SLOT, FIRST_HOURLY_END_SLOT, OUTPUT_END_SLOT, verify_checkpoints,
-    verify_rooted_tables,
+    BOOTSTRAP_SLOT, FIRST_HOURLY_END_SLOT, OUTPUT_END_SLOT, SECOND_HOURLY_END_SLOT,
+    verify_checkpoints, verify_rooted_tables,
 };
 use crate::{BankHashExpectation, SlotPresenceState, build_slot_presence_map};
 use jetstreamer_firehose::{
@@ -80,6 +80,42 @@ fn hourly_window_requires_its_exact_accounts_checkpoint() {
         BankHashExpectation::LegacyAccountsHash(Default::default()),
     );
     assert!(verify_checkpoints(&expected, FIRST_HOURLY_END_SLOT).is_err());
+}
+
+#[test]
+fn overlapping_second_hourly_window_requires_the_intermediate_checkpoint() {
+    let expected: BTreeMap<_, _> = [
+        (
+            BOOTSTRAP_SLOT,
+            "3SdyhqCuei4esVf8imz8A2rPB1z83sAK3KHbtKefJDS7",
+        ),
+        (
+            FIRST_HOURLY_END_SLOT,
+            "7PjK3mYMxgozyjXtZvBj3MUn2ESZCk7h7x5tsLqaDJTi",
+        ),
+        (
+            SECOND_HOURLY_END_SLOT,
+            "DJEYMjdN61HUm1uZR5QykKCALWLRiz8Q4WjbKmsnJ2fJ",
+        ),
+    ]
+    .into_iter()
+    .map(|(slot, hash)| {
+        (
+            slot,
+            BankHashExpectation::LegacyAccountsHash(hash.parse().unwrap()),
+        )
+    })
+    .collect();
+    verify_checkpoints(&expected, SECOND_HOURLY_END_SLOT).unwrap();
+    for slot in [
+        BOOTSTRAP_SLOT,
+        FIRST_HOURLY_END_SLOT,
+        SECOND_HOURLY_END_SLOT,
+    ] {
+        let mut missing = expected.clone();
+        missing.remove(&slot);
+        assert!(verify_checkpoints(&missing, SECOND_HOURLY_END_SLOT).is_err());
+    }
 }
 
 /// The mirror serves the authentic CAR headers and the bounded gap bodies in the

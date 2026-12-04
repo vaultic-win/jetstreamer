@@ -5,6 +5,7 @@ mod rooted_tests;
 
 pub(crate) const BOOTSTRAP_SLOT: u64 = 96_767_522;
 pub(crate) const FIRST_HOURLY_END_SLOT: u64 = 96_779_826;
+pub(crate) const SECOND_HOURLY_END_SLOT: u64 = 96_788_114;
 // The last epoch-224 root precedes its canonical end by 382 slots. Use the
 // first retained compatible later root, and keep the epoch-225 suffix private.
 pub(crate) const OUTPUT_END_SLOT: u64 = 97_631_459;
@@ -62,12 +63,18 @@ pub(super) fn verify_checkpoints(
         BOOTSTRAP_SLOT,
         "3SdyhqCuei4esVf8imz8A2rPB1z83sAK3KHbtKefJDS7",
     );
+    const FIRST_HOURLY: (u64, &str) = (
+        FIRST_HOURLY_END_SLOT,
+        "7PjK3mYMxgozyjXtZvBj3MUn2ESZCk7h7x5tsLqaDJTi",
+    );
     let required: &[(u64, &str)] = match terminal_slot {
-        FIRST_HOURLY_END_SLOT => &[
+        FIRST_HOURLY_END_SLOT => &[BOOTSTRAP, FIRST_HOURLY],
+        SECOND_HOURLY_END_SLOT => &[
             BOOTSTRAP,
+            FIRST_HOURLY,
             (
-                FIRST_HOURLY_END_SLOT,
-                "7PjK3mYMxgozyjXtZvBj3MUn2ESZCk7h7x5tsLqaDJTi",
+                SECOND_HOURLY_END_SLOT,
+                "DJEYMjdN61HUm1uZR5QykKCALWLRiz8Q4WjbKmsnJ2fJ",
             ),
         ],
         OUTPUT_END_SLOT => &[
@@ -93,7 +100,7 @@ pub(super) fn verify_checkpoints(
     Ok(())
 }
 
-/// This build supports the first rooted hourly window and the complete
+/// This build supports two rooted hourly windows from the held bootstrap and the complete
 /// epoch with its private verification suffix through the first later root.
 /// The ordinary focused path independently requires explicit verification,
 /// snapshot/checkpoint files, and an output path, and writes no canonical sidecar.
@@ -108,14 +115,17 @@ pub(crate) fn validate_launch(
         || last_epoch != 224
         || !matches!(
             qualification,
-            Some((BOOTSTRAP_SLOT, FIRST_HOURLY_END_SLOT | OUTPUT_END_SLOT))
+            Some((
+                BOOTSTRAP_SLOT,
+                FIRST_HOURLY_END_SLOT | SECOND_HOURLY_END_SLOT | OUTPUT_END_SLOT
+            ))
         )
         || root_checkpoint_cohort
         || recovery_requested
     {
         return Err(format!(
             "the epoch224-v1-6-25-qualification build requires private focused epoch 224 \
-             from snapshot {BOOTSTRAP_SLOT} through {FIRST_HOURLY_END_SLOT} or {OUTPUT_END_SLOT}; \
+             from snapshot {BOOTSTRAP_SLOT} through {FIRST_HOURLY_END_SLOT}, {SECOND_HOURLY_END_SLOT}, or {OUTPUT_END_SLOT}; \
              ordinary replay, root cohorts, recovery, and publication are unavailable"
         ));
     }
@@ -128,7 +138,11 @@ mod tests {
 
     #[test]
     fn admits_the_exact_registered_focused_spans() {
-        for end in [FIRST_HOURLY_END_SLOT, OUTPUT_END_SLOT] {
+        for end in [
+            FIRST_HOURLY_END_SLOT,
+            SECOND_HOURLY_END_SLOT,
+            OUTPUT_END_SLOT,
+        ] {
             assert!(validate_launch(224, 224, Some((BOOTSTRAP_SLOT, end)), false, false).is_ok());
             assert!(
                 validate_launch(224, 224, Some((BOOTSTRAP_SLOT, end - 1)), false, false).is_err()
