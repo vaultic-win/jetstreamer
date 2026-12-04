@@ -195,7 +195,13 @@ def advance(qualified):
                 return
             lines = result.stderr.rstrip().splitlines()
             last_line = lines[-1] if lines else ""
-            if last_line == "BlockingIOError: [Errno 11] Resource temporarily unavailable":
+            busy = last_line == "BlockingIOError: [Errno 11] Resource temporarily unavailable"
+            manager_read_timed_out = (
+                not result.stdout and "in predecessor_closure" in result.stderr
+                and last_line.startswith("subprocess.TimeoutExpired: Command '['/usr/bin/systemctl', 'show',")
+                and "horizon-qualify-162-thirtyseventh-replay-20261203-v1.service" in last_line
+            )
+            if busy or manager_read_timed_out:
                 time.sleep(4)
                 continue
             if last_line not in deferred and "cadence needs its current accepted fleet" not in last_line:
