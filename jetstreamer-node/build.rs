@@ -51,6 +51,8 @@ fn hex_prefix(bytes: &[u8], take: usize) -> String {
 }
 
 fn main() {
+    const EPOCH227: &str = "CARGO_FEATURE_EPOCH227_V1_6_25_CHECKPOINT_98095759";
+    const EPOCH227_ADJACENT: &str = "CARGO_FEATURE_EPOCH227_V1_6_25_ADJACENT_98155903";
     const EPOCH229: &str = "CARGO_FEATURE_EPOCH229_CHECKPOINT_CONTINUATION_DIAGNOSTIC";
     const EPOCH231: &str = "CARGO_FEATURE_EPOCH231_CHECKPOINT_CONTINUATION_DIAGNOSTIC";
     const EPOCH231_HOURLY: &str = "CARGO_FEATURE_EPOCH231_HOURLY_CHECKPOINT_DIAGNOSTIC";
@@ -74,10 +76,7 @@ fn main() {
         (EPOCH229_HOURLY, "epoch 229 hourly transaction demotion"),
         (EPOCH231, "epoch 231–232 continuation"),
         (EPOCH230_VOTE_BOUNDARY, "epoch 230 vote boundary"),
-        (
-            "CARGO_FEATURE_EPOCH227_V1_6_25_CHECKPOINT_98095759",
-            "epoch 227 hourly checkpoint",
-        ),
+        (EPOCH227, "epoch 227 hourly checkpoint"),
     ] {
         if env::var_os(feature).is_some() {
             if feature == EPOCH231 && env::var_os(EPOCH231_ADJACENT).is_some() {
@@ -105,6 +104,7 @@ fn main() {
                     !key.starts_with("CARGO_FEATURE_")
                         || key == feature
                         || key == "CARGO_FEATURE_DEFAULT"
+                        || (feature == EPOCH227 && key == EPOCH227_ADJACENT)
                         || (feature == EPOCH231 && key == EPOCH231_HOURLY)
                         || (feature == EPOCH231
                             && key == EPOCH231_HOURLY_EXTENSION
