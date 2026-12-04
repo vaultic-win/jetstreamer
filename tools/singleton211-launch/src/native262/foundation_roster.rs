@@ -5523,6 +5523,7 @@ pub fn run() -> Result<()> {
                         | "--delivery258-current-recovery-quote"
                         | "--delivery258-retained-recovery-quote"
                         | "--replay296-quote"
+                        | replay296::CODEC_QUOTE
                         | "--focused230-quote"
                         | HOURLY_231_FLAG | EXTENSION_231_FLAG | RETRY_EXTENSION_231_FLAG | FOLLOWING_231_FLAG | HOURLY_99834333_231_FLAG | HOURLY_99841973_231_FLAG | ADJACENT_99849803_231_FLAG | ADJACENT_RETRY_231_FLAG
                         | "--hourly230-quote"
@@ -5637,7 +5638,7 @@ pub fn run() -> Result<()> {
                 .map_err(|_| anyhow::anyhow!("invalid controller name"))?,
         ),
         Some(_) => bail!(
-            "use --as-controller UNIT, --full-replay-quote, --full256-quote, --full258-quote, --full260-quote, --delivery226-quote, --staged-delivery226-quote, --delivery252-quote, --delivery261-quote, --replay296-quote, --focused230-quote, --hourly230-quote, --hourly230-second-quote, --first7871-230-quote, --v1627-230-quote, --next-v1627-230-quote, --retry-next-v1627-230-quote, --focused258-quote, --focused260-quote, --overlap266-quote, --focused296-quote, --trace296-quote, --feature296-quote, --codec-window296-quote, --suffix226-preview, --interval141-third-quote, --interval141-fourth-quote, --interval141-fifth-quote, --interval141-sixth-quote or --interval141-seventh-quote"
+            "use --as-controller UNIT, --full-replay-quote, --full256-quote, --full258-quote, --full260-quote, --delivery226-quote, --staged-delivery226-quote, --delivery252-quote, --delivery261-quote, --replay296-quote, --replay296-codec-quote, --focused230-quote, --hourly230-quote, --hourly230-second-quote, --first7871-230-quote, --v1627-230-quote, --next-v1627-230-quote, --retry-next-v1627-230-quote, --focused258-quote, --focused260-quote, --overlap266-quote, --focused296-quote, --trace296-quote, --feature296-quote, --codec-window296-quote, --suffix226-preview, --interval141-third-quote, --interval141-fourth-quote, --interval141-fifth-quote, --interval141-sixth-quote or --interval141-seventh-quote"
         ),
     };
     let checkpoint_227_route = command.as_deref().and_then(|flag| flag.to_str()).and_then(checkpoint227::by_flag);
@@ -5889,8 +5890,8 @@ pub fn run() -> Result<()> {
             delivery258::input(&mut native)
                 .and_then(|proof| measure(&mut native, None, Some(Quote::Delivery258(proof, route))))
         }
-        Some(flag) if flag == "--replay296-quote" || flag == "--replay296-codec-quote" =>
-            replay_296_quote(&mut native, flag == "--replay296-codec-quote")
+        Some(flag) if flag == "--replay296-quote" || flag == replay296::CODEC_QUOTE =>
+            replay_296_quote(&mut native, flag == replay296::CODEC_QUOTE)
             .and_then(|quote| measure(&mut native, None, Some(Quote::Replay296(quote)))),
         Some(flag) if flag == "--restore263-quote" => restore263::preparation()
             .and_then(|proof| measure(&mut native, None, Some(Quote::Restore263(proof)))),

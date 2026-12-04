@@ -32,6 +32,7 @@ const PROFILE: (&str, &str) = (
     "c9287ddad9c6bba36fda7bedb7c76cf42ca57576b76c3b6a648ce1b7f473d0f0",
 );
 
+pub(super) const CODEC_QUOTE: &str = "--replay296-codec-quote";
 pub(super) const CODEC_UNIT: &str = "horizon-qualify-296-codec-full-retry-v3.service";
 pub(super) const CODEC_GUARD: &str = "horizon-296-codec-full-retry-protective-v3";
 pub(super) const CODEC_GUARD_SERVICE: &str = "horizon-296-codec-full-retry-protective-v3.service";
