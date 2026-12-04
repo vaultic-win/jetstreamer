@@ -659,19 +659,31 @@ CODEC_128129775_296 = Scope(
     "73c50a736d1e65df050d7e18a755e1a7e6d4a2db71f71f51d21ccca0be4a8096",
     173_207_977_984, 128 << 30, 64 << 20, "40-47",
 )
-CODEC_ROUTES_296 = (CODEC_WINDOW_296, ADJACENT_CODEC_296, NEXT_CODEC_296, CODEC_128129775_296)
+CODEC_128136138_296 = Scope(
+    296, V / "horizon296-codec-window-128136138-v1",
+    "horizon-qualify-296-codec-window-128136138-v1.service",
+    "horizon-296-codec-window-128136138-protective-v1.service",
+    "epoch296-private-codec-window-qualification", "foundation-epoch296-replay-roster-binding-v1",
+    "ff04dfe4d31627b04b3c1559a123fc919fe255cddd7be9d4a3d42fc1795829fb",
+    "33d85b368570da017d00cc69d37b6c3ebe0aa45c33b64bbbba2988ad998154c3",
+    173_207_977_984, 128 << 30, 64 << 20, "40-47",
+)
+CODEC_ROUTES_296 = (CODEC_WINDOW_296, ADJACENT_CODEC_296, NEXT_CODEC_296, CODEC_128129775_296, CODEC_128136138_296)
 CODEC_WINDOW_GUARD_CPU = {
     CODEC_WINDOW_296: "96", ADJACENT_CODEC_296: "96", NEXT_CODEC_296: "104", CODEC_128129775_296: "104",
+    CODEC_128136138_296: "104",
 }
 CODEC_ADJACENT_PREDECESSORS_296 = {
     NEXT_CODEC_296: (128115710, 128122396, 6300, "b7216c3ac08f49a985b215e41fe556dc"),
     CODEC_128129775_296: (128122396, 128129775, 6686, "569a3b66ab9643cea49e4f12e25fda57"),
+    CODEC_128136138_296: (128129775, 128136138, 7379, "700a5a1127a8407e87b49709048cb1bd"),
 }
 SCOPED_ARGS = {
     "--codec-window296": CODEC_WINDOW_296,
     "--codec-window296-128115710": ADJACENT_CODEC_296,
     "--codec-window296-128122396": NEXT_CODEC_296,
     "--codec-window296-128129775": CODEC_128129775_296,
+    "--codec-window296-128136138": CODEC_128136138_296,
     "--window266": WINDOW_266,
     "--successor266": SUCCESSOR_266,
     "--following266": FOLLOWING_266,
@@ -1455,11 +1467,20 @@ def launch(kit, roster_ref, scope, *, retry_codec_window=False):
         assert tested["worker_started"] is False and tested["publication_authorized"] is False
         assert tested["schema"] == f"foundation-epoch296-{end_slot}-namespace-v1"
         recheck = ops.bound(profile["bootstrap_recheck"])
-        assert recheck["schema"] == f"foundation-epoch296-{bootstrap_slot}-bootstrap-rehash-v1"
-        assert recheck["custody"] == profile["bootstrap"] and recheck["pid1_success_cursor"]
-        assert all(profile["readonly_bindings"][0][key] == value for key, value in recheck["snapshot"].items())
+        assert recheck["pid1_success_cursor"]
+        if scope is CODEC_128136138_296:
+            assert recheck["schema"] == f"foundation-epoch296-{bootstrap_slot}-bootstrap-footprint-v1"
+            assert recheck["bootstrap"] == profile["bootstrap"] and recheck["snapshot_extracted"] is False
+            snapshot = recheck["independently_rehashed_snapshot"]
+            assert recheck["verified_snapshot_sha256"] == snapshot["sha256"]
+            assert 0 < recheck["block_rounded_regular_bytes"] < scope.cap
+        else:
+            assert recheck["schema"] == f"foundation-epoch296-{bootstrap_slot}-bootstrap-rehash-v1"
+            assert recheck["custody"] == profile["bootstrap"]
+            snapshot = recheck["snapshot"]
+        assert all(profile["readonly_bindings"][0][key] == value for key, value in snapshot.items())
         custody = ops.bound(profile["bootstrap"])
-        bootstrap = recheck["snapshot"].copy()
+        bootstrap = snapshot.copy()
         assert all(bootstrap[key] == custody["snapshot"][key] for key in
                    ("path", "sha256", "size", "device", "inode", "mtime_ns", "ctime_ns"))
         assert custody["publication_authorized"] is False and custody["worker_started"] is False
