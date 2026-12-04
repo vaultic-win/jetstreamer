@@ -13,7 +13,7 @@ use jetstreamer_horizon_observe::staged247_rss::{
 };
 use jetstreamer_horizon_observe::successor247 as successor;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const PINNED_247_UNIT: &str = "horizon-upload-247-pinned-public-v254.service";
 const PINNED_247_IMAGE: &str = "/var/lib/jetstreamer/horizon211-staged-recovery-v1/jetstreamer-r2";
@@ -270,6 +270,29 @@ fn ordinary_delivery_join(row: &Value, fleet: &Value, o: &Value, name: &str) -> 
     )
 }
 
+fn measured_qualification_replay(row: &Value, invocation: &str) -> bool {
+    let work = &row["useful_work"];
+    let first_slot = work["first"]["slot"].as_u64();
+    let last_slot = work["last"]["slot"].as_u64();
+    let slot_delta = last_slot.zip(first_slot).and_then(|(last, first)| last.checked_sub(first));
+    let since = work["since_unix_seconds"].as_u64().and_then(|value| value.checked_mul(1_000_000));
+    let until = work["until_unix_seconds"].as_u64().and_then(|value| value.checked_mul(1_000_000));
+    let first = work["first"]["realtime_microseconds"].as_u64();
+    let last = work["last"]["realtime_microseconds"].as_u64();
+
+    row["resource_only"] != true
+        && row["post_replay_finalization"] != true
+        && work["sufficient_for_rates"] == true
+        && work["journal_invocation_id"] == invocation
+        && slot_delta.is_some_and(|delta| delta > 0 && work["slot_delta"] == delta)
+        && matches!(
+            (since, until, first, last),
+            (Some(since), Some(until), Some(first), Some(last))
+                if since <= first && first < last && last <= until
+                    && until - last <= 300_000_000
+        )
+}
+
 fn checked(o: &Value, ledger: &Value) -> Result<Value> {
     ensure!(
         ledger["first_epoch"] == 201
@@ -278,6 +301,7 @@ fn checked(o: &Value, ledger: &Value) -> Result<Value> {
         "memory target requires same-sample 201–300 fleet"
     );
     let mut owners = BTreeMap::new();
+    let mut guarded_qualifications = BTreeSet::new();
     let mut extraction = Vec::new();
     for active in ledger["active"].as_array().context("fleet active census")? {
         let unit = if active["producer"].is_object() {
@@ -324,11 +348,15 @@ fn checked(o: &Value, ledger: &Value) -> Result<Value> {
                 "epoch 230 bounded mismatch trace has a foreign scope"
             );
         }
+        let guarded_qualification = super::fleet::split227::matches(name)
+            || super::fleet::checkpoint227::matches(name)
+            || super::fleet::demotion229::owns(name)
+            || super::fleet::focused_foundation::resource_only(name);
+        if guarded_qualification && active["phase"] == "diagnostic-qualification" {
+            guarded_qualifications.insert(name);
+        }
         let comparable = !bounded_mismatch_trace
-            && !super::fleet::split227::matches(name)
-            && !super::fleet::checkpoint227::matches(name)
-            && !super::fleet::demotion229::owns(name)
-            && !super::fleet::focused_foundation::resource_only(name)
+            && !guarded_qualification
             && !super::fleet::extract226::assembly::resource_only(name)
             && matches!(
                 active["phase"].as_str(),
@@ -490,7 +518,9 @@ fn checked(o: &Value, ledger: &Value) -> Result<Value> {
             seen.insert(name.to_string(), ()).is_none(),
             "duplicate memory observation"
         );
-        if *comparable {
+        if *comparable
+            || (guarded_qualifications.contains(name) && measured_qualification_replay(row, iid))
+        {
             ensure!(
                 row["useful_work"]["sufficient_for_rates"] == true,
                 "comparable lane lacks settled execution evidence"
@@ -979,6 +1009,45 @@ mod tests {
         let ledger = json!({"first_epoch":201,"last_epoch":300,"sampled_at_utc":o["recorded_at_utc"],"active":active});
         (o, ledger)
     }
+    #[test]
+    fn guarded_qualification_rss_is_counted_only_with_recent_invocation_bound_replay() {
+        let (mut observer, mut ledger) = fixture();
+        let unit = "horizon-qualify-227-v1625-checkpoint-98140845-v1.service";
+        ledger["active"][0]["producer"]["Id"] = json!(unit);
+        let invocation = ledger["active"][0]["producer"]["InvocationID"].clone();
+        let row = &mut observer["diagnostic_replays"][0]["observation"];
+        for role in [
+            "producer_before", "producer_after", "controller_before", "controller_after",
+        ] {
+            row[role]["unit"] = json!(unit);
+        }
+        row["useful_work"] = json!({
+            "sufficient_for_rates":true,
+            "journal_invocation_id":invocation,
+            "since_unix_seconds":100,
+            "until_unix_seconds":110,
+            "first":{"slot":98_137_900,"realtime_microseconds":102_000_000},
+            "last":{"slot":98_137_904,"realtime_microseconds":108_000_000},
+            "slot_delta":4
+        });
+        let advancing = report(&observer, &ledger);
+        assert_eq!(advancing["valid"], true, "{advancing}");
+        assert_eq!(advancing["executing_lanes"], 3);
+        assert_eq!(advancing["non_replay_owner_count"], 0);
+        for (field, bad) in [
+            ("journal_invocation_id", json!("f".repeat(32))),
+            ("slot_delta", json!(3)),
+            ("until_unix_seconds", json!(410)),
+        ] {
+            let mut stale = observer.clone();
+            stale["diagnostic_replays"][0]["observation"]["useful_work"][field] = bad;
+            let result = report(&stale, &ledger);
+            assert_eq!(result["valid"], true, "{result}");
+            assert_eq!(result["executing_lanes"], 2);
+            assert_eq!(result["non_replay_owner_count"], 1);
+        }
+    }
+
     #[test]
     fn extraction_charges_both_same_sample_owners_without_replay_credit() {
         let (mut observer, mut ledger) = fixture();
