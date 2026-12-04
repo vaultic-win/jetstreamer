@@ -694,7 +694,10 @@ if __name__ == "__main__":
         installed = extension.checked_release()
     else:
         installed = cadence.checked_release()
-    cycle = installed["successor_cycle" if route is FIRST else "cycle"]
+    if route is ADJACENT_99881173:
+        cycle = installed["binding"]
+    else:
+        cycle = installed["successor_cycle" if route is FIRST else "cycle"]
     assert f"argv[]=/usr/bin/python3 -B {cycle['path']} run ;" in kit.ops.props(
         "foundation-publication-cadence-v222.service", ["ExecStart"])["ExecStart"]
     with kit.partition.take():
