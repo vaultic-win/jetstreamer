@@ -102,6 +102,20 @@ pub(super) const ADJACENT_99849803: Window = Window {
     ..THROUGH_99841973
 };
 
+pub(super) const ADJACENT_99849803_RETRY: Window = Window {
+    state: "/var/lib/jetstreamer/horizon231-adjacent-99849803-runtime-v2",
+    unit: "horizon-qualify-checkpoint-continuation-231-99849803-v2.service",
+    node: "/var/lib/jetstreamer/horizon231-99849803-static-inputs-v2/jetstreamer-node",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99849803-v2",
+    guard: "horizon-231-adjacent-99849803-protective-v2.service",
+    timer: "horizon-231-adjacent-99849803-protective-v2.timer",
+    ..ADJACENT_99849803
+};
+
+fn is_adjacent(window: &Window) -> bool {
+    [ADJACENT_99849803.unit, ADJACENT_99849803_RETRY.unit].contains(&window.unit)
+}
+
 pub(super) const EXIT_SCHEMA: &str = "foundation-epoch231-hourly-pid1-exit-v1";
 const FIRST: u64 = 99_803_090;
 const BOOTSTRAP_HASH: &str = "42P5KSaezAgfvTUMtuFUiEtjpsmagMA2UbWoWJPAKCqr";
@@ -113,11 +127,11 @@ const EXTENSION_LAUNCH_SHA: &str =
     "feb706223a16927ad0decd4fc3578f3424de3fd6d462c15ece4ba46cdf38d920";
 
 fn replay_start(window: &Window) -> u64 {
-    if window.unit == ADJACENT_99849803.unit { 99_841_974 } else { FIRST }
+    if is_adjacent(window) { 99_841_974 } else { FIRST }
 }
 
 fn worker_sha(window: &Window) -> &'static str {
-    if window.unit == ADJACENT_99849803.unit {
+    if is_adjacent(window) {
         "cdeccad9eb39d0a45b2108d01ae23371c7d6e44adb4ec461227c26d7b1e1f831"
     } else {
         WORKER_SHA
@@ -163,7 +177,7 @@ pub(super) fn launch(window: &Window, launch_sha: &str) -> Result<(Reference, Va
 fn output(window: &Window, launch: &Value) -> Result<Value> {
     let root = Path::new(window.root);
     let first = replay_start(window);
-    let bootstrap_hash = if window.unit == ADJACENT_99849803.unit {
+    let bootstrap_hash = if is_adjacent(window) {
         THROUGH_99841973.terminal_hash
     } else {
         BOOTSTRAP_HASH
