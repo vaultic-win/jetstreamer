@@ -64,7 +64,7 @@ def projection():
                  check_predecessor=checked_predecessor)
 
 
-def price(source, terminal, bootstrap, *, boot, end, unit, check_predecessor):
+def price(source, terminal, bootstrap, *, boot, end, unit, check_predecessor, worker_cap=None):
     parents = capture.parents()
     provider, writer = parents
     fleet_pin = capture.latest_fleet()
@@ -82,6 +82,9 @@ def price(source, terminal, bootstrap, *, boot, end, unit, check_predecessor):
     precharged = retained["previously_charged_ram"] if retained else 0
 
     charge = route.amounts(dict(phase="vacant"))
+    if worker_cap is not None:
+        route.need(0 < worker_cap <= route.CAP, "invalid scoped epoch 166 worker cap")
+        charge["home"] = worker_cap + route.CONTROL
     restore = dict(home=((bootstrap["size"] + 4095) // 4096) * 4096 + 128 * MIB,
                    ram=1024 * MIB, cpu=500_000)
     cpu = capture.cpu_headroom(roster, candidate_unit=unit, candidate_micros=charge["cpu"])

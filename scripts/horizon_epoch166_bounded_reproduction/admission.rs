@@ -26,6 +26,9 @@ compile_error!("the epoch 166 continuation from 72043593 requires the 72036831 r
 #[cfg(all(epoch166_after_72050466, not(epoch166_after_72043593)))]
 compile_error!("the epoch 166 continuation from 72050466 requires the 72043593 route");
 
+#[cfg(all(epoch166_after_72057246, not(epoch166_after_72050466)))]
+compile_error!("the epoch 166 continuation from 72057246 requires the 72050466 route");
+
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -58,8 +61,10 @@ const RUNTIME: &str = "epoch166-from-72029823-20261203-v1";
 const RUNTIME: &str = "epoch166-from-72036831-20261203-v1";
 #[cfg(all(epoch166_after_72043593, not(epoch166_after_72050466)))]
 const RUNTIME: &str = "epoch166-from-72043593-20261203-v1";
-#[cfg(epoch166_after_72050466)]
+#[cfg(all(epoch166_after_72050466, not(epoch166_after_72057246)))]
 const RUNTIME: &str = "epoch166-from-72050466-20261203-v1";
+#[cfg(epoch166_after_72057246)]
+const RUNTIME: &str = "epoch166-from-72057246-20261204-v1";
 const LANE: &str = "/home/sol/.jetstreamer-private/epoch166-independent-cold-20261120-v1";
 #[cfg(not(epoch166_capture_repair))]
 const RUN: &str = "bounded-write-version-20261124-v1";
@@ -79,8 +84,10 @@ const RUN: &str = "bounded-from-72029823-20261203-v1";
 const RUN: &str = "bounded-from-72036831-20261203-v1";
 #[cfg(all(epoch166_after_72043593, not(epoch166_after_72050466)))]
 const RUN: &str = "bounded-from-72043593-20261203-v1";
-#[cfg(epoch166_after_72050466)]
+#[cfg(all(epoch166_after_72050466, not(epoch166_after_72057246)))]
 const RUN: &str = "bounded-from-72050466-20261203-v1";
+#[cfg(epoch166_after_72057246)]
+const RUN: &str = "bounded-from-72057246-20261204-v1";
 const PRIOR: &str = "replacement-local3retry10-20261121-v1/cold-retry11-20261122";
 #[cfg(not(epoch166_capture_repair))]
 const UNIT: &str = "horizon-qualify-166-write-version-reproduction-20261124-v1.service";
@@ -100,8 +107,10 @@ const UNIT: &str = "horizon-qualify-166-from-72029823-20261203-v1.service";
 const UNIT: &str = "horizon-qualify-166-from-72036831-20261203-v1.service";
 #[cfg(all(epoch166_after_72043593, not(epoch166_after_72050466)))]
 const UNIT: &str = "horizon-qualify-166-from-72043593-20261203-v1.service";
-#[cfg(epoch166_after_72050466)]
+#[cfg(all(epoch166_after_72050466, not(epoch166_after_72057246)))]
 const UNIT: &str = "horizon-qualify-166-from-72050466-20261203-v1.service";
+#[cfg(epoch166_after_72057246)]
+const UNIT: &str = "horizon-qualify-166-from-72057246-20261204-v1.service";
 #[cfg(not(epoch166_capture_repair))]
 const TIMER: &str = "horizon-guard-166-write-version-reproduction-20261124-v1.timer";
 #[cfg(all(epoch166_capture_repair, not(epoch166_next_checkpoint)))]
@@ -120,8 +129,10 @@ const TIMER: &str = "horizon-guard-166-from-72029823-20261203-v1.timer";
 const TIMER: &str = "horizon-guard-166-from-72036831-20261203-v1.timer";
 #[cfg(all(epoch166_after_72043593, not(epoch166_after_72050466)))]
 const TIMER: &str = "horizon-guard-166-from-72043593-20261203-v1.timer";
-#[cfg(epoch166_after_72050466)]
+#[cfg(all(epoch166_after_72050466, not(epoch166_after_72057246)))]
 const TIMER: &str = "horizon-guard-166-from-72050466-20261203-v1.timer";
+#[cfg(epoch166_after_72057246)]
+const TIMER: &str = "horizon-guard-166-from-72057246-20261204-v1.timer";
 #[cfg(not(epoch166_capture_repair))]
 const ALIAS: &str = "/run/horizon-166-write-version-v1";
 #[cfg(all(epoch166_capture_repair, not(epoch166_next_checkpoint)))]
@@ -140,8 +151,10 @@ const ALIAS: &str = "/run/horizon-166-from-72029823-v1";
 const ALIAS: &str = "/run/horizon-166-from-72036831-v1";
 #[cfg(all(epoch166_after_72043593, not(epoch166_after_72050466)))]
 const ALIAS: &str = "/run/horizon-166-from-72043593-v1";
-#[cfg(epoch166_after_72050466)]
+#[cfg(all(epoch166_after_72050466, not(epoch166_after_72057246)))]
 const ALIAS: &str = "/run/horizon-166-from-72050466-v1";
+#[cfg(epoch166_after_72057246)]
+const ALIAS: &str = "/run/horizon-166-from-72057246-v1";
 #[cfg(not(epoch166_capture_repair))]
 const ROOT_SHA: &str = "6330ad3f82a308d4d616c7ddcf610faad5a97b4accfc0254013532ec821bdd15";
 #[cfg(epoch166_capture_repair)]
@@ -172,8 +185,10 @@ const GUARD: &str = "epoch166-from-72029823-guard-20261203-v1/GUARD_QUALIFIED.js
 const GUARD: &str = "epoch166-from-72036831-guard-20261203-v1/GUARD_QUALIFIED.json";
 #[cfg(all(epoch166_after_72043593, not(epoch166_after_72050466)))]
 const GUARD: &str = "epoch166-from-72043593-guard-20261203-v1/GUARD_QUALIFIED.json";
-#[cfg(epoch166_after_72050466)]
+#[cfg(all(epoch166_after_72050466, not(epoch166_after_72057246)))]
 const GUARD: &str = "epoch166-from-72050466-guard-20261203-236g-v1/GUARD_QUALIFIED.json";
+#[cfg(epoch166_after_72057246)]
+const GUARD: &str = "epoch166-from-72057246-guard-20261204-v1/GUARD_QUALIFIED.json";
 #[cfg(not(epoch166_capture_repair))]
 const GUARD_SHA: &str = "0dae43f20cdfe992fa26cc9141a3e395db7a68a82116a9c4e84577eb9d2fe5a5";
 #[cfg(epoch166_capture_repair)]
@@ -229,9 +244,9 @@ const LEGACY_CAP: u64 = 288 << 30;
 const CAP: u64 = LEGACY_CAP;
 #[cfg(epoch166_after_72050466)]
 const CAP: u64 = 236 << 30;
-#[cfg(not(epoch166_after_72050466))]
+#[cfg(any(not(epoch166_after_72050466), epoch166_after_72057246))]
 const LOG_PREPARED: &str = "OBSERVER_LOG_PREPARED.json";
-#[cfg(epoch166_after_72050466)]
+#[cfg(all(epoch166_after_72050466, not(epoch166_after_72057246)))]
 const LOG_PREPARED: &str = "OBSERVER_LOG_PREPARED_236G.json";
 const MIN_FLOOR: u64 = 8_297_502_499_408;
 #[cfg(all(epoch166_capture_repair, not(epoch166_next_checkpoint)))]
@@ -250,8 +265,10 @@ const CAPTURE_ACCOUNT: &str = "epoch166_after_72029823_accounting";
 const CAPTURE_ACCOUNT: &str = "epoch166_after_72036831_accounting";
 #[cfg(all(epoch166_after_72043593, not(epoch166_after_72050466)))]
 const CAPTURE_ACCOUNT: &str = "epoch166_after_72043593_accounting";
-#[cfg(epoch166_after_72050466)]
+#[cfg(all(epoch166_after_72050466, not(epoch166_after_72057246)))]
 const CAPTURE_ACCOUNT: &str = "epoch166_after_72050466_accounting";
+#[cfg(epoch166_after_72057246)]
+const CAPTURE_ACCOUNT: &str = "epoch166_after_72057246_accounting";
 
 fn runtime() -> PathBuf {
     Path::new(RT).join(RUNTIME)
