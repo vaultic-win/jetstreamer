@@ -995,7 +995,7 @@ pub(super) const CODEC_128157157_296: Focused = Focused {
     ..CODEC_128129775_296
 };
 
-pub(super) const SCOPES: [&Focused; 58] = [
+pub(super) const SCOPES: [&Focused; 59] = [
     &HOURLY_231,
     &EXTENSION_231,
     &RETRY_EXTENSION_231,
