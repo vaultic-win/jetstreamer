@@ -32,7 +32,7 @@ mod replay263;
 mod replay296;
 use focused::{
     BRIDGE_115002263, EXTENSION_115008107, EXTENSION_115013869, EXTENSION_115021104, EXTENSION_115028054, EXTENSION_115034707, EXTENSION_115040225, EXTENSION_115046201, EXTENSION_115052244, EXTENSION_115057217, EXTENSION_115063169,
-    ADJACENT_230, EXTENSION_231, EXTENSION_231_FLAG, RETRY_EXTENSION_231, RETRY_EXTENSION_231_FLAG, FOLLOWING_231, FOLLOWING_231_FLAG, HOURLY_99834333_231, HOURLY_99834333_231_FLAG, HOURLY_99841973_231, HOURLY_99841973_231_FLAG, ADJACENT_99849803_231, ADJACENT_99849803_231_FLAG, ADJACENT_RETRY_231, ADJACENT_RETRY_231_FLAG, FEATURE_296, CODEC_WINDOW_296, CODEC_WINDOW_296_FLAG, ADJACENT_CODEC_296, ADJACENT_CODEC_296_FLAG, NEXT_CODEC_296, NEXT_CODEC_296_FLAG, FIRST_7871_230, FOLLOWING_REPLAY_230, FOLLOWING_REPLAY_230_EXCLUSIVE, FOLLOWING_WINDOW_266, FOLLOWING_WINDOW_266_RETRY, GAP_230, HOURLY_230, HOURLY_231, HOURLY_231_ALL_CPUS, HOURLY_231_EXCLUSIVE, HOURLY_231_FLAG, LOADER_296, NEXT_V1627_230, OVERLAP_266,
+    ADJACENT_230, EXTENSION_231, EXTENSION_231_FLAG, RETRY_EXTENSION_231, RETRY_EXTENSION_231_FLAG, FOLLOWING_231, FOLLOWING_231_FLAG, HOURLY_99834333_231, HOURLY_99834333_231_FLAG, HOURLY_99841973_231, HOURLY_99841973_231_FLAG, ADJACENT_99849803_231, ADJACENT_99849803_231_FLAG, ADJACENT_RETRY_231, ADJACENT_RETRY_231_FLAG, FEATURE_296, CODEC_WINDOW_296, CODEC_WINDOW_296_FLAG, ADJACENT_CODEC_296, ADJACENT_CODEC_296_FLAG, NEXT_CODEC_296, NEXT_CODEC_296_FLAG, CODEC_128129775_296, CODEC_128129775_296_FLAG, FIRST_7871_230, FOLLOWING_REPLAY_230, FOLLOWING_REPLAY_230_EXCLUSIVE, FOLLOWING_WINDOW_266, FOLLOWING_WINDOW_266_RETRY, GAP_230, HOURLY_230, HOURLY_231, HOURLY_231_ALL_CPUS, HOURLY_231_EXCLUSIVE, HOURLY_231_FLAG, LOADER_296, NEXT_V1627_230, OVERLAP_266,
     NEXT_HOURLY_266, NEXT_HOURLY_266_EXCLUSIVE, OVERLAP_266_EXCLUSIVE, PREDECESSOR_266, RESTORE_258, RESTORE_260, RETRY_NEXT_V1627_230, SCOPES, SECOND_HOURLY_230,
     SUCCESSOR_REPLAY_230, SUCCESSOR_WINDOW_266, WINDOW_266,
     TRACE_296, V1627_230, WINDOW_114961313, WINDOW_114966869, WINDOW_114971743, WINDOW_114977106, WINDOW_114982600, WINDOW_114988960, WINDOW_114995346,
@@ -3359,9 +3359,10 @@ fn measure(
         252 | 261 => "24-31",
         262 if matches!(&quote, Some(Quote::Delivery262(_))) => delivery262::CPUS,
         296 if matches!(&quote, Some(Quote::Replay296(_))) => replay296::CPUS,
-        296 if matches!(&quote, Some(Quote::Focused(spec, _)) if spec.unit == NEXT_CODEC_296.unit) => NEXT_CODEC_296.cpus,
-        296 if matches!(&quote, Some(Quote::Focused(spec, _)) if spec.is_codec_window_296()) => CODEC_WINDOW_296.cpus,
-        296 => "56-63",
+        296 => match &quote {
+            Some(Quote::Focused(spec, _)) if spec.is_codec_window_296() => spec.cpus,
+            _ => "56-63",
+        },
         _ => "40-47",
         })?
     };
@@ -3413,7 +3414,7 @@ fn measure(
         .then(capitalization271::exclusive)
         .transpose()?;
     let (codec_window_296_group, codec_window_296_guard) =
-        if matches!(&quote, Some(Quote::Focused(spec, _)) if spec.unit == NEXT_CODEC_296.unit) {
+        if matches!(&quote, Some(Quote::Focused(spec, _)) if spec.is_codec_window_296() && spec.cpus == "40-47") {
             (units::parse_cpu_list("40-47,104-111")?, 104)
         } else {
             (units::parse_cpu_list("32-39,96-103")?, 96)
@@ -5614,7 +5615,7 @@ pub fn run() -> Result<()> {
                         | "--focused296-quote"
                         | "--trace296-quote"
                         | "--feature296-quote"
-                        | CODEC_WINDOW_296_FLAG | ADJACENT_CODEC_296_FLAG | NEXT_CODEC_296_FLAG
+                        | CODEC_WINDOW_296_FLAG | ADJACENT_CODEC_296_FLAG | NEXT_CODEC_296_FLAG | CODEC_128129775_296_FLAG
                         | "--suffix226-preview"
                         | "--assembly226-quote"
                         | "--verify226-quote"
@@ -6055,7 +6056,7 @@ pub fn run() -> Result<()> {
                         | "--focused296-quote"
                         | "--trace296-quote"
                         | "--feature296-quote"
-                        | CODEC_WINDOW_296_FLAG | ADJACENT_CODEC_296_FLAG | NEXT_CODEC_296_FLAG
+                        | CODEC_WINDOW_296_FLAG | ADJACENT_CODEC_296_FLAG | NEXT_CODEC_296_FLAG | CODEC_128129775_296_FLAG
                 )
             ) =>
         {
@@ -6110,6 +6111,7 @@ pub fn run() -> Result<()> {
                 Some(CODEC_WINDOW_296_FLAG) => &CODEC_WINDOW_296,
                 Some(ADJACENT_CODEC_296_FLAG) => &ADJACENT_CODEC_296,
                 Some(NEXT_CODEC_296_FLAG) => &NEXT_CODEC_296,
+                Some(CODEC_128129775_296_FLAG) => &CODEC_128129775_296,
                 _ => &LOADER_296,
             };
             spec.preflight()
