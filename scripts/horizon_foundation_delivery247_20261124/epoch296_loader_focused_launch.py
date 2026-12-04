@@ -1716,8 +1716,9 @@ if __name__ == "__main__":
         released = epoch296_128122396_cadence.checked_release()
         assert released["preflight"] == scope.preflight
         assert kit.ops.ref(launcher.resolve()) == released["launcher296"]
-        scripts.extend((Path(epoch266_overlap.__file__), Path(epoch296_128122396_cadence.__file__),
-                        Path(released["collector296"]["path"])))
+        scripts.extend((Path(epoch266_overlap.__file__), Path(epoch296_128122396_cadence.__file__)))
+        collector = Path(released["collector296"]["path"])
+        assert collector.read_bytes() == git("show", f"{remote}:{SOURCE / 'epoch296_feature_terminal.py'}")
         launcher_source = "epoch296_loader_focused_launch.py"
     if scope is CODEC_WINDOW_296:
         sys.path.insert(0, str(CONTROL))
