@@ -1911,6 +1911,7 @@ mod tests {
                 (115_075_012, OVERLAP_115075012.terminal_accounts),
                 (115_080_914, OVERLAP_115080914.terminal_accounts),
                 (115_087_500, OVERLAP_115087500.terminal_accounts),
+                (115_093_827, OVERLAP_115093827.terminal_accounts),
             ],
         );
         assert!(spec.verify_finalized_blockhash(OVERLAP_115100605_BLOCKHASH).is_ok());
