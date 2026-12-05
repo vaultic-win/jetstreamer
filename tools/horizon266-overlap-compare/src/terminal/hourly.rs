@@ -245,6 +245,33 @@ pub(super) const EPOCH224_96804790_RETRY: Hourly = Hourly {
     ..EPOCH224_96804790
 };
 
+pub(super) const EPOCH224_96813270: Hourly = Hourly {
+    state: "/var/lib/jetstreamer/horizon224-hourly-96813270-runtime-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-224-hourly-96813270-v1",
+    unit: "horizon-qualify-224-hourly-96813270-v1.service",
+    guard: "horizon-224-hourly-96813270-protective-v1.service",
+    timer: "horizon-224-hourly-96813270-protective-v1.timer",
+    node: "/var/lib/jetstreamer/horizon224-hourly-96813270-runtime-v1/static/jetstreamer-node",
+    profile_sha: match option_env!("JETSTREAMER_EPOCH224_96813270_PROFILE_SHA256") { Some(sha) => sha, None => "" },
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH224_96813270_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
+    last: 96_813_270,
+    intermediate: &[
+        EPOCH224_96804790.intermediate[0],
+        EPOCH224_96804790.intermediate[1],
+        (96_804_790, concat!(
+            "historical checkpoint slot=96804790 bank_hash=6pAJqGCGzxZNbtTcZEx9tmuwvWWD91z17GhhpKNNrFUT ",
+            "accounts_hash=6HRYyvCjhBEGEv4ZaAjSkc9yufYv8wtwwa9mCh42CgVS last_blockhash=EuwdrcWEcw2Ur2CY7MXyq9Y1om2eo4cmSHgksWEE76qF ",
+            "capitalization=504301531568115205 transactions=28257111038 tick_height=6195506624 ",
+            "complete=true writes=635 next_write_version=107375679502",
+        )),
+    ],
+    terminal_accounts: "EieHHdSMsBNY7aWUbV3HCbKVqCrLy9YFThMqC3deNDoo",
+    terminal_block: "8CJrTzqeaoPmyfzAPUXNVQD3r9znHNASUwgscz6LGPbK",
+    archive: "output/epoch-224-through-96813270.jet",
+    cap: 16 << 30,
+    ..EPOCH224_96804790_RETRY
+};
+
 // The producer is bounded at 14,400 seconds. Keep a small allowance for
 // watcher startup and the producer's terminal state settling.
 const CAPTURE_MS: i32 = 14_450_000;
@@ -336,7 +363,7 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
             && release["roster"] == admission["roster"]
             && release["guard_plan"] == row["guard_plan"]
             && release["publication_authorized"] == false
-            && (scope.unit != EPOCH224_96804790_RETRY.unit
+            && (![EPOCH224_96804790_RETRY.unit, EPOCH224_96813270.unit].contains(&scope.unit)
                 || (release["scratch_tmpfs_inodes"] == 2_000_000
                     && release["scratch_tmpfs_inodes"] == profile["scratch_tmpfs_inodes"]
                     && release["scratch_tmpfs_free_inodes"].as_u64()
@@ -777,7 +804,7 @@ pub(super) fn monitor(scope: &Hourly, launch_sha: &str) -> Result<Value> {
             &launch_ref,
             &launch,
             scope.exit_schema,
-            if [EPOCH224_96804790.unit, EPOCH224_96804790_RETRY.unit].contains(&scope.unit) { 21_650_000 } else { CAPTURE_MS },
+            if [EPOCH224_96804790.unit, EPOCH224_96804790_RETRY.unit, EPOCH224_96813270.unit].contains(&scope.unit) { 21_650_000 } else { CAPTURE_MS },
             &exit_dir,
         )?;
     }

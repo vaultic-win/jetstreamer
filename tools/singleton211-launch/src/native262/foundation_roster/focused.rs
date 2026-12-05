@@ -140,6 +140,18 @@ pub(super) const HOURLY_224_96804790_RETRY: Focused = Focused {
     ..HOURLY_224_96804790
 };
 
+pub(super) const HOURLY_224_96813270: Focused = Focused {
+    unit: "horizon-qualify-224-hourly-96813270-v1.service",
+    guard: "horizon-224-hourly-96813270-protective-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-224-hourly-96813270-v1",
+    state: "/var/lib/jetstreamer/horizon224-hourly-96813270-runtime-v1",
+    last: 96_813_270,
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH224_96813270_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
+    profile_sha: match option_env!("JETSTREAMER_EPOCH224_96813270_PROFILE_SHA256") { Some(sha) => sha, None => "" },
+    scratch_cap: 16 << 30,
+    ..HOURLY_224_96804790_RETRY
+};
+
 pub(super) const HOURLY_212_FLAG: &str = "--hourly212-91593602-quote";
 pub(super) const HOURLY_212_OVERLAP_FLAG: &str = "--hourly212-91600651-quote";
 pub(super) const HOURLY_212_91607497_FLAG: &str = "--hourly212-91607497-quote";
@@ -148,6 +160,7 @@ pub(super) const HOURLY_224_FLAG: &str = "--hourly224-96779826-quote";
 pub(super) const HOURLY_224_OVERLAP_FLAG: &str = "--hourly224-96788114-quote";
 pub(super) const HOURLY_224_96804790_FLAG: &str = "--hourly224-96804790-quote";
 pub(super) const HOURLY_224_96804790_RETRY_FLAG: &str = "--hourly224-96804790-retry-quote";
+pub(super) const HOURLY_224_96813270_FLAG: &str = "--hourly224-96813270-quote";
 
 pub(super) struct FirstHourly {
     pub replay: &'static Focused,
@@ -219,6 +232,13 @@ pub(super) static FIRST_HOURLY: &[FirstHourly] = &[
         terminal_unit: "epoch224-hourly-96804790-terminal-v2.service",
         roster_schema: "foundation-epoch224-96804790-hourly-replay-roster-binding-v1",
         monitor_command: "monitor-hourly224-96804790-retry-terminal", custody_field: "bootstrap_custody",
+    },
+    FirstHourly {
+        replay: &HOURLY_224_96813270, all_cpus: "16-17,56-63", exclusive: "16-17,56-63,80-81,120-127",
+        guard_cpu: 16, terminal_cpu: 17, terminal_cores: "17,81", first_recorded: 96_768_000,
+        terminal_unit: "epoch224-hourly-96813270-terminal-v1.service",
+        roster_schema: "foundation-epoch224-96813270-hourly-replay-roster-binding-v1",
+        monitor_command: "monitor-hourly224-96813270-terminal", custody_field: "bootstrap_custody",
     },
 ];
 
@@ -1429,6 +1449,7 @@ pub(super) const SCOPES: &[&Focused] = &[
     &HOURLY_224_OVERLAP,
     &HOURLY_224_96804790,
     &HOURLY_224_96804790_RETRY,
+    &HOURLY_224_96813270,
     &HOURLY_231,
     &EXTENSION_231,
     &RETRY_EXTENSION_231,
@@ -1975,6 +1996,48 @@ fn verify_epoch224_96804790_source(receipt: &Value, profile: &Value) -> Result<b
         && namespace["inert_cli"] == receipt["inert_cli"]
         && image["node"] == profile["node"]
         && image["publication_authorized"] == false)
+}
+
+fn verify_epoch224_96813270_source(receipt: &Value, profile: &Value) -> Result<bool> {
+    let source_ref = Bound::new(
+        "/var/lib/jetstreamer/horizon224-after-96804790-source-preparation-v1/verified-predecessor.json",
+        "7f7ecfe0ce1dc82bbb439c703b7bde4f93a7d5a11088f7a3fd0892f3ea9a5abc",
+    );
+    let source = source_ref.sealed()?;
+    let verification = binding(&source["verification"])?.sealed()?;
+    let terminal = binding(&verification["terminal"])?.sealed()?;
+    let layout = binding(&receipt["storage_charges"])?.sealed()?;
+    let namespace = binding(&receipt["namespace"])?.sealed()?;
+    let build = binding(&profile["node_build"])?.sealed()?;
+    let built_node = binding(&build["artifacts"][0])?;
+    built_node.artifact()?;
+    Ok(receipt["source"] == json!(source_ref)
+        && source["first_new_slot"] == 96_804_791 && source["last_slot"] == 96_813_270
+        && source["new_finalized_blocks"] == 8_100 && source["replay_admitted"] == false
+        && profile["previous_terminal"] == verification["terminal"]
+        && profile["previous_verification"] == source["verification"]
+        && verification["verified"] == true && verification["full_poh_verified"] == true
+        && verification["positions"] == 36_791 && verification["blocks"] == 35_343
+        && verification["archive"] == terminal["private_output"]["archive"]
+        && terminal["unit"] == HOURLY_224_96804790_RETRY.unit
+        && terminal["private_output"]["terminal_checkpoint"]["slot"] == 96_804_790
+        && terminal["producer_drained"] == true && terminal["guard_drained"] == true
+        && terminal["failure"].is_null()
+        && receipt["storage_charges"] == profile["storage_charges"]
+        && layout["source"] == json!(source_ref)
+        && layout["expected_positions"] == 45_271 && layout["expected_poh_blocks"] == 43_443
+        && layout["proposed_whole_tree_cap_bytes"] == 16_u64 << 30
+        && layout["additional_bootstrap_bytes"] == 0
+        && namespace["scratch_bytes"] == 96_u64 << 30 && namespace["scratch_noswap"] == true
+        && namespace["scratch_inodes"] == 2_000_000
+        && namespace["available_scratch_inodes"].as_u64().is_some_and(|free| free > 1_900_000)
+        && namespace["physically_drained"] == true
+        && namespace["checkpoint_sha256"] == source["checkpoint_names"]["sha256"]
+        && build["retained_candidate"] == receipt["storage_charges"]
+        && build["verified_predecessor"] == json!(source_ref)
+        && build["checkpoint_names"] == source["checkpoint_names"]
+        && profile["node"]["sha256"] == built_node.sha256
+        && [source, verification, terminal, layout, namespace, build].iter().all(|row| row["publication_authorized"] == false))
 }
 
 fn verify_epoch224_inode_retry(receipt: &Value, profile: &Value) -> Result<bool> {
@@ -3698,6 +3761,9 @@ impl Focused {
         } else if self.unit == HOURLY_224_OVERLAP.unit {
             self.hourly_224_preflight(&receipt, &profile)?
                 && verify_epoch224_overlap_source(&receipt)?
+        } else if self.unit == HOURLY_224_96813270.unit {
+            self.hourly_224_preflight(&receipt, &profile)?
+                && verify_epoch224_96813270_source(&receipt, &profile)?
         } else if self.unit == HOURLY_224_96804790_RETRY.unit {
             self.hourly_224_preflight(&receipt, &profile)?
                 && verify_epoch224_96804790_source(&receipt, &profile)?
