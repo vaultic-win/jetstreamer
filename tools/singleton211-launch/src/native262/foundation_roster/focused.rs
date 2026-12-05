@@ -285,6 +285,21 @@ pub(super) const ADJACENT_99881173_231: Focused = Focused {
     profile_sha: "b9598953155a979dde26df1037b7ae9109392d4aa7fce72c6a3dd009a500fb19",
     ..ADJACENT_99849803_231
 };
+pub(super) const RETAINED_99888826_231: Focused = Focused {
+    unit: "horizon-qualify-checkpoint-continuation-231-99888826-retained-v1.service",
+    guard: "horizon-231-99888826-retained-protective-v1",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99888826-retained-v1",
+    last: 99_888_826,
+    scratch_cap: 24 << 30,
+    state: "/var/lib/jetstreamer/horizon231-99888826-retained-runtime-v1",
+    preflight_sha: "ba13c123dda2d7ad2d79c4d9d00e04f37894d26e7d0e4fd4a857caefc5da38a4",
+    profile_sha: "1f4eca48a3ee5273d14a3fa9a1e8d2e18cc165423b313663b9a9bea04e22e767",
+    ..ADJACENT_99881173_231
+};
+pub(super) const RETAINED_99888826_231_FLAG: &str = "--retained231-99888826-quote";
+pub(super) const RETAINED_99888826_231_CPUS: &str = "48-55";
+pub(super) const RETAINED_99888826_231_EXCLUSIVE: &str = "48-55,112-119";
+
 pub(super) const ADJACENT_99865367_231_FLAG: &str = "--adjacent231-99865367-quote";
 pub(super) const ADJACENT_99873490_231_FLAG: &str = "--adjacent231-99873490-quote";
 pub(super) const ADJACENT_99881173_231_FLAG: &str = "--adjacent231-99881173-quote";
@@ -1268,6 +1283,7 @@ pub(super) const SCOPES: &[&Focused] = &[
     &ADJACENT_99865367_231,
     &ADJACENT_99873490_231,
     &ADJACENT_99881173_231,
+    &RETAINED_99888826_231,
     &GAP_230,
     &HOURLY_230,
     &SECOND_HOURLY_230,
@@ -2669,6 +2685,35 @@ pub(super) fn predecessor_266_drained(n: &mut Native, row: &Value) -> Result<Opt
     Ok(Some(reference))
 }
 
+fn verify_epoch231_retained_intermediate(receipt: &Value, layout: &Value) -> Result<bool> {
+    let previous = binding(&receipt["intermediate_terminal"])?;
+    let verified = binding(&receipt["intermediate_verification"])?;
+    ensure!(
+        previous == Bound::new(
+            "/var/lib/jetstreamer/horizon231-adjacent-99881173-runtime-v1/terminal.json",
+            "99c73765e14ff17635547f52ce757ad247452969369d8b4fd8ee48266a3a3ddd",
+        ) && verified == Bound::new(
+            "/var/lib/jetstreamer/horizon231-adjacent-99881173-runtime-v1/verification-run-v1/completion.json",
+            "6e0640caf38fe163fc49ff1a0a5c64d7ac901109cc3b0766c604c325857c28a2",
+        ),
+        "epoch 231 retained replay requires the exact independently verified prior checkpoint"
+    );
+    let terminal = previous.sealed()?;
+    let proof = verified.sealed()?;
+    let source = binding(&layout["inputs"]["hourly_source"])?.sealed()?;
+    Ok(terminal["guard_drained"] == true
+        && terminal["failure"].is_null()
+        && terminal["private_output"]["terminal_checkpoint"]["slot"] == 99_881_173
+        && terminal["private_output"]["terminal_checkpoint"] == source["intermediate_checkpoint_all_fields"]
+        && proof["terminal"] == json!(previous)
+        && proof["producer_invocation"] == terminal["invocation_id"]
+        && proof["archive"] == terminal["private_output"]["archive"]
+        && proof["verified"] == true
+        && proof["positions"] == 7_683
+        && proof["blocks"] == 7_200
+        && proof["publication_authorized"] == false)
+}
+
 impl Focused {
     pub(super) fn is_following_230(&self) -> bool {
         [FOLLOWING_REPLAY_230.unit, FOLLOWING_99532078_230.unit, FOLLOWING_99540161_230.unit, FOLLOWING_99547701_230.unit, FOLLOWING_99556007_230.unit]
@@ -2703,7 +2748,7 @@ impl Focused {
     }
 
     fn is_adjacent_231(&self) -> bool {
-        [ADJACENT_99849803_231.unit, ADJACENT_RETRY_231.unit, ADJACENT_99857650_231.unit, ADJACENT_99865367_231.unit, ADJACENT_99873490_231.unit, ADJACENT_99881173_231.unit]
+        [ADJACENT_99849803_231.unit, ADJACENT_RETRY_231.unit, ADJACENT_99857650_231.unit, ADJACENT_99865367_231.unit, ADJACENT_99873490_231.unit, ADJACENT_99881173_231.unit, RETAINED_99888826_231.unit]
             .contains(&self.unit)
     }
 
@@ -3206,11 +3251,11 @@ impl Focused {
                 let parent = binding(&assets["parent_acceptance"])?.sealed()?;
                 let verification = binding(&receipt["predecessor_verification"])?;
                 let completed = verification.sealed()?;
-                let history_verified = if [ADJACENT_99857650_231.unit, ADJACENT_99865367_231.unit, ADJACENT_99873490_231.unit, ADJACENT_99881173_231.unit]
+                let history_verified = if [ADJACENT_99857650_231.unit, ADJACENT_99865367_231.unit, ADJACENT_99873490_231.unit, ADJACENT_99881173_231.unit, RETAINED_99888826_231.unit]
                     .contains(&self.unit)
                 {
                     let (expected_proof, expected_positions, expected_blocks) =
-                        if self.unit == ADJACENT_99881173_231.unit {
+                        if [ADJACENT_99881173_231.unit, RETAINED_99888826_231.unit].contains(&self.unit) {
                             ("5afb2491d3240fd27594e16db5d50873044255ce5a42a6fa53c04d5ae97a0174", 8_123, 7_700)
                         } else if self.unit == ADJACENT_99873490_231.unit {
                             ("e882318a343480abf4519a6221565887d1536e4b3d37850dfc41c6dda7167781", 7_717, 7_200)
@@ -3244,7 +3289,11 @@ impl Focused {
                 history_verified
                     && completed["publication_authorized"] == false
                     && profile["predecessor_verification"] == receipt["predecessor_verification"]
-                    && if self.unit == ADJACENT_99881173_231.unit {
+                    && if self.unit == RETAINED_99888826_231.unit {
+                        namespace["sealed_input_sha256"] == "c00c8d1919379ea5b0aceef2bde50fb35ad82c963283f6683723c2912e6b5b38"
+                            && parent["input_preparation"] == layout["inputs"]["hourly_source"]
+                            && verify_epoch231_retained_intermediate(&receipt, &layout)?
+                    } else if self.unit == ADJACENT_99881173_231.unit {
                         namespace["sealed_input_sha256"] == "6a9e15890bb9a2d9d65e06de647378f0ee4356f3bff385c16370cfac606f9ac1"
                             && parent["input_preparation"] == layout["inputs"]["hourly_source"]
                     } else if self.unit == ADJACENT_99873490_231.unit {

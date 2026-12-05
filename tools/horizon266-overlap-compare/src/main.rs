@@ -652,6 +652,12 @@ fn main() -> Result<()> {
         [command, digest] if command == "monitor-adjacent231-99881173-terminal" => {
             terminal::monitor_adjacent231_99881173(digest)?
         }
+        [command, digest] if command == "monitor-retained231-99888826-terminal" => {
+            terminal::monitor_retained231_99888826(digest)?
+        }
+        [command, terminal, launch, verification] if command == "compare-hourly231-99888826-overlap" => {
+            terminal::compare_hourly231_99888826_overlap(terminal, launch, verification)?
+        }
         [command, terminal, launch] if command == "compare-hourly231-99841973-overlap" => {
             terminal::compare_hourly231_99841973_overlap(terminal, launch)?
         }

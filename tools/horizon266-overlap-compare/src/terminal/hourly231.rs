@@ -164,6 +164,24 @@ pub(super) const ADJACENT_99881173: Window = Window {
     ..ADJACENT_99849803
 };
 
+pub(super) const RETAINED_99888826: Window = Window {
+    state: "/var/lib/jetstreamer/horizon231-99888826-retained-runtime-v1",
+    unit: "horizon-qualify-checkpoint-continuation-231-99888826-retained-v1.service",
+    node: "/var/lib/jetstreamer/horizon231-99888826-retained-static-v1/jetstreamer-node",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99888826-retained-v1",
+    guard: "horizon-231-99888826-retained-protective-v1.service",
+    timer: "horizon-231-99888826-retained-protective-v1.timer",
+    last: 99_888_826,
+    terminal_hash: "FNuNVHdKy9iKdN1LW21vn2WRn3XuHd8xDqoWVoV9Pig4",
+    terminal_blockhash: "3ABj4jbMYjH9oPBYQVCe9GoF2xmKyE7yycsPyiY9Aumg",
+    ..ADJACENT_99881173
+};
+
+const RETAINED_231_PRIOR_TERMINAL: &str =
+    "99c73765e14ff17635547f52ce757ad247452969369d8b4fd8ee48266a3a3ddd";
+const RETAINED_231_PRIOR_VERIFICATION: &str =
+    "6e0640caf38fe163fc49ff1a0a5c64d7ac901109cc3b0766c604c325857c28a2";
+
 pub(super) const EXIT_SCHEMA: &str = "foundation-epoch231-hourly-pid1-exit-v1";
 const FIRST: u64 = 99_803_090;
 const BOOTSTRAP_HASH: &str = "42P5KSaezAgfvTUMtuFUiEtjpsmagMA2UbWoWJPAKCqr";
@@ -185,7 +203,7 @@ fn bootstrap(window: &Window) -> (u64, &'static str) {
         unit if unit == ADJACENT_99873490.unit => {
             (ADJACENT_99865367.last, ADJACENT_99865367.terminal_hash)
         }
-        unit if unit == ADJACENT_99881173.unit => {
+        unit if [ADJACENT_99881173.unit, RETAINED_99888826.unit].contains(&unit) => {
             (ADJACENT_99873490.last, ADJACENT_99873490.terminal_hash)
         }
         unit if [ADJACENT_99849803.unit, ADJACENT_99849803_RETRY.unit].contains(&unit) => {
@@ -206,7 +224,7 @@ fn worker_sha(window: &Window) -> &'static str {
         unit if unit == ADJACENT_99873490.unit => {
             "f66d3df7c76a858365b7eb9d3c7299289cec2e90e0f7beeb4884c46fd3609885"
         }
-        unit if unit == ADJACENT_99881173.unit => {
+        unit if [ADJACENT_99881173.unit, RETAINED_99888826.unit].contains(&unit) => {
             "41cea72ea3ddc25bca554f4f10f44a66e1521365bbcf3e8dd2acc77a5eaa2986"
         }
         unit if [ADJACENT_99849803.unit, ADJACENT_99849803_RETRY.unit].contains(&unit) => {
@@ -302,7 +320,7 @@ fn output(window: &Window, launch: &Value) -> Result<Value> {
                 || manifest.bootstrap.last_blockhash == ADJACENT_99857650.terminal_blockhash)
             && (window.unit != ADJACENT_99873490.unit
                 || manifest.bootstrap.last_blockhash == ADJACENT_99865367.terminal_blockhash)
-            && (window.unit != ADJACENT_99881173.unit
+            && (![ADJACENT_99881173.unit, RETAINED_99888826.unit].contains(&window.unit)
                 || manifest.bootstrap.last_blockhash == ADJACENT_99873490.terminal_blockhash)
             && manifest.terminal.slot == window.last
             && manifest.terminal.slot_complete
@@ -331,6 +349,64 @@ fn output(window: &Window, launch: &Value) -> Result<Value> {
         "node_completion": {"path": result_path, "sha256": digest(&result_bytes), "identity": result_identity},
         "terminal_checkpoint": manifest.terminal,
     }))
+}
+
+fn output_with_intermediate(
+    window: &Window,
+    launch: &Value,
+    status: &UnitState,
+    boot: &str,
+) -> Result<Value> {
+    let mut result = output(window, launch)?;
+    if window.unit == RETAINED_99888826.unit {
+        let previous = Reference::new(
+            Path::new(ADJACENT_99881173.state).join("terminal.json"),
+            RETAINED_231_PRIOR_TERMINAL,
+        );
+        let old = previous.read()?;
+        let checkpoint: SegmentCheckpointSummary =
+            serde_json::from_value(old["private_output"]["terminal_checkpoint"].clone())?;
+        ensure!(checkpoint.slot == ADJACENT_99881173.last && checkpoint.slot_complete,
+            "epoch 231 retained intermediate reference differs");
+        let invocation = string(launch, "invocation_id")?;
+        let pid = launch["main_pid"].as_u64().context("missing epoch 231 PID")?.to_string();
+        let start = state_timestamp(status, "ExecMainStartTimestampMonotonic")?;
+        let stop = state_timestamp(status, "ExecMainExitTimestampMonotonic")?;
+        let group = format!("/system.slice/{}", window.unit);
+        let expected = checkpoint_message(&checkpoint);
+        let rows = producer_events_with_intermediate(
+            window.unit, invocation, bootstrap(window).0, Some(checkpoint.slot), window.last,
+        )?;
+        let events: Vec<_> = rows.iter().filter(|row| {
+            row["MESSAGE"].as_str().is_some_and(|message| {
+                message.contains("historical checkpoint slot=99881173 ")
+            })
+        }).collect();
+        let [event] = events.as_slice() else {
+            bail!("epoch 231 retained replay needs one intermediate checkpoint marker");
+        };
+        let (prefix, body) = string(event, "MESSAGE")?
+            .split_once("] ").context("missing epoch 231 native log prefix")?;
+        let stamp = timestamp(event)?;
+        ensure!(
+            event["_SYSTEMD_UNIT"] == window.unit
+                && event["_SYSTEMD_INVOCATION_ID"] == invocation
+                && event["_SYSTEMD_CGROUP"] == group
+                && event["_PID"] == pid
+                && event["_UID"] == "1000"
+                && event["_EXE"] == window.node
+                && event["_BOOT_ID"] == boot
+                && start < stamp && stamp < stop
+                && prefix.starts_with('[')
+                && prefix.ends_with(" INFO  jetstreamer_node::historical_replay")
+                && body == expected,
+            "epoch 231 retained replay's native intermediate checkpoint differs"
+        );
+        result["intermediate_checkpoint"] = json!({
+            "predecessor_terminal": previous, "checkpoint": checkpoint, "native_event": event,
+        });
+    }
+    Ok(result)
 }
 
 fn capture_overlap(
@@ -374,7 +450,7 @@ fn capture_overlap(
         string(&capture, "boot_id")?,
     )?;
     clean_exit(&producer, Some(&status), window.unit, invocation, pid, true)?;
-    let private = output(window, &launch)?;
+    let private = output_with_intermediate(window, &launch, &status, string(&capture, "boot_id")?)?;
     ensure!(
         private == terminal["private_output"],
         "epoch 231 checkpoint archive or manifest no longer matches its terminal receipt"
@@ -390,17 +466,22 @@ fn capture_overlap(
     let manifest: HistoricalSegmentManifest = serde_json::from_slice(&manifest_bytes)?;
     let archive_path = Path::new(string(&private["archive"], "path")?);
     let (archive, identity) = open_source(archive_path)?;
+    let (first, anchor) = if [ADJACENT_99881173.unit, RETAINED_99888826.unit].contains(&window.unit) {
+        (ADJACENT_99873490.last + 1, ADJACENT_99873490.terminal_blockhash)
+    } else {
+        (FIRST, BOOTSTRAP_BLOCKHASH)
+    };
     ensure!(
         serde_json::to_value(identity)? == private["archive"]["identity"]
-            && manifest.bootstrap.last_blockhash == BOOTSTRAP_BLOCKHASH,
+            && manifest.bootstrap.last_blockhash == anchor,
         "epoch 231 overlap archive identity or bootstrap anchor changed"
     );
-    let range = FIRST..through.last + 1;
+    let range = first..through.last + 1;
     let mut overlap = Overlap::new(
         231,
         range.clone(),
-        BOOTSTRAP_BLOCKHASH,
-        Some(FIRST..window.last + 1),
+        anchor,
+        Some(first..window.last + 1),
     );
     let mut reader = ArchiveReader::open(BufReader::new(&archive))?;
     validate_provenance(&mut reader, &manifest)?;
@@ -527,6 +608,69 @@ fn compare_overlap(
     }))
 }
 
+pub(super) fn compare_99888826_overlap(
+    terminal_sha: &str,
+    launch_sha: &str,
+    verification_sha: &str,
+) -> Result<Value> {
+    require_root()?;
+    let previous_terminal = Reference::new(
+        Path::new(ADJACENT_99881173.state).join("terminal.json"), RETAINED_231_PRIOR_TERMINAL,
+    ).read()?;
+    let previous_launch = string(&previous_terminal["launch"], "sha256")?;
+    let (previous, current) = std::thread::scope(|scope| -> Result<_> {
+        let previous = scope.spawn(|| capture_overlap(
+            &ADJACENT_99881173,
+            RETAINED_231_PRIOR_TERMINAL,
+            previous_launch,
+            &ADJACENT_99881173,
+        ));
+        let current = capture_overlap(&RETAINED_99888826, terminal_sha, launch_sha, &ADJACENT_99881173);
+        Ok((previous.join().map_err(|_| anyhow::anyhow!("epoch 231 predecessor reader panicked"))??, current?))
+    })?;
+    let (old, old_terminal, prior, old_bootstrap) = previous;
+    let (new, new_terminal, successor, new_bootstrap) = current;
+    let verify = |window: &Window, terminal: &Value, evidence: &Reference, digest: &str| -> Result<Reference> {
+        let reference = Reference::new(
+            Path::new(window.state).join("verification-run-v1/completion.json"), digest,
+        );
+        let body = reference.read()?;
+        ensure!(
+            body["schema"] == "foundation-epoch231-adjacent-private-verification-completion-v1"
+                && body["terminal"] == json!(evidence)
+                && body["producer_invocation"] == terminal["invocation_id"]
+                && body["archive"] == terminal["private_output"]["archive"]
+                && body["positions"] == window.last - bootstrap(window).0
+                && body["blocks"] == if window.unit == RETAINED_99888826.unit { 14_100 } else { 7_200 }
+                && body["verified"] == true
+                && body["qualified_current_branch"] == true
+                && body["publication_authorized"] == false,
+            "epoch 231 retained overlap requires both independently PoH-verified archives"
+        );
+        Ok(reference)
+    };
+    let prior_verification = verify(&ADJACENT_99881173, &old_terminal, &prior, RETAINED_231_PRIOR_VERIFICATION)?;
+    let successor_verification = verify(&RETAINED_99888826, &new_terminal, &successor, verification_sha)?;
+    ensure!(
+        old_bootstrap == new_bootstrap
+            && old.versions.first_raw == new.versions.first_raw
+            && old.versions.next_raw == new.versions.next_raw,
+        "epoch 231 retained overlap bootstrap or raw write versions differ"
+    );
+    let hash = normalized::compare("epoch 231 retained checkpoint", &old, &new)?;
+    Ok(json!({
+        "schema": "foundation-epoch231-99888826-private-overlap-v1", "epoch": 231,
+        "predecessor": prior, "predecessor_verification": prior_verification,
+        "successor": successor, "successor_verification": successor_verification,
+        "predecessor_archive": old_terminal["private_output"]["archive"],
+        "successor_archive": new_terminal["private_output"]["archive"],
+        "successor_invocation": new_terminal["invocation_id"],
+        "first": 99_873_491, "last": ADJACENT_99881173.last, "positions": 7_683,
+        "terminal_overlap_blockhash": ADJACENT_99881173.terminal_blockhash,
+        "normalized_sha256": sha256_hex_string(&hash), "publication_authorized": false,
+    }))
+}
+
 pub(super) fn monitor(window: &Window, launch_sha: &str) -> Result<Value> {
     require_root()?;
     let state = Path::new(window.state);
@@ -581,7 +725,7 @@ pub(super) fn monitor(window: &Window, launch_sha: &str) -> Result<Value> {
         pid,
         true,
     ) {
-        Ok(_) => output(window, &launch),
+        Ok(_) => output_with_intermediate(window, &launch, &captured, &boot),
         Err(error) => Err(error.context("epoch 231 replay failed")),
     };
     let _lock = predecessor::lock_cadence()?;
@@ -674,6 +818,14 @@ mod tests {
         assert_eq!(slot + 1, 99_873_491);
         assert_eq!(ADJACENT_99881173.last - slot, 7_683);
         assert_eq!(accounts_hash, ADJACENT_99873490.terminal_hash);
+    }
+
+    #[test]
+    fn retained_99888826_requires_the_prior_bootstrap_and_extended_terminal() {
+        assert_eq!(bootstrap(&RETAINED_99888826), bootstrap(&ADJACENT_99881173));
+        assert_eq!(worker_sha(&RETAINED_99888826), worker_sha(&ADJACENT_99881173));
+        assert_eq!(RETAINED_99888826.last - bootstrap(&RETAINED_99888826).0, 15_336);
+        assert_ne!(RETAINED_99888826.terminal_blockhash, ADJACENT_99881173.terminal_blockhash);
     }
 
     #[test]
