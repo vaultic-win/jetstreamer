@@ -240,6 +240,13 @@ pub(super) static FIRST_HOURLY: &[FirstHourly] = &[
         roster_schema: "foundation-epoch224-96813270-hourly-replay-roster-binding-v1",
         monitor_command: "monitor-hourly224-96813270-terminal", custody_field: "bootstrap_custody",
     },
+    FirstHourly {
+        replay: &RETAINED_99571829_230, all_cpus: "18-27", exclusive: "18-27,82-91",
+        guard_cpu: 26, terminal_cpu: 27, terminal_cores: "27,91", first_recorded: 99_556_008,
+        terminal_unit: "epoch230-retained-99571829-terminal-v1.service",
+        roster_schema: "foundation-epoch230-99571829-hourly-replay-roster-binding-v1",
+        monitor_command: "monitor-hourly230-99571829-terminal", custody_field: "bootstrap_custody",
+    },
 ];
 
 pub(super) fn first_hourly(unit: &str) -> Option<&'static FirstHourly> {
@@ -639,6 +646,23 @@ pub(super) const FOLLOWING_99556007_230: Focused = Focused {
     preflight_sha: "37a6096f018cd538e250e82bc2340196b17fb44fa91ff0cd5e328ed09be83200",
     profile_sha: "bf18700890a394602a31bf7c77ca6a7a7de3601085906192355267f2a8ae712a",
     ..FOLLOWING_99532078_230
+};
+
+pub(super) const RETAINED_99571829_230_FLAG: &str = "--retained230-99571829-replay-quote";
+pub(super) const RETAINED_99571829_230: Focused = Focused {
+    unit: "horizon-qualify-230-retained-99571829-v1.service",
+    guard: "horizon-230-retained-99571829-protective-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-230-retained-99571829-v1",
+    state: "/var/lib/jetstreamer/horizon230-retained-99571829-runtime-v1",
+    kind: "epoch230-private-retained-99571829-window",
+    first: 99_556_008,
+    last: 99_571_829,
+    cpus: "18-25",
+    producer_memory: 144 << 30,
+    preflight_schema: "foundation-epoch230-99571829-retained-runtime-preflight-v1",
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH230_99571829_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
+    profile_sha: match option_env!("JETSTREAMER_EPOCH230_99571829_PROFILE_SHA256") { Some(sha) => sha, None => "" },
+    ..FOLLOWING_99556007_230
 };
 
 pub(super) fn following_99532078_230_source() -> Result<Bound> {
@@ -1475,6 +1499,7 @@ pub(super) const SCOPES: &[&Focused] = &[
     &FOLLOWING_99540161_230,
     &FOLLOWING_99547701_230,
     &FOLLOWING_99556007_230,
+    &RETAINED_99571829_230,
     &V1627_230,
     &ADJACENT_230,
     &NEXT_V1627_230,
@@ -3279,6 +3304,9 @@ impl Focused {
     }
 
     pub(super) fn control_memory(&self) -> u64 {
+        if self.unit == RETAINED_99571829_230.unit {
+            return CONTROLLER_MEMORY;
+        }
         if self.is_adjacent_231() || [EXTENSION_231.unit, RETRY_EXTENSION_231.unit, FOLLOWING_231.unit, HOURLY_99834333_231.unit, HOURLY_99841973_231.unit].contains(&self.unit) {
             2 << 30
         } else if self.epoch == 266 || first_hourly(self.unit).is_some() {
@@ -3741,6 +3769,92 @@ impl Focused {
             && profile["guard_cpu"] == 16 && profile["terminal_cpu"] == 17)
     }
 
+    fn retained_99571829_230_preflight(&self, receipt: &Value, profile: &Value) -> Result<bool> {
+        let source = binding(&receipt["source"])?;
+        let prepared = source.sealed()?;
+        let verification = binding(&receipt["prior_playback"])?.sealed()?;
+        let drain = binding(&prepared["prior_drain"])?.sealed()?;
+        let terminal = binding(&prepared["prior_terminal"])?.sealed()?;
+        let namespace = binding(&receipt["namespace"])?.sealed()?;
+        let guard = binding(&receipt["guard_validation"])?.sealed()?;
+        let token = binding(&receipt["token_access"])?.sealed()?;
+        let custody = binding(&receipt["bootstrap_custody"])?.sealed()?;
+        let placement = binding(&receipt["cpu_trial"])?.sealed()?;
+        let ram = binding(&receipt["ram_trial"])?.sealed()?;
+        for key in ["node", "worker", "guard"] {
+            binding(&profile[key])?.artifact()?;
+        }
+        let checkpoint_names = binding(&profile["epoch_hashes"])?;
+        ensure!(checkpoint_names.sha256 == text(&prepared["checkpoint_names"], "sha256")?
+            && hash(&checkpoint_names.path)? == checkpoint_names.sha256, "epoch 230 checkpoint names changed");
+        let inputs = profile["readonly_bindings"].as_array().context("epoch 230 retained inputs")?;
+        ensure!(inputs.len() == 2, "epoch 230 retained bootstrap or genesis is missing");
+        for entry in inputs {
+            let path = Path::new(text(entry, "path")?);
+            let target = Path::new(text(entry, "destination")?);
+            let meta = fs::symlink_metadata(path)?;
+            let placeholder = fs::symlink_metadata(target)?;
+            ensure!(
+                path.canonicalize()? == path && target.canonicalize()? == target
+                    && target.starts_with(self.root)
+                    && meta.uid() == 0 && meta.mode() & 0o222 == 0 && meta.is_file() && meta.nlink() == 1
+                    && placeholder.uid() == 0 && placeholder.is_file() && placeholder.len() == 0
+                    && meta.dev() == num(entry, "device")? && meta.ino() == num(entry, "inode")?
+                    && meta.len() == num(entry, "bytes")?
+                    && meta.mtime() as i128 * 1_000_000_000 + meta.mtime_nsec() as i128 == num(entry, "mtime_ns")? as i128
+                    && meta.ctime() as i128 * 1_000_000_000 + meta.ctime_nsec() as i128 == num(entry, "ctime_ns")? as i128,
+                "epoch 230 retained input projection changed: {}", target.display()
+            );
+        }
+        let input = &custody["input"];
+        Ok(source.sha256 == "0296510e6538363c136ebf040cf1214588db6485ff61b19287c881d8d3a6502a"
+            && receipt["profile"] == json!(self.profile())
+            && receipt["source"] == profile["source_window"]
+            && prepared["schema"] == "foundation-epoch230-99571829-retained-source-v1"
+            && prepared["first_slot"] == self.first && prepared["last_slot"] == self.last
+            && prepared["bootstrap_slot"] == self.first - 1
+            && prepared["replay_positions"] == 15_822 && prepared["replay_finalized_blocks"] == 14_800
+            && prepared["additional_bootstrap_bytes"] == 0 && prepared["replay_admitted"] == false
+            && profile["schema"] == "foundation-epoch230-hourly-runtime-profile-v1"
+            && receipt["first_slot"] == self.first && receipt["first_recorded_slot"] == self.first
+            && profile["first_slot"] == self.first && profile["first_recorded_slot"] == self.first
+            && profile["last_slot"] == self.last && profile["range"] == json!([self.first, self.last])
+            && receipt["prior_playback"] == profile["prior_playback"]
+            && receipt["prior_playback"] == prepared["prior_verification"]
+            && profile["prior_terminal"] == prepared["prior_drain"]
+            && drain["state"] == "local-segment-committed" && drain["guard_drained"] == true
+            && terminal["producer_drained"] == true && terminal["producer_exit_status"] == 0
+            && drain["native_terminal"] == prepared["prior_terminal"]
+            && verification["native_terminal"] == prepared["prior_terminal"]
+            && verification["archive"] == terminal["archive"]
+            && verification["last_slot"] == 99_563_895
+            && verification["positions"] == 7_888 && verification["poh_blocks"] == 7_400
+            && terminal["terminal_checkpoint"] == prepared["overlap_checkpoint"]
+            && receipt["namespace"] == profile["namespace"] && namespace["source"] == receipt["source"]
+            && namespace["same_inode_readonly_bindings_verified"] == 3
+            && namespace["parent_cli_bound_verified"] == true && namespace["snapshot_names_verified"] == 3
+            && namespace["worker_executed"] == false && receipt["worker_execution"] == false
+            && receipt["cpu_trial"] == profile["cpu_trial"]
+            && placement["guard_cpu"] == profile["guard_cpu"] && profile["guard_cpu"] == 26
+            && placement["watcher_cpu"] == profile["terminal_cpu"] && profile["terminal_cpu"] == 27
+            && receipt["ram_trial"] == profile["ram_trial"]
+            && ram["proposed_producer_ram_bytes"] == self.producer_memory
+            && ram["proposed_combined_ram_bytes"] == self.producer_memory + self.control_memory() + (1 << 30)
+            && receipt["bootstrap_custody"] == profile["bootstrap_custody"]
+            && receipt["bootstrap_custody"] == prepared["retained_bootstrap_custody"]
+            && custody["bootstrap_slot"] == self.first - 1 && custody["whole_file_sha256_verified_by_restore"] == true
+            && custody["copy_drained"] == true && input["generation"] == "1633495977978079"
+            && ["path", "inode", "device", "bytes", "sha256", "ctime_ns", "mtime_ns"].iter()
+                .all(|field| inputs[0][*field] == input[*field] && inputs[0][*field] == prepared["retained_bootstrap"][*field])
+            && receipt["guard_validation"] == profile["static_guard_validation"]
+            && guard["validated"] == true && guard["unit"] == self.unit
+            && guard["plan_sha256"] == profile["static_guard_plan"]["sha256"]
+            && guard["self_sha256"] == profile["guard"]["sha256"]
+            && token["same_hook_reached_projected_token"] == true && token["worker_execution"] == false
+            && [prepared, verification, drain, terminal, namespace, token, custody, placement, ram]
+                .iter().all(|proof| proof["publication_authorized"] == false))
+    }
+
     pub(super) fn preflight(&self) -> Result<Bound> {
         let state = Path::new(self.state);
         let reference = Bound::new(state.join("preflight.json"), self.preflight_sha);
@@ -3758,6 +3872,8 @@ impl Focused {
                 && verify_epoch212_91614338_predecessor(&receipt, &profile)?
         } else if self.unit == HOURLY_212.unit {
             self.hourly_212_preflight(&receipt, &profile)?
+        } else if self.unit == RETAINED_99571829_230.unit {
+            self.retained_99571829_230_preflight(&receipt, &profile)?
         } else if self.unit == HOURLY_224_OVERLAP.unit {
             self.hourly_224_preflight(&receipt, &profile)?
                 && verify_epoch224_overlap_source(&receipt)?

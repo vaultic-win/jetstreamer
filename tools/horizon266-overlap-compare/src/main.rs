@@ -529,6 +529,9 @@ fn main() -> Result<()> {
         [command, digest] if command == "monitor-hourly224-96804790-retry-terminal" => {
             terminal::monitor_hourly224_96804790_retry_terminal(digest)?
         }
+        [command, digest] if command == "monitor-hourly230-99571829-terminal" => {
+            terminal::monitor_hourly230_99571829_terminal(digest)?
+        }
         [command, digest] if command == "monitor-hourly224-96813270-terminal" => {
             terminal::monitor_hourly224_96813270_terminal(digest)?
         }

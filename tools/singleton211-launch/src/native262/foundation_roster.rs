@@ -32,6 +32,7 @@ mod replay260;
 mod replay263;
 mod replay296;
 use focused::{
+    RETAINED_99571829_230, RETAINED_99571829_230_FLAG,
     FIRST_HOURLY, HOURLY_212, HOURLY_212_FLAG, HOURLY_212_OVERLAP, HOURLY_212_OVERLAP_FLAG,
     HOURLY_212_91607497, HOURLY_212_91607497_FLAG,
     HOURLY_212_91614338, HOURLY_212_91614338_FLAG,
@@ -4580,7 +4581,7 @@ fn measure(
                         && !hourly_controls.contains_key(scope.terminal_unit)
                 })
                 .map(|scope| scope.replay.control_memory()).sum::<u64>()
-                + u64::from(live_replays.contains_key(&230)) * CONTROLLER_MEMORY
+                + u64::from(live_replays.get(&230).is_some_and(|replay| focused::first_hourly(replay.unit).is_none())) * CONTROLLER_MEMORY
                 + live_replays.get(&231).and_then(|replay| focused::by_unit(replay.unit))
                     .map_or(0, focused::Focused::control_memory),
         )?,
@@ -4683,7 +4684,7 @@ fn measure(
             _ => unreachable!("a verification quote is present"),
         },
         141 => private_schema.as_deref().context("private 141 schema")?,
-        212 | 224 if first_hourly_quote.is_some() => first_hourly_quote.unwrap().roster_schema,
+        212 | 224 | 230 if first_hourly_quote.is_some() => first_hourly_quote.unwrap().roster_schema,
         226 if matches!(&quote, Some(Quote::Holding226(..))) => holding226::SCHEMA,
         226 if matches!(&quote, Some(Quote::Assembly226(_))) => assembly226::ROSTER_SCHEMA,
         226 if matches!(&quote, Some(Quote::Verify226(_))) => assembly226::VERIFY_SCHEMA,
@@ -5920,7 +5921,7 @@ pub fn run() -> Result<()> {
                         | "--runtime-streaming271-quote"
                         | "--adjacent230-replay-quote"
                         | "--successor230-replay-quote"
-                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG | FOLLOWING_99540161_230_FLAG | FOLLOWING_99547701_230_FLAG | FOLLOWING_99556007_230_FLAG
+                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG | FOLLOWING_99540161_230_FLAG | FOLLOWING_99547701_230_FLAG | FOLLOWING_99556007_230_FLAG | RETAINED_99571829_230_FLAG
                         | "--focused296-quote"
                         | "--trace296-quote"
                         | "--feature296-quote"
@@ -6348,7 +6349,7 @@ pub fn run() -> Result<()> {
                         | "--retry-next-v1627-230-quote"
                         | "--adjacent230-replay-quote"
                         | "--successor230-replay-quote"
-                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG | FOLLOWING_99540161_230_FLAG | FOLLOWING_99547701_230_FLAG | FOLLOWING_99556007_230_FLAG
+                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG | FOLLOWING_99540161_230_FLAG | FOLLOWING_99547701_230_FLAG | FOLLOWING_99556007_230_FLAG | RETAINED_99571829_230_FLAG
                         | "--focused258-quote"
                         | "--focused260-quote"
                         | "--overlap266-quote"
@@ -6425,6 +6426,7 @@ pub fn run() -> Result<()> {
                 Some(FOLLOWING_99532078_230_FLAG) => &FOLLOWING_99532078_230,
                 Some(FOLLOWING_99540161_230_FLAG) => &FOLLOWING_99540161_230,
                 Some(FOLLOWING_99547701_230_FLAG) => &FOLLOWING_99547701_230,
+                Some(RETAINED_99571829_230_FLAG) => &RETAINED_99571829_230,
                 Some(FOLLOWING_99556007_230_FLAG) => &FOLLOWING_99556007_230,
                 Some("--focused258-quote") => &RESTORE_258,
                 Some("--focused260-quote") => &RESTORE_260,

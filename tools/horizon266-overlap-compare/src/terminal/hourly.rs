@@ -272,6 +272,43 @@ pub(super) const EPOCH224_96813270: Hourly = Hourly {
     ..EPOCH224_96804790_RETRY
 };
 
+pub(super) const EPOCH230_99571829: Hourly = Hourly {
+    state: "/var/lib/jetstreamer/horizon230-retained-99571829-runtime-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-230-retained-99571829-v1",
+    unit: "horizon-qualify-230-retained-99571829-v1.service",
+    guard: "horizon-230-retained-99571829-protective-v1.service",
+    timer: "horizon-230-retained-99571829-protective-v1.timer",
+    node: "/var/lib/jetstreamer/horizon230-continuation-stock-10eaffb0-v1/jetstreamer-node",
+    worker: "/var/lib/jetstreamer/horizon-supported-228-229-target1-46b4b4a-v1/jetstreamer-historical-worker-v1-6-20",
+    worker_sha: "f39140b9a9659e7c6e8207076a2d0c560a6b69df42cc92e19a421cf46c2b761c",
+    profile_sha: match option_env!("JETSTREAMER_EPOCH230_99571829_PROFILE_SHA256") { Some(sha) => sha, None => "" },
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH230_99571829_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
+    bootstrap: 99_556_007,
+    first_record: 99_556_008,
+    last: 99_571_829,
+    bootstrap_accounts: "Gd6BbS8v8UG2c2HUG3fu5rk9D6JrEqE5C9oKfTSNBU7E",
+    bootstrap_block: "2n7QKBWpfEmC5hNzDWdvDEco5ehJBiegu9iqRzzCVj6E",
+    intermediate: &[(99_563_895, concat!(
+        "historical checkpoint slot=99563895 bank_hash=DKpeSXZPaekKC4hHUaTP7YNdU2MoKogxVysyJV6SeXF2 ",
+        "accounts_hash=3YGJBqeJDkfCKSjKKVYKHwyGhLm6txQbn6JFz2XxP6sm last_blockhash=DxMpGXLKgEo4SpMcrwjdBAq62wWwgG3iRGboEbh1PWNN ",
+        "capitalization=505530856599085713 transactions=31051156898 tick_height=6372089344 ",
+        "complete=true writes=199 next_write_version=116942115858",
+    ))],
+    terminal_accounts: "GjBhSoEZRKQ4iy9hV6DBe32VyojFbx6Bn8U1QgWddgob",
+    terminal_block: "144ks5GJMXJTjbrVty9aDHXQkBAUjcGDAw8ELt76qsBz",
+    revision: "77bdb45d4af61fc687161ec06cc0178ff79726d5",
+    exit_schema: "foundation-epoch230-hourly-pid1-exit-v1",
+    terminal_schema: "foundation-epoch230-hourly-terminal-v1",
+    epoch: 230,
+    kind: "epoch230-private-retained-99571829-window",
+    admission_schema: "foundation-epoch230-focused-admission-v1",
+    release_schema: "foundation-epoch230-hourly-guard-release-fit-v1",
+    runtime: "solana-v1.6.20",
+    archive: "work/output/epoch-230-slots-99556008-99571829.jet",
+    custody_field: "bootstrap_custody",
+    cap: 90 << 30,
+};
+
 // The producer is bounded at 14,400 seconds. Keep a small allowance for
 // watcher startup and the producer's terminal state settling.
 const CAPTURE_MS: i32 = 14_450_000;
@@ -804,7 +841,7 @@ pub(super) fn monitor(scope: &Hourly, launch_sha: &str) -> Result<Value> {
             &launch_ref,
             &launch,
             scope.exit_schema,
-            if [EPOCH224_96804790.unit, EPOCH224_96804790_RETRY.unit, EPOCH224_96813270.unit].contains(&scope.unit) { 21_650_000 } else { CAPTURE_MS },
+            if [EPOCH224_96804790.unit, EPOCH224_96804790_RETRY.unit, EPOCH224_96813270.unit, EPOCH230_99571829.unit].contains(&scope.unit) { 21_650_000 } else { CAPTURE_MS },
             &exit_dir,
         )?;
     }
@@ -954,7 +991,7 @@ mod tests {
 
     #[test]
     fn hourly_manifests_exclude_warmup_and_bind_their_terminal() {
-        for scope in [&EPOCH212, &EPOCH224] {
+        for scope in [&EPOCH212, &EPOCH224, &EPOCH230_99571829] {
             check_extent(scope);
         }
     }
@@ -996,8 +1033,8 @@ mod tests {
         }))
         .unwrap();
         assert!(authorize_manifest(scope, &manifest).is_ok());
-        manifest.output_slot_start = scope.bootstrap + 1;
-        manifest.output_slot_count = scope.last - scope.bootstrap;
+        manifest.output_slot_start = scope.first_record - 1;
+        manifest.output_slot_count = scope.last - scope.first_record + 2;
         assert!(authorize_manifest(scope, &manifest).is_err());
         manifest.output_slot_start = scope.first_record;
         manifest.output_slot_count = scope.last - scope.first_record + 1;

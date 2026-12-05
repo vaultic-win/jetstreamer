@@ -31,6 +31,9 @@ const HOURLY_224_96804790_RETRY_STATE: &str = "horizon224-hourly-96804790-runtim
 const HOURLY_224_96813270_UNIT: &str = "horizon-qualify-224-hourly-96813270-v1.service";
 const HOURLY_224_96813270_STATE: &str = "horizon224-hourly-96813270-runtime-v1";
 
+const HOURLY_230_99571829_UNIT: &str = "horizon-qualify-230-retained-99571829-v1.service";
+const HOURLY_230_99571829_STATE: &str = "horizon230-retained-99571829-runtime-v1";
+
 struct FirstHourly {
     unit: &'static str,
     epoch: u64,
@@ -153,6 +156,15 @@ const FIRST_HOURLY: &[FirstHourly] = &[
         first: 96_767_523, recorded: 96_768_000, last: 96_813_270, cap: 16 << 30,
         guard_cpu: 16, terminal_cpu: 17, custody_field: "bootstrap_custody",
         roster_schema: "foundation-epoch224-96813270-hourly-replay-roster-binding-v1",
+    },
+    FirstHourly {
+        unit: HOURLY_230_99571829_UNIT, epoch: 230, state: HOURLY_230_99571829_STATE,
+        root: "/home/ubuntu/.jetstreamer-private/qualification-230-retained-99571829-v1",
+        profile_sha: match option_env!("JETSTREAMER_EPOCH230_99571829_PROFILE_SHA256") { Some(sha) => sha, None => "" },
+        preflight_sha: match option_env!("JETSTREAMER_EPOCH230_99571829_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
+        first: 99_556_008, recorded: 99_556_008, last: 99_571_829, cap: 90 << 30,
+        guard_cpu: 26, terminal_cpu: 27, custody_field: "bootstrap_custody",
+        roster_schema: "foundation-epoch230-99571829-hourly-replay-roster-binding-v1",
     },
 ];
 
@@ -939,6 +951,13 @@ const SCOPES: &[Scope] = &[
     },
     Scope {
         epoch: 230,
+        unit: HOURLY_230_99571829_UNIT,
+        attempt: "retained-230-99571829-v1",
+        state: HOURLY_230_99571829_STATE,
+        kind: "epoch230-private-retained-99571829-window",
+    },
+    Scope {
+        epoch: 230,
         unit: FOLLOWING_99556007_230_UNIT,
         attempt: "following-99556007-v1",
         state: FOLLOWING_99556007_230_STATE,
@@ -1480,7 +1499,11 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
                 && roster["capacity"]["fits"] == true
                 && roster["capacity"]["candidate_disk_bytes"] == scope.cap + (256 << 20)
                 && roster["capacity"]["candidate_total_memory_bytes"]
-                    == ((if matches!(scope.unit, HOURLY_224_96804790_UNIT | HOURLY_224_96804790_RETRY_UNIT | HOURLY_224_96813270_UNIT) { 230_u64 } else { 134_u64 }) << 30)
+                    == match scope.unit {
+                        HOURLY_230_99571829_UNIT => (145_u64 << 30) + (256 << 20),
+                        HOURLY_224_96804790_UNIT | HOURLY_224_96804790_RETRY_UNIT | HOURLY_224_96813270_UNIT => 230_u64 << 30,
+                        _ => 134_u64 << 30,
+                    }
                 && roster["capacity"]["guard_floor_bytes"] == admission["minimum_free_bytes"]
                 && token["unit"] == claim.unit
                 && token["invocation_id"] == launch["invocation_id"]
