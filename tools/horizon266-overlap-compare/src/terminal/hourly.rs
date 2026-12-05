@@ -93,6 +93,28 @@ pub(super) const EPOCH212_OVERLAP: Hourly = Hourly {
     ..EPOCH212
 };
 
+pub(super) const EPOCH212_91607497: Hourly = Hourly {
+    state: "/var/lib/jetstreamer/horizon212-hourly-91607497-runtime-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-212-hourly-91607497-v1",
+    unit: "horizon-qualify-212-hourly-91607497-v1.service",
+    guard: "horizon-212-hourly-91607497-protective-v1.service",
+    timer: "horizon-212-hourly-91607497-protective-v1.timer",
+    profile_sha: match option_env!("JETSTREAMER_EPOCH212_91607497_PROFILE_SHA256") { Some(sha) => sha, None => "" },
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH212_91607497_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
+    last: 91_607_497,
+    intermediate: Some((91_600_651, concat!(
+        "historical checkpoint slot=91600651 bank_hash=TWdwFSQJmX9Rb2eGTrHMRVAgPueuQ35B6F647q9YQRW ",
+        "accounts_hash=5jtFmoqzNwBqzVjdJ7G9MvKCtmSZ96RGqVmDKDCXYgeJ last_blockhash=3B2e232VAmBqeXCzyk3Q7oWMs1oCbP7SkBYCcYdjXbiV ",
+        "capitalization=501828513069103579 transactions=23962790588 tick_height=5862441728 ",
+        "complete=true writes=172 next_write_version=91924172439",
+    ))),
+    terminal_accounts: "As2W6fasJpNGpPEsUxtP7Zui3vmcQ4sAeZXiEfTh9MR",
+    terminal_block: "2sMLVaxWiy82ToFDW7Ue8ppEpjpHoTNpkY44tq1Aitzd",
+    archive: "output/epoch-212-through-91607497.jet",
+    cap: 96 << 30,
+    ..EPOCH212_OVERLAP
+};
+
 pub(super) const EPOCH224: Hourly = Hourly {
     state: "/var/lib/jetstreamer/horizon224-hourly-96779826-runtime-v1",
     root: "/home/ubuntu/.jetstreamer-private/qualification-224-hourly-96779826-v1",

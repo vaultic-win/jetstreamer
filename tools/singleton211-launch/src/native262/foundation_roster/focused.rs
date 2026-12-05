@@ -48,6 +48,19 @@ pub(super) const HOURLY_212_OVERLAP: Focused = Focused {
     profile_sha: "4fb8c47a3dbba5ca57a95d65e8d27041416db95d6e53c6daaf651d98493df71c",
     ..HOURLY_212
 };
+pub(super) const HOURLY_212_91607497: Focused = Focused {
+    unit: "horizon-qualify-212-hourly-91607497-v1.service",
+    guard: "horizon-212-hourly-91607497-protective-v1",
+    cpus: "32-39",
+    scratch_cap: 96 << 30,
+    root: "/home/ubuntu/.jetstreamer-private/qualification-212-hourly-91607497-v1",
+    last: 91_607_497,
+    state: "/var/lib/jetstreamer/horizon212-hourly-91607497-runtime-v1",
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH212_91607497_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
+    profile_sha: match option_env!("JETSTREAMER_EPOCH212_91607497_PROFILE_SHA256") { Some(sha) => sha, None => "" },
+    ..HOURLY_212_OVERLAP
+};
+
 pub(super) const HOURLY_224: Focused = Focused {
     epoch: 224,
     unit: "horizon-qualify-224-hourly-96779826-v1.service",
@@ -86,6 +99,7 @@ pub(super) const HOURLY_224_OVERLAP: Focused = Focused {
 
 pub(super) const HOURLY_212_FLAG: &str = "--hourly212-91593602-quote";
 pub(super) const HOURLY_212_OVERLAP_FLAG: &str = "--hourly212-91600651-quote";
+pub(super) const HOURLY_212_91607497_FLAG: &str = "--hourly212-91607497-quote";
 pub(super) const HOURLY_224_FLAG: &str = "--hourly224-96779826-quote";
 pub(super) const HOURLY_224_OVERLAP_FLAG: &str = "--hourly224-96788114-quote";
 
@@ -117,6 +131,13 @@ pub(super) static FIRST_HOURLY: &[FirstHourly] = &[
         terminal_unit: "epoch212-hourly-91600651-terminal-v1.service",
         roster_schema: "foundation-epoch212-91600651-hourly-replay-roster-binding-v1",
         monitor_command: "monitor-hourly212-91600651-terminal", custody_field: "source",
+    },
+    FirstHourly {
+        replay: &HOURLY_212_91607497, all_cpus: "28-29,32-39", exclusive: "28-29,32-39,92-93,96-103",
+        guard_cpu: 28, terminal_cpu: 29, terminal_cores: "29,93", first_recorded: 91_584_000,
+        terminal_unit: "epoch212-hourly-91607497-terminal-v1.service",
+        roster_schema: "foundation-epoch212-91607497-hourly-replay-roster-binding-v1",
+        monitor_command: "monitor-hourly212-91607497-terminal", custody_field: "source",
     },
     FirstHourly {
         replay: &HOURLY_224, all_cpus: "16-17,56-63", exclusive: "16-17,56-63,80-81,120-127",
@@ -1269,6 +1290,7 @@ pub(super) const CODEC_128179866_296: Focused = Focused {
 pub(super) const SCOPES: &[&Focused] = &[
     &HOURLY_212,
     &HOURLY_212_OVERLAP,
+    &HOURLY_212_91607497,
     &HOURLY_224,
     &HOURLY_224_OVERLAP,
     &HOURLY_231,
@@ -1613,6 +1635,60 @@ fn verify_epoch212_overlap_predecessor(receipt: &Value, profile: &Value) -> Resu
         && verified["positions"] == 9_603
         && verified["blocks"] == 8_274
         && verified["archive"] == terminal["private_output"]["archive"])
+}
+
+fn verify_epoch212_91607497_predecessor(receipt: &Value, profile: &Value) -> Result<bool> {
+    let previous = Bound::new(
+        "/var/lib/jetstreamer/horizon212-hourly-91600651-runtime-v1/terminal.json",
+        "fd3e75ca00554081b738aae110c7ce97e2012744db4e39f82ef37446e5d03917",
+    );
+    let full_poh = Bound::new(
+        "/var/lib/jetstreamer/horizon212-hourly-91600651-runtime-v1/verification-run-v1/completion.json",
+        "10733d58c902e12d0d33758165dd8a7c5051b486bec0a655f8ddd0d7c41a627a",
+    );
+    let terminal = previous.sealed()?;
+    let independent = full_poh.sealed()?;
+    let source_ref = binding(&receipt["successor_source"])?;
+    let source = source_ref.sealed()?;
+    let witness_ref = binding(&receipt["predecessor_verification_drain"])?;
+    let witness = witness_ref.sealed()?;
+    let verified_boundary = binding(&witness["result"])?.sealed()?;
+    let token = binding(&receipt["token_access"])?.sealed()?;
+    let inert = binding(&receipt["inert_startup"])?.sealed()?;
+    Ok(source_ref.sha256 == "51804c0217957a037a52e87cf01f00e66a9fb5060901e8d9adf68f732a6c16f0"
+        && witness_ref.sha256 == "3bab17aa7565236c83c3180fb7dd464886493a4480d6f5161d70a3381e2d2922"
+        && receipt["successor_source"] == profile["successor_source"]
+        && receipt["predecessor_verification_drain"] == profile["predecessor_verification_drain"]
+        && receipt["predecessor_verification_drain"] == source["overlap_witness"]
+        && receipt["predecessor_full_poh"] == json!(full_poh)
+        && receipt["predecessor_terminal"] == json!(previous)
+        && receipt["predecessor_terminal"] == profile["predecessor_terminal"]
+        && receipt["predecessor_terminal"] == source["prior_terminal"]
+        && source["first_slot"] == 91_600_652 && source["last_slot"] == 91_607_497
+        && source["positions"] == 6_846 && source["blocks"] == 5_900
+        && terminal["state"] == "checkpoint-verified" && terminal["last_slot"] == 91_600_651
+        && terminal["producer_drained"] == true && terminal["guard_drained"] == true
+        && independent["terminal"] == json!(previous)
+        && independent["producer_invocation"] == terminal["invocation_id"]
+        && independent["archive"] == terminal["private_output"]["archive"]
+        && independent["full_poh_verified"] == true
+        && independent["positions"] == 16_652 && independent["blocks"] == 14_274
+        && independent["publication_authorized"] == false
+        && witness["cross_account_boundary_witness_passed"] == true
+        && witness["strict_overlap_accepted"] == false
+        && witness["manager"]["ActiveState"] == "inactive"
+        && witness["manager"]["ControlGroup"] == ""
+        && verified_boundary["successor"] == json!(previous)
+        && verified_boundary["successor_archive"] == independent["archive"]
+        && verified_boundary["overlap_accepted"] == false
+        && verified_boundary["boundary_account_histories"]["slot"] == 91_584_001
+        && verified_boundary["boundary_account_histories"]["retained_order_preserved_for_assembly"] == true
+        && verified_boundary["positions"] == 9_603
+        && token["same_hook_reached_projected_token"] == true
+        && token["worker_execution"] == false
+        && receipt["inert_startup"] == profile["inert_startup"]
+        && inert["passed"] == true && inert["worker_started"] == false
+        && inert["replay_admitted"] == false)
 }
 
 fn verify_epoch224_overlap_source(receipt: &Value) -> Result<bool> {
@@ -3130,8 +3206,9 @@ impl Focused {
             && profile["first_slot"] == self.first
             && profile["first_recorded_slot"] == 91_584_000
             && profile["last_slot"] == self.last
-            && profile["guard_cpu"] == 14
-            && profile["terminal_cpu"] == 15)
+            && first_hourly(self.unit).is_some_and(|hourly| {
+                profile["guard_cpu"] == hourly.guard_cpu && profile["terminal_cpu"] == hourly.terminal_cpu
+            }))
     }
 
     fn hourly_224_preflight(&self, receipt: &Value, profile: &Value) -> Result<bool> {
@@ -3229,6 +3306,9 @@ impl Focused {
         let proven_inputs = if self.unit == HOURLY_212_OVERLAP.unit {
             self.hourly_212_preflight(&receipt, &profile)?
                 && verify_epoch212_overlap_predecessor(&receipt, &profile)?
+        } else if self.unit == HOURLY_212_91607497.unit {
+            self.hourly_212_preflight(&receipt, &profile)?
+                && verify_epoch212_91607497_predecessor(&receipt, &profile)?
         } else if self.unit == HOURLY_212.unit {
             self.hourly_212_preflight(&receipt, &profile)?
         } else if self.unit == HOURLY_224_OVERLAP.unit {
