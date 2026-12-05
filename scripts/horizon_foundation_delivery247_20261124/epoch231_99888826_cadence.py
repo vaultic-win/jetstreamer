@@ -87,9 +87,9 @@ def render_cycle(raw):
     meter = "retained266_115075012.install_meter(diagnostic296_meter)\n"
     anchor = '    cohort += "-266115075012"\n'
     native = 'str(T / "epoch266_115075012_cadence.py"),\n           "--run-native-binding"'
-    inject = '''    next231 = retained231_99888826.checked_release()
-    assert publication_handoff.checked_image(next231["previous_fleet"]) == str(fleet_image)
-    fleet_image = Path(publication_handoff.checked_image(next231["fleet"]))
+    inject = '''    retained_231_release = retained231_99888826.checked_release()
+    assert publication_handoff.checked_image(retained_231_release["previous_fleet"]) == str(fleet_image)
+    fleet_image = Path(publication_handoff.checked_image(retained_231_release["fleet"]))
     if diagnostic296_meter.registration(retained231_99888826.VERSION) is not None:
         diagnostic296_meter.register_attempt(plan, retained231_99888826.VERSION,
                                              ordinary_replay=False, include_focused=True)
