@@ -54,9 +54,15 @@ fn main() {
     const EPOCH227: &str = "CARGO_FEATURE_EPOCH227_V1_6_25_CHECKPOINT_98095759";
     const EPOCH227_ADJACENT: &str = "CARGO_FEATURE_EPOCH227_V1_6_25_ADJACENT_98155903";
     const EPOCH227_ADJACENT_NEXT: &str = "CARGO_FEATURE_EPOCH227_V1_6_25_ADJACENT_98163407";
+    const EPOCH227_RETAINED: &str = "CARGO_FEATURE_EPOCH227_V1_6_25_RETAINED_98170549";
+    const EPOCH227_WINDOWS: [&str; 3] = [EPOCH227_ADJACENT, EPOCH227_ADJACENT_NEXT, EPOCH227_RETAINED];
     assert!(
-        env::var_os(EPOCH227_ADJACENT).is_none() || env::var_os(EPOCH227_ADJACENT_NEXT).is_none(),
-        "select only one adjacent epoch 227 checkpoint"
+        EPOCH227_WINDOWS
+            .iter()
+            .filter(|feature| env::var_os(feature).is_some())
+            .count()
+            <= 1,
+        "select only one adjacent or retained epoch 227 checkpoint"
     );
     const EPOCH229: &str = "CARGO_FEATURE_EPOCH229_CHECKPOINT_CONTINUATION_DIAGNOSTIC";
     const EPOCH231: &str = "CARGO_FEATURE_EPOCH231_CHECKPOINT_CONTINUATION_DIAGNOSTIC";
@@ -115,7 +121,7 @@ fn main() {
                     !key.starts_with("CARGO_FEATURE_")
                         || key == feature
                         || key == "CARGO_FEATURE_DEFAULT"
-                        || (feature == EPOCH227 && [EPOCH227_ADJACENT, EPOCH227_ADJACENT_NEXT].contains(&key.as_ref()))
+                        || (feature == EPOCH227 && EPOCH227_WINDOWS.contains(&key.as_ref()))
                         || (feature == EPOCH231 && key == EPOCH231_HOURLY)
                         || (feature == EPOCH231
                             && key == EPOCH231_HOURLY_EXTENSION

@@ -7,42 +7,42 @@ use crate::{
 use jetstreamer_node::segment_manifest::{HistoricalSegmentManifest, SegmentCheckpointSummary};
 use std::{env, path::PathBuf};
 
-const SNAPSHOT_SHA: &str = if super::ADJACENT_98163407 {
+const SNAPSHOT_SHA: &str = if super::BOOTSTRAP_98155903 {
     "cb8dda20931e98cca67ee1a75478733da9ae9827e8ad10346a73e6d36e70632c"
 } else if super::ADJACENT_98155903 {
     "59df055710eda49e6a9f2da5471c7afcf0be57e611d6c3a871dc06a875eb38c8"
 } else {
     "5a1bcd9387ee96d4bc82abde90eb154966446ddf6f0961cf681fe2d3e5571e8c"
 };
-const PREDECESSOR_WORKER_SHA: &str = if super::ADJACENT_98163407 {
+const PREDECESSOR_WORKER_SHA: &str = if super::BOOTSTRAP_98155903 {
     "9b09ee7973d3d85c3056f8a9b37db5c8b7d8ab8636766cdd99716d5913334910"
 } else if super::ADJACENT_98155903 {
     "fbc2cbcf9bcce8bdba5c0714ee6cb076707c61696237547ceb7e08ad285255c5"
 } else {
     "ed6365d9fe1f010dc681b71b76e531f05e1d4d15318adcfa127e564ab6dde719"
 };
-const PREDECESSOR_MANIFEST: &str = if super::ADJACENT_98163407 {
+const PREDECESSOR_MANIFEST: &str = if super::BOOTSTRAP_98155903 {
     "/var/lib/jetstreamer/horizon227-checkpoint-98163407-runtime-inputs-v1/predecessor-segment.json"
 } else if super::ADJACENT_98155903 {
     "/var/lib/jetstreamer/horizon227-checkpoint-98155903-runtime-inputs-v1/predecessor-segment.json"
 } else {
     "/var/lib/jetstreamer/horizon227-checkpoint-98148166-runtime-inputs-v1/predecessor-segment.json"
 };
-const PREDECESSOR_ACCOUNTS: &str = if super::ADJACENT_98163407 {
+const PREDECESSOR_ACCOUNTS: &str = if super::BOOTSTRAP_98155903 {
     "DpzMP8bCaUC4SshjszgXMKDRry76GNbrEwd3vVoYBv5D"
 } else if super::ADJACENT_98155903 {
     "EeYVqCcspTsunPFJ2MbfH5RhNkdL8Vu3sPtMCMLt53MH"
 } else {
     "5YZx69PzFfGUv6CsiXTsVThvWCUUFvoP39hVXyqGTbQH"
 };
-const PREDECESSOR_BLOCK: &str = if super::ADJACENT_98163407 {
+const PREDECESSOR_BLOCK: &str = if super::BOOTSTRAP_98155903 {
     "CxG5PttMyQBJHUMsPDuqAFPZMDt8i7g7EHtHFZ1StrEQ"
 } else if super::ADJACENT_98155903 {
     "8QQPKgUTmoeFHspPQCMH81K7bnS17enPH8bzs9oqA1vV"
 } else {
     "7bvf5y6jqGRc2XPpUA2CjcLjuZpw9TzzByxoZTh3Ghdi"
 };
-const PREDECESSOR_FIRST: u64 = if super::ADJACENT_98163407 {
+const PREDECESSOR_FIRST: u64 = if super::BOOTSTRAP_98155903 {
     98_148_167
 } else if super::ADJACENT_98155903 {
     98_140_846
@@ -53,8 +53,12 @@ const PREDECESSOR_FIRST: u64 = if super::ADJACENT_98163407 {
 pub(super) fn predecessor_checkpoint() -> Result<SegmentCheckpointSummary, String> {
     let evidence = Evidence {
         path: PathBuf::from(PREDECESSOR_MANIFEST),
-        sha256: env::var("JETSTREAMER_EPOCH227_ADJACENT_PREDECESSOR_SHA256")
-            .map_err(|_| "epoch 227 adjacent requires the sealed predecessor segment digest")?,
+        sha256: if super::RETAINED_98170549 {
+            "d5a41c613af0d48b5651bb56c18dcdb3bd74e989ad891da12a5aef33051d1795".into()
+        } else {
+            env::var("JETSTREAMER_EPOCH227_ADJACENT_PREDECESSOR_SHA256")
+                .map_err(|_| "epoch 227 adjacent requires the sealed predecessor segment digest")?
+        },
     };
     let manifest: HistoricalSegmentManifest =
         serde_json::from_slice(&sealed_bytes(&evidence, 1 << 20)?)
@@ -71,6 +75,29 @@ pub(super) fn predecessor_checkpoint() -> Result<SegmentCheckpointSummary, Strin
         "epoch 227 adjacent predecessor differs from the verified terminal scope",
     )?;
     Ok(manifest.terminal)
+}
+
+#[cfg(feature = "epoch227-v1-6-25-retained-98170549")]
+pub(super) fn overlap_checkpoint() -> Result<SegmentCheckpointSummary, String> {
+    #[derive(serde::Deserialize)]
+    struct RetainedWindow {
+        overlap_checkpoint: SegmentCheckpointSummary,
+    }
+
+    let evidence = Evidence {
+        path: PathBuf::from(
+            "/var/lib/jetstreamer/horizon227-checkpoint-98170549-runtime-inputs-v1/source-window.json",
+        ),
+        sha256: "7bedda89d67c6bc6b3db6d86475d87e3faa51d48aa59b8644e972fd6929aeeb7".into(),
+    };
+    let window: RetainedWindow = serde_json::from_slice(&sealed_bytes(&evidence, 1 << 20)?)
+        .map_err(|error| error.to_string())?;
+    require(
+        window.overlap_checkpoint.slot == super::OVERLAP_SLOT
+            && window.overlap_checkpoint.slot_complete,
+        "epoch 227 retained source lacks the complete prior checkpoint",
+    )?;
+    Ok(window.overlap_checkpoint)
 }
 
 pub(crate) fn bind_initialization(
