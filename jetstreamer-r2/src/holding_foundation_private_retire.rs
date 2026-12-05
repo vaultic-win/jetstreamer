@@ -151,9 +151,27 @@ pub(super) fn body_at(path: &Path, expected: &Stamp, sha: &str, original: bool) 
         "local private target generation changed"
     );
     let id = regular_identity(path)?;
-    let proof = hash_and_etag(path, id, DEFAULT_PART_SIZE)?;
+    let mut file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(path)?;
+    let opened = file.metadata()?;
     ensure!(
-        proof.sha256_hex == sha
+        identity(&opened) == id && Stamp::of(&opened) == stamp,
+        "local private body changed before hashing"
+    );
+    let mut digest = Sha256::new();
+    let mut remaining = id.length;
+    let mut buffer = vec![0; 8 << 20];
+    while remaining > 0 {
+        let count = usize::try_from(remaining.min(buffer.len() as u64))?;
+        file.read_exact(&mut buffer[..count])?;
+        digest.update(&buffer[..count]);
+        remaining -= count as u64;
+    }
+    ensure!(
+        hex_lower(&digest.finalize()) == sha
+            && identity(&file.metadata()?) == id
             && regular_identity(path)? == id
             && Stamp::of(&fs::symlink_metadata(path)?) == stamp,
         "local private body changed or digest differs"
