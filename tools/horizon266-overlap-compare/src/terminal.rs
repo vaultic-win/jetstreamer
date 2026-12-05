@@ -995,6 +995,10 @@ pub(super) fn monitor_retained231_99904088(launch_sha: &str) -> Result<Value> {
     hourly231::monitor(&hourly231::RETAINED_99904088, launch_sha)
 }
 
+pub(super) fn monitor_retained231_99911642(launch_sha: &str) -> Result<Value> {
+    hourly231::monitor(&hourly231::RETAINED_99911642, launch_sha)
+}
+
 pub(super) fn compare_hourly231_99896114_overlap(
     terminal_sha: &str,
     launch_sha: &str,
@@ -1008,6 +1012,14 @@ pub(super) fn compare_hourly231_99904088_overlap(
     verification_sha: &str,
 ) -> Result<Value> {
     hourly231::compare_retained_window_overlap(&hourly231::RETAINED_99904088, terminal_sha, launch_sha, verification_sha)
+}
+
+pub(super) fn compare_hourly231_99911642_overlap(
+    terminal_sha: &str,
+    launch_sha: &str,
+    verification_sha: &str,
+) -> Result<Value> {
+    hourly231::compare_retained_window_overlap(&hourly231::RETAINED_99911642, terminal_sha, launch_sha, verification_sha)
 }
 
 pub(super) fn compare_hourly231_99888826_retry_overlap(

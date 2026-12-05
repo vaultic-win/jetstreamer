@@ -725,11 +725,17 @@ fn main() -> Result<()> {
         [command, digest] if command == "monitor-retained231-99904088-terminal" => {
             terminal::monitor_retained231_99904088(digest)?
         }
+        [command, digest] if command == "monitor-retained231-99911642-terminal" => {
+            terminal::monitor_retained231_99911642(digest)?
+        }
         [command, terminal, launch, verification] if command == "compare-hourly231-99896114-overlap" => {
             terminal::compare_hourly231_99896114_overlap(terminal, launch, verification)?
         }
         [command, terminal, launch, verification] if command == "compare-hourly231-99904088-overlap" => {
             terminal::compare_hourly231_99904088_overlap(terminal, launch, verification)?
+        }
+        [command, terminal, launch, verification] if command == "compare-hourly231-99911642-overlap" => {
+            terminal::compare_hourly231_99911642_overlap(terminal, launch, verification)?
         }
         [command, digest] if command == "monitor-retained231-99888826-retry-terminal" => {
             terminal::monitor_retained231_99888826_retry(digest)?
