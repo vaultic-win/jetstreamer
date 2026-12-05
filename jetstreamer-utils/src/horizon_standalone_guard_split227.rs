@@ -1110,6 +1110,18 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "epoch227-split-periodic-guard")]
+    #[test]
+    fn epoch227_98170549_checkpoint_uses_the_retained_archive_budget() {
+        check_natural_split_budget(
+            super::super::EPOCH227_98170549_UNIT,
+            "qualification-227-v1625-98170549-v1",
+            EPOCH227_CHECKPOINT_SCRATCH_BYTES,
+            EPOCH227_CHECKPOINT_SCRATCH_BYTES - (64 << 20),
+            EPOCH227_CHECKPOINT_HOME_BYTES,
+        );
+    }
+
     #[test]
     fn transaction_demotion_has_one_exact_guarded_root() {
         let mut s = scope();
