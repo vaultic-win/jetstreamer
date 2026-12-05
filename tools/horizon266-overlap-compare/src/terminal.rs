@@ -856,6 +856,10 @@ pub(super) fn monitor_hourly212_91607497(launch_sha: &str) -> Result<Value> {
     hourly::monitor(&hourly::EPOCH212_91607497, launch_sha)
 }
 
+pub(super) fn monitor_hourly212_91614338(launch_sha: &str) -> Result<Value> {
+    hourly::monitor(&hourly::EPOCH212_91614338, launch_sha)
+}
+
 pub(super) fn monitor_hourly224_96779826(launch_sha: &str) -> Result<Value> {
     hourly::monitor(&hourly::EPOCH224, launch_sha)
 }

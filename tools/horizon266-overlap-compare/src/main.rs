@@ -502,6 +502,9 @@ fn main() -> Result<()> {
         [command, digest] if command == "monitor-hourly212-91607497-terminal" => {
             terminal::monitor_hourly212_91607497(digest)?
         }
+        [command, digest] if command == "monitor-hourly212-91614338-terminal" => {
+            terminal::monitor_hourly212_91614338(digest)?
+        }
         [command, digest] if command == "monitor-hourly224-96779826-terminal" => {
             terminal::monitor_hourly224_96779826(digest)?
         }

@@ -115,6 +115,38 @@ pub(super) const EPOCH212_91607497: Hourly = Hourly {
     ..EPOCH212_OVERLAP
 };
 
+pub(super) const EPOCH212_91614338: Hourly = Hourly {
+    state: "/var/lib/jetstreamer/horizon212-hourly-91614338-runtime-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-212-hourly-91614338-v1",
+    unit: "horizon-qualify-212-hourly-91614338-v1.service",
+    guard: "horizon-212-hourly-91614338-protective-v1.service",
+    timer: "horizon-212-hourly-91614338-protective-v1.timer",
+    profile_sha: match option_env!("JETSTREAMER_EPOCH212_91614338_PROFILE_SHA256") { Some(sha) => sha, None => "" },
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH212_91614338_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
+    last: 91_614_338,
+    intermediate: &[(91_593_602, concat!(
+        "historical checkpoint slot=91593602 bank_hash=H2pqVNCRJLCKEisjxyz99WUWPJ1WMC6yTQfGku6ySmGb ",
+        "accounts_hash=F7fkXZognMMDL73R5Ai92eqc7yMZCSRnyxwUbWc3feS1 last_blockhash=6bsMXbDc6Vzs55PFwaGiTW777WhiPtVJ5ATHuND5Y2Dy ",
+        "capitalization=501828526723145470 transactions=23957996855 tick_height=5861990592 ",
+        "complete=true writes=179 next_write_version=91908809210",
+    )), (91_600_651, concat!(
+        "historical checkpoint slot=91600651 bank_hash=TWdwFSQJmX9Rb2eGTrHMRVAgPueuQ35B6F647q9YQRW ",
+        "accounts_hash=5jtFmoqzNwBqzVjdJ7G9MvKCtmSZ96RGqVmDKDCXYgeJ last_blockhash=3B2e232VAmBqeXCzyk3Q7oWMs1oCbP7SkBYCcYdjXbiV ",
+        "capitalization=501828513069103579 transactions=23962790588 tick_height=5862441728 ",
+        "complete=true writes=172 next_write_version=91924172439",
+    )), (91_607_497, concat!(
+        "historical checkpoint slot=91607497 bank_hash=5CFmtrspqq8joABSRrqS7g5fd6oR2qoBeZPajmm5ze72 ",
+        "accounts_hash=As2W6fasJpNGpPEsUxtP7Zui3vmcQ4sAeZXiEfTh9MR last_blockhash=2sMLVaxWiy82ToFDW7Ue8ppEpjpHoTNpkY44tq1Aitzd ",
+        "capitalization=501828499343912234 transactions=23967619491 tick_height=5862879872 ",
+        "complete=true writes=210 next_write_version=91939565289",
+    ))],
+    terminal_accounts: "D3takasqK8XnJ8GMLb9cTETarPhUjFchocGmdRfrEM44",
+    terminal_block: "8ZcSftjQo62Cm4vSgtrkkBYB36gCnC6ocJydthTNvpaM",
+    archive: "output/epoch-212-through-91614338.jet",
+    cap: 88 << 30,
+    ..EPOCH212_OVERLAP
+};
+
 pub(super) const EPOCH224: Hourly = Hourly {
     state: "/var/lib/jetstreamer/horizon224-hourly-96779826-runtime-v1",
     root: "/home/ubuntu/.jetstreamer-private/qualification-224-hourly-96779826-v1",
