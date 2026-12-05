@@ -411,6 +411,14 @@ const RETAINED_115080914: RetainedWindow = RetainedWindow {
     poh_blocks: 15_100,
 };
 
+const RETAINED_115087500: RetainedWindow = RetainedWindow {
+    drain: "/var/lib/jetstreamer/horizon266-window-115063170-115087500-retained-runtime-v1/terminal.json",
+    verification: "/var/lib/jetstreamer/horizon266-through-115087500-full-poh-v1/receipt.json",
+    unit: "horizon-qualify-checkpoint-continuation-266-window-115087500-retained-v1.service",
+    last: 115_087_500,
+    poh_blocks: 21_100,
+};
+
 pub(super) fn compare_115075012_retained(current_sha: &str, verification_sha: &str) -> Result<Value> {
     compare_retained(
         (&RETAINED_115069270,
@@ -426,6 +434,15 @@ pub(super) fn compare_115080914_retained(current_sha: &str, verification_sha: &s
          "82f5be22ce12332a1ad9045d11ea5cd8ef4a73d09cba16af9048c683b6551e75",
          "d122441c9393a848d9d8636effd85ef425b82d05de3a097f820005c08b0b8159"),
         (&RETAINED_115080914, current_sha, verification_sha),
+    )
+}
+
+pub(super) fn compare_115087500_retained(current_sha: &str, verification_sha: &str) -> Result<Value> {
+    compare_retained(
+        (&RETAINED_115080914,
+         "da66a1664299c97c28ce01eeb4e983e60b208e194e3ffa6636a03bf0883a97dd",
+         "34f1f87ef9a070184927934b200dd194ea391eebf7257359468768fee03aaf69"),
+        (&RETAINED_115087500, current_sha, verification_sha),
     )
 }
 
@@ -459,12 +476,22 @@ fn compare_retained(
             "epoch 266 independent PoH receipt does not bind the selected window"
         );
     }
-    let (prior, old_manifest, old_terminal) = capture_window_from(
-        FIRST, previous.drain, previous_sha, previous.unit, previous.last, previous.last,
-    )?;
-    let (next, new_manifest, new_terminal) = capture_window_from(
-        FIRST, current.drain, current_sha, current.unit, current.last, previous.last,
-    )?;
+    let (prior, next) = std::thread::scope(|scope| -> Result<_> {
+        let prior = scope.spawn(|| {
+            capture_window_from(
+                FIRST, previous.drain, previous_sha, previous.unit, previous.last, previous.last,
+            )
+        });
+        let next = capture_window_from(
+            FIRST, current.drain, current_sha, current.unit, current.last, previous.last,
+        );
+        let prior = prior
+            .join()
+            .map_err(|_| anyhow::anyhow!("epoch 266 predecessor reader panicked"))??;
+        Ok((prior, next?))
+    })?;
+    let (prior, old_manifest, old_terminal) = prior;
+    let (next, new_manifest, new_terminal) = next;
     ensure!(
         old_manifest.bootstrap == new_manifest.bootstrap
             && prior.versions.first_raw == next.versions.first_raw
