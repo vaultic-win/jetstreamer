@@ -7,8 +7,8 @@ import sys
 
 BASE = Path("/var/lib/jetstreamer")
 CONTROL = BASE / "horizon-seven-publication-controller-v222"
-PREVIOUS_CYCLE = CONTROL / "cycle-epoch230-99579782-retry-v1.py"
-PREVIOUS_CYCLE_SHA = "fbcc2cb68ebe66811f7df7ec371a1033aef6e6b800e26657070b4fe4740e7d37"
+PREVIOUS_CYCLE = CONTROL / "cycle-epoch230-99579782-retry-v2.py"
+PREVIOUS_CYCLE_SHA = "1d3612990eac8a3887b2bab8b05a0b8255c08deeb92989c6bd1e2f28ee10908e"
 PREVIOUS_BINDING = CONTROL / "epoch230_99579782_retry_cadence.py"
 PREVIOUS_BINDING_SHA = "71cebe0988262b85650fe505c19e7bdac535c4778837249809a13e8cce659ad3"
 CYCLE = CONTROL / "cycle-epoch212-91628579-v1.py"
