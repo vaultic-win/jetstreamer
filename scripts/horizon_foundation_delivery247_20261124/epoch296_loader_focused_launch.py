@@ -1860,6 +1860,34 @@ def launch_window_266(kit, roster_ref, scope):
     return registered
 
 
+def start_held_296_watcher(ops, scope, accepted, registration):
+    watcher = "epoch296-128186873-held-terminal-v1.service"
+    collector = ops.checked_image(accepted["collector"])
+    launch_record = ops.bound(registration)
+    assert launch_record["unit"] == scope.unit and launch_record["profile"] == scope.profile
+    assert ops.props(watcher, ["LoadState", "ActiveState", "Job"]) == {
+        "LoadState": "not-found", "ActiveState": "inactive", "Job": ""}
+    subprocess.run([
+        "/usr/bin/systemd-run", "--quiet", "--service-type=exec", f"--unit={watcher}",
+        "--property=AllowedCPUs=27", "--property=CPUAffinity=27",
+        "--property=RuntimeMaxSec=90000s", "--property=MemoryMax=2G", "--property=MemorySwapMax=0",
+        "--property=ProtectSystem=strict", "--property=ProtectHome=read-only",
+        "--property=PrivateNetwork=yes", "--property=NoNewPrivileges=yes",
+        f"--property=ReadWritePaths={scope.state}",
+        str(collector), "monitor-hourly296-128186873-held-terminal", registration["sha256"],
+    ], check=True, timeout=20)
+    current = ops.props(watcher, ["ActiveState", "InvocationID", "MainPID",
+                                "AllowedCPUs", "MemoryMax", "MemorySwapMax"])
+    assert current["ActiveState"] == "active" and int(current["MainPID"]) > 1
+    assert current["AllowedCPUs"] == "27" and current["MemoryMax"] == str(2 << 30)
+    assert current["MemorySwapMax"] == "0"
+    return ops.funds.put(scope.state / "terminal-watcher.json", {
+        "schema": "foundation-epoch296-128186873-held-terminal-watcher-v1",
+        "unit": watcher, "watcher": current, "registration": registration,
+        "collector": accepted["collector"], "publication_authorized": False,
+    })
+
+
 def held_296_namespace(ops, profile, preflight, scope):
     assert preflight["schema"] == "foundation-epoch296-128186873-held-preflight-v1"
     assert preflight["profile"] == scope.profile and not preflight["worker_execution"]
@@ -2484,5 +2512,10 @@ if __name__ == "__main__":
             assert state["ActiveState"] in ("inactive", "failed") and not state["Job"]
         else:
             assert state == {"ActiveState": "inactive", "Job": ""}
-        print(json.dumps(launch(kit, {"path": str(path), "sha256": roster_sha}, scope,
-                                retry_codec_window=retry_codec_window), indent=2))
+        registration = launch(kit, {"path": str(path), "sha256": roster_sha}, scope,
+                              retry_codec_window=retry_codec_window)
+        if scope is HELD_128186873_296:
+            watcher = start_held_296_watcher(kit.ops, scope, release, registration)
+            print(json.dumps({"registration": registration, "watcher": watcher}, indent=2))
+        else:
+            print(json.dumps(registration, indent=2))
