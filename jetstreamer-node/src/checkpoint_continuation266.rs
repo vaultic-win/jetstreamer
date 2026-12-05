@@ -593,7 +593,23 @@ const ADJACENT_115069270_CUSTODY_SHA: &str =
 const ADJACENT_115069270_SOURCE_PREPARATION_SHA: &str =
     "6b7148c44c9cc9423a2ee88ad842218f4894526ce52334e85b1da40bd87e4838";
 
+const OVERLAP_115075012: WindowSpec = WindowSpec {
+    bounds: QualificationPlan {
+        end_inclusive: 115_075_012,
+        ..ADJACENT_115069270.bounds
+    },
+    source_digest: "4f560f676b1fb61ce4245dad260ecb59e3bd0f790b67b21a72b7085685531dfb",
+    terminal_accounts: "33HtF4Qcx1mXxxYHJAknoeCcZhnS4qVjLTcav7opedde",
+    ..ADJACENT_115069270
+};
+const OVERLAP_115075012_BLOCKHASH: &str = "8cQpPxyJty6Xtz9Wmf7r7vXW7uwWKXGGSyT33GkKhyGW";
+
 impl WindowSpec {
+    fn uses_115063169_custody(&self) -> bool {
+        self.source_digest == ADJACENT_115069270.source_digest
+            || self.source_digest == OVERLAP_115075012.source_digest
+    }
+
     fn custody_source_digest(&self) -> &'static str {
         match self.source_digest {
             digest
@@ -659,6 +675,10 @@ impl WindowSpec {
         );
         match self.source_digest {
             digest if digest == BRIDGE_115002263.source_digest => &[FIRST],
+            digest if digest == OVERLAP_115075012.source_digest => &[(
+                ADJACENT_115069270.bounds.end_inclusive,
+                ADJACENT_115069270.terminal_accounts,
+            )],
             digest if digest == EXTENSION_115008107.source_digest => &[FIRST, SECOND],
             digest if digest == EXTENSION_115013869.source_digest => &[FIRST, SECOND, THIRD],
             digest if digest == EXTENSION_115021104.source_digest => {
@@ -702,6 +722,7 @@ impl WindowSpec {
             digest if digest == EXTENSION_115057217.source_digest => EXTENSION_115057217_BLOCKHASH,
             digest if digest == EXTENSION_115063169.source_digest => EXTENSION_115063169_BLOCKHASH,
             digest if digest == ADJACENT_115069270.source_digest => ADJACENT_115069270_BLOCKHASH,
+            digest if digest == OVERLAP_115075012.source_digest => OVERLAP_115075012_BLOCKHASH,
             _ => return Ok(()),
         };
         require(
@@ -795,6 +816,7 @@ fn window_for(source_digest: &str) -> Result<&'static WindowSpec, String> {
         &EXTENSION_115057217,
         &EXTENSION_115063169,
         &ADJACENT_115069270,
+        &OVERLAP_115075012,
     ]
     .into_iter()
     .find(|spec| spec.source_digest == source_digest)
@@ -982,7 +1004,7 @@ fn validate_snapshot(plan: &Plan, spec: &WindowSpec) -> Result<[u8; 32], String>
         let input = &custody["input"];
         let metadata = snapshot.metadata().map_err(|err| err.to_string())?;
         let nanos = |sec, frac| i128::from(sec) * 1_000_000_000 + i128::from(frac);
-        let custody_matches = if spec.source_digest == ADJACENT_115069270.source_digest {
+        let custody_matches = if spec.uses_115063169_custody() {
             custody_ref.sha256 == ADJACENT_115069270_CUSTODY_SHA
                 && custody["source_preparation"]["sha256"] == ADJACENT_115069270_SOURCE_PREPARATION_SHA
                 && custody["whole_file_sha256_verified_by_restore"] == true
@@ -1418,7 +1440,7 @@ pub(crate) async fn run(
                 .collect::<Vec<_>>()
         );
     }
-    if intermediate.len() > 1 || spec.source_digest == ADJACENT_115069270.source_digest {
+    if intermediate.len() > 1 || spec.uses_115063169_custody() {
         receipt["verified_finalized_terminal_blockhash"] = json!(segment.terminal.last_blockhash);
     }
     write_new(
@@ -1690,6 +1712,32 @@ mod tests {
         assert!(spec.intermediate_accounts().is_empty());
         assert!(spec.verify_finalized_blockhash(ADJACENT_115069270_BLOCKHASH).is_ok());
         assert!(spec.verify_finalized_blockhash(EXTENSION_115063169_BLOCKHASH).is_err());
+    }
+
+    #[test]
+    fn retained_266_overlap_reuses_115063169_custody_and_requires_the_prior_checkpoint() {
+        let spec = window_for(OVERLAP_115075012.source_digest).unwrap();
+        assert!(sha(spec.source_digest).is_ok());
+        assert!(spec.uses_115063169_custody());
+        assert_eq!(
+            spec.custody.as_ref().unwrap().generation,
+            "1641767226621553"
+        );
+        assert_eq!(spec.bounds.bootstrap_slot, 115_063_169);
+        assert_eq!(spec.bounds.output_slot_start, 115_063_170);
+        assert_eq!(spec.bounds.end_inclusive, 115_075_012);
+        assert_eq!(
+            spec.intermediate_accounts(),
+            &[(115_069_270, ADJACENT_115069270.terminal_accounts)]
+        );
+        assert!(
+            spec.verify_finalized_blockhash(OVERLAP_115075012_BLOCKHASH)
+                .is_ok()
+        );
+        assert!(
+            spec.verify_finalized_blockhash(ADJACENT_115069270_BLOCKHASH)
+                .is_err()
+        );
     }
 
     #[test]
