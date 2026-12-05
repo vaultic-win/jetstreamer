@@ -427,6 +427,14 @@ const RETAINED_115093827: RetainedWindow = RetainedWindow {
     poh_blocks: 27_000,
 };
 
+const RETAINED_115100605: RetainedWindow = RetainedWindow {
+    drain: "/var/lib/jetstreamer/horizon266-window-115063170-115100605-retained-runtime-v1/terminal.json",
+    verification: "/var/lib/jetstreamer/horizon266-through-115100605-full-poh-v1/receipt.json",
+    unit: "horizon-qualify-checkpoint-continuation-266-window-115100605-retained-v1.service",
+    last: 115_100_605,
+    poh_blocks: 33_000,
+};
+
 pub(super) fn compare_115075012_retained(current_sha: &str, verification_sha: &str) -> Result<Value> {
     compare_retained(
         (&RETAINED_115069270,
@@ -460,6 +468,15 @@ pub(super) fn compare_115093827_retained(current_sha: &str, verification_sha: &s
          "acd853aac2f783261157fd91c9943f729a23ed68d6b7114a6a406f355e6d4961",
          "3064f82ef7f18ceef499ffdf64414f01fdd8e09e7b744a4feff9a409a47e9e93"),
         (&RETAINED_115093827, current_sha, verification_sha),
+    )
+}
+
+pub(super) fn compare_115100605_retained(current_sha: &str, verification_sha: &str) -> Result<Value> {
+    compare_retained(
+        (&RETAINED_115093827,
+         "fb3cfddb33aed084b37f60712396f0c838c470a4da76c56d3b9bb49c77d0d2dc",
+         "75deb739417ff0c5bb58887f99140c93d2ba2011ebdcb2c802935db5353f6047"),
+        (&RETAINED_115100605, current_sha, verification_sha),
     )
 }
 
