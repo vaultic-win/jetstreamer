@@ -2378,14 +2378,18 @@ fn verify_epoch230_99579782_retry(profile: &Value) -> Result<bool> {
     let original_profile_body = original_profile.sealed()?;
     let stop = stop_ref.sealed()?;
     let terminal = terminal_ref.sealed()?;
-    let sample_ref = binding(&stop["guard_sample"])?;
+    let recorded = |key| -> Result<Bound> {
+        let identity = &stop[key];
+        Ok(Bound::new(text(identity, "path")?, text(identity, "sha256")?))
+    };
+    let sample_ref = recorded("guard_sample")?;
     let sample = sample_ref.json()?;
     Ok(profile["previous_attempt"] == json!(original_profile)
         && original_profile_body["unit"] == original.unit
         && profile["previous_guard_stop"] == json!(stop_ref)
         && stop["schema"] == "foundation-epoch230-99579782-guard-stop-review-v1"
         && stop["publication_authorized"] == false
-        && binding(&stop["terminal"])? == terminal_ref
+        && recorded("terminal")? == terminal_ref
         && terminal["unit"] == original.unit
         && terminal["invocation_id"] == "97f2a0531a1b4419baa2bcc23b944e56"
         && terminal["state"] == "failed-needs-repair"
