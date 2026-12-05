@@ -667,6 +667,16 @@ fn verified_reader_matches(receipt: &Value, preparation: &Value) -> bool {
         && reader == &preparation["reader_equivalence"]["reader"]
 }
 
+fn verification_preparation_path_matches(state: &Path, receipt: &Value, path: &Path) -> bool {
+    if path == state.join("verification-preparation.json") {
+        return true;
+    }
+    let Some(branch) = receipt["qualified_current_branch"].as_str().filter(|branch| hex(branch, 40)) else {
+        return false;
+    };
+    path == state.join("verification-run-v1").join(format!("verification-preparation-{branch}.json"))
+}
+
 #[test]
 fn retained_overlap_requires_the_bound_reader_revision() {
     let branch = "894edcaa04dc3a4bdcd28ddf13369a348356e2f4";
@@ -684,6 +694,27 @@ fn retained_overlap_requires_the_bound_reader_revision() {
     receipt["qualified_current_branch"] = json!(branch);
     receipt["verifier"]["sha256"] = json!("3".repeat(64));
     assert!(!verified_reader_matches(&receipt, &preparation));
+}
+
+#[test]
+fn retained_overlap_accepts_only_its_own_branch_qualified_preparation() {
+    let state = Path::new("/sealed/current-window");
+    let branch = "57462f334e3cb216d5705319341143b57a9c7bd5";
+    let name = format!("verification-preparation-{branch}.json");
+    let current = state.join("verification-run-v1").join(&name);
+    let mut receipt = json!({"qualified_current_branch": branch});
+    assert!(verification_preparation_path_matches(state, &receipt, &current));
+    assert!(verification_preparation_path_matches(
+        state, &receipt, &state.join("verification-preparation.json"),
+    ));
+    assert!(!verification_preparation_path_matches(state, &receipt, &state.join(&name)));
+    assert!(!verification_preparation_path_matches(
+        state, &receipt, &Path::new("/sealed/other-window/verification-run-v1").join(&name),
+    ));
+    receipt["qualified_current_branch"] = json!("2".repeat(40));
+    assert!(!verification_preparation_path_matches(state, &receipt, &current));
+    receipt["qualified_current_branch"] = json!("../foreign");
+    assert!(!verification_preparation_path_matches(state, &receipt, &current));
 }
 
 pub(super) fn compare_retained_window_overlap(
@@ -726,7 +757,7 @@ pub(super) fn compare_retained_window_overlap(
         let body = reference.read()?;
         let preparation: Reference = serde_json::from_value(body["preparation"].clone())?;
         ensure!(
-            preparation.path == Path::new(window.state).join("verification-preparation.json"),
+            verification_preparation_path_matches(Path::new(window.state), &body, &preparation.path),
             "epoch 231 verification preparation differs from the replay window"
         );
         let prepared = preparation.read()?;
