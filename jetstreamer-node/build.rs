@@ -78,6 +78,12 @@ fn main() {
     const EPOCH231_ADJACENT_99873490: &str = "CARGO_FEATURE_EPOCH231_ADJACENT_99873490_DIAGNOSTIC";
     const EPOCH231_ADJACENT_99881173: &str = "CARGO_FEATURE_EPOCH231_ADJACENT_99881173_DIAGNOSTIC";
     const EPOCH231_RETAINED_99888826: &str = "CARGO_FEATURE_EPOCH231_RETAINED_99888826_DIAGNOSTIC";
+    const EPOCH231_RETAINED_99896114: &str = "CARGO_FEATURE_EPOCH231_RETAINED_99896114_DIAGNOSTIC";
+    assert!(
+        env::var_os(EPOCH231_RETAINED_99888826).is_none()
+            || env::var_os(EPOCH231_RETAINED_99896114).is_none(),
+        "select only one retained epoch 231 checkpoint"
+    );
     const EPOCH229_HOURLY: &str = "CARGO_FEATURE_EPOCH229_HOURLY_TRANSACTION_DEMOTION_QUALIFICATION";
     const EPOCH230_VOTE_BOUNDARY: &str =
         "CARGO_FEATURE_EPOCH230_VOTE_BOUNDARY_DEMOTION_QUALIFICATION";
@@ -107,6 +113,7 @@ fn main() {
                                 EPOCH231_ADJACENT_99873490,
                                 EPOCH231_ADJACENT_99881173,
                                 EPOCH231_RETAINED_99888826,
+                                EPOCH231_RETAINED_99896114,
                                 "CARGO_FEATURE_DEFAULT",
                             ]
                             .contains(&key.as_ref())
@@ -159,6 +166,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH231_99865367_WORKER_SHA256");
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH231_99873490_WORKER_SHA256");
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH231_99881173_WORKER_SHA256");
+    println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH231_99896114_WORKER_SHA256");
     let standalone_entries = env::var_os("CARGO_FEATURE_EPOCH140_SUFFIX_RECORDING").is_some()
         || env::var_os("CARGO_FEATURE_EPOCH141_HOURLY_ORIGINAL_QUALIFICATION").is_some();
     println!("cargo:rustc-check-cfg=cfg(standalone_original_entries)");
