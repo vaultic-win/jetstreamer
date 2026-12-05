@@ -2886,6 +2886,7 @@ fn measure(
         _ => None,
     };
     let hourly_231 = matches!(&quote, Some(Quote::Focused(scope, _)) if scope.is_hourly_231());
+    let retained_231 = matches!(&quote, Some(Quote::Focused(scope, _)) if scope.unit == RETAINED_99888826_231.unit);
     let mut live_replays = BTreeMap::new();
     let mut hourly_controls = BTreeMap::new();
     let mut monitored_epochs = BTreeSet::new();
@@ -3411,7 +3412,7 @@ fn measure(
             _ => GAP_230.cpus,
         },
         231 if verify_231_overlap => overlap231::CPUS,
-        231 if matches!(&quote, Some(Quote::Focused(scope, _)) if scope.unit == RETAINED_99888826_231.unit) => RETAINED_99888826_231_CPUS,
+        231 if retained_231 => RETAINED_99888826_231_CPUS,
         231 if hourly_231 => HOURLY_231_ALL_CPUS,
         256 => replay256::CPUS,
         258 if matches!(&quote, Some(Quote::FullReplay(_))) => replay258::CPUS,
@@ -3452,6 +3453,7 @@ fn measure(
     };
     let cpu_width = if census { 0 }
         else if copy_230 || verify_230 || next_266 || bootstrap_263 || tail_bootstrap_288 || verify_266_overlap { 1 } else if private_141.is_some() { 3 }
+        else if retained_231 { 8 }
         else if hourly_231 { 7 }
         else if checkpoint_227_candidate.is_some() { 10 }
         else if verify_231_overlap || matches!(&quote, Some(Quote::Verify227(..))) { 2 }
