@@ -1104,7 +1104,8 @@ def current_fit(kit, roster, root, scope, *, held=False):
     retained_231 = scope.unit == "horizon-qualify-checkpoint-continuation-231-99888826-retained-v1.service"
     retained_231_retry = scope.unit == "horizon-qualify-checkpoint-continuation-231-99888826-retained-retry-v2.service"
     retained_231_next = scope.unit == "horizon-qualify-checkpoint-continuation-231-99904088-retained-v1.service"
-    retained_231_extension = retained_231_next or (
+    retained_231_latest = scope.unit == "horizon-qualify-checkpoint-continuation-231-99911642-retained-v1.service"
+    retained_231_extension = retained_231_next or retained_231_latest or (
         scope.unit == "horizon-qualify-checkpoint-continuation-231-99896114-retained-v1.service"
     )
     if scope in RETAINED_SPLIT_266 or retained_231 or retained_231_retry or retained_231_extension:
@@ -1194,6 +1195,44 @@ def current_fit(kit, roster, root, scope, *, held=False):
                 assert current["AllowedCPUs"] == allowed_cpus and int(current["MemoryMax"]) == memory
                 assert protected_cpus.isdisjoint(cpus(allowed_cpus))
                 support[name] = {"receipt": reference, "current": current, "disk_bytes": 64 << 20}
+        if retained_231_latest:
+            unaccounted |= {name for name in running if name.startswith("qa-")}
+            auxiliaries = (
+                ("epoch266-window-115100605-retained-terminal-v1.service",
+                 "horizon266-window-115063170-115100605-retained-runtime-v1/terminal-watcher-live.json",
+                 "watcher", "15", 1 << 30, 64 << 20),
+                ("qa-foundation-224-96821478-retained-overlap-v2.service",
+                 "horizon224-hourly-96821478-runtime-v1/strict-overlap-run-v2/launch.json",
+                 "owner", "56-59", 16 << 30, 128 << 20),
+                ("qa-foundation-227-98186081-retained-overlap-v2.service",
+                 "horizon227-checkpoint-98186081-production-v1/strict-overlap-run-v2/launch.json",
+                 "owner", "48-51", 16 << 30, 128 << 20),
+                ("qa-foundation-230-99579782-retry-private-verification-v2.service",
+                 "horizon230-retained-99579782-retry-runtime-v1/verification-run-v2/launch.json",
+                 "owner", "20-23", 8 << 30, 64 << 20),
+            )
+            fields = ("Id", "ActiveState", "InvocationID", "MainPID", "ControlGroup",
+                      "AllowedCPUs", "MemoryMax", "MemorySwapMax")
+            for name, relative, selector, allowed, memory, disk in auxiliaries:
+                if name not in unaccounted - expected:
+                    continue
+                reference = ops.ref(V / relative)
+                receipt = ops.bound(reference)
+                recorded = receipt[selector]
+                current = ops.props(name, [*fields, "MemoryCurrent"])
+                assert {"ActiveState", "InvocationID", "MainPID"} <= recorded.keys(), name
+                assert all(current[key] == recorded[key] for key in fields if key in recorded), name
+                assert current["Id"] == name and current["ControlGroup"] == f"/system.slice/{name}"
+                assert current["ActiveState"] == "active" and current["MemorySwapMax"] == "0"
+                assert current["AllowedCPUs"] == allowed and int(current["MemoryMax"]) == memory
+                assert protected_cpus.isdisjoint(cpus(allowed))
+                if selector == "owner":
+                    admission = ops.bound(receipt["admission"])
+                    assert (admission["ram_bytes"], admission["disk_bytes"]) == (memory, disk)
+                    assert admission["publication_authorized"] is False
+                else:
+                    assert receipt["unit"] == name and receipt["publication_authorized"] is False
+                support[name] = {"receipt": reference, "current": current, "disk_bytes": disk}
         if scope is RETAINED_115093827 or retained_231_next:
             prior = ops.ref(V / "horizon266-window-115093827-retained-node-build-v2/admission.json")
             assert prior["sha256"] == "186ed5d278cb173fe35f9e8de92b72acf48107ac1c0db0c3baee284fc6fbd994"
