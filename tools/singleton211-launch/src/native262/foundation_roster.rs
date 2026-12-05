@@ -3414,7 +3414,7 @@ fn measure(
         226 if matches!(&quote, Some(Quote::Holding226(..))) => holding226::CPUS,
         226 => "16-23",
         227 if holding_227_candidate.is_some() => holding227::CPUS,
-        227 if matches!(&quote, Some(Quote::Checkpoint227(..))) => checkpoint227::CPUS,
+        227 if let Some(route) = checkpoint_227_candidate => route.cpu_group().0,
         227 if matches!(&quote, Some(Quote::Verify227(..))) => verify_227_cpus,
         227 => split227::CPUS,
         229 => demotion229::CPUS,
@@ -3478,7 +3478,9 @@ fn measure(
     let cpus = units::affinity_width(&json!({"cpu_affinity":selected}), cpu_width)?;
     let private_exclusive = private_141.as_ref().map(interval141::Candidate::exclusive).transpose()?;
     let assembly_exclusive = units::parse_cpu_list(assembly226::EXCLUSIVE)?;
-    let checkpoint_227_exclusive = units::parse_cpu_list(checkpoint227::EXCLUSIVE)?;
+    let checkpoint_227_exclusive = checkpoint_227_candidate
+        .map(|route| units::parse_cpu_list(route.cpu_group().1))
+        .transpose()?;
     let verify_227_exclusive = units::parse_cpu_list(
         verify_227_route.map_or(verification227::EXCLUSIVE, |route| route.exclusive_cpus),
     )?;
@@ -3531,9 +3533,10 @@ fn measure(
             replay296::verify_cpu_group(demotion229::CPUS, &demotion_229_exclusive)?;
             &demotion_229_exclusive
         }
-        Some(Quote::Checkpoint227(..)) => {
-            replay296::verify_cpu_group(checkpoint227::CPUS, &checkpoint_227_exclusive)?;
-            &checkpoint_227_exclusive
+        Some(Quote::Checkpoint227(route, _)) => {
+            let exclusive = checkpoint_227_exclusive.as_ref().context("missing epoch 227 CPU group")?;
+            replay296::verify_cpu_group(route.cpu_group().0, exclusive)?;
+            exclusive
         }
         Some(Quote::Split227(_)) => {
             replay296::verify_cpu_group(split227::CPUS, &split_227_exclusive)?;
@@ -3895,9 +3898,11 @@ fn measure(
     }
     for replay in live_replays.values() {
         require_disjoint_cpus(epoch, exclusive, replay.unit, &replay.owner)?;
-        if checkpoint227::by_unit(replay.unit).is_some() {
-            replay296::verify_cpu_group(checkpoint227::CPUS, &checkpoint_227_exclusive)?;
-            ensure!(exclusive.is_disjoint(&checkpoint_227_exclusive),
+        if let Some(route) = checkpoint227::by_unit(replay.unit) {
+            let (placement, siblings) = route.cpu_group();
+            let siblings = units::parse_cpu_list(siblings)?;
+            replay296::verify_cpu_group(placement, &siblings)?;
+            ensure!(exclusive.is_disjoint(&siblings),
                 "epoch {epoch} overlaps epoch 227 checkpoint physical cores");
         }
         if replay.unit == split227::UNIT {
@@ -6128,7 +6133,11 @@ pub fn run() -> Result<()> {
             let route = checkpoint_227_route.context("missing epoch 227 checkpoint route")?;
             checkpoint227::inputs(route, &checkpoint_227_profile.context("missing epoch 227 checkpoint profile")?)
                 .and_then(|inputs| {
-                    if [checkpoint227::CHECKPOINT_98155903.unit, checkpoint227::CHECKPOINT_98163407.unit].contains(&route.unit) {
+                    if [
+                        checkpoint227::CHECKPOINT_98155903.unit,
+                        checkpoint227::CHECKPOINT_98163407.unit,
+                        checkpoint227::CHECKPOINT_98170549.unit,
+                    ].contains(&route.unit) {
                         checkpoint227::require_disjoint_predecessor(&mut native, route, &binding(&inputs["predecessor_full_poh"])?)?;
                     } else if route.unit == checkpoint227::CHECKPOINT_98148166.unit {
                         verification227::next::require_completed(&verification227::next::CHECKPOINT_98140845_VERIFICATION,
