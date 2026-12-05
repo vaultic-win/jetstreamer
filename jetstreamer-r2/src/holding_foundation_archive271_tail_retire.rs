@@ -305,7 +305,7 @@ impl runner::RetireOperations for Native {
                 let to = Self::directory(&self.quarantine)?;
                 ensure!(
                     from.metadata()?.dev() == to.metadata()?.dev()
-                        && super::source(&self.candidate["archive"])? == self.expected,
+                        && checked_source(&self.closed)? == self.expected,
                     "epoch 271 rename crosses a filesystem or source identity changed"
                 );
                 retirement::rename_child(
