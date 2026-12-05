@@ -1058,7 +1058,8 @@ def current_fit(kit, roster, root, scope, *, held=False):
     support = {}
     retained_231 = scope.unit == "horizon-qualify-checkpoint-continuation-231-99888826-retained-v1.service"
     retained_231_retry = scope.unit == "horizon-qualify-checkpoint-continuation-231-99888826-retained-retry-v2.service"
-    if scope in (RETAINED_115075012, RETAINED_115080914, RETAINED_115087500) or retained_231 or retained_231_retry:
+    retained_231_extension = scope.unit == "horizon-qualify-checkpoint-continuation-231-99896114-retained-v1.service"
+    if scope in (RETAINED_115075012, RETAINED_115080914, RETAINED_115087500) or retained_231 or retained_231_retry or retained_231_extension:
         running = {line.split()[0] for line in listing.splitlines() if line.strip()}
         live |= running & expected
         unaccounted = {name for name in running if name.startswith(("qa-foundation-", "epoch"))}
@@ -1085,7 +1086,7 @@ def current_fit(kit, roster, root, scope, *, held=False):
                 assert current["ActiveState"] == "active" and current["MemorySwapMax"] == "0"
                 assert protected_cpus.isdisjoint(cpus(current["AllowedCPUs"]))
                 support[name] = {"receipt": reference, "current": current, "disk_bytes": bytes_reserved}
-        if scope in (RETAINED_115080914, RETAINED_115087500) or retained_231_retry:
+        if scope in (RETAINED_115080914, RETAINED_115087500) or retained_231_retry or retained_231_extension:
             watcher_limits = {
                 "epoch212-hourly-91607497-terminal-v1.service": (
                     V / "horizon212-hourly-91607497-runtime-v1/terminal-watcher.json",
@@ -1110,6 +1111,14 @@ def current_fit(kit, roster, root, scope, *, held=False):
                 "epoch266-window-115080914-retained-terminal-v1.service": (
                     V / "horizon266-window-115063170-115080914-retained-runtime-v1/watch-dispatch.json",
                     "15", 1 << 30,
+                ),
+                "epoch266-window-115087500-retained-terminal-v1.service": (
+                    V / "horizon266-window-115063170-115087500-retained-runtime-v1/terminal-watcher-live.json",
+                    "15", 1 << 30,
+                ),
+                "epoch231-99896114-retained-terminal-v1.service": (
+                    V / "horizon231-99896114-retained-runtime-v1/terminal-watcher.json",
+                    "9", 2 << 30,
                 ),
             }
             for name in (unaccounted - expected) & watcher_limits.keys():
@@ -1157,7 +1166,7 @@ def current_fit(kit, roster, root, scope, *, held=False):
     return {"available_disk_bytes": disk, "available_memory_bytes": available,
             "required_remaining_memory_bytes": growth, "sampled_unix_seconds": time.time(),
             **({"supplemental_owners": support, "supplemental_home_bytes": support_disk,
-                "supplemental_hard_ram_bytes": support_hard} if retained_231 else {}),
+                "supplemental_hard_ram_bytes": support_hard} if retained_231 or retained_231_extension else {}),
             **({"protected_cpus": sorted(protected_cpus)} if scope in
                (SECOND_HOURLY_230, *SIBLING_GUARD_230, OVERLAP_266, PREDECESSOR_266) else {})}
 

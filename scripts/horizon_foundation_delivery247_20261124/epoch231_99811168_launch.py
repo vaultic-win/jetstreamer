@@ -262,7 +262,31 @@ ADJACENT_99881173 = replace(
 
 RETAINED_FLAG = "--retained231-99888826-quote"
 RETAINED_RETRY_FLAG = "--retained231-99888826-retry-quote"
-RETAINED_FLAGS = (RETAINED_FLAG, RETAINED_RETRY_FLAG)
+RETAINED_EXTENSION_FLAG = "--retained231-99896114-quote"
+RETAINED_FLAGS = (RETAINED_FLAG, RETAINED_RETRY_FLAG, RETAINED_EXTENSION_FLAG)
+
+
+def retained_extension_route(adapter, release):
+    return replace(
+        ADJACENT_99881173,
+        scope=replace(
+            ADJACENT_99881173.scope,
+            state=adapter.STATE,
+            unit=adapter.UNIT,
+            guard=adapter.GUARD,
+            profile_sha=release["profile"]["sha256"],
+            preflight_sha=release["preflight"]["sha256"],
+            cap=12 << 30,
+            cpus="0-5 7 9",
+        ),
+        root=adapter.ROOT,
+        flag=RETAINED_EXTENSION_FLAG,
+        watcher=adapter.WATCHER,
+        terminal=release["collector"],
+        terminal_acceptance=release["terminal_qualification"],
+        terminal_command="monitor-retained231-99896114-terminal",
+        terminal_tests=release["terminal_tests"],
+    )
 
 
 def retained_route(adapter, release, *, retry=False):
@@ -299,6 +323,9 @@ def uses_adjacent_verification(route):
 
 
 def adjacent_prestart(route):
+    if route.flag == RETAINED_EXTENSION_FLAG:
+        import epoch231_99896114_cadence
+        return epoch231_99896114_cadence.checked_release()["prestart"]
     if route.flag == RETAINED_RETRY_FLAG:
         import epoch231_99888826_retry_cadence
         return {
@@ -347,7 +374,7 @@ def adjacent_inputs(ops, profile, preflight, route):
     assert verification["publication_authorized"] is False
     assert terminal["private_output"]["terminal_checkpoint"]["slot"] == profile["first_slot"] - 1
     assert terminal["guard_drained"] is True and terminal["failure"] is None and terminal["publication_authorized"] is False
-    assert fixture["uid"] == 1000 and fixture["cpus"] == [54]
+    assert fixture["uid"] == 1000 and fixture["cpus"] == [profile["guard_cpu"]]
     assert fixture["scratch_no_swap_bytes"] == profile["scratch_tmpfs_bytes"]
     assert fixture["node_sha256"] == profile["node"]["sha256"]
     assert fixture["replay_started"] is fixture["production_admission"] is False
@@ -366,6 +393,7 @@ def adjacent_inputs(ops, profile, preflight, route):
             ADJACENT_99881173.scope.unit: (8_123, 7_700),
             "horizon-qualify-checkpoint-continuation-231-99888826-retained-v1.service": (8_123, 7_700),
             "horizon-qualify-checkpoint-continuation-231-99888826-retained-retry-v2.service": (8_123, 7_700),
+            "horizon-qualify-checkpoint-continuation-231-99896114-retained-v1.service": (8_123, 7_700),
         }.get(route.scope.unit, (7_830, 7_300))
         assert verification["positions"] == positions and verification["blocks"] == blocks
         assert verification["epoch"] == 231 and verification["verified"] is True
@@ -481,7 +509,10 @@ def launch(kit, quote, remote, route=FIRST):
         projection_mount, projection_mode = f"{packaged_projection}:{projection_view.parent}", 0o444
     ops.checked_image(profile["guard"])
     assert profile["run_root"] == str(root) and profile["unit"] == unit
-    assert profile["producer_cpus"] == "48-53" and profile["guard_cpu"] == 54
+    if route.flag == RETAINED_EXTENSION_FLAG:
+        assert (profile["producer_cpus"], profile["guard_cpu"], profile["watcher_cpu"]) == ("0-5", 7, 9)
+    else:
+        assert profile["producer_cpus"] == "48-53" and profile["guard_cpu"] == 54
     assert all(ops.props(member, ["ActiveState", "Job"]) == {"ActiveState": "inactive", "Job": ""}
                for member in (unit, guard, timer, route.watcher))
     assert not any((state / leaf).exists() for leaf in ("cadence-registration.json", "guard-plan.json"))
@@ -564,7 +595,9 @@ def launch(kit, quote, remote, route=FIRST):
     def confirm(held, plan, sample, clock, next_tick):
         assert sample["producer_invocation_id"] == held["InvocationID"] and sample["trip_reason"] is None
         assert clock["ActiveState"] == "active" and time.monotonic_ns() // 1000 < next_tick
-        assert ops.props(guard, ["AllowedCPUs", "MemoryMax"]) == {"AllowedCPUs": "54", "MemoryMax": str(1 << 30)}
+        assert ops.props(guard, ["AllowedCPUs", "MemoryMax"]) == {
+            "AllowedCPUs": str(profile["guard_cpu"]), "MemoryMax": str(1 << 30),
+        }
         names = Path("/proc") / held["ControlPID"]
         namespace = names / "root"
         for row in profile["readonly_bindings"]:
@@ -613,7 +646,7 @@ def launch(kit, quote, remote, route=FIRST):
         owner, plan, token, guard_sample = activate_guarded(
             kit, 231, state, tokens, unit, guard, profile["guard"], template, admission, args,
             f"ExecStartPre=/usr/bin/bash {hook} 60 {tokens}", argv, on_held=on_held,
-            before_release=confirm, guard_cpuset="54")
+            before_release=confirm, guard_cpuset=str(profile["guard_cpu"]))
         registration = ops.funds.put(state / "cadence-registration.json", {
             "schema": "jetstreamer-historical-performance-launch-receipt-v1",
             "kind": scope.kind, "epoch": 231, "unit": unit, "run_root": str(root), "invocation_id": owner["invocation_id"],
@@ -633,9 +666,11 @@ def launch(kit, quote, remote, route=FIRST):
                     subprocess.run(["systemctl", "stop", member], check=True, timeout=25)
         raise
     # The watcher retains PID 1's process reference while the producer executes.
+    watcher_cpu = (profile["watcher_cpu"] if route.flag == RETAINED_EXTENSION_FLAG
+                   else 55 if route.flag in RETAINED_FLAGS else 54)
     subprocess.run([
         "systemd-run", "--quiet", "--service-type=exec", f"--unit={route.watcher}",
-        f"--property=AllowedCPUs={55 if route.flag in RETAINED_FLAGS else 54}",
+        f"--property=AllowedCPUs={watcher_cpu}",
         f"--property=MemoryMax={profile['control_memory_bytes']}",
         "--property=MemorySwapMax=0",
         f"--property=RuntimeMaxSec={int(profile['properties']['RuntimeMaxSec']) + 300}",
@@ -685,6 +720,10 @@ if __name__ == "__main__":
         import epoch231_99888826_cadence as retained
         installed = retained.checked_release()
         routes[sys.argv[1]] = retained_route(retained, installed)
+    elif sys.argv[1] == "--run-retained-99896114":
+        import epoch231_99896114_cadence as extension_retained
+        installed = extension_retained.checked_release()
+        routes[sys.argv[1]] = retained_extension_route(extension_retained, installed)
     elif sys.argv[1] == "--run-retained-99888826-retry":
         import epoch231_99888826_retry_cadence as retry_retained
         installed = retry_retained.checked_release()
@@ -699,7 +738,13 @@ if __name__ == "__main__":
         assert installed["preflight"] == route.scope.preflight
         assert_hourly_drained(kit.ops, ADJACENT_99873490)
         assert_hourly_drained(kit.ops, ADJACENT_99881173)
-        if route.flag == RETAINED_RETRY_FLAG:
+        if route.flag == RETAINED_EXTENSION_FLAG:
+            import epoch231_99888826_retry_cadence as prior_retained
+            assert_hourly_drained(kit.ops, retained_route(prior_retained, prior_retained.checked_release(), retry=True))
+            prior = kit.ops.bound(installed["prior_terminal"])
+            assert prior["guard_drained"] and prior["producer_drained"] and prior["failure"] is None
+            assert prior["private_output"]["terminal_checkpoint"]["slot"] == 99_888_826
+        elif route.flag == RETAINED_RETRY_FLAG:
             old = "horizon-qualify-checkpoint-continuation-231-99888826-retained-v1.service"
             fields = ["ActiveState", "Job", "MainPID", "ControlGroup"]
             manager = kit.ops.props(old, fields)

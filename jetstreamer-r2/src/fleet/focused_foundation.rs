@@ -701,8 +701,24 @@ const RETAINED_99888826_RETRY_231: Hourly231 = Hourly231 {
     ..RETAINED_99888826_231
 };
 
+const RETAINED_99896114_231: Hourly231 = Hourly231 {
+    unit: "horizon-qualify-checkpoint-continuation-231-99896114-retained-v1.service",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99896114-retained-v1",
+    state: "/var/lib/jetstreamer/horizon231-99896114-retained-runtime-v1",
+    profile_sha: match option_env!("JETSTREAMER_EPOCH231_99896114_PROFILE_SHA256") {
+        Some(sha) => sha,
+        None => "",
+    },
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH231_99896114_PREFLIGHT_SHA256") {
+        Some(sha) => sha,
+        None => "",
+    },
+    last_slot: 99_896_114,
+    ..RETAINED_99888826_RETRY_231
+};
+
 fn hourly231_scope(unit: &str) -> Option<&'static Hourly231> {
-    [&HOURLY_231, &EXTENSION_231, &RETRY_EXTENSION_231, &FOLLOWING_231, &HOURLY_99834333_231, &HOURLY_99841973_231, &ADJACENT_99849803_231, &ADJACENT_RETRY_231, &ADJACENT_99857650_231, &ADJACENT_99865367_231, &ADJACENT_99873490_231, &ADJACENT_99881173_231, &RETAINED_99888826_231, &RETAINED_99888826_RETRY_231]
+    [&HOURLY_231, &EXTENSION_231, &RETRY_EXTENSION_231, &FOLLOWING_231, &HOURLY_99834333_231, &HOURLY_99841973_231, &ADJACENT_99849803_231, &ADJACENT_RETRY_231, &ADJACENT_99857650_231, &ADJACENT_99865367_231, &ADJACENT_99873490_231, &ADJACENT_99881173_231, &RETAINED_99888826_231, &RETAINED_99888826_RETRY_231, &RETAINED_99896114_231]
         .into_iter()
         .find(|scope| scope.unit == unit)
 }
@@ -860,6 +876,13 @@ const SCOPES: &[Scope] = &[
         unit: RETAINED_99888826_RETRY_231.unit,
         attempt: "retained-retry-99888826-v2",
         state: "horizon231-99888826-retained-retry-runtime-v2",
+        kind: "epoch231-private-hourly-checkpoint",
+    },
+    Scope {
+        epoch: 231,
+        unit: RETAINED_99896114_231.unit,
+        attempt: "retained-99896114-v1",
+        state: "horizon231-99896114-retained-runtime-v1",
         kind: "epoch231-private-hourly-checkpoint",
     },
     Scope {
@@ -1461,7 +1484,7 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
             unit if unit == ADJACENT_99857650_231.unit => Some(99_849_804),
             unit if unit == ADJACENT_99865367_231.unit => Some(99_857_651),
             unit if unit == ADJACENT_99873490_231.unit => Some(99_865_368),
-            unit if [ADJACENT_99881173_231.unit, RETAINED_99888826_231.unit, RETAINED_99888826_RETRY_231.unit].contains(&unit) => Some(99_873_491),
+            unit if [ADJACENT_99881173_231.unit, RETAINED_99888826_231.unit, RETAINED_99888826_RETRY_231.unit, RETAINED_99896114_231.unit].contains(&unit) => Some(99_873_491),
             unit if [ADJACENT_99849803_231.unit, ADJACENT_RETRY_231.unit].contains(&unit) => Some(99_841_974),
             _ => None,
         };
