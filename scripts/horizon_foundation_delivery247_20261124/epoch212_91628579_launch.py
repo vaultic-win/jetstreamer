@@ -32,6 +32,9 @@ MEMORY = 134 << 30
 OWNER_FIELDS = ["ActiveState", "InvocationID", "MainPID", "ControlGroup", "AllowedCPUs",
                 "MemoryMax", "MemorySwapMax"]
 SUPPORT_RECEIPTS = {
+    "epoch224-hourly-96821478-terminal-v1.service": (
+        BASE / "horizon224-hourly-96821478-runtime-v1/terminal-watcher.json", 1 << 30, "17",
+    ),
     "epoch231-99904088-retained-terminal-v1.service": (
         BASE / "horizon231-99904088-retained-runtime-v1/terminal-watcher.json", 2 << 30, "9",
     ),
@@ -40,6 +43,24 @@ SUPPORT_RECEIPTS = {
     ),
     "epoch230-retained-99579782-retry-terminal-v1.service": (
         BASE / "horizon230-retained-99579782-retry-runtime-v1/terminal-watcher.json", 2 << 30, "27",
+    ),
+}
+SUPPORT_VERIFICATION = {
+    "qa-foundation-224-96821478-private-verification-v1.service": (
+        BASE / "horizon224-hourly-96821478-runtime-v1/verification-run-v1",
+        "foundation-epoch224-96821478-private-verification-admission-v1", 8 << 30, 64 << 20,
+    ),
+    "qa-foundation-231-99904088-private-verification-v1.service": (
+        BASE / "horizon231-99904088-retained-runtime-v1/verification-run-v1",
+        "foundation-epoch231-adjacent-private-verification-admission-v1", 8 << 30, 64 << 20,
+    ),
+    "qa-foundation-224-96821478-retained-overlap-v1.service": (
+        BASE / "horizon224-hourly-96821478-runtime-v1/strict-overlap-run-v1",
+        "foundation-epoch224-96821478-strict-overlap-admission-v1", 16 << 30, 128 << 20,
+    ),
+    "qa-foundation-231-99904088-retained-overlap-v1.service": (
+        BASE / "horizon231-99904088-retained-runtime-v1/strict-overlap-run-v1",
+        "foundation-epoch231-99904088-strict-overlap-admission-v1", 16 << 30, 128 << 20,
     ),
 }
 SUPPORT_CONTROLLER = "qa-227-checkpoint-98186081-controller-v1.service"
@@ -94,6 +115,7 @@ def current_fit(kit, roster, preflight, *, held=False):
         guards.update((UNIT, GUARD))
     other = live - roster["owners"].keys() - guards - legacy_guards
     support = {SUPPORT_CONTROLLER: SUPPORTED_CONTROLLER_INVOCATION}
+    support_disk = {}
     for name in other & SUPPORT_RECEIPTS.keys():
         path, ram, cpus = SUPPORT_RECEIPTS[name]
         report = ops.bound(ops.ref(path))
@@ -107,6 +129,24 @@ def current_fit(kit, roster, preflight, *, held=False):
             "InvocationID": recorded["InvocationID"], **required,
         }
         support[name] = recorded["InvocationID"]
+    for name in other & SUPPORT_VERIFICATION.keys():
+        directory, schema, ram, disk = SUPPORT_VERIFICATION[name]
+        report = ops.bound(ops.ref(directory / "launch.json"))
+        assert report["admission"] == ops.ref(directory / "admission.json")
+        booked = ops.bound(report["admission"])
+        recorded = report["owner"]
+        group = f"/system.slice/{name}"
+        assert booked["schema"] == schema and booked["publication_authorized"] is False
+        assert (booked["ram_bytes"], booked["disk_bytes"]) == (ram, disk)
+        assert "Id" in recorded or "ControlGroup" in recorded
+        assert recorded.get("Id", name) == name and recorded.get("ControlGroup", group) == group
+        fields = ["InvocationID", "ControlGroup", "AllowedCPUs", "MemoryMax", "MemorySwapMax"]
+        assert ops.props(name, fields) == {
+            "InvocationID": recorded["InvocationID"], "ControlGroup": group,
+            "AllowedCPUs": recorded["AllowedCPUs"], "MemoryMax": str(ram), "MemorySwapMax": "0",
+        }
+        support[name] = recorded["InvocationID"]
+        support_disk[name] = disk
     assert other <= support.keys() and roster["owners"].keys() <= live, other
     booked_support = {}
     for name in sorted(other):
@@ -122,7 +162,7 @@ def current_fit(kit, roster, preflight, *, held=False):
     mem = next(int(line.split()[1]) << 10 for line in Path("/proc/meminfo").read_text().splitlines()
                if line.startswith("MemAvailable:"))
     available = min(mem, fit["available_memory_bytes"])
-    extra_disk = (64 << 20) * len(booked_support)
+    extra_disk = sum(support_disk.get(name, 64 << 20) for name in booked_support)
     assert disk >= fit["required_disk_bytes"] + extra_disk
     assert hard <= fit["host_total_memory_bytes"] and available >= remaining
     return {"support": booked_support, "available_disk_bytes": disk,
