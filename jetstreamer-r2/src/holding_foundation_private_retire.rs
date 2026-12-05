@@ -35,6 +35,68 @@ pub(super) fn retirement_locks() -> Result<(File, File)> {
 }
 
 pub(super) fn require_no_scheduled_readers(run: &Path, source: &Path) -> Result<()> {
+    check_scheduled_readers(run, source, None)
+}
+
+pub(super) fn require_no_scheduled_readers_for_archive266_apply(
+    run: &Path,
+    source: &Path,
+) -> Result<()> {
+    const UNIT: &str = "foundation-266-115057217-retirement-apply-v3.service";
+    const PROPERTIES: &str =
+        "--property=Id,ActiveState,MainPID,InvocationID,FragmentPath,ControlGroup";
+    let invocation = std::env::var("INVOCATION_ID")?;
+    ensure!(is_lower_hex(&invocation, 32), "invalid retirement apply invocation");
+    let fragment = Path::new("/run/systemd/transient").join(UNIT);
+    let group = format!("/system.slice/{UNIT}");
+    let scope = Command::new("/usr/bin/systemctl").args(["show", UNIT, PROPERTIES]).output()?;
+    ensure!(scope.status.success(), "cannot inspect active retirement apply unit");
+    let values = std::str::from_utf8(&scope.stdout)?;
+    let expected = [
+        format!("Id={UNIT}"),
+        "ActiveState=active".into(),
+        format!("MainPID={}", std::process::id()),
+        format!("InvocationID={invocation}"),
+        format!("FragmentPath={}", fragment.display()),
+        format!("ControlGroup={group}"),
+    ];
+    ensure!(
+        expected.iter().all(|line| values.lines().any(|value| value == line.as_str())),
+        "retirement apply unit does not own this invocation"
+    );
+    let expected_cgroup = format!("0::{group}");
+    let cgroup = fs::read_to_string("/proc/self/cgroup")?;
+    ensure!(
+        cgroup.lines().any(|line| line == expected_cgroup.as_str()),
+        "retirement apply process has a foreign cgroup"
+    );
+    let observed = read_stable_bounded(&fragment, 64 << 10, "retirement apply service definition")?;
+    let source_parent = source.parent().context("missing retirement source directory")?;
+    let run_leaf = run.file_name().context("missing retirement run name")?.to_string_lossy();
+    let text = std::str::from_utf8(&observed)?;
+    let mut locations = text.lines().filter(|line| line.contains(&*run_leaf));
+    ensure!(
+        locations.next().is_some_and(|line| {
+            line.strip_prefix("ReadWritePaths=").is_some_and(|paths| {
+                paths.split_whitespace().any(|path| Path::new(path) == source_parent)
+            })
+        }) && locations.next().is_none(),
+        "retirement unit has an unexpected archive reference outside its sandbox mount"
+    );
+    // Match the directive-filtered bytes reported by the scheduled-reader census.
+    let normalized = text.lines()
+        .filter(|line| !["#", ";", "Description=", "Documentation=", "After=", "Before="]
+            .iter().any(|prefix| line.trim_start().starts_with(*prefix)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let self_mount = json!({
+        "origin":fragment, "chain":[], "targets":[source],
+        "sha256":hex_lower(&Sha256::digest(normalized.as_bytes())),
+    });
+    check_scheduled_readers(run, source, Some(self_mount))
+}
+
+fn check_scheduled_readers(run: &Path, source: &Path, self_mount: Option<Value>) -> Result<()> {
     let script = r#"import hashlib,json,sys
 from pathlib import Path
 path=Path(sys.argv[1]); raw=path.read_bytes()
@@ -55,7 +117,7 @@ print(json.dumps(ns['scan']()))"#;
     );
     let census: Value = serde_json::from_slice(&output.stdout)?;
     ensure!(
-        census["remaining"] == json!([])
+        scheduled_references_match(&census["remaining"], self_mount.as_ref())
             && census["unresolved"] == json!([])
             && census["inspected_command_sources"]
                 .as_u64()
@@ -63,6 +125,31 @@ print(json.dumps(ns['scan']()))"#;
         "scheduled work could still reference the private retirement source"
     );
     Ok(())
+}
+
+fn scheduled_references_match(found: &Value, self_mount: Option<&Value>) -> bool {
+    found.as_array().is_some_and(|remaining| {
+        if let Some(expected) = self_mount {
+            remaining.len() == 1 && &remaining[0] == expected
+        } else {
+            remaining.is_empty()
+        }
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn retirement_census_accepts_only_its_authenticated_self_mount() {
+    let mount = json!({"origin":"/run/systemd/transient/pinned.service",
+        "chain":[],"targets":["/archive"],"sha256":"bound"});
+    let extra = json!({"origin":"/etc/systemd/system/foreign.service",
+        "chain":[],"targets":["/archive"],"sha256":"bound"});
+    assert!(scheduled_references_match(&json!([]), None));
+    assert!(!scheduled_references_match(&json!([mount]), None));
+    assert!(scheduled_references_match(&json!([mount]), Some(&mount)));
+    assert!(!scheduled_references_match(&json!([mount, extra]), Some(&mount)));
+    assert!(!scheduled_references_match(&json!([extra]), Some(&mount)));
+    assert!(!scheduled_references_match(&json!([]), Some(&mount)));
 }
 
 pub(super) fn absent(p: &Path) -> Result<bool> {
