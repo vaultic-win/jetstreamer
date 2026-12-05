@@ -742,7 +742,14 @@ if __name__ == "__main__":
             import epoch231_99888826_retry_cadence as prior_retained
             assert_hourly_drained(kit.ops, retained_route(prior_retained, prior_retained.checked_release(), retry=True))
             prior = kit.ops.bound(installed["prior_terminal"])
-            assert prior["guard_drained"] and prior["producer_drained"] and prior["failure"] is None
+            assert prior["schema"] == "foundation-epoch231-hourly-terminal-v1"
+            assert prior["guard_drained"] is True and prior["failure"] is None
+            pid1 = kit.ops.bound(prior["pid1_exit"])
+            assert pid1["schema"] == "foundation-epoch231-hourly-pid1-exit-v1"
+            assert pid1["launch"] == prior["launch"] and pid1["producer_invocation"] == prior["invocation_id"]
+            assert pid1["properties"] == prior["producer"]
+            assert pid1["properties"]["Result"] == "success" and pid1["properties"]["ExecMainStatus"] == "0"
+            assert pid1["properties"]["MainPID"] == "0" and pid1["properties"]["ControlGroup"] == ""
             assert prior["private_output"]["terminal_checkpoint"]["slot"] == 99_888_826
         elif route.flag == RETAINED_RETRY_FLAG:
             old = "horizon-qualify-checkpoint-continuation-231-99888826-retained-v1.service"
