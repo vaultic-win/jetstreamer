@@ -22,7 +22,7 @@ pub(super) struct Hourly {
     last: u64,
     bootstrap_accounts: &'static str,
     bootstrap_block: &'static str,
-    intermediate: Option<(u64, &'static str)>,
+    intermediate: &'static [(u64, &'static str)],
     terminal_accounts: &'static str,
     terminal_block: &'static str,
     revision: &'static str,
@@ -54,7 +54,7 @@ pub(super) const EPOCH212: Hourly = Hourly {
     last: 91_593_602,
     bootstrap_accounts: "548ThATYndZ7kSzuEgkRx9eVd4MD4hbLgU9ydtjZbbKV",
     bootstrap_block: "CYucBrvCbrXDUztH94De58FiRCDKXLgBV3kDPNKKXVpM",
-    intermediate: None,
+    intermediate: &[],
     terminal_accounts: "F7fkXZognMMDL73R5Ai92eqc7yMZCSRnyxwUbWc3feS1",
     terminal_block: "6bsMXbDc6Vzs55PFwaGiTW777WhiPtVJ5ATHuND5Y2Dy",
     revision: "86c26f843276581509c3434acc2efbf4202c44e0",
@@ -79,12 +79,12 @@ pub(super) const EPOCH212_OVERLAP: Hourly = Hourly {
     profile_sha: "4fb8c47a3dbba5ca57a95d65e8d27041416db95d6e53c6daaf651d98493df71c",
     preflight_sha: "722b53e1eb8a4b9e85353db73151aa48a5950ac9ea7d934da3ab35d676daf015",
     last: 91_600_651,
-    intermediate: Some((91_593_602, concat!(
+    intermediate: &[(91_593_602, concat!(
         "historical checkpoint slot=91593602 bank_hash=H2pqVNCRJLCKEisjxyz99WUWPJ1WMC6yTQfGku6ySmGb ",
         "accounts_hash=F7fkXZognMMDL73R5Ai92eqc7yMZCSRnyxwUbWc3feS1 last_blockhash=6bsMXbDc6Vzs55PFwaGiTW777WhiPtVJ5ATHuND5Y2Dy ",
         "capitalization=501828526723145470 transactions=23957996855 tick_height=5861990592 ",
         "complete=true writes=179 next_write_version=91908809210",
-    ))),
+    ))],
     terminal_accounts: "5jtFmoqzNwBqzVjdJ7G9MvKCtmSZ96RGqVmDKDCXYgeJ",
     terminal_block: "3B2e232VAmBqeXCzyk3Q7oWMs1oCbP7SkBYCcYdjXbiV",
     kind: "epoch212-private-retained-hourly-overlap",
@@ -102,12 +102,12 @@ pub(super) const EPOCH212_91607497: Hourly = Hourly {
     profile_sha: match option_env!("JETSTREAMER_EPOCH212_91607497_PROFILE_SHA256") { Some(sha) => sha, None => "" },
     preflight_sha: match option_env!("JETSTREAMER_EPOCH212_91607497_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
     last: 91_607_497,
-    intermediate: Some((91_600_651, concat!(
+    intermediate: &[(91_600_651, concat!(
         "historical checkpoint slot=91600651 bank_hash=TWdwFSQJmX9Rb2eGTrHMRVAgPueuQ35B6F647q9YQRW ",
         "accounts_hash=5jtFmoqzNwBqzVjdJ7G9MvKCtmSZ96RGqVmDKDCXYgeJ last_blockhash=3B2e232VAmBqeXCzyk3Q7oWMs1oCbP7SkBYCcYdjXbiV ",
         "capitalization=501828513069103579 transactions=23962790588 tick_height=5862441728 ",
         "complete=true writes=172 next_write_version=91924172439",
-    ))),
+    ))],
     terminal_accounts: "As2W6fasJpNGpPEsUxtP7Zui3vmcQ4sAeZXiEfTh9MR",
     terminal_block: "2sMLVaxWiy82ToFDW7Ue8ppEpjpHoTNpkY44tq1Aitzd",
     archive: "output/epoch-212-through-91607497.jet",
@@ -131,7 +131,7 @@ pub(super) const EPOCH224: Hourly = Hourly {
     last: 96_779_826,
     bootstrap_accounts: "3SdyhqCuei4esVf8imz8A2rPB1z83sAK3KHbtKefJDS7",
     bootstrap_block: "GQt4KimbvHnCHhz8qm98dJo91BwNeBakuKCEHYpRvXNM",
-    intermediate: None,
+    intermediate: &[],
     terminal_accounts: "7PjK3mYMxgozyjXtZvBj3MUn2ESZCk7h7x5tsLqaDJTi",
     terminal_block: "4kVAenVS19VDtuwBNtv5mkmnEVCXwZV2WiEC6zq2UqKK",
     revision: "7de8a55b54d3e11058b82f9483bb405d143b455c",
@@ -163,17 +163,43 @@ pub(super) const EPOCH224_OVERLAP: Hourly = Hourly {
         None => "",
     },
     last: 96_788_114,
-    intermediate: Some((96_779_826, concat!(
+    intermediate: &[(96_779_826, concat!(
         "historical checkpoint slot=96779826 bank_hash=6uvHxWHipKyV13ZLdu6GnECwN3Gqy5WxB5us9Ggb2RVg ",
         "accounts_hash=7PjK3mYMxgozyjXtZvBj3MUn2ESZCk7h7x5tsLqaDJTi last_blockhash=4kVAenVS19VDtuwBNtv5mkmnEVCXwZV2WiEC6zq2UqKK ",
         "capitalization=504301603713579800 transactions=28231842730 tick_height=6193908928 ",
         "complete=true writes=625 next_write_version=107302227603",
-    ))),
+    ))],
     terminal_accounts: "DJEYMjdN61HUm1uZR5QykKCALWLRiz8Q4WjbKmsnJ2fJ",
     terminal_block: "7A8uhLcFZhPF1mtTzNXmHNVPdBdxbTEgHq9tVC4PiNzK",
     kind: "epoch224-private-retained-hourly-overlap",
     archive: "output/epoch-224-through-96788114.jet",
     ..EPOCH224
+};
+
+pub(super) const EPOCH224_96804790: Hourly = Hourly {
+    state: "/var/lib/jetstreamer/horizon224-hourly-96804790-runtime-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-224-hourly-96804790-v1",
+    unit: "horizon-qualify-224-hourly-96804790-v1.service",
+    guard: "horizon-224-hourly-96804790-protective-v1.service",
+    timer: "horizon-224-hourly-96804790-protective-v1.timer",
+    node: "/var/lib/jetstreamer/horizon224-hourly-96804790-runtime-v1/static/jetstreamer-node",
+    profile_sha: match option_env!("JETSTREAMER_EPOCH224_96804790_PROFILE_SHA256") { Some(sha) => sha, None => "" },
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH224_96804790_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
+    last: 96_804_790,
+    intermediate: &[
+        EPOCH224_OVERLAP.intermediate[0],
+        (96_788_114, concat!(
+            "historical checkpoint slot=96788114 bank_hash=92n4ADFLRPxM4i67wJ3FFPYqzQqPyRwUeMVhGF4EkGvA ",
+            "accounts_hash=DJEYMjdN61HUm1uZR5QykKCALWLRiz8Q4WjbKmsnJ2fJ last_blockhash=7A8uhLcFZhPF1mtTzNXmHNVPdBdxbTEgHq9tVC4PiNzK ",
+            "capitalization=504301579725289983 transactions=28240233634 tick_height=6194439360 ",
+            "complete=true writes=202 next_write_version=107326663577",
+        )),
+    ],
+    terminal_accounts: "6HRYyvCjhBEGEv4ZaAjSkc9yufYv8wtwwa9mCh42CgVS",
+    terminal_block: "EuwdrcWEcw2Ur2CY7MXyq9Y1om2eo4cmSHgksWEE76qF",
+    archive: "output/epoch-224-through-96804790.jet",
+    cap: 12 << 30,
+    ..EPOCH224_OVERLAP
 };
 
 // The producer is bounded at 14,400 seconds. Keep a small allowance for
@@ -305,7 +331,7 @@ fn check_native_events(
     manifest_path: &Path,
 ) -> Result<()> {
     ensure!(
-        rows.len() == 4 + usize::from(scope.intermediate.is_some()),
+        rows.len() == 4 + scope.intermediate.len(),
         "unexpected count of hourly replay checkpoint and archive markers"
     );
     let pid = producer.pid.to_string();
@@ -333,9 +359,10 @@ fn check_native_events(
             ),
         ),
     ];
-    if let Some((_, expected)) = scope.intermediate {
-        markers.insert(1, ("jetstreamer_node::historical_replay", expected.to_owned()));
-    }
+    markers.splice(
+        1..1,
+        scope.intermediate.iter().map(|(_, message)| ("jetstreamer_node::historical_replay", (*message).to_owned())),
+    );
     for (row, (module, message)) in rows.iter().zip(markers) {
         let stamp = timestamp(row)?;
         let (prefix, body) = string(row, "MESSAGE")?
@@ -378,12 +405,9 @@ fn output(
     let manifest_bytes = read_small(&manifest_file, manifest_id)?;
     let manifest: HistoricalSegmentManifest = serde_json::from_slice(&manifest_bytes)?;
     authorize_manifest(scope, &manifest)?;
-    let events = producer_events_with_intermediate(
-        scope.unit,
-        producer.invocation,
-        scope.bootstrap,
-        scope.intermediate.map(|(slot, _)| slot),
-        scope.last,
+    let checkpoints: Vec<_> = scope.intermediate.iter().map(|(slot, _)| *slot).collect();
+    let events = producer_events_with_checkpoints(
+        scope.unit, producer.invocation, scope.bootstrap, &checkpoints, scope.last,
     )?;
     check_native_events(
         scope,
@@ -705,7 +729,7 @@ pub(super) fn monitor(scope: &Hourly, launch_sha: &str) -> Result<Value> {
             &launch_ref,
             &launch,
             scope.exit_schema,
-            CAPTURE_MS,
+            if scope.unit == EPOCH224_96804790.unit { 21_650_000 } else { CAPTURE_MS },
             &exit_dir,
         )?;
     }

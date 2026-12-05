@@ -22,6 +22,8 @@ const HOURLY_224_UNIT: &str = "horizon-qualify-224-hourly-96779826-v1.service";
 const HOURLY_224_STATE: &str = "horizon224-hourly-96779826-runtime-v1";
 const HOURLY_224_OVERLAP_UNIT: &str = "horizon-qualify-224-hourly-96788114-v1.service";
 const HOURLY_224_OVERLAP_STATE: &str = "horizon224-hourly-96788114-runtime-v1";
+const HOURLY_224_96804790_UNIT: &str = "horizon-qualify-224-hourly-96804790-v1.service";
+const HOURLY_224_96804790_STATE: &str = "horizon224-hourly-96804790-runtime-v1";
 
 struct FirstHourly {
     unit: &'static str,
@@ -91,6 +93,21 @@ const FIRST_HOURLY: &[FirstHourly] = &[
         first: 96_767_523, recorded: 96_768_000, last: 96_788_114, cap: 78 << 30,
         guard_cpu: 16, terminal_cpu: 17, custody_field: "bootstrap_custody",
         roster_schema: "foundation-epoch224-96788114-hourly-replay-roster-binding-v1",
+    },
+    FirstHourly {
+        unit: HOURLY_224_96804790_UNIT, epoch: 224, state: HOURLY_224_96804790_STATE,
+        root: "/home/ubuntu/.jetstreamer-private/qualification-224-hourly-96804790-v1",
+        profile_sha: match option_env!("JETSTREAMER_EPOCH224_96804790_PROFILE_SHA256") {
+        Some(sha) => sha,
+        None => "",
+    },
+        preflight_sha: match option_env!("JETSTREAMER_EPOCH224_96804790_PREFLIGHT_SHA256") {
+        Some(sha) => sha,
+        None => "",
+    },
+        first: 96_767_523, recorded: 96_768_000, last: 96_804_790, cap: 12 << 30,
+        guard_cpu: 16, terminal_cpu: 17, custody_field: "bootstrap_custody",
+        roster_schema: "foundation-epoch224-96804790-hourly-replay-roster-binding-v1",
     },
 ];
 
@@ -669,6 +686,13 @@ const SCOPES: &[Scope] = &[
         unit: HOURLY_224_OVERLAP_UNIT,
         attempt: "hourly-224-96788114-v1",
         state: HOURLY_224_OVERLAP_STATE,
+        kind: "epoch224-private-retained-hourly-overlap",
+    },
+    Scope {
+        epoch: 224,
+        unit: HOURLY_224_96804790_UNIT,
+        attempt: "hourly-224-96804790-v1",
+        state: HOURLY_224_96804790_STATE,
         kind: "epoch224-private-retained-hourly-overlap",
     },
     Scope {
@@ -1325,7 +1349,8 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
                 && roster[format!("focused_{}_quote", scope.epoch)]["preflight"] == admission["preflight"]
                 && roster["capacity"]["fits"] == true
                 && roster["capacity"]["candidate_disk_bytes"] == scope.cap + (256 << 20)
-                && roster["capacity"]["candidate_total_memory_bytes"] == (134_u64 << 30)
+                && roster["capacity"]["candidate_total_memory_bytes"]
+                    == ((if scope.unit == HOURLY_224_96804790_UNIT { 230_u64 } else { 134_u64 }) << 30)
                 && roster["capacity"]["guard_floor_bytes"] == admission["minimum_free_bytes"]
                 && token["unit"] == claim.unit
                 && token["invocation_id"] == launch["invocation_id"]

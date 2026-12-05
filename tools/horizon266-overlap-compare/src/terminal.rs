@@ -540,13 +540,26 @@ fn producer_events_with_intermediate(
     intermediate: Option<u64>,
     last: u64,
 ) -> Result<Vec<Value>> {
-    let slots = intermediate.map_or_else(
-        || format!("{bootstrap}|{last}"),
-        |slot| format!("{bootstrap}|{slot}|{last}"),
-    );
+    producer_events_with_checkpoints(unit, invocation, bootstrap, intermediate.as_slice(), last)
+}
+
+fn producer_events_with_checkpoints(
+    unit: &str,
+    invocation: &str,
+    bootstrap: u64,
+    intermediate: &[u64],
+    last: u64,
+) -> Result<Vec<Value>> {
+    let slots = std::iter::once(bootstrap)
+        .chain(intermediate.iter().copied())
+        .chain(std::iter::once(last))
+        .map(|slot| slot.to_string())
+        .collect::<Vec<_>>()
+        .join("|");
+    let lines = format!("--lines={}", 5 + intermediate.len());
     // UID 1000 may log to the user's journal. Keep both exact source matches.
     journal_rows(&[
-        if intermediate.is_some() { "--lines=6" } else { "--lines=5" },
+        &lines,
         "--output-fields=MESSAGE,_SYSTEMD_INVOCATION_ID,_SYSTEMD_UNIT,_SYSTEMD_CGROUP,_PID,_UID,_EXE,_BOOT_ID",
         &format!(
             "--grep=historical checkpoint slot=({slots}) |snapshot verification complete|published verified historical segment evidence ",
@@ -857,6 +870,10 @@ pub(super) fn compare_epoch224_history_overlap(terminal_sha: &str, verification_
 
 pub(super) fn monitor_hourly224_96788114(launch_sha: &str) -> Result<Value> {
     hourly::monitor(&hourly::EPOCH224_OVERLAP, launch_sha)
+}
+
+pub(crate) fn monitor_hourly224_96804790_terminal(launch_sha: &str) -> Result<Value> {
+    hourly::monitor(&hourly::EPOCH224_96804790, launch_sha)
 }
 
 pub(super) fn monitor_hourly231(launch_sha: &str) -> Result<Value> {
