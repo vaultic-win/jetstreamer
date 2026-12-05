@@ -321,6 +321,7 @@ struct Native {
     expected: Stamp,
     stamp: Option<Stamp>,
     operation: Value,
+    scoped_apply: bool,
 }
 
 impl Native {
@@ -363,7 +364,11 @@ impl Native {
             .parent()
             .and_then(Path::parent)
             .context("missing original run root")?;
-        retirement::require_no_scheduled_readers(run, source)?;
+        if self.scoped_apply {
+            retirement::require_no_scheduled_readers_for_archive266_apply(run, source)?;
+        } else {
+            retirement::require_no_scheduled_readers(run, source)?;
+        }
         for path in [source, &self.quarantine] {
             if !retirement::absent(path)? {
                 no_references(path)?;
@@ -591,6 +596,7 @@ pub(super) async fn run(action: &str, value: Value) -> Result<()> {
             expected,
             stamp: None,
             operation,
+            scoped_apply: WINDOW_115057217 && !check,
         },
         check,
     )
