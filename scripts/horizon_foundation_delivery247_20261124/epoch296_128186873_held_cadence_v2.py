@@ -8,8 +8,8 @@ import sys
 BASE = Path("/var/lib/jetstreamer")
 CONTROL = BASE / "horizon-seven-publication-controller-v222"
 PREVIOUS = CONTROL / "cycle-epoch231-99911642-v2.py"
-CYCLE = CONTROL / "cycle-epoch296-128186873-held-v1.py"
-RELEASE = BASE / "horizon296-128186873-held-fleet-v1/acceptance.json"
+CYCLE = CONTROL / "cycle-epoch296-128186873-held-v2.py"
+RELEASE = BASE / "horizon296-128186873-held-fleet-v1/release-v2/acceptance.json"
 STATE = BASE / "horizon296-codec-window-128186873-held-v1"
 ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-296-codec-window-128186873-held-v1")
 UNIT = "horizon-qualify-296-codec-window-128186873-held-v1.service"
@@ -87,7 +87,7 @@ def render_cycle(raw):
     anchor = '    cohort += "-231guard-cap-repair"\n'
     native = 'str(T / "epoch231_99911642_cadence.py"),\n           "--run-native-binding"'
     for old, new in (
-        (meter, meter + "import epoch296_128186873_held_cadence as held296_128186873\n"
+        (meter, meter + "import epoch296_128186873_held_cadence_v2 as held296_128186873\n"
          "held296_128186873.install_meter(diagnostic296_meter)\n"),
         (anchor, anchor + '''    held_296_release = held296_128186873.checked_release()
     assert publication_handoff.checked_image(held_296_release["previous_fleet"]) == str(fleet_image)
@@ -97,7 +97,7 @@ def render_cycle(raw):
                                              ordinary_replay=False, include_focused=True)
     cohort += "-296held128186873"
 '''),
-        (native, 'str(T / "epoch296_128186873_held_cadence.py"),\n           "--run-native-binding"'),
+        (native, 'str(T / "epoch296_128186873_held_cadence_v2.py"),\n           "--run-native-binding"'),
     ):
         assert source.count(old) == 1, old
         source = source.replace(old, new)

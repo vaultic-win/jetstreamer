@@ -1118,6 +1118,7 @@ def current_fit(kit, roster, root, scope, *, held=False):
     guards = {row["unit"] for row in roster["periodic_guards"].values()}
     expected = set(roster["owners"])
     support = {}
+    held_296 = scope is HELD_128186873_296
     retained_231 = scope.unit == "horizon-qualify-checkpoint-continuation-231-99888826-retained-v1.service"
     retained_231_retry = scope.unit == "horizon-qualify-checkpoint-continuation-231-99888826-retained-retry-v2.service"
     retained_231_next = scope.unit == "horizon-qualify-checkpoint-continuation-231-99904088-retained-v1.service"
@@ -1298,7 +1299,7 @@ def current_fit(kit, roster, root, scope, *, held=False):
                 assert current["MemorySwapMax"] == "0" and protected_cpus.isdisjoint(cpus(core))
                 support[name] = {"receipt": reference, "current": current, "disk_bytes": 64 << 20}
         assert not (unaccounted - expected - support.keys()), sorted(unaccounted - expected - support.keys())
-    if scope is HELD_128186873_296:
+    if held_296:
         watchers = {
             "epoch212-hourly-91628579-terminal-v1.service": (
                 "horizon212-hourly-91628579-runtime-v1/terminal-watcher.json", "29", 1 << 30),
@@ -1306,6 +1307,7 @@ def current_fit(kit, roster, root, scope, *, held=False):
                 "horizon231-99911642-retained-runtime-v1/terminal-watcher.json", "9", 2 << 30),
         }
         running = {line.split()[0] for line in listing.splitlines() if line.strip()}
+        live |= running & expected
         for name in (running & watchers.keys()) - expected:
             relative, allowed, memory = watchers[name]
             reference = ops.ref(V / relative)
@@ -1319,6 +1321,37 @@ def current_fit(kit, roster, root, scope, *, held=False):
             assert current["MemoryMax"] == str(memory) and current["MemorySwapMax"] == "0"
             assert protected_cpus.isdisjoint(cpus(allowed))
             support[name] = {"receipt": reference, "current": current, "disk_bytes": 64 << 20}
+        comparisons = (
+            ("qa-foundation-224-96821478-account-history-overlap-v1.service",
+             "horizon224-hourly-96821478-runtime-v1/account-history-overlap-v1",
+             "foundation-epoch224-96821478-strict-overlap-admission-v1",
+             "56-59", 128 << 20, "ram_bytes"),
+            ("qa-foundation-266-115100605-retained-overlap-comparison-v1.service",
+             "horizon266-window-115063170-115100605-retained-runtime-v1/overlap-comparison-v1",
+             "foundation-epoch266-115100605-overlap-comparison-admission-v1",
+             "40-43", 64 << 20, "memory_bytes"),
+        )
+        fields = ("Id", "ActiveState", "InvocationID", "MainPID", "ControlGroup",
+                  "AllowedCPUs", "MemoryMax", "MemorySwapMax")
+        for name, relative, schema, cores, disk, ram_key in comparisons:
+            if name not in running - expected:
+                continue
+            stage = V / relative
+            reference = ops.ref(stage / "launch.json")
+            launch = ops.bound(reference)
+            admission = ops.bound(launch["admission"])
+            assert launch["admission"] == ops.ref(stage / "admission.json")
+            assert admission["schema"] == schema and admission["publication_authorized"] is False
+            current = ops.props(name, [*fields, "MemoryCurrent"])
+            assert launch["owner"] == {key: current[key] for key in fields}
+            assert current["Id"] == name and current["ControlGroup"] == f"/system.slice/{name}"
+            assert current["ActiveState"] == "active" and current["MemorySwapMax"] == "0"
+            assert current["AllowedCPUs"] == cores and protected_cpus.isdisjoint(cpus(cores))
+            assert int(current["MemoryMax"]) == admission[ram_key] == 16 << 30
+            assert admission["disk_bytes"] == disk
+            support[name] = {"receipt": reference, "current": current, "disk_bytes": disk}
+        unaccounted = {name for name in running if name.startswith(("qa-", "epoch", "gent-foundation"))}
+        assert not (unaccounted - expected - support.keys()), sorted(unaccounted - expected - support.keys())
     if held:
         assert (scope.epoch in (231, 266) or scope in (*FOLLOWING_230_SCOPES, *CODEC_ROUTES_296)) and scope.unit in live
         guards.update((scope.unit, scope.guard))
@@ -2434,7 +2467,7 @@ if __name__ == "__main__":
     kit = load_existing()
     if scope is HELD_128186873_296:
         sys.path.insert(0, str(CONTROL))
-        from epoch296_128186873_held_cadence import checked_release
+        from epoch296_128186873_held_cadence_v2 import checked_release
 
         release = checked_release()
         assert release["profile"] == scope.profile and release["preflight"] == scope.preflight
@@ -2447,8 +2480,8 @@ if __name__ == "__main__":
     scripts = [CONTROL / ADAPTER]
     launcher_source = launcher.name
     if scope is HELD_128186873_296:
-        import epoch296_128186873_held_cadence
-        scripts.append(Path(epoch296_128186873_held_cadence.__file__))
+        import epoch296_128186873_held_cadence_v2
+        scripts.append(Path(epoch296_128186873_held_cadence_v2.__file__))
     if scope is ADJACENT_CODEC_296:
         sys.path.insert(0, str(CONTROL))
         import epoch231_296_adjacent_cadence
