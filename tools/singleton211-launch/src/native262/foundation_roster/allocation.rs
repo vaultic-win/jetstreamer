@@ -120,6 +120,8 @@ fn growing_archive(root: &Path, directory: &Path, name: &OsStr) -> bool {
                 && name == OsStr::new("epoch-227-through-98163407.jet"))
             || (root == Path::new(checkpoint227::CHECKPOINT_98170549.run_root)
                 && name == OsStr::new("epoch-227-through-98170549.jet"))
+            || (root == Path::new(checkpoint227::CHECKPOINT_98178132.run_root)
+                && name == OsStr::new("epoch-227-through-98178132.jet"))
             || (root == Path::new(FOLLOWING_231.root)
                 && name == OsStr::new("epoch-231-slots-99803090-99826585.jet"))
             || (root == Path::new(HOURLY_99834333_231.root)
@@ -445,6 +447,7 @@ mod tests {
             (checkpoint227::CHECKPOINT_98155903.run_root, "epoch-227-through-98155903.jet"),
             (checkpoint227::CHECKPOINT_98163407.run_root, "epoch-227-through-98163407.jet"),
             (checkpoint227::CHECKPOINT_98170549.run_root, "epoch-227-through-98170549.jet"),
+            (checkpoint227::CHECKPOINT_98178132.run_root, "epoch-227-through-98178132.jet"),
             (FOLLOWING_231.root, "epoch-231-slots-99803090-99826585.jet"),
             (HOURLY_99834333_231.root, "epoch-231-slots-99803090-99834333.jet"),
             (HOURLY_99841973_231.root, "epoch-231-slots-99803090-99841973.jet"),
