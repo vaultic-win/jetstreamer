@@ -295,6 +295,13 @@ pub(super) static FIRST_HOURLY: &[FirstHourly] = &[
         roster_schema: "foundation-epoch230-99579782-hourly-replay-roster-binding-v1",
         monitor_command: "monitor-hourly230-99579782-terminal", custody_field: "bootstrap_custody",
     },
+    FirstHourly {
+        replay: &RETAINED_99579782_RETRY_230, all_cpus: "18-27", exclusive: "18-27,82-91",
+        guard_cpu: 26, terminal_cpu: 27, terminal_cores: "27,91", first_recorded: 99_556_008,
+        terminal_unit: "epoch230-retained-99579782-retry-terminal-v1.service",
+        roster_schema: "foundation-epoch230-99579782-hourly-replay-roster-binding-v1",
+        monitor_command: "monitor-hourly230-99579782-retry-terminal", custody_field: "bootstrap_custody",
+    },
 ];
 
 pub(super) fn first_hourly(unit: &str) -> Option<&'static FirstHourly> {
@@ -746,6 +753,25 @@ pub(super) const RETAINED_99579782_230: Focused = Focused {
     preflight_sha: match option_env!("JETSTREAMER_EPOCH230_99579782_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
     profile_sha: match option_env!("JETSTREAMER_EPOCH230_99579782_PROFILE_SHA256") { Some(sha) => sha, None => "" },
     ..FOLLOWING_99556007_230
+};
+
+pub(super) const RETAINED_99579782_RETRY_230_FLAG: &str = "--retained230-99579782-retry-replay-quote";
+pub(super) const RETAINED_99579782_RETRY_230: Focused = Focused {
+    unit: "horizon-qualify-230-retained-99579782-retry-v1.service",
+    guard: "horizon-230-retained-99579782-retry-protective-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-230-retained-99579782-retry-v1",
+    state: "/var/lib/jetstreamer/horizon230-retained-99579782-retry-runtime-v1",
+    scratch_cap: 112 << 30,
+    preflight_schema: "foundation-epoch230-hourly-runtime-preflight-v1",
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH230_99579782_RETRY_PREFLIGHT_SHA256") {
+        Some(sha) => sha,
+        None => "",
+    },
+    profile_sha: match option_env!("JETSTREAMER_EPOCH230_99579782_RETRY_PROFILE_SHA256") {
+        Some(sha) => sha,
+        None => "",
+    },
+    ..RETAINED_99579782_230
 };
 
 pub(super) fn following_99532078_230_source() -> Result<Bound> {
@@ -1615,6 +1641,7 @@ pub(super) const SCOPES: &[&Focused] = &[
     &FOLLOWING_99556007_230,
     &RETAINED_99571829_230,
     &RETAINED_99579782_230,
+    &RETAINED_99579782_RETRY_230,
     &V1627_230,
     &ADJACENT_230,
     &NEXT_V1627_230,
@@ -2331,6 +2358,45 @@ fn verify_epoch224_inode_retry(receipt: &Value, profile: &Value) -> Result<bool>
         && diagnosis["proposed_mount"]["inodes"] == 2_000_000
         && profile["scratch_tmpfs_inodes"] == 2_000_000
         && namespace["scratch_inodes"] == profile["scratch_tmpfs_inodes"])
+}
+
+fn verify_epoch230_99579782_retry(profile: &Value) -> Result<bool> {
+    let original = &RETAINED_99579782_230;
+    let state = Path::new(original.state);
+    let stop_ref = Bound::new(
+        state.join("guard-stop-review.json"),
+        "015586c35bb4a7ea6cb76ef3ffd0c26360c96ecb1a3f2282047c9f8033976e96",
+    );
+    let terminal_ref = Bound::new(
+        state.join("terminal.json"),
+        "0ade423f510a29dd4fb8f427cebf7c519d159cf652d3b0411d587f6d70e3cc34",
+    );
+    let original_profile = Bound::new(
+        state.join("profile.json"),
+        "7eafd7b07c0fbed4fbb75b9c9dab04033c1ccba6ae3fd0330ab890f5b21d4aed",
+    );
+    let original_profile_body = original_profile.sealed()?;
+    let stop = stop_ref.sealed()?;
+    let terminal = terminal_ref.sealed()?;
+    let sample_ref = binding(&stop["guard_sample"])?;
+    let sample = sample_ref.json()?;
+    Ok(profile["previous_attempt"] == json!(original_profile)
+        && original_profile_body["unit"] == original.unit
+        && profile["previous_guard_stop"] == json!(stop_ref)
+        && stop["schema"] == "foundation-epoch230-99579782-guard-stop-review-v1"
+        && stop["publication_authorized"] == false
+        && binding(&stop["terminal"])? == terminal_ref
+        && terminal["unit"] == original.unit
+        && terminal["invocation_id"] == "97f2a0531a1b4419baa2bcc23b944e56"
+        && terminal["state"] == "failed-needs-repair"
+        && terminal["producer_drained"] == true
+        && terminal["guard_drained"] == true
+        && terminal["publication_authorized"] == false
+        && sample_ref.sha256 == "211503589d27a658471c6c0a60a93ff0e3687fb6e8c8ada33586d39a89c7a29a"
+        && sample["producer_invocation_id"] == terminal["invocation_id"]
+        && sample["trip_reason"] == "root-physical-budget"
+        && sample["maximum_root_physical_bytes"] == original.scratch_cap
+        && sample["producer_stop_enabled"] == true)
 }
 
 pub(super) fn first_hourly_drained(n: &mut Native, hourly: &FirstHourly, row: &Value) -> Result<Bound> {
@@ -3593,7 +3659,7 @@ impl Focused {
     }
 
     pub(super) fn control_memory(&self) -> u64 {
-        if self.unit == RETAINED_99579782_230.unit {
+        if [RETAINED_99579782_230.unit, RETAINED_99579782_RETRY_230.unit].contains(&self.unit) {
             return 2 << 30;
         }
         if self.unit == RETAINED_99571829_230.unit {
@@ -4220,6 +4286,20 @@ impl Focused {
         }
         let input = &custody["input"];
         let guard = &checked_guard["validation"];
+        let guard_scope_matches = if self.unit == RETAINED_99579782_RETRY_230.unit {
+            let retirement = Bound::new(
+                "/var/lib/jetstreamer/horizon230-99579782-stopped-accounts-retirement-v1/completion.json",
+                "6f3b8ad6fca7dbca2e2681250bb0a6a02aaced862a73f93c8f9040c4e537fe23",
+            );
+            retirement.sealed()?;
+            checked_guard["schema"] == "foundation-epoch230-99579782-retry-static-guard-v1"
+                && checked_guard["retirement"] == json!(retirement)
+                && profile["closed_accounts_retirement"] == checked_guard["retirement"]
+                && plan["unit"] == self.unit
+        } else {
+            checked_guard["namespace"] == profile["namespace"]
+                && checked_guard["predecessor_source"] == receipt["source"]
+        };
         Ok(source.sha256 == "734aa5ab2ac9e7ce41a2382c36135e018d46f8d53d96659e5c33d5501793e453"
             && receipt["profile"] == json!(self.profile())
             && receipt["source"] == profile["source_window"] && receipt["source"] == scope["source"]
@@ -4257,7 +4337,7 @@ impl Focused {
             && ["path", "inode", "device", "bytes", "sha256", "ctime_ns", "mtime_ns"].iter()
                 .all(|field| entries[0][*field] == input[*field] && entries[0][*field] == prepared["retained_bootstrap"][*field])
             && receipt["guard_validation"] == profile["static_guard_validation"]
-            && checked_guard["namespace"] == profile["namespace"] && checked_guard["predecessor_source"] == receipt["source"]
+            && guard_scope_matches
             && checked_guard["plan"] == profile["static_guard_plan"]
             && plan["worker_root"] == self.root && plan["maximum_root_physical_bytes"] == self.scratch_cap
             && guard["validated"] == true && guard["unit"] == self.unit
@@ -4291,6 +4371,9 @@ impl Focused {
                 && verify_epoch212_91621382_predecessor(&receipt, &profile)?
         } else if self.unit == RETAINED_99571829_230.unit {
             self.retained_99571829_230_preflight(&receipt, &profile)?
+        } else if self.unit == RETAINED_99579782_RETRY_230.unit {
+            self.retained_99579782_230_preflight(&receipt, &profile)?
+                && verify_epoch230_99579782_retry(&profile)?
         } else if self.unit == RETAINED_99579782_230.unit {
             self.retained_99579782_230_preflight(&receipt, &profile)?
         } else if self.unit == HOURLY_224_OVERLAP.unit {

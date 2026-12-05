@@ -39,6 +39,8 @@ const HOURLY_230_99571829_UNIT: &str = "horizon-qualify-230-retained-99571829-v1
 const HOURLY_230_99571829_STATE: &str = "horizon230-retained-99571829-runtime-v1";
 const HOURLY_230_99579782_UNIT: &str = "horizon-qualify-230-retained-99579782-v1.service";
 const HOURLY_230_99579782_STATE: &str = "horizon230-retained-99579782-runtime-v1";
+const HOURLY_230_99579782_RETRY_UNIT: &str = "horizon-qualify-230-retained-99579782-retry-v1.service";
+const HOURLY_230_99579782_RETRY_STATE: &str = "horizon230-retained-99579782-retry-runtime-v1";
 
 struct FirstHourly {
     unit: &'static str,
@@ -202,6 +204,21 @@ const FIRST_HOURLY: &[FirstHourly] = &[
         profile_sha: match option_env!("JETSTREAMER_EPOCH230_99579782_PROFILE_SHA256") { Some(sha) => sha, None => "" },
         preflight_sha: match option_env!("JETSTREAMER_EPOCH230_99579782_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
         first: 99_556_008, recorded: 99_556_008, last: 99_579_782, cap: 80 << 30,
+        guard_cpu: 26, terminal_cpu: 27, custody_field: "bootstrap_custody",
+        roster_schema: "foundation-epoch230-99579782-hourly-replay-roster-binding-v1",
+    },
+    FirstHourly {
+        unit: HOURLY_230_99579782_RETRY_UNIT, epoch: 230, state: HOURLY_230_99579782_RETRY_STATE,
+        root: "/home/ubuntu/.jetstreamer-private/qualification-230-retained-99579782-retry-v1",
+        profile_sha: match option_env!("JETSTREAMER_EPOCH230_99579782_RETRY_PROFILE_SHA256") {
+            Some(sha) => sha,
+            None => "",
+        },
+        preflight_sha: match option_env!("JETSTREAMER_EPOCH230_99579782_RETRY_PREFLIGHT_SHA256") {
+            Some(sha) => sha,
+            None => "",
+        },
+        first: 99_556_008, recorded: 99_556_008, last: 99_579_782, cap: 112 << 30,
         guard_cpu: 26, terminal_cpu: 27, custody_field: "bootstrap_custody",
         roster_schema: "foundation-epoch230-99579782-hourly-replay-roster-binding-v1",
     },
@@ -1048,6 +1065,13 @@ const SCOPES: &[Scope] = &[
     },
     Scope {
         epoch: 230,
+        unit: HOURLY_230_99579782_RETRY_UNIT,
+        attempt: "retained-230-99579782-retry-v1",
+        state: HOURLY_230_99579782_RETRY_STATE,
+        kind: "epoch230-private-retained-99579782-window",
+    },
+    Scope {
+        epoch: 230,
         unit: HOURLY_230_99579782_UNIT,
         attempt: "retained-230-99579782-v1",
         state: HOURLY_230_99579782_STATE,
@@ -1619,7 +1643,7 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
                 && roster["capacity"]["candidate_total_memory_bytes"]
                     == match scope.unit {
                         HOURLY_230_99571829_UNIT => (145_u64 << 30) + (256 << 20),
-                        HOURLY_230_99579782_UNIT => 147_u64 << 30,
+                        HOURLY_230_99579782_UNIT | HOURLY_230_99579782_RETRY_UNIT => 147_u64 << 30,
                         HOURLY_224_96804790_UNIT | HOURLY_224_96804790_RETRY_UNIT | HOURLY_224_96813270_UNIT | HOURLY_224_96821478_UNIT => 230_u64 << 30,
                         _ => 134_u64 << 30,
                     }

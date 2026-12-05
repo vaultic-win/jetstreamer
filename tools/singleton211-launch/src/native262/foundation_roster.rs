@@ -33,6 +33,7 @@ mod replay263;
 mod replay296;
 use focused::{
     RETAINED_99571829_230, RETAINED_99571829_230_FLAG, RETAINED_99579782_230, RETAINED_99579782_230_FLAG,
+    RETAINED_99579782_RETRY_230, RETAINED_99579782_RETRY_230_FLAG,
     FIRST_HOURLY, HOURLY_212, HOURLY_212_FLAG, HOURLY_212_OVERLAP, HOURLY_212_OVERLAP_FLAG,
     HOURLY_212_91607497, HOURLY_212_91607497_FLAG,
     HOURLY_212_91614338, HOURLY_212_91614338_FLAG,
@@ -5959,7 +5960,7 @@ pub fn run() -> Result<()> {
                         | "--runtime-streaming271-quote"
                         | "--adjacent230-replay-quote"
                         | "--successor230-replay-quote"
-                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG | FOLLOWING_99540161_230_FLAG | FOLLOWING_99547701_230_FLAG | FOLLOWING_99556007_230_FLAG | RETAINED_99571829_230_FLAG | RETAINED_99579782_230_FLAG
+                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG | FOLLOWING_99540161_230_FLAG | FOLLOWING_99547701_230_FLAG | FOLLOWING_99556007_230_FLAG | RETAINED_99571829_230_FLAG | RETAINED_99579782_230_FLAG | RETAINED_99579782_RETRY_230_FLAG
                         | "--focused296-quote"
                         | "--trace296-quote"
                         | "--feature296-quote"
@@ -6389,7 +6390,7 @@ pub fn run() -> Result<()> {
                         | "--retry-next-v1627-230-quote"
                         | "--adjacent230-replay-quote"
                         | "--successor230-replay-quote"
-                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG | FOLLOWING_99540161_230_FLAG | FOLLOWING_99547701_230_FLAG | FOLLOWING_99556007_230_FLAG | RETAINED_99571829_230_FLAG | RETAINED_99579782_230_FLAG
+                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG | FOLLOWING_99540161_230_FLAG | FOLLOWING_99547701_230_FLAG | FOLLOWING_99556007_230_FLAG | RETAINED_99571829_230_FLAG | RETAINED_99579782_230_FLAG | RETAINED_99579782_RETRY_230_FLAG
                         | "--focused258-quote"
                         | "--focused260-quote"
                         | "--overlap266-quote"
@@ -6473,6 +6474,7 @@ pub fn run() -> Result<()> {
                 Some(FOLLOWING_99547701_230_FLAG) => &FOLLOWING_99547701_230,
                 Some(RETAINED_99571829_230_FLAG) => &RETAINED_99571829_230,
                 Some(RETAINED_99579782_230_FLAG) => &RETAINED_99579782_230,
+                Some(RETAINED_99579782_RETRY_230_FLAG) => &RETAINED_99579782_RETRY_230,
                 Some(FOLLOWING_99556007_230_FLAG) => &FOLLOWING_99556007_230,
                 Some("--focused258-quote") => &RESTORE_258,
                 Some("--focused260-quote") => &RESTORE_260,

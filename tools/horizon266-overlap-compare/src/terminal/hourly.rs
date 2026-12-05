@@ -406,6 +406,24 @@ pub(super) const EPOCH230_99579782: Hourly = Hourly {
     ..EPOCH230_99571829
 };
 
+pub(super) const EPOCH230_99579782_RETRY: Hourly = Hourly {
+    state: "/var/lib/jetstreamer/horizon230-retained-99579782-retry-runtime-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-230-retained-99579782-retry-v1",
+    unit: "horizon-qualify-230-retained-99579782-retry-v1.service",
+    guard: "horizon-230-retained-99579782-retry-protective-v1.service",
+    timer: "horizon-230-retained-99579782-retry-protective-v1.timer",
+    profile_sha: match option_env!("JETSTREAMER_EPOCH230_99579782_RETRY_PROFILE_SHA256") {
+        Some(sha) => sha,
+        None => "",
+    },
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH230_99579782_RETRY_PREFLIGHT_SHA256") {
+        Some(sha) => sha,
+        None => "",
+    },
+    cap: 112 << 30,
+    ..EPOCH230_99579782
+};
+
 // The producer is bounded at 14,400 seconds. Keep a small allowance for
 // watcher startup and the producer's terminal state settling.
 const CAPTURE_MS: i32 = 14_450_000;
@@ -1049,7 +1067,7 @@ pub(super) fn monitor(scope: &Hourly, launch_sha: &str) -> Result<Value> {
             scope.exit_schema,
             if scope.unit == EPOCH212_91621382.unit {
                 18_050_000
-            } else if [EPOCH224_96804790.unit, EPOCH224_96804790_RETRY.unit, EPOCH224_96813270.unit, EPOCH224_96821478.unit, EPOCH230_99571829.unit, EPOCH230_99579782.unit].contains(&scope.unit) {
+            } else if [EPOCH224_96804790.unit, EPOCH224_96804790_RETRY.unit, EPOCH224_96813270.unit, EPOCH224_96821478.unit, EPOCH230_99571829.unit, EPOCH230_99579782.unit, EPOCH230_99579782_RETRY.unit].contains(&scope.unit) {
                 21_650_000
             } else {
                 CAPTURE_MS
@@ -1203,7 +1221,7 @@ mod tests {
 
     #[test]
     fn hourly_manifests_exclude_warmup_and_bind_their_terminal() {
-        for scope in [&EPOCH212, &EPOCH212_91621382, &EPOCH224, &EPOCH230_99571829, &EPOCH230_99579782] {
+        for scope in [&EPOCH212, &EPOCH212_91621382, &EPOCH224, &EPOCH230_99571829, &EPOCH230_99579782, &EPOCH230_99579782_RETRY] {
             check_extent(scope);
         }
     }
