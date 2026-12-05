@@ -202,6 +202,17 @@ pub(super) const EPOCH224_96804790: Hourly = Hourly {
     ..EPOCH224_OVERLAP
 };
 
+pub(super) const EPOCH224_96804790_RETRY: Hourly = Hourly {
+    state: "/var/lib/jetstreamer/horizon224-hourly-96804790-runtime-v2",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-224-hourly-96804790-v2",
+    unit: "horizon-qualify-224-hourly-96804790-v2.service",
+    guard: "horizon-224-hourly-96804790-protective-v2.service",
+    timer: "horizon-224-hourly-96804790-protective-v2.timer",
+    profile_sha: match option_env!("JETSTREAMER_EPOCH224_96804790_RETRY_PROFILE_SHA256") { Some(sha) => sha, None => "" },
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH224_96804790_RETRY_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
+    ..EPOCH224_96804790
+};
+
 // The producer is bounded at 14,400 seconds. Keep a small allowance for
 // watcher startup and the producer's terminal state settling.
 const CAPTURE_MS: i32 = 14_450_000;
@@ -292,7 +303,12 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
             && release["invocation_id"] == invocation
             && release["roster"] == admission["roster"]
             && release["guard_plan"] == row["guard_plan"]
-            && release["publication_authorized"] == false,
+            && release["publication_authorized"] == false
+            && (scope.unit != EPOCH224_96804790_RETRY.unit
+                || (release["scratch_tmpfs_inodes"] == 2_000_000
+                    && release["scratch_tmpfs_inodes"] == profile["scratch_tmpfs_inodes"]
+                    && release["scratch_tmpfs_free_inodes"].as_u64()
+                        .is_some_and(|free| (1_900_001..=2_000_000).contains(&free)))),
         "hourly replay profile, admission, guard or release does not bind the producer"
     );
     Ok((row, token_ref, token))
@@ -729,7 +745,7 @@ pub(super) fn monitor(scope: &Hourly, launch_sha: &str) -> Result<Value> {
             &launch_ref,
             &launch,
             scope.exit_schema,
-            if scope.unit == EPOCH224_96804790.unit { 21_650_000 } else { CAPTURE_MS },
+            if [EPOCH224_96804790.unit, EPOCH224_96804790_RETRY.unit].contains(&scope.unit) { 21_650_000 } else { CAPTURE_MS },
             &exit_dir,
         )?;
     }

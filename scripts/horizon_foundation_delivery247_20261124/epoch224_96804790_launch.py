@@ -1,4 +1,4 @@
-"""Admit the private Foundation epoch 224 replay through slot 96,788,114."""
+"""Admit the private Foundation epoch 224 replay through slot 96,804,790 with a verified scratch inode limit."""
 
 import fcntl
 import json
@@ -15,12 +15,12 @@ BASE = Path("/var/lib/jetstreamer")
 CONTROL = BASE / "horizon-seven-publication-controller-v222"
 sys.path.insert(0, str(CONTROL))
 
-STATE = BASE / "horizon224-hourly-96804790-runtime-v1"
-ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-224-hourly-96804790-v1")
-UNIT = "horizon-qualify-224-hourly-96804790-v1.service"
-GUARD = "horizon-224-hourly-96804790-protective-v1.service"
+STATE = BASE / "horizon224-hourly-96804790-runtime-v2"
+ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-224-hourly-96804790-v2")
+UNIT = "horizon-qualify-224-hourly-96804790-v2.service"
+GUARD = "horizon-224-hourly-96804790-protective-v2.service"
 TIMER = GUARD.removesuffix(".service") + ".timer"
-WATCHER = "epoch224-hourly-96804790-terminal-v1.service"
+WATCHER = "epoch224-hourly-96804790-terminal-v2.service"
 TOKENS = STATE / "tokens"
 CADENCE = "foundation-publication-cadence-v222.service"
 KIND = "epoch224-private-retained-hourly-overlap"
@@ -30,11 +30,11 @@ EXCLUSIVE = CPUS | {16, 17, 80, 81, *range(120, 128)}
 DISK = (12 << 30) + (256 << 20)
 MEMORY = 230 << 30
 PROFILE = {"path": str(STATE / "profile.json"),
-           "sha256": "8faaefb66b91fea59f0309e3925deed0221b0da5c86da9038e03aaf478703975"}
+           "sha256": "597bd1a6944761a439f1740d3cb5d9d767e1c07bc9cfd81fa8353cc37ba51ad5"}
 PREFLIGHT = {"path": str(STATE / "preflight.json"),
-             "sha256": "9fcb4a8e28bd559fcdd9e48f5c9b528dc8aa7014927c6e6ab8aab5a0d31abe13"}
+             "sha256": "f4e65e96ccf4580f2a07b5fc8cc563b2d55014ba3874c6b050111a3083788c70"}
 TOKEN_PROOF = {"path": str(STATE / "token-access-validation.json"),
-               "sha256": "e19872b6dbc5c92ad481e0bf622037d5a38481e6e466f5a7712efd3565634aa6"}
+               "sha256": "61538d523ac88bb05556bc5705a7f4a0cc129b94eec24f8498e997731effb3bf"}
 OWNER_FIELDS = ["ActiveState", "InvocationID", "MainPID", "ControlGroup", "AllowedCPUs",
                 "MemoryMax", "MemorySwapMax"]
 SUPPORT = {
@@ -93,6 +93,11 @@ def current_fit(kit, roster, *, held=False):
         guards.update((UNIT, GUARD))
     other = live - roster["owners"].keys() - guards - legacy_guards
     support = dict(SUPPORT)
+    retry_watcher = "epoch231-99888826-retained-retry-terminal-v2.service"
+    if retry_watcher in other:
+        report = ops.bound(ops.ref(BASE / "horizon231-99888826-retained-retry-runtime-v2/terminal-watcher.json"))
+        assert report["unit"] == retry_watcher
+        support[retry_watcher] = report["watcher"]["InvocationID"]
     worker_unit = "qa-foundation-231-99888826-worker-v1.service"
     if worker_unit in other:
         recorded = ops.bound(ops.ref(WORKER231_LAUNCH))
@@ -150,6 +155,13 @@ def launch(kit, release, quote_ref, remote):
     assert not list((STATE / "guard-receipts").iterdir()) and {p.name for p in TOKENS.iterdir()} == {"qualification"}
     profile = ops.bound(PROFILE)
     preflight = ops.bound(PREFLIGHT)
+    failed = ops.bound(profile["previous_terminal"])
+    assert failed["unit"] == "horizon-qualify-224-hourly-96804790-v1.service"
+    assert failed["state"] == "failed-needs-repair" and failed["producer_drained"] and failed["guard_drained"]
+    old_owner = ops.props(failed["unit"], ["ActiveState", "Job", "MainPID", "ControlGroup"])
+    assert old_owner["ActiveState"] in {"failed", "inactive"}
+    assert not old_owner["Job"] and old_owner["MainPID"] == "0" and not old_owner["ControlGroup"]
+    assert not (Path("/sys/fs/cgroup/system.slice") / failed["unit"]).exists()
     assert preflight["profile"] == PROFILE and preflight["worker_execution"] is False
     assert preflight["token_access"] == TOKEN_PROOF
     token_proof = ops.bound(TOKEN_PROOF)
@@ -194,7 +206,10 @@ def launch(kit, release, quote_ref, remote):
         assert mount[0] == "tmpfs" and "noswap" in mount[2].split(",")
         space = os.statvfs(process / "root" / scratch.relative_to("/"))
         assert space.f_frsize * space.f_blocks == profile["scratch_tmpfs_bytes"] == 96 << 30
+        assert space.f_files == profile["scratch_tmpfs_inodes"] == 2_000_000
+        assert space.f_ffree > 1_900_000
         observed["release"] = ops.funds.put(STATE / "guard-release-fit.json", {
+            "scratch_tmpfs_inodes": space.f_files, "scratch_tmpfs_free_inodes": space.f_ffree,
             "schema": "foundation-epoch224-hourly-guard-release-fit-v1", "invocation_id": owner["InvocationID"],
             "roster": quote_ref, "guard_plan": plan, "fit": current_fit(kit, roster, held=True),
             "publication_authorized": False,
@@ -223,7 +238,7 @@ def launch(kit, release, quote_ref, remote):
             "--property=RuntimeMaxSec=21900s", "--property=TasksMax=64", "--property=LimitCORE=0",
             "--property=UMask=0077", "--property=ProtectSystem=strict", "--property=ProtectHome=read-only",
             "--property=PrivateNetwork=yes", "--property=NoNewPrivileges=yes", f"--property=ReadWritePaths={STATE}",
-            "--", monitor, "monitor-hourly224-96804790-terminal", registration["sha256"]], check=True, timeout=15)
+            "--", monitor, "monitor-hourly224-96804790-retry-terminal", registration["sha256"]], check=True, timeout=15)
         watcher = ops.props(WATCHER, ["ActiveState", "InvocationID", "MainPID"])
         assert watcher["ActiveState"] == "active" and int(watcher["MainPID"]) > 0
         ops.funds.put(STATE / "terminal-watcher.json", {
@@ -246,23 +261,23 @@ def launch(kit, release, quote_ref, remote):
 
 def main():
     assert __debug__ and os.geteuid() == 0 and len(sys.argv) == 1
-    import epoch224_96804790_cadence
+    import epoch224_96804790_retry_cadence as cadence
 
     os.umask(0o077)
     kit = load_existing()
     ops = kit.ops
     assert os.environ["CODEX_THREAD_ID"] == kit.replay.THREAD
-    release = epoch224_96804790_cadence.checked_release()
+    release = cadence.checked_release()
     assert ops.ref(Path(__file__)) == release["launcher224"]
     remote = git("rev-parse", "origin/account-updates").decode().strip()
     for file in (Path(__file__), Path(activate_guarded.__code__.co_filename),
-                 Path(load_existing.__code__.co_filename), Path(epoch224_96804790_cadence.__file__)):
+                 Path(load_existing.__code__.co_filename), Path(cadence.__file__)):
         assert file.read_bytes() == git("show", f"{remote}:{SOURCE / file.name}")
     with kit.partition.take():
-        row = inventory(kit, epoch=224, unit="foundation-224-hourly-96804790-inventory-v1")
+        row = inventory(kit, epoch=224, unit="foundation-224-hourly-96804790-inventory-v2")
         roster = ops.checked_image(release["roster"])
-        quotedir = BASE / f"horizon262-foundation-roster-224-96804790-admission-{time.time_ns()}"
-        subprocess.run([roster, str(quotedir), "--hourly224-96804790-quote"], check=True, timeout=35)
+        quotedir = BASE / f"horizon262-foundation-roster-224-96804790-retry-admission-{time.time_ns()}"
+        subprocess.run([roster, str(quotedir), "--hourly224-96804790-retry-quote"], check=True, timeout=35)
         quote = ops.ref(quotedir / "roster.json")
         with (CONTROL / "cycle.lock").open("rb") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

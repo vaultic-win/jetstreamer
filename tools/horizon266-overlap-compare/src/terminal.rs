@@ -876,6 +876,10 @@ pub(crate) fn monitor_hourly224_96804790_terminal(launch_sha: &str) -> Result<Va
     hourly::monitor(&hourly::EPOCH224_96804790, launch_sha)
 }
 
+pub(crate) fn monitor_hourly224_96804790_retry_terminal(launch_sha: &str) -> Result<Value> {
+    hourly::monitor(&hourly::EPOCH224_96804790_RETRY, launch_sha)
+}
+
 pub(super) fn monitor_hourly231(launch_sha: &str) -> Result<Value> {
     hourly231::monitor(&hourly231::FIRST_HOURLY, launch_sha)
 }

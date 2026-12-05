@@ -117,12 +117,23 @@ pub(super) const HOURLY_224_96804790: Focused = Focused {
     ..HOURLY_224_OVERLAP
 };
 
+pub(super) const HOURLY_224_96804790_RETRY: Focused = Focused {
+    unit: "horizon-qualify-224-hourly-96804790-v2.service",
+    guard: "horizon-224-hourly-96804790-protective-v2",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-224-hourly-96804790-v2",
+    state: "/var/lib/jetstreamer/horizon224-hourly-96804790-runtime-v2",
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH224_96804790_RETRY_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
+    profile_sha: match option_env!("JETSTREAMER_EPOCH224_96804790_RETRY_PROFILE_SHA256") { Some(sha) => sha, None => "" },
+    ..HOURLY_224_96804790
+};
+
 pub(super) const HOURLY_212_FLAG: &str = "--hourly212-91593602-quote";
 pub(super) const HOURLY_212_OVERLAP_FLAG: &str = "--hourly212-91600651-quote";
 pub(super) const HOURLY_212_91607497_FLAG: &str = "--hourly212-91607497-quote";
 pub(super) const HOURLY_224_FLAG: &str = "--hourly224-96779826-quote";
 pub(super) const HOURLY_224_OVERLAP_FLAG: &str = "--hourly224-96788114-quote";
 pub(super) const HOURLY_224_96804790_FLAG: &str = "--hourly224-96804790-quote";
+pub(super) const HOURLY_224_96804790_RETRY_FLAG: &str = "--hourly224-96804790-retry-quote";
 
 pub(super) struct FirstHourly {
     pub replay: &'static Focused,
@@ -180,6 +191,13 @@ pub(super) static FIRST_HOURLY: &[FirstHourly] = &[
         terminal_unit: "epoch224-hourly-96804790-terminal-v1.service",
         roster_schema: "foundation-epoch224-96804790-hourly-replay-roster-binding-v1",
         monitor_command: "monitor-hourly224-96804790-terminal", custody_field: "bootstrap_custody",
+    },
+    FirstHourly {
+        replay: &HOURLY_224_96804790_RETRY, all_cpus: "16-17,56-63", exclusive: "16-17,56-63,80-81,120-127",
+        guard_cpu: 16, terminal_cpu: 17, terminal_cores: "17,81", first_recorded: 96_768_000,
+        terminal_unit: "epoch224-hourly-96804790-terminal-v2.service",
+        roster_schema: "foundation-epoch224-96804790-hourly-replay-roster-binding-v1",
+        monitor_command: "monitor-hourly224-96804790-retry-terminal", custody_field: "bootstrap_custody",
     },
 ];
 
@@ -1353,6 +1371,7 @@ pub(super) const SCOPES: &[&Focused] = &[
     &HOURLY_224,
     &HOURLY_224_OVERLAP,
     &HOURLY_224_96804790,
+    &HOURLY_224_96804790_RETRY,
     &HOURLY_231,
     &EXTENSION_231,
     &RETRY_EXTENSION_231,
@@ -1829,6 +1848,32 @@ fn verify_epoch224_96804790_source(receipt: &Value, profile: &Value) -> Result<b
         && namespace["inert_cli"] == receipt["inert_cli"]
         && image["node"] == profile["node"]
         && image["publication_authorized"] == false)
+}
+
+fn verify_epoch224_inode_retry(receipt: &Value, profile: &Value) -> Result<bool> {
+    let terminal_ref = Bound::new(
+        "/var/lib/jetstreamer/horizon224-hourly-96804790-runtime-v1/terminal.json",
+        "18f9e14001b7ca294b7f60b27ba0fddc213dc0814dd678e34f433dee414040e1",
+    );
+    let diagnosis_ref = Bound::new(
+        "/var/lib/jetstreamer/horizon224-hourly-96804790-runtime-v1/tmpfs-inode-diagnosis.json",
+        "4e774b3b83b95da55f557d938a71eb49873bb70c490123894641dfc9da9607ad",
+    );
+    let failed = terminal_ref.sealed()?;
+    let diagnosis = diagnosis_ref.sealed()?;
+    let namespace = binding(&receipt["namespace"])?.sealed()?;
+    Ok(profile["previous_terminal"] == json!(terminal_ref)
+        && profile["scratch_inode_diagnosis"] == json!(diagnosis_ref)
+        && failed["unit"] == HOURLY_224_96804790.unit
+        && failed["state"] == "failed-needs-repair"
+        && failed["producer_drained"] == true
+        && failed["guard_drained"] == true
+        && diagnosis["terminal"] == profile["previous_terminal"]
+        && diagnosis["invocation_id"] == failed["invocation_id"]
+        && diagnosis["default_mount"]["inodes"] == 409_600
+        && diagnosis["proposed_mount"]["inodes"] == 2_000_000
+        && profile["scratch_tmpfs_inodes"] == 2_000_000
+        && namespace["scratch_inodes"] == profile["scratch_tmpfs_inodes"])
 }
 
 pub(super) fn first_hourly_drained(n: &mut Native, hourly: &FirstHourly, row: &Value) -> Result<Bound> {
@@ -3465,6 +3510,10 @@ impl Focused {
         } else if self.unit == HOURLY_224_OVERLAP.unit {
             self.hourly_224_preflight(&receipt, &profile)?
                 && verify_epoch224_overlap_source(&receipt)?
+        } else if self.unit == HOURLY_224_96804790_RETRY.unit {
+            self.hourly_224_preflight(&receipt, &profile)?
+                && verify_epoch224_96804790_source(&receipt, &profile)?
+                && verify_epoch224_inode_retry(&receipt, &profile)?
         } else if self.unit == HOURLY_224_96804790.unit {
             self.hourly_224_preflight(&receipt, &profile)?
                 && verify_epoch224_96804790_source(&receipt, &profile)?
