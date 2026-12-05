@@ -1649,7 +1649,10 @@ fn verify_epoch212_91607497_predecessor(receipt: &Value, profile: &Value) -> Res
     let terminal = previous.sealed()?;
     let independent = full_poh.sealed()?;
     let source_ref = binding(&receipt["successor_source"])?;
-    let source = source_ref.sealed()?;
+    let source = Bound::new(
+        "/var/lib/jetstreamer/horizon212-hourly-91607497-runtime-v1/successor-source.json",
+        &source_ref.sha256,
+    ).sealed()?;
     let witness_ref = binding(&receipt["predecessor_verification_drain"])?;
     let witness = witness_ref.sealed()?;
     let verified_boundary = binding(&witness["result"])?.sealed()?;
