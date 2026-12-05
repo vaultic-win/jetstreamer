@@ -199,11 +199,28 @@ pub(super) const RETAINED_99896114: Window = Window {
     terminal_blockhash: "EWKXzpp8w7eRb8ag5J5EcVyoR5tuysVHnmAayb6MpVbN",
     ..RETAINED_99888826_RETRY
 };
+pub(super) const RETAINED_99904088: Window = Window {
+    state: "/var/lib/jetstreamer/horizon231-99904088-retained-runtime-v1",
+    unit: "horizon-qualify-checkpoint-continuation-231-99904088-retained-v1.service",
+    node: "/var/lib/jetstreamer/horizon231-99904088-retained-static-v1/jetstreamer-node",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99904088-retained-v1",
+    guard: "horizon-231-99904088-retained-protective-v1.service",
+    timer: "horizon-231-99904088-retained-protective-v1.timer",
+    last: 99_904_088,
+    terminal_hash: "EtNMVsGMnozzPoxATKjUZxsicsDnzEa1eWHD2iELKZF6",
+    terminal_blockhash: "8wGqHoLWinJYdJw8AdzLrZtFvrCFaXxGwmD6Xs4U51wF",
+    ..RETAINED_99888826_RETRY
+};
 
 const RETAINED_99888826_TERMINAL: &str =
     "5f1effe54a0c1a4e820099f6fb090de53a562e048ddbb6a62ee21e1b68c332e2";
 const RETAINED_99888826_VERIFICATION: &str =
     "589f61d69f93330cfae4e52a3a01c458d4daa12cc0627b1320c72c18f6d65c52";
+
+const RETAINED_99896114_TERMINAL: &str =
+    "1a1d77a70444bddd0271c8d25089abaa280de103b09bfea0a26ac8b167431835";
+const RETAINED_99896114_VERIFICATION: &str =
+    "ca62405e2ef14245392f5b40d2387dafe450180b6b9aa3b1e9654561417b5fe6";
 
 const RETAINED_231_PRIOR_TERMINAL: &str =
     "99c73765e14ff17635547f52ce757ad247452969369d8b4fd8ee48266a3a3ddd";
@@ -231,7 +248,7 @@ fn bootstrap(window: &Window) -> (u64, &'static str) {
         unit if unit == ADJACENT_99873490.unit => {
             (ADJACENT_99865367.last, ADJACENT_99865367.terminal_hash)
         }
-        unit if [ADJACENT_99881173.unit, RETAINED_99888826.unit, RETAINED_99888826_RETRY.unit, RETAINED_99896114.unit].contains(&unit) => {
+        unit if [ADJACENT_99881173.unit, RETAINED_99888826.unit, RETAINED_99888826_RETRY.unit, RETAINED_99896114.unit, RETAINED_99904088.unit].contains(&unit) => {
             (ADJACENT_99873490.last, ADJACENT_99873490.terminal_hash)
         }
         unit if [ADJACENT_99849803.unit, ADJACENT_99849803_RETRY.unit].contains(&unit) => {
@@ -254,6 +271,9 @@ fn worker_sha(window: &Window) -> &'static str {
         }
         unit if unit == RETAINED_99896114.unit => {
             option_env!("JETSTREAMER_EPOCH231_99896114_WORKER_SHA256").unwrap_or("")
+        }
+        unit if unit == RETAINED_99904088.unit => {
+            option_env!("JETSTREAMER_EPOCH231_99904088_WORKER_SHA256").unwrap_or("")
         }
         unit if unit == RETAINED_99888826_RETRY.unit => {
             "27b653c724e5be6ba906d7a6e21cdde98549b2a2806aa961c2ea47448ee1a0d3"
@@ -354,7 +374,7 @@ fn output(window: &Window, launch: &Value) -> Result<Value> {
                 || manifest.bootstrap.last_blockhash == ADJACENT_99857650.terminal_blockhash)
             && (window.unit != ADJACENT_99873490.unit
                 || manifest.bootstrap.last_blockhash == ADJACENT_99865367.terminal_blockhash)
-            && (![ADJACENT_99881173.unit, RETAINED_99888826.unit, RETAINED_99888826_RETRY.unit, RETAINED_99896114.unit].contains(&window.unit)
+            && (![ADJACENT_99881173.unit, RETAINED_99888826.unit, RETAINED_99888826_RETRY.unit, RETAINED_99896114.unit, RETAINED_99904088.unit].contains(&window.unit)
                 || manifest.bootstrap.last_blockhash == ADJACENT_99873490.terminal_blockhash)
             && manifest.terminal.slot == window.last
             && manifest.terminal.slot_complete
@@ -444,7 +464,13 @@ fn output_with_intermediate(
     boot: &str,
 ) -> Result<Value> {
     let mut result = output(window, launch)?;
-    if window.unit == RETAINED_99896114.unit {
+    if window.unit == RETAINED_99904088.unit {
+        result["intermediate_checkpoints"] = json!([
+            intermediate_event(window, launch, status, boot, &ADJACENT_99881173, RETAINED_231_PRIOR_TERMINAL)?,
+            intermediate_event(window, launch, status, boot, &RETAINED_99888826_RETRY, RETAINED_99888826_TERMINAL)?,
+            intermediate_event(window, launch, status, boot, &RETAINED_99896114, RETAINED_99896114_TERMINAL)?,
+        ]);
+    } else if window.unit == RETAINED_99896114.unit {
         result["intermediate_checkpoints"] = json!([
             intermediate_event(window, launch, status, boot, &ADJACENT_99881173, RETAINED_231_PRIOR_TERMINAL)?,
             intermediate_event(window, launch, status, boot, &RETAINED_99888826_RETRY, RETAINED_99888826_TERMINAL)?,
@@ -513,7 +539,7 @@ fn capture_overlap(
     let manifest: HistoricalSegmentManifest = serde_json::from_slice(&manifest_bytes)?;
     let archive_path = Path::new(string(&private["archive"], "path")?);
     let (archive, identity) = open_source(archive_path)?;
-    let (first, anchor) = if [ADJACENT_99881173.unit, RETAINED_99888826.unit, RETAINED_99888826_RETRY.unit, RETAINED_99896114.unit].contains(&window.unit) {
+    let (first, anchor) = if [ADJACENT_99881173.unit, RETAINED_99888826.unit, RETAINED_99888826_RETRY.unit, RETAINED_99896114.unit, RETAINED_99904088.unit].contains(&window.unit) {
         (ADJACENT_99873490.last + 1, ADJACENT_99873490.terminal_blockhash)
     } else {
         (FIRST, BOOTSTRAP_BLOCKHASH)
@@ -725,6 +751,10 @@ pub(super) fn compare_retained_window_overlap(
 ) -> Result<Value> {
     require_root()?;
     let (through, prior_terminal_sha, prior_verification_sha, schema) = match window.unit {
+        unit if unit == RETAINED_99904088.unit => (
+            &RETAINED_99896114, RETAINED_99896114_TERMINAL, RETAINED_99896114_VERIFICATION,
+            "foundation-epoch231-99904088-private-overlap-v1",
+        ),
         unit if unit == RETAINED_99896114.unit => (
             &RETAINED_99888826_RETRY, RETAINED_99888826_TERMINAL, RETAINED_99888826_VERIFICATION,
             "foundation-epoch231-99896114-private-overlap-v1",
@@ -771,6 +801,7 @@ pub(super) fn compare_retained_window_overlap(
                     99_881_173 => 7_200,
                     99_888_826 => 14_100,
                     99_896_114 => 20_800,
+                    99_904_088 => 28_200,
                     _ => bail!("unexpected epoch 231 verified checkpoint"),
                 }
                 && body["verified"] == true

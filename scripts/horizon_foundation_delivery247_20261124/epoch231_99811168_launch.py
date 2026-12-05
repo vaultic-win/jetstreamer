@@ -263,10 +263,12 @@ ADJACENT_99881173 = replace(
 RETAINED_FLAG = "--retained231-99888826-quote"
 RETAINED_RETRY_FLAG = "--retained231-99888826-retry-quote"
 RETAINED_EXTENSION_FLAG = "--retained231-99896114-quote"
-RETAINED_FLAGS = (RETAINED_FLAG, RETAINED_RETRY_FLAG, RETAINED_EXTENSION_FLAG)
+RETAINED_NEXT_FLAG = "--retained231-99904088-quote"
+RETAINED_EXTENSIONS = (RETAINED_EXTENSION_FLAG, RETAINED_NEXT_FLAG)
+RETAINED_FLAGS = (RETAINED_FLAG, RETAINED_RETRY_FLAG, *RETAINED_EXTENSIONS)
 
 
-def retained_extension_route(adapter, release):
+def retained_extension_route(adapter, release, *, next_window=False):
     return replace(
         ADJACENT_99881173,
         scope=replace(
@@ -280,11 +282,12 @@ def retained_extension_route(adapter, release):
             cpus="0-5 7 9",
         ),
         root=adapter.ROOT,
-        flag=RETAINED_EXTENSION_FLAG,
+        flag=RETAINED_NEXT_FLAG if next_window else RETAINED_EXTENSION_FLAG,
         watcher=adapter.WATCHER,
         terminal=release["collector"],
         terminal_acceptance=release["terminal_qualification"],
-        terminal_command="monitor-retained231-99896114-terminal",
+        terminal_command=("monitor-retained231-99904088-terminal" if next_window
+                          else "monitor-retained231-99896114-terminal"),
         terminal_tests=release["terminal_tests"],
     )
 
@@ -323,6 +326,9 @@ def uses_adjacent_verification(route):
 
 
 def adjacent_prestart(route):
+    if route.flag == RETAINED_NEXT_FLAG:
+        import epoch231_99904088_cadence
+        return epoch231_99904088_cadence.checked_release()["prestart"]
     if route.flag == RETAINED_EXTENSION_FLAG:
         import epoch231_99896114_cadence
         return epoch231_99896114_cadence.checked_release()["prestart"]
@@ -394,6 +400,7 @@ def adjacent_inputs(ops, profile, preflight, route):
             "horizon-qualify-checkpoint-continuation-231-99888826-retained-v1.service": (8_123, 7_700),
             "horizon-qualify-checkpoint-continuation-231-99888826-retained-retry-v2.service": (8_123, 7_700),
             "horizon-qualify-checkpoint-continuation-231-99896114-retained-v1.service": (8_123, 7_700),
+            "horizon-qualify-checkpoint-continuation-231-99904088-retained-v1.service": (8_123, 7_700),
         }.get(route.scope.unit, (7_830, 7_300))
         assert verification["positions"] == positions and verification["blocks"] == blocks
         assert verification["epoch"] == 231 and verification["verified"] is True
@@ -509,7 +516,7 @@ def launch(kit, quote, remote, route=FIRST):
         projection_mount, projection_mode = f"{packaged_projection}:{projection_view.parent}", 0o444
     ops.checked_image(profile["guard"])
     assert profile["run_root"] == str(root) and profile["unit"] == unit
-    if route.flag == RETAINED_EXTENSION_FLAG:
+    if route.flag in RETAINED_EXTENSIONS:
         assert (profile["producer_cpus"], profile["guard_cpu"], profile["watcher_cpu"]) == ("0-5", 7, 9)
     else:
         assert profile["producer_cpus"] == "48-53" and profile["guard_cpu"] == 54
@@ -666,7 +673,7 @@ def launch(kit, quote, remote, route=FIRST):
                     subprocess.run(["systemctl", "stop", member], check=True, timeout=25)
         raise
     # The watcher retains PID 1's process reference while the producer executes.
-    watcher_cpu = (profile["watcher_cpu"] if route.flag == RETAINED_EXTENSION_FLAG
+    watcher_cpu = (profile["watcher_cpu"] if route.flag in RETAINED_EXTENSIONS
                    else 55 if route.flag in RETAINED_FLAGS else 54)
     subprocess.run([
         "systemd-run", "--quiet", "--service-type=exec", f"--unit={route.watcher}",
@@ -720,6 +727,10 @@ if __name__ == "__main__":
         import epoch231_99888826_cadence as retained
         installed = retained.checked_release()
         routes[sys.argv[1]] = retained_route(retained, installed)
+    elif sys.argv[1] == "--run-retained-99904088":
+        import epoch231_99904088_cadence as next_retained
+        installed = next_retained.checked_release()
+        routes[sys.argv[1]] = retained_extension_route(next_retained, installed, next_window=True)
     elif sys.argv[1] == "--run-retained-99896114":
         import epoch231_99896114_cadence as extension_retained
         installed = extension_retained.checked_release()
@@ -738,9 +749,15 @@ if __name__ == "__main__":
         assert installed["preflight"] == route.scope.preflight
         assert_hourly_drained(kit.ops, ADJACENT_99873490)
         assert_hourly_drained(kit.ops, ADJACENT_99881173)
-        if route.flag == RETAINED_EXTENSION_FLAG:
-            import epoch231_99888826_retry_cadence as prior_retained
-            assert_hourly_drained(kit.ops, retained_route(prior_retained, prior_retained.checked_release(), retry=True))
+        if route.flag in RETAINED_EXTENSIONS:
+            if route.flag == RETAINED_NEXT_FLAG:
+                import epoch231_99896114_cadence as predecessor
+                assert_hourly_drained(kit.ops, retained_extension_route(predecessor, predecessor.checked_release()))
+                prior_slot = 99_896_114
+            else:
+                import epoch231_99888826_retry_cadence as prior_retained
+                assert_hourly_drained(kit.ops, retained_route(prior_retained, prior_retained.checked_release(), retry=True))
+                prior_slot = 99_888_826
             prior = kit.ops.bound(installed["prior_terminal"])
             assert prior["schema"] == "foundation-epoch231-hourly-terminal-v1"
             assert prior["guard_drained"] is True and prior["failure"] is None
@@ -750,7 +767,7 @@ if __name__ == "__main__":
             assert pid1["properties"] == prior["producer"]
             assert pid1["properties"]["Result"] == "success" and pid1["properties"]["ExecMainStatus"] == "0"
             assert pid1["properties"]["MainPID"] == "0" and pid1["properties"]["ControlGroup"] == ""
-            assert prior["private_output"]["terminal_checkpoint"]["slot"] == 99_888_826
+            assert prior["private_output"]["terminal_checkpoint"]["slot"] == prior_slot
         elif route.flag == RETAINED_RETRY_FLAG:
             old = "horizon-qualify-checkpoint-continuation-231-99888826-retained-v1.service"
             fields = ["ActiveState", "Job", "MainPID", "ControlGroup"]

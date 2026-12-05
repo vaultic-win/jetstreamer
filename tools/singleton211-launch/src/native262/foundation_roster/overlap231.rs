@@ -319,6 +319,8 @@ pub(super) fn drained_sample(n: &mut Native, row: &Value) -> Result<Value> {
         Some((&RETAINED_99888826_RETRY_231, "epoch231-99888826-retained-retry-terminal-v2.service"))
     } else if unit == RETAINED_99896114_231.unit {
         Some((&RETAINED_99896114_231, "epoch231-99896114-retained-terminal-v1.service"))
+    } else if unit == RETAINED_99904088_231.unit {
+        Some((&RETAINED_99904088_231, "epoch231-99904088-retained-terminal-v1.service"))
     } else {
         None
     };

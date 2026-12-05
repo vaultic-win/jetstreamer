@@ -1079,7 +1079,10 @@ def current_fit(kit, roster, root, scope, *, held=False):
     support = {}
     retained_231 = scope.unit == "horizon-qualify-checkpoint-continuation-231-99888826-retained-v1.service"
     retained_231_retry = scope.unit == "horizon-qualify-checkpoint-continuation-231-99888826-retained-retry-v2.service"
-    retained_231_extension = scope.unit == "horizon-qualify-checkpoint-continuation-231-99896114-retained-v1.service"
+    retained_231_next = scope.unit == "horizon-qualify-checkpoint-continuation-231-99904088-retained-v1.service"
+    retained_231_extension = retained_231_next or (
+        scope.unit == "horizon-qualify-checkpoint-continuation-231-99896114-retained-v1.service"
+    )
     if scope in (RETAINED_115075012, RETAINED_115080914, RETAINED_115087500, RETAINED_115093827) or retained_231 or retained_231_retry or retained_231_extension:
         running = {line.split()[0] for line in listing.splitlines() if line.strip()}
         live |= running & expected
@@ -1142,6 +1145,18 @@ def current_fit(kit, roster, root, scope, *, held=False):
                     "9", 2 << 30,
                 ),
             }
+            if retained_231_next:
+                watcher_limits.update({
+                    "epoch212-hourly-91621382-terminal-v1.service": (
+                        V / "horizon212-hourly-91621382-runtime-v1/terminal-watcher.json", "29", 1 << 30,
+                    ),
+                    "epoch230-retained-99579782-terminal-v1.service": (
+                        V / "horizon230-retained-99579782-runtime-v1/terminal-watcher.json", "27", 2 << 30,
+                    ),
+                    "epoch266-window-115093827-retained-terminal-v1.service": (
+                        V / "horizon266-window-115063170-115093827-retained-runtime-v1/terminal-watcher-live.json", "15", 1 << 30,
+                    ),
+                })
             for name in (unaccounted - expected) & watcher_limits.keys():
                 path, allowed_cpus, memory = watcher_limits[name]
                 reference = ops.ref(path)
@@ -1155,7 +1170,7 @@ def current_fit(kit, roster, root, scope, *, held=False):
                 assert current["AllowedCPUs"] == allowed_cpus and int(current["MemoryMax"]) == memory
                 assert protected_cpus.isdisjoint(cpus(allowed_cpus))
                 support[name] = {"receipt": reference, "current": current, "disk_bytes": 64 << 20}
-        if scope is RETAINED_115093827:
+        if scope is RETAINED_115093827 or retained_231_next:
             prior = ops.ref(V / "horizon266-window-115093827-retained-node-build-v2/admission.json")
             assert prior["sha256"] == "186ed5d278cb173fe35f9e8de92b72acf48107ac1c0db0c3baee284fc6fbd994"
             measured = ops.bound(prior)["support"]
