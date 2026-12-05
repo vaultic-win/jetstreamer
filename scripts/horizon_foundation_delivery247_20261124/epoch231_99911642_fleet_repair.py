@@ -40,6 +40,8 @@ def render_cycle(raw):
     source = source.replace(anchor, anchor + '''    import epoch231_99911642_fleet_repair as cap_repair231
     fleet_image = Path(publication_handoff.checked_image(cap_repair231.checked_fleet(retained_231_release)))
     cohort += "-231guard-cap-repair"
+    original_output = Path(plan["output"])
+    plan["output"] = str(original_output.with_name(original_output.stem + "-231-cap-repair.json"))
 ''')
     compile(source, str(CYCLE), "exec")
     return source.encode()
