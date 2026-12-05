@@ -76,6 +76,16 @@ const REPLAY_BOOKING: (&str, &str) = (
     "/var/lib/jetstreamer/horizon262-native-bootstrap-build-v1/cold-fit-v342.json",
     "9ff35b7b5902e65b23bf2e862692cce959948183fefd42537e2a9fa63107f36c",
 );
+const INITIAL_DELIVERY_257_BOOKING: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon257-current-reader-delivery-v1/booking.json",
+    "21b843967e66a8fc1c36c0da86f03e13b1c7eb1a265f95ce0f9e0608cc72c7d3",
+);
+const FINAL_TAIL_230_UNIT: &str = "horizon-qualify-230-final-tail-v1.service";
+const FINAL_TAIL_230_TERMINAL: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon230-final-tail-v1/terminal.json",
+    "a06096b58c2f6e7a5f873d60047000cfab2212232a4980f580646d40e50ee73f",
+);
+const PUBLICATION_WORKSPACE_DISK: u64 = 5 << 30;
 const DELIVERY_BOOKING: (&str, &str) = (
     "/var/lib/jetstreamer/horizon257-current-reader-delivery-v2/booking.json",
     "fe90d6ab3c352bf4f6f903457b16edb48c8a10d1a836941df5c8aa9544f51d13",
@@ -1571,6 +1581,105 @@ fn drain_first_7871(n: &mut Native, fleet: &mut Value) -> Result<Option<Bound>> 
     );
     rows.remove(index);
     Ok(Some(terminal_ref))
+}
+
+fn historical_non_guard_disk(booking: &Value, total_field: &str) -> Result<u64> {
+    let guards = booking["guard_growth"].as_object().context("prior growth reservations")?;
+    let (floor, growth) = guards.values().try_fold((0_u64, 0_u64), |(floor, growth), row| {
+        Ok::<_, anyhow::Error>((
+            floor.max(num(row, "floor_bytes")?),
+            capacity::add(growth, num(row, "remaining_growth_bytes")?)?,
+        ))
+    })?;
+    ensure!(floor >= checkpoint227::MINIMUM_FREE, "historical Foundation floor missing");
+    num(booking, total_field)?
+        .checked_sub(capacity::add(floor, growth)?)
+        .context("prior protection arithmetic changed")
+}
+
+fn inherited_disk_parts(booking: &Value, initial: &Value, delivery: &Value) -> Result<(u64, u64)> {
+    // The first delivery booking held the old epoch 230 tail's whole
+    // tmpfs cap. v342 carried the occupied part after replacing its growth.
+    let tail = &initial["guard_growth"]["230"];
+    let tail_allocated = num(tail, "allocated_bytes")?;
+    let delivery_reserve = num(delivery, "receipt_scratch_maximum_bytes")?;
+    let previous = historical_non_guard_disk(initial, "protected_disk_bytes")?;
+    ensure!(
+        num(tail, "cap_bytes")? == capacity::add(tail_allocated, num(tail, "remaining_growth_bytes")?)?
+            && previous == capacity::add(PUBLICATION_WORKSPACE_DISK, tail_allocated)?
+            && historical_non_guard_disk(booking, "full_protection_bytes")?
+                == capacity::add(previous, delivery_reserve)?,
+        "historical Foundation disk reservations no longer decompose into their exact owners"
+    );
+    Ok((tail_allocated, delivery_reserve))
+}
+
+#[test]
+fn historical_inherited_disk_keeps_publication_workspace_and_distinguishes_delivery() {
+    let floor = checkpoint227::MINIMUM_FREE;
+    let old_tail = 68_637_569_024_u64;
+    let old_remaining = 81_362_430_976_u64;
+    let receipt_scratch = 1_u64 << 30;
+    let mut initial = json!({
+        "protected_disk_bytes": floor + 10 + 150_000_000_000_u64 + PUBLICATION_WORKSPACE_DISK,
+        "guard_growth": {
+            "226": {"floor_bytes":floor,"remaining_growth_bytes":10},
+            "230": {"floor_bytes":2_u64 << 30,"cap_bytes":150_000_000_000_u64,
+                "allocated_bytes":old_tail,"remaining_growth_bytes":old_remaining},
+        }
+    });
+    let booking = json!({
+        "full_protection_bytes": floor + 20 + PUBLICATION_WORKSPACE_DISK + old_tail + receipt_scratch,
+        "guard_growth": {"226":{"floor_bytes":floor,"remaining_growth_bytes":20}}
+    });
+    let delivery = json!({"receipt_scratch_maximum_bytes":receipt_scratch});
+    assert_eq!(
+        inherited_disk_parts(&booking, &initial, &delivery).unwrap(),
+        (old_tail, receipt_scratch),
+    );
+    initial["guard_growth"]["230"]["allocated_bytes"] = json!(old_tail - 1);
+    assert!(inherited_disk_parts(&booking, &initial, &delivery).is_err());
+}
+
+fn final_tail_230_closed(n: &mut Native, initial: &Value) -> Result<Bound> {
+    let terminal = Bound::new(FINAL_TAIL_230_TERMINAL.0, FINAL_TAIL_230_TERMINAL.1);
+    let closed = terminal.sealed()?;
+    let sample = binding(&initial["guard_growth"]["230"]["sample"])?.json()?;
+    let invocation = text(&sample, "producer_invocation_id")?;
+    ensure!(
+        closed["schema"] == "foundation-epoch230-final-tail-terminal-v1"
+            && closed["epoch"] == 230
+            && closed["invocation_id"] == invocation
+            && closed["manager_exit"]["INVOCATION_ID"] == invocation
+            && closed["manager_exit"]["UNIT"] == FINAL_TAIL_230_UNIT
+            && closed["producer"]["ActiveState"] == "inactive"
+            && closed["producer"]["Result"] == "success"
+            && closed["producer"]["ExecMainStatus"] == "0"
+            && closed["guard_timer"]["ActiveState"] == "inactive"
+            && closed["publication_authorized"] == false
+            && sample["producer"]["cgroup"] == format!("/system.slice/{FINAL_TAIL_230_UNIT}")
+            && sample["root_physical_observation"]["first"]["physical_bytes"]
+                == initial["guard_growth"]["230"]["allocated_bytes"],
+        "epoch 230 final-tail closure differs from the historical disk booking"
+    );
+    for unit in [FINAL_TAIL_230_UNIT, "horizon-230-final-tail-protective-v1.service"] {
+        let current = n.show_fields(unit, "ActiveState,MainPID,ControlPID,ControlGroup,Job")?;
+        ensure!(
+            matches!(current["ActiveState"].as_str(), Some("inactive" | "failed"))
+                && current["MainPID"] == "0"
+                && current["ControlPID"] == "0"
+                && current["ControlGroup"] == ""
+                && current["Job"] == ""
+                && !Path::new("/sys/fs/cgroup/system.slice").join(unit).try_exists()?,
+            "the historical epoch 230 final-tail scope still has a live actor: {unit}"
+        );
+    }
+    let timer = n.show_fields("horizon-230-final-tail-protective-v1.timer", "ActiveState,Job")?;
+    ensure!(
+        timer["ActiveState"] == "inactive" && timer["Job"] == "",
+        "the historical epoch 230 final-tail timer is not drained"
+    );
+    Ok(terminal)
 }
 
 fn terminal_delivery_257(n: &mut Native, booking: &Value, fleet: &Value) -> Result<Option<Bound>> {
@@ -4139,8 +4248,8 @@ fn measure(
         .collect::<Result<Vec<_>>>()?
         .into_iter()
         .max()
-        // Keep the established Foundation floor when the last replay guard has drained.
-        .unwrap_or(checkpoint227::MINIMUM_FREE);
+        .unwrap_or_default()
+        .max(checkpoint227::MINIMUM_FREE);
     let allocation = allocation::measure(n, &guards, device)?;
     if let Some(diagnostic) = live_replays
         .get(&230)
@@ -4324,20 +4433,20 @@ fn measure(
     );
     let delivery_ref = Bound::new(DELIVERY_BOOKING.0, DELIVERY_BOOKING.1);
     let delivery = delivery_ref.sealed()?;
-    let prior_growth = booking["guard_growth"]
-        .as_object()
-        .context("prior growth reservations")?
-        .values()
-        .try_fold(0, |sum, row| {
-            capacity::add(sum, num(row, "remaining_growth_bytes")?)
-        })?;
-    let non_guard_disk = num(&booking, "full_protection_bytes")?
-        .checked_sub(capacity::add(disk_floor, prior_growth)?)
-        .context("prior protection arithmetic changed")?;
-    ensure!(
-        non_guard_disk >= num(&delivery, "receipt_scratch_maximum_bytes")?,
-        "epoch 257 retained disk reserve missing"
-    );
+    let historical_non_guard = historical_non_guard_disk(&booking, "full_protection_bytes")?;
+    let initial_booking = Bound::new(INITIAL_DELIVERY_257_BOOKING.0, INITIAL_DELIVERY_257_BOOKING.1);
+    let initial = initial_booking.sealed()?;
+    let (tail_230_residue, delivery_257_receipts) = inherited_disk_parts(&booking, &initial, &delivery)?;
+    let closed_tail_230 = quote.is_some().then(|| final_tail_230_closed(n, &initial)).transpose()?;
+    // Count future disk growth here. Current filesystem availability already
+    // reflects the physical space used by retained archives and receipts.
+    let non_guard_disk = capacity::add(
+        PUBLICATION_WORKSPACE_DISK,
+        capacity::add(
+            if closed_tail_230.is_some() { 0 } else { tail_230_residue },
+            if closed_257.is_some() { 0 } else { delivery_257_receipts },
+        )?,
+    )?;
     let growth = allocation["roots"]
         .as_object()
         .context("allocation roots")?
@@ -4643,6 +4752,11 @@ fn measure(
     )?;
     let available_memory = resources_before.1.min(resources_after.1);
     let mut fit = json!({"guard_floor_bytes":disk_floor,"inherited_non_guard_disk_bytes":non_guard_disk,
+        "historical_non_guard_disk_bytes":historical_non_guard,
+        "publication_workspace_disk_bytes":PUBLICATION_WORKSPACE_DISK,
+        "closed_final_tail_230":closed_tail_230,
+        "retired_final_tail_230_reservation_bytes":if closed_tail_230.is_some() { tail_230_residue } else { 0 },
+        "drained_delivery_257_receipt_reservation_bytes":if closed_257.is_some() { delivery_257_receipts } else { 0 },
         "active_delivery_226_disk_bytes":delivery_226_disk,
         "active_delivery_252_disk_bytes":delivery_252_disk,"active_delivery_261_disk_bytes":delivery_261_disk,
         "active_delivery_260_disk_bytes":delivery_260_disk,
