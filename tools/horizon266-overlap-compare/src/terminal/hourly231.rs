@@ -621,6 +621,37 @@ fn compare_overlap(
     }))
 }
 
+fn verified_reader_matches(receipt: &Value, preparation: &Value) -> bool {
+    let Some(branch) = receipt["qualified_current_branch"].as_str() else {
+        return false;
+    };
+    let reader = &receipt["verifier"];
+    hex(branch, 40)
+        && preparation["reader_equivalence"]["branch"] == branch
+        && reader.is_object()
+        && reader == &preparation["reader"]
+        && reader == &preparation["reader_equivalence"]["reader"]
+}
+
+#[test]
+fn retained_overlap_requires_the_bound_reader_revision() {
+    let branch = "894edcaa04dc3a4bdcd28ddf13369a348356e2f4";
+    let reader = json!({"path": "/verified-reader", "sha256": "1".repeat(64)});
+    let preparation = json!({
+        "reader": reader,
+        "reader_equivalence": {"branch": branch, "reader": reader},
+    });
+    let mut receipt = json!({"qualified_current_branch": branch, "verifier": reader});
+    assert!(verified_reader_matches(&receipt, &preparation));
+    receipt["qualified_current_branch"] = json!(true);
+    assert!(!verified_reader_matches(&receipt, &preparation));
+    receipt["qualified_current_branch"] = json!("2".repeat(40));
+    assert!(!verified_reader_matches(&receipt, &preparation));
+    receipt["qualified_current_branch"] = json!(branch);
+    receipt["verifier"]["sha256"] = json!("3".repeat(64));
+    assert!(!verified_reader_matches(&receipt, &preparation));
+}
+
 pub(super) fn compare_99888826_overlap(
     window: &Window,
     terminal_sha: &str,
@@ -651,6 +682,12 @@ pub(super) fn compare_99888826_overlap(
             Path::new(window.state).join("verification-run-v1/completion.json"), digest,
         );
         let body = reference.read()?;
+        let preparation: Reference = serde_json::from_value(body["preparation"].clone())?;
+        ensure!(
+            preparation.path == Path::new(window.state).join("verification-preparation.json"),
+            "epoch 231 verification preparation differs from the replay window"
+        );
+        let prepared = preparation.read()?;
         ensure!(
             body["schema"] == "foundation-epoch231-adjacent-private-verification-completion-v1"
                 && body["terminal"] == json!(evidence)
@@ -659,7 +696,10 @@ pub(super) fn compare_99888826_overlap(
                 && body["positions"] == window.last - bootstrap(window).0
                 && body["blocks"] == if [RETAINED_99888826.unit, RETAINED_99888826_RETRY.unit].contains(&window.unit) { 14_100 } else { 7_200 }
                 && body["verified"] == true
-                && body["qualified_current_branch"] == true
+                && verified_reader_matches(&body, &prepared)
+                && prepared["terminal"] == json!(evidence)
+                && prepared["launch"] == terminal["launch"]
+                && prepared["archive_identity"] == body["archive"]
                 && body["publication_authorized"] == false,
             "epoch 231 retained overlap requires both independently PoH-verified archives"
         );
