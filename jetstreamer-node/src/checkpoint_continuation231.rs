@@ -31,7 +31,10 @@ use std::{
 #[cfg(feature = "epoch231-adjacent-99849803-diagnostic")]
 mod adjacent;
 
-#[cfg(feature = "epoch231-retained-99896114-diagnostic")]
+#[cfg(any(
+    feature = "epoch231-retained-99896114-diagnostic",
+    feature = "epoch231-retained-99904088-diagnostic",
+))]
 pub(crate) use adjacent::verify_retained_checkpoint;
 
 const EPOCH: u64 = 231;

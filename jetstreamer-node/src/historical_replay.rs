@@ -1215,7 +1215,10 @@ impl HistoricalReplay {
         crate::epoch228_demotion::checkpoint(&checkpoint)?;
         #[cfg(feature = "epoch227-v1-6-25-checkpoint-98095759")]
         crate::epoch227_checkpoint::verify_checkpoint(&checkpoint)?;
-        #[cfg(feature = "epoch231-retained-99896114-diagnostic")]
+        #[cfg(any(
+            feature = "epoch231-retained-99896114-diagnostic",
+            feature = "epoch231-retained-99904088-diagnostic",
+        ))]
         crate::checkpoint_continuation231::verify_retained_checkpoint(&summary)?;
         #[cfg(feature = "epoch169-signed-final-tail")]
         crate::epoch169_signed_tail::verify_checkpoint(&checkpoint)?;

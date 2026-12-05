@@ -152,21 +152,28 @@ mod route {
     const RETAINED: bool = cfg!(feature = "epoch231-retained-99888826-diagnostic");
     pub(super) const PRIOR_END: u64 = 99_881_173;
     const EXTENSION: bool = cfg!(feature = "epoch231-retained-99896114-diagnostic");
-    pub(super) const END: u64 = if EXTENSION {
+    const NEXT_EXTENSION: bool = cfg!(feature = "epoch231-retained-99904088-diagnostic");
+    pub(super) const END: u64 = if NEXT_EXTENSION {
+        99_904_088
+    } else if EXTENSION {
         99_896_114
     } else if RETAINED {
         99_888_826
     } else {
         PRIOR_END
     };
-    pub(super) const RUN_ROOT: &str = if EXTENSION {
+    pub(super) const RUN_ROOT: &str = if NEXT_EXTENSION {
+        "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99904088-retained-v1"
+    } else if EXTENSION {
         "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99896114-retained-v1"
     } else if RETAINED {
         "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99888826-retained-v1"
     } else {
         "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99881173-v1"
     };
-    pub(super) const UNIT: &str = if EXTENSION {
+    pub(super) const UNIT: &str = if NEXT_EXTENSION {
+        "horizon-qualify-checkpoint-continuation-231-99904088-retained-v1.service"
+    } else if EXTENSION {
         "horizon-qualify-checkpoint-continuation-231-99896114-retained-v1.service"
     } else if RETAINED {
         "horizon-qualify-checkpoint-continuation-231-99888826-retained-v1.service"
@@ -183,7 +190,12 @@ mod route {
     pub(super) const SNAPSHOT_BYTES: u64 = 10_090_595_532;
     pub(super) const SNAPSHOT_NAME: &str =
         "snapshot-99873490-BL1WaHZQveZZBqBoVhmSQDSupEsaz6ZKNXb2vipJ18ZU.tar.zst";
-    pub(super) const SOURCE_SHA: &str = if EXTENSION {
+    pub(super) const SOURCE_SHA: &str = if NEXT_EXTENSION {
+        match option_env!("JETSTREAMER_EPOCH231_99904088_SOURCE_SHA256") {
+            Some(digest) => digest,
+            None => "",
+        }
+    } else if EXTENSION {
         "e3f67eaede8f9670be22256d37e76c836d61af26b9b9914cdf4e79b3c6526a2c"
     } else if RETAINED {
         "578cc1e962976790b10010b2011b6d2ac084695616cb58ff2f4e8166a61a1819"
@@ -193,21 +205,30 @@ mod route {
     pub(super) const BOOTSTRAP_ACCOUNTS: &str = "BL1WaHZQveZZBqBoVhmSQDSupEsaz6ZKNXb2vipJ18ZU";
     pub(super) const BOOTSTRAP_BLOCK: &str = "FVh4Az97VYjvKmqSNn1iLgcug11iVCofZQWK42hMtBuK";
     pub(super) const PRIOR_ACCOUNTS: &str = "HB5SzHYoA9XvqpFXhV8XvHJZZQ5NF8rhiaDcpqqSW5zp";
-    pub(super) const END_ACCOUNTS: &str = if EXTENSION {
+    pub(super) const END_ACCOUNTS: &str = if NEXT_EXTENSION {
+        "EtNMVsGMnozzPoxATKjUZxsicsDnzEa1eWHD2iELKZF6"
+    } else if EXTENSION {
         "GPWEyGq49pm9FXR4CapPS8FjFePNnbyGqbUUymZumKPE"
     } else if RETAINED {
         "FNuNVHdKy9iKdN1LW21vn2WRn3XuHd8xDqoWVoV9Pig4"
     } else {
         PRIOR_ACCOUNTS
     };
-    pub(super) const END_BLOCK: &str = if EXTENSION {
+    pub(super) const END_BLOCK: &str = if NEXT_EXTENSION {
+        "8wGqHoLWinJYdJw8AdzLrZtFvrCFaXxGwmD6Xs4U51wF"
+    } else if EXTENSION {
         "EWKXzpp8w7eRb8ag5J5EcVyoR5tuysVHnmAayb6MpVbN"
     } else if RETAINED {
         "3ABj4jbMYjH9oPBYQVCe9GoF2xmKyE7yycsPyiY9Aumg"
     } else {
         "GSWJJh5E1K5jEFZ2XVrvhjeq6MJbhGtGu8yAFQ3eEp9k"
     };
-    pub(super) const WORKER_SHA: &str = if EXTENSION {
+    pub(super) const WORKER_SHA: &str = if NEXT_EXTENSION {
+        match option_env!("JETSTREAMER_EPOCH231_99904088_WORKER_SHA256") {
+            Some(digest) => digest,
+            None => "",
+        }
+    } else if EXTENSION {
         match option_env!("JETSTREAMER_EPOCH231_99896114_WORKER_SHA256") {
             Some(digest) => digest,
             None => "",
@@ -232,10 +253,16 @@ fn checkpoint_expectations() -> Result<BTreeMap<u64, BankHashExpectation>, Strin
     #[cfg(any(
         feature = "epoch231-retained-99888826-diagnostic",
         feature = "epoch231-retained-99896114-diagnostic",
+        feature = "epoch231-retained-99904088-diagnostic",
     ))]
     let endpoints = endpoints.into_iter().chain([(PRIOR_END, PRIOR_ACCOUNTS)]);
-    #[cfg(feature = "epoch231-retained-99896114-diagnostic")]
+    #[cfg(any(
+        feature = "epoch231-retained-99896114-diagnostic",
+        feature = "epoch231-retained-99904088-diagnostic",
+    ))]
     let endpoints = endpoints.chain([(99_888_826, "FNuNVHdKy9iKdN1LW21vn2WRn3XuHd8xDqoWVoV9Pig4")]);
+    #[cfg(feature = "epoch231-retained-99904088-diagnostic")]
+    let endpoints = endpoints.chain([(99_896_114, "GPWEyGq49pm9FXR4CapPS8FjFePNnbyGqbUUymZumKPE")]);
     endpoints
         .into_iter()
         .map(|(slot, hash)| {
@@ -286,17 +313,27 @@ struct AdjacentPlan {
     hourly_source: Evidence,
 }
 
-#[cfg(feature = "epoch231-retained-99896114-diagnostic")]
-const EXTENSION_SOURCE: &str =
-    "/var/lib/jetstreamer/horizon231-99896114-retained-static-v1/retained-source.json";
+#[cfg(any(
+    feature = "epoch231-retained-99896114-diagnostic",
+    feature = "epoch231-retained-99904088-diagnostic",
+))]
+const EXTENSION_SOURCE: &str = if cfg!(feature = "epoch231-retained-99904088-diagnostic") {
+    "/var/lib/jetstreamer/horizon231-99904088-retained-static-v1/retained-source.json"
+} else {
+    "/var/lib/jetstreamer/horizon231-99896114-retained-static-v1/retained-source.json"
+};
 
-#[cfg(feature = "epoch231-retained-99896114-diagnostic")]
+#[cfg(any(
+    feature = "epoch231-retained-99896114-diagnostic",
+    feature = "epoch231-retained-99904088-diagnostic",
+))]
 pub(crate) fn verify_retained_checkpoint(
     checkpoint: &historical_replay::HistoricalCheckpointSummary,
 ) -> Result<(), String> {
     let index: usize = match checkpoint.slot {
         PRIOR_END => 0,
         99_888_826 => 1,
+        99_896_114 if cfg!(feature = "epoch231-retained-99904088-diagnostic") => 2,
         _ => return Ok(()),
     };
     let source = json_evidence(&Evidence {
@@ -317,7 +354,10 @@ pub(crate) fn verify_retained_checkpoint(
 }
 
 fn validate_plan(plan: &AdjacentPlan, args: &Invocation) -> Result<(), String> {
-    #[cfg(feature = "epoch231-retained-99896114-diagnostic")]
+    #[cfg(any(
+        feature = "epoch231-retained-99896114-diagnostic",
+        feature = "epoch231-retained-99904088-diagnostic",
+    ))]
     require(
         plan.hourly_source.path == Path::new(EXTENSION_SOURCE),
         "epoch 231 retained replay requires its sealed extension source",
@@ -764,7 +804,9 @@ mod tests {
         );
         assert_eq!(
             SEGMENT.slot_count(),
-            if cfg!(feature = "epoch231-retained-99896114-diagnostic") {
+            if cfg!(feature = "epoch231-retained-99904088-diagnostic") {
+                30_598
+            } else if cfg!(feature = "epoch231-retained-99896114-diagnostic") {
                 22_624
             } else if cfg!(feature = "epoch231-retained-99888826-diagnostic") {
                 15_336
@@ -780,6 +822,24 @@ mod tests {
                 7_830
             }
         );
+    }
+
+    #[cfg(feature = "epoch231-retained-99904088-diagnostic")]
+    #[test]
+    fn next_extension_requires_all_retained_checkpoints() {
+        assert_eq!(END, 99_904_088);
+        let verifier = SnapshotVerifier::new(checkpoint_expectations().unwrap(), None);
+        verifier.verify_legacy_accounts_hash(BOOTSTRAP, BOOTSTRAP_ACCOUNTS.parse().unwrap());
+        verifier.verify_legacy_accounts_hash(END, END_ACCOUNTS.parse().unwrap());
+        for (slot, accounts) in [
+            (PRIOR_END, PRIOR_ACCOUNTS),
+            (99_888_826, "FNuNVHdKy9iKdN1LW21vn2WRn3XuHd8xDqoWVoV9Pig4"),
+            (99_896_114, "GPWEyGq49pm9FXR4CapPS8FjFePNnbyGqbUUymZumKPE"),
+        ] {
+            assert!(verifier.finish().is_err());
+            verifier.verify_legacy_accounts_hash(slot, accounts.parse().unwrap());
+        }
+        assert!(verifier.finish().is_ok());
     }
 
     #[cfg(feature = "epoch231-retained-99896114-diagnostic")]
