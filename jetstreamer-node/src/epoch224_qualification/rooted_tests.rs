@@ -1,6 +1,6 @@
 use super::{
     BOOTSTRAP_SLOT, FIRST_HOURLY_END_SLOT, OUTPUT_END_SLOT, SECOND_HOURLY_END_SLOT,
-    verify_checkpoints, verify_rooted_tables,
+    THIRD_HOURLY_END_SLOT, verify_checkpoints, verify_rooted_tables,
 };
 use crate::{BankHashExpectation, SlotPresenceState, build_slot_presence_map};
 use jetstreamer_firehose::{
@@ -236,4 +236,49 @@ async fn scheduler_and_car_reader_use_the_repaired_ranges() {
         }
     }
     assert_eq!(verified, 15);
+}
+
+#[test]
+fn third_hourly_window_requires_all_four_registered_checkpoints() {
+    use super::super::BankHashExpectation::LegacyAccountsHash;
+    let expected = std::collections::BTreeMap::from([
+        (
+            BOOTSTRAP_SLOT,
+            LegacyAccountsHash(
+                "3SdyhqCuei4esVf8imz8A2rPB1z83sAK3KHbtKefJDS7"
+                    .parse()
+                    .unwrap(),
+            ),
+        ),
+        (
+            FIRST_HOURLY_END_SLOT,
+            LegacyAccountsHash(
+                "7PjK3mYMxgozyjXtZvBj3MUn2ESZCk7h7x5tsLqaDJTi"
+                    .parse()
+                    .unwrap(),
+            ),
+        ),
+        (
+            SECOND_HOURLY_END_SLOT,
+            LegacyAccountsHash(
+                "DJEYMjdN61HUm1uZR5QykKCALWLRiz8Q4WjbKmsnJ2fJ"
+                    .parse()
+                    .unwrap(),
+            ),
+        ),
+        (
+            THIRD_HOURLY_END_SLOT,
+            LegacyAccountsHash(
+                "6HRYyvCjhBEGEv4ZaAjSkc9yufYv8wtwwa9mCh42CgVS"
+                    .parse()
+                    .unwrap(),
+            ),
+        ),
+    ]);
+    verify_checkpoints(&expected, THIRD_HOURLY_END_SLOT).unwrap();
+    for slot in expected.keys() {
+        let mut missing = expected.clone();
+        missing.remove(slot);
+        assert!(verify_checkpoints(&missing, THIRD_HOURLY_END_SLOT).is_err());
+    }
 }

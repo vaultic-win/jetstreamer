@@ -6,6 +6,7 @@ mod rooted_tests;
 pub(crate) const BOOTSTRAP_SLOT: u64 = 96_767_522;
 pub(crate) const FIRST_HOURLY_END_SLOT: u64 = 96_779_826;
 pub(crate) const SECOND_HOURLY_END_SLOT: u64 = 96_788_114;
+pub(crate) const THIRD_HOURLY_END_SLOT: u64 = 96_804_790;
 // The last epoch-224 root precedes its canonical end by 382 slots. Use the
 // first retained compatible later root, and keep the epoch-225 suffix private.
 pub(crate) const OUTPUT_END_SLOT: u64 = 97_631_459;
@@ -67,14 +68,20 @@ pub(super) fn verify_checkpoints(
         FIRST_HOURLY_END_SLOT,
         "7PjK3mYMxgozyjXtZvBj3MUn2ESZCk7h7x5tsLqaDJTi",
     );
+    const SECOND_HOURLY: (u64, &str) = (
+        SECOND_HOURLY_END_SLOT,
+        "DJEYMjdN61HUm1uZR5QykKCALWLRiz8Q4WjbKmsnJ2fJ",
+    );
     let required: &[(u64, &str)] = match terminal_slot {
         FIRST_HOURLY_END_SLOT => &[BOOTSTRAP, FIRST_HOURLY],
-        SECOND_HOURLY_END_SLOT => &[
+        SECOND_HOURLY_END_SLOT => &[BOOTSTRAP, FIRST_HOURLY, SECOND_HOURLY],
+        THIRD_HOURLY_END_SLOT => &[
             BOOTSTRAP,
             FIRST_HOURLY,
+            SECOND_HOURLY,
             (
-                SECOND_HOURLY_END_SLOT,
-                "DJEYMjdN61HUm1uZR5QykKCALWLRiz8Q4WjbKmsnJ2fJ",
+                THIRD_HOURLY_END_SLOT,
+                "6HRYyvCjhBEGEv4ZaAjSkc9yufYv8wtwwa9mCh42CgVS",
             ),
         ],
         OUTPUT_END_SLOT => &[
@@ -100,7 +107,7 @@ pub(super) fn verify_checkpoints(
     Ok(())
 }
 
-/// This build supports two rooted hourly windows from the held bootstrap and the complete
+/// This build supports three rooted hourly windows from the held bootstrap and the complete
 /// epoch with its private verification suffix through the first later root.
 /// The ordinary focused path independently requires explicit verification,
 /// snapshot/checkpoint files, and an output path, and writes no canonical sidecar.
@@ -117,7 +124,10 @@ pub(crate) fn validate_launch(
             qualification,
             Some((
                 BOOTSTRAP_SLOT,
-                FIRST_HOURLY_END_SLOT | SECOND_HOURLY_END_SLOT | OUTPUT_END_SLOT
+                FIRST_HOURLY_END_SLOT
+                    | SECOND_HOURLY_END_SLOT
+                    | THIRD_HOURLY_END_SLOT
+                    | OUTPUT_END_SLOT
             ))
         )
         || root_checkpoint_cohort
@@ -125,7 +135,7 @@ pub(crate) fn validate_launch(
     {
         return Err(format!(
             "the epoch224-v1-6-25-qualification build requires private focused epoch 224 \
-             from snapshot {BOOTSTRAP_SLOT} through {FIRST_HOURLY_END_SLOT}, {SECOND_HOURLY_END_SLOT}, or {OUTPUT_END_SLOT}; \
+             from snapshot {BOOTSTRAP_SLOT} through {FIRST_HOURLY_END_SLOT}, {SECOND_HOURLY_END_SLOT}, {THIRD_HOURLY_END_SLOT}, or {OUTPUT_END_SLOT}; \
              ordinary replay, root cohorts, recovery, and publication are unavailable"
         ));
     }
@@ -141,6 +151,7 @@ mod tests {
         for end in [
             FIRST_HOURLY_END_SLOT,
             SECOND_HOURLY_END_SLOT,
+            THIRD_HOURLY_END_SLOT,
             OUTPUT_END_SLOT,
         ] {
             assert!(validate_launch(224, 224, Some((BOOTSTRAP_SLOT, end)), false, false).is_ok());
