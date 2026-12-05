@@ -22,6 +22,8 @@ const HOURLY_212_91621382_UNIT: &str = "horizon-qualify-212-hourly-91621382-v1.s
 const HOURLY_212_91607497_STATE: &str = "horizon212-hourly-91607497-runtime-v1";
 const HOURLY_212_91614338_STATE: &str = "horizon212-hourly-91614338-runtime-v1";
 const HOURLY_212_91621382_STATE: &str = "horizon212-hourly-91621382-runtime-v1";
+const HOURLY_212_91628579_UNIT: &str = "horizon-qualify-212-hourly-91628579-v1.service";
+const HOURLY_212_91628579_STATE: &str = "horizon212-hourly-91628579-runtime-v1";
 const HOURLY_224_UNIT: &str = "horizon-qualify-224-hourly-96779826-v1.service";
 const HOURLY_224_STATE: &str = "horizon224-hourly-96779826-runtime-v1";
 const HOURLY_224_OVERLAP_UNIT: &str = "horizon-qualify-224-hourly-96788114-v1.service";
@@ -104,6 +106,15 @@ const FIRST_HOURLY: &[FirstHourly] = &[
         first: 91_583_513, recorded: 91_584_000, last: 91_621_382, cap: 88 << 30,
         guard_cpu: 28, terminal_cpu: 29, custody_field: "source",
         roster_schema: "foundation-epoch212-91621382-hourly-replay-roster-binding-v1",
+    },
+    FirstHourly {
+        unit: HOURLY_212_91628579_UNIT, epoch: 212, state: HOURLY_212_91628579_STATE,
+        root: "/home/ubuntu/.jetstreamer-private/qualification-212-hourly-91628579-v1",
+        profile_sha: match option_env!("JETSTREAMER_EPOCH212_91628579_PROFILE_SHA256") { Some(sha) => sha, None => "" },
+        preflight_sha: match option_env!("JETSTREAMER_EPOCH212_91628579_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
+        first: 91_583_513, recorded: 91_584_000, last: 91_628_579, cap: 96 << 30,
+        guard_cpu: 28, terminal_cpu: 29, custody_field: "source",
+        roster_schema: "foundation-epoch212-91628579-hourly-replay-roster-binding-v1",
     },
     FirstHourly {
         unit: HOURLY_224_UNIT, epoch: 224, state: HOURLY_224_STATE,
@@ -879,6 +890,13 @@ const SCOPES: &[Scope] = &[
         unit: HOURLY_212_91621382_UNIT,
         attempt: "hourly-212-91621382-v1",
         state: HOURLY_212_91621382_STATE,
+        kind: "epoch212-private-retained-hourly-overlap",
+    },
+    Scope {
+        epoch: 212,
+        unit: HOURLY_212_91628579_UNIT,
+        attempt: "hourly-212-91628579-v1",
+        state: HOURLY_212_91628579_STATE,
         kind: "epoch212-private-retained-hourly-overlap",
     },
     Scope {

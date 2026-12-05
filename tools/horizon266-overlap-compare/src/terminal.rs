@@ -871,6 +871,10 @@ pub(super) fn monitor_hourly212_91621382(launch_sha: &str) -> Result<Value> {
     hourly::monitor(&hourly::EPOCH212_91621382, launch_sha)
 }
 
+pub(super) fn monitor_hourly212_91628579(launch_sha: &str) -> Result<Value> {
+    hourly::monitor(&hourly::EPOCH212_91628579, launch_sha)
+}
+
 pub(super) fn qualify_epoch212_91614338_boundary(
     terminal_sha: &str,
     verification_sha: &str,
