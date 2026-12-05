@@ -1027,7 +1027,7 @@ def current_fit(kit, roster, root, scope, *, held=False):
                     "owner", 64 << 20,
                 ),
                 "epoch266-window-115075012-retained-terminal-v1.service": (
-                    "/var/lib/jetstreamer/horizon266-window-115075012-retained-runtime-v1/watch-dispatch.json",
+                    "/var/lib/jetstreamer/horizon266-window-115063170-115075012-retained-runtime-v1/watch-dispatch.json",
                     "38379acf1b4bc6490aa3fc7579ce94d1acf76f720f1dc306be981313980d4136",
                     "watcher", 256 << 20,
                 ),
