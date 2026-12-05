@@ -1013,11 +1013,36 @@ def current_fit(kit, roster, root, scope, *, held=False):
             if line.startswith(("horizon-", "foundation-", "archive-", "jetstreamer-"))}
     guards = {row["unit"] for row in roster["periodic_guards"].values()}
     expected = set(roster["owners"])
-    if scope is RETAINED_115075012:
+    support = {}
+    retained_231 = scope.unit == "horizon-qualify-checkpoint-continuation-231-99888826-retained-v1.service"
+    if scope is RETAINED_115075012 or retained_231:
         running = {line.split()[0] for line in listing.splitlines() if line.strip()}
         live |= running & expected
         unaccounted = {name for name in running if name.startswith(("qa-foundation-", "epoch"))}
-        assert not (unaccounted - expected), sorted(unaccounted - expected)
+        if retained_231:
+            sealed_support = {
+                "qa-foundation-212-retained-boundary-witness-v1.service": (
+                    "/var/lib/jetstreamer/horizon212-retained-boundary-witness-_c9m2ut4/launch.json",
+                    "1db9feafffdf78c96cd4d57db80c0b697f055ec14ae3e1ec0218806c966af9ff",
+                    "owner", 64 << 20,
+                ),
+                "epoch266-window-115075012-retained-terminal-v1.service": (
+                    "/var/lib/jetstreamer/horizon266-window-115075012-retained-runtime-v1/watch-dispatch.json",
+                    "38379acf1b4bc6490aa3fc7579ce94d1acf76f720f1dc306be981313980d4136",
+                    "watcher", 256 << 20,
+                ),
+            }
+            for name in (unaccounted - expected) & sealed_support.keys():
+                path, sha, field, bytes_reserved = sealed_support[name]
+                reference = {"path": path, "sha256": sha}
+                recorded = ops.bound(reference)[field]
+                fields = ("ActiveState", "InvocationID", "MainPID", "AllowedCPUs", "MemoryMax", "MemorySwapMax")
+                current = ops.props(name, [*fields, "MemoryCurrent"])
+                assert all(current[key] == recorded[key] for key in fields), name
+                assert current["ActiveState"] == "active" and current["MemorySwapMax"] == "0"
+                assert protected_cpus.isdisjoint(cpus(current["AllowedCPUs"]))
+                support[name] = {"receipt": reference, "current": current, "disk_bytes": bytes_reserved}
+        assert not (unaccounted - expected - support.keys()), sorted(unaccounted - expected - support.keys())
     if held:
         assert (scope.epoch in (231, 266) or scope in (*FOLLOWING_230_SCOPES, *CODEC_ROUTES_296)) and scope.unit in live
         guards.update((scope.unit, scope.guard))
@@ -1040,10 +1065,16 @@ def current_fit(kit, roster, root, scope, *, held=False):
     available_line, = (line for line in Path("/proc/meminfo").read_text().splitlines()
                        if line.startswith("MemAvailable:"))
     available = min(int(available_line.split()[1]) << 10, fit["available_memory_bytes"])
-    assert disk >= fit["required_disk_bytes"] and available >= growth
-    assert fit["required_hard_memory_bytes"] <= fit["host_total_memory_bytes"]
+    support_disk = sum(row["disk_bytes"] for row in support.values())
+    support_hard = sum(int(row["current"]["MemoryMax"]) for row in support.values())
+    growth += sum(max(0, int(row["current"]["MemoryMax"]) - int(row["current"]["MemoryCurrent"]))
+                  for row in support.values())
+    assert disk >= fit["required_disk_bytes"] + support_disk and available >= growth
+    assert fit["required_hard_memory_bytes"] + support_hard <= fit["host_total_memory_bytes"]
     return {"available_disk_bytes": disk, "available_memory_bytes": available,
             "required_remaining_memory_bytes": growth, "sampled_unix_seconds": time.time(),
+            **({"supplemental_owners": support, "supplemental_home_bytes": support_disk,
+                "supplemental_hard_ram_bytes": support_hard} if retained_231 else {}),
             **({"protected_cpus": sorted(protected_cpus)} if scope in
                (SECOND_HOURLY_230, *SIBLING_GUARD_230, OVERLAP_266, PREDECESSOR_266) else {})}
 

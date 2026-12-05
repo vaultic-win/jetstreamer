@@ -260,7 +260,36 @@ ADJACENT_99881173 = replace(
 )
 
 
+RETAINED_FLAG = "--retained231-99888826-quote"
+
+
+def retained_route(adapter, release):
+    acceptance = release["terminal_qualification"]
+    return replace(
+        ADJACENT_99881173,
+        scope=replace(ADJACENT_99881173.scope, state=adapter.STATE, unit=adapter.UNIT,
+            guard="horizon-231-99888826-retained-protective-v1.service",
+            profile_sha=adapter.PROFILE_SHA, preflight_sha=adapter.PREFLIGHT_SHA,
+            cap=24 << 30, cpus="48-55"),
+        root=adapter.ROOT, flag=RETAINED_FLAG,
+        watcher="epoch231-99888826-retained-terminal-v1.service", terminal=release["collector"],
+        terminal_acceptance=acceptance, terminal_command="monitor-retained231-99888826-terminal",
+        terminal_tests=release["terminal_tests"],
+    )
+
+
+def uses_adjacent_verification(route):
+    return route.flag == RETAINED_FLAG or route in (
+        ADJACENT_NEXT, ADJACENT_99865367, ADJACENT_99873490, ADJACENT_99881173,
+    )
+
+
 def adjacent_prestart(route):
+    if route.flag == RETAINED_FLAG:
+        return {
+            "path": str(route.scope.state / "adjacent-prestart-qualification.json"),
+            "sha256": "213f895d9e6c08cfe025634aec68b5f762a896c22e1ed413881d6b109e7665f5",
+        }
     if route is ADJACENT_99881173:
         return ADJACENT_99881173_PRESTART
     if route is ADJACENT_99873490:
@@ -273,7 +302,7 @@ def adjacent_prestart(route):
 
 
 def adjacent_proof_field(route):
-    return "predecessor_verification" if route in (ADJACENT_NEXT, ADJACENT_99865367, ADJACENT_99873490, ADJACENT_99881173) else "predecessor_overlap"
+    return "predecessor_verification" if uses_adjacent_verification(route) else "predecessor_overlap"
 
 
 def adjacent_inputs(ops, profile, preflight, route):
@@ -307,7 +336,7 @@ def adjacent_inputs(ops, profile, preflight, route):
     assert ops.ref(terminal_view) == layout["predecessor_terminal_projection"]
     proof = inputs[adjacent_proof_field(route)]
     target = Path(proof["path"])
-    if route in (ADJACENT_NEXT, ADJACENT_99865367, ADJACENT_99873490, ADJACENT_99881173):
+    if uses_adjacent_verification(route):
         assert prestart["previous_verification"] == proof == preflight["predecessor_verification"]
         assert prestart["read_only_namespace"]["predecessor_verification_readonly"]
         assert verification["schema"] == "foundation-epoch231-adjacent-private-verification-completion-v1"
@@ -315,6 +344,7 @@ def adjacent_inputs(ops, profile, preflight, route):
             ADJACENT_99865367.scope.unit: (7_847, 7_400),
             ADJACENT_99873490.scope.unit: (7_717, 7_200),
             ADJACENT_99881173.scope.unit: (8_123, 7_700),
+            "horizon-qualify-checkpoint-continuation-231-99888826-retained-v1.service": (8_123, 7_700),
         }.get(route.scope.unit, (7_830, 7_300))
         assert verification["positions"] == positions and verification["blocks"] == blocks
         assert verification["epoch"] == 231 and verification["verified"] is True
@@ -342,7 +372,7 @@ def assert_hourly_drained(ops, route):
             assert status["MainPID"] == "0" and status["ControlGroup"] == "", unit
 
 
-def deploy_plan(ops, route, profile, quote, resources, remote):
+def deploy_plan(ops, route, profile, quote, resources, remote, projection_evidence):
     scope = route.scope
     dest = scope.state / "admitted"
     floor = resources["guard_floor_bytes"]
@@ -364,7 +394,7 @@ def deploy_plan(ops, route, profile, quote, resources, remote):
             "scratch_mount_bytes": profile["scratch_tmpfs_bytes"], "snapshot_sha256": inputs["snapshot"]["sha256"],
             "worker_sha256": profile["worker"]["sha256"], "index_projection_sha256": inputs["index_projection"]["sha256"],
             "profile": scope.profile, "preflight": scope.preflight, "roster": quote, "fixture": FIXTURE,
-            "index_projection_namespace": PROJECTION,
+            "index_projection_namespace": projection_evidence,
             "remote_inventory": remote, "admitted": True, "complete_fleet_and_century_floor_bound": True,
             "actual_guard_and_owner_qualified": True, "publication_authorized": False,
         })
@@ -409,15 +439,25 @@ def launch(kit, quote, remote, route=FIRST):
     node = ops.checked_image(profile["node"])
     worker = ops.checked_image(profile["worker"])
     hook = ops.checked_image(HOOK)
-    projection = ops.bound(PROJECTION)
     projection_view = Path(profile["node_plan_inputs"]["index_projection"]["path"])
     projection_sha = profile["node_plan_inputs"]["index_projection"]["sha256"]
-    assert projection["view"] == str(projection_view) and projection["target"] == str(projection_view.parent)
-    assert projection["fixture"]["uid"] == 1000 and projection["fixture"]["readonly"]
-    assert projection["fixture"]["sha256"] == projection_sha
-    packaged_projection = Path(projection["source"])
-    assert ops.ref(packaged_projection / projection_view.name)["sha256"] == projection_sha
-    assert ops.ref(packaged_projection / "deployment-seal-receipt.json")["sha256"] == projection["deployment_seal_sha256"]
+    if route.flag == RETAINED_FLAG:
+        projection_evidence = preflight["namespace"]
+        projection = ops.bound(projection_evidence)
+        assert projection["cgroup_drained"] and projection["uid"] == 1000
+        assert ops.ref(projection_view) == profile["node_plan_inputs"]["index_projection"]
+        assert projection_view.lstat().st_gid == 1000
+        projection_mount, projection_mode = str(projection_view), 0o440
+    else:
+        projection_evidence = PROJECTION
+        projection = ops.bound(PROJECTION)
+        assert projection["view"] == str(projection_view) and projection["target"] == str(projection_view.parent)
+        assert projection["fixture"]["uid"] == 1000 and projection["fixture"]["readonly"]
+        assert projection["fixture"]["sha256"] == projection_sha
+        packaged_projection = Path(projection["source"])
+        assert ops.ref(packaged_projection / projection_view.name)["sha256"] == projection_sha
+        assert ops.ref(packaged_projection / "deployment-seal-receipt.json")["sha256"] == projection["deployment_seal_sha256"]
+        projection_mount, projection_mode = f"{packaged_projection}:{projection_view.parent}", 0o444
     ops.checked_image(profile["guard"])
     assert profile["run_root"] == str(root) and profile["unit"] == unit
     assert profile["producer_cpus"] == "48-53" and profile["guard_cpu"] == 54
@@ -465,13 +505,13 @@ def launch(kit, quote, remote, route=FIRST):
         assert dest.resolve() == dest and dest.stat().st_uid == 0
         dest.rmdir()
     assert not dest.exists()
-    admission, node_plan = deploy_plan(ops, route, profile, quote, resources, remote)
+    admission, node_plan = deploy_plan(ops, route, profile, quote, resources, remote, projection_evidence)
     tokens = state / "tokens"
     tokens.mkdir(mode=0o755, exist_ok=route.precreated_layout)
     tokens.chmod(0o755)
     scratch = root / "scratch"
     bindings = [f"{row['source']}:{row['target']}" for row in profile["readonly_bindings"]]
-    bindings.append(f"{packaged_projection}:{projection_view.parent}")
+    bindings.append(projection_mount)
     if route.adjacent:
         bindings.extend(adjacent_bindings)
     properties = {
@@ -516,7 +556,7 @@ def launch(kit, quote, remote, route=FIRST):
         assert os.statvfs(viewed_projection).f_flag & os.ST_RDONLY
         with viewed_projection.open("rb") as stream:
             assert file_digest(stream, "sha256").hexdigest() == projection_sha
-            assert os.fstat(stream.fileno()).st_mode & 0o777 == 0o444
+            assert os.fstat(stream.fileno()).st_mode & 0o777 == projection_mode
         inputs = profile["node_plan_inputs"]
         snapshot = namespace / Path(inputs["snapshot"]["path"]).relative_to("/")
         assert os.statvfs(snapshot).f_flag & os.ST_RDONLY
@@ -574,7 +614,8 @@ def launch(kit, quote, remote, route=FIRST):
     # The watcher retains PID 1's process reference while the producer executes.
     subprocess.run([
         "systemd-run", "--quiet", "--service-type=exec", f"--unit={route.watcher}",
-        "--property=AllowedCPUs=54", f"--property=MemoryMax={profile['control_memory_bytes']}",
+        f"--property=AllowedCPUs={55 if route.flag == RETAINED_FLAG else 54}",
+        f"--property=MemoryMax={profile['control_memory_bytes']}",
         "--property=MemorySwapMax=0",
         f"--property=RuntimeMaxSec={int(profile['properties']['RuntimeMaxSec']) + 300}",
         "--property=Restart=on-failure", "--property=RestartSec=15",
@@ -619,13 +660,21 @@ if __name__ == "__main__":
         sys.path.insert(0, str(CONTROL))
         import epoch231_99841973_cadence as next231
         routes["--run-through-99841973"] = through_99841973_route(next231)
+    if sys.argv[1] == "--run-retained-99888826":
+        import epoch231_99888826_cadence as retained
+        installed = retained.checked_release()
+        routes[sys.argv[1]] = retained_route(retained, installed)
     route = routes[sys.argv[1]]
     os.umask(0o077)
     kit = load_existing()
     assert os.environ["CODEX_THREAD_ID"] == kit.replay.THREAD
     for source in (Path(__file__), Path(current_fit.__code__.co_filename), Path(activate_guarded.__code__.co_filename)):
         assert source.read_bytes() == git("show", f"origin/account-updates:{SOURCE / source.name}")
-    if route is ADJACENT_99881173:
+    if route.flag == RETAINED_FLAG:
+        assert installed["preflight"] == route.scope.preflight
+        assert_hourly_drained(kit.ops, ADJACENT_99873490)
+        assert_hourly_drained(kit.ops, ADJACENT_99881173)
+    elif route is ADJACENT_99881173:
         import epoch231_99881173_cadence
         installed = epoch231_99881173_cadence.checked_release()
         assert installed["preflight"] == route.scope.preflight
@@ -694,7 +743,7 @@ if __name__ == "__main__":
         installed = extension.checked_release()
     else:
         installed = cadence.checked_release()
-    if route is ADJACENT_99881173:
+    if route is ADJACENT_99881173 or route.flag == RETAINED_FLAG:
         cycle = installed["binding"]
     else:
         cycle = installed["successor_cycle" if route is FIRST else "cycle"]
