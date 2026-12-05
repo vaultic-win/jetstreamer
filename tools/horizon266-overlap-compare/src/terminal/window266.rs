@@ -427,6 +427,21 @@ pub(super) const RETAINED_115080914: Window = Window {
     ..ADJACENT_115069270
 };
 
+pub(super) const RETAINED_115087500: Window = Window {
+    state: "/var/lib/jetstreamer/horizon266-window-115063170-115087500-retained-runtime-v1",
+    unit: "horizon-qualify-checkpoint-continuation-266-window-115087500-retained-v1.service",
+    node: "/var/lib/jetstreamer/horizon266-window-115087500-retained-node-v1/jetstreamer-node",
+    profile_sha: "113767b4c94cea307b6e89110e33b36385b545cf0c5dd60c5e6665da0679ff4f",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115087500-retained-v1",
+    pid1_exit: "/var/lib/jetstreamer/horizon266-window-115087500-retained-pid1-exit-v1/evidence/pid1-exit.json",
+    terminal: "/var/lib/jetstreamer/horizon266-window-115087500-retained-terminal-v1/evidence/terminal-evidence.json",
+    guard: "horizon-266-window-115087500-retained-protective-v1.service",
+    timer: "horizon-266-window-115087500-retained-protective-v1.timer",
+    last: 115_087_500,
+    terminal_accounts: "H9JrEP4Yj2ZJkFYax2NCyL5iDevku1kBhbpdCCiXuKEL",
+    ..ADJACENT_115069270
+};
+
 #[test]
 fn retained_115075012_requires_the_intermediate_checkpoint_and_finalized_blockhash() {
     let scope = &RETAINED_115075012;
@@ -463,6 +478,20 @@ fn retained_115080914_requires_both_intermediate_checkpoints_and_finalized_block
         "verified_intermediate_accounts_checkpoints": [first, second],
         "verified_finalized_terminal_blockhash": blockhash
     })));
+}
+
+#[test]
+fn retained_115087500_requires_all_three_intermediate_checkpoints() {
+    let scope = &RETAINED_115087500;
+    let checkpoints = [&ADJACENT_115069270, &RETAINED_115075012, &RETAINED_115080914]
+        .map(|window| json!({"slot": window.last, "accounts_hash": window.terminal_accounts}));
+    let result = |intermediates: &[Value], blockhash: &str| json!({
+        "verified_intermediate_accounts_checkpoints": intermediates,
+        "verified_finalized_terminal_blockhash": blockhash,
+    });
+    assert!(!scope.checkpoints_match_result(&result(&checkpoints[..2], "2L27MZ48DCt6P4W61WC7cGhWNLeNV19t8h66VjXUJKW6")));
+    assert!(!scope.checkpoints_match_result(&result(&checkpoints, "76BMLSjfDTKrMEy4TYDLLMtfnGNjfxjoUv1p16vGHWKR")));
+    assert!(scope.checkpoints_match_result(&result(&checkpoints, "2L27MZ48DCt6P4W61WC7cGhWNLeNV19t8h66VjXUJKW6")));
 }
 
 #[test]
@@ -646,6 +675,7 @@ impl Window {
             ],
             unit if unit == RETAINED_115075012.unit => &[&ADJACENT_115069270],
             unit if unit == RETAINED_115080914.unit => &[&ADJACENT_115069270, &RETAINED_115075012],
+            unit if unit == RETAINED_115087500.unit => &[&ADJACENT_115069270, &RETAINED_115075012, &RETAINED_115080914],
             _ => &[],
         }
     }
@@ -655,7 +685,7 @@ impl Window {
     }
 
     pub(super) fn exit_capture_timeout_ms(&self) -> i32 {
-        if [RETAINED_115075012.unit, RETAINED_115080914.unit].contains(&self.unit) {
+        if [RETAINED_115075012.unit, RETAINED_115080914.unit, RETAINED_115087500.unit].contains(&self.unit) {
             21_700_000
         } else if self.unit == ADJACENT_115069270.unit {
             14_500_000
@@ -709,6 +739,8 @@ impl Window {
                 Some("8cQpPxyJty6Xtz9Wmf7r7vXW7uwWKXGGSyT33GkKhyGW"),
             unit if unit == RETAINED_115080914.unit =>
                 Some("76BMLSjfDTKrMEy4TYDLLMtfnGNjfxjoUv1p16vGHWKR"),
+            unit if unit == RETAINED_115087500.unit =>
+                Some("2L27MZ48DCt6P4W61WC7cGhWNLeNV19t8h66VjXUJKW6"),
             _ => None,
         }
     }
