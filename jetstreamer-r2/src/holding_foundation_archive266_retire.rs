@@ -325,18 +325,22 @@ struct Native {
 }
 
 impl Native {
-    fn phase_name(phase: &str) -> String {
-        format!("archive266-{LAST_SLOT}-retire-{phase}.json")
+    fn phase_name(&self, phase: &str) -> String {
+        if self.scoped_apply {
+            format!("archive266-{LAST_SLOT}-retire-sibling-{phase}.json")
+        } else {
+            format!("archive266-{LAST_SLOT}-retire-{phase}.json")
+        }
     }
 
-    fn phase_path(phase: &str) -> PathBuf {
+    fn phase_path(&self, phase: &str) -> PathBuf {
         Path::new(STATE)
             .join("receipts")
-            .join(Self::phase_name(phase))
+            .join(self.phase_name(phase))
     }
 
     fn phase(&self, phase: &str) -> Result<Value> {
-        retirement::record_at(&Self::phase_path(phase), &self.operation, 0)
+        retirement::record_at(&self.phase_path(phase), &self.operation, 0)
     }
 
     fn save(&self, phase: &str, body: Value) -> Result<()> {
@@ -346,7 +350,7 @@ impl Native {
             .clone();
         fields.insert("operation".into(), self.operation.clone());
         fields.insert("recorded_unix_seconds".into(), json!(clock()?));
-        receipt(&Self::phase_name(phase), &Value::Object(fields))?;
+        receipt(&self.phase_name(phase), &Value::Object(fields))?;
         Ok(())
     }
 
@@ -409,7 +413,7 @@ impl Native {
 
 impl runner::RetireOperations for Native {
     fn state(&self) -> Result<runner::RetireState> {
-        let exists = |phase| Ok::<_, anyhow::Error>(!retirement::absent(&Self::phase_path(phase))?);
+        let exists = |phase| Ok::<_, anyhow::Error>(!retirement::absent(&self.phase_path(phase))?);
         Ok(runner::RetireState {
             source: !retirement::absent(Path::new(SOURCE))?,
             quarantine: !retirement::absent(&self.quarantine)?,
@@ -473,7 +477,7 @@ impl runner::RetireOperations for Native {
             }
             QuarantineProof => {
                 let stamp = self.stamp()?;
-                if retirement::absent(&Self::phase_path("quarantine-verified"))? {
+                if retirement::absent(&self.phase_path("quarantine-verified"))? {
                     self.save(
                         "quarantine-verified",
                         json!({
@@ -489,7 +493,7 @@ impl runner::RetireOperations for Native {
                 }
             }
             UnlinkIntent => {
-                if retirement::absent(&Self::phase_path("unlink-intent"))? {
+                if retirement::absent(&self.phase_path("unlink-intent"))? {
                     self.save(
                         "unlink-intent",
                         json!({"quarantine_verification":self.stamp()?}),
@@ -523,7 +527,7 @@ impl runner::RetireOperations for Native {
                     self.phase("completion")?["source_and_quarantine_absent"] == true,
                     "epoch 266 completion differs"
                 );
-                println!("{}", Self::phase_path("completion").display());
+                println!("{}", self.phase_path("completion").display());
             }
         }
         Ok(())
@@ -573,10 +577,10 @@ pub(super) async fn run(action: &str, value: Value) -> Result<()> {
     ensure!(config.bucket == BUCKET, "foreign epoch 266 holding bucket");
     let client = s3_client(&config);
     authenticate(&client, &custody).await?;
-    let quarantine = Path::new(STATE)
+    let mut quarantine = Path::new(STATE)
         .join("quarantine")
         .join(format!("archive266-{LAST_SLOT}-{CLEAR_SHA}.blob"));
-    let operation = json!({
+    let mut operation = json!({
         "schema":"foundation-epoch266-retained-archive-retirement-operation-v1", "epoch":266,
         "source":SOURCE, "source_identity":expected, "source_proof":preparation(),
         "sha256":CLEAR_SHA, "source_allocated_bytes":candidate["allocated_bytes"],
@@ -584,6 +588,36 @@ pub(super) async fn run(action: &str, value: Value) -> Result<()> {
         "park_key":key_ref, "park_pid1_exit":terminal["__CURSOR"], "canonical_archive":false
     });
     let _locks = retirement::retirement_locks()?;
+    let scoped_apply = WINDOW_115057217 && !check;
+    if scoped_apply {
+        let receipts = Path::new(STATE).join("receipts");
+        let previous_intent = receipts.join(format!("archive266-{LAST_SLOT}-retire-intent.json"));
+        let prior = retirement::record_at(&previous_intent, &operation, 0)?;
+        ensure!(
+            prior["source_stamp"] == json!(expected) && retirement::absent(&quarantine)?,
+            "prior epoch 266 retirement changed the source or quarantine"
+        );
+        for phase in ["quarantine-verified", "unlink-intent", "completion"] {
+            let previous_phase =
+                receipts.join(format!("archive266-{LAST_SLOT}-retire-{phase}.json"));
+            ensure!(
+                retirement::absent(&previous_phase)?,
+                "prior epoch 266 retirement advanced past its intent"
+            );
+        }
+        // Separate systemd writable directory binds have distinct mount IDs, even on one device.
+        quarantine = Path::new(SOURCE).with_file_name(format!(
+            ".archive266-{LAST_SLOT}-{CLEAR_SHA}.retirement-quarantine"
+        ));
+        operation["quarantine"] = json!(quarantine);
+        operation["previous_intent"] = json!({
+            "path": previous_intent,
+            "sha256": "d1b628f64aa0731e426ae9e2e14948c21089df7b657f80e602237c4d83679cd6"
+        });
+        saved(&serde_json::from_value(
+            operation["previous_intent"].clone(),
+        )?)?;
+    }
     runner::retire(
         &mut Native {
             client,
@@ -596,7 +630,7 @@ pub(super) async fn run(action: &str, value: Value) -> Result<()> {
             expected,
             stamp: None,
             operation,
-            scoped_apply: WINDOW_115057217 && !check,
+            scoped_apply,
         },
         check,
     )
@@ -614,7 +648,10 @@ mod tests {
         verify_replacement(&candidate)?;
         if WINDOW_115034707 {
             let mut reordered = candidate.clone();
-            reordered["verified_successor_chain"].as_array_mut().unwrap().swap(1, 2);
+            reordered["verified_successor_chain"]
+                .as_array_mut()
+                .unwrap()
+                .swap(1, 2);
             assert!(verify_replacement(&reordered).is_err());
 
             let mut wrong_replacement = candidate.clone();
