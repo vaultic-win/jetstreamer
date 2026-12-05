@@ -346,6 +346,38 @@ pub(super) const EPOCH230_99571829: Hourly = Hourly {
     cap: 90 << 30,
 };
 
+pub(super) const EPOCH230_99579782: Hourly = Hourly {
+    state: "/var/lib/jetstreamer/horizon230-retained-99579782-runtime-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-230-retained-99579782-v1",
+    unit: "horizon-qualify-230-retained-99579782-v1.service",
+    guard: "horizon-230-retained-99579782-protective-v1.service",
+    timer: "horizon-230-retained-99579782-protective-v1.timer",
+    profile_sha: match option_env!("JETSTREAMER_EPOCH230_99579782_PROFILE_SHA256") {
+        Some(sha) => sha,
+        None => "",
+    },
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH230_99579782_PREFLIGHT_SHA256") {
+        Some(sha) => sha,
+        None => "",
+    },
+    last: 99_579_782,
+    intermediate: &[
+        EPOCH230_99571829.intermediate[0],
+        (99_571_829, concat!(
+            "historical checkpoint slot=99571829 bank_hash=9bwjCiLz5GRR4v2FmkH7V8APhVV3AnnzTtAWWDtTPPZT ",
+            "accounts_hash=GjBhSoEZRKQ4iy9hV6DBe32VyojFbx6Bn8U1QgWddgob last_blockhash=144ks5GJMXJTjbrVty9aDHXQkBAUjcGDAw8ELt76qsBz ",
+            "capitalization=505530833010562317 transactions=31059396124 tick_height=6372597120 ",
+            "complete=true writes=826 next_write_version=116967935555",
+        )),
+    ],
+    terminal_accounts: "Yfzq9vYo2W2wS7CBGMUHobzYVyacyb7T9P3xuSVPSZj",
+    terminal_block: "7X8nD3iTYypFPp4techp9vJv6cV5T3iBDrzBjfmpEfwa",
+    kind: "epoch230-private-retained-99579782-window",
+    archive: "work/output/epoch-230-slots-99556008-99579782.jet",
+    cap: 80 << 30,
+    ..EPOCH230_99571829
+};
+
 // The producer is bounded at 14,400 seconds. Keep a small allowance for
 // watcher startup and the producer's terminal state settling.
 const CAPTURE_MS: i32 = 14_450_000;
@@ -989,7 +1021,7 @@ pub(super) fn monitor(scope: &Hourly, launch_sha: &str) -> Result<Value> {
             scope.exit_schema,
             if scope.unit == EPOCH212_91621382.unit {
                 18_050_000
-            } else if [EPOCH224_96804790.unit, EPOCH224_96804790_RETRY.unit, EPOCH224_96813270.unit, EPOCH230_99571829.unit].contains(&scope.unit) {
+            } else if [EPOCH224_96804790.unit, EPOCH224_96804790_RETRY.unit, EPOCH224_96813270.unit, EPOCH230_99571829.unit, EPOCH230_99579782.unit].contains(&scope.unit) {
                 21_650_000
             } else {
                 CAPTURE_MS
@@ -1143,7 +1175,7 @@ mod tests {
 
     #[test]
     fn hourly_manifests_exclude_warmup_and_bind_their_terminal() {
-        for scope in [&EPOCH212, &EPOCH212_91621382, &EPOCH224, &EPOCH230_99571829] {
+        for scope in [&EPOCH212, &EPOCH212_91621382, &EPOCH224, &EPOCH230_99571829, &EPOCH230_99579782] {
             check_extent(scope);
         }
     }
