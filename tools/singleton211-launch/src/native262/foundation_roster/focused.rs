@@ -4077,7 +4077,7 @@ impl Focused {
         Ok(source.sha256 == "734aa5ab2ac9e7ce41a2382c36135e018d46f8d53d96659e5c33d5501793e453"
             && receipt["profile"] == json!(self.profile())
             && receipt["source"] == profile["source_window"] && receipt["source"] == scope["source"]
-            && prepared["schema"] == "foundation-epoch230-99579782-retained-source-v1"
+            && prepared["schema"] == "foundation-epoch230-99579782-verified-predecessor-source-v1"
             && prepared["bootstrap_slot"] == self.first - 1
             && prepared["first_slot"] == self.first && prepared["last_slot"] == self.last
             && prepared["positions"] == 23_775 && prepared["expected_finalized_blocks"] == 22_200
