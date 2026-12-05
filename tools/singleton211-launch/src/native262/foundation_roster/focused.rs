@@ -1006,6 +1006,23 @@ pub(super) const ADJACENT_115069270: Focused = Focused {
 pub(super) const ADJACENT_115069270_EXCLUSIVE: &str = "16-23,80-87";
 pub(super) const ADJACENT_115069270_GUARD: u64 = 80;
 
+pub(super) const RETAINED_115075012: Focused = Focused {
+    unit: "horizon-qualify-checkpoint-continuation-266-window-115075012-retained-v1.service",
+    guard: "horizon-266-window-115075012-retained-protective-v1",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115075012-retained-v1",
+    cpus: "40-47",
+    last: 115_075_012,
+    state: "/var/lib/jetstreamer/horizon266-window-115063170-115075012-retained-runtime-v1",
+    preflight_schema: "foundation-epoch266-retained-115075012-preflight-v1",
+    preflight_sha: "77cc0c710b36225dcb16c7703a22cfde00a31342cf019b4be4ac9070c344347d",
+    profile_sha: "823fb9e71f01f274611910d553f3d4cb9a8bd3610f8b1ca93f86ace4b2954c56",
+    ..ADJACENT_115069270
+};
+pub(super) const RETAINED_115075012_PLACEMENT: &str = "14-15,40-47";
+pub(super) const RETAINED_115075012_EXCLUSIVE: &str = "14-15,40-47,78-79,104-111";
+pub(super) const RETAINED_115075012_GUARD: u64 = 14;
+
+
 pub(super) const NEXT_HOURLY_266_EXCLUSIVE: &str = "32-39,96-103";
 const NEXT_HOURLY_266_CUSTODY: (&str, &str) = (
     "/var/lib/jetstreamer/horizon266-window-114949778-114955253-static-inputs-v1/custody.json",
@@ -1293,6 +1310,7 @@ pub(super) const SCOPES: &[&Focused] = &[
     &EXTENSION_115057217,
     &EXTENSION_115063169,
     &ADJACENT_115069270,
+    &RETAINED_115075012,
     &LOADER_296,
     &TRACE_296,
     &FEATURE_296,
@@ -2312,6 +2330,11 @@ pub(super) fn window_266_drained(
             "/var/lib/jetstreamer/horizon266-window-115069270-adjacent-terminal-v1/evidence/terminal-evidence.json",
             "9mTEB3aJ8iY92cyEHXHBBBza5dzRPAM2wz133aSZqA2L",
         ),
+        unit if unit == RETAINED_115075012.unit => (
+            None,
+            "/var/lib/jetstreamer/horizon266-window-115075012-retained-terminal-v1/evidence/terminal-evidence.json",
+            "33HtF4Qcx1mXxxYHJAknoeCcZhnS4qVjLTcav7opedde",
+        ),
         unit if unit == EXTENSION_115063169.unit => (
             None,
             "/var/lib/jetstreamer/horizon266-window-115063169-extension-terminal-v1/evidence/terminal-evidence.json",
@@ -2664,7 +2687,11 @@ impl Focused {
     }
 
     pub(super) fn is_sibling_guard_window_266(&self) -> bool {
-        [NEXT_HOURLY_266.unit, WINDOW_114961313.unit, WINDOW_114966869.unit, WINDOW_114971743.unit, WINDOW_114977106.unit, WINDOW_114982600.unit, WINDOW_114988960.unit, WINDOW_114995346.unit].contains(&self.unit) || self.uses_retained_bootstrap_266() || self.unit == ADJACENT_115069270.unit
+        [NEXT_HOURLY_266.unit, WINDOW_114961313.unit, WINDOW_114966869.unit, WINDOW_114971743.unit, WINDOW_114977106.unit, WINDOW_114982600.unit, WINDOW_114988960.unit, WINDOW_114995346.unit].contains(&self.unit) || self.uses_retained_bootstrap_266() || self.uses_115063169_custody()
+    }
+
+    fn uses_115063169_custody(&self) -> bool {
+        [ADJACENT_115069270.unit, RETAINED_115075012.unit].contains(&self.unit)
     }
 
     pub(super) fn uses_retained_bootstrap_266(&self) -> bool {
@@ -2746,7 +2773,7 @@ impl Focused {
 
     pub(super) fn window_266_custody(&self) -> Result<Bound> {
         ensure!(self.is_window_266(), "foreign epoch 266 checkpoint window");
-        let adjacent = self.unit == ADJACENT_115069270.unit;
+        let adjacent = self.uses_115063169_custody();
         let ((path, digest), schema, remote) = if adjacent {
             (
                 ("/var/lib/jetstreamer/horizon266-window-115063170-115069270-static-inputs-v1/bootstrap-custody.json", "b6fb8b6223e90bf498a8d00574a4ee551459ef79edfa4a613995642f5803ed11"),
@@ -2860,10 +2887,20 @@ impl Focused {
                 let source = window266_next::adjacent_115069270_source();
                 let packet = source.sealed()?;
                 ensure!(
-                    profile["node_plan_inputs"]["source_window"] == json!(source)
+                    (self.unit == RETAINED_115075012.unit
+                        || profile["node_plan_inputs"]["source_window"] == json!(source))
                         && packet["bootstrap_custody"] == json!(reference),
                     "epoch 266 adjacent profile lost its pinned custody"
                 );
+                if self.unit == RETAINED_115075012.unit {
+                    let retained = window266_next::retained_115075012_source();
+                    let retained_packet = retained.sealed()?;
+                    ensure!(
+                        profile["node_plan_inputs"]["source_window"] == json!(retained)
+                            && retained_packet["bootstrap_custody"]["sha256"] == reference.sha256,
+                        "epoch 266 retained profile lost its pinned custody"
+                    );
+                }
                 packet["source_preparation"]["sha256"].clone()
             } else if self.unit == EXTENSION_115008107.unit {
                 let (extension, previous) = window266_next::extension_source()?;
@@ -3297,7 +3334,9 @@ impl Focused {
                 );
             }
             if self.is_sibling_guard_window_266() {
-                let guard_cpu = if self.unit == ADJACENT_115069270.unit {
+                let guard_cpu = if self.unit == RETAINED_115075012.unit {
+                    RETAINED_115075012_GUARD
+                } else if self.unit == ADJACENT_115069270.unit {
                     ADJACENT_115069270_GUARD
                 } else if self.uses_retained_bootstrap_266() {
                     window266_next::GUARD_CPU
@@ -3318,7 +3357,7 @@ impl Focused {
                 && guard["validated"] == true
                 && guard["unit"] == self.unit
                 && guard["plan_sha256"] == profile["static_guard_plan"]["sha256"]
-                && if self.unit == ADJACENT_115069270.unit {
+                && if self.uses_115063169_custody() {
                     let booked = binding(&mount["admission"])?.sealed()?;
                     let token = binding(&receipt["prestart_token_probe"])?.sealed()?;
                     booked["profile"] == json!(profile_ref)
@@ -3337,8 +3376,13 @@ impl Focused {
                 && build["exact_entrypoint_reached_plan_loader"] == true
                 && build["artifacts"].as_array().and_then(|items| items.last())
                     .is_some_and(|artifact| artifact["sha256"] == profile["node"]["sha256"])
-                && if self.unit == ADJACENT_115069270.unit {
-                    seal["schema"] == "foundation-epoch266-adjacent-node-seal-v1"
+                && if self.uses_115063169_custody() {
+                    let schema = if self.unit == RETAINED_115075012.unit {
+                        "foundation-epoch266-115075012-retained-node-seal-v1"
+                    } else {
+                        "foundation-epoch266-adjacent-node-seal-v1"
+                    };
+                    seal["schema"] == schema
                         && seal["node"] == profile["node"]
                         && seal["build"] == receipt["node_build"]
                         && seal["source_window"] == profile["node_plan_inputs"]["source_window"]

@@ -1221,6 +1221,42 @@ pub(super) fn adjacent_115069270_predecessor(n: &mut Native) -> Result<Bound> {
     Ok(drain)
 }
 
+pub(super) fn retained_115075012_source() -> Bound {
+    Bound::new(
+        "/var/lib/jetstreamer/horizon266-115075012-retained-overlap-source-v1/source-window.json",
+        "4f560f676b1fb61ce4245dad260ecb59e3bd0f790b67b21a72b7085685531dfb",
+    )
+}
+
+pub(super) fn retained_115075012_predecessor(n: &mut Native) -> Result<Bound> {
+    let drain = focused::window_266_drained(n, &focused::ADJACENT_115069270, None)?
+        .context("missing verified epoch 266 overlap checkpoint")?;
+    let terminal_ref = binding(&drain.sealed()?["native_terminal"])?;
+    let terminal = terminal_ref.sealed()?;
+    let source = retained_115075012_source().sealed()?;
+    let verification_ref = binding(&source["previous_verification"])?;
+    let verification = verification_ref.sealed()?;
+    ensure!(
+        source["schema"] == "foundation-epoch266-115075012-retained-overlap-source-v1"
+            && source["epoch"] == 266 && source["bootstrap_slot"] == EXTENSION_115063169_LAST
+            && source["first_slot"] == EXTENSION_115063169_LAST + 1
+            && source["last_slot"] == 115_075_012 && source["positions"] == 11_843
+            && source["original_epoch_root_still_required"] == true
+            && source["previous_terminal"] == json!(drain)
+            && source["previous_native_terminal"] == json!(terminal_ref)
+            && source["full_intermediate_checkpoint"] == terminal["terminal_checkpoint"]
+            && source["previous_archive"] == terminal["archive"]
+            && source["overlap_positions"] == terminal["slot_count"]
+            && verification["native_terminal"] == json!(terminal_ref)
+            && verification["archive"] == terminal["archive"]
+            && verification["positions"] == 6_101 && verification["poh_blocks"] == 5_200
+            && verification["last_slot"] == 115_069_270
+            && verification["publication_authorized"] == false,
+        "epoch 266 retained replay lost its independently verified overlap"
+    );
+    Ok(drain)
+}
+
 pub(super) fn extension_115063169_source() -> Bound {
     Bound::new(
         "/var/lib/jetstreamer/horizon266-window-114988961-115063169-static-inputs-v1/source-window.json",
