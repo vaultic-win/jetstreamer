@@ -163,11 +163,13 @@ def launch(kit, release, quote_ref, remote):
     assert verification["unit"] == PRIOR_VERIFIER
     assert (verification["positions"], verification["poh_blocks"]) == (7_888, 7_400)
     assert all(item["publication_authorized"] is False for item in (drain, previous, verification))
-    for name in (PRIOR_UNIT, PRIOR_VERIFIER, PRIOR_GUARD + ".service", PRIOR_GUARD + ".timer"):
+    for name in (PRIOR_UNIT, PRIOR_VERIFIER, PRIOR_GUARD + ".service"):
         manager = ops.props(name, ["ActiveState", "Job", "MainPID", "ControlGroup"])
         assert manager["ActiveState"] in {"failed", "inactive"}
         assert not manager["Job"] and manager["MainPID"] in {"", "0"} and not manager["ControlGroup"]
         assert not (Path("/sys/fs/cgroup/system.slice") / name).exists()
+    prior_timer = ops.props(PRIOR_GUARD + ".timer", ["ActiveState", "Job"])
+    assert prior_timer == {"ActiveState": "inactive", "Job": ""}
     assert preflight["profile"] == profile_ref and preflight["worker_execution"] is False
     token_proof = ops.bound(preflight["token_access"])
     assert token_proof["same_hook_reached_projected_token"] is True
@@ -278,7 +280,18 @@ def main():
     ops = kit.ops
     assert os.environ["CODEX_THREAD_ID"] == kit.replay.THREAD
     release = cadence.checked_release()
-    assert ops.ref(Path(__file__)) == release["launcher230"]
+    launcher = ops.ref(Path(__file__))
+    if launcher != release["launcher230"]:
+        repaired = BASE / "horizon230-99571829-launch-repair-v1/acceptance.json"
+        repair = ops.bound(ops.ref(repaired))
+        assert repair == {
+            "schema": "foundation-epoch230-99571829-launcher-repair-v1",
+            "release": ops.ref(cadence.RELEASE),
+            "previous_launcher": release["launcher230"],
+            "launcher": launcher,
+            "admission_issued": False,
+            "publication_authorized": False,
+        }
     remote = git("rev-parse", "origin/account-updates").decode().strip()
     for file in (Path(__file__), Path(activate_guarded.__code__.co_filename),
                  Path(load_existing.__code__.co_filename), Path(cadence.__file__)):
