@@ -863,6 +863,7 @@ const RETAINED_99911642_231: Hourly231 = Hourly231 {
         None => "",
     },
     last_slot: 99_911_642,
+    cap: 16 << 30,
     ..RETAINED_99888826_RETRY_231
 };
 
@@ -2008,6 +2009,13 @@ pub(super) fn check_live(claim: &DiagnosticClaim, current: &Value) -> Result<()>
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn retained_231_checkpoint_99911642_requires_its_16_gib_guard_scope() {
+        let scope = hourly231_scope(RETAINED_99911642_231.unit).unwrap();
+        assert_eq!(scope.cap, 16 << 30);
+        assert_eq!(RETAINED_99888826_RETRY_231.cap, 12 << 30);
+    }
 
     #[test]
     fn only_the_registered_scope_can_claim_a_focused_invocation() {
