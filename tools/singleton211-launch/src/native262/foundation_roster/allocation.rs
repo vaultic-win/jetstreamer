@@ -124,6 +124,8 @@ fn growing_archive(root: &Path, directory: &Path, name: &OsStr) -> bool {
                 && name == OsStr::new("epoch-227-through-98178132.jet"))
             || (root == Path::new(checkpoint227::CHECKPOINT_98186081.run_root)
                 && name == OsStr::new("epoch-227-through-98186081.jet"))
+            || (root == Path::new(focused::HOURLY_224_96821478.root)
+                && name == OsStr::new("epoch-224-through-96821478.jet"))
             || (root == Path::new(FOLLOWING_231.root)
                 && name == OsStr::new("epoch-231-slots-99803090-99826585.jet"))
             || (root == Path::new(HOURLY_99834333_231.root)
@@ -427,7 +429,7 @@ pub(super) fn measure(n: &Native, guards: &BTreeMap<u64, Value>, device: u64) ->
 mod tests {
     use super::{
         EXTENSION_115057217, EXTRACT_226_ROOT, FOLLOWING_231, HOURLY_99834333_231, HOURLY_99841973_231, assembly226, capitalization271,
-        checkpoint227, common_ranges, growing_archive,
+        checkpoint227, common_ranges, focused, growing_archive,
     };
     use std::{ffi::OsStr, path::Path};
 
@@ -451,6 +453,7 @@ mod tests {
             (checkpoint227::CHECKPOINT_98170549.run_root, "epoch-227-through-98170549.jet"),
             (checkpoint227::CHECKPOINT_98178132.run_root, "epoch-227-through-98178132.jet"),
             (checkpoint227::CHECKPOINT_98186081.run_root, "epoch-227-through-98186081.jet"),
+            (focused::HOURLY_224_96821478.root, "epoch-224-through-96821478.jet"),
             (FOLLOWING_231.root, "epoch-231-slots-99803090-99826585.jet"),
             (HOURLY_99834333_231.root, "epoch-231-slots-99803090-99834333.jet"),
             (HOURLY_99841973_231.root, "epoch-231-slots-99803090-99841973.jet"),
