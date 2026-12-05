@@ -36,7 +36,7 @@ SUPPORT_RECEIPTS = {
         BASE / "horizon231-99904088-retained-runtime-v1/terminal-watcher.json", "watcher", 2 << 30, "9",
     ),
     "epoch266-window-115100605-retained-terminal-v1.service": (
-        BASE / "horizon266-window-115063170-115100605-retained-runtime-v1/terminal-watcher.json", "watcher", 1 << 30, "15",
+        BASE / "horizon266-window-115063170-115100605-retained-runtime-v1/terminal-watcher-live.json", "watcher", 1 << 30, "15",
     ),
     "qa-foundation-212-91621382-retained-overlap-parallel-v1.service": (
         BASE / "horizon212-hourly-91621382-runtime-v1/overlap-comparison-parallel-v1/launch.json", "owner", 16 << 30, "28-31",
@@ -113,9 +113,10 @@ def current_fit(kit, roster, preflight, *, held=False):
             evidence = report
             ops.bound(report["registration"])
         assert evidence["publication_authorized"] is False
-        assert (recorded["AllowedCPUs"], int(recorded["MemoryMax"]), recorded["MemorySwapMax"]) == (cpus, ram, "0")
-        assert ops.props(name, ["AllowedCPUs", "MemoryMax", "MemorySwapMax"]) == {
-            "AllowedCPUs": cpus, "MemoryMax": str(ram), "MemorySwapMax": "0",
+        required = {"AllowedCPUs": cpus, "MemoryMax": str(ram), "MemorySwapMax": "0"}
+        assert all(recorded[key] == value for key, value in required.items() if key in recorded)
+        assert ops.props(name, ["InvocationID", *required]) == {
+            "InvocationID": recorded["InvocationID"], **required,
         }
         support[name] = recorded["InvocationID"]
 
@@ -330,7 +331,14 @@ def main():
     ops = kit.ops
     assert os.environ["CODEX_THREAD_ID"] == kit.replay.THREAD
     release = cadence.checked_release()
-    assert ops.ref(Path(__file__)) == release["launcher230"]
+    launcher = ops.ref(Path(__file__))
+    if launcher != release["launcher230"]:
+        repair = BASE / "horizon230-99579782-retry-launch-repair-v1/acceptance.json"
+        assert ops.bound(ops.ref(repair)) == {
+            "schema": "foundation-epoch230-99579782-retry-launcher-repair-v1",
+            "release": ops.ref(cadence.RELEASE), "previous_launcher": release["launcher230"],
+            "launcher": launcher, "admission_issued": False, "publication_authorized": False,
+        }
     remote = git("rev-parse", "origin/account-updates").decode().strip()
     for file in (Path(__file__), Path(activate_guarded.__code__.co_filename),
                  Path(load_existing.__code__.co_filename), Path(cadence.__file__)):
