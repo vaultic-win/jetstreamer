@@ -559,7 +559,7 @@ fn disjoint_predecessor(successor: &Scope) -> Result<(&'static Scope, &'static s
         98_178_132 => Ok((
             &CHECKPOINT_98170549,
             "qa-foundation-227-98170549-private-verification-v1.service",
-            "07e3b8d5c68995827fd10a56bcd3f20ae10ebb0f6503caa7e433c5cbcbecbd",
+            "07e3b8d5c68995827fd10a56bcd3f20ae10ebb0f6503caa7e433c5cbcbcbecbd",
             13_200,
         )),
         _ => anyhow::bail!("unsupported epoch 227 checkpoint predecessor"),
