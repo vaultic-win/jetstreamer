@@ -750,12 +750,22 @@ fn compare_epoch212_retained(
     schema: &str,
 ) -> Result<Value> {
     require_root()?;
-    let (original, old_manifest, prior, old) = capture_hourly_overlap(
-        predecessor, predecessor, EPOCH212_ARCHIVE_ANCHOR, prior_sha.0, prior_sha.1,
-    )?;
-    let (candidate, new_manifest, successor, next) = capture_hourly_overlap(
-        successor_scope, predecessor, EPOCH212_ARCHIVE_ANCHOR, current_sha.0, current_sha.1,
-    )?;
+    let (original, candidate) = std::thread::scope(|scope| -> Result<_> {
+        let prior = scope.spawn(|| {
+            capture_hourly_overlap(
+                predecessor, predecessor, EPOCH212_ARCHIVE_ANCHOR, prior_sha.0, prior_sha.1,
+            )
+        });
+        let current = capture_hourly_overlap(
+            successor_scope, predecessor, EPOCH212_ARCHIVE_ANCHOR, current_sha.0, current_sha.1,
+        );
+        let prior = prior
+            .join()
+            .map_err(|_| anyhow::anyhow!("epoch 212 predecessor reader panicked"))??;
+        Ok((prior, current?))
+    })?;
+    let (original, old_manifest, prior, old) = original;
+    let (candidate, new_manifest, successor, next) = candidate;
     ensure!(
         old_manifest.bootstrap == new_manifest.bootstrap
             && original.versions.first_raw == candidate.versions.first_raw
