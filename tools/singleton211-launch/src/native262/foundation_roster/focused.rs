@@ -3781,7 +3781,11 @@ impl Focused {
         let custody = binding(&receipt["bootstrap_custody"])?.sealed()?;
         let placement = binding(&receipt["cpu_trial"])?.sealed()?;
         let ram = binding(&receipt["ram_trial"])?.sealed()?;
-        for key in ["node", "worker", "guard"] {
+        let node = Bound::new(text(&profile["node"], "path")?, text(&profile["node"], "sha256")?);
+        node.artifact()?;
+        ensure!(fs::metadata(&node.path)?.len() == num(&profile["node"], "bytes")?,
+            "epoch 230 retained node length changed");
+        for key in ["worker", "guard"] {
             binding(&profile[key])?.artifact()?;
         }
         let checkpoint_names = binding(&profile["epoch_hashes"])?;
