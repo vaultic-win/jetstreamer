@@ -21,6 +21,13 @@ pub(crate) struct AccountHistoryScope {
     domain: &'static [u8],
 }
 
+pub(crate) const EPOCH_212: AccountHistoryScope = AccountHistoryScope {
+    slot: 91_584_001,
+    anchor_write_version: Some(91_887_111_410),
+    writes: 147_916,
+    domain: b"jetstreamer-epoch212-per-account-boundary-v1",
+};
+
 pub(crate) const EPOCH_266: AccountHistoryScope = AccountHistoryScope {
     slot: SLOT,
     anchor_write_version: None,

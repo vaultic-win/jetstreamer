@@ -723,6 +723,7 @@ pub(in crate::terminal) fn compare_epoch212_overlap(terminal_sha: &str, verifica
         (EPOCH212_PREDECESSOR, EPOCH212_PREDECESSOR_VERIFICATION),
         (terminal_sha, verification_sha),
         "foundation-epoch212-91600651-private-overlap-v1",
+        None,
     )
 }
 
@@ -739,6 +740,29 @@ pub(in crate::terminal) fn compare_epoch212_91614338_overlap(
         ),
         (terminal_sha, verification_sha),
         "foundation-epoch212-91614338-private-overlap-v1",
+        None,
+    )
+}
+
+pub(in crate::terminal) fn qualify_epoch212_91614338_boundary(
+    terminal_sha: &str,
+    verification_sha: &str,
+    mismatch_sha: &str,
+) -> Result<Value> {
+    let strict_mismatch = Reference::new(
+        Path::new(EPOCH212_91614338.state).join("overlap-comparison-parallel-v1/mismatch.json"),
+        mismatch_sha,
+    );
+    compare_epoch212_retained(
+        &EPOCH212_91607497,
+        &EPOCH212_91614338,
+        (
+            "745c564024f4f84a34a8019094c609302a407aa9684bf755cd8f70818f7c6390",
+            "132ff69809a554e3062cb8fb15122e43244832ffe572febe718d206247a94eac",
+        ),
+        (terminal_sha, verification_sha),
+        "foundation-epoch212-91614338-private-boundary-witness-v1",
+        Some(strict_mismatch),
     )
 }
 
@@ -748,16 +772,45 @@ fn compare_epoch212_retained(
     prior_sha: (&str, &str),
     current_sha: (&str, &str),
     schema: &str,
+    strict_mismatch: Option<Reference>,
 ) -> Result<Value> {
     require_root()?;
+    let history = strict_mismatch.as_ref().map(|_| crate::boundary::EPOCH_212);
+    if let (Some(reference), Some(history)) = (&strict_mismatch, history) {
+        let mismatch = reference.read()?;
+        let expected_prior = Reference::new(
+            Path::new(predecessor.state).join("terminal.json"), prior_sha.0,
+        );
+        let expected_terminal = Reference::new(
+            Path::new(successor_scope.state).join("terminal.json"), current_sha.0,
+        );
+        let expected_poh = Reference::new(
+            Path::new(successor_scope.state).join("verification-run-v1/completion.json"), current_sha.1,
+        );
+        ensure!(
+            mismatch["schema"] == "foundation-epoch212-retained-prefix-semantic-mismatch-v1"
+                && mismatch["first_mismatch_slot"] == history.slot
+                && mismatch["overlap_accepted"] == false
+                && mismatch["publication_authorized"] == false
+                && mismatch["predecessor_terminal"] == json!(expected_prior)
+                && mismatch["predecessor_full_poh"]["sha256"] == prior_sha.1
+                && mismatch["terminal"] == json!(expected_terminal)
+                && mismatch["successor_full_poh"] == json!(expected_poh)
+                && mismatch["manager"]["Result"] == "exit-code"
+                && mismatch["manager"]["ExecMainStatus"] == "1"
+                && mismatch["manager"]["ControlGroup"] == ""
+                && mismatch["manager"]["MainPID"] == "0",
+            "epoch 212 account history witness requires the exact drained strict mismatch"
+        );
+    }
     let (original, candidate) = std::thread::scope(|scope| -> Result<_> {
         let prior = scope.spawn(|| {
-            capture_hourly_overlap(
-                predecessor, predecessor, EPOCH212_ARCHIVE_ANCHOR, prior_sha.0, prior_sha.1,
+            capture_hourly_overlap_with_history(
+                predecessor, predecessor, EPOCH212_ARCHIVE_ANCHOR, prior_sha.0, prior_sha.1, history,
             )
         });
-        let current = capture_hourly_overlap(
-            successor_scope, predecessor, EPOCH212_ARCHIVE_ANCHOR, current_sha.0, current_sha.1,
+        let current = capture_hourly_overlap_with_history(
+            successor_scope, predecessor, EPOCH212_ARCHIVE_ANCHOR, current_sha.0, current_sha.1, history,
         );
         let prior = prior
             .join()
@@ -773,7 +826,7 @@ fn compare_epoch212_retained(
         "epoch 212 compared archives have different bootstrap or write-version boundaries"
     );
     let normalized = normalized::compare("epoch 212 retained prefix", &original, &candidate)?;
-    Ok(json!({
+    let mut result = json!({
         "schema": schema,
         "predecessor": prior, "successor": successor,
         "predecessor_archive": old["private_output"]["archive"],
@@ -783,7 +836,24 @@ fn compare_epoch212_retained(
         "positions": predecessor.last - predecessor.first_record + 1,
         "overlap_blockhash": predecessor.terminal_block,
         "normalized_sha256": sha256_hex_string(&normalized), "publication_authorized": false,
-    }))
+    });
+    if let (Some(history), Some(reference)) = (history, strict_mismatch) {
+        let digest = original.boundary_account_digest()
+            .context("epoch 212 retained archive has no complete boundary history")?;
+        ensure!(
+            candidate.boundary_account_digest() == Some(digest)
+                && original.versions.first_raw == history.anchor_write_version,
+            "epoch 212 boundary histories or raw write-version anchor differ"
+        );
+        result["strict_overlap_accepted"] = json!(false);
+        result["boundary_account_histories"] = json!({
+            "slot": history.slot,
+            "sha256": sha256_hex_string(&digest),
+            "strict_mismatch": reference,
+            "retained_order_preserved_for_assembly": true
+        });
+    }
+    Ok(result)
 }
 
 pub(in crate::terminal) fn compare_epoch224_overlap(

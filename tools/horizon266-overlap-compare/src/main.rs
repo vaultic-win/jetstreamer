@@ -513,6 +513,11 @@ fn main() -> Result<()> {
         [command, digest] if command == "monitor-hourly212-91621382-terminal" => {
             terminal::monitor_hourly212_91621382(digest)?
         }
+        [command, terminal_sha, verification_sha, mismatch_sha]
+            if command == "qualify-hourly212-91614338-boundary" =>
+        {
+            terminal::qualify_epoch212_91614338_boundary(terminal_sha, verification_sha, mismatch_sha)?
+        }
         [command, digest] if command == "monitor-hourly224-96779826-terminal" => {
             terminal::monitor_hourly224_96779826(digest)?
         }
