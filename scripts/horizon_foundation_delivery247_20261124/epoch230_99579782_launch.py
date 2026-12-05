@@ -102,12 +102,24 @@ def current_fit(kit, roster, preflight, *, held=False):
         assert report.get("unit", report[field].get("Id")) == name
         assert report["publication_authorized"] is False
         support[name] = report[field]["InvocationID"]
+
+    parent = "qa-foundation-231-99904088-retained-node-v1.service"
+    if parent in other:
+        path = BASE / "horizon231-99904088-retained-parent-preparation-v1/launch.json"
+        evidence = ops.ref(path)
+        assert evidence["sha256"] == "5c3dac3753fc4a4a1604bb91df25996acd54e035aa69b9ecdadeb9ea2f61c8e7"
+        owner = ops.bound(evidence)["owner"]
+        assert owner["ControlGroup"] == f"/system.slice/{parent}"
+        assert owner["AllowedCPUs"] == "56-59" and int(owner["MemoryMax"]) == 28 << 30
+        support[parent] = owner["InvocationID"]
     assert other <= support.keys() and roster["owners"].keys() <= live, other
     booked_support = {}
     for name in sorted(other):
         sys_state = ops.props(name, sample_fields)
         assert sys_state["InvocationID"] == support[name] and sys_state["MemorySwapMax"] == "0", name
         assert sys_state["AllowedCPUs"] and parse(sys_state["AllowedCPUs"]).isdisjoint(EXCLUSIVE), name
+        if name == parent:
+            assert sys_state["AllowedCPUs"] == "56-59" and int(sys_state["MemoryMax"]) == 28 << 30
         booked_support[name] = sys_state
     hard = fit["required_hard_memory_bytes"] + sum(int(s["MemoryMax"]) for s in booked_support.values())
     remaining += sum(max(0, int(s["MemoryMax"]) - int(s["MemoryCurrent"])) for s in booked_support.values())
@@ -117,7 +129,7 @@ def current_fit(kit, roster, preflight, *, held=False):
     mem = next(int(line.split()[1]) << 10 for line in Path("/proc/meminfo").read_text().splitlines()
                if line.startswith("MemAvailable:"))
     available = min(mem, fit["available_memory_bytes"])
-    extra_disk = (64 << 20) * len(booked_support)
+    extra_disk = sum((256 if name == parent else 64) << 20 for name in booked_support)
     assert disk >= fit["required_disk_bytes"] + extra_disk
     assert hard <= fit["host_total_memory_bytes"] and available >= remaining
     return {"support": booked_support, "available_disk_bytes": disk,
@@ -168,11 +180,14 @@ def launch(kit, release, quote_ref, remote):
     assert verification["verifier_invocation"] == verify_launch["owner"]["InvocationID"]
     assert all(item["publication_authorized"] is False for item in (source, prior, verification))
     recovery = ops.bound(ops.ref(PRIOR_STATE / "terminal-watcher-recovery-launch-v1.json"))
-    for name in (PRIOR_UNIT, PRIOR_VERIFIER, PRIOR_WATCHER, recovery["unit"], PRIOR_GUARD + ".service", PRIOR_GUARD + ".timer"):
+    for name in (PRIOR_UNIT, PRIOR_VERIFIER, PRIOR_WATCHER, recovery["unit"], PRIOR_GUARD + ".service"):
         manager = ops.props(name, ["ActiveState", "Job", "MainPID", "ControlGroup"])
         assert manager["ActiveState"] in {"failed", "inactive"}, (name, manager)
         assert not manager["Job"] and manager["MainPID"] in {"", "0"} and not manager["ControlGroup"]
         assert not (Path("/sys/fs/cgroup/system.slice") / name).exists()
+    assert ops.props(PRIOR_GUARD + ".timer", ["ActiveState", "Job"]) == {
+        "ActiveState": "inactive", "Job": "",
+    }
     assert preflight["profile"] == profile_ref and preflight["worker_execution"] is False
     token_proof = ops.bound(preflight["token_access"])
     assert token_proof["same_hook_reached_projected_token"] is True
@@ -284,7 +299,17 @@ def main():
     ops = kit.ops
     assert os.environ["CODEX_THREAD_ID"] == kit.replay.THREAD
     release = cadence.checked_release()
-    assert ops.ref(Path(__file__)) == release["launcher230"]
+    launcher = ops.ref(Path(__file__))
+    if launcher != release["launcher230"]:
+        repair = BASE / "horizon230-99579782-launch-repair-v1/acceptance.json"
+        assert ops.bound(ops.ref(repair)) == {
+            "schema": "foundation-epoch230-99579782-launcher-repair-v1",
+            "release": ops.ref(cadence.RELEASE),
+            "previous_launcher": release["launcher230"],
+            "launcher": launcher,
+            "admission_issued": False,
+            "publication_authorized": False,
+        }
     remote = git("rev-parse", "origin/account-updates").decode().strip()
     for file in (Path(__file__), Path(activate_guarded.__code__.co_filename),
                  Path(load_existing.__code__.co_filename), Path(cadence.__file__)):
