@@ -53,7 +53,7 @@ const PREDECESSOR_FIRST: u64 = if super::BOOTSTRAP_98155903 {
 pub(super) fn predecessor_checkpoint() -> Result<SegmentCheckpointSummary, String> {
     let evidence = Evidence {
         path: PathBuf::from(PREDECESSOR_MANIFEST),
-        sha256: if super::RETAINED_98170549 || super::RETAINED_98178132 {
+        sha256: if super::RETAINED_98170549 || super::RETAINED_98178132 || super::RETAINED_98186081 {
             "d5a41c613af0d48b5651bb56c18dcdb3bd74e989ad891da12a5aef33051d1795".into()
         } else {
             env::var("JETSTREAMER_EPOCH227_ADJACENT_PREDECESSOR_SHA256")
@@ -77,14 +77,19 @@ pub(super) fn predecessor_checkpoint() -> Result<SegmentCheckpointSummary, Strin
     Ok(manifest.terminal)
 }
 
-#[cfg(any(feature = "epoch227-v1-6-25-retained-98170549", feature = "epoch227-v1-6-25-retained-98178132"))]
+#[cfg(any(feature = "epoch227-v1-6-25-retained-98170549", feature = "epoch227-v1-6-25-retained-98178132", feature = "epoch227-v1-6-25-retained-98186081"))]
 pub(super) fn overlap_checkpoint() -> Result<SegmentCheckpointSummary, String> {
     #[derive(serde::Deserialize)]
     struct RetainedWindow {
         overlap_checkpoint: SegmentCheckpointSummary,
     }
 
-    let (path, digest) = if super::RETAINED_98178132 {
+    let (path, digest) = if super::RETAINED_98186081 {
+        (
+            "/var/lib/jetstreamer/horizon227-checkpoint-98186081-runtime-inputs-v1/source-window.json",
+            "7d8cc8419d137c6b46957e7275e451c70d2eafbb70508d7fb3a820f58ac229e3",
+        )
+    } else if super::RETAINED_98178132 {
         (
             "/var/lib/jetstreamer/horizon227-checkpoint-98178132-runtime-inputs-v1/source-window.json",
             "913c65b6e93af635845f82bb822de6d27b576919c8e7ef117bb438b52b6a6213",
