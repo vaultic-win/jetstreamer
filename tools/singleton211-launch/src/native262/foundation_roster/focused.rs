@@ -1980,14 +1980,17 @@ fn verify_epoch212_91621382_predecessor(receipt: &Value, profile: &Value) -> Res
     ensure!(
         prior.path == previous.join("terminal.json")
             && poh.path == previous.join("verification-run-v1/completion.json")
-            && comparison.path == previous.join("overlap-comparison-v1/completion.json")
+            && comparison.path == previous.join("overlap-boundary-parallel-v1/completion.json")
             && source_ref.path == current.join("successor-source.json"),
         "foreign epoch 212 predecessor or successor proof"
     );
     let terminal = prior.sealed()?;
     let independent = poh.sealed()?;
     let closed = comparison.sealed()?;
-    let result = binding(&closed["result"])?.sealed()?;
+    let result_ref = binding(&closed["result"])?;
+    let result = result_ref.sealed()?;
+    let mismatch = binding(&closed["strict_mismatch"])?;
+    let history = &result["boundary_account_histories"];
     let source = source_ref.sealed()?;
     let token = binding(&receipt["token_access"])?.sealed()?;
     let inert = binding(&receipt["inert_startup"])?.sealed()?;
@@ -2015,11 +2018,26 @@ fn verify_epoch212_91621382_predecessor(receipt: &Value, profile: &Value) -> Res
         && independent["full_poh_verified"] == true
         && independent["positions"] == 30_339 && independent["blocks"] == 26_074
         && independent["publication_authorized"] == false
-        && closed["schema"] == "foundation-epoch212-91614338-retained-overlap-completion-v1"
-        && closed["strict_overlap_accepted"] == true
+        && closed["schema"] == "foundation-epoch212-91614338-retained-boundary-witness-completion-v1"
+        && closed["cross_account_boundary_witness_passed"] == true
+        && closed["strict_overlap_accepted"] == false
+        && closed["unit"] == "qa-foundation-212-91614338-boundary-witness-v1.service"
+        && closed["invocation_id"] == "4b71373fe00641f2869ad47bd51f1463"
+        && closed["successor"] == json!(prior) && closed["successor_full_poh"] == json!(poh)
+        && result_ref.path == previous.join("overlap-boundary-parallel-v1/result.json")
+        && mismatch.path == previous.join("overlap-comparison-parallel-v1/mismatch.json")
+        && mismatch.sha256 == "c6e8011425e642e17f14e66870dff440bb4fb5a3cd788a6e6416f0ccaa8084f9"
+        && history["strict_mismatch"] == json!(mismatch)
+        && history["slot"] == 91_584_001
+        && history["sha256"] == "c8c3c49386ac9f968b98f149b2aafd7aeed30b931ea1ffed182f3c41a99d499a"
+        && history["retained_order_preserved_for_assembly"] == true
+        && result["normalized_sha256"] == "4f4b65f5fc5b48f53dc7cbeaafe8ce76d2f67ebf96e188a642423e20e6abe18a"
         && closed["manager"]["ActiveState"] == "inactive" && closed["manager"]["Result"] == "success"
-        && closed["manager"]["ControlGroup"] == "" && closed["publication_authorized"] == false
-        && result["schema"] == "foundation-epoch212-91614338-private-overlap-v1"
+        && closed["manager"]["ControlGroup"] == "" && closed["manager"]["MainPID"] == "0"
+        && closed["manager"]["ExecMainStatus"] == "0" && closed["publication_authorized"] == false
+        && result["schema"] == "foundation-epoch212-91614338-private-boundary-witness-v1"
+        && result["strict_overlap_accepted"] == false
+        && result["successor_invocation"] == terminal["invocation_id"]
         && result["successor"] == json!(prior) && result["successor_archive"] == independent["archive"]
         && result["positions"] == 23_498 && result["publication_authorized"] == false
         && token["same_hook_reached_projected_token"] == true && token["worker_execution"] == false

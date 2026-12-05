@@ -41,9 +41,12 @@ SUPPORT_RECEIPTS = {
     "epoch266-window-115087500-retained-terminal-v1.service": (
         BASE / "horizon266-window-115063170-115087500-retained-runtime-v1/terminal-watcher-live.json", "watcher",
     ),
+    "epoch266-window-115093827-retained-terminal-v1.service": (
+        BASE / "horizon266-window-115063170-115093827-retained-runtime-v1/terminal-watcher-live.json", "watcher",
+    ),
 }
-SUPPORT_CONTROLLER = "qa-227-checkpoint-98170549-controller-v1.service"
-SUPPORTED_CONTROLLER_INVOCATION = "68828836ea5c423e900be176dee4d947"
+SUPPORT_CONTROLLER = "qa-227-checkpoint-98178132-controller-v1.service"
+SUPPORTED_CONTROLLER_INVOCATION = "6bedce17e61546a29a516ef5edf4d937"
 
 
 def current_fit(kit, roster, preflight, *, held=False):
