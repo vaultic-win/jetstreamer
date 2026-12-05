@@ -12958,7 +12958,7 @@ async fn run_geyser_replay(
                     let initialization = called_program_demotion::bind_initialization(initialization)?;
                     #[cfg(feature = "epoch169-v1-5-8-bridge-73184041")]
                     let initialization = epoch169_bridge::bind_initialization(initialization)?;
-                    #[cfg(any(feature = "epoch227-v1-6-25-adjacent-98148166", feature = "epoch227-v1-6-25-adjacent-98155903", feature = "epoch227-v1-6-25-adjacent-98163407", feature = "epoch227-v1-6-25-retained-98170549", feature = "epoch227-v1-6-25-retained-98178132"))]
+                    #[cfg(any(feature = "epoch227-v1-6-25-adjacent-98148166", feature = "epoch227-v1-6-25-adjacent-98155903", feature = "epoch227-v1-6-25-adjacent-98163407", feature = "epoch227-v1-6-25-retained-98170549", feature = "epoch227-v1-6-25-retained-98178132", feature = "epoch227-v1-6-25-retained-98186081"))]
                     let initialization = epoch227_checkpoint::adjacent::bind_initialization(initialization)?;
                     let spawn = historical::WorkerSpawn {
                         executable,
