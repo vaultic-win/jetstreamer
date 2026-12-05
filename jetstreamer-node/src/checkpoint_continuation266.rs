@@ -604,10 +604,22 @@ const OVERLAP_115075012: WindowSpec = WindowSpec {
 };
 const OVERLAP_115075012_BLOCKHASH: &str = "8cQpPxyJty6Xtz9Wmf7r7vXW7uwWKXGGSyT33GkKhyGW";
 
+const OVERLAP_115080914: WindowSpec = WindowSpec {
+    bounds: QualificationPlan {
+        end_inclusive: 115_080_914,
+        ..OVERLAP_115075012.bounds
+    },
+    source_digest: "a0cdced06b5070a4948fd0bc082f1af0b92f3f954ded1b44e476301eeb2d91c4",
+    terminal_accounts: "DutJzuPYENNpPkk8eMXmhaniAq8pyTENs7X9d8cKDcLB",
+    ..OVERLAP_115075012
+};
+const OVERLAP_115080914_BLOCKHASH: &str = "76BMLSjfDTKrMEy4TYDLLMtfnGNjfxjoUv1p16vGHWKR";
+
 impl WindowSpec {
     fn uses_115063169_custody(&self) -> bool {
         self.source_digest == ADJACENT_115069270.source_digest
             || self.source_digest == OVERLAP_115075012.source_digest
+            || self.source_digest == OVERLAP_115080914.source_digest
     }
 
     fn custody_source_digest(&self) -> &'static str {
@@ -675,6 +687,10 @@ impl WindowSpec {
         );
         match self.source_digest {
             digest if digest == BRIDGE_115002263.source_digest => &[FIRST],
+            digest if digest == OVERLAP_115080914.source_digest => &[
+                (ADJACENT_115069270.bounds.end_inclusive, ADJACENT_115069270.terminal_accounts),
+                (OVERLAP_115075012.bounds.end_inclusive, OVERLAP_115075012.terminal_accounts),
+            ],
             digest if digest == OVERLAP_115075012.source_digest => &[(
                 ADJACENT_115069270.bounds.end_inclusive,
                 ADJACENT_115069270.terminal_accounts,
@@ -723,6 +739,7 @@ impl WindowSpec {
             digest if digest == EXTENSION_115063169.source_digest => EXTENSION_115063169_BLOCKHASH,
             digest if digest == ADJACENT_115069270.source_digest => ADJACENT_115069270_BLOCKHASH,
             digest if digest == OVERLAP_115075012.source_digest => OVERLAP_115075012_BLOCKHASH,
+            digest if digest == OVERLAP_115080914.source_digest => OVERLAP_115080914_BLOCKHASH,
             _ => return Ok(()),
         };
         require(
@@ -817,6 +834,7 @@ fn window_for(source_digest: &str) -> Result<&'static WindowSpec, String> {
         &EXTENSION_115063169,
         &ADJACENT_115069270,
         &OVERLAP_115075012,
+        &OVERLAP_115080914,
     ]
     .into_iter()
     .find(|spec| spec.source_digest == source_digest)
@@ -1738,6 +1756,24 @@ mod tests {
             spec.verify_finalized_blockhash(ADJACENT_115069270_BLOCKHASH)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn retained_266_115080914_requires_both_verified_intermediate_checkpoints() {
+        let spec = window_for(OVERLAP_115080914.source_digest).unwrap();
+        assert!(sha(spec.source_digest).is_ok());
+        assert!(spec.uses_115063169_custody());
+        assert_eq!(spec.custody.as_ref().unwrap().generation, "1641767226621553");
+        assert_eq!(spec.bounds.bootstrap_slot, 115_063_169);
+        assert_eq!(spec.bounds.output_slot_start, 115_063_170);
+        assert_eq!(spec.bounds.end_inclusive, 115_080_914);
+        assert_eq!(
+            spec.intermediate_accounts(),
+            &[(115_069_270, ADJACENT_115069270.terminal_accounts),
+              (115_075_012, OVERLAP_115075012.terminal_accounts)],
+        );
+        assert!(spec.verify_finalized_blockhash(OVERLAP_115080914_BLOCKHASH).is_ok());
+        assert!(spec.verify_finalized_blockhash(OVERLAP_115075012_BLOCKHASH).is_err());
     }
 
     #[test]
