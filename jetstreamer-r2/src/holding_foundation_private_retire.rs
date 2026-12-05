@@ -42,7 +42,7 @@ pub(super) fn require_no_scheduled_readers_for_archive266_apply(
     run: &Path,
     source: &Path,
 ) -> Result<()> {
-    const UNIT: &str = "foundation-266-115057217-retirement-apply-v3.service";
+    const UNIT: &str = "foundation-266-115057217-retirement-apply-v4.service";
     const PROPERTIES: &str =
         "--property=Id,ActiveState,MainPID,InvocationID,FragmentPath,ControlGroup";
     let invocation = std::env::var("INVOCATION_ID")?;
@@ -78,7 +78,11 @@ pub(super) fn require_no_scheduled_readers_for_archive266_apply(
     ensure!(
         locations.next().is_some_and(|line| {
             line.strip_prefix("ReadWritePaths=").is_some_and(|paths| {
-                paths.split_whitespace().any(|path| Path::new(path) == source_parent)
+                paths.split_whitespace().any(|path| {
+                    let path = path.strip_prefix('"').and_then(|quoted| quoted.strip_suffix('"'))
+                        .unwrap_or(path);
+                    Path::new(path) == source_parent
+                })
             })
         }) && locations.next().is_none(),
         "retirement unit has an unexpected archive reference outside its sandbox mount"
