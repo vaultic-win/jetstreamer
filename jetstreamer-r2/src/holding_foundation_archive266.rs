@@ -5,14 +5,16 @@ use horizon_singleton211_launch::native262::foundation_roster::holding266::{
     PREPARATION, ROOT, SCHEMA, SOURCE_BYTES as CLEAR_BYTES, SOURCE_PATH as SOURCE,
     SOURCE_SHA as CLEAR_SHA, TMPFS_BYTES as SCRATCH, UNIT, WINDOW_115034707,
     WINDOW_115034707_FIXTURE, WINDOW_115046201, WINDOW_115046201_FIXTURE,
-    WINDOW_115052244, WINDOW_115052244_FIXTURE,
+    WINDOW_115052244, WINDOW_115052244_FIXTURE, WINDOW_115057217, WINDOW_115057217_FIXTURE,
 };
 use std::os::unix::fs::DirBuilderExt;
 
 #[path = "holding_foundation_archive266_retire.rs"]
 mod retire;
 
-const CHECK: &str = if WINDOW_115052244 {
+const CHECK: &str = if WINDOW_115057217 {
+    "holding-foundation-266-115057217-check"
+} else if WINDOW_115052244 {
     "holding-foundation-266-115052244-check"
 } else if WINDOW_115034707 {
     "holding-foundation-266-115034707-check"
@@ -21,7 +23,9 @@ const CHECK: &str = if WINDOW_115052244 {
 } else {
     "holding-foundation-266-115040225-check"
 };
-const TMPFS: &str = if WINDOW_115052244 {
+const TMPFS: &str = if WINDOW_115057217 {
+    "/tmp/foundation-266-115057217-custody"
+} else if WINDOW_115052244 {
     "/tmp/foundation-266-115052244-custody"
 } else if WINDOW_115034707 {
     "/tmp/foundation-266-115034707-custody"
@@ -32,7 +36,9 @@ const TMPFS: &str = if WINDOW_115052244 {
 };
 const OVERHEAD: u64 = 32 << 20;
 const KEY_NAME: &str = "archive-custody.key";
-const FORMAT: &str = if WINDOW_115052244 {
+const FORMAT: &str = if WINDOW_115057217 {
+    "openpgp-aes256-epoch266-window-115057217"
+} else if WINDOW_115052244 {
     "openpgp-aes256-epoch266-window-115052244"
 } else if WINDOW_115034707 {
     "openpgp-aes256-epoch266-window-115034707"
@@ -41,7 +47,9 @@ const FORMAT: &str = if WINDOW_115052244 {
 } else {
     "openpgp-aes256-epoch266-window-115040225"
 };
-const PRODUCER: &str = if WINDOW_115052244 {
+const PRODUCER: &str = if WINDOW_115057217 {
+    "horizon-qualify-checkpoint-continuation-266-window-115057217-extension-v1.service"
+} else if WINDOW_115052244 {
     "horizon-qualify-checkpoint-continuation-266-window-115052244-extension-v1.service"
 } else if WINDOW_115034707 {
     "horizon-qualify-checkpoint-continuation-266-window-115034707-extension-v1.service"
@@ -50,7 +58,9 @@ const PRODUCER: &str = if WINDOW_115052244 {
 } else {
     "horizon-qualify-checkpoint-continuation-266-window-115040225-extension-v1.service"
 };
-const PRODUCER_ID: &str = if WINDOW_115052244 {
+const PRODUCER_ID: &str = if WINDOW_115057217 {
+    "052f051b7cec4deaa7faa595cf1c0cae"
+} else if WINDOW_115052244 {
     "9b996881bf5045e881860cecf909c5b9"
 } else if WINDOW_115034707 {
     "11175d0381fb42f5899bede3c1a3f77d"
@@ -59,7 +69,9 @@ const PRODUCER_ID: &str = if WINDOW_115052244 {
 } else {
     "1bea57bb91ee4756a0d32eb34f4d48c8"
 };
-const FIXTURE: &str = if WINDOW_115052244 {
+const FIXTURE: &str = if WINDOW_115057217 {
+    "/var/lib/jetstreamer/horizon266-115057217-openpgp-fixture-v1/qualification.json"
+} else if WINDOW_115052244 {
     "/var/lib/jetstreamer/horizon266-115052244-openpgp-fixture-v1/qualification.json"
 } else if WINDOW_115034707 {
     "/var/lib/jetstreamer/horizon266-115034707-openpgp-fixture-v1/qualification.json"
@@ -69,12 +81,13 @@ const FIXTURE: &str = if WINDOW_115052244 {
     "/var/lib/jetstreamer/horizon266-115040225-openpgp-fixture-v2/qualification.json"
 };
 const FIXTURE_SHA: &str = match (
+    WINDOW_115057217_FIXTURE,
     WINDOW_115052244_FIXTURE,
     WINDOW_115034707_FIXTURE,
     WINDOW_115046201_FIXTURE,
 ) {
-    (Some(sha), _, _) | (_, Some(sha), _) | (_, _, Some(sha)) => sha,
-    (None, None, None) => "2ba4e36a9f34705b813c44716d25aab24297b949fef613dd73b64099672ff436",
+    (Some(sha), _, _, _) | (_, Some(sha), _, _) | (_, _, Some(sha), _) | (_, _, _, Some(sha)) => sha,
+    (None, None, None, None) => "2ba4e36a9f34705b813c44716d25aab24297b949fef613dd73b64099672ff436",
 };
 
 #[derive(Deserialize)]

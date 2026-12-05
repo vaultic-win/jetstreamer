@@ -1,7 +1,9 @@
 use super::super::{retirement, runner};
 use super::*;
 
-const CHECK: &str = if WINDOW_115052244 {
+const CHECK: &str = if WINDOW_115057217 {
+    "holding-foundation-266-115057217-check-retire"
+} else if WINDOW_115052244 {
     "holding-foundation-266-115052244-check-retire"
 } else if WINDOW_115034707 {
     "holding-foundation-266-115034707-check-retire"
@@ -10,7 +12,9 @@ const CHECK: &str = if WINDOW_115052244 {
 } else {
     "holding-foundation-266-115040225-check-retire"
 };
-const APPLY: &str = if WINDOW_115052244 {
+const APPLY: &str = if WINDOW_115057217 {
+    "holding-foundation-266-115057217-retire"
+} else if WINDOW_115052244 {
     "holding-foundation-266-115052244-retire"
 } else if WINDOW_115034707 {
     "holding-foundation-266-115034707-retire"
@@ -19,7 +23,12 @@ const APPLY: &str = if WINDOW_115052244 {
 } else {
     "holding-foundation-266-115040225-retire"
 };
-const PARK_IID: &str = if WINDOW_115052244 {
+const PARK_IID: &str = if WINDOW_115057217 {
+    match option_env!("JETSTREAMER_EPOCH266_115057217_PARK_INVOCATION") {
+        Some(value) => value,
+        None => "",
+    }
+} else if WINDOW_115052244 {
     match option_env!("JETSTREAMER_EPOCH266_115052244_PARK_INVOCATION") {
         Some(value) => value,
         None => "",
@@ -37,7 +46,12 @@ const PARK_IID: &str = if WINDOW_115052244 {
 } else {
     "df12bd7241a946148ab9fa03d92f245c"
 };
-const LAUNCH_SHA: &str = if WINDOW_115052244 {
+const LAUNCH_SHA: &str = if WINDOW_115057217 {
+    match option_env!("JETSTREAMER_EPOCH266_115057217_PARK_LAUNCH_SHA256") {
+        Some(value) => value,
+        None => "",
+    }
+} else if WINDOW_115052244 {
     match option_env!("JETSTREAMER_EPOCH266_115052244_PARK_LAUNCH_SHA256") {
         Some(value) => value,
         None => "",
@@ -55,7 +69,12 @@ const LAUNCH_SHA: &str = if WINDOW_115052244 {
 } else {
     "56049399ee6502338856a395ecdd229ee40d63c3b50d8a61d596383fa3fdb30c"
 };
-const KEY_PROOF_SHA: &str = if WINDOW_115052244 {
+const KEY_PROOF_SHA: &str = if WINDOW_115057217 {
+    match option_env!("JETSTREAMER_EPOCH266_115057217_PARK_KEY_PROOF_SHA256") {
+        Some(value) => value,
+        None => "",
+    }
+} else if WINDOW_115052244 {
     match option_env!("JETSTREAMER_EPOCH266_115052244_PARK_KEY_PROOF_SHA256") {
         Some(value) => value,
         None => "",
@@ -198,7 +217,9 @@ fn retained_replacement(candidate: &Value) -> Result<Value> {
         .context("missing epoch 266 successor overlap chain")?;
     let mut archive = candidate["archive"].clone();
     let mut drain = candidate["closed_terminal"].clone();
-    let expected_last_slots: &[u64] = if WINDOW_115052244 {
+    let expected_last_slots: &[u64] = if WINDOW_115057217 {
+        &[115_057_217]
+    } else if WINDOW_115052244 {
         &[115_052_244]
     } else {
         &[115_034_707, 115_040_225, 115_046_201]
@@ -240,7 +261,7 @@ fn retained_replacement(candidate: &Value) -> Result<Value> {
 fn verify_replacement(candidate: &Value) -> Result<()> {
     let comparison: Bound = serde_json::from_value(candidate["comparison_result"].clone())?;
     let comparison = saved(&comparison)?;
-    let archive = if WINDOW_115034707 || WINDOW_115052244 {
+    let archive = if WINDOW_115034707 || WINDOW_115052244 || WINDOW_115057217 {
         retained_replacement(candidate)?
     } else {
         comparison["current_archive"].clone()
@@ -250,7 +271,12 @@ fn verify_replacement(candidate: &Value) -> Result<()> {
             .as_str()
             .context("missing replacement archive")?,
     );
-    let expected = if WINDOW_115052244 {
+    let expected = if WINDOW_115057217 {
+        concat!(
+            "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115063169-extension-v1/",
+            "output/epoch-266-slots-114988961-115063169.jet"
+        )
+    } else if WINDOW_115052244 {
         concat!(
             "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115057217-extension-v1/",
             "output/epoch-266-slots-114988961-115057217.jet"
