@@ -7,18 +7,18 @@ import sys
 
 BASE = Path("/var/lib/jetstreamer")
 CONTROL = BASE / "horizon-seven-publication-controller-v222"
-RELEASE = BASE / "horizon266-window-115100605-retained-fleet-v1/acceptance.json"
+RELEASE = BASE / "horizon266-window-115100605-retained-fleet-v2/acceptance.json"
 PREVIOUS_CYCLE = CONTROL / "cycle-epoch227-98186081-v1.py"
 PREVIOUS_CYCLE_SHA = "e44b9b9d6e50b1023f8d6e8f345abde1dc9d46b218ab0fc860ffe096b74ee8cb"
 PREVIOUS_BINDING = CONTROL / "epoch227_98186081_cadence.py"
 PREVIOUS_BINDING_SHA = "ecb11ddc578a91fec131e395fef207fd6028e214e2d34917cc7d39fb88056e14"
-CYCLE = CONTROL / "cycle-epoch266-115100605-v1.py"
+CYCLE = CONTROL / "cycle-epoch266-115100605-v2.py"
 VERSION = "window-115100605-retained-v1"
 STATE = BASE / "horizon266-window-115063170-115100605-retained-runtime-v1"
 ROOT = Path("/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115100605-retained-v1")
 UNIT = "horizon-qualify-checkpoint-continuation-266-window-115100605-retained-v1.service"
 PROFILE_SHA = "31ddec7827c16213f893b7829aa7392bf173aa63bf269f9423a5cd8e74cad7d5"
-PREFLIGHT_SHA = "9d710496bc6ea89d67b8483f4c3f527eb7d4292df01eb7c0b3baab3161808c7b"
+PREFLIGHT_SHA = "b4cd1e105aef2d0d7dfbb7f65bfc2eba26664bcf1ec3302d623f3987a8ea433e"
 SOURCE_WINDOW = BASE / "horizon266-115100605-retained-overlap-source-v1/source-window.json"
 SOURCE_SHA = "d7799854012aeb146a6f37e3477dcd8a21e3d597e849abe8376264500bd59cb4"
 
@@ -90,11 +90,11 @@ def render_cycle(raw):
     for old, new in (
         ("retained227_98178132.install_route(following227)\n",
          "retained227_98178132.install_route(following227)\n"
-         "import epoch266_115100605_cadence as retained266_115100605\n"
+         "import epoch266_115100605_cadence_v2 as retained266_115100605\n"
          "retained266_115100605.install_meter(diagnostic296_meter)\n"),
         (anchor, inject + anchor),
         ('str(T / "epoch227_98186081_cadence.py"),\n           "--run-native-binding"',
-         'str(T / "epoch266_115100605_cadence.py"),\n           "--run-native-binding"'),
+         'str(T / "epoch266_115100605_cadence_v2.py"),\n           "--run-native-binding"'),
     ):
         assert source.count(old) == 1, old
         source = source.replace(old, new)

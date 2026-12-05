@@ -245,7 +245,8 @@ def main():
             "profile": profile_ref, "mount_preflight": mount_ref, "prestart_token_probe": token_ref,
             "scope_preflight": scope, "static_guard_validation": guard, "node_build": build,
             "node_seal": node_seal,
-            "exact_scope_denied_outside_service": True, "publication_authorized": False,
+            "exact_scope_denied_outside_service": True, "worker_execution": False,
+            "publication_authorized": False,
             "replay_launch_authorized": False,
         })
     print(json.dumps(sealed))

@@ -577,10 +577,10 @@ RETAINED_115100605 = replace(
     unit="horizon-qualify-checkpoint-continuation-266-window-115100605-retained-v1.service",
     guard="horizon-266-window-115100605-retained-protective-v1.service",
     profile_sha="31ddec7827c16213f893b7829aa7392bf173aa63bf269f9423a5cd8e74cad7d5",
-    preflight_sha="9d710496bc6ea89d67b8483f4c3f527eb7d4292df01eb7c0b3baab3161808c7b",
+    preflight_sha="b4cd1e105aef2d0d7dfbb7f65bfc2eba26664bcf1ec3302d623f3987a8ea433e",
     cap=22 << 30,
 )
-RETAINED_115100605_RELEASE = V / "horizon266-window-115100605-retained-fleet-v1/acceptance.json"
+RETAINED_115100605_RELEASE = V / "horizon266-window-115100605-retained-fleet-v2/acceptance.json"
 RETAINED_SPLIT_266 = (
     RETAINED_115075012, RETAINED_115080914, RETAINED_115087500,
     RETAINED_115093827, RETAINED_115100605,
@@ -1450,7 +1450,7 @@ def launch_window_266(kit, roster_ref, scope):
         sys.path.insert(0, str(CONTROL))
         sys.path.insert(0, str(V / "horizon249-delivery-v214-tools"))
         if scope is RETAINED_115100605:
-            import epoch266_115100605_cadence as cadence
+            import epoch266_115100605_cadence_v2 as cadence
 
             assert roster["focused_266_quote"]["strict_overlap"] == acceptance["strict_overlap"]
         elif scope is RETAINED_115093827:
