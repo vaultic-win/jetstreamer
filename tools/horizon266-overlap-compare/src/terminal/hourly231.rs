@@ -686,7 +686,7 @@ fn retained_overlap_requires_the_bound_reader_revision() {
     assert!(!verified_reader_matches(&receipt, &preparation));
 }
 
-pub(super) fn compare_retained_overlap(
+pub(super) fn compare_retained_window_overlap(
     window: &Window,
     terminal_sha: &str,
     launch_sha: &str,
