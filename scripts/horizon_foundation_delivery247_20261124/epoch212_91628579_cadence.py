@@ -110,10 +110,12 @@ if __name__ == "__main__":
     sys.path.insert(0, str(BASE / "horizon249-delivery-v214-tools"))
     checked_release()
     if sys.argv[1:] == ["run"]:
+        import epoch230_99579782_retry_status_cadence as active230
         import epoch230_99556007_closed_status as earlier230
         import epoch230_99563895_closed_status as latest230
         import seven_status
 
+        active230.install()
         earlier230.install(seven_status)
         latest230.install(seven_status)
         runpy.run_path(str(CYCLE), run_name="__main__")
