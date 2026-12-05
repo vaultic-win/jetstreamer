@@ -204,8 +204,8 @@ impl Native {
     }
 
     fn inspect(&self) -> Result<()> {
-        verify_closed(&self.closed)?;
         park_terminal()?;
+        verify_consumers(&self.closed, true)?;
         verify_key(&self.launch_ref, &self.launch, &self.key_ref)?;
         let source = Path::new(SOURCE);
         ensure!(

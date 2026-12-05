@@ -72,6 +72,10 @@ fn checked_source(body: &Value) -> Result<Stamp> {
 }
 
 fn verify_closed(body: &Value) -> Result<()> {
+    verify_consumers(body, false)
+}
+
+fn verify_consumers(body: &Value, retirement: bool) -> Result<()> {
     for (unit, iid, event) in [
         (PRODUCER, PRODUCER_ID, "producer_pid1_success"),
         (EXTRACTOR, EXTRACTOR_ID, "extractor_pid1_success"),
@@ -92,8 +96,15 @@ fn verify_closed(body: &Value) -> Result<()> {
         ("horizon-271-v1814-tail-protective-v3.timer", ""),
     ] {
         let owner = closure::properties(unit, iid, true)?;
+        let prior_state = &body["closed_units"][unit]["ActiveState"];
+        // A collected obsolete guard is acceptable after the custody worker has
+        // verified restoration and exited. Parking still uses the original state.
+        let collected_guard = retirement
+            && unit.ends_with(".service")
+            && prior_state == "failed"
+            && owner["LoadState"] == "not-found";
         ensure!(
-            owner["ActiveState"] == body["closed_units"][unit]["ActiveState"]
+            (owner["ActiveState"] == *prior_state || collected_guard)
                 && !Path::new("/sys/fs/cgroup/system.slice")
                     .join(unit)
                     .try_exists()?,
