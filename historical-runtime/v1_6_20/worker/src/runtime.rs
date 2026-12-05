@@ -1777,6 +1777,7 @@ mod tests {
             assert_eq!(effective_min_supported_entry_slot(), 99_857_651);
         } else if cfg!(feature = "epoch231-checkpoint-99881173")
             || cfg!(feature = "epoch231-checkpoint-99888826")
+            || cfg!(feature = "epoch231-checkpoint-99896114")
         {
             assert!(validate_candidate_snapshot_slot(99_873_490).is_ok());
             assert!(validate_candidate_snapshot_slot(99_865_367).is_err());
@@ -1861,6 +1862,14 @@ mod tests {
                 99_857_651
             } else if cfg!(feature = "epoch231-checkpoint-99865367") {
                 99_865_368
+            } else if cfg!(feature = "epoch231-checkpoint-99896114") {
+                assert!(validate_candidate_entry_slot(99_873_490).is_err());
+                assert!(validate_candidate_entry_slot(99_873_491).is_ok());
+                assert!(validate_candidate_entry_slot(99_881_173).is_ok());
+                assert!(validate_candidate_entry_slot(99_888_826).is_ok());
+                assert!(validate_candidate_entry_slot(99_888_827).is_ok());
+                assert!(validate_candidate_entry_slot(99_896_114).is_ok());
+                99_896_115
             } else if cfg!(feature = "epoch231-checkpoint-99888826") {
                 assert!(validate_candidate_entry_slot(99_873_490).is_err());
                 assert!(validate_candidate_entry_slot(99_873_491).is_ok());
