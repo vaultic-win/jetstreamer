@@ -7,6 +7,9 @@ use horizon_singleton211_launch::native262::foundation_roster::holding271_tail::
 };
 use std::os::unix::fs::DirBuilderExt;
 
+#[path = "holding_foundation_archive271_tail_retire.rs"]
+mod retire;
+
 const CHECK: &str = "holding-foundation-271-verification-tail-check";
 const TMPFS: &str = "/tmp/foundation-271-verification-tail-custody";
 // Packet overhead scales with the 195.9 GB source. This allowance still
@@ -29,7 +32,7 @@ struct Plan {
 }
 
 pub(super) fn command(action: &str) -> bool {
-    matches!(action, CHECK | PARK)
+    matches!(action, CHECK | PARK) || retire::command(action)
 }
 
 fn proof() -> Bound {
@@ -182,6 +185,9 @@ fn intent_binding(key: &str, sha: &str, length: u64) -> Result<Bound> {
 }
 
 pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> {
+    if retire::command(action) {
+        return retire::run(action, value, spec).await;
+    }
     let plan: Plan = serde_json::from_value(value)?;
     ensure!(
         plan.schema == PLAN_SCHEMA,
