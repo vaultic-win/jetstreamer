@@ -97,11 +97,13 @@ const EPOCH227_98155903_END_EXCLUSIVE: u64 = 98_155_904;
 const EPOCH227_98163407_SNAPSHOT_SLOT: u64 = 98_155_903;
 const EPOCH227_98163407_END_EXCLUSIVE: u64 = 98_163_408;
 const EPOCH227_98170549_END_EXCLUSIVE: u64 = 98_170_550;
+const EPOCH227_98178132_END_EXCLUSIVE: u64 = 98_178_133;
 
 fn epoch227_snapshot_slot() -> u64 {
     if cfg!(any(
         feature = "epoch227-v1-6-25-adjacent-98163407",
-        feature = "epoch227-v1-6-25-retained-98170549"
+        feature = "epoch227-v1-6-25-retained-98170549",
+        feature = "epoch227-v1-6-25-retained-98178132"
     )) {
         EPOCH227_98163407_SNAPSHOT_SLOT
     } else if cfg!(feature = "epoch227-v1-6-25-adjacent-98155903") {
@@ -178,7 +180,8 @@ compile_error!("select only one bounded epoch 227 checkpoint");
         feature = "epoch227-v1-6-25-adjacent-98148166",
         feature = "epoch227-v1-6-25-adjacent-98155903",
         feature = "epoch227-v1-6-25-adjacent-98163407",
-        feature = "epoch227-v1-6-25-retained-98170549"
+        feature = "epoch227-v1-6-25-retained-98170549",
+        feature = "epoch227-v1-6-25-retained-98178132"
     ),
     any(
         feature = "epoch227-v1-6-25-diagnostic",
@@ -211,6 +214,17 @@ compile_error!("select only one adjacent epoch 227 checkpoint");
     )
 ))]
 compile_error!("select only one retained or adjacent epoch 227 checkpoint");
+#[cfg(all(
+    feature = "epoch227-v1-6-25-retained-98178132",
+    any(
+        feature = "epoch227-v1-6-25-adjacent-98148166",
+        feature = "epoch227-v1-6-25-adjacent-98155903",
+        feature = "epoch227-v1-6-25-adjacent-98163407",
+        feature = "epoch227-v1-6-25-retained-98170549"
+    )
+))]
+compile_error!("select only one retained or adjacent epoch 227 checkpoint");
+
 #[cfg(all(
     any(
         feature = "epoch227-v1-6-25-diagnostic",
@@ -1246,6 +1260,8 @@ fn effective_max_supported_entry_slot_exclusive() -> u64 {
         EPOCH227_98140845_END_EXCLUSIVE
     } else if cfg!(feature = "epoch227-v1-6-25-retained-98170549") {
         EPOCH227_98170549_END_EXCLUSIVE
+    } else if cfg!(feature = "epoch227-v1-6-25-retained-98178132") {
+        EPOCH227_98178132_END_EXCLUSIVE
     } else if cfg!(feature = "epoch227-v1-6-25-adjacent-98163407") {
         EPOCH227_98163407_END_EXCLUSIVE
     } else if cfg!(feature = "epoch227-v1-6-25-adjacent-98155903") {
@@ -2326,6 +2342,8 @@ mod tests {
                 98_140_846
             } else if cfg!(feature = "epoch227-v1-6-25-retained-98170549") {
                 98_170_550
+            } else if cfg!(feature = "epoch227-v1-6-25-retained-98178132") {
+                98_178_133
             } else if cfg!(feature = "epoch227-v1-6-25-adjacent-98163407") {
                 98_163_408
             } else if cfg!(feature = "epoch227-v1-6-25-adjacent-98155903") {
@@ -3468,7 +3486,8 @@ mod tests {
             feature = "epoch227-v1-6-25-adjacent-98148166",
             feature = "epoch227-v1-6-25-adjacent-98155903",
             feature = "epoch227-v1-6-25-adjacent-98163407",
-            feature = "epoch227-v1-6-25-retained-98170549"
+            feature = "epoch227-v1-6-25-retained-98170549",
+            feature = "epoch227-v1-6-25-retained-98178132"
         )),
         any(
             feature = "epoch227-v1-6-25-diagnostic",

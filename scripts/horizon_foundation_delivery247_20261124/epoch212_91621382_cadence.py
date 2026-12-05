@@ -7,10 +7,10 @@ import sys
 
 BASE = Path("/var/lib/jetstreamer")
 CONTROL = BASE / "horizon-seven-publication-controller-v222"
-PREVIOUS_CYCLE = CONTROL / "cycle-epoch230-99571829-v1.py"
-PREVIOUS_CYCLE_SHA = "263ffe3cb9c6d80243983a995c7c9ef2e8f9a915ee128e06788d38e630a6b406"
-PREVIOUS_BINDING = CONTROL / "epoch230_99571829_cadence.py"
-PREVIOUS_BINDING_SHA = "7b3fd71e59056d5e97fd81ef46aee44694456570d71895b9fa0d667c42e09d14"
+PREVIOUS_CYCLE = CONTROL / "cycle-epoch266-115093827-v1.py"
+PREVIOUS_CYCLE_SHA = "3ffa85b997aef525741983ecb346fb163f7af97157d2ce4f8fc67928dc9a31e7"
+PREVIOUS_BINDING = CONTROL / "epoch266_115093827_cadence.py"
+PREVIOUS_BINDING_SHA = "364f9e88384ee955a2247ec82981fddd81d12b3dfec507602ac24a93cc63a398"
 CYCLE = CONTROL / "cycle-epoch212-91621382-v1.py"
 RELEASE = BASE / "horizon212-91621382-retained-fleet-v1/acceptance.json"
 VERSION = "hourly-212-91621382-v1"
@@ -55,7 +55,7 @@ def install_meter(meter):
 def checked_release():
     from ordinary249.delivery248 import bound
     from epoch258_retry_cadence import sealed
-    import epoch230_99571829_cadence as previous
+    import epoch266_115093827_cadence as previous
 
     release = bound(sealed(RELEASE))
     assert release["schema"] == "foundation-epoch212-91621382-retained-fleet-release-v1"
@@ -82,9 +82,9 @@ def checked_release():
 def render_cycle(raw):
     assert sha256(raw).hexdigest() == PREVIOUS_CYCLE_SHA
     source = raw.decode()
-    meter = "retained230_99571829.install_meter(diagnostic296_meter)\n"
-    anchor = '    cohort += "-230retained99571829"\n'
-    native = 'str(T / "epoch230_99571829_cadence.py"),\n           "--run-native-binding"'
+    meter = "retained266_115093827.install_meter(diagnostic296_meter)\n"
+    anchor = '    cohort += "-266115093827"\n'
+    native = 'str(T / "epoch266_115093827_cadence.py"),\n           "--run-native-binding"'
     inject = '''    retained_212_release = retained212_91621382.checked_release()
     assert publication_handoff.checked_image(retained_212_release["previous_fleet"]) == str(fleet_image)
     fleet_image = Path(publication_handoff.checked_image(retained_212_release["fleet"]))
