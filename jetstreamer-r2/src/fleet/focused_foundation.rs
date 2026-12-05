@@ -44,6 +44,9 @@ const HOURLY_230_99579782_STATE: &str = "horizon230-retained-99579782-runtime-v1
 const HOURLY_230_99579782_RETRY_UNIT: &str = "horizon-qualify-230-retained-99579782-retry-v1.service";
 const HOURLY_230_99579782_RETRY_STATE: &str = "horizon230-retained-99579782-retry-runtime-v1";
 
+const HELD_128186873_296_UNIT: &str = "horizon-qualify-296-codec-window-128186873-held-v1.service";
+const HELD_128186873_296_STATE: &str = "horizon296-codec-window-128186873-held-v1";
+
 struct FirstHourly {
     unit: &'static str,
     epoch: u64,
@@ -232,6 +235,21 @@ const FIRST_HOURLY: &[FirstHourly] = &[
         first: 99_556_008, recorded: 99_556_008, last: 99_579_782, cap: 112 << 30,
         guard_cpu: 26, terminal_cpu: 27, custody_field: "bootstrap_custody",
         roster_schema: "foundation-epoch230-99579782-hourly-replay-roster-binding-v1",
+    },
+    FirstHourly {
+        unit: HELD_128186873_296_UNIT, epoch: 296, state: HELD_128186873_296_STATE,
+        root: "/home/ubuntu/.jetstreamer-private/qualification-296-codec-window-128186873-held-v1",
+        profile_sha: match option_env!("JETSTREAMER_EPOCH296_128186873_HELD_PROFILE_SHA256") {
+            Some(sha) => sha,
+            None => "",
+        },
+        preflight_sha: match option_env!("JETSTREAMER_EPOCH296_128186873_HELD_PREFLIGHT_SHA256") {
+            Some(sha) => sha,
+            None => "",
+        },
+        first: 128_164_854, recorded: 128_164_854, last: 128_186_873, cap: 112 << 30,
+        guard_cpu: 26, terminal_cpu: 27, custody_field: "bootstrap_custody",
+        roster_schema: "foundation-epoch296-128186873-held-roster-binding-v1",
     },
 ];
 
@@ -1510,6 +1528,13 @@ const SCOPES: &[Scope] = &[
         state: "horizon296-codec-window-128179866-v1",
         kind: "epoch296-private-codec-window-qualification",
     },
+    Scope {
+        epoch: 296,
+        unit: HELD_128186873_296_UNIT,
+        attempt: "codec-window-128186873-held-v1",
+        state: HELD_128186873_296_STATE,
+        kind: "epoch296-private-codec-window-qualification",
+    },
 ];
 
 pub(super) fn contains(unit: &str) -> bool {
@@ -1680,9 +1705,11 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
                 && roster["schema"] == scope.roster_schema
                 && roster[format!("focused_{}_quote", scope.epoch)]["preflight"] == admission["preflight"]
                 && roster["capacity"]["fits"] == true
-                && roster["capacity"]["candidate_disk_bytes"] == scope.cap + (256 << 20)
+                && roster["capacity"]["candidate_disk_bytes"]
+                    == scope.cap + if scope.unit == HELD_128186873_296_UNIT { 64 << 20 } else { 256 << 20 }
                 && roster["capacity"]["candidate_total_memory_bytes"]
                     == match scope.unit {
+                        HELD_128186873_296_UNIT => 176_429_203_456,
                         HOURLY_230_99571829_UNIT => (145_u64 << 30) + (256 << 20),
                         HOURLY_230_99579782_UNIT | HOURLY_230_99579782_RETRY_UNIT => 147_u64 << 30,
                         HOURLY_224_96804790_UNIT | HOURLY_224_96804790_RETRY_UNIT | HOURLY_224_96813270_UNIT | HOURLY_224_96821478_UNIT => 230_u64 << 30,
@@ -1694,7 +1721,11 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
                 && token["guard_plan"] == launch["guard_plan"]
                 && token["admission"] == launch["admission"]
                 && token["publication_authorized"] == false
-                && release["schema"] == format!("foundation-epoch{}-hourly-guard-release-fit-v1", scope.epoch)
+                && release["schema"] == if scope.unit == HELD_128186873_296_UNIT {
+                    "foundation-epoch296-codec-window-guard-release-fit-v1".to_owned()
+                } else {
+                    format!("foundation-epoch{}-hourly-guard-release-fit-v1", scope.epoch)
+                }
                 && release["invocation_id"] == launch["invocation_id"]
                 && release["roster"] == admission["roster"]
                 && release["guard_plan"] == launch["guard_plan"]
