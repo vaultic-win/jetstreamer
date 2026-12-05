@@ -34,7 +34,7 @@ mod replay296;
 use focused::{
     RETAINED_99571829_230, RETAINED_99571829_230_FLAG, RETAINED_99579782_230, RETAINED_99579782_230_FLAG,
     RETAINED_99579782_RETRY_230, RETAINED_99579782_RETRY_230_FLAG,
-    FIRST_HOURLY, HOURLY_212, HOURLY_212_FLAG, HOURLY_212_OVERLAP, HOURLY_212_OVERLAP_FLAG,
+    FIRST_HOURLY, HELD_128186873_296, HELD_128186873_296_FLAG, HOURLY_212, HOURLY_212_FLAG, HOURLY_212_OVERLAP, HOURLY_212_OVERLAP_FLAG,
     HOURLY_212_91607497, HOURLY_212_91607497_FLAG,
     HOURLY_212_91614338, HOURLY_212_91614338_FLAG,
     HOURLY_212_91621382, HOURLY_212_91621382_FLAG, HOURLY_212_91628579, HOURLY_212_91628579_FLAG,
@@ -3537,7 +3537,7 @@ fn measure(
         candidate.cpus()
     } else {
         units::parse_cpu_list(match epoch {
-        212 | 224 if first_hourly_quote.is_some() => first_hourly_quote.unwrap().replay.cpus,
+        212 | 224 | 296 if first_hourly_quote.is_some() => first_hourly_quote.unwrap().replay.cpus,
         226 if matches!(&quote, Some(Quote::Holding226(..))) => holding226::CPUS,
         226 => "16-23",
         227 if holding_227_candidate.is_some() => holding227::CPUS,
@@ -4815,7 +4815,7 @@ fn measure(
             _ => unreachable!("a verification quote is present"),
         },
         141 => private_schema.as_deref().context("private 141 schema")?,
-        212 | 224 | 230 if first_hourly_quote.is_some() => first_hourly_quote.unwrap().roster_schema,
+        212 | 224 | 230 | 296 if first_hourly_quote.is_some() => first_hourly_quote.unwrap().roster_schema,
         226 if matches!(&quote, Some(Quote::Holding226(..))) => holding226::SCHEMA,
         226 if matches!(&quote, Some(Quote::Assembly226(_))) => assembly226::ROSTER_SCHEMA,
         226 if matches!(&quote, Some(Quote::Verify226(_))) => assembly226::VERIFY_SCHEMA,
@@ -6080,7 +6080,7 @@ pub fn run() -> Result<()> {
                         | "--focused296-quote"
                         | "--trace296-quote"
                         | "--feature296-quote"
-                        | CODEC_WINDOW_296_FLAG | ADJACENT_CODEC_296_FLAG | NEXT_CODEC_296_FLAG | CODEC_128129775_296_FLAG | CODEC_128136138_296_FLAG | CODEC_128143444_296_FLAG | CODEC_128157157_296_FLAG | CODEC_128164853_296_FLAG | CODEC_128179866_296_FLAG
+                        | CODEC_WINDOW_296_FLAG | ADJACENT_CODEC_296_FLAG | NEXT_CODEC_296_FLAG | CODEC_128129775_296_FLAG | CODEC_128136138_296_FLAG | CODEC_128143444_296_FLAG | CODEC_128157157_296_FLAG | CODEC_128164853_296_FLAG | CODEC_128179866_296_FLAG | HELD_128186873_296_FLAG
                         | "--suffix226-preview"
                         | "--assembly226-quote"
                         | "--verify226-quote"
@@ -6543,7 +6543,7 @@ pub fn run() -> Result<()> {
                         | "--focused296-quote"
                         | "--trace296-quote"
                         | "--feature296-quote"
-                        | CODEC_WINDOW_296_FLAG | ADJACENT_CODEC_296_FLAG | NEXT_CODEC_296_FLAG | CODEC_128129775_296_FLAG | CODEC_128136138_296_FLAG | CODEC_128143444_296_FLAG | CODEC_128157157_296_FLAG | CODEC_128164853_296_FLAG | CODEC_128179866_296_FLAG
+                        | CODEC_WINDOW_296_FLAG | ADJACENT_CODEC_296_FLAG | NEXT_CODEC_296_FLAG | CODEC_128129775_296_FLAG | CODEC_128136138_296_FLAG | CODEC_128143444_296_FLAG | CODEC_128157157_296_FLAG | CODEC_128164853_296_FLAG | CODEC_128179866_296_FLAG | HELD_128186873_296_FLAG
                 )
             ) =>
         {
@@ -6638,6 +6638,7 @@ pub fn run() -> Result<()> {
                 Some(CODEC_128157157_296_FLAG) => &CODEC_128157157_296,
                 Some(CODEC_128164853_296_FLAG) => &CODEC_128164853_296,
                 Some(CODEC_128179866_296_FLAG) => &CODEC_128179866_296,
+                Some(HELD_128186873_296_FLAG) => &HELD_128186873_296,
                 _ => &LOADER_296,
             };
             spec.preflight()
