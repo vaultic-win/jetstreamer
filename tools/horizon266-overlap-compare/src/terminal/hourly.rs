@@ -431,6 +431,17 @@ fn capture_hourly_overlap(
     terminal_sha: &str,
     verification_sha: &str,
 ) -> Result<(Overlap, HistoricalSegmentManifest, Reference, Value)> {
+    capture_hourly_overlap_with_history(scope, predecessor, anchor, terminal_sha, verification_sha, None)
+}
+
+fn capture_hourly_overlap_with_history(
+    scope: &Hourly,
+    predecessor: &Hourly,
+    anchor: &str,
+    terminal_sha: &str,
+    verification_sha: &str,
+    history: Option<crate::boundary::AccountHistoryScope>,
+) -> Result<(Overlap, HistoricalSegmentManifest, Reference, Value)> {
     let state = Path::new(scope.state);
     let terminal_ref = Reference::new(state.join("terminal.json"), terminal_sha);
     let terminal = terminal_ref.read()?;
@@ -500,6 +511,10 @@ fn capture_hourly_overlap(
     let first = predecessor.first_record;
     let end = predecessor.last + 1;
     let mut overlap = Overlap::new(scope.epoch, first..end, anchor, Some(first..scope.last + 1));
+    if let Some(history) = history {
+        ensure!((first..end).contains(&history.slot), "account history slot outside overlap");
+        overlap.retain_boundary_account_histories(history);
+    }
     let visited = reader.read_slots(first, end - first, &mut overlap)?;
     overlap.validate(visited, true)?;
     ensure!(
@@ -563,15 +578,28 @@ pub(in crate::terminal) fn compare_epoch224_overlap(
     terminal_sha: &str,
     verification_sha: &str,
 ) -> Result<Value> {
+    compare_epoch224(terminal_sha, verification_sha, false)
+}
+
+pub(in crate::terminal) fn compare_epoch224_history_overlap(
+    terminal_sha: &str,
+    verification_sha: &str,
+) -> Result<Value> {
+    compare_epoch224(terminal_sha, verification_sha, true)
+}
+
+fn compare_epoch224(terminal_sha: &str, verification_sha: &str, with_history: bool) -> Result<Value> {
     require_root()?;
     const ANCHOR: &str = "FoQQ2aee2RRZnc94GSr3KnAWCw3DDshKuAer3HpJDHg";
-    let (original, old_manifest, prior, old) = capture_hourly_overlap(
+    let history = with_history.then_some(crate::boundary::EPOCH_224);
+    let (original, old_manifest, prior, old) = capture_hourly_overlap_with_history(
         &EPOCH224, &EPOCH224, ANCHOR,
         "d86fa8bcd515386a614ec08828d38fad459ce57d76263e1de56f014d21454652",
         "4064a755d7e1bfed2393056d677a3024ffcb8ab2152c0ba50958cbf155cffc5c",
+        history,
     )?;
-    let (candidate, new_manifest, successor, next) = capture_hourly_overlap(
-        &EPOCH224_OVERLAP, &EPOCH224, ANCHOR, terminal_sha, verification_sha,
+    let (candidate, new_manifest, successor, next) = capture_hourly_overlap_with_history(
+        &EPOCH224_OVERLAP, &EPOCH224, ANCHOR, terminal_sha, verification_sha, history,
     )?;
     ensure!(
         old_manifest.bootstrap == new_manifest.bootstrap
@@ -579,18 +607,48 @@ pub(in crate::terminal) fn compare_epoch224_overlap(
             && original.versions.next_raw == candidate.versions.next_raw,
         "epoch 224 compared archives have different bootstrap or write-version boundaries"
     );
+    let prior_archive = &old["private_output"]["archive"];
+    let next_archive = &next["private_output"]["archive"];
     let normalized = normalized::compare("epoch 224 retained prefix", &original, &candidate)?;
-    Ok(json!({
+    let mut result = json!({
         "schema": "foundation-epoch224-96788114-private-overlap-v1",
         "predecessor": prior, "successor": successor,
-        "predecessor_archive": old["private_output"]["archive"],
-        "successor_archive": next["private_output"]["archive"],
+        "predecessor_archive": prior_archive, "successor_archive": next_archive,
         "successor_invocation": next["invocation_id"],
         "first": EPOCH224.first_record, "last": EPOCH224.last,
         "positions": EPOCH224.last - EPOCH224.first_record + 1,
         "overlap_blockhash": EPOCH224.terminal_block,
         "normalized_sha256": sha256_hex_string(&normalized), "publication_authorized": false,
-    }))
+    });
+    if let Some(history) = history {
+        const WITNESS: &str = "/var/lib/jetstreamer/horizon224-96768008-account-history-v1/output/completion.json";
+        const WITNESS_SHA: &str = "5ac7b773a3ff42ced5d519d82db988f8bc806df13838518b7992236320eca7f4";
+        let witness_ref = Reference::new(WITNESS, WITNESS_SHA);
+        let witness = witness_ref.read()?;
+        let proof = &witness["result"];
+        let report = bound_json(
+            proof["path"].as_str().context("account histories result path")?,
+            proof["sha256"].as_str().context("account histories result digest")?,
+        )?;
+        let boundary_digest = original.boundary_account_digest().context("missing epoch 224 account histories")?;
+        ensure!(
+            candidate.boundary_account_digest() == Some(boundary_digest)
+                && report["schema"] == "foundation-epoch224-retained-prefix-account-history-v1"
+                && report["archive_sha256"] == json!([prior_archive["sha256"], next_archive["sha256"]])
+                && report["boundary"]["same_contiguous_raw_versions"] == true
+                && report["boundary"]["per_account_histories_match"] == true
+                && report["boundary"]["slot"] == history.slot
+                && report["boundary"]["writes"] == json!([205_517, 205_517])
+                && report["publication_authorized"] == false,
+            "epoch 224 boundary proof does not bind both exact archives and histories"
+        );
+        result["schema"] = json!("foundation-epoch224-96788114-private-account-history-overlap-v1");
+        result["strict_overlap_accepted"] = json!(false);
+        result["boundary_account_histories"] = json!({"slot": history.slot,
+            "sha256": sha256_hex_string(&boundary_digest), "witness": witness_ref,
+            "retained_order_preserved_for_assembly": true});
+    }
+    Ok(result)
 }
 
 fn check_timer(scope: &Hourly, timer: &UnitState, invocation: &str) -> Result<bool> {

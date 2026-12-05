@@ -170,7 +170,7 @@ fn retain_boundary_account_histories(mut visitor: String) -> String {
         (
             "        self.envelope_count += 1;",
             r#"        if self.boundary_batch.as_ref().is_some_and(|batch|
-            self.current != batch.scope.slot || value.updates.iter().next().is_some())
+            self.current > batch.scope.slot || value.updates.iter().next().is_some())
         {
             self.error.get_or_insert("epoch envelope differs from the boundary witness");
         }
@@ -193,10 +193,11 @@ fn retain_boundary_account_histories(mut visitor: String) -> String {
             r#"        if self.boundary_batch.as_ref().is_some_and(|batch| block.slot() == batch.scope.slot)
             && let Some(batch) = self.boundary_batch.take()
         {
+            let first_slot = batch.scope.slot == self.range.start;
             self.boundary_hash = batch.seal();
             if self.boundary_hash.is_none()
                 || self.envelope_count != 1
-                || self.parent_slot != self.range.start - 1
+                || (first_slot && self.parent_slot != self.range.start - 1)
                 || !matches!(block, BlockNotification::Block(b) if b.executed_transaction_count == 0)
                 || entries.iter().any(|entry| entry.tx_count != 0)
             {

@@ -763,7 +763,7 @@ fn install_package(staged: &Path, destination: &Path) -> Result<()> {
     Ok(())
 }
 
-fn require_root() -> Result<()> {
+pub(super) fn require_root() -> Result<()> {
     // SAFETY: geteuid takes no arguments and does not change process state.
     ensure!(
         unsafe { libc::geteuid() } == 0,
@@ -849,6 +849,10 @@ pub(super) fn monitor_hourly224_96779826(launch_sha: &str) -> Result<Value> {
 
 pub(super) fn compare_epoch224_overlap(terminal_sha: &str, verification_sha: &str) -> Result<Value> {
     hourly::compare_epoch224_overlap(terminal_sha, verification_sha)
+}
+
+pub(super) fn compare_epoch224_history_overlap(terminal_sha: &str, verification_sha: &str) -> Result<Value> {
+    hourly::compare_epoch224_history_overlap(terminal_sha, verification_sha)
 }
 
 pub(super) fn monitor_hourly224_96788114(launch_sha: &str) -> Result<Value> {

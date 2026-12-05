@@ -35,6 +35,13 @@ pub(crate) const EPOCH_227: AccountHistoryScope = AccountHistoryScope {
     domain: b"jetstreamer-epoch227-per-account-boundary-v1",
 };
 
+pub(crate) const EPOCH_224: AccountHistoryScope = AccountHistoryScope {
+    slot: 96_768_008,
+    anchor_write_version: Some(107_268_320_809),
+    writes: 205_517,
+    domain: b"jetstreamer-epoch224-per-account-boundary-v1",
+};
+
 pub(crate) struct PreAccountBatch {
     pub(crate) scope: AccountHistoryScope,
     histories: BTreeMap<[u8; 32], Vec<[u8; 32]>>,

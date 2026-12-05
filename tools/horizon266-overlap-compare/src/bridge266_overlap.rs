@@ -40,8 +40,19 @@ fn capture_window(
     last: u64,
     shared_last: u64,
 ) -> Result<(Overlap, HistoricalSegmentManifest, Value)> {
+    capture_window_from(FIRST, drain_path, drain_sha, unit, last, shared_last)
+}
+
+fn capture_window_from(
+    first: u64,
+    drain_path: &str,
+    drain_sha: &str,
+    unit: &str,
+    last: u64,
+    shared_last: u64,
+) -> Result<(Overlap, HistoricalSegmentManifest, Value)> {
     ensure!(
-        (FIRST..=last).contains(&shared_last),
+        (first..=last).contains(&shared_last),
         "epoch 266 overlap ends outside the selected window"
     );
     let drain = bound_json(drain_path, drain_sha)?;
@@ -72,7 +83,7 @@ fn capture_window(
             && terminal["native_manifest_complete_verified"] == true
             && terminal["producer_drained"] == true
             && terminal["publication_authorized"] == false
-            && terminal["first_slot"] == FIRST
+            && terminal["first_slot"] == first
             && terminal["last_slot"] == last,
         "epoch 266 terminal evidence does not match the selected window"
     );
@@ -94,9 +105,9 @@ fn capture_window(
     )?)?;
     ensure!(
         manifest.epoch == EPOCH
-            && manifest.output_slot_start == FIRST
-            && manifest.output_slot_count == last - FIRST + 1
-            && manifest.bootstrap.slot == FIRST - 1
+            && manifest.output_slot_start == first
+            && manifest.output_slot_count == last - first + 1
+            && manifest.bootstrap.slot == first - 1
             && manifest.terminal.slot == last
             && json!(manifest.bootstrap) == terminal["bootstrap_checkpoint"]
             && json!(manifest.terminal) == terminal["terminal_checkpoint"]
@@ -107,14 +118,14 @@ fn capture_window(
     let mut reader = ArchiveReader::open(BufReader::new(&source))?;
     validate_provenance(&mut reader, &manifest)?;
     reader.verify_chain = true;
-    let shared_range = FIRST..shared_last + 1;
+    let shared_range = first..shared_last + 1;
     let mut overlap = Overlap::new(
         EPOCH,
         shared_range.clone(),
         &manifest.bootstrap.last_blockhash,
-        Some(FIRST..last + 1),
+        Some(first..last + 1),
     );
-    let visited = reader.read_slots(FIRST, shared_range.end - FIRST, &mut overlap)?;
+    let visited = reader.read_slots(first, shared_range.end - first, &mut overlap)?;
     overlap.validate(visited, true)?;
     unchanged(&path, &source, actual)?;
     unchanged(&sidecar_path, &manifest_file, manifest_identity)?;
@@ -365,6 +376,72 @@ pub(super) fn compare_115063169_extension(drain_sha: &str) -> Result<Value> {
         "fa7b85f44a42bdbb9c9a1363f79764f40d4e82cbfc0d75f39bb9d95fb4818c6d",
         "foundation-epoch266-retained-bootstrap-115063169-overlap-v1",
     )
+}
+
+
+pub(super) fn compare_115075012_retained(current_sha: &str, verification_sha: &str) -> Result<Value> {
+    const FIRST: u64 = 115_063_170;
+    const SHARED_LAST: u64 = 115_069_270;
+    const LAST: u64 = 115_075_012;
+    const PREVIOUS: &str = "/var/lib/jetstreamer/horizon266-window-115063170-115069270-adjacent-runtime-v1/terminal.json";
+    const PREVIOUS_SHA: &str = "22bdd73566639ac8b65582f4c79408739208da455addd34e40e74dfc80a5f520";
+    const CURRENT: &str = "/var/lib/jetstreamer/horizon266-window-115063170-115075012-retained-runtime-v1/terminal.json";
+    const PREVIOUS_POH: &str = "/var/lib/jetstreamer/horizon266-through-115069270-full-poh-v1/receipt.json";
+    const PREVIOUS_POH_SHA: &str = "02ca5064f2f31cc7b27b692ef310ff7e59f7fd352c45890c8a35e524a7f30495";
+    const CURRENT_POH: &str = "/var/lib/jetstreamer/horizon266-through-115075012-full-poh-v1/receipt.json";
+    terminal::require_root()?;
+    for (drain, drain_sha, proof, proof_sha, last, blocks) in [
+        (PREVIOUS, PREVIOUS_SHA, PREVIOUS_POH, PREVIOUS_POH_SHA, SHARED_LAST, 5_200),
+        (CURRENT, current_sha, CURRENT_POH, verification_sha, LAST, 10_200),
+    ] {
+        let drain = bound_json(drain, drain_sha)?;
+        let native = &drain["native_terminal"];
+        let closure = bound_json(
+            native["path"].as_str().context("native terminal path")?,
+            native["sha256"].as_str().context("native terminal digest")?,
+        )?;
+        let verification = bound_json(proof, proof_sha)?;
+        ensure!(
+            verification["archive"] == closure["archive"]
+                && verification["native_terminal"] == *native
+                && verification["first_slot"] == FIRST
+                && verification["last_slot"] == last
+                && verification["positions"] == last - FIRST + 1
+                && verification["poh_blocks"] == blocks
+                && verification["publication_authorized"] == false,
+            "epoch 266 independent PoH receipt does not bind the selected window"
+        );
+    }
+    let (prior, old_manifest, old_terminal) = capture_window_from(
+        FIRST, PREVIOUS, PREVIOUS_SHA,
+        "horizon-qualify-checkpoint-continuation-266-window-115069270-adjacent-v1.service",
+        SHARED_LAST, SHARED_LAST,
+    )?;
+    let (next, new_manifest, new_terminal) = capture_window_from(
+        FIRST, CURRENT, current_sha,
+        "horizon-qualify-checkpoint-continuation-266-window-115075012-retained-v1.service",
+        LAST, SHARED_LAST,
+    )?;
+    ensure!(
+        old_manifest.bootstrap == new_manifest.bootstrap
+            && prior.versions.first_raw == next.versions.first_raw
+            && prior.versions.next_raw == next.versions.next_raw
+            && next.parent_hash == old_manifest.terminal.last_blockhash,
+        "epoch 266 retained windows differ at bootstrap, write-version limits or terminal"
+    );
+    let digest = normalized::compare("epoch 266 overlap through 115069270", &prior, &next)?;
+    Ok(json!({
+        "schema": "foundation-epoch266-115075012-private-overlap-v1",
+        "epoch": EPOCH, "first_slot": FIRST, "last_slot": SHARED_LAST,
+        "positions": SHARED_LAST - FIRST + 1, "normalized_sha256": sha256_hex_string(&digest),
+        "overlap_blockhash": next.parent_hash,
+        "predecessor": {"path": PREVIOUS, "sha256": PREVIOUS_SHA},
+        "successor": {"path": CURRENT, "sha256": current_sha},
+        "predecessor_full_poh": {"path": PREVIOUS_POH, "sha256": PREVIOUS_POH_SHA},
+        "successor_full_poh": {"path": CURRENT_POH, "sha256": verification_sha},
+        "predecessor_archive": old_terminal["archive"], "successor_archive": new_terminal["archive"],
+        "successor_invocation": new_terminal["invocation_id"], "publication_authorized": false,
+    }))
 }
 
 #[cfg(test)]
