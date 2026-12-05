@@ -505,6 +505,14 @@ fn main() -> Result<()> {
         [command, digest] if command == "monitor-hourly212-91614338-terminal" => {
             terminal::monitor_hourly212_91614338(digest)?
         }
+        [command, terminal_sha, verification_sha]
+            if command == "compare-hourly212-91614338-overlap" =>
+        {
+            terminal::compare_hourly212_91614338_overlap(terminal_sha, verification_sha)?
+        }
+        [command, digest] if command == "monitor-hourly212-91621382-terminal" => {
+            terminal::monitor_hourly212_91621382(digest)?
+        }
         [command, digest] if command == "monitor-hourly224-96779826-terminal" => {
             terminal::monitor_hourly224_96779826(digest)?
         }

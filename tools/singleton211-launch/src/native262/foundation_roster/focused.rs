@@ -74,6 +74,19 @@ pub(super) const HOURLY_212_91614338: Focused = Focused {
     ..HOURLY_212_OVERLAP
 };
 
+pub(super) const HOURLY_212_91621382: Focused = Focused {
+    unit: "horizon-qualify-212-hourly-91621382-v1.service",
+    guard: "horizon-212-hourly-91621382-protective-v1",
+    cpus: "32-39",
+    scratch_cap: 88 << 30,
+    root: "/home/ubuntu/.jetstreamer-private/qualification-212-hourly-91621382-v1",
+    last: 91_621_382,
+    state: "/var/lib/jetstreamer/horizon212-hourly-91621382-runtime-v1",
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH212_91621382_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
+    profile_sha: match option_env!("JETSTREAMER_EPOCH212_91621382_PROFILE_SHA256") { Some(sha) => sha, None => "" },
+    ..HOURLY_212_91614338
+};
+
 pub(super) const HOURLY_224: Focused = Focused {
     epoch: 224,
     unit: "horizon-qualify-224-hourly-96779826-v1.service",
@@ -156,6 +169,7 @@ pub(super) const HOURLY_212_FLAG: &str = "--hourly212-91593602-quote";
 pub(super) const HOURLY_212_OVERLAP_FLAG: &str = "--hourly212-91600651-quote";
 pub(super) const HOURLY_212_91607497_FLAG: &str = "--hourly212-91607497-quote";
 pub(super) const HOURLY_212_91614338_FLAG: &str = "--hourly212-91614338-quote";
+pub(super) const HOURLY_212_91621382_FLAG: &str = "--hourly212-91621382-quote";
 pub(super) const HOURLY_224_FLAG: &str = "--hourly224-96779826-quote";
 pub(super) const HOURLY_224_OVERLAP_FLAG: &str = "--hourly224-96788114-quote";
 pub(super) const HOURLY_224_96804790_FLAG: &str = "--hourly224-96804790-quote";
@@ -204,6 +218,13 @@ pub(super) static FIRST_HOURLY: &[FirstHourly] = &[
         terminal_unit: "epoch212-hourly-91614338-terminal-v1.service",
         roster_schema: "foundation-epoch212-91614338-hourly-replay-roster-binding-v1",
         monitor_command: "monitor-hourly212-91614338-terminal", custody_field: "source",
+    },
+    FirstHourly {
+        replay: &HOURLY_212_91621382, all_cpus: "28-29,32-39", exclusive: "28-29,32-39,92-93,96-103",
+        guard_cpu: 28, terminal_cpu: 29, terminal_cores: "29,93", first_recorded: 91_584_000,
+        terminal_unit: "epoch212-hourly-91621382-terminal-v1.service",
+        roster_schema: "foundation-epoch212-91621382-hourly-replay-roster-binding-v1",
+        monitor_command: "monitor-hourly212-91621382-terminal", custody_field: "source",
     },
     FirstHourly {
         replay: &HOURLY_224, all_cpus: "16-17,56-63", exclusive: "16-17,56-63,80-81,120-127",
@@ -1469,6 +1490,7 @@ pub(super) const SCOPES: &[&Focused] = &[
     &HOURLY_212_OVERLAP,
     &HOURLY_212_91607497,
     &HOURLY_212_91614338,
+    &HOURLY_212_91621382,
     &HOURLY_224,
     &HOURLY_224_OVERLAP,
     &HOURLY_224_96804790,
@@ -1946,6 +1968,63 @@ fn verify_epoch212_91614338_predecessor(receipt: &Value, profile: &Value) -> Res
         && receipt["inert_startup"] == profile["inert_startup"]
         && inert["passed"] == true && inert["worker_started"] == false
         && inert["replay_admitted"] == false)
+}
+
+fn verify_epoch212_91621382_predecessor(receipt: &Value, profile: &Value) -> Result<bool> {
+    let prior = binding(&receipt["predecessor_terminal"])?;
+    let poh = binding(&receipt["predecessor_full_poh"])?;
+    let comparison = binding(&receipt["predecessor_verification_drain"])?;
+    let source_ref = binding(&receipt["successor_source"])?;
+    let current = Path::new(HOURLY_212_91621382.state);
+    let previous = Path::new(HOURLY_212_91614338.state);
+    ensure!(
+        prior.path == previous.join("terminal.json")
+            && poh.path == previous.join("verification-run-v1/completion.json")
+            && comparison.path == previous.join("overlap-comparison-v1/completion.json")
+            && source_ref.path == current.join("successor-source.json"),
+        "foreign epoch 212 predecessor or successor proof"
+    );
+    let terminal = prior.sealed()?;
+    let independent = poh.sealed()?;
+    let closed = comparison.sealed()?;
+    let result = binding(&closed["result"])?.sealed()?;
+    let source = source_ref.sealed()?;
+    let token = binding(&receipt["token_access"])?.sealed()?;
+    let inert = binding(&receipt["inert_startup"])?.sealed()?;
+    let checkpoint = &terminal["private_output"]["terminal_checkpoint"];
+    Ok(source["source_preparation"]["sha256"] == "243b5334c3e2b3ef7232eba9f808a068deab83457f11198578a50a446f7dce3a"
+        && receipt["successor_source"] == profile["successor_source"]
+        && receipt["predecessor_terminal"] == profile["predecessor_terminal"]
+        && receipt["predecessor_terminal"] == source["prior_terminal"]
+        && receipt["predecessor_full_poh"] == source["prior_full_poh"]
+        && receipt["predecessor_verification_drain"] == profile["predecessor_verification_drain"]
+        && receipt["predecessor_verification_drain"] == source["overlap_witness"]
+        && source["prior_terminal_pending"] == false && source["publication_authorized"] == false
+        && source["first_slot"] == 91_614_339 && source["last_slot"] == 91_621_382
+        && source["positions"] == 7_044 && source["blocks"] == 6_000
+        && source["prior_blockhash"] == checkpoint["last_blockhash"]
+        && source["bootstrap"]["accounts_hash"] == checkpoint["accounts_hash"]
+        && source["terminal"]["accounts_hash"] == "7P9c7duvCEGnBu2AhsKeoXjU35UHHpupkHVJm6hjNBhc"
+        && source["terminal_blockhash"] == "7nvUuPM6s62kaFpMoNbkWvnc24Tk9KwD2btCYJEMe486"
+        && terminal["state"] == "checkpoint-verified" && terminal["last_slot"] == 91_614_338
+        && terminal["producer_drained"] == true && terminal["guard_drained"] == true
+        && terminal["publication_authorized"] == false
+        && independent["terminal"] == json!(prior)
+        && independent["producer_invocation"] == terminal["invocation_id"]
+        && independent["archive"] == terminal["private_output"]["archive"]
+        && independent["full_poh_verified"] == true
+        && independent["positions"] == 30_339 && independent["blocks"] == 26_074
+        && independent["publication_authorized"] == false
+        && closed["schema"] == "foundation-epoch212-91614338-retained-overlap-completion-v1"
+        && closed["strict_overlap_accepted"] == true
+        && closed["manager"]["ActiveState"] == "inactive" && closed["manager"]["Result"] == "success"
+        && closed["manager"]["ControlGroup"] == "" && closed["publication_authorized"] == false
+        && result["schema"] == "foundation-epoch212-91614338-private-overlap-v1"
+        && result["successor"] == json!(prior) && result["successor_archive"] == independent["archive"]
+        && result["positions"] == 23_498 && result["publication_authorized"] == false
+        && token["same_hook_reached_projected_token"] == true && token["worker_execution"] == false
+        && receipt["inert_startup"] == profile["inert_startup"]
+        && inert["passed"] == true && inert["worker_started"] == false && inert["replay_admitted"] == false)
 }
 
 fn verify_epoch224_overlap_source(receipt: &Value) -> Result<bool> {
@@ -3876,6 +3955,9 @@ impl Focused {
                 && verify_epoch212_91614338_predecessor(&receipt, &profile)?
         } else if self.unit == HOURLY_212.unit {
             self.hourly_212_preflight(&receipt, &profile)?
+        } else if self.unit == HOURLY_212_91621382.unit {
+            self.hourly_212_preflight(&receipt, &profile)?
+                && verify_epoch212_91621382_predecessor(&receipt, &profile)?
         } else if self.unit == RETAINED_99571829_230.unit {
             self.retained_99571829_230_preflight(&receipt, &profile)?
         } else if self.unit == HOURLY_224_OVERLAP.unit {
