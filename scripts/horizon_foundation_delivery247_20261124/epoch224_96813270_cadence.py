@@ -10,9 +10,9 @@ CONTROL = BASE / "horizon-seven-publication-controller-v222"
 PREVIOUS = CONTROL / "cycle-epoch231-99896114-v1.py"
 PREVIOUS_NATIVE = CONTROL / "epoch231_99896114_cadence.py"
 CYCLE = CONTROL / "cycle-epoch224-96813270-v1.py"
-RELEASE = BASE / "horizon224-hourly-96804790-fleet-v2/acceptance.json"
+RELEASE = BASE / "horizon224-hourly-96813270-fleet-v1/acceptance.json"
 VERSION = "hourly-224-96813270-v1"
-STATE = BASE / "horizon224-hourly-96804790-runtime-v2"
+STATE = BASE / "horizon224-hourly-96813270-runtime-v1"
 UNIT = "horizon-qualify-224-hourly-96813270-v1.service"
 ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-224-hourly-96813270-v1")
 KIND = "epoch224-private-retained-hourly-overlap"
@@ -60,7 +60,7 @@ def checked_release():
 
     prior_release = previous.checked_release()
     release = bound(sealed(RELEASE))
-    assert release["schema"] == "foundation-epoch224-96804790-fleet-release-v2"
+    assert release["schema"] == "foundation-epoch224-96813270-fleet-release-v1"
     assert release["previous_cycle"] == prior_release["cycle"] == sealed(PREVIOUS)
     assert release["previous_fleet"] == prior_release["fleet"]
     assert release["previous_binding"] == prior_release["binding"] == sealed(PREVIOUS_NATIVE)
@@ -80,8 +80,10 @@ def checked_release():
     assert qualification["schema"] == "foundation-epoch224-96813270-controls-fleet-shadow-v1"
     assert qualification["same_cutoff_equivalent"]
     assert qualification["admission_issued"] is qualification["publication_authorized"] is False
-    for name in ("previous_fleet", "fleet", "roster", "terminal_collector"):
+    for name in ("previous_fleet", "fleet", "roster"):
         assert release[name] == qualification[name] == sealed(Path(release[name]["path"]))
+    assert release["terminal_collector"] == qualification["collector"]
+    assert release["terminal_collector"] == sealed(Path(release["terminal_collector"]["path"]))
     assert release["admission_authorized"] is release["publication_authorized"] is False
     return release
 

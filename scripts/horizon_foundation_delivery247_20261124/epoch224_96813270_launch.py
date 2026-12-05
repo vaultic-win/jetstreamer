@@ -15,12 +15,12 @@ BASE = Path("/var/lib/jetstreamer")
 CONTROL = BASE / "horizon-seven-publication-controller-v222"
 sys.path.insert(0, str(CONTROL))
 
-STATE = BASE / "horizon224-hourly-96804790-runtime-v2"
+STATE = BASE / "horizon224-hourly-96813270-runtime-v1"
 ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-224-hourly-96813270-v1")
 UNIT = "horizon-qualify-224-hourly-96813270-v1.service"
-GUARD = "horizon-224-hourly-96804790-protective-v2.service"
+GUARD = "horizon-224-hourly-96813270-protective-v1.service"
 TIMER = GUARD.removesuffix(".service") + ".timer"
-WATCHER = "epoch224-hourly-96804790-terminal-v2.service"
+WATCHER = "epoch224-hourly-96813270-terminal-v1.service"
 TOKENS = STATE / "tokens"
 CADENCE = "foundation-publication-cadence-v222.service"
 KIND = "epoch224-private-retained-hourly-overlap"
