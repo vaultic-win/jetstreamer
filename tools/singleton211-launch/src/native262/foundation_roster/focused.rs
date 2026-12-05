@@ -2194,6 +2194,73 @@ fn verify_epoch212_91621382_predecessor(receipt: &Value, profile: &Value) -> Res
         && inert["passed"] == true && inert["worker_started"] == false && inert["replay_admitted"] == false)
 }
 
+fn hourly_212_namespace_proven(unit: &str, namespace: &Value) -> bool {
+    let fixture = if unit == HOURLY_212_91628579.unit {
+        let fixture = &namespace["namespace"];
+        let manager = &namespace["manager"];
+        if namespace["schema"] != "foundation-epoch212-hourly-namespace-drain-v1"
+            || namespace["worker_started"] != false
+            || !namespace["fixture_invocation"].as_str().is_some_and(|id| hex(id, 32))
+            || fixture["invocation_id"] != namespace["fixture_invocation"]
+            || fixture["uid"] != 1000
+            || manager["ActiveState"] != "inactive"
+            || manager["Result"] != "success"
+            || manager["ExecMainStatus"] != "0"
+            || manager["MainPID"] != "0"
+            || manager["ControlGroup"] != ""
+        {
+            return false;
+        }
+        fixture
+    } else {
+        namespace
+    };
+    namespace["cgroup_drained"] == true
+        && namespace["publication_authorized"] == false
+        && fixture["schema"] == "foundation-epoch212-hourly-namespace-fixture-v1"
+        && fixture["readonly_bindings"] == json!(["bootstrap", "checkpoints", "genesis"])
+        && fixture["scratch_write_read_unlink"] == true
+        && fixture["replay_started"] == false
+        && fixture["publication_authorized"] == false
+}
+
+#[test]
+fn hourly_212_91628579_namespace_requires_drained_wrapper_and_matching_fixture() {
+    let invocation = "0".repeat(32);
+    let mut receipt = json!({
+        "schema": "foundation-epoch212-hourly-namespace-drain-v1",
+        "fixture_invocation": invocation,
+        "cgroup_drained": true,
+        "worker_started": false,
+        "publication_authorized": false,
+        "manager": {
+            "ActiveState": "inactive", "Result": "success", "ExecMainStatus": "0",
+            "MainPID": "0", "ControlGroup": ""
+        },
+        "namespace": {
+            "schema": "foundation-epoch212-hourly-namespace-fixture-v1",
+            "invocation_id": invocation,
+            "readonly_bindings": ["bootstrap", "checkpoints", "genesis"],
+            "scratch_write_read_unlink": true,
+            "replay_started": false,
+            "publication_authorized": false,
+            "uid": 1000
+        }
+    });
+    let unit = HOURLY_212_91628579.unit;
+    assert!(hourly_212_namespace_proven(unit, &receipt));
+    assert!(!hourly_212_namespace_proven(HOURLY_212_91621382.unit, &receipt));
+    let mut legacy_fixture = receipt["namespace"].clone();
+    legacy_fixture["cgroup_drained"] = json!(true);
+    assert!(hourly_212_namespace_proven(HOURLY_212_91621382.unit, &legacy_fixture));
+    assert!(!hourly_212_namespace_proven(unit, &legacy_fixture));
+    receipt["manager"]["MainPID"] = json!("42");
+    assert!(!hourly_212_namespace_proven(unit, &receipt));
+    receipt["manager"]["MainPID"] = json!("0");
+    receipt["namespace"]["invocation_id"] = json!("1".repeat(32));
+    assert!(!hourly_212_namespace_proven(unit, &receipt));
+}
+
 fn verify_epoch212_91628579_predecessor(receipt: &Value, profile: &Value) -> Result<bool> {
     let preparation = Bound::new(
         "/var/lib/jetstreamer/horizon212-91628579-retained-preparation-v1/preparation.json",
@@ -4180,12 +4247,8 @@ impl Focused {
             && guard["unit"] == self.unit
             && guard["plan_sha256"] == profile["static_guard_plan"]["sha256"]
             && guard["self_sha256"] == profile["guard"]["sha256"]
-            && namespace["schema"] == "foundation-epoch212-hourly-namespace-fixture-v1"
-            && namespace["readonly_bindings"] == json!(["bootstrap", "checkpoints", "genesis"])
-            && namespace["scratch_write_read_unlink"] == true
-            && namespace["cgroup_drained"] == true
-            && namespace["replay_started"] == false
-            && namespace["publication_authorized"] == false
+            && (self.unit != HOURLY_212_91628579.unit || receipt["namespace"] == profile["namespace"])
+            && hourly_212_namespace_proven(self.unit, &namespace)
             && profile["schema"] == "foundation-epoch212-hourly-runtime-profile-v1"
             && profile["first_slot"] == self.first
             && profile["first_recorded_slot"] == 91_584_000
