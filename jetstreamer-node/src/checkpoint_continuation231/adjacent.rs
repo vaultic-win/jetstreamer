@@ -32,7 +32,10 @@ mod route {
     pub(super) const PREDECESSOR_PROOF_FIELD: &str = "predecessor_overlap";
 }
 
-#[cfg(all(feature = "epoch231-adjacent-99857650-diagnostic", not(feature = "epoch231-adjacent-99865367-diagnostic")))]
+#[cfg(all(
+    feature = "epoch231-adjacent-99857650-diagnostic",
+    not(feature = "epoch231-adjacent-99865367-diagnostic")
+))]
 mod route {
     pub(super) const BOOTSTRAP: u64 = 99_849_803;
     pub(super) const END: u64 = 99_857_650;
@@ -67,7 +70,10 @@ mod route {
     pub(super) const VERIFIED_BLOCKS: u64 = 7_300;
 }
 
-#[cfg(all(feature = "epoch231-adjacent-99865367-diagnostic", not(feature = "epoch231-adjacent-99873490-diagnostic")))]
+#[cfg(all(
+    feature = "epoch231-adjacent-99865367-diagnostic",
+    not(feature = "epoch231-adjacent-99873490-diagnostic")
+))]
 mod route {
     pub(super) const BOOTSTRAP: u64 = 99_857_650;
     pub(super) const END: u64 = 99_865_367;
@@ -143,10 +149,19 @@ mod route {
 #[cfg(feature = "epoch231-adjacent-99881173-diagnostic")]
 mod route {
     pub(super) const BOOTSTRAP: u64 = 99_873_490;
-    pub(super) const END: u64 = 99_881_173;
-    pub(super) const RUN_ROOT: &str =
-        "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99881173-v1";
-    pub(super) const UNIT: &str = "horizon-qualify-checkpoint-continuation-231-99881173-v1.service";
+    const RETAINED: bool = cfg!(feature = "epoch231-retained-99888826-diagnostic");
+    pub(super) const PRIOR_END: u64 = 99_881_173;
+    pub(super) const END: u64 = if RETAINED { 99_888_826 } else { PRIOR_END };
+    pub(super) const RUN_ROOT: &str = if RETAINED {
+        "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99888826-retained-v1"
+    } else {
+        "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99881173-v1"
+    };
+    pub(super) const UNIT: &str = if RETAINED {
+        "horizon-qualify-checkpoint-continuation-231-99888826-retained-v1.service"
+    } else {
+        "horizon-qualify-checkpoint-continuation-231-99881173-v1.service"
+    };
     pub(super) const PREDECESSOR: &str = "f254a59fc0b146eda27741823db6107e";
     pub(super) const PREDECESSOR_TERMINAL: &str =
         "/var/lib/jetstreamer/horizon231-adjacent-99873490-runtime-v1/terminal.json";
@@ -157,12 +172,24 @@ mod route {
     pub(super) const SNAPSHOT_BYTES: u64 = 10_090_595_532;
     pub(super) const SNAPSHOT_NAME: &str =
         "snapshot-99873490-BL1WaHZQveZZBqBoVhmSQDSupEsaz6ZKNXb2vipJ18ZU.tar.zst";
-    pub(super) const SOURCE_SHA: &str =
-        "ef3cfd7f6564876c751c1b931c1895853d094f03f78abc69e593961001e93ce6";
+    pub(super) const SOURCE_SHA: &str = if RETAINED {
+        "578cc1e962976790b10010b2011b6d2ac084695616cb58ff2f4e8166a61a1819"
+    } else {
+        "ef3cfd7f6564876c751c1b931c1895853d094f03f78abc69e593961001e93ce6"
+    };
     pub(super) const BOOTSTRAP_ACCOUNTS: &str = "BL1WaHZQveZZBqBoVhmSQDSupEsaz6ZKNXb2vipJ18ZU";
     pub(super) const BOOTSTRAP_BLOCK: &str = "FVh4Az97VYjvKmqSNn1iLgcug11iVCofZQWK42hMtBuK";
-    pub(super) const END_ACCOUNTS: &str = "HB5SzHYoA9XvqpFXhV8XvHJZZQ5NF8rhiaDcpqqSW5zp";
-    pub(super) const END_BLOCK: &str = "GSWJJh5E1K5jEFZ2XVrvhjeq6MJbhGtGu8yAFQ3eEp9k";
+    pub(super) const PRIOR_ACCOUNTS: &str = "HB5SzHYoA9XvqpFXhV8XvHJZZQ5NF8rhiaDcpqqSW5zp";
+    pub(super) const END_ACCOUNTS: &str = if RETAINED {
+        "FNuNVHdKy9iKdN1LW21vn2WRn3XuHd8xDqoWVoV9Pig4"
+    } else {
+        PRIOR_ACCOUNTS
+    };
+    pub(super) const END_BLOCK: &str = if RETAINED {
+        "3ABj4jbMYjH9oPBYQVCe9GoF2xmKyE7yycsPyiY9Aumg"
+    } else {
+        "GSWJJh5E1K5jEFZ2XVrvhjeq6MJbhGtGu8yAFQ3eEp9k"
+    };
     pub(super) const WORKER_SHA: &str =
         match option_env!("JETSTREAMER_EPOCH231_99881173_WORKER_SHA256") {
             Some(digest) => digest,
@@ -176,6 +203,20 @@ mod route {
 }
 
 use route::*;
+
+fn checkpoint_expectations() -> Result<BTreeMap<u64, BankHashExpectation>, String> {
+    let endpoints = [(BOOTSTRAP, BOOTSTRAP_ACCOUNTS), (END, END_ACCOUNTS)];
+    #[cfg(feature = "epoch231-retained-99888826-diagnostic")]
+    let endpoints = endpoints.into_iter().chain([(PRIOR_END, PRIOR_ACCOUNTS)]);
+    endpoints
+        .into_iter()
+        .map(|(slot, hash)| {
+            hash.parse::<Hash>()
+                .map(|hash| (slot, BankHashExpectation::LegacyAccountsHash(hash)))
+                .map_err(|error| error.to_string())
+        })
+        .collect()
+}
 
 const SEGMENT: QualificationPlan = QualificationPlan {
     epoch: EPOCH,
@@ -479,15 +520,10 @@ pub(super) async fn run(
         invocation: invocation.clone(),
         receipt: receipts.join("live-restart.json"),
     };
-    let checkpoints = [(BOOTSTRAP, BOOTSTRAP_ACCOUNTS), (END, END_ACCOUNTS)]
-        .into_iter()
-        .map(|(slot, hash)| {
-            hash.parse::<Hash>()
-                .map(|hash| (slot, BankHashExpectation::LegacyAccountsHash(hash)))
-                .map_err(|error| error.to_string())
-        })
-        .collect::<Result<BTreeMap<_, _>, _>>()?;
-    let verifier = Arc::new(SnapshotVerifier::new(checkpoints, Some(shutdown.clone())));
+    let verifier = Arc::new(SnapshotVerifier::new(
+        checkpoint_expectations()?,
+        Some(shutdown.clone()),
+    ));
     let output = plan.run_root.join(format!(
         "output/epoch-{EPOCH}-slots-{}-{END}.jet",
         BOOTSTRAP + 1
@@ -665,7 +701,9 @@ mod tests {
         );
         assert_eq!(
             SEGMENT.slot_count(),
-            if cfg!(feature = "epoch231-adjacent-99881173-diagnostic") {
+            if cfg!(feature = "epoch231-retained-99888826-diagnostic") {
+                15_336
+            } else if cfg!(feature = "epoch231-adjacent-99881173-diagnostic") {
                 7_683
             } else if cfg!(feature = "epoch231-adjacent-99873490-diagnostic") {
                 8_123
@@ -677,5 +715,26 @@ mod tests {
                 7_830
             }
         );
+    }
+
+    #[cfg(feature = "epoch231-retained-99888826-diagnostic")]
+    #[test]
+    fn retained_checkpoint_is_required_before_terminal() {
+        assert_eq!(BOOTSTRAP, 99_873_490);
+        assert_eq!(END, 99_888_826);
+        assert!(
+            select_execution(ExecutionScope {
+                end_inclusive: PRIOR_END,
+                verification_end_inclusive: Some(PRIOR_END),
+                ..SCOPE
+            })
+            .is_err()
+        );
+        let verifier = SnapshotVerifier::new(checkpoint_expectations().unwrap(), None);
+        verifier.verify_legacy_accounts_hash(BOOTSTRAP, BOOTSTRAP_ACCOUNTS.parse().unwrap());
+        verifier.verify_legacy_accounts_hash(END, END_ACCOUNTS.parse().unwrap());
+        assert!(verifier.finish().is_err());
+        verifier.verify_legacy_accounts_hash(PRIOR_END, PRIOR_ACCOUNTS.parse().unwrap());
+        assert!(verifier.finish().is_ok());
     }
 }
