@@ -40,7 +40,7 @@ use focused::{
     HOURLY_224_96804790, HOURLY_224_96804790_FLAG, HOURLY_224_96804790_RETRY, HOURLY_224_96804790_RETRY_FLAG,
     HOURLY_224_96813270, HOURLY_224_96813270_FLAG,
     BRIDGE_115002263, EXTENSION_115008107, EXTENSION_115013869, EXTENSION_115021104, EXTENSION_115028054, EXTENSION_115034707, EXTENSION_115040225, EXTENSION_115046201, EXTENSION_115052244, EXTENSION_115057217, EXTENSION_115063169, ADJACENT_115069270, ADJACENT_115069270_GUARD, ADJACENT_115069270_EXCLUSIVE,
-    RETAINED_115087500, RETAINED_115080914, RETAINED_115075012, RETAINED_115075012_PLACEMENT, RETAINED_115075012_EXCLUSIVE, RETAINED_115075012_GUARD,
+    RETAINED_115093827, RETAINED_115087500, RETAINED_115080914, RETAINED_115075012, RETAINED_115075012_PLACEMENT, RETAINED_115075012_EXCLUSIVE, RETAINED_115075012_GUARD,
     ADJACENT_230, EXTENSION_231, EXTENSION_231_FLAG, RETRY_EXTENSION_231, RETRY_EXTENSION_231_FLAG, FOLLOWING_231, FOLLOWING_231_FLAG, HOURLY_99834333_231, HOURLY_99834333_231_FLAG, HOURLY_99841973_231, HOURLY_99841973_231_FLAG, ADJACENT_99849803_231, ADJACENT_99849803_231_FLAG, ADJACENT_RETRY_231, ADJACENT_RETRY_231_FLAG, ADJACENT_99857650_231, ADJACENT_99857650_231_FLAG, ADJACENT_99865367_231, ADJACENT_99865367_231_FLAG, ADJACENT_99873490_231, ADJACENT_99873490_231_FLAG, ADJACENT_99881173_231, ADJACENT_99881173_231_FLAG, RETAINED_99888826_231, RETAINED_99888826_231_FLAG, RETAINED_99888826_RETRY_231, RETAINED_99888826_RETRY_231_FLAG, RETAINED_99896114_231, RETAINED_99896114_231_FLAG, RETAINED_99896114_231_CPUS, RETAINED_99896114_231_EXCLUSIVE, RETAINED_99888826_231_CPUS, RETAINED_99888826_231_EXCLUSIVE, FEATURE_296, CODEC_WINDOW_296, CODEC_WINDOW_296_FLAG, ADJACENT_CODEC_296, ADJACENT_CODEC_296_FLAG, NEXT_CODEC_296, NEXT_CODEC_296_FLAG, CODEC_128129775_296, CODEC_128129775_296_FLAG, CODEC_128136138_296, CODEC_128136138_296_FLAG, CODEC_128143444_296, CODEC_128143444_296_FLAG, CODEC_128157157_296, CODEC_128157157_296_FLAG, CODEC_128164853_296, CODEC_128164853_296_FLAG, CODEC_128179866_296, CODEC_128179866_296_FLAG, FIRST_7871_230, FOLLOWING_REPLAY_230, FOLLOWING_REPLAY_230_EXCLUSIVE, FOLLOWING_99532078_230, FOLLOWING_99532078_230_FLAG, FOLLOWING_99540161_230, FOLLOWING_99540161_230_FLAG, FOLLOWING_99547701_230, FOLLOWING_99547701_230_FLAG, FOLLOWING_99556007_230, FOLLOWING_99556007_230_FLAG, FOLLOWING_WINDOW_266, FOLLOWING_WINDOW_266_RETRY, GAP_230, HOURLY_230, HOURLY_231, HOURLY_231_ALL_CPUS, HOURLY_231_EXCLUSIVE, HOURLY_231_FLAG, LOADER_296, NEXT_V1627_230, OVERLAP_266,
     NEXT_HOURLY_266, NEXT_HOURLY_266_EXCLUSIVE, OVERLAP_266_EXCLUSIVE, PREDECESSOR_266, RESTORE_258, RESTORE_260, RETRY_NEXT_V1627_230, SCOPES, SECOND_HOURLY_230,
     SUCCESSOR_REPLAY_230, SUCCESSOR_WINDOW_266, WINDOW_266,
@@ -2452,6 +2452,11 @@ fn measure(
             Some(window266_next::retained_115087500_predecessor(n)?),
         _ => None,
     };
+    let retained_115093827_drain = match &quote {
+        Some(Quote::Focused(spec, _)) if spec.unit == RETAINED_115093827.unit =>
+            Some(window266_next::retained_115093827_predecessor(n)?),
+        _ => None,
+    };
     let extension_115063169_drain = match &quote {
         Some(Quote::Focused(spec, _)) if spec.unit == EXTENSION_115063169.unit =>
             Some(window266_next::extension_115063169_predecessor(n)?),
@@ -3218,7 +3223,7 @@ fn measure(
         closed_predecessor_266 = Some((rows.remove(index), proof));
     }
     if quote.is_some() && !live_replays.contains_key(&266) {
-        for spec in [&WINDOW_266, &SUCCESSOR_WINDOW_266, &FOLLOWING_WINDOW_266_RETRY, &NEXT_HOURLY_266, &WINDOW_114961313, &WINDOW_114966869, &WINDOW_114971743, &WINDOW_114977106, &WINDOW_114982600, &WINDOW_114988960, &WINDOW_114995346, &BRIDGE_115002263, &EXTENSION_115008107, &EXTENSION_115013869, &EXTENSION_115021104, &EXTENSION_115028054, &EXTENSION_115034707, &EXTENSION_115040225, &EXTENSION_115046201, &EXTENSION_115052244, &EXTENSION_115057217, &EXTENSION_115063169, &ADJACENT_115069270, &RETAINED_115075012, &RETAINED_115080914, &RETAINED_115087500] {
+        for spec in [&WINDOW_266, &SUCCESSOR_WINDOW_266, &FOLLOWING_WINDOW_266_RETRY, &NEXT_HOURLY_266, &WINDOW_114961313, &WINDOW_114966869, &WINDOW_114971743, &WINDOW_114977106, &WINDOW_114982600, &WINDOW_114988960, &WINDOW_114995346, &BRIDGE_115002263, &EXTENSION_115008107, &EXTENSION_115013869, &EXTENSION_115021104, &EXTENSION_115028054, &EXTENSION_115034707, &EXTENSION_115040225, &EXTENSION_115046201, &EXTENSION_115052244, &EXTENSION_115057217, &EXTENSION_115063169, &ADJACENT_115069270, &RETAINED_115075012, &RETAINED_115080914, &RETAINED_115087500, &RETAINED_115093827] {
             if let Some(index) = rows.iter().position(|row| {
                 row["epoch"] == 266 && row["producer"]["Id"] == spec.unit
             }) && let Some(proof) = focused::window_266_drained(n, spec, Some(&rows[index]))?
@@ -3450,6 +3455,7 @@ fn measure(
         266 if adjacent_115069270_drain.is_some() => ADJACENT_115069270.cpus,
         266 if retained_115080914_drain.is_some() => RETAINED_115080914.cpus,
         266 if retained_115087500_drain.is_some() => RETAINED_115087500.cpus,
+        266 if retained_115093827_drain.is_some() => RETAINED_115093827.cpus,
         266 if retained_115075012_drain.is_some() => RETAINED_115075012.cpus,
         266 => OVERLAP_266.cpus,
         271 if matches!(&quote, Some(Quote::Holding271Tail(_))) => holding271_tail::CPUS,
@@ -3687,7 +3693,7 @@ fn measure(
             replay296::verify_cpu_group(spec.cpus, &adjacent_266_group)?;
             &adjacent_266_group
         }
-        Some(Quote::Focused(spec, _)) if [RETAINED_115075012.unit, RETAINED_115080914.unit, RETAINED_115087500.unit].contains(&spec.unit) => {
+        Some(Quote::Focused(spec, _)) if [RETAINED_115075012.unit, RETAINED_115080914.unit, RETAINED_115087500.unit, RETAINED_115093827.unit].contains(&spec.unit) => {
             replay296::verify_cpu_group(RETAINED_115075012_PLACEMENT, &retained_115075012_group)?;
             &retained_115075012_group
         }
@@ -3963,7 +3969,7 @@ fn measure(
                 "epoch {epoch} overlaps the active adjacent epoch 266 physical cores"
             );
         }
-        if [RETAINED_115075012.unit, RETAINED_115080914.unit, RETAINED_115087500.unit].contains(&replay.unit) {
+        if [RETAINED_115075012.unit, RETAINED_115080914.unit, RETAINED_115087500.unit, RETAINED_115093827.unit].contains(&replay.unit) {
             replay296::verify_cpu_group(RETAINED_115075012_PLACEMENT, &retained_115075012_group)?;
             ensure!(
                 exclusive.is_disjoint(&retained_115075012_group),
@@ -5541,6 +5547,17 @@ fn measure(
                 binding["producer_unit"] = json!(spec.unit);
                 binding["guard_cpu"] = json!(RETAINED_115075012_GUARD);
             }
+            if let Some(drain) = &retained_115093827_drain {
+                ensure!(
+                    &window266_next::retained_115093827_predecessor(n)? == drain,
+                    "epoch 266 overlap checkpoint changed during complete admission pricing"
+                );
+                binding["predecessor_drain"] = json!(drain);
+                binding["strict_overlap"] = json!(window266_next::retained_115093827_overlap());
+                binding["source_window"] = json!(window266_next::retained_115093827_source());
+                binding["producer_unit"] = json!(spec.unit);
+                binding["guard_cpu"] = json!(RETAINED_115075012_GUARD);
+            }
             if let Some(drain) = &extension_115063169_drain {
                 ensure!(
                     &window266_next::extension_115063169_predecessor(n)? == drain,
@@ -5874,6 +5891,7 @@ pub fn run() -> Result<()> {
                         | "--window-115075012-retained-quote"
                         | "--window-115080914-retained-quote"
                         | "--window-115087500-retained-quote"
+                        | "--window-115093827-retained-quote"
                         | "--verify266-bridge-overlap-quote"
                         | "--verify266-extension-overlap-quote"
                         | "--verify266-115013869-overlap-quote"
@@ -6381,6 +6399,7 @@ pub fn run() -> Result<()> {
                         | "--window-115075012-retained-quote"
                         | "--window-115080914-retained-quote"
                         | "--window-115087500-retained-quote"
+                        | "--window-115093827-retained-quote"
                         | "--predecessor266-quote"
                         | "--focused296-quote"
                         | "--trace296-quote"
@@ -6458,6 +6477,7 @@ pub fn run() -> Result<()> {
                 Some("--window-115069270-adjacent-quote") => &ADJACENT_115069270,
                 Some("--window-115080914-retained-quote") => &RETAINED_115080914,
                 Some("--window-115087500-retained-quote") => &RETAINED_115087500,
+                Some("--window-115093827-retained-quote") => &RETAINED_115093827,
                 Some("--window-115075012-retained-quote") => &RETAINED_115075012,
                 Some("--predecessor266-quote") => &PREDECESSOR_266,
                 Some("--trace296-quote") => &TRACE_296,

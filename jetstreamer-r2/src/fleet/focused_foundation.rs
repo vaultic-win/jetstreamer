@@ -520,8 +520,19 @@ const RETAINED_115087500: WindowScope = WindowScope {
     ..ADJACENT_115069270
 };
 
+const RETAINED_115093827: WindowScope = WindowScope {
+    unit: "horizon-qualify-checkpoint-continuation-266-window-115093827-retained-v1.service",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115093827-retained-v1",
+    state: "horizon266-window-115063170-115093827-retained-runtime-v1",
+    admitted: "horizon266-window-115093827-retained-admitted-v1",
+    profile_sha: "03b4a58d77624cbb734b476ba1e16b54f189af9e65b6cf402a05c15e93dc0f7b",
+    preflight_sha: "196a2ce8cf576d46cda5145ba8e8a2d7b175a78f56cd01f6dd3042ba55613c66",
+    last: 115_093_827,
+    ..ADJACENT_115069270
+};
+
 fn window_scope(unit: &str) -> Option<&'static WindowScope> {
-    [&WINDOW_266, &SUCCESSOR_266, &FOLLOWING_266, &FOLLOWING_266_RETRY, &NEXT_HOURLY_266, &WINDOW_114961313, &WINDOW_114966869, &WINDOW_114971743, &WINDOW_114977106, &WINDOW_114982600, &WINDOW_114988960, &WINDOW_114995346, &BRIDGE_115002263, &EXTENSION_115008107, &EXTENSION_115013869, &EXTENSION_115021104, &EXTENSION_115028054, &EXTENSION_115034707, &EXTENSION_115040225, &EXTENSION_115046201, &EXTENSION_115052244, &EXTENSION_115057217, &EXTENSION_115063169, &ADJACENT_115069270, &RETAINED_115075012, &RETAINED_115080914, &RETAINED_115087500]
+    [&WINDOW_266, &SUCCESSOR_266, &FOLLOWING_266, &FOLLOWING_266_RETRY, &NEXT_HOURLY_266, &WINDOW_114961313, &WINDOW_114966869, &WINDOW_114971743, &WINDOW_114977106, &WINDOW_114982600, &WINDOW_114988960, &WINDOW_114995346, &BRIDGE_115002263, &EXTENSION_115008107, &EXTENSION_115013869, &EXTENSION_115021104, &EXTENSION_115028054, &EXTENSION_115034707, &EXTENSION_115040225, &EXTENSION_115046201, &EXTENSION_115052244, &EXTENSION_115057217, &EXTENSION_115063169, &ADJACENT_115069270, &RETAINED_115075012, &RETAINED_115080914, &RETAINED_115087500, &RETAINED_115093827]
         .into_iter()
         .find(|scope| scope.unit == unit)
 }
@@ -1238,6 +1249,13 @@ const SCOPES: &[Scope] = &[
     },
     Scope {
         epoch: 266,
+        unit: RETAINED_115093827.unit,
+        attempt: "window-115093827-retained-v1",
+        state: RETAINED_115093827.state,
+        kind: "epoch266-private-hourly-window",
+    },
+    Scope {
+        epoch: 266,
         unit: EXTENSION_115063169.unit,
         attempt: "window-115063169-extension-v1",
         state: EXTENSION_115063169.state,
@@ -1415,7 +1433,7 @@ fn evidence(registration: &Value, key: &str) -> Result<Value> {
         (mode == 0o444
             && (exact_custody || (matches!(key, "node_plan" | "admission")
                 && bound.path == Path::new(&format!("/var/lib/jetstreamer/{}/{key}.json", scope.admitted)))))
-            || (exact_custody && [ADJACENT_115069270.unit, RETAINED_115075012.unit, RETAINED_115080914.unit, RETAINED_115087500.unit].contains(&scope.unit) && mode == 0o440 && meta.gid() == 1000)
+            || (exact_custody && [ADJACENT_115069270.unit, RETAINED_115075012.unit, RETAINED_115080914.unit, RETAINED_115087500.unit, RETAINED_115093827.unit].contains(&scope.unit) && mode == 0o440 && meta.gid() == 1000)
     });
     ensure!(
         bound.path.canonicalize()? == bound.path
@@ -1721,7 +1739,7 @@ fn check_window_scope(
             && launch["bootstrap_custody"]["sha256"] == scope.custody_sha
             && custody["copy_drained"] == true
             && custody["bootstrap_slot"] == scope.first - 1
-            && if [ADJACENT_115069270.unit, RETAINED_115075012.unit, RETAINED_115080914.unit, RETAINED_115087500.unit].contains(&scope.unit) {
+            && if [ADJACENT_115069270.unit, RETAINED_115075012.unit, RETAINED_115080914.unit, RETAINED_115087500.unit, RETAINED_115093827.unit].contains(&scope.unit) {
                 custody["whole_file_sha256_verified_by_restore"] == true
                     && custody["replay_admitted"] == false
             } else {
