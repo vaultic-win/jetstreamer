@@ -1,6 +1,6 @@
 use super::{
-    BOOTSTRAP_SLOT, FIRST_HOURLY_END_SLOT, OUTPUT_END_SLOT, SECOND_HOURLY_END_SLOT,
-    THIRD_HOURLY_END_SLOT, verify_checkpoints, verify_rooted_tables,
+    BOOTSTRAP_SLOT, FIRST_HOURLY_END_SLOT, FOURTH_HOURLY_END_SLOT, OUTPUT_END_SLOT,
+    SECOND_HOURLY_END_SLOT, THIRD_HOURLY_END_SLOT, verify_checkpoints, verify_rooted_tables,
 };
 use crate::{BankHashExpectation, SlotPresenceState, build_slot_presence_map};
 use jetstreamer_firehose::{
@@ -239,7 +239,7 @@ async fn scheduler_and_car_reader_use_the_repaired_ranges() {
 }
 
 #[test]
-fn third_hourly_window_requires_all_four_registered_checkpoints() {
+fn hourly_windows_require_their_registered_checkpoints() {
     use super::super::BankHashExpectation::LegacyAccountsHash;
     let expected = std::collections::BTreeMap::from([
         (
@@ -276,9 +276,22 @@ fn third_hourly_window_requires_all_four_registered_checkpoints() {
         ),
     ]);
     verify_checkpoints(&expected, THIRD_HOURLY_END_SLOT).unwrap();
-    for slot in expected.keys() {
-        let mut missing = expected.clone();
-        missing.remove(slot);
-        assert!(verify_checkpoints(&missing, THIRD_HOURLY_END_SLOT).is_err());
+    assert!(verify_checkpoints(&expected, FOURTH_HOURLY_END_SLOT).is_err());
+    let mut expected = expected;
+    expected.insert(
+        FOURTH_HOURLY_END_SLOT,
+        LegacyAccountsHash(
+            "EieHHdSMsBNY7aWUbV3HCbKVqCrLy9YFThMqC3deNDoo"
+                .parse()
+                .unwrap(),
+        ),
+    );
+    for terminal in [THIRD_HOURLY_END_SLOT, FOURTH_HOURLY_END_SLOT] {
+        verify_checkpoints(&expected, terminal).unwrap();
+        for (&slot, _) in expected.range(..=terminal) {
+            let mut missing = expected.clone();
+            missing.remove(&slot);
+            assert!(verify_checkpoints(&missing, terminal).is_err());
+        }
     }
 }
