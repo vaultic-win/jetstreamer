@@ -514,6 +514,9 @@ fn main() -> Result<()> {
         [command, terminal_sha, verification_sha] if command == "compare-266-115075012-retained-overlap" => {
             bridge266_overlap::compare_115075012_retained(terminal_sha, verification_sha)?
         }
+        [command, terminal_sha, verification_sha] if command == "compare-266-115080914-retained-overlap" => {
+            bridge266_overlap::compare_115080914_retained(terminal_sha, verification_sha)?
+        }
         [command, digest] if command == "monitor-hourly224-96788114-terminal" => {
             terminal::monitor_hourly224_96788114(digest)?
         }

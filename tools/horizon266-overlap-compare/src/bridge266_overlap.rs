@@ -379,48 +379,91 @@ pub(super) fn compare_115063169_extension(drain_sha: &str) -> Result<Value> {
 }
 
 
+struct RetainedWindow {
+    drain: &'static str,
+    verification: &'static str,
+    unit: &'static str,
+    last: u64,
+    poh_blocks: u64,
+}
+
+const RETAINED_115069270: RetainedWindow = RetainedWindow {
+    drain: "/var/lib/jetstreamer/horizon266-window-115063170-115069270-adjacent-runtime-v1/terminal.json",
+    verification: "/var/lib/jetstreamer/horizon266-through-115069270-full-poh-v1/receipt.json",
+    unit: "horizon-qualify-checkpoint-continuation-266-window-115069270-adjacent-v1.service",
+    last: 115_069_270,
+    poh_blocks: 5_200,
+};
+
+const RETAINED_115075012: RetainedWindow = RetainedWindow {
+    drain: "/var/lib/jetstreamer/horizon266-window-115063170-115075012-retained-runtime-v1/terminal.json",
+    verification: "/var/lib/jetstreamer/horizon266-through-115075012-full-poh-v1/receipt.json",
+    unit: "horizon-qualify-checkpoint-continuation-266-window-115075012-retained-v1.service",
+    last: 115_075_012,
+    poh_blocks: 10_200,
+};
+
+const RETAINED_115080914: RetainedWindow = RetainedWindow {
+    drain: "/var/lib/jetstreamer/horizon266-window-115063170-115080914-retained-runtime-v1/terminal.json",
+    verification: "/var/lib/jetstreamer/horizon266-through-115080914-full-poh-v1/receipt.json",
+    unit: "horizon-qualify-checkpoint-continuation-266-window-115080914-retained-v1.service",
+    last: 115_080_914,
+    poh_blocks: 15_100,
+};
+
 pub(super) fn compare_115075012_retained(current_sha: &str, verification_sha: &str) -> Result<Value> {
+    compare_retained(
+        (&RETAINED_115069270,
+         "22bdd73566639ac8b65582f4c79408739208da455addd34e40e74dfc80a5f520",
+         "02ca5064f2f31cc7b27b692ef310ff7e59f7fd352c45890c8a35e524a7f30495"),
+        (&RETAINED_115075012, current_sha, verification_sha),
+    )
+}
+
+pub(super) fn compare_115080914_retained(current_sha: &str, verification_sha: &str) -> Result<Value> {
+    compare_retained(
+        (&RETAINED_115075012,
+         "82f5be22ce12332a1ad9045d11ea5cd8ef4a73d09cba16af9048c683b6551e75",
+         "d122441c9393a848d9d8636effd85ef425b82d05de3a097f820005c08b0b8159"),
+        (&RETAINED_115080914, current_sha, verification_sha),
+    )
+}
+
+fn compare_retained(
+    previous: (&RetainedWindow, &str, &str),
+    current: (&RetainedWindow, &str, &str),
+) -> Result<Value> {
     const FIRST: u64 = 115_063_170;
-    const SHARED_LAST: u64 = 115_069_270;
-    const LAST: u64 = 115_075_012;
-    const PREVIOUS: &str = "/var/lib/jetstreamer/horizon266-window-115063170-115069270-adjacent-runtime-v1/terminal.json";
-    const PREVIOUS_SHA: &str = "22bdd73566639ac8b65582f4c79408739208da455addd34e40e74dfc80a5f520";
-    const CURRENT: &str = "/var/lib/jetstreamer/horizon266-window-115063170-115075012-retained-runtime-v1/terminal.json";
-    const PREVIOUS_POH: &str = "/var/lib/jetstreamer/horizon266-through-115069270-full-poh-v1/receipt.json";
-    const PREVIOUS_POH_SHA: &str = "02ca5064f2f31cc7b27b692ef310ff7e59f7fd352c45890c8a35e524a7f30495";
-    const CURRENT_POH: &str = "/var/lib/jetstreamer/horizon266-through-115075012-full-poh-v1/receipt.json";
     terminal::require_root()?;
-    for (drain, drain_sha, proof, proof_sha, last, blocks) in [
-        (PREVIOUS, PREVIOUS_SHA, PREVIOUS_POH, PREVIOUS_POH_SHA, SHARED_LAST, 5_200),
-        (CURRENT, current_sha, CURRENT_POH, verification_sha, LAST, 10_200),
+    let (previous, previous_sha, previous_poh_sha) = previous;
+    let (current, current_sha, current_poh_sha) = current;
+    for (window, drain_sha, proof_sha) in [
+        (previous, previous_sha, previous_poh_sha),
+        (current, current_sha, current_poh_sha),
     ] {
-        let drain = bound_json(drain, drain_sha)?;
+        let drain = bound_json(window.drain, drain_sha)?;
         let native = &drain["native_terminal"];
         let closure = bound_json(
             native["path"].as_str().context("native terminal path")?,
             native["sha256"].as_str().context("native terminal digest")?,
         )?;
-        let verification = bound_json(proof, proof_sha)?;
+        let verification = bound_json(window.verification, proof_sha)?;
         ensure!(
             verification["archive"] == closure["archive"]
                 && verification["native_terminal"] == *native
                 && verification["first_slot"] == FIRST
-                && verification["last_slot"] == last
-                && verification["positions"] == last - FIRST + 1
-                && verification["poh_blocks"] == blocks
+                && verification["last_slot"] == window.last
+                && verification["positions"] == window.last - FIRST + 1
+                && verification["poh_blocks"] == window.poh_blocks
                 && verification["publication_authorized"] == false,
             "epoch 266 independent PoH receipt does not bind the selected window"
         );
     }
     let (prior, old_manifest, old_terminal) = capture_window_from(
-        FIRST, PREVIOUS, PREVIOUS_SHA,
-        "horizon-qualify-checkpoint-continuation-266-window-115069270-adjacent-v1.service",
-        SHARED_LAST, SHARED_LAST,
+        FIRST, previous.drain, previous_sha, previous.unit, previous.last, previous.last,
     )?;
     let (next, new_manifest, new_terminal) = capture_window_from(
-        FIRST, CURRENT, current_sha,
-        "horizon-qualify-checkpoint-continuation-266-window-115075012-retained-v1.service",
-        LAST, SHARED_LAST,
+        FIRST, current.drain, current_sha, current.unit, current.last, previous.last,
     )?;
     ensure!(
         old_manifest.bootstrap == new_manifest.bootstrap
@@ -429,16 +472,16 @@ pub(super) fn compare_115075012_retained(current_sha: &str, verification_sha: &s
             && next.parent_hash == old_manifest.terminal.last_blockhash,
         "epoch 266 retained windows differ at bootstrap, write-version limits or terminal"
     );
-    let digest = normalized::compare("epoch 266 overlap through 115069270", &prior, &next)?;
+    let digest = normalized::compare(&format!("epoch 266 overlap through {}", previous.last), &prior, &next)?;
     Ok(json!({
-        "schema": "foundation-epoch266-115075012-private-overlap-v1",
-        "epoch": EPOCH, "first_slot": FIRST, "last_slot": SHARED_LAST,
-        "positions": SHARED_LAST - FIRST + 1, "normalized_sha256": sha256_hex_string(&digest),
+        "schema": format!("foundation-epoch266-{}-private-overlap-v1", current.last),
+        "epoch": EPOCH, "first_slot": FIRST, "last_slot": previous.last,
+        "positions": previous.last - FIRST + 1, "normalized_sha256": sha256_hex_string(&digest),
         "overlap_blockhash": next.parent_hash,
-        "predecessor": {"path": PREVIOUS, "sha256": PREVIOUS_SHA},
-        "successor": {"path": CURRENT, "sha256": current_sha},
-        "predecessor_full_poh": {"path": PREVIOUS_POH, "sha256": PREVIOUS_POH_SHA},
-        "successor_full_poh": {"path": CURRENT_POH, "sha256": verification_sha},
+        "predecessor": {"path": previous.drain, "sha256": previous_sha},
+        "successor": {"path": current.drain, "sha256": current_sha},
+        "predecessor_full_poh": {"path": previous.verification, "sha256": previous_poh_sha},
+        "successor_full_poh": {"path": current.verification, "sha256": current_poh_sha},
         "predecessor_archive": old_terminal["archive"], "successor_archive": new_terminal["archive"],
         "successor_invocation": new_terminal["invocation_id"], "publication_authorized": false,
     }))
