@@ -667,6 +667,12 @@ fn main() -> Result<()> {
         [command, digest] if command == "monitor-retained231-99888826-terminal" => {
             terminal::monitor_retained231_99888826(digest)?
         }
+        [command, digest] if command == "monitor-retained231-99888826-retry-terminal" => {
+            terminal::monitor_retained231_99888826_retry(digest)?
+        }
+        [command, terminal, launch, verification] if command == "compare-hourly231-99888826-retry-overlap" => {
+            terminal::compare_hourly231_99888826_retry_overlap(terminal, launch, verification)?
+        }
         [command, terminal, launch, verification] if command == "compare-hourly231-99888826-overlap" => {
             terminal::compare_hourly231_99888826_overlap(terminal, launch, verification)?
         }

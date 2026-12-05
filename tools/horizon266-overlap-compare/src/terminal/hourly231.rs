@@ -177,6 +177,16 @@ pub(super) const RETAINED_99888826: Window = Window {
     ..ADJACENT_99881173
 };
 
+pub(super) const RETAINED_99888826_RETRY: Window = Window {
+    state: "/var/lib/jetstreamer/horizon231-99888826-retained-retry-runtime-v2",
+    unit: "horizon-qualify-checkpoint-continuation-231-99888826-retained-retry-v2.service",
+    node: "/var/lib/jetstreamer/horizon231-99888826-retained-retry-static-v2/jetstreamer-node",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99888826-retained-retry-v2",
+    guard: "horizon-231-99888826-retained-retry-protective-v2.service",
+    timer: "horizon-231-99888826-retained-retry-protective-v2.timer",
+    ..RETAINED_99888826
+};
+
 const RETAINED_231_PRIOR_TERMINAL: &str =
     "99c73765e14ff17635547f52ce757ad247452969369d8b4fd8ee48266a3a3ddd";
 const RETAINED_231_PRIOR_VERIFICATION: &str =
@@ -203,7 +213,7 @@ fn bootstrap(window: &Window) -> (u64, &'static str) {
         unit if unit == ADJACENT_99873490.unit => {
             (ADJACENT_99865367.last, ADJACENT_99865367.terminal_hash)
         }
-        unit if [ADJACENT_99881173.unit, RETAINED_99888826.unit].contains(&unit) => {
+        unit if [ADJACENT_99881173.unit, RETAINED_99888826.unit, RETAINED_99888826_RETRY.unit].contains(&unit) => {
             (ADJACENT_99873490.last, ADJACENT_99873490.terminal_hash)
         }
         unit if [ADJACENT_99849803.unit, ADJACENT_99849803_RETRY.unit].contains(&unit) => {
@@ -223,6 +233,9 @@ fn worker_sha(window: &Window) -> &'static str {
         }
         unit if unit == ADJACENT_99873490.unit => {
             "f66d3df7c76a858365b7eb9d3c7299289cec2e90e0f7beeb4884c46fd3609885"
+        }
+        unit if unit == RETAINED_99888826_RETRY.unit => {
+            "27b653c724e5be6ba906d7a6e21cdde98549b2a2806aa961c2ea47448ee1a0d3"
         }
         unit if [ADJACENT_99881173.unit, RETAINED_99888826.unit].contains(&unit) => {
             "41cea72ea3ddc25bca554f4f10f44a66e1521365bbcf3e8dd2acc77a5eaa2986"
@@ -320,7 +333,7 @@ fn output(window: &Window, launch: &Value) -> Result<Value> {
                 || manifest.bootstrap.last_blockhash == ADJACENT_99857650.terminal_blockhash)
             && (window.unit != ADJACENT_99873490.unit
                 || manifest.bootstrap.last_blockhash == ADJACENT_99865367.terminal_blockhash)
-            && (![ADJACENT_99881173.unit, RETAINED_99888826.unit].contains(&window.unit)
+            && (![ADJACENT_99881173.unit, RETAINED_99888826.unit, RETAINED_99888826_RETRY.unit].contains(&window.unit)
                 || manifest.bootstrap.last_blockhash == ADJACENT_99873490.terminal_blockhash)
             && manifest.terminal.slot == window.last
             && manifest.terminal.slot_complete
@@ -358,7 +371,7 @@ fn output_with_intermediate(
     boot: &str,
 ) -> Result<Value> {
     let mut result = output(window, launch)?;
-    if window.unit == RETAINED_99888826.unit {
+    if [RETAINED_99888826.unit, RETAINED_99888826_RETRY.unit].contains(&window.unit) {
         let previous = Reference::new(
             Path::new(ADJACENT_99881173.state).join("terminal.json"),
             RETAINED_231_PRIOR_TERMINAL,
@@ -466,7 +479,7 @@ fn capture_overlap(
     let manifest: HistoricalSegmentManifest = serde_json::from_slice(&manifest_bytes)?;
     let archive_path = Path::new(string(&private["archive"], "path")?);
     let (archive, identity) = open_source(archive_path)?;
-    let (first, anchor) = if [ADJACENT_99881173.unit, RETAINED_99888826.unit].contains(&window.unit) {
+    let (first, anchor) = if [ADJACENT_99881173.unit, RETAINED_99888826.unit, RETAINED_99888826_RETRY.unit].contains(&window.unit) {
         (ADJACENT_99873490.last + 1, ADJACENT_99873490.terminal_blockhash)
     } else {
         (FIRST, BOOTSTRAP_BLOCKHASH)
@@ -609,11 +622,14 @@ fn compare_overlap(
 }
 
 pub(super) fn compare_99888826_overlap(
+    window: &Window,
     terminal_sha: &str,
     launch_sha: &str,
     verification_sha: &str,
 ) -> Result<Value> {
     require_root()?;
+    ensure!([RETAINED_99888826.unit, RETAINED_99888826_RETRY.unit].contains(&window.unit),
+        "foreign epoch 231 retained overlap scope");
     let previous_terminal = Reference::new(
         Path::new(ADJACENT_99881173.state).join("terminal.json"), RETAINED_231_PRIOR_TERMINAL,
     ).read()?;
@@ -625,7 +641,7 @@ pub(super) fn compare_99888826_overlap(
             previous_launch,
             &ADJACENT_99881173,
         ));
-        let current = capture_overlap(&RETAINED_99888826, terminal_sha, launch_sha, &ADJACENT_99881173);
+        let current = capture_overlap(window, terminal_sha, launch_sha, &ADJACENT_99881173);
         Ok((previous.join().map_err(|_| anyhow::anyhow!("epoch 231 predecessor reader panicked"))??, current?))
     })?;
     let (old, old_terminal, prior, old_bootstrap) = previous;
@@ -641,7 +657,7 @@ pub(super) fn compare_99888826_overlap(
                 && body["producer_invocation"] == terminal["invocation_id"]
                 && body["archive"] == terminal["private_output"]["archive"]
                 && body["positions"] == window.last - bootstrap(window).0
-                && body["blocks"] == if window.unit == RETAINED_99888826.unit { 14_100 } else { 7_200 }
+                && body["blocks"] == if [RETAINED_99888826.unit, RETAINED_99888826_RETRY.unit].contains(&window.unit) { 14_100 } else { 7_200 }
                 && body["verified"] == true
                 && body["qualified_current_branch"] == true
                 && body["publication_authorized"] == false,
@@ -650,7 +666,7 @@ pub(super) fn compare_99888826_overlap(
         Ok(reference)
     };
     let prior_verification = verify(&ADJACENT_99881173, &old_terminal, &prior, RETAINED_231_PRIOR_VERIFICATION)?;
-    let successor_verification = verify(&RETAINED_99888826, &new_terminal, &successor, verification_sha)?;
+    let successor_verification = verify(window, &new_terminal, &successor, verification_sha)?;
     ensure!(
         old_bootstrap == new_bootstrap
             && old.versions.first_raw == new.versions.first_raw

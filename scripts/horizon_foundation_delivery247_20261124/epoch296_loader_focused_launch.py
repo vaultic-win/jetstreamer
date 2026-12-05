@@ -1036,7 +1036,8 @@ def current_fit(kit, roster, root, scope, *, held=False):
     expected = set(roster["owners"])
     support = {}
     retained_231 = scope.unit == "horizon-qualify-checkpoint-continuation-231-99888826-retained-v1.service"
-    if scope in (RETAINED_115075012, RETAINED_115080914) or retained_231:
+    retained_231_retry = scope.unit == "horizon-qualify-checkpoint-continuation-231-99888826-retained-retry-v2.service"
+    if scope in (RETAINED_115075012, RETAINED_115080914) or retained_231 or retained_231_retry:
         running = {line.split()[0] for line in listing.splitlines() if line.strip()}
         live |= running & expected
         unaccounted = {name for name in running if name.startswith(("qa-foundation-", "epoch"))}
@@ -1063,7 +1064,7 @@ def current_fit(kit, roster, root, scope, *, held=False):
                 assert current["ActiveState"] == "active" and current["MemorySwapMax"] == "0"
                 assert protected_cpus.isdisjoint(cpus(current["AllowedCPUs"]))
                 support[name] = {"receipt": reference, "current": current, "disk_bytes": bytes_reserved}
-        if scope is RETAINED_115080914:
+        if scope is RETAINED_115080914 or retained_231_retry:
             watcher_limits = {
                 "epoch212-hourly-91607497-terminal-v1.service": (
                     V / "horizon212-hourly-91607497-runtime-v1/terminal-watcher.json",
@@ -1073,13 +1074,21 @@ def current_fit(kit, roster, root, scope, *, held=False):
                     V / "horizon231-99888826-retained-runtime-v1/terminal-watcher.json",
                     "55", 2 << 30,
                 ),
+                "epoch224-hourly-96804790-terminal-v1.service": (
+                    V / "horizon224-hourly-96804790-runtime-v1/terminal-watcher.json",
+                    "17", 1 << 30,
+                ),
+                "epoch266-window-115080914-retained-terminal-v1.service": (
+                    V / "horizon266-window-115063170-115080914-retained-runtime-v1/watch-dispatch.json",
+                    "15", 1 << 30,
+                ),
             }
             for name in (unaccounted - expected) & watcher_limits.keys():
                 path, allowed_cpus, memory = watcher_limits[name]
                 reference = ops.ref(path)
                 receipt = ops.bound(reference)
-                assert receipt["unit"] == name
                 recorded = receipt["watcher"]
+                assert receipt.get("unit", recorded.get("Id")) == name
                 current = ops.props(name, ["ActiveState", "InvocationID", "MainPID", "AllowedCPUs",
                                            "MemoryMax", "MemorySwapMax", "MemoryCurrent"])
                 assert all(current[key] == recorded[key] for key in ("ActiveState", "InvocationID", "MainPID"))
