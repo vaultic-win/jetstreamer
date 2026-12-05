@@ -1053,6 +1053,72 @@ fn compare_epoch224(terminal_sha: &str, verification_sha: &str, with_history: bo
     Ok(result)
 }
 
+pub(super) fn compare_epoch224_96821478_overlap(
+    terminal_sha: &str,
+    verification_sha: &str,
+) -> Result<Value> {
+    require_root()?;
+    const ANCHOR: &str = "FoQQ2aee2RRZnc94GSr3KnAWCw3DDshKuAer3HpJDHg";
+    const INVOCATION: &str = "b64a5e3998444e0cb004e000fa565e92";
+    const LAUNCH: &str = "129671b00017633b3c922fc5c8894669622d8d043577bfaa9f3e242dc77c926c";
+    const PRIOR_TERMINAL: &str = "043e8599e40003ba71ab4389d266c11cc10393aab6da4b3a017d461a6aa2d590";
+    const PRIOR_POH: &str = "f5b6803f902b23a4361c12e3734fed3e880240dee73bc1ebc14e46dfd005570a";
+    let predecessor = &EPOCH224_96813270;
+    let successor = &EPOCH224_96821478;
+    let state = Path::new(successor.state);
+    let launch = Reference::new(state.join("cadence-registration.json"), LAUNCH);
+    let terminal = Reference::new(state.join("terminal.json"), terminal_sha);
+    let verification = Reference::new(state.join("verification-run-v1/completion.json"), verification_sha);
+    let predecessor_verification = Reference::new(
+        Path::new(predecessor.state).join("verification-run-v1/completion.json"),
+        PRIOR_POH,
+    );
+    let evidence = terminal.read()?;
+    let full = verification.read()?;
+    ensure!(
+        launch.read()?["invocation_id"] == INVOCATION
+            && evidence["launch"] == json!(launch)
+            && evidence["invocation_id"] == INVOCATION
+            && evidence["failure"].is_null()
+            && full["schema"] == "foundation-epoch224-96821478-private-verification-completion-v1"
+            && full["blocks"] == 51_143
+            && predecessor_verification.read()?["blocks"] == 43_443,
+        "epoch 224 overlap requires the admitted successor and both independent block counts"
+    );
+    let (before, before_manifest, before_terminal, before_evidence) =
+        capture_hourly_overlap(predecessor, predecessor, ANCHOR, PRIOR_TERMINAL, PRIOR_POH)?;
+    let (after, after_manifest, after_terminal, after_evidence) =
+        capture_hourly_overlap(successor, predecessor, ANCHOR, terminal_sha, verification_sha)?;
+    ensure!(
+        before_manifest.bootstrap == after_manifest.bootstrap
+            && before.versions.first_raw == after.versions.first_raw
+            && before.versions.next_raw == after.versions.next_raw,
+        "epoch 224 overlap bootstrap or raw write-version boundaries differ"
+    );
+    let normalized = normalized::compare("epoch 224 retained prefix", &before, &after)?;
+    Ok(json!({
+        "schema": "foundation-epoch224-96821478-private-overlap-v1",
+        "epoch": successor.epoch,
+        "predecessor": before_terminal,
+        "predecessor_full_poh": predecessor_verification,
+        "predecessor_archive": before_evidence["private_output"]["archive"],
+        "successor": after_terminal,
+        "successor_full_poh": verification,
+        "successor_archive": after_evidence["private_output"]["archive"],
+        "successor_invocation": INVOCATION,
+        "first_slot": predecessor.first_record,
+        "last_slot": predecessor.last,
+        "positions": predecessor.last - predecessor.first_record + 1,
+        "blocks": 43_443,
+        "overlap_blockhash": predecessor.terminal_block,
+        "normalized_sha256": sha256_hex_string(&normalized),
+        "raw_write_start": before.versions.first_raw,
+        "raw_write_end_exclusive": before.versions.next_raw,
+        "strict_overlap_accepted": true,
+        "publication_authorized": false,
+    }))
+}
+
 fn check_timer(scope: &Hourly, timer: &UnitState, invocation: &str) -> Result<bool> {
     ensure!(
         timer["Id"] == scope.timer && timer["Job"].is_empty(),

@@ -895,6 +895,13 @@ pub(super) fn compare_epoch224_history_overlap(terminal_sha: &str, verification_
     hourly::compare_epoch224_history_overlap(terminal_sha, verification_sha)
 }
 
+pub(super) fn compare_hourly224_96821478_overlap(
+    terminal_sha: &str,
+    verification_sha: &str,
+) -> Result<Value> {
+    hourly::compare_epoch224_96821478_overlap(terminal_sha, verification_sha)
+}
+
 pub(super) fn monitor_hourly224_96788114(launch_sha: &str) -> Result<Value> {
     hourly::monitor(&hourly::EPOCH224_OVERLAP, launch_sha)
 }

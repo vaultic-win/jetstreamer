@@ -569,6 +569,9 @@ fn main() -> Result<()> {
         [command, digest] if command == "monitor-hourly224-96821478-terminal" => {
             terminal::monitor_hourly224_96821478_terminal(digest)?
         }
+        [command, terminal_sha, verification_sha] if command == "compare-hourly224-96821478-overlap" => {
+            terminal::compare_hourly224_96821478_overlap(terminal_sha, verification_sha)?
+        }
         [command, digest] if command == "compare-266-bridge-overlap" => {
             bridge266_overlap::compare(digest)?
         }
