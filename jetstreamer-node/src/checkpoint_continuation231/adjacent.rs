@@ -151,13 +151,24 @@ mod route {
     pub(super) const BOOTSTRAP: u64 = 99_873_490;
     const RETAINED: bool = cfg!(feature = "epoch231-retained-99888826-diagnostic");
     pub(super) const PRIOR_END: u64 = 99_881_173;
-    pub(super) const END: u64 = if RETAINED { 99_888_826 } else { PRIOR_END };
-    pub(super) const RUN_ROOT: &str = if RETAINED {
+    const EXTENSION: bool = cfg!(feature = "epoch231-retained-99896114-diagnostic");
+    pub(super) const END: u64 = if EXTENSION {
+        99_896_114
+    } else if RETAINED {
+        99_888_826
+    } else {
+        PRIOR_END
+    };
+    pub(super) const RUN_ROOT: &str = if EXTENSION {
+        "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99896114-retained-v1"
+    } else if RETAINED {
         "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99888826-retained-v1"
     } else {
         "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99881173-v1"
     };
-    pub(super) const UNIT: &str = if RETAINED {
+    pub(super) const UNIT: &str = if EXTENSION {
+        "horizon-qualify-checkpoint-continuation-231-99896114-retained-v1.service"
+    } else if RETAINED {
         "horizon-qualify-checkpoint-continuation-231-99888826-retained-v1.service"
     } else {
         "horizon-qualify-checkpoint-continuation-231-99881173-v1.service"
@@ -172,7 +183,9 @@ mod route {
     pub(super) const SNAPSHOT_BYTES: u64 = 10_090_595_532;
     pub(super) const SNAPSHOT_NAME: &str =
         "snapshot-99873490-BL1WaHZQveZZBqBoVhmSQDSupEsaz6ZKNXb2vipJ18ZU.tar.zst";
-    pub(super) const SOURCE_SHA: &str = if RETAINED {
+    pub(super) const SOURCE_SHA: &str = if EXTENSION {
+        "e3f67eaede8f9670be22256d37e76c836d61af26b9b9914cdf4e79b3c6526a2c"
+    } else if RETAINED {
         "578cc1e962976790b10010b2011b6d2ac084695616cb58ff2f4e8166a61a1819"
     } else {
         "ef3cfd7f6564876c751c1b931c1895853d094f03f78abc69e593961001e93ce6"
@@ -180,21 +193,31 @@ mod route {
     pub(super) const BOOTSTRAP_ACCOUNTS: &str = "BL1WaHZQveZZBqBoVhmSQDSupEsaz6ZKNXb2vipJ18ZU";
     pub(super) const BOOTSTRAP_BLOCK: &str = "FVh4Az97VYjvKmqSNn1iLgcug11iVCofZQWK42hMtBuK";
     pub(super) const PRIOR_ACCOUNTS: &str = "HB5SzHYoA9XvqpFXhV8XvHJZZQ5NF8rhiaDcpqqSW5zp";
-    pub(super) const END_ACCOUNTS: &str = if RETAINED {
+    pub(super) const END_ACCOUNTS: &str = if EXTENSION {
+        "GPWEyGq49pm9FXR4CapPS8FjFePNnbyGqbUUymZumKPE"
+    } else if RETAINED {
         "FNuNVHdKy9iKdN1LW21vn2WRn3XuHd8xDqoWVoV9Pig4"
     } else {
         PRIOR_ACCOUNTS
     };
-    pub(super) const END_BLOCK: &str = if RETAINED {
+    pub(super) const END_BLOCK: &str = if EXTENSION {
+        "EWKXzpp8w7eRb8ag5J5EcVyoR5tuysVHnmAayb6MpVbN"
+    } else if RETAINED {
         "3ABj4jbMYjH9oPBYQVCe9GoF2xmKyE7yycsPyiY9Aumg"
     } else {
         "GSWJJh5E1K5jEFZ2XVrvhjeq6MJbhGtGu8yAFQ3eEp9k"
     };
-    pub(super) const WORKER_SHA: &str =
+    pub(super) const WORKER_SHA: &str = if EXTENSION {
+        match option_env!("JETSTREAMER_EPOCH231_99896114_WORKER_SHA256") {
+            Some(digest) => digest,
+            None => "",
+        }
+    } else {
         match option_env!("JETSTREAMER_EPOCH231_99881173_WORKER_SHA256") {
             Some(digest) => digest,
             None => "",
-        };
+        }
+    };
     pub(super) const PREDECESSOR_PROOF_FIELD: &str = "predecessor_verification";
     pub(super) const PREDECESSOR_VERIFICATION_SHA: &str =
         "5afb2491d3240fd27594e16db5d50873044255ce5a42a6fa53c04d5ae97a0174";
@@ -206,8 +229,13 @@ use route::*;
 
 fn checkpoint_expectations() -> Result<BTreeMap<u64, BankHashExpectation>, String> {
     let endpoints = [(BOOTSTRAP, BOOTSTRAP_ACCOUNTS), (END, END_ACCOUNTS)];
-    #[cfg(feature = "epoch231-retained-99888826-diagnostic")]
+    #[cfg(any(
+        feature = "epoch231-retained-99888826-diagnostic",
+        feature = "epoch231-retained-99896114-diagnostic",
+    ))]
     let endpoints = endpoints.into_iter().chain([(PRIOR_END, PRIOR_ACCOUNTS)]);
+    #[cfg(feature = "epoch231-retained-99896114-diagnostic")]
+    let endpoints = endpoints.chain([(99_888_826, "FNuNVHdKy9iKdN1LW21vn2WRn3XuHd8xDqoWVoV9Pig4")]);
     endpoints
         .into_iter()
         .map(|(slot, hash)| {
@@ -258,7 +286,42 @@ struct AdjacentPlan {
     hourly_source: Evidence,
 }
 
+#[cfg(feature = "epoch231-retained-99896114-diagnostic")]
+const EXTENSION_SOURCE: &str =
+    "/var/lib/jetstreamer/horizon231-99896114-retained-static-v1/retained-source.json";
+
+#[cfg(feature = "epoch231-retained-99896114-diagnostic")]
+pub(crate) fn verify_retained_checkpoint(
+    checkpoint: &historical_replay::HistoricalCheckpointSummary,
+) -> Result<(), String> {
+    let index: usize = match checkpoint.slot {
+        PRIOR_END => 0,
+        99_888_826 => 1,
+        _ => return Ok(()),
+    };
+    let source = json_evidence(&Evidence {
+        path: PathBuf::from(EXTENSION_SOURCE),
+        sha256: SOURCE_SHA.to_owned(),
+    })?;
+    let expected: SegmentCheckpointSummary =
+        serde_json::from_value(source["intermediate_checkpoints"][index].clone())
+            .map_err(|error| error.to_string())?;
+    let actual = segment_checkpoint_summary(checkpoint);
+    require(
+        actual == expected,
+        &format!(
+            "epoch 231 retained checkpoint {} differs from the sealed prior Bank: expected {expected:?}, actual {actual:?}",
+            actual.slot,
+        ),
+    )
+}
+
 fn validate_plan(plan: &AdjacentPlan, args: &Invocation) -> Result<(), String> {
+    #[cfg(feature = "epoch231-retained-99896114-diagnostic")]
+    require(
+        plan.hourly_source.path == Path::new(EXTENSION_SOURCE),
+        "epoch 231 retained replay requires its sealed extension source",
+    )?;
     require(
         plan.schema == "jetstreamer-private-epoch231-adjacent-plan-v1"
             && plan.run_root == Path::new(RUN_ROOT)
@@ -701,7 +764,9 @@ mod tests {
         );
         assert_eq!(
             SEGMENT.slot_count(),
-            if cfg!(feature = "epoch231-retained-99888826-diagnostic") {
+            if cfg!(feature = "epoch231-retained-99896114-diagnostic") {
+                22_624
+            } else if cfg!(feature = "epoch231-retained-99888826-diagnostic") {
                 15_336
             } else if cfg!(feature = "epoch231-adjacent-99881173-diagnostic") {
                 7_683
@@ -715,6 +780,23 @@ mod tests {
                 7_830
             }
         );
+    }
+
+    #[cfg(feature = "epoch231-retained-99896114-diagnostic")]
+    #[test]
+    fn extension_requires_both_retained_checkpoints() {
+        assert_eq!(END, 99_896_114);
+        let verifier = SnapshotVerifier::new(checkpoint_expectations().unwrap(), None);
+        verifier.verify_legacy_accounts_hash(BOOTSTRAP, BOOTSTRAP_ACCOUNTS.parse().unwrap());
+        verifier.verify_legacy_accounts_hash(END, END_ACCOUNTS.parse().unwrap());
+        assert!(verifier.finish().is_err());
+        verifier.verify_legacy_accounts_hash(PRIOR_END, PRIOR_ACCOUNTS.parse().unwrap());
+        assert!(verifier.finish().is_err());
+        verifier.verify_legacy_accounts_hash(
+            99_888_826,
+            "FNuNVHdKy9iKdN1LW21vn2WRn3XuHd8xDqoWVoV9Pig4".parse().unwrap(),
+        );
+        assert!(verifier.finish().is_ok());
     }
 
     #[cfg(feature = "epoch231-retained-99888826-diagnostic")]

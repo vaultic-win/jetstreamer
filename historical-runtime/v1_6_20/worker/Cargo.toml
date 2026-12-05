@@ -71,6 +71,8 @@ epoch231-checkpoint-99857650 = ["epoch231-checkpoint-continuation"]
 epoch231-checkpoint-99865367 = ["epoch231-checkpoint-continuation"]
 epoch231-checkpoint-99873490 = ["epoch231-checkpoint-continuation"]
 epoch231-checkpoint-99881173 = ["epoch231-checkpoint-continuation"]
+epoch231-checkpoint-99888826 = ["epoch231-checkpoint-continuation"]
+epoch231-checkpoint-99896114 = ["epoch231-checkpoint-continuation"]
 
 [[example]]
 name = "snapshot_hard_forks"
