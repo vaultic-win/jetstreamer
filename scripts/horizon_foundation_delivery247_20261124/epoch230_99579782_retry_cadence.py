@@ -94,7 +94,7 @@ def render_cycle(raw):
     cohort += "-230retry99579782"
 '''
     for before, after in (
-        (meter, meter + "import epoch230_99579782_cadence as retry230_99579782\n"
+        (meter, meter + "import epoch230_99579782_retry_cadence as retry230_99579782\n"
          "retry230_99579782.install_meter(diagnostic296_meter)\n"),
         (anchor, anchor + inject),
         (native, 'str(T / "epoch230_99579782_retry_cadence.py"),\n           "--run-native-binding"'),
