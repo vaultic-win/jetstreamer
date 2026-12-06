@@ -61,6 +61,9 @@ const EPOCH230_99610874_FIXTURE_RECEIPTS: &str =
 #[cfg(feature = "epoch227-split-periodic-guard")]
 const EPOCH230_99610874_TRACE_HOME_BYTES: u64 = 3 << 30;
 #[cfg(feature = "epoch227-split-periodic-guard")]
+const EPOCH230_99610874_SCRATCH_RETRY_V4_HOME_BYTES: u64 = 4 << 30;
+const EPOCH230_99610874_SCRATCH_RETRY_V4_SCRATCH_BYTES: u64 = 144 << 30;
+#[cfg(feature = "epoch227-split-periodic-guard")]
 const EPOCH230_99610874_TRACE_RECEIPTS: &str =
     "/var/lib/jetstreamer/horizon230-99610874-trace-runtime-v1/guard-receipts";
 #[cfg(feature = "epoch227-split-periodic-guard")]
@@ -187,6 +190,10 @@ impl Scope {
                 "/var/lib/jetstreamer/horizon230-99610874-scratch-retry-runtime-v3/guard-receipts",
                 "/var/lib/jetstreamer/horizon230-99610874-scratch-retry-startup-fixture-v3/guard-receipts",
             )),
+            super::EPOCH230_99610874_SCRATCH_RETRY_V4_UNIT => Some((
+                "/var/lib/jetstreamer/horizon230-99610874-scratch-retry-runtime-v4/guard-receipts",
+                "/var/lib/jetstreamer/horizon230-99610874-scratch-retry-startup-fixture-v4/guard-receipts",
+            )),
             super::EPOCH296_RETAINED_SPLIT_UNIT => {
                 Some((EPOCH296_RETAINED_RECEIPTS, EPOCH296_RETAINED_RECEIPTS))
             }
@@ -205,6 +212,8 @@ impl Scope {
             EPOCH230_ADJACENT_SCRATCH_BYTES
         } else if self.unit == super::EPOCH230_99610874_SCRATCH_RETRY_UNIT {
             112 << 30
+        } else if self.unit == super::EPOCH230_99610874_SCRATCH_RETRY_V4_UNIT {
+            EPOCH230_99610874_SCRATCH_RETRY_V4_SCRATCH_BYTES
         } else if self.checkpoint227() {
             EPOCH227_CHECKPOINT_SCRATCH_BYTES
         } else if self.compact229() && !self.scratch96_229() {
@@ -686,6 +695,8 @@ impl Binding {
         }
         let home_cap = if super::retained296_split(&self.scope.unit) {
             Some(EPOCH296_RETAINED_HOME_BYTES)
+        } else if self.scope.unit == super::EPOCH230_99610874_SCRATCH_RETRY_V4_UNIT {
+            Some(EPOCH230_99610874_SCRATCH_RETRY_V4_HOME_BYTES)
         } else if matches!(self.scope.unit.as_str(),
             super::EPOCH230_99610874_TRACE_UNIT
                 | super::EPOCH230_99610874_REPAIR_UNIT
@@ -1384,6 +1395,13 @@ mod tests {
             112 << 30,
             (112 << 30) - (64 << 20),
             EPOCH230_99610874_TRACE_HOME_BYTES,
+        );
+        check_natural_split_budget(
+            super::super::EPOCH230_99610874_SCRATCH_RETRY_V4_UNIT,
+            "qualification-230-adjacent-99610874-scratch-retry-split-v4",
+            154_618_822_656,
+            154_551_713_792,
+            4_294_967_296,
         );
     }
 

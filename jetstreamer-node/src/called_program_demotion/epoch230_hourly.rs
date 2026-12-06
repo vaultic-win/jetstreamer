@@ -7,7 +7,9 @@ pub(crate) const DIVERGENT_SLOT: u64 = 99_605_380;
 pub(crate) const BACKEND: &str = "solana-v1.6.20-epoch230-hourly-transaction-demotion-candidate";
 pub(super) const WORKER_ENV: &str = "JETSTREAMER_HISTORICAL_WORKER_EPOCH230_HOURLY_TRANSACTION_DEMOTION";
 pub(super) const WORKER_SHA: Option<&str> = option_env!("JETSTREAMER_EPOCH230_99605380_WORKER_SHA256");
-pub(super) const RUN_ROOT: &str = if option_env!("JETSTREAMER_EPOCH230_99605380_SCRATCH_RETRY").is_some() {
+pub(super) const RUN_ROOT: &str = if option_env!("JETSTREAMER_EPOCH230_99605380_SCRATCH_RETRY_V4").is_some() {
+    "/home/ubuntu/.jetstreamer-private/qualification-230-adjacent-99610874-scratch-retry-split-v4"
+} else if option_env!("JETSTREAMER_EPOCH230_99605380_SCRATCH_RETRY").is_some() {
     "/home/ubuntu/.jetstreamer-private/qualification-230-adjacent-99610874-scratch-retry-split-v3"
 } else if option_env!("JETSTREAMER_EPOCH230_99605380_COLD_CURSOR_RETRY").is_some() {
     "/home/ubuntu/.jetstreamer-private/qualification-230-adjacent-99610874-cold-cursor-retry-split-v2"

@@ -149,6 +149,8 @@ const EPOCH230_99610874_COLD_CURSOR_RETRY_UNIT: &str =
     "horizon-qualify-230-adjacent-99610874-cold-cursor-retry-split-v2.service";
 const EPOCH230_99610874_SCRATCH_RETRY_UNIT: &str =
     "horizon-qualify-230-adjacent-99610874-scratch-retry-split-v3.service";
+const EPOCH230_99610874_SCRATCH_RETRY_V4_UNIT: &str =
+    "horizon-qualify-230-adjacent-99610874-scratch-retry-split-v4.service";
 const EPOCH296_RETAINED_SPLIT_UNIT: &str =
     "horizon-qualify-296-retained-128245311-split-v1.service";
 const EPOCH296_RETAINED_SPLIT_FIXTURE_UNIT: &str =
@@ -172,6 +174,7 @@ fn adjacent230(unit: &str) -> bool {
             | EPOCH230_99610874_REPAIR_UNIT
             | EPOCH230_99610874_COLD_CURSOR_RETRY_UNIT
             | EPOCH230_99610874_SCRATCH_RETRY_UNIT
+            | EPOCH230_99610874_SCRATCH_RETRY_V4_UNIT
     )
 }
 
