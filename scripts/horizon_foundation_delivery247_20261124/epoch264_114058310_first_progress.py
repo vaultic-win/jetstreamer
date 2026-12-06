@@ -11,7 +11,11 @@ import sys
 import time
 
 assert __debug__ and os.geteuid() == 0
-root = Path("/var/lib/jetstreamer/horizon264-114058310-split-v1")
+retry = sys.argv[1:2] == ["--recorder-retry"]
+if retry:
+    del sys.argv[1]
+version = "v2" if retry else "v1"
+root = Path(f"/var/lib/jetstreamer/horizon264-114058310-split-{version}")
 ops = runpy.run_path(str(root.parent / "horizon224-231-retained-overlap-actors-v1/overlap-v16.py"))
 ref, bound, props, seal, run = (ops[name] for name in ("ref", "bound", "props", "seal", "run"))
 registration = ref(root / "cadence-registration.json")
@@ -19,8 +23,8 @@ assert len(sys.argv) == 2 and registration["sha256"] == sys.argv[1]
 launch = bound(registration)
 watcher = ref(root / "terminal-watcher.json")
 assert bound(watcher)["registration"] == registration
-unit = "horizon-qualify-264-114058310-split-v1.service"
-guard_unit = "horizon-264-114058310-split-protective-v1.service"
+unit = f"horizon-qualify-264-114058310-split-{version}.service"
+guard_unit = f"horizon-264-114058310-split-protective-{version}.service"
 invocation = launch["invocation_id"]
 assert re.fullmatch(r"[0-9a-f]{32}", invocation)
 assert launch["unit"] == unit and not launch["canonical_epoch_publication_authorized"]
