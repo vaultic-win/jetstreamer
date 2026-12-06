@@ -959,6 +959,27 @@ pub(in crate::terminal) fn compare_epoch212_91614338_overlap(
     )
 }
 
+pub(in crate::terminal) fn compare_epoch212_91628579_overlap(
+    terminal_sha: &str,
+    verification_sha: &str,
+) -> Result<Value> {
+    ensure!(
+        terminal_sha == "5bf4bbc395d517c9b8292e50b4a373dd444429418e0712f8ca4583321967a7a3",
+        "epoch 212 successor terminal differs from the retained 91,628,579 invocation"
+    );
+    compare_epoch212_retained(
+        &EPOCH212_91621382,
+        &EPOCH212_91628579,
+        (
+            "6d4c7810e28c1aa803d4a80abc7eb33f6ab5d94929faa2bb37c1e4a6b9ad11d0",
+            "e145b35adfbbfbd275b978cc29fecb0ef30ece76a7ea961df6950533f4c3532e",
+        ),
+        (terminal_sha, verification_sha),
+        "foundation-epoch212-91628579-private-overlap-v1",
+        None,
+    )
+}
+
 pub(in crate::terminal) fn qualify_epoch212_91614338_boundary(
     terminal_sha: &str,
     verification_sha: &str,
