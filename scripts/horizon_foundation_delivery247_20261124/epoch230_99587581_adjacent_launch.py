@@ -162,10 +162,10 @@ def launch(checkpoint="99587581"):
             "profile":profile_ref,"preflight":preflight,"bootstrap_custody":profile["bootstrap_custody"],
             "first_slot":first_slot,"first_recorded_slot":first_slot,"last_slot":int(checkpoint),
             "minimum_free_bytes":floor,"roster":roster_ref,"fit":fit,"publication_authorized":False})
-        for name, mode in (("startup",0o755),("guard-receipts",0o700),("tokens",0o700)):
+        for name, permission in (("startup",0o755),("guard-receipts",0o700),("tokens",0o700)):
             path=STATE/name
-            path.mkdir(mode=mode)
-            path.chmod(mode)
+            path.mkdir(mode=permission)
+            path.chmod(permission)
         ROOT.mkdir(mode=0o700)
         os.chown(ROOT,1000,1000)
         for leaf in ("ledger","output","scratch","receipts","state","input","ledger/compact-indexes","ledger/compact-indexes/230"):
