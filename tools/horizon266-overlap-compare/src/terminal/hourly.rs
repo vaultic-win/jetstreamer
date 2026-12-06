@@ -466,6 +466,29 @@ pub(super) const EPOCH230_99579782_RETRY: Hourly = Hourly {
     ..EPOCH230_99579782
 };
 
+pub(super) const EPOCH230_99587581_ADJACENT: Hourly = Hourly {
+    state: "/var/lib/jetstreamer/horizon230-99587581-adjacent-runtime-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-230-adjacent-99587581-split-v1",
+    unit: "horizon-qualify-230-adjacent-99587581-split-v1.service",
+    guard: "horizon-230-adjacent-99587581-protective-v1.service",
+    timer: "horizon-230-adjacent-99587581-protective-v1.timer",
+    profile_sha: "3a0daa518ed9282d0e00498ef86531eada089ea522708641b571eac9d9cbfb26",
+    preflight_sha: "0da5ff45961dc62a165600b52b02776ce48564d8651b757109ea3b1d237e3899",
+    bootstrap: 99_579_782,
+    first_record: 99_579_783,
+    last: 99_587_581,
+    bootstrap_accounts: "Yfzq9vYo2W2wS7CBGMUHobzYVyacyb7T9P3xuSVPSZj",
+    bootstrap_block: "7X8nD3iTYypFPp4techp9vJv6cV5T3iBDrzBjfmpEfwa",
+    intermediate: &[],
+    terminal_accounts: "Cg6KR3HJziCLvmxEnTaYKG2ALJV3hwg2krK743EbQVNV",
+    terminal_block: "GxZcvZYEM99cnJNNPsbmDjrjnZAiiZxMP7bMWomokCEz",
+    kind: "epoch230-private-adjacent-99587581-split-window",
+    release_schema: "foundation-epoch230-99587581-split-guard-release-fit-v1",
+    archive: "output/epoch-230-slots-99579783-99587581.jet",
+    cap: 8 << 30,
+    ..EPOCH230_99579782
+};
+
 const EPOCH296_128186873_PREPARATION: &str =
     "/var/lib/jetstreamer/horizon296-128186873-held-runtime-preparation-v1/preparation.json";
 const EPOCH296_128186873_PREPARATION_SHA: &str =
@@ -659,6 +682,36 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
     if scope.unit == EPOCH296_128186873_HELD.unit {
         bind_held_296_preparation(&profile)?;
     }
+    if scope.unit == EPOCH230_99587581_ADJACENT.unit {
+        let startup_ref: Reference = serde_json::from_value(release["startup_release"].clone())?;
+        let startup = startup_ref.read()?;
+        let startup_sample_ref: Reference = serde_json::from_value(startup["source_sample"].clone())?;
+        let startup_sample = startup_sample_ref.read_guard_sample(&state.join("guard-receipts"))?;
+        let published_ref: Reference = serde_json::from_value(startup["published_sample"].clone())?;
+        ensure!(
+            startup_ref.path == state.join("startup-release.json")
+                && startup["guard_plan"] == row["guard_plan"]
+                && startup["producer"]["unit"] == scope.unit
+                && startup["producer"]["producer_invocation_id"] == invocation
+                && startup["producer"]["main_pid"] == row["main_pid"]
+                && startup["timer"]["Id"] == scope.timer
+                && startup["timer"]["InvocationID"] == token["guard_timer_invocation"]
+                && startup["timer"]["Triggers"] == scope.guard
+                && published_ref.path == state.join("startup").join(invocation).join("guard-sample.json")
+                && published_ref.sha256 == startup_sample_ref.sha256
+                && published_ref.read()? == startup_sample
+                && startup_sample["producer_invocation_id"] == invocation
+                && startup_sample["plan_sha256"] == plan_ref.sha256
+                && startup_sample["guard_sha256"] == profile["guard"]["sha256"]
+                && startup_sample["trip_reason"].is_null()
+                && startup_sample["producer_stop_enabled"] == true
+                && startup_sample["epoch227_startup"]["main_pid"] == row["main_pid"]
+                && plan["filesystem"] == "/home/ubuntu"
+                && plan["epoch227_split_storage"]["maximum_scratch_used_bytes"] == 137_371_844_608_u64,
+            "epoch 230 split replay lacks its exact guarded startup release"
+        );
+    }
+
     Ok((row, token_ref, token))
 }
 
@@ -1291,7 +1344,7 @@ pub(super) fn monitor(scope: &Hourly, launch_sha: &str) -> Result<Value> {
             scope.exit_schema,
             if scope.unit == EPOCH212_91621382.unit {
                 18_050_000
-            } else if [EPOCH212_91628579.unit, EPOCH224_96804790.unit, EPOCH224_96804790_RETRY.unit, EPOCH224_96813270.unit, EPOCH224_96821478.unit, EPOCH230_99571829.unit, EPOCH230_99579782.unit, EPOCH230_99579782_RETRY.unit].contains(&scope.unit) {
+            } else if [EPOCH212_91628579.unit, EPOCH224_96804790.unit, EPOCH224_96804790_RETRY.unit, EPOCH224_96813270.unit, EPOCH224_96821478.unit, EPOCH230_99571829.unit, EPOCH230_99579782.unit, EPOCH230_99579782_RETRY.unit, EPOCH230_99587581_ADJACENT.unit].contains(&scope.unit) {
                 21_650_000
             } else {
                 CAPTURE_MS
@@ -1453,6 +1506,7 @@ mod tests {
             &EPOCH230_99571829,
             &EPOCH230_99579782,
             &EPOCH230_99579782_RETRY,
+            &EPOCH230_99587581_ADJACENT,
             &EPOCH296_128186873_HELD,
         ] {
             check_extent(scope);

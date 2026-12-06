@@ -44,6 +44,8 @@ const HOURLY_230_99579782_STATE: &str = "horizon230-retained-99579782-runtime-v1
 const HOURLY_230_99579782_RETRY_UNIT: &str = "horizon-qualify-230-retained-99579782-retry-v1.service";
 const HOURLY_230_99579782_RETRY_STATE: &str = "horizon230-retained-99579782-retry-runtime-v1";
 
+const ADJACENT_99587581_230_UNIT: &str = "horizon-qualify-230-adjacent-99587581-split-v1.service";
+const ADJACENT_99587581_230_STATE: &str = "horizon230-99587581-adjacent-runtime-v1";
 const HELD_128186873_296_UNIT: &str = "horizon-qualify-296-codec-window-128186873-held-v1.service";
 const HELD_128186873_296_STATE: &str = "horizon296-codec-window-128186873-held-v1";
 
@@ -235,6 +237,15 @@ const FIRST_HOURLY: &[FirstHourly] = &[
         first: 99_556_008, recorded: 99_556_008, last: 99_579_782, cap: 112 << 30,
         guard_cpu: 26, terminal_cpu: 27, custody_field: "bootstrap_custody",
         roster_schema: "foundation-epoch230-99579782-hourly-replay-roster-binding-v1",
+    },
+    FirstHourly {
+        unit: ADJACENT_99587581_230_UNIT, epoch: 230, state: ADJACENT_99587581_230_STATE,
+        root: "/home/ubuntu/.jetstreamer-private/qualification-230-adjacent-99587581-split-v1",
+        profile_sha: "3a0daa518ed9282d0e00498ef86531eada089ea522708641b571eac9d9cbfb26",
+        preflight_sha: "0da5ff45961dc62a165600b52b02776ce48564d8651b757109ea3b1d237e3899",
+        first: 99_579_783, recorded: 99_579_783, last: 99_587_581, cap: 8 << 30,
+        guard_cpu: 6, terminal_cpu: 11, custody_field: "bootstrap_custody",
+        roster_schema: "foundation-epoch230-99587581-split-replay-roster-binding-v1",
     },
     FirstHourly {
         unit: HELD_128186873_296_UNIT, epoch: 296, state: HELD_128186873_296_STATE,
@@ -1136,6 +1147,13 @@ const SCOPES: &[Scope] = &[
     },
     Scope {
         epoch: 230,
+        unit: ADJACENT_99587581_230_UNIT,
+        attempt: "adjacent-230-99587581-split-v1",
+        state: ADJACENT_99587581_230_STATE,
+        kind: "epoch230-private-adjacent-99587581-split-window",
+    },
+    Scope {
+        epoch: 230,
         unit: HOURLY_230_99579782_RETRY_UNIT,
         attempt: "retained-230-99579782-retry-v1",
         state: HOURLY_230_99579782_RETRY_STATE,
@@ -1608,7 +1626,15 @@ pub(super) fn launch_matches(claim: &DiagnosticClaim, launch: &Value) -> Option<
 
 pub(super) fn first_hourly_guard_matches(unit: &str, plan: &Value) -> Option<bool> {
     first_hourly(unit).map(|scope| {
-        plan["filesystem"] == "/"
+        let storage = if scope.unit == ADJACENT_99587581_230_UNIT {
+            plan["filesystem"] == "/home/ubuntu"
+                && plan["epoch227_split_storage"]["maximum_scratch_used_bytes"] == 137_371_844_608_u64
+                && plan["epoch227_split_storage"]["scope"]["unit"] == scope.unit
+                && plan["epoch227_split_storage"]["scope"]["invocation_id"] == plan["invocation_id"]
+        } else {
+            plan["filesystem"] == "/"
+        };
+        storage
             && plan["receipt_directory"] == format!("/var/lib/jetstreamer/{}/guard-receipts", scope.state)
             && plan["maximum_root_physical_bytes"] == scope.cap
             && plan["minimum_free_bytes"].as_u64().is_some_and(|floor| floor >= 3_770_104_987_645)
@@ -1701,21 +1727,34 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
         let release = evidence(launch, "guard_release_fit")?;
         let roster = evidence(&admission, "roster")?;
         let token = evidence(launch, "launch_token")?;
+        let split = scope.unit == ADJACENT_99587581_230_UNIT;
+        let profile_matches = if split {
+            let startup = evidence(&release, "startup_release")?;
+            profile["schema"] == "foundation-epoch230-99587581-adjacent-prepared-profile-v1"
+                && profile["home_tree_cap_bytes"] == scope.cap
+                && startup["guard_plan"] == launch["guard_plan"]
+                && startup["producer"]["unit"] == claim.unit
+                && startup["producer"]["producer_invocation_id"] == launch["invocation_id"]
+                && startup["producer"]["main_pid"] == launch["main_pid"]
+                && startup["timer"]["InvocationID"] == token["guard_timer_invocation"]
+        } else {
+            profile["schema"] == format!("foundation-epoch{}-hourly-runtime-profile-v1", scope.epoch)
+                && profile["first_recorded_slot"] == scope.recorded
+                && profile["guarded_whole_tree_cap_bytes"] == scope.cap
+        };
         ensure!(
             launch["profile"]["path"] == format!("{state}/profile.json")
                 && launch["profile"]["sha256"] == scope.profile_sha
-                && profile["schema"] == format!("foundation-epoch{}-hourly-runtime-profile-v1", scope.epoch)
+                && profile_matches
                 && profile["first_slot"] == scope.first
-                && profile["first_recorded_slot"] == scope.recorded
                 && profile["last_slot"] == scope.last
-                && profile["guarded_whole_tree_cap_bytes"] == scope.cap
                 && profile["guard_cpu"] == scope.guard_cpu
                 && profile["terminal_cpu"] == scope.terminal_cpu
                 && admission["schema"] == format!("foundation-epoch{}-focused-admission-v1", scope.epoch)
                 && admission["preflight"]["path"] == format!("{state}/preflight.json")
                 && admission["preflight"]["sha256"] == scope.preflight_sha
                 && admission["first_slot"] == profile["first_slot"]
-                && admission["first_recorded_slot"] == profile["first_recorded_slot"]
+                && admission["first_recorded_slot"] == scope.recorded
                 && admission["last_slot"] == profile["last_slot"]
                 && admission["bootstrap_custody"] == profile[scope.custody_field]
                 && admission["bootstrap_custody"] == launch["bootstrap_custody"]
@@ -1725,9 +1764,14 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
                 && roster[format!("focused_{}_quote", scope.epoch)]["preflight"] == admission["preflight"]
                 && roster["capacity"]["fits"] == true
                 && roster["capacity"]["candidate_disk_bytes"]
-                    == scope.cap + if scope.unit == HELD_128186873_296_UNIT { 64 << 20 } else { 256 << 20 }
+                    == scope.cap + match scope.unit {
+                        ADJACENT_99587581_230_UNIT => 128 << 20,
+                        HELD_128186873_296_UNIT => 64 << 20,
+                        _ => 256 << 20,
+                    }
                 && roster["capacity"]["candidate_total_memory_bytes"]
                     == match scope.unit {
+                        ADJACENT_99587581_230_UNIT => 195_u64 << 30,
                         HELD_128186873_296_UNIT => 176_429_203_456,
                         HOURLY_230_99571829_UNIT => (145_u64 << 30) + (256 << 20),
                         HOURLY_230_99579782_UNIT | HOURLY_230_99579782_RETRY_UNIT => 147_u64 << 30,
@@ -1742,6 +1786,8 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
                 && token["publication_authorized"] == false
                 && release["schema"] == if scope.unit == HELD_128186873_296_UNIT {
                     "foundation-epoch296-codec-window-guard-release-fit-v1".to_owned()
+                } else if split {
+                    "foundation-epoch230-99587581-split-guard-release-fit-v1".to_owned()
                 } else {
                     format!("foundation-epoch{}-hourly-guard-release-fit-v1", scope.epoch)
                 }

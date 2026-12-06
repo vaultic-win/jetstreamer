@@ -34,6 +34,7 @@ mod replay296;
 use focused::{
     RETAINED_99571829_230, RETAINED_99571829_230_FLAG, RETAINED_99579782_230, RETAINED_99579782_230_FLAG,
     RETAINED_99579782_RETRY_230, RETAINED_99579782_RETRY_230_FLAG,
+    ADJACENT_99587581_230, ADJACENT_99587581_230_FLAG, ADJACENT_99587581_230_GUARD,
     FIRST_HOURLY, HELD_128186873_296, HELD_128186873_296_FLAG, HOURLY_212, HOURLY_212_FLAG, HOURLY_212_OVERLAP, HOURLY_212_OVERLAP_FLAG,
     HOURLY_212_91607497, HOURLY_212_91607497_FLAG,
     HOURLY_212_91614338, HOURLY_212_91614338_FLAG,
@@ -2268,6 +2269,8 @@ fn guard_binding(
             route.guard_binary
         } else if guard == split227::GUARD {
             split227::GUARD_BINARY
+        } else if guard == ADJACENT_99587581_230.guard {
+            ADJACENT_99587581_230_GUARD
         } else if let Some(route) = demotion229::SCOPES.iter().find(|route| route.guard == guard) {
             route.guard_binary
         } else if let Some(scope) = capitalization271::SCOPES.iter().find(|scope| scope.guard == guard) {
@@ -6094,7 +6097,7 @@ pub fn run() -> Result<()> {
                         | "--runtime-streaming271-quote"
                         | "--adjacent230-replay-quote"
                         | "--successor230-replay-quote"
-                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG | FOLLOWING_99540161_230_FLAG | FOLLOWING_99547701_230_FLAG | FOLLOWING_99556007_230_FLAG | RETAINED_99571829_230_FLAG | RETAINED_99579782_230_FLAG | RETAINED_99579782_RETRY_230_FLAG
+                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG | FOLLOWING_99540161_230_FLAG | FOLLOWING_99547701_230_FLAG | FOLLOWING_99556007_230_FLAG | RETAINED_99571829_230_FLAG | RETAINED_99579782_230_FLAG | RETAINED_99579782_RETRY_230_FLAG | ADJACENT_99587581_230_FLAG
                         | "--focused296-quote"
                         | "--trace296-quote"
                         | "--feature296-quote"
@@ -6525,7 +6528,7 @@ pub fn run() -> Result<()> {
                         | "--retry-next-v1627-230-quote"
                         | "--adjacent230-replay-quote"
                         | "--successor230-replay-quote"
-                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG | FOLLOWING_99540161_230_FLAG | FOLLOWING_99547701_230_FLAG | FOLLOWING_99556007_230_FLAG | RETAINED_99571829_230_FLAG | RETAINED_99579782_230_FLAG | RETAINED_99579782_RETRY_230_FLAG
+                        | "--following230-replay-quote" | FOLLOWING_99532078_230_FLAG | FOLLOWING_99540161_230_FLAG | FOLLOWING_99547701_230_FLAG | FOLLOWING_99556007_230_FLAG | RETAINED_99571829_230_FLAG | RETAINED_99579782_230_FLAG | RETAINED_99579782_RETRY_230_FLAG | ADJACENT_99587581_230_FLAG
                         | "--focused258-quote"
                         | "--focused260-quote"
                         | "--overlap266-quote"
@@ -6613,6 +6616,7 @@ pub fn run() -> Result<()> {
                 Some(RETAINED_99571829_230_FLAG) => &RETAINED_99571829_230,
                 Some(RETAINED_99579782_230_FLAG) => &RETAINED_99579782_230,
                 Some(RETAINED_99579782_RETRY_230_FLAG) => &RETAINED_99579782_RETRY_230,
+                Some(ADJACENT_99587581_230_FLAG) => &ADJACENT_99587581_230,
                 Some(FOLLOWING_99556007_230_FLAG) => &FOLLOWING_99556007_230,
                 Some("--focused258-quote") => &RESTORE_258,
                 Some("--focused260-quote") => &RESTORE_260,

@@ -329,6 +329,13 @@ pub(super) static FIRST_HOURLY: &[FirstHourly] = &[
         monitor_command: "monitor-hourly230-99579782-retry-terminal", custody_field: "bootstrap_custody",
     },
     FirstHourly {
+        replay: &ADJACENT_99587581_230, all_cpus: "6,11,56-63", exclusive: "6,11,56-63,70,75,120-127",
+        guard_cpu: 6, terminal_cpu: 11, terminal_cores: "11,75", first_recorded: 99_579_783,
+        terminal_unit: "epoch230-adjacent-99587581-terminal-v1.service",
+        roster_schema: "foundation-epoch230-99587581-split-replay-roster-binding-v1",
+        monitor_command: "monitor-hourly230-99587581-adjacent-terminal", custody_field: "bootstrap_custody",
+    },
+    FirstHourly {
         replay: &HELD_128186873_296, all_cpus: "18-27", exclusive: "18-27,82-91",
         guard_cpu: 26, terminal_cpu: 27, terminal_cores: "27,91", first_recorded: 128_164_854,
         terminal_unit: "epoch296-codec-window-128186873-held-terminal-v1.service",
@@ -824,6 +831,27 @@ pub(super) const RETAINED_99579782_RETRY_230: Focused = Focused {
         None => "",
     },
     ..RETAINED_99579782_230
+};
+
+pub(super) const ADJACENT_99587581_230_FLAG: &str = "--adjacent230-99587581-split-quote";
+pub(super) const ADJACENT_99587581_230_GUARD: &str =
+    "/var/lib/jetstreamer/horizon230-99587581-adjacent-guard-build-v2/output/guard";
+pub(super) const ADJACENT_99587581_230: Focused = Focused {
+    epoch: 230,
+    unit: "horizon-qualify-230-adjacent-99587581-split-v1.service",
+    guard: "horizon-230-adjacent-99587581-protective-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-230-adjacent-99587581-split-v1",
+    state: "/var/lib/jetstreamer/horizon230-99587581-adjacent-runtime-v1",
+    kind: "epoch230-private-adjacent-99587581-split-window",
+    first: 99_579_783,
+    last: 99_587_581,
+    cpus: "56-63",
+    scratch_cap: 8 << 30,
+    receipt_disk: 128 << 20,
+    producer_memory: 192 << 30,
+    preflight_schema: "foundation-epoch230-99587581-adjacent-exact-namespace-preflight-v1",
+    preflight_sha: "0da5ff45961dc62a165600b52b02776ce48564d8651b757109ea3b1d237e3899",
+    profile_sha: "3a0daa518ed9282d0e00498ef86531eada089ea522708641b571eac9d9cbfb26",
 };
 
 pub(super) fn following_99532078_230_source() -> Result<Bound> {
@@ -1733,6 +1761,7 @@ pub(super) const SCOPES: &[&Focused] = &[
     &RETAINED_99571829_230,
     &RETAINED_99579782_230,
     &RETAINED_99579782_RETRY_230,
+    &ADJACENT_99587581_230,
     &V1627_230,
     &ADJACENT_230,
     &NEXT_V1627_230,
@@ -2850,6 +2879,16 @@ mod tests {
         assert_eq!(successor.cpus, scope.cpus);
         assert_eq!(successor.producer_memory + successor.control_memory(), 146 << 30);
         assert_eq!(successor.scratch_cap + successor.receipt_disk, (16 << 30) + (256 << 20));
+    }
+
+    #[test]
+    fn adjacent_230_split_reserves_home_separately_from_noswap_scratch() {
+        let scope = by_unit(ADJACENT_99587581_230.unit).unwrap();
+        let hourly = first_hourly(scope.unit).unwrap();
+        assert_eq!((scope.first, hourly.first_recorded, scope.last), (99_579_783, 99_579_783, 99_587_581));
+        assert_eq!(scope.scratch_cap + scope.receipt_disk, (8 << 30) + (128 << 20));
+        assert_eq!(scope.producer_memory + scope.control_memory() + (1 << 30), 195 << 30);
+        assert_eq!((scope.cpus, hourly.guard_cpu, hourly.terminal_cpu), ("56-63", 6, 11));
     }
 
     #[test]
@@ -4016,7 +4055,7 @@ impl Focused {
     }
 
     pub(super) fn control_memory(&self) -> u64 {
-        if [RETAINED_99579782_230.unit, RETAINED_99579782_RETRY_230.unit, HELD_128186873_296.unit].contains(&self.unit) {
+        if [RETAINED_99579782_230.unit, RETAINED_99579782_RETRY_230.unit, ADJACENT_99587581_230.unit, HELD_128186873_296.unit].contains(&self.unit) {
             return 2 << 30;
         }
         if self.unit == RETAINED_99571829_230.unit {
@@ -4702,10 +4741,10 @@ impl Focused {
                 .iter().all(|proof| proof["publication_authorized"] == false))
     }
 
-    fn held_296_live_mounts(profile: &Value, pid: u64) -> Result<()> {
+    fn verify_live_readonly_inputs(profile: &Value, pid: u64) -> Result<()> {
         let process = PathBuf::from(format!("/proc/{pid}"));
         let mounts = fs::read_to_string(process.join("mountinfo"))?;
-        let inputs = profile["readonly_bindings"].as_array().context("held epoch 296 input list")?;
+        let inputs = profile["readonly_bindings"].as_array().context("focused replay input list")?;
         for input in inputs {
             let destination = text(input, "destination")?;
             let metadata = fs::metadata(process.join("root").join(destination.trim_start_matches('/')))?;
@@ -4717,7 +4756,7 @@ impl Focused {
             ensure!(
                 read_only && metadata.dev() == num(input, "device")?
                     && metadata.ino() == num(input, "inode")? && metadata.len() == num(input, "size")?,
-                "held epoch 296 producer lost its read-only input view at {destination}"
+                "focused producer lost its read-only input view at {destination}"
             );
         }
         Ok(())
@@ -4838,12 +4877,75 @@ impl Focused {
                 .iter().all(|proof| proof["publication_authorized"] == false))
     }
 
+    fn adjacent_99587581_230_preflight(&self, receipt: &Value, profile: &Value) -> Result<()> {
+        for name in ["node", "worker", "guard", "runner", "issuer"] {
+            binding(&profile[name])?.artifact()?;
+        }
+        let namespace = binding(&receipt["namespace_report"])?.sealed()?;
+        let fixture = binding(&profile["startup_fixture"])?.sealed()?;
+        let custody = binding(&profile["bootstrap_custody"])?.sealed()?;
+        let bank = binding(&profile["bootstrap_bank"])?.sealed()?;
+        binding(&profile["source_window"])?.sealed()?;
+        binding(&profile["checkpoint_names"])?.bytes(true)?;
+        let inputs = profile["readonly_bindings"].as_array().context("epoch 230 input bindings")?;
+        ensure!(
+            receipt["schema"] == self.preflight_schema
+                && receipt["first_slot"] == self.first && receipt["last_slot"] == self.last
+                && receipt["worker_started"] == false && receipt["namespace_drained"] == true
+                && receipt["replay_admitted"] == false && receipt["publication_authorized"] == false
+                && binding(&profile["exact_namespace"])?.sealed()? == *receipt
+                && receipt["readonly_projection_count"] == 4 && inputs.len() == 4
+                && namespace["scratch_tmpfs_noswap"] == true
+                && profile["first_slot"] == self.first && profile["last_slot"] == self.last
+                && profile["epoch"] == self.epoch && profile["unit"] == self.unit
+                && profile["run_root"] == self.root && profile["producer_cpu_set"] == self.cpus
+                && profile["guard_cpu"] == 6 && profile["terminal_cpu"] == 11
+                && profile["producer_memory_bytes"] == self.producer_memory
+                && profile["guard_memory_bytes"] == (1_u64 << 30)
+                && profile["terminal_memory_bytes"] == self.control_memory()
+                && profile["memory_swap_max_bytes"] == 0
+                && profile["home_tree_cap_bytes"] == self.scratch_cap
+                && profile["external_home_reserve_bytes"] == self.receipt_disk
+                && profile["scratch_tmpfs_noswap_bytes"] == (128_u64 << 30)
+                && profile["scratch_trip_bytes"] == ((128_u64 << 30) - (64_u64 << 20))
+                && receipt["scratch_tmpfs_noswap_bytes"] == profile["scratch_tmpfs_noswap_bytes"]
+                && profile["guard"]["path"] == ADJACENT_99587581_230_GUARD
+                && profile["guard"] == fixture["guard"]
+                && fixture["fixture_drained"] == true
+                && fixture["actual_historical_worker_started"] == false
+                && bank["matched"]["slot"] == self.first - 1 && bank["reader_drained"] == true
+                && custody["copy_drained"] == true
+                && custody["input"]["sha256"] == inputs[3]["sha256"]
+                && custody["input"]["path"] == inputs[3]["path"]
+                && profile["publication_authorized"] == false,
+            "epoch 230 split replay differs from its qualified resource and input scope",
+        );
+        let nanos = |seconds: i64, subsec: i64| seconds.checked_mul(1_000_000_000)?.checked_add(subsec);
+        for input in inputs {
+            let path = Path::new(text(input, "path")?);
+            let stamp = fs::symlink_metadata(path)?;
+            ensure!(
+                path.canonicalize()? == path && stamp.is_file() && stamp.nlink() == 1
+                    && stamp.dev() == num(input, "device")? && stamp.ino() == num(input, "inode")?
+                    && stamp.len() == num(input, "size")?
+                    && nanos(stamp.mtime(), stamp.mtime_nsec()) == input["mtime_ns"].as_i64()
+                    && nanos(stamp.ctime(), stamp.ctime_nsec()) == input["ctime_ns"].as_i64(),
+                "epoch 230 split replay input identity changed: {}", path.display(),
+            );
+        }
+        Ok(())
+    }
+
     pub(super) fn preflight(&self) -> Result<Bound> {
         let state = Path::new(self.state);
         let reference = Bound::new(state.join("preflight.json"), self.preflight_sha);
         let receipt = reference.sealed()?;
         let profile_ref = self.profile();
         let profile = profile_ref.sealed()?;
+        if self.unit == ADJACENT_99587581_230.unit {
+            self.adjacent_99587581_230_preflight(&receipt, &profile)?;
+            return Ok(reference);
+        }
         let proven_inputs = if self.unit == HOURLY_212_OVERLAP.unit {
             self.hourly_212_preflight(&receipt, &profile)?
                 && verify_epoch212_overlap_predecessor(&receipt, &profile)?
@@ -5453,7 +5555,7 @@ impl Focused {
                 && quote["capacity"]["candidate_total_memory_bytes"]
                     == self.producer_memory + self.control_memory() + (1 << 30)
                 && quote["capacity"]["guard_floor_bytes"] == floor
-                && body["filesystem"] == "/"
+                && body["filesystem"] == if self.unit == ADJACENT_99587581_230.unit { "/home/ubuntu" } else { "/" }
                 && body["worker_root"] == self.root
                 && body["unit"] == self.unit
                 && body["invocation_id"] == invocation
@@ -5461,7 +5563,11 @@ impl Focused {
                 && sample["plan"] == json!(plan.path)
                 && sample["plan_sha256"] == plan.sha256
                 && sample["guard_sha256"] == profile["guard"]["sha256"]
-                && owner["AllowedCPUs"] == profile["properties"]["AllowedCPUs"]
+                && owner["AllowedCPUs"] == if self.unit == ADJACENT_99587581_230.unit {
+                    json!(self.cpus)
+                } else {
+                    profile["properties"]["AllowedCPUs"].clone()
+                }
                 && (running.dev(), running.ino()) == (sealed.dev(), sealed.ino()),
             "epoch {} focused replay booking or invocation changed",
             self.epoch
@@ -5495,6 +5601,8 @@ impl Focused {
                     && token["publication_authorized"] == false
                     && released["schema"] == if self.unit == HELD_128186873_296.unit {
                         "foundation-epoch296-codec-window-guard-release-fit-v1".to_owned()
+                    } else if self.unit == ADJACENT_99587581_230.unit {
+                        "foundation-epoch230-99587581-split-guard-release-fit-v1".to_owned()
                     } else {
                         format!("foundation-epoch{}-hourly-guard-release-fit-v1", self.epoch)
                     }
@@ -5505,8 +5613,36 @@ impl Focused {
                 "first-hourly replay hourly command, guard release or replay bounds changed"
             );
         }
+        if self.unit == ADJACENT_99587581_230.unit {
+            Self::verify_live_readonly_inputs(&profile, pid)?;
+            let scratch = format!("{}/scratch", self.root);
+            let mountinfo = fs::read_to_string(format!("/proc/{pid}/mountinfo"))?;
+            let limits = n.show_fields(self.unit, "MemorySwapMax")?;
+            let released = binding(&launch["guard_release_fit"])?.sealed()?;
+            let startup_ref = binding(&released["startup_release"])?;
+            let startup = startup_ref.sealed()?;
+            let startup_sample = binding(&startup["source_sample"])?.json()?;
+            ensure!(
+                limits["MemorySwapMax"] == "0" && overlap_private_tmpfs(&scratch, &mountinfo)
+                    && body["epoch227_split_storage"]["maximum_scratch_used_bytes"] == profile["scratch_trip_bytes"]
+                    && body["epoch227_split_storage"]["scope"]["mount_namespace_inode"] ==
+                        fs::metadata(format!("/proc/{pid}/ns/mnt"))?.ino()
+                    && startup_ref.path == state.join("startup-release.json")
+                    && startup["guard_plan"] == launch["guard_plan"]
+                    && startup["producer"]["unit"] == self.unit
+                    && startup["producer"]["producer_invocation_id"] == invocation
+                    && startup["producer"]["main_pid"] == pid
+                    && startup_sample["epoch227_startup"]["main_pid"] == pid
+                    && startup_sample["guard_sha256"] == profile["guard"]["sha256"]
+                    && startup_sample["plan_sha256"] == plan.sha256
+                    && startup_sample["producer_invocation_id"] == invocation
+                    && startup_sample["trip_reason"].is_null()
+                    && startup_sample["producer_stop_enabled"] == true,
+                "epoch 230 live split storage or startup binding changed",
+            );
+        }
         if self.unit == HELD_128186873_296.unit {
-            Self::held_296_live_mounts(&profile, pid)?;
+            Self::verify_live_readonly_inputs(&profile, pid)?;
             let limits = n.show_fields(self.unit, "MemorySwapMax")?;
             ensure!(limits["MemorySwapMax"] == "0", "held epoch 296 producer swap limit changed");
         }
