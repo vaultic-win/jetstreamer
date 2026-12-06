@@ -1,4 +1,4 @@
-"""Wait for the scoped guard sample before execing the sealed epoch 227 node."""
+"""Wait for the scoped guard sample before executing a sealed checkpoint node."""
 
 import hashlib
 import importlib.util
@@ -33,6 +33,7 @@ CHECKPOINT_STORAGE = {
     "98186081": 12 << 30,
     "98193743": 12 << 30,
 }
+ADJACENT_230_UNIT = "horizon-qualify-230-adjacent-99587581-split-v1.service"
 
 
 def record(path, document):
@@ -85,13 +86,20 @@ def run(plan_path, plan_sha):
     reference, plan, _ = split_startup.read_document(plan_path, 0)
     assert reference["sha256"] == plan_sha
     unit, invocation = plan["unit"], os.environ["INVOCATION_ID"]
-    prefix, suffix = "horizon-qualify-227-v1625-checkpoint-", "-v1.service"
-    assert unit.startswith(prefix) and unit.endswith(suffix) and split_startup.HEX_INVOCATION.fullmatch(invocation)
-    checkpoint = unit.removeprefix(prefix).removesuffix(suffix)
-    assert checkpoint in CHECKPOINT_STORAGE
-    assert plan["schema"] == f"foundation-epoch227-checkpoint-{checkpoint}-startup-v1"
-    home_bytes = CHECKPOINT_STORAGE[checkpoint] + (80 << 20)
-    run_root = Path("/home/ubuntu/.jetstreamer-private") / f"qualification-227-v1625-{checkpoint}-v1"
+    assert split_startup.HEX_INVOCATION.fullmatch(invocation)
+    private = Path("/home/ubuntu/.jetstreamer-private")
+    if unit == ADJACENT_230_UNIT:
+        assert plan["schema"] == "foundation-epoch230-adjacent-99587581-startup-v1"
+        home_bytes = 8 << 30
+        run_root = private / "qualification-230-adjacent-99587581-split-v1"
+    else:
+        prefix, suffix = "horizon-qualify-227-v1625-checkpoint-", "-v1.service"
+        assert unit.startswith(prefix) and unit.endswith(suffix)
+        checkpoint = unit.removeprefix(prefix).removesuffix(suffix)
+        assert checkpoint in CHECKPOINT_STORAGE
+        assert plan["schema"] == f"foundation-epoch227-checkpoint-{checkpoint}-startup-v1"
+        home_bytes = CHECKPOINT_STORAGE[checkpoint] + (80 << 20)
+        run_root = private / f"qualification-227-v1625-{checkpoint}-v1"
     assert Path(plan["run_root"]) == run_root and 1 <= plan["startup_seconds"] <= 120
     assert Path("/proc/self/cgroup").read_text().strip() == f"0::/system.slice/{unit}"
     command = plan["argv"]
@@ -127,5 +135,5 @@ def run(plan_path, plan_sha):
 
 if __name__ == "__main__":
     if not __debug__ or os.geteuid() != 1000 or len(sys.argv) != 3:
-        raise SystemExit("Epoch 227 startup requires UID 1000, assertions and a sealed plan")
+        raise SystemExit("Checkpoint startup requires UID 1000, assertions and a sealed plan")
     run(Path(sys.argv[1]), sys.argv[2])

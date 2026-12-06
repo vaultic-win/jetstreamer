@@ -31,6 +31,9 @@ const EPOCH230_ADJACENT_SCRATCH_LIMIT: u64 = EPOCH230_ADJACENT_SCRATCH_BYTES - (
 const EPOCH230_ADJACENT_RECEIPTS: &str =
     "/var/lib/jetstreamer/horizon230-99587581-adjacent-runtime-v1/guard-receipts";
 #[cfg(feature = "epoch227-split-periodic-guard")]
+const EPOCH230_ADJACENT_FIXTURE_RECEIPTS: &str =
+    "/var/lib/jetstreamer/horizon230-99587581-adjacent-startup-fixture-v1/guard-receipts";
+#[cfg(feature = "epoch227-split-periodic-guard")]
 const EPOCH229_HOME_BYTES: u64 = 4 << 30;
 #[cfg(feature = "epoch227-split-periodic-guard")]
 const EPOCH227_CHECKPOINT_HOME_BYTES: u64 = (12 << 30) + (80 << 20);
@@ -594,7 +597,8 @@ impl Binding {
         }
         if self.scope.adjacent230() {
             ensure!(
-                plan.receipt_directory == Path::new(EPOCH230_ADJACENT_RECEIPTS)
+                (plan.receipt_directory == Path::new(EPOCH230_ADJACENT_RECEIPTS)
+                    || plan.receipt_directory == Path::new(EPOCH230_ADJACENT_FIXTURE_RECEIPTS))
                     && self.maximum_scratch_used_bytes == EPOCH230_ADJACENT_SCRATCH_LIMIT,
                 "epoch 230 adjacent guard receipt path or scratch ceiling changed"
             );
@@ -990,6 +994,9 @@ mod tests {
             }
         }
         if s.adjacent230() {
+            let mut fixture = body.clone();
+            fixture["receipt_directory"] = json!(EPOCH230_ADJACENT_FIXTURE_RECEIPTS);
+            assert!(validate(fixture).is_ok());
             for (pointer, wrong) in [
                 ("/receipt_directory", json!("/var/lib/jetstreamer/other-guard")),
                 ("/epoch227_split_storage/maximum_scratch_used_bytes", json!(trip + 1)),
