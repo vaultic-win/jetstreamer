@@ -75,6 +75,12 @@ const RETAINED_128245311_296_UNIT: &str = "horizon-qualify-296-retained-12824531
 const RETAINED_128245311_296_STATE: &str = "horizon296-128245311-retained-split-v1";
 const CHECKPOINT_264_UNIT: &str = "horizon-qualify-264-114058310-split-v1.service";
 const CHECKPOINT_264_STATE: &str = "horizon264-114058310-split-v1";
+const CHECKPOINT_264_RETRY_UNIT: &str = "horizon-qualify-264-114058310-split-v2.service";
+const CHECKPOINT_264_RETRY_STATE: &str = "horizon264-114058310-split-v2";
+
+fn checkpoint264_split_unit(unit: &str) -> bool {
+    matches!(unit, CHECKPOINT_264_UNIT | CHECKPOINT_264_RETRY_UNIT)
+}
 const RETAINED_128258593_296_UNIT: &str = "horizon-qualify-296-retained-128258593-split-v1.service";
 const RETAINED_128258593_296_STATE: &str = "horizon296-128258593-retained-split-v1";
 const ADJACENT_128237150_296_UNIT: &str = "horizon-qualify-296-codec-window-128237150-adjacent-v1.service";
@@ -459,6 +465,22 @@ const FIRST_HOURLY: &[FirstHourly] = &[
         root: "/home/ubuntu/.jetstreamer-private/qualification-264-114058310-split-v1",
         profile_sha: match option_env!("JETSTREAMER_EPOCH264_114058310_PROFILE_SHA256") { Some(sha) => sha, None => "" },
         preflight_sha: match option_env!("JETSTREAMER_EPOCH264_114058310_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
+        first: 114_047_033,
+        recorded: 114_048_000,
+        last: 114_058_310,
+        cap: (12 << 30) + (128 << 20),
+        guard_cpu: 44,
+        terminal_cpu: 45,
+        custody_field: "bootstrap_custody",
+        roster_schema: "foundation-epoch264-114058310-split-roster-binding-v1",
+    },
+    FirstHourly {
+        unit: CHECKPOINT_264_RETRY_UNIT,
+        epoch: 264,
+        state: CHECKPOINT_264_RETRY_STATE,
+        root: "/home/ubuntu/.jetstreamer-private/qualification-264-114058310-split-v2",
+        profile_sha: match option_env!("JETSTREAMER_EPOCH264_114058310_RETRY_PROFILE_SHA256") { Some(sha) => sha, None => "" },
+        preflight_sha: match option_env!("JETSTREAMER_EPOCH264_114058310_RETRY_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
         first: 114_047_033,
         recorded: 114_048_000,
         last: 114_058_310,
@@ -1964,6 +1986,13 @@ const SCOPES: &[Scope] = &[
         kind: "epoch264-private-114058310-split-window",
     },
     Scope {
+        epoch: 264,
+        unit: CHECKPOINT_264_RETRY_UNIT,
+        attempt: "114058310-split-v2",
+        state: CHECKPOINT_264_RETRY_STATE,
+        kind: "epoch264-private-114058310-split-window",
+    },
+    Scope {
         epoch: 296,
         unit: RETAINED_128258593_296_UNIT,
         attempt: "retained-128258593-split-v1",
@@ -2037,6 +2066,7 @@ fn has_split_startup(unit: &str) -> bool {
             | RETAINED_128245311_296_UNIT
             | RETAINED_128258593_296_UNIT
             | CHECKPOINT_264_UNIT
+            | CHECKPOINT_264_RETRY_UNIT
     )
 }
 
@@ -2045,7 +2075,7 @@ pub(super) fn first_hourly_guard_matches(unit: &str, plan: &Value) -> Option<boo
         let storage = if has_split_startup(scope.unit) {
             plan["filesystem"] == "/home/ubuntu"
                 && plan["epoch227_split_storage"]["maximum_scratch_used_bytes"]
-                    == if scope.unit == CHECKPOINT_264_UNIT {
+                    == if checkpoint264_split_unit(scope.unit) {
                         (96_u64 << 30) - (64 << 20)
                     } else if scope.unit == RETAINED_128258593_296_UNIT {
                         (192_u64 << 30) - (64 << 20)
@@ -2169,7 +2199,7 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
         let profile_matches = if split {
             let startup = evidence(&release, "startup_release")?;
             check_split_runner_plan(scope, launch, &profile, &admission)?;
-            let profile_schema = if scope.unit == CHECKPOINT_264_UNIT {
+            let profile_schema = if checkpoint264_split_unit(scope.unit) {
                 "foundation-epoch264-114058310-split-profile-v1".to_owned()
             } else if matches!(scope.unit, RETAINED_128245311_296_UNIT | RETAINED_128258593_296_UNIT) {
                 format!("foundation-epoch296-{}-retained-split-profile-v1", scope.last)
@@ -2246,7 +2276,7 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
                 && roster["capacity"]["candidate_disk_bytes"]
                     == scope.cap + match scope.unit {
                         RETAINED_128245311_296_UNIT => 64 << 20,
-                        RETAINED_128258593_296_UNIT | CHECKPOINT_264_UNIT => 128 << 20,
+                        RETAINED_128258593_296_UNIT | CHECKPOINT_264_UNIT | CHECKPOINT_264_RETRY_UNIT => 128 << 20,
                         ADJACENT_99587581_230_UNIT | ADJACENT_99595323_230_UNIT | ADJACENT_99603083_230_UNIT | ADJACENT_99610874_230_UNIT | TRACE_99610874_230_UNIT | REPAIR_99610874_230_UNIT | COLD_CURSOR_RETRY_99610874_230_UNIT | SCRATCH_RETRY_99610874_230_UNIT | SCRATCH_RETRY_V4_99610874_230_UNIT => 128 << 20,
                         HELD_128186873_296_UNIT | ADJACENT_128193392_296_UNIT | ADJACENT_128199943_296_UNIT | ADJACENT_128207919_296_UNIT | ADJACENT_128215124_296_UNIT | ADJACENT_128221989_296_UNIT | ADJACENT_128229757_296_UNIT | ADJACENT_128237150_296_UNIT => 64 << 20,
                         _ => 256 << 20,
@@ -2255,7 +2285,7 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
                     == match scope.unit {
                         RETAINED_128245311_296_UNIT => 292_u64 << 30,
                         RETAINED_128258593_296_UNIT => 356_u64 << 30,
-                        CHECKPOINT_264_UNIT => 195_u64 << 30,
+                        CHECKPOINT_264_UNIT | CHECKPOINT_264_RETRY_UNIT => 195_u64 << 30,
                         ADJACENT_99587581_230_UNIT | SCRATCH_RETRY_V4_99610874_230_UNIT => 195_u64 << 30,
                         SCRATCH_RETRY_99610874_230_UNIT => 163_u64 << 30,
                         ADJACENT_99595323_230_UNIT | ADJACENT_99603083_230_UNIT | ADJACENT_99610874_230_UNIT | TRACE_99610874_230_UNIT | REPAIR_99610874_230_UNIT | COLD_CURSOR_RETRY_99610874_230_UNIT => 147_u64 << 30,
@@ -2271,7 +2301,7 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
                 && token["guard_plan"] == launch["guard_plan"]
                 && token["admission"] == launch["admission"]
                 && token["publication_authorized"] == false
-                && release["schema"] == if scope.unit == CHECKPOINT_264_UNIT {
+                && release["schema"] == if checkpoint264_split_unit(scope.unit) {
                     "foundation-epoch264-114058310-split-guard-release-fit-v1".to_owned()
                 } else if matches!(scope.unit, RETAINED_128245311_296_UNIT | RETAINED_128258593_296_UNIT) {
                     format!("foundation-epoch296-{}-retained-split-guard-release-fit-v1", scope.last)
@@ -2552,7 +2582,7 @@ fn check_split_runner_plan(scope: &FirstHourly, launch: &Value, profile: &Value,
     ensure!(
         launch["runner_plan"]["path"] == json!(state.join("runner-plan.json"))
             && plan == json!({
-                "schema": if scope.unit == CHECKPOINT_264_UNIT {
+                "schema": if checkpoint264_split_unit(scope.unit) {
                     "foundation-epoch264-114058310-split-startup-v1".to_owned()
                 } else if matches!(scope.unit, RETAINED_128245311_296_UNIT | RETAINED_128258593_296_UNIT) {
                     format!("foundation-epoch296-retained-{}-split-startup-v1", scope.last)

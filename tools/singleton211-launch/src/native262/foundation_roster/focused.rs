@@ -231,6 +231,13 @@ pub(super) static FIRST_HOURLY: &[FirstHourly] = &[
         monitor_command: "monitor-hourly264-114058310-split-terminal", custody_field: "bootstrap_custody",
     },
     FirstHourly {
+        replay: &CHECKPOINT_264_RETRY, all_cpus: "40-45", exclusive: "40-45,104-109",
+        guard_cpu: 44, terminal_cpu: 45, terminal_cores: "45,109", first_recorded: 114_048_000,
+        terminal_unit: "epoch264-114058310-split-terminal-v2.service",
+        roster_schema: "foundation-epoch264-114058310-split-roster-binding-v1",
+        monitor_command: "monitor-hourly264-114058310-split-terminal-v2", custody_field: "bootstrap_custody",
+    },
+    FirstHourly {
         replay: &HOURLY_212, all_cpus: "14-15,40-47", exclusive: "14-15,40-47,78-79,104-111",
         guard_cpu: 14, terminal_cpu: 15, terminal_cores: "15,79", first_recorded: 91_584_000,
         terminal_unit: "epoch212-hourly-91593602-terminal-v1.service",
@@ -2208,8 +2215,22 @@ pub(super) const CHECKPOINT_264: Focused = Focused {
     receipt_disk: 128 << 20,
 };
 
+pub(super) const CHECKPOINT_264_RETRY_FLAG: &str = "--checkpoint264-114058310-split-retry-quote";
+pub(super) const CHECKPOINT_264_RETRY_GUARD: &str =
+    "/var/lib/jetstreamer/horizon264-114058310-guard-build-v2/output/guard";
+pub(super) const CHECKPOINT_264_RETRY: Focused = Focused {
+    unit: "horizon-qualify-264-114058310-split-v2.service",
+    guard: "horizon-264-114058310-split-protective-v2",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-264-114058310-split-v2",
+    state: "/var/lib/jetstreamer/horizon264-114058310-split-v2",
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH264_114058310_RETRY_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
+    profile_sha: match option_env!("JETSTREAMER_EPOCH264_114058310_RETRY_PROFILE_SHA256") { Some(sha) => sha, None => "" },
+    ..CHECKPOINT_264
+};
+
 pub(super) const SCOPES: &[&Focused] = &[
     &CHECKPOINT_264,
+    &CHECKPOINT_264_RETRY,
     &HOURLY_212,
     &HOURLY_212_OVERLAP,
     &HOURLY_212_91607497,
@@ -3282,7 +3303,7 @@ pub(super) fn first_hourly_drained(n: &mut Native, hourly: &FirstHourly, row: &V
                 "foundation-epoch296-128237150-adjacent-pid1-exit-v1".to_owned()
             } else if scope.unit == RETAINED_128245311_296.unit {
                 "foundation-epoch296-128245311-retained-split-pid1-exit-v1".to_owned()
-            } else if scope.unit == CHECKPOINT_264.unit {
+            } else if scope.is_checkpoint264() {
                 "foundation-epoch264-114058310-split-pid1-exit-v1".to_owned()
             } else if scope.unit == RETAINED_128258593_296.unit {
                 "foundation-epoch296-128258593-retained-split-pid1-exit-v1".to_owned()
@@ -3314,7 +3335,7 @@ pub(super) fn first_hourly_drained(n: &mut Native, hourly: &FirstHourly, row: &V
                 "foundation-epoch296-128237150-adjacent-terminal-v1".to_owned()
             } else if scope.unit == RETAINED_128245311_296.unit {
                 "foundation-epoch296-128245311-retained-split-terminal-v1".to_owned()
-            } else if scope.unit == CHECKPOINT_264.unit {
+            } else if scope.is_checkpoint264() {
                 "foundation-epoch264-114058310-split-terminal-v1".to_owned()
             } else if scope.unit == RETAINED_128258593_296.unit {
                 "foundation-epoch296-128258593-retained-split-terminal-v1".to_owned()
@@ -3329,7 +3350,7 @@ pub(super) fn first_hourly_drained(n: &mut Native, hourly: &FirstHourly, row: &V
             && terminal["first_recorded_slot"] == hourly.first_recorded
             && terminal["last_slot"] == scope.last
             && terminal["guard_drained"] == true
-            && (![HELD_128186873_296.unit, ADJACENT_128193392_296.unit, ADJACENT_128199943_296.unit, ADJACENT_128207919_296.unit, ADJACENT_128215124_296.unit, ADJACENT_128221989_296.unit, ADJACENT_128229757_296.unit, ADJACENT_128237150_296.unit, RETAINED_128245311_296.unit, RETAINED_128258593_296.unit, CHECKPOINT_264.unit].contains(&scope.unit) || terminal["producer_drained"] == true)
+            && (![HELD_128186873_296.unit, ADJACENT_128193392_296.unit, ADJACENT_128199943_296.unit, ADJACENT_128207919_296.unit, ADJACENT_128215124_296.unit, ADJACENT_128221989_296.unit, ADJACENT_128229757_296.unit, ADJACENT_128237150_296.unit, RETAINED_128245311_296.unit, RETAINED_128258593_296.unit, CHECKPOINT_264.unit, CHECKPOINT_264_RETRY.unit].contains(&scope.unit) || terminal["producer_drained"] == true)
             && terminal["publication_authorized"] == false
             && closed,
         "first-hourly replay terminal does not close the sampled private replay"
@@ -4755,8 +4776,12 @@ impl Focused {
             .contains(&self.unit)
     }
 
+    pub(super) fn is_checkpoint264(&self) -> bool {
+        [CHECKPOINT_264.unit, CHECKPOINT_264_RETRY.unit].contains(&self.unit)
+    }
+
     pub(super) fn control_memory(&self) -> u64 {
-        if self.unit == CHECKPOINT_264.unit {
+        if self.is_checkpoint264() {
             return 2 << 30;
         }
         if [RETAINED_99579782_230.unit, RETAINED_99579782_RETRY_230.unit, ADJACENT_99587581_230.unit, ADJACENT_99595323_230.unit, ADJACENT_99603083_230.unit, ADJACENT_99610874_230.unit, TRACE_99610874_230.unit, REPAIR_99610874_230.unit, COLD_CURSOR_RETRY_99610874_230.unit, SCRATCH_RETRY_99610874_230.unit, SCRATCH_RETRY_V4_99610874_230.unit, HELD_128186873_296.unit, ADJACENT_128193392_296.unit, ADJACENT_128199943_296.unit, ADJACENT_128207919_296.unit, ADJACENT_128215124_296.unit, ADJACENT_128221989_296.unit, ADJACENT_128229757_296.unit, ADJACENT_128237150_296.unit, RETAINED_128245311_296.unit, RETAINED_128258593_296.unit].contains(&self.unit) {
@@ -5930,6 +5955,7 @@ impl Focused {
     fn has_split_startup(&self) -> bool {
         [
             CHECKPOINT_264.unit,
+            CHECKPOINT_264_RETRY.unit,
             ADJACENT_99587581_230.unit,
             ADJACENT_99595323_230.unit,
             ADJACENT_99603083_230.unit,
@@ -5953,6 +5979,11 @@ impl Focused {
         let fixture = binding(&profile["startup_fixture"])?.sealed()?;
         let hourly = first_hourly(self.unit).context("missing epoch 264 roster scope")?;
         let scratch = 96_u64 << 30;
+        let guard = if self.unit == CHECKPOINT_264_RETRY.unit {
+            CHECKPOINT_264_RETRY_GUARD
+        } else {
+            CHECKPOINT_264_GUARD
+        };
         ensure!(
             receipt["schema"] == self.preflight_schema
                 && receipt["epoch"] == self.epoch && receipt["unit"] == self.unit
@@ -5990,7 +6021,7 @@ impl Focused {
                 && profile["scratch_trip_bytes"] == scratch - (64 << 20)
                 && profile["memory_swap_max_bytes"] == 0
                 && profile["replay_admitted"] == false && profile["publication_authorized"] == false
-                && profile["guard"]["path"] == CHECKPOINT_264_GUARD
+                && profile["guard"]["path"] == guard
                 && footprint["bootstrap"] == profile["bootstrap_custody"]
                 && footprint["block_rounded_regular_bytes"] == 62_340_427_776_u64
                 && custody["bootstrap_slot"] == self.first - 1 && custody["copy_drained"] == true
@@ -6006,6 +6037,29 @@ impl Focused {
         );
         let inputs = profile["readonly_bindings"].as_array().context("epoch 264 input list")?;
         let fixture_scope = binding(&cli["scope"])?.sealed()?;
+        ensure!(
+            fixture_scope["node"] == profile["node"] && fixture_scope["worker"] == profile["worker"],
+            "epoch 264 fixture executable differs from the replay profile",
+        );
+        if self.unit == CHECKPOINT_264_RETRY.unit {
+            let preparation_ref = binding(&profile["recorder_repair"])?;
+            let preparation = preparation_ref.sealed()?;
+            let prior_ref = binding(&preparation["prior_terminal"])?;
+            let prior = prior_ref.sealed()?;
+            ensure!(
+                preparation_ref.path == Path::new(CHECKPOINT_264.state).join("recorder-repair-preparation.json")
+                    && receipt["recorder_repair"] == profile["recorder_repair"]
+                    && fixture_scope["recorder_repair"] == profile["recorder_repair"]
+                    && preparation["candidate_default_feature_node"] == profile["node"]
+                    && preparation["publication_authorized"] == false
+                    && prior_ref.path == Path::new(CHECKPOINT_264.state).join("terminal.json")
+                    && prior["unit"] == CHECKPOINT_264.unit
+                    && prior["state"] == "failed-needs-repair"
+                    && prior["producer_drained"] == true && prior["guard_drained"] == true
+                    && prior["publication_authorized"] == false,
+                "epoch 264 retry lacks the prior recorder failure or its qualified replacement",
+            );
+        }
         let qualified = fixture_scope["bindings"].as_array().context("epoch 264 qualified input list")?;
         let fixture_root = Path::new(text(&fixture_scope, "fixture")?);
         ensure!(inputs.len() == 4 && qualified.len() == 4, "epoch 264 requires four read-only inputs");
@@ -6153,7 +6207,7 @@ impl Focused {
         let receipt = reference.sealed()?;
         let profile_ref = self.profile();
         let profile = profile_ref.sealed()?;
-        if self.unit == CHECKPOINT_264.unit {
+        if self.is_checkpoint264() {
             self.checkpoint264_preflight(&receipt, &profile)?;
             return Ok(reference);
         }
@@ -6870,7 +6924,7 @@ impl Focused {
                     && token["admission"] == launch["admission"]
                     && token["guard_timer_invocation"] == timer["InvocationID"]
                     && token["publication_authorized"] == false
-                    && released["schema"] == if self.unit == CHECKPOINT_264.unit {
+                    && released["schema"] == if self.is_checkpoint264() {
                         "foundation-epoch264-114058310-split-guard-release-fit-v1".to_owned()
                     } else if [RETAINED_128245311_296.unit, RETAINED_128258593_296.unit].contains(&self.unit) {
                         format!("foundation-epoch296-{}-retained-split-guard-release-fit-v1", self.last)
