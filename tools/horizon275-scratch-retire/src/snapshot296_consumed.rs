@@ -22,6 +22,7 @@ pub(super) struct ConsumedBootstrap {
     etag: &'static str,
     restore_proof: &'static str,
     restore_sha: &'static str,
+    profile_name: &'static str,
     profile_sha: &'static str,
     terminal_sha: &'static str,
     poh_sha: &'static str,
@@ -52,6 +53,7 @@ const AFTER_128129775: ConsumedBootstrap = ConsumedBootstrap {
     etag: "CImx26Xk/PYCEAE=",
     restore_proof: "/var/lib/jetstreamer/horizon296-128129775-bootstrap-retirement-v1/restore-proof.json",
     restore_sha: "632e22eb84125e6380eb7447220e091114b2fee6cce0aa3b147502335e01d992",
+    profile_name: "profile.json",
     profile_sha: "ff04dfe4d31627b04b3c1559a123fc919fe255cddd7be9d4a3d42fc1795829fb",
     terminal_sha: "46ceaff6ceeaf1d5c53e91da8b0b7b9c26beb3c15e41d64078e5e55fa05d97c5",
     poh_sha: "78668657ad7387733d1e3f1b8939c97fcd5f832be962d2f37d985bee201a0b8a",
@@ -91,6 +93,7 @@ const AFTER_128157157: ConsumedBootstrap = ConsumedBootstrap {
     etag: "CLmzna/k/PYCEAE=",
     restore_proof: "/home/ubuntu/.jetstreamer-private/epoch296-after-128157157-source.xxWAqSsU/bootstrap-intake/restore.json",
     restore_sha: "0b97af84ef9a424a5506681e0ed1dea8a0c3895ca4148e77283c6b741dda827a",
+    profile_name: "profile.json",
     profile_sha: "6cbf2da008309c4c2a9ebc653e560a7bb5253ae54fa31e5706c8ce166e85d6b8",
     terminal_sha: "36ed51b5d5decc08ceb4a986846a456dfbce8a5d45e26c218ec4e60a25bb0448",
     poh_sha: "0dee110dfcd01be84ea3518ecaa07b4c25027f2097cf75f4507206d5f96ea2bf",
@@ -136,6 +139,7 @@ const AFTER_128186873: ConsumedBootstrap = ConsumedBootstrap {
     etag: "CNu3ta/k/PYCEAE=",
     restore_proof: "/var/lib/jetstreamer/horizon296-128186873-bootstrap-retirement-v1/restore-proof.json",
     restore_sha: "a392efb09508d8091972c0cc7a2ab6da7cdde37171d2b3cf4ec046983d9e27c7",
+    profile_name: "profile.json",
     profile_sha: "61deda02b29591a7e5560687867ed55347c5ba65319960f178dc3cfaca3e721e",
     terminal_sha: "92bd27716294400708a640a0a150f28625d950993223275abd568b867650579c",
     poh_sha: "3ab6eb955a2437cfda2ea1ddd5e1641a5ccbc071bd12ffc813761a0dd1812ae8",
@@ -179,6 +183,55 @@ const AFTER_128186873: ConsumedBootstrap = ConsumedBootstrap {
     ],
 };
 
+const AFTER_128193392: ConsumedBootstrap = ConsumedBootstrap {
+    slot: 128_193_392,
+    terminal_slot: 128_199_943,
+    state: "/var/lib/jetstreamer/horizon296-128193392-bootstrap-retirement-v1",
+    window: "/var/lib/jetstreamer/horizon296-codec-window-128199943-adjacent-v1",
+    cache: "/home/ubuntu/.jetstreamer-private/epoch296-128193392-successor-bootstrap-intake-v1",
+    reader_scope: "/home/ubuntu/.jetstreamer-private/epoch296-128193392-successor-bootstrap-intake-v1",
+    apply_unit: Some("qa-foundation-296-128193392-retirement-apply-v1.service"),
+    name: "snapshot-128193392-9efAcjU3Fd7PHW4Tofddhqy5GfbgQiDbUHx3iGnWS8St.tar.zst",
+    size: 21_764_284_266,
+    generation: 1_649_156_953_304_230,
+    sha: "f4d37ff4707b575e99e881204691e639e801569c7ec9d4cdf27cd187306eef80",
+    crc32c: "ZP3gbw==",
+    md5: "BK9CeOqhw2DC7ysGJWxxuA==",
+    etag: "CKbZhbPk/PYCEAE=",
+    restore_proof: "/var/lib/jetstreamer/horizon296-128193392-bootstrap-retirement-v1/restore-proof.json",
+    restore_sha: "a5c2e2772cde9f1de26b11cdc131afda6470370dbb757abf3649ee60180f63ae",
+    profile_name: "profile-104G-native.json",
+    profile_sha: "5fc692079fc2c11ea1720d2780381e26c7b68ad6cbc225ec5251764f5cc19edd",
+    terminal_sha: "5981422f6c71c6ae6b8a67b3e8e86d94555f8904f275ebce16ae8bbb62f928a2",
+    poh_sha: "1713cf177cea2aafa64770092ca46b94ae087ea825f4b2bfc312ee9638ccb20a",
+    archive_sha: "c472dcd46792400cb583065cab743273c101ca07d3262981441b63f8e89df5a7",
+    producer: (
+        "horizon-qualify-296-codec-window-128199943-adjacent-v1.service",
+        "a9bb23438b6a4cf7a32260abe8481ce1",
+    ),
+    guard: "horizon-296-codec-window-128199943-adjacent-protective-v1.service",
+    timer: "horizon-296-codec-window-128199943-adjacent-protective-v1.timer",
+    watcher: (
+        "epoch296-codec-window-128199943-adjacent-terminal-v1.service",
+        "94e08ef2e2954bba85846f980c4c89e0",
+    ),
+    verifier: (
+        "qa-foundation-296-128199943-adjacent-private-verification-v1.service",
+        "2b2b468c90e3440aab84ff756182dd58",
+    ),
+    blocks: 6_400,
+    stopped: &[(
+        "qa-foundation-296-128199943-adjacent-namespace-v1.service",
+        "4de0ad0db4524b6884b760f9ca8215c7",
+        StoppedReference::FixturePlan {
+            recipe_sha256: "bd0673572ccf4a8bf3117f7c8d2960c25691d0a81e06612d0b4be4d7cebb9adb",
+            direct_sha256: "7366413215ba8e255c3a4e0d0aa6f28b057ab77f546e228751c6449c2a9f410d",
+            path: "/var/lib/jetstreamer/horizon296-128199943-adjacent-namespace-v1/namespace-scope.json",
+            plan_sha256: "b0919ae3718d18aea135ef6ba04ce686898a5db03536e183ee2a44ed556d0e0f",
+        },
+    )],
+};
+
 pub(super) fn for_command(command: &str) -> Option<&'static ConsumedBootstrap> {
     match command {
         "--check-bootstrap-296-128129775" | "--retire-bootstrap-296-128129775" => {
@@ -189,6 +242,9 @@ pub(super) fn for_command(command: &str) -> Option<&'static ConsumedBootstrap> {
         }
         "--check-bootstrap-296-128186873" | "--retire-bootstrap-296-128186873" => {
             Some(&AFTER_128186873)
+        }
+        "--check-bootstrap-296-128193392" | "--retire-bootstrap-296-128193392" => {
+            Some(&AFTER_128193392)
         }
         _ => None,
     }
@@ -375,7 +431,11 @@ pub(super) fn run(
     );
     let window = Path::new(scope.window);
     let terminal_path = window.join("terminal.json");
-    let profile: Value = read_bound(&window.join("profile.json"), scope.profile_sha, JSON_LIMIT)?;
+    let profile: Value = read_bound(
+        &window.join(scope.profile_name),
+        scope.profile_sha,
+        JSON_LIMIT,
+    )?;
     let terminal: Value = read_bound(&terminal_path, scope.terminal_sha, JSON_LIMIT)?;
     let poh: Value = read_bound(
         &window.join("verification-run-v1/completion.json"),
@@ -388,7 +448,7 @@ pub(super) fn run(
             .as_str()
             .context("missing verified archive path")?,
     );
-    let terminal_matches = if scope.slot == AFTER_128186873.slot {
+    let terminal_matches = if [AFTER_128186873.slot, AFTER_128193392.slot].contains(&scope.slot) {
         terminal["unit"] == scope.producer.0
             && terminal["producer_drained"] == true
             && terminal["bootstrap_slot"] == scope.slot
@@ -397,7 +457,11 @@ pub(super) fn run(
             && terminal["private_output"]["terminal_checkpoint"]["slot_complete"] == true
             && terminal["private_output"]["archive"] == *archive
             && terminal["publication_authorized"] == false
-            && poh["schema"] == "foundation-epoch296-128193392-adjacent-private-verification-completion-v1"
+            && poh["schema"]
+                == format!(
+                    "foundation-epoch296-{}-adjacent-private-verification-completion-v1",
+                    scope.terminal_slot
+                )
             && poh["full_poh_verified"] == true
     } else {
         terminal["verified"]["_SYSTEMD_INVOCATION_ID"] == terminal["invocation_id"]
@@ -518,6 +582,7 @@ mod tests {
             (128_129_775, 128_136_138, 6_200),
             (128_157_157, 128_164_853, 7_500),
             (128_186_873, 128_193_392, 6_400),
+            (128_193_392, 128_199_943, 6_400),
         ] {
             for verb in ["check", "retire"] {
                 let scope = for_command(&format!("--{verb}-bootstrap-296-{slot}")).unwrap();
