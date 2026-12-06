@@ -1,6 +1,7 @@
 """Use the qualified trace-schema fix in the existing observation cycle."""
 
 from hashlib import sha256
+import json
 from pathlib import Path
 import runpy
 import sys
@@ -11,9 +12,9 @@ PREVIOUS_CYCLE = CONTROL / "cycle-epoch230-99610874-trace-v1.py"
 PREVIOUS_CYCLE_SHA = "20291e07cd84ff7ee012764b8cb58796b3166bcba952646bd1efb4b6342fa4b1"
 PREVIOUS_BINDING = CONTROL / "epoch230_99610874_trace_cadence.py"
 PREVIOUS_BINDING_SHA = "a8b1e37532105e3b48bc3e244f1b1a05f0b5696ff3ac3dcdb2c19dd05fc5d23d"
-CYCLE = CONTROL / "cycle-epoch230-99610874-trace-recovery-v1.py"
+CYCLE = CONTROL / "cycle-epoch230-99610874-trace-recovery-v2.py"
 KIT = BASE / "horizon230-trace-fleet-schema-recovery-v1"
-RELEASE = KIT / "acceptance.json"
+RELEASE = KIT / "acceptance-v2.json"
 
 
 def checked_release():
@@ -38,7 +39,9 @@ def checked_release():
     assert release["fleet"] == compiled["image"] == sealed(Path(compiled["image"]["path"]))
     rejected = bound(proof["rejected_plan"])
     recovered = bound(proof["same_observation_recovery_plan"])
-    fleet = bound(proof["fleet"], sealed=False)
+    fleet_raw = Path(proof["fleet"]["path"]).read_bytes()
+    assert sha256(fleet_raw).hexdigest() == proof["fleet"]["sha256"]
+    fleet = json.loads(fleet_raw)
     assert rejected["output"] != recovered["output"] == proof["fleet"]["path"]
     assert {**rejected, "output": recovered["output"]} == recovered
     assert fleet["plan"] == proof["same_observation_recovery_plan"]["path"]
@@ -52,7 +55,7 @@ def render_cycle(raw):
     assert sha256(raw).hexdigest() == PREVIOUS_CYCLE_SHA
     source = raw.decode()
     anchor = '    cohort = hashlib.sha256(cohort.encode()).hexdigest()\n'
-    inject = '''    import epoch230_99610874_trace_recovery_cadence as trace230_recovery
+    inject = '''    import epoch230_99610874_trace_recovery_cadence_v2 as trace230_recovery
     trace_schema_release = trace230_recovery.checked_release()
     assert publication_handoff.checked_image(trace_schema_release["previous_fleet"]) == str(fleet_image)
     fleet_image = Path(publication_handoff.checked_image(trace_schema_release["fleet"]))
