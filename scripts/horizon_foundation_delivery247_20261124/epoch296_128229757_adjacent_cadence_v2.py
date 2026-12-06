@@ -11,8 +11,8 @@ PREVIOUS_CYCLE = CONTROL / "cycle-epoch230-99610874-repair-v1.py"
 PREVIOUS_CYCLE_SHA = "877f75a6956ae4951e62679a601a3a954ac09ceb4fc7f72c3b1b318b48f395b0"
 PREVIOUS_BINDING = CONTROL / "epoch230_99610874_repair_cadence.py"
 PREVIOUS_BINDING_SHA = "9200b6183103353dad1dd59c64a1a4bc41b5d890e3cf6a7a25b31cf8afbe9d5d"
-CYCLE = CONTROL / "cycle-epoch296-128229757-adjacent-v1.py"
-RELEASE = BASE / "horizon296-128229757-adjacent-fleet-v1/acceptance.json"
+CYCLE = CONTROL / "cycle-epoch296-128229757-adjacent-v2.py"
+RELEASE = BASE / "horizon296-128229757-adjacent-fleet-v2/acceptance.json"
 VERSION = "codec-window-128229757-adjacent-v1"
 STATE = BASE / f"horizon296-{VERSION}"
 UNIT = f"horizon-qualify-296-{VERSION}.service"
@@ -32,8 +32,8 @@ def checked_release():
     predecessor = previous.checked_release()
     assert release["previous_fleet"] == predecessor["fleet"]
     assert release["cycle"] == sealed(CYCLE) and release["binding"] == sealed(Path(__file__))
-    assert release["profile"] == sealed(STATE / "profile.json")
-    assert release["preflight"] == sealed(STATE / "preflight.json")
+    assert release["profile"] == sealed(STATE / "profile-guard-bound.json")
+    assert release["preflight"] == sealed(STATE / "preflight-guard-bound.json")
     assert release["admission_authorized"] is release["publication_authorized"] is False
     qualification = bound(release["qualification"])
     assert qualification["schema"] == "foundation-epoch296-128229757-adjacent-fleet-shadow-v1"
@@ -95,10 +95,10 @@ def render_cycle(raw):
     cohort += "-296adjacent128229757"
 '''
     for before, after in (
-        (meter, meter + "import epoch296_128229757_adjacent_cadence as adjacent296_128229757\n"
+        (meter, meter + "import epoch296_128229757_adjacent_cadence_v2 as adjacent296_128229757\n"
          "adjacent296_128229757.install_meter(diagnostic296_meter)\n"),
         (anchor, inject + anchor),
-        (native, 'str(T / "epoch296_128229757_adjacent_cadence.py"),\n           "--run-native-binding"'),
+        (native, 'str(T / "epoch296_128229757_adjacent_cadence_v2.py"),\n           "--run-native-binding"'),
     ):
         assert source.count(before) == 1, before
         source = source.replace(before, after)

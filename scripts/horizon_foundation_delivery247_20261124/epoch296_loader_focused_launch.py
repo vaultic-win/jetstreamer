@@ -946,9 +946,10 @@ ADJACENT_128229757_296 = Scope(
     "horizon-qualify-296-codec-window-128229757-adjacent-v1.service",
     "horizon-296-codec-window-128229757-adjacent-protective-v1.service",
     "epoch296-private-codec-window-qualification", "foundation-epoch296-128229757-adjacent-roster-binding-v1",
-    "af11f97f42bea133eb790c34d4a5b4506b5326ae58151f783ccdf83a86f7f176",
-    "0eb43a553883f49bb2ba8d8930914ff0f3ab43ddd6e97c662688dfc6200cc342",
+    "3ff83b46d3b193f71e477ef063df5eacf8abed3980e0ace99178572a50e72661",
+    "b27d34a0cc37457cb47e2010f097f1e3db050dd597907a9fdd6172b35e86ee37",
     173_207_977_984, 94 << 30, 64 << 20, "18-25",
+    profile_name="profile-guard-bound.json", preflight_name="preflight-guard-bound.json",
 )
 ADJACENT_GUARD_ROUTES_296 = (ADJACENT_128193392_296, ADJACENT_128199943_296, ADJACENT_128207919_296, ADJACENT_128215124_296, ADJACENT_128221989_296, ADJACENT_128229757_296)
 FULL_GUARD_ROUTES_296 = (HELD_128186873_296, *ADJACENT_GUARD_ROUTES_296)
@@ -2813,7 +2814,7 @@ if __name__ == "__main__":
     if scope in ADJACENT_GUARD_ROUTES_296:
         sys.path.insert(0, str(CONTROL))
         if scope is ADJACENT_128229757_296:
-            import epoch296_128229757_adjacent_cadence as adjacent
+            import epoch296_128229757_adjacent_cadence_v2 as adjacent
         elif scope is ADJACENT_128221989_296:
             import epoch296_128221989_adjacent_cadence as adjacent
         elif scope is ADJACENT_128215124_296:

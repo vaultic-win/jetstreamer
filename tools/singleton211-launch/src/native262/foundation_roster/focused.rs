@@ -3266,7 +3266,7 @@ mod tests {
             (&ADJACENT_128199943_296, &ADJACENT_128207919_296, 128_207_919, 104, "profile.json"),
             (&ADJACENT_128207919_296, &ADJACENT_128215124_296, 128_215_124, 94, "profile.json"),
             (&ADJACENT_128215124_296, &ADJACENT_128221989_296, 128_221_989, 94, "profile.json"),
-            (&ADJACENT_128221989_296, &ADJACENT_128229757_296, 128_229_757, 94, "profile.json"),
+            (&ADJACENT_128221989_296, &ADJACENT_128229757_296, 128_229_757, 94, "profile-guard-bound.json"),
         ] {
             let replay = by_unit(successor.unit).unwrap();
             let hourly = first_hourly(replay.unit).unwrap();
@@ -4520,6 +4520,8 @@ impl Focused {
             PathBuf::from(PREDECESSOR_PROFILE)
         } else if self.unit == ADJACENT_128199943_296.unit {
             Path::new(self.state).join("profile-104G-native.json")
+        } else if self.unit == ADJACENT_128229757_296.unit {
+            Path::new(self.state).join("profile-guard-bound.json")
         } else {
             Path::new(self.state).join("profile.json")
         };
@@ -5605,7 +5607,13 @@ impl Focused {
 
     pub(super) fn preflight(&self) -> Result<Bound> {
         let state = Path::new(self.state);
-        let name = if self.unit == ADJACENT_128199943_296.unit { "preflight-104G-native.json" } else { "preflight.json" };
+        let name = if self.unit == ADJACENT_128199943_296.unit {
+            "preflight-104G-native.json"
+        } else if self.unit == ADJACENT_128229757_296.unit {
+            "preflight-guard-bound.json"
+        } else {
+            "preflight.json"
+        };
         let reference = Bound::new(state.join(name), self.preflight_sha);
         let receipt = reference.sealed()?;
         let profile_ref = self.profile();

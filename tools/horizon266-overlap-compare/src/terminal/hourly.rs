@@ -903,6 +903,8 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
     };
     let (profile_name, preflight_name) = if scope.unit == EPOCH296_128199943_ADJACENT.unit {
         ("profile-104G-native.json", "preflight-104G-native.json")
+    } else if scope.unit == EPOCH296_128229757_ADJACENT.unit {
+        ("profile-guard-bound.json", "preflight-guard-bound.json")
     } else {
         ("profile.json", "preflight.json")
     };
