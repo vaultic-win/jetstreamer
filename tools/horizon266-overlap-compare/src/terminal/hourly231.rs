@@ -853,7 +853,66 @@ pub(super) fn compare_retained_window_overlap(
             Path::new(window.state).join("verification-run-v1/completion.json"), digest,
         );
         let body = reference.read()?;
+        let blocks = match window.last {
+            99_881_173 => 7_200,
+            99_888_826 => 14_100,
+            99_896_114 => 20_800,
+            99_904_088 => 28_200,
+            99_911_642 => 35_200,
+            99_919_374 => 42_500,
+            _ => bail!("unexpected epoch 231 verified checkpoint"),
+        };
+        ensure!(
+            body["terminal"] == json!(evidence)
+                && body["producer_invocation"] == terminal["invocation_id"]
+                && body["archive"] == terminal["private_output"]["archive"]
+                && body["positions"] == window.last - bootstrap(window).0
+                && body["blocks"] == blocks
+                && body["verified"] == true
+                && body["publication_authorized"] == false,
+            "epoch 231 retained overlap requires both independently PoH-verified archives"
+        );
         let preparation: Reference = serde_json::from_value(body["preparation"].clone())?;
+        if window.unit == RETAINED_99919374_REPAIR.unit {
+            ensure!(
+                preparation.path == Path::new("/var/lib/jetstreamer/horizon-230-231-terminal-verification-v1/prep-231.json"),
+                "foreign epoch 231 repair verification preparation"
+            );
+            let prepared = preparation.read()?;
+            let (_, admission) = predecessor::sealed_document(
+                &Path::new(window.state).join("verification-run-v1/admission.json"),
+            )?;
+            let reader = &admission["reader_proof"];
+            let branch = string(reader, "branch")?;
+            let manifest: Reference =
+                serde_json::from_value(body["manifest"].clone())?;
+            ensure!(
+                body["schema"] == "foundation-epoch231-99919374-retained-repair-private-verification-completion-v1"
+                    && body["epoch"] == 231
+                    && body["full_poh_verified"] == true
+                    && terminal["private_output"]["manifest"]["path"] == json!(manifest.path)
+                    && terminal["private_output"]["manifest"]["sha256"] == manifest.sha256
+                    && admission["schema"] == "foundation-epoch231-99919374-retained-repair-private-verification-admission-v1"
+                    && admission["terminal"] == json!(evidence)
+                    && admission["preparation"] == json!(preparation)
+                    && admission["publication_authorized"] == false
+                    && hex(branch, 40)
+                    && admission["account_updates"] == branch
+                    && body["verifier"].is_object()
+                    && body["verifier"] == reader["reader"]
+                    && reader["reader"] == prepared["reader"]["reader"]
+                    && reader["proof"] == prepared["reader"]["proof"]
+                    && prepared["schema"] == "foundation-epoch231-99919374-retained-repair-private-verification-preparation-v1"
+                    && prepared["registration"] == terminal["launch"]
+                    && prepared["producer_invocation"] == terminal["invocation_id"]
+                    && prepared["archive"] == body["archive"]["path"]
+                    && prepared["expected_positions"] == body["positions"]
+                    && prepared["expected_blocks"] == body["blocks"]
+                    && prepared["publication_authorized"] == false,
+                "epoch 231 repair overlap requires the exact branch-qualified PoH completion"
+            );
+            return Ok(reference);
+        }
         ensure!(
             verification_preparation_path_matches(Path::new(window.state), &body, &preparation.path),
             "epoch 231 verification preparation differs from the replay window"
@@ -861,24 +920,10 @@ pub(super) fn compare_retained_window_overlap(
         let prepared = preparation.read()?;
         ensure!(
             body["schema"] == "foundation-epoch231-adjacent-private-verification-completion-v1"
-                && body["terminal"] == json!(evidence)
-                && body["producer_invocation"] == terminal["invocation_id"]
-                && body["archive"] == terminal["private_output"]["archive"]
-                && body["positions"] == window.last - bootstrap(window).0
-                && body["blocks"] == match window.last {
-                    99_881_173 => 7_200,
-                    99_888_826 => 14_100,
-                    99_896_114 => 20_800,
-                    99_904_088 => 28_200,
-                    99_911_642 => 35_200,
-                    _ => bail!("unexpected epoch 231 verified checkpoint"),
-                }
-                && body["verified"] == true
                 && verified_reader_matches(&body, &prepared)
                 && prepared["terminal"] == json!(evidence)
                 && prepared["launch"] == terminal["launch"]
-                && prepared["archive_identity"] == body["archive"]
-                && body["publication_authorized"] == false,
+                && prepared["archive_identity"] == body["archive"],
             "epoch 231 retained overlap requires both independently PoH-verified archives"
         );
         Ok(reference)
