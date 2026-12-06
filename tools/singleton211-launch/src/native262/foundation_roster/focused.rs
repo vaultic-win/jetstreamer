@@ -646,7 +646,27 @@ pub(super) const RETAINED_99919374_231: Focused = Focused {
     },
     ..RETAINED_99888826_RETRY_231
 };
+
+pub(super) const RETAINED_99919374_REPAIR_231: Focused = Focused {
+    unit: "horizon-qualify-checkpoint-continuation-231-99919374-retained-repair-v1.service",
+    guard: "horizon-231-99919374-retained-repair-protective-v1",
+    cpus: "0-5",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99919374-retained-repair-v1",
+    state: "/var/lib/jetstreamer/horizon231-99919374-retained-repair-runtime-v1",
+    last: 99_919_374,
+    scratch_cap: 20 << 30,
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH231_99919374_REPAIR_PREFLIGHT_SHA256") {
+        Some(sha) => sha,
+        None => "",
+    },
+    profile_sha: match option_env!("JETSTREAMER_EPOCH231_99919374_REPAIR_PROFILE_SHA256") {
+        Some(sha) => sha,
+        None => "",
+    },
+    ..RETAINED_99888826_RETRY_231
+};
 pub(super) const RETAINED_99919374_231_FLAG: &str = "--retained231-99919374-quote";
+pub(super) const RETAINED_99919374_REPAIR_231_FLAG: &str = "--retained231-99919374-repair-quote";
 pub(super) const RETAINED_99896114_231_CPUS: &str = "0-5,7,9";
 pub(super) const RETAINED_99896114_231_EXCLUSIVE: &str = "0-5,7,9,64-69,71,73";
 
@@ -1937,6 +1957,7 @@ pub(super) const SCOPES: &[&Focused] = &[
     &RETAINED_99904088_231,
     &RETAINED_99911642_231,
     &RETAINED_99919374_231,
+    &RETAINED_99919374_REPAIR_231,
     &GAP_230,
     &HOURLY_230,
     &SECOND_HOURLY_230,
@@ -4206,10 +4227,14 @@ fn verify_epoch231_retained_99911642(receipt: &Value, layout: &Value, namespace:
         && comparison["publication_authorized"] == false)
 }
 
-fn retained_231_projection_node(profile: &Value, node: &Bound) -> Result<Bound> {
+fn retained_231_projection_node(scope: &Focused, profile: &Value, node: &Bound) -> Result<Bound> {
     let qualifier = binding(&profile["canonical_static_projection"])?;
     ensure!(
-        qualifier.sha256 == "0725ebff8f822dd5a01a39ccbd487c47f17b7fffb5058389e582376ea52c2a94",
+        if scope.unit == RETAINED_99919374_REPAIR_231.unit {
+            qualifier.path == Path::new(scope.state).join("projection.json")
+        } else {
+            qualifier.sha256 == "0725ebff8f822dd5a01a39ccbd487c47f17b7fffb5058389e582376ea52c2a94"
+        },
         "unqualified retained epoch 231 static projection"
     );
     let projection = qualifier.sealed()?;
@@ -4342,7 +4367,7 @@ impl Focused {
     }
 
     fn is_adjacent_231(&self) -> bool {
-        [ADJACENT_99849803_231.unit, ADJACENT_RETRY_231.unit, ADJACENT_99857650_231.unit, ADJACENT_99865367_231.unit, ADJACENT_99873490_231.unit, ADJACENT_99881173_231.unit, RETAINED_99888826_231.unit, RETAINED_99888826_RETRY_231.unit, RETAINED_99896114_231.unit, RETAINED_99904088_231.unit, RETAINED_99911642_231.unit, RETAINED_99919374_231.unit]
+        [ADJACENT_99849803_231.unit, ADJACENT_RETRY_231.unit, ADJACENT_99857650_231.unit, ADJACENT_99865367_231.unit, ADJACENT_99873490_231.unit, ADJACENT_99881173_231.unit, RETAINED_99888826_231.unit, RETAINED_99888826_RETRY_231.unit, RETAINED_99896114_231.unit, RETAINED_99904088_231.unit, RETAINED_99911642_231.unit, RETAINED_99919374_231.unit, RETAINED_99919374_REPAIR_231.unit]
             .contains(&self.unit)
     }
 
@@ -5461,7 +5486,12 @@ impl Focused {
             let layout = binding(&receipt["layout"])?.sealed()?;
             let namespace = binding(&receipt["namespace"])?.sealed()?;
             let assets = binding(&receipt["assets"])?.sealed()?;
-            binding(&profile["node"])?.artifact()?;
+            let node = binding(&profile["node"])?;
+            if self.unit == RETAINED_99919374_REPAIR_231.unit {
+                retained_231_projection_node(self, &profile, &node)?;
+            } else {
+                node.artifact()?;
+            }
             binding(&profile["worker"])?.artifact()?;
             let snapshot = Path::new(text(&layout["inputs"]["snapshot"], "path")?);
             let metadata = fs::symlink_metadata(snapshot)?;
@@ -5471,11 +5501,11 @@ impl Focused {
                 let parent = binding(&assets["parent_acceptance"])?.sealed()?;
                 let verification = binding(&receipt["predecessor_verification"])?;
                 let completed = verification.sealed()?;
-                let history_verified = if [ADJACENT_99857650_231.unit, ADJACENT_99865367_231.unit, ADJACENT_99873490_231.unit, ADJACENT_99881173_231.unit, RETAINED_99888826_231.unit, RETAINED_99888826_RETRY_231.unit, RETAINED_99896114_231.unit, RETAINED_99904088_231.unit, RETAINED_99911642_231.unit, RETAINED_99919374_231.unit]
+                let history_verified = if [ADJACENT_99857650_231.unit, ADJACENT_99865367_231.unit, ADJACENT_99873490_231.unit, ADJACENT_99881173_231.unit, RETAINED_99888826_231.unit, RETAINED_99888826_RETRY_231.unit, RETAINED_99896114_231.unit, RETAINED_99904088_231.unit, RETAINED_99911642_231.unit, RETAINED_99919374_231.unit, RETAINED_99919374_REPAIR_231.unit]
                     .contains(&self.unit)
                 {
                     let (expected_proof, expected_positions, expected_blocks) =
-                        if [ADJACENT_99881173_231.unit, RETAINED_99888826_231.unit, RETAINED_99888826_RETRY_231.unit, RETAINED_99896114_231.unit, RETAINED_99904088_231.unit, RETAINED_99911642_231.unit, RETAINED_99919374_231.unit].contains(&self.unit) {
+                        if [ADJACENT_99881173_231.unit, RETAINED_99888826_231.unit, RETAINED_99888826_RETRY_231.unit, RETAINED_99896114_231.unit, RETAINED_99904088_231.unit, RETAINED_99911642_231.unit, RETAINED_99919374_231.unit, RETAINED_99919374_REPAIR_231.unit].contains(&self.unit) {
                             ("5afb2491d3240fd27594e16db5d50873044255ce5a42a6fa53c04d5ae97a0174", 8_123, 7_700)
                         } else if self.unit == ADJACENT_99873490_231.unit {
                             ("e882318a343480abf4519a6221565887d1536e4b3d37850dfc41c6dda7167781", 7_717, 7_200)
@@ -5509,7 +5539,23 @@ impl Focused {
                 history_verified
                     && completed["publication_authorized"] == false
                     && profile["predecessor_verification"] == receipt["predecessor_verification"]
-                    && if self.unit == RETAINED_99919374_231.unit {
+                    && if self.unit == RETAINED_99919374_REPAIR_231.unit {
+                        let failed = binding(&receipt["failed_start"])?.sealed()?;
+                        let deployed = retained_231_projection_node(self, &profile, &node)?;
+                        parent["schema"] == "foundation-epoch231-99919374-retained-parent-build-v1"
+                            && parent["hourly_source"] == layout["inputs"]["hourly_source"]
+                            && parent["node"]["sha256"] == deployed.sha256
+                            && parent["worker"]["sha256"] == profile["worker"]["sha256"]
+                            && parent["runtime_started"] == false
+                            && parent["publication_authorized"] == false
+                            && namespace["cgroup_drained"] == true
+                            && failed["unit"] == RETAINED_99919374_231.unit
+                            && failed["invocation_id"] == "c62a4348f95f4532a3bc01ba6adec922"
+                            && failed["producer_drained"] == true
+                            && failed["guard_drained"] == true
+                            && failed["historical_worker_started"] == false
+                            && verify_epoch231_retained_99919374(&receipt, &layout, &namespace)?
+                    } else if self.unit == RETAINED_99919374_231.unit {
                         parent["schema"] == "foundation-epoch231-99919374-retained-parent-accepted-v1"
                             && parent["source"] == layout["inputs"]["hourly_source"]
                             && parent["node"] == profile["node"]
@@ -5555,7 +5601,7 @@ impl Focused {
                     && namespace["scratch_write_read_unlink_passed"] == true
             };
             let footprint = if adjacent { "length" } else { "bytes" };
-            let worker_bound = if self.unit == RETAINED_99919374_231.unit {
+            let worker_bound = if [RETAINED_99919374_231.unit, RETAINED_99919374_REPAIR_231.unit].contains(&self.unit) {
                 assets["worker"] == receipt["worker_acceptance"]
                     && layout["inputs"]["worker"] == profile["worker"]
             } else {
@@ -5992,14 +6038,16 @@ impl Focused {
             text(&profile["node"], "path")?,
             text(&profile["node"], "sha256")?,
         );
-        node.artifact()?;
+        if self.unit != RETAINED_99919374_REPAIR_231.unit {
+            node.artifact()?;
+        }
         let owner = n.show_fields(self.unit, OWNER_FIELDS)?;
         let invocation = text(&launch, "invocation_id")?;
         let pid = text(&owner, "MainPID")?.parse::<u64>()?;
         let ticks = process_ticks(pid)?;
         let running = fs::metadata(format!("/proc/{pid}/exe"))?;
-        let sealed = if self.unit == RETAINED_99919374_231.unit {
-            let deployed = retained_231_projection_node(&profile, &node)?;
+        let sealed = if [RETAINED_99919374_231.unit, RETAINED_99919374_REPAIR_231.unit].contains(&self.unit) {
+            let deployed = retained_231_projection_node(self, &profile, &node)?;
             let visible = PathBuf::from(format!("/proc/{pid}/root")).join(node.path.strip_prefix("/")?);
             let inode = fs::metadata(&deployed.path)?;
             let mapped = fs::metadata(visible)?;

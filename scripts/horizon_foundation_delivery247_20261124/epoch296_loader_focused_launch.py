@@ -1189,6 +1189,7 @@ def current_fit(kit, roster, root, scope, *, held=False):
     retained_231_latest = scope.unit in (
         "horizon-qualify-checkpoint-continuation-231-99911642-retained-v1.service",
         "horizon-qualify-checkpoint-continuation-231-99919374-retained-v1.service",
+        "horizon-qualify-checkpoint-continuation-231-99919374-retained-repair-v1.service",
     )
     retained_231_extension = retained_231_next or retained_231_latest or (
         scope.unit == "horizon-qualify-checkpoint-continuation-231-99896114-retained-v1.service"
@@ -1376,6 +1377,8 @@ def current_fit(kit, roster, root, scope, *, held=False):
                 "horizon212-hourly-91628579-runtime-v1/terminal-watcher.json", "29", 1 << 30),
             "epoch231-99911642-retained-terminal-v1.service": (
                 "horizon231-99911642-retained-runtime-v1/terminal-watcher.json", "9", 2 << 30),
+            "epoch231-99919374-retained-repair-terminal-v1.service": (
+                "horizon231-99919374-retained-repair-runtime-v1/terminal-watcher.json", "9", 2 << 30),
         }
         running = {line.split()[0] for line in listing.splitlines() if line.strip()}
         live |= running & expected

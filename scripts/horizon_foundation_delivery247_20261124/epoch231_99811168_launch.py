@@ -266,7 +266,8 @@ RETAINED_EXTENSION_FLAG = "--retained231-99896114-quote"
 RETAINED_NEXT_FLAG = "--retained231-99904088-quote"
 RETAINED_99911642_FLAG = "--retained231-99911642-quote"
 RETAINED_99919374_FLAG = "--retained231-99919374-quote"
-RETAINED_EXTENSIONS = (RETAINED_EXTENSION_FLAG, RETAINED_NEXT_FLAG, RETAINED_99911642_FLAG, RETAINED_99919374_FLAG)
+RETAINED_99919374_REPAIR_FLAG = "--retained231-99919374-repair-quote"
+RETAINED_EXTENSIONS = (RETAINED_EXTENSION_FLAG, RETAINED_NEXT_FLAG, RETAINED_99911642_FLAG, RETAINED_99919374_FLAG, RETAINED_99919374_REPAIR_FLAG)
 RETAINED_FLAGS = (RETAINED_FLAG, RETAINED_RETRY_FLAG, *RETAINED_EXTENSIONS)
 
 
@@ -304,13 +305,14 @@ def retained_99911642_route(adapter, release):
     )
 
 
-def retained_99919374_route(adapter, release):
+def retained_99919374_route(adapter, release, *, repair=False):
     previous_layout = retained_extension_route(adapter, release, next_window=True)
     return replace(
         previous_layout,
         scope=replace(previous_layout.scope, cap=20 << 30),
-        flag=RETAINED_99919374_FLAG,
-        terminal_command="monitor-retained231-99919374-terminal",
+        flag=RETAINED_99919374_REPAIR_FLAG if repair else RETAINED_99919374_FLAG,
+        terminal_command=("monitor-retained231-99919374-repair-terminal" if repair
+                          else "monitor-retained231-99919374-terminal"),
     )
 
 
@@ -351,6 +353,9 @@ def adjacent_prestart(route):
     if route.flag == RETAINED_99911642_FLAG:
         import epoch231_99911642_cadence
         return epoch231_99911642_cadence.checked_release()["prestart"]
+    if route.flag == RETAINED_99919374_REPAIR_FLAG:
+        import epoch231_99919374_repair_cadence
+        return epoch231_99919374_repair_cadence.checked_release()["prestart"]
     if route.flag == RETAINED_99919374_FLAG:
         import epoch231_99919374_cadence
         return epoch231_99919374_cadence.checked_release()["prestart"]
@@ -431,6 +436,7 @@ def adjacent_inputs(ops, profile, preflight, route):
             "horizon-qualify-checkpoint-continuation-231-99904088-retained-v1.service": (8_123, 7_700),
             "horizon-qualify-checkpoint-continuation-231-99911642-retained-v1.service": (8_123, 7_700),
             "horizon-qualify-checkpoint-continuation-231-99919374-retained-v1.service": (8_123, 7_700),
+            "horizon-qualify-checkpoint-continuation-231-99919374-retained-repair-v1.service": (8_123, 7_700),
         }.get(route.scope.unit, (7_830, 7_300))
         assert verification["positions"] == positions and verification["blocks"] == blocks
         assert verification["epoch"] == 231 and verification["verified"] is True
@@ -522,7 +528,7 @@ def launch(kit, quote, remote, route=FIRST):
     assert terminal_qualification["absent_launch_refused"] and terminal_qualification["tests_passed"] == route.terminal_tests
     assert test["guard_drained"] and test["fixture_replay"] is False
     assert preflight["profile"] == scope.profile and preflight["production_admission"] is False
-    node = ops.checked_image(profile["node"])
+    node = profile["node"]["path"] if route.flag == RETAINED_99919374_REPAIR_FLAG else ops.checked_image(profile["node"])
     worker = ops.checked_image(profile["worker"])
     hook = ops.checked_image(HOOK)
     projection_view = Path(profile["node_plan_inputs"]["index_projection"]["path"])
@@ -604,7 +610,7 @@ def launch(kit, quote, remote, route=FIRST):
         bindings.extend(adjacent_bindings)
     node_identity = None
     projected_members = ()
-    if route.flag == RETAINED_99919374_FLAG:
+    if route.flag in (RETAINED_99919374_FLAG, RETAINED_99919374_REPAIR_FLAG):
         projection = ops.bound(profile["canonical_static_projection"])
         assert profile["canonical_static_projection"] == adjacent_layout["canonical_static_projection"]
         assert projection["canonical_layout"] == preflight["namespace_input"]
@@ -615,7 +621,9 @@ def launch(kit, quote, remote, route=FIRST):
         mount = projection["mount"]
         assert deployed_layout["canonical_static_mount"] == mount
         assert Path(mount["target"]) == Path(node).parent
-        assert mount["source"] == str(BASE / "horizon231-99919374-production-view-v1")
+        directory = ("horizon231-99919374-distinct-repair-view-v1" if route.flag == RETAINED_99919374_REPAIR_FLAG
+                     else "horizon231-99919374-production-view-v1")
+        assert mount["source"] == str(BASE / directory)
         projected_members = mount["members"]
         assert {Path(row["canonical"]["path"]).name for row in projected_members} == {
             "epoch-hashes.txt", "retained-source.json", "jetstreamer-node", "jetstreamer-historical-worker-v1-6-20",
@@ -798,6 +806,11 @@ if __name__ == "__main__":
         import epoch231_99911642_cadence as retained
         installed = retained.checked_release()
         routes[sys.argv[1]] = retained_99911642_route(retained, installed)
+    elif sys.argv[1] == "--run-retained-99919374-repair":
+        import epoch231_99919374_cadence as failed
+        import epoch231_99919374_repair_cadence as retained
+        installed = retained.checked_release()
+        routes[sys.argv[1]] = retained_99919374_route(retained, installed, repair=True)
     elif sys.argv[1] == "--run-retained-99919374":
         import epoch231_99919374_cadence as retained
         installed = retained.checked_release()
@@ -825,7 +838,14 @@ if __name__ == "__main__":
         assert_hourly_drained(kit.ops, ADJACENT_99873490)
         assert_hourly_drained(kit.ops, ADJACENT_99881173)
         if route.flag in RETAINED_EXTENSIONS:
-            if route.flag == RETAINED_99919374_FLAG:
+            if route.flag in (RETAINED_99919374_FLAG, RETAINED_99919374_REPAIR_FLAG):
+                if route.flag == RETAINED_99919374_REPAIR_FLAG:
+                    assert_hourly_drained(kit.ops, retained_99919374_route(failed, failed.checked_release()))
+                    failed_ref = installed["failed_start"]
+                    assert failed_ref["sha256"] == "0b5c96a2da51b62363d0c17bff3212e63e9513336ff84426e9e37f0a197c857d"
+                    refusal = kit.ops.bound(failed_ref)
+                    assert refusal["producer_drained"] and refusal["guard_drained"]
+                    assert refusal["historical_worker_started"] is False
                 import epoch231_99911642_cadence as predecessor
                 assert_hourly_drained(kit.ops, retained_99911642_route(predecessor, predecessor.checked_release()))
                 prior_slot = 99_911_642
