@@ -541,6 +541,58 @@ pub(super) const EPOCH296_128186873_HELD: Hourly = Hourly {
     cap: 112 << 30,
 };
 
+pub(super) const EPOCH296_128193392_ADJACENT: Hourly = Hourly {
+    state: "/var/lib/jetstreamer/horizon296-codec-window-128193392-adjacent-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-296-codec-window-128193392-adjacent-v1",
+    unit: "horizon-qualify-296-codec-window-128193392-adjacent-v1.service",
+    guard: "horizon-296-codec-window-128193392-adjacent-protective-v1.service",
+    timer: "horizon-296-codec-window-128193392-adjacent-protective-v1.timer",
+    profile_sha: "61deda02b29591a7e5560687867ed55347c5ba65319960f178dc3cfaca3e721e",
+    preflight_sha: "07f18a053d4659997f95cdf968ddcae238720688b1109c81ada9262f01e09b2f",
+    bootstrap: 128_186_873,
+    first_record: 128_186_874,
+    last: 128_193_392,
+    bootstrap_accounts: "BfmVcNEzyuaTfbKfRtsJPtKCA2BBjR7xfupQWBbauKeQ",
+    bootstrap_block: "Gic4BSPSpPYzM2V1J2aFvuLqBJ98xqLHLDebqcNkkFtF",
+    intermediate: &[],
+    terminal_accounts: "9efAcjU3Fd7PHW4Tofddhqy5GfbgQiDbUHx3iGnWS8St",
+    terminal_block: "4dRxPwAPMkfeSDfTjN82RLZNmoGDv5TosU5MtzifSjcZ",
+    exit_schema: "foundation-epoch296-128193392-adjacent-pid1-exit-v1",
+    terminal_schema: "foundation-epoch296-128193392-adjacent-terminal-v1",
+    archive: "work/output/epoch-296-slots-128186874-128193392.jet",
+    ..EPOCH296_128186873_HELD
+};
+
+fn bind_adjacent_296_predecessor(profile: &Value) -> Result<()> {
+    let scope = &EPOCH296_128193392_ADJACENT;
+    let reference: Reference = serde_json::from_value(profile["verified_inputs"].clone())?;
+    let inputs = reference.read()?;
+    let verification: Reference = serde_json::from_value(inputs["predecessor_full_poh"].clone())?;
+    let terminal: Reference = serde_json::from_value(inputs["predecessor_terminal"].clone())?;
+    let proof = verification.read()?;
+    let closed = terminal.read()?;
+    let bank = &closed["private_output"]["terminal_checkpoint"];
+    ensure!(
+        inputs["first_slot"] == scope.first_record && inputs["last_slot"] == scope.last
+            && inputs["expected_positions"] == scope.last - scope.first_record + 1
+            && inputs["expected_poH_blocks"] == 6_400
+            && inputs["terminal_blockhash"] == scope.terminal_block
+            && inputs["bootstrap_custody"] == profile["bootstrap_custody"]
+            && inputs["predecessor_full_poh"] == profile["predecessor_verification"]
+            && proof["verified"] == true && proof["terminal"] == json!(terminal)
+            && proof["producer_invocation"] == closed["invocation_id"]
+            && proof["positions"] == 22_020 && proof["blocks"] == 21_600
+            && closed["producer_drained"] == true && closed["guard_drained"] == true
+            && bank == &inputs["predecessor_checkpoint"]
+            && bank["slot"] == scope.bootstrap && bank["slot_complete"] == true
+            && bank["accounts_hash"] == scope.bootstrap_accounts
+            && bank["last_blockhash"] == scope.bootstrap_block
+            && [inputs, proof, closed].iter().all(|item| item["publication_authorized"] == false),
+        "adjacent epoch 296 terminal must bind the verified 128186873 Bank",
+    );
+    Ok(())
+}
+
 fn bind_held_296_preparation(profile: &Value) -> Result<()> {
     let scope = &EPOCH296_128186873_HELD;
     let preparation = Reference::new(
@@ -681,6 +733,8 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
     );
     if scope.unit == EPOCH296_128186873_HELD.unit {
         bind_held_296_preparation(&profile)?;
+    } else if scope.unit == EPOCH296_128193392_ADJACENT.unit {
+        bind_adjacent_296_predecessor(&profile)?;
     }
     if scope.unit == EPOCH230_99587581_ADJACENT.unit {
         let startup_ref: Reference = serde_json::from_value(release["startup_release"].clone())?;
@@ -1508,6 +1562,7 @@ mod tests {
             &EPOCH230_99579782_RETRY,
             &EPOCH230_99587581_ADJACENT,
             &EPOCH296_128186873_HELD,
+            &EPOCH296_128193392_ADJACENT,
         ] {
             check_extent(scope);
         }

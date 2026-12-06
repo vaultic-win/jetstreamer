@@ -48,6 +48,8 @@ const ADJACENT_99587581_230_UNIT: &str = "horizon-qualify-230-adjacent-99587581-
 const ADJACENT_99587581_230_STATE: &str = "horizon230-99587581-adjacent-runtime-v1";
 const HELD_128186873_296_UNIT: &str = "horizon-qualify-296-codec-window-128186873-held-v1.service";
 const HELD_128186873_296_STATE: &str = "horizon296-codec-window-128186873-held-v1";
+const ADJACENT_128193392_296_UNIT: &str = "horizon-qualify-296-codec-window-128193392-adjacent-v1.service";
+const ADJACENT_128193392_296_STATE: &str = "horizon296-codec-window-128193392-adjacent-v1";
 
 struct FirstHourly {
     unit: &'static str,
@@ -254,6 +256,10 @@ const FIRST_HOURLY: &[FirstHourly] = &[
             Some(sha) => sha,
             None => "",
         },
+    FirstHourly {
+        unit: ADJACENT_128193392_296_UNIT, epoch: 296, state: ADJACENT_128193392_296_STATE,
+        root: "/home/ubuntu/.jetstreamer-private/qualification-296-codec-window-128193392-adjacent-v1",
+        profile_sha: "61deda02b29591a7e5560687867ed55347c5ba65319960f178dc3cfaca3e721e",
         preflight_sha: match option_env!("JETSTREAMER_EPOCH296_128186873_HELD_PREFLIGHT_SHA256") {
             Some(sha) => sha,
             None => "",
@@ -1572,6 +1578,13 @@ const SCOPES: &[Scope] = &[
         state: HELD_128186873_296_STATE,
         kind: "epoch296-private-codec-window-qualification",
     },
+    Scope {
+        epoch: 296,
+        unit: ADJACENT_128193392_296_UNIT,
+        attempt: "codec-window-128193392-adjacent-v1",
+        state: ADJACENT_128193392_296_STATE,
+        kind: "epoch296-private-codec-window-qualification",
+    },
 ];
 
 pub(super) fn contains(unit: &str) -> bool {
@@ -1772,13 +1785,13 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
                 && roster["capacity"]["candidate_disk_bytes"]
                     == scope.cap + match scope.unit {
                         ADJACENT_99587581_230_UNIT => 128 << 20,
-                        HELD_128186873_296_UNIT => 64 << 20,
+                        HELD_128186873_296_UNIT | ADJACENT_128193392_296_UNIT => 64 << 20,
                         _ => 256 << 20,
                     }
                 && roster["capacity"]["candidate_total_memory_bytes"]
                     == match scope.unit {
                         ADJACENT_99587581_230_UNIT => 195_u64 << 30,
-                        HELD_128186873_296_UNIT => 176_429_203_456,
+                        HELD_128186873_296_UNIT | ADJACENT_128193392_296_UNIT => 176_429_203_456,
                         HOURLY_230_99571829_UNIT => (145_u64 << 30) + (256 << 20),
                         HOURLY_230_99579782_UNIT | HOURLY_230_99579782_RETRY_UNIT => 147_u64 << 30,
                         HOURLY_224_96804790_UNIT | HOURLY_224_96804790_RETRY_UNIT | HOURLY_224_96813270_UNIT | HOURLY_224_96821478_UNIT => 230_u64 << 30,
@@ -1790,7 +1803,7 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
                 && token["guard_plan"] == launch["guard_plan"]
                 && token["admission"] == launch["admission"]
                 && token["publication_authorized"] == false
-                && release["schema"] == if scope.unit == HELD_128186873_296_UNIT {
+                && release["schema"] == if matches!(scope.unit, HELD_128186873_296_UNIT | ADJACENT_128193392_296_UNIT) {
                     "foundation-epoch296-codec-window-guard-release-fit-v1".to_owned()
                 } else if split {
                     "foundation-epoch230-99587581-split-guard-release-fit-v1".to_owned()

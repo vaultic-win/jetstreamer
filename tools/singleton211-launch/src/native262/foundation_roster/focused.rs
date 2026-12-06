@@ -342,6 +342,13 @@ pub(super) static FIRST_HOURLY: &[FirstHourly] = &[
         roster_schema: "foundation-epoch296-128186873-held-roster-binding-v1",
         monitor_command: "monitor-hourly296-128186873-held-terminal", custody_field: "bootstrap_custody",
     },
+    FirstHourly {
+        replay: &ADJACENT_128193392_296, all_cpus: "18-27", exclusive: "18-27,82-91",
+        guard_cpu: 26, terminal_cpu: 27, terminal_cores: "27,91", first_recorded: 128_186_874,
+        terminal_unit: "epoch296-codec-window-128193392-adjacent-terminal-v1.service",
+        roster_schema: "foundation-epoch296-128193392-adjacent-roster-binding-v1",
+        monitor_command: "monitor-hourly296-128193392-adjacent-terminal", custody_field: "bootstrap_custody",
+    },
 ];
 
 pub(super) fn first_hourly(unit: &str) -> Option<&'static FirstHourly> {
@@ -1717,6 +1724,22 @@ pub(super) const HELD_128186873_296: Focused = Focused {
     },
     ..CODEC_128179866_296
 };
+pub(super) const ADJACENT_128193392_296_FLAG: &str = "--codec-window296-128193392-adjacent-quote";
+pub(super) const ADJACENT_128193392_296: Focused = Focused {
+    unit: "horizon-qualify-296-codec-window-128193392-adjacent-v1.service",
+    guard: "horizon-296-codec-window-128193392-adjacent-protective-v1",
+    cpus: "18-25",
+    scratch_cap: 112 << 30,
+    receipt_disk: 64 << 20,
+    producer_memory: 173_207_977_984,
+    root: "/home/ubuntu/.jetstreamer-private/qualification-296-codec-window-128193392-adjacent-v1",
+    last: 128_193_392,
+    preflight_schema: "foundation-epoch296-128193392-adjacent-preflight-v1",
+    state: "/var/lib/jetstreamer/horizon296-codec-window-128193392-adjacent-v1",
+    preflight_sha: "07f18a053d4659997f95cdf968ddcae238720688b1109c81ada9262f01e09b2f",
+    profile_sha: "61deda02b29591a7e5560687867ed55347c5ba65319960f178dc3cfaca3e721e",
+    ..CODEC_128179866_296
+};
 
 pub(super) const SCOPES: &[&Focused] = &[
     &HOURLY_212,
@@ -1813,6 +1836,7 @@ pub(super) const SCOPES: &[&Focused] = &[
     &CODEC_128164853_296,
     &CODEC_128179866_296,
     &HELD_128186873_296,
+    &ADJACENT_128193392_296,
 ];
 
 pub(super) fn codec_window_296_drained_sample(n: &mut Native, row: &Value) -> Result<Value> {
@@ -2756,6 +2780,8 @@ pub(super) fn first_hourly_drained(n: &mut Native, hourly: &FirstHourly, row: &V
             && exit_ref.path == state.join("exit/pid1-exit.json")
             && exit["schema"] == if scope.unit == HELD_128186873_296.unit {
                 "foundation-epoch296-128186873-held-pid1-exit-v1".to_owned()
+            } else if scope.unit == ADJACENT_128193392_296.unit {
+                "foundation-epoch296-128193392-adjacent-pid1-exit-v1".to_owned()
             } else {
                 format!("foundation-epoch{}-hourly-pid1-exit-v1", scope.epoch)
             }
@@ -2768,6 +2794,8 @@ pub(super) fn first_hourly_drained(n: &mut Native, hourly: &FirstHourly, row: &V
             && exit["properties"]["ExecMainPID"] == sampled["MainPID"]
             && terminal["schema"] == if scope.unit == HELD_128186873_296.unit {
                 "foundation-epoch296-128186873-held-terminal-v1".to_owned()
+            } else if scope.unit == ADJACENT_128193392_296.unit {
+                "foundation-epoch296-128193392-adjacent-terminal-v1".to_owned()
             } else {
                 format!("foundation-epoch{}-hourly-terminal-v1", scope.epoch)
             }
@@ -2779,7 +2807,7 @@ pub(super) fn first_hourly_drained(n: &mut Native, hourly: &FirstHourly, row: &V
             && terminal["first_recorded_slot"] == hourly.first_recorded
             && terminal["last_slot"] == scope.last
             && terminal["guard_drained"] == true
-            && (scope.unit != HELD_128186873_296.unit || terminal["producer_drained"] == true)
+            && (![HELD_128186873_296.unit, ADJACENT_128193392_296.unit].contains(&scope.unit) || terminal["producer_drained"] == true)
             && terminal["publication_authorized"] == false
             && closed,
         "first-hourly replay terminal does not close the sampled private replay"
@@ -2897,6 +2925,19 @@ mod tests {
         let hourly = first_hourly(replay.unit).unwrap();
         assert!(!replay.is_codec_window_296());
         assert_eq!((replay.first, hourly.first_recorded, replay.last), (128_164_854, 128_164_854, 128_186_873));
+        assert_eq!(replay.scratch_cap + replay.receipt_disk, 120_326_193_152);
+        assert_eq!(replay.producer_memory + replay.control_memory() + (1 << 30), 176_429_203_456);
+        assert_eq!((replay.cpus, hourly.guard_cpu, hourly.terminal_cpu), ("18-25", 26, 27));
+        assert_eq!(hourly.exclusive, "18-27,82-91");
+    }
+
+    #[test]
+    fn adjacent_296_uses_the_verified_seam_and_retains_the_protected_envelope() {
+        let prior = &HELD_128186873_296;
+        let replay = by_unit(ADJACENT_128193392_296.unit).unwrap();
+        let hourly = first_hourly(replay.unit).unwrap();
+        assert_eq!(replay.first, prior.last + 1);
+        assert_eq!((hourly.first_recorded, replay.last), (128_186_874, 128_193_392));
         assert_eq!(replay.scratch_cap + replay.receipt_disk, 120_326_193_152);
         assert_eq!(replay.producer_memory + replay.control_memory() + (1 << 30), 176_429_203_456);
         assert_eq!((replay.cpus, hourly.guard_cpu, hourly.terminal_cpu), ("18-25", 26, 27));
@@ -4055,7 +4096,7 @@ impl Focused {
     }
 
     pub(super) fn control_memory(&self) -> u64 {
-        if [RETAINED_99579782_230.unit, RETAINED_99579782_RETRY_230.unit, ADJACENT_99587581_230.unit, HELD_128186873_296.unit].contains(&self.unit) {
+        if [RETAINED_99579782_230.unit, RETAINED_99579782_RETRY_230.unit, ADJACENT_99587581_230.unit, HELD_128186873_296.unit, ADJACENT_128193392_296.unit].contains(&self.unit) {
             return 2 << 30;
         }
         if self.unit == RETAINED_99571829_230.unit {
@@ -4798,36 +4839,9 @@ impl Focused {
 
         let inputs = prepared["readonly_bindings"].as_array().context("epoch 296 held inputs")?;
         let views = namespace_body["bound_read_only_views"].as_array().context("epoch 296 namespace views")?;
-        ensure!(
-            inputs.len() == 5 && views.len() == 6
-                && profile["readonly_bindings"] == prepared["readonly_bindings"],
-            "epoch 296 held bootstrap, genesis or compact index binding changed"
-        );
-        let nanos = |seconds: i64, fraction: i64| {
-            seconds.checked_mul(1_000_000_000)?.checked_add(fraction)
-        };
-        for (input, view) in inputs.iter().zip(views) {
-            let source_path = Path::new(text(input, "path")?);
-            let destination = Path::new(text(input, "destination")?);
-            let metadata = fs::symlink_metadata(source_path)?;
-            let placeholder = fs::symlink_metadata(destination)?;
-            let id = format!("{}:{}:{}", metadata.dev(), metadata.ino(), metadata.len());
-            ensure!(
-                source_path.canonicalize()? == source_path
-                    && destination.starts_with(self.root) && destination.canonicalize()? == destination
-                    && metadata.is_file() && metadata.nlink() == 1
-                    && metadata.dev() == num(input, "device")? && metadata.ino() == num(input, "inode")?
-                    && metadata.len() == num(input, "size")? && u64::from(metadata.uid()) == num(input, "uid")?
-                    && u64::from(metadata.mode() & 0o7777) == num(input, "mode")?
-                    && nanos(metadata.mtime(), metadata.mtime_nsec()) == input["mtime_ns"].as_i64()
-                    && nanos(metadata.ctime(), metadata.ctime_nsec()) == input["ctime_ns"].as_i64()
-                    && *view == id
-                    && placeholder.is_file() && placeholder.uid() == 0
-                    && placeholder.nlink() == 1 && placeholder.len() == 0
-                    && placeholder.mode() & 0o222 == 0,
-                "epoch 296 read-only binding differs from the namespace proof: {}", destination.display()
-            );
-        }
+        ensure!(profile["readonly_bindings"] == prepared["readonly_bindings"],
+            "epoch 296 held bootstrap, genesis or compact index binding changed");
+        self.verify_296_fixture_mounts(inputs, views)?;
         let validation = &checked_guard["validation"];
         let bootstrap = &custody["input"];
         Ok(receipt["profile"] == json!(self.profile())
@@ -4875,6 +4889,144 @@ impl Focused {
             && validation["self_sha256"] == profile["guard"]["sha256"]
             && [prepared, prior, namespace_body, checked_guard, custody]
                 .iter().all(|proof| proof["publication_authorized"] == false))
+    }
+
+    fn verify_296_fixture_mounts(&self, inputs: &[Value], views: &[Value]) -> Result<()> {
+        ensure!(inputs.len() == 5 && views.len() == 6, "epoch 296 fixture mount count changed");
+        let nanos = |seconds: i64, fraction: i64| {
+            seconds.checked_mul(1_000_000_000)?.checked_add(fraction)
+        };
+        for (input, view) in inputs.iter().zip(views) {
+            let source_path = Path::new(text(input, "path")?);
+            let destination = Path::new(text(input, "destination")?);
+            let metadata = fs::symlink_metadata(source_path)?;
+            let placeholder = fs::symlink_metadata(destination)?;
+            let id = format!("{}:{}:{}", metadata.dev(), metadata.ino(), metadata.len());
+            ensure!(
+                source_path.canonicalize()? == source_path
+                    && destination.starts_with(self.root) && destination.canonicalize()? == destination
+                    && metadata.is_file() && metadata.nlink() == 1
+                    && metadata.dev() == num(input, "device")? && metadata.ino() == num(input, "inode")?
+                    && metadata.len() == num(input, "size")? && u64::from(metadata.uid()) == num(input, "uid")?
+                    && u64::from(metadata.mode() & 0o7777) == num(input, "mode")?
+                    && nanos(metadata.mtime(), metadata.mtime_nsec()) == input["mtime_ns"].as_i64()
+                    && nanos(metadata.ctime(), metadata.ctime_nsec()) == input["ctime_ns"].as_i64()
+                    && *view == id
+                    && placeholder.is_file() && placeholder.uid() == 0
+                    && placeholder.nlink() == 1 && placeholder.len() == 0
+                    && placeholder.mode() & 0o222 == 0,
+                "epoch 296 read-only binding differs from the namespace proof: {}", destination.display()
+            );
+        }
+        Ok(())
+    }
+
+    fn adjacent_128193392_296_preflight(&self, receipt: &Value, profile: &Value) -> Result<()> {
+        let verified = binding(&receipt["verified_adjacent_inputs"])?;
+        let inputs = verified.sealed()?;
+        let prior = binding(&inputs["predecessor_full_poh"])?.sealed()?;
+        let terminal = binding(&inputs["predecessor_terminal"])?.sealed()?;
+        let custody = binding(&receipt["bootstrap_custody"])?.sealed()?;
+        let footprint = binding(&receipt["bootstrap_footprint"])?.sealed()?;
+        let projection = binding(&receipt["bootstrap_projection"])?.sealed()?;
+        let namespace = binding(&receipt["namespace"])?.sealed()?;
+        let checked_guard = binding(&receipt["guard_validation"])?.sealed()?;
+        let guard_plan = binding(&profile["static_guard_plan"])?.sealed()?;
+        let checkpoint_names = binding(&profile["epoch_hashes"])?;
+        checkpoint_names.bytes(true)?;
+        for image in ["node", "worker", "guard"] {
+            binding(&profile[image])?.artifact()?;
+        }
+
+        let mounts = profile["readonly_bindings"].as_array().context("epoch 296 adjacent mount plan")?;
+        let views = namespace["result"]["binds"].as_array().context("epoch 296 adjacent fixture mounts")?;
+        self.verify_296_fixture_mounts(mounts, views)?;
+        let projected = &mounts[0];
+        let restored = &custody["input"];
+        let inspected = &footprint["independently_rehashed_snapshot"];
+        let metadata = fs::symlink_metadata(text(projected, "path")?)?;
+        ensure!(
+            receipt["schema"] == self.preflight_schema
+                && receipt["profile"] == json!(self.profile())
+                && receipt["epoch"] == self.epoch
+                && receipt["first_recorded_slot"] == self.first
+                && receipt["first_slot"] == self.first && receipt["last_slot"] == self.last
+                && receipt["worker_execution"] == false && receipt["replay_admitted"] == false
+                && profile["schema"] == "foundation-epoch296-hourly-runtime-profile-v1"
+                && profile["epoch"] == self.epoch && profile["unit"] == self.unit
+                && profile["run_root"] == self.root && profile["first_slot"] == self.first
+                && profile["first_recorded_slot"] == self.first && profile["last_slot"] == self.last
+                && profile["properties"]["MemorySwapMax"] == "0"
+                && profile["properties"]["AllowedCPUs"] == self.cpus
+                && profile["producer_memory_bytes"] == self.producer_memory
+                && profile["guard_memory_bytes"] == 1_u64 << 30
+                && profile["terminal_memory_bytes"] == self.control_memory()
+                && profile["guard_cpu"] == 26 && profile["terminal_cpu"] == 27
+                && profile["guarded_whole_tree_cap_bytes"] == self.scratch_cap
+                && profile["external_receipts_bytes"] == self.receipt_disk
+                && profile["namespace"] == receipt["namespace"]
+                && profile["verified_inputs"] == json!(verified)
+                && profile["bootstrap_custody"] == receipt["bootstrap_custody"]
+                && profile["bootstrap_projection"] == receipt["bootstrap_projection"]
+                && profile["bootstrap_footprint"] == receipt["bootstrap_footprint"]
+                && profile["static_guard_validation"] == receipt["guard_validation"]
+                && profile["predecessor_verification"] == inputs["predecessor_full_poh"]
+                && [receipt, profile, &inputs, &prior, &terminal, &custody, &projection, &namespace]
+                    .iter().all(|item| item["publication_authorized"] == false),
+            "epoch 296 adjacent profile or admission scope changed",
+        );
+        ensure!(
+            inputs["schema"] == "foundation-epoch296-128193392-verified-adjacent-inputs-v1"
+                && inputs["first_slot"] == self.first && inputs["last_slot"] == self.last
+                && inputs["expected_positions"] == self.last - self.first + 1
+                && inputs["expected_positions"] == profile["expected_positions"]
+                && inputs["expected_poH_blocks"] == 6_400
+                && profile["expected_poh_blocks"] == inputs["expected_poH_blocks"]
+                && profile["terminal_blockhash"] == inputs["terminal_blockhash"]
+                && inputs["bootstrap_custody"] == receipt["bootstrap_custody"]
+                && inputs["bootstrap_footprint"] == receipt["bootstrap_footprint"]
+                && inputs["checkpoint_names"]["sha256"] == checkpoint_names.sha256
+                && prior["verified"] == true && prior["positions"] == 22_020 && prior["blocks"] == 21_600
+                && prior["terminal"] == inputs["predecessor_terminal"]
+                && prior["producer_invocation"] == terminal["invocation_id"]
+                && terminal["state"] == "checkpoint-verified"
+                && terminal["producer_drained"] == true && terminal["guard_drained"] == true
+                && terminal["private_output"]["terminal_checkpoint"] == inputs["predecessor_checkpoint"]
+                && inputs["predecessor_checkpoint"]["slot"] == self.first - 1
+                && inputs["predecessor_checkpoint"]["last_blockhash"] == inputs["bootstrap_blockhash"],
+            "epoch 296 adjacent range does not extend the independently verified predecessor",
+        );
+        ensure!(
+            custody["bootstrap_slot"] == self.first - 1 && custody["copy_drained"] == true
+                && custody["whole_file_sha256_verified_by_restore"] == true
+                && restored["generation"] == "1649156945697755" && restored["bytes"] == projected["size"]
+                && footprint["bootstrap"] == receipt["bootstrap_custody"]
+                && footprint["block_rounded_regular_bytes"] == 71_894_339_584_u64
+                && footprint["verified_snapshot_sha256"] == restored["sha256"]
+                && projection["custody"] == receipt["bootstrap_custody"]
+                && projection["rehash"] == receipt["bootstrap_footprint"]
+                && projection["previous_ctime_ns"] == restored["ctime_ns"]
+                && projection["previous_ctime_ns"] == inspected["ctime_ns"]
+                && &projection["projected_identity"] == projected
+                && ["path", "sha256", "device", "inode", "mtime_ns"]
+                    .into_iter().all(|key| restored[key] == projected[key] && restored[key] == inspected[key])
+                && projected["gid"] == 1000 && metadata.gid() == 1000 && projected["mode"] == 0o440
+                && namespace["schema"] == "foundation-epoch296-128193392-workerless-namespace-v1"
+                && namespace["namespace_drained"] == true && namespace["worker_execution"] == false
+                && namespace["pid1_success_cursor"].as_str().is_some_and(|cursor| !cursor.is_empty())
+                && views[5] == views[1],
+            "epoch 296 adjacent bootstrap, read-only projection or namespace fixture changed",
+        );
+        ensure!(
+            guard_plan["unit"] == self.unit && guard_plan["worker_root"] == self.root
+                && guard_plan["maximum_root_physical_bytes"] == self.scratch_cap
+                && guard_plan["minimum_free_bytes"] == 3_770_104_987_645_u64
+                && checked_guard["validated"] == true && checked_guard["unit"] == self.unit
+                && checked_guard["plan_sha256"] == profile["static_guard_plan"]["sha256"]
+                && checked_guard["self_sha256"] == profile["guard"]["sha256"],
+            "epoch 296 adjacent static guard or protected floor changed",
+        );
+        Ok(())
     }
 
     fn adjacent_99587581_230_preflight(&self, receipt: &Value, profile: &Value) -> Result<()> {
@@ -4944,6 +5096,10 @@ impl Focused {
         let profile = profile_ref.sealed()?;
         if self.unit == ADJACENT_99587581_230.unit {
             self.adjacent_99587581_230_preflight(&receipt, &profile)?;
+            return Ok(reference);
+        }
+        if self.unit == ADJACENT_128193392_296.unit {
+            self.adjacent_128193392_296_preflight(&receipt, &profile)?;
             return Ok(reference);
         }
         let proven_inputs = if self.unit == HOURLY_212_OVERLAP.unit {
@@ -5599,7 +5755,7 @@ impl Focused {
                     && token["admission"] == launch["admission"]
                     && token["guard_timer_invocation"] == timer["InvocationID"]
                     && token["publication_authorized"] == false
-                    && released["schema"] == if self.unit == HELD_128186873_296.unit {
+                    && released["schema"] == if [HELD_128186873_296.unit, ADJACENT_128193392_296.unit].contains(&self.unit) {
                         "foundation-epoch296-codec-window-guard-release-fit-v1".to_owned()
                     } else if self.unit == ADJACENT_99587581_230.unit {
                         "foundation-epoch230-99587581-split-guard-release-fit-v1".to_owned()
@@ -5641,7 +5797,7 @@ impl Focused {
                 "epoch 230 live split storage or startup binding changed",
             );
         }
-        if self.unit == HELD_128186873_296.unit {
+        if [HELD_128186873_296.unit, ADJACENT_128193392_296.unit].contains(&self.unit) {
             Self::verify_live_readonly_inputs(&profile, pid)?;
             let limits = n.show_fields(self.unit, "MemorySwapMax")?;
             ensure!(limits["MemorySwapMax"] == "0", "held epoch 296 producer swap limit changed");
