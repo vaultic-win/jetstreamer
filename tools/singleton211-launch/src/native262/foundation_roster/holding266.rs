@@ -13,11 +13,21 @@ pub const WINDOW_115052244: bool = WINDOW_115052244_FIXTURE.is_some();
 pub const WINDOW_115057217_FIXTURE: Option<&str> =
     option_env!("JETSTREAMER_EPOCH266_115057217_CUSTODY_FIXTURE_SHA256");
 pub const WINDOW_115057217: bool = WINDOW_115057217_FIXTURE.is_some();
+pub const WINDOW_115063169_FIXTURE: Option<&str> =
+    option_env!("JETSTREAMER_EPOCH266_115063169_CUSTODY_FIXTURE_SHA256");
+pub const WINDOW_115063169: bool = WINDOW_115063169_FIXTURE.is_some();
 const _: () = assert!(
-    WINDOW_115046201 as u8 + WINDOW_115034707 as u8 + WINDOW_115052244 as u8 + WINDOW_115057217 as u8 <= 1
+    WINDOW_115046201 as u8
+        + WINDOW_115034707 as u8
+        + WINDOW_115052244 as u8
+        + WINDOW_115057217 as u8
+        + WINDOW_115063169 as u8
+        <= 1
 );
 
-pub const LAST_SLOT: u64 = if WINDOW_115057217 {
+pub const LAST_SLOT: u64 = if WINDOW_115063169 {
+    115_063_169
+} else if WINDOW_115057217 {
     115_057_217
 } else if WINDOW_115052244 {
     115_052_244
@@ -28,7 +38,9 @@ pub const LAST_SLOT: u64 = if WINDOW_115057217 {
 } else {
     115_040_225
 };
-pub(super) const FLAG: &str = if WINDOW_115057217 {
+pub(super) const FLAG: &str = if WINDOW_115063169 {
+    "--archive266-115063169-custody-quote"
+} else if WINDOW_115057217 {
     "--archive266-115057217-custody-quote"
 } else if WINDOW_115052244 {
     "--archive266-115052244-custody-quote"
@@ -39,7 +51,9 @@ pub(super) const FLAG: &str = if WINDOW_115057217 {
 } else {
     "--archive266-115040225-custody-quote"
 };
-pub const UNIT: &str = if WINDOW_115057217 {
+pub const UNIT: &str = if WINDOW_115063169 {
+    "foundation-266-115063169-archive-custody-v1.service"
+} else if WINDOW_115057217 {
     "foundation-266-115057217-archive-custody-v1.service"
 } else if WINDOW_115052244 {
     "foundation-266-115052244-archive-custody-v1.service"
@@ -50,7 +64,9 @@ pub const UNIT: &str = if WINDOW_115057217 {
 } else {
     "foundation-266-115040225-archive-custody-v1.service"
 };
-pub const ROOT: &str = if WINDOW_115057217 {
+pub const ROOT: &str = if WINDOW_115063169 {
+    "/var/lib/jetstreamer/horizon266-115063169-archive-custody-v1"
+} else if WINDOW_115057217 {
     "/var/lib/jetstreamer/horizon266-115057217-archive-custody-v1"
 } else if WINDOW_115052244 {
     "/var/lib/jetstreamer/horizon266-115052244-archive-custody-v1"
@@ -61,7 +77,9 @@ pub const ROOT: &str = if WINDOW_115057217 {
 } else {
     "/var/lib/jetstreamer/horizon266-115040225-archive-custody-v1"
 };
-pub const PARK: &str = if WINDOW_115057217 {
+pub const PARK: &str = if WINDOW_115063169 {
+    "holding-foundation-266-115063169-park"
+} else if WINDOW_115057217 {
     "holding-foundation-266-115057217-park"
 } else if WINDOW_115052244 {
     "holding-foundation-266-115052244-park"
@@ -72,21 +90,23 @@ pub const PARK: &str = if WINDOW_115057217 {
 } else {
     "holding-foundation-266-115040225-park"
 };
-pub const CPUS: &str = if WINDOW_115057217 {
+pub const CPUS: &str = if WINDOW_115057217 || WINDOW_115063169 {
     "12-13"
 } else if WINDOW_115046201 || WINDOW_115034707 || WINDOW_115052244 {
     "20-21"
 } else {
     "56-57"
 };
-pub(super) const EXCLUSIVE: &str = if WINDOW_115057217 {
+pub(super) const EXCLUSIVE: &str = if WINDOW_115057217 || WINDOW_115063169 {
     "12-13,76-77"
 } else if WINDOW_115046201 || WINDOW_115034707 || WINDOW_115052244 {
     "20-21,84-85"
 } else {
     "56-57,120-121"
 };
-pub const TMPFS_BYTES: u64 = (if WINDOW_115057217 {
+pub const TMPFS_BYTES: u64 = (if WINDOW_115063169 {
+    33
+} else if WINDOW_115057217 {
     32
 } else if WINDOW_115052244 {
     28
@@ -99,7 +119,9 @@ pub const TMPFS_BYTES: u64 = (if WINDOW_115057217 {
 }) << 30;
 pub const MEMORY: u64 = TMPFS_BYTES + (3 << 30);
 pub const DISK: u64 = 64 << 20;
-pub const SCHEMA: &str = if WINDOW_115057217 {
+pub const SCHEMA: &str = if WINDOW_115063169 {
+    "foundation-epoch266-115063169-archive-custody-roster-v1"
+} else if WINDOW_115057217 {
     "foundation-epoch266-115057217-archive-custody-roster-v1"
 } else if WINDOW_115052244 {
     "foundation-epoch266-115052244-archive-custody-roster-v1"
@@ -110,7 +132,9 @@ pub const SCHEMA: &str = if WINDOW_115057217 {
 } else {
     "foundation-epoch266-115040225-archive-custody-roster-v1"
 };
-pub const ADMISSION_SCHEMA: &str = if WINDOW_115057217 {
+pub const ADMISSION_SCHEMA: &str = if WINDOW_115063169 {
+    "foundation-epoch266-115063169-archive-custody-admission-v1"
+} else if WINDOW_115057217 {
     "foundation-epoch266-115057217-archive-custody-admission-v1"
 } else if WINDOW_115052244 {
     "foundation-epoch266-115052244-archive-custody-admission-v1"
@@ -121,7 +145,9 @@ pub const ADMISSION_SCHEMA: &str = if WINDOW_115057217 {
 } else {
     "foundation-epoch266-115040225-archive-custody-admission-v1"
 };
-pub const PLAN_SCHEMA: &str = if WINDOW_115057217 {
+pub const PLAN_SCHEMA: &str = if WINDOW_115063169 {
+    "foundation-epoch266-115063169-archive-custody-plan-v1"
+} else if WINDOW_115057217 {
     "foundation-epoch266-115057217-archive-custody-plan-v1"
 } else if WINDOW_115052244 {
     "foundation-epoch266-115052244-archive-custody-plan-v1"
@@ -132,7 +158,9 @@ pub const PLAN_SCHEMA: &str = if WINDOW_115057217 {
 } else {
     "foundation-epoch266-115040225-archive-custody-plan-v1"
 };
-pub const LAUNCH_SCHEMA: &str = if WINDOW_115057217 {
+pub const LAUNCH_SCHEMA: &str = if WINDOW_115063169 {
+    "foundation-epoch266-115063169-archive-custody-launch-v1"
+} else if WINDOW_115057217 {
     "foundation-epoch266-115057217-archive-custody-launch-v1"
 } else if WINDOW_115052244 {
     "foundation-epoch266-115052244-archive-custody-launch-v1"
@@ -143,7 +171,9 @@ pub const LAUNCH_SCHEMA: &str = if WINDOW_115057217 {
 } else {
     "foundation-epoch266-115040225-archive-custody-launch-v1"
 };
-pub const SOURCE_PATH: &str = if WINDOW_115057217 {
+pub const SOURCE_PATH: &str = if WINDOW_115063169 {
+    "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115063169-extension-v1/output/epoch-266-slots-114988961-115063169.jet"
+} else if WINDOW_115057217 {
     "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115057217-extension-v1/output/epoch-266-slots-114988961-115057217.jet"
 } else if WINDOW_115052244 {
     "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115052244-extension-v1/output/epoch-266-slots-114988961-115052244.jet"
@@ -154,7 +184,9 @@ pub const SOURCE_PATH: &str = if WINDOW_115057217 {
 } else {
     "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115040225-extension-v1/output/epoch-266-slots-114988961-115040225.jet"
 };
-pub const SOURCE_BYTES: u64 = if WINDOW_115057217 {
+pub const SOURCE_BYTES: u64 = if WINDOW_115063169 {
+    34_576_650_598
+} else if WINDOW_115057217 {
     31_760_418_448
 } else if WINDOW_115052244 {
     29_518_620_146
@@ -165,7 +197,9 @@ pub const SOURCE_BYTES: u64 = if WINDOW_115057217 {
 } else {
     24_027_649_018
 };
-pub const SOURCE_SHA: &str = if WINDOW_115057217 {
+pub const SOURCE_SHA: &str = if WINDOW_115063169 {
+    "9c364c4b8b87cca079b0ba2423d6d03b599631a57a54c461b693f62a29f429ff"
+} else if WINDOW_115057217 {
     "14dd89d05f2566d7a73e9cfaede741d3878c7aaab8c2f34a34ebf78a302db284"
 } else if WINDOW_115052244 {
     "4780e216e67e8ffaf13379dd842454e92d7a569a50e79493bacb049895f6c6b4"
@@ -176,7 +210,12 @@ pub const SOURCE_SHA: &str = if WINDOW_115057217 {
 } else {
     "493d25fe6d487ad63aef9a1b1b64136b276357fbb2921a0ef2e974f9c902eda6"
 };
-pub const PREPARATION: (&str, &str) = if WINDOW_115057217 {
+pub const PREPARATION: (&str, &str) = if WINDOW_115063169 {
+    (
+        "/var/lib/jetstreamer/horizon266-115063169-archive-holding-preparation-v1/preparation.json",
+        "49497f5d119d783b0da0fe4c1d8bee8d87633bdd523aea2f45200864c39cf5ac",
+    )
+} else if WINDOW_115057217 {
     (
         "/var/lib/jetstreamer/horizon266-115057217-archive-holding-preparation-v1/custody-source.json",
         "91212c6fa9efd380295bdcb0b6bdc647af6880148e510834e07b214c777fb672",

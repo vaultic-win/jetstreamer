@@ -4,15 +4,18 @@ use horizon_singleton211_launch::native262::foundation_roster::holding266::{
     ADMISSION_SCHEMA, CPUS, DISK, LAST_SLOT, LAUNCH_SCHEMA, MEMORY as RAM, PARK, PLAN_SCHEMA,
     PREPARATION, ROOT, SCHEMA, SOURCE_BYTES as CLEAR_BYTES, SOURCE_PATH as SOURCE,
     SOURCE_SHA as CLEAR_SHA, TMPFS_BYTES as SCRATCH, UNIT, WINDOW_115034707,
-    WINDOW_115034707_FIXTURE, WINDOW_115046201, WINDOW_115046201_FIXTURE,
-    WINDOW_115052244, WINDOW_115052244_FIXTURE, WINDOW_115057217, WINDOW_115057217_FIXTURE,
+    WINDOW_115034707_FIXTURE, WINDOW_115046201, WINDOW_115046201_FIXTURE, WINDOW_115052244,
+    WINDOW_115052244_FIXTURE, WINDOW_115057217, WINDOW_115057217_FIXTURE, WINDOW_115063169,
+    WINDOW_115063169_FIXTURE,
 };
 use std::os::unix::fs::DirBuilderExt;
 
 #[path = "holding_foundation_archive266_retire.rs"]
 mod retire;
 
-const CHECK: &str = if WINDOW_115057217 {
+const CHECK: &str = if WINDOW_115063169 {
+    "holding-foundation-266-115063169-check"
+} else if WINDOW_115057217 {
     "holding-foundation-266-115057217-check"
 } else if WINDOW_115052244 {
     "holding-foundation-266-115052244-check"
@@ -23,7 +26,9 @@ const CHECK: &str = if WINDOW_115057217 {
 } else {
     "holding-foundation-266-115040225-check"
 };
-const TMPFS: &str = if WINDOW_115057217 {
+const TMPFS: &str = if WINDOW_115063169 {
+    "/tmp/foundation-266-115063169-custody"
+} else if WINDOW_115057217 {
     "/tmp/foundation-266-115057217-custody"
 } else if WINDOW_115052244 {
     "/tmp/foundation-266-115052244-custody"
@@ -36,7 +41,9 @@ const TMPFS: &str = if WINDOW_115057217 {
 };
 const OVERHEAD: u64 = 32 << 20;
 const KEY_NAME: &str = "archive-custody.key";
-const FORMAT: &str = if WINDOW_115057217 {
+const FORMAT: &str = if WINDOW_115063169 {
+    "openpgp-aes256-epoch266-window-115063169"
+} else if WINDOW_115057217 {
     "openpgp-aes256-epoch266-window-115057217"
 } else if WINDOW_115052244 {
     "openpgp-aes256-epoch266-window-115052244"
@@ -47,7 +54,9 @@ const FORMAT: &str = if WINDOW_115057217 {
 } else {
     "openpgp-aes256-epoch266-window-115040225"
 };
-const PRODUCER: &str = if WINDOW_115057217 {
+const PRODUCER: &str = if WINDOW_115063169 {
+    "horizon-qualify-checkpoint-continuation-266-window-115063169-extension-v1.service"
+} else if WINDOW_115057217 {
     "horizon-qualify-checkpoint-continuation-266-window-115057217-extension-v1.service"
 } else if WINDOW_115052244 {
     "horizon-qualify-checkpoint-continuation-266-window-115052244-extension-v1.service"
@@ -58,7 +67,9 @@ const PRODUCER: &str = if WINDOW_115057217 {
 } else {
     "horizon-qualify-checkpoint-continuation-266-window-115040225-extension-v1.service"
 };
-const PRODUCER_ID: &str = if WINDOW_115057217 {
+const PRODUCER_ID: &str = if WINDOW_115063169 {
+    "3887c96017b3459d933fe442be4fb799"
+} else if WINDOW_115057217 {
     "052f051b7cec4deaa7faa595cf1c0cae"
 } else if WINDOW_115052244 {
     "9b996881bf5045e881860cecf909c5b9"
@@ -69,7 +80,9 @@ const PRODUCER_ID: &str = if WINDOW_115057217 {
 } else {
     "1bea57bb91ee4756a0d32eb34f4d48c8"
 };
-const FIXTURE: &str = if WINDOW_115057217 {
+const FIXTURE: &str = if WINDOW_115063169 {
+    "/var/lib/jetstreamer/horizon266-115063169-openpgp-fixture-v1/qualification.json"
+} else if WINDOW_115057217 {
     "/var/lib/jetstreamer/horizon266-115057217-openpgp-fixture-v1/qualification.json"
 } else if WINDOW_115052244 {
     "/var/lib/jetstreamer/horizon266-115052244-openpgp-fixture-v1/qualification.json"
@@ -80,14 +93,23 @@ const FIXTURE: &str = if WINDOW_115057217 {
 } else {
     "/var/lib/jetstreamer/horizon266-115040225-openpgp-fixture-v2/qualification.json"
 };
-const FIXTURE_SHA: &str = match (
-    WINDOW_115057217_FIXTURE,
-    WINDOW_115052244_FIXTURE,
-    WINDOW_115034707_FIXTURE,
-    WINDOW_115046201_FIXTURE,
-) {
-    (Some(sha), _, _, _) | (_, Some(sha), _, _) | (_, _, Some(sha), _) | (_, _, _, Some(sha)) => sha,
-    (None, None, None, None) => "2ba4e36a9f34705b813c44716d25aab24297b949fef613dd73b64099672ff436",
+const FIXTURE_SHA: &str = if let Some(sha) = WINDOW_115063169_FIXTURE {
+    sha
+} else {
+    match (
+        WINDOW_115057217_FIXTURE,
+        WINDOW_115052244_FIXTURE,
+        WINDOW_115034707_FIXTURE,
+        WINDOW_115046201_FIXTURE,
+    ) {
+        (Some(sha), _, _, _)
+        | (_, Some(sha), _, _)
+        | (_, _, Some(sha), _)
+        | (_, _, _, Some(sha)) => sha,
+        (None, None, None, None) => {
+            "2ba4e36a9f34705b813c44716d25aab24297b949fef613dd73b64099672ff436"
+        }
+    }
 };
 
 #[derive(Deserialize)]
@@ -100,7 +122,7 @@ struct Plan {
 }
 
 pub(super) fn command(action: &str) -> bool {
-    matches!(action, CHECK | PARK) || retire::command(action)
+    matches!(action, CHECK | PARK) || (!WINDOW_115063169 && retire::command(action))
 }
 
 fn preparation() -> Bound {
@@ -159,10 +181,6 @@ fn verify_predecessor(candidate: &Value) -> Result<()> {
     let terminal = saved(&terminal_ref)?;
     let native_ref: Bound = serde_json::from_value(terminal["native_terminal"].clone())?;
     let native = saved(&native_ref)?;
-    let overlap_ref: Bound = serde_json::from_value(candidate["successor_overlap"].clone())?;
-    let overlap = saved(&overlap_ref)?;
-    let result_ref: Bound = serde_json::from_value(overlap["result"].clone())?;
-    let result = saved(&result_ref)?;
     ensure!(
         candidate["schema"] == "foundation-epoch266-retained-overlap-holding-preparation-v1"
             && candidate["custody_confirmed"] == false
@@ -172,15 +190,55 @@ fn verify_predecessor(candidate: &Value) -> Result<()> {
             && terminal["state"] == "local-segment-committed"
             && terminal["guard_drained"] == true
             && native["last_slot"] == LAST_SLOT
-            && native["archive"] == candidate["archive"]
-            && overlap["compared_slots"] == LAST_SLOT - 114_988_961 + 1
-            && candidate["comparison_result"] == json!(result_ref)
-            && result["previous_drain"] == json!(terminal_ref)
-            && result["previous_archive"] == candidate["archive"]
-            && result["last_slot"] == LAST_SLOT
-            && result["publication_authorized"] == false,
-        "epoch 266 custody source is not the drained, superseded window"
+            && native["archive"] == candidate["archive"],
+        "epoch 266 custody source is not the exact drained window"
     );
+    let key = if WINDOW_115063169 {
+        "incoming_overlap"
+    } else {
+        "successor_overlap"
+    };
+    let overlap_ref: Bound = serde_json::from_value(candidate[key].clone())?;
+    let overlap = saved(&overlap_ref)?;
+    let result_ref: Bound = serde_json::from_value(overlap["result"].clone())?;
+    let result = saved(&result_ref)?;
+    ensure!(
+        candidate["comparison_result"] == json!(result_ref)
+            && result["publication_authorized"] == false,
+        "epoch 266 holding source lacks the exact overlap"
+    );
+    if WINDOW_115063169 {
+        // This archive is the retained side of the 115063169 seam. Its earlier
+        // prefix was compared through 115057217, and its tail remains unique.
+        ensure!(
+            candidate["native_terminal"] == json!(native_ref)
+                && native["first_slot"] == 114_988_961
+                && native["producer_exit_status"] == 0
+                && native["producer_drained"] == true
+                && native["native_manifest_complete_verified"] == true
+                && native["publication_authorized"] == false
+                && overlap["publication_authorized"] == false
+                && overlap["original_epoch_root_still_required"] == true
+                && overlap["compared_slots"] == 68_257
+                && result["schema"]
+                    == "foundation-epoch266-retained-bootstrap-115063169-overlap-v1"
+                && result["first_slot"] == 114_988_961
+                && result["last_slot"] == 115_057_217
+                && result["slot_count"] == 68_257
+                && result["normalized_sha256"] == overlap["normalized_sha256"]
+                && result["current_drain"] == json!(terminal_ref)
+                && result["current_archive"] == candidate["archive"],
+            "epoch 266 retained seam archive does not match its incoming overlap"
+        );
+    } else {
+        ensure!(
+            overlap["compared_slots"] == LAST_SLOT - 114_988_961 + 1
+                && result["previous_drain"] == json!(terminal_ref)
+                && result["previous_archive"] == candidate["archive"]
+                && result["last_slot"] == LAST_SLOT,
+            "epoch 266 holding source is not superseded by the verified overlap"
+        );
+    }
     let owner = closure::properties(PRODUCER, PRODUCER_ID, true)?;
     ensure!(
         owner["ActiveState"] == "inactive"
@@ -265,7 +323,7 @@ fn park_floors(admission: &Bound, before: &Stamp) -> Result<(u64, u64)> {
 }
 
 pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> {
-    if retire::command(action) {
+    if !WINDOW_115063169 && retire::command(action) {
         return retire::run(action, value).await;
     }
     let plan: Plan = serde_json::from_value(value)?;
@@ -360,4 +418,27 @@ pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> 
     )?;
     println!("{}", result.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires Foundation's retained seam archive and producer closure"]
+    fn verifies_the_retained_seam_without_a_successor_copy() -> Result<()> {
+        assert!(WINDOW_115063169);
+        let candidate = saved(&preparation())?;
+        verify_predecessor(&candidate)?;
+        assert!(command(CHECK) && command(PARK));
+        assert!(!command("holding-foundation-266-115040225-retire"));
+
+        let mut wrong_archive = candidate.clone();
+        wrong_archive["archive"]["sha256"] = json!("f".repeat(64));
+        assert!(verify_predecessor(&wrong_archive).is_err());
+        let mut wrong_comparison = candidate;
+        wrong_comparison["comparison_result"] = wrong_comparison["incoming_overlap"].clone();
+        assert!(verify_predecessor(&wrong_comparison).is_err());
+        Ok(())
+    }
 }
