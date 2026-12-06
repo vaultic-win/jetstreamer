@@ -2170,6 +2170,8 @@ def launch(kit, roster_ref, scope, *, retry_codec_window=False):
         tokens = V / "horizon296-codec-window-128115710-tokens-v1"
     if scope is ADJACENT_128193392_296:
         tokens = V / "horizon296-codec-window-128193392-adjacent-tokens-v1"
+    if scope is ADJACENT_128199943_296:
+        tokens = V / "horizon296-codec-window-128199943-adjacent-tokens-v1"
     if scope in CODEC_ADJACENT_PREDECESSORS_296:
         tokens = V / f"horizon296-codec-window-{CODEC_ADJACENT_PREDECESSORS_296[scope][1]}-tokens-v1"
     if scope is CODEC_WINDOW_296:
@@ -2689,7 +2691,7 @@ if __name__ == "__main__":
     if scope in ADJACENT_GUARD_ROUTES_296:
         sys.path.insert(0, str(CONTROL))
         if scope is ADJACENT_128199943_296:
-            import epoch296_128199943_adjacent_cadence_v2 as adjacent
+            import epoch296_128199943_adjacent_cadence_v3 as adjacent
         else:
             import epoch296_128193392_adjacent_cadence as adjacent
 

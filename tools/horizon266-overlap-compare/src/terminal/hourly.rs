@@ -699,6 +699,8 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
     let release_ref: Reference = serde_json::from_value(row["guard_release_fit"].clone())?;
     let token_root = if scope.unit == EPOCH296_128193392_ADJACENT.unit {
         Path::new("/var/lib/jetstreamer/horizon296-codec-window-128193392-adjacent-tokens-v1").to_path_buf()
+    } else if scope.unit == EPOCH296_128199943_ADJACENT.unit {
+        Path::new("/var/lib/jetstreamer/horizon296-codec-window-128199943-adjacent-tokens-v1").to_path_buf()
     } else {
         state.join("tokens")
     };
