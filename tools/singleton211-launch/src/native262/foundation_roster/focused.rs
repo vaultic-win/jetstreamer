@@ -1728,17 +1728,14 @@ pub(super) const ADJACENT_128193392_296_FLAG: &str = "--codec-window296-12819339
 pub(super) const ADJACENT_128193392_296: Focused = Focused {
     unit: "horizon-qualify-296-codec-window-128193392-adjacent-v1.service",
     guard: "horizon-296-codec-window-128193392-adjacent-protective-v1",
-    cpus: "18-25",
-    scratch_cap: 112 << 30,
-    receipt_disk: 64 << 20,
-    producer_memory: 173_207_977_984,
     root: "/home/ubuntu/.jetstreamer-private/qualification-296-codec-window-128193392-adjacent-v1",
+    first: 128_186_874,
     last: 128_193_392,
     preflight_schema: "foundation-epoch296-128193392-adjacent-preflight-v1",
     state: "/var/lib/jetstreamer/horizon296-codec-window-128193392-adjacent-v1",
     preflight_sha: "07f18a053d4659997f95cdf968ddcae238720688b1109c81ada9262f01e09b2f",
     profile_sha: "61deda02b29591a7e5560687867ed55347c5ba65319960f178dc3cfaca3e721e",
-    ..CODEC_128179866_296
+    ..HELD_128186873_296
 };
 
 pub(super) const SCOPES: &[&Focused] = &[

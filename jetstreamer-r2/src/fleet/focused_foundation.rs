@@ -256,10 +256,6 @@ const FIRST_HOURLY: &[FirstHourly] = &[
             Some(sha) => sha,
             None => "",
         },
-    FirstHourly {
-        unit: ADJACENT_128193392_296_UNIT, epoch: 296, state: ADJACENT_128193392_296_STATE,
-        root: "/home/ubuntu/.jetstreamer-private/qualification-296-codec-window-128193392-adjacent-v1",
-        profile_sha: "61deda02b29591a7e5560687867ed55347c5ba65319960f178dc3cfaca3e721e",
         preflight_sha: match option_env!("JETSTREAMER_EPOCH296_128186873_HELD_PREFLIGHT_SHA256") {
             Some(sha) => sha,
             None => "",
@@ -267,6 +263,15 @@ const FIRST_HOURLY: &[FirstHourly] = &[
         first: 128_164_854, recorded: 128_164_854, last: 128_186_873, cap: 112 << 30,
         guard_cpu: 26, terminal_cpu: 27, custody_field: "bootstrap_custody",
         roster_schema: "foundation-epoch296-128186873-held-roster-binding-v1",
+    },
+    FirstHourly {
+        unit: ADJACENT_128193392_296_UNIT, epoch: 296, state: ADJACENT_128193392_296_STATE,
+        root: "/home/ubuntu/.jetstreamer-private/qualification-296-codec-window-128193392-adjacent-v1",
+        profile_sha: "61deda02b29591a7e5560687867ed55347c5ba65319960f178dc3cfaca3e721e",
+        preflight_sha: "07f18a053d4659997f95cdf968ddcae238720688b1109c81ada9262f01e09b2f",
+        first: 128_186_874, recorded: 128_186_874, last: 128_193_392, cap: 112 << 30,
+        guard_cpu: 26, terminal_cpu: 27, custody_field: "bootstrap_custody",
+        roster_schema: "foundation-epoch296-128193392-adjacent-roster-binding-v1",
     },
 ];
 
