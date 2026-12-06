@@ -20,6 +20,7 @@ mod snapshot262;
 mod snapshot266;
 mod snapshot288;
 mod snapshot296;
+mod snapshot296_consumed;
 mod stopped_bootstrap;
 #[path = "../../../scripts/horizon_standard_backfill_scratch_retirement_20261110_v1/source/stopped_tree.rs"]
 mod stopped_tree;
@@ -508,6 +509,7 @@ fn main() -> Result<()> {
     if matches!(
         args.get(1).map(String::as_str),
         Some("--check-bootstrap-296" | "--retire-bootstrap-296"
+            | "--check-bootstrap-296-128157157" | "--retire-bootstrap-296-128157157"
             | "--check-bootstrap-260" | "--retire-bootstrap-260"
             | "--check-held-bootstrap-260" | "--retire-held-bootstrap-260"
             | "--check-bootstrap-262" | "--retire-bootstrap-262"
@@ -572,6 +574,14 @@ fn main() -> Result<()> {
         if let Some(window) = snapshot230_window::for_command(&args[1]) {
             return snapshot230_window::run(window, args[1].starts_with("--retire-"),
                 &args[2], Path::new(&args[3]), &args[4]);
+        }
+        if args[1].ends_with("-296-128157157") {
+            return snapshot296_consumed::run(
+                args[1].starts_with("--retire-"),
+                &args[2],
+                Path::new(&args[3]),
+                &args[4],
+            );
         }
         return snapshot296::run(
             args[1] == "--retire-bootstrap-296",
