@@ -33,7 +33,10 @@ CHECKPOINT_STORAGE = {
     "98186081": 12 << 30,
     "98193743": 12 << 30,
 }
-ADJACENT_230_UNIT = "horizon-qualify-230-adjacent-99587581-split-v1.service"
+ADJACENT_230_CHECKPOINTS = {
+    "horizon-qualify-230-adjacent-99587581-split-v1.service": 99587581,
+    "horizon-qualify-230-adjacent-99595323-split-v1.service": 99595323,
+}
 
 
 def record(path, document):
@@ -88,10 +91,11 @@ def run(plan_path, plan_sha):
     unit, invocation = plan["unit"], os.environ["INVOCATION_ID"]
     assert split_startup.HEX_INVOCATION.fullmatch(invocation)
     private = Path("/home/ubuntu/.jetstreamer-private")
-    if unit == ADJACENT_230_UNIT:
-        assert plan["schema"] == "foundation-epoch230-adjacent-99587581-startup-v1"
+    if unit in ADJACENT_230_CHECKPOINTS:
+        checkpoint = ADJACENT_230_CHECKPOINTS[unit]
+        assert plan["schema"] == f"foundation-epoch230-adjacent-{checkpoint}-startup-v1"
         home_bytes = 8 << 30
-        run_root = private / "qualification-230-adjacent-99587581-split-v1"
+        run_root = private / f"qualification-230-adjacent-{checkpoint}-split-v1"
     else:
         prefix, suffix = "horizon-qualify-227-v1625-checkpoint-", "-v1.service"
         assert unit.startswith(prefix) and unit.endswith(suffix)
