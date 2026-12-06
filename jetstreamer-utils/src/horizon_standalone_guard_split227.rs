@@ -170,6 +170,10 @@ impl Scope {
                 "/var/lib/jetstreamer/horizon230-99610874-repair-runtime-v1/guard-receipts",
                 "/var/lib/jetstreamer/horizon230-99610874-repair-startup-fixture-v1/guard-receipts",
             )),
+            super::EPOCH230_99610874_COLD_CURSOR_RETRY_UNIT => Some((
+                "/var/lib/jetstreamer/horizon230-99610874-cold-cursor-retry-runtime-v2/guard-receipts",
+                "/var/lib/jetstreamer/horizon230-99610874-cold-cursor-retry-startup-fixture-v2/guard-receipts",
+            )),
             _ => None,
         }
     }
@@ -655,7 +659,9 @@ impl Binding {
             );
         }
         let home_cap = if matches!(self.scope.unit.as_str(),
-            super::EPOCH230_99610874_TRACE_UNIT | super::EPOCH230_99610874_REPAIR_UNIT
+            super::EPOCH230_99610874_TRACE_UNIT
+                | super::EPOCH230_99610874_REPAIR_UNIT
+                | super::EPOCH230_99610874_COLD_CURSOR_RETRY_UNIT
         ) {
             Some(EPOCH230_99610874_TRACE_HOME_BYTES)
         } else if self.scope.adjacent230() {
@@ -1299,6 +1305,13 @@ mod tests {
         check_natural_split_budget(
             super::super::EPOCH230_99610874_REPAIR_UNIT,
             "qualification-230-adjacent-99610874-repair-split-v1",
+            SCRATCH_BYTES,
+            SCRATCH_BYTES - (64 << 20),
+            EPOCH230_99610874_TRACE_HOME_BYTES,
+        );
+        check_natural_split_budget(
+            super::super::EPOCH230_99610874_COLD_CURSOR_RETRY_UNIT,
+            "qualification-230-adjacent-99610874-cold-cursor-retry-split-v2",
             SCRATCH_BYTES,
             SCRATCH_BYTES - (64 << 20),
             EPOCH230_99610874_TRACE_HOME_BYTES,

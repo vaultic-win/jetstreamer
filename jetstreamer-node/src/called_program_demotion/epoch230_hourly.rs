@@ -7,8 +7,11 @@ pub(crate) const DIVERGENT_SLOT: u64 = 99_605_380;
 pub(crate) const BACKEND: &str = "solana-v1.6.20-epoch230-hourly-transaction-demotion-candidate";
 pub(super) const WORKER_ENV: &str = "JETSTREAMER_HISTORICAL_WORKER_EPOCH230_HOURLY_TRANSACTION_DEMOTION";
 pub(super) const WORKER_SHA: Option<&str> = option_env!("JETSTREAMER_EPOCH230_99605380_WORKER_SHA256");
-pub(super) const RUN_ROOT: &str =
-    "/home/ubuntu/.jetstreamer-private/qualification-230-adjacent-99610874-repair-split-v1";
+pub(super) const RUN_ROOT: &str = if option_env!("JETSTREAMER_EPOCH230_99605380_COLD_CURSOR_RETRY").is_some() {
+    "/home/ubuntu/.jetstreamer-private/qualification-230-adjacent-99610874-cold-cursor-retry-split-v2"
+} else {
+    "/home/ubuntu/.jetstreamer-private/qualification-230-adjacent-99610874-repair-split-v1"
+};
 pub(super) const OUTPUT: &str = "epoch-230-slots-99603084-99610874.jet";
 pub(super) const BOOT_ACCOUNTS: &str = "CPz1S9tsXBqLBSRR7amYJ8X4z7jEh4x7Mc2PFNA49cBK";
 pub(super) const BOOT_BANK: &str = "64uJwkt6r8qEJtY9NpkYVb9C2zisLvfHysQ5PNZ3KTtC";

@@ -143,9 +143,20 @@ const EPOCH230_99603083_UNIT: &str = "horizon-qualify-230-adjacent-99603083-spli
 const EPOCH230_99610874_UNIT: &str = "horizon-qualify-230-adjacent-99610874-split-v1.service";
 const EPOCH230_99610874_TRACE_UNIT: &str = "horizon-qualify-230-adjacent-99610874-trace-split-v1.service";
 const EPOCH230_99610874_REPAIR_UNIT: &str = "horizon-qualify-230-adjacent-99610874-repair-split-v1.service";
+const EPOCH230_99610874_COLD_CURSOR_RETRY_UNIT: &str =
+    "horizon-qualify-230-adjacent-99610874-cold-cursor-retry-split-v2.service";
 
 fn adjacent230(unit: &str) -> bool {
-    matches!(unit, EPOCH230_ADJACENT_UNIT | EPOCH230_99595323_UNIT | EPOCH230_99603083_UNIT | EPOCH230_99610874_UNIT | EPOCH230_99610874_TRACE_UNIT | EPOCH230_99610874_REPAIR_UNIT)
+    matches!(
+        unit,
+        EPOCH230_ADJACENT_UNIT
+            | EPOCH230_99595323_UNIT
+            | EPOCH230_99603083_UNIT
+            | EPOCH230_99610874_UNIT
+            | EPOCH230_99610874_TRACE_UNIT
+            | EPOCH230_99610874_REPAIR_UNIT
+            | EPOCH230_99610874_COLD_CURSOR_RETRY_UNIT
+    )
 }
 
 #[cfg(feature = "epoch227-split-layout-check")]
