@@ -155,11 +155,16 @@ const EPOCH296_RETAINED_SPLIT_UNIT: &str =
     "horizon-qualify-296-retained-128245311-split-v1.service";
 const EPOCH296_RETAINED_SPLIT_FIXTURE_UNIT: &str =
     "horizon-qualify-296-retained-128245311-split-fixture-v1.service";
+const EPOCH296_128258593_SPLIT_UNIT: &str =
+    "horizon-qualify-296-retained-128258593-split-v1.service";
+const EPOCH296_128258593_SPLIT_FIXTURE_UNIT: &str =
+    "horizon-qualify-296-retained-128258593-split-fixture-v1.service";
 
 fn retained296_split(unit: &str) -> bool {
     matches!(
         unit,
         EPOCH296_RETAINED_SPLIT_UNIT | EPOCH296_RETAINED_SPLIT_FIXTURE_UNIT
+            | EPOCH296_128258593_SPLIT_UNIT | EPOCH296_128258593_SPLIT_FIXTURE_UNIT
     )
 }
 

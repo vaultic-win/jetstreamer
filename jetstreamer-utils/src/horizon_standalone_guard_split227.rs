@@ -32,6 +32,15 @@ const EPOCH296_RETAINED_RECEIPTS: &str =
 #[cfg(feature = "epoch227-split-periodic-guard")]
 const EPOCH296_RETAINED_FIXTURE_RECEIPTS: &str =
     "/var/lib/jetstreamer/horizon296-128245311-retained-split-fixture-v1/guard-receipts";
+const EPOCH296_128258593_SCRATCH_BYTES: u64 = 192 << 30;
+#[cfg(feature = "epoch227-split-periodic-guard")]
+const EPOCH296_128258593_HOME_BYTES: u64 = (18 << 30) + (128 << 20);
+#[cfg(feature = "epoch227-split-periodic-guard")]
+const EPOCH296_128258593_RECEIPTS: &str =
+    "/var/lib/jetstreamer/horizon296-128258593-retained-split-v1/guard-receipts";
+#[cfg(feature = "epoch227-split-periodic-guard")]
+const EPOCH296_128258593_FIXTURE_RECEIPTS: &str =
+    "/var/lib/jetstreamer/horizon296-128258593-retained-split-fixture-v1/guard-receipts";
 #[cfg(feature = "epoch227-split-periodic-guard")]
 const EPOCH230_ADJACENT_HOME_BYTES: u64 = 8 << 30;
 #[cfg(feature = "epoch227-split-periodic-guard")]
@@ -201,12 +210,25 @@ impl Scope {
                 EPOCH296_RETAINED_FIXTURE_RECEIPTS,
                 EPOCH296_RETAINED_FIXTURE_RECEIPTS,
             )),
+            super::EPOCH296_128258593_SPLIT_UNIT => Some((
+                EPOCH296_128258593_RECEIPTS,
+                EPOCH296_128258593_RECEIPTS,
+            )),
+            super::EPOCH296_128258593_SPLIT_FIXTURE_UNIT => Some((
+                EPOCH296_128258593_FIXTURE_RECEIPTS,
+                EPOCH296_128258593_FIXTURE_RECEIPTS,
+            )),
             _ => None,
         }
     }
 
     fn scratch_bytes(&self) -> u64 {
-        if super::retained296_split(&self.unit) {
+        if matches!(
+            self.unit.as_str(),
+            super::EPOCH296_128258593_SPLIT_UNIT | super::EPOCH296_128258593_SPLIT_FIXTURE_UNIT
+        ) {
+            EPOCH296_128258593_SCRATCH_BYTES
+        } else if super::retained296_split(&self.unit) {
             EPOCH296_RETAINED_SCRATCH_BYTES
         } else if self.unit == super::EPOCH230_ADJACENT_UNIT {
             EPOCH230_ADJACENT_SCRATCH_BYTES
@@ -693,7 +715,12 @@ impl Binding {
                 "split guard receipt path or scratch ceiling changed"
             );
         }
-        let home_cap = if super::retained296_split(&self.scope.unit) {
+        let home_cap = if matches!(
+            self.scope.unit.as_str(),
+            super::EPOCH296_128258593_SPLIT_UNIT | super::EPOCH296_128258593_SPLIT_FIXTURE_UNIT
+        ) {
+            Some(EPOCH296_128258593_HOME_BYTES)
+        } else if super::retained296_split(&self.scope.unit) {
             Some(EPOCH296_RETAINED_HOME_BYTES)
         } else if self.scope.unit == super::EPOCH230_99610874_SCRATCH_RETRY_V4_UNIT {
             Some(EPOCH230_99610874_SCRATCH_RETRY_V4_HOME_BYTES)
@@ -1148,6 +1175,23 @@ mod tests {
                 EPOCH296_RETAINED_SCRATCH_BYTES,
                 EPOCH296_RETAINED_SCRATCH_BYTES - (64 << 20),
                 EPOCH296_RETAINED_HOME_BYTES,
+            );
+        }
+    }
+
+    #[cfg(feature = "epoch227-split-periodic-guard")]
+    #[test]
+    fn epoch296_128258593_requires_the_larger_exact_caps() {
+        for (unit, root) in [
+            (super::super::EPOCH296_128258593_SPLIT_UNIT, "qualification-296-retained-128258593-split-v1"),
+            (super::super::EPOCH296_128258593_SPLIT_FIXTURE_UNIT, "qualification-296-retained-128258593-split-fixture-v1"),
+        ] {
+            check_natural_split_budget(
+                unit,
+                root,
+                EPOCH296_128258593_SCRATCH_BYTES,
+                EPOCH296_128258593_SCRATCH_BYTES - (64 << 20),
+                EPOCH296_128258593_HOME_BYTES,
             );
         }
     }
