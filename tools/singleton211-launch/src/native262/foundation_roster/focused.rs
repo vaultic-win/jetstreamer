@@ -413,6 +413,13 @@ pub(super) static FIRST_HOURLY: &[FirstHourly] = &[
         roster_schema: "foundation-epoch296-128221989-adjacent-roster-binding-v1",
         monitor_command: "monitor-hourly296-128221989-adjacent-terminal", custody_field: "bootstrap_custody",
     },
+    FirstHourly {
+        replay: &ADJACENT_128229757_296, all_cpus: "18-27", exclusive: "18-27,82-91",
+        guard_cpu: 26, terminal_cpu: 27, terminal_cores: "27,91", first_recorded: 128_221_990,
+        terminal_unit: "epoch296-codec-window-128229757-adjacent-terminal-v1.service",
+        roster_schema: "foundation-epoch296-128229757-adjacent-roster-binding-v1",
+        monitor_command: "monitor-hourly296-128229757-adjacent-terminal", custody_field: "bootstrap_custody",
+    },
 ];
 
 pub(super) fn first_hourly(unit: &str) -> Option<&'static FirstHourly> {
@@ -1974,6 +1981,7 @@ pub(super) const ADJACENT_128207919_296: Focused = Focused {
 };
 pub(super) const ADJACENT_128215124_296_FLAG: &str = "--codec-window296-128215124-adjacent-quote";
 pub(super) const ADJACENT_128221989_296_FLAG: &str = "--codec-window296-128221989-adjacent-quote";
+pub(super) const ADJACENT_128229757_296_FLAG: &str = "--codec-window296-128229757-adjacent-quote";
 pub(super) const ADJACENT_128215124_296: Focused = Focused {
     unit: "horizon-qualify-296-codec-window-128215124-adjacent-v1.service",
     guard: "horizon-296-codec-window-128215124-adjacent-protective-v1",
@@ -1997,6 +2005,19 @@ pub(super) const ADJACENT_128221989_296: Focused = Focused {
     state: "/var/lib/jetstreamer/horizon296-codec-window-128221989-adjacent-v1",
     preflight_sha: "088cee5a42d96f741684d535c9431db4bbfd6f0cf1fd3c2341efc16c19fda973",
     profile_sha: "c32ab2f11c19d9e9d63b7d3985b10005d0f64af76675139462c403014c93521c",
+    scratch_cap: 94 << 30,
+    ..HELD_128186873_296
+};
+pub(super) const ADJACENT_128229757_296: Focused = Focused {
+    unit: "horizon-qualify-296-codec-window-128229757-adjacent-v1.service",
+    guard: "horizon-296-codec-window-128229757-adjacent-protective-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-296-codec-window-128229757-adjacent-v1",
+    first: 128_221_990,
+    last: 128_229_757,
+    preflight_schema: "foundation-epoch296-128229757-adjacent-preflight-v1",
+    state: "/var/lib/jetstreamer/horizon296-codec-window-128229757-adjacent-v1",
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH296_128229757_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
+    profile_sha: match option_env!("JETSTREAMER_EPOCH296_128229757_PROFILE_SHA256") { Some(sha) => sha, None => "" },
     scratch_cap: 94 << 30,
     ..HELD_128186873_296
 };
@@ -2051,6 +2072,7 @@ pub(super) const SCOPES: &[&Focused] = &[
     &ADJACENT_99603083_230,
     &ADJACENT_99610874_230,
     &TRACE_99610874_230,
+    &REPAIR_99610874_230,
     &V1627_230,
     &ADJACENT_230,
     &NEXT_V1627_230,
@@ -2107,6 +2129,7 @@ pub(super) const SCOPES: &[&Focused] = &[
     &ADJACENT_128207919_296,
     &ADJACENT_128215124_296,
     &ADJACENT_128221989_296,
+    &ADJACENT_128229757_296,
 ];
 
 pub(super) fn codec_window_296_drained_sample(n: &mut Native, row: &Value) -> Result<Value> {
@@ -3060,6 +3083,8 @@ pub(super) fn first_hourly_drained(n: &mut Native, hourly: &FirstHourly, row: &V
                 "foundation-epoch296-128215124-adjacent-pid1-exit-v1".to_owned()
             } else if scope.unit == ADJACENT_128221989_296.unit {
                 "foundation-epoch296-128221989-adjacent-pid1-exit-v1".to_owned()
+            } else if scope.unit == ADJACENT_128229757_296.unit {
+                "foundation-epoch296-128229757-adjacent-pid1-exit-v1".to_owned()
             } else {
                 format!("foundation-epoch{}-hourly-pid1-exit-v1", scope.epoch)
             }
@@ -3082,6 +3107,8 @@ pub(super) fn first_hourly_drained(n: &mut Native, hourly: &FirstHourly, row: &V
                 "foundation-epoch296-128215124-adjacent-terminal-v1".to_owned()
             } else if scope.unit == ADJACENT_128221989_296.unit {
                 "foundation-epoch296-128221989-adjacent-terminal-v1".to_owned()
+            } else if scope.unit == ADJACENT_128229757_296.unit {
+                "foundation-epoch296-128229757-adjacent-terminal-v1".to_owned()
             } else {
                 format!("foundation-epoch{}-hourly-terminal-v1", scope.epoch)
             }
@@ -3093,7 +3120,7 @@ pub(super) fn first_hourly_drained(n: &mut Native, hourly: &FirstHourly, row: &V
             && terminal["first_recorded_slot"] == hourly.first_recorded
             && terminal["last_slot"] == scope.last
             && terminal["guard_drained"] == true
-            && (![HELD_128186873_296.unit, ADJACENT_128193392_296.unit, ADJACENT_128199943_296.unit, ADJACENT_128207919_296.unit, ADJACENT_128215124_296.unit, ADJACENT_128221989_296.unit].contains(&scope.unit) || terminal["producer_drained"] == true)
+            && (![HELD_128186873_296.unit, ADJACENT_128193392_296.unit, ADJACENT_128199943_296.unit, ADJACENT_128207919_296.unit, ADJACENT_128215124_296.unit, ADJACENT_128221989_296.unit, ADJACENT_128229757_296.unit].contains(&scope.unit) || terminal["producer_drained"] == true)
             && terminal["publication_authorized"] == false
             && closed,
         "first-hourly replay terminal does not close the sampled private replay"
@@ -3144,6 +3171,15 @@ fn overlap_private_tmpfs(path: &str, mountinfo: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn epoch230_scoped_repair_is_visible_to_the_live_roster() {
+        let repair = by_unit(REPAIR_99610874_230.unit).unwrap();
+        assert_eq!(repair.kind, REPAIR_99610874_230.kind);
+        let watcher = first_hourly(repair.unit).unwrap();
+        assert_eq!(watcher.replay.unit, repair.unit);
+    }
+
 
     #[test]
     fn hourly_231_retry_charges_its_full_envelope() {
@@ -3230,6 +3266,7 @@ mod tests {
             (&ADJACENT_128199943_296, &ADJACENT_128207919_296, 128_207_919, 104, "profile.json"),
             (&ADJACENT_128207919_296, &ADJACENT_128215124_296, 128_215_124, 94, "profile.json"),
             (&ADJACENT_128215124_296, &ADJACENT_128221989_296, 128_221_989, 94, "profile.json"),
+            (&ADJACENT_128221989_296, &ADJACENT_128229757_296, 128_229_757, 94, "profile-guard-bound.json"),
         ] {
             let replay = by_unit(successor.unit).unwrap();
             let hourly = first_hourly(replay.unit).unwrap();
@@ -4459,7 +4496,7 @@ impl Focused {
     }
 
     pub(super) fn control_memory(&self) -> u64 {
-        if [RETAINED_99579782_230.unit, RETAINED_99579782_RETRY_230.unit, ADJACENT_99587581_230.unit, ADJACENT_99595323_230.unit, ADJACENT_99603083_230.unit, ADJACENT_99610874_230.unit, TRACE_99610874_230.unit, REPAIR_99610874_230.unit, HELD_128186873_296.unit, ADJACENT_128193392_296.unit, ADJACENT_128199943_296.unit, ADJACENT_128207919_296.unit, ADJACENT_128215124_296.unit, ADJACENT_128221989_296.unit].contains(&self.unit) {
+        if [RETAINED_99579782_230.unit, RETAINED_99579782_RETRY_230.unit, ADJACENT_99587581_230.unit, ADJACENT_99595323_230.unit, ADJACENT_99603083_230.unit, ADJACENT_99610874_230.unit, TRACE_99610874_230.unit, REPAIR_99610874_230.unit, HELD_128186873_296.unit, ADJACENT_128193392_296.unit, ADJACENT_128199943_296.unit, ADJACENT_128207919_296.unit, ADJACENT_128215124_296.unit, ADJACENT_128221989_296.unit, ADJACENT_128229757_296.unit].contains(&self.unit) {
             return 2 << 30;
         }
         if self.unit == RETAINED_99571829_230.unit {
@@ -4483,6 +4520,8 @@ impl Focused {
             PathBuf::from(PREDECESSOR_PROFILE)
         } else if self.unit == ADJACENT_128199943_296.unit {
             Path::new(self.state).join("profile-104G-native.json")
+        } else if self.unit == ADJACENT_128229757_296.unit {
+            Path::new(self.state).join("profile-guard-bound.json")
         } else {
             Path::new(self.state).join("profile.json")
         };
@@ -5288,7 +5327,17 @@ impl Focused {
 
     fn adjacent_296_preflight(&self, receipt: &Value, profile: &Value) -> Result<()> {
         let (profile_schema, input_schema, namespace_schema, generation, footprint_bytes, prior_positions, prior_blocks) =
-            if self.unit == ADJACENT_128221989_296.unit {
+            if self.unit == ADJACENT_128229757_296.unit {
+                (
+                    "foundation-epoch296-128229757-adjacent-prepared-profile-v1",
+                    "foundation-epoch296-128229757-adjacent-verified-inputs-v1",
+                    "foundation-epoch296-128229757-adjacent-namespace-completion-v1",
+                    "1649156950141055",
+                    72_380_862_464_u64,
+                    6_865,
+                    6_700,
+                )
+            } else if self.unit == ADJACENT_128221989_296.unit {
                 (
                     "foundation-epoch296-128221989-adjacent-prepared-profile-v1",
                     "foundation-epoch296-128221989-adjacent-verified-inputs-v1",
@@ -5397,7 +5446,7 @@ impl Focused {
                 && inputs["first_slot"] == self.first && inputs["last_slot"] == self.last
                 && inputs["expected_positions"] == self.last - self.first + 1
                 && inputs["expected_positions"] == profile["expected_positions"]
-                && inputs["expected_poH_blocks"] == if self.unit == ADJACENT_128221989_296.unit { 6_700 } else if self.unit == ADJACENT_128215124_296.unit { 7_000 } else if self.unit == ADJACENT_128207919_296.unit { 7_800 } else { 6_400 }
+                && inputs["expected_poH_blocks"] == if self.unit == ADJACENT_128229757_296.unit { 7_600 } else if self.unit == ADJACENT_128221989_296.unit { 6_700 } else if self.unit == ADJACENT_128215124_296.unit { 7_000 } else if self.unit == ADJACENT_128207919_296.unit { 7_800 } else { 6_400 }
                 && profile["expected_poh_blocks"] == inputs["expected_poH_blocks"]
                 && profile["terminal_blockhash"] == inputs["terminal_blockhash"]
                 && inputs["bootstrap_custody"] == receipt["bootstrap_custody"]
@@ -5558,7 +5607,13 @@ impl Focused {
 
     pub(super) fn preflight(&self) -> Result<Bound> {
         let state = Path::new(self.state);
-        let name = if self.unit == ADJACENT_128199943_296.unit { "preflight-104G-native.json" } else { "preflight.json" };
+        let name = if self.unit == ADJACENT_128199943_296.unit {
+            "preflight-104G-native.json"
+        } else if self.unit == ADJACENT_128229757_296.unit {
+            "preflight-guard-bound.json"
+        } else {
+            "preflight.json"
+        };
         let reference = Bound::new(state.join(name), self.preflight_sha);
         let receipt = reference.sealed()?;
         let profile_ref = self.profile();
@@ -5567,7 +5622,7 @@ impl Focused {
             self.adjacent230_preflight(&receipt, &profile)?;
             return Ok(reference);
         }
-        if [ADJACENT_128193392_296.unit, ADJACENT_128199943_296.unit, ADJACENT_128207919_296.unit, ADJACENT_128215124_296.unit, ADJACENT_128221989_296.unit].contains(&self.unit) {
+        if [ADJACENT_128193392_296.unit, ADJACENT_128199943_296.unit, ADJACENT_128207919_296.unit, ADJACENT_128215124_296.unit, ADJACENT_128221989_296.unit, ADJACENT_128229757_296.unit].contains(&self.unit) {
             self.adjacent_296_preflight(&receipt, &profile)?;
             return Ok(reference);
         }
@@ -6272,7 +6327,7 @@ impl Focused {
                     && token["admission"] == launch["admission"]
                     && token["guard_timer_invocation"] == timer["InvocationID"]
                     && token["publication_authorized"] == false
-                    && released["schema"] == if [HELD_128186873_296.unit, ADJACENT_128193392_296.unit, ADJACENT_128199943_296.unit, ADJACENT_128207919_296.unit, ADJACENT_128215124_296.unit, ADJACENT_128221989_296.unit].contains(&self.unit) {
+                    && released["schema"] == if [HELD_128186873_296.unit, ADJACENT_128193392_296.unit, ADJACENT_128199943_296.unit, ADJACENT_128207919_296.unit, ADJACENT_128215124_296.unit, ADJACENT_128221989_296.unit, ADJACENT_128229757_296.unit].contains(&self.unit) {
                         "foundation-epoch296-codec-window-guard-release-fit-v1".to_owned()
                     } else if [ADJACENT_99587581_230.unit, ADJACENT_99595323_230.unit, ADJACENT_99603083_230.unit, ADJACENT_99610874_230.unit, TRACE_99610874_230.unit, REPAIR_99610874_230.unit].contains(&self.unit) {
                         format!("foundation-epoch230-{}-split-guard-release-fit-v1", self.last)
@@ -6314,7 +6369,7 @@ impl Focused {
                 "epoch 230 live split storage or startup binding changed",
             );
         }
-        if [HELD_128186873_296.unit, ADJACENT_128193392_296.unit, ADJACENT_128199943_296.unit, ADJACENT_128207919_296.unit, ADJACENT_128215124_296.unit, ADJACENT_128221989_296.unit].contains(&self.unit) {
+        if [HELD_128186873_296.unit, ADJACENT_128193392_296.unit, ADJACENT_128199943_296.unit, ADJACENT_128207919_296.unit, ADJACENT_128215124_296.unit, ADJACENT_128221989_296.unit, ADJACENT_128229757_296.unit].contains(&self.unit) {
             Self::verify_live_readonly_inputs(&profile, pid)?;
             let limits = n.show_fields(self.unit, "MemorySwapMax")?;
             ensure!(limits["MemorySwapMax"] == "0", "held epoch 296 producer swap limit changed");

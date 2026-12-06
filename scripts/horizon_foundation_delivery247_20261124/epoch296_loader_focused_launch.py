@@ -941,7 +941,17 @@ ADJACENT_128221989_296 = Scope(
     "088cee5a42d96f741684d535c9431db4bbfd6f0cf1fd3c2341efc16c19fda973",
     173_207_977_984, 94 << 30, 64 << 20, "18-25",
 )
-ADJACENT_GUARD_ROUTES_296 = (ADJACENT_128193392_296, ADJACENT_128199943_296, ADJACENT_128207919_296, ADJACENT_128215124_296, ADJACENT_128221989_296)
+ADJACENT_128229757_296 = Scope(
+    296, V / "horizon296-codec-window-128229757-adjacent-v1",
+    "horizon-qualify-296-codec-window-128229757-adjacent-v1.service",
+    "horizon-296-codec-window-128229757-adjacent-protective-v1.service",
+    "epoch296-private-codec-window-qualification", "foundation-epoch296-128229757-adjacent-roster-binding-v1",
+    "3ff83b46d3b193f71e477ef063df5eacf8abed3980e0ace99178572a50e72661",
+    "b27d34a0cc37457cb47e2010f097f1e3db050dd597907a9fdd6172b35e86ee37",
+    173_207_977_984, 94 << 30, 64 << 20, "18-25",
+    profile_name="profile-guard-bound.json", preflight_name="preflight-guard-bound.json",
+)
+ADJACENT_GUARD_ROUTES_296 = (ADJACENT_128193392_296, ADJACENT_128199943_296, ADJACENT_128207919_296, ADJACENT_128215124_296, ADJACENT_128221989_296, ADJACENT_128229757_296)
 FULL_GUARD_ROUTES_296 = (HELD_128186873_296, *ADJACENT_GUARD_ROUTES_296)
 CODEC_ROUTES_296 = (CODEC_WINDOW_296, ADJACENT_CODEC_296, NEXT_CODEC_296, CODEC_128129775_296,
                     CODEC_128136138_296, CODEC_128143444_296, CODEC_128157157_296, CODEC_128164853_296, CODEC_128179866_296, *FULL_GUARD_ROUTES_296)
@@ -975,6 +985,7 @@ SCOPED_ARGS = {
     "--codec-window296-128207919-adjacent": ADJACENT_128207919_296,
     "--codec-window296-128215124-adjacent": ADJACENT_128215124_296,
     "--codec-window296-128221989-adjacent": ADJACENT_128221989_296,
+    "--codec-window296-128229757-adjacent": ADJACENT_128229757_296,
     "--window266": WINDOW_266,
     "--successor266": SUCCESSOR_266,
     "--following266": FOLLOWING_266,
@@ -1407,7 +1418,12 @@ def current_fit(kit, roster, root, scope, *, held=False):
                     "horizon230-99610874-adjacent-runtime-v1/terminal-watcher.json",
                     "11", 2 << 30,
                 )
-            if scope is ADJACENT_128221989_296:
+            if scope is ADJACENT_128229757_296:
+                watchers["epoch230-repair-99610874-terminal-v1.service"] = (
+                    "horizon230-99610874-repair-runtime-v1/terminal-watcher.json",
+                    "11", 2 << 30,
+                )
+            if scope in (ADJACENT_128221989_296, ADJACENT_128229757_296):
                 watchers["epoch230-trace-99610874-terminal-v1.service"] = (
                     "horizon230-99610874-trace-runtime-v1/terminal-watcher.json",
                     "11", 2 << 30,
@@ -2065,7 +2081,11 @@ def launch_window_266(kit, roster_ref, scope):
 
 
 def start_held_296_watcher(ops, scope, accepted, registration):
-    if scope is ADJACENT_128221989_296:
+    if scope is ADJACENT_128229757_296:
+        watcher = "epoch296-codec-window-128229757-adjacent-terminal-v1.service"
+        command = "monitor-hourly296-128229757-adjacent-terminal"
+        schema = "foundation-epoch296-hourly-terminal-watcher-v1"
+    elif scope is ADJACENT_128221989_296:
         watcher = "epoch296-codec-window-128221989-adjacent-terminal-v1.service"
         command = "monitor-hourly296-128221989-adjacent-terminal"
         schema = "foundation-epoch296-hourly-terminal-watcher-v1"
@@ -2162,7 +2182,12 @@ def held_296_namespace(ops, profile, preflight, scope):
 
 
 def adjacent_296_namespace(ops, profile, preflight, scope):
-    if scope is ADJACENT_128221989_296:
+    if scope is ADJACENT_128229757_296:
+        first, last = 128_221_990, 128_229_757
+        prior_positions, prior_blocks = 6_865, 6_700
+        generation, snapshot_bytes, footprint_bytes = "1649156950141055", 21_884_380_286, 72_380_862_464
+        fixture_schema = "foundation-epoch296-128229757-adjacent-namespace-completion-v1"
+    elif scope is ADJACENT_128221989_296:
         first, last = 128_215_125, 128_221_989
         prior_positions, prior_blocks = 7_205, 7_000
         generation, snapshot_bytes, footprint_bytes = "1649156954832268", 21_859_525_855, 72_345_567_232
@@ -2260,6 +2285,8 @@ def launch(kit, roster_ref, scope, *, retry_codec_window=False):
         tokens = V / "horizon296-codec-window-128215124-adjacent-tokens-v1"
     if scope is ADJACENT_128221989_296:
         tokens = V / "horizon296-codec-window-128221989-adjacent-tokens-v1"
+    if scope is ADJACENT_128229757_296:
+        tokens = V / "horizon296-codec-window-128229757-adjacent-tokens-v1"
     if scope in CODEC_ADJACENT_PREDECESSORS_296:
         tokens = V / f"horizon296-codec-window-{CODEC_ADJACENT_PREDECESSORS_296[scope][1]}-tokens-v1"
     if scope is CODEC_WINDOW_296:
@@ -2620,6 +2647,8 @@ def launch(kit, roster_ref, scope, *, retry_codec_window=False):
             probe_unit = "foundation-296-128207919-adjacent-launch-token-probe-v1"
         elif scope is ADJACENT_128215124_296:
             probe_unit = "foundation-296-128215124-adjacent-launch-token-probe-v1"
+        elif scope is ADJACENT_128229757_296:
+            probe_unit = "foundation-296-128229757-adjacent-launch-token-probe-v1"
         elif scope is ADJACENT_128221989_296:
             probe_unit = "foundation-296-128221989-adjacent-launch-token-probe-v1"
         elif scope is ADJACENT_128193392_296:
@@ -2784,7 +2813,9 @@ if __name__ == "__main__":
 
     if scope in ADJACENT_GUARD_ROUTES_296:
         sys.path.insert(0, str(CONTROL))
-        if scope is ADJACENT_128221989_296:
+        if scope is ADJACENT_128229757_296:
+            import epoch296_128229757_adjacent_cadence_v2 as adjacent
+        elif scope is ADJACENT_128221989_296:
             import epoch296_128221989_adjacent_cadence as adjacent
         elif scope is ADJACENT_128215124_296:
             import epoch296_128215124_adjacent_cadence as adjacent
