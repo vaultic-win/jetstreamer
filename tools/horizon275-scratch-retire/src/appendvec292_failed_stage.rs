@@ -42,6 +42,12 @@ pub(crate) enum StoppedReference {
         path: &'static str,
         plan_sha256: &'static str,
     },
+    FixturePlan {
+        recipe_sha256: &'static str,
+        direct_sha256: &'static str,
+        path: &'static str,
+        plan_sha256: &'static str,
+    },
     CompletedCopy {
         recipe_sha256: &'static str,
         direct_sha256: &'static str,
@@ -57,6 +63,13 @@ impl StoppedReference {
             Self::GuardPlan {
                 path, plan_sha256, ..
             } => (json!([path]), plan_sha256),
+            Self::FixturePlan { direct_sha256, path, plan_sha256, .. } => {
+                if row["chain"] == json!([]) {
+                    (json!([]), direct_sha256)
+                } else {
+                    (json!([path]), plan_sha256)
+                }
+            }
             Self::CompletedCopy { direct_sha256, restore_path, restore_sha256, .. } => {
                 if row["chain"] == json!([]) {
                     (json!([]), direct_sha256)
@@ -155,7 +168,7 @@ pub(crate) fn no_readers_except_own_mount(
             recipe_sha256,
             path,
             plan_sha256,
-        } = reference
+        } | StoppedReference::FixturePlan { recipe_sha256, path, plan_sha256, .. } = reference
         {
             if lines.contains("LoadState=not-found") {
                 continue;

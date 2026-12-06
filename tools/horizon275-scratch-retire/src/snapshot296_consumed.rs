@@ -155,7 +155,28 @@ const AFTER_128186873: ConsumedBootstrap = ConsumedBootstrap {
         "b85666a0a2f54f848ed85fa86567f6e8",
     ),
     blocks: 6_400,
-    stopped: &[],
+    stopped: &[
+        (
+            "qa-foundation-296-128193392-adjacent-namespace-v1.service",
+            "1807bb3816744e1696aeeff39963fb5d",
+            StoppedReference::FixturePlan {
+                recipe_sha256: "e5266bc1536d93d05bcc5942837c73a72b3395e05bb78f12cad57f13a477dfc0",
+                direct_sha256: "ff95839bb2688a628af95d5b95f3eae1080bb5fedcbe5c8e801a603ba983c19c",
+                path: "/var/lib/jetstreamer/horizon296-128193392-adjacent-namespace-v1/namespace-scope.json",
+                plan_sha256: "7a84f1facf29beb894daf91e7f88aff87d2cce44dbaa810142b0e50382a4e8c3",
+            },
+        ),
+        (
+            "qa-foundation-296-128193392-adjacent-namespace-v2.service",
+            "b0012cc1bdb5486b917d6093b91f9281",
+            StoppedReference::FixturePlan {
+                recipe_sha256: "83df2cc6dafb7634adb4072e046a2a2b80da827ae8c9ad25a323286593945bba",
+                direct_sha256: "39bf2c320d9267b8b189e719659bb9d863629d56a5e1232764443c05afe7a8d5",
+                path: "/var/lib/jetstreamer/horizon296-128193392-adjacent-namespace-v1/namespace-scope.json",
+                plan_sha256: "7a84f1facf29beb894daf91e7f88aff87d2cce44dbaa810142b0e50382a4e8c3",
+            },
+        ),
+    ],
 };
 
 pub(super) fn for_command(command: &str) -> Option<&'static ConsumedBootstrap> {
