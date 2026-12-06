@@ -172,8 +172,16 @@ const EPOCH264_SPLIT_UNIT: &str = "horizon-qualify-264-114058310-split-v1.servic
 const EPOCH264_SPLIT_FIXTURE_UNIT: &str =
     "horizon-qualify-264-114058310-split-fixture-v1.service";
 
+const EPOCH264_RETRY_SPLIT_UNIT: &str = "horizon-qualify-264-114058310-split-v2.service";
+const EPOCH264_RETRY_SPLIT_FIXTURE_UNIT: &str =
+    "horizon-qualify-264-114058310-split-fixture-v2.service";
+
 fn checkpoint264_split(unit: &str) -> bool {
-    matches!(unit, EPOCH264_SPLIT_UNIT | EPOCH264_SPLIT_FIXTURE_UNIT)
+    matches!(
+        unit,
+        EPOCH264_SPLIT_UNIT | EPOCH264_SPLIT_FIXTURE_UNIT
+            | EPOCH264_RETRY_SPLIT_UNIT | EPOCH264_RETRY_SPLIT_FIXTURE_UNIT
+    )
 }
 
 fn adjacent230(unit: &str) -> bool {

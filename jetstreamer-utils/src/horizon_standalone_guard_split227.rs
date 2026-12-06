@@ -32,6 +32,12 @@ const EPOCH264_RECEIPTS: &str =
 #[cfg(feature = "epoch227-split-periodic-guard")]
 const EPOCH264_FIXTURE_RECEIPTS: &str =
     "/var/lib/jetstreamer/horizon264-114058310-split-fixture-v1/guard-receipts";
+#[cfg(feature = "epoch227-split-periodic-guard")]
+const EPOCH264_RETRY_RECEIPTS: &str =
+    "/var/lib/jetstreamer/horizon264-114058310-split-v2/guard-receipts";
+#[cfg(feature = "epoch227-split-periodic-guard")]
+const EPOCH264_RETRY_FIXTURE_RECEIPTS: &str =
+    "/var/lib/jetstreamer/horizon264-114058310-split-fixture-v2/guard-receipts";
 const EPOCH296_RETAINED_SCRATCH_BYTES: u64 = 128 << 30;
 #[cfg(feature = "epoch227-split-periodic-guard")]
 const EPOCH296_RETAINED_HOME_BYTES: u64 = (12 << 30) + (128 << 20);
@@ -213,6 +219,12 @@ impl Scope {
                 "/var/lib/jetstreamer/horizon230-99610874-scratch-retry-startup-fixture-v4/guard-receipts",
             )),
             super::EPOCH264_SPLIT_UNIT => Some((EPOCH264_RECEIPTS, EPOCH264_RECEIPTS)),
+            super::EPOCH264_RETRY_SPLIT_UNIT => {
+                Some((EPOCH264_RETRY_RECEIPTS, EPOCH264_RETRY_RECEIPTS))
+            }
+            super::EPOCH264_RETRY_SPLIT_FIXTURE_UNIT => {
+                Some((EPOCH264_RETRY_FIXTURE_RECEIPTS, EPOCH264_RETRY_FIXTURE_RECEIPTS))
+            }
             super::EPOCH264_SPLIT_FIXTURE_UNIT => {
                 Some((EPOCH264_FIXTURE_RECEIPTS, EPOCH264_FIXTURE_RECEIPTS))
             }
@@ -1188,6 +1200,8 @@ mod tests {
         for (unit, root) in [
             (super::super::EPOCH264_SPLIT_UNIT, "qualification-264-114058310-split-v1"),
             (super::super::EPOCH264_SPLIT_FIXTURE_UNIT, "qualification-264-114058310-split-fixture-v1"),
+            (super::super::EPOCH264_RETRY_SPLIT_UNIT, "qualification-264-114058310-split-v2"),
+            (super::super::EPOCH264_RETRY_SPLIT_FIXTURE_UNIT, "qualification-264-114058310-split-fixture-v2"),
         ] {
             check_natural_split_budget(
                 unit,
