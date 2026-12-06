@@ -931,6 +931,38 @@ pub(super) const EPOCH296_128258593_RETAINED_SPLIT: Hourly = Hourly {
     ..EPOCH296_128237150_ADJACENT
 };
 
+pub(super) const EPOCH264_CHECKPOINT: Hourly = Hourly {
+    state: "/var/lib/jetstreamer/horizon264-114058310-split-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-264-114058310-split-v1",
+    unit: "horizon-qualify-264-114058310-split-v1.service",
+    guard: "horizon-264-114058310-split-protective-v1.service",
+    timer: "horizon-264-114058310-split-protective-v1.timer",
+    node: "/var/lib/jetstreamer/horizon-contiguous-261-264-current-46b4b4a-v1/jetstreamer-node",
+    worker: "/var/lib/jetstreamer/horizon-contiguous-261-264-current-46b4b4a-v1/jetstreamer-historical-worker-v1-7-15",
+    worker_sha: "88581898fb68efa52bbb2415eeb0c229c68d32cd36ee40d124c87761ba2b7486",
+    profile_sha: match option_env!("JETSTREAMER_EPOCH264_114058310_PROFILE_SHA256") { Some(sha) => sha, None => "" },
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH264_114058310_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
+    bootstrap: 114_047_032,
+    first_record: 114_048_000,
+    last: 114_058_310,
+    bootstrap_accounts: "283UdvPS41JrDcCCzGVMz2CXKSAVLBtb3SytGPHjTwRf",
+    bootstrap_block: "ZVUiq1RuyVRsGWGv7VvbyLVyppcXYapsY1m2icarN6A",
+    intermediate: &[],
+    terminal_accounts: "B2XZo1fTjb7XatfQFuaTqnf3PBH8Hvr46cZ1F5m9Tkqv",
+    terminal_block: "28WVRbfkJvFu5ipAeRXArK8vTHA1tfeJ1rojVrMZJeBW",
+    revision: "4892eb4e1ad278d5249b6cda8983f88effb3e98b",
+    exit_schema: "foundation-epoch264-114058310-split-pid1-exit-v1",
+    terminal_schema: "foundation-epoch264-114058310-split-terminal-v1",
+    epoch: 264,
+    kind: "epoch264-private-114058310-split-window",
+    admission_schema: "foundation-epoch264-focused-admission-v1",
+    release_schema: "foundation-epoch264-114058310-split-guard-release-fit-v1",
+    runtime: "solana-v1.7.15",
+    archive: "output/epoch-264-slots-114048000-114058310.jet",
+    custody_field: "bootstrap_custody",
+    cap: (12 << 30) + (128 << 20),
+};
+
 fn bind_adjacent_296_predecessor(scope: &Hourly, profile: &Value) -> Result<()> {
     let (prior_positions, prior_blocks) = if scope.unit == EPOCH296_128237150_ADJACENT.unit {
         (7_768, 7_600)
@@ -1160,7 +1192,7 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
             "retained epoch 296 predecessor checkpoint differs",
         );
     }
-    if [EPOCH230_99587581_ADJACENT.unit, EPOCH230_99595323_ADJACENT.unit, EPOCH230_99603083_ADJACENT.unit, EPOCH230_99610874_ADJACENT.unit, EPOCH230_99610874_TRACE.unit, EPOCH230_99610874_REPAIR.unit, EPOCH230_99610874_COLD_CURSOR_RETRY.unit, EPOCH230_99610874_SCRATCH_RETRY.unit, EPOCH230_99610874_SCRATCH_RETRY_V4.unit, EPOCH296_128245311_RETAINED_SPLIT.unit, EPOCH296_128258593_RETAINED_SPLIT.unit].contains(&scope.unit) {
+    if [EPOCH264_CHECKPOINT.unit, EPOCH230_99587581_ADJACENT.unit, EPOCH230_99595323_ADJACENT.unit, EPOCH230_99603083_ADJACENT.unit, EPOCH230_99610874_ADJACENT.unit, EPOCH230_99610874_TRACE.unit, EPOCH230_99610874_REPAIR.unit, EPOCH230_99610874_COLD_CURSOR_RETRY.unit, EPOCH230_99610874_SCRATCH_RETRY.unit, EPOCH230_99610874_SCRATCH_RETRY_V4.unit, EPOCH296_128245311_RETAINED_SPLIT.unit, EPOCH296_128258593_RETAINED_SPLIT.unit].contains(&scope.unit) {
         let startup_ref: Reference = serde_json::from_value(release["startup_release"].clone())?;
         let startup = startup_ref.read()?;
         let startup_sample_ref: Reference = serde_json::from_value(startup["source_sample"].clone())?;
@@ -1186,7 +1218,9 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
                 && startup_sample["epoch227_startup"]["main_pid"] == row["main_pid"]
                 && plan["filesystem"] == "/home/ubuntu"
                 && plan["epoch227_split_storage"]["maximum_scratch_used_bytes"] ==
-                    if scope.unit == EPOCH296_128258593_RETAINED_SPLIT.unit {
+                    if scope.unit == EPOCH264_CHECKPOINT.unit {
+                        (96_u64 << 30) - (64 << 20)
+                    } else if scope.unit == EPOCH296_128258593_RETAINED_SPLIT.unit {
                         (192_u64 << 30) - (64 << 20)
                     } else if scope.unit == EPOCH296_128245311_RETAINED_SPLIT.unit {
                         (128_u64 << 30) - (64 << 20)
