@@ -675,9 +675,33 @@ pub(super) const EPOCH296_128207919_ADJACENT: Hourly = Hourly {
     cap: 104 << 30,
     ..EPOCH296_128186873_HELD
 };
+pub(super) const EPOCH296_128215124_ADJACENT: Hourly = Hourly {
+    state: "/var/lib/jetstreamer/horizon296-codec-window-128215124-adjacent-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-296-codec-window-128215124-adjacent-v1",
+    unit: "horizon-qualify-296-codec-window-128215124-adjacent-v1.service",
+    guard: "horizon-296-codec-window-128215124-adjacent-protective-v1.service",
+    timer: "horizon-296-codec-window-128215124-adjacent-protective-v1.timer",
+    profile_sha: "018bf1d0e1b3ec1d099fd4d83cc9661a0975651192db4c3e85950ceb0bf44439",
+    preflight_sha: "64e5d08826937f1e6ec668210659e3ac4466827edd1a7790aea853092788e535",
+    bootstrap: EPOCH296_128207919_ADJACENT.last,
+    first_record: 128_207_920,
+    last: 128_215_124,
+    bootstrap_accounts: EPOCH296_128207919_ADJACENT.terminal_accounts,
+    bootstrap_block: EPOCH296_128207919_ADJACENT.terminal_block,
+    intermediate: &[],
+    terminal_accounts: "4SkK7pkjro9gLHfWNZisA9Fj1YmZbov9782ybZ7GjntG",
+    terminal_block: "9QAiQi7uiKAYqooGeeqNm8eJdoWJgkQg7WGUx2vv2vns",
+    exit_schema: "foundation-epoch296-128215124-adjacent-pid1-exit-v1",
+    terminal_schema: "foundation-epoch296-128215124-adjacent-terminal-v1",
+    archive: "work/output/epoch-296-slots-128207920-128215124.jet",
+    cap: 94 << 30,
+    ..EPOCH296_128186873_HELD
+};
 
 fn bind_adjacent_296_predecessor(scope: &Hourly, profile: &Value) -> Result<()> {
-    let (prior_positions, prior_blocks) = if scope.unit == EPOCH296_128207919_ADJACENT.unit {
+    let (prior_positions, prior_blocks) = if scope.unit == EPOCH296_128215124_ADJACENT.unit {
+        (7_976, 7_800)
+    } else if scope.unit == EPOCH296_128207919_ADJACENT.unit {
         (6_551, 6_400)
     } else if scope.unit == EPOCH296_128199943_ADJACENT.unit {
         (6_519, 6_400)
@@ -694,7 +718,7 @@ fn bind_adjacent_296_predecessor(scope: &Hourly, profile: &Value) -> Result<()> 
     ensure!(
         inputs["first_slot"] == scope.first_record && inputs["last_slot"] == scope.last
             && inputs["expected_positions"] == scope.last - scope.first_record + 1
-            && inputs["expected_poH_blocks"] == if scope.unit == EPOCH296_128207919_ADJACENT.unit { 7_800 } else { 6_400 }
+            && inputs["expected_poH_blocks"] == if scope.unit == EPOCH296_128215124_ADJACENT.unit { 7_000 } else if scope.unit == EPOCH296_128207919_ADJACENT.unit { 7_800 } else { 6_400 }
             && inputs["terminal_blockhash"] == scope.terminal_block
             && inputs["bootstrap_custody"] == profile["bootstrap_custody"]
             && inputs["predecessor_full_poh"] == profile["predecessor_verification"]
@@ -770,6 +794,8 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
         Path::new("/var/lib/jetstreamer/horizon296-codec-window-128193392-adjacent-tokens-v1").to_path_buf()
     } else if scope.unit == EPOCH296_128207919_ADJACENT.unit {
         Path::new("/var/lib/jetstreamer/horizon296-codec-window-128207919-adjacent-tokens-v1").to_path_buf()
+    } else if scope.unit == EPOCH296_128215124_ADJACENT.unit {
+        Path::new("/var/lib/jetstreamer/horizon296-codec-window-128215124-adjacent-tokens-v1").to_path_buf()
     } else if scope.unit == EPOCH296_128199943_ADJACENT.unit {
         Path::new("/var/lib/jetstreamer/horizon296-codec-window-128199943-adjacent-tokens-v1").to_path_buf()
     } else {
@@ -862,7 +888,7 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
     );
     if scope.unit == EPOCH296_128186873_HELD.unit {
         bind_held_296_preparation(&profile)?;
-    } else if [EPOCH296_128193392_ADJACENT.unit, EPOCH296_128199943_ADJACENT.unit, EPOCH296_128207919_ADJACENT.unit].contains(&scope.unit) {
+    } else if [EPOCH296_128193392_ADJACENT.unit, EPOCH296_128199943_ADJACENT.unit, EPOCH296_128207919_ADJACENT.unit, EPOCH296_128215124_ADJACENT.unit].contains(&scope.unit) {
         bind_adjacent_296_predecessor(scope, &profile)?;
     }
     if [EPOCH230_99587581_ADJACENT.unit, EPOCH230_99595323_ADJACENT.unit, EPOCH230_99603083_ADJACENT.unit, EPOCH230_99610874_ADJACENT.unit].contains(&scope.unit) {
@@ -1708,6 +1734,7 @@ mod tests {
             &EPOCH296_128193392_ADJACENT,
             &EPOCH296_128199943_ADJACENT,
             &EPOCH296_128207919_ADJACENT,
+            &EPOCH296_128215124_ADJACENT,
         ] {
             check_extent(scope);
         }

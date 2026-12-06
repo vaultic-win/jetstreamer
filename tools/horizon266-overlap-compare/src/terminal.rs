@@ -936,6 +936,9 @@ pub(super) fn monitor_hourly296_128199943_adjacent_terminal(launch_sha: &str) ->
 pub(super) fn monitor_hourly296_128207919_adjacent_terminal(launch_sha: &str) -> Result<Value> {
     hourly::monitor(&hourly::EPOCH296_128207919_ADJACENT, launch_sha)
 }
+pub(super) fn monitor_hourly296_128215124_adjacent_terminal(launch_sha: &str) -> Result<Value> {
+    hourly::monitor(&hourly::EPOCH296_128215124_ADJACENT, launch_sha)
+}
 
 pub(crate) fn monitor_hourly230_99571829_terminal(launch_sha: &str) -> Result<Value> {
     hourly::monitor(&hourly::EPOCH230_99571829, launch_sha)
