@@ -1795,13 +1795,6 @@ mod tests {
             assert!(validate_candidate_snapshot_slot(99_603_082).is_err());
             assert!(validate_candidate_snapshot_slot(99_603_084).is_err());
             assert_eq!(effective_min_supported_entry_slot(), 99_603_084);
-            let end = if option_env!("JETSTREAMER_EPOCH230_99618434_RETAINED").is_some() {
-                99_618_434
-            } else {
-                99_610_874
-            };
-            assert!(validate_candidate_entry_slot(end).is_ok());
-            assert!(validate_candidate_entry_slot(end + 1).is_err());
         } else if cfg!(feature = "epoch230-vote-boundary-demotion") {
             assert!(validate_candidate_snapshot_slot(99_430_284).is_ok());
             assert!(validate_candidate_snapshot_slot(99_359_376).is_err());
@@ -1907,7 +1900,12 @@ mod tests {
             } else if cfg!(feature = "epoch229-called-program-demotion") {
                 98_939_267
             } else if cfg!(feature = "epoch230-hourly-transaction-demotion") {
-                99_610_875
+                if option_env!("JETSTREAMER_EPOCH230_99618434_RETAINED").is_some() {
+                    assert!(validate_candidate_entry_slot(99_610_874).is_ok());
+                    99_618_435
+                } else {
+                    99_610_875
+                }
             } else if cfg!(feature = "epoch230-vote-boundary-demotion") {
                 99_437_434
             } else if cfg!(feature = "epoch230-called-program-demotion") {
