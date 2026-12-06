@@ -357,6 +357,13 @@ pub(super) static FIRST_HOURLY: &[FirstHourly] = &[
         monitor_command: "monitor-hourly230-99610874-adjacent-terminal", custody_field: "bootstrap_custody",
     },
     FirstHourly {
+        replay: &TRACE_99610874_230, all_cpus: "6,11,56-63", exclusive: "6,11,56-63,70,75,120-127",
+        guard_cpu: 6, terminal_cpu: 11, terminal_cores: "11,75", first_recorded: 99_603_084,
+        terminal_unit: "epoch230-trace-99610874-terminal-v1.service",
+        roster_schema: "foundation-epoch230-99610874-trace-split-replay-roster-binding-v1",
+        monitor_command: "monitor-hourly230-99610874-trace-terminal", custody_field: "bootstrap_custody",
+    },
+    FirstHourly {
         replay: &HELD_128186873_296, all_cpus: "18-27", exclusive: "18-27,82-91",
         guard_cpu: 26, terminal_cpu: 27, terminal_cores: "27,91", first_recorded: 128_164_854,
         terminal_unit: "epoch296-codec-window-128186873-held-terminal-v1.service",
@@ -1003,6 +1010,26 @@ pub(super) const ADJACENT_99610874_230: Focused = Focused {
     preflight_schema: "foundation-epoch230-99610874-adjacent-exact-namespace-preflight-v1",
     preflight_sha: match option_env!("JETSTREAMER_EPOCH230_99610874_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
     profile_sha: match option_env!("JETSTREAMER_EPOCH230_99610874_PROFILE_SHA256") { Some(sha) => sha, None => "" },
+};
+pub(super) const TRACE_99610874_230_FLAG: &str = "--adjacent230-99610874-trace-split-quote";
+pub(super) const TRACE_99610874_230_GUARD: &str =
+    "/var/lib/jetstreamer/horizon230-99610874-trace-guard-build-v1/output/guard";
+pub(super) const TRACE_99610874_230: Focused = Focused {
+    epoch: 230,
+    unit: "horizon-qualify-230-adjacent-99610874-trace-split-v1.service",
+    guard: "horizon-230-trace-99610874-protective-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-230-adjacent-99610874-trace-split-v1",
+    state: "/var/lib/jetstreamer/horizon230-99610874-trace-runtime-v1",
+    kind: "epoch230-private-adjacent-99610874-trace-split-window",
+    first: 99_603_084,
+    last: 99_610_874,
+    cpus: "56-63",
+    scratch_cap: 3 << 30,
+    receipt_disk: 128 << 20,
+    producer_memory: 144 << 30,
+    preflight_schema: "foundation-epoch230-99610874-trace-exact-namespace-preflight-v1",
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH230_99610874_TRACE_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
+    profile_sha: match option_env!("JETSTREAMER_EPOCH230_99610874_TRACE_PROFILE_SHA256") { Some(sha) => sha, None => "" },
 };
 
 pub(super) fn following_99532078_230_source() -> Result<Bound> {
@@ -1975,6 +2002,7 @@ pub(super) const SCOPES: &[&Focused] = &[
     &ADJACENT_99595323_230,
     &ADJACENT_99603083_230,
     &ADJACENT_99610874_230,
+    &TRACE_99610874_230,
     &V1627_230,
     &ADJACENT_230,
     &NEXT_V1627_230,
@@ -4377,7 +4405,7 @@ impl Focused {
     }
 
     pub(super) fn control_memory(&self) -> u64 {
-        if [RETAINED_99579782_230.unit, RETAINED_99579782_RETRY_230.unit, ADJACENT_99587581_230.unit, ADJACENT_99595323_230.unit, ADJACENT_99603083_230.unit, ADJACENT_99610874_230.unit, HELD_128186873_296.unit, ADJACENT_128193392_296.unit, ADJACENT_128199943_296.unit, ADJACENT_128207919_296.unit, ADJACENT_128215124_296.unit].contains(&self.unit) {
+        if [RETAINED_99579782_230.unit, RETAINED_99579782_RETRY_230.unit, ADJACENT_99587581_230.unit, ADJACENT_99595323_230.unit, ADJACENT_99603083_230.unit, ADJACENT_99610874_230.unit, TRACE_99610874_230.unit, HELD_128186873_296.unit, ADJACENT_128193392_296.unit, ADJACENT_128199943_296.unit, ADJACENT_128207919_296.unit, ADJACENT_128215124_296.unit].contains(&self.unit) {
             return 2 << 30;
         }
         if self.unit == RETAINED_99571829_230.unit {
@@ -5359,6 +5387,8 @@ impl Focused {
             (96_u64 << 30, ADJACENT_99603083_230_GUARD)
         } else if self.unit == ADJACENT_99610874_230.unit {
             (96_u64 << 30, ADJACENT_99610874_230_GUARD)
+        } else if self.unit == TRACE_99610874_230.unit {
+            (96_u64 << 30, TRACE_99610874_230_GUARD)
         } else if self.unit == ADJACENT_99595323_230.unit {
             (96_u64 << 30, ADJACENT_99595323_230_GUARD)
         } else {
@@ -5366,6 +5396,12 @@ impl Focused {
         };
         for name in ["node", "worker", "guard", "runner", "issuer"] {
             binding(&profile[name])?.artifact()?;
+        }
+        if self.unit == TRACE_99610874_230.unit {
+            ensure!(
+                profile["environment"]["JETSTREAMER_HISTORICAL_TRACE"] == "1",
+                "epoch 230 trace must enable the historical trace environment",
+            );
         }
         let namespace = binding(&receipt["namespace_report"])?.sealed()?;
         let fixture = binding(&profile["startup_fixture"])?.sealed()?;
@@ -5429,7 +5465,7 @@ impl Focused {
         let receipt = reference.sealed()?;
         let profile_ref = self.profile();
         let profile = profile_ref.sealed()?;
-        if [ADJACENT_99587581_230.unit, ADJACENT_99595323_230.unit, ADJACENT_99603083_230.unit, ADJACENT_99610874_230.unit].contains(&self.unit) {
+        if [ADJACENT_99587581_230.unit, ADJACENT_99595323_230.unit, ADJACENT_99603083_230.unit, ADJACENT_99610874_230.unit, TRACE_99610874_230.unit].contains(&self.unit) {
             self.adjacent230_preflight(&receipt, &profile)?;
             return Ok(reference);
         }
@@ -6094,7 +6130,7 @@ impl Focused {
                 && quote["capacity"]["candidate_total_memory_bytes"]
                     == self.producer_memory + self.control_memory() + (1 << 30)
                 && quote["capacity"]["guard_floor_bytes"] == floor
-                && body["filesystem"] == if [ADJACENT_99587581_230.unit, ADJACENT_99595323_230.unit, ADJACENT_99603083_230.unit, ADJACENT_99610874_230.unit].contains(&self.unit) { "/home/ubuntu" } else { "/" }
+                && body["filesystem"] == if [ADJACENT_99587581_230.unit, ADJACENT_99595323_230.unit, ADJACENT_99603083_230.unit, ADJACENT_99610874_230.unit, TRACE_99610874_230.unit].contains(&self.unit) { "/home/ubuntu" } else { "/" }
                 && body["worker_root"] == self.root
                 && body["unit"] == self.unit
                 && body["invocation_id"] == invocation
@@ -6102,7 +6138,7 @@ impl Focused {
                 && sample["plan"] == json!(plan.path)
                 && sample["plan_sha256"] == plan.sha256
                 && sample["guard_sha256"] == profile["guard"]["sha256"]
-                && owner["AllowedCPUs"] == if [ADJACENT_99587581_230.unit, ADJACENT_99595323_230.unit, ADJACENT_99603083_230.unit, ADJACENT_99610874_230.unit].contains(&self.unit) {
+                && owner["AllowedCPUs"] == if [ADJACENT_99587581_230.unit, ADJACENT_99595323_230.unit, ADJACENT_99603083_230.unit, ADJACENT_99610874_230.unit, TRACE_99610874_230.unit].contains(&self.unit) {
                     json!(self.cpus)
                 } else {
                     profile["properties"]["AllowedCPUs"].clone()
@@ -6140,7 +6176,7 @@ impl Focused {
                     && token["publication_authorized"] == false
                     && released["schema"] == if [HELD_128186873_296.unit, ADJACENT_128193392_296.unit, ADJACENT_128199943_296.unit, ADJACENT_128207919_296.unit, ADJACENT_128215124_296.unit].contains(&self.unit) {
                         "foundation-epoch296-codec-window-guard-release-fit-v1".to_owned()
-                    } else if [ADJACENT_99587581_230.unit, ADJACENT_99595323_230.unit, ADJACENT_99603083_230.unit, ADJACENT_99610874_230.unit].contains(&self.unit) {
+                    } else if [ADJACENT_99587581_230.unit, ADJACENT_99595323_230.unit, ADJACENT_99603083_230.unit, ADJACENT_99610874_230.unit, TRACE_99610874_230.unit].contains(&self.unit) {
                         format!("foundation-epoch230-{}-split-guard-release-fit-v1", self.last)
                     } else {
                         format!("foundation-epoch{}-hourly-guard-release-fit-v1", self.epoch)
@@ -6152,7 +6188,7 @@ impl Focused {
                 "first-hourly replay hourly command, guard release or replay bounds changed"
             );
         }
-        if [ADJACENT_99587581_230.unit, ADJACENT_99595323_230.unit, ADJACENT_99603083_230.unit, ADJACENT_99610874_230.unit].contains(&self.unit) {
+        if [ADJACENT_99587581_230.unit, ADJACENT_99595323_230.unit, ADJACENT_99603083_230.unit, ADJACENT_99610874_230.unit, TRACE_99610874_230.unit].contains(&self.unit) {
             Self::verify_live_readonly_inputs(&profile, pid)?;
             let scratch = format!("{}/scratch", self.root);
             let mountinfo = fs::read_to_string(format!("/proc/{pid}/mountinfo"))?;

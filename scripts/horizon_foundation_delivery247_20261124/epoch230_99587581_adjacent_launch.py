@@ -23,26 +23,27 @@ CHECKPOINTS = {
 
 def launch(checkpoint="99587581"):
     assert os.geteuid() == 0 and __debug__
+    trace = checkpoint == "99610874-trace"
+    if trace:
+        checkpoint = "99610874"
     first_slot, producer_gib, scratch_gib, expected_profile = CHECKPOINTS[checkpoint]
-    STATE = BASE / f"horizon230-{checkpoint}-adjacent-runtime-v1"
-    RELEASE = BASE / f"horizon230-{checkpoint}-adjacent-fleet-v1/acceptance.json"
-    UNIT = f"horizon-qualify-230-adjacent-{checkpoint}-split-v1.service"
-    GUARD = f"horizon-230-adjacent-{checkpoint}-protective-v1"
-    WATCHER = f"epoch230-adjacent-{checkpoint}-terminal-v1.service"
-    ROOT = Path(f"/home/ubuntu/.jetstreamer-private/qualification-230-adjacent-{checkpoint}-split-v1")
+    mode = "trace" if trace else "adjacent"
+    suffix = "trace-split-v1" if trace else "split-v1"
+    schema_suffix = "-trace" if trace else ""
+    home_gib = 3 if trace else 8
+    STATE = BASE / f"horizon230-{checkpoint}-{mode}-runtime-v1"
+    RELEASE = BASE / f"horizon230-{checkpoint}-{mode}-fleet-v1/acceptance.json"
+    UNIT = f"horizon-qualify-230-adjacent-{checkpoint}-{suffix}.service"
+    GUARD = f"horizon-230-{mode}-{checkpoint}-protective-v1"
+    WATCHER = f"epoch230-{mode}-{checkpoint}-terminal-v1.service"
+    ROOT = Path(f"/home/ubuntu/.jetstreamer-private/qualification-230-adjacent-{checkpoint}-{suffix}")
     os.umask(0o077)
     ops = runpy.run_path(str(HELPER))
     ref, bound, props, run, seal, cpus = (ops[key] for key in ("ref","bound","props","run","seal","cpus"))
     assert ref(HELPER)["sha256"] == "31ac82e5f96ad654a896247001e468921e248a45a7a30e171794613e169b5f0b"
-    assert ref(FIXTURE)["sha256"] == "5bc5d019a95111586176191cc445cf43e527d57cd22b51a0a2b3a6f509999724"
-    spec = importlib.util.spec_from_file_location("split_launch", FIXTURE)
-    split = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(split)
-    split.STATE, split.GUARD, split.UNIT, split.ROOT = STATE, GUARD, UNIT, ROOT
-    split.SCRATCH = scratch_gib << 30
     release_ref = ref(RELEASE)
     release = bound(release_ref)
-    assert release["schema"] == f"foundation-epoch230-{checkpoint}-fleet-release-v1"
+    assert release["schema"] == f"foundation-epoch230-{checkpoint}{schema_suffix}-fleet-release-v1"
     assert release["launcher230"] == ref(Path(__file__)) and release["publication_authorized"] is False
     proof = bound(release["qualification"])
     assert proof["same_cutoff_equivalent"] and proof["admission_issued"] is False
@@ -64,20 +65,33 @@ def launch(checkpoint="99587581"):
     assert profile["scratch_tmpfs_noswap_bytes"] == scratch_gib << 30
     assert profile["terminal_unit"] == WATCHER and profile["guard_unit"] == GUARD + ".service"
     assert profile["final_namespace_qualified"] and profile["publication_authorized"] is False
+    fixture_path = FIXTURE
+    fixture_ref = {"path": str(FIXTURE), "sha256": "5bc5d019a95111586176191cc445cf43e527d57cd22b51a0a2b3a6f509999724"}
+    if trace:
+        assert profile["environment"]["JETSTREAMER_HISTORICAL_TRACE"] == "1"
+        fixture_ref = bound(profile["fixture_fit"])["fixture_assets"]["fixture_support.py"]
+        fixture_path = BASE / "horizon230-99610874-trace-fixture-tools-v1/fixture_support.py"
+    assert ref(fixture_path) == fixture_ref
+    spec = importlib.util.spec_from_file_location("split_launch", fixture_path)
+    split = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(split)
+    split.STATE, split.GUARD, split.UNIT, split.ROOT = STATE, GUARD, UNIT, ROOT
+    split.SCRATCH = scratch_gib << 30
+    split.HOME = home_gib << 30
     issuer = split.load_issuer(profile)
     cadence = ops["CADENCE"]
     binding_command = props(cadence,"ExecStart")["ExecStart"]
     assert release["binding"]["path"] + " run" in binding_command
     directory = BASE / f"horizon262-foundation-roster-230-{checkpoint}-launch-{time.time_ns()}"
-    roster_ref = json.loads(run(release["roster"]["path"],str(directory),f"--adjacent230-{checkpoint}-split-quote",timeout=75))
+    roster_ref = json.loads(run(release["roster"]["path"],str(directory),f"--adjacent230-{checkpoint}{schema_suffix}-split-quote",timeout=75))
     assert roster_ref == ref(directory / "roster.json")
     roster = bound(roster_ref)
     cap = roster["capacity"]
     scope = roster["focused_230_quote"]
-    assert roster["schema"] == f"foundation-epoch230-{checkpoint}-split-replay-roster-binding-v1"
+    assert roster["schema"] == f"foundation-epoch230-{checkpoint}{schema_suffix}-split-replay-roster-binding-v1"
     assert scope["preflight"] == preflight and set(scope["exclusive_online_cpus"]) == PHYSICAL
     assert cap["candidate_total_memory_bytes"] == (producer_gib + 3) << 30
-    assert cap["candidate_disk_bytes"] == (8 << 30) + (128 << 20)
+    assert cap["candidate_disk_bytes"] == (home_gib << 30) + (128 << 20)
     assert cap["protected_226_suffix_state"] == "verified-closed" and cap["fits"]
     with (CONTROL / "cycle.lock").open("rb") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -101,6 +115,8 @@ def launch(checkpoint="99587581"):
             "--state=running,activating","--no-legend","--plain","--no-pager").splitlines()
             if line.startswith(("horizon-","epoch","foundation-","qa-","archive-","jetstreamer-","gent-foundation"))}
         aux={
+            "epoch231-99919374-retained-repair-terminal-v1.service": (
+                BASE/"horizon231-99919374-retained-repair-runtime-v1/terminal-watcher.json","watcher","9",2<<30),
             "qa-227-checkpoint-98193743-controller-v1.service": (
                 BASE/"horizon227-checkpoint-98193743-production-v1/controller-launch.json","owner","8",512<<20),
             "epoch266-window-115107409-retained-terminal-v1.service":(
@@ -228,7 +244,7 @@ def launch(checkpoint="99587581"):
                            "load_state":manager["LoadState"],"result":manager["Result"]}
             registration=seal(STATE/"cadence-registration.json",{
                 "schema":"jetstreamer-historical-performance-launch-receipt-v1",
-                "kind":f"epoch230-private-adjacent-{checkpoint}-split-window","epoch":230,"unit":UNIT,
+                "kind":f"epoch230-private-adjacent-{checkpoint}{schema_suffix}-split-window","epoch":230,"unit":UNIT,
                 "invocation_id":iid,"main_pid":pid,"run_root":str(ROOT),"node_path":profile["node"]["path"],
                 "worker":profile["worker"],"bootstrap_custody":profile["bootstrap_custody"],
                 "profile":profile_ref,"admission":admission,"guard_plan":guard,"active_guard":sample,
@@ -242,7 +258,7 @@ def launch(checkpoint="99587581"):
                 "--property=ProtectSystem=strict","--property=ProtectHome=read-only",
                 "--property=PrivateNetwork=yes","--property=NoNewPrivileges=yes",
                 f"--property=ReadWritePaths={STATE}","--",collector["path"],
-                f"monitor-hourly230-{checkpoint}-adjacent-terminal",registration["sha256"])
+                f"monitor-hourly230-{checkpoint}-{mode}-terminal",registration["sha256"])
             watcher=props(WATCHER,"ActiveState,AllowedCPUs,InvocationID,MainPID,MemoryMax,MemorySwapMax")
             assert watcher["ActiveState"]=="active" and watcher["AllowedCPUs"]=="11"
             assert watcher["MemoryMax"]==str(2<<30) and watcher["MemorySwapMax"]=="0" and int(watcher["MainPID"])>0

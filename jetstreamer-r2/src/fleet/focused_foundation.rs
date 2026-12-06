@@ -52,6 +52,8 @@ const ADJACENT_99603083_230_UNIT: &str = "horizon-qualify-230-adjacent-99603083-
 const ADJACENT_99603083_230_STATE: &str = "horizon230-99603083-adjacent-runtime-v1";
 const ADJACENT_99610874_230_UNIT: &str = "horizon-qualify-230-adjacent-99610874-split-v1.service";
 const ADJACENT_99610874_230_STATE: &str = "horizon230-99610874-adjacent-runtime-v1";
+const TRACE_99610874_230_UNIT: &str = "horizon-qualify-230-adjacent-99610874-trace-split-v1.service";
+const TRACE_99610874_230_STATE: &str = "horizon230-99610874-trace-runtime-v1";
 const HELD_128186873_296_UNIT: &str = "horizon-qualify-296-codec-window-128186873-held-v1.service";
 const HELD_128186873_296_STATE: &str = "horizon296-codec-window-128186873-held-v1";
 const ADJACENT_128193392_296_UNIT: &str = "horizon-qualify-296-codec-window-128193392-adjacent-v1.service";
@@ -289,6 +291,15 @@ const FIRST_HOURLY: &[FirstHourly] = &[
         first: 99_603_084, recorded: 99_603_084, last: 99_610_874, cap: 8 << 30,
         guard_cpu: 6, terminal_cpu: 11, custody_field: "bootstrap_custody",
         roster_schema: "foundation-epoch230-99610874-split-replay-roster-binding-v1",
+    },
+    FirstHourly {
+        unit: TRACE_99610874_230_UNIT, epoch: 230, state: TRACE_99610874_230_STATE,
+        root: "/home/ubuntu/.jetstreamer-private/qualification-230-adjacent-99610874-trace-split-v1",
+        profile_sha: match option_env!("JETSTREAMER_EPOCH230_99610874_TRACE_PROFILE_SHA256") { Some(sha) => sha, None => "" },
+        preflight_sha: match option_env!("JETSTREAMER_EPOCH230_99610874_TRACE_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
+        first: 99_603_084, recorded: 99_603_084, last: 99_610_874, cap: 3 << 30,
+        guard_cpu: 6, terminal_cpu: 11, custody_field: "bootstrap_custody",
+        roster_schema: "foundation-epoch230-99610874-trace-split-replay-roster-binding-v1",
     },
     FirstHourly {
         unit: HELD_128186873_296_UNIT, epoch: 296, state: HELD_128186873_296_STATE,
@@ -1304,6 +1315,13 @@ const SCOPES: &[Scope] = &[
     },
     Scope {
         epoch: 230,
+        unit: TRACE_99610874_230_UNIT,
+        attempt: "trace-230-99610874-split-v1",
+        state: TRACE_99610874_230_STATE,
+        kind: "epoch230-private-adjacent-99610874-trace-split-window",
+    },
+    Scope {
+        epoch: 230,
         unit: HOURLY_230_99579782_RETRY_UNIT,
         attempt: "retained-230-99579782-retry-v1",
         state: HOURLY_230_99579782_RETRY_STATE,
@@ -1805,10 +1823,10 @@ pub(super) fn launch_matches(claim: &DiagnosticClaim, launch: &Value) -> Option<
 
 pub(super) fn first_hourly_guard_matches(unit: &str, plan: &Value) -> Option<bool> {
     first_hourly(unit).map(|scope| {
-        let storage = if matches!(scope.unit, ADJACENT_99587581_230_UNIT | ADJACENT_99595323_230_UNIT | ADJACENT_99603083_230_UNIT | ADJACENT_99610874_230_UNIT) {
+        let storage = if matches!(scope.unit, ADJACENT_99587581_230_UNIT | ADJACENT_99595323_230_UNIT | ADJACENT_99603083_230_UNIT | ADJACENT_99610874_230_UNIT | TRACE_99610874_230_UNIT) {
             plan["filesystem"] == "/home/ubuntu"
                 && plan["epoch227_split_storage"]["maximum_scratch_used_bytes"]
-                    == if matches!(scope.unit, ADJACENT_99595323_230_UNIT | ADJACENT_99603083_230_UNIT | ADJACENT_99610874_230_UNIT) {
+                    == if matches!(scope.unit, ADJACENT_99595323_230_UNIT | ADJACENT_99603083_230_UNIT | ADJACENT_99610874_230_UNIT | TRACE_99610874_230_UNIT) {
                         (96_u64 << 30) - (64 << 20)
                     } else {
                         137_371_844_608_u64
@@ -1845,7 +1863,7 @@ fn evidence(registration: &Value, key: &str) -> Result<Value> {
             }
     });
     let split_runner_plan = registration["unit"].as_str().and_then(first_hourly).is_some_and(|scope| {
-        matches!(scope.unit, ADJACENT_99587581_230_UNIT | ADJACENT_99595323_230_UNIT | ADJACENT_99603083_230_UNIT | ADJACENT_99610874_230_UNIT)
+        matches!(scope.unit, ADJACENT_99587581_230_UNIT | ADJACENT_99595323_230_UNIT | ADJACENT_99603083_230_UNIT | ADJACENT_99610874_230_UNIT | TRACE_99610874_230_UNIT)
             && key == "runner_plan"
             && bound.path == Path::new("/var/lib/jetstreamer").join(scope.state).join("runner-plan.json")
             && meta.mode() & 0o777 == 0o444
@@ -1918,7 +1936,7 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
         let release = evidence(launch, "guard_release_fit")?;
         let roster = evidence(&admission, "roster")?;
         let token = evidence(launch, "launch_token")?;
-        let split = matches!(scope.unit, ADJACENT_99587581_230_UNIT | ADJACENT_99595323_230_UNIT | ADJACENT_99603083_230_UNIT | ADJACENT_99610874_230_UNIT);
+        let split = matches!(scope.unit, ADJACENT_99587581_230_UNIT | ADJACENT_99595323_230_UNIT | ADJACENT_99603083_230_UNIT | ADJACENT_99610874_230_UNIT | TRACE_99610874_230_UNIT);
         let profile_matches = if split {
             let startup = evidence(&release, "startup_release")?;
             check_split_runner_plan(scope, launch, &profile, &admission)?;
@@ -1970,14 +1988,14 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
                 && roster["capacity"]["fits"] == true
                 && roster["capacity"]["candidate_disk_bytes"]
                     == scope.cap + match scope.unit {
-                        ADJACENT_99587581_230_UNIT | ADJACENT_99595323_230_UNIT | ADJACENT_99603083_230_UNIT | ADJACENT_99610874_230_UNIT => 128 << 20,
+                        ADJACENT_99587581_230_UNIT | ADJACENT_99595323_230_UNIT | ADJACENT_99603083_230_UNIT | ADJACENT_99610874_230_UNIT | TRACE_99610874_230_UNIT => 128 << 20,
                         HELD_128186873_296_UNIT | ADJACENT_128193392_296_UNIT | ADJACENT_128199943_296_UNIT | ADJACENT_128207919_296_UNIT | ADJACENT_128215124_296_UNIT => 64 << 20,
                         _ => 256 << 20,
                     }
                 && roster["capacity"]["candidate_total_memory_bytes"]
                     == match scope.unit {
                         ADJACENT_99587581_230_UNIT => 195_u64 << 30,
-                        ADJACENT_99595323_230_UNIT | ADJACENT_99603083_230_UNIT | ADJACENT_99610874_230_UNIT => 147_u64 << 30,
+                        ADJACENT_99595323_230_UNIT | ADJACENT_99603083_230_UNIT | ADJACENT_99610874_230_UNIT | TRACE_99610874_230_UNIT => 147_u64 << 30,
                         HELD_128186873_296_UNIT | ADJACENT_128193392_296_UNIT | ADJACENT_128199943_296_UNIT | ADJACENT_128207919_296_UNIT | ADJACENT_128215124_296_UNIT => 176_429_203_456,
                         HOURLY_230_99571829_UNIT => (145_u64 << 30) + (256 << 20),
                         HOURLY_230_99579782_UNIT | HOURLY_230_99579782_RETRY_UNIT => 147_u64 << 30,
@@ -2322,7 +2340,7 @@ pub(super) fn check_live(claim: &DiagnosticClaim, current: &Value) -> Result<()>
             .collect::<Result<Vec<_>>>()?
             .join(" ")
     };
-    let command = if matches!(claim.unit.as_str(), ADJACENT_99587581_230_UNIT | ADJACENT_99595323_230_UNIT | ADJACENT_99603083_230_UNIT | ADJACENT_99610874_230_UNIT) {
+    let command = if matches!(claim.unit.as_str(), ADJACENT_99587581_230_UNIT | ADJACENT_99595323_230_UNIT | ADJACENT_99603083_230_UNIT | ADJACENT_99610874_230_UNIT | TRACE_99610874_230_UNIT) {
         let mut expected = Vec::new();
         for arg in profile["argv"].as_array().context("epoch 230 split replay arguments")? {
             expected.extend_from_slice(arg.as_str().context("epoch 230 split replay argument")?.as_bytes());
