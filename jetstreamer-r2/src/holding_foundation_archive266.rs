@@ -122,7 +122,7 @@ struct Plan {
 }
 
 pub(super) fn command(action: &str) -> bool {
-    matches!(action, CHECK | PARK) || (!WINDOW_115063169 && retire::command(action))
+    matches!(action, CHECK | PARK) || retire::command(action)
 }
 
 fn preparation() -> Bound {
@@ -323,8 +323,8 @@ fn park_floors(admission: &Bound, before: &Stamp) -> Result<(u64, u64)> {
 }
 
 pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> {
-    if !WINDOW_115063169 && retire::command(action) {
-        return retire::run(action, value).await;
+    if retire::command(action) {
+        return retire::run(action, value, spec).await;
     }
     let plan: Plan = serde_json::from_value(value)?;
     ensure!(plan.schema == PLAN_SCHEMA, "foreign epoch 266 custody plan");
