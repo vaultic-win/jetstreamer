@@ -23,14 +23,13 @@ CHECKPOINTS = {
 
 def launch(checkpoint="99587581"):
     assert os.geteuid() == 0 and __debug__
-    trace = checkpoint == "99610874-trace"
-    if trace:
-        checkpoint = "99610874"
+    mode = "adjacent"
+    if checkpoint in {"99610874-trace", "99610874-repair"}:
+        checkpoint, mode = checkpoint.split("-")
     first_slot, producer_gib, scratch_gib, expected_profile = CHECKPOINTS[checkpoint]
-    mode = "trace" if trace else "adjacent"
-    suffix = "trace-split-v1" if trace else "split-v1"
-    schema_suffix = "-trace" if trace else ""
-    home_gib = 3 if trace else 8
+    schema_suffix = "" if mode == "adjacent" else f"-{mode}"
+    suffix = f"{mode}-split-v1" if schema_suffix else "split-v1"
+    home_gib = 3 if schema_suffix else 8
     STATE = BASE / f"horizon230-{checkpoint}-{mode}-runtime-v1"
     RELEASE = BASE / f"horizon230-{checkpoint}-{mode}-fleet-v1/acceptance.json"
     UNIT = f"horizon-qualify-230-adjacent-{checkpoint}-{suffix}.service"
@@ -67,10 +66,16 @@ def launch(checkpoint="99587581"):
     assert profile["final_namespace_qualified"] and profile["publication_authorized"] is False
     fixture_path = FIXTURE
     fixture_ref = {"path": str(FIXTURE), "sha256": "5bc5d019a95111586176191cc445cf43e527d57cd22b51a0a2b3a6f509999724"}
-    if trace:
+    if mode == "trace":
         assert profile["environment"]["JETSTREAMER_HISTORICAL_TRACE"] == "1"
+    if mode == "repair":
+        parent = bound(profile["parent_acceptance"])
+        assert parent["producer_drained"] and parent["build_result"] == "success"
+        assert profile["node"] == parent["node"] and profile["worker"] == parent["worker"]
+        assert len(profile["readonly_bindings"]) == 5
+    if schema_suffix:
         fixture_ref = bound(profile["fixture_fit"])["fixture_assets"]["fixture_support.py"]
-        fixture_path = BASE / "horizon230-99610874-trace-fixture-tools-v1/fixture_support.py"
+        fixture_path = BASE / f"horizon230-99610874-{mode}-fixture-tools-v1/fixture_support.py"
     assert ref(fixture_path) == fixture_ref
     spec = importlib.util.spec_from_file_location("split_launch", fixture_path)
     split = importlib.util.module_from_spec(spec)

@@ -603,6 +603,9 @@ fn main() -> Result<()> {
         [command, digest] if command == "monitor-hourly230-99610874-trace-terminal" => {
             terminal::monitor_hourly230_99610874_trace_terminal(digest)?
         }
+        [command, digest] if command == "monitor-hourly230-99610874-repair-terminal" => {
+            terminal::monitor_hourly230_99610874_repair_terminal(digest)?
+        }
         [command, digest] if command == "monitor-hourly224-96813270-terminal" => {
             terminal::monitor_hourly224_96813270_terminal(digest)?
         }
