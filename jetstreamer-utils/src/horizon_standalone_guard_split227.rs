@@ -22,6 +22,14 @@ const EPOCH229_SCRATCH96_FIXTURE_UNIT: &str =
 #[cfg(feature = "epoch227-split-periodic-guard")]
 const EPOCH229_SCRATCH96_TRIP_BYTES: u64 = 94 << 30;
 const EPOCH227_CHECKPOINT_SCRATCH_BYTES: u64 = 112 << 30;
+const EPOCH230_ADJACENT_SCRATCH_BYTES: u64 = 128 << 30;
+#[cfg(feature = "epoch227-split-periodic-guard")]
+const EPOCH230_ADJACENT_HOME_BYTES: u64 = 8 << 30;
+#[cfg(feature = "epoch227-split-periodic-guard")]
+const EPOCH230_ADJACENT_SCRATCH_LIMIT: u64 = EPOCH230_ADJACENT_SCRATCH_BYTES - (64 << 20);
+#[cfg(feature = "epoch227-split-periodic-guard")]
+const EPOCH230_ADJACENT_RECEIPTS: &str =
+    "/var/lib/jetstreamer/horizon230-99587581-adjacent-runtime-v1/guard-receipts";
 #[cfg(feature = "epoch227-split-periodic-guard")]
 const EPOCH229_HOME_BYTES: u64 = 4 << 30;
 #[cfg(feature = "epoch227-split-periodic-guard")]
@@ -108,8 +116,14 @@ impl Scope {
         super::checkpoint227(&self.unit)
     }
 
+    fn adjacent230(&self) -> bool {
+        self.unit == super::EPOCH230_ADJACENT_UNIT
+    }
+
     fn scratch_bytes(&self) -> u64 {
-        if self.checkpoint227() {
+        if self.adjacent230() {
+            EPOCH230_ADJACENT_SCRATCH_BYTES
+        } else if self.checkpoint227() {
             EPOCH227_CHECKPOINT_SCRATCH_BYTES
         } else if self.compact229() && !self.scratch96_229() {
             EPOCH229_SCRATCH_BYTES
@@ -119,7 +133,9 @@ impl Scope {
     }
 
     fn root(&self) -> Result<PathBuf> {
-        let (unit_prefix, root_prefix) = if self.checkpoint227() {
+        let (unit_prefix, root_prefix) = if self.adjacent230() {
+            ("horizon-qualify-230-adjacent-", "qualification-230-adjacent-")
+        } else if self.checkpoint227() {
             (
                 "horizon-qualify-227-v1625-checkpoint-",
                 "qualification-227-v1625-",
@@ -576,7 +592,16 @@ impl Binding {
         if let Some(startup) = &self.startup {
             startup.deadline()?;
         }
-        let home_cap = if matches!(
+        if self.scope.adjacent230() {
+            ensure!(
+                plan.receipt_directory == Path::new(EPOCH230_ADJACENT_RECEIPTS)
+                    && self.maximum_scratch_used_bytes == EPOCH230_ADJACENT_SCRATCH_LIMIT,
+                "epoch 230 adjacent guard receipt path or scratch ceiling changed"
+            );
+        }
+        let home_cap = if self.scope.adjacent230() {
+            Some(EPOCH230_ADJACENT_HOME_BYTES)
+        } else if matches!(
             self.scope.unit.as_str(),
             super::EPOCH227_98148166_UNIT | super::EPOCH227_98155903_UNIT | super::EPOCH227_98163407_UNIT
         ) {
@@ -689,7 +714,10 @@ impl Binding {
             super::persist(&closed, &expected)?;
             return Ok(None);
         }
-        let expected_reason = if self.scope.compact229() || self.scope.checkpoint227() {
+        let expected_reason = if self.scope.compact229()
+            || self.scope.checkpoint227()
+            || self.scope.adjacent230()
+        {
             None
         } else {
             Some("zero-workers-before-target")
@@ -941,7 +969,7 @@ mod tests {
             "schema":"jetstreamer-horizon-standalone-guard-plan-v1","unit":s.unit,
             "invocation_id":s.invocation_id,"filesystem":HOME,"minimum_free_bytes":1,
             "worker_root":root,"maximum_worker_vmas":3_500_000,"maximum_root_physical_bytes":home,
-            "receipt_directory":"/var/lib/jetstreamer/epoch229-compact-fixture",
+            "receipt_directory":if s.adjacent230() { EPOCH230_ADJACENT_RECEIPTS } else { "/var/lib/jetstreamer/epoch229-compact-fixture" },
             "epoch227_split_storage":{
                 "scope":s,"home_run_root":{"device":s.home_output.device,"inode":456,"birth":[1,2]},
                 "maximum_scratch_used_bytes":trip,
@@ -959,6 +987,16 @@ mod tests {
                 let mut changed = body.clone();
                 changed["epoch227_split_storage"]["maximum_scratch_used_bytes"] = json!(wrong);
                 assert!(validate(changed).is_err());
+            }
+        }
+        if s.adjacent230() {
+            for (pointer, wrong) in [
+                ("/receipt_directory", json!("/var/lib/jetstreamer/other-guard")),
+                ("/epoch227_split_storage/maximum_scratch_used_bytes", json!(trip + 1)),
+            ] {
+                let mut changed = body.clone();
+                *changed.pointer_mut(pointer).unwrap() = wrong;
+                assert!(validate(changed).is_err(), "{pointer}");
             }
         }
         for (pointer, changed) in [
@@ -1155,6 +1193,18 @@ mod tests {
             EPOCH227_CHECKPOINT_SCRATCH_BYTES,
             EPOCH227_CHECKPOINT_SCRATCH_BYTES - (64 << 20),
             EPOCH227_CHECKPOINT_HOME_BYTES,
+        );
+    }
+
+    #[cfg(feature = "epoch227-split-periodic-guard")]
+    #[test]
+    fn epoch230_adjacent_checkpoint_uses_the_exact_split_budget() {
+        check_natural_split_budget(
+            super::super::EPOCH230_ADJACENT_UNIT,
+            "qualification-230-adjacent-99587581-split-v1",
+            EPOCH230_ADJACENT_SCRATCH_BYTES,
+            EPOCH230_ADJACENT_SCRATCH_LIMIT,
+            EPOCH230_ADJACENT_HOME_BYTES,
         );
     }
 

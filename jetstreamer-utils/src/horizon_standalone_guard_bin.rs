@@ -137,6 +137,7 @@ const EPOCH227_98178132_UNIT: &str = "horizon-qualify-227-v1625-checkpoint-98178
 const EPOCH227_98186081_UNIT: &str = "horizon-qualify-227-v1625-checkpoint-98186081-v1.service";
 #[cfg(feature = "epoch227-split-layout-check")]
 const EPOCH227_98193743_UNIT: &str = "horizon-qualify-227-v1625-checkpoint-98193743-v1.service";
+const EPOCH230_ADJACENT_UNIT: &str = "horizon-qualify-230-adjacent-99587581-split-v1.service";
 
 #[cfg(feature = "epoch227-split-layout-check")]
 fn checkpoint227(unit: &str) -> bool {
@@ -165,7 +166,10 @@ fn periodic227(unit: &str) -> bool {
 
 #[cfg(feature = "epoch227-split-periodic-guard")]
 fn periodic_split(unit: &str) -> bool {
-    periodic227(unit) || checkpoint227(unit) || unit.starts_with(EPOCH229_COMPACT_PREFIX)
+    periodic227(unit)
+        || checkpoint227(unit)
+        || unit.starts_with(EPOCH229_COMPACT_PREFIX)
+        || unit == EPOCH230_ADJACENT_UNIT
 }
 
 fn canary_scope(unit: &str) -> Result<(&'static str, u64)> {
@@ -741,6 +745,9 @@ fn handoff_pin_matches(pin: &Value, plan_sha: &str, invocation: &str, handoff: &
 }
 
 fn supported_unit(plan: &Plan) -> bool {
+    if plan.unit == EPOCH230_ADJACENT_UNIT {
+        return cfg!(feature = "epoch227-split-periodic-guard");
+    }
     let ram_scope = match plan.unit.as_str() {
         "horizon-perf-epoch229-slot-hash@v325.service" => Some((
             "/home/ubuntu/.jetstreamer-private/epoch229-trace-tmpfs-v325",
