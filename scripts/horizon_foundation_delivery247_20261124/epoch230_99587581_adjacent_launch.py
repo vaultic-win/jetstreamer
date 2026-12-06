@@ -5,24 +5,29 @@ import json
 import os
 from pathlib import Path
 import runpy
+import sys
 import time
 
 BASE = Path("/var/lib/jetstreamer")
-STATE = BASE / "horizon230-99587581-adjacent-runtime-v1"
 CONTROL = BASE / "horizon-seven-publication-controller-v222"
-RELEASE = BASE / "horizon230-99587581-adjacent-fleet-v1/acceptance.json"
 HELPER = BASE / "horizon224-231-retained-overlap-actors-v1/overlap-v16.py"
 FIXTURE = BASE / "horizon230-99587581-adjacent-fixture-tools-v1/fixture_support.py"
-UNIT = "horizon-qualify-230-adjacent-99587581-split-v1.service"
-GUARD = "horizon-230-adjacent-99587581-protective-v1"
-WATCHER = "epoch230-adjacent-99587581-terminal-v1.service"
-ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-230-adjacent-99587581-split-v1")
 PHYSICAL = {6, 11, 70, 75, *range(56, 64), *range(120, 128)}
-PROFILE_SHA = "3a0daa518ed9282d0e00498ef86531eada089ea522708641b571eac9d9cbfb26"
+CHECKPOINTS = {
+    "99587581": (99_579_783, 192, 128, "3a0daa518ed9282d0e00498ef86531eada089ea522708641b571eac9d9cbfb26"),
+    "99595323": (99_587_582, 144, 96, None),
+}
 
 
-def launch():
+def launch(checkpoint="99587581"):
     assert os.geteuid() == 0 and __debug__
+    first_slot, producer_gib, scratch_gib, expected_profile = CHECKPOINTS[checkpoint]
+    STATE = BASE / f"horizon230-{checkpoint}-adjacent-runtime-v1"
+    RELEASE = BASE / f"horizon230-{checkpoint}-adjacent-fleet-v1/acceptance.json"
+    UNIT = f"horizon-qualify-230-adjacent-{checkpoint}-split-v1.service"
+    GUARD = f"horizon-230-adjacent-{checkpoint}-protective-v1"
+    WATCHER = f"epoch230-adjacent-{checkpoint}-terminal-v1.service"
+    ROOT = Path(f"/home/ubuntu/.jetstreamer-private/qualification-230-adjacent-{checkpoint}-split-v1")
     os.umask(0o077)
     ops = runpy.run_path(str(HELPER))
     ref, bound, props, run, seal, cpus = (ops[key] for key in ("ref","bound","props","run","seal","cpus"))
@@ -31,10 +36,11 @@ def launch():
     spec = importlib.util.spec_from_file_location("split_launch", FIXTURE)
     split = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(split)
-    split.STATE, split.GUARD = STATE, GUARD
+    split.STATE, split.GUARD, split.UNIT, split.ROOT = STATE, GUARD, UNIT, ROOT
+    split.SCRATCH = scratch_gib << 30
     release_ref = ref(RELEASE)
     release = bound(release_ref)
-    assert release["schema"] == "foundation-epoch230-99587581-fleet-release-v1"
+    assert release["schema"] == f"foundation-epoch230-{checkpoint}-fleet-release-v1"
     assert release["launcher230"] == ref(Path(__file__)) and release["publication_authorized"] is False
     proof = bound(release["qualification"])
     assert proof["same_cutoff_equivalent"] and proof["admission_issued"] is False
@@ -42,7 +48,9 @@ def launch():
         assert proof[key] == release[key] == ref(release[key]["path"])
     profile_ref = ref(STATE / "profile.json")
     preflight = ref(STATE / "preflight.json")
-    assert profile_ref == release["profile"] and profile_ref["sha256"] == PROFILE_SHA
+    assert profile_ref == release["profile"]
+    if expected_profile is not None:
+        assert profile_ref["sha256"] == expected_profile
     assert proof["profile"] == ref(proof["profile"]["path"])
     assert proof["profile"]["sha256"] == profile_ref["sha256"]
     assert preflight == release["preflight"]
@@ -50,21 +58,23 @@ def launch():
     for key in ("node","worker","guard","runner","issuer","checkpoint_names"):
         assert ref(profile[key]["path"]) == profile[key]
     assert profile["unit"] == UNIT and profile["run_root"] == str(ROOT)
+    assert profile["producer_memory_bytes"] == producer_gib << 30
+    assert profile["scratch_tmpfs_noswap_bytes"] == scratch_gib << 30
     assert profile["terminal_unit"] == WATCHER and profile["guard_unit"] == GUARD + ".service"
     assert profile["final_namespace_qualified"] and profile["publication_authorized"] is False
     issuer = split.load_issuer(profile)
     cadence = ops["CADENCE"]
     binding_command = props(cadence,"ExecStart")["ExecStart"]
     assert release["binding"]["path"] + " run" in binding_command
-    directory = BASE / f"horizon262-foundation-roster-230-99587581-launch-{time.time_ns()}"
-    roster_ref = json.loads(run(release["roster"]["path"],str(directory),"--adjacent230-99587581-split-quote",timeout=75))
+    directory = BASE / f"horizon262-foundation-roster-230-{checkpoint}-launch-{time.time_ns()}"
+    roster_ref = json.loads(run(release["roster"]["path"],str(directory),f"--adjacent230-{checkpoint}-split-quote",timeout=75))
     assert roster_ref == ref(directory / "roster.json")
     roster = bound(roster_ref)
     cap = roster["capacity"]
     scope = roster["focused_230_quote"]
-    assert roster["schema"] == "foundation-epoch230-99587581-split-replay-roster-binding-v1"
+    assert roster["schema"] == f"foundation-epoch230-{checkpoint}-split-replay-roster-binding-v1"
     assert scope["preflight"] == preflight and set(scope["exclusive_online_cpus"]) == PHYSICAL
-    assert cap["candidate_total_memory_bytes"] == 195 << 30
+    assert cap["candidate_total_memory_bytes"] == (producer_gib + 3) << 30
     assert cap["candidate_disk_bytes"] == (8 << 30) + (128 << 20)
     assert cap["protected_226_suffix_state"] == "verified-closed" and cap["fits"]
     with (CONTROL / "cycle.lock").open("rb") as lock:
@@ -132,7 +142,7 @@ def launch():
         admission=seal(STATE/"admission.json",{
             "schema":"foundation-epoch230-focused-admission-v1","epoch":230,"admitted":True,
             "profile":profile_ref,"preflight":preflight,"bootstrap_custody":profile["bootstrap_custody"],
-            "first_slot":99_579_783,"first_recorded_slot":99_579_783,"last_slot":99_587_581,
+            "first_slot":first_slot,"first_recorded_slot":first_slot,"last_slot":int(checkpoint),
             "minimum_free_bytes":floor,"roster":roster_ref,"fit":fit,"publication_authorized":False})
         for name, mode in (("startup",0o755),("guard-receipts",0o700),("tokens",0o700)):
             path=STATE/name
@@ -149,13 +159,13 @@ def launch():
             assert path.is_relative_to(ROOT) and path.name==Path(row["path"]).name
             path.touch(mode=0o444,exist_ok=False)
         plan=split.document(STATE/"runner-plan.json",{
-            "schema":"foundation-epoch230-adjacent-99587581-startup-v1","unit":UNIT,"run_root":str(ROOT),
+            "schema":f"foundation-epoch230-adjacent-{checkpoint}-startup-v1","unit":UNIT,"run_root":str(ROOT),
             "startup_seconds":90,"argv":profile["argv"],"node_sha256":profile["node"]["sha256"],
             "minimum_free_bytes":floor,"guard_plan_path":str(STATE/"guard-plan.json"),
             "guard_sha256":profile["guard"]["sha256"],"release_root":str(STATE/"startup"),
         },0o444)
         settings=[item for item in split.startup_settings(profile) if item!="--property=AllowedCPUs=56"]
-        settings.extend("--property="+item for item in ("AllowedCPUs=56-63","CPUAffinity=56-63","MemoryMax=192G",
+        settings.extend("--property="+item for item in ("AllowedCPUs=56-63","CPUAffinity=56-63",f"MemoryMax={producer_gib}G",
             "RuntimeMaxSec=21600","TasksMax=512","Restart=no","KillMode=control-group","OOMPolicy=kill",
             "TimeoutStopSec=60","LimitCORE=0","PrivateTmp=yes","ProtectControlGroups=yes",
             "CapabilityBoundingSet=",f"ReadOnlyPaths={ROOT}/ledger/compact-indexes"))
@@ -199,7 +209,7 @@ def launch():
                 "unit":UNIT,"invocation_id":iid,"guard_plan":guard,"admission":admission,
                 "guard_timer_invocation":startup["timer"]["InvocationID"],"publication_authorized":False})
             released=seal(STATE/"guard-release-fit.json",{
-                "schema":"foundation-epoch230-99587581-split-guard-release-fit-v1",
+                "schema":f"foundation-epoch230-{checkpoint}-split-guard-release-fit-v1",
                 "invocation_id":iid,"roster":roster_ref,"guard_plan":guard,"fit":fit,
                 "startup_release":start_ref,"publication_authorized":False})
             active=split.wait(lambda:split.worker_sample(iid,guard,issuer,profile),65,
@@ -216,7 +226,7 @@ def launch():
                            "load_state":manager["LoadState"],"result":manager["Result"]}
             registration=seal(STATE/"cadence-registration.json",{
                 "schema":"jetstreamer-historical-performance-launch-receipt-v1",
-                "kind":"epoch230-private-adjacent-99587581-split-window","epoch":230,"unit":UNIT,
+                "kind":f"epoch230-private-adjacent-{checkpoint}-split-window","epoch":230,"unit":UNIT,
                 "invocation_id":iid,"main_pid":pid,"run_root":str(ROOT),"node_path":profile["node"]["path"],
                 "worker":profile["worker"],"bootstrap_custody":profile["bootstrap_custody"],
                 "profile":profile_ref,"admission":admission,"guard_plan":guard,"active_guard":sample,
@@ -230,7 +240,7 @@ def launch():
                 "--property=ProtectSystem=strict","--property=ProtectHome=read-only",
                 "--property=PrivateNetwork=yes","--property=NoNewPrivileges=yes",
                 f"--property=ReadWritePaths={STATE}","--",collector["path"],
-                "monitor-hourly230-99587581-adjacent-terminal",registration["sha256"])
+                f"monitor-hourly230-{checkpoint}-adjacent-terminal",registration["sha256"])
             watcher=props(WATCHER,"ActiveState,AllowedCPUs,InvocationID,MainPID,MemoryMax,MemorySwapMax")
             assert watcher["ActiveState"]=="active" and watcher["AllowedCPUs"]=="11"
             assert watcher["MemoryMax"]==str(2<<30) and watcher["MemorySwapMax"]=="0" and int(watcher["MainPID"])>0
@@ -250,4 +260,5 @@ def launch():
 
 
 if __name__ == "__main__":
-    launch()
+    assert len(sys.argv) in (1, 2)
+    launch(*sys.argv[1:])
