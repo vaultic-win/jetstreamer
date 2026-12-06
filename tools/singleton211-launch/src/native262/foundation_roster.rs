@@ -66,6 +66,7 @@ mod vote_boundary;
 mod capitalization271;
 mod extraction271;
 mod poh230;
+mod overlap227;
 mod overlap229;
 mod overlap231;
 mod window266_next;
@@ -2943,6 +2944,10 @@ fn measure(
         .contains(overlap229::UNIT)
         .then(|| overlap229::active(n))
         .transpose()?;
+    let active_overlap_227 = before
+        .contains(overlap227::UNIT)
+        .then(|| overlap227::active(n))
+        .transpose()?;
     let extraction_271 = extraction271::active(n, before.contains(extraction271::UNIT))?;
     let auxiliary = [
         (extraction271::UNIT, extraction_271.as_ref().map(|(owner, _)| owner)),
@@ -2958,6 +2963,7 @@ fn measure(
         (holding288::stream::UNIT, active_stream_288.as_ref()),
         (assembly226::VERIFY_UNIT, active_verifier_226.as_ref()),
         (verify_227_unit, active_verifier_227.as_ref()),
+        (overlap227::UNIT, active_overlap_227.as_ref()),
         (overlap229::UNIT, active_overlap_229.as_ref()),
         (overlap_231_unit, active_overlap_231.as_ref()),
         (restore266::UNIT, active_restore_266.as_ref()),
@@ -3984,6 +3990,11 @@ fn measure(
         replay296::verify_cpu_group(overlap229::CPUS, &cores)?;
         ensure!(exclusive.is_disjoint(&cores), "epoch {epoch} overlaps epoch 229 comparison physical cores");
     }
+    if active_overlap_227.is_some() {
+        let cores = units::parse_cpu_list(overlap227::EXCLUSIVE)?;
+        replay296::verify_cpu_group(overlap227::CPUS, &cores)?;
+        ensure!(exclusive.is_disjoint(&cores), "epoch {epoch} overlaps epoch 227 comparison physical cores");
+    }
     if active_restore_266.is_some() {
         ensure!(exclusive.is_disjoint(&units::parse_cpu_list("32-39,96-103")?),
             "epoch {epoch} overlaps the epoch 266 checkpoint's physical cores");
@@ -4517,6 +4528,7 @@ fn measure(
     )?;
     let verification_226_disk = active_verifier_226.as_ref().map_or(0, |_| assembly226::RECEIPTS);
     let verification_227_disk = active_verifier_227.as_ref().map_or(0, |_| verify_227_disk);
+    let overlap_227_disk = active_overlap_227.as_ref().map_or(0, |_| overlap227::DISK);
     let verification_229_disk = active_overlap_229.as_ref().map_or(0, |_| overlap229::DISK);
     let verification_231_disk = active_overlap_231.as_ref().map_or(0, |_| overlap231::DISK);
     let restore_266_disk = active_restore_266.as_ref().map_or(0, |_| restore266::RECEIPT_DISK);
@@ -4563,7 +4575,7 @@ fn measure(
         )?,
         capacity::add(capacity::add(growth, pending_suffix_disk)?, capacity::add(
             capacity::add(capacity::add(holding_226_disk, holding_271_disk)?, capacity::add(extraction_271_disk, holding_271_tail_disk)?)?,
-            capacity::add(capacity::add(holding_288_disk, capacity::add(verification_226_disk, verification_227_disk)?)?,
+            capacity::add(capacity::add(holding_288_disk, capacity::add(capacity::add(verification_226_disk, verification_227_disk)?, overlap_227_disk)?)?,
                 capacity::add(holding_227_disk, capacity::add(holding_260_disk, holding_266_disk)?)?)?,
         )?)?,
     )?;
@@ -5018,6 +5030,10 @@ fn measure(
     }
     if let Some(overlap) = active_overlap_229 {
         evidence["active_verification_229_launch"] = json!(overlap.launch);
+    }
+    if let Some(overlap) = active_overlap_227 {
+        evidence["active_overlap_227_launch"] = json!(overlap.launch);
+        evidence["capacity"]["active_overlap_227_receipt_bytes"] = json!(overlap_227_disk);
     }
     if let Some(replay) = live_replays.get(&227) {
         evidence["active_diagnostic_227_registration"] = json!(replay.reference);
@@ -5989,6 +6005,7 @@ pub fn run() -> Result<()> {
         Some(flag) if flag.to_str().and_then(holding227::by_flag).is_some() => None,
         Some(flag) if flag == holding266::FLAG || flag == holding271_tail::FLAG => None,
         Some(flag) if flag.to_str().and_then(checkpoint227::by_flag).is_some() => None,
+        Some(flag) if matches!(flag.to_str(), Some(overlap227::CHECK | overlap227::DISPATCH | overlap227::FINISH)) => None,
         Some(flag) if flag == CENSUS_FLAG || flag == overlap229::DISPATCH || flag == overlap229::FINISH || flag == overlap231::FLAG || flag == overlap231::FOLLOWING_FLAG || flag == overlap231::THROUGH_FLAG || flag == overlap231::WINDOW_99841973_FLAG || flag == verification227::DISPATCH || retained_verification.is_some() || flag == verification227::PENDING => None,
         Some(flag)
             if matches!(
@@ -6200,12 +6217,16 @@ pub fn run() -> Result<()> {
         counter: 0,
         deadline: Some(capacity::add(mono()?, if qualify_restore263 { 90_000_000 } else { 60_000_000 })?),
     };
-    if command.as_deref().is_some_and(|flag| flag == overlap229::DISPATCH || flag == overlap229::FINISH) {
-        let result = if command.as_deref().is_some_and(|flag| flag == overlap229::DISPATCH) {
-            overlap229::dispatch(&mut native)
-        } else {
-            overlap229::finish(&mut native)
-        };
+    let compare: Option<fn(&mut Native) -> Result<Bound>> = match command.as_deref().and_then(|flag| flag.to_str()) {
+        Some(overlap227::CHECK) => Some(overlap227::check),
+        Some(overlap227::DISPATCH) => Some(overlap227::dispatch),
+        Some(overlap227::FINISH) => Some(overlap227::finish),
+        Some(overlap229::DISPATCH) => Some(overlap229::dispatch),
+        Some(overlap229::FINISH) => Some(overlap229::finish),
+        _ => None,
+    };
+    if let Some(compare) = compare {
+        let result = compare(&mut native);
         match result {
             Ok(receipt) => println!("{}", serde_json::to_string(&receipt)?),
             Err(error) => {
