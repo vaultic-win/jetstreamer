@@ -509,6 +509,7 @@ fn main() -> Result<()> {
     if matches!(
         args.get(1).map(String::as_str),
         Some("--check-bootstrap-296" | "--retire-bootstrap-296"
+            | "--check-bootstrap-296-128129775" | "--retire-bootstrap-296-128129775"
             | "--check-bootstrap-296-128157157" | "--retire-bootstrap-296-128157157"
             | "--check-bootstrap-260" | "--retire-bootstrap-260"
             | "--check-held-bootstrap-260" | "--retire-held-bootstrap-260"
@@ -575,8 +576,9 @@ fn main() -> Result<()> {
             return snapshot230_window::run(window, args[1].starts_with("--retire-"),
                 &args[2], Path::new(&args[3]), &args[4]);
         }
-        if args[1].ends_with("-296-128157157") {
+        if let Some(window) = snapshot296_consumed::for_command(&args[1]) {
             return snapshot296_consumed::run(
+                window,
                 args[1].starts_with("--retire-"),
                 &args[2],
                 Path::new(&args[3]),

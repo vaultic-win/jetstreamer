@@ -5,29 +5,124 @@ use super::{
     *,
 };
 
-const STATE: &str = "/var/lib/jetstreamer/horizon296-128157157-bootstrap-retirement-v1";
-const WINDOW: &str = "/var/lib/jetstreamer/horizon296-codec-window-128164853-v1";
-const CACHE: &str =
-    "/home/ubuntu/.jetstreamer-private/epoch296-after-128157157-source.xxWAqSsU/bootstrap-intake";
-const NAME: &str = "snapshot-128157157-GqYXkPe1DMx5UZC8YzvqNjC1vEHAW8eUBvfdHqHrHwQp.tar.zst";
-const SIZE: u64 = 21_614_181_825;
-const GENERATION: u64 = 1_649_156_945_303_993;
-const SHA: &str = "8190a91cf07782eb184a2eef169c74a4c96b46206a9ef869ca3f947261fa6c15";
-const RESTORE_SHA: &str = "0b97af84ef9a424a5506681e0ed1dea8a0c3895ca4148e77283c6b741dda827a";
-const PROFILE_SHA: &str = "6cbf2da008309c4c2a9ebc653e560a7bb5253ae54fa31e5706c8ce166e85d6b8";
-const TERMINAL_SHA: &str = "36ed51b5d5decc08ceb4a986846a456dfbce8a5d45e26c218ec4e60a25bb0448";
-const POH_SHA: &str = "0dee110dfcd01be84ea3518ecaa07b4c25027f2097cf75f4507206d5f96ea2bf";
-const PRODUCER: &str = "horizon-qualify-296-codec-window-128164853-v1.service";
-const GUARD: &str = "horizon-296-codec-window-128164853-protective-v1.service";
-const TIMER: &str = "horizon-296-codec-window-128164853-protective-v1.timer";
-const WATCHER: &str = "epoch296-codec-128164853-terminal-v1.service";
-const VERIFIER: &str = "qa-foundation-296-128164853-private-verification-v1.service";
+pub(super) struct ConsumedBootstrap {
+    slot: u64,
+    terminal_slot: u64,
+    state: &'static str,
+    window: &'static str,
+    cache: &'static str,
+    name: &'static str,
+    size: u64,
+    generation: u64,
+    sha: &'static str,
+    crc32c: &'static str,
+    md5: &'static str,
+    etag: &'static str,
+    restore_sha: &'static str,
+    profile_sha: &'static str,
+    terminal_sha: &'static str,
+    poh_sha: &'static str,
+    archive_sha: &'static str,
+    producer: (&'static str, &'static str),
+    guard: &'static str,
+    timer: &'static str,
+    watcher: (&'static str, &'static str),
+    verifier: (&'static str, &'static str),
+    blocks: u64,
+    stopped: &'static [(&'static str, &'static str, StoppedReference)],
+}
+
+const AFTER_128129775: ConsumedBootstrap = ConsumedBootstrap {
+    slot: 128_129_775,
+    terminal_slot: 128_136_138,
+    state: "/var/lib/jetstreamer/horizon296-128129775-bootstrap-retirement-v1",
+    window: "/var/lib/jetstreamer/horizon296-codec-window-128136138-v1",
+    cache: "/home/ubuntu/.jetstreamer-private/epoch296-post128129775-source.ryksffw7/intake",
+    name: "snapshot-128129775-Ff8qG3qArq7kFKR5J21bgNr96BdJ9svvcMyFRSvWNRsd.tar.zst",
+    size: 21_503_264_537,
+    generation: 1_649_156_925_347_977,
+    sha: "02bc567047588b36939a76c43a7752f098b2817e9978c9c38ffde02bec4d7e0b",
+    crc32c: "Yw/dbA==",
+    md5: "M0hcapkfLbvQ/JObFYH9ww==",
+    etag: "CImx26Xk/PYCEAE=",
+    restore_sha: "632e22eb84125e6380eb7447220e091114b2fee6cce0aa3b147502335e01d992",
+    profile_sha: "ff04dfe4d31627b04b3c1559a123fc919fe255cddd7be9d4a3d42fc1795829fb",
+    terminal_sha: "46ceaff6ceeaf1d5c53e91da8b0b7b9c26beb3c15e41d64078e5e55fa05d97c5",
+    poh_sha: "78668657ad7387733d1e3f1b8939c97fcd5f832be962d2f37d985bee201a0b8a",
+    archive_sha: "2619fd3063acaa43bc9895fb8f9e466b883065078f0ce246292a2b7ed595c4d3",
+    producer: (
+        "horizon-qualify-296-codec-window-128136138-v1.service",
+        "7add686068344ad095b4aa0a8db54b5a",
+    ),
+    guard: "horizon-296-codec-window-128136138-protective-v1.service",
+    timer: "horizon-296-codec-window-128136138-protective-v1.timer",
+    watcher: (
+        "epoch296-codec-128136138-terminal-v1.service",
+        "4218628ee3b342c382ee6073a1d07ac4",
+    ),
+    verifier: (
+        "qa-foundation-296-128136138-private-verification-v1.service",
+        "bc085ffa6b124d269fbd88e001ffdeac",
+    ),
+    blocks: 6_200,
+    stopped: &[],
+};
+
+const AFTER_128157157: ConsumedBootstrap = ConsumedBootstrap {
+    slot: 128_157_157,
+    terminal_slot: 128_164_853,
+    state: "/var/lib/jetstreamer/horizon296-128157157-bootstrap-retirement-v1",
+    window: "/var/lib/jetstreamer/horizon296-codec-window-128164853-v1",
+    cache: "/home/ubuntu/.jetstreamer-private/epoch296-after-128157157-source.xxWAqSsU/bootstrap-intake",
+    name: "snapshot-128157157-GqYXkPe1DMx5UZC8YzvqNjC1vEHAW8eUBvfdHqHrHwQp.tar.zst",
+    size: 21_614_181_825,
+    generation: 1_649_156_945_303_993,
+    sha: "8190a91cf07782eb184a2eef169c74a4c96b46206a9ef869ca3f947261fa6c15",
+    crc32c: "OmVrxw==",
+    md5: "1Mzi6NtvGrDsF5fISvdPNw==",
+    etag: "CLmzna/k/PYCEAE=",
+    restore_sha: "0b97af84ef9a424a5506681e0ed1dea8a0c3895ca4148e77283c6b741dda827a",
+    profile_sha: "6cbf2da008309c4c2a9ebc653e560a7bb5253ae54fa31e5706c8ce166e85d6b8",
+    terminal_sha: "36ed51b5d5decc08ceb4a986846a456dfbce8a5d45e26c218ec4e60a25bb0448",
+    poh_sha: "0dee110dfcd01be84ea3518ecaa07b4c25027f2097cf75f4507206d5f96ea2bf",
+    archive_sha: "2c6c5d558193414a2a2c61082a5bd47c7a45be8dd8e415389df92eca0b7d2fbb",
+    producer: (
+        "horizon-qualify-296-codec-window-128164853-v1.service",
+        "4d301ce9c5ad4dd080ab95d845231121",
+    ),
+    guard: "horizon-296-codec-window-128164853-protective-v1.service",
+    timer: "horizon-296-codec-window-128164853-protective-v1.timer",
+    watcher: (
+        "epoch296-codec-128164853-terminal-v1.service",
+        "620dbcb66380475699d6f853b9d6a7d1",
+    ),
+    verifier: (
+        "qa-foundation-296-128164853-private-verification-v1.service",
+        "bd7dce91d95c43b1865bb89eb8757958",
+    ),
+    blocks: 7_500,
+    stopped: &[(
+        "qa-foundation-296-128164853-namespace-v1.service",
+        "22cdc746185241d0b24ba8d5435bb6bd",
+        StoppedReference::Direct(
+            "4acab2416c81c22179907ee017cc179bf26eb441a29fc890d0a2a974d78b50de",
+        ),
+    )],
+};
+
+pub(super) fn for_command(command: &str) -> Option<&'static ConsumedBootstrap> {
+    match command {
+        "--check-bootstrap-296-128129775" | "--retire-bootstrap-296-128129775" => {
+            Some(&AFTER_128129775)
+        }
+        "--check-bootstrap-296-128157157" | "--retire-bootstrap-296-128157157" => {
+            Some(&AFTER_128157157)
+        }
+        _ => None,
+    }
+}
+
 const SUCCESS: &str = "7ad2d189f7e94e70a38c781354912448";
-const STOPPED_FIXTURE: [(&str, &str, StoppedReference); 1] = [(
-    "qa-foundation-296-128164853-namespace-v1.service",
-    "22cdc746185241d0b24ba8d5435bb6bd",
-    StoppedReference::Direct("4acab2416c81c22179907ee017cc179bf26eb441a29fc890d0a2a974d78b50de"),
-)];
 
 fn pid1_success(unit: &str, invocation: &str) -> Result<Value> {
     let result = Command::new("/usr/bin/journalctl")
@@ -61,8 +156,14 @@ fn pid1_success(unit: &str, invocation: &str) -> Result<Value> {
     Ok(event["__CURSOR"].clone())
 }
 
-pub(super) fn run(apply: bool, self_sha: &str, metadata: &Path, metadata_sha: &str) -> Result<()> {
-    let state = Path::new(STATE);
+pub(super) fn run(
+    scope: &ConsumedBootstrap,
+    apply: bool,
+    self_sha: &str,
+    metadata: &Path,
+    metadata_sha: &str,
+) -> Result<()> {
+    let state = Path::new(scope.state);
     let directory = state.symlink_metadata()?;
     ensure!(
         state.canonicalize()? == state
@@ -72,41 +173,48 @@ pub(super) fn run(apply: bool, self_sha: &str, metadata: &Path, metadata_sha: &s
             && metadata.parent() == Some(state),
         "foreign epoch 296 retirement state"
     );
-    let path = Path::new(CACHE).join(NAME);
-    let restore_path = Path::new(CACHE).join("restore.json");
-    let restore: Value = read_bound(&restore_path, RESTORE_SHA, JSON_LIMIT)?;
+    let path = Path::new(scope.cache).join(scope.name);
+    let restore_path = Path::new(scope.cache).join("restore.json");
+    let restore: Value = read_bound(&restore_path, scope.restore_sha, JSON_LIMIT)?;
     let proof: Value = read_bound(metadata, metadata_sha, JSON_LIMIT)?;
     let object = &proof["object"];
-    let uri = format!("gs://mainnet-beta-ledger-us-ny5/127870084/hourly/{NAME}#{GENERATION}");
+    let uri = format!(
+        "gs://mainnet-beta-ledger-us-ny5/127870084/hourly/{}#{}",
+        scope.name, scope.generation
+    );
     ensure!(
-        proof["schema"] == "foundation-epoch296-128157157-bootstrap-generation-recheck-v1"
-            && proof["restore"] == json!({"path":restore_path,"sha256":RESTORE_SHA})
+        proof["schema"]
+            == format!(
+                "foundation-epoch296-{}-bootstrap-generation-recheck-v1",
+                scope.slot
+            )
+            && proof["restore"] == json!({"path":restore_path,"sha256":scope.restore_sha})
             && proof["downloaded_bytes"] == 0
             && object["bucket"] == "mainnet-beta-ledger-us-ny5"
-            && object["name"] == format!("127870084/hourly/{NAME}")
-            && object["generation"] == GENERATION.to_string()
-            && object["size"] == SIZE
-            && object["crc32c_hash"] == "OmVrxw=="
-            && object["md5_hash"] == "1Mzi6NtvGrDsF5fISvdPNw=="
-            && object["etag"] == "CLmzna/k/PYCEAE="
+            && object["name"] == format!("127870084/hourly/{}", scope.name)
+            && object["generation"] == scope.generation.to_string()
+            && object["size"] == scope.size
+            && object["crc32c_hash"] == scope.crc32c
+            && object["md5_hash"] == scope.md5
+            && object["etag"] == scope.etag
             && object["storage_url"] == uri
             && restore["destination"] == json!(path)
-            && restore["snapshot_slot"] == 128_157_157
-            && restore["generation"] == GENERATION
+            && restore["snapshot_slot"] == scope.slot
+            && restore["generation"] == scope.generation
             && restore["versioned_uri"] == uri
-            && restore["file"]["size"] == SIZE
-            && restore["file"]["sha256"] == SHA
+            && restore["file"]["size"] == scope.size
+            && restore["file"]["sha256"] == scope.sha
             && restore["file"]["crc32c_base64"] == object["crc32c_hash"]
             && restore["file"]["md5_base64"] == object["md5_hash"],
         "epoch 296 restore and rechecked object identities differ"
     );
-    let window = Path::new(WINDOW);
+    let window = Path::new(scope.window);
     let terminal_path = window.join("terminal.json");
-    let profile: Value = read_bound(&window.join("profile.json"), PROFILE_SHA, JSON_LIMIT)?;
-    let terminal: Value = read_bound(&terminal_path, TERMINAL_SHA, JSON_LIMIT)?;
+    let profile: Value = read_bound(&window.join("profile.json"), scope.profile_sha, JSON_LIMIT)?;
+    let terminal: Value = read_bound(&terminal_path, scope.terminal_sha, JSON_LIMIT)?;
     let poh: Value = read_bound(
         &window.join("verification-run-v1/completion.json"),
-        POH_SHA,
+        scope.poh_sha,
         JSON_LIMIT,
     )?;
     let archive = &poh["archive"];
@@ -116,28 +224,31 @@ pub(super) fn run(apply: bool, self_sha: &str, metadata: &Path, metadata_sha: &s
             .context("missing verified archive path")?,
     );
     ensure!(
-        profile["unit"] == PRODUCER
-            && profile["guard_unit"] == GUARD
-            && profile["guard_timer"] == TIMER
+        profile["unit"] == scope.producer.0
+            && profile["guard_unit"] == scope.guard
+            && profile["guard_timer"] == scope.timer
             && profile["readonly_bindings"][0]["path"] == json!(path)
-            && profile["readonly_bindings"][0]["sha256"] == SHA
-            && terminal["schema"] == "foundation-epoch296-128164853-adjacent-terminal-v1"
-            && terminal["invocation_id"] == "4d301ce9c5ad4dd080ab95d845231121"
+            && profile["readonly_bindings"][0]["sha256"] == scope.sha
+            && terminal["schema"]
+                == format!(
+                    "foundation-epoch296-{}-adjacent-terminal-v1",
+                    scope.terminal_slot
+                )
+            && terminal["invocation_id"] == scope.producer.1
             && terminal["state"] == "checkpoint-verified"
             && terminal["guard_drained"] == true
             && terminal["verified"]["_SYSTEMD_INVOCATION_ID"] == terminal["invocation_id"]
-            && terminal["checkpoint"]["slot"] == 128_164_853
+            && terminal["checkpoint"]["slot"] == scope.terminal_slot
             && terminal["canonical_epoch_publication_authorized"] == false
             && poh["schema"] == "foundation-epoch296-adjacent-private-verification-completion-v1"
-            && poh["terminal"] == json!({"path":terminal_path,"sha256":TERMINAL_SHA})
+            && poh["terminal"] == json!({"path":terminal_path,"sha256":scope.terminal_sha})
             && poh["producer_invocation"] == terminal["invocation_id"]
-            && poh["verifier_invocation"] == "bd7dce91d95c43b1865bb89eb8757958"
+            && poh["verifier_invocation"] == scope.verifier.1
             && poh["verified"] == true
-            && poh["positions"] == 7_696
-            && poh["blocks"] == 7_500
+            && poh["positions"] == scope.terminal_slot - scope.slot
+            && poh["blocks"] == scope.blocks
             && poh["publication_authorized"] == false
-            && archive["sha256"]
-                == "2c6c5d558193414a2a2c61082a5bd47c7a45be8dd8e415389df92eca0b7d2fbb",
+            && archive["sha256"] == scope.archive_sha,
         "consuming epoch 296 window lacks its exact terminal or full PoH proof"
     );
     let archive_state = || -> Result<()> {
@@ -165,31 +276,37 @@ pub(super) fn run(apply: bool, self_sha: &str, metadata: &Path, metadata_sha: &s
     };
     archive_state()?;
     let closure = json!({
-        "producer":pid1_success(PRODUCER, "4d301ce9c5ad4dd080ab95d845231121")?,
-        "watcher":pid1_success(WATCHER, "620dbcb66380475699d6f853b9d6a7d1")?,
-        "verifier":pid1_success(VERIFIER, "bd7dce91d95c43b1865bb89eb8757958")?,
+        "producer":pid1_success(scope.producer.0, scope.producer.1)?,
+        "watcher":pid1_success(scope.watcher.0, scope.watcher.1)?,
+        "verifier":pid1_success(scope.verifier.0, scope.verifier.1)?,
     });
     evict_cache(
         BoundCache {
             apply,
             state,
             path: &path,
-            size: SIZE,
+            size: scope.size,
             owner: 0,
-            sha: SHA,
+            sha: scope.sha,
             restore: &restore,
             proof: &proof,
             metadata_sha,
-            context: json!({"epoch":296,"slot":128157157,"archive":archive,"closure":closure,
-                "tool":self_sha,"profile_sha256":PROFILE_SHA,"terminal_sha256":TERMINAL_SHA,
-                "poh_sha256":POH_SHA,"restore_sha256":RESTORE_SHA}),
+            context: json!({"epoch":296,"slot":scope.slot,"archive":archive,"closure":closure,
+                "tool":self_sha,"profile_sha256":scope.profile_sha,"terminal_sha256":scope.terminal_sha,
+                "poh_sha256":scope.poh_sha,"restore_sha256":scope.restore_sha}),
         },
         || {
-            for unit in [PRODUCER, GUARD, TIMER, WATCHER, VERIFIER] {
+            for unit in [
+                scope.producer.0,
+                scope.guard,
+                scope.timer,
+                scope.watcher.0,
+                scope.verifier.0,
+            ] {
                 terminal_unit(unit)?;
             }
             assert_no_nested_mount(&path)?;
-            let schedule = no_readers(Path::new(CACHE), &path, &STOPPED_FIXTURE)?;
+            let schedule = no_readers(Path::new(scope.cache), &path, scope.stopped)?;
             let readers = process_references::scan(Path::new("/proc"), &path)?;
             ensure!(
                 readers.inspected_processes > 0 && readers.references.is_empty(),
@@ -199,4 +316,27 @@ pub(super) fn run(apply: bool, self_sha: &str, metadata: &Path, metadata_sha: &s
         },
         archive_state,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn admitted_consumed_bootstrap_commands_select_exact_replay_closures() {
+        for (slot, terminal, blocks) in [
+            (128_129_775, 128_136_138, 6_200),
+            (128_157_157, 128_164_853, 7_500),
+        ] {
+            for verb in ["check", "retire"] {
+                let scope = for_command(&format!("--{verb}-bootstrap-296-{slot}")).unwrap();
+                assert_eq!(
+                    (scope.slot, scope.terminal_slot, scope.blocks),
+                    (slot, terminal, blocks)
+                );
+                assert!(scope.name.starts_with(&format!("snapshot-{slot}-")));
+            }
+        }
+        assert!(for_command("--retire-bootstrap-296-128129776").is_none());
+    }
 }
