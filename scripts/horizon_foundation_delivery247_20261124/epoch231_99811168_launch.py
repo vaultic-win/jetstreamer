@@ -594,7 +594,6 @@ def launch(kit, quote, remote, route=FIRST):
         assert dest.resolve() == dest and dest.stat().st_uid == 0
         dest.rmdir()
     assert not dest.exists()
-    admission, node_plan = deploy_plan(ops, route, profile, quote, resources, remote, projection_evidence)
     tokens = state / "tokens"
     tokens.mkdir(mode=0o755, exist_ok=route.precreated_layout)
     tokens.chmod(0o755)
@@ -626,11 +625,15 @@ def launch(kit, quote, remote, route=FIRST):
             assert Path(canonical["path"]).parent == Path(mount["target"])
             assert Path(deployed["path"]) == Path(mount["source"]) / Path(canonical["path"]).name
             assert canonical["sha256"] == deployed["sha256"]
-            assert ops.ref(canonical["path"]) == canonical and ops.ref(deployed["path"]) == deployed
-            if canonical == profile["node"]:
-                node_identity = ops.checked_image(deployed)
+            if canonical in (profile["node"], profile["worker"]):
+                executable = ops.checked_image(deployed)
+                if canonical == profile["node"]:
+                    node_identity = executable
+            else:
+                assert ops.ref(canonical["path"]) == canonical and ops.ref(deployed["path"]) == deployed
         assert node_identity is not None
         bindings.append(f'{mount["source"]}:{mount["target"]}')
+    admission, node_plan = deploy_plan(ops, route, profile, quote, resources, remote, projection_evidence)
     properties = {
         "Type": "exec", "User": "ubuntu", "Group": "ubuntu", "UMask": "0077",
         "Restart": "no", "KillMode": "control-group", "Delegate": "no", "TimeoutStartSec": "180",
