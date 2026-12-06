@@ -75,7 +75,8 @@ def launch(checkpoint="99587581"):
         assert len(profile["readonly_bindings"]) == 5
     if schema_suffix:
         fixture_ref = bound(profile["fixture_fit"])["fixture_assets"]["fixture_support.py"]
-        fixture_path = BASE / f"horizon230-99610874-{mode}-fixture-tools-v1/fixture_support.py"
+        fixture_release = "v2" if mode == "repair" else "v1"
+        fixture_path = BASE / f"horizon230-99610874-{mode}-fixture-tools-{fixture_release}/fixture_support.py"
     assert ref(fixture_path) == fixture_ref
     spec = importlib.util.spec_from_file_location("split_launch", fixture_path)
     split = importlib.util.module_from_spec(spec)
