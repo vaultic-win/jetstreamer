@@ -32,6 +32,7 @@ CHECKPOINT_STORAGE = {
     "98178132": 12 << 30,
     "98186081": 12 << 30,
     "98193743": 12 << 30,
+    "98201772": 16 << 30,
 }
 TRACE_230_UNIT = "horizon-qualify-230-adjacent-99610874-trace-split-v1.service"
 REPAIR_230_UNIT = "horizon-qualify-230-adjacent-99610874-repair-split-v1.service"
