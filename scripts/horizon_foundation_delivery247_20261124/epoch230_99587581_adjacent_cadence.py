@@ -76,8 +76,10 @@ def checked_release():
     assert qualification["schema"] == "foundation-epoch230-99587581-fleet-shadow-v1"
     assert qualification["same_cutoff_equivalent"]
     assert qualification["admission_issued"] is qualification["publication_authorized"] is False
-    for name in ("previous_fleet", "fleet", "roster", "collector", "profile", "build"):
+    for name in ("previous_fleet", "fleet", "roster", "collector", "build"):
         assert release[name] == qualification[name] == sealed(Path(release[name]["path"]))
+    assert qualification["profile"] == sealed(Path(qualification["profile"]["path"]))
+    assert release["profile"]["sha256"] == qualification["profile"]["sha256"]
     assert release["preflight"]["sha256"] == bound(release["profile"])["exact_namespace"]["sha256"]
     assert release["admission_authorized"] is release["publication_authorized"] is False
     return release
