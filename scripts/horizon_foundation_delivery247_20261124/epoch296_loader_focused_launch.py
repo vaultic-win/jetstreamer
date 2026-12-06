@@ -1388,7 +1388,7 @@ def current_fit(kit, roster, root, scope, *, held=False):
                (SECOND_HOURLY_230, *SIBLING_GUARD_230, OVERLAP_266, PREDECESSOR_266) else {})}
 
 
-def prepare_hourly_tokens(ops, attempt, tokens, template, guard, hook, probe_unit, *, group_traverse=False):
+def prepare_hourly_tokens(ops, attempt, tokens, template, guard, hook, probe_unit, *, held_token_access=None):
     def keep(path, payload):
         if path.is_file():
             reference = ops.ref(path)
@@ -1402,7 +1402,7 @@ def prepare_hourly_tokens(ops, attempt, tokens, template, guard, hook, probe_uni
     for directory in (attempt, receipts):
         assert directory.resolve() == directory and directory.is_dir()
         metadata = directory.stat()
-        group = directory == attempt and group_traverse
+        group = directory == attempt and held_token_access is not None
         expected_mode = 0o710 if group else 0o700
         assert metadata.st_uid == 0 and metadata.st_mode & 0o777 == expected_mode
         if group:
@@ -1415,6 +1415,22 @@ def prepare_hourly_tokens(ops, attempt, tokens, template, guard, hook, probe_uni
         "--self-sha256", guard["sha256"], "--validate-plan-only",
     ], timeout=25))
     assert check["validated"] and check["plan_sha256"] == static_plan["sha256"]
+    if held_token_access is not None:
+        static_validation = ops.bound(ops.ref(attempt / "static-guard-validation.json"))
+        assert static_validation["plan"] == static_plan and static_validation["validation"] == check
+        token_check = ops.bound(held_token_access)
+        assert token_check["prestart_hook"] == HOOK and token_check["token_root"] == str(tokens)
+        assert token_check["worker_uid"] == 1000 and token_check["qualification_cgroup_drained"]
+        assert token_check["missing_token_refused"] and token_check["existing_token_reached"]
+        assert not token_check["worker_execution"] and not token_check["publication_authorized"]
+        probe = tokens / "qualification"
+        for directory in (tokens, probe):
+            assert directory.resolve() == directory and directory.is_dir()
+            metadata = directory.stat()
+            assert metadata.st_uid == 0 and metadata.st_mode & 0o777 == 0o755
+        assert set(tokens.iterdir()) == {probe}
+        assert ops.ref(probe / "guard-admission.json") == token_check["qualification_token"]
+        return template
     keep(attempt / "static-guard-validation.json", check)
 
     probe = tokens / "qualification"
@@ -2357,9 +2373,14 @@ def launch(kit, roster_ref, scope, *, retry_codec_window=False):
             probe_unit = "foundation-266-overlap-token-probe-v1"
         elif scope is PREDECESSOR_266:
             probe_unit = "foundation-266-predecessor-token-probe-v1"
+        held_token_access = None
+        if scope is HELD_128186873_296:
+            from epoch296_128186873_held_cadence_v2 import checked_release
+
+            held_token_access = checked_release()["token_check"]
         template = prepare_hourly_tokens(
             ops, attempt, tokens, template, profile["guard"], hook, probe_unit,
-            group_traverse=scope is HELD_128186873_296)
+            held_token_access=held_token_access)
     measured = current_fit(kit, roster, root, scope)
     properties = dict(profile["properties"], BindReadOnlyPaths=" ".join(bindings),
                       ReadOnlyPaths=str(tokens), Delegate="no", OOMPolicy="kill",
