@@ -767,9 +767,33 @@ pub(super) const EPOCH296_128221989_ADJACENT: Hourly = Hourly {
     cap: 94 << 30,
     ..EPOCH296_128186873_HELD
 };
+pub(super) const EPOCH296_128229757_ADJACENT: Hourly = Hourly {
+    state: "/var/lib/jetstreamer/horizon296-codec-window-128229757-adjacent-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-296-codec-window-128229757-adjacent-v1",
+    unit: "horizon-qualify-296-codec-window-128229757-adjacent-v1.service",
+    guard: "horizon-296-codec-window-128229757-adjacent-protective-v1.service",
+    timer: "horizon-296-codec-window-128229757-adjacent-protective-v1.timer",
+    profile_sha: match option_env!("JETSTREAMER_EPOCH296_128229757_PROFILE_SHA256") { Some(sha) => sha, None => "" },
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH296_128229757_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
+    bootstrap: EPOCH296_128221989_ADJACENT.last,
+    first_record: 128_221_990,
+    last: 128_229_757,
+    bootstrap_accounts: EPOCH296_128221989_ADJACENT.terminal_accounts,
+    bootstrap_block: EPOCH296_128221989_ADJACENT.terminal_block,
+    intermediate: &[],
+    terminal_accounts: "ELTTZHhjn9ETqLzHa6ShqHEYTwgUMvy4UDbbziAEp1po",
+    terminal_block: "68hqt4UuBirnyGFdZQFiktDR47FMntPhYrPJvjXQ2ZNE",
+    exit_schema: "foundation-epoch296-128229757-adjacent-pid1-exit-v1",
+    terminal_schema: "foundation-epoch296-128229757-adjacent-terminal-v1",
+    archive: "work/output/epoch-296-slots-128221990-128229757.jet",
+    cap: 94 << 30,
+    ..EPOCH296_128186873_HELD
+};
 
 fn bind_adjacent_296_predecessor(scope: &Hourly, profile: &Value) -> Result<()> {
-    let (prior_positions, prior_blocks) = if scope.unit == EPOCH296_128221989_ADJACENT.unit {
+    let (prior_positions, prior_blocks) = if scope.unit == EPOCH296_128229757_ADJACENT.unit {
+        (6_865, 6_700)
+    } else if scope.unit == EPOCH296_128221989_ADJACENT.unit {
         (7_205, 7_000)
     } else if scope.unit == EPOCH296_128215124_ADJACENT.unit {
         (7_976, 7_800)
@@ -790,7 +814,7 @@ fn bind_adjacent_296_predecessor(scope: &Hourly, profile: &Value) -> Result<()> 
     ensure!(
         inputs["first_slot"] == scope.first_record && inputs["last_slot"] == scope.last
             && inputs["expected_positions"] == scope.last - scope.first_record + 1
-            && inputs["expected_poH_blocks"] == if scope.unit == EPOCH296_128221989_ADJACENT.unit { 6_700 } else if scope.unit == EPOCH296_128215124_ADJACENT.unit { 7_000 } else if scope.unit == EPOCH296_128207919_ADJACENT.unit { 7_800 } else { 6_400 }
+            && inputs["expected_poH_blocks"] == if scope.unit == EPOCH296_128229757_ADJACENT.unit { 7_600 } else if scope.unit == EPOCH296_128221989_ADJACENT.unit { 6_700 } else if scope.unit == EPOCH296_128215124_ADJACENT.unit { 7_000 } else if scope.unit == EPOCH296_128207919_ADJACENT.unit { 7_800 } else { 6_400 }
             && inputs["terminal_blockhash"] == scope.terminal_block
             && inputs["bootstrap_custody"] == profile["bootstrap_custody"]
             && inputs["predecessor_full_poh"] == profile["predecessor_verification"]
@@ -870,6 +894,8 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
         Path::new("/var/lib/jetstreamer/horizon296-codec-window-128215124-adjacent-tokens-v1").to_path_buf()
     } else if scope.unit == EPOCH296_128221989_ADJACENT.unit {
         Path::new("/var/lib/jetstreamer/horizon296-codec-window-128221989-adjacent-tokens-v1").to_path_buf()
+    } else if scope.unit == EPOCH296_128229757_ADJACENT.unit {
+        Path::new("/var/lib/jetstreamer/horizon296-codec-window-128229757-adjacent-tokens-v1").to_path_buf()
     } else if scope.unit == EPOCH296_128199943_ADJACENT.unit {
         Path::new("/var/lib/jetstreamer/horizon296-codec-window-128199943-adjacent-tokens-v1").to_path_buf()
     } else {
@@ -962,7 +988,7 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
     );
     if scope.unit == EPOCH296_128186873_HELD.unit {
         bind_held_296_preparation(&profile)?;
-    } else if [EPOCH296_128193392_ADJACENT.unit, EPOCH296_128199943_ADJACENT.unit, EPOCH296_128207919_ADJACENT.unit, EPOCH296_128215124_ADJACENT.unit, EPOCH296_128221989_ADJACENT.unit].contains(&scope.unit) {
+    } else if [EPOCH296_128193392_ADJACENT.unit, EPOCH296_128199943_ADJACENT.unit, EPOCH296_128207919_ADJACENT.unit, EPOCH296_128215124_ADJACENT.unit, EPOCH296_128221989_ADJACENT.unit, EPOCH296_128229757_ADJACENT.unit].contains(&scope.unit) {
         bind_adjacent_296_predecessor(scope, &profile)?;
     }
     if [EPOCH230_99587581_ADJACENT.unit, EPOCH230_99595323_ADJACENT.unit, EPOCH230_99603083_ADJACENT.unit, EPOCH230_99610874_ADJACENT.unit, EPOCH230_99610874_TRACE.unit, EPOCH230_99610874_REPAIR.unit].contains(&scope.unit) {
@@ -1812,6 +1838,7 @@ mod tests {
             &EPOCH296_128207919_ADJACENT,
             &EPOCH296_128215124_ADJACENT,
             &EPOCH296_128221989_ADJACENT,
+            &EPOCH296_128229757_ADJACENT,
         ] {
             check_extent(scope);
         }
