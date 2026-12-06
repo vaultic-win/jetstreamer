@@ -3667,6 +3667,7 @@ fn measure(
         else if copy_230 || verify_230 || next_266 || bootstrap_263 || tail_bootstrap_288 || verify_266_overlap { 1 } else if private_141.is_some() { 3 }
         else if retained_231 || extension_231 { 8 }
         else if hourly_231 { 7 }
+        else if first_hourly_quote.is_some_and(|scope| scope.replay.unit == CHECKPOINT_264.unit) { 4 }
         else if checkpoint_227_candidate.is_some() { 10 }
         else if verify_231_overlap { units::parse_cpu_list(verify_231_cpus)?.len() }
         else if matches!(&quote, Some(Quote::Verify227(..))) { 2 }
@@ -3835,7 +3836,8 @@ fn measure(
         }
         Some(Quote::Focused(_, _)) if let Some(scope) = first_hourly_quote => {
             let placement = units::parse_cpu_list(scope.all_cpus)?;
-            units::affinity_width(&json!({"cpu_affinity":placement}), 10)?;
+            let width = if scope.replay.unit == CHECKPOINT_264.unit { 6 } else { 10 };
+            units::affinity_width(&json!({"cpu_affinity":placement}), width)?;
             let group = first_hourly_quote_group.as_ref().context("first-hourly physical cores")?;
             replay296::verify_cpu_group(scope.all_cpus, group)?;
             group
