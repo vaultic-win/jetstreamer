@@ -594,7 +594,7 @@ pub(super) const EPOCH296_128199943_ADJACENT: Hourly = Hourly {
     timer: "horizon-296-codec-window-128199943-adjacent-protective-v1.timer",
     profile_sha: "5fc692079fc2c11ea1720d2780381e26c7b68ad6cbc225ec5251764f5cc19edd",
     preflight_sha: "2ddf4c5300351ba85c712bbcd487c7f98dcfef1ada3fe7ec522f4f41401ec408",
-    bootstrap: 128_199_943,
+    bootstrap: EPOCH296_128193392_ADJACENT.last,
     first_record: 128_193_393,
     last: 128_199_943,
     bootstrap_accounts: "9efAcjU3Fd7PHW4Tofddhqy5GfbgQiDbUHx3iGnWS8St",
@@ -1608,6 +1608,16 @@ pub(super) fn monitor(scope: &Hourly, launch_sha: &str) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn epoch296_128199943_uses_the_verified_predecessor_checkpoint() {
+        let scope = &EPOCH296_128199943_ADJACENT;
+        assert_eq!(scope.bootstrap, 128_193_392);
+        assert_eq!(scope.first_record, scope.bootstrap + 1);
+        assert_eq!(scope.last - scope.bootstrap, 6_551);
+        assert_eq!(scope.bootstrap_accounts, EPOCH296_128193392_ADJACENT.terminal_accounts);
+        assert_eq!(scope.bootstrap_block, EPOCH296_128193392_ADJACENT.terminal_block);
+    }
 
     #[test]
     fn hourly_manifests_exclude_warmup_and_bind_their_terminal() {
