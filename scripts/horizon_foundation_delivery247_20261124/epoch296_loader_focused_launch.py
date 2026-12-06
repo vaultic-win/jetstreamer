@@ -2028,7 +2028,7 @@ def start_held_296_watcher(ops, scope, accepted, registration):
     if scope is ADJACENT_128207919_296:
         watcher = "epoch296-codec-window-128207919-adjacent-terminal-v1.service"
         command = "monitor-hourly296-128207919-adjacent-terminal"
-        schema = "foundation-epoch296-128207919-adjacent-terminal-watcher-v1"
+        schema = "foundation-epoch296-hourly-terminal-watcher-v1"
     elif scope is ADJACENT_128199943_296:
         watcher = "epoch296-codec-window-128199943-adjacent-terminal-v1.service"
         command = "monitor-hourly296-128199943-adjacent-terminal"
@@ -2062,7 +2062,7 @@ def start_held_296_watcher(ops, scope, accepted, registration):
     assert current["MemorySwapMax"] == "0"
     return ops.funds.put(scope.state / "terminal-watcher.json", {
         "schema": schema, "unit": watcher, "watcher": current, "registration": registration,
-        "collector": accepted["collector"], "publication_authorized": False,
+        "collector": accepted["collector"], "artifact": accepted["collector"], "publication_authorized": False,
     })
 
 
