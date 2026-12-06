@@ -252,6 +252,50 @@ const AFTER_128193392: ConsumedBootstrap = ConsumedBootstrap {
     )],
 };
 
+const AFTER_128199943: ConsumedBootstrap = ConsumedBootstrap {
+    epoch: 296,
+    bucket: "mainnet-beta-ledger-us-ny5",
+    prefix: "127870084/hourly",
+    custody_sha: None,
+    slot: 128_199_943,
+    terminal_slot: 128_207_919,
+    state: "/var/lib/jetstreamer/horizon296-128199943-bootstrap-retirement-v1",
+    window: "/var/lib/jetstreamer/horizon296-codec-window-128207919-adjacent-v1",
+    cache: "/home/ubuntu/.jetstreamer-private/epoch296-128199943-successor-bootstrap-intake-v1",
+    reader_scope: "/home/ubuntu/.jetstreamer-private/epoch296-128199943-successor-bootstrap-intake-v1",
+    apply_unit: Some("qa-foundation-296-128199943-retirement-apply-v1.service"),
+    name: "snapshot-128199943-Ev5GGHcZwxdcfpbKJiuhbbn6cEAPe8u6A2iPEnRS8DYe.tar.zst",
+    size: 21_791_755_188,
+    generation: 1_649_156_954_150_647,
+    sha: "d9265bc0af3f5c15063e4c52e52c801c98dbe2f839a182b7de1ffd05d6837f6f",
+    crc32c: "rDaHHA==",
+    md5: "um5rPVMqgEUFvaryZJl5Ag==",
+    etag: "CPetubPk/PYCEAE=",
+    restore_proof: "/var/lib/jetstreamer/horizon296-128199943-bootstrap-retirement-v1/restore-proof.json",
+    restore_sha: "5c7d04161bf977a32456b2d49f72e542c2a8d75b32b5f74abda11c2c9bdfa8d4",
+    profile_name: "profile.json",
+    profile_sha: "37f75b7193bf9e603cd66a7e7cb36fa084abe1f005295a5c9c0fbfa0b9203164",
+    terminal_sha: "ce6200ae055a66bbf01e940b23542e3d51325d15af9627b6ca2c874d7c725ac2",
+    poh_sha: "82b227e007c5d9534801c4ecf3bc26346d3e9c02a29cffcbd76177ac182c7348",
+    archive_sha: "72f21c8d2ea517d7cbb7a12ef30bef31f0cc93d812b8ef8ce5e55e953bd3a6d2",
+    producer: (
+        "horizon-qualify-296-codec-window-128207919-adjacent-v1.service",
+        "4b96d498a0924232beb65cd10bbddbb6",
+    ),
+    guard: "horizon-296-codec-window-128207919-adjacent-protective-v1.service",
+    timer: "horizon-296-codec-window-128207919-adjacent-protective-v1.timer",
+    watcher: (
+        "epoch296-codec-window-128207919-adjacent-terminal-v1.service",
+        "c08cfc038de94ca79341e16affe6336e",
+    ),
+    verifier: (
+        "qa-foundation-296-128207919-adjacent-private-verification-v1.service",
+        "c5a1ad27a83b48d5ad3aa3da9e7d1729",
+    ),
+    blocks: 7_800,
+    stopped: &[],
+};
+
 const AFTER_99579782: ConsumedBootstrap = ConsumedBootstrap {
     epoch: 230,
     bucket: "mainnet-beta-ledger-europe-fr2",
@@ -341,6 +385,9 @@ pub(super) fn for_command(command: &str) -> Option<&'static ConsumedBootstrap> {
         }
         "--check-bootstrap-230-99587581" | "--retire-bootstrap-230-99587581" => {
             Some(&AFTER_99587581)
+        }
+        "--check-bootstrap-296-128199943" | "--retire-bootstrap-296-128199943" => {
+            Some(&AFTER_128199943)
         }
         _ => None,
     }
@@ -543,7 +590,7 @@ pub(super) fn run(
             .context("missing verified archive path")?,
     );
     let terminal_matches = if scope.epoch == 230
-        || [AFTER_128186873.slot, AFTER_128193392.slot].contains(&scope.slot)
+        || [AFTER_128186873.slot, AFTER_128193392.slot, AFTER_128199943.slot].contains(&scope.slot)
     {
         terminal["unit"] == scope.producer.0
             && terminal["producer_drained"] == true
@@ -693,6 +740,7 @@ mod tests {
             (128_157_157, 128_164_853, 7_500),
             (128_186_873, 128_193_392, 6_400),
             (128_193_392, 128_199_943, 6_400),
+            (128_199_943, 128_207_919, 7_800),
         ] {
             for verb in ["check", "retire"] {
                 let scope = for_command(&format!("--{verb}-bootstrap-296-{slot}")).unwrap();
