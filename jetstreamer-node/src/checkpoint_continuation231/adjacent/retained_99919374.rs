@@ -31,6 +31,8 @@ const BANKS: [(u64, &str, &str); 5] = [
 ];
 
 const PREPARATION_SHA: &str = "a4681c1e47db2e79a4cfc6acf7ae7a0410560f08b2970b4a69ddc4e30c571d51";
+const FINALIZED_EXTENSION_SHA: &str =
+    "a6ee6032234da33b391ca7433188a6b1714bb2a4fd2d5153721dd0e73192dcbb";
 const CHECKPOINT_NAMES_SHA: &str =
     "6327cded00970450ede9d5ae71e2fc8e13165e93d628e64cb2768af945224e7a";
 const INCUMBENT_STATE: &str = "/var/lib/jetstreamer/horizon231-99911642-retained-runtime-v1";
@@ -50,7 +52,7 @@ pub(super) fn validate_source(source: &Value) -> Result<(), String> {
             && source["overlap_positions"] == 38_152
             && source["new_positions"] == 7_732
             && source["source_review"]["sha256"] == PREPARATION_SHA
-            && source["source_review"] == source["finalized_extension"]
+            && source["finalized_extension"]["sha256"] == FINALIZED_EXTENSION_SHA
             && source["checkpoint_names"]["sha256"] == CHECKPOINT_NAMES_SHA
             && source["terminal_finalized"]["blockhash"] == END_BLOCK
             && source["terminal_finalized"]["blockHeight"] == 89_511_500
@@ -118,6 +120,11 @@ mod tests {
 
     #[test]
     fn retained_99919374_source_requires_the_closed_incumbent_bank() {
+        if let Some(path) = std::env::var_os("JETSTREAMER_EPOCH231_99919374_SOURCE_FIXTURE") {
+            let sealed = std::fs::read(path).unwrap();
+            let source: Value = serde_json::from_slice(&sealed).unwrap();
+            assert!(validate_source(&source).is_ok());
+        }
         let banks: Vec<_> = BANKS
             .iter()
             .map(|(slot, accounts, blockhash)| {
@@ -141,7 +148,7 @@ mod tests {
             "terminal_slot": END, "replay_positions": 45_884, "expected_blocks": 42_500,
             "overlap_positions": 38_152, "new_positions": 7_732,
             "source_review": {"sha256": PREPARATION_SHA},
-            "finalized_extension": {"sha256": PREPARATION_SHA},
+            "finalized_extension": {"sha256": FINALIZED_EXTENSION_SHA},
             "checkpoint_names": {"sha256": CHECKPOINT_NAMES_SHA},
             "terminal_finalized": {"blockhash": END_BLOCK, "blockHeight": 89_511_500},
             "terminal_metadata": {
@@ -156,6 +163,9 @@ mod tests {
             "intermediate_checkpoints": banks,
         });
         assert!(validate_source(&source).is_ok());
+        source["finalized_extension"]["sha256"] = json!(PREPARATION_SHA);
+        assert!(validate_source(&source).is_err());
+        source["finalized_extension"]["sha256"] = json!(FINALIZED_EXTENSION_SHA);
         source["intermediate_checkpoints"][4]["slot_complete"] = json!(false);
         assert!(validate_source(&source).is_err());
         source["intermediate_checkpoints"][4]["slot_complete"] = json!(true);
