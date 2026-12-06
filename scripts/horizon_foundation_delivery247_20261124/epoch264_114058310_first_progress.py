@@ -36,18 +36,20 @@ plan = launch["guard_plan"]
 assert ref(Path(plan["path"])) == plan
 assert bound(plan)["epoch227_split_storage"]["maximum_scratch_used_bytes"] == (96 << 30) - (64 << 20)
 
-def advancing_slots():
+def journal_rows(pattern):
     result = subprocess.run(
         ["journalctl", "-b", "--no-pager", "-o", "json", f"_SYSTEMD_UNIT={unit}",
-         f"_SYSTEMD_INVOCATION_ID={invocation}", "--grep=progress slot [0-9]+/114058310"],
+         f"_SYSTEMD_INVOCATION_ID={invocation}", f"_PID={expected['MainPID']}", f"--grep={pattern}"],
         text=True, capture_output=True, timeout=18)
     assert result.returncode in (0, 1) and not result.stderr
+    return map(json.loads, result.stdout.splitlines())
+
+
+def advancing_slots():
     rows = []
-    for entry in map(json.loads, result.stdout.splitlines()):
-        if entry.get("_PID") != expected["MainPID"]:
-            continue
+    for entry in journal_rows("progress slot [0-9]+/114058310"):
         slot = int(re.search(r"progress slot ([0-9]+)/114058310\b", entry["MESSAGE"])[1])
-        if slot < 114_047_033:
+        if slot < 114_048_000:
             continue
         assert slot <= 114_058_310
         if not rows or slot > rows[-1]["slot"]:
@@ -56,6 +58,17 @@ def advancing_slots():
         if len(rows) == 2:
             return rows
     return []
+
+def recorded_past_failed_slot():
+    for entry in journal_rows("horizon progress: emitted_slot=[0-9]+"):
+        match = re.search(r"horizon progress: emitted_slot=(\d+) slots=\d+ blocks=(\d+) .* written=(\d+)", entry["MESSAGE"])
+        if match:
+            slot, blocks, written = map(int, match.groups())
+            if 114_048_002 <= slot <= 114_058_310 and blocks > 0 and written > 0:
+                return {"slot": slot, "blocks": blocks, "bytes_written": written,
+                        "cursor": entry["__CURSOR"], "journal_time_usec": int(entry["__REALTIME_TIMESTAMP"])}
+    return None
+
 
 def later_guard(when):
     for path in sorted((root / "guard-receipts").glob("sample-*.json"), key=lambda item: item.stat().st_mtime_ns):
@@ -96,12 +109,18 @@ deadline = time.monotonic() + 22 * 60
 while time.monotonic() < deadline:
     assert props(unit, fields) == expected, "The admitted epoch 264 producer closed or changed"
     rows = advancing_slots()
-    guard = later_guard(rows[-1]["journal_time_usec"]) if rows else None
+    recorded = recorded_past_failed_slot() if retry and rows else None
+    guard = None
+    if rows and (not retry or recorded):
+        when = rows[-1]["journal_time_usec"]
+        if recorded:
+            when = max(when, recorded["journal_time_usec"])
+        guard = later_guard(when)
     if guard:
         break
     time.sleep(8)
 else:
-    raise SystemExit("No two increasing slots with a later successful live guard pulse before the deadline")
+    raise SystemExit("Protected replay progress and recorder output did not qualify before the deadline")
 assert props(unit, fields) == expected
 source, sample, cursor = guard
 retained = seal(root / "first-progress-guard.json", {"source_sample": source, "sample": sample})
@@ -109,6 +128,7 @@ proof = seal(root / "first-protected-progress.json", {
     "epoch": 264, "invocation_id": invocation, "registration": registration, "watcher": watcher,
     "progress": rows, "warmup_end_slot": 114_047_999, "first_recorded_slot": 114_048_000,
     "guard": retained, "guard_success_cursor": cursor,
+    **({"recorder_past_failed_slot": recorded} if retry else {}),
     "observed_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
     "publication_authorized": False,
 })
