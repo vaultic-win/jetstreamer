@@ -149,6 +149,17 @@ const EPOCH230_99610874_COLD_CURSOR_RETRY_UNIT: &str =
     "horizon-qualify-230-adjacent-99610874-cold-cursor-retry-split-v2.service";
 const EPOCH230_99610874_SCRATCH_RETRY_UNIT: &str =
     "horizon-qualify-230-adjacent-99610874-scratch-retry-split-v3.service";
+const EPOCH296_RETAINED_SPLIT_UNIT: &str =
+    "horizon-qualify-296-retained-128245311-split-v1.service";
+const EPOCH296_RETAINED_SPLIT_FIXTURE_UNIT: &str =
+    "horizon-qualify-296-retained-128245311-split-fixture-v1.service";
+
+fn retained296_split(unit: &str) -> bool {
+    matches!(
+        unit,
+        EPOCH296_RETAINED_SPLIT_UNIT | EPOCH296_RETAINED_SPLIT_FIXTURE_UNIT
+    )
+}
 
 fn adjacent230(unit: &str) -> bool {
     matches!(
@@ -196,6 +207,7 @@ fn periodic_split(unit: &str) -> bool {
         || checkpoint227(unit)
         || unit.starts_with(EPOCH229_COMPACT_PREFIX)
         || adjacent230(unit)
+        || retained296_split(unit)
 }
 
 fn canary_scope(unit: &str) -> Result<(&'static str, u64)> {
@@ -771,7 +783,7 @@ fn handoff_pin_matches(pin: &Value, plan_sha: &str, invocation: &str, handoff: &
 }
 
 fn supported_unit(plan: &Plan) -> bool {
-    if adjacent230(&plan.unit) {
+    if adjacent230(&plan.unit) || retained296_split(&plan.unit) {
         return cfg!(feature = "epoch227-split-periodic-guard");
     }
     let ram_scope = match plan.unit.as_str() {
