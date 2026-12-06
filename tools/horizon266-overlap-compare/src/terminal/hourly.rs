@@ -1471,27 +1471,59 @@ pub(in crate::terminal) fn compare_epoch296_128245311_overlap(
     terminal_sha: &str,
     verification_sha: &str,
 ) -> Result<Value> {
+    compare_epoch296_retained_overlap(
+        &EPOCH296_128237150_ADJACENT,
+        &EPOCH296_128245311_RETAINED_SPLIT,
+        (
+            "67e029ac35ae095c260b46a4f339a9a221bc88cf9da0f85e0226a473930fe8ad",
+            "8636d604322258c43aee4fdca083dec83e2945bbcc6b5ab0fe27f6d0750fa1a0",
+            7_200,
+        ),
+        (terminal_sha, verification_sha, "22718226c16f4297bdf6d36f7a83e748", 15_200),
+    )
+}
+
+pub(in crate::terminal) fn compare_epoch296_128258593_overlap(
+    terminal_sha: &str,
+    verification_sha: &str,
+) -> Result<Value> {
+    compare_epoch296_retained_overlap(
+        &EPOCH296_128245311_RETAINED_SPLIT,
+        &EPOCH296_128258593_RETAINED_SPLIT,
+        (
+            "53a153a1032d2ddc488c8f18e7aed67979b9757392d4194aca703d7de7bb6a22",
+            "a8f3d9a5b21848a075e84ffcc6c74d096963632ef7d09f05de8ea134df2f9558",
+            15_200,
+        ),
+        (terminal_sha, verification_sha, "06c9cd6056174daeae2aebdd28dea91d", 28_200),
+    )
+}
+
+fn compare_epoch296_retained_overlap(
+    prior: &Hourly,
+    scope: &Hourly,
+    (prior_terminal, prior_verification, prior_blocks): (&str, &str, u64),
+    (terminal_sha, verification_sha, invocation, blocks): (&str, &str, &str, u64),
+) -> Result<Value> {
     require_root()?;
     const ANCHOR: &str = "68hqt4UuBirnyGFdZQFiktDR47FMntPhYrPJvjXQ2ZNE";
-    const PRIOR_TERMINAL: &str = "67e029ac35ae095c260b46a4f339a9a221bc88cf9da0f85e0226a473930fe8ad";
-    const PRIOR_VERIFICATION: &str = "8636d604322258c43aee4fdca083dec83e2945bbcc6b5ab0fe27f6d0750fa1a0";
-    let prior = &EPOCH296_128237150_ADJACENT;
-    let scope = &EPOCH296_128245311_RETAINED_SPLIT;
     let verification = Reference::new(
         Path::new(scope.state).join("verification-run-v1/completion.json"),
         verification_sha,
     );
     let qualified = verification.read()?;
     ensure!(
-        qualified["schema"] == "foundation-epoch296-128245311-retained-private-verification-completion-v1"
+        qualified["schema"] == format!(
+            "foundation-epoch296-{}-retained-private-verification-completion-v1", scope.last
+        )
             && qualified["epoch"] == 296
-            && qualified["producer_invocation"] == "22718226c16f4297bdf6d36f7a83e748"
-            && qualified["blocks"] == 15_200,
+            && qualified["producer_invocation"] == invocation
+            && qualified["blocks"] == blocks,
         "epoch 296 overlap requires the exact independent retained-window verification"
     );
     let (original, candidate) = std::thread::scope(|threads| -> Result<_> {
         let original = threads.spawn(|| {
-            capture_hourly_overlap(prior, prior, ANCHOR, PRIOR_TERMINAL, PRIOR_VERIFICATION)
+            capture_hourly_overlap(prior, prior, ANCHOR, prior_terminal, prior_verification)
         });
         let candidate = capture_hourly_overlap(scope, prior, ANCHOR, terminal_sha, verification_sha);
         let original = original
@@ -1509,17 +1541,17 @@ pub(in crate::terminal) fn compare_epoch296_128245311_overlap(
     );
     let normalized = normalized::compare("epoch 296 retained checkpoint", &original, &candidate)?;
     Ok(json!({
-        "schema": "foundation-epoch296-128245311-private-overlap-v1", "epoch": 296,
+        "schema": format!("foundation-epoch296-{}-private-overlap-v1", scope.last), "epoch": 296,
         "predecessor": predecessor,
         "predecessor_verification": Reference::new(
-            Path::new(prior.state).join("verification-run-v1/completion.json"), PRIOR_VERIFICATION,
+            Path::new(prior.state).join("verification-run-v1/completion.json"), prior_verification,
         ),
         "successor": successor, "successor_verification": verification,
         "predecessor_archive": old["private_output"]["archive"],
         "successor_archive": next["private_output"]["archive"],
         "successor_invocation": next["invocation_id"],
         "first": prior.first_record, "last": prior.last,
-        "positions": prior.last - prior.first_record + 1, "blocks": 7_200,
+        "positions": prior.last - prior.first_record + 1, "blocks": prior_blocks,
         "overlap_blockhash": prior.terminal_block,
         "normalized_sha256": sha256_hex_string(&normalized), "publication_authorized": false,
     }))
