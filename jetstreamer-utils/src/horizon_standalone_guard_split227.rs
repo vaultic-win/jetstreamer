@@ -23,6 +23,15 @@ const EPOCH229_SCRATCH96_FIXTURE_UNIT: &str =
 const EPOCH229_SCRATCH96_TRIP_BYTES: u64 = 94 << 30;
 const EPOCH227_CHECKPOINT_SCRATCH_BYTES: u64 = 112 << 30;
 const EPOCH230_ADJACENT_SCRATCH_BYTES: u64 = 128 << 30;
+const EPOCH264_SCRATCH_BYTES: u64 = 96 << 30;
+#[cfg(feature = "epoch227-split-periodic-guard")]
+const EPOCH264_HOME_BYTES: u64 = (12 << 30) + (128 << 20);
+#[cfg(feature = "epoch227-split-periodic-guard")]
+const EPOCH264_RECEIPTS: &str =
+    "/var/lib/jetstreamer/horizon264-114058310-split-v1/guard-receipts";
+#[cfg(feature = "epoch227-split-periodic-guard")]
+const EPOCH264_FIXTURE_RECEIPTS: &str =
+    "/var/lib/jetstreamer/horizon264-114058310-split-fixture-v1/guard-receipts";
 const EPOCH296_RETAINED_SCRATCH_BYTES: u64 = 128 << 30;
 #[cfg(feature = "epoch227-split-periodic-guard")]
 const EPOCH296_RETAINED_HOME_BYTES: u64 = (12 << 30) + (128 << 20);
@@ -203,6 +212,10 @@ impl Scope {
                 "/var/lib/jetstreamer/horizon230-99610874-scratch-retry-runtime-v4/guard-receipts",
                 "/var/lib/jetstreamer/horizon230-99610874-scratch-retry-startup-fixture-v4/guard-receipts",
             )),
+            super::EPOCH264_SPLIT_UNIT => Some((EPOCH264_RECEIPTS, EPOCH264_RECEIPTS)),
+            super::EPOCH264_SPLIT_FIXTURE_UNIT => {
+                Some((EPOCH264_FIXTURE_RECEIPTS, EPOCH264_FIXTURE_RECEIPTS))
+            }
             super::EPOCH296_RETAINED_SPLIT_UNIT => {
                 Some((EPOCH296_RETAINED_RECEIPTS, EPOCH296_RETAINED_RECEIPTS))
             }
@@ -223,7 +236,9 @@ impl Scope {
     }
 
     fn scratch_bytes(&self) -> u64 {
-        if matches!(
+        if super::checkpoint264_split(&self.unit) {
+            EPOCH264_SCRATCH_BYTES
+        } else if matches!(
             self.unit.as_str(),
             super::EPOCH296_128258593_SPLIT_UNIT | super::EPOCH296_128258593_SPLIT_FIXTURE_UNIT
         ) {
@@ -246,7 +261,9 @@ impl Scope {
     }
 
     fn root(&self) -> Result<PathBuf> {
-        let (unit_prefix, root_prefix) = if super::retained296_split(&self.unit) {
+        let (unit_prefix, root_prefix) = if super::checkpoint264_split(&self.unit) {
+            ("horizon-qualify-264-", "qualification-264-")
+        } else if super::retained296_split(&self.unit) {
             ("horizon-qualify-296-retained-", "qualification-296-retained-")
         } else if self.adjacent230() {
             ("horizon-qualify-230-adjacent-", "qualification-230-adjacent-")
@@ -715,7 +732,9 @@ impl Binding {
                 "split guard receipt path or scratch ceiling changed"
             );
         }
-        let home_cap = if matches!(
+        let home_cap = if super::checkpoint264_split(&self.scope.unit) {
+            Some(EPOCH264_HOME_BYTES)
+        } else if matches!(
             self.scope.unit.as_str(),
             super::EPOCH296_128258593_SPLIT_UNIT | super::EPOCH296_128258593_SPLIT_FIXTURE_UNIT
         ) {
@@ -853,6 +872,7 @@ impl Binding {
             || self.scope.checkpoint227()
             || self.scope.adjacent230()
             || super::retained296_split(&self.scope.unit)
+            || super::checkpoint264_split(&self.scope.unit)
         {
             None
         } else {
@@ -1160,6 +1180,23 @@ mod tests {
             "target_stop_intent":root.join("receipts/target-stop.json"),
         });
         assert!(validate(canary).is_err());
+    }
+
+    #[cfg(feature = "epoch227-split-periodic-guard")]
+    #[test]
+    fn epoch264_split_requires_both_caps_and_the_exact_receipt_directory() {
+        for (unit, root) in [
+            (super::super::EPOCH264_SPLIT_UNIT, "qualification-264-114058310-split-v1"),
+            (super::super::EPOCH264_SPLIT_FIXTURE_UNIT, "qualification-264-114058310-split-fixture-v1"),
+        ] {
+            check_natural_split_budget(
+                unit,
+                root,
+                EPOCH264_SCRATCH_BYTES,
+                EPOCH264_SCRATCH_BYTES - (64 << 20),
+                EPOCH264_HOME_BYTES,
+            );
+        }
     }
 
     #[cfg(feature = "epoch227-split-periodic-guard")]
