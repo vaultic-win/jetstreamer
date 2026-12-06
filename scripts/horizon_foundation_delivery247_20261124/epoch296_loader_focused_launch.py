@@ -44,17 +44,19 @@ class Scope:
     cap: int
     receipts: int
     cpus: str
+    profile_name: str = "profile.json"
+    preflight_name: str = "preflight.json"
 
     @property
     def profile(self):
         if self.kind == "epoch266-private-original-predecessor":
             return {"path": str(V / "horizon266-original-predecessor-static-v1/profile.json"),
                     "sha256": self.profile_sha}
-        return {"path": str(self.state / "profile.json"), "sha256": self.profile_sha}
+        return {"path": str(self.state / self.profile_name), "sha256": self.profile_sha}
 
     @property
     def preflight(self):
-        return {"path": str(self.state / "preflight.json"), "sha256": self.preflight_sha}
+        return {"path": str(self.state / self.preflight_name), "sha256": self.preflight_sha}
 
 
 LOADER_296 = Scope(
@@ -902,7 +904,18 @@ ADJACENT_128193392_296 = Scope(
     "07f18a053d4659997f95cdf968ddcae238720688b1109c81ada9262f01e09b2f",
     173_207_977_984, 112 << 30, 64 << 20, "18-25",
 )
-FULL_GUARD_ROUTES_296 = (HELD_128186873_296, ADJACENT_128193392_296)
+ADJACENT_128199943_296 = Scope(
+    296, V / "horizon296-codec-window-128199943-adjacent-v1",
+    "horizon-qualify-296-codec-window-128199943-adjacent-v1.service",
+    "horizon-296-codec-window-128199943-adjacent-protective-v1.service",
+    "epoch296-private-codec-window-qualification", "foundation-epoch296-128199943-adjacent-roster-binding-v1",
+    "5fc692079fc2c11ea1720d2780381e26c7b68ad6cbc225ec5251764f5cc19edd",
+    "2ddf4c5300351ba85c712bbcd487c7f98dcfef1ada3fe7ec522f4f41401ec408",
+    173_207_977_984, 104 << 30, 64 << 20, "18-25",
+    "profile-104G-native.json", "preflight-104G-native.json",
+)
+ADJACENT_GUARD_ROUTES_296 = (ADJACENT_128193392_296, ADJACENT_128199943_296)
+FULL_GUARD_ROUTES_296 = (HELD_128186873_296, *ADJACENT_GUARD_ROUTES_296)
 CODEC_ROUTES_296 = (CODEC_WINDOW_296, ADJACENT_CODEC_296, NEXT_CODEC_296, CODEC_128129775_296,
                     CODEC_128136138_296, CODEC_128143444_296, CODEC_128157157_296, CODEC_128164853_296, CODEC_128179866_296, *FULL_GUARD_ROUTES_296)
 CODEC_WINDOW_GUARD_CPU = {
@@ -931,6 +944,7 @@ SCOPED_ARGS = {
     "--codec-window296-128179866": CODEC_128179866_296,
     "--codec-window296-128186873-held": HELD_128186873_296,
     "--codec-window296-128193392-adjacent": ADJACENT_128193392_296,
+    "--codec-window296-128199943-adjacent": ADJACENT_128199943_296,
     "--window266": WINDOW_266,
     "--successor266": SUCCESSOR_266,
     "--following266": FOLLOWING_266,
@@ -1342,11 +1356,35 @@ def current_fit(kit, roster, root, scope, *, held=False):
         }
         running = {line.split()[0] for line in listing.splitlines() if line.strip()}
         live |= running & expected
-        if scope is ADJACENT_128193392_296:
+        if scope in ADJACENT_GUARD_ROUTES_296:
             watchers["epoch266-window-115107409-retained-terminal-v1.service"] = (
                 "horizon266-window-115063170-115107409-retained-runtime-v1/terminal-watcher-live.json",
                 "15", 1 << 30,
             )
+            if scope is ADJACENT_128199943_296:
+                watchers["epoch230-adjacent-99595323-terminal-v1.service"] = (
+                    "horizon230-99595323-adjacent-runtime-v1/terminal-watcher.json",
+                    "11", 2 << 30,
+                )
+                comparison = "qa-foundation-231-99911642-strict-overlap-v1.service"
+                if comparison in running - expected:
+                    directory = V / "horizon231-99911642-retained-runtime-v1/strict-overlap-run-v1"
+                    reference = ops.ref(directory / "launch.json")
+                    record = ops.bound(reference)
+                    admission = ops.bound(record["admission"])
+                    assert record["admission"] == ops.ref(directory / "admission.json")
+                    assert admission["unit"] == comparison and not admission["publication_authorized"]
+                    fields = ("Id", "ActiveState", "InvocationID", "MainPID", "ControlGroup",
+                              "AllowedCPUs", "MemoryMax", "MemorySwapMax")
+                    current = ops.props(comparison, [*fields, "MemoryCurrent"])
+                    assert record["owner"] == {key: current[key] for key in fields}
+                    assert current["ControlGroup"] == f"/system.slice/{comparison}"
+                    assert current["ActiveState"] == "active" and current["AllowedCPUs"] == "0-3"
+                    assert current["MemoryMax"] == str(16 << 30) and current["MemorySwapMax"] == "0"
+                    assert protected_cpus.isdisjoint(cpus(current["AllowedCPUs"]))
+                    assert admission["disk_bytes"] == 128 << 20 and admission["ram_bytes"] == 16 << 30
+                    support[comparison] = {"receipt": reference, "current": current,
+                                           "disk_bytes": admission["disk_bytes"]}
             name = "qa-227-checkpoint-98193743-controller-v1.service"
             if name in running - expected:
                 reference = ops.ref(V / "horizon227-checkpoint-98193743-production-v1/controller-launch.json")
@@ -1972,7 +2010,11 @@ def launch_window_266(kit, roster_ref, scope):
 
 
 def start_held_296_watcher(ops, scope, accepted, registration):
-    if scope is ADJACENT_128193392_296:
+    if scope is ADJACENT_128199943_296:
+        watcher = "epoch296-codec-window-128199943-adjacent-terminal-v1.service"
+        command = "monitor-hourly296-128199943-adjacent-terminal"
+        schema = "foundation-epoch296-128199943-adjacent-terminal-watcher-v1"
+    elif scope is ADJACENT_128193392_296:
         watcher = "epoch296-codec-window-128193392-adjacent-terminal-v1.service"
         command = "monitor-hourly296-128193392-adjacent-terminal"
         schema = "foundation-epoch296-128193392-adjacent-terminal-watcher-v1"
@@ -2053,10 +2095,20 @@ def held_296_namespace(ops, profile, preflight, scope):
 
 
 def adjacent_296_namespace(ops, profile, preflight, scope):
-    assert preflight["schema"] == "foundation-epoch296-128193392-adjacent-preflight-v1"
+    if scope is ADJACENT_128199943_296:
+        first, last = 128_193_393, 128_199_943
+        prior_positions, prior_blocks = 6_519, 6_400
+        generation, snapshot_bytes, footprint_bytes = "1649156953304230", 21_764_284_266, 72_001_032_192
+        fixture_schema = "foundation-epoch296-128199943-adjacent-namespace-completion-v1"
+    else:
+        first, last = 128_186_874, 128_193_392
+        prior_positions, prior_blocks = 22_020, 21_600
+        generation, snapshot_bytes, footprint_bytes = "1649156945697755", 21_738_459_391, 71_894_339_584
+        fixture_schema = "foundation-epoch296-128193392-workerless-namespace-v1"
+    assert preflight["schema"] == f"foundation-epoch296-{last}-adjacent-preflight-v1"
     assert preflight["profile"] == scope.profile
     assert preflight["worker_execution"] is preflight["replay_admitted"] is preflight["publication_authorized"] is False
-    assert (preflight["first_slot"], preflight["last_slot"]) == (128_186_874, 128_193_392)
+    assert (preflight["first_slot"], preflight["last_slot"]) == (first, last)
     assert preflight["bootstrap_custody"] == profile["bootstrap_custody"] == profile["bootstrap"]
     assert preflight["verified_adjacent_inputs"] == profile["verified_inputs"]
     assert preflight["guard_validation"] == profile["static_guard_validation"]
@@ -2065,11 +2117,11 @@ def adjacent_296_namespace(ops, profile, preflight, scope):
     terminal = ops.bound(verified["predecessor_terminal"])
     assert verified["predecessor_full_poh"] == profile["predecessor_verification"]
     assert prior["terminal"] == verified["predecessor_terminal"]
-    assert prior["verified"] and prior["positions"] == 22_020 and prior["blocks"] == 21_600
+    assert prior["verified"] and (prior["positions"], prior["blocks"]) == (prior_positions, prior_blocks)
     assert prior["producer_invocation"] == terminal["invocation_id"]
     assert terminal["producer_drained"] and terminal["guard_drained"]
     assert terminal["private_output"]["terminal_checkpoint"] == verified["predecessor_checkpoint"]
-    assert verified["predecessor_checkpoint"]["slot"] == 128_186_873
+    assert verified["predecessor_checkpoint"]["slot"] == first - 1
     assert not (verified["publication_authorized"] or terminal["publication_authorized"])
 
     custody = ops.bound(profile["bootstrap_custody"])
@@ -2077,11 +2129,11 @@ def adjacent_296_namespace(ops, profile, preflight, scope):
     projection = ops.bound(profile["bootstrap_projection"])
     footprint = ops.bound(profile["bootstrap_footprint"])
     assert custody["copy_drained"] and custody["whole_file_sha256_verified_by_restore"]
-    assert restored["generation"] == "1649156945697755" and restored["bytes"] == 21_738_459_391
+    assert (restored["generation"], restored["bytes"]) == (generation, snapshot_bytes)
     assert projection["custody"] == profile["bootstrap_custody"]
     assert projection["rehash"] == profile["bootstrap_footprint"]
     assert footprint["bootstrap"] == profile["bootstrap_custody"] and not footprint["snapshot_extracted"]
-    assert footprint["block_rounded_regular_bytes"] == 71_894_339_584
+    assert footprint["block_rounded_regular_bytes"] == footprint_bytes
     assert projection["previous_ctime_ns"] == restored["ctime_ns"]
     snapshot = projection["projected_identity"].copy()
     assert snapshot == profile["readonly_bindings"][0]
@@ -2093,7 +2145,7 @@ def adjacent_296_namespace(ops, profile, preflight, scope):
 
     fixture = ops.bound(profile["namespace"])
     assert profile["namespace"] == preflight["namespace"]
-    assert fixture["schema"] == "foundation-epoch296-128193392-workerless-namespace-v1"
+    assert fixture["schema"] == fixture_schema
     assert fixture["namespace_drained"] and fixture["pid1_success_cursor"]
     assert fixture["worker_execution"] is fixture["publication_authorized"] is False
     assert ops.ref(Path(profile["epoch_hashes"]["path"])) == profile["epoch_hashes"]
@@ -2295,7 +2347,7 @@ def launch(kit, roster_ref, scope, *, retry_codec_window=False):
         namespace = {"mounted_device_inode_size": tested["bound_read_only_inputs"]}
     elif scope is HELD_128186873_296:
         bootstrap, namespace = held_296_namespace(ops, profile, preflight, scope)
-    elif scope is ADJACENT_128193392_296:
+    elif scope in ADJACENT_GUARD_ROUTES_296:
         bootstrap, namespace = adjacent_296_namespace(ops, profile, preflight, scope)
     elif scope in CODEC_ADJACENT_PREDECESSORS_296:
         bootstrap_slot, end_slot, predecessor_positions, predecessor_invocation = CODEC_ADJACENT_PREDECESSORS_296[scope]
@@ -2472,6 +2524,8 @@ def launch(kit, roster_ref, scope, *, retry_codec_window=False):
             probe_unit = "foundation-296-128115710-token-probe-v1"
         elif scope is HELD_128186873_296:
             probe_unit = "foundation-296-128186873-held-launch-token-probe-v1"
+        elif scope is ADJACENT_128199943_296:
+            probe_unit = "foundation-296-128199943-adjacent-launch-token-probe-v1"
         elif scope is ADJACENT_128193392_296:
             probe_unit = "foundation-296-128193392-adjacent-launch-token-probe-v1"
         elif scope in CODEC_ADJACENT_PREDECESSORS_296:
@@ -2632,9 +2686,12 @@ if __name__ == "__main__":
         assert correction["token_check"] == release["token_check"]
         assert not correction["publication_authorized"]
 
-    if scope is ADJACENT_128193392_296:
+    if scope in ADJACENT_GUARD_ROUTES_296:
         sys.path.insert(0, str(CONTROL))
-        import epoch296_128193392_adjacent_cadence as adjacent
+        if scope is ADJACENT_128199943_296:
+            import epoch296_128199943_adjacent_cadence as adjacent
+        else:
+            import epoch296_128193392_adjacent_cadence as adjacent
 
         release = adjacent.checked_release()
         assert release["profile"] == scope.profile and release["preflight"] == scope.preflight
@@ -2651,7 +2708,7 @@ if __name__ == "__main__":
     if scope is HELD_128186873_296:
         import epoch296_128186873_held_cadence_v2
         scripts.append(Path(epoch296_128186873_held_cadence_v2.__file__))
-    if scope is ADJACENT_128193392_296:
+    if scope in ADJACENT_GUARD_ROUTES_296:
         scripts.extend((Path(adjacent.__file__), Path(epoch266_overlap.__file__)))
     if scope is ADJACENT_CODEC_296:
         sys.path.insert(0, str(CONTROL))

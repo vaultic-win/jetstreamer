@@ -51,7 +51,9 @@ const ADJACENT_99595323_230_STATE: &str = "horizon230-99595323-adjacent-runtime-
 const HELD_128186873_296_UNIT: &str = "horizon-qualify-296-codec-window-128186873-held-v1.service";
 const HELD_128186873_296_STATE: &str = "horizon296-codec-window-128186873-held-v1";
 const ADJACENT_128193392_296_UNIT: &str = "horizon-qualify-296-codec-window-128193392-adjacent-v1.service";
+const ADJACENT_128199943_296_UNIT: &str = "horizon-qualify-296-codec-window-128199943-adjacent-v1.service";
 const ADJACENT_128193392_296_STATE: &str = "horizon296-codec-window-128193392-adjacent-v1";
+const ADJACENT_128199943_296_STATE: &str = "horizon296-codec-window-128199943-adjacent-v1";
 
 struct FirstHourly {
     unit: &'static str,
@@ -283,6 +285,15 @@ const FIRST_HOURLY: &[FirstHourly] = &[
         first: 128_186_874, recorded: 128_186_874, last: 128_193_392, cap: 112 << 30,
         guard_cpu: 26, terminal_cpu: 27, custody_field: "bootstrap_custody",
         roster_schema: "foundation-epoch296-128193392-adjacent-roster-binding-v1",
+    },
+    FirstHourly {
+        unit: ADJACENT_128199943_296_UNIT, epoch: 296, state: ADJACENT_128199943_296_STATE,
+        root: "/home/ubuntu/.jetstreamer-private/qualification-296-codec-window-128199943-adjacent-v1",
+        profile_sha: "5fc692079fc2c11ea1720d2780381e26c7b68ad6cbc225ec5251764f5cc19edd",
+        preflight_sha: "2ddf4c5300351ba85c712bbcd487c7f98dcfef1ada3fe7ec522f4f41401ec408",
+        first: 128_193_393, recorded: 128_193_393, last: 128_199_943, cap: 104 << 30,
+        guard_cpu: 26, terminal_cpu: 27, custody_field: "bootstrap_custody",
+        roster_schema: "foundation-epoch296-128199943-adjacent-roster-binding-v1",
     },
 ];
 
@@ -1608,6 +1619,13 @@ const SCOPES: &[Scope] = &[
         state: ADJACENT_128193392_296_STATE,
         kind: "epoch296-private-codec-window-qualification",
     },
+    Scope {
+        epoch: 296,
+        unit: ADJACENT_128199943_296_UNIT,
+        attempt: "codec-window-128199943-adjacent-v1",
+        state: ADJACENT_128199943_296_STATE,
+        kind: "epoch296-private-codec-window-qualification",
+    },
 ];
 
 pub(super) fn contains(unit: &str) -> bool {
@@ -1791,8 +1809,13 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
                 && profile["first_recorded_slot"] == scope.recorded
                 && profile["guarded_whole_tree_cap_bytes"] == scope.cap
         };
+        let (profile_name, preflight_name) = if scope.unit == ADJACENT_128199943_296_UNIT {
+            ("profile-104G-native.json", "preflight-104G-native.json")
+        } else {
+            ("profile.json", "preflight.json")
+        };
         ensure!(
-            launch["profile"]["path"] == format!("{state}/profile.json")
+            launch["profile"]["path"] == format!("{state}/{profile_name}")
                 && launch["profile"]["sha256"] == scope.profile_sha
                 && profile_matches
                 && profile["first_slot"] == scope.first
@@ -1800,7 +1823,7 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
                 && profile["guard_cpu"] == scope.guard_cpu
                 && profile["terminal_cpu"] == scope.terminal_cpu
                 && admission["schema"] == format!("foundation-epoch{}-focused-admission-v1", scope.epoch)
-                && admission["preflight"]["path"] == format!("{state}/preflight.json")
+                && admission["preflight"]["path"] == format!("{state}/{preflight_name}")
                 && admission["preflight"]["sha256"] == scope.preflight_sha
                 && admission["first_slot"] == profile["first_slot"]
                 && admission["first_recorded_slot"] == scope.recorded
@@ -1815,14 +1838,14 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
                 && roster["capacity"]["candidate_disk_bytes"]
                     == scope.cap + match scope.unit {
                         ADJACENT_99587581_230_UNIT | ADJACENT_99595323_230_UNIT => 128 << 20,
-                        HELD_128186873_296_UNIT | ADJACENT_128193392_296_UNIT => 64 << 20,
+                        HELD_128186873_296_UNIT | ADJACENT_128193392_296_UNIT | ADJACENT_128199943_296_UNIT => 64 << 20,
                         _ => 256 << 20,
                     }
                 && roster["capacity"]["candidate_total_memory_bytes"]
                     == match scope.unit {
                         ADJACENT_99587581_230_UNIT => 195_u64 << 30,
                         ADJACENT_99595323_230_UNIT => 147_u64 << 30,
-                        HELD_128186873_296_UNIT | ADJACENT_128193392_296_UNIT => 176_429_203_456,
+                        HELD_128186873_296_UNIT | ADJACENT_128193392_296_UNIT | ADJACENT_128199943_296_UNIT => 176_429_203_456,
                         HOURLY_230_99571829_UNIT => (145_u64 << 30) + (256 << 20),
                         HOURLY_230_99579782_UNIT | HOURLY_230_99579782_RETRY_UNIT => 147_u64 << 30,
                         HOURLY_224_96804790_UNIT | HOURLY_224_96804790_RETRY_UNIT | HOURLY_224_96813270_UNIT | HOURLY_224_96821478_UNIT => 230_u64 << 30,
@@ -1834,7 +1857,7 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
                 && token["guard_plan"] == launch["guard_plan"]
                 && token["admission"] == launch["admission"]
                 && token["publication_authorized"] == false
-                && release["schema"] == if matches!(scope.unit, HELD_128186873_296_UNIT | ADJACENT_128193392_296_UNIT) {
+                && release["schema"] == if matches!(scope.unit, HELD_128186873_296_UNIT | ADJACENT_128193392_296_UNIT | ADJACENT_128199943_296_UNIT) {
                     "foundation-epoch296-codec-window-guard-release-fit-v1".to_owned()
                 } else if split {
                     format!("foundation-epoch230-{}-split-guard-release-fit-v1", scope.last)

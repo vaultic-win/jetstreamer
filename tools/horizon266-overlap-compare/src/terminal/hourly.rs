@@ -586,8 +586,35 @@ pub(super) const EPOCH296_128193392_ADJACENT: Hourly = Hourly {
     ..EPOCH296_128186873_HELD
 };
 
-fn bind_adjacent_296_predecessor(profile: &Value) -> Result<()> {
-    let scope = &EPOCH296_128193392_ADJACENT;
+pub(super) const EPOCH296_128199943_ADJACENT: Hourly = Hourly {
+    state: "/var/lib/jetstreamer/horizon296-codec-window-128199943-adjacent-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-296-codec-window-128199943-adjacent-v1",
+    unit: "horizon-qualify-296-codec-window-128199943-adjacent-v1.service",
+    guard: "horizon-296-codec-window-128199943-adjacent-protective-v1.service",
+    timer: "horizon-296-codec-window-128199943-adjacent-protective-v1.timer",
+    profile_sha: "5fc692079fc2c11ea1720d2780381e26c7b68ad6cbc225ec5251764f5cc19edd",
+    preflight_sha: "2ddf4c5300351ba85c712bbcd487c7f98dcfef1ada3fe7ec522f4f41401ec408",
+    bootstrap: 128_199_943,
+    first_record: 128_193_393,
+    last: 128_199_943,
+    bootstrap_accounts: "9efAcjU3Fd7PHW4Tofddhqy5GfbgQiDbUHx3iGnWS8St",
+    bootstrap_block: "4dRxPwAPMkfeSDfTjN82RLZNmoGDv5TosU5MtzifSjcZ",
+    intermediate: &[],
+    terminal_accounts: "Ev5GGHcZwxdcfpbKJiuhbbn6cEAPe8u6A2iPEnRS8DYe",
+    terminal_block: "7UU8zyf1E6eTWseQBC8DNei3ZxNXroZveB6WLWmrFSkC",
+    exit_schema: "foundation-epoch296-128199943-adjacent-pid1-exit-v1",
+    terminal_schema: "foundation-epoch296-128199943-adjacent-terminal-v1",
+    archive: "work/output/epoch-296-slots-128193393-128199943.jet",
+    cap: 104 << 30,
+    ..EPOCH296_128186873_HELD
+};
+
+fn bind_adjacent_296_predecessor(scope: &Hourly, profile: &Value) -> Result<()> {
+    let (prior_positions, prior_blocks) = if scope.unit == EPOCH296_128199943_ADJACENT.unit {
+        (6_519, 6_400)
+    } else {
+        (22_020, 21_600)
+    };
     let reference: Reference = serde_json::from_value(profile["verified_inputs"].clone())?;
     let inputs = reference.read()?;
     let verification: Reference = serde_json::from_value(inputs["predecessor_full_poh"].clone())?;
@@ -604,7 +631,7 @@ fn bind_adjacent_296_predecessor(profile: &Value) -> Result<()> {
             && inputs["predecessor_full_poh"] == profile["predecessor_verification"]
             && proof["verified"] == true && proof["terminal"] == json!(terminal)
             && proof["producer_invocation"] == closed["invocation_id"]
-            && proof["positions"] == 22_020 && proof["blocks"] == 21_600
+            && proof["positions"] == prior_positions && proof["blocks"] == prior_blocks
             && closed["producer_drained"] == true && closed["guard_drained"] == true
             && bank == &inputs["predecessor_checkpoint"]
             && bank["slot"] == scope.bootstrap && bank["slot_complete"] == true
@@ -675,6 +702,11 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
     } else {
         state.join("tokens")
     };
+    let (profile_name, preflight_name) = if scope.unit == EPOCH296_128199943_ADJACENT.unit {
+        ("profile-104G-native.json", "preflight-104G-native.json")
+    } else {
+        ("profile.json", "preflight.json")
+    };
     ensure!(
         row["schema"] == "jetstreamer-historical-performance-launch-receipt-v1"
             && row["epoch"] == scope.epoch
@@ -692,7 +724,7 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
             && row["main_pid"]
                 .as_u64()
                 .is_some_and(|pid| (2..=u64::from(u32::MAX)).contains(&pid))
-            && profile_ref == Reference::new(state.join("profile.json"), scope.profile_sha)
+            && profile_ref == Reference::new(state.join(profile_name), scope.profile_sha)
             && admission_ref.path == state.join("admission.json")
             && plan_ref.path == state.join("guard-plan.json")
             && release_ref.path == state.join("guard-release-fit.json")
@@ -714,7 +746,7 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
             && admission["bootstrap_custody"] == profile[scope.custody_field]
             && admission["preflight"]
                 == json!(Reference::new(
-                    state.join("preflight.json"),
+                    state.join(preflight_name),
                     scope.preflight_sha
                 ))
             && admission["first_slot"] == scope.bootstrap + 1
@@ -757,8 +789,8 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
     );
     if scope.unit == EPOCH296_128186873_HELD.unit {
         bind_held_296_preparation(&profile)?;
-    } else if scope.unit == EPOCH296_128193392_ADJACENT.unit {
-        bind_adjacent_296_predecessor(&profile)?;
+    } else if [EPOCH296_128193392_ADJACENT.unit, EPOCH296_128199943_ADJACENT.unit].contains(&scope.unit) {
+        bind_adjacent_296_predecessor(scope, &profile)?;
     }
     if [EPOCH230_99587581_ADJACENT.unit, EPOCH230_99595323_ADJACENT.unit].contains(&scope.unit) {
         let startup_ref: Reference = serde_json::from_value(release["startup_release"].clone())?;
@@ -1589,6 +1621,7 @@ mod tests {
             &EPOCH230_99595323_ADJACENT,
             &EPOCH296_128186873_HELD,
             &EPOCH296_128193392_ADJACENT,
+            &EPOCH296_128199943_ADJACENT,
         ] {
             check_extent(scope);
         }
