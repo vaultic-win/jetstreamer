@@ -114,6 +114,9 @@ const KEY_PROOF_SHA: &str = if WINDOW_115063169 {
 
 const RESTORE: &str = "holding-foundation-266-115063169-restore";
 const RESTORE_UNIT: &str = "foundation-266-115063169-archive-restore-v1.service";
+const BOOKED_RESTORE: &str = "holding-foundation-266-115063169-restore-booked";
+const BOOKED_UNIT: &str = "foundation-266-115063169-archive-restore-booked-v1.service";
+const BOOKED_RUN: &str = "/var/lib/jetstreamer/horizon266-115063169-archive-restore-booked-v1";
 const RESTORE_RAM: u64 = 4 << 30;
 const RESTORE_EVIDENCE: u64 = 64 << 20;
 const APPLY_UNIT: &str = if WINDOW_115063169 {
@@ -133,10 +136,50 @@ struct Plan {
 }
 
 pub(super) fn command(action: &str) -> bool {
-    (matches!(action, CHECK | APPLY) || (WINDOW_115063169 && action == RESTORE))
+    (matches!(action, CHECK | APPLY)
+        || (WINDOW_115063169 && matches!(action, RESTORE | BOOKED_RESTORE)))
         && is_lower_hex(PARK_IID, 32)
         && digest(LAUNCH_SHA)
         && digest(KEY_PROOF_SHA)
+}
+
+async fn booked_launch(spec: &Bound, roster: &Bound) -> Result<Bound> {
+    accounts229::admitted_scope(BOOKED_UNIT, RESTORE_RAM)?;
+    let root = Path::new(BOOKED_RUN);
+    private(root)?;
+    let token = root.join("start.json");
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(25);
+    while retirement::absent(&token)? {
+        ensure!(tokio::time::Instant::now() < deadline, "epoch 266 booked restore start not released");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let token_sha = hex_lower(&Sha256::digest(read_stable_bounded(&token, 16 << 10, "restore start")?));
+    let release = saved(&Bound { path: token, sha256: token_sha })?;
+    let launch: Bound = serde_json::from_value(release["launch"].clone())?;
+    ensure!(launch.path == root.join("launch.json"), "foreign epoch 266 restore launch");
+    let owner = saved(&launch)?;
+    let admission: Bound = serde_json::from_value(owner["admission"].clone())?;
+    let terms = saved(&admission)?;
+    let invocation = env::var("INVOCATION_ID")?;
+    ensure!(
+        admission.path == root.join("admission.json")
+            && release["schema"] == "foundation-epoch266-booked-restore-start-v1"
+            && release["invocation_id"] == invocation
+            && release["publication_authorized"] == false
+            && owner["schema"] == "foundation-epoch266-booked-restore-launch-v1"
+            && owner["unit"] == BOOKED_UNIT
+            && owner["owner"]["InvocationID"] == invocation
+            && owner["owner"]["MainPID"] == std::process::id().to_string()
+            && owner["plan"] == json!(spec)
+            && terms["schema"] == "foundation-epoch266-booked-restore-admission-v1"
+            && terms["unit"] == BOOKED_UNIT && terms["plan"] == json!(spec)
+            && terms["roster"] == json!(roster)
+            && terms["memory_bytes"] == RESTORE_RAM
+            && terms["disk_bytes"] == CLEAR_BYTES + RESTORE_EVIDENCE
+            && terms["publication_authorized"] == false,
+        "epoch 266 restore is outside the accounted launch"
+    );
+    Ok(launch)
 }
 
 fn park_record(name: &str, digest: &str) -> Bound {
@@ -248,11 +291,21 @@ async fn restore(
     custody_ref: &Bound,
     roster: &Bound,
     spec: &Bound,
+    booked: bool,
 ) -> Result<()> {
     let manifest = retained_manifest(candidate)?;
-    accounts229::admitted_scope(RESTORE_UNIT, RESTORE_RAM)?;
-    let _locks = retirement::retirement_locks()?;
-    let root = Path::new(STATE).join("restores/archive266-115063169");
+    let booking = if booked {
+        Some(booked_launch(spec, roster).await?)
+    } else {
+        accounts229::admitted_scope(RESTORE_UNIT, RESTORE_RAM)?;
+        None
+    };
+    let (cycle_lock, _local_lock) = retirement::retirement_locks()?;
+    let root = Path::new(STATE).join(if booked {
+        "restores/archive266-115063169-booked-v1"
+    } else {
+        "restores/archive266-115063169"
+    });
     private(&root)?;
     let fit = saved(roster)?;
     let capacity = &fit["capacity"];
@@ -286,6 +339,14 @@ async fn restore(
             && available(&root)? >= required,
         "retained epoch 266 restore requires a fresh protected fit"
     );
+    // The booked service is a counted native owner for the entire transfer.
+    // Keep the local mutation lock through commit without delaying observations.
+    let _cycle_lock = if booked {
+        drop(cycle_lock);
+        None
+    } else {
+        Some(cycle_lock)
+    };
     if !already_staged {
         let key = openpgp::key_file(Path::new(ROOT), KEY_NAME, false)?;
         let home = tempfile::Builder::new().prefix(".gpg-").tempdir_in(&root)?;
@@ -353,15 +414,20 @@ async fn restore(
             "existing retained epoch 266 restore differs"
         );
     }
+    let mut completed = json!({
+        "schema":"foundation-epoch266-115063169-encrypted-restore-completion-v1",
+        "spec":spec,"custody":custody_ref,"roster":roster,"segment_manifest":manifest,
+        "staged_output":target,"plaintext_bytes":CLEAR_BYTES,"plaintext_sha256":CLEAR_SHA,
+        "remote_identity_and_plaintext_verified":true,"staging_only":true,
+        "remote_mutations":false,"local_retirement_authorized":false,"publication_authorized":false
+    });
+    if let Some(booking) = booking {
+        completed["launch"] = json!(booking);
+        completed["invocation_id"] = json!(env::var("INVOCATION_ID")?);
+    }
     let completion = receipt(
         &format!("archive266-{LAST_SLOT}-restore-{}.json", spec.sha256),
-        &json!({
-            "schema":"foundation-epoch266-115063169-encrypted-restore-completion-v1",
-            "spec":spec,"custody":custody_ref,"roster":roster,"segment_manifest":manifest,
-            "staged_output":target,"plaintext_bytes":CLEAR_BYTES,"plaintext_sha256":CLEAR_SHA,
-            "remote_identity_and_plaintext_verified":true,"staging_only":true,
-            "remote_mutations":false,"local_retirement_authorized":false,"publication_authorized":false
-        }),
+        &completed,
     )?;
     println!("{}", completion.display());
     Ok(())
@@ -717,7 +783,8 @@ impl runner::RetireOperations for Native {
 pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> {
     let plan: Plan = serde_json::from_value(value)?;
     let check = action == CHECK;
-    let restoring = action == RESTORE;
+    let booked = action == BOOKED_RESTORE;
+    let restoring = action == RESTORE || booked;
     let expected_schema = if restoring {
         "foundation-epoch266-115063169-encrypted-restore-plan-v1"
     } else {
@@ -765,7 +832,7 @@ pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> 
     let client = s3_client(&config);
     authenticate(&client, &custody).await?;
     if let Some(roster) = &plan.restore_roster {
-        return restore(&client, &custody, &candidate, &plan.custody, roster, spec).await;
+        return restore(&client, &custody, &candidate, &plan.custody, roster, spec, booked).await;
     }
     let mut quarantine = Path::new(STATE)
         .join("quarantine")
