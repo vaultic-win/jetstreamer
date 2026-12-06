@@ -134,6 +134,8 @@ fn growing_archive(root: &Path, directory: &Path, name: &OsStr) -> bool {
                 && name == OsStr::new("epoch-231-slots-99803090-99834333.jet"))
             || (root == Path::new(HOURLY_99841973_231.root)
                 && name == OsStr::new("epoch-231-slots-99803090-99841973.jet"))
+            || (root == Path::new(focused::RETAINED_99919374_REPAIR_231.root)
+                && name == OsStr::new("epoch-231-slots-99873491-99919374.jet"))
             || (root == Path::new(EXTENSION_115057217.root)
                 && name == OsStr::new("epoch-266-slots-114988961-115057217.jet")));
     layered_prefix
@@ -460,6 +462,7 @@ mod tests {
             (FOLLOWING_231.root, "epoch-231-slots-99803090-99826585.jet"),
             (HOURLY_99834333_231.root, "epoch-231-slots-99803090-99834333.jet"),
             (HOURLY_99841973_231.root, "epoch-231-slots-99803090-99841973.jet"),
+            (focused::RETAINED_99919374_REPAIR_231.root, "epoch-231-slots-99873491-99919374.jet"),
             (
                 EXTENSION_115057217.root,
                 "epoch-266-slots-114988961-115057217.jet",

@@ -36,10 +36,12 @@ CHECKPOINT_STORAGE = {
 TRACE_230_UNIT = "horizon-qualify-230-adjacent-99610874-trace-split-v1.service"
 REPAIR_230_UNIT = "horizon-qualify-230-adjacent-99610874-repair-split-v1.service"
 COLD_CURSOR_RETRY_230_UNIT = "horizon-qualify-230-adjacent-99610874-cold-cursor-retry-split-v2.service"
+SCRATCH_RETRY_230_UNIT = "horizon-qualify-230-adjacent-99610874-scratch-retry-split-v3.service"
 ADJACENT_230_CHECKPOINTS = {
     TRACE_230_UNIT: 99610874,
     REPAIR_230_UNIT: 99610874,
     COLD_CURSOR_RETRY_230_UNIT: 99610874,
+    SCRATCH_RETRY_230_UNIT: 99610874,
     "horizon-qualify-230-adjacent-99587581-split-v1.service": 99587581,
     "horizon-qualify-230-adjacent-99595323-split-v1.service": 99595323,
     "horizon-qualify-230-adjacent-99603083-split-v1.service": 99603083,
@@ -106,6 +108,7 @@ def run(plan_path, plan_sha):
             TRACE_230_UNIT: "trace-split-v1",
             REPAIR_230_UNIT: "repair-split-v1",
             COLD_CURSOR_RETRY_230_UNIT: "cold-cursor-retry-split-v2",
+            SCRATCH_RETRY_230_UNIT: "scratch-retry-split-v3",
         }.get(unit, "split-v1")
         home_bytes = (8 if suffix == "split-v1" else 3) << 30
         run_root = private / f"qualification-230-adjacent-{checkpoint}-{suffix}"
