@@ -384,6 +384,50 @@ const AFTER_128215124: ConsumedBootstrap = ConsumedBootstrap {
     stopped: &[],
 };
 
+const AFTER_128221989: ConsumedBootstrap = ConsumedBootstrap {
+    epoch: 296,
+    bucket: "mainnet-beta-ledger-us-ny5",
+    prefix: "127870084/hourly",
+    custody_sha: Some("7f21f53210a7378aa1858e03214912a766d1c2ea20291aac8d37b042001b4bd2"),
+    slot: 128_221_989,
+    terminal_slot: 128_229_757,
+    state: "/var/lib/jetstreamer/horizon296-128221989-bootstrap-retirement-v1",
+    window: "/var/lib/jetstreamer/horizon296-codec-window-128229757-adjacent-v1",
+    cache: "/home/ubuntu/.jetstreamer-private/epoch296-128221989-successor-bootstrap-intake-v1",
+    reader_scope: "/home/ubuntu/.jetstreamer-private/epoch296-128221989-successor-bootstrap-intake-v1",
+    apply_unit: Some("qa-foundation-296-128221989-retirement-apply-v1.service"),
+    name: "snapshot-128221989-CzXuJt6paWQ6ULHEc8r6hZcmgRVsC8LZJMnnwi4ZWMTF.tar.zst",
+    size: 21_884_380_286,
+    generation: 1_649_156_950_141_055,
+    sha: "7f6e9d15ad2412c3f4ff08e2b61a675f338267a32d08f30fd49a8e2166d8818c",
+    crc32c: "JU9ptw==",
+    md5: "1poMpPvL71/1zKZJZQ78/w==",
+    etag: "CP/QxLHk/PYCEAE=",
+    restore_proof: "/home/ubuntu/.jetstreamer-private/epoch296-128221989-successor-bootstrap-intake-v1/gcs-restore.json",
+    restore_sha: "4ae66ef96b9deeb5e67eee9dccecdcf2979c455c384d14d74174d568b50c3fd5",
+    profile_name: "profile-guard-bound.json",
+    profile_sha: "3ff83b46d3b193f71e477ef063df5eacf8abed3980e0ace99178572a50e72661",
+    terminal_sha: "79beff07f417479b21d526db8c9a24b4b5c47864bd648611d30d0418b092981c",
+    poh_sha: "73e781a6d707bdeedf501d20d6501865f8e09087f69bb4e696023b61152246d5",
+    archive_sha: "fac5bd73d61c3ae1b98b0425a722be457b69857931587dd0438652d167162df2",
+    producer: (
+        "horizon-qualify-296-codec-window-128229757-adjacent-v1.service",
+        "bc99f8f115684cc28680cab6713d9cb3",
+    ),
+    guard: "horizon-296-codec-window-128229757-adjacent-protective-v1.service",
+    timer: "horizon-296-codec-window-128229757-adjacent-protective-v1.timer",
+    watcher: (
+        "epoch296-codec-window-128229757-adjacent-terminal-v1.service",
+        "bf39dbeee5ab4ccfa5fc9bff509bf327",
+    ),
+    verifier: (
+        "qa-foundation-296-128229757-adjacent-private-verification-v1.service",
+        "c0419c508d72421ea452c8e4d5268564",
+    ),
+    blocks: 7_600,
+    stopped: &[],
+};
+
 const AFTER_99579782: ConsumedBootstrap = ConsumedBootstrap {
     epoch: 230,
     bucket: "mainnet-beta-ledger-europe-fr2",
@@ -520,6 +564,9 @@ pub(super) fn for_command(command: &str) -> Option<&'static ConsumedBootstrap> {
         }
         "--check-bootstrap-296-128215124" | "--retire-bootstrap-296-128215124" => {
             Some(&AFTER_128215124)
+        }
+        "--check-bootstrap-296-128221989" | "--retire-bootstrap-296-128221989" => {
+            Some(&AFTER_128221989)
         }
         _ => None,
     }
@@ -728,6 +775,7 @@ pub(super) fn run(
             AFTER_128199943.slot,
             AFTER_128207919.slot,
             AFTER_128215124.slot,
+            AFTER_128221989.slot,
         ]
         .contains(&scope.slot)
     {
@@ -882,6 +930,7 @@ mod tests {
             (128_199_943, 128_207_919, 7_800),
             (128_207_919, 128_215_124, 7_000),
             (128_215_124, 128_221_989, 6_700),
+            (128_221_989, 128_229_757, 7_600),
         ] {
             for verb in ["check", "retire"] {
                 let scope = for_command(&format!("--{verb}-bootstrap-296-{slot}")).unwrap();
