@@ -1076,6 +1076,12 @@ mod tests {
             forced: false,
         };
         assert!(gate.require_natural_close(clean.clone()).is_err());
+        #[cfg(feature = "epoch230-hourly-transaction-demotion-qualification")]
+        {
+            checkpoint.next_write_version = 117_087_048_792;
+            assert!(gate.checkpoint(&checkpoint).is_err());
+            checkpoint.next_write_version = 117_090_537_410;
+        }
         gate.checkpoint(&checkpoint).unwrap();
         #[cfg(any(feature = "epoch229-hourly-transaction-demotion-qualification", feature = "epoch230-hourly-transaction-demotion-qualification"))]
         {

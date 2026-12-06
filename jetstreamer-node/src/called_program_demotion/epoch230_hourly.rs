@@ -16,7 +16,8 @@ pub(super) const BOOT_POH: &str = "235iqRrC5WwEXVMLqihf5ByLH8yAuesYRNTppTMHNp1B"
 pub(super) const BOOT_CAPITALIZATION: u64 = 505_530_739_680_608_232;
 pub(super) const BOOT_TRANSACTIONS: u64 = 31_091_715_349;
 pub(super) const BOOT_TICK_HEIGHT: u64 = 6_374_597_376;
-pub(super) const BOOT_WRITE_VERSION: u64 = 117_087_048_792;
+// Both cold restores of this snapshot report the same next write version.
+pub(super) const BOOT_WRITE_VERSION: u64 = 117_090_537_410;
 pub(super) const PRIOR_BANK: &str = "HPHFtBRX874bExypa7srPhSpSqDkUG6WCfT19k827tRs";
 pub(super) const PRIOR_POH: &str = "FFzphyLxM3fummfCavzVcyxanHuiKeAeHLpmPux3H42Q";
 pub(super) const DIVERGENT_BANK: &str = "AFJaeMaUdFPUdnKdGECMWmw1PMfb3uJmZLbP69HohmkU";
