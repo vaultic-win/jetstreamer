@@ -56,10 +56,12 @@ const TRACE_99610874_230_UNIT: &str = "horizon-qualify-230-adjacent-99610874-tra
 const REPAIR_99610874_230_UNIT: &str = "horizon-qualify-230-adjacent-99610874-repair-split-v1.service";
 const COLD_CURSOR_RETRY_99610874_230_UNIT: &str = "horizon-qualify-230-adjacent-99610874-cold-cursor-retry-split-v2.service";
 const SCRATCH_RETRY_99610874_230_UNIT: &str = "horizon-qualify-230-adjacent-99610874-scratch-retry-split-v3.service";
+const SCRATCH_RETRY_V4_99610874_230_UNIT: &str = "horizon-qualify-230-adjacent-99610874-scratch-retry-split-v4.service";
 const TRACE_99610874_230_STATE: &str = "horizon230-99610874-trace-runtime-v1";
 const REPAIR_99610874_230_STATE: &str = "horizon230-99610874-repair-runtime-v1";
 const COLD_CURSOR_RETRY_99610874_230_STATE: &str = "horizon230-99610874-cold-cursor-retry-runtime-v2";
 const SCRATCH_RETRY_99610874_230_STATE: &str = "horizon230-99610874-scratch-retry-runtime-v3";
+const SCRATCH_RETRY_V4_99610874_230_STATE: &str = "horizon230-99610874-scratch-retry-runtime-v4";
 const HELD_128186873_296_UNIT: &str = "horizon-qualify-296-codec-window-128186873-held-v1.service";
 const HELD_128186873_296_STATE: &str = "horizon296-codec-window-128186873-held-v1";
 const ADJACENT_128193392_296_UNIT: &str = "horizon-qualify-296-codec-window-128193392-adjacent-v1.service";
@@ -341,6 +343,15 @@ const FIRST_HOURLY: &[FirstHourly] = &[
         first: 99_603_084, recorded: 99_603_084, last: 99_610_874, cap: 3 << 30,
         guard_cpu: 6, terminal_cpu: 11, custody_field: "bootstrap_custody",
         roster_schema: "foundation-epoch230-99610874-scratch-retry-split-replay-roster-binding-v1",
+    },
+    FirstHourly {
+        unit: SCRATCH_RETRY_V4_99610874_230_UNIT, epoch: 230, state: SCRATCH_RETRY_V4_99610874_230_STATE,
+        root: "/home/ubuntu/.jetstreamer-private/qualification-230-adjacent-99610874-scratch-retry-split-v4",
+        profile_sha: match option_env!("JETSTREAMER_EPOCH230_99610874_SCRATCH_RETRY_V4_PROFILE_SHA256") { Some(sha) => sha, None => "" },
+        preflight_sha: match option_env!("JETSTREAMER_EPOCH230_99610874_SCRATCH_RETRY_V4_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
+        first: 99_603_084, recorded: 99_603_084, last: 99_610_874, cap: 4 << 30,
+        guard_cpu: 6, terminal_cpu: 11, custody_field: "bootstrap_custody",
+        roster_schema: "foundation-epoch230-99610874-scratch-retry-v4-split-replay-roster-binding-v1",
     },
     FirstHourly {
         unit: HELD_128186873_296_UNIT, epoch: 296, state: HELD_128186873_296_STATE,
@@ -1427,6 +1438,13 @@ const SCOPES: &[Scope] = &[
     },
     Scope {
         epoch: 230,
+        unit: SCRATCH_RETRY_V4_99610874_230_UNIT,
+        attempt: "scratch-retry-230-99610874-split-v4",
+        state: SCRATCH_RETRY_V4_99610874_230_STATE,
+        kind: "epoch230-private-adjacent-99610874-scratch-retry-v4-split-window",
+    },
+    Scope {
+        epoch: 230,
         unit: HOURLY_230_99579782_RETRY_UNIT,
         attempt: "retained-230-99579782-retry-v1",
         state: HOURLY_230_99579782_RETRY_STATE,
@@ -1965,6 +1983,7 @@ fn has_split_startup(unit: &str) -> bool {
             | REPAIR_99610874_230_UNIT
             | COLD_CURSOR_RETRY_99610874_230_UNIT
             | SCRATCH_RETRY_99610874_230_UNIT
+            | SCRATCH_RETRY_V4_99610874_230_UNIT
             | RETAINED_128245311_296_UNIT
     )
 }
@@ -1976,6 +1995,8 @@ pub(super) fn first_hourly_guard_matches(unit: &str, plan: &Value) -> Option<boo
                 && plan["epoch227_split_storage"]["maximum_scratch_used_bytes"]
                     == if scope.unit == RETAINED_128245311_296_UNIT {
                         (128_u64 << 30) - (64 << 20)
+                    } else if scope.unit == SCRATCH_RETRY_V4_99610874_230_UNIT {
+                        (144_u64 << 30) - (64 << 20)
                     } else if scope.unit == SCRATCH_RETRY_99610874_230_UNIT {
                         (112_u64 << 30) - (64 << 20)
                     } else if matches!(scope.unit, ADJACENT_99595323_230_UNIT | ADJACENT_99603083_230_UNIT | ADJACENT_99610874_230_UNIT | TRACE_99610874_230_UNIT | REPAIR_99610874_230_UNIT | COLD_CURSOR_RETRY_99610874_230_UNIT) {
@@ -2095,7 +2116,9 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
             let profile_schema = if scope.unit == RETAINED_128245311_296_UNIT {
                 "foundation-epoch296-128245311-retained-split-profile-v1".to_owned()
             } else {
-                let profile_kind = if scope.unit == SCRATCH_RETRY_99610874_230_UNIT {
+                let profile_kind = if scope.unit == SCRATCH_RETRY_V4_99610874_230_UNIT {
+                    "scratch-retry-v4"
+                } else if scope.unit == SCRATCH_RETRY_99610874_230_UNIT {
                     "scratch-retry"
                 } else if scope.unit == COLD_CURSOR_RETRY_99610874_230_UNIT {
                     "cold-cursor-retry"
@@ -2165,14 +2188,14 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
                 && roster["capacity"]["candidate_disk_bytes"]
                     == scope.cap + match scope.unit {
                         RETAINED_128245311_296_UNIT => 64 << 20,
-                        ADJACENT_99587581_230_UNIT | ADJACENT_99595323_230_UNIT | ADJACENT_99603083_230_UNIT | ADJACENT_99610874_230_UNIT | TRACE_99610874_230_UNIT | REPAIR_99610874_230_UNIT | COLD_CURSOR_RETRY_99610874_230_UNIT | SCRATCH_RETRY_99610874_230_UNIT => 128 << 20,
+                        ADJACENT_99587581_230_UNIT | ADJACENT_99595323_230_UNIT | ADJACENT_99603083_230_UNIT | ADJACENT_99610874_230_UNIT | TRACE_99610874_230_UNIT | REPAIR_99610874_230_UNIT | COLD_CURSOR_RETRY_99610874_230_UNIT | SCRATCH_RETRY_99610874_230_UNIT | SCRATCH_RETRY_V4_99610874_230_UNIT => 128 << 20,
                         HELD_128186873_296_UNIT | ADJACENT_128193392_296_UNIT | ADJACENT_128199943_296_UNIT | ADJACENT_128207919_296_UNIT | ADJACENT_128215124_296_UNIT | ADJACENT_128221989_296_UNIT | ADJACENT_128229757_296_UNIT | ADJACENT_128237150_296_UNIT => 64 << 20,
                         _ => 256 << 20,
                     }
                 && roster["capacity"]["candidate_total_memory_bytes"]
                     == match scope.unit {
                         RETAINED_128245311_296_UNIT => 292_u64 << 30,
-                        ADJACENT_99587581_230_UNIT => 195_u64 << 30,
+                        ADJACENT_99587581_230_UNIT | SCRATCH_RETRY_V4_99610874_230_UNIT => 195_u64 << 30,
                         SCRATCH_RETRY_99610874_230_UNIT => 163_u64 << 30,
                         ADJACENT_99595323_230_UNIT | ADJACENT_99603083_230_UNIT | ADJACENT_99610874_230_UNIT | TRACE_99610874_230_UNIT | REPAIR_99610874_230_UNIT | COLD_CURSOR_RETRY_99610874_230_UNIT => 147_u64 << 30,
                         HELD_128186873_296_UNIT | ADJACENT_128193392_296_UNIT | ADJACENT_128199943_296_UNIT | ADJACENT_128207919_296_UNIT | ADJACENT_128215124_296_UNIT | ADJACENT_128221989_296_UNIT | ADJACENT_128229757_296_UNIT | ADJACENT_128237150_296_UNIT => 176_429_203_456,

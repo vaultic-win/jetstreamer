@@ -24,20 +24,24 @@ CHECKPOINTS = {
 def launch(checkpoint="99587581"):
     assert os.geteuid() == 0 and __debug__
     mode = "adjacent"
-    if checkpoint in {"99610874-trace", "99610874-repair", "99610874-cold-cursor-retry", "99610874-scratch-retry"}:
+    if checkpoint in {"99610874-trace", "99610874-repair", "99610874-cold-cursor-retry",
+                      "99610874-scratch-retry", "99610874-scratch-retry-v4"}:
         checkpoint, mode = checkpoint.split("-", 1)
     first_slot, producer_gib, scratch_gib, expected_profile = CHECKPOINTS[checkpoint]
     schema_suffix = "" if mode == "adjacent" else f"-{mode}"
-    version = {"cold-cursor-retry": "v2", "scratch-retry": "v3"}.get(mode, "v1")
+    version = {"cold-cursor-retry": "v2", "scratch-retry": "v3", "scratch-retry-v4": "v4"}.get(mode, "v1")
+    namespace_mode = "scratch-retry" if mode == "scratch-retry-v4" else mode
+    home_gib = 3 if schema_suffix else 8
     if mode == "scratch-retry":
         producer_gib, scratch_gib = 160, 112
-    suffix = f"{mode}-split-{version}" if schema_suffix else "split-v1"
-    home_gib = 3 if schema_suffix else 8
-    STATE = BASE / f"horizon230-{checkpoint}-{mode}-runtime-{version}"
-    RELEASE = BASE / f"horizon230-{checkpoint}-{mode}-fleet-{version}/acceptance.json"
+    if mode == "scratch-retry-v4":
+        producer_gib, scratch_gib, home_gib = 192, 144, 4
+    suffix = f"{namespace_mode}-split-{version}" if schema_suffix else "split-v1"
+    STATE = BASE / f"horizon230-{checkpoint}-{namespace_mode}-runtime-{version}"
+    RELEASE = BASE / f"horizon230-{checkpoint}-{namespace_mode}-fleet-{version}/acceptance.json"
     UNIT = f"horizon-qualify-230-adjacent-{checkpoint}-{suffix}.service"
-    GUARD = f"horizon-230-{mode}-{checkpoint}-protective-{version}"
-    WATCHER = f"epoch230-{mode}-{checkpoint}-terminal-{version}.service"
+    GUARD = f"horizon-230-{namespace_mode}-{checkpoint}-protective-{version}"
+    WATCHER = f"epoch230-{namespace_mode}-{checkpoint}-terminal-{version}.service"
     ROOT = Path(f"/home/ubuntu/.jetstreamer-private/qualification-230-adjacent-{checkpoint}-{suffix}")
     os.umask(0o077)
     ops = runpy.run_path(str(HELPER))
@@ -65,13 +69,15 @@ def launch(checkpoint="99587581"):
     assert profile["unit"] == UNIT and profile["run_root"] == str(ROOT)
     assert profile["producer_memory_bytes"] == producer_gib << 30
     assert profile["scratch_tmpfs_noswap_bytes"] == scratch_gib << 30
+    if mode == "scratch-retry-v4":
+        assert profile["home_tree_cap_bytes"] == home_gib << 30
     assert profile["terminal_unit"] == WATCHER and profile["guard_unit"] == GUARD + ".service"
     assert profile["final_namespace_qualified"] and profile["publication_authorized"] is False
     fixture_path = FIXTURE
     fixture_ref = {"path": str(FIXTURE), "sha256": "5bc5d019a95111586176191cc445cf43e527d57cd22b51a0a2b3a6f509999724"}
     if mode == "trace":
         assert profile["environment"]["JETSTREAMER_HISTORICAL_TRACE"] == "1"
-    if mode in {"repair", "cold-cursor-retry", "scratch-retry"}:
+    if namespace_mode in {"repair", "cold-cursor-retry", "scratch-retry"}:
         parent = bound(profile["parent_acceptance"])
         assert parent["producer_drained"] and parent["build_result"] == "success"
         assert profile["node"] == parent["node"] and profile["worker"] == parent["worker"]
@@ -79,7 +85,7 @@ def launch(checkpoint="99587581"):
     if schema_suffix:
         fixture_ref = bound(profile["fixture_fit"])["fixture_assets"]["fixture_support.py"]
         fixture_release = "v2" if mode == "repair" else version
-        fixture_path = BASE / f"horizon230-99610874-{mode}-fixture-tools-{fixture_release}/fixture_support.py"
+        fixture_path = BASE / f"horizon230-99610874-{namespace_mode}-fixture-tools-{fixture_release}/fixture_support.py"
     assert ref(fixture_path) == fixture_ref
     spec = importlib.util.spec_from_file_location("split_launch", fixture_path)
     split = importlib.util.module_from_spec(spec)
@@ -128,6 +134,10 @@ def launch(checkpoint="99587581"):
                 BASE/"horizon231-99919374-retained-repair-runtime-v1/terminal-watcher.json","watcher","9",2<<30),
             "qa-227-checkpoint-98193743-controller-v1.service": (
                 BASE/"horizon227-checkpoint-98193743-production-v1/controller-launch.json","owner","8",512<<20),
+            "qa-227-checkpoint-98201772-controller-v1.service": (
+                BASE/"horizon227-checkpoint-98201772-production-v1/controller-launch.json","owner","8",512<<20),
+            "epoch296-retained-128245311-split-terminal-v1.service": (
+                BASE/"horizon296-128245311-retained-split-v1/terminal-watcher.json","watcher","27",2<<30),
             "epoch266-window-115107409-retained-terminal-v1.service":(
                 BASE/"horizon266-window-115063170-115107409-retained-runtime-v1/terminal-watcher-live.json","watcher","15",1<<30),
         }

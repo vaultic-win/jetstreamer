@@ -996,6 +996,10 @@ pub(crate) fn monitor_hourly230_99610874_scratch_retry_terminal(launch_sha: &str
     hourly::monitor(&hourly::EPOCH230_99610874_SCRATCH_RETRY, launch_sha)
 }
 
+pub(crate) fn monitor_hourly230_99610874_scratch_retry_v4_terminal(launch_sha: &str) -> Result<Value> {
+    hourly::monitor(&hourly::EPOCH230_99610874_SCRATCH_RETRY_V4, launch_sha)
+}
+
 pub(crate) fn monitor_hourly224_96813270_terminal(launch_sha: &str) -> Result<Value> {
     hourly::monitor(&hourly::EPOCH224_96813270, launch_sha)
 }
