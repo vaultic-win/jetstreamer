@@ -1,4 +1,4 @@
-//! Retire consumed epoch 296 bootstraps after exact replay and verification closure.
+//! Retire consumed adjacent-window bootstraps after exact replay and verification closure.
 use super::{
     appendvec292::failed::{StoppedReference, no_readers_except_own_mount},
     snapshot296::{BoundCache, evict_cache},
@@ -6,6 +6,10 @@ use super::{
 };
 
 pub(super) struct ConsumedBootstrap {
+    epoch: u64,
+    bucket: &'static str,
+    prefix: &'static str,
+    custody_sha: Option<&'static str>,
     slot: u64,
     terminal_slot: u64,
     state: &'static str,
@@ -37,6 +41,10 @@ pub(super) struct ConsumedBootstrap {
 }
 
 const AFTER_128129775: ConsumedBootstrap = ConsumedBootstrap {
+    epoch: 296,
+    bucket: "mainnet-beta-ledger-us-ny5",
+    prefix: "127870084/hourly",
+    custody_sha: None,
     slot: 128_129_775,
     terminal_slot: 128_136_138,
     state: "/var/lib/jetstreamer/horizon296-128129775-bootstrap-retirement-v1",
@@ -77,6 +85,10 @@ const AFTER_128129775: ConsumedBootstrap = ConsumedBootstrap {
 };
 
 const AFTER_128157157: ConsumedBootstrap = ConsumedBootstrap {
+    epoch: 296,
+    bucket: "mainnet-beta-ledger-us-ny5",
+    prefix: "127870084/hourly",
+    custody_sha: None,
     slot: 128_157_157,
     terminal_slot: 128_164_853,
     state: "/var/lib/jetstreamer/horizon296-128157157-bootstrap-retirement-v1",
@@ -123,6 +135,10 @@ const AFTER_128157157: ConsumedBootstrap = ConsumedBootstrap {
 };
 
 const AFTER_128186873: ConsumedBootstrap = ConsumedBootstrap {
+    epoch: 296,
+    bucket: "mainnet-beta-ledger-us-ny5",
+    prefix: "127870084/hourly",
+    custody_sha: None,
     slot: 128_186_873,
     terminal_slot: 128_193_392,
     state: "/var/lib/jetstreamer/horizon296-128186873-bootstrap-retirement-v1",
@@ -184,6 +200,10 @@ const AFTER_128186873: ConsumedBootstrap = ConsumedBootstrap {
 };
 
 const AFTER_128193392: ConsumedBootstrap = ConsumedBootstrap {
+    epoch: 296,
+    bucket: "mainnet-beta-ledger-us-ny5",
+    prefix: "127870084/hourly",
+    custody_sha: None,
     slot: 128_193_392,
     terminal_slot: 128_199_943,
     state: "/var/lib/jetstreamer/horizon296-128193392-bootstrap-retirement-v1",
@@ -232,6 +252,76 @@ const AFTER_128193392: ConsumedBootstrap = ConsumedBootstrap {
     )],
 };
 
+const AFTER_99579782: ConsumedBootstrap = ConsumedBootstrap {
+    epoch: 230,
+    bucket: "mainnet-beta-ledger-europe-fr2",
+    prefix: "99359376/hourly",
+    custody_sha: Some("a1d2ea31b066205e7e66612fec280f89367decedc708018e985c8c09e686f9cd"),
+    slot: 99_579_782,
+    terminal_slot: 99_587_581,
+    state: "/var/lib/jetstreamer/horizon230-bootstrap-99579782-retirement-v1",
+    window: "/var/lib/jetstreamer/horizon230-99587581-adjacent-runtime-v1",
+    cache: "/home/ubuntu/.jetstreamer-private/epoch230-99579782-adjacent-intake-v1",
+    reader_scope: "/home/ubuntu/.jetstreamer-private/epoch230-99579782-adjacent-intake-v1",
+    apply_unit: Some("qa-foundation-230-99579782-retirement-apply-v1.service"),
+    name: "snapshot-99579782-Yfzq9vYo2W2wS7CBGMUHobzYVyacyb7T9P3xuSVPSZj.tar.zst",
+    size: 10_404_563_748,
+    generation: 1_633_495_967_431_032,
+    sha: "85c139c88b25e7c9fba9c70489dac8574a2fe29a4002c44b548c11f0627ee8f0",
+    crc32c: "tdIYlg==",
+    md5: "lnMV373sAVRAudedYrtnuQ==",
+    etag: "CPjyhdf+tPMCEAE=",
+    restore_proof: "/var/lib/jetstreamer/horizon230-bootstrap-99579782-retirement-v1/restore-proof.json",
+    restore_sha: "4b295f77f2f5742fe9132941fefe37c77fcc096d7e453b69d9035d08f2208adf",
+    profile_name: "profile.json",
+    profile_sha: "3a0daa518ed9282d0e00498ef86531eada089ea522708641b571eac9d9cbfb26",
+    terminal_sha: "68418d7082e715d350f9db22e4859c5856ed4d7fafb08b7355457854ce774df8",
+    poh_sha: "150f01670b2e89258426c7b744490576e6b86c95b70d9e2615309877e9126cfd",
+    archive_sha: "a653b7d097480357bd8e6a8a151565cfc202ab49dae6b15c81ce322000d7bddc",
+    producer: ("horizon-qualify-230-adjacent-99587581-split-v1.service", "a1038776522b4cdebf70d5c604f076dc"),
+    guard: "horizon-230-adjacent-99587581-protective-v1.service",
+    timer: "horizon-230-adjacent-99587581-protective-v1.timer",
+    watcher: ("epoch230-adjacent-99587581-terminal-v1.service", "339f869fc29145dda8a0d84c9f9fe41f"),
+    verifier: ("qa-foundation-230-99587581-adjacent-private-verification-v1.service", "855ca72f14be4076bf87fd2c6ca0870c"),
+    blocks: 7_300,
+    stopped: &[],
+};
+
+const AFTER_99587581: ConsumedBootstrap = ConsumedBootstrap {
+    epoch: 230,
+    bucket: "mainnet-beta-ledger-europe-fr2",
+    prefix: "99359376/hourly",
+    custody_sha: Some("ff8a2dcc63300c7f7cd1c06b33f001115dd93ca71743c6aabb13c3fa0f3c9ec9"),
+    slot: 99_587_581,
+    terminal_slot: 99_595_323,
+    state: "/var/lib/jetstreamer/horizon230-bootstrap-99587581-retirement-v1",
+    window: "/var/lib/jetstreamer/horizon230-99595323-adjacent-runtime-v1",
+    cache: "/home/ubuntu/.jetstreamer-private/epoch230-99587581-successor-bootstrap-intake-v1",
+    reader_scope: "/home/ubuntu/.jetstreamer-private/epoch230-99587581-successor-bootstrap-intake-v1",
+    apply_unit: Some("qa-foundation-230-99587581-retirement-apply-v1.service"),
+    name: "snapshot-99587581-Cg6KR3HJziCLvmxEnTaYKG2ALJV3hwg2krK743EbQVNV.tar.zst",
+    size: 10_406_517_324,
+    generation: 1_633_495_966_588_712,
+    sha: "efac5ae77ea2195b7af1493ca3c55b735ebae3eeab8687fa8c055c22a9a4c891",
+    crc32c: "k6R/IQ==",
+    md5: "urzPE6efSdFloiyH0NERkA==",
+    etag: "CKi+0tb+tPMCEAE=",
+    restore_proof: "/var/lib/jetstreamer/horizon230-bootstrap-99587581-retirement-v1/restore-proof.json",
+    restore_sha: "d9736a94563d2f6ff580df934a0a0bbc42d088f50ef4edacf5cc022c129735fd",
+    profile_name: "profile.json",
+    profile_sha: "97bfc7b389b8da067077fdf80550ad6f03b41ab897b7662151a8d60d4c6686af",
+    terminal_sha: "6eb29d3ceca266abd5ad77b0b8a425891dc1b1662b25c5992a497872d775db50",
+    poh_sha: "d4468f4f2b8530df10541d4b6a61a4cb4985f53f786cb80c42653bc1ce1802f4",
+    archive_sha: "afe2b7f9ca1d19fa8f39b48d85b78df59eed1c59436879b5daae5cc176815007",
+    producer: ("horizon-qualify-230-adjacent-99595323-split-v1.service", "6acc535fca35444b9f90c1216390a1f8"),
+    guard: "horizon-230-adjacent-99595323-protective-v1.service",
+    timer: "horizon-230-adjacent-99595323-protective-v1.timer",
+    watcher: ("epoch230-adjacent-99595323-terminal-v1.service", "f7afb25a281348648b23390841436000"),
+    verifier: ("qa-foundation-230-99595323-adjacent-private-verification-v1.service", "cc99e843637548c6bab0b7c1c211f60f"),
+    blocks: 7_400,
+    stopped: &[],
+};
+
 pub(super) fn for_command(command: &str) -> Option<&'static ConsumedBootstrap> {
     match command {
         "--check-bootstrap-296-128129775" | "--retire-bootstrap-296-128129775" => {
@@ -245,6 +335,12 @@ pub(super) fn for_command(command: &str) -> Option<&'static ConsumedBootstrap> {
         }
         "--check-bootstrap-296-128193392" | "--retire-bootstrap-296-128193392" => {
             Some(&AFTER_128193392)
+        }
+        "--check-bootstrap-230-99579782" | "--retire-bootstrap-230-99579782" => {
+            Some(&AFTER_99579782)
+        }
+        "--check-bootstrap-230-99587581" | "--retire-bootstrap-230-99587581" => {
+            Some(&AFTER_99587581)
         }
         _ => None,
     }
@@ -392,27 +488,25 @@ pub(super) fn run(
             && directory.uid() == 0
             && directory.mode() & 0o077 == 0
             && metadata.parent() == Some(state),
-        "foreign epoch 296 retirement state"
+        "foreign consumed-bootstrap retirement state"
     );
     let path = Path::new(scope.cache).join(scope.name);
     let restore_path = Path::new(scope.restore_proof);
     let restore: Value = read_bound(restore_path, scope.restore_sha, JSON_LIMIT)?;
     let proof: Value = read_bound(metadata, metadata_sha, JSON_LIMIT)?;
     let object = &proof["object"];
-    let uri = format!(
-        "gs://mainnet-beta-ledger-us-ny5/127870084/hourly/{}#{}",
-        scope.name, scope.generation
-    );
+    let object_name = format!("{}/{}", scope.prefix, scope.name);
+    let uri = format!("gs://{}/{}#{}", scope.bucket, object_name, scope.generation);
     ensure!(
         proof["schema"]
             == format!(
-                "foundation-epoch296-{}-bootstrap-generation-recheck-v1",
-                scope.slot
+                "foundation-epoch{}-{}-bootstrap-generation-recheck-v1",
+                scope.epoch, scope.slot
             )
             && proof["restore"] == json!({"path":restore_path,"sha256":scope.restore_sha})
             && proof["downloaded_bytes"] == 0
-            && object["bucket"] == "mainnet-beta-ledger-us-ny5"
-            && object["name"] == format!("127870084/hourly/{}", scope.name)
+            && object["bucket"] == scope.bucket
+            && object["name"] == object_name
             && object["generation"] == scope.generation.to_string()
             && object["size"] == scope.size
             && object["crc32c_hash"] == scope.crc32c
@@ -427,7 +521,7 @@ pub(super) fn run(
             && restore["file"]["sha256"] == scope.sha
             && restore["file"]["crc32c_base64"] == object["crc32c_hash"]
             && restore["file"]["md5_base64"] == object["md5_hash"],
-        "epoch 296 restore and rechecked object identities differ"
+        "bootstrap restore and rechecked object identities differ"
     );
     let window = Path::new(scope.window);
     let terminal_path = window.join("terminal.json");
@@ -448,7 +542,9 @@ pub(super) fn run(
             .as_str()
             .context("missing verified archive path")?,
     );
-    let terminal_matches = if [AFTER_128186873.slot, AFTER_128193392.slot].contains(&scope.slot) {
+    let terminal_matches = if scope.epoch == 230
+        || [AFTER_128186873.slot, AFTER_128193392.slot].contains(&scope.slot)
+    {
         terminal["unit"] == scope.producer.0
             && terminal["producer_drained"] == true
             && terminal["bootstrap_slot"] == scope.slot
@@ -459,8 +555,8 @@ pub(super) fn run(
             && terminal["publication_authorized"] == false
             && poh["schema"]
                 == format!(
-                    "foundation-epoch296-{}-adjacent-private-verification-completion-v1",
-                    scope.terminal_slot
+                    "foundation-epoch{}-{}-adjacent-private-verification-completion-v1",
+                    scope.epoch, scope.terminal_slot
                 )
             && poh["full_poh_verified"] == true
     } else {
@@ -469,17 +565,31 @@ pub(super) fn run(
             && terminal["canonical_epoch_publication_authorized"] == false
             && poh["schema"] == "foundation-epoch296-adjacent-private-verification-completion-v1"
     };
+    let bootstrap_matches = if let Some(custody_sha) = scope.custody_sha {
+        let custody_binding: Binding = serde_json::from_value(profile["bootstrap_custody"].clone())?;
+        ensure!(custody_binding.sha256 == custody_sha, "foreign bootstrap custody");
+        let custody: Value = read_bound(&custody_binding.path, custody_sha, JSON_LIMIT)?;
+        custody["input"]["path"] == json!(path)
+            && custody["input"]["sha256"] == scope.sha
+            && custody["input"]["generation"] == scope.generation.to_string()
+            && custody["input"]["bytes"] == scope.size
+            && custody["publication_authorized"] == false
+            && terminal["timer"]["Id"] == scope.timer
+    } else {
+        profile["guard_timer"] == scope.timer
+            && profile["readonly_bindings"][0]["path"] == json!(path)
+            && profile["readonly_bindings"][0]["sha256"] == scope.sha
+    };
+    let terminal_schema = if scope.epoch == 230 {
+        "foundation-epoch230-hourly-terminal-v1".to_owned()
+    } else {
+        format!("foundation-epoch296-{}-adjacent-terminal-v1", scope.terminal_slot)
+    };
     ensure!(
         profile["unit"] == scope.producer.0
             && profile["guard_unit"] == scope.guard
-            && profile["guard_timer"] == scope.timer
-            && profile["readonly_bindings"][0]["path"] == json!(path)
-            && profile["readonly_bindings"][0]["sha256"] == scope.sha
-            && terminal["schema"]
-                == format!(
-                    "foundation-epoch296-{}-adjacent-terminal-v1",
-                    scope.terminal_slot
-                )
+            && bootstrap_matches
+            && terminal["schema"] == terminal_schema
             && terminal["invocation_id"] == scope.producer.1
             && terminal["state"] == "checkpoint-verified"
             && terminal["guard_drained"] == true
@@ -492,7 +602,7 @@ pub(super) fn run(
             && poh["blocks"] == scope.blocks
             && poh["publication_authorized"] == false
             && archive["sha256"] == scope.archive_sha,
-        "consuming epoch 296 window lacks its exact terminal or full PoH proof"
+        "consuming replay window lacks its exact terminal or full PoH proof"
     );
     let archive_state = || -> Result<()> {
         let metadata = open_regular(archive_path)?.metadata()?;
@@ -534,7 +644,7 @@ pub(super) fn run(
             restore: &restore,
             proof: &proof,
             metadata_sha,
-            context: json!({"epoch":296,"slot":scope.slot,"archive":archive,"closure":closure,
+            context: json!({"epoch":scope.epoch,"slot":scope.slot,"archive":archive,"closure":closure,
                 "tool":self_sha,"profile_sha256":scope.profile_sha,"terminal_sha256":scope.terminal_sha,
                 "poh_sha256":scope.poh_sha,"restore_sha256":scope.restore_sha}),
         },
@@ -593,6 +703,15 @@ mod tests {
                 assert!(scope.name.starts_with(&format!("snapshot-{slot}-")));
             }
         }
+        for (slot, terminal, blocks) in [(99_579_782, 99_587_581, 7_300), (99_587_581, 99_595_323, 7_400)] {
+            for verb in ["check", "retire"] {
+                let scope = for_command(&format!("--{verb}-bootstrap-230-{slot}")).unwrap();
+                assert_eq!((scope.epoch, scope.slot, scope.terminal_slot, scope.blocks), (230, slot, terminal, blocks));
+                assert!(scope.custody_sha.is_some());
+                assert!(scope.name.starts_with(&format!("snapshot-{slot}-")));
+            }
+        }
+        assert!(for_command("--retire-bootstrap-230-99587580").is_none());
         assert!(for_command("--retire-bootstrap-296-128129776").is_none());
     }
 }
