@@ -608,8 +608,13 @@ def launch(kit, quote, remote, route=FIRST):
     if route.flag == RETAINED_99919374_FLAG:
         projection = ops.bound(profile["canonical_static_projection"])
         assert profile["canonical_static_projection"] == adjacent_layout["canonical_static_projection"]
-        assert projection["layout"] == preflight["namespace_input"]
+        assert projection["canonical_layout"] == preflight["namespace_input"]
+        assert projection["layout"] == adjacent_layout["namespace_view"]
+        assert projection["layout"]["sha256"] == ops.bound(preflight["namespace"])["sealed_input_sha256"]
+        deployed_layout = ops.bound(projection["layout"])
+        assert deployed_layout["canonical_layout"] == preflight["namespace_input"]
         mount = projection["mount"]
+        assert deployed_layout["canonical_static_mount"] == mount
         assert Path(mount["target"]) == Path(node).parent
         assert mount["source"] == str(BASE / "horizon231-99919374-production-view-v1")
         projected_members = mount["members"]

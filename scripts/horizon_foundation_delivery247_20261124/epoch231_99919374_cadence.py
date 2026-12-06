@@ -75,9 +75,11 @@ def checked_release():
     assert release["source"] == sealed(SOURCE_PATH, SOURCE_SHA)
     window = bound(release["source"])
     assert release["prior_terminal"] == window["prior_terminal"]
-    comparison = bound(window["strict_overlap"])
-    assert comparison["strict_overlap_accepted"] is True
+    completion = bound(window["strict_overlap"])
+    assert completion["strict_overlap_accepted"] is True and completion["publication_authorized"] is False
+    comparison = bound(completion["result"])
     assert comparison["successor"] == release["prior_terminal"]
+    assert comparison["successor_verification"] == window["prior_verification"]
     assert comparison["publication_authorized"] is False
     check = bound(release["terminal_qualification"])
     assert check["binary"] == release["collector"] and check["tests_passed"] == release["terminal_tests"]

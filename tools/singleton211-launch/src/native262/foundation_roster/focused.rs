@@ -4175,7 +4175,10 @@ fn verify_epoch231_retained_99919374(receipt: &Value, layout: &Value, namespace:
     let overlap = binding(&window["strict_overlap"])?;
     let previous = terminal.sealed()?;
     let verified = proof.sealed()?;
-    let comparison = overlap.sealed()?;
+    let completion = overlap.sealed()?;
+    let comparison = binding(&completion["result"])?.sealed()?;
+    let projection = binding(&layout["canonical_static_projection"])?.sealed()?;
+    let deployed = binding(&projection["layout"])?.sealed()?;
     let worker = binding(&receipt["worker_acceptance"])?.sealed()?;
     Ok(source.sha256 == "d2b3a11e50fdbc456669b94a2fa1ad253159de2a83d2fbdc591ec95c2581bebd"
         && window["schema"] == "foundation-epoch231-99919374-retained-source-v1"
@@ -4183,7 +4186,11 @@ fn verify_epoch231_retained_99919374(receipt: &Value, layout: &Value, namespace:
         && window["terminal_slot"] == 99_919_374
         && window["expected_blocks"] == 42_500
         && window["publication_authorized"] == false
-        && namespace["sealed_input_sha256"] == receipt["namespace_input"]["sha256"]
+        && projection["canonical_layout"] == receipt["namespace_input"]
+        && projection["layout"] == layout["namespace_view"]
+        && namespace["sealed_input_sha256"] == projection["layout"]["sha256"]
+        && deployed["canonical_layout"] == receipt["namespace_input"]
+        && deployed["canonical_static_mount"] == projection["mount"]
         && worker["feature"] == "epoch231-checkpoint-99919374"
         && worker["worker"] == layout["inputs"]["worker"]
         && worker["last_slot"] == 99_919_374
@@ -4198,8 +4205,10 @@ fn verify_epoch231_retained_99919374(receipt: &Value, layout: &Value, namespace:
         && verified["blocks"] == 35_200
         && verified["verified"] == true
         && verified["publication_authorized"] == false
-        && comparison["strict_overlap_accepted"] == true
+        && completion["strict_overlap_accepted"] == true
+        && completion["publication_authorized"] == false
         && comparison["successor"] == json!(terminal)
+        && comparison["successor_verification"] == json!(proof)
         && comparison["publication_authorized"] == false)
 }
 
