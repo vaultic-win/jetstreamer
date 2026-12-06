@@ -487,6 +487,45 @@ pub(super) const RETAINED_115107409: Window = Window {
     ..ADJACENT_115069270
 };
 
+
+pub(super) const RETRY_RETAINED_115107409: Window = Window {
+    state: "/var/lib/jetstreamer/horizon266-window-115063170-115107409-retained-runtime-v2",
+    unit: "horizon-qualify-checkpoint-continuation-266-window-115107409-retained-v2.service",
+    profile_sha: match option_env!("JETSTREAMER_EPOCH266_115107409_RETRY_PROFILE_SHA256") {
+        Some(sha) => sha,
+        None => "",
+    },
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115107409-retained-v2",
+    pid1_exit: "/var/lib/jetstreamer/horizon266-window-115107409-retained-pid1-exit-v2/evidence/pid1-exit.json",
+    terminal: "/var/lib/jetstreamer/horizon266-window-115107409-retained-terminal-v2/evidence/terminal-evidence.json",
+    guard: "horizon-266-window-115107409-retained-protective-v2.service",
+    timer: "horizon-266-window-115107409-retained-protective-v2.timer",
+    ..RETAINED_115107409
+};
+
+#[test]
+fn retained_115107409_retry_preserves_lineage_with_a_distinct_nine_hour_scope() {
+    let original = &RETAINED_115107409;
+    let retry = &RETRY_RETAINED_115107409;
+    assert_eq!((retry.bootstrap, retry.last), (original.bootstrap, original.last));
+    assert_eq!(retry.terminal_accounts, original.terminal_accounts);
+    assert_eq!(retry.finalized_blockhash(), original.finalized_blockhash());
+    assert_eq!(
+        retry.intermediate_checkpoints().iter().map(|scope| scope.last).collect::<Vec<_>>(),
+        original.intermediate_checkpoints().iter().map(|scope| scope.last).collect::<Vec<_>>()
+    );
+    assert_eq!(retry.intermediate_checkpoints().len(), 6);
+    assert_ne!(retry.root, original.root);
+    assert_ne!(retry.state, original.state);
+    assert_ne!(retry.unit, original.unit);
+    assert_ne!(retry.pid1_exit, original.pid1_exit);
+    assert_ne!(retry.terminal, original.terminal);
+    assert_ne!(retry.timer, original.timer);
+    assert_ne!(retry.guard, original.guard);
+    assert_eq!(retry.exit_capture_timeout_ms(), 32_500_000);
+    assert_eq!(original.exit_capture_timeout_ms(), 21_700_000);
+}
+
 #[test]
 fn retained_115075012_requires_the_intermediate_checkpoint_and_finalized_blockhash() {
     let scope = &RETAINED_115075012;
@@ -765,7 +804,7 @@ impl Window {
             unit if unit == RETAINED_115087500.unit => &[&ADJACENT_115069270, &RETAINED_115075012, &RETAINED_115080914],
             unit if unit == RETAINED_115093827.unit => &[&ADJACENT_115069270, &RETAINED_115075012, &RETAINED_115080914, &RETAINED_115087500],
             unit if unit == RETAINED_115100605.unit => &[&ADJACENT_115069270, &RETAINED_115075012, &RETAINED_115080914, &RETAINED_115087500, &RETAINED_115093827],
-            unit if unit == RETAINED_115107409.unit => &[&ADJACENT_115069270, &RETAINED_115075012, &RETAINED_115080914, &RETAINED_115087500, &RETAINED_115093827, &RETAINED_115100605],
+            unit if [RETAINED_115107409.unit, RETRY_RETAINED_115107409.unit].contains(&unit) => &[&ADJACENT_115069270, &RETAINED_115075012, &RETAINED_115080914, &RETAINED_115087500, &RETAINED_115093827, &RETAINED_115100605],
             _ => &[],
         }
     }
@@ -775,7 +814,9 @@ impl Window {
     }
 
     pub(super) fn exit_capture_timeout_ms(&self) -> i32 {
-        if [RETAINED_115075012.unit, RETAINED_115080914.unit, RETAINED_115087500.unit, RETAINED_115093827.unit, RETAINED_115100605.unit, RETAINED_115107409.unit].contains(&self.unit) {
+        if self.unit == RETRY_RETAINED_115107409.unit {
+            32_500_000
+        } else if [RETAINED_115075012.unit, RETAINED_115080914.unit, RETAINED_115087500.unit, RETAINED_115093827.unit, RETAINED_115100605.unit, RETAINED_115107409.unit].contains(&self.unit) {
             21_700_000
         } else if self.unit == ADJACENT_115069270.unit {
             14_500_000
@@ -835,7 +876,7 @@ impl Window {
                 Some("3o1nrL11aX77tGafVefEFdpRyp2ip7RaySsmcVM98MJz"),
             unit if unit == RETAINED_115100605.unit =>
                 Some("14EDVz8W5joz3SMe1o5ewVaS96oyuS8X2YS2rmCtoBVd"),
-            unit if unit == RETAINED_115107409.unit =>
+            unit if [RETAINED_115107409.unit, RETRY_RETAINED_115107409.unit].contains(&unit) =>
                 Some("5WkDNSC6fveh5BTfoB4RQb6savEffJQ4pabBeweg2UHv"),
             _ => None,
         }
