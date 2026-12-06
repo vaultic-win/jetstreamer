@@ -88,11 +88,17 @@ fn main() {
     const EPOCH231_RETAINED_99888826: &str = "CARGO_FEATURE_EPOCH231_RETAINED_99888826_DIAGNOSTIC";
     const EPOCH231_RETAINED_99896114: &str = "CARGO_FEATURE_EPOCH231_RETAINED_99896114_DIAGNOSTIC";
     const EPOCH231_RETAINED_99904088: &str = "CARGO_FEATURE_EPOCH231_RETAINED_99904088_DIAGNOSTIC";
+    const EPOCH231_RETAINED_99919374: &str = "CARGO_FEATURE_EPOCH231_RETAINED_99919374_DIAGNOSTIC";
     assert!(
-        [EPOCH231_RETAINED_99888826, EPOCH231_RETAINED_99896114, EPOCH231_RETAINED_99904088]
-            .into_iter()
-            .filter(|key| env::var_os(key).is_some())
-            .count() <= 1,
+        [
+            EPOCH231_RETAINED_99888826,
+            EPOCH231_RETAINED_99896114,
+            EPOCH231_RETAINED_99904088,
+            EPOCH231_RETAINED_99919374,
+        ]
+        .into_iter()
+        .filter(|key| env::var_os(key).is_some())
+        .count() <= 1,
         "select only one retained epoch 231 checkpoint"
     );
     const EPOCH229_HOURLY: &str = "CARGO_FEATURE_EPOCH229_HOURLY_TRANSACTION_DEMOTION_QUALIFICATION";
@@ -126,6 +132,7 @@ fn main() {
                                 EPOCH231_RETAINED_99888826,
                                 EPOCH231_RETAINED_99896114,
                                 EPOCH231_RETAINED_99904088,
+                                EPOCH231_RETAINED_99919374,
                                 "CARGO_FEATURE_DEFAULT",
                             ]
                             .contains(&key.as_ref())
@@ -181,6 +188,8 @@ fn main() {
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH231_99896114_WORKER_SHA256");
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH231_99904088_WORKER_SHA256");
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH231_99904088_SOURCE_SHA256");
+    println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH231_99919374_WORKER_SHA256");
+    println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH231_99919374_SOURCE_SHA256");
     let standalone_entries = env::var_os("CARGO_FEATURE_EPOCH140_SUFFIX_RECORDING").is_some()
         || env::var_os("CARGO_FEATURE_EPOCH141_HOURLY_ORIGINAL_QUALIFICATION").is_some();
     println!("cargo:rustc-check-cfg=cfg(standalone_original_entries)");

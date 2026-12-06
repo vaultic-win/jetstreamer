@@ -1218,6 +1218,7 @@ impl HistoricalReplay {
         #[cfg(any(
             feature = "epoch231-retained-99896114-diagnostic",
             feature = "epoch231-retained-99904088-diagnostic",
+            feature = "epoch231-retained-99919374-diagnostic",
         ))]
         crate::checkpoint_continuation231::verify_retained_checkpoint(&summary)?;
         #[cfg(feature = "epoch169-signed-final-tail")]

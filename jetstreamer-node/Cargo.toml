@@ -100,6 +100,7 @@ epoch231-adjacent-99881173-diagnostic = ["epoch231-adjacent-99873490-diagnostic"
 epoch231-retained-99888826-diagnostic = ["epoch231-adjacent-99881173-diagnostic"]
 epoch231-retained-99896114-diagnostic = ["epoch231-adjacent-99881173-diagnostic"]
 epoch231-retained-99904088-diagnostic = ["epoch231-adjacent-99881173-diagnostic"]
+epoch231-retained-99919374-diagnostic = ["epoch231-adjacent-99881173-diagnostic"]
 # Private epoch 266 hourly window after the verified retained seam.
 epoch266-checkpoint-continuation-diagnostic = []
 # Private epoch 271 comparison against the snapshot producer's runtime version.
