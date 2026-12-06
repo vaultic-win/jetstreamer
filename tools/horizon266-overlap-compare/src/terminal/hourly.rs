@@ -647,6 +647,11 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
     let guard_ref: Reference = serde_json::from_value(row["active_guard"].clone())?;
     let token_ref: Reference = serde_json::from_value(row["launch_token"].clone())?;
     let release_ref: Reference = serde_json::from_value(row["guard_release_fit"].clone())?;
+    let token_root = if scope.unit == EPOCH296_128193392_ADJACENT.unit {
+        Path::new("/var/lib/jetstreamer/horizon296-codec-window-128193392-adjacent-tokens-v1").to_path_buf()
+    } else {
+        state.join("tokens")
+    };
     ensure!(
         row["schema"] == "jetstreamer-historical-performance-launch-receipt-v1"
             && row["epoch"] == scope.epoch
@@ -668,11 +673,7 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
             && admission_ref.path == state.join("admission.json")
             && plan_ref.path == state.join("guard-plan.json")
             && release_ref.path == state.join("guard-release-fit.json")
-            && token_ref.path
-                == state
-                    .join("tokens")
-                    .join(invocation)
-                    .join("guard-admission.json"),
+            && token_ref.path == token_root.join(invocation).join("guard-admission.json"),
         "hourly replay launch scope differs"
     );
     let profile = profile_ref.read()?;
