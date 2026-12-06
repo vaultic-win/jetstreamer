@@ -1,6 +1,6 @@
 //! Retire the consumed 128157157 bootstrap after exact replay and verification closure.
 use super::{
-    appendvec292::failed::{StoppedReference, no_readers},
+    appendvec292::failed::{StoppedReference, no_readers_except_own_mount},
     snapshot296::{BoundCache, evict_cache},
     *,
 };
@@ -11,6 +11,8 @@ pub(super) struct ConsumedBootstrap {
     state: &'static str,
     window: &'static str,
     cache: &'static str,
+    reader_scope: &'static str,
+    apply_unit: Option<&'static str>,
     name: &'static str,
     size: u64,
     generation: u64,
@@ -39,6 +41,8 @@ const AFTER_128129775: ConsumedBootstrap = ConsumedBootstrap {
     state: "/var/lib/jetstreamer/horizon296-128129775-bootstrap-retirement-v1",
     window: "/var/lib/jetstreamer/horizon296-codec-window-128136138-v1",
     cache: "/home/ubuntu/.jetstreamer-private/epoch296-post128129775-source.ryksffw7/intake",
+    reader_scope: "/home/ubuntu/.jetstreamer-private/epoch296-post128129775-source.ryksffw7",
+    apply_unit: Some("qa-foundation-296-128129775-retirement-apply-v3.service"),
     name: "snapshot-128129775-Ff8qG3qArq7kFKR5J21bgNr96BdJ9svvcMyFRSvWNRsd.tar.zst",
     size: 21_503_264_537,
     generation: 1_649_156_925_347_977,
@@ -76,6 +80,8 @@ const AFTER_128157157: ConsumedBootstrap = ConsumedBootstrap {
     state: "/var/lib/jetstreamer/horizon296-128157157-bootstrap-retirement-v1",
     window: "/var/lib/jetstreamer/horizon296-codec-window-128164853-v1",
     cache: "/home/ubuntu/.jetstreamer-private/epoch296-after-128157157-source.xxWAqSsU/bootstrap-intake",
+    reader_scope: "/home/ubuntu/.jetstreamer-private/epoch296-after-128157157-source.xxWAqSsU/bootstrap-intake",
+    apply_unit: None,
     name: "snapshot-128157157-GqYXkPe1DMx5UZC8YzvqNjC1vEHAW8eUBvfdHqHrHwQp.tar.zst",
     size: 21_614_181_825,
     generation: 1_649_156_945_303_993,
@@ -157,6 +163,99 @@ fn pid1_success(unit: &str, invocation: &str) -> Result<Value> {
         "foreign PID 1 success event for {unit}"
     );
     Ok(event["__CURSOR"].clone())
+}
+
+fn authenticated_apply_mount(unit: &str, scope: &Path, target: &Path) -> Result<Value> {
+    let iid = std::env::var("INVOCATION_ID")?;
+    ensure!(
+        iid.len() == 32
+            && iid
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
+        "invalid retirement invocation ID"
+    );
+    let fragment = Path::new("/run/systemd/transient").join(unit);
+    let group = format!("/system.slice/{unit}");
+    let owner = Command::new("/usr/bin/systemctl")
+        .args([
+            "show",
+            unit,
+            "-p",
+            "Id,ActiveState,MainPID,InvocationID,FragmentPath,ControlGroup",
+        ])
+        .output()?;
+    ensure!(
+        owner.status.success(),
+        "cannot inspect retirement apply unit"
+    );
+    let fields = std::str::from_utf8(&owner.stdout)?;
+    for expected in [
+        format!("Id={unit}"),
+        "ActiveState=active".into(),
+        format!("MainPID={}", std::process::id()),
+        format!("InvocationID={iid}"),
+        format!("FragmentPath={}", fragment.display()),
+        format!("ControlGroup={group}"),
+    ] {
+        ensure!(
+            fields.lines().any(|line| line == expected),
+            "foreign retirement apply owner"
+        );
+    }
+    ensure!(
+        fs::read_to_string("/proc/self/cgroup")?
+            .lines()
+            .any(|line| line == format!("0::{group}")),
+        "foreign retirement apply cgroup"
+    );
+    let mut file = open_regular(&fragment)?;
+    let metadata = file.metadata()?;
+    ensure!(
+        metadata.uid() == 0 && metadata.mode() & 0o022 == 0 && metadata.nlink() == 1,
+        "untrusted retirement service definition"
+    );
+    let mut raw = String::new();
+    (&mut file).take((64 << 10) + 1).read_to_string(&mut raw)?;
+    ensure!(
+        raw.len() <= 64 << 10
+            && identity(&metadata) == identity(&file.metadata()?)
+            && identity(&metadata) == identity(&fragment.symlink_metadata()?),
+        "changed retirement service definition"
+    );
+    let basename = scope
+        .file_name()
+        .context("missing retirement source name")?
+        .to_string_lossy();
+    let mut references = raw.lines().filter(|line| line.contains(&*basename));
+    ensure!(
+        references
+            .next()
+            .and_then(|line| line.strip_prefix("ReadWritePaths="))
+            .is_some_and(|paths| paths
+                .split_whitespace()
+                .any(|entry| { Path::new(entry.trim_matches('"')) == scope }))
+            && references.next().is_none()
+            && target.starts_with(scope),
+        "unexpected source reference in the retirement apply definition"
+    );
+    let digest_source = raw
+        .lines()
+        .filter(|line| {
+            ![
+                "#",
+                ";",
+                "Description=",
+                "Documentation=",
+                "After=",
+                "Before=",
+            ]
+            .iter()
+            .any(|prefix| line.trim_start().starts_with(*prefix))
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    Ok(json!({"origin":fragment,"chain":[],"targets":[target],
+        "sha256":format!("{:x}",Sha256::digest(digest_source.as_bytes()))}))
 }
 
 pub(super) fn run(
@@ -309,7 +408,18 @@ pub(super) fn run(
                 terminal_unit(unit)?;
             }
             assert_no_nested_mount(&path)?;
-            let schedule = no_readers(Path::new(scope.cache), &path, scope.stopped)?;
+            let reader_scope = Path::new(scope.reader_scope);
+            let own_mount = scope
+                .apply_unit
+                .filter(|_| apply)
+                .map(|unit| authenticated_apply_mount(unit, reader_scope, &path))
+                .transpose()?;
+            let schedule = no_readers_except_own_mount(
+                reader_scope,
+                &path,
+                scope.stopped,
+                own_mount.as_ref(),
+            )?;
             let readers = process_references::scan(Path::new("/proc"), &path)?;
             ensure!(
                 readers.inspected_processes > 0 && readers.references.is_empty(),

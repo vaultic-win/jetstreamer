@@ -81,6 +81,15 @@ pub(crate) fn no_readers(
     target: &Path,
     stopped: &[(&str, &str, StoppedReference)],
 ) -> Result<Value> {
+    no_readers_except_own_mount(scope, target, stopped, None)
+}
+
+pub(crate) fn no_readers_except_own_mount(
+    scope: &Path,
+    target: &Path,
+    stopped: &[(&str, &str, StoppedReference)],
+    own_mount: Option<&Value>,
+) -> Result<Value> {
     let report = scheduled_census(scope, target)?;
     let mut verified = Vec::new();
     for &(unit, invocation, reference) in stopped {
@@ -212,10 +221,16 @@ pub(crate) fn no_readers(
         }
         verified.push((unit, reference));
     }
+    let mut own_mount_found = false;
     for referrer in report["remaining"]
         .as_array()
         .context("invalid scheduled-reader response")?
     {
+        if own_mount == Some(referrer) {
+            ensure!(!own_mount_found, "duplicate retirement sandbox mount");
+            own_mount_found = true;
+            continue;
+        }
         ensure!(
             verified
                 .iter()
@@ -223,6 +238,10 @@ pub(crate) fn no_readers(
             "unexpected scheduled reference to stopped scratch"
         );
     }
+    ensure!(
+        own_mount.is_none() || own_mount_found,
+        "retirement sandbox mount not found"
+    );
     let processes = process_references::scan(Path::new("/proc"), target)?;
     ensure!(
         processes.inspected_processes > 0 && processes.references.is_empty(),
