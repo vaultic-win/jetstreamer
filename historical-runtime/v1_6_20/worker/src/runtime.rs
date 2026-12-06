@@ -375,7 +375,7 @@ impl RuntimeState {
         validation: EntryValidation,
     ) -> Result<EntryProcessed, String> {
         let commit = || self.commit_entry(&prepared, validation);
-        #[cfg(feature = "epoch229-hourly-transaction-demotion")]
+        #[cfg(any(feature = "epoch229-hourly-transaction-demotion", feature = "epoch230-hourly-transaction-demotion"))]
         if let Some(index) = prepared.demotion_transaction {
             use solana_sdk::message::epoch229_hourly_demotion;
             return epoch229_hourly_demotion::with_signed_message(
@@ -902,7 +902,7 @@ fn validate_candidate_snapshot_slot(slot: u64) -> Result<(), String> {
     if crate::epoch229_profile::ENABLED {
         crate::epoch229_profile::validate_snapshot(slot)?;
     }
-    if cfg!(feature = "epoch230-called-program-demotion") {
+    if crate::epoch230_profile::ENABLED {
         crate::epoch230_profile::validate_snapshot(slot)?;
     }
     if cfg!(feature = "epoch231-called-program-demotion") {
@@ -941,7 +941,7 @@ fn validate_candidate_entry_slot(slot: u64) -> Result<(), String> {
 fn effective_max_supported_entry_slot_exclusive() -> u64 {
     if crate::epoch229_profile::ENABLED {
         crate::epoch229_profile::END_EXCLUSIVE
-    } else if cfg!(feature = "epoch230-called-program-demotion") {
+    } else if crate::epoch230_profile::ENABLED {
         crate::epoch230_profile::END_EXCLUSIVE
     } else if cfg!(feature = "epoch231-called-program-demotion") {
         crate::epoch231_profile::END_EXCLUSIVE
@@ -965,7 +965,7 @@ fn effective_max_supported_entry_slot_exclusive() -> u64 {
 fn effective_min_supported_entry_slot() -> u64 {
     if crate::epoch229_profile::ENABLED {
         crate::epoch229_profile::BOOTSTRAP_SLOT + 1
-    } else if cfg!(feature = "epoch230-called-program-demotion") {
+    } else if crate::epoch230_profile::ENABLED {
         crate::epoch230_profile::BOOTSTRAP_SLOT + 1
     } else if cfg!(feature = "epoch231-called-program-demotion") {
         crate::epoch231_profile::BOOTSTRAP_SLOT + 1
@@ -1027,7 +1027,7 @@ fn parse_poh_thread_count(value: &str, maximum: usize) -> Result<usize, String> 
 }
 
 struct PreparedEntry {
-    #[cfg(feature = "epoch229-hourly-transaction-demotion")]
+    #[cfg(any(feature = "epoch229-hourly-transaction-demotion", feature = "epoch230-hourly-transaction-demotion"))]
     demotion_transaction: Option<usize>,
     request: EntryRequest,
     hash: Hash,
@@ -1056,7 +1056,7 @@ fn prepare_entry(request: EntryRequest) -> Result<PreparedEntry, String> {
             .map_err(|message| format!("failed to decode transaction {}: {}", index, message))?;
     }
     Ok(PreparedEntry {
-        #[cfg(feature = "epoch229-hourly-transaction-demotion")]
+        #[cfg(any(feature = "epoch229-hourly-transaction-demotion", feature = "epoch230-hourly-transaction-demotion"))]
         demotion_transaction: crate::epoch229_profile::find_hourly_transaction(
             request.slot,
             &request.transactions,
@@ -1742,6 +1742,43 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "epoch230-hourly-transaction-demotion")]
+    #[test]
+    fn epoch230_scopes_token_write_demotion_to_the_signed_message() {
+        use solana_sdk::message::epoch229_hourly_demotion::{
+            with_signed_message, EPOCH230_SLOT, EPOCH230_WIRE,
+        };
+
+        let wire = EPOCH230_WIRE.to_vec();
+        let transaction: Transaction = bincode::deserialize(&wire).unwrap();
+        transaction.verify().unwrap();
+        let peer = transaction.message.clone();
+        let index = 8;
+        assert!(transaction.message.is_writable(index, true));
+        assert_eq!(
+            crate::epoch229_profile::find_hourly_transaction(
+                EPOCH230_SLOT, &[wire.clone()], &[transaction.clone()]
+            )
+            .unwrap(),
+            Some(0)
+        );
+        assert!(crate::epoch229_profile::find_hourly_transaction(
+            EPOCH230_SLOT - 1, &[wire.clone()], &[transaction.clone()]
+        )
+        .is_err());
+        assert!(crate::epoch229_profile::find_hourly_transaction(
+            EPOCH230_SLOT, &[wire.clone(), wire.clone()],
+            &[transaction.clone(), transaction.clone()]
+        )
+        .is_err());
+        with_signed_message(EPOCH230_SLOT, &wire, &transaction.message, || {
+            assert!(!transaction.message.is_writable(index, true));
+            assert!(peer.is_writable(index, true));
+        })
+        .unwrap();
+        assert!(transaction.message.is_writable(index, true));
+    }
+
     #[test]
     fn candidate_range_is_closed_at_both_ends() {
         if cfg!(feature = "epoch229-hourly-transaction-demotion") {
@@ -1753,6 +1790,11 @@ mod tests {
             assert!(validate_candidate_snapshot_slot(98_927_417).is_ok());
             assert!(validate_candidate_snapshot_slot(98_927_416).is_err());
             assert!(validate_candidate_snapshot_slot(98_927_418).is_err());
+        } else if cfg!(feature = "epoch230-hourly-transaction-demotion") {
+            assert!(validate_candidate_snapshot_slot(99_603_083).is_ok());
+            assert!(validate_candidate_snapshot_slot(99_603_082).is_err());
+            assert!(validate_candidate_snapshot_slot(99_603_084).is_err());
+            assert_eq!(effective_min_supported_entry_slot(), 99_603_084);
         } else if cfg!(feature = "epoch230-vote-boundary-demotion") {
             assert!(validate_candidate_snapshot_slot(99_430_284).is_ok());
             assert!(validate_candidate_snapshot_slot(99_359_376).is_err());
@@ -1857,6 +1899,8 @@ mod tests {
                 98_940_236
             } else if cfg!(feature = "epoch229-called-program-demotion") {
                 98_939_267
+            } else if cfg!(feature = "epoch230-hourly-transaction-demotion") {
+                99_610_875
             } else if cfg!(feature = "epoch230-vote-boundary-demotion") {
                 99_437_434
             } else if cfg!(feature = "epoch230-called-program-demotion") {

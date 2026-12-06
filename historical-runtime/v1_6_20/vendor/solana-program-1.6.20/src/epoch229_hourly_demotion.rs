@@ -51,6 +51,7 @@ pub const THIRTEENTH_SLOT: u64 = 98_975_264;
 #[cfg(feature = "epoch229-bank-98975264")]
 pub const THIRTEENTH_WIRE: &[u8; 415] = include_bytes!("../../../../fixtures/epoch229-98975264-tx116.bin");
 
+#[cfg(feature = "epoch229-hourly-transaction-demotion")]
 pub const SIGNED_MESSAGES: &[(u64, &[u8], usize)] = &[
     (SLOT, WIRE, 3),
     (LATER_SLOT, LATER_WIRE, 3),
@@ -71,6 +72,17 @@ pub const SIGNED_MESSAGES: &[(u64, &[u8], usize)] = &[
     #[cfg(feature = "epoch229-bank-98975264")]
     (THIRTEENTH_SLOT, THIRTEENTH_WIRE, 3),
 ];
+
+#[cfg(all(feature = "epoch229-hourly-transaction-demotion", feature = "epoch230-hourly-transaction-demotion"))]
+compile_error!("epoch 229 and 230 scoped transaction demotion are mutually exclusive");
+
+#[cfg(feature = "epoch230-hourly-transaction-demotion")]
+pub const EPOCH230_SLOT: u64 = 99_605_380;
+#[cfg(feature = "epoch230-hourly-transaction-demotion")]
+pub const EPOCH230_WIRE: &[u8; 625] = include_bytes!("../../../../fixtures/epoch230-99605380-tx1275.bin");
+
+#[cfg(all(feature = "epoch230-hourly-transaction-demotion", not(feature = "epoch229-hourly-transaction-demotion")))]
+pub const SIGNED_MESSAGES: &[(u64, &[u8], usize)] = &[(EPOCH230_SLOT, EPOCH230_WIRE, 8)];
 
 mod token {
     crate::declare_id!("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
@@ -99,13 +111,13 @@ pub fn with_signed_message<T>(
     let (expected, token_index) = SIGNED_MESSAGES
         .iter()
         .find_map(|&(signed_slot, expected, index)| (signed_slot == slot).then(|| (expected, index)))
-        .ok_or("epoch 229 hourly signed Token transaction slot differs")?;
+        .ok_or("scoped signed Token transaction slot differs")?;
     if wire != &expected[..]
         || message.serialize().as_slice() != &expected[MESSAGE_OFFSET..]
         || message.account_keys.get(token_index) != Some(&token::id())
         || message.program_index(1) != Some(token_index)
     {
-        return Err("epoch 229 hourly signed Token transaction binding differs");
+        return Err("scoped signed Token transaction binding differs");
     }
 
     type Match = (*const Message, usize);

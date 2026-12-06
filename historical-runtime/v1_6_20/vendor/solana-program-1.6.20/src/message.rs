@@ -26,8 +26,10 @@ pub const EPOCH230_CALLED_PROGRAM_DEMOTION: bool =
 /// Private worker and SDK must agree on the scoped epoch 229 policy.
 pub const EPOCH229_HOURLY_TRANSACTION_DEMOTION: bool =
     cfg!(feature = "epoch229-hourly-transaction-demotion");
+pub const EPOCH230_HOURLY_TRANSACTION_DEMOTION: bool =
+    cfg!(feature = "epoch230-hourly-transaction-demotion");
 
-#[cfg(feature = "epoch229-hourly-transaction-demotion")]
+#[cfg(any(feature = "epoch229-hourly-transaction-demotion", feature = "epoch230-hourly-transaction-demotion"))]
 #[path = "epoch229_hourly_demotion.rs"]
 pub mod epoch229_hourly_demotion;
 
@@ -387,7 +389,7 @@ impl Message {
 
     pub fn is_writable(&self, i: usize, demote_sysvar_write_locks: bool) -> bool {
         let demote_called_program = EPOCH230_CALLED_PROGRAM_DEMOTION;
-        #[cfg(feature = "epoch229-hourly-transaction-demotion")]
+        #[cfg(any(feature = "epoch229-hourly-transaction-demotion", feature = "epoch230-hourly-transaction-demotion"))]
         let demote_called_program =
             demote_called_program || epoch229_hourly_demotion::selected(self, i);
         (i < (self.header.num_required_signatures - self.header.num_readonly_signed_accounts)

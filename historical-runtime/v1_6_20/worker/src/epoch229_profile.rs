@@ -40,7 +40,7 @@ pub(crate) fn validate_snapshot(slot: u64) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(feature = "epoch229-hourly-transaction-demotion")]
+#[cfg(any(feature = "epoch229-hourly-transaction-demotion", feature = "epoch230-hourly-transaction-demotion"))]
 pub(crate) fn find_hourly_transaction(
     slot: u64,
     wires: &[Vec<u8>],
@@ -56,11 +56,11 @@ pub(crate) fn find_hourly_transaction(
         });
         if let Some((signed_slot, expected, _)) = selected {
             if slot != *signed_slot || wire.as_slice() != &expected[..] || target.is_some() {
-                return Err("unexpected or duplicate epoch 229 hourly Token transaction".into());
+                return Err("unexpected or duplicate scoped Token transaction".into());
             }
             transaction
                 .verify()
-                .map_err(|error| format!("epoch 229 hourly signature: {}", error))?;
+                .map_err(|error| format!("scoped transaction signature: {}", error))?;
             target = Some(index);
         }
     }

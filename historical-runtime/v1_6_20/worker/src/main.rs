@@ -92,6 +92,25 @@ compile_error!("epoch 230 called-program demotion requires an exclusive qualific
 ))]
 compile_error!("epoch 231 called-program demotion requires an exclusive qualification build");
 
+#[cfg(all(
+    feature = "epoch230-hourly-transaction-demotion",
+    any(
+        feature = "capped-shrink-candidate",
+        feature = "diagnostic-singleton",
+        feature = "epoch223-prefix-qualification",
+        feature = "epoch227-capped-qualification",
+        feature = "epoch228-capped-qualification",
+        feature = "epoch228-called-program-demotion",
+        feature = "epoch229-hourly-transaction-demotion",
+        feature = "epoch229-called-program-demotion",
+        feature = "epoch230-called-program-demotion",
+        feature = "epoch231-called-program-demotion",
+        feature = "poh-force-soft",
+        feature = "snapshot-hard-fork-metadata",
+    )
+))]
+compile_error!("epoch 230 hourly transaction demotion requires an exclusive worker");
+
 use jetstreamer_historical_protocol::{
     read_frame, write_frame, AccountWrite, BackendQualification, EntryProcessed,
     EntryProcessedChunk, EntryProcessedChunkBody, EntryRequest, Handshake, Request, RequestBody,
@@ -107,17 +126,21 @@ const _: [(); 1] = [(); (cfg!(feature = "epoch228-called-program-demotion")
     == solana_sdk::message::EPOCH228_CALLED_PROGRAM_DEMOTION) as usize];
 const _: [(); 1] = [(); (cfg!(feature = "epoch229-hourly-transaction-demotion")
     == solana_sdk::message::EPOCH229_HOURLY_TRANSACTION_DEMOTION) as usize];
+const _: [(); 1] = [(); (cfg!(feature = "epoch230-hourly-transaction-demotion")
+    == solana_sdk::message::EPOCH230_HOURLY_TRANSACTION_DEMOTION) as usize];
 const ACTIVATION_GATED_PROGRAM_DEMOTION: bool = cfg!(any(
     feature = "epoch229-called-program-demotion",
     feature = "epoch230-called-program-demotion",
     feature = "epoch231-called-program-demotion",
 ));
 const REQUIRES_ACTIVE_DEMOTION: bool =
-    ACTIVATION_GATED_PROGRAM_DEMOTION || cfg!(feature = "epoch229-hourly-transaction-demotion");
+    ACTIVATION_GATED_PROGRAM_DEMOTION
+        || cfg!(any(feature = "epoch229-hourly-transaction-demotion", feature = "epoch230-hourly-transaction-demotion"));
 const _: [(); 1] = [(); (ACTIVATION_GATED_PROGRAM_DEMOTION
     == solana_sdk::message::EPOCH230_CALLED_PROGRAM_DEMOTION) as usize];
 #[cfg(not(any(
     feature = "epoch229-hourly-transaction-demotion",
+    feature = "epoch230-hourly-transaction-demotion",
     feature = "epoch228-called-program-demotion",
     feature = "epoch229-called-program-demotion",
     feature = "epoch230-called-program-demotion",
@@ -130,7 +153,7 @@ const BACKEND_ID: &str = "solana-v1.6.20-epoch228-called-program-demotion-candid
 const BACKEND_ID: &str = "solana-v1.6.20-epoch229-hourly-transaction-demotion-candidate";
 #[cfg(feature = "epoch229-called-program-demotion")]
 const BACKEND_ID: &str = "solana-v1.6.20-epoch229-called-program-demotion-candidate";
-#[cfg(feature = "epoch230-called-program-demotion")]
+#[cfg(any(feature = "epoch230-called-program-demotion", feature = "epoch230-hourly-transaction-demotion"))]
 const BACKEND_ID: &str = epoch230_profile::BACKEND_ID;
 #[cfg(feature = "epoch231-called-program-demotion")]
 const BACKEND_ID: &str = epoch231_profile::BACKEND_ID;

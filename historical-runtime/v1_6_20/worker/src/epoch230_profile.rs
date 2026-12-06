@@ -1,7 +1,11 @@
-//! Bound each epoch 230 candidate to its own snapshot and terminal checkpoint.
-#[cfg(not(feature = "epoch230-vote-boundary-demotion"))]
+//! Bind each epoch 230 candidate to its own snapshot and terminal checkpoint.
+pub(crate) const ENABLED: bool = cfg!(any(
+    feature = "epoch230-called-program-demotion",
+    feature = "epoch230-hourly-transaction-demotion",
+));
+#[cfg(not(any(feature = "epoch230-vote-boundary-demotion", feature = "epoch230-hourly-transaction-demotion")))]
 pub(crate) const BOOTSTRAP_SLOT: u64 = 99_359_376;
-#[cfg(not(feature = "epoch230-vote-boundary-demotion"))]
+#[cfg(not(any(feature = "epoch230-vote-boundary-demotion", feature = "epoch230-hourly-transaction-demotion")))]
 pub(crate) const END_EXCLUSIVE: u64 = 99_375_856;
 #[cfg(all(
     feature = "epoch230-called-program-demotion",
@@ -15,6 +19,13 @@ pub(crate) const BOOTSTRAP_SLOT: u64 = 99_430_284;
 pub(crate) const END_EXCLUSIVE: u64 = 99_437_434;
 #[cfg(feature = "epoch230-vote-boundary-demotion")]
 pub(crate) const BACKEND_ID: &str = "solana-v1.6.20-epoch230-vote-boundary-demotion-candidate";
+
+#[cfg(feature = "epoch230-hourly-transaction-demotion")]
+pub(crate) const BOOTSTRAP_SLOT: u64 = 99_603_083;
+#[cfg(feature = "epoch230-hourly-transaction-demotion")]
+pub(crate) const END_EXCLUSIVE: u64 = 99_610_875;
+#[cfg(feature = "epoch230-hourly-transaction-demotion")]
+pub(crate) const BACKEND_ID: &str = "solana-v1.6.20-epoch230-hourly-transaction-demotion-candidate";
 
 pub(crate) fn validate_snapshot(slot: u64) -> Result<(), String> {
     if slot != BOOTSTRAP_SLOT {
