@@ -169,7 +169,7 @@ mod route {
         PRIOR_END
     };
     pub(super) const RUN_ROOT: &str = if RETAINED_99919374 {
-        "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99919374-retained-v1"
+        "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99919374-retained-repair-v1"
     } else if NEXT_EXTENSION {
         "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99904088-retained-v1"
     } else if EXTENSION {
@@ -180,7 +180,7 @@ mod route {
         "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99881173-v1"
     };
     pub(super) const UNIT: &str = if RETAINED_99919374 {
-        "horizon-qualify-checkpoint-continuation-231-99919374-retained-v1.service"
+        "horizon-qualify-checkpoint-continuation-231-99919374-retained-repair-v1.service"
     } else if NEXT_EXTENSION {
         "horizon-qualify-checkpoint-continuation-231-99904088-retained-v1.service"
     } else if EXTENSION {
