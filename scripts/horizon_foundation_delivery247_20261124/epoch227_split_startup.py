@@ -206,6 +206,7 @@ def issue(plan_ref, guard, runner, runner_plan, timer, release_root):
             'horizon-qualify-230-adjacent-99603083-split-v1.service',
             'horizon-qualify-230-adjacent-99610874-split-v1.service',
             'horizon-qualify-230-adjacent-99610874-trace-split-v1.service',
+            'horizon-qualify-230-adjacent-99610874-repair-split-v1.service',
         )
     ready_uid = 1000 if canary is None else canary["expected_uid"]
     ready_ref, ready, _ = read_document(ready_path, ready_uid)

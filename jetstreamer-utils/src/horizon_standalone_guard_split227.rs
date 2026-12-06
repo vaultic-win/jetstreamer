@@ -166,6 +166,10 @@ impl Scope {
                 EPOCH230_99610874_TRACE_RECEIPTS,
                 EPOCH230_99610874_TRACE_FIXTURE_RECEIPTS,
             )),
+            super::EPOCH230_99610874_REPAIR_UNIT => Some((
+                "/var/lib/jetstreamer/horizon230-99610874-repair-runtime-v1/guard-receipts",
+                "/var/lib/jetstreamer/horizon230-99610874-repair-startup-fixture-v1/guard-receipts",
+            )),
             _ => None,
         }
     }
@@ -650,7 +654,9 @@ impl Binding {
                 "epoch 230 adjacent guard receipt path or scratch ceiling changed"
             );
         }
-        let home_cap = if self.scope.unit == super::EPOCH230_99610874_TRACE_UNIT {
+        let home_cap = if matches!(self.scope.unit.as_str(),
+            super::EPOCH230_99610874_TRACE_UNIT | super::EPOCH230_99610874_REPAIR_UNIT
+        ) {
             Some(EPOCH230_99610874_TRACE_HOME_BYTES)
         } else if self.scope.adjacent230() {
             Some(EPOCH230_ADJACENT_HOME_BYTES)
@@ -1286,6 +1292,13 @@ mod tests {
         check_natural_split_budget(
             super::super::EPOCH230_99610874_TRACE_UNIT,
             "qualification-230-adjacent-99610874-trace-split-v1",
+            SCRATCH_BYTES,
+            SCRATCH_BYTES - (64 << 20),
+            EPOCH230_99610874_TRACE_HOME_BYTES,
+        );
+        check_natural_split_budget(
+            super::super::EPOCH230_99610874_REPAIR_UNIT,
+            "qualification-230-adjacent-99610874-repair-split-v1",
             SCRATCH_BYTES,
             SCRATCH_BYTES - (64 << 20),
             EPOCH230_99610874_TRACE_HOME_BYTES,

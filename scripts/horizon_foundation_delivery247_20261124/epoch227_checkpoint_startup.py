@@ -36,6 +36,7 @@ CHECKPOINT_STORAGE = {
 TRACE_230_UNIT = "horizon-qualify-230-adjacent-99610874-trace-split-v1.service"
 ADJACENT_230_CHECKPOINTS = {
     TRACE_230_UNIT: 99610874,
+    "horizon-qualify-230-adjacent-99610874-repair-split-v1.service": 99610874,
     "horizon-qualify-230-adjacent-99587581-split-v1.service": 99587581,
     "horizon-qualify-230-adjacent-99595323-split-v1.service": 99595323,
     "horizon-qualify-230-adjacent-99603083-split-v1.service": 99603083,
