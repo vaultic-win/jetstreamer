@@ -5443,7 +5443,11 @@ impl Focused {
                     && completed["publication_authorized"] == false
                     && profile["predecessor_verification"] == receipt["predecessor_verification"]
                     && if self.unit == RETAINED_99919374_231.unit {
-                        parent["input_preparation"] == layout["inputs"]["hourly_source"]
+                        parent["schema"] == "foundation-epoch231-99919374-retained-parent-accepted-v1"
+                            && parent["source"] == layout["inputs"]["hourly_source"]
+                            && parent["node"] == profile["node"]
+                            && parent["runtime_started"] == false
+                            && parent["publication_authorized"] == false
                             && verify_epoch231_retained_99919374(&receipt, &layout, &namespace)?
                     } else if self.unit == RETAINED_99911642_231.unit {
                         parent["input_preparation"] == layout["inputs"]["hourly_source"]
@@ -5484,12 +5488,18 @@ impl Focused {
                     && namespace["scratch_write_read_unlink_passed"] == true
             };
             let footprint = if adjacent { "length" } else { "bytes" };
+            let worker_bound = if self.unit == RETAINED_99919374_231.unit {
+                assets["worker"] == receipt["worker_acceptance"]
+                    && layout["inputs"]["worker"] == profile["worker"]
+            } else {
+                assets["worker"] == profile["worker"]
+            };
             receipt["profile"] == json!(profile_ref)
                 && receipt["first_slot"] == self.first
                 && receipt["worker_execution"] == false
                 && receipt["production_admission"] == false
                 && assets["node"] == profile["node"]
-                && assets["worker"] == profile["worker"]
+                && worker_bound
                 && assets["namespace"] == receipt["namespace"]
                 && assets["layout"] == receipt["layout"]
                 && guard["validated"] == true
