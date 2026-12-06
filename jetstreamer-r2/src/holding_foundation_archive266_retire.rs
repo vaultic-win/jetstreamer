@@ -1,7 +1,9 @@
 use super::super::{retirement, runner};
 use super::*;
 
-const CHECK: &str = if WINDOW_115057217 {
+const CHECK: &str = if WINDOW_115063169 {
+    "holding-foundation-266-115063169-check-retire"
+} else if WINDOW_115057217 {
     "holding-foundation-266-115057217-check-retire"
 } else if WINDOW_115052244 {
     "holding-foundation-266-115052244-check-retire"
@@ -12,7 +14,9 @@ const CHECK: &str = if WINDOW_115057217 {
 } else {
     "holding-foundation-266-115040225-check-retire"
 };
-const APPLY: &str = if WINDOW_115057217 {
+const APPLY: &str = if WINDOW_115063169 {
+    "holding-foundation-266-115063169-retire"
+} else if WINDOW_115057217 {
     "holding-foundation-266-115057217-retire"
 } else if WINDOW_115052244 {
     "holding-foundation-266-115052244-retire"
@@ -23,7 +27,12 @@ const APPLY: &str = if WINDOW_115057217 {
 } else {
     "holding-foundation-266-115040225-retire"
 };
-const PARK_IID: &str = if WINDOW_115057217 {
+const PARK_IID: &str = if WINDOW_115063169 {
+    match option_env!("JETSTREAMER_EPOCH266_115063169_PARK_INVOCATION") {
+        Some(value) => value,
+        None => "",
+    }
+} else if WINDOW_115057217 {
     match option_env!("JETSTREAMER_EPOCH266_115057217_PARK_INVOCATION") {
         Some(value) => value,
         None => "",
@@ -46,7 +55,12 @@ const PARK_IID: &str = if WINDOW_115057217 {
 } else {
     "df12bd7241a946148ab9fa03d92f245c"
 };
-const LAUNCH_SHA: &str = if WINDOW_115057217 {
+const LAUNCH_SHA: &str = if WINDOW_115063169 {
+    match option_env!("JETSTREAMER_EPOCH266_115063169_PARK_LAUNCH_SHA256") {
+        Some(value) => value,
+        None => "",
+    }
+} else if WINDOW_115057217 {
     match option_env!("JETSTREAMER_EPOCH266_115057217_PARK_LAUNCH_SHA256") {
         Some(value) => value,
         None => "",
@@ -69,7 +83,12 @@ const LAUNCH_SHA: &str = if WINDOW_115057217 {
 } else {
     "56049399ee6502338856a395ecdd229ee40d63c3b50d8a61d596383fa3fdb30c"
 };
-const KEY_PROOF_SHA: &str = if WINDOW_115057217 {
+const KEY_PROOF_SHA: &str = if WINDOW_115063169 {
+    match option_env!("JETSTREAMER_EPOCH266_115063169_PARK_KEY_PROOF_SHA256") {
+        Some(value) => value,
+        None => "",
+    }
+} else if WINDOW_115057217 {
     match option_env!("JETSTREAMER_EPOCH266_115057217_PARK_KEY_PROOF_SHA256") {
         Some(value) => value,
         None => "",
@@ -93,6 +112,16 @@ const KEY_PROOF_SHA: &str = if WINDOW_115057217 {
     "2eff2231dce9acb0aa518ddd5db1f0e1c610c2ffc20725f27ef63d2bb6c1a3f4"
 };
 
+const RESTORE: &str = "holding-foundation-266-115063169-restore";
+const RESTORE_UNIT: &str = "foundation-266-115063169-archive-restore-v1.service";
+const RESTORE_RAM: u64 = 4 << 30;
+const RESTORE_EVIDENCE: u64 = 64 << 20;
+const APPLY_UNIT: &str = if WINDOW_115063169 {
+    "foundation-266-115063169-retirement-apply-v1.service"
+} else {
+    "foundation-266-115057217-retirement-apply-v5.service"
+};
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Plan {
@@ -100,10 +129,11 @@ struct Plan {
     mapping: Bound,
     custody: Bound,
     local_private_retirement_authorized: bool,
+    restore_roster: Option<Bound>,
 }
 
 pub(super) fn command(action: &str) -> bool {
-    matches!(action, CHECK | APPLY)
+    (matches!(action, CHECK | APPLY) || (WINDOW_115063169 && action == RESTORE))
         && is_lower_hex(PARK_IID, 32)
         && digest(LAUNCH_SHA)
         && digest(KEY_PROOF_SHA)
@@ -195,6 +225,148 @@ async fn authenticate(client: &Client, custody: &Value) -> Result<()> {
     Ok(())
 }
 
+fn retained_manifest(candidate: &Value) -> Result<Bound> {
+    let reference: Bound = serde_json::from_value(candidate["segment_manifest_copy"].clone())?;
+    let manifest = saved(&reference)?;
+    const FIRST: u64 = 114_988_961;
+    ensure!(
+        candidate["archive_segment_manifest"]["sha256"] == reference.sha256
+            && manifest["epoch"] == 266
+            && manifest["output_slot_start"] == FIRST
+            && manifest["output_slot_count"] == LAST_SLOT - FIRST + 1
+            && manifest["terminal"]["slot"] == LAST_SLOT
+            && manifest["archive_sha256"] == CLEAR_SHA,
+        "retained epoch 266 segment manifest differs"
+    );
+    Ok(reference)
+}
+
+async fn restore(
+    client: &Client,
+    custody: &Value,
+    candidate: &Value,
+    custody_ref: &Bound,
+    roster: &Bound,
+    spec: &Bound,
+) -> Result<()> {
+    let manifest = retained_manifest(candidate)?;
+    accounts229::admitted_scope(RESTORE_UNIT, RESTORE_RAM)?;
+    let _locks = retirement::retirement_locks()?;
+    let root = Path::new(STATE).join("restores/archive266-115063169");
+    private(&root)?;
+    let fit = saved(roster)?;
+    let capacity = &fit["capacity"];
+    let floor = capacity["protected_existing_disk_bytes"]
+        .as_u64()
+        .context("missing protected restore floor")?;
+    let sampled = fit["recorded_unix_seconds"]
+        .as_u64()
+        .context("missing protected restore census clock")?;
+    let target = root.join(
+        Path::new(SOURCE)
+            .file_name()
+            .context("missing epoch 266 file name")?,
+    );
+    let already_staged = !retirement::absent(&target)?;
+    let archive_bytes = if already_staged { 0 } else { CLEAR_BYTES };
+    let required = floor
+        .checked_add(archive_bytes + RESTORE_EVIDENCE)
+        .context("epoch 266 restore capacity overflow")?;
+    ensure!(
+        fit["schema"] == "foundation-active-capacity-census-v1"
+            && fit["admission_issued"] == false
+            && fit["publication_authorized"] == false
+            && capacity["fits"] == true
+            && capacity["protected_226_suffix_state"] == "verified-closed"
+            && capacity["available_disk_bytes"]
+                .as_u64()
+                .is_some_and(|bytes| bytes >= required)
+            && fit["filesystem_device"] == root.metadata()?.dev()
+            && clock()?.checked_sub(sampled).is_some_and(|age| age <= 90)
+            && available(&root)? >= required,
+        "retained epoch 266 restore requires a fresh protected fit"
+    );
+    if !already_staged {
+        let key = openpgp::key_file(Path::new(ROOT), KEY_NAME, false)?;
+        let home = tempfile::Builder::new().prefix(".gpg-").tempdir_in(&root)?;
+        let pending = tempfile::NamedTempFile::new_in(&root)?;
+        let output = pending.reopen()?;
+        let staging = root.clone();
+        let wire = &custody["manifest"];
+        openpgp::read_decrypted(
+            client,
+            RemoteReadSpec {
+                bucket: BUCKET,
+                key: &object_key(),
+                etag: wire["object_etag"]
+                    .as_str()
+                    .context("missing restore ETag")?,
+                expected_length: wire["ciphertext_length"]
+                    .as_u64()
+                    .context("missing restore length")?,
+                expected_sha256: wire["ciphertext_sha256"]
+                    .as_str()
+                    .context("missing restore wire digest")?,
+                concurrency: 2,
+            },
+            openpgp::gpg(home.path(), &key)?,
+            move |clear| {
+                openpgp::copy_verified_plaintext(clear, &output, CLEAR_BYTES, CLEAR_SHA, || {
+                    ensure!(
+                        available(&staging)? >= floor,
+                        "epoch 266 restore crossed protected floor"
+                    );
+                    Ok(())
+                })?;
+                output.sync_all()?;
+                Ok(())
+            },
+        )
+        .await?;
+        let original = regular_identity(pending.path())?;
+        ensure!(
+            original.length == CLEAR_BYTES
+                && hash_and_etag(pending.path(), original, DEFAULT_PART_SIZE)?.sha256_hex
+                    == CLEAR_SHA,
+            "epoch 266 staged restore changed"
+        );
+        authenticate(client, custody).await?;
+        ensure!(
+            available(&root)? >= floor,
+            "epoch 266 restore crossed protected floor"
+        );
+        pending
+            .as_file()
+            .set_permissions(fs::Permissions::from_mode(0o400))?;
+        pending.as_file().sync_all()?;
+        pending.persist_noclobber(&target)?;
+        File::open(&root)?.sync_all()?;
+    } else {
+        let metadata = target.symlink_metadata()?;
+        let identity = regular_identity(&target)?;
+        ensure!(
+            metadata.uid() == 0
+                && metadata.nlink() == 1
+                && metadata.mode() & 0o7777 == 0o400
+                && identity.length == CLEAR_BYTES
+                && hash_and_etag(&target, identity, DEFAULT_PART_SIZE)?.sha256_hex == CLEAR_SHA,
+            "existing retained epoch 266 restore differs"
+        );
+    }
+    let completion = receipt(
+        &format!("archive266-{LAST_SLOT}-restore-{}.json", spec.sha256),
+        &json!({
+            "schema":"foundation-epoch266-115063169-encrypted-restore-completion-v1",
+            "spec":spec,"custody":custody_ref,"roster":roster,"segment_manifest":manifest,
+            "staged_output":target,"plaintext_bytes":CLEAR_BYTES,"plaintext_sha256":CLEAR_SHA,
+            "remote_identity_and_plaintext_verified":true,"staging_only":true,
+            "remote_mutations":false,"local_retirement_authorized":false,"publication_authorized":false
+        }),
+    )?;
+    println!("{}", completion.display());
+    Ok(())
+}
+
 fn expected_identity(candidate: &Value) -> Result<Stamp> {
     let archive = &candidate["archive"];
     let identity = &archive["identity"];
@@ -224,7 +396,10 @@ fn retained_replacement(candidate: &Value) -> Result<Value> {
     } else {
         &[115_034_707, 115_040_225, 115_046_201]
     };
-    ensure!(chain.len() == expected_last_slots.len(), "incomplete epoch 266 overlap chain");
+    ensure!(
+        chain.len() == expected_last_slots.len(),
+        "incomplete epoch 266 overlap chain"
+    );
     for (entry, last_slot) in chain.iter().zip(expected_last_slots.iter().copied()) {
         let completion_ref: Bound = serde_json::from_value(entry["completion"].clone())?;
         let completion = saved(&completion_ref)?;
@@ -252,7 +427,8 @@ fn retained_replacement(candidate: &Value) -> Result<Value> {
         );
     }
     ensure!(
-        archive == candidate["retained_replacement"] && drain == candidate["retained_replacement_drain"],
+        archive == candidate["retained_replacement"]
+            && drain == candidate["retained_replacement_drain"],
         "epoch 266 overlap chain does not reach the retained replacement"
     );
     Ok(archive)
@@ -326,7 +502,7 @@ struct Native {
 
 impl Native {
     fn phase_name(&self, phase: &str) -> String {
-        if self.scoped_apply {
+        if self.scoped_apply || WINDOW_115063169 {
             format!("archive266-{LAST_SLOT}-retire-sibling-{phase}.json")
         } else {
             format!("archive266-{LAST_SLOT}-retire-{phase}.json")
@@ -356,7 +532,11 @@ impl Native {
 
     fn inspect(&self) -> Result<()> {
         verify_predecessor(&self.candidate)?;
-        verify_replacement(&self.candidate)?;
+        if WINDOW_115063169 {
+            retained_manifest(&self.candidate)?;
+        } else {
+            verify_replacement(&self.candidate)?;
+        }
         park_terminal()?;
         verify_key(&self.launch_ref, &self.launch, &self.key_ref)?;
         let source = Path::new(SOURCE);
@@ -369,7 +549,7 @@ impl Native {
             .and_then(Path::parent)
             .context("missing original run root")?;
         if self.scoped_apply {
-            retirement::require_no_scheduled_readers_for_archive266_apply(run, source)?;
+            retirement::require_no_scheduled_readers_for_archive266_apply(run, source, APPLY_UNIT)?;
         } else {
             retirement::require_no_scheduled_readers(run, source)?;
         }
@@ -534,13 +714,20 @@ impl runner::RetireOperations for Native {
     }
 }
 
-pub(super) async fn run(action: &str, value: Value) -> Result<()> {
+pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> {
     let plan: Plan = serde_json::from_value(value)?;
     let check = action == CHECK;
+    let restoring = action == RESTORE;
+    let expected_schema = if restoring {
+        "foundation-epoch266-115063169-encrypted-restore-plan-v1"
+    } else {
+        "foundation-epoch266-encrypted-retained-archive-retirement-plan-v1"
+    };
     ensure!(
         command(action)
-            && plan.schema == "foundation-epoch266-encrypted-retained-archive-retirement-plan-v1"
-            && (check || plan.local_private_retirement_authorized),
+            && plan.schema == expected_schema
+            && plan.restore_roster.is_some() == restoring
+            && (check || plan.local_private_retirement_authorized != restoring),
         "epoch 266 retirement requires the exact local plan"
     );
     let launch_ref = park_record("launch.json", LAUNCH_SHA);
@@ -577,6 +764,9 @@ pub(super) async fn run(action: &str, value: Value) -> Result<()> {
     ensure!(config.bucket == BUCKET, "foreign epoch 266 holding bucket");
     let client = s3_client(&config);
     authenticate(&client, &custody).await?;
+    if let Some(roster) = &plan.restore_roster {
+        return restore(&client, &custody, &candidate, &plan.custody, roster, spec).await;
+    }
     let mut quarantine = Path::new(STATE)
         .join("quarantine")
         .join(format!("archive266-{LAST_SLOT}-{CLEAR_SHA}.blob"));
@@ -588,8 +778,8 @@ pub(super) async fn run(action: &str, value: Value) -> Result<()> {
         "park_key":key_ref, "park_pid1_exit":terminal["__CURSOR"], "canonical_archive":false
     });
     let _locks = retirement::retirement_locks()?;
-    let scoped_apply = WINDOW_115057217 && !check;
-    if scoped_apply {
+    let scoped_apply = (WINDOW_115057217 || WINDOW_115063169) && !check;
+    if WINDOW_115057217 && scoped_apply {
         let receipts = Path::new(STATE).join("receipts");
         let previous_intent = receipts.join(format!("archive266-{LAST_SLOT}-retire-intent.json"));
         let prior = retirement::record_at(&previous_intent, &operation, 0)?;
@@ -617,6 +807,15 @@ pub(super) async fn run(action: &str, value: Value) -> Result<()> {
         saved(&serde_json::from_value(
             operation["previous_intent"].clone(),
         )?)?;
+    }
+    if WINDOW_115063169 {
+        operation["segment_manifest"] = json!(retained_manifest(&candidate)?);
+        operation["qualified_restore_command"] = json!(RESTORE);
+        // Keep the atomic quarantine rename on the source directory mount.
+        quarantine = Path::new(SOURCE).with_file_name(format!(
+            ".archive266-{LAST_SLOT}-{CLEAR_SHA}.retirement-quarantine"
+        ));
+        operation["quarantine"] = json!(quarantine);
     }
     runner::retire(
         &mut Native {
@@ -658,6 +857,17 @@ mod tests {
             wrong_replacement["retained_replacement"] = candidate["archive"].clone();
             assert!(verify_replacement(&wrong_replacement).is_err());
         }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires Foundation's sealed segment manifest"]
+    fn verifies_the_retained_manifest_for_the_encrypted_restore() -> Result<()> {
+        assert!(WINDOW_115063169);
+        let mut candidate = saved(&preparation())?;
+        retained_manifest(&candidate)?;
+        candidate["archive_segment_manifest"]["sha256"] = json!("0".repeat(64));
+        assert!(retained_manifest(&candidate).is_err());
         Ok(())
     }
 

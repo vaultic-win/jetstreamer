@@ -41,19 +41,19 @@ pub(super) fn require_no_scheduled_readers(run: &Path, source: &Path) -> Result<
 pub(super) fn require_no_scheduled_readers_for_archive266_apply(
     run: &Path,
     source: &Path,
+    unit: &str,
 ) -> Result<()> {
-    const UNIT: &str = "foundation-266-115057217-retirement-apply-v5.service";
     const PROPERTIES: &str =
         "--property=Id,ActiveState,MainPID,InvocationID,FragmentPath,ControlGroup";
     let invocation = std::env::var("INVOCATION_ID")?;
     ensure!(is_lower_hex(&invocation, 32), "invalid retirement apply invocation");
-    let fragment = Path::new("/run/systemd/transient").join(UNIT);
-    let group = format!("/system.slice/{UNIT}");
-    let scope = Command::new("/usr/bin/systemctl").args(["show", UNIT, PROPERTIES]).output()?;
+    let fragment = Path::new("/run/systemd/transient").join(unit);
+    let group = format!("/system.slice/{unit}");
+    let scope = Command::new("/usr/bin/systemctl").args(["show", unit, PROPERTIES]).output()?;
     ensure!(scope.status.success(), "cannot inspect active retirement apply unit");
     let values = std::str::from_utf8(&scope.stdout)?;
     let expected = [
-        format!("Id={UNIT}"),
+        format!("Id={unit}"),
         "ActiveState=active".into(),
         format!("MainPID={}", std::process::id()),
         format!("InvocationID={invocation}"),
