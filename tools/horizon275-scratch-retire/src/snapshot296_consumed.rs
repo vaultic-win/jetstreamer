@@ -1,4 +1,4 @@
-//! Retire the consumed 128157157 bootstrap after exact replay and verification closure.
+//! Retire consumed epoch 296 bootstraps after exact replay and verification closure.
 use super::{
     appendvec292::failed::{StoppedReference, no_readers_except_own_mount},
     snapshot296::{BoundCache, evict_cache},
@@ -119,6 +119,45 @@ const AFTER_128157157: ConsumedBootstrap = ConsumedBootstrap {
     )],
 };
 
+const AFTER_128186873: ConsumedBootstrap = ConsumedBootstrap {
+    slot: 128_186_873,
+    terminal_slot: 128_193_392,
+    state: "/var/lib/jetstreamer/horizon296-128186873-bootstrap-retirement-v1",
+    window: "/var/lib/jetstreamer/horizon296-codec-window-128193392-adjacent-v1",
+    cache: "/home/ubuntu/.jetstreamer-private/epoch296-128186873-adjacent-bootstrap-intake-v1",
+    reader_scope: "/home/ubuntu/.jetstreamer-private/epoch296-128186873-adjacent-bootstrap-intake-v1",
+    apply_unit: Some("qa-foundation-296-128186873-retirement-apply-v1.service"),
+    name: "snapshot-128186873-BfmVcNEzyuaTfbKfRtsJPtKCA2BBjR7xfupQWBbauKeQ.tar.zst",
+    size: 21_738_459_391,
+    generation: 1_649_156_945_697_755,
+    sha: "e93e0922170bc054cca82faef7e1b8eb952155e0748ae687cbefbde745353964",
+    crc32c: "MI/lBg==",
+    md5: "r+A9wHpqSgofXE9lbuu0xA==",
+    etag: "CNu3ta/k/PYCEAE=",
+    restore_proof: "/var/lib/jetstreamer/horizon296-128186873-bootstrap-retirement-v1/restore-proof.json",
+    restore_sha: "a392efb09508d8091972c0cc7a2ab6da7cdde37171d2b3cf4ec046983d9e27c7",
+    profile_sha: "61deda02b29591a7e5560687867ed55347c5ba65319960f178dc3cfaca3e721e",
+    terminal_sha: "92bd27716294400708a640a0a150f28625d950993223275abd568b867650579c",
+    poh_sha: "3ab6eb955a2437cfda2ea1ddd5e1641a5ccbc071bd12ffc813761a0dd1812ae8",
+    archive_sha: "efdd8de65f65f5fdf9d7b05f00631ca780a972abc896516e9ce7b1e3c48be18c",
+    producer: (
+        "horizon-qualify-296-codec-window-128193392-adjacent-v1.service",
+        "d94b2356295f4b12b956d82f496ff9eb",
+    ),
+    guard: "horizon-296-codec-window-128193392-adjacent-protective-v1.service",
+    timer: "horizon-296-codec-window-128193392-adjacent-protective-v1.timer",
+    watcher: (
+        "epoch296-codec-window-128193392-adjacent-terminal-v1.service",
+        "9dcf5e0c1e23403e8a698a2e9dee696d",
+    ),
+    verifier: (
+        "qa-foundation-296-128193392-adjacent-private-verification-v1.service",
+        "b85666a0a2f54f848ed85fa86567f6e8",
+    ),
+    blocks: 6_400,
+    stopped: &[],
+};
+
 pub(super) fn for_command(command: &str) -> Option<&'static ConsumedBootstrap> {
     match command {
         "--check-bootstrap-296-128129775" | "--retire-bootstrap-296-128129775" => {
@@ -126,6 +165,9 @@ pub(super) fn for_command(command: &str) -> Option<&'static ConsumedBootstrap> {
         }
         "--check-bootstrap-296-128157157" | "--retire-bootstrap-296-128157157" => {
             Some(&AFTER_128157157)
+        }
+        "--check-bootstrap-296-128186873" | "--retire-bootstrap-296-128186873" => {
+            Some(&AFTER_128186873)
         }
         _ => None,
     }
@@ -325,6 +367,23 @@ pub(super) fn run(
             .as_str()
             .context("missing verified archive path")?,
     );
+    let terminal_matches = if scope.slot == AFTER_128186873.slot {
+        terminal["unit"] == scope.producer.0
+            && terminal["producer_drained"] == true
+            && terminal["bootstrap_slot"] == scope.slot
+            && terminal["last_slot"] == scope.terminal_slot
+            && terminal["private_output"]["terminal_checkpoint"]["slot"] == scope.terminal_slot
+            && terminal["private_output"]["terminal_checkpoint"]["slot_complete"] == true
+            && terminal["private_output"]["archive"] == *archive
+            && terminal["publication_authorized"] == false
+            && poh["schema"] == "foundation-epoch296-128193392-adjacent-private-verification-completion-v1"
+            && poh["full_poh_verified"] == true
+    } else {
+        terminal["verified"]["_SYSTEMD_INVOCATION_ID"] == terminal["invocation_id"]
+            && terminal["checkpoint"]["slot"] == scope.terminal_slot
+            && terminal["canonical_epoch_publication_authorized"] == false
+            && poh["schema"] == "foundation-epoch296-adjacent-private-verification-completion-v1"
+    };
     ensure!(
         profile["unit"] == scope.producer.0
             && profile["guard_unit"] == scope.guard
@@ -339,10 +398,7 @@ pub(super) fn run(
             && terminal["invocation_id"] == scope.producer.1
             && terminal["state"] == "checkpoint-verified"
             && terminal["guard_drained"] == true
-            && terminal["verified"]["_SYSTEMD_INVOCATION_ID"] == terminal["invocation_id"]
-            && terminal["checkpoint"]["slot"] == scope.terminal_slot
-            && terminal["canonical_epoch_publication_authorized"] == false
-            && poh["schema"] == "foundation-epoch296-adjacent-private-verification-completion-v1"
+            && terminal_matches
             && poh["terminal"] == json!({"path":terminal_path,"sha256":scope.terminal_sha})
             && poh["producer_invocation"] == terminal["invocation_id"]
             && poh["verifier_invocation"] == scope.verifier.1
@@ -440,6 +496,7 @@ mod tests {
         for (slot, terminal, blocks) in [
             (128_129_775, 128_136_138, 6_200),
             (128_157_157, 128_164_853, 7_500),
+            (128_186_873, 128_193_392, 6_400),
         ] {
             for verb in ["check", "retire"] {
                 let scope = for_command(&format!("--{verb}-bootstrap-296-{slot}")).unwrap();
