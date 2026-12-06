@@ -80,7 +80,7 @@ def install_meter(meter):
         assert guard["roster"] == admission["roster"] and guard["guard_plan"] == launch["guard_plan"]
         assert guard["publication_authorized"] is False
         watcher = meter.bound(meter.sealed(STATE / "terminal-watcher.json"))
-        correction = bound(release["terminal_correction"])
+        correction = meter.bound(release["terminal_correction"])
         assert watcher["registration"] == registration_ref == correction["registration"]
         assert watcher["collector"] == correction["collector"]
         assert watcher["correction"] == release["terminal_correction"]
