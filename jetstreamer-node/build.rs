@@ -104,6 +104,7 @@ fn main() {
     const EPOCH229_HOURLY: &str = "CARGO_FEATURE_EPOCH229_HOURLY_TRANSACTION_DEMOTION_QUALIFICATION";
     const EPOCH230_VOTE_BOUNDARY: &str =
         "CARGO_FEATURE_EPOCH230_VOTE_BOUNDARY_DEMOTION_QUALIFICATION";
+    const EPOCH230_HOURLY: &str = "CARGO_FEATURE_EPOCH230_HOURLY_TRANSACTION_DEMOTION_QUALIFICATION";
     for (feature, scope) in [
         (
             "CARGO_FEATURE_EPOCH141_HOURLY_ORIGINAL_QUALIFICATION",
@@ -113,6 +114,7 @@ fn main() {
         (EPOCH229_HOURLY, "epoch 229 hourly transaction demotion"),
         (EPOCH231, "epoch 231–232 continuation"),
         (EPOCH230_VOTE_BOUNDARY, "epoch 230 vote boundary"),
+        (EPOCH230_HOURLY, "epoch 230 hourly transaction demotion"),
         (EPOCH227, "epoch 227 hourly checkpoint"),
     ] {
         if env::var_os(feature).is_some() {
@@ -179,6 +181,7 @@ fn main() {
             );
         }
     }
+    println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH230_99605380_WORKER_SHA256");
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH227_CHECKPOINT_WORKER_SHA256");
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH231_99849803_WORKER_SHA256");
     println!("cargo:rerun-if-env-changed=JETSTREAMER_EPOCH231_99857650_WORKER_SHA256");
@@ -203,6 +206,7 @@ fn main() {
         || env::var_os("CARGO_FEATURE_EPOCH231_CALLED_PROGRAM_DEMOTION_QUALIFICATION").is_some()
         || env::var_os(EPOCH229_HOURLY).is_some()
         || env::var_os(EPOCH230_VOTE_BOUNDARY).is_some()
+        || env::var_os(EPOCH230_HOURLY).is_some()
     {
         println!("cargo:rustc-cfg=called_program_demotion_replay");
     }

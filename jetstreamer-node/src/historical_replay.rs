@@ -327,7 +327,7 @@ impl HistoricalReplay {
         let checkpoint_slots = {
             let mut slots = checkpoint_slots;
             slots.insert(crate::called_program_demotion::DIVERGENT_SLOT);
-            #[cfg(feature = "epoch229-hourly-transaction-demotion-qualification")]
+            #[cfg(any(feature = "epoch229-hourly-transaction-demotion-qualification", feature = "epoch230-hourly-transaction-demotion-qualification"))]
             slots.insert(crate::called_program_demotion::DIVERGENT_SLOT - 1);
             #[cfg(feature = "epoch229-hourly-window-98970796-bank98965860-qualification")]
             slots.insert(crate::called_program_demotion::REPAIR_PARENT_SLOT);

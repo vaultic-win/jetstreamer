@@ -47,11 +47,16 @@ compile_error!("epoch 231 requires its own called-program demotion qualification
     path = "called_program_demotion/epoch230_vote_boundary.rs"
 )]
 #[cfg_attr(
+    feature = "epoch230-hourly-transaction-demotion-qualification",
+    path = "called_program_demotion/epoch230_hourly.rs"
+)]
+#[cfg_attr(
     not(any(
         feature = "epoch229-hourly-transaction-demotion-qualification",
         feature = "epoch229-called-program-demotion-qualification",
         feature = "epoch231-called-program-demotion-qualification",
         feature = "epoch230-vote-boundary-demotion-qualification",
+        feature = "epoch230-hourly-transaction-demotion-qualification",
     )),
     path = "called_program_demotion/epoch230.rs"
 )]
@@ -70,11 +75,12 @@ pub(crate) use profile::FOURTH_REPAIR_PARENT_SLOT;
 pub(crate) use profile::FIFTH_REPAIR_PARENT_SLOT;
 
 const VOTE_BOUNDARY: bool = cfg!(feature = "epoch230-vote-boundary-demotion-qualification");
-const HOURLY_229: bool = cfg!(feature = "epoch229-hourly-transaction-demotion-qualification");
-const SEPARATE_SCRATCH: bool = VOTE_BOUNDARY || HOURLY_229;
-const BEFORE_SIGNED_TRANSACTION: u8 = if HOURLY_229 { 2 } else { 1 };
+const HOURLY_230: bool = cfg!(feature = "epoch230-hourly-transaction-demotion-qualification");
+const SIGNED_HOURLY: bool = cfg!(feature = "epoch229-hourly-transaction-demotion-qualification") || HOURLY_230;
+const SEPARATE_SCRATCH: bool = VOTE_BOUNDARY || SIGNED_HOURLY;
+const BEFORE_SIGNED_TRANSACTION: u8 = if SIGNED_HOURLY { 2 } else { 1 };
 const AFTER_DIVERGENT_BANK: u8 = BEFORE_SIGNED_TRANSACTION + 2;
-const BEFORE_OVERLAP: u8 = AFTER_DIVERGENT_BANK + HOURLY_229 as u8;
+const BEFORE_OVERLAP: u8 = AFTER_DIVERGENT_BANK + SIGNED_HOURLY as u8;
 const AFTER_OVERLAP: u8 =
     BEFORE_OVERLAP + cfg!(feature = "epoch229-hourly-window-98947808-qualification") as u8;
 const RETAINED_229: bool = cfg!(feature = "epoch229-hourly-window-98955115-retained-qualification");
@@ -116,7 +122,7 @@ const BEFORE_TERMINAL: u8 = AFTER_FOURTH_REPAIR
     + 3 * cfg!(feature = "epoch229-hourly-window-98978468-bank98975264-qualification") as u8;
 
 fn ledger_dir(root: &Path) -> std::path::PathBuf {
-    root.join(if HOURLY_229 { "ledger" } else { "output" })
+    root.join(if SIGNED_HOURLY { "ledger" } else { "output" })
 }
 
 #[cfg(any(
@@ -284,7 +290,7 @@ pub(crate) fn fresh_filesystem(ledger: &Path) -> Result<(), String> {
         ));
     }
     let indexes = ledger.join("compact-indexes");
-    let index_epochs = if VOTE_BOUNDARY {
+    let index_epochs = if VOTE_BOUNDARY || HOURLY_230 {
         EPOCH..=EPOCH
     } else if cfg!(feature = "epoch230-final-tail-demotion-qualification") {
         EPOCH..=EPOCH + 1
@@ -299,14 +305,14 @@ pub(crate) fn fresh_filesystem(ledger: &Path) -> Result<(), String> {
         .map(Path::to_path_buf)
         .chain(index_dirs)
         .chain(SEPARATE_SCRATCH.then(|| scratch.clone()))
-        .chain(HOURLY_229.then(|| output.clone()));
+        .chain(SIGNED_HOURLY.then(|| output.clone()));
     for path in dirs {
         let metadata = std::fs::symlink_metadata(&path).map_err(|error| error.to_string())?;
         let owner = unsafe { libc::geteuid() };
         let private = metadata.uid() == owner && metadata.mode() & 0o077 == 0;
         // The hourly split guard binds the root-owned index tree read-only under a
         // private run root. Its ledger and index directories may be searchable.
-        let hourly_input = HOURLY_229
+        let hourly_input = SIGNED_HOURLY
             && metadata.mode() & 0o022 == 0
             && ((path == ledger && metadata.uid() == owner)
                 || (path.starts_with(&indexes) && metadata.uid() == 0));
@@ -327,12 +333,12 @@ pub(crate) fn fresh_filesystem(ledger: &Path) -> Result<(), String> {
             "epoch {EPOCH} requires the prebound read-only genesis"
         ));
     }
-    #[cfg(feature = "epoch229-hourly-transaction-demotion-qualification")]
+    #[cfg(any(feature = "epoch229-hourly-transaction-demotion-qualification", feature = "epoch230-hourly-transaction-demotion-qualification"))]
     let hourly_inputs = [
         ledger.join(format!("snapshot-{BOOTSTRAP}-{BOOT_ACCOUNTS}.tar.zst")),
         ledger.join("historical-worker"),
     ];
-    #[cfg(feature = "epoch229-hourly-transaction-demotion-qualification")]
+    #[cfg(any(feature = "epoch229-hourly-transaction-demotion-qualification", feature = "epoch230-hourly-transaction-demotion-qualification"))]
     for input in &hourly_inputs {
         let metadata = std::fs::symlink_metadata(input).map_err(|error| error.to_string())?;
         if !metadata.is_file() || metadata.mode() & 0o222 != 0 {
@@ -344,7 +350,7 @@ pub(crate) fn fresh_filesystem(ledger: &Path) -> Result<(), String> {
     }
     for entry in std::fs::read_dir(ledger).map_err(|error| error.to_string())? {
         let entry = entry.map_err(|error| error.to_string())?;
-        #[cfg(feature = "epoch229-hourly-transaction-demotion-qualification")]
+        #[cfg(any(feature = "epoch229-hourly-transaction-demotion-qualification", feature = "epoch230-hourly-transaction-demotion-qualification"))]
         if hourly_inputs.contains(&entry.path()) {
             continue;
         }
@@ -362,7 +368,7 @@ pub(crate) fn fresh_filesystem(ledger: &Path) -> Result<(), String> {
     {
         return Err(format!("epoch {EPOCH} refuses occupied private run state"));
     }
-    if HOURLY_229
+    if SIGNED_HOURLY
         && std::fs::read_dir(output)
             .map_err(|error| error.to_string())?
             .next()
@@ -535,10 +541,10 @@ impl Verification {
         entry: &ReadyEntry,
         outcomes: &[h::HistoricalTransactionOutcome],
     ) -> Result<(), String> {
-        #[cfg(feature = "epoch229-hourly-transaction-demotion-qualification")]
+        #[cfg(any(feature = "epoch229-hourly-transaction-demotion-qualification", feature = "epoch230-hourly-transaction-demotion-qualification"))]
         let vote = (entry.slot == DIVERGENT_SLOT + 1 && entry.entry_index == VOTE_ENTRY)
             .then_some((VOTE_INDEX, VOTE_WIRE, AFTER_DIVERGENT_BANK));
-        #[cfg(not(feature = "epoch229-hourly-transaction-demotion-qualification"))]
+        #[cfg(not(any(feature = "epoch229-hourly-transaction-demotion-qualification", feature = "epoch230-hourly-transaction-demotion-qualification")))]
         let vote = None;
         #[cfg(feature = "epoch229-hourly-window-98970796-bank98965860-qualification")]
         let vote = vote.or_else(|| {
@@ -643,12 +649,16 @@ impl Verification {
                 }
                 self.advance(0, 1)?;
             }
-            #[cfg(feature = "epoch229-hourly-transaction-demotion-qualification")]
+            #[cfg(any(feature = "epoch229-hourly-transaction-demotion-qualification", feature = "epoch230-hourly-transaction-demotion-qualification"))]
             slot if slot == DIVERGENT_SLOT - 1 => {
                 if !checkpoint.slot_complete || bank.to_string() != PRIOR_BANK {
                     return Err(format!(
                         "epoch {EPOCH} prior Bank {slot} is {bank}, expected {PRIOR_BANK}"
                     ));
+                }
+                #[cfg(feature = "epoch230-hourly-transaction-demotion-qualification")]
+                if Hash::new_from_array(checkpoint.last_blockhash).to_string() != PRIOR_POH {
+                    return Err("epoch 230 predecessor PoH differs from the finalized block".into());
                 }
                 self.advance(1, BEFORE_SIGNED_TRANSACTION)?;
             }
@@ -657,6 +667,10 @@ impl Verification {
                     return Err(format!(
                         "epoch {EPOCH} bank hash at {DIVERGENT_SLOT} is {bank}, expected {DIVERGENT_BANK}"
                     ));
+                }
+                #[cfg(feature = "epoch230-hourly-transaction-demotion-qualification")]
+                if Hash::new_from_array(checkpoint.last_blockhash).to_string() != DIVERGENT_POH {
+                    return Err("epoch 230 repaired Bank PoH differs from the finalized block".into());
                 }
                 self.advance(BEFORE_SIGNED_TRANSACTION + 1, AFTER_DIVERGENT_BANK)?;
             }
@@ -829,9 +843,9 @@ impl Verification {
                 self.advance(BEFORE_FIFTH_REPAIR_PARENT, BEFORE_FIFTH_REPAIR_VOTE)?;
             }
             END => {
-                #[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
+                #[cfg(any(feature = "epoch229-hourly-window-98947808-qualification", feature = "epoch230-hourly-transaction-demotion-qualification"))]
                 if Hash::new_from_array(checkpoint.last_blockhash).to_string() != TERMINAL_POH {
-                    return Err("epoch 229 terminal PoH differs from the finalized block".into());
+                    return Err(format!("epoch {EPOCH} terminal PoH differs from the finalized block"));
                 }
                 if !checkpoint.slot_complete || accounts.to_string() != TERMINAL_ACCOUNTS {
                     return Err(format!(
@@ -1063,11 +1077,16 @@ mod tests {
         };
         assert!(gate.require_natural_close(clean.clone()).is_err());
         gate.checkpoint(&checkpoint).unwrap();
-        #[cfg(feature = "epoch229-hourly-transaction-demotion-qualification")]
+        #[cfg(any(feature = "epoch229-hourly-transaction-demotion-qualification", feature = "epoch230-hourly-transaction-demotion-qualification"))]
         {
             checkpoint.slot = DIVERGENT_SLOT - 1;
             assert!(gate.checkpoint(&checkpoint).is_err());
             checkpoint.bank_hash = raw(PRIOR_BANK);
+            #[cfg(feature = "epoch230-hourly-transaction-demotion-qualification")]
+            {
+                assert!(gate.checkpoint(&checkpoint).is_err());
+                checkpoint.last_blockhash = raw(PRIOR_POH);
+            }
             gate.checkpoint(&checkpoint).unwrap();
         }
         checkpoint.slot = DIVERGENT_SLOT;
@@ -1114,10 +1133,15 @@ mod tests {
         checkpoint.bank_hash = raw("8GjmZbxnM16oTkXDz3b3HpNiFbEi7hLusdBYCq5xQoyG");
         assert!(gate.checkpoint(&checkpoint).is_err());
         checkpoint.bank_hash = raw(DIVERGENT_BANK);
+        #[cfg(feature = "epoch230-hourly-transaction-demotion-qualification")]
+        {
+            assert!(gate.checkpoint(&checkpoint).is_err());
+            checkpoint.last_blockhash = raw(DIVERGENT_POH);
+        }
         gate.checkpoint(&checkpoint).unwrap();
         assert!(gate.require_natural_close(clean.clone()).is_err());
 
-        #[cfg(feature = "epoch229-hourly-transaction-demotion-qualification")]
+        #[cfg(any(feature = "epoch229-hourly-transaction-demotion-qualification", feature = "epoch230-hourly-transaction-demotion-qualification"))]
         {
             checkpoint.slot = END;
             checkpoint.accounts_hash = raw(TERMINAL_ACCOUNTS);
@@ -1344,6 +1368,11 @@ mod tests {
         checkpoint.slot = END;
         assert!(gate.checkpoint(&checkpoint).is_err());
         checkpoint.accounts_hash = raw(TERMINAL_ACCOUNTS);
+        #[cfg(feature = "epoch230-hourly-transaction-demotion-qualification")]
+        {
+            assert!(gate.checkpoint(&checkpoint).is_err());
+            checkpoint.last_blockhash = raw(TERMINAL_POH);
+        }
         gate.checkpoint(&checkpoint).unwrap();
         assert!(
             gate.require_natural_close(h::HistoricalShutdownOutcome::Reaped {
