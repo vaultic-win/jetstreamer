@@ -83,7 +83,7 @@ def install_meter(meter):
         assert startup["producer"]["main_pid"] == launch["main_pid"]
         assert startup["guard_plan"] == launch["guard_plan"]
         watcher = meter.bound(meter.sealed(STATE / "terminal-watcher.json"))
-        assert watcher["registration"] == registration_ref and watcher["collector"] == release["collector"]
+        assert watcher["registration"] == registration_ref and watcher["artifact"] == release["collector"]
         assert watcher["publication_authorized"] is False
         return row
 
