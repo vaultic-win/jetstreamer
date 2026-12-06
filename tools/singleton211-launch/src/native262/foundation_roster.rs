@@ -2976,10 +2976,22 @@ fn measure(
         .contains(overlap229::UNIT)
         .then(|| overlap229::active(n))
         .transpose()?;
-    let active_overlap_227 = before
-        .contains(overlap227::UNIT)
-        .then(|| overlap227::active(n))
-        .transpose()?;
+    let overlap_227_next = before.contains(overlap227::NEXT_UNIT);
+    ensure!(
+        !overlap_227_next || !before.contains(overlap227::UNIT),
+        "epoch 227 comparisons overlap"
+    );
+    let (overlap_227_unit, active_overlap_227) = if overlap_227_next {
+        (overlap227::NEXT_UNIT, Some(overlap227::active_next(n)?))
+    } else {
+        (
+            overlap227::UNIT,
+            before
+                .contains(overlap227::UNIT)
+                .then(|| overlap227::active(n))
+                .transpose()?,
+        )
+    };
     let extraction_271 = extraction271::active(n, before.contains(extraction271::UNIT))?;
     let auxiliary = [
         (extraction271::UNIT, extraction_271.as_ref().map(|(owner, _)| owner)),
@@ -2995,7 +3007,7 @@ fn measure(
         (holding288::stream::UNIT, active_stream_288.as_ref()),
         (assembly226::VERIFY_UNIT, active_verifier_226.as_ref()),
         (verify_227_unit, active_verifier_227.as_ref()),
-        (overlap227::UNIT, active_overlap_227.as_ref()),
+        (overlap_227_unit, active_overlap_227.as_ref()),
         (overlap229::UNIT, active_overlap_229.as_ref()),
         (overlap_231_unit, active_overlap_231.as_ref()),
         (restore266::UNIT, active_restore_266.as_ref()),
@@ -4574,7 +4586,13 @@ fn measure(
     )?;
     let verification_226_disk = active_verifier_226.as_ref().map_or(0, |_| assembly226::RECEIPTS);
     let verification_227_disk = active_verifier_227.as_ref().map_or(0, |_| verify_227_disk);
-    let overlap_227_disk = active_overlap_227.as_ref().map_or(0, |_| overlap227::DISK);
+    let overlap_227_disk = active_overlap_227.as_ref().map_or(0, |_| {
+        if overlap_227_next {
+            overlap227::NEXT_DISK
+        } else {
+            overlap227::DISK
+        }
+    });
     let verification_229_disk = active_overlap_229.as_ref().map_or(0, |_| overlap229::DISK);
     let verification_231_disk = active_overlap_231.as_ref().map_or(0, |_| overlap231::disk(overlap_231_unit));
     let archive_restore_266_disk = active_archive_restore_266.as_ref().map_or(0, |_| restore266::ARCHIVE_DISK);
