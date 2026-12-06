@@ -140,9 +140,10 @@ const EPOCH227_98193743_UNIT: &str = "horizon-qualify-227-v1625-checkpoint-98193
 const EPOCH230_ADJACENT_UNIT: &str = "horizon-qualify-230-adjacent-99587581-split-v1.service";
 const EPOCH230_99595323_UNIT: &str = "horizon-qualify-230-adjacent-99595323-split-v1.service";
 const EPOCH230_99603083_UNIT: &str = "horizon-qualify-230-adjacent-99603083-split-v1.service";
+const EPOCH230_99610874_UNIT: &str = "horizon-qualify-230-adjacent-99610874-split-v1.service";
 
 fn adjacent230(unit: &str) -> bool {
-    matches!(unit, EPOCH230_ADJACENT_UNIT | EPOCH230_99595323_UNIT | EPOCH230_99603083_UNIT)
+    matches!(unit, EPOCH230_ADJACENT_UNIT | EPOCH230_99595323_UNIT | EPOCH230_99603083_UNIT | EPOCH230_99610874_UNIT)
 }
 
 #[cfg(feature = "epoch227-split-layout-check")]

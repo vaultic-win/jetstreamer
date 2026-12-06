@@ -37,6 +37,7 @@ ADJACENT_230_CHECKPOINTS = {
     "horizon-qualify-230-adjacent-99587581-split-v1.service": 99587581,
     "horizon-qualify-230-adjacent-99595323-split-v1.service": 99595323,
     "horizon-qualify-230-adjacent-99603083-split-v1.service": 99603083,
+    "horizon-qualify-230-adjacent-99610874-split-v1.service": 99610874,
 }
 
 

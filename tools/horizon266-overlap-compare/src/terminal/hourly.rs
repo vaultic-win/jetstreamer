@@ -533,6 +533,28 @@ pub(super) const EPOCH230_99603083_ADJACENT: Hourly = Hourly {
     cap: 8 << 30,
     ..EPOCH230_99579782
 };
+pub(super) const EPOCH230_99610874_ADJACENT: Hourly = Hourly {
+    state: "/var/lib/jetstreamer/horizon230-99610874-adjacent-runtime-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-230-adjacent-99610874-split-v1",
+    unit: "horizon-qualify-230-adjacent-99610874-split-v1.service",
+    guard: "horizon-230-adjacent-99610874-protective-v1.service",
+    timer: "horizon-230-adjacent-99610874-protective-v1.timer",
+    profile_sha: match option_env!("JETSTREAMER_EPOCH230_99610874_PROFILE_SHA256") { Some(sha) => sha, None => "" },
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH230_99610874_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
+    bootstrap: 99_603_083,
+    first_record: 99_603_084,
+    last: 99_610_874,
+    bootstrap_accounts: "CPz1S9tsXBqLBSRR7amYJ8X4z7jEh4x7Mc2PFNA49cBK",
+    bootstrap_block: "235iqRrC5WwEXVMLqihf5ByLH8yAuesYRNTppTMHNp1B",
+    intermediate: &[],
+    terminal_accounts: "ASRTXKiFvHpx9PtKwDQAZUYGtWqZTmAW1tx9YSuQqnRy",
+    terminal_block: "CYtXd7y2zHp2q6srZyZvALKJ3huXvAvCN1ciEqgheTEk",
+    kind: "epoch230-private-adjacent-99610874-split-window",
+    release_schema: "foundation-epoch230-99610874-split-guard-release-fit-v1",
+    archive: "output/epoch-230-slots-99603084-99610874.jet",
+    cap: 8 << 30,
+    ..EPOCH230_99579782
+};
 
 const EPOCH296_128186873_PREPARATION: &str =
     "/var/lib/jetstreamer/horizon296-128186873-held-runtime-preparation-v1/preparation.json";
@@ -843,7 +865,7 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
     } else if [EPOCH296_128193392_ADJACENT.unit, EPOCH296_128199943_ADJACENT.unit, EPOCH296_128207919_ADJACENT.unit].contains(&scope.unit) {
         bind_adjacent_296_predecessor(scope, &profile)?;
     }
-    if [EPOCH230_99587581_ADJACENT.unit, EPOCH230_99595323_ADJACENT.unit, EPOCH230_99603083_ADJACENT.unit].contains(&scope.unit) {
+    if [EPOCH230_99587581_ADJACENT.unit, EPOCH230_99595323_ADJACENT.unit, EPOCH230_99603083_ADJACENT.unit, EPOCH230_99610874_ADJACENT.unit].contains(&scope.unit) {
         let startup_ref: Reference = serde_json::from_value(release["startup_release"].clone())?;
         let startup = startup_ref.read()?;
         let startup_sample_ref: Reference = serde_json::from_value(startup["source_sample"].clone())?;
@@ -869,7 +891,7 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
                 && startup_sample["epoch227_startup"]["main_pid"] == row["main_pid"]
                 && plan["filesystem"] == "/home/ubuntu"
                 && plan["epoch227_split_storage"]["maximum_scratch_used_bytes"] ==
-                    if [EPOCH230_99595323_ADJACENT.unit, EPOCH230_99603083_ADJACENT.unit].contains(&scope.unit) { (96_u64 << 30) - (64 << 20) } else { 137_371_844_608_u64 },
+                    if [EPOCH230_99595323_ADJACENT.unit, EPOCH230_99603083_ADJACENT.unit, EPOCH230_99610874_ADJACENT.unit].contains(&scope.unit) { (96_u64 << 30) - (64 << 20) } else { 137_371_844_608_u64 },
             "epoch 230 split replay lacks its exact guarded startup release"
         );
     }
@@ -1506,7 +1528,7 @@ pub(super) fn monitor(scope: &Hourly, launch_sha: &str) -> Result<Value> {
             scope.exit_schema,
             if scope.unit == EPOCH212_91621382.unit {
                 18_050_000
-            } else if [EPOCH212_91628579.unit, EPOCH224_96804790.unit, EPOCH224_96804790_RETRY.unit, EPOCH224_96813270.unit, EPOCH224_96821478.unit, EPOCH230_99571829.unit, EPOCH230_99579782.unit, EPOCH230_99579782_RETRY.unit, EPOCH230_99587581_ADJACENT.unit, EPOCH230_99595323_ADJACENT.unit, EPOCH230_99603083_ADJACENT.unit].contains(&scope.unit) {
+            } else if [EPOCH212_91628579.unit, EPOCH224_96804790.unit, EPOCH224_96804790_RETRY.unit, EPOCH224_96813270.unit, EPOCH224_96821478.unit, EPOCH230_99571829.unit, EPOCH230_99579782.unit, EPOCH230_99579782_RETRY.unit, EPOCH230_99587581_ADJACENT.unit, EPOCH230_99595323_ADJACENT.unit, EPOCH230_99603083_ADJACENT.unit, EPOCH230_99610874_ADJACENT.unit].contains(&scope.unit) {
                 21_650_000
             } else {
                 CAPTURE_MS
@@ -1681,6 +1703,7 @@ mod tests {
             &EPOCH230_99587581_ADJACENT,
             &EPOCH230_99595323_ADJACENT,
             &EPOCH230_99603083_ADJACENT,
+            &EPOCH230_99610874_ADJACENT,
             &EPOCH296_128186873_HELD,
             &EPOCH296_128193392_ADJACENT,
             &EPOCH296_128199943_ADJACENT,
