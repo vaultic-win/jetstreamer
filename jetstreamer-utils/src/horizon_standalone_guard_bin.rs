@@ -145,6 +145,8 @@ const EPOCH230_99610874_TRACE_UNIT: &str = "horizon-qualify-230-adjacent-9961087
 const EPOCH230_99610874_REPAIR_UNIT: &str = "horizon-qualify-230-adjacent-99610874-repair-split-v1.service";
 const EPOCH230_99610874_COLD_CURSOR_RETRY_UNIT: &str =
     "horizon-qualify-230-adjacent-99610874-cold-cursor-retry-split-v2.service";
+const EPOCH230_99610874_SCRATCH_RETRY_UNIT: &str =
+    "horizon-qualify-230-adjacent-99610874-scratch-retry-split-v3.service";
 
 fn adjacent230(unit: &str) -> bool {
     matches!(
@@ -156,6 +158,7 @@ fn adjacent230(unit: &str) -> bool {
             | EPOCH230_99610874_TRACE_UNIT
             | EPOCH230_99610874_REPAIR_UNIT
             | EPOCH230_99610874_COLD_CURSOR_RETRY_UNIT
+            | EPOCH230_99610874_SCRATCH_RETRY_UNIT
     )
 }
 

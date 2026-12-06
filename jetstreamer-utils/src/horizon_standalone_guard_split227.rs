@@ -174,6 +174,10 @@ impl Scope {
                 "/var/lib/jetstreamer/horizon230-99610874-cold-cursor-retry-runtime-v2/guard-receipts",
                 "/var/lib/jetstreamer/horizon230-99610874-cold-cursor-retry-startup-fixture-v2/guard-receipts",
             )),
+            super::EPOCH230_99610874_SCRATCH_RETRY_UNIT => Some((
+                "/var/lib/jetstreamer/horizon230-99610874-scratch-retry-runtime-v3/guard-receipts",
+                "/var/lib/jetstreamer/horizon230-99610874-scratch-retry-startup-fixture-v3/guard-receipts",
+            )),
             _ => None,
         }
     }
@@ -181,6 +185,8 @@ impl Scope {
     fn scratch_bytes(&self) -> u64 {
         if self.unit == super::EPOCH230_ADJACENT_UNIT {
             EPOCH230_ADJACENT_SCRATCH_BYTES
+        } else if self.unit == super::EPOCH230_99610874_SCRATCH_RETRY_UNIT {
+            112 << 30
         } else if self.checkpoint227() {
             EPOCH227_CHECKPOINT_SCRATCH_BYTES
         } else if self.compact229() && !self.scratch96_229() {
@@ -662,6 +668,7 @@ impl Binding {
             super::EPOCH230_99610874_TRACE_UNIT
                 | super::EPOCH230_99610874_REPAIR_UNIT
                 | super::EPOCH230_99610874_COLD_CURSOR_RETRY_UNIT
+                | super::EPOCH230_99610874_SCRATCH_RETRY_UNIT
         ) {
             Some(EPOCH230_99610874_TRACE_HOME_BYTES)
         } else if self.scope.adjacent230() {
@@ -1314,6 +1321,13 @@ mod tests {
             "qualification-230-adjacent-99610874-cold-cursor-retry-split-v2",
             SCRATCH_BYTES,
             SCRATCH_BYTES - (64 << 20),
+            EPOCH230_99610874_TRACE_HOME_BYTES,
+        );
+        check_natural_split_budget(
+            super::super::EPOCH230_99610874_SCRATCH_RETRY_UNIT,
+            "qualification-230-adjacent-99610874-scratch-retry-split-v3",
+            112 << 30,
+            (112 << 30) - (64 << 20),
             EPOCH230_99610874_TRACE_HOME_BYTES,
         );
     }
