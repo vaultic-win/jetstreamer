@@ -2,12 +2,16 @@
 pub(crate) const EPOCH: u64 = 230;
 pub(crate) const BOOTSTRAP: u64 = 99_603_083;
 pub(super) const FIRST: u64 = BOOTSTRAP + 1;
-pub(super) const END: u64 = 99_610_874;
+pub(super) const RETAINED_230: bool = option_env!("JETSTREAMER_EPOCH230_99618434_RETAINED").is_some();
+pub(super) const RETAINED_CHECKPOINT: u64 = 99_610_874;
+pub(super) const END: u64 = if RETAINED_230 { 99_618_434 } else { RETAINED_CHECKPOINT };
 pub(crate) const DIVERGENT_SLOT: u64 = 99_605_380;
 pub(crate) const BACKEND: &str = "solana-v1.6.20-epoch230-hourly-transaction-demotion-candidate";
 pub(super) const WORKER_ENV: &str = "JETSTREAMER_HISTORICAL_WORKER_EPOCH230_HOURLY_TRANSACTION_DEMOTION";
 pub(super) const WORKER_SHA: Option<&str> = option_env!("JETSTREAMER_EPOCH230_99605380_WORKER_SHA256");
-pub(super) const RUN_ROOT: &str = if option_env!("JETSTREAMER_EPOCH230_99605380_SCRATCH_RETRY_V4").is_some() {
+pub(super) const RUN_ROOT: &str = if RETAINED_230 {
+    "/home/ubuntu/.jetstreamer-private/qualification-230-retained-99618434-split-v1"
+} else if option_env!("JETSTREAMER_EPOCH230_99605380_SCRATCH_RETRY_V4").is_some() {
     "/home/ubuntu/.jetstreamer-private/qualification-230-adjacent-99610874-scratch-retry-split-v4"
 } else if option_env!("JETSTREAMER_EPOCH230_99605380_SCRATCH_RETRY").is_some() {
     "/home/ubuntu/.jetstreamer-private/qualification-230-adjacent-99610874-scratch-retry-split-v3"
@@ -16,7 +20,11 @@ pub(super) const RUN_ROOT: &str = if option_env!("JETSTREAMER_EPOCH230_99605380_
 } else {
     "/home/ubuntu/.jetstreamer-private/qualification-230-adjacent-99610874-repair-split-v1"
 };
-pub(super) const OUTPUT: &str = "epoch-230-slots-99603084-99610874.jet";
+pub(super) const OUTPUT: &str = if RETAINED_230 {
+    "epoch-230-slots-99603084-99618434.jet"
+} else {
+    "epoch-230-slots-99603084-99610874.jet"
+};
 pub(super) const BOOT_ACCOUNTS: &str = "CPz1S9tsXBqLBSRR7amYJ8X4z7jEh4x7Mc2PFNA49cBK";
 pub(super) const BOOT_BANK: &str = "64uJwkt6r8qEJtY9NpkYVb9C2zisLvfHysQ5PNZ3KTtC";
 pub(super) const BOOT_POH: &str = "235iqRrC5WwEXVMLqihf5ByLH8yAuesYRNTppTMHNp1B";
@@ -29,8 +37,24 @@ pub(super) const PRIOR_BANK: &str = "HPHFtBRX874bExypa7srPhSpSqDkUG6WCfT19k827tR
 pub(super) const PRIOR_POH: &str = "FFzphyLxM3fummfCavzVcyxanHuiKeAeHLpmPux3H42Q";
 pub(super) const DIVERGENT_BANK: &str = "AFJaeMaUdFPUdnKdGECMWmw1PMfb3uJmZLbP69HohmkU";
 pub(super) const DIVERGENT_POH: &str = "39RrXnJzc29oPtnw6TkYr3NJAbsdCcw5URECausQjWBy";
-pub(super) const TERMINAL_ACCOUNTS: &str = "ASRTXKiFvHpx9PtKwDQAZUYGtWqZTmAW1tx9YSuQqnRy";
-pub(super) const TERMINAL_POH: &str = "CYtXd7y2zHp2q6srZyZvALKJ3huXvAvCN1ciEqgheTEk";
+pub(super) const RETAINED_ACCOUNTS: &str = "ASRTXKiFvHpx9PtKwDQAZUYGtWqZTmAW1tx9YSuQqnRy";
+pub(super) const RETAINED_POH: &str = "CYtXd7y2zHp2q6srZyZvALKJ3huXvAvCN1ciEqgheTEk";
+pub(super) const RETAINED_BANK: &str = "BA5xFcvwi2TPgCH92eakMDhvCArJH9xooxVmjyL2EANV";
+pub(super) const RETAINED_CAPITALIZATION: u64 = 505_530_716_713_996_588;
+pub(super) const RETAINED_TRANSACTIONS: u64 = 31_099_657_284;
+pub(super) const RETAINED_TICK_HEIGHT: u64 = 6_375_096_000;
+pub(super) const RETAINED_WRITE_COUNT: usize = 1_127;
+pub(super) const RETAINED_NEXT_WRITE_VERSION: u64 = 117_115_737_999;
+pub(super) const TERMINAL_ACCOUNTS: &str = if RETAINED_230 {
+    "3z9619fVGXtnBmKq9zzLysu9XBJ22vs1wD1WogjrkXoE"
+} else {
+    RETAINED_ACCOUNTS
+};
+pub(super) const TERMINAL_POH: &str = if RETAINED_230 {
+    "348fa31Rr4pkVSpmGcD12dmAc86okxToZVtf8VTCwUaK"
+} else {
+    RETAINED_POH
+};
 pub(super) const SNAPSHOT_SHA: &str =
     "6dde7612c870cd57d214150856ad653ade8158fd0ce6a9ae0fd4e56e253624e2";
 pub(super) const SNAPSHOT_BYTES: u64 = 10_401_252_126;
