@@ -217,89 +217,136 @@ pub(super) fn compare_98140845(terminal_sha: &str) -> Result<Value> {
     compare_retained(&RETAINED_98140845, terminal_sha)
 }
 
+struct FullOverlap227 {
+    last: u64,
+    blockhash: &'static str,
+    accounts_hash: &'static str,
+    invocation: &'static str,
+    launch_sha: &'static str,
+    blocks: u64,
+    cap: u64,
+    prior_last: u64,
+    prior_hash: &'static str,
+    prior_invocation: &'static str,
+    prior_terminal_sha: &'static str,
+    prior_proof_sha: &'static str,
+    prior_blocks: u64,
+}
+
 pub(super) fn compare_98193743(terminal_sha: &str, verification_sha: &str) -> Result<Value> {
+    compare_full_overlap227(&FullOverlap227 {
+        last: 98_193_743,
+        blockhash: "7whYRyrqF1SdvU5F4gGbKqw6ocPiG8ZTdwgoYM5D7wRQ",
+        accounts_hash: "2mWsk6GaQiwa1uMd15hMJo4XMZ15JNkV9j8w3gZ7dd8v",
+        invocation: "664f64098bf44b96bf5c300bb5b67413",
+        launch_sha: "3452f069870b4cff285ebc0e5c5bec7476d79786da9a4d7bd9c7e49c8e709a65",
+        blocks: 34_800,
+        cap: 12 << 30,
+        prior_last: 98_186_081,
+        prior_hash: "BBm6d8qvQ8BobBRhwbfTov6eVakF3aYPxY365AeQycr7",
+        prior_invocation: "4a82c7779f044ae98be711f88f99d547",
+        prior_terminal_sha: "2ed00f867e1e7af0cba550dbd68dff1876d22f8e7cefc803eabd6be05d3c3016",
+        prior_proof_sha: "1832d5b1e9bcf61dd718130ce362f7484628d1c98ea26266b699c32c35f3783d",
+        prior_blocks: 27_600,
+    }, terminal_sha, verification_sha)
+}
+
+pub(super) fn compare_98201772(terminal_sha: &str, verification_sha: &str) -> Result<Value> {
+    compare_full_overlap227(&FullOverlap227 {
+        last: 98_201_772,
+        blockhash: "GnLycogaJQF7mbXdBo6EEnu1f9CtnhYa1gFh2birtfSH",
+        accounts_hash: "4T75rrrnH2La2jZVAvQuESV9WqLvphYCnAGVpS34FsM2",
+        invocation: "1a8fdab87b674db38de1b2d253511154",
+        launch_sha: "828bb49ff592178dcd4f0db75420da2c345870d4f8686c55635e7b19d579eff1",
+        blocks: 42_400,
+        cap: 16 << 30,
+        prior_last: 98_193_743,
+        prior_hash: "7whYRyrqF1SdvU5F4gGbKqw6ocPiG8ZTdwgoYM5D7wRQ",
+        prior_invocation: "664f64098bf44b96bf5c300bb5b67413",
+        prior_terminal_sha: "545713438bb92e39df3ed5f0af1785d738a62fbd6af0511d17ecaec26eadb70a",
+        prior_proof_sha: "e2a3953a0c92b17647ba3af8a7506fa0e99898a9635161b0cff354a045c2ac6a",
+        prior_blocks: 34_800,
+    }, terminal_sha, verification_sha)
+}
+
+fn compare_full_overlap227(
+    scope: &FullOverlap227,
+    terminal_sha: &str,
+    verification_sha: &str,
+) -> Result<Value> {
     terminal::require_root()?;
     const FIRST: u64 = 98_155_904;
-    const PRIOR_LAST: u64 = 98_186_081;
-    const LAST: u64 = 98_193_743;
-    const PRIOR_HASH: &str = "BBm6d8qvQ8BobBRhwbfTov6eVakF3aYPxY365AeQycr7";
-    const LAST_HASH: &str = "7whYRyrqF1SdvU5F4gGbKqw6ocPiG8ZTdwgoYM5D7wRQ";
-    const UNIT: &str = "horizon-qualify-227-v1625-checkpoint-98193743-v1.service";
-    const INVOCATION: &str = "664f64098bf44b96bf5c300bb5b67413";
-    const LAUNCH_SHA: &str = "3452f069870b4cff285ebc0e5c5bec7476d79786da9a4d7bd9c7e49c8e709a65";
-    const PRIOR_INVOCATION: &str = "4a82c7779f044ae98be711f88f99d547";
-    const PRIOR_TERMINAL_SHA: &str =
-        "2ed00f867e1e7af0cba550dbd68dff1876d22f8e7cefc803eabd6be05d3c3016";
-    const PRIOR_PROOF_SHA: &str =
-        "1832d5b1e9bcf61dd718130ce362f7484628d1c98ea26266b699c32c35f3783d";
-    const STATE: &str = "/var/lib/jetstreamer/horizon227-checkpoint-98193743-production-v1";
-    const PRIOR_STATE: &str = "/var/lib/jetstreamer/horizon227-checkpoint-98186081-production-v1";
-    const ARCHIVE: &str = "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98193743-v1/output/epoch-227-through-98193743.jet";
-    const OLD_ARCHIVE: &str = "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98186081-v1/output/epoch-227-through-98186081.jet";
-    let terminal_path = format!("{STATE}/terminal.json");
-    let verification_path = format!("{STATE}/verification-run-v1/completion.json");
-    let launch_path = format!("{STATE}/launch.json");
-    let previous_terminal_path = format!("{PRIOR_STATE}/terminal.json");
-    let previous_verification_path = format!("{PRIOR_STATE}/verification-run-v1/completion.json");
+    let last = scope.last;
+    let prior_last = scope.prior_last;
+    let unit = format!("horizon-qualify-227-v1625-checkpoint-{last}-v1.service");
+    let state = format!("/var/lib/jetstreamer/horizon227-checkpoint-{last}-production-v1");
+    let prior_state = format!("/var/lib/jetstreamer/horizon227-checkpoint-{prior_last}-production-v1");
+    let archive = format!("/home/ubuntu/.jetstreamer-private/qualification-227-v1625-{last}-v1/output/epoch-227-through-{last}.jet");
+    let prior_archive = format!("/home/ubuntu/.jetstreamer-private/qualification-227-v1625-{prior_last}-v1/output/epoch-227-through-{prior_last}.jet");
+    let terminal_path = format!("{state}/terminal.json");
+    let verification_path = format!("{state}/verification-run-v1/completion.json");
+    let launch_path = format!("{state}/launch.json");
+    let previous_terminal_path = format!("{prior_state}/terminal.json");
+    let previous_verification_path = format!("{prior_state}/verification-run-v1/completion.json");
     let terminal = bound_json(&terminal_path, terminal_sha)?;
-    let launch = bound_json(&launch_path, LAUNCH_SHA)?;
-    let previous = bound_json(&previous_terminal_path, PRIOR_TERMINAL_SHA)?;
+    let launch = bound_json(&launch_path, scope.launch_sha)?;
+    let previous = bound_json(&previous_terminal_path, scope.prior_terminal_sha)?;
     let current_proof = bound_json(&verification_path, verification_sha)?;
-    let prior_proof = bound_json(&previous_verification_path, PRIOR_PROOF_SHA)?;
+    let prior_proof = bound_json(&previous_verification_path, scope.prior_proof_sha)?;
     ensure!(
-        launch["invocation_id"] == INVOCATION
-            && launch["unit"] == UNIT
+        launch["invocation_id"] == scope.invocation
+            && launch["unit"] == unit
             && launch["publication_authorized"] == false
-            && terminal["schema"] == "foundation-epoch227-checkpoint-98193743-terminal-v1"
+            && terminal["schema"] == format!("foundation-epoch227-checkpoint-{last}-terminal-v1")
             && terminal["epoch"] == EPOCH
-            && terminal["unit"] == UNIT
-            && terminal["invocation_id"] == INVOCATION
-            && terminal["launch"] == json!({"path":launch_path,"sha256":LAUNCH_SHA})
+            && terminal["unit"] == unit
+            && terminal["invocation_id"] == scope.invocation
+            && terminal["launch"] == json!({"path":launch_path,"sha256":scope.launch_sha})
             && terminal["producer_drained"] == true
             && terminal["guard_drained"] == true
             && terminal["exit_status"] == 0
             && terminal.get("protective_stop").is_some_and(Value::is_null)
             && terminal["terminal_checkpoint_verified"] == true
-            && terminal["terminal_accounts_hash"] == "2mWsk6GaQiwa1uMd15hMJo4XMZ15JNkV9j8w3gZ7dd8v"
-            && terminal["terminal_blockhash"] == LAST_HASH
+            && terminal["terminal_accounts_hash"] == scope.accounts_hash
+            && terminal["terminal_blockhash"] == scope.blockhash
             && terminal["publication_authorized"] == false,
-        "epoch 227 slot 98193743 lacks its successful drained checkpoint",
+        "epoch 227 slot {last} lacks its successful drained checkpoint",
     );
     require_pid1_success(
         &terminal["pid1"],
-        &format!("{STATE}/pid1.jsonl"),
-        UNIT,
-        INVOCATION,
+        &format!("{state}/pid1.jsonl"),
+        &unit,
+        scope.invocation,
     )?;
     ensure!(
-        previous["invocation_id"] == PRIOR_INVOCATION
-            && previous["terminal_blockhash"] == PRIOR_HASH
+        previous["invocation_id"] == scope.prior_invocation
+            && previous["terminal_blockhash"] == scope.prior_hash
             && previous["producer_drained"] == true
             && previous["guard_drained"] == true
             && previous["terminal_checkpoint_verified"] == true
             && previous["exit_status"] == 0
             && previous["publication_authorized"] == false,
-        "epoch 227 slot 98186081 lacks its retained terminal",
+        "epoch 227 slot {prior_last} lacks its retained terminal",
     );
     for (proof, path, digest, replay, recorded, blocks, hash, archive) in [
         (
             &prior_proof,
             previous_terminal_path.as_str(),
-            PRIOR_TERMINAL_SHA,
-            PRIOR_INVOCATION,
-            30_178,
-            27_600,
-            PRIOR_HASH,
+            scope.prior_terminal_sha,
+            scope.prior_invocation,
+            prior_last - FIRST + 1,
+            scope.prior_blocks,
+            scope.prior_hash,
             &previous["private_output"],
         ),
         (
             &current_proof,
             terminal_path.as_str(),
             terminal_sha,
-            INVOCATION,
-            37_840,
-            34_800,
-            LAST_HASH,
+            scope.invocation,
+            last - FIRST + 1,
+            scope.blocks,
+            scope.blockhash,
             &terminal["private_output"],
         ),
     ] {
@@ -322,15 +369,15 @@ pub(super) fn compare_98193743(terminal_sha: &str, verification_sha: &str) -> Re
     let prefix = Prefix {
         epoch: EPOCH,
         first: FIRST,
-        last: PRIOR_LAST,
+        last: prior_last,
         anchor: "CxG5PttMyQBJHUMsPDuqAFPZMDt8i7g7EHtHFZ1StrEQ",
-        blockhash: PRIOR_HASH,
-        archive_cap: 12 << 30,
+        blockhash: scope.prior_hash,
+        archive_cap: scope.cap,
     };
     let (old, new) = std::thread::scope(|scope| -> Result<_> {
         let old =
-            scope.spawn(|| prefix.capture(OLD_ARCHIVE, &previous["private_output"], PRIOR_LAST));
-        let new = prefix.capture(ARCHIVE, &terminal["private_output"], LAST);
+            scope.spawn(|| prefix.capture(&prior_archive, &previous["private_output"], prior_last));
+        let new = prefix.capture(&archive, &terminal["private_output"], last);
         let old = old
             .join()
             .map_err(|_| anyhow::anyhow!("epoch 227 predecessor capture panicked"))??;
@@ -342,16 +389,16 @@ pub(super) fn compare_98193743(terminal_sha: &str, verification_sha: &str) -> Re
         "epoch 227 retained write-version boundaries differ",
     );
     let normalized =
-        normalized::compare("epoch 227 retained checkpoint through 98186081", &old, &new)?;
+        normalized::compare(&format!("epoch 227 retained checkpoint through {prior_last}"), &old, &new)?;
     Ok(json!({
-        "schema":"foundation-epoch227-98193743-retained-overlap-v1",
-        "epoch":EPOCH,"first_slot":FIRST,"last_slot":PRIOR_LAST,"positions":PRIOR_LAST-FIRST+1,
-        "terminal_overlap_blockhash":PRIOR_HASH,"normalized_sha256":sha256_hex_string(&normalized),
-        "predecessor_verification":{"path":previous_verification_path,"sha256":PRIOR_PROOF_SHA},
+        "schema":format!("foundation-epoch227-{last}-retained-overlap-v1"),
+        "epoch":EPOCH,"first_slot":FIRST,"last_slot":prior_last,"positions":prior_last-FIRST+1,
+        "terminal_overlap_blockhash":scope.prior_hash,"normalized_sha256":sha256_hex_string(&normalized),
+        "predecessor_verification":{"path":previous_verification_path,"sha256":scope.prior_proof_sha},
         "successor_verification":{"path":verification_path,"sha256":verification_sha},
         "predecessor_archive":previous["private_output"],"successor_archive":terminal["private_output"],
         "successor_terminal":{"path":terminal_path,"sha256":terminal_sha},
-        "successor_invocation":INVOCATION,"strict_overlap_accepted":true,"publication_authorized":false
+        "successor_invocation":scope.invocation,"strict_overlap_accepted":true,"publication_authorized":false
     }))
 }
 
