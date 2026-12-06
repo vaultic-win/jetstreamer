@@ -24,17 +24,18 @@ CHECKPOINTS = {
 def launch(checkpoint="99587581"):
     assert os.geteuid() == 0 and __debug__
     mode = "adjacent"
-    if checkpoint in {"99610874-trace", "99610874-repair"}:
-        checkpoint, mode = checkpoint.split("-")
+    if checkpoint in {"99610874-trace", "99610874-repair", "99610874-cold-cursor-retry"}:
+        checkpoint, mode = checkpoint.split("-", 1)
     first_slot, producer_gib, scratch_gib, expected_profile = CHECKPOINTS[checkpoint]
     schema_suffix = "" if mode == "adjacent" else f"-{mode}"
-    suffix = f"{mode}-split-v1" if schema_suffix else "split-v1"
+    version = "v2" if mode == "cold-cursor-retry" else "v1"
+    suffix = f"{mode}-split-{version}" if schema_suffix else "split-v1"
     home_gib = 3 if schema_suffix else 8
-    STATE = BASE / f"horizon230-{checkpoint}-{mode}-runtime-v1"
-    RELEASE = BASE / f"horizon230-{checkpoint}-{mode}-fleet-v1/acceptance.json"
+    STATE = BASE / f"horizon230-{checkpoint}-{mode}-runtime-{version}"
+    RELEASE = BASE / f"horizon230-{checkpoint}-{mode}-fleet-{version}/acceptance.json"
     UNIT = f"horizon-qualify-230-adjacent-{checkpoint}-{suffix}.service"
-    GUARD = f"horizon-230-{mode}-{checkpoint}-protective-v1"
-    WATCHER = f"epoch230-{mode}-{checkpoint}-terminal-v1.service"
+    GUARD = f"horizon-230-{mode}-{checkpoint}-protective-{version}"
+    WATCHER = f"epoch230-{mode}-{checkpoint}-terminal-{version}.service"
     ROOT = Path(f"/home/ubuntu/.jetstreamer-private/qualification-230-adjacent-{checkpoint}-{suffix}")
     os.umask(0o077)
     ops = runpy.run_path(str(HELPER))
@@ -68,14 +69,14 @@ def launch(checkpoint="99587581"):
     fixture_ref = {"path": str(FIXTURE), "sha256": "5bc5d019a95111586176191cc445cf43e527d57cd22b51a0a2b3a6f509999724"}
     if mode == "trace":
         assert profile["environment"]["JETSTREAMER_HISTORICAL_TRACE"] == "1"
-    if mode == "repair":
+    if mode in {"repair", "cold-cursor-retry"}:
         parent = bound(profile["parent_acceptance"])
         assert parent["producer_drained"] and parent["build_result"] == "success"
         assert profile["node"] == parent["node"] and profile["worker"] == parent["worker"]
         assert len(profile["readonly_bindings"]) == 5
     if schema_suffix:
         fixture_ref = bound(profile["fixture_fit"])["fixture_assets"]["fixture_support.py"]
-        fixture_release = "v2" if mode == "repair" else "v1"
+        fixture_release = "v2" if mode in {"repair", "cold-cursor-retry"} else "v1"
         fixture_path = BASE / f"horizon230-99610874-{mode}-fixture-tools-{fixture_release}/fixture_support.py"
     assert ref(fixture_path) == fixture_ref
     spec = importlib.util.spec_from_file_location("split_launch", fixture_path)
