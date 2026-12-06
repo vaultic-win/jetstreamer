@@ -1,7 +1,7 @@
 //! Register the existing guarded Foundation diagnostics in the fleet census.
 use super::{BoundFile, DiagnosticClaim, bound_json};
 use anyhow::{Context, Result, ensure};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{fs, os::unix::fs::MetadataExt, path::Path};
 
 struct Scope {
@@ -1660,6 +1660,10 @@ fn evidence(registration: &Value, key: &str) -> Result<Value> {
                 _ => false,
             }
     });
+    let split_runner_plan = registration["unit"] == ADJACENT_99587581_230_UNIT
+        && key == "runner_plan"
+        && bound.path == Path::new("/var/lib/jetstreamer").join(ADJACENT_99587581_230_STATE).join("runner-plan.json")
+        && meta.mode() & 0o777 == 0o444;
     let window_evidence = registration["unit"].as_str().and_then(window_scope).is_some_and(|scope| {
         let mode = meta.mode() & 0o777;
         let exact_custody = key == "bootstrap_custody"
@@ -1678,6 +1682,7 @@ fn evidence(registration: &Value, key: &str) -> Result<Value> {
             && (meta.mode() & 0o077 == 0
                 || window_evidence
                 || hourly_231_evidence
+                || split_runner_plan
                 || (key == "profile"
                     && predecessor_profile(&bound)
                     && meta.mode() & 0o777 == 0o444)),
@@ -1730,6 +1735,7 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
         let split = scope.unit == ADJACENT_99587581_230_UNIT;
         let profile_matches = if split {
             let startup = evidence(&release, "startup_release")?;
+            check_split_runner_plan(launch, &profile, &admission)?;
             profile["schema"] == "foundation-epoch230-99587581-adjacent-prepared-profile-v1"
                 && profile["home_tree_cap_bytes"] == scope.cap
                 && startup["guard_plan"] == launch["guard_plan"]
@@ -2055,6 +2061,37 @@ fn check_predecessor_scope(
     Ok(())
 }
 
+fn check_split_runner_plan(launch: &Value, profile: &Value, admission: &Value) -> Result<()> {
+    let state = Path::new("/var/lib/jetstreamer").join(ADJACENT_99587581_230_STATE);
+    let plan = evidence(launch, "runner_plan")?;
+    ensure!(
+        launch["runner_plan"]["path"] == json!(state.join("runner-plan.json"))
+            && plan == json!({
+                "schema": "foundation-epoch230-adjacent-99587581-startup-v1",
+                "unit": ADJACENT_99587581_230_UNIT,
+                "run_root": profile["run_root"],
+                "startup_seconds": 90,
+                "argv": profile["argv"],
+                "node_sha256": profile["node"]["sha256"],
+                "minimum_free_bytes": admission["minimum_free_bytes"],
+                "guard_plan_path": state.join("guard-plan.json"),
+                "guard_sha256": profile["guard"]["sha256"],
+                "release_root": state.join("startup"),
+            }),
+        "epoch 230 runner plan differs from the sealed replay profile"
+    );
+    Ok(())
+}
+
+fn split_runner_command(launch: &Value, profile: &Value) -> Result<String> {
+    let plan: BoundFile = serde_json::from_value(launch["runner_plan"].clone())?;
+    let runner: BoundFile = serde_json::from_value(profile["runner"].clone())?;
+    Ok(format!(
+        "{{ path=/usr/bin/python3 ; argv[]=/usr/bin/python3 -IB {} {} {} ; ignore_errors=no ; ",
+        runner.path.display(), plan.path.display(), plan.sha256,
+    ))
+}
+
 pub(super) fn check_live(claim: &DiagnosticClaim, current: &Value) -> Result<()> {
     let launch = bound_json(&claim.launch_receipt)?;
     let profile = evidence(&launch, "profile")?;
@@ -2085,9 +2122,20 @@ pub(super) fn check_live(claim: &DiagnosticClaim, current: &Value) -> Result<()>
             .collect::<Result<Vec<_>>>()?
             .join(" ")
     };
-    let command = format!(
-        "{{ path={node} ; argv[]={argv} ; ignore_errors=no ; "
-    );
+    let command = if claim.unit == ADJACENT_99587581_230_UNIT {
+        let mut expected = Vec::new();
+        for arg in profile["argv"].as_array().context("epoch 230 split replay arguments")? {
+            expected.extend_from_slice(arg.as_str().context("epoch 230 split replay argument")?.as_bytes());
+            expected.push(0);
+        }
+        ensure!(
+            fs::read(format!("/proc/{pid}/cmdline"))? == expected,
+            "epoch 230 live node arguments differ from the guarded runner plan"
+        );
+        split_runner_command(&launch, &profile)?
+    } else {
+        format!("{{ path={node} ; argv[]={argv} ; ignore_errors=no ; ")
+    };
     ensure!(
         current["MainPID"] == pid.to_string()
             && current["ControlGroup"] == format!("/system.slice/{}", claim.unit)
@@ -2104,6 +2152,17 @@ pub(super) fn check_live(claim: &DiagnosticClaim, current: &Value) -> Result<()>
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn epoch230_split_checks_manager_runner_and_node_as_distinct_commands() {
+        let guard_plan = "a".repeat(64);
+        let launch = json!({"runner_plan":{"path":"/var/lib/jetstreamer/runner-plan.json","sha256":guard_plan}});
+        let profile = json!({"runner":{"path":"/var/lib/jetstreamer/split-startup.py","sha256":"b".repeat(64)}});
+        assert_eq!(split_runner_command(&launch, &profile).unwrap(), format!(
+            "{{ path=/usr/bin/python3 ; argv[]=/usr/bin/python3 -IB /var/lib/jetstreamer/split-startup.py /var/lib/jetstreamer/runner-plan.json {guard_plan} ; ignore_errors=no ; "
+        ));
+        assert!(split_runner_command(&json!({}), &profile).is_err());
+    }
 
     #[test]
     fn retained_231_checkpoint_99911642_requires_its_16_gib_guard_scope() {
