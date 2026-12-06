@@ -1388,7 +1388,7 @@ def current_fit(kit, roster, root, scope, *, held=False):
                (SECOND_HOURLY_230, *SIBLING_GUARD_230, OVERLAP_266, PREDECESSOR_266) else {})}
 
 
-def prepare_hourly_tokens(ops, attempt, tokens, template, guard, hook, probe_unit):
+def prepare_hourly_tokens(ops, attempt, tokens, template, guard, hook, probe_unit, *, group_traverse=False):
     def keep(path, payload):
         if path.is_file():
             reference = ops.ref(path)
@@ -1402,7 +1402,11 @@ def prepare_hourly_tokens(ops, attempt, tokens, template, guard, hook, probe_uni
     for directory in (attempt, receipts):
         assert directory.resolve() == directory and directory.is_dir()
         metadata = directory.stat()
-        assert metadata.st_uid == 0 and metadata.st_mode & 0o777 == 0o700
+        group = directory == attempt and group_traverse
+        expected_mode = 0o710 if group else 0o700
+        assert metadata.st_uid == 0 and metadata.st_mode & 0o777 == expected_mode
+        if group:
+            assert metadata.st_gid == 1000
     assert not any(receipts.iterdir())
     template = dict(template, receipt_directory=str(receipts))
     static_plan = keep(attempt / "static-guard-plan.json", template)
@@ -2353,7 +2357,9 @@ def launch(kit, roster_ref, scope, *, retry_codec_window=False):
             probe_unit = "foundation-266-overlap-token-probe-v1"
         elif scope is PREDECESSOR_266:
             probe_unit = "foundation-266-predecessor-token-probe-v1"
-        template = prepare_hourly_tokens(ops, attempt, tokens, template, profile["guard"], hook, probe_unit)
+        template = prepare_hourly_tokens(
+            ops, attempt, tokens, template, profile["guard"], hook, probe_unit,
+            group_traverse=scope is HELD_128186873_296)
     measured = current_fit(kit, roster, root, scope)
     properties = dict(profile["properties"], BindReadOnlyPaths=" ".join(bindings),
                       ReadOnlyPaths=str(tokens), Delegate="no", OOMPolicy="kill",
@@ -2467,11 +2473,19 @@ if __name__ == "__main__":
     kit = load_existing()
     if scope is HELD_128186873_296:
         sys.path.insert(0, str(CONTROL))
-        from epoch296_128186873_held_cadence_v2 import checked_release
+        from epoch296_128186873_held_cadence_v2 import RELEASE, checked_release
 
         release = checked_release()
         assert release["profile"] == scope.profile and release["preflight"] == scope.preflight
-        assert kit.ops.ref(Path(__file__).resolve()) == release["launcher"]
+        correction = kit.ops.bound(kit.ops.ref(RELEASE.parent / "launcher-runtime-correction.json"))
+        assert correction["schema"] == "foundation-epoch296-128186873-held-launcher-correction-v1"
+        assert correction["release"] == kit.ops.ref(RELEASE)
+        assert correction["previous_launcher"] == release["launcher"]
+        assert correction["launcher"] == kit.ops.ref(Path(__file__).resolve())
+        assert correction["guard_adapter"] == kit.ops.ref(Path(activate_guarded.__code__.co_filename))
+        assert correction["overlap_module"] == kit.ops.ref(Path(epoch266_overlap.__file__))
+        assert correction["token_check"] == release["token_check"]
+        assert not correction["publication_authorized"]
 
     assert os.environ["CODEX_THREAD_ID"] == kit.replay.THREAD
     os.umask(0o077)
