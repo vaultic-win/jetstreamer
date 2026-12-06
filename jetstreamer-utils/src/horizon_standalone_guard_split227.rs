@@ -50,6 +50,14 @@ const EPOCH230_99610874_RECEIPTS: &str =
 const EPOCH230_99610874_FIXTURE_RECEIPTS: &str =
     "/var/lib/jetstreamer/horizon230-99610874-adjacent-startup-fixture-v1/guard-receipts";
 #[cfg(feature = "epoch227-split-periodic-guard")]
+const EPOCH230_99610874_TRACE_HOME_BYTES: u64 = 3 << 30;
+#[cfg(feature = "epoch227-split-periodic-guard")]
+const EPOCH230_99610874_TRACE_RECEIPTS: &str =
+    "/var/lib/jetstreamer/horizon230-99610874-trace-runtime-v1/guard-receipts";
+#[cfg(feature = "epoch227-split-periodic-guard")]
+const EPOCH230_99610874_TRACE_FIXTURE_RECEIPTS: &str =
+    "/var/lib/jetstreamer/horizon230-99610874-trace-startup-fixture-v1/guard-receipts";
+#[cfg(feature = "epoch227-split-periodic-guard")]
 const EPOCH229_HOME_BYTES: u64 = 4 << 30;
 #[cfg(feature = "epoch227-split-periodic-guard")]
 const EPOCH227_CHECKPOINT_HOME_BYTES: u64 = (12 << 30) + (80 << 20);
@@ -154,6 +162,10 @@ impl Scope {
             super::EPOCH230_99610874_UNIT => {
                 Some((EPOCH230_99610874_RECEIPTS, EPOCH230_99610874_FIXTURE_RECEIPTS))
             }
+            super::EPOCH230_99610874_TRACE_UNIT => Some((
+                EPOCH230_99610874_TRACE_RECEIPTS,
+                EPOCH230_99610874_TRACE_FIXTURE_RECEIPTS,
+            )),
             _ => None,
         }
     }
@@ -638,7 +650,9 @@ impl Binding {
                 "epoch 230 adjacent guard receipt path or scratch ceiling changed"
             );
         }
-        let home_cap = if self.scope.adjacent230() {
+        let home_cap = if self.scope.unit == super::EPOCH230_99610874_TRACE_UNIT {
+            Some(EPOCH230_99610874_TRACE_HOME_BYTES)
+        } else if self.scope.adjacent230() {
             Some(EPOCH230_ADJACENT_HOME_BYTES)
         } else if matches!(
             self.scope.unit.as_str(),
@@ -1268,6 +1282,13 @@ mod tests {
             SCRATCH_BYTES,
             SCRATCH_BYTES - (64 << 20),
             EPOCH230_ADJACENT_HOME_BYTES,
+        );
+        check_natural_split_budget(
+            super::super::EPOCH230_99610874_TRACE_UNIT,
+            "qualification-230-adjacent-99610874-trace-split-v1",
+            SCRATCH_BYTES,
+            SCRATCH_BYTES - (64 << 20),
+            EPOCH230_99610874_TRACE_HOME_BYTES,
         );
     }
 
