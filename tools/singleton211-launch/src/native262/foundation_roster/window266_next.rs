@@ -1560,6 +1560,106 @@ pub(super) fn retained_115100605_predecessor(n: &mut Native) -> Result<Bound> {
     Ok(drain)
 }
 
+pub(super) fn retained_115107409_source() -> Bound {
+    Bound::new(
+        "/var/lib/jetstreamer/horizon266-115107409-retained-overlap-source-v1/source-window.json",
+        match option_env!("JETSTREAMER_EPOCH266_115107409_SOURCE_SHA256") {
+            Some(sha) => sha,
+            None => "",
+        },
+    )
+}
+
+pub(super) fn retained_115107409_overlap() -> Bound {
+    Bound::new(
+        "/var/lib/jetstreamer/horizon266-window-115063170-115100605-retained-runtime-v1/overlap-comparison-v1/result.json",
+        match option_env!("JETSTREAMER_EPOCH266_115100605_OVERLAP_RESULT_SHA256") {
+            Some(sha) => sha,
+            None => "",
+        },
+    )
+}
+
+pub(super) fn retained_115107409_predecessor(n: &mut Native) -> Result<Bound> {
+    const COMPARATOR: &str = "qa-foundation-266-115100605-retained-overlap-comparison-v1.service";
+    const VERIFIER: &str = "foundation-266-through-115100605-full-poh-v1.service";
+    let drain = focused::window_266_drained(n, &focused::RETAINED_115100605, None)?
+        .context("missing verified epoch 266 predecessor through slot 115100605")?;
+    for unit in [COMPARATOR, VERIFIER] {
+        require_overlap_idle(n, unit)?;
+        ensure!(
+            !Path::new("/sys/fs/cgroup/system.slice").join(unit).exists(),
+            "epoch 266 verification cgroup has not drained: {unit}"
+        );
+    }
+
+    let source = retained_115107409_source().sealed()?;
+    let terminal_ref = binding(&drain.sealed()?["native_terminal"])?;
+    let terminal = terminal_ref.sealed()?;
+    let verification_ref = binding(&source["previous_verification"])?;
+    let verification = verification_ref.sealed()?;
+    let comparison_ref = retained_115107409_overlap();
+    let comparison = comparison_ref.sealed()?;
+    let overlap_exit = &source["strict_overlap_exit"];
+    let overlap_launch = binding(&overlap_exit["launch"])?.sealed()?;
+    let overlap_admission = binding(&overlap_launch["admission"])?.sealed()?;
+    let verifier_exit = &source["verification_exit"];
+    let verifier_launch = binding(&verifier_exit["launch"])?.sealed()?;
+    ensure!(
+        source["schema"] == "foundation-epoch266-115107409-retained-overlap-source-v1"
+            && source["epoch"] == 266
+            && source["bootstrap_slot"] == EXTENSION_115063169_LAST
+            && source["first_slot"] == EXTENSION_115063169_LAST + 1
+            && source["last_slot"] == 115_107_409
+            && source["positions"] == 44_240
+            && source["expected_poh_blocks"] == 39_100
+            && source["terminal_accounts_hash"] == "E4Pf9jT1ZA4tdMd4V44MmNQim9PDpM1gyFDYg7tnnout"
+            && source["finalized_terminal_blockhash"] == "5WkDNSC6fveh5BTfoB4RQb6savEffJQ4pabBeweg2UHv"
+            && source["original_epoch_root_still_required"] == true
+            && source["previous_terminal"] == json!(drain)
+            && source["previous_native_terminal"] == json!(terminal_ref)
+            && source["previous_retained_source"] == json!(retained_115100605_source())
+            && source["previous_strict_overlap"] == json!(comparison_ref)
+            && source["full_intermediate_checkpoint"] == terminal["terminal_checkpoint"]
+            && source["previous_archive"] == terminal["archive"]
+            && source["overlap_positions"] == terminal["slot_count"]
+            && source["additional_bootstrap_payload_bytes"] == 0
+            && source["fresh_gcs_metadata_authenticated"] == true
+            && source["placement_admitted"] == false
+            && source["publication_authorized"] == false,
+        "epoch 266 continuation is outside its sealed checkpoint scope"
+    );
+    ensure!(
+        verification["schema"] == "foundation-epoch266-115100605-full-poh-v1"
+            && verification["native_terminal"] == json!(terminal_ref)
+            && verification["archive"] == terminal["archive"]
+            && verification["positions"] == 37_436
+            && verification["poh_blocks"] == 33_000
+            && verification["last_slot"] == 115_100_605
+            && verification["invocation_id"] == verifier_exit["invocation_id"]
+            && verifier_launch["owner"]["Id"] == VERIFIER
+            && verifier_launch["owner"]["InvocationID"] == verifier_exit["invocation_id"]
+            && verifier_exit["pid1_success_cursor"].as_str().is_some_and(|value| !value.is_empty())
+            && verification["publication_authorized"] == false
+            && comparison["schema"] == "foundation-epoch266-115100605-private-overlap-v1"
+            && comparison["first_slot"] == EXTENSION_115063169_LAST + 1
+            && comparison["last_slot"] == 115_093_827
+            && comparison["positions"] == 30_658
+            && comparison["successor"] == json!(drain)
+            && comparison["successor_invocation"] == terminal["invocation_id"]
+            && comparison["successor_full_poh"] == json!(verification_ref)
+            && comparison["successor_archive"] == terminal["archive"]
+            && overlap_launch["owner"]["Id"] == COMPARATOR
+            && overlap_launch["owner"]["InvocationID"] == overlap_exit["invocation_id"]
+            && overlap_exit["pid1_success_cursor"].as_str().is_some_and(|value| !value.is_empty())
+            && overlap_admission["producer"] == json!(drain)
+            && overlap_admission["verification"] == json!(verification_ref)
+            && comparison["publication_authorized"] == false,
+        "epoch 266 retained replay lost its strict overlap or independently verified predecessor"
+    );
+    Ok(drain)
+}
+
 pub(super) fn extension_115063169_source() -> Bound {
     Bound::new(
         "/var/lib/jetstreamer/horizon266-window-114988961-115063169-static-inputs-v1/source-window.json",

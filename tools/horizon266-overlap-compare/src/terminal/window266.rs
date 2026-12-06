@@ -472,6 +472,21 @@ pub(super) const RETAINED_115100605: Window = Window {
     ..ADJACENT_115069270
 };
 
+pub(super) const RETAINED_115107409: Window = Window {
+    state: "/var/lib/jetstreamer/horizon266-window-115063170-115107409-retained-runtime-v1",
+    unit: "horizon-qualify-checkpoint-continuation-266-window-115107409-retained-v1.service",
+    node: "/var/lib/jetstreamer/horizon266-window-115063170-115107409-retained-runtime-v1/node-deployment/jetstreamer-node",
+    profile_sha: match option_env!("JETSTREAMER_EPOCH266_115107409_PROFILE_SHA256") { Some(sha) => sha, None => "" },
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115107409-retained-v1",
+    pid1_exit: "/var/lib/jetstreamer/horizon266-window-115107409-retained-pid1-exit-v1/evidence/pid1-exit.json",
+    terminal: "/var/lib/jetstreamer/horizon266-window-115107409-retained-terminal-v1/evidence/terminal-evidence.json",
+    guard: "horizon-266-window-115107409-retained-protective-v1.service",
+    timer: "horizon-266-window-115107409-retained-protective-v1.timer",
+    last: 115_107_409,
+    terminal_accounts: "E4Pf9jT1ZA4tdMd4V44MmNQim9PDpM1gyFDYg7tnnout",
+    ..ADJACENT_115069270
+};
+
 #[test]
 fn retained_115075012_requires_the_intermediate_checkpoint_and_finalized_blockhash() {
     let scope = &RETAINED_115075012;
@@ -550,6 +565,20 @@ fn retained_115100605_requires_all_five_intermediate_checkpoints() {
     assert!(!scope.checkpoints_match_result(&result(&checkpoints[..4], "14EDVz8W5joz3SMe1o5ewVaS96oyuS8X2YS2rmCtoBVd")));
     assert!(!scope.checkpoints_match_result(&result(&checkpoints, "76BMLSjfDTKrMEy4TYDLLMtfnGNjfxjoUv1p16vGHWKR")));
     assert!(scope.checkpoints_match_result(&result(&checkpoints, "14EDVz8W5joz3SMe1o5ewVaS96oyuS8X2YS2rmCtoBVd")));
+}
+
+#[test]
+fn retained_115107409_requires_all_six_intermediate_checkpoints() {
+    let scope = &RETAINED_115107409;
+    let checkpoints = [&ADJACENT_115069270, &RETAINED_115075012, &RETAINED_115080914, &RETAINED_115087500, &RETAINED_115093827, &RETAINED_115100605]
+        .map(|window| json!({"slot": window.last, "accounts_hash": window.terminal_accounts}));
+    let result = |intermediates: &[Value], blockhash: &str| json!({
+        "verified_intermediate_accounts_checkpoints": intermediates,
+        "verified_finalized_terminal_blockhash": blockhash,
+    });
+    assert!(!scope.checkpoints_match_result(&result(&checkpoints[..5], "5WkDNSC6fveh5BTfoB4RQb6savEffJQ4pabBeweg2UHv")));
+    assert!(!scope.checkpoints_match_result(&result(&checkpoints, "76BMLSjfDTKrMEy4TYDLLMtfnGNjfxjoUv1p16vGHWKR")));
+    assert!(scope.checkpoints_match_result(&result(&checkpoints, "5WkDNSC6fveh5BTfoB4RQb6savEffJQ4pabBeweg2UHv")));
 }
 
 #[test]
@@ -736,6 +765,7 @@ impl Window {
             unit if unit == RETAINED_115087500.unit => &[&ADJACENT_115069270, &RETAINED_115075012, &RETAINED_115080914],
             unit if unit == RETAINED_115093827.unit => &[&ADJACENT_115069270, &RETAINED_115075012, &RETAINED_115080914, &RETAINED_115087500],
             unit if unit == RETAINED_115100605.unit => &[&ADJACENT_115069270, &RETAINED_115075012, &RETAINED_115080914, &RETAINED_115087500, &RETAINED_115093827],
+            unit if unit == RETAINED_115107409.unit => &[&ADJACENT_115069270, &RETAINED_115075012, &RETAINED_115080914, &RETAINED_115087500, &RETAINED_115093827, &RETAINED_115100605],
             _ => &[],
         }
     }
@@ -745,7 +775,7 @@ impl Window {
     }
 
     pub(super) fn exit_capture_timeout_ms(&self) -> i32 {
-        if [RETAINED_115075012.unit, RETAINED_115080914.unit, RETAINED_115087500.unit, RETAINED_115093827.unit, RETAINED_115100605.unit].contains(&self.unit) {
+        if [RETAINED_115075012.unit, RETAINED_115080914.unit, RETAINED_115087500.unit, RETAINED_115093827.unit, RETAINED_115100605.unit, RETAINED_115107409.unit].contains(&self.unit) {
             21_700_000
         } else if self.unit == ADJACENT_115069270.unit {
             14_500_000
@@ -805,6 +835,8 @@ impl Window {
                 Some("3o1nrL11aX77tGafVefEFdpRyp2ip7RaySsmcVM98MJz"),
             unit if unit == RETAINED_115100605.unit =>
                 Some("14EDVz8W5joz3SMe1o5ewVaS96oyuS8X2YS2rmCtoBVd"),
+            unit if unit == RETAINED_115107409.unit =>
+                Some("5WkDNSC6fveh5BTfoB4RQb6savEffJQ4pabBeweg2UHv"),
             _ => None,
         }
     }

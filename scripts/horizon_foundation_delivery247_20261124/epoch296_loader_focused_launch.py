@@ -581,9 +581,19 @@ RETAINED_115100605 = replace(
     cap=22 << 30,
 )
 RETAINED_115100605_RELEASE = V / "horizon266-window-115100605-retained-fleet-v2/acceptance.json"
+RETAINED_115107409 = replace(
+    RETAINED_115100605,
+    state=V / "horizon266-window-115063170-115107409-retained-runtime-v1",
+    unit="horizon-qualify-checkpoint-continuation-266-window-115107409-retained-v1.service",
+    guard="horizon-266-window-115107409-retained-protective-v1.service",
+    profile_sha="3302c2e567c701ccd94efde478a1d63bdb8e133de2b950d02b2077547b64c2c4",
+    preflight_sha="6fefbbec7efa15452bb61f57c60c058575138bde71e04e681a7ef29d49e76473",
+    cap=22 << 30,
+)
+RETAINED_115107409_RELEASE = V / "horizon266-window-115107409-retained-fleet-v1/acceptance.json"
 RETAINED_SPLIT_266 = (
     RETAINED_115075012, RETAINED_115080914, RETAINED_115087500,
-    RETAINED_115093827, RETAINED_115100605,
+    RETAINED_115093827, RETAINED_115100605, RETAINED_115107409,
 )
 
 EXTENSION_115034707_RELEASE = V / "horizon266-window-115034707-extension-fleet-v1/acceptance.json"
@@ -651,6 +661,14 @@ SIBLING_GUARD_WINDOWS_266 = {
         RETAINED_115093827, {
             "path": str(RETAINED_115093827.state / "terminal.json"),
             "sha256": "fb3cfddb33aed084b37f60712396f0c838c470a4da76c56d3b9bb49c77d0d2dc",
+        },
+    ),
+    RETAINED_115107409.unit: (
+        RETAINED_115107409_RELEASE, V / "horizon266-window-115107409-retained-admitted-v1",
+        "foundation-epoch266-window-115107409-retained-fleet-release-v1",
+        RETAINED_115100605, {
+            "path": str(RETAINED_115100605.state / "terminal.json"),
+            "sha256": "32d0ee7b9aebe02b013a078428ad44ee6ba9d250d10302fd0a4da0f3cb104b10",
         },
     ),
     ADJACENT_115069270.unit: (
@@ -931,6 +949,7 @@ SCOPED_ARGS = {
     "--window-115087500-retained": RETAINED_115087500,
     "--window-115093827-retained": RETAINED_115093827,
     "--window-115100605-retained": RETAINED_115100605,
+    "--window-115107409-retained": RETAINED_115107409,
     "--epoch230": GAP_230, "--epoch258": RESTORE_258, "--epoch260": RESTORE_260,
     "--hourly230": HOURLY_230, "--hourly230-second": SECOND_HOURLY_230,
     "--overlap266": OVERLAP_266,
@@ -1269,9 +1288,13 @@ def current_fit(kit, roster, root, scope, *, held=False):
                 assert current["ActiveState"] == "active" and current["MemorySwapMax"] == "0"
                 assert protected_cpus.isdisjoint(cpus(current["AllowedCPUs"]))
                 support[name] = {"receipt": prior, "current": current, "disk_bytes": 64 << 20}
-        if scope is RETAINED_115100605:
+        if scope in (RETAINED_115100605, RETAINED_115107409):
             unaccounted |= {name for name in running if name.startswith("qa-")}
             for name, relative, selector, core, memory in (
+                ("epoch231-99911642-retained-terminal-v1.service",
+                 "horizon231-99911642-retained-runtime-v1/terminal-watcher.json", "watcher", "9", 2 << 30),
+                ("epoch296-128186873-held-terminal-v1.service",
+                 "horizon296-codec-window-128186873-held-v1/terminal-watcher.json", "watcher", "27", 2 << 30),
                 ("epoch224-hourly-96821478-terminal-v1.service",
                  "horizon224-hourly-96821478-runtime-v1/terminal-watcher.json", "watcher", "17", 1 << 30),
                 ("epoch230-retained-99579782-terminal-v1.service",
@@ -1383,7 +1406,7 @@ def current_fit(kit, roster, root, scope, *, held=False):
     return {"available_disk_bytes": disk, "available_memory_bytes": available,
             "required_remaining_memory_bytes": growth, "sampled_unix_seconds": time.time(),
             **({"supplemental_owners": support, "supplemental_home_bytes": support_disk,
-                "supplemental_hard_ram_bytes": support_hard} if retained_231 or retained_231_extension or scope in (RETAINED_115093827, RETAINED_115100605, HELD_128186873_296) else {}),
+                "supplemental_hard_ram_bytes": support_hard} if retained_231 or retained_231_extension or scope in (RETAINED_115093827, RETAINED_115100605, RETAINED_115107409, HELD_128186873_296) else {}),
             **({"protected_cpus": sorted(protected_cpus)} if scope in
                (SECOND_HOURLY_230, *SIBLING_GUARD_230, OVERLAP_266, PREDECESSOR_266) else {})}
 
@@ -1579,7 +1602,11 @@ def launch_window_266(kit, roster_ref, scope):
     if scope in RETAINED_SPLIT_266:
         sys.path.insert(0, str(CONTROL))
         sys.path.insert(0, str(V / "horizon249-delivery-v214-tools"))
-        if scope is RETAINED_115100605:
+        if scope is RETAINED_115107409:
+            import epoch266_115107409_cadence as cadence
+
+            assert roster["focused_266_quote"]["strict_overlap"] == acceptance["strict_overlap"]
+        elif scope is RETAINED_115100605:
             import epoch266_115100605_cadence_v2 as cadence
 
             assert roster["focused_266_quote"]["strict_overlap"] == acceptance["strict_overlap"]
@@ -1653,6 +1680,8 @@ def launch_window_266(kit, roster_ref, scope):
         window = "window-115093827-retained"
     elif scope is RETAINED_115100605:
         window = "window-115100605-retained"
+    elif scope is RETAINED_115107409:
+        window = "window-115107409-retained"
     if window:
         collector = ops.checked_image(acceptance["collector"])
         capture_parent = V / f"horizon266-{window}-pid1-exit-v1"
@@ -1759,6 +1788,7 @@ def launch_window_266(kit, roster_ref, scope):
         RETAINED_115087500.unit: "foundation-266-window-115087500-retained-inventory-v1",
         RETAINED_115093827.unit: "foundation-266-window-115093827-retained-inventory-v1",
         RETAINED_115100605.unit: "foundation-266-window-115100605-retained-inventory-v1",
+                RETAINED_115107409.unit: "foundation-266-window-115107409-retained-inventory-v1",
         FOLLOWING_266_RETRY.unit: "foundation-266-following-window-retry-inventory-v2",
         FOLLOWING_266.unit: "foundation-266-following-window-inventory-v1",
         SUCCESSOR_266.unit: "foundation-266-successor-window-inventory-v1",
