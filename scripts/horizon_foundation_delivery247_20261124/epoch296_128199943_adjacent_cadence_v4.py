@@ -31,11 +31,10 @@ def checked_release():
     unchanged = ("previous_cycle", "previous_binding", "previous_fleet", "fleet", "roster", "collector",
                  "build", "profile", "preflight", "qualification", "launcher", "guard_adapter", "overlap_module")
     assert all(release[key] == original[key] for key in unchanged)
-    correction = bound(release["terminal_correction"])
-    assert correction["registration"] == sealed(STATE / "cadence-registration.json")
-    assert correction["original_collector"] == original["collector"]
-    assert correction["collector"] == sealed(Path(correction["collector"]["path"]))
-    assert correction["publication_authorized"] is False
+    recovery = bound(release["terminal_watcher_recovery"])
+    assert recovery["registration"] == sealed(STATE / "cadence-registration.json")
+    assert recovery["original_collector"] == original["collector"]
+    assert recovery["publication_authorized"] is False
     assert release["previous_cycle"] == sealed(PREVIOUS_CYCLE, PREVIOUS_CYCLE_SHA)
     assert release["previous_binding"] == sealed(PREVIOUS_BINDING, PREVIOUS_BINDING_SHA)
     assert release["previous_fleet"] == previous.checked_release()["fleet"]
@@ -56,6 +55,7 @@ def checked_release():
 
 def install_meter(meter):
     original_paths = meter.attempt_paths
+    original_profile_path = meter.profile_path
     original_registration = meter.registration
     assert VERSION not in meter.FOCUSED and VERSION not in meter.ATTEMPTS
     meter.FOCUSED[VERSION] = (296, STATE.name, KIND)
@@ -63,6 +63,9 @@ def install_meter(meter):
 
     def attempt_paths(version):
         return (UNIT, STATE, ROOT) if version == VERSION else original_paths(version)
+
+    def profile_path(state, version):
+        return STATE / "profile-104G-native.json" if version == VERSION else original_profile_path(state, version)
 
     def registration(version):
         row = original_registration(version)
@@ -79,15 +82,23 @@ def install_meter(meter):
         assert guard["invocation_id"] == launch["invocation_id"]
         assert guard["roster"] == admission["roster"] and guard["guard_plan"] == launch["guard_plan"]
         assert guard["publication_authorized"] is False
-        watcher = meter.bound(meter.sealed(STATE / "terminal-watcher.json"))
-        correction = meter.bound(release["terminal_correction"])
-        assert watcher["registration"] == registration_ref == correction["registration"]
-        assert watcher["collector"] == correction["collector"]
-        assert watcher["correction"] == release["terminal_correction"]
-        assert watcher["publication_authorized"] is False
+        recovery = meter.bound(release["terminal_watcher_recovery"])
+        assert recovery["registration"] == registration_ref
+        watcher_path = STATE / "terminal-watcher.json"
+        if watcher_path.is_file():
+            watcher = meter.bound(meter.sealed(watcher_path))
+            correction = meter.bound(watcher["correction"])
+            assert watcher["registration"] == registration_ref == correction["registration"]
+            assert watcher["collector"] == correction["collector"]
+            assert correction["original_collector"] == recovery["original_collector"]
+            assert correction["publication_authorized"] is watcher["publication_authorized"] is False
+        else:
+            assert recovery["watcher_absent_at_capture"] and recovery["guard_live_at_capture"]
+            assert not (STATE / "terminal.json").exists()
         return row
 
     meter.attempt_paths = attempt_paths
+    meter.profile_path = profile_path
     meter.registration = registration
 
 
