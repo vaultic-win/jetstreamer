@@ -38,6 +38,12 @@ const EPOCH230_99595323_RECEIPTS: &str =
 const EPOCH230_99595323_FIXTURE_RECEIPTS: &str =
     "/var/lib/jetstreamer/horizon230-99595323-adjacent-startup-fixture-v1/guard-receipts";
 #[cfg(feature = "epoch227-split-periodic-guard")]
+const EPOCH230_99603083_RECEIPTS: &str =
+    "/var/lib/jetstreamer/horizon230-99603083-adjacent-runtime-v1/guard-receipts";
+#[cfg(feature = "epoch227-split-periodic-guard")]
+const EPOCH230_99603083_FIXTURE_RECEIPTS: &str =
+    "/var/lib/jetstreamer/horizon230-99603083-adjacent-startup-fixture-v1/guard-receipts";
+#[cfg(feature = "epoch227-split-periodic-guard")]
 const EPOCH229_HOME_BYTES: u64 = 4 << 30;
 #[cfg(feature = "epoch227-split-periodic-guard")]
 const EPOCH227_CHECKPOINT_HOME_BYTES: u64 = (12 << 30) + (80 << 20);
@@ -135,6 +141,9 @@ impl Scope {
             }
             super::EPOCH230_99595323_UNIT => {
                 Some((EPOCH230_99595323_RECEIPTS, EPOCH230_99595323_FIXTURE_RECEIPTS))
+            }
+            super::EPOCH230_99603083_UNIT => {
+                Some((EPOCH230_99603083_RECEIPTS, EPOCH230_99603083_FIXTURE_RECEIPTS))
             }
             _ => None,
         }
@@ -1233,6 +1242,13 @@ mod tests {
         check_natural_split_budget(
             super::super::EPOCH230_99595323_UNIT,
             "qualification-230-adjacent-99595323-split-v1",
+            SCRATCH_BYTES,
+            SCRATCH_BYTES - (64 << 20),
+            EPOCH230_ADJACENT_HOME_BYTES,
+        );
+        check_natural_split_budget(
+            super::super::EPOCH230_99603083_UNIT,
+            "qualification-230-adjacent-99603083-split-v1",
             SCRATCH_BYTES,
             SCRATCH_BYTES - (64 << 20),
             EPOCH230_ADJACENT_HOME_BYTES,
