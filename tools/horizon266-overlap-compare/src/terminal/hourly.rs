@@ -865,6 +865,32 @@ pub(super) const EPOCH296_128237150_ADJACENT: Hourly = Hourly {
     ..EPOCH296_128186873_HELD
 };
 
+pub(super) const EPOCH296_128245311_RETAINED_SPLIT: Hourly = Hourly {
+    state: "/var/lib/jetstreamer/horizon296-128245311-retained-split-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-296-retained-128245311-split-v1",
+    unit: "horizon-qualify-296-retained-128245311-split-v1.service",
+    guard: "horizon-296-retained-128245311-split-protective-v1.service",
+    timer: "horizon-296-retained-128245311-split-protective-v1.timer",
+    profile_sha: "96351cd4a6b19d016fd7fe6495b52bd0983b5e61e84740cefdeec8e687d292c1",
+    preflight_sha: "520c385afa072cd1c676b17163ddcaba6e1b7439f4ff0cdca0aec0f9af3acda4",
+    last: 128_245_311,
+    intermediate: &[(128_237_150, concat!(
+        "historical checkpoint slot=128237150 bank_hash=DDaCHQaxzgLRMPBUUr2ytN2puPLrfwS6kb6MVVT7yBm7 ",
+        "accounts_hash=G1BYuwi14r269zv3p1SHEYGFU52zhixRPh4ivC5aM64L last_blockhash=5wkyiGd1eacnig4NCBiX2VSQw3gXbQEXfhDHerEebvXc ",
+        "capitalization=518793521578830377 transactions=67193046540 tick_height=8207177664 ",
+        "complete=true writes=1952 next_write_version=263253063351",
+    ))],
+    terminal_accounts: "3ZHHMQqqvd1HokDEkGvLhQf1tFUZhDMB2qnh2Tuz7Tgw",
+    terminal_block: "4oP3Ey9TwAdDw4JibxHjqjBixKAmKiTWwXD2WGBhXQC2",
+    kind: "epoch296-private-retained-128245311-split-window",
+    exit_schema: "foundation-epoch296-128245311-retained-split-pid1-exit-v1",
+    terminal_schema: "foundation-epoch296-128245311-retained-split-terminal-v1",
+    release_schema: "foundation-epoch296-128245311-retained-split-guard-release-fit-v1",
+    archive: "output/epoch-296-slots-128229758-128245311.jet",
+    cap: (12 << 30) + (128 << 20),
+    ..EPOCH296_128237150_ADJACENT
+};
+
 fn bind_adjacent_296_predecessor(scope: &Hourly, profile: &Value) -> Result<()> {
     let (prior_positions, prior_blocks) = if scope.unit == EPOCH296_128237150_ADJACENT.unit {
         (7_768, 7_600)
@@ -1071,8 +1097,24 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
         bind_held_296_preparation(&profile)?;
     } else if [EPOCH296_128193392_ADJACENT.unit, EPOCH296_128199943_ADJACENT.unit, EPOCH296_128207919_ADJACENT.unit, EPOCH296_128215124_ADJACENT.unit, EPOCH296_128221989_ADJACENT.unit, EPOCH296_128229757_ADJACENT.unit, EPOCH296_128237150_ADJACENT.unit].contains(&scope.unit) {
         bind_adjacent_296_predecessor(scope, &profile)?;
+    } else if scope.unit == EPOCH296_128245311_RETAINED_SPLIT.unit {
+        let proof: Reference = serde_json::from_value(profile["predecessor_full_poh"].clone())?;
+        let result = proof.read()?;
+        let terminal: Reference = serde_json::from_value(profile["predecessor_terminal"].clone())?;
+        let prior = terminal.read()?;
+        ensure!(
+            result["terminal"] == json!(terminal)
+                && result["verified"] == true && result["full_poh_verified"] == true
+                && result["positions"] == 7_393 && result["blocks"] == 7_200
+                && prior["last_slot"] == 128_237_150 && prior["state"] == "checkpoint-verified"
+                && prior["guard_drained"] == true && prior["producer_drained"] == true
+                && checkpoint_message(&serde_json::from_value(
+                    prior["private_output"]["terminal_checkpoint"].clone()
+                )?) == scope.intermediate[0].1,
+            "retained epoch 296 predecessor checkpoint differs",
+        );
     }
-    if [EPOCH230_99587581_ADJACENT.unit, EPOCH230_99595323_ADJACENT.unit, EPOCH230_99603083_ADJACENT.unit, EPOCH230_99610874_ADJACENT.unit, EPOCH230_99610874_TRACE.unit, EPOCH230_99610874_REPAIR.unit, EPOCH230_99610874_COLD_CURSOR_RETRY.unit, EPOCH230_99610874_SCRATCH_RETRY.unit].contains(&scope.unit) {
+    if [EPOCH230_99587581_ADJACENT.unit, EPOCH230_99595323_ADJACENT.unit, EPOCH230_99603083_ADJACENT.unit, EPOCH230_99610874_ADJACENT.unit, EPOCH230_99610874_TRACE.unit, EPOCH230_99610874_REPAIR.unit, EPOCH230_99610874_COLD_CURSOR_RETRY.unit, EPOCH230_99610874_SCRATCH_RETRY.unit, EPOCH296_128245311_RETAINED_SPLIT.unit].contains(&scope.unit) {
         let startup_ref: Reference = serde_json::from_value(release["startup_release"].clone())?;
         let startup = startup_ref.read()?;
         let startup_sample_ref: Reference = serde_json::from_value(startup["source_sample"].clone())?;
@@ -1098,8 +1140,10 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
                 && startup_sample["epoch227_startup"]["main_pid"] == row["main_pid"]
                 && plan["filesystem"] == "/home/ubuntu"
                 && plan["epoch227_split_storage"]["maximum_scratch_used_bytes"] ==
-                    if scope.unit == EPOCH230_99610874_SCRATCH_RETRY.unit { (112_u64 << 30) - (64 << 20) } else if [EPOCH230_99595323_ADJACENT.unit, EPOCH230_99603083_ADJACENT.unit, EPOCH230_99610874_ADJACENT.unit, EPOCH230_99610874_TRACE.unit, EPOCH230_99610874_REPAIR.unit, EPOCH230_99610874_COLD_CURSOR_RETRY.unit].contains(&scope.unit) { (96_u64 << 30) - (64 << 20) } else { 137_371_844_608_u64 },
-            "epoch 230 split replay lacks its exact guarded startup release"
+                    if scope.unit == EPOCH296_128245311_RETAINED_SPLIT.unit {
+                        (128_u64 << 30) - (64 << 20)
+                    } else if scope.unit == EPOCH230_99610874_SCRATCH_RETRY.unit { (112_u64 << 30) - (64 << 20) } else if [EPOCH230_99595323_ADJACENT.unit, EPOCH230_99603083_ADJACENT.unit, EPOCH230_99610874_ADJACENT.unit, EPOCH230_99610874_TRACE.unit, EPOCH230_99610874_REPAIR.unit, EPOCH230_99610874_COLD_CURSOR_RETRY.unit].contains(&scope.unit) { (96_u64 << 30) - (64 << 20) } else { 137_371_844_608_u64 },
+            "focused split replay lacks its exact guarded startup release"
         );
     }
 
@@ -1923,6 +1967,7 @@ mod tests {
             &EPOCH296_128221989_ADJACENT,
             &EPOCH296_128229757_ADJACENT,
             &EPOCH296_128237150_ADJACENT,
+            &EPOCH296_128245311_RETAINED_SPLIT,
         ] {
             check_extent(scope);
         }

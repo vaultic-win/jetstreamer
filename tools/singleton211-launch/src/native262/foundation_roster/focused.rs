@@ -441,6 +441,13 @@ pub(super) static FIRST_HOURLY: &[FirstHourly] = &[
         roster_schema: "foundation-epoch296-128237150-adjacent-roster-binding-v1",
         monitor_command: "monitor-hourly296-128237150-adjacent-terminal", custody_field: "bootstrap_custody",
     },
+    FirstHourly {
+        replay: &RETAINED_128245311_296, all_cpus: "18-27", exclusive: "18-27,82-91",
+        guard_cpu: 26, terminal_cpu: 27, terminal_cores: "27,91", first_recorded: 128_229_758,
+        terminal_unit: "epoch296-retained-128245311-split-terminal-v1.service",
+        roster_schema: "foundation-epoch296-128245311-retained-split-roster-binding-v1",
+        monitor_command: "monitor-hourly296-128245311-retained-split-terminal", custody_field: "bootstrap_custody",
+    },
 ];
 
 pub(super) fn first_hourly(unit: &str) -> Option<&'static FirstHourly> {
@@ -2098,6 +2105,26 @@ pub(super) const ADJACENT_128237150_296: Focused = Focused {
     ..HELD_128186873_296
 };
 
+pub(super) const RETAINED_128245311_296_FLAG: &str =
+    "--retained296-128245311-split-quote";
+pub(super) const RETAINED_128245311_296_GUARD: &str =
+    "/var/lib/jetstreamer/horizon296-128245311-guard-build-v1/output/guard";
+pub(super) const RETAINED_128245311_296: Focused = Focused {
+    unit: "horizon-qualify-296-retained-128245311-split-v1.service",
+    guard: "horizon-296-retained-128245311-split-protective-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-296-retained-128245311-split-v1",
+    first: 128_229_758,
+    last: 128_245_311,
+    kind: "epoch296-private-retained-128245311-split-window",
+    preflight_schema: "foundation-epoch296-128245311-retained-split-preflight-v1",
+    state: "/var/lib/jetstreamer/horizon296-128245311-retained-split-v1",
+    preflight_sha: "520c385afa072cd1c676b17163ddcaba6e1b7439f4ff0cdca0aec0f9af3acda4",
+    profile_sha: "96351cd4a6b19d016fd7fe6495b52bd0983b5e61e84740cefdeec8e687d292c1",
+    scratch_cap: (12 << 30) + (128 << 20),
+    producer_memory: 289 << 30,
+    ..ADJACENT_128237150_296
+};
+
 pub(super) const SCOPES: &[&Focused] = &[
     &HOURLY_212,
     &HOURLY_212_OVERLAP,
@@ -2209,6 +2236,7 @@ pub(super) const SCOPES: &[&Focused] = &[
     &ADJACENT_128221989_296,
     &ADJACENT_128229757_296,
     &ADJACENT_128237150_296,
+    &RETAINED_128245311_296,
 ];
 
 pub(super) fn codec_window_296_drained_sample(n: &mut Native, row: &Value) -> Result<Value> {
@@ -3166,6 +3194,8 @@ pub(super) fn first_hourly_drained(n: &mut Native, hourly: &FirstHourly, row: &V
                 "foundation-epoch296-128229757-adjacent-pid1-exit-v1".to_owned()
             } else if scope.unit == ADJACENT_128237150_296.unit {
                 "foundation-epoch296-128237150-adjacent-pid1-exit-v1".to_owned()
+            } else if scope.unit == RETAINED_128245311_296.unit {
+                "foundation-epoch296-128245311-retained-split-pid1-exit-v1".to_owned()
             } else {
                 format!("foundation-epoch{}-hourly-pid1-exit-v1", scope.epoch)
             }
@@ -3192,6 +3222,8 @@ pub(super) fn first_hourly_drained(n: &mut Native, hourly: &FirstHourly, row: &V
                 "foundation-epoch296-128229757-adjacent-terminal-v1".to_owned()
             } else if scope.unit == ADJACENT_128237150_296.unit {
                 "foundation-epoch296-128237150-adjacent-terminal-v1".to_owned()
+            } else if scope.unit == RETAINED_128245311_296.unit {
+                "foundation-epoch296-128245311-retained-split-terminal-v1".to_owned()
             } else {
                 format!("foundation-epoch{}-hourly-terminal-v1", scope.epoch)
             }
@@ -3203,7 +3235,7 @@ pub(super) fn first_hourly_drained(n: &mut Native, hourly: &FirstHourly, row: &V
             && terminal["first_recorded_slot"] == hourly.first_recorded
             && terminal["last_slot"] == scope.last
             && terminal["guard_drained"] == true
-            && (![HELD_128186873_296.unit, ADJACENT_128193392_296.unit, ADJACENT_128199943_296.unit, ADJACENT_128207919_296.unit, ADJACENT_128215124_296.unit, ADJACENT_128221989_296.unit, ADJACENT_128229757_296.unit, ADJACENT_128237150_296.unit].contains(&scope.unit) || terminal["producer_drained"] == true)
+            && (![HELD_128186873_296.unit, ADJACENT_128193392_296.unit, ADJACENT_128199943_296.unit, ADJACENT_128207919_296.unit, ADJACENT_128215124_296.unit, ADJACENT_128221989_296.unit, ADJACENT_128229757_296.unit, ADJACENT_128237150_296.unit, RETAINED_128245311_296.unit].contains(&scope.unit) || terminal["producer_drained"] == true)
             && terminal["publication_authorized"] == false
             && closed,
         "first-hourly replay terminal does not close the sampled private replay"
@@ -3254,6 +3286,17 @@ fn overlap_private_tmpfs(path: &str, mountinfo: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retained_296_split_prices_home_and_scratch_in_separate_budgets() {
+        let scope = by_unit(RETAINED_128245311_296.unit).unwrap();
+        let hourly = first_hourly(scope.unit).unwrap();
+        assert!(scope.has_split_startup());
+        assert_eq!(scope.scratch_cap + scope.receipt_disk, (12 << 30) + (192 << 20));
+        assert_eq!(scope.producer_memory + scope.control_memory() + (1 << 30), 292 << 30);
+        assert_eq!((scope.first, hourly.first_recorded, scope.last), (128_229_758, 128_229_758, 128_245_311));
+        assert_eq!((hourly.guard_cpu, hourly.terminal_cpu, hourly.exclusive), (26, 27, "18-27,82-91"));
+    }
 
     #[test]
     fn epoch230_scoped_repair_is_visible_to_the_live_roster() {
@@ -4598,7 +4641,7 @@ impl Focused {
     }
 
     pub(super) fn control_memory(&self) -> u64 {
-        if [RETAINED_99579782_230.unit, RETAINED_99579782_RETRY_230.unit, ADJACENT_99587581_230.unit, ADJACENT_99595323_230.unit, ADJACENT_99603083_230.unit, ADJACENT_99610874_230.unit, TRACE_99610874_230.unit, REPAIR_99610874_230.unit, COLD_CURSOR_RETRY_99610874_230.unit, SCRATCH_RETRY_99610874_230.unit, HELD_128186873_296.unit, ADJACENT_128193392_296.unit, ADJACENT_128199943_296.unit, ADJACENT_128207919_296.unit, ADJACENT_128215124_296.unit, ADJACENT_128221989_296.unit, ADJACENT_128229757_296.unit, ADJACENT_128237150_296.unit].contains(&self.unit) {
+        if [RETAINED_99579782_230.unit, RETAINED_99579782_RETRY_230.unit, ADJACENT_99587581_230.unit, ADJACENT_99595323_230.unit, ADJACENT_99603083_230.unit, ADJACENT_99610874_230.unit, TRACE_99610874_230.unit, REPAIR_99610874_230.unit, COLD_CURSOR_RETRY_99610874_230.unit, SCRATCH_RETRY_99610874_230.unit, HELD_128186873_296.unit, ADJACENT_128193392_296.unit, ADJACENT_128199943_296.unit, ADJACENT_128207919_296.unit, ADJACENT_128215124_296.unit, ADJACENT_128221989_296.unit, ADJACENT_128229757_296.unit, ADJACENT_128237150_296.unit, RETAINED_128245311_296.unit].contains(&self.unit) {
             return 2 << 30;
         }
         if self.unit == RETAINED_99571829_230.unit {
@@ -5745,6 +5788,102 @@ impl Focused {
         Ok(())
     }
 
+    fn has_split_startup(&self) -> bool {
+        [
+            ADJACENT_99587581_230.unit,
+            ADJACENT_99595323_230.unit,
+            ADJACENT_99603083_230.unit,
+            ADJACENT_99610874_230.unit,
+            TRACE_99610874_230.unit,
+            REPAIR_99610874_230.unit,
+            COLD_CURSOR_RETRY_99610874_230.unit,
+            SCRATCH_RETRY_99610874_230.unit,
+            RETAINED_128245311_296.unit,
+        ].contains(&self.unit)
+    }
+
+    fn retained_296_split_preflight(&self, receipt: &Value, profile: &Value) -> Result<()> {
+        let source = binding(&profile["source"])?.sealed()?;
+        let fixture = binding(&profile["startup_fixture"])?.sealed()?;
+        let cli = binding(&profile["native_cli_qualification"])?.sealed()?;
+        let previous = binding(&profile["predecessor_terminal"])?.sealed()?;
+        let verified = binding(&profile["predecessor_full_poh"])?.sealed()?;
+        let input = binding(&profile["bootstrap_custody"])?.sealed()?;
+        ensure!(
+            receipt["schema"] == self.preflight_schema
+                && receipt["epoch"] == self.epoch && receipt["unit"] == self.unit
+                && receipt["first_slot"] == self.first && receipt["last_slot"] == self.last
+                && receipt["profile"] == json!(self.profile())
+                && receipt["source"] == profile["source"]
+                && receipt["startup_fixture"] == profile["startup_fixture"]
+                && receipt["native_cli_qualification"] == profile["native_cli_qualification"]
+                && receipt["worker_execution"] == false && receipt["publication_authorized"] == false
+                && profile["schema"] == "foundation-epoch296-128245311-retained-split-profile-v1"
+                && profile["epoch"] == self.epoch && profile["unit"] == self.unit
+                && profile["run_root"] == self.root
+                && profile["first_slot"] == self.first && profile["last_slot"] == self.last
+                && profile["expected_positions"] == self.last - self.first + 1
+                && profile["expected_poh_blocks"] == source["retained_window"]["finalized_blocks"]
+                && profile["expected_overlap_positions"] == source["retained_window"]["overlap_positions"]
+                && profile["expected_terminal_blockhash"] == source["terminal"]["blockhash"]
+                && profile["home_tree_cap_bytes"] == self.scratch_cap
+                && profile["external_home_reserve_bytes"] == self.receipt_disk
+                && profile["producer_cpu_set"] == self.cpus
+                && profile["producer_memory_bytes"] == self.producer_memory
+                && profile["guard_memory_bytes"] == 1_u64 << 30
+                && profile["terminal_memory_bytes"] == self.control_memory()
+                && profile["scratch_tmpfs_noswap_bytes"] == 128_u64 << 30
+                && profile["scratch_trip_bytes"] == (128_u64 << 30) - (64 << 20)
+                && profile["memory_swap_max_bytes"] == 0
+                && profile["guard"]["path"] == RETAINED_128245311_296_GUARD
+                && profile["native_cli_qualified"] == true
+                && profile["replay_admitted"] == false && profile["publication_authorized"] == false
+                && source["bootstrap_custody"] == profile["bootstrap_custody"]
+                && source["bootstrap"] == input["input"]
+                && source["new_bootstrap_bytes"] == 0
+                && input["bootstrap_slot"] == self.first - 1
+                && input["copy_drained"] == true && input["whole_file_sha256_verified_by_restore"] == true
+                && source["predecessor_terminal"] == profile["predecessor_terminal"]
+                && source["predecessor_full_poh"] == profile["predecessor_full_poh"]
+                && previous["state"] == "checkpoint-verified"
+                && previous["last_slot"] == source["first_slot"].as_u64().context("new epoch 296 first slot")? - 1
+                && previous["producer_drained"] == true && previous["guard_drained"] == true
+                && verified["verified"] == true && verified["full_poh_verified"] == true
+                && verified["terminal"] == profile["predecessor_terminal"]
+                && verified["positions"] == profile["expected_overlap_positions"]
+                && verified["publication_authorized"] == false
+                && fixture["fixture_drained"] == true && fixture["actual_historical_worker_started"] == false
+                && fixture["guard"] == profile["guard"] && fixture["readonly_input_count"] == 5
+                && cli["worker_absent_before_exec"] == true && cli["production_authorized"] == false
+                && cli["node"] == profile["node"]
+                && cli["first_slot"] == self.first && cli["last_slot"] == self.last
+                && cli["scratch_noswap_bytes"] == profile["scratch_tmpfs_noswap_bytes"],
+            "retained epoch 296 replay profile, prerequisite or split budget differs",
+        );
+        let inputs = profile["readonly_bindings"].as_array().context("epoch 296 split input list")?;
+        let views = cli["readonly_bindings"].as_array().context("epoch 296 CLI input views")?;
+        ensure!(inputs.len() == 5 && inputs.len() == views.len(), "epoch 296 split input count");
+        for (input, view) in inputs.iter().zip(views) {
+            let path = Path::new(text(input, "path")?);
+            let meta = fs::symlink_metadata(path)?;
+            let nanos = |sec: i64, ns: i64| sec.checked_mul(1_000_000_000)?.checked_add(ns);
+            ensure!(
+                path.canonicalize()? == path && meta.is_file() && meta.nlink() == 1
+                    && meta.dev() == num(input, "device")? && meta.ino() == num(input, "inode")?
+                    && meta.len() == num(input, "size")? && u64::from(meta.uid()) == num(input, "uid")?
+                    && nanos(meta.mtime(), meta.mtime_nsec()) == input["mtime_ns"].as_i64()
+                    && nanos(meta.ctime(), meta.ctime_nsec()) == input["ctime_ns"].as_i64()
+                    && *view == format!("{}:{}:{}", meta.dev(), meta.ino(), meta.len())
+                    && Path::new(text(input, "destination")?).starts_with(Path::new(self.root).join("ledger")),
+                "retained epoch 296 input identity differs: {}", path.display(),
+            );
+        }
+        binding(&profile["node"])?.artifact()?;
+        binding(&profile["worker"])?.artifact()?;
+        binding(&profile["guard"])?.artifact()?;
+        Ok(())
+    }
+
     pub(super) fn preflight(&self) -> Result<Bound> {
         let state = Path::new(self.state);
         let name = if self.unit == ADJACENT_128199943_296.unit {
@@ -5758,6 +5897,10 @@ impl Focused {
         let receipt = reference.sealed()?;
         let profile_ref = self.profile();
         let profile = profile_ref.sealed()?;
+        if self.unit == RETAINED_128245311_296.unit {
+            self.retained_296_split_preflight(&receipt, &profile)?;
+            return Ok(reference);
+        }
         if [ADJACENT_99587581_230.unit, ADJACENT_99595323_230.unit, ADJACENT_99603083_230.unit, ADJACENT_99610874_230.unit, TRACE_99610874_230.unit, REPAIR_99610874_230.unit, SCRATCH_RETRY_99610874_230.unit, COLD_CURSOR_RETRY_99610874_230.unit].contains(&self.unit) {
             self.adjacent230_preflight(&receipt, &profile)?;
             return Ok(reference);
@@ -6423,7 +6566,7 @@ impl Focused {
                 && quote["capacity"]["candidate_total_memory_bytes"]
                     == self.producer_memory + self.control_memory() + (1 << 30)
                 && quote["capacity"]["guard_floor_bytes"] == floor
-                && body["filesystem"] == if [ADJACENT_99587581_230.unit, ADJACENT_99595323_230.unit, ADJACENT_99603083_230.unit, ADJACENT_99610874_230.unit, TRACE_99610874_230.unit, REPAIR_99610874_230.unit, SCRATCH_RETRY_99610874_230.unit, COLD_CURSOR_RETRY_99610874_230.unit].contains(&self.unit) { "/home/ubuntu" } else { "/" }
+                && body["filesystem"] == if self.has_split_startup() { "/home/ubuntu" } else { "/" }
                 && body["worker_root"] == self.root
                 && body["unit"] == self.unit
                 && body["invocation_id"] == invocation
@@ -6431,7 +6574,7 @@ impl Focused {
                 && sample["plan"] == json!(plan.path)
                 && sample["plan_sha256"] == plan.sha256
                 && sample["guard_sha256"] == profile["guard"]["sha256"]
-                && owner["AllowedCPUs"] == if [ADJACENT_99587581_230.unit, ADJACENT_99595323_230.unit, ADJACENT_99603083_230.unit, ADJACENT_99610874_230.unit, TRACE_99610874_230.unit, REPAIR_99610874_230.unit, SCRATCH_RETRY_99610874_230.unit, COLD_CURSOR_RETRY_99610874_230.unit].contains(&self.unit) {
+                && owner["AllowedCPUs"] == if self.has_split_startup() {
                     json!(self.cpus)
                 } else {
                     profile["properties"]["AllowedCPUs"].clone()
@@ -6467,9 +6610,11 @@ impl Focused {
                     && token["admission"] == launch["admission"]
                     && token["guard_timer_invocation"] == timer["InvocationID"]
                     && token["publication_authorized"] == false
-                    && released["schema"] == if [HELD_128186873_296.unit, ADJACENT_128193392_296.unit, ADJACENT_128199943_296.unit, ADJACENT_128207919_296.unit, ADJACENT_128215124_296.unit, ADJACENT_128221989_296.unit, ADJACENT_128229757_296.unit, ADJACENT_128237150_296.unit].contains(&self.unit) {
+                    && released["schema"] == if self.unit == RETAINED_128245311_296.unit {
+                        "foundation-epoch296-128245311-retained-split-guard-release-fit-v1".to_owned()
+                    } else if [HELD_128186873_296.unit, ADJACENT_128193392_296.unit, ADJACENT_128199943_296.unit, ADJACENT_128207919_296.unit, ADJACENT_128215124_296.unit, ADJACENT_128221989_296.unit, ADJACENT_128229757_296.unit, ADJACENT_128237150_296.unit].contains(&self.unit) {
                         "foundation-epoch296-codec-window-guard-release-fit-v1".to_owned()
-                    } else if [ADJACENT_99587581_230.unit, ADJACENT_99595323_230.unit, ADJACENT_99603083_230.unit, ADJACENT_99610874_230.unit, TRACE_99610874_230.unit, REPAIR_99610874_230.unit, SCRATCH_RETRY_99610874_230.unit, COLD_CURSOR_RETRY_99610874_230.unit].contains(&self.unit) {
+                    } else if self.has_split_startup() {
                         format!("foundation-epoch230-{}-split-guard-release-fit-v1", self.last)
                     } else {
                         format!("foundation-epoch{}-hourly-guard-release-fit-v1", self.epoch)
@@ -6481,7 +6626,7 @@ impl Focused {
                 "first-hourly replay hourly command, guard release or replay bounds changed"
             );
         }
-        if [ADJACENT_99587581_230.unit, ADJACENT_99595323_230.unit, ADJACENT_99603083_230.unit, ADJACENT_99610874_230.unit, TRACE_99610874_230.unit, REPAIR_99610874_230.unit, SCRATCH_RETRY_99610874_230.unit, COLD_CURSOR_RETRY_99610874_230.unit].contains(&self.unit) {
+        if self.has_split_startup() {
             Self::verify_live_readonly_inputs(&profile, pid)?;
             let scratch = format!("{}/scratch", self.root);
             let mountinfo = fs::read_to_string(format!("/proc/{pid}/mountinfo"))?;
@@ -6506,7 +6651,7 @@ impl Focused {
                     && startup_sample["producer_invocation_id"] == invocation
                     && startup_sample["trip_reason"].is_null()
                     && startup_sample["producer_stop_enabled"] == true,
-                "epoch 230 live split storage or startup binding changed",
+                "focused live split storage or startup binding changed",
             );
         }
         if [HELD_128186873_296.unit, ADJACENT_128193392_296.unit, ADJACENT_128199943_296.unit, ADJACENT_128207919_296.unit, ADJACENT_128215124_296.unit, ADJACENT_128221989_296.unit, ADJACENT_128229757_296.unit, ADJACENT_128237150_296.unit].contains(&self.unit) {
