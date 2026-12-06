@@ -1852,6 +1852,23 @@ pub(super) const RETAINED_115107409: Focused = Focused {
     ..RETAINED_115087500
 };
 
+pub(super) const RETRY_RETAINED_115107409: Focused = Focused {
+    unit: "horizon-qualify-checkpoint-continuation-266-window-115107409-retained-v2.service",
+    guard: "horizon-266-window-115107409-retained-protective-v2",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-266-window-115107409-retained-v2",
+    state: "/var/lib/jetstreamer/horizon266-window-115063170-115107409-retained-runtime-v2",
+    preflight_schema: "foundation-epoch266-retained-115107409-retry-preflight-v1",
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH266_115107409_RETRY_PREFLIGHT_SHA256") {
+        Some(sha) => sha,
+        None => "",
+    },
+    profile_sha: match option_env!("JETSTREAMER_EPOCH266_115107409_RETRY_PROFILE_SHA256") {
+        Some(sha) => sha,
+        None => "",
+    },
+    ..RETAINED_115107409
+};
+
 pub(super) const NEXT_HOURLY_266_EXCLUSIVE: &str = "32-39,96-103";
 const NEXT_HOURLY_266_CUSTODY: (&str, &str) = (
     "/var/lib/jetstreamer/horizon266-window-114949778-114955253-static-inputs-v1/custody.json",
@@ -2441,6 +2458,7 @@ pub(super) const SCOPES: &[&Focused] = &[
     &RETAINED_115093827,
     &RETAINED_115100605,
     &RETAINED_115107409,
+    &RETRY_RETAINED_115107409,
     &LOADER_296,
     &TRACE_296,
     &FEATURE_296,
@@ -4291,6 +4309,11 @@ pub(super) fn window_266_drained(
             "/var/lib/jetstreamer/horizon266-window-115107409-retained-terminal-v1/evidence/terminal-evidence.json",
             "E4Pf9jT1ZA4tdMd4V44MmNQim9PDpM1gyFDYg7tnnout",
         ),
+        unit if unit == RETRY_RETAINED_115107409.unit => (
+            None,
+            "/var/lib/jetstreamer/horizon266-window-115107409-retained-terminal-v2/evidence/terminal-evidence.json",
+            "E4Pf9jT1ZA4tdMd4V44MmNQim9PDpM1gyFDYg7tnnout",
+        ),
         unit if unit == EXTENSION_115063169.unit => (
             None,
             "/var/lib/jetstreamer/horizon266-window-115063169-extension-terminal-v1/evidence/terminal-evidence.json",
@@ -4951,7 +4974,8 @@ impl Focused {
             unit if unit == RETAINED_115087500.unit => Some(window266_next::retained_115087500_source()),
             unit if unit == RETAINED_115093827.unit => Some(window266_next::retained_115093827_source()),
             unit if unit == RETAINED_115100605.unit => Some(window266_next::retained_115100605_source()),
-            unit if unit == RETAINED_115107409.unit => Some(window266_next::retained_115107409_source()),
+            unit if [RETAINED_115107409.unit, RETRY_RETAINED_115107409.unit].contains(&unit) =>
+                Some(window266_next::retained_115107409_source()),
             _ => None,
         }
     }
@@ -6828,7 +6852,7 @@ impl Focused {
                 && build["artifacts"].as_array().and_then(|items| items.last())
                     .is_some_and(|artifact| artifact["sha256"] == profile["node"]["sha256"])
                 && if self.uses_115063169_custody() {
-                    let schema = if self.unit == RETAINED_115107409.unit {
+                    let schema = if [RETAINED_115107409.unit, RETRY_RETAINED_115107409.unit].contains(&self.unit) {
                         "foundation-epoch266-115107409-retained-node-seal-v1"
                     } else if self.unit == RETAINED_115100605.unit {
                         "foundation-epoch266-115100605-retained-node-seal-v1"

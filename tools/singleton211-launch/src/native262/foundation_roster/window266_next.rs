@@ -1570,6 +1570,82 @@ pub(super) fn retained_115107409_source() -> Bound {
     )
 }
 
+pub(super) fn retained_115107409_retry_archive(n: &mut Native) -> Result<Bound> {
+    use std::os::unix::fs::MetadataExt;
+
+    let timeout = Bound::new(
+        "/var/lib/jetstreamer/horizon266-window-115063170-115107409-retained-runtime-v1/runtime-timeout-guard-drained.json",
+        "5b3dfd2824268a356c045c3ec3c81ff68b105b2df4299d5f074ef680c0821596",
+    );
+    let drained = timeout.sealed()?;
+    ensure!(
+        drained["publication_authorized"] == false
+            && drained["guard"]["ActiveState"] == "inactive"
+            && drained["timer"]["ActiveState"] == "inactive",
+        "the epoch 266 timed-out producer has no sealed guard drain"
+    );
+    let closure = binding(&drained["closure"])?.sealed()?;
+    for (unit, original) in [
+        (focused::RETAINED_115107409.unit, &closure["producer"]),
+        ("epoch266-window-115107409-retained-terminal-v1.service", &closure["watcher"]),
+        ("horizon-266-window-115107409-retained-protective-v1.service", &drained["guard"]),
+    ] {
+        let owner = n.show_fields(unit, "ActiveState,MainPID,ControlGroup,Job,InvocationID,Result")?;
+        ensure!(
+            (owner["ActiveState"] == "inactive"
+                || (owner["ActiveState"] == "failed"
+                    && owner["InvocationID"] == original["InvocationID"]
+                    && owner["Result"] == original["Result"]))
+                && owner["MainPID"] == "0" && owner["ControlGroup"] == "" && owner["Job"] == ""
+                && !Path::new("/sys/fs/cgroup/system.slice").join(unit).exists(),
+            "epoch 266 original runtime cgroup remains: {unit}"
+        );
+    }
+    let timer = n.show_fields("horizon-266-window-115107409-retained-protective-v1.timer", "ActiveState,Job")?;
+    ensure!(timer["ActiveState"] == "inactive" && timer["Job"] == "", "epoch 266 original timer remains active");
+
+    let state = Path::new(focused::RETRY_RETAINED_115107409.state);
+    let path = state.join("restored-lineage/custody.json");
+    trusted_parents(&path)?;
+    let custody = Bound::new(&path, hash(&path).context("epoch 266 restored archive custody is pending")?);
+    let handoff = custody.sealed()?;
+    let original_receipt = binding(&handoff["restore_completion"])?;
+    ensure!(
+        original_receipt.path == Path::new("/var/lib/jetstreamer/horizon266-115063169-archive-restore-tools-v1/restore-run-v1/completion.json"),
+        "foreign epoch 266 restore completion"
+    );
+    let restored = original_receipt.sealed()?;
+    let native = binding(&restored["native_restore"])?.sealed()?;
+    let staged = Path::new(text(&native, "staged_output")?);
+    let filename = "epoch-266-slots-114988961-115063169.jet";
+    let archive = state.join("restored-lineage").join(filename);
+    let protected_path = state.join("input").join(filename);
+    let metadata = archive.symlink_metadata()?;
+    ensure!(
+        handoff["schema"] == "foundation-epoch266-115063169-restore-projection-custody-v1"
+            && handoff["archive"]["path"] == json!(archive)
+            && handoff["archive"]["sha256"] == native["plaintext_sha256"]
+            && handoff["projection"] == json!(protected_path)
+            && handoff["same_inode"] == true
+            && handoff["publication_authorized"] == false
+            && restored["publication_authorized"] == false
+            && native["schema"] == "foundation-epoch266-115063169-encrypted-restore-completion-v1"
+            && native["remote_identity_and_plaintext_verified"] == true
+            && native["plaintext_sha256"] == "9c364c4b8b87cca079b0ba2423d6d03b599631a57a54c461b693f62a29f429ff"
+            && native["plaintext_bytes"] == 34_576_650_598_u64
+            && metadata.is_file()
+            && archive.canonicalize()? == archive
+            && metadata.uid() == 0 && metadata.gid() == 1000
+            && metadata.mode() & 0o777 == 0o440 && metadata.nlink() == 1
+            && metadata.len() == 34_576_650_598
+            && restored["identity"]["device"] == metadata.dev()
+            && restored["identity"]["inode"] == metadata.ino()
+            && !staged.try_exists()?,
+        "epoch 266 restored archive projection does not preserve the native custody inode"
+    );
+    Ok(custody)
+}
+
 pub(super) fn retained_115107409_overlap() -> Bound {
     Bound::new(
         "/var/lib/jetstreamer/horizon266-window-115063170-115100605-retained-runtime-v1/overlap-comparison-v1/result.json",
