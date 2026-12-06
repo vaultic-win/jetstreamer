@@ -217,6 +217,144 @@ pub(super) fn compare_98140845(terminal_sha: &str) -> Result<Value> {
     compare_retained(&RETAINED_98140845, terminal_sha)
 }
 
+pub(super) fn compare_98193743(terminal_sha: &str, verification_sha: &str) -> Result<Value> {
+    terminal::require_root()?;
+    const FIRST: u64 = 98_155_904;
+    const PRIOR_LAST: u64 = 98_186_081;
+    const LAST: u64 = 98_193_743;
+    const PRIOR_HASH: &str = "BBm6d8qvQ8BobBRhwbfTov6eVakF3aYPxY365AeQycr7";
+    const LAST_HASH: &str = "7whYRyrqF1SdvU5F4gGbKqw6ocPiG8ZTdwgoYM5D7wRQ";
+    const UNIT: &str = "horizon-qualify-227-v1625-checkpoint-98193743-v1.service";
+    const INVOCATION: &str = "664f64098bf44b96bf5c300bb5b67413";
+    const LAUNCH_SHA: &str = "3452f069870b4cff285ebc0e5c5bec7476d79786da9a4d7bd9c7e49c8e709a65";
+    const PRIOR_INVOCATION: &str = "4a82c7779f044ae98be711f88f99d547";
+    const PRIOR_TERMINAL_SHA: &str =
+        "2ed00f867e1e7af0cba550dbd68dff1876d22f8e7cefc803eabd6be05d3c3016";
+    const PRIOR_PROOF_SHA: &str =
+        "1832d5b1e9bcf61dd718130ce362f7484628d1c98ea26266b699c32c35f3783d";
+    const STATE: &str = "/var/lib/jetstreamer/horizon227-checkpoint-98193743-production-v1";
+    const PRIOR_STATE: &str = "/var/lib/jetstreamer/horizon227-checkpoint-98186081-production-v1";
+    const ARCHIVE: &str = "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98193743-v1/output/epoch-227-through-98193743.jet";
+    const OLD_ARCHIVE: &str = "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98186081-v1/output/epoch-227-through-98186081.jet";
+    let terminal_path = format!("{STATE}/terminal.json");
+    let verification_path = format!("{STATE}/verification-run-v1/completion.json");
+    let launch_path = format!("{STATE}/launch.json");
+    let previous_terminal_path = format!("{PRIOR_STATE}/terminal.json");
+    let previous_verification_path = format!("{PRIOR_STATE}/verification-run-v1/completion.json");
+    let terminal = bound_json(&terminal_path, terminal_sha)?;
+    let launch = bound_json(&launch_path, LAUNCH_SHA)?;
+    let previous = bound_json(&previous_terminal_path, PRIOR_TERMINAL_SHA)?;
+    let current_proof = bound_json(&verification_path, verification_sha)?;
+    let prior_proof = bound_json(&previous_verification_path, PRIOR_PROOF_SHA)?;
+    ensure!(
+        launch["invocation_id"] == INVOCATION
+            && launch["unit"] == UNIT
+            && launch["publication_authorized"] == false
+            && terminal["schema"] == "foundation-epoch227-checkpoint-98193743-terminal-v1"
+            && terminal["epoch"] == EPOCH
+            && terminal["unit"] == UNIT
+            && terminal["invocation_id"] == INVOCATION
+            && terminal["launch"] == json!({"path":launch_path,"sha256":LAUNCH_SHA})
+            && terminal["producer_drained"] == true
+            && terminal["guard_drained"] == true
+            && terminal["exit_status"] == 0
+            && terminal.get("protective_stop").is_some_and(Value::is_null)
+            && terminal["terminal_checkpoint_verified"] == true
+            && terminal["terminal_accounts_hash"] == "2mWsk6GaQiwa1uMd15hMJo4XMZ15JNkV9j8w3gZ7dd8v"
+            && terminal["terminal_blockhash"] == LAST_HASH
+            && terminal["publication_authorized"] == false,
+        "epoch 227 slot 98193743 lacks its successful drained checkpoint",
+    );
+    require_pid1_success(
+        &terminal["pid1"],
+        &format!("{STATE}/pid1.jsonl"),
+        UNIT,
+        INVOCATION,
+    )?;
+    ensure!(
+        previous["invocation_id"] == PRIOR_INVOCATION
+            && previous["terminal_blockhash"] == PRIOR_HASH
+            && previous["producer_drained"] == true
+            && previous["guard_drained"] == true
+            && previous["terminal_checkpoint_verified"] == true
+            && previous["exit_status"] == 0
+            && previous["publication_authorized"] == false,
+        "epoch 227 slot 98186081 lacks its retained terminal",
+    );
+    for (proof, path, digest, replay, recorded, blocks, hash, archive) in [
+        (
+            &prior_proof,
+            previous_terminal_path.as_str(),
+            PRIOR_TERMINAL_SHA,
+            PRIOR_INVOCATION,
+            30_178,
+            27_600,
+            PRIOR_HASH,
+            &previous["private_output"],
+        ),
+        (
+            &current_proof,
+            terminal_path.as_str(),
+            terminal_sha,
+            INVOCATION,
+            37_840,
+            34_800,
+            LAST_HASH,
+            &terminal["private_output"],
+        ),
+    ] {
+        ensure!(
+            proof["schema"] == "foundation-epoch227-adjacent-private-verification-completion-v1"
+                && proof["epoch"] == EPOCH
+                && proof["producer_invocation"] == replay
+                && proof["terminal"] == json!({"path":path,"sha256":digest})
+                && proof["full_poh_verified"] == true
+                && proof["verified"] == true
+                && proof["positions"] == recorded
+                && proof["blocks"] == blocks
+                && proof["terminal_blockhash"] == hash
+                && proof["archive"]["path"] == archive["path"]
+                && proof["archive"]["sha256"] == archive["sha256"]
+                && proof["publication_authorized"] == false,
+            "epoch 227 retained overlap requires both exact full PoH receipts",
+        );
+    }
+    let prefix = Prefix {
+        epoch: EPOCH,
+        first: FIRST,
+        last: PRIOR_LAST,
+        anchor: "CxG5PttMyQBJHUMsPDuqAFPZMDt8i7g7EHtHFZ1StrEQ",
+        blockhash: PRIOR_HASH,
+        archive_cap: 12 << 30,
+    };
+    let (old, new) = std::thread::scope(|scope| -> Result<_> {
+        let old =
+            scope.spawn(|| prefix.capture(OLD_ARCHIVE, &previous["private_output"], PRIOR_LAST));
+        let new = prefix.capture(ARCHIVE, &terminal["private_output"], LAST);
+        let old = old
+            .join()
+            .map_err(|_| anyhow::anyhow!("epoch 227 predecessor capture panicked"))??;
+        Ok((old, new?))
+    })?;
+    ensure!(
+        old.versions.first_raw == new.versions.first_raw
+            && old.versions.next_raw == new.versions.next_raw,
+        "epoch 227 retained write-version boundaries differ",
+    );
+    let normalized =
+        normalized::compare("epoch 227 retained checkpoint through 98186081", &old, &new)?;
+    Ok(json!({
+        "schema":"foundation-epoch227-98193743-retained-overlap-v1",
+        "epoch":EPOCH,"first_slot":FIRST,"last_slot":PRIOR_LAST,"positions":PRIOR_LAST-FIRST+1,
+        "terminal_overlap_blockhash":PRIOR_HASH,"normalized_sha256":sha256_hex_string(&normalized),
+        "predecessor_verification":{"path":previous_verification_path,"sha256":PRIOR_PROOF_SHA},
+        "successor_verification":{"path":verification_path,"sha256":verification_sha},
+        "predecessor_archive":previous["private_output"],"successor_archive":terminal["private_output"],
+        "successor_terminal":{"path":terminal_path,"sha256":terminal_sha},
+        "successor_invocation":INVOCATION,"strict_overlap_accepted":true,"publication_authorized":false
+    }))
+}
+
 fn compare_retained(checkpoint: &RetainedCheckpoint, terminal_sha: &str) -> Result<Value> {
     let terminal_path = format!("{}/terminal.json", checkpoint.state);
     let launch_path = format!("{}/launch.json", checkpoint.state);
