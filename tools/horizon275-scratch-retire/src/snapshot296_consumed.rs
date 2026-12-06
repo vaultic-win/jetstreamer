@@ -410,6 +410,41 @@ const AFTER_99587581: ConsumedBootstrap = ConsumedBootstrap {
     stopped: &[],
 };
 
+const AFTER_99595323: ConsumedBootstrap = ConsumedBootstrap {
+    epoch: 230,
+    bucket: "mainnet-beta-ledger-europe-fr2",
+    prefix: "99359376/hourly",
+    custody_sha: Some("34143d9c2e83975e1ae4e12a4764ec7759b25a275902cfc24e536f99846f5eb8"),
+    slot: 99_595_323,
+    terminal_slot: 99_603_083,
+    state: "/var/lib/jetstreamer/horizon230-bootstrap-99595323-retirement-v1",
+    window: "/var/lib/jetstreamer/horizon230-99603083-adjacent-runtime-v1",
+    cache: "/home/ubuntu/.jetstreamer-private/epoch230-99595323-successor-bootstrap-intake-v1",
+    reader_scope: "/home/ubuntu/.jetstreamer-private/epoch230-99595323-successor-bootstrap-intake-v1",
+    apply_unit: Some("qa-foundation-230-99595323-retirement-apply-v1.service"),
+    name: "snapshot-99595323-5ifFpUmCoLfG6kRXmTtWvcgZGAB9UFVRwy6h5c2r8GCJ.tar.zst",
+    size: 10_402_707_234,
+    generation: 1_633_495_969_051_406,
+    sha: "92090c33aff66870de3b8a709ab2e1d54d67cce1f17b2e4317bb6c294704ea86",
+    crc32c: "PBzGnA==",
+    md5: "DRlPuUrEq+fCR7ooe2BMSg==",
+    etag: "CI7m6Nf+tPMCEAE=",
+    restore_proof: "/home/ubuntu/.jetstreamer-private/epoch230-99595323-successor-bootstrap-intake-v1/gcs-restore.json",
+    restore_sha: "77f21da09088a69bc1332cfa3a2c540891e186ddc94e410e57450e28394b4a5d",
+    profile_name: "profile.json",
+    profile_sha: "7909a2c426523db8658f6d3e4f82cc02bf6342921388b64a697e68a23f2c0c3b",
+    terminal_sha: "2b11ec1a816307909138945bc3f271a7056f254c0c85800dd0a59e89acabdf01",
+    poh_sha: "2f6e1bbe90b3d8a33c769970fa844b3f0ec50c2e7972ecd1d6dfbd78ba7829ee",
+    archive_sha: "d0dd268d4faba3e408364710eee46528b02d814900c6a64d50c2283f0a7c41d5",
+    producer: ("horizon-qualify-230-adjacent-99603083-split-v1.service", "416ee03a0d0b422e82dc125c22a1ba23"),
+    guard: "horizon-230-adjacent-99603083-protective-v1.service",
+    timer: "horizon-230-adjacent-99603083-protective-v1.timer",
+    watcher: ("epoch230-adjacent-99603083-terminal-v1.service", "c924fc01a08a40b8bd23f3f59f2c03ea"),
+    verifier: ("qa-foundation-230-99603083-adjacent-private-verification-v1.service", "671b61dbc49f48029cb1fec9a431f0dd"),
+    blocks: 7_200,
+    stopped: &[],
+};
+
 pub(super) fn for_command(command: &str) -> Option<&'static ConsumedBootstrap> {
     match command {
         "--check-bootstrap-296-128129775" | "--retire-bootstrap-296-128129775" => {
@@ -429,6 +464,9 @@ pub(super) fn for_command(command: &str) -> Option<&'static ConsumedBootstrap> {
         }
         "--check-bootstrap-230-99587581" | "--retire-bootstrap-230-99587581" => {
             Some(&AFTER_99587581)
+        }
+        "--check-bootstrap-230-99595323" | "--retire-bootstrap-230-99595323" => {
+            Some(&AFTER_99595323)
         }
         "--check-bootstrap-296-128199943" | "--retire-bootstrap-296-128199943" => {
             Some(&AFTER_128199943)
@@ -804,7 +842,11 @@ mod tests {
                 assert!(scope.name.starts_with(&format!("snapshot-{slot}-")));
             }
         }
-        for (slot, terminal, blocks) in [(99_579_782, 99_587_581, 7_300), (99_587_581, 99_595_323, 7_400)] {
+        for (slot, terminal, blocks) in [
+            (99_579_782, 99_587_581, 7_300),
+            (99_587_581, 99_595_323, 7_400),
+            (99_595_323, 99_603_083, 7_200),
+        ] {
             for verb in ["check", "retire"] {
                 let scope = for_command(&format!("--{verb}-bootstrap-230-{slot}")).unwrap();
                 assert_eq!((scope.epoch, scope.slot, scope.terminal_slot, scope.blocks), (230, slot, terminal, blocks));
