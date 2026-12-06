@@ -1940,7 +1940,12 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
         let profile_matches = if split {
             let startup = evidence(&release, "startup_release")?;
             check_split_runner_plan(scope, launch, &profile, &admission)?;
-            profile["schema"] == format!("foundation-epoch230-{}-adjacent-prepared-profile-v1", scope.last)
+            let profile_kind = if scope.unit == TRACE_99610874_230_UNIT {
+                "trace"
+            } else {
+                "adjacent"
+            };
+            profile["schema"] == format!("foundation-epoch230-{}-{profile_kind}-prepared-profile-v1", scope.last)
                 && profile["home_tree_cap_bytes"] == scope.cap
                 && startup["guard_plan"] == launch["guard_plan"]
                 && startup["producer"]["unit"] == claim.unit
