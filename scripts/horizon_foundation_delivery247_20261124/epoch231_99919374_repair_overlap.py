@@ -9,6 +9,7 @@ import runpy
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 
 BINDING = Path(__file__).resolve().with_name("epoch231_99919374_repair_overlap_cadence.py")
 binding = runpy.run_path(str(BINDING))
@@ -29,6 +30,13 @@ OPS = runpy.run_path(str(SUPPORT))
 ref, bound, props, run, seal = (OPS[key] for key in ("ref", "bound", "props", "run", "seal"))
 assert ref(SUPPORT)["sha256"] == SUPPORT_SHA
 OWNER_FIELDS = "Id,ActiveState,InvocationID,MainPID,ControlGroup"
+
+
+@contextmanager
+def cycle_lock():
+    with (CONTROL / "cycle.lock").open("rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
 
 
 def census(roster, flag="--active-census"):
@@ -173,8 +181,19 @@ def install(version, tree):
 
 def launch_overlap():
     release = checked_release(OPS)
-    cadence_snapshot(release["binding"])
+    cutoff = cadence_snapshot(release["binding"])
     requested, roster = census(release["roster"], "--verify231-99919374-repair-overlap-quote")
+    with cycle_lock():
+        assert cadence_snapshot(release["binding"]) == cutoff
+        assert checked_release(OPS) == release
+        launched, owner, margins = admit_overlap(release, requested, roster)
+    _, live = census(release["roster"])
+    assert live["active_verification_231_launch"] == launched
+    assert not live["admission_issued"]
+    print(json.dumps({"launch": launched, "owner": owner, "margins": margins}), flush=True)
+
+
+def admit_overlap(release, requested, roster):
     scope = roster["epoch231_overlap_quote"]
     cap = roster["capacity"]
     assert roster["schema"] == scope["roster_schema"] and not roster["admission_issued"]
@@ -242,10 +261,7 @@ def launch_overlap():
         "admission": admission, "owner": owner, "process_start_ticks": start_ticks,
         "publication_authorized": False,
     })
-    _, live = census(release["roster"])
-    assert live["active_verification_231_launch"] == launched
-    assert not live["admission_issued"]
-    print(json.dumps({"launch": launched, "owner": owner, "margins": margins}), flush=True)
+    return launched, owner, margins
 
 
 def finish():
@@ -290,16 +306,16 @@ def finish():
 if __name__ == "__main__":
     assert os.geteuid() == 0 and __debug__
     os.umask(0o077)
-    with (CONTROL / "cycle.lock").open("rb") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        match sys.argv[1:]:
-            case ["qualify", version] if version.isdigit():
-                qualify(version)
-            case ["install", version, tree] if version.isdigit():
+    match sys.argv[1:]:
+        case ["qualify", version] if version.isdigit():
+            qualify(version)
+        case ["install", version, tree] if version.isdigit():
+            with cycle_lock():
                 install(version, Path(tree))
-            case ["launch"]:
-                launch_overlap()
-            case ["finish"]:
+        case ["launch"]:
+            launch_overlap()
+        case ["finish"]:
+            with cycle_lock():
                 finish()
-            case _:
-                raise SystemExit("expected qualify, install, launch, or finish")
+        case _:
+            raise SystemExit("expected qualify, install, launch, or finish")
