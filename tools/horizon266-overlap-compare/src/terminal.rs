@@ -955,6 +955,13 @@ pub(super) fn monitor_hourly296_128245311_retained_split_terminal(launch_sha: &s
     hourly::monitor(&hourly::EPOCH296_128245311_RETAINED_SPLIT, launch_sha)
 }
 
+pub(super) fn compare_hourly296_128245311_overlap(
+    terminal_sha: &str,
+    verification_sha: &str,
+) -> Result<Value> {
+    hourly::compare_epoch296_128245311_overlap(terminal_sha, verification_sha)
+}
+
 pub(crate) fn monitor_hourly230_99571829_terminal(launch_sha: &str) -> Result<Value> {
     hourly::monitor(&hourly::EPOCH230_99571829, launch_sha)
 }

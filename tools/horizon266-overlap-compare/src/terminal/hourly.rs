@@ -1434,6 +1434,64 @@ pub(in crate::terminal) fn qualify_epoch212_overlap_source() -> Result<Value> {
     }))
 }
 
+pub(in crate::terminal) fn compare_epoch296_128245311_overlap(
+    terminal_sha: &str,
+    verification_sha: &str,
+) -> Result<Value> {
+    require_root()?;
+    const ANCHOR: &str = "68hqt4UuBirnyGFdZQFiktDR47FMntPhYrPJvjXQ2ZNE";
+    const PRIOR_TERMINAL: &str = "67e029ac35ae095c260b46a4f339a9a221bc88cf9da0f85e0226a473930fe8ad";
+    const PRIOR_VERIFICATION: &str = "8636d604322258c43aee4fdca083dec83e2945bbcc6b5ab0fe27f6d0750fa1a0";
+    let prior = &EPOCH296_128237150_ADJACENT;
+    let scope = &EPOCH296_128245311_RETAINED_SPLIT;
+    let verification = Reference::new(
+        Path::new(scope.state).join("verification-run-v1/completion.json"),
+        verification_sha,
+    );
+    let qualified = verification.read()?;
+    ensure!(
+        qualified["schema"] == "foundation-epoch296-128245311-retained-private-verification-completion-v1"
+            && qualified["epoch"] == 296
+            && qualified["producer_invocation"] == "22718226c16f4297bdf6d36f7a83e748"
+            && qualified["blocks"] == 15_200,
+        "epoch 296 overlap requires the exact independent retained-window verification"
+    );
+    let (original, candidate) = std::thread::scope(|threads| -> Result<_> {
+        let original = threads.spawn(|| {
+            capture_hourly_overlap(prior, prior, ANCHOR, PRIOR_TERMINAL, PRIOR_VERIFICATION)
+        });
+        let candidate = capture_hourly_overlap(scope, prior, ANCHOR, terminal_sha, verification_sha);
+        let original = original
+            .join()
+            .map_err(|_| anyhow::anyhow!("epoch 296 predecessor reader panicked"))??;
+        Ok((original, candidate?))
+    })?;
+    let (original, old_manifest, predecessor, old) = original;
+    let (candidate, new_manifest, successor, next) = candidate;
+    ensure!(
+        old_manifest.bootstrap == new_manifest.bootstrap
+            && original.versions.first_raw == candidate.versions.first_raw
+            && original.versions.next_raw == candidate.versions.next_raw,
+        "epoch 296 overlap bootstrap or raw write-version boundaries differ"
+    );
+    let normalized = normalized::compare("epoch 296 retained checkpoint", &original, &candidate)?;
+    Ok(json!({
+        "schema": "foundation-epoch296-128245311-private-overlap-v1", "epoch": 296,
+        "predecessor": predecessor,
+        "predecessor_verification": Reference::new(
+            Path::new(prior.state).join("verification-run-v1/completion.json"), PRIOR_VERIFICATION,
+        ),
+        "successor": successor, "successor_verification": verification,
+        "predecessor_archive": old["private_output"]["archive"],
+        "successor_archive": next["private_output"]["archive"],
+        "successor_invocation": next["invocation_id"],
+        "first": prior.first_record, "last": prior.last,
+        "positions": prior.last - prior.first_record + 1, "blocks": 7_200,
+        "overlap_blockhash": prior.terminal_block,
+        "normalized_sha256": sha256_hex_string(&normalized), "publication_authorized": false,
+    }))
+}
+
 pub(in crate::terminal) fn compare_epoch212_overlap(terminal_sha: &str, verification_sha: &str) -> Result<Value> {
     compare_epoch212_retained(
         &EPOCH212,
