@@ -1611,7 +1611,7 @@ pub(super) fn retained_115107409_retry_archive(n: &mut Native) -> Result<Bound> 
     let handoff = custody.sealed()?;
     let original_receipt = binding(&handoff["restore_completion"])?;
     ensure!(
-        original_receipt.path == Path::new("/var/lib/jetstreamer/horizon266-115063169-archive-restore-tools-v1/restore-run-v1/completion.json"),
+        original_receipt.path == Path::new("/var/lib/jetstreamer/horizon266-115063169-archive-restore-tools-v1/restore-run-v2/completion.json"),
         "foreign epoch 266 restore completion"
     );
     let restored = original_receipt.sealed()?;
