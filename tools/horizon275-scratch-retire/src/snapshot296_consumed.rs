@@ -18,6 +18,7 @@ pub(super) struct ConsumedBootstrap {
     crc32c: &'static str,
     md5: &'static str,
     etag: &'static str,
+    restore_proof: &'static str,
     restore_sha: &'static str,
     profile_sha: &'static str,
     terminal_sha: &'static str,
@@ -45,6 +46,7 @@ const AFTER_128129775: ConsumedBootstrap = ConsumedBootstrap {
     crc32c: "Yw/dbA==",
     md5: "M0hcapkfLbvQ/JObFYH9ww==",
     etag: "CImx26Xk/PYCEAE=",
+    restore_proof: "/var/lib/jetstreamer/horizon296-128129775-bootstrap-retirement-v1/restore-proof.json",
     restore_sha: "632e22eb84125e6380eb7447220e091114b2fee6cce0aa3b147502335e01d992",
     profile_sha: "ff04dfe4d31627b04b3c1559a123fc919fe255cddd7be9d4a3d42fc1795829fb",
     terminal_sha: "46ceaff6ceeaf1d5c53e91da8b0b7b9c26beb3c15e41d64078e5e55fa05d97c5",
@@ -81,6 +83,7 @@ const AFTER_128157157: ConsumedBootstrap = ConsumedBootstrap {
     crc32c: "OmVrxw==",
     md5: "1Mzi6NtvGrDsF5fISvdPNw==",
     etag: "CLmzna/k/PYCEAE=",
+    restore_proof: "/home/ubuntu/.jetstreamer-private/epoch296-after-128157157-source.xxWAqSsU/bootstrap-intake/restore.json",
     restore_sha: "0b97af84ef9a424a5506681e0ed1dea8a0c3895ca4148e77283c6b741dda827a",
     profile_sha: "6cbf2da008309c4c2a9ebc653e560a7bb5253ae54fa31e5706c8ce166e85d6b8",
     terminal_sha: "36ed51b5d5decc08ceb4a986846a456dfbce8a5d45e26c218ec4e60a25bb0448",
@@ -174,8 +177,8 @@ pub(super) fn run(
         "foreign epoch 296 retirement state"
     );
     let path = Path::new(scope.cache).join(scope.name);
-    let restore_path = Path::new(scope.cache).join("restore.json");
-    let restore: Value = read_bound(&restore_path, scope.restore_sha, JSON_LIMIT)?;
+    let restore_path = Path::new(scope.restore_proof);
+    let restore: Value = read_bound(restore_path, scope.restore_sha, JSON_LIMIT)?;
     let proof: Value = read_bound(metadata, metadata_sha, JSON_LIMIT)?;
     let object = &proof["object"];
     let uri = format!(
