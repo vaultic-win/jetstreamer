@@ -466,6 +466,98 @@ pub(super) const EPOCH230_99579782_RETRY: Hourly = Hourly {
     ..EPOCH230_99579782
 };
 
+const EPOCH296_128186873_PREPARATION: &str =
+    "/var/lib/jetstreamer/horizon296-128186873-held-runtime-preparation-v1/preparation.json";
+const EPOCH296_128186873_PREPARATION_SHA: &str =
+    "14e6a16da6d9077e2fdd1c103dd88f8d14d11e01e622dd0c31bb05df0fc16012";
+const EPOCH296_128179866_VERIFICATION: &str =
+    "/var/lib/jetstreamer/horizon296-codec-window-128179866-v1/verification-run-v1/completion.json";
+const EPOCH296_128179866_VERIFICATION_SHA: &str =
+    "ea7d20425f563f16544d65a6f752ce45878f7c94fa01c679dc3bddf1bd6441b9";
+
+pub(super) const EPOCH296_128186873_HELD: Hourly = Hourly {
+    state: "/var/lib/jetstreamer/horizon296-codec-window-128186873-held-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-296-codec-window-128186873-held-v1",
+    unit: "horizon-qualify-296-codec-window-128186873-held-v1.service",
+    guard: "horizon-296-codec-window-128186873-held-protective-v1.service",
+    timer: "horizon-296-codec-window-128186873-held-protective-v1.timer",
+    node: "/var/lib/jetstreamer/horizon296-codec-full-retry-preparation-v3/node/jetstreamer-node",
+    worker: "/var/lib/jetstreamer/horizon296-feature-worker-v4/jetstreamer-historical-worker-v1-8-11",
+    worker_sha: "f548675bc4d9a35f21c54c6acfeb67f9ea3c5d8cce76cf1b6abb9d6d92357523",
+    profile_sha: match option_env!("JETSTREAMER_EPOCH296_128186873_HELD_PROFILE_SHA256") {
+        Some(sha) => sha,
+        None => "",
+    },
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH296_128186873_HELD_PREFLIGHT_SHA256") {
+        Some(sha) => sha,
+        None => "",
+    },
+    bootstrap: 128_164_853,
+    first_record: 128_164_854,
+    last: 128_186_873,
+    bootstrap_accounts: "GqNX2SghpyUFTejiyvHM3AdvbV4hvMFnrNuR9Uir1Yuj",
+    bootstrap_block: "PGN2Tkt1v8ML5azECrLW8vytYpLZo5DcVvxQCxitkXD",
+    intermediate: &[(128_179_866, concat!(
+        "historical checkpoint slot=128179866 bank_hash=61EG6uCEuuvXVdR33R1RTznKXn3Z431ZhCS7xgT3C8n4 ",
+        "accounts_hash=E6Uj3hX2LZHonqAp33VBjoWdLpNnsBcuXmc8LVnTtJSE last_blockhash=8wieGE9FLyQMVP2rNsw4dab4PGehYauAxB9ZEozdVEpc ",
+        "capitalization=518793704435174923 transactions=67144117865 tick_height=8203511488 ",
+        "complete=true writes=1206 next_write_version=262974922754",
+    ))],
+    terminal_accounts: "BfmVcNEzyuaTfbKfRtsJPtKCA2BBjR7xfupQWBbauKeQ",
+    terminal_block: "Gic4BSPSpPYzM2V1J2aFvuLqBJ98xqLHLDebqcNkkFtF",
+    revision: "423a4d65461e36fefb371a2f164c20c4e7ed5afa",
+    exit_schema: "foundation-epoch296-128186873-held-pid1-exit-v1",
+    terminal_schema: "foundation-epoch296-128186873-held-terminal-v1",
+    epoch: 296,
+    kind: "epoch296-private-codec-window-qualification",
+    admission_schema: "foundation-epoch296-focused-admission-v1",
+    release_schema: "foundation-epoch296-codec-window-guard-release-fit-v1",
+    runtime: "solana-v1.8.11",
+    archive: "work/output/epoch-296-slots-128164854-128186873.jet",
+    custody_field: "bootstrap_custody",
+    cap: 112 << 30,
+};
+
+fn bind_held_296_preparation(profile: &Value) -> Result<()> {
+    let scope = &EPOCH296_128186873_HELD;
+    let preparation = Reference::new(
+        EPOCH296_128186873_PREPARATION,
+        EPOCH296_128186873_PREPARATION_SHA,
+    );
+    let prior_verification = Reference::new(
+        EPOCH296_128179866_VERIFICATION,
+        EPOCH296_128179866_VERIFICATION_SHA,
+    );
+    let inputs = preparation.read()?;
+    let prior = prior_verification.read()?;
+    let bank: SegmentCheckpointSummary = serde_json::from_value(inputs["prior_full_bank"].clone())?;
+    ensure!(
+        profile["source"] == json!(preparation)
+            && profile["bootstrap_custody"] == inputs["bootstrap_custody"]
+            && profile["predecessor_verification"] == json!(prior_verification)
+            && inputs["prior_verification"] == profile["predecessor_verification"]
+            && profile["node"] == inputs["candidate_images"]["node"]
+            && profile["guard"] == inputs["candidate_images"]["guard"]
+            && profile["worker"] == inputs["candidate_images"]["worker"]
+            && inputs["first_slot"] == scope.first_record
+            && inputs["last_slot"] == scope.last
+            && inputs["expected_positions"] == scope.last - scope.first_record + 1
+            && inputs["expected_terminal_blockhash"] == scope.terminal_block
+            && bank.slot == scope.intermediate[0].0
+            && bank.slot_complete
+            && checkpoint_message(&bank) == scope.intermediate[0].1
+            && prior["schema"] == "foundation-epoch296-adjacent-private-verification-completion-v1"
+            && prior["epoch"] == scope.epoch
+            && prior["terminal"] == inputs["prior_terminal"]
+            && prior["positions"] == bank.slot - scope.bootstrap
+            && prior["blocks"] == 14_700
+            && prior["verified"] == true
+            && prior["publication_authorized"] == false,
+        "held epoch 296 preparation does not bind the verified 128179866 checkpoint"
+    );
+    Ok(())
+}
+
 // The producer is bounded at 14,400 seconds. Keep a small allowance for
 // watcher startup and the producer's terminal state settling.
 const CAPTURE_MS: i32 = 14_450_000;
@@ -564,6 +656,9 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
                         .is_some_and(|free| (1_900_001..=2_000_000).contains(&free)))),
         "hourly replay profile, admission, guard or release does not bind the producer"
     );
+    if scope.unit == EPOCH296_128186873_HELD.unit {
+        bind_held_296_preparation(&profile)?;
+    }
     Ok((row, token_ref, token))
 }
 
@@ -1329,12 +1424,21 @@ mod tests {
 
     #[test]
     fn hourly_manifests_exclude_warmup_and_bind_their_terminal() {
-        for scope in [&EPOCH212, &EPOCH212_91621382, &EPOCH212_91628579, &EPOCH224, &EPOCH230_99571829, &EPOCH230_99579782, &EPOCH230_99579782_RETRY] {
+        for scope in [
+            &EPOCH212,
+            &EPOCH212_91621382,
+            &EPOCH212_91628579,
+            &EPOCH224,
+            &EPOCH230_99571829,
+            &EPOCH230_99579782,
+            &EPOCH230_99579782_RETRY,
+            &EPOCH296_128186873_HELD,
+        ] {
             check_extent(scope);
         }
     }
 
-    fn check_extent(scope: &Hourly) {
+    fn fixture_manifest(scope: &Hourly) -> HistoricalSegmentManifest {
         let checkpoint = |slot, accounts_hash, last_blockhash| {
             json!({
                 "slot": slot,
@@ -1349,7 +1453,7 @@ mod tests {
                 "next_write_version": 2
             })
         };
-        let mut manifest: HistoricalSegmentManifest = serde_json::from_value(json!({
+        serde_json::from_value(json!({
             "schema_version": 1,
             "epoch": scope.epoch,
             "output_slot_start": scope.first_record,
@@ -1369,7 +1473,11 @@ mod tests {
             "terminal": checkpoint(scope.last, scope.terminal_accounts, scope.terminal_block),
             "emitted_raw_write_versions": {"start": 1, "end": 2}
         }))
-        .unwrap();
+        .unwrap()
+    }
+
+    fn check_extent(scope: &Hourly) {
+        let mut manifest = fixture_manifest(scope);
         assert!(authorize_manifest(scope, &manifest).is_ok());
         manifest.output_slot_start = scope.first_record - 1;
         manifest.output_slot_count = scope.last - scope.first_record + 2;
@@ -1378,6 +1486,51 @@ mod tests {
         manifest.output_slot_count = scope.last - scope.first_record + 1;
         manifest.terminal.last_blockhash = scope.bootstrap_block.into();
         assert!(authorize_manifest(scope, &manifest).is_err());
+    }
+
+    #[test]
+    fn held_epoch296_requires_the_complete_prior_bank_in_order() {
+        let scope = &EPOCH296_128186873_HELD;
+        let manifest = fixture_manifest(scope);
+        let producer = exit::Producer {
+            unit: scope.unit,
+            invocation: "1234567890abcdef1234567890abcdef",
+            pid: 212,
+            node: Path::new(scope.node),
+        };
+        let boot = "0123456789abcdef0123456789abcdef";
+        let captured = UnitState::from([
+            ("ExecMainStartTimestampMonotonic".into(), "1".into()),
+            ("ExecMainExitTimestampMonotonic".into(), "9".into()),
+        ]);
+        let manifest_path = Path::new(scope.root).join(scope.archive).with_extension("jet.segment.json");
+        let marker = |timestamp: u64, module: &str, message: &str| json!({
+            "_BOOT_ID": boot, "_SYSTEMD_UNIT": scope.unit, "_SYSTEMD_INVOCATION_ID": producer.invocation,
+            "_SYSTEMD_CGROUP": format!("/system.slice/{}", scope.unit),
+            "_PID": producer.pid.to_string(), "_UID": "1000", "_EXE": scope.node,
+            "__MONOTONIC_TIMESTAMP": timestamp.to_string(),
+            "MESSAGE": format!("[fixture INFO  {module}] {message}"),
+        });
+        let replay_module = "jetstreamer_node::historical_replay";
+        let mut events = vec![
+            marker(2, replay_module, &checkpoint_message(&manifest.bootstrap)),
+            marker(3, replay_module, scope.intermediate[0].1),
+            marker(4, replay_module, &checkpoint_message(&manifest.terminal)),
+            marker(5, "jetstreamer_node", "snapshot verification complete"),
+            marker(6, "jetstreamer_node", &format!("published verified historical segment evidence {}", manifest_path.display())),
+        ];
+        let check = |events: &[Value]| check_native_events(
+            scope, events, &producer, boot, &captured, &manifest, &manifest_path,
+        );
+        assert!(check(&events).is_ok());
+        events.swap(1, 2);
+        assert!(check(&events).is_err());
+        events.swap(1, 2);
+        let altered = scope.intermediate[0].1.replace("next_write_version=262974922754", "next_write_version=262974922755");
+        events[1] = marker(3, replay_module, &altered);
+        assert!(check(&events).is_err());
+        events.remove(1);
+        assert!(check(&events).is_err());
     }
 
     #[test]
