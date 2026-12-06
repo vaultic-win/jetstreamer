@@ -684,7 +684,10 @@ impl Binding {
             Some(EPOCH227_98125998_HOME_BYTES)
         } else if self.scope.unit == super::EPOCH227_FOLLOWING_UNIT {
             Some(EPOCH227_FOLLOWING_HOME_BYTES)
-        } else if self.scope.unit == super::EPOCH227_NEXT_UNIT {
+        } else if matches!(
+            self.scope.unit.as_str(),
+            super::EPOCH227_NEXT_UNIT | super::EPOCH227_98201772_UNIT
+        ) {
             Some(EPOCH227_NEXT_HOME_BYTES)
         } else if self.scope.checkpoint227() {
             Some(EPOCH227_CHECKPOINT_HOME_BYTES)
@@ -1268,6 +1271,18 @@ mod tests {
             EPOCH227_CHECKPOINT_SCRATCH_BYTES,
             EPOCH227_CHECKPOINT_SCRATCH_BYTES - (64 << 20),
             EPOCH227_CHECKPOINT_HOME_BYTES,
+        );
+    }
+
+    #[cfg(feature = "epoch227-split-periodic-guard")]
+    #[test]
+    fn epoch227_98201772_checkpoint_uses_the_retained_archive_budget() {
+        check_natural_split_budget(
+            super::super::EPOCH227_98201772_UNIT,
+            "qualification-227-v1625-98201772-v1",
+            EPOCH227_CHECKPOINT_SCRATCH_BYTES,
+            EPOCH227_CHECKPOINT_SCRATCH_BYTES - (64 << 20),
+            EPOCH227_NEXT_HOME_BYTES,
         );
     }
 
