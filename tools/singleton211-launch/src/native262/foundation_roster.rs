@@ -4558,10 +4558,8 @@ fn measure(
     let verification_229_disk = active_overlap_229.as_ref().map_or(0, |_| overlap229::DISK);
     let verification_231_disk = active_overlap_231.as_ref().map_or(0, |_| overlap231::disk(overlap_231_unit));
     let archive_restore_266_disk = active_archive_restore_266.as_ref().map_or(0, |_| restore266::ARCHIVE_DISK);
-    let restore_266_disk = capacity::add(
-        active_restore_266.as_ref().map_or(0, |_| restore266::RECEIPT_DISK),
-        archive_restore_266_disk,
-    )?;
+    let restore_266_disk = active_restore_266.as_ref().map_or(0, |_| restore266::RECEIPT_DISK);
+    let all_restore_266_disk = capacity::add(restore_266_disk, archive_restore_266_disk)?;
     let overlap_266_disk = active_overlap_266.as_ref().map_or(0, |_| window266_next::OVERLAP_RECEIPTS);
     let interval_141_disk = active_interval_141.len() as u64 * interval141::DISK;
     let shares_suffix = copy_230 || verify_230 || following_replay_230 || next_266 || tail_bootstrap_288 || tail_replay_288
@@ -4595,7 +4593,7 @@ fn measure(
                     capacity::add(capacity::add(delivery_260_disk, delivery_271_disk)?, capacity::add(delivery_261_disk, capacity::add(delivery_262_disk, delivery_263_disk)?)?)?,
                 )?,
                 capacity::add(
-                    capacity::add(capacity::add(replay_disk, restore_266_disk)?, overlap_266_disk)?,
+                    capacity::add(capacity::add(replay_disk, all_restore_266_disk)?, overlap_266_disk)?,
                     capacity::add(
                         capacity::add(holding_296_disk, interval_141_disk)?,
                         capacity::add(verification_229_disk, verification_231_disk)?,
@@ -4844,7 +4842,6 @@ fn measure(
         "active_holding_296_disk_bytes":holding_296_disk,
         "active_holding_288_disk_bytes":holding_288_disk,
         "active_restore_266_receipt_bytes":restore_266_disk,
-        "active_archive_restore_266_disk_bytes":archive_restore_266_disk,
         "active_overlap_266_receipt_bytes":overlap_266_disk,
         "active_verification_227_receipt_bytes":verification_227_disk,
         "active_verification_231_receipt_bytes":verification_231_disk,
@@ -5020,7 +5017,6 @@ fn measure(
         "active_extraction_271_output_allocation":extraction_271_output,
         "active_stream_288_launch":active_stream_288.as_ref().map(|holding| &holding.launch),
         "active_restore_266_launch":active_restore_266.as_ref().map(|restore| &restore.launch),
-        "active_archive_restore_266_launch":active_archive_restore_266.as_ref().map(|restore| &restore.launch),
         "active_capture_266_producer":active_capture_266.as_ref().map(|capture| &capture.launch),
         "active_overlap_266_registration":live_replays.get(&266).filter(|replay| replay.unit == OVERLAP_266.unit).map(|replay| &replay.reference),
         "active_predecessor_266_registration":live_replays.get(&266).filter(|replay| replay.unit == PREDECESSOR_266.unit).map(|replay| &replay.reference),
@@ -5050,6 +5046,9 @@ fn measure(
         "active_delivery_263_claim":active_deliveries.get(&263).map(|(claim, _, _, _)| claim),
         "active_replay_262_registration":live_replays.get(&262).map(|replay| &replay.reference),
         "active_replay_296_registration":live_replays.get(&296).map(|replay| &replay.reference)});
+    evidence["active_archive_restore_266_disk_bytes"] = json!(archive_restore_266_disk);
+    evidence["active_archive_restore_266_launch"] =
+        json!(active_archive_restore_266.as_ref().map(|restore| &restore.launch));
     for scope in FIRST_HOURLY {
         let epoch = scope.replay.epoch;
         evidence[format!("active_hourly_{epoch}_registration")] =
