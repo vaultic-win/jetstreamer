@@ -4981,9 +4981,10 @@ impl Focused {
     }
 
     fn adjacent_296_preflight(&self, receipt: &Value, profile: &Value) -> Result<()> {
-        let (input_schema, namespace_schema, generation, footprint_bytes, prior_positions, prior_blocks) =
+        let (profile_schema, input_schema, namespace_schema, generation, footprint_bytes, prior_positions, prior_blocks) =
             if self.unit == ADJACENT_128199943_296.unit {
                 (
+                    "foundation-epoch296-128199943-adjacent-prepared-profile-v1",
                     "foundation-epoch296-128199943-verified-adjacent-inputs-v1",
                     "foundation-epoch296-128199943-adjacent-namespace-completion-v1",
                     "1649156953304230",
@@ -4993,6 +4994,7 @@ impl Focused {
                 )
             } else {
                 (
+                    "foundation-epoch296-hourly-runtime-profile-v1",
                     "foundation-epoch296-128193392-verified-adjacent-inputs-v1",
                     "foundation-epoch296-128193392-workerless-namespace-v1",
                     "1649156945697755",
@@ -5031,7 +5033,7 @@ impl Focused {
                 && receipt["first_recorded_slot"] == self.first
                 && receipt["first_slot"] == self.first && receipt["last_slot"] == self.last
                 && receipt["worker_execution"] == false && receipt["replay_admitted"] == false
-                && profile["schema"] == "foundation-epoch296-hourly-runtime-profile-v1"
+                && profile["schema"] == profile_schema
                 && profile["epoch"] == self.epoch && profile["unit"] == self.unit
                 && profile["run_root"] == self.root && profile["first_slot"] == self.first
                 && profile["first_recorded_slot"] == self.first && profile["last_slot"] == self.last

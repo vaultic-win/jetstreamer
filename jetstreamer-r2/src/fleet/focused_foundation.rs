@@ -1805,8 +1805,12 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
                 && startup["producer"]["main_pid"] == launch["main_pid"]
                 && startup["timer"]["InvocationID"] == token["guard_timer_invocation"]
         } else {
-            profile["schema"] == format!("foundation-epoch{}-hourly-runtime-profile-v1", scope.epoch)
-                && profile["first_recorded_slot"] == scope.recorded
+            let schema = if scope.unit == ADJACENT_128199943_296_UNIT {
+                "foundation-epoch296-128199943-adjacent-prepared-profile-v1".into()
+            } else {
+                format!("foundation-epoch{}-hourly-runtime-profile-v1", scope.epoch)
+            };
+            profile["schema"] == schema && profile["first_recorded_slot"] == scope.recorded
                 && profile["guarded_whole_tree_cap_bytes"] == scope.cap
         };
         let (profile_name, preflight_name) = if scope.unit == ADJACENT_128199943_296_UNIT {

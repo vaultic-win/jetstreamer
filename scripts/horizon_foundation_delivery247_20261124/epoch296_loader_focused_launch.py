@@ -2689,7 +2689,7 @@ if __name__ == "__main__":
     if scope in ADJACENT_GUARD_ROUTES_296:
         sys.path.insert(0, str(CONTROL))
         if scope is ADJACENT_128199943_296:
-            import epoch296_128199943_adjacent_cadence as adjacent
+            import epoch296_128199943_adjacent_cadence_v2 as adjacent
         else:
             import epoch296_128193392_adjacent_cadence as adjacent
 
