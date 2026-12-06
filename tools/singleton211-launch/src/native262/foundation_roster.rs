@@ -2942,7 +2942,7 @@ fn measure(
         .contains(overlap_266_unit)
         .then(|| window266_next::active_extension_overlap(n, overlap_266_unit))
         .transpose()?;
-    let mut overlap_231_units = [overlap231::UNIT, overlap231::FOLLOWING_UNIT, overlap231::THROUGH_UNIT, overlap231::WINDOW_99841973_UNIT]
+    let mut overlap_231_units = [overlap231::UNIT, overlap231::FOLLOWING_UNIT, overlap231::THROUGH_UNIT, overlap231::WINDOW_99841973_UNIT, overlap231::REPAIR_UNIT]
         .into_iter().filter(|unit| before.contains(*unit));
     let overlap_231_unit = overlap_231_units.next().unwrap_or(overlap231::UNIT);
     ensure!(overlap_231_units.next().is_none(), "epoch 231 comparisons overlap");
@@ -3572,6 +3572,10 @@ fn measure(
         _ => None,
     };
     let verify_227_cpus = verify_227_route.map_or(verification227::CPUS, |route| route.cpus);
+    let (verify_231_cpus, verify_231_siblings) = match &quote {
+        Some(Quote::Verify231(scope)) => overlap231::cpu_group(text(scope, "unit")?),
+        _ => overlap231::cpu_group(overlap231::UNIT),
+    };
     let selected = if census {
         BTreeSet::new()
     } else if let Some(candidate) = &private_141 {
@@ -3592,7 +3596,7 @@ fn measure(
             Some(Quote::Focused(spec, _)) => spec.cpus,
             _ => GAP_230.cpus,
         },
-        231 if verify_231_overlap => overlap231::CPUS,
+        231 if verify_231_overlap => verify_231_cpus,
         231 if extension_231 => RETAINED_99896114_231_CPUS,
         231 if retained_231 => RETAINED_99888826_231_CPUS,
         231 if hourly_231 => HOURLY_231_ALL_CPUS,
@@ -3643,7 +3647,8 @@ fn measure(
         else if retained_231 || extension_231 { 8 }
         else if hourly_231 { 7 }
         else if checkpoint_227_candidate.is_some() { 10 }
-        else if verify_231_overlap || matches!(&quote, Some(Quote::Verify227(..))) { 2 }
+        else if verify_231_overlap { units::parse_cpu_list(verify_231_cpus)?.len() }
+        else if matches!(&quote, Some(Quote::Verify227(..))) { 2 }
         else if holding_227_candidate.is_some() { 2 }
         else if matches!(epoch, 227 | 229) { 9 }
         else if tail_build_271 || tail_custody_271 || matches!(&quote, Some(Quote::Holding226(..) | Quote::Holding260(..) | Quote::Holding266(_) | Quote::Holding271Tail(_) | Quote::Holding288(_) | Quote::Accounts288(_) | Quote::Stream288(_))) { 2 } else { 8 };
@@ -3656,7 +3661,7 @@ fn measure(
     let verify_227_exclusive = units::parse_cpu_list(
         verify_227_route.map_or(verification227::EXCLUSIVE, |route| route.exclusive_cpus),
     )?;
-    let verify_231_exclusive = units::parse_cpu_list(overlap231::EXCLUSIVE)?;
+    let verify_231_exclusive = units::parse_cpu_list(verify_231_siblings)?;
     let split_227_exclusive = units::parse_cpu_list(split227::EXCLUSIVE)?;
     let demotion_229_exclusive = units::parse_cpu_list(demotion229::EXCLUSIVE)?;
     let delivery_226_exclusive = units::parse_cpu_list(delivery226::EXCLUSIVE)?;
@@ -3720,7 +3725,7 @@ fn measure(
             &verify_227_exclusive
         }
         Some(Quote::Verify231(_)) => {
-            replay296::verify_cpu_group(overlap231::CPUS, &verify_231_exclusive)?;
+            replay296::verify_cpu_group(verify_231_cpus, &verify_231_exclusive)?;
             &verify_231_exclusive
         }
         Some(Quote::Assembly226(_) | Quote::Verify226(_)) => {
@@ -3990,8 +3995,9 @@ fn measure(
         ensure!(exclusive.is_disjoint(&online), "epoch {epoch} overlaps epoch 227 verification physical cores");
     }
     if active_overlap_231.is_some() {
-        let cores = units::parse_cpu_list(overlap231::EXCLUSIVE)?;
-        replay296::verify_cpu_group(overlap231::CPUS, &cores)?;
+        let (cpus, siblings) = overlap231::cpu_group(overlap_231_unit);
+        let cores = units::parse_cpu_list(siblings)?;
+        replay296::verify_cpu_group(cpus, &cores)?;
         ensure!(exclusive.is_disjoint(&cores), "epoch {epoch} overlaps epoch 231 comparison physical cores");
     }
     if active_overlap_229.is_some() {
@@ -4539,7 +4545,7 @@ fn measure(
     let verification_227_disk = active_verifier_227.as_ref().map_or(0, |_| verify_227_disk);
     let overlap_227_disk = active_overlap_227.as_ref().map_or(0, |_| overlap227::DISK);
     let verification_229_disk = active_overlap_229.as_ref().map_or(0, |_| overlap229::DISK);
-    let verification_231_disk = active_overlap_231.as_ref().map_or(0, |_| overlap231::DISK);
+    let verification_231_disk = active_overlap_231.as_ref().map_or(0, |_| overlap231::disk(overlap_231_unit));
     let restore_266_disk = active_restore_266.as_ref().map_or(0, |_| restore266::RECEIPT_DISK);
     let overlap_266_disk = active_overlap_266.as_ref().map_or(0, |_| window266_next::OVERLAP_RECEIPTS);
     let interval_141_disk = active_interval_141.len() as u64 * interval141::DISK;
@@ -4590,7 +4596,7 @@ fn measure(
     )?;
     let (candidate_disk, candidate) = match &quote {
         Some(Quote::Census) => (0, 0),
-        Some(Quote::Verify231(scope)) => (overlap231::DISK, num(scope, "memory_bytes")?),
+        Some(Quote::Verify231(scope)) => (num(scope, "disk_bytes")?, num(scope, "memory_bytes")?),
         Some(Quote::Demotion229(route, _)) => (route.disk(), route.memory()),
         Some(Quote::Checkpoint227(route, _)) => (route.disk(), checkpoint227::MEMORY),
         Some(Quote::Split227(_)) => (
@@ -6015,7 +6021,7 @@ pub fn run() -> Result<()> {
         Some(flag) if flag == holding266::FLAG || flag == holding271_tail::FLAG => None,
         Some(flag) if flag.to_str().and_then(checkpoint227::by_flag).is_some() => None,
         Some(flag) if matches!(flag.to_str(), Some(overlap227::CHECK | overlap227::DISPATCH | overlap227::FINISH)) => None,
-        Some(flag) if flag == CENSUS_FLAG || flag == overlap229::DISPATCH || flag == overlap229::FINISH || flag == overlap231::FLAG || flag == overlap231::FOLLOWING_FLAG || flag == overlap231::THROUGH_FLAG || flag == overlap231::WINDOW_99841973_FLAG || flag == verification227::DISPATCH || retained_verification.is_some() || flag == verification227::PENDING => None,
+        Some(flag) if flag == CENSUS_FLAG || flag == overlap229::DISPATCH || flag == overlap229::FINISH || flag == overlap231::FLAG || flag == overlap231::FOLLOWING_FLAG || flag == overlap231::THROUGH_FLAG || flag == overlap231::WINDOW_99841973_FLAG || flag == overlap231::REPAIR_FLAG || flag == verification227::DISPATCH || retained_verification.is_some() || flag == verification227::PENDING => None,
         Some(flag)
             if matches!(
                 flag.to_str(),
@@ -6410,6 +6416,8 @@ pub fn run() -> Result<()> {
         Some(flag) if flag == overlap231::THROUGH_FLAG => overlap231::prepare(&mut native, overlap231::THROUGH_UNIT)
             .and_then(|scope| measure(&mut native, None, Some(Quote::Verify231(scope)))),
         Some(flag) if flag == overlap231::WINDOW_99841973_FLAG => overlap231::prepare(&mut native, overlap231::WINDOW_99841973_UNIT)
+            .and_then(|scope| measure(&mut native, None, Some(Quote::Verify231(scope)))),
+        Some(flag) if flag == overlap231::REPAIR_FLAG => overlap231::prepare(&mut native, overlap231::REPAIR_UNIT)
             .and_then(|scope| measure(&mut native, None, Some(Quote::Verify231(scope)))),
         Some(flag) if flag == "--full-replay-quote" => full_replay_quote()
             .and_then(|quote| measure(&mut native, None, Some(Quote::FullReplay(quote)))),

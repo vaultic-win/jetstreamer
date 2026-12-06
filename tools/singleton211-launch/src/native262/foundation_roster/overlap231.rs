@@ -13,11 +13,78 @@ pub(super) const THROUGH_FLAG: &str = "--verify231-99834333-overlap-quote";
 pub(super) const THROUGH_UNIT: &str = "foundation-231-99834333-private-overlap-v1.service";
 pub(super) const WINDOW_99841973_FLAG: &str = "--verify231-99841973-overlap-quote";
 pub(super) const WINDOW_99841973_UNIT: &str = "foundation-231-99841973-private-overlap-v1.service";
+pub(super) const REPAIR_FLAG: &str = "--verify231-99919374-repair-overlap-quote";
+pub(super) const REPAIR_UNIT: &str = "qa-foundation-231-99919374-repair-strict-overlap-v1.service";
+const REPAIR_STATE: &str = "/var/lib/jetstreamer/horizon231-99919374-retained-repair-runtime-v1/strict-overlap-run-v1";
+const REPAIR_SCOPE: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon231-99919374-repair-strict-overlap-preparation-v1/scope.json",
+    "443fcded703969ee1d25033ad8214cda356fdb9d394255451e5f72cccac6630c",
+);
+const REPAIR_CPUS: &str = "0-3";
+const REPAIR_EXCLUSIVE: &str = "0-3,64-67";
+const REPAIR_MEMORY: u64 = 16 << 30;
+const REPAIR_DISK: u64 = 128 << 20;
+const REPAIR_ROSTER_SCHEMA: &str = "foundation-epoch231-99919374-repair-overlap-roster-v1";
 const WINDOW_99841973_STATE: &str = "/var/lib/jetstreamer/horizon231-hourly-99841973-overlap-production-v1";
 const THROUGH_STATE: &str = "/var/lib/jetstreamer/horizon231-hourly-99834333-overlap-production-v1";
 const STATE: &str = "/var/lib/jetstreamer/horizon231-hourly-99819190-overlap-production-v1";
 const FOLLOWING_STATE: &str =
     "/var/lib/jetstreamer/horizon231-hourly-99826585-overlap-production-v1";
+
+pub(super) fn cpu_group(unit: &str) -> (&'static str, &'static str) {
+    if unit == REPAIR_UNIT { (REPAIR_CPUS, REPAIR_EXCLUSIVE) } else { (CPUS, EXCLUSIVE) }
+}
+
+pub(super) fn disk(unit: &str) -> u64 {
+    if unit == REPAIR_UNIT { REPAIR_DISK } else { DISK }
+}
+
+fn repair_scope() -> Result<Value> {
+    let reference = Bound::new(REPAIR_SCOPE.0, REPAIR_SCOPE.1);
+    let evidence = reference.sealed()?;
+    let terminal = binding(&evidence["terminal"])?;
+    let closed = terminal.sealed()?;
+    let registration = binding(&evidence["registration"])?;
+    let producer = registration.sealed()?;
+    let verification = binding(&evidence["verification"])?;
+    let verified = verification.sealed()?;
+    let predecessor = binding(&evidence["predecessor_verification"])?;
+    let previous = predecessor.sealed()?;
+    let image = binding(&evidence["collector"])?;
+    image.artifact()?;
+    let argv = vec![
+        image.path.display().to_string(), "compare-hourly231-99919374-repair-overlap".into(),
+        terminal.sha256.clone(), registration.sha256.clone(), verification.sha256.clone(),
+    ];
+    ensure!(
+        evidence["schema"] == "foundation-epoch231-99919374-repair-strict-overlap-scope-v1"
+            && evidence["unit"] == REPAIR_UNIT && evidence["cpus"] == REPAIR_CPUS
+            && evidence["memory_bytes"] == REPAIR_MEMORY && evidence["home_bytes"] == REPAIR_DISK
+            && evidence["publication_authorized"] == false && evidence["admitted"] == false
+            && evidence["expected_first"] == 99_873_491 && evidence["expected_last"] == 99_911_642
+            && evidence["expected_overlap_positions"] == 38_152 && evidence["argv"] == json!(argv)
+            && closed["guard_drained"] == true && closed["failure"].is_null()
+            && closed["invocation_id"] == producer["invocation_id"]
+            && closed["launch"] == json!(registration) && closed["publication_authorized"] == false
+            && verified["full_poh_verified"] == true && verified["terminal"] == json!(terminal)
+            && verified["producer_invocation"] == closed["invocation_id"]
+            && verified["archive"] == closed["private_output"]["archive"]
+            && verified["positions"] == 45_884 && verified["publication_authorized"] == false
+            && previous["verified"] == true && previous["positions"] == 38_152
+            && previous["terminal"] == evidence["predecessor_terminal"]
+            && previous["publication_authorized"] == false,
+        "epoch 231 repair overlap lacks its exact archive and verifier bindings"
+    );
+    Ok(json!({
+        "unit": REPAIR_UNIT, "binary": image, "terminal": terminal, "source_qualification": reference,
+        "verification": verification, "predecessor_verification": predecessor,
+        "roster_schema": REPAIR_ROSTER_SCHEMA, "argv": argv,
+        "cpus": REPAIR_CPUS, "exclusive_cpus": REPAIR_EXCLUSIVE,
+        "memory_bytes": REPAIR_MEMORY, "disk_bytes": REPAIR_DISK,
+        "first_slot": 99_873_491, "last_slot": 99_911_642, "positions": 38_152,
+        "publication_authorized": false,
+    }))
+}
 struct Producer {
     terminal: &'static str,
     producer: &'static str,
@@ -252,6 +319,9 @@ fn drained(n: &mut Native, route: &Producer) -> Result<Bound> {
 }
 
 pub(super) fn prepare(n: &mut Native, unit: &str) -> Result<Value> {
+    if unit == REPAIR_UNIT {
+        return repair_scope();
+    }
     let comparison = comparison(unit)?;
     let route = match unit {
         WINDOW_99841973_UNIT => &WINDOW_99841973,
@@ -450,6 +520,9 @@ mod tests {
 }
 
 pub(super) fn active(n: &mut Native, unit: &str) -> Result<AuxiliaryOwner> {
+    if unit == REPAIR_UNIT {
+        return active_repair(n);
+    }
     let comparison = comparison(unit)?;
     let owner = n.show_fields(unit, &format!("{OWNER_FIELDS},LimitFSIZE,PrivateNetwork"))?;
     let iid = text(&owner, "InvocationID")?;
@@ -528,4 +601,47 @@ pub(super) fn active(n: &mut Native, unit: &str) -> Result<AuxiliaryOwner> {
         memory,
         ticks,
     })
+}
+
+fn active_repair(n: &mut Native) -> Result<AuxiliaryOwner> {
+    let owner = n.show_fields(REPAIR_UNIT, &format!("{OWNER_FIELDS},LimitFSIZE,PrivateNetwork"))?;
+    let iid = text(&owner, "InvocationID")?;
+    let memory = live::finite_owner(&owner, REPAIR_UNIT, iid, REPAIR_MEMORY)?;
+    let root = Path::new(REPAIR_STATE);
+    let launch_path = root.join("launch.json");
+    trusted_parents(&launch_path)?;
+    let launch = Bound::new(&launch_path, hash(&launch_path)?);
+    let registration = launch.sealed()?;
+    let admission = binding(&registration["admission"])?;
+    ensure!(admission.path == root.join("admission.json"), "foreign epoch 231 repair overlap admission");
+    let admitted = admission.sealed()?;
+    let fit = binding(&admitted["roster"])?.sealed()?;
+    let scope = repair_scope()?;
+    let image = binding(&scope["binary"])?;
+    let argv = serde_json::from_value::<Vec<String>>(scope["argv"].clone())?
+        .into_iter().flat_map(|arg| arg.bytes().chain([0])).collect::<Vec<_>>();
+    let pid = text(&owner, "MainPID")?.parse()?;
+    let ticks = process_ticks(pid)?;
+    let process = PathBuf::from(format!("/proc/{pid}"));
+    ensure!(
+        registration["schema"] == "foundation-epoch231-99919374-repair-overlap-launch-v1"
+            && admitted["schema"] == "foundation-epoch231-99919374-repair-overlap-admission-v1"
+            && admitted["scope"] == scope && admitted["unit"] == REPAIR_UNIT
+            && registration["publication_authorized"] == false && admitted["publication_authorized"] == false
+            && fit["schema"] == REPAIR_ROSTER_SCHEMA && fit["epoch231_overlap_quote"] == scope
+            && fit["capacity"]["fits"] == true
+            && fit["capacity"]["candidate_total_memory_bytes"] == REPAIR_MEMORY
+            && fit["capacity"]["candidate_disk_bytes"] == REPAIR_DISK
+            && owner["AllowedCPUs"] == REPAIR_CPUS
+            && owner["LimitFSIZE"] == (8_u64 << 20).to_string() && owner["PrivateNetwork"] == "yes"
+            && registration["process_start_ticks"] == ticks
+            && ["Id", "InvocationID", "MainPID", "ControlGroup"]
+                .into_iter().all(|key| owner[key] == registration["owner"][key])
+            && fs::read_link(process.join("exe"))? == image.path
+            && metadata_identity(&fs::metadata(process.join("exe"))?) == identity(&image.path)?
+            && fs::read(process.join("cmdline"))? == argv
+            && process_ticks(pid)? == ticks,
+        "epoch 231 repair overlap process or booking changed"
+    );
+    Ok(AuxiliaryOwner { launch, owner, memory, ticks })
 }
