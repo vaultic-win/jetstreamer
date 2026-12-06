@@ -618,8 +618,8 @@ fn active_repair(n: &mut Native) -> Result<AuxiliaryOwner> {
     let fit = binding(&admitted["roster"])?.sealed()?;
     let scope = repair_scope()?;
     let image = binding(&scope["binary"])?;
-    let argv = serde_json::from_value::<Vec<String>>(scope["argv"].clone())?
-        .into_iter().flat_map(|arg| arg.bytes().chain([0])).collect::<Vec<_>>();
+    let argv: Vec<String> = serde_json::from_value(scope["argv"].clone())?;
+    let expected_cmdline = argv.iter().flat_map(|arg| arg.bytes().chain([0])).collect::<Vec<_>>();
     let pid = text(&owner, "MainPID")?.parse()?;
     let ticks = process_ticks(pid)?;
     let process = PathBuf::from(format!("/proc/{pid}"));
@@ -639,7 +639,7 @@ fn active_repair(n: &mut Native) -> Result<AuxiliaryOwner> {
                 .into_iter().all(|key| owner[key] == registration["owner"][key])
             && fs::read_link(process.join("exe"))? == image.path
             && metadata_identity(&fs::metadata(process.join("exe"))?) == identity(&image.path)?
-            && fs::read(process.join("cmdline"))? == argv
+            && fs::read(process.join("cmdline"))? == expected_cmdline
             && process_ticks(pid)? == ticks,
         "epoch 231 repair overlap process or booking changed"
     );
