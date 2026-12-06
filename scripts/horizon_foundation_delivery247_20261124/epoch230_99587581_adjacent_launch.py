@@ -38,11 +38,13 @@ def launch():
     assert release["launcher230"] == ref(Path(__file__)) and release["publication_authorized"] is False
     proof = bound(release["qualification"])
     assert proof["same_cutoff_equivalent"] and proof["admission_issued"] is False
-    for key in ("roster","fleet","collector","profile"):
+    for key in ("roster","fleet","collector"):
         assert proof[key] == release[key] == ref(release[key]["path"])
     profile_ref = ref(STATE / "profile.json")
     preflight = ref(STATE / "preflight.json")
     assert profile_ref == release["profile"] and profile_ref["sha256"] == PROFILE_SHA
+    assert proof["profile"] == ref(proof["profile"]["path"])
+    assert proof["profile"]["sha256"] == profile_ref["sha256"]
     assert preflight == release["preflight"]
     profile = bound(profile_ref)
     for key in ("node","worker","guard","runner","issuer","checkpoint_names"):
