@@ -225,6 +225,19 @@ pub(super) const RETAINED_99911642: Window = Window {
     ..RETAINED_99888826_RETRY
 };
 
+pub(super) const RETAINED_99919374: Window = Window {
+    state: "/var/lib/jetstreamer/horizon231-99919374-retained-runtime-v1",
+    unit: "horizon-qualify-checkpoint-continuation-231-99919374-retained-v1.service",
+    node: "/var/lib/jetstreamer/horizon231-99919374-retained-static-v1/jetstreamer-node",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99919374-retained-v1",
+    guard: "horizon-231-99919374-retained-protective-v1.service",
+    timer: "horizon-231-99919374-retained-protective-v1.timer",
+    last: 99_919_374,
+    terminal_hash: "HFS3m3gUnemLx1rXvExT5UEtR1SaRCDL7NfWH6MxbGZD",
+    terminal_blockhash: "295YRG44T4tGEz8HZwRBPJonrab2LwUsuzT6EoEZEAaV",
+    ..RETAINED_99888826_RETRY
+};
+
 const RETAINED_99888826_TERMINAL: &str =
     "5f1effe54a0c1a4e820099f6fb090de53a562e048ddbb6a62ee21e1b68c332e2";
 const RETAINED_99888826_VERIFICATION: &str =
@@ -239,6 +252,11 @@ const RETAINED_231_PRIOR_TERMINAL: &str =
     "99c73765e14ff17635547f52ce757ad247452969369d8b4fd8ee48266a3a3ddd";
 const RETAINED_231_PRIOR_VERIFICATION: &str =
     "6e0640caf38fe163fc49ff1a0a5c64d7ac901109cc3b0766c604c325857c28a2";
+
+const RETAINED_99911642_TERMINAL: &str =
+    "fb6a9742101f768c5649c66f2ce6c54e0c4b86d410b4186f13e249ca8cefe1e6";
+const RETAINED_99911642_VERIFICATION: &str =
+    "6b3df2028a96356614ad668b2ee0d8a9c4da1947d794dc3db62e987f6068e70f";
 
 const RETAINED_99904088_TERMINAL: &str =
     "4275b48d7352790f1012c91b7f93ac638012747fa6c6f30acb246d69e8e68f22";
@@ -266,7 +284,7 @@ fn bootstrap(window: &Window) -> (u64, &'static str) {
         unit if unit == ADJACENT_99873490.unit => {
             (ADJACENT_99865367.last, ADJACENT_99865367.terminal_hash)
         }
-        unit if [ADJACENT_99881173.unit, RETAINED_99888826.unit, RETAINED_99888826_RETRY.unit, RETAINED_99896114.unit, RETAINED_99904088.unit, RETAINED_99911642.unit].contains(&unit) => {
+        unit if [ADJACENT_99881173.unit, RETAINED_99888826.unit, RETAINED_99888826_RETRY.unit, RETAINED_99896114.unit, RETAINED_99904088.unit, RETAINED_99911642.unit, RETAINED_99919374.unit].contains(&unit) => {
             (ADJACENT_99873490.last, ADJACENT_99873490.terminal_hash)
         }
         unit if [ADJACENT_99849803.unit, ADJACENT_99849803_RETRY.unit].contains(&unit) => {
@@ -295,6 +313,10 @@ fn worker_sha(window: &Window) -> &'static str {
         }
         unit if unit == RETAINED_99911642.unit => {
             option_env!("JETSTREAMER_EPOCH231_99911642_WORKER_SHA256").unwrap_or("")
+        }
+
+        unit if unit == RETAINED_99919374.unit => {
+            option_env!("JETSTREAMER_EPOCH231_99919374_WORKER_SHA256").unwrap_or("")
         }
         unit if unit == RETAINED_99888826_RETRY.unit => {
             "27b653c724e5be6ba906d7a6e21cdde98549b2a2806aa961c2ea47448ee1a0d3"
@@ -395,7 +417,7 @@ fn output(window: &Window, launch: &Value) -> Result<Value> {
                 || manifest.bootstrap.last_blockhash == ADJACENT_99857650.terminal_blockhash)
             && (window.unit != ADJACENT_99873490.unit
                 || manifest.bootstrap.last_blockhash == ADJACENT_99865367.terminal_blockhash)
-            && (![ADJACENT_99881173.unit, RETAINED_99888826.unit, RETAINED_99888826_RETRY.unit, RETAINED_99896114.unit, RETAINED_99904088.unit, RETAINED_99911642.unit].contains(&window.unit)
+            && (![ADJACENT_99881173.unit, RETAINED_99888826.unit, RETAINED_99888826_RETRY.unit, RETAINED_99896114.unit, RETAINED_99904088.unit, RETAINED_99911642.unit, RETAINED_99919374.unit].contains(&window.unit)
                 || manifest.bootstrap.last_blockhash == ADJACENT_99873490.terminal_blockhash)
             && manifest.terminal.slot == window.last
             && manifest.terminal.slot_complete
@@ -485,14 +507,18 @@ fn output_with_intermediate(
     boot: &str,
 ) -> Result<Value> {
     let mut result = output(window, launch)?;
-    if [RETAINED_99904088.unit, RETAINED_99911642.unit].contains(&window.unit) {
+    if [RETAINED_99904088.unit, RETAINED_99911642.unit, RETAINED_99919374.unit].contains(&window.unit) {
         result["intermediate_checkpoints"] = json!([
             intermediate_event(window, launch, status, boot, &ADJACENT_99881173, RETAINED_231_PRIOR_TERMINAL)?,
             intermediate_event(window, launch, status, boot, &RETAINED_99888826_RETRY, RETAINED_99888826_TERMINAL)?,
             intermediate_event(window, launch, status, boot, &RETAINED_99896114, RETAINED_99896114_TERMINAL)?,
         ]);
-        if window.unit == RETAINED_99911642.unit {
+        if [RETAINED_99911642.unit, RETAINED_99919374.unit].contains(&window.unit) {
             let checkpoint = intermediate_event(window, launch, status, boot, &RETAINED_99904088, RETAINED_99904088_TERMINAL)?;
+            result["intermediate_checkpoints"].as_array_mut().context("epoch 231 intermediate checkpoints")?.push(checkpoint);
+        }
+        if window.unit == RETAINED_99919374.unit {
+            let checkpoint = intermediate_event(window, launch, status, boot, &RETAINED_99911642, RETAINED_99911642_TERMINAL)?;
             result["intermediate_checkpoints"].as_array_mut().context("epoch 231 intermediate checkpoints")?.push(checkpoint);
         }
     } else if window.unit == RETAINED_99896114.unit {
@@ -564,7 +590,7 @@ fn capture_overlap(
     let manifest: HistoricalSegmentManifest = serde_json::from_slice(&manifest_bytes)?;
     let archive_path = Path::new(string(&private["archive"], "path")?);
     let (archive, identity) = open_source(archive_path)?;
-    let (first, anchor) = if [ADJACENT_99881173.unit, RETAINED_99888826.unit, RETAINED_99888826_RETRY.unit, RETAINED_99896114.unit, RETAINED_99904088.unit, RETAINED_99911642.unit].contains(&window.unit) {
+    let (first, anchor) = if [ADJACENT_99881173.unit, RETAINED_99888826.unit, RETAINED_99888826_RETRY.unit, RETAINED_99896114.unit, RETAINED_99904088.unit, RETAINED_99911642.unit, RETAINED_99919374.unit].contains(&window.unit) {
         (ADJACENT_99873490.last + 1, ADJACENT_99873490.terminal_blockhash)
     } else {
         (FIRST, BOOTSTRAP_BLOCKHASH)
@@ -776,6 +802,10 @@ pub(super) fn compare_retained_window_overlap(
 ) -> Result<Value> {
     require_root()?;
     let (through, prior_terminal_sha, prior_verification_sha, schema) = match window.unit {
+        unit if unit == RETAINED_99919374.unit => (
+            &RETAINED_99911642, RETAINED_99911642_TERMINAL, RETAINED_99911642_VERIFICATION,
+            "foundation-epoch231-99919374-private-overlap-v1",
+        ),
         unit if unit == RETAINED_99911642.unit => (
             &RETAINED_99904088, RETAINED_99904088_TERMINAL, RETAINED_99904088_VERIFICATION,
             "foundation-epoch231-99911642-private-overlap-v1",

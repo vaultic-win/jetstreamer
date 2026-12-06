@@ -613,6 +613,26 @@ pub(super) const RETAINED_99911642_231: Focused = Focused {
     ..RETAINED_99888826_RETRY_231
 };
 pub(super) const RETAINED_99911642_231_FLAG: &str = "--retained231-99911642-quote";
+
+pub(super) const RETAINED_99919374_231: Focused = Focused {
+    unit: "horizon-qualify-checkpoint-continuation-231-99919374-retained-v1.service",
+    guard: "horizon-231-99919374-retained-protective-v1",
+    cpus: "0-5",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99919374-retained-v1",
+    state: "/var/lib/jetstreamer/horizon231-99919374-retained-runtime-v1",
+    last: 99_919_374,
+    scratch_cap: 20 << 30,
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH231_99919374_PREFLIGHT_SHA256") {
+        Some(sha) => sha,
+        None => "",
+    },
+    profile_sha: match option_env!("JETSTREAMER_EPOCH231_99919374_PROFILE_SHA256") {
+        Some(sha) => sha,
+        None => "",
+    },
+    ..RETAINED_99888826_RETRY_231
+};
+pub(super) const RETAINED_99919374_231_FLAG: &str = "--retained231-99919374-quote";
 pub(super) const RETAINED_99896114_231_CPUS: &str = "0-5,7,9";
 pub(super) const RETAINED_99896114_231_EXCLUSIVE: &str = "0-5,7,9,64-69,71,73";
 
@@ -1868,6 +1888,7 @@ pub(super) const SCOPES: &[&Focused] = &[
     &RETAINED_99896114_231,
     &RETAINED_99904088_231,
     &RETAINED_99911642_231,
+    &RETAINED_99919374_231,
     &GAP_230,
     &HOURLY_230,
     &SECOND_HOURLY_230,
@@ -3016,6 +3037,11 @@ mod tests {
         assert_eq!(successor.cpus, scope.cpus);
         assert_eq!(successor.producer_memory + successor.control_memory(), 146 << 30);
         assert_eq!(successor.scratch_cap + successor.receipt_disk, (16 << 30) + (256 << 20));
+        let next = by_unit(RETAINED_99919374_231.unit).unwrap();
+        assert!(next.is_hourly_231() && next.is_adjacent_231());
+        assert_eq!((next.first, next.last), (99_873_491, 99_919_374));
+        assert_eq!(next.cpus, scope.cpus);
+        assert_eq!(next.scratch_cap + next.receipt_disk, (20 << 30) + (256 << 20));
     }
 
     #[test]
@@ -4125,6 +4151,58 @@ fn verify_epoch231_retained_99911642(receipt: &Value, layout: &Value, namespace:
         && comparison["publication_authorized"] == false)
 }
 
+fn retained_231_projection_node(profile: &Value, node: &Bound) -> Result<Bound> {
+    let qualifier = binding(&profile["canonical_static_projection"])?;
+    ensure!(
+        qualifier.sha256 == "0725ebff8f822dd5a01a39ccbd487c47f17b7fffb5058389e582376ea52c2a94",
+        "unqualified retained epoch 231 static projection"
+    );
+    let projection = qualifier.sealed()?;
+    let entries = projection["mount"]["members"].as_array().context("static projection members")?;
+    let member = entries.iter().find(|entry| entry["canonical"] == json!(node))
+        .context("retained epoch 231 node projection")?;
+    let deployed = binding(&member["deployed"])?;
+    ensure!(deployed.sha256 == node.sha256, "retained epoch 231 deployed node differs");
+    deployed.artifact()?;
+    Ok(deployed)
+}
+
+fn verify_epoch231_retained_99919374(receipt: &Value, layout: &Value, namespace: &Value) -> Result<bool> {
+    let source = binding(&layout["inputs"]["hourly_source"])?;
+    let window = source.sealed()?;
+    let terminal = binding(&window["prior_terminal"])?;
+    let proof = binding(&window["prior_verification"])?;
+    let overlap = binding(&window["strict_overlap"])?;
+    let previous = terminal.sealed()?;
+    let verified = proof.sealed()?;
+    let comparison = overlap.sealed()?;
+    let worker = binding(&receipt["worker_acceptance"])?.sealed()?;
+    Ok(source.sha256 == "d2b3a11e50fdbc456669b94a2fa1ad253159de2a83d2fbdc591ec95c2581bebd"
+        && window["schema"] == "foundation-epoch231-99919374-retained-source-v1"
+        && window["first_slot"] == 99_873_491
+        && window["terminal_slot"] == 99_919_374
+        && window["expected_blocks"] == 42_500
+        && window["publication_authorized"] == false
+        && namespace["sealed_input_sha256"] == receipt["namespace_input"]["sha256"]
+        && worker["feature"] == "epoch231-checkpoint-99919374"
+        && worker["worker"] == layout["inputs"]["worker"]
+        && worker["last_slot"] == 99_919_374
+        && worker["cgroup_drained"] == true
+        && worker["publication_authorized"] == false
+        && previous["guard_drained"] == true
+        && previous["failure"].is_null()
+        && previous["private_output"]["terminal_checkpoint"] == window["intermediate_checkpoints"][4]
+        && verified["terminal"] == json!(terminal)
+        && verified["archive"] == previous["private_output"]["archive"]
+        && verified["positions"] == 38_152
+        && verified["blocks"] == 35_200
+        && verified["verified"] == true
+        && verified["publication_authorized"] == false
+        && comparison["strict_overlap_accepted"] == true
+        && comparison["successor"] == json!(terminal)
+        && comparison["publication_authorized"] == false)
+}
+
 fn verify_epoch231_retained_intermediate(receipt: &Value, layout: &Value) -> Result<bool> {
     let previous = binding(&receipt["intermediate_terminal"])?;
     let verified = binding(&receipt["intermediate_verification"])?;
@@ -4200,7 +4278,7 @@ impl Focused {
     }
 
     fn is_adjacent_231(&self) -> bool {
-        [ADJACENT_99849803_231.unit, ADJACENT_RETRY_231.unit, ADJACENT_99857650_231.unit, ADJACENT_99865367_231.unit, ADJACENT_99873490_231.unit, ADJACENT_99881173_231.unit, RETAINED_99888826_231.unit, RETAINED_99888826_RETRY_231.unit, RETAINED_99896114_231.unit, RETAINED_99904088_231.unit, RETAINED_99911642_231.unit]
+        [ADJACENT_99849803_231.unit, ADJACENT_RETRY_231.unit, ADJACENT_99857650_231.unit, ADJACENT_99865367_231.unit, ADJACENT_99873490_231.unit, ADJACENT_99881173_231.unit, RETAINED_99888826_231.unit, RETAINED_99888826_RETRY_231.unit, RETAINED_99896114_231.unit, RETAINED_99904088_231.unit, RETAINED_99911642_231.unit, RETAINED_99919374_231.unit]
             .contains(&self.unit)
     }
 
@@ -5317,11 +5395,11 @@ impl Focused {
                 let parent = binding(&assets["parent_acceptance"])?.sealed()?;
                 let verification = binding(&receipt["predecessor_verification"])?;
                 let completed = verification.sealed()?;
-                let history_verified = if [ADJACENT_99857650_231.unit, ADJACENT_99865367_231.unit, ADJACENT_99873490_231.unit, ADJACENT_99881173_231.unit, RETAINED_99888826_231.unit, RETAINED_99888826_RETRY_231.unit, RETAINED_99896114_231.unit, RETAINED_99904088_231.unit, RETAINED_99911642_231.unit]
+                let history_verified = if [ADJACENT_99857650_231.unit, ADJACENT_99865367_231.unit, ADJACENT_99873490_231.unit, ADJACENT_99881173_231.unit, RETAINED_99888826_231.unit, RETAINED_99888826_RETRY_231.unit, RETAINED_99896114_231.unit, RETAINED_99904088_231.unit, RETAINED_99911642_231.unit, RETAINED_99919374_231.unit]
                     .contains(&self.unit)
                 {
                     let (expected_proof, expected_positions, expected_blocks) =
-                        if [ADJACENT_99881173_231.unit, RETAINED_99888826_231.unit, RETAINED_99888826_RETRY_231.unit, RETAINED_99896114_231.unit, RETAINED_99904088_231.unit, RETAINED_99911642_231.unit].contains(&self.unit) {
+                        if [ADJACENT_99881173_231.unit, RETAINED_99888826_231.unit, RETAINED_99888826_RETRY_231.unit, RETAINED_99896114_231.unit, RETAINED_99904088_231.unit, RETAINED_99911642_231.unit, RETAINED_99919374_231.unit].contains(&self.unit) {
                             ("5afb2491d3240fd27594e16db5d50873044255ce5a42a6fa53c04d5ae97a0174", 8_123, 7_700)
                         } else if self.unit == ADJACENT_99873490_231.unit {
                             ("e882318a343480abf4519a6221565887d1536e4b3d37850dfc41c6dda7167781", 7_717, 7_200)
@@ -5355,7 +5433,10 @@ impl Focused {
                 history_verified
                     && completed["publication_authorized"] == false
                     && profile["predecessor_verification"] == receipt["predecessor_verification"]
-                    && if self.unit == RETAINED_99911642_231.unit {
+                    && if self.unit == RETAINED_99919374_231.unit {
+                        parent["input_preparation"] == layout["inputs"]["hourly_source"]
+                            && verify_epoch231_retained_99919374(&receipt, &layout, &namespace)?
+                    } else if self.unit == RETAINED_99911642_231.unit {
                         parent["input_preparation"] == layout["inputs"]["hourly_source"]
                             && verify_epoch231_retained_99911642(&receipt, &layout, &namespace)?
                     } else if self.unit == RETAINED_99904088_231.unit {
@@ -5831,7 +5912,19 @@ impl Focused {
         let pid = text(&owner, "MainPID")?.parse::<u64>()?;
         let ticks = process_ticks(pid)?;
         let running = fs::metadata(format!("/proc/{pid}/exe"))?;
-        let sealed = fs::metadata(&node.path)?;
+        let sealed = if self.unit == RETAINED_99919374_231.unit {
+            let deployed = retained_231_projection_node(&profile, &node)?;
+            let visible = PathBuf::from(format!("/proc/{pid}/root")).join(node.path.strip_prefix("/")?);
+            let inode = fs::metadata(&deployed.path)?;
+            let mapped = fs::metadata(visible)?;
+            ensure!(
+                (mapped.dev(), mapped.ino()) == (inode.dev(), inode.ino()),
+                "retained epoch 231 node is missing its qualified namespace projection"
+            );
+            inode
+        } else {
+            fs::metadata(&node.path)?
+        };
         if let Some(bytes) = profile["node"]["bytes"].as_u64() {
             ensure!(sealed.len() == bytes, "focused replay node size changed");
         }

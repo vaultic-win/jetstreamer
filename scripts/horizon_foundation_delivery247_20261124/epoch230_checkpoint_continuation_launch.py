@@ -146,7 +146,7 @@ def start(cap, kit, producer, guard, template, inputs, fit, remote_inventory, de
 
 def activate_guarded(kit, epoch, state, tokens, producer_unit, guard_unit, guard, template, launch,
                      props, prestart, argv, *, on_held=None, before_release=None, guard_cpuset=None,
-                     active_sample=None, active_timeout=105):
+                     active_sample=None, active_timeout=105, node_identity_path=None):
     ops, runner, startup = kit.ops, kit.replay, kit.startup
     receipts = state / 'guard-receipts'
     timer_unit = guard_unit.replace('.service', '.timer')
@@ -214,7 +214,7 @@ def activate_guarded(kit, epoch, state, tokens, producer_unit, guard_unit, guard
             return None
         pid = int(row['MainPID'])
         assert row['InvocationID'] == iid and row['NRestarts'] == '0' and pid > 0
-        assert (Path('/proc') / str(pid) / 'exe').samefile(argv[0])
+        assert (Path('/proc') / str(pid) / 'exe').samefile(node_identity_path or argv[0])
         for path in receipts.glob('sample-*.json'):
             reference, sample = guard_sample(ops, path)
             assert sample['producer_invocation_id'] == iid and sample['plan_sha256'] == plan['sha256']

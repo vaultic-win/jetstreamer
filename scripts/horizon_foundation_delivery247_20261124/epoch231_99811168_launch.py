@@ -265,7 +265,8 @@ RETAINED_RETRY_FLAG = "--retained231-99888826-retry-quote"
 RETAINED_EXTENSION_FLAG = "--retained231-99896114-quote"
 RETAINED_NEXT_FLAG = "--retained231-99904088-quote"
 RETAINED_99911642_FLAG = "--retained231-99911642-quote"
-RETAINED_EXTENSIONS = (RETAINED_EXTENSION_FLAG, RETAINED_NEXT_FLAG, RETAINED_99911642_FLAG)
+RETAINED_99919374_FLAG = "--retained231-99919374-quote"
+RETAINED_EXTENSIONS = (RETAINED_EXTENSION_FLAG, RETAINED_NEXT_FLAG, RETAINED_99911642_FLAG, RETAINED_99919374_FLAG)
 RETAINED_FLAGS = (RETAINED_FLAG, RETAINED_RETRY_FLAG, *RETAINED_EXTENSIONS)
 
 
@@ -300,6 +301,16 @@ def retained_99911642_route(adapter, release):
         scope=replace(previous_layout.scope, cap=16 << 30),
         flag=RETAINED_99911642_FLAG,
         terminal_command="monitor-retained231-99911642-terminal",
+    )
+
+
+def retained_99919374_route(adapter, release):
+    previous_layout = retained_extension_route(adapter, release, next_window=True)
+    return replace(
+        previous_layout,
+        scope=replace(previous_layout.scope, cap=20 << 30),
+        flag=RETAINED_99919374_FLAG,
+        terminal_command="monitor-retained231-99919374-terminal",
     )
 
 
@@ -340,6 +351,9 @@ def adjacent_prestart(route):
     if route.flag == RETAINED_99911642_FLAG:
         import epoch231_99911642_cadence
         return epoch231_99911642_cadence.checked_release()["prestart"]
+    if route.flag == RETAINED_99919374_FLAG:
+        import epoch231_99919374_cadence
+        return epoch231_99919374_cadence.checked_release()["prestart"]
     if route.flag == RETAINED_NEXT_FLAG:
         import epoch231_99904088_cadence
         return epoch231_99904088_cadence.checked_release()["prestart"]
@@ -416,6 +430,7 @@ def adjacent_inputs(ops, profile, preflight, route):
             "horizon-qualify-checkpoint-continuation-231-99896114-retained-v1.service": (8_123, 7_700),
             "horizon-qualify-checkpoint-continuation-231-99904088-retained-v1.service": (8_123, 7_700),
             "horizon-qualify-checkpoint-continuation-231-99911642-retained-v1.service": (8_123, 7_700),
+            "horizon-qualify-checkpoint-continuation-231-99919374-retained-v1.service": (8_123, 7_700),
         }.get(route.scope.unit, (7_830, 7_300))
         assert verification["positions"] == positions and verification["blocks"] == blocks
         assert verification["epoch"] == 231 and verification["verified"] is True
@@ -588,6 +603,29 @@ def launch(kit, quote, remote, route=FIRST):
     bindings.append(projection_mount)
     if route.adjacent:
         bindings.extend(adjacent_bindings)
+    node_identity = None
+    projected_members = ()
+    if route.flag == RETAINED_99919374_FLAG:
+        projection = ops.bound(profile["canonical_static_projection"])
+        assert profile["canonical_static_projection"] == adjacent_layout["canonical_static_projection"]
+        assert projection["layout"] == preflight["namespace_input"]
+        mount = projection["mount"]
+        assert Path(mount["target"]) == Path(node).parent
+        assert mount["source"] == str(BASE / "horizon231-99919374-production-view-v1")
+        projected_members = mount["members"]
+        assert {Path(row["canonical"]["path"]).name for row in projected_members} == {
+            "epoch-hashes.txt", "retained-source.json", "jetstreamer-node", "jetstreamer-historical-worker-v1-6-20",
+        }
+        for row in projected_members:
+            canonical, deployed = row["canonical"], row["deployed"]
+            assert Path(canonical["path"]).parent == Path(mount["target"])
+            assert Path(deployed["path"]) == Path(mount["source"]) / Path(canonical["path"]).name
+            assert canonical["sha256"] == deployed["sha256"]
+            assert ops.ref(canonical["path"]) == canonical and ops.ref(deployed["path"]) == deployed
+            if canonical == profile["node"]:
+                node_identity = ops.checked_image(deployed)
+        assert node_identity is not None
+        bindings.append(f'{mount["source"]}:{mount["target"]}')
     properties = {
         "Type": "exec", "User": "ubuntu", "Group": "ubuntu", "UMask": "0077",
         "Restart": "no", "KillMode": "control-group", "Delegate": "no", "TimeoutStartSec": "180",
@@ -622,6 +660,12 @@ def launch(kit, quote, remote, route=FIRST):
         }
         names = Path("/proc") / held["ControlPID"]
         namespace = names / "root"
+        for row in projected_members:
+            projected = namespace / Path(row["canonical"]["path"]).relative_to("/")
+            assert projected.samefile(row["deployed"]["path"])
+            assert os.statvfs(projected).f_flag & os.ST_RDONLY
+            with projected.open("rb") as stream:
+                assert file_digest(stream, "sha256").hexdigest() == row["deployed"]["sha256"]
         for row in profile["readonly_bindings"]:
             target = namespace / Path(row["target"]).relative_to("/")
             identity = target.stat()
@@ -668,7 +712,7 @@ def launch(kit, quote, remote, route=FIRST):
         owner, plan, token, guard_sample = activate_guarded(
             kit, 231, state, tokens, unit, guard, profile["guard"], template, admission, args,
             f"ExecStartPre=/usr/bin/bash {hook} 60 {tokens}", argv, on_held=on_held,
-            before_release=confirm, guard_cpuset=str(profile["guard_cpu"]))
+            before_release=confirm, guard_cpuset=str(profile["guard_cpu"]), node_identity_path=node_identity)
         registration = ops.funds.put(state / "cadence-registration.json", {
             "schema": "jetstreamer-historical-performance-launch-receipt-v1",
             "kind": scope.kind, "epoch": 231, "unit": unit, "run_root": str(root), "invocation_id": owner["invocation_id"],
@@ -746,6 +790,10 @@ if __name__ == "__main__":
         import epoch231_99911642_cadence as retained
         installed = retained.checked_release()
         routes[sys.argv[1]] = retained_99911642_route(retained, installed)
+    elif sys.argv[1] == "--run-retained-99919374":
+        import epoch231_99919374_cadence as retained
+        installed = retained.checked_release()
+        routes[sys.argv[1]] = retained_99919374_route(retained, installed)
     elif sys.argv[1] == "--run-retained-99904088":
         import epoch231_99904088_cadence as next_retained
         installed = next_retained.checked_release()
@@ -769,7 +817,11 @@ if __name__ == "__main__":
         assert_hourly_drained(kit.ops, ADJACENT_99873490)
         assert_hourly_drained(kit.ops, ADJACENT_99881173)
         if route.flag in RETAINED_EXTENSIONS:
-            if route.flag == RETAINED_99911642_FLAG:
+            if route.flag == RETAINED_99919374_FLAG:
+                import epoch231_99911642_cadence as predecessor
+                assert_hourly_drained(kit.ops, retained_99911642_route(predecessor, predecessor.checked_release()))
+                prior_slot = 99_911_642
+            elif route.flag == RETAINED_99911642_FLAG:
                 import epoch231_99904088_cadence as predecessor
                 assert_hourly_drained(
                     kit.ops, retained_extension_route(predecessor, predecessor.checked_release(), next_window=True),

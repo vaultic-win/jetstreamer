@@ -1176,7 +1176,10 @@ def current_fit(kit, roster, root, scope, *, held=False):
     retained_231 = scope.unit == "horizon-qualify-checkpoint-continuation-231-99888826-retained-v1.service"
     retained_231_retry = scope.unit == "horizon-qualify-checkpoint-continuation-231-99888826-retained-retry-v2.service"
     retained_231_next = scope.unit == "horizon-qualify-checkpoint-continuation-231-99904088-retained-v1.service"
-    retained_231_latest = scope.unit == "horizon-qualify-checkpoint-continuation-231-99911642-retained-v1.service"
+    retained_231_latest = scope.unit in (
+        "horizon-qualify-checkpoint-continuation-231-99911642-retained-v1.service",
+        "horizon-qualify-checkpoint-continuation-231-99919374-retained-v1.service",
+    )
     retained_231_extension = retained_231_next or retained_231_latest or (
         scope.unit == "horizon-qualify-checkpoint-continuation-231-99896114-retained-v1.service"
     )
