@@ -2924,9 +2924,18 @@ fn measure(
         .contains(restore266::UNIT)
         .then(|| restore266::active(n))
         .transpose()?;
+    let archive_restore_266_unit = if before.contains(restore266::ARCHIVE_RANGED_UNIT) {
+        ensure!(
+            !before.contains(restore266::ARCHIVE_UNIT),
+            "epoch 266 archive restore generations overlap"
+        );
+        restore266::ARCHIVE_RANGED_UNIT
+    } else {
+        restore266::ARCHIVE_UNIT
+    };
     let active_archive_restore_266 = before
-        .contains(restore266::ARCHIVE_UNIT)
-        .then(|| restore266::active_archive(n))
+        .contains(archive_restore_266_unit)
+        .then(|| restore266::active_archive(n, archive_restore_266_unit))
         .transpose()?;
     let active_capture_266 = before
         .contains(capture266::UNIT)
@@ -2984,7 +2993,7 @@ fn measure(
         (overlap229::UNIT, active_overlap_229.as_ref()),
         (overlap_231_unit, active_overlap_231.as_ref()),
         (restore266::UNIT, active_restore_266.as_ref()),
-        (restore266::ARCHIVE_UNIT, active_archive_restore_266.as_ref()),
+        (archive_restore_266_unit, active_archive_restore_266.as_ref()),
         (capture266::UNIT, active_capture_266.as_ref()),
         (overlap_266_unit, active_overlap_266.as_ref()),
     ];

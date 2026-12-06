@@ -10,6 +10,8 @@ const BINARY_SHA: &str = "4d14c33f1a5e9ba373a2e474bbe1926812140f7ec8586da68a67ad
 const STATE: &str = "/var/lib/jetstreamer/horizon266-hourly-checkpoint-runtime-v1";
 
 pub(super) const ARCHIVE_UNIT: &str = "foundation-266-115063169-archive-restore-booked-v1.service";
+pub(super) const ARCHIVE_RANGED_UNIT: &str =
+    "foundation-266-115063169-archive-restore-ranged-v2.service";
 pub(super) const ARCHIVE_CPUS: &str = "30-31";
 pub(super) const ARCHIVE_EXCLUSIVE: &str = "30-31,94-95";
 pub(super) const ARCHIVE_DISK: u64 = 34_576_650_598 + (64 << 20);
@@ -17,15 +19,24 @@ const ARCHIVE_MEMORY: u64 = 4 << 30;
 const ARCHIVE_STATE: &str = "/var/lib/jetstreamer/horizon266-115063169-archive-restore-booked-v1";
 const ARCHIVE_COMMAND: &str = "holding-foundation-266-115063169-restore-booked";
 
-pub(super) fn active_archive(n: &mut Native) -> Result<AuxiliaryOwner> {
-    let root = Path::new(ARCHIVE_STATE);
+pub(super) fn active_archive(n: &mut Native, unit: &str) -> Result<AuxiliaryOwner> {
+    let (state, command, max_memory) = match unit {
+        ARCHIVE_UNIT => (ARCHIVE_STATE, ARCHIVE_COMMAND, ARCHIVE_MEMORY),
+        ARCHIVE_RANGED_UNIT => (
+            "/var/lib/jetstreamer/horizon266-115063169-archive-restore-ranged-v2",
+            "holding-foundation-266-115063169-restore-ranged",
+            6 << 30,
+        ),
+        _ => bail!("foreign epoch 266 archive restore unit"),
+    };
+    let root = Path::new(state);
     let path = root.join("launch.json");
     trusted_parents(&path)?;
     let launch = Bound::new(&path, hash(&path)?);
     let record = launch.sealed()?;
-    let owner = n.show_fields(ARCHIVE_UNIT, OWNER_FIELDS)?;
+    let owner = n.show_fields(unit, OWNER_FIELDS)?;
     let invocation = text(&owner, "InvocationID")?;
-    let memory = live::finite_owner(&owner, ARCHIVE_UNIT, invocation, ARCHIVE_MEMORY)?;
+    let memory = live::finite_owner(&owner, unit, invocation, max_memory)?;
     let admission = binding(&record["admission"])?;
     let plan = binding(&record["plan"])?;
     ensure!(admission.path == root.join("admission.json") && plan.path == root.join("plan.json"),
@@ -35,14 +46,14 @@ pub(super) fn active_archive(n: &mut Native) -> Result<AuxiliaryOwner> {
     let route = plan.sealed()?;
     ensure!(
         record["schema"] == "foundation-epoch266-booked-restore-launch-v1"
-            && record["unit"] == ARCHIVE_UNIT
+            && record["unit"] == unit
             && ["ActiveState", "InvocationID", "MainPID", "ControlGroup", "AllowedCPUs", "MemoryMax", "MemorySwapMax"]
                 .into_iter().all(|key| record["owner"][key] == owner[key])
             && owner["AllowedCPUs"] == ARCHIVE_CPUS
             && terms["schema"] == "foundation-epoch266-booked-restore-admission-v1"
-            && terms["unit"] == ARCHIVE_UNIT
+            && terms["unit"] == unit
             && terms["plan"] == json!(plan)
-            && terms["memory_bytes"] == ARCHIVE_MEMORY
+            && terms["memory_bytes"] == max_memory
             && terms["disk_bytes"] == ARCHIVE_DISK
             && terms["publication_authorized"] == false
             && route["schema"] == "foundation-epoch266-115063169-encrypted-restore-plan-v1"
@@ -55,7 +66,7 @@ pub(super) fn active_archive(n: &mut Native) -> Result<AuxiliaryOwner> {
     let ticks = process_ticks(pid)?;
     let proc = PathBuf::from(format!("/proc/{pid}"));
     let argv = [
-        binary.path.as_os_str(), std::ffi::OsStr::new(ARCHIVE_COMMAND),
+        binary.path.as_os_str(), std::ffi::OsStr::new(command),
         plan.path.as_os_str(), std::ffi::OsStr::new("--spec-sha256"),
         std::ffi::OsStr::new(&plan.sha256), std::ffi::OsStr::new("--self-sha256"),
         std::ffi::OsStr::new(&binary.sha256),

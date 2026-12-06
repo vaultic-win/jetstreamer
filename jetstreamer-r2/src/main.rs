@@ -2892,27 +2892,54 @@ struct RemoteReadSpec<'a> {
     concurrency: usize,
 }
 
-async fn retry_remote_range(
-    range: &str,
-    failures: &mut usize,
-    error: impl std::fmt::Debug,
-) -> Result<()> {
-    *failures += 1;
-    ensure!(
-        *failures <= MAX_REMOTE_READ_ATTEMPTS,
-        "remote range {range} failed after {MAX_REMOTE_READ_ATTEMPTS} retries: {error:?}"
-    );
-    eprintln!(
-        "warning: remote range {range} retry {failures}/{MAX_REMOTE_READ_ATTEMPTS}: {error:?}"
-    );
-    let delay = (1u64 << failures.saturating_sub(1).min(5)).min(30);
-    tokio::time::sleep(Duration::from_secs(delay)).await;
-    Ok(())
+#[derive(Clone, Copy)]
+struct RemoteRangeRetry {
+    idle_timeout: Option<Duration>,
+    max_retries: usize,
+}
+
+impl Default for RemoteRangeRetry {
+    fn default() -> Self {
+        Self {
+            idle_timeout: None,
+            max_retries: MAX_REMOTE_READ_ATTEMPTS,
+        }
+    }
+}
+
+impl RemoteRangeRetry {
+    fn idle_deadline(self) -> Option<tokio::time::Instant> {
+        self.idle_timeout.map(|idle| tokio::time::Instant::now() + idle)
+    }
+
+    async fn retry(self, range: &str, failures: &mut usize, error: &anyhow::Error) -> Result<()> {
+        *failures += 1;
+        let max_retries = self.max_retries;
+        ensure!(
+            *failures <= max_retries,
+            "remote range {range} failed after {max_retries} retries: {error:?}"
+        );
+        eprintln!("warning: remote range {range} retry {failures}/{max_retries}: {error:?}");
+        let delay = (1u64 << failures.saturating_sub(1).min(5)).min(30);
+        tokio::time::sleep(Duration::from_secs(delay)).await;
+        Ok(())
+    }
+}
+
+async fn range_progress<T>(
+    deadline: Option<tokio::time::Instant>,
+    next: impl std::future::Future<Output = T>,
+) -> Result<T, tokio::time::error::Elapsed> {
+    match deadline {
+        Some(deadline) => tokio::time::timeout_at(deadline, next).await,
+        None => Ok(next.await),
+    }
 }
 
 async fn read_remote_range(
     client: &Client,
     spec: RemoteReadSpec<'_>,
+    retry: RemoteRangeRetry,
     start: u64,
     end: u64,
 ) -> Result<Vec<u8>> {
@@ -2928,18 +2955,22 @@ async fn read_remote_range(
         let next = start + u64::try_from(response_offset)?;
         let range = format!("bytes={next}-{}", end - 1);
         let expected_content_range = format!("bytes {next}-{}/{}", end - 1, spec.expected_length);
-        let mut response = match client
+        let request = client
             .get_object()
             .bucket(spec.bucket)
             .key(spec.key)
             .if_match(format!("\"{}\"", spec.etag))
             .range(&range)
-            .send()
-            .await
-        {
-            Ok(response) => response,
+            .send();
+        let mut response = match range_progress(retry.idle_deadline(), request).await {
+            Ok(Ok(response)) => response,
+            Ok(Err(error)) => {
+                retry.retry(&range, &mut failures, &error.into()).await?;
+                continue;
+            }
             Err(error) => {
-                retry_remote_range(&range, &mut failures, error).await?;
+                retry.retry(&range, &mut failures, &anyhow::Error::new(error)
+                    .context("timed out waiting for range headers")).await?;
                 continue;
             }
         };
@@ -2958,17 +2989,22 @@ async fn read_remote_range(
             response.e_tag().map(normalize_etag) == Some(spec.etag),
             "remote range {range} ETag mismatch"
         );
+        let mut deadline = retry.idle_deadline();
         let error = loop {
-            match response.body.next().await {
-                Some(Ok(chunk)) => {
+            match range_progress(deadline, response.body.next()).await {
+                Ok(Some(Ok(chunk))) => {
                     ensure!(
                         chunk.len() <= range_length - bytes.len(),
                         "remote range {range} body exceeds the pinned length"
                     );
-                    bytes.extend_from_slice(&chunk);
+                    if !chunk.is_empty() {
+                        bytes.extend_from_slice(&chunk);
+                        deadline = retry.idle_deadline();
+                    }
                 }
-                Some(Err(error)) => break error,
-                None => {
+                Ok(Some(Err(error))) => break error.into(),
+                Err(error) => break anyhow::Error::new(error).context("timed out waiting for range body"),
+                Ok(None) => {
                     ensure!(
                         bytes.len() == range_length,
                         "remote range {range} body length mismatch"
@@ -2982,13 +3018,22 @@ async fn read_remote_range(
         if bytes.len() == range_length {
             bytes.truncate(response_offset);
         }
-        retry_remote_range(&range, &mut failures, error).await?;
+        retry.retry(&range, &mut failures, &error).await?;
     }
 }
 
 async fn read_remote_sha256_resumable<W: Write>(
     client: &Client,
     spec: RemoteReadSpec<'_>,
+    writer: &mut W,
+) -> Result<()> {
+    read_remote_sha256_with_retry(client, spec, RemoteRangeRetry::default(), writer).await
+}
+
+async fn read_remote_sha256_with_retry<W: Write>(
+    client: &Client,
+    spec: RemoteReadSpec<'_>,
+    retry: RemoteRangeRetry,
     writer: &mut W,
 ) -> Result<()> {
     use futures_util::{StreamExt as _, stream};
@@ -3015,7 +3060,7 @@ async fn read_remote_sha256_resumable<W: Write>(
     // canonical byte stream.
     let downloads = stream::iter(remote_read_ranges(spec.expected_length, spec.concurrency))
         .map(|(start, end)| async move {
-            read_remote_range(client, spec, start, end)
+            read_remote_range(client, spec, retry, start, end)
                 .await
                 .map(|bytes| (start, bytes))
         })
@@ -4921,6 +4966,8 @@ mod tests {
             "writer-failure",
             "etag-mismatch",
             "body-interrupted",
+            "body-stalled",
+            "headers-stalled",
             "resumed-etag-mismatch",
             "resumed-content-range-mismatch",
         ] {
@@ -4929,14 +4976,15 @@ mod tests {
             listener.set_nonblocking(true).unwrap();
             let server = std::thread::spawn(move || {
                 let cutoff = 5;
-                let offsets: &[usize] =
-                    if outcome == "body-interrupted" || outcome.starts_with("resumed-") {
-                        &[0, cutoff]
-                    } else {
-                        &[0]
-                    };
+                let offsets: &[usize] = match outcome {
+                    "headers-stalled" => &[0, 0],
+                    "body-interrupted" | "body-stalled"
+                    | "resumed-etag-mismatch" | "resumed-content-range-mismatch" => &[0, cutoff],
+                    _ => &[0],
+                };
                 let deadline = Instant::now() + Duration::from_secs(10);
-                for &offset in offsets {
+                let mut stalled = None;
+                for (attempt, &offset) in offsets.iter().enumerate() {
                     let mut connection = loop {
                         match listener.accept() {
                             Ok((connection, _)) => break connection,
@@ -4968,6 +5016,10 @@ mod tests {
                         headers.contains(&format!("range: bytes={offset}-{}\r\n", BODY.len() - 1))
                     );
                     assert!(headers.contains("if-match: \"fixture\"\r\n"));
+                    if attempt == 0 && outcome == "headers-stalled" {
+                        stalled = Some(connection);
+                        continue;
+                    }
                     let etag = if outcome == "etag-mismatch"
                         || (offset != 0 && outcome == "resumed-etag-mismatch")
                     {
@@ -4981,7 +5033,7 @@ mod tests {
                         } else {
                             offset
                         };
-                    let end = if offset == 0 && offsets.len() == 2 {
+                    let end = if attempt == 0 && offsets.len() == 2 {
                         cutoff
                     } else {
                         BODY.len()
@@ -4995,7 +5047,11 @@ mod tests {
                     connection
                         .write_all(&[response.as_bytes(), &BODY[offset..end]].concat())
                         .unwrap();
+                    if attempt == 0 && outcome == "body-stalled" {
+                        stalled = Some(connection);
+                    }
                 }
+                drop(stalled);
             });
             let client = Client::from_conf(
                 S3ConfigBuilder::new()
@@ -5034,6 +5090,16 @@ mod tests {
             let result = tokio::time::timeout(Duration::from_secs(15), async {
                 if outcome == "writer-failure" {
                     read_remote_sha256_resumable(&client, spec, &mut RejectWrites).await
+                } else if outcome.ends_with("-stalled") {
+                    read_remote_sha256_with_retry(
+                        &client,
+                        spec,
+                        RemoteRangeRetry {
+                            idle_timeout: Some(Duration::from_millis(250)),
+                            max_retries: 1,
+                        },
+                        &mut written,
+                    ).await
                 } else {
                     read_remote_sha256_resumable(&client, spec, &mut written).await
                 }
@@ -5042,7 +5108,7 @@ mod tests {
             .expect("local readback fixture timed out");
             server.join().unwrap();
             match outcome {
-                "success" | "body-interrupted" => {
+                "success" | "body-interrupted" | "body-stalled" | "headers-stalled" => {
                     result.unwrap();
                     assert_eq!(written, BODY);
                 }

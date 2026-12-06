@@ -132,6 +132,16 @@ pub(super) fn verify_encrypted_file(
 pub(super) async fn read_decrypted(
     client: &Client,
     read: RemoteReadSpec<'_>,
+    gpg: Command,
+    consume: impl FnOnce(ChildStdout) -> Result<()> + Send + 'static,
+) -> Result<()> {
+    read_decrypted_with_retry(client, read, RemoteRangeRetry::default(), gpg, consume).await
+}
+
+pub(super) async fn read_decrypted_with_retry(
+    client: &Client,
+    read: RemoteReadSpec<'_>,
+    retry: RemoteRangeRetry,
     mut gpg: Command,
     consume: impl FnOnce(ChildStdout) -> Result<()> + Send + 'static,
 ) -> Result<()> {
@@ -143,7 +153,7 @@ pub(super) async fn read_decrypted(
     let mut input = child.stdin.take().context("missing OpenPGP input")?;
     let output = child.stdout.take().context("missing OpenPGP output")?;
     let compare = std::thread::spawn(move || consume(output));
-    let transfer = read_remote_sha256_resumable(client, read, &mut input).await;
+    let transfer = read_remote_sha256_with_retry(client, read, retry, &mut input).await;
     drop(input);
     let status = child.wait();
     let restored = compare

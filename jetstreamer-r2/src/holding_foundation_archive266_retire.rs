@@ -115,10 +115,44 @@ const KEY_PROOF_SHA: &str = if WINDOW_115063169 {
 const RESTORE: &str = "holding-foundation-266-115063169-restore";
 const RESTORE_UNIT: &str = "foundation-266-115063169-archive-restore-v1.service";
 const BOOKED_RESTORE: &str = "holding-foundation-266-115063169-restore-booked";
-const BOOKED_UNIT: &str = "foundation-266-115063169-archive-restore-booked-v1.service";
-const BOOKED_RUN: &str = "/var/lib/jetstreamer/horizon266-115063169-archive-restore-booked-v1";
+const RANGED_RESTORE: &str = "holding-foundation-266-115063169-restore-ranged";
 const RESTORE_RAM: u64 = 4 << 30;
 const RESTORE_EVIDENCE: u64 = 64 << 20;
+
+#[derive(Clone, Copy)]
+struct RestoreBooking {
+    unit: &'static str,
+    state: &'static str,
+    destination: &'static str,
+    memory: u64,
+    concurrency: usize,
+    retry: RemoteRangeRetry,
+}
+
+fn restore_booking(action: &str) -> Option<RestoreBooking> {
+    match action {
+        BOOKED_RESTORE => Some(RestoreBooking {
+            unit: "foundation-266-115063169-archive-restore-booked-v1.service",
+            state: "/var/lib/jetstreamer/horizon266-115063169-archive-restore-booked-v1",
+            destination: "restores/archive266-115063169-booked-v1",
+            memory: RESTORE_RAM,
+            concurrency: 2,
+            retry: RemoteRangeRetry::default(),
+        }),
+        RANGED_RESTORE => Some(RestoreBooking {
+            unit: "foundation-266-115063169-archive-restore-ranged-v2.service",
+            state: "/var/lib/jetstreamer/horizon266-115063169-archive-restore-ranged-v2",
+            destination: "restores/archive266-115063169-ranged-v2",
+            memory: 6 << 30,
+            concurrency: 8,
+            retry: RemoteRangeRetry {
+                idle_timeout: Some(std::time::Duration::from_secs(75)),
+                max_retries: 10,
+            },
+        }),
+        _ => None,
+    }
+}
 const APPLY_UNIT: &str = if WINDOW_115063169 {
     "foundation-266-115063169-retirement-apply-v1.service"
 } else {
@@ -137,15 +171,15 @@ struct Plan {
 
 pub(super) fn command(action: &str) -> bool {
     (matches!(action, CHECK | APPLY)
-        || (WINDOW_115063169 && matches!(action, RESTORE | BOOKED_RESTORE)))
+        || (WINDOW_115063169 && matches!(action, RESTORE | BOOKED_RESTORE | RANGED_RESTORE)))
         && is_lower_hex(PARK_IID, 32)
         && digest(LAUNCH_SHA)
         && digest(KEY_PROOF_SHA)
 }
 
-async fn booked_launch(spec: &Bound, roster: &Bound) -> Result<Bound> {
-    accounts229::admitted_scope(BOOKED_UNIT, RESTORE_RAM)?;
-    let root = Path::new(BOOKED_RUN);
+async fn booked_launch(spec: &Bound, roster: &Bound, booking: RestoreBooking) -> Result<Bound> {
+    accounts229::admitted_scope(booking.unit, booking.memory)?;
+    let root = Path::new(booking.state);
     private(root)?;
     let token = root.join("start.json");
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(25);
@@ -167,14 +201,14 @@ async fn booked_launch(spec: &Bound, roster: &Bound) -> Result<Bound> {
             && release["invocation_id"] == invocation
             && release["publication_authorized"] == false
             && owner["schema"] == "foundation-epoch266-booked-restore-launch-v1"
-            && owner["unit"] == BOOKED_UNIT
+            && owner["unit"] == booking.unit
             && owner["owner"]["InvocationID"] == invocation
             && owner["owner"]["MainPID"] == std::process::id().to_string()
             && owner["plan"] == json!(spec)
             && terms["schema"] == "foundation-epoch266-booked-restore-admission-v1"
-            && terms["unit"] == BOOKED_UNIT && terms["plan"] == json!(spec)
+            && terms["unit"] == booking.unit && terms["plan"] == json!(spec)
             && terms["roster"] == json!(roster)
-            && terms["memory_bytes"] == RESTORE_RAM
+            && terms["memory_bytes"] == booking.memory
             && terms["disk_bytes"] == CLEAR_BYTES + RESTORE_EVIDENCE
             && terms["publication_authorized"] == false,
         "epoch 266 restore is outside the accounted launch"
@@ -291,21 +325,19 @@ async fn restore(
     custody_ref: &Bound,
     roster: &Bound,
     spec: &Bound,
-    booked: bool,
+    booked: Option<RestoreBooking>,
 ) -> Result<()> {
     let manifest = retained_manifest(candidate)?;
-    let booking = if booked {
-        Some(booked_launch(spec, roster).await?)
+    let booking = if let Some(booked) = booked {
+        Some(booked_launch(spec, roster, booked).await?)
     } else {
         accounts229::admitted_scope(RESTORE_UNIT, RESTORE_RAM)?;
         None
     };
     let (cycle_lock, _local_lock) = retirement::retirement_locks()?;
-    let root = Path::new(STATE).join(if booked {
-        "restores/archive266-115063169-booked-v1"
-    } else {
-        "restores/archive266-115063169"
-    });
+    let root = Path::new(STATE).join(
+        booked.map_or("restores/archive266-115063169", |booking| booking.destination)
+    );
     private(&root)?;
     let fit = saved(roster)?;
     let capacity = &fit["capacity"];
@@ -341,7 +373,7 @@ async fn restore(
     );
     // The booked service is a counted native owner for the entire transfer.
     // Keep the local mutation lock through commit without delaying observations.
-    let _cycle_lock = if booked {
+    let _cycle_lock = if booked.is_some() {
         drop(cycle_lock);
         None
     } else {
@@ -354,7 +386,7 @@ async fn restore(
         let output = pending.reopen()?;
         let staging = root.clone();
         let wire = &custody["manifest"];
-        openpgp::read_decrypted(
+        openpgp::read_decrypted_with_retry(
             client,
             RemoteReadSpec {
                 bucket: BUCKET,
@@ -368,8 +400,9 @@ async fn restore(
                 expected_sha256: wire["ciphertext_sha256"]
                     .as_str()
                     .context("missing restore wire digest")?,
-                concurrency: 2,
+                concurrency: booked.map_or(2, |booking| booking.concurrency),
             },
+            booked.map_or_else(RemoteRangeRetry::default, |booking| booking.retry),
             openpgp::gpg(home.path(), &key)?,
             move |clear| {
                 openpgp::copy_verified_plaintext(clear, &output, CLEAR_BYTES, CLEAR_SHA, || {
@@ -783,8 +816,8 @@ impl runner::RetireOperations for Native {
 pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> {
     let plan: Plan = serde_json::from_value(value)?;
     let check = action == CHECK;
-    let booked = action == BOOKED_RESTORE;
-    let restoring = action == RESTORE || booked;
+    let booked = restore_booking(action);
+    let restoring = action == RESTORE || booked.is_some();
     let expected_schema = if restoring {
         "foundation-epoch266-115063169-encrypted-restore-plan-v1"
     } else {
