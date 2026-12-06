@@ -129,6 +129,17 @@ def launch(checkpoint="99587581"):
             "epoch266-window-115107409-retained-terminal-v1.service":(
                 BASE/"horizon266-window-115063170-115107409-retained-runtime-v1/terminal-watcher-live.json","watcher","15",1<<30),
         }
+        verifier = "qa-foundation-296-128229757-adjacent-private-verification-v1.service"
+        if verifier in live - owners.keys():
+            directory = BASE / "horizon296-codec-window-128229757-adjacent-v1/verification-run-v1"
+            receipt = bound(ref(directory / "launch.json"))
+            assert receipt["admission"] == ref(directory / "admission.json")
+            assert receipt["owner"]["ControlGroup"] == f"/system.slice/{verifier}"
+            booking = bound(receipt["admission"])
+            assert booking["schema"] == "foundation-epoch296-128229757-adjacent-private-verification-admission-v1"
+            assert booking["publication_authorized"] is False and booking["cpus"] == [32, 33, 34, 35]
+            assert booking["ram_bytes"] == 8 << 30 and booking["disk_bytes"] == 64 << 20
+            aux[verifier] = (directory / "launch.json", "owner", "32-35", booking["ram_bytes"])
         support=ops["supplemental"](live-aux.keys(),owners,guards)
         for name in live.intersection(aux)-owners.keys():
             path,key,cpu,memory=aux[name]
