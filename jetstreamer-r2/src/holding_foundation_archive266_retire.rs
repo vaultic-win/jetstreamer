@@ -170,7 +170,7 @@ fn restore_booking(action: &str) -> Option<RestoreBooking> {
         SUBRANGE_RESTORE => Some(RestoreBooking {
             unit: "foundation-266-115063169-archive-restore-subrange-v4.service",
             state: "/var/lib/jetstreamer/horizon266-115063169-archive-restore-subrange-v4",
-            destination: "restores/archive266-115063169-deadline-v3",
+            destination: "restores/archive266-115063169-subrange-v4",
             memory: 6 << 30,
             concurrency: 8,
             retry: RemoteRangeRetry {
