@@ -74,6 +74,7 @@ mod vote_boundary;
 mod capitalization271;
 mod extraction271;
 mod poh230;
+mod overlap212;
 mod overlap227;
 mod overlap229;
 mod overlap231;
@@ -2193,7 +2194,7 @@ fn listed_owners(n: &mut Native) -> Result<BTreeSet<String>> {
         .lines()
         .filter_map(|line| {
             let unit = line.split_whitespace().next()?;
-            let scoped = unit == overlap231::REPAIR_UNIT
+            let scoped = matches!(unit, overlap212::UNIT | overlap231::REPAIR_UNIT)
                 || FIRST_HOURLY.iter().any(|scope| scope.terminal_unit == unit)
                 || ["horizon-", "foundation-", "archive-", "jetstreamer-"]
                     .iter()
@@ -2977,6 +2978,9 @@ fn measure(
     let active_overlap_231 = before.contains(overlap_231_unit)
         .then(|| overlap231::active(n, overlap_231_unit))
         .transpose()?;
+    let active_overlap_212 = before.contains(overlap212::UNIT)
+        .then(|| overlap212::active(n))
+        .transpose()?;
     let active_overlap_229 = before
         .contains(overlap229::UNIT)
         .then(|| overlap229::active(n))
@@ -3012,6 +3016,7 @@ fn measure(
         (holding288::stream::UNIT, active_stream_288.as_ref()),
         (assembly226::VERIFY_UNIT, active_verifier_226.as_ref()),
         (verify_227_unit, active_verifier_227.as_ref()),
+        (overlap212::UNIT, active_overlap_212.as_ref()),
         (overlap_227_unit, active_overlap_227.as_ref()),
         (overlap229::UNIT, active_overlap_229.as_ref()),
         (overlap_231_unit, active_overlap_231.as_ref()),
@@ -4037,6 +4042,11 @@ fn measure(
         replay296::verify_cpu_group(cpus, &online)?;
         ensure!(exclusive.is_disjoint(&online), "epoch {epoch} overlaps epoch 227 verification physical cores");
     }
+    if active_overlap_212.is_some() {
+        let cores = units::parse_cpu_list(overlap212::EXCLUSIVE)?;
+        replay296::verify_cpu_group(overlap212::CPUS, &cores)?;
+        ensure!(exclusive.is_disjoint(&cores), "epoch {epoch} overlaps epoch 212 comparison physical cores");
+    }
     if active_overlap_231.is_some() {
         let (cpus, siblings) = overlap231::cpu_group(overlap_231_unit);
         let cores = units::parse_cpu_list(siblings)?;
@@ -4598,6 +4608,7 @@ fn measure(
             overlap227::DISK
         }
     });
+    let overlap_212_disk = active_overlap_212.as_ref().map_or(0, |_| overlap212::DISK);
     let verification_229_disk = active_overlap_229.as_ref().map_or(0, |_| overlap229::DISK);
     let verification_231_disk = active_overlap_231.as_ref().map_or(0, |_| overlap231::disk(overlap_231_unit));
     let archive_restore_266_disk = active_archive_restore_266.as_ref().map_or(0, |_| restore266::ARCHIVE_DISK);
@@ -4639,7 +4650,7 @@ fn measure(
                     capacity::add(capacity::add(replay_disk, all_restore_266_disk)?, overlap_266_disk)?,
                     capacity::add(
                         capacity::add(holding_296_disk, interval_141_disk)?,
-                        capacity::add(verification_229_disk, verification_231_disk)?,
+                        capacity::add(overlap_212_disk, capacity::add(verification_229_disk, verification_231_disk)?)?,
                     )?,
                 )?,
             )?,
@@ -4886,6 +4897,7 @@ fn measure(
         "active_holding_288_disk_bytes":holding_288_disk,
         "active_restore_266_receipt_bytes":restore_266_disk,
         "active_overlap_266_receipt_bytes":overlap_266_disk,
+        "active_overlap_212_receipt_bytes":overlap_212_disk,
         "active_verification_227_receipt_bytes":verification_227_disk,
         "active_verification_231_receipt_bytes":verification_231_disk,
         "active_restore_266_additional_memory_bytes":restore_allowance,
@@ -5036,6 +5048,7 @@ fn measure(
         "active_suffix_226_registration":live_replays.get(&226).filter(|r| r.unit == suffix226::UNIT).map(|r| &r.reference),
         "active_verification_226_launch":active_verifier_226.as_ref().map(|r| &r.launch),
         "active_verification_227_launch":active_verifier_227.as_ref().map(|r| &r.launch),
+        "active_overlap_212_launch":active_overlap_212.as_ref().map(|r| &r.launch),
         "active_verification_231_launch":active_overlap_231.as_ref().map(|r| &r.launch),
         "active_holding_226_launch":active_holding_226.as_ref().map(|r| &r.launch),
         "active_assembly_226_registration":live_replays.get(&226).filter(|r| r.unit == assembly226::UNIT).map(|r| &r.reference),
