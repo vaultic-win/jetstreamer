@@ -292,7 +292,7 @@ where
         writer_config,
         provenance,
         ArchiveProvenance::V3(provenance.clone()),
-        false,
+        SourcePolicy::Complete,
     )
 }
 
@@ -320,7 +320,7 @@ where
         writer_config,
         &provenance.base,
         ArchiveProvenance::V4(provenance.clone()),
-        false,
+        SourcePolicy::Complete,
     )
 }
 
@@ -347,7 +347,7 @@ where
         writer_config,
         &provenance.base,
         ArchiveProvenance::V5(provenance.clone()),
-        false,
+        SourcePolicy::Complete,
     )
 }
 
@@ -382,8 +382,52 @@ where
         writer_config,
         &provenance.base,
         ArchiveProvenance::V4(provenance.clone()),
-        true,
+        SourcePolicy::SelectedCompletePrefix,
     )
+}
+
+/// Assembles the selected prefix of an indexed, interrupted V2 writer and
+/// complete V2 suffix segments from independently verified snapshot restarts.
+///
+/// The first source's original header and provenance must still describe the
+/// complete destination range. Its index must cover precisely the separately
+/// authenticated retained slot count, which must include the selected range.
+/// The source digest binds the exact indexed input handle. If the caller
+/// reconstructed an index over footerless bytes, it must separately bind the
+/// original bytes and that index in its custody evidence.
+///
+/// This entry point requires an explicit V4 assembly profile ending in
+/// `/retained-bucket-prefix-selection-v1`. It preserves all V4 source identity,
+/// checkpoint, PoH, selected event digest and raw-write checks.
+pub fn merge_checkpoint_restart_with_indexed_retained_prefix<R, W>(
+    sources: Vec<RuntimeSegmentSource<R>>,
+    retained_slot_count: u64,
+    sink: W,
+    writer_config: ArchiveWriterConfig,
+    provenance: &ArchiveProvenanceV4,
+) -> Result<(W, MultiSegmentMergeStats), MultiSegmentMergeError>
+where
+    R: Read + Seek,
+    W: Write,
+{
+    provenance
+        .validate()
+        .map_err(MultiSegmentMergeError::InvalidDestinationProvenance)?;
+    merge_validated_segments(
+        sources,
+        sink,
+        writer_config,
+        &provenance.base,
+        ArchiveProvenance::V4(provenance.clone()),
+        SourcePolicy::SelectedRetainedBucketPrefix { retained_slot_count },
+    )
+}
+
+#[derive(Clone, Copy)]
+enum SourcePolicy {
+    Complete,
+    SelectedCompletePrefix,
+    SelectedRetainedBucketPrefix { retained_slot_count: u64 },
 }
 
 fn merge_validated_segments<R, W>(
@@ -392,7 +436,7 @@ fn merge_validated_segments<R, W>(
     writer_config: ArchiveWriterConfig,
     provenance: &ArchiveProvenanceV3,
     destination: ArchiveProvenance,
-    allow_retained_prefix: bool,
+    source_policy: SourcePolicy,
 ) -> Result<(W, MultiSegmentMergeStats), MultiSegmentMergeError>
 where
     R: Read + Seek,
@@ -404,7 +448,11 @@ where
             actual: sources.len(),
         });
     }
-    validate_retained_prefix_policy(&sources, provenance, allow_retained_prefix)?;
+    validate_retained_prefix_policy(&sources, provenance, source_policy)?;
+    let first_retained_slot_count = match source_policy {
+        SourcePolicy::SelectedRetainedBucketPrefix { retained_slot_count } => Some(retained_slot_count),
+        _ => None,
+    };
 
     let requested_end = provenance
         .requested_slot_start
@@ -424,6 +472,7 @@ where
         provenance,
         None,
         first_selection,
+        first_retained_slot_count,
     )?;
     let epoch = first_reader.header().epoch;
     let mut writer = ArchiveWriter::new_with_provenance(
@@ -466,6 +515,7 @@ where
             provenance,
             Some(epoch),
             selection,
+            None,
         )?;
         let (slots, updates) = merge_one_source(
             &mut reader,
@@ -519,36 +569,33 @@ where
 fn validate_retained_prefix_policy<R>(
     sources: &[RuntimeSegmentSource<R>],
     p: &ArchiveProvenanceV3,
-    allow: bool,
+    policy: SourcePolicy,
 ) -> Result<(), MultiSegmentMergeError> {
     let bad =
         |index, reason| MultiSegmentMergeError::InvalidRetainedPrefixSelection { index, reason };
-    if !allow {
-        for (index, source) in sources.iter().enumerate() {
-            if source.retained_prefix.is_some() {
-                return Err(bad(
-                    index,
-                    "ordinary assembly requires complete source archives",
-                ));
+    let required_profile = match policy {
+        SourcePolicy::Complete => {
+            if let Some(index) = sources.iter().position(|source| source.retained_prefix.is_some()) {
+                return Err(bad(index, "ordinary assembly requires complete source archives"));
             }
+            return Ok(());
         }
-        return Ok(());
-    }
-    if sources.len() != 2
-        || !p
-            .assembly_profile
-            .ends_with("/retained-prefix-selection-v1")
-    {
-        return Err(bad(
-            0,
-            "selected-prefix assembly requires two generations and its explicit V4 profile",
-        ));
+        SourcePolicy::SelectedCompletePrefix => {
+            if sources.len() != 2 {
+                return Err(bad(0, "complete-container selection requires exactly two generations"));
+            }
+            "/retained-prefix-selection-v1"
+        }
+        SourcePolicy::SelectedRetainedBucketPrefix { .. } => "/retained-bucket-prefix-selection-v1",
+    };
+    if !p.assembly_profile.ends_with(required_profile) {
+        return Err(bad(0, "selected-prefix assembly requires its explicit V4 profile"));
     }
     let Some(selection) = sources[0].retained_prefix else {
         return Err(bad(0, "missing first-source selection"));
     };
-    if sources[1].retained_prefix.is_some() {
-        return Err(bad(1, "only the first generation may select a prefix"));
+    if let Some(index) = sources.iter().skip(1).position(|source| source.retained_prefix.is_some()) {
+        return Err(bad(index + 1, "only the first generation may select a prefix"));
     }
     if selection.selected_slot_count == 0
         || selection.selected_slot_count >= selection.original_slot_count
@@ -560,6 +607,12 @@ fn validate_retained_prefix_policy<R>(
             0,
             "selected extent or semantic evidence differs from the declared generations",
         ));
+    }
+    if let SourcePolicy::SelectedRetainedBucketPrefix { retained_slot_count } = policy
+        && (retained_slot_count < selection.selected_slot_count
+            || retained_slot_count >= selection.original_slot_count)
+    {
+        return Err(bad(0, "authenticated bucket extent does not cover the selected prefix"));
     }
     Ok(())
 }
@@ -628,6 +681,7 @@ fn prepare_source<R: Read + Seek>(
     destination: &ArchiveProvenanceV3,
     expected_epoch: Option<u64>,
     selection: Option<RetainedPrefixSelection>,
+    retained_slot_count: Option<u64>,
 ) -> Result<ArchiveReader<R>, MultiSegmentMergeError> {
     let mut reader = ArchiveReader::open(source)
         .map_err(|error| MultiSegmentMergeError::SourceArchive { index, error })?;
@@ -657,10 +711,11 @@ fn prepare_source<R: Read + Seek>(
             actual: header.epoch,
         });
     }
-    if !reader
-        .has_complete_slot_coverage()
-        .map_err(|error| MultiSegmentMergeError::SourceArchive { index, error })?
-    {
+    let covered = match retained_slot_count {
+        Some(slots) => reader.has_exact_prefix_coverage(slots),
+        None => reader.has_complete_slot_coverage(),
+    };
+    if !covered.map_err(|error| MultiSegmentMergeError::SourceArchive { index, error })? {
         return Err(MultiSegmentMergeError::IncompleteSource { index });
     }
 
@@ -1812,13 +1867,30 @@ mod tests {
     ) {
         let mut p = fixture_restart_provenance();
         p.base.assembly_profile = "test/checkpoint/retained-prefix-selection-v1".into();
-        let mut original = source_provenance(&p.base, 0);
-        original.base.requested_slot_count = p.base.requested_slot_count;
+        let prefix = retained_prefix_source(&p.base, bucket_slots, permuted);
+        let suffix = fixture_sources(&p.base).remove(1);
+        let suffix_hash = Sha256::digest(&suffix).into();
+        (
+            p,
+            vec![
+                prefix,
+                RuntimeSegmentSource::new(Cursor::new(suffix), suffix_hash, hash(0x30)),
+            ],
+        )
+    }
+
+    fn retained_prefix_source(
+        p: &ArchiveProvenanceV3,
+        bucket_slots: u16,
+        permuted: bool,
+    ) -> RuntimeSegmentSource<Cursor<Vec<u8>>> {
+        let mut original = source_provenance(p, 0);
+        original.base.requested_slot_count = p.requested_slot_count;
         let mut writer = ArchiveWriter::new_with_provenance(
             Vec::new(),
             EPOCH,
             FIRST_SLOT,
-            2,
+            p.requested_slot_count,
             ArchiveWriterConfig {
                 bucket_slots,
                 compression: Compression::None,
@@ -1834,7 +1906,7 @@ mod tests {
         let mut epoch = EpochMeta::new_boxed();
         epoch.epoch = EPOCH;
         epoch.start_slot = FIRST_SLOT;
-        epoch.slot_count = 2;
+        epoch.slot_count = p.requested_slot_count;
         epoch.first_block_slot = FIRST_SLOT;
         epoch.updates.push(&update(10, 1)).unwrap();
         writer.write_epoch_meta(&epoch).unwrap();
@@ -1865,24 +1937,15 @@ mod tests {
         let mut reader = ArchiveReader::open(Cursor::new(&original)).unwrap();
         let mut digest = SemanticDigest::new();
         reader.read_slots(FIRST_SLOT, 1, &mut digest).unwrap();
-        let prefix = RuntimeSegmentSource::retained_prefix(
+        RuntimeSegmentSource::retained_prefix(
             Cursor::new(original.clone()),
             Sha256::digest(&original).into(),
             hash(0x20),
             RetainedPrefixSelection {
-                original_slot_count: 2,
+                original_slot_count: p.requested_slot_count,
                 selected_slot_count: 1,
                 semantic_sha256: digest.finish().unwrap(),
             },
-        );
-        let suffix = fixture_sources(&p.base).remove(1);
-        let suffix_hash = Sha256::digest(&suffix).into();
-        (
-            p,
-            vec![
-                prefix,
-                RuntimeSegmentSource::new(Cursor::new(suffix), suffix_hash, hash(0x30)),
-            ],
         )
     }
 
@@ -1920,6 +1983,120 @@ mod tests {
             assert_eq!(collector.versions, vec![1000, 1001, 1002, 1003, 1004]);
             assert_eq!(collector.epochs, vec![(EPOCH, FIRST_SLOT, 2, FIRST_SLOT)]);
         }
+    }
+
+    fn indexed_retained_bucket_fixture() -> (
+        ArchiveProvenanceV4,
+        Vec<RuntimeSegmentSource<Cursor<Vec<u8>>>>,
+    ) {
+        let mut p = fixture_restart_provenance();
+        p.base.requested_slot_count = 3;
+        p.base.assembly_profile = "test/checkpoint/retained-bucket-prefix-selection-v1".into();
+        let second = p.base.runtime_segments[1].clone();
+        p.base.runtime_segments.push(RuntimeSegmentProvenance {
+            slot_start: FIRST_SLOT + 2,
+            write_versions: WriteVersionNormalization {
+                worker_start: 600,
+                worker_end_exclusive: 601,
+                archive_start: second.write_versions.archive_end_exclusive().unwrap(),
+            },
+            ..second
+        });
+        let predecessor = RuntimeStateCheckpoint {
+            slot: FIRST_SLOT + 1,
+            next_write_version: p.base.runtime_segments[1].write_versions.worker_end_exclusive,
+            last_blockhash: hash(0x30),
+            ..p.base.handoffs[0].successor
+        };
+        p.base.handoffs.push(RuntimeHandoffProvenance {
+            boundary_slot: FIRST_SLOT + 2,
+            predecessor,
+            successor: RuntimeStateCheckpoint {
+                next_write_version: 600,
+                ..predecessor
+            },
+            successor_bootstrap_archive_sha256: [0xc7; 32],
+            ..p.base.handoffs[0]
+        });
+        let prefix = retained_prefix_source(&p.base, 2, false);
+        let suffix = fixture_sources(&p.base).remove(1);
+        let last = write_source(
+            &p.base,
+            2,
+            &[600],
+            hash(0x30),
+            hash(0x40),
+            Some(source_provenance(&p.base, 2).into()),
+        );
+        let suffix_sha = Sha256::digest(&suffix).into();
+        let last_sha = Sha256::digest(&last).into();
+        (
+            p,
+            vec![
+                prefix,
+                RuntimeSegmentSource::new(Cursor::new(suffix), suffix_sha, hash(0x30)),
+                RuntimeSegmentSource::new(Cursor::new(last), last_sha, hash(0x40)),
+            ],
+        )
+    }
+
+    fn merge_indexed_fixture(
+        p: &ArchiveProvenanceV4,
+        sources: Vec<RuntimeSegmentSource<Cursor<Vec<u8>>>>,
+        retained_slots: u64,
+    ) -> Result<(Vec<u8>, MultiSegmentMergeStats), MultiSegmentMergeError> {
+        merge_checkpoint_restart_with_indexed_retained_prefix(
+            sources,
+            retained_slots,
+            Vec::new(),
+            ArchiveWriterConfig::default(),
+            p,
+        )
+    }
+
+    #[test]
+    fn indexed_retained_buckets_merge_with_multiple_snapshot_restarts() {
+        let (p, sources) = indexed_retained_bucket_fixture();
+        let mut original = ArchiveReader::open(sources[0].reader.clone()).unwrap();
+        assert_eq!(original.header().slot_count, 3);
+        assert!(original.has_exact_prefix_coverage(2).unwrap());
+        assert!(!original.has_complete_slot_coverage().unwrap());
+        let (output, stats) = merge_indexed_fixture(&p, sources, 2).unwrap();
+        assert_eq!(stats.source_archives, 3);
+        assert_eq!(stats.slots_merged, 3);
+        assert_eq!(stats.account_updates_rebased, 6);
+        let mut reader = ArchiveReader::open(Cursor::new(output)).unwrap();
+        assert_eq!(reader.provenance().unwrap(), Some(ArchiveProvenance::V4(p)));
+        assert!(reader.has_complete_slot_coverage().unwrap());
+        reader.verify_chain = true;
+        let mut events = WriteVersionCollector::default();
+        assert_eq!(reader.read_slots(FIRST_SLOT, 3, &mut events).unwrap(), 3);
+        assert_eq!(events.versions, vec![1000, 1001, 1002, 1003, 1004, 1005]);
+    }
+
+    #[test]
+    fn indexed_retained_buckets_require_exact_coverage_and_only_first_selection() {
+        let (p, sources) = indexed_retained_bucket_fixture();
+        assert!(matches!(
+            merge_indexed_fixture(&p, sources, 1),
+            Err(MultiSegmentMergeError::IncompleteSource { index: 0 })
+        ));
+        let (p, sources) = indexed_retained_bucket_fixture();
+        assert!(matches!(
+            merge_indexed_fixture(&p, sources, 3),
+            Err(MultiSegmentMergeError::InvalidRetainedPrefixSelection { index: 0, .. })
+        ));
+        let (p, mut sources) = indexed_retained_bucket_fixture();
+        sources[2].retained_prefix = sources[0].retained_prefix;
+        assert!(matches!(
+            merge_indexed_fixture(&p, sources, 2),
+            Err(MultiSegmentMergeError::InvalidRetainedPrefixSelection { index: 2, .. })
+        ));
+        let (p, sources) = indexed_retained_bucket_fixture();
+        assert!(matches!(
+            merge_selected(sources, &p),
+            Err(MultiSegmentMergeError::InvalidRetainedPrefixSelection { index: 0, .. })
+        ));
     }
 
     #[test]
