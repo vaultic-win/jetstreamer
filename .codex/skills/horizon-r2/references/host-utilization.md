@@ -72,7 +72,10 @@ runs. For example, a clean replay with a verified terminal and drained guard tri
 verification. Its successful completion receipt triggers the next qualified intake, replay,
 or delivery step. If intake is needed, chain verified custody to inspection and inspection
 to the prepared replay admission. Exercise the success, failed-receipt, and duplicate-trigger
-paths before arming a new handoff.
+paths before arming a new handoff. Install and verify the receipt trigger before
+the predecessor exits. Use a persistent service-manager or controller trigger so
+the transition survives an interactive session exit. On an already-closed
+predecessor, reconcile the existing receipt as part of installation.
 
 Key each transition by the predecessor invocation, accepted receipt identity, and successor
 scope. Reconcile a recorded launch with the service manager under the operation lock before
