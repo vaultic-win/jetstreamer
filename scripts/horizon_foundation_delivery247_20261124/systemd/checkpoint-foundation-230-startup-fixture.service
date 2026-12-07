@@ -1,0 +1,16 @@
+[Unit]
+Description=Qualify retained epoch 230 startup after verified guard build closure
+ConditionPathExists=/var/lib/jetstreamer/horizon230-99625903-retained-guard-build-v1/verified-drain.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon230-99625903-retained-startup-fixture-v1/startup-fixture.json
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon230-99625903-retained-fixture-preflight-v1/admit.py --fixture --await
+MemoryMax=4G
+MemorySwapMax=0
+TasksMax=64
+RuntimeMaxSec=2h
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -20,6 +20,10 @@ HOLDER = "foundation-296-retained-prefix-restore-v1.service"
 CPUS = {56, 57}
 PHYSICAL = CPUS | {cpu + 64 for cpu in CPUS}
 CADENCE_FIELDS = "ActiveState,Job,ExecStart,Result"
+GUARD_KIT = BASE / "horizon230-99625903-retained-guard-build-v1"
+FIXTURE_ASSETS = BASE / "horizon230-99625903-retained-guard-tools-v1"
+FIXTURE_STATE = BASE / "horizon230-99625903-retained-startup-fixture-v1"
+FIXTURE_ACCEPTANCE = FIXTURE_STATE / "startup-fixture.json"
 
 
 class Waiting(Exception):
@@ -31,30 +35,57 @@ def main():
     os.umask(0o077)
     arguments = sys.argv[1:]
     component = "worker"
-    if arguments[:1] in (["--parent"], ["--guard"]):
+    if arguments[:1] in (["--parent"], ["--guard"], ["--fixture"]):
         component, arguments = arguments[0][2:], arguments[1:]
     assert arguments in (["--check"], ["--await"])
     parent, guard_build = component == "parent", component == "guard"
-    component_folder = "guard-build" if guard_build else f"{component}-preparation"
+    startup_fixture = component == "fixture"
+    component_folder = {"guard": "guard-build", "fixture": "fixture-preflight"}.get(
+        component, f"{component}-preparation",
+    )
     kit = BASE / f"horizon230-99625903-retained-{component_folder}-v1"
     unit = f"qa-foundation-230-99625903-retained-{component}-build-v1.service"
     ram, disk, runtime = {
         "parent": (28 << 30, 256 << 20, 520),
         "worker": (24 << 30, 64 << 20, 690),
         "guard": (8 << 30, 64 << 20, 220),
+        "fixture": (768 << 20, 64 << 20, 190),
     }[component]
     ops = runpy.run_path(str(HELPER))
     ref, bound, props, run, seal, cpus = (ops[key] for key in ("ref", "bound", "props", "run", "seal", "cpus"))
     assert ref(HELPER)["sha256"] == "31ac82e5f96ad654a896247001e468921e248a45a7a30e171794613e169b5f0b"
-    recipe_ref = ref(kit / "recipe.json")
+    recipe_path = (FIXTURE_ASSETS / "static-fixture-preparation.json" if startup_fixture else kit / "recipe.json")
+    recipe_ref = ref(recipe_path)
     expected = {
         "parent": "b2039bd43930b177456bd117ad5fc533ae7993708bd3759f11cfb4ec3ded660e",
         "worker": "3f12d451333bcb676a655c255302d888602df25d9e161c47da8c17e8512bf329",
         "guard": "7e5582e189dfb643ed5b9308c6dae71fd36022b2151d4b9918d01e55be360249",
+        "fixture": "91dc618c48ab391cc5701e705c018fe15edec23bf897a97d6503a50cf26a2b5c",
     }[component]
     assert recipe_ref["sha256"] == expected
     recipe = bound(recipe_ref)
-    if parent:
+    if startup_fixture:
+        scope_ref, revision = recipe["scope"], recipe["source_revision"]
+        guard_drain = ref(GUARD_KIT / "verified-drain.json")
+        accepted_guard = bound(guard_drain)
+        guard_launch = bound(accepted_guard["launch"])
+        guard_build_record = bound(accepted_guard["build_record"])
+        guard_admission = bound(guard_launch["admission"])
+        assert accepted_guard["pid1_success_cursor"]
+        assert accepted_guard["replay_admitted"] is accepted_guard["publication_authorized"] is False
+        assert guard_build_record["schema"] == "foundation-epoch230-99625903-retained-guard-build-v1"
+        assert guard_build_record["invocation_id"] == guard_launch["owner"]["InvocationID"]
+        assert guard_build_record["revision"].startswith(revision)
+        assert guard_build_record["recipe_sha256"] == expected["guard"] == guard_admission["recipe"]["sha256"]
+        assert bound(guard_admission["recipe"])["diagnostic_source"] == scope_ref
+        guard = accepted_guard["guard"]
+        assert guard == ref(GUARD_KIT / "output/guard")
+        assert guard["sha256"] == guard_build_record["artifacts"]["guard"]
+        assert not Path(guard["path"]).stat().st_mode & 0o222
+        build = ref(kit / "startup_fixture.py")
+        assert not Path(build["path"]).stat().st_mode & 0o222
+        fixture = None
+    elif parent:
         prepared = bound(ref(kit / "static-preparation.json"))
         build = ref(kit / "parent-build.py")
         assert prepared["parent_builder"] == build and prepared["source"] == recipe["diagnostic_source"]
@@ -101,7 +132,7 @@ def main():
                    "org.freedesktop.systemd1.Timer", "NextElapseUSecMonotonic")
         remaining = int(tick.split()[1]) / 1e6 - time.monotonic()
         if remaining <= runtime + 65:
-            raise Waiting("next standing observation is too close for the build")
+            raise Waiting(f"next standing observation is too close for the {component}")
         # The current selector requires 900 seconds plus 100 seconds of cadence clearance.
         if (remaining > 1000 and props(HOLDER, "ActiveState")["ActiveState"] == "active"
                 and not (SELECTOR_RUN / "launch.json").is_file()):
@@ -203,7 +234,31 @@ def main():
             assert ref(RELEASE) == release_ref and ref(build["path"]) == build
             if fixture is not None:
                 assert ref(fixture["path"]) == fixture
-            assert ref(kit / "recipe.json") == recipe_ref and not list((kit / "output").iterdir())
+            assert ref(recipe_path) == recipe_ref
+            if startup_fixture:
+                assert ref(GUARD_KIT / "verified-drain.json") == guard_drain
+                fixture_fit = seal(kit / "fixture-fit.json", {
+                    "schema": "foundation-epoch230-99625903-inert-fixture-fit-v1",
+                    "recorded_unix_seconds": time.time(),
+                    "margins": margins,
+                    "guard": guard,
+                    "guard_drain": guard_drain,
+                    "census": fit,
+                    "fixture_assets": recipe["assets"],
+                    "minimum_free_bytes": cap["guard_floor_bytes"] + reserved_disk,
+                    "production_authorized": False,
+                    "owners": {
+                        name: {key: actor[key] for key in ("ActiveState", "InvocationID", "MainPID", "ControlGroup")}
+                        for name, actor in (owners | {name: row["owner"] for name, row in support.items()}).items()
+                    },
+                })
+                subprocess.run(
+                    ["/usr/bin/python3", "-IB", build["path"], recipe["assets"]["fixture_support.py"]["path"],
+                     fixture_fit["sha256"], str(lock.fileno())],
+                    pass_fds=(lock.fileno(),), check=True, timeout=runtime,
+                )
+                return fixture_fit
+            assert not list((kit / "output").iterdir())
             admission = seal(kit / "admission.json", {
                 "schema": f"foundation-epoch230-99625903-retained-{component}-build-admission-v1",
                 "release": release_ref, "census": fit, "support": support, "margins": margins,
@@ -316,6 +371,9 @@ def main():
         return
     with (kit / "controller.lock").open("ab") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if startup_fixture and FIXTURE_ACCEPTANCE.is_file():
+            print(json.dumps(ref(FIXTURE_ACCEPTANCE)), flush=True)
+            return
         if (kit / "verified-drain.json").is_file():
             print(json.dumps(ref(kit / "verified-drain.json")), flush=True)
             return
@@ -336,7 +394,14 @@ def main():
                 if time.monotonic() >= deadline:
                     raise
                 time.sleep(20)
-        finish(launch)
+        if startup_fixture:
+            result = ref(FIXTURE_ACCEPTANCE)
+            proof = bound(result)
+            assert proof["fixture_drained"] and not proof["actual_historical_worker_started"]
+            assert proof["guard"] == guard and proof["fit_sha256"] == launch["sha256"]
+            print(json.dumps(result), flush=True)
+        else:
+            finish(launch)
 
 
 if __name__ == "__main__":

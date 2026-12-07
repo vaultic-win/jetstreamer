@@ -2,6 +2,7 @@
 Description=Build and test the retained epoch 230 split guard after the parent
 ConditionPathExists=/var/lib/jetstreamer/horizon230-99625903-retained-parent-preparation-v1/verified-drain.json
 ConditionPathExists=!/var/lib/jetstreamer/horizon230-99625903-retained-guard-build-v1/verified-drain.json
+OnSuccess=checkpoint-foundation-230-startup-fixture.service
 
 [Service]
 Type=exec

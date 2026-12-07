@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch for the verified retained epoch 230 guard build
+
+[Path]
+PathChanged=/var/lib/jetstreamer/horizon230-99625903-retained-guard-build-v1/verified-drain.json
+
+[Install]
+WantedBy=multi-user.target
