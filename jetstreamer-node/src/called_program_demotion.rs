@@ -76,6 +76,8 @@ pub(crate) use profile::FIFTH_REPAIR_PARENT_SLOT;
 
 const VOTE_BOUNDARY: bool = cfg!(feature = "epoch230-vote-boundary-demotion-qualification");
 const HOURLY_230: bool = cfg!(feature = "epoch230-hourly-transaction-demotion-qualification");
+#[cfg(not(feature = "epoch230-hourly-transaction-demotion-qualification"))]
+const RETAINED_230: bool = false;
 const SIGNED_HOURLY: bool = cfg!(feature = "epoch229-hourly-transaction-demotion-qualification") || HOURLY_230;
 const SEPARATE_SCRATCH: bool = VOTE_BOUNDARY || SIGNED_HOURLY;
 const BEFORE_SIGNED_TRANSACTION: u8 = if SIGNED_HOURLY { 2 } else { 1 };
@@ -119,7 +121,8 @@ const BEFORE_FIFTH_REPAIR_PARENT: u8 = AFTER_FOURTH_REPAIR + 1;
 #[cfg(feature = "epoch229-hourly-window-98978468-bank98975264-qualification")]
 const BEFORE_FIFTH_REPAIR_VOTE: u8 = BEFORE_FIFTH_REPAIR_PARENT + 1;
 const BEFORE_TERMINAL: u8 = AFTER_FOURTH_REPAIR
-    + 3 * cfg!(feature = "epoch229-hourly-window-98978468-bank98975264-qualification") as u8;
+    + 3 * cfg!(feature = "epoch229-hourly-window-98978468-bank98975264-qualification") as u8
+    + RETAINED_230 as u8;
 
 fn ledger_dir(root: &Path) -> std::path::PathBuf {
     root.join(if SIGNED_HOURLY { "ledger" } else { "output" })
@@ -471,7 +474,15 @@ pub(crate) fn expectations(
         }
     }
     let root_count = root_count + usize::from(RETAINED_229) + usize::from(EXTENDED_229)
-        + usize::from(FOLLOWING_229) + usize::from(NEXT_229);
+        + usize::from(FOLLOWING_229) + usize::from(NEXT_229) + usize::from(RETAINED_230);
+    #[cfg(feature = "epoch230-hourly-transaction-demotion-qualification")]
+    if RETAINED_230 {
+        let predecessor =
+            BankHashExpectation::LegacyAccountsHash(RETAINED_ACCOUNTS.parse().map_err(|error| format!("{error}"))?);
+        if expected.get(&RETAINED_CHECKPOINT) != Some(&predecessor) {
+            return Err("epoch 230 requires its verified retained checkpoint".into());
+        }
+    }
     if (plan.bootstrap_slot, plan.end_inclusive) != (BOOTSTRAP, END)
         || crate::snapshot_path_expectation(snapshot, bootstrap)? != (BOOTSTRAP, boot)
         || expected.len() != root_count
@@ -841,6 +852,22 @@ impl Verification {
                     ));
                 }
                 self.advance(BEFORE_FIFTH_REPAIR_PARENT, BEFORE_FIFTH_REPAIR_VOTE)?;
+            }
+            #[cfg(feature = "epoch230-hourly-transaction-demotion-qualification")]
+            RETAINED_CHECKPOINT if RETAINED_230 => {
+                if !checkpoint.slot_complete
+                    || bank.to_string() != RETAINED_BANK
+                    || accounts.to_string() != RETAINED_ACCOUNTS
+                    || Hash::new_from_array(checkpoint.last_blockhash).to_string() != RETAINED_POH
+                    || checkpoint.capitalization != RETAINED_CAPITALIZATION
+                    || checkpoint.transaction_count != RETAINED_TRANSACTIONS
+                    || checkpoint.tick_height != RETAINED_TICK_HEIGHT
+                    || checkpoint.writes.len() != RETAINED_WRITE_COUNT
+                    || checkpoint.next_write_version != RETAINED_NEXT_WRITE_VERSION
+                {
+                    return Err("epoch 230 retained replay differs at checkpoint 99610874".into());
+                }
+                self.advance(BEFORE_TERMINAL - 1, BEFORE_TERMINAL)?;
             }
             END => {
                 #[cfg(any(feature = "epoch229-hourly-window-98947808-qualification", feature = "epoch230-hourly-transaction-demotion-qualification"))]
@@ -1370,6 +1397,36 @@ mod tests {
             assert!(gate.checkpoint(&checkpoint).is_err());
             gate.outcomes(&entry, &signed_vote).unwrap();
             checkpoint.accounts_hash = raw(FOURTH_PREDECESSOR_ACCOUNTS);
+        }
+        #[cfg(feature = "epoch230-hourly-transaction-demotion-qualification")]
+        if RETAINED_230 {
+            checkpoint.slot = END;
+            checkpoint.accounts_hash = raw(TERMINAL_ACCOUNTS);
+            checkpoint.last_blockhash = raw(TERMINAL_POH);
+            assert!(gate.checkpoint(&checkpoint).is_err());
+
+            checkpoint.slot = RETAINED_CHECKPOINT;
+            checkpoint.bank_hash = raw(RETAINED_BANK);
+            checkpoint.accounts_hash = raw(RETAINED_ACCOUNTS);
+            checkpoint.last_blockhash = raw(RETAINED_POH);
+            checkpoint.capitalization = RETAINED_CAPITALIZATION;
+            checkpoint.transaction_count = RETAINED_TRANSACTIONS;
+            checkpoint.tick_height = RETAINED_TICK_HEIGHT;
+            checkpoint.next_write_version = RETAINED_NEXT_WRITE_VERSION;
+            assert!(gate.checkpoint(&checkpoint).is_err());
+            checkpoint.writes = vec![h::HistoricalAccountWrite {
+                slot: RETAINED_CHECKPOINT,
+                write_version: RETAINED_NEXT_WRITE_VERSION - 1,
+                transaction_signature: None,
+                pubkey: [0; 32],
+                lamports: 0,
+                owner: [0; 32],
+                executable: false,
+                rent_epoch: 0,
+                data: Vec::new(),
+                stored_hash: [0; 32],
+            }; RETAINED_WRITE_COUNT];
+            gate.checkpoint(&checkpoint).unwrap();
         }
         checkpoint.slot = END;
         assert!(gate.checkpoint(&checkpoint).is_err());
