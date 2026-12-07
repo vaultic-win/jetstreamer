@@ -269,6 +269,24 @@ pub(super) fn compare_98201772(terminal_sha: &str, verification_sha: &str) -> Re
     }, terminal_sha, verification_sha)
 }
 
+pub(super) fn compare_98209556(terminal_sha: &str, verification_sha: &str) -> Result<Value> {
+    compare_full_overlap227(&FullOverlap227 {
+        last: 98_209_556,
+        blockhash: "BQP6HGzHpXbTraah2hEqsraRVZbwoWBBjEDyN9upTWY2",
+        accounts_hash: "BZ9RjNr5F4UWUdwNxyvAtKMsiSt4E6Rn2h8A7ho32s16",
+        invocation: "fbc86692d15c44fe8c374b9ddb1de747",
+        launch_sha: "edc8262c9de8bbdbe87af250d193d51552bb160bcadfe20a4a5812caa62e01ef",
+        blocks: 49_600,
+        cap: 18 << 30,
+        prior_last: 98_201_772,
+        prior_hash: "GnLycogaJQF7mbXdBo6EEnu1f9CtnhYa1gFh2birtfSH",
+        prior_invocation: "1a8fdab87b674db38de1b2d253511154",
+        prior_terminal_sha: "1376a9b3240ee0439df1c0f0371de45899924cda31d4cda7c5cbe6c3cfc8a4a5",
+        prior_proof_sha: "049d54033a63e480892057460f55cd0b8baf6548d018999330826607410effc2",
+        prior_blocks: 42_400,
+    }, terminal_sha, verification_sha)
+}
+
 fn compare_full_overlap227(
     scope: &FullOverlap227,
     terminal_sha: &str,
