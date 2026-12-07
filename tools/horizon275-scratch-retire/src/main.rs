@@ -509,6 +509,7 @@ fn main() -> Result<()> {
     if matches!(
         args.get(1).map(String::as_str),
         Some("--check-bootstrap-296" | "--retire-bootstrap-296"
+            | "--check-bootstrap-296-128109410" | "--retire-bootstrap-296-128109410"
             | "--check-bootstrap-296-128115710" | "--retire-bootstrap-296-128115710"
             | "--check-bootstrap-296-128122396" | "--retire-bootstrap-296-128122396"
             | "--check-bootstrap-296-128129775" | "--retire-bootstrap-296-128129775"
