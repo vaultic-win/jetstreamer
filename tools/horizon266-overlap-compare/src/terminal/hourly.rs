@@ -979,6 +979,30 @@ pub(super) const EPOCH296_128287189_DIRECT_SPLIT: Hourly = Hourly {
     cap: 10 << 30,
     ..EPOCH296_128258593_RETAINED_SPLIT
 };
+pub(super) const EPOCH296_128301969_DIRECT_SPLIT: Hourly = Hourly {
+    state: "/var/lib/jetstreamer/horizon296-128301969-direct-split-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-296-direct-128301969-split-v1",
+    unit: "horizon-qualify-296-direct-128301969-split-v1.service",
+    guard: "horizon-296-direct-128301969-split-protective-v1.service",
+    timer: "horizon-296-direct-128301969-split-protective-v1.timer",
+    profile_sha: match option_env!("JETSTREAMER_EPOCH296_128301969_PROFILE_SHA256") { Some(sha) => sha, None => "" },
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH296_128301969_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
+    bootstrap: 128_287_189,
+    first_record: 128_287_190,
+    last: 128_301_969,
+    bootstrap_accounts: EPOCH296_128287189_DIRECT_SPLIT.terminal_accounts,
+    bootstrap_block: EPOCH296_128287189_DIRECT_SPLIT.terminal_block,
+    intermediate: &[],
+    terminal_accounts: "3qGon6VcXppAXLmEVDcgb5zd2vqBt1gjC79bWeeG4uGk",
+    terminal_block: "Hhu81g6DKuFWGXDjiDCcGBWSpbsF21W2LvsfGHiBxAj2",
+    kind: "epoch296-private-direct-128301969-split-window",
+    exit_schema: "foundation-epoch296-128301969-direct-split-pid1-exit-v1",
+    terminal_schema: "foundation-epoch296-128301969-direct-split-terminal-v1",
+    release_schema: "foundation-epoch296-128301969-direct-split-guard-release-fit-v1",
+    archive: "output/epoch-296-slots-128287190-128301969.jet",
+    cap: 10 << 30,
+    ..EPOCH296_128258593_RETAINED_SPLIT
+};
 
 pub(super) const EPOCH264_CHECKPOINT: Hourly = Hourly {
     state: "/var/lib/jetstreamer/horizon264-114058310-split-v1",
@@ -1276,6 +1300,26 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
                 )?) == anchor,
             "retained epoch 296 predecessor checkpoint differs",
         );
+    } else if scope.unit == EPOCH296_128301969_DIRECT_SPLIT.unit {
+        let predecessor: Reference = serde_json::from_value(profile["predecessor_terminal"].clone())?;
+        let verification: Reference = serde_json::from_value(profile["predecessor_full_poh"].clone())?;
+        let prior_scope = &EPOCH296_128287189_DIRECT_SPLIT;
+        let prior = predecessor.read()?;
+        let verified = verification.read()?;
+        ensure!(
+            predecessor.path == Path::new(prior_scope.state).join("terminal.json")
+                && prior["schema"] == prior_scope.terminal_schema
+                && prior["last_slot"] == scope.bootstrap
+                && prior["state"] == "checkpoint-verified"
+                && prior["producer_drained"] == true && prior["guard_drained"] == true
+                && prior["publication_authorized"] == false
+                && verified["terminal"] == json!(predecessor)
+                && verified["producer_invocation"] == prior["invocation_id"]
+                && verified["positions"] == 13_312 && verified["blocks"] == 13_000
+                && verified["verified"] == true && verified["full_poh_verified"] == true
+                && verified["publication_authorized"] == false,
+            "epoch 296 replay lacks the verified 128287189 Bank and full PoH proof",
+        );
     } else if scope.unit == EPOCH296_128287189_DIRECT_SPLIT.unit {
         verify_direct_296_recovered_predecessor(&profile)?;
     } else if scope.unit == EPOCH296_128273877_DIRECT_SPLIT.unit {
@@ -1296,7 +1340,7 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
             "direct epoch 296 replay lacks the exact prior Bank and full PoH proof",
         );
     }
-    if [EPOCH264_CHECKPOINT.unit, EPOCH264_CHECKPOINT_RETRY.unit, EPOCH264_CHECKPOINT_LARGER.unit, EPOCH264_CHECKPOINT_SCRATCH384.unit, EPOCH230_99587581_ADJACENT.unit, EPOCH230_99595323_ADJACENT.unit, EPOCH230_99603083_ADJACENT.unit, EPOCH230_99610874_ADJACENT.unit, EPOCH230_99610874_TRACE.unit, EPOCH230_99610874_REPAIR.unit, EPOCH230_99610874_COLD_CURSOR_RETRY.unit, EPOCH230_99610874_SCRATCH_RETRY.unit, EPOCH230_99610874_SCRATCH_RETRY_V4.unit, EPOCH296_128245311_RETAINED_SPLIT.unit, EPOCH296_128258593_RETAINED_SPLIT.unit, EPOCH296_128273877_DIRECT_SPLIT.unit, EPOCH296_128287189_DIRECT_SPLIT.unit].contains(&scope.unit) {
+    if [EPOCH264_CHECKPOINT.unit, EPOCH264_CHECKPOINT_RETRY.unit, EPOCH264_CHECKPOINT_LARGER.unit, EPOCH264_CHECKPOINT_SCRATCH384.unit, EPOCH230_99587581_ADJACENT.unit, EPOCH230_99595323_ADJACENT.unit, EPOCH230_99603083_ADJACENT.unit, EPOCH230_99610874_ADJACENT.unit, EPOCH230_99610874_TRACE.unit, EPOCH230_99610874_REPAIR.unit, EPOCH230_99610874_COLD_CURSOR_RETRY.unit, EPOCH230_99610874_SCRATCH_RETRY.unit, EPOCH230_99610874_SCRATCH_RETRY_V4.unit, EPOCH296_128245311_RETAINED_SPLIT.unit, EPOCH296_128258593_RETAINED_SPLIT.unit, EPOCH296_128273877_DIRECT_SPLIT.unit, EPOCH296_128287189_DIRECT_SPLIT.unit, EPOCH296_128301969_DIRECT_SPLIT.unit].contains(&scope.unit) {
         let startup_ref: Reference = serde_json::from_value(release["startup_release"].clone())?;
         let startup = startup_ref.read()?;
         let startup_sample_ref: Reference = serde_json::from_value(startup["source_sample"].clone())?;
@@ -1328,7 +1372,7 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
                         (256_u64 << 30) - (64 << 20)
                     } else if [EPOCH264_CHECKPOINT.unit, EPOCH264_CHECKPOINT_RETRY.unit].contains(&scope.unit) {
                         (96_u64 << 30) - (64 << 20)
-                    } else if [EPOCH296_128273877_DIRECT_SPLIT.unit, EPOCH296_128287189_DIRECT_SPLIT.unit].contains(&scope.unit) {
+                    } else if [EPOCH296_128273877_DIRECT_SPLIT.unit, EPOCH296_128287189_DIRECT_SPLIT.unit, EPOCH296_128301969_DIRECT_SPLIT.unit].contains(&scope.unit) {
                         (144_u64 << 30) - (64 << 20)
                     } else if scope.unit == EPOCH296_128258593_RETAINED_SPLIT.unit {
                         (192_u64 << 30) - (64 << 20)
@@ -1493,7 +1537,7 @@ fn output(
     let manifest_bytes = read_small(&manifest_file, manifest_id)?;
     let manifest: HistoricalSegmentManifest = serde_json::from_slice(&manifest_bytes)?;
     authorize_manifest(scope, &manifest)?;
-    if [EPOCH296_128273877_DIRECT_SPLIT.unit, EPOCH296_128287189_DIRECT_SPLIT.unit]
+    if [EPOCH296_128273877_DIRECT_SPLIT.unit, EPOCH296_128287189_DIRECT_SPLIT.unit, EPOCH296_128301969_DIRECT_SPLIT.unit]
         .contains(&scope.unit)
     {
         let profile: Reference = serde_json::from_value(launch["profile"].clone())?;
@@ -2391,6 +2435,7 @@ mod tests {
             &EPOCH296_128258593_RETAINED_SPLIT,
             &EPOCH296_128273877_DIRECT_SPLIT,
             &EPOCH296_128287189_DIRECT_SPLIT,
+            &EPOCH296_128301969_DIRECT_SPLIT,
         ] {
             check_extent(scope);
         }

@@ -614,6 +614,9 @@ fn main() -> Result<()> {
         [command, digest] if command == "monitor-hourly296-128287189-direct-split-terminal" => {
             terminal::monitor_hourly296_128287189_direct_split_terminal(digest)?
         }
+        [command, digest] if command == "monitor-hourly296-128301969-direct-split-terminal" => {
+            terminal::monitor_hourly296_128301969_direct_split_terminal(digest)?
+        }
         [command, profile] if command == "check-hourly296-128287189-recovered-predecessor" => {
             terminal::check_hourly296_128287189_recovered_predecessor(profile)?
         }
