@@ -182,6 +182,85 @@ pub(super) fn common_ranges(a: &[(u64, u64)], mut b: Vec<(u64, u64)>) -> Vec<(u6
     retained
 }
 
+pub(super) struct GrowingOutput {
+    path: PathBuf,
+    descriptor: PathBuf,
+    device: u64,
+    inode: u64,
+    uid: u32,
+    ranges: Vec<(u64, u64)>,
+}
+
+impl GrowingOutput {
+    fn open(&self) -> Result<File> {
+        let file = OpenOptions::new().read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(&self.path)?;
+        let stamp = file.metadata()?;
+        let descriptor = fs::metadata(&self.descriptor)?;
+        ensure!(
+            fs::read_link(&self.descriptor)? == self.path
+                && self.path.canonicalize()? == self.path
+                && stamp.is_file() && stamp.nlink() == 1 && stamp.uid() == self.uid
+                && (stamp.dev(), stamp.ino()) == (self.device, self.inode)
+                && (descriptor.dev(), descriptor.ino()) == (self.device, self.inode),
+            "growing output changed"
+        );
+        Ok(file)
+    }
+
+    pub(super) fn first(proc: &Path, directory: &Path, device: u64, uid: u32) -> Result<Option<Self>> {
+        let mut output: Option<Self> = None;
+        for descriptor in fs::read_dir(proc.join("fd"))? {
+            let descriptor = descriptor?.path();
+            let Ok(path) = fs::read_link(&descriptor) else { continue };
+            if path.parent() != Some(directory)
+                || !path.file_name().is_some_and(|name| name.as_encoded_bytes().starts_with(b".tmp"))
+            {
+                continue;
+            }
+            let stamp = fs::metadata(&descriptor)?;
+            if let Some(existing) = &output {
+                // A producer can share the staging inode between its reader and writer.
+                ensure!(
+                    existing.path == path
+                        && (stamp.dev(), stamp.ino()) == (existing.device, existing.inode),
+                    "multiple growing staging files"
+                );
+                continue;
+            }
+            let mut current = Self { path, descriptor, device, inode: stamp.ino(), uid, ranges: Vec::new() };
+            current.ranges = native266_full::peer228_extents::stable_file_ranges(&current.open()?, true)?;
+            output = Some(current);
+        }
+        Ok(output)
+    }
+
+    pub(super) fn recheck(&self, guard_roots: &Value, cap: u64) -> Result<Value> {
+        let guards = guard_roots.as_object().context("missing guard allocation roots")?;
+        for guard in guards.values() {
+            ensure!(
+                !self.path.starts_with(Path::new(text(guard, "root")?)),
+                "growing output overlaps an already credited guard root"
+            );
+        }
+        let ranges = native266_full::peer228_extents::stable_file_ranges(&self.open()?, true)?;
+        let retained = common_ranges(&self.ranges, ranges);
+        self.open()?;
+        let mut digest = Sha256::new();
+        let allocated = retained.into_iter().try_fold(0, |total, (start, length)| {
+            digest.update(start.to_le_bytes());
+            digest.update(length.to_le_bytes());
+            capacity::add(total, length)
+        })?;
+        ensure!(allocated <= cap, "physical output exceeds its cap");
+        Ok(json!({
+            "path":self.path,"device":self.device,"inode":self.inode,
+            "allocated_data_bytes":allocated,"physical_ranges_sha256":format!("{:x}",digest.finalize()),
+        }))
+    }
+}
+
 struct Claim {
     stamp: FileStamp,
     names_end: u32,
@@ -442,6 +521,29 @@ mod tests {
         checkpoint227, common_ranges, focused, growing_archive,
     };
     use std::{ffi::OsStr, path::Path};
+
+    #[test]
+    fn growing_output_rejects_a_replaced_staging_inode() -> anyhow::Result<()> {
+        use std::os::{fd::AsRawFd, unix::fs::MetadataExt};
+
+        let root = tempfile::tempdir()?;
+        let path = root.path().canonicalize()?.join(".tmp-restore");
+        let file = std::fs::File::create(&path)?;
+        let stamp = file.metadata()?;
+        let output = super::GrowingOutput {
+            path: path.clone(),
+            descriptor: format!("/proc/self/fd/{}", file.as_raw_fd()).into(),
+            device: stamp.dev(),
+            inode: stamp.ino(),
+            uid: stamp.uid(),
+            ranges: Vec::new(),
+        };
+        assert!(output.open().is_ok());
+        std::fs::rename(&path, root.path().join("detached"))?;
+        std::fs::File::create(&path)?;
+        assert!(output.open().is_err());
+        Ok(())
+    }
 
     #[test]
     fn growing_archive_credits_only_the_physically_retained_range() {

@@ -24,28 +24,42 @@ pub(super) const ARCHIVE_UNITS: [&str; 4] = [
 ];
 pub(super) const ARCHIVE_CPUS: &str = "30-31";
 pub(super) const ARCHIVE_EXCLUSIVE: &str = "30-31,94-95";
-pub(super) const ARCHIVE_DISK: u64 = 34_576_650_598 + (64 << 20);
+pub(super) const ARCHIVE_BYTES: u64 = 34_576_650_598;
+pub(super) const ARCHIVE_DISK: u64 = ARCHIVE_BYTES + (64 << 20);
+const HOLDING_RESTORE_ROOT: &str =
+    "/var/lib/jetstreamer/horizon-foundation-closed-private-holding-v1/restores";
 const ARCHIVE_MEMORY: u64 = 4 << 30;
 const ARCHIVE_STATE: &str = "/var/lib/jetstreamer/horizon266-115063169-archive-restore-booked-v1";
 const ARCHIVE_COMMAND: &str = "holding-foundation-266-115063169-restore-booked";
 
-pub(super) fn active_archive(n: &mut Native, unit: &str) -> Result<AuxiliaryOwner> {
-    let (state, command, max_memory) = match unit {
-        ARCHIVE_UNIT => (ARCHIVE_STATE, ARCHIVE_COMMAND, ARCHIVE_MEMORY),
+pub(super) fn active_archive(
+    n: &mut Native,
+    unit: &str,
+) -> Result<(AuxiliaryOwner, Option<allocation::GrowingOutput>)> {
+    let (state, command, max_memory, staging) = match unit {
+        ARCHIVE_UNIT => (
+            ARCHIVE_STATE,
+            ARCHIVE_COMMAND,
+            ARCHIVE_MEMORY,
+            "archive266-115063169-booked-v1",
+        ),
         ARCHIVE_RANGED_UNIT => (
             "/var/lib/jetstreamer/horizon266-115063169-archive-restore-ranged-v2",
             "holding-foundation-266-115063169-restore-ranged",
             6 << 30,
+            "archive266-115063169-ranged-v2",
         ),
         ARCHIVE_DEADLINE_UNIT => (
             "/var/lib/jetstreamer/horizon266-115063169-archive-restore-deadline-v3",
             "holding-foundation-266-115063169-restore-deadline",
             6 << 30,
+            "archive266-115063169-deadline-v3",
         ),
         ARCHIVE_SUBRANGE_UNIT => (
             "/var/lib/jetstreamer/horizon266-115063169-archive-restore-subrange-v4",
             "holding-foundation-266-115063169-restore-subrange",
             6 << 30,
+            "archive266-115063169-subrange-v4",
         ),
         _ => bail!("foreign epoch 266 archive restore unit"),
     };
@@ -101,7 +115,13 @@ pub(super) fn active_archive(n: &mut Native, unit: &str) -> Result<AuxiliaryOwne
             && process_ticks(pid)? == ticks,
         "epoch 266 archive restore process changed"
     );
-    Ok(AuxiliaryOwner { launch, owner, memory, ticks })
+    // Take the first sample before the roster's free-space bracket. The file
+    // must still be open by this invocation when the physical ranges are rechecked.
+    let staging = Path::new(HOLDING_RESTORE_ROOT).join(staging);
+    let output = allocation::GrowingOutput::first(
+        &proc, &staging, fs::metadata(FILESYSTEM)?.dev(), 0,
+    ).ok().flatten();
+    Ok((AuxiliaryOwner { launch, owner, memory, ticks }, output))
 }
 
 fn match_owner(launch: &Value, owner: &Value) -> Result<()> {
