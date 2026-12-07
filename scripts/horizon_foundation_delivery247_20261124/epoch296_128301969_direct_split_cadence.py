@@ -22,7 +22,7 @@ def checked_release():
     from epoch258_retry_cadence import sealed
     from ordinary249.delivery248 import bound
 
-    import epoch227_98209556_overlap_cadence_repair_v2 as repaired
+    import epoch227_98209556_overlap_cadence_repair_v3 as repaired
 
     prior, previous_cycle = repaired.checked_cycle()
     release = bound(sealed(RELEASE))
