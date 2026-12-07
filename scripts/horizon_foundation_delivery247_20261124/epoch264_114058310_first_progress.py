@@ -13,6 +13,7 @@ import time
 assert __debug__ and os.geteuid() == 0
 versions = {"--recorder-retry": "v2", "--larger-scratch": "v3"}
 version = versions.get(sys.argv[1], "v1")
+retry = version != "v1"
 if version != "v1":
     del sys.argv[1]
 scratch_gib = 256 if version == "v3" else 96
