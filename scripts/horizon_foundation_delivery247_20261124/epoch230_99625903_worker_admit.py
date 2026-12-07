@@ -1,4 +1,4 @@
-"""Build the worker for the retained epoch 230 extension inside a protected window."""
+"""Build the retained epoch 230 worker or parent inside a protected window."""
 
 import fcntl
 from hashlib import file_digest
@@ -12,14 +12,11 @@ import sys
 import time
 
 BASE = Path("/var/lib/jetstreamer")
-KIT = BASE / "horizon230-99625903-retained-worker-preparation-v1"
-UNIT = "qa-foundation-230-99625903-retained-worker-build-v1.service"
 RELEASE = BASE / "horizon264-114065309-split-fleet-v1/acceptance.json"
 HELPER = BASE / "horizon224-231-retained-overlap-actors-v1/overlap-v16.py"
 SELECTOR = "qa-foundation-296-restored-prefix-selection-v1.service"
 SELECTOR_RUN = BASE / "horizon296-virtual-assembly-inputs-v1/prefix-selection-run-v1"
 HOLDER = "foundation-296-retained-prefix-restore-v1.service"
-RAM, DISK, RUNTIME = 24 << 30, 64 << 20, 690
 CPUS = {56, 57}
 PHYSICAL = CPUS | {cpu + 64 for cpu in CPUS}
 CADENCE_FIELDS = "ActiveState,Job,ExecStart,Result"
@@ -32,16 +29,41 @@ class Waiting(Exception):
 def main():
     assert os.geteuid() == 0 and __debug__
     os.umask(0o077)
+    arguments = sys.argv[1:]
+    parent = arguments[:1] == ["--parent"]
+    if parent:
+        arguments = arguments[1:]
+    assert arguments in (["--check"], ["--await"])
+    component = "parent" if parent else "worker"
+    kit = BASE / f"horizon230-99625903-retained-{component}-preparation-v1"
+    unit = f"qa-foundation-230-99625903-retained-{component}-build-v1.service"
+    ram, disk, runtime = (28 << 30, 256 << 20, 520) if parent else (24 << 30, 64 << 20, 690)
     ops = runpy.run_path(str(HELPER))
     ref, bound, props, run, seal, cpus = (ops[key] for key in ("ref", "bound", "props", "run", "seal", "cpus"))
     assert ref(HELPER)["sha256"] == "31ac82e5f96ad654a896247001e468921e248a45a7a30e171794613e169b5f0b"
-    recipe_ref = ref(KIT / "recipe.json")
-    assert recipe_ref["sha256"] == "3f12d451333bcb676a655c255302d888602df25d9e161c47da8c17e8512bf329"
+    recipe_ref = ref(kit / "recipe.json")
+    expected = ("b2039bd43930b177456bd117ad5fc533ae7993708bd3759f11cfb4ec3ded660e" if parent else
+                "3f12d451333bcb676a655c255302d888602df25d9e161c47da8c17e8512bf329")
+    assert recipe_ref["sha256"] == expected
     recipe = bound(recipe_ref)
-    build, fixture = (ref(KIT / name) for name in ("build.sh", "preflight.py"))
-    assert (build["sha256"], fixture["sha256"]) == (recipe["actor_sha256"], recipe["preflight_sha256"])
-    scope = bound(recipe["source"])
-    assert scope["exact_source_revision"] == recipe["revision"]
+    if parent:
+        prepared = bound(ref(kit / "static-preparation.json"))
+        build = ref(kit / "parent-build.py")
+        assert prepared["parent_builder"] == build and prepared["source"] == recipe["diagnostic_source"]
+        worker_drain = bound(recipe["worker_drain"])
+        acceptance = bound(recipe["worker_acceptance"])
+        assert worker_drain["pid1_success_cursor"] and worker_drain["worker"]["sha256"] == recipe["worker"]["sha256"]
+        assert recipe["worker"] == acceptance["worker"] == ref(recipe["worker"]["path"])
+        assert not acceptance["replay_admitted"] and not acceptance["publication_authorized"]
+        assert acceptance["worker_drain"] == recipe["worker_drain"]
+        scope_ref, revision = recipe["diagnostic_source"], recipe["source"]
+        fixture = None
+    else:
+        build, fixture = (ref(kit / name) for name in ("build.sh", "preflight.py"))
+        assert (build["sha256"], fixture["sha256"]) == (recipe["actor_sha256"], recipe["preflight_sha256"])
+        scope_ref, revision = recipe["source"], recipe["revision"]
+    scope = bound(scope_ref)
+    assert parent or scope["exact_source_revision"] == revision
     assert (scope["epoch"], scope["first_slot"], scope["last_slot"]) == (230, 99603084, 99625903)
     assert not scope["replay_admitted"] and not scope["publication_authorized"]
     drain = bound(scope["predecessor_drain"])
@@ -65,7 +87,7 @@ def main():
                    "/org/freedesktop/systemd1/unit/foundation_2dpublication_2dcadence_2dv222_2etimer",
                    "org.freedesktop.systemd1.Timer", "NextElapseUSecMonotonic")
         remaining = int(tick.split()[1]) / 1e6 - time.monotonic()
-        if remaining <= RUNTIME + 65:
+        if remaining <= runtime + 65:
             raise Waiting("next standing observation is too close for the build")
         # The current selector requires 900 seconds plus 100 seconds of cadence clearance.
         if (remaining > 1000 and props(HOLDER, "ActiveState")["ActiveState"] == "active"
@@ -75,7 +97,7 @@ def main():
 
     def admit():
         before = window()
-        path = BASE / f"horizon262-foundation-roster-230-99625903-worker-{time.time_ns()}"
+        path = BASE / f"horizon262-foundation-roster-230-99625903-{component}-{time.time_ns()}"
         census = subprocess.run([release["roster"]["path"], str(path), "--active-census"],
                                 capture_output=True, text=True, timeout=75)
         if census.returncode:
@@ -146,10 +168,10 @@ def main():
                         raise Waiting(f"candidate sibling CPUs have affine task {path}")
                 except (FileNotFoundError, ProcessLookupError):
                     continue
-            fs = os.statvfs(KIT)
-            assert KIT.stat().st_dev == roster["filesystem_device"]
-            reserved_disk = DISK + sum(row["disk_bytes"] for row in support.values())
-            reserved_ram = RAM + sum(int(row["owner"]["MemoryMax"]) for row in support.values())
+            fs = os.statvfs(kit)
+            assert kit.stat().st_dev == roster["filesystem_device"]
+            reserved_disk = disk + sum(row["disk_bytes"] for row in support.values())
+            reserved_ram = ram + sum(int(row["owner"]["MemoryMax"]) for row in support.values())
             margins = {
                 "home": min(cap["available_disk_bytes"], fs.f_bavail * fs.f_frsize) - cap["required_disk_bytes"] - reserved_disk,
                 "hard_ram": cap["host_total_memory_bytes"] - cap["required_hard_memory_bytes"] - reserved_ram,
@@ -157,41 +179,70 @@ def main():
             }
             if min(margins.values()) < 0:
                 raise Waiting(f"protected compiler margins {margins}")
-            assert props(UNIT, "LoadState,ActiveState,Job") == {"LoadState": "not-found", "ActiveState": "inactive", "Job": ""}
-            assert ref(RELEASE) == release_ref and ref(KIT / "build.sh") == build and ref(KIT / "preflight.py") == fixture
-            assert ref(KIT / "recipe.json") == recipe_ref and not list((KIT / "output").iterdir())
-            admission = seal(KIT / "admission.json", {
-                "schema": "foundation-epoch230-99625903-retained-worker-build-admission-v1",
+            assert props(unit, "LoadState,ActiveState,Job") == {"LoadState": "not-found", "ActiveState": "inactive", "Job": ""}
+            assert ref(RELEASE) == release_ref and ref(build["path"]) == build
+            if fixture is not None:
+                assert ref(fixture["path"]) == fixture
+            assert ref(kit / "recipe.json") == recipe_ref and not list((kit / "output").iterdir())
+            admission = seal(kit / "admission.json", {
+                "schema": f"foundation-epoch230-99625903-retained-{component}-build-admission-v1",
                 "release": release_ref, "census": fit, "support": support, "margins": margins,
                 "recipe": recipe_ref, "actor": build, "preflight": fixture, "cpus": sorted(CPUS),
-                "ram_bytes": RAM, "home_bytes": DISK, "revision": recipe["revision"],
+                "ram_bytes": ram, "home_bytes": disk, "revision": revision,
+                "guard_floor_bytes": cap["guard_floor_bytes"],
                 "replay_admitted": False, "publication_authorized": False,
             })
             settings = (
-                "AllowedCPUs=56-57", "CPUAffinity=56-57", "MemoryMax=24G", "MemorySwapMax=0", "TasksMax=160",
-                f"RuntimeMaxSec={RUNTIME}", "ProtectSystem=strict", "ProtectHome=read-only", "PrivateNetwork=yes",
+                "AllowedCPUs=56-57", "CPUAffinity=56-57", f"MemoryMax={ram}", "MemorySwapMax=0", "TasksMax=160",
+                f"RuntimeMaxSec={runtime}", "ProtectSystem=strict", "ProtectHome=read-only", "PrivateNetwork=yes",
                 "NoNewPrivileges=yes", "UMask=0077", "OOMPolicy=kill", "Restart=no", "KillMode=control-group",
-                "TemporaryFileSystem=/tmp:size=8G,noswap,mode=1777", f"ReadWritePaths={KIT / 'output'}",
-                "User=ubuntu", "Group=ubuntu", f"LoadCredential=admission.json:{admission['path']}",
-                f"StandardOutput=append:{KIT / 'build.log'}", f"StandardError=append:{KIT / 'build.log'}",
+                "TemporaryFileSystem=/tmp:size=8G,noswap,mode=1777", f"ReadWritePaths={kit / 'output'}",
+                f"StandardOutput=append:{kit / 'build.log'}", f"StandardError=append:{kit / 'build.log'}",
             )
-            run("systemd-run", "--quiet", "--service-type=exec", "--unit=" + UNIT,
-                *("--property=" + setting for setting in settings), "--", "/usr/bin/bash", build["path"])
-            owner = props(UNIT)
+            if parent:
+                command = ("/usr/bin/python3", "-IB", build["path"], str(kit / "output"))
+            else:
+                settings += ("User=ubuntu", "Group=ubuntu", f"LoadCredential=admission.json:{admission['path']}")
+                command = ("/usr/bin/bash", build["path"])
+            run("systemd-run", "--quiet", "--service-type=exec", "--unit=" + unit,
+                *("--property=" + setting for setting in settings), "--", *command)
+            owner = props(unit)
             assert owner["InvocationID"] and owner["ActiveState"] == "active" and owner["AllowedCPUs"] == "56-57"
-            assert int(owner["MemoryMax"]) == RAM and owner["MemorySwapMax"] == "0"
-            launch = seal(KIT / "launch.json", {"admission": admission, "owner": owner})
+            assert int(owner["MemoryMax"]) == ram and owner["MemorySwapMax"] == "0"
+            launch = seal(kit / "launch.json", {"admission": admission, "owner": owner})
             print(json.dumps(launch), flush=True)
             return launch
 
     def finish(launch):
         owner = bound(launch)["owner"]
-        deadline = time.monotonic() + RUNTIME + 20
-        while props(UNIT, "ActiveState")["ActiveState"] in ("active", "activating", "deactivating"):
+        deadline = time.monotonic() + runtime + 20
+        while props(unit, "ActiveState")["ActiveState"] in ("active", "activating", "deactivating"):
             assert time.monotonic() < deadline
             time.sleep(5)
-        _, cursor = ops["closed"](UNIT, owner["InvocationID"])
-        output = KIT / "output"
+        _, cursor = ops["closed"](unit, owner["InvocationID"])
+        output = kit / "output"
+        if parent:
+            result = ref(output / "build.json")
+            record = bound(result)
+            assert record["schema"] == "foundation-epoch230-99625903-retained-parent-build-v1"
+            assert record["source"] == revision and record["invocation_id"] == owner["InvocationID"]
+            assert record["recipe_sha256"] == recipe_ref["sha256"] and record["worker"] == recipe["worker"]
+            assert record["tests_passed"] == len(recipe["test_names"])
+            assert record["replay_admitted"] is record["publication_authorized"] is False
+            assert record["node"] == ref(output / "jetstreamer-node")
+            assert record["native_tests"] == ref(output / "native-tests.txt")
+            assert record["capability"] == ref(output / "capability.json")
+            capability = bound(record["capability"])
+            assert (capability["epoch"], capability["bootstrap_slot"], capability["terminal_slot"]) == (230, 99603083, 99625903)
+            assert capability["worker_sha256"] == recipe["worker"]["sha256"]
+            assert capability["worker_spawned"] is capability["publication_authorized"] is False
+            closed = seal(kit / "verified-drain.json", {
+                "launch": launch, "build_record": result, "node": record["node"],
+                "capability": record["capability"], "pid1_success_cursor": cursor,
+                "replay_admitted": False, "publication_authorized": False,
+            })
+            print(json.dumps(closed), flush=True)
+            return
 
         def artifact(name):
             path = output / name
@@ -217,25 +268,24 @@ def main():
         assert proof["worker_sha256"] == worker["sha256"] and proof["worker_bytes"] == Path(worker["path"]).stat().st_size
         assert proof["native_tests_passed"] == 3 and proof["publication_authorized"] is False
         assert artifact("native-tests.txt")["sha256"] == proof["native_tests_sha256"]
-        result = seal(KIT / "verified-drain.json", {
+        result = seal(kit / "verified-drain.json", {
             "launch": launch, "build_record": build_record, "worker": worker, "pid1_success_cursor": cursor,
             "replay_admitted": False, "publication_authorized": False,
         })
         print(json.dumps(result), flush=True)
 
-    assert sys.argv[1:] in (["--check"], ["--await"])
-    if sys.argv[1:] == ["--check"]:
-        print(json.dumps({"recipe": recipe_ref, "input_scope": recipe["source"], "build_admitted": False}))
+    if arguments == ["--check"]:
+        print(json.dumps({"recipe": recipe_ref, "input_scope": scope_ref, "build_admitted": False}))
         return
-    with (KIT / "controller.lock").open("ab") as lock:
+    with (kit / "controller.lock").open("ab") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if (KIT / "verified-drain.json").is_file():
-            print(json.dumps(ref(KIT / "verified-drain.json")), flush=True)
+        if (kit / "verified-drain.json").is_file():
+            print(json.dumps(ref(kit / "verified-drain.json")), flush=True)
             return
-        if (KIT / "launch.json").is_file():
-            finish(ref(KIT / "launch.json"))
+        if (kit / "launch.json").is_file():
+            finish(ref(kit / "launch.json"))
             return
-        assert not (KIT / "admission.json").exists()
+        assert not (kit / "admission.json").exists()
         deadline = time.monotonic() + 3600
         last = None
         while True:

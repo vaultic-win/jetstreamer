@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch for the sealed retained epoch 230 parent recipe
+
+[Path]
+PathChanged=/var/lib/jetstreamer/horizon230-99625903-retained-parent-preparation-v1/recipe.json
+
+[Install]
+WantedBy=multi-user.target
