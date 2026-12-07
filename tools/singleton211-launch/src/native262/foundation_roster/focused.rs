@@ -1321,7 +1321,7 @@ pub(super) const RETAINED_99618434_230: Focused = Focused {
 
 pub(super) const RETAINED_99625903_230_FLAG: &str = "--adjacent230-99625903-retained-split-quote";
 pub(super) const RETAINED_99625903_230_GUARD: &str =
-    "/var/lib/jetstreamer/horizon230-99625903-retained-guard-tools-v1/guard";
+    "/var/lib/jetstreamer/horizon230-99625903-retained-guard-build-v1/output/guard";
 pub(super) const RETAINED_99625903_230: Focused = Focused {
     epoch: 230,
     unit: "horizon-qualify-230-retained-99625903-split-v1.service",
@@ -2598,6 +2598,7 @@ pub(super) const SCOPES: &[&Focused] = &[
     &SCRATCH_RETRY_99610874_230,
     &SCRATCH_RETRY_V4_99610874_230,
     &RETAINED_99618434_230,
+    &RETAINED_99625903_230,
     &V1627_230,
     &ADJACENT_230,
     &NEXT_V1627_230,
@@ -3802,6 +3803,12 @@ mod tests {
         assert!(retained.has_split_startup());
         assert_eq!(retained.scratch_cap + retained.receipt_disk, (8 << 30) + (128 << 20));
         assert_eq!(retained.producer_memory + retained.control_memory() + (1 << 30), 323 << 30);
+        let extended = by_unit(RETAINED_99625903_230.unit).unwrap();
+        assert_eq!((extended.first, extended.last), (99_603_084, 99_625_903));
+        assert!(extended.has_split_startup());
+        assert_eq!(extended.scratch_cap + extended.receipt_disk, (10 << 30) + (128 << 20));
+        assert_eq!(extended.producer_memory + extended.control_memory() + (1 << 30), 451 << 30);
+        assert_ne!(retained.guard, extended.guard);
     }
 
 
@@ -5203,7 +5210,7 @@ impl Focused {
         if self.is_checkpoint264() {
             return 2 << 30;
         }
-        if [RETAINED_99579782_230.unit, RETAINED_99579782_RETRY_230.unit, ADJACENT_99587581_230.unit, ADJACENT_99595323_230.unit, ADJACENT_99603083_230.unit, ADJACENT_99610874_230.unit, TRACE_99610874_230.unit, REPAIR_99610874_230.unit, COLD_CURSOR_RETRY_99610874_230.unit, SCRATCH_RETRY_99610874_230.unit, SCRATCH_RETRY_V4_99610874_230.unit, RETAINED_99618434_230.unit, HELD_128186873_296.unit, ADJACENT_128193392_296.unit, ADJACENT_128199943_296.unit, ADJACENT_128207919_296.unit, ADJACENT_128215124_296.unit, ADJACENT_128221989_296.unit, ADJACENT_128229757_296.unit, ADJACENT_128237150_296.unit, RETAINED_128245311_296.unit, RETAINED_128258593_296.unit, DIRECT_128273877_296.unit, DIRECT_128287189_296.unit, DIRECT_128301969_296.unit, DIRECT_128311552_296.unit, DIRECT_128311552_296_RETRY.unit].contains(&self.unit) {
+        if [RETAINED_99579782_230.unit, RETAINED_99579782_RETRY_230.unit, ADJACENT_99587581_230.unit, ADJACENT_99595323_230.unit, ADJACENT_99603083_230.unit, ADJACENT_99610874_230.unit, TRACE_99610874_230.unit, REPAIR_99610874_230.unit, COLD_CURSOR_RETRY_99610874_230.unit, SCRATCH_RETRY_99610874_230.unit, SCRATCH_RETRY_V4_99610874_230.unit, RETAINED_99618434_230.unit, RETAINED_99625903_230.unit, HELD_128186873_296.unit, ADJACENT_128193392_296.unit, ADJACENT_128199943_296.unit, ADJACENT_128207919_296.unit, ADJACENT_128215124_296.unit, ADJACENT_128221989_296.unit, ADJACENT_128229757_296.unit, ADJACENT_128237150_296.unit, RETAINED_128245311_296.unit, RETAINED_128258593_296.unit, DIRECT_128273877_296.unit, DIRECT_128287189_296.unit, DIRECT_128301969_296.unit, DIRECT_128311552_296.unit, DIRECT_128311552_296_RETRY.unit].contains(&self.unit) {
             return 2 << 30;
         }
         if self.unit == RETAINED_99571829_230.unit {
@@ -6221,6 +6228,8 @@ impl Focused {
             (96_u64 << 30, COLD_CURSOR_RETRY_99610874_230_GUARD)
         } else if self.unit == SCRATCH_RETRY_99610874_230.unit {
             (112_u64 << 30, SCRATCH_RETRY_99610874_230_GUARD)
+        } else if self.unit == RETAINED_99625903_230.unit {
+            (384_u64 << 30, RETAINED_99625903_230_GUARD)
         } else if self.unit == RETAINED_99618434_230.unit {
             (256_u64 << 30, RETAINED_99618434_230_GUARD)
         } else if self.unit == SCRATCH_RETRY_V4_99610874_230.unit {
@@ -6244,15 +6253,39 @@ impl Focused {
             );
         }
         let namespace_receipt = binding(&receipt["namespace_report"])?.sealed()?;
-        let retained = self.unit == RETAINED_99618434_230.unit;
+        let extended = self.unit == RETAINED_99625903_230.unit;
+        let retained = self.unit == RETAINED_99618434_230.unit || extended;
         let namespace = if retained {
             ensure!(namespace_receipt["returncode"] == 0, "retained epoch 230 namespace probe failed");
             let required = binding(&profile["required_predecessor"])?;
-            ensure!(
-                required.sha256 == "b3ffbd8fe4bd8267de24c8212d269a633bd353425e55ea5a96b550fa0de5efb8"
-                    && required.sealed()?["checkpoint"]["slot"] == 99_610_874,
-                "retained epoch 230 predecessor differs"
-            );
+            if extended {
+                ensure!(
+                    required == binding(&profile["source_window"])?
+                        && required.sha256 == "a9ee9a354aeca3797270006b5ff0afaa06c19577a77a1603ad609b5d76e9e961",
+                    "extended epoch 230 source scope differs",
+                );
+                let source = required.sealed()?;
+                let terminal = binding(&source["predecessor_terminal"])?.sealed()?;
+                let drain = binding(&source["predecessor_drain"])?.sealed()?;
+                let completion = binding(&drain["completion"])?.sealed()?;
+                ensure!(
+                    source["predecessor_bank"]["slot"] == 99_618_434
+                        && terminal["state"] == "checkpoint-verified"
+                        && terminal["producer_drained"] == true && terminal["guard_drained"] == true
+                        && terminal["private_output"]["terminal_checkpoint"] == source["predecessor_bank"]
+                        && drain["pid1_success_cursor"].as_str().is_some_and(|cursor| !cursor.is_empty())
+                        && completion["full_poh_verified"] == true
+                        && completion["producer_invocation"] == terminal["invocation_id"]
+                        && completion["terminal"] == source["predecessor_terminal"],
+                    "extended epoch 230 predecessor lacks a verified terminal and PoH drain",
+                );
+            } else {
+                ensure!(
+                    required.sha256 == "b3ffbd8fe4bd8267de24c8212d269a633bd353425e55ea5a96b550fa0de5efb8"
+                        && required.sealed()?["checkpoint"]["slot"] == 99_610_874,
+                    "retained epoch 230 predecessor differs",
+                );
+            }
             serde_json::from_str(text(&namespace_receipt, "stdout")?)?
         } else {
             namespace_receipt
@@ -6263,7 +6296,7 @@ impl Focused {
         binding(&profile["source_window"])?.sealed()?;
         binding(&profile["checkpoint_names"])?.bytes(true)?;
         let inputs = profile["readonly_bindings"].as_array().context("epoch 230 input bindings")?;
-        let repair = [REPAIR_99610874_230.unit, SCRATCH_RETRY_99610874_230.unit, SCRATCH_RETRY_V4_99610874_230.unit, RETAINED_99618434_230.unit, COLD_CURSOR_RETRY_99610874_230.unit].contains(&self.unit);
+        let repair = retained || [REPAIR_99610874_230.unit, SCRATCH_RETRY_99610874_230.unit, SCRATCH_RETRY_V4_99610874_230.unit, COLD_CURSOR_RETRY_99610874_230.unit].contains(&self.unit);
         let projections = if repair { 5 } else { 4 };
         ensure!(
             receipt["schema"] == self.preflight_schema
@@ -6302,7 +6335,12 @@ impl Focused {
             let worker = ledger.join("historical-worker");
             let snapshot_name = Path::new(text(&inputs[3], "path")?)
                 .file_name().context("epoch 230 repair snapshot filename")?;
-            let parent = if retained {
+            let parent = if extended {
+                Bound::new(
+                    "/var/lib/jetstreamer/horizon230-99625903-retained-parent-deployment-v1/acceptance.json",
+                    "598fae4db372909decffd513fe63b0e3d1ec64e12663149df2c9b252c1ebef4d",
+                )
+            } else if retained {
                 Bound::new(
                     "/var/lib/jetstreamer/horizon230-99618434-retained-parent-deployment-v1/acceptance.json",
                     "31d4c60f854a7cb179112adfabb2ddbcf21b66c99314d424a812135d9fa51e76",
@@ -6369,7 +6407,9 @@ impl Focused {
                     && inputs[4]["kind"] == "historical-worker"
                     && inputs[4]["path"] == profile["worker"]["path"]
                     && inputs[4]["sha256"] == profile["worker"]["sha256"]
-                    && inputs[4]["sha256"] == if retained {
+                    && inputs[4]["sha256"] == if extended {
+                        "403b9c93c6c6876e8b8987b1ec20b65ee106eb46b9403f007d104243d70b25fd"
+                    } else if retained {
                         "49ddd332a960b1d6c9a3a90bca6d85491cb97ca3e9b0fa43bd3f021bb704b9cd"
                     } else {
                         "d3a95668d141ede8e78f393adf6d8a924e5525ffec986df38af2709f3997dc71"
@@ -6412,6 +6452,7 @@ impl Focused {
             SCRATCH_RETRY_99610874_230.unit,
             SCRATCH_RETRY_V4_99610874_230.unit,
             RETAINED_99618434_230.unit,
+            RETAINED_99625903_230.unit,
             RETAINED_128245311_296.unit,
             RETAINED_128258593_296.unit,
             DIRECT_128273877_296.unit,
@@ -7003,7 +7044,7 @@ impl Focused {
 
     pub(super) fn preflight(&self) -> Result<Bound> {
         let state = Path::new(self.state);
-        let name = if self.unit == RETAINED_99618434_230.unit {
+        let name = if [RETAINED_99618434_230.unit, RETAINED_99625903_230.unit].contains(&self.unit) {
             "exact-namespace-preflight.json"
         } else if self.unit == ADJACENT_128199943_296.unit {
             "preflight-104G-native.json"
@@ -7028,7 +7069,7 @@ impl Focused {
             self.retained_296_split_preflight(&receipt, &profile)?;
             return Ok(reference);
         }
-        if [ADJACENT_99587581_230.unit, ADJACENT_99595323_230.unit, ADJACENT_99603083_230.unit, ADJACENT_99610874_230.unit, TRACE_99610874_230.unit, REPAIR_99610874_230.unit, SCRATCH_RETRY_99610874_230.unit, SCRATCH_RETRY_V4_99610874_230.unit, RETAINED_99618434_230.unit, COLD_CURSOR_RETRY_99610874_230.unit].contains(&self.unit) {
+        if [ADJACENT_99587581_230.unit, ADJACENT_99595323_230.unit, ADJACENT_99603083_230.unit, ADJACENT_99610874_230.unit, TRACE_99610874_230.unit, REPAIR_99610874_230.unit, SCRATCH_RETRY_99610874_230.unit, SCRATCH_RETRY_V4_99610874_230.unit, RETAINED_99618434_230.unit, RETAINED_99625903_230.unit, COLD_CURSOR_RETRY_99610874_230.unit].contains(&self.unit) {
             self.adjacent230_preflight(&receipt, &profile)?;
             return Ok(reference);
         }
