@@ -105,7 +105,19 @@ def run(plan_path, plan_sha):
     unit, invocation = plan["unit"], os.environ["INVOCATION_ID"]
     assert split_startup.HEX_INVOCATION.fullmatch(invocation)
     private = Path("/home/ubuntu/.jetstreamer-private")
-    if unit in ADJACENT_230_CHECKPOINTS:
+    direct_296_checkpoints = {
+        "horizon-qualify-296-direct-128301969-split-v1.service": 128301969,
+        "horizon-qualify-296-direct-128301969-split-fixture-v1.service": 128301969,
+        "horizon-qualify-296-direct-128311552-split-v1.service": 128311552,
+        "horizon-qualify-296-direct-128311552-split-fixture-v1.service": 128311552,
+    }
+    if unit in direct_296_checkpoints:
+        checkpoint = direct_296_checkpoints[unit]
+        assert plan["schema"] == f"foundation-epoch296-direct-{checkpoint}-split-startup-v1"
+        home_bytes = 10 << 30
+        leaf = unit.removeprefix("horizon-qualify-").removesuffix(".service")
+        run_root = private / f"qualification-{leaf}"
+    elif unit in ADJACENT_230_CHECKPOINTS:
         checkpoint = ADJACENT_230_CHECKPOINTS[unit]
         assert plan["schema"] == f"foundation-epoch230-adjacent-{checkpoint}-startup-v1"
         suffix = {

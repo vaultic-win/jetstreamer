@@ -212,6 +212,10 @@ def issue(plan_ref, guard, runner, runner_plan, timer, release_root):
             'horizon-qualify-230-adjacent-99610874-cold-cursor-retry-split-v2.service',
             'horizon-qualify-230-adjacent-99610874-scratch-retry-split-v3.service',
             'horizon-qualify-230-adjacent-99610874-scratch-retry-split-v4.service',
+            'horizon-qualify-296-direct-128301969-split-v1.service',
+            'horizon-qualify-296-direct-128301969-split-fixture-v1.service',
+            'horizon-qualify-296-direct-128311552-split-v1.service',
+            'horizon-qualify-296-direct-128311552-split-fixture-v1.service',
         )
     ready_uid = 1000 if canary is None else canary["expected_uid"]
     ready_ref, ready, _ = read_document(ready_path, ready_uid)
