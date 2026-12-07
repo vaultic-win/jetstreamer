@@ -552,6 +552,9 @@ fn main() -> Result<()> {
         [command, terminal_sha, verification_sha] if command == "compare-266-115093827-retained-overlap" => {
             bridge266_overlap::compare_115093827_retained(terminal_sha, verification_sha)?
         }
+        [command, terminal_sha, verification_sha] if command == "compare-266-115107409-retained-overlap" => {
+            bridge266_overlap::compare_115107409_retained(terminal_sha, verification_sha)?
+        }
         [command, terminal_sha, verification_sha] if command == "compare-266-115100605-retained-overlap" => {
             bridge266_overlap::compare_115100605_retained(terminal_sha, verification_sha)?
         }
