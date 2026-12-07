@@ -180,6 +180,17 @@ const EPOCH264_LARGER_SPLIT_UNIT: &str = "horizon-qualify-264-114058310-split-v3
 const EPOCH264_LARGER_SPLIT_FIXTURE_UNIT: &str =
     "horizon-qualify-264-114058310-split-fixture-v3.service";
 
+const EPOCH264_SCRATCH384_SPLIT_UNIT: &str = "horizon-qualify-264-114058310-split-v4.service";
+const EPOCH264_SCRATCH384_SPLIT_FIXTURE_UNIT: &str =
+    "horizon-qualify-264-114058310-split-fixture-v4.service";
+
+fn checkpoint264_scratch384_split(unit: &str) -> bool {
+    matches!(
+        unit,
+        EPOCH264_SCRATCH384_SPLIT_UNIT | EPOCH264_SCRATCH384_SPLIT_FIXTURE_UNIT
+    )
+}
+
 fn checkpoint264_larger_split(unit: &str) -> bool {
     matches!(unit, EPOCH264_LARGER_SPLIT_UNIT | EPOCH264_LARGER_SPLIT_FIXTURE_UNIT)
 }
@@ -190,6 +201,7 @@ fn checkpoint264_split(unit: &str) -> bool {
         EPOCH264_SPLIT_UNIT | EPOCH264_SPLIT_FIXTURE_UNIT
             | EPOCH264_RETRY_SPLIT_UNIT | EPOCH264_RETRY_SPLIT_FIXTURE_UNIT
             | EPOCH264_LARGER_SPLIT_UNIT | EPOCH264_LARGER_SPLIT_FIXTURE_UNIT
+            | EPOCH264_SCRATCH384_SPLIT_UNIT | EPOCH264_SCRATCH384_SPLIT_FIXTURE_UNIT
     )
 }
 
