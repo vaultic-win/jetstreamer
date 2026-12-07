@@ -6703,7 +6703,8 @@ impl Focused {
                     && Path::new(text(index_input, "destination")?) == Path::new(self.root).join(relative),
                 "epoch 296 final-tail retry lacks the proven read-only successor index",
             );
-            binding(&index["index"])?.artifact()?;
+            let index_descriptor = &index["index"];
+            Bound::new(text(index_descriptor, "path")?, text(index_descriptor, "sha256")?).artifact()?;
             let measured = mounts["checked_bindings"].as_array().context("epoch 296 retry mount identities")?;
             ensure!(measured.len() == 6 && measured[..5] == views[..], "epoch 296 retry dropped an original input");
             Some(measured.clone())
