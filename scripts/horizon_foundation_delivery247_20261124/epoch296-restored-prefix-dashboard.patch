@@ -1,0 +1,48 @@
+--- a/gent_dashboard_live_delivery.py
++++ b/gent_dashboard_live_delivery.py
+@@ -3402 +3402 @@
+-                        row.update(restore_read_cursor(restore, restored_owner, process, manifest))
++                        row.update(restore_read_cursor(restore, restored_owner, process, manifest, row["slot"], eta))
+@@ -3408,2 +3408,2 @@
+-                        row.update(work="Canonical assembly preparation",
+-                                   attention="The seekable prefix passed authenticated readback and full PoH. The private assembly consumer is next.")
++                        row.update(state="Stalled", verification_delta=0, work="Verified prefix handoff",
++                                   attention="The seekable prefix passed authenticated readback and full PoH. The private prefix selector is next.")
+@@ -3453 +3453 @@
+-def restore_read_cursor(restore, launch, process, manifest):
++def restore_read_cursor(restore, launch, process, manifest, slot, eta):
+@@ -3461,0 +3462,2 @@
++        blocks = []
++        readback_verified = False
+@@ -3462,0 +3465,3 @@
++            if readback_verified and (match := re.fullmatch(rb"PoH blocks verified: ([0-9]+)", raw)):
++                blocks.append(int(match[1]))
++                continue
+@@ -3467,3 +3472,4 @@
+-            if (event.get("event") == "r2-readback-progress"
+-                    and event.get("key") == manifest["object_key"]
+-                    and event.get("total_bytes") == manifest["ciphertext_length"]):
++            if (event.get("key") != manifest["object_key"]
++                    or event.get("total_bytes") != manifest["ciphertext_length"]):
++                continue
++            if event.get("event") == "r2-readback-progress":
+@@ -3470,0 +3477,5 @@
++            elif (event.get("event") == "r2-readback-verified"
++                  and event.get("whole_file_sha256_verified") is True
++                  and event.get("hashed_bytes") == manifest["ciphertext_length"]):
++                readback_verified = True
++                blocks.clear()
+@@ -3472 +3483,12 @@
+-    if not events or live_owner(launch) != process:
++    if live_owner(launch) != process:
++        return {}
++    if readback_verified and blocks:
++        fresh = 0 <= (datetime.now(UTC) - observed).total_seconds() <= 120
++        delta = blocks[-1] - blocks[-2] if fresh and len(blocks) >= 2 and blocks[-1] > blocks[-2] else 0
++        attention = f"The restored prefix has verified PoH through {blocks[-1]:,} blocks."
++        if not delta:
++            attention += " Waiting for a fresh PoH counter."
++        return verification_lane(296, "Restored prefix PoH", slot, None, None, delta, launch, observed, eta) | {
++            "attention": attention, "verification_delta_unit": "blocks",
++        }
++    if not events:
