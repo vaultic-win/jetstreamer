@@ -1044,10 +1044,10 @@ pub(super) fn inputs(route: &Scope, profile: &Bound) -> Result<Value> {
     let (scope, predecessor) = if route.unit == PREDECESSOR.unit {
         (read_predecessor_profile(profile)?, None)
     } else {
-        let (scope, verification) = if matches!(route.last, 98_111_185 | 98_118_328 | 98_125_998 | 98_133_478 | 98_140_845 | 98_148_166 | 98_155_903 | 98_163_407 | 98_170_549 | 98_178_132 | 98_186_081 | 98_193_743 | 98_201_772 | 98_209_556) {
-            read_later_profile(route, profile)?
-        } else {
+        let (scope, verification) = if route.unit == SUCCESSOR.unit || route.unit == REPAIR.unit {
             read_successor_profile(route, profile)?
+        } else {
+            read_later_profile(route, profile)?
         };
         (scope, Some(verification))
     };
@@ -1588,5 +1588,16 @@ mod tests {
         assert_eq!(
             CHECKPOINT_98140845.checkpoint_start(),
             (BOOTSTRAP, FIRST, FIRST_ARCHIVE)
+        );
+    }
+
+    #[test]
+    fn direct_checkpoint_uses_its_later_profile_binding() {
+        let reference = Bound::new("/not-the-sealed-profile.json", "0".repeat(64));
+        let error = inputs(&CHECKPOINT_98217355, &reference).unwrap_err().to_string();
+        assert!(
+            error.contains("epoch 227 next checkpoint profile")
+                || error.contains("epoch 227 98217355 profile"),
+            "{error}"
         );
     }
