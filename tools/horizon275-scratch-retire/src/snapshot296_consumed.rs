@@ -40,6 +40,94 @@ pub(super) struct ConsumedBootstrap {
     stopped: &'static [(&'static str, &'static str, StoppedReference)],
 }
 
+const AFTER_128115710: ConsumedBootstrap = ConsumedBootstrap {
+    epoch: 296,
+    bucket: "mainnet-beta-ledger-us-ny5",
+    prefix: "127870084/hourly",
+    custody_sha: None,
+    slot: 128_115_710,
+    terminal_slot: 128_122_396,
+    state: "/var/lib/jetstreamer/horizon296-128115710-bootstrap-retirement-v1",
+    window: "/var/lib/jetstreamer/horizon296-codec-window-128122396-v1",
+    cache: "/home/ubuntu/.jetstreamer-private/epoch296-post128115710-source.s2RSd0qv/intake",
+    reader_scope: "/home/ubuntu/.jetstreamer-private/epoch296-post128115710-source.s2RSd0qv",
+    apply_unit: Some("qa-foundation-296-128115710-retirement-apply-v1.service"),
+    name: "snapshot-128115710-A137L7zVS67sEdEWiFQEwp3ULGxBczeVB8zGtgqBCudu.tar.zst",
+    size: 21_445_022_282,
+    generation: 1_649_156_930_896_159,
+    sha: "1fb29a8df3725a74face04dcdef0397db2836b80f72614923443bc48cc9bac9e",
+    crc32c: "v3tVtg==",
+    md5: "UCLkvxf+Jo/OEr3srd/YiQ==",
+    etag: "CJ+Crqjk/PYCEAE=",
+    restore_proof: "/var/lib/jetstreamer/horizon296-128115710-bootstrap-retirement-v1/restore-proof.json",
+    restore_sha: "1aff1eebb5e0ea1c924a424913e8f9c1a3bb5fdbd1b961cc8ae4d222595a731e",
+    profile_name: "profile.json",
+    profile_sha: "521d345e8db87df05d9aa312f71357daaeaa139da49031bdcb90ad14a3e8174b",
+    terminal_sha: "9a78956c089ac46d83006ed0763fe72743c398cb549f47aaec2395ac2376f259",
+    poh_sha: "97a95ef948a7407822d80cf476f31fd5628c9c428e117db87b47efdc569e5529",
+    archive_sha: "dd5063a0238f281eebd90729cf737279a6e4bf9a5ed239a5dfba953b89abe751",
+    producer: (
+        "horizon-qualify-296-codec-window-128122396-v1.service",
+        "569a3b66ab9643cea49e4f12e25fda57",
+    ),
+    guard: "horizon-296-codec-window-128122396-protective-v1.service",
+    timer: "horizon-296-codec-window-128122396-protective-v1.timer",
+    watcher: (
+        "epoch296-codec-128122396-terminal-v1.service",
+        "91e924e765a24b5abd07d34e7bdb63b2",
+    ),
+    verifier: (
+        "qa-foundation-296-128122396-private-verification-v1.service",
+        "f7cc21da436d4dd1ba3c61790cabc1e6",
+    ),
+    blocks: 6_300,
+    stopped: &[],
+};
+
+const AFTER_128122396: ConsumedBootstrap = ConsumedBootstrap {
+    epoch: 296,
+    bucket: "mainnet-beta-ledger-us-ny5",
+    prefix: "127870084/hourly",
+    custody_sha: None,
+    slot: 128_122_396,
+    terminal_slot: 128_129_775,
+    state: "/var/lib/jetstreamer/horizon296-128122396-bootstrap-retirement-v1",
+    window: "/var/lib/jetstreamer/horizon296-codec-window-128129775-v1",
+    cache: "/home/ubuntu/.jetstreamer-private/epoch296-post128122396-source.A9i6gDGv/intake",
+    reader_scope: "/home/ubuntu/.jetstreamer-private/epoch296-post128122396-source.A9i6gDGv",
+    apply_unit: Some("qa-foundation-296-128122396-retirement-apply-v1.service"),
+    name: "snapshot-128122396-BkWude5vAcBSAphqCizg3Ucyc5xL1TNRBLuQEi8TvzHQ.tar.zst",
+    size: 21_474_805_450,
+    generation: 1_649_156_927_111_483,
+    sha: "c23c4cbd47a7993d5f7ec94d1edf1964cd74ae2a2fe4cd75660d7e64b5f98cc5",
+    crc32c: "UoWONg==",
+    md5: "ONkNPw3qeF03e8X135L1sw==",
+    etag: "CLuCx6bk/PYCEAE=",
+    restore_proof: "/var/lib/jetstreamer/horizon296-128122396-bootstrap-retirement-v1/restore-proof.json",
+    restore_sha: "aa85593232dc29ddb824d8812f8580725f807f199d15e2bf428b1dd9675e4239",
+    profile_name: "profile.json",
+    profile_sha: "080d51f111314e9dad058e6727476e57e8359a2ed3c548ba1e5c17c93172c539",
+    terminal_sha: "06c8eec8202d3fcc770a7f820b2ad8ee4f5daa2bf7fbae6467ff4d057db65140",
+    poh_sha: "93d5a2491c474ec82253ee42c2ac43d1de3f934b625e88a287334f4414504ffd",
+    archive_sha: "4b4cf9fcb79df6e0f6f113922f6a23dacb7e95d43220884fdb53a71b367856fa",
+    producer: (
+        "horizon-qualify-296-codec-window-128129775-v1.service",
+        "700a5a1127a8407e87b49709048cb1bd",
+    ),
+    guard: "horizon-296-codec-window-128129775-protective-v1.service",
+    timer: "horizon-296-codec-window-128129775-protective-v1.timer",
+    watcher: (
+        "epoch296-codec-128129775-terminal-v1.service",
+        "49a44ddc1c18453cb1af76fd0c1c24cf",
+    ),
+    verifier: (
+        "qa-foundation-296-128129775-private-verification-v1.service",
+        "2ccfd8c6a8ee4c8489371f6d65eb3f06",
+    ),
+    blocks: 7_200,
+    stopped: &[],
+};
+
 const AFTER_128129775: ConsumedBootstrap = ConsumedBootstrap {
     epoch: 296,
     bucket: "mainnet-beta-ledger-us-ny5",
@@ -707,6 +795,12 @@ pub(super) fn for_command(command: &str) -> Option<&'static ConsumedBootstrap> {
         }
         "--check-bootstrap-296-128157157" | "--retire-bootstrap-296-128157157" => {
             Some(&AFTER_128157157)
+        }
+        "--check-bootstrap-296-128115710" | "--retire-bootstrap-296-128115710" => {
+            Some(&AFTER_128115710)
+        }
+        "--check-bootstrap-296-128122396" | "--retire-bootstrap-296-128122396" => {
+            Some(&AFTER_128122396)
         }
         "--check-bootstrap-296-128136138" | "--retire-bootstrap-296-128136138" => {
             Some(&AFTER_128136138)
