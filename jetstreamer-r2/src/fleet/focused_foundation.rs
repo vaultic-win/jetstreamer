@@ -1344,8 +1344,18 @@ const RETAINED_99919374_REPAIR_231: Hourly231 = Hourly231 {
     ..RETAINED_99888826_RETRY_231
 };
 
+const DIRECT_99926737_231: Hourly231 = Hourly231 {
+    unit: "horizon-qualify-checkpoint-continuation-231-99926737-direct-v1.service",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99926737-direct-v1",
+    state: "/var/lib/jetstreamer/horizon231-99926737-direct-runtime-v1",
+    profile_sha: "c91ead0e03209e51ac9dedfea44a4a866bfd6f8596d530a9ebfc4c780826a769",
+    preflight_sha: "666af6df40b9bdfc189b5d935744b404fd1a34be04f46beb38454421017466dc",
+    cap: 6 << 30,
+    ..RETAINED_99926737_231
+};
+
 fn hourly231_scope(unit: &str) -> Option<&'static Hourly231> {
-    [&HOURLY_231, &EXTENSION_231, &RETRY_EXTENSION_231, &FOLLOWING_231, &HOURLY_99834333_231, &HOURLY_99841973_231, &ADJACENT_99849803_231, &ADJACENT_RETRY_231, &ADJACENT_99857650_231, &ADJACENT_99865367_231, &ADJACENT_99873490_231, &ADJACENT_99881173_231, &RETAINED_99888826_231, &RETAINED_99888826_RETRY_231, &RETAINED_99896114_231, &RETAINED_99904088_231, &RETAINED_99911642_231, &RETAINED_99919374_231, &RETAINED_99919374_REPAIR_231, &RETAINED_99926737_231]
+    [&HOURLY_231, &EXTENSION_231, &RETRY_EXTENSION_231, &FOLLOWING_231, &HOURLY_99834333_231, &HOURLY_99841973_231, &ADJACENT_99849803_231, &ADJACENT_RETRY_231, &ADJACENT_99857650_231, &ADJACENT_99865367_231, &ADJACENT_99873490_231, &ADJACENT_99881173_231, &RETAINED_99888826_231, &RETAINED_99888826_RETRY_231, &RETAINED_99896114_231, &RETAINED_99904088_231, &RETAINED_99911642_231, &RETAINED_99919374_231, &RETAINED_99919374_REPAIR_231, &RETAINED_99926737_231, &DIRECT_99926737_231]
         .into_iter()
         .find(|scope| scope.unit == unit)
 }
@@ -1567,6 +1577,13 @@ const SCOPES: &[Scope] = &[
         unit: RETAINED_99926737_231.unit,
         attempt: "retained-99926737-v1",
         state: "horizon231-99926737-retained-runtime-v1",
+        kind: "epoch231-private-hourly-checkpoint",
+    },
+    Scope {
+        epoch: 231,
+        unit: DIRECT_99926737_231.unit,
+        attempt: "epoch231-99926737-direct-v1",
+        state: "horizon231-99926737-direct-runtime-v1",
         kind: "epoch231-private-hourly-checkpoint",
     },
     Scope {
@@ -2565,6 +2582,7 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
         let release = evidence(launch, "guard_release_fit")?;
         let mut expected_plan = profile["node_plan_inputs"].clone();
         let adjacent_start = match hourly.unit {
+            unit if unit == DIRECT_99926737_231.unit => Some(99_919_375),
             unit if unit == ADJACENT_99857650_231.unit => Some(99_849_804),
             unit if unit == ADJACENT_99865367_231.unit => Some(99_857_651),
             unit if unit == ADJACENT_99873490_231.unit => Some(99_865_368),
