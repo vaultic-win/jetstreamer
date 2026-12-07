@@ -174,6 +174,10 @@ const EPOCH296_128301969_SPLIT_UNIT: &str =
     "horizon-qualify-296-direct-128301969-split-v1.service";
 const EPOCH296_128301969_SPLIT_FIXTURE_UNIT: &str =
     "horizon-qualify-296-direct-128301969-split-fixture-v1.service";
+const EPOCH296_128311552_SPLIT_UNIT: &str =
+    "horizon-qualify-296-direct-128311552-split-v1.service";
+const EPOCH296_128311552_SPLIT_FIXTURE_UNIT: &str =
+    "horizon-qualify-296-direct-128311552-split-fixture-v1.service";
 
 fn direct296_split(unit: &str) -> bool {
     matches!(
@@ -181,6 +185,7 @@ fn direct296_split(unit: &str) -> bool {
         EPOCH296_128273877_SPLIT_UNIT | EPOCH296_128273877_SPLIT_FIXTURE_UNIT
             | EPOCH296_128287189_SPLIT_UNIT | EPOCH296_128287189_SPLIT_FIXTURE_UNIT
             | EPOCH296_128301969_SPLIT_UNIT | EPOCH296_128301969_SPLIT_FIXTURE_UNIT
+            | EPOCH296_128311552_SPLIT_UNIT | EPOCH296_128311552_SPLIT_FIXTURE_UNIT
     )
 }
 
