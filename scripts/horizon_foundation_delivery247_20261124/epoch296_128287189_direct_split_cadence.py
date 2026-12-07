@@ -16,6 +16,8 @@ ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-296-direct-12828718
 UNIT = "horizon-qualify-296-direct-128287189-split-v1.service"
 VERSION = "epoch296-128287189-direct-split-v1"
 KIND = "epoch296-private-direct-128287189-split-window"
+SUBRANGE_ACCOUNT = BASE / "horizon266-115063169-subrange-restore-operator-v4/account.py"
+SUBRANGE_ACCOUNT_SHA = "b97447c81dcbe66db843a1d7a9c1f9c07ca1a87f6e1e8d4d13b2b859b56ef2cc"
 
 
 def checked_release():
@@ -140,6 +142,12 @@ def main():
             accounting = runpy.run_path(str(path))
             _, qualification, _ = accounting["context"]()
             if evidence := accounting["measure"](ops, qualification, roster["path"]):
+                print(json.dumps(evidence), flush=True)
+        if ops["props"]("foundation-266-115063169-archive-restore-subrange-v4.service",
+                        "ActiveState")["ActiveState"] == "active":
+            assert sha256(SUBRANGE_ACCOUNT.read_bytes()).hexdigest() == SUBRANGE_ACCOUNT_SHA
+            stages = runpy.run_path(str(SUBRANGE_ACCOUNT))
+            if evidence := stages["measure"](ops, release["qualification"], roster["path"]):
                 print(json.dumps(evidence), flush=True)
     else:
         raise SystemExit("expected run, account or --run-native-binding")
