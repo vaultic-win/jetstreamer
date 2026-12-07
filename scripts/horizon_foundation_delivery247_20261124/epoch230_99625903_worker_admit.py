@@ -1,4 +1,4 @@
-"""Build the retained epoch 230 worker or parent inside a protected window."""
+"""Build the retained epoch 230 worker, parent or guard inside a protected window."""
 
 import fcntl
 from hashlib import file_digest
@@ -30,20 +30,28 @@ def main():
     assert os.geteuid() == 0 and __debug__
     os.umask(0o077)
     arguments = sys.argv[1:]
-    parent = arguments[:1] == ["--parent"]
-    if parent:
-        arguments = arguments[1:]
+    component = "worker"
+    if arguments[:1] in (["--parent"], ["--guard"]):
+        component, arguments = arguments[0][2:], arguments[1:]
     assert arguments in (["--check"], ["--await"])
-    component = "parent" if parent else "worker"
-    kit = BASE / f"horizon230-99625903-retained-{component}-preparation-v1"
+    parent, guard_build = component == "parent", component == "guard"
+    component_folder = "guard-build" if guard_build else f"{component}-preparation"
+    kit = BASE / f"horizon230-99625903-retained-{component_folder}-v1"
     unit = f"qa-foundation-230-99625903-retained-{component}-build-v1.service"
-    ram, disk, runtime = (28 << 30, 256 << 20, 520) if parent else (24 << 30, 64 << 20, 690)
+    ram, disk, runtime = {
+        "parent": (28 << 30, 256 << 20, 520),
+        "worker": (24 << 30, 64 << 20, 690),
+        "guard": (8 << 30, 64 << 20, 220),
+    }[component]
     ops = runpy.run_path(str(HELPER))
     ref, bound, props, run, seal, cpus = (ops[key] for key in ("ref", "bound", "props", "run", "seal", "cpus"))
     assert ref(HELPER)["sha256"] == "31ac82e5f96ad654a896247001e468921e248a45a7a30e171794613e169b5f0b"
     recipe_ref = ref(kit / "recipe.json")
-    expected = ("b2039bd43930b177456bd117ad5fc533ae7993708bd3759f11cfb4ec3ded660e" if parent else
-                "3f12d451333bcb676a655c255302d888602df25d9e161c47da8c17e8512bf329")
+    expected = {
+        "parent": "b2039bd43930b177456bd117ad5fc533ae7993708bd3759f11cfb4ec3ded660e",
+        "worker": "3f12d451333bcb676a655c255302d888602df25d9e161c47da8c17e8512bf329",
+        "guard": "7e5582e189dfb643ed5b9308c6dae71fd36022b2151d4b9918d01e55be360249",
+    }[component]
     assert recipe_ref["sha256"] == expected
     recipe = bound(recipe_ref)
     if parent:
@@ -58,12 +66,17 @@ def main():
         assert acceptance["worker_drain"] == recipe["worker_drain"]
         scope_ref, revision = recipe["diagnostic_source"], recipe["source"]
         fixture = None
+    elif guard_build:
+        build = ref(kit / "build.py")
+        assert recipe["actor"] == build and recipe["publication_authorized"] is False
+        scope_ref, revision = recipe["diagnostic_source"], recipe["revision"]
+        fixture = None
     else:
         build, fixture = (ref(kit / name) for name in ("build.sh", "preflight.py"))
         assert (build["sha256"], fixture["sha256"]) == (recipe["actor_sha256"], recipe["preflight_sha256"])
         scope_ref, revision = recipe["source"], recipe["revision"]
     scope = bound(scope_ref)
-    assert parent or scope["exact_source_revision"] == revision
+    assert component != "worker" or scope["exact_source_revision"] == revision
     assert (scope["epoch"], scope["first_slot"], scope["last_slot"]) == (230, 99603084, 99625903)
     assert not scope["replay_admitted"] and not scope["publication_authorized"]
     drain = bound(scope["predecessor_drain"])
@@ -97,6 +110,13 @@ def main():
 
     def admit():
         before = window()
+        if guard_build:
+            parent_drain = ref(BASE / "horizon230-99625903-retained-parent-preparation-v1/verified-drain.json")
+            accepted = bound(parent_drain)
+            assert accepted["pid1_success_cursor"] and accepted["publication_authorized"] is False
+            assert accepted["node"] == ref(accepted["node"]["path"])
+            capability = bound(accepted["capability"])
+            assert (capability["epoch"], capability["terminal_slot"]) == (230, 99625903)
         path = BASE / f"horizon262-foundation-roster-230-99625903-{component}-{time.time_ns()}"
         census = subprocess.run([release["roster"]["path"], str(path), "--active-census"],
                                 capture_output=True, text=True, timeout=75)
@@ -190,6 +210,7 @@ def main():
                 "recipe": recipe_ref, "actor": build, "preflight": fixture, "cpus": sorted(CPUS),
                 "ram_bytes": ram, "home_bytes": disk, "revision": revision,
                 "guard_floor_bytes": cap["guard_floor_bytes"],
+                "parent_drain": parent_drain if guard_build else None,
                 "replay_admitted": False, "publication_authorized": False,
             })
             settings = (
@@ -199,8 +220,10 @@ def main():
                 "TemporaryFileSystem=/tmp:size=8G,noswap,mode=1777", f"ReadWritePaths={kit / 'output'}",
                 f"StandardOutput=append:{kit / 'build.log'}", f"StandardError=append:{kit / 'build.log'}",
             )
-            if parent:
+            if parent or guard_build:
                 command = ("/usr/bin/python3", "-IB", build["path"], str(kit / "output"))
+                if guard_build:
+                    settings += ("LimitFSIZE=67108864:1099511627776",)
             else:
                 settings += ("User=ubuntu", "Group=ubuntu", f"LoadCredential=admission.json:{admission['path']}")
                 command = ("/usr/bin/bash", build["path"])
@@ -240,6 +263,20 @@ def main():
                 "launch": launch, "build_record": result, "node": record["node"],
                 "capability": record["capability"], "pid1_success_cursor": cursor,
                 "replay_admitted": False, "publication_authorized": False,
+            })
+            print(json.dumps(closed), flush=True)
+            return
+        if guard_build:
+            result = ref(output / "build.json")
+            record = bound(result)
+            assert record["schema"] == "foundation-epoch230-99625903-retained-guard-build-v1"
+            assert record["revision"] == revision and record["invocation_id"] == owner["InvocationID"]
+            assert record["recipe_sha256"] == recipe_ref["sha256"]
+            for name in ("guard", "guard-tests.log", "guard.d"):
+                assert record["artifacts"][name] == ref(output / name)["sha256"]
+            closed = seal(kit / "verified-drain.json", {
+                "launch": launch, "build_record": result, "guard": ref(output / "guard"),
+                "pid1_success_cursor": cursor, "replay_admitted": False, "publication_authorized": False,
             })
             print(json.dumps(closed), flush=True)
             return

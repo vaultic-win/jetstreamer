@@ -1,0 +1,16 @@
+[Unit]
+Description=Build and test the retained epoch 230 split guard after the parent
+ConditionPathExists=/var/lib/jetstreamer/horizon230-99625903-retained-parent-preparation-v1/verified-drain.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon230-99625903-retained-guard-build-v1/verified-drain.json
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon230-99625903-retained-guard-build-v1/admit.py --guard --await
+MemoryMax=4G
+MemorySwapMax=0
+TasksMax=64
+RuntimeMaxSec=2h
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
