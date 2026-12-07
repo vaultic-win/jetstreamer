@@ -990,6 +990,10 @@ pub(super) fn monitor_hourly296_128301969_direct_split_terminal(launch_sha: &str
     hourly::monitor(&hourly::EPOCH296_128301969_DIRECT_SPLIT, launch_sha)
 }
 
+pub(super) fn monitor_hourly296_128311552_direct_split_terminal(launch_sha: &str) -> Result<Value> {
+    hourly::monitor(&hourly::EPOCH296_128311552_DIRECT_SPLIT, launch_sha)
+}
+
 pub(super) fn check_hourly296_128287189_recovered_predecessor(profile_sha: &str) -> Result<Value> {
     hourly::check_296_recovered_predecessor(profile_sha)
 }
