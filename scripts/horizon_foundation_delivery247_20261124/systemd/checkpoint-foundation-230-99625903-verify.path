@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch for the retained epoch 230 terminal checkpoint at slot 99625903
+
+[Path]
+PathChanged=/var/lib/jetstreamer/horizon230-99625903-retained-runtime-v1/terminal.json
+
+[Install]
+WantedBy=multi-user.target

@@ -35,6 +35,14 @@ class Route:
 
 
 ROUTES = {
+    99625903: Route(
+        BASE / "horizon230-99625903-retained-runtime-v1",
+        BASE / "horizon230-99625903-retained-verification-tools-v1/admit-230-v3.py",
+        "0472991da4c3bb51977b678915af2127a278f6e54d84763885ac8f347ca32c71",
+        "verify-transition-v3.lock", "--await", "cd662d954e2d4bd89a16633cad4a66fe",
+        "qa-foundation-230-99625903-retained-private-verification-v1.service",
+        230, 22_820, 21_200, "foundation-epoch230-99625903-retained-private-verification-completion-v1",
+    ),
     230: Route(
         BASE / "horizon230-99618434-retained-runtime-v1",
         BASE / "horizon230-99618434-retained-verification-tools-v1/admit-230-v3.py",
