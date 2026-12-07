@@ -347,7 +347,10 @@ pub(super) fn prepare(n: &mut Native, unit: &str) -> Result<Value> {
     }))
 }
 
-fn check_sample_lineage(row: &Value, terminal: &Value, exit: &Value) -> Result<()> {
+const FAILED_99926737_TERMINAL_SHA: &str =
+    "22ea1763f4271c20c958c7a985a1b4129876df7090fdceafa83e34f0c5f32bc9";
+
+fn check_sample_lineage(row: &Value, terminal: &Value, exit: &Value, failed: bool) -> Result<()> {
     let owner = &row["producer"];
     let unit = text(terminal, "unit")?;
     ensure!(
@@ -364,8 +367,18 @@ fn check_sample_lineage(row: &Value, terminal: &Value, exit: &Value) -> Result<(
             && exit["properties"]["Id"] == unit
             && text(owner, "MainPID")?.parse::<u64>()? == num(exit, "producer_pid")?
             && exit["properties"]["ExecMainPID"] == owner["MainPID"]
-            && exit["properties"]["Result"] == "success"
-            && exit["properties"]["ExecMainStatus"] == "0",
+            && if failed {
+                unit == RETAINED_99926737_231.unit
+                    && terminal["private_output"].is_null()
+                    && terminal["failure"].as_str().is_some_and(|message| !message.is_empty())
+                    && exit["properties"]["ActiveState"] == "failed"
+                    && exit["properties"]["Result"] == "exit-code"
+                    && exit["properties"]["ExecMainCode"] == "1"
+                    && exit["properties"]["ExecMainStatus"] == "1"
+            } else {
+                exit["properties"]["Result"] == "success"
+                    && exit["properties"]["ExecMainStatus"] == "0"
+            },
         "epoch 231 terminal does not bind the sampled private producer"
     );
     Ok(())
@@ -413,6 +426,10 @@ pub(super) fn drained_sample(n: &mut Native, row: &Value) -> Result<Value> {
         let reference = Bound::new(&path, hash(&path)?);
         let terminal = reference.sealed()?;
         let launch_ref = binding(&terminal["launch"])?;
+        let failed = unit == RETAINED_99926737_231.unit && reference.sha256 == FAILED_99926737_TERMINAL_SHA;
+        let checkpoint = terminal.get("failure").is_some_and(Value::is_null)
+            && terminal["private_output"]["terminal_checkpoint"]["slot"] == route.last
+            && terminal["private_output"]["terminal_checkpoint"]["slot_complete"] == true;
         ensure!(
             launch_ref.path == state.join("cadence-registration.json"),
             "epoch 231 adjacent terminal refers to a different launch"
@@ -426,15 +443,44 @@ pub(super) fn drained_sample(n: &mut Native, row: &Value) -> Result<Value> {
                 && terminal["epoch"] == route.epoch
                 && terminal["guard_drained"] == true
                 && terminal["publication_authorized"] == false
-                && terminal.get("failure").is_some_and(Value::is_null)
-                && terminal["private_output"]["terminal_checkpoint"]["slot"] == route.last
-                && terminal["private_output"]["terminal_checkpoint"]["slot_complete"] == true
+                && (checkpoint || failed)
                 && launch["unit"] == route.unit
                 && launch["invocation_id"] == invocation
                 && launch["profile"] == json!(route.profile()),
             "epoch 231 adjacent replay did not reach its admitted private checkpoint"
         );
-        focused::drained(n, route.unit, route.guard, invocation)?;
+        if failed {
+            ensure!(
+                row["launch_receipt_sha256"] == launch_ref.sha256
+                    && binding(&terminal["pid1_exit"])?.path == state.join("exit/pid1-exit.json"),
+                "epoch 231 failed checkpoint does not bind the sampled launch and PID 1 exit"
+            );
+            let timer = n.show_fields(&format!("{}.timer", route.guard), "ActiveState,Job")?;
+            ensure!(timer["ActiveState"] == "inactive" && timer["Job"] == "", "epoch 231 timer still active");
+            let guard = format!("{}.service", route.guard);
+            let producer_status = n.show_fields(
+                route.unit, "ActiveState,InvocationID,MainPID,ControlPID,ControlGroup,Job,Result",
+            )?;
+            for (owner, status) in [
+                (route.unit, producer_status.clone()),
+                (guard.as_str(), n.show_fields(&guard, "ActiveState,MainPID,ControlPID,ControlGroup,Job")?),
+            ] {
+                ensure!(
+                    matches!(status["ActiveState"].as_str(), Some("inactive" | "failed"))
+                        && status["MainPID"] == "0" && status["ControlPID"] == "0"
+                        && status["ControlGroup"] == "" && status["Job"] == ""
+                        && !Path::new("/sys/fs/cgroup/system.slice").join(owner).exists(),
+                    "epoch 231 failed checkpoint owner {owner} has not drained"
+                );
+            }
+            ensure!(
+                producer_status["ActiveState"] == "failed" && producer_status["Result"] == "exit-code"
+                    && producer_status["InvocationID"] == invocation,
+                "epoch 231 failed checkpoint PID 1 invocation changed"
+            );
+        } else {
+            focused::drained(n, route.unit, route.guard, invocation)?;
+        }
         let owner = n.show_fields(watcher, "ActiveState,MainPID,ControlGroup,Job")?;
         ensure!(
             owner["ActiveState"] == "inactive" && owner["MainPID"] == "0"
@@ -451,7 +497,15 @@ pub(super) fn drained_sample(n: &mut Native, row: &Value) -> Result<Value> {
     };
     let terminal = reference.sealed()?;
     let exit = binding(&terminal["pid1_exit"])?.sealed()?;
-    check_sample_lineage(row, &terminal, &exit)?;
+    let failed = reference.sha256 == FAILED_99926737_TERMINAL_SHA;
+    if failed {
+        let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?.trim().replace('-', "");
+        ensure!(
+            exit["schema"] == "foundation-epoch231-hourly-pid1-exit-v1" && exit["boot_id"] == boot,
+            "epoch 231 failed checkpoint PID 1 boot identity changed"
+        );
+    }
+    check_sample_lineage(row, &terminal, &exit, failed)?;
     Ok(
         json!({"terminal":reference,"pid1_exit":terminal["pid1_exit"],
               "sampled_owner":row["producer"]}),
@@ -478,12 +532,38 @@ mod tests {
             "producer": {"Id": RETRY.producer, "InvocationID": RETRY.invocation, "MainPID": "104",
                          "ControlGroup": format!("/system.slice/{}", RETRY.producer)}
         });
-        assert!(check_sample_lineage(&row, &terminal, &exit).is_ok());
+        assert!(check_sample_lineage(&row, &terminal, &exit, false).is_ok());
         row["producer"]["MainPID"] = json!("105");
-        assert!(check_sample_lineage(&row, &terminal, &exit).is_err());
+        assert!(check_sample_lineage(&row, &terminal, &exit, false).is_err());
         row["producer"]["MainPID"] = json!("104");
         row["producer"]["InvocationID"] = json!("another-invocation");
-        assert!(check_sample_lineage(&row, &terminal, &exit).is_err());
+        assert!(check_sample_lineage(&row, &terminal, &exit, false).is_err());
+    }
+
+    #[test]
+    fn failed_checkpoint_releases_owner_without_accepting_output() {
+        let unit = RETAINED_99926737_231.unit;
+        let invocation = "5fccca6c072549e5831d2ea1a91a272a";
+        let properties = json!({
+            "Id": unit, "ActiveState": "failed", "InvocationID": invocation, "ExecMainPID": "104",
+            "Result": "exit-code", "ExecMainCode": "1", "ExecMainStatus": "1",
+        });
+        let launch = json!({"path": "/sealed/launch.json"});
+        let mut terminal = json!({
+            "unit": unit, "invocation_id": invocation, "producer": properties, "launch": launch,
+            "failure": "worker failed", "private_output": null,
+        });
+        let exit = json!({"producer_invocation": invocation, "producer_pid": 104,
+                          "properties": properties, "launch": launch});
+        let row = json!({
+            "epoch": 231, "phase": "diagnostic-qualification", "ordinary_replay_claim": false,
+            "producer": {"Id": unit, "InvocationID": invocation, "MainPID": "104",
+                         "ControlGroup": format!("/system.slice/{unit}")}
+        });
+        assert!(check_sample_lineage(&row, &terminal, &exit, true).is_ok());
+        assert!(check_sample_lineage(&row, &terminal, &exit, false).is_err());
+        terminal["private_output"] = json!({"path": "/partial.jet"});
+        assert!(check_sample_lineage(&row, &terminal, &exit, true).is_err());
     }
 
     #[test]
