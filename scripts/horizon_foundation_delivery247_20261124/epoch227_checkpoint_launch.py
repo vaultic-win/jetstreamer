@@ -64,8 +64,10 @@ CHECKPOINT_98178132 = 98_178_132
 CHECKPOINT_98186081 = 98_186_081
 CHECKPOINT_98193743 = 98_193_743
 CHECKPOINT_98201772 = 98_201_772
+CHECKPOINT_98209556 = 98_209_556
 CHECKPOINT_98163407_PROFILE_SHA256 = 'cab896b68ebb059a2e103c13211fbd4718dd58bb31768d6f40ec171e418080c3'
 VERIFIED_PREDECESSORS = {
+    CHECKPOINT_98209556: (CHECKPOINT_98201772, 'c59c03137ec6860593a0d5f995e394c54554479203b4cf4d5678d6bd348e569b', 45_869, 42_400),
     CHECKPOINT_98201772: (CHECKPOINT_98193743, None, 37_840, 34_800),
     CHECKPOINT_98193743: (CHECKPOINT_98186081, None, 30_178, 27_600),
     CHECKPOINT_98186081: (CHECKPOINT_98178132, None, 22_229, 20_100),
@@ -221,8 +223,18 @@ def select_98201772():
     HELPER_SHA256 = '37261a57916b090ffc093c8e062fc93ed6a459c058b00635a793e4557a26e920'
 
 
+def select_98209556():
+    global ACCOUNTS, BLOCKHASH, DURATION, HELPER_SHA256, HOME
+    select_successor(CHECKPOINT_98209556)
+    DURATION = 8 * 3600
+    HOME = (18 << 30) + (80 << 20)
+    ACCOUNTS = 'BZ9RjNr5F4UWUdwNxyvAtKMsiSt4E6Rn2h8A7ho32s16'
+    BLOCKHASH = 'BQP6HGzHpXbTraah2hEqsraRVZbwoWBBjEDyN9upTWY2'
+    HELPER_SHA256 = '100a7bde39e42995e7e31947507a2dcd05b890034bc9a907cda651a9739b6c77'
+
+
 def helpers():
-    directory = BASE / f'horizon227-checkpoint-{END}-fixture-tools-v1' if END in (NEXT, FOLLOWING, EXTENSION, CHECKPOINT_98133478, CHECKPOINT_98140845, CHECKPOINT_98148166, CHECKPOINT_98155903, CHECKPOINT_98163407, CHECKPOINT_98170549, CHECKPOINT_98178132, CHECKPOINT_98186081, CHECKPOINT_98193743, CHECKPOINT_98201772) else ASSETS
+    directory = BASE / f'horizon227-checkpoint-{END}-fixture-tools-v1' if END in (NEXT, FOLLOWING, EXTENSION, CHECKPOINT_98133478, CHECKPOINT_98140845, CHECKPOINT_98148166, CHECKPOINT_98155903, CHECKPOINT_98163407, CHECKPOINT_98170549, CHECKPOINT_98178132, CHECKPOINT_98186081, CHECKPOINT_98193743, CHECKPOINT_98201772, CHECKPOINT_98209556) else ASSETS
     path = directory / 'fixture_support.py'
     meta = path.lstat()
     assert path.resolve(strict=True) == path and stat.S_ISREG(meta.st_mode)
@@ -360,7 +372,7 @@ def prepare_successor():
 
 def prepare_checkpoint_predecessor():
     prior_slot, profile_sha, positions, blocks = VERIFIED_PREDECESSORS[END]
-    path = ASSETS / 'prepared-profile.json'
+    path = STATE / 'profile.json' if END == CHECKPOINT_98209556 else ASSETS / 'prepared-profile.json'
     prepared = immutable(path)
     if profile_sha is not None:
         assert prepared['sha256'] == profile_sha
@@ -384,7 +396,7 @@ def prepare_checkpoint_predecessor():
     assert scope['predecessor_manifest'] == immutable(
         BASE / f'horizon227-checkpoint-{END}-runtime-inputs-v1/predecessor-segment.json')
     assert scope['predecessor_manifest']['sha256'] == proof['manifest']['sha256']
-    if END in (CHECKPOINT_98170549, CHECKPOINT_98178132, CHECKPOINT_98186081, CHECKPOINT_98193743, CHECKPOINT_98201772):
+    if END in (CHECKPOINT_98170549, CHECKPOINT_98178132, CHECKPOINT_98186081, CHECKPOINT_98193743, CHECKPOINT_98201772, CHECKPOINT_98209556):
         window = check_ref(scope['source'])
         retained_source_sha = {
             CHECKPOINT_98170549: '7bedda89d67c6bc6b3db6d86475d87e3faa51d48aa59b8644e972fd6929aeeb7',
@@ -392,6 +404,7 @@ def prepare_checkpoint_predecessor():
             CHECKPOINT_98186081: '7d8cc8419d137c6b46957e7275e451c70d2eafbb70508d7fb3a820f58ac229e3',
             CHECKPOINT_98193743: '15075e0a919177bf3aee7c49fce48c3dc603a06ab22182a0a1ff391919117b9f',
             CHECKPOINT_98201772: 'd54224fe9c9204288a2a5dcd206afd82744b426fd0e7218d5717a3b2dfef6911',
+            CHECKPOINT_98209556: 'ebc4c6232702edb6319722bada94c037c4c60058c7bf861f1583ee16f5a7ba1c',
         }
         assert scope['source']['sha256'] == retained_source_sha[END]
         assert window['prior_full_poh'] == verification
@@ -484,7 +497,7 @@ def prepare_next():
 
 
 def settings(profile):
-    producer_cpus = '48-55' if END in (CHECKPOINT_98170549, CHECKPOINT_98178132, CHECKPOINT_98186081, CHECKPOINT_98193743, CHECKPOINT_98201772) else '24-31'
+    producer_cpus = '48-55' if END in (CHECKPOINT_98170549, CHECKPOINT_98178132, CHECKPOINT_98186081, CHECKPOINT_98193743, CHECKPOINT_98201772, CHECKPOINT_98209556) else '24-31'
     properties = [
         'Type=exec', 'User=1000', 'Group=1000', 'UMask=0077', 'Restart=no', 'KillMode=control-group',
         f'AllowedCPUs={producer_cpus}', f'CPUAffinity={producer_cpus}', 'CPUQuota=800%', 'TasksMax=512',
@@ -621,6 +634,7 @@ def record_first_progress(child, launch_ref, invocation, initial_guard):
                 CHECKPOINT_98186081: CHECKPOINT_98155903 + 1,
                 CHECKPOINT_98193743: CHECKPOINT_98155903 + 1,
                 CHECKPOINT_98201772: CHECKPOINT_98155903 + 1,
+                CHECKPOINT_98209556: CHECKPOINT_98155903 + 1,
             }.get(END, 98_063_465)
             if not start <= slot <= END:
                 continue
@@ -650,7 +664,7 @@ def launch(native):
         assert immutable(Path(profile[key]['path'])) == profile[key], key
     issuer = shared.load_issuer(profile)
     assert index_projections() == profile['inputs']
-    bootstrap = profile['bootstrap'] if END in (SUCCESSOR, NEXT, FOLLOWING, EXTENSION, CHECKPOINT_98133478, CHECKPOINT_98140845, CHECKPOINT_98148166, CHECKPOINT_98155903, CHECKPOINT_98163407, CHECKPOINT_98170549, CHECKPOINT_98178132, CHECKPOINT_98186081, CHECKPOINT_98193743, CHECKPOINT_98201772) else check_ref(SOURCE)['bootstrap']
+    bootstrap = profile['bootstrap'] if END in (SUCCESSOR, NEXT, FOLLOWING, EXTENSION, CHECKPOINT_98133478, CHECKPOINT_98140845, CHECKPOINT_98148166, CHECKPOINT_98155903, CHECKPOINT_98163407, CHECKPOINT_98170549, CHECKPOINT_98178132, CHECKPOINT_98186081, CHECKPOINT_98193743, CHECKPOINT_98201772, CHECKPOINT_98209556) else check_ref(SOURCE)['bootstrap']
     expected_stamp = profile['bootstrap_stamp']
     if END == CHECKPOINT_98155903:
         # This sealed profile records the intake stamp in mtime, ctime order.
@@ -738,7 +752,9 @@ def launch(native):
 if __name__ == '__main__':
     assert os.geteuid() == 0 and __debug__
     os.umask(0o077)
-    if sys.argv[1:2] in (['--prepare-98201772'], ['--launch-98201772']):
+    if sys.argv[1:2] in (['--prepare-98209556'], ['--launch-98209556']):
+        select_98209556()
+    elif sys.argv[1:2] in (['--prepare-98201772'], ['--launch-98201772']):
         select_98201772()
     elif sys.argv[1:2] in (['--prepare-98193743'], ['--launch-98193743']):
         select_98193743()
@@ -771,11 +787,11 @@ if __name__ == '__main__':
         print(json.dumps(prepare()))
     elif sys.argv[1:] == ['--prepare-successor']:
         print(json.dumps(prepare_successor()))
-    elif sys.argv[1:] in (['--prepare-98155903'], ['--prepare-98163407'], ['--prepare-98170549'], ['--prepare-98178132'], ['--prepare-98186081'], ['--prepare-98193743'], ['--prepare-98201772']):
+    elif sys.argv[1:] in (['--prepare-98155903'], ['--prepare-98163407'], ['--prepare-98170549'], ['--prepare-98178132'], ['--prepare-98186081'], ['--prepare-98193743'], ['--prepare-98201772'], ['--prepare-98209556']):
         print(json.dumps(prepare_checkpoint_predecessor()))
     elif sys.argv[1:] in (['--prepare-next'], ['--prepare-following'], ['--prepare-extension'], ['--prepare-98133478'], ['--prepare-98140845'], ['--prepare-98148166']):
         print(json.dumps(prepare_next()))
-    elif len(sys.argv) == 3 and sys.argv[1] in ('--launch', '--launch-successor', '--launch-next', '--launch-following', '--launch-extension', '--launch-98133478', '--launch-98140845', '--launch-98148166', '--launch-98155903', '--launch-98163407', '--launch-98170549', '--launch-98178132', '--launch-98186081', '--launch-98193743', '--launch-98201772'):
+    elif len(sys.argv) == 3 and sys.argv[1] in ('--launch', '--launch-successor', '--launch-next', '--launch-following', '--launch-extension', '--launch-98133478', '--launch-98140845', '--launch-98148166', '--launch-98155903', '--launch-98163407', '--launch-98170549', '--launch-98178132', '--launch-98186081', '--launch-98193743', '--launch-98201772', '--launch-98209556'):
         launch(Path(sys.argv[2]))
     else:
-        raise SystemExit('usage: epoch227_checkpoint_launch.py --prepare[-successor|-next|-following|-extension|-98133478|-98140845|-98148166|-98155903|-98163407|-98170549|-98178132|-98186081|-98193743|-98201772] | --launch[-successor|-next|-following|-extension|-98133478|-98140845|-98148166|-98155903|-98163407|-98170549|-98178132|-98186081|-98193743|-98201772] NATIVE_ROSTER')
+        raise SystemExit('usage: epoch227_checkpoint_launch.py --prepare[-successor|-next|-following|-extension|-98133478|-98140845|-98148166|-98155903|-98163407|-98170549|-98178132|-98186081|-98193743|-98201772|-98209556] | --launch[-successor|-next|-following|-extension|-98133478|-98140845|-98148166|-98155903|-98163407|-98170549|-98178132|-98186081|-98193743|-98201772|-98209556] NATIVE_ROSTER')

@@ -6438,6 +6438,7 @@ pub fn run() -> Result<()> {
                         checkpoint227::CHECKPOINT_98186081.unit,
                         checkpoint227::CHECKPOINT_98193743.unit,
                         checkpoint227::CHECKPOINT_98201772.unit,
+                        checkpoint227::CHECKPOINT_98209556.unit,
                     ].contains(&route.unit) {
                         checkpoint227::require_disjoint_predecessor(&mut native, route, &binding(&inputs["predecessor_full_poh"])?)?;
                     } else if route.unit == checkpoint227::CHECKPOINT_98148166.unit {
