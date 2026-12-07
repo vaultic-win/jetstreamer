@@ -18,6 +18,7 @@ CHECKPOINTS = {
     "99595323": (99_587_582, 144, 96, None),
     "99603083": (99_595_324, 144, 96, None),
     "99610874": (99_603_084, 144, 96, None),
+    "99618434": (99_603_084, 320, 256, "de4a91386625e8c51f1475b78eb36f31f5171585e2401182be7a563a2b573a3f"),
 }
 
 
@@ -25,24 +26,27 @@ def launch(checkpoint="99587581"):
     assert os.geteuid() == 0 and __debug__
     mode = "adjacent"
     if checkpoint in {"99610874-trace", "99610874-repair", "99610874-cold-cursor-retry",
-                      "99610874-scratch-retry", "99610874-scratch-retry-v4"}:
+                      "99610874-scratch-retry", "99610874-scratch-retry-v4", "99618434-retained"}:
         checkpoint, mode = checkpoint.split("-", 1)
+    retained = mode == "retained"
+    assert checkpoint != "99618434" or retained
     first_slot, producer_gib, scratch_gib, expected_profile = CHECKPOINTS[checkpoint]
     schema_suffix = "" if mode == "adjacent" else f"-{mode}"
     version = {"cold-cursor-retry": "v2", "scratch-retry": "v3", "scratch-retry-v4": "v4"}.get(mode, "v1")
     namespace_mode = "scratch-retry" if mode == "scratch-retry-v4" else mode
-    home_gib = 3 if schema_suffix else 8
+    home_gib = 3 if schema_suffix and not retained else 8
     if mode == "scratch-retry":
         producer_gib, scratch_gib = 160, 112
     if mode == "scratch-retry-v4":
         producer_gib, scratch_gib, home_gib = 192, 144, 4
-    suffix = f"{namespace_mode}-split-{version}" if schema_suffix else "split-v1"
+    suffix = f"{namespace_mode}-split-{version}" if schema_suffix and not retained else "split-v1"
+    route = "retained" if retained else "adjacent"
     STATE = BASE / f"horizon230-{checkpoint}-{namespace_mode}-runtime-{version}"
     RELEASE = BASE / f"horizon230-{checkpoint}-{namespace_mode}-fleet-{version}/acceptance.json"
-    UNIT = f"horizon-qualify-230-adjacent-{checkpoint}-{suffix}.service"
+    UNIT = f"horizon-qualify-230-{route}-{checkpoint}-{suffix}.service"
     GUARD = f"horizon-230-{namespace_mode}-{checkpoint}-protective-{version}"
     WATCHER = f"epoch230-{namespace_mode}-{checkpoint}-terminal-{version}.service"
-    ROOT = Path(f"/home/ubuntu/.jetstreamer-private/qualification-230-adjacent-{checkpoint}-{suffix}")
+    ROOT = Path(f"/home/ubuntu/.jetstreamer-private/qualification-230-{route}-{checkpoint}-{suffix}")
     os.umask(0o077)
     ops = runpy.run_path(str(HELPER))
     ref, bound, props, run, seal, cpus = (ops[key] for key in ("ref","bound","props","run","seal","cpus"))
@@ -56,7 +60,7 @@ def launch(checkpoint="99587581"):
     for key in ("roster","fleet","collector"):
         assert proof[key] == release[key] == ref(release[key]["path"])
     profile_ref = ref(STATE / "profile.json")
-    preflight = ref(STATE / "preflight.json")
+    preflight = ref(STATE / ("exact-namespace-preflight.json" if retained else "preflight.json"))
     assert profile_ref == release["profile"]
     if expected_profile is not None:
         assert profile_ref["sha256"] == expected_profile
@@ -69,7 +73,7 @@ def launch(checkpoint="99587581"):
     assert profile["unit"] == UNIT and profile["run_root"] == str(ROOT)
     assert profile["producer_memory_bytes"] == producer_gib << 30
     assert profile["scratch_tmpfs_noswap_bytes"] == scratch_gib << 30
-    if mode == "scratch-retry-v4":
+    if mode == "scratch-retry-v4" or retained:
         assert profile["home_tree_cap_bytes"] == home_gib << 30
     assert profile["terminal_unit"] == WATCHER and profile["guard_unit"] == GUARD + ".service"
     assert profile["final_namespace_qualified"] and profile["publication_authorized"] is False
@@ -77,12 +81,22 @@ def launch(checkpoint="99587581"):
     fixture_ref = {"path": str(FIXTURE), "sha256": "5bc5d019a95111586176191cc445cf43e527d57cd22b51a0a2b3a6f509999724"}
     if mode == "trace":
         assert profile["environment"]["JETSTREAMER_HISTORICAL_TRACE"] == "1"
+    if retained:
+        parent = bound(profile["parent_acceptance"])
+        assert parent["manager"] == {"ActiveState":"inactive","ControlGroup":"","ExecMainStatus":"0",
+            "MainPID":"0","Result":"success"}
+        assert profile["node"] == parent["node"] and profile["worker"] == parent["worker"]
+        assert len(profile["readonly_bindings"]) == 5
+        assert profile["exact_namespace"] == preflight
     if namespace_mode in {"repair", "cold-cursor-retry", "scratch-retry"}:
         parent = bound(profile["parent_acceptance"])
         assert parent["producer_drained"] and parent["build_result"] == "success"
         assert profile["node"] == parent["node"] and profile["worker"] == parent["worker"]
         assert len(profile["readonly_bindings"]) == 5
-    if schema_suffix:
+    if retained:
+        fixture_ref = bound(profile["fixture_fit"])["fixture_assets"]["fixture_support.py"]
+        fixture_path = BASE / "horizon230-99618434-retained-guard-tools-v1/fixture_support.py"
+    elif schema_suffix:
         fixture_ref = bound(profile["fixture_fit"])["fixture_assets"]["fixture_support.py"]
         fixture_release = "v2" if mode == "repair" else version
         fixture_path = BASE / f"horizon230-99610874-{namespace_mode}-fixture-tools-{fixture_release}/fixture_support.py"
@@ -141,6 +155,18 @@ def launch(checkpoint="99587581"):
             "epoch266-window-115107409-retained-terminal-v1.service":(
                 BASE/"horizon266-window-115063170-115107409-retained-runtime-v1/terminal-watcher-live.json","watcher","15",1<<30),
         }
+        if retained:
+            controller = "qa-227-checkpoint-98225281-controller-v1.service"
+            aux[controller] = (BASE/"horizon227-checkpoint-98225281-production-v1/controller-launch.json",
+                               "owner", "8", 512 << 20)
+            verifier_227 = "qa-foundation-227-98225281-private-verification-v1.service"
+            if verifier_227 in live - owners.keys():
+                directory = BASE/"horizon227-checkpoint-98225281-production-v1/verification-run-v1"
+                launched = bound(ref(directory/"launch.json"))
+                booking = bound(launched["admission"])
+                assert booking["publication_authorized"] is False
+                assert booking["cpus"] == [40,41,42,43] and booking["ram_bytes"] == 8 << 30
+                aux[verifier_227] = (directory/"launch.json", "owner", "40-43", 8 << 30)
         verifier = "qa-foundation-296-128229757-adjacent-private-verification-v1.service"
         if verifier in live - owners.keys():
             directory = BASE / "horizon296-codec-window-128229757-adjacent-v1/verification-run-v1"
@@ -204,10 +230,15 @@ def launch(checkpoint="99587581"):
             os.chown(path,1000,1000)
         for row in profile["readonly_bindings"]:
             path=Path(row["destination"])
-            assert path.is_relative_to(ROOT) and path.name==Path(row["path"]).name
+            assert path.is_relative_to(ROOT)
+            if retained and row.get("kind") == "historical-worker":
+                assert path == ROOT/"ledger/historical-worker" and row["path"] == profile["worker"]["path"]
+            else:
+                assert path.name == Path(row["path"]).name
             path.touch(mode=0o444,exist_ok=False)
         plan=split.document(STATE/"runner-plan.json",{
-            "schema":f"foundation-epoch230-adjacent-{checkpoint}-startup-v1","unit":UNIT,"run_root":str(ROOT),
+            "schema":("foundation-epoch230-retained-99618434-split-startup-v1" if retained else
+                      f"foundation-epoch230-adjacent-{checkpoint}-startup-v1"),"unit":UNIT,"run_root":str(ROOT),
             "startup_seconds":90,"argv":profile["argv"],"node_sha256":profile["node"]["sha256"],
             "minimum_free_bytes":floor,"guard_plan_path":str(STATE/"guard-plan.json"),
             "guard_sha256":profile["guard"]["sha256"],"release_root":str(STATE/"startup"),
@@ -274,7 +305,8 @@ def launch(checkpoint="99587581"):
                            "load_state":manager["LoadState"],"result":manager["Result"]}
             registration=seal(STATE/"cadence-registration.json",{
                 "schema":"jetstreamer-historical-performance-launch-receipt-v1",
-                "kind":f"epoch230-private-adjacent-{checkpoint}{schema_suffix}-split-window","epoch":230,"unit":UNIT,
+                "kind":(f"epoch230-private-retained-{checkpoint}-split-window" if retained else
+                        f"epoch230-private-adjacent-{checkpoint}{schema_suffix}-split-window"),"epoch":230,"unit":UNIT,
                 "invocation_id":iid,"main_pid":pid,"run_root":str(ROOT),"node_path":profile["node"]["path"],
                 "worker":profile["worker"],"bootstrap_custody":profile["bootstrap_custody"],
                 "profile":profile_ref,"admission":admission,"guard_plan":guard,"active_guard":sample,

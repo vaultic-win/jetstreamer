@@ -674,6 +674,10 @@ fn main() -> Result<()> {
         [command, digest] if command == "monitor-hourly230-99610874-scratch-retry-v4-terminal" => {
             terminal::monitor_hourly230_99610874_scratch_retry_v4_terminal(digest)?
         }
+
+        [command, digest] if command == "monitor-hourly230-99618434-retained-terminal" => {
+            terminal::monitor_hourly230_99618434_retained_terminal(digest)?
+        }
         [command, digest] if command == "monitor-hourly224-96813270-terminal" => {
             terminal::monitor_hourly224_96813270_terminal(digest)?
         }

@@ -419,6 +419,14 @@ pub(super) static FIRST_HOURLY: &[FirstHourly] = &[
         roster_schema: "foundation-epoch230-99610874-scratch-retry-v4-split-replay-roster-binding-v1",
         monitor_command: "monitor-hourly230-99610874-scratch-retry-v4-terminal", custody_field: "bootstrap_custody",
     },
+
+    FirstHourly {
+        replay: &RETAINED_99618434_230, all_cpus: "6,11,56-63", exclusive: "6,11,56-63,70,75,120-127",
+        guard_cpu: 6, terminal_cpu: 11, terminal_cores: "11,75", first_recorded: 99_603_084,
+        terminal_unit: "epoch230-retained-99618434-terminal-v1.service",
+        roster_schema: "foundation-epoch230-99618434-retained-split-replay-roster-binding-v1",
+        monitor_command: "monitor-hourly230-99618434-retained-terminal", custody_field: "bootstrap_custody",
+    },
     FirstHourly {
         replay: &HELD_128186873_296, all_cpus: "18-27", exclusive: "18-27,82-91",
         guard_cpu: 26, terminal_cpu: 27, terminal_cores: "27,91", first_recorded: 128_164_854,
@@ -1274,6 +1282,27 @@ pub(super) const SCRATCH_RETRY_V4_99610874_230: Focused = Focused {
     preflight_schema: "foundation-epoch230-99610874-scratch-retry-v4-exact-namespace-preflight-v1",
     preflight_sha: match option_env!("JETSTREAMER_EPOCH230_99610874_SCRATCH_RETRY_V4_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
     profile_sha: match option_env!("JETSTREAMER_EPOCH230_99610874_SCRATCH_RETRY_V4_PROFILE_SHA256") { Some(sha) => sha, None => "" },
+};
+
+pub(super) const RETAINED_99618434_230_FLAG: &str = "--adjacent230-99618434-retained-split-quote";
+pub(super) const RETAINED_99618434_230_GUARD: &str =
+    "/var/lib/jetstreamer/horizon230-99618434-retained-guard-tools-v1/guard";
+pub(super) const RETAINED_99618434_230: Focused = Focused {
+    epoch: 230,
+    unit: "horizon-qualify-230-retained-99618434-split-v1.service",
+    guard: "horizon-230-retained-99618434-protective-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-230-retained-99618434-split-v1",
+    state: "/var/lib/jetstreamer/horizon230-99618434-retained-runtime-v1",
+    kind: "epoch230-private-retained-99618434-split-window",
+    first: 99_603_084,
+    last: 99_618_434,
+    cpus: "56-63",
+    scratch_cap: 8 << 30,
+    receipt_disk: 128 << 20,
+    producer_memory: 320 << 30,
+    preflight_schema: "foundation-epoch230-99618434-retained-exact-namespace-preflight-v1",
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH230_99618434_RETAINED_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
+    profile_sha: match option_env!("JETSTREAMER_EPOCH230_99618434_RETAINED_PROFILE_SHA256") { Some(sha) => sha, None => "" },
 };
 
 pub(super) fn following_99532078_230_source() -> Result<Bound> {
@@ -2513,6 +2542,7 @@ pub(super) const SCOPES: &[&Focused] = &[
     &COLD_CURSOR_RETRY_99610874_230,
     &SCRATCH_RETRY_99610874_230,
     &SCRATCH_RETRY_V4_99610874_230,
+    &RETAINED_99618434_230,
     &V1627_230,
     &ADJACENT_230,
     &NEXT_V1627_230,
@@ -3709,6 +3739,14 @@ mod tests {
         assert_eq!((next_retry.first, next_retry.last), (scratch_retry.first, scratch_retry.last));
         assert_eq!(next_retry.scratch_cap + next_retry.receipt_disk, (4 << 30) + (128 << 20));
         assert_eq!(next_retry.producer_memory + next_retry.control_memory() + (1 << 30), 195 << 30);
+        let retained = by_unit(RETAINED_99618434_230.unit).unwrap();
+        assert_eq!((retained.first, retained.last), (99_603_084, 99_618_434));
+        assert_ne!(retained.root, next_retry.root);
+        assert_ne!(retained.state, next_retry.state);
+        assert_ne!(retained.guard, next_retry.guard);
+        assert!(retained.has_split_startup());
+        assert_eq!(retained.scratch_cap + retained.receipt_disk, (8 << 30) + (128 << 20));
+        assert_eq!(retained.producer_memory + retained.control_memory() + (1 << 30), 323 << 30);
     }
 
 
@@ -5110,7 +5148,7 @@ impl Focused {
         if self.is_checkpoint264() {
             return 2 << 30;
         }
-        if [RETAINED_99579782_230.unit, RETAINED_99579782_RETRY_230.unit, ADJACENT_99587581_230.unit, ADJACENT_99595323_230.unit, ADJACENT_99603083_230.unit, ADJACENT_99610874_230.unit, TRACE_99610874_230.unit, REPAIR_99610874_230.unit, COLD_CURSOR_RETRY_99610874_230.unit, SCRATCH_RETRY_99610874_230.unit, SCRATCH_RETRY_V4_99610874_230.unit, HELD_128186873_296.unit, ADJACENT_128193392_296.unit, ADJACENT_128199943_296.unit, ADJACENT_128207919_296.unit, ADJACENT_128215124_296.unit, ADJACENT_128221989_296.unit, ADJACENT_128229757_296.unit, ADJACENT_128237150_296.unit, RETAINED_128245311_296.unit, RETAINED_128258593_296.unit, DIRECT_128273877_296.unit, DIRECT_128287189_296.unit, DIRECT_128301969_296.unit, DIRECT_128311552_296.unit, DIRECT_128311552_296_RETRY.unit].contains(&self.unit) {
+        if [RETAINED_99579782_230.unit, RETAINED_99579782_RETRY_230.unit, ADJACENT_99587581_230.unit, ADJACENT_99595323_230.unit, ADJACENT_99603083_230.unit, ADJACENT_99610874_230.unit, TRACE_99610874_230.unit, REPAIR_99610874_230.unit, COLD_CURSOR_RETRY_99610874_230.unit, SCRATCH_RETRY_99610874_230.unit, SCRATCH_RETRY_V4_99610874_230.unit, RETAINED_99618434_230.unit, HELD_128186873_296.unit, ADJACENT_128193392_296.unit, ADJACENT_128199943_296.unit, ADJACENT_128207919_296.unit, ADJACENT_128215124_296.unit, ADJACENT_128221989_296.unit, ADJACENT_128229757_296.unit, ADJACENT_128237150_296.unit, RETAINED_128245311_296.unit, RETAINED_128258593_296.unit, DIRECT_128273877_296.unit, DIRECT_128287189_296.unit, DIRECT_128301969_296.unit, DIRECT_128311552_296.unit, DIRECT_128311552_296_RETRY.unit].contains(&self.unit) {
             return 2 << 30;
         }
         if self.unit == RETAINED_99571829_230.unit {
@@ -6128,6 +6166,8 @@ impl Focused {
             (96_u64 << 30, COLD_CURSOR_RETRY_99610874_230_GUARD)
         } else if self.unit == SCRATCH_RETRY_99610874_230.unit {
             (112_u64 << 30, SCRATCH_RETRY_99610874_230_GUARD)
+        } else if self.unit == RETAINED_99618434_230.unit {
+            (256_u64 << 30, RETAINED_99618434_230_GUARD)
         } else if self.unit == SCRATCH_RETRY_V4_99610874_230.unit {
             (144_u64 << 30, SCRATCH_RETRY_V4_99610874_230_GUARD)
         } else if self.unit == REPAIR_99610874_230.unit {
@@ -6148,14 +6188,27 @@ impl Focused {
                 "epoch 230 trace must enable the historical trace environment",
             );
         }
-        let namespace = binding(&receipt["namespace_report"])?.sealed()?;
+        let namespace_receipt = binding(&receipt["namespace_report"])?.sealed()?;
+        let retained = self.unit == RETAINED_99618434_230.unit;
+        let namespace = if retained {
+            ensure!(namespace_receipt["returncode"] == 0, "retained epoch 230 namespace probe failed");
+            let required = binding(&profile["required_predecessor"])?;
+            ensure!(
+                required.sha256 == "b3ffbd8fe4bd8267de24c8212d269a633bd353425e55ea5a96b550fa0de5efb8"
+                    && required.sealed()?["checkpoint"]["slot"] == 99_610_874,
+                "retained epoch 230 predecessor differs"
+            );
+            serde_json::from_str(text(&namespace_receipt, "stdout")?)?
+        } else {
+            namespace_receipt
+        };
         let fixture = binding(&profile["startup_fixture"])?.sealed()?;
         let custody = binding(&profile["bootstrap_custody"])?.sealed()?;
         let bank = binding(&profile["bootstrap_bank"])?.sealed()?;
         binding(&profile["source_window"])?.sealed()?;
         binding(&profile["checkpoint_names"])?.bytes(true)?;
         let inputs = profile["readonly_bindings"].as_array().context("epoch 230 input bindings")?;
-        let repair = [REPAIR_99610874_230.unit, SCRATCH_RETRY_99610874_230.unit, SCRATCH_RETRY_V4_99610874_230.unit, COLD_CURSOR_RETRY_99610874_230.unit].contains(&self.unit);
+        let repair = [REPAIR_99610874_230.unit, SCRATCH_RETRY_99610874_230.unit, SCRATCH_RETRY_V4_99610874_230.unit, RETAINED_99618434_230.unit, COLD_CURSOR_RETRY_99610874_230.unit].contains(&self.unit);
         let projections = if repair { 5 } else { 4 };
         ensure!(
             receipt["schema"] == self.preflight_schema
@@ -6194,7 +6247,12 @@ impl Focused {
             let worker = ledger.join("historical-worker");
             let snapshot_name = Path::new(text(&inputs[3], "path")?)
                 .file_name().context("epoch 230 repair snapshot filename")?;
-            let parent = if self.unit == SCRATCH_RETRY_V4_99610874_230.unit {
+            let parent = if retained {
+                Bound::new(
+                    "/var/lib/jetstreamer/horizon230-99618434-retained-parent-deployment-v1/acceptance.json",
+                    "31d4c60f854a7cb179112adfabb2ddbcf21b66c99314d424a812135d9fa51e76",
+                )
+            } else if self.unit == SCRATCH_RETRY_V4_99610874_230.unit {
                 let pressure = Bound::new(
                     "/var/lib/jetstreamer/horizon230-99610874-scratch-retry-pressure-v4/retry-pressure.json",
                     "da11b503cc24d4e3dcfdb9e331953beb468f3864dd312e46c8626b12935d6144",
@@ -6256,7 +6314,11 @@ impl Focused {
                     && inputs[4]["kind"] == "historical-worker"
                     && inputs[4]["path"] == profile["worker"]["path"]
                     && inputs[4]["sha256"] == profile["worker"]["sha256"]
-                    && inputs[4]["sha256"] == "d3a95668d141ede8e78f393adf6d8a924e5525ffec986df38af2709f3997dc71"
+                    && inputs[4]["sha256"] == if retained {
+                        "49ddd332a960b1d6c9a3a90bca6d85491cb97ca3e9b0fa43bd3f021bb704b9cd"
+                    } else {
+                        "d3a95668d141ede8e78f393adf6d8a924e5525ffec986df38af2709f3997dc71"
+                    }
                     && profile["environment"]["JETSTREAMER_HISTORICAL_WORKER_EPOCH230_HOURLY_TRANSACTION_DEMOTION"]
                         == json!(worker),
                 "epoch 230 repair snapshot or accepted worker projection differs",
@@ -6293,6 +6355,7 @@ impl Focused {
             COLD_CURSOR_RETRY_99610874_230.unit,
             SCRATCH_RETRY_99610874_230.unit,
             SCRATCH_RETRY_V4_99610874_230.unit,
+            RETAINED_99618434_230.unit,
             RETAINED_128245311_296.unit,
             RETAINED_128258593_296.unit,
             DIRECT_128273877_296.unit,
@@ -6837,7 +6900,9 @@ impl Focused {
 
     pub(super) fn preflight(&self) -> Result<Bound> {
         let state = Path::new(self.state);
-        let name = if self.unit == ADJACENT_128199943_296.unit {
+        let name = if self.unit == RETAINED_99618434_230.unit {
+            "exact-namespace-preflight.json"
+        } else if self.unit == ADJACENT_128199943_296.unit {
             "preflight-104G-native.json"
         } else if self.unit == ADJACENT_128229757_296.unit || self.unit == ADJACENT_128237150_296.unit {
             "preflight-guard-bound.json"
@@ -6860,7 +6925,7 @@ impl Focused {
             self.retained_296_split_preflight(&receipt, &profile)?;
             return Ok(reference);
         }
-        if [ADJACENT_99587581_230.unit, ADJACENT_99595323_230.unit, ADJACENT_99603083_230.unit, ADJACENT_99610874_230.unit, TRACE_99610874_230.unit, REPAIR_99610874_230.unit, SCRATCH_RETRY_99610874_230.unit, SCRATCH_RETRY_V4_99610874_230.unit, COLD_CURSOR_RETRY_99610874_230.unit].contains(&self.unit) {
+        if [ADJACENT_99587581_230.unit, ADJACENT_99595323_230.unit, ADJACENT_99603083_230.unit, ADJACENT_99610874_230.unit, TRACE_99610874_230.unit, REPAIR_99610874_230.unit, SCRATCH_RETRY_99610874_230.unit, SCRATCH_RETRY_V4_99610874_230.unit, RETAINED_99618434_230.unit, COLD_CURSOR_RETRY_99610874_230.unit].contains(&self.unit) {
             self.adjacent230_preflight(&receipt, &profile)?;
             return Ok(reference);
         }

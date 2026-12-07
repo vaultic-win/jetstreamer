@@ -57,11 +57,15 @@ const REPAIR_99610874_230_UNIT: &str = "horizon-qualify-230-adjacent-99610874-re
 const COLD_CURSOR_RETRY_99610874_230_UNIT: &str = "horizon-qualify-230-adjacent-99610874-cold-cursor-retry-split-v2.service";
 const SCRATCH_RETRY_99610874_230_UNIT: &str = "horizon-qualify-230-adjacent-99610874-scratch-retry-split-v3.service";
 const SCRATCH_RETRY_V4_99610874_230_UNIT: &str = "horizon-qualify-230-adjacent-99610874-scratch-retry-split-v4.service";
+
+const RETAINED_99618434_230_UNIT: &str = "horizon-qualify-230-retained-99618434-split-v1.service";
 const TRACE_99610874_230_STATE: &str = "horizon230-99610874-trace-runtime-v1";
 const REPAIR_99610874_230_STATE: &str = "horizon230-99610874-repair-runtime-v1";
 const COLD_CURSOR_RETRY_99610874_230_STATE: &str = "horizon230-99610874-cold-cursor-retry-runtime-v2";
 const SCRATCH_RETRY_99610874_230_STATE: &str = "horizon230-99610874-scratch-retry-runtime-v3";
 const SCRATCH_RETRY_V4_99610874_230_STATE: &str = "horizon230-99610874-scratch-retry-runtime-v4";
+
+const RETAINED_99618434_230_STATE: &str = "horizon230-99618434-retained-runtime-v1";
 const HELD_128186873_296_UNIT: &str = "horizon-qualify-296-codec-window-128186873-held-v1.service";
 const HELD_128186873_296_STATE: &str = "horizon296-codec-window-128186873-held-v1";
 const ADJACENT_128193392_296_UNIT: &str = "horizon-qualify-296-codec-window-128193392-adjacent-v1.service";
@@ -376,6 +380,16 @@ const FIRST_HOURLY: &[FirstHourly] = &[
         first: 99_603_084, recorded: 99_603_084, last: 99_610_874, cap: 4 << 30,
         guard_cpu: 6, terminal_cpu: 11, custody_field: "bootstrap_custody",
         roster_schema: "foundation-epoch230-99610874-scratch-retry-v4-split-replay-roster-binding-v1",
+    },
+
+    FirstHourly {
+        unit: RETAINED_99618434_230_UNIT, epoch: 230, state: RETAINED_99618434_230_STATE,
+        root: "/home/ubuntu/.jetstreamer-private/qualification-230-retained-99618434-split-v1",
+        profile_sha: match option_env!("JETSTREAMER_EPOCH230_99618434_RETAINED_PROFILE_SHA256") { Some(sha) => sha, None => "" },
+        preflight_sha: match option_env!("JETSTREAMER_EPOCH230_99618434_RETAINED_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
+        first: 99_603_084, recorded: 99_603_084, last: 99_618_434, cap: 8 << 30,
+        guard_cpu: 6, terminal_cpu: 11, custody_field: "bootstrap_custody",
+        roster_schema: "foundation-epoch230-99618434-retained-split-replay-roster-binding-v1",
     },
     FirstHourly {
         unit: HELD_128186873_296_UNIT, epoch: 296, state: HELD_128186873_296_STATE,
@@ -1684,6 +1698,14 @@ const SCOPES: &[Scope] = &[
         state: SCRATCH_RETRY_V4_99610874_230_STATE,
         kind: "epoch230-private-adjacent-99610874-scratch-retry-v4-split-window",
     },
+
+    Scope {
+        epoch: 230,
+        unit: RETAINED_99618434_230_UNIT,
+        attempt: "retained-230-99618434-split-v1",
+        state: RETAINED_99618434_230_STATE,
+        kind: "epoch230-private-retained-99618434-split-window",
+    },
     Scope {
         epoch: 230,
         unit: HOURLY_230_99579782_RETRY_UNIT,
@@ -2302,6 +2324,7 @@ fn has_split_startup(unit: &str) -> bool {
             | COLD_CURSOR_RETRY_99610874_230_UNIT
             | SCRATCH_RETRY_99610874_230_UNIT
             | SCRATCH_RETRY_V4_99610874_230_UNIT
+            | RETAINED_99618434_230_UNIT
             | RETAINED_128245311_296_UNIT
             | RETAINED_128258593_296_UNIT
             | DIRECT_128273877_296_UNIT
@@ -2331,6 +2354,8 @@ pub(super) fn first_hourly_guard_matches(unit: &str, plan: &Value) -> Option<boo
                         (192_u64 << 30) - (64 << 20)
                     } else if scope.unit == RETAINED_128245311_296_UNIT {
                         (128_u64 << 30) - (64 << 20)
+                    } else if scope.unit == RETAINED_99618434_230_UNIT {
+                        (256_u64 << 30) - (64 << 20)
                     } else if scope.unit == SCRATCH_RETRY_V4_99610874_230_UNIT {
                         (144_u64 << 30) - (64 << 20)
                     } else if scope.unit == SCRATCH_RETRY_99610874_230_UNIT {
@@ -2453,6 +2478,8 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
                 "foundation-epoch264-114058310-split-profile-v1".to_owned()
             } else if matches!(scope.unit, RETAINED_128245311_296_UNIT | RETAINED_128258593_296_UNIT | DIRECT_128273877_296_UNIT | DIRECT_128287189_296_UNIT | DIRECT_128301969_296_UNIT | DIRECT_128311552_296_UNIT | DIRECT_128311552_296_RETRY_UNIT) {
                 format!("foundation-epoch296-{}-{}-split-profile-v1", scope.last, if matches!(scope.unit, DIRECT_128273877_296_UNIT | DIRECT_128287189_296_UNIT | DIRECT_128301969_296_UNIT | DIRECT_128311552_296_UNIT | DIRECT_128311552_296_RETRY_UNIT) { "direct" } else { "retained" })
+            } else if scope.unit == RETAINED_99618434_230_UNIT {
+                "foundation-epoch230-99618434-retained-qualified-profile-v1".to_owned()
             } else {
                 let profile_kind = if scope.unit == SCRATCH_RETRY_V4_99610874_230_UNIT {
                     "scratch-retry-v4"
@@ -2495,7 +2522,9 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
             profile["schema"] == schema && profile["first_recorded_slot"] == scope.recorded
                 && profile["guarded_whole_tree_cap_bytes"] == scope.cap
         };
-        let (profile_name, preflight_name) = if scope.unit == ADJACENT_128199943_296_UNIT {
+        let (profile_name, preflight_name) = if scope.unit == RETAINED_99618434_230_UNIT {
+            ("profile.json", "exact-namespace-preflight.json")
+        } else if scope.unit == ADJACENT_128199943_296_UNIT {
             ("profile-104G-native.json", "preflight-104G-native.json")
         } else if scope.unit == ADJACENT_128229757_296_UNIT || scope.unit == ADJACENT_128237150_296_UNIT {
             ("profile-guard-bound.json", "preflight-guard-bound.json")
@@ -2527,7 +2556,7 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
                     == scope.cap + match scope.unit {
                         RETAINED_128245311_296_UNIT => 64 << 20,
                         RETAINED_128258593_296_UNIT | DIRECT_128273877_296_UNIT | DIRECT_128287189_296_UNIT | DIRECT_128301969_296_UNIT | DIRECT_128311552_296_UNIT | DIRECT_128311552_296_RETRY_UNIT | CHECKPOINT_264_UNIT | CHECKPOINT_264_RETRY_UNIT | CHECKPOINT_264_LARGER_UNIT | CHECKPOINT_264_SCRATCH384_UNIT => 128 << 20,
-                        ADJACENT_99587581_230_UNIT | ADJACENT_99595323_230_UNIT | ADJACENT_99603083_230_UNIT | ADJACENT_99610874_230_UNIT | TRACE_99610874_230_UNIT | REPAIR_99610874_230_UNIT | COLD_CURSOR_RETRY_99610874_230_UNIT | SCRATCH_RETRY_99610874_230_UNIT | SCRATCH_RETRY_V4_99610874_230_UNIT => 128 << 20,
+                        ADJACENT_99587581_230_UNIT | ADJACENT_99595323_230_UNIT | ADJACENT_99603083_230_UNIT | ADJACENT_99610874_230_UNIT | TRACE_99610874_230_UNIT | REPAIR_99610874_230_UNIT | COLD_CURSOR_RETRY_99610874_230_UNIT | SCRATCH_RETRY_99610874_230_UNIT | SCRATCH_RETRY_V4_99610874_230_UNIT | RETAINED_99618434_230_UNIT => 128 << 20,
                         HELD_128186873_296_UNIT | ADJACENT_128193392_296_UNIT | ADJACENT_128199943_296_UNIT | ADJACENT_128207919_296_UNIT | ADJACENT_128215124_296_UNIT | ADJACENT_128221989_296_UNIT | ADJACENT_128229757_296_UNIT | ADJACENT_128237150_296_UNIT => 64 << 20,
                         _ => 256 << 20,
                     }
@@ -2540,6 +2569,7 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
                         CHECKPOINT_264_LARGER_UNIT => 355_u64 << 30,
                         CHECKPOINT_264_SCRATCH384_UNIT => 483_u64 << 30,
                         ADJACENT_99587581_230_UNIT | SCRATCH_RETRY_V4_99610874_230_UNIT => 195_u64 << 30,
+                        RETAINED_99618434_230_UNIT => 323_u64 << 30,
                         SCRATCH_RETRY_99610874_230_UNIT => 163_u64 << 30,
                         ADJACENT_99595323_230_UNIT | ADJACENT_99603083_230_UNIT | ADJACENT_99610874_230_UNIT | TRACE_99610874_230_UNIT | REPAIR_99610874_230_UNIT | COLD_CURSOR_RETRY_99610874_230_UNIT => 147_u64 << 30,
                         HELD_128186873_296_UNIT | ADJACENT_128193392_296_UNIT | ADJACENT_128199943_296_UNIT | ADJACENT_128207919_296_UNIT | ADJACENT_128215124_296_UNIT | ADJACENT_128221989_296_UNIT | ADJACENT_128229757_296_UNIT | ADJACENT_128237150_296_UNIT => 176_429_203_456,
@@ -2840,6 +2870,8 @@ fn check_split_runner_plan(scope: &FirstHourly, launch: &Value, profile: &Value,
                     "foundation-epoch264-114058310-split-startup-v1".to_owned()
                 } else if matches!(scope.unit, RETAINED_128245311_296_UNIT | RETAINED_128258593_296_UNIT | DIRECT_128273877_296_UNIT | DIRECT_128287189_296_UNIT | DIRECT_128301969_296_UNIT | DIRECT_128311552_296_UNIT | DIRECT_128311552_296_RETRY_UNIT) {
                     format!("foundation-epoch296-{}-{}-split-startup-v1", if matches!(scope.unit, DIRECT_128273877_296_UNIT | DIRECT_128287189_296_UNIT | DIRECT_128301969_296_UNIT | DIRECT_128311552_296_UNIT | DIRECT_128311552_296_RETRY_UNIT) { "direct" } else { "retained" }, scope.last)
+                } else if scope.unit == RETAINED_99618434_230_UNIT {
+                    "foundation-epoch230-retained-99618434-split-startup-v1".to_owned()
                 } else {
                     format!("foundation-epoch230-adjacent-{}-startup-v1", scope.last)
                 },
