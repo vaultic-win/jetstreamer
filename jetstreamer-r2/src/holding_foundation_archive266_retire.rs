@@ -116,6 +116,7 @@ const RESTORE: &str = "holding-foundation-266-115063169-restore";
 const RESTORE_UNIT: &str = "foundation-266-115063169-archive-restore-v1.service";
 const BOOKED_RESTORE: &str = "holding-foundation-266-115063169-restore-booked";
 const RANGED_RESTORE: &str = "holding-foundation-266-115063169-restore-ranged";
+const DEADLINE_RESTORE: &str = "holding-foundation-266-115063169-restore-deadline";
 const RESTORE_RAM: u64 = 4 << 30;
 const RESTORE_EVIDENCE: u64 = 64 << 20;
 
@@ -148,6 +149,20 @@ fn restore_booking(action: &str) -> Option<RestoreBooking> {
             retry: RemoteRangeRetry {
                 idle_timeout: Some(std::time::Duration::from_secs(75)),
                 max_retries: 10,
+                ..RemoteRangeRetry::default()
+            },
+        }),
+        DEADLINE_RESTORE => Some(RestoreBooking {
+            unit: "foundation-266-115063169-archive-restore-deadline-v3.service",
+            state: "/var/lib/jetstreamer/horizon266-115063169-archive-restore-deadline-v3",
+            destination: "restores/archive266-115063169-deadline-v3",
+            memory: 6 << 30,
+            concurrency: 8,
+            retry: RemoteRangeRetry {
+                idle_timeout: Some(std::time::Duration::from_secs(30)),
+                total_timeout: Some(std::time::Duration::from_secs(100)),
+                range_size_limit: Some(16 << 20),
+                max_retries: 4,
             },
         }),
         _ => None,
@@ -171,7 +186,8 @@ struct Plan {
 
 pub(super) fn command(action: &str) -> bool {
     (matches!(action, CHECK | APPLY)
-        || (WINDOW_115063169 && matches!(action, RESTORE | BOOKED_RESTORE | RANGED_RESTORE)))
+        || (WINDOW_115063169
+            && matches!(action, RESTORE | BOOKED_RESTORE | RANGED_RESTORE | DEADLINE_RESTORE)))
         && is_lower_hex(PARK_IID, 32)
         && digest(LAUNCH_SHA)
         && digest(KEY_PROOF_SHA)

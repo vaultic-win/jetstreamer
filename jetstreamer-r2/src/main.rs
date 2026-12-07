@@ -2869,9 +2869,14 @@ fn persist_noclobber(mut temporary: tempfile::NamedTempFile, destination: &Path)
     Ok(())
 }
 
-fn remote_read_ranges(expected_length: u64, concurrency: usize) -> Vec<(u64, u64)> {
+fn remote_read_ranges(
+    expected_length: u64,
+    concurrency: usize,
+    range_size_limit: Option<u64>,
+) -> Vec<(u64, u64)> {
     let range_size = (REMOTE_READ_BUFFER_BUDGET / concurrency.max(1) as u64)
-        .clamp(MIN_REMOTE_READ_RANGE_SIZE, MAX_REMOTE_READ_RANGE_SIZE);
+        .clamp(MIN_REMOTE_READ_RANGE_SIZE, MAX_REMOTE_READ_RANGE_SIZE)
+        .min(range_size_limit.unwrap_or(MAX_REMOTE_READ_RANGE_SIZE).max(1));
     let mut ranges = Vec::new();
     let mut start = 0u64;
     while start < expected_length {
@@ -2895,6 +2900,8 @@ struct RemoteReadSpec<'a> {
 #[derive(Clone, Copy)]
 struct RemoteRangeRetry {
     idle_timeout: Option<Duration>,
+    total_timeout: Option<Duration>,
+    range_size_limit: Option<u64>,
     max_retries: usize,
 }
 
@@ -2902,6 +2909,8 @@ impl Default for RemoteRangeRetry {
     fn default() -> Self {
         Self {
             idle_timeout: None,
+            total_timeout: None,
+            range_size_limit: None,
             max_retries: MAX_REMOTE_READ_ATTEMPTS,
         }
     }
@@ -3058,11 +3067,21 @@ async fn read_remote_sha256_with_retry<W: Write>(
     // `buffered` polls several range requests concurrently but yields them in
     // input order. The writer and whole-object digest therefore still see one
     // canonical byte stream.
-    let downloads = stream::iter(remote_read_ranges(spec.expected_length, spec.concurrency))
+    let ranges = remote_read_ranges(
+        spec.expected_length,
+        spec.concurrency,
+        retry.range_size_limit,
+    );
+    let downloads = stream::iter(ranges)
         .map(|(start, end)| async move {
-            read_remote_range(client, spec, retry, start, end)
+            // The total deadline covers the initial request, partial resumes and backoff.
+            let deadline = retry.total_timeout.map(|limit| tokio::time::Instant::now() + limit);
+            let bytes = range_progress(deadline, read_remote_range(client, spec, retry, start, end))
                 .await
-                .map(|bytes| (start, bytes))
+                .with_context(|| {
+                    format!("remote range bytes={start}-{} exceeded its total deadline", end - 1)
+                })??;
+            Ok::<_, anyhow::Error>((start, bytes))
         })
         .buffered(spec.concurrency);
     futures_util::pin_mut!(downloads);
@@ -4942,10 +4961,10 @@ mod tests {
 
     #[test]
     fn remote_read_ranges_are_contiguous_and_memory_bounded() {
-        assert!(remote_read_ranges(0, 8).is_empty());
+        assert!(remote_read_ranges(0, 8, None).is_empty());
         for concurrency in [1, 4, 8, 64] {
             let length = 3 * MAX_REMOTE_READ_RANGE_SIZE + 17;
-            let ranges = remote_read_ranges(length, concurrency);
+            let ranges = remote_read_ranges(length, concurrency, None);
             assert_eq!(ranges.first().map(|range| range.0), Some(0));
             assert_eq!(ranges.last().map(|range| range.1), Some(length));
             for pair in ranges.windows(2) {
@@ -4955,6 +4974,11 @@ mod tests {
             assert!((MIN_REMOTE_READ_RANGE_SIZE..=MAX_REMOTE_READ_RANGE_SIZE).contains(&largest));
             assert!(largest * concurrency as u64 <= REMOTE_READ_BUFFER_BUDGET);
         }
+        let limit = 16 << 20;
+        assert_eq!(
+            remote_read_ranges(2 * limit + 1, 8, Some(limit)),
+            [(0, limit), (limit, 2 * limit), (2 * limit, 2 * limit + 1)],
+        );
     }
 
     #[tokio::test]
@@ -4968,6 +4992,7 @@ mod tests {
             "body-interrupted",
             "body-stalled",
             "headers-stalled",
+            "total-deadline",
             "resumed-etag-mismatch",
             "resumed-content-range-mismatch",
         ] {
@@ -4979,7 +5004,8 @@ mod tests {
                 let offsets: &[usize] = match outcome {
                     "headers-stalled" => &[0, 0],
                     "body-interrupted" | "body-stalled"
-                    | "resumed-etag-mismatch" | "resumed-content-range-mismatch" => &[0, cutoff],
+                    | "resumed-etag-mismatch" | "resumed-content-range-mismatch"
+                    | "total-deadline" => &[0, cutoff],
                     _ => &[0],
                 };
                 let deadline = Instant::now() + Duration::from_secs(10);
@@ -5019,6 +5045,10 @@ mod tests {
                     if attempt == 0 && outcome == "headers-stalled" {
                         stalled = Some(connection);
                         continue;
+                    }
+                    if attempt == 1 && outcome == "total-deadline" {
+                        std::thread::sleep(Duration::from_secs(1));
+                        break;
                     }
                     let etag = if outcome == "etag-mismatch"
                         || (offset != 0 && outcome == "resumed-etag-mismatch")
@@ -5090,6 +5120,17 @@ mod tests {
             let result = tokio::time::timeout(Duration::from_secs(15), async {
                 if outcome == "writer-failure" {
                     read_remote_sha256_resumable(&client, spec, &mut RejectWrites).await
+                } else if outcome == "total-deadline" {
+                    read_remote_sha256_with_retry(
+                        &client,
+                        spec,
+                        RemoteRangeRetry {
+                            idle_timeout: Some(Duration::from_secs(3)),
+                            total_timeout: Some(Duration::from_millis(1500)),
+                            ..RemoteRangeRetry::default()
+                        },
+                        &mut written,
+                    ).await
                 } else if outcome.ends_with("-stalled") {
                     read_remote_sha256_with_retry(
                         &client,
@@ -5097,6 +5138,7 @@ mod tests {
                         RemoteRangeRetry {
                             idle_timeout: Some(Duration::from_millis(250)),
                             max_retries: 1,
+                            ..RemoteRangeRetry::default()
                         },
                         &mut written,
                     ).await
@@ -5118,6 +5160,10 @@ mod tests {
                         .to_string()
                         .contains("remote SHA-256 mismatch")
                 ),
+                "total-deadline" => {
+                    assert!(result.unwrap_err().to_string().contains("total deadline"));
+                    assert!(written.is_empty());
+                }
                 "etag-mismatch" | "resumed-etag-mismatch" => {
                     assert!(result.unwrap_err().to_string().contains("ETag mismatch"));
                     assert!(written.is_empty());

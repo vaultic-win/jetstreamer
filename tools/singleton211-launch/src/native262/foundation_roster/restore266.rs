@@ -12,6 +12,9 @@ const STATE: &str = "/var/lib/jetstreamer/horizon266-hourly-checkpoint-runtime-v
 pub(super) const ARCHIVE_UNIT: &str = "foundation-266-115063169-archive-restore-booked-v1.service";
 pub(super) const ARCHIVE_RANGED_UNIT: &str =
     "foundation-266-115063169-archive-restore-ranged-v2.service";
+pub(super) const ARCHIVE_DEADLINE_UNIT: &str =
+    "foundation-266-115063169-archive-restore-deadline-v3.service";
+pub(super) const ARCHIVE_UNITS: [&str; 3] = [ARCHIVE_UNIT, ARCHIVE_RANGED_UNIT, ARCHIVE_DEADLINE_UNIT];
 pub(super) const ARCHIVE_CPUS: &str = "30-31";
 pub(super) const ARCHIVE_EXCLUSIVE: &str = "30-31,94-95";
 pub(super) const ARCHIVE_DISK: u64 = 34_576_650_598 + (64 << 20);
@@ -25,6 +28,11 @@ pub(super) fn active_archive(n: &mut Native, unit: &str) -> Result<AuxiliaryOwne
         ARCHIVE_RANGED_UNIT => (
             "/var/lib/jetstreamer/horizon266-115063169-archive-restore-ranged-v2",
             "holding-foundation-266-115063169-restore-ranged",
+            6 << 30,
+        ),
+        ARCHIVE_DEADLINE_UNIT => (
+            "/var/lib/jetstreamer/horizon266-115063169-archive-restore-deadline-v3",
+            "holding-foundation-266-115063169-restore-deadline",
             6 << 30,
         ),
         _ => bail!("foreign epoch 266 archive restore unit"),

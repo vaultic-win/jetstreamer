@@ -2933,19 +2933,18 @@ fn measure(
         .contains(restore266::UNIT)
         .then(|| restore266::active(n))
         .transpose()?;
-    let archive_restore_266_unit = if before.contains(restore266::ARCHIVE_RANGED_UNIT) {
-        ensure!(
-            !before.contains(restore266::ARCHIVE_UNIT),
-            "epoch 266 archive restore generations overlap"
-        );
-        restore266::ARCHIVE_RANGED_UNIT
-    } else {
-        restore266::ARCHIVE_UNIT
-    };
-    let active_archive_restore_266 = before
-        .contains(archive_restore_266_unit)
-        .then(|| restore266::active_archive(n, archive_restore_266_unit))
+    let mut archive_restores_266 = restore266::ARCHIVE_UNITS
+        .into_iter()
+        .filter(|unit| before.contains(*unit));
+    let archive_restore_266 = archive_restores_266.next();
+    ensure!(
+        archive_restores_266.next().is_none(),
+        "epoch 266 archive restore generations overlap"
+    );
+    let active_archive_restore_266 = archive_restore_266
+        .map(|unit| restore266::active_archive(n, unit))
         .transpose()?;
+    let archive_restore_266_unit = archive_restore_266.unwrap_or(restore266::ARCHIVE_UNIT);
     let active_capture_266 = before
         .contains(capture266::UNIT)
         .then(|| capture266::active(n))
