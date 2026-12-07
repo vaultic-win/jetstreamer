@@ -1450,6 +1450,7 @@ fn check_native_events(
 
 fn output(
     scope: &Hourly,
+    launch: &Value,
     producer: &exit::Producer<'_>,
     boot: &str,
     captured: &UnitState,
@@ -1465,34 +1466,15 @@ fn output(
     let manifest_bytes = read_small(&manifest_file, manifest_id)?;
     let manifest: HistoricalSegmentManifest = serde_json::from_slice(&manifest_bytes)?;
     authorize_manifest(scope, &manifest)?;
-    if scope.unit == EPOCH296_128287189_DIRECT_SPLIT.unit {
-        let profile = Reference {
-            path: Path::new(scope.state).join("profile.json"),
-            sha256: scope.profile_sha.into(),
-        }.read()?;
-        let predecessor: Reference = serde_json::from_value(profile["predecessor_terminal"].clone())?;
-        let prior = predecessor.read()?;
-        let checkpoint = &prior["private_output"]["terminal_checkpoint"];
-        let bootstrap = json!(manifest.bootstrap);
-        ensure!(
-            [
-                "slot", "bank_hash", "accounts_hash", "last_blockhash", "capitalization",
-                "transaction_count", "tick_height", "slot_complete", "next_write_version",
-            ]
-            .iter()
-            .all(|field| bootstrap.get(*field).is_some_and(|value| checkpoint.get(*field) == Some(value))),
-            "restored epoch 296 bootstrap Bank differs from the exact predecessor",
-        );
-    } else if scope.unit == EPOCH296_128273877_DIRECT_SPLIT.unit {
-        let boot = &manifest.bootstrap;
-        ensure!(
-            boot.bank_hash == "CmGHu1KAKevFz6UBWmb487nAfsVF4WBiNFi3ZViZh6NR"
-                && boot.capitalization == 518_793_440_994_135_636
-                && boot.transaction_count == 67_214_205_723
-                && boot.tick_height == 8_208_550_016
-                && boot.next_write_version == 263_353_523_497,
-            "restored epoch 296 bootstrap Bank differs from the verified predecessor",
-        );
+    if [EPOCH296_128273877_DIRECT_SPLIT.unit, EPOCH296_128287189_DIRECT_SPLIT.unit]
+        .contains(&scope.unit)
+    {
+        let profile: Reference = serde_json::from_value(launch["profile"].clone())?;
+        let predecessor: Reference =
+            serde_json::from_value(profile.read()?["predecessor_terminal"].clone())?;
+        let verified = predecessor.read()?;
+        let prior = serde_json::from_value(verified["private_output"]["terminal_checkpoint"].clone())?;
+        verify_direct_296_bootstrap(&manifest, prior)?;
     }
     let checkpoints: Vec<_> = scope.intermediate.iter().map(|(slot, _)| *slot).collect();
     let events = producer_events_with_checkpoints(
@@ -1530,6 +1512,28 @@ fn output(
         "native_manifest_complete_verified": true,
         "independent_full_poh_verified": false,
     }))
+}
+
+fn verify_direct_296_bootstrap(
+    manifest: &HistoricalSegmentManifest,
+    mut prior: SegmentCheckpointSummary,
+) -> Result<()> {
+    // The predecessor's frozen Bank and the restored snapshot have independent
+    // validator-local cursors. The new segment binds its own cursor to its raw
+    // writes, while the hash-bound predecessor retains its original cursor.
+    prior.next_write_version = manifest.bootstrap.next_write_version;
+    prior.write_count = 0;
+    ensure!(
+        manifest.bootstrap == prior,
+        "restored epoch 296 bootstrap consensus fields differ from the verified predecessor",
+    );
+    ensure!(
+        manifest.emitted_raw_write_versions
+            == (manifest.bootstrap.next_write_version..manifest.terminal.next_write_version)
+            && manifest.bootstrap.next_write_version < manifest.terminal.next_write_version,
+        "restored epoch 296 cursor does not bind the successor's raw write range",
+    );
+    Ok(())
 }
 
 const EPOCH212_ARCHIVE_ANCHOR: &str = "D15wVRaK29q3LQfWgUcmMmMZxKhxecCQ831CfcDcaeDH";
@@ -2096,9 +2100,23 @@ fn check_timer(scope: &Hourly, timer: &UnitState, invocation: &str) -> Result<bo
 }
 
 pub(super) fn monitor(scope: &Hourly, launch_sha: &str) -> Result<Value> {
+    monitor_terminal(scope, launch_sha, None)
+}
+
+pub(super) fn recover_296_cursor(launch_sha: &str, failure_sha: &str) -> Result<Value> {
+    let scope = &EPOCH296_128273877_DIRECT_SPLIT;
+    let failure = Reference::new(Path::new(scope.state).join("terminal.json"), failure_sha);
+    monitor_terminal(scope, launch_sha, Some(failure))
+}
+
+fn monitor_terminal(scope: &Hourly, launch_sha: &str, recovery: Option<Reference>) -> Result<Value> {
     require_root()?;
     let state = Path::new(scope.state);
-    let completion = state.join("terminal.json");
+    let completion = state.join(if recovery.is_some() {
+        "terminal-cursor-recovery.json"
+    } else {
+        "terminal.json"
+    });
     let launch_ref = Reference::new(state.join("cadence-registration.json"), launch_sha);
     let (launch, token_ref, token) = load(scope, &launch_ref)?;
     let invocation = string(&launch, "invocation_id")?;
@@ -2109,6 +2127,20 @@ pub(super) fn monitor(scope: &Hourly, launch_sha: &str) -> Result<Value> {
         node: Path::new(scope.node),
     };
     let timer_iid = string(&token, "guard_timer_invocation")?;
+    if let Some(failure) = &recovery {
+        let rejected = failure.read()?;
+        ensure!(
+            rejected["schema"] == scope.terminal_schema
+                && rejected["launch"] == json!(launch_ref)
+                && rejected["invocation_id"] == invocation
+                && rejected["state"] == "failed-needs-repair"
+                && rejected["failure"] == "restored epoch 296 bootstrap Bank differs from the verified predecessor"
+                && rejected["guard_drained"] == true
+                && rejected["producer_drained"] == true
+                && rejected["publication_authorized"] == false,
+            "cursor recovery requires the original drained terminal rejection",
+        );
+    }
     if completion.try_exists()? {
         let (reference, done) = predecessor::sealed_document(&completion)?;
         ensure!(
@@ -2116,6 +2148,7 @@ pub(super) fn monitor(scope: &Hourly, launch_sha: &str) -> Result<Value> {
                 && done["launch"] == json!(launch_ref)
                 && done["invocation_id"] == invocation
                 && done["guard_drained"] == true
+                && done["supersedes_terminal"] == json!(recovery)
                 && done["publication_authorized"] == false,
             "foreign hourly replay terminal receipt"
         );
@@ -2183,7 +2216,7 @@ pub(super) fn monitor(scope: &Hourly, launch_sha: &str) -> Result<Value> {
             &boot,
             state_timestamp(&captured, "ExecMainExitTimestampMonotonic")?,
         )?;
-        output(scope, &producer, &boot, &captured)
+        output(scope, &launch, &producer, &boot, &captured)
     })();
     let check_owner = || -> Result<()> {
         drained()?;
@@ -2203,6 +2236,8 @@ pub(super) fn monitor(scope: &Hourly, launch_sha: &str) -> Result<Value> {
         let _lock = predecessor::lock_cadence()?;
         check_owner()?;
         let active = check_timer(scope, &predecessor::timer_state(scope.timer)?, timer_iid)?;
+        ensure!(recovery.is_none() || (!active && intent.try_exists()?),
+            "cursor recovery requires the existing terminal drain");
         if intent.try_exists()? {
             ensure!(
                 predecessor::sealed_document(&intent)?.1 == intent_body,
@@ -2258,6 +2293,7 @@ pub(super) fn monitor(scope: &Hourly, launch_sha: &str) -> Result<Value> {
             None,
             "Independently verify the private hourly replay archive's full PoH.",
         ),
+        Err(error) if recovery.is_some() => return Err(error),
         Err(error) => (
             "failed-needs-repair",
             None,
@@ -2276,6 +2312,7 @@ pub(super) fn monitor(scope: &Hourly, launch_sha: &str) -> Result<Value> {
             "recorded_positions": scope.last - scope.first_record + 1, "warmup_positions": scope.first_record - scope.bootstrap - 1,
             "manager_events": manager, "guard_drained": true, "guard": guard, "timer": timer,
             "private_output": private_output, "failure": failure, "next_action": next,
+            "supersedes_terminal": recovery,
             "publication_authorized": false,
         }),
     )?;
@@ -2368,6 +2405,26 @@ mod tests {
             "emitted_raw_write_versions": {"start": 1, "end": 2}
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn direct_296_handoff_binds_each_segments_local_cursor() {
+        let mut manifest = fixture_manifest(&EPOCH296_128273877_DIRECT_SPLIT);
+        let prior = manifest.bootstrap.clone();
+        manifest.bootstrap.write_count = 0;
+        manifest.bootstrap.next_write_version = 100;
+        manifest.terminal.next_write_version = 200;
+        manifest.emitted_raw_write_versions = 100..200;
+        assert!(verify_direct_296_bootstrap(&manifest, prior.clone()).is_ok());
+
+        let mut altered = manifest.clone();
+        altered.emitted_raw_write_versions.start += 1;
+        assert!(verify_direct_296_bootstrap(&altered, prior.clone()).is_err());
+        let mut altered = manifest.clone();
+        altered.bootstrap.write_count = 1;
+        assert!(verify_direct_296_bootstrap(&altered, prior.clone()).is_err());
+        manifest.bootstrap.capitalization += 1;
+        assert!(verify_direct_296_bootstrap(&manifest, prior).is_err());
     }
 
     fn check_extent(scope: &Hourly) {

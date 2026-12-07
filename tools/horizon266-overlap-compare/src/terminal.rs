@@ -987,6 +987,10 @@ pub(super) fn monitor_hourly296_128287189_direct_split_terminal(launch_sha: &str
     hourly::monitor(&hourly::EPOCH296_128287189_DIRECT_SPLIT, launch_sha)
 }
 
+pub(super) fn recover_hourly296_128273877_cursor(launch_sha: &str, failure_sha: &str) -> Result<Value> {
+    hourly::recover_296_cursor(launch_sha, failure_sha)
+}
+
 pub(super) fn compare_hourly296_128245311_overlap(
     terminal_sha: &str,
     verification_sha: &str,
