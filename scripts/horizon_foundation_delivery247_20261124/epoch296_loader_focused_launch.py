@@ -1218,7 +1218,8 @@ def current_fit(kit, roster, root, scope, *, held=False):
     retained_231 = scope.unit == "horizon-qualify-checkpoint-continuation-231-99888826-retained-v1.service"
     retained_231_retry = scope.unit == "horizon-qualify-checkpoint-continuation-231-99888826-retained-retry-v2.service"
     retained_231_next = scope.unit == "horizon-qualify-checkpoint-continuation-231-99904088-retained-v1.service"
-    retained_231_latest = scope.unit in (
+    retained_231_current = scope.unit == "horizon-qualify-checkpoint-continuation-231-99926737-retained-v1.service"
+    retained_231_latest = retained_231_current or scope.unit in (
         "horizon-qualify-checkpoint-continuation-231-99911642-retained-v1.service",
         "horizon-qualify-checkpoint-continuation-231-99919374-retained-v1.service",
         "horizon-qualify-checkpoint-continuation-231-99919374-retained-repair-v1.service",
@@ -1351,6 +1352,24 @@ def current_fit(kit, roster, root, scope, *, held=False):
                 else:
                     assert receipt["unit"] == name and receipt["publication_authorized"] is False
                 support[name] = {"receipt": reference, "current": current, "disk_bytes": disk}
+        if retained_231_current:
+            name = "qa-227-checkpoint-98209556-controller-v1.service"
+            if name in unaccounted - expected:
+                state = V / "horizon227-checkpoint-98209556-production-v1"
+                reference = ops.ref(state / "controller-launch.json")
+                receipt = ops.bound(reference)
+                fields = ("Id", "ActiveState", "InvocationID", "MainPID", "ControlGroup",
+                          "AllowedCPUs", "MemoryMax", "MemorySwapMax")
+                current = ops.props(name, [*fields, "MemoryCurrent"])
+                assert receipt["unit"] == name and receipt["owner"] == {key: current[key] for key in fields}
+                assert receipt["fit"] == ops.ref(state / "precontroller-fit.json")
+                admission = ops.bound(receipt["fit"])
+                assert admission["schema"] == "foundation-epoch227-98209556-complete-prelaunch-fit-v1"
+                assert admission["publication_authorized"] is False
+                assert current["ControlGroup"] == f"/system.slice/{name}" and current["ActiveState"] == "active"
+                assert current["AllowedCPUs"] == "8" and current["MemoryMax"] == str(512 << 20)
+                assert current["MemorySwapMax"] == "0" and protected_cpus.isdisjoint(cpus("8"))
+                support[name] = {"receipt": reference, "current": current, "disk_bytes": 64 << 20}
         if scope is RETAINED_115093827 or retained_231_next:
             prior = ops.ref(V / "horizon266-window-115093827-retained-node-build-v2/admission.json")
             assert prior["sha256"] == "186ed5d278cb173fe35f9e8de92b72acf48107ac1c0db0c3baee284fc6fbd994"
