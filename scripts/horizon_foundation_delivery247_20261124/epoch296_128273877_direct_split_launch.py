@@ -162,17 +162,9 @@ def launch():
         assert min(margins.values())>=0 and ROOT.parent.stat().st_dev==roster["filesystem_device"],margins
         for name in (UNIT, WATCHER, GUARD+".service", GUARD+".timer"):
             assert props(name,"ActiveState,LoadState,Job")=={"ActiveState":"inactive","LoadState":"not-found","Job":""}
-        assert not ROOT.exists() and not (STATE/"cadence-registration.json").exists()
+        assert not (STATE/"cadence-registration.json").exists()
         assert release_ref==ref(RELEASE)
 
-        floor=cap["guard_floor_bytes"]
-        fit=seal(STATE/"launch-fit.json",{"roster":roster_ref,"support":support,"margins":margins,
-            "publication_authorized":False})
-        admission=seal(STATE/"admission.json",{
-            "schema":"foundation-epoch296-focused-admission-v1","epoch":296,"admitted":True,
-            "profile":profile_ref,"preflight":preflight,"bootstrap_custody":profile["bootstrap_custody"],
-            "first_slot":FIRST,"first_recorded_slot":FIRST,"last_slot":LAST,
-            "minimum_free_bytes":floor,"roster":roster_ref,"fit":fit,"publication_authorized":False})
         expected_root_members = {
             ROOT / item for item in ("ledger", "output", "scratch", "receipts", "state", "ledger/input",
                 "ledger/compact-indexes", "ledger/compact-indexes/295", "ledger/compact-indexes/296")
@@ -191,6 +183,15 @@ def launch():
         for name in ("startup", "guard-receipts", "tokens"):
             path = STATE / name
             assert path.is_dir() and path.resolve() == path and path.stat().st_uid == 0 and not list(path.iterdir())
+
+        floor=cap["guard_floor_bytes"]
+        fit=seal(STATE/"launch-fit.json",{"roster":roster_ref,"support":support,"margins":margins,
+            "publication_authorized":False})
+        admission=seal(STATE/"admission.json",{
+            "schema":"foundation-epoch296-focused-admission-v1","epoch":296,"admitted":True,
+            "profile":profile_ref,"preflight":preflight,"bootstrap_custody":profile["bootstrap_custody"],
+            "first_slot":FIRST,"first_recorded_slot":FIRST,"last_slot":LAST,
+            "minimum_free_bytes":floor,"roster":roster_ref,"fit":fit,"publication_authorized":False})
         plan=split.document(STATE/"runner-plan.json",{
             "schema":"foundation-epoch296-direct-128273877-split-startup-v1","unit":UNIT,"run_root":str(ROOT),
             "startup_seconds":90,"argv":profile["argv"],"node_sha256":profile["node"]["sha256"],
