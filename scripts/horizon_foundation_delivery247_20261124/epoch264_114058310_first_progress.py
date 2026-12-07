@@ -11,12 +11,12 @@ import sys
 import time
 
 assert __debug__ and os.geteuid() == 0
-versions = {"--recorder-retry": "v2", "--larger-scratch": "v3"}
+versions = {"--recorder-retry": "v2", "--larger-scratch": "v3", "--scratch-384": "v4"}
 version = versions.get(sys.argv[1], "v1")
 retry = version != "v1"
 if version != "v1":
     del sys.argv[1]
-scratch_gib = 256 if version == "v3" else 96
+scratch_gib = {"v1": 96, "v2": 96, "v3": 256, "v4": 384}[version]
 root = Path(f"/var/lib/jetstreamer/horizon264-114058310-split-{version}")
 ops = runpy.run_path(str(root.parent / "horizon224-231-retained-overlap-actors-v1/overlap-v16.py"))
 ref, bound, props, seal, run = (ops[name] for name in ("ref", "bound", "props", "seal", "run"))

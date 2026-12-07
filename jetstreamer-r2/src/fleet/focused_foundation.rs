@@ -79,9 +79,11 @@ const CHECKPOINT_264_RETRY_UNIT: &str = "horizon-qualify-264-114058310-split-v2.
 const CHECKPOINT_264_RETRY_STATE: &str = "horizon264-114058310-split-v2";
 const CHECKPOINT_264_LARGER_UNIT: &str = "horizon-qualify-264-114058310-split-v3.service";
 const CHECKPOINT_264_LARGER_STATE: &str = "horizon264-114058310-split-v3";
+const CHECKPOINT_264_SCRATCH384_UNIT: &str = "horizon-qualify-264-114058310-split-v4.service";
+const CHECKPOINT_264_SCRATCH384_STATE: &str = "horizon264-114058310-split-v4";
 
 fn checkpoint264_split_unit(unit: &str) -> bool {
-    matches!(unit, CHECKPOINT_264_UNIT | CHECKPOINT_264_RETRY_UNIT | CHECKPOINT_264_LARGER_UNIT)
+    matches!(unit, CHECKPOINT_264_UNIT | CHECKPOINT_264_RETRY_UNIT | CHECKPOINT_264_LARGER_UNIT | CHECKPOINT_264_SCRATCH384_UNIT)
 }
 const RETAINED_128258593_296_UNIT: &str = "horizon-qualify-296-retained-128258593-split-v1.service";
 const RETAINED_128258593_296_STATE: &str = "horizon296-128258593-retained-split-v1";
@@ -503,6 +505,22 @@ const FIRST_HOURLY: &[FirstHourly] = &[
         recorded: 114_048_000,
         last: 114_058_310,
         cap: 24 << 30,
+        guard_cpu: 44,
+        terminal_cpu: 45,
+        custody_field: "bootstrap_custody",
+        roster_schema: "foundation-epoch264-114058310-split-roster-binding-v1",
+    },
+    FirstHourly {
+        unit: CHECKPOINT_264_SCRATCH384_UNIT,
+        epoch: 264,
+        state: CHECKPOINT_264_SCRATCH384_STATE,
+        root: "/home/ubuntu/.jetstreamer-private/qualification-264-114058310-split-v4",
+        profile_sha: match option_env!("JETSTREAMER_EPOCH264_114058310_SCRATCH384_PROFILE_SHA256") { Some(sha) => sha, None => "" },
+        preflight_sha: match option_env!("JETSTREAMER_EPOCH264_114058310_SCRATCH384_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
+        first: 114_047_033,
+        recorded: 114_048_000,
+        last: 114_058_310,
+        cap: 20 << 30,
         guard_cpu: 44,
         terminal_cpu: 45,
         custody_field: "bootstrap_custody",
@@ -2018,6 +2036,13 @@ const SCOPES: &[Scope] = &[
         kind: "epoch264-private-114058310-split-window",
     },
     Scope {
+        epoch: 264,
+        unit: CHECKPOINT_264_SCRATCH384_UNIT,
+        attempt: "114058310-split-v4",
+        state: CHECKPOINT_264_SCRATCH384_STATE,
+        kind: "epoch264-private-114058310-split-window",
+    },
+    Scope {
         epoch: 296,
         unit: RETAINED_128258593_296_UNIT,
         attempt: "retained-128258593-split-v1",
@@ -2093,6 +2118,7 @@ fn has_split_startup(unit: &str) -> bool {
             | CHECKPOINT_264_UNIT
             | CHECKPOINT_264_RETRY_UNIT
             | CHECKPOINT_264_LARGER_UNIT
+            | CHECKPOINT_264_SCRATCH384_UNIT
     )
 }
 
@@ -2101,7 +2127,9 @@ pub(super) fn first_hourly_guard_matches(unit: &str, plan: &Value) -> Option<boo
         let storage = if has_split_startup(scope.unit) {
             plan["filesystem"] == "/home/ubuntu"
                 && plan["epoch227_split_storage"]["maximum_scratch_used_bytes"]
-                    == if scope.unit == CHECKPOINT_264_LARGER_UNIT {
+                    == if scope.unit == CHECKPOINT_264_SCRATCH384_UNIT {
+                        (384_u64 << 30) - (64 << 20)
+                    } else if scope.unit == CHECKPOINT_264_LARGER_UNIT {
                         (256_u64 << 30) - (64 << 20)
                     } else if checkpoint264_split_unit(scope.unit) {
                         (96_u64 << 30) - (64 << 20)
@@ -2304,7 +2332,7 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
                 && roster["capacity"]["candidate_disk_bytes"]
                     == scope.cap + match scope.unit {
                         RETAINED_128245311_296_UNIT => 64 << 20,
-                        RETAINED_128258593_296_UNIT | CHECKPOINT_264_UNIT | CHECKPOINT_264_RETRY_UNIT | CHECKPOINT_264_LARGER_UNIT => 128 << 20,
+                        RETAINED_128258593_296_UNIT | CHECKPOINT_264_UNIT | CHECKPOINT_264_RETRY_UNIT | CHECKPOINT_264_LARGER_UNIT | CHECKPOINT_264_SCRATCH384_UNIT => 128 << 20,
                         ADJACENT_99587581_230_UNIT | ADJACENT_99595323_230_UNIT | ADJACENT_99603083_230_UNIT | ADJACENT_99610874_230_UNIT | TRACE_99610874_230_UNIT | REPAIR_99610874_230_UNIT | COLD_CURSOR_RETRY_99610874_230_UNIT | SCRATCH_RETRY_99610874_230_UNIT | SCRATCH_RETRY_V4_99610874_230_UNIT => 128 << 20,
                         HELD_128186873_296_UNIT | ADJACENT_128193392_296_UNIT | ADJACENT_128199943_296_UNIT | ADJACENT_128207919_296_UNIT | ADJACENT_128215124_296_UNIT | ADJACENT_128221989_296_UNIT | ADJACENT_128229757_296_UNIT | ADJACENT_128237150_296_UNIT => 64 << 20,
                         _ => 256 << 20,
@@ -2315,6 +2343,7 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
                         RETAINED_128258593_296_UNIT => 356_u64 << 30,
                         CHECKPOINT_264_UNIT | CHECKPOINT_264_RETRY_UNIT => 195_u64 << 30,
                         CHECKPOINT_264_LARGER_UNIT => 355_u64 << 30,
+                        CHECKPOINT_264_SCRATCH384_UNIT => 483_u64 << 30,
                         ADJACENT_99587581_230_UNIT | SCRATCH_RETRY_V4_99610874_230_UNIT => 195_u64 << 30,
                         SCRATCH_RETRY_99610874_230_UNIT => 163_u64 << 30,
                         ADJACENT_99595323_230_UNIT | ADJACENT_99603083_230_UNIT | ADJACENT_99610874_230_UNIT | TRACE_99610874_230_UNIT | REPAIR_99610874_230_UNIT | COLD_CURSOR_RETRY_99610874_230_UNIT => 147_u64 << 30,
@@ -2754,6 +2783,32 @@ mod tests {
             let mut changed = plan.clone();
             *changed.pointer_mut(path).unwrap() = wrong;
             assert_eq!(first_hourly_guard_matches(CHECKPOINT_264_LARGER_UNIT, &changed), Some(false));
+        }
+    }
+
+    #[test]
+    fn scratch384_epoch264_requires_its_exact_home_and_scratch_caps() {
+        let invocation = "a".repeat(32);
+        let plan = json!({
+            "filesystem": "/home/ubuntu",
+            "invocation_id": invocation,
+            "receipt_directory": format!("/var/lib/jetstreamer/{CHECKPOINT_264_SCRATCH384_STATE}/guard-receipts"),
+            "maximum_root_physical_bytes": 20_u64 << 30,
+            "minimum_free_bytes": 3_770_104_987_645_u64,
+            "epoch227_split_storage": {
+                "maximum_scratch_used_bytes": (384_u64 << 30) - (64 << 20),
+                "scope": {"unit": CHECKPOINT_264_SCRATCH384_UNIT, "invocation_id": invocation},
+            },
+        });
+        assert_eq!(first_hourly_guard_matches(CHECKPOINT_264_SCRATCH384_UNIT, &plan), Some(true));
+        for (path, wrong) in [
+            ("/maximum_root_physical_bytes", json!((12_u64 << 30) + (128 << 20))),
+            ("/epoch227_split_storage/maximum_scratch_used_bytes", json!((96_u64 << 30) - (64 << 20))),
+            ("/epoch227_split_storage/scope/unit", json!(CHECKPOINT_264_RETRY_UNIT)),
+        ] {
+            let mut changed = plan.clone();
+            *changed.pointer_mut(path).unwrap() = wrong;
+            assert_eq!(first_hourly_guard_matches(CHECKPOINT_264_SCRATCH384_UNIT, &changed), Some(false));
         }
     }
 

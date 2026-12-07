@@ -986,6 +986,18 @@ pub(super) const EPOCH264_CHECKPOINT_LARGER: Hourly = Hourly {
     cap: 24 << 30,
     ..EPOCH264_CHECKPOINT_RETRY
 };
+pub(super) const EPOCH264_CHECKPOINT_SCRATCH384: Hourly = Hourly {
+    state: "/var/lib/jetstreamer/horizon264-114058310-split-v4",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-264-114058310-split-v4",
+    unit: "horizon-qualify-264-114058310-split-v4.service",
+    guard: "horizon-264-114058310-split-protective-v4.service",
+    timer: "horizon-264-114058310-split-protective-v4.timer",
+    node: "/var/lib/jetstreamer/horizon296-codec-full-retry-preparation-v3/node/jetstreamer-node",
+    profile_sha: match option_env!("JETSTREAMER_EPOCH264_114058310_SCRATCH384_PROFILE_SHA256") { Some(sha) => sha, None => "" },
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH264_114058310_SCRATCH384_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
+    cap: 20 << 30,
+    ..EPOCH264_CHECKPOINT_RETRY
+};
 
 fn bind_adjacent_296_predecessor(scope: &Hourly, profile: &Value) -> Result<()> {
     let (prior_positions, prior_blocks) = if scope.unit == EPOCH296_128237150_ADJACENT.unit {
@@ -1216,7 +1228,7 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
             "retained epoch 296 predecessor checkpoint differs",
         );
     }
-    if [EPOCH264_CHECKPOINT.unit, EPOCH264_CHECKPOINT_RETRY.unit, EPOCH264_CHECKPOINT_LARGER.unit, EPOCH230_99587581_ADJACENT.unit, EPOCH230_99595323_ADJACENT.unit, EPOCH230_99603083_ADJACENT.unit, EPOCH230_99610874_ADJACENT.unit, EPOCH230_99610874_TRACE.unit, EPOCH230_99610874_REPAIR.unit, EPOCH230_99610874_COLD_CURSOR_RETRY.unit, EPOCH230_99610874_SCRATCH_RETRY.unit, EPOCH230_99610874_SCRATCH_RETRY_V4.unit, EPOCH296_128245311_RETAINED_SPLIT.unit, EPOCH296_128258593_RETAINED_SPLIT.unit].contains(&scope.unit) {
+    if [EPOCH264_CHECKPOINT.unit, EPOCH264_CHECKPOINT_RETRY.unit, EPOCH264_CHECKPOINT_LARGER.unit, EPOCH264_CHECKPOINT_SCRATCH384.unit, EPOCH230_99587581_ADJACENT.unit, EPOCH230_99595323_ADJACENT.unit, EPOCH230_99603083_ADJACENT.unit, EPOCH230_99610874_ADJACENT.unit, EPOCH230_99610874_TRACE.unit, EPOCH230_99610874_REPAIR.unit, EPOCH230_99610874_COLD_CURSOR_RETRY.unit, EPOCH230_99610874_SCRATCH_RETRY.unit, EPOCH230_99610874_SCRATCH_RETRY_V4.unit, EPOCH296_128245311_RETAINED_SPLIT.unit, EPOCH296_128258593_RETAINED_SPLIT.unit].contains(&scope.unit) {
         let startup_ref: Reference = serde_json::from_value(release["startup_release"].clone())?;
         let startup = startup_ref.read()?;
         let startup_sample_ref: Reference = serde_json::from_value(startup["source_sample"].clone())?;
@@ -1242,7 +1254,9 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
                 && startup_sample["epoch227_startup"]["main_pid"] == row["main_pid"]
                 && plan["filesystem"] == "/home/ubuntu"
                 && plan["epoch227_split_storage"]["maximum_scratch_used_bytes"] ==
-                    if scope.unit == EPOCH264_CHECKPOINT_LARGER.unit {
+                    if scope.unit == EPOCH264_CHECKPOINT_SCRATCH384.unit {
+                        (384_u64 << 30) - (64 << 20)
+                    } else if scope.unit == EPOCH264_CHECKPOINT_LARGER.unit {
                         (256_u64 << 30) - (64 << 20)
                     } else if [EPOCH264_CHECKPOINT.unit, EPOCH264_CHECKPOINT_RETRY.unit].contains(&scope.unit) {
                         (96_u64 << 30) - (64 << 20)

@@ -20,9 +20,12 @@ RECEIPT_BYTES = 128 << 20
 
 def launch(version):
     retry = version != "v1"
-    larger = version == "v3"
-    producer_gib, scratch_gib = (352, 256) if larger else (PRODUCER_GIB, SCRATCH_GIB)
-    home_bytes = 24 << 30 if larger else HOME_BYTES
+    producer_gib, scratch_gib, home_bytes = {
+        "v1": (PRODUCER_GIB, SCRATCH_GIB, HOME_BYTES),
+        "v2": (PRODUCER_GIB, SCRATCH_GIB, HOME_BYTES),
+        "v3": (352, 256, 24 << 30),
+        "v4": (480, 384, 20 << 30),
+    }[version]
     state = BASE / f"horizon264-114058310-split-{version}"
     release_path = BASE / f"horizon264-114058310-split-fleet-{version}/acceptance.json"
     unit = f"horizon-qualify-264-114058310-split-{version}.service"
@@ -92,6 +95,7 @@ def launch(version):
         "v1": "--checkpoint264-114058310-split-quote",
         "v2": "--checkpoint264-114058310-split-retry-quote",
         "v3": "--checkpoint264-114058310-split-larger-quote",
+        "v4": "--checkpoint264-114058310-split-384-quote",
     }[version]
     roster_ref = json.loads(run(release["roster"]["path"],str(directory),quote_flag,timeout=75))
     assert roster_ref == ref(directory / "roster.json")
@@ -126,6 +130,9 @@ def launch(version):
             if line.startswith(("horizon-","epoch","foundation-","qa-","archive-","jetstreamer-","gent-foundation"))}
         controller = "qa-227-checkpoint-98201772-controller-v1.service"
         aux = {
+            "qa-227-checkpoint-98209556-controller-v1.service": (
+                BASE / "horizon227-checkpoint-98209556-production-v1/controller-launch.json",
+                "owner", "8", 512 << 20),
             "epoch296-retained-128258593-split-terminal-v1.service": (
                 BASE / "horizon296-128258593-retained-split-v1/terminal-watcher.json",
                 "watcher", "27", 2 << 30),
@@ -316,6 +323,6 @@ def launch(version):
 
 
 if __name__ == "__main__":
-    versions = {(): "v1", ("--recorder-retry",): "v2", ("--larger-scratch",): "v3"}
+    versions = {(): "v1", ("--recorder-retry",): "v2", ("--larger-scratch",): "v3", ("--scratch-384",): "v4"}
     assert tuple(sys.argv[1:]) in versions
     launch(versions[tuple(sys.argv[1:])])
