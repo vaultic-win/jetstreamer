@@ -147,6 +147,40 @@ fn verified_prefix(plan: &RestorePlan, drain_ref: &Bound) -> Result<Bound> {
     Ok(proof)
 }
 
+fn suffix_226_closed(roster: &Value, fleet: &Value) -> bool {
+    let cap = &roster["capacity"];
+    if cap["protected_226_suffix_state"] == "verified-closed" {
+        return true;
+    }
+    if cap["protected_226_suffix_state"] != "outside-quote"
+        || cap["pending_suffix226_disk_bytes"] != 0
+        || cap["pending_suffix226_memory_bytes"] != 0
+        || [
+            "active_delivery_226_claim",
+            "active_suffix_226_registration",
+            "active_assembly_226_registration",
+            "active_verification_226_launch",
+            "active_holding_226_launch",
+        ]
+        .into_iter()
+        .any(|key| roster.get(key) != Some(&Value::Null))
+    {
+        return false;
+    }
+    let Some(entries) = fleet["inventory"]["entries"].as_array() else {
+        return false;
+    };
+    let mut rows = entries.iter().filter(|entry| entry["epoch"] == 226);
+    let Some(pair) = rows.next() else {
+        return false;
+    };
+    rows.next().is_none()
+        && pair["state"] == "ready-pair"
+        && pair["sidecar_sha256"]
+            .as_str()
+            .is_some_and(|digest| digest.len() == 64 && pair["archive_metadata_sha256"] == digest)
+}
+
 fn validate_admission(plan: &RestorePlan, mount: &Path) -> Result<()> {
     ensure!(
         plan.admission.path == Path::new(STATE_ROOT).join("admission.json"),
@@ -219,7 +253,7 @@ fn validate_admission(plan: &RestorePlan, mount: &Path) -> Result<()> {
             && roster["admission_issued"] == false
             && roster["publication_authorized"] == false
             && cap["fits"] == true
-            && cap["protected_226_suffix_state"] == "verified-closed"
+            && suffix_226_closed(&roster, &fleet)
             && cap["available_disk_bytes"]
                 .as_u64()
                 .is_some_and(|bytes| bytes >= home_required)
@@ -400,4 +434,33 @@ pub(super) async fn run(value: Value, spec: &Bound) -> Result<()> {
     // PID 1 owns the private mount for the lifetime of this invocation.
     // The assembly controller stops this holder after its read-only consumer drains.
     std::future::pending::<Result<()>>().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn outside_quote_requires_a_ready_226_pair_and_no_pending_or_live_work() {
+        let digest = "a".repeat(64);
+        let fleet = json!({"inventory":{"entries":[{"epoch":226,"state":"ready-pair",
+            "sidecar_sha256":digest,"archive_metadata_sha256":digest}]}});
+        let mut roster = json!({
+            "capacity":{"protected_226_suffix_state":"outside-quote",
+                        "pending_suffix226_disk_bytes":0,"pending_suffix226_memory_bytes":0},
+            "active_delivery_226_claim":null,"active_suffix_226_registration":null,
+            "active_assembly_226_registration":null,"active_verification_226_launch":null,
+            "active_holding_226_launch":null,
+        });
+        assert!(suffix_226_closed(&roster, &fleet));
+        assert!(!suffix_226_closed(
+            &roster,
+            &json!({"inventory":{"entries":[]}})
+        ));
+        roster["active_suffix_226_registration"] = json!({"unit":"active"});
+        assert!(!suffix_226_closed(&roster, &fleet));
+        roster["active_suffix_226_registration"] = Value::Null;
+        roster["capacity"]["pending_suffix226_disk_bytes"] = json!(1);
+        assert!(!suffix_226_closed(&roster, &fleet));
+    }
 }
