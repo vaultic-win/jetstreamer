@@ -44,6 +44,8 @@ const EPOCH264_LARGER_HOME_BYTES: u64 = 24 << 30;
 const EPOCH264_SCRATCH384_BYTES: u64 = 384 << 30;
 #[cfg(feature = "epoch227-split-periodic-guard")]
 const EPOCH264_SCRATCH384_HOME_BYTES: u64 = 20 << 30;
+#[cfg(feature = "epoch227-split-periodic-guard")]
+const EPOCH264_ADJACENT_HOME_BYTES: u64 = 10 << 30;
 const EPOCH296_RETAINED_SCRATCH_BYTES: u64 = 128 << 30;
 #[cfg(feature = "epoch227-split-periodic-guard")]
 const EPOCH296_RETAINED_HOME_BYTES: u64 = (12 << 30) + (128 << 20);
@@ -277,6 +279,14 @@ impl Scope {
                 EPOCH230_99618434_RETAINED_FIXTURE_RECEIPTS,
                 EPOCH230_99618434_RETAINED_FIXTURE_RECEIPTS,
             )),
+            super::EPOCH264_ADJACENT_SPLIT_UNIT => Some((
+                "/var/lib/jetstreamer/horizon264-114065309-split-v1/guard-receipts",
+                "/var/lib/jetstreamer/horizon264-114065309-split-v1/guard-receipts",
+            )),
+            super::EPOCH264_ADJACENT_SPLIT_FIXTURE_UNIT => Some((
+                "/var/lib/jetstreamer/horizon264-114065309-split-fixture-v1/guard-receipts",
+                "/var/lib/jetstreamer/horizon264-114065309-split-fixture-v1/guard-receipts",
+            )),
             super::EPOCH264_SCRATCH384_SPLIT_UNIT => Some((
                 "/var/lib/jetstreamer/horizon264-114058310-split-v4/guard-receipts",
                 "/var/lib/jetstreamer/horizon264-114058310-split-v4/guard-receipts",
@@ -363,7 +373,7 @@ impl Scope {
     }
 
     fn scratch_bytes(&self) -> u64 {
-        if super::checkpoint264_scratch384_split(&self.unit) {
+        if super::checkpoint264_adjacent_split(&self.unit) || super::checkpoint264_scratch384_split(&self.unit) {
             EPOCH264_SCRATCH384_BYTES
         } else if super::checkpoint264_larger_split(&self.unit) {
             EPOCH264_LARGER_SCRATCH_BYTES
@@ -871,7 +881,9 @@ impl Binding {
                 "split guard receipt path or scratch ceiling changed"
             );
         }
-        let home_cap = if super::checkpoint264_scratch384_split(&self.scope.unit) {
+        let home_cap = if super::checkpoint264_adjacent_split(&self.scope.unit) {
+            Some(EPOCH264_ADJACENT_HOME_BYTES)
+        } else if super::checkpoint264_scratch384_split(&self.scope.unit) {
             Some(EPOCH264_SCRATCH384_HOME_BYTES)
         } else if super::checkpoint264_larger_split(&self.scope.unit) {
             Some(EPOCH264_LARGER_HOME_BYTES)
@@ -1376,6 +1388,23 @@ mod tests {
                 EPOCH264_SCRATCH384_BYTES,
                 EPOCH264_SCRATCH384_BYTES - (64 << 20),
                 EPOCH264_SCRATCH384_HOME_BYTES,
+            );
+        }
+    }
+
+    #[cfg(feature = "epoch227-split-periodic-guard")]
+    #[test]
+    fn epoch264_adjacent_split_requires_both_caps_and_exact_receipt_directory() {
+        for (unit, root) in [
+            (super::super::EPOCH264_ADJACENT_SPLIT_UNIT, "qualification-264-114065309-split-v1"),
+            (super::super::EPOCH264_ADJACENT_SPLIT_FIXTURE_UNIT, "qualification-264-114065309-split-fixture-v1"),
+        ] {
+            check_natural_split_budget(
+                unit,
+                root,
+                EPOCH264_SCRATCH384_BYTES,
+                EPOCH264_SCRATCH384_BYTES - (64 << 20),
+                EPOCH264_ADJACENT_HOME_BYTES,
             );
         }
     }
