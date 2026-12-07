@@ -282,6 +282,15 @@ pub(super) async fn park(
 pub(super) struct ParkReadback {
     pub(super) concurrency: usize,
     pub(super) retry: RemoteRangeRetry,
+    pub(super) existing: Option<ExistingCiphertext>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ExistingCiphertext {
+    length: u64,
+    sha256: String,
+    etag: String,
 }
 
 impl Default for ParkReadback {
@@ -289,6 +298,7 @@ impl Default for ParkReadback {
         Self {
             concurrency: 2,
             retry: RemoteRangeRetry::default(),
+            existing: None,
         }
     }
 }
@@ -315,6 +325,12 @@ pub(super) async fn park_with_readback(
     } = park;
     let clear_bytes = before.length;
     let existing = head_archive(client, BUCKET, object_key).await?;
+    if let Some(pin) = &readback.existing {
+        let remote = existing
+            .as_ref()
+            .context("committed encrypted custody object missing during readback retry")?;
+        remote_matches(remote, object_key, pin.length, &pin.sha256, Some(&pin.etag))?;
+    }
     let key_file = key_file(key_root, key_name, existing.is_none())?;
     let (remote, wire_sha) = if let Some(remote) = existing {
         let sha = remote

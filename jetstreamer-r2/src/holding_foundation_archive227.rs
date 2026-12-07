@@ -43,6 +43,7 @@ struct Plan {
     mapping: Bound,
     qualification: Bound,
     admission: Option<Bound>,
+    existing_ciphertext: Option<openpgp::ExistingCiphertext>,
 }
 
 fn route(action: &str) -> Option<&'static Route> {
@@ -187,8 +188,8 @@ pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> 
     check_closed(&candidate, source)?;
     if action == route.check {
         ensure!(
-            plan.admission.is_none(),
-            "read-only custody inspection cannot carry admission"
+            plan.admission.is_none() && plan.existing_ciphertext.is_none(),
+            "read-only custody inspection cannot carry admission or a retry identity"
         );
         println!(
             "{}",
@@ -225,6 +226,10 @@ pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> 
     let store = s3_client(&config);
     let key = object_key(&archive);
     let format = format_name(route);
+    ensure!(
+        route.last == 98_178_132 || plan.existing_ciphertext.is_none(),
+        "foreign epoch 227 ciphertext recovery pin"
+    );
     let readback = if route.last == 98_178_132 {
         openpgp::ParkReadback {
             concurrency: 8,
@@ -234,6 +239,7 @@ pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> 
                 range_size_limit: Some(16 << 20),
                 max_retries: 4,
             },
+            existing: plan.existing_ciphertext,
         }
     } else {
         openpgp::ParkReadback::default()
