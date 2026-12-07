@@ -10,13 +10,18 @@ import sys
 import time
 
 BASE = Path("/var/lib/jetstreamer")
-STATE = BASE / "horizon296-128301969-tail-bootstrap-intake-v1"
+ARGS = sys.argv[1:]
+RETRY = "--retry" in ARGS
+VERSION = "v2" if RETRY else "v1"
+PREVIOUS = BASE / "horizon296-128301969-tail-bootstrap-intake-v1"
+STATE = BASE / f"horizon296-128301969-tail-bootstrap-intake-{VERSION}"
+RETIREMENT = BASE / "horizon263-obsolete-cid-index-retirement-v1/completion.json"
 SOURCE = BASE / "horizon296-final-tail-128311552-source-v1/source.json"
 PREDECESSOR = BASE / "horizon296-128301969-direct-split-v1"
 RELEASE = BASE / "horizon296-128301969-direct-split-fleet-v1/acceptance.json"
 ROUTE = BASE / "horizon296-128287189-successor-bootstrap-intake-v1/admission.json"
-OUTPUT = Path("/home/ubuntu/.jetstreamer-private/epoch296-128301969-single-copy-bootstrap-intake-v1")
-UNIT = "foundation-296-128301969-tail-bootstrap-intake-v1.service"
+OUTPUT = Path(f"/home/ubuntu/.jetstreamer-private/epoch296-128301969-single-copy-bootstrap-intake-{VERSION}")
+UNIT = f"foundation-296-128301969-tail-bootstrap-intake-{VERSION}.service"
 RECEIVER = BASE / "horizon296-128258593-single-copy-intake-preparation-v1/restore_single_copy.py"
 HELPER = BASE / "horizon224-231-retained-overlap-actors-v1/overlap-v16.py"
 GCLOUD = "/home/linuxbrew/.linuxbrew/share/google-cloud-sdk/bin/gcloud"
@@ -24,6 +29,7 @@ SLOT = 128301969
 TRANSFER_RAM = 4 << 30
 EVIDENCE = 128 << 20
 RUNTIME = 1250
+CONCURRENT_GROWTH_RESERVE = (4 << 30) if RETRY else 0
 WATCHERS = {
     "epoch231-99926737-retained-terminal-v1.service": (
         BASE / "horizon231-99926737-retained-runtime-v1/terminal-watcher.json", "9", 2 << 30),
@@ -44,6 +50,10 @@ class WaitForWindow(Exception):
 
 
 def inputs():
+    if RETRY:
+        prior = bound(ref(PREVIOUS / "failure.json"))
+        assert prior["transfer_drained"] and prior["no_partial_remains"] and not prior["custody_established"]
+        assert prior["shortfall_bytes"] == 1_802_237 and not (PREVIOUS / "custody.json").exists()
     source = ref(SOURCE)
     assert source["sha256"] == "f5d01469d63d9c5645e236ec780cbfe723521d537b41567db32e007f81654c22"
     plan = bound(source)
@@ -101,6 +111,16 @@ def require_window():
 def census_and_admit():
     source, identity, wire, registration, receiver, route = inputs()
     require_window()
+    retry_fit = {}
+    if RETRY:
+        if not RETIREMENT.is_file():
+            raise WaitForWindow
+        release_263 = ref(RETIREMENT)
+        retired = bound(release_263)
+        assert retired["target_absent"] and retired["retired_allocated_bytes"] == 11_036_614_656
+        assert retired["canonical_archive_retained"]
+        retry_fit = {"retirement": release_263,
+                     "additional_concurrent_growth_reserve_bytes": CONCURRENT_GROWTH_RESERVE}
     release = bound(ref(RELEASE))
     qualification = bound(release["qualification"])
     assert qualification["same_cutoff_equivalent"] and not qualification["admission_issued"]
@@ -172,7 +192,8 @@ def census_and_admit():
         ram = TRANSFER_RAM + sum(int(item["owner"]["MemoryMax"]) for item in support.values())
         size = identity["size"]
         margins = {
-            "home": min(cap["available_disk_bytes"], fs.f_bavail * fs.f_frsize) - floor - size,
+            "home": min(cap["available_disk_bytes"], fs.f_bavail * fs.f_frsize)
+            - floor - size - CONCURRENT_GROWTH_RESERVE,
             "hard_ram": cap["host_total_memory_bytes"] - cap["required_hard_memory_bytes"] - ram,
             "live_ram": cap["available_memory_bytes"] - cap["required_remaining_memory_bytes"] - ram,
         }
@@ -180,6 +201,7 @@ def census_and_admit():
             "census": census, "support": support, "margins": margins, "source": source,
             "bootstrap_home_bytes": size + EVIDENCE, "transfer_ram_bytes": TRANSFER_RAM,
             "minimum_free_bytes": floor, "admission_issued": False, "publication_authorized": False,
+            **retry_fit,
         })
         print(json.dumps({"fit": fit, "margins": margins}), flush=True)
         if min(margins.values()) < 0:
@@ -191,7 +213,7 @@ def census_and_admit():
         destination = OUTPUT / Path(identity["name"]).name
         receipt = OUTPUT / "gcs-restore.json"
         admission = seal(STATE / "admission.json", {
-            "schema": "foundation-epoch296-128301969-tail-bootstrap-intake-admission-v1",
+            "schema": f"foundation-epoch296-128301969-tail-bootstrap-intake-admission-{VERSION}",
             "source": source, "identity": identity, "receiver": receiver, "wire": wire,
             "predecessor": registration, "fit": fit, "destination": str(destination),
             "receipt": str(receipt), "maximum_elapsed_seconds": RUNTIME,
@@ -279,7 +301,7 @@ def close_intake(launch):
     assert (stamp.st_ino, stamp.st_dev, stamp.st_size, stamp.st_mtime_ns) == (
         file["inode"], file["device"], file["size"], file["mtime_ns"])
     print(json.dumps(seal(STATE / "custody.json", {
-        "schema": "foundation-epoch296-128301969-tail-bootstrap-custody-v1",
+        "schema": f"foundation-epoch296-128301969-tail-bootstrap-custody-{VERSION}",
         "launch": launch, "admission": started["admission"], "source": booking["source"],
         "receiver_receipt": ref(receipt), "invocation_id": invocation, "pid1_success_cursor": cursor,
         "copy_drained": True, "whole_file_sha256_verified_by_restore": True, "bootstrap_slot": SLOT,
@@ -291,11 +313,11 @@ def close_intake(launch):
     })), flush=True)
 
 
-if sys.argv[1:] == ["static"]:
+if ARGS in (["static"], ["static", "--retry"]):
     source, identity, wire, registration, receiver, _ = inputs()
     print(json.dumps({"source": source, "wire": wire, "producer": registration, "receiver": receiver,
                       "bootstrap_size": identity["size"]}))
-elif sys.argv[1:] == ["await"]:
+elif ARGS in (["await"], ["await", "--retry"]):
     inputs()
     if (STATE / "custody.json").is_file():
         print(json.dumps(ref(STATE / "custody.json")))
@@ -316,4 +338,4 @@ elif sys.argv[1:] == ["await"]:
                 raise SystemExit("No admitted final-tail input window before the operator deadline")
         close_intake(launch)
 else:
-    raise SystemExit("expected static or await")
+    raise SystemExit("expected static or await, optionally followed by --retry")
