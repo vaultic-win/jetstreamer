@@ -824,6 +824,62 @@ const AFTER_128273877: ConsumedBootstrap = ConsumedBootstrap {
     stopped: &[],
 };
 
+const AFTER_128287189: ConsumedBootstrap = ConsumedBootstrap {
+    epoch: 296,
+    bucket: "mainnet-beta-ledger-us-ny5",
+    prefix: "127870084/hourly",
+    custody_sha: Some("fa09782783fc74877d03426c4e6675af913ed411493b00581ec5c4554d9a73f8"),
+    slot: 128_287_189,
+    terminal_slot: 128_301_969,
+    state: "/var/lib/jetstreamer/horizon296-128287189-bootstrap-retirement-v1",
+    window: "/var/lib/jetstreamer/horizon296-128301969-direct-split-v1",
+    cache: "/home/ubuntu/.jetstreamer-private/epoch296-128287189-single-copy-bootstrap-intake-v1",
+    reader_scope: "/home/ubuntu/.jetstreamer-private/epoch296-128287189-single-copy-bootstrap-intake-v1",
+    apply_unit: Some("qa-foundation-296-128287189-retirement-apply-v1.service"),
+    name: "snapshot-128287189-6Go3h1YcqoyVeYwJedQNDps127vxcuLX2xvXQqJHrFeN.tar.zst",
+    size: 21_566_500_335,
+    generation: 1_649_156_945_100_212,
+    sha: "c71f0b592bed1f44dcd92e10984e7472874de4dbc30d380cc2e4c25be83cd6d7",
+    crc32c: "pmMTfA==",
+    md5: "HZWMeIqPzdHAvMS4IVpFNg==",
+    etag: "CLT7kK/k/PYCEAE=",
+    restore_proof: "/home/ubuntu/.jetstreamer-private/epoch296-128287189-single-copy-bootstrap-intake-v1/gcs-restore.json",
+    restore_sha: "6bf122867fbbb9b3f8c1da3f5dc2d2d5f7f151fe048be5925fcbe438b29f41da",
+    profile_name: "profile.json",
+    profile_sha: "54fad336dd9f4da588e32ce88aae3a44a149babe5b0aa7d34ce9af1394fa2d6d",
+    terminal_sha: match option_env!("JETSTREAMER_RETIRE_296_128287189_TERMINAL_SHA256") {
+        Some(sha) => sha,
+        None => "",
+    },
+    poh_sha: match option_env!("JETSTREAMER_RETIRE_296_128287189_POH_SHA256") {
+        Some(sha) => sha,
+        None => "",
+    },
+    archive_sha: match option_env!("JETSTREAMER_RETIRE_296_128287189_ARCHIVE_SHA256") {
+        Some(sha) => sha,
+        None => "",
+    },
+    producer: (
+        "horizon-qualify-296-direct-128301969-split-v1.service",
+        "9103440d92924ae588c6f8ec3df334a0",
+    ),
+    guard: "horizon-296-direct-128301969-split-protective-v1.service",
+    timer: "horizon-296-direct-128301969-split-protective-v1.timer",
+    watcher: (
+        "epoch296-direct-128301969-split-terminal-v1.service",
+        "a0b198a9b2eb4f1bad33a02fc904db97",
+    ),
+    verifier: (
+        "qa-foundation-296-128301969-direct-private-verification-v1.service",
+        match option_env!("JETSTREAMER_RETIRE_296_128287189_VERIFIER_INVOCATION") {
+            Some(invocation) => invocation,
+            None => "",
+        },
+    ),
+    blocks: 14_400,
+    stopped: &[],
+};
+
 const AFTER_99579782: ConsumedBootstrap = ConsumedBootstrap {
     epoch: 230,
     bucket: "mainnet-beta-ledger-europe-fr2",
@@ -990,6 +1046,9 @@ pub(super) fn for_command(command: &str) -> Option<&'static ConsumedBootstrap> {
         }
         "--check-bootstrap-296-128273877" | "--retire-bootstrap-296-128273877" => {
             Some(&AFTER_128273877)
+        }
+        "--check-bootstrap-296-128287189" | "--retire-bootstrap-296-128287189" => {
+            Some(&AFTER_128287189)
         }
         _ => None,
     }
@@ -1174,7 +1233,8 @@ pub(super) fn run(
     );
     let window = Path::new(scope.window);
     let cursor_recovered = scope.slot == AFTER_128258593.slot;
-    let direct_split = cursor_recovered || scope.slot == AFTER_128273877.slot;
+    let direct_split =
+        cursor_recovered || [AFTER_128273877.slot, AFTER_128287189.slot].contains(&scope.slot);
     let terminal_path = window.join(if cursor_recovered {
         "terminal-cursor-recovery.json"
     } else {
@@ -1374,6 +1434,7 @@ mod tests {
             (128_229_757, 128_237_150, 7_200),
             (128_258_593, 128_273_877, 14_900),
             (128_273_877, 128_287_189, 13_000),
+            (128_287_189, 128_301_969, 14_400),
         ] {
             for verb in ["check", "retire"] {
                 let scope = for_command(&format!("--{verb}-bootstrap-296-{slot}")).unwrap();
