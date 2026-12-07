@@ -5048,7 +5048,6 @@ fn measure(
         "active_suffix_226_registration":live_replays.get(&226).filter(|r| r.unit == suffix226::UNIT).map(|r| &r.reference),
         "active_verification_226_launch":active_verifier_226.as_ref().map(|r| &r.launch),
         "active_verification_227_launch":active_verifier_227.as_ref().map(|r| &r.launch),
-        "active_overlap_212_launch":active_overlap_212.as_ref().map(|r| &r.launch),
         "active_verification_231_launch":active_overlap_231.as_ref().map(|r| &r.launch),
         "active_holding_226_launch":active_holding_226.as_ref().map(|r| &r.launch),
         "active_assembly_226_registration":live_replays.get(&226).filter(|r| r.unit == assembly226::UNIT).map(|r| &r.reference),
@@ -5102,6 +5101,7 @@ fn measure(
         "active_delivery_263_claim":active_deliveries.get(&263).map(|(claim, _, _, _)| claim),
         "active_replay_262_registration":live_replays.get(&262).map(|replay| &replay.reference),
         "active_replay_296_registration":live_replays.get(&296).map(|replay| &replay.reference)});
+    evidence["active_overlap_212_launch"] = json!(active_overlap_212.as_ref().map(|r| &r.launch));
     evidence["active_archive_restore_266_disk_bytes"] = json!(archive_restore_266_disk);
     evidence["active_archive_restore_266_launch"] =
         json!(active_archive_restore_266.as_ref().map(|restore| &restore.launch));
