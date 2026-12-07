@@ -1125,6 +1125,10 @@ pub(super) fn monitor_retained231_99919374_repair(launch_sha: &str) -> Result<Va
     hourly231::monitor(&hourly231::RETAINED_99919374_REPAIR, launch_sha)
 }
 
+pub(super) fn monitor_retained231_99926737(launch_sha: &str) -> Result<Value> {
+    hourly231::monitor(&hourly231::RETAINED_99926737, launch_sha)
+}
+
 pub(super) fn compare_hourly231_99896114_overlap(
     terminal_sha: &str,
     launch_sha: &str,

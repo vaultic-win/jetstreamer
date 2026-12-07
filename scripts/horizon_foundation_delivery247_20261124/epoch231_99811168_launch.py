@@ -267,7 +267,8 @@ RETAINED_NEXT_FLAG = "--retained231-99904088-quote"
 RETAINED_99911642_FLAG = "--retained231-99911642-quote"
 RETAINED_99919374_FLAG = "--retained231-99919374-quote"
 RETAINED_99919374_REPAIR_FLAG = "--retained231-99919374-repair-quote"
-RETAINED_EXTENSIONS = (RETAINED_EXTENSION_FLAG, RETAINED_NEXT_FLAG, RETAINED_99911642_FLAG, RETAINED_99919374_FLAG, RETAINED_99919374_REPAIR_FLAG)
+RETAINED_99926737_FLAG = "--retained231-99926737-quote"
+RETAINED_EXTENSIONS = (RETAINED_EXTENSION_FLAG, RETAINED_NEXT_FLAG, RETAINED_99911642_FLAG, RETAINED_99919374_FLAG, RETAINED_99919374_REPAIR_FLAG, RETAINED_99926737_FLAG)
 RETAINED_FLAGS = (RETAINED_FLAG, RETAINED_RETRY_FLAG, *RETAINED_EXTENSIONS)
 
 
@@ -316,6 +317,15 @@ def retained_99919374_route(adapter, release, *, repair=False):
     )
 
 
+def retained_99926737_route(adapter, release):
+    previous_layout = retained_99919374_route(adapter, release)
+    return replace(
+        previous_layout,
+        flag=RETAINED_99926737_FLAG,
+        terminal_command="monitor-retained231-99926737-terminal",
+    )
+
+
 def retained_route(adapter, release, *, retry=False):
     acceptance = release["terminal_qualification"]
     if retry:
@@ -350,6 +360,9 @@ def uses_adjacent_verification(route):
 
 
 def adjacent_prestart(route):
+    if route.flag == RETAINED_99926737_FLAG:
+        import epoch231_99926737_cadence
+        return epoch231_99926737_cadence.checked_release()["prestart"]
     if route.flag == RETAINED_99911642_FLAG:
         import epoch231_99911642_cadence
         return epoch231_99911642_cadence.checked_release()["prestart"]
@@ -437,6 +450,7 @@ def adjacent_inputs(ops, profile, preflight, route):
             "horizon-qualify-checkpoint-continuation-231-99911642-retained-v1.service": (8_123, 7_700),
             "horizon-qualify-checkpoint-continuation-231-99919374-retained-v1.service": (8_123, 7_700),
             "horizon-qualify-checkpoint-continuation-231-99919374-retained-repair-v1.service": (8_123, 7_700),
+            "horizon-qualify-checkpoint-continuation-231-99926737-retained-v1.service": (8_123, 7_700),
         }.get(route.scope.unit, (7_830, 7_300))
         assert verification["positions"] == positions and verification["blocks"] == blocks
         assert verification["epoch"] == 231 and verification["verified"] is True
@@ -815,6 +829,10 @@ if __name__ == "__main__":
         import epoch231_99919374_cadence as retained
         installed = retained.checked_release()
         routes[sys.argv[1]] = retained_99919374_route(retained, installed)
+    elif sys.argv[1] == "--run-retained-99926737":
+        import epoch231_99926737_cadence as retained
+        installed = retained.checked_release()
+        routes[sys.argv[1]] = retained_99926737_route(retained, installed)
     elif sys.argv[1] == "--run-retained-99904088":
         import epoch231_99904088_cadence as next_retained
         installed = next_retained.checked_release()
@@ -838,7 +856,13 @@ if __name__ == "__main__":
         assert_hourly_drained(kit.ops, ADJACENT_99873490)
         assert_hourly_drained(kit.ops, ADJACENT_99881173)
         if route.flag in RETAINED_EXTENSIONS:
-            if route.flag in (RETAINED_99919374_FLAG, RETAINED_99919374_REPAIR_FLAG):
+            if route.flag == RETAINED_99926737_FLAG:
+                import epoch231_99919374_repair_cadence as predecessor
+                assert_hourly_drained(kit.ops, retained_99919374_route(
+                    predecessor, predecessor.checked_release(), repair=True,
+                ))
+                prior_slot = 99_919_374
+            elif route.flag in (RETAINED_99919374_FLAG, RETAINED_99919374_REPAIR_FLAG):
                 if route.flag == RETAINED_99919374_REPAIR_FLAG:
                     assert_hourly_drained(kit.ops, retained_99919374_route(failed, failed.checked_release()))
                     failed_ref = installed["failed_start"]
