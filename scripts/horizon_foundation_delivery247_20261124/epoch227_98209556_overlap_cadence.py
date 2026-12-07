@@ -36,8 +36,8 @@ def render_cycle(raw, previous_sha):
     assert sha256(raw).hexdigest() == previous_sha
     source = raw.decode()
     anchor = '    cohort += "-266115107409retry"\n'
-    addition = """    import epoch227_98209556_overlap_cadence as retained227
-    overlap227_release = retained227.checked_release()
+    addition = """    import epoch227_98209556_overlap_cadence as overlap227
+    overlap227_release = overlap227.checked_release()
     assert publication_handoff.checked_image(overlap227_release["previous_fleet"]) == str(fleet_image)
     fleet_image = Path(publication_handoff.checked_image(overlap227_release["fleet"]))
     cohort += "-227strict-overlap-98209556"
