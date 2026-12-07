@@ -2202,7 +2202,7 @@ fn listed_owners(n: &mut Native) -> Result<BTreeSet<String>> {
         .lines()
         .filter_map(|line| {
             let unit = line.split_whitespace().next()?;
-            let scoped = matches!(unit, overlap212::UNIT | overlap212::BOUNDARY_UNIT | overlap231::REPAIR_UNIT)
+            let scoped = matches!(unit, overlap212::UNIT | overlap212::BOUNDARY_UNIT | overlap231::REPAIR_UNIT | window266_next::RETAINED_OVERLAP_UNIT)
                 || FIRST_HOURLY.iter().any(|scope| scope.terminal_unit == unit)
                 || ["horizon-", "foundation-", "archive-", "jetstreamer-"]
                     .iter()
