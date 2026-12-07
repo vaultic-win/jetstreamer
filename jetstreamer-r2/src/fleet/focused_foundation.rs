@@ -87,6 +87,8 @@ fn checkpoint264_split_unit(unit: &str) -> bool {
 }
 const RETAINED_128258593_296_UNIT: &str = "horizon-qualify-296-retained-128258593-split-v1.service";
 const RETAINED_128258593_296_STATE: &str = "horizon296-128258593-retained-split-v1";
+const DIRECT_128273877_296_UNIT: &str = "horizon-qualify-296-direct-128273877-split-v1.service";
+const DIRECT_128273877_296_STATE: &str = "horizon296-128273877-direct-split-v1";
 const ADJACENT_128237150_296_UNIT: &str = "horizon-qualify-296-codec-window-128237150-adjacent-v1.service";
 const ADJACENT_128193392_296_STATE: &str = "horizon296-codec-window-128193392-adjacent-v1";
 const ADJACENT_128199943_296_STATE: &str = "horizon296-codec-window-128199943-adjacent-v1";
@@ -541,6 +543,22 @@ const FIRST_HOURLY: &[FirstHourly] = &[
         terminal_cpu: 27,
         custody_field: "bootstrap_custody",
         roster_schema: "foundation-epoch296-128258593-retained-split-roster-binding-v1",
+    },
+    FirstHourly {
+        unit: DIRECT_128273877_296_UNIT,
+        epoch: 296,
+        state: DIRECT_128273877_296_STATE,
+        root: "/home/ubuntu/.jetstreamer-private/qualification-296-direct-128273877-split-v1",
+        profile_sha: match option_env!("JETSTREAMER_EPOCH296_128273877_PROFILE_SHA256") { Some(sha) => sha, None => "" },
+        preflight_sha: match option_env!("JETSTREAMER_EPOCH296_128273877_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
+        first: 128_258_594,
+        recorded: 128_258_594,
+        last: 128_273_877,
+        cap: 10 << 30,
+        guard_cpu: 26,
+        terminal_cpu: 27,
+        custody_field: "bootstrap_custody",
+        roster_schema: "foundation-epoch296-128273877-direct-split-roster-binding-v1",
     },
 ];
 
@@ -2049,6 +2067,13 @@ const SCOPES: &[Scope] = &[
         state: RETAINED_128258593_296_STATE,
         kind: "epoch296-private-retained-128258593-split-window",
     },
+    Scope {
+        epoch: 296,
+        unit: DIRECT_128273877_296_UNIT,
+        attempt: "direct-128273877-split-v1",
+        state: DIRECT_128273877_296_STATE,
+        kind: "epoch296-private-direct-128273877-split-window",
+    },
 ];
 
 pub(super) fn contains(unit: &str) -> bool {
@@ -2115,6 +2140,7 @@ fn has_split_startup(unit: &str) -> bool {
             | SCRATCH_RETRY_V4_99610874_230_UNIT
             | RETAINED_128245311_296_UNIT
             | RETAINED_128258593_296_UNIT
+            | DIRECT_128273877_296_UNIT
             | CHECKPOINT_264_UNIT
             | CHECKPOINT_264_RETRY_UNIT
             | CHECKPOINT_264_LARGER_UNIT
@@ -2133,6 +2159,8 @@ pub(super) fn first_hourly_guard_matches(unit: &str, plan: &Value) -> Option<boo
                         (256_u64 << 30) - (64 << 20)
                     } else if checkpoint264_split_unit(scope.unit) {
                         (96_u64 << 30) - (64 << 20)
+                    } else if scope.unit == DIRECT_128273877_296_UNIT {
+                        (144_u64 << 30) - (64 << 20)
                     } else if scope.unit == RETAINED_128258593_296_UNIT {
                         (192_u64 << 30) - (64 << 20)
                     } else if scope.unit == RETAINED_128245311_296_UNIT {
@@ -2257,8 +2285,8 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
             check_split_runner_plan(scope, launch, &profile, &admission)?;
             let profile_schema = if checkpoint264_split_unit(scope.unit) {
                 "foundation-epoch264-114058310-split-profile-v1".to_owned()
-            } else if matches!(scope.unit, RETAINED_128245311_296_UNIT | RETAINED_128258593_296_UNIT) {
-                format!("foundation-epoch296-{}-retained-split-profile-v1", scope.last)
+            } else if matches!(scope.unit, RETAINED_128245311_296_UNIT | RETAINED_128258593_296_UNIT | DIRECT_128273877_296_UNIT) {
+                format!("foundation-epoch296-{}-{}-split-profile-v1", scope.last, if scope.unit == DIRECT_128273877_296_UNIT { "direct" } else { "retained" })
             } else {
                 let profile_kind = if scope.unit == SCRATCH_RETRY_V4_99610874_230_UNIT {
                     "scratch-retry-v4"
@@ -2332,7 +2360,7 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
                 && roster["capacity"]["candidate_disk_bytes"]
                     == scope.cap + match scope.unit {
                         RETAINED_128245311_296_UNIT => 64 << 20,
-                        RETAINED_128258593_296_UNIT | CHECKPOINT_264_UNIT | CHECKPOINT_264_RETRY_UNIT | CHECKPOINT_264_LARGER_UNIT | CHECKPOINT_264_SCRATCH384_UNIT => 128 << 20,
+                        RETAINED_128258593_296_UNIT | DIRECT_128273877_296_UNIT | CHECKPOINT_264_UNIT | CHECKPOINT_264_RETRY_UNIT | CHECKPOINT_264_LARGER_UNIT | CHECKPOINT_264_SCRATCH384_UNIT => 128 << 20,
                         ADJACENT_99587581_230_UNIT | ADJACENT_99595323_230_UNIT | ADJACENT_99603083_230_UNIT | ADJACENT_99610874_230_UNIT | TRACE_99610874_230_UNIT | REPAIR_99610874_230_UNIT | COLD_CURSOR_RETRY_99610874_230_UNIT | SCRATCH_RETRY_99610874_230_UNIT | SCRATCH_RETRY_V4_99610874_230_UNIT => 128 << 20,
                         HELD_128186873_296_UNIT | ADJACENT_128193392_296_UNIT | ADJACENT_128199943_296_UNIT | ADJACENT_128207919_296_UNIT | ADJACENT_128215124_296_UNIT | ADJACENT_128221989_296_UNIT | ADJACENT_128229757_296_UNIT | ADJACENT_128237150_296_UNIT => 64 << 20,
                         _ => 256 << 20,
@@ -2341,6 +2369,7 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
                     == match scope.unit {
                         RETAINED_128245311_296_UNIT => 292_u64 << 30,
                         RETAINED_128258593_296_UNIT => 356_u64 << 30,
+                        DIRECT_128273877_296_UNIT => 211_u64 << 30,
                         CHECKPOINT_264_UNIT | CHECKPOINT_264_RETRY_UNIT => 195_u64 << 30,
                         CHECKPOINT_264_LARGER_UNIT => 355_u64 << 30,
                         CHECKPOINT_264_SCRATCH384_UNIT => 483_u64 << 30,
@@ -2361,8 +2390,8 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
                 && token["publication_authorized"] == false
                 && release["schema"] == if checkpoint264_split_unit(scope.unit) {
                     "foundation-epoch264-114058310-split-guard-release-fit-v1".to_owned()
-                } else if matches!(scope.unit, RETAINED_128245311_296_UNIT | RETAINED_128258593_296_UNIT) {
-                    format!("foundation-epoch296-{}-retained-split-guard-release-fit-v1", scope.last)
+                } else if matches!(scope.unit, RETAINED_128245311_296_UNIT | RETAINED_128258593_296_UNIT | DIRECT_128273877_296_UNIT) {
+                    format!("foundation-epoch296-{}-{}-split-guard-release-fit-v1", scope.last, if scope.unit == DIRECT_128273877_296_UNIT { "direct" } else { "retained" })
                 } else if matches!(scope.unit, HELD_128186873_296_UNIT | ADJACENT_128193392_296_UNIT | ADJACENT_128199943_296_UNIT | ADJACENT_128207919_296_UNIT | ADJACENT_128215124_296_UNIT | ADJACENT_128221989_296_UNIT | ADJACENT_128229757_296_UNIT | ADJACENT_128237150_296_UNIT) {
                     "foundation-epoch296-codec-window-guard-release-fit-v1".to_owned()
                 } else if split {
@@ -2642,8 +2671,8 @@ fn check_split_runner_plan(scope: &FirstHourly, launch: &Value, profile: &Value,
             && plan == json!({
                 "schema": if checkpoint264_split_unit(scope.unit) {
                     "foundation-epoch264-114058310-split-startup-v1".to_owned()
-                } else if matches!(scope.unit, RETAINED_128245311_296_UNIT | RETAINED_128258593_296_UNIT) {
-                    format!("foundation-epoch296-retained-{}-split-startup-v1", scope.last)
+                } else if matches!(scope.unit, RETAINED_128245311_296_UNIT | RETAINED_128258593_296_UNIT | DIRECT_128273877_296_UNIT) {
+                    format!("foundation-epoch296-{}-{}-split-startup-v1", if scope.unit == DIRECT_128273877_296_UNIT { "direct" } else { "retained" }, scope.last)
                 } else {
                     format!("foundation-epoch230-adjacent-{}-startup-v1", scope.last)
                 },

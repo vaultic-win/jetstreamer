@@ -522,6 +522,11 @@ fn main() -> Result<()> {
             terminal::compare_hourly212_91628579_overlap(terminal_sha, verification_sha)?
         }
         [command, terminal_sha, verification_sha, mismatch_sha]
+            if command == "qualify-hourly212-91628579-boundary" =>
+        {
+            terminal::qualify_hourly212_91628579_boundary(terminal_sha, verification_sha, mismatch_sha)?
+        }
+        [command, terminal_sha, verification_sha, mismatch_sha]
             if command == "qualify-hourly212-91614338-boundary" =>
         {
             terminal::qualify_epoch212_91614338_boundary(terminal_sha, verification_sha, mismatch_sha)?
@@ -602,6 +607,9 @@ fn main() -> Result<()> {
         }
         [command, digest] if command == "monitor-hourly296-128258593-retained-split-terminal" => {
             terminal::monitor_hourly296_128258593_retained_split_terminal(digest)?
+        }
+        [command, digest] if command == "monitor-hourly296-128273877-direct-split-terminal" => {
+            terminal::monitor_hourly296_128273877_direct_split_terminal(digest)?
         }
         [command, terminal, verification] if command == "compare-hourly296-128245311-overlap" => {
             terminal::compare_hourly296_128245311_overlap(terminal, verification)?

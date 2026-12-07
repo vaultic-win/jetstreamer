@@ -875,6 +875,14 @@ pub(super) fn monitor_hourly212_91628579(launch_sha: &str) -> Result<Value> {
     hourly::monitor(&hourly::EPOCH212_91628579, launch_sha)
 }
 
+pub(super) fn qualify_hourly212_91628579_boundary(
+    terminal_sha: &str,
+    verification_sha: &str,
+    mismatch_sha: &str,
+) -> Result<Value> {
+    hourly::qualify_epoch212_91628579_boundary(terminal_sha, verification_sha, mismatch_sha)
+}
+
 pub(super) fn compare_hourly212_91628579_overlap(
     terminal_sha: &str,
     verification_sha: &str,
@@ -970,6 +978,10 @@ pub(super) fn monitor_hourly264_114058310_split_terminal_v4(launch_sha: &str) ->
 
 pub(super) fn monitor_hourly296_128258593_retained_split_terminal(launch_sha: &str) -> Result<Value> {
     hourly::monitor(&hourly::EPOCH296_128258593_RETAINED_SPLIT, launch_sha)
+}
+
+pub(super) fn monitor_hourly296_128273877_direct_split_terminal(launch_sha: &str) -> Result<Value> {
+    hourly::monitor(&hourly::EPOCH296_128273877_DIRECT_SPLIT, launch_sha)
 }
 
 pub(super) fn compare_hourly296_128245311_overlap(

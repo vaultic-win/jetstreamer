@@ -931,6 +931,31 @@ pub(super) const EPOCH296_128258593_RETAINED_SPLIT: Hourly = Hourly {
     ..EPOCH296_128237150_ADJACENT
 };
 
+pub(super) const EPOCH296_128273877_DIRECT_SPLIT: Hourly = Hourly {
+    state: "/var/lib/jetstreamer/horizon296-128273877-direct-split-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-296-direct-128273877-split-v1",
+    unit: "horizon-qualify-296-direct-128273877-split-v1.service",
+    guard: "horizon-296-direct-128273877-split-protective-v1.service",
+    timer: "horizon-296-direct-128273877-split-protective-v1.timer",
+    profile_sha: match option_env!("JETSTREAMER_EPOCH296_128273877_PROFILE_SHA256") { Some(sha) => sha, None => "" },
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH296_128273877_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
+    bootstrap: 128_258_593,
+    first_record: 128_258_594,
+    last: 128_273_877,
+    bootstrap_accounts: EPOCH296_128258593_RETAINED_SPLIT.terminal_accounts,
+    bootstrap_block: EPOCH296_128258593_RETAINED_SPLIT.terminal_block,
+    intermediate: &[],
+    terminal_accounts: "EWwAusAqnZ4fMpjVyQJTJmD8eNitJEwH6uxXSgCjchBm",
+    terminal_block: "Dju9HXGwVayLggL6oSxKMELkA84QPv2TfDiAc31noVdc",
+    kind: "epoch296-private-direct-128273877-split-window",
+    exit_schema: "foundation-epoch296-128273877-direct-split-pid1-exit-v1",
+    terminal_schema: "foundation-epoch296-128273877-direct-split-terminal-v1",
+    release_schema: "foundation-epoch296-128273877-direct-split-guard-release-fit-v1",
+    archive: "output/epoch-296-slots-128258594-128273877.jet",
+    cap: 10 << 30,
+    ..EPOCH296_128258593_RETAINED_SPLIT
+};
+
 pub(super) const EPOCH264_CHECKPOINT: Hourly = Hourly {
     state: "/var/lib/jetstreamer/horizon264-114058310-split-v1",
     root: "/home/ubuntu/.jetstreamer-private/qualification-264-114058310-split-v1",
@@ -1227,8 +1252,25 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
                 )?) == anchor,
             "retained epoch 296 predecessor checkpoint differs",
         );
+    } else if scope.unit == EPOCH296_128273877_DIRECT_SPLIT.unit {
+        let predecessor: Reference = serde_json::from_value(profile["predecessor_terminal"].clone())?;
+        let verification: Reference = serde_json::from_value(profile["predecessor_full_poh"].clone())?;
+        let prior = predecessor.read()?;
+        let verified = verification.read()?;
+        ensure!(
+            predecessor.sha256 == "7cea54c68d9e7d9c5bcd0140d8234108404bb8d73dcdce497d3c9382efbc55c0"
+                && prior["last_slot"] == scope.bootstrap
+                && prior["state"] == "checkpoint-verified"
+                && prior["producer_drained"] == true && prior["guard_drained"] == true
+                && verified["terminal"] == json!(predecessor)
+                && verified["producer_invocation"] == prior["invocation_id"]
+                && verified["positions"] == 28_836 && verified["blocks"] == 28_200
+                && verified["verified"] == true && verified["full_poh_verified"] == true
+                && verified["publication_authorized"] == false,
+            "direct epoch 296 replay lacks the exact prior Bank and full PoH proof",
+        );
     }
-    if [EPOCH264_CHECKPOINT.unit, EPOCH264_CHECKPOINT_RETRY.unit, EPOCH264_CHECKPOINT_LARGER.unit, EPOCH264_CHECKPOINT_SCRATCH384.unit, EPOCH230_99587581_ADJACENT.unit, EPOCH230_99595323_ADJACENT.unit, EPOCH230_99603083_ADJACENT.unit, EPOCH230_99610874_ADJACENT.unit, EPOCH230_99610874_TRACE.unit, EPOCH230_99610874_REPAIR.unit, EPOCH230_99610874_COLD_CURSOR_RETRY.unit, EPOCH230_99610874_SCRATCH_RETRY.unit, EPOCH230_99610874_SCRATCH_RETRY_V4.unit, EPOCH296_128245311_RETAINED_SPLIT.unit, EPOCH296_128258593_RETAINED_SPLIT.unit].contains(&scope.unit) {
+    if [EPOCH264_CHECKPOINT.unit, EPOCH264_CHECKPOINT_RETRY.unit, EPOCH264_CHECKPOINT_LARGER.unit, EPOCH264_CHECKPOINT_SCRATCH384.unit, EPOCH230_99587581_ADJACENT.unit, EPOCH230_99595323_ADJACENT.unit, EPOCH230_99603083_ADJACENT.unit, EPOCH230_99610874_ADJACENT.unit, EPOCH230_99610874_TRACE.unit, EPOCH230_99610874_REPAIR.unit, EPOCH230_99610874_COLD_CURSOR_RETRY.unit, EPOCH230_99610874_SCRATCH_RETRY.unit, EPOCH230_99610874_SCRATCH_RETRY_V4.unit, EPOCH296_128245311_RETAINED_SPLIT.unit, EPOCH296_128258593_RETAINED_SPLIT.unit, EPOCH296_128273877_DIRECT_SPLIT.unit].contains(&scope.unit) {
         let startup_ref: Reference = serde_json::from_value(release["startup_release"].clone())?;
         let startup = startup_ref.read()?;
         let startup_sample_ref: Reference = serde_json::from_value(startup["source_sample"].clone())?;
@@ -1260,6 +1302,8 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
                         (256_u64 << 30) - (64 << 20)
                     } else if [EPOCH264_CHECKPOINT.unit, EPOCH264_CHECKPOINT_RETRY.unit].contains(&scope.unit) {
                         (96_u64 << 30) - (64 << 20)
+                    } else if scope.unit == EPOCH296_128273877_DIRECT_SPLIT.unit {
+                        (144_u64 << 30) - (64 << 20)
                     } else if scope.unit == EPOCH296_128258593_RETAINED_SPLIT.unit {
                         (192_u64 << 30) - (64 << 20)
                     } else if scope.unit == EPOCH296_128245311_RETAINED_SPLIT.unit {
@@ -1379,6 +1423,17 @@ fn output(
     let manifest_bytes = read_small(&manifest_file, manifest_id)?;
     let manifest: HistoricalSegmentManifest = serde_json::from_slice(&manifest_bytes)?;
     authorize_manifest(scope, &manifest)?;
+    if scope.unit == EPOCH296_128273877_DIRECT_SPLIT.unit {
+        let boot = &manifest.bootstrap;
+        ensure!(
+            boot.bank_hash == "CmGHu1KAKevFz6UBWmb487nAfsVF4WBiNFi3ZViZh6NR"
+                && boot.capitalization == 518_793_440_994_135_636
+                && boot.transaction_count == 67_214_205_723
+                && boot.tick_height == 8_208_550_016
+                && boot.next_write_version == 263_353_523_497,
+            "restored epoch 296 bootstrap Bank differs from the verified predecessor",
+        );
+    }
     let checkpoints: Vec<_> = scope.intermediate.iter().map(|(slot, _)| *slot).collect();
     let events = producer_events_with_checkpoints(
         scope.unit, producer.invocation, scope.bootstrap, &checkpoints, scope.last,
@@ -1677,6 +1732,34 @@ pub(in crate::terminal) fn compare_epoch212_91628579_overlap(
         (terminal_sha, verification_sha),
         "foundation-epoch212-91628579-private-overlap-v1",
         None,
+    )
+}
+
+pub(in crate::terminal) fn qualify_epoch212_91628579_boundary(
+    terminal_sha: &str,
+    verification_sha: &str,
+    mismatch_sha: &str,
+) -> Result<Value> {
+    ensure!(
+        terminal_sha == "5bf4bbc395d517c9b8292e50b4a373dd444429418e0712f8ca4583321967a7a3"
+            && verification_sha == "3af4b76a9ba3418c40d366941e0b3cbc13b924b4070922e7fb4fe4006c735eb2"
+            && mismatch_sha == "3835da3cb82177db4a537453bdc1492b1e5909b0a290c5b20f789956abf76d9b",
+        "epoch 212 boundary witness needs the exact sealed 91,628,579 mismatch"
+    );
+    let mismatch = Reference::new(
+        Path::new(EPOCH212_91628579.state).join("overlap-comparison-parallel-v2/mismatch.json"),
+        mismatch_sha,
+    );
+    compare_epoch212_retained(
+        &EPOCH212_91621382,
+        &EPOCH212_91628579,
+        (
+            "6d4c7810e28c1aa803d4a80abc7eb33f6ab5d94929faa2bb37c1e4a6b9ad11d0",
+            "e145b35adfbbfbd275b978cc29fecb0ef30ece76a7ea961df6950533f4c3532e",
+        ),
+        (terminal_sha, verification_sha),
+        "foundation-epoch212-91628579-private-boundary-witness-v1",
+        Some(mismatch),
     )
 }
 
@@ -2182,6 +2265,7 @@ mod tests {
             &EPOCH296_128237150_ADJACENT,
             &EPOCH296_128245311_RETAINED_SPLIT,
             &EPOCH296_128258593_RETAINED_SPLIT,
+            &EPOCH296_128273877_DIRECT_SPLIT,
         ] {
             check_extent(scope);
         }
