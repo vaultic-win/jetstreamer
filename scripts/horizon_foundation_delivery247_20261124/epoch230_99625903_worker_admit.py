@@ -1,6 +1,7 @@
 """Build the worker for the retained epoch 230 extension inside a protected window."""
 
 import fcntl
+from hashlib import file_digest
 import json
 import os
 from pathlib import Path
@@ -62,11 +63,13 @@ def main():
         tick = run("busctl", "get-property", "org.freedesktop.systemd1",
                    "/org/freedesktop/systemd1/unit/foundation_2dpublication_2dcadence_2dv222_2etimer",
                    "org.freedesktop.systemd1.Timer", "NextElapseUSecMonotonic")
-        if int(tick.split()[1]) / 1e6 - time.monotonic() <= RUNTIME + 65:
+        remaining = int(tick.split()[1]) / 1e6 - time.monotonic()
+        if remaining <= RUNTIME + 65:
             raise Waiting("next standing observation is too close for the build")
-        # The paired selector runs first. Once its invocation is recorded it can overlap this build.
-        if props(HOLDER, "ActiveState")["ActiveState"] == "active" and not (SELECTOR_RUN / "launch.json").is_file():
-            raise Waiting("epoch 296's verified-restore selector has priority until it is admitted")
+        # The current selector requires 900 seconds plus 100 seconds of cadence clearance.
+        if (remaining > 1000 and props(HOLDER, "ActiveState")["ActiveState"] == "active"
+                and not (SELECTOR_RUN / "launch.json").is_file()):
+            raise Waiting("epoch 296 has priority in a window that can fit its selector")
         return cadence
 
     def admit():
@@ -176,7 +179,41 @@ def main():
             owner = props(UNIT)
             assert owner["InvocationID"] and owner["ActiveState"] == "active" and owner["AllowedCPUs"] == "56-57"
             assert int(owner["MemoryMax"]) == RAM and owner["MemorySwapMax"] == "0"
-            print(json.dumps(seal(KIT / "launch.json", {"admission": admission, "owner": owner})), flush=True)
+            launch = seal(KIT / "launch.json", {"admission": admission, "owner": owner})
+            print(json.dumps(launch), flush=True)
+            return launch
+
+    def finish(launch):
+        owner = bound(launch)["owner"]
+        deadline = time.monotonic() + RUNTIME + 20
+        while props(UNIT, "ActiveState")["ActiveState"] in ("active", "activating", "deactivating"):
+            assert time.monotonic() < deadline
+            time.sleep(5)
+        _, cursor = ops["closed"](UNIT, owner["InvocationID"])
+        output = KIT / "output"
+
+        def artifact(name):
+            path = output / name
+            assert path.resolve() == path and path.is_file()
+            assert path.stat().st_uid == 1000 and not path.stat().st_mode & 0o222
+            with path.open("rb") as stream:
+                checksum = file_digest(stream, "sha256").hexdigest()
+            return {"path": str(path), "sha256": checksum}
+
+        build_record = artifact("worker.json")
+        proof = json.loads(Path(build_record["path"]).read_bytes())
+        worker = artifact("jetstreamer-historical-worker-v1-6-20")
+        assert proof["schema"] == "foundation-epoch230-99625903-retained-worker-build-v1"
+        assert proof["invocation_id"] == owner["InvocationID"] and proof["source"] == recipe["revision"]
+        assert proof["admission_sha256"] == bound(launch)["admission"]["sha256"]
+        assert proof["worker_sha256"] == worker["sha256"] and proof["worker_bytes"] == Path(worker["path"]).stat().st_size
+        assert proof["native_tests_passed"] == 3 and proof["publication_authorized"] is False
+        assert artifact("native-tests.txt")["sha256"] == proof["native_tests_sha256"]
+        result = seal(KIT / "verified-drain.json", {
+            "launch": launch, "build_record": build_record, "worker": worker, "pid1_success_cursor": cursor,
+            "replay_admitted": False, "publication_authorized": False,
+        })
+        print(json.dumps(result), flush=True)
 
     assert sys.argv[1:] in (["--check"], ["--await"])
     if sys.argv[1:] == ["--check"]:
@@ -184,16 +221,19 @@ def main():
         return
     with (KIT / "controller.lock").open("ab") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if (KIT / "verified-drain.json").is_file():
+            print(json.dumps(ref(KIT / "verified-drain.json")), flush=True)
+            return
         if (KIT / "launch.json").is_file():
-            print("The exact compiler admission is already launched.")
+            finish(ref(KIT / "launch.json"))
             return
         assert not (KIT / "admission.json").exists()
         deadline = time.monotonic() + 3600
         last = None
         while True:
             try:
-                admit()
-                return
+                launch = admit()
+                break
             except Waiting as problem:
                 if str(problem) != last:
                     print(str(problem), flush=True)
@@ -201,6 +241,7 @@ def main():
                 if time.monotonic() >= deadline:
                     raise
                 time.sleep(20)
+        finish(launch)
 
 
 if __name__ == "__main__":
