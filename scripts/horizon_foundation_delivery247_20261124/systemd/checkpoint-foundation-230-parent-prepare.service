@@ -1,0 +1,16 @@
+[Unit]
+Description=Bind the retained epoch 230 parent recipe to the verified worker
+ConditionPathExists=/var/lib/jetstreamer/horizon230-99625903-retained-worker-preparation-v1/verified-drain.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon230-99625903-retained-parent-preparation-v1/recipe.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon230-99625903-retained-parent-preparation-v1/prepare.py
+MemoryMax=256M
+MemorySwapMax=0
+TasksMax=32
+TimeoutStartSec=60s
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
