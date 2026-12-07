@@ -212,6 +212,8 @@ def issue(plan_ref, guard, runner, runner_plan, timer, release_root):
             'horizon-qualify-230-adjacent-99610874-cold-cursor-retry-split-v2.service',
             'horizon-qualify-230-adjacent-99610874-scratch-retry-split-v3.service',
             'horizon-qualify-230-adjacent-99610874-scratch-retry-split-v4.service',
+            'horizon-qualify-230-retained-99618434-split-v1.service',
+            'horizon-qualify-230-retained-99618434-split-fixture-v1.service',
             'horizon-qualify-296-direct-128301969-split-v1.service',
             'horizon-qualify-296-direct-128301969-split-fixture-v1.service',
             'horizon-qualify-296-direct-128311552-split-v1.service',

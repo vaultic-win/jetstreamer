@@ -40,6 +40,10 @@ REPAIR_230_UNIT = "horizon-qualify-230-adjacent-99610874-repair-split-v1.service
 COLD_CURSOR_RETRY_230_UNIT = "horizon-qualify-230-adjacent-99610874-cold-cursor-retry-split-v2.service"
 SCRATCH_RETRY_230_UNIT = "horizon-qualify-230-adjacent-99610874-scratch-retry-split-v3.service"
 SCRATCH_RETRY_V4_230_UNIT = "horizon-qualify-230-adjacent-99610874-scratch-retry-split-v4.service"
+RETAINED_230_UNITS = (
+    "horizon-qualify-230-retained-99618434-split-v1.service",
+    "horizon-qualify-230-retained-99618434-split-fixture-v1.service",
+)
 ADJACENT_230_CHECKPOINTS = {
     TRACE_230_UNIT: 99610874,
     REPAIR_230_UNIT: 99610874,
@@ -115,6 +119,11 @@ def run(plan_path, plan_sha):
         checkpoint = direct_296_checkpoints[unit]
         assert plan["schema"] == f"foundation-epoch296-direct-{checkpoint}-split-startup-v1"
         home_bytes = 10 << 30
+        leaf = unit.removeprefix("horizon-qualify-").removesuffix(".service")
+        run_root = private / f"qualification-{leaf}"
+    elif unit in RETAINED_230_UNITS:
+        assert plan["schema"] == "foundation-epoch230-retained-99618434-split-startup-v1"
+        home_bytes = 8 << 30
         leaf = unit.removeprefix("horizon-qualify-").removesuffix(".service")
         run_root = private / f"qualification-{leaf}"
     elif unit in ADJACENT_230_CHECKPOINTS:

@@ -151,6 +151,10 @@ const EPOCH230_99610874_SCRATCH_RETRY_UNIT: &str =
     "horizon-qualify-230-adjacent-99610874-scratch-retry-split-v3.service";
 const EPOCH230_99610874_SCRATCH_RETRY_V4_UNIT: &str =
     "horizon-qualify-230-adjacent-99610874-scratch-retry-split-v4.service";
+const EPOCH230_99618434_RETAINED_UNIT: &str =
+    "horizon-qualify-230-retained-99618434-split-v1.service";
+const EPOCH230_99618434_RETAINED_FIXTURE_UNIT: &str =
+    "horizon-qualify-230-retained-99618434-split-fixture-v1.service";
 const EPOCH296_RETAINED_SPLIT_UNIT: &str =
     "horizon-qualify-296-retained-128245311-split-v1.service";
 const EPOCH296_RETAINED_SPLIT_FIXTURE_UNIT: &str =
@@ -218,6 +222,7 @@ const EPOCH264_SCRATCH384_SPLIT_UNIT: &str = "horizon-qualify-264-114058310-spli
 const EPOCH264_SCRATCH384_SPLIT_FIXTURE_UNIT: &str =
     "horizon-qualify-264-114058310-split-fixture-v4.service";
 
+#[cfg(feature = "epoch227-split-layout-check")]
 fn checkpoint264_scratch384_split(unit: &str) -> bool {
     matches!(
         unit,
@@ -225,6 +230,7 @@ fn checkpoint264_scratch384_split(unit: &str) -> bool {
     )
 }
 
+#[cfg(feature = "epoch227-split-layout-check")]
 fn checkpoint264_larger_split(unit: &str) -> bool {
     matches!(unit, EPOCH264_LARGER_SPLIT_UNIT | EPOCH264_LARGER_SPLIT_FIXTURE_UNIT)
 }
@@ -251,6 +257,8 @@ fn adjacent230(unit: &str) -> bool {
             | EPOCH230_99610874_COLD_CURSOR_RETRY_UNIT
             | EPOCH230_99610874_SCRATCH_RETRY_UNIT
             | EPOCH230_99610874_SCRATCH_RETRY_V4_UNIT
+            | EPOCH230_99618434_RETAINED_UNIT
+            | EPOCH230_99618434_RETAINED_FIXTURE_UNIT
     )
 }
 

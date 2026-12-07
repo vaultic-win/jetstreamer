@@ -126,6 +126,11 @@ const EPOCH230_99610874_TRACE_HOME_BYTES: u64 = 3 << 30;
 #[cfg(feature = "epoch227-split-periodic-guard")]
 const EPOCH230_99610874_SCRATCH_RETRY_V4_HOME_BYTES: u64 = 4 << 30;
 const EPOCH230_99610874_SCRATCH_RETRY_V4_SCRATCH_BYTES: u64 = 144 << 30;
+const EPOCH230_99618434_RETAINED_SCRATCH_BYTES: u64 = 256 << 30;
+const EPOCH230_99618434_RETAINED_RECEIPTS: &str =
+    "/var/lib/jetstreamer/horizon230-99618434-retained-runtime-v1/guard-receipts";
+const EPOCH230_99618434_RETAINED_FIXTURE_RECEIPTS: &str =
+    "/var/lib/jetstreamer/horizon230-99618434-retained-startup-fixture-v1/guard-receipts";
 #[cfg(feature = "epoch227-split-periodic-guard")]
 const EPOCH230_99610874_TRACE_RECEIPTS: &str =
     "/var/lib/jetstreamer/horizon230-99610874-trace-runtime-v1/guard-receipts";
@@ -222,6 +227,13 @@ impl Scope {
         super::adjacent230(&self.unit)
     }
 
+    fn retained230(&self) -> bool {
+        matches!(
+            self.unit.as_str(),
+            super::EPOCH230_99618434_RETAINED_UNIT | super::EPOCH230_99618434_RETAINED_FIXTURE_UNIT
+        )
+    }
+
     #[cfg(feature = "epoch227-split-periodic-guard")]
     fn guard_receipts(&self) -> Option<(&'static str, &'static str)> {
         match self.unit.as_str() {
@@ -256,6 +268,14 @@ impl Scope {
             super::EPOCH230_99610874_SCRATCH_RETRY_V4_UNIT => Some((
                 "/var/lib/jetstreamer/horizon230-99610874-scratch-retry-runtime-v4/guard-receipts",
                 "/var/lib/jetstreamer/horizon230-99610874-scratch-retry-startup-fixture-v4/guard-receipts",
+            )),
+            super::EPOCH230_99618434_RETAINED_UNIT => Some((
+                EPOCH230_99618434_RETAINED_RECEIPTS,
+                EPOCH230_99618434_RETAINED_RECEIPTS,
+            )),
+            super::EPOCH230_99618434_RETAINED_FIXTURE_UNIT => Some((
+                EPOCH230_99618434_RETAINED_FIXTURE_RECEIPTS,
+                EPOCH230_99618434_RETAINED_FIXTURE_RECEIPTS,
             )),
             super::EPOCH264_SCRATCH384_SPLIT_UNIT => Some((
                 "/var/lib/jetstreamer/horizon264-114058310-split-v4/guard-receipts",
@@ -364,6 +384,8 @@ impl Scope {
             112 << 30
         } else if self.unit == super::EPOCH230_99610874_SCRATCH_RETRY_V4_UNIT {
             EPOCH230_99610874_SCRATCH_RETRY_V4_SCRATCH_BYTES
+        } else if self.retained230() {
+            EPOCH230_99618434_RETAINED_SCRATCH_BYTES
         } else if self.checkpoint227() {
             EPOCH227_CHECKPOINT_SCRATCH_BYTES
         } else if self.compact229() && !self.scratch96_229() {
@@ -380,6 +402,8 @@ impl Scope {
             ("horizon-qualify-296-direct-", "qualification-296-direct-")
         } else if super::split296(&self.unit) {
             ("horizon-qualify-296-retained-", "qualification-296-retained-")
+        } else if self.retained230() {
+            ("horizon-qualify-230-retained-", "qualification-230-retained-")
         } else if self.adjacent230() {
             ("horizon-qualify-230-adjacent-", "qualification-230-adjacent-")
         } else if self.checkpoint227() {
@@ -1695,6 +1719,20 @@ mod tests {
             154_618_822_656,
             154_551_713_792,
             4_294_967_296,
+        );
+        check_natural_split_budget(
+            super::super::EPOCH230_99618434_RETAINED_UNIT,
+            "qualification-230-retained-99618434-split-v1",
+            256 << 30,
+            (256 << 30) - (64 << 20),
+            8 << 30,
+        );
+        check_natural_split_budget(
+            super::super::EPOCH230_99618434_RETAINED_FIXTURE_UNIT,
+            "qualification-230-retained-99618434-split-fixture-v1",
+            256 << 30,
+            (256 << 30) - (64 << 20),
+            8 << 30,
         );
     }
 
