@@ -17,6 +17,7 @@ mod delivery271;
 mod focused;
 mod holding296;
 pub mod holding296_codec;
+mod holding296_prefix_poh;
 pub mod holding226;
 pub mod holding260;
 pub mod holding227;
@@ -2993,12 +2994,19 @@ fn measure(
         window266_next::OVERLAP_115052244_UNIT,
         window266_next::OVERLAP_115057217_UNIT,
         window266_next::OVERLAP_115063169_UNIT,
+        window266_next::RETAINED_OVERLAP_UNIT,
     ].into_iter().filter(|unit| before.contains(*unit));
     let overlap_266_unit = overlap_units.next().unwrap_or(window266_next::EXTENSION_OVERLAP_UNIT);
     ensure!(overlap_units.next().is_none(), "epoch 266 extension comparisons overlap");
     let active_overlap_266 = before
         .contains(overlap_266_unit)
-        .then(|| window266_next::active_extension_overlap(n, overlap_266_unit))
+        .then(|| {
+            if overlap_266_unit == window266_next::RETAINED_OVERLAP_UNIT {
+                window266_next::active_retained_overlap(n)
+            } else {
+                window266_next::active_extension_overlap(n, overlap_266_unit)
+            }
+        })
         .transpose()?;
     let mut overlap_231_units = [overlap231::UNIT, overlap231::FOLLOWING_UNIT, overlap231::THROUGH_UNIT, overlap231::WINDOW_99841973_UNIT, overlap231::REPAIR_UNIT]
         .into_iter().filter(|unit| before.contains(*unit));
@@ -3028,6 +3036,8 @@ fn measure(
         overlap227::UNIT => Some(overlap227::active(n)?),
         unit => Some(overlap227::active_retained(n, unit)?),
     };
+    let active_prefix_296 = before.contains(holding296_prefix_poh::UNIT)
+        .then(|| holding296_prefix_poh::active(n)).transpose()?;
     let extraction_271 = extraction271::active(n, before.contains(extraction271::UNIT))?;
     let auxiliary = [
         (extraction271::UNIT, extraction_271.as_ref().map(|(owner, _)| owner)),
@@ -3038,6 +3048,7 @@ fn measure(
         (holding271_tail::UNIT, active_holding_271_tail.as_ref()),
         (CUSTODY_271_UNIT, active_holding_271.as_ref()),
         (holding_296_unit, active_holding_296.as_ref()),
+        (holding296_prefix_poh::UNIT, active_prefix_296.as_ref()),
         (holding288::UNIT, active_holding_288.as_ref()),
         (holding288::ACCOUNTS_UNIT, active_accounts_288.as_ref()),
         (holding288::stream::UNIT, active_stream_288.as_ref()),
@@ -4100,15 +4111,26 @@ fn measure(
         replay296::verify_cpu_group(restore266::ARCHIVE_CPUS, &cores)?;
         ensure!(exclusive.is_disjoint(&cores), "epoch {epoch} overlaps the epoch 266 archive restore");
     }
+    if active_prefix_296.is_some() {
+        let cores = units::parse_cpu_list(holding296_prefix_poh::EXCLUSIVE)?;
+        replay296::verify_cpu_group(holding296_prefix_poh::CPUS, &cores)?;
+        ensure!(exclusive.is_disjoint(&cores), "epoch {epoch} overlaps the epoch 296 prefix verifier");
+    }
     if active_bootstrap_296.is_some() {
         let cores = units::parse_cpu_list(bootstrap296::EXCLUSIVE)?;
         replay296::verify_cpu_group(bootstrap296::CPUS, &cores)?;
         ensure!(exclusive.is_disjoint(&cores), "epoch {epoch} overlaps epoch 296 bootstrap intake");
     }
     if active_overlap_266.is_some() {
-        replay296::verify_cpu_group(window266_next::OVERLAP_CPU, &bridge_overlap_group)?;
-        ensure!(exclusive.is_disjoint(&bridge_overlap_group),
-            "epoch {epoch} overlaps the epoch 266 comparison physical core");
+        let (cpus, cores) = if overlap_266_unit == window266_next::RETAINED_OVERLAP_UNIT {
+            (window266_next::RETAINED_OVERLAP_CPUS,
+             units::parse_cpu_list(window266_next::RETAINED_OVERLAP_EXCLUSIVE)?)
+        } else {
+            (window266_next::OVERLAP_CPU, bridge_overlap_group.clone())
+        };
+        replay296::verify_cpu_group(cpus, &cores)?;
+        ensure!(exclusive.is_disjoint(&cores),
+            "epoch {epoch} overlaps the epoch 266 comparison physical cores");
     }
     for interval in &active_interval_141 {
         interval.require_disjoint(exclusive)?;
@@ -4617,7 +4639,10 @@ fn measure(
     let replay_disk = live_replays.values().try_fold(terminal_disk, |total, replay| {
         capacity::add(total, replay.receipt_disk)
     })?;
-    let holding_296_disk = active_holding_296.as_ref().map_or(0, |_| holding_296_reserve);
+    let holding_296_disk = capacity::add(
+        active_holding_296.as_ref().map_or(0, |_| holding_296_reserve),
+        active_prefix_296.as_ref().map_or(0, |_| holding296_prefix_poh::DISK),
+    )?;
     // Keep the complete phase reserve through the ciphertext-to-readback
     // turnover. The staging inode disappears before readback grows its own.
     let holding_226_disk = active_holding_226.as_ref().map_or(0, |_| holding226::DISK);
@@ -4657,7 +4682,13 @@ fn measure(
     let bootstrap_296_disk = active_bootstrap_296.as_ref().map_or(0, |_| bootstrap296::DISK);
     let restore_266_disk = active_restore_266.as_ref().map_or(0, |_| restore266::RECEIPT_DISK);
     let all_restore_266_disk = capacity::add(restore_266_disk, archive_restore_266_remaining)?;
-    let overlap_266_disk = active_overlap_266.as_ref().map_or(0, |_| window266_next::OVERLAP_RECEIPTS);
+    let overlap_266_disk = active_overlap_266.as_ref().map_or(0, |_| {
+        if overlap_266_unit == window266_next::RETAINED_OVERLAP_UNIT {
+            window266_next::RETAINED_OVERLAP_DISK
+        } else {
+            window266_next::OVERLAP_RECEIPTS
+        }
+    });
     let interval_141_disk = active_interval_141.len() as u64 * interval141::DISK;
     let shares_suffix = copy_230 || verify_230 || following_replay_230 || next_266 || tail_bootstrap_288 || tail_replay_288
         || matches!(&quote, Some(Quote::Split227(_) | Quote::Checkpoint227(..) | Quote::Demotion229(..) | Quote::Restore263(_) | Quote::Extension266Preview(_) | Quote::FullReplay(FullReplayQuote {epoch: 263, ..})))

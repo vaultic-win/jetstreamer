@@ -366,6 +366,60 @@ pub(super) fn overlap_115063169_evidence(n: &mut Native, current: &Bound) -> Res
     })
 }
 
+pub(super) const RETAINED_OVERLAP_UNIT: &str =
+    "qa-foundation-266-115107409-retained-overlap-comparison-v1.service";
+pub(super) const RETAINED_OVERLAP_CPUS: &str = "40-43";
+pub(super) const RETAINED_OVERLAP_EXCLUSIVE: &str = "40-43,104-107";
+pub(super) const RETAINED_OVERLAP_DISK: u64 = 64 << 20;
+const RETAINED_OVERLAP_MEMORY: u64 = 16 << 30;
+
+pub(super) fn active_retained_overlap(n: &mut Native) -> Result<AuxiliaryOwner> {
+    let stage = Path::new("/var/lib/jetstreamer/horizon266-window-115063170-115107409-retained-runtime-v2/overlap-comparison-v1");
+    let path = stage.join("launch.json");
+    trusted_parents(&path)?;
+    let launch = Bound::new(&path, hash(&path)?);
+    let registration = launch.sealed()?;
+    let admission = binding(&registration["admission"])?;
+    let fit = admission.sealed()?;
+    let image = binding(&fit["image"])?;
+    image.artifact()?;
+    let owner = n.show_fields(RETAINED_OVERLAP_UNIT, &format!("{OWNER_FIELDS},LimitFSIZE"))?;
+    let iid = text(&owner, "InvocationID")?;
+    let memory = live::finite_owner(&owner, RETAINED_OVERLAP_UNIT, iid, RETAINED_OVERLAP_MEMORY)?;
+    let pid = text(&owner, "MainPID")?.parse()?;
+    let ticks = process_ticks(pid)?;
+    let process = PathBuf::from(format!("/proc/{pid}"));
+    let terminal = binding(&fit["producer"])?;
+    let verification = binding(&fit["verification"])?;
+    let expected = [
+        image.path.to_str().context("retained overlap executable path")?,
+        "compare-266-115107409-retained-overlap", &terminal.sha256, &verification.sha256,
+    ].join("\0") + "\0";
+    ensure!(
+        admission.path == stage.join("admission.json")
+            && fit["schema"] == "foundation-epoch266-115107409-overlap-comparison-admission-v1"
+            && fit["publication_authorized"] == false
+            && fit["disk_bytes"] == RETAINED_OVERLAP_DISK
+            && fit["memory_bytes"] == RETAINED_OVERLAP_MEMORY
+            && fit["cpus"] == json!([40, 41, 42, 43])
+            && terminal.sha256 == "333b0c2ee37a9aeb53752ec9bee6d84bb631f7935446ef1467aa5260d2a7c733"
+            && verification.sha256 == "8d8be7eea4d90d4df140af851acbc89ec640ce0bfa419120391dd90274dc2c4c"
+            && terminal.sealed()?["guard_drained"] == true
+            && verification.sealed()?["positions"] == 44_240
+            && owner["AllowedCPUs"] == RETAINED_OVERLAP_CPUS
+            && owner["LimitFSIZE"] == (8_u64 << 20).to_string()
+            && registration["process_start_ticks"] == ticks
+            && ["Id", "InvocationID", "MainPID", "ControlGroup", "MemoryMax", "MemorySwapMax"]
+                .into_iter().all(|key| owner[key] == registration["owner"][key])
+            && fs::read_link(process.join("exe"))? == image.path
+            && metadata_identity(&fs::metadata(process.join("exe"))?) == identity(&image.path)?
+            && fs::read(process.join("cmdline"))? == expected.as_bytes()
+            && process_ticks(pid)? == ticks,
+        "epoch 266 retained comparison changed its exact reader, inputs or resource scope"
+    );
+    Ok(AuxiliaryOwner { launch, owner, memory, ticks })
+}
+
 pub(super) fn active_extension_overlap(n: &mut Native, unit: &str) -> Result<AuxiliaryOwner> {
     let (launch_path, memory_cap) = match unit {
         EXTENSION_OVERLAP_UNIT => (EXTENSION_OVERLAP_LAUNCH, OVERLAP_MEMORY),

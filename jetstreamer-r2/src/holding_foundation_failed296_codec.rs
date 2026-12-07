@@ -11,6 +11,8 @@ const CUSTODY: &str = "foundation-epoch296-codec-partial-custody-v1";
 
 #[path = "holding_foundation_failed296_codec_retire.rs"]
 mod retire;
+#[path = "holding_foundation_failed296_prefix_poh.rs"]
+mod prefix_poh;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -61,8 +63,12 @@ impl Source {
     }
 }
 
+pub(super) fn prefix_poh_command(action: &str) -> bool {
+    matches!(action, prefix_poh::CHECK | prefix_poh::ACTION)
+}
+
 pub(super) fn command(action: &str) -> bool {
-    matches!(action, CHECK | scope::PARK) || retire::command(action)
+    matches!(action, CHECK | scope::PARK | prefix_poh::CHECK | prefix_poh::ACTION) || retire::command(action)
 }
 
 fn evidence() -> Result<(Bound, Source, String)> {
@@ -193,6 +199,9 @@ fn park_floors(admission: &Bound, evidence: &Bound, before: &Stamp) -> Result<(u
 pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> {
     if retire::command(action) {
         return retire::run(action, value).await;
+    }
+    if matches!(action, prefix_poh::CHECK | prefix_poh::ACTION) {
+        return prefix_poh::run(action, value, spec).await;
     }
     let plan: Plan = serde_json::from_value(value)?;
     ensure!(

@@ -1072,7 +1072,7 @@ pub(super) async fn run(action: &str, v: Value, spec: &Bound) -> Result<()> {
     if action == accounts288::CHECK {
         return accounts288::check(v);
     }
-    if action == failed296_codec::CHECK {
+    if action == failed296_codec::CHECK || failed296_codec::prefix_poh_command(action) {
         return failed296_codec::run(action, v, spec).await;
     }
     if action == appendvec292::CHECK_TREE {
