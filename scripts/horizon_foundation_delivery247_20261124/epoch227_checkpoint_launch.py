@@ -65,8 +65,10 @@ CHECKPOINT_98186081 = 98_186_081
 CHECKPOINT_98193743 = 98_193_743
 CHECKPOINT_98201772 = 98_201_772
 CHECKPOINT_98209556 = 98_209_556
+CHECKPOINT_98217355 = 98_217_355
 CHECKPOINT_98163407_PROFILE_SHA256 = 'cab896b68ebb059a2e103c13211fbd4718dd58bb31768d6f40ec171e418080c3'
 VERIFIED_PREDECESSORS = {
+    CHECKPOINT_98217355: (CHECKPOINT_98209556, None, 53_653, 49_600),
     CHECKPOINT_98209556: (CHECKPOINT_98201772, 'c59c03137ec6860593a0d5f995e394c54554479203b4cf4d5678d6bd348e569b', 45_869, 42_400),
     CHECKPOINT_98201772: (CHECKPOINT_98193743, None, 37_840, 34_800),
     CHECKPOINT_98193743: (CHECKPOINT_98186081, None, 30_178, 27_600),
@@ -233,8 +235,19 @@ def select_98209556():
     HELPER_SHA256 = '100a7bde39e42995e7e31947507a2dcd05b890034bc9a907cda651a9739b6c77'
 
 
+def select_98217355():
+    global ACCOUNTS, ARTIFACT, BLOCKHASH, DURATION, HELPER_SHA256, HOME
+    select_successor(CHECKPOINT_98217355)
+    DURATION = 4 * 3600
+    HOME = (5 << 30) + (80 << 20)
+    ACCOUNTS = 'GMLRDt8rv3XhPHMeYmPq1d2pvHR3sKHz7MRfig37v9Wx'
+    BLOCKHASH = '94ZrM3DhWKJxH7wKcEKFLbNLmWi6sJbrtRuscD1DY24F'
+    ARTIFACT = ROOT / f'output/epoch-227-slots-{CHECKPOINT_98209556 + 1}-{END}.jet'
+    HELPER_SHA256 = '9b417aa1e27cad15ee644fe5f5de171db350a0afe5f7a3af358f6c472492ecbb'
+
+
 def helpers():
-    directory = BASE / f'horizon227-checkpoint-{END}-fixture-tools-v1' if END in (NEXT, FOLLOWING, EXTENSION, CHECKPOINT_98133478, CHECKPOINT_98140845, CHECKPOINT_98148166, CHECKPOINT_98155903, CHECKPOINT_98163407, CHECKPOINT_98170549, CHECKPOINT_98178132, CHECKPOINT_98186081, CHECKPOINT_98193743, CHECKPOINT_98201772, CHECKPOINT_98209556) else ASSETS
+    directory = BASE / f'horizon227-checkpoint-{END}-fixture-tools-v1' if END in (NEXT, FOLLOWING, EXTENSION, CHECKPOINT_98133478, CHECKPOINT_98140845, CHECKPOINT_98148166, *VERIFIED_PREDECESSORS) else ASSETS
     path = directory / 'fixture_support.py'
     meta = path.lstat()
     assert path.resolve(strict=True) == path and stat.S_ISREG(meta.st_mode)
@@ -396,6 +409,12 @@ def prepare_checkpoint_predecessor():
     assert scope['predecessor_manifest'] == immutable(
         BASE / f'horizon227-checkpoint-{END}-runtime-inputs-v1/predecessor-segment.json')
     assert scope['predecessor_manifest']['sha256'] == proof['manifest']['sha256']
+    if END == CHECKPOINT_98217355:
+        window = check_ref(scope['source'])
+        assert scope['source']['sha256'] == '7e68b7a83c3613940faeefdfd9b491c5272980e36e87f0067f0bc4f7c70153b6'
+        assert window['predecessor_poh'] == verification and window['predecessor_terminal'] == proof['terminal']
+        assert window['predecessor_manifest'] == scope['predecessor_manifest']
+        assert check_ref(scope['predecessor_manifest'])['terminal'] == window['sealed_bootstrap_checkpoint']
     if END in (CHECKPOINT_98170549, CHECKPOINT_98178132, CHECKPOINT_98186081, CHECKPOINT_98193743, CHECKPOINT_98201772, CHECKPOINT_98209556):
         window = check_ref(scope['source'])
         retained_source_sha = {
@@ -497,7 +516,7 @@ def prepare_next():
 
 
 def settings(profile):
-    producer_cpus = '48-55' if END in (CHECKPOINT_98170549, CHECKPOINT_98178132, CHECKPOINT_98186081, CHECKPOINT_98193743, CHECKPOINT_98201772, CHECKPOINT_98209556) else '24-31'
+    producer_cpus = '48-55' if END in (CHECKPOINT_98170549, CHECKPOINT_98178132, CHECKPOINT_98186081, CHECKPOINT_98193743, CHECKPOINT_98201772, CHECKPOINT_98209556, CHECKPOINT_98217355) else '24-31'
     properties = [
         'Type=exec', 'User=1000', 'Group=1000', 'UMask=0077', 'Restart=no', 'KillMode=control-group',
         f'AllowedCPUs={producer_cpus}', f'CPUAffinity={producer_cpus}', 'CPUQuota=800%', 'TasksMax=512',
@@ -524,7 +543,7 @@ def settings(profile):
         'SOLANA_RAYON_THREADS': '8', 'RAYON_NUM_THREADS': '8', 'JETSTREAMER_HISTORICAL_POH_THREADS': '8',
         'TOKIO_WORKER_THREADS': '8', 'JETSTREAMER_REPLAY_THREADS': '8', 'MALLOC_ARENA_MAX': '2',
     }
-    if END in (CHECKPOINT_98148166, CHECKPOINT_98155903, CHECKPOINT_98163407):
+    if END in (CHECKPOINT_98148166, CHECKPOINT_98155903, CHECKPOINT_98163407, CHECKPOINT_98217355):
         manifest = Path(profile['predecessor_manifest']['path'])
         assert manifest == BASE / f'horizon227-checkpoint-{END}-runtime-inputs-v1/predecessor-segment.json'
         assert immutable(manifest) == profile['predecessor_manifest']
@@ -635,6 +654,7 @@ def record_first_progress(child, launch_ref, invocation, initial_guard):
                 CHECKPOINT_98193743: CHECKPOINT_98155903 + 1,
                 CHECKPOINT_98201772: CHECKPOINT_98155903 + 1,
                 CHECKPOINT_98209556: CHECKPOINT_98155903 + 1,
+                CHECKPOINT_98217355: CHECKPOINT_98209556 + 1,
             }.get(END, 98_063_465)
             if not start <= slot <= END:
                 continue
@@ -664,7 +684,7 @@ def launch(native):
         assert immutable(Path(profile[key]['path'])) == profile[key], key
     issuer = shared.load_issuer(profile)
     assert index_projections() == profile['inputs']
-    bootstrap = profile['bootstrap'] if END in (SUCCESSOR, NEXT, FOLLOWING, EXTENSION, CHECKPOINT_98133478, CHECKPOINT_98140845, CHECKPOINT_98148166, CHECKPOINT_98155903, CHECKPOINT_98163407, CHECKPOINT_98170549, CHECKPOINT_98178132, CHECKPOINT_98186081, CHECKPOINT_98193743, CHECKPOINT_98201772, CHECKPOINT_98209556) else check_ref(SOURCE)['bootstrap']
+    bootstrap = profile['bootstrap'] if END in (SUCCESSOR, NEXT, FOLLOWING, EXTENSION, CHECKPOINT_98133478, CHECKPOINT_98140845, CHECKPOINT_98148166, *VERIFIED_PREDECESSORS) else check_ref(SOURCE)['bootstrap']
     expected_stamp = profile['bootstrap_stamp']
     if END == CHECKPOINT_98155903:
         # This sealed profile records the intake stamp in mtime, ctime order.
@@ -752,7 +772,9 @@ def launch(native):
 if __name__ == '__main__':
     assert os.geteuid() == 0 and __debug__
     os.umask(0o077)
-    if sys.argv[1:2] in (['--prepare-98209556'], ['--launch-98209556']):
+    if sys.argv[1:2] in (['--prepare-98217355'], ['--launch-98217355']):
+        select_98217355()
+    elif sys.argv[1:2] in (['--prepare-98209556'], ['--launch-98209556']):
         select_98209556()
     elif sys.argv[1:2] in (['--prepare-98201772'], ['--launch-98201772']):
         select_98201772()
@@ -787,11 +809,11 @@ if __name__ == '__main__':
         print(json.dumps(prepare()))
     elif sys.argv[1:] == ['--prepare-successor']:
         print(json.dumps(prepare_successor()))
-    elif sys.argv[1:] in (['--prepare-98155903'], ['--prepare-98163407'], ['--prepare-98170549'], ['--prepare-98178132'], ['--prepare-98186081'], ['--prepare-98193743'], ['--prepare-98201772'], ['--prepare-98209556']):
+    elif len(sys.argv) == 2 and sys.argv[1] in {f'--prepare-{slot}' for slot in VERIFIED_PREDECESSORS}:
         print(json.dumps(prepare_checkpoint_predecessor()))
     elif sys.argv[1:] in (['--prepare-next'], ['--prepare-following'], ['--prepare-extension'], ['--prepare-98133478'], ['--prepare-98140845'], ['--prepare-98148166']):
         print(json.dumps(prepare_next()))
-    elif len(sys.argv) == 3 and sys.argv[1] in ('--launch', '--launch-successor', '--launch-next', '--launch-following', '--launch-extension', '--launch-98133478', '--launch-98140845', '--launch-98148166', '--launch-98155903', '--launch-98163407', '--launch-98170549', '--launch-98178132', '--launch-98186081', '--launch-98193743', '--launch-98201772', '--launch-98209556'):
+    elif len(sys.argv) == 3 and sys.argv[1] in ('--launch', '--launch-successor', '--launch-next', '--launch-following', '--launch-extension', '--launch-98133478', '--launch-98140845', '--launch-98148166', *(f'--launch-{slot}' for slot in VERIFIED_PREDECESSORS)):
         launch(Path(sys.argv[2]))
     else:
-        raise SystemExit('usage: epoch227_checkpoint_launch.py --prepare[-successor|-next|-following|-extension|-98133478|-98140845|-98148166|-98155903|-98163407|-98170549|-98178132|-98186081|-98193743|-98201772|-98209556] | --launch[-successor|-next|-following|-extension|-98133478|-98140845|-98148166|-98155903|-98163407|-98170549|-98178132|-98186081|-98193743|-98201772|-98209556] NATIVE_ROSTER')
+        raise SystemExit('expected --prepare[-CHECKPOINT] or --launch[-CHECKPOINT] NATIVE_ROSTER')
