@@ -18,17 +18,11 @@ const LAUNCH: &str = "foundation-epoch227-98193743-overlap-launch-v1";
 const SCOPE_SHA: &str = "9b44f50268930d69654907b91f429f1208e516151c074cdf9c0a3a9636dd73da";
 const COMPILER_SHA: &str = "84b1b15e5e4d8196318dbcb4702856b74d80d0faceec0247d031e220c0a3dedc";
 pub(super) const NEXT_UNIT: &str = "foundation-227-98201772-private-overlap-v1.service";
+pub(super) const CHECKPOINT_98209556_UNIT: &str =
+    "foundation-227-98209556-private-overlap-v1.service";
+pub(super) const COMPARISON_UNITS: [&str; 3] = [UNIT, NEXT_UNIT, CHECKPOINT_98209556_UNIT];
 pub(super) const NEXT_DISK: u64 = 128 << 20;
 pub(super) const NEXT_MEMORY: u64 = 16 << 30;
-const NEXT_STATE: &str = "/var/lib/jetstreamer/horizon227-98201772-overlap-production-v1";
-const NEXT_PRODUCER: &str = "/var/lib/jetstreamer/horizon227-checkpoint-98201772-production-v1";
-const NEXT_INVOCATION: &str = "1a8fdab87b674db38de1b2d253511154";
-const NEXT_COMMAND: &str = "compare-227-98201772-retained-overlap";
-const NEXT_ADMISSION: &str = "foundation-epoch227-98201772-overlap-admission-v1";
-const NEXT_LAUNCH: &str = "foundation-epoch227-98201772-overlap-launch-v1";
-const NEXT_COMPILER: &str =
-    "/var/lib/jetstreamer/horizon227-98201772-strict-overlap-build-v1/output/build.json";
-const NEXT_COMPILER_SHA: &str = "2d441e6a69d11cdb7ead71b1ce6a7d336cb779e77d8077c0fb36c7d7975155ee";
 
 const WATCHER_UNIT: &str = "epoch231-99919374-retained-repair-terminal-v1.service";
 const WATCHER_RECEIPT: &str =
@@ -425,8 +419,27 @@ pub(super) fn active(n: &mut Native) -> Result<AuxiliaryOwner> {
     })
 }
 
-pub(super) fn active_next(n: &mut Native) -> Result<AuxiliaryOwner> {
-    let root = Path::new(NEXT_STATE);
+pub(super) fn active_retained(n: &mut Native, unit: &str) -> Result<AuxiliaryOwner> {
+    let (checkpoint, invocation, compiler_sha, positions, blocks) = match unit {
+        NEXT_UNIT => (
+            98_201_772,
+            "1a8fdab87b674db38de1b2d253511154",
+            "2d441e6a69d11cdb7ead71b1ce6a7d336cb779e77d8077c0fb36c7d7975155ee",
+            45_869,
+            42_400,
+        ),
+        CHECKPOINT_98209556_UNIT => (
+            98_209_556,
+            "fbc86692d15c44fe8c374b9ddb1de747",
+            "66a1f7e8ece2b0d7869784e2ba495158728e3447db564b9678b9aa91e8937032",
+            53_653,
+            49_600,
+        ),
+        _ => anyhow::bail!("unknown epoch 227 retained overlap unit {unit}"),
+    };
+    let root = PathBuf::from(format!(
+        "/var/lib/jetstreamer/horizon227-{checkpoint}-overlap-production-v1"
+    ));
     let launch = sealed(&root.join("launch.json"))?;
     let registered = launch.sealed()?;
     let admission = binding(&registered["admission"])?;
@@ -435,10 +448,17 @@ pub(super) fn active_next(n: &mut Native) -> Result<AuxiliaryOwner> {
         "epoch 227 overlap admission path changed"
     );
     let admitted = admission.sealed()?;
-    let compiler = Bound::new(NEXT_COMPILER, NEXT_COMPILER_SHA).sealed()?;
-    let binary = binding(&compiler["binary"])?;
+    let compiler = Bound::new(
+        format!(
+            "/var/lib/jetstreamer/horizon227-{checkpoint}-strict-overlap-build-v1/output/build.json"
+        ),
+        compiler_sha,
+    );
+    let binary = binding(&compiler.sealed()?["binary"])?;
     binary.artifact()?;
-    let producer = Path::new(NEXT_PRODUCER);
+    let producer = PathBuf::from(format!(
+        "/var/lib/jetstreamer/horizon227-checkpoint-{checkpoint}-production-v1"
+    ));
     let terminal = binding(&admitted["terminal"])?;
     let verification = binding(&admitted["verification"])?;
     ensure!(
@@ -450,18 +470,19 @@ pub(super) fn active_next(n: &mut Native) -> Result<AuxiliaryOwner> {
     let proof = verification.sealed()?;
     let roster = binding(&admitted["roster"])?.sealed()?;
     ensure!(
-        registered["schema"] == NEXT_LAUNCH
+        registered["schema"] == format!("foundation-epoch227-{checkpoint}-overlap-launch-v1")
             && registered["publication_authorized"] == false
-            && admitted["schema"] == NEXT_ADMISSION
-            && admitted["unit"] == NEXT_UNIT
+            && admitted["schema"] == format!("foundation-epoch227-{checkpoint}-overlap-admission-v1")
+            && admitted["unit"] == unit
             && admitted["publication_authorized"] == false
+            && admitted["compiler"] == json!(compiler)
             && admitted["binary"] == json!(binary)
             && admitted["disk_bytes"] == NEXT_DISK
             && admitted["memory_bytes"] == NEXT_MEMORY
             && admitted["fit"]["fits"] == true
             && roster["capacity"]["fits"] == true
             && roster["capacity"]["protected_226_suffix_state"] == "verified-closed"
-            && closed["invocation_id"] == NEXT_INVOCATION
+            && closed["invocation_id"] == invocation
             && closed["epoch"] == 227
             && closed["exit_status"] == 0
             && closed["producer_drained"] == true
@@ -469,21 +490,22 @@ pub(super) fn active_next(n: &mut Native) -> Result<AuxiliaryOwner> {
             && closed["terminal_checkpoint_verified"] == true
             && closed["publication_authorized"] == false
             && proof["terminal"] == json!(terminal)
-            && proof["producer_invocation"] == NEXT_INVOCATION
-            && proof["positions"] == 45_869
-            && proof["blocks"] == 42_400
+            && proof["producer_invocation"] == invocation
+            && proof["positions"] == positions
+            && proof["blocks"] == blocks
             && proof["full_poh_verified"] == true
             && proof["verified"] == true
             && proof["publication_authorized"] == false,
         "epoch 227 overlap lacks its exact native admission or predecessor closure"
     );
+    let command = format!("compare-227-{checkpoint}-retained-overlap");
     let argv = [
         binary.path.to_str().context("comparator path")?,
-        NEXT_COMMAND,
+        &command,
         &terminal.sha256,
         &verification.sha256,
     ];
-    let (owner, ticks, memory) = live_comparison(n, NEXT_UNIT, NEXT_MEMORY, &binary, argv)?;
+    let (owner, ticks, memory) = live_comparison(n, unit, NEXT_MEMORY, &binary, argv)?;
     ensure!(
         registered["process_start_ticks"] == ticks
             && ["Id", "InvocationID", "MainPID", "ControlGroup"]

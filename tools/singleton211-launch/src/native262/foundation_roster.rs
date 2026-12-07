@@ -3008,21 +3008,15 @@ fn measure(
         .contains(overlap229::UNIT)
         .then(|| overlap229::active(n))
         .transpose()?;
-    let overlap_227_next = before.contains(overlap227::NEXT_UNIT);
-    ensure!(
-        !overlap_227_next || !before.contains(overlap227::UNIT),
-        "epoch 227 comparisons overlap"
-    );
-    let (overlap_227_unit, active_overlap_227) = if overlap_227_next {
-        (overlap227::NEXT_UNIT, Some(overlap227::active_next(n)?))
-    } else {
-        (
-            overlap227::UNIT,
-            before
-                .contains(overlap227::UNIT)
-                .then(|| overlap227::active(n))
-                .transpose()?,
-        )
+    let mut overlap_227_units = overlap227::COMPARISON_UNITS
+        .into_iter()
+        .filter(|unit| before.contains(*unit));
+    let overlap_227_unit = overlap_227_units.next().unwrap_or("");
+    ensure!(overlap_227_units.next().is_none(), "epoch 227 comparisons overlap");
+    let active_overlap_227 = match overlap_227_unit {
+        "" => None,
+        overlap227::UNIT => Some(overlap227::active(n)?),
+        unit => Some(overlap227::active_retained(n, unit)?),
     };
     let extraction_271 = extraction271::active(n, before.contains(extraction271::UNIT))?;
     let auxiliary = [
@@ -4631,10 +4625,10 @@ fn measure(
     let verification_226_disk = active_verifier_226.as_ref().map_or(0, |_| assembly226::RECEIPTS);
     let verification_227_disk = active_verifier_227.as_ref().map_or(0, |_| verify_227_disk);
     let overlap_227_disk = active_overlap_227.as_ref().map_or(0, |_| {
-        if overlap_227_next {
-            overlap227::NEXT_DISK
-        } else {
+        if overlap_227_unit == overlap227::UNIT {
             overlap227::DISK
+        } else {
+            overlap227::NEXT_DISK
         }
     });
     let overlap_212_disk = active_overlap_212.as_ref().map_or(0, |_| overlap212::DISK);
