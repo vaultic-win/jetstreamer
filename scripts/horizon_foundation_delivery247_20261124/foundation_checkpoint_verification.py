@@ -32,7 +32,6 @@ class Route:
     positions: int
     blocks: int
     completion_schema: str
-    ssh_required: bool = False
 
 
 ROUTES = {
@@ -43,7 +42,6 @@ ROUTES = {
         "verify-transition-v3.lock", "--await", "5b8c9ce49fad464bb8c5e4860aa6cec9",
         "qa-foundation-230-99618434-retained-private-verification-v1.service",
         230, 15_351, 14_200, "foundation-epoch230-99618434-retained-private-verification-completion-v1",
-        ssh_required=True,
     ),
     264: Route(
         BASE / "horizon264-114065309-split-v1",
@@ -141,8 +139,7 @@ def advance(route, ops, start):
 
 
 def start(route):
-    if route.ssh_required:
-        os.environ.update(ssh_environment())
+    os.environ.update(ssh_environment())
     os.execv(sys.executable, [sys.executable, "-IB", str(route.actor), route.action])
 
 
