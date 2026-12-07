@@ -160,8 +160,20 @@ const EPOCH296_128258593_SPLIT_UNIT: &str =
 const EPOCH296_128258593_SPLIT_FIXTURE_UNIT: &str =
     "horizon-qualify-296-retained-128258593-split-fixture-v1.service";
 
-fn retained296_split(unit: &str) -> bool {
+const EPOCH296_128273877_SPLIT_UNIT: &str =
+    "horizon-qualify-296-direct-128273877-split-v1.service";
+const EPOCH296_128273877_SPLIT_FIXTURE_UNIT: &str =
+    "horizon-qualify-296-direct-128273877-split-fixture-v1.service";
+
+fn direct296_split(unit: &str) -> bool {
     matches!(
+        unit,
+        EPOCH296_128273877_SPLIT_UNIT | EPOCH296_128273877_SPLIT_FIXTURE_UNIT
+    )
+}
+
+fn split296(unit: &str) -> bool {
+    direct296_split(unit) || matches!(
         unit,
         EPOCH296_RETAINED_SPLIT_UNIT | EPOCH296_RETAINED_SPLIT_FIXTURE_UNIT
             | EPOCH296_128258593_SPLIT_UNIT | EPOCH296_128258593_SPLIT_FIXTURE_UNIT
@@ -252,7 +264,7 @@ fn periodic_split(unit: &str) -> bool {
         || checkpoint227(unit)
         || unit.starts_with(EPOCH229_COMPACT_PREFIX)
         || adjacent230(unit)
-        || retained296_split(unit)
+        || split296(unit)
         || checkpoint264_split(unit)
 }
 
@@ -829,7 +841,7 @@ fn handoff_pin_matches(pin: &Value, plan_sha: &str, invocation: &str, handoff: &
 }
 
 fn supported_unit(plan: &Plan) -> bool {
-    if adjacent230(&plan.unit) || retained296_split(&plan.unit) || checkpoint264_split(&plan.unit) {
+    if adjacent230(&plan.unit) || split296(&plan.unit) || checkpoint264_split(&plan.unit) {
         return cfg!(feature = "epoch227-split-periodic-guard");
     }
     let ram_scope = match plan.unit.as_str() {

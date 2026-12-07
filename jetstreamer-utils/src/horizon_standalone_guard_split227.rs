@@ -62,6 +62,15 @@ const EPOCH296_128258593_RECEIPTS: &str =
 #[cfg(feature = "epoch227-split-periodic-guard")]
 const EPOCH296_128258593_FIXTURE_RECEIPTS: &str =
     "/var/lib/jetstreamer/horizon296-128258593-retained-split-fixture-v1/guard-receipts";
+const EPOCH296_128273877_SCRATCH_BYTES: u64 = 144 << 30;
+#[cfg(feature = "epoch227-split-periodic-guard")]
+const EPOCH296_128273877_HOME_BYTES: u64 = 10 << 30;
+#[cfg(feature = "epoch227-split-periodic-guard")]
+const EPOCH296_128273877_RECEIPTS: &str =
+    "/var/lib/jetstreamer/horizon296-128273877-direct-split-v1/guard-receipts";
+#[cfg(feature = "epoch227-split-periodic-guard")]
+const EPOCH296_128273877_FIXTURE_RECEIPTS: &str =
+    "/var/lib/jetstreamer/horizon296-128273877-direct-split-fixture-v1/guard-receipts";
 #[cfg(feature = "epoch227-split-periodic-guard")]
 const EPOCH230_ADJACENT_HOME_BYTES: u64 = 8 << 30;
 #[cfg(feature = "epoch227-split-periodic-guard")]
@@ -257,6 +266,14 @@ impl Scope {
                 EPOCH296_RETAINED_FIXTURE_RECEIPTS,
                 EPOCH296_RETAINED_FIXTURE_RECEIPTS,
             )),
+            super::EPOCH296_128273877_SPLIT_UNIT => Some((
+                EPOCH296_128273877_RECEIPTS,
+                EPOCH296_128273877_RECEIPTS,
+            )),
+            super::EPOCH296_128273877_SPLIT_FIXTURE_UNIT => Some((
+                EPOCH296_128273877_FIXTURE_RECEIPTS,
+                EPOCH296_128273877_FIXTURE_RECEIPTS,
+            )),
             super::EPOCH296_128258593_SPLIT_UNIT => Some((
                 EPOCH296_128258593_RECEIPTS,
                 EPOCH296_128258593_RECEIPTS,
@@ -281,7 +298,9 @@ impl Scope {
             super::EPOCH296_128258593_SPLIT_UNIT | super::EPOCH296_128258593_SPLIT_FIXTURE_UNIT
         ) {
             EPOCH296_128258593_SCRATCH_BYTES
-        } else if super::retained296_split(&self.unit) {
+        } else if super::direct296_split(&self.unit) {
+            EPOCH296_128273877_SCRATCH_BYTES
+        } else if super::split296(&self.unit) {
             EPOCH296_RETAINED_SCRATCH_BYTES
         } else if self.unit == super::EPOCH230_ADJACENT_UNIT {
             EPOCH230_ADJACENT_SCRATCH_BYTES
@@ -301,7 +320,9 @@ impl Scope {
     fn root(&self) -> Result<PathBuf> {
         let (unit_prefix, root_prefix) = if super::checkpoint264_split(&self.unit) {
             ("horizon-qualify-264-", "qualification-264-")
-        } else if super::retained296_split(&self.unit) {
+        } else if super::direct296_split(&self.unit) {
+            ("horizon-qualify-296-direct-", "qualification-296-direct-")
+        } else if super::split296(&self.unit) {
             ("horizon-qualify-296-retained-", "qualification-296-retained-")
         } else if self.adjacent230() {
             ("horizon-qualify-230-adjacent-", "qualification-230-adjacent-")
@@ -781,7 +802,9 @@ impl Binding {
             super::EPOCH296_128258593_SPLIT_UNIT | super::EPOCH296_128258593_SPLIT_FIXTURE_UNIT
         ) {
             Some(EPOCH296_128258593_HOME_BYTES)
-        } else if super::retained296_split(&self.scope.unit) {
+        } else if super::direct296_split(&self.scope.unit) {
+            Some(EPOCH296_128273877_HOME_BYTES)
+        } else if super::split296(&self.scope.unit) {
             Some(EPOCH296_RETAINED_HOME_BYTES)
         } else if self.scope.unit == super::EPOCH230_99610874_SCRATCH_RETRY_V4_UNIT {
             Some(EPOCH230_99610874_SCRATCH_RETRY_V4_HOME_BYTES)
@@ -913,7 +936,7 @@ impl Binding {
         let expected_reason = if self.scope.compact229()
             || self.scope.checkpoint227()
             || self.scope.adjacent230()
-            || super::retained296_split(&self.scope.unit)
+            || super::split296(&self.scope.unit)
             || super::checkpoint264_split(&self.scope.unit)
         {
             None
@@ -1290,6 +1313,29 @@ mod tests {
                 EPOCH296_RETAINED_SCRATCH_BYTES,
                 EPOCH296_RETAINED_SCRATCH_BYTES - (64 << 20),
                 EPOCH296_RETAINED_HOME_BYTES,
+            );
+        }
+    }
+
+    #[cfg(feature = "epoch227-split-periodic-guard")]
+    #[test]
+    fn epoch296_128273877_direct_split_requires_both_caps_and_exact_receipts() {
+        for (unit, root) in [
+            (
+                super::super::EPOCH296_128273877_SPLIT_UNIT,
+                "qualification-296-direct-128273877-split-v1",
+            ),
+            (
+                super::super::EPOCH296_128273877_SPLIT_FIXTURE_UNIT,
+                "qualification-296-direct-128273877-split-fixture-v1",
+            ),
+        ] {
+            check_natural_split_budget(
+                unit,
+                root,
+                EPOCH296_128273877_SCRATCH_BYTES,
+                EPOCH296_128273877_SCRATCH_BYTES - (64 << 20),
+                EPOCH296_128273877_HOME_BYTES,
             );
         }
     }
