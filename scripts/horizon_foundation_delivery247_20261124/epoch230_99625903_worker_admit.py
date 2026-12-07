@@ -1,0 +1,207 @@
+"""Build the worker for the retained epoch 230 extension inside a protected window."""
+
+import fcntl
+import json
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+import time
+
+BASE = Path("/var/lib/jetstreamer")
+KIT = BASE / "horizon230-99625903-retained-worker-preparation-v1"
+UNIT = "qa-foundation-230-99625903-retained-worker-build-v1.service"
+RELEASE = BASE / "horizon264-114065309-split-fleet-v1/acceptance.json"
+HELPER = BASE / "horizon224-231-retained-overlap-actors-v1/overlap-v16.py"
+SELECTOR = "qa-foundation-296-restored-prefix-selection-v1.service"
+SELECTOR_RUN = BASE / "horizon296-virtual-assembly-inputs-v1/prefix-selection-run-v1"
+HOLDER = "foundation-296-retained-prefix-restore-v1.service"
+RAM, DISK, RUNTIME = 24 << 30, 64 << 20, 690
+CPUS = {56, 57}
+PHYSICAL = CPUS | {cpu + 64 for cpu in CPUS}
+CADENCE_FIELDS = "ActiveState,Job,ExecStart,Result"
+
+
+class Waiting(Exception):
+    pass
+
+
+def main():
+    assert os.geteuid() == 0 and __debug__
+    os.umask(0o077)
+    ops = runpy.run_path(str(HELPER))
+    ref, bound, props, run, seal, cpus = (ops[key] for key in ("ref", "bound", "props", "run", "seal", "cpus"))
+    assert ref(HELPER)["sha256"] == "31ac82e5f96ad654a896247001e468921e248a45a7a30e171794613e169b5f0b"
+    recipe_ref = ref(KIT / "recipe.json")
+    assert recipe_ref["sha256"] == "3f12d451333bcb676a655c255302d888602df25d9e161c47da8c17e8512bf329"
+    recipe = bound(recipe_ref)
+    build, fixture = (ref(KIT / name) for name in ("build.sh", "preflight.py"))
+    assert (build["sha256"], fixture["sha256"]) == (recipe["actor_sha256"], recipe["preflight_sha256"])
+    scope = bound(recipe["source"])
+    assert scope["exact_source_revision"] == recipe["revision"]
+    assert (scope["epoch"], scope["first_slot"], scope["last_slot"]) == (230, 99603084, 99625903)
+    assert not scope["replay_admitted"] and not scope["publication_authorized"]
+    drain = bound(scope["predecessor_drain"])
+    assert drain["pid1_success_cursor"] and bound(drain["completion"])["full_poh_verified"]
+    release_ref = ref(RELEASE)
+    release = bound(release_ref)
+    assert release["roster"] == ref(release["roster"]["path"])
+    assert release["binding"] == ref(release["binding"]["path"])
+    qualification = bound(release["qualification"])
+    assert qualification["roster"] == release["roster"] and qualification["same_cutoff_equivalent"]
+
+    def window():
+        cadence = props(ops["CADENCE"], CADENCE_FIELDS)
+        if cadence["ActiveState"] != "inactive" or cadence["Job"] or cadence["Result"] != "success":
+            raise Waiting("standing observation is active")
+        assert release["binding"]["path"] + " run" in cadence["ExecStart"]
+        assert props(ops["TIMER"], "ActiveState,InvocationID") == {
+            "ActiveState": "active", "InvocationID": ops["TIMER_IID"],
+        }
+        tick = run("busctl", "get-property", "org.freedesktop.systemd1",
+                   "/org/freedesktop/systemd1/unit/foundation_2dpublication_2dcadence_2dv222_2etimer",
+                   "org.freedesktop.systemd1.Timer", "NextElapseUSecMonotonic")
+        if int(tick.split()[1]) / 1e6 - time.monotonic() <= RUNTIME + 65:
+            raise Waiting("next standing observation is too close for the build")
+        # The paired selector runs first. Once its invocation is recorded it can overlap this build.
+        if props(HOLDER, "ActiveState")["ActiveState"] == "active" and not (SELECTOR_RUN / "launch.json").is_file():
+            raise Waiting("epoch 296's verified-restore selector has priority until it is admitted")
+        return cadence
+
+    def admit():
+        before = window()
+        path = BASE / f"horizon262-foundation-roster-230-99625903-worker-{time.time_ns()}"
+        census = subprocess.run([release["roster"]["path"], str(path), "--active-census"],
+                                capture_output=True, text=True, timeout=75)
+        if census.returncode:
+            if any(term in census.stderr for term in ("lock is busy", "changed across", "stale/future evidence")):
+                raise Waiting(census.stderr.strip())
+            census.check_returncode()
+        fit = json.loads(census.stdout)
+        assert fit == ref(path / "roster.json")
+        roster = bound(fit)
+        cap = roster["capacity"]
+        if not cap["fits"]:
+            raise Waiting(f"protected roster has a shortfall: {fit}")
+        assert roster["admission_issued"] is roster["publication_authorized"] is False
+        if cap["protected_226_suffix_state"] != "verified-closed":
+            assert cap["protected_226_suffix_state"] == "outside-quote"
+            assert cap["pending_suffix226_disk_bytes"] == cap["pending_suffix226_memory_bytes"] == 0
+            assert all(roster[key] is None for key in (
+                "active_delivery_226_claim", "active_suffix_226_registration",
+                "active_assembly_226_registration", "active_verification_226_launch", "active_holding_226_launch",
+            ))
+            fleet = bound(roster["fleet"], sealed=False)
+            assert (fleet["first_epoch"], fleet["last_epoch"]) == (201, 300)
+            [pair] = [entry for entry in fleet["inventory"]["entries"] if entry["epoch"] == 226]
+            assert pair["state"] == "ready-pair" and pair["sidecar_sha256"] == pair["archive_metadata_sha256"]
+        with (ops["CONTROL"] / "cycle.lock").open("rb") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise Waiting("standing observation holds the operation lock") from None
+            if window() != before or not 0 <= time.time() - roster["recorded_unix_seconds"] < 90:
+                raise Waiting("standing observation changed during the quote")
+            owners = {name: props(name) for name in roster["owners"]}
+            if any(actor != {key: roster["owners"][name]["systemd"][key] for key in actor}
+                   for name, actor in owners.items()):
+                raise Waiting("protected owner changed during the quote")
+            guards = {}
+            for guard in roster["periodic_guards"].values():
+                assert props(guard["timer"], "ActiveState,InvocationID,Unit") == {
+                    "ActiveState": "active", "InvocationID": guard["timer_invocation_id"], "Unit": guard["unit"],
+                }
+                guards[guard["unit"]] = props(guard["unit"], "AllowedCPUs")
+            running = {line.split()[0] for line in run(
+                "systemctl", "list-units", "--type=service", "--state=running,activating",
+                "--plain", "--no-pager", "--no-legend",
+            ).splitlines() if line.startswith(("epoch", "qa-", "horizon-", "foundation-", "archive-",
+                                               "jetstreamer-", "gent-foundation"))}
+            support = ops["supplemental"](running - {SELECTOR}, owners, guards)
+            if SELECTOR in running - owners.keys():
+                launch_ref = ref(SELECTOR_RUN / "launch.json")
+                launch = bound(launch_ref)
+                actor = props(SELECTOR)
+                terms = bound(launch["admission"])
+                assert launch["admission"] == ref(SELECTOR_RUN / "admission.json") and launch["owner"] == actor
+                assert terms["schema"] == "foundation-epoch296-restored-prefix-selection-admission-v1"
+                assert terms["cpus"] == [30, 31] and terms["ram_bytes"] == 8 << 30
+                assert terms["publication_authorized"] is False and actor["MemorySwapMax"] == "0"
+                assert actor["MemoryMax"] == str(terms["ram_bytes"]) and actor["ActiveState"] == "active"
+                support[SELECTOR] = {"owner": actor, "disk_bytes": terms["disk_bytes"], "receipt": launch_ref}
+            if any(not cpus(actor["AllowedCPUs"]).isdisjoint(PHYSICAL)
+                   for actor in (*owners.values(), *guards.values(), *(row["owner"] for row in support.values()))):
+                raise Waiting("candidate sibling CPUs are occupied")
+            for cpu in CPUS:
+                assert cpus(Path(f"/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list").read_text()) == {cpu, cpu + 64}
+            for path in Path("/proc").glob("[0-9]*/task/[0-9]*"):
+                try:
+                    mask = os.sched_getaffinity(int(path.name))
+                    if len(mask) != os.cpu_count() and not mask.isdisjoint(PHYSICAL) and (path / "cmdline").read_bytes():
+                        raise Waiting(f"candidate sibling CPUs have affine task {path}")
+                except (FileNotFoundError, ProcessLookupError):
+                    continue
+            fs = os.statvfs(KIT)
+            assert KIT.stat().st_dev == roster["filesystem_device"]
+            reserved_disk = DISK + sum(row["disk_bytes"] for row in support.values())
+            reserved_ram = RAM + sum(int(row["owner"]["MemoryMax"]) for row in support.values())
+            margins = {
+                "home": min(cap["available_disk_bytes"], fs.f_bavail * fs.f_frsize) - cap["required_disk_bytes"] - reserved_disk,
+                "hard_ram": cap["host_total_memory_bytes"] - cap["required_hard_memory_bytes"] - reserved_ram,
+                "live_ram": cap["available_memory_bytes"] - cap["required_remaining_memory_bytes"] - reserved_ram,
+            }
+            if min(margins.values()) < 0:
+                raise Waiting(f"protected compiler margins {margins}")
+            assert props(UNIT, "LoadState,ActiveState,Job") == {"LoadState": "not-found", "ActiveState": "inactive", "Job": ""}
+            assert ref(RELEASE) == release_ref and ref(KIT / "build.sh") == build and ref(KIT / "preflight.py") == fixture
+            assert ref(KIT / "recipe.json") == recipe_ref and not list((KIT / "output").iterdir())
+            admission = seal(KIT / "admission.json", {
+                "schema": "foundation-epoch230-99625903-retained-worker-build-admission-v1",
+                "release": release_ref, "census": fit, "support": support, "margins": margins,
+                "recipe": recipe_ref, "actor": build, "preflight": fixture, "cpus": sorted(CPUS),
+                "ram_bytes": RAM, "home_bytes": DISK, "revision": recipe["revision"],
+                "replay_admitted": False, "publication_authorized": False,
+            })
+            settings = (
+                "AllowedCPUs=56-57", "CPUAffinity=56-57", "MemoryMax=24G", "MemorySwapMax=0", "TasksMax=160",
+                f"RuntimeMaxSec={RUNTIME}", "ProtectSystem=strict", "ProtectHome=read-only", "PrivateNetwork=yes",
+                "NoNewPrivileges=yes", "UMask=0077", "OOMPolicy=kill", "Restart=no", "KillMode=control-group",
+                "TemporaryFileSystem=/tmp:size=8G,noswap,mode=1777", f"ReadWritePaths={KIT / 'output'}",
+                "User=ubuntu", "Group=ubuntu", f"LoadCredential=admission.json:{admission['path']}",
+                f"StandardOutput=append:{KIT / 'build.log'}", f"StandardError=append:{KIT / 'build.log'}",
+            )
+            run("systemd-run", "--quiet", "--service-type=exec", "--unit=" + UNIT,
+                *("--property=" + setting for setting in settings), "--", "/usr/bin/bash", build["path"])
+            owner = props(UNIT)
+            assert owner["InvocationID"] and owner["ActiveState"] == "active" and owner["AllowedCPUs"] == "56-57"
+            assert int(owner["MemoryMax"]) == RAM and owner["MemorySwapMax"] == "0"
+            print(json.dumps(seal(KIT / "launch.json", {"admission": admission, "owner": owner})), flush=True)
+
+    assert sys.argv[1:] in (["--check"], ["--await"])
+    if sys.argv[1:] == ["--check"]:
+        print(json.dumps({"recipe": recipe_ref, "input_scope": recipe["source"], "build_admitted": False}))
+        return
+    with (KIT / "controller.lock").open("ab") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if (KIT / "launch.json").is_file():
+            print("The exact compiler admission is already launched.")
+            return
+        assert not (KIT / "admission.json").exists()
+        deadline = time.monotonic() + 3600
+        last = None
+        while True:
+            try:
+                admit()
+                return
+            except Waiting as problem:
+                if str(problem) != last:
+                    print(str(problem), flush=True)
+                    last = str(problem)
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(20)
+
+
+if __name__ == "__main__":
+    main()
