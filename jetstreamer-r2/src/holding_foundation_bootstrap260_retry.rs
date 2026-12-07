@@ -125,6 +125,7 @@ pub(super) async fn restore_existing(
             expected_sha256: WIRE_SHA,
             concurrency: 2,
         },
+        RemoteRangeRetry::default(),
         openpgp::gpg(home, &key)?,
         tmpfs,
         BYTES,

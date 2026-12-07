@@ -223,6 +223,7 @@ pub(super) async fn authenticated_head(
 pub(super) async fn verify_restored_bundle(
     client: &Client,
     read: RemoteReadSpec<'_>,
+    retry: RemoteRangeRetry,
     decryptor: Command,
     tmpfs: &Path,
     clear_bytes: u64,
@@ -231,7 +232,7 @@ pub(super) async fn verify_restored_bundle(
     let restored = tempfile::NamedTempFile::new_in(tmpfs)?;
     let plain_file = restored.reopen()?;
     let expected_sha = clear_sha.to_owned();
-    read_decrypted(client, read, decryptor, move |plain| {
+    read_decrypted_with_retry(client, read, retry, decryptor, move |plain| {
         copy_verified_plaintext(plain, &plain_file, clear_bytes, &expected_sha, || Ok(()))?;
         plain_file.sync_all()?;
         Ok(())
@@ -262,6 +263,41 @@ pub(super) async fn park(
     client: &Client,
     park: Park<'_>,
     home: &Path,
+    save_intent: impl FnOnce(&str, u64) -> Result<()>,
+    recover_intent: impl FnOnce(&str, u64) -> Result<Bound>,
+    revalidate: impl FnOnce() -> Result<Stamp>,
+) -> Result<(RemoteArchive, String)> {
+    park_with_readback(
+        client,
+        park,
+        home,
+        ParkReadback::default(),
+        save_intent,
+        recover_intent,
+        revalidate,
+    )
+    .await
+}
+
+pub(super) struct ParkReadback {
+    pub(super) concurrency: usize,
+    pub(super) retry: RemoteRangeRetry,
+}
+
+impl Default for ParkReadback {
+    fn default() -> Self {
+        Self {
+            concurrency: 2,
+            retry: RemoteRangeRetry::default(),
+        }
+    }
+}
+
+pub(super) async fn park_with_readback(
+    client: &Client,
+    park: Park<'_>,
+    home: &Path,
+    readback: ParkReadback,
     save_intent: impl FnOnce(&str, u64) -> Result<()>,
     recover_intent: impl FnOnce(&str, u64) -> Result<Bound>,
     revalidate: impl FnOnce() -> Result<Stamp>,
@@ -368,8 +404,9 @@ pub(super) async fn park(
             etag: &remote.etag,
             expected_length: length,
             expected_sha256: &wire_sha,
-            concurrency: 2,
+            concurrency: readback.concurrency,
         },
+        readback.retry,
         gpg(home, &key_file)?,
         tmpfs,
         clear_bytes,

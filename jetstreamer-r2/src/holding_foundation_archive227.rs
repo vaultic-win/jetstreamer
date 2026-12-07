@@ -225,7 +225,20 @@ pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> 
     let store = s3_client(&config);
     let key = object_key(&archive);
     let format = format_name(route);
-    let (remote, encrypted_sha) = openpgp::park(
+    let readback = if route.last == 98_178_132 {
+        openpgp::ParkReadback {
+            concurrency: 8,
+            retry: RemoteRangeRetry {
+                idle_timeout: Some(std::time::Duration::from_secs(30)),
+                total_timeout: Some(std::time::Duration::from_secs(100)),
+                range_size_limit: Some(16 << 20),
+                max_retries: 4,
+            },
+        }
+    } else {
+        openpgp::ParkReadback::default()
+    };
+    let (remote, encrypted_sha) = openpgp::park_with_readback(
         &store,
         openpgp::Park {
             object_key: &key,
@@ -239,6 +252,7 @@ pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> 
             format: &format,
         },
         &home,
+        readback,
         |sha, length| {
             let (name, value) = wire_intent(route, &archive, sha, length);
             receipt(&name, &value)?;
