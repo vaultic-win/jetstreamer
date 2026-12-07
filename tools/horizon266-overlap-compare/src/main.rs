@@ -852,6 +852,9 @@ fn main() -> Result<()> {
         [command, digest] if command == "monitor-retained231-99919374-repair-terminal" => {
             terminal::monitor_retained231_99919374_repair(digest)?
         }
+        [command, digest] if command == "monitor-direct231-99926737-terminal" => {
+            terminal::monitor_direct231_99926737(digest)?
+        }
         [command, digest] if command == "monitor-retained231-99926737-terminal" => {
             terminal::monitor_retained231_99926737(digest)?
         }

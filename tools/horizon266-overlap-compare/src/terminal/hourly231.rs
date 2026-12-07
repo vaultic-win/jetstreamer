@@ -260,6 +260,16 @@ pub(super) const RETAINED_99926737: Window = Window {
     capture_ms: 32_700_000,
 };
 
+pub(super) const DIRECT_99926737: Window = Window {
+    state: "/var/lib/jetstreamer/horizon231-99926737-direct-runtime-v1",
+    unit: "horizon-qualify-checkpoint-continuation-231-99926737-direct-v1.service",
+    node: "/var/lib/jetstreamer/horizon231-99926737-direct-static-v1/jetstreamer-node",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99926737-direct-v1",
+    guard: "horizon-231-99926737-direct-protective-v1.service",
+    timer: "horizon-231-99926737-direct-protective-v1.timer",
+    ..RETAINED_99926737
+};
+
 const RETAINED_99919374_REPAIR_TERMINAL: &str =
     "ba529c1e8601c121d296f83bf9b953d77c2b0b05b5037c6653ab093056840792";
 
@@ -309,6 +319,9 @@ fn bootstrap(window: &Window) -> (u64, &'static str) {
         unit if unit == ADJACENT_99873490.unit => {
             (ADJACENT_99865367.last, ADJACENT_99865367.terminal_hash)
         }
+        unit if unit == DIRECT_99926737.unit => {
+            (RETAINED_99919374_REPAIR.last, RETAINED_99919374_REPAIR.terminal_hash)
+        }
         unit if uses_99873490_bootstrap(unit) => {
             (ADJACENT_99873490.last, ADJACENT_99873490.terminal_hash)
         }
@@ -357,6 +370,9 @@ fn worker_sha(window: &Window) -> &'static str {
 
         unit if [RETAINED_99919374.unit, RETAINED_99919374_REPAIR.unit].contains(&unit) => {
             option_env!("JETSTREAMER_EPOCH231_99919374_WORKER_SHA256").unwrap_or("")
+        }
+        unit if unit == DIRECT_99926737.unit => {
+            "4af8eed9b0977a8b3d7fd723b121bdd8f6304f0235c54a117df6c9358728668c"
         }
         unit if unit == RETAINED_99926737.unit => {
             "613e7cbf968cbd58f2521c0587a4978e423405e5665de07aabeda3fbec91f280"
@@ -460,6 +476,8 @@ fn output(window: &Window, launch: &Value) -> Result<Value> {
                 || manifest.bootstrap.last_blockhash == ADJACENT_99857650.terminal_blockhash)
             && (window.unit != ADJACENT_99873490.unit
                 || manifest.bootstrap.last_blockhash == ADJACENT_99865367.terminal_blockhash)
+            && (window.unit != DIRECT_99926737.unit
+                || manifest.bootstrap.last_blockhash == RETAINED_99919374_REPAIR.terminal_blockhash)
             && (!uses_99873490_bootstrap(window.unit)
                 || manifest.bootstrap.last_blockhash == ADJACENT_99873490.terminal_blockhash)
             && manifest.terminal.slot == window.last

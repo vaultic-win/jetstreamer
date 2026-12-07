@@ -799,6 +799,22 @@ pub(super) const RETAINED_99926737_231: Focused = Focused {
     ..RETAINED_99888826_RETRY_231
 };
 
+pub(super) const DIRECT_99926737_231: Focused = Focused {
+    unit: "horizon-qualify-checkpoint-continuation-231-99926737-direct-v1.service",
+    guard: "horizon-231-99926737-direct-protective-v1",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99926737-direct-v1",
+    state: "/var/lib/jetstreamer/horizon231-99926737-direct-runtime-v1",
+    first: 99_919_375,
+    scratch_cap: 6 << 30,
+    receipt_disk: 128 << 20,
+    producer_memory: 192 << 30,
+    preflight_schema: "foundation-epoch231-direct-runtime-static-preflight-v1",
+    preflight_sha: "666af6df40b9bdfc189b5d935744b404fd1a34be04f46beb38454421017466dc",
+    profile_sha: "c91ead0e03209e51ac9dedfea44a4a866bfd6f8596d530a9ebfc4c780826a769",
+    ..RETAINED_99926737_231
+};
+pub(super) const DIRECT_99926737_231_FLAG: &str = "--direct231-99926737-quote";
+
 pub(super) const RETAINED_99919374_REPAIR_231: Focused = Focused {
     unit: "horizon-qualify-checkpoint-continuation-231-99919374-retained-repair-v1.service",
     guard: "horizon-231-99919374-retained-repair-protective-v1",
@@ -2474,6 +2490,7 @@ pub(super) const SCOPES: &[&Focused] = &[
     &RETAINED_99919374_231,
     &RETAINED_99919374_REPAIR_231,
     &RETAINED_99926737_231,
+    &DIRECT_99926737_231,
     &GAP_230,
     &HOURLY_230,
     &SECOND_HOURLY_230,
@@ -5076,7 +5093,7 @@ impl Focused {
     }
 
     fn is_adjacent_231(&self) -> bool {
-        [ADJACENT_99849803_231.unit, ADJACENT_RETRY_231.unit, ADJACENT_99857650_231.unit, ADJACENT_99865367_231.unit, ADJACENT_99873490_231.unit, ADJACENT_99881173_231.unit, RETAINED_99888826_231.unit, RETAINED_99888826_RETRY_231.unit, RETAINED_99896114_231.unit, RETAINED_99904088_231.unit, RETAINED_99911642_231.unit, RETAINED_99919374_231.unit, RETAINED_99919374_REPAIR_231.unit, RETAINED_99926737_231.unit]
+        [ADJACENT_99849803_231.unit, ADJACENT_RETRY_231.unit, ADJACENT_99857650_231.unit, ADJACENT_99865367_231.unit, ADJACENT_99873490_231.unit, ADJACENT_99881173_231.unit, RETAINED_99888826_231.unit, RETAINED_99888826_RETRY_231.unit, RETAINED_99896114_231.unit, RETAINED_99904088_231.unit, RETAINED_99911642_231.unit, RETAINED_99919374_231.unit, RETAINED_99919374_REPAIR_231.unit, RETAINED_99926737_231.unit, DIRECT_99926737_231.unit]
             .contains(&self.unit)
     }
 
@@ -6734,6 +6751,90 @@ impl Focused {
         Ok(())
     }
 
+    fn direct_231_preflight(
+        &self,
+        profile_ref: &Bound,
+        receipt: &Value,
+        profile: &Value,
+    ) -> Result<()> {
+        let layout_ref = binding(&receipt["layout"])?;
+        let layout = layout_ref.sealed()?;
+        let namespace_ref = binding(&receipt["namespace"])?;
+        let namespace = namespace_ref.sealed()?;
+        let observed = &namespace["observed"];
+        let guard = binding(&receipt["guard_validation"])?.sealed()?;
+        let previous = binding(&receipt["predecessor_verification"])?.sealed()?;
+        let terminal = binding(&layout["inputs"]["predecessor_terminal"])?.sealed()?;
+        let source = binding(&receipt["adjacent_source"])?.sealed()?;
+        let snapshot = binding(&layout["snapshot"])?;
+        let local = snapshot.path.symlink_metadata()?;
+        let stamp = &layout["snapshot_identity"];
+        let node = binding(&profile["node"])?;
+        node.artifact()?;
+        binding(&profile["worker"])?.artifact()?;
+        ensure!(
+            receipt["schema"] == self.preflight_schema
+                && receipt["profile"] == json!(profile_ref)
+                && receipt["epoch"] == self.epoch
+                && receipt["first_slot"] == self.first
+                && receipt["last_slot"] == self.last
+                && receipt["worker_execution"] == false
+                && receipt["production_admission"] == false
+                && receipt["publication_authorized"] == false
+                && profile["unit"] == self.unit
+                && profile["run_root"] == self.root
+                && profile["properties"]["MemoryMax"] == self.producer_memory.to_string()
+                && profile["properties"]["MemorySwapMax"] == "0"
+                && profile["properties"]["AllowedCPUs"] == self.cpus
+                && profile["guarded_whole_tree_cap_bytes"] == self.scratch_cap
+                && profile["receipt_disk_bytes"] == self.receipt_disk
+                && profile["adjacent_layout"] == json!(layout_ref)
+                && profile["namespace"] == json!(namespace_ref)
+                && profile["node_plan_inputs"] == layout["inputs"]
+                && profile["readonly_bindings"] == layout["indices"]
+                && observed["sealed_input_sha256"] == layout_ref.sha256
+                && observed["node_sha256"] == node.sha256
+                && observed["uid"] == 1000
+                && observed["scratch_no_swap_bytes"] == profile["scratch_tmpfs_bytes"]
+                && observed["predecessor_verification_readonly"] == true
+                && observed["terminal_readonly"] == true
+                && observed["worker_readonly"] == true
+                && observed["replay_started"] == false
+                && namespace["replay_admitted"] == false
+                && guard["validated"] == true
+                && guard["unit"] == self.unit
+                && guard["self_sha256"] == profile["guard"]["sha256"]
+                && guard["plan_sha256"] == profile["static_guard_plan"]["sha256"]
+                && guard["resource_samples_taken"] == 0
+                && guard["producer_signaled"] == false
+                && receipt["predecessor_verification"] == profile["predecessor_verification"]
+                && previous["full_poh_verified"] == true
+                && previous["verified"] == true
+                && previous["publication_authorized"] == false
+                && previous["producer_invocation"] == terminal["invocation_id"]
+                && previous["archive"] == terminal["private_output"]["archive"]
+                && terminal["guard_drained"] == true
+                && terminal["failure"].is_null()
+                && source["bootstrap_checkpoint"] == terminal["private_output"]["terminal_checkpoint"]
+                && source["first_slot"] == self.first
+                && source["last_slot"] == self.last
+                && source["positions"] == self.last - self.first + 1
+                && source["blocks"] == 6_700
+                && local.is_file()
+                && local.uid() == 0
+                && local.nlink() == 1
+                && local.mode() & 0o022 == 0
+                && snapshot.path.canonicalize()? == snapshot.path
+                && local.dev() == num(stamp, "device")?
+                && local.ino() == num(stamp, "inode")?
+                && local.len() == num(stamp, "length")?
+                && i128::from(local.ctime()) * 1_000_000_000 + i128::from(local.ctime_nsec())
+                    == i128::from(num(stamp, "ctime_ns")?),
+            "epoch 231 direct restart preflight differs from the sealed runtime or native namespace"
+        );
+        Ok(())
+    }
+
     pub(super) fn preflight(&self) -> Result<Bound> {
         let state = Path::new(self.state);
         let name = if self.unit == ADJACENT_128199943_296.unit {
@@ -6747,6 +6848,10 @@ impl Focused {
         let receipt = reference.sealed()?;
         let profile_ref = self.profile();
         let profile = profile_ref.sealed()?;
+        if self.unit == DIRECT_99926737_231.unit {
+            self.direct_231_preflight(&profile_ref, &receipt, &profile)?;
+            return Ok(reference);
+        }
         if self.is_checkpoint264() {
             self.checkpoint264_preflight(&receipt, &profile)?;
             return Ok(reference);
