@@ -16,16 +16,107 @@ struct RestorePlan {
     schema: String,
     mapping: Bound,
     custody: Bound,
-    prefix_drain: Bound,
+    prerequisite: PrefixPrerequisite,
     admission: Bound,
 }
 
-fn verified_prefix(plan: &RestorePlan) -> Result<Bound> {
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "state", rename_all = "kebab-case", deny_unknown_fields)]
+enum PrefixPrerequisite {
+    Verified { drain: Bound },
+    TimedOut { closure: Bound },
+}
+
+fn timed_out_prefix(plan: &RestorePlan, evidence: &Bound) -> Result<()> {
     ensure!(
-        plan.prefix_drain.path == Path::new(ROOT).join("verified-drain.json"),
+        evidence.path == Path::new(ROOT).join("timed-out.json"),
+        "foreign epoch 296 prefix timeout"
+    );
+    let closure = saved(evidence)?;
+    let launch: Bound = serde_json::from_value(closure["launch"].clone())?;
+    ensure!(
+        launch.path == Path::new(ROOT).join("launch.json"),
+        "foreign prefix stream launch"
+    );
+    let original = saved(&launch)?;
+    let scope: Bound = serde_json::from_value(original["plan"].clone())?;
+    let old_plan = saved(&scope)?;
+    let observed = Command::new("/usr/bin/systemctl")
+        .args([
+            "show",
+            "--property=ActiveState,ControlGroup,InvocationID,MainPID,Result",
+            super::UNIT,
+        ])
+        .output()?;
+    ensure!(
+        observed.status.success(),
+        "prefix PID 1 properties unavailable"
+    );
+    let body = String::from_utf8(observed.stdout)?;
+    let fields: std::collections::BTreeMap<_, _> = body
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        .collect();
+    let invocation = original["owner"]["InvocationID"]
+        .as_str()
+        .context("missing previous prefix invocation")?;
+    ensure!(
+        closure["schema"] == "foundation-epoch296-prefix-stream-timeout-v1"
+            && closure["unit"] == super::UNIT
+            && closure["invocation_id"] == invocation
+            && closure["pid1_timeout_cursor"]
+                .as_str()
+                .is_some_and(|cursor| !cursor.is_empty())
+            && closure["publication_authorized"] == false
+            && original["owner"]["Id"] == super::UNIT
+            && old_plan["custody"] == json!(plan.custody)
+            && fields.get("ActiveState") == Some(&"failed")
+            && fields.get("InvocationID") == Some(&invocation)
+            && fields.get("MainPID") == Some(&"0")
+            && fields.get("ControlGroup") == Some(&"")
+            && fields.get("Result") == Some(&"timeout")
+            && !Path::new(ROOT).join("result.json").try_exists()?
+            && !Path::new("/sys/fs/cgroup/system.slice")
+                .join(super::UNIT)
+                .try_exists()?,
+        "the original prefix verifier lacks an exact drained timeout"
+    );
+    Ok(())
+}
+
+fn verify_restored_prefix(input: File) -> Result<Value> {
+    let reader_path = Path::new(VERIFIER);
+    let reader = regular_identity(reader_path)?;
+    ensure!(
+        hash_and_etag(reader_path, reader, DEFAULT_PART_SIZE)?.sha256_hex == VERIFIER_SHA,
+        "retained prefix verifier image changed"
+    );
+    let request = saved(&anchored(REQUEST, REQUEST_SHA))?;
+    let output = Command::new(VERIFIER)
+        .arg(REQUEST)
+        .env("RAYON_NUM_THREADS", "8")
+        .env("RUST_MIN_STACK", "67108864")
+        .stdin(Stdio::from(input))
+        .stderr(Stdio::inherit())
+        .output()?;
+    ensure!(
+        output.status.success() && output.stdout.len() < 64 << 10,
+        "restored prefix PoH verifier failed or returned excessive evidence"
+    );
+    let report: Value = serde_json::from_slice(&output.stdout)?;
+    ensure!(
+        report_matches(&report, &request),
+        "restored prefix PoH scope differs"
+    );
+    Ok(report)
+}
+
+fn verified_prefix(plan: &RestorePlan, drain_ref: &Bound) -> Result<Bound> {
+    ensure!(
+        drain_ref.path == Path::new(ROOT).join("verified-drain.json"),
         "foreign epoch 296 prefix closeout"
     );
-    let drain = saved(&plan.prefix_drain)?;
+    let drain = saved(drain_ref)?;
     let proof: Bound = serde_json::from_value(drain["completion"].clone())?;
     let launch_ref: Bound = serde_json::from_value(drain["launch"].clone())?;
     ensure!(
@@ -72,6 +163,11 @@ fn validate_admission(plan: &RestorePlan, mount: &Path) -> Result<()> {
         "c1aa11bace3af8f63c6a4b6277fb446a800b707323e23ff118dbd9a86e0300cd",
     );
     let qualification = saved(&fixture)?;
+    let namespace_fixture = anchored(
+        "/var/lib/jetstreamer/horizon296-prefix-private-namespace-fixture-v4/fixture.json",
+        "0819d72cff284f8ad6aac284181f1a4ee7fc176a53b2e02b8b44a7032b1fe984",
+    );
+    let namespace_qualification = saved(&namespace_fixture)?;
     let support_disk = admission["supplemental_home_bytes"]
         .as_u64()
         .context("missing support disk envelope")?;
@@ -101,11 +197,9 @@ fn validate_admission(plan: &RestorePlan, mount: &Path) -> Result<()> {
     ensure!(
         admission["schema"] == "foundation-epoch296-prefix-restore-admission-v1"
             && admission["unit"] == UNIT
-            && admission["prefix_drain"] == json!(plan.prefix_drain)
+            && admission["prerequisite"] == json!(plan.prerequisite)
             && admission["custody"] == json!(plan.custody)
             && admission["mount"] == json!(mount)
-            && admission["mount_device"] == fs.dev()
-            && admission["mount_inode"] == fs.ino()
             && admission["mount_bytes"] == MOUNT_BYTES
             && admission["ram_bytes"] == RAM_BYTES
             && admission["home_bytes"] == HOME_BYTES
@@ -117,6 +211,11 @@ fn validate_admission(plan: &RestorePlan, mount: &Path) -> Result<()> {
             && admission["fixture"] == json!(fixture)
             && qualification["mount_drained"] == true
             && qualification["swap_max_bytes"] == 0
+            && admission["namespace_fixture"] == json!(namespace_fixture)
+            && namespace_qualification["holder_drained_after_consumer"] == true
+            && namespace_qualification["namespace_mounts_absent"] == true
+            && namespace_qualification["read_only_consumer"]["write_refused"] == true
+            && namespace_qualification["read_only_consumer"]["consumer_uid"] == 1000
             && roster["admission_issued"] == false
             && roster["publication_authorized"] == false
             && cap["fits"] == true
@@ -155,7 +254,13 @@ pub(super) async fn run(value: Value, spec: &Bound) -> Result<()> {
         plan.schema == "foundation-epoch296-prefix-restore-plan-v1",
         "foreign epoch 296 prefix restore plan"
     );
-    let verified = verified_prefix(&plan)?;
+    let prior_verification = match &plan.prerequisite {
+        PrefixPrerequisite::Verified { drain } => Some(verified_prefix(&plan, drain)?),
+        PrefixPrerequisite::TimedOut { closure } => {
+            timed_out_prefix(&plan, closure)?;
+            None
+        }
+    };
     let (key, custody) = key_and_custody(&Plan {
         schema: "foundation-epoch296-prefix-poh-plan-v1".into(),
         mapping: plan.mapping.clone(),
@@ -166,6 +271,26 @@ pub(super) async fn run(value: Value, spec: &Bound) -> Result<()> {
     let state = Path::new(STATE_ROOT);
     private(state)?;
     validate_admission(&plan, mount)?;
+    let mount_before = mount.symlink_metadata()?;
+    let mount_witness = state.join("mount.json");
+    let pid = std::process::id();
+    let host_mount = PathBuf::from(format!("/proc/{pid}/root")).join(mount.strip_prefix("/")?);
+    let host_stamp = host_mount.metadata()?;
+    ensure!(
+        (mount_before.dev(), mount_before.ino()) == (host_stamp.dev(), host_stamp.ino()),
+        "prefix restore mount identity is not visible through PID 1 scope"
+    );
+    persist_with_limit(
+        &mount_witness,
+        &json!({
+            "schema":"foundation-epoch296-prefix-restore-mount-v1",
+            "admission":plan.admission,"plan":spec,"producer_pid":pid,
+            "invocation_id":env::var("INVOCATION_ID")?,"mount":mount,"host_view":host_mount,
+            "device":mount_before.dev(),"inode":mount_before.ino(),"mount_bytes":MOUNT_BYTES,
+            "publication_authorized":false,
+        }),
+        1 << 20,
+    )?;
     let pending = tempfile::NamedTempFile::new_in(mount)?;
     let destination = mount.join("epoch-296-retained-prefix.jet");
     let clear = pending.reopen()?;
@@ -186,7 +311,6 @@ pub(super) async fn run(value: Value, spec: &Bound) -> Result<()> {
     let home = tempfile::tempdir_in(state)?;
     let gpg_path = home.path().join("gpg");
     fs::DirBuilder::new().mode(0o700).create(&gpg_path)?;
-    let mount_before = mount.symlink_metadata()?;
     openpgp::read_decrypted_with_retry(
         &client,
         RemoteReadSpec {
@@ -200,7 +324,7 @@ pub(super) async fn run(value: Value, spec: &Bound) -> Result<()> {
         RemoteRangeRetry {
             idle_timeout: Some(Duration::from_secs(40)),
             total_timeout: Some(Duration::from_secs(180)),
-            range_size_limit: Some(32 << 20),
+            range_size_limit: Some(16 << 20),
             timeout_subrange_size: Some(4 << 20),
             ..RemoteRangeRetry::default()
         },
@@ -224,7 +348,13 @@ pub(super) async fn run(value: Value, spec: &Bound) -> Result<()> {
             && hash_and_etag(pending.path(), incoming, DEFAULT_PART_SIZE)?.sha256_hex == CLEAR_SHA,
         "restored prefix local reread differs from the sealed plaintext"
     );
+    let restored_proof = if prior_verification.is_none() {
+        Some(verify_restored_prefix(pending.reopen()?)?)
+    } else {
+        None
+    };
     openpgp::authenticated_head(&client, &custody, &remote_key, WIRE_BYTES, wire, etag).await?;
+    drop(home);
     let mount_after = mount.symlink_metadata()?;
     ensure!(
         (mount_before.dev(), mount_before.ino()) == (mount_after.dev(), mount_after.ino())
@@ -251,9 +381,11 @@ pub(super) async fn run(value: Value, spec: &Bound) -> Result<()> {
         &json!({
             "schema":"foundation-epoch296-prefix-restore-completion-v1",
             "epoch":296,"plan":spec,"admission":plan.admission,"custody":plan.custody,
-            "prefix_drain":plan.prefix_drain,"prefix_verification":verified,
+            "prerequisite":plan.prerequisite,"prior_prefix_verification":prior_verification,
+            "restored_prefix_verification":restored_proof,"full_poh_verified":true,
             "invocation_id":env::var("INVOCATION_ID")?,
-            "archive":{"path":destination,"length":scope::BYTES,"sha256":CLEAR_SHA,
+            "archive":{"path":destination,"host_view":host_mount.join("epoch-296-retained-prefix.jet"),
+                       "length":scope::BYTES,"sha256":CLEAR_SHA,
                        "identity":Stamp::of(&metadata)},
             "mount":{"path":mount,"device":mount_after.dev(),"inode":mount_after.ino(),"bytes":MOUNT_BYTES},
             "ciphertext_staged":false,"plaintext_copies":1,
@@ -264,5 +396,8 @@ pub(super) async fn run(value: Value, spec: &Bound) -> Result<()> {
     )?;
     File::open(state)?.sync_all()?;
     println!("{}", evidence.display());
-    Ok(())
+    std::io::stdout().flush()?;
+    // PID 1 owns the private mount for the lifetime of this invocation.
+    // The assembly controller stops this holder after its read-only consumer drains.
+    std::future::pending::<Result<()>>().await
 }

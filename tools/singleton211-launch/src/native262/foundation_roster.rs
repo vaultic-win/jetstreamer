@@ -3038,6 +3038,13 @@ fn measure(
     };
     let active_prefix_296 = before.contains(holding296_prefix_poh::UNIT)
         .then(|| holding296_prefix_poh::active(n)).transpose()?;
+    let restore_prefix_296 = before.contains(holding296_prefix_poh::RESTORE_UNIT);
+    ensure!(
+        !restore_prefix_296 || active_prefix_296.is_none(),
+        "epoch 296 prefix verifier overlaps its persistent restore"
+    );
+    let active_prefix_restore_296 = restore_prefix_296
+        .then(|| holding296_prefix_poh::active_restore(n)).transpose()?;
     let extraction_271 = extraction271::active(n, before.contains(extraction271::UNIT))?;
     let auxiliary = [
         (extraction271::UNIT, extraction_271.as_ref().map(|(owner, _)| owner)),
@@ -3049,6 +3056,7 @@ fn measure(
         (CUSTODY_271_UNIT, active_holding_271.as_ref()),
         (holding_296_unit, active_holding_296.as_ref()),
         (holding296_prefix_poh::UNIT, active_prefix_296.as_ref()),
+        (holding296_prefix_poh::RESTORE_UNIT, active_prefix_restore_296.as_ref()),
         (holding288::UNIT, active_holding_288.as_ref()),
         (holding288::ACCOUNTS_UNIT, active_accounts_288.as_ref()),
         (holding288::stream::UNIT, active_stream_288.as_ref()),
@@ -4111,10 +4119,10 @@ fn measure(
         replay296::verify_cpu_group(restore266::ARCHIVE_CPUS, &cores)?;
         ensure!(exclusive.is_disjoint(&cores), "epoch {epoch} overlaps the epoch 266 archive restore");
     }
-    if active_prefix_296.is_some() {
+    if active_prefix_296.is_some() || active_prefix_restore_296.is_some() {
         let cores = units::parse_cpu_list(holding296_prefix_poh::EXCLUSIVE)?;
         replay296::verify_cpu_group(holding296_prefix_poh::CPUS, &cores)?;
-        ensure!(exclusive.is_disjoint(&cores), "epoch {epoch} overlaps the epoch 296 prefix verifier");
+        ensure!(exclusive.is_disjoint(&cores), "epoch {epoch} overlaps the epoch 296 prefix holder");
     }
     if active_bootstrap_296.is_some() {
         let cores = units::parse_cpu_list(bootstrap296::EXCLUSIVE)?;
@@ -4641,7 +4649,7 @@ fn measure(
     })?;
     let holding_296_disk = capacity::add(
         active_holding_296.as_ref().map_or(0, |_| holding_296_reserve),
-        active_prefix_296.as_ref().map_or(0, |_| holding296_prefix_poh::DISK),
+        active_prefix_296.as_ref().or(active_prefix_restore_296.as_ref()).map_or(0, |_| holding296_prefix_poh::DISK),
     )?;
     // Keep the complete phase reserve through the ciphertext-to-readback
     // turnover. The staging inode disappears before readback grows its own.
@@ -5176,6 +5184,9 @@ fn measure(
         "active_replay_262_registration":live_replays.get(&262).map(|replay| &replay.reference),
         "active_replay_296_registration":live_replays.get(&296).map(|replay| &replay.reference)});
     evidence["active_overlap_212_launch"] = json!(active_overlap_212.as_ref().map(|r| &r.launch));
+    if let Some(restore) = active_prefix_restore_296.as_ref() {
+        evidence["active_prefix_restore_296_launch"] = json!(&restore.launch);
+    }
     evidence["active_archive_restore_266_disk_bytes"] = json!(archive_restore_266_disk);
     if active_archive_restore_266.is_some() {
         evidence["active_archive_restore_266_remaining_disk_bytes"] = json!(archive_restore_266_remaining);

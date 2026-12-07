@@ -82,3 +82,109 @@ pub(super) fn active(n: &mut Native) -> Result<AuxiliaryOwner> {
         ticks,
     })
 }
+
+pub(super) const RESTORE_UNIT: &str = "foundation-296-retained-prefix-restore-v1.service";
+const RESTORE_ROOT: &str = "/var/lib/jetstreamer/horizon296-retained-prefix-restore-v1";
+const RESTORE_ACTION: &str = "holding-foundation-296-codec-prefix-restore";
+const RESTORE_MOUNT: &str = "/run/foundation-296-retained-prefix";
+const RESTORE_BYTES: u64 = 128 << 30;
+const RESTORE_MEMORY: u64 = 144 << 30;
+
+pub(super) fn active_restore(n: &mut Native) -> Result<AuxiliaryOwner> {
+    let root = Path::new(RESTORE_ROOT);
+    let path = root.join("launch.json");
+    trusted_parents(&path)?;
+    let launch = Bound::new(&path, hash(&path)?);
+    let record = launch.sealed()?;
+    let admission = binding(&record["admission"])?;
+    let fit = admission.sealed()?;
+    let plan = binding(&record["plan"])?;
+    let request = plan.sealed()?;
+    let image = binding(&fit["image"])?;
+    image.artifact()?;
+    let witness = binding(&record["mount_witness"])?;
+    let mount = witness.sealed()?;
+    let owner = n.show_fields(
+        RESTORE_UNIT,
+        &format!("{OWNER_FIELDS},LimitFSIZE,RuntimeMaxUSec"),
+    )?;
+    let iid = text(&owner, "InvocationID")?;
+    let memory = live::finite_owner(&owner, RESTORE_UNIT, iid, RESTORE_MEMORY)?;
+    let pid = text(&owner, "MainPID")?.parse()?;
+    let ticks = process_ticks(pid)?;
+    let process = PathBuf::from(format!("/proc/{pid}"));
+    let host_mount = process.join("root").join(&RESTORE_MOUNT[1..]);
+    let observed_mount = fs::metadata(&host_mount)?;
+    let expected = [
+        image
+            .path
+            .to_str()
+            .context("retained prefix restore executable")?,
+        RESTORE_ACTION,
+        plan.path.to_str().context("retained prefix restore plan")?,
+        "--spec-sha256",
+        &plan.sha256,
+        "--self-sha256",
+        &image.sha256,
+    ]
+    .join("\0")
+        + "\0";
+    ensure!(
+        admission.path == root.join("admission.json")
+            && plan.path == root.join("restore.json")
+            && witness.path == root.join("mount.json")
+            && fit["schema"] == "foundation-epoch296-prefix-restore-admission-v1"
+            && request["schema"] == "foundation-epoch296-prefix-restore-plan-v1"
+            && request["admission"] == json!(admission)
+            && request["prerequisite"] == fit["prerequisite"]
+            && request["custody"] == fit["custody"]
+            && fit["custody"]["sha256"]
+                == "5f73481e53ee0dd416d2ea6b3162da2879dbffc824d8f3a92f43dd9f6a18c745"
+            && fit["unit"] == RESTORE_UNIT
+            && fit["publication_authorized"] == false
+            && fit["home_bytes"] == DISK
+            && fit["ram_bytes"] == RESTORE_MEMORY
+            && fit["mount_bytes"] == RESTORE_BYTES
+            && fit["mount"] == RESTORE_MOUNT
+            && fit["cpus"] == CPUS
+            && owner["AllowedCPUs"] == CPUS
+            && owner["LimitFSIZE"] == RESTORE_BYTES.to_string()
+            && owner["RuntimeMaxUSec"] == "8h"
+            && record["process_start_ticks"] == ticks
+            && [
+                "Id",
+                "InvocationID",
+                "MainPID",
+                "ControlGroup",
+                "MemoryMax",
+                "MemorySwapMax"
+            ]
+            .into_iter()
+            .all(|key| owner[key] == record["owner"][key])
+            && fs::read_link(process.join("exe"))? == image.path
+            && metadata_identity(&fs::metadata(process.join("exe"))?) == identity(&image.path)?
+            && fs::read(process.join("cmdline"))? == expected.as_bytes()
+            && mount["schema"] == "foundation-epoch296-prefix-restore-mount-v1"
+            && mount["admission"] == json!(admission)
+            && mount["plan"] == json!(plan)
+            && mount["producer_pid"] == pid
+            && mount["invocation_id"] == iid
+            && mount["mount"] == RESTORE_MOUNT
+            && mount["host_view"] == json!(host_mount)
+            && mount["device"] == observed_mount.dev()
+            && mount["inode"] == observed_mount.ino()
+            && mount["mount_bytes"] == RESTORE_BYTES
+            && mount["publication_authorized"] == false
+            && observed_mount.is_dir()
+            && observed_mount.uid() == 0
+            && observed_mount.mode() & 0o777 == 0o700
+            && process_ticks(pid)? == ticks,
+        "epoch 296 restore changed its exact private mount, process or resource scope"
+    );
+    Ok(AuxiliaryOwner {
+        launch,
+        owner,
+        memory,
+        ticks,
+    })
+}
