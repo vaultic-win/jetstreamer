@@ -780,6 +780,50 @@ const AFTER_128258593: ConsumedBootstrap = ConsumedBootstrap {
     stopped: &[],
 };
 
+const AFTER_128273877: ConsumedBootstrap = ConsumedBootstrap {
+    epoch: 296,
+    bucket: "mainnet-beta-ledger-us-ny5",
+    prefix: "127870084/hourly",
+    custody_sha: Some("981f76ffed201b07b3053fb9001837222ca4d8cf68b1670c04cd07285a05bd1e"),
+    slot: 128_273_877,
+    terminal_slot: 128_287_189,
+    state: "/var/lib/jetstreamer/horizon296-128273877-bootstrap-retirement-v1",
+    window: "/var/lib/jetstreamer/horizon296-128287189-direct-split-v1",
+    cache: "/home/ubuntu/.jetstreamer-private/epoch296-128273877-single-copy-bootstrap-intake-v1",
+    reader_scope: "/home/ubuntu/.jetstreamer-private/epoch296-128273877-single-copy-bootstrap-intake-v1",
+    apply_unit: Some("qa-foundation-296-128273877-retirement-apply-v1.service"),
+    name: "snapshot-128273877-EWwAusAqnZ4fMpjVyQJTJmD8eNitJEwH6uxXSgCjchBm.tar.zst",
+    size: 21_506_700_255,
+    generation: 1_649_156_940_861_569,
+    sha: "e10811926306d38ad7ebdb74ed8c6ec5af1d606e7a178d553b0125d2b794a199",
+    crc32c: "VM9X6g==",
+    md5: "5gF/At9XjYXKEXaIzCcgMQ==",
+    etag: "CIGhjq3k/PYCEAE=",
+    restore_proof: "/home/ubuntu/.jetstreamer-private/epoch296-128273877-single-copy-bootstrap-intake-v1/gcs-restore.json",
+    restore_sha: "0df1fc4ebf6b519b57ada005c3ef3b0d111fce36a819b3fb147a11bc861f224f",
+    profile_name: "profile.json",
+    profile_sha: "7b5430df09c7b449b5dba1c67f9d9d4acf8ab17908d36eff0a0ce0b92da1dec2",
+    terminal_sha: "484d7a3008297aebca4f5a58da41bc1d65d1a3bcdb8264fd568f7017cb035dba",
+    poh_sha: "f3f754814749c2d48a4ad4a032f64157c9ddd144fe968b4846f2a01a8e18e96e",
+    archive_sha: "0555fcdc0cf470e17a916d572d2c5b458db0c80fd07a3bcd52aad3ffb0f857c2",
+    producer: (
+        "horizon-qualify-296-direct-128287189-split-v1.service",
+        "ee0a79c7088b490397be1b2f6262cc57",
+    ),
+    guard: "horizon-296-direct-128287189-split-protective-v1.service",
+    timer: "horizon-296-direct-128287189-split-protective-v1.timer",
+    watcher: (
+        "epoch296-direct-128287189-split-terminal-v1.service",
+        "ace939ce89ac45dd82ccbc524187d4be",
+    ),
+    verifier: (
+        "qa-foundation-296-128287189-direct-private-verification-v1.service",
+        "64e854b401a04590af90a1c607b927f3",
+    ),
+    blocks: 13_000,
+    stopped: &[],
+};
+
 const AFTER_99579782: ConsumedBootstrap = ConsumedBootstrap {
     epoch: 230,
     bucket: "mainnet-beta-ledger-europe-fr2",
@@ -943,6 +987,9 @@ pub(super) fn for_command(command: &str) -> Option<&'static ConsumedBootstrap> {
         }
         "--check-bootstrap-296-128258593" | "--retire-bootstrap-296-128258593" => {
             Some(&AFTER_128258593)
+        }
+        "--check-bootstrap-296-128273877" | "--retire-bootstrap-296-128273877" => {
+            Some(&AFTER_128273877)
         }
         _ => None,
     }
@@ -1127,6 +1174,7 @@ pub(super) fn run(
     );
     let window = Path::new(scope.window);
     let cursor_recovered = scope.slot == AFTER_128258593.slot;
+    let direct_split = cursor_recovered || scope.slot == AFTER_128273877.slot;
     let terminal_path = window.join(if cursor_recovered {
         "terminal-cursor-recovery.json"
     } else {
@@ -1149,7 +1197,7 @@ pub(super) fn run(
             .as_str()
             .context("missing verified archive path")?,
     );
-    let terminal_matches = if scope.epoch == 230 || cursor_recovered
+    let terminal_matches = if scope.epoch == 230 || direct_split
         || [
             AFTER_128186873.slot,
             AFTER_128193392.slot,
@@ -1161,8 +1209,8 @@ pub(super) fn run(
         ]
         .contains(&scope.slot)
     {
-        let proof_schema = if cursor_recovered {
-            "foundation-epoch296-128273877-direct-private-poh-completion-v1".to_owned()
+        let proof_schema = if direct_split {
+            format!("foundation-epoch296-{}-direct-private-poh-completion-v1", scope.terminal_slot)
         } else {
             format!(
                 "foundation-epoch{}-{}-adjacent-private-verification-completion-v1",
@@ -1202,8 +1250,8 @@ pub(super) fn run(
     };
     let terminal_schema = if scope.epoch == 230 {
         "foundation-epoch230-hourly-terminal-v1".to_owned()
-    } else if cursor_recovered {
-        "foundation-epoch296-128273877-direct-split-terminal-v1".to_owned()
+    } else if direct_split {
+        format!("foundation-epoch296-{}-direct-split-terminal-v1", scope.terminal_slot)
     } else {
         format!("foundation-epoch296-{}-adjacent-terminal-v1", scope.terminal_slot)
     };
@@ -1325,6 +1373,7 @@ mod tests {
             (128_221_989, 128_229_757, 7_600),
             (128_229_757, 128_237_150, 7_200),
             (128_258_593, 128_273_877, 14_900),
+            (128_273_877, 128_287_189, 13_000),
         ] {
             for verb in ["check", "retire"] {
                 let scope = for_command(&format!("--{verb}-bootstrap-296-{slot}")).unwrap();
