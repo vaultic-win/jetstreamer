@@ -78,6 +78,12 @@ const EPOCH296_128287189_RECEIPTS: &str =
 const EPOCH296_128287189_FIXTURE_RECEIPTS: &str =
     "/var/lib/jetstreamer/horizon296-128287189-direct-split-fixture-v1/guard-receipts";
 #[cfg(feature = "epoch227-split-periodic-guard")]
+const EPOCH296_128301969_RECEIPTS: &str =
+    "/var/lib/jetstreamer/horizon296-128301969-direct-split-v1/guard-receipts";
+#[cfg(feature = "epoch227-split-periodic-guard")]
+const EPOCH296_128301969_FIXTURE_RECEIPTS: &str =
+    "/var/lib/jetstreamer/horizon296-128301969-direct-split-fixture-v1/guard-receipts";
+#[cfg(feature = "epoch227-split-periodic-guard")]
 const EPOCH230_ADJACENT_HOME_BYTES: u64 = 8 << 30;
 #[cfg(feature = "epoch227-split-periodic-guard")]
 const EPOCH230_ADJACENT_RECEIPTS: &str =
@@ -279,6 +285,14 @@ impl Scope {
             super::EPOCH296_128287189_SPLIT_FIXTURE_UNIT => Some((
                 EPOCH296_128287189_FIXTURE_RECEIPTS,
                 EPOCH296_128287189_FIXTURE_RECEIPTS,
+            )),
+            super::EPOCH296_128301969_SPLIT_UNIT => Some((
+                EPOCH296_128301969_RECEIPTS,
+                EPOCH296_128301969_RECEIPTS,
+            )),
+            super::EPOCH296_128301969_SPLIT_FIXTURE_UNIT => Some((
+                EPOCH296_128301969_FIXTURE_RECEIPTS,
+                EPOCH296_128301969_FIXTURE_RECEIPTS,
             )),
             super::EPOCH296_128273877_SPLIT_UNIT => Some((
                 EPOCH296_128273877_RECEIPTS,
@@ -1350,6 +1364,14 @@ mod tests {
             (
                 super::super::EPOCH296_128287189_SPLIT_FIXTURE_UNIT,
                 "qualification-296-direct-128287189-split-fixture-v1",
+            ),
+            (
+                super::super::EPOCH296_128301969_SPLIT_UNIT,
+                "qualification-296-direct-128301969-split-v1",
+            ),
+            (
+                super::super::EPOCH296_128301969_SPLIT_FIXTURE_UNIT,
+                "qualification-296-direct-128301969-split-fixture-v1",
             ),
         ] {
             check_natural_split_budget(
