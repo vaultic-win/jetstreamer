@@ -67,12 +67,21 @@ launch step. Let a verified prerequisite receipt trigger the dependent step. Fit
 against the live roster under the existing operation lock and require the usual guard and
 first-progress checks.
 
-Use the controller's receipt events or the host's existing service manager. Reuse completion
-receipts when the controller restarts so a second trigger cannot launch a duplicate. If the
-next step needs a fresh accepted roster, retry when that roster commits on the existing cadence.
-Record the specific pending prerequisite or failed check in the plan and the dashboard. A
-closed interval with an eligible successor does not need a user message or a separate
-observation timer.
+Wire the existing controller or service manager to each transition while the predecessor
+runs. For example, a clean replay with a verified terminal and drained guard triggers PoH
+verification. Its successful completion receipt triggers the next qualified intake, replay,
+or delivery step. If intake is needed, chain verified custody to inspection and inspection
+to the prepared replay admission. Exercise the success, failed-receipt, and duplicate-trigger
+paths before arming a new handoff.
+
+Key each transition by the predecessor invocation, accepted receipt identity, and successor
+scope. Reconcile a recorded launch with the service manager under the operation lock before
+retrying. Check receipts on controller restart so a missed event is recovered and a duplicate
+event cannot launch a second worker. Check live fit immediately after the prerequisite passes.
+When fit needs a new roster, retry as that roster commits. Record the specific pending
+prerequisite or failed check in the plan and dashboard, including any transition that still
+requires preparation. A closed interval with an eligible successor does not need a user
+message or a separate observation timer.
 
 When executing lanes are below target, the main agent owns the path to the next actual replay:
 
