@@ -1609,15 +1609,27 @@ pub(super) fn retained_115107409_retry_archive(n: &mut Native) -> Result<Bound> 
     trusted_parents(&path)?;
     let custody = Bound::new(&path, hash(&path).context("epoch 266 restored archive custody is pending")?);
     let handoff = custody.sealed()?;
-    let original_receipt = binding(&handoff["restore_completion"])?;
+    let restore_state =
+        Path::new("/var/lib/jetstreamer/horizon266-115063169-archive-restore-subrange-v4");
+    let restore_unit = super::restore266::ARCHIVE_SUBRANGE_UNIT;
+    let completion = binding(&handoff["restore_completion"])?;
     ensure!(
-        original_receipt.path == Path::new("/var/lib/jetstreamer/horizon266-115063169-archive-restore-tools-v1/restore-run-v2/completion.json"),
-        "foreign epoch 266 restore completion"
+        completion.path == restore_state.join("completion.json"),
+        "foreign epoch 266 subrange restore completion"
     );
-    let restored = original_receipt.sealed()?;
+    let restored = completion.sealed()?;
+    let launch_ref = binding(&restored["launch"])?;
+    ensure!(
+        launch_ref.path == restore_state.join("launch.json"),
+        "foreign epoch 266 subrange restore launch"
+    );
+    let launch = launch_ref.sealed()?;
     let native = binding(&restored["native_restore"])?.sealed()?;
     let staged = Path::new(text(&native, "staged_output")?);
     let filename = "epoch-266-slots-114988961-115063169.jet";
+    let staging_root = Path::new(
+        "/var/lib/jetstreamer/horizon-foundation-closed-private-holding-v1/restores/archive266-115063169-subrange-v4",
+    );
     let archive = state.join("restored-lineage").join(filename);
     let protected_path = state.join("input").join(filename);
     let metadata = archive.symlink_metadata()?;
@@ -1629,8 +1641,18 @@ pub(super) fn retained_115107409_retry_archive(n: &mut Native) -> Result<Bound> 
             && handoff["same_inode"] == true
             && handoff["publication_authorized"] == false
             && restored["publication_authorized"] == false
+            && restored["pid1_success_cursor"].as_str().is_some_and(|value| !value.is_empty())
+            && launch["unit"] == restore_unit
+            && launch["owner"]["Id"] == restore_unit
+            && launch["publication_authorized"] == false
             && native["schema"] == "foundation-epoch266-115063169-encrypted-restore-completion-v1"
+            && native["launch"] == json!(launch_ref)
+            && native["invocation_id"] == launch["owner"]["InvocationID"]
             && native["remote_identity_and_plaintext_verified"] == true
+            && native["staging_only"] == true
+            && native["remote_mutations"] == false
+            && native["publication_authorized"] == false
+            && staged == staging_root.join(filename)
             && native["plaintext_sha256"] == "9c364c4b8b87cca079b0ba2423d6d03b599631a57a54c461b693f62a29f429ff"
             && native["plaintext_bytes"] == 34_576_650_598_u64
             && metadata.is_file()
@@ -1642,6 +1664,11 @@ pub(super) fn retained_115107409_retry_archive(n: &mut Native) -> Result<Bound> 
             && restored["identity"]["inode"] == metadata.ino()
             && !staged.try_exists()?,
         "epoch 266 restored archive projection does not preserve the native custody inode"
+    );
+    require_overlap_idle(n, restore_unit)?;
+    ensure!(
+        !Path::new("/sys/fs/cgroup/system.slice").join(restore_unit).exists(),
+        "epoch 266 subrange restore cgroup has not drained"
     );
     Ok(custody)
 }
