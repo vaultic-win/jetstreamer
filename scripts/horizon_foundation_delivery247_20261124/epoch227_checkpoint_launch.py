@@ -66,8 +66,10 @@ CHECKPOINT_98193743 = 98_193_743
 CHECKPOINT_98201772 = 98_201_772
 CHECKPOINT_98209556 = 98_209_556
 CHECKPOINT_98217355 = 98_217_355
+CHECKPOINT_98225281 = 98_225_281
 CHECKPOINT_98163407_PROFILE_SHA256 = 'cab896b68ebb059a2e103c13211fbd4718dd58bb31768d6f40ec171e418080c3'
 VERIFIED_PREDECESSORS = {
+    CHECKPOINT_98225281: (CHECKPOINT_98217355, None, 7_799, 7_100),
     CHECKPOINT_98217355: (CHECKPOINT_98209556, None, 53_653, 49_600),
     CHECKPOINT_98209556: (CHECKPOINT_98201772, 'c59c03137ec6860593a0d5f995e394c54554479203b4cf4d5678d6bd348e569b', 45_869, 42_400),
     CHECKPOINT_98201772: (CHECKPOINT_98193743, None, 37_840, 34_800),
@@ -246,6 +248,17 @@ def select_98217355():
     HELPER_SHA256 = '9b417aa1e27cad15ee644fe5f5de171db350a0afe5f7a3af358f6c472492ecbb'
 
 
+def select_98225281():
+    global ACCOUNTS, ARTIFACT, BLOCKHASH, DURATION, HELPER_SHA256, HOME
+    select_successor(CHECKPOINT_98225281)
+    DURATION = 4 * 3600
+    HOME = (5 << 30) + (80 << 20)
+    ACCOUNTS = '2HCeDH3SU3imgarsF5A8KgrzKrHfVhWdM2cyWZmPnpBU'
+    BLOCKHASH = '88zJQRufYCP1NV2hDmKRqT63SqDobR9GTNuqhz4dKZw3'
+    ARTIFACT = ROOT / f'output/epoch-227-slots-{CHECKPOINT_98217355 + 1}-{END}.jet'
+    HELPER_SHA256 = 'a9d788444924e339e8abcbd0122ae3784de5dbca40f409cddc2648407521bdbf'
+
+
 def helpers():
     directory = BASE / f'horizon227-checkpoint-{END}-fixture-tools-v1' if END in (NEXT, FOLLOWING, EXTENSION, CHECKPOINT_98133478, CHECKPOINT_98140845, CHECKPOINT_98148166, *VERIFIED_PREDECESSORS) else ASSETS
     path = directory / 'fixture_support.py'
@@ -409,6 +422,17 @@ def prepare_checkpoint_predecessor():
     assert scope['predecessor_manifest'] == immutable(
         BASE / f'horizon227-checkpoint-{END}-runtime-inputs-v1/predecessor-segment.json')
     assert scope['predecessor_manifest']['sha256'] == proof['manifest']['sha256']
+    if END == CHECKPOINT_98225281:
+        window = check_ref(scope['source'])
+        assert scope['source']['sha256'] == '7f3a8de4e0c2b0c4779f2fb13ee00ceff7e3a41897f6643b56c3cdd580cc74c3'
+        drain = check_ref(window['predecessor_poh'])
+        assert drain['completion'] == verification and drain['pid1_success_cursor']
+        assert window['predecessor_terminal'] == proof['terminal']
+        assert window['predecessor_manifest'] == scope['predecessor_manifest']
+        assert check_ref(scope['predecessor_manifest'])['terminal'] == window['sealed_bootstrap_checkpoint']
+        custody = check_ref(window['custody'])
+        assert custody['copy_drained'] and custody['whole_file_sha256_verified_by_restore']
+        assert custody['input'] == scope['bootstrap']
     if END == CHECKPOINT_98217355:
         window = check_ref(scope['source'])
         assert scope['source']['sha256'] == '7e68b7a83c3613940faeefdfd9b491c5272980e36e87f0067f0bc4f7c70153b6'
@@ -516,7 +540,10 @@ def prepare_next():
 
 
 def settings(profile):
-    producer_cpus = '48-55' if END in (CHECKPOINT_98170549, CHECKPOINT_98178132, CHECKPOINT_98186081, CHECKPOINT_98193743, CHECKPOINT_98201772, CHECKPOINT_98209556, CHECKPOINT_98217355) else '24-31'
+    if END == CHECKPOINT_98225281:
+        producer_cpus = '40-47'
+    else:
+        producer_cpus = '48-55' if END in (CHECKPOINT_98170549, CHECKPOINT_98178132, CHECKPOINT_98186081, CHECKPOINT_98193743, CHECKPOINT_98201772, CHECKPOINT_98209556, CHECKPOINT_98217355) else '24-31'
     properties = [
         'Type=exec', 'User=1000', 'Group=1000', 'UMask=0077', 'Restart=no', 'KillMode=control-group',
         f'AllowedCPUs={producer_cpus}', f'CPUAffinity={producer_cpus}', 'CPUQuota=800%', 'TasksMax=512',
@@ -543,7 +570,7 @@ def settings(profile):
         'SOLANA_RAYON_THREADS': '8', 'RAYON_NUM_THREADS': '8', 'JETSTREAMER_HISTORICAL_POH_THREADS': '8',
         'TOKIO_WORKER_THREADS': '8', 'JETSTREAMER_REPLAY_THREADS': '8', 'MALLOC_ARENA_MAX': '2',
     }
-    if END in (CHECKPOINT_98148166, CHECKPOINT_98155903, CHECKPOINT_98163407, CHECKPOINT_98217355):
+    if END in (CHECKPOINT_98148166, CHECKPOINT_98155903, CHECKPOINT_98163407, CHECKPOINT_98217355, CHECKPOINT_98225281):
         manifest = Path(profile['predecessor_manifest']['path'])
         assert manifest == BASE / f'horizon227-checkpoint-{END}-runtime-inputs-v1/predecessor-segment.json'
         assert immutable(manifest) == profile['predecessor_manifest']
@@ -655,6 +682,7 @@ def record_first_progress(child, launch_ref, invocation, initial_guard):
                 CHECKPOINT_98201772: CHECKPOINT_98155903 + 1,
                 CHECKPOINT_98209556: CHECKPOINT_98155903 + 1,
                 CHECKPOINT_98217355: CHECKPOINT_98209556 + 1,
+                CHECKPOINT_98225281: CHECKPOINT_98217355 + 1,
             }.get(END, 98_063_465)
             if not start <= slot <= END:
                 continue
@@ -772,7 +800,9 @@ def launch(native):
 if __name__ == '__main__':
     assert os.geteuid() == 0 and __debug__
     os.umask(0o077)
-    if sys.argv[1:2] in (['--prepare-98217355'], ['--launch-98217355']):
+    if sys.argv[1:2] in (['--prepare-98225281'], ['--launch-98225281']):
+        select_98225281()
+    elif sys.argv[1:2] in (['--prepare-98217355'], ['--launch-98217355']):
         select_98217355()
     elif sys.argv[1:2] in (['--prepare-98209556'], ['--launch-98209556']):
         select_98209556()

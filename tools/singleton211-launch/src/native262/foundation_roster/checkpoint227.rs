@@ -324,6 +324,23 @@ pub const CHECKPOINT_98217355: Scope = Scope {
     blockhash: "94ZrM3DhWKJxH7wKcEKFLbNLmWi6sJbrtRuscD1DY24F",
 };
 
+pub const CHECKPOINT_98225281: Scope = Scope {
+    unit: "horizon-qualify-227-v1625-checkpoint-98225281-v1.service",
+    run_root: "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-98225281-v1",
+    state: "/var/lib/jetstreamer/horizon227-checkpoint-98225281-production-v1",
+    launch_schema: "foundation-epoch227-checkpoint-98225281-launch-v1",
+    roster_schema: "foundation-epoch227-checkpoint-98225281-roster-v1",
+    quote_flag: "--checkpoint227-98225281-quote",
+    guard: "horizon-227-checkpoint-98225281-protective-v1",
+    guard_service: "horizon-227-checkpoint-98225281-protective-v1.service",
+    guard_timer: "horizon-227-checkpoint-98225281-protective-v1.timer",
+    guard_binary: "/var/lib/jetstreamer/horizon227-checkpoint-98225281-guard-build-v3/output/guard",
+    controller: "qa-227-checkpoint-98225281-controller-v1.service",
+    last: 98_225_281,
+    accounts_hash: "2HCeDH3SU3imgarsF5A8KgrzKrHfVhWdM2cyWZmPnpBU",
+    blockhash: "88zJQRufYCP1NV2hDmKRqT63SqDobR9GTNuqhz4dKZw3",
+};
+
 impl Scope {
     fn home_bytes(&self) -> u64 {
         if [CHECKPOINT_98148166.unit, CHECKPOINT_98155903.unit, CHECKPOINT_98163407.unit].contains(&self.unit) {
@@ -336,7 +353,7 @@ impl Scope {
             (24 << 30) + (80 << 20)
         } else if self.unit == FOLLOWING.unit {
             (20 << 30) + (80 << 20)
-        } else if self.unit == CHECKPOINT_98217355.unit {
+        } else if [CHECKPOINT_98217355.unit, CHECKPOINT_98225281.unit].contains(&self.unit) {
             (5 << 30) + (80 << 20)
         } else if self.unit == CHECKPOINT_98209556.unit {
             (18 << 30) + (80 << 20)
@@ -352,7 +369,9 @@ impl Scope {
     }
 
     fn producer_cpus(&self) -> &'static str {
-        if [CHECKPOINT_98170549.unit, CHECKPOINT_98178132.unit, CHECKPOINT_98186081.unit, CHECKPOINT_98193743.unit, CHECKPOINT_98201772.unit, CHECKPOINT_98209556.unit, CHECKPOINT_98217355.unit].contains(&self.unit) {
+        if self.unit == CHECKPOINT_98225281.unit {
+            "40-47"
+        } else if [CHECKPOINT_98170549.unit, CHECKPOINT_98178132.unit, CHECKPOINT_98186081.unit, CHECKPOINT_98193743.unit, CHECKPOINT_98201772.unit, CHECKPOINT_98209556.unit, CHECKPOINT_98217355.unit].contains(&self.unit) {
             "48-55"
         } else {
             PRODUCER_CPUS
@@ -360,7 +379,9 @@ impl Scope {
     }
 
     pub(super) fn cpu_group(&self) -> (&'static str, &'static str) {
-        if self.producer_cpus() == "48-55" {
+        if self.unit == CHECKPOINT_98225281.unit {
+            ("8,10,40-47", "8,10,40-47,72,74,104-111")
+        } else if self.producer_cpus() == "48-55" {
             ("8,10,48-55", "8,10,48-55,72,74,112-119")
         } else {
             (CPUS, EXCLUSIVE)
@@ -368,7 +389,10 @@ impl Scope {
     }
 
     pub fn checkpoint_start(&self) -> (u64, u64, u64) {
-        if self.unit == CHECKPOINT_98217355.unit {
+        if self.unit == CHECKPOINT_98225281.unit {
+            let bootstrap = CHECKPOINT_98217355.last;
+            (bootstrap, bootstrap + 1, bootstrap + 1)
+        } else if self.unit == CHECKPOINT_98217355.unit {
             let bootstrap = CHECKPOINT_98209556.last;
             (bootstrap, bootstrap + 1, bootstrap + 1)
         } else if [CHECKPOINT_98163407.unit, CHECKPOINT_98170549.unit, CHECKPOINT_98178132.unit, CHECKPOINT_98186081.unit, CHECKPOINT_98193743.unit, CHECKPOINT_98201772.unit, CHECKPOINT_98209556.unit].contains(&self.unit) {
@@ -386,7 +410,7 @@ impl Scope {
     }
 
     fn output_name(&self) -> String {
-        if self.unit == CHECKPOINT_98217355.unit {
+        if [CHECKPOINT_98217355.unit, CHECKPOINT_98225281.unit].contains(&self.unit) {
             format!("epoch-227-slots-{}-{}.jet", self.checkpoint_start().2, self.last)
         } else {
             format!("epoch-227-through-{}.jet", self.last)
@@ -397,7 +421,7 @@ impl Scope {
 pub const ROUTES: &[&Scope] = &[
     &PREDECESSOR, &SUCCESSOR, &REPAIR, &NEXT, &FOLLOWING, &EXTENSION, &CHECKPOINT_98133478,
     &CHECKPOINT_98140845, &CHECKPOINT_98148166, &CHECKPOINT_98155903, &CHECKPOINT_98163407,
-    &CHECKPOINT_98170549, &CHECKPOINT_98178132, &CHECKPOINT_98186081, &CHECKPOINT_98193743, &CHECKPOINT_98201772, &CHECKPOINT_98209556, &CHECKPOINT_98217355,
+    &CHECKPOINT_98170549, &CHECKPOINT_98178132, &CHECKPOINT_98186081, &CHECKPOINT_98193743, &CHECKPOINT_98201772, &CHECKPOINT_98209556, &CHECKPOINT_98217355, &CHECKPOINT_98225281,
 ];
 pub const FIRST: u64 = 98_063_465;
 pub(super) const QUOTE: &str = "epoch227_checkpoint_quote";
@@ -692,6 +716,12 @@ fn disjoint_predecessor(successor: &Scope) -> Result<(&'static Scope, &'static s
             "fe0bf9365d82f1414792297bc04a27a0a809ab678fb4770c1cdb48d174164585",
             49_600,
         )),
+        98_225_281 => Ok((
+            &CHECKPOINT_98217355,
+            "qa-foundation-227-98217355-private-verification-v1.service",
+            "fedbc35520dee1dfb26d590dabc006da2b7213eb31ab21a94f8ec414735ec662",
+            7_100,
+        )),
         _ => anyhow::bail!("unsupported epoch 227 checkpoint predecessor"),
     }
 }
@@ -869,7 +899,10 @@ fn verify_retained_overlap(checkpoint: &Scope, window: &Value, poh: &Bound, veri
 }
 
 fn read_later_profile(route: &Scope, reference: &Bound) -> Result<(Value, Bound)> {
-    let profile_sha = if route.unit == CHECKPOINT_98217355.unit {
+    let profile_sha = if route.unit == CHECKPOINT_98225281.unit {
+        option_env!("JETSTREAMER_EPOCH227_98225281_PROFILE_SHA256")
+            .context("compile the roster with the sealed epoch 227 98225281 profile")?
+    } else if route.unit == CHECKPOINT_98217355.unit {
         option_env!("JETSTREAMER_EPOCH227_98217355_PROFILE_SHA256")
             .context("compile the roster with the sealed epoch 227 98217355 profile")?
     } else if route.unit == CHECKPOINT_98209556.unit {
@@ -956,6 +989,7 @@ fn read_later_profile(route: &Scope, reference: &Bound) -> Result<(Value, Bound)
         CHECKPOINT_98201772.unit,
         CHECKPOINT_98209556.unit,
         CHECKPOINT_98217355.unit,
+        CHECKPOINT_98225281.unit,
     ].contains(&route.unit) {
         let (bootstrap, first_replay, first_archive) = route.checkpoint_start();
         ensure!(
@@ -972,7 +1006,34 @@ fn read_later_profile(route: &Scope, reference: &Bound) -> Result<(Value, Bound)
         if route.unit != CHECKPOINT_98148166.unit {
             let proof = binding(&profile["predecessor_verification"])?;
             let verified = check_disjoint_predecessor(route, &proof, &launch)?;
-            if route.unit == CHECKPOINT_98217355.unit {
+            if route.unit == CHECKPOINT_98225281.unit {
+                let source = binding(&profile["source"])?;
+                ensure!(
+                    source.sha256 == "7f3a8de4e0c2b0c4779f2fb13ee00ceff7e3a41897f6643b56c3cdd580cc74c3",
+                    "epoch 227 adjacent source binding changed"
+                );
+                let direct = source.sealed()?;
+                let drain = binding(&direct["predecessor_poh"])?;
+                let completed = drain.sealed()?;
+                let manifest = binding(&profile["predecessor_manifest"])?;
+                ensure!(
+                    completed["completion"] == json!(proof)
+                        && completed["pid1_success_cursor"].as_str().is_some_and(|cursor| !cursor.is_empty())
+                        && direct["predecessor_manifest"] == json!(manifest)
+                        && direct["predecessor_terminal"] == verified["terminal"]
+                        && manifest.sealed()?["terminal"] == direct["sealed_bootstrap_checkpoint"],
+                    "epoch 227 adjacent bootstrap does not bind the verified predecessor checkpoint"
+                );
+                let custody = binding(&direct["custody"])?;
+                let held = custody.sealed()?;
+                ensure!(
+                    held["bootstrap_slot"] == bootstrap
+                        && held["copy_drained"] == true
+                        && held["whole_file_sha256_verified_by_restore"] == true
+                        && held["input"] == profile["bootstrap"],
+                    "epoch 227 adjacent bootstrap differs from exact custody"
+                );
+            } else if route.unit == CHECKPOINT_98217355.unit {
                 let source = binding(&profile["source"])?;
                 ensure!(
                     source.sha256 == "7e68b7a83c3613940faeefdfd9b491c5272980e36e87f0067f0bc4f7c70153b6",
@@ -1589,6 +1650,16 @@ mod tests {
             CHECKPOINT_98140845.checkpoint_start(),
             (BOOTSTRAP, FIRST, FIRST_ARCHIVE)
         );
+    }
+
+    #[test]
+    fn adjacent_98225281_uses_a_disjoint_cpu_group_and_the_98217355_checkpoint() {
+        let route = &CHECKPOINT_98225281;
+        assert_eq!(route.checkpoint_start(), (98_217_355, 98_217_356, 98_217_356));
+        assert_eq!(route.cpu_group(), ("8,10,40-47", "8,10,40-47,72,74,104-111"));
+        assert_eq!(route.home_bytes(), CHECKPOINT_98217355.home_bytes());
+        assert_eq!(disjoint_predecessor(route).unwrap().0.last, 98_217_355);
+        assert_eq!(route.output_name(), "epoch-227-slots-98217356-98225281.jet");
     }
 
     #[test]
