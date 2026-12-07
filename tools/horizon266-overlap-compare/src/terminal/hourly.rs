@@ -1277,23 +1277,7 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
             "retained epoch 296 predecessor checkpoint differs",
         );
     } else if scope.unit == EPOCH296_128287189_DIRECT_SPLIT.unit {
-        let predecessor: Reference = serde_json::from_value(profile["predecessor_terminal"].clone())?;
-        let verification: Reference = serde_json::from_value(profile["predecessor_full_poh"].clone())?;
-        let prior = predecessor.read()?;
-        let verified = verification.read()?;
-        ensure!(
-            predecessor.path == Path::new(EPOCH296_128273877_DIRECT_SPLIT.state).join("terminal.json")
-                && prior["schema"] == EPOCH296_128273877_DIRECT_SPLIT.terminal_schema
-                && prior["last_slot"] == scope.bootstrap && prior["state"] == "checkpoint-verified"
-                && prior["producer_drained"] == true && prior["guard_drained"] == true
-                && verified["terminal"] == json!(predecessor)
-                && verified["producer_invocation"] == prior["invocation_id"]
-                && verified["archive"] == prior["private_output"]["archive"]
-                && verified["positions"] == 15_284 && verified["blocks"] == 14_900
-                && verified["verified"] == true && verified["full_poh_verified"] == true
-                && verified["publication_authorized"] == false,
-            "adjacent epoch 296 replay lacks the exact predecessor Bank and full PoH proof",
-        );
+        verify_direct_296_recovered_predecessor(&profile)?;
     } else if scope.unit == EPOCH296_128273877_DIRECT_SPLIT.unit {
         let predecessor: Reference = serde_json::from_value(profile["predecessor_terminal"].clone())?;
         let verification: Reference = serde_json::from_value(profile["predecessor_full_poh"].clone())?;
@@ -1356,6 +1340,49 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
     }
 
     Ok((row, token_ref, token))
+}
+
+fn verify_direct_296_recovered_predecessor(profile: &Value) -> Result<()> {
+    let predecessor: Reference = serde_json::from_value(profile["predecessor_terminal"].clone())?;
+    let verification: Reference = serde_json::from_value(profile["predecessor_full_poh"].clone())?;
+    let prior_scope = &EPOCH296_128273877_DIRECT_SPLIT;
+    let root = Path::new(prior_scope.state);
+    let prior = predecessor.read()?;
+    let verified = verification.read()?;
+    let rejected: Reference = serde_json::from_value(prior["supersedes_terminal"].clone())?;
+    let rejection = rejected.read()?;
+    ensure!(
+        predecessor.path == root.join("terminal-cursor-recovery.json")
+            && rejected.path == root.join("terminal.json")
+            && prior["schema"] == prior_scope.terminal_schema
+            && prior["last_slot"] == EPOCH296_128287189_DIRECT_SPLIT.bootstrap
+            && prior["state"] == "checkpoint-verified"
+            && prior["producer_drained"] == true && prior["guard_drained"] == true
+            && prior["publication_authorized"] == false
+            && rejection["schema"] == prior["schema"]
+            && rejection["state"] == "failed-needs-repair"
+            && rejection["failure"] == "restored epoch 296 bootstrap Bank differs from the verified predecessor"
+            && rejection["invocation_id"] == prior["invocation_id"]
+            && rejection["launch"] == prior["launch"]
+            && rejection["pid1_exit"] == prior["pid1_exit"]
+            && verification.path == root.join("verification-run-v1/completion.json")
+            && verified["terminal"] == json!(predecessor)
+            && verified["producer_invocation"] == prior["invocation_id"]
+            && verified["archive"] == prior["private_output"]["archive"]
+            && verified["positions"] == 15_284 && verified["blocks"] == 14_900
+            && verified["verified"] == true && verified["full_poh_verified"] == true
+            && verified["publication_authorized"] == false,
+        "adjacent epoch 296 replay lacks the exact recovered predecessor Bank and full PoH proof",
+    );
+    Ok(())
+}
+
+pub(super) fn check_296_recovered_predecessor(profile_sha: &str) -> Result<Value> {
+    let scope = &EPOCH296_128287189_DIRECT_SPLIT;
+    ensure!(scope.profile_sha == profile_sha, "unexpected epoch 296 successor profile");
+    let profile = Reference::new(Path::new(scope.state).join("profile.json"), profile_sha);
+    verify_direct_296_recovered_predecessor(&profile.read()?)?;
+    Ok(json!({"profile": profile, "verified_predecessor": true, "publication_authorized": false}))
 }
 
 fn authorize_manifest(scope: &Hourly, manifest: &HistoricalSegmentManifest) -> Result<()> {
