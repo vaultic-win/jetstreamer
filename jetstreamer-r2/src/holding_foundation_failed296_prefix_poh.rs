@@ -3,6 +3,10 @@ use super::*;
 use std::os::unix::fs::DirBuilderExt;
 use std::process::{Command, Stdio};
 
+#[path = "holding_foundation_failed296_prefix_restore.rs"]
+mod restore;
+pub(super) const RESTORE: &str = restore::ACTION;
+
 pub(super) const CHECK: &str = "holding-foundation-296-codec-prefix-poh-check";
 pub(super) const ACTION: &str = "holding-foundation-296-codec-prefix-poh";
 const ROOT: &str = "/var/lib/jetstreamer/horizon296-retained-prefix-stream-v1";
@@ -156,6 +160,9 @@ fn admitted(plan: &Plan, request: &Bound) -> Result<Bound> {
 }
 
 pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> {
+    if action == RESTORE {
+        return restore::run(value, spec).await;
+    }
     let plan: Plan = serde_json::from_value(value)?;
     let (key, custody) = key_and_custody(&plan)?;
     let request_ref = anchored(REQUEST, REQUEST_SHA);

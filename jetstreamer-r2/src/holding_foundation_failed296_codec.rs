@@ -64,11 +64,11 @@ impl Source {
 }
 
 pub(super) fn prefix_poh_command(action: &str) -> bool {
-    matches!(action, prefix_poh::CHECK | prefix_poh::ACTION)
+    matches!(action, prefix_poh::CHECK | prefix_poh::ACTION | prefix_poh::RESTORE)
 }
 
 pub(super) fn command(action: &str) -> bool {
-    matches!(action, CHECK | scope::PARK | prefix_poh::CHECK | prefix_poh::ACTION) || retire::command(action)
+    matches!(action, CHECK | scope::PARK | prefix_poh::CHECK | prefix_poh::ACTION | prefix_poh::RESTORE) || retire::command(action)
 }
 
 fn evidence() -> Result<(Bound, Source, String)> {
@@ -200,7 +200,7 @@ pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> 
     if retire::command(action) {
         return retire::run(action, value).await;
     }
-    if matches!(action, prefix_poh::CHECK | prefix_poh::ACTION) {
+    if matches!(action, prefix_poh::CHECK | prefix_poh::ACTION | prefix_poh::RESTORE) {
         return prefix_poh::run(action, value, spec).await;
     }
     let plan: Plan = serde_json::from_value(value)?;
