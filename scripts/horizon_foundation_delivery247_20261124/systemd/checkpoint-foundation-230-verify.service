@@ -2,6 +2,7 @@
 Description=Advance epoch 230 from its terminal checkpoint to full PoH verification
 ConditionPathExists=/var/lib/jetstreamer/horizon230-99618434-retained-runtime-v1/terminal.json
 ConditionPathExists=!/var/lib/jetstreamer/horizon230-99618434-retained-runtime-v1/verification-run-v1/verified-drain.json
+OnSuccess=foundation-230-successor-source.service
 
 [Service]
 Type=exec
