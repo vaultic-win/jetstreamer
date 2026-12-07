@@ -18,21 +18,25 @@ HOME_BYTES = (12 << 30) + (128 << 20)
 RECEIPT_BYTES = 128 << 20
 
 
-def launch(version):
+def launch(version, *, adjacent=False):
+    assert not adjacent or version == "v1"
     retry = version != "v1"
+    first, recorded, last = (114_058_311, 114_058_311, 114_065_309) if adjacent else (FIRST, RECORDED, LAST)
     producer_gib, scratch_gib, home_bytes = {
         "v1": (PRODUCER_GIB, SCRATCH_GIB, HOME_BYTES),
         "v2": (PRODUCER_GIB, SCRATCH_GIB, HOME_BYTES),
         "v3": (352, 256, 24 << 30),
         "v4": (480, 384, 20 << 30),
     }[version]
-    state = BASE / f"horizon264-114058310-split-{version}"
-    release_path = BASE / f"horizon264-114058310-split-fleet-{version}/acceptance.json"
-    unit = f"horizon-qualify-264-114058310-split-{version}.service"
-    guard_unit = f"horizon-264-114058310-split-protective-{version}"
-    watcher = f"epoch264-114058310-split-terminal-{version}.service"
-    root = Path(f"/home/ubuntu/.jetstreamer-private/qualification-264-114058310-split-{version}")
-    monitor = "monitor-hourly264-114058310-split-terminal"
+    if adjacent:
+        producer_gib, scratch_gib, home_bytes = 400, 384, 10 << 30
+    state = BASE / f"horizon264-{last}-split-{version}"
+    release_path = BASE / f"horizon264-{last}-split-fleet-{version}/acceptance.json"
+    unit = f"horizon-qualify-264-{last}-split-{version}.service"
+    guard_unit = f"horizon-264-{last}-split-protective-{version}"
+    watcher = f"epoch264-{last}-split-terminal-{version}.service"
+    root = Path(f"/home/ubuntu/.jetstreamer-private/qualification-264-{last}-split-{version}")
+    monitor = f"monitor-hourly264-{last}-split-terminal"
     if retry:
         monitor += f"-{version}"
     assert os.geteuid() == 0 and __debug__
@@ -42,7 +46,7 @@ def launch(version):
     assert ref(HELPER)["sha256"] == "31ac82e5f96ad654a896247001e468921e248a45a7a30e171794613e169b5f0b"
     release_ref = ref(release_path)
     release = bound(release_ref)
-    assert release["schema"] == "foundation-epoch264-114058310-split-fleet-release-v1"
+    assert release["schema"] == f"foundation-epoch264-{last}-split-fleet-release-v1"
     assert release["launcher"] == ref(Path(__file__)) and release["publication_authorized"] is False
     proof = bound(release["qualification"])
     assert proof["same_cutoff_equivalent"] and proof["admission_issued"] is False
@@ -51,7 +55,7 @@ def launch(version):
     profile_ref = ref(state / "profile.json")
     preflight = ref(state / "preflight.json")
     assert profile_ref == release["profile"]
-    if not retry:
+    if not retry and not adjacent:
         assert profile_ref["sha256"] == "825974f986f50ea5576ffe346e187dc69f7ad996e3254070082ab4578be5ec18"
         assert preflight["sha256"] == "23c7e609abed46f85bf3466889cb8cddae629033373867391b322ddc571b6759"
     assert proof["profile"] == release["profile"] and proof["preflight"] == release["preflight"] == preflight
@@ -68,16 +72,16 @@ def launch(version):
     for key in ("node", "worker", "guard", "runner", "issuer", "checkpoint_names"):
         assert ref(profile[key]["path"]) == profile[key]
     assert (profile["unit"], profile["run_root"], profile["first_slot"], profile["last_slot"]) == (
-        unit, str(root), FIRST, LAST)
+        unit, str(root), first, last)
     assert profile["producer_memory_bytes"] == producer_gib << 30
     assert profile["scratch_tmpfs_noswap_bytes"] == scratch_gib << 30
     assert profile["home_tree_cap_bytes"] == home_bytes and profile["external_home_reserve_bytes"] == RECEIPT_BYTES
     assert profile["terminal_unit"] == watcher and profile["guard_unit"] == guard_unit + ".service"
     assert profile["native_cli_qualified"] and not profile["replay_admitted"] and not profile["publication_authorized"]
-    assert len(profile["readonly_bindings"]) == 4
+    assert len(profile["readonly_bindings"]) == (7 if adjacent else 4)
     fixture_ref = release["fixture_support"]
     fixture_path = Path(fixture_ref["path"])
-    assert fixture_path == BASE / f"horizon264-114058310-split-fixture-tools-{version}/fixture_support.py"
+    assert fixture_path == BASE / f"horizon264-{last}-split-fixture-tools-{version}/fixture_support.py"
     assert ref(fixture_path) == fixture_ref
     spec = importlib.util.spec_from_file_location("split_launch", fixture_path)
     split = importlib.util.module_from_spec(spec)
@@ -90,8 +94,8 @@ def launch(version):
     binding_command = props(cadence,"ExecStart")["ExecStart"]
     assert release["cadence_entry"]["path"] + " run" in binding_command
     assert ref(release["cadence_entry"]["path"]) == release["cadence_entry"]
-    directory = BASE / f"horizon262-foundation-roster-264-114058310-launch-{time.time_ns()}"
-    quote_flag = {
+    directory = BASE / f"horizon262-foundation-roster-264-{last}-launch-{time.time_ns()}"
+    quote_flag = f"--checkpoint264-{last}-split-quote" if adjacent else {
         "v1": "--checkpoint264-114058310-split-quote",
         "v2": "--checkpoint264-114058310-split-retry-quote",
         "v3": "--checkpoint264-114058310-split-larger-quote",
@@ -102,7 +106,7 @@ def launch(version):
     roster = bound(roster_ref)
     cap = roster["capacity"]
     scope = roster["focused_264_quote"]
-    assert roster["schema"] == "foundation-epoch264-114058310-split-roster-binding-v1"
+    assert roster["schema"] == f"foundation-epoch264-{last}-split-roster-binding-v1"
     assert scope["preflight"] == preflight and set(scope["exclusive_online_cpus"]) == PHYSICAL
     assert cap["candidate_total_memory_bytes"] == (producer_gib + 3) << 30
     assert cap["candidate_disk_bytes"] == home_bytes + RECEIPT_BYTES
@@ -148,6 +152,9 @@ def launch(version):
                 BASE/"horizon266-window-115063170-115107409-retained-runtime-v1/terminal-watcher-live.json","watcher","15",1<<30),
         }
         verifiers = (
+            ("qa-foundation-230-99618434-retained-private-verification-v1.service",
+             "horizon230-99618434-retained-runtime-v1/verification-run-v1",
+             "foundation-epoch230-99618434-retained-private-verification-admission-v1"),
             ("qa-foundation-230-99610874-scratch-retry-private-verification-v3.service",
              "horizon230-99610874-scratch-retry-runtime-v3/verification-run-v1",
              "foundation-epoch230-99610874-scratch-retry-private-verification-admission-v1"),
@@ -205,7 +212,7 @@ def launch(version):
         admission=seal(state/"admission.json",{
             "schema":"foundation-epoch264-focused-admission-v1","epoch":264,"admitted":True,
             "profile":profile_ref,"preflight":preflight,"bootstrap_custody":profile["bootstrap_custody"],
-            "first_slot":FIRST,"first_recorded_slot":RECORDED,"last_slot":LAST,
+            "first_slot":first,"first_recorded_slot":recorded,"last_slot":last,
             "minimum_free_bytes":floor,"roster":roster_ref,"fit":fit,"publication_authorized":False})
         for name, permission in (("startup",0o755),("guard-receipts",0o700),("tokens",0o700)):
             path=state/name
@@ -217,12 +224,17 @@ def launch(version):
             path=root/leaf
             path.mkdir(mode=0o700)
             os.chown(path,1000,1000)
+        if adjacent:
+            cache = root / "ledger" / "compact-indexes"
+            for directory in (cache, cache / "263", cache / "264"):
+                directory.mkdir(mode=0o700)
+                os.chown(directory, 1000, 1000)
         for row in profile["readonly_bindings"]:
             path=Path(row["destination"])
             assert path.is_relative_to(root) and path.parent.is_dir()
             path.touch(mode=0o444,exist_ok=False)
         plan=split.document(state/"runner-plan.json",{
-            "schema":"foundation-epoch264-114058310-split-startup-v1","unit":unit,"run_root":str(root),
+            "schema":f"foundation-epoch264-{last}-split-startup-v1","unit":unit,"run_root":str(root),
             "startup_seconds":90,"argv":profile["argv"],"node_sha256":profile["node"]["sha256"],
             "minimum_free_bytes":floor,"guard_plan_path":str(state/"guard-plan.json"),
             "guard_sha256":profile["guard"]["sha256"],"release_root":str(state/"startup"),
@@ -272,7 +284,7 @@ def launch(version):
                 "unit":unit,"invocation_id":iid,"guard_plan":guard,"admission":admission,
                 "guard_timer_invocation":startup["timer"]["InvocationID"],"publication_authorized":False})
             released=seal(state/"guard-release-fit.json",{
-                "schema":"foundation-epoch264-114058310-split-guard-release-fit-v1",
+                "schema":f"foundation-epoch264-{last}-split-guard-release-fit-v1",
                 "invocation_id":iid,"roster":roster_ref,"guard_plan":guard,"fit":fit,
                 "startup_release":start_ref,"publication_authorized":False})
             active=split.wait(lambda:split.worker_sample(iid,guard,issuer,profile),65,
@@ -289,7 +301,7 @@ def launch(version):
                            "load_state":manager["LoadState"],"result":manager["Result"]}
             registration=seal(state/"cadence-registration.json",{
                 "schema":"jetstreamer-historical-performance-launch-receipt-v1",
-                "kind":"epoch264-private-114058310-split-window","epoch":264,"unit":unit,
+                "kind":f"epoch264-private-{last}-split-window","epoch":264,"unit":unit,
                 "invocation_id":iid,"main_pid":pid,"run_root":str(root),"node_path":profile["node"]["path"],
                 "worker":profile["worker"],"bootstrap_custody":profile["bootstrap_custody"],
                 "profile":profile_ref,"admission":admission,"guard_plan":guard,"active_guard":sample,
@@ -324,5 +336,9 @@ def launch(version):
 
 if __name__ == "__main__":
     versions = {(): "v1", ("--recorder-retry",): "v2", ("--larger-scratch",): "v3", ("--scratch-384",): "v4"}
-    assert tuple(sys.argv[1:]) in versions
-    launch(versions[tuple(sys.argv[1:])])
+    args = tuple(sys.argv[1:])
+    if args == ("--adjacent-114065309",):
+        launch("v1", adjacent=True)
+    else:
+        assert args in versions
+        launch(versions[args])

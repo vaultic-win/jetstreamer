@@ -85,9 +85,11 @@ const CHECKPOINT_264_LARGER_UNIT: &str = "horizon-qualify-264-114058310-split-v3
 const CHECKPOINT_264_LARGER_STATE: &str = "horizon264-114058310-split-v3";
 const CHECKPOINT_264_SCRATCH384_UNIT: &str = "horizon-qualify-264-114058310-split-v4.service";
 const CHECKPOINT_264_SCRATCH384_STATE: &str = "horizon264-114058310-split-v4";
+const CHECKPOINT_264_ADJACENT_UNIT: &str = "horizon-qualify-264-114065309-split-v1.service";
+const CHECKPOINT_264_ADJACENT_STATE: &str = "horizon264-114065309-split-v1";
 
 fn checkpoint264_split_unit(unit: &str) -> bool {
-    matches!(unit, CHECKPOINT_264_UNIT | CHECKPOINT_264_RETRY_UNIT | CHECKPOINT_264_LARGER_UNIT | CHECKPOINT_264_SCRATCH384_UNIT)
+    matches!(unit, CHECKPOINT_264_UNIT | CHECKPOINT_264_RETRY_UNIT | CHECKPOINT_264_LARGER_UNIT | CHECKPOINT_264_SCRATCH384_UNIT | CHECKPOINT_264_ADJACENT_UNIT)
 }
 const RETAINED_128258593_296_UNIT: &str = "horizon-qualify-296-retained-128258593-split-v1.service";
 const RETAINED_128258593_296_STATE: &str = "horizon296-128258593-retained-split-v1";
@@ -549,6 +551,22 @@ const FIRST_HOURLY: &[FirstHourly] = &[
         terminal_cpu: 45,
         custody_field: "bootstrap_custody",
         roster_schema: "foundation-epoch264-114058310-split-roster-binding-v1",
+    },
+    FirstHourly {
+        unit: CHECKPOINT_264_ADJACENT_UNIT,
+        epoch: 264,
+        state: CHECKPOINT_264_ADJACENT_STATE,
+        root: "/home/ubuntu/.jetstreamer-private/qualification-264-114065309-split-v1",
+        profile_sha: match option_env!("JETSTREAMER_EPOCH264_114065309_PROFILE_SHA256") { Some(sha) => sha, None => "" },
+        preflight_sha: match option_env!("JETSTREAMER_EPOCH264_114065309_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
+        first: 114_058_311,
+        recorded: 114_058_311,
+        last: 114_065_309,
+        cap: 10 << 30,
+        guard_cpu: 44,
+        terminal_cpu: 45,
+        custody_field: "bootstrap_custody",
+        roster_schema: "foundation-epoch264-114065309-split-roster-binding-v1",
     },
     FirstHourly {
         unit: RETAINED_128258593_296_UNIT,
@@ -2219,6 +2237,13 @@ const SCOPES: &[Scope] = &[
         kind: "epoch264-private-114058310-split-window",
     },
     Scope {
+        epoch: 264,
+        unit: CHECKPOINT_264_ADJACENT_UNIT,
+        attempt: "114065309-split-v1",
+        state: CHECKPOINT_264_ADJACENT_STATE,
+        kind: "epoch264-private-114065309-split-window",
+    },
+    Scope {
         epoch: 296,
         unit: RETAINED_128258593_296_UNIT,
         attempt: "retained-128258593-split-v1",
@@ -2334,6 +2359,7 @@ fn has_split_startup(unit: &str) -> bool {
             | CHECKPOINT_264_RETRY_UNIT
             | CHECKPOINT_264_LARGER_UNIT
             | CHECKPOINT_264_SCRATCH384_UNIT
+            | CHECKPOINT_264_ADJACENT_UNIT
     )
 }
 
@@ -2342,7 +2368,7 @@ pub(super) fn first_hourly_guard_matches(unit: &str, plan: &Value) -> Option<boo
         let storage = if has_split_startup(scope.unit) {
             plan["filesystem"] == "/home/ubuntu"
                 && plan["epoch227_split_storage"]["maximum_scratch_used_bytes"]
-                    == if scope.unit == CHECKPOINT_264_SCRATCH384_UNIT {
+                    == if matches!(scope.unit, CHECKPOINT_264_SCRATCH384_UNIT | CHECKPOINT_264_ADJACENT_UNIT) {
                         (384_u64 << 30) - (64 << 20)
                     } else if scope.unit == CHECKPOINT_264_LARGER_UNIT {
                         (256_u64 << 30) - (64 << 20)
@@ -2475,7 +2501,7 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
             let startup = evidence(&release, "startup_release")?;
             check_split_runner_plan(scope, launch, &profile, &admission)?;
             let profile_schema = if checkpoint264_split_unit(scope.unit) {
-                "foundation-epoch264-114058310-split-profile-v1".to_owned()
+                format!("foundation-epoch264-{}-split-profile-v1", scope.last)
             } else if matches!(scope.unit, RETAINED_128245311_296_UNIT | RETAINED_128258593_296_UNIT | DIRECT_128273877_296_UNIT | DIRECT_128287189_296_UNIT | DIRECT_128301969_296_UNIT | DIRECT_128311552_296_UNIT | DIRECT_128311552_296_RETRY_UNIT) {
                 format!("foundation-epoch296-{}-{}-split-profile-v1", scope.last, if matches!(scope.unit, DIRECT_128273877_296_UNIT | DIRECT_128287189_296_UNIT | DIRECT_128301969_296_UNIT | DIRECT_128311552_296_UNIT | DIRECT_128311552_296_RETRY_UNIT) { "direct" } else { "retained" })
             } else if scope.unit == RETAINED_99618434_230_UNIT {
@@ -2555,7 +2581,7 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
                 && roster["capacity"]["candidate_disk_bytes"]
                     == scope.cap + match scope.unit {
                         RETAINED_128245311_296_UNIT => 64 << 20,
-                        RETAINED_128258593_296_UNIT | DIRECT_128273877_296_UNIT | DIRECT_128287189_296_UNIT | DIRECT_128301969_296_UNIT | DIRECT_128311552_296_UNIT | DIRECT_128311552_296_RETRY_UNIT | CHECKPOINT_264_UNIT | CHECKPOINT_264_RETRY_UNIT | CHECKPOINT_264_LARGER_UNIT | CHECKPOINT_264_SCRATCH384_UNIT => 128 << 20,
+                        RETAINED_128258593_296_UNIT | DIRECT_128273877_296_UNIT | DIRECT_128287189_296_UNIT | DIRECT_128301969_296_UNIT | DIRECT_128311552_296_UNIT | DIRECT_128311552_296_RETRY_UNIT | CHECKPOINT_264_UNIT | CHECKPOINT_264_RETRY_UNIT | CHECKPOINT_264_LARGER_UNIT | CHECKPOINT_264_SCRATCH384_UNIT | CHECKPOINT_264_ADJACENT_UNIT => 128 << 20,
                         ADJACENT_99587581_230_UNIT | ADJACENT_99595323_230_UNIT | ADJACENT_99603083_230_UNIT | ADJACENT_99610874_230_UNIT | TRACE_99610874_230_UNIT | REPAIR_99610874_230_UNIT | COLD_CURSOR_RETRY_99610874_230_UNIT | SCRATCH_RETRY_99610874_230_UNIT | SCRATCH_RETRY_V4_99610874_230_UNIT | RETAINED_99618434_230_UNIT => 128 << 20,
                         HELD_128186873_296_UNIT | ADJACENT_128193392_296_UNIT | ADJACENT_128199943_296_UNIT | ADJACENT_128207919_296_UNIT | ADJACENT_128215124_296_UNIT | ADJACENT_128221989_296_UNIT | ADJACENT_128229757_296_UNIT | ADJACENT_128237150_296_UNIT => 64 << 20,
                         _ => 256 << 20,
@@ -2568,6 +2594,7 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
                         CHECKPOINT_264_UNIT | CHECKPOINT_264_RETRY_UNIT => 195_u64 << 30,
                         CHECKPOINT_264_LARGER_UNIT => 355_u64 << 30,
                         CHECKPOINT_264_SCRATCH384_UNIT => 483_u64 << 30,
+                        CHECKPOINT_264_ADJACENT_UNIT => 403_u64 << 30,
                         ADJACENT_99587581_230_UNIT | SCRATCH_RETRY_V4_99610874_230_UNIT => 195_u64 << 30,
                         RETAINED_99618434_230_UNIT => 323_u64 << 30,
                         SCRATCH_RETRY_99610874_230_UNIT => 163_u64 << 30,
@@ -2585,7 +2612,7 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
                 && token["admission"] == launch["admission"]
                 && token["publication_authorized"] == false
                 && release["schema"] == if checkpoint264_split_unit(scope.unit) {
-                    "foundation-epoch264-114058310-split-guard-release-fit-v1".to_owned()
+                    format!("foundation-epoch264-{}-split-guard-release-fit-v1", scope.last)
                 } else if matches!(scope.unit, RETAINED_128245311_296_UNIT | RETAINED_128258593_296_UNIT | DIRECT_128273877_296_UNIT | DIRECT_128287189_296_UNIT | DIRECT_128301969_296_UNIT | DIRECT_128311552_296_UNIT | DIRECT_128311552_296_RETRY_UNIT) {
                     format!("foundation-epoch296-{}-{}-split-guard-release-fit-v1", scope.last, if matches!(scope.unit, DIRECT_128273877_296_UNIT | DIRECT_128287189_296_UNIT | DIRECT_128301969_296_UNIT | DIRECT_128311552_296_UNIT | DIRECT_128311552_296_RETRY_UNIT) { "direct" } else { "retained" })
                 } else if matches!(scope.unit, HELD_128186873_296_UNIT | ADJACENT_128193392_296_UNIT | ADJACENT_128199943_296_UNIT | ADJACENT_128207919_296_UNIT | ADJACENT_128215124_296_UNIT | ADJACENT_128221989_296_UNIT | ADJACENT_128229757_296_UNIT | ADJACENT_128237150_296_UNIT) {
@@ -2867,7 +2894,7 @@ fn check_split_runner_plan(scope: &FirstHourly, launch: &Value, profile: &Value,
         launch["runner_plan"]["path"] == json!(state.join("runner-plan.json"))
             && plan == json!({
                 "schema": if checkpoint264_split_unit(scope.unit) {
-                    "foundation-epoch264-114058310-split-startup-v1".to_owned()
+                    format!("foundation-epoch264-{}-split-startup-v1", scope.last)
                 } else if matches!(scope.unit, RETAINED_128245311_296_UNIT | RETAINED_128258593_296_UNIT | DIRECT_128273877_296_UNIT | DIRECT_128287189_296_UNIT | DIRECT_128301969_296_UNIT | DIRECT_128311552_296_UNIT | DIRECT_128311552_296_RETRY_UNIT) {
                     format!("foundation-epoch296-{}-{}-split-startup-v1", if matches!(scope.unit, DIRECT_128273877_296_UNIT | DIRECT_128287189_296_UNIT | DIRECT_128301969_296_UNIT | DIRECT_128311552_296_UNIT | DIRECT_128311552_296_RETRY_UNIT) { "direct" } else { "retained" }, scope.last)
                 } else if scope.unit == RETAINED_99618434_230_UNIT {

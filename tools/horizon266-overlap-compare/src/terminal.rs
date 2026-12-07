@@ -976,6 +976,10 @@ pub(super) fn monitor_hourly264_114058310_split_terminal_v4(launch_sha: &str) ->
     hourly::monitor(&hourly::EPOCH264_CHECKPOINT_SCRATCH384, launch_sha)
 }
 
+pub(super) fn monitor_hourly264_114065309_split_terminal(launch_sha: &str) -> Result<Value> {
+    hourly::monitor(&hourly::EPOCH264_CHECKPOINT_ADJACENT, launch_sha)
+}
+
 pub(super) fn monitor_hourly296_128258593_retained_split_terminal(launch_sha: &str) -> Result<Value> {
     hourly::monitor(&hourly::EPOCH296_128258593_RETAINED_SPLIT, launch_sha)
 }
