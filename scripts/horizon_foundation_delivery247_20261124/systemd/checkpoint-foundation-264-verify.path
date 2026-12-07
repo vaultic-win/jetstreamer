@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch for the epoch 264 terminal checkpoint
+
+[Path]
+PathChanged=/var/lib/jetstreamer/horizon264-114065309-split-v1/terminal.json
+
+[Install]
+WantedBy=multi-user.target

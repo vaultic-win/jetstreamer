@@ -1,0 +1,16 @@
+[Unit]
+Description=Advance epoch 230 from its terminal checkpoint to full PoH verification
+ConditionPathExists=/var/lib/jetstreamer/horizon230-99618434-retained-runtime-v1/terminal.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon230-99618434-retained-runtime-v1/verification-run-v1/verified-drain.json
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon-foundation-release-selection-v1/foundation_checkpoint_verification.py 230
+UMask=0077
+MemoryMax=512M
+MemorySwapMax=0
+TasksMax=64
+RuntimeMaxSec=8h
+
+[Install]
+WantedBy=multi-user.target

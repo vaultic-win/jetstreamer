@@ -1,0 +1,16 @@
+[Unit]
+Description=Advance epoch 264 from its terminal checkpoint to full PoH verification
+ConditionPathExists=/var/lib/jetstreamer/horizon264-114065309-split-v1/terminal.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon264-114065309-split-v1/verification-run-v1/verified-drain.json
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon-foundation-release-selection-v1/foundation_checkpoint_verification.py 264
+UMask=0077
+MemoryMax=512M
+MemorySwapMax=0
+TasksMax=64
+RuntimeMaxSec=8h
+
+[Install]
+WantedBy=multi-user.target

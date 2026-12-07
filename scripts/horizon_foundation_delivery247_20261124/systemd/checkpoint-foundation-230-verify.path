@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch for the epoch 230 terminal checkpoint
+
+[Path]
+PathChanged=/var/lib/jetstreamer/horizon230-99618434-retained-runtime-v1/terminal.json
+
+[Install]
+WantedBy=multi-user.target
