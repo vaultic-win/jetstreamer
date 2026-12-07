@@ -3,6 +3,7 @@ use super::*;
 mod allocation;
 pub mod assembly226;
 mod boundary263;
+mod bootstrap296;
 mod capture266;
 mod cohort_drain;
 mod delivery226;
@@ -2961,6 +2962,10 @@ fn measure(
         .map(|unit| restore266::active_archive(n, unit))
         .transpose()?;
     let archive_restore_266_unit = archive_restore_266.unwrap_or(restore266::ARCHIVE_UNIT);
+    let active_bootstrap_296 = before
+        .contains(bootstrap296::UNIT)
+        .then(|| bootstrap296::active(n))
+        .transpose()?;
     let active_capture_266 = before
         .contains(capture266::UNIT)
         .then(|| capture266::active(n))
@@ -3038,6 +3043,7 @@ fn measure(
         (overlap_231_unit, active_overlap_231.as_ref()),
         (restore266::UNIT, active_restore_266.as_ref()),
         (archive_restore_266_unit, active_archive_restore_266.as_ref()),
+        (bootstrap296::UNIT, active_bootstrap_296.as_ref()),
         (capture266::UNIT, active_capture_266.as_ref()),
         (overlap_266_unit, active_overlap_266.as_ref()),
     ];
@@ -4088,6 +4094,11 @@ fn measure(
         replay296::verify_cpu_group(restore266::ARCHIVE_CPUS, &cores)?;
         ensure!(exclusive.is_disjoint(&cores), "epoch {epoch} overlaps the epoch 266 archive restore");
     }
+    if active_bootstrap_296.is_some() {
+        let cores = units::parse_cpu_list(bootstrap296::EXCLUSIVE)?;
+        replay296::verify_cpu_group(bootstrap296::CPUS, &cores)?;
+        ensure!(exclusive.is_disjoint(&cores), "epoch {epoch} overlaps epoch 296 bootstrap intake");
+    }
     if active_overlap_266.is_some() {
         replay296::verify_cpu_group(window266_next::OVERLAP_CPU, &bridge_overlap_group)?;
         ensure!(exclusive.is_disjoint(&bridge_overlap_group),
@@ -4628,6 +4639,7 @@ fn measure(
     let verification_229_disk = active_overlap_229.as_ref().map_or(0, |_| overlap229::DISK);
     let verification_231_disk = active_overlap_231.as_ref().map_or(0, |_| overlap231::disk(overlap_231_unit));
     let archive_restore_266_disk = active_archive_restore_266.as_ref().map_or(0, |_| restore266::ARCHIVE_DISK);
+    let bootstrap_296_disk = active_bootstrap_296.as_ref().map_or(0, |_| bootstrap296::DISK);
     let restore_266_disk = active_restore_266.as_ref().map_or(0, |_| restore266::RECEIPT_DISK);
     let all_restore_266_disk = capacity::add(restore_266_disk, archive_restore_266_disk)?;
     let overlap_266_disk = active_overlap_266.as_ref().map_or(0, |_| window266_next::OVERLAP_RECEIPTS);
@@ -4665,7 +4677,7 @@ fn measure(
                 capacity::add(
                     capacity::add(capacity::add(replay_disk, all_restore_266_disk)?, overlap_266_disk)?,
                     capacity::add(
-                        capacity::add(holding_296_disk, interval_141_disk)?,
+                        capacity::add(capacity::add(holding_296_disk, bootstrap_296_disk)?, interval_141_disk)?,
                         capacity::add(overlap_212_disk, capacity::add(verification_229_disk, verification_231_disk)?)?,
                     )?,
                 )?,
@@ -5121,6 +5133,10 @@ fn measure(
     evidence["active_archive_restore_266_disk_bytes"] = json!(archive_restore_266_disk);
     evidence["active_archive_restore_266_launch"] =
         json!(active_archive_restore_266.as_ref().map(|restore| &restore.launch));
+    if let Some(intake) = active_bootstrap_296 {
+        evidence["active_bootstrap_intake_296_launch"] = json!(intake.launch);
+        evidence["capacity"]["active_bootstrap_intake_296_bytes"] = json!(bootstrap_296_disk);
+    }
     for scope in FIRST_HOURLY {
         let epoch = scope.replay.epoch;
         evidence[format!("active_hourly_{epoch}_registration")] =
