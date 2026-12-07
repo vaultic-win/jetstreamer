@@ -2,14 +2,25 @@
 pub(crate) const EPOCH: u64 = 230;
 pub(crate) const BOOTSTRAP: u64 = 99_603_083;
 pub(super) const FIRST: u64 = BOOTSTRAP + 1;
-pub(super) const RETAINED_230: bool = option_env!("JETSTREAMER_EPOCH230_99618434_RETAINED").is_some();
+pub(super) const EXTENDED_230: bool = option_env!("JETSTREAMER_EPOCH230_99625903_RETAINED").is_some();
+pub(super) const RETAINED_230: bool =
+    EXTENDED_230 || option_env!("JETSTREAMER_EPOCH230_99618434_RETAINED").is_some();
 pub(super) const RETAINED_CHECKPOINT: u64 = 99_610_874;
-pub(super) const END: u64 = if RETAINED_230 { 99_618_434 } else { RETAINED_CHECKPOINT };
+pub(super) const SECOND_RETAINED_CHECKPOINT: u64 = 99_618_434;
+pub(super) const END: u64 = if EXTENDED_230 {
+    99_625_903
+} else if RETAINED_230 {
+    SECOND_RETAINED_CHECKPOINT
+} else {
+    RETAINED_CHECKPOINT
+};
 pub(crate) const DIVERGENT_SLOT: u64 = 99_605_380;
 pub(crate) const BACKEND: &str = "solana-v1.6.20-epoch230-hourly-transaction-demotion-candidate";
 pub(super) const WORKER_ENV: &str = "JETSTREAMER_HISTORICAL_WORKER_EPOCH230_HOURLY_TRANSACTION_DEMOTION";
 pub(super) const WORKER_SHA: Option<&str> = option_env!("JETSTREAMER_EPOCH230_99605380_WORKER_SHA256");
-pub(super) const RUN_ROOT: &str = if RETAINED_230 {
+pub(super) const RUN_ROOT: &str = if EXTENDED_230 {
+    "/home/ubuntu/.jetstreamer-private/qualification-230-retained-99625903-split-v1"
+} else if RETAINED_230 {
     "/home/ubuntu/.jetstreamer-private/qualification-230-retained-99618434-split-v1"
 } else if option_env!("JETSTREAMER_EPOCH230_99605380_SCRATCH_RETRY_V4").is_some() {
     "/home/ubuntu/.jetstreamer-private/qualification-230-adjacent-99610874-scratch-retry-split-v4"
@@ -20,7 +31,9 @@ pub(super) const RUN_ROOT: &str = if RETAINED_230 {
 } else {
     "/home/ubuntu/.jetstreamer-private/qualification-230-adjacent-99610874-repair-split-v1"
 };
-pub(super) const OUTPUT: &str = if RETAINED_230 {
+pub(super) const OUTPUT: &str = if EXTENDED_230 {
+    "epoch-230-slots-99603084-99625903.jet"
+} else if RETAINED_230 {
     "epoch-230-slots-99603084-99618434.jet"
 } else {
     "epoch-230-slots-99603084-99610874.jet"
@@ -45,13 +58,26 @@ pub(super) const RETAINED_TRANSACTIONS: u64 = 31_099_657_284;
 pub(super) const RETAINED_TICK_HEIGHT: u64 = 6_375_096_000;
 pub(super) const RETAINED_WRITE_COUNT: usize = 1_127;
 pub(super) const RETAINED_NEXT_WRITE_VERSION: u64 = 117_115_737_999;
-pub(super) const TERMINAL_ACCOUNTS: &str = if RETAINED_230 {
-    "3z9619fVGXtnBmKq9zzLysu9XBJ22vs1wD1WogjrkXoE"
+// Exact bank tuple from the completed 99,618,434 replay, independently verified for PoH.
+pub(super) const SECOND_RETAINED_ACCOUNTS: &str = "3z9619fVGXtnBmKq9zzLysu9XBJ22vs1wD1WogjrkXoE";
+pub(super) const SECOND_RETAINED_POH: &str = "348fa31Rr4pkVSpmGcD12dmAc86okxToZVtf8VTCwUaK";
+pub(super) const SECOND_RETAINED_BANK: &str = "46JqSvZ1zKYJAJw7qLfvuvT476NuiAc1yZBxFMzRhwqx";
+pub(super) const SECOND_RETAINED_CAPITALIZATION: u64 = 505_530_695_463_336_110;
+pub(super) const SECOND_RETAINED_TRANSACTIONS: u64 = 31_106_990_963;
+pub(super) const SECOND_RETAINED_TICK_HEIGHT: u64 = 6_375_579_840;
+pub(super) const SECOND_RETAINED_WRITE_COUNT: usize = 237;
+pub(super) const SECOND_RETAINED_NEXT_WRITE_VERSION: u64 = 117_139_817_675;
+pub(super) const TERMINAL_ACCOUNTS: &str = if EXTENDED_230 {
+    "HXpSNzruxMvZxH5N7Khn9f9GSTUAq6oFiMEefJgvAs2N"
+} else if RETAINED_230 {
+    SECOND_RETAINED_ACCOUNTS
 } else {
     RETAINED_ACCOUNTS
 };
-pub(super) const TERMINAL_POH: &str = if RETAINED_230 {
-    "348fa31Rr4pkVSpmGcD12dmAc86okxToZVtf8VTCwUaK"
+pub(super) const TERMINAL_POH: &str = if EXTENDED_230 {
+    "EuU3rE9iRT3q4DLiwXDDXYSDVLx2zXVDJTbR7wbksLo7"
+} else if RETAINED_230 {
+    SECOND_RETAINED_POH
 } else {
     RETAINED_POH
 };

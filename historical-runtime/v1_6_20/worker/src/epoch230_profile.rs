@@ -24,7 +24,9 @@ pub(crate) const BACKEND_ID: &str = "solana-v1.6.20-epoch230-vote-boundary-demot
 pub(crate) const BOOTSTRAP_SLOT: u64 = 99_603_083;
 #[cfg(feature = "epoch230-hourly-transaction-demotion")]
 pub(crate) const END_EXCLUSIVE: u64 =
-    if option_env!("JETSTREAMER_EPOCH230_99618434_RETAINED").is_some() {
+    if option_env!("JETSTREAMER_EPOCH230_99625903_RETAINED").is_some() {
+        99_625_904
+    } else if option_env!("JETSTREAMER_EPOCH230_99618434_RETAINED").is_some() {
         99_618_435
     } else {
         99_610_875
