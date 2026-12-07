@@ -29,6 +29,7 @@ CHECKPOINT_STATUS = {
     230: V / "horizon230-middle-hourly-second-runtime-v1/repair-status-after-checkpoint-v1/completion.json",
     266: V / "horizon266-hourly-checkpoint-runtime-v1/repair-status-after-checkpoint-v1/completion.json",
 }
+RETAINED_266_REPLAY_STATUS = V / "horizon266-115107409-retry-status-v1/completion.json"
 EPOCH271_RUNTIME_COMPARISON_STATUS = V / "horizon271-v1814-repair-status-v1/completion.json"
 FIELDS = ["Id", "InvocationID", "MainPID", "ExecMainStartTimestamp", "ActiveState",
           "SubState", "Job", "NRestarts"]
@@ -403,6 +404,22 @@ def placement(epoch, sample):
 
 
 def adopt(statuses):
+    if 266 in statuses and RETAINED_266_REPLAY_STATUS.is_file():
+        correction = ref(RETAINED_266_REPLAY_STATUS)
+        completed = bound(correction)
+        intent = bound(completed["intent"])
+        payload = bound(intent["payload"])
+        previous = bound(statuses[266])
+        assert completed["authenticated_exact_byte_readback"] and completed["key"] == previous["key"]
+        assert completed["key"] == "epoch-266.epoch-status.json"
+        assert bound(completed["readback"]) == payload and payload["phase"] == "replay"
+        assert payload["epoch"] == 266 and intent["publication_authorized"] is False
+        if bound(intent["previous"]) == previous:
+            statuses[266] = correction
+        else:
+            assert dt.datetime.fromisoformat(bound(previous["readback"])["sampled_at_utc"]) >= (
+                dt.datetime.fromisoformat(payload["sampled_at_utc"])
+            )
     for epoch in REGISTRATIONS:
         path = INITIAL / str(epoch) / "completion.json"
         if epoch not in statuses and path.is_file():
