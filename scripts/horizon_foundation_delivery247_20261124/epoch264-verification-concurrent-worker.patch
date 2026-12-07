@@ -1,0 +1,20 @@
+--- a/verify-264.py
++++ b/verify-264.py
+@@ -117 +117,16 @@
+-    ordinary = ops["supplemental"](live - possible.keys() - {controller, compiler}, owners, guards)
++    worker_compiler = "qa-foundation-230-99625903-retained-worker-build-v1.service"
++    ordinary = ops["supplemental"](live - possible.keys() - {controller, compiler, worker_compiler}, owners, guards)
++    if worker_compiler in live - owners.keys():
++        stage = BASE / "horizon230-99625903-retained-worker-preparation-v1"
++        reference = ref(stage / "launch.json")
++        launch = bound(reference)
++        admission = bound(launch["admission"])
++        actor = props(worker_compiler)
++        assert launch["admission"] == ref(stage / "admission.json") and launch["owner"] == actor
++        assert admission["schema"] == "foundation-epoch230-99625903-retained-worker-build-admission-v1"
++        assert admission["replay_admitted"] is admission["publication_authorized"] is False
++        assert admission["cpus"] == [56, 57] and actor["AllowedCPUs"] == "56-57"
++        assert actor["ActiveState"] == "active" and actor["MemorySwapMax"] == "0"
++        assert int(actor["MemoryMax"]) == admission["ram_bytes"] == 24 << 30
++        assert admission["home_bytes"] == 64 << 20
++        ordinary[worker_compiler] = {"owner": actor, "disk_bytes": admission["home_bytes"], "receipt": reference}
