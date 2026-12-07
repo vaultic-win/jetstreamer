@@ -81,7 +81,16 @@ const AFTER_128115710: ConsumedBootstrap = ConsumedBootstrap {
         "f7cc21da436d4dd1ba3c61790cabc1e6",
     ),
     blocks: 6_300,
-    stopped: &[],
+    stopped: &[(
+        "qa-foundation-296-128122396-namespace-v1.service",
+        "48f22513fab14885aee25e77eec34764",
+        StoppedReference::FixturePlan {
+            recipe_sha256: "d108f896d67ce0f1a95b56e9ab5547f6ef78e03ea2a5131f3551a0d0085fe794",
+            direct_sha256: "07826e7a40f5603891135695d861f8e5f665762037e9673a4e577efdb88859aa",
+            path: "/var/lib/jetstreamer/horizon296-128122396-preparation-v1/namespace-probe-scope.json",
+            plan_sha256: "b077ae0fe87655c578b1882bd606a3b5a75c68cffff0b436646d0e622e885cd9",
+        },
+    )],
 };
 
 const AFTER_128122396: ConsumedBootstrap = ConsumedBootstrap {
