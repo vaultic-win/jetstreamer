@@ -620,6 +620,9 @@ fn main() -> Result<()> {
         [command, digest] if command == "monitor-hourly296-128311552-direct-split-terminal" => {
             terminal::monitor_hourly296_128311552_direct_split_terminal(digest)?
         }
+        [command, digest] if command == "monitor-hourly296-128311552-direct-split-retry-terminal" => {
+            terminal::monitor_hourly296_128311552_direct_split_retry_terminal(digest)?
+        }
         [command, profile] if command == "check-hourly296-128287189-recovered-predecessor" => {
             terminal::check_hourly296_128287189_recovered_predecessor(profile)?
         }

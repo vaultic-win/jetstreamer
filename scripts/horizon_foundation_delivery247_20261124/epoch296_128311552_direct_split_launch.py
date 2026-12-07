@@ -12,19 +12,20 @@ BASE = Path("/var/lib/jetstreamer")
 CONTROL = BASE / "horizon-seven-publication-controller-v222"
 HELPER = BASE / "horizon224-231-retained-overlap-actors-v1/overlap-v16.py"
 PHYSICAL = {*range(18, 28), *range(82, 92)}
-STATE = BASE / "horizon296-128311552-direct-split-v1"
-RELEASE = BASE / "horizon296-128311552-direct-split-fleet-v1/acceptance.json"
-UNIT = "horizon-qualify-296-direct-128311552-split-v1.service"
-GUARD = "horizon-296-direct-128311552-split-protective-v1"
-WATCHER = "epoch296-direct-128311552-split-terminal-v1.service"
-ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-296-direct-128311552-split-v1")
 FIRST, LAST = 128_301_970, 128_311_552
 PRODUCER_GIB, SCRATCH_GIB = 208, 144
 HOME_BYTES = 10 << 30
 RECEIPT_BYTES = 128 << 20
 
 
-def launch():
+def launch(retry=False):
+    version = "v2" if retry else "v1"
+    STATE = BASE / f"horizon296-128311552-direct-split-{version}"
+    RELEASE = BASE / f"horizon296-128311552-direct-split-fleet-{version}/acceptance.json"
+    UNIT = f"horizon-qualify-296-direct-128311552-split-{version}.service"
+    GUARD = f"horizon-296-direct-128311552-split-protective-{version}"
+    WATCHER = f"epoch296-direct-128311552-split-terminal-{version}.service"
+    ROOT = Path(f"/home/ubuntu/.jetstreamer-private/qualification-296-direct-128311552-split-{version}")
     assert os.geteuid() == 0 and __debug__
     os.umask(0o077)
     ops = runpy.run_path(str(HELPER))
@@ -52,14 +53,17 @@ def launch():
     assert profile["home_tree_cap_bytes"] == HOME_BYTES and profile["external_home_reserve_bytes"] == RECEIPT_BYTES
     assert profile["terminal_unit"] == WATCHER and profile["guard_unit"] == GUARD + ".service"
     assert profile["native_cli_qualified"] and not profile["replay_admitted"] and not profile["publication_authorized"]
-    assert len(profile["readonly_bindings"]) == 5
+    assert len(profile["readonly_bindings"]) == (6 if retry else 5)
+    if retry:
+        assert profile["retry_mount_qualification"] == bound(preflight)["retry_mount_qualification"]
+        assert bound(profile["retry_mount_qualification"])["read_only_mounts"]["existing_epoch297_directory"]
     assert profile["canonical_selection"] == [FIRST, 128_303_999]
     assert profile["source"] == release["source"]
     source = bound(profile["source"])
     assert source["predecessor_full_poh"]["sha256"] == "9c732f572c28606046fee066c0fae268d4d21a403e3d4f4e98b473b98e346d07"
     fixture_ref = bound(profile["fixture_fit"])["fixture_assets"]["fixture_support.py"]
     fixture_path = Path(fixture_ref["path"])
-    assert fixture_path == BASE / "horizon296-128311552-direct-split-fixture-tools-v1/fixture_support.py"
+    assert fixture_path == BASE / f"horizon296-128311552-direct-split-fixture-tools-{version}/fixture_support.py"
     assert ref(fixture_path) == fixture_ref
     spec = importlib.util.spec_from_file_location("split_launch", fixture_path)
     split = importlib.util.module_from_spec(spec)
@@ -73,7 +77,8 @@ def launch():
     assert release["binding"]["path"] + " run" in binding_command
     assert ref(release["binding"]["path"]) == release["binding"]
     directory = BASE / f"horizon262-foundation-roster-296-128311552-launch-{time.time_ns()}"
-    roster_ref = json.loads(run(release["roster"]["path"],str(directory),"--direct296-128311552-split-quote",timeout=75))
+    quote = "--direct296-128311552-split-retry-quote" if retry else "--direct296-128311552-split-quote"
+    roster_ref = json.loads(run(release["roster"]["path"],str(directory),quote,timeout=75))
     assert roster_ref == ref(directory / "roster.json")
     roster = bound(roster_ref)
     cap = roster["capacity"]
@@ -106,6 +111,9 @@ def launch():
             if line.startswith(("horizon-","epoch","foundation-","qa-","archive-","jetstreamer-","gent-foundation"))}
         controller = "qa-227-checkpoint-98209556-controller-v1.service"
         aux = {
+            "qa-227-checkpoint-98217355-controller-v1.service": (
+                BASE/"horizon227-checkpoint-98217355-production-v1/controller-launch.json",
+                "owner", "8", 512<<20),
             "epoch231-99926737-retained-terminal-v1.service": (
                 BASE/"horizon231-99926737-retained-runtime-v1/terminal-watcher.json","watcher","9",2<<30),
             controller: (
@@ -178,6 +186,8 @@ def launch():
             ROOT / item for item in ("ledger", "output", "scratch", "receipts", "state", "ledger/input",
                 "ledger/compact-indexes", "ledger/compact-indexes/295", "ledger/compact-indexes/296")
         }
+        if retry:
+            expected_root_members.add(ROOT / "ledger/compact-indexes/297")
         expected_placeholders = {Path(row["destination"]) for row in profile["readonly_bindings"]}
         assert set(ROOT.rglob("*")) == expected_root_members | expected_placeholders
         for path in {ROOT, *expected_root_members}:
@@ -207,7 +217,7 @@ def launch():
             "minimum_free_bytes":floor,"guard_plan_path":str(STATE/"guard-plan.json"),
             "guard_sha256":profile["guard"]["sha256"],"release_root":str(STATE/"startup"),
         },0o444)
-        settings=[item for item in split.startup_settings(profile) if item!="--property=AllowedCPUs=18"]
+        settings=[item for item in split.startup_settings(profile) if not item.startswith("--property=AllowedCPUs=")]
         settings.extend("--property="+item for item in ("AllowedCPUs=18-25","CPUAffinity=18-25",f"MemoryMax={PRODUCER_GIB}G",
             "RuntimeMaxSec=21600","TasksMax=512","Restart=no","KillMode=control-group","OOMPolicy=kill",
             "TimeoutStopSec=60","LimitCORE=0","PrivateTmp=yes","ProtectControlGroups=yes",
@@ -227,6 +237,9 @@ def launch():
             iid,pid=identity["producer_invocation_id"],identity["main_pid"]
             proc=Path("/proc")/str(pid)
             mounts={row.split()[4]:row.split()[5].split(",") for row in (proc/"mountinfo").read_text().splitlines()}
+            if retry:
+                assert "ro" in mounts[str(ROOT/"ledger/compact-indexes")]
+                assert (proc/"root"/str(ROOT/"ledger/compact-indexes/297").lstrip("/")).is_dir()
             for row in profile["readonly_bindings"]:
                 path=row["destination"]
                 stamp=(proc/"root"/path.lstrip("/")).stat()
@@ -277,13 +290,15 @@ def launch():
                 "launched":True,"canonical_epoch_publication_authorized":False,
                 "remote_mutations":False,"r2_mutations":False})
             collector=release["collector"]
+            monitor = ("monitor-hourly296-128311552-direct-split-retry-terminal" if retry
+                       else "monitor-hourly296-128311552-direct-split-terminal")
             run("systemd-run","--quiet","--service-type=exec","--unit="+WATCHER,
                 "--property=AllowedCPUs=27","--property=CPUAffinity=27","--property=MemoryMax=2G",
                 "--property=MemorySwapMax=0","--property=RuntimeMaxSec=21750",
                 "--property=ProtectSystem=strict","--property=ProtectHome=read-only",
                 "--property=PrivateNetwork=yes","--property=NoNewPrivileges=yes",
                 f"--property=ReadWritePaths={STATE}","--",collector["path"],
-                "monitor-hourly296-128311552-direct-split-terminal",registration["sha256"])
+                monitor,registration["sha256"])
             watcher=props(WATCHER,"ActiveState,AllowedCPUs,InvocationID,MainPID,MemoryMax,MemorySwapMax")
             assert watcher["ActiveState"]=="active" and watcher["AllowedCPUs"]=="27"
             assert watcher["MemoryMax"]==str(2<<30) and watcher["MemorySwapMax"]=="0" and int(watcher["MainPID"])>0
@@ -303,5 +318,5 @@ def launch():
 
 
 if __name__ == "__main__":
-    assert len(sys.argv) == 1
-    launch()
+    assert sys.argv[1:] in ([], ["--retry"])
+    launch(retry=bool(sys.argv[1:]))

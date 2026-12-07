@@ -87,6 +87,12 @@ const EPOCH296_128301969_FIXTURE_RECEIPTS: &str =
 const EPOCH296_128311552_RECEIPTS: &str =
     "/var/lib/jetstreamer/horizon296-128311552-direct-split-v1/guard-receipts";
 #[cfg(feature = "epoch227-split-periodic-guard")]
+const EPOCH296_128311552_RETRY_RECEIPTS: &str =
+    "/var/lib/jetstreamer/horizon296-128311552-direct-split-v2/guard-receipts";
+#[cfg(feature = "epoch227-split-periodic-guard")]
+const EPOCH296_128311552_RETRY_FIXTURE_RECEIPTS: &str =
+    "/var/lib/jetstreamer/horizon296-128311552-direct-split-fixture-v2/guard-receipts";
+#[cfg(feature = "epoch227-split-periodic-guard")]
 const EPOCH296_128311552_FIXTURE_RECEIPTS: &str =
     "/var/lib/jetstreamer/horizon296-128311552-direct-split-fixture-v1/guard-receipts";
 #[cfg(feature = "epoch227-split-periodic-guard")]
@@ -303,6 +309,14 @@ impl Scope {
             super::EPOCH296_128311552_SPLIT_UNIT => Some((
                 EPOCH296_128311552_RECEIPTS,
                 EPOCH296_128311552_RECEIPTS,
+            )),
+            super::EPOCH296_128311552_SPLIT_RETRY_UNIT => Some((
+                EPOCH296_128311552_RETRY_RECEIPTS,
+                EPOCH296_128311552_RETRY_RECEIPTS,
+            )),
+            super::EPOCH296_128311552_SPLIT_RETRY_FIXTURE_UNIT => Some((
+                EPOCH296_128311552_RETRY_FIXTURE_RECEIPTS,
+                EPOCH296_128311552_RETRY_FIXTURE_RECEIPTS,
             )),
             super::EPOCH296_128311552_SPLIT_FIXTURE_UNIT => Some((
                 EPOCH296_128311552_FIXTURE_RECEIPTS,
@@ -1390,6 +1404,14 @@ mod tests {
             (
                 super::super::EPOCH296_128311552_SPLIT_UNIT,
                 "qualification-296-direct-128311552-split-v1",
+            ),
+            (
+                super::super::EPOCH296_128311552_SPLIT_RETRY_UNIT,
+                "qualification-296-direct-128311552-split-v2",
+            ),
+            (
+                super::super::EPOCH296_128311552_SPLIT_RETRY_FIXTURE_UNIT,
+                "qualification-296-direct-128311552-split-fixture-v2",
             ),
             (
                 super::super::EPOCH296_128311552_SPLIT_FIXTURE_UNIT,
