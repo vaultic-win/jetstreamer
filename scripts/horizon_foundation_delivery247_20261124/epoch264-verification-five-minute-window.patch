@@ -1,0 +1,5 @@
+--- a/verify-264-v2.py
++++ b/verify-264-v2.py
+@@ -31 +31 @@
+-RAM, DISK, RUNTIME = 8 << 30, 64 << 20, 420
++RAM, DISK, RUNTIME = 8 << 30, 64 << 20, 300
