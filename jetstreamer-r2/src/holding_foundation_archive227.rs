@@ -232,11 +232,11 @@ pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> 
     );
     let readback = if route.last == 98_178_132 {
         openpgp::ParkReadback {
-            concurrency: 8,
+            concurrency: 1,
             retry: RemoteRangeRetry {
                 idle_timeout: Some(std::time::Duration::from_secs(30)),
                 total_timeout: Some(std::time::Duration::from_secs(100)),
-                range_size_limit: Some(16 << 20),
+                range_size_limit: Some(64 << 20),
                 max_retries: 4,
             },
             existing: plan.existing_ciphertext,
