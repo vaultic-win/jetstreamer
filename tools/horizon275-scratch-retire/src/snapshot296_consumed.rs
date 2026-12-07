@@ -828,7 +828,7 @@ const AFTER_128287189: ConsumedBootstrap = ConsumedBootstrap {
     epoch: 296,
     bucket: "mainnet-beta-ledger-us-ny5",
     prefix: "127870084/hourly",
-    custody_sha: Some("fa09782783fc74877d03426c4e6675af913ed411493b00581ec5c4554d9a73f8"),
+    custody_sha: Some("fa09782783fc74877d03426c4d6665af913ed411493b00581ec5c4554d9a73f8"),
     slot: 128_287_189,
     terminal_slot: 128_301_969,
     state: "/var/lib/jetstreamer/horizon296-128287189-bootstrap-retirement-v1",
