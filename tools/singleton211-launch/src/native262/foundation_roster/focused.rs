@@ -497,6 +497,13 @@ pub(super) static FIRST_HOURLY: &[FirstHourly] = &[
         roster_schema: "foundation-epoch296-128273877-direct-split-roster-binding-v1",
         monitor_command: "monitor-hourly296-128273877-direct-split-terminal", custody_field: "bootstrap_custody",
     },
+    FirstHourly {
+        replay: &DIRECT_128287189_296, all_cpus: "18-27", exclusive: "18-27,82-91",
+        guard_cpu: 26, terminal_cpu: 27, terminal_cores: "27,91", first_recorded: 128_273_878,
+        terminal_unit: "epoch296-direct-128287189-split-terminal-v1.service",
+        roster_schema: "foundation-epoch296-128287189-direct-split-roster-binding-v1",
+        monitor_command: "monitor-hourly296-128287189-direct-split-terminal", custody_field: "bootstrap_custody",
+    },
 ];
 
 pub(super) fn first_hourly(unit: &str) -> Option<&'static FirstHourly> {
@@ -2254,6 +2261,26 @@ pub(super) const DIRECT_128273877_296: Focused = Focused {
     receipt_disk: 128 << 20,
     ..ADJACENT_128237150_296
 };
+pub(super) const DIRECT_128287189_296_FLAG: &str =
+    "--direct296-128287189-split-quote";
+pub(super) const DIRECT_128287189_296_GUARD: &str =
+    "/var/lib/jetstreamer/horizon296-128287189-direct-guard-build-v1/output/guard";
+pub(super) const DIRECT_128287189_296: Focused = Focused {
+    unit: "horizon-qualify-296-direct-128287189-split-v1.service",
+    guard: "horizon-296-direct-128287189-split-protective-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-296-direct-128287189-split-v1",
+    first: 128_273_878,
+    last: 128_287_189,
+    kind: "epoch296-private-direct-128287189-split-window",
+    preflight_schema: "foundation-epoch296-128287189-direct-split-preflight-v1",
+    state: "/var/lib/jetstreamer/horizon296-128287189-direct-split-v1",
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH296_128287189_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
+    profile_sha: match option_env!("JETSTREAMER_EPOCH296_128287189_PROFILE_SHA256") { Some(sha) => sha, None => "" },
+    scratch_cap: 10 << 30,
+    producer_memory: 208 << 30,
+    receipt_disk: 128 << 20,
+    ..ADJACENT_128237150_296
+};
 
 pub(super) const CHECKPOINT_264_FLAG: &str = "--checkpoint264-114058310-split-quote";
 pub(super) const CHECKPOINT_264_GUARD: &str =
@@ -2437,6 +2464,7 @@ pub(super) const SCOPES: &[&Focused] = &[
     &RETAINED_128245311_296,
     &RETAINED_128258593_296,
     &DIRECT_128273877_296,
+    &DIRECT_128287189_296,
 ];
 
 pub(super) fn codec_window_296_drained_sample(n: &mut Native, row: &Value) -> Result<Value> {
@@ -3398,6 +3426,8 @@ pub(super) fn first_hourly_drained(n: &mut Native, hourly: &FirstHourly, row: &V
                 "foundation-epoch296-128245311-retained-split-pid1-exit-v1".to_owned()
             } else if scope.is_checkpoint264() {
                 "foundation-epoch264-114058310-split-pid1-exit-v1".to_owned()
+            } else if scope.unit == DIRECT_128287189_296.unit {
+                "foundation-epoch296-128287189-direct-split-pid1-exit-v1".to_owned()
             } else if scope.unit == DIRECT_128273877_296.unit {
                 "foundation-epoch296-128273877-direct-split-pid1-exit-v1".to_owned()
             } else if scope.unit == RETAINED_128258593_296.unit {
@@ -3432,6 +3462,8 @@ pub(super) fn first_hourly_drained(n: &mut Native, hourly: &FirstHourly, row: &V
                 "foundation-epoch296-128245311-retained-split-terminal-v1".to_owned()
             } else if scope.is_checkpoint264() {
                 "foundation-epoch264-114058310-split-terminal-v1".to_owned()
+            } else if scope.unit == DIRECT_128287189_296.unit {
+                "foundation-epoch296-128287189-direct-split-terminal-v1".to_owned()
             } else if scope.unit == DIRECT_128273877_296.unit {
                 "foundation-epoch296-128273877-direct-split-terminal-v1".to_owned()
             } else if scope.unit == RETAINED_128258593_296.unit {
@@ -4950,7 +4982,7 @@ impl Focused {
         if self.is_checkpoint264() {
             return 2 << 30;
         }
-        if [RETAINED_99579782_230.unit, RETAINED_99579782_RETRY_230.unit, ADJACENT_99587581_230.unit, ADJACENT_99595323_230.unit, ADJACENT_99603083_230.unit, ADJACENT_99610874_230.unit, TRACE_99610874_230.unit, REPAIR_99610874_230.unit, COLD_CURSOR_RETRY_99610874_230.unit, SCRATCH_RETRY_99610874_230.unit, SCRATCH_RETRY_V4_99610874_230.unit, HELD_128186873_296.unit, ADJACENT_128193392_296.unit, ADJACENT_128199943_296.unit, ADJACENT_128207919_296.unit, ADJACENT_128215124_296.unit, ADJACENT_128221989_296.unit, ADJACENT_128229757_296.unit, ADJACENT_128237150_296.unit, RETAINED_128245311_296.unit, RETAINED_128258593_296.unit, DIRECT_128273877_296.unit].contains(&self.unit) {
+        if [RETAINED_99579782_230.unit, RETAINED_99579782_RETRY_230.unit, ADJACENT_99587581_230.unit, ADJACENT_99595323_230.unit, ADJACENT_99603083_230.unit, ADJACENT_99610874_230.unit, TRACE_99610874_230.unit, REPAIR_99610874_230.unit, COLD_CURSOR_RETRY_99610874_230.unit, SCRATCH_RETRY_99610874_230.unit, SCRATCH_RETRY_V4_99610874_230.unit, HELD_128186873_296.unit, ADJACENT_128193392_296.unit, ADJACENT_128199943_296.unit, ADJACENT_128207919_296.unit, ADJACENT_128215124_296.unit, ADJACENT_128221989_296.unit, ADJACENT_128229757_296.unit, ADJACENT_128237150_296.unit, RETAINED_128245311_296.unit, RETAINED_128258593_296.unit, DIRECT_128273877_296.unit, DIRECT_128287189_296.unit].contains(&self.unit) {
             return 2 << 30;
         }
         if self.unit == RETAINED_99571829_230.unit {
@@ -6136,6 +6168,7 @@ impl Focused {
             RETAINED_128245311_296.unit,
             RETAINED_128258593_296.unit,
             DIRECT_128273877_296.unit,
+            DIRECT_128287189_296.unit,
         ].contains(&self.unit)
     }
 
@@ -6324,8 +6357,11 @@ impl Focused {
 
     fn retained_296_split_preflight(&self, receipt: &Value, profile: &Value) -> Result<()> {
         let successor = self.unit == RETAINED_128258593_296.unit;
-        let direct = self.unit == DIRECT_128273877_296.unit;
-        let (scratch, guard) = if direct {
+        let next_direct = self.unit == DIRECT_128287189_296.unit;
+        let direct = next_direct || self.unit == DIRECT_128273877_296.unit;
+        let (scratch, guard) = if next_direct {
+            (144_u64 << 30, DIRECT_128287189_296_GUARD)
+        } else if direct {
             (144_u64 << 30, DIRECT_128273877_296_GUARD)
         } else if successor {
             (192_u64 << 30, RETAINED_128258593_296_GUARD)
@@ -6345,7 +6381,25 @@ impl Focused {
                 "epoch 296 successor lacks its verified predecessor overlap",
             );
         }
-        if direct {
+        if next_direct {
+            let footprint = binding(&profile["bootstrap_footprint"])?.sealed()?;
+            let child = binding(&source["bootstrap_child"])?.sealed()?;
+            let prior = binding(&profile["predecessor_terminal"])?.sealed()?;
+            let checkpoint = &prior["private_output"]["terminal_checkpoint"];
+            ensure!(
+                prior["schema"] == "foundation-epoch296-128273877-direct-split-terminal-v1"
+                    && checkpoint == &source["predecessor_checkpoint"]
+                    && checkpoint["slot"] == self.first - 1 && checkpoint["slot_complete"] == true
+                    && child["result"]["parentSlot"] == checkpoint["slot"]
+                    && child["result"]["previousBlockhash"] == checkpoint["last_blockhash"]
+                    && footprint["bootstrap"] == profile["bootstrap_custody"]
+                    && footprint["independently_rehashed_snapshot"]["sha256"] == source["bootstrap"]["sha256"]
+                    && footprint["snapshot_extracted"] == false
+                    && footprint["block_rounded_regular_bytes"].as_u64()
+                        .is_some_and(|bytes| bytes > 0 && bytes < scratch - (64 << 20)),
+                "epoch 296 adjacent replay lacks the verified Bank, finalized child or measured footprint",
+            );
+        } else if direct {
             let comparison = binding(&source["strict_overlap"])?.sealed()?;
             let outcome = binding(&comparison["result"])?.sealed()?;
             let footprint = binding(&profile["bootstrap_footprint"])?.sealed()?;
@@ -6399,7 +6453,12 @@ impl Focused {
                 && profile["replay_admitted"] == false && profile["publication_authorized"] == false
                 && source["bootstrap_custody"] == profile["bootstrap_custody"]
                 && source["bootstrap"] == input["input"]
-                && if direct {
+                && if next_direct {
+                    source["new_bootstrap_bytes"] == 21_506_700_255_u64
+                        && input["input"]["bytes"] == 21_506_700_255_u64
+                        && input["input"]["generation"] == "1649156940861569"
+                        && profile["expected_poh_blocks"] == 13_000
+                } else if direct {
                     source["new_bootstrap_bytes"] == 21_443_773_004_u64
                         && input["input"]["bytes"] == 21_443_773_004_u64
                         && input["input"]["generation"] == "1649156947609567"
@@ -6416,7 +6475,11 @@ impl Focused {
                 && previous["producer_drained"] == true && previous["guard_drained"] == true
                 && verified["verified"] == true && verified["full_poh_verified"] == true
                 && verified["terminal"] == profile["predecessor_terminal"]
-                && if direct {
+                && if next_direct {
+                    verified["positions"] == 15_284 && verified["blocks"] == 14_900
+                        && verified["producer_invocation"] == previous["invocation_id"]
+                        && verified["archive"] == previous["private_output"]["archive"]
+                } else if direct {
                     verified["positions"] == 28_836 && verified["blocks"] == 28_200
                 } else {
                     verified["positions"] == profile["expected_overlap_positions"]
@@ -6471,7 +6534,7 @@ impl Focused {
             self.checkpoint264_preflight(&receipt, &profile)?;
             return Ok(reference);
         }
-        if [RETAINED_128245311_296.unit, RETAINED_128258593_296.unit, DIRECT_128273877_296.unit].contains(&self.unit) {
+        if [RETAINED_128245311_296.unit, RETAINED_128258593_296.unit, DIRECT_128273877_296.unit, DIRECT_128287189_296.unit].contains(&self.unit) {
             self.retained_296_split_preflight(&receipt, &profile)?;
             return Ok(reference);
         }
@@ -7188,8 +7251,8 @@ impl Focused {
                     && token["publication_authorized"] == false
                     && released["schema"] == if self.is_checkpoint264() {
                         "foundation-epoch264-114058310-split-guard-release-fit-v1".to_owned()
-                    } else if [RETAINED_128245311_296.unit, RETAINED_128258593_296.unit, DIRECT_128273877_296.unit].contains(&self.unit) {
-                        format!("foundation-epoch296-{}-{}-split-guard-release-fit-v1", self.last, if self.unit == DIRECT_128273877_296.unit { "direct" } else { "retained" })
+                    } else if [RETAINED_128245311_296.unit, RETAINED_128258593_296.unit, DIRECT_128273877_296.unit, DIRECT_128287189_296.unit].contains(&self.unit) {
+                        format!("foundation-epoch296-{}-{}-split-guard-release-fit-v1", self.last, if [DIRECT_128273877_296.unit, DIRECT_128287189_296.unit].contains(&self.unit) { "direct" } else { "retained" })
                     } else if [HELD_128186873_296.unit, ADJACENT_128193392_296.unit, ADJACENT_128199943_296.unit, ADJACENT_128207919_296.unit, ADJACENT_128215124_296.unit, ADJACENT_128221989_296.unit, ADJACENT_128229757_296.unit, ADJACENT_128237150_296.unit].contains(&self.unit) {
                         "foundation-epoch296-codec-window-guard-release-fit-v1".to_owned()
                     } else if self.has_split_startup() {

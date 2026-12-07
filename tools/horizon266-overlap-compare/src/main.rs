@@ -611,6 +611,9 @@ fn main() -> Result<()> {
         [command, digest] if command == "monitor-hourly296-128273877-direct-split-terminal" => {
             terminal::monitor_hourly296_128273877_direct_split_terminal(digest)?
         }
+        [command, digest] if command == "monitor-hourly296-128287189-direct-split-terminal" => {
+            terminal::monitor_hourly296_128287189_direct_split_terminal(digest)?
+        }
         [command, terminal, verification] if command == "compare-hourly296-128245311-overlap" => {
             terminal::compare_hourly296_128245311_overlap(terminal, verification)?
         }

@@ -983,6 +983,9 @@ pub(super) fn monitor_hourly296_128258593_retained_split_terminal(launch_sha: &s
 pub(super) fn monitor_hourly296_128273877_direct_split_terminal(launch_sha: &str) -> Result<Value> {
     hourly::monitor(&hourly::EPOCH296_128273877_DIRECT_SPLIT, launch_sha)
 }
+pub(super) fn monitor_hourly296_128287189_direct_split_terminal(launch_sha: &str) -> Result<Value> {
+    hourly::monitor(&hourly::EPOCH296_128287189_DIRECT_SPLIT, launch_sha)
+}
 
 pub(super) fn compare_hourly296_128245311_overlap(
     terminal_sha: &str,
