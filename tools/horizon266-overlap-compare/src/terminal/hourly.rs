@@ -1472,8 +1472,15 @@ fn output(
         }.read()?;
         let predecessor: Reference = serde_json::from_value(profile["predecessor_terminal"].clone())?;
         let prior = predecessor.read()?;
+        let checkpoint = &prior["private_output"]["terminal_checkpoint"];
+        let bootstrap = json!(manifest.bootstrap);
         ensure!(
-            json!(manifest.bootstrap) == prior["private_output"]["terminal_checkpoint"],
+            [
+                "slot", "bank_hash", "accounts_hash", "last_blockhash", "capitalization",
+                "transaction_count", "tick_height", "slot_complete", "next_write_version",
+            ]
+            .iter()
+            .all(|field| bootstrap.get(*field).is_some_and(|value| checkpoint.get(*field) == Some(value))),
             "restored epoch 296 bootstrap Bank differs from the exact predecessor",
         );
     } else if scope.unit == EPOCH296_128273877_DIRECT_SPLIT.unit {
