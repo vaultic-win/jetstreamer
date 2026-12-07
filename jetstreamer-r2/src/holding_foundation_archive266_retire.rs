@@ -117,6 +117,7 @@ const RESTORE_UNIT: &str = "foundation-266-115063169-archive-restore-v1.service"
 const BOOKED_RESTORE: &str = "holding-foundation-266-115063169-restore-booked";
 const RANGED_RESTORE: &str = "holding-foundation-266-115063169-restore-ranged";
 const DEADLINE_RESTORE: &str = "holding-foundation-266-115063169-restore-deadline";
+const SUBRANGE_RESTORE: &str = "holding-foundation-266-115063169-restore-subrange";
 const RESTORE_RAM: u64 = 4 << 30;
 const RESTORE_EVIDENCE: u64 = 64 << 20;
 
@@ -166,6 +167,20 @@ fn restore_booking(action: &str) -> Option<RestoreBooking> {
                 max_retries: 4,
             },
         }),
+        SUBRANGE_RESTORE => Some(RestoreBooking {
+            unit: "foundation-266-115063169-archive-restore-subrange-v4.service",
+            state: "/var/lib/jetstreamer/horizon266-115063169-archive-restore-subrange-v4",
+            destination: "restores/archive266-115063169-deadline-v3",
+            memory: 6 << 30,
+            concurrency: 8,
+            retry: RemoteRangeRetry {
+                idle_timeout: Some(std::time::Duration::from_secs(30)),
+                total_timeout: Some(std::time::Duration::from_secs(100)),
+                range_size_limit: Some(16 << 20),
+                timeout_subrange_size: Some(1 << 20),
+                max_retries: 4,
+            },
+        }),
         _ => None,
     }
 }
@@ -188,7 +203,7 @@ struct Plan {
 pub(super) fn command(action: &str) -> bool {
     (matches!(action, CHECK | APPLY)
         || (WINDOW_115063169
-            && matches!(action, RESTORE | BOOKED_RESTORE | RANGED_RESTORE | DEADLINE_RESTORE)))
+            && matches!(action, RESTORE | BOOKED_RESTORE | RANGED_RESTORE | DEADLINE_RESTORE | SUBRANGE_RESTORE)))
         && is_lower_hex(PARK_IID, 32)
         && digest(LAUNCH_SHA)
         && digest(KEY_PROOF_SHA)
@@ -986,6 +1001,21 @@ mod tests {
         candidate["archive_segment_manifest"]["sha256"] = json!("0".repeat(64));
         assert!(retained_manifest(&candidate).is_err());
         Ok(())
+    }
+
+    #[test]
+    fn subrange_restore_uses_a_distinct_booking_and_preserves_range_deadlines() {
+        let prior = restore_booking(DEADLINE_RESTORE).unwrap();
+        let successor = restore_booking(SUBRANGE_RESTORE).unwrap();
+        assert_ne!(prior.unit, successor.unit);
+        assert_ne!(prior.state, successor.state);
+        assert_ne!(prior.destination, successor.destination);
+        assert_eq!(prior.memory, successor.memory);
+        assert_eq!(prior.concurrency, successor.concurrency);
+        assert_eq!(prior.retry.total_timeout, successor.retry.total_timeout);
+        assert_eq!(prior.retry.range_size_limit, successor.retry.range_size_limit);
+        assert_eq!(prior.retry.timeout_subrange_size, None);
+        assert_eq!(successor.retry.timeout_subrange_size, Some(1 << 20));
     }
 
     #[test]
