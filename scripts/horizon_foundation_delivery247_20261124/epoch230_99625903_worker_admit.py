@@ -61,8 +61,8 @@ def main():
         "worker": "3f12d451333bcb676a655c255302d888602df25d9e161c47da8c17e8512bf329",
         "guard": "7e5582e189dfb643ed5b9308c6dae71fd36022b2151d4b9918d01e55be360249",
         "fixture": "91dc618c48ab391cc5701e705c018fe15edec23bf897a97d6503a50cf26a2b5c",
-    }[component]
-    assert recipe_ref["sha256"] == expected
+    }
+    assert recipe_ref["sha256"] == expected[component]
     recipe = bound(recipe_ref)
     if startup_fixture:
         scope_ref, revision = recipe["scope"], recipe["source_revision"]
@@ -185,11 +185,12 @@ def main():
                    for name, actor in owners.items()):
                 raise Waiting("protected owner changed during the quote")
             guards = {}
-            for guard in roster["periodic_guards"].values():
-                assert props(guard["timer"], "ActiveState,InvocationID,Unit") == {
-                    "ActiveState": "active", "InvocationID": guard["timer_invocation_id"], "Unit": guard["unit"],
+            for periodic_guard in roster["periodic_guards"].values():
+                assert props(periodic_guard["timer"], "ActiveState,InvocationID,Unit") == {
+                    "ActiveState": "active", "InvocationID": periodic_guard["timer_invocation_id"],
+                    "Unit": periodic_guard["unit"],
                 }
-                guards[guard["unit"]] = props(guard["unit"], "AllowedCPUs")
+                guards[periodic_guard["unit"]] = props(periodic_guard["unit"], "AllowedCPUs")
             running = {line.split()[0] for line in run(
                 "systemctl", "list-units", "--type=service", "--state=running,activating",
                 "--plain", "--no-pager", "--no-legend",
