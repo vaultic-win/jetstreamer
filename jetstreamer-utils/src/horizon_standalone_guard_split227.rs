@@ -72,6 +72,12 @@ const EPOCH296_128273877_RECEIPTS: &str =
 const EPOCH296_128273877_FIXTURE_RECEIPTS: &str =
     "/var/lib/jetstreamer/horizon296-128273877-direct-split-fixture-v1/guard-receipts";
 #[cfg(feature = "epoch227-split-periodic-guard")]
+const EPOCH296_128287189_RECEIPTS: &str =
+    "/var/lib/jetstreamer/horizon296-128287189-direct-split-v1/guard-receipts";
+#[cfg(feature = "epoch227-split-periodic-guard")]
+const EPOCH296_128287189_FIXTURE_RECEIPTS: &str =
+    "/var/lib/jetstreamer/horizon296-128287189-direct-split-fixture-v1/guard-receipts";
+#[cfg(feature = "epoch227-split-periodic-guard")]
 const EPOCH230_ADJACENT_HOME_BYTES: u64 = 8 << 30;
 #[cfg(feature = "epoch227-split-periodic-guard")]
 const EPOCH230_ADJACENT_RECEIPTS: &str =
@@ -265,6 +271,14 @@ impl Scope {
             super::EPOCH296_RETAINED_SPLIT_FIXTURE_UNIT => Some((
                 EPOCH296_RETAINED_FIXTURE_RECEIPTS,
                 EPOCH296_RETAINED_FIXTURE_RECEIPTS,
+            )),
+            super::EPOCH296_128287189_SPLIT_UNIT => Some((
+                EPOCH296_128287189_RECEIPTS,
+                EPOCH296_128287189_RECEIPTS,
+            )),
+            super::EPOCH296_128287189_SPLIT_FIXTURE_UNIT => Some((
+                EPOCH296_128287189_FIXTURE_RECEIPTS,
+                EPOCH296_128287189_FIXTURE_RECEIPTS,
             )),
             super::EPOCH296_128273877_SPLIT_UNIT => Some((
                 EPOCH296_128273877_RECEIPTS,
@@ -1319,7 +1333,7 @@ mod tests {
 
     #[cfg(feature = "epoch227-split-periodic-guard")]
     #[test]
-    fn epoch296_128273877_direct_split_requires_both_caps_and_exact_receipts() {
+    fn direct_epoch296_split_requires_both_caps_and_exact_receipts() {
         for (unit, root) in [
             (
                 super::super::EPOCH296_128273877_SPLIT_UNIT,
@@ -1328,6 +1342,14 @@ mod tests {
             (
                 super::super::EPOCH296_128273877_SPLIT_FIXTURE_UNIT,
                 "qualification-296-direct-128273877-split-fixture-v1",
+            ),
+            (
+                super::super::EPOCH296_128287189_SPLIT_UNIT,
+                "qualification-296-direct-128287189-split-v1",
+            ),
+            (
+                super::super::EPOCH296_128287189_SPLIT_FIXTURE_UNIT,
+                "qualification-296-direct-128287189-split-fixture-v1",
             ),
         ] {
             check_natural_split_budget(
