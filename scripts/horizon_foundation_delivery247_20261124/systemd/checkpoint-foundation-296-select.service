@@ -1,0 +1,17 @@
+[Unit]
+Description=Select the epoch 296 prefix from its verified private restore
+ConditionPathExists=/var/lib/jetstreamer/horizon296-retained-prefix-restore-v1/restored.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon296-virtual-assembly-inputs-v1/prefix-selection-run-v1/verified-drain.json
+
+[Service]
+Type=exec
+ExecStartPre=/bin/sh -ec 'echo "3a8a5c388d8893c537a2ee38bcd46fcb6ff3036bf05bb77506dd14ba16ad0910  /var/lib/jetstreamer/horizon296-virtual-assembly-inputs-v1/admit-restored-prefix-v2.py" | /usr/bin/sha256sum --check --status'
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon296-virtual-assembly-inputs-v1/admit-restored-prefix-v2.py --await
+UMask=0077
+MemoryMax=512M
+MemorySwapMax=0
+TasksMax=64
+RuntimeMaxSec=8h
+
+[Install]
+WantedBy=multi-user.target

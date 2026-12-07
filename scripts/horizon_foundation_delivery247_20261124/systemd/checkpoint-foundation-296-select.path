@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch for the authenticated epoch 296 restored prefix
+
+[Path]
+PathChanged=/var/lib/jetstreamer/horizon296-retained-prefix-restore-v1/restored.json
+
+[Install]
+WantedBy=multi-user.target
