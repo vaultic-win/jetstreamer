@@ -2195,7 +2195,7 @@ fn listed_owners(n: &mut Native) -> Result<BTreeSet<String>> {
         .lines()
         .filter_map(|line| {
             let unit = line.split_whitespace().next()?;
-            let scoped = matches!(unit, overlap212::UNIT | overlap231::REPAIR_UNIT)
+            let scoped = matches!(unit, overlap212::UNIT | overlap212::BOUNDARY_UNIT | overlap231::REPAIR_UNIT)
                 || FIRST_HOURLY.iter().any(|scope| scope.terminal_unit == unit)
                 || ["horizon-", "foundation-", "archive-", "jetstreamer-"]
                     .iter()
@@ -2981,8 +2981,12 @@ fn measure(
     let active_overlap_231 = before.contains(overlap_231_unit)
         .then(|| overlap231::active(n, overlap_231_unit))
         .transpose()?;
-    let active_overlap_212 = before.contains(overlap212::UNIT)
-        .then(|| overlap212::active(n))
+    let mut overlap_212_units = [overlap212::UNIT, overlap212::BOUNDARY_UNIT]
+        .into_iter().filter(|unit| before.contains(*unit));
+    let overlap_212_unit = overlap_212_units.next().unwrap_or(overlap212::UNIT);
+    ensure!(overlap_212_units.next().is_none(), "epoch 212 comparisons overlap");
+    let active_overlap_212 = before.contains(overlap_212_unit)
+        .then(|| overlap212::active(n, overlap_212_unit))
         .transpose()?;
     let active_overlap_229 = before
         .contains(overlap229::UNIT)
@@ -3019,7 +3023,7 @@ fn measure(
         (holding288::stream::UNIT, active_stream_288.as_ref()),
         (assembly226::VERIFY_UNIT, active_verifier_226.as_ref()),
         (verify_227_unit, active_verifier_227.as_ref()),
-        (overlap212::UNIT, active_overlap_212.as_ref()),
+        (overlap_212_unit, active_overlap_212.as_ref()),
         (overlap_227_unit, active_overlap_227.as_ref()),
         (overlap229::UNIT, active_overlap_229.as_ref()),
         (overlap_231_unit, active_overlap_231.as_ref()),
