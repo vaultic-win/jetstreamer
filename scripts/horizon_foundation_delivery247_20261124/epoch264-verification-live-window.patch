@@ -1,0 +1,28 @@
+--- a/verify-264-v3.py
++++ b/verify-264-v3.py
+@@ -31 +31,2 @@
+-RAM, DISK, RUNTIME = 8 << 30, 64 << 20, 300
++RAM, DISK, MAX_RUNTIME = 8 << 30, 64 << 20, 420
++MIN_RUNTIME = 210
+@@ -209 +210,3 @@
+-        assert next_cutoff() > RUNTIME + 90
++        runtime = min(MAX_RUNTIME, int(next_cutoff()) - 90)
++        if runtime < MIN_RUNTIME:
++            raise BlockingIOError("Too little time remains for the checked PoH profile")
+@@ -247 +250 @@
+-            "margins": margins, "publication_authorized": False,
++            "margins": margins, "runtime_seconds": runtime, "publication_authorized": False,
+@@ -251 +254 @@
+-            f"RuntimeMaxSec={RUNTIME}", "PrivateNetwork=yes", "NoNewPrivileges=yes", "OOMPolicy=kill",
++            f"RuntimeMaxSec={runtime}", "PrivateNetwork=yes", "NoNewPrivileges=yes", "OOMPolicy=kill",
+@@ -260,0 +264 @@
++        return runtime
+@@ -327 +331 @@
+-                    and next_cutoff() > RUNTIME + 110):
++                    and next_cutoff() > MIN_RUNTIME + 110):
+@@ -329 +333 @@
+-                    admit()
++                    runtime = admit()
+@@ -333 +337 @@
+-                for _ in range(RUNTIME // 4 + 8):
++                for _ in range(runtime // 4 + 8):

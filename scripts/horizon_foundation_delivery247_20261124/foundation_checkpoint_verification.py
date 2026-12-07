@@ -45,8 +45,8 @@ ROUTES = {
     ),
     264: Route(
         BASE / "horizon264-114065309-split-v1",
-        BASE / "horizon264-114065309-verification-tools-v1/verify-264-v3.py",
-        "132e9b3a49a6aa6708e25913884ef39742597c1f3e5ce5ae02b6d3e8251975cd",
+        BASE / "horizon264-114065309-verification-tools-v1/verify-264-v4.py",
+        "c4acbe290ab6b3194b4ae63f4e942f3a4099e30b24ef3da08cb7edbc6fe78ffa",
         "controller.lock", "await", "d24d2046a88e4c6093cfe65f042c68b8",
         "qa-foundation-264-114065309-adjacent-private-verification-v1.service",
         264, 6_999, 6_400, "foundation-epoch264-114065309-adjacent-private-verification-completion-v1",
