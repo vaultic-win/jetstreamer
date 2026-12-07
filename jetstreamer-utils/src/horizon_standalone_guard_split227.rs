@@ -129,6 +129,13 @@ const EPOCH230_99610874_TRACE_HOME_BYTES: u64 = 3 << 30;
 const EPOCH230_99610874_SCRATCH_RETRY_V4_HOME_BYTES: u64 = 4 << 30;
 const EPOCH230_99610874_SCRATCH_RETRY_V4_SCRATCH_BYTES: u64 = 144 << 30;
 const EPOCH230_99618434_RETAINED_SCRATCH_BYTES: u64 = 256 << 30;
+const EPOCH230_99625903_RETAINED_SCRATCH_BYTES: u64 = 384 << 30;
+#[cfg(feature = "epoch227-split-periodic-guard")]
+const EPOCH230_99625903_RETAINED_HOME_BYTES: u64 = 10 << 30;
+const EPOCH230_99625903_RETAINED_RECEIPTS: &str =
+    "/var/lib/jetstreamer/horizon230-99625903-retained-runtime-v1/guard-receipts";
+const EPOCH230_99625903_RETAINED_FIXTURE_RECEIPTS: &str =
+    "/var/lib/jetstreamer/horizon230-99625903-retained-startup-fixture-v1/guard-receipts";
 const EPOCH230_99618434_RETAINED_RECEIPTS: &str =
     "/var/lib/jetstreamer/horizon230-99618434-retained-runtime-v1/guard-receipts";
 const EPOCH230_99618434_RETAINED_FIXTURE_RECEIPTS: &str =
@@ -229,11 +236,19 @@ impl Scope {
         super::adjacent230(&self.unit)
     }
 
-    fn retained230(&self) -> bool {
+    fn extended_retained230(&self) -> bool {
         matches!(
             self.unit.as_str(),
-            super::EPOCH230_99618434_RETAINED_UNIT | super::EPOCH230_99618434_RETAINED_FIXTURE_UNIT
+            super::EPOCH230_99625903_RETAINED_UNIT | super::EPOCH230_99625903_RETAINED_FIXTURE_UNIT
         )
+    }
+
+    fn retained230(&self) -> bool {
+        self.extended_retained230()
+            || matches!(
+                self.unit.as_str(),
+                super::EPOCH230_99618434_RETAINED_UNIT | super::EPOCH230_99618434_RETAINED_FIXTURE_UNIT
+            )
     }
 
     #[cfg(feature = "epoch227-split-periodic-guard")]
@@ -286,6 +301,14 @@ impl Scope {
             super::EPOCH264_ADJACENT_SPLIT_FIXTURE_UNIT => Some((
                 "/var/lib/jetstreamer/horizon264-114065309-split-fixture-v1/guard-receipts",
                 "/var/lib/jetstreamer/horizon264-114065309-split-fixture-v1/guard-receipts",
+            )),
+            super::EPOCH230_99625903_RETAINED_UNIT => Some((
+                EPOCH230_99625903_RETAINED_RECEIPTS,
+                EPOCH230_99625903_RETAINED_RECEIPTS,
+            )),
+            super::EPOCH230_99625903_RETAINED_FIXTURE_UNIT => Some((
+                EPOCH230_99625903_RETAINED_FIXTURE_RECEIPTS,
+                EPOCH230_99625903_RETAINED_FIXTURE_RECEIPTS,
             )),
             super::EPOCH264_SCRATCH384_SPLIT_UNIT => Some((
                 "/var/lib/jetstreamer/horizon264-114058310-split-v4/guard-receipts",
@@ -394,6 +417,8 @@ impl Scope {
             112 << 30
         } else if self.unit == super::EPOCH230_99610874_SCRATCH_RETRY_V4_UNIT {
             EPOCH230_99610874_SCRATCH_RETRY_V4_SCRATCH_BYTES
+        } else if self.extended_retained230() {
+            EPOCH230_99625903_RETAINED_SCRATCH_BYTES
         } else if self.retained230() {
             EPOCH230_99618434_RETAINED_SCRATCH_BYTES
         } else if self.checkpoint227() {
@@ -907,6 +932,8 @@ impl Binding {
                 | super::EPOCH230_99610874_SCRATCH_RETRY_UNIT
         ) {
             Some(EPOCH230_99610874_TRACE_HOME_BYTES)
+        } else if self.scope.extended_retained230() {
+            Some(EPOCH230_99625903_RETAINED_HOME_BYTES)
         } else if self.scope.adjacent230() {
             Some(EPOCH230_ADJACENT_HOME_BYTES)
         } else if matches!(
@@ -1763,6 +1790,18 @@ mod tests {
             (256 << 30) - (64 << 20),
             8 << 30,
         );
+        for (unit, root) in [
+            (super::super::EPOCH230_99625903_RETAINED_UNIT, "qualification-230-retained-99625903-split-v1"),
+            (super::super::EPOCH230_99625903_RETAINED_FIXTURE_UNIT, "qualification-230-retained-99625903-split-fixture-v1"),
+        ] {
+            check_natural_split_budget(
+                unit,
+                root,
+                EPOCH230_99625903_RETAINED_SCRATCH_BYTES,
+                EPOCH230_99625903_RETAINED_SCRATCH_BYTES - (64 << 20),
+                EPOCH230_99625903_RETAINED_HOME_BYTES,
+            );
+        }
     }
 
     #[test]

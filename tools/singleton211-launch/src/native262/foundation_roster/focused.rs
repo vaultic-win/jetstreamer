@@ -435,6 +435,13 @@ pub(super) static FIRST_HOURLY: &[FirstHourly] = &[
         monitor_command: "monitor-hourly230-99618434-retained-terminal", custody_field: "bootstrap_custody",
     },
     FirstHourly {
+        replay: &RETAINED_99625903_230, all_cpus: "6,11,56-63", exclusive: "6,11,56-63,70,75,120-127",
+        guard_cpu: 6, terminal_cpu: 11, terminal_cores: "11,75", first_recorded: 99_603_084,
+        terminal_unit: "epoch230-retained-99625903-terminal-v1.service",
+        roster_schema: "foundation-epoch230-99625903-retained-split-replay-roster-binding-v1",
+        monitor_command: "monitor-hourly230-99625903-retained-terminal", custody_field: "bootstrap_custody",
+    },
+    FirstHourly {
         replay: &HELD_128186873_296, all_cpus: "18-27", exclusive: "18-27,82-91",
         guard_cpu: 26, terminal_cpu: 27, terminal_cores: "27,91", first_recorded: 128_164_854,
         terminal_unit: "epoch296-codec-window-128186873-held-terminal-v1.service",
@@ -1310,6 +1317,27 @@ pub(super) const RETAINED_99618434_230: Focused = Focused {
     preflight_schema: "foundation-epoch230-99618434-retained-exact-namespace-preflight-v1",
     preflight_sha: match option_env!("JETSTREAMER_EPOCH230_99618434_RETAINED_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
     profile_sha: match option_env!("JETSTREAMER_EPOCH230_99618434_RETAINED_PROFILE_SHA256") { Some(sha) => sha, None => "" },
+};
+
+pub(super) const RETAINED_99625903_230_FLAG: &str = "--adjacent230-99625903-retained-split-quote";
+pub(super) const RETAINED_99625903_230_GUARD: &str =
+    "/var/lib/jetstreamer/horizon230-99625903-retained-guard-tools-v1/guard";
+pub(super) const RETAINED_99625903_230: Focused = Focused {
+    epoch: 230,
+    unit: "horizon-qualify-230-retained-99625903-split-v1.service",
+    guard: "horizon-230-retained-99625903-protective-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-230-retained-99625903-split-v1",
+    state: "/var/lib/jetstreamer/horizon230-99625903-retained-runtime-v1",
+    kind: "epoch230-private-retained-99625903-split-window",
+    first: 99_603_084,
+    last: 99_625_903,
+    cpus: "56-63",
+    scratch_cap: 10 << 30,
+    receipt_disk: 128 << 20,
+    producer_memory: 448 << 30,
+    preflight_schema: "foundation-epoch230-99625903-retained-exact-namespace-preflight-v1",
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH230_99625903_RETAINED_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
+    profile_sha: match option_env!("JETSTREAMER_EPOCH230_99625903_RETAINED_PROFILE_SHA256") { Some(sha) => sha, None => "" },
 };
 
 pub(super) fn following_99532078_230_source() -> Result<Bound> {

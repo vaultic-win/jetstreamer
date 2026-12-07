@@ -19,6 +19,7 @@ CHECKPOINTS = {
     "99603083": (99_595_324, 144, 96, None),
     "99610874": (99_603_084, 144, 96, None),
     "99618434": (99_603_084, 320, 256, "de4a91386625e8c51f1475b78eb36f31f5171585e2401182be7a563a2b573a3f"),
+    "99625903": (99_603_084, 448, 384, None),
 }
 
 
@@ -26,15 +27,15 @@ def launch(checkpoint="99587581"):
     assert os.geteuid() == 0 and __debug__
     mode = "adjacent"
     if checkpoint in {"99610874-trace", "99610874-repair", "99610874-cold-cursor-retry",
-                      "99610874-scratch-retry", "99610874-scratch-retry-v4", "99618434-retained"}:
+                      "99610874-scratch-retry", "99610874-scratch-retry-v4", "99618434-retained", "99625903-retained"}:
         checkpoint, mode = checkpoint.split("-", 1)
     retained = mode == "retained"
-    assert checkpoint != "99618434" or retained
+    assert checkpoint not in {"99618434", "99625903"} or retained
     first_slot, producer_gib, scratch_gib, expected_profile = CHECKPOINTS[checkpoint]
     schema_suffix = "" if mode == "adjacent" else f"-{mode}"
     version = {"cold-cursor-retry": "v2", "scratch-retry": "v3", "scratch-retry-v4": "v4"}.get(mode, "v1")
     namespace_mode = "scratch-retry" if mode == "scratch-retry-v4" else mode
-    home_gib = 3 if schema_suffix and not retained else 8
+    home_gib = 10 if checkpoint == "99625903" else 3 if schema_suffix and not retained else 8
     if mode == "scratch-retry":
         producer_gib, scratch_gib = 160, 112
     if mode == "scratch-retry-v4":
@@ -95,7 +96,7 @@ def launch(checkpoint="99587581"):
         assert len(profile["readonly_bindings"]) == 5
     if retained:
         fixture_ref = bound(profile["fixture_fit"])["fixture_assets"]["fixture_support.py"]
-        fixture_path = BASE / "horizon230-99618434-retained-guard-tools-v1/fixture_support.py"
+        fixture_path = BASE / f"horizon230-{checkpoint}-retained-guard-tools-v1/fixture_support.py"
     elif schema_suffix:
         fixture_ref = bound(profile["fixture_fit"])["fixture_assets"]["fixture_support.py"]
         fixture_release = "v2" if mode == "repair" else version
@@ -237,7 +238,7 @@ def launch(checkpoint="99587581"):
                 assert path.name == Path(row["path"]).name
             path.touch(mode=0o444,exist_ok=False)
         plan=split.document(STATE/"runner-plan.json",{
-            "schema":("foundation-epoch230-retained-99618434-split-startup-v1" if retained else
+            "schema":(f"foundation-epoch230-retained-{checkpoint}-split-startup-v1" if retained else
                       f"foundation-epoch230-adjacent-{checkpoint}-startup-v1"),"unit":UNIT,"run_root":str(ROOT),
             "startup_seconds":90,"argv":profile["argv"],"node_sha256":profile["node"]["sha256"],
             "minimum_free_bytes":floor,"guard_plan_path":str(STATE/"guard-plan.json"),

@@ -681,6 +681,9 @@ fn main() -> Result<()> {
         [command, digest] if command == "monitor-hourly230-99618434-retained-terminal" => {
             terminal::monitor_hourly230_99618434_retained_terminal(digest)?
         }
+        [command, digest] if command == "monitor-hourly230-99625903-retained-terminal" => {
+            terminal::monitor_hourly230_99625903_retained_terminal(digest)?
+        }
         [command, digest] if command == "monitor-hourly224-96813270-terminal" => {
             terminal::monitor_hourly224_96813270_terminal(digest)?
         }
