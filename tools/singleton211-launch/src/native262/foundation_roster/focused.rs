@@ -14,7 +14,7 @@ pub(super) struct Focused {
     pub(super) last: u64,
     kind: &'static str,
     preflight_schema: &'static str,
-    state: &'static str,
+    pub(super) state: &'static str,
     preflight_sha: &'static str,
     profile_sha: &'static str,
 }
