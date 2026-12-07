@@ -13,7 +13,7 @@ CONTROL = BASE / "horizon-seven-publication-controller-v222"
 HELPER = BASE / "horizon224-231-retained-overlap-actors-v1/overlap-v16.py"
 PHYSICAL = {*range(18, 28), *range(82, 92)}
 STATE = BASE / "horizon296-128301969-direct-split-v1"
-RELEASE = BASE / "horizon296-128301969-direct-split-fleet-v1/acceptance.json"
+RELEASE = BASE / "horizon296-128301969-direct-split-fleet-v1/acceptance-launch-v2.json"
 UNIT = "horizon-qualify-296-direct-128301969-split-v1.service"
 GUARD = "horizon-296-direct-128301969-split-protective-v1"
 WATCHER = "epoch296-direct-128301969-split-terminal-v1.service"
@@ -114,6 +114,9 @@ def launch():
                 BASE/"horizon227-checkpoint-98193743-production-v1/controller-launch.json","owner","8",512<<20),
             "epoch266-window-115107409-retained-terminal-v1.service":(
                 BASE/"horizon266-window-115063170-115107409-retained-runtime-v1/terminal-watcher-live.json","watcher","15",1<<30),
+            "epoch266-window-115107409-retained-terminal-v2.service": (
+                BASE / "horizon266-window-115063170-115107409-retained-runtime-v2/terminal-watcher-live.json",
+                "watcher", "15", 1 << 30),
         }
         verifiers = (
             ("qa-foundation-230-99610874-scratch-retry-private-verification-v3.service",
@@ -187,7 +190,7 @@ def launch():
             assert path.is_dir() and path.resolve() == path and path.stat().st_uid == 0 and not list(path.iterdir())
 
         floor=cap["guard_floor_bytes"]
-        fit=seal(STATE/"launch-fit.json",{"roster":roster_ref,"support":support,"margins":margins,
+        fit=seal(STATE/"launch-fit.json",{"release":release_ref,"roster":roster_ref,"support":support,"margins":margins,
             "publication_authorized":False})
         admission=seal(STATE/"admission.json",{
             "schema":"foundation-epoch296-focused-admission-v1","epoch":296,"admitted":True,
