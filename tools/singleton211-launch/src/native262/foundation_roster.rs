@@ -5473,7 +5473,7 @@ fn measure(
     if let Some(Quote::Holding227(route, source)) = &quote {
         ensure!(&route.source()? == source, "epoch 227 custody source changed during fit");
         evidence[holding227::QUOTE] = json!({
-            "candidate":source,"unit":route.unit,"first_slot":holding227::FIRST_SLOT,
+            "candidate":source,"unit":route.unit,"first_slot":route.first,
             "last_slot":route.last,"tmpfs_bytes":route.tmpfs_bytes,
             "candidate_disk_bytes":candidate_disk,"candidate_memory_bytes":candidate,
             "candidate_cpus":selected,"exclusive_online_cpus":holding_227_exclusive,

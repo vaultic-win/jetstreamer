@@ -81,7 +81,7 @@ fn manifest_scope(
             && custody["publication_authorized"] == false
             && manifest["schema"] == "foundation-epoch227-encrypted-retained-archive-manifest-v1"
             && manifest["epoch"] == 227
-            && manifest["first_slot"] == holding227::FIRST_SLOT
+            && manifest["first_slot"] == route.first
             && manifest["last_slot"] == route.last
             && manifest["archive"] == json!(archive)
             && manifest["object_key"] == object_key(archive)

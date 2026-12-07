@@ -254,7 +254,7 @@ pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> 
     );
     check_closed(&candidate, source)?;
     let manifest = json!({"schema":"foundation-epoch227-encrypted-retained-archive-manifest-v1",
-        "epoch":227,"first_slot":holding227::FIRST_SLOT,"last_slot":route.last,
+        "epoch":227,"first_slot":route.first,"last_slot":route.last,
         "object_key":key,"object_etag":remote.etag,"ciphertext_length":remote.length,
         "ciphertext_sha256":encrypted_sha,"format":format,"plaintext_length":before.length,
         "plaintext_sha256":archive.sha256,"archive":archive,"canonical_archive":false});

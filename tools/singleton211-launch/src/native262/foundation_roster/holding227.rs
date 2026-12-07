@@ -7,6 +7,7 @@ const PREPARATION: (&str, &str) = (
     "4c56a6e61b16336d9b937ae4fb90af8152b37e1a2e3c8391287c84f90d1c3d0f",
 );
 pub const FIRST_SLOT: u64 = 98_064_000;
+const RETAINED_FIRST_SLOT: u64 = 98_155_904;
 pub const CPUS: &str = "14-15";
 pub(super) const EXCLUSIVE: &str = "14-15,78-79";
 pub const DISK: u64 = 64 << 20;
@@ -17,6 +18,7 @@ pub const ADMISSION_SCHEMA: &str = "foundation-epoch227-retained-archive-custody
 pub const LAUNCH_SCHEMA: &str = "foundation-epoch227-retained-archive-custody-launch-v1";
 
 pub struct Route {
+    pub first: u64,
     pub last: u64,
     pub successor: u64,
     pub unit: &'static str,
@@ -31,6 +33,7 @@ pub struct Route {
 
 pub const ROUTES: &[Route] = &[
     Route {
+        first: FIRST_SLOT,
         last: 98_111_185,
         successor: 98_118_328,
         unit: "foundation-227-98111185-archive-custody-v1.service",
@@ -46,6 +49,7 @@ pub const ROUTES: &[Route] = &[
         flag: "--archive227-98111185-custody-quote",
     },
     Route {
+        first: FIRST_SLOT,
         last: 98_118_328,
         successor: 98_125_998,
         unit: "foundation-227-98118328-archive-custody-v1.service",
@@ -61,6 +65,7 @@ pub const ROUTES: &[Route] = &[
         flag: "--archive227-98118328-custody-quote",
     },
     Route {
+        first: FIRST_SLOT,
         last: 98_125_998,
         successor: 98_133_478,
         unit: "foundation-227-98125998-archive-custody-v1.service",
@@ -81,6 +86,25 @@ pub const ROUTES: &[Route] = &[
         ),
         flag: "--archive227-98125998-custody-quote",
     },
+    Route {
+        first: RETAINED_FIRST_SLOT,
+        last: 98_178_132,
+        successor: 98_186_081,
+        unit: "foundation-227-98178132-archive-custody-v1.service",
+        check: "holding-foundation-227-98178132-check",
+        park: "holding-foundation-227-98178132-park",
+        tmpfs_bytes: 8 << 30,
+        preparation: (
+            "/var/lib/jetstreamer/horizon227-98178132-archive-holding-preparation-v1/preparation.json",
+            "9860dfefe318edbf5dbc86e421fad14581ab1cb17cb0695505eb5c8460ea9496",
+        ),
+        protected_retained_checkpoint: 98_186_081,
+        qualification: (
+            "/var/lib/jetstreamer/horizon227-98178132-openpgp-fixture-v1/qualification.json",
+            "6f910f2ad0006486e098a7e427c0a80b2f365422ce486005fd32f2aeb06945f0",
+        ),
+        flag: "--archive227-98178132-custody-quote",
+    },
 ];
 
 impl Route {
@@ -96,6 +120,15 @@ impl Route {
         PathBuf::from(format!(
             "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-{slot}-v1/output/epoch-227-through-{slot}.jet"
         ))
+    }
+
+    fn verified_archive(&self, verification: &Value) -> Result<Bound> {
+        let archive = &verification["archive"];
+        if self.first == RETAINED_FIRST_SLOT {
+            Ok(Bound::new(text(archive, "path")?, text(archive, "sha256")?))
+        } else {
+            binding(archive)
+        }
     }
 
     pub fn candidate(&self) -> Result<Value> {
@@ -120,7 +153,52 @@ impl Route {
         let verified = binding(&candidate["verification"])?.sealed()?;
         let superseding = binding(&candidate["superseding_verification"])?.sealed()?;
         let overlap = binding(&candidate["superseding_overlap"])?.sealed()?;
-        let superseding_archive = binding(&superseding["archive"])?;
+        let superseding_archive = self.verified_archive(&superseding)?;
+        let archive_binding_matches = if self.first == RETAINED_FIRST_SLOT {
+            let successor_terminal = binding(&superseding["terminal"])?.sealed()?;
+            let completion = binding(&candidate["overlap_completion"])?.sealed()?;
+            [(&verified, self.last), (&superseding, self.successor)]
+                .into_iter()
+                .all(|(proof, last)| {
+                    proof["schema"] == "foundation-epoch227-adjacent-private-verification-completion-v1"
+                        && proof["epoch"] == 227
+                        && proof["positions"] == last - self.first + 1
+                        && proof["verified"] == true
+                        && proof["full_poh_verified"] == true
+                })
+                && archive == self.verified_archive(&verified)?
+                && ["device", "inode", "bytes", "mtime_ns", "ctime_ns"]
+                    .into_iter()
+                    .all(|field| verified["archive"]["identity"][field] == candidate["identity"][field])
+                && verified["producer_invocation"] == terminal["invocation_id"]
+                && superseding["producer_invocation"] == successor_terminal["invocation_id"]
+                && successor_terminal["private_output"] == json!(superseding_archive)
+                && successor_terminal["terminal_checkpoint_verified"] == true
+                && successor_terminal["guard_drained"] == true
+                && successor_terminal["producer_drained"] == true
+                && successor_terminal["exit_status"] == 0
+                && successor_terminal["protective_stop"].is_null()
+                && successor_terminal["publication_authorized"] == false
+                && completion["schema"] == "foundation-epoch227-98186081-private-overlap-completion-v1"
+                && completion["strict_overlap_accepted"] == true
+                && completion["publication_authorized"] == false
+                && completion["predecessor"] == candidate["closed_terminal"]
+                && completion["successor"] == superseding["terminal"]
+                && completion["result"] == candidate["superseding_overlap"]
+                && overlap["schema"] == "foundation-epoch227-98186081-retained-overlap-v1"
+                && overlap["strict_overlap_accepted"] == true
+                && overlap["first_slot"] == self.first
+                && overlap["successor_verification"] == candidate["superseding_verification"]
+                && overlap["successor_terminal"] == superseding["terminal"]
+                && overlap["terminal_overlap_blockhash"] == terminal["terminal_blockhash"]
+                && overlap["successor_archive"] == json!(superseding_archive)
+        } else {
+            verified["archive"] == candidate["artifact"]
+                && verified["replay_invocation"] == terminal["invocation_id"]
+                && verified["slots"] == json!([self.first, self.last])
+                && superseding["normalized_overlap"] == candidate["superseding_overlap"]
+                && overlap["successor_archive"] == superseding["archive"]
+        };
         ensure!(
             candidate["custody_confirmed"] == false
                 && candidate["retirement_authorized"] == false
@@ -136,16 +214,12 @@ impl Route {
                 && terminal["publication_authorized"] == false
                 && verified["publication_authorized"] == false
                 && verified["terminal"] == candidate["closed_terminal"]
-                && verified["archive"] == candidate["artifact"]
-                && verified["replay_invocation"] == terminal["invocation_id"]
-                && verified["slots"] == json!([FIRST_SLOT, self.last])
-                && superseding["normalized_overlap"] == candidate["superseding_overlap"]
+                && archive_binding_matches
                 && superseding["publication_authorized"] == false
                 && overlap["publication_authorized"] == false
                 && overlap["predecessor_verification"] == candidate["verification"]
                 && overlap["predecessor_archive"] == candidate["artifact"]
-                && overlap["successor_archive"] == superseding["archive"]
-                && overlap["positions"] == self.last - FIRST_SLOT + 1
+                && overlap["positions"] == self.last - self.first + 1
                 && overlap["last_slot"] == self.last,
             "epoch 227 archive or superseding verification differs from the closed custody source"
         );
@@ -154,24 +228,32 @@ impl Route {
 
     pub fn retained_successor(&self, candidate: &Value) -> Result<()> {
         let successor = binding(&candidate["superseding_verification"])?.sealed()?;
-        let archive = binding(&successor["archive"])?;
-        let launch = binding(&successor["launch"])?.sealed()?;
-        let admission = binding(&launch["admission"])?.sealed()?;
-        let roster = binding(&admission["roster"])?.sealed()?;
-        let quote = &roster[format!("epoch227_{}_verification_quote", self.successor)];
+        let archive = self.verified_archive(&successor)?;
         let (device, inode, length, uid, mode, _, mtime, mtime_ns, ctime, ctime_ns) =
             identity(&archive.path)?;
-        ensure!(
+        let verified_inode_matches = if self.first == RETAINED_FIRST_SLOT {
+            successor["archive"]["identity"]
+                == json!({
+                    "device":device, "inode":inode, "bytes":length,
+                    "mtime_ns":i128::from(mtime) * 1_000_000_000 + i128::from(mtime_ns),
+                    "ctime_ns":i128::from(ctime) * 1_000_000_000 + i128::from(ctime_ns),
+                })
+        } else {
+            let launch = binding(&successor["launch"])?.sealed()?;
+            let admission = binding(&launch["admission"])?.sealed()?;
+            let roster = binding(&admission["roster"])?.sealed()?;
+            let quote = &roster[format!("epoch227_{}_verification_quote", self.successor)];
             quote["archive"] == json!(archive)
+                && quote["archive_identity"]
+                    == json!({"device":device, "inode":inode, "length":length,
+                        "mtime":mtime, "mtime_ns":mtime_ns, "ctime":ctime, "ctime_ns":ctime_ns})
+        };
+        ensure!(
+            verified_inode_matches
                 && archive.path == Self::source_path(self.successor)
                 && (uid, mode) == (0, 0o100400)
                 && device == num(&candidate["identity"], "device")?
-                && length > num(&candidate["identity"], "bytes")?
-                && quote["archive_identity"]
-                    == json!({
-                        "device":device,"inode":inode,"length":length,
-                        "mtime":mtime,"mtime_ns":mtime_ns,"ctime":ctime,"ctime_ns":ctime_ns,
-                    }),
+                && length > num(&candidate["identity"], "bytes")?,
             "epoch 227 custody requires the exact newer retained archive"
         );
         Ok(())
