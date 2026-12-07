@@ -1,0 +1,18 @@
+[Unit]
+Description=Retry the epoch 296 retained prefix selection after verified timeout drain
+ConditionPathExists=/var/lib/jetstreamer/horizon296-retained-prefix-restore-v1/restored.json
+ConditionPathExists=/var/lib/jetstreamer/horizon296-virtual-assembly-inputs-v1/prefix-selection-run-v1/timeout-drain.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon296-virtual-assembly-inputs-v1/prefix-selection-run-v2/verified-drain.json
+
+[Service]
+Type=exec
+ExecStartPre=/bin/sh -ec 'echo "c6ab9717b9145ee018a75450e758b4814495fcc740213c50f86c816e3798eee6  /var/lib/jetstreamer/horizon296-virtual-assembly-inputs-v1/admit-restored-prefix-v3.py" | /usr/bin/sha256sum --check --status'
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon296-virtual-assembly-inputs-v1/admit-restored-prefix-v3.py --await
+UMask=0077
+MemoryMax=4G
+MemorySwapMax=0
+TasksMax=64
+RuntimeMaxSec=4h
+
+[Install]
+WantedBy=multi-user.target

@@ -2,6 +2,7 @@
 Description=Select the epoch 296 prefix from its verified private restore
 ConditionPathExists=/var/lib/jetstreamer/horizon296-retained-prefix-restore-v1/restored.json
 ConditionPathExists=!/var/lib/jetstreamer/horizon296-virtual-assembly-inputs-v1/prefix-selection-run-v1/verified-drain.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon296-virtual-assembly-inputs-v1/prefix-selection-run-v1/timeout-drain.json
 
 [Service]
 Type=exec
