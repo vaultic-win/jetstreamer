@@ -11,10 +11,11 @@ import sys
 import time
 
 assert __debug__ and os.geteuid() == 0
-retry = sys.argv[1:2] == ["--recorder-retry"]
-if retry:
+versions = {"--recorder-retry": "v2", "--larger-scratch": "v3"}
+version = versions.get(sys.argv[1], "v1")
+if version != "v1":
     del sys.argv[1]
-version = "v2" if retry else "v1"
+scratch_gib = 256 if version == "v3" else 96
 root = Path(f"/var/lib/jetstreamer/horizon264-114058310-split-{version}")
 ops = runpy.run_path(str(root.parent / "horizon224-231-retained-overlap-actors-v1/overlap-v16.py"))
 ref, bound, props, seal, run = (ops[name] for name in ("ref", "bound", "props", "seal", "run"))
@@ -34,7 +35,7 @@ expected = {"Id": unit, "ActiveState": "active", "InvocationID": invocation,
             "MainPID": str(launch["main_pid"]), "ControlGroup": group}
 plan = launch["guard_plan"]
 assert ref(Path(plan["path"])) == plan
-assert bound(plan)["epoch227_split_storage"]["maximum_scratch_used_bytes"] == (96 << 30) - (64 << 20)
+assert bound(plan)["epoch227_split_storage"]["maximum_scratch_used_bytes"] == (scratch_gib << 30) - (64 << 20)
 
 def journal_rows(pattern):
     result = subprocess.run(

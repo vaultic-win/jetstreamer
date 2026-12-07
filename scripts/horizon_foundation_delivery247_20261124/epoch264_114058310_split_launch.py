@@ -18,8 +18,11 @@ HOME_BYTES = (12 << 30) + (128 << 20)
 RECEIPT_BYTES = 128 << 20
 
 
-def launch(retry=False):
-    version = "v2" if retry else "v1"
+def launch(version):
+    retry = version != "v1"
+    larger = version == "v3"
+    producer_gib, scratch_gib = (352, 256) if larger else (PRODUCER_GIB, SCRATCH_GIB)
+    home_bytes = 24 << 30 if larger else HOME_BYTES
     state = BASE / f"horizon264-114058310-split-{version}"
     release_path = BASE / f"horizon264-114058310-split-fleet-{version}/acceptance.json"
     unit = f"horizon-qualify-264-114058310-split-{version}.service"
@@ -28,7 +31,7 @@ def launch(retry=False):
     root = Path(f"/home/ubuntu/.jetstreamer-private/qualification-264-114058310-split-{version}")
     monitor = "monitor-hourly264-114058310-split-terminal"
     if retry:
-        monitor += "-v2"
+        monitor += f"-{version}"
     assert os.geteuid() == 0 and __debug__
     os.umask(0o077)
     ops = runpy.run_path(str(HELPER))
@@ -63,9 +66,9 @@ def launch(retry=False):
         assert ref(profile[key]["path"]) == profile[key]
     assert (profile["unit"], profile["run_root"], profile["first_slot"], profile["last_slot"]) == (
         unit, str(root), FIRST, LAST)
-    assert profile["producer_memory_bytes"] == PRODUCER_GIB << 30
-    assert profile["scratch_tmpfs_noswap_bytes"] == SCRATCH_GIB << 30
-    assert profile["home_tree_cap_bytes"] == HOME_BYTES and profile["external_home_reserve_bytes"] == RECEIPT_BYTES
+    assert profile["producer_memory_bytes"] == producer_gib << 30
+    assert profile["scratch_tmpfs_noswap_bytes"] == scratch_gib << 30
+    assert profile["home_tree_cap_bytes"] == home_bytes and profile["external_home_reserve_bytes"] == RECEIPT_BYTES
     assert profile["terminal_unit"] == watcher and profile["guard_unit"] == guard_unit + ".service"
     assert profile["native_cli_qualified"] and not profile["replay_admitted"] and not profile["publication_authorized"]
     assert len(profile["readonly_bindings"]) == 4
@@ -77,15 +80,19 @@ def launch(retry=False):
     split = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(split)
     split.STATE, split.GUARD, split.UNIT, split.ROOT = state, guard_unit, unit, root
-    split.SCRATCH = SCRATCH_GIB << 30
-    split.HOME = HOME_BYTES
+    split.SCRATCH = scratch_gib << 30
+    split.HOME = home_bytes
     issuer = split.load_issuer(profile)
     cadence = ops["CADENCE"]
     binding_command = props(cadence,"ExecStart")["ExecStart"]
     assert release["cadence_entry"]["path"] + " run" in binding_command
     assert ref(release["cadence_entry"]["path"]) == release["cadence_entry"]
     directory = BASE / f"horizon262-foundation-roster-264-114058310-launch-{time.time_ns()}"
-    quote_flag = "--checkpoint264-114058310-split-retry-quote" if retry else "--checkpoint264-114058310-split-quote"
+    quote_flag = {
+        "v1": "--checkpoint264-114058310-split-quote",
+        "v2": "--checkpoint264-114058310-split-retry-quote",
+        "v3": "--checkpoint264-114058310-split-larger-quote",
+    }[version]
     roster_ref = json.loads(run(release["roster"]["path"],str(directory),quote_flag,timeout=75))
     assert roster_ref == ref(directory / "roster.json")
     roster = bound(roster_ref)
@@ -93,8 +100,8 @@ def launch(retry=False):
     scope = roster["focused_264_quote"]
     assert roster["schema"] == "foundation-epoch264-114058310-split-roster-binding-v1"
     assert scope["preflight"] == preflight and set(scope["exclusive_online_cpus"]) == PHYSICAL
-    assert cap["candidate_total_memory_bytes"] == (PRODUCER_GIB + 3) << 30
-    assert cap["candidate_disk_bytes"] == HOME_BYTES + RECEIPT_BYTES
+    assert cap["candidate_total_memory_bytes"] == (producer_gib + 3) << 30
+    assert cap["candidate_disk_bytes"] == home_bytes + RECEIPT_BYTES
     assert cap["protected_226_suffix_state"] == "verified-closed" and cap["fits"]
     with (CONTROL / "cycle.lock").open("rb") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -119,6 +126,9 @@ def launch(retry=False):
             if line.startswith(("horizon-","epoch","foundation-","qa-","archive-","jetstreamer-","gent-foundation"))}
         controller = "qa-227-checkpoint-98201772-controller-v1.service"
         aux = {
+            "epoch296-retained-128258593-split-terminal-v1.service": (
+                BASE / "horizon296-128258593-retained-split-v1/terminal-watcher.json",
+                "watcher", "27", 2 << 30),
             controller: (
                 BASE/"horizon227-checkpoint-98201772-production-v1/controller-launch.json",
                 "owner", "8", 512<<20),
@@ -211,7 +221,7 @@ def launch(retry=False):
             "guard_sha256":profile["guard"]["sha256"],"release_root":str(state/"startup"),
         },0o444)
         settings=[item for item in split.startup_settings(profile) if item!="--property=AllowedCPUs=40"]
-        settings.extend("--property="+item for item in ("AllowedCPUs=40-43","CPUAffinity=40-43",f"MemoryMax={PRODUCER_GIB}G",
+        settings.extend("--property="+item for item in ("AllowedCPUs=40-43","CPUAffinity=40-43",f"MemoryMax={producer_gib}G",
             "RuntimeMaxSec=21600","TasksMax=512","Restart=no","KillMode=control-group","OOMPolicy=kill",
             "TimeoutStopSec=60","LimitCORE=0","PrivateTmp=yes","ProtectControlGroups=yes",
             "CapabilityBoundingSet=",f"ReadOnlyPaths={root}/index"))
@@ -306,5 +316,6 @@ def launch(retry=False):
 
 
 if __name__ == "__main__":
-    assert sys.argv[1:] in ([], ["--recorder-retry"])
-    launch(retry=sys.argv[1:] == ["--recorder-retry"])
+    versions = {(): "v1", ("--recorder-retry",): "v2", ("--larger-scratch",): "v3"}
+    assert tuple(sys.argv[1:]) in versions
+    launch(versions[tuple(sys.argv[1:])])
