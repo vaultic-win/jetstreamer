@@ -1,0 +1,10 @@
+[Unit]
+Description=Reconcile the next epoch 264 source after a missed receipt event or credential refresh
+
+[Timer]
+OnCalendar=*:0/5
+Persistent=true
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

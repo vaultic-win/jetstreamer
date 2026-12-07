@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch for epoch 264 verified drain
+
+[Path]
+PathChanged=/var/lib/jetstreamer/horizon264-114065309-split-v1/verification-run-v1/verified-drain.json
+
+[Install]
+WantedBy=multi-user.target
