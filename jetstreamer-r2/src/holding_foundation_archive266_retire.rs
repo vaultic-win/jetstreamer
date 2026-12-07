@@ -162,6 +162,7 @@ fn restore_booking(action: &str) -> Option<RestoreBooking> {
                 idle_timeout: Some(std::time::Duration::from_secs(30)),
                 total_timeout: Some(std::time::Duration::from_secs(100)),
                 range_size_limit: Some(16 << 20),
+                timeout_subrange_size: None,
                 max_retries: 4,
             },
         }),

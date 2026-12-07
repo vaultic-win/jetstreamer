@@ -2902,6 +2902,7 @@ struct RemoteRangeRetry {
     idle_timeout: Option<Duration>,
     total_timeout: Option<Duration>,
     range_size_limit: Option<u64>,
+    timeout_subrange_size: Option<u64>,
     max_retries: usize,
 }
 
@@ -2911,6 +2912,7 @@ impl Default for RemoteRangeRetry {
             idle_timeout: None,
             total_timeout: None,
             range_size_limit: None,
+            timeout_subrange_size: None,
             max_retries: MAX_REMOTE_READ_ATTEMPTS,
         }
     }
@@ -3076,11 +3078,31 @@ async fn read_remote_sha256_with_retry<W: Write>(
         .map(|(start, end)| async move {
             // The total deadline covers the initial request, partial resumes and backoff.
             let deadline = retry.total_timeout.map(|limit| tokio::time::Instant::now() + limit);
-            let bytes = range_progress(deadline, read_remote_range(client, spec, retry, start, end))
-                .await
-                .with_context(|| {
-                    format!("remote range bytes={start}-{} exceeded its total deadline", end - 1)
-                })??;
+            let bytes = match range_progress(deadline, read_remote_range(client, spec, retry, start, end)).await {
+                Ok(bytes) => bytes?,
+                Err(elapsed) => {
+                    let Some(size) = retry.timeout_subrange_size.filter(|size| *size > 0 && *size < end - start) else {
+                        return Err(anyhow::Error::new(elapsed).context(format!(
+                            "remote range bytes={start}-{} exceeded its total deadline", end - 1
+                        )));
+                    };
+                    eprintln!("warning: remote range bytes={start}-{} timed out; retrying in {size}-byte subranges", end - 1);
+                    let mut recovered = Vec::with_capacity(usize::try_from(end - start)?);
+                    let mut cursor = start;
+                    while cursor < end {
+                        let limit = cursor.saturating_add(size).min(end);
+                        let deadline = retry.total_timeout.map(|duration| tokio::time::Instant::now() + duration);
+                        let subrange = range_progress(deadline, read_remote_range(client, spec, retry, cursor, limit))
+                            .await
+                            .with_context(|| {
+                                format!("remote subrange bytes={cursor}-{} exceeded its total deadline", limit - 1)
+                            })??;
+                        recovered.extend_from_slice(&subrange);
+                        cursor = limit;
+                    }
+                    recovered
+                }
+            };
             Ok::<_, anyhow::Error>((start, bytes))
         })
         .buffered(spec.concurrency);
@@ -4993,6 +5015,7 @@ mod tests {
             "body-stalled",
             "headers-stalled",
             "total-deadline",
+            "subdivide-timeout",
             "resumed-etag-mismatch",
             "resumed-content-range-mismatch",
         ] {
@@ -5003,6 +5026,7 @@ mod tests {
                 let cutoff = 5;
                 let offsets: &[usize] = match outcome {
                     "headers-stalled" => &[0, 0],
+                    "subdivide-timeout" => &[0, 0, 5, 10, 15],
                     "body-interrupted" | "body-stalled"
                     | "resumed-etag-mismatch" | "resumed-content-range-mismatch"
                     | "total-deadline" => &[0, cutoff],
@@ -5038,11 +5062,16 @@ mod tests {
                         request_line.next().unwrap().split('?').next(),
                         Some("/fixture/epoch-144.jet")
                     );
+                    let range_end = if outcome == "subdivide-timeout" && attempt > 0 {
+                        (offset + cutoff).min(BODY.len())
+                    } else {
+                        BODY.len()
+                    };
                     assert!(
-                        headers.contains(&format!("range: bytes={offset}-{}\r\n", BODY.len() - 1))
+                        headers.contains(&format!("range: bytes={offset}-{}\r\n", range_end - 1))
                     );
                     assert!(headers.contains("if-match: \"fixture\"\r\n"));
-                    if attempt == 0 && outcome == "headers-stalled" {
+                    if attempt == 0 && matches!(outcome, "headers-stalled" | "subdivide-timeout") {
                         stalled = Some(connection);
                         continue;
                     }
@@ -5066,12 +5095,12 @@ mod tests {
                     let end = if attempt == 0 && offsets.len() == 2 {
                         cutoff
                     } else {
-                        BODY.len()
+                        range_end
                     };
                     let response = format!(
                         "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {reported_offset}-{}/{}\r\nETag: \"{etag}\"\r\nConnection: close\r\n\r\n",
-                        BODY.len() - offset,
-                        BODY.len() - 1,
+                        range_end - offset,
+                        range_end - 1,
                         BODY.len(),
                     );
                     connection
@@ -5131,6 +5160,19 @@ mod tests {
                         },
                         &mut written,
                     ).await
+                } else if outcome == "subdivide-timeout" {
+                    read_remote_sha256_with_retry(
+                        &client,
+                        spec,
+                        RemoteRangeRetry {
+                            idle_timeout: Some(Duration::from_secs(3)),
+                            total_timeout: Some(Duration::from_millis(750)),
+                            timeout_subrange_size: Some(5),
+                            ..RemoteRangeRetry::default()
+                        },
+                        &mut written,
+                    )
+                    .await
                 } else if outcome.ends_with("-stalled") {
                     read_remote_sha256_with_retry(
                         &client,
@@ -5150,7 +5192,8 @@ mod tests {
             .expect("local readback fixture timed out");
             server.join().unwrap();
             match outcome {
-                "success" | "body-interrupted" | "body-stalled" | "headers-stalled" => {
+                "success" | "body-interrupted" | "body-stalled" | "headers-stalled"
+                | "subdivide-timeout" => {
                     result.unwrap();
                     assert_eq!(written, BODY);
                 }

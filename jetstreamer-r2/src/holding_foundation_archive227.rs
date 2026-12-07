@@ -237,6 +237,7 @@ pub(super) async fn run(action: &str, value: Value, spec: &Bound) -> Result<()> 
                 idle_timeout: Some(std::time::Duration::from_secs(30)),
                 total_timeout: Some(std::time::Duration::from_secs(100)),
                 range_size_limit: Some(64 << 20),
+                timeout_subrange_size: Some(8 << 20),
                 max_retries: 4,
             },
             existing: plan.existing_ciphertext,
