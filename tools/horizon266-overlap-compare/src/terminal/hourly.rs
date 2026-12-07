@@ -2301,9 +2301,7 @@ fn monitor_terminal(scope: &Hourly, launch_sha: &str, recovery: Option<Reference
             "Inspect the retained hourly replay exit and private output before readmission.",
         ),
     };
-    let terminal = predecessor::seal_in_state(
-        &completion,
-        &json!({
+    let mut body = json!({
             "schema": scope.terminal_schema, "epoch": scope.epoch, "unit": scope.unit, "invocation_id": invocation,
             "state": status, "launch": launch_ref, "pid1_exit": exit_ref, "producer": captured,
         "producer_pid": producer.pid, "producer_drained": true, "boot_id": boot,
@@ -2312,10 +2310,12 @@ fn monitor_terminal(scope: &Hourly, launch_sha: &str, recovery: Option<Reference
             "recorded_positions": scope.last - scope.first_record + 1, "warmup_positions": scope.first_record - scope.bootstrap - 1,
             "manager_events": manager, "guard_drained": true, "guard": guard, "timer": timer,
             "private_output": private_output, "failure": failure, "next_action": next,
-            "supersedes_terminal": recovery,
             "publication_authorized": false,
-        }),
-    )?;
+    });
+    if let Some(failure) = recovery {
+        body["supersedes_terminal"] = json!(failure);
+    }
+    let terminal = predecessor::seal_in_state(&completion, &body)?;
     Ok(json!({"terminal": terminal}))
 }
 
