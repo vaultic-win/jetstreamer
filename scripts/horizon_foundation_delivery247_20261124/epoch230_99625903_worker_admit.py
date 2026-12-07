@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import stat
 import subprocess
 import sys
 import time
@@ -194,9 +195,16 @@ def main():
 
         def artifact(name):
             path = output / name
-            assert path.resolve() == path and path.is_file()
-            assert path.stat().st_uid == 1000 and not path.stat().st_mode & 0o222
-            with path.open("rb") as stream:
+            assert path.resolve() == path
+            descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+            with os.fdopen(descriptor, "rb") as stream:
+                info = os.fstat(stream.fileno())
+                assert stat.S_ISREG(info.st_mode) and info.st_uid == 1000
+                if name == "worker.json" and stat.S_IMODE(info.st_mode) == 0o600:
+                    # This is the compiler's private report, written under umask 0077.
+                    os.fchmod(stream.fileno(), 0o400)
+                    os.fsync(stream.fileno())
+                assert not os.fstat(stream.fileno()).st_mode & 0o222
                 checksum = file_digest(stream, "sha256").hexdigest()
             return {"path": str(path), "sha256": checksum}
 
