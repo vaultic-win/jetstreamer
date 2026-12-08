@@ -1,0 +1,14 @@
+[Unit]
+Description=Admit and reconcile the private epoch 227 retained-bootstrap parent compiler
+After=foundation-publication-cadence-v222.service checkpoint-foundation-227-98233224-retained-worker.service checkpoint-foundation-296-long-prefix-build.service
+ConditionPathExists=/var/lib/jetstreamer/horizon227-98233224-retained-worker-preparation-v1/parent-ready.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon227-98233224-retained-worker-preparation-v1/parent-verified-drain.json
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon227-98233224-retained-worker-preparation-v1/parent-dispatch.py --dispatch
+MemoryMax=512M
+MemorySwapMax=0
+TasksMax=96
+UMask=0077
+RuntimeMaxSec=780

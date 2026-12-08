@@ -33,6 +33,9 @@ WORKER = "jetstreamer-historical-worker-v1-6-25"
 HOME, RAM, RUNTIME, CLEARANCE = 320 << 20, 28 << 30, 500, 90
 CPU_SET = set(range(12, 16))
 PHYSICAL_CPUS = CPU_SET | {cpu + 64 for cpu in CPU_SET}
+STATE296 = BASE / "horizon296-long-prefix-linked-build-v1"
+COMPILE296 = "qa-foundation-296-long-prefix-linked-build-v1.service"
+DISPATCH296 = "checkpoint-foundation-296-long-prefix-build.service"
 STATE230 = BASE / "horizon230-99633916-retained-parent-preparation-v1"
 WORKER230 = "qa-foundation-230-99633916-retained-worker-build-v1.service"
 DISPATCH_WORKER230 = "checkpoint-foundation-230-99633916-worker.service"
@@ -147,7 +150,7 @@ def verified_overlap(scope, drain, completion):
             and completion["publication_authorized"] is False)
 
 
-def window(ops, release):
+def window(ops, release, runtime=RUNTIME):
     cadence = ops["props"](ops["CADENCE"], CADENCE_FIELDS)
     if cadence["ActiveState"] != "inactive" or cadence["Job"] or cadence["Result"] != "success":
         raise Waiting("standing observation has not drained successfully")
@@ -159,8 +162,8 @@ def window(ops, release):
         "/org/freedesktop/systemd1/unit/foundation_2dpublication_2dcadence_2dv222_2etimer",
         "org.freedesktop.systemd1.Timer","NextElapseUSecMonotonic")
     cutoff = int(tick.split()[1])
-    if cutoff/1e6 - time.monotonic() <= RUNTIME + CLEARANCE:
-        raise Waiting("standing cutoff cannot cover the 500-second build plus 90 seconds")
+    if cutoff/1e6 - time.monotonic() <= runtime + CLEARANCE:
+        raise Waiting(f"standing cutoff cannot cover the {runtime}-second build plus {CLEARANCE} seconds")
     return cadence, cutoff
 
 
@@ -216,14 +219,45 @@ def peer_parent_support(ops, roster, units):
     return support
 
 
-def live_support(ops, roster, owners, guards):
+def prefix_build_support(ops, roster, units):
+    if DISPATCH296 in units:
+        raise Waiting("the epoch 296 linked compiler dispatcher has priority while it seals its grant")
+    if COMPILE296 not in units:
+        return {}
+    ref,bound = ops["ref"],ops["bound"]
+    try:
+        launch_ref = ref(STATE296/"launch.json")
+    except FileNotFoundError as issue:
+        raise Waiting("the epoch 296 linked compiler launch receipt is pending") from issue
+    launch = bound(launch_ref)
+    if launch["admission"] != ref(STATE296/"admission.json"):
+        raise Waiting("epoch 296 linked compiler has a foreign admission")
+    terms = bound(launch["admission"])
+    census = bound(terms["census"])
+    if (terms["schema"] != "foundation-epoch296-long-prefix-linked-build-admission-v1"
+            or terms["revision"] != bound(terms["recipe"])["revision"]
+            or terms["recipe"] != ref(STATE296/"recipe.json")
+            or terms["builder"] != ref(STATE296/"build.py")
+            or terms["release"] != ref(RELEASE)
+            or census["completion"] != roster["completion"]
+            or census["capacity"]["guard_floor_bytes"] != roster["capacity"]["guard_floor_bytes"]
+            or terms["cpus"] != [28,29] or terms["memory_bytes"] != 32<<30
+            or terms["home_bytes"] != 512<<20 or terms["scratch_bytes"] != 4<<30
+            or terms["admission_issued"] is not True or terms["publication_authorized"] is not False):
+        raise Waiting("epoch 296 linked compiler differs from its accepted sample or exact protected envelope")
+    compiler = require_peer_owner(ops,COMPILE296,launch["owner"],"28-29",32<<30,
+        f"/usr/bin/python3 -IB {STATE296}/build.py")
+    return {COMPILE296:{"owner":compiler,"disk_bytes":terms["home_bytes"],"receipt":launch_ref}}
+
+
+def live_support(ops, roster, owners, guards, dispatcher=DISPATCH):
     lines = ops["run"]("systemctl","list-units","--type=service","--state=running,activating",
                        "--plain","--no-legend","--no-pager").splitlines()
     scoped = ("epoch","qa-","horizon-","foundation-","archive-","jetstreamer-","gent-foundation")
-    named = {WATCHER231,DISPATCH,WORKER230,DISPATCH_WORKER230,PARENT230,DISPATCH230}
+    named = {WATCHER231,dispatcher,WORKER230,DISPATCH_WORKER230,PARENT230,DISPATCH230,COMPILE296,DISPATCH296}
     units = {line.split()[0] for line in lines if line and (line.startswith(scoped) or line.split()[0] in named
                          or line.startswith("checkpoint-foundation-264-114079612-first-progress.service"))}
-    support = peer_parent_support(ops,roster,units)
+    support = peer_parent_support(ops,roster,units) | prefix_build_support(ops,roster,units - owners.keys())
     try:
         support.update(ops["supplemental"](units - named,owners,guards))
     except AssertionError as issue:
@@ -238,21 +272,22 @@ def live_support(ops, roster, owners, guards):
                 or (actor["AllowedCPUs"],actor["MemoryMax"],actor["MemorySwapMax"]) != ("9",str(2<<30),"0")):
             raise Waiting("epoch 231 terminal watcher changed after its receipt")
         support[WATCHER231] = {"owner":actor,"disk_bytes":64<<20,"receipt":binding}
-    actor = ops["props"](DISPATCH)
+    actor = ops["props"](dispatcher)
     if (actor["ActiveState"] != "active" or actor["InvocationID"] != os.environ["INVOCATION_ID"]
             or (actor["MemoryMax"],actor["MemorySwapMax"]) != (str(512<<20),"0")):
         raise Waiting("the epoch 227 dispatcher needs its exact manager envelope")
-    support[DISPATCH] = {"owner":actor,"disk_bytes":0}
+    support[dispatcher] = {"owner":actor,"disk_bytes":0}
     return support
 
 
-def protected_fit(cap, live_home, support):
+def protected_fit(cap, live_home, support, live_ram=None):
     extra_home = HOME + sum(row["disk_bytes"] for row in support.values())
     extra_ram = RAM + sum(int(row["owner"]["MemoryMax"]) for row in support.values())
     return {
         "home":min(cap["available_disk_bytes"],live_home) - cap["required_disk_bytes"] - extra_home,
         "hard_ram":cap["host_total_memory_bytes"] - cap["required_hard_memory_bytes"] - extra_ram,
-        "live_ram":cap["available_memory_bytes"] - cap["required_remaining_memory_bytes"] - extra_ram,
+        "live_ram":min(cap["available_memory_bytes"],live_ram if live_ram is not None else cap["available_memory_bytes"])
+                    - cap["required_remaining_memory_bytes"] - extra_ram,
     }
 
 
