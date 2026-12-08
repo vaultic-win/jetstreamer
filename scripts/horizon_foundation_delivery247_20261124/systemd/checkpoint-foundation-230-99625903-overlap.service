@@ -6,6 +6,8 @@ ConditionPathExists=/var/lib/jetstreamer/horizon230-99625903-retained-runtime-v1
 ConditionPathExists=!/var/lib/jetstreamer/horizon230-99625903-retained-overlap-prospect-v1/comparison-v1/verified-drain.json
 ConditionPathExists=!/var/lib/jetstreamer/horizon230-99625903-retained-overlap-prospect-v1/comparison-v1/failure.json
 
+OnSuccess=checkpoint-foundation-230-99625903-overlap-retry.service
+
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon230-99625903-overlap-build-v1/epoch230_99625903_overlap_admit.py reconcile

@@ -13,14 +13,18 @@ import time
 BASE = Path("/var/lib/jetstreamer")
 BUILD = BASE / "horizon230-99625903-overlap-build-v1"
 STATE = BASE / "horizon230-99625903-retained-overlap-prospect-v1"
-RUN = STATE / "comparison-v1"
+RETRY = "--retry-timeout" in sys.argv[1:]
+if RETRY:
+    sys.argv.remove("--retry-timeout")
+RUN = STATE / ("comparison-v2" if RETRY else "comparison-v1")
 PROSPECT_SHA = "78689457f32d9644e74221ec770510e517a41040dd7df6604994b4680a8d9346"
 FIT_ACTOR = BASE / "horizon231-99934488-retained-verification-tools-v1/epoch231_99934488_verify.py"
-UNIT = "qa-foundation-230-99625903-strict-overlap-v1.service"
+ORIGINAL_UNIT = "qa-foundation-230-99625903-strict-overlap-v1.service"
+UNIT = ORIGINAL_UNIT.replace("-v1", "-v2") if RETRY else ORIGINAL_UNIT
 CPU_TEXT = "32-35"
 CPUS = set(range(32, 36))
 PHYSICAL = CPUS | {cpu + 64 for cpu in CPUS}
-RAM, DISK, SECONDS = 16 << 30, 64 << 20, 600
+RAM, DISK, SECONDS = 16 << 30, 64 << 20, 990 if RETRY else 600
 
 with FIT_ACTOR.open("rb") as stream:
     assert file_digest(stream, "sha256").hexdigest() == "4ef0caab86f200659c256d0da1de0b860bb8a2de05969a72276403f7894e0f29"
@@ -125,7 +129,34 @@ def measure(roster):
     return margins, support
 
 
+def timeout_basis():
+    if not RETRY:
+        return None
+    prior = STATE / "comparison-v1"
+    failure = ref(prior / "failure.json")
+    evidence = bound(failure)
+    assert evidence["publication_authorized"] is False
+    launch = bound(evidence["launch"])
+    assert evidence["launch"] == ref(prior / "launch.json") and launch["owner"]["Id"] == ORIGINAL_UNIT
+    admission = bound(launch["admission"])
+    assert launch["admission"] == ref(prior / "admission.json")
+    assert admission["runtime_seconds"] == 600
+    assert tuple(admission[key] for key in ("scope", "build", "binary")) == inputs()
+    invocation = launch["owner"]["InvocationID"]
+    owner = evidence["owner"]
+    assert owner["InvocationID"] == invocation and owner["MainPID"] == "0"
+    assert owner["ControlGroup"] == owner["Job"] == "" and owner["ActiveState"] == "failed"
+    assert not (prior / "completion.json").exists()
+    assert not (Path("/sys/fs/cgroup/system.slice") / ORIGINAL_UNIT).exists()
+    log = run("journalctl", "--no-pager", "-o", "cat", f"_SYSTEMD_INVOCATION_ID={invocation}")
+    if not (owner["Result"] == "exit-code" and owner["ExecMainStatus"] == "1"
+            and "subprocess.TimeoutExpired:" in log and "timed out after 580 seconds" in log):
+        raise Pending("Prior overlap did not hit its execution timeout")
+    return failure
+
+
 def admit():
+    previous_timeout = timeout_basis()
     prospect, build, binary = inputs()
     release_ref, release = fit["active_release"]()
     cadence = fit["check_window"](release, SECONDS)
@@ -151,7 +182,7 @@ def admit():
             "schema": "foundation-epoch230-99625903-strict-overlap-admission-v1",
             "scope": prospect, "build": build, "binary": binary, "roster": census, "release": release_ref,
             "support": support, "margins": margins, "actor": actor, "cpus": sorted(CPUS),
-            "memory_bytes": RAM, "disk_bytes": DISK, "runtime_seconds": SECONDS,
+            "memory_bytes": RAM, "disk_bytes": DISK, "runtime_seconds": SECONDS, "previous_timeout": previous_timeout,
             "publication_authorized": False,
         })
         options = (f"AllowedCPUs={CPU_TEXT}", f"CPUAffinity={CPU_TEXT}", f"MemoryMax={RAM}", "MemorySwapMax=0",
@@ -160,7 +191,7 @@ def admit():
                    "TemporaryFileSystem=/tmp:size=256M,noswap,mode=1777", "UMask=0077", "OOMPolicy=kill")
         run("systemd-run", "--quiet", "--service-type=exec", "--unit=" + UNIT,
             *("--property=" + option for option in options), "--", "/usr/bin/python3", "-IB",
-            actor["path"], "execute", receipt["sha256"])
+            actor["path"], "execute", receipt["sha256"], *(("--retry-timeout",) if RETRY else ()))
         owner = props(UNIT, FIELDS)
         assert owner["ActiveState"] == "active" and owner["AllowedCPUs"] == CPU_TEXT
         assert owner["MemoryMax"] == str(RAM) and owner["MemorySwapMax"] == "0"
@@ -174,7 +205,7 @@ def execute(digest):
     assert admission["sha256"] == digest
     terms = bound(admission)
     assert terms["actor"] == ref(Path(__file__).resolve()) and os.sched_getaffinity(0) == CPUS
-    assert terms["publication_authorized"] is False
+    assert terms["publication_authorized"] is False and terms["previous_timeout"] == timeout_basis()
     assert tuple(terms[key] for key in ("scope", "build", "binary")) == inputs()
     deadline = time.monotonic() + 15
     while True:

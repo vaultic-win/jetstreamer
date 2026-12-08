@@ -1,0 +1,10 @@
+[Unit]
+Description=Reconcile the exact epoch 230 comparison retry after drain or fresh fit
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=30s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
