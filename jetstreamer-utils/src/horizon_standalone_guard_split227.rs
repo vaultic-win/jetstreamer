@@ -326,6 +326,14 @@ impl Scope {
                 "/var/lib/jetstreamer/horizon264-114079612-retained-split-fixture-v1/guard-receipts",
                 "/var/lib/jetstreamer/horizon264-114079612-retained-split-fixture-v1/guard-receipts",
             )),
+            super::EPOCH264_114079612_OOM_RETRY_UNIT => Some((
+                "/var/lib/jetstreamer/horizon264-114079612-retained-split-v2/guard-receipts",
+                "/var/lib/jetstreamer/horizon264-114079612-retained-split-v2/guard-receipts",
+            )),
+            super::EPOCH264_114079612_OOM_RETRY_FIXTURE_UNIT => Some((
+                "/var/lib/jetstreamer/horizon264-114079612-retained-split-fixture-v2/guard-receipts",
+                "/var/lib/jetstreamer/horizon264-114079612-retained-split-fixture-v2/guard-receipts",
+            )),
             super::EPOCH230_99625903_RETAINED_UNIT => Some((
                 EPOCH230_99625903_RETAINED_RECEIPTS,
                 EPOCH230_99625903_RETAINED_RECEIPTS,
@@ -420,7 +428,9 @@ impl Scope {
     }
 
     fn scratch_bytes(&self) -> u64 {
-        if super::checkpoint264_retained_split(&self.unit) {
+        if matches!(self.unit.as_str(), super::EPOCH264_114079612_OOM_RETRY_UNIT | super::EPOCH264_114079612_OOM_RETRY_FIXTURE_UNIT) {
+            320 << 30
+        } else if super::checkpoint264_retained_split(&self.unit) {
             EPOCH264_RETAINED_SCRATCH_BYTES
         } else if super::checkpoint264_adjacent_split(&self.unit) || super::checkpoint264_scratch384_split(&self.unit) {
             EPOCH264_SCRATCH384_BYTES
@@ -1468,6 +1478,17 @@ mod tests {
                 EPOCH264_SCRATCH384_BYTES - (64 << 20),
                 EPOCH264_ADJACENT_HOME_BYTES,
             );
+        }
+    }
+
+    #[cfg(feature = "epoch227-split-periodic-guard")]
+    #[test]
+    fn epoch264_oom_retry_requires_320_gib_and_the_exact_receipt_directory() {
+        for (unit, root) in [
+            (super::super::EPOCH264_114079612_OOM_RETRY_UNIT, "qualification-264-114079612-retained-split-v2"),
+            (super::super::EPOCH264_114079612_OOM_RETRY_FIXTURE_UNIT, "qualification-264-114079612-retained-split-fixture-v2"),
+        ] {
+            check_natural_split_budget(unit, root, 320 << 30, (320 << 30) - (64 << 20), EPOCH264_RETAINED_HOME_BYTES);
         }
     }
 

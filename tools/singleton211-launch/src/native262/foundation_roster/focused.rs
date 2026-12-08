@@ -273,6 +273,13 @@ pub(super) static FIRST_HOURLY: &[FirstHourly] = &[
         monitor_command: "monitor-hourly264-114079612-split-terminal", custody_field: "bootstrap_custody",
     },
     FirstHourly {
+        replay: &CHECKPOINT_264_114079612_OOM_RETRY, all_cpus: "40-45", exclusive: "40-45,104-109",
+        guard_cpu: 44, terminal_cpu: 45, terminal_cores: "45,109", first_recorded: 114_058_311,
+        terminal_unit: "epoch264-114079612-retained-split-terminal-v2.service",
+        roster_schema: "foundation-epoch264-114079612-split-roster-binding-v1",
+        monitor_command: "monitor-hourly264-114079612-split-terminal-v2", custody_field: "bootstrap_custody",
+    },
+    FirstHourly {
         replay: &HOURLY_212, all_cpus: "14-15,40-47", exclusive: "14-15,40-47,78-79,104-111",
         guard_cpu: 14, terminal_cpu: 15, terminal_cores: "15,79", first_recorded: 91_584_000,
         terminal_unit: "epoch212-hourly-91593602-terminal-v1.service",
@@ -2605,6 +2612,20 @@ pub(super) const CHECKPOINT_264_114079612: Focused = Focused {
     ..CHECKPOINT_264_RETAINED
 };
 
+pub(super) const CHECKPOINT_264_114079612_OOM_RETRY_FLAG: &str = "--checkpoint264-114079612-retained-oom-retry-quote";
+pub(super) const CHECKPOINT_264_114079612_OOM_RETRY_GUARD: &str =
+    "/var/lib/jetstreamer/horizon264-114079612-oom-guard-build-v1/output/guard";
+pub(super) const CHECKPOINT_264_114079612_OOM_RETRY: Focused = Focused {
+    unit: "horizon-qualify-264-114079612-retained-split-v2.service",
+    guard: "horizon-264-114079612-retained-split-protective-v2",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-264-114079612-retained-split-v2",
+    state: "/var/lib/jetstreamer/horizon264-114079612-retained-split-v2",
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH264_114079612_OOM_RETRY_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
+    profile_sha: match option_env!("JETSTREAMER_EPOCH264_114079612_OOM_RETRY_PROFILE_SHA256") { Some(sha) => sha, None => "" },
+    producer_memory: 416 << 30,
+    ..CHECKPOINT_264_114079612
+};
+
 pub(super) const SCOPES: &[&Focused] = &[
     &CHECKPOINT_264,
     &CHECKPOINT_264_RETRY,
@@ -2613,6 +2634,7 @@ pub(super) const SCOPES: &[&Focused] = &[
     &CHECKPOINT_264_ADJACENT,
     &CHECKPOINT_264_RETAINED,
     &CHECKPOINT_264_114079612,
+    &CHECKPOINT_264_114079612_OOM_RETRY,
     &HOURLY_212,
     &HOURLY_212_OVERLAP,
     &HOURLY_212_91607497,
@@ -3759,7 +3781,7 @@ pub(super) fn first_hourly_drained(n: &mut Native, hourly: &FirstHourly, row: &V
             && terminal["first_recorded_slot"] == hourly.first_recorded
             && terminal["last_slot"] == scope.last
             && terminal["guard_drained"] == true
-            && (![HELD_128186873_296.unit, ADJACENT_128193392_296.unit, ADJACENT_128199943_296.unit, ADJACENT_128207919_296.unit, ADJACENT_128215124_296.unit, ADJACENT_128221989_296.unit, ADJACENT_128229757_296.unit, ADJACENT_128237150_296.unit, RETAINED_128245311_296.unit, RETAINED_128258593_296.unit, DIRECT_128273877_296.unit, CHECKPOINT_264.unit, CHECKPOINT_264_RETRY.unit, CHECKPOINT_264_LARGER.unit, CHECKPOINT_264_SCRATCH384.unit, CHECKPOINT_264_ADJACENT.unit, CHECKPOINT_264_RETAINED.unit, CHECKPOINT_264_114079612.unit].contains(&scope.unit) || terminal["producer_drained"] == true)
+            && (![HELD_128186873_296.unit, ADJACENT_128193392_296.unit, ADJACENT_128199943_296.unit, ADJACENT_128207919_296.unit, ADJACENT_128215124_296.unit, ADJACENT_128221989_296.unit, ADJACENT_128229757_296.unit, ADJACENT_128237150_296.unit, RETAINED_128245311_296.unit, RETAINED_128258593_296.unit, DIRECT_128273877_296.unit, CHECKPOINT_264.unit, CHECKPOINT_264_RETRY.unit, CHECKPOINT_264_LARGER.unit, CHECKPOINT_264_SCRATCH384.unit, CHECKPOINT_264_ADJACENT.unit, CHECKPOINT_264_RETAINED.unit, CHECKPOINT_264_114079612.unit, CHECKPOINT_264_114079612_OOM_RETRY.unit].contains(&scope.unit) || terminal["producer_drained"] == true)
             && terminal["publication_authorized"] == false
             && closed,
         "first-hourly replay terminal does not close the sampled private replay"
@@ -5287,7 +5309,7 @@ impl Focused {
     }
 
     pub(super) fn is_checkpoint264(&self) -> bool {
-        [CHECKPOINT_264.unit, CHECKPOINT_264_RETRY.unit, CHECKPOINT_264_LARGER.unit, CHECKPOINT_264_SCRATCH384.unit, CHECKPOINT_264_ADJACENT.unit, CHECKPOINT_264_RETAINED.unit, CHECKPOINT_264_114079612.unit].contains(&self.unit)
+        [CHECKPOINT_264.unit, CHECKPOINT_264_RETRY.unit, CHECKPOINT_264_LARGER.unit, CHECKPOINT_264_SCRATCH384.unit, CHECKPOINT_264_ADJACENT.unit, CHECKPOINT_264_RETAINED.unit, CHECKPOINT_264_114079612.unit, CHECKPOINT_264_114079612_OOM_RETRY.unit].contains(&self.unit)
     }
 
     pub(super) fn control_memory(&self) -> u64 {
@@ -6528,6 +6550,7 @@ impl Focused {
             CHECKPOINT_264_ADJACENT.unit,
             CHECKPOINT_264_RETAINED.unit,
             CHECKPOINT_264_114079612.unit,
+            CHECKPOINT_264_114079612_OOM_RETRY.unit,
             ADJACENT_99587581_230.unit,
             ADJACENT_99595323_230.unit,
             ADJACENT_99603083_230.unit,
@@ -6558,12 +6581,14 @@ impl Focused {
         let fixture = binding(&profile["startup_fixture"])?.sealed()?;
         let hourly = first_hourly(self.unit).context("missing epoch 264 roster scope")?;
         let adjacent = self.unit == CHECKPOINT_264_ADJACENT.unit;
-        let extended = self.unit == CHECKPOINT_264_114079612.unit;
+        let oom_retry = self.unit == CHECKPOINT_264_114079612_OOM_RETRY.unit;
+        let extended = self.unit == CHECKPOINT_264_114079612.unit || oom_retry;
         let retained = extended || self.unit == CHECKPOINT_264_RETAINED.unit;
         let input_count = if adjacent || retained { 7 } else { 4 };
         let (scratch, guard) = match self.unit {
             unit if unit == CHECKPOINT_264_ADJACENT.unit => (384_u64 << 30, CHECKPOINT_264_ADJACENT_GUARD),
             unit if unit == CHECKPOINT_264_114079612.unit => (288_u64 << 30, CHECKPOINT_264_114079612_GUARD),
+            unit if unit == CHECKPOINT_264_114079612_OOM_RETRY.unit => (320_u64 << 30, CHECKPOINT_264_114079612_OOM_RETRY_GUARD),
             unit if unit == CHECKPOINT_264_RETAINED.unit => (288_u64 << 30, CHECKPOINT_264_RETAINED_GUARD),
             unit if unit == CHECKPOINT_264_SCRATCH384.unit => (384_u64 << 30, CHECKPOINT_264_SCRATCH384_GUARD),
             unit if unit == CHECKPOINT_264_LARGER.unit => (256_u64 << 30, CHECKPOINT_264_LARGER_GUARD),
@@ -6643,6 +6668,27 @@ impl Focused {
                 && fixture["guard"] == profile["guard"] && fixture["readonly_input_count"] == input_count,
             "epoch 264 checkpoint, fixture or split resource scope changed",
         );
+        if oom_retry {
+            let predecessor = binding(&profile["oom_predecessor"])?;
+            let terminal = predecessor.sealed()?;
+            let pid1 = binding(&terminal["pid1_exit"])?;
+            let exit = pid1.sealed()?;
+            ensure!(
+                predecessor.path == Path::new(CHECKPOINT_264_114079612.state).join("terminal.json")
+                    && receipt["oom_predecessor"] == profile["oom_predecessor"]
+                    && terminal["unit"] == CHECKPOINT_264_114079612.unit
+                    && terminal["state"] == "failed-needs-repair"
+                    && terminal["invocation_id"] == "db160f76284043629a03d42d3bff3784"
+                    && terminal["producer_drained"] == true && terminal["guard_drained"] == true
+                    && terminal["publication_authorized"] == false && terminal["private_output"].is_null()
+                    && pid1.path == Path::new(CHECKPOINT_264_114079612.state).join("exit/pid1-exit.json")
+                    && exit["producer_invocation"] == terminal["invocation_id"]
+                    && exit["properties"] == terminal["producer"]
+                    && exit["properties"]["Result"] == "oom-kill"
+                    && exit["properties"]["ExecMainCode"] == "2" && exit["properties"]["ExecMainStatus"] == "9",
+                "epoch 264 OOM retry lacks the original drained kernel kill",
+            );
+        }
         let inputs = profile["readonly_bindings"].as_array().context("epoch 264 input list")?;
         let fixture_scope = binding(&cli["scope"])?.sealed()?;
         ensure!(
@@ -8059,7 +8105,11 @@ impl Focused {
                     == self.scratch_cap + self.receipt_disk
                 && quote["capacity"]["candidate_total_memory_bytes"]
                     == self.producer_memory + self.control_memory() + (1 << 30)
-                && quote["capacity"]["guard_floor_bytes"] == floor
+                && quote["capacity"][if self.unit == CHECKPOINT_264_114079612_OOM_RETRY.unit {
+                    "checkpoint_264_worker_guard_floor_bytes"
+                } else {
+                    "guard_floor_bytes"
+                }] == floor
                 && body["filesystem"] == if self.has_split_startup() { "/home/ubuntu" } else { "/" }
                 && body["worker_root"] == self.root
                 && body["unit"] == self.unit

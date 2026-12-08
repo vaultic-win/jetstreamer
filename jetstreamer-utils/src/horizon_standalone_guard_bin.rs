@@ -239,6 +239,10 @@ const EPOCH264_114079612_RETAINED_SPLIT_UNIT: &str =
     "horizon-qualify-264-114079612-retained-split-v1.service";
 const EPOCH264_114079612_RETAINED_SPLIT_FIXTURE_UNIT: &str =
     "horizon-qualify-264-114079612-retained-split-fixture-v1.service";
+const EPOCH264_114079612_OOM_RETRY_UNIT: &str =
+    "horizon-qualify-264-114079612-retained-split-v2.service";
+const EPOCH264_114079612_OOM_RETRY_FIXTURE_UNIT: &str =
+    "horizon-qualify-264-114079612-retained-split-fixture-v2.service";
 const EPOCH264_SCRATCH384_SPLIT_UNIT: &str = "horizon-qualify-264-114058310-split-v4.service";
 const EPOCH264_SCRATCH384_SPLIT_FIXTURE_UNIT: &str =
     "horizon-qualify-264-114058310-split-fixture-v4.service";
@@ -254,6 +258,8 @@ fn checkpoint264_retained_split(unit: &str) -> bool {
             | EPOCH264_RETAINED_SPLIT_FIXTURE_UNIT
             | EPOCH264_114079612_RETAINED_SPLIT_UNIT
             | EPOCH264_114079612_RETAINED_SPLIT_FIXTURE_UNIT
+            | EPOCH264_114079612_OOM_RETRY_UNIT
+            | EPOCH264_114079612_OOM_RETRY_FIXTURE_UNIT
     )
 }
 

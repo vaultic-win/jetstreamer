@@ -124,7 +124,9 @@ def run(plan_path, plan_sha):
         "horizon-qualify-264-114072666-retained-split-v1.service": 114072666,
         "horizon-qualify-264-114072666-retained-split-fixture-v1.service": 114072666,
         "horizon-qualify-264-114079612-retained-split-v1.service": 114079612,
+        "horizon-qualify-264-114079612-retained-split-v2.service": 114079612,
         "horizon-qualify-264-114079612-retained-split-fixture-v1.service": 114079612,
+        "horizon-qualify-264-114079612-retained-split-fixture-v2.service": 114079612,
     }
     if unit in retained_264_checkpoints:
         checkpoint = retained_264_checkpoints[unit]

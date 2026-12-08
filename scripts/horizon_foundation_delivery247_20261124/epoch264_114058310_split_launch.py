@@ -22,7 +22,8 @@ def launch(version, *, adjacent=False, retained_last=None):
     assert retained_last in (None, 114_072_666, 114_079_612)
     retained = retained_last is not None
     assert not (adjacent and retained)
-    assert not (adjacent or retained) or version == "v1"
+    oom_retry = retained_last == 114_079_612 and version == "v2"
+    assert not (adjacent or retained) or version == "v1" or oom_retry
     retry = version != "v1"
     first, recorded, last = (114_058_311, 114_058_311, 114_065_309) if adjacent else (FIRST, RECORDED, LAST)
     producer_gib, scratch_gib, home_bytes = {
@@ -33,7 +34,7 @@ def launch(version, *, adjacent=False, retained_last=None):
     }[version]
     if retained:
         first, recorded, last = 114_058_311, 114_058_311, retained_last
-        producer_gib, scratch_gib, home_bytes = 320, 288, 8 << 30
+        producer_gib, scratch_gib, home_bytes = (416, 320, 8 << 30) if oom_retry else (320, 288, 8 << 30)
     elif adjacent:
         producer_gib, scratch_gib, home_bytes = 400, 384, 10 << 30
     split_name = f"{last}-{'retained-' if retained else ''}split"
@@ -67,7 +68,25 @@ def launch(version, *, adjacent=False, retained_last=None):
         assert preflight["sha256"] == "23c7e609abed46f85bf3466889cb8cddae629033373867391b322ddc571b6759"
     assert proof["profile"] == release["profile"] and proof["preflight"] == release["preflight"] == preflight
     profile = bound(profile_ref)
-    if retry:
+    if oom_retry:
+        previous_state = BASE / "horizon264-114079612-retained-split-v1"
+        terminal_ref = ref(previous_state / "terminal.json")
+        terminal = bound(terminal_ref)
+        exit_ref = ref(previous_state / "exit/pid1-exit.json")
+        exit = bound(exit_ref)
+        assert profile["oom_predecessor"] == bound(preflight)["oom_predecessor"] == terminal_ref
+        assert terminal["pid1_exit"] == exit_ref and terminal["producer"] == exit["properties"]
+        assert terminal["invocation_id"] == exit["producer_invocation"] == "db160f76284043629a03d42d3bff3784"
+        assert (exit["properties"]["Result"], exit["properties"]["ExecMainCode"], exit["properties"]["ExecMainStatus"]) == (
+            "oom-kill", "2", "9")
+        assert terminal["state"] == "failed-needs-repair" and terminal["private_output"] is None
+        assert terminal["producer_drained"] and terminal["guard_drained"] and not terminal["publication_authorized"]
+        assert props(terminal["unit"], "ActiveState,InvocationID,MainPID,ControlGroup,Job,Result") == {
+            "ActiveState": "failed", "InvocationID": terminal["invocation_id"], "MainPID": "0",
+            "ControlGroup": "", "Job": "", "Result": "oom-kill",
+        }
+        assert props(terminal["timer"]["Id"], "ActiveState,Job") == {"ActiveState": "inactive", "Job": ""}
+    elif retry:
         previous_state = BASE / "horizon264-114058310-split-v1"
         preparation = ref(previous_state / "recorder-repair-preparation.json")
         repaired = bound(preparation)
@@ -104,7 +123,9 @@ def launch(version, *, adjacent=False, retained_last=None):
     assert release["cadence_entry"]["path"] + " run" in binding_command
     assert ref(release["cadence_entry"]["path"]) == release["cadence_entry"]
     directory = BASE / f"horizon262-foundation-roster-264-{last}-launch-{time.time_ns()}"
-    if retained:
+    if oom_retry:
+        quote_flag = "--checkpoint264-114079612-retained-oom-retry-quote"
+    elif retained:
         quote_flag = f"--checkpoint264-{last}-retained-split-quote"
     elif adjacent:
         quote_flag = f"--checkpoint264-{last}-split-quote"
@@ -237,7 +258,7 @@ def launch(version, *, adjacent=False, retained_last=None):
         assert release_ref==ref(release_path)
 
         assert type(recorded) is int and first <= recorded <= last
-        floor=cap["guard_floor_bytes"]
+        floor=cap["checkpoint_264_worker_guard_floor_bytes"] if oom_retry else cap["guard_floor_bytes"]
         fit=seal(state/"launch-fit.json",{"roster":roster_ref,"support":support,"margins":margins,
             "publication_authorized":False})
         admission=seal(state/"admission.json",{
@@ -374,6 +395,8 @@ if __name__ == "__main__":
         launch("v1", retained_last=114_072_666)
     elif args == ("--retained-114079612",):
         launch("v1", retained_last=114_079_612)
+    elif args == ("--retained-114079612-oom-retry",):
+        launch("v2", retained_last=114_079_612)
     else:
         assert args in versions
         launch(versions[args])
