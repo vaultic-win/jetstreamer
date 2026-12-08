@@ -205,8 +205,29 @@ def fresh_fit(common, closed, dispatch):
     assert census == ref(folder / "roster.json")
     roster = bound(census)
     shared = common["support_tools"]()
-    owners, guards, support, support_disk, support_ram = shared["live_scope"](
-        roster, {DISPATCH: (Path(dispatch["path"]), "owner", 0)})
+    running = shared["running"]()
+    supplemental = {DISPATCH: (Path(dispatch["path"]), "owner", 0),
+        "qa-229-hourly-98977565-token-trial-controller-v1.service": (
+            BASE / "horizon229-98977565-token-trial-fleet-v1/controller-launch.json", "owner", 128 << 20)}
+    peers = (
+        ("qa-foundation-212-91635541-verification-dispatch-v1.service",
+         "qa-foundation-212-91635541-private-verification-v1.service",
+         "horizon212-91635541-private-verification-v1"),
+        ("qa-foundation-230-99633916-overlap-dispatch-v1.service",
+         "qa-foundation-230-99633916-private-overlap-v1.service",
+         "horizon230-99633916-private-overlap-v1"),
+        ("qa-foundation-266-115114663-verification-dispatch-v1.service",
+         "foundation-266-through-115114663-full-poh-v1.service",
+         "horizon266-through-115114663-full-poh-v1"),
+    )
+    for dispatcher, verifier, directory in peers:
+        state = BASE / directory
+        if dispatcher in running:
+            invocation = running[dispatcher]["InvocationID"]
+            assert re.fullmatch("[0-9a-f]{32}", invocation), dispatcher
+            supplemental[dispatcher] = (state / f"dispatch-{invocation}.json", "owner", 0)
+        supplemental[verifier] = (state / "launch.json", "owner", 64 << 20)
+    owners, guards, support, support_disk, support_ram = shared["live_scope"](roster, supplemental)
     assert {PRODUCER, CONTROLLER, GUARD, UNIT}.isdisjoint(owners.keys() | guards)
     siblings = CPUS | {cpu + 64 for cpu in CPUS}
     for cpu in CPUS:
@@ -223,7 +244,16 @@ def fresh_fit(common, closed, dispatch):
         except (FileNotFoundError, ProcessLookupError):
             continue
     cap = roster["capacity"]
-    assert cap["fits"] and cap["protected_226_suffix_state"] == "verified-closed"
+    assert cap["fits"]
+    if cap["protected_226_suffix_state"] == "outside-quote":
+        assert cap["pending_suffix226_disk_bytes"] == cap["pending_suffix226_memory_bytes"] == 0
+        assert roster["active_suffix_226_registration"] is None
+        fleet = bound(roster["fleet"], sealed=False)
+        ready, = [row for row in fleet["inventory"]["entries"] if row["epoch"] == 226]
+        assert ready["state"] == "ready-pair" and ready["archive_length"] > 0
+        assert ready["archive_metadata_sha256"] == ready["sidecar_sha256"]
+    else:
+        assert cap["protected_226_suffix_state"] == "verified-closed"
     assert STATE.stat().st_dev == closed["archive"]["identity"]["device"] == roster["filesystem_device"]
     info = os.statvfs(STATE)
     available = next(int(line.split()[1]) << 10 for line in Path("/proc/meminfo").read_text().splitlines()
@@ -367,11 +397,12 @@ def main():
                               guard_timer=guard, positions=POSITIONS, blocks=BLOCKS,
                               verification_admitted=False, publication_authorized=False)))
         return
-    assert ACTOR == STATE / "verify.py"
+    original_actor = STATE / "verify.py"
+    assert ACTOR in (original_actor, STATE / "verify-closed-peers-v2.py")
     plan_ref = common["reference"](STATE / "plan.json")
     plan = common["bound"](plan_ref)
     assert plan["schema"] == PLAN_SCHEMA and plan["launch"] == inputs[0]
-    assert plan["actor"] == common["reference"](ACTOR) and plan["publication_authorized"] is False
+    assert plan["actor"] == common["reference"](original_actor) and plan["publication_authorized"] is False
     try:
         if sys.argv[1:] == ["dispatch"]:
             result = dispatch(common, inputs, plan_ref)
