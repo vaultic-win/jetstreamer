@@ -79,6 +79,26 @@ def current_window(ops, deadline=150):
     return (cadence, monotonic) if monotonic / 1e6 - time.monotonic() > deadline else None
 
 
+def suffix_226_closed(roster, fleet):
+    cap = roster["capacity"]
+    if cap["protected_226_suffix_state"] == "verified-closed":
+        return True
+    if (cap["protected_226_suffix_state"] != "outside-quote"
+            or cap["pending_suffix226_disk_bytes"] != 0 or cap["pending_suffix226_memory_bytes"] != 0
+            or any(roster[name] is not None for name in (
+                "active_delivery_226_claim", "active_suffix_226_registration", "active_assembly_226_registration",
+                "active_verification_226_launch", "active_holding_226_launch",
+            ))):
+        return False
+    rows = [row for row in fleet["inventory"]["entries"] if row["epoch"] == 226]
+    if len(rows) != 1:
+        return False
+    pair, = rows
+    digest = pair["sidecar_sha256"]
+    return (pair["state"] == "ready-pair" and isinstance(digest, str) and len(digest) == 64
+            and pair["archive_metadata_sha256"] == digest)
+
+
 def admit(ops):
     ref, bound, props, run, seal, cpus = (ops[k] for k in ("ref","bound","props","run","seal","cpus"))
     launch_path = RUN / "launch.json"
@@ -107,7 +127,7 @@ def admit(ops):
     assert census == ref(request / "roster.json")
     roster = bound(census)
     cap = roster["capacity"]
-    assert cap["fits"] and cap["protected_226_suffix_state"] == "verified-closed"
+    assert cap["fits"] and suffix_226_closed(roster, bound(roster["fleet"], sealed=False))
     assert not roster["admission_issued"]
     with (ops["CONTROL"] / "cycle.lock").open("rb") as lock:
         try:
