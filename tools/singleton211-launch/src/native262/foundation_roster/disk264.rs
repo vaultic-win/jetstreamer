@@ -134,7 +134,48 @@ pub(super) fn preflight() -> Result<Bound> {
     Ok(reference)
 }
 
-pub(super) fn require_turnover(n: &mut Native) -> Result<Bound> {
+const RECOVERED_230: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon230-99633916-disk-production-v1/terminal-manifest-recovery.json",
+    "8376fa37524f8eb6719d381d0559010757dcd5c2d547e04580f65c28470f4dcb",
+);
+const RELEASE_296: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon296-post-assembly-prefix-release-v1/release.json",
+    "52d4580f101343134fd02f068b9f7e4b77b725e4021aa4666179701256ec23d4",
+);
+const HOLDER_296: &str = "foundation-296-retained-prefix-restore-v2.service";
+const MOUNT_296: &str = "/run/foundation-296-retained-prefix-v2";
+
+fn recovered_predecessor(original_ref: &Bound, original: &Value, recovered: &Value) -> bool {
+    original["state"] == "failed-needs-repair"
+        && original["private_output"].is_null()
+        && recovered["state"] == "checkpoint-verified"
+        && recovered["failure"].is_null()
+        && recovered["supersedes_terminal"] == json!(original_ref)
+        && [
+            "launch",
+            "pid1_exit",
+            "producer",
+            "guard",
+            "timer",
+            "invocation_id",
+            "unit",
+            "last_slot",
+            "producer_drained",
+            "guard_drained",
+            "publication_authorized",
+        ]
+        .iter()
+        .all(|key| original[*key] == recovered[*key])
+        && recovered["producer"]["Result"] == "success"
+        && recovered["producer"]["ExecMainStatus"] == "0"
+        && recovered["producer_drained"] == true
+        && recovered["guard_drained"] == true
+        && recovered["publication_authorized"] == false
+        && recovered["private_output"]["native_manifest_complete_verified"] == true
+        && recovered["private_output"]["terminal_checkpoint"]["slot"] == 99_633_916
+}
+
+pub(super) fn require_turnover(n: &mut Native) -> Result<(Bound, Bound)> {
     let root = Path::new(disk230::STATE);
     let launch_path = root.join("cadence-registration.json");
     let launch_ref = Bound::new(&launch_path, hash(&launch_path)?);
@@ -149,11 +190,56 @@ pub(super) fn require_turnover(n: &mut Native) -> Result<Bound> {
             "producer":{"InvocationID":invocation,"MainPID":num(&launch,"main_pid")?.to_string()},
         }),
     )?;
+    let controller = n.show_fields(
+        disk230::CONTROLLER,
+        "ActiveState,MainPID,ControlPID,ControlGroup,Job",
+    )?;
     ensure!(
-        terminal.sealed()?["state"] == "checkpoint-verified",
-        "epoch 264 requires the exact epoch 230 clean terminal and guard drain"
+        matches!(
+            controller["ActiveState"].as_str(),
+            Some("inactive" | "failed")
+        ) && controller["MainPID"] == "0"
+            && controller["ControlPID"] == "0"
+            && controller["ControlGroup"] == ""
+            && controller["Job"] == ""
+            && !Path::new("/sys/fs/cgroup/system.slice")
+                .join(disk230::CONTROLLER)
+                .try_exists()?,
+        "epoch 264 requires the epoch 230 startup controller drain"
     );
-    Ok(terminal)
+    let original = terminal.sealed()?;
+    let checkpoint = if original["state"] == "checkpoint-verified" {
+        terminal
+    } else {
+        let recovered = Bound::new(RECOVERED_230.0, RECOVERED_230.1);
+        ensure!(
+            recovered_predecessor(&terminal, &original, &recovered.sealed()?),
+            "epoch 264 requires the exact recovered epoch 230 checkpoint and original guard drain"
+        );
+        recovered
+    };
+    let release = Bound::new(RELEASE_296.0, RELEASE_296.1);
+    let closed = release.sealed()?;
+    let holder = n.show_fields(
+        HOLDER_296,
+        "ActiveState,MainPID,ControlPID,ControlGroup,Job",
+    )?;
+    ensure!(
+        closed["private_tmpfs_absent"] == true
+            && closed["holder_memory_reservation_released"] == 144u64 << 30
+            && closed["publication_authorized"] == false
+            && closed["remote_mutations"] == false
+            && holder
+                == json!({"ActiveState":"inactive","MainPID":"0","ControlPID":"0","ControlGroup":"","Job":""})
+            && !Path::new("/sys/fs/cgroup/system.slice")
+                .join(HOLDER_296)
+                .try_exists()?
+            && !fs::read_to_string("/proc/self/mountinfo")?
+                .lines()
+                .any(|line| line.split_whitespace().nth(4) == Some(MOUNT_296)),
+        "epoch 264 requires the measured epoch 296 prefix holder drain"
+    );
+    Ok((checkpoint, release))
 }
 
 pub(super) fn live(n: &mut Native) -> Result<LiveReplay> {
@@ -169,6 +255,50 @@ pub(super) fn live(n: &mut Native) -> Result<LiveReplay> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn recovered_230_terminal_must_match_the_original_drained_invocation() {
+        let original_ref = Bound::new("/terminal.json", "a".repeat(64));
+        let original = json!({
+            "state": "failed-needs-repair",
+            "launch": {"path": "/launch.json"},
+            "pid1_exit": {"path": "/pid1-exit.json"},
+            "producer": {"Result": "success", "ExecMainStatus": "0"},
+            "guard": {"ActiveState": "inactive"},
+            "timer": {"ActiveState": "inactive"},
+            "invocation_id": "original",
+            "unit": disk230::UNIT,
+            "last_slot": 99_633_916,
+            "producer_drained": true,
+            "guard_drained": true,
+            "publication_authorized": false,
+        });
+        let mut recovered = original.clone();
+        recovered["state"] = json!("checkpoint-verified");
+        recovered["supersedes_terminal"] = json!(original_ref);
+        recovered["private_output"] = json!({
+            "native_manifest_complete_verified": true,
+            "terminal_checkpoint": {"slot": 99_633_916},
+        });
+        assert!(recovered_predecessor(&original_ref, &original, &recovered));
+
+        for (field, replacement) in [
+            ("pid1_exit", json!({"path": "/foreign-exit.json"})),
+            ("invocation_id", json!("replacement")),
+            ("guard_drained", json!(false)),
+            (
+                "supersedes_terminal",
+                json!({"path": "/foreign-terminal.json"}),
+            ),
+        ] {
+            let mut changed = recovered.clone();
+            changed[field] = replacement;
+            assert!(
+                !recovered_predecessor(&original_ref, &original, &changed),
+                "{field}"
+            );
+        }
+    }
+
     #[test]
     fn ext4_turnover_preserves_the_230_overlap_and_296_verifier() -> Result<()> {
         let cores = units::parse_cpu_list(EXCLUSIVE)?;

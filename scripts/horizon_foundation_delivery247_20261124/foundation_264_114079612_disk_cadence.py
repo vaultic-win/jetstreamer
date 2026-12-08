@@ -1,9 +1,10 @@
-"""Enroll the private ext4 epoch 264 production scope after the epoch 230 roster."""
+"""Enroll the private ext4 epoch 264 production scope after Foundation status retirement."""
 
 from pathlib import Path
 import sys
 
-import foundation_230_99633916_overlap_cadence as previous
+import foundation_r2_status_retirement_cadence as previous
+from foundation_230_99633916_overlap_cadence import render_cycle as rebind_native_entry
 from epoch264_114079612_disk_launch import PREFLIGHT, PROFILE, RELEASE
 from epoch264_114079612_disk_prepare import BASE, ROOT, STATE, UNIT
 
@@ -51,12 +52,13 @@ def install_meter(meter):
 
 
 def render_cycle(parent, raw, entry):
-    source = previous.render_cycle(parent, raw, entry).decode()
+    source = rebind_native_entry(parent, raw, entry).decode()
     cohort = "    cohort = hashlib.sha256(cohort.encode()).hexdigest()\n"
     assert source.count(cohort) == 1
     hooks = (
         "    import foundation_264_114079612_disk_cadence as disk264\n"
         "    release264 = disk264.checked_release()\n"
+        "    assert publication_handoff.checked_image(release264['previous_fleet']) == str(fleet_image)\n"
         "    fleet_image = Path(publication_handoff.checked_image(release264['fleet']))\n"
         "    if disk264.VERSION in diagnostic296_meter.ATTEMPTS:\n"
         "        diagnostic296_meter.register_attempt(plan, disk264.VERSION, ordinary_replay=False, include_focused=True)\n"
@@ -78,6 +80,8 @@ def checked_release():
     assert release["previous_release"] == sealed(previous.RELEASE)
     assert release["previous_binding"] == parent["cadence_entry"]
     assert release["previous_roster"] == parent["roster"]
+    assert release["previous_fleet"] == parent["fleet"]
+    assert release["status_adoption"] == parent["status_adoption"]
     assert release["binding"] == release["cadence_entry"] == sealed(entry)
     assert release["admission_authorized"] is release["publication_authorized"] is False
     assert release["file_cache"] == parent["file_cache"] == sealed(Path(parent["file_cache"]["path"]))

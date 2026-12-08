@@ -29,11 +29,22 @@ STARTUP = {
 FLAG = "--checkpoint264-114079612-retained-disk-quote"
 PHYSICAL = {46, 47, 56, 57, 59, 60, 110, 111, 120, 121, 123, 124}
 TERMINAL_230 = BASE / "horizon230-99633916-disk-production-v1/terminal.json"
+RECOVERED_230 = {
+    "path": str(TERMINAL_230.with_name("terminal-manifest-recovery.json")),
+    "sha256": "8376fa37524f8eb6719d381d0559010757dcd5c2d547e04580f65c28470f4dcb",
+}
+RELEASE_296 = {
+    "path": str(BASE / "horizon296-post-assembly-prefix-release-v1/release.json"),
+    "sha256": "52d4580f101343134fd02f068b9f7e4b77b725e4021aa4666179701256ec23d4",
+}
+HOLDER_296 = "foundation-296-retained-prefix-restore-v2.service"
+MOUNT_296 = Path("/run/foundation-296-retained-prefix-v2")
 OWNERS_230 = (
     "horizon-qualify-230-retained-99633916-disk-v1.service",
     "horizon-230-retained-99633916-disk-protective-v1.service",
     "horizon-230-retained-99633916-disk-protective-v1.timer",
     "epoch230-retained-99633916-disk-terminal-v1.service",
+    "qa-230-retained-99633916-disk-controller-v1.service",
 )
 STARTUP_SECONDS = 90
 FIRST_WORKER_TIMEOUT = 50
@@ -63,7 +74,8 @@ def protected_floor(quote, profile):
     assert scope["filesystem_guard_sampling_allowance_bytes"] == profile["filesystem_guard_sampling_allowance_bytes"]
     assert capacity["candidate_disk_bytes"] == profile["placement_home_bytes"]
     assert capacity["candidate_total_memory_bytes"] == (147 << 30) + (512 << 20)
-    assert scope["turnover_230"]["path"] == str(TERMINAL_230)
+    assert scope["turnover_230"]["path"] == str(TERMINAL_230) or scope["turnover_230"] == RECOVERED_230
+    assert scope["turnover_296_prefix_release"] == RELEASE_296
     minimum = scope["minimum_free_bytes"]
     assert minimum > 0 and minimum == capacity["protected_existing_disk_bytes"] - capacity["guard_floor_bytes"] + (128 << 20)
     return minimum
@@ -72,12 +84,20 @@ def protected_floor(quote, profile):
 def require_turnover(ops, quote):
     ref, bound, props = (ops[k] for k in ("reference", "bound", "props"))
     closed = quote["focused_264_quote"]["turnover_230"]
-    assert ref(TERMINAL_230) == closed
+    assert ref(closed["path"]) == closed
     terminal = bound(closed)
     assert terminal["unit"] == OWNERS_230[0] and terminal["state"] == "checkpoint-verified"
     assert terminal["last_slot"] == 99_633_916 and terminal["guard_drained"] and terminal["producer_drained"]
     assert terminal["publication_authorized"] is False
-    for unit in OWNERS_230:
+    if closed == RECOVERED_230:
+        assert terminal["supersedes_terminal"] == ref(TERMINAL_230)
+        assert terminal["pid1_exit"] == bound(terminal["supersedes_terminal"])["pid1_exit"]
+        assert terminal["private_output"]["native_manifest_complete_verified"] is True
+    released = bound(RELEASE_296)
+    assert released["private_tmpfs_absent"] is True and released["holder_memory_reservation_released"] == 144 << 30
+    assert released["publication_authorized"] is released["remote_mutations"] is False
+    assert all(row.split()[4] != str(MOUNT_296) for row in Path("/proc/self/mountinfo").read_text().splitlines())
+    for unit in (*OWNERS_230, HOLDER_296):
         if unit.endswith(".timer"):
             assert props(unit, "ActiveState,Job") == {"ActiveState": "inactive", "Job": ""}
             continue
@@ -87,7 +107,7 @@ def require_turnover(ops, quote):
             "MainPID": "0", "ControlPID": "0", "ControlGroup": "", "Job": "",
         }
         assert not (Path("/sys/fs/cgroup/system.slice") / unit).exists()
-    return closed
+    return closed, RELEASE_296
 
 
 def standing(ops):
@@ -227,7 +247,7 @@ def exact_worker(ops, plan, profile, pid, invocation):
 def start(ops, release, profile, quote_ref, quote, fit):
     ref, bound, publish, props, run = (ops[key] for key in ("reference", "bound", "publish", "props", "run"))
     floor = protected_floor(quote, profile)
-    turnover = require_turnover(ops, quote)
+    turnover, release_296 = require_turnover(ops, quote)
     for name in (UNIT, GUARD + ".service", GUARD + ".timer", TERMINAL):
         assert props(name, "LoadState,ActiveState,Job") == {
             "LoadState": "not-found", "ActiveState": "inactive", "Job": "",
@@ -237,7 +257,7 @@ def start(ops, release, profile, quote_ref, quote, fit):
         "schema": "foundation-epoch264-focused-admission-v1", "epoch": 264, "profile": PROFILE,
         "preflight": PREFLIGHT, "bootstrap_custody": profile["bootstrap_custody"], "roster": quote_ref,
         "first_slot": 114_058_311, "first_recorded_slot": 114_058_311, "last_slot": 114_079_612,
-        "minimum_free_bytes": floor, "turnover_230": turnover, "fit": fit,
+        "minimum_free_bytes": floor, "turnover_230": turnover, "turnover_296_prefix_release": release_296, "fit": fit,
         "admitted": True, "publication_authorized": False,
     })
     plan = write_plan(STATE / "runner-plan.json", {
@@ -365,9 +385,9 @@ def main():
     assert quote_ref == ops["reference"](folder / "roster.json")
     quote = ops["bound"](quote_ref)
     protected_floor(quote, profile)
-    turnover = require_turnover(ops, quote)
+    turnover, release_296 = require_turnover(ops, quote)
     if sys.argv[1:] == ["quote"]:
-        print(json.dumps({"quote": quote_ref, "release": release_ref, "turnover_230": turnover,
+        print(json.dumps({"quote": quote_ref, "release": release_ref, "turnover_230": turnover, "turnover_296_prefix_release": release_296,
                           "production_admitted": False}, sort_keys=True))
         return
     with ops["cycle_lock"]():

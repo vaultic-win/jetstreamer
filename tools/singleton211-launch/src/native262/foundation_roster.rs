@@ -5704,7 +5704,9 @@ fn measure(
         if spec.unit == disk264::UNIT {
             let binding = &mut evidence[spec.quote_key()];
             binding["profile"] = json!(spec.profile());
-            binding["turnover_230"] = json!(disk_264_turnover.context("epoch 264 disk turnover proof")?);
+            let (terminal_230, release_296) = disk_264_turnover.context("epoch 264 disk turnover proof")?;
+            binding["turnover_230"] = json!(terminal_230);
+            binding["turnover_296_prefix_release"] = json!(release_296);
             binding["sampled_tree_cap_bytes"] = json!(disk264::TREE);
             binding["filesystem_guard_sampling_allowance_bytes"] = json!(disk264::SAMPLING);
             binding["minimum_free_bytes"] = json!(disk230::worker_floor(protected, disk_floor)?);

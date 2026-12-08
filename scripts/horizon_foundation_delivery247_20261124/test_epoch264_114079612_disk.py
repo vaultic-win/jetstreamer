@@ -45,6 +45,7 @@ class Disk264(unittest.TestCase):
                 "workspace_filesystem": "ext4", "kernel_filesystem_quota": False,
                 "sampled_tree_cap_bytes": 424 << 30, "filesystem_guard_sampling_allowance_bytes": 10 << 30,
                 "turnover_230": {"path": str(launch.TERMINAL_230), "sha256": "a" * 64},
+                "turnover_296_prefix_release": launch.RELEASE_296,
                 "minimum_free_bytes": floor + (128 << 20),
             },
         }
@@ -53,12 +54,19 @@ class Disk264(unittest.TestCase):
             ("capacity", "fits", False), ("capacity", "candidate_total_memory_bytes", 144 << 30),
             ("focused_264_quote", "exclusive_online_cpus", sorted(launch.PHYSICAL - {124})),
             ("focused_264_quote", "turnover_230", {"path": "foreign"}),
+            ("focused_264_quote", "turnover_296_prefix_release", {"path": "foreign"}),
             ("focused_264_quote", "minimum_free_bytes", floor - 1),
         ):
             damaged = copy.deepcopy(quote)
             damaged[section][field] = wrong
             with self.subTest(field=field), self.assertRaises(AssertionError):
                 launch.protected_floor(damaged, profile)
+
+    def test_recovered_turnover_carries_both_observed_drains(self):
+        ops = preparation.common()
+        scope = {"turnover_230": launch.RECOVERED_230, "turnover_296_prefix_release": launch.RELEASE_296}
+        self.assertEqual(launch.require_turnover(ops, {"focused_264_quote": scope}),
+                         (launch.RECOVERED_230, launch.RELEASE_296))
 
     def test_scope_render_rejects_altered_parent(self):
         parent = json.loads(cadence.previous.RELEASE.read_bytes())
@@ -68,6 +76,7 @@ class Disk264(unittest.TestCase):
         self.assertEqual(text.count("diagnostic296_meter.register_attempt(plan, disk264.VERSION"), 1)
         self.assertIn("launch_publish_v4 as publication296", text)
         self.assertIn("publication296.register_fleet(plan, add)", text)
+        self.assertIn("from foundation_r2_status_retirement_cadence import reconcile", text)
         self.assertIn("foundation_264_114079612_disk_cadence.py',\n           \"--run-native-binding\"", text)
         with self.assertRaises(AssertionError):
             cadence.render_cycle(parent, source + b"\n", cadence.CONTROL / "foundation_264_114079612_disk_cadence.py")
