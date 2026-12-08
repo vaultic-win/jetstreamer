@@ -1867,6 +1867,109 @@ fn capture_hourly_overlap_with_history(
     Ok((overlap, manifest, terminal_ref, terminal))
 }
 
+pub(in crate::terminal) fn compare_epoch230_99625903_overlap(prospect_sha: &str) -> Result<Value> {
+    require_root()?;
+    let prospect = Reference::new(
+        Path::new("/var/lib/jetstreamer/horizon230-99625903-retained-overlap-prospect-v1/scope.json"),
+        prospect_sha,
+    );
+    ensure!(
+        prospect_sha == "78689457f32d9644e74221ec770510e517a41040dd7df6604994b4680a8d9346",
+        "foreign epoch 230 overlap scope"
+    );
+    let scope = prospect.read()?;
+    let prior = &EPOCH230_99618434_RETAINED;
+    let next = &EPOCH230_99625903_RETAINED;
+    let positions = prior.last - prior.first_record + 1;
+    ensure!(
+        scope["epoch"] == 230 && scope["first_slot"] == prior.first_record
+            && scope["last_overlap_slot"] == prior.last && scope["positions"] == positions
+            && scope["blocks"] == 14_200 && scope["publication_authorized"] == false,
+        "epoch 230 overlap scope differs"
+    );
+    let verify = |window: &Hourly, planned: &Value, blocks: u64| -> Result<(Reference, Reference)> {
+        let state = Path::new(window.state);
+        let terminal: Reference = serde_json::from_value(planned["terminal"].clone())?;
+        let drain: Reference = serde_json::from_value(planned["drain"].clone())?;
+        let verification = state.join("verification-run-v1");
+        ensure!(
+            terminal.path == state.join("terminal.json")
+                && drain.path == verification.join("verified-drain.json"),
+            "epoch 230 overlap receipt paths differ"
+        );
+        let drained = drain.read()?;
+        let completion: Reference = serde_json::from_value(drained["completion"].clone())?;
+        let launch: Reference = serde_json::from_value(drained["launch"].clone())?;
+        ensure!(
+            completion.path == verification.join("completion.json")
+                && launch.path == verification.join("launch.json")
+                && drained["pid1_success_cursor"].as_str().is_some_and(|cursor| !cursor.is_empty())
+                && drained["publication_authorized"] == false,
+            "epoch 230 overlap requires the exact verifier drain"
+        );
+        let receipt = completion.read()?;
+        let launched = launch.read()?;
+        let checkpoint = terminal.read()?;
+        ensure!(
+            checkpoint["invocation_id"] == planned["producer_invocation"]
+                && planned["archive"] == checkpoint["private_output"]["archive"]
+                && planned["manifest"] == checkpoint["private_output"]["manifest"]
+                && receipt["terminal"] == json!(terminal)
+                && receipt["archive"] == planned["archive"]
+                && receipt["producer_invocation"] == checkpoint["invocation_id"]
+                && receipt["verifier_invocation"] == launched["owner"]["InvocationID"]
+                && receipt["blocks"] == blocks
+                && receipt["verified"] == true
+                && receipt["full_poh_verified"] == true
+                && receipt["publication_authorized"] == false,
+            "epoch 230 overlap verifier evidence differs"
+        );
+        if window.last == prior.last {
+            ensure!(
+                checkpoint["private_output"]["terminal_checkpoint"] == scope["verified_seam"],
+                "epoch 230 predecessor Bank differs"
+            );
+        } else {
+            let events = checkpoint["private_output"]["native_events"]
+                .as_array().context("epoch 230 native Bank events")?;
+            ensure!(
+                events.contains(&scope["successor_bank_event"])
+                    && scope["successor_bank_event"]["_SYSTEMD_INVOCATION_ID"] == checkpoint["invocation_id"],
+                "epoch 230 successor Bank witness differs"
+            );
+        }
+        Ok((terminal, completion))
+    };
+    let (old_terminal, old_poh) = verify(prior, &scope["preceding_window"], 14_200)?;
+    let (new_terminal, new_poh) = verify(next, &scope["following_window"], 21_200)?;
+    let (old, new) = std::thread::scope(|threads| -> Result<_> {
+        let predecessor = threads.spawn(|| {
+            capture_hourly_overlap(prior, prior, prior.bootstrap_block, &old_terminal.sha256, &old_poh.sha256)
+        });
+        let successor = capture_hourly_overlap(next, prior, prior.bootstrap_block, &new_terminal.sha256, &new_poh.sha256);
+        let predecessor = predecessor.join().map_err(|_| anyhow::anyhow!("epoch 230 predecessor reader panicked"))??;
+        Ok((predecessor, successor?))
+    })?;
+    let (old, old_manifest, _, _) = old;
+    let (new, new_manifest, _, _) = new;
+    ensure!(
+        old_manifest.bootstrap == new_manifest.bootstrap
+            && json!(old_manifest.bootstrap) == scope["bootstrap"]
+            && old.versions.first_raw == new.versions.first_raw
+            && old.versions.next_raw == new.versions.next_raw,
+        "epoch 230 bootstrap or write-version boundaries differ"
+    );
+    let digest = normalized::compare("epoch 230 retained prefix", &old, &new)?;
+    Ok(json!({
+        "schema": "foundation-epoch230-99625903-private-overlap-v1",
+        "epoch": 230, "scope": prospect, "predecessor": old_terminal, "successor": new_terminal,
+        "predecessor_verification": old_poh, "successor_verification": new_poh,
+        "first": prior.first_record, "last": prior.last, "positions": positions, "blocks": 14_200,
+        "bank": scope["verified_seam"], "normalized_sha256": sha256_hex_string(&digest),
+        "publication_authorized": false,
+    }))
+}
+
 pub(in crate::terminal) fn qualify_epoch212_overlap_source() -> Result<Value> {
     require_root()?;
     let (prefix, _, terminal, evidence) =
