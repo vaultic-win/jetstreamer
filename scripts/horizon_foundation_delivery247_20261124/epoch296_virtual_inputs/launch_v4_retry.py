@@ -191,8 +191,17 @@ def preview_fit(registry):
 def start(registry):
     entry, manager = route(registry)
     preparation, prep = preparation_ref()
-    prior_attempt()
     holder_remaining(prep, reference(HOLDER_EXTENSION))
+    prior = prior_attempt()
+    archive = Path(prior["archive"]["path"])
+    fd = os.open(archive, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        assert os.path.samestat(os.fstat(fd), archive.lstat())
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    assert prior == prior_attempt()
+    previous = publish(PRIOR_ATTEMPT, prior)
     stamp(RESULT)
     assert not OUTPUT.exists() and RESULT.stat().st_size == 0
     assert props(UNIT, "LoadState,ActiveState,Job") == {"LoadState": "not-found", "ActiveState": "inactive", "Job": ""}
@@ -202,7 +211,7 @@ def start(registry):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         assert (entry, manager) == route(registry)
         floor, margins, owners, supplemental = fit(roster)
-        previous = publish(PRIOR_ATTEMPT, prior_attempt())
+        assert prior_attempt() == bound(previous)
         extension = reference(HOLDER_EXTENSION)
         remaining = holder_remaining(prep, extension)
         assert owners == running()
