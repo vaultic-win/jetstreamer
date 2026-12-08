@@ -481,7 +481,7 @@ def main():
                 assert ACTOR == DISPATCH_IMAGE
                 result = verify(helper, plan, digest)
             case ["collect"]:
-                assert ACTOR == STATE / "dispatch.py"
+                assert ACTOR in (STATE / "dispatch.py", STATE / "collect-manifest-recovery.py")
                 result = collect(helper)
             case _:
                 raise AssertionError("unknown epoch 230 verification action")

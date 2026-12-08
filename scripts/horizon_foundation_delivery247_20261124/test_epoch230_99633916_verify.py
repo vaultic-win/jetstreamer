@@ -18,7 +18,10 @@ class ReceiptFixture(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.state = Path(self.temp.name)
         self.terminal = self.state / "terminal.json"
-        self.enterContext(patch.multiple(actor, STATE=self.state, TERMINAL=self.terminal))
+        self.enterContext(patch.multiple(
+            actor, STATE=self.state, TERMINAL=self.terminal,
+            RECOVERED=self.state / "terminal-manifest-recovery.json",
+        ))
         self.plan = {"producer": {"path": "/fixture/registration.json", "sha256": "1" * 64},
                      "archive": "/fixture/epoch-230.jet"}
         self.anchor = {key: index for index, key in enumerate(actor.BOOTSTRAP_FIELDS)}
@@ -54,6 +57,22 @@ class ReceiptFixture(unittest.TestCase):
     def helpers(self):
         return {"reference": self.reference, "bound": self.bound, "publish": self.publish,
                 "verify_owner": lambda *args: {"InvocationID": "1" * 32}, "props": lambda *args: {"ActiveState": "active"}}
+
+    def test_collector_accepts_only_the_two_sealed_entry_paths(self):
+        helper = {"RetryFit": RuntimeError}
+        with (patch.object(actor.os, "geteuid", return_value=0),
+              patch.object(actor.os, "umask"),
+              patch.object(actor.sys, "argv", ["fixture", "collect"]),
+              patch.object(actor, "load_helpers", return_value=helper),
+              patch.object(actor, "ready_plan", return_value=(None, None, None, None)),
+              patch.object(actor, "collect", return_value={}) as collect,
+              patch("builtins.print")):
+            for name in ("dispatch.py", "collect-manifest-recovery.py"):
+                with patch.object(actor, "ACTOR", self.state / name):
+                    actor.main()
+            self.assertEqual(collect.call_count, 2)
+            with patch.object(actor, "ACTOR", self.state / "foreign.py"), self.assertRaises(AssertionError):
+                actor.main()
 
     def test_terminal_binds_drain_invocation_and_checkpoint(self):
         self.assertEqual(actor.check_terminal(self.plan, self.good, self.anchor), self.output)
