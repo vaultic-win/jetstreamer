@@ -29,6 +29,7 @@ CUTOFF_FILES = {
 LINKED_CHANGES = {
     "jetstreamer-r2/src/fleet.rs",
     "jetstreamer-r2/src/fleet/focused_foundation.rs",
+    "jetstreamer-r2/src/fleet/native257/interrupted_status.rs",
     "tools/singleton211-launch/src/native262/foundation_roster.rs",
     "tools/singleton211-launch/src/native262/foundation_roster/overlap212_91635541.rs",
 }

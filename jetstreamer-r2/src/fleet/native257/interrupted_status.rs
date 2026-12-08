@@ -12,6 +12,9 @@ const RESUMED: &str = "c497b6fc81138f20a393f9e3921bfc09eb7d019a34fbedcfa391a36be
 const FLEET854: &str = "b315955a97925a709a09abaee085f169bdca49dd09af70d25787019c53643b78";
 const SAMPLE856: &str = "dee1092c25c73bef9a3dd29118008070628576b3e91ff2505be06b92838b6c22";
 
+const FLEET875: &str = "4f6bd60a6f9f2418d9e2d6ec48096e8d3b63218048daa0550267b3e0fb01994a";
+const SAMPLE877: &str = "142d42b7e3ede50bd3c46120d2fbfcd2a683a54c3aa7fa9c4ff84025e8bc4f6f";
+
 /// Bind both routine clock edges across an authenticated interrupted cutoff.
 pub(in crate::fleet) fn interrupted_status_predecessor(
     fleet: &BoundFile,
@@ -23,6 +26,11 @@ pub(in crate::fleet) fn interrupted_status_predecessor(
         && observer == &recorded("horizon-resume-observer-20261120-v856.json", SAMPLE856)
     {
         return interrupted_v855(fleet, previous, observer, observation);
+    }
+    if fleet == &recorded("horizon-foundation-seven-lane-v875/fleet.json", FLEET875)
+        && observer == &recorded("horizon-resume-observer-20261120-v877.json", SAMPLE877)
+    {
+        return interrupted_v876(fleet, previous, observer, observation);
     }
     let accepted = recorded("horizon-foundation-seven-lane-v485/fleet.json", FLEET);
     let resumed = recorded("horizon-resume-observer-20261120-v487.json", RESUMED);
@@ -121,6 +129,56 @@ fn interrupted_v855(
     Ok(true)
 }
 
+fn interrupted_v876(
+    fleet: &BoundFile,
+    previous: &Value,
+    observer: &BoundFile,
+    observation: &Value,
+) -> Result<bool> {
+    let initial = recorded(
+        "horizon-resume-observer-20261120-v875.json",
+        "b75ea3d8ca5582bb44bb878b667e38e34f8ec619e879a686d3790416fa308ee0",
+    );
+    let interrupted = recorded(
+        "horizon-resume-observer-20261120-v876.json",
+        "028b244a59e312f64e8285035505c43c999b590a7f317d0bbd4e48d056b559fc",
+    );
+    let completion = native210::immutable_json(&recorded(
+        "horizon-foundation-seven-lane-v875/completion.json",
+        "0453a185b33fa322ead7b7a038c3fbde3959afe92d41613ccc917446bd437546",
+    ))?;
+    let failed_plan = native210::immutable_json(&recorded(
+        concat!("horizon-foundation-seven-lane-v876/seven-owner-plan-",
+            "333138b856868beca46d4e2cc57863c994276a716d0d410399ea9b86e36f71ba.json"),
+        "c94873121b83538c56cfa83abab92897e818777673b86080e3c2e1c3c81e92f6",
+    ))?;
+    let status = native210::immutable_json(&recorded(
+        "horizon-foundation-seven-lane-v876/296/completion.json",
+        "d9118edbbaa30f4cd6ce2b877441c64b201764dba3455f2596305b3543d0a37b",
+    ))?;
+    let initial_sample = bound_json(&initial)?;
+    let interrupted_sample = bound_json(&interrupted)?;
+    ensure!(
+        completion["fleet"] == private157::binding(fleet)
+            && completion["observer"] == private157::binding(&initial)
+            && failed_plan["observer"] == private157::binding(&interrupted)
+            && failed_plan["previous_fleet"] == private157::binding(fleet)
+            && status["key"] == "epoch-296.epoch-status.json"
+            && status["foundation_status_projection"] == true
+            && status["authenticated_exact_byte_readback"] == true
+            && previous["first_epoch"] == 201
+            && previous["last_epoch"] == 300
+            && previous["observer_receipt"].as_str() == initial.path.to_str()
+            && previous["observer_sha256"] == initial.sha256
+            && previous["sampled_at_utc"] == initial_sample["recorded_at_utc"]
+            && *observation == bound_json(observer)?,
+        "different observation or authenticated status cutoff for v876"
+    );
+    routine_link(&initial, &initial_sample, &interrupted_sample)?;
+    routine_link(&interrupted, &interrupted_sample, observation)?;
+    Ok(true)
+}
+
 fn routine_link(reference: &BoundFile, earlier: &Value, later: &Value) -> Result<()> {
     let cadence = &later["cadence"];
     ensure!(
@@ -188,6 +246,20 @@ fn interrupted_v855_requires_both_observation_edges() -> Result<()> {
         &other,
         &observation
     )?);
+    observation["cadence"]["previous_sample_sha256"] = Value::Null;
+    assert!(interrupted_status_predecessor(&fleet, &previous, &observer, &observation).is_err());
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires the exact Foundation v875 to v877 custody"]
+fn interrupted_v876_requires_both_observation_edges() -> Result<()> {
+    let fleet = recorded("horizon-foundation-seven-lane-v875/fleet.json", FLEET875);
+    let observer = recorded("horizon-resume-observer-20261120-v877.json", SAMPLE877);
+    let previous = bound_json(&fleet)?;
+    let mut observation = bound_json(&observer)?;
+    assert!(interrupted_status_predecessor(&fleet, &previous, &observer, &observation)?);
     observation["cadence"]["previous_sample_sha256"] = Value::Null;
     assert!(interrupted_status_predecessor(&fleet, &previous, &observer, &observation).is_err());
     Ok(())

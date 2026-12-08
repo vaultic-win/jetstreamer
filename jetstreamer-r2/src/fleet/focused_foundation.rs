@@ -2680,6 +2680,12 @@ fn evidence(registration: &Value, key: &str) -> Result<Value> {
             && bound.path == Path::new("/var/lib/jetstreamer").join(scope.state).join("runner-plan.json")
             && meta.mode() & 0o777 == 0o444
     });
+    let disk264_profile = registration["unit"] == DISK_114079612_264_UNIT
+        && key == "profile"
+        && bound.path == Path::new(DISK_114079612_264_PROFILE)
+        && bound.sha256 == DISK_114079612_264_PROFILE_SHA
+        && meta.mode() & 0o777 == 0o440
+        && meta.gid() == 1000;
     let window_evidence = registration["unit"].as_str().and_then(window_scope).is_some_and(|scope| {
         let mode = meta.mode() & 0o777;
         let exact_custody = key == "bootstrap_custody"
@@ -2698,6 +2704,7 @@ fn evidence(registration: &Value, key: &str) -> Result<Value> {
             && (meta.mode() & 0o077 == 0
                 || window_evidence
                 || hourly_231_evidence
+                || disk264_profile
                 || split_runner_plan
                 || (key == "profile"
                     && predecessor_profile(&bound)
