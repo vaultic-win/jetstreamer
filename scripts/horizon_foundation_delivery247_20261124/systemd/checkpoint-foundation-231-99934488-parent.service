@@ -6,8 +6,8 @@ ConditionPathExists=!/var/lib/jetstreamer/horizon231-99934488-retained-parent-pr
 
 [Service]
 Type=exec
-ExecStartPre=/bin/sh -ec 'echo "69ff192c779d7c362871b606a2a67b4af8253a32dc7071b2395372c0157bca5f  /var/lib/jetstreamer/horizon231-99934488-retained-parent-preparation-v3/admit.py" | /usr/bin/sha256sum --check --status'
-ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon231-99934488-retained-parent-preparation-v3/admit.py --parent --await
+ExecStartPre=/bin/sh -ec 'echo "2ebf219c62708448d7768e041d455d0b7b4a45414d54bbbe44150b64de9494e9  /var/lib/jetstreamer/horizon231-99934488-retained-parent-preparation-v3/admit-post264.py" | /usr/bin/sha256sum --check --status'
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon231-99934488-retained-parent-preparation-v3/admit-post264.py --parent --await
 MemoryMax=512M
 MemorySwapMax=0
 TasksMax=128

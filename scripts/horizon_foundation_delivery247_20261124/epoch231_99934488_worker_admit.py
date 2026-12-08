@@ -19,6 +19,9 @@ HELPER = BASE / "horizon224-231-retained-overlap-actors-v1/overlap-v16.py"
 SELECTOR = "qa-foundation-296-restored-prefix-selection-v1.service"
 SELECTOR_RUN = BASE / "horizon296-virtual-assembly-inputs-v1/prefix-selection-run-v1"
 HOLDER = "foundation-296-retained-prefix-restore-v1.service"
+VERIFY_264 = "qa-foundation-264-114072666-retained-private-verification-v1.service"
+DISPATCH_264 = "checkpoint-foundation-264-114072666-retained-verify-v1.service"
+PROOF_264 = BASE / "horizon264-114072666-retained-split-v1/verification-run-v1"
 CPUS = {36, 37}
 PHYSICAL = CPUS | {cpu + 64 for cpu in CPUS}
 CADENCE_FIELDS = "ActiveState,Job,ExecStart,Result"
@@ -124,6 +127,10 @@ def main():
         if (remaining > 1000 and props(HOLDER, "ActiveState")["ActiveState"] == "active"
                 and not (SELECTOR_RUN / "launch.json").is_file()):
             raise Waiting("epoch 296 has priority in a window that can fit its selector")
+        if (parent and props(DISPATCH_264, "ActiveState")["ActiveState"] in ("active", "activating")
+                and props(VERIFY_264, "ActiveState")["ActiveState"] != "active"
+                and not (PROOF_264 / "verified-drain.json").is_file()):
+            raise Waiting("epoch 264 attested terminal is awaiting its PoH verifier admission")
         return cadence
 
     def admit():
@@ -177,7 +184,23 @@ def main():
                                                "jetstreamer-", "gent-foundation"))}
             if "gent-foundation-dashboard.service" in running:
                 raise Waiting("standing dashboard publisher is completing the accepted observation")
-            support = ops["supplemental"](running - {SELECTOR}, owners, guards)
+            support = ops["supplemental"](running - {SELECTOR, VERIFY_264}, owners, guards)
+            if VERIFY_264 in running - owners.keys():
+                if not (PROOF_264 / "launch.json").is_file():
+                    raise Waiting("epoch 264 verifier launch receipt is pending")
+                launch_ref = ref(PROOF_264 / "launch.json")
+                launch = bound(launch_ref)
+                assert launch["admission"] == ref(PROOF_264 / "admission.json")
+                terms = bound(launch["admission"])
+                actor = props(VERIFY_264)
+                if actor != launch["owner"] or actor["ActiveState"] != "active":
+                    raise Waiting("epoch 264 verifier changed during the quote")
+                assert actor["Id"] == VERIFY_264 and actor["AllowedCPUs"] == "46-47"
+                assert actor["MemorySwapMax"] == "0" and int(actor["MemoryMax"]) == 8 << 30
+                assert terms["schema"] == "foundation-epoch264-114072666-retained-private-poh-admission-v1"
+                assert terms["cpus"] == [46, 47] and terms["disk_bytes"] == 64 << 20
+                assert terms["memory_bytes"] == 8 << 30 and terms["publication_authorized"] is False
+                support[VERIFY_264] = {"owner": actor, "disk_bytes": terms["disk_bytes"], "receipt": launch_ref}
             if SELECTOR in running - owners.keys():
                 launch_ref = ref(SELECTOR_RUN / "launch.json")
                 launch = bound(launch_ref)

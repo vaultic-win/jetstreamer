@@ -138,6 +138,8 @@ def main():
                                                "jetstreamer-", "gent-foundation"))}
             if "gent-foundation-dashboard.service" in live:
                 raise Waiting("dashboard publisher is still active")
+            if "qa-foundation-264-114072666-retained-private-verification-v1.service" in live - owners.keys():
+                raise Waiting("epoch 264 PoH verification is still active")
             support = ops["supplemental"](live, owners, guards)
             physical = {CPU, CPU + 64}
             assert cpus(Path(f"/sys/devices/system/cpu/cpu{CPU}/topology/thread_siblings_list").read_text()) == physical
