@@ -1,0 +1,26 @@
+[Unit]
+Description=Admit the closed Foundation epoch 227 checkpoint to private PoH verification
+ConditionPathExists=/var/lib/jetstreamer/horizon227-checkpoint-98241655-retained-production-v1/terminal.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon227-98241655-private-verification-v1/verified-drain.json
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon227-98241655-private-verification-v1/verify.py dispatch
+AllowedCPUs=8
+CPUAffinity=8
+MemoryMax=1G
+MemorySwapMax=0
+TasksMax=128
+RuntimeMaxSec=1080
+PrivateNetwork=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectControlGroups=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_DAC_OVERRIDE
+AmbientCapabilities=CAP_DAC_OVERRIDE
+ReadWritePaths=/var/lib/jetstreamer
+UMask=0077
+OOMPolicy=kill
+KillMode=control-group
+Restart=no
