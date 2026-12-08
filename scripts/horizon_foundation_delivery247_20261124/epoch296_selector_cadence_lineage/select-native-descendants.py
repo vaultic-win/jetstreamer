@@ -585,6 +585,11 @@ def linked_build_support(ops, remaining):
             "foundation-epoch229-98977566-trace-linked-controls-admission-v1",
             "build.py", [24, 25], 256 << 20, True,
         ),
+        "qa-foundation-230-99633916-disk-linked-controls-v1.service": (
+            "horizon230-99633916-disk-linked-controls-v1",
+            "foundation-epoch230-99633916-disk-linked-controls-admission-v1",
+            "build.py", [12, 13], 256 << 20, True,
+        ),
     }
     rows = {}
     for unit in sorted(remaining & scopes.keys()):
@@ -614,9 +619,67 @@ def linked_build_support(ops, remaining):
     return rows
 
 
+def closed_checkpoint_support(ops, remaining):
+    supports = {}
+    unit = "epoch266-window-115114663-retained-terminal-v1.service"
+    if unit in remaining:
+        state = BASE / "horizon266-window-115063170-115114663-retained-runtime-v1"
+        pin, launch = evidence(state / "terminal-watcher-live.json")
+        _, native = evidence(NATIVE_DESCENDANTS[1]["root"] / "acceptance.json",
+                                      NATIVE_DESCENDANTS[1]["acceptance_sha"])
+        registration, register = evidence(state / "cadence-registration.json")
+        actor = ops["props"](unit, OWNER_FIELDS)
+        start = ops["props"](unit, "ExecStart")["ExecStart"]
+        require(launch["schema"] == "foundation-epoch266-115114663-terminal-watcher-v1"
+                and launch["owner"] == actor and launch["registration"] == registration
+                and launch["collector"] == native["collector"]
+                and register["unit"] == "horizon-qualify-checkpoint-continuation-266-window-115114663-retained-v1.service"
+                and register["profile"] == native["profile"]
+                and launch["publication_authorized"] is False
+                and (actor["AllowedCPUs"],actor["MemoryMax"],actor["MemorySwapMax"]) == ("15",str(1<<30),"0")
+                and f"argv[]=/usr/bin/bash {native['terminal_chain']['path']} {native['collector']['path']} {registration['sha256']} ;" in start,
+                "epoch 266 terminal watcher differs from its guarded launch")
+        supports[unit] = {"owner":actor, "disk_bytes":64<<20, "receipt":pin}
+    root = BASE / "horizon227-98233224-retained-poh-prep-v1"
+    run = BASE / "horizon227-checkpoint-98233224-retained-production-v1/strict-overlap-run-v1"
+    dispatcher = "checkpoint-foundation-227-98233224-strict-overlap-v1.service"
+    if dispatcher in remaining:
+        pin, installed = evidence(root / "strict-overlap-event-installation.json")
+        actor = ops["props"](dispatcher, OWNER_FIELDS)
+        path = dispatcher.removesuffix(".service") + ".path"
+        launcher, _ = evidence(root / "strict-overlap-admit.py", installed["actor"]["sha256"], binary=True)
+        start = ops["props"](dispatcher, "ExecStart")["ExecStart"]
+        require(installed["actor"] == launcher and installed["publication_authorized"] is False
+                and installed["path_unit"] == ops["props"](path, "ActiveState,InvocationID,Unit")
+                and (actor["ActiveState"],actor["AllowedCPUs"],actor["MemoryMax"],actor["MemorySwapMax"])
+                    == ("active","28",str(256<<20),"0")
+                and f"argv[]=/usr/bin/python3 -IB {launcher['path']} ;" in start,
+                "epoch 227 strict-overlap dispatcher does not match its armed trigger")
+        supports[dispatcher] = {"owner":actor, "disk_bytes":16<<20, "receipt":pin}
+    unit = "qa-foundation-227-98233224-strict-overlap-v1.service"
+    if unit in remaining:
+        pin, launch = evidence(run / "launch.json")
+        terms, admission = evidence(run / "admission.json")
+        actor = ops["props"](unit, OWNER_FIELDS)
+        inputs = admission["inputs"]
+        start = ops["props"](unit, "ExecStart")["ExecStart"]
+        require(launch["admission"] == terms and launch["owner"] == actor
+                and admission["schema"] == "foundation-epoch227-98233224-strict-overlap-admission-v1"
+                and launch["publication_authorized"] is admission["publication_authorized"] is False
+                and (admission["ram_bytes"],admission["disk_bytes"]) == (16<<30,128<<20)
+                and (actor["AllowedCPUs"],actor["MemoryMax"],actor["MemorySwapMax"]) == ("46-47",str(16<<30),"0")
+                and f"argv[]={inputs['binary']['path']} compare-227-98233224-retained-overlap {inputs['terminal']['sha256']} {inputs['poh']['sha256']} ;" in start,
+                "epoch 227 strict-overlap worker differs from its admission")
+        native = read_bound(evidence(NATIVE_DESCENDANTS[1]["root"] / "acceptance.json",
+                                     NATIVE_DESCENDANTS[1]["acceptance_sha"])[0])
+        require(inputs["binary"] == native["collector"],"epoch 227 overlap collector changed")
+        supports[unit] = {"owner":actor, "disk_bytes":admission["disk_bytes"], "receipt":pin}
+    return supports
+
+
 def current_release_support(ops, remaining):
     trace = BASE / "horizon229-98977566-trace-compiler-v1"
-    supports = linked_build_support(ops, remaining)
+    supports = linked_build_support(ops, remaining) | closed_checkpoint_support(ops, remaining)
     for phase in ("worker", "parent"):
         unit = f"qa-foundation-229-98977566-trace-{phase}-build-v1.service"
         if unit not in remaining:
@@ -691,23 +754,7 @@ def accepted_guard_floor(capacity, release):
     return floor == 3_770_104_987_645
 
 
-def placement(reuse, ops, roster, holder, holder_owner, local_path, release):
-    capacity = roster["capacity"]
-    require(roster["schema"] == "foundation-active-capacity-census-v1"
-            and roster["active_prefix_restore_296_launch"] == holder
-            and roster.get("active_prefix_selection_296_launch") is None
-            and roster["admission_issued"] is roster["publication_authorized"] is False
-            and 0 <= int(time.time()) - roster["recorded_unix_seconds"] < 90
-            and accepted_guard_floor(capacity, release)
-            and capacity["protected_226_suffix_state"] == "verified-closed",
-            "fresh holder-inclusive roster or protected epoch 226 floor is missing")
-    known = {}
-    for name, row in roster["owners"].items():
-        current = ops["props"](name, OWNER_FIELDS + ",Job")
-        require(current.pop("Job") == "" and all(current[key] == row["systemd"][key] for key in current),
-                f"native owner crossed the census: {name}")
-        known[name] = current
-    require(known.get(HOLDER) == holder_owner and SELECTOR not in known, "holder-inclusive owner proof is absent")
+def native_trace_controller(ops, roster, known):
     trace_controller = roster.get("epoch229_home_scratch_supervisor")
     if trace_controller is not None:
         unit = "qa-229-hourly-98977566-disk-trace-controller-v1.service"
@@ -728,6 +775,26 @@ def placement(reuse, ops, roster, holder, holder_owner, local_path, release):
                 "native epoch 229 trace supervisor does not match its guarded launch")
         # The native capacity receipt already reserves the supervisor alongside its worker.
         known[unit] = current
+
+
+def placement(reuse, ops, roster, holder, holder_owner, local_path, release):
+    capacity = roster["capacity"]
+    require(roster["schema"] == "foundation-active-capacity-census-v1"
+            and roster["active_prefix_restore_296_launch"] == holder
+            and roster.get("active_prefix_selection_296_launch") is None
+            and roster["admission_issued"] is roster["publication_authorized"] is False
+            and 0 <= int(time.time()) - roster["recorded_unix_seconds"] < 90
+            and accepted_guard_floor(capacity, release)
+            and capacity["protected_226_suffix_state"] == "verified-closed",
+            "fresh holder-inclusive roster or protected epoch 226 floor is missing")
+    known = {}
+    for name, row in roster["owners"].items():
+        current = ops["props"](name, OWNER_FIELDS + ",Job")
+        require(current.pop("Job") == "" and all(current[key] == row["systemd"][key] for key in current),
+                f"native owner crossed the census: {name}")
+        known[name] = current
+    require(known.get(HOLDER) == holder_owner and SELECTOR not in known, "holder-inclusive owner proof is absent")
+    native_trace_controller(ops, roster, known)
     guards = {}
     for row in roster["periodic_guards"].values():
         require(ops["props"](row["timer"], "ActiveState,InvocationID,Unit")
