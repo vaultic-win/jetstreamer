@@ -104,7 +104,7 @@ When executing lanes are below target, the main agent owns the path to the next 
    [the holding lifecycle](r2-holding.md). Reclaim completed, unneeded local data first; then park
    eligible closed artifacts with authenticated readback before retiring their exact local copies.
    If those measures are insufficient, use qualified checkpoint/stop/offload/restore/resume for
-   selected work. Account for restore overlap, transfer time and the century safety floor, and
+   selected work. Account for restore overlap, transfer time and executing write commitments, and
    identify which candidate the reclaimed bytes will admit. Keep the memory-selected target. Missing
    safe checkpoint, offload or recovery support is implementation work to advance, rather than a reason
    to accept an indefinitely reduced lane count. Preserve healthy unsupported jobs while qualifying
@@ -121,7 +121,7 @@ When executing lanes are below target, the main agent owns the path to the next 
    Compare a rotating schedule with keeping every future epoch's inputs resident. Use the
    [phase-by-phase rotation budget](r2-holding.md#rotation-budget) to identify the largest safe
    concurrent working set and begin the next qualified transfer before those inputs are needed.
-   Keep actual reservations until their release is proven; planned parking cannot lower a live floor.
+   Keep live commitments until their release is proven. Credit disk reclaimed by parking only after measured local retirement.
 
 At every next-lane fit decision, assess eligible cleanup and offload sets alongside local disk
 claims, even before disk is exhausted. If disk is not the failed gate, advance the actual accounting,
@@ -155,7 +155,7 @@ another lane:
 - controller CPU arithmetic and per-lane quota;
 - protected memory, memory reserve, scheduling admission, `MemoryHigh`, and `MemoryMax`;
 - physical scratch use, evidence-backed remaining-growth claims, candidate incremental peak, and
-  the current century floor computed as twice the mean canonical `.jet` size;
+  effective thresholds of the currently bound guards;
 - live worker VMA counts, `vm.max_map_count`, the configured VMA stop, and credible VMA growth;
 - I/O pressure, major faults, memory pressure, and any current verifier, uploader, or snapshot
   activity that materially contends with replay.
@@ -298,7 +298,7 @@ update the count from actual host usage at the regular observation. Track the di
 the desired count and the executing count. CPU/I/O govern sharing and throughput, while disk
 pressure triggers checkpoint/offload/restore actions; they do not silently lower the desired count.
 Prefer controlled oversubscription, with explicit selected victims and tested pressure-relief paths.
-Runtime compatibility, non-overlapping ownership, integrity, VMA protection and the century disk floor
+Runtime compatibility, non-overlapping ownership, integrity, VMA protection and the live disk budget
 remain execution requirements. Missing recovery support is a concrete implementation task.
 
 When the coordinated observer provides a host resident census, follow
@@ -313,7 +313,7 @@ or fill an older receipt with a new resource read.
 Call the highest concurrency demonstrated by a clean coordinated observation under equivalent
 runtime, lane shape, reserve policy, and guard settings the **proven operating point**. A valid
 sample binds every live invocation and scratch tree before and after measurement, reports zero
-restarts, preserves the century `.jet`-derived filesystem floor, and remains below the VMA stops.
+restarts, covers the executing disk commitments, and remains below the VMA stops.
 Do not transfer a proven count between materially different machines or lane shapes without new evidence.
 
 ### Change live limits with their controller policy
@@ -339,20 +339,24 @@ throughput improvement. Keep every unrelated growth claim and guard floor intact
 
 ## Qualify measured admission budgets
 
-Preserve the protective free-space thresholds of every existing live owner when admitting a
-candidate. The required initial free space must cover the candidate's incremental peak above
-the larger of (a) the century floor plus all protected remaining-growth claims and (b) the maximum
-`minimum_free_bytes` in the existing invocation-bound guard plans/receipts. Do not sum a shared
-threshold once per lane, count the candidate twice, or lower another owner's guard to make it fit.
-Keep this inherited guard constraint separate from the twice-average-century `.jet` safety floor.
-Use the live siblings' thresholds to price their overlap at admission. Set the new worker's
-own lifetime free-space threshold from the range floor and the writes it must protect.
-Copying the full admission requirement into each successor's guard carries expired reservations
-forward and can increase the threshold at every handoff.
-A lane that fits the growth calculation can still trip an existing guard; record the exact
-shortfall and qualify reclamation/offload or a separate reviewed guard handoff before launch.
-Enforce this calculation in actual admission as well as planning, using the same coordinated
-sample and authenticated guard evidence; it does not authorize another routine resource poll.
+Start with current available bytes from the backing filesystem. Charge the incremental peak
+of the candidate and the remaining incremental writes of work that is executing. Existing data
+has already reduced available space. A stalled, queued, stopped or closed epoch has no future
+allocation in the budget. Its retained files remain charged at their actual allocation. An active
+verification, transfer, compaction or cleanup still has an executing phase when its writes are
+independently observed and bound to its invocation.
+
+When a stalled service still owns a writer that could resume, drive the exact repair, checkpoint
+or controlled stop to reconcile its write authority before publishing the released capacity.
+Take a fresh owner census after any transition. Keep a verified operating minimum only for a
+real host dependency. Remove inherited floors and unused estimates that hold space for idle epochs.
+
+An existing live guard remains an effective threshold until its verified replacement or drain.
+If it includes reservations for stalled or ended work, fix the guard and admission generation
+at the next safe transition. Report actual free bytes, executing commitments, the exact legacy
+threshold if it still binds, and the action opening the gate. Do not copy a legacy threshold into
+a successor. Reallocate from measured capacity immediately after the transition. When physical
+space is tight, use the authorized R2 holding route and keep disjoint work moving while it drains.
 
 Protect runtime-enforced available-memory floors as well. Bind each live owner's actual wrapper
 and guard reserve. Use the larger of the host reserve and the largest enforced live-owner floor
@@ -420,8 +424,8 @@ range. A valid output can exceed the planning estimate.
 Start with available bytes on the backing filesystem. Add only outstanding writes for concurrent
 phases. If the archive grows inside the scratch budget, count those bytes once. If a separate
 output copy, restore staging or verification overlaps, add its incremental peak for that phase.
-A drained producer has no further replay growth. Record outstanding delivery or verification
-writes under their actual owner.
+A stalled or drained producer has no further replay growth. Count its current files through
+filesystem availability. Record executing delivery or verification writes under their actual owner.
 
 When disk admission fails below the host's target, compare live guard thresholds, remaining
 phase peaks and available bytes with the refusal. Correct closed-job allowances, duplicated
@@ -437,8 +441,7 @@ measurements with the profile that produced them.
 
 Keep the scratch estimate separate from archive output, cached or restored inputs, assembly/copy,
 verification staging and margin. Count overlapping phases at their incremental peak and avoid
-double-counting an already protected allocation. The twice-average-`.jet` century floor remains a
-separate host reserve. Record the memory-selected target, actual executing count, local disk
+double-counting an already protected allocation. Record the memory-selected target, actual executing count, local disk
 headroom and any checkpoint/offload transition needed to reach that target. CPU/I/O statistics
 inform sharing and useful throughput; compatibility and guards still have to qualify each job.
 
@@ -504,7 +507,7 @@ an already running attempt, capture its real terminal outcome, and qualify a sep
 optimized generation before retrying. Listing an ignored test is not executing or qualifying it.
 
 Promote a smaller scheduling or growth estimate only through reviewed, sealed evidence and fresh
-admission that protects all older invocation-bound remaining-growth claims and the century floor.
+admission that protects all older invocation-bound remaining-growth claims and any verified host operating minimum.
 Keep hard memory/CPU limits, reserves and VMA stops unchanged. Do not edit claims beneath a live
 controller or equate a successful performance experiment with compatibility/plugin qualification.
 If the evidence cannot bound the candidate, retain the conservative budget and specify the next
@@ -741,7 +744,7 @@ below the proven point should be filled concurrently as soon as each singleton p
 Before an experimental increase, require a fresh clean
 coordinated sample of the current fleet taken at least 1,800 seconds after the preceding routine
 sample, current no-trip guard receipts, complete admission arithmetic, and a dormant candidate with
-disjoint work. Keep hard cgroup ceilings, the century `.jet`-derived filesystem floor,
+disjoint work. Keep hard cgroup ceilings,
 evidence-backed remaining-growth protection, and VMA stops unchanged.
 
 After launch, capture exact controller and producer invocation IDs, install and manually prove the

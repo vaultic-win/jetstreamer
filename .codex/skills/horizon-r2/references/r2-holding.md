@@ -163,7 +163,7 @@ Keep holding objects outside canonical inventory/readiness accounting. Record pa
 their custody receipts and restoration requirements in host-local state. On the existing 30-minute
 cycle and permitted handoff/status events, include reclaimable space and restoration cost in the
 mandatory next-lane fit decision. Offloading does not replace CPU, memory, I/O, VMA, compatibility,
-century-floor or guard qualification. Do not create a separate holding-area polling loop, and do
+live disk or guard qualification. Do not create a separate holding-area polling loop, and do
 not let waiting for the user's prefix name block independent useful campaign work.
 Assess eligible holding sets before the local disk fills so a qualified transfer can be prepared
 while useful work continues. Preserve local restore capacity; remote scratch capacity is not a

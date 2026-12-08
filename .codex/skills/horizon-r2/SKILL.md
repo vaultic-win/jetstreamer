@@ -39,6 +39,10 @@ next qualified replay running. At target, switch the primary work to preparing t
 that will take over as current lanes finish. Order those preparations by expected finish time
 and lead time. On a finish or failure, recheck the actual disk and RAM overlap and launch the
 ready replacement as soon as it fits.
+For Foundation's assigned epochs 201–300, aim to keep at least three distinct epochs advancing
+in replay or verification whenever the measured host can support them. Use invocation-bound
+progress to count those epochs. Treat a shortfall as an immediate backfill or repair task and
+continue scaling beyond three when measured resources support higher throughput.
 Treat useful background replay during coding as a standing campaign requirement. Preserve running
 lanes while repairing code, and prepare several replacements concurrently. If no replay is running,
 opening the next qualified lane is the main agent's immediate task; coding must directly advance
@@ -53,6 +57,15 @@ packet, build, exporter or scheduled reassessment does not fill an idle replay l
 guarded worker execution, or record the action attempted and its specific failed gate. Keep the
 next disjoint candidates ready while existing lanes run so completion can trigger replacement.
 An observation, skill edit or pushed commit does not resolve an operational lane shortfall.
+
+Use actual filesystem availability for admission. Reserve incremental disk growth only for work
+that is executing and the exact candidate being admitted. An idle, stalled, queued or closed epoch
+counts only through files it already occupies. Those bytes are already reflected in available
+space. Reconcile any stalled writer that could still resume before releasing its live protection.
+Remove inherited campaign floors and inactive allocations from scheduling. If an installed guard
+still enforces an obsolete floor, qualify its transition while preserving the running producer.
+When physical space is tight, keep another candidate moving and use the authorized R2 holding
+prefix to park and restore closed data. Advance the next executable recovery in the same cycle.
 For ordinary replay, **1 TB of scratch per lane and about 200 GB for a separate finished
 `.jet` are generally enough** (decimal units). Typical archives are around 190 GB or
 smaller, and the operator has observed modern archives up to 350 GB. Use known sizes
@@ -713,7 +726,7 @@ not stall otherwise admissible ordinary campaign work.
   utilization target. Prefer controlled oversubscription toward that target. Do not turn disk or
   CPU estimates into a lower desired lane count: handle disk pressure by checkpointing/parking
   a selected job in the host's R2 holding area, and manage CPU/I/O sharing within the existing
-  controls. Compatibility, integrity, invocation-bound guards and the century disk safety floor
+  controls. Compatibility, integrity, invocation-bound guards and live disk growth
   still govern execution. Prepare and verify the pressure-relief path before relying on it.
   Read [references/r2-holding.md](references/r2-holding.md) for the idempotent checkpoint/stop,
   upload/readback, local retirement, restore and resume lifecycle. Freezing alone retains RSS;
@@ -737,25 +750,16 @@ not stall otherwise admissible ordinary campaign work.
   Account separately for archive or restore copies and verification writes that will overlap.
   Keep the actual resource guards and increase concurrency through a one-lane experiment
   beyond the proven operating point.
-- Define the filesystem safety floor for a campaign century from resulting `.jet` sizes, not from
-  snapshots, replay scratch, or a fixed multi-terabyte constant. Use the configured epoch range
-  for that campaign. Select each epoch at most once and include only canonical complete
-  `.jet` lengths backed by the normal full/plugin and R2 ready-pair evidence; exclude partial,
-  diagnostic, verification-tail, archive-only, and currently growing files. Let `S` be the sum of
-  those lengths and `C` their count. The floor is `ceil(2 * S / C)` bytes. Recompute it before every
-  admission decision and whenever a 30-minute observation sees a newly completed sample. If `C` is
-  zero, retain the last sealed floor for that century and admit nothing from an invented estimate.
-  Record the exact epoch/length census, arithmetic, rounded byte floor, and evidence digests. When a
-  controller accepts only whole GiB, pass `ceil(floor_bytes / 2^30)`. Keep invocation-bound projected
-  remaining growth as a separate admission term; do not relabel the sum of those claims as the safety
-  floor. When the memory-selected concurrency would exhaust local space, checkpoint and offload
-  selected work through the verified holding lifecycle to maintain this floor and make room.
-  Do not launch a job without adequate local execution space or a working pressure-relief path;
-  retain the memory-selected target while implementing the missing transition.
+- Use canonical archive sizes to estimate a producing or delivering job's incremental writes.
+  Account for the actual free bytes, remaining growth of executing jobs and the proposed phase.
+  Treat a genuine filesystem or service operating minimum as a separate measured host requirement.
+  An archive-average or fixed campaign-wide reserve has no independent claim on free space.
+  Checkpoint and offload through the verified R2 holding lifecycle when physical capacity gets
+  tight, and advance a disjoint candidate while the capacity transition runs.
 - Plan ordinary missing work as independently replayable and independently publishable singleton
   epochs. Generate fresh manifests with `--target-cohort-epochs=1`, seal one epoch per replay claim,
   and keep multiple disjoint singletons running concurrently up to fresh CPU, memory, VMA, I/O, and
-  century-floor admission. Backfill a freed lane promptly; otherwise parallel execution gains are
+  live disk admission. Backfill a freed lane promptly; otherwise parallel execution gains are
   lost behind a shared completion gate. Do not make one epoch wait for an adjacent epoch before its
   own verification, upload, readback, or `.sha256` sidecar. Preserve healthy legacy multi-epoch
   replays already in flight instead of restarting them. Use a multi-epoch verification cohort only
@@ -832,7 +836,7 @@ lease: if ranges overlap accidentally, stop the duplicate producer rather than r
   checkpoint continuation when its complete validation-to-sidecar path is faster and freshly
   admissible. A snapshot, matching accounts hash, partial archive, or private assembly success alone
   does not establish that qualification or authorize publication.
-- Run generation and long-lived verification/upload watchers in persistent systemd units so loss of the interactive session cannot kill them. Use `Restart=on-failure` with a bounded retry delay only when every invocation gets isolated diagnostic output and scratch, or a proven launcher preserves the failed invocation's artifacts before opening the next output. A replay normally creates or truncates its `.jet` at startup, so never let an automatic retry reuse the same diagnostic archive path. Use a fail-closed non-restarting unit and relaunch manually after evidence capture when attempt isolation is unavailable. Do not use `Restart=always`, because successful completion must remain terminal. Respect unrelated jobs, configured RAM reserves, and the current century `.jet`-derived disk floor.
+- Run generation and long-lived verification/upload watchers in persistent systemd units so loss of the interactive session cannot kill them. Use `Restart=on-failure` with a bounded retry delay only when every invocation gets isolated diagnostic output and scratch, or a proven launcher preserves the failed invocation's artifacts before opening the next output. A replay normally creates or truncates its `.jet` at startup, so never let an automatic retry reuse the same diagnostic archive path. Use a fail-closed non-restarting unit and relaunch manually after evidence capture when attempt isolation is unavailable. Do not use `Restart=always`, because successful completion must remain terminal. Respect unrelated jobs, configured RAM reserves, and the current live disk budget.
 - A controller with a long polling interval must wake that wait when SIGTERM/SIGINT requests
   shutdown; setting a flag while leaving a restartable sleep in place can consume the entire systemd
   stop timeout. Before sealing a new controller generation, verify a no-worker instance reaches
@@ -911,10 +915,10 @@ lease: if ranges overlap accidentally, stop the duplicate producer rather than r
   URI, nonzero size, and canonical CRC32C. Recompute CRC32C after download and retain the local
   SHA-256/inode binding. Never accept a missing MD5 field, fake a digest, or relax a legacy schema
   that requires MD5.
-  Before transferring an absent snapshot, require actual free bytes to cover the complete expected
-  object size above the current century `.jet`-derived filesystem floor. Recheck that floor after hashing the
-  temporary download and before no-clobber publication. If either gate fails, discard only the
-  temporary download and leave the destination and receipt absent.
+  Before transferring an absent snapshot, cover the expected incremental staging bytes and the
+  concurrently executing work. Recheck actual free space and live commitments before no-clobber
+  publication. If the staging cannot fit, use an authorized single-copy or R2 holding route. On
+  failure, discard only the temporary download and leave the destination and receipt absent.
 - If live GCS inventory is temporarily unavailable, regroup only from a previously sealed v2, v3,
   or v4 preflight report whose independently recorded fingerprint is supplied explicitly. Use
   `scripts/preflight_gcs_snapshots.py --source-manifest-report=PATH
@@ -977,14 +981,14 @@ lease: if ranges overlap accidentally, stop the duplicate producer rather than r
   independently qualified.
 - Do not raise replay concurrency from low CPU or RAM utilization alone. Snapshot extraction and
   historical account state can consume hundreds of GiB per worker; require the controller's
-  configured per-worker disk admission budget and measured filesystem growth to leave the century
-  floor intact before launching another singleton. If a manual canary set would violate that gate, stop the
+  candidate's incremental disk budget and measured growth of executing jobs to fit actual
+  free space before launching another singleton. If a manual canary set would violate that gate, stop the
   newest units and preserve their private run directories for later resumption.
 - Keep scheduling estimates distinct from hard cgroup ceilings. A controller may cap fleet size
   through integer `logical_cpus / cpus_per_lane` or static-RAM arithmetic even when live CPU and
   reclaimable-memory headroom are ample. Before relaxing those estimates, bind exact producer
   invocations, compare multi-window effective CPU plus `MemoryCurrent`/`MemoryPeak`, and preserve
-  the established host memory reserve, century `.jet`-derived disk floor, VMA gate, `CPUQuota`, `MemoryHigh`, and
+  the established host memory reserve, live disk commitments, VMA gate, `CPUQuota`, `MemoryHigh`, and
   `MemoryMax`. Change one sealed controller generation, prove that it admits only the intended new
   lane, and bind the resulting controller and producer invocation IDs into the reserve guard before
   leaving it unattended. Never weaken disk or VMA admission merely to work around a CPU/RAM
@@ -1003,10 +1007,10 @@ lease: if ranges overlap accidentally, stop the duplicate producer rather than r
   external producer the same remaining-growth budget as a new local worker when stronger sealed
   evidence establishes heterogeneous claims. Use invocation-bound external growth claims derived
   from exact live trees and stable recent windows; keep the complete local worker budget for the
-  proposed launch and the century `.jet`-derived filesystem floor. Bind those claims into the controller
-  configuration and admission manifest. An absent unit, invocation mismatch, unbound producer, or
-  sampling race must fall back to the conservative full per-worker budget. Re-run admission rather
-  than editing claims underneath a live sealed controller.
+  proposed launch and the active disk commitments. Bind those claims into the controller
+  configuration and admission manifest. An absent or drained owner carries zero future-growth
+  reservation. Resolve an invocation mismatch, unbound running producer or sampling race with a
+  fresh owner census and conservatively bound that live writer's remaining growth.
 - When using the sealed historical-performance admission checker, install its manifest as an
   absolute, root-owned, singly linked regular file with no group or world permission bits; use mode
   `0400` or `0600`, never `0444`. Fsync the manifest and its parent directory before starting the
@@ -1078,8 +1082,8 @@ lease: if ranges overlap accidentally, stop the duplicate producer rather than r
   root is unavailable and a bounded exceptional verification cohort is required, extend only to the
   first compatible later root, seal the publication boundary, keep any verification tail private,
   and do not generalize that exception into ordinary multi-epoch scheduling.
-- When a live replay's measured growth could cross the century `.jet`-derived filesystem floor before its next safe
-  milestone, use an actual-free-space guard rather than relying only on projections. Bind the guard
+- When a live replay's measured growth could exhaust space committed to executing work before its
+  next safe milestone, use an actual-free-space guard. Bind the guard
   to the exact service invocation ID and zero-restart state, fsync a root-owned stop intent before
   stopping that one producer, and make an intent-only interruption resumable even if free space
   later recovers. Record completion only after the bound process is inactive. A reserve trip does
@@ -1106,13 +1110,11 @@ lease: if ranges overlap accidentally, stop the duplicate producer rather than r
   controller-before-producer stop path. Permit zero workers without a VMA trip because an authenticated
   producer can remain active during terminal archive drainage; service identity, restart, and disk
   checks still apply. Prove the installed sandbox can read the exact worker's maps on its first fire.
-  When admitting a new producer beside older live producers, set that producer's stop floor to the
-  century `.jet`-derived floor plus the evidence-backed remaining-growth budgets still owed to the older producers,
-  unless one proven aggregate guard serializes the complete fleet's response. Giving every lane an
-  independent guard at only the century floor lets several lanes consume the same headroom and can
-  overshoot the floor before their next samples. Record the exact budget formula and live claims
-  in the launch receipt; reduce the protected amount only from newer measured evidence, never from
-  idle CPU or current scratch size alone.
+  For independent guards, bind the stop floor to the remaining writes owed to other executing
+  jobs and any verified host operating minimum. With a qualified aggregate guard, enforce the
+  same commitments once across the fleet. Record the calculation and live owners in the launch
+  receipt. Recalculate remaining commitments on closure, stall or handoff. Replace a stale
+  invocation-bound guard through a verified transition before admitting work that would trip it.
   Do not leave an automatic admission trigger armed when the resulting controller can launch a
   producer before its invocation-bound reserve guard can be created and proved. If controller or
   producer invocation IDs are not knowable until launch, install the reviewed admission and
