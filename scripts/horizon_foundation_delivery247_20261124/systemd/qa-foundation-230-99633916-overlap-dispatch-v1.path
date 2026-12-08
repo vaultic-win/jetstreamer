@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch the epoch 230 disk successor verified PoH drain
+
+[Path]
+PathChanged=/var/lib/jetstreamer/horizon230-99633916-private-verification-v1/verified-drain.json
+Unit=qa-foundation-230-99633916-overlap-dispatch-v1.service
+
+[Install]
+WantedBy=multi-user.target

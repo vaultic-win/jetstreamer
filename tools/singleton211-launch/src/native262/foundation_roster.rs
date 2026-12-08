@@ -9,6 +9,7 @@ mod boundary263;
 mod bootstrap296;
 mod capture266;
 mod overlap266_115114663;
+mod overlap230_99633916;
 mod cohort_drain;
 mod delivery226;
 use crate::delivery226_stage as staged226;
@@ -2219,7 +2220,7 @@ fn listed_owners(n: &mut Native) -> Result<BTreeSet<String>> {
         .lines()
         .filter_map(|line| {
             let unit = line.split_whitespace().next()?;
-            let scoped = matches!(unit, overlap212::UNIT | overlap212::BOUNDARY_UNIT | overlap231::REPAIR_UNIT | window266_next::RETAINED_OVERLAP_UNIT | overlap266_115114663::UNIT)
+            let scoped = matches!(unit, overlap212::UNIT | overlap212::BOUNDARY_UNIT | overlap230_99633916::UNIT | overlap231::REPAIR_UNIT | window266_next::RETAINED_OVERLAP_UNIT | overlap266_115114663::UNIT)
                 || FIRST_HOURLY.iter().any(|scope| scope.terminal_unit == unit)
                 || ["horizon-", "foundation-", "archive-", "jetstreamer-"]
                     .iter()
@@ -3069,6 +3070,10 @@ fn measure(
         }
         _ => None,
     };
+    let active_overlap_230 = before
+        .contains(overlap230_99633916::UNIT)
+        .then(|| overlap230_99633916::active(n))
+        .transpose()?;
     let mut overlap_227_units = overlap227::COMPARISON_UNITS
         .into_iter()
         .filter(|unit| before.contains(*unit));
@@ -3148,6 +3153,7 @@ fn measure(
         (overlap_212_unit, active_overlap_212.as_ref()),
         (overlap_227_unit, active_overlap_227.as_ref()),
         (overlap_229_unit, active_overlap_229.as_ref()),
+        (overlap230_99633916::UNIT, active_overlap_230.as_ref()),
         (overlap_231_unit, active_overlap_231.as_ref()),
         (restore266::UNIT, active_restore_266.as_ref()),
         (keeper266::UNIT, active_keeper_266.as_ref()),
@@ -4215,6 +4221,11 @@ fn measure(
         replay296::verify_cpu_group(cpus, &cores)?;
         ensure!(exclusive.is_disjoint(&cores), "epoch {epoch} overlaps epoch 229 comparison physical cores");
     }
+    if active_overlap_230.is_some() {
+        let cores = units::parse_cpu_list(overlap230_99633916::EXCLUSIVE)?;
+        replay296::verify_cpu_group(overlap230_99633916::CPUS, &cores)?;
+        ensure!(exclusive.is_disjoint(&cores), "epoch {epoch} overlaps epoch 230 comparison physical cores");
+    }
     if active_overlap_227.is_some() {
         let cores = units::parse_cpu_list(overlap227::EXCLUSIVE)?;
         replay296::verify_cpu_group(overlap227::CPUS, &cores)?;
@@ -4855,6 +4866,7 @@ fn measure(
             overlap229::DISK
         }
     });
+    let overlap_230_disk = active_overlap_230.as_ref().map_or(0, |_| overlap230_99633916::DISK);
     let verification_231_disk = active_overlap_231.as_ref().map_or(0, |_| overlap231::disk(overlap_231_unit));
     let archive_restore_266_disk = active_archive_restore_266.as_ref().map_or(0, |_| restore266::ARCHIVE_DISK);
     let archive_restore_266_allocation = archive_restore_266_output.as_ref().and_then(|output| {
@@ -4910,7 +4922,10 @@ fn measure(
                     capacity::add(capacity::add(replay_disk, all_restore_266_disk)?, overlap_266_disk)?,
                     capacity::add(
                         capacity::add(capacity::add(holding_296_disk, bootstrap_296_disk)?, interval_141_disk)?,
-                        capacity::add(overlap_212_disk, capacity::add(verification_229_disk, verification_231_disk)?)?,
+                        capacity::add(
+                            capacity::add(overlap_212_disk, overlap_230_disk)?,
+                            capacity::add(verification_229_disk, verification_231_disk)?,
+                        )?,
                     )?,
                 )?,
             )?,
@@ -5422,6 +5437,10 @@ fn measure(
     }
     if let Some(overlap) = active_overlap_229 {
         evidence["active_verification_229_launch"] = json!(overlap.launch);
+    }
+    if let Some(overlap) = active_overlap_230 {
+        evidence["active_overlap_230_launch"] = json!(overlap.launch);
+        evidence["capacity"]["active_overlap_230_receipt_bytes"] = json!(overlap_230_disk);
     }
     if overlap_266_unit == overlap266_115114663::UNIT {
         evidence["active_overlap_266_launch"] = json!(active_overlap_266.as_ref().map(|overlap| &overlap.launch));

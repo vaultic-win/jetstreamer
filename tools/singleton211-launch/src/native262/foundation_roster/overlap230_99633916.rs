@@ -1,0 +1,336 @@
+//! Book the retained epoch 230 disk successor comparison while the cadence observes it.
+use super::*;
+
+pub(super) const UNIT: &str = "qa-foundation-230-99633916-private-overlap-v1.service";
+pub(super) const CPUS: &str = "26-27";
+pub(super) const EXCLUSIVE: &str = "26-27,90-91";
+pub(super) const DISK: u64 = 64 << 20;
+const MEMORY: u64 = 16 << 30;
+const RUNTIME_SECONDS: u64 = 55 * 60;
+const STATE: &str = "/var/lib/jetstreamer/horizon230-99633916-private-overlap-v1";
+const TERMINAL: &str = "/var/lib/jetstreamer/horizon230-99633916-disk-production-v1/terminal.json";
+const VERIFICATION: &str = "/var/lib/jetstreamer/horizon230-99633916-private-verification-v1";
+const VERIFIER: &str = "qa-foundation-230-99633916-private-verification-v1.service";
+const PRODUCER: &str = "horizon-qualify-230-retained-99633916-disk-v1.service";
+const INVOCATION: &str = "3774ef6c9dec4343a37029ac01e29af4";
+const BUILD_SHA: &str = "9468d094ad99d5763286be9465fa760373071725dd89399a31d72fb589af9008";
+const BUILD_ROOT: &str = "/var/lib/jetstreamer/horizon230-99633916-private-overlap-build-v1";
+const CONTROLLER: &str = "qa-230-retained-99633916-disk-controller-v1.service";
+const WATCHER: &str = "epoch230-retained-99633916-disk-terminal-v1.service";
+const GUARD: &str = "horizon-230-retained-99633916-disk-protective-v1.service";
+const TIMER: &str = "horizon-230-retained-99633916-disk-protective-v1.timer";
+const PLAN: (&str, &str) = (
+    "/var/lib/jetstreamer/horizon230-99633916-post-exit-verification-preparation-v1/verify-segment-plan.json",
+    "cc3d0f2f5be8b8e3fe922d955721bca31487eaeb2cf8a02b162cc99d8d1eeadd",
+);
+const COMPARATOR_SOURCE: &str =
+    "tools/horizon266-overlap-compare/src/terminal/hourly230_99633916.rs";
+const COMMAND: &str = "compare-hourly230-99633916-retained-overlap";
+const ADMISSION: &str = "foundation-epoch230-99633916-private-overlap-admission-v1";
+const LAUNCH: &str = "foundation-epoch230-99633916-private-overlap-launch-v1";
+
+fn validate_booking(book: &Value, census: &Value, args: &[&str]) -> Result<()> {
+    let capacity = &census["capacity"];
+    ensure!(
+        book["schema"] == ADMISSION
+            && book["unit"] == UNIT
+            && book["argv"] == json!(args)
+            && book["cpus"] == json!([26, 27])
+            && book["memory_bytes"] == MEMORY
+            && book["disk_bytes"] == DISK
+            && book["runtime_seconds"] == RUNTIME_SECONDS
+            && book["publication_authorized"] == false
+            && census["schema"] == "foundation-active-capacity-census-v1"
+            && census["admission_issued"] == false
+            && census["publication_authorized"] == false
+            && capacity["inherited_non_guard_disk_bytes"] == 0
+            && capacity["fits"] == true
+            && capacity["protected_226_suffix_state"] == "verified-closed"
+            && num(capacity, "disk_margin_bytes")? >= DISK
+            && num(capacity, "host_total_memory_bytes")?
+                >= capacity::add(num(capacity, "required_hard_memory_bytes")?, MEMORY)?
+            && num(capacity, "available_memory_bytes")?
+                >= capacity::add(num(capacity, "required_remaining_memory_bytes")?, MEMORY)?,
+        "epoch 230 retained comparison lacks its exact booking"
+    );
+    for unit in [PRODUCER, WATCHER, CONTROLLER, GUARD, VERIFIER, UNIT] {
+        ensure!(
+            census["owners"][unit].is_null(),
+            "epoch 230 comparison still overlaps {unit}"
+        );
+    }
+    for key in ["home", "hard_ram", "live_ram"] {
+        ensure!(
+            book["margins"][key].as_u64().is_some(),
+            "epoch 230 overlap protected {key} margin is missing or negative"
+        );
+    }
+    Ok(())
+}
+
+fn member(root: &Path, receipt: &Value, filename: &str) -> Result<Bound> {
+    let reference = binding(receipt)?;
+    ensure!(
+        reference.path == root.join(filename),
+        "foreign epoch 230 overlap {filename}"
+    );
+    Ok(reference)
+}
+
+fn validate_proof(
+    terminal: &Bound,
+    closed: &Value,
+    drain: &Value,
+    completion: &Value,
+    launch: &Value,
+    booking: &Value,
+) -> Result<()> {
+    let plan = Bound::new(PLAN.0, PLAN.1);
+    let output = &closed["private_output"];
+    ensure!(
+        closed["schema"] == "foundation-epoch230-hourly-terminal-v1"
+            && closed["epoch"] == 230
+            && closed["unit"] == PRODUCER
+            && closed["invocation_id"] == INVOCATION
+            && closed["state"] == "checkpoint-verified"
+            && closed["failure"].is_null()
+            && closed["producer_drained"] == true
+            && closed["guard_drained"] == true
+            && closed["producer"]["Id"] == PRODUCER
+            && closed["producer"]["InvocationID"] == INVOCATION
+            && closed["producer"]["Result"] == "success"
+            && closed["producer"]["ExecMainStatus"] == "0"
+            && closed["first_recorded_slot"] == 99_603_084
+            && closed["last_slot"] == 99_633_916
+            && closed["recorded_positions"] == 30_833
+            && closed["publication_authorized"] == false
+            && output["native_manifest_complete_verified"] == true
+            && drain["producer_terminal"] == json!(terminal)
+            && drain["full_poh_verified"] == true
+            && !text(drain, "pid1_success_cursor")?.is_empty()
+            && drain["publication_authorized"] == false
+            && completion["schema"]
+                == "foundation-epoch230-99633916-retained-private-verification-completion-v1"
+            && completion["epoch"] == 230
+            && completion["preparation"] == json!(plan)
+            && completion["launch"] == drain["launch"]
+            && completion["terminal"] == json!(terminal)
+            && completion["producer_invocation"] == INVOCATION
+            && completion["verifier_invocation"] == launch["owner"]["InvocationID"]
+            && completion["positions"] == 30_833
+            && completion["blocks"] == 28_800
+            && completion["verified"] == true
+            && completion["full_poh_verified"] == true
+            && completion["publication_authorized"] == false
+            && launch["owner"]["Id"] == VERIFIER
+            && hex(text(&launch["owner"], "InvocationID")?, 32)
+            && launch["publication_authorized"] == false
+            && booking["plan"] == json!(plan)
+            && booking["publication_authorized"] == false
+            && booking["closure"]["terminal"] == json!(terminal)
+            && booking["closure"]["boot"] == closed["boot_id"]
+            && booking["closure"]["archive"] == completion["archive"]
+            && booking["closure"]["manifest"] == completion["manifest"]
+            && output["archive"] == completion["archive"]
+            && output["manifest"] == completion["manifest"],
+        "epoch 230 retained comparison lacks its drained full PoH proof"
+    );
+    Ok(())
+}
+
+fn verification_gate(terminal: &Bound, verifier_drain: &Bound) -> Result<()> {
+    let root = Path::new(VERIFICATION);
+    ensure!(
+        terminal.path == Path::new(TERMINAL)
+            && verifier_drain.path == root.join("verified-drain.json"),
+        "foreign epoch 230 terminal or verifier drain"
+    );
+    let closed = terminal.sealed()?;
+    let drain = verifier_drain.sealed()?;
+    let completion = member(root, &drain["completion"], "completion.json")?.sealed()?;
+    let launch = member(root, &drain["launch"], "launch.json")?.sealed()?;
+    let booking = member(root, &launch["admission"], "admission.json")?.sealed()?;
+    validate_proof(terminal, &closed, &drain, &completion, &launch, &booking)
+}
+
+pub(super) fn active(n: &mut Native) -> Result<AuxiliaryOwner> {
+    let root = Path::new(STATE);
+    let path = root.join("launch.json");
+    trusted_parents(&path)?;
+    let launch = Bound::new(&path, hash(&path)?);
+    let registered = launch.sealed()?;
+    let admission = member(root, &registered["admission"], "admission.json")?;
+    let booked = admission.sealed()?;
+    let census = binding(&booked["roster"])?.sealed()?;
+    let build_root = Path::new(BUILD_ROOT);
+    let build_ref = member(build_root, &booked["build_drain"], "verified-drain.json")?;
+    ensure!(
+        build_ref.sha256 == BUILD_SHA,
+        "foreign epoch 230 overlap build drain"
+    );
+    let build = build_ref.sealed()?;
+    let image = member(
+        build_root,
+        &build["artifact"],
+        "output/horizon266-overlap-compare",
+    )?;
+    let provenance = member(build_root, &build["build"], "output/build.json")?.sealed()?;
+    ensure!(
+        build["schema"] == "foundation-epoch230-99633916-overlap-build-drain-v1"
+            && build["publication_authorized"] == false
+            && !text(&build, "pid1_success_cursor")?.is_empty()
+            && build["invocation_id"] == provenance["invocation_id"]
+            && provenance["publication_authorized"] == false
+            && provenance["artifacts"]["horizon266-overlap-compare"] == json!(image)
+            && hex(
+                text(&provenance["compiled_sources"], COMPARATOR_SOURCE)?,
+                64
+            )
+            && booked["binary"] == json!(image),
+        "foreign epoch 230 overlap image"
+    );
+    image.artifact()?;
+    member(root, &booked["actor"], "dispatch.py")?.artifact()?;
+    let terminal = binding(&booked["terminal"])?;
+    let verifier_drain = binding(&booked["verification"])?;
+    verification_gate(&terminal, &verifier_drain)?;
+    let timer = n.show_fields(TIMER, "ActiveState,InvocationID,Job")?;
+    ensure!(
+        timer["ActiveState"] == "inactive" && timer["InvocationID"] == "" && timer["Job"] == "",
+        "epoch 230 retained comparison overlaps its guard timer"
+    );
+    let args = [
+        image.path.to_str().context("epoch 230 comparator path")?,
+        COMMAND,
+        &verifier_drain.sha256,
+    ];
+    validate_booking(&booked, &census, &args)?;
+
+    let owner = n.show_fields(
+        UNIT,
+        &format!("{OWNER_FIELDS},RuntimeMaxUSec,PrivateNetwork,LimitFSIZE"),
+    )?;
+    let iid = text(&owner, "InvocationID")?;
+    let memory = live::finite_owner(&owner, UNIT, iid, MEMORY)?;
+    let pid = text(&owner, "MainPID")?.parse()?;
+    let ticks = process_ticks(pid)?;
+    let process = PathBuf::from(format!("/proc/{pid}"));
+    let limit = text(&owner, "LimitFSIZE")?.parse::<u64>()?;
+    ensure!(
+        registered["schema"] == LAUNCH
+            && registered["publication_authorized"] == false
+            && registered["process_start_ticks"] == ticks
+            && [
+                "Id",
+                "InvocationID",
+                "MainPID",
+                "ControlGroup",
+                "AllowedCPUs",
+                "MemoryMax",
+                "MemorySwapMax"
+            ]
+            .into_iter()
+            .all(|key| owner[key] == registered["owner"][key] && !owner[key].is_null())
+            && owner["AllowedCPUs"] == CPUS
+            && owner["RuntimeMaxUSec"] == "55min"
+            && owner["PrivateNetwork"] == "yes"
+            && limit == 8 << 20
+            && metadata_identity(&fs::metadata(process.join("exe"))?) == identity(&image.path)?
+            && fs::read(process.join("cmdline"))? == (args.join("\0") + "\0").as_bytes()
+            && process_ticks(pid)? == ticks,
+        "epoch 230 retained comparison process identity or resource limits changed"
+    );
+    Ok(AuxiliaryOwner {
+        launch,
+        owner,
+        memory,
+        ticks,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exact_disk_overlap_rejects_failed_producer_or_foreign_poh() {
+        let terminal = Bound::new(TERMINAL, "a".repeat(64));
+        let archive = json!({"path":"archive","sha256":"b".repeat(64)});
+        let manifest = json!({"path":"manifest","sha256":"c".repeat(64)});
+        let plan = Bound::new(PLAN.0, PLAN.1);
+        let iid = "1".repeat(32);
+        let boot = "2".repeat(32);
+        let mut closed = json!({
+            "schema":"foundation-epoch230-hourly-terminal-v1", "epoch":230,
+            "unit":PRODUCER, "invocation_id":INVOCATION, "state":"checkpoint-verified",
+            "guard_drained":true, "producer_drained":true, "publication_authorized":false,
+            "producer":{"Id":PRODUCER,"InvocationID":INVOCATION,"Result":"success","ExecMainStatus":"0"},
+            "first_recorded_slot":99_603_084, "last_slot":99_633_916, "recorded_positions":30_833,
+            "boot_id":boot, "private_output":{
+                "archive":archive, "manifest":manifest, "native_manifest_complete_verified":true,
+            },
+        });
+        let drain = json!({
+            "producer_terminal":terminal, "full_poh_verified":true, "pid1_success_cursor":"cursor",
+            "publication_authorized":false, "launch":{"path":"launch","sha256":"d".repeat(64)},
+        });
+        let launch =
+            json!({"owner":{"Id":VERIFIER,"InvocationID":iid},"publication_authorized":false});
+        let mut completion = json!({
+            "schema":"foundation-epoch230-99633916-retained-private-verification-completion-v1",
+            "epoch":230, "preparation":plan, "launch":drain["launch"], "terminal":terminal,
+            "producer_invocation":INVOCATION,"verifier_invocation":iid,
+            "positions":30_833,"blocks":28_800,"archive":archive,"manifest":manifest,
+            "verified":true,"full_poh_verified":true,"publication_authorized":false,
+        });
+        let booking = json!({
+            "plan":plan,"publication_authorized":false,
+            "closure":{"terminal":terminal,"archive":archive,"manifest":manifest,"boot":boot},
+        });
+        assert!(validate_proof(&terminal, &closed, &drain, &completion, &launch, &booking).is_ok());
+        closed["guard_drained"] = json!(false);
+        assert!(
+            validate_proof(&terminal, &closed, &drain, &completion, &launch, &booking).is_err()
+        );
+        closed["guard_drained"] = json!(true);
+        completion["positions"] = json!(22_820);
+        assert!(
+            validate_proof(&terminal, &closed, &drain, &completion, &launch, &booking).is_err()
+        );
+        completion["positions"] = json!(30_833);
+        completion["verifier_invocation"] = json!("3".repeat(32));
+        assert!(
+            validate_proof(&terminal, &closed, &drain, &completion, &launch, &booking).is_err()
+        );
+    }
+
+    #[test]
+    fn exact_disk_overlap_booking_and_drained_owners() {
+        let argv = ["comparator", COMMAND, "verified"];
+        let mut booking = json!({
+            "schema": ADMISSION, "unit": UNIT, "argv": argv, "cpus":[26,27],
+            "memory_bytes": MEMORY, "disk_bytes": DISK, "runtime_seconds": RUNTIME_SECONDS,
+            "publication_authorized": false,
+            "margins": {"home":0, "hard_ram":0, "live_ram":0}
+        });
+        let mut census = json!({
+            "schema":"foundation-active-capacity-census-v1", "admission_issued": false, "publication_authorized": false,
+            "owners":{}, "capacity":{
+                "fits":true, "inherited_non_guard_disk_bytes": 0, "protected_226_suffix_state":"verified-closed", "disk_margin_bytes": DISK,
+                "host_total_memory_bytes": MEMORY + 100, "required_hard_memory_bytes":100,
+                "available_memory_bytes": MEMORY + 50, "required_remaining_memory_bytes":50
+            }
+        });
+        assert!(validate_booking(&booking, &census, &argv).is_ok());
+        booking["runtime_seconds"] = json!(3600);
+        assert!(validate_booking(&booking, &census, &argv).is_err());
+        booking["runtime_seconds"] = json!(RUNTIME_SECONDS);
+        for unit in [PRODUCER, WATCHER, CONTROLLER, GUARD, VERIFIER, UNIT] {
+            census["owners"][unit] = json!({"systemd": {"Id":unit}});
+            assert!(validate_booking(&booking, &census, &argv).is_err());
+            census["owners"].as_object_mut().unwrap().remove(unit);
+        }
+        census["capacity"]["required_remaining_memory_bytes"] = json!(51);
+        assert!(validate_booking(&booking, &census, &argv).is_err());
+    }
+}
