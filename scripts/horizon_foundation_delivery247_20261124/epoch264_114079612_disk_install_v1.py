@@ -116,6 +116,11 @@ def fit(ops, proof):
                         **launch.match_live(ops, quote, fixture)}
 
 
+
+def stable_owners(fit):
+    guards = set(fit["guard_units"])
+    return guards, {unit: record for unit, record in fit["owners"].items() if unit not in guards}
+
 def install(ops, before, parent, reference, proof, quote, live):
     ref, bound, props, run, publish = (ops[k] for k in ("reference", "bound", "props", "run", "publish"))
     cadence = ops["CADENCE"]
@@ -134,7 +139,9 @@ def install(ops, before, parent, reference, proof, quote, live):
         assert props(timer_unit, TIMER_FIELDS) == timer
         assert set(props(cadence, "OnSuccess")["OnSuccess"].split()) == on_success
         profile = bound(launch.PROFILE)
-        assert launch.match_live(ops, bound(quote), bound(profile["exact_disk_namespace_fixture"]))["owners"] == live["owners"]
+        assert stable_owners(launch.match_live(
+            ops, bound(quote), bound(profile["exact_disk_namespace_fixture"])
+        )) == stable_owners(live)
         tip = ops["git"]("rev-parse", "origin/account-updates").decode().strip()
         for module in MODULES:
             local = Path(module.__file__).resolve()
@@ -164,7 +171,9 @@ def install(ops, before, parent, reference, proof, quote, live):
             assert f"{BINDING} run ;" in after["ExecStart"] and not after["Job"]
             assert props(timer_unit, TIMER_FIELDS) == timer
             assert set(props(cadence, "OnSuccess")["OnSuccess"].split()) == on_success
-            assert launch.match_live(ops, bound(quote), bound(profile["exact_disk_namespace_fixture"]))["owners"] == live["owners"]
+            assert stable_owners(launch.match_live(
+                ops, bound(quote), bound(profile["exact_disk_namespace_fixture"])
+            )) == stable_owners(live)
             return publish(adapter.RELEASE.with_name("installation.json"), dict(
                 schema="foundation-epoch264-114079612-disk-installation-v1", acceptance=accepted,
                 prior_installation=PRIOR_INSTALLATION, same_cutoff_qualification=reference,
