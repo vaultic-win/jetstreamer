@@ -11,7 +11,7 @@ const ROOT: &str = "/var/lib/jetstreamer/horizon266-115063169-keeper-v1";
 const MOUNT: &str = "/run/jetstreamer266keeper";
 const SCRIPT: &str = "/var/lib/jetstreamer/horizon266-115063169-keeper-v1/keeper.py";
 const SCRIPT_SHA: &str = "fe5b5ba8124a7956031faa21fa66f6dbb009812cf7525cff731251621650e7bc";
-const SCOPE_SHA: &str = "590173ca895a874f9fd6bbeab409d206a1b3136b9b48aa5f3b05e6e5d8e01a8c";
+const SCOPE_SHA: &str = "50dcf66e1defe768e6481d814494877ab8a98a5d81516439e6584b4384d0078d";
 
 fn matches_mount(mountinfo: &str) -> bool {
     mountinfo.lines().any(|line| {
