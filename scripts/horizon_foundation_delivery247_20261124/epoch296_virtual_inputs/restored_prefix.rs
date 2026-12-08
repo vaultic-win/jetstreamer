@@ -239,7 +239,7 @@ fn check_fit(
     for (unit, owner) in owners.as_object().into_iter().flatten() {
         let cpus = field(&owner["systemd"], "AllowedCPUs")?;
         let groups = cpus.split_ascii_whitespace();
-        ensure!(
+        ensure(
             groups.clone().next().is_some(),
             "native selector owner has no CPU scope"
         )?;
