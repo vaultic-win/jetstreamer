@@ -1,9 +1,9 @@
-"""Enroll the private ext4 epoch 264 production scope after Foundation status retirement."""
+"""Enroll the private ext4 epoch 264 production scope after the Foundation Token trial."""
 
 from pathlib import Path
 import sys
 
-import foundation_r2_status_retirement_cadence as previous
+import foundation_229_98977565_token_trial_cadence as previous
 from foundation_230_99633916_overlap_cadence import render_cycle as rebind_native_entry
 from epoch264_114079612_disk_launch import PREFLIGHT, PROFILE, RELEASE
 from epoch264_114079612_disk_prepare import BASE, ROOT, STATE, UNIT
@@ -107,6 +107,15 @@ def checked_release():
     ):
         assert built["artifacts"][name] == release[field], field
     assert NATIVE_SOURCE in built["compiled_sources"]
+    assert bound(built["recipe"])["previous_release"] == release["previous_release"]
+    incumbent = bound(bound(parent["build_drain"])["build"])["compiled_sources"]
+    roster_modules = (
+        "checkpoint227/retained98233224", "demotion229", "trace_overlap229",
+        "overlap230_99633916", "overlap266_115114663", "assembly296", "verification296", "publication296",
+    )
+    native = "tools/singleton211-launch/src/native262/foundation_roster/"
+    for path in [*(f"{native}{name}.rs" for name in roster_modules), "jetstreamer-r2/src/fleet/demotion229.rs"]:
+        assert built["compiled_sources"][path] == incumbent[path], path
     return release
 
 
