@@ -156,6 +156,25 @@ def cpu_scope(owners, guard_units, draining_cgroup=None):
             continue
 
 
+def checked_guard_timers(roster):
+    guards = set()
+    for row in roster["periodic_guards"].values():
+        assert props(row["timer"], "ActiveState,InvocationID,Unit") == {
+            "ActiveState": "active", "InvocationID": row["timer_invocation_id"], "Unit": row["unit"],
+        }
+        guards.add(row["unit"])
+    return guards
+
+
+def assert_same_running(owners, roster):
+    guards = checked_guard_timers(roster)
+    # The timer is the durable guard owner. Its periodic service can enter or
+    # leave the running list between two otherwise identical samples.
+    before = {unit: owner for unit, owner in owners.items() if unit not in guards}
+    current = {unit: owner for unit, owner in running().items() if unit not in guards}
+    assert before == current, sorted(before.keys() ^ current.keys())
+
+
 def live_scope(roster, support_bindings=None):
     assert 0 <= time.time() - roster["recorded_unix_seconds"] <= 90
     assert roster["schema"] == "foundation-active-capacity-census-v1"
@@ -164,12 +183,7 @@ def live_scope(roster, support_bindings=None):
     native = roster["owners"]
     for unit, row in native.items():
         assert owners[unit] == {key: row["systemd"][key] for key in owners[unit]}, unit
-    guards = set()
-    for row in roster["periodic_guards"].values():
-        assert props(row["timer"], "ActiveState,InvocationID,Unit") == {
-            "ActiveState": "active", "InvocationID": row["timer_invocation_id"], "Unit": row["unit"],
-        }
-        guards.add(row["unit"])
+    guards = checked_guard_timers(roster)
     supplemental = {}
     supplemental_disk = 0
     supplemental_ram = 0
@@ -208,7 +222,8 @@ def fit(roster, service, exact_release, prep):
             - cap["required_remaining_memory_bytes"] - supplemental_ram - RAM,
     }
     assert min(margins.values()) >= 0, margins
-    assert owners == running() and reference(exact_release["path"]) == exact_release
+    assert_same_running(owners, roster)
+    assert reference(exact_release["path"]) == exact_release
     return floor, margins, owners, supplemental, holder_remaining(prep)
 
 

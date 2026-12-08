@@ -10,7 +10,7 @@ import time
 
 from launch_v4_assembly import (
     BASE, CADENCE, CONTROL, CPUS, DRAIN, EVIDENCE, HOLDER, HOLDER_LAUNCH, OUTPUT_LIMIT, OWNER, RAM,
-    STATE as PRIOR_STATE, UNIT as PRIOR_UNIT, live_scope, props, cpu_scope, running, run,
+    STATE as PRIOR_STATE, UNIT as PRIOR_UNIT, assert_same_running, live_scope, props, cpu_scope, run,
 )
 from prepare_v4_on_drain import bound, publish, reference
 
@@ -169,7 +169,7 @@ def fit(roster, preview=False):
             - cap["required_remaining_memory_bytes"] - extra_ram - RAM,
     }
     assert min(margins.values()) >= 0, margins
-    assert owners == running()
+    assert_same_running(owners, roster)
     return floor, margins, owners, supplemental
 
 
@@ -184,7 +184,7 @@ def preview_fit(registry):
         _, margins, owners, _ = fit(roster, preview=True)
         extension = reference(HOLDER_EXTENSION)
         remaining = holder_remaining(prep, extension)
-        assert owners == running()
+        assert_same_running(owners, roster)
         return {
             "schema": "foundation-epoch296-v4-private-assembly-retry-preview-v1",
             "census": census, "prior_owner": owners[PRIOR_UNIT], "margins": margins,
@@ -221,7 +221,7 @@ def start(registry):
         assert prior_attempt() == bound(previous)
         extension = reference(HOLDER_EXTENSION)
         remaining = holder_remaining(prep, extension)
-        assert owners == running()
+        assert_same_running(owners, roster)
         receipt = publish(STATE / "admission.json", {
             "schema": "foundation-epoch296-v4-private-assembly-admission-v2", "unit": UNIT,
             "preparation": preparation, "native_registry": registry, "active_roster_release": entry["release"],

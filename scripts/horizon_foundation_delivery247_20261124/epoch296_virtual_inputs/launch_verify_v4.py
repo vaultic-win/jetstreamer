@@ -12,7 +12,7 @@ import time
 
 from launch_v4_assembly import (
     CADENCE, CONTROL, CPUS, OWNER, UNIT as ASSEMBLER, cpu_scope, current_release,
-    live_scope, props, run, running,
+    assert_same_running, live_scope, props, run,
 )
 from prepare_v4_on_drain import BASE, STATE as ASSEMBLY, bound, publish, reference
 from verify_v4 import (
@@ -153,7 +153,7 @@ def launch(support_bindings=None):
         for name in ("admission.json", "launch.json", "full.log", "plugin.log", "plugin-report.json", "completion.json"):
             assert not (STATE / name).exists(), name
         owners, support, margins = geometry(roster, plan["archive"], support_bindings)
-        assert owners == running()
+        assert_same_running(owners, roster)
         image = reference(Path(__file__).resolve().with_name("verify_v4.py"))
         admission = publish(STATE / "admission.json", {
             "schema": "foundation-epoch296-v4-private-verification-admission-v1", "unit": UNIT,
