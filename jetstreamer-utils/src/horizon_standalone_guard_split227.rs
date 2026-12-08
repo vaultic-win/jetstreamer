@@ -312,6 +312,14 @@ impl Scope {
                 "/var/lib/jetstreamer/horizon264-114072666-retained-split-fixture-v1/guard-receipts",
                 "/var/lib/jetstreamer/horizon264-114072666-retained-split-fixture-v1/guard-receipts",
             )),
+            super::EPOCH264_114079612_RETAINED_SPLIT_UNIT => Some((
+                "/var/lib/jetstreamer/horizon264-114079612-retained-split-v1/guard-receipts",
+                "/var/lib/jetstreamer/horizon264-114079612-retained-split-v1/guard-receipts",
+            )),
+            super::EPOCH264_114079612_RETAINED_SPLIT_FIXTURE_UNIT => Some((
+                "/var/lib/jetstreamer/horizon264-114079612-retained-split-fixture-v1/guard-receipts",
+                "/var/lib/jetstreamer/horizon264-114079612-retained-split-fixture-v1/guard-receipts",
+            )),
             super::EPOCH230_99625903_RETAINED_UNIT => Some((
                 EPOCH230_99625903_RETAINED_RECEIPTS,
                 EPOCH230_99625903_RETAINED_RECEIPTS,
@@ -1456,6 +1464,8 @@ mod tests {
         for (unit, root) in [
             (super::super::EPOCH264_RETAINED_SPLIT_UNIT, "qualification-264-114072666-retained-split-v1"),
             (super::super::EPOCH264_RETAINED_SPLIT_FIXTURE_UNIT, "qualification-264-114072666-retained-split-fixture-v1"),
+            (super::super::EPOCH264_114079612_RETAINED_SPLIT_UNIT, "qualification-264-114079612-retained-split-v1"),
+            (super::super::EPOCH264_114079612_RETAINED_SPLIT_FIXTURE_UNIT, "qualification-264-114079612-retained-split-fixture-v1"),
         ] {
             check_natural_split_budget(
                 unit,

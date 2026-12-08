@@ -117,11 +117,15 @@ def run(plan_path, plan_sha):
         "horizon-qualify-296-direct-128311552-split-v1.service": 128311552,
         "horizon-qualify-296-direct-128311552-split-fixture-v1.service": 128311552,
     }
-    if unit in (
-        "horizon-qualify-264-114072666-retained-split-v1.service",
-        "horizon-qualify-264-114072666-retained-split-fixture-v1.service",
-    ):
-        assert plan["schema"] == "foundation-epoch264-114072666-retained-split-startup-v1"
+    retained_264_checkpoints = {
+        "horizon-qualify-264-114072666-retained-split-v1.service": 114072666,
+        "horizon-qualify-264-114072666-retained-split-fixture-v1.service": 114072666,
+        "horizon-qualify-264-114079612-retained-split-v1.service": 114079612,
+        "horizon-qualify-264-114079612-retained-split-fixture-v1.service": 114079612,
+    }
+    if unit in retained_264_checkpoints:
+        checkpoint = retained_264_checkpoints[unit]
+        assert plan["schema"] == f"foundation-epoch264-{checkpoint}-retained-split-startup-v1"
         home_bytes = 8 << 30
         leaf = unit.removeprefix("horizon-qualify-").removesuffix(".service")
         run_root = private / f"qualification-{leaf}"
