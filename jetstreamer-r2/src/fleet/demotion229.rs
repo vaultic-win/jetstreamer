@@ -26,6 +26,7 @@ const RETAINED98978468_SCHEMA: &str = "foundation-epoch229-hourly-demotion-roste
 const REPAIR98971814_SCHEMA: &str = "foundation-epoch229-hourly-demotion-roster-v22";
 const REPAIR98972164_SCHEMA: &str = "foundation-epoch229-hourly-demotion-roster-v23";
 const REPAIR98975264_SCHEMA: &str = "foundation-epoch229-hourly-demotion-roster-v24";
+const TRACE98977566_SCHEMA: &str = "foundation-epoch229-hourly-demotion-roster-v25";
 const HOME_SCRATCH_TREE: u64 = 216 << 30;
 const HOME_SCRATCH_EVIDENCE: u64 = 256 << 20;
 const SCOPES: &[Scope] = &[
@@ -367,6 +368,25 @@ const SCOPES: &[Scope] = &[
         roster_schema: REPAIR98975264_SCHEMA,
         last_slot: 98_978_468,
     },
+    Scope {
+        unit: "horizon-qualify-229-hourly-98978468-bank98977566-trace-v1.service",
+        state: "/var/lib/jetstreamer/horizon229-98977566-trace-runtime-v1",
+        root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-98978468-bank98977566-trace-v1",
+        node_sha: match option_env!("JETSTREAMER_EPOCH229_TRACE98977566_NODE_SHA256") {
+            Some(sha) => sha,
+            None => "",
+        },
+        worker_sha: match option_env!("JETSTREAMER_EPOCH229_TRACE98977566_WORKER_SHA256") {
+            Some(sha) => sha,
+            None => "",
+        },
+        source_sha: match option_env!("JETSTREAMER_EPOCH229_TRACE98977566_SCOPE_SHA256") {
+            Some(sha) => sha,
+            None => "",
+        },
+        roster_schema: TRACE98977566_SCHEMA,
+        last_slot: 98_978_468,
+    },
 ];
 const KIND: &str = "epoch229-private-hourly-transaction-demotion";
 const PRIOR_WORKER_SHA: &str = "3132a364e2c83c7afec341a9a162d36a18d4668837d4d7156db0d79198fbd691";
@@ -431,7 +451,13 @@ pub(super) fn validate(claim: &DiagnosticClaim, receipt: &Value) -> Result<()> {
         | HOME_SCRATCH_SCHEMA | BANK98949359_SCHEMA | RETAINED98962939_SCHEMA
         | BANK98956025_SCHEMA | BANK98957070_SCHEMA | RETAINED98970796_SCHEMA | BANK98965860_SCHEMA
         | BANK98966282_SCHEMA | RETAINED98978468_SCHEMA | REPAIR98971814_SCHEMA | REPAIR98972164_SCHEMA | REPAIR98975264_SCHEMA);
-    let frozen_trace = bank_capture || scope.roster_schema == "foundation-epoch229-hourly-demotion-roster-v4";
+    let stderr_trace = scope.roster_schema == TRACE98977566_SCHEMA;
+    let frozen_trace = bank_capture || stderr_trace || scope.roster_schema == "foundation-epoch229-hourly-demotion-roster-v4";
+    let (source_argv, source_env, native_acceptance) = if stderr_trace {
+        (&source["runner_plan_candidate"]["argv"], &source["environment"], &source["parent_acceptance"])
+    } else {
+        (&source["exact_cli"], &source["worker_environment"], &source["native_acceptance"])
+    };
     if matches!(scope.roster_schema, SCRATCH96_SCHEMA | BOUNDARY_SCHEMA) {
         let quote = &roster["epoch229_hourly_demotion_quote"];
         let split = &guard["epoch227_split_storage"];
@@ -453,7 +479,41 @@ pub(super) fn validate(claim: &DiagnosticClaim, receipt: &Value) -> Result<()> {
             "epoch 229 scratch96 build pins, admission or guard geometry changed"
         );
     }
-    let root_bytes = if matches!(scope.roster_schema, HOME_SCRATCH_SCHEMA | BANK98949359_SCHEMA
+    let worker_floor = if stderr_trace {
+        &roster["epoch229_hourly_demotion_quote"]["minimum_free_bytes"]
+    } else {
+        &roster["capacity"]["guard_floor_bytes"]
+    };
+    let root_bytes = if stderr_trace {
+        let quote = &roster["epoch229_hourly_demotion_quote"];
+        let fixture = evidence(&source, "inert_guard_acceptance")?;
+        ensure!(
+            source["schema"] == "foundation-epoch229-98977566-disk-trace-runtime-preparation-v1"
+                && source["replay_started"] == false
+                && source_env.get("JETSTREAMER_EPOCH229_BANK_TRACE_DIR").is_none()
+                && profile["capture_directory"].is_null() && quote["capture_directory"].is_null()
+                && quote["home_tree_bytes"] == 136u64 << 30
+                && quote["guard_sampling_allowance_bytes"] == 10u64 << 30
+                && quote["external_evidence_bytes"] == HOME_SCRATCH_EVIDENCE
+                && quote["tmpfs_bytes_inside_producer_cgroup"] == 0
+                && quote["producer_memory_bytes"] == 128u64 << 30
+                && quote["guard_memory_bytes"] == 1u64 << 30
+                && quote["launcher_memory_bytes"] == (2u64 << 30) + (512u64 << 20)
+                && quote["maximum_swap_bytes"] == 0
+                && quote["producer_cpus"] == serde_json::json!([0, 1, 2, 3, 4, 5, 24, 25])
+                && quote["guard_cpu"] == 11
+                && roster["capacity"]["candidate_disk_bytes"] == (146u64 << 30) + HOME_SCRATCH_EVIDENCE
+                && roster["capacity"]["candidate_total_memory_bytes"] == (131u64 << 30) + (512u64 << 20)
+                && fixture["schema"] == "foundation-epoch229-98977566-disk-startup-fixture-acceptance-v1"
+                && fixture["private_trace_started"] == false
+                && fixture["pid1_success_cursor"].as_str().is_some_and(|value| !value.is_empty())
+                && plan["readonly_inputs"] == source["runner_plan_candidate"]["readonly_inputs"]
+                && guard["epoch227_split_storage"].is_null()
+                && sample["maximum_root_physical_bytes"] == 136u64 << 30,
+            "epoch 229 stderr trace fixture, admission, or runtime scope changed"
+        );
+        136u64 << 30
+    } else if matches!(scope.roster_schema, HOME_SCRATCH_SCHEMA | BANK98949359_SCHEMA
         | RETAINED98962939_SCHEMA | BANK98956025_SCHEMA | BANK98957070_SCHEMA | RETAINED98970796_SCHEMA
         | BANK98965860_SCHEMA | BANK98966282_SCHEMA | RETAINED98978468_SCHEMA | REPAIR98971814_SCHEMA | REPAIR98972164_SCHEMA | REPAIR98975264_SCHEMA) {
         let quote = &roster["epoch229_hourly_demotion_quote"];
@@ -499,14 +559,14 @@ pub(super) fn validate(claim: &DiagnosticClaim, receipt: &Value) -> Result<()> {
             && (!frozen_trace
                 || profile["frozen_bank_trace"] == true
                     && roster["epoch229_hourly_demotion_quote"]["frozen_bank_trace"] == true
-                    && source["worker_environment"]["JETSTREAMER_EPOCH229_FROZEN_BANK_TRACE"] == "1")
+                    && source_env["JETSTREAMER_EPOCH229_FROZEN_BANK_TRACE"] == "1")
             && (!bank_capture
                 || profile["capture_directory"] == format!("{}/receipts/bank-trace", scope.root)
                     && roster["epoch229_hourly_demotion_quote"]["capture_directory"] == profile["capture_directory"]
-                    && source["worker_environment"]["JETSTREAMER_EPOCH229_BANK_TRACE_DIR"] == profile["capture_directory"])
-            && profile["native_acceptance"] == source["native_acceptance"]
+                    && source_env["JETSTREAMER_EPOCH229_BANK_TRACE_DIR"] == profile["capture_directory"])
+            && &profile["native_acceptance"] == native_acceptance
             && profile["publication_authorized"] == false
-            && profile["argv"] == source["exact_cli"]
+            && &profile["argv"] == source_argv
             && plan["argv"] == profile["argv"]
             && plan["node_sha256"] == scope.node_sha
             && plan["unit"] == scope.unit
@@ -520,7 +580,7 @@ pub(super) fn validate(claim: &DiagnosticClaim, receipt: &Value) -> Result<()> {
             && guard["unit"] == scope.unit
             && guard["worker_root"] == scope.root
             && guard["invocation_id"] == claim.invocation_id
-            && guard["minimum_free_bytes"] == roster["capacity"]["guard_floor_bytes"]
+            && &guard["minimum_free_bytes"] == worker_floor
             && guard["maximum_root_physical_bytes"] == root_bytes
             && sample["producer_invocation_id"] == claim.invocation_id
             && sample["producer"]["pid"] == receipt["main_pid"]

@@ -3720,7 +3720,10 @@ fn measure(
         227 if let Some(route) = checkpoint_227_candidate => route.cpu_group().0,
         227 if matches!(&quote, Some(Quote::Verify227(..))) => verify_227_cpus,
         227 => split227::CPUS,
-        229 => demotion229::CPUS,
+        229 => match &quote {
+            Some(Quote::Demotion229(route, _)) => route.cpu_group().0,
+            _ => demotion229::CPUS,
+        },
         230 => match &quote {
             Some(Quote::AdjacentIntake230(_) | Quote::SuccessorIntake230(_)) => "48",
             Some(Quote::FollowingIntake230(_) | Quote::FollowingPoh230(_) | Quote::ClosedPoh230(_)) => FOLLOWING_230_CPU,
@@ -3783,6 +3786,7 @@ fn measure(
         else if verify_231_overlap { units::parse_cpu_list(verify_231_cpus)?.len() }
         else if matches!(&quote, Some(Quote::Verify227(..))) { 2 }
         else if holding_227_candidate.is_some() { 2 }
+        else if matches!(&quote, Some(Quote::Demotion229(route, _)) if route.is_stderr_trace()) { 10 }
         else if matches!(epoch, 227 | 229) { 9 }
         else if tail_build_271 || tail_custody_271 || matches!(&quote, Some(Quote::Holding226(..) | Quote::Holding260(..) | Quote::Holding266(_) | Quote::Holding271Tail(_) | Quote::Holding288(_) | Quote::Accounts288(_) | Quote::Stream288(_))) { 2 } else { 8 };
     let cpus = units::affinity_width(&json!({"cpu_affinity":selected}), cpu_width)?;
@@ -3796,7 +3800,10 @@ fn measure(
     )?;
     let verify_231_exclusive = units::parse_cpu_list(verify_231_siblings)?;
     let split_227_exclusive = units::parse_cpu_list(split227::EXCLUSIVE)?;
-    let demotion_229_exclusive = units::parse_cpu_list(demotion229::EXCLUSIVE)?;
+    let demotion_229_exclusive = match &quote {
+        Some(Quote::Demotion229(route, _)) => units::parse_cpu_list(route.cpu_group().1)?,
+        _ => units::parse_cpu_list(demotion229::EXCLUSIVE)?,
+    };
     let delivery_226_exclusive = units::parse_cpu_list(delivery226::EXCLUSIVE)?;
     let delivery_260_exclusive = units::parse_cpu_list(delivery260::EXCLUSIVE)?;
     let delivery_262_exclusive = units::parse_cpu_list(delivery262::EXCLUSIVE)?;
@@ -3841,8 +3848,8 @@ fn measure(
             (units::parse_cpu_list("32-39,96-103")?, 96)
         };
     let exclusive = match &quote {
-        Some(Quote::Demotion229(..)) => {
-            replay296::verify_cpu_group(demotion229::CPUS, &demotion_229_exclusive)?;
+        Some(Quote::Demotion229(route, _)) => {
+            replay296::verify_cpu_group(route.cpu_group().0, &demotion_229_exclusive)?;
             &demotion_229_exclusive
         }
         Some(Quote::Checkpoint227(route, _)) => {
@@ -4249,9 +4256,11 @@ fn measure(
         FIRST_7871_230.unit, SUCCESSOR_REPLAY_230.unit, V1627_230.unit, ADJACENT_230.unit,
         NEXT_V1627_230.unit, RETRY_NEXT_V1627_230.unit,
     ];
-    if demotion229_controllers.iter().any(|(_, live, candidate, controller)| !live && !candidate && controller.is_some()) {
-        let group = units::parse_cpu_list("11,75")?;
-        replay296::verify_cpu_group("11", &group)?;
+    for (route, _, _, _) in demotion229_controllers.iter()
+        .filter(|(_, live, candidate, controller)| !live && !candidate && controller.is_some()) {
+        let (cpus, siblings) = route.controller_cpu();
+        let group = units::parse_cpu_list(siblings)?;
+        replay296::verify_cpu_group(cpus, &group)?;
         ensure!(exclusive.is_disjoint(&group), "epoch {epoch} overlaps the epoch 229 supervisor");
     }
     if checkpoint_227_controllers.iter().any(|(_, live, candidate, controller)| !live && !candidate && controller.is_some()) {
@@ -4273,9 +4282,11 @@ fn measure(
             replay296::verify_cpu_group(split227::CPUS, &cores)?;
             ensure!(exclusive.is_disjoint(&cores), "epoch {epoch} overlaps epoch 227 physical cores");
         }
-        if demotion229::by_unit(replay.unit).is_some() {
-            replay296::verify_cpu_group(demotion229::CPUS, &demotion_229_exclusive)?;
-            ensure!(exclusive.is_disjoint(&demotion_229_exclusive),
+        if let Some(route) = demotion229::by_unit(replay.unit) {
+            let (cpus, siblings) = route.cpu_group();
+            let siblings = units::parse_cpu_list(siblings)?;
+            replay296::verify_cpu_group(cpus, &siblings)?;
+            ensure!(exclusive.is_disjoint(&siblings),
                 "epoch {epoch} overlaps epoch 229 physical cores");
         }
         if let Some(scope) = focused::first_hourly(replay.unit) {
@@ -4986,10 +4997,13 @@ fn measure(
         }),
     )?;
     let periodic_reserve = capacity::add(periodic_reserve,
-        if live_replays.contains_key(&229)
-            || demotion229_controllers.iter().any(|(_, _, candidate, controller)| !candidate && controller.is_some()) {
-            demotion229::LAUNCHER
-        } else { 0 })?;
+        if let Some(route) = live_replays.get(&229).and_then(|replay| demotion229::by_unit(replay.unit)) {
+            route.controller_memory()
+        } else {
+            demotion229_controllers.iter()
+                .filter(|(_, _, candidate, controller)| !candidate && controller.is_some())
+                .map(|(route, _, _, _)| route.controller_memory()).sum()
+        })?;
     let periodic_reserve = capacity::add(periodic_reserve,
         if checkpoint_227_controllers.iter().any(|(_, live, candidate, controller)| !candidate && (*live || controller.is_some())) {
             checkpoint227::CONTROLLER_MEMORY
@@ -5339,7 +5353,8 @@ fn measure(
         }
     }
     if let Some(Quote::Demotion229(route, prepared)) = &quote {
-        evidence["epoch229_hourly_demotion_quote"] = demotion229::quote(route, prepared, disk_floor)?;
+        let worker_floor = route.candidate_guard_floor(protected, disk_floor)?;
+        evidence["epoch229_hourly_demotion_quote"] = demotion229::quote(route, prepared, worker_floor)?;
     }
     if matches!(&quote, Some(Quote::Focused(scope, _)) if scope.unit == CHECKPOINT_264_114079612_OOM_RETRY.unit) {
         // Bind the retry guard to the maximum live floor or remaining write
@@ -6314,7 +6329,7 @@ pub fn run() -> Result<()> {
                         | demotion229::BANK98957070_FLAG
                         | demotion229::RETAINED98970796_FLAG
                         | demotion229::BANK98965860_FLAG
-                        | demotion229::BANK98966282_FLAG | demotion229::RETAINED98978468_FLAG | demotion229::REPAIR98971814_FLAG | demotion229::REPAIR98972164_FLAG | demotion229::REPAIR98975264_FLAG
+                        | demotion229::BANK98966282_FLAG | demotion229::RETAINED98978468_FLAG | demotion229::REPAIR98971814_FLAG | demotion229::REPAIR98972164_FLAG | demotion229::REPAIR98975264_FLAG | demotion229::TRACE98977566_FLAG
                         | "--full-replay-quote"
                         | "--full256-quote"
                         | "--full258-quote"
@@ -6615,7 +6630,7 @@ pub fn run() -> Result<()> {
             | demotion229::RETAINED98962939_FLAG | demotion229::BANK98956025_FLAG
             | demotion229::BANK98957070_FLAG | demotion229::RETAINED98970796_FLAG
             | demotion229::BANK98965860_FLAG
-            | demotion229::BANK98966282_FLAG | demotion229::RETAINED98978468_FLAG | demotion229::REPAIR98971814_FLAG | demotion229::REPAIR98972164_FLAG | demotion229::REPAIR98975264_FLAG)) => {
+            | demotion229::BANK98966282_FLAG | demotion229::RETAINED98978468_FLAG | demotion229::REPAIR98971814_FLAG | demotion229::REPAIR98972164_FLAG | demotion229::REPAIR98975264_FLAG | demotion229::TRACE98977566_FLAG)) => {
             let route = match flag.to_str() {
                 Some("--demotion229-replay-quote") => &demotion229::PRIOR,
                 Some("--demotion229-window-98947808-quote") => &demotion229::WINDOW_98947808,
@@ -6638,6 +6653,7 @@ pub fn run() -> Result<()> {
                 Some(demotion229::REPAIR98971814_FLAG) => &demotion229::REPAIR98971814,
                 Some(demotion229::REPAIR98972164_FLAG) => &demotion229::REPAIR98972164,
                 Some(demotion229::REPAIR98975264_FLAG) => &demotion229::REPAIR98975264,
+                Some(demotion229::TRACE98977566_FLAG) => &demotion229::TRACE98977566,
                 _ => &demotion229::REPLACEMENT_98947808,
             };
             demotion229::inputs(route)

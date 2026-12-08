@@ -21,11 +21,49 @@ pub(super) struct Scope {
 
 impl Scope {
     pub(super) fn memory(&self) -> u64 {
-        self.producer + GUARD_MEMORY + LAUNCHER
+        self.producer + GUARD_MEMORY + self.controller_memory()
     }
 
     pub(super) fn disk(&self) -> u64 {
-        self.home + self.evidence
+        self.home + self.evidence + self.guard_sampling_allowance()
+    }
+
+    pub(super) fn is_stderr_trace(&self) -> bool {
+        self.unit == TRACE98977566.unit
+    }
+
+    pub(super) fn cpu_group(&self) -> (&'static str, &'static str) {
+        if self.is_stderr_trace() {
+            ("0-5,9,11,24-25", "0-5,9,11,24-25,64-69,73,75,88-89")
+        } else {
+            (CPUS, EXCLUSIVE)
+        }
+    }
+
+    fn producer_cpus(&self) -> &'static str {
+        if self.is_stderr_trace() { "0-5,24-25" } else { PRODUCER_CPUS }
+    }
+
+    pub(super) fn controller_cpu(&self) -> (&'static str, &'static str) {
+        if self.is_stderr_trace() { ("9", "9,73") } else { ("11", "11,75") }
+    }
+
+    pub(super) fn controller_memory(&self) -> u64 {
+        if self.is_stderr_trace() { (2 << 30) + LAUNCHER } else { LAUNCHER }
+    }
+
+    fn guard_sampling_allowance(&self) -> u64 {
+        if self.is_stderr_trace() { 10 << 30 } else { 0 }
+    }
+
+    pub(super) fn candidate_guard_floor(&self, protected: u64, incumbent_floor: u64) -> Result<u64> {
+        if self.is_stderr_trace() {
+            protected.checked_sub(incumbent_floor)
+                .and_then(|future_writes| future_writes.checked_add(self.evidence))
+                .context("epoch 229 trace guard floor overflow")
+        } else {
+            Ok(incumbent_floor)
+        }
     }
 }
 
@@ -473,15 +511,34 @@ pub(super) const REPAIR98975264: Scope = Scope {
     ..RETAINED98978468
 };
 
+pub(super) const TRACE98977566_FLAG: &str = "--demotion229-window-98978468-bank98977566-trace-quote";
+pub(super) const TRACE98977566: Scope = Scope {
+    schema: "foundation-epoch229-hourly-demotion-roster-v25",
+    unit: "horizon-qualify-229-hourly-98978468-bank98977566-trace-v1.service",
+    state: "/var/lib/jetstreamer/horizon229-98977566-trace-runtime-v1",
+    guard: "horizon-229-hourly-98978468-bank98977566-trace-protective-v1",
+    guard_service: "horizon-229-hourly-98978468-bank98977566-trace-protective-v1.service",
+    run_root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-98978468-bank98977566-trace-v1",
+    source: (
+        "/var/lib/jetstreamer/horizon229-98977566-trace-compiler-v1/disk-trace-runtime-preparation-v2.json",
+        match option_env!("JETSTREAMER_EPOCH229_TRACE98977566_SCOPE_SHA256") {
+            Some(sha) => sha,
+            None => "",
+        },
+    ),
+    controller: Some("qa-229-hourly-98977566-disk-trace-controller-v1.service"),
+    ..REPAIR98975264
+};
+
 pub(super) const SUPERVISED_DISK_ROUTES: &[Scope] = &[
     SCRATCH96, HOME_SCRATCH, BANK98949359, RETAINED98962939, BANK98956025, BANK98957070,
-    RETAINED98970796, BANK98965860, BANK98966282, RETAINED98978468, REPAIR98971814, REPAIR98972164, REPAIR98975264,
+    RETAINED98970796, BANK98965860, BANK98966282, RETAINED98978468, REPAIR98971814, REPAIR98972164, REPAIR98975264, TRACE98977566,
 ];
 
 pub(super) fn is_disk_backed(route: &Scope) -> bool {
     [HOME_SCRATCH.unit, BANK98949359.unit, RETAINED98962939.unit, BANK98956025.unit, BANK98957070.unit,
         RETAINED98970796.unit, BANK98965860.unit, BANK98966282.unit, RETAINED98978468.unit,
-        REPAIR98971814.unit, REPAIR98972164.unit, REPAIR98975264.unit]
+        REPAIR98971814.unit, REPAIR98972164.unit, REPAIR98975264.unit, TRACE98977566.unit]
         .contains(&route.unit)
 }
 
@@ -508,6 +565,7 @@ pub(super) const SCOPES: &[Scope] = &[
     REPAIR98971814,
     REPAIR98972164,
     REPAIR98975264,
+    TRACE98977566,
 ];
 
 pub(super) fn by_unit(unit: &str) -> Option<&'static Scope> {
@@ -528,6 +586,9 @@ const OLD_GUARD_FIXTURE: (&str, &str) = (
 );
 
 fn has_bank_capture(route: &Scope) -> bool {
+    if route.is_stderr_trace() {
+        return false;
+    }
     route.unit == CAPTURE_98940329.unit
         || route.unit == CORRECTED_98940329.unit
         || route.unit == CAPPED_98940329.unit
@@ -539,6 +600,9 @@ fn has_bank_capture(route: &Scope) -> bool {
 
 pub(super) fn inputs(route: &Scope) -> Result<Value> {
     let source = Bound::new(route.source.0, route.source.1);
+    if route.is_stderr_trace() {
+        return stderr_trace_inputs(route, source);
+    }
     if is_disk_backed(route) {
         return home_scratch_inputs(route, source);
     }
@@ -1148,6 +1212,88 @@ fn home_scratch_inputs(route: &Scope, source: Bound) -> Result<Value> {
     }))
 }
 
+fn stderr_trace_inputs(route: &Scope, source: Bound) -> Result<Value> {
+    let scope = source.sealed()?;
+    let node = binding(&scope["node"])?;
+    let worker = binding(&scope["worker"])?;
+    let runner = binding(&scope["runner"])?;
+    let plan = &scope["runner_plan_candidate"];
+    let guard = binding(&plan["guard"])?;
+    for item in [&node, &worker, &runner, &guard] {
+        item.artifact()?;
+    }
+    let parent_receipt = binding(&scope["parent_acceptance"])?;
+    let parent = parent_receipt.sealed()?;
+    let worker_receipt = binding(&scope["worker_acceptance"])?;
+    let historical = worker_receipt.sealed()?;
+    let parent_drain = binding(&scope["parent_drain"])?.sealed()?;
+    let worker_drain = binding(&scope["worker_drain"])?.sealed()?;
+    let capability = binding(&scope["exact_parent_capability"])?.sealed()?;
+    let verified_inputs = binding(&scope["bootstrap_input_rehash"])?.sealed()?;
+    let fixture_ref = binding(&scope["inert_guard_acceptance"])?;
+    let fixture = fixture_ref.sealed()?;
+    let previous = binding(&scope["previous_failed_invocation"])?;
+    let failure = previous.sealed()?;
+    let resources = &scope["resources"];
+    ensure!(
+        scope["schema"] == "foundation-epoch229-98977566-disk-trace-runtime-preparation-v1"
+            && scope["epoch"] == 229 && scope["bootstrap_slot"] == 98_939_266u64
+            && scope["slots"] == json!([98_939_267u64, route.last_slot])
+            && scope["fresh_admission_issued"] == false && scope["replay_started"] == false
+            && scope["publication_authorized"] == false
+            && plan["unit"] == route.unit && plan["run_root"] == route.run_root
+            && plan["node_sha256"] == node.sha256
+            && plan["argv"][0] == scope["node_projection"]["target"]
+            && verified_inputs["schema"] == "foundation-epoch229-98977566-immutable-input-rehash-v1"
+            && verified_inputs["full_rehash_bytes"] == 20_490_808_950u64
+            && plan["readonly_inputs"].as_array().is_some_and(|inputs| {
+                inputs.len() == 6
+                    && inputs.iter().any(|input| input["source"] == json!(worker.path) && input["sha256"] == worker.sha256)
+                    && verified_inputs["inputs"].as_array().is_some_and(|verified| {
+                        verified.len() == 5 && verified.iter().all(|member| inputs.iter().any(|input| {
+                            input["source"] == member["path"] && input["sha256"] == member["sha256"]
+                                && input["stamp"] == member["stamp"]
+                        }))
+                    })
+            })
+            && scope["node_projection"]["source"] == json!(node.path)
+            && scope["node_projection"]["sha256"] == node.sha256
+            && plan["maximum_root_physical_bytes"] == route.home
+            && guard.path == Path::new(route.guard_binary)
+            && resources["producer_cpus"] == json!(units::parse_cpu_list(route.producer_cpus())?)
+            && resources["producer_hard_ram_bytes"] == route.producer
+            && resources["whole_tree_guard_bytes"] == route.home
+            && resources["guard_measurement_headroom_home_bytes"] == route.guard_sampling_allowance()
+            && resources["total_quote_home_bytes"] == route.disk()
+            && resources["total_quote_ram_bytes"] == route.memory()
+            && resources["guard_cpu"] == 11 && resources["terminal_cpu"] == 9
+            && resources["swap_max_bytes"] == 0 && resources["scratch_filesystem"] == "ext4"
+            && scope["environment"]["JETSTREAMER_EPOCH229_FROZEN_BANK_TRACE"] == "1"
+            && scope["environment"].get("JETSTREAMER_EPOCH229_BANK_TRACE_DIR").is_none()
+            && fixture["schema"] == "foundation-epoch229-98977566-disk-startup-fixture-acceptance-v1"
+            && fixture["runner"]["sha256"] == runner.sha256 && fixture["private_trace_started"] == false
+            && fixture["pid1_success_cursor"].as_str().is_some_and(|value| !value.is_empty())
+            && previous.path == Path::new(REPAIR98975264.state).join("terminal.json")
+            && previous.sha256 == "ca3b08bbcb580f04bdffadd6cbf62c41e4e2a80b6e774e063528867199c02869"
+            && failure["invocation_id"] == "01ee9ee288e64dde828d210a5eec12ea"
+            && failure["exit_status"] == 1 && failure["guard_drained"] == true
+            && failure["terminal_checkpoint_verified"] == false && failure["publication_authorized"] == false
+            && parent["parent_sha256"] == node.sha256 && parent["worker_sha256"] == worker.sha256
+            && parent["native_tests"].as_array().is_some_and(|tests| tests.len() == 3)
+            && historical["native_tests_passed"] == 5 && historical["worker_sha256"] == worker.sha256
+            && parent_drain["compiler_drained"] == true && worker_drain["compiler_drained"] == true
+            && parent_drain["invocation_id"] == parent["invocation_id"]
+            && worker_drain["invocation_id"] == historical["invocation_id"]
+            && capability["worker_sha256"] == worker.sha256 && capability["terminal_slot"] == route.last_slot
+            && capability["run_root"] == route.run_root && capability["worker_spawned"] == false,
+        "epoch 229 disk trace artifact, fixture, failed invocation or resource scope changed"
+    );
+    Ok(json!({
+        "scope":source,"native_acceptance":parent_receipt,"guard_fixture":fixture_ref,
+        "node":node,"worker":worker,"guard":guard,"issuer":runner,
+    }))
+}
+
 pub(super) fn quote(route: &Scope, prepared: &Value, floor: u64) -> Result<Value> {
     ensure!(
         &inputs(route)? == prepared,
@@ -1155,15 +1301,18 @@ pub(super) fn quote(route: &Scope, prepared: &Value, floor: u64) -> Result<Value
     );
     let mut price = json!({
         "inputs":prepared,"unit":route.unit,"run_root":route.run_root,"first_slot":98_939_267_u64,"last_slot":route.last_slot,
-        "producer_cpus":units::parse_cpu_list(PRODUCER_CPUS)?,"guard_cpu":11,
-        "exclusive_online_cpus":units::parse_cpu_list(EXCLUSIVE)?,
-        "producer_memory_bytes":route.producer,"guard_memory_bytes":GUARD_MEMORY,"launcher_memory_bytes":LAUNCHER,
+        "producer_cpus":units::parse_cpu_list(route.producer_cpus())?,"guard_cpu":11,
+        "exclusive_online_cpus":units::parse_cpu_list(route.cpu_group().1)?,
+        "producer_memory_bytes":route.producer,"guard_memory_bytes":GUARD_MEMORY,"launcher_memory_bytes":route.controller_memory(),
         "tmpfs_bytes_inside_producer_cgroup":route.scratch,"maximum_swap_bytes":0,
         "home_tree_bytes":route.home,"external_evidence_bytes":route.evidence,"minimum_free_bytes":floor,
-        "historical_trace":false,"frozen_bank_trace":route.unit == TRACE_98940329.unit || has_bank_capture(route),
+        "historical_trace":false,"frozen_bank_trace":route.is_stderr_trace() || route.unit == TRACE_98940329.unit || has_bank_capture(route),
         "capture_directory":has_bank_capture(route).then(|| format!("{}/receipts/bank-trace", route.run_root)),
         "entry_replay_authorized":false,"publication_authorized":false,
     });
+    if route.is_stderr_trace() {
+        price["guard_sampling_allowance_bytes"] = json!(route.guard_sampling_allowance());
+    }
     if route.unit == SCRATCH96.unit {
         price["maximum_scratch_used_bytes"] = json!(SCRATCH96_TRIP);
     }
@@ -1239,7 +1388,7 @@ pub(super) fn live(n: &mut Native, route: &'static Scope) -> Result<LiveReplay> 
             && sample["trip_reason"].is_null()
             && sample["producer_invocation_id"] == invocation
             && units::parse_cpu_list(text(&owner, "AllowedCPUs")?)?
-                == units::parse_cpu_list(PRODUCER_CPUS)?
+                == units::parse_cpu_list(route.producer_cpus())?
             && (exe.dev(), exe.ino()) == (pinned.dev(), pinned.ino())
             && fs::read(proc.join("cmdline"))? == argv.as_bytes()
             && process_ticks(pid)? == ticks,
@@ -1254,7 +1403,7 @@ pub(super) fn live(n: &mut Native, route: &'static Scope) -> Result<LiveReplay> 
         memory,
         ticks,
         guard_booking,
-        receipt_disk: route.evidence,
+        receipt_disk: route.evidence + route.guard_sampling_allowance(),
     })
 }
 
@@ -1386,14 +1535,24 @@ pub(super) fn active_controller(n: &mut Native, route: &Scope) -> Result<Option<
     {
         return Ok(None);
     }
-    ensure!(row["AllowedCPUs"] == "11", "epoch 229 supervisor CPU changed");
-    live::finite_owner(&row, name, text(&row, "InvocationID")?, LAUNCHER)?;
+    ensure!(row["AllowedCPUs"] == route.controller_cpu().0, "epoch 229 supervisor CPU changed");
+    live::finite_owner(&row, name, text(&row, "InvocationID")?, route.controller_memory())?;
     Ok(Some(row))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disk_trace_keeps_private_stderr_and_reserves_guard_sampling_growth() {
+        assert_eq!(TRACE98977566.disk(), (146 << 30) + (256 << 20));
+        assert_eq!(TRACE98977566.memory(), (131 << 30) + (512 << 20));
+        assert_eq!(TRACE98977566.cpu_group().0, "0-5,9,11,24-25");
+        assert_eq!(TRACE98977566.candidate_guard_floor(4096, 1024).unwrap(), 3072 + (256 << 20));
+        assert!(!has_bank_capture(&TRACE98977566));
+        assert!(has_bank_capture(&REPAIR98975264));
+    }
 
     #[test]
     fn scratch96_has_its_own_booking_and_keeps_earlier_quotes() {
