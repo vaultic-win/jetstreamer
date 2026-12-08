@@ -6,7 +6,7 @@ ConditionPathExists=!/var/lib/jetstreamer/horizon231-99934488-retained-linked-co
 
 [Service]
 Type=oneshot
-ExecStartPre=/bin/sh -ec 'echo "264386ed32a2f8ed21d4c8578ea8939a25ec3d2634cb6a16ae46aa5196428174  /var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v2/qualify.py" | /usr/bin/sha256sum --check --status'
+ExecStartPre=/bin/sh -ec 'echo "c8d30cd9bda8692e66a796bb8057bd12f77f25c48dd12c9082ea94e64a289116  /var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v2/qualify.py" | /usr/bin/sha256sum --check --status'
 ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v2/qualify.py
 AllowedCPUs=46-47
 CPUAffinity=46-47

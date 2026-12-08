@@ -18,6 +18,8 @@ ATOMIC = BASE / "horizon-foundation-release-selection-v1/foundation_successor_so
 RECOVERY = BASE / "horizon264-v846-fleet-validation-recovery-v1"
 COMPILER = "qa-foundation-231-99934488-retained-linked-controls-v2.service"
 SELF = "checkpoint-foundation-231-99934488-linked-qualify.service"
+VERIFY230 = "qa-foundation-230-99625903-retained-private-verification-v1.service"
+PROOF230 = BASE / "horizon230-99625903-retained-runtime-v1/verification-run-v1"
 CADENCE_FIELDS = "ActiveState,Job,Result,ExecStart"
 STABLE_FIELDS = (
     "active", "epochs", "inventory", "admission_transition_guard",
@@ -83,7 +85,18 @@ def main():
             print("waiting for the standing observation to finish", flush=True)
             return
         assert release["binding"]["path"] + " run" in before["ExecStart"]
-        result = json.loads(run(release["roster"]["path"], str(census_root), "--active-census", timeout=75))
+        census_process = subprocess.run([release["roster"]["path"], str(census_root), "--active-census"],
+                                        capture_output=True, text=True, timeout=75)
+        if census_process.returncode:
+            diagnostic = census_process.stderr.strip()
+            if any(transient in diagnostic for transient in ("stale/future", "lock is busy", "changed across")):
+                print(diagnostic, flush=True)
+                return
+            if diagnostic == "No such file or directory (os error 2)" and not (PROOF230.parent / "terminal.json").is_file():
+                print("waiting for epoch 230 to seal its terminal and drain", flush=True)
+                return
+            raise RuntimeError(diagnostic)
+        result = json.loads(census_process.stdout)
         census = ref(census_root / "roster.json")
         assert result == census
         full = bound(census)
@@ -119,17 +132,36 @@ def main():
                        "--state=running,activating", "--plain", "--no-legend", "--no-pager").splitlines()
                        if line.startswith(("horizon-", "epoch", "foundation-", "qa-", "archive-",
                                            "jetstreamer-", "gent-foundation", "checkpoint-foundation-"))}
-            unknown = running - catalogued.keys() - guards.keys() - {SELF}
+            support = {}
+            if VERIFY230 in running - catalogued.keys():
+                evidence = PROOF230 / "launch.json"
+                if not evidence.is_file():
+                    print("waiting for the epoch 230 verifier launch receipt", flush=True)
+                    return
+                launch = bound(ref(evidence))
+                terms = bound(launch["admission"])
+                verifier = props(VERIFY230)
+                if verifier != launch["owner"]:
+                    print("epoch 230 verifier changed during the census", flush=True)
+                    return
+                assert terms["schema"] == "foundation-epoch230-99625903-retained-private-verification-admission-v1"
+                assert terms["cpus"] == [32, 33, 34, 35] and terms["ram_bytes"] == 8 << 30
+                assert terms["disk_bytes"] == 64 << 20 and terms["publication_authorized"] is False
+                assert (verifier["AllowedCPUs"], verifier["MemoryMax"], verifier["MemorySwapMax"]) == ("32-35", str(8 << 30), "0")
+                support[VERIFY230] = {"owner": verifier, "home_bytes": terms["disk_bytes"]}
+            unknown = running - catalogued.keys() - guards.keys() - support.keys() - {SELF}
             if unknown:
                 print(f"waiting for uncatalogued resource owners {sorted(unknown)}", flush=True)
                 return
             if any(not cpus(live["AllowedCPUs"]).isdisjoint(CPU_GROUP)
-                   for live in (*catalogued.values(), *guards.values())):
+                   for live in (*catalogued.values(), *guards.values(), *(row["owner"] for row in support.values()))):
                 print("waiting for CPU siblings for the linked controls verification", flush=True)
                 return
-            if min(cap["disk_margin_bytes"] - DISK_BYTES,
-                   cap["host_total_memory_bytes"] - cap["required_hard_memory_bytes"] - RAM_BYTES,
-                   cap["available_memory_bytes"] - cap["required_remaining_memory_bytes"] - RAM_BYTES) < 0:
+            scratch = DISK_BYTES + sum(row["home_bytes"] for row in support.values())
+            memory = RAM_BYTES + sum(int(row["owner"]["MemoryMax"]) for row in support.values())
+            if min(cap["disk_margin_bytes"] - scratch,
+                   cap["host_total_memory_bytes"] - cap["required_hard_memory_bytes"] - memory,
+                   cap["available_memory_bytes"] - cap["required_remaining_memory_bytes"] - memory) < 0:
                 print("waiting for protected disk and memory fit for the linked controls verification", flush=True)
                 return
 
@@ -175,7 +207,7 @@ def main():
                 "schema": "foundation-epoch231-99934488-retained-controls-shadow-v1",
                 "drain": drain, "build": drained["build"], "preflight": build["preflight"],
                 "completion": completion, "native_status": native, "source_plan": source_plan,
-                "census": census, "baseline_image": baseline, "artifacts": artifacts,
+                "census": census, "support": support, "baseline_image": baseline, "artifacts": artifacts,
                 **snapshots, "same_cutoff_equivalent": True, "admission_issued": False,
                 "publication_authorized": False,
             })
