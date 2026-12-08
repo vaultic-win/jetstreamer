@@ -40,7 +40,7 @@ SUPPORT = {
         "watcher", 128 << 20,
     ),
     "qa-227-checkpoint-98241655-retained-controller-v1.service": (
-        BASE / "horizon227-checkpoint-98241655-retained-production-v1/controller-launch.json",
+        BASE / "horizon227-checkpoint-98241655-retained-production-v1/controller-retry-v2/controller-launch.json",
         "owner", 16 << 20,
     ),
     "qa-229-hourly-98977566-disk-trace-controller-v1.service": (
