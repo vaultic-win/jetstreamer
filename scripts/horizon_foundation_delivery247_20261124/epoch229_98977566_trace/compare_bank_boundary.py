@@ -16,7 +16,7 @@ LAUNCH = {
 }
 WITNESS = {
     "path": "/home/ubuntu/.jetstreamer-private/epoch229-98977566-finalized.Sf8FdfHT/signed-witness.json",
-    "sha256": "e4510c70ba51ed1ae0ad36c1933b2aa3c098dda7ad8c25f6294e43f09b00e5",
+    "sha256": "e4510c70ba51ed1ae0ad36c1933b2aa5a3c098dda7ad8c25f6294e43f09b00e5",
 }
 SLOT, PRIOR, PARENT = 98_977_566, 98_977_564, 98_977_565
 PREFIX = "epoch229_bank_hash "
