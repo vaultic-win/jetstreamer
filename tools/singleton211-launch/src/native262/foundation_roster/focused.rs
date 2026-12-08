@@ -105,6 +105,25 @@ pub(super) const HOURLY_212_91628579: Focused = Focused {
     ..HOURLY_212_91621382
 };
 
+pub(super) const HOURLY_212_91635541: Focused = Focused {
+    unit: "horizon-qualify-212-hourly-91635541-v1.service",
+    guard: "horizon-212-hourly-91635541-protective-v1",
+    cpus: "40-43",
+    scratch_cap: 104 << 30,
+    root: "/home/ubuntu/.jetstreamer-private/qualification-212-hourly-91635541-v1",
+    last: 91_635_541,
+    state: "/var/lib/jetstreamer/horizon212-hourly-91635541-runtime-v1",
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH212_91635541_PREFLIGHT_SHA256") {
+        Some(sha) => sha,
+        None => "",
+    },
+    profile_sha: match option_env!("JETSTREAMER_EPOCH212_91635541_PROFILE_SHA256") {
+        Some(sha) => sha,
+        None => "",
+    },
+    ..HOURLY_212_91628579
+};
+
 pub(super) const HOURLY_224: Focused = Focused {
     epoch: 224,
     unit: "horizon-qualify-224-hourly-96779826-v1.service",
@@ -201,6 +220,7 @@ pub(super) const HOURLY_212_91607497_FLAG: &str = "--hourly212-91607497-quote";
 pub(super) const HOURLY_212_91614338_FLAG: &str = "--hourly212-91614338-quote";
 pub(super) const HOURLY_212_91621382_FLAG: &str = "--hourly212-91621382-quote";
 pub(super) const HOURLY_212_91628579_FLAG: &str = "--hourly212-91628579-quote";
+pub(super) const HOURLY_212_91635541_FLAG: &str = "--hourly212-91635541-quote";
 pub(super) const HOURLY_224_FLAG: &str = "--hourly224-96779826-quote";
 pub(super) const HOURLY_224_OVERLAP_FLAG: &str = "--hourly224-96788114-quote";
 pub(super) const HOURLY_224_96804790_FLAG: &str = "--hourly224-96804790-quote";
@@ -320,6 +340,13 @@ pub(super) static FIRST_HOURLY: &[FirstHourly] = &[
         terminal_unit: "epoch212-hourly-91628579-terminal-v1.service",
         roster_schema: "foundation-epoch212-91628579-hourly-replay-roster-binding-v1",
         monitor_command: "monitor-hourly212-91628579-terminal", custody_field: "source",
+    },
+    FirstHourly {
+        replay: &HOURLY_212_91635541, all_cpus: "40-45", exclusive: "40-45,104-109",
+        guard_cpu: 44, terminal_cpu: 45, terminal_cores: "45,109", first_recorded: 91_584_000,
+        terminal_unit: "epoch212-hourly-91635541-terminal-v1.service",
+        roster_schema: "foundation-epoch212-91635541-hourly-replay-roster-binding-v1",
+        monitor_command: "monitor-hourly212-91635541-terminal", custody_field: "source",
     },
     FirstHourly {
         replay: &HOURLY_224, all_cpus: "16-17,56-63", exclusive: "16-17,56-63,80-81,120-127",
@@ -2683,6 +2710,7 @@ pub(super) const SCOPES: &[&Focused] = &[
     &HOURLY_212_91614338,
     &HOURLY_212_91621382,
     &HOURLY_212_91628579,
+    &HOURLY_212_91635541,
     &HOURLY_224,
     &HOURLY_224_OVERLAP,
     &HOURLY_224_96804790,
@@ -3279,8 +3307,79 @@ fn verify_epoch212_91621382_predecessor(receipt: &Value, profile: &Value) -> Res
         && inert["passed"] == true && inert["worker_started"] == false && inert["replay_admitted"] == false)
 }
 
+fn verify_epoch212_91635541_source(receipt: &Value, profile: &Value) -> Result<bool> {
+    let state = Path::new(HOURLY_212_91635541.state);
+    let root = Path::new(HOURLY_212_91635541.root);
+    let source_ref = Bound::new(
+        state.join("source-qualification.json"),
+        "bbab0729f47fc293b9de0796b93f4a7d9b4170fa46cebb4a75e58b70d15203b6",
+    );
+    let source = source_ref.sealed()?;
+    let previous = binding(&source["predecessor_terminal"])?;
+    let terminal = previous.sealed()?;
+    let poh = binding(&source["predecessor_poh"])?.sealed()?;
+    let witness = binding(&source["event_order_witness"])?.sealed()?;
+    let build_ref = Bound::new(
+        "/var/lib/jetstreamer/horizon212-91635541-corrected-node-build-v3/verified-drain.json",
+        "d177092ab6557d27a5ee941d1948a07f41b55a7a74090b11aeb471e5b8cf4b63",
+    );
+    let build = build_ref.sealed()?;
+    let token = binding(&receipt["token_access"])?.sealed()?;
+    let inert = binding(&receipt["inert_startup"])?.sealed()?;
+    let inputs = profile["readonly_bindings"].as_array().context("epoch 212 inputs")?;
+    let warmup = Path::new(HOURLY_212_91628579.root).join(
+        "output/compact-indexes/211/epoch-211-bafyreidlewpqlirgxyoh5i7myjiek5uzg7rg4x5xmjtqcmbyihzvxakj6m-mainnet-slot-to-cid.index",
+    );
+    let mut projections = Vec::with_capacity(5);
+    for input in &inputs[..3] {
+        projections.push(format!("{}:{}", text(input, "source")?, text(input, "target")?));
+    }
+    for (index, name, from, digest) in [
+        (3, "slot-index-211", warmup.as_path(), "d1dabb46ce2c8852ad4d3fcff18b483b22c62f6b4655a87bfb4388987f448ecf"),
+        (4, "slot-index-212", Path::new(text(&source["compact_slot_index"], "path")?), text(&source["compact_slot_index"], "sha256")?),
+        (5, "cid-index-212", Path::new(text(&source["keeper_cid_index"], "path")?), text(&source["keeper_cid_index"], "sha256")?),
+    ] {
+        let input = &inputs[index];
+        let from_dir = from.parent().context("epoch 212 index source directory")?;
+        let target_dir = root.join("output/compact-indexes").join(from_dir.file_name().context("epoch 212 index epoch")?);
+        ensure!(
+            input["name"] == name && input["source"] == json!(from) && input["sha256"] == digest
+                && input["target"] == json!(target_dir.join(from.file_name().context("epoch 212 index name")?)),
+            "epoch 212 compact cache binding changed: {name}"
+        );
+        if index < 5 {
+            projections.push(format!("{}:{}", from_dir.display(), target_dir.display()));
+        }
+    }
+    Ok(profile["source"] == json!(source_ref)
+        && receipt["node_build_drain"] == profile["node_build_drain"]
+        && profile["node_build_drain"] == json!(build_ref)
+        && build["artifact"] == profile["node"] && build["replay_admitted"] == false
+        && profile["bootstrap"] == source["retained_bootstrap"]
+        && profile["worker"] == source["worker"]
+        && profile["genesis"] == source["genesis"]
+        && profile["epoch_hashes"]["sha256"] == source["retained_checkpoint_file"]["sha256"]
+        && receipt["predecessor_terminal"] == source["predecessor_terminal"]
+        && receipt["predecessor_full_poh"] == source["predecessor_poh"]
+        && receipt["boundary_witness"] == source["event_order_witness"]
+        && terminal["state"] == "checkpoint-verified" && terminal["last_slot"] == 91_628_579
+        && terminal["guard_drained"] == true && terminal["producer_drained"] == true
+        && terminal["private_output"]["archive"] == source["predecessor_archive"]
+        && poh["terminal"] == json!(previous) && poh["archive"] == source["predecessor_archive"]
+        && poh["full_poh_verified"] == true && poh["positions"] == 44_580 && poh["blocks"] == 38_374
+        && witness["boundary_account_history_verified"] == true && witness["strict_overlap_accepted"] == false
+        && source["preserve_predecessor_event_order"] == true && source["strict_overlap_accepted"] == false
+        && receipt["inert_startup"] == profile["inert_startup"] && inert["namespace"] == receipt["namespace"]
+        && inert["passed"] == true && inert["worker_started"] == false && inert["replay_admitted"] == false
+        && receipt["token_access"] == profile["token_access"] && token["same_hook_reached_projected_token"] == true
+        && token["worker_execution"] == false && token["cgroup_drained"] == true
+        && profile["index_readonly_bindings"] == json!(&projections[3..])
+        && profile["properties"]["BindReadOnlyPaths"] == projections.join(" "))
+}
+
 fn hourly_212_namespace_proven(unit: &str, namespace: &Value) -> bool {
-    let fixture = if unit == HOURLY_212_91628579.unit {
+    let corrected = unit == HOURLY_212_91635541.unit;
+    let fixture = if corrected || unit == HOURLY_212_91628579.unit {
         let fixture = &namespace["namespace"];
         let manager = &namespace["manager"];
         if namespace["schema"] != "foundation-epoch212-hourly-namespace-drain-v1"
@@ -3300,10 +3399,15 @@ fn hourly_212_namespace_proven(unit: &str, namespace: &Value) -> bool {
     } else {
         namespace
     };
+    let expected = if corrected {
+        json!(["bootstrap", "checkpoints", "genesis", "slot-index-211", "slot-index-212", "cid-index-212"])
+    } else {
+        json!(["bootstrap", "checkpoints", "genesis"])
+    };
     namespace["cgroup_drained"] == true
         && namespace["publication_authorized"] == false
         && fixture["schema"] == "foundation-epoch212-hourly-namespace-fixture-v1"
-        && fixture["readonly_bindings"] == json!(["bootstrap", "checkpoints", "genesis"])
+        && fixture["readonly_bindings"] == expected
         && fixture["scratch_write_read_unlink"] == true
         && fixture["replay_started"] == false
         && fixture["publication_authorized"] == false
@@ -5708,17 +5812,22 @@ impl Focused {
             binding(&profile[key])?.artifact()?;
         }
         let inputs = profile["readonly_bindings"].as_array().context("epoch 212 inputs")?;
-        ensure!(inputs.len() == 3, "epoch 212 read-only input count changed");
-        for input in inputs {
+        let corrected = self.unit == HOURLY_212_91635541.unit;
+        ensure!(inputs.len() == if corrected { 6 } else { 3 }, "epoch 212 read-only input count changed");
+        for (index, input) in inputs.iter().enumerate() {
             let path = Path::new(text(input, "source")?);
-            trusted_parents(path)?;
+            let reused_index = corrected && index >= 3;
+            if !reused_index {
+                trusted_parents(path)?;
+            }
             let meta = fs::symlink_metadata(path)?;
+            let (uid, writable_bits) = if reused_index { (1000, 0o077) } else { (0, 0o222) };
             ensure!(
                 path.canonicalize()? == path
                     && meta.is_file()
-                    && meta.uid() == 0
+                    && meta.uid() == uid
                     && meta.nlink() == 1
-                    && meta.mode() & 0o222 == 0
+                    && meta.mode() & writable_bits == 0
                     && meta.dev() == num(input, "device")?
                     && meta.ino() == num(input, "inode")?
                     && meta.len() == num(input, "bytes")?
@@ -5742,7 +5851,8 @@ impl Focused {
             && guard["unit"] == self.unit
             && guard["plan_sha256"] == profile["static_guard_plan"]["sha256"]
             && guard["self_sha256"] == profile["guard"]["sha256"]
-            && (self.unit != HOURLY_212_91628579.unit || receipt["namespace"] == profile["namespace"])
+            && (!(corrected || self.unit == HOURLY_212_91628579.unit)
+                || receipt["namespace"] == profile["namespace"])
             && hourly_212_namespace_proven(self.unit, &namespace)
             && profile["schema"] == "foundation-epoch212-hourly-runtime-profile-v1"
             && profile["first_slot"] == self.first
@@ -7522,6 +7632,9 @@ impl Focused {
         } else if self.unit == HOURLY_212_91628579.unit {
             self.hourly_212_preflight(&receipt, &profile)?
                 && verify_epoch212_91628579_predecessor(&receipt, &profile)?
+        } else if self.unit == HOURLY_212_91635541.unit {
+            self.hourly_212_preflight(&receipt, &profile)?
+                && verify_epoch212_91635541_source(&receipt, &profile)?
         } else if self.unit == RETAINED_99571829_230.unit {
             self.retained_99571829_230_preflight(&receipt, &profile)?
         } else if self.unit == RETAINED_99579782_RETRY_230.unit {

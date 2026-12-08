@@ -132,6 +132,8 @@ fn growing_archive(root: &Path, directory: &Path, name: &OsStr) -> bool {
                 && name == OsStr::new("epoch-227-through-98209556.jet"))
             || (root == Path::new(checkpoint227::CHECKPOINT_98217355.run_root)
                 && name == OsStr::new("epoch-227-slots-98209557-98217355.jet"))
+            || (root == Path::new(focused::HOURLY_212_91635541.root)
+                && name == OsStr::new("epoch-212-through-91635541.jet"))
             || (root == Path::new(focused::HOURLY_224_96821478.root)
                 && name == OsStr::new("epoch-224-through-96821478.jet"))
             || (root == Path::new(FOLLOWING_231.root)

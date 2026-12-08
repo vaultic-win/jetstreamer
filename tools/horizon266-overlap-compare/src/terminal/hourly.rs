@@ -226,6 +226,35 @@ pub(super) const EPOCH212_91628579: Hourly = Hourly {
     ..EPOCH212_91621382
 };
 
+pub(super) const EPOCH212_91635541: Hourly = Hourly {
+    state: "/var/lib/jetstreamer/horizon212-hourly-91635541-runtime-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-212-hourly-91635541-v1",
+    unit: "horizon-qualify-212-hourly-91635541-v1.service",
+    guard: "horizon-212-hourly-91635541-protective-v1.service",
+    timer: "horizon-212-hourly-91635541-protective-v1.timer",
+    profile_sha: match option_env!("JETSTREAMER_EPOCH212_91635541_PROFILE_SHA256") { Some(sha) => sha, None => "" },
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH212_91635541_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
+    last: 91_635_541,
+    node: "/var/lib/jetstreamer/horizon212-91635541-corrected-node-build-v3/output/jetstreamer-node",
+    intermediate: &[
+        EPOCH212_91628579.intermediate[0],
+        EPOCH212_91628579.intermediate[1],
+        EPOCH212_91628579.intermediate[2],
+        EPOCH212_91628579.intermediate[3],
+        EPOCH212_91628579.intermediate[4],
+        (91_628_579, concat!(
+        "historical checkpoint slot=91628579 bank_hash=GwYWdbsxuYSCZYUaLxUr74PbRnvWAmBotrSArCebtUaC ",
+        "accounts_hash=5egZ4YzB2co5aC7SLtbSu33f8fhtyEK7W1VrDKzY6fVX last_blockhash=3KDNm43rPykLZ1RgVoc15swjPebrwK6JofGTEUp4KtqP ",
+        "capitalization=501828457176660208 transactions=23982353023 tick_height=5864229120 ",
+        "complete=true writes=872 next_write_version=91986274788",
+    ))],
+    terminal_accounts: "FRDec6BZ4BPPZpBTWkimCK6yWupUG9XqYkXJXYpSgfK4",
+    terminal_block: "J1ENJgBHz2eMXYZYJ2ugBTvFNdZpNtEsXJSqJNr4m1Js",
+    archive: "output/epoch-212-through-91635541.jet",
+    cap: 104 << 30,
+    ..EPOCH212_91628579
+};
+
 pub(super) const EPOCH224: Hourly = Hourly {
     state: "/var/lib/jetstreamer/horizon224-hourly-96779826-runtime-v1",
     root: "/home/ubuntu/.jetstreamer-private/qualification-224-hourly-96779826-v1",
@@ -2599,7 +2628,7 @@ fn monitor_terminal(scope: &Hourly, launch_sha: &str, recovery: Option<Reference
                 28_850_000
             } else if scope.unit == EPOCH212_91621382.unit {
                 18_050_000
-            } else if [EPOCH264_CHECKPOINT_RETAINED.unit, EPOCH264_CHECKPOINT_RETAINED_114079612.unit, EPOCH264_CHECKPOINT_RETAINED_114079612_OOM_RETRY.unit, EPOCH212_91628579.unit, EPOCH224_96804790.unit, EPOCH224_96804790_RETRY.unit, EPOCH224_96813270.unit, EPOCH224_96821478.unit, EPOCH230_99571829.unit, EPOCH230_99579782.unit, EPOCH230_99579782_RETRY.unit, EPOCH230_99587581_ADJACENT.unit, EPOCH230_99595323_ADJACENT.unit, EPOCH230_99603083_ADJACENT.unit, EPOCH230_99610874_ADJACENT.unit, EPOCH230_99610874_TRACE.unit, EPOCH230_99610874_REPAIR.unit, EPOCH230_99610874_COLD_CURSOR_RETRY.unit, EPOCH230_99610874_SCRATCH_RETRY.unit, EPOCH230_99610874_SCRATCH_RETRY_V4.unit, EPOCH230_99618434_RETAINED.unit, EPOCH230_99625903_RETAINED.unit].contains(&scope.unit) {
+            } else if [EPOCH264_CHECKPOINT_RETAINED.unit, EPOCH264_CHECKPOINT_RETAINED_114079612.unit, EPOCH264_CHECKPOINT_RETAINED_114079612_OOM_RETRY.unit, EPOCH212_91628579.unit, EPOCH212_91635541.unit, EPOCH224_96804790.unit, EPOCH224_96804790_RETRY.unit, EPOCH224_96813270.unit, EPOCH224_96821478.unit, EPOCH230_99571829.unit, EPOCH230_99579782.unit, EPOCH230_99579782_RETRY.unit, EPOCH230_99587581_ADJACENT.unit, EPOCH230_99595323_ADJACENT.unit, EPOCH230_99603083_ADJACENT.unit, EPOCH230_99610874_ADJACENT.unit, EPOCH230_99610874_TRACE.unit, EPOCH230_99610874_REPAIR.unit, EPOCH230_99610874_COLD_CURSOR_RETRY.unit, EPOCH230_99610874_SCRATCH_RETRY.unit, EPOCH230_99610874_SCRATCH_RETRY_V4.unit, EPOCH230_99618434_RETAINED.unit, EPOCH230_99625903_RETAINED.unit].contains(&scope.unit) {
                 21_650_000
             } else {
                 CAPTURE_MS
