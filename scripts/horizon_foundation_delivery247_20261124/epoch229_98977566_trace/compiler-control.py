@@ -55,8 +55,13 @@ def bound(reference):
 def checked_observer_release(release):
     proof = bound(release['qualification'])
     assert release['publication_authorized'] is False
-    if release['schema'] == 'foundation-v856-native-recovery-release-v1':
-        assert proof['schema'] == 'foundation-v856-native-recovery-qualification-v1'
+    if proof.get('schema') == 'foundation-v856-native-recovery-qualification-v1':
+        current = release
+        while current['schema'] != 'foundation-v856-native-recovery-release-v1':
+            previous = bound(current['previous_release'])
+            assert all(current[key] == previous[key] for key in ('qualification', 'roster', 'fleet', 'build_drain'))
+            assert current['previous_binding'] == previous['binding']
+            current = previous
         assert proof['same_cutoff_recovered'] is True and proof['admission_issued'] is False
         assert all(proof[key] == release[key] for key in ('roster', 'fleet', 'build_drain'))
         reference = proof['accepted_fleet']
