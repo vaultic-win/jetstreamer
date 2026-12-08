@@ -1464,6 +1464,21 @@ def current_fit(kit, roster, root, scope, *, held=False):
                 assert current["AllowedCPUs"] == "8" and current["MemoryMax"] == str(512 << 20)
                 assert protected_cpus.isdisjoint(cpus(current["AllowedCPUs"]))
                 support[controller] = {"receipt": reference, "current": current, "disk_bytes": 16 << 20}
+            trace = "qa-229-hourly-98977566-disk-trace-controller-v1.service"
+            if trace in unaccounted - expected:
+                reference = ops.ref(V / "horizon229-98977566-trace-fleet-v1/controller-launch.json")
+                started = ops.bound(reference)
+                assert started["schema"] == "foundation-epoch229-98977566-trace-controller-launch-v1"
+                assert started["publication_authorized"] is False
+                trace_fit = ops.bound(started["fit"])
+                assert trace_fit["controller_cpu"] == 9 and trace_fit["publication_authorized"] is False
+                recorded = started["owner"]
+                current = ops.props(trace, [*recorded, "MemoryCurrent"])
+                assert recorded == {key: current[key] for key in recorded}
+                assert current["ActiveState"] == "active" and current["MemorySwapMax"] == "0"
+                assert current["AllowedCPUs"] == "9" and current["MemoryMax"] == str(2560 << 20)
+                assert protected_cpus.isdisjoint(cpus("9"))
+                support[trace] = {"receipt": reference, "current": current, "disk_bytes": 64 << 20}
         if scope in (RETAINED_115100605, RETAINED_115107409, RETRY_RETAINED_115107409):
             unaccounted |= {name for name in running if name.startswith("qa-")}
             for name, relative, selector, core, memory in (
@@ -1901,9 +1916,26 @@ def launch_window_266(kit, roster_ref, scope):
             import epoch266_115075012_cadence as cadence
 
         assert cadence.checked_release() == acceptance
-        assert ops.ref(Path(__file__)) == acceptance["launcher"]
+        launcher_ref = ops.ref(Path(__file__))
+        active_binding = acceptance["binding"]
+        if scope is RETAINED_115114663 and launcher_ref != acceptance["launcher"]:
+            correction = ops.bound(ops.ref(RETAINED_115114663_RELEASE.parent / "229-launcher-correction.json"))
+            assert correction["schema"] == "foundation-epoch266-115114663-launcher-correction-v1"
+            assert correction["publication_authorized"] is False
+            assert correction["release"] == ops.ref(RETAINED_115114663_RELEASE)
+            assert correction["previous_launcher"] == acceptance["launcher"]
+            assert correction["launcher"] == launcher_ref
+            successor = ops.bound(correction["successor"])
+            assert successor["previous_release"] == correction["release"]
+            assert successor["previous_binding"] == acceptance["binding"]
+            assert successor["collector"] == acceptance["collector"]
+            assert successor["file_cache"] == acceptance["file_cache"]
+            active_binding = successor["binding"]
+            assert ops.ref(active_binding["path"]) == active_binding
+        else:
+            assert launcher_ref == acceptance["launcher"]
         live_command = ops.props("foundation-publication-cadence-v222.service", ["ExecStart"])["ExecStart"]
-        assert f"argv[]=/usr/bin/python3 -B {acceptance['binding']['path']} run ;" in live_command
+        assert f"argv[]=/usr/bin/python3 -B {active_binding['path']} run ;" in live_command
         proof = roster["focused_266_quote"]
         assert proof["source_window"] == profile["node_plan_inputs"]["source_window"]
         assert proof["producer_unit"] == profile["unit"] == scope.unit
@@ -3078,6 +3110,7 @@ if __name__ == "__main__":
     if scope.epoch == 266:
         scripts.append(Path(epoch266_overlap.__file__))
     if scope is RETAINED_115114663:
+        launcher_source = "epoch296_loader_focused_launch.py"
         scripts.append(CONTROL / "epoch266_115114663_cadence.py")
         scripts.append(RETAINED_115114663_RELEASE.parent / "epoch266-window-115114663-retained-terminal-chain.sh")
     if scope is RETRY_RETAINED_115107409:
