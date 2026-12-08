@@ -10,7 +10,7 @@ ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon227-98178132-readback
 UMask=0077
 MemoryMax=4G
 MemorySwapMax=0
-TasksMax=64
+TasksMax=256
 RuntimeMaxSec=3h
 
 [Install]

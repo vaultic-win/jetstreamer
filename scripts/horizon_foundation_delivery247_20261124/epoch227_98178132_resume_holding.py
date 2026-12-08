@@ -60,10 +60,16 @@ def staged():
     authority = ref(CHECK)
     check_plan = bound(authority)
     assert check_plan.get("admission") is None and check_plan.get("existing_ciphertext") is None
-    observation = json.loads(run(
-        image["path"], "holding-foundation-227-98178132-check", authority["path"],
-        "--spec-sha256", authority["sha256"], "--self-sha256", image["sha256"], timeout=45,
-    ))
+    checked = subprocess.run(
+        [image["path"], "holding-foundation-227-98178132-check", authority["path"],
+         "--spec-sha256", authority["sha256"], "--self-sha256", image["sha256"]],
+        check=False, capture_output=True, text=True, timeout=45,
+    )
+    if checked.returncode:
+        if "Resource temporarily unavailable" in checked.stderr:
+            raise Waiting("native custody preflight could not acquire its resources")
+        raise RuntimeError(checked.stderr.strip())
+    observation = json.loads(checked.stdout)
     assert observation["archive"] == old["local_source"] and observation["remote_mutations"] is False
     assert observation["retirement_authorized"] is False and observation["tmpfs_bytes"] == 8 << 30
     assert observation["ram_bytes"] == MEMORY and observation["source_identity"]["inode"] == old["source_identity"]["inode"]
@@ -197,7 +203,7 @@ def admit(context):
             spec = seal(ROOT / "park.json", plan | {"admission": admission})
         options = (
             "AllowedCPUs=14-15", "CPUAffinity=14-15", f"MemoryMax={MEMORY}", "MemorySwapMax=0",
-            f"RuntimeMaxSec={RUNTIME}", "OOMPolicy=kill", "UMask=0077", "LimitCORE=0", "NoNewPrivileges=yes",
+            f"RuntimeMaxSec={RUNTIME}", "TasksMax=256", "OOMPolicy=kill", "UMask=0077", "LimitCORE=0", "NoNewPrivileges=yes",
             "ProtectSystem=strict", "ProtectHome=read-only", "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6",
             "TemporaryFileSystem=/tmp/foundation-227-98178132-custody:rw,noswap,nodev,nosuid,noexec,size=8G,mode=0700",
             f"ReadWritePaths={ROOT} {HOLDING}", f"StandardOutput=append:{ROOT / 'park.log'}",
@@ -230,11 +236,15 @@ def main():
         assert PREVIOUS_ATTEMPT.is_dir()
         finish(ref(ROOT / "launch.json"))
         return
-    context = staged()
+    context = None
     deadline = time.monotonic() + 3600
     last = None
     while time.monotonic() < deadline:
         try:
+            if context is None:
+                if props(ops["CADENCE"], "ActiveState")["ActiveState"] != "inactive":
+                    raise Waiting("standing observation is active")
+                context = staged()
             launched = admit(context)
         except Waiting as issue:
             if last != str(issue):
