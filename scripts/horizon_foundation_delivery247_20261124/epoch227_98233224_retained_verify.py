@@ -8,6 +8,7 @@ import re
 import stat
 import subprocess
 import sys
+import time
 
 BASE = Path("/var/lib/jetstreamer")
 STATE = BASE / "horizon227-checkpoint-98233224-retained-production-v1"
@@ -337,7 +338,12 @@ def main():
     if sys.argv[1:] == ["--verify"]:
         verify()
         return
-    assert sys.argv[1:] in (["--check-static"], ["--prepare"])
+    if sys.argv[1:] == ["--await-prepare"]:
+        deadline = time.monotonic() + 30
+        while props(WATCHER, "ActiveState")["ActiveState"] == "active":
+            assert time.monotonic() < deadline, "terminal controller did not drain"
+            time.sleep(1)
+    assert sys.argv[1:] in (["--check-static"], ["--prepare"], ["--await-prepare"])
     launch, profile, predecessor = static_checks()
     reader = reader_proof()
     if sys.argv[1:] == ["--check-static"]:
