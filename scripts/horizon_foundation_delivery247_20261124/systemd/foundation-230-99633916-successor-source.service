@@ -1,0 +1,18 @@
+[Unit]
+Description=Authenticate both successor epoch 230 snapshots after full PoH
+ConditionPathExists=/var/lib/jetstreamer/horizon230-99625903-retained-runtime-v1/verification-run-v1/verified-drain.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon230-99633916-next-source-prospect-v1/prepared.json
+
+[Service]
+Type=oneshot
+ExecStartPre=/bin/sh -ec 'echo "a9ae890d3ea0a41a06a614c73c5c9b4084bbb0d16eece2bf6de896bae222c279  /var/lib/jetstreamer/horizon230-99633916-next-source-prospect-v1/epoch230_99633916_successor_source.py" | /usr/bin/sha256sum --check --status'
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon230-99633916-next-source-prospect-v1/epoch230_99633916_successor_source.py
+MemoryMax=256M
+MemorySwapMax=0
+TasksMax=32
+TimeoutStartSec=120
+UMask=0077
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/jetstreamer/horizon230-99633916-next-source-prospect-v1 /home/ubuntu/.config/gcloud
+NoNewPrivileges=yes
