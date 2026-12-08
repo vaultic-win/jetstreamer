@@ -21,6 +21,7 @@ WATCHER = "qa-227-checkpoint-98233224-retained-controller-v1.service"
 SOURCES = (
     BASE / "horizon227-98233224-retained-observer-v3/acceptance.json",
     BASE / "horizon-foundation-v856-native-recovery-v1/acceptance.json",
+    BASE / "horizon-foundation-v856-native-recovery-v2/acceptance.json",
     BASE / "horizon266-window-115114663-retained-fleet-v1/acceptance.json",
     BASE / "horizon264-114079612-retained-split-fleet-v2/acceptance.json",
 )
@@ -47,7 +48,9 @@ def release_for(command, ref, bound):
         assert ref(release["binding"]["path"]) == release["binding"]
         assert ref(release["roster"]["path"]) == release["roster"]
         qualification = bound(release["qualification"])
-        if release["schema"] == "foundation-v856-native-recovery-release-v1":
+        if release["schema"] in {
+            "foundation-v856-native-recovery-release-v1", "foundation-v856-native-recovery-v2-release-v1",
+        }:
             assert qualification["schema"] == "foundation-v856-native-recovery-qualification-v1"
             assert qualification["same_cutoff_recovered"]
             assert qualification["admission_issued"] is qualification["publication_authorized"] is False
