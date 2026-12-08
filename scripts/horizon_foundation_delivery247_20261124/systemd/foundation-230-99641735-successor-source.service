@@ -1,0 +1,18 @@
+[Unit]
+Description=Authenticate the next epoch 230 FR2 snapshot pair
+ConditionPathExists=/var/lib/jetstreamer/horizon230-99633916-private-overlap-v1/verified-drain.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon230-99641735-next-source-v1/prepared.json
+
+[Service]
+Type=oneshot
+ExecStartPre=/bin/sh -ec 'echo "2dc8c774e6bad9958104a35d6fe89578735faa1510793336ee7cba366815b710  /var/lib/jetstreamer/horizon230-99641735-next-source-v1/epoch230_99641735_successor_source.py" | /usr/bin/sha256sum --check --status'
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon230-99641735-next-source-v1/epoch230_99641735_successor_source.py
+MemoryMax=256M
+MemorySwapMax=0
+TasksMax=32
+TimeoutStartSec=120
+UMask=0077
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/jetstreamer/horizon230-99641735-next-source-v1 /home/ubuntu/.config/gcloud
+NoNewPrivileges=yes
