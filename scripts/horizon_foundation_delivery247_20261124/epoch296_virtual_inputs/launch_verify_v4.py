@@ -15,7 +15,7 @@ from launch_v4_assembly import (
 )
 from prepare_v4_on_drain import BASE, STATE as ASSEMBLY, bound, publish, reference
 from verify_v4 import (
-    ARCHIVE, EVIDENCE_BYTES as EVIDENCE, MEMORY_BYTES as RAM, READER, STATE, UNIT, archive_bytes, prepare_plan,
+    ASSEMBLY_RETRY, EVIDENCE_BYTES as EVIDENCE, MEMORY_BYTES as RAM, READER, STATE, UNIT, archive_bytes, prepare_plan,
 )
 
 RUNTIME = 10_800
@@ -40,7 +40,8 @@ def qualify_reader():
 
 def geometry(roster, archive):
     owners, guards, support, support_disk, support_ram = live_scope(roster)
-    assert ASSEMBLER not in owners and UNIT not in owners
+    assert ASSEMBLER not in owners and ASSEMBLER.replace("-v1.service", "-v2.service") not in owners
+    assert UNIT not in owners
     cpu_scope(owners, guards)
     cap = roster["capacity"]
     assert cap["fits"] and cap["protected_226_suffix_state"] == "verified-closed"
@@ -61,12 +62,26 @@ def geometry(roster, archive):
     return owners, support, margins
 
 
-def launch():
+def verification_release(plan):
+    if Path(plan["assembly"]["path"]).parent == ASSEMBLY_RETRY:
+        from launch_v4_retry import route
+
+        completed = bound(plan["assembly"])["assembly"]
+        admission = bound(completed["admission"])
+        entry, service = route(admission["native_registry"])
+        release_ref = entry["release"]
+        return bound(release_ref), service, release_ref
+
     registration = reference(ASSEMBLY / "native-assembly-registration.json")
     _, release, service, release_ref = current_release(registration)
+    return release, service, release_ref
+
+
+def launch():
     plan_ref = reference(STATE / "plan.json")
     plan = bound(plan_ref)
     assert plan == prepare_plan()
+    release, service, release_ref = verification_release(plan)
     reader = qualify_reader()
     folder = BASE / f"horizon262-foundation-roster-296-v4-verify-{time.time_ns()}"
     census = json.loads(run(release["roster"]["path"], str(folder), "--active-census", timeout=60))
@@ -94,7 +109,7 @@ def launch():
             "AllowedCPUs=18-21", "CPUAffinity=18-21", "MemoryMax=32G", "MemorySwapMax=0",
             f"RuntimeMaxSec={RUNTIME}", "PrivateNetwork=yes", "NoNewPrivileges=yes", "TasksMax=128",
             "ProtectHome=read-only", "ProtectSystem=strict", f"ReadWritePaths={STATE}",
-            f"ReadOnlyPaths={ARCHIVE.parent}", "LimitFSIZE=64M", "UMask=0077", "Restart=no",
+            f"ReadOnlyPaths={Path(plan['archive']['path']).parent}", "LimitFSIZE=64M", "UMask=0077", "Restart=no",
             "KillMode=control-group", "OOMPolicy=kill", "UnsetEnvironment=PYTHONPATH PYTHONHOME",
         ]
         command = ["/usr/bin/python3", "-sB", image["path"], "--run", admission["sha256"]]

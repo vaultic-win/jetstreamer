@@ -14,7 +14,8 @@ from prepare_v4_on_drain import BASE, STATE as ASSEMBLY, bound, publish, referen
 
 STATE = BASE / "horizon296-v4-private-verification-v1"
 UNIT = "foundation-296-v4-private-verification-v1.service"
-ARCHIVE = ASSEMBLY / "output/epoch-296.jet"
+ASSEMBLY_RETRY = BASE / "horizon296-v4-private-assembly-v2"
+ASSEMBLY_ATTEMPTS = (ASSEMBLY, ASSEMBLY_RETRY)
 READER = BASE / "horizon296-current-reader-build-v1/output/build.json"
 READER_SHA = "54b6ca9b29f29045d2dabb5d22a007ce8cbc67d44dfd00b195284d1564f667ff"
 BOUNDARY_SHA = "c06a75f6f96fb64233e19043b21e23d5661a502e77959df277da48ea472797ff"
@@ -34,8 +35,10 @@ def identity(metadata):
 
 
 def archive_bytes(expected):
-    assert expected["path"] == str(ARCHIVE) and ARCHIVE.resolve() == ARCHIVE
-    stamp = identity(ARCHIVE.lstat())
+    archive = Path(expected["path"])
+    assert archive in {root / "output/epoch-296.jet" for root in ASSEMBLY_ATTEMPTS}
+    assert archive.resolve() == archive
+    stamp = identity(archive.lstat())
     assert expected["identity"] == stamp and expected["bytes"] == stamp["length"] > 0
     assert re.fullmatch("[0-9a-f]{64}", expected["sha256"])
     return stamp
@@ -62,12 +65,22 @@ def boundary_expectation(receipt):
 
 
 def prepare_plan():
-    drain_ref = reference(ASSEMBLY / "completion.json")
+    drains = [(version, root) for version, root in enumerate(ASSEMBLY_ATTEMPTS, 1)
+              if (root / "completion.json").is_file()]
+    [(version, root)] = drains
+    archive = root / "output/epoch-296.jet"
+    drain_ref = reference(root / "completion.json")
     drained = bound(drain_ref)
-    assert drained["schema"] == "foundation-epoch296-v4-private-assembly-verified-drain-v1"
+    assert drained["schema"] == f"foundation-epoch296-v4-private-assembly-verified-drain-v{version}"
     assert drained["publication_authorized"] is False and drained["pid1_success_cursor"]
     result = drained["assembly"]
-    assert result["schema"] == "foundation-epoch296-v4-private-assembly-completion-v1"
+    assert result["schema"] == f"foundation-epoch296-v4-private-assembly-completion-v{version}"
+    assert result["archive"]["path"] == str(archive)
+    if version == 2:
+        admission = bound(result["admission"])
+        assert result["compression"] == admission["compression"] == {"algorithm": "zstd", "level": 3}
+        assert result["prior_attempt"] == admission["prior_attempt"]
+        bound(result["prior_attempt"])
     assert (result["epoch"], result["start"], result["end"], result["slots"], result["source_archives"]) == (
         EPOCH, FIRST, LAST, SLOTS, 21,
     )
@@ -91,10 +104,10 @@ def prepare_plan():
         assert reference(binding["path"]) == binding
     assert readers["revision"] and len(readers["compiled_sources"]) == 77
 
-    full_argv = [artifacts["verify_archive"]["path"], str(ARCHIVE), "--full", "--anchor",
+    full_argv = [artifacts["verify_archive"]["path"], str(archive), "--full", "--anchor",
                  str(anchor["slot"]), anchor["blockhash"], "--expected-terminal", str(terminal["slot"]),
                  terminal["blockhash"], "--expected-provenance-sha256", provenance, "--threads", "4"]
-    plugin_argv = [artifacts["horizon_pipeline"]["path"], str(EPOCH), str(ARCHIVE.parent),
+    plugin_argv = [artifacts["horizon_pipeline"]["path"], str(EPOCH), str(archive.parent),
                    "--verify-only", "--threads", "1", "--verification-report", str(STATE / "plugin-report.json")]
     return {"schema": "foundation-epoch296-v4-private-verification-plan-v1", "epoch": EPOCH,
             "assembly": drain_ref, "boundary": boundary_ref, "reader": reader_ref,
@@ -113,7 +126,7 @@ def verify_full_log(text, blocks):
 
 def verify_plugin_report(report, argv, blocks):
     assert report["schema"] == "jetstreamer-horizon-plugin-playback-v1"
-    assert report["source"] == str(ARCHIVE.parent) and report["invocation"] == argv
+    assert report["source"] == argv[2] and report["invocation"] == argv
     assert report["full_epoch_verified"] is True
     assert (report["expected_first_slot"], report["expected_last_slot"]) == (FIRST, LAST)
     row = report["report"]
@@ -160,13 +173,14 @@ def verify(admission_ref):
     assert (group / "memory.max").read_text().strip() == str(admission["memory_bytes"])
     assert (group / "memory.swap.max").read_text().strip() == "0"
     assert os.sched_getaffinity(0) == set(admission["cpus"])
-    assert os.statvfs(ARCHIVE).f_flag & os.ST_RDONLY
-    assert not ARCHIVE.with_suffix(".jet.sha256").exists()
     plan_ref = admission["plan"]
     assert plan_ref["path"] == str(STATE / "plan.json")
     plan = bound(plan_ref)
     assert plan == prepare_plan()
     archive = plan["archive"]
+    archive_path = Path(archive["path"])
+    assert os.statvfs(archive_path).f_flag & os.ST_RDONLY
+    assert not archive_path.with_suffix(".jet.sha256").exists()
 
     full = run_reader(plan["full_argv"], "full.log", archive)
     verify_full_log(Path(full["path"]).read_text(), plan["blocks"])
@@ -177,12 +191,12 @@ def verify(admission_ref):
     plugin_path.chmod(0o400)
     plugin_report = reference(plugin_path)
 
-    with os.fdopen(os.open(ARCHIVE, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
+    with os.fdopen(os.open(archive_path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
         assert identity(os.fstat(stream.fileno())) == archive["identity"]
         assert hashlib.file_digest(stream, "sha256").hexdigest() == archive["sha256"]
         assert identity(os.fstat(stream.fileno())) == archive["identity"]
     assert archive_bytes(archive) == archive["identity"]
-    assert reference(ASSEMBLY / "completion.json") == plan["assembly"]
+    assert reference(plan["assembly"]["path"]) == plan["assembly"]
     return publish(STATE / "completion.json", {
         "schema": "foundation-epoch296-v4-private-verification-completion-v1", "epoch": EPOCH,
         "invocation_id": os.environ["INVOCATION_ID"], "admission": admission_ref, "plan": plan_ref,

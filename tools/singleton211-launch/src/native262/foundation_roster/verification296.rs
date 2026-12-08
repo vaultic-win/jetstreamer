@@ -8,6 +8,8 @@ const MEMORY: u64 = 32 << 30;
 const STATE: &str = "/var/lib/jetstreamer/horizon296-v4-private-verification-v1";
 const ASSEMBLY_DRAIN: &str =
     "/var/lib/jetstreamer/horizon296-v4-private-assembly-v1/completion.json";
+const ASSEMBLY_RETRY_DRAIN: &str =
+    "/var/lib/jetstreamer/horizon296-v4-private-assembly-v2/completion.json";
 const PYTHON: &str = "/usr/bin/python3";
 
 pub(super) fn active(n: &mut Native) -> Result<AuxiliaryOwner> {
@@ -22,6 +24,15 @@ pub(super) fn active(n: &mut Native) -> Result<AuxiliaryOwner> {
     let planned = plan.sealed()?;
     let assembly = binding(&planned["assembly"])?;
     let drained = assembly.sealed()?;
+    let expected_drain_schema = if assembly.path == Path::new(ASSEMBLY_DRAIN) {
+        "foundation-epoch296-v4-private-assembly-verified-drain-v1"
+    } else {
+        ensure!(
+            assembly.path == Path::new(ASSEMBLY_RETRY_DRAIN),
+            "foreign epoch 296 assembly drain"
+        );
+        "foundation-epoch296-v4-private-assembly-verified-drain-v2"
+    };
     let image = binding(&booking["image"])?;
     image.artifact()?;
     let census = binding(&booking["census"])?.sealed()?;
@@ -68,8 +79,7 @@ pub(super) fn active(n: &mut Native) -> Result<AuxiliaryOwner> {
             && planned["schema"] == "foundation-epoch296-v4-private-verification-plan-v1"
             && planned["epoch"] == 296
             && planned["publication_authorized"] == false
-            && assembly.path == Path::new(ASSEMBLY_DRAIN)
-            && drained["schema"] == "foundation-epoch296-v4-private-assembly-verified-drain-v1"
+            && drained["schema"] == expected_drain_schema
             && drained["publication_authorized"] == false
             && !text(&drained, "pid1_success_cursor")?.is_empty()
             && planned["archive"] == drained["assembly"]["archive"]
@@ -94,14 +104,38 @@ pub(super) fn active(n: &mut Native) -> Result<AuxiliaryOwner> {
 }
 
 pub(super) fn progress(verifier: &AuxiliaryOwner) -> Result<Value> {
-    let path = Path::new(STATE).join("full.log");
+    let state = Path::new(STATE);
+    let (phase, slots, transactions) = if let Some(log) = log_tail(&state.join("plugin.log"))? {
+        let transactions = log.lines().rev().find_map(|line| {
+            let (_, pulse) = line.split_once("horizon_tps elapsed_seconds=")?;
+            let (_, count) = pulse.split_once(" transactions=")?;
+            count.split_whitespace().next()?.parse::<u64>().ok()
+        });
+        ("plugin-playback", None, transactions)
+    } else if let Some(log) = log_tail(&state.join("full.log"))? {
+        ("full-poh", log.lines().rev().find_map(verified_slots), None)
+    } else {
+        return Ok(Value::Null);
+    };
+    Ok(json!({
+        "invocation_id": verifier.owner["InvocationID"],
+        "process_start_ticks": verifier.ticks,
+        "phase": phase,
+        "slots": slots,
+        "transactions": transactions,
+        "positions": 432_000,
+        "publication_authorized": false,
+    }))
+}
+
+fn log_tail(path: &Path) -> Result<Option<String>> {
     let mut log = match fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW)
         .open(path)
     {
         Ok(log) => log,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Value::Null),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(err.into()),
     };
     let metadata = log.metadata()?;
@@ -112,16 +146,7 @@ pub(super) fn progress(verifier: &AuxiliaryOwner) -> Result<Value> {
     log.seek(SeekFrom::Start(metadata.len().saturating_sub(8192)))?;
     let mut bytes = Vec::new();
     log.take(8192).read_to_end(&mut bytes)?;
-    let log = String::from_utf8_lossy(&bytes);
-    let slots = log.lines().rev().find_map(verified_slots);
-    Ok(json!({
-        "invocation_id": verifier.owner["InvocationID"],
-        "process_start_ticks": verifier.ticks,
-        "phase": "full-poh",
-        "slots": slots,
-        "positions": 432_000,
-        "publication_authorized": false,
-    }))
+    Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
 }
 
 fn verified_slots(line: &str) -> Option<u64> {
