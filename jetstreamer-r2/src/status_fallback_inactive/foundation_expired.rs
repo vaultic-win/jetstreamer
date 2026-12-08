@@ -408,6 +408,89 @@ fn target_unit(name: &str, epoch: u64) -> bool {
     })
 }
 
+fn loaded_cleared_228(owner: &Value, profile: Profile) -> bool {
+    profile.epoch == 228
+        && owner["Id"] == profile.unit
+        && owner["LoadState"] == "loaded"
+        && owner["SubState"] == "dead"
+        && owner["InvocationID"] == ""
+        && owner["ControlGroup"] == ""
+        && owner["NRestarts"] == "0"
+        && owner["Result"] == "success"
+        && drained(owner)
+}
+
+fn exact_cleared_228_lifecycle(records: &[Value], profile: Profile) -> bool {
+    let mut deactivated_boot = None;
+    let mut stopped = false;
+    for event in records {
+        if event["_PID"] != "1" || event["_UID"] != "0" || event["UNIT"] != profile.unit {
+            return false;
+        }
+        if event["INVOCATION_ID"] != profile.invocation {
+            if deactivated_boot.is_some() {
+                return false;
+            }
+            continue;
+        }
+        match event["MESSAGE_ID"].as_str() {
+            Some(CLEAN_EXIT) if deactivated_boot.is_none() => {
+                deactivated_boot = event["_BOOT_ID"].as_str().filter(|boot| !boot.is_empty());
+            }
+            Some(STOPPED)
+                if deactivated_boot.is_some() && event["_BOOT_ID"].as_str() == deactivated_boot =>
+            {
+                stopped = true;
+            }
+            Some(CLEAN_EXIT | STOPPED) => return false,
+            // Later accounting messages for the same closed invocation are normal.
+            Some("7d4958e842da4a758f6c1cdc7b36dcc5" | "39f53479d3a045ac8e11786248231fbf")
+                if deactivated_boot.is_some() =>
+            {
+                return false;
+            }
+            _ => (),
+        }
+    }
+    stopped
+}
+
+fn verify_loaded_cleared_228(owner: &Value, profile: Profile) -> Result<()> {
+    // Query the unit across invocations to catch a newer start even after PID 1
+    // has cleared its InvocationID too.
+    let journal = ProcessCommand::new("journalctl")
+        .args([
+            "--no-pager",
+            "--output=json",
+            "_PID=1",
+            "_UID=0",
+            &format!("UNIT={}", profile.unit),
+        ])
+        .output()?;
+    ensure!(
+        journal.status.success(),
+        "cannot authenticate epoch 228 unit journal"
+    );
+    let records = std::str::from_utf8(&journal.stdout)?
+        .lines()
+        .map(serde_json::from_str)
+        .collect::<serde_json::Result<Vec<Value>>>()?;
+    ensure!(
+        exact_cleared_228_lifecycle(&records, profile),
+        "epoch 228 exact PID 1 closure is incomplete or has a newer invocation"
+    );
+    let job = ProcessCommand::new("systemctl")
+        .args(["show", profile.unit, "--property=Job", "--value"])
+        .output()?;
+    ensure!(
+        job.status.success()
+            && std::str::from_utf8(&job.stdout)?.trim().is_empty()
+            && fleet::unit(profile.unit)? == *owner,
+        "epoch 228 loaded owner changed or acquired a job during journal verification"
+    );
+    Ok(())
+}
+
 fn unit_census(fleet: &Value, profile: Profile) -> Result<Value> {
     let current = claim_census(fleet)?;
     let mut target = serde_json::Map::new();
@@ -431,15 +514,20 @@ fn unit_census(fleet: &Value, profile: Profile) -> Result<Value> {
     }
     for (name, invocation) in exact {
         let owner = fleet::unit(name)?;
+        let cleared_228 = loaded_cleared_228(&owner, profile);
         ensure!(
             drained(&owner)
                 && (owner["InvocationID"] == invocation
-                    || (owner["LoadState"] == "not-found" && owner["InvocationID"] == ""))
+                    || (owner["LoadState"] == "not-found" && owner["InvocationID"] == "")
+                    || cleared_228)
                 && !Path::new("/sys/fs/cgroup/system.slice")
                     .join(name)
                     .try_exists()?,
             "original target owner is live, replaced or undrained: {name}"
         );
+        if cleared_228 {
+            verify_loaded_cleared_228(&owner, profile)?;
+        }
         inactive_status::no_pending_owner_trigger(name, owner["LoadState"] == "not-found")?;
         target.insert(name.into(), owner);
     }
@@ -842,6 +930,61 @@ mod tests {
         assert!(target_unit("foundation-275-next.path", 275));
         assert!(!target_unit("foundation-296-counter-2750.service", 275));
         assert!(!target_unit("foundation-274-next.service", 275));
+    }
+
+    #[test]
+    fn loaded_cleared_228_requires_exact_stop_and_no_newer_invocation() {
+        let profile = PROFILES[0];
+        let owner = json!({"Id":profile.unit,"LoadState":"loaded","ActiveState":"inactive",
+            "SubState":"dead","MainPID":"0","ControlGroup":"","Job":"","InvocationID":"",
+            "NRestarts":"0","Result":"success"});
+        assert!(loaded_cleared_228(&owner, profile));
+        assert!(!loaded_cleared_228(&owner, PROFILES[1]));
+        for (field, changed) in [
+            ("Job", "42"),
+            ("ControlGroup", "/system.slice/old"),
+            ("InvocationID", "replacement"),
+            ("ActiveState", "activating"),
+            ("SubState", "running"),
+            ("MainPID", "294"),
+            ("NRestarts", "1"),
+        ] {
+            let mut changed_owner = owner.clone();
+            changed_owner[field] = json!(changed);
+            assert!(!loaded_cleared_228(&changed_owner, profile), "{field}");
+        }
+        let event = |message, invocation, boot| {
+            json!({"UNIT":profile.unit,"INVOCATION_ID":invocation,
+            "MESSAGE_ID":message,"_PID":"1","_UID":"0","_BOOT_ID":boot})
+        };
+        let clean = event(CLEAN_EXIT, profile.invocation, "boot-original");
+        let stop = event(STOPPED, profile.invocation, "boot-original");
+        let started = "39f53479d3a045ac8e11786248231fbf";
+        let mut records = vec![
+            event(started, "earlier", "earlier-boot"),
+            clean.clone(),
+            stop.clone(),
+        ];
+        records.push(event(
+            "ae8f7b866b0347b9af31fe1c80b127c0",
+            profile.invocation,
+            "boot-original",
+        ));
+        assert!(exact_cleared_228_lifecycle(&records, profile));
+        records.push(event(started, "replacement", "later-boot"));
+        assert!(!exact_cleared_228_lifecycle(&records, profile));
+        assert!(!exact_cleared_228_lifecycle(
+            &[stop.clone(), clean.clone()],
+            profile
+        ));
+        assert!(!exact_cleared_228_lifecycle(
+            &[
+                clean.clone(),
+                event(STOPPED, profile.invocation, "other-boot")
+            ],
+            profile
+        ));
+        assert!(!exact_cleared_228_lifecycle(&[clean], profile));
     }
 
     #[test]
