@@ -14,12 +14,12 @@ import time
 
 BASE = Path("/var/lib/jetstreamer")
 KIT = Path(__file__).resolve().parent
-PARENT = BASE / "horizon231-99934488-retained-parent-preparation-v2"
+PARENT = BASE / "horizon231-99934488-retained-parent-preparation-v3"
 STATE = BASE / "horizon231-99934488-retained-static-v1"
 RELEASE = BASE / "horizon264-114072666-retained-split-fleet-v1/acceptance.json"
 HELPER = BASE / "horizon224-231-retained-overlap-actors-v1/overlap-v16.py"
 UNIT = "qa-foundation-231-99934488-retained-namespace-fixture-v1.service"
-BUILD_UNIT = "qa-foundation-231-99934488-retained-parent-build-v2.service"
+BUILD_UNIT = "qa-foundation-231-99934488-retained-parent-build-v3.service"
 ROOT = Path("/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99934488-retained-v1")
 CPU = 7
 RAM = 128 << 20
@@ -51,7 +51,7 @@ def main():
     assert launch["owner"]["Id"] == BUILD_UNIT and report["invocation_id"] == launch["owner"]["InvocationID"]
     assert report["source"] == prospect["source"]
     assert report["admission_sha256"] == launch["admission"]["sha256"]
-    assert report["revision"] == "786d3630032793ed98757f2ab97ce4124542974b"
+    assert report["revision"] == "931899eefe325522bf7fb2c566482a2f7097207a"
     assert len(report["tests_passed"]) == 5 and report["native_tests"] == ref(PARENT / "output/native-tests.txt")
     worker = prospect["historical_worker"]
     assert drain["worker"] == report["worker"] == worker

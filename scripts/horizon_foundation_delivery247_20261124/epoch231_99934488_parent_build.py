@@ -9,7 +9,7 @@ import subprocess
 
 
 KIT = Path(__file__).resolve().parent
-UNIT = "qa-foundation-231-99934488-retained-parent-build-v2.service"
+UNIT = "qa-foundation-231-99934488-retained-parent-build-v3.service"
 FEATURE = "epoch231-retained-99934488-diagnostic"
 CPU = {36, 37}
 SCRATCH = Path("/tmp/epoch231-parent")
@@ -130,7 +130,9 @@ def main():
     transcripts = []
     for name in recipe["test_names"]:
         result = subprocess.run([test_binary, "--exact", name, "--test-threads=1"],
-                                cwd=tree, env=env, check=True, capture_output=True, text=True, timeout=35)
+                                cwd=tree, env=env, capture_output=True, text=True, timeout=35)
+        print(result.stdout + result.stderr, flush=True)
+        result.check_returncode()
         assert f"test {name} ... ok" in result.stdout and "test result: ok. 1 passed; 0 failed" in result.stdout
         transcripts.append(result.stdout)
     check_source()
