@@ -13,6 +13,7 @@ from prepare_v4_on_drain import BASE, BUILD, BUILD_SHA, DRAIN, STATE, bound, pub
 
 CONTROL = BASE / "horizon-seven-publication-controller-v222"
 CADENCE = "foundation-publication-cadence-v222.service"
+RETAINED_212 = BASE / "horizon212-91635541-retained-fleet-v1"
 HOLDER = "foundation-296-retained-prefix-restore-v2.service"
 HOLDER_LAUNCH = BASE / "horizon296-retained-prefix-restore-v2/launch.json"
 UNIT = "foundation-296-v4-private-assembly-v1.service"
@@ -83,8 +84,31 @@ def current_release(registry):
         assert reference(release[label]["path"]) == release[label]
     service = props(CADENCE, "ActiveState,InvocationID,Job,Result,ExecStart,OnSuccess")
     assert (service["ActiveState"], service["Job"], service["Result"]) == ("inactive", "", "success")
+    active_ref = entry["release"]
+    if release["cadence_entry"]["path"] + " run ;" not in service["ExecStart"]:
+        active_ref = reference(RETAINED_212 / "acceptance.json")
+        descendant = bound(active_ref)
+        install_212 = bound(reference(RETAINED_212 / "installation.json"))
+        assert descendant["schema"] == "foundation-epoch212-91635541-retained-fleet-release-v1"
+        assert install_212["schema"] == "foundation-epoch212-91635541-retained-fleet-installation-v1"
+        assert descendant["previous_release"] == entry["release"]
+        assert descendant["previous_binding"] == release["cadence_entry"]
+        assert descendant["previous_roster"] == release["roster"]
+        assert install_212["acceptance"] == active_ref and install_212["prior_installation"] == entry["installation"]
+        assert install_212["same_timer_and_hooks"] is True
+        assert install_212["admission_authorized"] is install_212["publication_authorized"] is False
+        assert descendant["admission_authorized"] is descendant["publication_authorized"] is False
+        assert install_212["standing_binding"] == descendant["cadence_entry"]
+        assert install_212["same_cutoff_qualification"] == descendant["qualification"]
+        proof = bound(descendant["qualification"])
+        assert proof["schema"] == "foundation-epoch212-91635541-retained-same-cutoff-v1"
+        assert proof["same_cutoff_equivalent"] is True and proof["previous_release"] == entry["release"]
+        assert proof["roster"] == descendant["roster"]
+        for label in ("roster", "cycle", "cadence_entry"):
+            assert reference(descendant[label]["path"]) == descendant[label]
+        release = descendant
     assert release["cadence_entry"]["path"] + " run ;" in service["ExecStart"]
-    return entry, release, service
+    return entry, release, service, active_ref
 
 
 def holder_remaining(prep):
@@ -168,7 +192,7 @@ def fit(roster, service, exact_release, prep):
 
 
 def launch(registry):
-    entry, release, service = current_release(registry)
+    entry, release, service, active_ref = current_release(registry)
     preparation = reference(STATE / "preparation.json")
     prep = bound(preparation)
     assert prep["schema"] == "foundation-epoch296-v4-assembly-preparation-v1" and prep["epoch"] == 296
@@ -182,10 +206,11 @@ def launch(registry):
     roster = bound(census)
     with (CONTROL / "cycle.lock").open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        minimum, margins, owners, support, remaining = fit(roster, service, entry["release"], prep)
+        minimum, margins, owners, support, remaining = fit(roster, service, active_ref, prep)
         receipt = publish(STATE / "admission.json", {
             "schema": "foundation-epoch296-v4-private-assembly-admission-v1", "unit": UNIT,
-            "preparation": preparation, "native_registry": registry, "census": census,
+            "preparation": preparation, "native_registry": registry, "active_roster_release": active_ref,
+            "census": census,
             "holder": reference(HOLDER_LAUNCH), "holder_seconds_remaining": remaining,
             "cpus": sorted(CPUS), "memory_bytes": RAM, "output_bytes": OUTPUT_LIMIT, "evidence_bytes": EVIDENCE,
             "minimum_free_bytes": minimum, "margins": margins, "owners": owners, "supplemental": support,
