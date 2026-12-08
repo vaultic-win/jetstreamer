@@ -1,6 +1,6 @@
 [Unit]
 Description=Qualify the inert guarded epoch 264 retained-window startup
-After=foundation-publication-cadence-v222.service
+After=foundation-publication-cadence-v222.service gent-foundation-dashboard.service
 ConditionPathExists=/var/lib/jetstreamer/horizon264-114079612-retained-split-fixture-tools-v1/assets.json
 ConditionPathExists=!/var/lib/jetstreamer/horizon264-114079612-retained-split-fixture-preflight-v1/fixture-fit.json
 

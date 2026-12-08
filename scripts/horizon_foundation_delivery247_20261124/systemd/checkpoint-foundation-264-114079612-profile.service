@@ -6,6 +6,7 @@ ConditionPathExists=!/var/lib/jetstreamer/horizon264-114079612-retained-split-v1
 
 [Service]
 Type=oneshot
+ExecStartPre=/bin/sh -ec 'echo "de50913138ba50bd312ab271a22a615116a697c09ec75d7b3d195ae60e811a20  /var/lib/jetstreamer/horizon264-114079612-retained-split-fixture-tools-v1/epoch264_114079612_retained_profile.py" | /usr/bin/sha256sum --check --status'
 ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon264-114079612-retained-split-fixture-tools-v1/epoch264_114079612_retained_profile.py
 MemoryMax=1G
 MemorySwapMax=0
