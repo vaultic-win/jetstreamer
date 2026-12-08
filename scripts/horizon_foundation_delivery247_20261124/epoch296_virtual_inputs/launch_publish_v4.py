@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import stat
 import subprocess
 import sys
@@ -31,6 +32,10 @@ READER_PLAN = STATE / "reader-plan.json"
 READER_PLAN_SHA = "f2f0107ac6cb3456925a65c0f2320a48beada2e71a67f04a8c6f5027c59bead2"
 VERIFICATION_DRAIN = VERIFICATION / "verified-drain.json"
 ROSTER_SOURCE = "tools/singleton211-launch/src/native262/foundation_roster/publication296.rs"
+ROSTER_LINEAGE = {
+    "path": str(BASE / "horizon212-91635541-private-verification-v1/dispatch.py"),
+    "sha256": "dd87bca8ef1e9c2e717903b9b4e27c57ab5b887724bca7cb07b61d1869af03b4",
+}
 VIEW = STATE / "view"
 PROJECTED = VIEW / "epoch-296.jet"
 SIDECAR = VIEW / "epoch-296.jet.sha256"
@@ -148,6 +153,31 @@ def verification_input(reader):
     return drain_ref, archive
 
 
+def publication_release(registration, release, roster_build, manager):
+    if release["cadence_entry"]["path"] + " run ;" in manager["ExecStart"]:
+        return release
+
+    path = Path(ROSTER_LINEAGE["path"])
+    assert reference(path) == ROSTER_LINEAGE
+    lineage = runpy.run_path(str(path))
+    try:
+        _, live_ref, live = lineage["live_release"](manager)
+    except lineage["RetryFit"] as exc:
+        raise RetryLater(str(exc)) from exc
+
+    current_ref, current = live_ref, live
+    # live_release verified the entire sealed chain and rejected cycles.
+    while current_ref != registration["release"]:
+        current_ref = current.get("previous_release")
+        assert current_ref is not None, "Foundation cadence lacks the epoch 296 delivery enrollment"
+        current = bound(current_ref)
+
+    new_build = bound(bound(live["build_drain"])["build"])
+    assert live["roster"] == new_build["artifacts"]["horizon-native262-foundation-roster"]
+    assert new_build["compiled_sources"][ROSTER_SOURCE] == roster_build["compiled_sources"][ROSTER_SOURCE]
+    return live
+
+
 def route(registry):
     entry = bound(registry)
     assert entry["schema"] == "foundation-epoch296-publication-registration-v1"
@@ -168,8 +198,7 @@ def route(registry):
     if manager["ActiveState"] in ("active", "activating", "deactivating") or manager["Job"]:
         raise RetryLater("Foundation cadence is running")
     assert manager["ActiveState"] == "inactive" and manager["Result"] == "success"
-    assert release["cadence_entry"]["path"] + " run ;" in manager["ExecStart"]
-    return release, manager
+    return publication_release(entry, release, roster_build, manager), manager
 
 
 def runner_binding():
@@ -369,7 +398,8 @@ def dispatch(registry, preview=False):
         assert archive_bytes(archive) == archive["identity"] and reference(VERIFICATION_DRAIN) == verification
         admission = publish(STATE / "admission.json", {
             "schema": "foundation-epoch296-publication-admission-v1", "unit": UNIT, "epoch": 296,
-            "registry": registry, "release": bound(registry)["release"], "census": census,
+            "registry": registry, "release": bound(registry)["release"], "active_roster": release["roster"],
+            "census": census,
             "verification": verification, "archive": archive, "build": build, "artifact": artifact,
             "build_launch": build_launch, "build_pid1_success_cursor": build_exit, "reader_plan": reader_ref,
             "sidecar": sidecar, "mount_target": placeholder["path"], "archive_copy_bytes": 0,

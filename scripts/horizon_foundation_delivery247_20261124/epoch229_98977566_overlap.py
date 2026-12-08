@@ -28,6 +28,8 @@ RAM = 16 << 30
 DISK = 64 << 20
 TIMEOUT = 3300
 INVOCATION = "f39d7f526fbd4eac9e1645fa4a9df383"
+ROSTER_SOURCE = "tools/singleton211-launch/src/native262/foundation_roster/trace_overlap229.rs"
+ROSTER_SHA = "e18ab1ef8b7f4d47cfce1aa1d380dc2dcf6cefc00d27e1012e41acdc3a49849a"
 
 assert sha256(VERIFY.read_bytes()).hexdigest() == "ac55de99dd2f2f6729b80d599eaec0456ed28a69d7cee9a26ec65b798608ab7f"
 poh = runpy.run_path(str(VERIFY))
@@ -77,6 +79,10 @@ def census():
     if (before["ActiveState"], before["Job"], before["Result"]) != ("inactive", "", "success"):
         raise RetryFit("standing cadence is closing")
     installation, release_ref, release = common["live_release"](before)
+    build = bound(bound(release["build_drain"])["build"])
+    assert build["artifacts"]["horizon-native262-foundation-roster"] == release["roster"]
+    if build["compiled_sources"].get(ROSTER_SOURCE) != ROSTER_SHA:
+        raise RetryFit("standing roster has not enrolled the exact epoch 229 comparison")
     folder = BASE / f"horizon262-foundation-roster-229-98977566-overlap-{time.time_ns()}"
     result = subprocess.run([release["roster"]["path"], str(folder), "--active-census"],
                             capture_output=True, text=True, timeout=70)
