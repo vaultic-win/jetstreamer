@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import sys
 import time
@@ -48,6 +49,17 @@ def stamp(path):
     }
 
 
+def interrupted_progress(text, archive_bytes):
+    previous = 0
+    for line in text.splitlines():
+        match = re.fullmatch(r"epoch 296 V4 assembly wrote ([0-9]+) bytes", line)
+        assert match is not None, "prior writer transcript contains a result or unknown message"
+        written = int(match[1])
+        assert previous < written <= archive_bytes, "prior writer progress exceeds its stopped file"
+        previous = written
+    return previous
+
+
 def prior_attempt():
     launch = reference(PRIOR_STATE / "launch.json")
     prior = bound(launch)
@@ -64,13 +76,18 @@ def prior_attempt():
     cursor = manager_cursor(PRIOR_UNIT, prior["owner"]["InvocationID"], STOPPED)
     identity = stamp(archive)
     assert 0 < identity["length"] < OUTPUT_LIMIT and not identity["mode"] & 0o222
-    assert (PRIOR_STATE / "output/assembly-result.json").stat().st_size == 0
+    transcript_path = PRIOR_STATE / "output/assembly-result.json"
+    assert stamp(transcript_path)["length"] <= 64 << 10
+    transcript = reference(transcript_path)
+    last_progress = interrupted_progress(transcript_path.read_text(), identity["length"])
+    assert reference(transcript_path) == transcript
     assert not (PRIOR_STATE / "completion.json").exists()
     assert props(PRIOR_UNIT, CLOSURE_FIELDS) == expected and stamp(archive) == identity
     return {
         "schema": "foundation-epoch296-v4-private-assembly-interrupted-drain-v1",
         "launch": launch, "invocation_id": prior["owner"]["InvocationID"], "pid1_stop_cursor": cursor,
-        "archive": {"path": str(archive), "identity": identity}, "publication_authorized": False,
+        "archive": {"path": str(archive), "identity": identity}, "transcript": transcript,
+        "last_reported_bytes": last_progress, "publication_authorized": False,
     }
 
 
@@ -237,7 +254,8 @@ def start(registry):
             "AllowedCPUs=18-21", "CPUAffinity=18-21", "MemoryMax=16G", "MemorySwapMax=0",
             f"RuntimeMaxSec={RUNTIME}", "PrivateNetwork=yes", "NoNewPrivileges=yes",
             "ProtectHome=read-only", "ProtectSystem=strict", f"ReadWritePaths={OUTPUT.parent}",
-            "KillMode=control-group", "Restart=no", "UMask=0077", f"StandardOutput=append:{RESULT}",
+            "KillMode=control-group", "Restart=no", "UMask=0077",
+            f"StandardOutput=append:{RESULT}", "StandardError=journal",
             "OnSuccess=qa-foundation-296-v4-assembly-collect-v2.service",
         )
         command = [entry["image"]["path"], "assemble-v4", receipt["path"], receipt["sha256"]]
