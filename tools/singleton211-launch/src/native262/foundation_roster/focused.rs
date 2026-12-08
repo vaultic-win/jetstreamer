@@ -844,6 +844,26 @@ pub(super) const DIRECT_99926737_231: Focused = Focused {
 };
 pub(super) const DIRECT_99926737_231_FLAG: &str = "--direct231-99926737-quote";
 
+pub(super) const RETAINED_99934488_231: Focused = Focused {
+    unit: "horizon-qualify-checkpoint-continuation-231-99934488-retained-v1.service",
+    guard: "horizon-231-99934488-retained-protective-v1",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99934488-retained-v1",
+    state: "/var/lib/jetstreamer/horizon231-99934488-retained-runtime-v1",
+    last: 99_934_488,
+    scratch_cap: 8 << 30,
+    preflight_schema: "foundation-epoch231-99934488-retained-static-preflight-v1",
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH231_99934488_PREFLIGHT_SHA256") {
+        Some(sha) => sha,
+        None => "",
+    },
+    profile_sha: match option_env!("JETSTREAMER_EPOCH231_99934488_PROFILE_SHA256") {
+        Some(sha) => sha,
+        None => "",
+    },
+    ..DIRECT_99926737_231
+};
+pub(super) const RETAINED_99934488_231_FLAG: &str = "--retained231-99934488-quote";
+
 pub(super) const RETAINED_99919374_REPAIR_231: Focused = Focused {
     unit: "horizon-qualify-checkpoint-continuation-231-99919374-retained-repair-v1.service",
     guard: "horizon-231-99919374-retained-repair-protective-v1",
@@ -2602,6 +2622,7 @@ pub(super) const SCOPES: &[&Focused] = &[
     &RETAINED_99919374_REPAIR_231,
     &RETAINED_99926737_231,
     &DIRECT_99926737_231,
+    &RETAINED_99934488_231,
     &GAP_230,
     &HOURLY_230,
     &SECOND_HOURLY_230,
@@ -5220,7 +5241,7 @@ impl Focused {
     }
 
     fn is_adjacent_231(&self) -> bool {
-        [ADJACENT_99849803_231.unit, ADJACENT_RETRY_231.unit, ADJACENT_99857650_231.unit, ADJACENT_99865367_231.unit, ADJACENT_99873490_231.unit, ADJACENT_99881173_231.unit, RETAINED_99888826_231.unit, RETAINED_99888826_RETRY_231.unit, RETAINED_99896114_231.unit, RETAINED_99904088_231.unit, RETAINED_99911642_231.unit, RETAINED_99919374_231.unit, RETAINED_99919374_REPAIR_231.unit, RETAINED_99926737_231.unit, DIRECT_99926737_231.unit]
+        [ADJACENT_99849803_231.unit, ADJACENT_RETRY_231.unit, ADJACENT_99857650_231.unit, ADJACENT_99865367_231.unit, ADJACENT_99873490_231.unit, ADJACENT_99881173_231.unit, RETAINED_99888826_231.unit, RETAINED_99888826_RETRY_231.unit, RETAINED_99896114_231.unit, RETAINED_99904088_231.unit, RETAINED_99911642_231.unit, RETAINED_99919374_231.unit, RETAINED_99919374_REPAIR_231.unit, RETAINED_99926737_231.unit, DIRECT_99926737_231.unit, RETAINED_99934488_231.unit]
             .contains(&self.unit)
     }
 
@@ -7139,6 +7160,149 @@ impl Focused {
         Ok(())
     }
 
+    fn retained_99934488_preflight(
+        &self,
+        profile_ref: &Bound,
+        receipt: &Value,
+        profile: &Value,
+    ) -> Result<()> {
+        let layout_ref = binding(&receipt["layout"])?;
+        let layout = layout_ref.sealed()?;
+        let namespace_ref = binding(&receipt["namespace"])?;
+        let namespace = namespace_ref.sealed()?;
+        let qualification = binding(&receipt["guard_qualification"])?.sealed()?;
+        let guard = binding(&qualification["guard_validation"])?.sealed()?;
+        let guard_plan = binding(&qualification["guard_plan"])?.sealed()?;
+        let prospect_ref = binding(&layout["prospect"])?;
+        let prospect = prospect_ref.sealed()?;
+        let source_ref = binding(&layout["small_inputs"]["source"])?;
+        let source = source_ref.sealed()?;
+        let bootstrap =
+            binding(&layout["small_inputs"]["bootstrap_terminal"])?.sealed()?;
+        let bootstrap_verification =
+            binding(&layout["small_inputs"]["bootstrap_verification"])?.sealed()?;
+        let seam = binding(&prospect["seam_terminal"])?.sealed()?;
+        let overlap = binding(&prospect["overlap"]["verified_drain"])?.sealed()?;
+        let verification = binding(&overlap["completion"])?.sealed()?;
+        let snapshot_stamp = &layout["snapshot"]["identity"];
+        let snapshot = Path::new(text(&layout["snapshot"], "target")?);
+        let local = snapshot.symlink_metadata()?;
+        let node = binding(&profile["node"])?;
+        let worker = binding(&profile["worker"])?;
+        node.artifact()?;
+        worker.artifact()?;
+        binding(&profile["guard"])?.artifact()?;
+        let inputs = json!({
+            "genesis": layout["small_inputs"]["genesis"],
+            "hourly_source": source_ref,
+            "index_projection": layout["small_inputs"]["projection"],
+            "predecessor_terminal": layout["small_inputs"]["bootstrap_terminal"],
+            "predecessor_verification": layout["small_inputs"]["bootstrap_verification"],
+            "snapshot": {"path": snapshot, "sha256": snapshot_stamp["sha256"]},
+            "worker": worker,
+        });
+        ensure!(
+            receipt["schema"] == self.preflight_schema
+                && receipt["profile"] == json!(profile_ref)
+                && receipt["epoch"] == self.epoch
+                && receipt["first_slot"] == self.first
+                && receipt["last_slot"] == self.last
+                && receipt["worker_execution"] == false
+                && receipt["production_admission"] == false
+                && receipt["publication_authorized"] == false
+                && profile["schema"] == "foundation-epoch231-adjacent-runtime-profile-v1"
+                && profile["unit"] == self.unit
+                && profile["run_root"] == self.root
+                && profile["properties"]["MemoryMax"] == self.producer_memory.to_string()
+                && profile["properties"]["MemorySwapMax"] == "0"
+                && profile["properties"]["AllowedCPUs"] == self.cpus
+                && profile["guarded_whole_tree_cap_bytes"] == self.scratch_cap
+                && profile["receipt_disk_bytes"] == self.receipt_disk
+                && profile["adjacent_layout"] == json!(layout_ref)
+                && profile["namespace"] == json!(namespace_ref)
+                && layout["run_root"] == self.root
+                && profile["node_plan_inputs"] == inputs
+                && layout["images"]["node"] == json!(node)
+                && layout["images"]["worker"] == json!(worker)
+                && profile["readonly_bindings"] == layout["indices"]
+                && profile["predecessor_verification"] == inputs["predecessor_verification"]
+                && profile["runtime_guard"] == receipt["guard_qualification"]
+                && profile["guard"] == qualification["guard"]
+                && profile["static_guard_plan"] == qualification["guard_plan"]
+                && qualification["namespace"] == json!(namespace_ref)
+                && qualification["layout"] == json!(layout_ref)
+                && qualification["replay_admitted"] == false
+                && qualification["publication_authorized"] == false
+                && qualification["profile_bound_to_invocation"] == false
+                && guard_plan["unit"] == self.unit
+                && guard_plan["worker_root"] == self.root
+                && guard_plan["maximum_root_physical_bytes"] == self.scratch_cap
+                && guard["validated"] == true
+                && guard["unit"] == self.unit
+                && guard["self_sha256"] == profile["guard"]["sha256"]
+                && guard["plan_sha256"] == profile["static_guard_plan"]["sha256"]
+                && guard["resource_samples_taken"] == 0
+                && guard["producer_signaled"] == false
+                && namespace["schema"] == "foundation-epoch231-99934488-retained-namespace-completion-v1"
+                && namespace["layout"] == json!(layout_ref)
+                && namespace["replay_admitted"] == false
+                && namespace["fixture"]["uid"] == 1000
+                && namespace["fixture"]["indices"] == 3
+                && namespace["fixture"]["images"] == layout["images"]
+                && namespace["fixture"]["layout_sha256"] == layout_ref.sha256
+                && namespace["fixture"]["scratch_no_swap_bytes"] == profile["scratch_tmpfs_bytes"]
+                && profile["scratch_tmpfs_bytes"] == (96_u64 << 30)
+                && namespace["fixture"]["replay_started"] == false,
+            "epoch 231 retained namespace, guard or admission profile differs"
+        );
+        ensure!(
+            source_ref.sha256 == "1b5f4087c090532c94b4d789566cebc93e15ad5bcf55c3b3b50ad8456328a9d3"
+                && source["first_slot"] == self.first
+                && source["last_slot"] == self.last
+                && source["positions"] == self.last - self.first + 1
+                && source["total_recorded_blocks"] == 13_900
+                && source["retained_bootstrap_custody"] == prospect["snapshot_custody"]
+                && source["predecessor_terminal"] == prospect["seam_terminal"]
+                && source["predecessor_verified_drain"] == prospect["overlap"]["verified_drain"]
+                && source["checkpoint"] == seam["private_output"]["terminal_checkpoint"]
+                && source["checkpoint"]["slot"] == 99_926_737_u64
+                && seam["producer_drained"] == true
+                && seam["guard_drained"] == true
+                && seam["failure"].is_null()
+                && verification["terminal"] == prospect["seam_terminal"]
+                && verification["archive"] == seam["private_output"]["archive"]
+                && verification["archive"] == prospect["overlap"]["archive"]
+                && verification["manifest"] == prospect["overlap"]["manifest"]
+                && verification["producer_invocation"] == seam["invocation_id"]
+                && verification["positions"] == 7_363
+                && verification["blocks"] == 6_700
+                && verification["full_poh_verified"] == true
+                && verification["verified"] == true
+                && verification["publication_authorized"] == false
+                && bootstrap["private_output"]["terminal_checkpoint"]["slot"] == self.first - 1
+                && bootstrap["guard_drained"] == true
+                && bootstrap_verification["producer_invocation"] == bootstrap["invocation_id"]
+                && bootstrap_verification["archive"] == bootstrap["private_output"]["archive"]
+                && bootstrap_verification["full_poh_verified"] == true
+                && bootstrap_verification["verified"] == true
+                && !prospect["snapshot"].is_null()
+                && layout["snapshot"]["target"] == prospect["snapshot"]["path"]
+                && snapshot_stamp == &prospect["snapshot"]
+                && local.is_file()
+                && local.uid() == 0
+                && local.nlink() == 1
+                && local.mode() & 0o022 == 0
+                && snapshot.canonicalize()? == snapshot
+                && local.dev() == num(snapshot_stamp, "device")?
+                && local.ino() == num(snapshot_stamp, "inode")?
+                && local.len() == num(snapshot_stamp, "bytes")?
+                && i128::from(local.ctime()) * 1_000_000_000 + i128::from(local.ctime_nsec())
+                    == i128::from(num(snapshot_stamp, "ctime_ns")?),
+            "epoch 231 retained bootstrap or verified Bank seam differs"
+        );
+        Ok(())
+    }
+
     pub(super) fn preflight(&self) -> Result<Bound> {
         let state = Path::new(self.state);
         let name = if [RETAINED_99618434_230.unit, RETAINED_99625903_230.unit].contains(&self.unit) {
@@ -7156,6 +7320,10 @@ impl Focused {
         let profile = profile_ref.sealed()?;
         if self.unit == DIRECT_99926737_231.unit {
             self.direct_231_preflight(&profile_ref, &receipt, &profile)?;
+            return Ok(reference);
+        }
+        if self.unit == RETAINED_99934488_231.unit {
+            self.retained_99934488_preflight(&profile_ref, &receipt, &profile)?;
             return Ok(reference);
         }
         if self.is_checkpoint264() {
