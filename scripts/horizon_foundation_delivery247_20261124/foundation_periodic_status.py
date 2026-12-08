@@ -312,7 +312,7 @@ def checkpoint_counters(owner, launch, binary, phase):
         raise OwnerChanged(owner["Id"])
     return {"first_counter": first, "last_counter": last}
 
-def checkpoint_212_task(now):
+def checkpoint_212_task():
     state = BASE / "horizon212-91635541-private-overlap-v1"
     unit = "qa-foundation-212-91635541-private-overlap-v1.service"
     try:
@@ -668,10 +668,10 @@ def plan_tasks(fleet, observer, inventory, statuses, sample, now):
             notes[epoch] = f"private replay scope changed or lacks accepted evidence: {error}"
     if 212 not in excluded and 212 not in tasks:
         try:
-            if checkpoint := checkpoint_212_task(now):
+            if checkpoint := checkpoint_212_task():
                 tasks[212] = checkpoint
                 notes.pop(212, None)
-        except (AssertionError, KeyError, OSError, subprocess.SubprocessError) as error:
+        except (AssertionError, KeyError, OwnerChanged, OSError, subprocess.SubprocessError) as error:
             notes[212] = f"private checkpoint verification evidence gate: {error}"
     if 230 not in excluded and 230 not in tasks:
         try:
