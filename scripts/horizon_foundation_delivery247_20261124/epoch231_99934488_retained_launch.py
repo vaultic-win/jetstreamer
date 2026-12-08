@@ -12,6 +12,8 @@ import sys
 import tempfile
 import time
 
+sys.path.insert(1, "/var/lib/jetstreamer/horizon-seven-publication-controller-v222")
+
 from epoch231_99934488_retained_cadence import BASE, CONTROL, KIND, ROOT, STATE, UNIT, checked_release
 
 HELPER = BASE / "horizon224-231-retained-overlap-actors-v1/overlap-v16.py"

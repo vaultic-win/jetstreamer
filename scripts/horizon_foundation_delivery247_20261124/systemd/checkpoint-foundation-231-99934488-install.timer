@@ -1,0 +1,10 @@
+[Unit]
+Description=Reconcile missed epoch 231 install and launch receipt events
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=3min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target
