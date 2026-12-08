@@ -99,9 +99,13 @@ const EPOCH227_98163407_END_EXCLUSIVE: u64 = 98_163_408;
 const EPOCH227_98170549_END_EXCLUSIVE: u64 = 98_170_550;
 const EPOCH227_98178132_END_EXCLUSIVE: u64 = 98_178_133;
 const EPOCH227_98186081_END_EXCLUSIVE: u64 = 98_186_082;
+const EPOCH227_98233224_SNAPSHOT_SLOT: u64 = 98_217_355;
+const EPOCH227_98233224_END_EXCLUSIVE: u64 = 98_233_225;
 
 fn epoch227_snapshot_slot() -> u64 {
-    if cfg!(any(
+    if cfg!(feature = "epoch227-v1-6-25-retained-98233224") {
+        EPOCH227_98233224_SNAPSHOT_SLOT
+    } else if cfg!(any(
         feature = "epoch227-v1-6-25-adjacent-98163407",
         feature = "epoch227-v1-6-25-retained-98170549",
         feature = "epoch227-v1-6-25-retained-98178132",
@@ -184,7 +188,8 @@ compile_error!("select only one bounded epoch 227 checkpoint");
         feature = "epoch227-v1-6-25-adjacent-98163407",
         feature = "epoch227-v1-6-25-retained-98170549",
         feature = "epoch227-v1-6-25-retained-98178132",
-        feature = "epoch227-v1-6-25-retained-98186081"
+        feature = "epoch227-v1-6-25-retained-98186081",
+        feature = "epoch227-v1-6-25-retained-98233224"
     ),
     any(
         feature = "epoch227-v1-6-25-diagnostic",
@@ -198,6 +203,18 @@ compile_error!("select only one bounded epoch 227 checkpoint");
     )
 ))]
 compile_error!("the adjacent epoch 227 route cannot combine earlier windows");
+#[cfg(all(
+    feature = "epoch227-v1-6-25-retained-98233224",
+    any(
+        feature = "epoch227-v1-6-25-adjacent-98148166",
+        feature = "epoch227-v1-6-25-adjacent-98155903",
+        feature = "epoch227-v1-6-25-adjacent-98163407",
+        feature = "epoch227-v1-6-25-retained-98170549",
+        feature = "epoch227-v1-6-25-retained-98178132",
+        feature = "epoch227-v1-6-25-retained-98186081"
+    )
+))]
+compile_error!("select only one retained or adjacent epoch 227 checkpoint");
 #[cfg(all(feature = "epoch227-v1-6-25-adjacent-98148166", feature = "epoch227-v1-6-25-adjacent-98155903"))]
 compile_error!("select only one adjacent epoch 227 checkpoint");
 #[cfg(all(
@@ -1278,6 +1295,8 @@ fn effective_max_supported_entry_slot_exclusive() -> u64 {
         EPOCH227_98178132_END_EXCLUSIVE
     } else if cfg!(feature = "epoch227-v1-6-25-retained-98186081") {
         EPOCH227_98186081_END_EXCLUSIVE
+    } else if cfg!(feature = "epoch227-v1-6-25-retained-98233224") {
+        EPOCH227_98233224_END_EXCLUSIVE
     } else if cfg!(feature = "epoch227-v1-6-25-adjacent-98163407") {
         EPOCH227_98163407_END_EXCLUSIVE
     } else if cfg!(feature = "epoch227-v1-6-25-adjacent-98155903") {
@@ -2362,6 +2381,8 @@ mod tests {
                 98_178_133
             } else if cfg!(feature = "epoch227-v1-6-25-retained-98186081") {
                 98_186_082
+            } else if cfg!(feature = "epoch227-v1-6-25-retained-98233224") {
+                98_233_225
             } else if cfg!(feature = "epoch227-v1-6-25-adjacent-98163407") {
                 98_163_408
             } else if cfg!(feature = "epoch227-v1-6-25-adjacent-98155903") {
@@ -3506,7 +3527,8 @@ mod tests {
             feature = "epoch227-v1-6-25-adjacent-98163407",
             feature = "epoch227-v1-6-25-retained-98170549",
             feature = "epoch227-v1-6-25-retained-98178132",
-            feature = "epoch227-v1-6-25-retained-98186081"
+            feature = "epoch227-v1-6-25-retained-98186081",
+            feature = "epoch227-v1-6-25-retained-98233224"
         )),
         any(
             feature = "epoch227-v1-6-25-diagnostic",
