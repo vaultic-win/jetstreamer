@@ -1,0 +1,10 @@
+[Unit]
+Description=Retry epoch 231 controls qualification when the host is busy
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=2min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target
