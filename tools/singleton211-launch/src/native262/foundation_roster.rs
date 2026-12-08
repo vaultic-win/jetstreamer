@@ -27,6 +27,7 @@ pub mod holding271_tail;
 pub mod holding288;
 mod restore263;
 mod restore266;
+mod keeper266;
 mod retired261;
 mod interval141;
 mod replay256;
@@ -3069,6 +3070,8 @@ fn measure(
             let holder = active_prefix_restore_296.as_ref().context("epoch 296 selector lacks a live holder")?;
             holding296_prefix_selection::active(n, holder)
         }).transpose()?;
+    let active_keeper_266 = before.contains(keeper266::UNIT)
+        .then(|| keeper266::active(n)).transpose()?;
     let extraction_271 = extraction271::active(n, before.contains(extraction271::UNIT))?;
     let auxiliary = [
         (extraction271::UNIT, extraction_271.as_ref().map(|(owner, _)| owner)),
@@ -3092,6 +3095,7 @@ fn measure(
         (overlap229::UNIT, active_overlap_229.as_ref()),
         (overlap_231_unit, active_overlap_231.as_ref()),
         (restore266::UNIT, active_restore_266.as_ref()),
+        (keeper266::UNIT, active_keeper_266.as_ref()),
         (archive_restore_266_unit, active_archive_restore_266.as_ref()),
         (bootstrap296::UNIT, active_bootstrap_296.as_ref()),
         (capture266::UNIT, active_capture_266.as_ref()),
@@ -4139,6 +4143,11 @@ fn measure(
         ensure!(exclusive.is_disjoint(&units::parse_cpu_list("32-39,96-103")?),
             "epoch {epoch} overlaps the epoch 266 checkpoint's physical cores");
     }
+    if active_keeper_266.is_some() {
+        let cores = units::parse_cpu_list(keeper266::EXCLUSIVE)?;
+        replay296::verify_cpu_group(keeper266::CPUS, &cores)?;
+        ensure!(exclusive.is_disjoint(&cores), "epoch {epoch} overlaps the epoch 266 keeper");
+    }
     if active_archive_restore_266.is_some() {
         let cores = units::parse_cpu_list(restore266::ARCHIVE_EXCLUSIVE)?;
         replay296::verify_cpu_group(restore266::ARCHIVE_CPUS, &cores)?;
@@ -4722,7 +4731,8 @@ fn measure(
         - archive_restore_266_allocated.min(restore266::ARCHIVE_BYTES);
     let bootstrap_296_disk = active_bootstrap_296.as_ref().map_or(0, |_| bootstrap296::DISK);
     let restore_266_disk = active_restore_266.as_ref().map_or(0, |_| restore266::RECEIPT_DISK);
-    let all_restore_266_disk = capacity::add(restore_266_disk, archive_restore_266_remaining)?;
+    let keeper_266_disk = active_keeper_266.as_ref().map_or(0, |_| keeper266::DISK);
+    let all_restore_266_disk = capacity::add(capacity::add(restore_266_disk, archive_restore_266_remaining)?, keeper_266_disk)?;
     let overlap_266_disk = active_overlap_266.as_ref().map_or(0, |_| {
         if overlap_266_unit == window266_next::RETAINED_OVERLAP_UNIT {
             window266_next::RETAINED_OVERLAP_DISK
@@ -5032,6 +5042,9 @@ fn measure(
         "memory_shortfall_bytes":hard.saturating_sub(resources_before.0).max(growth_memory.saturating_sub(available_memory)),
         "fits":required<=free && hard<=resources_before.0 && growth_memory<=available_memory,
         "cpus":cpus,"candidate_mount":mount,"delivery_booking":delivery_ref});
+    if active_keeper_266.is_some() {
+        fit["active_keeper_266_receipt_bytes"] = json!(keeper_266_disk);
+    }
     if verification_229_disk > 0 {
         fit["active_verification_229_receipt_bytes"] = json!(verification_229_disk);
     }
@@ -5216,6 +5229,9 @@ fn measure(
         "active_delivery_263_claim":active_deliveries.get(&263).map(|(claim, _, _, _)| claim),
         "active_replay_262_registration":live_replays.get(&262).map(|replay| &replay.reference),
         "active_replay_296_registration":live_replays.get(&296).map(|replay| &replay.reference)});
+    if let Some(keeper) = active_keeper_266.as_ref() {
+        evidence["active_keeper_266_launch"] = json!(&keeper.launch);
+    }
     evidence["active_overlap_212_launch"] = json!(active_overlap_212.as_ref().map(|r| &r.launch));
     if let Some(restore) = active_prefix_restore_296.as_ref() {
         evidence["active_prefix_restore_296_launch"] = json!(&restore.launch);
