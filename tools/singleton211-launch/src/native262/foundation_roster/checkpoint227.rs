@@ -355,7 +355,7 @@ pub const RETAINED_98233224: Scope = Scope {
     guard_binary: "/var/lib/jetstreamer/horizon227-checkpoint-98233224-retained-guard-build-v1/output/guard",
     controller: "qa-227-checkpoint-98233224-retained-controller-v1.service",
     last: 98_233_224,
-    accounts_hash: "B7eSQFEBXvV4nFWLG3jGo4413P4KayVjiRxz1Xd5tnc",
+    accounts_hash: "B7eSQFEBXvV4nFWLG3jGo4413P4BKayVjiRxz1Xd5tnc",
     blockhash: "AhZdV3aaCZAtWjjpNM3GEy3EmMjkfzSYHR35rPewrfXB",
 };
 

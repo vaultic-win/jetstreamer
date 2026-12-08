@@ -320,6 +320,7 @@ mod tests {
         );
         assert_eq!(route.last - route.checkpoint_start().2 + 1, OUTPUT_COUNT);
         assert_eq!(route.output_name(), "epoch-227-through-98233224.jet");
+        assert_eq!(route.accounts_hash, "B7eSQFEBXvV4nFWLG3jGo4413P4BKayVjiRxz1Xd5tnc");
         assert_eq!(route.cpu_group(), ("8,10,16-23", "8,10,16-23,72,74,80-87"));
         assert_eq!(route.disk(), (5 << 30) + (96 << 20));
         assert!(disjoint_predecessor(route).is_err());
