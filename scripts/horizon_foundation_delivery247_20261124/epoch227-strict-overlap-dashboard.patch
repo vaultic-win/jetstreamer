@@ -1,0 +1,72 @@
+--- a/gent_dashboard_live_delivery_retained_227.py
++++ b/gent_dashboard_live_delivery_retained_227.py
+@@ -3662,6 +3662,59 @@
+                       if read_delta else "The overlap verifier is processing buffered archive data."),
+         "verification_delta_unit": "read_bytes" if read_delta else "cpu_ticks",
+     }
++
++
++def strict_227_overlap_lane(eta):
++    state = PUBLISHER_STATE.parent / "horizon227-checkpoint-98233224-retained-production-v1/strict-overlap-run-v1"
++    if not (state / "launch.json").is_file():
++        return None
++    launch_ref = receipt_ref(state / "launch.json")
++    launch = bound(launch_ref)
++    admission = bound(launch["admission"])
++    owner = launch["owner"]
++    if (owner["Id"] != "qa-foundation-227-98233224-strict-overlap-v1.service"
++            or admission["schema"] != "foundation-epoch227-98233224-strict-overlap-admission-v1"
++            or launch["publication_authorized"] is not False
++            or admission["publication_authorized"] is not False):
++        return None
++    completion = state / "completion.json"
++    if completion.is_file():
++        closed = bound(receipt_ref(completion))
++        comparison = bound(closed["result"])
++        if (closed["launch"] == launch_ref and closed["pid1_success_cursor"]
++                and closed["publication_authorized"] is False
++                and comparison["strict_overlap_accepted"] is True
++                and (comparison["first_slot"], comparison["last_slot"], comparison["positions"])
++                == (98_217_356, 98_225_281, 7_926)):
++            return {"epoch": 227, "work": "Checkpoint handoff", "state": "Stalled",
++                    "executing_replay": False, "slot": 98_233_224, "eta": eta,
++                    "attention": "All 7,926 strict overlap positions passed. The next replay is awaiting admission."}
++        return None
++    proof = bound(receipt_ref(state / "first-protected-progress.json"))
++    if (proof["schema"] != "foundation-epoch227-98233224-strict-overlap-first-progress-v1"
++            or proof["launch"] != launch_ref or proof["owner"] != owner
++            or proof["invocation_id"] != owner["InvocationID"]
++            or proof["publication_authorized"] is not False):
++        return None
++    start_ticks = proof["measurements"][0]["process_start_ticks"]
++    scope = launch | {"process_start_ticks": start_ticks}
++    process = live_owner(scope)
++    binary = Path(admission["inputs"]["binary"]["path"])
++    if process is None or not (process / "exe").samefile(binary):
++        return None
++    def read_returned():
++        return int((process / "io").read_text().splitlines()[0].removeprefix("rchar: "))
++    before = read_returned()
++    time.sleep(0.35)
++    after = read_returned()
++    if live_owner(scope) != process or not (process / "exe").samefile(binary):
++        return None
++    row = verification_lane(227, "Strict archive overlap verification", 98_233_224, None, None,
++                            max(0, after - before), launch, datetime.now(UTC), eta)
++    if after > before:
++        row.update(verification_delta_unit="read_bytes",
++                   attention=f"The private verifier read {after - before:,} bytes while checking the retained overlap.")
++    return row
+ 
+ 
+ def lane_rows(fleet, observer, sample, forecasts):
+@@ -4066,7 +4119,8 @@
+                                          for row in fleet["epochs"]):
+         rows[:] = [row for row in rows if row["epoch"] != 227]
+         rows.append(direct_227)
+-    for epoch, meter in ((227, epoch227_intake_lane), (266, retained_266_overlap_lane),
++    for epoch, meter in ((227, lambda eta: strict_227_overlap_lane(eta) or epoch227_intake_lane(eta)),
++                         (266, retained_266_overlap_lane),
+                          (296, retained_296_stream_lane)):
+         if any(row["epoch"] == epoch and row["state"] == "remote-ready" for row in fleet["epochs"]):
+             continue
