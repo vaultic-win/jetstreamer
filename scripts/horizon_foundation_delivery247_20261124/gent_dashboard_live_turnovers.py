@@ -144,9 +144,61 @@ def periodic_readbacks(fleet, sample, root=PERIODIC_STATUS):
     return statuses
 
 
+def publication_readback(fleet, sample):
+    claims = [row for row in fleet["active"] if row["epoch"] == 296 and row["phase"] == "upload-readback"]
+    if len(claims) != 1:
+        return None
+    owner = claims[0].get("unit") or {}
+    now = datetime.now(UTC)
+    for path in sorted(PERIODIC_STATUS.glob("*-event-296-delivery/summary.json"), reverse=True):
+        try:
+            summary = json.loads(path.read_bytes())
+            accepted = summary["accepted_observation"]
+            if dashboard.bound(accepted["fleet"]) != fleet or summary["publication_authorized"] is not False:
+                continue
+            outcome = summary["outcomes"]["296"]
+            completion = dashboard.bound(outcome["completion"])
+            intent = dashboard.bound(completion["intent"])
+            evidence = intent["evidence"]
+            payload = dashboard.bound(completion["readback"])
+            at = datetime.fromisoformat(payload["sampled_at_utc"])
+            remaining = payload["estimated_remaining_millis"]
+            current = evidence["owner"]
+            if (outcome["outcome"] != "refreshed" or completion["sidecar_race_detected"]
+                    or completion["authenticated_exact_byte_readback"] is not True
+                    or completion["key"] != "epoch-296.epoch-status.json"
+                    or completion["readback"]["sha256"] != intent["payload"]["sha256"]
+                    or intent["accepted_observation"] != accepted
+                    or evidence["estimate_through_verified_sidecar"] is not True
+                    or payload["epoch"] != 296 or not sample <= at <= now < at + timedelta(minutes=5)
+                    or type(remaining) is not int or remaining <= 0
+                    or any(current[key] != owner[key] for key in ("Id", "InvocationID", "MainPID"))):
+                continue
+            active = subprocess.check_output([
+                "/usr/bin/systemctl", "show", current["Id"],
+                "-p", "ActiveState,SubState,InvocationID,MainPID",
+            ], timeout=5, text=True)
+            props = dict(line.split("=", 1) for line in active.splitlines())
+            if any(props[key] != current[key] for key in ("ActiveState","SubState","InvocationID","MainPID")):
+                continue
+            return payload, evidence, (at + timedelta(milliseconds=remaining)).isoformat()
+        except (KeyError, ValueError, OSError, TypeError, subprocess.SubprocessError):
+            continue
+    return None
+
+
+def delivery_readbacks(fleet, sample):
+    statuses = periodic_readbacks(fleet, sample)
+    if (event := publication_readback(fleet, sample)) is not None:
+        current = statuses.get(296)
+        if current is None or event[0]["sampled_at_utc"] >= current[0]["sampled_at_utc"]:
+            statuses[296] = event
+    return statuses
+
+
 def eta_rows(fleet, sample, receipts):
     forecasts = {row["epoch"]: row for row in previous_etas(fleet, sample, receipts)}
-    for epoch, (_, _, eta) in periodic_readbacks(fleet, sample).items():
+    for epoch, (_, _, eta) in delivery_readbacks(fleet, sample).items():
         forecasts[epoch] = {
             "epoch": epoch, "eta": eta, "eta_basis": "Authenticated R2 status through verified sidecar",
         }
@@ -155,6 +207,17 @@ def eta_rows(fleet, sample, receipts):
 
 def periodic_lane(epoch, payload, evidence, eta, prior):
     row = dict(prior, epoch=epoch, eta=eta)
+    if epoch == 296 and evidence["phase"] in ("R2 upload", "R2 readback", "public playback"):
+        delivery = {"epoch": epoch, "eta": eta, "work": evidence["phase"].replace("public playback", "Public playback"),
+                    "executing_replay": False, "slot": None, "phase_observed_at": payload["sampled_at_utc"]}
+        count, advance, total = evidence.get("completed_bytes"), evidence.get("byte_delta"), payload["jet_size_bytes"]
+        if (type(count) is int and type(advance) is int and 0 < advance <= count <= total
+                and payload["phase"] in ("upload", "readback")):
+            return delivery | {"state": "Progressing", "verification_delta": advance,
+                               "completed_bytes": count, "total_bytes": total,
+                               "attention": "R2 acknowledged more archive bytes." if payload["phase"] == "upload"
+                                            else "Authenticated whole-object readback advanced."}
+        return delivery | {"state": "Stalled", "attention": "The live delivery phase has no comparable counter advance yet."}
     if payload["phase"] != "verification":
         return row
     if evidence["phase"] == "actively owned repair":
@@ -199,7 +262,7 @@ def lane_rows(fleet, observer, sample, forecasts):
             rows = [row for row in rows if row["epoch"] != replacement["epoch"]]
             rows.append(replacement)
     by_epoch = {row["epoch"]: row for row in rows}
-    for epoch, (payload, evidence, eta) in periodic_readbacks(fleet, sample).items():
+    for epoch, (payload, evidence, eta) in delivery_readbacks(fleet, sample).items():
         replacement = periodic_lane(epoch, payload, evidence, eta, by_epoch.get(epoch, {}))
         if "state" in replacement:
             by_epoch[epoch] = replacement
