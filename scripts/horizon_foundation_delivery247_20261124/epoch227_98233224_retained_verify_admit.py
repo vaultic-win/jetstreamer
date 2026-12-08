@@ -62,7 +62,9 @@ def release_for(command, ref, bound):
     raise RuntimeError("installed cadence entry has no verified retained verifier binding")
 
 
-def current_window(ops, deadline=735):
+def current_window(ops, deadline=150):
+    # Only the census, fit recheck and launch need the quiet cadence window.
+    # The private verifier itself has disjoint CPUs and a separate bounded unit.
     props, run = ops["props"], ops["run"]
     cadence = props(CADENCE, STATUS)
     if cadence["ActiveState"] != "inactive" or cadence["Job"] or cadence["Result"] != "success":
