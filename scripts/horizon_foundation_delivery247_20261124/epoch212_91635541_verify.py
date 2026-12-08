@@ -49,6 +49,21 @@ OWNER = "Id,ActiveState,InvocationID,MainPID,ControlGroup,AllowedCPUs,MemoryMax,
 CADENCE_FIELDS = "ActiveState,Job,InvocationID,Result,ExecStart"
 SUCCESS = "7ad2d189f7e94e70a38c781354912448"
 
+TOKEN_CONTROLLER = "qa-229-hourly-98977565-token-trial-controller-v1.service"
+TOKEN_CONTROLLER_LAUNCH = BASE / "horizon229-98977565-token-trial-fleet-v1/controller-launch.json"
+CHECKPOINT_SUPPORT = {
+    "checkpoint-foundation-227-98241655-private-verification.service":
+        ("horizon227-98241655-private-verification-v1", "dispatch", 0),
+    "qa-foundation-227-98241655-private-verification-v1.service":
+        ("horizon227-98241655-private-verification-v1", "launch", 64 << 20),
+    "qa-foundation-227-98241655-overlap-dispatch-v1.service":
+        ("horizon227-checkpoint-98241655-retained-production-v1/strict-overlap-run-v1", "dispatch", 0),
+    "qa-foundation-227-98241655-strict-overlap-v1.service":
+        ("horizon227-checkpoint-98241655-retained-production-v1/strict-overlap-run-v1", "launch", 64 << 20),
+    "qa-foundation-230-99633916-overlap-dispatch-v1.service":
+        ("horizon230-99633916-private-overlap-v1", "dispatch", 0),
+}
+
 
 class RetryFit(Exception):
     """An unrelated live lifecycle can clear the fit gate on a later observation."""
@@ -333,6 +348,23 @@ def take_census():
     return manager, install, release_ref, census
 
 
+def checkpoint_support(owners, dispatch_ref):
+    support = {
+        DISPATCH: (Path(dispatch_ref["path"]), "owner", EVIDENCE),
+        TOKEN_CONTROLLER: (TOKEN_CONTROLLER_LAUNCH, "owner", 128 << 20),
+    }
+    for unit in owners.keys() & CHECKPOINT_SUPPORT.keys():
+        directory, kind, disk = CHECKPOINT_SUPPORT[unit]
+        if kind == "dispatch":
+            invocation = owners[unit]["InvocationID"]
+            assert re.fullmatch(r"[0-9a-f]{32}", invocation), unit
+            name = f"dispatch-{invocation}.json"
+        else:
+            name = "launch.json"
+        support[unit] = (BASE / directory / name, "owner", disk)
+    return support
+
+
 def fresh_fit(closed, dispatch_ref, snapshot):
     manager, install, release_ref, census = snapshot
     if props(CADENCE, CADENCE_FIELDS) != manager or time_to_cadence() <= TIMEOUT + 30:
@@ -340,8 +372,8 @@ def fresh_fit(closed, dispatch_ref, snapshot):
     roster = bound(census)
     shared = support_tools()
     try:
-        owners, guards, supplemental, support_disk, support_ram = shared["live_scope"](
-            roster, {DISPATCH: (Path(dispatch_ref["path"]), "owner", EVIDENCE)})
+        support = checkpoint_support(shared["running"](), dispatch_ref)
+        owners, guards, supplemental, support_disk, support_ram = shared["live_scope"](roster, support)
         assert {PRODUCER, WATCHER, GUARD, UNIT}.isdisjoint(owners.keys() | guards)
         siblings = CPUS | {cpu + 64 for cpu in CPUS}
         for owner in owners.values():
