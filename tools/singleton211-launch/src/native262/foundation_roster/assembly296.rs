@@ -38,6 +38,7 @@ fn remaining(physical: u64) -> Result<u64> {
 
 pub(super) fn active(n: &mut Native, holder: &AuxiliaryOwner) -> Result<Active> {
     let state = Path::new(STATE);
+    let destination = state.join("output/epoch-296.jet");
     let launch_path = state.join("launch.json");
     trusted_parents(&launch_path)?;
     let launch = Bound::new(&launch_path, hash(&launch_path)?);
@@ -72,6 +73,8 @@ pub(super) fn active(n: &mut Native, holder: &AuxiliaryOwner) -> Result<Active> 
         record["schema"] == "foundation-epoch296-v4-private-assembly-launch-v1"
             && record["process_start_ticks"] == ticks
             && record["publication_authorized"] == false
+            && record["image"] == booking["image"]
+            && record["output"] == json!(destination)
             && [
                 "Id",
                 "ActiveState",
@@ -92,9 +95,8 @@ pub(super) fn active(n: &mut Native, holder: &AuxiliaryOwner) -> Result<Active> 
             && booking["output_bytes"] == OUTPUT_CAP
             && booking["evidence_bytes"] == EVIDENCE
             && booking["memory_bytes"] == MEMORY
-            && booking["cpus"] == CPUS
+            && booking["cpus"] == json!([18, 19, 20, 21])
             && booking["holder"] == json!(holder.launch)
-            && booking["holder_invocation"] == holder_iid
             && holder.owner["Id"] == holder::RETRY_RESTORE_UNIT
             && preparation.path == state.join("preparation.json")
             && prepared["schema"] == "foundation-epoch296-v4-assembly-preparation-v1"
@@ -127,7 +129,7 @@ pub(super) fn active(n: &mut Native, holder: &AuxiliaryOwner) -> Result<Active> 
     );
     let output = allocation::GrowingOutput::first_named(
         &process,
-        &state.join("output/epoch-296.jet"),
+        &destination,
         fs::metadata(FILESYSTEM)?.dev(),
         0,
     )
