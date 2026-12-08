@@ -880,7 +880,9 @@ mod tests {
         );
         assert_eq!(
             SEGMENT.slot_count(),
-            if cfg!(feature = "epoch231-retained-99919374-diagnostic") {
+            if cfg!(feature = "epoch231-retained-99934488-diagnostic") {
+                15_114
+            } else if cfg!(feature = "epoch231-retained-99919374-diagnostic") {
                 45_884
             } else if cfg!(feature = "epoch231-retained-99904088-diagnostic") {
                 30_598
