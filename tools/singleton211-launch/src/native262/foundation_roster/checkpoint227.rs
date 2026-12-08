@@ -1,6 +1,7 @@
 //! Invocation-bound accounting for the private epoch 227 hourly checkpoint replay.
 use super::*;
 
+pub(super) mod retained98233224;
 pub(super) mod verification;
 
 pub struct Scope {
@@ -341,6 +342,23 @@ pub const CHECKPOINT_98225281: Scope = Scope {
     blockhash: "88zJQRufYCP1NV2hDmKRqT63SqDobR9GTNuqhz4dKZw3",
 };
 
+pub const RETAINED_98233224: Scope = Scope {
+    unit: "horizon-qualify-227-v1625-checkpoint-retained-98233224-v1.service",
+    run_root: "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98233224-v1",
+    state: "/var/lib/jetstreamer/horizon227-checkpoint-98233224-retained-production-v1",
+    launch_schema: "foundation-epoch227-checkpoint-98233224-launch-v1",
+    roster_schema: "foundation-epoch227-checkpoint-98233224-roster-v1",
+    quote_flag: "--checkpoint227-98233224-retained-quote",
+    guard: "horizon-227-checkpoint-98233224-retained-protective-v1",
+    guard_service: "horizon-227-checkpoint-98233224-retained-protective-v1.service",
+    guard_timer: "horizon-227-checkpoint-98233224-retained-protective-v1.timer",
+    guard_binary: "/var/lib/jetstreamer/horizon227-checkpoint-98233224-retained-guard-build-v1/output/guard",
+    controller: "qa-227-checkpoint-98233224-retained-controller-v1.service",
+    last: 98_233_224,
+    accounts_hash: "B7eSQFEBXvV4nFWLG3jGo4413P4KayVjiRxz1Xd5tnc",
+    blockhash: "AhZdV3aaCZAtWjjpNM3GEy3EmMjkfzSYHR35rPewrfXB",
+};
+
 impl Scope {
     fn home_bytes(&self) -> u64 {
         if [CHECKPOINT_98148166.unit, CHECKPOINT_98155903.unit, CHECKPOINT_98163407.unit].contains(&self.unit) {
@@ -353,7 +371,9 @@ impl Scope {
             (24 << 30) + (80 << 20)
         } else if self.unit == FOLLOWING.unit {
             (20 << 30) + (80 << 20)
-        } else if [CHECKPOINT_98217355.unit, CHECKPOINT_98225281.unit].contains(&self.unit) {
+        } else if [CHECKPOINT_98217355.unit, CHECKPOINT_98225281.unit, RETAINED_98233224.unit]
+            .contains(&self.unit)
+        {
             (5 << 30) + (80 << 20)
         } else if self.unit == CHECKPOINT_98209556.unit {
             (18 << 30) + (80 << 20)
@@ -369,7 +389,9 @@ impl Scope {
     }
 
     fn producer_cpus(&self) -> &'static str {
-        if self.unit == CHECKPOINT_98225281.unit {
+        if self.unit == RETAINED_98233224.unit {
+            "16-23"
+        } else if self.unit == CHECKPOINT_98225281.unit {
             "40-47"
         } else if [CHECKPOINT_98170549.unit, CHECKPOINT_98178132.unit, CHECKPOINT_98186081.unit, CHECKPOINT_98193743.unit, CHECKPOINT_98201772.unit, CHECKPOINT_98209556.unit, CHECKPOINT_98217355.unit].contains(&self.unit) {
             "48-55"
@@ -379,7 +401,9 @@ impl Scope {
     }
 
     pub(super) fn cpu_group(&self) -> (&'static str, &'static str) {
-        if self.unit == CHECKPOINT_98225281.unit {
+        if self.unit == RETAINED_98233224.unit {
+            ("8,10,16-23", "8,10,16-23,72,74,80-87")
+        } else if self.unit == CHECKPOINT_98225281.unit {
             ("8,10,40-47", "8,10,40-47,72,74,104-111")
         } else if self.producer_cpus() == "48-55" {
             ("8,10,48-55", "8,10,48-55,72,74,112-119")
@@ -389,7 +413,7 @@ impl Scope {
     }
 
     pub fn checkpoint_start(&self) -> (u64, u64, u64) {
-        if self.unit == CHECKPOINT_98225281.unit {
+        if [CHECKPOINT_98225281.unit, RETAINED_98233224.unit].contains(&self.unit) {
             let bootstrap = CHECKPOINT_98217355.last;
             (bootstrap, bootstrap + 1, bootstrap + 1)
         } else if self.unit == CHECKPOINT_98217355.unit {
@@ -421,7 +445,7 @@ impl Scope {
 pub const ROUTES: &[&Scope] = &[
     &PREDECESSOR, &SUCCESSOR, &REPAIR, &NEXT, &FOLLOWING, &EXTENSION, &CHECKPOINT_98133478,
     &CHECKPOINT_98140845, &CHECKPOINT_98148166, &CHECKPOINT_98155903, &CHECKPOINT_98163407,
-    &CHECKPOINT_98170549, &CHECKPOINT_98178132, &CHECKPOINT_98186081, &CHECKPOINT_98193743, &CHECKPOINT_98201772, &CHECKPOINT_98209556, &CHECKPOINT_98217355, &CHECKPOINT_98225281,
+    &CHECKPOINT_98170549, &CHECKPOINT_98178132, &CHECKPOINT_98186081, &CHECKPOINT_98193743, &CHECKPOINT_98201772, &CHECKPOINT_98209556, &CHECKPOINT_98217355, &CHECKPOINT_98225281, &RETAINED_98233224,
 ];
 pub const FIRST: u64 = 98_063_465;
 pub(super) const QUOTE: &str = "epoch227_checkpoint_quote";
@@ -728,6 +752,22 @@ fn disjoint_predecessor(successor: &Scope) -> Result<(&'static Scope, &'static s
 
 fn check_disjoint_predecessor(successor: &Scope, proof: &Bound, launch: &Bound) -> Result<Value> {
     let (route, _, expected_proof, expected_blocks) = disjoint_predecessor(successor)?;
+    let verified = check_predecessor_verification(route, proof, launch, expected_proof, expected_blocks)?;
+    let manifest = Bound::new(
+        format!("/var/lib/jetstreamer/horizon227-checkpoint-{}-runtime-inputs-v1/predecessor-segment.json", successor.last),
+        text(&verified["manifest"], "sha256")?,
+    );
+    manifest.artifact()?;
+    Ok(verified)
+}
+
+fn check_predecessor_verification(
+    route: &Scope,
+    proof: &Bound,
+    launch: &Bound,
+    expected_proof: &str,
+    expected_blocks: u64,
+) -> Result<Value> {
     ensure!(
         proof.path == Path::new(route.state).join("verification-run-v1/completion.json")
             && proof.sha256 == expected_proof,
@@ -749,7 +789,7 @@ fn check_disjoint_predecessor(successor: &Scope, proof: &Bound, launch: &Bound) 
             && verified["producer_invocation"] == prior["invocation_id"]
             && verified["archive"]["path"] == terminal["private_output"]["path"]
             && verified["archive"]["sha256"] == terminal["private_output"]["sha256"],
-        "epoch 227 disjoint predecessor verification differs from its terminal"
+        "epoch 227 predecessor verification differs from its terminal"
     );
     let archive = binding(&terminal["private_output"])?;
     let metadata = fs::symlink_metadata(&archive.path)?;
@@ -766,19 +806,23 @@ fn check_disjoint_predecessor(successor: &Scope, proof: &Bound, launch: &Bound) 
             && metadata.ino() == num(recorded, "inode")?
             && ns(metadata.mtime(), metadata.mtime_nsec()) == i128::from(num(recorded, "mtime_ns")?)
             && ns(metadata.ctime(), metadata.ctime_nsec()) == i128::from(num(recorded, "ctime_ns")?),
-        "epoch 227 disjoint predecessor archive changed after verification"
+        "epoch 227 predecessor archive changed after verification"
     );
-    let manifest = Bound::new(
-        format!("/var/lib/jetstreamer/horizon227-checkpoint-{}-runtime-inputs-v1/predecessor-segment.json", successor.last),
-        text(&verified["manifest"], "sha256")?,
-    );
-    manifest.artifact()?;
     Ok(verified)
 }
 
 pub(super) fn require_disjoint_predecessor(n: &mut Native, successor: &Scope, proof: &Bound) -> Result<()> {
     let (route, verifier_unit, _, _) = disjoint_predecessor(successor)?;
     let verified = check_disjoint_predecessor(successor, proof, &state_binding(route, "launch.json")?)?;
+    require_predecessor_drained(n, route, verifier_unit, &verified)
+}
+
+fn require_predecessor_drained(
+    n: &mut Native,
+    route: &Scope,
+    verifier_unit: &str,
+    verified: &Value,
+) -> Result<()> {
     require_guard_drained(n, route)?;
     for unit in [verifier_unit, route.unit, route.controller] {
         let owner = n.show_fields(unit, "Id,ActiveState,MainPID,ControlGroup,Job")?;
@@ -899,7 +943,10 @@ fn verify_retained_overlap(checkpoint: &Scope, window: &Value, poh: &Bound, veri
 }
 
 fn read_later_profile(route: &Scope, reference: &Bound) -> Result<(Value, Bound)> {
-    let profile_sha = if route.unit == CHECKPOINT_98225281.unit {
+    let profile_sha = if route.unit == RETAINED_98233224.unit {
+        option_env!("JETSTREAMER_EPOCH227_98233224_RETAINED_PROFILE_SHA256")
+            .context("compile the roster with the sealed epoch 227 98233224 retained profile")?
+    } else if route.unit == CHECKPOINT_98225281.unit {
         option_env!("JETSTREAMER_EPOCH227_98225281_PROFILE_SHA256")
             .context("compile the roster with the sealed epoch 227 98225281 profile")?
     } else if route.unit == CHECKPOINT_98217355.unit {
@@ -955,6 +1002,7 @@ fn read_later_profile(route: &Scope, reference: &Bound) -> Result<(Value, Bound)
     let profile = reference.sealed()?;
     let capability = binding(&profile["capability"])?.sealed()?;
     let fixture = binding(&profile["startup_fixture"])?.sealed()?;
+    let fixture_mount_count = if route.unit == RETAINED_98233224.unit { 6 } else { 3 };
     ensure!(
         profile["schema"] == format!("foundation-epoch227-checkpoint-{}-prepared-profile-v1", route.last)
             && profile["unit"] == route.unit
@@ -970,7 +1018,7 @@ fn read_later_profile(route: &Scope, reference: &Bound) -> Result<(Value, Bound)
             && capability["worker_sha256"] == profile["worker"]["sha256"]
             && fixture["guard"] == profile["guard"]
             && fixture["fixture_drained"] == true
-            && fixture["readonly_input_count"] == 3
+            && fixture["readonly_input_count"] == fixture_mount_count
             && fixture["actual_historical_worker_started"] == false,
         "epoch 227 next checkpoint capability or qualified mount scope changed"
     );
@@ -978,7 +1026,9 @@ fn read_later_profile(route: &Scope, reference: &Bound) -> Result<(Value, Bound)
         binding(&profile[field])?.artifact()?;
     }
     let launch = binding(&profile["predecessor_launch"])?;
-    let predecessor = if [
+    let predecessor = if route.unit == RETAINED_98233224.unit {
+        retained98233224::check_profile(&profile, &capability, &fixture, &launch)?
+    } else if [
         CHECKPOINT_98148166.unit,
         CHECKPOINT_98155903.unit,
         CHECKPOINT_98163407.unit,
@@ -1119,6 +1169,10 @@ pub(super) fn inputs(route: &Scope, profile: &Bound) -> Result<Value> {
     });
     if let Some(reference) = predecessor {
         evidence["predecessor_full_poh"] = json!(reference);
+    }
+    if route.unit == RETAINED_98233224.unit {
+        evidence["namespace_preflight"] = scope["namespace_preflight"].clone();
+        evidence["predecessor_poh_drain"] = scope["predecessor_poh_drain"].clone();
     }
     Ok(evidence)
 }
