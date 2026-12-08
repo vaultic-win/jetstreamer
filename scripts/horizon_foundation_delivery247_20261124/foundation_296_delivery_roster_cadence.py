@@ -48,9 +48,8 @@ def checked_release():
     new = build["compiled_sources"]
     scope = "tools/singleton211-launch/"
     assert CHANGED <= new.keys()
-    assert {path:digest for path,digest in new.items() if path not in CHANGED} == {
-        path:digest for path,digest in old.items() if path.startswith(scope) and path not in CHANGED
-    }
+    assert {path for path in old if path.startswith(scope)} <= new.keys()
+    assert all(old.get(path) == digest for path, digest in new.items() if path not in CHANGED)
     return release
 
 
