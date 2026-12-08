@@ -611,6 +611,9 @@ fn main() -> Result<()> {
         [command, digest] if command == "monitor-hourly264-114065309-split-terminal" => {
             terminal::monitor_hourly264_114065309_split_terminal(digest)?
         }
+        [command, digest] if command == "monitor-hourly264-114079612-split-terminal" => {
+            terminal::monitor_hourly264_114079612_split_terminal(digest)?
+        }
         [command, digest] if command == "monitor-hourly264-114072666-split-terminal" => {
             terminal::monitor_hourly264_114072666_split_terminal(digest)?
         }
