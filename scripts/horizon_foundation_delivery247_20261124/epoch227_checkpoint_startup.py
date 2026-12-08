@@ -34,6 +34,9 @@ CHECKPOINT_STORAGE = {
     "98193743": 12 << 30,
     "98201772": 16 << 30,
     "98209556": 18 << 30,
+    "98217355": 5 << 30,
+    "98225281": 5 << 30,
+    "retained-98233224": 5 << 30,
 }
 TRACE_230_UNIT = "horizon-qualify-230-adjacent-99610874-trace-split-v1.service"
 REPAIR_230_UNIT = "horizon-qualify-230-adjacent-99610874-repair-split-v1.service"
@@ -161,7 +164,10 @@ def run(plan_path, plan_sha):
         assert unit.startswith(prefix) and unit.endswith(suffix)
         checkpoint = unit.removeprefix(prefix).removesuffix(suffix)
         assert checkpoint in CHECKPOINT_STORAGE
-        assert plan["schema"] == f"foundation-epoch227-checkpoint-{checkpoint}-startup-v1"
+        if checkpoint == "retained-98233224":
+            assert plan["schema"] == "foundation-epoch227-checkpoint-98233224-retained-startup-v1"
+        else:
+            assert plan["schema"] == f"foundation-epoch227-checkpoint-{checkpoint}-startup-v1"
         home_bytes = CHECKPOINT_STORAGE[checkpoint] + (80 << 20)
         run_root = private / f"qualification-227-v1625-{checkpoint}-v1"
     assert Path(plan["run_root"]) == run_root and 1 <= plan["startup_seconds"] <= 120

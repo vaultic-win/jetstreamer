@@ -153,6 +153,8 @@ const EPOCH229_HOME_BYTES: u64 = 4 << 30;
 #[cfg(feature = "epoch227-split-periodic-guard")]
 const EPOCH227_CHECKPOINT_HOME_BYTES: u64 = (12 << 30) + (80 << 20);
 #[cfg(feature = "epoch227-split-periodic-guard")]
+const EPOCH227_98217355_HOME_BYTES: u64 = (5 << 30) + (80 << 20);
+#[cfg(feature = "epoch227-split-periodic-guard")]
 const EPOCH227_NEXT_HOME_BYTES: u64 = (16 << 30) + (80 << 20);
 #[cfg(feature = "epoch227-split-periodic-guard")]
 const EPOCH227_FOLLOWING_HOME_BYTES: u64 = (20 << 30) + (80 << 20);
@@ -256,6 +258,10 @@ impl Scope {
     #[cfg(feature = "epoch227-split-periodic-guard")]
     fn guard_receipts(&self) -> Option<(&'static str, &'static str)> {
         match self.unit.as_str() {
+            super::EPOCH227_98233224_RETAINED_UNIT => Some((
+                "/var/lib/jetstreamer/horizon227-checkpoint-98233224-retained-production-v1/guard-receipts",
+                "/var/lib/jetstreamer/horizon227-checkpoint-98233224-retained-startup-fixture-v1/guard-receipts",
+            )),
             super::EPOCH230_ADJACENT_UNIT => {
                 Some((EPOCH230_ADJACENT_RECEIPTS, EPOCH230_ADJACENT_FIXTURE_RECEIPTS))
             }
@@ -974,6 +980,13 @@ impl Binding {
             super::EPOCH227_NEXT_UNIT | super::EPOCH227_98201772_UNIT
         ) {
             Some(EPOCH227_NEXT_HOME_BYTES)
+        } else if matches!(
+            self.scope.unit.as_str(),
+            super::EPOCH227_98217355_UNIT
+                | super::EPOCH227_98225281_UNIT
+                | super::EPOCH227_98233224_RETAINED_UNIT
+        ) {
+            Some(EPOCH227_98217355_HOME_BYTES)
         } else if self.scope.checkpoint227() {
             Some(EPOCH227_CHECKPOINT_HOME_BYTES)
         } else if self.scope.compact229() {
@@ -1736,6 +1749,42 @@ mod tests {
             EPOCH227_CHECKPOINT_SCRATCH_BYTES,
             EPOCH227_CHECKPOINT_SCRATCH_BYTES - (64 << 20),
             EPOCH227_CHECKPOINT_HOME_BYTES,
+        );
+    }
+
+    #[cfg(feature = "epoch227-split-periodic-guard")]
+    #[test]
+    fn epoch227_98217355_checkpoint_uses_the_adjacent_archive_budget() {
+        check_natural_split_budget(
+            super::super::EPOCH227_98217355_UNIT,
+            "qualification-227-v1625-98217355-v1",
+            EPOCH227_CHECKPOINT_SCRATCH_BYTES,
+            EPOCH227_CHECKPOINT_SCRATCH_BYTES - (64 << 20),
+            EPOCH227_98217355_HOME_BYTES,
+        );
+    }
+
+    #[cfg(feature = "epoch227-split-periodic-guard")]
+    #[test]
+    fn epoch227_98233224_retained_checkpoint_uses_its_exact_mount_and_ceiling() {
+        check_natural_split_budget(
+            super::super::EPOCH227_98233224_RETAINED_UNIT,
+            "qualification-227-v1625-retained-98233224-v1",
+            EPOCH227_CHECKPOINT_SCRATCH_BYTES,
+            EPOCH227_CHECKPOINT_SCRATCH_BYTES - (64 << 20),
+            EPOCH227_98217355_HOME_BYTES,
+        );
+    }
+
+    #[cfg(feature = "epoch227-split-periodic-guard")]
+    #[test]
+    fn epoch227_98225281_checkpoint_uses_the_adjacent_archive_budget() {
+        check_natural_split_budget(
+            super::super::EPOCH227_98225281_UNIT,
+            "qualification-227-v1625-98225281-v1",
+            EPOCH227_CHECKPOINT_SCRATCH_BYTES,
+            EPOCH227_CHECKPOINT_SCRATCH_BYTES - (64 << 20),
+            EPOCH227_98217355_HOME_BYTES,
         );
     }
 

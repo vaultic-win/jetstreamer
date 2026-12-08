@@ -6600,7 +6600,9 @@ pub fn run() -> Result<()> {
             let route = checkpoint_227_route.context("missing epoch 227 checkpoint route")?;
             checkpoint227::inputs(route, &checkpoint_227_profile.context("missing epoch 227 checkpoint profile")?)
                 .and_then(|inputs| {
-                    if [
+                    if route.unit == checkpoint227::RETAINED_98233224.unit {
+                        checkpoint227::retained98233224::require_predecessor(&mut native, &inputs)?;
+                    } else if [
                         checkpoint227::CHECKPOINT_98155903.unit,
                         checkpoint227::CHECKPOINT_98163407.unit,
                         checkpoint227::CHECKPOINT_98170549.unit,

@@ -139,6 +139,13 @@ const EPOCH227_98186081_UNIT: &str = "horizon-qualify-227-v1625-checkpoint-98186
 const EPOCH227_98193743_UNIT: &str = "horizon-qualify-227-v1625-checkpoint-98193743-v1.service";
 #[cfg(feature = "epoch227-split-layout-check")]
 const EPOCH227_98201772_UNIT: &str = "horizon-qualify-227-v1625-checkpoint-98201772-v1.service";
+#[cfg(feature = "epoch227-split-layout-check")]
+const EPOCH227_98217355_UNIT: &str = "horizon-qualify-227-v1625-checkpoint-98217355-v1.service";
+#[cfg(feature = "epoch227-split-layout-check")]
+const EPOCH227_98225281_UNIT: &str = "horizon-qualify-227-v1625-checkpoint-98225281-v1.service";
+#[cfg(feature = "epoch227-split-layout-check")]
+const EPOCH227_98233224_RETAINED_UNIT: &str =
+    "horizon-qualify-227-v1625-checkpoint-retained-98233224-v1.service";
 const EPOCH230_ADJACENT_UNIT: &str = "horizon-qualify-230-adjacent-99587581-split-v1.service";
 const EPOCH230_99595323_UNIT: &str = "horizon-qualify-230-adjacent-99595323-split-v1.service";
 const EPOCH230_99603083_UNIT: &str = "horizon-qualify-230-adjacent-99603083-split-v1.service";
@@ -311,6 +318,9 @@ fn checkpoint227(unit: &str) -> bool {
             | EPOCH227_98186081_UNIT
             | EPOCH227_98193743_UNIT
             | EPOCH227_98201772_UNIT
+            | EPOCH227_98217355_UNIT
+            | EPOCH227_98225281_UNIT
+            | EPOCH227_98233224_RETAINED_UNIT
     )
 }
 
