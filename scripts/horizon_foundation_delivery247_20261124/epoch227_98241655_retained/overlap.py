@@ -105,7 +105,13 @@ def take_fit(closure, dispatch):
         raise RetryFit("wait for a full short-run window after the next fleet sample")
     installation, release_ref, release = common["live_release"](manager)
     folder = BASE / f"horizon262-foundation-roster-227-98241655-overlap-{time.time_ns()}"
-    result = subprocess.run([release["roster"]["path"], str(folder), "--active-census"],
+    census_flag = "--active-census"
+    if release.get("build_drain"):
+        build = bound(bound(release["build_drain"])["build"])
+        ready_source = "tools/singleton211-launch/src/native262/foundation_roster/suffix226.rs"
+        if build["compiled_sources"].get(ready_source) == "a1ce32a2c14f8c7a53e13f6c8c090a181ad39a17f4aa8036bcac9865be016739":
+            census_flag = "--active-census-ready-226"
+    result = subprocess.run([release["roster"]["path"], str(folder), census_flag],
                             capture_output=True, text=True, timeout=75)
     if result.returncode and any(gate in result.stderr for gate in
                                  ("lock is busy", "changed across", "stale/future evidence")):
@@ -116,9 +122,11 @@ def take_fit(closure, dispatch):
     roster = bound(census)
     shared = common["support_tools"]()
     try:
-        owners, guards, support, support_disk, support_ram = shared["live_scope"](
-            roster, {DISPATCH: (Path(dispatch["path"]), "owner", DISK)}
-        )
+        owners, guards, support, support_disk, support_ram = shared["live_scope"](roster, {
+            DISPATCH: (Path(dispatch["path"]), "owner", DISK),
+            "qa-229-hourly-98977565-token-trial-controller-v1.service": (
+                BASE / "horizon229-98977565-token-trial-fleet-v1/controller-launch.json", "owner", 128 << 20),
+        })
         assert {poh["PRODUCER"], poh["CONTROLLER"], poh["UNIT"], UNIT}.isdisjoint(owners)
         siblings = CPUS | {cpu + 64 for cpu in CPUS}
         assert all(owner["AllowedCPUs"] and not shared["cpus"](owner["AllowedCPUs"]) & siblings
