@@ -21,8 +21,8 @@ COMMON = BASE / "horizon212-91635541-private-verification-v1/dispatch-v2.py"
 COMMON_SHA = "c07d3c22dc345023817301fe3870811d303984231039c4374187496dd542e1ba"
 BUILD_STATE = BASE / "horizon229-98977565-candidate-worker-build-v1"
 BUILD_SUPPORT = {
-    "qa-foundation-229-98977565-candidate-worker-build-v1.service": BUILD_STATE / "launch.json",
-    "qa-foundation-229-98977565-candidate-parent-build-v1.service": BUILD_STATE / "parent-launch.json",
+    "qa-foundation-229-98977565-candidate-worker-build-v1.service": (BUILD_STATE / "launch.json", 64 << 20),
+    "qa-foundation-229-98977565-candidate-parent-build-v1.service": (BUILD_STATE / "parent-launch.json", 256 << 20),
 }
 CPU, GUARD_CPU = 31, 30
 RAM, GUARD_RAM = 2 << 30, 1 << 30
@@ -148,13 +148,13 @@ def build_support(common, active):
     ref, bound = (common[k] for k in ("reference", "bound"))
     supported = {}
     for unit in active & BUILD_SUPPORT.keys():
-        path = BUILD_SUPPORT[unit]
+        path, disk = BUILD_SUPPORT[unit]
         launch = bound(ref(path))
         admission = bound(launch["admission"])
         assert launch["owner"]["Id"] == unit and launch["owner"]["MemoryMax"] == str(24 << 30)
         assert admission["memory_bytes"] == 24 << 30 and admission["cpus"] == [24, 25]
-        assert admission["home_bytes"] == 64 << 20
-        supported[unit] = (path, "owner", admission["home_bytes"])
+        assert admission["home_bytes"] == disk
+        supported[unit] = (path, "owner", disk)
     return supported
 
 
