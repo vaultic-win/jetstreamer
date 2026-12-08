@@ -25,7 +25,6 @@ SEALER = {"path": str(BASE / "horizon251-published-sealer-20261118-v1/horizon251
           "sha256": "faf7aa8270b3472969bf394d4486cdf94445e30e4f15bc6acd38bed56880877a"}
 WATCHER = "epoch231-99934488-retained-terminal-v1.service"
 FLAG = "--retained231-99934488-quote"
-ACTORS = ("admit", "live-guard", "terminal")
 CADENCE_FIELDS = "ActiveState,Job,Result,ExecStart"
 
 
@@ -133,6 +132,16 @@ def check_fit(ops, roster, profile, release, held=False):
                for unit, row in (*owners.items(), *guards.items()) if unit != profile["guard_unit"])
     support = ops["supplemental"](live, owners, guards)
     assert all(cpus(row["owner"]["AllowedCPUs"]).isdisjoint(physical) for row in support.values())
+    held_groups = {f"0::/system.slice/{unit}" for unit in (UNIT, profile["guard_unit"])} if held else set()
+    for task in Path("/proc").glob("[0-9]*/task/[0-9]*"):
+        try:
+            affinity = os.sched_getaffinity(int(task.name))
+            if len(affinity) == os.cpu_count() or affinity.isdisjoint(physical) or not (task / "cmdline").read_bytes():
+                continue
+            cgroup = (task / "cgroup").read_text().strip()
+            assert cgroup in held_groups, f"unbooked task on an epoch 231 CPU sibling: {task}"
+        except (FileNotFoundError, ProcessLookupError):
+            continue
     extra_disk = sum(row["disk_bytes"] for row in support.values())
     extra_ram = sum(int(row["owner"]["MemoryMax"]) for row in support.values())
     fs = os.statvfs(ROOT)
