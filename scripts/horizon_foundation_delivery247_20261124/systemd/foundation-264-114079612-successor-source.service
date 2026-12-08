@@ -1,0 +1,18 @@
+[Unit]
+Description=Authenticate both successor epoch 264 snapshots after full PoH
+ConditionPathExists=/var/lib/jetstreamer/horizon264-114072666-retained-split-v1/verification-run-v1/verified-drain.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon264-114079612-successor-source-v1/prepared.json
+
+[Service]
+Type=oneshot
+ExecStartPre=/bin/sh -ec 'echo "487d08a3fda3618be896a70a4194dc0eb5b66e3df1d8ca28fcbfb7dbaec16bd1  /var/lib/jetstreamer/horizon264-114079612-successor-source-v1/epoch264_114079612_successor_source.py" | /usr/bin/sha256sum --check --status'
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon264-114079612-successor-source-v1/epoch264_114079612_successor_source.py
+MemoryMax=256M
+MemorySwapMax=0
+TasksMax=32
+TimeoutStartSec=120
+UMask=0077
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/jetstreamer/horizon264-114079612-successor-source-v1 /home/ubuntu/.config/gcloud
+NoNewPrivileges=yes

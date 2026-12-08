@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch for the verified epoch 264 checkpoint drain at 114072666
+
+[Path]
+PathChanged=/var/lib/jetstreamer/horizon264-114072666-retained-split-v1/verification-run-v1/verified-drain.json
+
+[Install]
+WantedBy=multi-user.target
