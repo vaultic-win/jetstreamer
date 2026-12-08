@@ -708,6 +708,26 @@ def placement(reuse, ops, roster, holder, holder_owner, local_path, release):
                 f"native owner crossed the census: {name}")
         known[name] = current
     require(known.get(HOLDER) == holder_owner and SELECTOR not in known, "holder-inclusive owner proof is absent")
+    trace_controller = roster.get("epoch229_home_scratch_supervisor")
+    if trace_controller is not None:
+        unit = "qa-229-hourly-98977566-disk-trace-controller-v1.service"
+        current = ops["props"](unit, OWNER_FIELDS)
+        state = BASE / "horizon229-98977566-trace-fleet-v1"
+        _, launch = evidence(state / "controller-launch.json")
+        entry, controller_release = evidence(state / "acceptance.json", NATIVE_DESCENDANTS[2]["acceptance_sha"])
+        fit = read_bound(launch["fit"])
+        require(current == {key: trace_controller[key] for key in current}
+                and current == {key: launch["owner"][key] for key in current}
+                and launch["schema"] == "foundation-epoch229-98977566-trace-controller-launch-v1"
+                and fit["schema"] == "foundation-epoch229-98977566-trace-controller-fit-v1"
+                and fit["release"] == entry and fit["controller_cpu"] == 9
+                and launch["publication_authorized"] is fit["publication_authorized"] is False
+                and (current["AllowedCPUs"], current["MemoryMax"], current["MemorySwapMax"]) == ("9", str(2560 << 20), "0")
+                and f"argv[]=/usr/bin/python3 -IB {controller_release['launcher']['path']} run ;"
+                    in ops["props"](unit, "ExecStart")["ExecStart"],
+                "native epoch 229 trace supervisor does not match its guarded launch")
+        # The native capacity receipt already reserves the supervisor alongside its worker.
+        known[unit] = current
     guards = {}
     for row in roster["periodic_guards"].values():
         require(ops["props"](row["timer"], "ActiveState,InvocationID,Unit")
