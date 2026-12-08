@@ -58,12 +58,20 @@ def publish(path, data, mode):
     return ref(path)
 
 
-def idle():
-    for unit in (UNIT,SELECTOR):
-        status=props(unit,'ActiveState,Job,MainPID')
-        assert status=={'ActiveState':'inactive','MainPID':'0','Job':''},status
-    assert not (HOLDER_STATE/'restored.json').exists()
+def idle(restored):
+    worker = props(SELECTOR, 'ActiveState,Job,MainPID')
+    assert worker == {'ActiveState':'inactive','MainPID':'0','Job':''},worker
+    dispatch = props(UNIT, 'ActiveState,Job,MainPID,Result,InvocationID')
+    assert not dispatch['Job'] and dispatch['MainPID'] == '0', dispatch
+    assert (dispatch['ActiveState'],dispatch['Result']) in (
+        ('inactive','success'), ('failed','exit-code')), dispatch
+    receipt = HOLDER_STATE / 'restored.json'
+    observed = ref(receipt) if receipt.exists() else None
+    assert observed == restored, observed
+    if dispatch['ActiveState'] == 'failed':
+        assert restored is not None and dispatch['InvocationID']
     assert not any((STATE/name).exists() for name in ('admission.json','launch.json','opened.json','completion.json','drain.json'))
+    return dispatch
 
 
 def main():
@@ -95,11 +103,14 @@ def main():
     quote_path = BASE / f"horizon262-foundation-roster-296-select-v3-native-lineage-{time.time_ns()}"
     quote = json.loads(run('/usr/bin/python3','-IB',str(candidate),'quote',str(quote_path),timeout=75))
     assert quote['fits'] and quote['release'] == ref(RELEASE) and not quote['admitted']
-    assert quote['restored'] is None and quote['holder'] == ref(HOLDER_STATE/'launch.json')
+    assert quote['holder'] == ref(HOLDER_STATE/'launch.json')
+    restore = quote['restored']
+    if restore is not None:
+        assert restore['path'] == str(HOLDER_STATE/'restored.json')
     with (CONTROL/'cycle.lock').open('rb') as cycle, (STATE/'dispatch.lock').open('a') as dispatch:
         fcntl.flock(cycle,fcntl.LOCK_EX|fcntl.LOCK_NB)
         fcntl.flock(dispatch,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        idle()
+        old_dispatch = idle(restore)
         assert props(CADENCE,cadence_fields) == cadence
         assert props(HOLDER,holder_fields) == holder
         assert time.time() - json.loads(Path(quote['census']['path']).read_bytes())['recorded_unix_seconds'] < 60
@@ -107,7 +118,7 @@ def main():
         assert TARGET.stat().st_uid==0 and TARGET.stat().st_mode & 0o777==0o400
         assert new['sha256']==SCRIPT_SHA
         result=json.loads(run('/usr/bin/python3','-I',str(TARGET),'static'))
-        assert result['release']==ref(RELEASE) and result['restored'] is None and result['admitted'] is False
+        assert result['release']==ref(RELEASE) and result['restored'] == restore and result['admitted'] is False
         assert result['holder']==ref(HOLDER_STATE/'launch.json')
         assert previous['holder']=={key:holder[key] for key in previous['holder']}
         DROPIN_DIR.mkdir(mode=0o755,exist_ok=True)
@@ -127,7 +138,7 @@ def main():
             assert props(CADENCE,cadence_fields)==cadence
             assert props(HOLDER,holder_fields)==holder and props(WATCHER,'ActiveState,InvocationID,Unit')==watcher
             assert props(TIMER,'ActiveState,InvocationID,Unit')==timer
-            idle()
+            assert idle(restore) == old_dispatch
         except (AssertionError,subprocess.SubprocessError):
             DROPIN.unlink()
             run('systemctl','daemon-reload')
@@ -136,7 +147,8 @@ def main():
                  'script':new,'old_script':previous['script'],'event_install':ref(EVENT),'dropin':dropin,
                  'cadence':ref(RELEASE),'holder':holder,'watcher':watcher,'timer':timer,
                  'read_only_quote':quote,'old_exec_start':before,'new_exec_start':after,'static_with_live_holder':result,
-                 'selector_started':False,'publication_authorized':False}
+                 'selector_started':False,'verified_restore':restore,'initial_dispatch':old_dispatch,
+                 'callback_pending':restore is not None,'publication_authorized':False}
         print(json.dumps(publish(STATE/'cadence-lineage-install-v2.json',
               (json.dumps(receipt,sort_keys=True,indent=2)+'\n').encode(),0o400),sort_keys=True))
 
