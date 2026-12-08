@@ -39,6 +39,15 @@ def props(unit, fields):
     return dict(line.split('=', 1) for line in run('systemctl','show','-p',fields,unit).splitlines())
 
 
+def cadence_snapshot():
+    snapshot = props(CADENCE, 'InvocationID,ExecStart,ExecStartPost,OnSuccess,ActiveState,Job,Result')
+    for key in ('ExecStart', 'ExecStartPost'):
+        # Reload preserves configured argv but clears completed ExecStart metadata.
+        snapshot[key] = [item.split(' ;', 1)[0] for item in snapshot[key].split('argv[]=')[1:]]
+    snapshot['OnSuccess'] = sorted(snapshot['OnSuccess'].split())
+    return snapshot
+
+
 def ref(path):
     return {'path': str(path), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
 
@@ -87,16 +96,16 @@ def main():
     assert previous['selector_started'] is previous['publication_authorized'] is False
     for pin in (previous['script'],previous['dropin'],previous['static_with_live_holder']['original_build']['original_image']):
         assert ref(Path(pin['path'])) == pin
-    cadence_fields = 'InvocationID,ExecStart,ActiveState,Job,Result'
-    cadence = props(CADENCE,cadence_fields)
+    cadence = cadence_snapshot()
     binding=json.loads(RELEASE.read_bytes())['binding']['path']
-    assert f'{binding} run ;' in cadence['ExecStart'] and (cadence['ActiveState'],cadence['Job'],cadence['Result']) == (
+    assert cadence['ExecStart'] == [f'/usr/bin/python3 -B {binding} run'] and (cadence['ActiveState'],cadence['Job'],cadence['Result']) == (
         'inactive','','success')
     holder_fields='ActiveState,InvocationID,MainPID,ControlGroup,AllowedCPUs,MemoryMax,MemorySwapMax'
     holder=props(HOLDER,holder_fields)
     assert holder['ActiveState']=='active' and holder['InvocationID']=='8b462f6da254460bb4a41e5f5bc652fc'
     watcher=props(WATCHER,'ActiveState,InvocationID,Unit')
     timer=props(TIMER,'ActiveState,InvocationID,Unit')
+    timer_boundary=props(TIMER,'LastTriggerUSec,NextElapseUSecMonotonic')
     assert watcher==previous['watcher'] and timer==previous['timer']
     before=props(UNIT,'ExecStart')['ExecStart']
     assert f"{previous['script']['path']} dispatch ;" in before
@@ -111,7 +120,7 @@ def main():
         fcntl.flock(cycle,fcntl.LOCK_EX|fcntl.LOCK_NB)
         fcntl.flock(dispatch,fcntl.LOCK_EX|fcntl.LOCK_NB)
         old_dispatch = idle(restore)
-        assert props(CADENCE,cadence_fields) == cadence
+        assert cadence_snapshot() == cadence
         assert props(HOLDER,holder_fields) == holder
         assert time.time() - json.loads(Path(quote['census']['path']).read_bytes())['recorded_unix_seconds'] < 60
         new=ref(TARGET) if TARGET.exists() else publish(TARGET,source,0o400)
@@ -135,9 +144,10 @@ def main():
             run('systemctl','daemon-reload')
             after=props(UNIT,'ExecStart')['ExecStart']
             assert f'argv[]={COMMAND} ;' in after
-            assert props(CADENCE,cadence_fields)==cadence
+            assert cadence_snapshot()==cadence
             assert props(HOLDER,holder_fields)==holder and props(WATCHER,'ActiveState,InvocationID,Unit')==watcher
             assert props(TIMER,'ActiveState,InvocationID,Unit')==timer
+            assert props(TIMER,'LastTriggerUSec,NextElapseUSecMonotonic')==timer_boundary
             assert idle(restore) == old_dispatch
         except (AssertionError,subprocess.SubprocessError):
             DROPIN.unlink()
@@ -145,7 +155,7 @@ def main():
             raise
         receipt={'schema':'foundation-epoch296-selector-cadence-lineage-install-v2',
                  'script':new,'old_script':previous['script'],'event_install':ref(EVENT),'dropin':dropin,
-                 'cadence':ref(RELEASE),'holder':holder,'watcher':watcher,'timer':timer,
+                 'cadence':ref(RELEASE),'holder':holder,'watcher':watcher,'timer':timer,'timer_boundary':timer_boundary,
                  'read_only_quote':quote,'old_exec_start':before,'new_exec_start':after,'static_with_live_holder':result,
                  'selector_started':False,'verified_restore':restore,'initial_dispatch':old_dispatch,
                  'callback_pending':restore is not None,'publication_authorized':False}
