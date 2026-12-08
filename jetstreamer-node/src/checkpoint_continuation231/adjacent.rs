@@ -149,7 +149,10 @@ mod route {
     pub(super) const VERIFIED_BLOCKS: u64 = 7_200;
 }
 
-#[cfg(feature = "epoch231-adjacent-99881173-diagnostic")]
+#[cfg(all(
+    feature = "epoch231-adjacent-99881173-diagnostic",
+    not(feature = "epoch231-retained-99934488-diagnostic"),
+))]
 mod route {
     pub(super) const BOOTSTRAP: u64 = 99_873_490;
     const RETAINED: bool = cfg!(feature = "epoch231-retained-99888826-diagnostic");
@@ -270,7 +273,14 @@ mod route {
     pub(super) const VERIFIED_BLOCKS: u64 = 7_700;
 }
 
+#[cfg(feature = "epoch231-retained-99934488-diagnostic")]
+#[path = "adjacent/retained_99934488.rs"]
+mod route;
+
 use route::*;
+
+#[cfg(feature = "epoch231-retained-99934488-diagnostic")]
+pub(crate) use route::verify_retained_checkpoint;
 
 fn checkpoint_expectations() -> Result<BTreeMap<u64, BankHashExpectation>, String> {
     let endpoints = [(BOOTSTRAP, BOOTSTRAP_ACCOUNTS), (END, END_ACCOUNTS)];
@@ -297,6 +307,8 @@ fn checkpoint_expectations() -> Result<BTreeMap<u64, BankHashExpectation>, Strin
         (99_904_088, "EtNMVsGMnozzPoxATKjUZxsicsDnzEa1eWHD2iELKZF6"),
         (99_911_642, retained_99919374::INCUMBENT_ACCOUNTS),
     ]);
+    #[cfg(feature = "epoch231-retained-99934488-diagnostic")]
+    let endpoints = endpoints.into_iter().chain([(SEAM_SLOT, SEAM_ACCOUNTS)]);
     endpoints
         .into_iter()
         .map(|(slot, hash)| {
@@ -410,6 +422,8 @@ fn validate_plan(plan: &AdjacentPlan, args: &Invocation) -> Result<(), String> {
         plan.hourly_source.path == Path::new(EXTENSION_SOURCE),
         "epoch 231 retained replay requires its sealed extension source",
     )?;
+    #[cfg(feature = "epoch231-retained-99934488-diagnostic")]
+    route::validate_paths(plan)?;
     require(
         plan.schema == "jetstreamer-private-epoch231-adjacent-plan-v1"
             && plan.run_root == Path::new(RUN_ROOT)
@@ -534,7 +548,10 @@ fn predecessor_verification_matches(
         && overlap["publication_authorized"] == false
 }
 
-#[cfg(feature = "epoch231-adjacent-99857650-diagnostic")]
+#[cfg(all(
+    feature = "epoch231-adjacent-99857650-diagnostic",
+    not(feature = "epoch231-retained-99934488-diagnostic"),
+))]
 fn predecessor_verification_matches(
     plan: &AdjacentPlan,
     terminal: &Value,
@@ -652,7 +669,12 @@ pub(super) async fn run(
     let expected = predecessor_checkpoint(&plan)?;
     #[cfg(feature = "epoch231-retained-99919374-diagnostic")]
     retained_99919374::validate_source(&json_evidence(&plan.hourly_source)?)?;
-    #[cfg(not(feature = "epoch231-retained-99919374-diagnostic"))]
+    #[cfg(feature = "epoch231-retained-99934488-diagnostic")]
+    route::validate_source(&json_evidence(&plan.hourly_source)?)?;
+    #[cfg(not(any(
+        feature = "epoch231-retained-99919374-diagnostic",
+        feature = "epoch231-retained-99934488-diagnostic",
+    )))]
     json_evidence(&plan.hourly_source)?;
     require_retained_input(&plan.snapshot.path, SNAPSHOT_BYTES)?;
     sealed_bytes(&plan.worker, 32 << 20)?;

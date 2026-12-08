@@ -35,6 +35,7 @@ mod adjacent;
     feature = "epoch231-retained-99896114-diagnostic",
     feature = "epoch231-retained-99904088-diagnostic",
     feature = "epoch231-retained-99919374-diagnostic",
+    feature = "epoch231-retained-99934488-diagnostic",
 ))]
 pub(crate) use adjacent::verify_retained_checkpoint;
 
