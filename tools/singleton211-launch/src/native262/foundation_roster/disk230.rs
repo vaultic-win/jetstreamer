@@ -43,7 +43,7 @@ pub(super) fn worker_floor(protected: u64, incumbent_floor: u64) -> Result<u64> 
         .context("epoch 230 disk guard floor overflow")
 }
 
-fn held_input(input: &Value) -> Result<(u64, u64, u64)> {
+pub(super) fn held_input(input: &Value) -> Result<(u64, u64, u64)> {
     let path = Path::new(text(input, "path")?);
     let meta = fs::symlink_metadata(path)?;
     let nanos = |seconds: i64, remainder: i64| seconds as i128 * 1_000_000_000 + remainder as i128;
@@ -188,15 +188,34 @@ pub(super) fn active_controller(n: &mut Native) -> Result<Option<Value>> {
 }
 
 pub(super) fn live(n: &mut Native) -> Result<LiveReplay> {
-    let preflight = preflight()?;
-    let profile_ref = Bound::new(PROFILE, PROFILE_SHA);
+    live_ext4(
+        n,
+        &focused::RETAINED_DISK_230,
+        preflight()?,
+        SAMPLING,
+        CONTROLLER_MEMORY,
+    )
+}
+
+pub(super) fn live_ext4(
+    n: &mut Native,
+    scope: &focused::Focused,
+    preflight: Bound,
+    sampling: u64,
+    startup_memory: u64,
+) -> Result<LiveReplay> {
+    let hourly =
+        focused::first_hourly(scope.unit).context("disk replay has no hourly registration")?;
+    let profile_ref = scope.profile();
     let profile = profile_ref.sealed()?;
-    let state = Path::new(STATE);
+    let state = Path::new(scope.state);
     let path = state.join("cadence-registration.json");
     let reference = Bound::new(&path, hash(&path)?);
     let launch = reference.sealed()?;
     let admission = binding(&launch["admission"])?.sealed()?;
     let quote = binding(&admission["roster"])?.sealed()?;
+    let quote_key = scope.quote_key();
+    let focused_quote = &quote[quote_key.as_str()];
     let plan_ref = binding(&launch["guard_plan"])?;
     let plan = plan_ref.sealed()?;
     let active = binding(&launch["active_guard"])?;
@@ -205,7 +224,7 @@ pub(super) fn live(n: &mut Native) -> Result<LiveReplay> {
     let startup = binding(&release["startup_release"])?.sealed()?;
     let held = binding(&startup["source_sample"])?.json()?;
     let node = binding(&profile["node"])?;
-    let owner = n.show_fields(UNIT, OWNER_FIELDS)?;
+    let owner = n.show_fields(scope.unit, OWNER_FIELDS)?;
     let invocation = text(&launch, "invocation_id")?;
     let pid = text(&owner, "MainPID")?.parse::<u64>()?;
     let ticks = process_ticks(pid)?;
@@ -213,9 +232,11 @@ pub(super) fn live(n: &mut Native) -> Result<LiveReplay> {
     let mapped = fs::metadata(process.join("exe"))?;
     let sealed = fs::metadata(node.path)?;
     let mount_ns = fs::metadata(process.join("ns/mnt"))?.ino();
-    let root = process.join("root").join(ROOT.trim_start_matches('/'));
+    let root = process
+        .join("root")
+        .join(scope.root.trim_start_matches('/'));
     let scratch = fs::metadata(root.join("scratch"))?;
-    let backing = fs::metadata(Path::new(ROOT).join("scratch"))?;
+    let backing = fs::metadata(Path::new(scope.root).join("scratch"))?;
     let exact_argv = profile["argv"]
         .as_array()
         .context("epoch 230 disk producer argv")?;
@@ -224,52 +245,62 @@ pub(super) fn live(n: &mut Native) -> Result<LiveReplay> {
         argv.extend_from_slice(arg.as_str().context("epoch 230 disk argument")?.as_bytes());
         argv.push(0);
     }
+    ensure!(
+        scope.receipt_disk == RECEIPTS,
+        "unknown ext4 guard evidence allowance"
+    );
     let floor = worker_floor(
         num(&quote["capacity"], "protected_existing_disk_bytes")?,
         num(&quote["capacity"], "guard_floor_bytes")?,
     )?;
     ensure!(
         launch["schema"] == "jetstreamer-historical-performance-launch-receipt-v1"
-            && launch["kind"] == KIND
-            && launch["epoch"] == 230
-            && launch["unit"] == UNIT
-            && launch["run_root"] == ROOT
+            && launch["kind"] == scope.kind
+            && launch["epoch"] == scope.epoch
+            && launch["unit"] == scope.unit
+            && launch["run_root"] == scope.root
             && launch["main_pid"] == pid
             && launch["process_start_ticks"] == ticks
-            && launch["bootstrap_slot"] == FIRST - 1
-            && launch["first_replay_slot"] == FIRST
-            && launch["target_slot"] == LAST
-            && launch["terminal_slot"] == LAST
+            && launch["bootstrap_slot"] == scope.first - 1
+            && launch["first_replay_slot"] == scope.first
+            && launch["target_slot"] == scope.last
+            && launch["terminal_slot"] == scope.last
             && launch["launched"] == true
             && launch["canonical_epoch_publication_authorized"] == false
             && launch["profile"] == json!(profile_ref)
             && launch["worker"] == profile["worker"]
             && launch["bootstrap_custody"] == profile["bootstrap_custody"]
-            && admission["schema"] == "foundation-epoch230-focused-admission-v1"
+            && admission["schema"]
+                == format!("foundation-epoch{}-focused-admission-v1", scope.epoch)
             && admission["admitted"] == true
             && admission["publication_authorized"] == false
             && admission["profile"] == launch["profile"]
             && admission["bootstrap_custody"] == launch["bootstrap_custody"]
-            && admission["first_slot"] == FIRST
-            && admission["last_slot"] == LAST
+            && admission["first_slot"] == scope.first
+            && admission["last_slot"] == scope.last
             && admission["minimum_free_bytes"] == floor
             && admission["preflight"] == json!(preflight)
-            && quote["schema"] == ROSTER_SCHEMA
+            && quote["schema"] == hourly.roster_schema
             && quote["capacity"]["fits"] == true
-            && quote["capacity"]["candidate_disk_bytes"] == TREE + SAMPLING + RECEIPTS
+            && quote["capacity"]["candidate_disk_bytes"]
+                == scope.scratch_cap + sampling + scope.receipt_disk
             && quote["capacity"]["candidate_total_memory_bytes"]
-                == PRODUCER_MEMORY + (1 << 30) + TERMINAL_MEMORY + CONTROLLER_MEMORY
-            && quote["focused_230_quote"]["preflight"] == admission["preflight"]
-            && quote["focused_230_quote"]["minimum_free_bytes"] == floor
+                == scope.producer_memory + (1 << 30) + scope.control_memory() + startup_memory
+            && focused_quote["preflight"] == admission["preflight"]
+            && focused_quote["minimum_free_bytes"] == floor
             && plan_ref.path == state.join("guard-plan.json")
             && plan["filesystem"] == "/home/ubuntu"
-            && plan["worker_root"] == ROOT
-            && plan["unit"] == UNIT
+            && plan["worker_root"] == scope.root
+            && plan["unit"] == scope.unit
             && plan["invocation_id"] == invocation
-            && plan["maximum_root_physical_bytes"] == TREE
+            && plan["maximum_root_physical_bytes"] == scope.scratch_cap
             && plan["minimum_free_bytes"] == floor
             && plan["receipt_directory"] == json!(state.join("guard-receipts"))
-            && release["schema"] == "foundation-epoch230-99633916-disk-guard-release-fit-v1"
+            && release["schema"]
+                == format!(
+                    "foundation-epoch{}-{}-disk-guard-release-fit-v1",
+                    scope.epoch, scope.last
+                )
             && release["roster"] == admission["roster"]
             && release["guard_plan"] == launch["guard_plan"]
             && release["invocation_id"] == invocation
@@ -279,8 +310,9 @@ pub(super) fn live(n: &mut Native) -> Result<LiveReplay> {
             && startup["producer"]["main_pid"] == pid
             && startup["disk_layout"]["mount_namespace_inode"] == mount_ns
             && startup["disk_layout"]["filesystem"] == "ext4"
-            && startup["disk_layout"]["writable"][format!("{ROOT}/scratch")]["device"] == DEVICE
-            && startup["disk_layout"]["writable"][format!("{ROOT}/scratch")]["inode"]
+            && startup["disk_layout"]["writable"][format!("{}/scratch", scope.root)]["device"]
+                == DEVICE
+            && startup["disk_layout"]["writable"][format!("{}/scratch", scope.root)]["inode"]
                 == scratch.ino()
             && held["producer_stop_enabled"] == true
             && held["trip_reason"].is_null()
@@ -293,25 +325,25 @@ pub(super) fn live(n: &mut Native) -> Result<LiveReplay> {
             && guard["producer_invocation_id"] == invocation
             && guard["producer"]["pid"] == pid
             && units::parse_cpu_list(text(&owner, "AllowedCPUs")?)?
-                == units::parse_cpu_list(PRODUCER_CPUS)?
+                == units::parse_cpu_list(scope.cpus)?
             && owner["MemorySwapMax"] == "0"
             && (mapped.dev(), mapped.ino()) == (sealed.dev(), sealed.ino())
             && (scratch.dev(), scratch.ino()) == (backing.dev(), backing.ino())
             && scratch.dev() == DEVICE
             && fs::read(process.join("cmdline"))? == argv
             && process_ticks(pid)? == ticks,
-        "epoch 230 disk launch, admission, exact guard release or live producer changed"
+        "ext4 replay admission, exact guard release or live producer changed"
     );
     focused::Focused::verify_live_readonly_inputs(&profile, pid)?;
-    let memory = live::finite_owner(&owner, UNIT, invocation, PRODUCER_MEMORY)?;
+    let memory = live::finite_owner(&owner, scope.unit, invocation, scope.producer_memory)?;
     Ok(LiveReplay {
         reference,
-        unit: UNIT,
+        unit: scope.unit,
         owner,
         memory,
         ticks,
-        guard_booking: json!({"sample":active,"floor_bytes":floor,"cap_bytes":TREE}),
-        receipt_disk: RECEIPTS + SAMPLING,
+        guard_booking: json!({"sample":active,"floor_bytes":floor,"cap_bytes":scope.scratch_cap}),
+        receipt_disk: scope.receipt_disk + sampling,
     })
 }
 

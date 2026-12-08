@@ -78,6 +78,14 @@ const DISK_99633916_230_ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualific
 const DISK_99633916_230_PROFILE: &str = "/var/lib/jetstreamer/horizon230-99633916-disk-preparation-v1/runtime-profile.json";
 const DISK_99633916_230_PROFILE_SHA: &str = "73d67a29327c050bb1f98d06af6e62dcf2300c4d8985167c7a15d67b18d24b93";
 const DISK_99633916_230_CAP: u64 = 464 << 30;
+const DISK_114079612_264_UNIT: &str = "horizon-qualify-264-114079612-retained-disk-v1.service";
+const DISK_114079612_264_STATE: &str = "horizon264-114079612-retained-disk-v1";
+const DISK_114079612_264_ROOT: &str = "/home/ubuntu/.jetstreamer-private/qualification-264-114079612-retained-disk-v1";
+const DISK_114079612_264_PROFILE: &str = "/var/lib/jetstreamer/horizon264-114079612-retained-disk-v1/profile.json";
+const DISK_114079612_264_PROFILE_SHA: &str = "8b7a75a527e6b7387491be67e58e2fe5256f02595ce6ab4ac04c69bf297b7ea3";
+const DISK_114079612_264_PREFLIGHT_SHA: &str = "bfcccaf9ed06d82135dbf30746ba3cd8d8d3be40d0fbee1b2478fb48699939fd";
+const DISK_114079612_264_CAP: u64 = 424 << 30;
+
 
 const HELD_128186873_296_UNIT: &str = "horizon-qualify-296-codec-window-128186873-held-v1.service";
 const HELD_128186873_296_STATE: &str = "horizon296-codec-window-128186873-held-v1";
@@ -2431,6 +2439,10 @@ const SCOPES: &[Scope] = &[
         kind: "epoch264-private-114079612-split-window",
     },
     Scope {
+        epoch: 264, unit: DISK_114079612_264_UNIT, attempt: "114079612-retained-disk-v1",
+        state: DISK_114079612_264_STATE, kind: "epoch264-private-114079612-disk-window",
+    },
+    Scope {
         epoch: 264,
         unit: CHECKPOINT_264_114079612_OOM_RETRY_UNIT,
         attempt: "114079612-retained-split-v2",
@@ -2564,6 +2576,19 @@ fn has_split_startup(unit: &str) -> bool {
 }
 
 pub(super) fn first_hourly_guard_matches(unit: &str, plan: &Value) -> Option<bool> {
+    if unit == DISK_114079612_264_UNIT {
+        return Some(
+            plan["schema"] == "jetstreamer-horizon-standalone-guard-plan-v1"
+                && plan["unit"] == unit
+                && plan["filesystem"] == "/home/ubuntu"
+                && plan["worker_root"] == DISK_114079612_264_ROOT
+                && plan["maximum_root_physical_bytes"] == DISK_114079612_264_CAP
+                && plan["maximum_worker_vmas"] == 3_500_000
+                && plan["epoch227_split_storage"].is_null()
+                && plan["receipt_directory"] == format!("/var/lib/jetstreamer/{DISK_114079612_264_STATE}/guard-receipts")
+                && plan["minimum_free_bytes"].as_u64().is_some_and(|floor| floor > 0),
+        );
+    }
     if unit == DISK_99633916_230_UNIT {
         return Some(
             plan["schema"] == "jetstreamer-horizon-standalone-guard-plan-v1"
@@ -2720,6 +2745,8 @@ pub(super) fn check_bindings(claim: &DiagnosticClaim, launch: &Value) -> Result<
     );
     if claim.unit == DISK_99633916_230_UNIT {
         check_disk230_bindings(claim, launch, &profile, &admission, &plan)?;
+    } else if claim.unit == DISK_114079612_264_UNIT {
+        check_disk264_bindings(claim, launch, &profile, &admission, &plan)?;
     }
     if let Some(scope) = first_hourly(&claim.unit) {
         let state = format!("/var/lib/jetstreamer/{}", scope.state);
@@ -3111,6 +3138,52 @@ fn check_disk230_bindings(
     Ok(())
 }
 
+fn check_disk264_bindings(
+    claim: &DiagnosticClaim, launch: &Value, profile: &Value, admission: &Value, plan: &Value,
+) -> Result<()> {
+    let quote = evidence(admission, "roster")?;
+    let release = evidence(launch, "guard_release_fit")?;
+    let startup = evidence(&release, "startup_release")?;
+    let binding = &quote["focused_264_quote"];
+    let turnover = evidence(admission, "turnover_230")?;
+    let floor = binding["minimum_free_bytes"].as_u64().context("epoch 264 disk guard floor missing")?;
+    ensure!(
+        launch["profile"]["path"] == DISK_114079612_264_PROFILE
+            && launch["profile"]["sha256"] == DISK_114079612_264_PROFILE_SHA
+            && profile["schema"] == "foundation-epoch264-114079612-disk-runtime-profile-v1"
+            && profile["tmpfs_bytes"] == 0 && profile["swap_bytes"] == 0
+            && profile["guard_cpu"] == 46 && profile["terminal_cpu"] == 47
+            && launch["bootstrap_slot"] == 114_058_310 && launch["first_replay_slot"] == 114_058_311
+            && launch["target_slot"] == 114_079_612 && launch["terminal_slot"] == 114_079_612
+            && launch["bootstrap_custody"] == profile["bootstrap_custody"]
+            && admission["schema"] == "foundation-epoch264-focused-admission-v1"
+            && admission["first_slot"] == 114_058_311 && admission["last_slot"] == 114_079_612
+            && admission["preflight"]["path"] == "/var/lib/jetstreamer/horizon264-114079612-retained-disk-v1/preflight.json"
+            && admission["preflight"]["sha256"] == DISK_114079612_264_PREFLIGHT_SHA
+            && admission["bootstrap_custody"] == launch["bootstrap_custody"]
+            && admission["turnover_230"] == binding["turnover_230"]
+            && turnover["unit"] == DISK_99633916_230_UNIT
+            && turnover["state"] == "checkpoint-verified"
+            && turnover["producer_drained"] == true && turnover["guard_drained"] == true
+            && quote["schema"] == "foundation-epoch264-114079612-disk-roster-v1"
+            && quote["capacity"]["fits"] == true && quote["capacity"]["protected_226_suffix_state"] == "verified-closed"
+            && quote["capacity"]["candidate_disk_bytes"] == DISK_114079612_264_CAP + (10 << 30) + (128 << 20)
+            && quote["capacity"]["candidate_total_memory_bytes"] == (147_u64 << 30) + (512 << 20)
+            && binding["preflight"] == admission["preflight"]
+            && first_hourly_guard_matches(&claim.unit, plan) == Some(true)
+            && plan["minimum_free_bytes"] == floor && admission["minimum_free_bytes"] == floor
+            && release["schema"] == "foundation-epoch264-114079612-disk-guard-release-fit-v1"
+            && release["invocation_id"] == launch["invocation_id"] && release["roster"] == admission["roster"]
+            && release["guard_plan"] == launch["guard_plan"] && release["publication_authorized"] == false
+            && startup["guard_plan"] == launch["guard_plan"]
+            && startup["producer"]["producer_invocation_id"] == launch["invocation_id"]
+            && startup["producer"]["main_pid"] == launch["main_pid"]
+            && startup["disk_layout"]["filesystem"] == "ext4",
+        "epoch 264 sealed ext4 admission or invocation-bound guard differs"
+    );
+    Ok(())
+}
+
 fn check_window_scope(
     scope: &WindowScope,
     launch: &Value,
@@ -3259,17 +3332,22 @@ pub(super) fn check_live(claim: &DiagnosticClaim, current: &Value) -> Result<()>
             .collect::<Result<Vec<_>>>()?
             .join(" ")
     };
-    let command = if claim.unit == DISK_99633916_230_UNIT {
+    let disk_state = match claim.unit.as_str() {
+        DISK_99633916_230_UNIT => Some(DISK_99633916_230_STATE),
+        DISK_114079612_264_UNIT => Some(DISK_114079612_264_STATE),
+        _ => None,
+    };
+    let command = if let Some(disk_state) = disk_state {
         let plan: BoundFile = serde_json::from_value(launch["runner_plan"].clone())?;
-        let state = Path::new("/var/lib/jetstreamer").join(DISK_99633916_230_STATE);
-        ensure!(plan.path == state.join("runner-plan.json"), "epoch 230 disk runner plan moved");
+        let state = Path::new("/var/lib/jetstreamer").join(disk_state);
+        ensure!(plan.path == state.join("runner-plan.json"), "ext4 replay runner plan moved");
         let mut expected = Vec::new();
         for arg in profile["argv"].as_array().context("epoch 230 disk replay arguments")? {
             expected.extend_from_slice(arg.as_str().context("epoch 230 disk argument")?.as_bytes());
             expected.push(0);
         }
         ensure!(fs::read(format!("/proc/{pid}/cmdline"))? == expected,
-            "epoch 230 disk producer arguments differ from its admitted profile");
+            "ext4 producer arguments differ from its admitted profile");
         format!(
             "{{ path=/usr/bin/python3 ; argv[]=/usr/bin/python3 -IB {} --run {} {} ; ignore_errors=no ; ",
             state.join("assets/disk_startup.py").display(), plan.path.display(), plan.sha256,
@@ -3403,6 +3481,23 @@ mod tests {
             *changed.pointer_mut(path).unwrap() = wrong;
             assert_eq!(first_hourly_guard_matches(CHECKPOINT_264_SCRATCH384_UNIT, &changed), Some(false));
         }
+    }
+
+    #[test]
+    fn disk_epoch264_binds_the_guard_to_ext4_and_the_whole_tree() {
+        let mut plan = json!({
+            "schema":"jetstreamer-horizon-standalone-guard-plan-v1",
+            "unit":DISK_114079612_264_UNIT, "filesystem":"/home/ubuntu",
+            "worker_root":DISK_114079612_264_ROOT, "minimum_free_bytes":1,
+            "maximum_root_physical_bytes":DISK_114079612_264_CAP, "maximum_worker_vmas":3_500_000,
+            "receipt_directory":format!("/var/lib/jetstreamer/{DISK_114079612_264_STATE}/guard-receipts"),
+        });
+        assert_eq!(first_hourly_guard_matches(DISK_114079612_264_UNIT, &plan), Some(true));
+        plan["maximum_root_physical_bytes"] = json!(8_u64 << 30);
+        assert_eq!(first_hourly_guard_matches(DISK_114079612_264_UNIT, &plan), Some(false));
+        plan["maximum_root_physical_bytes"] = json!(DISK_114079612_264_CAP);
+        plan["epoch227_split_storage"] = json!({"maximum_scratch_used_bytes": 288_u64 << 30});
+        assert_eq!(first_hourly_guard_matches(DISK_114079612_264_UNIT, &plan), Some(false));
     }
 
     #[test]

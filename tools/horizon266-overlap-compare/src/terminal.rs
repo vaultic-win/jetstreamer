@@ -996,6 +996,10 @@ pub(super) fn monitor_hourly264_114079612_oom_retry_terminal(launch_sha: &str) -
     hourly::monitor(&hourly::EPOCH264_CHECKPOINT_RETAINED_114079612_OOM_RETRY, launch_sha)
 }
 
+pub(super) fn monitor_hourly264_114079612_disk_terminal(launch_sha: &str) -> Result<Value> {
+    hourly::monitor(&hourly::EPOCH264_CHECKPOINT_RETAINED_114079612_DISK, launch_sha)
+}
+
 pub(super) fn monitor_hourly264_114072666_split_terminal(launch_sha: &str) -> Result<Value> {
     hourly::monitor(&hourly::EPOCH264_CHECKPOINT_RETAINED, launch_sha)
 }

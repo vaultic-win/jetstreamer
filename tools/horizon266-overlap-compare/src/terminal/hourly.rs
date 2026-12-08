@@ -1335,6 +1335,22 @@ pub(super) const EPOCH264_CHECKPOINT_RETAINED_114079612_OOM_RETRY: Hourly = Hour
     ..EPOCH264_CHECKPOINT_RETAINED_114079612
 };
 
+pub(super) const EPOCH264_CHECKPOINT_RETAINED_114079612_DISK: Hourly = Hourly {
+    state: "/var/lib/jetstreamer/horizon264-114079612-retained-disk-v1",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-264-114079612-retained-disk-v1",
+    unit: "horizon-qualify-264-114079612-retained-disk-v1.service",
+    guard: "horizon-264-114079612-retained-disk-protective-v1.service",
+    timer: "horizon-264-114079612-retained-disk-protective-v1.timer",
+    profile_sha: "8b7a75a527e6b7387491be67e58e2fe5256f02595ce6ab4ac04c69bf297b7ea3",
+    preflight_sha: "bfcccaf9ed06d82135dbf30746ba3cd8d8d3be40d0fbee1b2478fb48699939fd",
+    kind: "epoch264-private-114079612-disk-window",
+    cap: 424 << 30,
+    exit_schema: "foundation-epoch264-114079612-disk-pid1-exit-v1",
+    terminal_schema: "foundation-epoch264-114079612-disk-terminal-v1",
+    release_schema: "foundation-epoch264-114079612-disk-guard-release-fit-v1",
+    ..EPOCH264_CHECKPOINT_RETAINED_114079612
+};
+
 fn bind_adjacent_296_predecessor(scope: &Hourly, profile: &Value) -> Result<()> {
     let (prior_positions, prior_blocks) = if scope.unit == EPOCH296_128237150_ADJACENT.unit {
         (7_768, 7_600)
@@ -1659,7 +1675,7 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
         );
     }
 
-    if scope.unit == EPOCH230_99633916_DISK.unit {
+    if [EPOCH230_99633916_DISK.unit, EPOCH264_CHECKPOINT_RETAINED_114079612_DISK.unit].contains(&scope.unit) {
         let startup_ref: Reference = serde_json::from_value(release["startup_release"].clone())?;
         let startup = startup_ref.read()?;
         let held_ref: Reference = serde_json::from_value(startup["source_sample"].clone())?;
@@ -1681,7 +1697,7 @@ fn load(scope: &Hourly, launch: &Reference) -> Result<(Value, Reference, Value)>
                 && held["plan_sha256"] == plan_ref.sha256 && held["guard_sha256"] == profile["guard"]["sha256"]
                 && held["trip_reason"].is_null() && held["producer_stop_enabled"] == true
                 && plan["filesystem"] == "/home/ubuntu" && plan["epoch227_split_storage"].is_null(),
-            "epoch 230 disk collector lacks its ext4 startup and invocation-bound guard"
+            "disk collector lacks its exact ext4 startup and invocation-bound guard"
         );
     }
     Ok((row, token_ref, token))
@@ -2678,7 +2694,9 @@ fn monitor_terminal(scope: &Hourly, launch_sha: &str, recovery: Option<Reference
             &launch_ref,
             &launch,
             scope.exit_schema,
-            if scope.unit == EPOCH230_99633916_DISK.unit {
+            if scope.unit == EPOCH264_CHECKPOINT_RETAINED_114079612_DISK.unit {
+                21_650_000
+            } else if scope.unit == EPOCH230_99633916_DISK.unit {
                 28_850_000
             } else if scope.unit == EPOCH212_91621382.unit {
                 18_050_000
@@ -2850,6 +2868,21 @@ mod tests {
         assert_eq!(scope.last - scope.bootstrap, 6_551);
         assert_eq!(scope.bootstrap_accounts, EPOCH296_128193392_ADJACENT.terminal_accounts);
         assert_eq!(scope.bootstrap_block, EPOCH296_128193392_ADJACENT.terminal_block);
+    }
+
+    #[test]
+    fn disk_264_retains_the_original_checkpoint_and_archive_identity() {
+        let disk = &EPOCH264_CHECKPOINT_RETAINED_114079612_DISK;
+        let prior = &EPOCH264_CHECKPOINT_RETAINED_114079612;
+        assert_eq!((disk.bootstrap, disk.first_record, disk.last), (114_058_310, 114_058_311, 114_079_612));
+        assert_eq!(disk.bootstrap_accounts, prior.bootstrap_accounts);
+        assert_eq!(disk.terminal_accounts, prior.terminal_accounts);
+        assert_eq!(disk.terminal_block, prior.terminal_block);
+        assert_eq!(disk.intermediate, prior.intermediate);
+        assert_eq!((disk.node, disk.worker, disk.worker_sha, disk.archive),
+                   (prior.node, prior.worker, prior.worker_sha, prior.archive));
+        assert_ne!(disk.root, prior.root);
+        assert_eq!(disk.cap, 424_u64 << 30);
     }
 
     #[test]
