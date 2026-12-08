@@ -21,7 +21,10 @@ Keep the following information together so another operator can execute the next
 
 - Record host, range, executing count, target and shortfall. List each running epoch,
   phase, last measured progress and likely handoff. Track preparation, delivery and
-  verification separately so each replay lane is counted once.
+  verification separately so each replay lane is counted once. For Foundation (201–300),
+  also record how many distinct epochs are advancing in replay or verification toward the
+  minimum target of three. Count an epoch once across both phases, using current invocation
+  evidence. Backfill from the next qualified epoch when the combined count falls below target.
 - Budget the **overlapping phases** of running jobs and prospective launches. Show
   physical free disk and available RAM, outstanding growth or peak working sets, guard
   reserves, and capacity left for the next action. Name the supporting measurement or
