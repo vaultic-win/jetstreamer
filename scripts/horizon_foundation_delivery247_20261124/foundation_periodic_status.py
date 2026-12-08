@@ -523,6 +523,16 @@ def verifier_counter(owner, launch, plan):
             "cpu_ticks": cpu, "position": position, "monotonic": time.monotonic()}
 
 
+
+def verifier_time_allowance(stage, counter, uptime, ticks_per_second):
+    nominal = STAGES[stage]
+    if counter is None or stage not in ("independent_full_poh", "local_current_plugin"):
+        return nominal
+    elapsed = max(0, uptime - counter["start_ticks"] / ticks_per_second)
+    # If the exact reader outlives the planning allowance, reserve time for
+    # buffered verification and finalization until its result is observed.
+    return max(nominal / 8, nominal - elapsed)
+
 def verification_task(now):
     ref, launch = provenance(VERIFY_ROOT / "launch.json")
     assert launch["schema"] == "foundation-epoch296-v4-private-verification-launch-v1"
@@ -557,6 +567,10 @@ def verification_task(now):
     stages = {name: seconds for name, seconds in STAGES.items()
               if list(STAGES).index(name) >= list(STAGES).index(stage)}
     size = archive["identity"]["length"]
+    if latest is not None:
+        uptime = float(Path("/proc/uptime").read_text().split()[0])
+        stages[stage] = verifier_time_allowance(stage, latest, uptime, os.sysconf("SC_CLK_TCK"))
+        facts["current_stage_planning_seconds"] = stages[stage]
     if first and latest and all(first[key] == latest[key] for key in ("pid", "start_ticks", "stage")):
         elapsed = latest["monotonic"] - first["monotonic"]
         before, after = first["position"], latest["position"]
