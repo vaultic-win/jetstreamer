@@ -256,10 +256,28 @@ pub(super) fn check_profile(
 
     let manifest_ref = binding(&profile["predecessor_manifest"])?;
     let proof = binding(&profile["predecessor_verification"])?;
+    let predecessor = &CHECKPOINT_98225281;
+    ensure!(
+        predecessor_launch.path == Path::new(predecessor.state).join("launch.json")
+            && predecessor_launch.sha256 == "01dac5239a8022a8304d0f72613b86efbfbb0029eb0ad05b2329abab787a1a84",
+        "epoch 227 retained predecessor launch does not match its accepted digest"
+    );
+    // This completed producer was already registered and fully verified. Some
+    // earlier checkpoint outputs were retired after their own verification.
+    let accepted = predecessor_launch.sealed()?;
+    ensure!(
+        accepted["schema"] == predecessor.launch_schema
+            && accepted["epoch"] == 227
+            && accepted["unit"] == predecessor.unit
+            && accepted["profile"] == source["prior_runtime_profile"]
+            && accepted["publication_authorized"] == false,
+        "epoch 227 retained predecessor launch has foreign scope"
+    );
     let verified = check_predecessor_verification(
-        &CHECKPOINT_98225281,
+        predecessor,
         &proof,
         predecessor_launch,
+        &accepted,
         POH_COMPLETION_SHA,
         7_300,
     )?;

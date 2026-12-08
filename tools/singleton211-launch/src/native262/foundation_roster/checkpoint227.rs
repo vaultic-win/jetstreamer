@@ -752,7 +752,8 @@ fn disjoint_predecessor(successor: &Scope) -> Result<(&'static Scope, &'static s
 
 fn check_disjoint_predecessor(successor: &Scope, proof: &Bound, launch: &Bound) -> Result<Value> {
     let (route, _, expected_proof, expected_blocks) = disjoint_predecessor(successor)?;
-    let verified = check_predecessor_verification(route, proof, launch, expected_proof, expected_blocks)?;
+    let accepted_launch = registration(route, launch)?;
+    let verified = check_predecessor_verification(route, proof, launch, &accepted_launch, expected_proof, expected_blocks)?;
     let manifest = Bound::new(
         format!("/var/lib/jetstreamer/horizon227-checkpoint-{}-runtime-inputs-v1/predecessor-segment.json", successor.last),
         text(&verified["manifest"], "sha256")?,
@@ -765,6 +766,7 @@ fn check_predecessor_verification(
     route: &Scope,
     proof: &Bound,
     launch: &Bound,
+    prior: &Value,
     expected_proof: &str,
     expected_blocks: u64,
 ) -> Result<Value> {
@@ -776,10 +778,9 @@ fn check_predecessor_verification(
     let verified = proof.sealed()?;
     let terminal_ref = binding(&verified["terminal"])?;
     let terminal = terminal_ref.sealed()?;
-    let prior = registration(route, launch)?;
     ensure!(
         terminal_ref.path == Path::new(route.state).join("terminal.json")
-            && check_terminal(route, &terminal, &prior, launch)? == 0
+            && check_terminal(route, &terminal, prior, launch)? == 0
             && terminal["terminal_checkpoint_verified"] == true
             && verified["schema"] == "foundation-epoch227-adjacent-private-verification-completion-v1"
             && verified["verified"] == true
