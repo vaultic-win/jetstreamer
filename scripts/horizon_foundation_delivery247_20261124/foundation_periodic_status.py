@@ -312,6 +312,45 @@ def checkpoint_counters(owner, launch, binary, phase):
         raise OwnerChanged(owner["Id"])
     return {"first_counter": first, "last_counter": last}
 
+def checkpoint_212_task(now):
+    state = BASE / "horizon212-91635541-private-overlap-v1"
+    unit = "qa-foundation-212-91635541-private-overlap-v1.service"
+    try:
+        launch_ref, launch = provenance(state / "launch.json")
+        assert launch["schema"] == "foundation-epoch212-91635541-private-overlap-launch-v1"
+        assert launch["publication_authorized"] is False and launch["owner"]["Id"] == unit
+        owner = live_owner(launch["owner"])
+    except (FileNotFoundError, OwnerChanged):
+        return None
+    assert launch["admission"]["path"] == str(state / "admission.json")
+    admission = bound(launch["admission"])
+    assert admission["schema"] == "foundation-epoch212-91635541-private-overlap-admission-v1"
+    assert admission["publication_authorized"] is False and admission["unit"] == unit
+    assert admission["scope"]["path"] == str(state / "scope.json")
+    scope = bound(admission["scope"])
+    assert scope["epoch"] == 212 and scope["successor_drain"] == admission["verification_drain"]
+    archive = scope["successor_archive"]
+    observed = Path(archive["path"]).stat()
+    identity = archive["identity"]
+    assert (observed.st_dev, observed.st_ino, observed.st_size, observed.st_mtime_ns, observed.st_ctime_ns) == (
+        identity["device"], identity["inode"], identity["bytes"], identity["mtime_ns"], identity["ctime_ns"],
+    )
+    phase = "strict overlap"
+    counters = checkpoint_counters(owner, launch, admission["comparator"], phase)
+    at = datetime.now(UTC)
+    start = owner_start(owner, at)
+    seconds = (at - start).total_seconds()
+    stages = {
+        "private_checkpoint_verification": max(120, 900 - seconds),
+        "guarded_restart": 1800,
+        "remaining_epoch_replay": 114_000,
+    } | STAGES
+    evidence = {"phase": phase, "owner": progress_at(owner, at), "launch": launch_ref,
+                "archive": archive, "estimate_basis": "admitted overlap and remaining epoch replay"} | counters
+    return task(212, "verification", identity["bytes"], start, at, at, stages,
+                evidence, lambda: live_owner(owner))
+
+
 def checkpoint_230_task(now):
     producer = BASE / "horizon230-99633916-disk-production-v1"
     scopes = (
@@ -627,6 +666,13 @@ def plan_tasks(fleet, observer, inventory, statuses, sample, now):
             tasks[epoch] = replay_task(claim, observer, sample, now)
         except (AssertionError, KeyError, OwnerChanged, OSError, subprocess.SubprocessError) as error:
             notes[epoch] = f"private replay scope changed or lacks accepted evidence: {error}"
+    if 212 not in excluded and 212 not in tasks:
+        try:
+            if checkpoint := checkpoint_212_task(now):
+                tasks[212] = checkpoint
+                notes.pop(212, None)
+        except (AssertionError, KeyError, OSError, subprocess.SubprocessError) as error:
+            notes[212] = f"private checkpoint verification evidence gate: {error}"
     if 230 not in excluded and 230 not in tasks:
         try:
             if checkpoint := checkpoint_230_task(now):
