@@ -270,6 +270,22 @@ pub(super) const DIRECT_99926737: Window = Window {
     ..RETAINED_99926737
 };
 
+pub(super) const RETAINED_99934488: Window = Window {
+    state: "/var/lib/jetstreamer/horizon231-99934488-retained-runtime-v1",
+    unit: "horizon-qualify-checkpoint-continuation-231-99934488-retained-v1.service",
+    node: "/var/lib/jetstreamer/horizon231-99934488-retained-namespace-v1/images/jetstreamer-node",
+    root: "/home/ubuntu/.jetstreamer-private/checkpoint-continuation-231-99934488-retained-v1",
+    guard: "horizon-231-99934488-retained-protective-v1.service",
+    timer: "horizon-231-99934488-retained-protective-v1.timer",
+    last: 99_934_488,
+    terminal_hash: "GgpRmDSRE13tvuN9eqVDDsEHPA9B5UZ3e96H8ueRc2PT",
+    terminal_blockhash: "4zemZubxxo3EU4Ebk8xFL1fuP6CKkPYHmui49h8x6xCV",
+    ..DIRECT_99926737
+};
+
+const DIRECT_99926737_TERMINAL: &str =
+    "d3536fedf8d8ba560b5a27ce20b0882f7c109da6b9d1cb4ef3961d2a44280214";
+
 const RETAINED_99919374_REPAIR_TERMINAL: &str =
     "ba529c1e8601c121d296f83bf9b953d77c2b0b05b5037c6653ab093056840792";
 
@@ -319,7 +335,7 @@ fn bootstrap(window: &Window) -> (u64, &'static str) {
         unit if unit == ADJACENT_99873490.unit => {
             (ADJACENT_99865367.last, ADJACENT_99865367.terminal_hash)
         }
-        unit if unit == DIRECT_99926737.unit => {
+        unit if uses_99919374_bootstrap(unit) => {
             (RETAINED_99919374_REPAIR.last, RETAINED_99919374_REPAIR.terminal_hash)
         }
         unit if uses_99873490_bootstrap(unit) => {
@@ -330,6 +346,10 @@ fn bootstrap(window: &Window) -> (u64, &'static str) {
         }
         _ => (FIRST - 1, BOOTSTRAP_HASH),
     }
+}
+
+fn uses_99919374_bootstrap(unit: &str) -> bool {
+    [DIRECT_99926737.unit, RETAINED_99934488.unit].contains(&unit)
 }
 
 fn uses_99873490_bootstrap(unit: &str) -> bool {
@@ -373,6 +393,9 @@ fn worker_sha(window: &Window) -> &'static str {
         }
         unit if unit == DIRECT_99926737.unit => {
             "4af8eed9b0977a8b3d7fd723b121bdd8f6304f0235c54a117df6c9358728668c"
+        }
+        unit if unit == RETAINED_99934488.unit => {
+            "8dd0c4eccfb6cb4878f8e9dc76ab3ff24b48225c76e2ec42ba2613f387973b8c"
         }
         unit if unit == RETAINED_99926737.unit => {
             "613e7cbf968cbd58f2521c0587a4978e423405e5665de07aabeda3fbec91f280"
@@ -476,7 +499,7 @@ fn output(window: &Window, launch: &Value) -> Result<Value> {
                 || manifest.bootstrap.last_blockhash == ADJACENT_99857650.terminal_blockhash)
             && (window.unit != ADJACENT_99873490.unit
                 || manifest.bootstrap.last_blockhash == ADJACENT_99865367.terminal_blockhash)
-            && (window.unit != DIRECT_99926737.unit
+            && (!uses_99919374_bootstrap(window.unit)
                 || manifest.bootstrap.last_blockhash == RETAINED_99919374_REPAIR.terminal_blockhash)
             && (!uses_99873490_bootstrap(window.unit)
                 || manifest.bootstrap.last_blockhash == ADJACENT_99873490.terminal_blockhash)
@@ -568,7 +591,16 @@ fn output_with_intermediate(
     boot: &str,
 ) -> Result<Value> {
     let mut result = output(window, launch)?;
-    if [RETAINED_99904088.unit, RETAINED_99911642.unit, RETAINED_99919374.unit, RETAINED_99919374_REPAIR.unit, RETAINED_99926737.unit].contains(&window.unit) {
+    if window.unit == RETAINED_99934488.unit {
+        result["intermediate_checkpoints"] = json!([intermediate_event(
+            window,
+            launch,
+            status,
+            boot,
+            &DIRECT_99926737,
+            DIRECT_99926737_TERMINAL,
+        )?]);
+    } else if [RETAINED_99904088.unit, RETAINED_99911642.unit, RETAINED_99919374.unit, RETAINED_99919374_REPAIR.unit, RETAINED_99926737.unit].contains(&window.unit) {
         result["intermediate_checkpoints"] = json!([
             intermediate_event(window, launch, status, boot, &ADJACENT_99881173, RETAINED_231_PRIOR_TERMINAL)?,
             intermediate_event(window, launch, status, boot, &RETAINED_99888826_RETRY, RETAINED_99888826_TERMINAL)?,
