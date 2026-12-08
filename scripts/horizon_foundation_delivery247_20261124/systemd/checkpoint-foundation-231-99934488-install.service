@@ -7,7 +7,7 @@ ConditionPathExists=!/var/lib/jetstreamer/horizon231-99934488-retained-runtime-v
 
 [Service]
 Type=exec
-ExecStartPre=/bin/sh -ec 'echo "ba0cd8e706dfe6d616172375a4cc84de380c8b18db108f5e0f17b48a4545e784  /var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v3/install-and-launch.py" | /usr/bin/sha256sum --check --status'
+ExecStartPre=/bin/sh -ec 'echo "8aae7a0e9d03ae15f956c9c37d067cffd4954c0c6f6a353f801b16628a3c7a02  /var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v3/install-and-launch.py" | /usr/bin/sha256sum --check --status'
 ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v3/install-and-launch.py
 MemoryMax=512M
 MemorySwapMax=0

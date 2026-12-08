@@ -204,7 +204,10 @@ def main():
                 release = bound(bound(receipt)["release"])
                 assert release["binding"]["path"] + " run" in observed["ExecStart"]
                 launcher.check_fit(ops, roster, scope, release)
-                environment = os.environ | {"CODEX_THREAD_ID": "01a1f8f4-293b-7a91-a36e-2e7658bba721"}
+                environment = os.environ | {
+                    "CODEX_THREAD_ID": "01a1f8f4-293b-7a91-a36e-2e7658bba721",
+                    "PYTHONPATH": str(BASE / "horizon249-delivery-v214-tools"),
+                }
                 subprocess.run(["/usr/bin/python3", "-B", release["launcher"]["path"], "--launch"],
                                check=True, env=environment, timeout=270)
                 return
