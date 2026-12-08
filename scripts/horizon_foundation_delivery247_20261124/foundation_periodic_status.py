@@ -653,7 +653,7 @@ def publication_296_task(claim, sample):
     ], timeout=10, text=True)
     stages = {key: STAGES[key] for key in ("upload", "authenticated_readback", "public_playback", "sidecar_commit")}
     phase, points, playback = "upload", [], None
-    for line in journal.splitlines():
+    for line in reversed(journal.splitlines()):
         row = json.loads(line)
         pulse = json.loads(row["MESSAGE"])
         if pulse.get("key") != "epoch-296.jet" or pulse.get("total_bytes") != size:
@@ -672,6 +672,7 @@ def publication_296_task(claim, sample):
             assert type(done) is int and 0 <= done <= size
             points.append((at, pulse["elapsed_millis"], done))
     now = datetime.now(UTC)
+    points.sort()
     facts = {"phase": "public playback" if phase == "verification" else f"R2 {phase}",
              "owner": progress_at(owner, now), "launch": launch_ref, "admission": launch["admission"],
              "archive_bytes": size}
