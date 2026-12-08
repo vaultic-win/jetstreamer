@@ -44,7 +44,7 @@ pub(super) const TERMINAL_ACCOUNTS: &str = "8DCd6h35NwJKhbAMuXSWAHMNHRPEcgLo2LSo
 #[cfg(feature = "epoch229-hourly-window-98947808-qualification")]
 pub(super) const RUN_ROOT: &str = if cfg!(feature = "epoch229-hourly-window-98978468-retained-qualification") {
     if cfg!(feature = "epoch229-hourly-window-98978468-bank98975264-qualification") {
-        "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-98978468-bank98975264-v1"
+        "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-98978468-bank98977566-trace-v1"
     } else if cfg!(feature = "epoch229-hourly-window-98978468-bank98972164-qualification") {
         "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-98978468-bank98972164-v1"
     } else if cfg!(feature = "epoch229-hourly-window-98978468-bank98971814-qualification") {
