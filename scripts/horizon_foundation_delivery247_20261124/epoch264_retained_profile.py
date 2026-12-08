@@ -1,5 +1,5 @@
 """Seal the successor's runtime profile from the guard and exact namespace fixtures."""
-import json, os, runpy, stat, time
+import json, os, runpy, stat
 from pathlib import Path
 
 base=Path("/var/lib/jetstreamer")
@@ -28,8 +28,14 @@ def prepare(drain_ref):
     fixture=bound(drain["fixture"])
     cli=bound(drain["namespace"])
     scope=bound(cli["scope"])
-    quoted_build=bound(bound(drain["fit"])["guard_build"])
-    assert quoted_build["guard"]==drain["guard"]
+    fit = bound(drain["fit"])
+    quoted_build = bound(fit["guard_build"])
+    build = bound(quoted_build["build"])
+    equivalence = bound(fit["guard_source_equivalence"])
+    assert quoted_build["cursor"] and not quoted_build["publication_authorized"]
+    assert build["artifacts"]["guard"] == drain["guard"]["sha256"]
+    assert equivalence["remote_containment_verified"] and not equivalence["publication_authorized"]
+    assert equivalence["guard"] == drain["guard"] and equivalence["guard_build"] == fit["guard_build"]
     assert ref(drain["guard"]["path"])==drain["guard"]==fixture["guard"]
     assert fixture["fixture_drained"] and not fixture["actual_historical_worker_started"]
     assert cli["closed"] and cli["native_mount_and_cli_preflight_passed"] and not cli["worker_started"]
@@ -38,6 +44,7 @@ def prepare(drain_ref):
     assert scope["checkpoint"]["sha256"] == ref(assets/"epoch-hashes.txt")["sha256"]
     source_ref=ref(source_dir/"source.json")
     s=bound(source_ref)
+    assert equivalence["source"] == source_ref
     assert source_ref == scope["extent"] and source_ref["sha256"] == "8f48f2640e658c57a350f5b261ad6c840f0f2311b152236219637699d2f18a43"
     prior = bound(s["predecessor_terminal"])
     poh_drain = bound(s["predecessor_poh_drain"])
