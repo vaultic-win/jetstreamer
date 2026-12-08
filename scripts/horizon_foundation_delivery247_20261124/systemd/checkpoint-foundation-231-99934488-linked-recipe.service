@@ -1,0 +1,15 @@
+[Unit]
+Description=Bind the epoch 231 native build recipe to the qualified profile
+After=checkpoint-foundation-231-99934488-guard-prepare.service
+ConditionPathExists=/var/lib/jetstreamer/horizon231-99934488-retained-runtime-v1/preflight.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v1/recipe.json
+
+[Service]
+Type=oneshot
+ExecStartPre=/bin/sh -ec 'echo "70546a8098487fc6a9ab4d0d08503e523fe40f4fd1d1cbc190717c6e7be197ce  /var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v1/prepare.py" | /usr/bin/sha256sum --check --status'
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v1/prepare.py
+MemoryMax=128M
+MemorySwapMax=0
+TasksMax=24
+TimeoutStartSec=40
+UMask=0077
