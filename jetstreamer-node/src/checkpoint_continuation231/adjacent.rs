@@ -792,7 +792,10 @@ mod tests {
         ));
     }
 
-    #[cfg(feature = "epoch231-adjacent-99857650-diagnostic")]
+    #[cfg(all(
+        feature = "epoch231-adjacent-99857650-diagnostic",
+        not(feature = "epoch231-retained-99934488-diagnostic"),
+    ))]
     #[test]
     fn adjacent_dispatch_binds_the_verified_predecessor() {
         let evidence = Evidence {

@@ -125,6 +125,69 @@ mod tests {
     use super::*;
 
     #[test]
+    fn retained_route_binds_full_predecessor_verification() {
+        let evidence = Evidence {
+            path: PathBuf::from("/sealed/input"),
+            sha256: "1".repeat(64),
+        };
+        let mut plan = AdjacentPlan {
+            schema: "jetstreamer-private-epoch231-adjacent-plan-v1".into(),
+            producer_unit: UNIT.into(),
+            node_sha256: "2".repeat(64),
+            admission: evidence.clone(),
+            run_root: PathBuf::from(RUN_ROOT),
+            minimum_free_bytes: 1,
+            predecessor_terminal: Evidence {
+                path: PathBuf::from(PREDECESSOR_TERMINAL),
+                sha256: PREDECESSOR_TERMINAL_SHA.into(),
+            },
+            predecessor_verification: Evidence {
+                path: PathBuf::from(PREDECESSOR_VERIFICATION),
+                sha256: PREDECESSOR_VERIFICATION_SHA.into(),
+            },
+            snapshot: evidence.clone(),
+            worker: evidence.clone(),
+            genesis: evidence.clone(),
+            index_projection: evidence,
+            hourly_source: Evidence {
+                path: PathBuf::from(SOURCE),
+                sha256: SOURCE_SHA.into(),
+            },
+        };
+        assert!(validate_paths(&plan).is_ok());
+        let terminal = json!({"private_output": {
+            "archive": {"path": "/archive", "sha256": "archive"},
+            "manifest": {"path": "/manifest", "sha256": "manifest"}
+        }});
+        let verified = json!({
+            "schema": "foundation-epoch231-99919374-retained-repair-private-verification-completion-v1",
+            "epoch": EPOCH,
+            "producer_invocation": PREDECESSOR,
+            "terminal": plan.predecessor_terminal,
+            "archive": terminal["private_output"]["archive"],
+            "manifest": terminal["private_output"]["manifest"],
+            "positions": 45_884,
+            "blocks": 42_500,
+            "verified": true,
+            "full_poh_verified": true,
+            "publication_authorized": false,
+        });
+        assert!(predecessor_verification_matches(&plan, &terminal, &verified));
+        for (field, invalid) in [
+            ("full_poh_verified", json!(false)),
+            ("producer_invocation", json!("different invocation")),
+            ("blocks", json!(42_499)),
+            ("manifest", json!({"path": "/wrong", "sha256": "manifest"})),
+        ] {
+            let mut mismatch = verified.clone();
+            mismatch[field] = invalid;
+            assert!(!predecessor_verification_matches(&plan, &terminal, &mismatch));
+        }
+        plan.predecessor_verification.sha256 = "3".repeat(64);
+        assert!(validate_paths(&plan).is_err());
+    }
+
+    #[test]
     fn retained_route_requires_bootstrap_seam_and_terminal() {
         let expectations = checkpoint_expectations().unwrap();
         assert_eq!(
