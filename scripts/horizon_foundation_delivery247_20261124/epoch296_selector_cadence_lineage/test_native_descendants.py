@@ -279,6 +279,26 @@ class LocalEvidenceChecks(unittest.TestCase):
         self.addCleanup(patch.stopall)
         patch.object(controller, "STATE", self.state).start()
 
+    def test_dispatch_uses_a_native_roster_evidence_directory(self):
+        holder_state = self.state / "holder"
+        holder_state.mkdir()
+        (holder_state / "restored.json").touch()
+        reuse = {"cadence_window": lambda *_: {}}
+        with (
+            patch.object(controller, "HOLDER_STATE", holder_state),
+            patch.object(controller, "__file__", str(self.state / "dispatch.py")),
+            patch.object(controller, "selector_idle"),
+            patch.object(controller, "adapt_build", return_value=({}, {}, {})),
+            patch.object(controller, "live_holder", return_value=({}, {}, {}, {}, {}, 0)),
+            patch.object(controller, "restored_binding", return_value={}),
+            patch.object(controller, "census", return_value=({}, {})) as census,
+            patch.object(controller, "admit_and_start", return_value={}),
+        ):
+            controller.dispatch(reuse, {}, {}, {}, {}, {}, ({}, {}, {}, {}))
+        output = census.call_args.args[2]
+        self.assertEqual(output.parent, controller.BASE)
+        self.assertTrue(output.name.startswith("horizon262-foundation-roster-296-selector-dispatch-"))
+
     def test_install_adapters_reuse_pinned_image_and_cursor(self):
         (self.state / "output").mkdir()
         image_path = self.state / "output/verify-virtual-inputs"

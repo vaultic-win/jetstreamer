@@ -931,7 +931,7 @@ def dispatch(reuse, ops, current, release, installed, original, inputs):
         build_image, build_ref, drain_ref = adapt_build(original)
         holder_ref, holder, mount, mounted, host, _ = live_holder(ops, RUNTIME + CLOSE_MARGIN)
         restore = restored_binding(holder, mounted, host, source, optional=False)
-        census_path = STATE / f"census-{time.time_ns()}"
+        census_path = BASE / f"horizon262-foundation-roster-296-selector-dispatch-{time.time_ns()}"
         try:
             capacity_ref, book = census(ops, release, census_path)
             return admit_and_start(reuse, ops, release, current, installed, initial, source, catalog, seam,
