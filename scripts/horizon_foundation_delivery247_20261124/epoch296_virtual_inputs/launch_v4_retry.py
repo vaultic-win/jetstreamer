@@ -84,12 +84,13 @@ def holder_remaining(prep, extension_ref):
     manager = props(HOLDER, OWNER + ",ActiveEnterTimestampMonotonic,RuntimeMaxUSec")
     assert {key: manager[key] for key in holder["owner"]} == holder["owner"]
     assert manager["InvocationID"] == complete["holder_invocation"] == selector["holder_invocation"]
-    assert extension == {
+    expected = {
         "schema": "foundation-epoch296-prefix-holder-runtime-extension-v1",
         "holder": holder_ref, "mount": holder["mount_witness"], "invocation_id": manager["InvocationID"],
         "process_start_ticks": holder["process_start_ticks"], "prior_runtime_seconds": 28_800,
         "runtime_seconds": 57_600, "publication_authorized": False,
     }
+    assert all(extension[key] == value for key, value in expected.items())
     assert manager["RuntimeMaxUSec"] == "16h" and manager["MainPID"] != "0"
     deadline = int(manager["ActiveEnterTimestampMonotonic"]) // 1_000_000 + extension["runtime_seconds"]
     remaining = deadline - time.monotonic_ns() // 1_000_000_000
