@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch the bound epoch 231 native controls recipe
+
+[Path]
+PathChanged=/var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v1/recipe.json
+
+[Install]
+WantedBy=multi-user.target
