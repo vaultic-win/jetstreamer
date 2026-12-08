@@ -146,12 +146,16 @@ def close_parent(ops, common, launch_ref, ready_ref, ready):
     assert result["schema"] == "foundation-epoch227-98233224-retained-linked-parent-result-v1"
     assert result["revision"] == ready["revision"] and result["invocation_id"] == owner["InvocationID"]
     assert result["admission"] == launch["admission"] and result["recipe"] == ready["recipe"]
-    assert result["source"] == ready["source_scope"] and result["worker_acceptance"] == ready["worker_acceptance"]
+    recipe = ops["bound"](ready["recipe"])
+    assert result["source"] == recipe["source_scope"]
+    assert result["source"]["sha256"] == ready["source_scope"]["sha256"]
+    assert common["checksum"](Path(result["source"]["path"])) == ready["source_scope"]["sha256"]
+    assert ops["ref"](KIT/"source-scope.json") == ready["source_scope"]
+    assert result["worker_acceptance"] == ready["worker_acceptance"]
     assert result["preflight_passed"] is result["publication_authorized"] is result["replay_admitted"] is False
     for label,name in (("node","jetstreamer-node"),("test_transcript","tests.log"),("sources","compiled-sources.json")):
         assert result[label] == ops["ref"](KIT/"parent-output"/name)
     assert (KIT/"parent-output/jetstreamer-node").stat().st_mode & 0o222 == 0
-    recipe = ops["bound"](ready["recipe"])
     transcript = Path(result["test_transcript"]["path"]).read_text()
     assert all(f"test {test} ... ok" in transcript for test in recipe["test_cases"])
     assert transcript.count("test result: ok. 1 passed") == len(recipe["test_cases"])
