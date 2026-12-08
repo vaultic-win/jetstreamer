@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch the verified epoch 230 retry completion and its original timeout
+
+[Path]
+PathChanged=/var/lib/jetstreamer/horizon230-99625903-retained-overlap-prospect-v1/comparison-v1/failure.json
+PathChanged=/var/lib/jetstreamer/horizon230-99625903-retained-overlap-prospect-v1/comparison-v2/completion.json
+
+[Install]
+WantedBy=multi-user.target
