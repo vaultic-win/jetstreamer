@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for epoch 231 replay progress after the exact guard samples
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=1min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

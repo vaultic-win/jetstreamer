@@ -1,0 +1,16 @@
+[Unit]
+Description=Prove the first advancing epoch 231 slots under the exact live guard
+ConditionPathExists=/var/lib/jetstreamer/horizon231-99934488-retained-runtime-v1/terminal-watcher.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon231-99934488-retained-runtime-v1/first-protected-progress.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon231-99934488-retained-runtime-v1/terminal.json
+
+[Service]
+Type=oneshot
+ExecStartPre=/bin/sh -ec 'echo "1b76c89205100c0ae3fd4f2de93694fc85515a3bd031b0c063874d101f6034b3  /var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v2/check-first-progress.py" | /usr/bin/sha256sum --check --status'
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v2/check-first-progress.py
+SuccessExitStatus=3
+MemoryMax=128M
+MemorySwapMax=0
+TasksMax=24
+TimeoutStartSec=90
+UMask=0077
