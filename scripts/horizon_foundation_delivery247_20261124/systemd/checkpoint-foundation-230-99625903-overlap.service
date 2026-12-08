@@ -1,0 +1,16 @@
+[Unit]
+Description=Admit and close the private epoch 230 comparison after verified PoH
+After=foundation-publication-cadence-v222.service checkpoint-foundation-231-99934488-network-retry.service
+ConditionPathExists=/var/lib/jetstreamer/horizon230-99625903-overlap-build-v1/qualified-build.json
+ConditionPathExists=/var/lib/jetstreamer/horizon230-99625903-retained-runtime-v1/verification-run-v1/verified-drain.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon230-99625903-retained-overlap-prospect-v1/comparison-v1/verified-drain.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon230-99625903-retained-overlap-prospect-v1/comparison-v1/failure.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon230-99625903-overlap-build-v1/epoch230_99625903_overlap_admit.py reconcile
+TimeoutStartSec=150
+MemoryMax=2G
+MemorySwapMax=0
+TasksMax=48
+UMask=0077

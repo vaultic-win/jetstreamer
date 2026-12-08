@@ -1,0 +1,10 @@
+[Unit]
+Description=Watch the approved epoch 230 comparison inputs and its own result
+
+[Path]
+PathChanged=/var/lib/jetstreamer/horizon230-99625903-overlap-build-v1/qualified-build.json
+PathChanged=/var/lib/jetstreamer/horizon230-99625903-retained-runtime-v1/verification-run-v1/verified-drain.json
+PathChanged=/var/lib/jetstreamer/horizon230-99625903-retained-overlap-prospect-v1/comparison-v1/completion.json
+
+[Install]
+WantedBy=multi-user.target
