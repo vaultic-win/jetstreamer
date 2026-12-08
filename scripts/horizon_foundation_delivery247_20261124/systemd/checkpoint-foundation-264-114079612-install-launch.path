@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch for the qualified epoch 264 controls
+
+[Path]
+PathChanged=/var/lib/jetstreamer/horizon264-114079612-retained-linked-controls-v2/qualified-controls.json
+
+[Install]
+WantedBy=multi-user.target
