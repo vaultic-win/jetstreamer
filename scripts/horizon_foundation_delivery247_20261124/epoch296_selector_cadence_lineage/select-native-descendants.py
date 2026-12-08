@@ -57,6 +57,14 @@ RECOVERY_CYCLE_REPAIR = {
     "acceptance_sha": "3f179d8e1e103721cf9cd334886624235425d1344b04a5c27ef3a4241172ca13",
     "installation_sha": "68574e600916fcb99736ada985bdafb56d463e3cd37a7e3a480766d54a00c416",
 }
+V858_CYCLE_REPAIR = {
+    "root": BASE / "horizon-foundation-v858-native-recovery-v2",
+    "entry": CONTROL / "foundation_v858_native_recovery_v2.py",
+    "cycle": CONTROL / "cycle-foundation-v858-native-recovery-v2.py",
+    "schema": "foundation-v858-native-recovery-v2-release-v1",
+    "acceptance_sha": "1c03e1966cb315901182840260463afa776c0b9950357889cbfc419ea214b631",
+    "installation_sha": "1b898299e4dbb464bee468ef57a96e55bddec3146b6c95b09a61657c99bc50bf",
+}
 NATIVE_DESCENDANTS = (
     {
         "root": BASE / "horizon-foundation-v856-native-recovery-v1",
@@ -304,6 +312,11 @@ def validate_cadence_repair(spec, parent_ref, parent, timer):
                 and installed["exact_incumbents"][HOLDER] == HOLDER_IID,
                 "cadence-only recovery lacks exact holder or installation")
         release_dropin(installed["dropin"], spec["entry"])
+    if spec["schema"] == V858_CYCLE_REPAIR["schema"]:
+        require(installed["replay_admitted"] is False
+                and standing_entry(installed["previous"]["ExecStart"], Path(parent["binding"]["path"])),
+                "v858 status repair has a different failed predecessor")
+        release_dropin(installed["dropin"], spec["entry"])
     return release_ref, repaired, install_ref
 
 
@@ -484,6 +497,9 @@ def release_scope(reuse, ops):
     native_index = next((index for index, spec in enumerate(NATIVE_DESCENDANTS)
                          if standing_entry(command, spec["entry"])), None)
     recovery_repair = standing_entry(command, RECOVERY_CYCLE_REPAIR["entry"])
+    recovery_v858 = standing_entry(command, V858_CYCLE_REPAIR["entry"])
+    if recovery_v858:
+        native_index = len(NATIVE_DESCENDANTS) - 1
     require(entry_is_child or repair_index is not None or native_index is not None or recovery_repair,
             "standing cadence is neither exact supported release")
     candidate_ref, candidate = validate_child_release(ops, previous_ref, previous)
@@ -507,6 +523,13 @@ def release_scope(reuse, ops):
             for spec in NATIVE_DESCENDANTS[1:native_index + 1]:
                 candidate_ref, candidate, installed = validate_native_descendant(
                     ops, spec, candidate_ref, candidate, timer)
+    if recovery_v858:
+        repaired_ref, repaired, installed = validate_cadence_repair(
+            V858_CYCLE_REPAIR, candidate_ref, candidate, timer)
+        require(repaired["file_cache"] == candidate["file_cache"]
+                and repaired["collector"] == candidate["collector"], "v858 status repair changed protected artifacts")
+        candidate_ref = repaired_ref
+        candidate |= {key: repaired[key] for key in ("binding", "cadence_entry", "cycle", "schema", "previous_release")}
     require(ops["props"](ops["CADENCE"], "ExecStart")["ExecStart"] == command
             and ops["props"](ops["TIMER"], "ActiveState,InvocationID,Unit") == timer,
             "standing cadence changed while validating the 227 child")
@@ -775,7 +798,8 @@ def margins(capacity, disk, total, available, support_home, support_ram):
 
 def accepted_guard_floor(capacity, release):
     floor = capacity["guard_floor_bytes"]
-    if release["schema"] in {CHILD_SCHEMA, RECOVERY_CYCLE_REPAIR["schema"], *(spec["schema"] for spec in NATIVE_DESCENDANTS)}:
+    if release["schema"] in {CHILD_SCHEMA, RECOVERY_CYCLE_REPAIR["schema"], V858_CYCLE_REPAIR["schema"],
+                             *(spec["schema"] for spec in NATIVE_DESCENDANTS)}:
         return (floor >= 0 and floor == capacity["live_guard_floor_bytes"]
                 and capacity["inherited_non_guard_disk_bytes"] == 0
                 and capacity["publication_workspace_disk_bytes"] == 0
