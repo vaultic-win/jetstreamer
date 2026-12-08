@@ -71,7 +71,12 @@ def current_release(registry):
         assert reference(entry[label]["path"]) == entry[label]
     release = bound(entry["release"])
     installation = bound(entry["installation"])
-    assert installation["acceptance"] == entry["release"]
+    assert installation["schema"] == "foundation-epoch296-v4-native-roster-installation-v1"
+    assert installation["acceptance_sha256"] == entry["release"]["sha256"]
+    assert installation["entry_sha256"] == release["cadence_entry"]["sha256"]
+    assert installation["same_timer_and_hooks"] is True
+    assert installation["admission_authorized"] is installation["publication_authorized"] is False
+    assert release["qualification"] == entry["native_scope_proof"]
     assert release["publication_authorized"] is False
     for label in ("roster", "cycle", "cadence_entry"):
         assert reference(release[label]["path"]) == release[label]
