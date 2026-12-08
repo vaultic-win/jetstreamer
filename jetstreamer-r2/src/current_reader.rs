@@ -82,8 +82,22 @@ const PUBLISHED_READER_PATHS: &[&str] = &[
     "jetstreamer-utils/src/horizon_ledger_bzip.rs",
 ];
 
+const FOUNDATION_296_READER: &str = "0b621998bc359a3c3264c3e321c7efafd0741675";
+const FOUNDATION_296_READER_QUALIFICATION: &str =
+    "ecb98545191d2ccbc149495a81d389dc1437f941b4d88307ad8645b283785a5c";
+const FOUNDATION_296_PIPELINE: &str =
+    "fc323fb87f4e11e613140961a29539f29c9512199fb252dfb9035b3a66668bc0";
+const FOUNDATION_296_FULL_VERIFIER: &str =
+    "123872884e702f43e6f756842aa84e6fdb47547e53fb5f4d56697c877338242a";
+
 fn reader_paths(plan: &Plan) -> &'static [&'static str] {
-    if staged247::published_reader(plan) {
+    // The sealed Foundation build recorded both reader depfiles and all linked
+    // utility-library inputs. Standalone guard binaries are outside that scope.
+    let foundation_296_reader = plan.reader_commit == FOUNDATION_296_READER
+        && plan.qualification.sha256 == FOUNDATION_296_READER_QUALIFICATION
+        && plan.pipeline.sha256 == FOUNDATION_296_PIPELINE
+        && plan.full_verifier.sha256 == FOUNDATION_296_FULL_VERIFIER;
+    if staged247::published_reader(plan) || foundation_296_reader {
         PUBLISHED_READER_PATHS
     } else {
         READER_PATHS
@@ -1058,6 +1072,22 @@ mod tests {
         let mut wrong = e;
         wrong.schema = "horizon-current-reader-epoch-expectation-v1".into();
         assert!(full_arguments(Path::new("/private/epoch-251.jet"), 251, 2, &wrong).is_err());
+    }
+
+    #[test]
+    fn foundation_296_compiled_scope_requires_exact_qualified_pair() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut candidate = plan(dir.path());
+        candidate.reader_commit = FOUNDATION_296_READER.into();
+        candidate.qualification.sha256 = FOUNDATION_296_READER_QUALIFICATION.into();
+        candidate.pipeline.sha256 = FOUNDATION_296_PIPELINE.into();
+        candidate.full_verifier.sha256 = FOUNDATION_296_FULL_VERIFIER.into();
+        assert_eq!(reader_paths(&candidate), PUBLISHED_READER_PATHS);
+        candidate.full_verifier.sha256 = "f".repeat(64);
+        assert_eq!(reader_paths(&candidate), READER_PATHS);
+        candidate.full_verifier.sha256 = FOUNDATION_296_FULL_VERIFIER.into();
+        candidate.qualification.sha256 = "f".repeat(64);
+        assert_eq!(reader_paths(&candidate), READER_PATHS);
     }
 
     fn complete_report() -> Value {
