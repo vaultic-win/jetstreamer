@@ -235,8 +235,15 @@ def collect():
 def main():
     assert __debug__ and os.geteuid() == 0
     os.umask(0o077)
-    assert sys.argv[1:] in (["launch"], ["collect"])
-    result = launch() if sys.argv[1] == "launch" else collect()
+    match sys.argv[1:]:
+        case ["dispatch"]:
+            result = dispatch()
+        case ["launch"]:
+            result = launch()
+        case ["collect"]:
+            result = collect()
+        case _:
+            raise AssertionError("unknown epoch 296 verification action")
     print(json.dumps(result), flush=True)
 
 
