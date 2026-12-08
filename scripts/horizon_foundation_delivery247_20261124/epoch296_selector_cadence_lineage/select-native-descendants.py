@@ -79,11 +79,11 @@ NATIVE_DESCENDANTS = (
         "schema": "foundation-epoch266-window-115114663-retained-fleet-release-v1",
         "installation_schema": "foundation-epoch266-115114663-installation-v1",
         "entry_sha": "31abcd57dcc66f5227e69a4fd7e70f87a048d646afcd3fda5bfa3971eda326b7",
-        "build_root": BASE / "horizon266-115114663-linked-controls-v1",
+        "build_root": BASE / "horizon266-115114663-linked-controls-v2",
         "build_schema": "foundation-epoch266-115114663-linked-controls-result-v1",
-        "build_revision": "00f3b829033814495a482f52aa797aca227a0418",
-        "builder": "qa-foundation-266-115114663-linked-controls-v1.service",
-        "qualifier": "qa-foundation-266-115114663-same-cutoff-v1.service",
+        "build_revision": "5fc4c639b49ab59f1c7d43e61c50c25f80316878",
+        "builder": "qa-foundation-266-115114663-linked-controls-v2.service",
+        "qualifier": "qa-foundation-266-115114663-same-cutoff-v2.service",
     },
 )
 PREFIX_COMPILED_SOURCES = {
@@ -520,6 +520,16 @@ def linked_build_support(ops, remaining):
             "foundation-epoch266-115114663-linked-controls-admission-v1",
             "build.py", [12, 13], 256 << 20, True,
         ),
+        "qa-foundation-266-115114663-linked-controls-v2.service": (
+            "horizon266-115114663-linked-controls-v2",
+            "foundation-epoch266-115114663-linked-controls-admission-v1",
+            "build.py", [12, 13], 256 << 20, True,
+        ),
+        "qa-foundation-229-98977566-trace-linked-controls-v2.service": (
+            "horizon229-98977566-trace-linked-controls-v2",
+            "foundation-epoch229-98977566-trace-linked-controls-admission-v1",
+            "build.py", [24, 25], 256 << 20, True,
+        ),
     }
     rows = {}
     for unit in sorted(remaining & scopes.keys()):
@@ -529,7 +539,7 @@ def linked_build_support(ops, remaining):
         admission_ref, admission = evidence(state / "admission.json")
         actor = ops["props"](unit, OWNER_FIELDS)
         require(launch["owner"] == actor and launch["admission"] == admission_ref
-                and launch["publication_authorized"] is False
+                and launch.get("publication_authorized", False) is False
                 and admission["schema"] == schema and admission["unit"] == actor["Id"] == unit
                 and admission["admission_issued"] is True
                 and admission["publication_authorized"] is admission["replay_admitted"] is False

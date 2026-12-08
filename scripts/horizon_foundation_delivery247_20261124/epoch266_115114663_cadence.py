@@ -28,6 +28,7 @@ def checked_release():
     assert release["admission_authorized"] is release["publication_authorized"] is False
     assert release["binding"] == sealed(Path(__file__)) == release["cadence_entry"]
     assert release["cycle"] == sealed(CYCLE)
+    assert release["file_cache"] == sealed(CONTROL / "cadence_file_cache.py")
     assert release["previous_release"] == sealed(PREVIOUS)
     assert release["previous_binding"] == before["binding"] and release["previous_fleet"] == before["fleet"]
     for label, path in (
@@ -88,10 +89,11 @@ def install_meter(meter, release):
 def main():
     assert __debug__
     sys.path.insert(0, str(BASE / "horizon249-delivery-v214-tools"))
+    release = checked_release()
     import cadence_file_cache
 
+    assert Path(cadence_file_cache.__file__).resolve() == Path(release["file_cache"]["path"])
     cadence_file_cache.install()
-    release = checked_release()
     if sys.argv[1:] == ["run"]:
         import epoch230_99579782_retry_status_cadence as active230
         import epoch230_99556007_closed_status as earlier230
