@@ -49,7 +49,7 @@ def validated_release():
 
 
 def fresh_quote(release, profile):
-    prior = OPS['window'](release, 150)
+    prior = OPS['window'](release, 35)
     folder = BASE / f'horizon262-foundation-roster-230-99633916-launch-{time.time_ns()}'
     ref = json.loads(RUN(release['roster']['path'], folder, FLAG, timeout=75))
     assert ref == REF(folder / 'roster.json')
@@ -66,7 +66,7 @@ def fresh_quote(release, profile):
 
 
 def locked_fit(prior, release, profile, roster, own=None):
-    assert OPS['window'](release, 150) == prior and 0 <= time.time() - roster['recorded_unix_seconds'] < 90
+    assert OPS['window'](release, 35) == prior and 0 <= time.time() - roster['recorded_unix_seconds'] < 90
     owners = {name: SHOW(name) for name in roster['owners']}
     for name, row in owners.items():
         expected = roster['owners'][name]['systemd']
@@ -223,7 +223,13 @@ def live_sample(startup, invocation, planned, profile):
     return None
 
 
-def launch_worker(release, profile, roster_ref, quote, fit):
+def launch_worker(release, profile, roster_ref, quote, fit, deadline):
+    def available(seconds):
+        remaining=min(seconds,deadline-time.monotonic())
+        if remaining<1:
+            raise TimeoutError('the protected startup window reached its drain allowance')
+        return remaining
+
     floor=quote['minimum_free_bytes']
     binds=create_projection(profile,release['profile'])
     admission=SEAL(STATE/'admission.json',dict(schema='foundation-epoch230-focused-admission-v1',epoch=230, profile=release['profile'],
@@ -243,12 +249,12 @@ def launch_worker(release, profile, roster_ref, quote, fit):
     runner=assets/'disk_startup.py'; startup=runpy.run_path(str(runner)); startup['scope'](BOUND(plan))
     opts=['User=1000','Group=1000','AllowedCPUs=26-27,56-57,59-62','CPUAffinity=26-27,56-57,59-62',
           'MemoryMax=128G','MemorySwapMax=0','RuntimeMaxSec=28800','KillMode=control-group','Restart=no',
-          'OOMPolicy=kill','ProtectSystem=strict','ProtectHome=read-only','NoNewPrivileges=yes','UMask=0077',
+          'OOMPolicy=kill','TimeoutStopSec=15','ProtectSystem=strict','ProtectHome=read-only','NoNewPrivileges=yes','UMask=0077',
           f'ReadWritePaths={ROOT}','ReadOnlyPaths=/tmp /var/tmp '+ ' '.join(str(ROOT/p) for p in profile['readonly_directories']),
           'BindReadOnlyPaths='+ ' '.join(binds),'StandardOutput=journal','StandardError=inherit']
     new_unit(UNIT,opts,['/usr/bin/python3','-IB',str(runner),'--run',plan['path'],plan['sha256']],profile['environment'])
     try:
-        wait((ROOT/'receipts/startup-ready.json').is_file,15,'disk runner did not signal readiness')
+        wait((ROOT/'receipts/startup-ready.json').is_file,available(15),'disk runner did not signal readiness')
         identity=startup['native'].producer_identity(UNIT); invocation=identity['producer_invocation_id']
         token=STATE/'startup'/invocation; token.mkdir(mode=0o755); token.chmod(0o755)
         guard=SEAL(STATE/'guard-plan.json',dict(schema='jetstreamer-horizon-standalone-guard-plan-v1',unit=UNIT,
@@ -259,14 +265,14 @@ def launch_worker(release, profile, roster_ref, quote, fit):
             '--property=Type=oneshot','--property=AllowedCPUs=46','--property=CPUAffinity=46','--property=MemoryMax=1G',
             '--property=MemorySwapMax=0','--property=TimeoutStartSec=20','--property=StartLimitIntervalSec=0',
             artifact['path'],guard['path'],'--plan-sha256',guard['sha256'],'--self-sha256',artifact['sha256'])
-        started=startup['issue'](Path(plan['path']),plan['sha256'])
+        started=json.loads(RUN('/usr/bin/python3','-IB',runner,'--issue',plan['path'],plan['sha256'],timeout=available(90)))
         startup_ref=SEAL(STATE/'startup-release.json',started)
         token_dir=STATE/'tokens'/invocation; token_dir.mkdir(mode=0o700,parents=True)
         token_ref=SEAL(token_dir/'guard-admission.json',dict(unit=UNIT, invocation_id=invocation,
             guard_plan=guard,admission=admission,guard_timer_invocation=started['timer']['InvocationID']))
         accepted=SEAL(STATE/'guard-release-fit.json',dict(schema='foundation-epoch230-99633916-disk-guard-release-fit-v1',
             roster=roster_ref,guard_plan=guard,invocation_id=invocation,startup_release=startup_ref,publication_authorized=False))
-        sample=wait(lambda:live_sample(startup,invocation,guard,profile),85,'guard did not observe the exact worker')
+        sample=wait(lambda:live_sample(startup,invocation,guard,profile),available(85),'guard did not observe the exact worker')
         pid=identity['main_pid']; running=SHOW(UNIT,'Id,ActiveState,SubState,InvocationID,MainPID,NRestarts,LoadState,Result')
         assert running['InvocationID']==invocation and running['MainPID']==str(pid) and running['ActiveState']=='active'
         evidence=dict(unit=UNIT,active_state=running['ActiveState'],sub_state=running['SubState'],invocation_id=invocation,
@@ -281,18 +287,18 @@ def launch_worker(release, profile, roster_ref, quote, fit):
             remote_mutations=False,r2_mutations=False))
         collector=release['collector']
         watcher=new_unit(TERMINAL,['AllowedCPUs=47','CPUAffinity=47','MemoryMax=2G','MemorySwapMax=0','RuntimeMaxSec=29040',
-            'KillMode=control-group','Restart=no','NoNewPrivileges=yes','UMask=0077'],
+            'KillMode=control-group','TimeoutStopSec=10','Restart=no','NoNewPrivileges=yes','UMask=0077'],
             [collector['path'],'monitor-hourly230-99633916-disk-terminal',registered['sha256']])
         assert watcher['ActiveState']=='active' and watcher['AllowedCPUs']=='47'
         watch=SEAL(STATE/'terminal-watcher.json',dict(schema='foundation-epoch230-hourly-terminal-watcher-v1',unit=TERMINAL,
             registration=registered,artifact=collector,watcher=watcher,publication_authorized=False))
         return dict(launch=registered,guard=guard,first_live_guard=sample,watcher=watch)
     except BaseException as error:
-        RUN('systemctl','stop',UNIT,timeout=60)
+        RUN('systemctl','stop',UNIT,timeout=20)
         if SHOW(GUARD+'.timer','LoadState')['LoadState']=='loaded':
-            RUN('systemctl','stop',GUARD+'.timer',timeout=25)
+            RUN('systemctl','stop',GUARD+'.timer',timeout=5)
         if SHOW(TERMINAL,'ActiveState')['ActiveState']=='active':
-            RUN('systemctl','stop',TERMINAL,timeout=25)
+            RUN('systemctl','stop',TERMINAL,timeout=15)
         registration=STATE/'cadence-registration.json'
         if registration.exists():
             registration.rename(STATE/'failed-cadence-registration.json')
@@ -321,7 +327,7 @@ def start():
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         fit=locked_fit(prior,release,profile,roster,owner)
         assert all(absent(unit) for unit in (UNIT,GUARD+'.service',GUARD+'.timer',TERMINAL))
-        result=launch_worker(release,profile,quote,roster['focused_230_quote'],fit)
+        result=launch_worker(release,profile,quote,roster['focused_230_quote'],fit,prior[1]/1e6-45)
     return result
 
 
