@@ -201,6 +201,12 @@ def launch(version, *, adjacent=False, retained_last=None):
             "epoch266-window-115107409-retained-terminal-v1.service":(
                 BASE/"horizon266-window-115063170-115107409-retained-runtime-v1/terminal-watcher-live.json","watcher","15",1<<30),
         }
+        if oom_retry:
+            controller227 = "qa-227-checkpoint-98233224-retained-controller-v1.service"
+            aux[controller227] = (
+                BASE / "horizon227-checkpoint-98233224-retained-production-v1/controller-launch.json",
+                "owner", "8", 512 << 20,
+            )
         verifiers = (
             ("qa-foundation-230-99618434-retained-private-verification-v1.service",
              "horizon230-99618434-retained-runtime-v1/verification-run-v1",
