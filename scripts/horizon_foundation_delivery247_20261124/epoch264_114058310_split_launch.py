@@ -208,8 +208,9 @@ def launch(version, *, adjacent=False, retained_last=None):
             path,key,cpu,memory=aux[name]
             actor=props(name)
             receipt=ref(path)
-            recorded=bound(receipt)[key]
-            assert (actor["InvocationID"],actor["MainPID"])==(recorded["InvocationID"],recorded["MainPID"])
+            recorded_owner = bound(receipt)[key]
+            assert (actor["InvocationID"], actor["MainPID"]) == (
+                recorded_owner["InvocationID"], recorded_owner["MainPID"])
             assert actor["ActiveState"]=="active" and actor["AllowedCPUs"]==cpu
             assert actor["MemoryMax"]==str(memory) and actor["MemorySwapMax"]=="0"
             support[name]={"owner":actor,"disk_bytes":64<<20,"receipt":receipt}
@@ -235,6 +236,7 @@ def launch(version, *, adjacent=False, retained_last=None):
         assert not root.exists() and not (state/"cadence-registration.json").exists()
         assert release_ref==ref(release_path)
 
+        assert type(recorded) is int and first <= recorded <= last
         floor=cap["guard_floor_bytes"]
         fit=seal(state/"launch-fit.json",{"roster":roster_ref,"support":support,"margins":margins,
             "publication_authorized":False})
