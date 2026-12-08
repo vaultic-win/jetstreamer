@@ -8,7 +8,7 @@ BASE = Path("/var/lib/jetstreamer")
 CONTROL = BASE / "horizon-seven-publication-controller-v222"
 RELEASE = BASE / "horizon230-99633916-disk-fleet-v1/acceptance.json"
 CYCLE = CONTROL / "cycle-epoch230-99633916-disk-v1.py"
-PREVIOUS = BASE / "horizon229-98977566-trace-fleet-v1/acceptance.json"
+PREVIOUS = BASE / "horizon-foundation-v858-native-recovery-v2/acceptance.json"
 PROFILE = BASE / "horizon230-99633916-disk-preparation-v1/runtime-profile.json"
 PREFLIGHT = BASE / "horizon230-99633916-disk-exact-namespace-fixture-v1/verified-drain.json"
 STATE = BASE / "horizon230-99633916-disk-production-v1"
@@ -22,7 +22,7 @@ SCHEMA = "foundation-epoch230-99633916-disk-fleet-release-v1"
 def checked_release():
     from epoch258_retry_cadence import sealed
     from ordinary249.delivery248 import bound
-    import epoch229_98977566_trace_cadence as predecessor
+    import foundation_v858_native_recovery_v2 as predecessor
 
     prior = predecessor.checked_release()
     release = bound(sealed(RELEASE))
@@ -85,9 +85,9 @@ def install_meter(meter, release):
 def render_cycle(previous, raw):
     assert sha256(raw).hexdigest() == previous["cycle"]["sha256"]
     source = raw.decode()
-    import_marker = "import epoch229_98977566_trace_cadence as trace229_binding\n"
+    import_marker = "import foundation_v858_native_recovery as recovery858\n"
     cohort = "    cohort = hashlib.sha256(cohort.encode()).hexdigest()\n"
-    native = 'str(T / "epoch229_98977566_trace_cadence.py"),\n           "--run-native-binding"'
+    native = 'str(T / "foundation_v858_native_recovery_v2.py"),\n           "--run-native-binding"'
     inject = """    disk230_release = disk230_binding.checked_release()
     assert publication_handoff.checked_image(disk230_release["previous_fleet"]) == str(fleet_image)
     fleet_image = Path(publication_handoff.checked_image(disk230_release["fleet"]))
