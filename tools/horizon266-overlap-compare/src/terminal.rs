@@ -31,7 +31,7 @@ const UNIT_STARTED: &str = "39f53479d3a045ac8e11786248231fbf";
 const UNIT_SUCCESS: &str = "7ad2d189f7e94e70a38c781354912448";
 const UNIT_RESOURCES: &str = "ae8f7b866b0347b9af31fe1c80b127c0";
 
-#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct Reference {
     path: PathBuf,
