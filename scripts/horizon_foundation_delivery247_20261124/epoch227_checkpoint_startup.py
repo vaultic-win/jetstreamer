@@ -117,7 +117,15 @@ def run(plan_path, plan_sha):
         "horizon-qualify-296-direct-128311552-split-v1.service": 128311552,
         "horizon-qualify-296-direct-128311552-split-fixture-v1.service": 128311552,
     }
-    if unit in direct_296_checkpoints:
+    if unit in (
+        "horizon-qualify-264-114072666-retained-split-v1.service",
+        "horizon-qualify-264-114072666-retained-split-fixture-v1.service",
+    ):
+        assert plan["schema"] == "foundation-epoch264-114072666-retained-split-startup-v1"
+        home_bytes = 8 << 30
+        leaf = unit.removeprefix("horizon-qualify-").removesuffix(".service")
+        run_root = private / f"qualification-{leaf}"
+    elif unit in direct_296_checkpoints:
         checkpoint = direct_296_checkpoints[unit]
         assert plan["schema"] == f"foundation-epoch296-direct-{checkpoint}-split-startup-v1"
         home_bytes = 10 << 30
