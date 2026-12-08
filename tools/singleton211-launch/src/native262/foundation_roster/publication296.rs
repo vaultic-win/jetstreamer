@@ -172,3 +172,59 @@ pub(super) fn active(n: &mut Native) -> Result<AuxiliaryOwner> {
         ticks,
     })
 }
+
+/// Validate the sampled delivery against the independently bound auxiliary owner.
+/// Its disk and memory already enter the census through that owner's booking.
+pub(super) fn reconcile_fleet(fleet: &mut Value, active: Option<&AuxiliaryOwner>) -> Result<()> {
+    let rows = fleet["active"].as_array_mut().context("Foundation active roster")?;
+    let Some(index) = rows.iter().position(|row| {
+        row["epoch"] == 296 && row["phase"] == "upload-readback"
+    }) else {
+        return Ok(());
+    };
+    let row = &rows[index];
+    let publisher = active.context("sampled epoch 296 delivery no longer has a live booking")?;
+    ensure!(
+        row["expected_invocation_id"] == publisher.owner["InvocationID"]
+            && row["ordinary_replay_claim"] == false
+            && row["unit"]["Id"] == UNIT
+            && rows.iter().filter(|row| row["epoch"] == 296).count() == 1,
+        "epoch 296 sampled publisher identity or ownership differs"
+    );
+    live::same_owner(&row["unit"], &publisher.owner)?;
+    rows.remove(index);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reconciles_only_the_exact_booked_publisher() {
+        let owner = json!({
+            "Id": UNIT, "MainPID":"296", "InvocationID":"publisher", "ActiveState":"active",
+            "SubState":"running","NRestarts":"0","Result":"success","LoadState":"loaded",
+            "ControlGroup":"/system.slice/epoch296",
+            "ExecStart":"{ path=/uploader ; argv[]=/uploader 296 ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=296 ; code=(null) ; status=0/0 }",
+        });
+        let publisher = AuxiliaryOwner {
+            launch: Bound::new("/test/296.json", "test"),
+            owner: owner.clone(), memory: MEMORY, ticks: 296,
+        };
+        let row = json!({"epoch":296,"phase":"upload-readback","expected_invocation_id":"publisher",
+                         "ordinary_replay_claim":false,"unit":owner});
+        let sibling = json!({"epoch":264,"phase":"diagnostic-qualification"});
+        let sample = json!({"active":[row,sibling]});
+        assert!(reconcile_fleet(&mut sample.clone(), None).is_err());
+        let mut changed = sample.clone();
+        changed["active"][0]["unit"]["MainPID"] = json!("297");
+        assert!(reconcile_fleet(&mut changed, Some(&publisher)).is_err());
+        let mut duplicate = sample.clone();
+        duplicate["active"].as_array_mut().unwrap().push(row);
+        assert!(reconcile_fleet(&mut duplicate, Some(&publisher)).is_err());
+        let mut exact = sample;
+        reconcile_fleet(&mut exact, Some(&publisher)).unwrap();
+        assert_eq!(exact["active"], json!([sibling]));
+    }
+}

@@ -3596,6 +3596,7 @@ fn measure(
         admission_fleet["active"].as_array_mut().context("Foundation active roster")?
             .retain(|row| row["epoch"] != 258 || row["phase"] != "upload-readback");
     }
+    publication296::reconcile_fleet(&mut admission_fleet, active_publication_296.as_ref())?;
     let roster = fleet_roster(
         &admission_fleet,
         &booking,
