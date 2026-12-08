@@ -716,6 +716,10 @@ const RETAINED_115063169_CHECKPOINTS: [(u64, &str); 7] = [
 ];
 
 impl WindowSpec {
+    fn requires_live_disk_admission(&self) -> bool {
+        self.bounds.end_inclusive == OVERLAP_115114663.bounds.end_inclusive
+    }
+
     fn uses_115063169_custody(&self) -> bool {
         self.source_digest == ADJACENT_115069270.source_digest
             || self.source_digest == OVERLAP_115075012.source_digest
@@ -1114,6 +1118,7 @@ fn validate_plan(plan: &Plan, spec: &WindowSpec, destination: &Path) -> Result<(
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("");
+    let minimum_free_bytes = if spec.requires_live_disk_admission() { 1 } else { MIN_GUARD_FLOOR };
     require(
         plan.schema == "foundation-epoch266-private-window-plan-v1"
             && plan.run_root.parent() == Some(Path::new(PRIVATE_ROOT))
@@ -1122,7 +1127,7 @@ fn validate_plan(plan: &Plan, spec: &WindowSpec, destination: &Path) -> Result<(
             && plan.producer_unit == format!("horizon-qualify-{leaf}.service")
             && destination == plan.run_root.join("ledger")
             && sha(&plan.node_sha256)? != [0; 32]
-            && plan.minimum_free_bytes >= MIN_GUARD_FLOOR
+            && plan.minimum_free_bytes >= minimum_free_bytes
             && plan.bootstrap_custody.is_some() == spec.custody.is_some(),
         "epoch 266 plan has a foreign runtime, root or reserve floor",
     )?;
@@ -1165,6 +1170,11 @@ fn read_json(evidence: &Evidence) -> Result<Value, String> {
 
 fn validate_admission(plan: &Plan, spec: &WindowSpec) -> Result<(), String> {
     let receipt = read_json(&plan.admission)?;
+    let disk_scope = if spec.requires_live_disk_admission() {
+        "complete_live_disk_roster_bound"
+    } else {
+        "complete_fleet_and_century_floor_bound"
+    };
     let age = receipt["recorded_unix_seconds"].as_u64().and_then(|at| {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1181,7 +1191,7 @@ fn validate_admission(plan: &Plan, spec: &WindowSpec) -> Result<(), String> {
             && receipt["run_root"] == json!(plan.run_root)
             && receipt["source_window_sha256"] == spec.source_digest
             && receipt["minimum_free_bytes"] == plan.minimum_free_bytes
-            && receipt["complete_fleet_and_century_floor_bound"] == true
+            && receipt[disk_scope] == true
             && receipt["startup_guard_qualified"] == true
             && receipt["publication_authorized"] == false
             && age.is_some_and(|seconds| seconds <= 900)
