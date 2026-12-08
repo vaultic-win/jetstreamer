@@ -8,14 +8,17 @@ import subprocess
 import sys
 import time
 
+BASE = Path("/var/lib/jetstreamer")
+CONTROL = BASE / "horizon-seven-publication-controller-v222"
+STATE = BASE / "horizon212-hourly-91635541-runtime-v1"
+CORRECTION = STATE / "launcher-correction-v1/binding.json"
+
+sys.path.insert(0, str(CONTROL))
+sys.path.append(str(STATE))
+
 from epoch230_checkpoint_continuation_launch import activate_guarded, git, inventory, SOURCE
 from epoch288_shrink_debt_comparison import load_existing
 
-BASE = Path("/var/lib/jetstreamer")
-CONTROL = BASE / "horizon-seven-publication-controller-v222"
-sys.path.insert(0, str(CONTROL))
-
-STATE = BASE / "horizon212-hourly-91635541-runtime-v1"
 ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-212-hourly-91635541-v1")
 UNIT = "horizon-qualify-212-hourly-91635541-v1.service"
 GUARD = "horizon-212-hourly-91635541-protective-v1.service"
@@ -270,7 +273,13 @@ def main():
     ops = kit.ops
     assert os.environ["CODEX_THREAD_ID"] == kit.replay.THREAD
     release = epoch212_91635541_cadence.checked_release()
-    assert ops.ref(Path(__file__)) == release["launcher212"]
+    launcher = ops.ref(Path(__file__))
+    correction = ops.bound(ops.ref(CORRECTION))
+    assert correction["schema"] == "foundation-epoch212-91635541-launcher-correction-v1"
+    assert correction["release"] == ops.ref(epoch212_91635541_cadence.RELEASE)
+    assert correction["previous_launcher"] == release["launcher"]
+    assert correction["launcher"] == launcher
+    assert correction["publication_authorized"] is False
     remote = git("rev-parse", "origin/account-updates").decode().strip()
     for file in (Path(__file__), Path(activate_guarded.__code__.co_filename),
                  Path(load_existing.__code__.co_filename), Path(epoch212_91635541_cadence.__file__)):
