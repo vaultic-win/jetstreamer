@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 import time
@@ -19,6 +20,12 @@ from verify_v4 import (
 )
 
 RUNTIME = 10_800
+DISPATCH_UNIT = "qa-foundation-296-v4-verification-dispatch-v1.service"
+DISPATCH_MEMORY = 1 << 30
+DISPATCH_EVIDENCE = 64 << 20
+COLLECT_UNIT = "qa-foundation-296-v4-verification-collect-v1.service"
+VERIFIER_ROSTER_SOURCE = "tools/singleton211-launch/src/native262/foundation_roster/verification296.rs"
+VERIFIER_ROSTER_SOURCE_SHA = "fca6d984020ab3bfc633fac756f2ce6099b05d6de2f3f304a0f6e4ac297d0d92"
 
 
 def qualify_reader():
@@ -38,8 +45,8 @@ def qualify_reader():
             "compiled_sources": len(build["compiled_sources"]), "resolution": resolution}
 
 
-def geometry(roster, archive):
-    owners, guards, support, support_disk, support_ram = live_scope(roster)
+def geometry(roster, archive, support_bindings=None):
+    owners, guards, support, support_disk, support_ram = live_scope(roster, support_bindings)
     assert ASSEMBLER not in owners and ASSEMBLER.replace("-v1.service", "-v2.service") not in owners
     assert UNIT not in owners
     cpu_scope(owners, guards)
@@ -62,22 +69,73 @@ def geometry(roster, archive):
     return owners, support, margins
 
 
-def verification_release(plan):
-    if Path(plan["assembly"]["path"]).parent == ASSEMBLY_RETRY:
+def standing_verification_release(registered, service):
+    entry = bound(registered)
+    release_ref = entry["release"]
+    release = bound(release_ref)
+    if release["cadence_entry"]["path"] + " run ;" in service["ExecStart"]:
         from launch_v4_retry import route
 
+        live, manager = route(registered)
+        assert manager == service and live["release"] == release_ref
+        return release, service, release_ref
+
+    matches = []
+    for install_path in BASE.glob("horizon*/installation.json"):
+        metadata = install_path.lstat()
+        if (not stat.S_ISREG(metadata.st_mode) or not 0 < metadata.st_size <= 1 << 20
+                or metadata.st_uid != 0 or metadata.st_mode & 0o222):
+            continue
+        install_ref = reference(install_path)
+        install = bound(install_ref)
+        if install.get("same_timer_and_hooks") is not True or install.get("publication_authorized") is not False:
+            continue
+        binding = install.get("standing_binding")
+        if binding and binding["path"] + " run ;" in service["ExecStart"]:
+            matches.append((install, binding))
+    [(install, binding)] = matches
+    live_ref = install["acceptance"]
+    live = bound(live_ref)
+    assert live["cadence_entry"] == binding == reference(binding["path"])
+    assert live["admission_authorized"] is live["publication_authorized"] is False
+    assert install["admission_authorized"] is False
+
+    child_ref, child = live_ref, live
+    seen = set()
+    while child_ref != release_ref:
+        predecessor_ref = child["previous_release"]
+        assert predecessor_ref["path"] not in seen
+        seen.add(predecessor_ref["path"])
+        predecessor = bound(predecessor_ref)
+        proof = bound(child["qualification"])
+        assert proof["same_cutoff_equivalent"] is True and proof["previous_release"] == predecessor_ref
+        assert child["previous_binding"] == predecessor["cadence_entry"]
+        assert child["previous_roster"] == predecessor["roster"] and proof["roster"] == child["roster"]
+        assert proof["admission_issued"] is proof["publication_authorized"] is False
+        assert child["admission_authorized"] is child["publication_authorized"] is False
+        child_ref, child = predecessor_ref, predecessor
+
+    build = bound(bound(live["build_drain"])["build"])
+    assert build["artifacts"]["horizon-native262-foundation-roster"] == live["roster"]
+    assert build["compiled_sources"][VERIFIER_ROSTER_SOURCE] == VERIFIER_ROSTER_SOURCE_SHA
+    assert reference(live["roster"]["path"]) == live["roster"]
+    return live, service, live_ref
+
+
+def verification_release(plan):
+    if Path(plan["assembly"]["path"]).parent == ASSEMBLY_RETRY:
         completed = bound(plan["assembly"])["assembly"]
         admission = bound(completed["admission"])
-        entry, service = route(admission["native_registry"])
-        release_ref = entry["release"]
-        return bound(release_ref), service, release_ref
+        service = props(CADENCE, "ActiveState,InvocationID,Job,Result,ExecStart,OnSuccess")
+        assert (service["ActiveState"], service["Job"], service["Result"]) == ("inactive", "", "success")
+        return standing_verification_release(admission["native_registry"], service)
 
     registration = reference(ASSEMBLY / "native-assembly-registration.json")
     _, release, service, release_ref = current_release(registration)
     return release, service, release_ref
 
 
-def launch():
+def launch(support_bindings=None):
     plan_ref = reference(STATE / "plan.json")
     plan = bound(plan_ref)
     assert plan == prepare_plan()
@@ -94,7 +152,7 @@ def launch():
         assert props(UNIT, "LoadState,ActiveState,Job") == {"LoadState": "not-found", "ActiveState": "inactive", "Job": ""}
         for name in ("admission.json", "launch.json", "full.log", "plugin.log", "plugin-report.json", "completion.json"):
             assert not (STATE / name).exists(), name
-        owners, support, margins = geometry(roster, plan["archive"])
+        owners, support, margins = geometry(roster, plan["archive"], support_bindings)
         assert owners == running()
         image = reference(Path(__file__).resolve().with_name("verify_v4.py"))
         admission = publish(STATE / "admission.json", {
@@ -111,6 +169,7 @@ def launch():
             "ProtectHome=read-only", "ProtectSystem=strict", f"ReadWritePaths={STATE}",
             f"ReadOnlyPaths={Path(plan['archive']['path']).parent}", "LimitFSIZE=64M", "UMask=0077", "Restart=no",
             "KillMode=control-group", "OOMPolicy=kill", "UnsetEnvironment=PYTHONPATH PYTHONHOME",
+            f"OnSuccess={COLLECT_UNIT}",
         ]
         command = ["/usr/bin/python3", "-sB", image["path"], "--run", admission["sha256"]]
         run("systemd-run", "--quiet", "--service-type=exec", f"--unit={UNIT}",
@@ -126,6 +185,26 @@ def launch():
             "schema": "foundation-epoch296-v4-private-verification-launch-v1", "admission": admission,
             "owner": owner, "process_start_ticks": ticks, "argv": command, "publication_authorized": False,
         })
+
+
+def dispatch():
+    owner = props(DISPATCH_UNIT, OWNER)
+    iid = os.environ["INVOCATION_ID"]
+    assert owner["InvocationID"] == iid and int(owner["MainPID"]) == os.getpid()
+    assert owner["ActiveState"] == "active" and owner["AllowedCPUs"] == "23"
+    assert owner["MemoryMax"] == str(DISPATCH_MEMORY) and owner["MemorySwapMax"] == "0"
+    assert owner["ControlGroup"] == f"/system.slice/{DISPATCH_UNIT}"
+    assert Path("/proc/self/cgroup").read_text().strip() == f"0::{owner['ControlGroup']}"
+    actor = publish(STATE / f"dispatch-{iid}.json", {
+        "schema": "foundation-epoch296-v4-verification-dispatch-v1",
+        "owner": owner, "publication_authorized": False,
+    })
+    plan_ref = publish(STATE / "plan.json", prepare_plan())
+    if (STATE / "launch.json").is_file():
+        started = reference(STATE / "launch.json")
+        assert bound(bound(started)["admission"])["plan"] == plan_ref
+        return started
+    return launch({DISPATCH_UNIT: (Path(actor["path"]), "owner", DISPATCH_EVIDENCE)})
 
 
 def collect():

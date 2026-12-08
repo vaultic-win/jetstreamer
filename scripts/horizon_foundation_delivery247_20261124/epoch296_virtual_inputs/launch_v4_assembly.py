@@ -152,7 +152,7 @@ def cpu_scope(owners, guard_units, draining_cgroup=None):
             continue
 
 
-def live_scope(roster):
+def live_scope(roster, support_bindings=None):
     assert 0 <= time.time() - roster["recorded_unix_seconds"] <= 90
     assert roster["schema"] == "foundation-active-capacity-census-v1"
     assert roster["publication_authorized"] is roster["admission_issued"] is False
@@ -169,9 +169,10 @@ def live_scope(roster):
     supplemental = {}
     supplemental_disk = 0
     supplemental_ram = 0
+    known_support = SUPPORT | (support_bindings or {})
     for unit in owners.keys() - native.keys() - guards:
-        assert unit in SUPPORT, f"live support lacks an exact assembly fit binding: {unit}"
-        path, key, disk = SUPPORT[unit]
+        assert unit in known_support, f"live support lacks an exact assembly fit binding: {unit}"
+        path, key, disk = known_support[unit]
         receipt = reference(path)
         proof = bound(receipt)
         assert proof["publication_authorized"] is False and proof[key] == owners[unit]
