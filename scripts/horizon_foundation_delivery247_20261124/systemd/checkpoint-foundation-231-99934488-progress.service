@@ -6,8 +6,8 @@ ConditionPathExists=!/var/lib/jetstreamer/horizon231-99934488-retained-runtime-v
 
 [Service]
 Type=oneshot
-ExecStartPre=/bin/sh -ec 'echo "1b76c89205100c0ae3fd4f2de93694fc85515a3bd031b0c063874d101f6034b3  /var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v2/check-first-progress.py" | /usr/bin/sha256sum --check --status'
-ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v2/check-first-progress.py
+ExecStartPre=/bin/sh -ec 'echo "1b76c89205100c0ae3fd4f2de93694fc85515a3bd031b0c063874d101f6034b3  /var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v3/check-first-progress.py" | /usr/bin/sha256sum --check --status'
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v3/check-first-progress.py
 SuccessExitStatus=3
 MemoryMax=128M
 MemorySwapMax=0

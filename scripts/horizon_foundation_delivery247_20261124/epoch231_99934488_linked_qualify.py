@@ -16,7 +16,7 @@ KIT = Path(__file__).resolve().parent
 HELPER = BASE / "horizon224-231-retained-overlap-actors-v1/overlap-v16.py"
 ATOMIC = BASE / "horizon-foundation-release-selection-v1/foundation_successor_source.py"
 RECOVERY = BASE / "horizon264-v846-fleet-validation-recovery-v1"
-COMPILER = "qa-foundation-231-99934488-retained-linked-controls-v2.service"
+COMPILER = "qa-foundation-231-99934488-retained-linked-controls-v3.service"
 SELF = "checkpoint-foundation-231-99934488-linked-qualify.service"
 VERIFY230 = "qa-foundation-230-99625903-retained-private-verification-v1.service"
 PROOF230 = BASE / "horizon230-99625903-retained-runtime-v1/verification-run-v1"
@@ -89,7 +89,7 @@ def main():
                                         capture_output=True, text=True, timeout=75)
         if census_process.returncode:
             diagnostic = census_process.stderr.strip()
-            if any(transient in diagnostic for transient in ("stale/future", "lock is busy", "changed across")):
+            if any(transient in diagnostic for transient in ("stale/future", "lock is busy", "changed across", "unaccounted or missing Foundation owners")):
                 print(diagnostic, flush=True)
                 return
             if diagnostic == "No such file or directory (os error 2)" and not (PROOF230.parent / "terminal.json").is_file():

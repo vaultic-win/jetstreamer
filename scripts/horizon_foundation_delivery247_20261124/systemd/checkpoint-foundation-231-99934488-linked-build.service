@@ -1,14 +1,14 @@
 [Unit]
 Description=Build the retained epoch 231 native roster, fleet and terminal controls
 After=checkpoint-foundation-231-99934488-linked-recipe.service foundation-publication-cadence-v222.service gent-foundation-dashboard.service
-ConditionPathExists=/var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v2/recipe.json
-ConditionPathExists=!/var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v2/build-drain.json
+ConditionPathExists=/var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v3/recipe.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v3/build-drain.json
 
 [Service]
 Type=exec
-ExecStartPre=/bin/sh -ec 'echo "2d7772ed01689552f7565f07a0ebc0b48807edb08d5adfa799a23246261a7f77  /var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v2/admit.py" | /usr/bin/sha256sum --check --status'
-ExecStartPre=/bin/sh -ec 'echo "f61ad328d92331f98128e1ab22d9c515e866c8ac3cec94fcd1629503fa7776e8  /var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v2/compile.py" | /usr/bin/sha256sum --check --status'
-ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v2/admit.py await
+ExecStartPre=/bin/sh -ec 'echo "306b817d316e20b2b830aeb0374683d4f4861b9baf921886d019ba5938a54f6d  /var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v3/admit.py" | /usr/bin/sha256sum --check --status'
+ExecStartPre=/bin/sh -ec 'echo "8ad9100e36b60fa92d4d990ddf2d368fea8d796842d5e5582683def3ec287870  /var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v3/compile.py" | /usr/bin/sha256sum --check --status'
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v3/admit.py await
 MemoryMax=512M
 MemorySwapMax=0
 TasksMax=128

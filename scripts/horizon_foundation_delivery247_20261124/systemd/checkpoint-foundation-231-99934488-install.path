@@ -2,7 +2,7 @@
 Description=Watch the retained epoch 231 compiler and startup-token qualification receipts
 
 [Path]
-PathChanged=/var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v2/qualified-controls.json
+PathChanged=/var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v3/qualified-controls.json
 PathChanged=/var/lib/jetstreamer/horizon231-99934488-retained-runtime-v1/token-access-validation.json
 
 [Install]

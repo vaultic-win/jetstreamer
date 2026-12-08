@@ -11,7 +11,7 @@ import time
 BASE=Path("/var/lib/jetstreamer")
 KIT=Path(__file__).resolve().parent
 HELP=BASE/"horizon224-231-retained-overlap-actors-v1/overlap-v16.py"
-UNIT="qa-foundation-231-99934488-retained-linked-controls-v2.service"
+UNIT="qa-foundation-231-99934488-retained-linked-controls-v3.service"
 ROSTER_RELEASE=BASE/"horizon264-114072666-retained-split-fleet-v1/acceptance.json"
 VERIFY264="qa-foundation-264-114072666-retained-private-verification-v1.service"
 STATE264=BASE/"horizon264-114072666-retained-split-v1"

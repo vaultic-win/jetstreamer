@@ -1,13 +1,13 @@
 [Unit]
 Description=Qualify retained epoch 231 controls after verified compilation
 After=checkpoint-foundation-231-99934488-linked-build.service foundation-publication-cadence-v222.service gent-foundation-dashboard.service
-ConditionPathExists=/var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v2/build-drain.json
-ConditionPathExists=!/var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v2/qualified-controls.json
+ConditionPathExists=/var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v3/build-drain.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v3/qualified-controls.json
 
 [Service]
 Type=oneshot
-ExecStartPre=/bin/sh -ec 'echo "c8d30cd9bda8692e66a796bb8057bd12f77f25c48dd12c9082ea94e64a289116  /var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v2/qualify.py" | /usr/bin/sha256sum --check --status'
-ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v2/qualify.py
+ExecStartPre=/bin/sh -ec 'echo "e785023b14e1784d0aa41fc044b30ab95f17466afe32b71b9f9525b109e65084  /var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v3/qualify.py" | /usr/bin/sha256sum --check --status'
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon231-99934488-retained-linked-controls-v3/qualify.py
 AllowedCPUs=46-47
 CPUAffinity=46-47
 MemoryMax=4G
