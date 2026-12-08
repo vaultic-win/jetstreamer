@@ -127,13 +127,70 @@ def take_census(entry):
     return census
 
 
-def start(registry):
-    entry, manager = route(registry)
+def preparation_ref():
     preparation = reference(PRIOR_STATE / "preparation.json")
     prep = bound(preparation)
     assert prep["schema"] == "foundation-epoch296-v4-assembly-preparation-v1" and prep["epoch"] == 296
     assert prep["selector_drain"] == reference(DRAIN)
     assert prep["publication_authorized"] is prep["assembly_admitted"] is False
+    return preparation, prep
+
+
+def fit(roster, preview=False):
+    owners, guards, supplemental, extra_disk, extra_ram = live_scope(roster)
+    assert HOLDER in roster["owners"] and UNIT not in owners
+    prior = owners.get(PRIOR_UNIT)
+    if preview:
+        assert prior == bound(roster["active_assembly_296_launch"])["owner"]
+        assert prior["Id"] == PRIOR_UNIT and prior["ControlGroup"] == f"/system.slice/{PRIOR_UNIT}"
+        cpu_scope({unit: owner for unit, owner in owners.items() if unit != PRIOR_UNIT},
+                  guards, draining_cgroup=prior["ControlGroup"])
+    else:
+        assert prior is None
+        cpu_scope(owners, guards)
+    info = os.statvfs(OUTPUT.parent)
+    cap = roster["capacity"]
+    mem = {key: int(line.split()[1]) * 1024 for line in Path("/proc/meminfo").read_text().splitlines()
+           if (key := line.partition(":")[0]) in ("MemAvailable", "MemTotal")}
+    assert cap["fits"] and cap["protected_226_suffix_state"] == "verified-closed"
+    assert cap["inherited_non_guard_disk_bytes"] == 0
+    assert OUTPUT.parent.stat().st_dev == roster["filesystem_device"]
+    floor = cap["required_disk_bytes"] + extra_disk + EVIDENCE
+    margins = {
+        "home": min(info.f_bavail * info.f_frsize, cap["available_disk_bytes"]) - floor - OUTPUT_LIMIT,
+        "hard_ram": mem["MemTotal"] - cap["required_hard_memory_bytes"] - extra_ram - RAM,
+        "live_ram": min(mem["MemAvailable"], cap["available_memory_bytes"])
+            - cap["required_remaining_memory_bytes"] - extra_ram - RAM,
+    }
+    assert min(margins.values()) >= 0, margins
+    assert owners == running()
+    return floor, margins, owners, supplemental
+
+
+def preview_fit(registry):
+    entry, manager = route(registry)
+    _, prep = preparation_ref()
+    census = take_census(entry)
+    roster = bound(census)
+    with (CONTROL / "cycle.lock").open("rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert (entry, manager) == route(registry)
+        _, margins, owners, _ = fit(roster, preview=True)
+        extension = reference(HOLDER_EXTENSION)
+        remaining = holder_remaining(prep, extension)
+        assert owners == running()
+        return {
+            "schema": "foundation-epoch296-v4-private-assembly-retry-preview-v1",
+            "census": census, "prior_owner": owners[PRIOR_UNIT], "margins": margins,
+            "holder_extension": extension, "holder_seconds_remaining": remaining,
+            "runtime_seconds": RUNTIME, "compression": COMPRESSION, "admission_issued": False,
+            "publication_authorized": False,
+        }
+
+
+def start(registry):
+    entry, manager = route(registry)
+    preparation, prep = preparation_ref()
     prior_attempt()
     holder_remaining(prep, reference(HOLDER_EXTENSION))
     stamp(RESULT)
@@ -144,24 +201,7 @@ def start(registry):
     with (CONTROL / "cycle.lock").open("rb") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         assert (entry, manager) == route(registry)
-        owners, guards, supplemental, extra_disk, extra_ram = live_scope(roster)
-        assert HOLDER in roster["owners"] and UNIT not in owners and PRIOR_UNIT not in owners
-        cpu_scope(owners, guards)
-        info = os.statvfs(OUTPUT.parent)
-        cap = roster["capacity"]
-        mem = {key: int(line.split()[1]) * 1024 for line in Path("/proc/meminfo").read_text().splitlines()
-               if (key := line.partition(":")[0]) in ("MemAvailable", "MemTotal")}
-        assert cap["fits"] and cap["protected_226_suffix_state"] == "verified-closed"
-        assert cap["inherited_non_guard_disk_bytes"] == 0
-        assert OUTPUT.parent.stat().st_dev == roster["filesystem_device"]
-        floor = cap["required_disk_bytes"] + extra_disk + EVIDENCE
-        margins = {
-            "home": min(info.f_bavail * info.f_frsize, cap["available_disk_bytes"]) - floor - OUTPUT_LIMIT,
-            "hard_ram": mem["MemTotal"] - cap["required_hard_memory_bytes"] - extra_ram - RAM,
-            "live_ram": min(mem["MemAvailable"], cap["available_memory_bytes"])
-                - cap["required_remaining_memory_bytes"] - extra_ram - RAM,
-        }
-        assert min(margins.values()) >= 0, margins
+        floor, margins, owners, supplemental = fit(roster)
         previous = publish(PRIOR_ATTEMPT, prior_attempt())
         extension = reference(HOLDER_EXTENSION)
         remaining = holder_remaining(prep, extension)
@@ -230,5 +270,6 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["collect"]:
         print(json.dumps(collect()))
     else:
-        assert len(sys.argv) == 4 and sys.argv[1] == "launch"
-        print(json.dumps(start({"path": sys.argv[2], "sha256": sys.argv[3]})))
+        assert len(sys.argv) == 4 and sys.argv[1] in ("launch", "preview")
+        action = {"launch": start, "preview": preview_fit}[sys.argv[1]]
+        print(json.dumps(action({"path": sys.argv[2], "sha256": sys.argv[3]})))

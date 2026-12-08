@@ -132,7 +132,7 @@ def holder_remaining(prep):
     return remaining
 
 
-def cpu_scope(owners, guard_units):
+def cpu_scope(owners, guard_units, draining_cgroup=None):
     for row in owners.values():
         assert row["AllowedCPUs"] and not (cpus(row["AllowedCPUs"]) & SIBLINGS), row["Id"]
     for guard in guard_units:
@@ -144,6 +144,8 @@ def cpu_scope(owners, guard_units):
         try:
             mask = os.sched_getaffinity(int(task.name))
             if len(mask) != os.cpu_count() and mask & SIBLINGS:
+                if draining_cgroup and (task / "cgroup").read_text().strip() == f"0::{draining_cgroup}":
+                    continue
                 assert not (task / "cmdline").read_bytes(), task
         except (FileNotFoundError, ProcessLookupError):
             continue
