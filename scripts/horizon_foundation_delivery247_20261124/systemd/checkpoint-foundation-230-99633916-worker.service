@@ -1,0 +1,15 @@
+[Unit]
+Description=Admit the retained epoch 230 worker build after the Foundation observation
+After=foundation-publication-cadence-v222.service
+ConditionPathExists=/var/lib/jetstreamer/horizon230-99633916-retained-worker-preparation-v1/recipe.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon230-99633916-retained-worker-preparation-v1/verified-drain.json
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon230-99633916-retained-worker-preparation-v1/admit.py --dispatch
+MemoryMax=512M
+MemorySwapMax=0
+TasksMax=128
+RuntimeMaxSec=870
+UMask=0077
+Restart=no
