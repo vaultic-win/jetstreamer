@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 import time
@@ -227,16 +228,17 @@ def collect():
                              "MESSAGE_ID=7ad2d189f7e94e70a38c781354912448"))
     assert journal["INVOCATION_ID"] == invocation and journal["UNIT"] == UNIT
     metadata = RESULT.lstat()
-    assert metadata.st_uid == 0 and metadata.is_file() and metadata.st_nlink == 1 and metadata.st_size < 32 << 10
+    assert metadata.st_uid == 0 and stat.S_ISREG(metadata.st_mode) and metadata.st_nlink == 1
+    assert 0 < metadata.st_size < 32 << 10
     result = json.loads(RESULT.read_bytes())
     assert result["schema"] == "foundation-epoch296-v4-private-assembly-completion-v1"
     assert result["admission"] == started["admission"] and result["invocation_id"] == invocation
     assert result["epoch"] == 296 and result["slots"] == 432_000 and result["source_archives"] == 21
     assert result["publication_authorized"] is False and result["current_reader_verification_pending"] is True
     identity = result["archive"]["identity"]
-    stat = OUTPUT.lstat()
-    assert result["archive"]["path"] == str(OUTPUT) and stat.is_file()
-    assert (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns) == (
+    archive = OUTPUT.lstat()
+    assert result["archive"]["path"] == str(OUTPUT) and stat.S_ISREG(archive.st_mode)
+    assert (archive.st_dev, archive.st_ino, archive.st_size, archive.st_mtime_ns, archive.st_ctime_ns) == (
         identity["device"], identity["inode"], identity["length"], identity["mtime_ns"], identity["ctime_ns"],
     )
     return publish(STATE / "completion.json", {
