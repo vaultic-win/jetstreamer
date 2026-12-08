@@ -110,10 +110,10 @@ def render_cycle(raw):
     cohort += "-264retained114072666"
 '''
     for before, after in (
-        (meter, meter + "import epoch264_114072666_adjacent_cadence as retained264_114072666\n"
+        (meter, meter + "import epoch264_114072666_retained_cadence as retained264_114072666\n"
          "retained264_114072666.install_meter(diagnostic296_meter)\n"),
         (anchor, inject + anchor),
-        (native, 'str(T / "epoch264_114072666_adjacent_cadence.py"),\n           "--run-native-binding"'),
+        (native, 'str(T / "epoch264_114072666_retained_cadence.py"),\n           "--run-native-binding"'),
     ):
         assert source.count(before) == 1, before
         source = source.replace(before, after)
