@@ -255,6 +255,17 @@ pub(super) const EPOCH212_91635541: Hourly = Hourly {
     ..EPOCH212_91628579
 };
 
+pub(super) const EPOCH212_91635541_RETRY: Hourly = Hourly {
+    state: "/var/lib/jetstreamer/horizon212-hourly-91635541-runtime-v2",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-212-hourly-91635541-v2",
+    unit: "horizon-qualify-212-hourly-91635541-v2.service",
+    guard: "horizon-212-hourly-91635541-protective-v2.service",
+    timer: "horizon-212-hourly-91635541-protective-v2.timer",
+    profile_sha: match option_env!("JETSTREAMER_EPOCH212_91635541_RETRY_PROFILE_SHA256") { Some(sha) => sha, None => "" },
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH212_91635541_RETRY_PREFLIGHT_SHA256") { Some(sha) => sha, None => "" },
+    ..EPOCH212_91635541
+};
+
 pub(super) const EPOCH224: Hourly = Hourly {
     state: "/var/lib/jetstreamer/horizon224-hourly-96779826-runtime-v1",
     root: "/home/ubuntu/.jetstreamer-private/qualification-224-hourly-96779826-v1",
@@ -2628,7 +2639,7 @@ fn monitor_terminal(scope: &Hourly, launch_sha: &str, recovery: Option<Reference
                 28_850_000
             } else if scope.unit == EPOCH212_91621382.unit {
                 18_050_000
-            } else if [EPOCH264_CHECKPOINT_RETAINED.unit, EPOCH264_CHECKPOINT_RETAINED_114079612.unit, EPOCH264_CHECKPOINT_RETAINED_114079612_OOM_RETRY.unit, EPOCH212_91628579.unit, EPOCH212_91635541.unit, EPOCH224_96804790.unit, EPOCH224_96804790_RETRY.unit, EPOCH224_96813270.unit, EPOCH224_96821478.unit, EPOCH230_99571829.unit, EPOCH230_99579782.unit, EPOCH230_99579782_RETRY.unit, EPOCH230_99587581_ADJACENT.unit, EPOCH230_99595323_ADJACENT.unit, EPOCH230_99603083_ADJACENT.unit, EPOCH230_99610874_ADJACENT.unit, EPOCH230_99610874_TRACE.unit, EPOCH230_99610874_REPAIR.unit, EPOCH230_99610874_COLD_CURSOR_RETRY.unit, EPOCH230_99610874_SCRATCH_RETRY.unit, EPOCH230_99610874_SCRATCH_RETRY_V4.unit, EPOCH230_99618434_RETAINED.unit, EPOCH230_99625903_RETAINED.unit].contains(&scope.unit) {
+            } else if [EPOCH264_CHECKPOINT_RETAINED.unit, EPOCH264_CHECKPOINT_RETAINED_114079612.unit, EPOCH264_CHECKPOINT_RETAINED_114079612_OOM_RETRY.unit, EPOCH212_91628579.unit, EPOCH212_91635541.unit, EPOCH212_91635541_RETRY.unit, EPOCH224_96804790.unit, EPOCH224_96804790_RETRY.unit, EPOCH224_96813270.unit, EPOCH224_96821478.unit, EPOCH230_99571829.unit, EPOCH230_99579782.unit, EPOCH230_99579782_RETRY.unit, EPOCH230_99587581_ADJACENT.unit, EPOCH230_99595323_ADJACENT.unit, EPOCH230_99603083_ADJACENT.unit, EPOCH230_99610874_ADJACENT.unit, EPOCH230_99610874_TRACE.unit, EPOCH230_99610874_REPAIR.unit, EPOCH230_99610874_COLD_CURSOR_RETRY.unit, EPOCH230_99610874_SCRATCH_RETRY.unit, EPOCH230_99610874_SCRATCH_RETRY_V4.unit, EPOCH230_99618434_RETAINED.unit, EPOCH230_99625903_RETAINED.unit].contains(&scope.unit) {
                 21_650_000
             } else {
                 CAPTURE_MS

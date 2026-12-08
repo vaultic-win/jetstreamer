@@ -10,7 +10,9 @@ import time
 
 BASE = Path("/var/lib/jetstreamer")
 CONTROL = BASE / "horizon-seven-publication-controller-v222"
-STATE = BASE / "horizon212-hourly-91635541-runtime-v1"
+RETRY = sys.argv[1:] == ["--four-cpu-retry"]
+VERSION = "v2" if RETRY else "v1"
+STATE = BASE / f"horizon212-hourly-91635541-runtime-{VERSION}"
 CORRECTION = STATE / "launcher-correction-v1/binding.json"
 
 sys.path.insert(0, str(CONTROL))
@@ -19,11 +21,11 @@ sys.path.append(str(STATE))
 from epoch230_checkpoint_continuation_launch import activate_guarded, git, inventory, SOURCE
 from epoch288_shrink_debt_comparison import load_existing
 
-ROOT = Path("/home/ubuntu/.jetstreamer-private/qualification-212-hourly-91635541-v1")
-UNIT = "horizon-qualify-212-hourly-91635541-v1.service"
-GUARD = "horizon-212-hourly-91635541-protective-v1.service"
+ROOT = Path(f"/home/ubuntu/.jetstreamer-private/qualification-212-hourly-91635541-{VERSION}")
+UNIT = f"horizon-qualify-212-hourly-91635541-{VERSION}.service"
+GUARD = f"horizon-212-hourly-91635541-protective-{VERSION}.service"
 TIMER = GUARD.removesuffix(".service") + ".timer"
-WATCHER = "epoch212-hourly-91635541-terminal-v1.service"
+WATCHER = f"epoch212-hourly-91635541-terminal-{VERSION}.service"
 TOKENS = STATE / "tokens"
 CADENCE = "foundation-publication-cadence-v222.service"
 KIND = "epoch212-private-retained-hourly-overlap"
@@ -56,7 +58,7 @@ def current_fit(kit, roster, preflight, *, held=False):
     parse = kit.measure.source.helper.cpus
     fit = roster["capacity"]
     quote = roster["focused_212_quote"]
-    assert roster["schema"] == "foundation-epoch212-91635541-hourly-replay-roster-binding-v1"
+    assert roster["schema"] == f"foundation-epoch212-91635541-hourly-replay-roster-binding-{VERSION}"
     assert roster["admission_issued"] is roster["candidate_held"] is False
     assert 0 <= time.time() - roster["recorded_unix_seconds"] <= 120
     assert fit["fits"] and fit["protected_226_suffix_state"] == "verified-closed"
@@ -183,6 +185,14 @@ def launch(kit, release, quote_ref, remote):
     argv = profile["argv"]
     assert argv[:4] == [node, "212", str(ROOT / "output"), "--verify"]
     assert profile["environment"]["JETSTREAMER_HISTORICAL_WORKER_V1_6_16"] == worker
+    assert profile["environment"]["JETSTREAMER_HISTORICAL_POH_THREADS"] == ("4" if RETRY else "8")
+    if RETRY:
+        qualification = ops.bound(profile["retry_worker_qualification"])
+        assert qualification["logical_cpus"] == 4 and qualification["cgroup_drained"]
+        assert qualification["corrected_setting_reached_snapshot_gate"]
+        failure = ops.bound(profile["previous_failed_invocation"])
+        assert failure["producer_drained"] and failure["guard_drained"]
+        assert failure["first_protected_progress"] is False
     assert profile["range"] == [FIRST, LAST] and "--qualification-end-slot=91635541" in argv
     assert profile["properties"]["RuntimeMaxSec"] == "43200s"
     assert remote["epoch"] == 212 and remote["state"] == "missing"
@@ -241,7 +251,8 @@ def launch(kit, release, quote_ref, remote):
             "--property=RuntimeMaxSec=46800s", "--property=TasksMax=64", "--property=LimitCORE=0",
             "--property=UMask=0077", "--property=ProtectSystem=strict", "--property=ProtectHome=read-only",
             "--property=PrivateNetwork=yes", "--property=NoNewPrivileges=yes", f"--property=ReadWritePaths={STATE}",
-            "--", monitor, "monitor-hourly212-91635541-terminal", registration["sha256"]], check=True, timeout=15)
+            "--", monitor, ("monitor-hourly212-91635541-retry-terminal" if RETRY else "monitor-hourly212-91635541-terminal"),
+            registration["sha256"]], check=True, timeout=15)
         watcher = ops.props(WATCHER, ["ActiveState", "InvocationID", "MainPID", "AllowedCPUs", "MemoryMax", "MemorySwapMax"])
         assert (watcher["AllowedCPUs"], watcher["MemoryMax"], watcher["MemorySwapMax"]) == ("45", str(1 << 30), "0")
         assert watcher["ActiveState"] == "active" and int(watcher["MainPID"]) > 0
@@ -264,31 +275,38 @@ def launch(kit, release, quote_ref, remote):
 
 
 def main():
-    assert __debug__ and os.geteuid() == 0 and len(sys.argv) == 1
-    import epoch212_91635541_cadence
+    assert __debug__ and os.geteuid() == 0 and (RETRY or len(sys.argv) == 1)
+    if RETRY:
+        import epoch212_91635541_retry_cadence as cadence
+    else:
+        import epoch212_91635541_cadence as cadence
 
     os.umask(0o077)
     sys.path.append(str(BASE / "horizon249-delivery-v214-tools"))
     kit = load_existing()
     ops = kit.ops
     assert os.environ["CODEX_THREAD_ID"] == kit.replay.THREAD
-    release = epoch212_91635541_cadence.checked_release()
+    release = cadence.checked_release()
     launcher = ops.ref(Path(__file__))
-    correction = ops.bound(ops.ref(CORRECTION))
-    assert correction["schema"] == "foundation-epoch212-91635541-launcher-correction-v1"
-    assert correction["release"] == ops.ref(epoch212_91635541_cadence.RELEASE)
-    assert correction["previous_launcher"] == release["launcher"]
-    assert correction["launcher"] == launcher
-    assert correction["publication_authorized"] is False
+    if RETRY:
+        assert launcher == release["launcher"]
+    else:
+        correction = ops.bound(ops.ref(CORRECTION))
+        assert correction["schema"] == "foundation-epoch212-91635541-launcher-correction-v1"
+        assert correction["release"] == ops.ref(cadence.RELEASE)
+        assert correction["previous_launcher"] == release["launcher"]
+        assert correction["launcher"] == launcher
+        assert correction["publication_authorized"] is False
     remote = git("rev-parse", "origin/account-updates").decode().strip()
     for file in (Path(__file__), Path(activate_guarded.__code__.co_filename),
-                 Path(load_existing.__code__.co_filename), Path(epoch212_91635541_cadence.__file__)):
+                 Path(load_existing.__code__.co_filename), Path(cadence.__file__)):
         assert file.read_bytes() == git("show", f"{remote}:{SOURCE / file.name}")
     with kit.partition.take():
-        row = inventory(kit, epoch=212, unit="foundation-212-hourly-91635541-inventory-v1")
+        row = inventory(kit, epoch=212, unit=f"foundation-212-hourly-91635541-inventory-{VERSION}")
         roster = ops.checked_image(release["roster"])
         quotedir = BASE / f"horizon262-foundation-roster-212-91635541-admission-{time.time_ns()}"
-        subprocess.run([roster, str(quotedir), "--hourly212-91635541-quote"], check=True, timeout=65)
+        flag = "--hourly212-91635541-four-cpu-retry-quote" if RETRY else "--hourly212-91635541-quote"
+        subprocess.run([roster, str(quotedir), flag], check=True, timeout=65)
         quote = ops.ref(quotedir / "roster.json")
         with (CONTROL / "cycle.lock").open("rb") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

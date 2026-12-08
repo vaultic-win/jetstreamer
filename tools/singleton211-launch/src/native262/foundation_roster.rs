@@ -69,7 +69,7 @@ use focused::{
     HOURLY_212_91607497, HOURLY_212_91607497_FLAG,
     HOURLY_212_91614338, HOURLY_212_91614338_FLAG,
     HOURLY_212_91621382, HOURLY_212_91621382_FLAG, HOURLY_212_91628579, HOURLY_212_91628579_FLAG,
-    HOURLY_212_91635541, HOURLY_212_91635541_FLAG,
+    HOURLY_212_91635541, HOURLY_212_91635541_FLAG, HOURLY_212_91635541_RETRY, HOURLY_212_91635541_RETRY_FLAG,
     HOURLY_224, HOURLY_224_FLAG, HOURLY_224_OVERLAP, HOURLY_224_OVERLAP_FLAG,
     HOURLY_224_96804790, HOURLY_224_96804790_FLAG, HOURLY_224_96804790_RETRY, HOURLY_224_96804790_RETRY_FLAG,
     HOURLY_224_96813270, HOURLY_224_96813270_FLAG,
@@ -3795,7 +3795,7 @@ fn measure(
         else if copy_230 || verify_230 || next_266 || bootstrap_263 || tail_bootstrap_288 || verify_266_overlap { 1 } else if private_141.is_some() { 3 }
         else if retained_231 || extension_231 { 8 }
         else if hourly_231 { 7 }
-        else if first_hourly_quote.is_some_and(|scope| scope.replay.is_checkpoint264() || scope.replay.unit == HOURLY_212_91635541.unit) { 4 }
+        else if first_hourly_quote.is_some_and(|scope| scope.replay.is_checkpoint264() || focused::corrected_212(scope.replay.unit)) { 4 }
         else if checkpoint_227_candidate.is_some() { 10 }
         else if verify_231_overlap { units::parse_cpu_list(verify_231_cpus)?.len() }
         else if matches!(&quote, Some(Quote::Verify227(..))) { 2 }
@@ -3971,7 +3971,7 @@ fn measure(
             let placement = units::parse_cpu_list(scope.all_cpus)?;
             let width = if scope.replay.unit == disk230::UNIT {
                 11
-            } else if scope.replay.is_checkpoint264() || scope.replay.unit == HOURLY_212_91635541.unit {
+            } else if scope.replay.is_checkpoint264() || focused::corrected_212(scope.replay.unit) {
                 6
             } else {
                 10
@@ -5579,7 +5579,7 @@ fn measure(
             binding["first_recorded_slot"] = json!(scope.first_recorded);
             binding["last_slot"] = json!(spec.last);
         }
-        if spec.unit == HOURLY_212_91635541.unit {
+        if focused::corrected_212(spec.unit) {
             let worker_floor = disk_floor.max(capacity::add(protected - disk_floor, spec.receipt_disk)?);
             evidence[spec.quote_key()]["minimum_free_bytes"] = json!(worker_floor);
         }
@@ -6424,7 +6424,7 @@ pub fn run() -> Result<()> {
                         | "--delivery258-retained-recovery-quote"
                         | "--replay296-quote"
                         | replay296::CODEC_QUOTE
-                        | HOURLY_212_FLAG | HOURLY_212_OVERLAP_FLAG | HOURLY_212_91607497_FLAG | HOURLY_212_91614338_FLAG | HOURLY_212_91621382_FLAG | HOURLY_212_91628579_FLAG | HOURLY_212_91635541_FLAG | HOURLY_224_FLAG | HOURLY_224_OVERLAP_FLAG | HOURLY_224_96804790_FLAG | HOURLY_224_96804790_RETRY_FLAG | HOURLY_224_96813270_FLAG | HOURLY_224_96821478_FLAG
+                        | HOURLY_212_FLAG | HOURLY_212_OVERLAP_FLAG | HOURLY_212_91607497_FLAG | HOURLY_212_91614338_FLAG | HOURLY_212_91621382_FLAG | HOURLY_212_91628579_FLAG | HOURLY_212_91635541_FLAG | HOURLY_212_91635541_RETRY_FLAG | HOURLY_224_FLAG | HOURLY_224_OVERLAP_FLAG | HOURLY_224_96804790_FLAG | HOURLY_224_96804790_RETRY_FLAG | HOURLY_224_96813270_FLAG | HOURLY_224_96821478_FLAG
                         | "--focused230-quote"
                         | HOURLY_231_FLAG | EXTENSION_231_FLAG | RETRY_EXTENSION_231_FLAG | FOLLOWING_231_FLAG | HOURLY_99834333_231_FLAG | HOURLY_99841973_231_FLAG | ADJACENT_99849803_231_FLAG | ADJACENT_RETRY_231_FLAG | ADJACENT_99857650_231_FLAG | ADJACENT_99865367_231_FLAG | ADJACENT_99873490_231_FLAG | ADJACENT_99881173_231_FLAG | RETAINED_99888826_231_FLAG | RETAINED_99888826_RETRY_231_FLAG | RETAINED_99896114_231_FLAG | RETAINED_99904088_231_FLAG | RETAINED_99911642_231_FLAG | RETAINED_99919374_231_FLAG | RETAINED_99919374_REPAIR_231_FLAG | RETAINED_99926737_231_FLAG | DIRECT_99926737_231_FLAG | RETAINED_99934488_231_FLAG
                         | "--hourly230-quote"
@@ -6948,7 +6948,7 @@ pub fn run() -> Result<()> {
             if matches!(
                 flag.to_str(),
                 Some(
-                    HOURLY_212_FLAG | HOURLY_212_OVERLAP_FLAG | HOURLY_212_91607497_FLAG | HOURLY_212_91614338_FLAG | HOURLY_212_91621382_FLAG | HOURLY_212_91628579_FLAG | HOURLY_212_91635541_FLAG | HOURLY_224_FLAG | HOURLY_224_OVERLAP_FLAG | HOURLY_224_96804790_FLAG | HOURLY_224_96804790_RETRY_FLAG | HOURLY_224_96813270_FLAG | HOURLY_224_96821478_FLAG
+                    HOURLY_212_FLAG | HOURLY_212_OVERLAP_FLAG | HOURLY_212_91607497_FLAG | HOURLY_212_91614338_FLAG | HOURLY_212_91621382_FLAG | HOURLY_212_91628579_FLAG | HOURLY_212_91635541_FLAG | HOURLY_212_91635541_RETRY_FLAG | HOURLY_224_FLAG | HOURLY_224_OVERLAP_FLAG | HOURLY_224_96804790_FLAG | HOURLY_224_96804790_RETRY_FLAG | HOURLY_224_96813270_FLAG | HOURLY_224_96821478_FLAG
                         | "--focused230-quote"
                         | HOURLY_231_FLAG | EXTENSION_231_FLAG | RETRY_EXTENSION_231_FLAG | FOLLOWING_231_FLAG | HOURLY_99834333_231_FLAG | HOURLY_99841973_231_FLAG | ADJACENT_99849803_231_FLAG | ADJACENT_RETRY_231_FLAG | ADJACENT_99857650_231_FLAG | ADJACENT_99865367_231_FLAG | ADJACENT_99873490_231_FLAG | ADJACENT_99881173_231_FLAG | RETAINED_99888826_231_FLAG | RETAINED_99888826_RETRY_231_FLAG | RETAINED_99896114_231_FLAG | RETAINED_99904088_231_FLAG | RETAINED_99911642_231_FLAG | RETAINED_99919374_231_FLAG | RETAINED_99919374_REPAIR_231_FLAG | RETAINED_99926737_231_FLAG | DIRECT_99926737_231_FLAG | RETAINED_99934488_231_FLAG
                         | "--hourly230-quote"
@@ -7011,6 +7011,7 @@ pub fn run() -> Result<()> {
                 Some(HOURLY_212_91621382_FLAG) => &HOURLY_212_91621382,
                 Some(HOURLY_212_91628579_FLAG) => &HOURLY_212_91628579,
                 Some(HOURLY_212_91635541_FLAG) => &HOURLY_212_91635541,
+                Some(HOURLY_212_91635541_RETRY_FLAG) => &HOURLY_212_91635541_RETRY,
                 Some(HOURLY_224_FLAG) => &HOURLY_224,
                 Some(HOURLY_224_OVERLAP_FLAG) => &HOURLY_224_OVERLAP,
                 Some(HOURLY_224_96804790_FLAG) => &HOURLY_224_96804790,

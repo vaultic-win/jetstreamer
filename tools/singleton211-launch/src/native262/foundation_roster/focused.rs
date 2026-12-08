@@ -124,6 +124,26 @@ pub(super) const HOURLY_212_91635541: Focused = Focused {
     ..HOURLY_212_91628579
 };
 
+pub(super) const HOURLY_212_91635541_RETRY: Focused = Focused {
+    unit: "horizon-qualify-212-hourly-91635541-v2.service",
+    guard: "horizon-212-hourly-91635541-protective-v2",
+    root: "/home/ubuntu/.jetstreamer-private/qualification-212-hourly-91635541-v2",
+    state: "/var/lib/jetstreamer/horizon212-hourly-91635541-runtime-v2",
+    preflight_sha: match option_env!("JETSTREAMER_EPOCH212_91635541_RETRY_PREFLIGHT_SHA256") {
+        Some(sha) => sha,
+        None => "",
+    },
+    profile_sha: match option_env!("JETSTREAMER_EPOCH212_91635541_RETRY_PROFILE_SHA256") {
+        Some(sha) => sha,
+        None => "",
+    },
+    ..HOURLY_212_91635541
+};
+
+pub(super) fn corrected_212(unit: &str) -> bool {
+    [HOURLY_212_91635541.unit, HOURLY_212_91635541_RETRY.unit].contains(&unit)
+}
+
 pub(super) const HOURLY_224: Focused = Focused {
     epoch: 224,
     unit: "horizon-qualify-224-hourly-96779826-v1.service",
@@ -221,6 +241,7 @@ pub(super) const HOURLY_212_91614338_FLAG: &str = "--hourly212-91614338-quote";
 pub(super) const HOURLY_212_91621382_FLAG: &str = "--hourly212-91621382-quote";
 pub(super) const HOURLY_212_91628579_FLAG: &str = "--hourly212-91628579-quote";
 pub(super) const HOURLY_212_91635541_FLAG: &str = "--hourly212-91635541-quote";
+pub(super) const HOURLY_212_91635541_RETRY_FLAG: &str = "--hourly212-91635541-four-cpu-retry-quote";
 pub(super) const HOURLY_224_FLAG: &str = "--hourly224-96779826-quote";
 pub(super) const HOURLY_224_OVERLAP_FLAG: &str = "--hourly224-96788114-quote";
 pub(super) const HOURLY_224_96804790_FLAG: &str = "--hourly224-96804790-quote";
@@ -347,6 +368,13 @@ pub(super) static FIRST_HOURLY: &[FirstHourly] = &[
         terminal_unit: "epoch212-hourly-91635541-terminal-v1.service",
         roster_schema: "foundation-epoch212-91635541-hourly-replay-roster-binding-v1",
         monitor_command: "monitor-hourly212-91635541-terminal", custody_field: "source",
+    },
+    FirstHourly {
+        replay: &HOURLY_212_91635541_RETRY, all_cpus: "40-45", exclusive: "40-45,104-109",
+        guard_cpu: 44, terminal_cpu: 45, terminal_cores: "45,109", first_recorded: 91_584_000,
+        terminal_unit: "epoch212-hourly-91635541-terminal-v2.service",
+        roster_schema: "foundation-epoch212-91635541-hourly-replay-roster-binding-v2",
+        monitor_command: "monitor-hourly212-91635541-retry-terminal", custody_field: "source",
     },
     FirstHourly {
         replay: &HOURLY_224, all_cpus: "16-17,56-63", exclusive: "16-17,56-63,80-81,120-127",
@@ -2711,6 +2739,7 @@ pub(super) const SCOPES: &[&Focused] = &[
     &HOURLY_212_91621382,
     &HOURLY_212_91628579,
     &HOURLY_212_91635541,
+    &HOURLY_212_91635541_RETRY,
     &HOURLY_224,
     &HOURLY_224_OVERLAP,
     &HOURLY_224_96804790,
@@ -3307,9 +3336,9 @@ fn verify_epoch212_91621382_predecessor(receipt: &Value, profile: &Value) -> Res
         && inert["passed"] == true && inert["worker_started"] == false && inert["replay_admitted"] == false)
 }
 
-fn verify_epoch212_91635541_source(receipt: &Value, profile: &Value) -> Result<bool> {
-    let state = Path::new(HOURLY_212_91635541.state);
-    let root = Path::new(HOURLY_212_91635541.root);
+fn verify_epoch212_91635541_source(scope: &Focused, receipt: &Value, profile: &Value) -> Result<bool> {
+    let state = Path::new(scope.state);
+    let root = Path::new(scope.root);
     let source_ref = Bound::new(
         state.join("source-qualification.json"),
         "bbab0729f47fc293b9de0796b93f4a7d9b4170fa46cebb4a75e58b70d15203b6",
@@ -3351,7 +3380,37 @@ fn verify_epoch212_91635541_source(receipt: &Value, profile: &Value) -> Result<b
             projections.push(format!("{}:{}", from_dir.display(), target_dir.display()));
         }
     }
-    Ok(profile["source"] == json!(source_ref)
+    let retry_proven = if scope.unit == HOURLY_212_91635541_RETRY.unit {
+        let affinity_ref = Bound::new(
+            "/var/lib/jetstreamer/horizon212-91635541-four-cpu-retry-preparation-v1/four-cpu-worker-qualified.json",
+            "792730d73a7920ccab1b9db103c28aa417e035a955e6ae4cfb0cdf63ff0c018f",
+        );
+        let affinity = affinity_ref.sealed()?;
+        let failed_ref = binding(&affinity["failed_invocation"])?;
+        let failed = failed_ref.sealed()?;
+        let failed_invocation = text(&failed["producer"], "InvocationID")?;
+        ensure!(
+            receipt["retry_worker_qualification"] == json!(affinity_ref)
+                && profile["retry_worker_qualification"] == json!(affinity_ref)
+                && receipt["previous_failed_invocation"] == json!(failed_ref)
+                && profile["previous_failed_invocation"] == json!(failed_ref)
+                && affinity["worker"] == profile["worker"] && affinity["genesis"] == profile["genesis"]
+                && affinity["logical_cpus"] == 4 && affinity["historical_poh_threads"] == 4
+                && affinity["old_setting_rejected"] == true
+                && affinity["corrected_setting_reached_snapshot_gate"] == true
+                && affinity["cgroup_drained"] == true && affinity["bank_replay_started"] == false
+                && hex(failed_invocation, 32) && failed["producer_drained"] == true
+                && failed["guard_drained"] == true && failed["first_protected_progress"] == false
+                && profile["environment"]["JETSTREAMER_HISTORICAL_POH_THREADS"] == "4"
+                && profile["properties"]["AllowedCPUs"] == scope.cpus,
+            "epoch 212 retry affinity or first-attempt drain changed",
+        );
+        true
+    } else {
+        profile["environment"]["JETSTREAMER_HISTORICAL_POH_THREADS"] == "8"
+    };
+    Ok(retry_proven
+        && profile["source"] == json!(source_ref)
         && receipt["node_build_drain"] == profile["node_build_drain"]
         && profile["node_build_drain"] == json!(build_ref)
         && build["artifact"] == profile["node"] && build["replay_admitted"] == false
@@ -3378,7 +3437,7 @@ fn verify_epoch212_91635541_source(receipt: &Value, profile: &Value) -> Result<b
 }
 
 fn hourly_212_namespace_proven(unit: &str, namespace: &Value) -> bool {
-    let corrected = unit == HOURLY_212_91635541.unit;
+    let corrected = corrected_212(unit);
     let fixture = if corrected || unit == HOURLY_212_91628579.unit {
         let fixture = &namespace["namespace"];
         let manager = &namespace["manager"];
@@ -5812,7 +5871,7 @@ impl Focused {
             binding(&profile[key])?.artifact()?;
         }
         let inputs = profile["readonly_bindings"].as_array().context("epoch 212 inputs")?;
-        let corrected = self.unit == HOURLY_212_91635541.unit;
+        let corrected = corrected_212(self.unit);
         ensure!(inputs.len() == if corrected { 6 } else { 3 }, "epoch 212 read-only input count changed");
         for (index, input) in inputs.iter().enumerate() {
             let path = Path::new(text(input, "source")?);
@@ -7632,9 +7691,9 @@ impl Focused {
         } else if self.unit == HOURLY_212_91628579.unit {
             self.hourly_212_preflight(&receipt, &profile)?
                 && verify_epoch212_91628579_predecessor(&receipt, &profile)?
-        } else if self.unit == HOURLY_212_91635541.unit {
+        } else if corrected_212(self.unit) {
             self.hourly_212_preflight(&receipt, &profile)?
-                && verify_epoch212_91635541_source(&receipt, &profile)?
+                && verify_epoch212_91635541_source(self, &receipt, &profile)?
         } else if self.unit == RETAINED_99571829_230.unit {
             self.retained_99571829_230_preflight(&receipt, &profile)?
         } else if self.unit == RETAINED_99579782_RETRY_230.unit {
