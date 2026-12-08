@@ -1,9 +1,9 @@
-"""Enroll the private ext4 epoch 264 production scope after the Foundation Token trial status repair."""
+"""Enroll the private ext4 epoch 264 production scope after the recovered Foundation overlap roster."""
 
 from pathlib import Path
 import sys
 
-import foundation_229_token_trial_native_status_cadence as previous
+import foundation_recovered_overlap_roster_cadence as previous
 from foundation_230_99633916_overlap_cadence import render_cycle as rebind_native_entry
 from epoch264_114079612_disk_launch import PREFLIGHT, PROFILE, RELEASE
 from epoch264_114079612_disk_prepare import BASE, ROOT, STATE, UNIT
@@ -57,7 +57,8 @@ def install_meter(meter):
 
 
 def render_cycle(parent, raw, entry):
-    source = rebind_native_entry(parent, raw, entry).decode()
+    persisted_cycle_owner = parent | {"cadence_entry": parent["previous_binding"]}
+    source = rebind_native_entry(persisted_cycle_owner, raw, entry).decode()
     cohort = "    cohort = hashlib.sha256(cohort.encode()).hexdigest()\n"
     assert source.count(cohort) == 1
     hooks = (
@@ -125,13 +126,20 @@ def checked_release():
     assert VERIFIER_266_SOURCE in built["compiled_sources"]
     assert bound(built["recipe"])["previous_release"] == release["previous_release"]
     incumbent = bound(bound(parent["build_drain"])["build"])["compiled_sources"]
+    previous_status = bound(parent["previous_release"])
+    incumbent_fleet_sources = bound(bound(previous_status["build_drain"])["build"])["compiled_sources"]
+    assert built["compiled_sources"][OVERLAP_SOURCE] == incumbent[OVERLAP_SOURCE]
+    assert built["compiled_sources"][RECOVERED_230_SOURCE] == incumbent[RECOVERED_230_SOURCE]
     roster_modules = (
         "checkpoint227/retained98233224", "demotion229", "trace_overlap229",
         "assembly296", "verification296", "publication296",
     )
     native = "tools/singleton211-launch/src/native262/foundation_roster/"
-    for path in [*(f"{native}{name}.rs" for name in roster_modules), "jetstreamer-r2/src/fleet/demotion229.rs"]:
+    for name in roster_modules:
+        path = f"{native}{name}.rs"
         assert built["compiled_sources"][path] == incumbent[path], path
+    token_path = "jetstreamer-r2/src/fleet/demotion229.rs"
+    assert built["compiled_sources"][token_path] == incumbent_fleet_sources[token_path]
     return release
 
 

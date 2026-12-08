@@ -16,11 +16,11 @@ import foundation_264_114079612_disk_cadence as adapter
 
 PRIOR_INSTALLATION = {
     "path": str(adapter.previous.RELEASE.with_name("installation.json")),
-    "sha256": "f28da3bb316fcd8d9b0214ee9a7bc4c8dbdef9602e8716c1b33bfd9f9683998b",
+    "sha256": "dcdbf019842e6e48f93effb1d22bec0b338407cee405bff381da0ebe2ca33d84",
 }
 PRIOR_RELEASE = {
     "path": str(adapter.previous.RELEASE),
-    "sha256": "bec7846c66e853e5e66bd75a85124e1ae6f092569bfedfb560da547285b47e9f",
+    "sha256": "1b06491de4f9e7e11b465f25498ac364199527a732df8a8a4ea148f290236275",
 }
 MODULES = (production, launch, adapter)
 SOURCE_ROOT = "scripts/horizon_foundation_delivery247_20261124"
@@ -126,8 +126,8 @@ def install(ops, before, parent, reference, proof, quote, live):
     prior_installation = bound(PRIOR_INSTALLATION)
     prior_dropin = Path(prior_installation["dropin"]["path"])
     assert ref(prior_dropin) == prior_installation["dropin"]
-    assert prior_dropin.stem.endswith("g")
-    dropin = prior_dropin.with_name(prior_dropin.stem[:-1] + "h.conf")
+    assert prior_dropin.stem.endswith("h")
+    dropin = prior_dropin.with_name(prior_dropin.stem[:-1] + "i.conf")
     assert len(dropin.name) <= 255
     with ops["cycle_lock"]():
         assert predecessor(ops) == (before, parent) and ops["time_to_cadence"]() > 90
