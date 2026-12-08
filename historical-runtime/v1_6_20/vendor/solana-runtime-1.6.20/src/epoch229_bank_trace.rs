@@ -54,6 +54,9 @@ const TENTH_VOTE: Slot = 98_966_283;
 const ELEVENTH_PRIOR: Slot = 98_971_813;
 const ELEVENTH_PARENT: Slot = 98_971_814;
 const ELEVENTH_VOTE: Slot = 98_971_815;
+const TWELFTH_PRIOR: Slot = 98_977_564;
+const TWELFTH_PARENT: Slot = 98_977_565;
+const TWELFTH_VOTE: Slot = 98_977_566;
 
 fn trace_following_vote() -> bool {
     env::var_os("JETSTREAMER_EPOCH229_FROZEN_BANK_TRACE").as_deref()
@@ -69,7 +72,7 @@ pub(crate) fn bank_hash_enabled(slot: Slot) -> bool {
                 | SIXTH_PRIOR | SIXTH_PARENT
                 | SEVENTH_PRIOR | SEVENTH_PARENT | EIGHTH_PRIOR | EIGHTH_PARENT
                 | NINTH_PRIOR | NINTH_PARENT | TENTH_PRIOR | TENTH_PARENT
-                | ELEVENTH_PRIOR | ELEVENTH_PARENT
+                | ELEVENTH_PRIOR | ELEVENTH_PARENT | TWELFTH_PRIOR | TWELFTH_PARENT
         ) && trace_following_vote())
 }
 
@@ -85,6 +88,7 @@ pub(crate) fn record_slot_hashes(slot: Slot, slot_hashes: &SlotHashes) {
         NINTH_VOTE => (NINTH_PRIOR, NINTH_PARENT),
         TENTH_VOTE => (TENTH_PRIOR, TENTH_PARENT),
         ELEVENTH_VOTE => (ELEVENTH_PRIOR, ELEVENTH_PARENT),
+        TWELFTH_VOTE => (TWELFTH_PRIOR, TWELFTH_PARENT),
         _ => return,
     };
     if trace_following_vote() {
