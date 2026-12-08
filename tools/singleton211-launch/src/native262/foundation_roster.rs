@@ -5418,14 +5418,12 @@ fn measure(
         "active_interval_141_fifth_launch":active_interval_141.iter().find(|interval| interval.ordinal() == 5).map(|interval| &interval.launch),
         "active_interval_141_sixth_launch":active_interval_141.iter().find(|interval| interval.ordinal() == 6).map(|interval| &interval.launch),
         "active_interval_141_seventh_launch":active_interval_141.iter().find(|interval| interval.ordinal() == 7).map(|interval| &interval.launch),
-        "active_delivery_226_claim":active_deliveries.get(&226).map(|(claim, _, _, _)| claim),
-        "active_delivery_252_claim":active_deliveries.get(&252).map(|(claim, _, _, _)| claim),
-        "active_delivery_261_claim":active_deliveries.get(&261).map(|(claim, _, _, _)| claim),
-        "active_delivery_260_claim":active_deliveries.get(&260).map(|(claim, _, _, _)| claim),
-        "active_delivery_262_claim":active_deliveries.get(&262).map(|(claim, _, _, _)| claim),
-        "active_delivery_263_claim":active_deliveries.get(&263).map(|(claim, _, _, _)| claim),
         "active_replay_262_registration":live_replays.get(&262).map(|replay| &replay.reference),
         "active_replay_296_registration":live_replays.get(&296).map(|replay| &replay.reference)});
+    for epoch in [226, 252, 260, 261, 262, 263] {
+        evidence[format!("active_delivery_{epoch}_claim")] =
+            json!(active_deliveries.get(&epoch).map(|(claim, _, _, _)| claim));
+    }
     if let Some(keeper) = active_keeper_266.as_ref() {
         evidence["active_keeper_266_launch"] = json!(&keeper.launch);
     }
