@@ -178,20 +178,22 @@ def dispatch():
         )
         run("systemd-run", "--quiet", "--service-type=exec", f"--unit={UNIT}",
             *(f"--property={setting}" for setting in settings), "--", *argv, timeout=20)
-        live = props(UNIT, "Id,InvocationID,MainPID,ControlGroup")
+        owner_fields = "Id,InvocationID,MainPID,ControlGroup,AllowedCPUs,MemoryMax,MemorySwapMax"
+        live = props(UNIT, owner_fields)
         pid = live["MainPID"]
         process = Path("/proc") / pid
         assert live["Id"] == UNIT and live["InvocationID"] and int(pid) > 0
         assert live["ControlGroup"] == f"/system.slice/{UNIT}"
         assert (process / "cgroup").read_text().strip() == f"0::{live['ControlGroup']}"
+        assert live["AllowedCPUs"] == "4-5" and live["MemoryMax"] == str(RAM) and live["MemorySwapMax"] == "0"
         assert set(os.sched_getaffinity(int(pid))) == CPUS
+        assert (process / "exe").samefile(binary["path"])
+        assert (process / "cmdline").read_bytes() == b"\0".join(os.fsencode(item) for item in argv) + b"\0"
         group = Path("/sys/fs/cgroup") / live["ControlGroup"].lstrip("/")
         assert (group / "memory.max").read_text().strip() == str(RAM)
         assert (group / "memory.swap.max").read_text().strip() == "0"
         fields = (process / "stat").read_text().rsplit(")", 1)[1].split()
-        assert fields and props(UNIT, "InvocationID,MainPID") == {
-            "InvocationID": live["InvocationID"], "MainPID": pid,
-        }
+        assert fields and props(UNIT, owner_fields) == live
         return publish(STATE / "launch.json", {
             "schema": "foundation-epoch229-98977566-trace-overlap-launch-v1",
             "admission": admission, "owner": live, "process_start_ticks": int(fields[19]),
