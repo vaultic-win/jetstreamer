@@ -392,6 +392,9 @@ def replay_bounds(active, producer, terminal):
                     "foundation-epoch231-hourly-runtime-profile-v1",
                     "foundation-epoch231-adjacent-runtime-profile-v1",
                 ),
+                "epoch264-private-114079612-split-window": (
+                    "foundation-epoch264-114079612-retained-split-profile-v1",
+                ),
                 "epoch266-private-hourly-window": ("foundation-epoch266-private-window-runtime-profile-v1",),
             }.get(launch.get("kind"))
             if profile_schemas:
