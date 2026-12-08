@@ -20,6 +20,7 @@ DISPATCH = "checkpoint-foundation-227-98233224-retained-poh-admission-v1.service
 WATCHER = "qa-227-checkpoint-98233224-retained-controller-v1.service"
 SOURCES = (
     BASE / "horizon227-98233224-retained-observer-v3/acceptance.json",
+    BASE / "horizon-foundation-v856-native-recovery-v1/acceptance.json",
     BASE / "horizon266-window-115114663-retained-fleet-v1/acceptance.json",
     BASE / "horizon264-114079612-retained-split-fleet-v2/acceptance.json",
 )
@@ -45,7 +46,14 @@ def release_for(command, ref, bound):
         assert release["admission_authorized"] is False
         assert ref(release["binding"]["path"]) == release["binding"]
         assert ref(release["roster"]["path"]) == release["roster"]
-        assert bound(release["qualification"])["same_cutoff_equivalent"]
+        qualification = bound(release["qualification"])
+        if release["schema"] == "foundation-v856-native-recovery-release-v1":
+            assert qualification["schema"] == "foundation-v856-native-recovery-qualification-v1"
+            assert qualification["same_cutoff_recovered"]
+            assert qualification["admission_issued"] is qualification["publication_authorized"] is False
+            assert qualification["roster"] == release["roster"]
+        else:
+            assert qualification["same_cutoff_equivalent"]
         return binding, release
     raise RuntimeError("installed cadence entry has no verified retained verifier binding")
 
