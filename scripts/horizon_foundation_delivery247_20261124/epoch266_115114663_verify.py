@@ -279,7 +279,7 @@ def folder(phase):
 
 
 OVERLAP_ROSTER_SOURCE = "tools/singleton211-launch/src/native262/foundation_roster/overlap266_115114663.rs"
-OVERLAP_ROSTER_SHA = "741b7dc673a731e56e314ed11a6cb1891ec6be638d3431451e54342132e9097c"
+OVERLAP_ROSTER_SHA = "25e5f5c1f77e77c7c6f2dd60c4da2e39c1400ae3e54511287baa82e78461d9ac"
 
 
 def admit_window(helper, phase, remaining, minimum):

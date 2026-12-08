@@ -14,7 +14,7 @@ VERSION = "retained-264-114079612-disk-v1"
 KIND = "epoch264-private-114079612-disk-window"
 NATIVE_SOURCE = "tools/singleton211-launch/src/native262/foundation_roster/disk264.rs"
 OVERLAP_SOURCE = "tools/singleton211-launch/src/native262/foundation_roster/overlap266_115114663.rs"
-OVERLAP_SHA = "741b7dc673a731e56e314ed11a6cb1891ec6be638d3431451e54342132e9097c"
+OVERLAP_SHA = "25e5f5c1f77e77c7c6f2dd60c4da2e39c1400ae3e54511287baa82e78461d9ac"
 RECOVERED_230_SOURCE = "tools/singleton211-launch/src/native262/foundation_roster/overlap230_99633916.rs"
 RECOVERED_230_SHA = "64a2e81f34fd6accc76c9f3912244c6e6315fd2b0e6c7bd9fee9e65d79c80673"
 VERIFIER_266_SOURCE = "tools/singleton211-launch/src/native262/foundation_roster/poh266_115114663.rs"
@@ -128,7 +128,6 @@ def checked_release():
     incumbent = bound(bound(parent["build_drain"])["build"])["compiled_sources"]
     previous_status = bound(parent["previous_release"])
     incumbent_fleet_sources = bound(bound(previous_status["build_drain"])["build"])["compiled_sources"]
-    assert built["compiled_sources"][OVERLAP_SOURCE] == incumbent[OVERLAP_SOURCE]
     assert built["compiled_sources"][RECOVERED_230_SOURCE] == incumbent[RECOVERED_230_SOURCE]
     roster_modules = (
         "checkpoint227/retained98233224", "demotion229", "trace_overlap229",

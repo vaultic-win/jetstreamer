@@ -41,7 +41,30 @@ fn member(root: &Path, filename: &str, value: &Value) -> Result<Bound> {
     Ok(reference)
 }
 
-fn validate_booking(book: &Value, census: &Value) -> Result<()> {
+fn suffix_226_closed(census: &Value, fleet: Option<&Value>) -> bool {
+    let capacity = &census["capacity"];
+    if capacity["protected_226_suffix_state"] == "verified-closed" {
+        return true;
+    }
+    if capacity["protected_226_suffix_state"] != "outside-quote"
+        || capacity["pending_suffix226_disk_bytes"] != 0
+        || capacity["pending_suffix226_memory_bytes"] != 0
+        || [
+            "active_delivery_226_claim",
+            "active_suffix_226_registration",
+            "active_assembly_226_registration",
+            "active_verification_226_launch",
+            "active_holding_226_launch",
+        ]
+        .into_iter()
+        .any(|key| census.get(key) != Some(&Value::Null))
+    {
+        return false;
+    }
+    fleet.is_some_and(suffix226::ready_pair_in_fleet)
+}
+
+fn validate_booking(book: &Value, census: &Value, fleet: Option<&Value>) -> Result<()> {
     let fit = &book["fit"];
     let cap = &census["capacity"];
     ensure!(
@@ -55,7 +78,7 @@ fn validate_booking(book: &Value, census: &Value) -> Result<()> {
             && census["admission_issued"] == false
             && census["publication_authorized"] == false
             && cap["fits"] == true
-            && cap["protected_226_suffix_state"] == "verified-closed"
+            && suffix_226_closed(census, fleet)
             && num(cap, "disk_margin_bytes")? >= DISK
             && num(cap, "host_total_memory_bytes")?
                 >= capacity::add(num(cap, "required_hard_memory_bytes")?, MEMORY)?
@@ -207,7 +230,12 @@ pub(super) fn active(n: &mut Native) -> Result<AuxiliaryOwner> {
     let admitted = member(&stage, "admission.json", &registration["admission"])?;
     let book = admitted.sealed()?;
     let census = binding(&book["fit"]["census"])?.sealed()?;
-    validate_booking(&book, &census)?;
+    let fleet = if census["capacity"]["protected_226_suffix_state"] == "outside-quote" {
+        Some(binding(&census["fleet"])?.json()?)
+    } else {
+        None
+    };
+    validate_booking(&book, &census, fleet.as_ref())?;
     let (terminal, proof) = closed_poh_inputs(&book)?;
     let timer = n.show_fields(TIMER, "ActiveState,InvocationID,Job")?;
     ensure!(
@@ -304,23 +332,51 @@ mod tests {
             "admission_issued":false,"owners":{},"capacity":{"fits":true,"protected_226_suffix_state":"verified-closed",
             "disk_margin_bytes":DISK,"host_total_memory_bytes":MEMORY+15,"required_hard_memory_bytes":15,
             "available_memory_bytes":MEMORY+10,"required_remaining_memory_bytes":10}});
-        assert!(validate_booking(&book, &census).is_ok());
+        assert!(validate_booking(&book, &census, None).is_ok());
         book["fit"]["runtime_seconds"] = json!(1050);
-        assert!(validate_booking(&book, &census).is_err());
+        assert!(validate_booking(&book, &census, None).is_err());
         book["fit"]["runtime_seconds"] = json!(RUNTIME_SECONDS);
         book["fit"]["memory_bytes"] = json!(16_u64 << 30);
-        assert!(validate_booking(&book, &census).is_err());
+        assert!(validate_booking(&book, &census, None).is_err());
         book["fit"]["memory_bytes"] = json!(MEMORY);
         book["fit"]["cpus"] = json!([32, 33]);
-        assert!(validate_booking(&book, &census).is_err());
+        assert!(validate_booking(&book, &census, None).is_err());
         book["fit"]["cpus"] = json!([32, 33, 34, 35]);
         for unit in [PRODUCER, WATCHER, GUARD, VERIFIER, UNIT] {
             census["owners"][unit] = json!({"systemd":{"Id":unit}});
-            assert!(validate_booking(&book, &census).is_err());
+            assert!(validate_booking(&book, &census, None).is_err());
             census["owners"].as_object_mut().unwrap().remove(unit);
         }
         book["fit"]["margins"]["hard_ram"] = json!(-1);
-        assert!(validate_booking(&book, &census).is_err());
+        assert!(validate_booking(&book, &census, None).is_err());
+    }
+
+    #[test]
+    fn exact_266_overlap_outside_quote_requires_one_ready_226_pair() {
+        let mut census = json!({
+            "capacity": {"protected_226_suffix_state":"outside-quote",
+                         "pending_suffix226_disk_bytes":0, "pending_suffix226_memory_bytes":0},
+            "active_delivery_226_claim":null, "active_suffix_226_registration":null,
+            "active_assembly_226_registration":null, "active_verification_226_launch":null,
+            "active_holding_226_launch":null,
+        });
+        let sha = "a".repeat(64);
+        let mut fleet = json!({"inventory":{"entries":[{"epoch":226,"state":"ready-pair",
+            "archive_length":1,"sidecar_sha256":sha,"archive_metadata_sha256":sha}]}});
+        assert!(!suffix_226_closed(&census, None));
+        assert!(suffix_226_closed(&census, Some(&fleet)));
+        census["capacity"]["pending_suffix226_memory_bytes"] = json!(1);
+        assert!(!suffix_226_closed(&census, Some(&fleet)));
+        census["capacity"]["pending_suffix226_memory_bytes"] = json!(0);
+        fleet["inventory"]["entries"][0]["archive_metadata_sha256"] = json!("wrong");
+        assert!(!suffix_226_closed(&census, Some(&fleet)));
+        fleet["inventory"]["entries"][0]["archive_metadata_sha256"] = json!(sha);
+        let duplicate = fleet["inventory"]["entries"][0].clone();
+        fleet["inventory"]["entries"]
+            .as_array_mut()
+            .unwrap()
+            .push(duplicate);
+        assert!(!suffix_226_closed(&census, Some(&fleet)));
     }
 
     #[test]
