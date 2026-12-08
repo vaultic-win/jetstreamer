@@ -168,7 +168,8 @@ def exercise(spec, admission_ref, floor):
 
 
 def main():
-    assert os.geteuid() == 0 and __debug__ and len(sys.argv) == 3
+    assert os.geteuid() == 0 and __debug__ and len(sys.argv) >= 3 and sys.argv[3:] in ([], ['--parallel-preparation'])
+    parallel = bool(sys.argv[3:])
     os.umask(0o077)
     release_ref=dict(path=sys.argv[1],sha256=sys.argv[2]);release=BOUND(release_ref)
     OPS['checked_observer_release'](release)
@@ -176,18 +177,24 @@ def main():
     definition=KIT/'trace-disk-fixture-draft.json'
     assert REF(definition)['sha256'] == FIXTURE_SHA
     spec=json.loads(definition.read_bytes())
-    expected=OPS['window'](release,110)
-    out=BASE/f'horizon262-foundation-roster-229-98977566-disk-fixture-{time.time_ns()}'
-    census=json.loads(RUN(release['roster']['path'],out,'--active-census',timeout=75))
-    assert census == REF(out/'roster.json')
-    roster=BOUND(census)
-    lock=OPS['CONTROL']/'cycle.lock'
-    with lock.open('rb') as l:
+    state=Path(spec['fixture_state']);root=Path(spec['private_root'])
+    lock=KIT/'parallel-fixture.lock' if parallel else OPS['CONTROL']/'cycle.lock'
+    if not parallel:
+        expected=OPS['window'](release,110)
+        out=BASE/f'horizon262-foundation-roster-229-98977566-disk-fixture-{time.time_ns()}'
+        census=json.loads(RUN(release['roster']['path'],out,'--active-census',timeout=75))
+        assert census == REF(out/'roster.json')
+        roster=BOUND(census)
+    with lock.open('ab' if parallel else 'rb') as l:
         fcntl.flock(l,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        assert OPS['window'](release,110) == expected and 0 <= time.time()-roster['recorded_unix_seconds'] < 90
-        owners,guards,support=OPS['current_owners'](roster,include_trace_compiler=True)
+        if parallel:
+            roster,owners,guards,support,sample=OPS['parallel_preparation'](release)
+            census=None
+        else:
+            assert OPS['window'](release,110) == expected and 0 <= time.time()-roster['recorded_unix_seconds'] < 90
+            owners,guards,support=OPS['current_owners'](roster,include_trace_compiler=True)
+            sample=None
         headroom,floor=fit(roster,spec['candidate_charge'],owners,guards,support)
-        state=Path(spec['fixture_state']);root=Path(spec['private_root'])
         assert not state.exists() and not root.exists()
         state.mkdir(mode=0o755);state.chmod(0o755)
         (state/'startup').mkdir(mode=0o755);(state/'startup').chmod(0o755)
@@ -196,7 +203,7 @@ def main():
         for leaf in ('ledger','receipts'):
             member=root/leaf;member.mkdir(mode=0o700);os.chown(member,1000,1000)
         admission=SEAL(state/'admission.json',dict(schema='foundation-epoch229-98977566-inert-fixture-admission-v1',
-                      census=census,release=release_ref,support=support,owners=owners,guards=guards,
+                      census=census,parallel_census=sample,release=release_ref,support=support,owners=owners,guards=guards,
                       margins=headroom,cap=spec['candidate_charge'],replay_admitted=False,publication_authorized=False))
         result=exercise(spec,admission,floor)
     print(json.dumps(result,sort_keys=True))

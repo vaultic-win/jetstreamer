@@ -24,7 +24,7 @@ def fingerprint(path):
 
 
 def main():
-    assert os.geteuid() == 0 and __debug__ and len(sys.argv) == 3
+    assert os.geteuid() == 0 and __debug__ and len(sys.argv) >= 3 and sys.argv[3:] in ([], ['--parallel-preparation'])
     draft_path = LOCAL/'trace-disk-placement-draft.json'
     assert REF(draft_path)['sha256']==DRAFT_SHA
     draft = json.loads(draft_path.read_bytes())
@@ -62,13 +62,16 @@ def main():
     assert proof['pid1_success_cursor']
     release_ref=dict(path=sys.argv[1],sha256=sys.argv[2]);release=BOUND(release_ref)
     assert release['publication_authorized'] is False and REF(release['roster']['path'])==release['roster']
-    clock=OPS['show'](OPS['CADENCE'],'ActiveState,Job,ExecStart')
-    assert clock['ActiveState']=='inactive' and not clock['Job']
-    assert release['cadence_entry']['path']+' run ;' in clock['ExecStart']
-    folder=OPS['BASE']/f'horizon262-foundation-roster-229-98977566-disk-turnover-{time.time_ns()}'
-    native=json.loads(RUN(release['roster']['path'],folder,'--active-census',timeout=75))
-    assert native==REF(folder/'roster.json');roster=BOUND(native)
-    owners,guards,support=OPS['current_owners'](roster)
+    if sys.argv[3:]:
+        roster,owners,guards,support,sample=OPS['parallel_preparation'](release)
+        native=None
+    else:
+        OPS['window'](release,5)
+        folder=OPS['BASE']/f'horizon262-foundation-roster-229-98977566-disk-turnover-{time.time_ns()}'
+        native=json.loads(RUN(release['roster']['path'],folder,'--active-census',timeout=75))
+        assert native==REF(folder/'roster.json');roster=BOUND(native)
+        owners,guards,support=OPS['current_owners'](roster)
+        sample=None
     cap=roster['capacity'];assert cap['fits'] and cap['live_guard_floor_bytes']==cap['guard_floor_bytes']
     layout=draft['runtime'];cpus=set(layout['producer_cpus'])|{layout['guard_cpu'],layout['terminal_cpu']}
     physical=cpus|{i+64 for i in cpus}
@@ -108,7 +111,7 @@ def main():
         exact_parent_capability=receipts['parent'][1]['handback']['capability.json'],
         inert_guard_acceptance=dict(path=str(FIXTURE),sha256=fixture_ref['sha256']),bootstrap_input_rehash=draft['in_place_source_rehash'],
         runner=draft['runner'],runner_plan_candidate=plan,environment=draft['environment'],previous_failed_invocation=terminal,
-        resources=layout,quote=dict(census=native,active_release=release_ref,owners=owners,guards=guards,
+        resources=layout,quote=dict(census=native,parallel_census=sample,active_release=release_ref,owners=owners,guards=guards,
          support=support,margins=margin,owner_cpu_conflicts=cpu_conflicts,task_cpu_conflicts=task_conflicts,
          fit_arithmetic=min(margin.values())>=0,cpu_available=not cpu_conflicts and not task_conflicts),
         required_next_step='Register the exact trace route with the active fleet and admission controller, then bind a fresh candidate fit, runtime guard floor, and terminal watcher before launch.',

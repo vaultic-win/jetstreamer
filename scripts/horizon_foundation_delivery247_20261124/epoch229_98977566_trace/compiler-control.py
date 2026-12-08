@@ -127,6 +127,68 @@ def window(release, runtime):
     return service['InvocationID'], deadline
 
 
+def parallel_preparation(release):
+    """Take a fresh census without the shared cadence lock for disjoint prep only."""
+    checked_observer_release(release)
+    basis = bound(ref(BASE / 'horizon266-115114663-linked-controls-v1/admission.json'))
+    native = basis['observed_prior_roster']
+    roster = bound(native)
+    cap = roster['capacity']
+    assert cap['inherited_non_guard_disk_bytes'] == 0 and cap['protected_226_suffix_state'] == 'verified-closed'
+    cadence = show(CADENCE, OWNER_FIELDS + ',ExecStart,Job,Result')
+    assert (cadence['ActiveState'], cadence['Result'], cadence['AllowedCPUs']) == ('activating', 'success', '6')
+    assert cadence['Job'] and release['cadence_entry']['path'] + ' run ;' in cadence['ExecStart']
+    assert (cadence['MemoryMax'], cadence['MemorySwapMax']) == (str(1 << 30), '0')
+    assert show(TIMER, 'ActiveState,InvocationID,Unit') == dict(ActiveState='active', InvocationID=TIMER_ID, Unit=CADENCE)
+    owners, guards, support = current_owners(roster, parallel_cadence=cadence)
+    check_cpu(owners, guards, support)
+    allocations = {}
+    for name,item in (owners | {name: row['owner'] for name,row in support.items()}).items():
+        cgroup = Path('/sys/fs/cgroup') / item['ControlGroup'].lstrip('/')
+        assert (cgroup/'memory.max').read_text().strip() == item['MemoryMax']
+        assert (cgroup/'memory.swap.max').read_text().strip() == '0' and show(name) == item
+        if name in owners:
+            allocations[name] = int((cgroup/'memory.current').read_text())
+    survivor, = roster['periodic_guards'].values()
+    guard = show(survivor['unit'], 'AllowedCPUs,MemoryMax,MemorySwapMax')
+    assert guard == dict(AllowedCPUs='10', MemoryMax=str(1 << 30), MemorySwapMax='0')
+    plan = bound(survivor['plan'])
+    receipts = Path(plan['receipt_directory'])
+    readings = sorted(receipts.glob('sample-*.json'), key=lambda path: path.stat().st_mtime_ns, reverse=True)
+    for path in readings[:4]:
+        raw = path.read_bytes()
+        reading = json.loads(raw)
+        if reading['producer_invocation_id'] == survivor['producer']['InvocationID'] and reading['plan_sha256'] == survivor['plan']['sha256']:
+            assert 0 <= time.time()-reading['recorded_unix_seconds'] <= 30 and reading['trip_reason'] is None
+            assert reading['minimum_free_bytes'] == survivor['minimum_free_bytes']
+            assert reading['maximum_root_physical_bytes'] == survivor['maximum_root_physical_bytes']
+            break
+    else:
+        raise Waiting('no fresh epoch 227 guard sample for the exact producer and plan')
+    growth = max(0, reading['maximum_root_physical_bytes'] - reading['root_physical_observation']['conservative_physical_bytes'])
+    assert BASE.stat().st_dev == roster['filesystem_device']
+    fs = os.statvfs(BASE)
+    mem = {words[0][:-1]: int(words[1])*1024 for row in Path('/proc/meminfo').read_text().splitlines()
+           if (words := row.split())[0] in ('MemTotal:', 'MemAvailable:')}
+    assert mem['MemTotal'] == cap['host_total_memory_bytes']
+    reserve = cap['combined_host_and_periodic_memory_reserve_bytes']
+    guard_ram = int(guard['MemoryMax'])
+    live_hard = sum(int(row['MemoryMax']) for row in owners.values())
+    live_growth = sum(max(0, int(owners[name]['MemoryMax'])-used) for name, used in allocations.items())
+    disk_required = max(cap['required_disk_bytes'], growth+reading['minimum_free_bytes']+(256 << 20))
+    fresh = roster | {'recorded_unix_seconds': int(time.time()), 'capacity': cap | {
+        'available_disk_bytes': fs.f_bavail*fs.f_frsize, 'available_memory_bytes': mem['MemAvailable'],
+        'required_disk_bytes': disk_required, 'required_hard_memory_bytes': reserve+guard_ram+live_hard,
+        'required_remaining_memory_bytes': reserve+guard_ram+live_growth,
+    }}
+    assert show(CADENCE, OWNER_FIELDS + ',ExecStart,Job,Result') == cadence
+    assert current_owners(fresh, parallel_cadence=cadence) == (owners, guards, support)
+    evidence = dict(previous_roster=native, cadence=cadence, owners=owners, guards=guards, support=support,
+                    protected_guard=survivor['plan'], guard_sample=dict(path=str(path), sha256=hashlib.sha256(raw).hexdigest()),
+                    owner_memory_current_bytes=allocations, capacity=fresh['capacity'], publication_authorized=False)
+    return fresh, owners, guards, support, evidence
+
+
 def cpu_set(value):
     result = set()
     for word in value.replace(',', ' ').split():
@@ -135,7 +197,7 @@ def cpu_set(value):
     return result
 
 
-def current_owners(roster, include_trace_compiler=False):
+def current_owners(roster, include_trace_compiler=False, parallel_cadence=None):
     owners = {}
     for unit, row in roster['owners'].items():
         act = show(unit)
@@ -157,6 +219,11 @@ def current_owners(roster, include_trace_compiler=False):
     linked227 = 'qa-foundation-227-98233224-retained-linked-controls-v4.service'
     controller227 = 'qa-227-checkpoint-98233224-retained-controller-v1.service'
     for unit in sorted(extra):
+        if unit == CADENCE and parallel_cadence is not None:
+            act = show(unit)
+            assert all(act[key] == parallel_cadence[key] for key in act)
+            support[unit] = dict(owner=act, disk_bytes=64 << 20, ram_bytes=1 << 30)
+            continue
         if unit == linked227:
             launch = bound(ref(PEER227 / 'launch.json'))
             admission = bound(launch['admission'])
@@ -179,8 +246,9 @@ def current_owners(roster, include_trace_compiler=False):
             assert (admission['cpus'], admission['memory_bytes'], admission['home_bytes']) == (
                 [40, 41, 42, 43], 28 << 30, 512 << 20)
             cpu, ram, disk = '40-43', 28 << 30, 512 << 20
-        elif unit == 'qa-foundation-266-115114663-linked-controls-v1.service':
-            kit266 = BASE / 'horizon266-115114663-linked-controls-v1'
+        elif unit in ('qa-foundation-266-115114663-linked-controls-v1.service',
+                      'qa-foundation-266-115114663-linked-controls-v2.service'):
+            kit266 = BASE / ('horizon266-115114663-linked-controls-' + unit.removesuffix('.service').rsplit('-',1)[-1])
             launch = bound(ref(kit266 / 'launch.json'))
             assert Path(launch['admission']['path']) == kit266 / 'admission.json'
             admission = bound(launch['admission'])

@@ -13,6 +13,8 @@ SCOPE=ROOT/'horizon229-98977566-trace-compiler-v1/disk-trace-runtime-preparation
 SOURCE_FILES=('tools/singleton211-launch/src/native262/foundation_roster.rs',
               'tools/singleton211-launch/src/native262/foundation_roster/demotion229.rs',
               'jetstreamer-r2/src/fleet/demotion229.rs')
+NODE_INCLUDE_FILES={'jetstreamer-node/src/archive_checksum.rs', 'jetstreamer-node/src/segment_manifest.rs',
+                    'jetstreamer-node/src/segment_progress.rs'}
 
 
 def sha(path):
@@ -62,7 +64,8 @@ def main():
     recipe.update(schema='foundation-epoch229-98977566-trace-linked-controls-recipe-v1',revision=branch,
                   tree=new_tree,qualified_profile=dict(path=str(SCOPE),sha256=sha(SCOPE)),profile_env=prefix+'SCOPE_SHA256',
                   env=env,template_recipe_sha256=sha(BASE),live_recipe_sha256=sha(live_recipe))
-    recipe['source']={path:sha(TREE/path) for path in sorted(template['source'].keys()|current['source'].keys())}
+    source_paths=template['source'].keys()|current['source'].keys()|NODE_INCLUDE_FILES
+    recipe['source']={path:sha(TREE/path) for path in sorted(source_paths)}
     recipe['required_sources']=sorted(set(template['required_sources'])|set(current['required_sources'])|set(SOURCE_FILES))
     assert set(recipe['required_sources'])<=recipe['source'].keys()
     print(json.dumps(recipe,indent=2,sort_keys=True))
