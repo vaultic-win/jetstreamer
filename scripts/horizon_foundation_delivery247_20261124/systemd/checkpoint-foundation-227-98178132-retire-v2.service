@@ -6,8 +6,8 @@ ConditionPathExists=!/var/lib/jetstreamer/horizon227-98178132-retirement-v6/meas
 
 [Service]
 Type=exec
-ExecStartPre=/bin/sh -ec 'echo "8523c2028da4b1e7b2b74273833792e934804b3665573b074971642d24a1677b  /var/lib/jetstreamer/horizon227-98178132-readback-retry-link-v6/retire-after-custody.py" | /usr/bin/sha256sum --check --status'
-ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon227-98178132-readback-retry-link-v6/retire-after-custody.py
+ExecStartPre=/bin/sh -ec 'echo "eaa13a9f7e1cd3496bb3508d0c09ae63e0ea2330023750c7b0862965c6b2258a  /var/lib/jetstreamer/horizon227-98178132-readback-retry-link-v6/retire-after-custody-v2.py" | /usr/bin/sha256sum --check --status'
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon227-98178132-readback-retry-link-v6/retire-after-custody-v2.py
 UMask=0077
 MemoryMax=4G
 MemorySwapMax=0
