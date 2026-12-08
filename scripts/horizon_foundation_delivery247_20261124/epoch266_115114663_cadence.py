@@ -62,13 +62,13 @@ def render_cycle(previous, raw):
     inject = """    retained266 = epoch266_retained.checked_release()
     assert publication_handoff.checked_image(retained266["previous_fleet"]) == str(fleet_image)
     fleet_image = Path(publication_handoff.checked_image(retained266["fleet"]))
-    epoch266_retained.install_meter(diagnostic296_meter, retained266)
     if diagnostic296_meter.registration(epoch266_retained.VERSION) is not None:
         diagnostic296_meter.register_attempt(plan, epoch266_retained.VERSION, ordinary_replay=False, include_focused=True)
     cohort += "-epoch266-115114663-retained"
 """
     for before, after in (
-        (existing, existing + "import epoch266_115114663_cadence as epoch266_retained\n"),
+        (existing, existing + "import epoch266_115114663_cadence as epoch266_retained\n"
+         "epoch266_retained.install_meter(diagnostic296_meter, epoch266_retained.checked_release())\n"),
         (anchor, inject + anchor),
         (native, 'str(T / "epoch266_115114663_cadence.py"),\n           "--run-native-binding"'),
     ):
@@ -106,6 +106,9 @@ def main():
         runpy.run_path(str(CYCLE), run_name="__main__")
     else:
         assert len(sys.argv) == 4 and sys.argv[1] == "--run-native-binding"
+        import diagnostic296_meter
+
+        install_meter(diagnostic296_meter, release)
         prior = release["previous_binding"]["path"]
         sys.argv[0] = prior
         runpy.run_path(prior, run_name="__main__")
