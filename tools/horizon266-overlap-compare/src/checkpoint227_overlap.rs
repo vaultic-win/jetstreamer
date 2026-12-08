@@ -232,6 +232,7 @@ struct FullOverlap227 {
     prior_proof_sha: &'static str,
     prior_blocks: u64,
     adjacent_snapshot_layout: bool,
+    prior_retained: bool,
 }
 
 pub(super) fn compare_98193743(terminal_sha: &str, verification_sha: &str) -> Result<Value> {
@@ -250,6 +251,7 @@ pub(super) fn compare_98193743(terminal_sha: &str, verification_sha: &str) -> Re
         prior_proof_sha: "1832d5b1e9bcf61dd718130ce362f7484628d1c98ea26266b699c32c35f3783d",
         prior_blocks: 27_600,
         adjacent_snapshot_layout: false,
+        prior_retained: false,
     }, terminal_sha, verification_sha)
 }
 
@@ -269,6 +271,7 @@ pub(super) fn compare_98201772(terminal_sha: &str, verification_sha: &str) -> Re
         prior_proof_sha: "e2a3953a0c92b17647ba3af8a7506fa0e99898a9635161b0cff354a045c2ac6a",
         prior_blocks: 34_800,
         adjacent_snapshot_layout: false,
+        prior_retained: false,
     }, terminal_sha, verification_sha)
 }
 
@@ -288,6 +291,7 @@ pub(super) fn compare_98209556(terminal_sha: &str, verification_sha: &str) -> Re
         prior_proof_sha: "049d54033a63e480892057460f55cd0b8baf6548d018999330826607410effc2",
         prior_blocks: 42_400,
         adjacent_snapshot_layout: false,
+        prior_retained: false,
     }, terminal_sha, verification_sha)
 }
 
@@ -307,7 +311,43 @@ pub(super) fn compare_98233224(terminal_sha: &str, verification_sha: &str) -> Re
         prior_proof_sha: "c7c075ceb6439da23122cb76ea2b98ca4e77cc5f8eef7c5a3bdacee74197f8ae",
         prior_blocks: 7_300,
         adjacent_snapshot_layout: true,
+        prior_retained: false,
     }, terminal_sha, verification_sha)
+}
+
+const RETAINED_98241655: FullOverlap227 = FullOverlap227 {
+    last: 98_241_655,
+    blockhash: "HJfPTKk9VGiecEovDuhY7KQ9HjwHKyLy2thwyWTMmzk7",
+    accounts_hash: "13vB72uCUtzSN123HA2EGt9foP3Y8hMfd7YtUxL2bQuB",
+    invocation: "a4071d4c9d0a4058909efd97c773ad4c",
+    launch_sha: "a399d73cc64ab5b2f4f89d5719e3ed5ec64a48131178b608fba5f11f233bf71e",
+    blocks: 22_800,
+    cap: 10 << 30,
+    prior_last: 98_233_224,
+    prior_hash: "AhZdV3aaCZAtWjjpNM3GEy3EmMjkfzSYHR35rPewrfXB",
+    prior_invocation: "f8d008845b574f0ca4c0bfd2f296273c",
+    prior_terminal_sha: "9bcc4e7c2e03a21b0f1b5bf8d84c945a5613477945728ade58f1f5d1af9b1777",
+    prior_proof_sha: "9defe9e054cab83ea6f11f8d50c6a7ffa348b6465481feaf1b81ddf37249a3eb",
+    prior_blocks: 14_800,
+    adjacent_snapshot_layout: true,
+    prior_retained: true,
+};
+
+pub(super) fn compare_98241655(terminal_sha: &str, verification_sha: &str) -> Result<Value> {
+    compare_full_overlap227(&RETAINED_98241655, terminal_sha, verification_sha)
+}
+
+fn predecessor_paths(scope: &FullOverlap227, first: u64) -> (String, String) {
+    let last = scope.prior_last;
+    let (prefix, suffix) = if scope.prior_retained { ("retained-", "-retained") } else { ("", "") };
+    let state = format!("/var/lib/jetstreamer/horizon227-checkpoint-{last}{suffix}-production-v1");
+    let basename = if scope.adjacent_snapshot_layout && !scope.prior_retained {
+        format!("epoch-227-slots-{first}-{last}.jet")
+    } else {
+        format!("epoch-227-through-{last}.jet")
+    };
+    let archive = format!("/home/ubuntu/.jetstreamer-private/qualification-227-v1625-{prefix}{last}-v1/output/{basename}");
+    (state, archive)
 }
 
 fn compare_full_overlap227(
@@ -325,14 +365,8 @@ fn compare_full_overlap227(
     };
     let unit = format!("horizon-qualify-227-v1625-checkpoint-{retained}{last}-v1.service");
     let state = format!("/var/lib/jetstreamer/horizon227-checkpoint-{last}{state_suffix}-production-v1");
-    let prior_state = format!("/var/lib/jetstreamer/horizon227-checkpoint-{prior_last}-production-v1");
     let archive = format!("/home/ubuntu/.jetstreamer-private/qualification-227-v1625-{retained}{last}-v1/output/epoch-227-through-{last}.jet");
-    let prior_basename = if scope.adjacent_snapshot_layout {
-        format!("epoch-227-slots-{first}-{prior_last}.jet")
-    } else {
-        format!("epoch-227-through-{prior_last}.jet")
-    };
-    let prior_archive = format!("/home/ubuntu/.jetstreamer-private/qualification-227-v1625-{prior_last}-v1/output/{prior_basename}");
+    let (prior_state, prior_archive) = predecessor_paths(scope, first);
     let terminal_path = format!("{state}/terminal.json");
     let verification_path = format!("{state}/verification-run-v1/completion.json");
     let launch_path = format!("{state}/launch.json");
@@ -450,6 +484,16 @@ fn compare_full_overlap227(
         "successor_terminal":{"path":terminal_path,"sha256":terminal_sha},
         "successor_invocation":scope.invocation,"strict_overlap_accepted":true,"publication_authorized":false
     }))
+}
+
+#[cfg(test)]
+#[test]
+fn retained_98241655_uses_the_verified_retained_predecessor_paths() {
+    let scope = &RETAINED_98241655;
+    let (state, archive) = predecessor_paths(scope, 98_217_356);
+    assert_eq!(state, "/var/lib/jetstreamer/horizon227-checkpoint-98233224-retained-production-v1");
+    assert_eq!(archive, "/home/ubuntu/.jetstreamer-private/qualification-227-v1625-retained-98233224-v1/output/epoch-227-through-98233224.jet");
+    assert_eq!(scope.prior_last - 98_217_356 + 1, 15_869);
 }
 
 fn compare_retained(checkpoint: &RetainedCheckpoint, terminal_sha: &str) -> Result<Value> {
