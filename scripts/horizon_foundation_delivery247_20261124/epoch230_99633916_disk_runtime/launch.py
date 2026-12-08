@@ -22,6 +22,8 @@ TERMINAL = 'epoch230-retained-99633916-disk-terminal-v1.service'
 FLAG = '--retained230-99633916-disk-quote'
 FIRST, LAST = 99_603_084, 99_633_916
 FIELDS = OPS['OWNER_FIELDS']
+NATIVE_OWNER_FIELDS = ('Id,LoadState,ActiveState,SubState,InvocationID,MainPID,NRestarts,Result,Job,'
+                       'Restart,KillMode,Delegate,ControlGroup,MemoryMax,MemorySwapMax,ExecStart,AllowedCPUs')
 
 
 def validated_release():
@@ -82,7 +84,7 @@ def locked_fit(prior, release, profile, roster, own=None):
     support = {}
     covered = owners.keys() | guard_cpus.keys()
     if own:
-        assert own == SHOW(CONTROLLER)
+        assert own == SHOW(CONTROLLER,NATIVE_OWNER_FIELDS)
         covered = covered | {CONTROLLER}
     known = {
         'qa-229-hourly-98977566-disk-trace-controller-v1.service': (
@@ -155,7 +157,8 @@ def dispatch():
                                                     publication_authorized=False, **fit))
         props=['AllowedCPUs=63','CPUAffinity=63','MemoryMax=512M','MemorySwapMax=0','RuntimeMaxSec=900',
                'KillMode=control-group','Restart=no','NoNewPrivileges=yes','UMask=0077']
-        owner=new_unit(CONTROLLER,props,['/usr/bin/python3','-IB',str(Path(__file__).resolve()),'run'])
+        new_unit(CONTROLLER,props,['/usr/bin/python3','-IB',str(Path(__file__).resolve()),'run'])
+        owner=SHOW(CONTROLLER,NATIVE_OWNER_FIELDS)
         assert (owner['ActiveState'],owner['AllowedCPUs'],owner['MemoryMax'],owner['MemorySwapMax']) == (
             'active','63',str(512<<20),'0')
         return SEAL(STATE/'controller-launch.json',dict(schema='foundation-epoch230-99633916-disk-controller-launch-v1',
@@ -312,7 +315,8 @@ def start():
     dispatch_ref=wait(lambda:(STATE/'controller-launch.json').is_file() and REF(STATE/'controller-launch.json'),
                       15,'controller launch receipt did not arrive')
     dispatch=BOUND(dispatch_ref); owner=dispatch['owner']
-    assert owner==SHOW(CONTROLLER) and owner['InvocationID']==os.environ['INVOCATION_ID'] and int(owner['MainPID'])==os.getpid()
+    assert owner==SHOW(CONTROLLER,NATIVE_OWNER_FIELDS)
+    assert owner['InvocationID']==os.environ['INVOCATION_ID'] and int(owner['MainPID'])==os.getpid()
     assert BOUND(dispatch['fit'])['release']==ref and BOUND(dispatch['fit'])['source']==sources
     deadline=time.monotonic()+40
     while True:
