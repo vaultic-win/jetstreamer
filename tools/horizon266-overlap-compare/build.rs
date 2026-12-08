@@ -45,6 +45,21 @@ fn main() {
         let new = format!("    pub(crate) {field}: {kind},");
         visitor = one_replace(visitor, &old, &new);
     }
+    visitor = one_replace(
+        visitor,
+        "    current: u64,",
+        "    current: u64,\n    pub(crate) blocks: u64,",
+    );
+    visitor = one_replace(
+        visitor,
+        "            current: range.start,",
+        "            current: range.start,\n            blocks: 0,",
+    );
+    visitor = one_replace(
+        visitor,
+        "            self.parent_slot = b.slot;",
+        "            self.blocks += 1;\n            self.parent_slot = b.slot;",
+    );
     for (old, new) in [
         (
             "    fn new(range:",
@@ -239,12 +254,18 @@ pub(crate) fn compare(label: &str, left: &Overlap, right: &Overlap) -> io::Resul
     if left.parent_hash != right.parent_hash || left.parent_slot != right.parent_slot {
         return Err(invalid("overlap terminal block differs"));
     }
-    let mut digest = Sha256::new();
-    for frame in &left.frames {
-        digest.update(frame.slot.to_le_bytes());
-        digest.update(frame.digest);
+    Ok(left.normalized_digest())
+}
+
+impl Overlap {
+    pub(crate) fn normalized_digest(&self) -> [u8; 32] {
+        let mut digest = Sha256::new();
+        for frame in &self.frames {
+            digest.update(frame.slot.to_le_bytes());
+            digest.update(frame.digest);
+        }
+        digest.finalize().into()
     }
-    Ok(digest.finalize().into())
 }
 
 #[cfg(test)]

@@ -1,5 +1,8 @@
 //! Close Foundation's first-hourly private replays and its exact guard.
 use super::*;
+#[path = "hourly212_91635541.rs"]
+mod epoch212_91635541;
+pub(in crate::terminal) use epoch212_91635541::compare_epoch212_91635541_overlap;
 #[path = "hourly230_99633916.rs"]
 mod epoch230_99633916;
 pub(super) use epoch230_99633916::{
@@ -1978,6 +1981,18 @@ fn capture_hourly_verified_overlap(
     let terminal = terminal_ref.read()?;
     let private = &terminal["private_output"];
     let verification = verification_ref.read()?;
+    let poh_binding = if scope.unit == EPOCH212_91635541_RETRY.unit {
+        epoch212_91635541::validate_poh(&terminal_ref, &terminal, verification_ref, &verification)?;
+        true
+    } else {
+        verification["terminal"] == json!(terminal_ref)
+            && verification["producer_invocation"] == terminal["invocation_id"]
+            && verification["archive"] == private["archive"]
+            && verification["verified"] == true
+            && verification["full_poh_verified"] == true
+            && verification["positions"] == scope.last - scope.first_record + 1
+            && verification["publication_authorized"] == false
+    };
     ensure!(
         terminal["schema"] == scope.terminal_schema
             && terminal["epoch"] == scope.epoch
@@ -1989,13 +2004,7 @@ fn capture_hourly_verified_overlap(
             && terminal["guard_drained"] == true
             && terminal["publication_authorized"] == false
             && private["native_manifest_complete_verified"] == true
-            && verification["terminal"] == json!(terminal_ref)
-            && verification["producer_invocation"] == terminal["invocation_id"]
-            && verification["archive"] == private["archive"]
-            && verification["verified"] == true
-            && verification["full_poh_verified"] == true
-            && verification["positions"] == scope.last - scope.first_record + 1
-            && verification["publication_authorized"] == false,
+            && poh_binding,
         "epoch {} overlap requires both exact private native and full PoH closure", scope.epoch
     );
     let archive_path = Path::new(scope.root).join(scope.archive);

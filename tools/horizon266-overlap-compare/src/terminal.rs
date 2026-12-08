@@ -906,6 +906,13 @@ pub(super) fn qualify_epoch212_91614338_boundary(
     hourly::qualify_epoch212_91614338_boundary(terminal_sha, verification_sha, mismatch_sha)
 }
 
+pub(super) fn compare_hourly212_91635541_overlap(
+    drain_sha: &str,
+    qualify_only: bool,
+) -> Result<Value> {
+    hourly::compare_epoch212_91635541_overlap(drain_sha, qualify_only)
+}
+
 pub(super) fn monitor_hourly224_96779826(launch_sha: &str) -> Result<Value> {
     hourly::monitor(&hourly::EPOCH224, launch_sha)
 }
