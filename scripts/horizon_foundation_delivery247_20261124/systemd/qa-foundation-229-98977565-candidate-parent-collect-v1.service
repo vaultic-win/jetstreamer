@@ -1,0 +1,13 @@
+[Unit]
+Description=Seal the drained Foundation epoch 229 Token trial parent
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon229-98977565-candidate-worker-build-v1/controls/collect-parent.py
+TimeoutStartSec=45
+AllowedCPUs=9
+MemoryMax=256M
+MemorySwapMax=0
+PrivateTmp=yes
+NoNewPrivileges=yes
+UMask=0077
