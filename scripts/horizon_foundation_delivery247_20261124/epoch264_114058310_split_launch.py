@@ -171,6 +171,15 @@ def launch(version, *, adjacent=False, retained_last=None):
         assert 0<=time.time()-roster["recorded_unix_seconds"]<=90
         owners={name:props(name) for name in roster["owners"]}
         assert all(actor=={key:roster["owners"][name]["systemd"][key] for key in actor} for name,actor in owners.items())
+        if oom_retry:
+            for key in ("epoch229_home_scratch_supervisor", "epoch229_scratch96_supervisor"):
+                if not (supervisor := roster.get(key)):
+                    continue
+                name = supervisor["Id"]
+                actor = props(name)
+                assert actor == {field: supervisor[field] for field in actor}, name
+                assert actor["ActiveState"] == "active"
+                owners[name] = actor
         guards={}
         for row in roster["periodic_guards"].values():
             assert props(row["timer"],"ActiveState,InvocationID,Unit")=={
