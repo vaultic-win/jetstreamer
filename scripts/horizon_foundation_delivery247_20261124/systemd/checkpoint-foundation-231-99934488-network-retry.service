@@ -1,5 +1,6 @@
 [Unit]
 Description=Readmit the exact epoch 231 checkpoint after its retired network-failed invocation
+After=foundation-publication-cadence-v222.service
 ConditionPathExists=/var/lib/jetstreamer/horizon231-99934488-retained-runtime-v1/network-readmission.json
 ConditionPathExists=!/var/lib/jetstreamer/horizon231-99934488-retained-runtime-v1/cadence-registration.json
 ConditionPathExists=!/var/lib/jetstreamer/horizon231-99934488-retained-runtime-v1/admitted
