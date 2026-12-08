@@ -108,7 +108,7 @@ def check_fit(ops, roster, profile, release, held=False):
     selected = {*range(6), 7, 9}
     physical = selected | {cpu + 64 for cpu in selected}
     assert cpus(capacity["cpus"]) == selected
-    assert set(roster["focused_231_quote"]["exclusive_online_cpus"]) == physical
+    assert set(roster["focused_231_quote"]["candidate_cpus"]) == selected
     for cpu in selected:
         assert cpus(Path(f"/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list").read_text()) == {cpu, cpu + 64}
     owners = {unit: props(unit) for unit in roster["owners"]}
