@@ -138,6 +138,11 @@ SELECTOR = "foundation-296-retained-prefix-selection-v3.service"
 HOLDER = "foundation-296-retained-prefix-restore-v2.service"
 DISPATCH = "checkpoint-foundation-296-select-v3.service"
 BUILDER = "qa-foundation-296-long-prefix-linked-build-v1.service"
+REPAIR_BUILD = BASE / "horizon296-selector-cpu-list-repair-build-v2"
+REPAIR_BUILDER = "qa-foundation-296-selector-cpu-list-repair-build-v2.service"
+REPAIR_DRAIN_SHA = "3c91b3d31339bb5b811831ac44f5f7551e6366946cafc6cc01a2805a730c3d6e"
+FAILED_SELECTOR_IID = "0120b57673814fc0b7cf40ef4f035ac6"
+FAILED_SELECTOR_DRAIN_SHA = "37dec8578fcfe713b27cdf25625e5afe96a1060df91c680eeecbaeb09519a477"
 CGROUP = Path("/sys/fs/cgroup/system.slice")
 HOLDER_IID = "8b462f6da254460bb4a41e5f5bc652fc"
 BUILD_IID = "ecfddfddfe294b3f92eaa3b40df94a4b"
@@ -708,6 +713,20 @@ def closed_checkpoint_support(ops, remaining):
                 and f"argv[]=/usr/bin/python3 -IB {launcher['path']} ;" in start,
                 "epoch 227 strict-overlap dispatcher does not match its armed trigger")
         supports[dispatcher] = {"owner":actor, "disk_bytes":16<<20, "receipt":pin}
+    dispatcher = "checkpoint-foundation-227-98233224-strict-overlap-v2.service"
+    if dispatcher in remaining:
+        pin, launched = evidence(root / "strict-overlap-v858-projection-dispatch.json",
+                                 "08ac3af85200bd2fa2668740ad442c3fdb78dde9a88793cc4dbb61f1d600153e")
+        actor = ops["props"](dispatcher, OWNER_FIELDS)
+        tool, _ = evidence(root / "strict-overlap-admit-v858-projection-v2.py",
+                           launched["actor"]["sha256"], binary=True)
+        require(launched["actor"] == tool and launched["owner"] == actor
+                and launched["publication_authorized"] is False
+                and (actor["ActiveState"], actor["AllowedCPUs"], actor["MemoryMax"], actor["MemorySwapMax"])
+                    == ("active", "28", str(256 << 20), "0")
+                and f"argv[]=/usr/bin/python3 -IB {tool['path']} ;" in ops["props"](dispatcher, "ExecStart")["ExecStart"],
+                "epoch 227 recovered dispatcher differs from its sealed launch")
+        supports[dispatcher] = {"owner": actor, "disk_bytes": 16 << 20, "receipt": pin}
     unit = "qa-foundation-227-98233224-strict-overlap-v1.service"
     if unit in remaining:
         pin, launch = evidence(run / "launch.json")
@@ -901,17 +920,50 @@ def census(ops, release, output):
     return observed, row
 
 
-def adapt_build(original):
-    expected, _ = evidence(STATE / "output/verify-virtual-inputs", original["original_image"]["sha256"], binary=True)
+def repair_build(ops):
+    drain, closed = evidence(REPAIR_BUILD / "verified-drain.json", REPAIR_DRAIN_SHA)
+    build = read_bound(closed["build"])
+    launch = read_bound(closed["launch"])
+    require(build["revision"] == "08cc72b020f5f44377ee260f8d87f387a6930a2e"
+            and build["invocation_id"] == launch["owner"]["InvocationID"]
+            and launch["owner"]["Id"] == REPAIR_BUILDER
+            and build["recipe"] == read_bound(launch["admission"])["recipe"]
+            and build["publication_authorized"] is closed["publication_authorized"] is closed["admission_issued"] is False
+            and ops["closed"](REPAIR_BUILDER, build["invocation_id"])[1] == closed["pid1_success_cursor"],
+            "epoch 296 corrected selector build lacks its verified drain")
+    image, _ = evidence(REPAIR_BUILD / "output/verify-virtual-inputs",
+                        build["artifacts"]["verify-virtual-inputs"]["sha256"], binary=True)
+    require(image == build["artifacts"]["verify-virtual-inputs"], "corrected selector build image differs")
+    return drain, closed["build"], image, closed["pid1_success_cursor"]
+
+
+def adapt_build(original, ops=None):
+    installation = STATE / "cpu-list-repair-installation.json"
+    repair = {}
+    build_drain = {"original_drain": original["original_drain"], "cursor": original["cursor"]}
+    digest = original["original_image"]["sha256"]
+    if installation.exists():
+        install_ref, install = evidence(installation)
+        drain, repaired, image, cursor = repair_build(ops)
+        retired, closed = evidence(STATE / "retired" / FAILED_SELECTOR_IID / "failed-drain.json",
+                                   FAILED_SELECTOR_DRAIN_SHA)
+        require(install["failed"] == retired and closed["invocation_id"] == FAILED_SELECTOR_IID
+                and install["repaired_build"] == repaired and install["repaired_drain"] == drain
+                and install["original_image"] == original["original_image"]
+                and install["publication_authorized"] is False, "corrected selector installation differs")
+        digest = image["sha256"]
+        repair = {"repair_installation": install_ref, "repaired_build": repaired}
+        build_drain.update(repaired_drain=drain, cursor=cursor)
+    expected, _ = evidence(STATE / "output/verify-virtual-inputs", digest, binary=True)
     build = {
         "schema": "foundation-epoch296-selector-install-binding-v1", "verifier": expected,
         "original_build": original["original_build"], "original_image": original["original_image"],
-        "qualification": original["qualification"], "publication_authorized": False,
+        "qualification": original["qualification"], "publication_authorized": False, **repair,
     }
     build_ref = seal_or_match(STATE / "build-binding.json", build)
     drain_ref = seal_or_match(STATE / "build-drain-binding.json", {
         "schema": "foundation-epoch296-selector-build-drain-binding-v1",
-        "build": build_ref, "original_drain": original["original_drain"], "cursor": original["cursor"],
+        "build": build_ref, **build_drain,
         "publication_authorized": False,
     })
     return expected, build_ref, drain_ref
@@ -981,7 +1033,7 @@ def dispatch(reuse, ops, current, release, installed, original, inputs):
             return {"waiting_for_restored_receipt": True, "new_start": False}
         initial = reuse["cadence_window"](ops, release, 65)
         selector_idle(ops)
-        build_image, build_ref, drain_ref = adapt_build(original)
+        build_image, build_ref, drain_ref = adapt_build(original, ops)
         holder_ref, holder, mount, mounted, host, _ = live_holder(ops, RUNTIME + CLOSE_MARGIN)
         restore = restored_binding(holder, mounted, host, source, optional=False)
         census_path = BASE / f"horizon262-foundation-roster-296-selector-dispatch-{time.time_ns()}"
