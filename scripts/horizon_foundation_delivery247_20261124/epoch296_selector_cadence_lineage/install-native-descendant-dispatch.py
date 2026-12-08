@@ -23,7 +23,8 @@ RELEASE = BASE / 'horizon-foundation-v856-native-recovery-v2/acceptance.json'
 RELEASE_SHA = '3f179d8e1e103721cf9cd334886624235425d1344b04a5c27ef3a4241172ca13'
 NATIVE266 = BASE / 'horizon266-window-115114663-retained-fleet-v1/acceptance.json'
 NATIVE229 = BASE / 'horizon229-98977566-trace-fleet-v1/acceptance.json'
-SCRIPT_SHA = 'b7215fa98f8eb6e6fece0c6ab09e9e15439eaadfdb39063c41002141b9cdf185'
+NATIVE_V858 = BASE / 'horizon-foundation-v858-native-recovery-v1/acceptance.json'
+SCRIPT_SHA = 'b0436cb55215cdfd6e4d75a3927c0219a389b6020e82020b75e6e570dcd8beb5'
 TARGET = STATE / 'select-cadence-native-descendants-v4.py'
 UNIT_DIR = Path('/etc/systemd/system')
 FRAGMENT = UNIT_DIR / UNIT
@@ -101,7 +102,7 @@ def main():
     cadence = cadence_snapshot()
     static = json.loads(run('/usr/bin/python3','-IB',str(candidate),'static'))
     release = Path(static['release']['path'])
-    assert release in (RELEASE, NATIVE266, NATIVE229) and static['release'] == ref(release)
+    assert release in (RELEASE, NATIVE266, NATIVE229, NATIVE_V858) and static['release'] == ref(release)
     binding = json.loads(release.read_bytes())['binding']['path']
     assert cadence['ExecStart'] == [f'/usr/bin/python3 -B {binding} run'] and (cadence['ActiveState'],cadence['Job'],cadence['Result']) == (
         'inactive','','success')

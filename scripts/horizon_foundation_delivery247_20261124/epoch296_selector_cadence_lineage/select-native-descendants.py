@@ -101,6 +101,21 @@ NATIVE_DESCENDANTS = (
         "builder": "qa-foundation-229-98977566-trace-linked-controls-v2.service",
         "qualifier": "qa-foundation-229-98977566-trace-same-cutoff-v2.service",
     },
+    {
+        "root": BASE / "horizon-foundation-v858-native-recovery-v1",
+        "entry": CONTROL / "foundation_v858_native_recovery.py",
+        "cycle": CONTROL / "cycle-foundation-v858-native-recovery-v1.py",
+        "schema": "foundation-v858-native-recovery-release-v1",
+        "cutoff_schema": "foundation-v858-native-recovery-qualification-v1",
+        "observer_sha": "8adb4e696f4bdd9cc812a0075ed027550b4ef5687447869ec63eb603ba9bef39",
+        "acceptance_sha": "ba18a00c043fece0165189829934b17480a813fa03e79bc30963af070ab146f3",
+        "installation_sha": "6f9871e90ba135ba10ebee8f5e09c31ae8028451843b3709b6de3358d2db801d",
+        "build_root": BASE / "horizon-foundation-v858-native-recovery-build-v1",
+        "build_schema": "foundation-v858-native-recovery-build-v1",
+        "build_revision": "d2d3a7bf146ccedc502715e5e4d7933ba6dd92d3",
+        "builder": "qa-foundation-v858-native-recovery-build-v1.service",
+        "qualifier": "qa-foundation-v858-saved-fleet-reconcile-v1.service",
+    },
 )
 PREFIX_COMPILED_SOURCES = {
     "tools/singleton211-launch/src/native262/foundation_roster/holding296_prefix_selection.rs":
@@ -340,10 +355,10 @@ def equivalent_fleet_pair(qualification):
 
 
 def validate_native_cutoff(ops, spec, qualification, release, parent_ref, parent):
-    if spec["schema"] == NATIVE_DESCENDANTS[0]["schema"]:
-        require(qualification["schema"] == "foundation-v856-native-recovery-qualification-v1"
-                and qualification["same_cutoff_recovered"] is True,
-                "recovery lacks the accepted v856 native cutoff")
+    if spec["schema"] == NATIVE_DESCENDANTS[0]["schema"] or "cutoff_schema" in spec:
+        expected_schema = spec.get("cutoff_schema", "foundation-v856-native-recovery-qualification-v1")
+        require(qualification["schema"] == expected_schema and qualification["same_cutoff_recovered"] is True,
+                "recovery lacks the accepted native cutoff")
         plan = exact_json(qualification["plan"])
         fleet = exact_json(qualification["accepted_fleet"])
         observer = exact_json(qualification["observer"])
@@ -353,7 +368,10 @@ def validate_native_cutoff(ops, spec, qualification, release, parent_ref, parent
                 and observer["schema"] == "jetstreamer-horizon-live-resource-sample-v2"
                 and fleet["producer_mutations"] is fleet["remote_mutations"] is fleet["publication_authorized"] is False
                 and (fleet["first_epoch"],fleet["last_epoch"]) == (201, 300),
-                "recovered v856 plan, observer or fleet crossed cutoffs")
+                "recovered plan, observer or fleet crossed cutoffs")
+        if "observer_sha" in spec:
+            require(fleet["observer_sha256"] == spec["observer_sha"] and release["file_cache"] == parent["file_cache"],
+                    "recovered v858 sample or predecessor file cache differs")
         invocation = qualification["reconciler_invocation"]
     elif spec["schema"] == NATIVE_DESCENDANTS[1]["schema"]:
         require(qualification["schema"] == "foundation-epoch266-115114663-linked-qualification-v1"
@@ -404,9 +422,14 @@ def validate_native_descendant(ops, spec, parent_ref, parent, timer):
     drain, drain_body = evidence(build_root / "verified-drain.json", release["build_drain"]["sha256"])
     build_ref, build = evidence(build_root / "output/build.json", drain_body["build"]["sha256"])
     launch_ref, launch = evidence(build_root / "launch.json", drain_body["launch"]["sha256"])
+    if spec["schema"] == "foundation-v858-native-recovery-release-v1":
+        require(drain_body["schema"] == "foundation-v858-native-recovery-build-drain-v1"
+                and drain_body["public_authorized"] is False, "invalid v858 build drain")
+    else:
+        require(drain_body["publication_authorized"] is False
+                and drain_body.get("admission_issued", drain_body.get("replay_admitted")) is False,
+                "invalid native build drain")
     require(release["build_drain"] == drain and drain_body["build"] == build_ref and drain_body["launch"] == launch_ref
-            and drain_body["publication_authorized"] is False
-            and drain_body.get("admission_issued", drain_body.get("replay_admitted")) is False
             and build["schema"] == spec["build_schema"] and build["revision"] == spec["build_revision"]
             and build["publication_authorized"] is build["replay_admitted"] is False
             and build["invocation_id"] == launch["owner"]["InvocationID"] and launch["owner"]["Id"] == spec["builder"]
@@ -425,7 +448,13 @@ def validate_native_descendant(ops, spec, parent_ref, parent, timer):
     require(installed["acceptance"] == release_ref and installed["timer"] == timer
             and installed["publication_authorized"] is False,
             "native descendant lacks matching installation")
-    if "installation_schema" in spec:
+    if spec["schema"] == "foundation-v858-native-recovery-release-v1":
+        previous = installed["previous"]
+        require(installed["replay_admitted"] is False
+                and previous["ActiveState"] == "failed" and previous["Result"] == "exit-code"
+                and standing_entry(previous["ExecStart"], Path(parent["binding"]["path"])),
+                "v858 installation has a different failed predecessor")
+    elif "installation_schema" in spec:
         require(installed["schema"] == spec["installation_schema"]
                 and installed["exact_incumbents"][HOLDER] == HOLDER_IID,
                 "native installation lacks the exact holder")
