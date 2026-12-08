@@ -6,8 +6,9 @@ ConditionPathExists=!/var/lib/jetstreamer/horizon231-99934488-retained-runtime-v
 
 [Service]
 Type=exec
-ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon231-99934488-retained-network-retry-v1/epoch231_99934488_retained_launch.py --retry-network
+ExecStart=/usr/bin/python3 -B /var/lib/jetstreamer/horizon231-99934488-retained-network-retry-v1/epoch231_99934488_retained_launch.py --retry-network
 Environment=CODEX_THREAD_ID=01a1f8f4-293b-7a91-a36e-2e7658bba721
+Environment=PYTHONPATH=/var/lib/jetstreamer/horizon249-delivery-v214-tools
 RuntimeMaxSec=270
 Restart=on-failure
 RestartSec=45s
