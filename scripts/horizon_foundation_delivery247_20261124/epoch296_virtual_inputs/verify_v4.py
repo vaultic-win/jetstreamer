@@ -8,6 +8,7 @@ import re
 import stat
 import subprocess
 import sys
+import time
 
 from prepare_v4_on_drain import BASE, STATE as ASSEMBLY, bound, publish, reference
 
@@ -20,6 +21,8 @@ BOUNDARY_SHA = "c06a75f6f96fb64233e19043b21e23d5661a502e77959df277da48ea472797ff
 EPOCH, FIRST, LAST = 296, 127_872_000, 128_303_999
 SLOTS = LAST - FIRST + 1
 STACK_BYTES = 64 << 20
+MEMORY_BYTES = 32 << 30
+EVIDENCE_BYTES = 256 << 20
 
 
 def identity(metadata):
@@ -142,6 +145,16 @@ def verify(admission_ref):
     assert admission["schema"] == "foundation-epoch296-v4-private-verification-admission-v1"
     assert admission["unit"] == UNIT and admission["verification_admitted"] is True
     assert admission["publication_authorized"] is False
+    assert 0 <= time.time() - admission["recorded_unix_seconds"] <= 120
+    assert admission["image"] == reference(Path(__file__).resolve())
+    assert admission["memory_bytes"] == MEMORY_BYTES and admission["evidence_bytes"] == EVIDENCE_BYTES
+    census = bound(admission["census"])
+    assert census["schema"] == "foundation-active-capacity-census-v1"
+    assert census["admission_issued"] is census["publication_authorized"] is False
+    assert census["recorded_unix_seconds"] <= admission["recorded_unix_seconds"]
+    capacity = census["capacity"]
+    assert capacity["fits"] is True and capacity["protected_226_suffix_state"] == "verified-closed"
+    assert min(admission["margins"].values()) >= 0
     assert Path("/proc/self/cgroup").read_text().strip() == f"0::/system.slice/{UNIT}"
     group = Path("/sys/fs/cgroup/system.slice") / UNIT
     assert (group / "memory.max").read_text().strip() == str(admission["memory_bytes"])

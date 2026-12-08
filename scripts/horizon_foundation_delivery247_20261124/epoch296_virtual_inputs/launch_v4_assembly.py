@@ -142,14 +142,12 @@ def cpu_scope(owners, guard_units):
             continue
 
 
-def fit(roster, service, exact_release, prep):
-    assert props(CADENCE, "ActiveState,InvocationID,Job,Result,ExecStart,OnSuccess") == service
+def live_scope(roster):
     assert 0 <= time.time() - roster["recorded_unix_seconds"] <= 90
     assert roster["schema"] == "foundation-active-capacity-census-v1"
     assert roster["publication_authorized"] is roster["admission_issued"] is False
     owners = running()
     native = roster["owners"]
-    assert HOLDER in native and UNIT not in owners
     for unit, row in native.items():
         assert owners[unit] == {key: row["systemd"][key] for key in owners[unit]}, unit
     guards = set()
@@ -171,6 +169,13 @@ def fit(roster, service, exact_release, prep):
         supplemental[unit] = receipt
         supplemental_disk += disk
         supplemental_ram += int(owners[unit]["MemoryMax"])
+    return owners, guards, supplemental, supplemental_disk, supplemental_ram
+
+
+def fit(roster, service, exact_release, prep):
+    assert props(CADENCE, "ActiveState,InvocationID,Job,Result,ExecStart,OnSuccess") == service
+    owners, guards, supplemental, supplemental_disk, supplemental_ram = live_scope(roster)
+    assert HOLDER in roster["owners"] and UNIT not in owners
     cpu_scope(owners, guards)
     info = os.statvfs(OUTPUT.parent)
     cap = roster["capacity"]
