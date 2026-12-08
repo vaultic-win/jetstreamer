@@ -102,6 +102,7 @@ mod capitalization271;
 mod extraction271;
 mod poh230;
 mod overlap212;
+mod overlap212_91635541;
 mod overlap227;
 mod overlap229;
 mod trace_overlap229;
@@ -2224,7 +2225,7 @@ fn listed_owners(n: &mut Native) -> Result<BTreeSet<String>> {
         .lines()
         .filter_map(|line| {
             let unit = line.split_whitespace().next()?;
-            let scoped = matches!(unit, overlap212::UNIT | overlap212::BOUNDARY_UNIT | overlap230_99633916::UNIT | overlap231::REPAIR_UNIT | window266_next::RETAINED_OVERLAP_UNIT | overlap266_115114663::UNIT)
+            let scoped = matches!(unit, overlap212::UNIT | overlap212::BOUNDARY_UNIT | overlap212_91635541::UNIT | overlap230_99633916::UNIT | overlap231::REPAIR_UNIT | window266_next::RETAINED_OVERLAP_UNIT | overlap266_115114663::UNIT)
                 || FIRST_HOURLY.iter().any(|scope| scope.terminal_unit == unit)
                 || ["horizon-", "foundation-", "archive-", "jetstreamer-"]
                     .iter()
@@ -3057,12 +3058,15 @@ fn measure(
     let active_overlap_231 = before.contains(overlap_231_unit)
         .then(|| overlap231::active(n, overlap_231_unit))
         .transpose()?;
-    let mut overlap_212_units = [overlap212::UNIT, overlap212::BOUNDARY_UNIT]
+    let mut overlap_212_units = [overlap212::UNIT, overlap212::BOUNDARY_UNIT, overlap212_91635541::UNIT]
         .into_iter().filter(|unit| before.contains(*unit));
     let overlap_212_unit = overlap_212_units.next().unwrap_or(overlap212::UNIT);
     ensure!(overlap_212_units.next().is_none(), "epoch 212 comparisons overlap");
     let active_overlap_212 = before.contains(overlap_212_unit)
-        .then(|| overlap212::active(n, overlap_212_unit))
+        .then(|| match overlap_212_unit {
+            overlap212_91635541::UNIT => overlap212_91635541::active(n),
+            _ => overlap212::active(n, overlap_212_unit),
+        })
         .transpose()?;
     let mut overlap_229_units = [overlap229::UNIT, trace_overlap229::UNIT]
         .into_iter().filter(|unit| before.contains(*unit));
@@ -4211,8 +4215,13 @@ fn measure(
         ensure!(exclusive.is_disjoint(&online), "epoch {epoch} overlaps epoch 227 verification physical cores");
     }
     if active_overlap_212.is_some() {
-        let cores = units::parse_cpu_list(overlap212::EXCLUSIVE)?;
-        replay296::verify_cpu_group(overlap212::CPUS, &cores)?;
+        let (cpus, siblings) = if overlap_212_unit == overlap212_91635541::UNIT {
+            (overlap212_91635541::CPUS, overlap212_91635541::EXCLUSIVE)
+        } else {
+            (overlap212::CPUS, overlap212::EXCLUSIVE)
+        };
+        let cores = units::parse_cpu_list(siblings)?;
+        replay296::verify_cpu_group(cpus, &cores)?;
         ensure!(exclusive.is_disjoint(&cores), "epoch {epoch} overlaps epoch 212 comparison physical cores");
     }
     if active_overlap_231.is_some() {
