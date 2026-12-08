@@ -1,0 +1,15 @@
+[Unit]
+Description=Admit the retained epoch 231 worker build after the standing observation
+After=foundation-publication-cadence-v222.service
+ConditionPathExists=/home/ubuntu/.codex/diagnostics/horizon-foundation-seven-lane-v846/native-status/completion.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon231-99934488-retained-worker-preparation-v1/verified-drain.json
+
+[Service]
+Type=exec
+ExecStartPre=/bin/sh -ec 'echo "a1218f9450b78cc22c09c21a03131d3e1b98df5cea7dbffbef023684cff35563  /var/lib/jetstreamer/horizon231-99934488-retained-worker-preparation-v1/admit.py" | /usr/bin/sha256sum --check --status'
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon231-99934488-retained-worker-preparation-v1/admit.py --await
+MemoryMax=512M
+MemorySwapMax=0
+TasksMax=128
+RuntimeMaxSec=4500
+UMask=0077

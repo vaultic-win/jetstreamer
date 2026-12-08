@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch the accepted Foundation observation for the next epoch 231 compiler fit
+
+[Path]
+PathChanged=/home/ubuntu/.codex/diagnostics/horizon-foundation-seven-lane-v846/native-status/completion.json
+
+[Install]
+WantedBy=multi-user.target
