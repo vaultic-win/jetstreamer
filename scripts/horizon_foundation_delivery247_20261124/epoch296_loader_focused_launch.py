@@ -1479,6 +1479,23 @@ def current_fit(kit, roster, root, scope, *, held=False):
                 assert current["AllowedCPUs"] == "9" and current["MemoryMax"] == str(2560 << 20)
                 assert protected_cpus.isdisjoint(cpus("9"))
                 support[trace] = {"receipt": reference, "current": current, "disk_bytes": 64 << 20}
+            verify = "qa-foundation-227-98233224-private-verification-v1.service"
+            if verify in unaccounted - expected:
+                verification = V / "horizon227-checkpoint-98233224-retained-production-v1/verification-run-v1"
+                reference = ops.ref(verification / "launch.json")
+                started = ops.bound(reference)
+                assert started["admission"] == ops.ref(verification / "admission.json")
+                proof = ops.bound(started["admission"])
+                assert proof["schema"] == "foundation-epoch227-adjacent-private-verification-admission-v1"
+                assert proof["ram_bytes"] == 8 << 30 and proof["disk_bytes"] == 64 << 20
+                assert proof["publication_authorized"] is started["publication_authorized"] is False
+                recorded = started["owner"]
+                current = ops.props(verify, [*recorded, "MemoryCurrent"])
+                assert recorded == {key: current[key] for key in recorded}
+                assert current["ActiveState"] == "active" and current["MemorySwapMax"] == "0"
+                assert current["AllowedCPUs"] == "46-47" and current["MemoryMax"] == str(8 << 30)
+                assert protected_cpus.isdisjoint(cpus("46-47"))
+                support[verify] = {"receipt": reference, "current": current, "disk_bytes": proof["disk_bytes"]}
         if scope in (RETAINED_115100605, RETAINED_115107409, RETRY_RETAINED_115107409):
             unaccounted |= {name for name in running if name.startswith("qa-")}
             for name, relative, selector, core, memory in (
@@ -1919,7 +1936,7 @@ def launch_window_266(kit, roster_ref, scope):
         launcher_ref = ops.ref(Path(__file__))
         active_binding = acceptance["binding"]
         if scope is RETAINED_115114663 and launcher_ref != acceptance["launcher"]:
-            correction = ops.bound(ops.ref(RETAINED_115114663_RELEASE.parent / "229-launcher-correction.json"))
+            correction = ops.bound(ops.ref(RETAINED_115114663_RELEASE.parent / "229-launcher-correction-v2.json"))
             assert correction["schema"] == "foundation-epoch266-115114663-launcher-correction-v1"
             assert correction["publication_authorized"] is False
             assert correction["release"] == ops.ref(RETAINED_115114663_RELEASE)
@@ -2014,7 +2031,9 @@ def launch_window_266(kit, roster_ref, scope):
     tokens = state / "tokens"
     if hourly is not None:
         token_probe = acceptance["prestart_token_probe"]
-        assert token_probe["path"] == str(state / "evidence/prestart-token-probe.json")
+        probe_name = ("profile-token-preflight.json" if scope is RETAINED_115114663
+                      else "prestart-token-probe.json")
+        assert token_probe["path"] == str(state / "evidence" / probe_name)
         assert roster["focused_266_quote"]["predecessor_drain"] == predecessor_drain
         drained = ops.bound(predecessor_drain)
         assert drained["unit"] == predecessor.unit and drained["guard_drained"]
@@ -2269,6 +2288,19 @@ def launch_window_266(kit, roster_ref, scope):
             "/usr/bin/bash", ops.checked_image(acceptance["terminal_chain"]),
             collector, registered["sha256"],
         ], check=True, timeout=15)
+        if scope is RETAINED_115114663:
+            watcher_unit = f"epoch266-{window}-terminal-{watcher_version}.service"
+            watcher = ops.props(watcher_unit, [
+                "Id", "ActiveState", "InvocationID", "MainPID", "ControlGroup",
+                "AllowedCPUs", "MemoryMax", "MemorySwapMax",
+            ])
+            assert watcher["ActiveState"] == "active" and watcher["AllowedCPUs"] == "15"
+            assert watcher["MemoryMax"] == str(1 << 30) and watcher["MemorySwapMax"] == "0"
+            ops.funds.put(state / "terminal-watcher-live.json", {
+                "schema": "foundation-epoch266-115114663-terminal-watcher-v1",
+                "owner": watcher, "registration": registered, "collector": acceptance["collector"],
+                "publication_authorized": False,
+            })
     elif window:
         pid1 = capture_parent / "evidence"
         subprocess.run([
