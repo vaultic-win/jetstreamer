@@ -8,7 +8,7 @@ use crate::{
 };
 use jetstreamer_horizon::archive::{
     AccountsHashKind, ArchiveProvenance, ArchiveProvenanceV2, ArchiveProvenanceV3,
-    ArchiveProvenanceV4, ArchiveReader, ArchiveWriterConfig, BootstrapStateKind,
+    ArchiveProvenanceV4, ArchiveReader, ArchiveWriterConfig, BootstrapStateKind, Compression,
     RuntimeHandoffProvenance, RuntimeSegmentProvenance, RuntimeSegmentSource,
     RuntimeStateCheckpoint, StateCommitment, StateCommitmentKind, WriteVersionNormalization,
     encode_archive_provenance, merge_checkpoint_restart_segments,
@@ -456,6 +456,7 @@ pub(super) fn retry_config(admission: &Value) -> Result<ArchiveWriterConfig> {
         "unexpected retry compression",
     )?;
     Ok(ArchiveWriterConfig {
+        compression: Compression::Zstd,
         zstd_level: 3,
         ..ArchiveWriterConfig::default()
     })
