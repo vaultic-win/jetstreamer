@@ -3138,6 +3138,80 @@ fn check_disk230_bindings(
     Ok(())
 }
 
+const DISK_264_SUBSTATE_LAUNCH_SHA: &str =
+    "10b9ba3aaff805e4baee504a15260c5be8125b16f7c28b86bdd9ce57812b8bda";
+const DISK_264_SUBSTATE_INVOCATION: &str = "6260484f2b6a42d6bc6323f54654270c";
+const DISK_264_SUBSTATE_PROOF_SHA: &str =
+    "842651d7273caa7a81f1c1e83addc569de4f620e2c229cd04b02df382f7a62a4";
+
+pub(super) fn reconcile_disk264_launch_substate(
+    claim: &DiagnosticClaim,
+    launch: &mut Value,
+) -> Result<()> {
+    if claim.unit != DISK_114079612_264_UNIT
+        || claim.invocation_id != DISK_264_SUBSTATE_INVOCATION
+        || claim.launch_receipt.sha256 != DISK_264_SUBSTATE_LAUNCH_SHA
+    {
+        return Ok(());
+    }
+    ensure!(
+        launch_matches(claim, launch) == Some(true),
+        "epoch 264 substate scope differs"
+    );
+    let correction = BoundFile {
+        path: claim
+            .launch_receipt
+            .path
+            .with_file_name("cadence-registration-substate-v1.json"),
+        sha256: DISK_264_SUBSTATE_PROOF_SHA.to_owned(),
+    };
+    let metadata = fs::symlink_metadata(&correction.path)?;
+    ensure!(
+        correction.path.canonicalize()? == correction.path
+            && metadata.is_file()
+            && metadata.uid() == 0
+            && metadata.nlink() == 1
+            && metadata.mode() & 0o777 == 0o400,
+        "epoch 264 launch correction custody differs"
+    );
+    let proof = bound_json(&correction)?;
+    ensure!(
+        proof["registration"] == json!(claim.launch_receipt),
+        "epoch 264 correction binds another launch"
+    );
+    apply_disk264_launch_substate(launch, &proof)
+}
+
+fn apply_disk264_launch_substate(launch: &mut Value, proof: &Value) -> Result<()> {
+    let unit = &launch["unit"];
+    let invocation = &launch["invocation_id"];
+    let pid = launch["main_pid"]
+        .as_u64()
+        .context("epoch 264 launch PID missing")?;
+    let manager = &proof["manager"];
+    let units = launch["evidence"]["units"]
+        .as_array()
+        .context("epoch 264 launch units missing")?;
+    ensure!(
+        proof["schema"] == "foundation-epoch264-114079612-disk-launch-substate-v1"
+            && proof["publication_authorized"] == false
+            && proof["process_start_ticks"] == launch["process_start_ticks"]
+            && units.as_slice() == [json!({
+                "unit": unit, "invocation_id": invocation, "main_pid": pid,
+                "load_state": "loaded", "active_state": "active", "restarts": 0, "result": "success",
+            })]
+            && *manager == json!({
+                "Id": unit, "InvocationID": invocation, "MainPID": pid.to_string(),
+                "ActiveState": "active", "SubState": "running", "LoadState": "loaded",
+                "ControlGroup": format!("/system.slice/{DISK_114079612_264_UNIT}"),
+                "NRestarts": "0", "Result": "success",
+            }),
+        "epoch 264 launch substate proof differs"
+    );
+    launch["evidence"]["units"][0]["sub_state"] = manager["SubState"].clone();
+    Ok(())
+}
+
 fn check_disk264_bindings(
     claim: &DiagnosticClaim, launch: &Value, profile: &Value, admission: &Value, plan: &Value,
 ) -> Result<()> {
@@ -3380,6 +3454,44 @@ pub(super) fn check_live(claim: &DiagnosticClaim, current: &Value) -> Result<()>
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn disk264_launch_correction_changes_only_the_missing_substate() {
+        let original = json!({
+            "unit": DISK_114079612_264_UNIT, "invocation_id": DISK_264_SUBSTATE_INVOCATION,
+            "main_pid": 12, "process_start_ticks": 45,
+            "evidence": {"units": [{
+                "unit": DISK_114079612_264_UNIT, "invocation_id": DISK_264_SUBSTATE_INVOCATION,
+                "main_pid": 12, "active_state": "active", "load_state": "loaded",
+                "result": "success", "restarts": 0,
+            }]},
+        });
+        let proof = json!({
+            "schema": "foundation-epoch264-114079612-disk-launch-substate-v1",
+            "process_start_ticks": 45, "publication_authorized": false,
+            "manager": {
+                "Id": DISK_114079612_264_UNIT, "InvocationID": DISK_264_SUBSTATE_INVOCATION,
+                "MainPID": "12", "SubState": "running", "ActiveState": "active",
+                "LoadState": "loaded", "NRestarts": "0", "Result": "success",
+                "ControlGroup": format!("/system.slice/{DISK_114079612_264_UNIT}"),
+            },
+        });
+        let mut actual = original.clone();
+        apply_disk264_launch_substate(&mut actual, &proof).unwrap();
+        let mut expected = original.clone();
+        expected["evidence"]["units"][0]["sub_state"] = json!("running");
+        assert_eq!(actual, expected);
+        for (key, value) in [
+            ("InvocationID", json!("another invocation")),
+            ("MainPID", json!("42")),
+            ("SubState", json!("exited")),
+        ] {
+            let mut changed = proof.clone();
+            changed["manager"][key] = value;
+            assert!(apply_disk264_launch_substate(&mut original.clone(), &changed).is_err());
+        }
+        assert!(apply_disk264_launch_substate(&mut expected, &proof).is_err());
+    }
+
     use super::*;
     use serde_json::json;
 

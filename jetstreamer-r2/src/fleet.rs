@@ -755,7 +755,8 @@ fn validate_private_225_terminal(value: &Value) -> Result<()> {
 }
 
 fn checked_diagnostic_launch(claim: &DiagnosticClaim) -> Result<Value> {
-    let launch = bound_json(&claim.launch_receipt)?;
+    let mut launch = bound_json(&claim.launch_receipt)?;
+    focused_foundation::reconcile_disk264_launch_substate(claim, &mut launch)?;
     validate_diagnostic_launch(&launch, claim)?;
     if focused_foundation::contains(&claim.unit) {
         focused_foundation::check_bindings(claim, &launch)?;

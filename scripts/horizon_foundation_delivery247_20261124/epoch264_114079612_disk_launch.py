@@ -364,8 +364,11 @@ def start(ops, release, profile, quote_ref, quote, fit):
         })
         sample = wait(lambda: exact_worker(ops, guard, profile, pid, invocation), FIRST_WORKER_TIMEOUT,
                       "invocation-bound guard did not observe the historical worker")
-        runner = props(UNIT, "ActiveState,InvocationID,MainPID,NRestarts,LoadState,Result")
-        assert runner["ActiveState"] == "active" and runner["InvocationID"] == invocation and runner["MainPID"] == str(pid)
+        runner = props(UNIT, "ActiveState,SubState,InvocationID,MainPID,NRestarts,LoadState,Result")
+        assert runner == {
+            "ActiveState": "active", "SubState": "running", "InvocationID": invocation,
+            "MainPID": str(pid), "NRestarts": "0", "LoadState": "loaded", "Result": "success",
+        }
         registration = publish(STATE / "cadence-registration.json", {
             "schema": "jetstreamer-historical-performance-launch-receipt-v1",
             "kind": "epoch264-private-114079612-disk-window", "epoch": 264, "unit": UNIT,
@@ -378,7 +381,7 @@ def start(ops, release, profile, quote_ref, quote, fit):
             "launch_token": token, "guard_plan": guard, "active_guard": sample, "guard_release_fit": accepted,
             "evidence": {"units": [{"unit": UNIT, "invocation_id": invocation, "main_pid": pid,
                                      "load_state": runner["LoadState"], "active_state": runner["ActiveState"],
-                                     "restarts": int(runner["NRestarts"]), "result": runner["Result"]}]},
+                                     "sub_state": runner["SubState"], "restarts": int(runner["NRestarts"]), "result": runner["Result"]}]},
             "remote_mutations": False, "r2_mutations": False,
         })
         run("systemd-run", "--quiet", f"--unit={TERMINAL}", "--property=Type=exec",
