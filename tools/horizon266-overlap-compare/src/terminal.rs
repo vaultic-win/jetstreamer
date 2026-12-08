@@ -1535,6 +1535,9 @@ fn window266_scope(command: &str) -> Result<&'static window266::Window> {
         "capture-window115107409-retained-retry-exit"
         | "collect-window115107409-retained-retry-terminal"
         | "finish-window115107409-retained-retry-terminal" => Ok(&window266::RETRY_RETAINED_115107409),
+        "capture-window115114663-retained-exit"
+        | "collect-window115114663-retained-terminal"
+        | "finish-window115114663-retained-terminal" => Ok(&window266::RETAINED_115114663),
         _ => bail!("unsupported epoch 266 terminal command"),
     }
 }
