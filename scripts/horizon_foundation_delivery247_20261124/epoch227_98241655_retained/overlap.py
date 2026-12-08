@@ -56,8 +56,12 @@ def qualified_binary():
     assert build["invocation_id"] == drain["invocation_id"] and drain["pid1_success_cursor"]
     git = common["git"]
     tip = git("rev-parse", "origin/account-updates").decode().strip()
+    # This private comparison consumes the reviewed, invocation-bound build.
+    # Other comparator routes can change while this checkpoint is still open.
+    revision = build["revision"]
+    git("merge-base", "--is-ancestor", revision, tip)
     for path, sha in build["compiled_sources"].items():
-        assert hashlib.sha256(git("show", f"{tip}:{path}")).hexdigest() == sha, path
+        assert hashlib.sha256(git("show", f"{revision}:{path}")).hexdigest() == sha, path
     assert hashlib.sha256(git("show", f"{tip}:{SOURCE}")).hexdigest() == ref(ACTOR)["sha256"]
     return binary
 
