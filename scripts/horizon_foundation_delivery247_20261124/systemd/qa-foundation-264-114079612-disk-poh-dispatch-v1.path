@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch the exact epoch 264 ext4 terminal receipt
+
+[Path]
+PathChanged=/var/lib/jetstreamer/horizon264-114079612-retained-disk-v1/terminal.json
+Unit=qa-foundation-264-114079612-disk-poh-dispatch-v1.service
+
+[Install]
+WantedBy=multi-user.target
