@@ -671,6 +671,50 @@ const OVERLAP_115107409: WindowSpec = WindowSpec {
 };
 const OVERLAP_115107409_BLOCKHASH: &str = "5WkDNSC6fveh5BTfoB4RQb6savEffJQ4pabBeweg2UHv";
 
+const OVERLAP_115114663: WindowSpec = WindowSpec {
+    bounds: QualificationPlan {
+        end_inclusive: 115_114_663,
+        ..OVERLAP_115107409.bounds
+    },
+    source_digest: match option_env!("JETSTREAMER_EPOCH266_115114663_SOURCE_SHA256") {
+        Some(sha) => sha,
+        None => "",
+    },
+    terminal_accounts: "FMwq43eoQ74Ypx6fnMvjiR5cafxeiQWU2pzZgtEsNMPd",
+    ..OVERLAP_115107409
+};
+const OVERLAP_115114663_BLOCKHASH: &str = "7Wdon3qSjz7Ln6WHTY6s1hpLYqShdAGeYtiHoTMrhTkm";
+const RETAINED_115063169_CHECKPOINTS: [(u64, &str); 7] = [
+    (
+        ADJACENT_115069270.bounds.end_inclusive,
+        ADJACENT_115069270.terminal_accounts,
+    ),
+    (
+        OVERLAP_115075012.bounds.end_inclusive,
+        OVERLAP_115075012.terminal_accounts,
+    ),
+    (
+        OVERLAP_115080914.bounds.end_inclusive,
+        OVERLAP_115080914.terminal_accounts,
+    ),
+    (
+        OVERLAP_115087500.bounds.end_inclusive,
+        OVERLAP_115087500.terminal_accounts,
+    ),
+    (
+        OVERLAP_115093827.bounds.end_inclusive,
+        OVERLAP_115093827.terminal_accounts,
+    ),
+    (
+        OVERLAP_115100605.bounds.end_inclusive,
+        OVERLAP_115100605.terminal_accounts,
+    ),
+    (
+        OVERLAP_115107409.bounds.end_inclusive,
+        OVERLAP_115107409.terminal_accounts,
+    ),
+];
+
 impl WindowSpec {
     fn uses_115063169_custody(&self) -> bool {
         self.source_digest == ADJACENT_115069270.source_digest
@@ -680,6 +724,7 @@ impl WindowSpec {
             || self.source_digest == OVERLAP_115093827.source_digest
             || self.source_digest == OVERLAP_115100605.source_digest
             || self.source_digest == OVERLAP_115107409.source_digest
+            || self.source_digest == OVERLAP_115114663.source_digest
     }
 
     fn custody_source_digest(&self) -> &'static str {
@@ -747,15 +792,16 @@ impl WindowSpec {
         );
         match self.source_digest {
             digest if digest == BRIDGE_115002263.source_digest => &[FIRST],
+            digest if digest == OVERLAP_115114663.source_digest
+                && self.bounds.end_inclusive == OVERLAP_115114663.bounds.end_inclusive =>
+            {
+                &RETAINED_115063169_CHECKPOINTS
+            }
             digest if digest == OVERLAP_115107409.source_digest
-                && self.bounds.end_inclusive == OVERLAP_115107409.bounds.end_inclusive => &[
-                (ADJACENT_115069270.bounds.end_inclusive, ADJACENT_115069270.terminal_accounts),
-                (OVERLAP_115075012.bounds.end_inclusive, OVERLAP_115075012.terminal_accounts),
-                (OVERLAP_115080914.bounds.end_inclusive, OVERLAP_115080914.terminal_accounts),
-                (OVERLAP_115087500.bounds.end_inclusive, OVERLAP_115087500.terminal_accounts),
-                (OVERLAP_115093827.bounds.end_inclusive, OVERLAP_115093827.terminal_accounts),
-                (OVERLAP_115100605.bounds.end_inclusive, OVERLAP_115100605.terminal_accounts),
-            ],
+                && self.bounds.end_inclusive == OVERLAP_115107409.bounds.end_inclusive =>
+            {
+                &RETAINED_115063169_CHECKPOINTS[..6]
+            }
             digest if digest == OVERLAP_115100605.source_digest => &[
                 (ADJACENT_115069270.bounds.end_inclusive, ADJACENT_115069270.terminal_accounts),
                 (OVERLAP_115075012.bounds.end_inclusive, OVERLAP_115075012.terminal_accounts),
@@ -814,6 +860,8 @@ impl WindowSpec {
 
     fn verify_finalized_blockhash(&self, actual: &str) -> Result<(), String> {
         let expected = match self.source_digest {
+            digest if digest == OVERLAP_115114663.source_digest
+                && self.bounds.end_inclusive == OVERLAP_115114663.bounds.end_inclusive => OVERLAP_115114663_BLOCKHASH,
             digest if digest == EXTENSION_115008107.source_digest => EXTENSION_115008107_BLOCKHASH,
             digest if digest == EXTENSION_115013869.source_digest => EXTENSION_115013869_BLOCKHASH,
             digest if digest == EXTENSION_115021104.source_digest => EXTENSION_115021104_BLOCKHASH,
@@ -839,6 +887,59 @@ impl WindowSpec {
             "epoch 266 terminal blockhash differs from the independently finalized blockhash",
         )
     }
+}
+
+fn validate_115114663_retained_source(source: &Value) -> Result<(), String> {
+    let endpoint = &source["terminal_snapshot_identity"];
+    require(
+        source["schema"] == "foundation-epoch266-115114663-retained-overlap-source-v1"
+            && source["positions"] == 51_494
+            && source["expected_poh_blocks"] == 45_400
+            && source["overlap_positions"] == 44_240
+            && source["fresh_gcs_metadata_authenticated"] == true
+            && source["additional_bootstrap_payload_bytes"] == 0
+            && source["publication_authorized"] == false
+            && source["placement_admitted"] == false
+            && source["finalized_terminal_blockhash"] == OVERLAP_115114663_BLOCKHASH
+            && source["terminal_accounts_hash"] == OVERLAP_115114663.terminal_accounts
+            && endpoint["bucket"] == "mainnet-beta-ledger-us-ny5"
+            && endpoint["generation"] == "1641767228317273"
+            && endpoint["name"] == "114910768/hourly/snapshot-115114663-FMwq43eoQ74Ypx6fnMvjiR5cafxeiQWU2pzZgtEsNMPd.tar.zst"
+            && endpoint["size"] == "16380915122"
+            && endpoint["crc32c"] == "zFnK0w=="
+            && endpoint["md5Hash"] == "WRfT8E5ErF/LO4nebY1B/g=="
+            && endpoint["etag"] == "CNm8ysPbpfUCEAE="
+            && source["terminal_gcs_metadata"]["sha256"]
+                == "f67400dbbc151dc4342007c913ec00e73cc06b0ad7e08652b604b8aae15c7b44"
+            && source["previous_native_terminal"]["sha256"]
+                == "e89bc214bab1e9281a2c5b241f6e4b9cc962114a28274fa5263a86fd0fda2a43"
+            && source["previous_verification"]["sha256"]
+                == "8d8be7eea4d90d4df140af851acbc89ec640ce0bfa419120391dd90274dc2c4c"
+            && source["strict_overlap_completion"]["sha256"]
+                == "03731fe35a4e22cce4f1f5c5d02b6fa9f18da5bb56b96c51c4649e7063093a12",
+        "epoch 266 retained successor differs from the authenticated source and verified seam",
+    )?;
+    let banks: Vec<SegmentCheckpointSummary> =
+        serde_json::from_value(source["full_intermediate_checkpoints"].clone())
+            .map_err(|error| error.to_string())?;
+    require(
+        banks.len() == RETAINED_115063169_CHECKPOINTS.len()
+            && banks.iter().zip(RETAINED_115063169_CHECKPOINTS).all(|(bank, (slot, accounts))| {
+                bank.slot == slot && bank.slot_complete && bank.accounts_hash == accounts
+            }),
+        "epoch 266 successor is missing a complete retained Bank",
+    )?;
+    let seam = &banks[6];
+    require(
+        seam.last_blockhash == OVERLAP_115107409_BLOCKHASH
+            && seam.bank_hash == "AyoirxVx8tRsgLBesBbP7E6NnDfrPgPKYeDGbAVorK4i"
+            && seam.next_write_version == 188_031_972_056
+            && seam.capitalization == 512_822_714_296_859_483
+            && seam.transaction_count == 49_998_272_342
+            && seam.tick_height == 7_366_874_240
+            && seam.write_count == 1_568,
+        "epoch 266 retained 115,107,409 Bank differs from the verified seam",
+    )
 }
 
 const RETAINED_ANCESTORS: [(&RetainedSegment, &str, &str); 11] = [
@@ -931,6 +1032,7 @@ fn window_for(source_digest: &str) -> Result<&'static WindowSpec, String> {
         &OVERLAP_115093827,
         &OVERLAP_115100605,
         &OVERLAP_115107409,
+        &OVERLAP_115114663,
     ]
     .into_iter()
     .find(|spec| !spec.source_digest.is_empty() && spec.source_digest == source_digest)
@@ -1441,6 +1543,9 @@ pub(crate) async fn run(
             && scope["original_epoch_root_still_required"] == true,
         "epoch 266 source window or root obligation differs",
     )?;
+    if end == OVERLAP_115114663.bounds.end_inclusive {
+        validate_115114663_retained_source(&scope)?;
+    }
     let snapshot_digest = validate_snapshot(&plan, spec)?;
     validate_indexes(&destination, &shutdown)?;
     let terminal = read_prefix(&plan, spec, &shutdown)?;
@@ -1974,6 +2079,25 @@ mod tests {
         if !spec.source_digest.is_empty() {
             assert!(sha(spec.source_digest).is_ok());
             assert_eq!(window_for(spec.source_digest).unwrap().bounds.end_inclusive, 115_107_409);
+        }
+    }
+
+    #[test]
+    fn retained_266_115114663_reuses_the_original_bootstrap_and_pins_seven_banks() {
+        let spec = &OVERLAP_115114663;
+        assert!(spec.uses_115063169_custody());
+        assert_eq!(spec.bounds.bootstrap_slot, 115_063_169);
+        assert_eq!(spec.bounds.output_slot_start, 115_063_170);
+        assert_eq!(spec.bounds.end_inclusive, 115_114_663);
+        assert_eq!(spec.custody.as_ref().unwrap().generation, "1641767226621553");
+        assert_eq!(spec.intermediate_accounts(), &RETAINED_115063169_CHECKPOINTS);
+        assert!(spec.verify_finalized_blockhash(OVERLAP_115114663_BLOCKHASH).is_ok());
+        assert!(spec.verify_finalized_blockhash(OVERLAP_115107409_BLOCKHASH).is_err());
+        if let Some(path) = std::env::var_os("JETSTREAMER_EPOCH266_115114663_SOURCE_FIXTURE") {
+            let mut source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            assert!(validate_115114663_retained_source(&source).is_ok());
+            source["strict_overlap_completion"] = Value::Null;
+            assert!(validate_115114663_retained_source(&source).is_err());
         }
     }
 
