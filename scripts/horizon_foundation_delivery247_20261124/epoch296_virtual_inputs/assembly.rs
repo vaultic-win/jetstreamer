@@ -451,7 +451,7 @@ fn available(file: &File) -> io::Result<u64> {
 }
 
 pub(super) fn retry_config(admission: &Value) -> Result<ArchiveWriterConfig> {
-    ensure!(
+    ensure(
         admission["compression"] == json!({"algorithm": "zstd", "level": 3}),
         "unexpected retry compression",
     )?;
