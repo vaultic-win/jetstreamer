@@ -1,0 +1,23 @@
+[Unit]
+Description=Release the epoch 296 prefix mount after verified assembly drain
+ConditionPathExists=/var/lib/jetstreamer/horizon296-v4-private-assembly-v2/completion.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon296-post-assembly-prefix-release-v1/release.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon296-post-assembly-prefix-release-v1/release.py release
+TimeoutStartSec=110s
+RestartForceExitStatus=75
+RestartSec=90s
+AllowedCPUs=63
+CPUAffinity=63
+MemoryMax=256M
+MemorySwapMax=0
+TasksMax=32
+LimitFSIZE=4M
+UMask=0077
+PrivateNetwork=yes
+ProtectHome=read-only
+ProtectSystem=strict
+ReadWritePaths=/var/lib/jetstreamer/horizon296-post-assembly-prefix-release-v1
+NoNewPrivileges=yes
