@@ -238,7 +238,12 @@ fn check_fit(
     )?;
     for (unit, owner) in owners.as_object().into_iter().flatten() {
         let cpus = field(&owner["systemd"], "AllowedCPUs")?;
-        for item in cpus.split(',') {
+        let groups = cpus.split_ascii_whitespace();
+        ensure!(
+            groups.clone().next().is_some(),
+            "native selector owner has no CPU scope"
+        )?;
+        for item in groups.flat_map(|group| group.split(',')) {
             let (first, last) = item.split_once('-').unwrap_or((item, item));
             let (first, last) = (first.parse::<u32>()?, last.parse::<u32>()?);
             ensure(
@@ -472,6 +477,14 @@ mod tests {
             )
             .is_err()
         );
+        roster["owners"]["trace.service"] = json!({"systemd":{"AllowedCPUs":"0-5 24-25"}});
+        assert!(check_fit(&admission, &roster, &holder, &owner, 125).is_ok());
+        roster["owners"]["trace.service"]["systemd"]["AllowedCPUs"] = json!("0-5 94-95");
+        assert!(check_fit(&admission, &roster, &holder, &owner, 125).is_err());
+        roster["owners"]
+            .as_object_mut()
+            .unwrap()
+            .remove("trace.service");
         roster["owners"]["other.service"] = json!({"systemd":{"AllowedCPUs":"94-95"}});
         assert!(check_fit(&admission, &roster, &holder, &owner, 125).is_err());
         roster["owners"]
