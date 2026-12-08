@@ -37,6 +37,18 @@ const BANK_98971814: RetainedReplay = RetainedReplay {
     signed_vote: Some("verified exact signed transaction 225 at slot 98971815"),
 };
 
+const TRACE: RetainedReplay = RetainedReplay {
+    state: "/var/lib/jetstreamer/horizon229-98977566-trace-runtime-v1",
+    unit: "horizon-qualify-229-hourly-98978468-bank98977566-trace-v1.service",
+    invocation: "f39d7f526fbd4eac9e1645fa4a9df383",
+    launch_sha: "5ea62080061c590356387113fbfff8c68a4aac5c4474d7bdddc66f67186f543b",
+    archive: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-98978468-bank98977566-trace-v1/output/epoch-229-98939267-98978468.jet",
+    result_schema: "foundation-epoch229-98977566-trace-private-retained-overlap-v1",
+    signed_vote: None,
+};
+const TRACE_VERIFICATION: &str = "/var/lib/jetstreamer/horizon229-98977566-trace-verification-v1";
+const TRACE_VERIFIER: &str = "qa-foundation-229-98977566-private-verification-v1.service";
+
 const ACCOUNTS: &str = "45jwrZwMPRPuTS3KLE9wLn8tj5Cf3mTskzu5qAoxALGU";
 const BLOCKHASH: &str = "Adgo4RsPymVJnqGyRhZZXTrgE2gqt3AkpVjo66XizrGZ";
 const OVERLAP: Prefix = Prefix {
@@ -48,7 +60,12 @@ const OVERLAP: Prefix = Prefix {
     archive_cap: 136 << 30,
 };
 
-fn sealed_journal(replay: &RetainedReplay, reference: &Value, name: &str, limit: u64) -> Result<String> {
+fn sealed_journal(
+    replay: &RetainedReplay,
+    reference: &Value,
+    name: &str,
+    limit: u64,
+) -> Result<String> {
     let path = format!("{}/{name}", replay.state);
     ensure!(reference["path"] == path, "foreign epoch 229 journal");
     let sha = reference["sha256"].as_str().context("journal digest")?;
@@ -113,7 +130,78 @@ pub(crate) fn compare_98971814(terminal_sha: &str) -> Result<Value> {
     compare_retained(&BANK_98971814, terminal_sha)
 }
 
-fn compare_retained(replay: &RetainedReplay, terminal_sha: &str) -> Result<Value> {
+fn trace_receipt(state: &str, receipt: &Value, name: &str) -> Result<Value> {
+    let path = format!("{state}/{name}");
+    ensure!(receipt["path"] == path, "foreign epoch 229 {name}");
+    bound_json(&path, receipt["sha256"].as_str().context("receipt digest")?)
+}
+
+pub(crate) fn compare_98977566_trace(terminal_sha: &str, drain_sha: &str) -> Result<Value> {
+    let replay = &TRACE;
+    let terminal = closed_terminal(replay, terminal_sha)?;
+    let terminal_ref =
+        json!({"path":format!("{}/terminal.json", replay.state),"sha256":terminal_sha});
+    let drain_path = format!("{TRACE_VERIFICATION}/verified-drain.json");
+    let drain = bound_json(&drain_path, drain_sha)?;
+    let completion = trace_receipt(TRACE_VERIFICATION, &drain["completion"], "completion.json")?;
+    let launch = trace_receipt(TRACE_VERIFICATION, &drain["launch"], "launch.json")?;
+    let admission = trace_receipt(TRACE_VERIFICATION, &launch["admission"], "admission.json")?;
+    check_trace_verification(
+        &terminal_ref,
+        &terminal,
+        &drain,
+        &completion,
+        &launch,
+        &admission,
+    )?;
+    let trace = &terminal["vote_boundary_trace"];
+    sealed_journal(replay, trace, "vote-boundary-trace.log", 4 << 20)?;
+    let mut result = compare_archives(replay, terminal_sha, &terminal)?;
+    result["successor_verification"] = drain["completion"].clone();
+    result["successor_verifier_drain"] = json!({"path":drain_path,"sha256":drain_sha});
+    result["vote_boundary_trace"] = trace.clone();
+    Ok(result)
+}
+
+fn check_trace_verification(
+    terminal_ref: &Value,
+    terminal: &Value,
+    drain: &Value,
+    completion: &Value,
+    launch: &Value,
+    admission: &Value,
+) -> Result<()> {
+    let closure = &admission["closure"];
+    let archive = &completion["archive"];
+    let output = &terminal["private_output"];
+    ensure!(
+        drain["producer_terminal"] == *terminal_ref
+            && drain["full_poh_verified"] == true
+            && drain["pid1_success"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty())
+            && drain["publication_authorized"] == false
+            && completion["launch"] == drain["launch"]
+            && completion["positions"] == LAST - FIRST + 1
+            && completion["full_poh_verified"] == true
+            && completion["publication_authorized"] == false
+            && launch["owner"]["Id"] == TRACE_VERIFIER
+            && launch["owner"]["InvocationID"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty())
+            && launch["publication_authorized"] == false
+            && admission["publication_authorized"] == false
+            && closure["terminal"] == *terminal_ref
+            && closure["archive"] == *archive
+            && archive["path"] == output["path"]
+            && archive["sha256"] == output["sha256"]
+            && archive["identity"]["bytes"] == terminal["output_bytes"],
+        "epoch 229 trace lacks a matching drained full PoH receipt"
+    );
+    Ok(())
+}
+
+fn closed_terminal(replay: &RetainedReplay, terminal_sha: &str) -> Result<Value> {
     let terminal_path = format!("{}/terminal.json", replay.state);
     let launch_path = format!("{}/cadence-registration.json", replay.state);
     let terminal = bound_json(&terminal_path, terminal_sha)?;
@@ -125,6 +213,17 @@ fn compare_retained(replay: &RetainedReplay, terminal_sha: &str) -> Result<Value
         replay.unit,
         replay.invocation,
     )?;
+    check_checkpoint(&sealed_journal(
+        replay,
+        &terminal["terminal_journal_tail"],
+        "worker.journal",
+        2 << 20,
+    )?)?;
+    Ok(terminal)
+}
+
+fn compare_retained(replay: &RetainedReplay, terminal_sha: &str) -> Result<Value> {
+    let terminal = closed_terminal(replay, terminal_sha)?;
     let boundary = sealed_journal(
         replay,
         &terminal["protected_repair_boundary"],
@@ -139,16 +238,22 @@ fn compare_retained(replay: &RetainedReplay, terminal_sha: &str) -> Result<Value
                 .lines()
                 .any(|line| line.contains("historical checkpoint slot=98970796 ")
                     && line.contains(OVERLAP.blockhash))
-            && replay.signed_vote.is_none_or(|vote| boundary.lines().any(|line| line.ends_with(vote))),
+            && replay
+                .signed_vote
+                .is_none_or(|vote| boundary.lines().any(|line| line.ends_with(vote))),
         "epoch 229 retained replay lacks the repaired vote and prior checkpoint"
     );
-    check_checkpoint(&sealed_journal(
-        replay,
-        &terminal["terminal_journal_tail"],
-        "worker.journal",
-        2 << 20,
-    )?)?;
+    let mut result = compare_archives(replay, terminal_sha, &terminal)?;
+    result["protected_repair_boundary"] = terminal["protected_repair_boundary"].clone();
+    Ok(result)
+}
 
+fn compare_archives(
+    replay: &RetainedReplay,
+    terminal_sha: &str,
+    terminal: &Value,
+) -> Result<Value> {
+    let terminal_path = format!("{}/terminal.json", replay.state);
     let prior = bound_json(PREDECESSOR_PROOF, PREDECESSOR_SHA)?;
     let ready = &prior["ready"];
     let positions = PREDECESSOR_LAST - FIRST + 1;
@@ -181,7 +286,6 @@ fn compare_retained(replay: &RetainedReplay, terminal_sha: &str) -> Result<Value
         "predecessor_archive":ready["archive"],
         "successor_terminal":{"path":terminal_path,"sha256":terminal_sha},
         "successor_archive":terminal["private_output"],"successor_invocation":replay.invocation,
-        "protected_repair_boundary":terminal["protected_repair_boundary"],
         "original_epoch_root_still_required":true,"publication_authorized":false,
     }))
 }
@@ -189,6 +293,55 @@ fn compare_retained(replay: &RetainedReplay, terminal_sha: &str) -> Result<Value
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trace_verification_binds_the_successor_bytes_and_terminal() {
+        let terminal_ref = json!({"path":"terminal.json","sha256":"terminal"});
+        let artifact = json!({"path":TRACE.archive,"sha256":"archive"});
+        let terminal = json!({"private_output":artifact,"output_bytes":42});
+        let archive = json!({"path":TRACE.archive,"sha256":"archive","identity":{"bytes":42}});
+        let launch_ref = json!({"path":"launch.json","sha256":"launch"});
+        let launch = json!({
+            "owner":{"Id":TRACE_VERIFIER,"InvocationID":"invocation"},
+            "publication_authorized":false,
+        });
+        let drain = json!({
+            "producer_terminal":terminal_ref,"launch":launch_ref,"pid1_success":"cursor",
+            "full_poh_verified":true,"publication_authorized":false,
+        });
+        let admission = json!({
+            "closure":{"terminal":terminal_ref,"archive":archive},"publication_authorized":false,
+        });
+        let completion = json!({
+            "launch":launch_ref,"positions":LAST - FIRST + 1,"archive":archive,
+            "full_poh_verified":true,"publication_authorized":false,
+        });
+        let check = |terminal: &Value, completion: &Value, drain: &Value| {
+            check_trace_verification(
+                &terminal_ref,
+                terminal,
+                drain,
+                completion,
+                &launch,
+                &admission,
+            )
+        };
+        assert!(check(&terminal, &completion, &drain).is_ok());
+
+        let mut foreign = drain.clone();
+        foreign["producer_terminal"]["sha256"] = json!("foreign");
+        assert!(check(&terminal, &completion, &foreign).is_err());
+        foreign = drain.clone();
+        foreign["pid1_success"] = Value::Null;
+        assert!(check(&terminal, &completion, &foreign).is_err());
+
+        let mut incomplete = completion.clone();
+        incomplete["positions"] = json!(LAST - FIRST);
+        assert!(check(&terminal, &incomplete, &drain).is_err());
+        let mut changed = terminal.clone();
+        changed["private_output"]["sha256"] = json!("different archive");
+        assert!(check(&changed, &completion, &drain).is_err());
+    }
 
     #[test]
     fn terminal_checkpoint_requires_a_single_complete_matching_record() {
