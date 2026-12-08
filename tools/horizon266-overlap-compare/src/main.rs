@@ -705,6 +705,9 @@ fn main() -> Result<()> {
         [command, digest] if command == "monitor-hourly230-99625903-retained-terminal" => {
             terminal::monitor_hourly230_99625903_retained_terminal(digest)?
         }
+        [command, digest] if command == "compare-hourly230-99633916-retained-overlap" => {
+            terminal::compare_hourly230_99633916_retained_overlap(digest)?
+        }
         [command, digest] if command == "monitor-hourly230-99633916-disk-terminal" => {
             terminal::monitor_hourly230_99633916_disk_terminal(digest)?
         }

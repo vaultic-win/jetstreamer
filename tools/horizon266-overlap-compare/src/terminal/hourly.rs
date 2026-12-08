@@ -1,5 +1,8 @@
 //! Close Foundation's first-hourly private replays and its exact guard.
 use super::*;
+#[path = "hourly230_99633916.rs"]
+mod epoch230_99633916;
+pub(super) use epoch230_99633916::compare_epoch230_99633916_overlap;
 use std::io::BufRead;
 use std::{
     thread,
@@ -1927,13 +1930,27 @@ fn capture_hourly_overlap_with_history(
     history: Option<crate::boundary::AccountHistoryScope>,
 ) -> Result<(Overlap, HistoricalSegmentManifest, Reference, Value)> {
     let state = Path::new(scope.state);
-    let terminal_ref = Reference::new(state.join("terminal.json"), terminal_sha);
+    capture_hourly_verified_overlap(
+        scope,
+        predecessor,
+        anchor,
+        Reference::new(state.join("terminal.json"), terminal_sha),
+        &Reference::new(state.join("verification-run-v1/completion.json"), verification_sha),
+        history,
+    )
+}
+
+fn capture_hourly_verified_overlap(
+    scope: &Hourly,
+    predecessor: &Hourly,
+    anchor: &str,
+    terminal_ref: Reference,
+    verification_ref: &Reference,
+    history: Option<crate::boundary::AccountHistoryScope>,
+) -> Result<(Overlap, HistoricalSegmentManifest, Reference, Value)> {
     let terminal = terminal_ref.read()?;
     let private = &terminal["private_output"];
-    let verification = Reference::new(
-        state.join("verification-run-v1/completion.json"), verification_sha,
-    )
-    .read()?;
+    let verification = verification_ref.read()?;
     ensure!(
         terminal["schema"] == scope.terminal_schema
             && terminal["epoch"] == scope.epoch
