@@ -29,7 +29,7 @@ impl Scope {
     }
 
     pub(super) fn is_stderr_trace(&self) -> bool {
-        self.unit == TRACE98977566.unit || self.unit == TOKEN98977565.unit
+        [TRACE98977566.unit, TOKEN98977565.unit, TOKEN98978313.unit].contains(&self.unit)
     }
 
     pub(super) fn cpu_group(&self) -> (&'static str, &'static str) {
@@ -549,15 +549,34 @@ pub(super) const TOKEN98977565: Scope = Scope {
     ..TRACE98977566
 };
 
+pub(super) const TOKEN98978313_FLAG: &str = "--demotion229-window-98978468-bank98978313-token-trial-quote";
+pub(super) const TOKEN98978313: Scope = Scope {
+    schema: "foundation-epoch229-hourly-demotion-roster-v27",
+    unit: "horizon-qualify-229-hourly-98978468-bank98978313-token-trial-v1.service",
+    state: "/var/lib/jetstreamer/horizon229-98978313-token-trial-runtime-v1",
+    guard: "horizon-229-hourly-98978468-bank98978313-token-trial-protective-v1",
+    guard_service: "horizon-229-hourly-98978468-bank98978313-token-trial-protective-v1.service",
+    run_root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-98978468-bank98978313-v1",
+    source: (
+        "/var/lib/jetstreamer/horizon229-98978313-token-trial-fleet-v1/scope.json",
+        match option_env!("JETSTREAMER_EPOCH229_TOKEN98978313_SCOPE_SHA256") {
+            Some(sha) => sha,
+            None => "",
+        },
+    ),
+    controller: Some("qa-229-hourly-98978313-token-trial-controller-v1.service"),
+    ..TOKEN98977565
+};
+
 pub(super) const SUPERVISED_DISK_ROUTES: &[Scope] = &[
     SCRATCH96, HOME_SCRATCH, BANK98949359, RETAINED98962939, BANK98956025, BANK98957070,
-    RETAINED98970796, BANK98965860, BANK98966282, RETAINED98978468, REPAIR98971814, REPAIR98972164, REPAIR98975264, TRACE98977566, TOKEN98977565,
+    RETAINED98970796, BANK98965860, BANK98966282, RETAINED98978468, REPAIR98971814, REPAIR98972164, REPAIR98975264, TRACE98977566, TOKEN98977565, TOKEN98978313,
 ];
 
 pub(super) fn is_disk_backed(route: &Scope) -> bool {
     [HOME_SCRATCH.unit, BANK98949359.unit, RETAINED98962939.unit, BANK98956025.unit, BANK98957070.unit,
         RETAINED98970796.unit, BANK98965860.unit, BANK98966282.unit, RETAINED98978468.unit,
-        REPAIR98971814.unit, REPAIR98972164.unit, REPAIR98975264.unit, TRACE98977566.unit, TOKEN98977565.unit]
+        REPAIR98971814.unit, REPAIR98972164.unit, REPAIR98975264.unit, TRACE98977566.unit, TOKEN98977565.unit, TOKEN98978313.unit]
         .contains(&route.unit)
 }
 
@@ -586,6 +605,7 @@ pub(super) const SCOPES: &[Scope] = &[
     REPAIR98975264,
     TRACE98977566,
     TOKEN98977565,
+    TOKEN98978313,
 ];
 
 pub(super) fn by_unit(unit: &str) -> Option<&'static Scope> {
@@ -1255,8 +1275,17 @@ fn stderr_trace_inputs(route: &Scope, source: Bound) -> Result<Value> {
     let previous = binding(&scope["previous_failed_invocation"])?;
     let failure = previous.sealed()?;
     let resources = &scope["resources"];
-    let token_trial = route.unit == TOKEN98977565.unit;
-    let (source_schema, fixture_schema, previous_path, previous_sha, previous_invocation) = if token_trial {
+    let repaired_trial = route.unit == TOKEN98978313.unit;
+    let token_trial = repaired_trial || route.unit == TOKEN98977565.unit;
+    let (source_schema, fixture_schema, previous_path, previous_sha, previous_invocation) = if repaired_trial {
+        (
+            "foundation-epoch229-98978313-token-trial-runtime-v1",
+            "foundation-epoch229-98978313-token-trial-startup-fixture-v1",
+            Path::new(TOKEN98977565.state).join("terminal.json"),
+            "d6ffdbac2310314d32a1652a246854a2179ac76c92a427f96441b8cf385479e0",
+            "3c3616a5ee614e13bb973ee3a7618034",
+        )
+    } else if token_trial {
         (
             "foundation-epoch229-98977565-token-trial-runtime-v1",
             "foundation-epoch229-98977565-token-trial-startup-fixture-v1",
@@ -1274,7 +1303,7 @@ fn stderr_trace_inputs(route: &Scope, source: Bound) -> Result<Value> {
         )
     };
     if token_trial {
-        validate_token_trial_drains(&scope, &parent_drain, &worker_drain, &node, &worker)?;
+        validate_token_trial_drains(&scope, &parent_drain, &worker_drain, &node, &worker, repaired_trial)?;
     }
     ensure!(
         scope["schema"] == source_schema
@@ -1340,16 +1369,27 @@ fn validate_token_trial_drains(
     historical: &Value,
     node: &Bound,
     worker: &Bound,
+    repaired_trial: bool,
 ) -> Result<()> {
     let witness = binding(&scope["signed_bank_comparison"])?;
+    if repaired_trial {
+        validate_repaired_trial_evidence(scope, &witness)?;
+        ensure!(
+            parent["schema"] == "foundation-epoch229-98978313-candidate-parent-drain-v1"
+                && historical["schema"] == "foundation-epoch229-98978313-candidate-worker-drain-v1",
+            "epoch 229 repaired trial requires its own compiler drains"
+        );
+    } else {
+        ensure!(
+            witness.path == Path::new(TRACE98977566.state).join("signed-bank-comparison.json")
+                && witness.sha256 == "7569735e344478d163e0ff2fca4b88e47588eced1d3a170e101827df79febcdc",
+            "epoch 229 Token trial signed Bank comparison changed"
+        );
+        witness.sealed()?;
+    }
+    let parent_artifact = if repaired_trial { &parent["node"] } else { &parent["parent"] };
     ensure!(
-        witness.path == Path::new(TRACE98977566.state).join("signed-bank-comparison.json")
-            && witness.sha256 == "7569735e344478d163e0ff2fca4b88e47588eced1d3a170e101827df79febcdc",
-        "epoch 229 Token trial signed Bank comparison changed"
-    );
-    witness.sealed()?;
-    ensure!(
-        parent["parent"] == json!(node) && historical["worker"] == json!(worker)
+        parent_artifact == &json!(node) && historical["worker"] == json!(worker)
             && parent["worker_drain"] == scope["worker_drain"]
             && parent["receipt"] == scope["parent_acceptance"]
             && parent["capability"] == scope["exact_parent_capability"]
@@ -1358,6 +1398,40 @@ fn validate_token_trial_drains(
             && [parent, historical].iter().all(|drain| drain["pid1_success_cursor"]
                 .as_str().is_some_and(|cursor| !cursor.is_empty())),
         "epoch 229 Token trial compiler drain or artifact binding changed"
+    );
+    Ok(())
+}
+
+fn validate_repaired_trial_evidence(scope: &Value, witness: &Bound) -> Result<()> {
+    ensure!(
+        witness.path == Path::new("/var/lib/jetstreamer/horizon229-98977565-token-trial-post-exit-v1/signed-bank-comparison.json")
+            && witness.sha256 == "dad116b6d3a672bad398c92a53b09970003b50fbebc944775bb93b8946338a7e",
+        "epoch 229 repaired trial signed Bank comparison changed"
+    );
+    let comparison = witness.sealed()?;
+    let mismatch = binding(&scope["signed_mismatch"])?;
+    let token = binding(&scope["source_checked_token_candidate"])?;
+    ensure!(
+        mismatch.sha256 == "b0f1c05576ffe5bcc051459d5c49bb655fde1ff198f471422bfb06010579cc80"
+            && token.sha256 == "370b1c0d30c5e2d62085fe34f7d1c34796cb812578e1a064c598f5c2ab9c9588",
+        "epoch 229 repaired trial mismatch or candidate differs from the sealed source"
+    );
+    let mismatch = mismatch.sealed()?;
+    let token = token.sealed()?;
+    ensure!(
+        comparison["terminal"] == scope["previous_failed_invocation"]
+            && comparison["producer_invocation"] == "3c3616a5ee614e13bb973ee3a7618034"
+            && comparison["classification"] == "matches-signed-banks"
+            && comparison["terminal_exit_status"] == 1
+            && mismatch["epoch"] == 229 && mismatch["slot"] == 98_978_314u64
+            && mismatch["program"] == "Vote111111111111111111111111111111111111111"
+            && mismatch["signed_vote"][1] == 98_978_313u64
+            && mismatch["archive_publication_authorized"] == false
+            && token["epoch"] == 229 && token["slot"] == 98_978_313u64
+            && token["transaction"] == 148 && token["instruction"] == 1
+            && token["program"] == "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+            && token["signed_success"] == true && token["publication_authorized"] == false,
+        "epoch 229 repaired trial evidence does not bind the next candidate"
     );
     Ok(())
 }
@@ -1611,6 +1685,16 @@ pub(super) fn active_controller(n: &mut Native, route: &Scope) -> Result<Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires the sealed Foundation epoch 229 trial evidence"]
+    fn repaired_token_trial_accepts_the_exact_prepared_scope() {
+        let prepared = inputs(&TOKEN98978313).unwrap();
+        let priced = quote(&TOKEN98978313, &prepared, 0).unwrap();
+        assert_eq!(priced["last_slot"], 98_978_468u64);
+        assert_eq!(priced["frozen_bank_trace"], true);
+        assert_eq!(priced["publication_authorized"], false);
+    }
 
     #[test]
     fn disk_trace_keeps_private_stderr_and_reserves_guard_sampling_growth() {
