@@ -29,7 +29,7 @@ impl Scope {
     }
 
     pub(super) fn is_stderr_trace(&self) -> bool {
-        self.unit == TRACE98977566.unit
+        self.unit == TRACE98977566.unit || self.unit == TOKEN98977565.unit
     }
 
     pub(super) fn cpu_group(&self) -> (&'static str, &'static str) {
@@ -530,15 +530,34 @@ pub(super) const TRACE98977566: Scope = Scope {
     ..REPAIR98975264
 };
 
+pub(super) const TOKEN98977565_FLAG: &str = "--demotion229-window-98978468-bank98977565-token-trial-quote";
+pub(super) const TOKEN98977565: Scope = Scope {
+    schema: "foundation-epoch229-hourly-demotion-roster-v26",
+    unit: "horizon-qualify-229-hourly-98978468-bank98977565-token-trial-v1.service",
+    state: "/var/lib/jetstreamer/horizon229-98977565-token-trial-runtime-v1",
+    guard: "horizon-229-hourly-98978468-bank98977565-token-trial-protective-v1",
+    guard_service: "horizon-229-hourly-98978468-bank98977565-token-trial-protective-v1.service",
+    run_root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-98978468-bank98977565-v1",
+    source: (
+        "/var/lib/jetstreamer/horizon229-98977565-token-trial-fleet-v1/scope.json",
+        match option_env!("JETSTREAMER_EPOCH229_TOKEN98977565_SCOPE_SHA256") {
+            Some(sha) => sha,
+            None => "",
+        },
+    ),
+    controller: Some("qa-229-hourly-98977565-token-trial-controller-v1.service"),
+    ..TRACE98977566
+};
+
 pub(super) const SUPERVISED_DISK_ROUTES: &[Scope] = &[
     SCRATCH96, HOME_SCRATCH, BANK98949359, RETAINED98962939, BANK98956025, BANK98957070,
-    RETAINED98970796, BANK98965860, BANK98966282, RETAINED98978468, REPAIR98971814, REPAIR98972164, REPAIR98975264, TRACE98977566,
+    RETAINED98970796, BANK98965860, BANK98966282, RETAINED98978468, REPAIR98971814, REPAIR98972164, REPAIR98975264, TRACE98977566, TOKEN98977565,
 ];
 
 pub(super) fn is_disk_backed(route: &Scope) -> bool {
     [HOME_SCRATCH.unit, BANK98949359.unit, RETAINED98962939.unit, BANK98956025.unit, BANK98957070.unit,
         RETAINED98970796.unit, BANK98965860.unit, BANK98966282.unit, RETAINED98978468.unit,
-        REPAIR98971814.unit, REPAIR98972164.unit, REPAIR98975264.unit, TRACE98977566.unit]
+        REPAIR98971814.unit, REPAIR98972164.unit, REPAIR98975264.unit, TRACE98977566.unit, TOKEN98977565.unit]
         .contains(&route.unit)
 }
 
@@ -566,6 +585,7 @@ pub(super) const SCOPES: &[Scope] = &[
     REPAIR98972164,
     REPAIR98975264,
     TRACE98977566,
+    TOKEN98977565,
 ];
 
 pub(super) fn by_unit(unit: &str) -> Option<&'static Scope> {
@@ -1235,8 +1255,29 @@ fn stderr_trace_inputs(route: &Scope, source: Bound) -> Result<Value> {
     let previous = binding(&scope["previous_failed_invocation"])?;
     let failure = previous.sealed()?;
     let resources = &scope["resources"];
+    let token_trial = route.unit == TOKEN98977565.unit;
+    let (source_schema, fixture_schema, previous_path, previous_sha, previous_invocation) = if token_trial {
+        (
+            "foundation-epoch229-98977565-token-trial-runtime-v1",
+            "foundation-epoch229-98977565-token-trial-startup-fixture-v1",
+            Path::new(TRACE98977566.state).join("terminal.json"),
+            "d6d747d2c79566694e223eb79a0f84ba54907e0582598e109672b11beb609b8e",
+            "f39d7f526fbd4eac9e1645fa4a9df383",
+        )
+    } else {
+        (
+            "foundation-epoch229-98977566-disk-trace-runtime-preparation-v1",
+            "foundation-epoch229-98977566-disk-startup-fixture-acceptance-v1",
+            Path::new(REPAIR98975264.state).join("terminal.json"),
+            "ca3b08bbcb580f04bdffadd6cbf62c41e4e2a80b6e774e063528867199c02869",
+            "01ee9ee288e64dde828d210a5eec12ea",
+        )
+    };
+    if token_trial {
+        validate_token_trial_drains(&scope, &parent_drain, &worker_drain, &node, &worker)?;
+    }
     ensure!(
-        scope["schema"] == "foundation-epoch229-98977566-disk-trace-runtime-preparation-v1"
+        scope["schema"] == source_schema
             && scope["epoch"] == 229 && scope["bootstrap_slot"] == 98_939_266u64
             && scope["slots"] == json!([98_939_267u64, route.last_slot])
             && scope["fresh_admission_issued"] == false && scope["replay_started"] == false
@@ -1270,18 +1311,17 @@ fn stderr_trace_inputs(route: &Scope, source: Bound) -> Result<Value> {
             && resources["swap_max_bytes"] == 0 && resources["scratch_filesystem"] == "ext4"
             && scope["environment"]["JETSTREAMER_EPOCH229_FROZEN_BANK_TRACE"] == "1"
             && scope["environment"].get("JETSTREAMER_EPOCH229_BANK_TRACE_DIR").is_none()
-            && fixture["schema"] == "foundation-epoch229-98977566-disk-startup-fixture-acceptance-v1"
+            && fixture["schema"] == fixture_schema
             && fixture["runner"]["sha256"] == runner.sha256 && fixture["private_trace_started"] == false
             && fixture["pid1_success_cursor"].as_str().is_some_and(|value| !value.is_empty())
-            && previous.path == Path::new(REPAIR98975264.state).join("terminal.json")
-            && previous.sha256 == "ca3b08bbcb580f04bdffadd6cbf62c41e4e2a80b6e774e063528867199c02869"
-            && failure["invocation_id"] == "01ee9ee288e64dde828d210a5eec12ea"
+            && previous.path == previous_path && previous.sha256 == previous_sha
+            && failure["invocation_id"] == previous_invocation
             && failure["exit_status"] == 1 && failure["guard_drained"] == true
             && failure["terminal_checkpoint_verified"] == false && failure["publication_authorized"] == false
             && parent["parent_sha256"] == node.sha256 && parent["worker_sha256"] == worker.sha256
             && parent["native_tests"].as_array().is_some_and(|tests| tests.len() == 3)
             && historical["native_tests_passed"] == 5 && historical["worker_sha256"] == worker.sha256
-            && parent_drain["compiler_drained"] == true && worker_drain["compiler_drained"] == true
+            && (token_trial || (parent_drain["compiler_drained"] == true && worker_drain["compiler_drained"] == true))
             && parent_drain["invocation_id"] == parent["invocation_id"]
             && worker_drain["invocation_id"] == historical["invocation_id"]
             && capability["worker_sha256"] == worker.sha256 && capability["terminal_slot"] == route.last_slot
@@ -1292,6 +1332,34 @@ fn stderr_trace_inputs(route: &Scope, source: Bound) -> Result<Value> {
         "scope":source,"native_acceptance":parent_receipt,"guard_fixture":fixture_ref,
         "node":node,"worker":worker,"guard":guard,"issuer":runner,
     }))
+}
+
+fn validate_token_trial_drains(
+    scope: &Value,
+    parent: &Value,
+    historical: &Value,
+    node: &Bound,
+    worker: &Bound,
+) -> Result<()> {
+    let witness = binding(&scope["signed_bank_comparison"])?;
+    ensure!(
+        witness.path == Path::new(TRACE98977566.state).join("signed-bank-comparison.json")
+            && witness.sha256 == "7569735e344478d163e0ff2fca4b88e47588eced1d3a170e101827df79febcdc",
+        "epoch 229 Token trial signed Bank comparison changed"
+    );
+    witness.sealed()?;
+    ensure!(
+        parent["parent"] == json!(node) && historical["worker"] == json!(worker)
+            && parent["worker_drain"] == scope["worker_drain"]
+            && parent["receipt"] == scope["parent_acceptance"]
+            && parent["capability"] == scope["exact_parent_capability"]
+            && historical["receipt"] == scope["worker_acceptance"]
+            && parent["publication_authorized"] == false && historical["publication_authorized"] == false
+            && [parent, historical].iter().all(|drain| drain["pid1_success_cursor"]
+                .as_str().is_some_and(|cursor| !cursor.is_empty())),
+        "epoch 229 Token trial compiler drain or artifact binding changed"
+    );
+    Ok(())
 }
 
 pub(super) fn quote(route: &Scope, prepared: &Value, floor: u64) -> Result<Value> {

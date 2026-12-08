@@ -27,6 +27,7 @@ const REPAIR98971814_SCHEMA: &str = "foundation-epoch229-hourly-demotion-roster-
 const REPAIR98972164_SCHEMA: &str = "foundation-epoch229-hourly-demotion-roster-v23";
 const REPAIR98975264_SCHEMA: &str = "foundation-epoch229-hourly-demotion-roster-v24";
 const TRACE98977566_SCHEMA: &str = "foundation-epoch229-hourly-demotion-roster-v25";
+const TOKEN98977565_SCHEMA: &str = "foundation-epoch229-hourly-demotion-roster-v26";
 const HOME_SCRATCH_TREE: u64 = 216 << 30;
 const HOME_SCRATCH_EVIDENCE: u64 = 256 << 20;
 const SCOPES: &[Scope] = &[
@@ -387,6 +388,25 @@ const SCOPES: &[Scope] = &[
         roster_schema: TRACE98977566_SCHEMA,
         last_slot: 98_978_468,
     },
+    Scope {
+        unit: "horizon-qualify-229-hourly-98978468-bank98977565-token-trial-v1.service",
+        state: "/var/lib/jetstreamer/horizon229-98977565-token-trial-runtime-v1",
+        root: "/home/ubuntu/.jetstreamer-private/qualification-229-hourly-98978468-bank98977565-v1",
+        node_sha: match option_env!("JETSTREAMER_EPOCH229_TOKEN98977565_NODE_SHA256") {
+            Some(sha) => sha,
+            None => "",
+        },
+        worker_sha: match option_env!("JETSTREAMER_EPOCH229_TOKEN98977565_WORKER_SHA256") {
+            Some(sha) => sha,
+            None => "",
+        },
+        source_sha: match option_env!("JETSTREAMER_EPOCH229_TOKEN98977565_SCOPE_SHA256") {
+            Some(sha) => sha,
+            None => "",
+        },
+        roster_schema: TOKEN98977565_SCHEMA,
+        last_slot: 98_978_468,
+    },
 ];
 const KIND: &str = "epoch229-private-hourly-transaction-demotion";
 const PRIOR_WORKER_SHA: &str = "3132a364e2c83c7afec341a9a162d36a18d4668837d4d7156db0d79198fbd691";
@@ -451,7 +471,8 @@ pub(super) fn validate(claim: &DiagnosticClaim, receipt: &Value) -> Result<()> {
         | HOME_SCRATCH_SCHEMA | BANK98949359_SCHEMA | RETAINED98962939_SCHEMA
         | BANK98956025_SCHEMA | BANK98957070_SCHEMA | RETAINED98970796_SCHEMA | BANK98965860_SCHEMA
         | BANK98966282_SCHEMA | RETAINED98978468_SCHEMA | REPAIR98971814_SCHEMA | REPAIR98972164_SCHEMA | REPAIR98975264_SCHEMA);
-    let stderr_trace = scope.roster_schema == TRACE98977566_SCHEMA;
+    let token_trial = scope.roster_schema == TOKEN98977565_SCHEMA;
+    let stderr_trace = token_trial || scope.roster_schema == TRACE98977566_SCHEMA;
     let frozen_trace = bank_capture || stderr_trace || scope.roster_schema == "foundation-epoch229-hourly-demotion-roster-v4";
     let (source_argv, source_env, native_acceptance) = if stderr_trace {
         (&source["runner_plan_candidate"]["argv"], &source["environment"], &source["parent_acceptance"])
@@ -487,8 +508,13 @@ pub(super) fn validate(claim: &DiagnosticClaim, receipt: &Value) -> Result<()> {
     let root_bytes = if stderr_trace {
         let quote = &roster["epoch229_hourly_demotion_quote"];
         let fixture = evidence(&source, "inert_guard_acceptance")?;
+        let (source_schema, fixture_schema) = if token_trial {
+            ("foundation-epoch229-98977565-token-trial-runtime-v1", "foundation-epoch229-98977565-token-trial-startup-fixture-v1")
+        } else {
+            ("foundation-epoch229-98977566-disk-trace-runtime-preparation-v1", "foundation-epoch229-98977566-disk-startup-fixture-acceptance-v1")
+        };
         ensure!(
-            source["schema"] == "foundation-epoch229-98977566-disk-trace-runtime-preparation-v1"
+            source["schema"] == source_schema
                 && source["replay_started"] == false
                 && source_env.get("JETSTREAMER_EPOCH229_BANK_TRACE_DIR").is_none()
                 && profile["capture_directory"].is_null() && quote["capture_directory"].is_null()
@@ -504,7 +530,7 @@ pub(super) fn validate(claim: &DiagnosticClaim, receipt: &Value) -> Result<()> {
                 && quote["guard_cpu"] == 11
                 && roster["capacity"]["candidate_disk_bytes"] == (146u64 << 30) + HOME_SCRATCH_EVIDENCE
                 && roster["capacity"]["candidate_total_memory_bytes"] == (131u64 << 30) + (512u64 << 20)
-                && fixture["schema"] == "foundation-epoch229-98977566-disk-startup-fixture-acceptance-v1"
+                && fixture["schema"] == fixture_schema
                 && fixture["private_trace_started"] == false
                 && fixture["pid1_success_cursor"].as_str().is_some_and(|value| !value.is_empty())
                 && plan["readonly_inputs"] == source["runner_plan_candidate"]["readonly_inputs"]
