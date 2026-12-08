@@ -86,6 +86,9 @@ def main():
                      roster=proof['roster'],fleet=proof['fleet'],profile=proof['profile'],scope=proof['scope'],
                      launcher=REF(KIT/'launch-trace.py'),registration=REF(registration),cycle=REF(cycle),binding=REF(wrapper),
                      cadence_entry=REF(wrapper),admission_authorized=False,publication_authorized=False)
+        for key in ('collector','file_cache'):
+            assert earlier[key]==proof['protected_predecessor'][key]==REF(earlier[key]['path'])
+            release[key]=earlier[key]
         for key in ('selector','keeper_build_drain'):
             if key in earlier:release[key]=earlier[key]
         accepted_path=KIT/'acceptance.json'

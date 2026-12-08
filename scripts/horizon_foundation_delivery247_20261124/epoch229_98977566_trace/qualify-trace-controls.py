@@ -85,6 +85,10 @@ def main():
     assert build['qualified_profile']==scope
     predecessor=BOUND(build['recipe'])['successor_to_266']
     assert all(prior[role]==predecessor[role] for role in ('roster','fleet')), 'install the qualified epoch 266 predecessor first'
+    built_predecessor=BOUND(BOUND(predecessor['build_drain'])['build'])
+    collector=built_predecessor['artifacts']['horizon266-overlap-compare']
+    assert collector==prior['collector'] and REF(collector['path'])==collector
+    assert prior['file_cache']==REF(prior['file_cache']['path'])
     provenance=upstream_sources(build,scope)
     roster_image=items['horizon-native262-foundation-roster'];fleet_image=items['jetstreamer-r2']
     before=OPS['window'](prior,220)
@@ -137,7 +141,7 @@ def main():
     shadow=runpy.run_path(str(SHADOW));result=shadow['note'](common,paths,release_ref)
     proof=SEAL(KIT/'same-cutoff-qualification.json',result|dict(schema='foundation-epoch229-98977566-trace-same-cutoff-v1',
           build_drain=drain,scope=scope,profile=profile,roster=roster_image,fleet=fleet_image,native_candidate=quote,
-          source_provenance=provenance,
+          source_provenance=provenance,protected_predecessor=predecessor|dict(collector=collector,file_cache=prior['file_cache']),
           admission=request,qualification_invocation_id=owner['InvocationID'],pid1_success_cursor=cursor))
     print(json.dumps(proof,sort_keys=True))
 

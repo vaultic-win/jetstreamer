@@ -26,6 +26,8 @@ def checked_release():
     proof=bound(release['qualification'])
     assert proof['same_cutoff_equivalent'] and proof['previous_release']==release['previous_release']
     assert proof['publication_authorized'] is proof['admission_issued'] is False
+    for key in ('collector','file_cache'):
+        assert release[key]==prior[key]==proof['protected_predecessor'][key]==sealed(Path(prior[key]['path']))
     for key in ('roster','fleet','profile','scope','build_drain'):
         assert release[key]==proof[key]==sealed(Path(release[key]['path']))
     return release
@@ -70,11 +72,12 @@ def render_cycle(previous, raw):
 def main():
     assert __debug__
     sys.path.insert(0,str(BASE/'horizon249-delivery-v214-tools'))
-    import cadence_file_cache
-
-    cadence_file_cache.install()
     release=checked_release()
     if sys.argv[1:]==['run']:
+        import cadence_file_cache
+
+        assert str(Path(cadence_file_cache.__file__).resolve())==release['file_cache']['path']
+        cadence_file_cache.install()
         import epoch230_99579782_retry_status_cadence as active230
         import epoch230_99556007_closed_status as earlier230
         import epoch230_99563895_closed_status as latest230
