@@ -816,9 +816,9 @@ fn compare_overlap(
         Ok((previous, current?))
     })?;
     let (previous, prior, predecessor, old_bootstrap) = previous;
-    let (current, terminal, successor, bootstrap) = current;
+    let (current, terminal, successor, new_bootstrap) = current;
     ensure!(
-        bootstrap == old_bootstrap,
+        new_bootstrap == old_bootstrap,
         "epoch 231 bootstrap checkpoint fields differ"
     );
     let semantic = normalized::compare("epoch 231 retained checkpoint", &previous, &current)?;
