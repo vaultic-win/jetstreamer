@@ -23,6 +23,7 @@ epoch229-bank-98971814 = ["epoch229-bank-98966282"]
 epoch229-bank-98972164 = ["epoch229-bank-98971814"]
 epoch229-bank-98975264 = ["epoch229-bank-98972164"]
 epoch229-bank-98977565 = ["epoch229-bank-98975264"]
+epoch229-bank-98978313 = ["epoch229-bank-98977565"]
 
 [dependencies]
 bincode = "1.3.1"

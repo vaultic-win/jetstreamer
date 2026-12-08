@@ -233,6 +233,8 @@ fn later_hourly_demotion_preserves_the_exact_signed_message_and_other_locks() {
     use solana_sdk::message::epoch229_hourly_demotion::{THIRTEENTH_SLOT, THIRTEENTH_WIRE};
     #[cfg(feature = "epoch229-hourly-window-98978468-bank98977565")]
     use solana_sdk::message::epoch229_hourly_demotion::{FOURTEENTH_SLOT, FOURTEENTH_WIRE};
+    #[cfg(feature = "epoch229-hourly-window-98978468-bank98978313")]
+    use solana_sdk::message::epoch229_hourly_demotion::{FIFTEENTH_SLOT, FIFTEENTH_WIRE};
 
     let cases: &[(u64, &[u8], &str)] = &[
         (
@@ -305,6 +307,12 @@ fn later_hourly_demotion_preserves_the_exact_signed_message_and_other_locks() {
             FOURTEENTH_SLOT,
             FOURTEENTH_WIRE,
             "2G19D3b1R1HWmAHC9Sxr32FZKcU6ozFz1aCa686uxJzisD4At8QeYjukdwLP7YB9ZpdtGe64TWLEZypqNxm3vYxK",
+        ),
+        #[cfg(feature = "epoch229-hourly-window-98978468-bank98978313")]
+        (
+            FIFTEENTH_SLOT,
+            FIFTEENTH_WIRE,
+            "4QaayHNtiYfbdA6j8Yh9j2feHQeHkBoSSShAUFrK7TkNiD69PjabSQ2jGBCYGbr5RxQC8BykjmD4Wjp6vCDE3qVQ",
         ),
     ];
     for &(slot, expected_wire, signature) in cases {

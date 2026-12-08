@@ -58,6 +58,7 @@ epoch229-hourly-window-98978468-bank98971814 = ["epoch229-hourly-window-98978468
 epoch229-hourly-window-98978468-bank98972164 = ["epoch229-hourly-window-98978468-bank98971814", "solana-program/epoch229-bank-98972164"]
 epoch229-hourly-window-98978468-bank98975264 = ["epoch229-hourly-window-98978468-bank98972164", "solana-program/epoch229-bank-98975264"]
 epoch229-hourly-window-98978468-bank98977565 = ["epoch229-hourly-window-98978468-bank98975264", "solana-program/epoch229-bank-98977565"]
+epoch229-hourly-window-98978468-bank98978313 = ["epoch229-hourly-window-98978468-bank98977565", "solana-program/epoch229-bank-98978313"]
 epoch229-hourly-window-98986209-retained = ["epoch229-hourly-window-98978468-bank98975264"]
 # Private epoch 230 replay through its independently verified hourly root.
 epoch230-called-program-demotion = ["solana-program/epoch230-called-program-demotion"]
