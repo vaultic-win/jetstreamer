@@ -3336,6 +3336,26 @@ fn verify_epoch212_91621382_predecessor(receipt: &Value, profile: &Value) -> Res
         && inert["passed"] == true && inert["worker_started"] == false && inert["replay_admitted"] == false)
 }
 
+/// Reconstruct the retained epoch 212 worker's booked guard floor.
+fn retained_212_guard_floor(quote: &Value, fit_receipt: &Value) -> Option<u64> {
+    let booked = quote["focused_212_quote"]["minimum_free_bytes"].as_u64()?;
+    let supplemental = fit_receipt["fit"]["additional_support_disk_bytes"].as_u64()?;
+    booked.checked_add(supplemental)
+}
+
+#[test]
+fn retained_212_guard_floor_binds_the_focused_quote_and_support() {
+    let quote = json!({
+        "capacity": {"guard_floor_bytes": 95_417_094_144_u64},
+        "focused_212_quote": {"minimum_free_bytes": 733_120_180_224_u64},
+    });
+    let receipt = json!({"fit": {"additional_support_disk_bytes": 201_326_592}});
+    assert_eq!(retained_212_guard_floor(&quote, &receipt), Some(733_321_506_816));
+    assert_eq!(retained_212_guard_floor(&quote, &json!({})), None);
+    let overflow = json!({"fit": {"additional_support_disk_bytes": u64::MAX}});
+    assert_eq!(retained_212_guard_floor(&quote, &overflow), None);
+}
+
 fn verify_epoch212_91635541_source(scope: &Focused, receipt: &Value, profile: &Value) -> Result<bool> {
     let state = Path::new(scope.state);
     let root = Path::new(scope.root);
@@ -8310,6 +8330,13 @@ impl Focused {
             ensure!(sealed.len() == bytes, "focused replay node size changed");
         }
         let floor = num(&body, "minimum_free_bytes")?;
+        let admitted_floor = if corrected_212(self.unit) {
+            retained_212_guard_floor(&quote, &admission)
+        } else if self.unit == CHECKPOINT_264_114079612_OOM_RETRY.unit {
+            quote["capacity"]["checkpoint_264_worker_guard_floor_bytes"].as_u64()
+        } else {
+            quote["capacity"]["guard_floor_bytes"].as_u64()
+        };
         ensure!(
             launch["schema"] == "jetstreamer-historical-performance-launch-receipt-v1"
                 && launch["kind"] == self.kind
@@ -8340,11 +8367,7 @@ impl Focused {
                     == self.scratch_cap + self.receipt_disk
                 && quote["capacity"]["candidate_total_memory_bytes"]
                     == self.producer_memory + self.control_memory() + (1 << 30)
-                && quote["capacity"][if self.unit == CHECKPOINT_264_114079612_OOM_RETRY.unit {
-                    "checkpoint_264_worker_guard_floor_bytes"
-                } else {
-                    "guard_floor_bytes"
-                }] == floor
+                && admitted_floor == Some(floor)
                 && body["filesystem"] == if self.has_split_startup() { "/home/ubuntu" } else { "/" }
                 && body["worker_root"] == self.root
                 && body["unit"] == self.unit
@@ -8403,6 +8426,9 @@ impl Focused {
                     && released["invocation_id"] == invocation
                     && released["roster"] == admission["roster"]
                     && released["guard_plan"] == launch["guard_plan"]
+                    && (!corrected_212(self.unit)
+                        || (retained_212_guard_floor(&quote, &released) == Some(floor)
+                            && released["fit"]["support"] == admission["fit"]["support"]))
                     && released["publication_authorized"] == false,
                 "first-hourly replay hourly command, guard release or replay bounds changed"
             );
