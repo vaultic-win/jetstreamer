@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch for the retained epoch 264 startup fixture drain
+
+[Path]
+PathChanged=/var/lib/jetstreamer/horizon264-114072666-retained-split-fixture-preflight-v4/verified-drain.json
+
+[Install]
+WantedBy=multi-user.target

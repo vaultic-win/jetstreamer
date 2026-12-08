@@ -1,0 +1,17 @@
+[Unit]
+Description=Seal the retained epoch 264 runtime profile after fixture drain
+ConditionPathExists=/var/lib/jetstreamer/horizon264-114072666-retained-split-fixture-preflight-v4/verified-drain.json
+ConditionPathExists=!/var/lib/jetstreamer/horizon264-114072666-retained-profile-preparation-v1/prepared.json
+
+[Service]
+Type=oneshot
+ExecStartPre=/bin/sh -ec 'echo "6d9d29eb49be006fad8180a7fcb53c75f2a6b8efd7e05975fda3f6e5be8c2c68  /var/lib/jetstreamer/horizon264-114072666-retained-profile-preparation-v1/prepare.py" | /usr/bin/sha256sum --check --status'
+ExecStart=/usr/bin/python3 -IB /var/lib/jetstreamer/horizon264-114072666-retained-profile-preparation-v1/prepare.py
+UMask=0077
+MemoryMax=512M
+MemorySwapMax=0
+TasksMax=32
+TimeoutStartSec=90
+
+[Install]
+WantedBy=multi-user.target
