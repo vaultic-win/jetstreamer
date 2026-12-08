@@ -164,7 +164,7 @@ def install(ops, before, parent, reference, proof, quote, live):
                       f"import sys; sys.path[:0] = {[str(adapter.CONTROL), str(adapter.BASE / 'horizon249-delivery-v214-tools')]!r}; "
                       f"import {adapter.__name__}; {adapter.__name__}.checked_release()", timeout=30)
         assert not checked
-        create(dropin, f"[Service]\nExecStart=\nExecStart=/usr/bin/python3 -B {BINDING} run\n".encode(), 0o644)
+        create(dropin, f"[Service]\nExecStart=\nExecStart=/usr/bin/python3 -B {BINDING} run\n".encode(), 0o444)
         try:
             run("systemctl", "daemon-reload", timeout=30)
             after = props(cadence, ops["CADENCE_FIELDS"])
