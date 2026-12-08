@@ -24,6 +24,23 @@ COMPARE = {"path": str(BASE / "horizon229-98977566-private-overlap-build-v1/veri
            "sha256": "f0025d76d64ea43cf51b674764e400ccd7834afc33e6b7d90fef8095305d38bc"}
 SOURCE = "scripts/horizon_foundation_delivery247_20261124/epoch266_115114663_verify.py"
 ACTOR = Path(__file__).resolve()
+ACTOR_PATH = STATE / "dispatch-worker-result-v2.py"
+TOKEN_CONTROLLER = "qa-229-hourly-98977565-token-trial-controller-v1.service"
+TOKEN_CONTROLLER_LAUNCH = BASE / "horizon229-98977565-token-trial-fleet-v1/controller-launch.json"
+CLOSED_CHECKPOINT_PEERS = (
+    ("qa-foundation-212-91635541-verification-dispatch-v1.service",
+     "qa-foundation-212-91635541-private-verification-v1.service",
+     BASE / "horizon212-91635541-private-verification-v1"),
+    ("checkpoint-foundation-227-98241655-private-verification.service",
+     "qa-foundation-227-98241655-private-verification-v1.service",
+     BASE / "horizon227-98241655-private-verification-v1"),
+    ("qa-foundation-230-99633916-verification-dispatch-v1.service",
+     "qa-foundation-230-99633916-private-verification-v1.service",
+     BASE / "horizon230-99633916-private-verification-v1"),
+    ("qa-foundation-230-99633916-overlap-dispatch-v1.service",
+     "qa-foundation-230-99633916-private-overlap-v1.service",
+     BASE / "horizon230-99633916-private-overlap-v1"),
+)
 PRODUCER = "horizon-qualify-checkpoint-continuation-266-window-115114663-retained-v1.service"
 WATCHER = "epoch266-window-115114663-retained-terminal-v1.service"
 GUARD = "horizon-266-window-115114663-retained-protective-v1.service"
@@ -136,7 +153,8 @@ def check_terminal(plan, source, launch, anchor, drain, native):
     )
     assert native["producer_drained"] is native["native_manifest_complete_verified"] is True
     assert native["predecessor_consensus_fields_match"] is native["original_epoch_root_still_required"] is True
-    assert native["producer_result"] == "success" and native["producer_exit_status"] == 0 and native["publication_authorized"] is False
+    assert type(native["producer_exit_status"]) is int and native["producer_exit_status"] == 0
+    assert native["publication_authorized"] is False
     assert (native["first_slot"], native["last_slot"], native["slot_count"]) == (FIRST, LAST, POSITIONS)
     start = native["bootstrap_checkpoint"]
     fields = ("slot", "bank_hash", "accounts_hash", "last_blockhash", "capitalization", "transaction_count", "tick_height", "slot_complete")
@@ -149,6 +167,36 @@ def check_terminal(plan, source, launch, anchor, drain, native):
     assert archive["path"] == plan["archive"] and manifest["path"] == plan["archive"] + ".segment.json"
     assert all(re.fullmatch("[0-9a-f]{64}", item["sha256"]) for item in (archive, manifest))
     return archive, manifest
+
+
+def check_worker_result(helper, source, launch, anchor, native):
+    reference = native["producer_result"]
+    path = Path(launch["run_root"]) / "receipts/window.json"
+    assert reference["path"] == str(path) and re.fullmatch("[0-9a-f]{64}", reference["sha256"])
+    metadata = path.lstat()
+    assert stat.S_IMODE(metadata.st_mode) == 0o600
+    proof = reference | {"identity": helper["ident"](metadata)}
+    artifact_identity(helper, proof)
+    result = helper["bound"](reference, sealed=False)
+    assert result["schema"] == "foundation-epoch266-private-window-result-v1"
+    assert (result["epoch"], result["invocation_id"], result["plan"]) == (266, INVOCATION, launch["node_plan"])
+    assert (result["first_slot"], result["last_slot"]) == (FIRST, LAST)
+    assert result["archive"] == native["archive"]["path"] and result["archive_sha256"] == native["archive"]["sha256"]
+    assert result["native_bootstrap"] == native["bootstrap_checkpoint"]
+    assert result["native_terminal"] == native["terminal_checkpoint"]
+    consensus = ("slot", "bank_hash", "accounts_hash", "last_blockhash", "capitalization",
+                 "transaction_count", "tick_height", "slot_complete")
+    assert all(result["predecessor_terminal"][key] == anchor[key] for key in consensus)
+    checkpoints = [{"slot": row["slot"], "accounts_hash": row["accounts_hash"]}
+                   for row in source["full_intermediate_checkpoints"]]
+    assert len(checkpoints) == 7 and result["verified_intermediate_accounts_checkpoints"] == checkpoints
+    assert result["verified_finalized_terminal_blockhash"] == source["finalized_terminal_blockhash"]
+    for field in ("actual_native_restart_verified", "canonical_terminal_verified",
+                  "whole_prefix_reread", "original_epoch_root_still_required"):
+        assert result[field] is True, field
+    assert result["publication_authorized"] is False
+    artifact_identity(helper, proof)
+    return reference
 
 
 def artifact_identity(helper, artifact):
@@ -178,6 +226,7 @@ def closed_inputs(helper, inputs):
     assert drain["native_terminal"]["path"] == str(BASE / "horizon266-window-115114663-retained-terminal-v1/evidence/terminal-evidence.json")
     native = bound(drain["native_terminal"])
     archive, manifest = check_terminal(plan, source, launch, anchor, drain, native)
+    worker_result = check_worker_result(helper, source, launch, anchor, native)
     for unit in (PRODUCER, WATCHER):
         if props(unit, "ActiveState")["ActiveState"] in ("active", "activating", "deactivating"):
             raise helper["RetryFit"](f"{unit} has yet to drain")
@@ -215,7 +264,7 @@ def closed_inputs(helper, inputs):
     check_manifest(helper, native, launch, manifest)
     assert ref(TERMINAL) == terminal_ref
     return dict(terminal=terminal_ref, native_terminal=drain["native_terminal"], archive=archive, manifest=manifest,
-                pid1_success=cursors, boot=boot)
+                worker_result=worker_result, pid1_success=cursors, boot=boot)
 
 
 def check_producer_exit(exit_data, native, drain, launch, boot):
@@ -230,6 +279,7 @@ def folder(phase):
 
 
 OVERLAP_ROSTER_SOURCE = "tools/singleton211-launch/src/native262/foundation_roster/overlap266_115114663.rs"
+OVERLAP_ROSTER_SHA = "ed39a5b596bb0ae15d2682f36d712ff8db976b77ec08618e819bf7d305b0a1af"
 
 
 def admit_window(helper, phase, remaining, minimum):
@@ -247,8 +297,8 @@ def take_census(helper, phase):
         bound = helper["bound"]
         build = bound(bound(release["build_drain"])["build"])
         assert build["artifacts"]["horizon-native262-foundation-roster"] == release["roster"]
-        if OVERLAP_ROSTER_SOURCE not in build["compiled_sources"]:
-            raise helper["RetryFit"]("standing roster has not enrolled the epoch 266 overlap")
+        if build["compiled_sources"].get(OVERLAP_ROSTER_SOURCE) != OVERLAP_ROSTER_SHA:
+            raise helper["RetryFit"]("standing roster has not enrolled the versioned epoch 266 overlap actor")
     output = BASE / f"horizon262-foundation-roster-266-115114663-{phase}-{time.time_ns()}"
     proc = subprocess.run([release["roster"]["path"], str(output), "--active-census"], capture_output=True, text=True, timeout=75)
     if proc.returncode and any(reason in proc.stderr for reason in ("Foundation cadence lock is busy", "stale/future evidence")):
@@ -257,6 +307,20 @@ def take_census(helper, phase):
     census = helper["reference"](output / "roster.json")
     assert json.loads(proc.stdout) == census
     return manager, install, release_ref, census
+
+
+def support_bindings(dispatch, running):
+    bindings = {
+        DISPATCH: (Path(dispatch["path"]), "owner", 0),
+        TOKEN_CONTROLLER: (TOKEN_CONTROLLER_LAUNCH, "owner", 128 << 20),
+    }
+    for dispatcher, verifier, state in CLOSED_CHECKPOINT_PEERS:
+        if dispatcher in running:
+            invocation = running[dispatcher]["InvocationID"]
+            assert re.fullmatch("[0-9a-f]{32}", invocation), dispatcher
+            bindings[dispatcher] = (state / f"dispatch-{invocation}.json", "owner", 0)
+        bindings[verifier] = (state / "launch.json", "owner", 64 << 20)
+    return bindings
 
 
 def decide_fit(helper, phase, closed, dispatch, snapshot):
@@ -270,7 +334,8 @@ def decide_fit(helper, phase, closed, dispatch, snapshot):
     native = helper["bound"](census)
     shared = helper["support_tools"]()
     try:
-        owners, guards, support, extra_disk, extra_ram = shared["live_scope"](native, {DISPATCH: (Path(dispatch["path"]), "owner", 0)})
+        bindings = support_bindings(dispatch, shared["running"]())
+        owners, guards, support, extra_disk, extra_ram = shared["live_scope"](native, bindings)
         assert {PRODUCER, WATCHER, GUARD, unit}.isdisjoint(owners.keys() | guards)
         siblings = CPUS | {cpu + 64 for cpu in CPUS}
         for cpu in CPUS:
@@ -300,7 +365,7 @@ def decide_fit(helper, phase, closed, dispatch, snapshot):
         }
         assert min(margins.values()) >= 0, margins
         shared["assert_same_running"](owners, native)
-    except (AssertionError, KeyError) as error:
+    except (AssertionError, FileNotFoundError, KeyError) as error:
         raise helper["RetryFit"](f"fresh native fit rejected: {error!r}") from error
     return dict(census=census, release=release, owners=owners, support=support, margins=margins,
                 cpus=sorted(CPUS), memory_bytes=ram, evidence_bytes=EVIDENCE, runtime_seconds=timeout)
@@ -498,8 +563,11 @@ def main():
     try:
         if sys.argv[1:] == ["qualify"]:
             result = qualify_live(common, inputs)
+        elif sys.argv[1:] == ["qualify-closed"]:
+            result = dict(closure=closed_inputs(common, inputs), reader=qualify_images(common, inputs[0], "poh"),
+                          verification_admitted=False, publication_authorized=False)
         else:
-            assert ACTOR == STATE / "dispatch.py"
+            assert ACTOR == ACTOR_PATH
             match sys.argv[1:]:
                 case ["dispatch"]:
                     result = dispatch(common, inputs)

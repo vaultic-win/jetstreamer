@@ -35,7 +35,7 @@ class WindowVerification(unittest.TestCase):
                            unit=actor.PRODUCER, invocation_id=actor.INVOCATION, launch=self.plan["producer"],
                            pid1_exit=self.drain["pid1_exit"], producer_pid=1234, producer_drained=True,
                            native_manifest_complete_verified=True, predecessor_consensus_fields_match=True,
-                           original_epoch_root_still_required=True, producer_result="success", producer_exit_status=0,
+                           original_epoch_root_still_required=True, producer_exit_status=0,
                            publication_authorized=False, first_slot=actor.FIRST, last_slot=actor.LAST, slot_count=actor.POSITIONS,
                            bootstrap_checkpoint=self.anchor, terminal_checkpoint={"slot": actor.LAST, "slot_complete": True,
                            "accounts_hash": actor.ACCOUNTS_HASH, "last_blockhash": actor.TERMINAL_HASH},
@@ -69,6 +69,40 @@ class WindowVerification(unittest.TestCase):
             actor.check_terminal(*args, changed)
         with self.assertRaises(AssertionError):
             actor.check_terminal(*args[:-1], self.drain | {"guard_drained": False}, self.native)
+
+    def test_worker_result_binds_native_receipt_and_all_intermediate_checkpoints(self):
+        result_path = self.state / "receipts" / "window.json"
+        result_path.parent.mkdir()
+        launch = self.launch | {"run_root": str(self.state), "node_plan": {"path": "node_plan", "sha256": "2" * 64}}
+        checkpoints = [dict(slot=actor.FIRST + step, accounts_hash=f"accounts-{step}") for step in range(7)]
+        source = self.source | {"full_intermediate_checkpoints": checkpoints}
+        result = dict(schema="foundation-epoch266-private-window-result-v1", epoch=266, invocation_id=actor.INVOCATION,
+                      plan=launch["node_plan"], first_slot=actor.FIRST, last_slot=actor.LAST,
+                      archive=self.native["archive"]["path"], archive_sha256=self.native["archive"]["sha256"],
+                      native_bootstrap=self.native["bootstrap_checkpoint"], native_terminal=self.native["terminal_checkpoint"],
+                      predecessor_terminal=self.anchor, verified_intermediate_accounts_checkpoints=checkpoints,
+                      verified_finalized_terminal_blockhash=actor.TERMINAL_HASH, actual_native_restart_verified=True,
+                      canonical_terminal_verified=True, whole_prefix_reread=True, original_epoch_root_still_required=True,
+                      publication_authorized=False)
+        exact = self.write(result_path, result)
+        result_path.chmod(0o600)
+        helper = dict(bound=lambda ref, sealed: self.bound(ref), ident=lambda meta: {"bytes": meta.st_size})
+        native = self.native | {"producer_result": exact}
+        with patch.object(actor, "artifact_identity"):
+            self.assertEqual(actor.check_worker_result(helper, source, launch, self.anchor, native), exact)
+            for changed in (
+                {"invocation_id": "0" * 32},
+                {"archive_sha256": "0" * 64},
+                {"plan": {}},
+                {"verified_intermediate_accounts_checkpoints": checkpoints[:-1]},
+                {"publication_authorized": True},
+            ):
+                with self.subTest(changed=changed), self.assertRaises(AssertionError):
+                    result_path.write_text(json.dumps(result | changed))
+                    native["producer_result"] = self.ref(result_path)
+                    actor.check_worker_result(helper, source, launch, self.anchor, native)
+            with self.assertRaises(AssertionError):
+                actor.check_worker_result(helper, source, launch, self.anchor, self.native | {"producer_result": exact})
 
     def test_overlap_requires_exact_verified_predecessor_and_contiguous_prefix(self):
         closed = dict(terminal={"path": "terminal", "sha256": "a" * 64}, archive=self.native["archive"])

@@ -226,7 +226,12 @@ pub(super) fn active(n: &mut Native) -> Result<AuxiliaryOwner> {
         "foreign epoch 266 comparator build"
     );
     image.artifact()?;
-    let actor = member(root, "dispatch.py", &book["actor"])?;
+    let actor = binding(&book["actor"])?;
+    ensure!(
+        actor.path == root.join("dispatch.py")
+            || actor.path == root.join("dispatch-worker-result-v2.py"),
+        "foreign epoch 266 retained comparison actor"
+    );
     actor.artifact()?;
 
     let owner = n.show_fields(
