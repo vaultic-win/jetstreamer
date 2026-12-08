@@ -62,6 +62,10 @@ CHECKPOINT_SUPPORT = {
         ("horizon227-checkpoint-98241655-retained-production-v1/strict-overlap-run-v1", "launch", 64 << 20),
     "qa-foundation-230-99633916-overlap-dispatch-v1.service":
         ("horizon230-99633916-private-overlap-v1", "dispatch", 0),
+    "qa-foundation-266-115114663-verification-dispatch-v1.service":
+        ("horizon266-through-115114663-full-poh-v1", "dispatch", 0),
+    "foundation-266-through-115114663-full-poh-v1.service":
+        ("horizon266-through-115114663-full-poh-v1", "launch", 64 << 20),
 }
 
 
@@ -391,7 +395,16 @@ def fresh_fit(closed, dispatch_ref, snapshot):
             except (FileNotFoundError, ProcessLookupError):
                 continue
         cap = roster["capacity"]
-        assert cap["fits"] and cap["protected_226_suffix_state"] == "verified-closed"
+        assert cap["fits"]
+        if cap["protected_226_suffix_state"] == "outside-quote":
+            assert cap["pending_suffix226_disk_bytes"] == cap["pending_suffix226_memory_bytes"] == 0
+            assert roster["active_suffix_226_registration"] is None
+            fleet = bound(roster["fleet"], sealed=False)
+            ready, = [row for row in fleet["inventory"]["entries"] if row["epoch"] == 226]
+            assert ready["state"] == "ready-pair" and ready["archive_length"] > 0
+            assert ready["archive_metadata_sha256"] == ready["sidecar_sha256"]
+        else:
+            assert cap["protected_226_suffix_state"] == "verified-closed"
         assert STATE.stat().st_dev == closed["archive"]["identity"]["device"] == roster["filesystem_device"]
         fs = os.statvfs(STATE)
         ram = next(int(line.split()[1]) << 10 for line in Path("/proc/meminfo").read_text().splitlines()
